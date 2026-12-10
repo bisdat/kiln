@@ -3,6 +3,7 @@
 #include "../hooks/terrain_payment.h"
 #include "../hooks/terrain_cost_math.h"
 #include "kiln_tools_policy.h"
+#include "game_functions/tools.g.h"
 #include "kiln_hook.hpp"
 #include <algorithm>
 #include <array>
@@ -18,10 +19,18 @@
 
 namespace {
 using namespace kiln_tools_payment;
+namespace gf = kiln::gate::functions;
 thread_local const KilnToolPolicyView* active = nullptr;
 uint32_t reported = 0;
-CostFn builder = nullptr;
-WrapperFn wrapper = nullptr;
+struct GfSlot {
+    KilnHandle handle = 0;
+    KilnGameFuncFn fn = nullptr;
+    void* user = nullptr;
+    KilnGameFuncDestroyFn destroy_user = nullptr;
+};
+GfSlot cost_slot{}, wrapper_slot{};
+void call_builder(void* raw, void* op, void* desc, float volume);
+float call_wrapper(void* raw, void* op, void* a2, void* a3, void* a4, void* desc, float volume, void* a7);
 std::array<Material, 8> storage{};
 int vanilla_builds = 0, appends = 0, debits = 0, voxels = 0, wrapper_calls = 0;
 bool append_fails = false, append_faults = false, apply_fails = false, bypass_builder = false, corrupt_final = false;
@@ -81,14 +90,14 @@ float vanilla_wrapper(void* raw, void* op, void*, void*, void*, void* desc, floa
             active = on_thread ? nullptr : &policy;
             std::array<Material, 8> local{};
             MaterialList list{local.data(), 0, local.size(), nullptr};
-            float fraction = wrapper(&list, op, nullptr, nullptr, nullptr, desc, 16, nullptr);
+            float fraction = call_wrapper(&list, op, nullptr, nullptr, nullptr, desc, 16, nullptr);
             inner_ok = fraction == 1 && list.count == 1 && list.data[0].item == (on_thread ? 999u : entry.item);
             active = outer_policy;
         };
         if (on_thread) { std::thread worker(inner); worker.join(); }
         else inner();
     }
-    if (!bypass_builder) builder(raw, op, desc, volume);
+    if (!bypass_builder) call_builder(raw, op, desc, volume);
 #ifdef _WIN32
     if (wrapper_faults) RaiseException(EXCEPTION_ACCESS_VIOLATION, 0, 0, nullptr);
 #endif
@@ -96,24 +105,122 @@ float vanilla_wrapper(void* raw, void* op, void*, void*, void*, void* desc, floa
     float fraction = list->count && list->data[0].count ?
         std::min(1.0f, static_cast<float>(bag + magic) / list->data[0].count) : 1.0f;
     if (forced_fraction >= 0) fraction = forced_fraction;
-    if (fraction < 1) { list->count = 0; builder(raw, op, desc, volume * fraction); }
+    if (fraction < 1) { list->count = 0; call_builder(raw, op, desc, volume * fraction); }
     if (corrupt_final && list->count) list->data[0].count = 0;
     return fraction;
 }
-KilnResult KILN_CALL raw_hook(KilnOwner owner, uintptr_t target, const KilnHookOrder*, void* detour, void** original, KilnHandle* h) {
-    lifecycle_ok &= owner == created_owner && owner != 1;
-    if (fail_wrapper_install && target == reinterpret_cast<uintptr_t>(&vanilla_wrapper)) return KILN_ERR_UNAVAILABLE;
-    *original = reinterpret_cast<void*>(target); *h = ++next_handle;
-    if (target == reinterpret_cast<uintptr_t>(&vanilla_builder)) { builder = reinterpret_cast<CostFn>(detour); builder_handle = *h; }
-    else if (target == reinterpret_cast<uintptr_t>(&vanilla_wrapper)) { wrapper = reinterpret_cast<WrapperFn>(detour); wrapper_handle = *h; }
-    else return KILN_ERR_INVALID_ARGUMENT;
+KilnResult KILN_CALL gf_info(uint32_t id, KilnGameFuncInfo* out) {
+    if (!out) return KILN_ERR_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof *out);
+    out->size = sizeof *out;
+    out->stable_id = id;
+    if (id == gf::tools::terrainCostBuild::kStableId) {
+        out->state = KILN_GF_STATE_RESOLVED;
+        out->address = reinterpret_cast<uintptr_t>(&vanilla_builder);
+    } else if (id == gf::tools::terrainCostScale::kStableId) {
+        out->state = KILN_GF_STATE_RESOLVED;
+        out->address = reinterpret_cast<uintptr_t>(&vanilla_wrapper);
+    } else if (id == gf::tools::materialListAppend::kStableId) {
+        out->state = KILN_GF_STATE_RESOLVED;
+        out->address = reinterpret_cast<uintptr_t>(&append);
+    } else {
+        out->state = KILN_GF_STATE_UNRESOLVED;
+    }
     return KILN_OK;
 }
-KilnResult KILN_CALL revoke(KilnHandle handle) {
-    lifecycle_ok &= !reported;
-    if (handle == builder_handle) { builder = &vanilla_builder; builder_handle = 0; revoke_order += 'B'; }
-    if (handle == wrapper_handle) { wrapper = &vanilla_wrapper; wrapper_handle = 0; revoke_order += 'W'; }
+KilnResult KILN_CALL gf_subscribe(KilnOwner owner, const KilnGameFuncSubDesc* desc, KilnGameFuncFn fn, void* user, KilnHandle* h) {
+    lifecycle_ok &= owner == created_owner && owner != 1;
+    if (fail_wrapper_install && desc->func_id == gf::tools::terrainCostScale::kStableId) return KILN_ERR_UNAVAILABLE;
+    *h = ++next_handle;
+    if (desc->func_id == gf::tools::terrainCostBuild::kStableId) {
+        cost_slot = {*h, fn, user, desc->destroy_user};
+        builder_handle = *h;
+    } else if (desc->func_id == gf::tools::terrainCostScale::kStableId) {
+        wrapper_slot = {*h, fn, user, desc->destroy_user};
+        wrapper_handle = *h;
+    } else {
+        return KILN_ERR_INVALID_ARGUMENT;
+    }
     return KILN_OK;
+}
+KilnResult KILN_CALL gf_unsubscribe(KilnHandle handle) {
+    lifecycle_ok &= !reported;
+    if (handle == builder_handle && handle) {
+        auto s = cost_slot; cost_slot = {}; builder_handle = 0;
+        if (s.destroy_user) s.destroy_user(s.user);
+        revoke_order += 'B';
+    }
+    if (handle == wrapper_handle && handle) {
+        auto s = wrapper_slot; wrapper_slot = {}; wrapper_handle = 0;
+        if (s.destroy_user) s.destroy_user(s.user);
+        revoke_order += 'W';
+    }
+    return KILN_OK;
+}
+KilnResult KILN_CALL gf_call(KilnOwner, uint32_t id, KilnCallFrame* frame) {
+    if (id == gf::tools::materialListAppend::kStableId) {
+        auto* raw = gf::detail::read_arg<void*, 0>(frame);
+        auto* rec = gf::detail::read_arg<const Material*, 1>(frame);
+        Material* res = append(raw, rec);
+        gf::detail::write_ret<void*>(frame, res);
+        return KILN_OK;
+    }
+    return KILN_ERR_UNAVAILABLE;
+}
+KilnResult KILN_CALL gf_call_original(KilnGameFuncCall* call) {
+    if (call->func_id == gf::tools::terrainCostScale::kStableId) {
+        float res = vanilla_wrapper(
+            gf::detail::read_arg<void*, 0>(call->frame),
+            gf::detail::read_arg<void*, 1>(call->frame),
+            gf::detail::read_arg<void*, 2>(call->frame),
+            gf::detail::read_arg<void*, 3>(call->frame),
+            gf::detail::read_arg<void*, 4>(call->frame),
+            gf::detail::read_arg<void*, 5>(call->frame),
+            gf::detail::read_arg<float, 6>(call->frame),
+            gf::detail::read_arg<void*, 7>(call->frame));
+        gf::detail::write_ret<float>(call->frame, res);
+        call->flags |= KILN_GF_CALL_ORIG_CALLED;
+        return KILN_OK;
+    }
+    return KILN_ERR_UNAVAILABLE;
+}
+void call_builder(void* raw, void* op, void* desc, float volume) {
+    KilnCallFrame frame{};
+    gf::detail::write_arg<0>(&frame, raw);
+    gf::detail::write_arg<1>(&frame, op);
+    gf::detail::write_arg<2>(&frame, desc);
+    gf::detail::write_arg<3>(&frame, volume);
+    KilnGameFuncCall call{};
+    call.size = sizeof call;
+    call.func_id = gf::tools::terrainCostBuild::kStableId;
+    call.frame = &frame;
+    auto slot = cost_slot;
+    if (slot.fn) { call.handle = slot.handle; slot.fn(&call, slot.user); }
+    if (!(call.flags & KILN_GF_CALL_CANCELLED)) vanilla_builder(raw, op, desc, volume);
+}
+float call_wrapper(void* raw, void* op, void* a2, void* a3, void* a4, void* desc, float volume, void* a7) {
+    uint64_t stack_slots[4]{};
+    KilnCallFrame frame{};
+    frame.stack = stack_slots;
+    gf::detail::write_arg<0>(&frame, raw);
+    gf::detail::write_arg<1>(&frame, op);
+    gf::detail::write_arg<2>(&frame, a2);
+    gf::detail::write_arg<3>(&frame, a3);
+    gf::detail::write_arg<4>(&frame, a4);
+    gf::detail::write_arg<5>(&frame, desc);
+    gf::detail::write_arg<6>(&frame, volume);
+    gf::detail::write_arg<7>(&frame, a7);
+    KilnGameFuncCall call{};
+    call.size = sizeof call;
+    call.func_id = gf::tools::terrainCostScale::kStableId;
+    call.frame = &frame;
+    auto slot = wrapper_slot;
+    if (slot.fn) {
+        call.handle = slot.handle;
+        slot.fn(&call, slot.user);
+        return gf::detail::read_ret<float>(&frame);
+    }
+    return vanilla_wrapper(raw, op, a2, a3, a4, desc, volume, a7);
 }
 KilnResult KILN_CALL revoke_owner(KilnOwner owner) {
     lifecycle_ok &= owner == created_owner && owner != 1 && !reported && !builder_handle && !wrapper_handle;
@@ -133,21 +240,17 @@ KilnResult KILN_CALL code_state(uintptr_t target, size_t, uint32_t* state, uint6
     *state = target == bad_state_target ? KILN_CODE_FOREIGN : live_state; *generation = 1; return KILN_OK;
 }
 KilnHooksApi hooks{};
+KilnGateFunctionsApi gf_api{};
 bool KILN_CALL feature(KilnStr) { return mapped; }
-KilnResult KILN_CALL symbol(KilnStr name, uintptr_t* out) {
-    std::string_view s(name.ptr, name.len);
-    if (s == "tools/TerrainCostBuild") *out = reinterpret_cast<uintptr_t>(&vanilla_builder);
-    else if (s == "tools/TerrainCostScale") *out = reinterpret_cast<uintptr_t>(&vanilla_wrapper);
-    else if (s == "tools/MaterialListAppend") *out = reinterpret_cast<uintptr_t>(&append);
-    else return KILN_ERR_NOT_FOUND;
-    return KILN_OK;
-}
 KilnResult KILN_CALL constant(KilnStr name, int64_t* out) {
     if (std::string_view(name.ptr, name.len) != "tools/cost.cell") return KILN_ERR_NOT_FOUND;
     *out = 0x28; return KILN_OK;
 }
 const void* KILN_CALL service(KilnStr name, uint32_t) {
-    return std::string_view(name.ptr, name.len) == "kiln.hooks" ? &hooks : nullptr;
+    const std::string_view n(name.ptr, name.len);
+    if (n == KILN_HOOKS_SERVICE) return &hooks;
+    if (n == KILN_GATE_FUNCTIONS_SERVICE) return &gf_api;
+    return nullptr;
 }
 void reset() {
     storage = {}; vanilla_builds = appends = debits = voxels = wrapper_calls = 0;
@@ -158,7 +261,7 @@ void reset() {
 }
 // An explicit engine model of payment AFTER the wrapper; ordinary/station stock never participates.
 uint32_t perform(void* desc, float volume, MaterialList& list, Material& history) {
-    float fraction = wrapper(&list, nullptr, nullptr, nullptr, nullptr, desc, volume, nullptr);
+    float fraction = call_wrapper(&list, nullptr, nullptr, nullptr, nullptr, desc, volume, nullptr);
     if (!(fraction > 0)) return 0;
     // An empty list is affordable to the real engine. Do not hide a free-edit bug in this test oracle.
     if (!list.count) { ++voxels; return 0; }
@@ -199,9 +302,12 @@ int main() {
             check(price(volume + 1, rate, n) && n == multiple + 1, "large multiple plus a real voxel");
         }
     }
-    hooks.header = {sizeof hooks, 2}; hooks.raw_detour = &raw_hook; hooks.revoke = &revoke;
+    hooks.header = {sizeof hooks, 2};
     hooks.read_original = &read_original; hooks.code_state = &code_state; hooks.revoke_owner = &revoke_owner;
-    KilnApi api{}; api.size = sizeof api; api.feature = &feature; api.symbol = &symbol; api.service = &service; api.constant = &constant;
+    gf_api.header = {sizeof gf_api, KILN_GATE_FUNCTIONS_VERSION};
+    gf_api.info = &gf_info; gf_api.subscribe = &gf_subscribe; gf_api.unsubscribe = &gf_unsubscribe;
+    gf_api.call = &gf_call; gf_api.call_original = &gf_call_original;
+    KilnApi api{}; api.size = sizeof api; api.feature = &feature; api.service = &service; api.constant = &constant;
     api.owner_create = &owner_create; api.owner_revoke = &owner_revoke;
     live_state = KILN_CODE_FOREIGN;
     check(!kiln_tools_payment_install(&api, 1) && !reported, "foreign payment code refuses installation");
@@ -240,10 +346,10 @@ int main() {
     parent_owner = false;
     check(kiln_tools_payment_install(&api, 1) && reported, "both detours install before cost is available");
     mapped = false;
-    check(!kiln_tools_payment_install(&api, 1) && !reported && builder == &vanilla_builder && wrapper == &vanilla_wrapper,
+    check(!kiln_tools_payment_install(&api, 1) && !reported && !cost_slot.fn && !wrapper_slot.fn,
           "failed requalification removes both old links");
     mapped = true; fail_wrapper_install = true;
-    check(!kiln_tools_payment_install(&api, 1) && !reported && builder == &vanilla_builder && wrapper == &vanilla_wrapper,
+    check(!kiln_tools_payment_install(&api, 1) && !reported && !cost_slot.fn && !wrapper_slot.fn,
           "second hook failure rolls back the first hook");
     fail_wrapper_install = false; live_state = KILN_CODE_MANAGED;
     check(kiln_tools_payment_install(&api, 1) && reported, "retry accepts retained managed detours");
@@ -322,19 +428,18 @@ int main() {
     fresh(); active = &policy; policy.mode = 1; bag = 2;
     check(perform(desc.data(), 16, list, history) == 1 && vanilla_builds == 1 && history.item == 999, "remove policy does not override add costs");
     active = nullptr;
-    auto saved_wrapper = wrapper; auto saved_builder = builder;
     revoke_order.clear();
     kiln_tools_payment_uninstall();
-    check(!reported && wrapper == &vanilla_wrapper && builder == &vanilla_builder && revoke_order == "WBHO",
+    check(!reported && !wrapper_slot.fn && !cost_slot.fn && revoke_order == "WBHO",
           "uninstall clears COST, revokes links in reverse order, then retires only the child owner");
     kiln_tools_payment_uninstall();
     check(!reported && revoke_order == "WBHO", "uninstall is idempotent");
     fresh(); bag = 2;
-    check(saved_wrapper(&list, nullptr, nullptr, nullptr, nullptr, desc.data(), 16, nullptr) == 1 &&
-          list.count == 1 && list.data[0].item == 999, "saved wrapper continuation remains usable after revocation");
+    check(call_wrapper(&list, nullptr, nullptr, nullptr, nullptr, desc.data(), 16, nullptr) == 1 &&
+          list.count == 1 && list.data[0].item == 999, "wrapper continuation remains usable after revocation");
     fresh();
-    saved_builder(&list, nullptr, desc.data(), 16);
-    check(list.count == 1 && list.data[0].item == 999, "saved cost continuation remains usable after revocation");
+    call_builder(&list, nullptr, desc.data(), 16);
+    check(list.count == 1 && list.data[0].item == 999, "cost continuation remains usable after revocation");
     check(kiln_tools_payment_install(&api, 1) && reported, "uninstall then reinstall accepts retained managed detours");
     kiln_tools_payment_uninstall();
     check(lifecycle_ok && owners_created == owners_retired, "all child owners are retired without touching the parent");

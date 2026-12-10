@@ -40,32 +40,18 @@ struct CreateDesc {
 };
 static_assert(sizeof(EntityRef) == 24 && sizeof(CreateDesc) == 48 && offsetof(CreateDesc, flags) == 44 &&
               sizeof(ComponentDesc) == 24);
-using ConvertFn = Result8*(__fastcall*)(Result8*, void*, const void*, uint8_t, void*, void*, EntityRef*);
-using WriteFn = void(__fastcall*)(void*, const void*);
-using ReadFn = void(__fastcall*)(void*, void*);
-using WriteTickFn = PtrSize*(__fastcall*)(PtrSize*, uintptr_t, uint32_t, uint32_t);
 struct ItemTraits {
     uint16_t max_stack = 0;
     uint8_t category = 0, equip = 0;
     bool pide = false;
 };
 bool item_traits(void* registry, uint32_t item, ItemTraits*);
-using RebuildFn = uint32_t(__fastcall*)(const void*, uint32_t, const void*, const void*);
 // items/CreateEntity is the World wrapper (client 0x984e50, server 0x620ce0): mov r8, rdx; add rcx, world.storage;
 // mov edx, [.rdata 0]; xor r9d, r9d; jmp spawn/CreateEntity(storage, 0, desc, nullptr). Handed the entity storage, the
 // game reads world + 2 * world.storage, past the end of the 0x15fd3c0-byte World: the access violation of #135.
-using CreateFn = uint32_t(__fastcall*)(uintptr_t world, const CreateDesc*);
 // spawn/DestroyEntity takes the entity storage itself (lea rdi, [rcx + storage.entities]).
-using DestroyFn = uint8_t(__fastcall*)(void* storage, uint32_t, uint8_t, uint8_t);
 struct EngineStorage {
     Layout layout{};
-    ConvertFn convert = nullptr;
-    WriteFn write = nullptr;
-    ReadFn read = nullptr;
-    WriteTickFn tick_write = nullptr;
-    RebuildFn rebuild = nullptr;
-    CreateFn create = nullptr;
-    DestroyFn destroy = nullptr;
     bool (*structural_gate)() = nullptr;
     uintptr_t (*server_world)() = nullptr; // the live server World: create_holder hands the game only this one
 };

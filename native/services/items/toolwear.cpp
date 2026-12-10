@@ -17,11 +17,11 @@
 #include <cstring>
 
 #include "engine.h"
+#include "game_functions/items.g.h"
+#include "game_functions/world.g.h"
 #include "instances.h"
 #include "kiln_api.h"
-#include "kiln_hook.hpp"
 #include "services/kiln_caps.h"
-#include "services/kiln_hooks.h"
 #include "services/kiln_world.h"
 #include "xfer.h"
 #include "../../core/src/gate_events.h"
@@ -33,10 +33,30 @@ uint64_t current_step();
 namespace kitems::toolwear {
 namespace {
 
+namespace gf = kiln::gate::functions;
+
 State g;  // static storage: the queue is large
-kiln::RawHook g_item_hook, g_delta_hook;
-kiln::MidHook2 g_spawn_hook;
 thread_local Frame t_frame;
+thread_local bool t_tw_gf_faulted = false;
+
+constexpr size_t kCallDepth = 4;
+struct HitSlot {
+    uint32_t item_entity = 0;
+    void* env = nullptr;
+    HitPending pending{};
+};
+struct DeltaSlot {
+    void* durability = nullptr;
+    void* env = nullptr;
+    Frame active{};
+    bool ours = false;
+};
+thread_local HitSlot t_hit_stack[kCallDepth];
+thread_local size_t t_hit_depth = 0;
+thread_local size_t t_hit_overflow = 0;
+thread_local DeltaSlot t_delta_stack[kCallDepth];
+thread_local size_t t_delta_depth = 0;
+thread_local size_t t_delta_overflow = 0;
 
 const KilnApi* g_api = nullptr;
 uint64_t g_owner = 0;
@@ -75,28 +95,55 @@ void fault() {
 
 int32_t guarded_hit_before(uintptr_t caller, uint64_t dur_write, uint32_t actor, uint32_t item_entity, int32_t delta, wear::WearEnv* env,
                            HitPending* p) {
+    const bool prev_fault = t_tw_gf_faulted;
+    t_tw_gf_faulted = false;
+    int32_t out = delta;
+    bool seh_ok = false;
     __try {
-        return hit_before(g, caller, dur_write, actor, item_entity, delta, env, p);
+        out = hit_before(g, caller, dur_write, actor, item_entity, delta, env, p);
+        seh_ok = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        seh_ok = false;
+    }
+    const bool gf_fault = t_tw_gf_faulted;
+    t_tw_gf_faulted = prev_fault;
+    if (!seh_ok || gf_fault) {
         *p = HitPending{};
         fault();
         return delta;
     }
+    return out;
 }
 
 void guarded_hit_after(const HitPending* p, uint64_t dur_write, wear::WearEnv* env) {
+    const bool prev_fault = t_tw_gf_faulted;
+    t_tw_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         hit_after(g, *p, dur_write, env);
+        seh_ok = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        fault();
+        seh_ok = false;
     }
+    const bool gf_fault = t_tw_gf_faulted;
+    t_tw_gf_faulted = prev_fault;
+    if (!seh_ok || gf_fault) fault();
 }
 
 void guarded_spawn_before(SpawnRegs* r, Frame* f) {
     const uintptr_t asked = r->r8;
+    const bool prev_fault = t_tw_gf_faulted;
+    t_tw_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         spawn_before(g, *r, f);
+        seh_ok = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        seh_ok = false;
+    }
+    const bool gf_fault = t_tw_gf_faulted;
+    t_tw_gf_faulted = prev_fault;
+    if (!seh_ok || gf_fault) {
         r->r8 = asked;
         *f = Frame{};
         fault();
@@ -104,19 +151,39 @@ void guarded_spawn_before(SpawnRegs* r, Frame* f) {
 }
 
 bool guarded_delta_before(Frame* f, void* durability, uint32_t notify_actor, wear::WearEnv* env) {
+    const bool prev_fault = t_tw_gf_faulted;
+    t_tw_gf_faulted = false;
+    bool ours = false;
+    bool seh_ok = false;
     __try {
-        return delta_before(f, durability, notify_actor, env);
+        ours = delta_before(f, durability, notify_actor, env);
+        seh_ok = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        seh_ok = false;
+    }
+    const bool gf_fault = t_tw_gf_faulted;
+    t_tw_gf_faulted = prev_fault;
+    if (!seh_ok || gf_fault) {
         *f = Frame{};
         fault();
         return false;
     }
+    return ours;
 }
 
 void guarded_delta_after(Frame* f, void* durability) {
+    const bool prev_fault = t_tw_gf_faulted;
+    t_tw_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         delta_after(g, f, durability);
+        seh_ok = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        seh_ok = false;
+    }
+    const bool gf_fault = t_tw_gf_faulted;
+    t_tw_gf_faulted = prev_fault;
+    if (!seh_ok || gf_fault) {
         *f = Frame{};
         fault();
     }
@@ -124,52 +191,111 @@ void guarded_delta_after(Frame* f, void* durability) {
 
 // ---- the hooks --------------------------------------------------------------------------------------------------------
 
-void __fastcall on_wear_item(uint64_t dur_write, uint64_t skills_read, uint32_t actor, uint32_t item_entity, int32_t delta, wear::WearEnv* env) {
-    const uintptr_t caller = g_item_hook.caller();  // first: the registry knows the game's return address until the next call
-    HitPending p;
-    int32_t pass = delta;
+void on_wear_item_before(gf::items::wearItem::BeforeEvent& ev) {
+    if (ev.cancelled()) return;
+    HitPending p{};
     if (g.on.load(std::memory_order_acquire)) {
         seen_thread();
-        pass = guarded_hit_before(caller, dur_write, actor, item_entity, delta, env, &p);
+        ev.delta = guarded_hit_before(ev.caller(), ev.durabilityWrite, ev.actor, ev.itemEntity, ev.delta,
+                                      static_cast<wear::WearEnv*>(ev.env), &p);
     }
-    g_item_hook.original<wear::WearItemFn>()(dur_write, skills_read, actor, item_entity, pass, env);
-    if (p.applied) guarded_hit_after(&p, dur_write, env);
+    if (t_hit_overflow > 0 || t_hit_depth >= kCallDepth) {
+        ++t_hit_overflow;
+    } else {
+        t_hit_stack[t_hit_depth++] = HitSlot{ev.itemEntity, ev.env, p};
+    }
 }
 
-void on_spawn_call(KilnRegisters& r) {
+void on_wear_item_after(gf::items::wearItem::AfterEvent& ev) {
+    if (t_hit_overflow > 0) {
+        --t_hit_overflow;
+        return;
+    }
+    if (t_hit_depth == 0) return;
+    const HitSlot& top = t_hit_stack[t_hit_depth - 1];
+    if (top.item_entity != ev.itemEntity || top.env != ev.env) return;
+    --t_hit_depth;
+    const HitPending p = t_hit_stack[t_hit_depth].pending;
+    t_hit_stack[t_hit_depth] = HitSlot{};
+    if (!ev.cancelled() && p.applied) guarded_hit_after(&p, ev.durabilityWrite, static_cast<wear::WearEnv*>(ev.env));
+}
+
+void on_spawn_call(gf::items::actorSpawnUpdate::tap_spawnWearCall::ModifyEvent& ev) {
     if (!g.on.load(std::memory_order_acquire)) return;
     seen_thread();
-    SpawnRegs s{r.rcx, r.rdx, r.r8, r.r9, r.r12, r.r14, r.rbp, r.rsp};
+    SpawnRegs s{reinterpret_cast<uintptr_t>(ev.durability), 0, static_cast<uint32_t>(ev.delta), ev.actor,
+                reinterpret_cast<uintptr_t>(ev.programCtx), ev.durAccessor, reinterpret_cast<uintptr_t>(ev.frameBase),
+                reinterpret_cast<uintptr_t>(ev.stackPtr)};
     guarded_spawn_before(&s, &t_frame);
-    r.r8 = s.r8;  // the only register a rule changes: -1 or -cost, as a 32-bit value
+    ev.delta = static_cast<int32_t>(static_cast<uint32_t>(s.r8));  // the only register a rule changes: -1 or -cost, as a 32-bit value
 }
 
-void __fastcall on_wear_delta(void* durability, const void* skills, int32_t delta, uint32_t notify_actor, wear::WearEnv* env) {
+void on_wear_delta_before(gf::items::wearDelta::BeforeEvent& ev) {
+    if (ev.cancelled()) return;
     if (g.on.load(std::memory_order_acquire)) seen_thread();  // also the calls it only passes on (the torch's burndown runs on workers)
     Frame active = t_frame;
-    const bool ours = active.armed && guarded_delta_before(&t_frame, durability, notify_actor, env);
-    g_delta_hook.original<wear::WearDeltaFn>()(durability, skills, delta, notify_actor, env);
-    if (ours) guarded_delta_after(&active, durability);
+    const bool ours = active.armed && guarded_delta_before(&t_frame, ev.durability, ev.notifyActor, static_cast<wear::WearEnv*>(ev.env));
+    if (t_delta_overflow > 0 || t_delta_depth >= kCallDepth) {
+        ++t_delta_overflow;
+    } else {
+        t_delta_stack[t_delta_depth++] = DeltaSlot{ev.durability, ev.env, active, ours};
+    }
+}
+
+void on_wear_delta_after(gf::items::wearDelta::AfterEvent& ev) {
+    if (t_delta_overflow > 0) {
+        --t_delta_overflow;
+        return;
+    }
+    if (t_delta_depth == 0) return;
+    const DeltaSlot& top = t_delta_stack[t_delta_depth - 1];
+    if (top.durability != ev.durability || top.env != ev.env) return;
+    --t_delta_depth;
+    DeltaSlot slot = t_delta_stack[t_delta_depth];
+    t_delta_stack[t_delta_depth] = DeltaSlot{};
+    if (!ev.cancelled() && slot.ours) guarded_delta_after(&slot.active, ev.durability);
 }
 
 // ---- Ops over the item service's engine ---------------------------------------------------------------------------------
 
-void* op_job_storage(void* job) { return E.job_storage(job); }
+void* op_job_storage(void* job) {
+    const auto r = gf::items::jobStorage::call(g_owner, job);
+    if (r.status == KILN_GF_ERR_FAULTED) t_tw_gf_faulted = true;
+    return r.ok() ? r.value : nullptr;
+}
 Slice* op_read_other(Slice* out, void* storage, uint64_t accessor, uint32_t entity) {
     PtrSize ps{};
-    E.read_other(&ps, storage, accessor, entity);
-    out->ptr = ps.ptr;
-    out->size = ps.size;
+    const auto r = gf::world::readOther::call(g_owner, &ps, storage, accessor, entity);
+    if (r.status == KILN_GF_ERR_FAULTED) t_tw_gf_faulted = true;
+    if (r.ok()) {
+        out->ptr = ps.ptr;
+        out->size = ps.size;
+    } else {
+        out->ptr = nullptr;
+        out->size = 0;
+    }
     return out;
 }
-void op_iter_begin(void* ctx, uint64_t* iter, uint32_t size) { E.iter_begin(ctx, iter, size); }
-uint16_t* op_component_map_find(void* map, const uint32_t* hash) { return E.component_map_find(map, hash); }
+void op_iter_begin(void* ctx, uint64_t* iter, uint32_t size) {
+    const auto r = gf::world::iterBegin::call(g_owner, ctx, iter, size);
+    if (r.status == KILN_GF_ERR_FAULTED) t_tw_gf_faulted = true;
+}
+uint16_t* op_component_map_find(void* map, const uint32_t* hash) {
+    const auto r = gf::items::componentMapFind::call(g_owner, map, hash);
+    if (r.status == KILN_GF_ERR_FAULTED) t_tw_gf_faulted = true;
+    return r.ok() ? static_cast<uint16_t*>(r.value) : nullptr;
+}
 uintptr_t op_server_world() { return g_api->server_world(); }
 bool op_capture(uint32_t entity, uint32_t item, uint64_t step, uint32_t* stamp, uint64_t* epoch) {
     return instances_capture(entity, item, step, stamp, epoch);
 }
 uint64_t op_step() { return current_step(); }
-int op_max_index(void* attributes) { return wear::attribute_index(attributes, E.attr_durability_max); }
+int op_max_index(void* attributes) {
+    bool faulted = false;
+    const int idx = wear::attribute_index(attributes, E.attr_durability_max, &faulted);
+    if (faulted) t_tw_gf_faulted = true;
+    return idx;
+}
 
 void off(uint32_t reason, const char* why) {
     g.on.store(false, std::memory_order_release);
@@ -193,7 +319,8 @@ bool install(const KilnApi* api, uint64_t owner) {
         std::snprintf(g_why, sizeof g_why, "%s", f.why);  // wear::resolve said so and lowered the row
         return false;
     }
-    if (!E.job_storage || !E.read_other || !E.iter_begin || !E.component_map_find || !E.attr_find || !E.instances_ok) {
+    if (!gf::items::jobStorage::is_resolved() || !gf::world::readOther::is_resolved() || !gf::world::iterBegin::is_resolved() ||
+        !gf::items::componentMapFind::is_resolved() || !gf::items::attrFind::is_resolved() || !E.instances_ok) {
         off(KILN_CAP_REASON_SYMBOL_MISSING, "the item service's reads or item instances are not available on this build");
         return false;
     }
@@ -227,18 +354,27 @@ bool activate() {
     // Called only by define on the authoritative tick, before its rule becomes visible to workers.
     if (!g.on.load(std::memory_order_acquire)) return false;
     if (g_installed.load(std::memory_order_acquire)) return true;
-    const auto* api = g_api;
     const auto owner = g_owner;
-    const wear::Facts& f = wear::facts();
     // The observing detour first: were a later hook to fail, a WearDelta detour that only looks changes nothing.
-    if (!g_delta_hook.install(api, owner, reinterpret_cast<uintptr_t>(f.wear_delta), reinterpret_cast<void*>(&on_wear_delta), "items/toolwear-delta") ||
-        !g_item_hook.install(api, owner, reinterpret_cast<uintptr_t>(f.wear_item), reinterpret_cast<void*>(&on_wear_item), "items/toolwear-item") ||
-        !g_spawn_hook.install<KilnRegisters>(api, owner, f.spawn_call, &on_spawn_call, "items/toolwear-spawn")) {
-        g_item_hook.revoke();
-        g_delta_hook.revoke();
+    // Local subscriptions auto-unsubscribe if any subsequent subscription fails.
+    auto s_delta_after = gf::items::wearDelta::after(owner, &on_wear_delta_after, 0, 0, "items/toolwear-delta-after");
+    auto s_delta_before = s_delta_after.ok() ? gf::items::wearDelta::before(owner, &on_wear_delta_before, 0, 0, "items/toolwear-delta-before")
+                                             : gf::Subscription{};
+    auto s_item_after = s_delta_before.ok() ? gf::items::wearItem::after(owner, &on_wear_item_after, 0, 0, "items/toolwear-item-after")
+                                            : gf::Subscription{};
+    auto s_item_before = s_item_after.ok() ? gf::items::wearItem::before(owner, &on_wear_item_before, 0, 0, "items/toolwear-item-before")
+                                           : gf::Subscription{};
+    auto s_spawn = s_item_before.ok() ? gf::items::actorSpawnUpdate::tap_spawnWearCall::modify(owner, &on_spawn_call, 0, 0, "items/toolwear-spawn")
+                                      : gf::Subscription{};
+    if (!s_spawn.ok()) {
         off(KILN_CAP_REASON_FAULTED, "a hook of the durability debit could not be placed (kiln.log has the hook registry's reason)");
         return false;
     }
+    s_delta_after.detach();
+    s_delta_before.detach();
+    s_item_after.detach();
+    s_item_before.detach();
+    s_spawn.detach();
     g_installed.store(true, std::memory_order_release);
     items_log(KILN_LOG_INFO, "tool wear: hooks in (WearItem at the weapon site, the projectile spawn's debit, WearDelta observed)");
     return true;

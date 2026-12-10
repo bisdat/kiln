@@ -3,6 +3,8 @@
 #include "../internal.h"
 #include "../voxel_tasks.h"
 #include "../block_runtime.h"
+#include "game_functions/build.g.h"
+#include "services/game_functions_core.h"
 #include "services/kiln_caps.h"
 #include <map>
 #include <cstdio>
@@ -51,17 +53,6 @@ uint32_t fnv1a(std::string_view s,uint32_t h){for(unsigned char c:s)h=(h^c)*0x01
 void set_detail(const char* format,...){char b[256];va_list args;va_start(args,format);std::vsnprintf(b,sizeof b,format,args);va_end(args);detail=b;}
 void detail_copy(char* out,size_t n){std::snprintf(out,n,"%s",detail.c_str());}
 bool seh_copy(void* dst,const void* src,size_t n){if(src==base_list && !readable_bases)return false;std::memcpy(dst,src,n);return true;}
-bool seh_read(uintptr_t,ReadRequest* r,uintptr_t,bool* ok){size_t j=0;
-    for(uint32_t z=0;z<r->dims[2];++z)for(uint32_t y=0;y<r->dims[1];++y)for(uint32_t x=0;x<r->dims[0];++x)
-        r->data[j++]=r->origin[0]<0 || r->origin[1]<0 || r->origin[2]<0 ||
-            r->origin[0]+x>=16 || r->origin[1]+y>=16 || r->origin[2]+z>=16?0:
-            cells[at(r->origin[0]+x,r->origin[1]+y,r->origin[2]+z)];
-    *ok=ready_ok && commits!=unavailable_after_commit && r->origin[0]!=unavailable_x;return true;
-}
-bool seh_ready(uintptr_t,uintptr_t,float*,bool* ok){*ok=ready_ok;return true;}
-// fail_commit = n: the n-th commit from now faults (the writer's SEH guard caught it)
-bool seh_write(Fns::WriteFn f,uintptr_t w,CellSpan* s,const uint32_t* d,const int32_t* o,unsigned long*){
-    if(fail_commit>0 && --fail_commit==0)return false;f(w,s,d,o);return true;}
 bool regions_lifecycle_safe(){return true;}
 int keeps=0,kept_before=0;
 void regions_keep(const int32_t*,const uint32_t*){++keeps;}
@@ -86,7 +77,28 @@ int main(){
     uint32_t initialized=1,level[4]={256,256,1,1};uintptr_t store=123;
     std::memcpy(editor+0x14,&initialized,4);std::memcpy(editor+0x40+6*40,level,sizeof level);std::memcpy(editor+0x220,&store,sizeof store);
     wrapper[1]=reinterpret_cast<uintptr_t>(editor);grid_data[0]=reinterpret_cast<uintptr_t>(wrapper);
-    grid_data[1]=kb::fn.grid_read=123;grid_data[3]=kb::fn.grid_ready=456;kb::fn.write=&native_write;
+    grid_data[1]=kb::fn.grid_read=123;grid_data[3]=kb::fn.grid_ready=456;
+    namespace gf=kiln::gate::functions;
+    kiln::gate::GameFunctionsEnv env{};
+    env.side=KILN_SIDE_SERVER;
+    env.resolve_symbol=[](void*,std::string_view,uintptr_t* out)->bool{*out=0x1000;return true;};
+    kiln::gate::GameFunctionsCore gf_core(env);
+    const auto* gft=gf_core.table();
+    gf::bind(gft);
+    auto f_read=gf::build::voxelGridRead::set_fake(gft,[](void* reqp,void*)->bool{
+        auto* r=static_cast<kb::ReadRequest*>(reqp);size_t j=0;
+        for(uint32_t z=0;z<r->dims[2];++z)for(uint32_t y=0;y<r->dims[1];++y)for(uint32_t x=0;x<r->dims[0];++x)
+            r->data[j++]=r->origin[0]<0 || r->origin[1]<0 || r->origin[2]<0 ||
+                r->origin[0]+x>=16 || r->origin[1]+y>=16 || r->origin[2]+z>=16?0:
+                cells[at(r->origin[0]+x,r->origin[1]+y,r->origin[2]+z)];
+        return ready_ok && commits!=unavailable_after_commit && r->origin[0]!=unavailable_x;
+    });
+    auto f_ready=gf::build::voxelGridReady::set_fake(gft,[](void*,void*)->bool{return ready_ok;});
+    auto f_write=gf::build::voxelWrite::set_fake(gft,[](void* w,void* s,const void* d,const void* o)->KilnResult{
+        if(fail_commit>0 && --fail_commit==0)return KILN_GF_ERR_FAULTED;
+        native_write(reinterpret_cast<uintptr_t>(w),s,static_cast<const uint32_t*>(d),static_cast<const int32_t*>(o));
+        return KILN_OK;
+    });
     KilnBuildWrite w{};w.size=sizeof w;w.origin[0]=w.origin[1]=w.origin[2]=4;w.dims[0]=w.dims[1]=w.dims[2]=1;
     KilnVoxel value=KILN_VOXEL_MAKE(2,255);w.cells=&value;w.actor=42;w.flags=KILN_BUILD_F_RESPECT_ZONES;
     KilnBuildResult r{};r.size=sizeof r;
@@ -230,5 +242,6 @@ int main(){
     reports=cap_reports;kb::block_caps();check(cap_reports==reports,"replacement session settles without per-tick reports");
     kb::F.read=false;fail_report=true;kb::block_caps();reports=cap_reports;kb::block_caps();
     check(cap_reports==reports+1 && cap_rows["build.block_info"].second==KILN_BUILD_BLOCK_SYMBOL_MISSING,"failed capability report is retried, not cached as delivered");
+    f_read.reset();f_ready.reset();f_write.reset();gf::bind(nullptr);
     std::printf("block writer: %d passed, %d failed\n",total-failed,failed);return failed?1:0;
 }

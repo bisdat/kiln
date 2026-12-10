@@ -1,94 +1,120 @@
 // SPDX-License-Identifier: MIT
 // gate: binder worldState (kiln.build's engine side of the terrain action: break_box)
-// Qualified material lookup calls and copies, isolated from C++ destructors for Windows SEH.
+// Qualified material lookup calls via kiln.gate.functions and SEH-guarded memory copies.
 #include <windows.h>
 #include <cstring>
 #include "block_runtime.h"
 #include "drop_fields.h"
+#include "game_functions/build.g.h"
+#include "game_functions/tools.g.h"
 namespace kb {
 namespace {
+namespace gf = kiln::gate::functions;
 template<class T> T field(const uint8_t* h,size_t offset) { T v{};std::memcpy(&v,h+offset,sizeof v);return v; }
 struct BaseSpan {void* data;uint64_t count;};
-}
-int block_base_brick(const BlockBaseFunctions& f,uintptr_t editor,const int32_t brick[3],KilnVoxel out[512]) {
-    if(!editor || !brick || !out || !f.acquire || !f.seek || !f.decode || !f.release || brick[0]<0 || brick[2]<0)return 0;
-    if(brick[1]<0){for(size_t i=0;i<512;++i)out[i]=0xff01;return 1;}
-    alignas(16) uint8_t h[0xa0]{};bool acquired=false;int result=0;
-    using Acquire=void* (*)(void*,uintptr_t,uint32_t,uint64_t);
-    using Seek=uint8_t (*)(void*,uint32_t);
-    using Decode=void* (*)(void*,BaseSpan*,BaseSpan*);
-    using Release=void (*)(uintptr_t,uint32_t);
+bool seh_read_uniform(const uint8_t* h,uint8_t* material,uint8_t* fill,bool* has_material) {
     __try {
-        __try {
-            reinterpret_cast<Acquire>(f.acquire)(h,editor,6,static_cast<uint32_t>(brick[0]) | (static_cast<uint64_t>(static_cast<uint32_t>(brick[2]))<<32));
-            acquired=true;
-            if(h[0x90] && field<uintptr_t>(h,0x20)) {
-                if(!reinterpret_cast<Seek>(f.seek)(h+0x30,static_cast<uint32_t>(brick[1]))) {
-                    std::memset(out,0,512*sizeof *out);result=1;
-                }else if(h[0x80]) {
-                    const auto* mp=field<const uint8_t*>(h,0x68);const auto* fp=field<const uint8_t*>(h,0x70);
-                    if(mp){const uint8_t m=*mp,fill=fp?*fp:(m?255:0);const auto v=KILN_VOXEL_MAKE(m,fill);
-                        for(size_t i=0;i<512;++i)out[i]=v;result=1;}
-                }else {
-                    auto* begin=field<uint8_t*>(h,0x50);const auto end=field<uint32_t>(h,0x60),size=field<uint32_t>(h,0x88);
-                    const auto address=reinterpret_cast<uintptr_t>(begin);
-                    if(begin && size && size<=end && address<=UINTPTR_MAX-end) {
-                        BaseSpan dst{out,512},src{reinterpret_cast<void*>(address+end-size),size};uint8_t decoded[8]{};
-                        reinterpret_cast<Decode>(f.decode)(decoded,&dst,&src);result=decoded[0]==0?1:0;
-                    }
-                }
-            }
-        }__except(EXCEPTION_EXECUTE_HANDLER){result=-1;}
-    }__finally {
-        // A returned acquire owns both a loader reference and a world lock. Release in that order, even when not ready.
-        // A fault INSIDE acquire has no proven loader unwind: do not pretend published bytes prove full ownership.
-        if(acquired) {
-            __try {
-                if(field<uintptr_t>(h,0x20))reinterpret_cast<Release>(f.release)(field<uintptr_t>(h,0x10),field<uint32_t>(h,0x18));
-            }__except(EXCEPTION_EXECUTE_HANDLER){result=-1;}
-            __try {
-                auto* lock=field<volatile LONG*>(h,0);const auto mode=field<uint8_t>(h,8);
-                if(lock && mode==1)InterlockedDecrement(lock);
-                else if(lock && mode==2)InterlockedExchangeAdd(lock,0x7fff0000);
-            }__except(EXCEPTION_EXECUTE_HANDLER){result=-1;}
-        }
-    }
-    return result;
-}
-bool block_damage_read(uintptr_t function,uintptr_t store,const int32_t cell[3],uint8_t* out) {
-    if(!function || !store || !cell || !out || cell[0]<0 || cell[1]<0 || cell[2]<0)return false;
-    using Fn=uint8_t (*)(uintptr_t,const uint32_t*);
-    const uint32_t c[3]={static_cast<uint32_t>(cell[0]),static_cast<uint32_t>(cell[1]),static_cast<uint32_t>(cell[2])};
-    __try{*out=reinterpret_cast<Fn>(function)(store,c);return true;}__except(EXCEPTION_EXECUTE_HANDLER){return false;}
-}
-bool block_damage_apply(uintptr_t function,uintptr_t store,int64_t now,uint32_t tick,const int32_t cell[3],uint8_t amount,uint8_t* out) {
-    if(!function || !store || !cell || !out || now<0 || now>INT64_MAX-20000000000LL ||
-       tick==UINT32_MAX || cell[0]<0 || cell[1]<0 || cell[2]<0)return false;
-    using Fn=uint8_t (*)(uintptr_t,int64_t,uint32_t,const uint32_t*,uint8_t);
-    const uint32_t c[3]={static_cast<uint32_t>(cell[0]),static_cast<uint32_t>(cell[1]),static_cast<uint32_t>(cell[2])};
-    __try{*out=reinterpret_cast<Fn>(function)(store,now,tick,c,amount);return true;}__except(EXCEPTION_EXECUTE_HANDLER){return false;}
-}
-bool block_drop_read(uintptr_t function,uintptr_t registry,uint8_t id,const DropFields& layout,uint8_t guid[16],int32_t* rate) {
-    if(!function || !registry || !layout.valid)return false;
-    using Lookup=const uint8_t* (*)(uintptr_t,uint8_t);
-    __try {
-        const auto* config=reinterpret_cast<Lookup>(function)(registry,id);
-        const auto base=reinterpret_cast<uintptr_t>(config);
-        if(!base || base>UINTPTR_MAX-layout.bytes)return false;
-        return copy_drop_fields(layout,config,layout.bytes,guid,rate);
+        const auto* mp=field<const uint8_t*>(h,0x68);
+        const auto* fp=field<const uint8_t*>(h,0x70);
+        if(!mp){*has_material=false;return true;}
+        *has_material=true;
+        *material=*mp;
+        *fill=fp?*fp:(*material?255:0);
+        return true;
     }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
 }
-bool block_config_read(uintptr_t function,uintptr_t registry,uint8_t id,int64_t hardness_offset,
-                       int64_t health_offset,int32_t* hardness,int32_t* health) {
-    if(!function || !registry || !hardness || !health || hardness_offset!=0x14 || health_offset!=0x1c)return false;
-    using Lookup=const uint8_t* (*)(uintptr_t,uint8_t);
+bool seh_unlock_column(const uint8_t* h) {
     __try {
-        const auto* cfg=reinterpret_cast<Lookup>(function)(registry,id);
+        auto* lock=field<volatile LONG*>(h,0);const auto mode=field<uint8_t>(h,8);
+        if(lock && mode==1)InterlockedDecrement(lock);
+        else if(lock && mode==2)InterlockedExchangeAdd(lock,0x7fff0000);
+        return true;
+    }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
+}
+bool seh_copy_drop(const DropFields& layout,const void* config,uint8_t guid[16],int32_t* rate) {
+    __try {
+        const auto base=reinterpret_cast<uintptr_t>(config);
+        if(!base || base>UINTPTR_MAX-layout.bytes)return false;
+        return copy_drop_fields(layout,static_cast<const uint8_t*>(config),layout.bytes,guid,rate);
+    }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
+}
+bool seh_read_config(const void* config,int64_t hardness_offset,int64_t health_offset,int32_t* hardness,int32_t* health) {
+    __try {
+        const auto* cfg=static_cast<const uint8_t*>(config);
         if(!cfg)return false;
         const uint8_t h=cfg[hardness_offset];int32_t hp=0;
         std::memcpy(&hp,cfg+health_offset,sizeof hp);
         if(h>5 || hp<0)return false;
         *hardness=h;*health=hp;return true;
     }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
+}
+}
+int block_base_brick(uintptr_t editor,const int32_t brick[3],KilnVoxel out[512],KilnOwner owner) {
+    if(!editor || !brick || !out || brick[0]<0 || brick[2]<0)return 0;
+    if(!gf::build::baseColumnAcquire::is_resolved() || !gf::build::baseColumnSeekBrick::is_resolved() ||
+       !gf::build::baseBrickDecode::is_resolved() || !gf::build::baseColumnRelease::is_resolved())return 0;
+    if(brick[1]<0){for(size_t i=0;i<512;++i)out[i]=0xff01;return 1;}
+    alignas(16) uint8_t h[0xa0]{};
+    const uint64_t packed_xz=static_cast<uint32_t>(brick[0]) | (static_cast<uint64_t>(static_cast<uint32_t>(brick[2]))<<32);
+    const auto acq=gf::build::baseColumnAcquire::call(owner,h,reinterpret_cast<void*>(editor),6u,packed_xz);
+    if(!acq.ok())return -1;  // Fault inside acquire has no proven loader unwind: do not release.
+    int result=0;
+    if(h[0x90] && field<uintptr_t>(h,0x20)) {
+        const auto seek=gf::build::baseColumnSeekBrick::call(owner,h+0x30,static_cast<uint32_t>(brick[1]));
+        if(!seek.ok()) {
+            result=-1;
+        }else if(!seek.value) {
+            std::memset(out,0,512*sizeof *out);result=1;
+        }else if(h[0x80]) {
+            uint8_t m=0,fill=0;bool has_mat=false;
+            if(!seh_read_uniform(h,&m,&fill,&has_mat))result=-1;
+            else if(has_mat){const auto v=KILN_VOXEL_MAKE(m,fill);for(size_t i=0;i<512;++i)out[i]=v;result=1;}
+        }else {
+            auto* begin=field<uint8_t*>(h,0x50);const auto end=field<uint32_t>(h,0x60),size=field<uint32_t>(h,0x88);
+            const auto address=reinterpret_cast<uintptr_t>(begin);
+            if(begin && size && size<=end && address<=UINTPTR_MAX-end) {
+                BaseSpan dst{out,512},src{reinterpret_cast<void*>(address+end-size),size};uint8_t decoded[8]{};
+                const auto dec=gf::build::baseBrickDecode::call(owner,decoded,&dst,&src);
+                result=!dec.ok()?-1:(decoded[0]==0?1:0);
+            }
+        }
+    }
+    // A returned acquire owns both a loader reference and a world lock. Release in that order, even when not ready.
+    if(field<uintptr_t>(h,0x20)) {
+        const auto rel=gf::build::baseColumnRelease::call(owner,reinterpret_cast<void*>(field<uintptr_t>(h,0x10)),field<uint32_t>(h,0x18));
+        if(!rel.ok())result=-1;
+    }
+    if(!seh_unlock_column(h))result=-1;
+    return result;
+}
+bool block_damage_read(uintptr_t store,const int32_t cell[3],uint8_t* out,KilnOwner owner) {
+    if(!store || !cell || !out || cell[0]<0 || cell[1]<0 || cell[2]<0)return false;
+    const uint32_t c[3]={static_cast<uint32_t>(cell[0]),static_cast<uint32_t>(cell[1]),static_cast<uint32_t>(cell[2])};
+    const auto res=gf::build::voxelDamageGet::call(owner,reinterpret_cast<void*>(store),c);
+    if(!res.ok())return false;
+    *out=res.value;return true;
+}
+bool block_damage_apply(uintptr_t store,int64_t now,uint32_t tick,const int32_t cell[3],uint8_t amount,uint8_t* out,KilnOwner owner) {
+    if(!store || !cell || !out || now<0 || now>INT64_MAX-20000000000LL ||
+       tick==UINT32_MAX || cell[0]<0 || cell[1]<0 || cell[2]<0)return false;
+    const uint32_t c[3]={static_cast<uint32_t>(cell[0]),static_cast<uint32_t>(cell[1]),static_cast<uint32_t>(cell[2])};
+    const auto res=gf::build::voxelDamageAdd::call(owner,reinterpret_cast<void*>(store),now,tick,c,amount);
+    if(!res.ok())return false;
+    *out=res.value;return true;
+}
+bool block_drop_read(bool is_building,uintptr_t registry,uint8_t id,const DropFields& layout,uint8_t guid[16],int32_t* rate,KilnOwner owner) {
+    if(!registry || !layout.valid)return false;
+    const auto res=is_building?gf::build::buildingConfigFind::call(owner,reinterpret_cast<void*>(registry),id)
+                              :gf::tools::terrainConfigLookup::call(owner,reinterpret_cast<void*>(registry),id);
+    if(!res.ok() || !res.value)return false;
+    return seh_copy_drop(layout,res.value,guid,rate);
+}
+bool block_config_read(bool is_building,uintptr_t registry,uint8_t id,int64_t hardness_offset,
+                       int64_t health_offset,int32_t* hardness,int32_t* health,KilnOwner owner) {
+    if(!registry || !hardness || !health || hardness_offset!=0x14 || health_offset!=0x1c)return false;
+    const auto res=is_building?gf::build::buildingConfigFind::call(owner,reinterpret_cast<void*>(registry),id)
+                              :gf::tools::terrainConfigLookup::call(owner,reinterpret_cast<void*>(registry),id);
+    if(!res.ok() || !res.value)return false;
+    return seh_read_config(res.value,hardness_offset,health_offset,hardness,health);
 }
 }

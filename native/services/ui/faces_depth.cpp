@@ -28,7 +28,7 @@
 #include <mutex>
 
 #include "faces.h"
-#include "kiln_hook.hpp"
+#include "game_functions/render.g.h"
 #include "ui.h"
 #include "vk_work_gate.h"
 
@@ -36,18 +36,21 @@ namespace {
 
 using kfaces::TapLayout;
 
-using DeclareFn = void (*)(void* ctx, const void* handle, uint8_t kind, const uint64_t* use);
-using FlushFn = void (*)(void* ctx, uint64_t mask);
-using AllocFn = uint8_t* (*)(void* allocator);
-using ResolveFn = void* (*)(const void* handle);
-
 TapLayout L;
-DeclareFn g_declare = nullptr;
-FlushFn g_flush = nullptr;
-AllocFn g_alloc = nullptr;
-ResolveFn g_resolve = nullptr;
-uintptr_t g_record_at = 0, g_exec_at = 0;
-kiln::RawHook h_record, h_exec;
+struct FacesDepthSubs {
+    kiln::gate::functions::Subscription record;
+    kiln::gate::functions::Subscription exec;
+};
+FacesDepthSubs& depth_subs() {
+    static auto* s = new FacesDepthSubs;  // never destroyed: static dtors must not call into kiln-core at process exit
+    return *s;
+}
+const KilnGateFunctionsApi* depth_gf_api(const KilnApi* api) noexcept {
+    if (api && api->size >= offsetof(KilnApi, service) + sizeof(api->service) && api->service) {
+        if (const auto* t = kiln::gate::functions::bind_from(api)) return t;
+    }
+    return kiln::gate::functions::bound();
+}
 
 std::mutex g_mu;  // g_state, g_skip, the install
 kfaces::DepthState g_state;
@@ -84,7 +87,7 @@ void stop(const char* why) {
     kui::faces::depth_changed();
 }
 
-// ---- guarded game reads and calls (no C++ objects in these frames: SEH) ----
+// ---- guarded game memory reads (no C++ objects in these frames: SEH); game calls go through kiln.gate.functions ----
 bool copy_guarded(void* dst, const void* src, size_t n) {
     __try {
         std::memcpy(dst, src, n);
@@ -93,24 +96,43 @@ bool copy_guarded(void* dst, const void* src, size_t n) {
         return false;
     }
 }
-void* resolve_guarded(const void* handle) {
+bool write_chunk_head(void* ctx, uint8_t** out_writer, uint8_t** out_chunk, uint8_t** out_wp, uint8_t** out_end) {
     __try {
-        return g_resolve(handle);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return nullptr;
-    }
-}
-bool declare_guarded(void* ctx, const uint8_t* handle, uint8_t kind, const uint64_t* use) {
-    __try {
-        g_declare(ctx, handle, kind, use);
+        uint8_t* writer = *reinterpret_cast<uint8_t**>(static_cast<uint8_t*>(ctx) + L.writer);
+        uint8_t* chunk = *reinterpret_cast<uint8_t**>(writer + L.chunk);
+        *out_writer = writer;
+        *out_chunk = chunk;
+        *out_wp = *reinterpret_cast<uint8_t**>(chunk + L.chunk_write);
+        *out_end = *reinterpret_cast<uint8_t**>(chunk + L.chunk_end);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
-bool flush_guarded(void* ctx, uint64_t mask) {
+bool read_writer_alloc(uint8_t* writer, void** out_alloc) {
     __try {
-        g_flush(ctx, mask);
+        *out_alloc = *reinterpret_cast<void**>(writer);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+bool link_fresh_chunk(uint8_t* writer, uint8_t* old_chunk, uint8_t* fresh, uint8_t** out_wp, uint8_t** out_end) {
+    __try {
+        *reinterpret_cast<uint8_t**>(old_chunk) = fresh;
+        *reinterpret_cast<uint8_t**>(writer + L.chunk) = fresh;
+        *out_wp = *reinterpret_cast<uint8_t**>(fresh + L.chunk_write);
+        *out_end = *reinterpret_cast<uint8_t**>(fresh + L.chunk_end);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+bool commit_chunk_cmd(uint8_t* chunk, uint8_t* wp, const uint8_t* cmd) {
+    __try {
+        std::memcpy(wp, cmd, kfaces::kTapBytes);
+        *reinterpret_cast<uint8_t**>(chunk + L.chunk_write) = wp + kfaces::kTapBytes;
+        ++*reinterpret_cast<uint64_t*>(chunk + L.chunk_count);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -119,28 +141,19 @@ bool flush_guarded(void* ctx, uint64_t mask) {
 // The command into the pass context's writer: its current chunk (the chunk's next pointer at +0 and the writer's
 // allocator at +0 as the DLSS branch's code has them: pinned by sigdb's pattern upscale/client.DlssChunkAdvance).
 bool write_guarded(void* ctx, const uint8_t* cmd) {
-    __try {
-        uint8_t* writer = *reinterpret_cast<uint8_t**>(static_cast<uint8_t*>(ctx) + L.writer);
-        uint8_t* chunk = *reinterpret_cast<uint8_t**>(writer + L.chunk);
-        uint8_t* wp = *reinterpret_cast<uint8_t**>(chunk + L.chunk_write);
-        uint8_t* end = *reinterpret_cast<uint8_t**>(chunk + L.chunk_end);
-        if (!kfaces::tap_room(reinterpret_cast<uintptr_t>(wp), reinterpret_cast<uintptr_t>(end))) {
-            uint8_t* fresh = g_alloc(*reinterpret_cast<void**>(writer));
-            if (!fresh) return false;
-            *reinterpret_cast<uint8_t**>(chunk) = fresh;
-            *reinterpret_cast<uint8_t**>(writer + L.chunk) = fresh;
-            chunk = fresh;
-            wp = *reinterpret_cast<uint8_t**>(chunk + L.chunk_write);
-            end = *reinterpret_cast<uint8_t**>(chunk + L.chunk_end);
-            if (!kfaces::tap_room(reinterpret_cast<uintptr_t>(wp), reinterpret_cast<uintptr_t>(end))) return false;
-        }
-        std::memcpy(wp, cmd, kfaces::kTapBytes);
-        *reinterpret_cast<uint8_t**>(chunk + L.chunk_write) = wp + kfaces::kTapBytes;
-        ++*reinterpret_cast<uint64_t*>(chunk + L.chunk_count);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
+    uint8_t *writer = nullptr, *chunk = nullptr, *wp = nullptr, *end = nullptr;
+    if (!write_chunk_head(ctx, &writer, &chunk, &wp, &end)) return false;
+    if (!kfaces::tap_room(reinterpret_cast<uintptr_t>(wp), reinterpret_cast<uintptr_t>(end))) {
+        void* allocator = nullptr;
+        if (!read_writer_alloc(writer, &allocator)) return false;
+        const auto alloc_res = kiln::gate::functions::render::cmdChunkAlloc::call(kui::g_owner, allocator);
+        uint8_t* fresh = alloc_res.ok() ? static_cast<uint8_t*>(alloc_res.value) : nullptr;
+        if (!fresh) return false;
+        if (!link_fresh_chunk(writer, chunk, fresh, &wp, &end)) return false;
+        chunk = fresh;
+        if (!kfaces::tap_room(reinterpret_cast<uintptr_t>(wp), reinterpret_cast<uintptr_t>(end))) return false;
     }
+    return commit_chunk_cmd(chunk, wp, cmd);
 }
 
 // The depth texture of this frame's inputs: its view and the frame's sizes and planes. False: skipped, `why` says so.
@@ -153,7 +166,8 @@ bool read_frame(const uint8_t* in, uint8_t (&handle)[16], VkImageView* view, kfa
     std::memcpy(render, inputs + L.in_render, sizeof render);
     std::memcpy(&plane_a, inputs + L.in_near, sizeof plane_a);
     std::memcpy(&plane_b, inputs + L.in_far, sizeof plane_b);
-    const uint8_t* tex = static_cast<const uint8_t*>(resolve_guarded(handle));
+    const auto resolved = kiln::gate::functions::render::resolveHandle::call(kui::g_owner, handle);
+    const uint8_t* tex = resolved.ok() ? static_cast<const uint8_t*>(resolved.value) : nullptr;
     if (!tex) return *why = "the depth texture's handle did not resolve", false;
     uint64_t v = 0;
     uint32_t w = 0, h = 0;
@@ -177,8 +191,10 @@ void tap(void* ctx, const uint8_t* state, const uint8_t* in) {
     const char* why = "";
     if (!read_frame(in, handle, &view, &df, &why)) return skip(why);
     const uint64_t use = static_cast<uint64_t>(L.input_use);
-    if (!declare_guarded(ctx, handle, static_cast<uint8_t>(L.input_kind), &use)) return stop("a fault in the game's DeclareUse");
-    if (!flush_guarded(ctx, L.flush_mask)) return stop("a fault in the game's FlushBarriers");
+    if (!kiln::gate::functions::render::passDeclareUse::call(kui::g_owner, ctx, handle, static_cast<uint8_t>(L.input_kind), &use).ok())
+        return stop("a fault in the game's DeclareUse");
+    if (!kiln::gate::functions::render::passFlushBarriers::call(kui::g_owner, ctx, L.flush_mask).ok())
+        return stop("a fault in the game's FlushBarriers");
     const uint32_t seq = g_seq.fetch_add(1) + 1;
     const uint32_t slot = seq % kRecords;
     {
@@ -191,11 +207,11 @@ void tap(void* ctx, const uint8_t* state, const uint8_t* in) {
     skip("");
 }
 
-void hk_record(void* ctx, uint8_t* state, uint8_t* in) {
-    h_record.call<void>(ctx, state, in);
+void on_record_after(const kiln::gate::functions::render::passRecord::AfterEvent& ev) {
     // only while a batch that draws wants depth: once the last one goes, the game's pass is left as it is (no declare,
     // flush, command or copy) although the links stay in
-    if (g_on.load(std::memory_order_relaxed) && g_wanted.load(std::memory_order_relaxed) && !kui::vkwork::gate.stopped()) tap(ctx, state, in);
+    if (g_on.load(std::memory_order_relaxed) && g_wanted.load(std::memory_order_relaxed) && !kui::vkwork::gate.stopped())
+        tap(ev.ctx, static_cast<const uint8_t*>(ev.state), static_cast<const uint8_t*>(ev.input));
 }
 
 // Kiln's copy into the game's command buffer under a fault guard (the image view came from the game's memory): -1 a
@@ -208,7 +224,8 @@ int record_copy_guarded(VkCommandBuffer cb, VkImageView view, const kfaces::Dept
     }
 }
 
-void hk_exec(void* st, void* fns, VkCommandBuffer cb, const uint8_t* cmd) {
+void on_exec_before(kiln::gate::functions::render::cmdExecute::BeforeEvent& ev) {
+    const auto* cmd = static_cast<const uint8_t*>(ev.cmd);
     uint8_t c[kfaces::kTapBytes];
     kfaces::Tap t;
     if (cmd && copy_guarded(c, cmd, L.type_at + 1) && c[L.type_at] == kfaces::kTapType && copy_guarded(c, cmd, sizeof c) &&
@@ -219,16 +236,14 @@ void hk_exec(void* st, void* fns, VkCommandBuffer cb, const uint8_t* cmd) {
             r = g_rec[t.slot % kRecords];
         }
         if (g_on.load(std::memory_order_relaxed) && !kui::vkwork::gate.stopped() && r.seq == t.seq && r.view) {
-            const int rc = record_copy_guarded(cb, r.view, &r.frame, t.seq);
+            const int rc = record_copy_guarded(static_cast<VkCommandBuffer>(ev.cmdBuf), r.view, &r.frame, t.seq);
             if (rc < 0) stop("a fault while recording Kiln's depth copy in the game's command buffer");
             else if (!rc) skip("the depth copy was not recorded (no overlay device yet, or an image)");
         }
-        return;  // Kiln's: never the game's
+        ev.cancel();  // Kiln's: never the game's
     }
-    h_exec.call<void>(st, fns, cb, cmd);
 }
 
-bool sym(const char* n, uintptr_t* out) { return kui::g_api->symbol(KilnStr{n, std::strlen(n)}, out) == KILN_OK && *out; }
 bool cst(const char* n, int64_t* out) { return kui::g_api->constant(KilnStr{n, std::strlen(n)}, out) == KILN_OK; }
 bool feat(const char* n) { return kui::g_api->feature(KilnStr{n, std::strlen(n)}); }
 
@@ -237,13 +252,14 @@ bool feat(const char* n) { return kui::g_api->feature(KilnStr{n, std::strlen(n)}
 namespace kui::faces_depth {
 
 void start(const KilnApi* api, KilnOwner) {
-    if (!api || !api->symbol || !api->constant || !api->feature) return;
-    uintptr_t declare = 0, flush = 0, alloc = 0, resolve = 0;
+    if (!api || !api->constant || !api->feature) return;
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = depth_gf_api(api);
     int64_t lo = 0, hi = 0;
-    const bool ok = feat("ui.world_faces.depth") && sym("upscale/client.PassRecord", &g_record_at) &&
-                    sym("upscale/client.CmdExecute", &g_exec_at) && sym("upscale/client.DeclareUse", &declare) &&
-                    sym("upscale/client.FlushBarriers", &flush) && sym("upscale/client.CmdChunkAlloc", &alloc) &&
-                    sym("upscale/client.ResolveHandle", &resolve) && cst("upscale/client.in.depth", &L.in_depth) &&
+    const bool ok = feat("ui.world_faces.depth") && gf::render::passRecord::is_resolved(gf_api) &&
+                    gf::render::cmdExecute::is_resolved(gf_api) && gf::render::passDeclareUse::is_resolved(gf_api) &&
+                    gf::render::passFlushBarriers::is_resolved(gf_api) && gf::render::cmdChunkAlloc::is_resolved(gf_api) &&
+                    gf::render::resolveHandle::is_resolved(gf_api) && cst("upscale/client.in.depth", &L.in_depth) &&
                     cst("upscale/client.in.render", &L.in_render) && cst("upscale/client.in.near", &L.in_near) &&
                     cst("upscale/client.in.far", &L.in_far) && cst("upscale/client.fsr.input_kind", &L.input_kind) &&
                     cst("upscale/client.fsr.input_use", &L.input_use) && cst("upscale/client.flush.mask_lo", &lo) &&
@@ -262,10 +278,6 @@ void start(const KilnApi* api, KilnOwner) {
         logf(KILN_LOG_WARN, "render: world faces: the depth tap's layout check failed (%s): faces draw without the scene depth", g_state.why);
         return;
     }
-    g_declare = reinterpret_cast<DeclareFn>(declare);
-    g_flush = reinterpret_cast<FlushFn>(flush);
-    g_alloc = reinterpret_cast<AllocFn>(alloc);
-    g_resolve = reinterpret_cast<ResolveFn>(resolve);
 }
 
 void want() {
@@ -274,19 +286,31 @@ void want() {
         std::lock_guard lk(g_mu);
         if (!g_state.feature || !g_state.layout_ok) return;
     }
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = depth_gf_api(g_api);
     // the executor first (it must know Kiln's command before one is written), the record side last
-    if (!h_exec.install(g_api, g_owner, g_exec_at, reinterpret_cast<void*>(&hk_exec), "kiln.render/world faces (CmdExecute)")) {
+    auto exec_sub = gf::render::cmdExecute::before(
+        gf_api, g_owner, &on_exec_before, /*priority=*/0, /*flags=*/0, "kiln.render/world faces (CmdExecute)");
+    if (!exec_sub) {
         std::lock_guard lk(g_mu);
         g_state.hook_failed = true;
-        std::snprintf(g_state.why, sizeof g_state.why, "hooking upscale/client.CmdExecute failed (%s)", h_exec.error() ? h_exec.error() : "?");
-    } else if (!h_record.install(g_api, g_owner, g_record_at, reinterpret_cast<void*>(&hk_record), "kiln.render/world faces (PassRecord)")) {
-        h_exec.revoke();
-        std::lock_guard lk(g_mu);
-        g_state.hook_failed = true;
-        std::snprintf(g_state.why, sizeof g_state.why, "hooking upscale/client.PassRecord failed (%s)", h_record.error() ? h_record.error() : "?");
+        std::snprintf(g_state.why, sizeof g_state.why, "hooking upscale/client.CmdExecute failed (%d)",
+                      static_cast<int>(exec_sub.status()));
     } else {
-        g_on.store(true);
-        logf(KILN_LOG_INFO, "render: world faces: the scene depth tap is in (links on the game's upscaler pass and command executor)");
+        auto record_sub = gf::render::passRecord::after(
+            gf_api, g_owner, &on_record_after, /*priority=*/0, /*flags=*/0, "kiln.render/world faces (PassRecord)");
+        if (!record_sub) {
+            exec_sub.reset();
+            std::lock_guard lk(g_mu);
+            g_state.hook_failed = true;
+            std::snprintf(g_state.why, sizeof g_state.why, "hooking upscale/client.PassRecord failed (%d)",
+                          static_cast<int>(record_sub.status()));
+        } else {
+            depth_subs().exec = std::move(exec_sub);
+            depth_subs().record = std::move(record_sub);
+            g_on.store(true);
+            logf(KILN_LOG_INFO, "render: world faces: the scene depth tap is in (links on the game's upscaler pass and command executor)");
+        }
     }
     {
         std::lock_guard lk(g_mu);

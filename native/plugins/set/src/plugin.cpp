@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder hosted (kiln-set's plugin: binds the services, SET mods' sub-owners and their widened settings bounds)
+// gate: raw-function SET contract byte-anchor lookups (set/CombatXp.{is_set,level,ret}, set/Hit.{health_read,event_post,health_copy}); functions resolved via kiln.gate.functions
 // kiln-set.dll: runs Shrouded Engine Tweaks (SET 0.2.0, MIT) Lua mods unchanged on Kiln, on dedicated servers and in
 // the game. Mods load from <game>/shrouded_engine_tweaks/mods/<name>/init.lua, as with SET. The Lua runtime and API
 // are SET's (lua_api.cpp, adapted); the game side is Kiln's services (game.cpp, admin.inl, hooks.cpp, lua_imgui.cpp).
@@ -33,6 +34,9 @@
 #include "overlay.h"
 #include "services/kiln_profile.h"
 #include "services/kiln_ui.h"
+#include "../../compat/game_functions_compat.h"
+#include "game_functions/combat.g.h"
+#include "game_functions/set.g.h"
 
 namespace kset {
 void bindHooks(const KilnApi* api, KilnOwner owner);
@@ -372,9 +376,18 @@ void KILN_CALL on_ready(void*) {
     {  // SET's rule catalog against this exe: an entry that fails is off (Features() says why), the rest keeps working.
        // Its functions and anchors are sigdb names (sigdb/symbols/server.d/set.json), resolved by the core for this build;
        // each anchor's live code must still be the file's (kiln.hooks code_state), as SET compared memory with its bytes.
-        const contracts::Resolve resolve = [](const char* name) -> uintptr_t {
+        const KilnGateFunctionsApi* gf = kcompat::gf::bind(g_api);
+        const contracts::Resolve resolve = [gf](const char* name) -> uintptr_t {
+            if (!name) return 0;
+            if (std::strcmp(name, "set/CombatXp") == 0) {
+                if (const uintptr_t a = kiln::gate::functions::set::combatXp::address(gf)) return a;
+            } else if (std::strcmp(name, "set/Hit") == 0) {
+                if (const uintptr_t a = kiln::gate::functions::combat::applyHit::address(gf)) return a;
+            } else if (const uintptr_t a = kcompat::gf::address_by_symbol(gf, name)) {
+                return a;
+            }
             uintptr_t a = 0;
-            return name && g_api->symbol && g_api->symbol(KilnStr{name, std::strlen(name)}, &a) == KILN_OK ? a : 0;
+            return g_api->symbol && g_api->symbol(KilnStr{name, std::strlen(name)}, &a) == KILN_OK ? a : 0;
         };
         const contracts::Live live = [](uintptr_t at, size_t size, std::string& err) { return hk::liveIsFile(at, size, err); };
         auto all = contracts::check(resolve, live, qualified, contracts::catalog());

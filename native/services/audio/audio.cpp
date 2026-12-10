@@ -29,6 +29,7 @@
 #include "../../core/src/services/client_gate.h"
 #include "../owner_retire.h"
 #include "audio.h"
+#include "game_functions/common.g.h"
 #include "gate_kind.h"
 #include "services/kiln_assets.h"
 #include "services/kiln_client.h"
@@ -1165,6 +1166,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (api->abi_version != KILN_ABI_VERSION || api->size < sizeof(KilnApi)) return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    kiln::gate::functions::bind_from(api);
     info->id = KilnStr{KILN_AUDIO_SERVICE, sizeof(KILN_AUDIO_SERVICE) - 1};
     info->version = KilnStr{"1", 1};
     if (api->side() != KILN_SIDE_CLIENT) {

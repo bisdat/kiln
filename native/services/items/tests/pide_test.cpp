@@ -21,7 +21,7 @@ struct Fixture {
     uint32_t level[4] = {0, 0, 30, 30};
     uint32_t item = 7;
     kitems::Override list[8]{};
-    safetyhook::Context context{};
+    KilnRegisters context{};
     Fixture() {
         context.rbp = reinterpret_cast<uintptr_t>(frame + 128);
         context.rdi = reinterpret_cast<uintptr_t>(info);
@@ -35,7 +35,11 @@ struct Fixture {
     }
     uint64_t count() const { return *reinterpret_cast<const uint64_t*>(frame + 32); }
 };
-void spawn(void* arg) { kitems::hk_spawn(static_cast<Fixture*>(arg)->context); }
+void spawn(void* arg) {
+    const auto ev = kiln::gate::functions::items::createPide::tap_pideSpawn::Event::from_regs_(
+        &static_cast<Fixture*>(arg)->context, 0);
+    kitems::hk_spawn(ev);
+}
 void fail_commit(void* arg) { spawn(arg); throw 1; }
 }
 
@@ -324,7 +328,7 @@ int main() {
     }
     struct RollFixture {
         uint8_t info[0x800]{};
-        safetyhook::Context c{};
+        KilnRegisters c{};
         RollFixture(uint32_t item, uint16_t asked) {
             std::memcpy(info, &item, 4);
             for (int r = 0; r < 5; ++r) info[0x608 + 16 * r + 3] = 0x5a;  // perkReferences[r] set
@@ -334,9 +338,14 @@ int main() {
         uint32_t word() const { return static_cast<uint32_t>(c.rbx & 0xffff); }
         bool high_kept() const { return (c.rbx >> 16) == 0xabcdef000000ull; }
     };
-    auto create = [](uint32_t item, uint16_t asked) {
+    auto run_rarity = [](KilnRegisters& regs) {
+        auto ev = kiln::gate::functions::items::createPide::tap_pideRarity::ModifyEvent::from_regs_(&regs, 0);
+        hk_rarity(ev);
+        ev.flush_(&regs);
+    };
+    auto create = [&](uint32_t item, uint16_t asked) {
         RollFixture f(item, asked);
-        hk_rarity(f.c);
+        run_rarity(f.c);
         return f;
     };
     g_perk_refs = 0;
@@ -367,7 +376,7 @@ int main() {
     {
         RollFixture noslot(0x1234, 0);
         noslot.info[0x608 + 16 * 4 + 3] = 0;
-        hk_rarity(noslot.c);
+        run_rarity(noslot.c);
         check(noslot.word() == 0, "a Legendary-only rule on a type without perk slot 4 leaves the game's rarity (no empty slot)");
     }
     KilnItemsRarityRoll rare{0x1234, KILN_ITEMS_ROLL_CRAFT, {0, 0, 1, 0, 0}, 0};
@@ -407,7 +416,7 @@ int main() {
     {
         RollFixture faulty(0x1234, 0);
         faulty.c.rdi = 0;
-        hk_rarity(faulty.c);
+        run_rarity(faulty.c);
         check(faulty.word() == 0, "no ItemInfo: left as the game made it");
     }
     KilnItemsRollStatus st{};

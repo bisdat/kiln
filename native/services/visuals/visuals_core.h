@@ -116,6 +116,13 @@ struct RawEntryValue {
 // Precedence: LOCAL_PREVIEW layer > higher priority > higher owner (deterministic tiebreak).
 bool wins_over(KilnOwner owner_a, const KilnVisualOverride& a, KilnOwner owner_b, const KilnVisualOverride& b);
 
+struct EquipmentPending {
+    bool            active = false;
+    EntityEffective ov{};
+    uint32_t        orig_hide_mask = 0;
+    uint32_t        orig_blend_mask = 0;
+};
+
 class Store {
 public:
     Store();
@@ -137,6 +144,16 @@ public:
 
     void       set_hook_status(bool eq_installed, bool glider_installed, const char* detail);
     KilnResult status(KilnVisualsStatus* out) const;
+
+    bool prepare_equipment_visuals(const VisualLayout& layout, const VisualMemOps& mem,
+                                   void* out_slots_ptr, uint32_t* in_out_hide_mask,
+                                   uint32_t* opt_out_blend_mask, const void* params,
+                                   EquipmentPending* out_pending) const;
+
+    void finish_equipment_visuals(const VisualLayout& layout, const VisualMemOps& mem,
+                                  void* out_slots_ptr, uint32_t* in_out_hide_mask,
+                                  uint32_t* opt_out_blend_mask, const void* params,
+                                  const EquipmentPending& pending) const;
 
     void apply_equipment_visuals(const VisualLayout& layout, const VisualMemOps& mem,
                                  void* out_slots_ptr, uint32_t* in_out_hide_mask,

@@ -23,6 +23,183 @@ int pass = 0, fail = 0;
 std::vector<std::string> logs;
 KilnApi api{};
 KilnWorldApi world_api{};
+KilnGateFunctionsApi gf_api{};
+struct FakeGameFns {
+    void* (*attr_find)(void*, uint32_t, void*) = nullptr;
+    uint32_t (*level_cap)(void*) = nullptr;
+    uint32_t (*per_level)(void*) = nullptr;
+    uint32_t (*xp_for_level)(uint32_t, void*) = nullptr;
+    void (*recompute)(void*, void*) = nullptr;
+    void (*recompute_need)(void*, void*) = nullptr;
+    uint64_t (*know_index)(const void*, const uint32_t*) = nullptr;
+    uint32_t (*know_ctx)(uint32_t) = nullptr;
+    bool (*know_push)(void*, const void*) = nullptr;
+    uint8_t* (*node_by_id)(uint32_t, void*) = nullptr;
+    bool (*ui_rebuild)(void*, const void*, void*) = nullptr;
+    bool (*reachable)(uint32_t, const void*, void*) = nullptr;
+    bool (*node_set)(uint32_t, void*, bool, void*) = nullptr;
+    bool (*connected)(const void*, void*) = nullptr;
+    int32_t (*points_spent)(const void*, const void*, void*) = nullptr;
+    void* (*points_total)(void*, void*, void*, uint32_t, uint32_t) = nullptr;
+    bool (*free_skills)() = nullptr;
+} G{};
+struct FakeGfSub {
+    KilnHandle handle = 0;
+    void* user = nullptr;
+    KilnGameFuncDestroyFn destroy_user = nullptr;
+};
+std::vector<FakeGfSub> gf_subs;
+KilnHandle gf_next_handle = 1;
+bool gf_admit = true;
+bool gf_rejected_sub = false;
+bool gf_resolve_knowledge_points = false;
+
+bool fake_gf_has(uint32_t id) {
+    if (id == gf::items::attrFind::kStableId) return G.attr_find != nullptr;
+    if (id == gf::items::attrChangedU32::kStableId) return G.recompute != nullptr;
+    if (id == gf::items::attrChanged::kStableId) return G.recompute_need != nullptr;
+    if (id == gf::players::levelCap::kStableId) return G.level_cap != nullptr;
+    if (id == gf::players::skillPointsPerLevel::kStableId) return G.per_level != nullptr;
+    if (id == gf::players::xpForLevel::kStableId) return G.xp_for_level != nullptr;
+    if (id == gf::players::knowledgeIndex::kStableId) return G.know_index != nullptr;
+    if (id == gf::players::knowledgePlayerContext::kStableId) return G.know_ctx != nullptr;
+    if (id == gf::players::knowledgeQueuePush::kStableId) return G.know_push != nullptr;
+    if (id == gf::players::knowledgePoints::kStableId) return gf_resolve_knowledge_points;
+    if (id == gf::skills::nodeById::kStableId) return G.node_by_id != nullptr;
+    if (id == gf::skills::uiRebuild::kStableId) return G.ui_rebuild != nullptr;
+    if (id == gf::skills::reachable::kStableId) return G.reachable != nullptr;
+    if (id == gf::skills::nodeSet::kStableId) return G.node_set != nullptr;
+    if (id == gf::skills::treeConnected::kStableId) return G.connected != nullptr;
+    if (id == gf::skills::pointsSpent::kStableId) return G.points_spent != nullptr;
+    if (id == gf::players::skillPointsTotal::kStableId) return G.points_total != nullptr;
+    if (id == gf::respec::freeSkills::kStableId) return G.free_skills != nullptr;
+    return false;
+}
+KilnResult KILN_CALL fake_gf_info(uint32_t id, KilnGameFuncInfo* out) {
+    if (!out) return KILN_ERR_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof *out);
+    out->size = sizeof *out;
+    out->stable_id = id;
+    if (fake_gf_has(id)) {
+        out->state = KILN_GF_STATE_RESOLVED;
+        out->address = 0x1000;
+    } else {
+        out->state = KILN_GF_STATE_UNRESOLVED;
+    }
+    return KILN_OK;
+}
+KilnResult KILN_CALL fake_gf_subscribe(KilnOwner, const KilnGameFuncSubDesc* desc, KilnGameFuncFn, void* user,
+                                       KilnHandle* out) {
+    if (!gf_admit) {
+        gf_rejected_sub = true;
+        return KILN_ERR_UNAVAILABLE;
+    }
+    const KilnHandle h = gf_next_handle++;
+    gf_subs.push_back({h, user, desc ? desc->destroy_user : nullptr});
+    if (out) *out = h;
+    return KILN_OK;
+}
+KilnResult KILN_CALL fake_gf_unsubscribe(KilnHandle h) {
+    for (auto it = gf_subs.begin(); it != gf_subs.end(); ++it) {
+        if (it->handle == h) {
+            if (it->destroy_user) it->destroy_user(it->user);
+            gf_subs.erase(it);
+            return KILN_OK;
+        }
+    }
+    return KILN_ERR_NOT_FOUND;
+}
+KilnResult KILN_CALL fake_gf_call(KilnOwner, uint32_t id, KilnCallFrame* f) {
+    auto arg = [&](int i) -> uint64_t { return i < 4 ? f->gpr[i] : f->stack[i - 4]; };
+    auto ptr = [&](int i) { return reinterpret_cast<void*>(static_cast<uintptr_t>(arg(i))); };
+    auto u32 = [&](int i) { return static_cast<uint32_t>(arg(i)); };
+    if (id == gf::items::attrFind::kStableId && G.attr_find) {
+        f->rax = reinterpret_cast<uintptr_t>(G.attr_find(ptr(0), u32(1), ptr(2)));
+        return KILN_OK;
+    }
+    if (id == gf::items::attrChangedU32::kStableId && G.recompute) {
+        G.recompute(ptr(0), ptr(1));
+        return KILN_OK;
+    }
+    if (id == gf::items::attrChanged::kStableId && G.recompute_need) {
+        G.recompute_need(ptr(0), ptr(1));
+        return KILN_OK;
+    }
+    if (id == gf::players::levelCap::kStableId && G.level_cap) {
+        f->rax = G.level_cap(ptr(0));
+        return KILN_OK;
+    }
+    if (id == gf::players::skillPointsPerLevel::kStableId && G.per_level) {
+        f->rax = G.per_level(ptr(0));
+        return KILN_OK;
+    }
+    if (id == gf::players::xpForLevel::kStableId && G.xp_for_level) {
+        f->rax = G.xp_for_level(u32(0), ptr(1));
+        return KILN_OK;
+    }
+    if (id == gf::players::knowledgeIndex::kStableId && G.know_index) {
+        f->rax = G.know_index(ptr(0), static_cast<const uint32_t*>(ptr(1)));
+        return KILN_OK;
+    }
+    if (id == gf::players::knowledgePlayerContext::kStableId && G.know_ctx) {
+        f->rax = G.know_ctx(u32(0));
+        return KILN_OK;
+    }
+    if (id == gf::players::knowledgeQueuePush::kStableId && G.know_push) {
+        f->rax = G.know_push(ptr(0), ptr(1)) ? 1u : 0u;
+        return KILN_OK;
+    }
+    if (id == gf::skills::nodeById::kStableId && G.node_by_id) {
+        f->rax = reinterpret_cast<uintptr_t>(G.node_by_id(u32(0), ptr(1)));
+        return KILN_OK;
+    }
+    if (id == gf::skills::uiRebuild::kStableId && G.ui_rebuild) {
+        f->rax = G.ui_rebuild(ptr(0), ptr(1), ptr(2)) ? 1u : 0u;
+        return KILN_OK;
+    }
+    if (id == gf::skills::reachable::kStableId && G.reachable) {
+        f->rax = G.reachable(u32(0), ptr(1), ptr(2)) ? 1u : 0u;
+        return KILN_OK;
+    }
+    if (id == gf::skills::nodeSet::kStableId && G.node_set) {
+        f->rax = G.node_set(u32(0), ptr(1), arg(2) != 0, ptr(3)) ? 1u : 0u;
+        return KILN_OK;
+    }
+    if (id == gf::skills::treeConnected::kStableId && G.connected) {
+        f->rax = G.connected(ptr(0), ptr(1)) ? 1u : 0u;
+        return KILN_OK;
+    }
+    if (id == gf::skills::pointsSpent::kStableId && G.points_spent) {
+        f->rax = static_cast<uint64_t>(static_cast<uint32_t>(G.points_spent(ptr(0), ptr(1), ptr(2))));
+        return KILN_OK;
+    }
+    if (id == gf::players::skillPointsTotal::kStableId && G.points_total) {
+        f->rax = reinterpret_cast<uintptr_t>(G.points_total(ptr(0), ptr(1), ptr(2), u32(3), u32(4)));
+        return KILN_OK;
+    }
+    if (id == gf::respec::freeSkills::kStableId && G.free_skills) {
+        f->rax = G.free_skills() ? 1u : 0u;
+        return KILN_OK;
+    }
+    return KILN_ERR_UNAVAILABLE;
+}
+void init_fake_gf() {
+    g_knowledge_hook.reset();
+    for (auto& s : gf_subs) {
+        if (s.destroy_user) s.destroy_user(s.user);
+    }
+    gf_subs.clear();
+    gf_admit = true;
+    gf_rejected_sub = false;
+    gf_resolve_knowledge_points = false;
+    gf_api = {};
+    gf_api.header = {sizeof gf_api, KILN_GATE_FUNCTIONS_VERSION};
+    gf_api.info = &fake_gf_info;
+    gf_api.subscribe = &fake_gf_subscribe;
+    gf_api.unsubscribe = &fake_gf_unsubscribe;
+    gf_api.call = &fake_gf_call;
+    gf::bind(&gf_api);
+}
 uint32_t wrap_state = KILN_WRAP_PENDING, wrap_disabled = KILN_WRAP_OK;
 uint32_t cap_value = 60;
 bool fault_iteration = false;
@@ -75,14 +252,18 @@ void reset_runtime() {
     wrap_disabled = KILN_WRAP_OK;
     g_level_ok = g_program_ok = true;
     g_prog = 2;
+    init_fake_gf();
+    G = {};
+    F = {};
     g_attr_level_max = 0x638a979a;
     L.attr_level = 0x724bf568;
     L.attr_need = 0x04723f62;
-    F.attr_find = &fake_find;
-    F.level_cap = +[](void*) { return cap_value; };
-    F.per_level = +[](void*) { return 2u; };
-    F.xp_for_level = +[](uint32_t lv, void*) { return lv * 2; };
-    F.recompute = F.recompute_need = &fake_recompute;
+    G.attr_find = &fake_find;
+    G.level_cap = +[](void*) { return cap_value; };
+    G.per_level = +[](void*) { return 2u; };
+    G.xp_for_level = +[](uint32_t lv, void*) { return lv * 2; };
+    G.recompute = G.recompute_need = &fake_recompute;
+    F.attr_find = F.level_cap = F.per_level = F.xp_for_level = F.recompute = F.recompute_need = true;
     level_block = LevelBlock{};
     exp_block = ExperienceBlock{};
     cap_value = 60;
@@ -206,25 +387,18 @@ void refused_and_pending_stages_use_the_program() {
     }
 }
 void widening_layout_does_not_need_grant_or_singleton_wrapper() {
-    reset_runtime(); F = {}; L = {};
+    reset_runtime(); G = {}; F = {}; L = {};
     api.feature = +[](KilnStr name) { return std::string_view(name.ptr, name.len) == "players.knowledge_points_wide"; };
-    api.symbol = +[](KilnStr, uintptr_t* out) -> KilnResult {
-        static auto index = +[](const void*, const uint32_t*) { return uint64_t{0}; };
-        *out = reinterpret_cast<uintptr_t>(index); return KILN_OK;
-    };
+    G.know_index = +[](const void*, const uint32_t*) { return uint64_t{0}; };
+    gf_resolve_knowledge_points = true;
     static const void* internal = nullptr;
-    static KilnHooksApi hooks{};
-    static bool admit = false;
-    static void** volatile rejected_continuation = nullptr;  // process-lifetime failed link, as the hook ABI treats it
+    gf_admit = false;
+    gf_rejected_sub = false;
     api.size = sizeof api;
-    hooks.header = {sizeof hooks, 2};
-    hooks.raw_detour = +[](KilnOwner, uintptr_t, const KilnHookOrder*, void*, void** original, KilnHandle* out) -> KilnResult {
-        if (!admit) { rejected_continuation = original; return KILN_ERR_UNAVAILABLE; }
-        *out = 1; return KILN_OK;
-    };
-    hooks.revoke = +[](KilnHandle) -> KilnResult { return KILN_OK; };
     api.service = +[](KilnStr name, uint32_t) -> const void* {
-        return std::string_view(name.ptr, name.len) == KILN_HOOKS_SERVICE ? &hooks : internal;
+        const std::string_view n(name.ptr, name.len);
+        if (n == KILN_GATE_FUNCTIONS_SERVICE) return &gf_api;
+        return internal;
     };
     api.register_service = +[](KilnOwner, KilnStr name, const void* t) -> KilnResult {
         if (std::string_view(name.ptr, name.len) == KILN_PROGRESSION_INTERNAL_SERVICE) internal = t;
@@ -237,20 +411,21 @@ void widening_layout_does_not_need_grant_or_singleton_wrapper() {
         return KILN_OK;
     };
     kiln::progression::main(&api, 0);
-    CHECK(rejected_continuation && internal && !knowledge_points_wide(&api));  // symbols resolved, installation rejected
-    admit = true;
+    CHECK(gf_rejected_sub && internal && !knowledge_points_wide(&api));  // symbols resolved, installation rejected
+    gf_admit = true;
     kiln::progression::main(&api, 0);
     CHECK(knowledge_points_wide(&api));  // visible after module main, before either ready callback
-    g_knowledge_hook = {};
-    admit = false;
-    CHECK(F.know_index != nullptr && L.know_stride == 144 && L.know_data == 8);
+    g_knowledge_hook.reset();
+    gf_admit = false;
+    CHECK(F.know_index && L.know_stride == 144 && L.know_data == 8);
     CHECK(!g_know_ok && !g_level_ok && !g_skills_ok);
 }
 void external_per_level_change_refreshes_readout() {
     reset_runtime();
     g_balance.initialize({60, 2});
     g_w.world = api.server_world(); g_w.looked = true; g_w.balancing = &bal_token;
-    F.per_level = +[](void*) { return 7u; };
+    G.per_level = +[](void*) { return 7u; };
+    F.per_level = true;
     W = nullptr; g_wrap = 0; g_wrap_given_up = true;
     pre(1);
     CHECK(g_balance.values().per_level == 7);
@@ -277,7 +452,8 @@ void wide_sum_reads_effective_resource() {
     sys[0] = 1; block[0] = 1;
     putptr(sys + 8, block); putptr(sys + 16, data); putptr(data, bytes.data()); putptr(block + 16, values);
     const uint64_t cap = 78; std::memcpy(block + 8, &cap, sizeof cap);
-    F.know_index = +[](const void*, const uint32_t* id) { return uint64_t{*id}; };
+    G.know_index = +[](const void*, const uint32_t* id) { return uint64_t{*id}; };
+    F.know_index = true;
     uint32_t entity = 1; KnowledgePointsResult out{};
     CHECK(hk_knowledge_points(&out, sys, &entity) == &out && out.error == 0 && out.value == 780);
     std::fill(values + 27, values + 78, 0);
@@ -340,11 +516,12 @@ void changed_rewards_grant_points_not_flags() {
     std::memcpy(knowledge, &sys, sizeof sys);
     std::memcpy(system + 8, &blocks, sizeof blocks);
     g_know_ok = true;
-    F.know_index = +[](const void*, const uint32_t*) { return uint64_t{0}; };  // cap 0: every flag unowned
-    F.know_ctx = +[](uint32_t) { return 0u; };
+    G.know_index = +[](const void*, const uint32_t*) { return uint64_t{0}; };  // cap 0: every flag unowned
+    G.know_ctx = +[](uint32_t) { return 0u; };
     static uint32_t granted;
     granted = 0;
-    F.know_push = +[](void*, const void* op) { uint32_t id; std::memcpy(&id, op, 4); granted += id == 3 ? 5 : 2; return true; };
+    G.know_push = +[](void*, const void* op) { uint32_t id; std::memcpy(&id, op, 4); granted += id == 3 ? 5 : 2; return true; };
+    F.know_index = F.know_ctx = F.know_push = true;
     g_know = {{1, 2}, {2, 2}, {3, 5}};
     Pending q{}; q.req.value = 5;
     Ctx x{}; x.know = knowledge;
@@ -393,8 +570,8 @@ void plan_fixture() {
         return nullptr;
     };
     api.service = +[](KilnStr, uint32_t) -> const void* { return nullptr; };
-    F.node_by_id = +[](uint32_t id, void*) -> uint8_t* { return id == 0xa ? plan_node_a : id == 0xb ? plan_node_b : nullptr; };
-    F.ui_rebuild = +[](void* ui, const void* unlocked, void*) {
+    G.node_by_id = +[](uint32_t id, void*) -> uint8_t* { return id == 0xa ? plan_node_a : id == 0xb ? plan_node_b : nullptr; };
+    G.ui_rebuild = +[](void* ui, const void* unlocked, void*) {
         auto* u = static_cast<const uint8_t*>(unlocked);
         uint64_t mask = 0;
         auto* levels = static_cast<uint8_t*>(ui) + kUi_Levels;
@@ -408,12 +585,12 @@ void plan_fixture() {
         std::memcpy(ui, &mask, 8);
         return true;
     };
-    F.reachable = +[](uint32_t id, const void* ui, void*) {
+    G.reachable = +[](uint32_t id, const void* ui, void*) {
         uint64_t mask;
         std::memcpy(&mask, ui, 8);
         return id == 0xa || (id == 0xb && (mask & 1));
     };
-    F.node_set = +[](uint32_t id, void* unlocked, bool unlock, void*) {
+    G.node_set = +[](uint32_t id, void* unlocked, bool unlock, void*) {
         auto* u = static_cast<uint8_t*>(unlocked);
         if (!unlock) return false;
         int slot = -1, free = -1;
@@ -433,18 +610,19 @@ void plan_fixture() {
         u[kU_Levels + slot] = static_cast<uint8_t>(u[kU_Levels + slot] + 0x20);
         return true;
     };
-    F.connected = +[](const void*, void*) { return true; };
-    F.points_spent = +[](const void* masks, const void* levels, void*) -> int32_t {
+    G.connected = +[](const void*, void*) { return true; };
+    G.points_spent = +[](const void* masks, const void* levels, void*) -> int32_t {
         uint64_t mask;
         std::memcpy(&mask, masks, 8);
         return static_cast<int32_t>((mask & 1) + ((mask & 2) ? 2 * static_cast<const uint8_t*>(levels)[1] : 0));
     };
-    F.points_total = +[](void* out, void*, void*, uint32_t, uint32_t) -> void* {
+    G.points_total = +[](void* out, void*, void*, uint32_t, uint32_t) -> void* {
         static_cast<uint8_t*>(out)[0] = 0;
         const uint32_t total = 6;
         std::memcpy(static_cast<uint8_t*>(out) + 8, &total, 4);
         return out;
     };
+    F.node_by_id = F.ui_rebuild = F.reachable = F.node_set = F.connected = F.points_spent = F.points_total = true;
     g_skills_ok = true;
     g_know_ok = false;  // the givable points are not part of the plan
     g_w.world = api.server_world();
@@ -518,8 +696,8 @@ struct FakeSkills {
     KilnEntity scope = 0;
 } fs;
 KilnSkillsApi fake_skills{};
-decltype(F.node_set) game_node_set = nullptr;
-decltype(F.points_spent) game_points_spent = nullptr;
+decltype(G.node_set) game_node_set = nullptr;
+decltype(G.points_spent) game_points_spent = nullptr;
 uint16_t fake_price(uint32_t id) { return id == 0xa ? plan_node_a[kN_Cost] : id == 0xb ? plan_node_b[kN_Cost] : 0; }
 void use_fake_skills() {
     fs = FakeSkills{};
@@ -547,27 +725,28 @@ void use_fake_skills() {
     api.service = +[](KilnStr name, uint32_t) -> const void* {
         return std::strncmp(name.ptr, KILN_SKILLS_SERVICE, name.len) == 0 ? &fake_skills : nullptr;
     };
-    game_node_set = F.node_set;
-    game_points_spent = F.points_spent;
-    F.node_set = +[](uint32_t id, void* unlocked, bool unlock, void* tree) {
+    game_node_set = G.node_set;
+    game_points_spent = G.points_spent;
+    G.node_set = +[](uint32_t id, void* unlocked, bool unlock, void* tree) {
         const auto n = fs.note;
         fs.note.on = false;
         const bool ok = game_node_set(id, unlocked, unlock, tree);
         if (ok && unlock && n.on && n.node == id) fs.recorded += n.discount;
         return ok;
     };
-    F.points_spent = +[](const void* masks, const void* levels, void* tree) -> int32_t {
+    G.points_spent = +[](const void* masks, const void* levels, void* tree) -> int32_t {
         return game_points_spent(masks, levels, tree) - (fs.scope ? fs.recorded : 0);
     };
 }
 uint32_t points_total = 6;
 void points_total_is(uint32_t v) {
     points_total = v;
-    F.points_total = +[](void* out, void*, void*, uint32_t, uint32_t) -> void* {
+    G.points_total = +[](void* out, void*, void*, uint32_t, uint32_t) -> void* {
         static_cast<uint8_t*>(out)[0] = 0;
         std::memcpy(static_cast<uint8_t*>(out) + 8, &points_total, 4);
         return out;
     };
+    F.points_total = true;
 }
 KilnProgressionResult unlock(uint32_t node, bool force = false) {
     Comps c{};
@@ -593,7 +772,8 @@ void give_player_a() {
     std::memcpy(plan_unlocked + kU_Known, &a, 4);
 }
 void teardown_plan() {
-    F.free_skills = nullptr;
+    G.free_skills = nullptr;
+    F.free_skills = false;
     world_api.component = nullptr;
     api.service = +[](KilnStr, uint32_t) -> const void* { return nullptr; };
     g_skills_ok = false;
@@ -674,7 +854,8 @@ void unlock_with_free_skills_skips_the_cost_check() {
     use_fake_skills();
     points_total_is(1);
     give_player_a();  // 1 of 1 spent
-    F.free_skills = +[] { return true; };
+    G.free_skills = +[] { return true; };
+    F.free_skills = true;
     const KilnSkillPlanEntry build[] = {{0xa, 1}, {0xb, 2}};
     KilnSkillPlanResult pr{};
     pr.size = sizeof pr;
@@ -683,7 +864,8 @@ void unlock_with_free_skills_skips_the_cost_check() {
     CHECK(unlock(0xb).status == KILN_OK && unlock(0xb).status == KILN_OK);
     CHECK(spent_now() == 5);  // the levels still count (the game's unlock only skips its check)
     // the flag off (as on every shipped build): checked again
-    F.free_skills = +[] { return false; };
+    G.free_skills = +[] { return false; };
+    F.free_skills = true;
     CHECK(unlock(0xb).status == KILN_ERR_INVALID_ARGUMENT);
     teardown_plan();
 }
@@ -703,6 +885,7 @@ int runtime_tests() {
     unlock_under_a_factor_pays_the_rule_price();
     an_older_skills_table_or_unavailable_cost_hook_uses_the_game_price();
     unlock_with_free_skills_skips_the_cost_check();
+    g_knowledge_hook.reset();
     std::printf("progression_refresh_runtime_test: %d PASS, %d FAIL\n", pass, fail);
     return fail ? 1 : 0;
 }

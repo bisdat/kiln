@@ -3,6 +3,10 @@
 // packages and host are recording fakes: no game is launched and no executable memory is patched.
 #include "../tools.cpp"
 #include "component_types_fixture.h"
+#include "game_functions/content.g.h"
+#include "game_functions/tools.g.h"
+#include "game_functions/ui.g.h"
+#include "game_functions/world.g.h"
 #include "services/kiln_client.h"
 #include "services/kiln_world.h"
 #include <algorithm>
@@ -20,8 +24,13 @@ std::vector<std::string> events;
 std::map<std::string,uintptr_t> addresses;
 std::map<uintptr_t,std::vector<uint8_t>> originals;
 KilnHooksApi hooks{};
+KilnGateFunctionsApi gf_api{};
 KilnClientApi client{};
 KilnWorldApi world_service{};
+struct GfTrackedSub { KilnHandle h; void* user; KilnGameFuncDestroyFn destroy_user; };
+std::vector<GfTrackedSub> gf_subs;
+std::vector<std::pair<std::string,uint32_t>> gf_sub_phases;
+KilnHandle gf_next_h = 1;
 uint64_t KILN_CALL world_session(uint32_t){return 0;}
 KilnResult KILN_CALL entity_open(KilnOwner,uint64_t,uint32_t,uint64_t,KilnEntity,KilnObjectRef*){return KILN_ERR_UNAVAILABLE;}
 KilnResult KILN_CALL snapshot(KilnOwner,const KilnObjectRef*,uint32_t,void*,uint32_t,uint32_t*){return KILN_ERR_UNAVAILABLE;}
@@ -43,7 +52,12 @@ KilnResult KILN_CALL build(KilnBuildInfo* out) {
     std::strcpy(out->exe_sha256,reported_sha);return KILN_OK;
 }
 const void* KILN_CALL service(KilnStr name,uint32_t) {
-    const auto s=text(name);if(s==KILN_HOOKS_SERVICE)return &hooks;if(s==KILN_CLIENT_SERVICE)return &client;if(s==KILN_WORLD_SERVICE)return &world_service;return component_fixture::service(name);
+    const auto s=text(name);
+    if(s==KILN_HOOKS_SERVICE)return &hooks;
+    if(s==KILN_GATE_FUNCTIONS_SERVICE)return &gf_api;
+    if(s==KILN_CLIENT_SERVICE)return &client;
+    if(s==KILN_WORLD_SERVICE)return &world_service;
+    return component_fixture::service(name);
 }
 KilnResult KILN_CALL symbol(KilnStr name,uintptr_t* out) {
     const auto i=addresses.find(text(name));if(i==addresses.end())return KILN_ERR_NOT_FOUND;*out=i->second;return KILN_OK;
@@ -58,16 +72,83 @@ KilnResult KILN_CALL code_state(uintptr_t,uint64_t,uint32_t* state,uint64_t* gen
 KilnOwner KILN_CALL owner_create(KilnStr name) {CHECK(text(name)=="kiln.tools.presentation");record("presentation child");return child;}
 KilnResult KILN_CALL retiring(KilnOwner owner,KilnOwnerRetiringFn,void*,KilnHandle* out) {CHECK(owner==child);*out=99;record("retiring subscription");return KILN_OK;}
 std::vector<uintptr_t> hooked; // every address a Kiln hook patches (a raw link's or a mid link's jump)
-KilnResult KILN_CALL raw(KilnOwner owner,uintptr_t target,const KilnHookOrder*,void*,void** original,KilnHandle* out) {
-    CHECK(owner==child);hooked.push_back(target);
-    for(const auto& [name,address]:addresses)if(address==target)events.push_back(name);
-    *original=reinterpret_cast<void*>(target);*out=target;return KILN_OK;
+const char* func_symbol(uint32_t id) {
+    namespace gf = kiln::gate::functions;
+    if(id==gf::tools::terrainConfigLookup::kStableId)return "tools/TerrainConfigLookup";
+    if(id==gf::tools::materialPreview::kStableId)return "tools/MaterialPreview";
+    if(id==gf::content::itemShown::kStableId)return "tools/RootIdentity";
+    if(id==gf::tools::materialSelector::kStableId)return "tools/MaterialSelector";
+    if(id==gf::tools::brushQueryFrame::kStableId)return "tools/BrushQueryFrame";
+    if(id==gf::ui::ammoFinalizer::kStableId)return "ui/AmmoFinalizer";
+    if(id==gf::ui::ammoPick::kStableId)return "ui/AmmoPick";
+    if(id==gf::world::getComponent::kStableId)return "GetComponent";
+    return nullptr;
 }
-KilnResult KILN_CALL mid(KilnOwner owner,uintptr_t target,const KilnHookOrder*,KilnMidFn,void*,KilnHandle* out,uint32_t* unchecked) {
-    CHECK(owner==child);CHECK(expanded||(observer_tick&&observer_world));hooked.push_back(target);
-    bool known=false;
-    for(const auto& [name,address]:addresses)if(address==target&&name!="frame prefix"){events.push_back(name);known=true;}
-    CHECK(known);*out=target;*unchecked=0;return KILN_OK;
+const char* tap_symbol(uint32_t id,uint32_t tap) {
+    namespace gf = kiln::gate::functions;
+    if(id==gf::tools::materialSelector::kStableId) {
+        if(tap==gf::tools::materialSelector::tap_body::kTapIndex)return "tools/MaterialSelectorBody";
+        if(tap==gf::tools::materialSelector::tap_done::kTapIndex)return "tools/MaterialSelectorDone";
+    }
+    if(id==gf::tools::brushQueryFrame::kStableId && tap==gf::tools::brushQueryFrame::tap_queryFrame::kTapIndex)
+        return "tools/BrushQueryFrame";
+    return nullptr;
+}
+KilnResult KILN_CALL gf_info(uint32_t id,KilnGameFuncInfo* out) {
+    if(!out)return KILN_ERR_INVALID_ARGUMENT;
+    std::memset(out,0,sizeof *out);out->size=sizeof *out;out->stable_id=id;
+    const char* sym=func_symbol(id);
+    if(sym) {
+        const auto i=addresses.find(sym);
+        if(i!=addresses.end()){out->state=KILN_GF_STATE_RESOLVED;out->address=i->second;return KILN_OK;}
+    }
+    out->state=KILN_GF_STATE_UNRESOLVED;return KILN_OK;
+}
+KilnResult KILN_CALL gf_tap_info(uint32_t id,uint32_t tap,KilnGameFuncTapInfo* out) {
+    if(!out)return KILN_ERR_INVALID_ARGUMENT;
+    std::memset(out,0,sizeof *out);out->size=sizeof *out;out->func_id=id;out->tap_index=tap;
+    const char* sym=tap_symbol(id,tap);
+    if(sym) {
+        const auto i=addresses.find(sym);
+        if(i!=addresses.end()){out->state=KILN_GF_STATE_RESOLVED;out->address=i->second;return KILN_OK;}
+    }
+    out->state=KILN_GF_STATE_UNRESOLVED;return KILN_OK;
+}
+KilnResult KILN_CALL gf_subscribe(KilnOwner owner,const KilnGameFuncSubDesc* desc,KilnGameFuncFn,void* user,KilnHandle* out) {
+    CHECK(owner==child&&desc);
+    const char* sym=func_symbol(desc->func_id);CHECK(sym!=nullptr);
+    const auto i=addresses.find(sym);CHECK(i!=addresses.end());
+    if(std::find(hooked.begin(),hooked.end(),i->second)==hooked.end()) {
+        hooked.push_back(i->second);
+        events.push_back(sym);
+    }
+    const KilnHandle h=gf_next_h++;
+    gf_subs.push_back({h,user,desc->destroy_user});
+    gf_sub_phases.emplace_back(sym,desc->phase);
+    *out=h;return KILN_OK;
+}
+KilnResult KILN_CALL gf_subscribe_tap(KilnOwner owner,const KilnGameFuncTapDesc* desc,KilnGameTapFn,void* user,KilnHandle* out) {
+    CHECK(owner==child&&desc);
+    CHECK(expanded||(observer_tick&&observer_world));
+    const char* sym=tap_symbol(desc->func_id,desc->tap_index);CHECK(sym!=nullptr);
+    const auto i=addresses.find(sym);CHECK(i!=addresses.end());
+    if(std::find(hooked.begin(),hooked.end(),i->second)==hooked.end()) {
+        hooked.push_back(i->second);
+        events.push_back(sym);
+    }
+    const KilnHandle h=gf_next_h++;
+    gf_subs.push_back({h,user,desc->destroy_user});
+    *out=h;return KILN_OK;
+}
+KilnResult KILN_CALL gf_unsubscribe(KilnHandle h) {
+    for(auto it=gf_subs.begin();it!=gf_subs.end();++it) {
+        if(it->h==h) {
+            if(it->destroy_user)it->destroy_user(it->user);
+            gf_subs.erase(it);
+            return KILN_OK;
+        }
+    }
+    return KILN_OK;
 }
 KilnResult KILN_CALL revoke(KilnHandle) {return KILN_OK;}
 KilnResult KILN_CALL revoke_hooks(KilnOwner owner) {
@@ -165,9 +246,13 @@ int main(int argc,char** argv) {
     bytes("ui/AmmoPick",0xb0000,"4C 8B D9 41 80 F8 07 0F 83 91 00 00 00 48 8D 0D ?? ?? ?? ?? 41 0F B6 C0 8B 84 81 F0 C1 40 00 48 03 C1 FF E0");
     world_service.header={sizeof world_service,KILN_WORLD_VERSION};world_service.game_world_session=&world_session;world_service.entity_open=&entity_open;world_service.ecs_snapshot=&snapshot;
     addresses["GetComponent"]=0x70000; // Observer resolves this, but callbacks are not executed in this wiring test.
-    fixture::hooks.header={sizeof fixture::hooks,KILN_HOOKS_VERSION};fixture::hooks.raw_detour=&raw;fixture::hooks.mid2_checked=&mid;
+    fixture::hooks.header={sizeof fixture::hooks,KILN_HOOKS_VERSION};
     fixture::hooks.read_original=&read_original;fixture::hooks.code_state=&code_state;fixture::hooks.subscribe_owner_retiring=&retiring;
     fixture::hooks.revoke=&revoke;fixture::hooks.revoke_owner=&revoke_hooks;
+    fixture::gf_api.header={sizeof fixture::gf_api,KILN_GATE_FUNCTIONS_VERSION};
+    fixture::gf_api.info=&gf_info;fixture::gf_api.tap_info=&gf_tap_info;
+    fixture::gf_api.subscribe=&gf_subscribe;fixture::gf_api.subscribe_tap=&gf_subscribe_tap;
+    fixture::gf_api.unsubscribe=&gf_unsubscribe;
     client.header={sizeof client,KILN_CLIENT_VERSION};client.state=&state;client.subscribe_tick=&client_tick;client.unsubscribe=&client_unsubscribe;
     client.on_client_thread=&client_thread;client.client_world=&client_world;
     KilnApi host{};host.size=sizeof host;host.abi_version=KILN_ABI_VERSION;host.register_service=&register_service;
@@ -190,12 +275,28 @@ int main(int argc,char** argv) {
         CHECK(position("held Post")<position("tools/MaterialSelectorDone")&&position("tools/MaterialSelectorDone")<position("tools/MaterialSelectorBody"));
         CHECK(position("tools/MaterialSelectorBody")<position("tools/BrushQueryFrame"));
         CHECK(position("tools/MaterialSelectorBody")<position("ui/AmmoFinalizer")&&position("ui/AmmoFinalizer")<position("ui/AmmoPick"));
+        for(const char* pair:{"tools/MaterialPreview","tools/RootIdentity","ui/AmmoFinalizer","ui/AmmoPick"}) {
+            size_t a=gf_sub_phases.size(),b=gf_sub_phases.size();
+            for(size_t i=0;i<gf_sub_phases.size();++i)if(gf_sub_phases[i].first==pair) {
+                if(gf_sub_phases[i].second==KILN_GF_PHASE_AFTER)a=i;
+                if(gf_sub_phases[i].second==KILN_GF_PHASE_BEFORE)b=i;
+            }
+            CHECK(a<b&&b<gf_sub_phases.size());
+        }
     } else {
         KilnUiAmmoContext context{};context.size=sizeof context;
         CHECK(kiln_tools_ammo_api()->context(child,KUA_KIND_SPELL,&context)!=KILN_ERR_UNAVAILABLE);
         CHECK(hooked.size()==4); // only the selector mids, finalizer and pick, never unrelated legacy tool hooks
         CHECK(position("tools/MaterialSelectorDone")<position("tools/MaterialSelectorBody"));
         CHECK(position("tools/MaterialSelectorBody")<position("ui/AmmoFinalizer"));
+        for(const char* pair:{"ui/AmmoFinalizer","ui/AmmoPick"}) {
+            size_t a=gf_sub_phases.size(),b=gf_sub_phases.size();
+            for(size_t i=0;i<gf_sub_phases.size();++i)if(gf_sub_phases[i].first==pair) {
+                if(gf_sub_phases[i].second==KILN_GF_PHASE_AFTER)a=i;
+                if(gf_sub_phases[i].second==KILN_GF_PHASE_BEFORE)b=i;
+            }
+            CHECK(a<b&&b<gf_sub_phases.size());
+        }
     }
     const auto installed=events.size();info.on_unload(nullptr);
     CHECK(events.size()==installed+1&&events.back()=="close and drain");CHECK(!hook_retirements&&!owner_retirements&&observer_tick&&observer_world);

@@ -3,8 +3,12 @@
 // The model in menu_scroll_test.cpp cannot exercise failed OS operations or callback interleavings.
 #include <cstdarg>
 #include <cstdio>
+#include <map>
+#include <memory>
+#include <string>
 #include <thread>
 #include <vector>
+#include "services/game_functions_core.h"
 #include "services/kiln_hooks.h"
 #include "../menu_scroll.cpp"
 
@@ -25,8 +29,19 @@ static KilnResult KILN_CALL build_info(KilnBuildInfo* b) {
     b->kiln_version = {"version", 7};
     return KILN_OK;
 }
-static const void* KILN_CALL service(KilnStr, uint32_t) { return nullptr; }
-static KilnApi api = [] { KilnApi a{}; a.build_info = build_info; a.service = service; return a; }();
+static std::unique_ptr<kiln::gate::GameFunctionsCore> g_gf_core;
+static std::vector<kiln::gate::functions::ScopedFake> g_gf_fakes;
+static const void* KILN_CALL service(KilnStr n, uint32_t) {
+    if (std::string_view(n.ptr, n.len) == KILN_GATE_FUNCTIONS_SERVICE && g_gf_core) return g_gf_core->table();
+    return nullptr;
+}
+static KilnApi api = [] {
+    KilnApi a{};
+    a.size = sizeof a;
+    a.build_info = build_info;
+    a.service = service;
+    return a;
+}();
 static bool marker() { return fake_disk::files.count(g_trying) != 0; }
 static void reset() {
     g_api = &api;
@@ -109,10 +124,55 @@ static void setup_game(bool wrapped, size_t node = 8) {
     reset();
     F = {};
     set_layouts(node);
-    F.vstack = vstack; F.frame_end = frame_end; F.size = size_node; F.rect = rect;
-    F.begin = begin; F.end = end; F.speed = speed; F.set_speed = set_speed;
-    F.params_init = F.bar_init = init; F.align = align_node;
-    F.state = state; F.state_new = state_new;
+    g_gf_fakes.clear();
+    g_gf_core.reset();
+    static const std::map<std::string, uintptr_t> kSyms = {
+        {"ui/UiNodeSize", reinterpret_cast<uintptr_t>(&size_node)},
+        {"ui/UiStateNop", 0x140000100ull},
+        {"ui/SystemMenuColumnOpened", 0x140000200ull},
+        {"ui/SystemMenuColumnClosing", 0x140000220ull},
+    };
+    kiln::gate::GameFunctionsEnv env{};
+    env.side = KILN_SIDE_CLIENT;
+    env.resolve_symbol = [](void*, std::string_view name, uintptr_t* out) -> bool {
+        auto it = kSyms.find(std::string(name));
+        if (it == kSyms.end()) return false;
+        *out = it->second;
+        return true;
+    };
+    env.feature_on = [](void*, std::string_view) -> bool { return true; };
+    env.owner_alive = [](void*, KilnOwner) -> bool { return true; };
+    env.owner_name = [](void*, KilnOwner) -> std::string { return "kiln.ui"; };
+    env.owner_is_advanced_mod = [](void*, KilnOwner) -> bool { return false; };
+    env.call_with_frame = [](void*, uintptr_t target, KilnCallFrame* frame, uint32_t) -> bool {
+        try {
+            if (target == reinterpret_cast<uintptr_t>(&size_node)) {
+                size_node(reinterpret_cast<void*>(frame->gpr[0]), frame->gpr[1]);
+                return true;
+            }
+            return false;
+        } catch (...) {
+            return false;
+        }
+    };
+    g_gf_core = std::make_unique<kiln::gate::GameFunctionsCore>(env);
+    const KilnGateFunctionsApi* gf_api = g_gf_core->table();
+    namespace gf = kiln::gate::functions;
+    gf::bind(gf_api);
+    g_gf_fakes.push_back(gf::ui::vstack::set_fake(gf_api, vstack));
+    g_gf_fakes.push_back(gf::ui::frameEnd::set_fake(gf_api, frame_end));
+    g_gf_fakes.push_back(gf::ui::nodeRect::set_fake(gf_api, [](void* n) -> const void* { return rect(n); }));
+    g_gf_fakes.push_back(gf::ui::scrollLayoutBegin::set_fake(gf_api, begin));
+    g_gf_fakes.push_back(gf::ui::scrollLayoutEnd::set_fake(gf_api, end));
+    g_gf_fakes.push_back(gf::ui::scrollLayoutSpeed::set_fake(gf_api, speed));
+    g_gf_fakes.push_back(gf::ui::scrollLayoutSetSpeed::set_fake(gf_api, set_speed));
+    g_gf_fakes.push_back(gf::ui::scrollParamsInit::set_fake(gf_api, init));
+    g_gf_fakes.push_back(gf::ui::scrollbarParamsInit::set_fake(gf_api, init));
+    g_gf_fakes.push_back(gf::ui::nodeAlign::set_fake(gf_api, [](void* n, const void* a) {
+        align_node(n, static_cast<const uint16_t*>(a));
+    }));
+    g_gf_fakes.push_back(gf::ui::frameState::set_fake(gf_api, state));
+    g_gf_fakes.push_back(gf::ui::stateIsNew::set_fake(gf_api, state_new));
     F.ui_app = reinterpret_cast<uintptr_t>(&app_ptr);
     void* config_ptr = config;
     std::memcpy(app, &config_ptr, sizeof config_ptr);
@@ -199,58 +259,61 @@ int main() {
     // A probe nested inside a loader's wrapper closes itself without closing the wrapper.
     for (bool wrapped : {false, true}) {
         setup_game(wrapped);
-        on_open(registers);
+        on_open_rbp(registers.rbp);
         int wrapper;
         frames.push_back(&wrapper);
         scroll_entry_next();
         scroll_entry_drawn(false);
         CHECK(frames.back() == &wrapper);
         frame_end(&wrapper);
-        on_close(registers);
+        on_close_rbp(registers.rbp);
         CHECK(frames.size() == 1 && frames.back() == column);
     }
     // A caught size exception still ends its probe; turning off mid-frame still ends the scroll view.
     setup_game(true);
-    on_open(registers);
+    on_open_rbp(registers.rbp);
     fail_size = true;
     scroll_entry_next();
     CHECK(!scroll_on());
-    on_close(registers);
+    on_close_rbp(registers.rbp);
     CHECK(frames.size() == 1 && frames.back() == column);
 
     // The guard can fail before the first probe after the wrap's own trial has already passed.
     setup_game(true);
     g_guard.trial[1].done = true;
-    on_open(registers);
+    on_open_rbp(registers.rbp);
     fake_disk::fail_writes = true;
     scroll_entry_next();
     CHECK(!scroll_on());
-    on_close(registers);
+    on_close_rbp(registers.rbp);
     CHECK(frames.size() == 1 && frames.back() == column);
 
     // A build whose frame builders keep their node elsewhere (sigdb ui/frame.node): the probes, the stack in the view and
     // the view itself are read and sized there, and the wrapped menu still closes in order.
     setup_game(true, 0x10);
-    on_open(registers);
+    on_open_rbp(registers.rbp);
     CHECK(g_nest.layout && g_nest.inner && frames.size() == 3 && frames[1] == g_layout && frames[2] == g_inner);
     scroll_entry_next();
     scroll_entry_drawn(false);
     CHECK(scroll_on() && frames.size() == 3);
-    on_close(registers);
+    on_close_rbp(registers.rbp);
     CHECK(scroll_on() && frames.size() == 1 && frames.back() == column);
     CHECK(g_params[0x32] == 1 && g_params[0x40] == 0x18 && g_params[0x44 + 0x7c] == 1 && g_params[0x44 + 0x90] == 1);
 
     // World-stop callbacks may run from another thread while a game call is in progress.
     setup_game(true);
-    on_open(registers);
+    on_open_rbp(registers.rbp);
     stop_in_size = true;
     scroll_entry_next();
     CHECK(marker());
     scroll_entry_drawn(false);
-    on_close(registers);
+    on_close_rbp(registers.rbp);
     CHECK(marker());
     end_frame();
     CHECK(!marker() && frames.size() == 1);
+
+    g_gf_fakes.clear();
+    g_gf_core.reset();
 
     std::printf("menu_scroll_host_test: %d/%d checks passed\n", checks - failures, checks);
     return failures ? 1 : 0;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder playerState (rules.*: per-player rules; set / set_by tell the Gate)
+// gate: raw-function resolves non-function return-address anchor rules/UpgradeStoragePaid
 // kiln.rules: per-player rules applied where the game decides them (native/core/abi/services/kiln_rules.h,
 // docs/re/rules.md). The managed Kiln.Rules works out each player's rules from every mod's rule sets and pushes them
 // here; the hooks below only read snapshots of them.
@@ -54,10 +55,15 @@
 #include "base_count.h"  // kiln.rules.base_count: altars left out of the game's count (since 0.2.0-dev.32.16)
 #include "creative.h"
 #include "game_bits.h"
+#include "game_functions/client.g.h"
+#include "game_functions/combat.g.h"
+#include "game_functions/gameplay.g.h"
+#include "game_functions/items.g.h"
+#include "game_functions/rules.g.h"
+#include "game_functions/world.g.h"
 #include "kiln_call_site.hpp"
-#include "kiln_hook.hpp"
-#include "safetyhook.hpp"  // safetyhook::Context: the mid handlers' register view
 #include "services/kiln_client.h"
+#include "services/kiln_hooks.h"
 #include "services/kiln_world.h"
 #endif
 
@@ -295,34 +301,17 @@ bool storage_payment_free(uintptr_t ret, uintptr_t upgrade_ret, uint32_t actor, 
 
 // ============================================================================================= symbols =========
 
-using CurrentEntityIdFn = uint32_t*(__fastcall*)(void* ctx, uint32_t* out);
-using JobStorageFn = void*(__fastcall*)(void* job);
-using ActorStateTestFn = bool(__fastcall*)(void* actor, uint8_t flag);
-using ApplyMaterialsFn = bool(__fastcall*)(uint8_t* cost, int64_t* list, uint8_t take);
+namespace gf = kiln::gate::functions;
+using FlyTap = gf::rules::playerControlActionSequence::tap_flyGate;
+using ZoneTap = gf::rules::serverCursorNoPrediction::tap_zoneFlag;
+using ShroudTap = gf::rules::fogResistanceUpdate::tap_shroudDrain;
+using GlideGravTap = gf::rules::gravityApplyVelocityActor::tap_glideGravity;
+using GlideStamTap = gf::rules::staminaDepletionGlider::tap_glideStamina;
+using RayTap = gf::rules::fillUiHealthbar::tap_healthbarRay;
+using CamTap = gf::client::inputWriter::tap_inputObserved;
+
 using ExactHistoryFn = bool(KILN_CALL*)(const void* materials);
 std::atomic<ExactHistoryFn> g_exact_history{nullptr};
-using DamageFn = uint8_t*(__fastcall*)(uint8_t* out, void* settings, void* setup, uint8_t hardness, uint8_t cls);
-using TerraformFn = uint8_t*(__fastcall*)(uint8_t* out, void** args, int64_t* ctx);
-using GlideStepFn = void(__fastcall*)(uint8_t* it);
-using QuatRotateFn = float*(__fastcall*)(float* out, const float* quat, const float* v);
-using StepDeltaFn = int64_t*(__fastcall*)(void* ctx, int64_t* out);
-
-struct Fn {
-    CurrentEntityIdFn current_entity = nullptr;
-    JobStorageFn job_storage = nullptr;
-    ActorStateTestFn actor_state = nullptr;
-    uintptr_t fly_site = 0;
-    uintptr_t zone_site = 0;
-    uintptr_t shroud_site = 0;
-    ApplyMaterialsFn apply = nullptr;
-    DamageFn damage = nullptr;
-    TerraformFn terraform = nullptr;
-    GlideStepFn glide = nullptr;
-    QuatRotateFn quat_rotate = nullptr;
-    StepDeltaFn step_delta = nullptr;
-    uintptr_t grav_site = 0, stam_site = 0;
-    uintptr_t ray_site = 0, cam_site = 0;  // client guards
-} fn;
 
 struct Layout {
     int64_t storage_kind = -1;
@@ -343,12 +332,26 @@ struct Layout {
     int64_t hb_player_z = 0, cam_obj = 0, cpi_camera = 0, cam_pivot = 0;
 } L;
 
-kiln::MidHook2 h_fly, h_zone, h_shroud, h_grav, h_stam, h_ray, h_cam;
-kiln::RawHook h_apply, h_damage, h_terraform, h_glide;
-// The storage-chest upgrade (UpgradeStorageAction) pays with the inventory payment directly, not through
-// ApplyMaterials: the payment is hooked, and only the call from that action (its return address) is waived.
-using InventoryPayFn = uint32_t(__fastcall*)(void* tx, int64_t* costs, uint32_t owner, uint32_t multiplier, void* extra);
-kiln::RawHook h_pay;
+struct Subs {
+    gf::Subscription fly;
+    gf::Subscription zone;
+    gf::Subscription shroud;
+    gf::Subscription grav;
+    gf::Subscription stam;
+    gf::Subscription ray;
+    gf::Subscription cam;
+    gf::Subscription apply_before;
+    gf::Subscription apply_after;
+    gf::Subscription damage_after;
+    gf::Subscription terraform_before;
+    gf::Subscription terraform_after;
+    gf::Subscription glide_before;
+    gf::Subscription glide_after;
+    gf::Subscription pay_before;
+    gf::Subscription pay_after;
+};
+Subs& g_subs = *new Subs();
+const KilnHooksApi* g_hooks_v2 = nullptr;
 uintptr_t g_upgrade_ret = 0;
 const KilnClientApi* g_client = nullptr;
 std::atomic<uint32_t> g_hooks{0};
@@ -359,14 +362,31 @@ std::string g_detail = "starting";
 constexpr uint8_t kDead = 7, kHangGliding = 37;
 constexpr uint64_t kInFogBit = 1ull << 13;  // keen::actor::StateFlag InFog, in the actor's state word
 
-
 // ---- which world a program call belongs to ----
 // 0: the server world (also a client's hosted world); anything else: a client's own worlds (prediction, client).
 int world_kind_of(void* ctx) {
     void* job = *static_cast<void**>(ctx);
-    if (!job || !fn.job_storage || L.storage_kind < 0) return -1;
-    const auto* storage = static_cast<const uint8_t*>(fn.job_storage(job));
-    return storage ? storage[L.storage_kind] : -1;
+    if (!job || L.storage_kind < 0) return -1;
+    const auto res = gf::items::jobStorage::call(g_owner, job);
+    if (!res.ok() || !res.value) {
+        if (res.status == KILN_GF_ERR_FAULTED) S.faults.fetch_add(1, std::memory_order_relaxed);
+        return -1;
+    }
+    const auto* storage = static_cast<const uint8_t*>(res.value);
+    return storage[L.storage_kind];
+}
+
+uint32_t current_entity_of(void* ctx) {
+    uint32_t entity = 0;
+    const auto res = gf::world::currentEntityId::call(g_owner, ctx, &entity);
+    if (res.status == KILN_GF_ERR_FAULTED) S.faults.fetch_add(1, std::memory_order_relaxed);
+    return res.ok() ? entity : 0u;
+}
+
+bool actor_state_of(void* actor, uint8_t flag) {
+    const auto res = gf::combat::actorStateTest::call(g_owner, actor, flag);
+    if (res.status == KILN_GF_ERR_FAULTED) S.faults.fetch_add(1, std::memory_order_relaxed);
+    return res.ok() && res.value;
 }
 
 // The rules for one program call: by entity in the server world, the local player's elsewhere (a client's prediction
@@ -379,63 +399,61 @@ bool rules_for(int kind, uint32_t entity, KilnRulesPlayer* out) {
 
 // ============================================================================================= flight gate =====
 
-void fly_body(safetyhook::Context& c) {
-    if ((c.rbx & 0xFF) != 0) return;  // the game already allows it
-    void* ctx = reinterpret_cast<void*>(c.rdi);
-    const int kind = world_kind_of(ctx);
-    const uint32_t entity = *reinterpret_cast<const uint32_t*>(c.rbp + L.fly_entity);
+void fly_body(FlyTap::ModifyEvent& ev) {
+    if (ev.allowFly != 0) return;  // the game already allows it
+    const int kind = world_kind_of(ev.programCtx);
+    const auto rbp = reinterpret_cast<uintptr_t>(ev.frameBase);
+    const uint32_t entity = *reinterpret_cast<const uint32_t*>(rbp + L.fly_entity);
     KilnRulesPlayer s;
     if (!rules_for(kind, entity, &s) || !(s.flags & KILN_RULES_FLY_ANYWHERE))
         return;
-    void* actor = *reinterpret_cast<void**>(c.rbp + L.fly_actor);
-    if (!actor || fn.actor_state(actor, kDead) || fn.actor_state(actor, kHangGliding)) return;
-    c.rbx = (c.rbx & ~uintptr_t{0xFF}) | 1;
+    void* actor = *reinterpret_cast<void**>(rbp + L.fly_actor);
+    if (!actor || actor_state_of(actor, kDead) || actor_state_of(actor, kHangGliding)) return;
+    ev.allowFly = 1;
     S.fly.fetch_add(1, std::memory_order_relaxed);
 }
 
-void fly_guarded(safetyhook::Context& c, unsigned long* code) {
+void fly_guarded(FlyTap::ModifyEvent& ev, unsigned long* code) {
     __try {
-        fly_body(c);
+        fly_body(ev);
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
         S.faults.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
-void hk_fly(safetyhook::Context& c) {
+void hk_fly(FlyTap::ModifyEvent& ev) {
     unsigned long code = 0;
-    fly_guarded(c, &code);
+    fly_guarded(ev, &code);
 }
 
 // ============================================================================================= building zone ===
 
 // Right after `call IsInBuildZone(BuildZoneSystem, cursor position)` in server_cursor_no_prediction: al is the answer,
 // r12 the ProgramContext (the program reads the current entity through it right below).
-void zone_body(safetyhook::Context& c) {
-    if ((c.rax & 0xFF) != 0) return;  // already near a building zone
-    void* ctx = reinterpret_cast<void*>(c.r12);
-    if (!ctx) return;
-    const int kind = world_kind_of(ctx);
+void zone_body(ZoneTap::ModifyEvent& ev) {
+    if (ev.inBuildZone != 0) return;  // already near a building zone
+    if (!ev.programCtx) return;
+    const int kind = world_kind_of(ev.programCtx);
     if (kind != 0) return;  // the server cursor runs in the server world (also a hosting game's)
-    uint32_t entity = 0;
-    fn.current_entity(ctx, &entity);
+    const uint32_t entity = current_entity_of(ev.programCtx);
     KilnRulesPlayer s;
     if (!player_rules(entity, &s) || !(s.flags & KILN_RULES_BUILD_OUTSIDE_BASES))
         return;
-    c.rax = (c.rax & ~uintptr_t{0xFF}) | 1;
+    ev.inBuildZone = 1;
     S.zone.fetch_add(1, std::memory_order_relaxed);
 }
 
-void zone_guarded(safetyhook::Context& c, unsigned long* code) {
+void zone_guarded(ZoneTap::ModifyEvent& ev, unsigned long* code) {
     __try {
-        zone_body(c);
+        zone_body(ev);
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
         S.faults.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
-void hk_zone(safetyhook::Context& c) {
+void hk_zone(ZoneTap::ModifyEvent& ev) {
     unsigned long code = 0;
-    zone_guarded(c, &code);
+    zone_guarded(ev, &code);
 }
 
 // ============================================================================================= gliding =========
@@ -455,8 +473,7 @@ uint32_t local_player() {
 // the per-entity rules exist only where a server world runs (a dedicated server, a hosting game: there the host's
 // prediction sees the same values as its server world), and a joined client has only the local player's.
 bool glide_rules(void* ctx, KilnRulesPlayer* out) {
-    uint32_t entity = 0;
-    fn.current_entity(ctx, &entity);
+    const uint32_t entity = current_entity_of(ctx);
     if (entity == 0) return false;
     if (player_rules(entity, out)) return true;
     if (!load(g_local, out)) return false;
@@ -526,12 +543,21 @@ void glide_post(uint8_t* it, const GlidePre& g) {
     float v[3] = {out[0], out[1], out[2]};
     if (!finite3(v) || !finite3(g.v0)) return;  // not ours to repair; never build on it
     int64_t ns_out = 0;
-    const int64_t* ns = fn.step_delta(g.ctx, &ns_out);
+    const auto ns_res = gf::rules::stepDelta::call(g_owner, g.ctx, &ns_out);
+    if (ns_res.status == KILN_GF_ERR_FAULTED) {
+        S.faults.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    const int64_t* ns = ns_res.ok() ? static_cast<const int64_t*>(ns_res.value) : nullptr;
     const double dt = ns ? std::min(static_cast<double>(*ns) * 1e-9, 0.25) : 0.0;
     if (!(dt > 0.0)) return;
     const float fwd[3] = {0.0f, 0.0f, 1.0f};
     float F[3] = {};
-    fn.quat_rotate(F, reinterpret_cast<const float*>(xf + L.xform_rotation), fwd);
+    const auto rot_res = gf::rules::quatRotate::call(g_owner, F, reinterpret_cast<const float*>(xf + L.xform_rotation), fwd);
+    if (!rot_res.ok()) {
+        if (rot_res.status == KILN_GF_ERR_FAULTED) S.faults.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
     const float len = std::sqrt(F[0] * F[0] + F[1] * F[1] + F[2] * F[2]);
     if (!(len > 0.5f && len < 2.0f)) return;
     for (float& x : F) x /= len;
@@ -566,8 +592,10 @@ void glide_post(uint8_t* it, const GlidePre& g) {
         std::memcpy(st.v, v, sizeof st.v);
         std::memcpy(st.heading, F, sizeof st.heading);
         if (L.input_camera_rot >= 0) {
-            fn.quat_rotate(st.view, reinterpret_cast<const float*>(g.input + L.input_camera_rot), fwd);
-            if (!finite3(st.view)) st.view[0] = st.view[1] = st.view[2] = 0.0f;
+            const auto view_res = gf::rules::quatRotate::call(g_owner, st.view, reinterpret_cast<const float*>(g.input + L.input_camera_rot), fwd);
+            if (view_res.status == KILN_GF_ERR_FAULTED) S.faults.fetch_add(1, std::memory_order_relaxed);
+            if (!view_res.ok() || !finite3(st.view))
+                st.view[0] = st.view[1] = st.view[2] = 0.0f;
         }
         if (L.input_stick >= 0) {
             std::memcpy(st.stick, g.input + L.input_stick, sizeof st.stick);
@@ -611,55 +639,84 @@ void glide_post_guarded(uint8_t* it, const GlidePre& g, unsigned long* code) {
     }
 }
 
-void __fastcall hk_glide(uint8_t* it) {
+struct GlideFrame {
+    void* iterator = nullptr;
     GlidePre g;
+};
+constexpr int kGlideDepth = 8;
+thread_local GlideFrame t_glide_stack[kGlideDepth];
+thread_local int t_glide_depth = 0;
+
+void hk_glide_before(gf::rules::glideStep::BeforeEvent& ev) {
+    if (t_glide_depth >= kGlideDepth) return;
+    auto* it = static_cast<uint8_t*>(ev.iterator);
+    if (!it) return;
+    GlideFrame& f = t_glide_stack[t_glide_depth];
+    f = GlideFrame{};
     unsigned long code = 0;
-    const bool ours = it && glide_pre_guarded(it, &g, &code);
-    h_glide.call<void>(it);
-    if (ours) glide_post_guarded(it, g, &code);
+    if (!glide_pre_guarded(it, &f.g, &code)) {
+        if (code) S.faults.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    f.iterator = ev.iterator;
+    ++t_glide_depth;
+}
+
+void hk_glide_after(gf::rules::glideStep::AfterEvent& ev) {
+    if (t_glide_depth <= 0) return;
+    GlideFrame& f = t_glide_stack[t_glide_depth - 1];
+    if (f.iterator != ev.iterator) return;
+    --t_glide_depth;
+    unsigned long code = 0;
+    glide_post_guarded(static_cast<uint8_t*>(ev.iterator), f.g, &code);
     if (code) S.faults.fetch_add(1, std::memory_order_relaxed);
+    f.iterator = nullptr;
 }
 
 // gravity_apply_velocity_actor, before it reads the step's time: xmm6 = the gravity strength for this actor, rdi the
 // ProgramContext, [rbp + (int8)grav.actor] the Actor. Under the game's quadratic drag the steady sink goes with the root
 // of gravity, so "x sink" is x sink^2 gravity.
-void grav_body(safetyhook::Context& c) {
-    void* actor = *reinterpret_cast<void**>(c.rbp + static_cast<int8_t>(L.grav_actor));
+void grav_body(GlideGravTap::ModifyEvent& ev) {
+    void* actor = *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(ev.frameBase) + static_cast<int8_t>(L.grav_actor));
     if (!actor) return;
-    if (!fn.actor_state(actor, kHangGliding)) {  // not gliding: FallSpeed's falling gravity (falls.cpp; off until asked)
-        kiln_rules_falls::gravity(c);
+    if (!actor_state_of(actor, kHangGliding)) {  // not gliding: FallSpeed's falling gravity (falls.cpp; off until asked)
+        kiln_rules_falls::gravity(ev);
         return;
     }
     KilnRulesPlayer s;
-    if (!glide_rules(reinterpret_cast<void*>(c.rdi), &s)) return;
+    if (!glide_rules(ev.programCtx, &s)) return;
     const float m = s.glide_sink;
     if (!(m >= 0.0f) || m == 1.0f) return;  // NaN and the game's own sink: unchanged
-    const float g = c.xmm6.f32[0] * m * m;
-    if (!std::isfinite(g) || !std::isfinite(c.xmm6.f32[0])) return;
-    c.xmm6.f32[0] = g;
+    const float g = ev.gravity * m * m;
+    if (!std::isfinite(g) || !std::isfinite(ev.gravity)) return;
+    ev.gravity = g;
     S.glide.fetch_add(1, std::memory_order_relaxed);
 }
 
 // stamina_depletion_glider, before this step's drain is added: xmm6 = the drain, rdi the ProgramContext.
-void stam_body(safetyhook::Context& c) {
-    if (c.xmm6.f32[0] == 0.0f) return;
+void stam_body(GlideStamTap::ModifyEvent& ev) {
+    if (ev.staminaDrain == 0.0f) return;
     KilnRulesPlayer s;
-    if (!glide_rules(reinterpret_cast<void*>(c.rdi), &s) || !(s.flags & KILN_RULES_GLIDE_UNLIMITED)) return;
-    c.xmm6.f32[0] = 0.0f;
+    if (!glide_rules(ev.programCtx, &s) || !(s.flags & KILN_RULES_GLIDE_UNLIMITED)) return;
+    ev.staminaDrain = 0.0f;
     S.glide.fetch_add(1, std::memory_order_relaxed);
 }
 
-template <void (*Body)(safetyhook::Context&)>
-void mid_guarded(safetyhook::Context& c) {
+void hk_grav(GlideGravTap::ModifyEvent& ev) {
     __try {
-        Body(c);
+        grav_body(ev);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         S.faults.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
-void hk_grav(safetyhook::Context& c) { mid_guarded<grav_body>(c); }
-void hk_stam(safetyhook::Context& c) { mid_guarded<stam_body>(c); }
+void hk_stam(GlideStamTap::ModifyEvent& ev) {
+    __try {
+        stam_body(ev);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        S.faults.fetch_add(1, std::memory_order_relaxed);
+    }
+}
 
 // ============================================================================================= Shroud ==========
 
@@ -669,54 +726,62 @@ void hk_stam(safetyhook::Context& c) { mid_guarded<stam_body>(c); }
 // max (whole seconds), [rsp+fog.attr] the FogResistance component, [rsp+fog.actor] the Actor. Both were marked written
 // earlier in the same iteration, so what changes here replicates and saves like the game's own.
 //  bl = 1: the recovery branch (+25/s toward max, no death check)   bl = 4: no drain (the death check cannot fire)
-void shroud_body(safetyhook::Context& c) {
-    const uint8_t fog = static_cast<uint8_t>(c.rbx & 0xFF);
+void shroud_body(ShroudTap::ModifyEvent& ev) {
+    const uint8_t fog = ev.fogType;
     if (fog < 2) return;  // not in the Shroud
     // fog_resistance_update runs as a parallel each-program: its context's job is a per-chunk copy without the
     // storage pointer (world_kind_of does not work here). The rules are the server's per-entity ones; a joined client
     // has none (it only has the local player's), so nothing changes there and the HUD shows the server's value.
-    void* ctx = reinterpret_cast<void*>(c.r15);
+    void* ctx = ev.programCtx;
     if (!ctx) return;
-    uint32_t entity = 0;
-    fn.current_entity(ctx, &entity);
+    const uint32_t entity = current_entity_of(ctx);
     KilnRulesPlayer s;
     if (!player_rules(entity, &s)) return;
     const bool freeze = s.flags & KILN_RULES_SHROUD_FREEZE;
     const float floor_frac = s.shroud_floor;
     if (!freeze && !(floor_frac > 0.0f)) return;
-    const auto* comp = *reinterpret_cast<const uint8_t* const*>(c.rsp + L.fog_attr);
+    const auto rsp = reinterpret_cast<uintptr_t>(ev.stackPtr);
+    const auto* comp = *reinterpret_cast<const uint8_t* const*>(rsp + L.fog_attr);
     if (!comp || !(comp[6] & 1)) return;
     const auto* values = comp + *reinterpret_cast<const uint16_t*>(comp + 4);
     const uint32_t count = comp[7];
-    const uint32_t i_cur = static_cast<uint32_t>(c.r13 & 0xFFFF), i_max = static_cast<uint32_t>(c.r12 & 0xFFFF);
+    const uint32_t i_cur = ev.curSlot, i_max = ev.maxSlot;
     if (i_cur >= count || i_max >= count) return;
     const int32_t cur = *reinterpret_cast<const int32_t*>(values + i_cur * 4);
     const int32_t max = *reinterpret_cast<const int32_t*>(values + i_max * 4);
     int64_t ns_out = 0;
-    const int64_t* ns = freeze ? nullptr : fn.step_delta(ctx, &ns_out);
+    const int64_t* ns = nullptr;
+    if (!freeze) {
+        const auto ns_res = gf::rules::stepDelta::call(g_owner, ctx, &ns_out);
+        if (ns_res.status == KILN_GF_ERR_FAULTED) {
+            S.faults.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        ns = ns_res.ok() ? static_cast<const int64_t*>(ns_res.value) : nullptr;
+    }
     const double dt = ns ? static_cast<double>(*ns) * 1e-9 : 0.0;
     const uint8_t to = shroud_branch(fog, cur, max, floor_frac, freeze, dt);
     if (to == fog) return;
     if (to == 4) {
         // the drain branch would have marked the player "in the Shroud"; keep that (HUD, music, Shroud effects)
-        auto* actor = *reinterpret_cast<uint8_t* const*>(c.rsp + L.fog_actor);
+        auto* actor = *reinterpret_cast<uint8_t* const*>(rsp + L.fog_actor);
         if (actor) *reinterpret_cast<uint64_t*>(actor + L.fog_state) |= kInFogBit;
     }
-    c.rbx = (c.rbx & ~uintptr_t{0xFF}) | to;  // publish only after all potentially faulting reads/writes
+    ev.fogType = to;  // publish only after all potentially faulting reads/writes
     S.shroud.fetch_add(1, std::memory_order_relaxed);
 }
 
-void shroud_guarded(safetyhook::Context& c, unsigned long* code) {
+void shroud_guarded(ShroudTap::ModifyEvent& ev, unsigned long* code) {
     __try {
-        shroud_body(c);
+        shroud_body(ev);
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
         S.faults.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
-void hk_shroud(safetyhook::Context& c) {
+void hk_shroud(ShroudTap::ModifyEvent& ev) {
     unsigned long code = 0;
-    shroud_guarded(c, &code);
+    shroud_guarded(ev, &code);
 }
 
 // ============================================================================================= cursor ==========
@@ -728,7 +793,7 @@ bool cursor_rules_of(void* cctx, KilnRulesPlayer* out) {
     if (!ctx) return false;
     const int kind = world_kind_of(ctx);
     uint32_t entity = 0;
-    if (kind == 0) fn.current_entity(ctx, &entity);
+    if (kind == 0) entity = current_entity_of(ctx);
     return rules_for(kind, entity, out);
 }
 
@@ -799,9 +864,9 @@ void note_foreign_payment(uintptr_t ret, uintptr_t site) {
              "Kiln's building cost rules (BuildCost, BuildRefund) do not apply to it", name);
 }
 uintptr_t payment_site(uintptr_t ret) {
-    const auto* h = kiln::hooks_v2(g_api);
+    const auto* h = g_hooks_v2;
     const bool readable = h && h->header.size >= offsetof(KilnHooksApi, read_original) + sizeof(h->read_original) && h->read_original;
-    const uintptr_t site = kiln::game_call_of(ret, reinterpret_cast<uintptr_t>(fn.apply), [&](uintptr_t at, void* out, size_t n) {
+    const uintptr_t site = kiln::game_call_of(ret, gf::rules::applyMaterials::address(), [&](uintptr_t at, void* out, size_t n) {
         return readable && h->read_original(at, out, n) == KILN_OK;
     });
     if (site != ret) note_foreign_payment(ret, site);
@@ -855,18 +920,45 @@ bool scale_guarded(uint8_t* cost, int64_t* list, uint8_t take, uintptr_t ret, En
     }
 }
 
-bool __fastcall hk_apply(uint8_t* cost, int64_t* list, uint8_t take) {
-    const uintptr_t ret = h_apply.caller();  // the game's call site, read before the original
+struct ApplyFrame {
     Entry copy[kMaxEntries];
-    int64_t scaled[2] = {0, 0};
+    int64_t scaled[2];
+    void* ctx = nullptr;
+    void* orig_list = nullptr;
+};
+constexpr int kApplyDepth = 8;
+thread_local ApplyFrame t_apply_stack[kApplyDepth];
+thread_local int t_apply_depth = 0;
+
+void hk_apply_before(gf::rules::applyMaterials::BeforeEvent& ev) {
+    if (t_apply_depth >= kApplyDepth) return;
+    ApplyFrame& f = t_apply_stack[t_apply_depth];
+    f.scaled[0] = 0;
+    f.scaled[1] = 0;
     bool empty = false;
     unsigned long code = 0;
-    if (!scale_guarded(cost, list, take, ret, copy, scaled, &empty, &code)) {
+    if (!scale_guarded(static_cast<uint8_t*>(ev.ctx), static_cast<int64_t*>(ev.list), ev.take, ev.caller(), f.copy, f.scaled,
+                       &empty, &code)) {
         if (code) S.faults.fetch_add(1, std::memory_order_relaxed);
-        return h_apply.call<bool>(cost, list, take);
+        return;
     }
-    if (empty) return true;  // nothing left to take or give
-    return h_apply.call<bool>(cost, scaled, take);
+    if (empty) {
+        ev.cancel(true);  // nothing left to take or give
+        return;
+    }
+    f.ctx = ev.ctx;
+    f.orig_list = ev.list;
+    ++t_apply_depth;
+    ev.list = f.scaled;
+}
+
+void hk_apply_after(gf::rules::applyMaterials::AfterEvent& ev) {
+    if (t_apply_depth <= 0) return;
+    ApplyFrame& top = t_apply_stack[t_apply_depth - 1];
+    if (ev.list != top.scaled && !(ev.ctx == top.ctx && ev.list != top.orig_list)) return;
+    --t_apply_depth;
+    top.ctx = nullptr;
+    top.orig_list = nullptr;
 }
 
 // The chest upgrade: free for an operator whose building is free (BuildCost 0). Returning 0 is the payment's "paid";
@@ -887,30 +979,37 @@ std::atomic<CraftPayFn> g_craft_pay{nullptr};
 using CraftPreviewFn = uint32_t (*)(void*, void*, uint32_t, uint32_t, void*, uintptr_t, uint32_t);
 std::atomic<CraftPreviewFn> g_craft_preview{nullptr};
 
-uint32_t __fastcall hk_pay(void* tx, int64_t* costs, uint32_t owner, uint32_t multiplier, void* extra) {
-    if (kiln_rules_creative::idle()) return h_pay.call<uint32_t>(tx, costs, owner, multiplier, extra);
-    const uintptr_t ret = h_pay.caller();  // the game's call site, read before the original
+void hk_pay_before(gf::rules::inventoryPay::BeforeEvent& ev) {
+    if (kiln_rules_creative::idle()) return;
+    const uintptr_t ret = ev.caller();  // the game's call site, read before the original
     if (ret == g_upgrade_ret && g_upgrade_ret) {
         unsigned long code = 0;
-        if (upgrade_free_guarded(tx, owner, ret, &code)) {
+        if (upgrade_free_guarded(ev.tx, ev.owner, ret, &code)) {
             S.costs.fetch_add(1, std::memory_order_relaxed);
-            return 0;
+            ev.cancel(0);
+            return;
         }
         if (code) S.faults.fetch_add(1, std::memory_order_relaxed);
     }
     // creative.cpp: the recipe function's payment for an operator with FREE_CRAFTING (its own return-address test)
-    if (kiln_rules_creative::pay_free(ret, tx, owner)) return 0;
+    if (kiln_rules_creative::pay_free(ret, ev.tx, ev.owner)) {
+        ev.cancel(0);
+        return;
+    }
     // kiln.stations: opted-in station outputs, last, on the recipe function's payment only (GitHub #68). Absent when
     // kiln-items.dll is not loaded (looked up once, at the first world: arm_payments). A handled call does not run the
     // game's payment again: a detour another loader put on InventoryPay before Kiln's does not run for that call.
     uint32_t crafted = 0;
     if (const CraftPayFn craft_pay = g_craft_pay.load(std::memory_order_acquire);
-        craft_pay && craft_pay(tx, costs, owner, multiplier, extra, ret, &crafted))
-        return crafted;
-    const uint32_t game = h_pay.call<uint32_t>(tx, costs, owner, multiplier, extra);
+        craft_pay && craft_pay(ev.tx, ev.costs, ev.owner, ev.multiplier, ev.extra, ret, &crafted)) {
+        ev.cancel(crafted);
+    }
+}
+
+void hk_pay_after(gf::rules::inventoryPay::AfterEvent& ev) {
+    if (ev.cancelled() || kiln_rules_creative::idle()) return;
     if (const auto preview = g_craft_preview.load(std::memory_order_acquire))
-        return preview(tx, costs, owner, multiplier, extra, ret, game);
-    return game;
+        ev.set_result(preview(ev.tx, ev.costs, ev.owner, ev.multiplier, ev.extra, ev.caller(), ev.result()));
 }
 
 // Check the resolved return address really follows a direct call to this payment. A stale symbol may only turn
@@ -927,7 +1026,18 @@ bool upgrade_call_valid(uintptr_t ret, uintptr_t pay) {
 
 // ============================================================================================= mining ==========
 
+// Priority on gameplay.terraformImpact: inside tuning.cpp (200) so kiln.rules sees the scaled copy, and outside
+// kiln.gameplay's zone check (0).
+constexpr int32_t kTerraformPriority = 100;
+struct DiggerFrame {
+    uint32_t prev = 0;
+    void* out = nullptr;
+    void* args = nullptr;
+};
+constexpr int kDiggerDepth = 8;
 thread_local uint32_t t_digger = 0;  // the player whose terraforming runs on this thread
+thread_local DiggerFrame t_digger_stack[kDiggerDepth];
+thread_local int t_digger_depth = 0;
 
 uint32_t terraform_player(void** args, int64_t* ctx) {
     const uint32_t* handles = *reinterpret_cast<uint32_t* const*>(args);
@@ -950,15 +1060,23 @@ uint32_t terraform_player_guarded(void** args, int64_t* ctx, unsigned long* code
     }
 }
 
-uint8_t* __fastcall hk_terraform(uint8_t* out, void** args, int64_t* ctx) {
+void hk_terraform_before(gf::gameplay::terraformImpact::BeforeEvent& ev) {
     unsigned long code = 0;
-    const uint32_t p = args && ctx ? terraform_player_guarded(args, ctx, &code) : 0;
+    const uint32_t p = ev.args && ev.ctx
+        ? terraform_player_guarded(static_cast<void**>(ev.args), static_cast<int64_t*>(ev.ctx), &code)
+        : 0;
     if (code) S.faults.fetch_add(1, std::memory_order_relaxed);
-    const uint32_t outer = t_digger;
+    if (t_digger_depth >= kDiggerDepth) return;
+    t_digger_stack[t_digger_depth++] = DiggerFrame{t_digger, ev.resultOut, ev.args};
     t_digger = p;
-    uint8_t* r = h_terraform.call<uint8_t*>(out, args, ctx);
-    t_digger = outer;
-    return r;
+}
+
+void hk_terraform_after(gf::gameplay::terraformImpact::AfterEvent& ev) {
+    if (t_digger_depth <= 0) return;
+    const DiggerFrame& top = t_digger_stack[t_digger_depth - 1];
+    if (top.out != ev.resultOut || top.args != ev.args) return;
+    --t_digger_depth;
+    t_digger = top.prev;
 }
 
 struct DamageCall {
@@ -967,23 +1085,33 @@ struct DamageCall {
     void* setup;
     uint8_t cls;
 };
+thread_local bool t_in_mine_any = false;
 uint8_t* ask_damage(void* c, uint8_t hardness) {
     const auto* a = static_cast<const DamageCall*>(c);
-    return h_damage.call<uint8_t*>(a->out, a->settings, a->setup, hardness, a->cls);
+    const auto res = gf::rules::terrainDamage::call(g_owner, a->out, a->settings, a->setup, hardness, a->cls);
+    if (res.status == KILN_GF_ERR_FAULTED) S.faults.fetch_add(1, std::memory_order_relaxed);
+    return res.ok() ? static_cast<uint8_t*>(res.value) : nullptr;
 }
 
-uint8_t* __fastcall hk_damage(uint8_t* out, void* settings, void* setup, uint8_t hardness, uint8_t cls) {
-    uint8_t* r = h_damage.call<uint8_t*>(out, settings, setup, hardness, cls);
+void hk_damage_after(gf::rules::terrainDamage::AfterEvent& ev) {
+    if (t_in_mine_any) return;
+    auto* r = static_cast<uint8_t*>(ev.result());
     const uint32_t p = t_digger;
-    if (!p || !r) return r;
+    if (!p || !r) return;
     KilnRulesPlayer s;
-    if (!player_rules(p, &s)) return r;
+    if (!player_rules(p, &s)) return;
     // MINE_ANY: a material the game refused for its hardness, or that the tool deals no damage, is asked again with the
     // softer categories (tuning.cpp)
     if (s.flags & KILN_RULES_MINE_ANY) {
-        DamageCall call{out, settings, setup, cls};
-        r = kiln_rules_tuning::mine_any(r, hardness, &ask_damage, &call);
-        if (!r) return r;
+        DamageCall call{static_cast<uint8_t*>(ev.resultOut), ev.settings, ev.setup, ev.materialClass};
+        struct MineAnyGuard {
+            bool prev;
+            MineAnyGuard() : prev(t_in_mine_any) { t_in_mine_any = true; }
+            ~MineAnyGuard() { t_in_mine_any = prev; }
+        } guard;
+        r = kiln_rules_tuning::mine_any(r, ev.hardness, &ask_damage, &call);
+        ev.set_result(r);
+        if (!r) return;
     }
     float d = 0.0f;
     const float m = s.dig_damage;
@@ -993,7 +1121,6 @@ uint8_t* __fastcall hk_damage(uint8_t* out, void* settings, void* setup, uint8_t
         std::memcpy(r + 8, &d, 4);
         S.digs.fetch_add(1, std::memory_order_relaxed);
     }
-    return r;
 }
 
 // ============================================================================================= client guards ===
@@ -1076,11 +1203,12 @@ void client_session_reset() {
 
 // fill_ui_healthbar, at `call LineOfSight(result, start, end, query)`: rdx = the start (the camera, float3), r8 = the
 // end (the entity + 1.5 m); the local player's position in xmm14 (x), xmm15 (y) and [rbp + hb.player_z] (z).
-void ray_body(safetyhook::Context& c) {
-    auto* from = reinterpret_cast<float*>(c.rdx);
-    auto* to = reinterpret_cast<float*>(c.r8);
+void ray_body(const RayTap::Event& ev) {
+    auto* from = static_cast<float*>(ev.rayStart);
+    auto* to = static_cast<float*>(ev.rayEnd);
     if (!from || !to) return;
-    const double player[3] = {c.xmm14.f32[0], c.xmm15.f32[0], *reinterpret_cast<const float*>(c.rbp + L.hb_player_z)};
+    const double player[3] = {ev.playerX, ev.playerY,
+                              *reinterpret_cast<const float*>(reinterpret_cast<uintptr_t>(ev.frameBase) + L.hb_player_z)};
     note_player(player, 1);
     const float before[6] = {from[0], from[1], from[2], to[0], to[1], to[2]};
     if (!guard_ray(from, to, player)) return;
@@ -1119,7 +1247,13 @@ void ray_body(safetyhook::Context& c) {
     }
 }
 
-void hk_ray(safetyhook::Context& c) { mid_guarded<ray_body>(c); }
+void hk_ray(const RayTap::Event& ev) {
+    __try {
+        ray_body(ev);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        S.faults.fetch_add(1, std::memory_order_relaxed);
+    }
+}
 
 // Frame times between two camera writes (the client's frame), newest last; one thread (the client's main loop).
 constexpr int kFrames = 64;
@@ -1151,7 +1285,7 @@ double fixed_m(int64_t v) { return static_cast<double>(v) * kFixed; }
 
 // After the client wrote ClientPlayerInput.camera: r14 = the local player's ClientPlayerInput, rbp = the client game
 // (its camera object at [rbp + cam.obj]). Read only.
-void camera_body(safetyhook::Context& c) {
+void camera_body(const CamTap::Event& ev) {
     if (const uint32_t gen = g_client_gen.load(std::memory_order_relaxed); gen != g_cam_gen) {
         g_cam_gen = gen;
         g_frames = 0;
@@ -1163,8 +1297,8 @@ void camera_body(safetyhook::Context& c) {
     }
     frame_tick();
     if (g_cam_told.load(std::memory_order_relaxed) && g_cam_far_told.load(std::memory_order_relaxed)) return;
-    const auto* cam = *reinterpret_cast<const uint8_t* const*>(c.rbp + L.cam_obj);
-    const auto* cpi = reinterpret_cast<const uint8_t*>(c.r14);
+    const auto* cam = *reinterpret_cast<const uint8_t* const*>(reinterpret_cast<uintptr_t>(ev.frameBase) + L.cam_obj);
+    const auto* cpi = static_cast<const uint8_t*>(ev.playerInput);
     if (!cam || !cpi) return;  // no camera object: the game wrote nothing this frame
     const auto* camera = cpi + L.cpi_camera;  // keen::ecs::ClientCamera: WorldPosition, Quaternion, distance, fovY, aspect, near, far
     const int64_t* raw = reinterpret_cast<const int64_t*>(camera);
@@ -1233,7 +1367,13 @@ void camera_body(safetyhook::Context& c) {
          static_cast<unsigned long long>(L.cam_pivot + 0x18), static_cast<unsigned long long>(L.cam_pivot + 0x74), fl);
 }
 
-void hk_cam(safetyhook::Context& c) { mid_guarded<camera_body>(c); }
+void hk_cam(const CamTap::Event& ev) {
+    __try {
+        camera_body(ev);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        S.faults.fetch_add(1, std::memory_order_relaxed);
+    }
+}
 
 // A host: the server world's position of the local player, from the server tick (kiln.world reads there only).
 void refresh_player_from_server() {
@@ -1504,36 +1644,40 @@ const KilnRulesApi kTable = {
 
 // ============================================================================================= boot ============
 
-template <typename F>
-bool sym(const char* name, F* out) {
-    uintptr_t a = 0;
-    if (g_api->symbol(KilnStr{name, std::strlen(name)}, &a) != KILN_OK || !a) return false;
-    *out = reinterpret_cast<F>(a);
-    return true;
+bool sym(const char* name, uintptr_t* out) {
+    *out = 0;
+    return g_api->symbol(KilnStr{name, std::strlen(name)}, out) == KILN_OK && *out;
 }
 bool cst(const char* name, int64_t* out) { return g_api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK; }
 bool feat(const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); }
 
-bool inline_hook(kiln::RawHook& h, void* target, void* detour, const char* what, const char* label,
-                 const char* before = nullptr) {
-    h.install(g_api, g_owner, reinterpret_cast<uintptr_t>(target), detour, label, 0, before);
-    if (!h) LOGE("hooking %s failed", what);
-    return static_cast<bool>(h);
+bool pay_installed() { return static_cast<bool>(g_subs.pay_before) && static_cast<bool>(g_subs.pay_after); }
+
+bool install_pay() {
+    if (pay_installed()) return true;
+    g_subs.pay_after = gf::rules::inventoryPay::after(g_owner, &hk_pay_after, 0, 0, "rules/InventoryPay");
+    if (g_subs.pay_after) g_subs.pay_before = gf::rules::inventoryPay::before(g_owner, &hk_pay_before, 0, 0, "rules/InventoryPay");
+    if (!pay_installed()) {
+        g_subs.pay_before.reset();
+        g_subs.pay_after.reset();
+        LOGE("hooking the inventory payment failed");
+        return false;
+    }
+    return true;
 }
 
 // The game client's guards (client.d/rules.json): each needs its pattern pinned to its function and its layout
 // constants as found on 26430625, so a game update turns it off instead of hooking the wrong place.
 void install_client_guards() {
-    if (feat("rules.healthbar_guard") && sym("rules/client.HealthbarRay", &fn.ray_site) &&
-        cst("rules/client.hb.player_z", &L.hb_player_z)) {
-        h_ray.install(g_api, g_owner, fn.ray_site, &hk_ray, "rules/client.HealthbarRay");
-        if (h_ray) g_client_guards |= kGuardRays;
+    if (feat("rules.healthbar_guard") && RayTap::is_resolved() && cst("rules/client.hb.player_z", &L.hb_player_z)) {
+        g_subs.ray = RayTap::observe(g_owner, &hk_ray, 0, 0, "rules/client.HealthbarRay");
+        if (g_subs.ray) g_client_guards |= kGuardRays;
         else LOGE("client guard: hooking the health bars' line of sight failed");
     }
-    if (feat("rules.camera_check") && sym("rules/client.CameraInput", &fn.cam_site) && cst("rules/client.cam.obj", &L.cam_obj) &&
+    if (feat("rules.camera_check") && CamTap::is_resolved() && cst("rules/client.cam.obj", &L.cam_obj) &&
         cst("rules/client.cpi.camera", &L.cpi_camera) && cst("rules/client.cam.pivot", &L.cam_pivot)) {
-        h_cam.install(g_api, g_owner, fn.cam_site, &hk_cam, "rules/client.CameraInput");
-        if (h_cam) g_client_guards |= kGuardCamera;
+        g_subs.cam = CamTap::observe(g_owner, &hk_cam, 0, 0, "rules/client.CameraInput");
+        if (g_subs.cam) g_client_guards |= kGuardCamera;
         else LOGE("client guard: hooking the camera check failed");
     }
     LOGI("client guards: health-bar line of sight %s (rays over %.0f m made zero-length), camera check %s (read only)",
@@ -1544,21 +1688,23 @@ void install_client_guards() {
 void install() {
     std::string off;
     auto note = [&off](const char* s) { off += off.empty() ? s : std::string(", ") + s; };
-    const bool common = sym("rules/CurrentEntityId", &fn.current_entity) && sym("items/JobStorage", &fn.job_storage) &&
+    g_hooks_v2 = static_cast<const KilnHooksApi*>(
+        g_api->service(KilnStr{KILN_HOOKS_SERVICE, sizeof(KILN_HOOKS_SERVICE) - 1}, 2));
+    const bool common = gf::world::currentEntityId::is_resolved() && gf::items::jobStorage::is_resolved() &&
                         cst("storage.kind", &L.storage_kind);
     // flight
-    if (common && feat("rules.fly") && sym("rules/FlyGate", &fn.fly_site) && sym("rules/ActorStateTest", &fn.actor_state) &&
+    if (common && feat("rules.fly") && FlyTap::is_resolved() && gf::combat::actorStateTest::is_resolved() &&
         cst("rules/fly.entity", &L.fly_entity) && cst("rules/fly.actor", &L.fly_actor)) {
-        h_fly.install(g_api, g_owner, fn.fly_site, &hk_fly, "rules/FlyGate");
-        if (h_fly) g_hooks |= KILN_RULES_HOOK_FLY;
+        g_subs.fly = FlyTap::modify(g_owner, &hk_fly, 0, 0, "rules/FlyGate");
+        if (g_subs.fly) g_hooks |= KILN_RULES_HOOK_FLY;
         else LOGE("hooking the fly-mode gate failed");
     } else {
         note("flight (rules.fly)");
     }
     // building zone (server cursor)
-    if (common && feat("rules.zone") && sym("rules/ZoneFlag", &fn.zone_site)) {
-        h_zone.install(g_api, g_owner, fn.zone_site, &hk_zone, "rules/ZoneFlag");
-        if (h_zone) g_hooks |= KILN_RULES_HOOK_ZONE;
+    if (common && feat("rules.zone") && ZoneTap::is_resolved()) {
+        g_subs.zone = ZoneTap::modify(g_owner, &hk_zone, 0, 0, "rules/ZoneFlag");
+        if (g_subs.zone) g_hooks |= KILN_RULES_HOOK_ZONE;
         else LOGE("hooking the building-zone test failed");
     } else {
         note("building zone (rules.zone)");
@@ -1573,30 +1719,54 @@ void install() {
         if (!late_off.empty()) note(late_off.c_str());
     }
     // costs: server worlds only (a dedicated server, or a client hosting one)
-    if (feat("rules.costs") && sym("rules/ApplyMaterials", &fn.apply) && cst("items/tx.operator", &L.tx_operator) &&
+    if (feat("rules.costs") && gf::rules::applyMaterials::is_resolved() && cst("items/tx.operator", &L.tx_operator) &&
         cst("world/programs.table", &L.programs_table) && cst("world/programs.stride", &L.programs_stride) &&
-        cst("world/programs.count", &L.programs_count) &&
-        inline_hook(h_apply, reinterpret_cast<void*>(fn.apply), reinterpret_cast<void*>(&hk_apply), "ApplyMaterials", "rules/ApplyMaterials"))
-        g_hooks |= KILN_RULES_HOOK_COSTS;
-    else note("costs (rules.costs)");
+        cst("world/programs.count", &L.programs_count)) {
+        g_subs.apply_after = gf::rules::applyMaterials::after(g_owner, &hk_apply_after, 0, 0, "rules/ApplyMaterials");
+        if (g_subs.apply_after)
+            g_subs.apply_before = gf::rules::applyMaterials::before(g_owner, &hk_apply_before, 0, 0, "rules/ApplyMaterials");
+        if (g_subs.apply_before && g_subs.apply_after) {
+            g_hooks |= KILN_RULES_HOOK_COSTS;
+        } else {
+            g_subs.apply_before.reset();
+            g_subs.apply_after.reset();
+            LOGE("hooking ApplyMaterials failed");
+            note("costs (rules.costs)");
+        }
+    } else {
+        note("costs (rules.costs)");
+    }
     // creative mode's hooks and the inventory payment (free crafting, kept consumables, the storage upgrade, map reveal,
     // craft buttons) are installed at the first world (arm_payments): only then can kiln.flame tell whether Creative Mode
     // runs, which hooks the same functions
     // mining
-    if (feat("rules.dig") && sym("rules/TerrainDamage", &fn.damage) && sym("gameplay/TerraformImpact", &fn.terraform) &&
+    if (feat("rules.dig") && gf::rules::terrainDamage::is_resolved() && gf::gameplay::terraformImpact::is_resolved() &&
         cst("gameplay/impact.arg_offset", &L.arg_offset) && cst("gameplay/impact.arg_base", &L.arg_base) &&
-        cst("gameplay/impact.arg_stride", &L.arg_stride) &&
-        inline_hook(h_damage, reinterpret_cast<void*>(fn.damage), reinterpret_cast<void*>(&hk_damage), "the terrain damage", "rules/TerrainDamage") &&
-        inline_hook(h_terraform, reinterpret_cast<void*>(fn.terraform), reinterpret_cast<void*>(&hk_terraform), "TerraformImpact", "gameplay/TerraformImpact",
-                    "kiln.gameplay"))  // before kiln.gameplay's zone check, as the old layered hook ran
-        g_hooks |= KILN_RULES_HOOK_DIG;
-    else note("mining (rules.dig)");
+        cst("gameplay/impact.arg_stride", &L.arg_stride)) {
+        g_subs.damage_after = gf::rules::terrainDamage::after(g_owner, &hk_damage_after, 0, 0, "rules/TerrainDamage");
+        if (g_subs.damage_after)
+            g_subs.terraform_after = gf::gameplay::terraformImpact::after(g_owner, &hk_terraform_after, kTerraformPriority, 0,
+                                                                          "gameplay/TerraformImpact");
+        if (g_subs.terraform_after)
+            g_subs.terraform_before = gf::gameplay::terraformImpact::before(g_owner, &hk_terraform_before, kTerraformPriority, 0,
+                                                                            "gameplay/TerraformImpact");
+        if (g_subs.damage_after && g_subs.terraform_before && g_subs.terraform_after) {
+            g_hooks |= KILN_RULES_HOOK_DIG;
+        } else {
+            g_subs.terraform_before.reset();
+            g_subs.terraform_after.reset();
+            g_subs.damage_after.reset();
+            LOGE("hooking mining (TerrainDamage / TerraformImpact) failed");
+            note("mining (rules.dig)");
+        }
+    } else {
+        note("mining (rules.dig)");
+    }
     // Shroud timer
-    if (common && feat("rules.shroud") && sym("rules/ShroudDrain", &fn.shroud_site) &&
-        sym("rules/StepDelta", &fn.step_delta) && cst("rules/fog.attr", &L.fog_attr) &&
-        cst("rules/fog.actor", &L.fog_actor) && cst("rules/fog.state", &L.fog_state)) {
-        h_shroud.install(g_api, g_owner, fn.shroud_site, &hk_shroud, "rules/ShroudDrain");
-        if (h_shroud) g_hooks |= KILN_RULES_HOOK_SHROUD;
+    if (common && feat("rules.shroud") && ShroudTap::is_resolved() && gf::rules::stepDelta::is_resolved() &&
+        cst("rules/fog.attr", &L.fog_attr) && cst("rules/fog.actor", &L.fog_actor) && cst("rules/fog.state", &L.fog_state)) {
+        g_subs.shroud = ShroudTap::modify(g_owner, &hk_shroud, 0, 0, "rules/ShroudDrain");
+        if (g_subs.shroud) g_hooks |= KILN_RULES_HOOK_SHROUD;
         else LOGE("hooking the Shroud timer failed");
     } else {
         note("Shroud timer (rules.shroud)");
@@ -1604,13 +1774,13 @@ void install() {
     // gliding (the step, its gravity, its stamina): all three or none, so the server and the client agree
     g_client = static_cast<const KilnClientApi*>(
         g_api->service(KilnStr{KILN_CLIENT_SERVICE, sizeof(KILN_CLIENT_SERVICE) - 1}, KILN_CLIENT_VERSION));
-    if (common && feat("rules.glide") && sym("rules/GlideStep", &fn.glide) && sym("rules/QuatRotate", &fn.quat_rotate) &&
-        sym("rules/StepDelta", &fn.step_delta) && sym("rules/GlideGravity", &fn.grav_site) &&
-        sym("rules/GlideStamina", &fn.stam_site) && sym("rules/ActorStateTest", &fn.actor_state) &&
-        cst("rules/glide.actor_input", &L.glide_input) && cst("rules/glide.xform", &L.glide_xform) &&
-        cst("rules/glide.velocity", &L.glide_velocity) && cst("rules/loco.player_input", &L.glide_player_input) &&
-        cst("rules/xform.rotation", &L.xform_rotation) && cst("rules/input.trigger", &L.input_trigger) &&
-        cst("rules/input.mask", &L.input_mask) && cst("rules/grav.actor", &L.grav_actor)) {
+    if (common && feat("rules.glide") && gf::rules::glideStep::is_resolved() && gf::rules::quatRotate::is_resolved() &&
+        gf::rules::stepDelta::is_resolved() && GlideGravTap::is_resolved() && GlideStamTap::is_resolved() &&
+        gf::combat::actorStateTest::is_resolved() && cst("rules/glide.actor_input", &L.glide_input) &&
+        cst("rules/glide.xform", &L.glide_xform) && cst("rules/glide.velocity", &L.glide_velocity) &&
+        cst("rules/loco.player_input", &L.glide_player_input) && cst("rules/xform.rotation", &L.xform_rotation) &&
+        cst("rules/input.trigger", &L.input_trigger) && cst("rules/input.mask", &L.input_mask) &&
+        cst("rules/grav.actor", &L.grav_actor)) {
         // the camera's orientation for the plane's pitch: optional (without it the glider's own pitch is used)
         if (!(feat("rules.glide_view") && cst("rules/input.camera_rot", &L.input_camera_rot))) {
             L.input_camera_rot = -1;
@@ -1624,16 +1794,21 @@ void install() {
             L.input_stick = -1;
             LOGW("gliding: the movement stick is not found on this build: a boosted glider takes its pitch from the camera");
         }
-        h_grav.install(g_api, g_owner, fn.grav_site, &hk_grav, "rules/GlideGravity");
-        h_stam.install(g_api, g_owner, fn.stam_site, &hk_stam, "rules/GlideStamina");
-        const bool step = inline_hook(h_glide, reinterpret_cast<void*>(fn.glide), reinterpret_cast<void*>(&hk_glide), "the glide step", "rules/GlideStep");
-        if (h_grav && h_stam && step) {
+        g_subs.grav = GlideGravTap::modify(g_owner, &hk_grav, 0, 0, "rules/GlideGravity");
+        g_subs.stam = GlideStamTap::modify(g_owner, &hk_stam, 0, 0, "rules/GlideStamina");
+        g_subs.glide_after = gf::rules::glideStep::after(g_owner, &hk_glide_after, 0, 0, "rules/GlideStep");
+        if (g_subs.glide_after)
+            g_subs.glide_before = gf::rules::glideStep::before(g_owner, &hk_glide_before, 0, 0, "rules/GlideStep");
+        const bool step = static_cast<bool>(g_subs.glide_before) && static_cast<bool>(g_subs.glide_after);
+        if (g_subs.grav && g_subs.stam && step) {
             g_hooks |= KILN_RULES_HOOK_GLIDE;
         } else {
-            LOGE("hooking the glider failed (gravity %d, stamina %d, step %d): gliding stays the game's", bool(h_grav), bool(h_stam), step);
-            h_grav = {};
-            h_stam = {};
-            h_glide = {};
+            LOGE("hooking the glider failed (gravity %d, stamina %d, step %d): gliding stays the game's", bool(g_subs.grav),
+                 bool(g_subs.stam), step);
+            g_subs.grav.reset();
+            g_subs.stam.reset();
+            g_subs.glide_before.reset();
+            g_subs.glide_after.reset();
             note("gliding (hook failed)");
         }
     } else {
@@ -1695,16 +1870,15 @@ void arm_payments() {
             return;  // Creative Mode pays for chest upgrades its own way: no second hook on the payment
         }
         // the storage-chest upgrade's payment (counted with the costs); the same hook serves free crafting
-        uintptr_t pay = 0;
-        if ((g_hooks & KILN_RULES_HOOK_CRAFT) && (!sym("rules/InventoryPay", &pay) ||
-            !inline_hook(h_pay, reinterpret_cast<void*>(pay), reinterpret_cast<void*>(&hk_pay), "the inventory payment", "rules/InventoryPay"))) {
+        const uintptr_t pay = gf::rules::inventoryPay::address();
+        if ((g_hooks & KILN_RULES_HOOK_CRAFT) && (!pay || !install_pay())) {
             g_hooks &= ~KILN_RULES_HOOK_CRAFT;
             kiln_rules_creative::pay_hook_failed();
             note("free crafting (payment hook failed)");
         }
         if (feat("rules.storage") && cst("items/tx.operator", &L.tx_operator) &&
-            sym("rules/InventoryPay", &pay) && sym("rules/UpgradeStoragePaid", &g_upgrade_ret) && upgrade_call_valid(g_upgrade_ret, pay) &&
-            (h_pay || inline_hook(h_pay, reinterpret_cast<void*>(pay), reinterpret_cast<void*>(&hk_pay), "the inventory payment", "rules/InventoryPay")))
+            pay && sym("rules/UpgradeStoragePaid", &g_upgrade_ret) && upgrade_call_valid(g_upgrade_ret, pay) &&
+            install_pay())
             logf(KILN_LOG_INFO, "storage upgrade: free with BuildCost 0 (payment rva 0x%llx, the upgrade's call returns to rva 0x%llx)",
                  static_cast<unsigned long long>(pay - reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))),
                  static_cast<unsigned long long>(g_upgrade_ret - reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))));
@@ -1716,11 +1890,10 @@ void arm_payments() {
         // free crafting nor the storage upgrade needed it. kiln-items.dll reads HOOK_PAYMENT and lowers its row without it.
         const HMODULE items = GetModuleHandleW(L"kiln-items.dll");
         const auto craft_pay = items ? reinterpret_cast<CraftPayFn>(GetProcAddress(items, "kiln_stations_craft_pay")) : nullptr;
-        if (craft_pay && (feat("stations.craft_sources") || feat("stations.craft_ui")) && !h_pay &&
-            !(sym("rules/InventoryPay", &pay) &&
-              inline_hook(h_pay, reinterpret_cast<void*>(pay), reinterpret_cast<void*>(&hk_pay), "the inventory payment", "rules/InventoryPay")))
+        if (craft_pay && (feat("stations.craft_sources") || feat("stations.craft_ui")) && !pay_installed() &&
+            !(pay && install_pay()))
             note("station outputs in a craft (stations.craft_sources: payment hook failed)");
-        if (h_pay) {
+        if (pay_installed()) {
             g_craft_pay.store(craft_pay, std::memory_order_release);
             g_craft_preview.store(items ? reinterpret_cast<CraftPreviewFn>(GetProcAddress(items, "kiln_stations_craft_preview")) : nullptr,
                                   std::memory_order_release);
@@ -1749,11 +1922,12 @@ extern "C" KILN_EXPORT void KILN_CALL kiln_rules_exact_history(ExactHistoryFn pr
 // CursorFlag numbers (game_bits.h). Until this ran, and for a name the build lacks, a held bit reads as not held and a
 // waiver clears nothing; each missing name is said once.
 void KILN_CALL on_ready(void*) {
+    if (!gf::bound()) gf::bind_from(g_api);
     std::string missing;
     const KilnTypesApi* types = kiln::game_enum::types(g_api);
     kiln_rules_bits::resolve(types, &missing);
     const uint32_t hooks = g_hooks.load(std::memory_order_relaxed);
-    const bool common = fn.current_entity && fn.job_storage && L.storage_kind >= 0;
+    const bool common = gf::world::currentEntityId::is_resolved() && gf::items::jobStorage::is_resolved() && L.storage_kind >= 0;
     if (common) g_hooks |= kiln_rules_cursor::install_altar(g_api, g_owner, types,
         (hooks & KILN_RULES_HOOK_CURSOR) != 0, (hooks & KILN_RULES_HOOK_CURSOR_REPORTED) != 0);
     LOGI("active altar placement %s, removal %s", g_hooks & KILN_RULES_HOOK_ACTIVE_ALTAR_PLACEMENT ? "on" : "OFF",
@@ -1787,6 +1961,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (api->abi_version != KILN_ABI_VERSION || api->size < sizeof(KilnApi)) return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    gf::bind_from(api);
     info->id = KilnStr{kName, std::strlen(kName)};
     info->version = KilnStr{"1", 1};
     info->on_ready = &on_ready;
@@ -1830,7 +2005,7 @@ bool any_tool_radius() { return g_tune_slots.load(std::memory_order_relaxed) != 
 bool any_altar_rules() { return g_altar_slots.load(std::memory_order_relaxed) != 0; }
 bool cursor_rules(void* cursor_ctx, KilnRulesPlayer* out) { return cursor_rules_of(cursor_ctx, out); }
 bool program_rules(void* program_ctx, KilnRulesPlayer* out) { return glide_rules(program_ctx, out); }
-bool actor_gliding(void* actor) { return fn.actor_state && fn.actor_state(actor, kHangGliding); }
+bool actor_gliding(void* actor) { return actor_state_of(actor, kHangGliding); }
 uint32_t local_entity() { return local_player(); }
 #endif
 }  // namespace kiln_rules_bridge

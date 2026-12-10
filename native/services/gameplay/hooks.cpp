@@ -5,29 +5,30 @@
 //  - g38_building core: PlaceBlueprint / PlaceProp / DismantleBlock(2) / PickUpProp return the success flag the game
 //    passes to BuildFinish (which commits or rolls back the inventory transaction and sends UiBuildingEvent); a zone
 //    makes them return false without running, i.e. the game's own "could not build" path. PlaceProp is wrapped from
-//    inside since 0.2.0-dev.32.12 (hk_prop_body / hk_prop_done), not at its entry, which Building Tools compares.
+//    inside since 0.2.0-dev.32.12 (tap_body / tap_done / tap_doneFalse), not at its entry, which Building Tools compares.
 //  - TerraformImpact: the impact function of impact_nodes::Terraforming; a zone makes it return the impact error result
-//    it returns itself when an argument is missing (code 0x18), before any voxel or inventory work.
+//    it returns itself when an argument is missing (code 0x18), before any voxel or inventory work. Subscribed at
+//    priority 0 (inside kiln.tools at priority 150 and kiln.rules at priority 100).
 //  - CraftRecipe: observed only (result code and recipe); an automated station's cycle once, at its end (craft_phase.h).
-//  - QueueSpawn: called by random_spawner (identified by the call site, kiln.hooks caller()); a zone makes it report "no entity"
+//  - QueueSpawn: called by random_spawner (identified by ev.caller()); a zone makes it report "no entity"
 //    (*out = 0), which the spawner handles as it does the engine refusing a template.
 #ifdef _WIN32
 #include <windows.h>
 #endif
 
-#include "internal.h"
-#include "services/kiln_caps.h"
-#include "kiln_hook.hpp"
-#include "kiln_mid_frames.hpp"
+#include <array>
+
 #include "demand_hooks.h"
+#include "game_functions/gameplay.g.h"
+#include "internal.h"
+#include "kiln_mid_frames.hpp"
+#include "services/kiln_caps.h"
 #include "services/kiln_spawn.h"
 
 namespace kg {
 namespace {
+namespace gf = kiln::gate::functions;
 
-FrameLink h_block{KILN_GAMEPLAY_HOOK_BUILD}, h_dis{KILN_GAMEPLAY_HOOK_BUILD},
-          h_dis2{KILN_GAMEPLAY_HOOK_BUILD}, h_pick{KILN_GAMEPLAY_HOOK_BUILD};
-FrameLink h_craft{KILN_GAMEPLAY_HOOK_CRAFT}, h_terra{KILN_GAMEPLAY_HOOK_TERRAFORM}, h_spawn{KILN_GAMEPLAY_HOOK_SPAWN};
 const KilnSpawnApi* g_spawn = nullptr;
 
 struct Record {
@@ -72,55 +73,136 @@ inline KilnEntity op_player(const uint8_t* op) {
     return e;
 }
 
-
 inline bool want_build() {
     return build_installed() && has_subscribers(KILN_GAMEPLAY_BUILD);
 }
 
+// Fixed-capacity per-thread stack so nested calls never reallocate and pointers into frames stay stable.
+template <typename T, size_t Cap = 16>
+struct CallStack {
+    std::array<T, Cap> frames{};
+    size_t depth = 0;
+    T* push() noexcept {
+        if (depth >= Cap) return nullptr;
+        return &frames[depth++];
+    }
+    T* top() noexcept { return depth ? &frames[depth - 1] : nullptr; }
+    void pop() noexcept {
+        if (depth) --depth;
+    }
+};
+
 // ---- building ----
-// All five return the success flag (al) that the caller passes on to BuildFinish.
-uint8_t build_common(FrameLink& h, uint32_t op_kind, uint32_t action, uint8_t* op, void* arg, uint32_t item,
-                     double x, double y, double z, KilnEntity target) {
-    if (!build_installed()) return h.call<uint8_t>(op, arg, item);
+struct BuildPending {
+    uint32_t op_kind;
+    KilnEntity player;
+    uint32_t item;
+    KilnEntity target;
+    KilnVec3 pos;
+    void* op_ptr;
+    void* arg_ptr;
+};
+thread_local CallStack<BuildPending> t_build;
+
+template <typename BeforeEv>
+void build_before(BeforeEv& ev, uint32_t op_kind, uint32_t action, void* arg, double x, double y, double z,
+                  KilnEntity target) {
+    const auto* op = static_cast<const uint8_t*>(ev.op);
     const KilnEntity player = op_player(op);
     const uint32_t zone = zone_check(player, x, y, z, action);
     if (zone) {
         S.denied.fetch_add(1, std::memory_order_relaxed);
         gate_zone_denied(zone);
         Record r = make(KILN_GAMEPLAY_BUILD, op_kind, player);
-        r.id = item;
+        r.id = ev.item;
         r.target = target;
         r.result = -1;
         r.zone = zone;
         r.pos = KilnVec3{x, y, z};
         push(r);
-        return 0;
+        ev.cancel(0);
+        return;
     }
-    const uint8_t ok = h.call<uint8_t>(op, arg, item);
-    if (want_build()) {
-        Record r = make(KILN_GAMEPLAY_BUILD, op_kind, player);
-        r.id = item;
-        r.target = target;
-        r.result = ok ? 1 : 0;
-        r.pos = KilnVec3{x, y, z};
-        push(r);
+    if (BuildPending* p = t_build.push()) {
+        *p = BuildPending{op_kind, player, ev.item, target, KilnVec3{x, y, z}, ev.op, arg};
     }
-    return ok;
 }
 
-uint8_t __fastcall hk_place_block(uint8_t* op, const float* xf, uint32_t item) {
-    if (!build_installed()) return h_block.call<uint8_t>(op, const_cast<float*>(xf), item);
-    return build_common(h_block, KILN_GAMEPLAY_BUILD_PLACE_BLOCK, KILN_GAMEPLAY_DENY_BUILD, op, const_cast<float*>(xf),
-                        item, xf[0], xf[1], xf[2], 0);
+void build_after(uint32_t op_kind, void* op_ptr, void* arg_ptr, uint32_t item, bool cancelled, uint8_t ok) {
+    BuildPending* p = t_build.top();
+    if (!p || p->op_kind != op_kind || p->op_ptr != op_ptr || p->arg_ptr != arg_ptr || p->item != item) return;
+    const BuildPending cur = *p;
+    t_build.pop();
+    if (!cancelled && want_build()) {
+        Record r = make(KILN_GAMEPLAY_BUILD, cur.op_kind, cur.player);
+        r.id = cur.item;
+        r.target = cur.target;
+        r.result = ok ? 1 : 0;
+        r.pos = cur.pos;
+        push(r);
+    }
+}
+
+void on_place_block_before(gf::gameplay::placeBlueprint::BeforeEvent& ev) {
+    if (!build_installed()) return;
+    const auto* xf = static_cast<const float*>(ev.transform);
+    build_before(ev, KILN_GAMEPLAY_BUILD_PLACE_BLOCK, KILN_GAMEPLAY_DENY_BUILD, ev.transform, xf[0], xf[1], xf[2], 0);
+}
+void on_place_block_after(gf::gameplay::placeBlueprint::AfterEvent& ev) {
+    build_after(KILN_GAMEPLAY_BUILD_PLACE_BLOCK, ev.op, ev.transform, ev.item, ev.cancelled(), ev.result());
+}
+
+void on_dismantle_before(gf::gameplay::dismantleBlock::BeforeEvent& ev) {
+    if (!build_installed()) return;
+    const auto* xf = static_cast<const float*>(ev.transform);
+    build_before(ev, KILN_GAMEPLAY_BUILD_DISMANTLE, KILN_GAMEPLAY_DENY_BREAK, ev.transform, xf[0], xf[1], xf[2], 0);
+}
+void on_dismantle_after(gf::gameplay::dismantleBlock::AfterEvent& ev) {
+    build_after(KILN_GAMEPLAY_BUILD_DISMANTLE, ev.op, ev.transform, ev.item, ev.cancelled(), ev.result());
+}
+
+void on_dismantle2_before(gf::gameplay::dismantleBlock2::BeforeEvent& ev) {
+    if (!build_installed()) return;
+    const auto* xf = static_cast<const float*>(ev.transform);
+    build_before(ev, KILN_GAMEPLAY_BUILD_DISMANTLE, KILN_GAMEPLAY_DENY_BREAK, ev.transform, xf[0], xf[1], xf[2], 0);
+}
+void on_dismantle2_after(gf::gameplay::dismantleBlock2::AfterEvent& ev) {
+    build_after(KILN_GAMEPLAY_BUILD_DISMANTLE, ev.op, ev.transform, ev.item, ev.cancelled(), ev.result());
+}
+
+void on_pick_up_before(gf::gameplay::pickUpProp::BeforeEvent& ev) {
+    if (!build_installed()) return;
+    const auto* op = static_cast<const uint8_t*>(ev.op);
+    const auto* what = static_cast<const uint32_t*>(ev.what);
+    const KilnEntity prop = what[0];
+    KilnVec3 p{};
+    entity_position(prop, &p);  // a placed prop: static; read-only from a worker (guarded)
+    // a protected object refuses its own pick-up first (kiln.gameplay.protect: the object snapshot, lock-free)
+    if (const uint32_t obj = object_check(op_player(op), prop, KILN_GAMEPLAY_DENY_BREAK)) {
+        S.denied.fetch_add(1, std::memory_order_relaxed);
+        Record r = make(KILN_GAMEPLAY_BUILD, KILN_GAMEPLAY_BUILD_PICK_UP_PROP, op_player(op));
+        r.id = ev.item;
+        r.target = prop;
+        r.result = -1;
+        r.object = obj;
+        r.pos = p;
+        push(r);
+        ev.cancel(0);
+        return;
+    }
+    build_before(ev, KILN_GAMEPLAY_BUILD_PICK_UP_PROP, KILN_GAMEPLAY_DENY_BREAK, ev.what, p.x, p.y, p.z, prop);
+}
+void on_pick_up_after(gf::gameplay::pickUpProp::AfterEvent& ev) {
+    build_after(KILN_GAMEPLAY_BUILD_PICK_UP_PROP, ev.op, ev.what, ev.item, ev.cancelled(), ev.result());
 }
 
 // PlaceProp(op, desc, item), wrapped from inside: Building Tools (0.35.2) redirects the place-prop program's call of it
 // only while the function starts with its own 12 bytes (sigdb/foreign/building-tools.json PropPlaceCall), so nothing
-// of Kiln's sits on them. gameplay/PlacePropBody is the first instruction after the prologue (rcx, rdx, r8d still the
+// of Kiln's sits on them. gameplay.placeProp.body is the first instruction after the prologue (rcx, rdx, r8d still the
 // arguments); a denial resumes at gameplay/PlacePropFalse, the function's own `xor al, al` exit for an empty descriptor,
-// with the frame as the prologue left it, so it returns false without running, as the entry hook did. An allowed call
-// is paired by its rsp (kiln_mid_frames.hpp) with gameplay/PlacePropDone or gameplay/PlacePropDoneFalse, where al is
-// the result. Building Tools' own calls of PlaceProp (one per object of a line) pass both sites the same way.
+// with the frame as the prologue left it, so it returns false without running. An allowed call is paired by its rsp
+// (kiln_mid_frames.hpp) with gameplay.placeProp.done or gameplay.placeProp.doneFalse, where al is the result.
+// Building Tools' own calls of PlaceProp (one per object of a line) pass both sites the same way.
 // place_prop_sigdb_test.py checks the sites on every pinned exe.
 struct PropCall {
     PropCall(KilnEntity player_, uint32_t item_, KilnVec3 pos_) : player(player_), item(item_), pos(pos_) {}
@@ -130,14 +212,15 @@ struct PropCall {
 };
 thread_local kiln::MidFrames<PropCall> t_prop;
 
-void KILN_CALL hk_prop_body(KilnRegisters* r, void*) {
+void on_prop_body(gf::gameplay::placeProp::tap_body::ModifyEvent& ev) {
     if (!build_installed()) return;
+    const auto rsp = reinterpret_cast<uintptr_t>(ev.frameRsp);
     // An earlier call may have unwound without a result checkpoint. Retire it (and abandoned nested calls) even
     // when this call is denied: otherwise its false checkpoint could consume a stale call at the same rsp.
-    if (t_prop.leave(r->rsp)) t_prop.pop();
-    const auto* op = reinterpret_cast<const uint8_t*>(r->rcx);
-    const auto* desc = reinterpret_cast<const uint8_t*>(r->rdx);
-    const auto item = static_cast<uint32_t>(r->r8);
+    if (t_prop.leave(rsp)) t_prop.pop();
+    const auto* op = static_cast<const uint8_t*>(ev.propArgs);
+    const auto* desc = static_cast<const uint8_t*>(ev.worldCtx);
+    const auto item = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(ev.extra));
     float p[3];
     std::memcpy(p, desc + 0x10, sizeof p);  // desc: +0 template GUID, +0x10 position (float metres), +0x1c rotation
     const KilnEntity player = op_player(op);
@@ -151,56 +234,23 @@ void KILN_CALL hk_prop_body(KilnRegisters* r, void*) {
         rec.zone = zone;
         rec.pos = pos;
         push(rec);
-        r->rip = fn.place_prop_false;  // the game's return false: xor al, al and the epilogue
+        ev.nextIp = reinterpret_cast<void*>(fn.place_prop_false);  // the game's return false: xor al, al and epilogue
         return;
     }
-    t_prop.enter(r->rsp, player, item, pos);
+    t_prop.enter(rsp, player, item, pos);
 }
 
-void KILN_CALL hk_prop_done(KilnRegisters* r, void*) {
-    PropCall* c = t_prop.leave(r->rsp);
+void on_prop_done_common(void* frame_rsp, uint8_t result) {
+    PropCall* c = t_prop.leave(reinterpret_cast<uintptr_t>(frame_rsp));
     if (!c) return;
     if (want_build()) {
         Record rec = make(KILN_GAMEPLAY_BUILD, KILN_GAMEPLAY_BUILD_PLACE_PROP, c->player);
         rec.id = c->item;
-        rec.result = (r->rax & 0xFF) ? 1 : 0;
+        rec.result = result ? 1 : 0;
         rec.pos = c->pos;
         push(rec);
     }
     t_prop.pop();
-}
-
-uint8_t __fastcall hk_dismantle(uint8_t* op, const float* xf, uint32_t item) {
-    if (!build_installed()) return h_dis.call<uint8_t>(op, const_cast<float*>(xf), item);
-    return build_common(h_dis, KILN_GAMEPLAY_BUILD_DISMANTLE, KILN_GAMEPLAY_DENY_BREAK, op, const_cast<float*>(xf),
-                        item, xf[0], xf[1], xf[2], 0);
-}
-
-uint8_t __fastcall hk_dismantle2(uint8_t* op, const float* xf, uint32_t item) {
-    if (!build_installed()) return h_dis2.call<uint8_t>(op, const_cast<float*>(xf), item);
-    return build_common(h_dis2, KILN_GAMEPLAY_BUILD_DISMANTLE, KILN_GAMEPLAY_DENY_BREAK, op, const_cast<float*>(xf),
-                        item, xf[0], xf[1], xf[2], 0);
-}
-
-uint8_t __fastcall hk_pick_up(uint8_t* op, const uint32_t* what, uint32_t item) {
-    if (!build_installed()) return h_pick.call<uint8_t>(op, const_cast<uint32_t*>(what), item);
-    const KilnEntity prop = what[0];
-    KilnVec3 p{};
-    entity_position(prop, &p);  // a placed prop: static; read-only from a worker (guarded)
-    // a protected object refuses its own pick-up first (kiln.gameplay.protect: the object snapshot, lock-free)
-    if (const uint32_t obj = object_check(op_player(op), prop, KILN_GAMEPLAY_DENY_BREAK)) {
-        S.denied.fetch_add(1, std::memory_order_relaxed);
-        Record r = make(KILN_GAMEPLAY_BUILD, KILN_GAMEPLAY_BUILD_PICK_UP_PROP, op_player(op));
-        r.id = item;
-        r.target = prop;
-        r.result = -1;
-        r.object = obj;
-        r.pos = p;
-        push(r);
-        return 0;
-    }
-    return build_common(h_pick, KILN_GAMEPLAY_BUILD_PICK_UP_PROP, KILN_GAMEPLAY_DENY_BREAK, op,
-                        const_cast<uint32_t*>(what), item, p.x, p.y, p.z, prop);
 }
 
 // ---- terraforming impact ----
@@ -236,11 +286,22 @@ void read_terra_args(void* p) {
     t->ok = true;
 }
 
-uint8_t* __fastcall hk_terraform(uint8_t* out, void** args, int64_t* ctx) {
-    TerraArgs t{args, ctx};
+struct TerraPending {
+    void* out;
+    void* args;
+    void* ctx;
+    uint32_t player;
+    uint32_t type;
+    KilnVec3 pos;
+};
+thread_local CallStack<TerraPending> t_terra;
+
+void on_terraform_before(gf::gameplay::terraformImpact::BeforeEvent& ev) {
+    if (!hooks_installed(KILN_GAMEPLAY_HOOK_TERRAFORM)) return;
+    TerraArgs t{static_cast<void**>(ev.args), static_cast<int64_t*>(ev.ctx)};
     unsigned long code = 0;
     const bool read = seh_call(&read_terra_args, &t, &code) && t.ok;
-    if (!read) return h_terra.call<uint8_t*>(out, args, ctx);
+    if (!read) return;
     const double x = fixed_to_m(t.pos[0]), y = fixed_to_m(t.pos[1]), z = fixed_to_m(t.pos[2]);
     const uint32_t zone = zone_check(t.player, x, y, z, KILN_GAMEPLAY_DENY_TERRAFORM);
     if (zone) {
@@ -253,20 +314,31 @@ uint8_t* __fastcall hk_terraform(uint8_t* out, void** args, int64_t* ctx) {
         r.pos = KilnVec3{x, y, z};
         push(r);
         // The function's own early exit when an argument is missing: {u8 code 0x18; u32 0 at +4; u8 0 at +8}.
+        auto* out = static_cast<uint8_t*>(ev.resultOut);
         out[0] = 0x18;
         std::memset(out + 4, 0, 4);
         out[8] = 0;
-        return out;
+        ev.cancel(ev.resultOut);
+        return;
     }
-    uint8_t* res = h_terra.call<uint8_t*>(out, args, ctx);
-    if (has_subscribers(KILN_GAMEPLAY_BUILD)) {
-        Record r = make(KILN_GAMEPLAY_BUILD, KILN_GAMEPLAY_BUILD_TERRAFORM, t.player);
-        r.id2 = t.type;
+    if (TerraPending* p = t_terra.push()) {
+        *p = TerraPending{ev.resultOut, ev.args, ev.ctx, t.player, t.type, KilnVec3{x, y, z}};
+    }
+}
+
+void on_terraform_after(gf::gameplay::terraformImpact::AfterEvent& ev) {
+    TerraPending* p = t_terra.top();
+    if (!p || p->out != ev.resultOut || p->args != ev.args || p->ctx != ev.ctx) return;
+    const TerraPending cur = *p;
+    t_terra.pop();
+    if (!ev.cancelled() && has_subscribers(KILN_GAMEPLAY_BUILD)) {
+        const auto* res = static_cast<const uint8_t*>(ev.result());
+        Record r = make(KILN_GAMEPLAY_BUILD, KILN_GAMEPLAY_BUILD_TERRAFORM, cur.player);
+        r.id2 = cur.type;
         r.result = res && res[0] == 0 ? 1 : 0;
-        r.pos = KilnVec3{x, y, z};
+        r.pos = cur.pos;
         push(r);
     }
-    return res;
 }
 
 // ---- craft core ----
@@ -331,10 +403,29 @@ void note_craft_done(const uint32_t* ctx, const uint8_t* recipe, int32_t rc) {
     done(ctx[0], ctx[1], id, rc);
 }
 
-int32_t __fastcall hk_craft(uint32_t* ctx, const uint8_t* recipe) {
-    if (ctx) note_craft_station(ctx[1], 1);
-    const int32_t rc = h_craft.call<int32_t>(ctx, recipe);
+struct CraftPending {
+    void* ctx;
+    void* recipe;
+};
+thread_local CallStack<CraftPending> t_craft;
+
+void on_craft_before(gf::gameplay::craftRecipe::BeforeEvent& ev) {
+    if (!hooks_installed(KILN_GAMEPLAY_HOOK_CRAFT)) return;
+    CraftPending* p = t_craft.push();
+    if (!p) return;
+    *p = CraftPending{ev.ctx, ev.recipe};
+    if (const auto* ctx = static_cast<const uint32_t*>(ev.ctx)) note_craft_station(ctx[1], 1);
+}
+
+void on_craft_after(gf::gameplay::craftRecipe::AfterEvent& ev) {
+    CraftPending* p = t_craft.top();
+    if (!p || p->ctx != ev.ctx || p->recipe != ev.recipe) return;
+    t_craft.pop();
+    const auto* ctx = static_cast<const uint32_t*>(ev.ctx);
+    const auto* recipe = static_cast<const uint8_t*>(ev.recipe);
     if (ctx) note_craft_station(0, 0);
+    if (ev.cancelled()) return;
+    const int32_t rc = ev.result();
     note_craft_done(ctx, recipe, rc);
     // Automated stations (factory_station: operator == station, not a player) retry every step and call the core twice
     // per cycle (inputs at the start, outputs at the end): report the end of a successful cycle only. Craft requests
@@ -353,7 +444,6 @@ int32_t __fastcall hk_craft(uint32_t* ctx, const uint8_t* recipe) {
         }
         push(r);
     }
-    return rc;
 }
 
 // ---- natural-spawn template replacement (spawn_replace) ----
@@ -388,37 +478,147 @@ bool replacement(const uint8_t* guid, uint8_t out[16]) {
 }
 
 // ---- random spawner's spawn ----
-uint32_t* __fastcall hk_spawn(void* a, uint32_t* out, void* c, uint32_t d, const uint8_t* guid, const int64_t* xf) {
-    if (h_spawn.caller() != fn.spawner_ret || !out || !xf)
-        return h_spawn.call<uint32_t*>(a, out, c, d, guid, xf);
+struct SpawnPending {
+    void* out;
+    void* transform;
+    KilnVec3 pos;
+    uint8_t swapped[16];
+    uint8_t guid[16];
+    bool has_guid;
+    bool replaced;
+};
+thread_local CallStack<SpawnPending> t_spawn;
+
+void on_spawn_before(gf::gameplay::queueSpawn::BeforeEvent& ev) {
+    if (!hooks_installed(KILN_GAMEPLAY_HOOK_SPAWN)) return;
+    if (ev.caller() != fn.spawner_ret || !ev.out || !ev.transform) return;
+    const auto* xf = static_cast<const int64_t*>(ev.transform);
+    const auto* guid = static_cast<const uint8_t*>(ev.guid);
     const double x = fixed_to_m(xf[0]), y = fixed_to_m(xf[1]), z = fixed_to_m(xf[2]);
     const uint32_t zone = zone_check(0, x, y, z, KILN_GAMEPLAY_DENY_SPAWN);
     if (zone) {
         S.denied.fetch_add(1, std::memory_order_relaxed);
         gate_zone_denied(zone);
-        *out = 0;
+        *static_cast<uint32_t*>(ev.out) = 0;
         Record r = make(KILN_GAMEPLAY_SPAWN, 0, 0);
         r.zone = zone;
         r.result = -1;
         r.pos = KilnVec3{x, y, z};
         if (guid) std::memcpy(r.guid, guid, 16);
         push(r);
-        return out;
+        ev.cancel(ev.out);
+        return;
     }
-    uint8_t swapped[16];
-    const bool replaced = replacement(guid, swapped);
-    if (replaced) S.spawns_replaced.fetch_add(1, std::memory_order_relaxed);
-    uint32_t* res = h_spawn.call<uint32_t*>(a, out, c, d, replaced ? swapped : guid, xf);
-    if (has_subscribers(KILN_GAMEPLAY_SPAWN)) {
+    SpawnPending* p = t_spawn.push();
+    if (!p) return;
+    *p = SpawnPending{};
+    p->out = ev.out;
+    p->transform = ev.transform;
+    p->pos = KilnVec3{x, y, z};
+    p->has_guid = guid != nullptr;
+    p->replaced = replacement(guid, p->swapped);
+    if (p->replaced) {
+        S.spawns_replaced.fetch_add(1, std::memory_order_relaxed);
+        std::memcpy(p->guid, p->swapped, 16);
+        ev.guid = p->swapped;
+    } else if (guid) {
+        std::memcpy(p->guid, guid, 16);
+    }
+}
+
+void on_spawn_after(gf::gameplay::queueSpawn::AfterEvent& ev) {
+    SpawnPending* p = t_spawn.top();
+    if (!p || p->out != ev.out || p->transform != ev.transform) return;
+    const SpawnPending cur = *p;
+    t_spawn.pop();
+    if (!ev.cancelled() && has_subscribers(KILN_GAMEPLAY_SPAWN)) {
+        const auto* res = static_cast<const uint32_t*>(ev.result());
         Record r = make(KILN_GAMEPLAY_SPAWN, 0, res ? *res : 0);
         r.result = 1;
-        r.pos = KilnVec3{x, y, z};
-        if (guid) std::memcpy(r.guid, replaced ? swapped : guid, 16);
-        r.replaced = replaced;
+        r.pos = cur.pos;
+        if (cur.has_guid) std::memcpy(r.guid, cur.guid, 16);
+        r.replaced = cur.replaced;
         push(r);
     }
-    return res;
 }
+
+// ---- on-demand kiln.gate.functions target installers (detached for process lifetime; revoked on owner retirement) ----
+template <typename BeforeSub, typename AfterSub>
+KilnResult install_pair(bool& before_in, bool& after_in, BeforeSub&& sub_before, AfterSub&& sub_after) {
+    // Subscribe after before before so an in-flight call can never push TLS state without an installed after to pop it.
+    if (!after_in) {
+        auto sub = sub_after();
+        if (!sub) return sub.status();
+        (void)sub.detach();
+        after_in = true;
+    }
+    if (!before_in) {
+        auto sub = sub_before();
+        if (!sub) return sub.status();
+        (void)sub.detach();
+        before_in = true;
+    }
+    return KILN_OK;
+}
+
+#define KG_INSTALL_PAIR(name, ns, before_cb, after_cb, prio, label_str)                                               \
+    KilnResult name(bool checked) {                                                                                   \
+        static bool before_in = false;                                                                                \
+        static bool after_in = false;                                                                                 \
+        const uint32_t flags = checked ? KILN_GF_SUB_CHECKED : 0u;                                                    \
+        return install_pair(                                                                                          \
+            before_in, after_in,                                                                                      \
+            [&] { return ns::before(g_owner, before_cb, prio, flags, label_str); },                                   \
+            [&] { return ns::after(g_owner, after_cb, prio, flags, label_str); });                                    \
+    }
+
+KG_INSTALL_PAIR(install_place_block, gf::gameplay::placeBlueprint, &on_place_block_before, &on_place_block_after, 0, "gameplay/PlaceBlueprint")
+
+KilnResult install_place_prop(bool checked) {
+    // Result sites first, body site last (kiln_mid_frames.hpp): never leave an open call across install.
+    // NEVER entry-hook gameplay.placeProp (Building Tools matches PlaceProp's first 12 bytes).
+    namespace pp = gf::gameplay::placeProp;
+    static bool done_false_in = false;
+    static bool done_in = false;
+    static bool body_in = false;
+    const uint32_t flags = checked ? KILN_GF_SUB_CHECKED : 0u;
+    if (!done_false_in) {
+        auto sub = pp::tap_doneFalse::observe(
+            g_owner, [](const pp::tap_doneFalse::Event& ev) { on_prop_done_common(ev.frameRsp, ev.result); }, 0, flags,
+            "gameplay/PlacePropDoneFalse");
+        if (!sub) return sub.status();
+        (void)sub.detach();
+        done_false_in = true;
+    }
+    if (!done_in) {
+        const uintptr_t a_done = pp::tap_done::address();
+        const uintptr_t a_df = pp::tap_doneFalse::address();
+        if (a_done == 0 || a_done != a_df) {
+            auto sub = pp::tap_done::observe(
+                g_owner, [](const pp::tap_done::Event& ev) { on_prop_done_common(ev.frameRsp, ev.result); }, 0, flags,
+                "gameplay/PlacePropDone");
+            if (!sub) return sub.status();
+            (void)sub.detach();
+        }
+        done_in = true;
+    }
+    if (!body_in) {
+        auto sub = pp::tap_body::modify(g_owner, &on_prop_body, 0, flags, "gameplay/PlacePropBody");
+        if (!sub) return sub.status();
+        (void)sub.detach();
+        body_in = true;
+    }
+    return KILN_OK;
+}
+
+KG_INSTALL_PAIR(install_dismantle, gf::gameplay::dismantleBlock, &on_dismantle_before, &on_dismantle_after, 0, "gameplay/DismantleBlock")
+KG_INSTALL_PAIR(install_dismantle2, gf::gameplay::dismantleBlock2, &on_dismantle2_before, &on_dismantle2_after, 0, "gameplay/DismantleBlock2")
+KG_INSTALL_PAIR(install_pick_up, gf::gameplay::pickUpProp, &on_pick_up_before, &on_pick_up_after, 0, "gameplay/PickUpProp")
+KG_INSTALL_PAIR(install_craft, gf::gameplay::craftRecipe, &on_craft_before, &on_craft_after, 0, "gameplay/CraftRecipe")
+// Priority 0 sits inside kiln.tools (priority 150) and kiln.rules (priority 100) so tool policy runs outermost.
+KG_INSTALL_PAIR(install_terraform, gf::gameplay::terraformImpact, &on_terraform_before, &on_terraform_after, 0, "gameplay/TerraformImpact")
+KG_INSTALL_PAIR(install_spawn, gf::gameplay::queueSpawn, &on_spawn_before, &on_spawn_after, 0, "gameplay/QueueSpawn")
+#undef KG_INSTALL_PAIR
 
 }  // namespace
 
@@ -452,25 +652,24 @@ uint32_t hooks_spawn_replace_clear(KilnOwner owner) {
 
 bool hooks_install() {
     hooks_init_control();
-    hook_register(KILN_GAMEPLAY_HOOK_BUILD,&h_block,F.build ? fn.place_block : 0,"gameplay/PlaceBlueprint",&FrameLink::dispatch<&hk_place_block>,
-                  {KILN_SIG_PTR,KILN_SIG_PTR,KILN_SIG_U32},KILN_SIG_U8);
-    // the second sites before the first (kiln_mid_frames.hpp): no call is left open by the install
-    mid_register(KILN_GAMEPLAY_HOOK_BUILD,"gameplay/PlaceProp",
-                 {{F.build ? fn.place_prop_done_false : 0,&hk_prop_done,"gameplay/PlacePropDoneFalse"},
-                  {F.build ? fn.place_prop_done : 0,&hk_prop_done,"gameplay/PlacePropDone"},
-                  {F.build && fn.place_prop_false ? fn.place_prop_body : 0,&hk_prop_body,"gameplay/PlacePropBody"}});
-    hook_register(KILN_GAMEPLAY_HOOK_BUILD,&h_dis,F.build ? fn.dismantle : 0,"gameplay/DismantleBlock",&FrameLink::dispatch<&hk_dismantle>,
-                  {KILN_SIG_PTR,KILN_SIG_PTR,KILN_SIG_U32},KILN_SIG_U8);
-    hook_register(KILN_GAMEPLAY_HOOK_BUILD,&h_dis2,F.build ? fn.dismantle2 : 0,"gameplay/DismantleBlock2",&FrameLink::dispatch<&hk_dismantle2>,
-                  {KILN_SIG_PTR,KILN_SIG_PTR,KILN_SIG_U32},KILN_SIG_U8);
-    hook_register(KILN_GAMEPLAY_HOOK_BUILD,&h_pick,F.build ? fn.pick_up : 0,"gameplay/PickUpProp",&FrameLink::dispatch<&hk_pick_up>,
-                  {KILN_SIG_PTR,KILN_SIG_PTR,KILN_SIG_U32},KILN_SIG_U8);
-    hook_register(KILN_GAMEPLAY_HOOK_CRAFT,&h_craft,F.craft ? fn.craft : 0,"gameplay/CraftRecipe",&FrameLink::dispatch<&hk_craft>,
-                  {KILN_SIG_PTR,KILN_SIG_PTR},KILN_SIG_S32);
-    hook_register(KILN_GAMEPLAY_HOOK_TERRAFORM,&h_terra,F.terraform ? fn.terraform : 0,"gameplay/TerraformImpact",&FrameLink::dispatch<&hk_terraform>,
-                  {KILN_SIG_PTR,KILN_SIG_PTR,KILN_SIG_PTR},KILN_SIG_PTR);
-    hook_register(KILN_GAMEPLAY_HOOK_SPAWN,&h_spawn,F.spawn ? fn.queue_spawn : 0,"gameplay/QueueSpawn",&FrameLink::dispatch<&hk_spawn>,
-                  {KILN_SIG_PTR,KILN_SIG_PTR,KILN_SIG_PTR,KILN_SIG_U32,KILN_SIG_PTR,KILN_SIG_PTR},KILN_SIG_PTR);
+    namespace pp = gf::gameplay::placeProp;
+    const bool prop_ok = F.build && fn.place_prop_false != 0 &&
+                         pp::tap_body::is_resolved() && pp::tap_done::is_resolved() && pp::tap_doneFalse::is_resolved();
+    hook_register(KILN_GAMEPLAY_HOOK_BUILD, F.build && gf::gameplay::placeBlueprint::is_resolved(),
+                  "gameplay/PlaceBlueprint", &install_place_block);
+    hook_register(KILN_GAMEPLAY_HOOK_BUILD, prop_ok, "gameplay/PlaceProp", &install_place_prop);
+    hook_register(KILN_GAMEPLAY_HOOK_BUILD, F.build && gf::gameplay::dismantleBlock::is_resolved(),
+                  "gameplay/DismantleBlock", &install_dismantle);
+    hook_register(KILN_GAMEPLAY_HOOK_BUILD, F.build && gf::gameplay::dismantleBlock2::is_resolved(),
+                  "gameplay/DismantleBlock2", &install_dismantle2);
+    hook_register(KILN_GAMEPLAY_HOOK_BUILD, F.build && gf::gameplay::pickUpProp::is_resolved(),
+                  "gameplay/PickUpProp", &install_pick_up);
+    hook_register(KILN_GAMEPLAY_HOOK_CRAFT, F.craft && gf::gameplay::craftRecipe::is_resolved(),
+                  "gameplay/CraftRecipe", &install_craft);
+    hook_register(KILN_GAMEPLAY_HOOK_TERRAFORM, F.terraform && gf::gameplay::terraformImpact::is_resolved(),
+                  "gameplay/TerraformImpact", &install_terraform);
+    hook_register(KILN_GAMEPLAY_HOOK_SPAWN, F.spawn && gf::gameplay::queueSpawn::is_resolved(),
+                  "gameplay/QueueSpawn", &install_spawn);
     return F.craft || F.build || F.terraform || F.spawn;
 }
 

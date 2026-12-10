@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Compile the real helpers and owner lifecycle against a fake engine; no game or Windows runtime needed.
+#include "services/game_functions_core.h"
 #include "../programs.cpp"
 #include "../writer_slots.h"
 #include "../../items/world_program.h"
@@ -7,12 +8,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <memory>
 #include <thread>
 namespace kw {
 int marks=0;
 const KilnApi* g_api;
 KilnOwner g_owner=1;
-Fns fn;
 Layout L;
 Features F;
 std::atomic<uintptr_t> g_world{0};
@@ -57,23 +58,46 @@ bool seh_update(KilnProgramUpdateFn f,KilnProgramCtx* ctx,void* user,unsigned lo
 bool engine_on=false;
 int engine_calls=0;
 std::string engine_skip;
-bool seh_register_program(RegisterProgramFn,uintptr_t world,const EngineDesc* d,bool* ok,unsigned long*) {
-    if (!engine_on) return false;
-    ++engine_calls;
-    auto* count=reinterpret_cast<uint16_t*>(world+L.programs_count);
-    if (std::string_view(d->name.s,d->name.n)==engine_skip) { *ok=true;return true; }
-    if (*count>=L.programs_max) { *ok=false;return true; }
-    const uintptr_t entry=world+L.programs_table+static_cast<uintptr_t>(*count)*L.programs_stride;
-    std::memcpy(reinterpret_cast<void*>(entry),&d,8);
-    const uint16_t id=static_cast<uint16_t>(*count+1);
-    std::memcpy(reinterpret_cast<void*>(entry+L.entry_id),&id,2);
-    ++*count;*ok=true;return true;
+bool g_iter_begin_resolved=false;
+std::unique_ptr<kiln::gate::GameFunctionsCore> g_gf;
+void init_gf() {
+    kiln::gate::functions::bind(nullptr);
+    kiln::gate::GameFunctionsEnv env{};
+    env.side=KILN_SIDE_SERVER;
+    env.resolve_symbol=[](void*,std::string_view name,uintptr_t* out) -> bool {
+        if (name=="world/IterBegin" && !g_iter_begin_resolved) return false;
+        *out=0x2000;
+        return true;
+    };
+    env.install_entry_hook=[](void*,uint32_t,uintptr_t,uint32_t,uint32_t,bool,KilnTypedFn,void*,KilnHandle* out) -> KilnResult {
+        *out=1;
+        return KILN_OK;
+    };
+    g_gf=std::make_unique<kiln::gate::GameFunctionsCore>(env);
+    kiln::gate::functions::bind(g_gf->table());
+    KilnHandle fh=0;
+    g_gf->set_fake(
+        kiln::gate::functions::world::registerProgram::kStableId,
+        [](KilnCallFrame* frame,void*) -> KilnResult {
+            if (!engine_on) return KILN_GF_ERR_FAULTED;
+            ++engine_calls;
+            const auto world=static_cast<uintptr_t>(frame->gpr[0]);
+            const auto* d=reinterpret_cast<const EngineDesc*>(frame->gpr[1]);
+            auto* count=reinterpret_cast<uint16_t*>(world+L.programs_count);
+            if (std::string_view(d->name.s,d->name.n)==engine_skip) { frame->rax=1;return KILN_OK; }
+            if (*count>=L.programs_max) { frame->rax=0;return KILN_OK; }
+            const uintptr_t entry=world+L.programs_table+static_cast<uintptr_t>(*count)*L.programs_stride;
+            std::memcpy(reinterpret_cast<void*>(entry),&d,8);
+            const uint16_t id=static_cast<uint16_t>(*count+1);
+            std::memcpy(reinterpret_cast<void*>(entry+L.entry_id),&id,2);
+            ++*count;
+            frame->rax=1;
+            return KILN_OK;
+        },
+        nullptr,&fh);
 }
 bool seh_call(void (*f)(void*),void* c,unsigned long*) { f(c);return true; }
-bool seh_iter_begin(void* ctx,void* iter,uint32_t size,unsigned long*) { fn.iter_begin(ctx,iter,size);return true; }
-bool seh_iter_next(void* ctx,void* iter,uint32_t size,bool* more,unsigned long*) { *more=fn.iter_next(ctx,iter,size);return true; }
 bool seh_read_u64(uintptr_t address,uint64_t* value) { std::memcpy(value,reinterpret_cast<void*>(address),8);return true; }
-bool seh_queue_push(void*,void*,uint8_t,uint32_t,uint32_t,void**) { return false; }
 bool seh_copy(void* to,const void* from,size_t size) { std::memcpy(to,from,size);return true; }
 StopDrain world_stop_drain(uint32_t, uint32_t) { return StopDrain{false, "a bounded wait only (test)"}; }
 }
@@ -85,6 +109,7 @@ int main() {
     api.on_tick_thread=[] {return true;};
     api.post=[](KilnOwner owner,KilnTaskFn,void*) -> KilnResult {return owner==99?KILN_ERR_REVOKED:KILN_OK;};
     g_api=&api;
+    init_gf();
     F.programs=F.queue=F.write=F.read_other=true;
     Program program;
     program.slot=0;program.owner=99;program.reserved_mod="writer";program.reserved_key="pulse";
@@ -114,31 +139,63 @@ int main() {
     L.job_cmdbuf=L.job_storage=0;
     check(iter_begin(good,iter,sizeof iter)==KILN_ERR_UNAVAILABLE,"missing iterator symbol fails soft");
     check(iter_begin(wrong,iter,sizeof iter)==KILN_ERR_INVALID_ARGUMENT,"iterator initialization rejects a foreign context");
-    fn.iter_next=[](void*,void*,uint32_t) {return true;};
-    fn.current_entity=[](void*,uint32_t* out) {*out=42;return out;};
+    namespace gf=kiln::gate::functions;
+    auto f_next=gf::world::iterNext::set_fake([](void*,void*,uint32_t) -> bool { return true; });
+    auto f_cur=gf::world::currentEntityId::set_fake([](void*,void* out) -> void* { *static_cast<uint32_t*>(out)=42; return out; });
     check(!iter_next(wrong,iter,sizeof iter),"iteration rejects a foreign context on the same worker");
     check(!iter_next(good,iter,8),"iteration rejects a buffer smaller than the engine layout");
     check(!iter_next(good,iter+1,sizeof iter),"iteration rejects an uninitialized iterator");
     check(iter_next(good,iter,sizeof iter),"matching iterator still advances");
     check(current_entity(wrong)==0 && current_entity(good)==42,"entity lookup uses this callback context only");
     check(command_buffer(wrong)==nullptr && command_buffer(good)==buffer,"command buffer uses this callback context only");
-    fn.read_other=[](Slice* out,void*,void*,uint32_t) {out->ptr=reinterpret_cast<void*>(1234);out->size=4;};
-    iter[1]=17;program.lists[L_OREAD].slot={1};
-    uint32_t size=123;
-    check(read_other(wrong,17,1,&size)==nullptr && size==0,"other read rejects a foreign context");
-    check(read_other(good,18,1,&size)==nullptr && size==0,"other read rejects an undeclared accessor");
-    check(read_other(good,17,1,&size)==buffer && size==4,"declared other read still succeeds");
-    fn.read_other=[](Slice* out,void*,void*,uint32_t) {out->ptr=reinterpret_cast<void*>(1234);out->size=uint64_t{UINT32_MAX}+1;};
-    check(read_other(good,17,1,&size)==nullptr && size==0,"component sizes cannot truncate at the ABI boundary");
+    {
+        auto f_ro=gf::world::readOther::set_fake([](void* out,void*,uint64_t,uint32_t) -> void* {
+            auto* s=static_cast<Slice*>(out);
+            s->ptr=reinterpret_cast<void*>(1234);s->size=4;
+            return out;
+        });
+        iter[1]=17;program.lists[L_OREAD].slot={1};
+        uint32_t size=123;
+        check(read_other(wrong,17,1,&size)==nullptr && size==0,"other read rejects a foreign context");
+        check(read_other(good,18,1,&size)==nullptr && size==0,"other read rejects an undeclared accessor");
+        check(read_other(good,17,1,&size)==buffer && size==4,"declared other read still succeeds");
+    }
+    {
+        uint32_t size=123;
+        auto f_ro_big=gf::world::readOther::set_fake([](void* out,void*,uint64_t,uint32_t) -> void* {
+            auto* s=static_cast<Slice*>(out);
+            s->ptr=reinterpret_cast<void*>(1234);s->size=uint64_t{UINT32_MAX}+1;
+            return out;
+        });
+        check(read_other(good,17,1,&size)==nullptr && size==0,"component sizes cannot truncate at the ABI boundary");
+    }
     program.lists[L_WRITE].slot={2};
     iter[7]=1;
-    fn.mark_written=[](void*,void*,void*,void*,uint16_t,uint8_t) {++marks;};
+    auto f_mark=gf::world::markWritten::set_fake([](void*,void*,void*,void*,uint16_t,uint8_t) { ++marks; });
     // With an invalid pointer these checks become an ASan crash unless validation happens before dereferencing it.
     mark_written(wrong,reinterpret_cast<uint64_t*>(1));
     mark_written(good,reinterpret_cast<uint64_t*>(1));
     check(marks==0,"mark_written rejects foreign/undeclared write records before reading them");
     mark_written(good,iter+2);
     check(marks==1,"declared write record still marks replication/save dirtiness");
+    {
+        KilnResult qp_rc=KILN_ERR_UNAVAILABLE;
+        auto f_qp=gf::world::queuePush::set_fake(
+            [&](void*,void*,uint8_t,uint32_t,uint32_t) -> gf::CallResult<void*> {
+                return {qp_rc, qp_rc==KILN_OK ? buffer : nullptr};
+            });
+        L.cmdbuf_queue=0;
+        g_queue_broken.store(false);
+        check(queue_push(good,3,16,1)==nullptr && !g_queue_broken.load(),
+              "queue_push does not latch g_queue_broken on non-fault errors");
+        qp_rc=KILN_OK;
+        check(queue_push(good,3,16,1)==buffer && !g_queue_broken.load(),
+              "queue_push still succeeds after a non-fault unavailable error");
+        qp_rc=KILN_GF_ERR_FAULTED;
+        check(queue_push(good,3,16,1)==nullptr && g_queue_broken.load(),
+              "queue_push latches g_queue_broken on KILN_GF_ERR_FAULTED");
+        g_queue_broken.store(false);
+    }
     bool foreign_worker_rejected=false;
     std::thread worker([&] {foreign_worker_rejected=current_entity(good)==0 && command_buffer(good)==nullptr &&
         !iter_next(good,iter,sizeof iter);});

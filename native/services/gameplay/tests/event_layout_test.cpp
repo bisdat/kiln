@@ -65,9 +65,16 @@ int main(int argc, char** argv) {
     assert(argc == 2);
     H.craft_request = 1; H.accept_offer = 2; H.loot = 3; H.pickup = 4; H.accepted = 5; H.declined = 6;
     g_slot_craft = 0;
-    fn.job_buffer = [](void*) -> void* { return bytes; };
-    fn.job_program = [](void*) -> uint16_t { return 1; };
-    fn.emit = [](void*, uint32_t, uint32_t, uint16_t) -> void* { ++emits; return bytes; };
+    KilnGateFunctionsApi gf_api{};
+    gf_api.header = {sizeof gf_api, KILN_GATE_FUNCTIONS_VERSION};
+    gf_api.call = [](KilnOwner, uint32_t id, KilnCallFrame* f) -> KilnResult {
+        namespace gf = kiln::gate::functions;
+        if (id == gf::gameplay::jobEventBuffer::kStableId) { gf::detail::write_ret<void*>(f, bytes); return KILN_OK; }
+        if (id == gf::gameplay::jobProgramId::kStableId) { gf::detail::write_ret<uint16_t>(f, 1u); return KILN_OK; }
+        if (id == gf::gameplay::emitEvent::kStableId) { ++emits; gf::detail::write_ret<void*>(f, bytes); return KILN_OK; }
+        return KILN_ERR_UNAVAILABLE;
+    };
+    kiln::gate::functions::bind(&gf_api);
     uint64_t iter[] = {1};
     KilnGameplayInject r{}; r.kind = KILN_GAMEPLAY_INJECT_CRAFT; r.actor = 7; r.target = 9; r.id = 42; r.amount = 3;
     emit_one(nullptr, iter, r);

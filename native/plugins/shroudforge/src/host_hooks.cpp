@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder hooks (hosted ShroudForge's engine hooks are behaviour, D7; its archive pass is named per package in the archive journal)
+// gate: raw-function dynamic ShroudForge runtime pattern hook bridge wired into kiln.gate.functions overlap map
 // The adapter's side of the host interface (kfc_host.h): kfc-runtime asks Kiln to find its six engine-hook places in the
 // exe file's bytes and to hook them with kiln.hooks v2. Without this, the runtime scans live code and refuses a place
 // that another DLL already changed.
@@ -26,6 +27,7 @@
 #include "kiln_api.h"
 #include "kiln_hook.hpp"
 #include "services/kiln_hooks.h"
+#include "../../compat/game_functions_compat.h"
 #include "../../compat/original_code_service.h"
 #include "kfc_host.h"
 #include "sf_internal.h"
@@ -34,7 +36,9 @@ namespace ksf {
 
 namespace {
 
+const KilnApi* g_api = nullptr;
 const KilnHooksApi* g_hooks = nullptr;
+const KilnGateFunctionsApi* g_gf = nullptr;
 KilnOwner g_owner = 0;
 
 struct HookState {
@@ -112,8 +116,10 @@ uint64_t __cdecl install_hook(const char* name, uintptr_t target, uint32_t kind,
         delete state;  // mid2 failed: nothing can reach it
         return 0;
     }
-    logf(KILN_LOG_INFO, "ShroudForge engine hook %s at rva 0x%llx placed through kiln.hooks", name,
-         static_cast<unsigned long long>(target - g_hooks->image_base()));
+    const std::string gf_name = kcompat::gf::log_overlap_if_registered(g_api, g_owner, g_gf, "shroudforge", target, name);
+    logf(KILN_LOG_INFO, "ShroudForge engine hook %s at rva 0x%llx placed through kiln.hooks%s%s", name,
+         static_cast<unsigned long long>(target - g_hooks->image_base()),
+         gf_name.empty() ? "" : " (gameFunction ", gf_name.empty() ? "" : (gf_name + ")").c_str());
     return handle;
 }
 
@@ -156,7 +162,9 @@ const kiln::compat::OriginalCodeApi* original_code(const KilnApi* api) {
 const KfcHost* host_table(const KilnApi* api, KilnOwner owner) {
     const KilnHooksApi* hooks = kiln::hooks_v2(api);
     if (!hooks || !hooks->scan || !hooks->scan_hole || !hooks->mid2 || !hooks->revoke || !hooks->image_base) return nullptr;
+    g_api = api;
     g_hooks = hooks;
+    g_gf = kcompat::gf::bind(api);
     g_owner = owner;
     host_voxels_attach(api, owner, &g_table);  // ShroudForge's voxel writes through kiln.build (host_voxels.cpp)
     // Kiln's own code changes: both members or neither (an older kiln-core: the runtime judges every change as before)

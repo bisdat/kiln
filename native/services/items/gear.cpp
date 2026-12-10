@@ -40,6 +40,9 @@
 #include "callbacks.h"
 #include "durability_refresh.h"
 #include "engine.h"
+#include "game_functions/content.g.h"
+#include "game_functions/items.g.h"
+#include "game_functions/world.g.h"
 #include "received.h"
 #include "gear_logic.h"
 #include "items_internal.h"
@@ -59,6 +62,16 @@ uintptr_t items_server_world();
 uint64_t items_next_ticket();
 
 namespace {
+
+namespace gf = kiln::gate::functions;
+
+thread_local bool t_gear_gf_faulted = false;
+
+template <typename R>
+bool gf_ok(const R& r) {
+    if (r.status == KILN_GF_ERR_FAULTED) t_gear_gf_faulted = true;
+    return r.ok();
+}
 
 #define LOGI(...) items_log(KILN_LOG_INFO, __VA_ARGS__)
 #define LOGW(...) items_log(KILN_LOG_WARN, __VA_ARGS__)
@@ -91,10 +104,8 @@ T rd(const void* p, int64_t off) {
 KilnStr str(const char* s) { return KilnStr{s, std::strlen(s)}; }
 
 // ---- what resolve() and the layout check found ----
-using AttrChangedU32Fn = void(__fastcall*)(void* component, void* registry);
 struct Facts {
     bool sym = false;            // feature items.gear: symbols and constants
-    AttrChangedU32Fn attr_changed_u32 = nullptr;
     uint32_t attr_level = 0, attr_level_max = 0, attr_dur = 0, attr_dur_max = 0;
     int64_t replicated = 0, saved = 0;  // world/registry.replicated, .saved: per-component bit arrays of the ECS registry
     // the layouts by this build's reflection (kiln.types), checked once
@@ -153,12 +164,22 @@ void switch_off(uint32_t reason, const char* why) {
 }
 
 bool guard(void (*fn)(void*), void* p, unsigned long* code) {
+    const bool prev = t_gear_gf_faulted;
+    t_gear_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         fn(p);
-        return true;
+        seh_ok = true;
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+        seh_ok = false;
+    }
+    const bool gf_fault = t_gear_gf_faulted;
+    t_gear_gf_faulted = prev;
+    if (seh_ok && gf_fault) {
+        if (code) *code = 0xE0474601ul;
         return false;
     }
+    return seh_ok;
 }
 
 // ---- layouts by reflection (kiln.types) ----
@@ -248,10 +269,10 @@ const uint8_t* comp(const Reader& r, int which, KilnEntity e, uint64_t min) {
     PtrSize ps{};
     if (r.a) {
         const uint64_t acc = which == 0 ? r.a->acc[A_ITEMSTATE] : which == 1 ? r.acc_perks : which == 2 ? r.acc_level : r.acc_dur;
-        E.read_other(&ps, r.a->storage, acc, e);
+        if (!gf_ok(gf::world::readOther::call(items_owner(), &ps, r.a->storage, acc, e))) return nullptr;
     } else {
         const uint32_t h = which == 0 ? kHashItemState : which == 1 ? kHashPerks : which == 2 ? kHashLevel : kHashDurability;
-        E.get_component(&ps, r.world, h, e);
+        if (!gf_ok(gf::world::getComponent::call(items_owner(), &ps, reinterpret_cast<void*>(r.world), h, e))) return nullptr;
     }
     return ps.ptr && ps.size >= min ? static_cast<const uint8_t*>(ps.ptr) : nullptr;
 }
@@ -260,7 +281,7 @@ const uint8_t* comp(const Reader& r, int which, KilnEntity e, uint64_t min) {
 int attr_index(void* attributes, const uint8_t* block, uint32_t attr) {
     if (!block || !attr || !(block[6] & 1)) return -1;
     AttrRef ref{};
-    E.attr_find(&ref, attr, attributes);
+    if (!gf_ok(gf::items::attrFind::call(items_owner(), &ref, attr, attributes))) return -1;
     if (ref.error || !ref.desc || rd<uint32_t>(ref.desc, 0) != rd<uint32_t>(block, 0)) return -1;
     const uint16_t index = rd<uint16_t>(ref.desc, 0xC);
     return index < block[7] ? index : -1;
@@ -287,7 +308,9 @@ bool read_state(const Reader& r, KilnEntity e, KilnItemsGearState* s, Blocks* b)
     s->state = rd<uint16_t>(b->state, F.state_bits);
     s->rarity_ui = b->state[F.state_rarity];
     s->level_ui = b->state[F.state_level];
-    const auto* info = static_cast<const uint8_t*>(E.item_find(s->item, r.items));
+    const auto ir = gf::content::itemRegistryFind::call(items_owner(), s->item, r.items);
+    if (!gf_ok(ir)) return false;
+    const auto* info = static_cast<const uint8_t*>(ir.value);
     if (!info) return false;
     s->type_rarity = info[F.info_rarity];
     uint32_t ids[gear::kPerkSlots];
@@ -339,7 +362,11 @@ void fail(KilnItemsGearResult* res, int32_t status, const char* why) {
 // The block WriteOther hands back must be the one read: the same component of the same entity, now marked.
 bool marked(const Access& a, uint64_t acc, KilnEntity e, const uint8_t* read) {
     PtrSize w{};
-    E.write_other(&w, a.storage, E.job_tracker(a.job), acc, e, E.job_write_flag(a.ctx));
+    const auto tr = gf::items::jobTracker::call(items_owner(), a.job);
+    if (!gf_ok(tr)) return false;
+    const auto fr = gf::items::jobWriteFlag::call(items_owner(), a.ctx);
+    if (!gf_ok(fr)) return false;
+    if (!gf_ok(gf::items::writeOther::call(items_owner(), &w, a.storage, tr.value, acc, e, fr.value))) return false;
     return w.ptr == read;
 }
 
@@ -366,13 +393,13 @@ void write_plan(const Reader& rd_, const Blocks& b, const gear::Plan& plan) {
         uint32_t* v = attr_values(b.level);
         v[b.lv_max] = plan.after.level_max;  // max first, as UnlockPerk raises it before the level
         v[b.lv] = plan.after.level;
-        F.attr_changed_u32(const_cast<uint8_t*>(b.level), rd_.attributes);
+        if (!gf_ok(gf::items::attrChangedU32::call(items_owner(), const_cast<uint8_t*>(b.level), rd_.attributes))) return;
     }
     if (plan.write_durability || plan.write_durability_max) {
         // max first (package P7: DURABILITY_MAX), then current at its share; the attribute's formulas once after both
         if (plan.write_durability_max) attr_values(b.dur)[b.du_max] = static_cast<uint32_t>(plan.after.durability_max);
         if (plan.write_durability) attr_values(b.dur)[b.du] = static_cast<uint32_t>(plan.after.durability);
-        E.attr_changed(const_cast<uint8_t*>(b.dur), rd_.attributes);
+        if (!gf_ok(gf::items::attrChanged::call(items_owner(), const_cast<uint8_t*>(b.dur), rd_.attributes))) return;
     }
     if (plan.clear_init) {
         auto* st = const_cast<uint8_t*>(b.state);
@@ -509,7 +536,9 @@ void run_upgrade_impl(void* p) {
     }
     // the cost items: in the registry, plain stacks (never an item with an entity of its own: it could be the item itself)
     for (uint32_t i = 0; i < r.cost_count; ++i) {
-        const auto* info = static_cast<const uint8_t*>(E.item_find(r.costs[i].item, a.items));
+        const auto ir = gf::content::itemRegistryFind::call(items_owner(), r.costs[i].item, a.items);
+        if (!gf_ok(ir)) return t_gear_gf_faulted ? void() : up_fail(res, KILN_ITEMS_GEAR_UNAVAILABLE, "the item registry lookup is unavailable");
+        const auto* info = static_cast<const uint8_t*>(ir.value);
         if (!info) return up_fail(res, KILN_ITEMS_GEAR_REFUSED, "cost item 0x%08x is not in the item registry", r.costs[i].item);
         if (rd<uint32_t>(info, E.item_flags) & 2u)
             return up_fail(res, KILN_ITEMS_GEAR_REFUSED, "cost item 0x%08x has an item entity of its own (gear, a gem): not a cost", r.costs[i].item);
@@ -539,29 +568,48 @@ void run_upgrade_impl(void* p) {
     if (write && !mark_plan(a, rd_, r.gear.entity, b, plan))
         return up_fail(res, KILN_ITEMS_GEAR_REFUSED, "the game's tracked write did not return the component that was read");
     if (r.cost_count) {
-        tx_begin(a, r.player, g_tx);
+        bool tx_faulted = false;
+        if (!tx_begin(a, r.player, g_tx, &tx_faulted)) {
+            if (tx_faulted) {
+                t_gear_gf_faulted = true;
+                return;
+            }
+            return up_fail(res, KILN_ITEMS_GEAR_UNAVAILABLE, "the inventory transaction could not be started");
+        }
         c->tx_open = true;
         for (uint32_t i = 0; i < r.cost_count; ++i)
             for (uint32_t k = 0; k < r.payer_count; ++k) {
                 if (!split[i].take[k]) continue;
                 Result12 out{};
-                E.remove_items(&out, g_tx, r.payers[k], r.costs[i].item, 0, split[i].take[k]);
+                if (!gf_ok(gf::items::inventoryRemoveItems::call(items_owner(), &out, g_tx, r.payers[k], r.costs[i].item, 0, split[i].take[k]))) {
+                    if (t_gear_gf_faulted) return;
+                    if (!gf_ok(gf::items::inventoryRollback::call(items_owner(), g_tx)) && t_gear_gf_faulted) return;
+                    if (!gf_ok(gf::items::inventoryFreeArrays::call(items_owner(), g_tx)) && t_gear_gf_faulted) return;
+                    c->tx_open = false;
+                    return up_fail(res, KILN_ITEMS_GEAR_UNAVAILABLE, "taking item 0x%08x from %u failed", r.costs[i].item, r.payers[k]);
+                }
                 if (out.error || out.value) {
-                    E.rollback(g_tx);
-                    E.free_arrays(g_tx);
+                    if (!gf_ok(gf::items::inventoryRollback::call(items_owner(), g_tx)) && t_gear_gf_faulted) return;
+                    if (!gf_ok(gf::items::inventoryFreeArrays::call(items_owner(), g_tx)) && t_gear_gf_faulted) return;
                     c->tx_open = false;
                     return up_fail(res, KILN_ITEMS_GEAR_REFUSED, "the game refused taking item 0x%08x from %u (error 0x%02x, %u missing)",
                                    r.costs[i].item, r.payers[k], out.error, out.value);
                 }
             }
         if (!tx_takes_plain_only(g_tx)) {
-            E.rollback(g_tx);
-            E.free_arrays(g_tx);
+            if (!gf_ok(gf::items::inventoryRollback::call(items_owner(), g_tx)) && t_gear_gf_faulted) return;
+            if (!gf_ok(gf::items::inventoryFreeArrays::call(items_owner(), g_tx)) && t_gear_gf_faulted) return;
             c->tx_open = false;
             return up_fail(res, KILN_ITEMS_GEAR_REFUSED, "the game's transaction would have taken more than plain stacks: nothing taken");
         }
-        E.commit(g_tx);
-        E.free_arrays(g_tx);
+        if (!gf_ok(gf::items::inventoryCommit::call(items_owner(), g_tx))) {
+            if (t_gear_gf_faulted) return;
+            if (!gf_ok(gf::items::inventoryRollback::call(items_owner(), g_tx)) && t_gear_gf_faulted) return;
+            if (!gf_ok(gf::items::inventoryFreeArrays::call(items_owner(), g_tx)) && t_gear_gf_faulted) return;
+            c->tx_open = false;
+            return up_fail(res, KILN_ITEMS_GEAR_UNAVAILABLE, "the game's commit call failed");
+        }
+        if (!gf_ok(gf::items::inventoryFreeArrays::call(items_owner(), g_tx)) && t_gear_gf_faulted) return;
         c->tx_open = false;
         uint32_t ignore[upgrade::kMaxCosts][upgrade::kMaxPayers] = {};
         if (!count_costs(a, r, ignore, after, res) || !upgrade::commit_stood(before, after, r.costs, r.cost_count))
@@ -628,7 +676,12 @@ void own_check_impl(void* p) {
     const uint32_t hashes[3] = {kHashDurability, kHashLevel, kHashPerks};
     uint16_t idx[4] = {};
     for (int i = 0; i < 3; ++i) {
-        const uint16_t* want = E.component_map_find(static_cast<uint8_t*>(registry) + E.registry_components, &hashes[i]);
+        const auto cr = gf::items::componentMapFind::call(items_owner(), static_cast<uint8_t*>(registry) + E.registry_components, &hashes[i]);
+        if (!gf_ok(cr)) {
+            if (!t_gear_gf_faulted) std::snprintf(x->why, sizeof x->why, "the component map lookup is unavailable");
+            return;
+        }
+        const auto* want = static_cast<const uint16_t*>(cr.value);
         if (!x->own[i] || !want || *reinterpret_cast<const uint16_t*>(x->own[i]) != *want) {
             std::snprintf(x->why, sizeof x->why, "the %s accessor of %s is not that component", kOwn[i], kProgram);
             return;
@@ -745,7 +798,9 @@ void cost_stack(CostCall* c) {
     const Access& a = *c->reader->a;
     const KilnSelectedCost& k = c->job->cost;
     KilnCostResult* r = c->res;
-    const auto* info = static_cast<const uint8_t*>(E.item_find(k.item, a.items));
+    const auto ir = gf::content::itemRegistryFind::call(items_owner(), k.item, a.items);
+    if (!gf_ok(ir)) return t_gear_gf_faulted ? void() : cost_refuse(r, KILN_COST_NOT_RUN, "the item registry lookup is unavailable");
+    const auto* info = static_cast<const uint8_t*>(ir.value);
     if (!info) return cost_refuse(r, KILN_COST_STALE_SELECTION, "item 0x%08x is not in the item registry", k.item);
     if (rd<uint32_t>(info, E.item_flags) & 2u)
         return cost_refuse(r, KILN_COST_NOT_A_STACK, "item 0x%08x has an item entity of its own (gear, a gem): not a stack", k.item);
@@ -838,7 +893,6 @@ void cost_gear(CostCall* c) {
     const Access& a = *rd_.a;
     const KilnSelectedCost& k = c->job->cost;
     KilnCostResult* r = c->res;
-    const wear::Facts& wf = wear::facts();
     KilnItemsGearState s{};
     Blocks b;
     if (!read_state(rd_, k.item_entity, &s, &b)) return cost_refuse(r, KILN_COST_STALE_SELECTION, "entity %u is no item entity now", k.item_entity);
@@ -853,7 +907,9 @@ void cost_gear(CostCall* c) {
     if (!(s.flags & KILN_ITEMS_GEAR_HAS_DURABILITY) || !b.dur || b.du < 0)
         return cost_refuse(r, KILN_COST_NOT_GEAR, "item 0x%08x has no durability", s.item);
     r->durability_before = r->durability_after = s.durability;
-    const bool enabled = wf.enable_durability(a.balancing);
+    const auto er = gf::items::enableDurability::call(items_owner(), a.balancing);
+    if (!gf_ok(er)) return t_gear_gf_faulted ? void() : cost_refuse(r, KILN_COST_NOT_RUN, "checking durability rules is unavailable");
+    const bool enabled = er.value;
     const costs::WearPlan p = k.kind == KILN_COST_GEAR_WEAR ? costs::plan_wear(s.durability, s.durability_max, k.amount, k.allow_break != 0, enabled)
                                                             : costs::plan_restore(s.durability, s.durability_max, k.amount);
     if (p.refusal != KILN_COST_REFUSAL_NONE) return cost_refuse(r, p.refusal, "%s", p.why);
@@ -872,7 +928,8 @@ void cost_gear(CostCall* c) {
     env.ctx = a.ctx;
     env.attributes = a.attributes;
     c->committing = true;
-    wf.wear_delta(const_cast<uint8_t*>(b.dur), nullptr, p.delta, p.crosses_zero ? 0u : k.holder, &env);
+    if (!gf_ok(gf::items::wearDelta::call(items_owner(), const_cast<uint8_t*>(b.dur), nullptr, p.delta, p.crosses_zero ? 0u : k.holder, &env)))
+        return t_gear_gf_faulted ? void() : cost_refuse(r, KILN_COST_NOT_RUN, "the game's durability change call is unavailable");
     KilnItemsGearState now{};
     Blocks back;
     if (!read_state(rd_, k.item_entity, &now, &back) || !(now.flags & KILN_ITEMS_GEAR_HAS_DURABILITY)) {
@@ -1089,7 +1146,8 @@ void sweep_read_impl(void* p) {
     Blocks b;
     c->found = read_state(*c->reader, c->e, &c->s, &b);
     PtrSize ps{};
-    if (c->found) E.get_component(&ps, c->reader->world, refresh::kUsedItemHash, c->e);
+    if (c->found && !gf_ok(gf::world::getComponent::call(items_owner(), &ps, reinterpret_cast<void*>(c->reader->world), refresh::kUsedItemHash, c->e)))
+        return;
     c->used = ps.ptr != nullptr;
 }
 
@@ -1525,16 +1583,14 @@ void gear_selftest_init() {
 
 void gear_resolve() {
     const KilnApi* api = items_api();
-    auto sym = [api](const char* n, uintptr_t* out) { return api->symbol(str(n), out) == KILN_OK && *out; };
     auto cst = [api](const char* n, int64_t* out) { return api->constant(str(n), out) == KILN_OK; };
     if (!api->feature(str(kFeature))) {
         set_detail("the sigdb feature items.gear is off on this build");
         LOGI("gear writes: off: the sigdb feature items.gear is off on this build");
         return;
     }
-    uintptr_t changed = 0;
     int64_t lv = 0, lv_max = 0;
-    const bool ok = E.fuel_ok && E.instances_ok && E.read_ok && sym("items/AttrChangedU32", &changed) &&
+    const bool ok = E.fuel_ok && E.instances_ok && E.read_ok && gf::items::attrChangedU32::is_resolved() &&
                     cst("items/attr.level", &lv) && cst("items/attr.level_max", &lv_max) &&
                     cst("world/registry.replicated", &F.replicated) && cst("world/registry.saved", &F.saved) && lv && lv_max &&
                     lv != lv_max && F.replicated > 0 && F.saved > 0 && F.replicated < 0x1000 && F.saved < 0x1000;
@@ -1544,7 +1600,6 @@ void gear_resolve() {
         lower(KILN_CAP_REASON_SYMBOL_MISSING, why);
         return;
     }
-    F.attr_changed_u32 = reinterpret_cast<AttrChangedU32Fn>(changed);
     F.attr_level = static_cast<uint32_t>(lv);
     F.attr_level_max = static_cast<uint32_t>(lv_max);
     F.attr_dur = E.attr_durability;

@@ -34,7 +34,8 @@
 
 #include "kiln_api.h"
 #ifndef KILN_TIME_HOST_TEST
-#include "kiln_hook.hpp"
+#include "game_functions/settings.g.h"
+#include "game_functions/time.g.h"
 #include "world_state.h"
 #endif
 #include "services/kiln_time.h"
@@ -535,18 +536,11 @@ struct WeatherOffsets {
 } W;
 int64_t g_gs_synced = -1, g_gs_server_game = -1, g_sg_daytime = -1;
 
-using TodToGameFn = int64_t(__fastcall*)(void* daytime, int64_t tod);
-using GetGameTimeFn = int64_t(__fastcall*)(void* daytime, int64_t ecs_now);
-using GameToTodFn = int64_t(__fastcall*)(void* daytime, int64_t game_time);
-using RemoveInstanceFn = void(__fastcall*)(void* ws, uint32_t handle);
-using SetScaleFn = void(__fastcall*)(void* daytime, float scale, int64_t ecs_now);
-TodToGameFn g_tod_to_game = nullptr;
-GetGameTimeFn g_get_game_time = nullptr;
-GameToTodFn g_game_to_tod = nullptr;
-RemoveInstanceFn g_remove_instance = nullptr;
+namespace gf = kiln::gate::functions;
 
-kiln::RawHook g_set_hook, g_weather_hook, g_info_hook, g_scale_hook;
 bool g_can_set = false, g_can_weather = false, g_can_probe = false, g_can_scale = false;
+thread_local bool t_kiln_set_tod = false;
+thread_local bool t_kiln_set_scale = false;
 std::atomic<uint8_t*> g_daytime{nullptr};
 std::atomic<uint8_t*> g_ws{nullptr};
 std::atomic<uint8_t*> g_gs{nullptr};
@@ -582,46 +576,44 @@ T& at(uint8_t* p, int64_t off) {
     return *reinterpret_cast<T*>(p + off);
 }
 
-// ---- guarded game calls (no C++ objects with destructors in these functions, as __try requires) ----
+// ---- guarded game calls via kiln.gate.functions (CallResult is trivially destructible) ----
 bool g_call_game_time(uint8_t* d, int64_t now, int64_t* out) {
-    __try {
-        *out = g_get_game_time(d, now);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    const auto r = gf::time::getGameTime::call(g_owner, d, now);
+    if (!r) return false;
+    *out = r.value;
+    return true;
 }
 bool g_call_game_to_tod(uint8_t* d, int64_t game, int64_t* out) {
-    __try {
-        *out = g_game_to_tod(d, game);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    const auto r = gf::time::gameTimeToTod::call(g_owner, d, game);
+    if (!r) return false;
+    *out = r.value;
+    return true;
 }
 bool g_call_tod_to_game(uint8_t* d, int64_t tod, int64_t* out) {
-    __try {
-        *out = g_tod_to_game(d, tod);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    const auto r = gf::time::todToGameTime::call(g_owner, d, tod);
+    if (!r) return false;
+    *out = r.value;
+    return true;
 }
 bool g_call_remove(uint8_t* ws, uint32_t handle) {
-    __try {
-        g_remove_instance(ws, handle);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return static_cast<bool>(gf::time::weatherRemoveInstance::call(g_owner, ws, handle));
 }
-bool g_call_set_scale(uint8_t* d, float scale, int64_t now) {
-    __try {
-        g_scale_hook.call<void>(d, scale, now);  // the original, past Kiln's hook
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+struct BoolGuard {
+    bool& flag;
+    bool prev;
+    explicit BoolGuard(bool& f) noexcept : flag(f), prev(f) { flag = true; }
+    ~BoolGuard() noexcept { flag = prev; }
+    BoolGuard(const BoolGuard&) = delete;
+    BoolGuard& operator=(const BoolGuard&) = delete;
+};
+
+__declspec(noinline) bool g_call_set_scale(uint8_t* d, float scale, int64_t now) {
+    BoolGuard guard(t_kiln_set_scale);
+    return static_cast<bool>(gf::time::setTimeScale::call(g_owner, d, scale, now));
+}
+void g_call_set_tod(uint8_t* d, int64_t tod, int64_t now) {
+    BoolGuard guard(t_kiln_set_tod);
+    gf::time::setTimeOfDay::call(g_owner, d, tod, now);
 }
 bool g_read_u64(const void* p, uint64_t* out) {
     __try {
@@ -649,24 +641,24 @@ int64_t ecs_now() {
 double hours_of(int64_t ns) { return static_cast<double>(ns) / kNsPerHour; }
 
 // ---- hooks ----
-uintptr_t __fastcall hk_set_time_of_day(uint8_t* daytime, int64_t tod, int64_t ecs_time) {
-    const uintptr_t ret = g_set_hook.caller();  // the game's call site, read before the original
-    const uintptr_t r = g_set_hook.call<uintptr_t>(daytime, tod, ecs_time);
+void on_set_time_of_day_after(gf::time::setTimeOfDay::AfterEvent& ev) {
+    if (t_kiln_set_tod || ev.cancelled()) return;
+    auto* daytime = static_cast<uint8_t*>(ev.daytime);
+    const uintptr_t ret = ev.caller();
     uint8_t* server = g_server_daytime.load();
     if (server && daytime != server) {  // another world's Daytime (a client's own world): not kiln.time's
         if (!g_ignored_logged) {
             g_ignored_logged = true;
             logf(KILN_LOG_INFO, "time: setTimeOfDay(%.4f h) on Daytime %p from rva 0x%llx is not the server world's "
-                 "(%p); ignored (a client's own world)", hours_of(tod), static_cast<void*>(daytime),
+                 "(%p); ignored (a client's own world)", hours_of(ev.tod), ev.daytime,
                  static_cast<unsigned long long>(ret - g_base), static_cast<void*>(server));
         }
-        return r;
+        return;
     }
     uint8_t* previous = g_daytime.exchange(daytime);
-    logf(KILN_LOG_INFO, "time: game setTimeOfDay(%.4f h, ecs %lld) from rva 0x%llx; counter %u%s", hours_of(tod),
-         static_cast<long long>(ecs_time), static_cast<unsigned long long>(ret - g_base),
+    logf(KILN_LOG_INFO, "time: game setTimeOfDay(%.4f h, ecs %lld) from rva 0x%llx; counter %u%s", hours_of(ev.tod),
+         static_cast<long long>(ev.ecsTime), static_cast<unsigned long long>(ret - g_base),
          at<uint32_t>(daytime, D.counter), previous == daytime ? "" : " (Daytime object captured)");
-    return r;
 }
 
 // The game's daytime speed setter (re-anchors at now, sets the scale, bumps the change counter). Its one caller is the
@@ -680,26 +672,51 @@ bool read_scale(uint8_t* daytime, float* scale) {
 
 void gate_scale_foreign(double now);  // the game changed the clock's speed: the Gate's journal (if it keeps one)
 
-void __fastcall hk_set_scale(uint8_t* daytime, float scale, int64_t ecs_now) {
+struct ScaleFrame {
+    void* daytime = nullptr;
+    int64_t ecs_now = 0;
+    uintptr_t caller = 0;
+    float current = 0.0f;
+    float asked = 0.0f;
+};
+constexpr uint32_t kTimeStackCap = 8;
+thread_local ScaleFrame t_scale_stack[kTimeStackCap]{};
+thread_local uint32_t t_scale_depth = 0;
+
+void on_set_scale_before(gf::time::setTimeScale::BeforeEvent& ev) {
+    auto* daytime = static_cast<uint8_t*>(ev.daytime);
     float current = 0;
     // Only the bound server singleton is authoritative. Before binding, a hosting client may have captured its
     // prediction world's Daytime; never hold that clock. An unreadable object follows the original game path.
-    if (daytime && daytime == g_server_daytime.load() && read_scale(daytime, &current)) {
+    if (!t_kiln_set_scale && daytime && daytime == g_server_daytime.load() && read_scale(daytime, &current)) {
+        float scale = ev.scale;
         if (!scale_request(true, current, &scale)) {
             g_scale_refused.fetch_add(1);
             if (!g_scale_logged_refusal.exchange(true))
                 logf(KILN_LOG_INFO, "time: the game asked for a different clock speed; Kiln holds %.2f", current);
+            ev.cancel();
             return;
         }
-        g_scale_hook.call<void>(daytime, scale, ecs_now);
-        double game = 0;
-        if (scale_game_change(current, scale, effective_scale_hold(), &game)) gate_scale_foreign(game);  // players sleeping
-        return;
+        ev.scale = scale;
+        if (t_scale_depth < kTimeStackCap) {
+            t_scale_stack[t_scale_depth++] = ScaleFrame{ev.daytime, ev.ecsNow, ev.caller(), current, scale};
+        }
     }
-    g_scale_hook.call<void>(daytime, scale, ecs_now);
 }
 
-uintptr_t __fastcall hk_weather_update(uint8_t* ws, uintptr_t a, uintptr_t b, uintptr_t c) {
+void on_set_scale_after(gf::time::setTimeScale::AfterEvent& ev) {
+    if (t_scale_depth == 0) return;
+    const ScaleFrame& top = t_scale_stack[t_scale_depth - 1];
+    if (top.daytime != ev.daytime || top.ecs_now != ev.ecsNow || top.caller != ev.caller()) return;
+    const ScaleFrame frame = top;
+    --t_scale_depth;
+    if (ev.cancelled()) return;
+    double game = 0;
+    if (scale_game_change(frame.current, frame.asked, effective_scale_hold(), &game)) gate_scale_foreign(game);  // players sleeping
+}
+
+void on_weather_update_before(gf::time::weatherUpdate::BeforeEvent& ev) {
+    auto* ws = static_cast<uint8_t*>(ev.weatherSystem);
     uint8_t* server = g_server_ws.load(std::memory_order_relaxed);
     if (g_ws.load(std::memory_order_relaxed) != ws && at<uint32_t>(ws, W.mode) == 0 && (!server || ws == server)) {
         g_ws.store(ws);
@@ -708,7 +725,11 @@ uintptr_t __fastcall hk_weather_update(uint8_t* ws, uintptr_t a, uintptr_t b, ui
         logf(KILN_LOG_INFO, "time: server WeatherSystem captured at %p (%llu layers)", static_cast<void*>(ws),
              static_cast<unsigned long long>(n));
     }
-    const uintptr_t r = g_weather_hook.call<uintptr_t>(ws, a, b, c);
+}
+
+void on_weather_update_after(gf::time::weatherUpdate::AfterEvent& ev) {
+    if (ev.cancelled()) return;
+    auto* ws = static_cast<uint8_t*>(ev.weatherSystem);
     if (g_reset_pending.load(std::memory_order_relaxed) && ws == g_ws.load(std::memory_order_relaxed)) {
         g_reset_pending.store(false);
         uint64_t layers_p = 0, n = 0;
@@ -727,12 +748,15 @@ uintptr_t __fastcall hk_weather_update(uint8_t* ws, uintptr_t a, uintptr_t b, ui
                  static_cast<unsigned long long>(n), active, static_cast<long long>(soonest == INT64_MAX ? 0 : soonest));
         }
     }
-    return r;
 }
 
-uintptr_t __fastcall hk_send_server_info(uint8_t* gs, uintptr_t a, uintptr_t b, uintptr_t c) {
-    g_gs.store(gs, std::memory_order_relaxed);
-    const uintptr_t r = g_info_hook.call<uintptr_t>(gs, a, b, c);
+void on_send_server_info_before(gf::settings::sendServerInfo::BeforeEvent& ev) {
+    g_gs.store(static_cast<uint8_t*>(ev.gameServer), std::memory_order_relaxed);
+}
+
+void on_send_server_info_after(gf::settings::sendServerInfo::AfterEvent& ev) {
+    if (ev.cancelled()) return;
+    auto* gs = static_cast<uint8_t*>(ev.gameServer);
     const uint32_t sent = at<uint32_t>(gs, g_gs_synced);
     g_synced.store(sent, std::memory_order_relaxed);
     const int64_t want = g_pending_sync.load();
@@ -749,7 +773,6 @@ uintptr_t __fastcall hk_send_server_info(uint8_t* gs, uintptr_t a, uintptr_t b, 
                  static_cast<void*>(gs), reinterpret_cast<void*>(d),
                  reinterpret_cast<uint8_t*>(d) == g_daytime.load() ? "same as" : "DIFFERENT from", sent);
     }
-    return r;
 }
 
 // ---- choosing the weather (v2): the start of a phenomenon, called where the game rolls its layers ----
@@ -764,10 +787,10 @@ struct OptTime {
     uint8_t has;
     uint8_t pad[7];
 };
-using StartPhenomenonFn = void(__fastcall*)(void* ws, void* res, int64_t now, uint64_t layer, uint8_t choice,
-                                            const OptTime* duration);
-StartPhenomenonFn g_start = nullptr;
-kiln::RawHook g_layers_hook;
+bool g_call_start(uint8_t* ws, uint8_t* res, int64_t now, uint64_t layer, uint8_t choice, const OptTime* duration) {
+    return static_cast<bool>(gf::time::weatherStartPhenomenon::call(
+        g_owner, ws, res, now, layer, choice, const_cast<OptTime*>(duration)));
+}
 bool g_can_choose = false;
 std::atomic<bool> g_choose_broken{false};
 std::atomic<uint8_t*> g_res{nullptr};
@@ -890,8 +913,8 @@ bool run_weather_op(uint8_t* ws, uint8_t* res, int64_t now, const WeatherOp& op,
         if (op.r.flags & KILN_TIME_WEATHER_RELEASE) {
             if (!op.gate) g_hold[op.r.layer].store(kNoHold);
             if (op.r.flags & KILN_TIME_WEATHER_NOW) {  // what reset_weather does for one layer: the game rolls it now
-                if (prev) g_remove_instance(ws, prev);
-                if (cur) g_remove_instance(ws, cur);
+                if (prev && !g_call_remove(ws, prev)) return false;
+                if (cur && !g_call_remove(ws, cur)) return false;
                 at<uint32_t>(L, W.prev) = 0;
                 at<uint32_t>(L, W.cur) = 0;
                 at<int64_t>(L, 0) = 0;
@@ -900,15 +923,15 @@ bool run_weather_op(uint8_t* ws, uint8_t* res, int64_t now, const WeatherOp& op,
         } else {
             // the game's SetPhenomenon (0xa22f50 for a state configuration): both instances end, the layer is cleared,
             // then the start of a phenomenon with the choice and the optional override duration
-            if (prev) g_remove_instance(ws, prev);
-            if (cur) g_remove_instance(ws, cur);
+            if (prev && !g_call_remove(ws, prev)) return false;
+            if (cur && !g_call_remove(ws, cur)) return false;
             at<uint32_t>(L, W.prev) = 0;
             at<uint32_t>(L, W.cur) = 0;
             at<int64_t>(L, 0) = INT64_MIN;
             at<uint64_t>(L, WT.layer_phenomenon) = ~0ull;
             const int64_t asked = op.r.duration_ns > 0 ? op.r.duration_ns + weather_fade(res, WT, op.r.layer, op.choice) : 0;
             const OptTime duration{asked, static_cast<uint8_t>(asked > 0 ? 1 : 0), {}};
-            g_start(ws, res, now, op.r.layer, op.choice, &duration);
+            if (!g_call_start(ws, res, now, op.r.layer, op.choice, &duration)) return false;
             if (!op.gate) g_hold[op.r.layer].store((op.r.flags & KILN_TIME_WEATHER_HOLD) ? op.choice : kNoHold);
             char name[64];
             phen_name(res, op.r.phenomenon, name, sizeof name);
@@ -940,11 +963,13 @@ int roll_held(uint8_t* ws, uint8_t* res, int64_t now) {
             if (at<int64_t>(L, 0) > now) continue;
             // as WeatherUpdateLayers when a layer's time is up: the previous instance ends, the current one becomes the
             // previous (it fades out by its own despawn time), then the start of the next phenomenon
-            if (const uint32_t prev = at<uint32_t>(L, W.prev)) g_remove_instance(ws, prev);
+            if (const uint32_t prev = at<uint32_t>(L, W.prev)) {
+                if (!g_call_remove(ws, prev)) return -1;
+            }
             at<uint32_t>(L, W.prev) = at<uint32_t>(L, W.cur);
             at<uint32_t>(L, W.cur) = 0;
             const OptTime none{0, 0, {}};
-            g_start(ws, res, now, i, static_cast<uint8_t>(h), &none);
+            if (!g_call_start(ws, res, now, i, static_cast<uint8_t>(h), &none)) return -1;
             g_kiln_changes[i].fetch_add(1);
             ++rolled;
         }
@@ -1001,16 +1026,37 @@ void weather_before_roll(uint8_t* ws, uint8_t* res, int64_t now) {
     }
 }
 
-void __fastcall hk_weather_layers(uint8_t* ws, uint8_t* res, int64_t now, void* params) {
+struct LayersFrame {
+    void* ws = nullptr;
+    void* res = nullptr;
+    int64_t now = 0;
+    uintptr_t caller = 0;
+};
+thread_local LayersFrame t_layers_stack[kTimeStackCap]{};
+thread_local uint32_t t_layers_depth = 0;
+
+void on_weather_layers_before(gf::time::weatherUpdateLayers::BeforeEvent& ev) {
+    auto* ws = static_cast<uint8_t*>(ev.weatherSystem);
+    auto* res = static_cast<uint8_t*>(ev.weatherRes);
     if (ws && res && ws == g_ws.load(std::memory_order_relaxed)) {
         g_res.store(res, std::memory_order_relaxed);
-        g_weather_now.store(now, std::memory_order_relaxed);
-        weather_before_roll(ws, res, now);
-        g_layers_hook.call<void>(ws, res, now, params);
-        note_layers(ws, res, now, -1, false, true);  // the game's roll (Kiln's when a release now or a reset asked for it)
-        return;
+        g_weather_now.store(ev.now, std::memory_order_relaxed);
+        weather_before_roll(ws, res, ev.now);
+        if (t_layers_depth < kTimeStackCap) {
+            t_layers_stack[t_layers_depth++] = LayersFrame{ev.weatherSystem, ev.weatherRes, ev.now, ev.caller()};
+        }
     }
-    g_layers_hook.call<void>(ws, res, now, params);
+}
+
+void on_weather_layers_after(gf::time::weatherUpdateLayers::AfterEvent& ev) {
+    if (t_layers_depth == 0) return;
+    const LayersFrame& top = t_layers_stack[t_layers_depth - 1];
+    if (top.ws != ev.weatherSystem || top.res != ev.weatherRes || top.now != ev.now || top.caller != ev.caller()) return;
+    --t_layers_depth;
+    if (ev.cancelled()) return;
+    auto* ws = static_cast<uint8_t*>(ev.weatherSystem);
+    auto* res = static_cast<uint8_t*>(ev.weatherRes);
+    note_layers(ws, res, ev.now, -1, false, true);  // the game's roll (Kiln's when a release now or a reset asked for it)
 }
 
 // Tick thread (no weather update running): the game's records, read under SEH.
@@ -1244,7 +1290,7 @@ KilnResult apply_time_of_day(double hours, uint32_t mode, int64_t* undo_game = n
         at<int64_t>(d, D.anchor_game) = target;
         ++at<uint32_t>(d, D.counter);
     } else {
-        g_set_hook.call<uintptr_t>(d, tod, now);  // the original, without our logging hook
+        g_call_set_tod(d, tod, now);  // the original, without our logging hook
     }
     const uint32_t counter = at<uint32_t>(d, D.counter);
     g_pending_since.store(static_cast<int64_t>(GetTickCount64()));
@@ -1787,24 +1833,10 @@ const KilnTimeApi kTable = {{sizeof(KilnTimeApi), KILN_TIME_VERSION}, &get, &set
                             &weather_room, &weather_change_seq, &weather_changes, &set_time_of_day_by, &set_time_scale_by,
                             &client_get};
 
-bool sym(const char* name, uintptr_t* out) {
-    return g_api->symbol(KilnStr{name, std::strlen(name)}, out) == KILN_OK;
-}
 bool cst(const char* name, int64_t* out) {
     return g_api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK;
 }
 bool feat(const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); }
-
-template <typename F>
-bool hook(kiln::RawHook& h, uintptr_t target, F* detour, const char* what, const char* label) {
-    h.install(g_api, g_owner, target, reinterpret_cast<void*>(detour), label);
-    if (!h) {
-        logf(KILN_LOG_ERROR, "time: hooking %s at rva 0x%llx failed", what,
-             static_cast<unsigned long long>(target - g_base));
-        return false;
-    }
-    return true;
-}
 
 #endif  // !KILN_TIME_HOST_TEST
 }  // namespace
@@ -1814,15 +1846,16 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (api->abi_version != KILN_ABI_VERSION || api->size < sizeof(KilnApi)) return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    gf::bind_from(api);
     g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     info->id = KilnStr{KILN_TIME_SERVICE, sizeof(KILN_TIME_SERVICE) - 1};
     info->version = KilnStr{"4", 1};
     clear_holds();
     start_world_state(api, owner);
 
-    uintptr_t set_fn = 0, game_time = 0, game_to_tod = 0, tod_to_game = 0;
-    if (!feat("time.read") || !sym("time/SetTimeOfDay", &set_fn) || !sym("time/GetGameTime", &game_time) ||
-        !sym("time/GameTimeToTod", &game_to_tod) || !cst("time/daytime.anchor_ecs", &D.anchor_ecs) ||
+    const uintptr_t set_fn = gf::time::setTimeOfDay::address();
+    if (!feat("time.read") || !set_fn || !gf::time::getGameTime::is_resolved() ||
+        !gf::time::gameTimeToTod::is_resolved() || !cst("time/daytime.anchor_ecs", &D.anchor_ecs) ||
         !cst("time/daytime.anchor_game", &D.anchor_game) || !cst("time/daytime.counter", &D.counter) ||
         !cst("time/daytime.tod", &D.tod) || !cst("time/daytime.day_start", &D.day_start) ||
         !cst("time/daytime.night_start", &D.night_start) || !cst("time/daytime.day_length", &D.day_length) ||
@@ -1831,26 +1864,37 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
         logf(KILN_LOG_WARN, "time: feature time.read unavailable on this build; kiln.time is off (worldState's other parts stay)");
         return KILN_OK;
     }
-    g_get_game_time = reinterpret_cast<GetGameTimeFn>(game_time);
-    g_game_to_tod = reinterpret_cast<GameToTodFn>(game_to_tod);
-    g_can_set = feat("time.set") && sym("time/TodToGameTime", &tod_to_game);
-    g_tod_to_game = reinterpret_cast<TodToGameFn>(tod_to_game);
+    g_can_set = feat("time.set") && gf::time::todToGameTime::is_resolved();
 
-    if (!hook(g_set_hook, set_fn, &hk_set_time_of_day, "setTimeOfDay", "time/SetTimeOfDay")) return KILN_ERR_UNAVAILABLE;
+    {
+        auto sub = gf::time::setTimeOfDay::after(owner, &on_set_time_of_day_after, 0, 0, "time.setTimeOfDay");
+        if (!sub) {
+            logf(KILN_LOG_ERROR, "time: hooking setTimeOfDay at rva 0x%llx failed (%d)",
+                 static_cast<unsigned long long>(set_fn - g_base), sub.status());
+            return KILN_ERR_UNAVAILABLE;
+        }
+        sub.detach();
+    }
 
-    uintptr_t weather = 0, remove = 0;
-    if (feat("time.weather") && sym("time/WeatherUpdate", &weather) && sym("time/WeatherRemoveInstance", &remove) &&
+    if (feat("time.weather") && gf::time::weatherUpdate::is_resolved() && gf::time::weatherRemoveInstance::is_resolved() &&
         cst("time/weather.mode", &W.mode) && cst("time/weather.layers", &W.layers) &&
         cst("time/weather.layer_count", &W.count) && cst("time/weather.layer_stride", &W.stride) &&
         cst("time/weather.layer_cur", &W.cur) && cst("time/weather.layer_prev", &W.prev)) {
-        g_remove_instance = reinterpret_cast<RemoveInstanceFn>(remove);
-        g_can_weather = hook(g_weather_hook, weather, &hk_weather_update, "WeatherSystem_update", "time/WeatherUpdate");
+        auto sub_a = gf::time::weatherUpdate::after(owner, &on_weather_update_after, 0, 0, "time.weatherUpdate");
+        auto sub_b = sub_a ? gf::time::weatherUpdate::before(owner, &on_weather_update_before, 0, 0, "time.weatherUpdate")
+                           : gf::Subscription{};
+        if (sub_a && sub_b) {
+            sub_a.detach();
+            sub_b.detach();
+            g_can_weather = true;
+        } else {
+            logf(KILN_LOG_ERROR, "time: hooking WeatherSystem_update failed (%d %d)", sub_b.status(), sub_a.status());
+        }
     }
     // v2: choosing the weather (docs/re/time.md "Choosing the weather"): the layer update is hooked, the game's start of
     // a phenomenon called; the resource's layout must be the reflected one
-    uintptr_t layers_fn = 0, start_fn = 0;
-    if (g_can_weather && feat("time.weather_choose") && sym("time/WeatherUpdateLayers", &layers_fn) &&
-        sym("time/WeatherStartPhenomenon", &start_fn) && cst("time/weather.res_layers", &WT.res_layers) &&
+    if (g_can_weather && feat("time.weather_choose") && gf::time::weatherUpdateLayers::is_resolved() &&
+        gf::time::weatherStartPhenomenon::is_resolved() && cst("time/weather.res_layers", &WT.res_layers) &&
         cst("time/weather.res_phenomena", &WT.res_phenomena) && cst("time/weather.res_layer_stride", &WT.layer_stride) &&
         cst("time/weather.res_phenomenon_stride", &WT.phenomenon_stride) &&
         cst("time/weather.res_layer_first", &WT.layer_first) && cst("time/weather.res_layer_count", &WT.layer_count) &&
@@ -1861,17 +1905,43 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
                  "%lld B, nothing at +0x%llx); choosing the weather is off", static_cast<long long>(WT.layer_stride),
                  static_cast<long long>(WT.phenomenon_stride), static_cast<unsigned long long>(WT.layer_nothing));
         } else {
-            g_start = reinterpret_cast<StartPhenomenonFn>(start_fn);
-            g_can_choose = hook(g_layers_hook, layers_fn, &hk_weather_layers, "WeatherUpdateLayers", "time/WeatherUpdateLayers");
+            auto sub_a = gf::time::weatherUpdateLayers::after(owner, &on_weather_layers_after, 0, 0, "time.weatherUpdateLayers");
+            auto sub_b = sub_a ? gf::time::weatherUpdateLayers::before(owner, &on_weather_layers_before, 0, 0, "time.weatherUpdateLayers")
+                               : gf::Subscription{};
+            if (sub_a && sub_b) {
+                sub_a.detach();
+                sub_b.detach();
+                g_can_choose = true;
+            } else {
+                logf(KILN_LOG_ERROR, "time: hooking WeatherUpdateLayers failed (%d %d)", sub_b.status(), sub_a.status());
+            }
         }
     }
-    uintptr_t set_scale = 0;
-    if (feat("time.scale") && sym("time/SetTimeScale", &set_scale))
-        g_can_scale = hook(g_scale_hook, set_scale, &hk_set_scale, "the daytime speed setter", "time/SetTimeScale");
-    uintptr_t send_info = 0;
-    if (feat("time.sync_probe") && sym("time/SendServerInfo", &send_info) && cst("time/gs.daytime_synced", &g_gs_synced) &&
-        cst("time/gs.server_game", &g_gs_server_game) && cst("time/sg.daytime", &g_sg_daytime))
-        g_can_probe = hook(g_info_hook, send_info, &hk_send_server_info, "SendServerInfo", "time/SendServerInfo");
+    if (feat("time.scale") && gf::time::setTimeScale::is_resolved()) {
+        auto sub_a = gf::time::setTimeScale::after(owner, &on_set_scale_after, 0, 0, "time.setTimeScale");
+        auto sub_b = sub_a ? gf::time::setTimeScale::before(owner, &on_set_scale_before, 0, 0, "time.setTimeScale")
+                           : gf::Subscription{};
+        if (sub_a && sub_b) {
+            sub_a.detach();
+            sub_b.detach();
+            g_can_scale = true;
+        } else {
+            logf(KILN_LOG_ERROR, "time: hooking setTimeScale failed (%d %d)", sub_b.status(), sub_a.status());
+        }
+    }
+    if (feat("time.sync_probe") && gf::settings::sendServerInfo::is_resolved() && cst("time/gs.daytime_synced", &g_gs_synced) &&
+        cst("time/gs.server_game", &g_gs_server_game) && cst("time/sg.daytime", &g_sg_daytime)) {
+        auto sub_a = gf::settings::sendServerInfo::after(owner, &on_send_server_info_after, 0, 0, "time.sendServerInfo");
+        auto sub_b = sub_a ? gf::settings::sendServerInfo::before(owner, &on_send_server_info_before, 0, 0, "time.sendServerInfo")
+                           : gf::Subscription{};
+        if (sub_a && sub_b) {
+            sub_a.detach();
+            sub_b.detach();
+            g_can_probe = true;
+        } else {
+            logf(KILN_LOG_ERROR, "time: hooking SendServerInfo failed (%d %d)", sub_b.status(), sub_a.status());
+        }
+    }
 
     KilnHandle h = 0;
     const bool world_events = api->subscribe_world(owner, &on_world, nullptr, &h) == KILN_OK;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder definitions (Content.* code band of mods built before the Gate, as before; a mod built for the Gate's one-to-one writes are its registry edits, code_frontend.cpp)
+// gate: raw-function 1-byte code patches content/StackClamp and content/LevelClamp
 // kiln.content: Forge-style registries and data packs for Enshrouded's server.
 //
 // At boot the service resolves its symbols (sigdb/symbols/server.d/content.json) and hooks the default-inventory
@@ -38,8 +39,8 @@
 #include "gamedata.h"
 #endif
 #include "../../core/src/tickstats_internal.h"  // kiln.internal.tickstats.host: a slow Pre part for tick-stats
+#include "game_functions/content.g.h"
 #include "kiln_boot_collector.hpp"
-#include "kiln_hook.hpp"
 
 using namespace kc;
 
@@ -638,7 +639,27 @@ const char* gate_registry(uint32_t kind) {
 }
 
 // ---- drop tables: the game's DefaultInventoryResource acquire ----
-kiln::RawHook g_acquire_hook;
+namespace gf = kiln::gate::functions;
+struct ContentSubs {
+    gf::Subscription acquire_before;
+    gf::Subscription acquire_after;
+};
+ContentSubs& content_subs() {
+    static auto* s = new ContentSubs;
+    return *s;
+}
+struct AcquireFrame {
+    void* out = nullptr;
+    const void* key = nullptr;
+    bool have = false;
+    uint8_t guid[16]{};
+};
+struct AcquireStack {
+    static constexpr uint32_t kMax = 8;
+    AcquireFrame frames[kMax]{};
+    uint32_t depth = 0;
+};
+thread_local AcquireStack t_acquire;
 
 // A table the game has just loaded, on the thread that acquired it, before that caller walks it: registered and patched
 // (pack rules, new items' stacks) once. A table counts as seen only once its patch is in memory: a second caller of a
@@ -678,14 +699,30 @@ void note_table(const uint8_t guid[16], uintptr_t data) {
     if (!err.empty()) LOGW("drop table %s: %s", e.name.c_str(), err.c_str());
 }
 
-void* __fastcall hk_acquire(uint8_t* out, void* rs, const uint8_t* key) {
-    uint8_t g[16];
-    const bool have = key && rd(reinterpret_cast<uintptr_t>(key), g, 16);
-    void* r = g_acquire_hook.call<void*>(out, rs, key);
+void on_acquire_before(gf::content::defaultInventoryAcquire::BeforeEvent& ev) {
+    if (t_acquire.depth >= AcquireStack::kMax) return;
+    AcquireFrame f{};
+    f.out = ev.out;
+    f.key = ev.key;
+    f.have = ev.key && rd(reinterpret_cast<uintptr_t>(ev.key), f.guid, 16);
+    t_acquire.frames[t_acquire.depth++] = f;
+}
+
+void on_acquire_after(gf::content::defaultInventoryAcquire::AfterEvent& ev) {
+    AcquireFrame f{};
+    bool matched = false;
+    if (t_acquire.depth > 0) {
+        const AcquireFrame& top = t_acquire.frames[t_acquire.depth - 1];
+        if (top.out == ev.out && top.key == ev.key) {
+            f = top;
+            --t_acquire.depth;
+            matched = true;
+        }
+    }
+    if (!matched || ev.cancelled()) return;
     uintptr_t data = 0;
-    if (have && g_ready.load(std::memory_order_relaxed) && rdv(reinterpret_cast<uintptr_t>(out) + 8, data) && data)
-        note_table(g, data);
-    return r;
+    if (f.have && g_ready.load(std::memory_order_relaxed) && rdv(reinterpret_cast<uintptr_t>(ev.out) + 8, data) && data)
+        note_table(f.guid, data);
 }
 
 // ============================================================================================= the table ======
@@ -1394,11 +1431,10 @@ const KilnContentApi kTable = {
 
 // ============================================================================================= boot ============
 
-template <typename F>
-bool sym(const char* name, F* out) {
+bool sym_addr(const char* name, uintptr_t* out) {
     uintptr_t a = 0;
     if (g_api->symbol(KilnStr{name, std::strlen(name)}, &a) != KILN_OK || !a) return false;
-    *out = reinterpret_cast<F>(a);
+    *out = a;
     return true;
 }
 bool cst(const char* name, int64_t* out) { return g_api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK; }
@@ -1410,7 +1446,7 @@ int64_t reflected_level_range() { return E.reflection ? kc::field_offset("keen::
 int64_t (*g_level_range_at)() = &reflected_level_range;
 
 void resolve() {
-    E.reflection = feat("content.reflection") && sym("content/TypeByHash", &E.type_by_hash) &&
+    E.reflection = feat("content.reflection") && gf::content::typeByHash::is_resolved() &&
                    cst("content/type.hash", &E.type_hash) && cst("content/type.qname", &E.type_qname) &&
                    cst("content/type.inner", &E.type_inner) && cst("content/type.size", &E.type_size) &&
                    cst("content/type.count", &E.type_count) && cst("content/type.kind", &E.type_kind) &&
@@ -1440,9 +1476,9 @@ void resolve() {
         E.loot = lcap - E.lootreg_map == E.hm_cap && lb - E.lootreg_map == E.hm_bits && lk - E.lootreg_map == E.hm_keys &&
                  lv - E.lootreg_map == E.hm_values;
     }
-    E.drops = feat("content.drops") && sym("content/DefaultInventoryAcquire", &E.default_inventory_acquire);
+    E.drops = feat("content.drops") && gf::content::defaultInventoryAcquire::is_resolved();
     int64_t clamp_stack = 0;
-    E.guard = feat("content.stack_guard") && sym("content/StackClamp", &E.stack_clamp) &&
+    E.guard = feat("content.stack_guard") && sym_addr("content/StackClamp", &E.stack_clamp) &&
               cst("content/clamp.max_stack", &clamp_stack) && clamp_stack == 0x14;
     if (E.guard) {
         uint8_t b = 0;
@@ -1452,7 +1488,7 @@ void resolve() {
     // server 27054986, whose ItemInfo grew by 4 before it): both captures must be that field of this build.
     int64_t clamp_min_level = 0, clamp_max_level = 0;
     const int64_t level_range = g_level_range_at();
-    E.level_guard = feat("content.level_guard") && sym("content/LevelClamp", &E.level_clamp) && level_range > 0 &&
+    E.level_guard = feat("content.level_guard") && sym_addr("content/LevelClamp", &E.level_clamp) && level_range > 0 &&
                     cst("content/clamp.min_level", &clamp_min_level) && clamp_min_level == level_range &&
                     cst("content/clamp.max_level", &clamp_max_level) && clamp_max_level == level_range + 4;
     if (E.level_guard) {
@@ -1460,8 +1496,16 @@ void resolve() {
         E.level_guard = rdv(E.level_clamp, b) && b == 0xC8;
     }
     if (E.drops) {
-        if (!g_acquire_hook.install(g_api, g_owner, E.default_inventory_acquire, reinterpret_cast<void*>(&hk_acquire),
-                                    "content/DefaultInventoryAcquire")) {
+        auto& s = content_subs();
+        s.acquire_after = gf::content::defaultInventoryAcquire::after(
+            g_owner, &on_acquire_after, 0, 0, "content/DefaultInventoryAcquire");
+        s.acquire_before = s.acquire_after.ok()
+                               ? gf::content::defaultInventoryAcquire::before(
+                                     g_owner, &on_acquire_before, 0, 0, "content/DefaultInventoryAcquire")
+                               : gf::Subscription{};
+        if (!s.acquire_before.ok() || !s.acquire_after.ok()) {
+            s.acquire_before.reset();
+            s.acquire_after.reset();
             LOGE("hooking DefaultInventoryAcquire failed; drop tables off");
             E.drops = false;
         }
@@ -1609,6 +1653,7 @@ KilnResult KILN_CALL prepare_boot(void*, const KilnBootPrepareInputV1* in, KilnB
 // state/registry.json before the process ends (the thread is never joined; Windows ends it at exit).
 void KILN_CALL registry_exit_step(void*) { registry::stage::flush_reports(); }
 void KILN_CALL registry_ready(void*) {
+    if (!gf::bound() && g_api) gf::bind_from(g_api);
     registry::altar_ui::arm(g_api, g_owner);
     gd_boot_patches_ready();
     gd_impactlife_bind();  // its resources-ready write remains above the ordinary patches
@@ -1620,6 +1665,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (api->abi_version != KILN_ABI_VERSION || api->size < sizeof(KilnApi)) return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    gf::bind_from(api);
     info->id = KilnStr{kName, std::strlen(kName)};
     info->version = KilnStr{"4", 1};
     near_alloc_boot();

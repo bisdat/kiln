@@ -4,6 +4,7 @@
 // recipe inputs from RecipeRegistry, altar_server_pre hooking items/RecipeApply, craft_pay_impl isolating altar/flame
 // workshops to Altar-opted links only (never regular crafting links or station outputs), kiln.log payment path line,
 // and client set_altar_stock + preview & AvailableListRet isolation between CraftStock and AltarStock.
+#include "gf_test_shim.h"
 #include "../stations.cpp"
 #include "station_layout_fixture.h"
 #include <cstdarg>
@@ -155,7 +156,9 @@ KilnCapsApi caps = [] { KilnCapsApi t{}; t.header = {sizeof t, KILN_CAPS_VERSION
 const void* KILN_CALL service(KilnStr name, uint32_t) {
     const std::string s(name.ptr, name.len);
     return s == KILN_HOOKS_SERVICE ? static_cast<const void*>(&hooks)
-         : s == KILN_CAPS_SERVICE ? static_cast<const void*>(&caps) : nullptr;
+         : s == KILN_CAPS_SERVICE ? static_cast<const void*>(&caps)
+         : s == KILN_GATE_FUNCTIONS_SERVICE ? static_cast<const void*>(gf_test_shim::api())
+         : nullptr;
 }
 uint32_t side_now = KILN_SIDE_SERVER;
 uint32_t KILN_CALL side() { return side_now; }
@@ -188,10 +191,44 @@ int fail = 0, pass = 0;
 
 int main() {
     g_api = &api; g_owner = 10;
+    gf_test_shim::reset();
+    gf_test_shim::state().auto_resolve_fakes = false;
+    auto fk_pay = gf::gems::payMaterial::set_fake([](void* o, void* t, uint32_t e, uint32_t it, uint32_t n) -> void* {
+        return pay(static_cast<PayOut*>(o), t, e, it, n);
+    });
+    auto fk_stock = gf::stations::baseStockForPlayer::set_fake([](void* e, void* s, uint64_t a, uint64_t b, void* c, uint32_t d) {
+        base_stock(static_cast<StockErr*>(e), static_cast<StockLists*>(s), a, b, c, d);
+    });
+    auto fk_base_at = gf::stations::baseAtPosition::set_fake([](void* h, void* b, const void* p) -> void* {
+        return base_at(static_cast<BaseHit*>(h), b, static_cast<const float*>(p));
+    });
+    auto fk_comp = gf::world::getComponent::set_fake([](void* o, void* w, uint32_t h, uint32_t e) -> void* {
+        return component(static_cast<PtrSize*>(o), reinterpret_cast<uintptr_t>(w), h, e);
+    });
+    auto fk_apply = gf::items::recipeApply::set_fake([](void* t, const void* r, const void* in, uint64_t f, const void* s, const void* p, uint32_t o, int32_t a) -> uint32_t {
+        return fake_recipe_apply_orig(t, r, in, f, s, static_cast<const uint32_t*>(p), o, a);
+    });
+    auto fk_avail = gf::stations::clientUiAvailableCount::set_fake([](uint32_t it, const void* v, const void* m) -> uint32_t {
+        return fake_avail_orig(it, v, m);
+    });
+    auto fk_fixed = gf::stations::clientUiFixedSlotsCount::set_fake([](uint32_t it, const void* v) -> uint32_t {
+        return fake_fixed_orig(it, v);
+    });
+    auto sync_altar_gf = [&] {
+        auto get = [&](const char* k) -> uintptr_t { auto it = symbols.find(k); return it == symbols.end() ? 0 : it->second; };
+        gf_test_shim::set_addr(gf::items::recipeApply::kStableId, get("items/RecipeApply"));
+        gf_test_shim::set_addr(gf::rules::inventoryPay::kStableId, get("rules/InventoryPay"));
+    };
+    auto resolve_altar = [&] { sync_altar_gf(); altar_resolve(); };
+    gf_test_shim::state().on_subscribe = [&](uint32_t func_id, uint32_t phase, const char*) -> KilnResult {
+        if (phase == KILN_GF_PHASE_BEFORE) {
+            KilnGameFuncInfo fi{}; fi.size = sizeof fi;
+            if (gf_test_shim::api()->info(func_id, &fi) == KILN_OK && fi.address) ++raw_links[fi.address];
+        }
+        return KILN_OK;
+    };
     KilnWorldApi world{}; world.position = &position; g_w = &world;
     G.craft_ok = G.registered_ok = G.read = true;
-    G.pay = &pay; G.base_stock = &base_stock; G.base_at = &base_at;
-    E.get_component = &component;
     H_FACTORY = 99;
     seed_station_layout(G);
 
@@ -247,15 +284,15 @@ int main() {
     constants = {{"altar/recipe.workshop", kRecipeWorkshop}, {"altar/workshop.altar", WS_ALTAR}, {"altar/workshop.flame", WS_FLAME}};
 
     // ---- 1. Resolve ----
-    altar_resolve();
+    resolve_altar();
     CHECK(g_altar_feat && g_altar.ws_altar == WS_ALTAR && g_altar.ws_flame == WS_FLAME && lowered.empty());
 
     // Wrong workshop offset lowers crafting.altar_sources
     constants["altar/recipe.workshop"] = 0x99;
-    altar_resolve();
+    resolve_altar();
     CHECK(!g_altar_feat && lowered["crafting.altar_sources"] == KILN_CAP_REASON_SYMBOL_MISSING);
     constants["altar/recipe.workshop"] = kRecipeWorkshop; lowered.clear();
-    altar_resolve();
+    resolve_altar();
     CHECK(g_altar_feat);
 
     // ---- 2. Registration + source_stock(KILN_CRAFT_SOURCE_STOCK_ALTAR) ----
@@ -286,14 +323,14 @@ int main() {
     fixture::in_base = true; fixture::stock_error = 0; fixture::stock_list = {CHEST};
     g_apply_spec = {&costs, recipe_paid, -1, 99};
     fixture::paid.clear();
-    hk_altar_apply(tx, r_altar.hdr, &costs, 0, nullptr, nullptr, PLAYER, 1);
+    gf::items::recipeApply::invoke_for_test(tx, r_altar.hdr, &costs, 0, nullptr, nullptr, PLAYER, 1);
     CHECK(g_apply_spec.handled == 0 && fixture::paid.empty() && fixture::inventory[CRAFT_ONLY][SHROUD_CORE] == 99);
 
     // Regular crafting recipe (WS_BENCH) DOES pay from craft-only link!
     wr(line, 0x10, WOOD); wr(line, 0x14, uint32_t{5});
     g_apply_spec = {&costs, recipe_paid, -1, 99};
     fixture::paid.clear();
-    hk_altar_apply(tx, r_bench.hdr, &costs, 0, nullptr, nullptr, PLAYER, 1);
+    gf::items::recipeApply::invoke_for_test(tx, r_bench.hdr, &costs, 0, nullptr, nullptr, PLAYER, 1);
     CHECK(g_apply_spec.handled == 1 && g_apply_spec.code == 0 && fixture::inventory[CRAFT_ONLY][WOOD] == 15);
 
     // ---- 4. Register Altar-opted link -> source_stock returns altar/flame recipe inputs ONLY (no WOOD) ----
@@ -315,7 +352,7 @@ int main() {
     wr(line, 0x10, SHROUD_CORE); wr(line, 0x14, uint32_t{5});
     g_apply_spec = {&costs, recipe_paid, -1, 99};
     fixture::paid.clear();
-    hk_altar_apply(tx, r_altar.hdr, &costs, 0, nullptr, nullptr, PLAYER, 1);
+    gf::items::recipeApply::invoke_for_test(tx, r_altar.hdr, &costs, 0, nullptr, nullptr, PLAYER, 1);
     CHECK(g_apply_spec.handled == 1 && g_apply_spec.code == 0);
     CHECK(fixture::paid == std::vector<uint32_t>({PLAYER, CHEST, LINK}));
     CHECK(fixture::inventory[PLAYER][SHROUD_CORE] == 0 && fixture::inventory[CHEST][SHROUD_CORE] == 0 &&
@@ -329,7 +366,7 @@ int main() {
     wr(line, 0x10, SPARK); wr(line, 0x14, uint32_t{3});
     g_apply_spec = {&costs, recipe_paid, -1, 99};
     fixture::paid.clear();
-    hk_altar_apply(tx, r_flame.hdr, &costs, 0, nullptr, nullptr, PLAYER, 1);
+    gf::items::recipeApply::invoke_for_test(tx, r_flame.hdr, &costs, 0, nullptr, nullptr, PLAYER, 1);
     CHECK(g_apply_spec.handled == 1 && g_apply_spec.code == 0 && fixture::paid == std::vector<uint32_t>({CHEST, LINK}));
     CHECK(fixture::inventory[CHEST][SPARK] == 0 && fixture::inventory[LINK][SPARK] == 2);
 
@@ -342,14 +379,14 @@ int main() {
 
     // AvailableListRet raises displayed count when g_altar_on is true
     g_avail_fn = reinterpret_cast<uintptr_t>(code + 0x140);
-    g_avail_fixed = &fake_fixed_orig;
     g_avail_sites.list = 0x8001; g_avail_sites.row1 = 0x8002;
-    h_avail.install(g_api, g_owner, g_avail_fn, reinterpret_cast<void*>(&hk_avail), "test");
+    auto sub_avail = gf::stations::clientUiAvailableCount::after(g_owner, &hk_avail, 0, 0, "test");
+    auto call_avail = [&](uint32_t item) { return gf::stations::clientUiAvailableCount::invoke_for_test(item, nullptr, nullptr, fake_caller_ret).value; };
     fake_avail_game = 3; fake_fixed_game = 0; fake_caller_ret = 0x8001;
-    CHECK(hk_avail(SHROUD_CORE, nullptr, nullptr) == 8);
-    CHECK(hk_avail(WOOD, nullptr, nullptr) == 3);  // non-altar item untouched
+    CHECK(call_avail(SHROUD_CORE) == 8);
+    CHECK(call_avail(WOOD) == 3);  // non-altar item untouched
     fake_caller_ret = 0x8002;
-    CHECK(hk_avail(SHROUD_CORE, nullptr, nullptr) == 3);  // station row untouched
+    CHECK(call_avail(SHROUD_CORE) == 3);  // station row untouched
 
     // Preview isolation: craft_preview_impl routes t_preview.altar strictly to g_altar_have, never g_craft_have!
     G.stack_layout = {0x10, 0x14, 24, true};
@@ -385,10 +422,10 @@ int main() {
         g_craft_on.store(true);
     }
     fake_avail_game = 3; fake_fixed_game = 0; fake_caller_ret = 0x8001;
-    CHECK(hk_avail(SHROUD_CORE, nullptr, nullptr) == 8);
-    CHECK(hk_avail(WOOD, nullptr, nullptr) == 3);
+    CHECK(call_avail(SHROUD_CORE) == 8);
+    CHECK(call_avail(WOOD) == 3);
     fake_caller_ret = 0x8002;
-    CHECK(hk_avail(SHROUD_CORE, nullptr, nullptr) == 3);
+    CHECK(call_avail(SHROUD_CORE) == 3);
 
     g_avail_option_slot = 0x10;
     g_avail_option_flag = 4;
@@ -400,10 +437,10 @@ int main() {
     opt_r.rbp = reinterpret_cast<uintptr_t>(opt_frame);
     opt_r.rsi = reinterpret_cast<uintptr_t>(&opt_item);
     opt_r.rdi = 3;
-    avail_option_impl(opt_r);
+    { auto ev = gf::stations::clientCraftingMenuOption::tap_availableOptionRet::ModifyEvent::from_regs_(&opt_r, 0); avail_option_impl(ev); ev.flush_(&opt_r); }
     CHECK(opt_r.rdi == 8);
     opt_item = WOOD; opt_r.rdi = 3;
-    avail_option_impl(opt_r);
+    { auto ev = gf::stations::clientCraftingMenuOption::tap_availableOptionRet::ModifyEvent::from_regs_(&opt_r, 0); avail_option_impl(ev); ev.flush_(&opt_r); }
     CHECK(opt_r.rdi == 3);
     { std::lock_guard lk(g_craft_mu); g_craft_have.clear(); g_craft_on.store(false); }
 

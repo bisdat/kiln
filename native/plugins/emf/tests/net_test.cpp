@@ -5,6 +5,8 @@
 #include "net/mods_check_service.h"
 #include "net/net_link.h"
 #include "net/net_service.h"
+#include "game_functions/net.g.h"
+#include "services/game_functions_core.h"
 #include <algorithm>
 #include <array>
 #include <cstdarg>
@@ -97,7 +99,7 @@ static std::array<uint8_t, 0xA0 * 7> infos{};
 static std::vector<std::string> server_lines;
 static std::vector<uint32_t> server_recipients;
 static bool subscribed = false;
-static KilnDetourFn observe = nullptr;
+static std::unique_ptr<kiln::gate::GameFunctionsCore> g_gf_core;
 static std::array<uint8_t, 0x40> game_server{};
 static std::array<uint8_t, 0x200> chat_system{};
 static KilnResult symbol(KilnStr, uintptr_t *p) {
@@ -109,21 +111,8 @@ static KilnResult constant(KilnStr name, int64_t *p) {
     *p = n == "chat/gs.chat" ? 0x20 : n == "chat/sys.reader_pending" ? 0x14 : 12;
     return KILN_OK;
 }
-static KilnResult detour(KilnOwner, uintptr_t, int32_t, KilnDetourFn cb, void *, KilnHandle *h) {
-    observe = cb;
-    *h = 2;
-    return KILN_OK;
-}
-static KilnResult revoke(KilnHandle) {
-    observe = nullptr;
-    return KILN_OK;
-}
-static uintptr_t original(KilnHookCall *) { return 0; }
 static void captured_server() {
-    KilnHookCall call{};
-    call.arg_count = 1;
-    call.args[0] = reinterpret_cast<uintptr_t>(game_server.data());
-    observe(&call, nullptr);
+    kiln::gate::functions::net::serverReceive::invoke_for_test(game_server.data());
 }
 static KilnResult client_state(KilnClientState *c) {
     c->local_player = 7;
@@ -236,10 +225,28 @@ static void init() {
     auto *sys = chat_system.data();
     std::memcpy(game_server.data() + 0x20, &sys, sizeof sys);
     static KilnHooksApi h{};
-    h.detour = detour;
-    h.revoke = revoke;
-    h.call_original = original;
     S.hooks = &h;
+    if (!g_gf_core) {
+        kiln::gate::GameFunctionsEnv env{};
+        env.side = KILN_SIDE_CLIENT;
+        env.resolve_symbol = [](void *, std::string_view sym, uintptr_t *out) -> bool {
+            if (sym == "net/ServerReceive") {
+                *out = 0x1000;
+                return true;
+            }
+            return false;
+        };
+        env.feature_on = [](void *, std::string_view) -> bool { return true; };
+        env.on_thread = [](void *, uint32_t) -> bool { return true; };
+        env.owner_alive = [](void *, KilnOwner) -> bool { return true; };
+        env.install_entry_hook = [](void *, uint32_t, uintptr_t, uint32_t, uint32_t, bool, KilnTypedFn, void *,
+                                    KilnHandle *out) -> KilnResult {
+            *out = 2;
+            return KILN_OK;
+        };
+        g_gf_core = std::make_unique<kiln::gate::GameFunctionsCore>(env);
+    }
+    kiln::gate::functions::bind(g_gf_core->table());
     static KilnClientApi c{};
     c.header.size = sizeof c;
     c.state = client_state;

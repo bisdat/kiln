@@ -16,7 +16,7 @@ if [[ ${1:-} == baseline ]]; then
 else
   # Compile the real type-list hook and collector reporter with only their game/core calls faked.
   sed -n '/^bool copy_vfx_keys(/,/^void note_S(/p' "$here/../hooks.cpp" | sed '$d' > "$out/vfx_copy_keys.inc"
-  sed -n '/^TypeList\* __fastcall hk_by_type(/,/^\/\/ ---- content:/p' "$here/../hooks.cpp" | sed '$d' > "$out/vfx_by_type.inc"
+  sed -n '/^void merge_by_type_out(/,/^void on_by_type_after(/p' "$here/../hooks.cpp" | sed '$d' > "$out/vfx_by_type.inc"
   sed -n '/^void report_resource_omission(/,/^namespace {/p' "$here/../assets.cpp" | sed '$d' > "$out/resource_omission.inc"
 fi
 g++ -std=c++20 -O1 -g -Wall -Wextra -DKILN_ASSETS_CATALOG_TEST "${flags[@]}" \

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder event (kiln.decisions: event:Decision answers through the Gate's event writer; the producers' hooks are the binder's)
+// gate: raw-function resolves non-function jump label events/DeathNextEntity inside combat/DeathProgram
 // kiln.decisions, the death producer (kind 1): the mid-hook at events/DeathBoundary inside combat/DeathProgram, its
 // skip to events/DeathNextEntity, the answer through kiln.combat's health setter, and the native guard seam of
 // 19d-pets. The rules are in death_core.h; this file gives them the game.
@@ -22,8 +23,9 @@
 
 #include "death_core.h"
 #include "death_guards.h"
+#include "game_functions/combat.g.h"
+#include "game_functions/world.g.h"
 #include "host.h"
-#include "kiln_hook.hpp"
 #include "producer_arm.h"
 #include "services/kiln_combat.h"
 #include "../owner_retire.h"
@@ -31,20 +33,16 @@
 namespace kiln::decisions::death_producer {
 namespace {
 
-using CurrentEntityFn = uint32_t* (*)(void* ctx, uint32_t* out);
-using StateTestFn = bool (*)(const void* actor, uint8_t state);
+namespace gf = kiln::gate::functions;
+using DeathBoundaryEv = gf::combat::deathProgram::tap_deathBoundary::ModifyEvent;
 
 constexpr uint8_t kStateDead = 7, kState12 = 12;
 constexpr uintptr_t kActorSlot = 0x48;  // [rsp+0x48] at the boundary: the Actor of the declared slot
 
-CurrentEntityFn g_current = nullptr;
-StateTestFn g_state_test = nullptr;
 uintptr_t g_next = 0;      // events/DeathNextEntity
-uintptr_t g_boundary = 0;  // events/DeathBoundary: hooked at the first listener (ProducerArm)
 const KilnCombatApi* g_combat = nullptr;
 uint32_t g_health_hash = 0, g_actor_hash = 0;
 
-kiln::MidHook2 g_hook;
 death::Holds g_holds;
 ProducerArm g_arm;  // Ready at the start, Armed once a mod listens (or a native guard is set)
 std::atomic<uint32_t> g_logged{0};
@@ -59,22 +57,38 @@ KilnStr ks(const char* s) { return KilnStr{s, std::strlen(s)}; }
 
 bool actor_blocked(const void* actor) {
     if (!actor) return true;  // no Actor: nothing this producer can tell apart from a corpse
-    return g_state_test(actor, kState12) || g_state_test(actor, kStateDead);
+    const auto s12 = gf::combat::actorStateTest::call(host::owner(), actor, kState12);
+    if (s12.status == KILN_GF_ERR_FAULTED) {
+        host::hook_faulted("the death hook (ActorStateTest)", 0);
+        return true;
+    }
+    if (!s12.ok() || s12.value) return true;
+    const auto sd = gf::combat::actorStateTest::call(host::owner(), actor, kStateDead);
+    if (sd.status == KILN_GF_ERR_FAULTED) {
+        host::hook_faulted("the death hook (ActorStateTest)", 0);
+        return true;
+    }
+    return !sd.ok() || sd.value;
 }
 
 // ---- the hook ----
 struct HookPorts {
-    KilnRegisters& r;
+    DeathBoundaryEv& ev;
     uint32_t e = UINT32_MAX;
 
-    int32_t health() const { return static_cast<int32_t>(static_cast<uint32_t>(r.rax)); }
+    int32_t health() const { return ev.health; }
     bool armed() const { return g_arm.armed() && host::holding_allowed(); }
-    bool server_world() const { return host::in_server_world(reinterpret_cast<const void*>(r.rsi)); }  // RSI: the context
+    bool server_world() const { return host::in_server_world(ev.programCtx); }  // RSI: the context
     uint32_t entity() {
         if (e == UINT32_MAX) {
             uint32_t out = 0;
-            const uint32_t* p = g_current(reinterpret_cast<void*>(r.rsi), &out);
-            e = p ? *p : 0;
+            const auto res = gf::world::currentEntityId::call(host::owner(), ev.programCtx, &out);
+            if (res.status == KILN_GF_ERR_FAULTED) {
+                host::hook_faulted("the death hook (CurrentEntityId)", 0);
+                e = 0;
+            } else {
+                e = (res.ok() && res.value) ? *static_cast<uint32_t*>(res.value) : 0;
+            }
         }
         return e;
     }
@@ -83,7 +97,9 @@ struct HookPorts {
     uint32_t guard(uint64_t epoch, uint32_t entity, int32_t hp) const { return g_guards.ask(epoch, entity, hp); }
     bool any_interest() const { return host::interest_state(KILN_DECISION_DEATH) != 0; }
     bool interested(uint32_t entity) const { return host::interested(KILN_DECISION_DEATH, entity); }
-    bool actor_blocked() const { return death_producer::actor_blocked(*reinterpret_cast<void* const*>(r.rsp + kActorSlot)); }
+    bool actor_blocked() const {
+        return death_producer::actor_blocked(*reinterpret_cast<void* const*>(reinterpret_cast<uintptr_t>(ev.stackPtr) + kActorSlot));
+    }
     bool holding() const { return host::holding(); }
     bool row(uint32_t entity, uint64_t epoch, Row* out) const {
         const auto t = host::table();
@@ -93,22 +109,23 @@ struct HookPorts {
         *out = *found;
         return true;
     }
-    void filed(uint32_t entity, uint64_t id) const {
+    void filed(uint32_t, uint64_t) const {
         const uint32_t n = g_logged.fetch_add(1, std::memory_order_relaxed);
         if (tid_off_world()) g_off_world.fetch_add(1, std::memory_order_relaxed);
         (void)n;
     }
 };
 
-void death_body(KilnRegisters& r) {
-    HookPorts p{r};
-    if (g_holds.visit(p, host::broker()) == death::Visit::Skip) r.rip = g_next;  // the only register it changes, last
+void death_body(void* ctx) {
+    auto& ev = *static_cast<DeathBoundaryEv*>(ctx);
+    HookPorts p{ev};
+    if (g_holds.visit(p, host::broker()) == death::Visit::Skip) ev.resumeIp = reinterpret_cast<void*>(g_next);
 }
 
-void death_mid(KilnRegisters& r) {
-    if (static_cast<int32_t>(static_cast<uint32_t>(r.rax)) > 0) return;  // every living entity: one compare
+void death_mid(DeathBoundaryEv& ev) {
+    if (ev.health > 0) return;  // every living entity: one compare
     unsigned long code = 0;
-    if (!seh::call(&death_body, r, &code)) host::hook_faulted("the death hook", code);  // the game goes on: Pass
+    if (!seh::call(&death_body, &ev, &code)) host::hook_faulted("the death hook", code);  // the game goes on: Pass
 }
 
 // ---- the answer (Pre, tick thread, inside the broker's answer) ----
@@ -145,7 +162,8 @@ void not_in(const char* why, uint32_t reason, int level) {
 
 void ready() {
     const KilnApi* api = host::api();
-    uintptr_t boundary = 0, next = 0, current = 0, state = 0;
+    if (!gf::bound()) gf::bind_from(api);
+    uintptr_t next = 0;
     // A hold the owner put on the row (none since 0.2.0-dev.29): asked before anything is installed.
     if (kiln_caps_held(host::caps(), ks("events.death")))
         return not_in("events.death is held by the core's gate list (\"preview\" in kiln.json lifts it)", KILN_CAP_REASON_POLICY,
@@ -155,9 +173,8 @@ void ready() {
         return not_in("the world layout constants world.storage, storage.kind and items/storage.next_id did not resolve: the hook could not tell the server world "
                       "from a hosting client's client and prediction worlds",
                       KILN_CAP_REASON_SYMBOL_MISSING, KILN_LOG_WARN);
-    if (api->symbol(ks("events/DeathBoundary"), &boundary) != KILN_OK || api->symbol(ks("events/DeathNextEntity"), &next) != KILN_OK ||
-        api->symbol(ks("world/CurrentEntityId"), &current) != KILN_OK || api->symbol(ks("combat/ActorStateTest"), &state) != KILN_OK ||
-        !boundary || !next || !current || !state)
+    if (!gf::combat::deathProgram::tap_deathBoundary::is_resolved() || api->symbol(ks("events/DeathNextEntity"), &next) != KILN_OK ||
+        !gf::world::currentEntityId::is_resolved() || !gf::combat::actorStateTest::is_resolved() || !next)
         return not_in("a symbol of the death hook did not resolve (events/DeathBoundary, events/DeathNextEntity, world/CurrentEntityId, "
                       "combat/ActorStateTest)",
                       KILN_CAP_REASON_SYMBOL_MISSING, KILN_LOG_WARN);
@@ -167,12 +184,9 @@ void ready() {
     const KilnWorldApi* world = host::world();
     g_health_hash = world->component_hash(ks("Health"));
     g_actor_hash = world->component_hash(ks("Actor"));
-    g_current = reinterpret_cast<CurrentEntityFn>(current);
-    g_state_test = reinterpret_cast<StateTestFn>(state);
     g_next = next;
     g_combat = combat;
     host::broker().set_finisher(KILN_DECISION_DEATH, &finish, nullptr);
-    g_boundary = boundary;
     g_arm.ready();
     host::hook_kind(KILN_DECISION_DEATH);
     host::logf(KILN_LOG_INFO, "decisions: deaths can be held; the hook at events/DeathBoundary goes in when a mod listens for a death (or a "
@@ -183,8 +197,13 @@ bool arm() {
     auto preparation = g_arm.preparing();
     if (g_arm.armed()) return true;
     const bool ok = g_arm.prepare(host::install_safe(), [](std::string& error) {
-        if (g_hook.install_checked(host::api(), host::owner(), g_boundary, &death_mid, "kiln.decisions/death-boundary", 100)) return true;
-        error = g_hook.error() ? g_hook.error() : "the death hook could not be installed";
+        auto sub = gf::combat::deathProgram::tap_deathBoundary::modify(
+            host::owner(), &death_mid, 100, KILN_GF_SUB_CHECKED, "kiln.decisions/death-boundary");
+        if (sub) {
+            sub.detach();
+            return true;
+        }
+        error = "the death hook could not be installed (status " + std::to_string(sub.status()) + ")";
         return false;
     });
     if (g_arm.pending()) { host::pending("events.death"); return true; }

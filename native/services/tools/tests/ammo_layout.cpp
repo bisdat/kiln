@@ -68,15 +68,15 @@ int main() {
     // Treat 556 as stored rather than backpack stock for the pick route.
     ammo::bindings.at(reinterpret_cast<uintptr_t>(group)).original.rows[1].count=0;
     ammo::bindings.at(reinterpret_cast<uintptr_t>(group)).original.rows[0].count=0;
-    ammo::pick(groups,nullptr,1,556,1);CHECK(ammo::selection(group)==556);
+    ammo_pick_call(groups,nullptr,1,556,1);CHECK(ammo::selection(group)==556);
     KilnUiAmmoPick picked{};uint32_t written=0;
     CHECK(ammo::take_picks(7,&picked,1,&written)==KILN_OK&&written==1&&picked.item==556&&picked.count==307);
-    ammo::pick(groups,nullptr,1,555,2);CHECK(ammo::selection(group)==555);
+    ammo_pick_call(groups,nullptr,1,555,2);CHECK(ammo::selection(group)==555);
     CHECK(ammo::take_picks(7,&picked,1,&written)==KILN_OK&&written==1&&picked.item==555);
     // Expanded-layout picks carry the same world/player identity as the old client's picks.
-    ammo::pick(groups,nullptr,1,556,3);++layout_generation;
+    ammo_pick_call(groups,nullptr,1,556,3);++layout_generation;
     CHECK(ammo::take_picks(7,&picked,1,&written)==KILN_OK&&written==0);--layout_generation;
-    ammo::pick(groups,nullptr,1,555,4);++layout_player;
+    ammo_pick_call(groups,nullptr,1,555,4);++layout_player;
     CHECK(ammo::take_picks(7,&picked,1,&written)==KILN_OK&&written==0);--layout_player;
     provided[1].count=306;CHECK(ammo::publish(7,&pub)==KILN_OK);
     {ammo::Frame frame(groups,access_ptr,0);ammo::after(frame,groups,access_ptr);}

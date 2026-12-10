@@ -2,6 +2,7 @@
 // gate: binder localRender (kiln.ui's own reading of the game client's HUD and input code it hooks: three mid hooks that
 // only change where the game's code continues, and a read of the line the HUD chat sends; nothing of it reaches another
 // player; DESIGN 8.1 G15)
+// gate: raw-function resolves non-function jump-target code anchors chatui/HudChatGateOpen, chatui/ChatOpenGateOpen, chatui/HudSendReturn via api->symbol; all 3 mid-hooks use kiln::gate::functions
 // The game's own chat in an offline world (lane chat-offline, 0.2.0-dev.32.11). The decisions and the line queue are
 // chat_offline.h (host test tests/chat_offline_test.cpp); this file resolves the sigdb names of feature chat.ui.offline
 // (sigdb/symbols/client.d/chatui.json, qualified per measured build), installs the mid hooks and reads game memory under
@@ -14,7 +15,7 @@
 #include <string>
 
 #include "chat_offline.h"
-#include "kiln_hook.hpp"
+#include "game_functions/chat.g.h"
 #include "ui.h"
 
 namespace kui {
@@ -22,7 +23,21 @@ namespace {
 
 chat_offline::Offline g_offline;
 chat_offline::Sites g_sites;
-kiln::MidHook2 g_gate_hook, g_open_hook, g_send_hook;
+struct ChatOfflineSubs {
+    kiln::gate::functions::Subscription gate;
+    kiln::gate::functions::Subscription open;
+    kiln::gate::functions::Subscription send;
+};
+ChatOfflineSubs& offline_subs() {
+    static auto* s = new ChatOfflineSubs;  // never destroyed: static dtors must not call into kiln-core at process exit
+    return *s;
+}
+const KilnGateFunctionsApi* offline_gf_api() noexcept {
+    if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
+        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+    }
+    return kiln::gate::functions::bound();
+}
 std::atomic<bool> g_installed{false};
 std::atomic<uint32_t> g_taken{0};
 
@@ -69,8 +84,30 @@ const chat_offline::Hooks kHooks{&seh_read_byte, &read_line};
 
 // The handlers run inside the game's frames (UI thread; the client input program on the main thread): no logging with
 // text, no allocation beyond the line, no lock but the queue's.
-void on_gate(KilnRegisters& r) { chat_offline::on_gate(g_offline, g_sites, kHooks, r, tick_ms()); }
-void on_open(KilnRegisters& r) { chat_offline::on_open(g_offline, g_sites, kHooks, r, tick_ms()); }
+void on_gate(kiln::gate::functions::chat::hudChatGate::tap_gate::ModifyEvent& ev) {
+    KilnRegisters r{};
+    r.rax = static_cast<uintptr_t>(ev.sessionState);
+    r.rip = static_cast<uintptr_t>(ev.nextIp);
+    chat_offline::on_gate(g_offline, g_sites, kHooks, r, tick_ms());
+    ev.nextIp = static_cast<uint64_t>(r.rip);
+}
+void on_open(kiln::gate::functions::chat::openGate::tap_gate::ModifyEvent& ev) {
+    KilnRegisters r{};
+    r.r15 = reinterpret_cast<uintptr_t>(ev.inputCtx);
+    r.rip = static_cast<uintptr_t>(ev.nextIp);
+    chat_offline::on_open(g_offline, g_sites, kHooks, r, tick_ms());
+    ev.nextIp = static_cast<uint64_t>(r.rip);
+}
+void on_send(KilnRegisters& r);
+void on_send_tap(kiln::gate::functions::chat::hudChatWindow::tap_hudSendCall::ModifyEvent& ev) {
+    KilnRegisters r{};
+    r.rdx = reinterpret_cast<uintptr_t>(ev.messageView);
+    r.rax = static_cast<uintptr_t>(ev.sendResult);
+    r.rip = static_cast<uintptr_t>(ev.nextIp);
+    on_send(r);
+    ev.sendResult = static_cast<uint64_t>(r.rax);
+    ev.nextIp = static_cast<uint64_t>(r.rip);
+}
 void on_send(KilnRegisters& r) {
     const auto pushed = chat_offline::on_send(g_offline, g_sites, kHooks, r);
     if (!pushed) return;
@@ -90,12 +127,6 @@ bool symbol(const char* name, uintptr_t* out) {
     return g_api->symbol(KilnStr{name, std::strlen(name)}, out) == KILN_OK && *out;
 }
 bool feature(const char* name) { return g_api->feature && g_api->feature(KilnStr{name, std::strlen(name)}); }
-
-void revoke_all() {
-    g_gate_hook.revoke();
-    g_open_hook.revoke();
-    g_send_hook.revoke();
-}
 }  // namespace
 
 // game_install: on unless the player switched it off; only on a game build the feature was measured on.
@@ -115,11 +146,15 @@ bool chat_offline_install() {
                                         : "feature chat.ui.offline did not resolve on this game build");
         return false;
     }
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = offline_gf_api();
     int64_t online = 0, hud_screen = 0;
-    uintptr_t gate = 0, open = 0, send = 0;
-    if (!symbol("chatui/HudChatGate", &gate) || !symbol("chatui/HudChatGateOpen", &g_sites.gate_resume) ||
-        !symbol("chatui/ChatOpenGate", &open) || !symbol("chatui/ChatOpenGateOpen", &g_sites.open_resume) ||
-        !symbol("chatui/HudSendCall", &send) || !symbol("chatui/HudSendReturn", &g_sites.send_return) ||
+    const uintptr_t gate = gf::chat::hudChatGate::tap_gate::address(gf_api);
+    const uintptr_t open = gf::chat::openGate::tap_gate::address(gf_api);
+    const uintptr_t send = gf::chat::hudChatWindow::tap_hudSendCall::address(gf_api);
+    if (!gate || !symbol("chatui/HudChatGateOpen", &g_sites.gate_resume) ||
+        !open || !symbol("chatui/ChatOpenGateOpen", &g_sites.open_resume) ||
+        !send || !symbol("chatui/HudSendReturn", &g_sites.send_return) ||
         g_api->constant(KilnStr{"chatui/play.online", sizeof("chatui/play.online") - 1}, &online) != KILN_OK ||
         g_api->constant(KilnStr{"chatui/play.hud_screen", sizeof("chatui/play.hud_screen") - 1}, &hud_screen) != KILN_OK ||
         online <= 0 || hud_screen <= 0 || g_sites.gate_resume <= gate || g_sites.open_resume <= open || g_sites.send_return <= send) {
@@ -140,16 +175,23 @@ bool chat_offline_install() {
         }
         g_sites.screen_steps[i] = static_cast<uint8_t>(step);
     }
-    const bool ok = g_gate_hook.install(g_api, g_owner, gate, &on_gate, "chatui/HudChatGate") &&
-                    g_open_hook.install(g_api, g_owner, open, &on_open, "chatui/ChatOpenGate") &&
-                    g_send_hook.install(g_api, g_owner, send, &on_send, "chatui/HudSendCall");
-    if (!ok) {
-        const char* why = !g_gate_hook ? g_gate_hook.error() : !g_open_hook ? g_open_hook.error() : g_send_hook.error();
-        revoke_all();
-        logf(KILN_LOG_WARN, "ui: offline chat unavailable: a mid hook was refused (%s); the game's own stays",
-             why ? why : "?");
+    auto gate_sub = gf::chat::hudChatGate::tap_gate::modify(gf_api, g_owner, &on_gate, 0, 0, "chatui/HudChatGate");
+    gf::Subscription open_sub, send_sub;
+    if (gate_sub) open_sub = gf::chat::openGate::tap_gate::modify(gf_api, g_owner, &on_open, 0, 0, "chatui/ChatOpenGate");
+    if (open_sub) send_sub = gf::chat::hudChatWindow::tap_hudSendCall::modify(gf_api, g_owner, &on_send_tap, 0, 0, "chatui/HudSendCall");
+    if (!gate_sub || !open_sub || !send_sub) {
+        const KilnResult err = !gate_sub ? gate_sub.status() : !open_sub ? open_sub.status() : send_sub.status();
+        send_sub.reset();
+        open_sub.reset();
+        gate_sub.reset();
+        logf(KILN_LOG_WARN, "ui: offline chat unavailable: a mid hook was refused (%d); the game's own stays",
+             static_cast<int>(err));
         return false;
     }
+    auto& subs = offline_subs();
+    subs.gate = std::move(gate_sub);
+    subs.open = std::move(open_sub);
+    subs.send = std::move(send_sub);
     g_offline.enable(true);
     g_installed.store(true, std::memory_order_release);
     logf(KILN_LOG_INFO, "ui: offline chat on: in an offline world the HUD chat opens on its key once Kiln.Chat is ready "

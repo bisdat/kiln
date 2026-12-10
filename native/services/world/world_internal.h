@@ -72,48 +72,6 @@ struct Slice {
     uint64_t size;
 };
 
-using RegisterProgramFn = bool (*)(uintptr_t world, const EngineDesc* desc, bool disabled);
-using RegisterAllProgramsFn = void (*)(uintptr_t world);
-using IterBeginFn = void (*)(void* ctx, void* iter, uint32_t size);
-using IterNextFn = bool (*)(void* ctx, void* iter, uint32_t size);
-using CurrentEntityFn = uint32_t* (*)(void* ctx, uint32_t* out);
-using QueuePushFn = void* (*)(void* cb, void* buf, uint8_t kind, uint32_t size, uint32_t entity);
-using MarkWrittenFn = void (*)(void* tracker, void* mask_a, void* mask_b, void* entity_rec, uint16_t type_index,
-                               uint8_t variant);
-using ReadOtherFn = void (*)(Slice* out, void* storage, void* accessor, uint32_t entity);
-using WriteOtherFn = Slice* (*)(Slice* out, void* storage, void* tracker, uint64_t accessor, uint32_t entity, uint8_t flag);
-using JobTrackerFn = void* (*)(void* job);
-using JobWriteFlagFn = uint8_t (*)(void* ctx);
-using EmitEventFn = void* (*)(void* buffer, uint32_t hash, uint32_t size, uint16_t program);
-using JobProgramIdFn = uint16_t (*)(void* job);
-using JobEventBufferFn = void* (*)(void* job);
-using ProgramTimeFn = int64_t* (*)(void* ctx, int64_t* out);
-using GetComponentFn = void (*)(Slice* out, uintptr_t world, uint32_t hash, uint32_t entity);
-using GetTemplateComponentFn = void* (*)(uintptr_t world, uint32_t hash, uint32_t entity);
-using GetEntityTransformFn = const void* (*)(uintptr_t world, uint32_t entity);
-
-struct Fns {
-    uintptr_t register_all = 0;
-    RegisterProgramFn register_program = nullptr;
-    IterBeginFn iter_begin = nullptr;
-    IterNextFn iter_next = nullptr;
-    CurrentEntityFn current_entity = nullptr;
-    QueuePushFn queue_push = nullptr;
-    MarkWrittenFn mark_written = nullptr;
-    ReadOtherFn read_other = nullptr;
-    WriteOtherFn write_other = nullptr;
-    JobTrackerFn job_tracker = nullptr;
-    JobWriteFlagFn job_write_flag = nullptr;
-    EmitEventFn emit_event = nullptr;
-    JobProgramIdFn job_program_id = nullptr;
-    JobEventBufferFn job_event_buffer = nullptr;
-    ProgramTimeFn program_time = nullptr;
-    GetComponentFn get_component = nullptr;
-    GetTemplateComponentFn get_template_component = nullptr;  // the template value of a component (template_component)
-    GetEntityTransformFn get_transform = nullptr;
-};
-extern Fns fn;
-
 // Generic keen hash map field offsets (relative to the map) and a few map bases.
 struct MapFields {
     int64_t bits = -1, cap = -1, keys = -1, values = -1, count = -1;
@@ -183,15 +141,8 @@ void map_each_u16(uintptr_t map, const std::function<void(uint32_t key, uint16_t
 bool seh_each(KilnProgramEachFn fn, KilnProgramCtx* ctx, uint64_t* iter, KilnEntity e, void* user, unsigned long* code);
 bool seh_update(KilnProgramUpdateFn fn, KilnProgramCtx* ctx, void* user, unsigned long* code);
 bool seh_teleport_cb(KilnTeleportFn fn, const KilnTeleportResult* r, void* user, unsigned long* code);
-bool seh_register_program(RegisterProgramFn fn, uintptr_t world, const EngineDesc* d, bool* ok, unsigned long* code);
 bool seh_call(void (*fn)(void*), void* ctx, unsigned long* code);  // fn(ctx) under the structured-exception guard
-bool seh_iter_begin(void* ctx, void* iter, uint32_t size, unsigned long* code);
-bool seh_iter_next(void* ctx, void* iter, uint32_t size, bool* more, unsigned long* code);
-bool seh_get_component(uintptr_t world, uint32_t hash, uint32_t entity, Slice* out);
-bool seh_get_template_component(uintptr_t world, uint32_t hash, uint32_t entity, const void** out);
-bool seh_get_transform(uintptr_t world, uint32_t entity, const void** out);
 bool seh_read_u64(uintptr_t address, uint64_t* out);
-bool seh_queue_push(void* cb, void* buf, uint8_t kind, uint32_t size, uint32_t entity, void** out);
 extern std::atomic<bool> g_queue_broken;  // QueuePush faulted once: no more pushes (a half-written record may exist)
 
 // ---- programs.cpp ----
@@ -269,9 +220,6 @@ KilnResult KILN_CALL write_cancel(uint64_t ticket);
 KilnResult KILN_CALL write_info(KilnStr mod_id, uint32_t component, KilnWorldWriteInfo* out);
 KilnResult KILN_CALL write_status(KilnWorldWriteStatus* out);
 KilnResult KILN_CALL write_declare(KilnOwner owner, KilnStr who, const KilnStr* names, uint32_t count);
-bool seh_read_other(Slice* out, void* storage, void* accessor, uint32_t entity, unsigned long* code);
-bool seh_write_other(Slice* out, void* storage, ProgramCtx* ctx, uint64_t accessor, uint32_t entity, unsigned long* code);
-bool seh_attr_changed(void (*fn)(void*, void*), void* component, void* registry, unsigned long* code);
 bool seh_write_change(KilnWorldChangeFn fn, uint32_t entity, void* data, uint32_t size, void* user, bool* accepted,
                       unsigned long* code);
 bool seh_write_cb(KilnWorldWriteFn fn, const KilnWorldWriteResult* result, void* user, unsigned long* code);

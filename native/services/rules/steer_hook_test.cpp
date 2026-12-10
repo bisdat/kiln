@@ -3,6 +3,7 @@
 #define KILN_RULES_HOST_TEST
 #include "rules.cpp"
 #include "steer.cpp"
+#include "fake_gf.h"
 
 #include <cstdlib>
 #include <string>
@@ -11,11 +12,14 @@ namespace {
 int failures = 0, lookups = 0;
 bool throw_lookup = false;
 void check(bool ok, const char* why) { std::printf("%s %s\n", ok ? "PASS" : "FAIL", why); failures += !ok; }
-uint32_t* entity(void* ctx, uint32_t* out) {
+kiln_rules_test::GfHost g_gf;
+kiln::gate::functions::ScopedFake g_fake_entity;
+kiln::gate::functions::CallResult<void*> entity(void* ctx, void* out_raw) {
     ++lookups;
-    if (throw_lookup) throw 1;  // a fault in the game's function (SEH on Windows)
+    if (throw_lookup) return {KILN_GF_ERR_FAULTED, nullptr};  // a fault in the game's function (SEH on Windows)
+    auto* out = static_cast<uint32_t*>(out_raw);
     *out = *static_cast<uint32_t*>(ctx);
-    return out;
+    return {KILN_OK, out};
 }
 uint32_t local = 0;
 KilnResult KILN_CALL client_state(KilnClientState* s) { s->local_player = local; s->session = KILN_SESSION_REMOTE; return KILN_OK; }
@@ -27,7 +31,7 @@ bool KILN_CALL feature(KilnStr n) { return feature_on && std::string(n.ptr, n.le
 KilnResult KILN_CALL symbol(KilnStr n, uintptr_t* out) {
     const std::string s(n.ptr, n.len);
     if (s == "rules/GlideSteer") *out = 0x1000;
-    else if (s == "rules/CurrentEntityId") *out = reinterpret_cast<uintptr_t>(&entity);
+    else if (s == "rules/CurrentEntityId" || s == "world/CurrentEntityId") *out = reinterpret_cast<uintptr_t>(&entity);
     else if (s == "rules/GlideSteerEntityId") *out = entity_capture;
     else return KILN_ERR_NOT_FOUND;
     return KILN_OK;
@@ -43,7 +47,10 @@ KilnResult KILN_CALL constant(KilnStr n, int64_t* out) {
     return KILN_OK;
 }
 const void* KILN_CALL service(KilnStr n, uint32_t) {
-    return std::string(n.ptr, n.len) == KILN_CLIENT_SERVICE ? &client : nullptr;
+    const std::string_view s(n.ptr, n.len);
+    if (s == KILN_CLIENT_SERVICE) return &client;
+    if (s == KILN_GATE_FUNCTIONS_SERVICE) return g_gf.table();
+    return nullptr;
 }
 
 void set_rule(uint32_t e, const KilnRulesPlayer* rule) { store(g_players[e], rule); }
@@ -53,10 +60,24 @@ int main() {
     namespace st = kiln_rules_steer;
     client.state = &client_state;
     KilnApi api{};
+    api.size = sizeof api;
     api.service = &service;
     api.feature = &feature;
     api.symbol = &symbol;
     api.constant = &constant;
+    g_gf.custom_resolve = [](std::string_view name, uintptr_t* out) {
+        return symbol(KilnStr{name.data(), name.size()}, out) == KILN_OK;
+    };
+    g_gf.custom_feature = [](std::string_view name) {
+        return feature(KilnStr{name.data(), name.size()});
+    };
+    auto rebuild_gf = [&] {
+        g_fake_entity.reset();
+        st::g_sub.reset();
+        g_gf.rebuild();
+        g_fake_entity = kiln::gate::functions::world::currentEntityId::set_fake(&entity);
+    };
+    rebuild_gf();
 
     // ---- install ----
     std::string off;
@@ -76,14 +97,14 @@ int main() {
         check(!st::steers(r, no_hook_input), "without the hook the glide wrap has no steering form (GlideBoost flies as before)");
     }
     off.clear();
-    const int attempts_at_boot = kiln::test::attempts;
+    const int attempts_at_boot = g_gf.attempts.load();
     check(st::install(&api, 0, off) == KILN_RULES_HOOK_GLIDE_STEER && !st::active() && off.empty() &&
-              kiln::test::attempts == attempts_at_boot,
+              g_gf.attempts.load() == attempts_at_boot,
           "with the feature and the agreeing context check steering is available, and nothing is hooked at boot");
-    check(st::tick() == 0 && !st::active() && kiln::test::attempts == attempts_at_boot,
+    check(st::tick() == 0 && !st::active() && g_gf.attempts.load() == attempts_at_boot,
           "before the first world a tick hooks nothing");
     st::world_started();
-    check(st::tick() == 0 && !st::active() && kiln::test::attempts == attempts_at_boot,
+    check(st::tick() == 0 && !st::active() && g_gf.attempts.load() == attempts_at_boot,
           "no rule set asks for GlideSteer: actor_rotation stays unhooked (ShroudForge's runtime.patch.glider_pitch resolves)");
     {
         auto boost_only = kDefault;
@@ -106,12 +127,26 @@ int main() {
     std::memcpy(rbp + 0x10, &pi, sizeof pi);
     auto z = [&](float v) { std::memcpy(actor_input + 0x194, &v, sizeof v); };
     const float kD = 3.14159265f / 180.0f, max = 85 * kD / 60;
-    safetyhook::Context c{};
+    KilnRegisters c{};
     c.rbp = reinterpret_cast<uintptr_t>(rbp);
+    auto set_f = [](KilnXmm& x, float v) { std::memcpy(x.bytes, &v, sizeof v); };
+    auto get_f = [](const KilnXmm& x) {
+        float v = 0.0f;
+        std::memcpy(&v, x.bytes, sizeof v);
+        return v;
+    };
     auto step = [&](float game, float pitch) {
-        c.xmm6.f32[0] = game, c.xmm14.f32[0] = pitch, c.xmm2.f32[0] = max;
-        st::hk_steer(c);
-        return c.xmm6.f32[0];
+        set_f(c.xmm6, game);
+        set_f(c.xmm14, pitch);
+        set_f(c.xmm2, max);
+        if (st::active()) {
+            st::SteerTap::trigger_for_test(c);
+        } else {
+            auto ev = st::SteerTap::ModifyEvent::from_regs_(&c, 0);
+            st::hk_steer(ev);
+            ev.flush_(&c);
+        }
+        return get_f(c.xmm6);
     };
     z(-1);
     check(step(0, 5 * kD) == 0 && lookups == 0, "no rule set has steering: no entity lookup, no lock, the game's step");
@@ -120,9 +155,9 @@ int main() {
     rule.flags = KILN_RULES_GLIDE_STEER;
     rule.glide_steer_limit = 85;
     set_rule(3, &rule);
-    check(!st::active() && st::tick() == 1 && st::active() && kiln::test::attempts == attempts_at_boot + 1,
+    check(!st::active() && st::tick() == 1 && st::active() && g_gf.attempts.load() == attempts_at_boot + 1,
           "the first rule set with GlideSteer: the next tick after the first world places the hook");
-    check(st::tick() == 0 && st::active() && kiln::test::attempts == attempts_at_boot + 1, "placed once");
+    check(st::tick() == 0 && st::active() && g_gf.attempts.load() == attempts_at_boot + 1, "placed once");
     check(std::fabs(step(0, 5 * kD) + max) < 1e-7f && st::steered() == 1,
           "the rule's player: S raises the nose at the game's max step (xmm6 written, counted)");
     z(0);
@@ -150,10 +185,11 @@ int main() {
     check(step(0.01f, 20 * kD) == 0.01f, "input mode 1: the game's step");
     player_input[0x2c8] = 0;
     check(std::isnan(step(NAN, 5 * kD)), "a non-finite game step is left as it is");
-    c.xmm2.f32[0] = -max;
-    c.xmm6.f32[0] = 0.02f, c.xmm14.f32[0] = 5 * kD;
-    st::hk_steer(c);
-    check(c.xmm6.f32[0] == 0.02f, "a negative max step (another mod owns the rate): the game's step");
+    set_f(c.xmm2, -max);
+    set_f(c.xmm6, 0.02f);
+    set_f(c.xmm14, 5 * kD);
+    st::SteerTap::trigger_for_test(c);
+    check(get_f(c.xmm6) == 0.02f, "a negative max step (another mod owns the rate): the game's step");
 
     // the glide wrap's steering form (rules.cpp glide_pre asks steers): only where the pitch is steered, read from the
     // same replicated PlayerInput byte as the hook's
@@ -215,13 +251,14 @@ int main() {
 
     // a hook that fails when it is placed leaves steering off, tried once
     off.clear();
-    kiln::test::fail_all = true;
+    rebuild_gf();
+    g_gf.fail_all = true;
     check(st::install(&api, 0, off) == KILN_RULES_HOOK_GLIDE_STEER && !st::active(),
           "a second install starts unplaced again (the rule sets seen stay seen)");
     st::world_started();
     check(st::tick() == -1 && !st::active() && st::tick() == 0 && !st::active(),
           "a hook that fails when the first GlideSteer rule set asks leaves steering off, tried once");
-    kiln::test::fail_all = false;
+    g_gf.fail_all = false;
     std::printf("steer hook: %d failure(s)\n", failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

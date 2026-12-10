@@ -11,6 +11,7 @@
 #include <mutex>
 
 #include "content.h"
+#include "game_functions/content.g.h"
 #include "guard_code.h"
 #include "nearwin.h"
 
@@ -87,15 +88,11 @@ std::string read_blob_string(uintptr_t field) {
     return s;
 }
 
-static uintptr_t call_type_by_hash(Engine::TypeByHashFn fn, uint32_t hash) {
-    __try {
-        return fn(hash);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
+uintptr_t type_by_hash(uint32_t hash) {
+    if (!E.reflection) return 0;
+    const auto r = kiln::gate::functions::content::typeByHash::call(g_owner, hash);
+    return r.ok() ? reinterpret_cast<uintptr_t>(r.value) : 0;
 }
-
-uintptr_t type_by_hash(uint32_t hash) { return E.type_by_hash ? call_type_by_hash(E.type_by_hash, hash) : 0; }
 
 // ---- the game's HashMap<u32, u64> (bits, capacity, keys, values, count at E.hm_*) ----
 static bool map_header(uintptr_t map, uint64_t* cap, uint32_t* count, uintptr_t* bits, uintptr_t* keys,

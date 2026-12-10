@@ -73,29 +73,7 @@ struct Slice {
     uint64_t size;
 };
 struct Fns {
-    using GetComponentFn = void (*)(Slice* out, uintptr_t world, uint32_t hash, uint32_t entity);
-    using GetTemplateComponentFn = void* (*)(uintptr_t world, uint32_t hash, uint32_t entity);
-    using GetTransformFn = int64_t* (*)(uintptr_t world, uint32_t entity);
-    using ComponentMapFindFn = uint16_t* (*)(void* map, const uint32_t* hash);
-    using EntityMapFindFn = uint64_t (*)(void* map, const uint32_t* id);
-    using CurrentEntityFn = uint32_t* (*)(void* ctx, uint32_t* out);
-    using TypeByHashFn = uintptr_t (*)(uint32_t hash);
-    using ArsenalFindFn = void* (*)(void* registry, const uint8_t* guid);
-    using EmitFn = void* (*)(void* buffer, uint32_t hash, uint32_t size, uint16_t program);
-    using JobProgramIdFn = uint16_t (*)(void* job);
-    using JobBufferFn = void* (*)(void* job);
-    GetComponentFn get_component = nullptr;
-    GetTemplateComponentFn get_template_component = nullptr;
-    GetTransformFn get_transform = nullptr;
-    ComponentMapFindFn component_map_find = nullptr;
-    EntityMapFindFn entity_map_find = nullptr;
-    CurrentEntityFn current_entity = nullptr;
-    TypeByHashFn type_by_hash = nullptr;
-    ArsenalFindFn arsenal_find = nullptr;
-    EmitFn emit = nullptr;
-    JobProgramIdFn job_program = nullptr;
-    JobBufferFn job_buffer = nullptr;
-    uintptr_t set_state = 0, handle_condition = 0, behavior_update = 0, transition_table = 0;
+    uintptr_t transition_table = 0;
 };
 extern Fns fn;
 

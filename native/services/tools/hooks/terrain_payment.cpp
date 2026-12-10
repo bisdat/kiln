@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 // gate: binder tools (kiln.tools: tool strokes counted per family owner as the Gate's event:ToolAction, lock-free; families reach it through one path, G13's kiln:toolFamilies feeds it)
-// Scope the game's terrain cost builder, not InventoryPay. The game applies this exact material list once, copies it
-// into its building history, then mutates voxels. Missing hooks refuse at tool dispatch; failures here return zero
-// from the cost wrapper BEFORE ApplyMaterials/history/voxel mutation. See docs/kiln/services/tool-payment.md.
+// Scope the game's terrain cost builder via kiln.gate.functions, not InventoryPay. The game applies this exact
+// material list once, copies it into its building history, then mutates voxels. Missing hooks refuse at tool
+// dispatch; failures here return zero from the cost wrapper BEFORE ApplyMaterials/history/voxel mutation.
+// See docs/kiln/services/tool-payment.md.
 #include "terrain_payment.h"
 #include "terrain_cost_math.h"
 #include "kiln_tools_policy.h"
+#include "game_functions/tools.g.h"
 #include "kiln_hook.hpp"
 #include "services/kiln_caps.h"
 #include <cstring>
@@ -15,13 +17,27 @@
 
 namespace kiln_tools_payment {
 namespace {
-kiln::RawHook cost_hook, wrapper_hook;
-AppendFn append_material = nullptr;
+namespace gf = kiln::gate::functions;
+struct ManualSub {
+    const KilnGateFunctionsApi* api = nullptr;
+    KilnHandle handle = 0;
+    void assign(const KilnGateFunctionsApi* a, gf::Subscription&& s) noexcept {
+        reset();
+        if (s.ok()) { api = a; handle = s.detach(); }
+    }
+    void reset() noexcept {
+        if (api && handle && api->unsubscribe) api->unsubscribe(handle);
+        api = nullptr;
+        handle = 0;
+    }
+    explicit operator bool() const noexcept { return handle != 0; }
+};
+ManualSub cost_sub, wrapper_sub;
 constexpr size_t cell_offset = 0x28;
-// Lifecycle calls run only with dispatch stopped and drained. Never replace the RawHook objects on teardown:
-// a saved handler still needs their continuations, and the tools DLL stays resident for the process lifetime.
+// Lifecycle calls run only with dispatch stopped and drained.
 const KilnApi* lifecycle_api = nullptr;
 const KilnHooksApi* lifecycle_hooks = nullptr;
+const KilnGateFunctionsApi* lifecycle_gf = nullptr;
 KilnOwner hook_owner = 0, capability_owner = 0;
 
 // This is NOT a second tool-policy TLS: it is the stack of cost-wrapper calls on this thread. The only policy is the
@@ -87,35 +103,47 @@ void discard_list(void* raw) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { }
 #endif
 }
-bool put_cost(Invocation* invocation, float volume) {
+bool check_appended_material(void* raw, Material* added, const Material* expected) {
 #ifdef _MSC_VER
     __try {
 #endif
-        if (!empty_list(invocation->list) ||
-            *(static_cast<const uint8_t*>(invocation->description) + cell_offset) != invocation->cell) return false;
-        uint32_t count = 0;
-        if (!price(volume, invocation->rate, count)) return false;
-        if (!count) return true;
-        Material material{};
-        material.item = invocation->item; material.count = count;
-        // Append with the GAME'S allocator/callback, never an STL allocation in game-owned storage.
-        Material* added = append_material(invocation->list, &material);
-        const auto* list = static_cast<const MaterialList*>(invocation->list);
+        const auto* list = static_cast<const MaterialList*>(raw);
         return added && list->count == 1 && list->data && added == list->data &&
-               std::memcmp(list->data, &material, sizeof material) == 0;
+               std::memcmp(list->data, expected, sizeof *expected) == 0;
 #ifdef _MSC_VER
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 #endif
 }
-void cost_detour(void* list, void* operation, void* description, float volume) {
+bool check_description_cell(void* description, uint8_t expected) {
+#ifdef _MSC_VER
+    __try {
+#endif
+        return *(static_cast<const uint8_t*>(description) + cell_offset) == expected;
+#ifdef _MSC_VER
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+#endif
+}
+bool put_cost(Invocation* invocation, float volume) {
+    if (!empty_list(invocation->list) || !check_description_cell(invocation->description, invocation->cell)) return false;
+    uint32_t count = 0;
+    if (!price(volume, invocation->rate, count)) return false;
+    if (!count) return true;
+    Material material{};
+    material.item = invocation->item; material.count = count;
+    // Append with the GAME'S allocator/callback via kiln.gate.functions, never an STL allocation in game-owned storage.
+    const auto added_r = gf::tools::materialListAppend::call(lifecycle_gf, hook_owner, invocation->list, &material);
+    if (!added_r.ok()) return false;
+    return check_appended_material(invocation->list, static_cast<Material*>(added_r.value), &material);
+}
+void on_cost_before(gf::tools::terrainCostBuild::BeforeEvent& ev) {
     Invocation* invocation = current;
-    if (!invocation || invocation->list != list || invocation->operation != operation ||
-        invocation->description != description) {
-        cost_hook.original<CostFn>()(list, operation, description, volume);
+    if (!invocation || invocation->list != ev.list || invocation->operation != ev.operation ||
+        invocation->description != ev.description) {
         return;
     }
     ++invocation->builds;
-    if (invocation->failed || !put_cost(invocation, volume)) invocation->failed = true;
+    if (invocation->failed || !put_cost(invocation, ev.volume)) invocation->failed = true;
+    ev.cancel();
 }
 bool final_cost(void* raw, uint32_t item, uint32_t count) {
 #ifdef _MSC_VER
@@ -129,40 +157,44 @@ bool final_cost(void* raw, uint32_t item, uint32_t count) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 #endif
 }
-bool call_wrapper(WrapperFn original, void* list, void* operation, void* actor, void* inventories, void* items,
-                  void* description, float volume, void* sources, float* fraction) {
+bool call_wrapper_guarded(gf::tools::terrainCostScale::OverrideEvent& ev, float* fraction) {
 #ifdef _MSC_VER
     __try {
 #endif
-        *fraction = original(list, operation, actor, inventories, items, description, volume, sources);
+        if (ev.call_original() != KILN_OK) return false;
+        *fraction = ev.result();
         return true;
 #ifdef _MSC_VER
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 #endif
 }
-float wrapper_detour(void* list, void* operation, void* actor, void* inventories, void* items,
-                     void* description, float volume, void* sources) {
-    auto original = wrapper_hook.original<WrapperFn>();
+void on_wrapper_override(gf::tools::terrainCostScale::OverrideEvent& ev) {
     const KilnToolPolicyView* policy = kiln_tools_active_policy();
-    if (!is_add(policy)) return original(list, operation, actor, inventories, items, description, volume, sources);
+    if (!is_add(policy)) {
+        (void)ev.call_original();
+        return;
+    }
     uint8_t cell = 0;
     uint32_t item = 0, rate = 0, ignored = 0;
-    if (!selection(policy, description, &cell, &item, &rate) || !price(volume, rate, ignored) || !empty_list(list))
-        return 0;
-    if (volume == 0) return 0;
-    Invocation invocation{list, operation, description, item, rate, cell, false, 0, current};
+    if (!selection(policy, ev.description, &cell, &item, &rate) || !price(ev.volume, rate, ignored) ||
+        !empty_list(ev.list) || ev.volume == 0) {
+        ev.set_result(0.0f);
+        return;
+    }
+    Invocation invocation{ev.list, ev.operation, ev.description, item, rate, cell, false, 0, current};
     Scope scope(invocation);
     float fraction = 0;
     // The continuation only builds costs and asks for stock. The actual debit is in AddTerrain's later ApplyMaterials.
     // Its fraction<1 branch clears the list and calls our builder AGAIN on fraction*volume; do not cache the first cost.
-    if (!call_wrapper(original, list, operation, actor, inventories, items, description, volume, sources, &fraction) ||
+    if (!call_wrapper_guarded(ev, &fraction) ||
         invocation.failed || !invocation.builds || !std::isfinite(fraction) || fraction < 0 || fraction > 1 ||
-        !price(fraction < 1 ? fraction * volume : volume, rate, ignored) ||
-        (fraction > 0 && !ignored) || !final_cost(list, item, ignored)) {
-        discard_list(list);
-        return 0;
+        !price(fraction < 1 ? fraction * ev.volume : ev.volume, rate, ignored) ||
+        (fraction > 0 && !ignored) || !final_cost(ev.list, item, ignored)) {
+        discard_list(ev.list);
+        ev.set_result(0.0f);
+        return;
     }
-    return fraction;
+    ev.set_result(fraction);
 }
 
 KilnStr text(const char* s) { return {s, std::strlen(s)}; }
@@ -173,9 +205,6 @@ void report(const KilnApi* api, KilnOwner owner, bool installed, const char* rea
     if (caps && caps->header.size >= offsetof(KilnCapsApi, report) + sizeof(caps->report) && caps->report)
         caps->report(owner, text("build.paid_terrain"), installed ? KILN_CAP_AVAILABLE : KILN_CAP_UNAVAILABLE,
                      installed ? KILN_CAP_REASON_NONE : KILN_CAP_REASON_SYMBOL_MISSING, text(reason));
-}
-bool symbol(const KilnApi* api, const char* name, uintptr_t* out) {
-    return api->symbol && api->symbol(text(name), out) == KILN_OK && *out;
 }
 bool known_code(const KilnHooksApi* hooks, uintptr_t address, size_t size) {
     uint32_t state = KILN_CODE_UNKNOWN;
@@ -196,12 +225,16 @@ bool prologue(const KilnHooksApi* hooks, uintptr_t address, const uint8_t (&expe
 extern "C" bool kiln_tools_payment_install(const KilnApi* api, KilnOwner owner) {
     using namespace kiln_tools_payment;
     kiln_tools_payment_uninstall();
-    uintptr_t cost = 0, wrapper = 0, append = 0;
+    const auto* gf_api = api && api->service
+        ? static_cast<const KilnGateFunctionsApi*>(api->service(text(KILN_GATE_FUNCTIONS_SERVICE), KILN_GATE_FUNCTIONS_VERSION))
+        : nullptr;
+    const uintptr_t cost = gf_api ? gf::tools::terrainCostBuild::address(gf_api) : 0;
+    const uintptr_t wrapper = gf_api ? gf::tools::terrainCostScale::address(gf_api) : 0;
+    const uintptr_t append = gf_api ? gf::tools::materialListAppend::address(gf_api) : 0;
     int64_t offset = -1;
     bool mapped = api && api->size >= offsetof(KilnApi, constant) + sizeof(api->constant) &&
                   api->owner_create && api->owner_revoke && api->feature && api->feature(text("tools.paid_terrain")) &&
-                  symbol(api, "tools/TerrainCostBuild", &cost) && symbol(api, "tools/TerrainCostScale", &wrapper) &&
-                  symbol(api, "tools/MaterialListAppend", &append) && api->constant &&
+                  cost && wrapper && append && api->constant &&
                   api->constant(text("tools/cost.cell"), &offset) == KILN_OK && offset == 0x28;
     if (!mapped) {
         report(api, owner, false, "terrain cost builder, affordability wrapper, material-list append or cell layout missing");
@@ -211,7 +244,7 @@ extern "C" bool kiln_tools_payment_install(const KilnApi* api, KilnOwner owner) 
     const uint8_t cost_entry[] = {0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x6c,0x24,0x10,0x48,0x89,0x74,0x24,0x18,0x57};
     const uint8_t wrapper_entry[] = {0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x48,0x89,0x7c,0x24,0x18,0x41};
     if (!hooks || hooks->header.size < offsetof(KilnHooksApi, code_state) + sizeof(hooks->code_state) ||
-        !hooks->read_original || !hooks->code_state || !hooks->raw_detour || !hooks->revoke || !hooks->revoke_owner ||
+        !hooks->read_original || !hooks->code_state || !hooks->revoke_owner ||
         !prologue(hooks, cost, cost_entry, 164) || !prologue(hooks, wrapper, wrapper_entry, 176) ||
         !known_code(hooks, append, 176)) {
         report(api, owner, false, "terrain payment code cannot be qualified or has a foreign modification");
@@ -223,10 +256,11 @@ extern "C" bool kiln_tools_payment_install(const KilnApi* api, KilnOwner owner) 
         report(api, owner, false, "terrain payment hook owner could not be created");
         return false;
     }
-    lifecycle_api = api; lifecycle_hooks = hooks; capability_owner = owner;
-    append_material = reinterpret_cast<AppendFn>(append);
-    if (!cost_hook.install(api, hook_owner, cost, reinterpret_cast<void*>(&cost_detour), "tools/TerrainCostBuild") ||
-        !wrapper_hook.install(api, hook_owner, wrapper, reinterpret_cast<void*>(&wrapper_detour), "tools/TerrainCostScale")) {
+    lifecycle_api = api; lifecycle_hooks = hooks; lifecycle_gf = gf_api; capability_owner = owner;
+    cost_sub.assign(gf_api, gf::tools::terrainCostBuild::before(gf_api, hook_owner, &on_cost_before, 0, 0, "tools/TerrainCostBuild"));
+    if (cost_sub)
+        wrapper_sub.assign(gf_api, gf::tools::terrainCostScale::override_fn(gf_api, hook_owner, &on_wrapper_override, 0, 0, "tools/TerrainCostScale"));
+    if (!cost_sub || !wrapper_sub) {
         kiln_tools_payment_uninstall();
         report(api, owner, false, "terrain cost hooks could not both be installed; paid tool actions refuse");
         return false;
@@ -238,11 +272,11 @@ extern "C" bool kiln_tools_payment_install(const KilnApi* api, KilnOwner owner) 
 extern "C" void kiln_tools_payment_uninstall() {
     using namespace kiln_tools_payment;
     report(lifecycle_api, capability_owner, false, "terrain payment hooks stopped; paid tool actions refuse");
-    wrapper_hook.revoke();
-    cost_hook.revoke();
+    wrapper_sub.reset();
+    cost_sub.reset();
     if (hook_owner) {
-        lifecycle_hooks->revoke_owner(hook_owner);
-        lifecycle_api->owner_revoke(hook_owner);
+        if (lifecycle_hooks && lifecycle_hooks->revoke_owner) lifecycle_hooks->revoke_owner(hook_owner);
+        if (lifecycle_api && lifecycle_api->owner_revoke) lifecycle_api->owner_revoke(hook_owner);
     }
-    hook_owner = 0; capability_owner = 0; lifecycle_api = nullptr; lifecycle_hooks = nullptr;
+    hook_owner = 0; capability_owner = 0; lifecycle_api = nullptr; lifecycle_hooks = nullptr; lifecycle_gf = nullptr;
 }

@@ -10,6 +10,8 @@
 
 #include "../wear.h"
 #include "../engine.h"
+#include "game_functions/items.g.h"
+#include "gf_test_shim.h"
 #include "services/kiln_caps.h"
 
 using namespace kitems::wear;
@@ -118,6 +120,14 @@ int main() {
     { auto f = approved(); f.registry_components = 0; CHECK(check_constants(f) != nullptr); }
 
     // Even if this feature's signatures resolve, any missing item-service prerequisite must lower the row.
+    namespace gf = kiln::gate::functions;
+    gf_test_shim::reset();
+    gf_test_shim::set_addr(gf::items::wearItem::kStableId, 0x1000);
+    gf_test_shim::set_addr(gf::items::wearDelta::kStableId, 0x1010);
+    gf_test_shim::set_addr(gf::items::enableDurability::kStableId, 0x1020);
+    gf_test_shim::set_addr(gf::items::actorSpawnUpdate::kStableId, 0x1030);
+    gf_test_shim::set_tap_addr(gf::items::actorSpawnUpdate::kStableId,
+                               gf::items::actorSpawnUpdate::tap_spawnWearCall::kTapIndex, 0x1040);
     KilnApi api{};
     api.size = sizeof api;
     api.feature = &feature; api.symbol = &symbol; api.constant = &constant; api.build_info = &build_info; api.service = &service;

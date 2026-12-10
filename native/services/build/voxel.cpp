@@ -14,6 +14,7 @@
 
 #include <algorithm>
 
+#include "game_functions/build.g.h"
 #include "internal.h"
 #include "voxel_tasks.h"
 #endif
@@ -184,9 +185,10 @@ bool vox_ready_box(const VoxelWorld& v, const int32_t origin[3], const uint32_t 
                 static_cast<float>(v.origin[0] + (x * v.tile[0] + v.tile[0] * 0.5) * v.cell),
                 static_cast<float>(v.origin[1] + (std::max<int64_t>(0, origin[1]) + 0.5) * v.cell),
                 static_cast<float>(v.origin[2] + (z * v.tile[1] + v.tile[1] * 0.5) * v.cell), 0.f};
-            bool ok = false;
-            if (!seh_ready(v.ready, v.wrapper, p, &ok)) return false;
-            if (!ok) {
+            const auto ready_res = kiln::gate::functions::build::voxelGridReady::call(
+                g_owner, reinterpret_cast<void*>(v.wrapper), p);
+            if (!ready_res.ok()) return false;
+            if (!ready_res.value) {
                 all = false;
                 if (request) {
                     // reading touches the tile's chunk resource, which makes the resource system load it (seen loaded
@@ -195,8 +197,7 @@ bool vox_ready_box(const VoxelWorld& v, const int32_t origin[3], const uint32_t 
                     const int32_t o1[3] = {static_cast<int32_t>(x * v.tile[0]), std::max<int32_t>(0, origin[1]),
                                            static_cast<int32_t>(z * v.tile[1])};
                     ReadRequest req{&c, 1, {1, 1, 1}, static_cast<uint32_t>(L.level), {o1[0], o1[1], o1[2]}, 0};
-                    bool r = false;
-                    seh_read(v.read, &req, v.wrapper, &r);
+                    (void)kiln::gate::functions::build::voxelGridRead::call(g_owner, &req, reinterpret_cast<void*>(v.wrapper));
                     ++requested;
                 } else {
                     return false;
@@ -214,14 +215,15 @@ KilnResult vox_read(const int32_t origin[3], const uint32_t dims[3], KilnVoxel* 
     if (!v) return KILN_ERR_UNAVAILABLE;
     ReadRequest req{out, n, {dims[0], dims[1], dims[2]}, static_cast<uint32_t>(L.level),
                     {origin[0], origin[1], origin[2]}, 0};
-    bool all_ready = false;
-    if (!seh_read(v->read, &req, v->wrapper, &all_ready)) {
+    const auto read_res = kiln::gate::functions::build::voxelGridRead::call(
+        g_owner, &req, reinterpret_cast<void*>(v->wrapper));
+    if (!read_res.ok()) {
         KB_E("voxel read faulted (box %d,%d,%d + %u,%u,%u)", origin[0], origin[1], origin[2], dims[0], dims[1], dims[2]);
         return KILN_ERR_INTERNAL;
     }
     S.reads.fetch_add(1, std::memory_order_relaxed);
     S.cells_read.fetch_add(n, std::memory_order_relaxed);
-    return all_ready ? KILN_OK : KILN_ERR_UNAVAILABLE;
+    return read_res.value ? KILN_OK : KILN_ERR_UNAVAILABLE;
 }
 
 namespace {
@@ -412,8 +414,10 @@ KilnResult vox_write(const KilnBuildWrite* w, KilnBuildResult* result, uint32_t 
 bool vox_commit_block(const VoxelWorld& v, const int32_t borg[3], KilnVoxel* cells) {
     static const uint32_t bdims[3] = {kBlock, kBlock, kBlock};
     CellSpan span{cells, static_cast<uint64_t>(kBlock) * kBlock * kBlock};
-    unsigned long code = 0;
-    if (seh_write(fn.write, v.voxels, &span, bdims, borg, &code)) return true;
+    const auto res = kiln::gate::functions::build::voxelWrite::call(
+        g_owner, reinterpret_cast<void*>(v.voxels), &span, bdims, borg);
+    if (res.ok()) return true;
+    const unsigned long code = res.status == KILN_GF_ERR_FAULTED ? 0xC0000005ul : static_cast<unsigned long>(res.status);
     F.write = false;
     set_detail("voxel writer faulted (0x%08lx)", code);
     return false;

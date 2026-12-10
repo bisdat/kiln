@@ -14,24 +14,20 @@
 #include "net/net_line.h"
 #include <algorithm>
 #ifndef KEMF_NET_CLIENT_TEST
-#include "kiln_hook.hpp"
+#include "game_functions/chat.g.h"
+#include "game_functions/emf.g.h"
 #endif
 
 namespace kemf {
 namespace {
 #ifndef KEMF_NET_CLIENT_TEST
+namespace gf = kiln::gate::functions;
 struct NetText {
     const char *ptr;
     size_t len;
 };
-using NetFlushFn = void (*)(uint8_t *);
-using NetSendFn = uint8_t *(*)(uint8_t *, uint8_t *, uint8_t, const NetText *, uint32_t, uint32_t);
-using NetAddFn = uint8_t *(*)(uint8_t *, uint8_t *, uint8_t, const NetText *, uint32_t, uint32_t, uint32_t, uint64_t,
-                              const void *);
-#endif
+#else
 NetSendFn g_send = nullptr;
-// Test builds replace the two hooked functions by plain functions; production calls through the links' continuations.
-#ifdef KEMF_NET_CLIENT_TEST
 NetFlushFn g_flush = nullptr;
 NetAddFn g_add = nullptr;
 #endif
@@ -39,27 +35,6 @@ std::atomic<bool> g_ready{false};  // the hooks and the send function are in pla
 std::atomic<bool> g_active{false};
 std::atomic<uint8_t *> g_system{nullptr}, g_game_client{nullptr};
 std::recursive_mutex g_client_dispatch;
-#ifndef KEMF_NET_CLIENT_TEST
-// Never revoked while the process runs (a game thread may be inside the chain); a RawHook's destructor leaves the link.
-kiln::RawHook g_add_link, g_flush_link;
-#endif
-
-// The rest of the chain, then the game's function.
-void call_flush(uint8_t *gc) {
-#ifdef KEMF_NET_CLIENT_TEST
-    g_flush(gc);
-#else
-    g_flush_link.call<void>(gc);
-#endif
-}
-uint8_t *call_add(uint8_t *out, uint8_t *sys, uint8_t kind, const NetText *text, uint32_t tag1, uint32_t tag2,
-                  uint32_t handle, uint64_t account, const void *time) {
-#ifdef KEMF_NET_CLIENT_TEST
-    return g_add(out, sys, kind, text, tag1, tag2, handle, account, time);
-#else
-    return g_add_link.call<uint8_t *>(out, sys, kind, text, tag1, tag2, handle, account, time);
-#endif
-}
 
 size_t g_chat_slot = 0;  // GameClient + this: its chat system (sigdb emf/gc.chat; set before the links go in)
 // ChatLogAdd's result: its code byte at +0, its u32 at this offset (sigdb emf/chat_add.value: the game's own early-out
@@ -86,7 +61,15 @@ void pump(uint8_t *gc) {
         uint8_t result[16]{};
         // /EHa contains synchronous engine faults; nothing unwinds into the game.
         try {
+#ifdef KEMF_NET_CLIENT_TEST
             g_send(result, sys, 0, &text, 0, 0);
+#else
+            if (!gf::emf::chatClientSend::call(g_owner, result, sys, 0, &text, 0, 0).ok()) {
+                logf(KILN_LOG_WARN, "EMF net: client chat send unavailable; client transport disabled");
+                g_active = false;
+                return;
+            }
+#endif
         } catch (...) {
             logf(KILN_LOG_WARN, "EMF net: client chat send faulted; client transport disabled");
             g_active = false;
@@ -101,16 +84,7 @@ void pump(uint8_t *gc) {
         return;
     }
 }
-void hook_flush(uint8_t *gc) {
-    try {
-        pump(gc);
-    } catch (...) {
-        g_active = false;
-    }
-    call_flush(gc);
-}
-uint8_t *hook_add(uint8_t *out, uint8_t *sys, uint8_t kind, const NetText *text, uint32_t tag1, uint32_t tag2,
-                  uint32_t handle, uint64_t account, const void *time) {
+bool maybe_consume_add(uint8_t *out, uint8_t *sys, uint8_t kind, const NetText *text, uint64_t account) {
     try {
         std::lock_guard dispatch(g_client_dispatch);
         NetText view{};
@@ -131,14 +105,30 @@ uint8_t *hook_add(uint8_t *out, uint8_t *sys, uint8_t kind, const NetText *text,
                 const uint8_t ok = 0;
                 // All marked lines for this client are consumed, including malformed/spoofed ones.
                 if (g_chat_add_value && seh_copy(out, &ok, 1) && seh_copy(out + g_chat_add_value, &zero, 4))
-                    return out;
+                    return true;
             }
         }
     } catch (...) {
         g_active = false;
     }
-    return call_add(out, sys, kind, text, tag1, tag2, handle, account, time);
+    return false;
 }
+#ifdef KEMF_NET_CLIENT_TEST
+void hook_flush(uint8_t *gc) {
+    try {
+        pump(gc);
+    } catch (...) {
+        g_active = false;
+    }
+    g_flush(gc);
+}
+uint8_t *hook_add(uint8_t *out, uint8_t *sys, uint8_t kind, const NetText *text, uint32_t tag1, uint32_t tag2,
+                  uint32_t handle, uint64_t account, const void *time) {
+    if (maybe_consume_add(out, sys, kind, text, account))
+        return out;
+    return g_add(out, sys, kind, text, tag1, tag2, handle, account, time);
+}
+#endif
 } // namespace
 
 void net_client_clear() {
@@ -176,7 +166,7 @@ bool net_client_install() {
         g_active = true;
         return true;
     }
-    if (!g_api || !g_api->build_info || !g_api->symbol)
+    if (!g_api || !g_api->build_info)
         return false;
     KilnBuildInfo b{};
     b.size = sizeof b;
@@ -195,27 +185,44 @@ bool net_client_install() {
     }
     g_chat_slot = static_cast<size_t>(slot);
     g_chat_add_value = static_cast<size_t>(value);
-    uintptr_t add = 0, flush = 0, send = 0;
-    if (g_api->symbol(kstr("chat/ChatLogAdd"), &add) != KILN_OK ||
-        g_api->symbol(kstr("emf/ClientOutboxFlush"), &flush) != KILN_OK ||
-        g_api->symbol(kstr("emf/ChatClientSend"), &send) != KILN_OK || !add || !flush || !send)
+    if (!gf::chat::chatLogAdd::is_resolved() || !gf::emf::clientOutboxFlush::is_resolved() ||
+        !gf::emf::chatClientSend::is_resolved())
         return false;
-    g_send = reinterpret_cast<NetSendFn>(send);
-    // ChatLogAdd after kiln.chat's link (kiln.chat holds back players' lines it hands to mods; this link sees every line
-    // that reaches the game's function, including the ones kiln.chat adds back). The links are installed in place: a game
-    // thread may enter the chain at once, and the continuations are written before it can.
-    if (!g_add_link.install(g_api, g_owner, add, reinterpret_cast<void *>(&hook_add), "emf/ChatLogAdd", 0, nullptr,
-                            "kiln.chat")) {
-        logf(KILN_LOG_WARN, "EMF net: ChatLogAdd link refused (%s); remote client messages are off",
-             g_add_link.error() ? g_add_link.error() : "?");
+    // ChatLogAdd after kiln.chat's before subscriber (priority -10 vs 0: kiln.chat holds back players' lines it hands
+    // to mods; this subscriber sees every line that reaches the game's function, including ones kiln.chat adds back).
+    auto add_sub = gf::chat::chatLogAdd::before(
+        g_owner,
+        [](gf::chat::chatLogAdd::BeforeEvent &ev) {
+            if (ev.cancelled())
+                return;
+            if (maybe_consume_add(static_cast<uint8_t *>(ev.resultOut), static_cast<uint8_t *>(ev.chatSystem), ev.type,
+                                  static_cast<const NetText *>(ev.text), ev.account)) {
+                ev.cancel(ev.resultOut);
+            }
+        },
+        /*priority=*/-10, /*flags=*/0, "emf/ChatLogAdd");
+    if (!add_sub) {
+        logf(KILN_LOG_WARN, "EMF net: ChatLogAdd subscription refused (%d); remote client messages are off",
+             static_cast<int>(add_sub.status()));
         return false;
     }
-    if (!g_flush_link.install(g_api, g_owner, flush, reinterpret_cast<void *>(&hook_flush), "emf/ClientOutboxFlush")) {
-        logf(KILN_LOG_WARN, "EMF net: ClientOutboxFlush link refused (%s); remote client messages are off",
-             g_flush_link.error() ? g_flush_link.error() : "?");
-        g_add_link.revoke();  // the continuation stays valid for a thread already inside hook_add
+    auto flush_sub = gf::emf::clientOutboxFlush::before(
+        g_owner,
+        [](gf::emf::clientOutboxFlush::BeforeEvent &ev) {
+            try {
+                pump(static_cast<uint8_t *>(ev.gameClient));
+            } catch (...) {
+                g_active = false;
+            }
+        },
+        /*priority=*/0, /*flags=*/0, "emf/ClientOutboxFlush");
+    if (!flush_sub) {
+        logf(KILN_LOG_WARN, "EMF net: ClientOutboxFlush subscription refused (%d); remote client messages are off",
+             static_cast<int>(flush_sub.status()));
         return false;
     }
+    add_sub.detach();
+    flush_sub.detach();
     g_ready = true;
     g_active = true;
     logf(KILN_LOG_INFO, "EMF net: client chat receive/send hooks on (official #!emf1 wire)");

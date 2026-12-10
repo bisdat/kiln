@@ -139,9 +139,27 @@ void add_item(uint32_t id, const uint8_t* name_guid) {
 alignas(16) uint8_t item_registry[0x40] = {};
 constexpr uintptr_t kClientWorld = 0x7000;
 
-using Lookup = kc::LocaResult* (*)(kc::LocaResult*, void*, uint32_t);
-Lookup detour = nullptr;
-kc::LocaResult* entry(kc::LocaResult* out, void* p, uint32_t id) { return detour ? detour(out, p, id) : game_lookup(out, p, id); }
+KilnGameFuncFn loca_before_fn = nullptr;
+void* loca_before_user = nullptr;
+kc::LocaResult* entry(kc::LocaResult* out, void* p, uint32_t id) {
+    if (loca_before_fn) {
+        KilnCallFrame frame{};
+        frame.gpr[0] = reinterpret_cast<uint64_t>(out);
+        frame.gpr[1] = reinterpret_cast<uint64_t>(p);
+        frame.gpr[2] = static_cast<uint64_t>(id);
+        KilnGameFuncCall call{};
+        call.size = sizeof call;
+        call.func_id = kiln::gate::functions::content::locaLookup::kStableId;
+        call.frame = &frame;
+        loca_before_fn(&call, loca_before_user);
+        if ((call.flags & KILN_GF_CALL_CANCELLED) != 0)
+            return reinterpret_cast<kc::LocaResult*>(static_cast<uintptr_t>(frame.rax));
+        out = reinterpret_cast<kc::LocaResult*>(static_cast<uintptr_t>(frame.gpr[0]));
+        p = reinterpret_cast<void*>(static_cast<uintptr_t>(frame.gpr[1]));
+        id = static_cast<uint32_t>(frame.gpr[2]);
+    }
+    return game_lookup(out, p, id);
+}
 // The UI draws a frame: it looks a text up through the (hooked) entry.
 std::string ui_draws(uint32_t id) {
     kc::LocaResult r{};
@@ -149,22 +167,60 @@ std::string ui_draws(uint32_t id) {
     return r.error ? std::string() : std::string(r.text, r.len);
 }
 
-KilnResult KILN_CALL raw_detour(KilnOwner, uintptr_t target, const KilnHookOrder*, void* fn, void** original, KilnHandle* out) {
-    *original = reinterpret_cast<void*>(&game_lookup);
-    if (target == reinterpret_cast<uintptr_t>(&entry)) detour = reinterpret_cast<Lookup>(fn);
+KilnGameFuncDestroyFn loca_before_destroy = nullptr;
+KilnResult KILN_CALL gf_info(uint32_t sid, KilnGameFuncInfo* out) {
+    if (sid == kiln::gate::functions::content::locaLookup::kStableId ||
+        sid == kiln::gate::functions::content::locaSlotFind::kStableId) {
+        out->state = KILN_GF_STATE_RESOLVED;
+        out->address = 0x1000;
+        return KILN_OK;
+    }
+    return KILN_ERR_NOT_FOUND;
+}
+KilnResult KILN_CALL gf_subscribe(KilnOwner, const KilnGameFuncSubDesc* desc, KilnGameFuncFn fn, void* user, KilnHandle* out) {
+    if (desc && desc->func_id == kiln::gate::functions::content::locaLookup::kStableId && desc->phase == KILN_GF_PHASE_BEFORE) {
+        loca_before_fn = fn;
+        loca_before_user = user;
+        loca_before_destroy = desc->destroy_user;
+    } else if (desc && desc->destroy_user) {
+        desc->destroy_user(user);
+    }
     *out = 1;
     return KILN_OK;
 }
-KilnResult KILN_CALL revoke(KilnHandle) { return KILN_OK; }
-uintptr_t KILN_CALL caller(KilnHandle) { return 0; }
-KilnHooksApi hooks = [] {
-    KilnHooksApi h{};
-    h.header.size = sizeof h;
-    h.header.version = 2;
-    h.raw_detour = &raw_detour;
-    h.revoke = &revoke;
-    h.caller = &caller;
-    return h;
+KilnResult KILN_CALL gf_unsubscribe(KilnHandle) {
+    if (loca_before_destroy) loca_before_destroy(loca_before_user);
+    loca_before_fn = nullptr;
+    loca_before_user = nullptr;
+    loca_before_destroy = nullptr;
+    return KILN_OK;
+}
+KilnResult KILN_CALL gf_call(KilnOwner, uint32_t sid, KilnCallFrame* f) {
+    if (sid == kiln::gate::functions::content::locaLookup::kStableId) {
+        auto* r = entry(reinterpret_cast<kc::LocaResult*>(static_cast<uintptr_t>(f->gpr[0])),
+                        reinterpret_cast<void*>(static_cast<uintptr_t>(f->gpr[1])),
+                        static_cast<uint32_t>(f->gpr[2]));
+        f->rax = reinterpret_cast<uint64_t>(r);
+        return KILN_OK;
+    }
+    if (sid == kiln::gate::functions::content::locaSlotFind::kStableId) {
+        const bool ok = slot_find(reinterpret_cast<kc::LocaView*>(static_cast<uintptr_t>(f->gpr[0])),
+                                  reinterpret_cast<void*>(static_cast<uintptr_t>(f->gpr[1])),
+                                  static_cast<uint32_t>(f->gpr[2]));
+        f->rax = ok ? 1u : 0u;
+        return KILN_OK;
+    }
+    return KILN_ERR_NOT_FOUND;
+}
+KilnGateFunctionsApi gf_api = [] {
+    KilnGateFunctionsApi a{};
+    a.header.size = sizeof a;
+    a.header.version = KILN_GATE_FUNCTIONS_VERSION;
+    a.info = &gf_info;
+    a.subscribe = &gf_subscribe;
+    a.unsubscribe = &gf_unsubscribe;
+    a.call = &gf_call;
+    return a;
 }();
 
 KilnResult KILN_CALL report(KilnOwner, KilnStr name, uint32_t state, uint32_t reason, KilnStr text) {
@@ -196,7 +252,7 @@ KilnUiApi ui = [] {
 
 const void* KILN_CALL service(KilnStr name, uint32_t) {
     const std::string n(name.ptr, name.len);
-    if (n == KILN_HOOKS_SERVICE) return &hooks;
+    if (n == KILN_GATE_FUNCTIONS_SERVICE) return &gf_api;
     if (n == KILN_CAPS_SERVICE) return &caps;
     if (n == KILN_UI_SERVICE && ui_loaded) return &ui;
     return nullptr;
@@ -347,10 +403,11 @@ void check(bool ok, const std::string& what) {
 
 // What nc_boot does on a client build with the loca hooks (content.loca, content.loca_language).
 void client_boot() {
+    kiln::gate::functions::bind_from(&fake::api);
     kc::g_loca_lang_off = 0xd8;
-    kc::g_loca_hook.install(&fake::api, 1, reinterpret_cast<uintptr_t>(&fake::entry), reinterpret_cast<void*>(&kc::hk_loca),
-                            "content/LocaLookup");
-    kc::N.loca = static_cast<bool>(kc::g_loca_hook);
+    kc::nc_subs().loca_lookup =
+        kiln::gate::functions::content::locaLookup::before(1, &kc::on_loca_before, 0, 0, "content/LocaLookup");
+    kc::N.loca = kc::nc_subs().loca_lookup.ok();
     kc::g_text_on = kc::N.loca;
     kc::nc_text_boot();
 }
@@ -490,7 +547,7 @@ void client_boot_tables() {
     kc::LT.selected_slot = fake::kSelectedSlot;
     kc::LT.fallback_slot = fake::kFallbackSlot;
     kc::LT.slot_table = fake::kSlotTable;
-    kc::LT.slot_find = reinterpret_cast<uintptr_t>(&fake::slot_find);
+    kc::LT.has_slot_find = true;
     kc::LT.on = true;
     client_boot();
 }

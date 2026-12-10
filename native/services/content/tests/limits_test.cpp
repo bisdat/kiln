@@ -61,7 +61,7 @@ std::map<std::string, uintptr_t> g_symbols;
 
 lm::Env env(bool with_gift = true) {
     lm::Env e;
-    e.symbol = [with_gift](const char* n, uintptr_t* out) {
+    e.fn_address = [with_gift](const char* n, uintptr_t* out) {
         const auto it = g_symbols.find(n);
         if (it == g_symbols.end() || (!with_gift && std::string(n) == "limits/GiftRange")) return false;
         *out = it->second;
@@ -81,6 +81,15 @@ lm::Env env(bool with_gift = true) {
     e.install = [](const std::string& name, std::string* why) {
         if (g_hooks_fail) return *why = "kiln.hooks refused the hook", false;
         g_installed.insert(name);
+        return true;
+    };
+    e.call_altar = [](uint32_t* out, void* registry, uint32_t level) {
+        *out = fake_altar(registry, level);
+        return true;
+    };
+    e.call_gift = [with_gift](float* out) {
+        if (!with_gift) return false;
+        *out = fake_gift();
         return true;
     };
     return e;

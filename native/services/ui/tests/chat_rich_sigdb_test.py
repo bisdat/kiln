@@ -48,7 +48,7 @@ if code:  # the renderer (S2.4)
     assert used, 'chat_rich.cpp names no sigdb symbol'
     assert used <= gated, f'read but not gated by a rich chat feature: {sorted(used - gated)}'
     # The entries of NativeTextLine and LineEscape are never hooked: only the two return points inside LineRender.
-    hooked = set(re.findall(r'install_checked\([^;]*?"([A-Za-z]+/[A-Za-z0-9_.]+)"\)', code, re.S))
+    hooked = set(re.findall(r'gf::chat::[A-Za-z0-9_:]+::observe\([^;]*?"([A-Za-z]+/[A-Za-z0-9_.]+)"\)', code, re.S))
     assert hooked == {'chatui/LineTextEscapeReturn', 'chatui/LineTextReturn'}, hooked
     assert 'chatui/LineEscape"' not in code and 'ui/NativeTextLine"' not in code
 

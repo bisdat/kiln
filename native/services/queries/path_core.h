@@ -33,7 +33,7 @@ inline bool path_layout_supported(const std::array<int64_t, 10>& fields) {
 }
 
 // What GetPathQueryResult writes into the caller's buffer, per build, from the sigdb captures of its own stores
-// (queries/pathresult.*, dev28-02-pathfinding.json): the points pointer +0 (a store without displacement, literal in
+// (queries/pathresult.*, queries-path.json): the points pointer +0 (a store without displacement, literal in
 // every strategy), the u64 point count +count, the auxiliary pair +0x10/+0x18 (literal; Ex reads per-point door ids), the
 // update counter +counter and the PathfindingResult byte +result. Server 26430253 / client 26430625: counter u32 +0x20,
 // result +0x24; server 27054986: counter u16 +0x20, result +0x22. Every strategy stores the result byte right after the

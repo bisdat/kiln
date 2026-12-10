@@ -23,7 +23,9 @@ KilnResult KILN_CALL read(uintptr_t at, void* dst, size_t n) {
 KilnResult KILN_CALL mid(KilnOwner, uintptr_t at, int32_t, KilnMidFn fn, void* user, KilnHandle* out) {
     callbacks[at] = {fn, user}; *out = callbacks.size(); return KILN_OK;
 }
-const void* KILN_CALL service(KilnStr, uint32_t) { return &hooks; }
+const void* KILN_CALL service(KilnStr n, uint32_t) {
+    return std::string_view(n.ptr, n.len) == KILN_HOOKS_SERVICE ? static_cast<const void*>(&hooks) : nullptr;
+}
 KilnResult KILN_CALL symbol(KilnStr, uintptr_t*) { return KILN_ERR_NOT_FOUND; }
 void fire(uintptr_t at, KilnRegisters& r) { auto [fn, user] = callbacks.at(at); fn(&r, user); }
 }

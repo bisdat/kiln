@@ -4,6 +4,7 @@
 // needed, rsi the cursor query, rdi the cursor context), the server's cache, a Kiln client's snapshot (set_build_stock),
 // the RawHook on ApplyMaterials that scopes the payment to the blueprint program, and the hooks' install and stand-down
 // on foreign code. No game, no world: what the game draws and sends is the real-game check.
+#include "gf_test_shim.h"
 #include "../stations.cpp"
 #include "station_layout_fixture.h"
 #include <cstdarg>
@@ -154,7 +155,7 @@ void gather(uint8_t* state, uint8_t only) {
     ++rows_calls;
     volatile uint8_t mark = 0;
     const auto frame = reinterpret_cast<uintptr_t>(&mark);
-    if (hook_body) { KilnRegisters r{}; r.rcx = reinterpret_cast<uintptr_t>(state); r.rsp = frame; hk_build_rows_body(r); }
+    if (hook_body) { KilnRegisters r{}; r.rcx = reinterpret_cast<uintptr_t>(state); r.rsp = frame; hk_build_rows_body(gf::tools::materialSelector::tap_body::Event::from_regs_(&r, 0)); }
     for (uint32_t g = 0; g < kRowGroups; ++g) {
         if (only && g != current_group) continue;
         Group& group = group_at(state, g);
@@ -179,11 +180,11 @@ void gather(uint8_t* state, uint8_t only) {
             if (hook_step) {
                 KilnRegisters r{}; r.rsi = reinterpret_cast<uintptr_t>(state); r.rsp = frame;
                 r.r15 = reinterpret_cast<uintptr_t>(p.bytes.data()); r.r14 = i; r.r12 = 0x500 | p.group;  // r12's upper bits are not the group
-                hk_build_rows_add(r);
+                hk_build_rows_add(gf::tools::materialSelector::tap_stockRowsRet::Event::from_regs_(&r, 0));
             }
         }
     }
-    if (hook_done) { KilnRegisters r{}; r.rsi = reinterpret_cast<uintptr_t>(state); r.rsp = frame; hk_build_rows_done(r); }
+    if (hook_done) { KilnRegisters r{}; r.rsi = reinterpret_cast<uintptr_t>(state); r.rsp = frame; hk_build_rows_done(gf::tools::materialSelector::tap_done::Event::from_regs_(&r, 0)); }
 }
 uintptr_t apply_caller = 0;
 KilnResult KILN_CALL mid2(KilnOwner,uintptr_t target,const KilnHookOrder*,KilnMidFn,void*,KilnHandle* h) { ++mid2_links[target]; *h = 100 + target; return KILN_OK; }
@@ -205,7 +206,10 @@ KilnResult KILN_CALL report(KilnOwner,KilnStr feature,uint32_t,uint32_t reason,K
 KilnCapsApi caps = [] { KilnCapsApi t{}; t.header = {sizeof t, KILN_CAPS_VERSION}; t.report = &report; return t; }();
 const void* KILN_CALL service(KilnStr name,uint32_t) {
     const std::string s(name.ptr, name.len);
-    return s == KILN_HOOKS_SERVICE ? static_cast<const void*>(&hooks) : s == KILN_CAPS_SERVICE ? static_cast<const void*>(&caps) : nullptr;
+    return s == KILN_HOOKS_SERVICE ? static_cast<const void*>(&hooks)
+         : s == KILN_CAPS_SERVICE ? static_cast<const void*>(&caps)
+         : s == KILN_GATE_FUNCTIONS_SERVICE ? static_cast<const void*>(gf_test_shim::api())
+         : nullptr;
 }
 uint32_t KILN_CALL side() { return KILN_SIDE_CLIENT; }  // a hosting client: its server world and its client world
 // review of 31.12: where the player stands (kiln.world's position) and the game's base lookup (base 0, or none)
@@ -259,9 +263,54 @@ int main() {
     auto logged=[&](const char* s) { for(const auto& l:logs) if(l.find(s)!=std::string::npos) return true; return false; };
     KilnApi api{}; api.size=sizeof api;api.session=&session;api.on_tick_thread=&tick_thread;api.singleton=&singleton;
     api.service=&service;api.side=&side;api.constant=&constant; g_api=&api;
-    G.read=G.craft_ok=G.registered_ok=G.outputs_ok=true;G.pay=&pay;
-    E.get_component=&component;E.job_storage=&job_storage;H_FACTORY=99;
-    g_lock_current=&current_entity;
+    gf_test_shim::reset();
+    gf_test_shim::state().auto_resolve_fakes = false;
+    auto fk_pay = gf::gems::payMaterial::set_fake([](void* o, void* t, uint32_t e, uint32_t it, uint32_t n) -> void* {
+        return pay(static_cast<PayOut*>(o), t, e, it, n);
+    });
+    auto fk_comp = gf::world::getComponent::set_fake([](void* o, void* w, uint32_t h, uint32_t e) -> void* {
+        return component(static_cast<PtrSize*>(o), reinterpret_cast<uintptr_t>(w), h, e);
+    });
+    auto fk_js = gf::items::jobStorage::set_fake([](void* j) -> void* { return job_storage(j); });
+    auto fk_cur = gf::world::currentEntityId::set_fake([](void* c, void* o) -> void* { return current_entity(c, static_cast<uint32_t*>(o)); });
+    auto fk_apply = gf::rules::applyMaterials::set_fake([](void* c, void* l, uint8_t tk) -> bool { return fake_apply(c, l, tk); });
+    auto fk_row_add = gf::build::clientMaterialRowAdd::set_fake([](void* g, const void* rec, uint32_t k, uint64_t sl, uint8_t pr) {
+        fake_row_add(g, static_cast<const uint32_t*>(rec), k, sl, pr);
+    });
+    gf::ScopedFake fk_base_at;
+    gf_test_shim::set_addr(gf::items::jobStorage::kStableId, 0x1001);
+    gf_test_shim::set_addr(gf::world::currentEntityId::kStableId, 0x1002);
+    auto sync_build_gf = [&] {
+        auto get = [&](const char* k) -> uintptr_t { auto it = symbols.find(k); return it == symbols.end() ? 0 : it->second; };
+        gf_test_shim::set_tap_addr(gf::build::cursorCheck::kStableId, gf::build::cursorCheck::tap_cursorStockRet::kTapIndex, get("build/CursorStockRet"));
+        gf_test_shim::set_addr(gf::rules::applyMaterials::kStableId, get("rules/ApplyMaterials"));
+        gf_test_shim::set_addr(gf::rules::inventoryPay::kStableId, get("rules/InventoryPay"));
+        gf_test_shim::set_addr(gf::tools::materialSelector::kStableId, get("build/client.MaterialRows"));
+        gf_test_shim::set_tap_addr(gf::tools::materialSelector::kStableId, gf::tools::materialSelector::tap_body::kTapIndex, get("build/client.MaterialRowsBody"));
+        gf_test_shim::set_tap_addr(gf::tools::materialSelector::kStableId, gf::tools::materialSelector::tap_done::kTapIndex, get("build/client.MaterialRowsDone"));
+        gf_test_shim::set_tap_addr(gf::tools::materialSelector::kStableId, gf::tools::materialSelector::tap_stockRowsRet::kTapIndex, get("build/client.StockRowsRet"));
+        gf_test_shim::set_addr(gf::build::clientMaterialRowAdd::kStableId, get("build/client.MaterialRowAdd"));
+    };
+    auto resolve_build = [&] { sync_build_gf(); build_resolve(); };
+    gf_test_shim::state().on_subscribe = [&](uint32_t func_id, uint32_t phase, const char*) -> KilnResult {
+        if (phase == KILN_GF_PHASE_BEFORE) {
+            if (func_id == gf::rules::applyMaterials::kStableId) ++raw_links[g_build.apply];
+        }
+        return KILN_OK;
+    };
+    gf_test_shim::state().on_subscribe_tap = [&](uint32_t func_id, uint32_t tap_index, const char*) -> KilnResult {
+        uintptr_t at = 0;
+        if (func_id == gf::build::cursorCheck::kStableId) at = g_build.cursor_ret;
+        else if (func_id == gf::tools::materialSelector::kStableId) {
+            if (tap_index == gf::tools::materialSelector::tap_body::kTapIndex) at = g_build_rows_body;
+            else if (tap_index == gf::tools::materialSelector::tap_done::kTapIndex) at = g_build_rows_done;
+            else if (tap_index == gf::tools::materialSelector::tap_stockRowsRet::kTapIndex) at = g_build_stock_rows_ret;
+        }
+        if (at) ++mid2_links[at];
+        return KILN_OK;
+    };
+    G.read=G.craft_ok=G.registered_ok=G.outputs_ok=true;
+    H_FACTORY=99;
     for (LogLimit* l : {&g_log_build,&g_log_build_snap,&g_log_build_pay}) l->budget=100000;
     uint8_t infos[0xa0*2]={};wr(infos,0,uint32_t{1});infos[0x9d]=2;
     uint8_t bases[0x400]={};wr(bases,0x10,infos);g_srv_bases.store(bases);g_bases_ptr=bases;
@@ -276,10 +325,15 @@ int main() {
     // ---- the cursor's hook: a fake cursor query (material at [[rsi+0x68]]) and context ([rdi] = the program context) ----
     uint32_t material=STONE; uint8_t query[0x80]={}; wr(query,0x68,&material);
     void* job=reinterpret_cast<void*>(0x1234); void* ctx=&job; void* cursor[2]={ctx,nullptr};
+    auto call_cursor=[&](KilnRegisters& r) {
+        auto ev = gf::build::cursorCheck::tap_cursorStockRet::ModifyEvent::from_regs_(&r, 0);
+        hk_build_cursor(ev);
+        ev.flush_(&r);
+    };
     auto look=[&](uint8_t world,uint32_t base,uint32_t bag,uint32_t need) {
         fixture::world_kind=world;
         KilnRegisters r{};r.rax=base;r.rbx=bag;r.rbp=need;r.rsi=reinterpret_cast<uintptr_t>(query);r.rdi=reinterpret_cast<uintptr_t>(cursor);
-        logs.clear();hk_build_cursor(r);return static_cast<uint32_t>(r.rax);
+        logs.clear();call_cursor(r);return static_cast<uint32_t>(r.rax);
     };
     CHECK(look(0,10,5,64)==10 && logs.empty());           // no building link: the game's count, no line
     const uint64_t craft_only=add(CRAFT,0);
@@ -311,9 +365,9 @@ int main() {
     {KilnWorldEvent stop{sizeof stop,KILN_WORLD_STOPPING,KILN_WORLD_CLIENT,1,0};client_world(&stop,nullptr);}
     CHECK(look(2,10,5,40)==10 && !g_build_on.load());      // the client world stopped: the snapshot is gone
     // a query that cannot be read: the game's count, and the hooks stand down (the fault guard; one line)
-    {KilnRegisters r{};r.rax=1;r.rbx=0;r.rbp=9;r.rsi=0x10;r.rdi=reinterpret_cast<uintptr_t>(cursor);logs.clear();hk_build_cursor(r);
+    {KilnRegisters r{};r.rax=1;r.rbx=0;r.rbp=9;r.rsi=0x10;r.rdi=reinterpret_cast<uintptr_t>(cursor);logs.clear();call_cursor(r);
      CHECK(r.rax==1 && g_build_off.load() && logged("material hook faulted"));
-     r.rsi=reinterpret_cast<uintptr_t>(query);r.rax=10;r.rbx=5;r.rbp=40;fixture::world_kind=0;hk_build_cursor(r);CHECK(r.rax==10);  // off: the game's
+     r.rsi=reinterpret_cast<uintptr_t>(query);r.rax=10;r.rbx=5;r.rbp=40;fixture::world_kind=0;call_cursor(r);CHECK(r.rax==10);  // off: the game's
      // review of #148: the fault lowers crafting.build_sources to faulted on the next Pre (docs: "faulted at run time"),
      // as a lock hook's does; never from inside the hook (a game worker thread), and once
      CHECK(!lowered.count("crafting.build_sources"));
@@ -326,7 +380,8 @@ int main() {
     // twice, a green cursor and a build menu over the real count, and then a placement that came up short.
     {
         KilnWorldApi world{}; world.position = &world_position; g_w = &world;
-        G.base_at = &base_at; G.bases_count = 0x100; G.stride = 0x80; G.stock_items = 0x108; G.stock_items_count = 0x110;
+        fk_base_at = gf::stations::baseAtPosition::set_fake([](void* o, void* b, const void* p) -> void* { return base_at(static_cast<BaseHit*>(o), b, static_cast<const float*>(p)); });
+        G.bases_count = 0x100; G.stride = 0x80; G.stock_items = 0x108; G.stock_items_count = 0x110;
         G.stock_water = 0x118; G.stock_water_count = 0x120; G.aabb_y = 0x134; G.zone_mask_rel = 0x20;
         uint32_t chests[1] = {BUILD};  // the base's stock list names the linked chest BUILD (30 stone, 4 wood)
         wr(bases, 0x100, uint32_t{1}); wr(bases, 0x108, static_cast<uint32_t*>(chests)); wr(bases, 0x110, uint64_t{1});
@@ -381,24 +436,26 @@ int main() {
             in_base = true; player_placed = false;
             t_remove_source(10, f1); t_remove_source(10, f2);
         }
-        g_w = nullptr; G.base_at = nullptr; G.bases_count = G.stride = G.stock_items = G.stock_items_count = 0;
+        g_w = nullptr; fk_base_at.reset(); G.bases_count = G.stride = G.stock_items = G.stock_items_count = 0;
         G.stock_water = G.stock_water_count = G.aabb_y = G.zone_mask_rel = 0; std::memset(bases + 0x100, 0, 0x100);
         g_build_dirty.store(true); build_cache_refresh(8);
     }
     // ---- the payment's scope: only the blueprint program's own take ----
     apply_caller=g_build.blueprint_ret;
     {
-        h_build_apply.install(g_api,g_owner,g_build.apply,reinterpret_cast<void*>(&hk_build_apply),"build/ApplyMaterials");
+        auto sub_apply_after = gf::rules::applyMaterials::after(g_owner, &hk_build_apply_after, 0, 0, "build/ApplyMaterials.after");
+        auto sub_apply_before = gf::rules::applyMaterials::before(g_owner, &hk_build_apply_before, 0, 0, "build/ApplyMaterials.before");
+        auto run_apply = [&](void* c, void* l, uint8_t tk) { return gf::rules::applyMaterials::invoke_for_test(c, l, tk, apply_caller).value; };
         uint8_t list[16]={};
-        CHECK(hk_build_apply(nullptr,list,1) && seen_scope && !t_build_pay);  // inside: set; after: back
-        CHECK(hk_build_apply(nullptr,list,0) && !seen_scope);                 // a give (refund) is never paid from links
-        apply_caller=0x1400c6be9;CHECK(hk_build_apply(nullptr,list,1) && !seen_scope);  // place_prop's take: the game's
-        apply_caller=g_build.blueprint_ret;g_build_off.store(true);CHECK(hk_build_apply(nullptr,list,1) && !seen_scope);
+        CHECK(run_apply(nullptr,list,1) && seen_scope && !t_build_pay);  // inside: set; after: back
+        CHECK(run_apply(nullptr,list,0) && !seen_scope);                 // a give (refund) is never paid from links
+        apply_caller=0x1400c6be9;CHECK(run_apply(nullptr,list,1) && !seen_scope);  // place_prop's take: the game's
+        apply_caller=g_build.blueprint_ret;g_build_off.store(true);CHECK(run_apply(nullptr,list,1) && !seen_scope);
         g_build_off.store(false);
         // another module's code made the call (Building Tools 0.34.0 routes the blueprint program's payment through its own
         // code): with no game call of ApplyMaterials behind it on this stack, the take is the game's, and kiln.log says so
         apply_caller=0x7ff800001234;
-        CHECK(hk_build_apply(nullptr,list,1) && !seen_scope && logged("could not be traced to the game's call behind it"));
+        CHECK(run_apply(nullptr,list,1) && !seen_scope && logged("could not be traced to the game's call behind it"));
         // GitHub #148: Building Tools 0.34.0's pay_hook passes the blueprint program's own cost context on. That context is
         // the program's rsp + 0x50, so its call's return slot (build/BlueprintApplyRet) is ctx - 0x58, and its transaction
         // lies in the same frame (ctx + 0x5d0): a stack frame laid out so is the program's call in progress
@@ -408,21 +465,21 @@ int main() {
             frame[0] = g_build.blueprint_ret;
             wr<uint64_t>(fctx, 8, reinterpret_cast<uint64_t>(fctx + 0x5d0));
             logs.clear();
-            CHECK(hk_build_apply(fctx,list,1) && seen_scope && !t_build_pay);
+            CHECK(run_apply(fctx,list,1) && seen_scope && !t_build_pay);
             CHECK(logged("makes the blueprint program's payments (its code calls ApplyMaterials for the game's call, found by the program's own frame)"));
-            CHECK(hk_build_apply(fctx,list,0) && !seen_scope);                                    // a give: never
-            frame[0] = g_build.blueprint_ret + 1;CHECK(hk_build_apply(fctx,list,1) && !seen_scope);  // another call's slot
-            frame[0] = g_build.blueprint_ret;fctx[0] = 1;CHECK(hk_build_apply(fctx,list,1) && !seen_scope);  // not mode 0
-            fctx[0] = 0;wr<uint64_t>(fctx, 8, uint64_t{0x10});CHECK(hk_build_apply(fctx,list,1) && !seen_scope);  // its tx elsewhere
+            CHECK(run_apply(fctx,list,0) && !seen_scope);                                    // a give: never
+            frame[0] = g_build.blueprint_ret + 1;CHECK(run_apply(fctx,list,1) && !seen_scope);  // another call's slot
+            frame[0] = g_build.blueprint_ret;fctx[0] = 1;CHECK(run_apply(fctx,list,1) && !seen_scope);  // not mode 0
+            fctx[0] = 0;wr<uint64_t>(fctx, 8, uint64_t{0x10});CHECK(run_apply(fctx,list,1) && !seen_scope);  // its tx elsewhere
             wr<uint64_t>(fctx, 8, reinterpret_cast<uint64_t>(fctx + 0x5d0));
             std::vector<uint8_t> heap(0x700, 0);                             // a context that is not on this stack
             wr<uint64_t>(heap.data(), 0, g_build.blueprint_ret);wr<uint64_t>(heap.data() + 0x58, 8, reinterpret_cast<uint64_t>(heap.data() + 0x628));
-            CHECK(hk_build_apply(heap.data() + 0x58,list,1) && !seen_scope);
+            CHECK(run_apply(heap.data() + 0x58,list,1) && !seen_scope);
             apply_caller=g_build.blueprint_ret;frame[0] = 0;
-            CHECK(hk_build_apply(fctx,list,1) && seen_scope);                // the game's own call: its return address decides
+            CHECK(run_apply(fctx,list,1) && seen_scope);                // the game's own call: its return address decides
         }
         apply_caller=g_build.blueprint_ret;
-        g_build_off.store(false);h_build_apply={};raw_links.clear();
+        g_build_off.store(false);sub_apply_before.reset();sub_apply_after.reset();raw_links.clear();
     }
     // ---- the build menu's material counts: bag + base + links in every tab, the hammer's list and the cursor ----
     // GitHub #148 (Fuzen777, 31.13): a material only the links hold had no row in Backpack & Magic Chests, All Materials, the
@@ -518,7 +575,7 @@ int main() {
     t_set_build_stock(0,nullptr,0);
     // ---- Building Tools 0.34.0 redirects the blueprint program's payment call and the cursor's stock count (their rel32
     // only): the hooks follow the game's call, they do not stand down ----
-    g_build_apply_on.store(false);g_build_cursor_on.store(false);h_build_cursor={};h_build_apply={};mid2_links.clear();raw_links.clear();
+    g_build_apply_on.store(false);g_build_cursor_on.store(false);gf_test_shim::clear_subs();mid2_links.clear();raw_links.clear();
     lowered.clear();foreign={g_build.blueprint_ret-3,g_build.cursor_ret-2};logs.clear();
     build_server_pre(9);
     CHECK(!g_build_off.load() && g_build_apply_on.load() && g_build_cursor_on.load() && raw_links[g_build.apply]==1 &&
@@ -528,12 +585,12 @@ int main() {
     foreign.clear();
     // ---- the stand-down on foreign code (Cross-Base Storage's build check, say) ----
     // the menu's gatherer changed by another module: only the menu's counts stand down, the cursor stays
-    g_build_rows_on.store(false);h_build_rows_body={};h_build_rows_done={};raw_links.clear();mid2_links.clear();foreign={g_build_rows_fn+8};logs.clear();
+    g_build_rows_on.store(false);gf_test_shim::clear_subs();raw_links.clear();mid2_links.clear();foreign={g_build_rows_fn+8};logs.clear();
     build_rows_install();
     CHECK(g_build_rows_off.load() && !g_build_off.load() && raw_links.empty() && mid2_links.empty() && lowered["crafting.build_ui"]==KILN_CAP_REASON_FAULTED);
     CHECK(logged("build menu's counts of linked sources stand down: the build menu's material gatherer code state FOREIGN"));
     foreign.clear();g_build_rows_off.store(false);
-    g_build_apply_on.store(false);g_build_cursor_on.store(false);h_build_cursor={};h_build_apply={};mid2_links.clear();raw_links.clear();
+    g_build_apply_on.store(false);g_build_cursor_on.store(false);gf_test_shim::clear_subs();mid2_links.clear();raw_links.clear();
     foreign={g_build.stock_fn+0x10};logs.clear();
     build_server_pre(10);
     CHECK(g_build_off.load() && !g_build_cursor_on.load() && mid2_links.empty());
@@ -554,22 +611,22 @@ int main() {
         api.symbol = &symbol; api.feature = &feature; hooks.read_original = &read_original;
         const BuildSites before = g_build;
         g_build = {}; g_build_feat = false; lowered.clear(); logs.clear();
-        build_resolve();
+        resolve_build();
         CHECK(g_build_feat && g_build.cursor_ret == L + 5 && g_build.blueprint_ret == L + 0x15 && g_build.paid == L + 0x25);
         CHECK(!lowered.count("crafting.build_sources") && !logged("block placements from linked sources are unavailable"));
         // the file's call does not reach the function either: not the symbol it claims to be, off as before
         put_call(0x10, bt, bt);
         g_build = {}; g_build_feat = false; lowered.clear();
-        build_resolve();
+        resolve_build();
         CHECK(!g_build_feat && lowered["crafting.build_sources"] == KILN_CAP_REASON_SYMBOL_MISSING);
         // a core without read_original: the live call decides, as before
         put_call(0x10, bt, apply); hooks.read_original = nullptr;
         g_build = {}; g_build_feat = false; lowered.clear();
-        build_resolve();
+        resolve_build();
         CHECK(!g_build_feat && lowered["crafting.build_sources"] == KILN_CAP_REASON_SYMBOL_MISSING);
         put_call(0x00, stock, stock); put_call(0x10, apply, apply);  // nothing redirected: the live calls check out
         g_build = {}; g_build_feat = false; lowered.clear();
-        build_resolve();
+        resolve_build();
         CHECK(g_build_feat && !lowered.count("crafting.build_sources"));
         g_build = before; g_build_feat = true; api.symbol = nullptr; api.feature = nullptr;
     }
@@ -592,7 +649,7 @@ int main() {
         api.symbol = &symbol; api.feature = &feature_ui;
         const BuildSites before = g_build;
         g_build = {}; g_build_feat = g_build_ui_feat = false; lowered.clear();
-        build_resolve();
+        resolve_build();
         CHECK(g_build_feat && g_build_ui_feat && lowered.empty());
         g_build_off.store(false); g_build_rows_off.store(false); foreign.clear();
         fixture::world_kind = 0; fixture::current = 1; g_build_dirty.store(true); build_cache_refresh(20);
@@ -600,7 +657,7 @@ int main() {
         uint32_t stone = STONE; uint8_t q[0x90] = {};
         wr<uint64_t>(q, 0x68, 0x3f8000003f800000ull); wr(q, 0x78, &stone);
         KilnRegisters r{}; r.rax = 10; r.rbx = 5; r.rbp = 40; r.rsi = reinterpret_cast<uintptr_t>(q); r.rdi = reinterpret_cast<uintptr_t>(cursor);
-        logs.clear(); hk_build_cursor(r);
+        logs.clear(); call_cursor(r);
         CHECK(r.rax == 45 && !g_build_off.load() && !logged("material hook faulted"));
         // the menu: 0xa20-byte groups; the links' stone (blocks, group 3) and roof (group 4, All Materials) get their rows
         g_build_off.store(false); game_stride = 0xa20; game_mode_at = 0xa10;
@@ -626,7 +683,7 @@ int main() {
             constants = {{"build/cursor.material", 0x78}, {"build/client.row_group_stride", 0xa20}};
             constants[name] = value;
             g_build = {}; g_build_feat = g_build_ui_feat = false; lowered.clear();
-            build_resolve();
+            resolve_build();
             CHECK(name == "build/cursor.material" ? !g_build_feat && lowered["crafting.build_sources"] == KILN_CAP_REASON_SYMBOL_MISSING
                                                   : g_build_feat && !g_build_ui_feat && lowered["crafting.build_ui"] == KILN_CAP_REASON_SYMBOL_MISSING);
         }

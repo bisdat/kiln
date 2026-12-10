@@ -2,6 +2,7 @@
 // gate: binder localRender (kiln.ui's own drawing and the game client's window, UI, render and upscaler memory it
 // hooks or reads: the client-owned kind localRender, schema/registry/localRender.json (outlines, the overlay, Kiln's
 // menu lines; nothing of it reaches another player); DESIGN 8.1 G15)
+// gate: raw-function resolves non-function return-address anchors chatui/HudInputReturn and chatui/SocialInputReturn via api->symbol; all game function calls and hooks use kiln::gate::functions
 // Chat history (GitHub issue 44, first built by bisdat): Up/Down in the game's HUD and Social chat field recall lines
 // the player sent; commands are kept in kiln/data/kiln.ui/chat-history.json. Off unless kiln.json "ui":
 // {"chatHistory": true}; Tab completion (pull request 73) is on unless {"chatCompletion": false}; diagnostics through the environment (chat_input_probe_install). Game side:
@@ -31,7 +32,8 @@
 #include "chat_sensitive.h"
 #include "chat_setting.h"
 #include "chat_store.h"
-#include "kiln_hook.hpp"
+#include "game_functions/chat.g.h"
+#include "game_functions/ui.g.h"
 #include "ui.h"
 
 namespace kui {
@@ -39,10 +41,23 @@ std::atomic<uint32_t> g_chat_completion_demand{0};
 uint32_t g_chat_completion_cleanup_frames = 0; // UI thread: let the overlay clear hover state after chat closes
 namespace {
 
-kiln::RawHook g_input;
+struct ChatInputSubs {
+    kiln::gate::functions::Subscription before;
+    kiln::gate::functions::Subscription after;
+};
+ChatInputSubs& chat_input_subs() {
+    static auto* s = new ChatInputSubs;  // never destroyed: static dtors must not call into kiln-core at process exit
+    return *s;
+}
+const KilnGateFunctionsApi* chat_input_gf_api() noexcept {
+    if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
+        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+    }
+    return kiln::gate::functions::bound();
+}
 uintptr_t g_hud_ret = 0, g_social_ret = 0;
-uintptr_t g_state_fn = 0, g_set_text_fn = 0;
-uintptr_t g_focus_fn = 0;  // chatui/TextInputFocus (feature chat.ui.padkeyboard): the pad's Y asks for the game's keyboard
+bool g_state_ready = false, g_set_text_ready = false;
+bool g_focus_ready = false;  // chatui/TextInputFocus (feature chat.ui.padkeyboard): the pad's Y asks for the game's keyboard
 std::atomic<bool> g_hud_seen{false}, g_social_seen{false};
 std::atomic<bool> g_history_on{false};
 std::atomic<bool> g_completion_on{false};
@@ -51,10 +66,9 @@ std::atomic<bool> g_pad_on{false};          // a controller's buttons in the cha
 std::atomic<bool> g_pad_keyboard_on{false}; // ... and Y opens the game's own virtual keyboard (chat.ui.padkeyboard)
 // Read only on the game's UI thread. Never let the overlay render thread
 // dereference a game widget or its native editor.
-uintptr_t g_rect_fn = 0;
+bool g_rect_ready = false;
 int64_t g_frame_arg = 0, g_viewport = 0, g_ppu = 0;
 bool g_rect_metrics = false;
-using RectFn = const float*(__fastcall*)(void*);
 struct CompletionSnapshot {
     bool focused = false;
     uint32_t field = 0, revision = 0, cursor = 0;
@@ -193,28 +207,19 @@ bool game_copy(const char* p, char* out, size_t len) {
 
 // TextInputState(widget, hash, 1): the field's state block, as TextInputProcess itself asks for it each frame. Called
 // only from the scoped input hook, for the widget the game is processing in this very call.
-using StateFn = void* (__fastcall*)(void*, uint64_t, uint32_t);
 void* game_state(void* widget) {
-    if (!g_state_fn || !widget) return nullptr;
-    __try {
-        return reinterpret_cast<StateFn>(g_state_fn)(widget, L.state_hash, 1);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return nullptr;
-    }
+    if (!g_state_ready || !widget) return nullptr;
+    const auto res = kiln::gate::functions::chat::textInputState::call(g_owner, widget, L.state_hash, 1u);
+    return res.ok() ? res.value : nullptr;
 }
 
 // EditSetText(&result, editor, &slice): the engine keeps the cursor, selection and undo history right, instead of Kiln
 // writing to a game buffer. The editor holds UTF-32; the slice is UTF-8, as the chat's own clear passes it.
-using SetTextFn = void (__fastcall*)(void*, void*, const TextSlice*);
 bool game_set_text(void* edit, const char* data, size_t length) {
-    if (!g_set_text_fn || !edit || length > kMaxEditBytes) return false;
+    if (!g_set_text_ready || !edit || length > kMaxEditBytes) return false;
     const TextSlice slice{data, length};
     alignas(16) uint8_t result[kEditResultBuffer]{};
-    __try {
-        reinterpret_cast<SetTextFn>(g_set_text_fn)(result, edit, &slice);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    if (!kiln::gate::functions::chat::editSetText::call(g_owner, result, edit, &slice).ok()) return false;
     EditResult r{};
     std::memcpy(&r, result, sizeof r);
     return r.error == 0;
@@ -224,15 +229,9 @@ bool game_set_text(void* edit, const char* data, size_t length) {
 // line (docs/re/chat-input.md "The virtual keyboard"). Called only from the scoped input hook, for the focused widget
 // the game is processing in this very call, with the label the game passed to it; the game's function itself skips a
 // request that is already open, and its TextInputEdit closes the keyboard on Enter or Escape.
-using FocusFn = void (__fastcall*)(void*, uint8_t, const void*);
 bool game_focus(void* widget, const void* label) {
-    if (!g_focus_fn || !widget || !label) return false;
-    __try {
-        reinterpret_cast<FocusFn>(g_focus_fn)(widget, 1, label);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    if (!g_focus_ready || !widget || !label) return false;
+    return kiln::gate::functions::chat::textInputFocus::call(g_owner, widget, 1u, label).ok();
 }
 bool editing(void* state) {
     uint8_t yes = 0;
@@ -262,15 +261,11 @@ bool widget_text(void* widget, std::string* out) {
 // completion_capture. ClangCL 19's x86 assembly printer crashed while
 // compiling the combined SEH/C++ function in CI runs 44269918037 and
 // 44270356834. This is the same guarded game call and 4-float copy.
-__declspec(noinline) bool game_node_rect(uintptr_t node, float* rect) {
-    if (!node || !rect || !g_rect_fn) return false;
-    __try {
-        const float* raw = reinterpret_cast<RectFn>(g_rect_fn)(reinterpret_cast<void*>(node));
-        return raw && game_copy(reinterpret_cast<const char*>(raw), reinterpret_cast<char*>(rect),
-                                4 * sizeof(float));
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+bool game_node_rect(uintptr_t node, float* rect) {
+    if (!node || !rect || !g_rect_ready) return false;
+    const auto res = kiln::gate::functions::ui::nodeRect::call(g_owner, reinterpret_cast<void*>(node));
+    return res.ok() && res.value &&
+           game_copy(static_cast<const char*>(res.value), reinterpret_cast<char*>(rect), 4 * sizeof(float));
 }
 
 void completion_capture(void* widget, void* state, bool hud) {
@@ -290,7 +285,7 @@ void completion_capture(void* widget, void* state, bool hud) {
     }
     uintptr_t node = 0;
     float rect[4]{};
-    const bool valid = g_rect_fn && game_read(reinterpret_cast<const uint8_t*>(widget) + L.node, &node) &&
+    const bool valid = g_rect_ready && game_read(reinterpret_cast<const uint8_t*>(widget) + L.node, &node) &&
         node && game_node_rect(node, rect);
     if (!valid || !std::isfinite(rect[0]) || !std::isfinite(rect[1]) ||
         !std::isfinite(rect[2]) || !std::isfinite(rect[3]) ||
@@ -780,17 +775,23 @@ void pad_keyboard(void* widget, const void* label, bool hud) {
 }
 
 // TextInputProcess returns &result in rax (MSVC hidden result pointer); every text field of the game passes through
-// here, so the hook hands that back even though none of today's 14 callers reads it.
-void* __fastcall hk_input(void* widget, void* result, const GameText* label, uint32_t mode) {
-    const uintptr_t caller = g_input.caller();
+// here, so before/after subscribers observe the HUD and Social chat call sites without touching the return value.
+void on_input_before(const kiln::gate::functions::chat::textInputProcess::BeforeEvent& ev) {
+    const uintptr_t caller = ev.caller();
     const bool hud = caller == g_hud_ret;
     const bool social = caller == g_social_ret;
     const bool scoped = hud || social;
-    if (scoped && g_pad_keyboard_on.load(std::memory_order_relaxed)) pad_keyboard(widget, label, hud);
-    if (scoped && g_completion_on.load(std::memory_order_relaxed)) completion_before(widget, hud);
+    if (scoped && g_pad_keyboard_on.load(std::memory_order_relaxed)) pad_keyboard(ev.widget, ev.label, hud);
+    if (scoped && g_completion_on.load(std::memory_order_relaxed)) completion_before(ev.widget, hud);
     if (g_history_on.load(std::memory_order_relaxed) && scoped)
-        history_before(widget, hud);
-    void* const out = g_input.call<void*>(widget, result, label, mode);
+        history_before(ev.widget, hud);
+}
+
+void on_input_after(const kiln::gate::functions::chat::textInputProcess::AfterEvent& ev) {
+    const uintptr_t caller = ev.caller();
+    const bool hud = caller == g_hud_ret;
+    const bool social = caller == g_social_ret;
+    const bool scoped = hud || social;
     if (hud && !g_hud_seen.exchange(true))
         logf(KILN_LOG_INFO, "ui: chat input probe: native HUD chat call observed (call-site confirmation)");
     else if (social && !g_social_seen.exchange(true))
@@ -798,8 +799,7 @@ void* __fastcall hk_input(void* widget, void* result, const GameText* label, uin
     if (scoped && (g_history_on.load(std::memory_order_relaxed) ||
                    g_completion_on.load(std::memory_order_relaxed) ||
                    g_diagnose_on.load(std::memory_order_relaxed)))
-        history_after(widget, result, hud);
-    return out;
+        history_after(ev.widget, ev.resultOut, hud);
 }
 
 bool cst(const char* name, int64_t* out) { return g_api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK; }
@@ -1277,8 +1277,11 @@ static void install_pad(bool history, bool completion) {
         return;
     }
     if (!history && !completion) return;  // nothing for the buttons to do
-    const bool keyboard = g_api->feature(KilnStr{"chat.ui.padkeyboard", sizeof("chat.ui.padkeyboard") - 1}) &&
-                          symbol("chatui/TextInputFocus", &g_focus_fn) && g_state_fn;
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = chat_input_gf_api();
+    g_focus_ready = g_api->feature(KilnStr{"chat.ui.padkeyboard", sizeof("chat.ui.padkeyboard") - 1}) &&
+                    gf::chat::textInputFocus::is_resolved(gf_api) && g_state_ready;
+    const bool keyboard = g_focus_ready;
     g_keys.pad_keyboard(keyboard);
     g_pad_keyboard_on.store(keyboard, std::memory_order_release);
     g_pad_on.store(true, std::memory_order_release);
@@ -1320,15 +1323,17 @@ bool chat_input_probe_install() {
              "stays the game's own");
         return false;
     }
-    uintptr_t input = 0;
-    if (!symbol("chatui/TextInputProcess", &input) ||
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = chat_input_gf_api();
+    if (!gf::chat::textInputProcess::is_resolved(gf_api) ||
         !symbol("chatui/HudInputReturn", &g_hud_ret) ||
         !symbol("chatui/SocialInputReturn", &g_social_ret) || g_hud_ret == g_social_ret) {
         logf(KILN_LOG_WARN, "ui: chat input probe requested, but scoped call sites were not resolved");
         return false;
     }
-    if ((history || completion || diag) && (!symbol("chatui/TextInputState", &g_state_fn) ||
-                              ((history || completion) && !symbol("chatui/EditSetText", &g_set_text_fn)))) {
+    g_state_ready = gf::chat::textInputState::is_resolved(gf_api);
+    g_set_text_ready = gf::chat::editSetText::is_resolved(gf_api);
+    if ((history || completion || diag) && (!g_state_ready || ((history || completion) && !g_set_text_ready))) {
         logf(KILN_LOG_WARN, "ui: chat history unavailable: edit state/replace symbols unresolved");
         return false;
     }
@@ -1336,8 +1341,8 @@ bool chat_input_probe_install() {
     // but never for basic history recall.
     bool geometry = false;
     if (completion || history) {
-        geometry = read_completion_layout() &&
-            symbol("ui/UiNodeRect", &g_rect_fn) &&
+        g_rect_ready = gf::ui::nodeRect::is_resolved(gf_api);
+        geometry = read_completion_layout() && g_rect_ready &&
             cst("ui/sys.frame_arg", &g_frame_arg) &&
             cst("ui/sys.viewport", &g_viewport) &&
             cst("ui/sys.px_per_unit", &g_ppu) &&
@@ -1352,10 +1357,22 @@ bool chat_input_probe_install() {
     }
     const bool search = history && geometry;
     if (!history && !completion && !diag && !probe) return false;
-    if (!g_input.install(g_api, g_owner, input, reinterpret_cast<void*>(&hk_input), "chatui/TextInputProcess")) {
-        logf(KILN_LOG_WARN, "ui: chat input hook unavailable: %s", g_input.error());
+    // Subscribe after before before so an in-flight call never runs before without after.
+    auto input_after = gf::chat::textInputProcess::after(gf_api, g_owner, &on_input_after, 0, 0, "chatui/TextInputProcess");
+    gf::Subscription input_before;
+    if (input_after) {
+        input_before = gf::chat::textInputProcess::before(gf_api, g_owner, &on_input_before, 0, 0, "chatui/TextInputProcess");
+    }
+    if (!input_after || !input_before) {
+        const KilnResult err = !input_after ? input_after.status() : input_before.status();
+        input_before.reset();
+        input_after.reset();
+        logf(KILN_LOG_WARN, "ui: chat input hook unavailable (%d)", static_cast<int>(err));
         return false;
     }
+    auto& subs = chat_input_subs();
+    subs.after = std::move(input_after);
+    subs.before = std::move(input_before);
     if (history || completion || diag) input_set_chat_sink(&kSink);
     install_pad(history, completion);
     g_keys.history(history);

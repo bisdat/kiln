@@ -17,16 +17,18 @@
 #include <atomic>
 #include <cstring>
 
-#include "kiln_hook.hpp"
+#include "game_functions/worldtables.g.h"
 #include "services/kiln_caps.h"
+#include "services/kiln_hooks.h"
 
 namespace kwt::preview {
 namespace {
 
+namespace gf = kiln::gate::functions;
+
 Layout g_l;
 std::atomic<bool> g_active{false};
 std::atomic<uint64_t> g_grown{0};
-kiln::MidHook2 g_size_hook, g_rotate_hook;
 uintptr_t g_size_site = 0, g_rotate_site = 0;
 
 // Kiln's allocator, in the game's allocator interface: an object whose first word is its function table. The game calls the
@@ -86,11 +88,12 @@ bool guarded_give(uintptr_t o, void* data, void* bits, uint64_t cells) {
 }
 
 // imul eax, r15d; cmp rax, [rcx + capacity]: eax holds X * Y, r15d Z, rcx the object.
-void on_size_check(KilnRegisters& r) {
+void on_size_check(const gf::worldtables::previewFill::tap_sizeCheck::Event& ev) {
     if (!g_active.load(std::memory_order_acquire)) return;
-    const uint64_t cells = static_cast<uint32_t>(static_cast<uint32_t>(r.rax) * static_cast<uint32_t>(r.r15));
+    const uint64_t cells = static_cast<uint32_t>(ev.xyCells * ev.zCells);
     const Room room = room_for(g_l, cells);
-    if (!room.cells || !r.rcx || !guarded_fresh(r.rcx)) return;
+    const uintptr_t obj = reinterpret_cast<uintptr_t>(ev.previewObj);
+    if (!room.cells || !obj || !guarded_fresh(obj)) return;
     void* data = _aligned_malloc(room.data_bytes, 16);
     void* bits = _aligned_malloc(room.bits_bytes, 16);
     if (!data || !bits) {
@@ -100,7 +103,7 @@ void on_size_check(KilnRegisters& r) {
     }
     std::memset(data, 0, room.data_bytes);
     std::memset(bits, 0, room.bits_bytes);
-    if (!guarded_give(r.rcx, data, bits, room.cells)) return;  // nothing of the object was readable a moment ago: left, not freed
+    if (!guarded_give(obj, data, bits, room.cells)) return;  // nothing of the object was readable a moment ago: left, not freed
     g_grown.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -115,10 +118,10 @@ bool guarded_rotate(uintptr_t slot) {
 }
 
 // After mov qword [rsp + rotate.allocator], 0: rdi holds the object's cell count.
-void on_rotate(KilnRegisters& r) {
+void on_rotate(const gf::worldtables::previewRotate::tap_rotateAllocator::Event& ev) {
     if (!g_active.load(std::memory_order_acquire)) return;
-    if (r.rdi <= static_cast<uint64_t>(g_l.inline_cap) || r.rdi > kMaxPreviewCells) return;
-    guarded_rotate(r.rsp + static_cast<uintptr_t>(g_l.rotate_allocator));
+    if (ev.cellCount <= static_cast<uint64_t>(g_l.inline_cap) || ev.cellCount > kMaxPreviewCells) return;
+    guarded_rotate(reinterpret_cast<uintptr_t>(ev.stackPtr) + static_cast<uintptr_t>(g_l.rotate_allocator));
 }
 
 KilnStr str(const char* s) { return {s, std::strlen(s)}; }
@@ -151,11 +154,12 @@ Probe probe(const KilnApi* api) {
             return p;
         }
     }
+    const KilnGateFunctionsApi* gf_api = gf::bound() ? gf::bound() : gf::bind_from(api);
     Layout l;
     const auto cst = [&](const char* name, int64_t& v) { return api->constant(str(name), &v) == KILN_OK; };
-    uintptr_t size_site = 0, rotate_site = 0;
-    if (!api->feature(str("worldtables.preview_layout")) || api->symbol(str("worldtables/PreviewSizeCheck"), &size_site) != KILN_OK || !size_site ||
-        api->symbol(str("worldtables/PreviewRotate"), &rotate_site) != KILN_OK || !rotate_site || !cst("worldtables/preview.data", l.data) ||
+    const uintptr_t size_site = gf::worldtables::previewFill::tap_sizeCheck::address(gf_api);
+    const uintptr_t rotate_site = gf::worldtables::previewRotate::tap_rotateAllocator::address(gf_api);
+    if (!api->feature(str("worldtables.preview_layout")) || !size_site || !rotate_site || !cst("worldtables/preview.data", l.data) ||
         !cst("worldtables/preview.count", l.count) || !cst("worldtables/preview.capacity", l.capacity) || !cst("worldtables/preview.allocator", l.allocator) ||
         !cst("worldtables/preview.inline", l.inline_data) || !cst("worldtables/preview.inline_cap", l.inline_cap) ||
         !cst("worldtables/preview.inline_bytes", l.inline_bytes) || !cst("worldtables/preview.bits", l.bits) ||
@@ -165,7 +169,7 @@ Probe probe(const KilnApi* api) {
         !cst("worldtables/alloc.free", l.free_slot) || !cst("worldtables/alloc.tag", l.tag))
         return p.reason = KILN_CAP_REASON_SYMBOL_MISSING, p.text = "the shape preview's code or layout was not found on this game build", p;
     if (std::string why = check(l); !why.empty()) return p.reason = KILN_CAP_REASON_SYMBOL_MISSING, p.text = why + " on this game build", p;
-    const KilnHooksApi* h = kiln::hooks_v2(api);
+    const auto* h = static_cast<const KilnHooksApi*>(api->service(str(KILN_HOOKS_SERVICE), KILN_HOOKS_VERSION));
     if (!h || h->header.size < offsetof(KilnHooksApi, code_state) + sizeof(h->code_state) || !h->code_state)
         return p.reason = KILN_CAP_REASON_SERVICE_OLDER, p.text = "kiln.hooks has no code_state", p;
     if (!g_active.load() && (!original(h, size_site, kSiteSpan) || !original(h, rotate_site, kSiteSpan)))
@@ -181,15 +185,23 @@ Probe probe(const KilnApi* api) {
 bool arm(const KilnApi* api, KilnOwner owner, std::string* why) {
     if (g_active.load()) return true;
     if (!g_size_site || !g_rotate_site || !check(g_l).empty()) return *why = "the shape preview was not probed", false;
+    const KilnGateFunctionsApi* gf_api = gf::bound() ? gf::bound() : gf::bind_from(api);
+    if (!gf_api) return *why = "kiln.gate.functions is unavailable", false;
     for (void*& f : g_table) f = reinterpret_cast<void*>(&none_fn);
     g_table[g_l.alloc_slot / 8] = reinterpret_cast<void*>(&alloc_fn);
     g_table[g_l.free_slot / 8] = reinterpret_cast<void*>(&free_fn);
-    if (!g_rotate_hook.install_checked(api, owner, g_rotate_site, &on_rotate, "worldtables/PreviewRotate"))
-        return *why = std::string("the rotation hook: ") + (g_rotate_hook.error() ? g_rotate_hook.error() : "refused"), false;
-    if (!g_size_hook.install_checked(api, owner, g_size_site, &on_size_check, "worldtables/PreviewSizeCheck")) {
-        g_rotate_hook.revoke();
-        return *why = std::string("the size-check hook: ") + (g_size_hook.error() ? g_size_hook.error() : "refused"), false;
+    gf::Subscription rotate_sub = gf::worldtables::previewRotate::tap_rotateAllocator::observe(
+        gf_api, owner, &on_rotate, 0, KILN_GF_SUB_CHECKED, "worldtables/PreviewRotate");
+    if (!rotate_sub)
+        return *why = "the rotation hook: refused (" + std::to_string(static_cast<int>(rotate_sub.status())) + ")", false;
+    gf::Subscription size_sub = gf::worldtables::previewFill::tap_sizeCheck::observe(
+        gf_api, owner, &on_size_check, 0, KILN_GF_SUB_CHECKED, "worldtables/PreviewSizeCheck");
+    if (!size_sub) {
+        rotate_sub.reset();
+        return *why = "the size-check hook: refused (" + std::to_string(static_cast<int>(size_sub.status())) + ")", false;
     }
+    (void)rotate_sub.detach();
+    (void)size_sub.detach();
     g_active.store(true, std::memory_order_release);
     return true;
 }

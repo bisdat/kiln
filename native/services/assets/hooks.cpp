@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder assets (the asset registry's back-end: the game's resource service, content reader and UI cache answer its served layers)
+// gate: raw-function KERNEL32.dll IAT patches and assets/ContentSubmit presence anchor
 // kiln.assets: hooks on the game's resource service, its content reader and the UI texture cache.
 // Evidence and layouts: docs/re/resources.md. Symbols: sigdb/symbols/{server,client}.d/assets.json.
 //
@@ -25,11 +26,13 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <deque>
 
 #include "assets.h"
+#include "game_functions/assets.g.h"
 #include "ioring_gate.h"
+#include "services/kiln_hooks.h"
 #include "vfx_preflight.h"
-#include "kiln_hook.hpp"
 
 namespace ka {
 
@@ -39,9 +42,10 @@ std::wstring g_container_path;
 
 namespace {
 
+namespace gf = kiln::gate::functions;
+
 struct Sym {
-    uintptr_t init = 0, by_key = 0, data = 0, key_of = 0, by_type = 0;
-    uintptr_t submit = 0, cmap = 0, io_create = 0, populate = 0;
+    uintptr_t submit = 0;
     int64_t populated = 0, uitex_res = 0, uitex_map = 0, free_count = 0;
 } Y;
 
@@ -50,17 +54,35 @@ std::string g_res_why, g_content_why, g_ui_why;
 int64_t g_kfc_header = 0x60, g_kfc_cmap = 0x30;
 int64_t g_kfc_reader = 0;  // sigdb assets/svc.reader: where S keeps the content reader (since 0.2.0-dev.32.16; 0: unknown)
 
-kiln::RawHook h_init, h_by_key, h_data, h_key_of, h_by_type, h_io_create, h_cmap, h_populate;
+struct AssetsSubs {
+    gf::Subscription init_after;
+    gf::Subscription by_key_before;
+    gf::Subscription data_before;
+    gf::Subscription key_of_before;
+    gf::Subscription by_type_after;
+    gf::Subscription cmap_after;
+    gf::Subscription io_create_before;
+    gf::Subscription io_create_after;
+    gf::Subscription populate_before;
+    gf::Subscription populate_after;
+};
+AssetsSubs& subs() {
+    static auto* s = new AssetsSubs;
+    return *s;
+}
 
-// ---- calls of the originals ----------------------------------------------------------------------------------
-uint32_t* orig_by_key(uint32_t* out, uintptr_t S, const uint8_t* key32) {
-    return h_by_key.call<uint32_t*>(out, S, key32);
-}
-DataSpan* orig_data(DataSpan* out, uintptr_t S, uint32_t h) { return h_data.call<DataSpan*>(out, S, h); }
-KeyOfResult* orig_key_of(KeyOfResult* out, uintptr_t S, uint32_t h) { return h_key_of.call<KeyOfResult*>(out, S, h); }
-TypeList* orig_by_type(TypeList* out, uintptr_t S, uint32_t type, uint32_t* opt) {
-    return h_by_type.call<TypeList*>(out, S, type, opt);
-}
+struct BoolGuard {
+    bool& flag;
+    bool prev;
+    explicit BoolGuard(bool& f) : flag(f), prev(f) { flag = true; }
+    ~BoolGuard() { flag = prev; }
+};
+
+thread_local bool tl_bypass_by_key = false;
+thread_local bool tl_bypass_data = false;
+thread_local bool tl_bypass_key_of = false;
+thread_local bool tl_bypass_by_type = false;
+thread_local bool tl_bypass_cmap = false;
 
 bool rd(uintptr_t a, void* out, size_t n) {
     __try {
@@ -96,9 +118,10 @@ void note_S(uintptr_t S) {
 }
 
 // ---- resources --------------------------------------------------------------------------------------------------
-char __fastcall hk_init(uintptr_t S, void* cfg) {
-    const char ok = h_init.call<char>(S, cfg);
-    if (ok) {
+void on_init_after(gf::assets::resourceInit::AfterEvent& ev) {
+    if (ev.cancelled()) return;
+    const auto S = reinterpret_cast<uintptr_t>(ev.store);
+    if (ev.result()) {
         if (store_note_resource_system(S)) {
             LOGI("assets: resource service %p initialized", reinterpret_cast<void*>(S));
             on_resource_system_ready(S);
@@ -106,58 +129,60 @@ char __fastcall hk_init(uintptr_t S, void* cfg) {
     } else {
         LOGW("assets: the game's resource service failed to initialize");
     }
-    return ok;
 }
 
-uint32_t* __fastcall hk_by_key(uint32_t* out, uintptr_t S, const uint8_t* key32) {
-    if (key32) {
+void on_by_key_before(gf::assets::resourceByKey::BeforeEvent& ev) {
+    if (tl_bypass_by_key) return;
+    if (ev.key32) {
         ReadGuard g;
         if (const ResView* v = g_res.load(std::memory_order_acquire); v && v->any_keys()) {
             Key k;
-            std::memcpy(&k, key32, sizeof k);
+            std::memcpy(&k, ev.key32, sizeof k);
             if (const Served* sv = v->key(k); sv && sv->is_new) {
-                *out = sv->handle;
-                return out;
+                *static_cast<uint32_t*>(ev.out) = sv->handle;
+                ev.cancel(ev.out);
+                return;
             }
         }
     }
-    return orig_by_key(out, S, key32);
 }
 
-DataSpan* __fastcall hk_data(DataSpan* out, uintptr_t S, uint32_t h) {
-    {
-        ReadGuard g;
-        if (const ResView* v = g_res.load(std::memory_order_acquire); v && v->any_handles()) {
-            if (const Served* sv = v->handle(h)) {
-                out->data = sv->data;  // the bytes are never freed
-                out->size = sv->size;
-                out->flags = 0x100000000ull;
-                return out;
-            }
-            if (h >= kSynthBase) {  // a synthetic handle whose resource was taken off: "not available", like the game
-                out->data = nullptr, out->size = 0, out->flags = 0;
-                return out;
-            }
+void on_data_before(gf::assets::resourceData::BeforeEvent& ev) {
+    if (tl_bypass_data) return;
+    auto* out = static_cast<DataSpan*>(ev.out);
+    ReadGuard g;
+    if (const ResView* v = g_res.load(std::memory_order_acquire); v && v->any_handles()) {
+        if (const Served* sv = v->handle(ev.handle)) {
+            out->data = sv->data;  // the bytes are never freed
+            out->size = sv->size;
+            out->flags = 0x100000000ull;
+            ev.cancel(ev.out);
+            return;
+        }
+        if (ev.handle >= kSynthBase) {  // a synthetic handle whose resource was taken off: "not available", like the game
+            out->data = nullptr, out->size = 0, out->flags = 0;
+            ev.cancel(ev.out);
+            return;
         }
     }
-    return orig_data(out, S, h);
 }
 
-KeyOfResult* __fastcall hk_key_of(KeyOfResult* out, uintptr_t S, uint32_t h) {
-    if (h >= kSynthBase) {
+void on_key_of_before(gf::assets::resourceKeyOf::BeforeEvent& ev) {
+    if (tl_bypass_key_of) return;
+    if (ev.handle >= kSynthBase) {
         ReadGuard g;
         if (const ResView* v = g_res.load(std::memory_order_acquire)) {
+            auto* out = static_cast<KeyOfResult*>(ev.out);
             std::memset(out, 0, sizeof *out);
-            if (const Key* k = v->synth(h)) std::memcpy(out->key, k, sizeof(Key));
+            if (const Key* k = v->synth(ev.handle)) std::memcpy(out->key, k, sizeof(Key));
             else out->error = 0x12;
-            return out;
+            ev.cancel(ev.out);
+            return;
         }
     }
-    return orig_key_of(out, S, h);
 }
 
-TypeList* __fastcall hk_by_type(TypeList* out, uintptr_t S, uint32_t type, uint32_t* opt) {
-    TypeList* r = orig_by_type(out, S, type, opt);
+void merge_by_type_out(TypeList* out, uint32_t type) {
     if (type == kVfxType) {
         // Other loaders may change their enumeration without changing our snapshot generation. Recheck the
         // actual originals on every VFX enumeration, and preserve them if we cannot safely add our keys.
@@ -166,7 +191,7 @@ TypeList* __fastcall hk_by_type(TypeList* out, uintptr_t S, uint32_t type, uint3
         {
             ReadGuard g;
             const ResView* s = g_res.load(std::memory_order_acquire);
-            if (!s || !s->any_new()) return r;
+            if (!s || !s->any_new()) return;
             std::vector<Key> original, added, merged;
             try {
                 s->new_keys(type, &added);
@@ -179,13 +204,13 @@ TypeList* __fastcall hk_by_type(TypeList* out, uintptr_t S, uint32_t type, uint3
                     if (auto it = s->merged.find(type); it != s->merged.end() && s->vfx_capacity == capacity && s->vfx_original == original) {
                         out->keys = it->second->data();
                         out->count = it->second->size() / 32;
-                        return r;
+                        return;
                     }
                     if (!vfx_merge(original, added, capacity, &merged)) {
                         why = "actual merged VFX enumeration exceeds capacity";
                         vfx_omitted(*s, added, merged, &omitted);
                     }
-                    if (added.empty() && original.size() == merged.size()) return r;
+                    if (added.empty() && original.size() == merged.size()) return;
                     auto v = std::make_unique<std::vector<uint8_t>>(merged.size() * 32, 0);
                     for (size_t i = 0; i < merged.size(); ++i) std::memcpy(v->data() + i * 32, &merged[i], sizeof(Key));
                     s->merged[type] = v.get();
@@ -203,17 +228,17 @@ TypeList* __fastcall hk_by_type(TypeList* out, uintptr_t S, uint32_t type, uint3
         }
         // Taking the store lock inside the reader/merged mutex can deadlock a snapshot publisher.
         if (why) report_vfx_omissions(omitted, why);
-        return r;
+        return;
     }
     ReadGuard g;
     const ResView* s = g_res.load(std::memory_order_acquire);
-    if (!s || !s->any_new()) return r;
+    if (!s || !s->any_new()) return;
     std::lock_guard lock(s->merged_mu);
     auto mit = s->merged.find(type);
     if (mit == s->merged.end()) {
         std::vector<Key> added;
         s->new_keys(type, &added);
-        if (added.empty()) return r;
+        if (added.empty()) return;
         auto* v = new std::vector<uint8_t>();  // the game keeps the list it is given: never freed
         const uint64_t n = out->keys ? out->count : 0;
         v->resize((n + added.size()) * 32);
@@ -228,7 +253,12 @@ TypeList* __fastcall hk_by_type(TypeList* out, uintptr_t S, uint32_t type, uint3
     out->zero = 0;
     out->keys = mit->second->data();
     out->count = mit->second->size() / 32;
-    return out;
+}
+
+void on_by_type_after(gf::assets::resourcesByType::AfterEvent& ev) {
+    if (tl_bypass_by_type || ev.cancelled()) return;
+    merge_by_type_out(static_cast<TypeList*>(ev.out), ev.typeHash);
+    ev.set_result(ev.out);
 }
 
 // ---- content: the merged content map -----------------------------------------------------------------------------
@@ -359,27 +389,35 @@ void note_game_map(const void* game, uintptr_t reader) {
     }
 }
 
-const void* __fastcall hk_cmap(uintptr_t reader) {
-    const void* game = h_cmap.call<const void*>(reader);
+void on_cmap_after(gf::assets::kfcContentMap::AfterEvent& ev) {
+    if (tl_bypass_cmap || ev.cancelled()) return;
+    const void* game = ev.result();
+    const auto reader = reinterpret_cast<uintptr_t>(ev.reader);
     if (!g_game_map.load(std::memory_order_relaxed)) note_game_map(game, reader);
     ReadGuard g;
     const ContentSnap* cs = g_content.load(std::memory_order_acquire);
-    if (!cs || cs->entries.empty() || g_container_index == 0xFFFF) return game;
+    if (!cs || cs->entries.empty() || g_container_index == 0xFFFF) return;
     const Merged* m = g_merged.load(std::memory_order_acquire);
-    if (m && m->gen == cs->gen && m->src == game) return m->map;
+    if (m && m->gen == cs->gen && m->src == game) {
+        ev.set_result(m->map);
+        return;
+    }
     std::lock_guard lock(g_merge_mu);
     m = g_merged.load(std::memory_order_acquire);
     cs = g_content.load(std::memory_order_acquire);
-    if (m && m->gen == cs->gen && m->src == game) return m->map;
+    if (m && m->gen == cs->gen && m->src == game) {
+        ev.set_result(m->map);
+        return;
+    }
     MapView v;
-    if (!view_map(game, &v)) return game;
+    if (!view_map(game, &v)) return;
     const uint8_t* built = build_merged(v, *cs);
-    if (!built) return game;
+    if (!built) return;
     auto* nm = new Merged{cs->gen, game, built};  // the old ones stay valid: a reader may still use them
     g_merged.store(nm, std::memory_order_release);
     LOGI("assets: content map rebuilt: %u game blobs + %zu Kiln entries (generation %llu)", v.nk, cs->entries.size(),
          static_cast<unsigned long long>(cs->gen));
-    return built;
+    ev.set_result(built);
 }
 
 // ---- content: the async IO queue and Kiln's container --------------------------------------------------------------
@@ -395,32 +433,52 @@ struct IoCfg {
 std::string g_container_utf8;
 std::vector<std::string> g_game_containers;
 
-void* __fastcall hk_io_create(void* platform, IoCfg* cfg) {
+struct IoCreateCtx {
+    void* cfg = nullptr;
+    IoPath* old_paths = nullptr;
+    uint64_t old_count = 0;
+    std::vector<IoPath> paths;
+};
+thread_local std::deque<IoCreateCtx> tl_io_create;
+
+void on_io_create_before(gf::assets::asyncIoCreate::BeforeEvent& ev) {
+    auto* cfg = static_cast<IoCfg*>(ev.cfg);
     // Only the resource service's queue lists the kfc containers (paths ending in _000.dat ...).
     bool kfc = false;
     if (cfg && cfg->paths && cfg->count > 0 && cfg->count < 4096 && !g_container_utf8.empty()) {
         std::string first(cfg->paths[0].ptr, cfg->paths[0].len);
         kfc = first.size() > 8 && first.compare(first.size() - 8, 8, "_000.dat") == 0;
     }
-    if (!kfc) return h_io_create.call<void*>(platform, cfg);
+    if (!kfc) return;
     g_game_containers.clear();
     for (uint64_t i = 0; i < cfg->count; ++i) g_game_containers.emplace_back(cfg->paths[i].ptr, cfg->paths[i].len);
-    std::vector<IoPath> paths(cfg->paths, cfg->paths + cfg->count);
-    paths.push_back({g_container_utf8.c_str(), g_container_utf8.size()});
-    IoPath* old_paths = cfg->paths;
-    const uint64_t old_count = cfg->count;
-    cfg->paths = paths.data();
-    cfg->count = paths.size();
-    g_container_index = static_cast<uint16_t>(old_count);
-    void* q = h_io_create.call<void*>(platform, cfg);
-    cfg->paths = old_paths;
-    cfg->count = old_count;
+    auto& ctx = tl_io_create.emplace_back();
+    ctx.cfg = ev.cfg;
+    ctx.paths.assign(cfg->paths, cfg->paths + cfg->count);
+    ctx.paths.push_back({g_container_utf8.c_str(), g_container_utf8.size()});
+    ctx.old_paths = cfg->paths;
+    ctx.old_count = cfg->count;
+    cfg->paths = ctx.paths.data();
+    cfg->count = ctx.paths.size();
+    g_container_index = static_cast<uint16_t>(ctx.old_count);
+}
+
+void on_io_create_after(gf::assets::asyncIoCreate::AfterEvent& ev) {
+    if (tl_io_create.empty() || tl_io_create.back().cfg != ev.cfg) return;
+    IoCreateCtx ctx = std::move(tl_io_create.back());
+    tl_io_create.pop_back();
+    auto* cfg = static_cast<IoCfg*>(ev.cfg);
+    const uint64_t old_count = ctx.old_count;
+    if (cfg) {
+        cfg->paths = ctx.old_paths;
+        cfg->count = old_count;
+    }
+    if (ev.cancelled()) return;
+    void* q = ev.result();
     if (!q) {
-        // Kiln's container broke the queue (should not happen: an empty file opens like the game's empty ones). Try
-        // again without it so the game still starts.
         g_container_index = 0xFFFF;
         LOGE("assets: the async IO queue refused Kiln's container; content blobs are off");
-        return h_io_create.call<void*>(platform, cfg);
+        return;
     }
     LOGI("assets: async IO queue %p: %llu game container(s) + Kiln's as #%u (%s)", q,
          static_cast<unsigned long long>(old_count), g_container_index, g_container_utf8.c_str());
@@ -431,7 +489,6 @@ void* __fastcall hk_io_create(void* platform, IoCfg* cfg) {
         LOGW("assets: Kiln's container did not join the async IO queue's completion port: the game reads it another way (the "
              "Windows 11 I/O ring?), so the blobs Kiln serves (mods' models, materials, VFX) cannot be read; the game's "
              "--disable-ioring launch option makes it use the queue Kiln serves");
-    return q;
 }
 
 // IAT hooks: only the one file handle of Kiln's container is answered; everything else passes through.
@@ -583,7 +640,15 @@ std::atomic<uintptr_t> g_ui_cache{0};
 std::atomic<bool> g_room_warned{false};
 std::atomic<uint64_t> g_populates{0};
 
-void __fastcall hk_populate(uintptr_t cache) {
+struct PopulateCtx {
+    void* cache = nullptr;
+    bool was = false;
+    uint64_t want = 0;
+};
+thread_local std::vector<PopulateCtx> tl_populate;
+
+void on_populate_before(gf::assets::uiTexturePopulate::BeforeEvent& ev) {
+    const auto cache = reinterpret_cast<uintptr_t>(ev.cache);
     if (g_ui_cache.exchange(cache) != cache) LOGI("assets: UI texture cache %p", reinterpret_cast<void*>(cache));
     auto* flag = reinterpret_cast<volatile uint8_t*>(cache + Y.populated);
     const uint64_t want = g_icon_want.load();
@@ -596,11 +661,19 @@ void __fastcall hk_populate(uintptr_t cache) {
                  static_cast<unsigned long long>(free_entries));
         }
     }
-    const bool was = *flag != 0;
-    h_populate.call<void>(cache);
-    if (!was && *flag != 0) {
+    tl_populate.push_back(PopulateCtx{ev.cache, *flag != 0, want});
+}
+
+void on_populate_after(gf::assets::uiTexturePopulate::AfterEvent& ev) {
+    if (tl_populate.empty() || tl_populate.back().cache != ev.cache) return;
+    const PopulateCtx ctx = tl_populate.back();
+    tl_populate.pop_back();
+    if (ev.cancelled()) return;
+    const auto cache = reinterpret_cast<uintptr_t>(ev.cache);
+    auto* flag = reinterpret_cast<volatile uint8_t*>(cache + Y.populated);
+    if (!ctx.was && *flag != 0) {
         g_populates.fetch_add(1);
-        icons_after_populate(want);
+        icons_after_populate(ctx.want);
     }
 }
 
@@ -616,14 +689,28 @@ bool cst(const char* name, int64_t* out, std::string* why) {
 }
 bool feat(const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); }
 
-template <class F>
-bool hook(kiln::RawHook& h, uintptr_t at, F fn, const char* what, std::string* why) {
-    const std::string label = std::string("assets/") + what;  // the sigdb symbol name
-    if (!h.install(g_api, g_self, at, reinterpret_cast<void*>(fn), label.c_str())) {
-        *why += std::string(*why->c_str() ? ", " : "") + "hook " + what;
-        return false;
+bool resolved_fn(bool ok, const char* name, std::string* why) {
+    if (ok) return true;
+    *why += std::string(*why->c_str() ? ", " : "") + name;
+    return false;
+}
+
+bool read_original_bytes(uintptr_t addr, void* out, size_t size) {
+    if (!addr) return false;
+    const auto* hooks = static_cast<const KilnHooksApi*>(
+        g_api->service(KilnStr{KILN_HOOKS_SERVICE, sizeof(KILN_HOOKS_SERVICE) - 1}, 2));
+    if (hooks && hooks->header.size >= offsetof(KilnHooksApi, read_original) + sizeof(hooks->read_original) &&
+        hooks->read_original && hooks->read_original(addr, out, size) == KILN_OK) {
+        return true;
     }
-    return true;
+    return rd(addr, out, size);
+}
+
+bool sub_install(gf::Subscription& dst, gf::Subscription sub, const char* what, std::string* why) {
+    dst = std::move(sub);
+    if (dst) return true;
+    *why += std::string(*why->c_str() ? ", " : "") + "hook " + what;
+    return false;
 }
 
 }  // namespace
@@ -634,32 +721,23 @@ uint32_t game_handle(uintptr_t S, const Key& k) {
     alignas(16) uint8_t key32[32] = {};
     std::memcpy(key32, &k, sizeof k);
     uint32_t out = 0;
-    __try {
-        orig_by_key(&out, S, key32);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
+    BoolGuard bypass(tl_bypass_by_key);
+    if (!gf::assets::resourceByKey::call(g_self, &out, reinterpret_cast<void*>(S), key32).ok()) return 0;
     return out;
 }
 
 bool game_data(uintptr_t S, uint32_t handle, DataSpan* out) {
     if (!g_res_on || !S || !handle) return false;
-    __try {
-        orig_data(out, S, handle);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    BoolGuard bypass(tl_bypass_data);
+    if (!gf::assets::resourceData::call(g_self, out, reinterpret_cast<void*>(S), handle).ok()) return false;
     return out->data != nullptr;
 }
 
 bool game_type_list(uintptr_t S, uint32_t type, const uint8_t** keys, uint64_t* count) {
     if (!g_res_on || !S) return false;
     TypeList r{};
-    __try {
-        orig_by_type(&r, S, type, nullptr);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    BoolGuard bypass(tl_bypass_by_type);
+    if (!gf::assets::resourcesByType::call(g_self, &r, reinterpret_cast<void*>(S), type, nullptr).ok()) return false;
     *keys = r.keys;
     *count = r.keys ? r.count : 0;
     return r.error == 0;
@@ -674,11 +752,8 @@ bool game_vfx_keys(uintptr_t S, std::vector<Key>* out) {
 bool game_key_of(uintptr_t S, uint32_t handle, Key* out) {
     if (!g_res_on || !S || !handle) return false;
     KeyOfResult r{};
-    __try {
-        orig_key_of(&r, S, handle);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    BoolGuard bypass(tl_bypass_key_of);
+    if (!gf::assets::resourceKeyOf::call(g_self, &r, reinterpret_cast<void*>(S), handle).ok()) return false;
     if (r.error) return false;
     std::memcpy(out, r.key, sizeof(Key));
     return true;
@@ -694,7 +769,9 @@ bool game_blob_find(const HashK& h, GameBlob* out, bool lazy) {
         const uintptr_t S = g_S.load();
         uintptr_t reader = 0;
         if (S && g_kfc_reader > 0 && rd(S + static_cast<uintptr_t>(g_kfc_reader), &reader, sizeof reader) && reader) {
-            m = h_cmap.call<const void*>(reader);
+            BoolGuard bypass(tl_bypass_cmap);
+            const auto res = gf::assets::kfcContentMap::call(g_self, reinterpret_cast<void*>(reader));
+            m = res.ok() ? res.value : nullptr;
             note_game_map(m, 0);
             m = g_game_map.load();
         }
@@ -803,13 +880,25 @@ bool install_resource_hooks(std::string* why) {
         *why = w;
         return false;
     }
-    bool ok = sym("assets/ResourceInit", &Y.init, &w) & sym("assets/ResourceByKey", &Y.by_key, &w) &
-              sym("assets/ResourceData", &Y.data, &w) & sym("assets/ResourceKeyOf", &Y.key_of, &w) &
-              sym("assets/ResourcesByType", &Y.by_type, &w);
+    bool ok = resolved_fn(gf::assets::resourceInit::is_resolved(), "assets/ResourceInit", &w) &
+              resolved_fn(gf::assets::resourceByKey::is_resolved(), "assets/ResourceByKey", &w) &
+              resolved_fn(gf::assets::resourceData::is_resolved(), "assets/ResourceData", &w) &
+              resolved_fn(gf::assets::resourceKeyOf::is_resolved(), "assets/ResourceKeyOf", &w) &
+              resolved_fn(gf::assets::resourcesByType::is_resolved(), "assets/ResourcesByType", &w);
     if (ok) {
-        ok = hook(h_by_key, Y.by_key, &hk_by_key, "ResourceByKey", &w) && hook(h_data, Y.data, &hk_data, "ResourceData", &w) &&
-             hook(h_key_of, Y.key_of, &hk_key_of, "ResourceKeyOf", &w) &&
-             hook(h_by_type, Y.by_type, &hk_by_type, "ResourcesByType", &w) && hook(h_init, Y.init, &hk_init, "ResourceInit", &w);
+        auto& s = subs();
+        ok = sub_install(s.by_key_before, gf::assets::resourceByKey::before(g_self, &on_by_key_before, 0, 0, "assets/ResourceByKey"), "ResourceByKey", &w) &&
+             sub_install(s.data_before, gf::assets::resourceData::before(g_self, &on_data_before, 0, 0, "assets/ResourceData"), "ResourceData", &w) &&
+             sub_install(s.key_of_before, gf::assets::resourceKeyOf::before(g_self, &on_key_of_before, 0, 0, "assets/ResourceKeyOf"), "ResourceKeyOf", &w) &&
+             sub_install(s.by_type_after, gf::assets::resourcesByType::after(g_self, &on_by_type_after, 0, 0, "assets/ResourcesByType"), "ResourcesByType", &w) &&
+             sub_install(s.init_after, gf::assets::resourceInit::after(g_self, &on_init_after, 0, 0, "assets/ResourceInit"), "ResourceInit", &w);
+        if (!ok) {
+            s.by_key_before.reset();
+            s.data_before.reset();
+            s.key_of_before.reset();
+            s.by_type_after.reset();
+            s.init_after.reset();
+        }
     }
     g_res_on = ok;
     *why = w;
@@ -828,12 +917,14 @@ bool install_content_hooks(std::string* why) {
         *why = w;
         return false;
     }
-    bool ok = sym("assets/ContentSubmit", &Y.submit, &w) & sym("assets/KfcContentMap", &Y.cmap, &w) &
-              sym("assets/AsyncIoCreate", &Y.io_create, &w);
+    bool ok = sym("assets/ContentSubmit", &Y.submit, &w) &
+              resolved_fn(gf::assets::kfcContentMap::is_resolved(), "assets/KfcContentMap", &w) &
+              resolved_fn(gf::assets::asyncIoCreate::is_resolved(), "assets/AsyncIoCreate", &w);
     if (ok) {
         // KfcContentMap must be the accessor Kiln reads: mov rax,[rcx+hdr]; add rax,map; ret
         uint8_t b[9] = {};
-        ok = rd(Y.cmap, b, sizeof b) && b[0] == 0x48 && b[1] == 0x8B && b[2] == 0x41 && b[4] == 0x48 && b[5] == 0x83 &&
+        const uintptr_t cmap_addr = gf::assets::kfcContentMap::address();
+        ok = read_original_bytes(cmap_addr, b, sizeof b) && b[0] == 0x48 && b[1] == 0x8B && b[2] == 0x41 && b[4] == 0x48 && b[5] == 0x83 &&
              b[6] == 0xC0 && b[8] == 0xC3;
         if (ok) {
             g_kfc_header = b[3], g_kfc_cmap = b[7];
@@ -880,7 +971,17 @@ bool install_content_hooks(std::string* why) {
         ok = a && b && c && g_CreateFileW && g_CreateIoCompletionPort && g_ReadFile;
         if (!ok) w = "import slots CreateFileW / CreateIoCompletionPort / ReadFile not found";
     }
-    if (ok) ok = hook(h_cmap, Y.cmap, &hk_cmap, "KfcContentMap", &w) && hook(h_io_create, Y.io_create, &hk_io_create, "AsyncIoCreate", &w);
+    if (ok) {
+        auto& s = subs();
+        ok = sub_install(s.cmap_after, gf::assets::kfcContentMap::after(g_self, &on_cmap_after, 0, 0, "assets/KfcContentMap"), "KfcContentMap", &w) &&
+             sub_install(s.io_create_after, gf::assets::asyncIoCreate::after(g_self, &on_io_create_after, 0, 0, "assets/AsyncIoCreate.after"), "AsyncIoCreate", &w) &&
+             sub_install(s.io_create_before, gf::assets::asyncIoCreate::before(g_self, &on_io_create_before, 0, 0, "assets/AsyncIoCreate.before"), "AsyncIoCreate", &w);
+        if (!ok) {
+            s.io_create_before.reset();
+            s.io_create_after.reset();
+            s.cmap_after.reset();
+        }
+    }
     // Only once Kiln serves its container (every hook above is in; a start whose content path is off keeps the game's I/O
     // ring), and before the game makes its async IO (GameFramework "AsyncIo", which runs after Kiln's boot): its I/O ring
     // lookups fail, so it reads through the three imports above (KR-KZRX). Without this slot the content path still runs;
@@ -926,9 +1027,18 @@ bool install_ui_hooks(std::string* why) {
         *why = w;
         return false;
     }
-    bool ok = sym("assets/UiTexturePopulate", &Y.populate, &w) & cst("assets/uitex.populated", &Y.populated, &w) &
+    bool ok = resolved_fn(gf::assets::uiTexturePopulate::is_resolved(), "assets/UiTexturePopulate", &w) &
+              cst("assets/uitex.populated", &Y.populated, &w) &
               cst("assets/uitex.free_count", &Y.free_count, &w) & cst("assets/uitex.map", &Y.uitex_map, &w);
-    if (ok) ok = hook(h_populate, Y.populate, &hk_populate, "UiTexturePopulate", &w);
+    if (ok) {
+        auto& s = subs();
+        ok = sub_install(s.populate_after, gf::assets::uiTexturePopulate::after(g_self, &on_populate_after, 0, 0, "assets/UiTexturePopulate.after"), "UiTexturePopulate", &w) &&
+             sub_install(s.populate_before, gf::assets::uiTexturePopulate::before(g_self, &on_populate_before, 0, 0, "assets/UiTexturePopulate.before"), "UiTexturePopulate", &w);
+        if (!ok) {
+            s.populate_before.reset();
+            s.populate_after.reset();
+        }
+    }
     g_ui_on = ok;
     *why = w;
     return ok;

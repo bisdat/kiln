@@ -31,14 +31,20 @@
 #include <cstring>
 
 #include "creative.h"
-#include "game_bits.h"
 #include "flight_math.h"
-#include "kiln_hook.hpp"
-#include "safetyhook.hpp"  // safetyhook::Context: the mid handlers' register view
+#include "game_bits.h"
+#include "game_functions/combat.g.h"
+#include "game_functions/rules.g.h"
+#include "game_functions/world.g.h"
 #include "services/kiln_client.h"
 
 namespace kiln_rules_flight {
 namespace {
+
+namespace gf = kiln::gate::functions;
+using StateTap = gf::rules::locomotionState::tap_locoStateWrite;
+using FlightGravTap = gf::rules::gravityApplyVelocityActor::tap_flightGravity;
+namespace MoverFn = gf::rules::flightMover;
 
 const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
@@ -53,24 +59,16 @@ void logf(int level, const char* fmt, ...) {
     if (n > 0) kiln_rules_bridge::log(level, b);
 }
 
-template <typename F>
-bool sym(const char* name, F* out) {
-    uintptr_t a = 0;
-    if (g_api->symbol(KilnStr{name, std::strlen(name)}, &a) != KILN_OK || !a) return false;
-    *out = reinterpret_cast<F>(a);
-    return true;
-}
 bool cst(const char* name, int64_t* out) { return g_api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK; }
 bool feat(const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); }
 
-using CurrentEntityIdFn = uint32_t*(__fastcall*)(void* ctx, uint32_t* out);
-using ActorStateTestFn = bool(__fastcall*)(void* actor, uint8_t flag);
-using MoverFn = void(__fastcall*)(uint8_t* it);
-
-CurrentEntityIdFn g_entity_of = nullptr;
-ActorStateTestFn g_actor_state = nullptr;
-kiln::MidHook2 h_state, h_grav;
-kiln::RawHook h_mover;
+struct Subs {
+    gf::Subscription state;
+    gf::Subscription grav;
+    gf::Subscription mover_before;
+    gf::Subscription mover_after;
+};
+Subs& g_subs = *new Subs();
 
 struct Layout {
     int64_t loco_actor = 0;    // locomotion_state: the Actor slot, rsp + (int8)
@@ -234,23 +232,36 @@ bool flight_possible() {
 // the local player's for the local player. The locomotion programs' contexts do not tell the worlds apart; they need
 // not: per-entity rules exist only where a server world runs (a dedicated server, a hosting game, where the host's
 // prediction sees the same values).
-bool rules_for(void* ctx, uint32_t* entity, KilnRulesPlayer* out) {
+bool rules_for(void* ctx, uint32_t* entity, KilnRulesPlayer* out, bool* faulted = nullptr) {
     *entity = 0;
     if (!ctx) return false;
-    g_entity_of(ctx, entity);
+    const auto res = gf::world::currentEntityId::call(g_owner, ctx, entity);
+    if (!res.ok()) {
+        if (res.status == KILN_GF_ERR_FAULTED) {
+            if (faulted) *faulted = true;
+            else S.faults.fetch_add(1, std::memory_order_relaxed);
+        }
+        return false;
+    }
     const uint32_t e = *entity;
     if (e == 0) return false;
     if (kiln_rules_bridge::may_have_rules(e) && kiln_rules_bridge::rules_of(e, out)) return true;
     return e == g_local_player.load(std::memory_order_relaxed) && kiln_rules_bridge::local_rules(out);
 }
 
+bool actor_flag(void* actor, uint8_t flag) {
+    const auto res = gf::combat::actorStateTest::call(g_owner, actor, flag);
+    if (res.status == KILN_GF_ERR_FAULTED) S.faults.fetch_add(1, std::memory_order_relaxed);
+    return res.ok() && res.value;
+}
+
 flight_math::Actor actor_of(void* actor) {
     flight_math::Actor a;
-    a.grounded = g_actor_state(actor, kGrounded);
-    a.dead = g_actor_state(actor, kDead);
-    a.gliding = g_actor_state(actor, kHangGliding);
-    a.water = g_actor_state(actor, kFloating) || g_actor_state(actor, kUnderWater);
-    a.climbing = g_actor_state(actor, kClimbing) || g_actor_state(actor, kAttached);
+    a.grounded = actor_flag(actor, kGrounded);
+    a.dead = actor_flag(actor, kDead);
+    a.gliding = actor_flag(actor, kHangGliding);
+    a.water = actor_flag(actor, kFloating) || actor_flag(actor, kUnderWater);
+    a.climbing = actor_flag(actor, kClimbing) || actor_flag(actor, kAttached);
     // Building-area eligibility is authored in the server snapshot, never inferred from the forced actor zone bit.
     return a;
 }
@@ -262,18 +273,18 @@ bool noclip(const KilnRulesPlayer& r) { return (r.flags & KILN_RULES_NOCLIP) != 
 bool base_only(const KilnRulesPlayer& r) { return (r.flags & KILN_RULES_FLIGHT_BASE_ONLY) != 0; }
 
 // ---- the state, right after LocoNextState ----
-void state_body(safetyhook::Context& c) {
+void state_body(StateTap::ModifyEvent& ev) {
     if (!flight_possible()) return;
-    auto* dyn = *reinterpret_cast<uint8_t**>(c.rbp + static_cast<int8_t>(L.loco_dynloco));
-    void* actor = *reinterpret_cast<void**>(c.rsp + static_cast<uint8_t>(L.loco_actor));
+    auto* dyn = *reinterpret_cast<uint8_t**>(reinterpret_cast<uintptr_t>(ev.frameBase) + static_cast<int8_t>(L.loco_dynloco));
+    void* actor = *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(ev.stackPtr) + static_cast<uint8_t>(L.loco_actor));
     if (!dyn || !actor) return;
     const uint8_t cur = dyn[L.loco_state];
     if (cur != flight_math::kBuildingFlying && (kiln_rules_creative::idle() ||
         !(kiln_rules_bridge::flags_seen() & kFlies))) return;
-    const uint8_t game = static_cast<uint8_t>(c.rax & 0xff);
+    const uint8_t game = ev.nextState;
     uint32_t e = 0;
     KilnRulesPlayer r{};
-    const bool has = rules_for(reinterpret_cast<void*>(c.rsi), &e, &r);
+    const bool has = rules_for(ev.programCtx, &e, &r);
     const bool was_ours = owned(e, dyn, cur == flight_math::kBuildingFlying);
     const bool enabled = has && armed(r) && !kiln_rules_creative::idle();
     if (!enabled && !(cur == flight_math::kBuildingFlying && was_ours)) return;
@@ -291,24 +302,24 @@ void state_body(safetyhook::Context& c) {
     if (next == flight_math::kBuildingFlying) S.takeoffs.fetch_add(1, std::memory_order_relaxed);
     else if (next == flight_math::kWalking) S.landings.fetch_add(1, std::memory_order_relaxed);
     else S.ends.fetch_add(1, std::memory_order_relaxed);
-    c.rax = (c.rax & ~uintptr_t{0xff}) | next;
+    ev.nextState = next;
 }
 
 // ---- gravity, after the strength is chosen and the step's time read ----
-void grav_body(safetyhook::Context& c) {
-    if (kiln_rules_creative::idle() || c.xmm6.f32[0] == 0.0f || !(kiln_rules_bridge::flags_seen() & kFlies)) return;
+void grav_body(FlightGravTap::ModifyEvent& ev) {
+    if (kiln_rules_creative::idle() || ev.gravity == 0.0f || !(kiln_rules_bridge::flags_seen() & kFlies)) return;
     uint32_t e = 0;
     KilnRulesPlayer r{};
-    if (!rules_for(reinterpret_cast<void*>(c.rdi), &e, &r) || !armed(r)) return;
-    void* actor = *reinterpret_cast<void**>(c.rbp + static_cast<int8_t>(L.grav_actor));
+    if (!rules_for(ev.programCtx, &e, &r) || !armed(r)) return;
+    void* actor = *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(ev.frameBase) + static_cast<int8_t>(L.grav_actor));
     if (!actor) return;
     const auto a = actor_of(actor);
     if (!flight_math::allowed_noclip(noclip(r), a) && !flight_math::allowed(flight(r), base_only(r), a)) return;
-    c.xmm6.f32[0] = 0.0f;
+    ev.gravity = 0.0f;
 }
 
 // ---- the vertical input, before the BuildingFlying mover ----
-// True when Kiln steers this character's flight: the mover then runs with the default row pinned (hk_mover).
+// True when Kiln steers this character's flight: the mover then runs with the default row pinned (hk_mover_before/after).
 bool mover_pre(uint8_t* it) {
     if (kiln_rules_creative::idle() || !(kiln_rules_bridge::flags_seen() & kFlies)) return false;
     void* ctx = *reinterpret_cast<void**>(it);
@@ -327,16 +338,21 @@ bool mover_pre(uint8_t* it) {
     return true;
 }
 
-template <void (*Body)(safetyhook::Context&)>
-void mid_guarded(safetyhook::Context& c) {
+void hk_state(StateTap::ModifyEvent& ev) {
     __try {
-        Body(c);
+        state_body(ev);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         S.faults.fetch_add(1, std::memory_order_relaxed);
     }
 }
-void hk_state(safetyhook::Context& c) { mid_guarded<state_body>(c); }
-void hk_grav(safetyhook::Context& c) { mid_guarded<grav_body>(c); }
+
+void hk_grav(FlightGravTap::ModifyEvent& ev) {
+    __try {
+        grav_body(ev);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        S.faults.fetch_add(1, std::memory_order_relaxed);
+    }
+}
 
 bool mover_guarded(uint8_t* it) {
     __try {
@@ -358,43 +374,54 @@ bool pin_guarded(uint8_t* it, uint8_t* rows, uint8_t** real) {
     return false;
 }
 
-void __fastcall hk_mover(uint8_t* it) {
+struct MoverFrame {
     alignas(16) uint8_t rows[flight_math::kPinnedBytes];
+    void* iterator = nullptr;
+    uint8_t** slot = nullptr;
     uint8_t* real = nullptr;
-    if (!it || !mover_guarded(it) || !pin_guarded(it, rows, &real)) {
-        h_mover.call<void>(it);
-        return;
-    }
-    // The iterator is locomotion_execution's own (on its stack, one per thread): the slot is put back however the call
-    // ends, and the mover reads it once, for the row only (rules_sigdb_test.py checks both exes).
-    auto** slot = reinterpret_cast<uint8_t**>(it + L.mover_locomotion);
-    *slot = rows;
+};
+constexpr int kMoverDepth = 8;
+thread_local MoverFrame t_mover_stack[kMoverDepth];
+thread_local int t_mover_depth = 0;
+
+void hk_mover_before(MoverFn::BeforeEvent& ev) {
+    if (t_mover_depth >= kMoverDepth) return;
+    auto* it = static_cast<uint8_t*>(ev.iterator);
+    MoverFrame& f = t_mover_stack[t_mover_depth];
+    f.iterator = nullptr;
+    f.slot = nullptr;
+    f.real = nullptr;
+    if (!it || !mover_guarded(it) || !pin_guarded(it, f.rows, &f.real)) return;
+    // The iterator is locomotion_execution's own (on its stack, one per thread): the slot is put back in after,
+    // and the mover reads it once, for the row only (rules_sigdb_test.py checks both exes).
+    f.iterator = ev.iterator;
+    f.slot = reinterpret_cast<uint8_t**>(it + L.mover_locomotion);
+    *f.slot = f.rows;
+    ++t_mover_depth;
     g_pinned.fetch_add(1, std::memory_order_relaxed);
-#ifdef KILN_RULES_HOST_TEST
-    try {
-        h_mover.call<void>(it);
-    } catch (...) {
-        *slot = real;
-        throw;
+}
+
+void hk_mover_after(MoverFn::AfterEvent& ev) {
+    if (t_mover_depth <= 0) return;
+    MoverFrame& f = t_mover_stack[t_mover_depth - 1];
+    if (f.iterator != ev.iterator) return;
+    --t_mover_depth;
+    if (f.slot) {
+        *f.slot = f.real;
+        f.slot = nullptr;
+        f.real = nullptr;
     }
-    *slot = real;
-#else
-    __try {
-        h_mover.call<void>(it);
-    } __finally {
-        *slot = real;
-    }
-#endif
+    f.iterator = nullptr;
 }
 
 }  // namespace
 
 // noclip.cpp: is `dyn` (an entity's DynamicLocomotion) in a flight Kiln started, and do `ctx`'s rules carry NoClip now.
-bool noclip_flight(void* ctx, const uint8_t* dyn, uint32_t* entity) {
+bool noclip_flight(void* ctx, const uint8_t* dyn, uint32_t* entity, bool* faulted) {
     if (kiln_rules_creative::idle() || !(kiln_rules_bridge::flags_seen() & KILN_RULES_NOCLIP)) return false;
-    if (!g_entity_of || dyn[L.loco_state] != flight_math::kBuildingFlying) return false;
+    if (!gf::world::currentEntityId::is_resolved() || dyn[L.loco_state] != flight_math::kBuildingFlying) return false;
     KilnRulesPlayer r{};
-    return rules_for(ctx, entity, &r) && noclip(r) && owned(*entity, dyn, true);
+    return rules_for(ctx, entity, &r, faulted) && noclip(r) && owned(*entity, dyn, true);
 }
 
 void forget_local() { g_local_player.store(0); }
@@ -467,16 +494,23 @@ void KILN_CALL client_pre(const KilnTickInfo*, void*) {
 uint32_t install(const KilnApi* api, KilnOwner owner, std::string& off) {
     g_api = api;
     g_owner = owner;
+    if (!gf::bound() && api) gf::bind_from(api);
+    g_subs.state.reset();
+    g_subs.grav.reset();
+    g_subs.mover_before.reset();
+    g_subs.mover_after.reset();
     g_client = static_cast<const KilnClientApi*>(
         api->service(KilnStr{KILN_CLIENT_SERVICE, sizeof(KILN_CLIENT_SERVICE) - 1}, KILN_CLIENT_VERSION));
     if (g_client && g_client->subscribe_tick) {
         KilnHandle handle = 0;
         g_client->subscribe_tick(0, KILN_TICK_PRE, &client_pre, nullptr, &handle);
     }
-    uintptr_t state_site = 0, grav_site = 0, mover = 0;
-    if (!(feat("rules.flight") && sym("rules/CurrentEntityId", &g_entity_of) && sym("rules/ActorStateTest", &g_actor_state) &&
-          sym("rules/LocoStateWrite", &state_site) && sym("rules/FlightGravity", &grav_site) && sym("rules/FlightMover", &mover) &&
-          cst("rules/loco.actor", &L.loco_actor) && cst("rules/loco.dynloco", &L.loco_dynloco) && cst("rules/loco.state", &L.loco_state) &&
+    const uintptr_t state_site = StateTap::address();
+    const uintptr_t grav_site = FlightGravTap::address();
+    const uintptr_t mover = MoverFn::address();
+    if (!(feat("rules.flight") && gf::world::currentEntityId::is_resolved() && gf::combat::actorStateTest::is_resolved() &&
+          state_site && grav_site && mover && cst("rules/loco.actor", &L.loco_actor) &&
+          cst("rules/loco.dynloco", &L.loco_dynloco) && cst("rules/loco.state", &L.loco_state) &&
           cst("rules/flight.grav_actor", &L.grav_actor) && cst("rules/flight.dynloco", &L.mover_dynloco) &&
           cst("rules/flight.actor", &L.mover_actor) && cst("rules/loco.player_input", &L.player_input) &&
           cst("rules/input.mask", &L.input_mask) && cst("rules/flight.locomotion", &L.mover_locomotion) &&
@@ -499,15 +533,17 @@ uint32_t install(const KilnApi* api, KilnOwner owner, std::string& off) {
         return 0;
     }
     // all three or none: a state without its gravity or input would leave a player stuck in the air
-    h_state.install(api, owner, state_site, &hk_state, "rules/LocoStateWrite");
-    h_grav.install(api, owner, grav_site, &hk_grav, "rules/FlightGravity");
-    h_mover.install(api, owner, mover, reinterpret_cast<void*>(&hk_mover), "rules/FlightMover");
-    if (!h_state || !h_grav || !h_mover) {
-        logf(KILN_LOG_ERROR, "character flight: hooking failed (state %d, gravity %d, mover %d); it stays off", bool(h_state),
-             bool(h_grav), bool(h_mover));
-        h_state = {};
-        h_grav = {};
-        h_mover = {};
+    g_subs.state = StateTap::modify(owner, &hk_state, 0, 0, "rules/LocoStateWrite");
+    g_subs.grav = FlightGravTap::modify(owner, &hk_grav, 0, 0, "rules/FlightGravity");
+    g_subs.mover_after = MoverFn::after(owner, &hk_mover_after, 0, 0, "rules/FlightMover");
+    if (g_subs.mover_after) g_subs.mover_before = MoverFn::before(owner, &hk_mover_before, 0, 0, "rules/FlightMover");
+    if (!g_subs.state || !g_subs.grav || !g_subs.mover_before || !g_subs.mover_after) {
+        logf(KILN_LOG_ERROR, "character flight: hooking failed (state %d, gravity %d, mover %d); it stays off",
+             bool(g_subs.state), bool(g_subs.grav), bool(g_subs.mover_before && g_subs.mover_after));
+        g_subs.state.reset();
+        g_subs.grav.reset();
+        g_subs.mover_before.reset();
+        g_subs.mover_after.reset();
         off += off.empty() ? "character flight (hook failed)" : ", character flight (hook failed)";
         return 0;
     }

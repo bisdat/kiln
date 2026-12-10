@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder event (kiln.repl: event:ReplMessage hook answers through the Gate's event writer; filters and tracking are behaviour hooks, D7)
+// gate: raw-function jump targets repl/ServerMachineFree, repl/ServerPlayerFree, repl/ClientMachineFree, repl/ClientPlayerFree for receive message drop
 // kiln.repl.net's message hooks and inject (kiln_repl.h message_hook / message_inject; the dossier's chapter 15 §4 M4
 // "Receive", "Send", "Inject"; DESIGN slice C2). The plain logic is msgcore.h (host-tested); this file is the glue:
 //   receive  mid hooks (kiln.hooks mid2) at the receive loops' dispatch sites, where rax holds the game channel: the
@@ -22,12 +23,12 @@
 #include <new>
 
 #include "../../core/src/hooks_protect_internal.h"
-#include "kiln_hook.hpp"
+#include "game_functions/net.g.h"
 #include "msgcore.h"
 #include "repl.h"
-#include "services/kiln_hooks.h"
 
 namespace repl {
+namespace gf = kiln::gate::functions;
 bool (*t_read_site)(uintptr_t, void*, size_t) = nullptr;
 namespace {
 
@@ -36,7 +37,6 @@ msg::HookEntry g_hooks[kMaxHooks];
 uint64_t g_serial = 0;
 std::mutex g_mu;  // registration (two threads in a hosted world)
 
-const KilnHooksApi* g_hooks_api = nullptr;
 const KilnHooksInternalApi* g_protect = nullptr;  // kiln.internal.hooks: the byte past each dispatch site (guard_site)
 // resolved; a side's receive also goes off for the process when its sites cannot take a 5-byte jump (apply_hooks, under
 // g_mu; t_message_hook and messages_caps read them on any world thread)
@@ -44,7 +44,15 @@ std::atomic<bool> g_recv_server{false}, g_recv_client{false};
 bool g_send = false, g_inject = false;
 msg::RxSite g_sites[4];   // server machine, server player, client machine, client player
 uintptr_t g_site_at[4] = {};
-KilnHandle g_mid[4] = {};
+struct MessageSubs {
+    gf::Subscription mid[4];
+    gf::Subscription alloc;
+    gf::Subscription commit;
+};
+MessageSubs& msg_subs() {
+    static auto* s = new MessageSubs;
+    return *s;
+}
 bool g_mid_in[4] = {};
 enum Guard : uint8_t { kGuardUntried = 0, kGuardOn, kGuardOff };
 Guard g_guard[4] = {};
@@ -66,10 +74,6 @@ struct AllocSpec {
     uint8_t explicit_size;
     uint8_t pad[7];
 };
-using AllocFn = AllocRes* (*)(AllocRes* out, uintptr_t session, uintptr_t socket, const AllocSpec* spec);
-using CommitFn = void (*)(uintptr_t session, uint64_t* handle);
-uintptr_t f_alloc = 0, f_commit = 0, f_abort = 0;
-kiln::RawHook h_alloc, h_commit;
 bool g_send_in = false;
 int64_t c_channel = -1, c_gs_sockets = -1, c_sockets_machines = -1, c_machine_stride = -1, c_machine_sockets = -1;
 int64_t c_rx_gs_register = -1, c_gs_records = -1, c_rec_stride = -1, c_rec_count = -1, c_rec_peer = -1;
@@ -143,6 +147,15 @@ uint8_t* scratch_push() {
 void scratch_pop() {
     if (t_stack) t_stack->pop();
 }
+struct ScratchGuard {
+    uint8_t* buf;
+    ScratchGuard() noexcept : buf(scratch_push()) {}
+    ~ScratchGuard() noexcept {
+        if (buf) scratch_pop();
+    }
+    ScratchGuard(const ScratchGuard&) = delete;
+    ScratchGuard& operator=(const ScratchGuard&) = delete;
+};
 
 uint8_t side_here() {
     uint8_t s = 0;
@@ -166,10 +179,10 @@ void refused_rewrite(uint32_t channel) {
              "(or the channel has no schema Kiln knows); the original was sent", channel);
 }
 
-AllocRes* d_alloc(AllocRes* out, uintptr_t session, uintptr_t socket, const AllocSpec* spec) {
-    AllocRes* r = h_alloc.original<AllocFn>()(out, session, socket, spec);
-    if (r) t_open.record(r, r->data, r->status, socket);
-    return r;
+void on_alloc_after(gf::net::sessionAlloc::AfterEvent& ev) {
+    if (ev.cancelled()) return;
+    auto* r = static_cast<AllocRes*>(ev.result());
+    if (r) t_open.record(r, r->data, r->status, reinterpret_cast<uintptr_t>(ev.socket));
 }
 
 // The socket's game channel and peer (msgcore's layout notes: kind +0, composed channel +4, peer index +8).
@@ -187,7 +200,9 @@ bool socket_info(uintptr_t socket, uint32_t* channel, uint8_t* player, uint32_t*
     }
 }
 
-void d_commit(uintptr_t session, uint64_t* handle) {
+void on_commit_before(gf::net::sessionCommit::BeforeEvent& ev) {
+    const uintptr_t session = reinterpret_cast<uintptr_t>(ev.session);
+    auto* handle = static_cast<uint64_t*>(ev.handle);
     AllocRes* res = handle ? reinterpret_cast<AllocRes*>(reinterpret_cast<uint8_t*>(handle) - offsetof(AllocRes, handle)) : nullptr;
     const uintptr_t socket = res ? t_open.take(res, res->data) : 0;
     uint32_t channel = 0, peer_index = 0;
@@ -200,59 +215,88 @@ void d_commit(uintptr_t session, uint64_t* handle) {
         if (sides & msg::kSideServer)
             peer = player ? send_player_peer(session, socket, channel, peer_index)
                           : peer_of(peer_index >= 16 ? peer_index - 16 : peer_index, nullptr);
-        uint8_t* original = scratch_push();
-        uint8_t* scratch = original ? scratch_push() : nullptr;
         msg::ChainResult cr{KILN_REPL_PASS, res->size, 0};  // too deep: the message goes on as it is
-        if (scratch) {
-            std::memcpy(original, res->data, res->size);
-            cr = msg::run_chain(g_hooks, kMaxHooks, sides, KILN_REPL_SEND, static_cast<uint8_t>(channel), peer, player, res->data, res->size,
-                                scratch, msg::kMaxMessage);
-            // review should 7: rewritten bytes leave only when the game's own decoder takes them as the channel's message
-            // (a vanilla client decodes them with the same code); otherwise the original goes out
-            if (cr.action == KILN_REPL_REWRITE) {
-                const char* schema = msg::send_schema(channel, sides);
-                if (!schema || !schema_check(schema, res->data, cr.length)) {
-                    std::memcpy(res->data, original, res->size);
-                    cr = msg::ChainResult{KILN_REPL_PASS, res->size, cr.calls};
-                    refused_rewrite(channel);
+        {
+            ScratchGuard original;
+            if (original.buf) {
+                ScratchGuard scratch;
+                if (scratch.buf) {
+                    std::memcpy(original.buf, res->data, res->size);
+                    cr = msg::run_chain(g_hooks, kMaxHooks, sides, KILN_REPL_SEND, static_cast<uint8_t>(channel), peer, player, res->data, res->size,
+                                        scratch.buf, msg::kMaxMessage);
+                    // review should 7: rewritten bytes leave only when the game's own decoder takes them as the channel's message
+                    // (a vanilla client decodes them with the same code); otherwise the original goes out
+                    if (cr.action == KILN_REPL_REWRITE) {
+                        const char* schema = msg::send_schema(channel, sides);
+                        if (!schema || !schema_check(schema, res->data, cr.length)) {
+                            std::memcpy(res->data, original.buf, res->size);
+                            cr = msg::ChainResult{KILN_REPL_PASS, res->size, cr.calls};
+                            refused_rewrite(channel);
+                        }
+                    }
                 }
             }
         }
-        if (scratch) scratch_pop();
-        if (original) scratch_pop();
         if (cr.action == KILN_REPL_DROP) {
-            reinterpret_cast<CommitFn>(f_abort)(session, handle);  // the message is not sent
+            gf::net::sessionAbort::call(g_owner, ev.session, ev.handle);  // the message is not sent
+            ev.cancel();
             return;
         }
         if (cr.action == KILN_REPL_REWRITE) res->size = cr.length;
     }
-    h_commit.original<CommitFn>()(session, handle);
 }
 
 // ---- receive: the dispatch sites ----
-void KILN_CALL mid_rx(KilnRegisters* r, void* user) {
-    const auto* site = static_cast<const msg::RxSite*>(user);
-    const uint32_t channel = static_cast<uint32_t>(r->rax);
+bool seh_rx_read(const KilnRegisters* r, const msg::RxSite& site, const uint8_t** data, uint64_t* size, uint32_t* peer) {
+    __try {
+        if (!msg::rx_read(r, site, data, size)) return false;
+        *peer = msg::rx_peer_key(r, site);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void rx_dispatch(const msg::RxSite& site, uint32_t channel, void* frame_base, uintptr_t rdi_val, void* gs_r13,
+                 void* gs_r15, void*& next_ip) {
     if (!msg::hookable(channel)) return;
-    const uint8_t side_mask = site->peer_kind == msg::kPeerServer ? msg::kSideClient : msg::kSideServer;
+    KilnRegisters r{};
+    r.rax = channel;
+    r.rbp = reinterpret_cast<uintptr_t>(frame_base);
+    r.rdi = rdi_val;
+    r.r13 = reinterpret_cast<uintptr_t>(gs_r13);
+    r.r15 = reinterpret_cast<uintptr_t>(gs_r15);
+    r.rip = reinterpret_cast<uintptr_t>(next_ip);
+    const uint8_t side_mask = site.peer_kind == msg::kPeerServer ? msg::kSideClient : msg::kSideServer;
     const uint8_t* data = nullptr;
     uint64_t size = 0;
     uint32_t peer = 0;
-    __try {
-        if (!msg::rx_read(r, *site, &data, &size)) return;
-        peer = msg::rx_peer_key(r, *site);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return;
-    }
-    if (site->peer_kind == msg::kPeerInEdi) peer = receive_player_peer(r, peer);
-    uint8_t* scratch = scratch_push();
-    if (!scratch) return;  // too deep: the message goes on
+    if (!seh_rx_read(&r, site, &data, &size, &peer)) return;
+    if (site.peer_kind == msg::kPeerInEdi) peer = receive_player_peer(&r, peer);
+    ScratchGuard scratch;
+    if (!scratch.buf) return;  // too deep: the message goes on
     const msg::ChainResult cr = msg::run_chain(g_hooks, kMaxHooks, side_mask, KILN_REPL_RECEIVE, static_cast<uint8_t>(channel), peer,
-                                               site->player, const_cast<uint8_t*>(data), static_cast<uint32_t>(size), scratch,
+                                               site.player, const_cast<uint8_t*>(data), static_cast<uint32_t>(size), scratch.buf,
                                                msg::kMaxMessage);
-    scratch_pop();
-    if (cr.action == KILN_REPL_DROP) msg::rx_drop(r, *site);
-    else if (cr.action == KILN_REPL_REWRITE) msg::rx_set_size(r, *site, cr.length);
+    if (cr.action == KILN_REPL_DROP) {
+        msg::rx_drop(&r, site);
+        next_ip = reinterpret_cast<void*>(r.rip);
+    } else if (cr.action == KILN_REPL_REWRITE) {
+        msg::rx_set_size(&r, site, cr.length);
+    }
+}
+
+void on_srv_machine_rx(gf::net::serverReceive::tap_machineDispatch::ModifyEvent& ev) {
+    rx_dispatch(g_sites[0], ev.channel, ev.frameBase, reinterpret_cast<uintptr_t>(ev.peerSlot), nullptr, nullptr, ev.nextIp);
+}
+void on_srv_player_rx(gf::net::serverReceive::tap_playerDispatch::ModifyEvent& ev) {
+    rx_dispatch(g_sites[1], ev.channel, ev.frameBase, ev.playerIndex, ev.gameServerR13, ev.gameServerR15, ev.nextIp);
+}
+void on_cli_machine_rx(gf::net::clientReceive::tap_machineDispatch::ModifyEvent& ev) {
+    rx_dispatch(g_sites[2], ev.channel, ev.frameBase, 0, nullptr, nullptr, ev.nextIp);
+}
+void on_cli_player_rx(gf::net::clientReceive::tap_playerDispatch::ModifyEvent& ev) {
+    rx_dispatch(g_sites[3], ev.channel, ev.frameBase, 0, nullptr, nullptr, ev.nextIp);
 }
 
 // Before the first hook on site i: the byte kRxJumpRoom past it protected through kiln.internal.hooks, so kiln.hooks
@@ -286,12 +330,12 @@ bool site_jump_ok(uintptr_t site) {
 
 // Both sites of site i's side out, and that side's receive off for the process.
 void refuse_side(int i) {
+    auto& subs = msg_subs();
     const int first = i < 2 ? 0 : 2;
     for (int k = first; k < first + 2; ++k)
         if (g_mid_in[k]) {
-            g_hooks_api->revoke(g_mid[k]);
+            subs.mid[k].reset();
             g_mid_in[k] = false;
-            g_mid[k] = 0;
         }
     (i < 2 ? g_recv_server : g_recv_client) = false;
 }
@@ -300,26 +344,34 @@ bool receive_on(uint8_t sides) {
     return ((sides & msg::kSideServer) && g_recv_server) || ((sides & msg::kSideClient) && g_recv_client);
 }
 
+gf::Subscription subscribe_rx_site(int i, const char* label) {
+    switch (i) {
+    case 0: return gf::net::serverReceive::tap_machineDispatch::modify(g_owner, &on_srv_machine_rx, -100, 0, label);
+    case 1: return gf::net::serverReceive::tap_playerDispatch::modify(g_owner, &on_srv_player_rx, -100, 0, label);
+    case 2: return gf::net::clientReceive::tap_machineDispatch::modify(g_owner, &on_cli_machine_rx, -100, 0, label);
+    case 3: return gf::net::clientReceive::tap_playerDispatch::modify(g_owner, &on_cli_player_rx, -100, 0, label);
+    default: return gf::Subscription{};
+    }
+}
+
 void apply_hooks() {
+    auto& subs = msg_subs();
     // receive: the sites of a side are in while a receive hook of that side exists
     const bool want_server = any_hook(KILN_REPL_RECEIVE, msg::kSideServer), want_client = any_hook(KILN_REPL_RECEIVE, msg::kSideClient);
     for (int i = 0; i < 4; ++i) {
         const bool want = g_site_at[i] && (i < 2 ? want_server && g_recv_server : want_client && g_recv_client);
-        if (want && !g_mid_in[i] && g_hooks_api) {
+        if (want && !g_mid_in[i] && gf::bound()) {
             static const char* labels[4] = {"repl/messages server machine", "repl/messages server player", "repl/messages client machine",
                                             "repl/messages client player"};
-            KilnHookOrder order{};
-            order.size = sizeof order;
-            order.priority = -100;  // after other observers of the same site
-            order.label = KilnStr{labels[i], std::strlen(labels[i])};
             guard_site(i, labels[i]);
             if (g_guard[i] != kGuardOn) {
                 refuse_side(i);
                 logf(KILN_LOG_WARN, "repl: %s: dispatch guard unavailable; message receive hooks on this side are off", labels[i]);
                 continue;
             }
-            const KilnResult rc = g_hooks_api->mid2(g_owner, g_site_at[i], &order, &mid_rx, &g_sites[i], &g_mid[i]);
-            g_mid_in[i] = rc == KILN_OK;
+            subs.mid[i] = subscribe_rx_site(i, labels[i]);
+            const KilnResult rc = subs.mid[i].status();
+            g_mid_in[i] = subs.mid[i].ok();
             const char* side_name = i < 2 ? "server" : "client";
             if (!g_mid_in[i]) {
                 // kiln.hooks refused it over the protected byte (a 14-byte jump: no memory near the game) or for a
@@ -338,24 +390,25 @@ void apply_hooks() {
             }
             logf(g_mid_in[i] ? KILN_LOG_INFO : KILN_LOG_WARN, "repl: %s hook %s", labels[i], g_mid_in[i] ? "installed" : "refused by kiln.hooks");
         } else if (!want && g_mid_in[i]) {
-            g_hooks_api->revoke(g_mid[i]);
+            subs.mid[i].reset();
             g_mid_in[i] = false;
-            g_mid[i] = 0;
         }
     }
-    // send
+    // send: install consumer (commit) before producer (alloc), and remove producer before consumer
     const bool want_send = g_send && any_hook(KILN_REPL_SEND, msg::kSideServer | msg::kSideClient);
     if (want_send && !g_send_in) {
-        g_send_in = h_alloc.install(g_api, g_owner, f_alloc, reinterpret_cast<void*>(&d_alloc), "repl/messages SessionAlloc") &&
-                    h_commit.install(g_api, g_owner, f_commit, reinterpret_cast<void*>(&d_commit), "repl/messages SessionCommit");
+        subs.commit = gf::net::sessionCommit::before(g_owner, &on_commit_before, 0, 0, "repl/messages SessionCommit");
+        subs.alloc = subs.commit.ok() ? gf::net::sessionAlloc::after(g_owner, &on_alloc_after, 0, 0, "repl/messages SessionAlloc")
+                                      : gf::Subscription{};
+        g_send_in = subs.alloc.ok() && subs.commit.ok();
         if (!g_send_in) {
-            h_alloc.revoke();
-            h_commit.revoke();
+            subs.alloc.reset();
+            subs.commit.reset();
         }
         logf(g_send_in ? KILN_LOG_INFO : KILN_LOG_WARN, "repl: message send hooks %s", g_send_in ? "installed (session alloc, commit)" : "could not be installed");
     } else if (!want_send && g_send_in) {
-        h_alloc.revoke();
-        h_commit.revoke();
+        subs.alloc.reset();
+        subs.commit.reset();
         g_send_in = false;
         logf(KILN_LOG_INFO, "repl: message send hooks removed (no send hook)");
     }
@@ -387,19 +440,29 @@ bool seh_send(uintptr_t session, uintptr_t socket, const void* data, uint32_t le
     __try {
         AllocRes res{};
         const AllocSpec spec{length, length, 1, {}};
-        AllocRes* r = reinterpret_cast<AllocFn>(f_alloc)(&res, session, socket, &spec);
+        const auto ar = gf::net::sessionAlloc::call(g_owner, &res, reinterpret_cast<void*>(session),
+                                                    reinterpret_cast<void*>(socket), &spec);
+        if (!ar.ok()) {
+            *status = ar.status == KILN_GF_ERR_FAULTED ? 0xfeu : 0xffu;
+            return false;
+        }
+        auto* r = static_cast<AllocRes*>(ar.value);
         if (!r || r->status != 0 || !r->data) {  // refused: nothing to abort (review should 6)
-            *status = r ? r->status : 0xff;
+            *status = r ? r->status : 0xffu;
             return false;
         }
         if (r->capacity < length) {  // given, but too small: give it back
-            *status = 0xfd;
-            reinterpret_cast<CommitFn>(f_abort)(session, &r->handle);
+            *status = 0xfdu;
+            gf::net::sessionAbort::call(g_owner, reinterpret_cast<void*>(session), &r->handle);
             return false;
         }
         std::memcpy(r->data, data, length);
         r->size = length;
-        reinterpret_cast<CommitFn>(f_commit)(session, &r->handle);
+        const auto cr = gf::net::sessionCommit::call(g_owner, reinterpret_cast<void*>(session), &r->handle);
+        if (!cr.ok()) {
+            *status = cr.status == KILN_GF_ERR_FAULTED ? 0xfeu : 0xffu;
+            return false;
+        }
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         *status = 0xfe;
@@ -410,10 +473,10 @@ bool seh_send(uintptr_t session, uintptr_t socket, const void* data, uint32_t le
 }  // namespace
 
 void messages_start() {
+    gf::bind_from(g_api);
     auto sym = [](const char* name, uintptr_t* out) { return g_api->symbol(KilnStr{name, std::strlen(name)}, out) == KILN_OK; };
     auto cst = [](const char* name, int64_t* out) { return g_api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK; };
     auto feat = [](const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); };
-    g_hooks_api = static_cast<const KilnHooksApi*>(g_api->service(KilnStr{KILN_HOOKS_SERVICE, sizeof(KILN_HOOKS_SERVICE) - 1}, 2));
     const auto* internal = static_cast<const KilnHooksInternalApi*>(
         g_api->service(KilnStr{KILN_HOOKS_INTERNAL_SERVICE, sizeof(KILN_HOOKS_INTERNAL_SERVICE) - 1}, KILN_HOOKS_INTERNAL_VERSION));
     g_protect = internal && internal->header.size >= offsetof(KilnHooksInternalApi, protect_code_ranges) + sizeof(internal->protect_code_ranges) &&
@@ -421,12 +484,14 @@ void messages_start() {
                     ? internal
                     : nullptr;
     for (auto& g : g_guard) g = kGuardUntried;
-    const bool mid_ok = g_hooks_api && g_hooks_api->header.size >= offsetof(KilnHooksApi, mid2) + sizeof(g_hooks_api->mid2) && g_hooks_api->mid2;
+    const bool gf_ok = gf::bound() != nullptr;
     // server loops (a dedicated server, or a hosting client's own server)
     uintptr_t free_m = 0, free_p = 0;
-    g_recv_server = mid_ok && feat("repl.messages.server") && sym("repl/ServerMachineDispatch", &g_site_at[0]) &&
-                    sym("repl/ServerPlayerDispatch", &g_site_at[1]) && sym("repl/ServerMachineFree", &free_m) &&
-                    sym("repl/ServerPlayerFree", &free_p);
+    g_site_at[0] = gf::net::serverReceive::tap_machineDispatch::address();
+    g_site_at[1] = gf::net::serverReceive::tap_playerDispatch::address();
+    g_recv_server = gf_ok && feat("repl.messages.server") && gf::net::serverReceive::tap_machineDispatch::is_resolved() &&
+                    gf::net::serverReceive::tap_playerDispatch::is_resolved() && g_site_at[0] && g_site_at[1] &&
+                    sym("repl/ServerMachineFree", &free_m) && sym("repl/ServerPlayerFree", &free_p);
     if (g_recv_server) {
         g_sites[0] = msg::RxSite{-0x68, -0x60, free_m, 0, msg::kPeerAtRdi};
         g_sites[1] = msg::RxSite{-0x68, -0x60, free_p, 1, msg::kPeerInEdi};
@@ -434,9 +499,11 @@ void messages_start() {
         g_site_at[0] = g_site_at[1] = 0;
     }
     if (side() == KILN_SIDE_CLIENT) {
-        g_recv_client = mid_ok && feat("repl.messages.client") && sym("repl/ClientMachineDispatch", &g_site_at[2]) &&
-                        sym("repl/ClientPlayerDispatch", &g_site_at[3]) && sym("repl/ClientMachineFree", &free_m) &&
-                        sym("repl/ClientPlayerFree", &free_p);
+        g_site_at[2] = gf::net::clientReceive::tap_machineDispatch::address();
+        g_site_at[3] = gf::net::clientReceive::tap_playerDispatch::address();
+        g_recv_client = gf_ok && feat("repl.messages.client") && gf::net::clientReceive::tap_machineDispatch::is_resolved() &&
+                        gf::net::clientReceive::tap_playerDispatch::is_resolved() && g_site_at[2] && g_site_at[3] &&
+                        sym("repl/ClientMachineFree", &free_m) && sym("repl/ClientPlayerFree", &free_p);
         if (g_recv_client) {
             g_sites[2] = msg::RxSite{-0x18, -0x10, free_m, 0, msg::kPeerServer};
             g_sites[3] = msg::RxSite{-0x18, -0x10, free_p, 1, msg::kPeerServer};
@@ -444,8 +511,8 @@ void messages_start() {
             g_site_at[2] = g_site_at[3] = 0;
         }
     }
-    g_send = sym("net/SessionAlloc", &f_alloc) && sym("net/SessionCommit", &f_commit) && sym("net/SessionAbort", &f_abort) &&
-             cst("net/channel", &c_channel);
+    g_send = gf_ok && gf::net::sessionAlloc::is_resolved() && gf::net::sessionCommit::is_resolved() &&
+             gf::net::sessionAbort::is_resolved() && cst("net/channel", &c_channel);
     const bool socket_tables = cst("net/gs.sockets", &c_gs_sockets) && cst("net/sockets.machines", &c_sockets_machines) &&
                                cst("net/machine.stride", &c_machine_stride);
     g_inject = g_send && socket_tables && cst("net/machine.sockets", &c_machine_sockets);

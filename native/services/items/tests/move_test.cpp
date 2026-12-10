@@ -288,7 +288,140 @@ struct FakeTx {
     }
 };
 
+struct MoveTestFakes {
+    kiln::gate::functions::ScopedFake read_other;
+    kiln::gate::functions::ScopedFake job_storage;
+    kiln::gate::functions::ScopedFake component_map_find;
+    kiln::gate::functions::ScopedFake item_find;
+    kiln::gate::functions::ScopedFake slot_transfer;
+    kiln::gate::functions::ScopedFake quick_stack;
+    kiln::gate::functions::ScopedFake move_all;
+    kiln::gate::functions::ScopedFake tx_ctor;
+    kiln::gate::functions::ScopedFake tx_init;
+    kiln::gate::functions::ScopedFake commit;
+    kiln::gate::functions::ScopedFake rollback;
+    kiln::gate::functions::ScopedFake free_arrays;
+    kiln::gate::functions::ScopedFake remove_items;
+    kiln::gate::functions::ScopedFake add_items;
+    kiln::gate::functions::ScopedFake equip_item;
+    kiln::gate::functions::ScopedFake select_equipment;
+    kiln::gate::functions::ScopedFake equip_location_kind;
+    kiln::gate::functions::ScopedFake get_component;
+} g_fakes;
+
+using ReadOtherTestFn = PtrSize*(__fastcall*)(PtrSize*, void*, uint64_t, uint32_t);
+using JobStorageTestFn = void*(__fastcall*)(void*);
+using ComponentMapFindTestFn = uint16_t*(__fastcall*)(void*, const uint32_t*);
+using ItemFindTestFn = void*(__fastcall*)(uint32_t, void*);
+using SlotTransferTestFn = Result12*(__fastcall*)(Result12*, void*, uint64_t, uint64_t, int32_t);
+using QuickStackTestFn = Result12*(__fastcall*)(Result12*, void*, uint32_t, uint32_t, void*);
+using MoveAllTestFn = Result12*(__fastcall*)(Result12*, void*, uint32_t, uint32_t, uint32_t, uint8_t);
+using TxCtorTestFn = void*(__fastcall*)(void*);
+using TxInitTestFn = void(__fastcall*)(void*, const void*);
+using TxVoidTestFn = void(__fastcall*)(void*);
+using RemoveItemsTestFn = Result12*(__fastcall*)(Result12*, void*, uint32_t, uint32_t, uint64_t, uint32_t);
+using AddItemsTestFn = Result12*(__fastcall*)(Result12*, void*, uint32_t, uint64_t, uint32_t, uint32_t, OptU32*, OptU8*, OptF32*);
+using SelectEquipTestFn = Result12*(__fastcall*)(Result12*, void*, uint8_t, uint32_t, const void*, uint8_t, uint64_t, const void*, uint32_t);
+using EquipKindTestFn = uint8_t(__fastcall*)(const void*);
+using GetComponentTestFn = PtrSize*(__fastcall*)(PtrSize*, uintptr_t, uint32_t, uint32_t);
+
+void set_read_other(ReadOtherTestFn fn) {
+    if (!fn) { g_fakes.read_other.reset(); return; }
+    g_fakes.read_other = kiln::gate::functions::world::readOther::set_fake(
+        [fn](void* out, void* st, uint64_t acc, uint32_t e) -> void* { return fn(static_cast<PtrSize*>(out), st, acc, e); });
+}
+void set_job_storage(JobStorageTestFn fn) {
+    if (!fn) { g_fakes.job_storage.reset(); return; }
+    g_fakes.job_storage = kiln::gate::functions::items::jobStorage::set_fake([fn](void* j) -> void* { return fn(j); });
+}
+void set_component_map_find(ComponentMapFindTestFn fn) {
+    if (!fn) { g_fakes.component_map_find.reset(); return; }
+    g_fakes.component_map_find = kiln::gate::functions::items::componentMapFind::set_fake(
+        [fn](void* m, const void* h) -> void* { return fn(m, static_cast<const uint32_t*>(h)); });
+}
+void set_item_find(ItemFindTestFn fn) {
+    if (!fn) { g_fakes.item_find.reset(); return; }
+    g_fakes.item_find = kiln::gate::functions::content::itemRegistryFind::set_fake(
+        [fn](uint32_t id, void* reg) -> void* { return fn(id, reg); });
+}
+void set_slot_transfer(SlotTransferTestFn fn) {
+    if (!fn) { g_fakes.slot_transfer.reset(); return; }
+    g_fakes.slot_transfer = kiln::gate::functions::items::slotTransfer::set_fake(
+        [fn](void* out, void* tx, uint64_t dst, uint64_t src, int32_t mode) -> void* {
+            return fn(static_cast<Result12*>(out), tx, dst, src, mode);
+        });
+}
+void set_quick_stack(QuickStackTestFn fn) {
+    if (!fn) { g_fakes.quick_stack.reset(); return; }
+    g_fakes.quick_stack = kiln::gate::functions::items::quickStack::set_fake(
+        [fn](void* out, void* tx, uint32_t to, uint32_t from, void* fb) -> void* {
+            return fn(static_cast<Result12*>(out), tx, to, from, fb);
+        });
+}
+void set_move_all(MoveAllTestFn fn) {
+    if (!fn) { g_fakes.move_all.reset(); return; }
+    g_fakes.move_all = kiln::gate::functions::items::moveAll::set_fake(
+        [fn](void* out, void* tx, uint32_t from, uint32_t to, uint32_t mode, uint8_t flag) -> void* {
+            return fn(static_cast<Result12*>(out), tx, from, to, mode, flag);
+        });
+}
+void set_tx_ctor(TxCtorTestFn fn) {
+    if (!fn) { g_fakes.tx_ctor.reset(); return; }
+    g_fakes.tx_ctor = kiln::gate::functions::items::inventoryTxCtor::set_fake([fn](void* p) -> void* { return fn(p); });
+}
+void set_tx_init(TxInitTestFn fn) {
+    if (!fn) { g_fakes.tx_init.reset(); return; }
+    g_fakes.tx_init = kiln::gate::functions::items::inventoryTxInit::set_fake([fn](void* tx, const void* s) { fn(tx, s); });
+}
+void set_commit(TxVoidTestFn fn) {
+    if (!fn) { g_fakes.commit.reset(); return; }
+    g_fakes.commit = kiln::gate::functions::items::inventoryCommit::set_fake([fn](void* tx) { fn(tx); });
+}
+void set_rollback(TxVoidTestFn fn) {
+    if (!fn) { g_fakes.rollback.reset(); return; }
+    g_fakes.rollback = kiln::gate::functions::items::inventoryRollback::set_fake([fn](void* tx) { fn(tx); });
+}
+void set_free_arrays(TxVoidTestFn fn) {
+    if (!fn) { g_fakes.free_arrays.reset(); return; }
+    g_fakes.free_arrays = kiln::gate::functions::items::inventoryFreeArrays::set_fake([fn](void* tx) { fn(tx); });
+}
+void set_remove_items(RemoveItemsTestFn fn) {
+    if (!fn) { g_fakes.remove_items.reset(); return; }
+    g_fakes.remove_items = kiln::gate::functions::items::inventoryRemoveItems::set_fake(
+        [fn](void* out, void* tx, uint32_t owner, uint32_t item, uint64_t slot, uint32_t count) -> void* {
+            return fn(static_cast<Result12*>(out), tx, owner, item, slot, count);
+        });
+}
+void set_add_items(AddItemsTestFn fn) {
+    if (!fn) { g_fakes.add_items.reset(); return; }
+    g_fakes.add_items = kiln::gate::functions::items::inventoryAddItems::set_fake(
+        [fn](void* out, void* tx, uint32_t owner, uint64_t slot, uint32_t item, uint32_t count, void* a, void* b, void* c) -> void* {
+            return fn(static_cast<Result12*>(out), tx, owner, slot, item, count, static_cast<OptU32*>(a), static_cast<OptU8*>(b),
+                      static_cast<OptF32*>(c));
+        });
+}
+void set_select_equipment(SelectEquipTestFn fn) {
+    if (!fn) { g_fakes.select_equipment.reset(); return; }
+    g_fakes.select_equipment = kiln::gate::functions::items::selectEquipment::set_fake(
+        [fn](void* out, void* tx, uint8_t remove, uint32_t holder, const void* sel, uint8_t slot, uint64_t cell, const void* info,
+             uint32_t pide) -> void* { return fn(static_cast<Result12*>(out), tx, remove, holder, sel, slot, cell, info, pide); });
+}
+void set_equip_location_kind(EquipKindTestFn fn) {
+    if (!fn) { g_fakes.equip_location_kind.reset(); return; }
+    g_fakes.equip_location_kind = kiln::gate::functions::items::equipLocationKind::set_fake(
+        [fn](const void* info) -> uint8_t { return fn(info); });
+}
+void set_get_component(GetComponentTestFn fn) {
+    if (!fn) { g_fakes.get_component.reset(); return; }
+    g_fakes.get_component = kiln::gate::functions::world::getComponent::set_fake(
+        [fn](void* out, void* w, uint32_t hash, uint32_t e) -> void* {
+            return fn(static_cast<PtrSize*>(out), reinterpret_cast<uintptr_t>(w), hash, e);
+        });
+}
+void call_commit(void* tx) { kiln::gate::functions::items::inventoryCommit::call(items_owner(), tx); }
+
 void setup_engine() {
+    gf_test_shim::bind();
     E.tx_layout_ok = true;
     E.op_layout_ok = true;
     E.tx_attributes = 0x78; E.tx_owner = 0x90; E.tx_slot_selection = 0xe8; E.tx_empty_state = 0xa0;
@@ -309,14 +442,13 @@ void setup_engine() {
     *reinterpret_cast<uint16_t*>(g_item_bytes[IRON % 8] + 0x14) = 100;
     *reinterpret_cast<uint16_t*>(g_item_bytes[SWORD % 8] + 0x14) = 1;
     *reinterpret_cast<uint32_t*>(g_item_bytes[SWORD % 8] + 0x5d8) = 2;  // HasPIDE
-    E.read_other = &fake_read_other;
-    E.job_storage = &fake_job_storage;
-    E.component_map_find = &fake_component_map_find;
-    E.item_find = &fake_item_find;
-    E.slot_transfer = &fake_transfer;
-    E.quick_stack = &fake_quick_stack;
-    E.move_all = &fake_move_all;
-    E.area_deposit = 1;
+    set_read_other(&fake_read_other);
+    set_job_storage(&fake_job_storage);
+    set_component_map_find(&fake_component_map_find);
+    set_item_find(&fake_item_find);
+    set_slot_transfer(&fake_transfer);
+    set_quick_stack(&fake_quick_stack);
+    set_move_all(&fake_move_all);
     E.transfer_ok = true;
     E.move_ok = true;
     reset_world();
@@ -568,8 +700,14 @@ void KILN_CALL faulting_handler(const KilnItemsTransferEvent*, const KilnItemsTr
     *static_cast<volatile int*>(nullptr) = 1;
 }
 
-Result12* call_qs(uint32_t to, uint32_t from, FakeTx& tx, Result12* out) { return E.quick_stack(out, &tx, to, from, nullptr); }
-Result12* call_ma(uint32_t from, uint32_t to, FakeTx& tx, Result12* out) { return E.move_all(out, &tx, from, to, 1, 1); }
+Result12* call_qs(uint32_t to, uint32_t from, FakeTx& tx, Result12* out) {
+    const auto r = kiln::gate::functions::items::quickStack::invoke_for_test(out, &tx, to, from, nullptr);
+    return r.ok() ? static_cast<Result12*>(r.value) : out;
+}
+Result12* call_ma(uint32_t from, uint32_t to, FakeTx& tx, Result12* out) {
+    const auto r = kiln::gate::functions::items::moveAll::invoke_for_test(out, &tx, from, to, 1u, uint8_t(1));
+    return r.ok() ? static_cast<Result12*>(r.value) : out;
+}
 
 void fill_for_transfer() {
     reset_world();
@@ -584,15 +722,15 @@ void fill_for_transfer() {
 void hook_tests() {
     FakeTx tx;
     Result12 out[3] = {};
-    // nothing registered: untouched, and nothing hooked (the original bytes are still there)
-    const uint8_t first = *reinterpret_cast<const uint8_t*>(E.quick_stack);
+    // nothing registered: untouched, and nothing hooked
     fill_for_transfer();
     g_vanilla_calls = 0;
     call_qs(B, A, tx, out);
     KilnItemsStatus2 st{};
     st.size = sizeof st;
     xfer_status(&st);
-    check(out[0].value == 18 && g_vanilla_calls == 1 && !st.hooks_installed && *reinterpret_cast<const uint8_t*>(E.quick_stack) == first,
+    check(out[0].value == 18 && g_vanilla_calls == 1 && !st.hooks_installed &&
+              gf_test_shim::entry_sub_count(kiln::gate::functions::items::quickStack::kStableId) == 0,
           "nothing registered: the game's function is untouched and not hooked");
 
     // a rule installs the hooks; keep a slot
@@ -738,7 +876,7 @@ void hook_tests() {
     QueryPerformanceCounter(&t0);
     for (int i = 0; i < 200000; ++i) {
         out[0].value = 0;
-        E.quick_stack(out, &tx, B2 + 100, A2 + 100, nullptr);  // inventories nobody has: the fake does nothing
+        call_qs(B2 + 100, A2 + 100, tx, out);  // inventories nobody has: the fake does nothing
     }
     QueryPerformanceCounter(&t1);
     const double ns = (t1.QuadPart - t0.QuadPart) * 1e9 / f.QuadPart / 200000;
@@ -810,16 +948,16 @@ void hide_fault_test() {
           "hide fault: a failed write does not try to restore an unchanged read-only stack or lose earlier counts");
 }
 
-int hook_factory_calls = 0;
-bool fail_second_hook(kiln::RawHook& hook, uintptr_t target, void* replacement, const char* label) {
-    return ++hook_factory_calls == 2 ? false : make_hook(hook, target, replacement, label);
-}
-
 void partial_install_test() {
-    check(!install_locked(&fail_second_hook), "partial install: a failed second hook leaves the feature unavailable");
-    check(static_cast<bool>(h_qs) && !static_cast<bool>(h_ma), "partial install: the quick-stack hook keeps its link, move all has none");
+    namespace gf = kiln::gate::functions;
+    gf_test_shim::state().fail_nth_sub = 2;
+    check(!install_locked(), "partial install: a failed second hook leaves the feature unavailable");
+    gf_test_shim::state().fail_nth_sub = 0;
+    const bool has_qs = gf_test_shim::entry_sub_count(gf::items::quickStack::kStableId) == 1;
+    const bool has_ma = gf_test_shim::entry_sub_count(gf::items::moveAll::kStableId) == 1;
+    check(has_qs && !has_ma, "partial install: the quick-stack hook keeps its link, move all has none");
     // Do not call through a missing continuation on a broken build: the assertion above exposes the actual bug.
-    if (h_qs) {
+    if (has_qs) {
         fill_for_transfer();
         FakeTx tx;
         Result12 out[3] = {};
@@ -830,17 +968,19 @@ void partial_install_test() {
     }
 }
 
-// the hooks are placed through kiln.hooks (the stand-in here): one link per function, labelled with its sigdb name
+// the hooks are placed through kiln.gate.functions: one link per function, labelled with its sigdb name
 void link_test() {
-    check(hooks_shim::calls == 0, "kiln.hooks links: nothing is hooked before the first registration");
+    namespace gf = kiln::gate::functions;
+    check(gf_test_shim::state().entry_sub_attempts == 0, "kiln.gate.functions links: nothing is hooked before the first registration");
     KilnItemsTransferRule kr{sizeof kr, KILN_TRANSFER_KEEP_SLOT, 0, 0, 0, 0, KILN_SLOT_ID(A, 2)};
     uint64_t rule = 0;
-    check(xfer_add_rule(7, &kr, &rule) == KILN_OK && hooks_shim::calls == 2 && hooks_shim::links == 2 &&
-              static_cast<bool>(h_qs) && static_cast<bool>(h_ma),
-          "kiln.hooks links: the first registration places two raw links (quick stack, move all)");
+    check(xfer_add_rule(7, &kr, &rule) == KILN_OK && gf_test_shim::state().entry_sub_attempts == 2 &&
+              gf_test_shim::entry_sub_count(gf::items::quickStack::kStableId) == 1 &&
+              gf_test_shim::entry_sub_count(gf::items::moveAll::kStableId) == 1,
+          "kiln.gate.functions links: the first registration places two links (quick stack, move all)");
     uint64_t rule2 = 0;
-    check(xfer_add_rule(7, &kr, &rule2) == KILN_OK && hooks_shim::calls == 2,
-          "kiln.hooks links: a second registration places no further link");
+    check(xfer_add_rule(7, &kr, &rule2) == KILN_OK && gf_test_shim::state().entry_sub_attempts == 2,
+          "kiln.gate.functions links: a second registration places no further link");
     xfer_end(rule);
     xfer_end(rule2);
 }
@@ -889,11 +1029,11 @@ void __fastcall fake_tx_rollback(void*) { g_comps = g_tx_before; }
 // v4: a move's ledger and a handler's read carry the item entity's stamp; it stays with the item entity through the move,
 // and another item entity gets another one. Off (items.instances off): 0 everywhere, as an older service.
 void stamps_mode_test() {
-    E.tx_ctor = &fake_tx_ctor;
-    E.tx_init = &fake_tx_init;
-    E.commit = &fake_tx_noop;
-    E.rollback = &fake_tx_rollback;
-    E.free_arrays = &fake_tx_noop;
+    set_tx_ctor(&fake_tx_ctor);
+    set_tx_init(&fake_tx_init);
+    set_commit(&fake_tx_noop);
+    set_rollback(&fake_tx_rollback);
+    set_free_arrays(&fake_tx_noop);
     FakeTx tx;
     Access access;
     check(access_from_tx(&tx, &access), "stamps: transaction accessors check out");
@@ -1017,11 +1157,11 @@ void review_tests() {
     g_handler_keep = g_handler_move = 0;
     g_handler_cancel = false;
     check(xfer_add_handler(96, &native_handler, nullptr, &dry_handler) == KILN_OK, "review: dry-run handler registers");
-    E.tx_ctor = &fake_tx_ctor;
-    E.tx_init = &fake_tx_init;
-    E.commit = &fake_tx_noop;
-    E.rollback = &fake_tx_rollback;
-    E.free_arrays = &fake_tx_noop;
+    set_tx_ctor(&fake_tx_ctor);
+    set_tx_init(&fake_tx_init);
+    set_commit(&fake_tx_noop);
+    set_rollback(&fake_tx_rollback);
+    set_free_arrays(&fake_tx_noop);
     for (uint32_t kind : {KILN_MOVE_QUICK_STACK, KILN_MOVE_ALL}) {
         g_reports.clear();
         reset_world(); put(A, 0, WOOD, 9); put(B, 0, WOOD, 2);
@@ -1069,13 +1209,13 @@ void move_off_test() {
     E.move_ok = false;
     E.transfer_ok = false;
     gate_features();
-    check(!E.slot_transfer && !E.quick_stack && !E.move_all, "move off, transfer off: no game function is left to call");
+    check(!E.move_ok && !E.transfer_ok, "move off, transfer off: both feature gates stay off");
     setup_engine();
     E.move_ok = false;
     E.transfer_ok = true;
     gate_features();
-    check(!E.slot_transfer && E.quick_stack && E.move_all,
-          "move off, transfer on: the slot transfer is dropped, quick stack and move all stay for the hooks");
+    check(!E.move_ok && E.transfer_ok,
+          "move off, transfer on: slot transfer moves stay gated off while quick stack and move all hooks stay available");
     FakeTx tx;
     Access a;
     check(access_from_tx(&tx, &a), "move off: the transaction accessors check out");
@@ -1106,23 +1246,24 @@ void move_off_test() {
 }
 
 // ---------------------------------------------------------------------------------------------- chaining ----
-SafetyHookInline* other_qs = nullptr;
-Result12* __fastcall other_qs_detour(Result12* out, void* tx, uint32_t to, uint32_t from, void* fb) {
+void other_qs_override(kiln::gate::functions::items::quickStack::OverrideEvent& ev) {
     g_order.push_back("other");
-    return other_qs->call<Result12*>(out, tx, to, from, fb);
+    ev.call_original();
 }
 
 void chain_test(bool other_first) {
+    namespace gf = kiln::gate::functions;
     FakeTx tx;
     Result12 out[3] = {};
     fill_for_transfer();
-    if (other_first) other_qs = new SafetyHookInline(safetyhook::create_inline(reinterpret_cast<void*>(E.quick_stack), reinterpret_cast<void*>(&other_qs_detour)));
-    check(!other_first || static_cast<bool>(*other_qs), "(another loader's hook is on quick stack first)");
+    gf::Subscription other_sub;
+    if (other_first) other_sub = gf::items::quickStack::override_fn(99, &other_qs_override, 0, 0, "other/QuickStack");
+    check(!other_first || other_sub.ok(), "(another hook is on quick stack first)");
     KilnItemsTransferRule kr{sizeof kr, KILN_TRANSFER_KEEP_SLOT, 0, 0, 0, 0, KILN_SLOT_ID(A, 2)};
     uint64_t rule = 0;
     check(xfer_add_rule(7, &kr, &rule) == KILN_OK, "ours installs");
-    if (!other_first) other_qs = new SafetyHookInline(safetyhook::create_inline(reinterpret_cast<void*>(E.quick_stack), reinterpret_cast<void*>(&other_qs_detour)));
-    check(static_cast<bool>(*other_qs), other_first ? "(ours sits on top of the other hook)" : "(the other loader's hook is installed after ours)");
+    if (!other_first) other_sub = gf::items::quickStack::override_fn(99, &other_qs_override, 0, 0, "other/QuickStack");
+    check(other_sub.ok(), other_first ? "(ours sits on top of the other hook)" : "(the other hook is installed after ours)");
     g_order.clear();
     g_vanilla_calls = 0;
     call_qs(B, A, tx, out);
@@ -1130,7 +1271,7 @@ void chain_test(bool other_first) {
     for (auto& s : g_order) order += s + " ";
     std::printf("INFO call order: %s\n", order.c_str());
     check(g_vanilla_calls == 1, "the game's function runs exactly once with both hooks on it");
-    check(g_order.size() == 2 && g_order[0] == "other" && g_order[1] == "orig", "the other loader's hook runs once, then the original");
+    check(g_order.size() == 2 && g_order[0] == "other" && g_order[1] == "orig", "the other hook runs once, then the original");
     check(count_at(A, 2) == 4 && out[0].value == 14, "our rule still applied (the kept stack stayed, the rest moved)");
     // ours stays installed whatever the other does: it is never uninstalled by us
     xfer_end(rule);
@@ -1214,13 +1355,13 @@ Result12* __fastcall fake_add(Result12* out, void*, uint32_t owner, uint64_t slo
 }
 
 void replace_test() {
-    E.tx_ctor = &fake_tx_ctor;
-    E.tx_init = &fake_tx_init;
-    E.commit = &fake_tx_noop;
-    E.rollback = &fake_tx_rollback;
-    E.free_arrays = &fake_tx_noop;
-    E.remove_items = &fake_remove;
-    E.add_items = &fake_add;
+    set_tx_ctor(&fake_tx_ctor);
+    set_tx_init(&fake_tx_init);
+    set_commit(&fake_tx_noop);
+    set_rollback(&fake_tx_rollback);
+    set_free_arrays(&fake_tx_noop);
+    set_remove_items(&fake_remove);
+    set_add_items(&fake_add);
     E.tx_ops = 0x100;  // FakeTx.words[0x20..0x21]
     FakeTx tx;
     Access a;
@@ -1440,7 +1581,7 @@ void replace_test() {
                   socket_accessor(a, 0) == 0,
               "gem slot replace: the program's WeaponGemSlot accessor is kept only when its type index is WeaponGemSlot's");
         a.socket = gem_acc;
-        E.tx_init = +[](void*, const void*) { g_trace += 'i'; };
+        set_tx_init(+[](void*, const void*) { g_trace += 'i'; });
         auto socket = [](uint32_t pide, uint32_t gem, uint32_t count, uint32_t gem_pide) {
             auto& c = comp(T_GEM, pide, 12);
             std::memcpy(c.data(), &gem, 4);
@@ -1564,7 +1705,7 @@ void replace_test() {
         g_ops.clear();
         r = run(SWORD, KILN_SLOT_ID(A, 6), 3206, 0);
         check(r.status == KILN_ITEMS_REFUSED && pide_at(A, 6) == 3206, "gem slot replace: KILN_ITEMS_REPLACE still refuses an empty gem slot");
-        E.tx_init = &fake_tx_init;
+        set_tx_init(&fake_tx_init);
         a.socket = 0;
     }
     // submit's check of the request (items.cpp refuses anything else with KILN_ERR_INVALID_ARGUMENT before it is queued)
@@ -1613,13 +1754,13 @@ void replace_test() {
 // the step it runs in was destroyed with its carrier. The checked take reads the slot's item entity again in the take's own
 // transaction, right before removeItems, through the same WeaponGemSlot accessor as gem-slot-replace (Access::socket).
 void checked_take_test() {
-    E.tx_ctor = &fake_tx_ctor;
-    E.tx_init = +[](void*, const void*) { g_trace += 'i'; };
-    E.commit = &fake_tx_noop;
-    E.rollback = &fake_tx_rollback;
-    E.free_arrays = &fake_tx_noop;
-    E.remove_items = &fake_remove;
-    E.add_items = &fake_add;
+    set_tx_ctor(&fake_tx_ctor);
+    set_tx_init(+[](void*, const void*) { g_trace += 'i'; });
+    set_commit(&fake_tx_noop);
+    set_rollback(&fake_tx_rollback);
+    set_free_arrays(&fake_tx_noop);
+    set_remove_items(&fake_remove);
+    set_add_items(&fake_add);
     E.tx_ops = 0x100;
     E.instances_ok = true;
     stamps().reset();
@@ -1801,7 +1942,7 @@ void checked_take_test() {
         plain.base.pide = 0;
         check(checked_take_request_valid(&plain.base), "checked take request: no stamp and no item entity (a plain stack) is valid");
     }
-    E.tx_init = &fake_tx_init;
+    set_tx_init(&fake_tx_init);
 }
 
 // ---------------------------------------------------------------------------------------------- issue #109 ----
@@ -2022,11 +2163,11 @@ Result12* __fastcall fake_transfer_eats(Result12* out, void*, uint64_t, uint64_t
 }
 
 void issue109_engine() {
-    E.tx_ctor = &fake_tx_ctor;
-    E.tx_init = &fake_tx_init;
-    E.commit = &fake_tx_noop;
-    E.rollback = &fake_tx_rollback;
-    E.free_arrays = &fake_tx_noop;
+    set_tx_ctor(&fake_tx_ctor);
+    set_tx_init(&fake_tx_init);
+    set_commit(&fake_tx_noop);
+    set_rollback(&fake_tx_rollback);
+    set_free_arrays(&fake_tx_noop);
     set_item(MYC, 99, false, 0, 9);
     set_item(RING, 1, true, 37, 1);
     set_item(COIN, 999, false, 0, 11);
@@ -2153,20 +2294,20 @@ void issue109_engine() {
     reset_world();
     make_player_q(true);
     put(A, 0, MYC, 4);
-    E.slot_transfer = &fake_transfer_astray;
+    set_slot_transfer(&fake_transfer_astray);
     r = move(A, KILN_SLOT_ID(A, 0), Q, 0, 0, 0);
-    E.slot_transfer = &fake_transfer;
+    set_slot_transfer(&fake_transfer);
     check(r.status == KILN_ITEMS_REFUSED && r.done == 0 && r.change_count == 0 && count_at(A, 0) == 4 && page_empty(QEQ1) &&
               std::strstr(r.message, "rolled back"),
           "#109 engine: a slot transfer that puts the stack into an equipment slot: Refused and rolled back, the chest keeps it");
-    E.slot_transfer = &fake_transfer_eats;
+    set_slot_transfer(&fake_transfer_eats);
     r = move(A, KILN_SLOT_ID(A, 0), Q, 0, 0, 0);
-    E.slot_transfer = &fake_transfer;
+    set_slot_transfer(&fake_transfer);
     check(r.status == KILN_ITEMS_REFUSED && r.done == 0 && count_at(A, 0) == 4 && std::strstr(r.message, "without arriving"),
           "#109 engine: items that leave the slot and arrive nowhere: Refused and rolled back");
-    E.slot_transfer = &fake_transfer_eats;
+    set_slot_transfer(&fake_transfer_eats);
     r = move(A, KILN_SLOT_ID(A, 0), B, 0, 0, 0);
-    E.slot_transfer = &fake_transfer;
+    set_slot_transfer(&fake_transfer);
     check(r.status == KILN_ITEMS_REFUSED && count_at(A, 0) == 4, "#109 engine: ... into a chest too");
     reset_world();
 }
@@ -2510,15 +2651,15 @@ void eternal_ammo_tests(Run& run, Reset& reset, Refusal& unchanged_refusal) {
 }
 
 void give_equip_test() {
-    E.tx_ctor = &ge_ctor; E.tx_init = &ge_init; E.add_items = &ge_add; E.remove_items = &ge_remove; E.item_find = &ge_find;
+    set_tx_ctor(&ge_ctor); set_tx_init(&ge_init); set_add_items(&ge_add); set_remove_items(&ge_remove); set_item_find(&ge_find);
     kiln::gate::functions::bind(hooks_shim::gf_api());
     auto ge_equip_fake = kiln::gate::functions::items::equipItem::set_fake(
         [](void* out, void* tx, uint64_t source, uint8_t slot) -> void* {
             return ge_equip(static_cast<Result12*>(out), tx, source, slot);
         });
-    E.select_equipment=&ge_select; E.commit = &ge_commit; E.rollback = &ge_rollback; E.free_arrays = &ge_free;
-    E.slot_transfer = &ge_transfer;
-    E.equip_location_kind = &ge_kind; E.give_equip_instance_ammo_ok = true;
+    set_select_equipment(&ge_select); set_commit(&ge_commit); set_rollback(&ge_rollback); set_free_arrays(&ge_free);
+    set_slot_transfer(&ge_transfer);
+    set_equip_location_kind(&ge_kind); E.give_equip_instance_ammo_ok = true;
     E.tx_ops = 0x100; E.tx_guard_flags = 0x170; E.tx_empty_state = 0xa0; E.tx_touched_count = 0x178;
     g_item_bytes[SWORD % 8][0x104] = 37;
     std::memcpy(g_item_bytes[SWORD%8],&SWORD,4);
@@ -2579,8 +2720,8 @@ void give_equip_test() {
           "give-equip: the replaced Backpack instance is unequipped, preserving every other ItemState byte and owner");
     reset(); put(100,0,SWORD,1,77); std::memcpy(comp(T_SEL,P,216).data()+80,&eq,8); put(101,3,0,0);
     const auto before_lost = g_comps;
-    E.slot_transfer = &fake_transfer_eats;
-    r=run(); E.slot_transfer = &ge_transfer;
+    set_slot_transfer(&fake_transfer_eats);
+    r=run(); set_slot_transfer(&ge_transfer);
     check(r.status==KILN_ITEMS_REFUSED && g_comps==before_lost && ge_commits==0 && ge_rollbacks==1,
           "give-equip: a transfer that loses the replaced item rolls back before adding the new stack");
     reset(); put(100,0,SWORD,1,77); std::memcpy(comp(T_SEL,P,216).data()+80,&eq,8); put(101,3,0,0);
@@ -2844,7 +2985,7 @@ Result12* __fastcall padded_storage_add(Result12* out,void*,uint32_t,uint64_t,ui
     put(B2,1,item,count_at(B2,1)+count);return out;
 }
 void storage_guard_test() {
-    E.tx_ctor=&fake_tx_ctor;E.tx_init=&fake_tx_init;E.commit=&fake_tx_noop;E.rollback=&fake_tx_rollback;E.free_arrays=&fake_tx_noop;
+    set_tx_ctor(&fake_tx_ctor);set_tx_init(&fake_tx_init);set_commit(&fake_tx_noop);set_rollback(&fake_tx_rollback);set_free_arrays(&fake_tx_noop);
     static const StorageGuards guards{
         +[](uint32_t e){return e==B||e==B2;}, +[](uint32_t e){return e==B;},
         +[](uint32_t e,uint32_t item,bool,uint64_t slot){if(e!=B&&e!=B2)return true;if(item!=IRON)return false;if(!slot)return true;uint32_t page=KILN_SLOT_INVENTORY(slot);return(page==B||page==B2)&&((page==B2?8u:0u)+KILN_SLOT_INDEX(slot)<9);},
@@ -2865,7 +3006,7 @@ void storage_guard_test() {
               merging?"storage: merge refuses padded logical cell 9":"storage: Move refuses padded logical cell 9");
     }
     for(bool automatic:{false,true}) {
-        reset_world();put(B2,1,IRON,3);FakeTx tx;Access access;access_from_tx(&tx,&access);E.tx_ops=0x100;E.add_items=&padded_storage_add;g_ops.clear();g_oplist=reinterpret_cast<OpList*>(reinterpret_cast<uint8_t*>(&tx)+E.tx_ops);*g_oplist={};
+        reset_world();put(B2,1,IRON,3);FakeTx tx;Access access;access_from_tx(&tx,&access);E.tx_ops=0x100;set_add_items(&padded_storage_add);g_ops.clear();g_oplist=reinterpret_cast<OpList*>(reinterpret_cast<uint8_t*>(&tx)+E.tx_ops);*g_oplist={};
         Job job;job.r.size=sizeof job.r;job.r.entity=B;job.r.item=IRON;job.r.count=5;job.r.slot=automatic?0:KILN_SLOT_ID(B2,1);KilnItemsResult result{};unsigned long code=0;const auto before=g_comps;
         check(run_job(access,job,reinterpret_cast<uint8_t*>(&tx),&result,&code)&&result.status==KILN_ITEMS_FILTERED&&g_comps==before,
               automatic?"storage: automatic Give top-up rolls back padded cell 9":"storage: Give refuses padded logical cell 9");
@@ -2873,7 +3014,7 @@ void storage_guard_test() {
     reset_world();put(A,0,IRON,5);for(unsigned i=0;i<8;++i)put(B,i,IRON,100);put(B2,0,IRON,100);put(B2,1,IRON,3);
     {FakeTx tx;Access access;access_from_tx(&tx,&access);MoveJob job;job.r.size=sizeof job.r;job.r.kind=KILN_MOVE_QUICK_STACK;job.r.from=A;job.r.to=B;KilnItemsMoveResult result{};unsigned long code=0;const auto before=g_comps;
     check(run_move(access,job,reinterpret_cast<uint8_t*>(&tx),&result,&code)&&result.status==KILN_ITEMS_FILTERED&&g_comps==before,"storage: bulk merge rolls back padded cell 9");}
-    E.get_component=+[](PtrSize*out,uintptr_t,uint32_t hash,uint32_t entity)->PtrSize*{auto it=g_comps.find({hash==kHashInventorySetup?T_SETUP:T_INV,entity});*out=it==g_comps.end()?PtrSize{}:PtrSize{it->second.data(),it->second.size()};return out;};
+    set_get_component(+[](PtrSize*out,uintptr_t,uint32_t hash,uint32_t entity)->PtrSize*{auto it=g_comps.find({hash==kHashInventorySetup?T_SETUP:T_INV,entity});*out=it==g_comps.end()?PtrSize{}:PtrSize{it->second.data(),it->second.size()};return out;});
     bool matched=true;unsigned long code=0;
     check(inventory_matches(0,B,0,&matched,&code)&&!matched,"storage: default inventory scan excludes holders");
     check(inventory_matches(0,B,KILN_ITEMS_FIND_CONTAINERS,&matched,&code)&&!matched,"storage: Containers excludes holders");
@@ -2882,11 +3023,11 @@ void storage_guard_test() {
 }
 
 void checked_move_test() {
-    E.tx_ctor = &fake_tx_ctor;
-    E.tx_init = &fake_tx_init;
-    E.commit = &fake_tx_noop;
-    E.rollback = &fake_tx_rollback;
-    E.free_arrays = &fake_tx_noop;
+    set_tx_ctor(&fake_tx_ctor);
+    set_tx_init(&fake_tx_init);
+    set_commit(&fake_tx_noop);
+    set_rollback(&fake_tx_rollback);
+    set_free_arrays(&fake_tx_noop);
     E.instances_ok = true;
     stamps().reset();
     reset_world();
@@ -3069,12 +3210,12 @@ Result12* __fastcall fake_game_transfer_remakes(Result12* out, void* tx, uint64_
 }
 
 void within_move_test() {
-    E.tx_ctor = &fake_tx_ctor;
-    E.tx_init = &fake_tx_init;
-    E.commit = &fake_tx_noop;
-    E.rollback = &fake_tx_rollback;
-    E.free_arrays = &fake_tx_noop;
-    E.slot_transfer = &fake_game_transfer;
+    set_tx_ctor(&fake_tx_ctor);
+    set_tx_init(&fake_tx_init);
+    set_commit(&fake_tx_noop);
+    set_rollback(&fake_tx_rollback);
+    set_free_arrays(&fake_tx_noop);
+    set_slot_transfer(&fake_game_transfer);
     E.instances_ok = true;
     stamps().reset();
     set_item(COIN, 999, false, 0, 11);
@@ -3297,23 +3438,23 @@ void within_move_test() {
     // ---- a game that does something else: the after-check (or the error) rolls the whole transaction back ----
     reset_world();
     put(A, 0, WOOD, 10);
-    E.slot_transfer = &fake_game_transfer_fails;
+    set_slot_transfer(&fake_game_transfer_fails);
     g_fail_on_call = 3;
     r = untouched(A, a0, a1, 5, KILN_ITEMS_REFUSED, "within: a game error on the third item: everything rolled back");
     check(r.game_error == 0x27, "within: the game's error is in the result");
     g_fail_on_call = 0;
-    E.slot_transfer = &fake_game_transfer_astray;
+    set_slot_transfer(&fake_game_transfer_astray);
     untouched(A, a0, a1, 10, KILN_ITEMS_REFUSED, "within: a stack that landed in another slot: rolled back");
-    E.slot_transfer = &fake_game_transfer_copies;
+    set_slot_transfer(&fake_game_transfer_copies);
     untouched(A, a0, a1, 10, KILN_ITEMS_REFUSED, "within: a copied stack (the source kept it): rolled back");
-    E.slot_transfer = &fake_transfer_eats;
+    set_slot_transfer(&fake_transfer_eats);
     untouched(A, a0, a1, 10, KILN_ITEMS_REFUSED, "within: a stack that left without arriving: rolled back");
     put(A, 0, SWORD, 1, 3077);
-    E.slot_transfer = &fake_game_transfer_remakes;
+    set_slot_transfer(&fake_game_transfer_remakes);
     untouched(A, a0, a1, 1, KILN_ITEMS_REFUSED, "within: gear that arrived as another item entity: rolled back");
-    E.slot_transfer = nullptr;
+    set_slot_transfer(nullptr);
     untouched(A, a0, a1, 1, KILN_ITEMS_UNAVAILABLE, "within: no slot transfer on this build: Unavailable");
-    E.slot_transfer = &fake_game_transfer;
+    set_slot_transfer(&fake_game_transfer);
 
     // ---- the owner is a player storage: its filter and slot limits for each landing ----
     static const StorageGuards guards{
@@ -3405,7 +3546,7 @@ __declspec(noinline) void __fastcall fake_commit_target(void* tx) {
         std::vector<uint8_t> ops = g_rx_ops;
         rx_tx_ctor(inner);
         op_add(0, KILN_SLOT_ID(P, 6), IRON, 1, 0);
-        E.commit(inner->b);  // through the hook again
+        call_commit(inner->b);  // through the hook again
         delete inner;
         g_rx_tx_now = keep;
         g_rx_ops = ops;
@@ -3536,12 +3677,12 @@ void received_setup() {
     E.op_put_moved = 5;
     E.op_take_moved = 4;
     E.op_take = 1;
-    E.tx_ctor = &rx_tx_ctor;
-    E.tx_init = &fake_tx_init;
-    E.rollback = &fake_tx_rollback;
-    E.free_arrays = &fake_tx_noop;
-    E.slot_transfer = &rx_transfer;
-    E.commit = &fake_commit_target;
+    set_tx_ctor(&rx_tx_ctor);
+    set_tx_init(&fake_tx_init);
+    set_rollback(&fake_tx_rollback);
+    set_free_arrays(&fake_tx_noop);
+    set_slot_transfer(&rx_transfer);
+    set_commit(&fake_commit_target);
 }
 void received_world() {
     reset_world();
@@ -3658,7 +3799,7 @@ void received_test() {
     op_add(0, KILN_SLOT_ID(P, 0), WOOD, 3, 0);
     big->b[0xB0] |= 0x40;
     g_rx_seen = RxCommitSeen{};
-    E.commit(big->b);
+    call_commit(big->b);
     received_deliver();
     check(g_rx_seen.calls == 1 && g_rx_got.empty(), "received: a commit that rolls itself back: called once, no row");
 
@@ -3668,7 +3809,7 @@ void received_test() {
     op_add(0, KILN_SLOT_ID(P, 0), WOOD, 3, 0);
     g_storage_bytes[8] = 1;
     g_rx_seen = RxCommitSeen{};
-    E.commit(big->b);
+    call_commit(big->b);
     g_storage_bytes[8] = 0;
     received_deliver();
     check(g_rx_seen.calls == 1 && g_rx_got.empty(), "received: another world's commit: called once, no row");
@@ -3684,7 +3825,7 @@ void received_test() {
     std::memcpy(big->b + 0xE4, &drop, 4);
     g_rx_create = {{KILN_SLOT_ID(P, 4), 9001}};
     g_rx_seen = RxCommitSeen{};
-    E.commit(big->b);
+    call_commit(big->b);
     g_rx_create.clear();
     received_deliver();
     check(g_rx_seen.calls == 1 && g_rx_got.size() == 1 && rx_at(g_rx_got, 0).pide == 9001 && rx_at(g_rx_got, 0).kind == KILN_RECEIVED_WORLD &&
@@ -3699,7 +3840,7 @@ void received_test() {
     put_inventory_empty_state(*big);
     op_add(0, KILN_SLOT_ID(P, 3), IRON, 6, 0);
     std::memset(big->b + 5 * sizeof(void*), 0, sizeof(void*));  // tx[5]: no ItemState accessor
-    E.commit(big->b);
+    call_commit(big->b);
     received_deliver();
     check(g_rx_got.size() == 1 && rx_at(g_rx_got, 0).player == P && rx_at(g_rx_got, 0).count == 6,
           "received: a transaction without an ItemState accessor is still read (the player's page is the player)");
@@ -3721,7 +3862,7 @@ void received_test() {
         put_inventory_empty_state(*big);
         op_add(0, KILN_SLOT_ID(BAGP, 1), WOOD, 3, 0);
         std::memset(big->b + 5 * sizeof(void*), 0, sizeof(void*));  // tx[5]: no ItemState accessor
-        E.commit(big->b);
+        call_commit(big->b);
         received_deliver();
         check(g_rx_got.size() == 1 && rx_at(g_rx_got, 0).player == P && rx_at(g_rx_got, 0).item == WOOD && rx_at(g_rx_got, 0).count == 3,
               "received without ItemState: 3 wood created in the worn backpack's page are the player's");
@@ -3731,7 +3872,7 @@ void received_test() {
         op_add(4, KILN_SLOT_ID(BAGP, 0), IRON, 4, 0);
         op_add(5, KILN_SLOT_ID(P, 3), IRON, 4, 0);
         std::memset(big->b + 5 * sizeof(void*), 0, sizeof(void*));
-        E.commit(big->b);
+        call_commit(big->b);
         received_deliver();
         check(g_rx_got.empty(), "received without ItemState: iron moved from the worn backpack to the player's own page: no row");
         received_world();
@@ -3744,8 +3885,8 @@ void received_test() {
         constexpr uint32_t SWORD2 = 12;
         *reinterpret_cast<uint32_t*>(g_item_bytes[SWORD2 % 8] + 0x5d8) = 2;
         *reinterpret_cast<uint16_t*>(g_item_bytes[SWORD2 % 8] + 0x14) = 1;
-        E.remove_items = &rx_remove;
-        E.add_items = &rx_add;
+        set_remove_items(&rx_remove);
+        set_add_items(&rx_add);
         const bool instances_were = E.instances_ok;
         E.instances_ok = true;
         stamps().reset();
@@ -3844,7 +3985,7 @@ void received_test() {
         g_rx_v2.clear();
         {
             ReplacedTag forged(P, 3203, stamp_for(3203, SWORD), SWORD, KILN_SLOT_ID(P, 6), SWORD2);
-            E.commit(big->b);
+            call_commit(big->b);
         }
         g_rx_create.clear();
         received_deliver();
@@ -3853,8 +3994,8 @@ void received_test() {
               "received v2: a declaration whose take is not in the committed op list: no link");
         if (v2) check(kReceivedTable.end(v2) == KILN_OK, "received v2: end ends a v2 listener");
         E.instances_ok = instances_were;
-        E.remove_items = nullptr;
-        E.add_items = nullptr;
+        set_remove_items(nullptr);
+        set_add_items(nullptr);
         g_rx_got.clear();
         received_world();
     }
@@ -3896,7 +4037,7 @@ void received_test() {
             std::memcpy(big->b + 0xE0, &P, 4);
             std::memcpy(big->b + 0xE4, &source, 4);
             g_rx_seen = RxCommitSeen{};
-            E.commit(big->b);
+            call_commit(big->b);
             received_deliver();
         };
         g_rx_v3.clear();
@@ -3923,7 +4064,7 @@ void received_test() {
         std::memcpy(big->b + 0xE4, &source, 4);
         g_rx_seen = RxCommitSeen{};
         const int lookups = hooks_shim::service_calls;
-        E.commit(big->b);
+        call_commit(big->b);
         check(hooks_shim::service_calls == lookups && g_rx_asked == 1 && g_rx_seen.calls == 1,
               "received v3: two World rows cost one origin call and no service lookup inside the commit");
         received_deliver();
@@ -3947,7 +4088,7 @@ void received_test() {
         rx_tx_ctor(big);
         put_inventory_empty_state(*big);
         op_add(0, KILN_SLOT_ID(P, 2), IRON, 1, 0);
-        E.commit(big->b);
+        call_commit(big->b);
         received_deliver();
         check(g_rx_asked == 0 && g_rx_v3.size() == 1 && rx3_at(0).v2.row.kind == KILN_RECEIVED_CREATED &&
                   rx3_at(0).source_origin == KILN_RECEIVED_ORIGIN_UNKNOWN,
@@ -3996,7 +4137,7 @@ void received_test() {
     op_add(0, KILN_SLOT_ID(P, 5), WOOD, 2, 0);
     g_rx_nest = 1;
     g_rx_seen = RxCommitSeen{};
-    E.commit(big->b);
+    call_commit(big->b);
     received_deliver();
     check(g_rx_seen.calls == 2 && g_rx_got.size() == 1 && rx_at(g_rx_got, 0).item == WOOD, "received: nested commit: both ran, the outer one's row only");
 
@@ -4008,7 +4149,7 @@ void received_test() {
     rx_tx_ctor(big);
     put_inventory_empty_state(*big);
     op_add(0, KILN_SLOT_ID(P, 6), IRON, 4, 0);
-    E.commit(big->b);
+    call_commit(big->b);
     g_rx_end_self = true;
     const int before1 = g_rx_calls1;
     received_deliver();
@@ -4017,7 +4158,7 @@ void received_test() {
     rx_tx_ctor(big);
     put_inventory_empty_state(*big);
     op_add(0, KILN_SLOT_ID(P, 6), IRON, 4, 0);
-    E.commit(big->b);
+    call_commit(big->b);
     received_deliver();
     check(g_rx_calls1 == before1 + 1 && g_rx_got2.size() == 2, "received: the ended listener is not called again; the other is");
     check(kReceivedTable.end(g_rx_listener1) == KILN_ERR_NOT_FOUND, "received: ending it again: not found");
@@ -4030,10 +4171,10 @@ void received_test() {
     op_add(4, KILN_SLOT_ID(A2, 0), WOOD, 3, 0);
     op_add(5, KILN_SLOT_ID(P, 7), WOOD, 3, 0);
     g_rx_fault_owner_once = A2;
-    E.read_other = &rx_read_other;
+    set_read_other(&rx_read_other);
     g_rx_seen = RxCommitSeen{};
-    E.commit(big->b);
-    E.read_other = &fake_read_other;
+    call_commit(big->b);
+    set_read_other(&fake_read_other);
     received_deliver();
     check(g_rx_fault_owner_once == 0 && g_rx_got2.empty(), "received: the faulting read happened; the transaction made no row");
     st = KilnItemsReceivedStatus{};
@@ -4052,7 +4193,7 @@ void received_test() {
     put_inventory_empty_state(*big);
     op_add(0, KILN_SLOT_ID(P, 0), IRON, 1, 0);
     g_rx_seen = RxCommitSeen{};
-    E.commit(big->b);
+    call_commit(big->b);
     received_deliver();
     check(g_rx_seen.calls == 1 && g_rx_calls2 == calls2, "received: no listener left: the hook passes the commit through");
 
@@ -4067,10 +4208,10 @@ void received_test() {
         op_add(4, KILN_SLOT_ID(A2, 0), WOOD, 3, 0);
         op_add(5, KILN_SLOT_ID(P, 7), WOOD, 3, 0);
         g_rx_fault_owner_once = A2;
-        E.read_other = &rx_read_other;
+        set_read_other(&rx_read_other);
         g_rx_seen = RxCommitSeen{};
-        E.commit(big->b);
-        E.read_other = &fake_read_other;
+        call_commit(big->b);
+        set_read_other(&fake_read_other);
         ran += g_rx_seen.calls;
     }
     st = KilnItemsReceivedStatus{};
@@ -4086,7 +4227,7 @@ void received_test() {
     put_inventory_empty_state(*big);
     op_add(0, KILN_SLOT_ID(P, 0), IRON, 1, 0);
     g_rx_seen = RxCommitSeen{};
-    E.commit(big->b);
+    call_commit(big->b);
     received_deliver();
     st = KilnItemsReceivedStatus{};
     st.size = sizeof st;
@@ -4145,8 +4286,8 @@ void take_unchanged_test() {
     move_history_unit_test();
     received_setup();
     received_world();
-    E.remove_items = &rx_remove;
-    E.add_items = &rx_add;
+    set_remove_items(&rx_remove);
+    set_add_items(&rx_add);
     E.instances_ok = true;
     stamps().reset();
     auto* big = new BigTx;
@@ -4220,7 +4361,7 @@ void take_unchanged_test() {
         put_inventory_empty_state(*big);
         Result12 out{};
         rx_transfer(&out, big->b, dst, src, 0);  // moves the stack, queues op 4 (take) and op 5 (put) with its item entity
-        E.commit(big->b);
+        call_commit(big->b);
         return out.value;
     };
     constexpr uint32_t CHECKED = KILN_ITEMS_EXACT_SLOT | KILN_ITEMS_TAKE_CHECKED;
@@ -4369,7 +4510,7 @@ void take_unchanged_test() {
         std::memcpy(big->b + 0xF8, &one, 8);
     }
     g_rx_seen = RxCommitSeen{};
-    E.commit(big->b);
+    call_commit(big->b);
     check(g_rx_seen.calls == 1, "unchanged: a commit whose op list faults still commits once");
     r = take(A, z2, SWORD, UNMOVED);
     check(r.status == KILN_ITEMS_SLOT_CHANGED && pide_at(A, 3) == Z, "unchanged: after a faulting commit every earlier mark is stale");
@@ -4380,7 +4521,7 @@ void take_unchanged_test() {
         const uint64_t many = 20000;  // more ops than the history reads
         std::memcpy(big->b + 0xF8, &many, 8);
     }
-    E.commit(big->b);
+    call_commit(big->b);
     r = take(A, z2, SWORD, UNMOVED | KILN_ITEMS_DRY_RUN);
     check(r.status == KILN_ITEMS_SLOT_CHANGED, "unchanged: an op list too long to read whole forgets every mark too");
     // a world that closed (or ids that start again) forgets them as well
@@ -4437,7 +4578,7 @@ void take_unchanged_test() {
         const uint64_t one = 1;
         std::memcpy(big->b + 0xF0, &bad, 8);
         std::memcpy(big->b + 0xF8, &one, 8);
-        E.commit(big->b);
+        call_commit(big->b);
     }
     check(!history_available() && !move_history().on() && history_read_begin() == 0,
           "unchanged: 8 faults turn the history off until a restart (no marks, KILN_ITEMS_HAS_MOVE_MARKS clear)");
@@ -4447,8 +4588,8 @@ void take_unchanged_test() {
     check(z3.mark == 0, "unchanged: reads give no marks then");
     r = take(A, z3, SWORD, CHECKED);
     check(r.status == KILN_ITEMS_DONE && item_at(A, 3) == 0, "unchanged: a checked take without a mark still works (as in 32.11)");
-    E.remove_items = nullptr;
-    E.add_items = nullptr;
+    set_remove_items(nullptr);
+    set_add_items(nullptr);
     delete big;
 }
 

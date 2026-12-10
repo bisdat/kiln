@@ -2,9 +2,11 @@
 // Exercise actual native subscriber/tick API consumers, hooks and zones with fake host tables.
 #include "../gameplay.cpp"
 #include "../demand_hooks.h"
+#include "game_functions/spawn.g.h"
 #include <cstdio>
 #include <thread>
 #include <map>
+#include <set>
 #include <filesystem>
 #include <fstream>
 #include <cstdlib>
@@ -29,52 +31,127 @@ bool seh_subscriber(KilnGameplayFn f,KilnGameplayEvent* e,void* u,uint32_t* v,un
 bool seh_get_transform(uintptr_t,KilnEntity,const int64_t**) { return false; }
 bool seh_get_component(uintptr_t,uint32_t,KilnEntity,void**,uint32_t*) { return false; }
 }
+namespace gf = kiln::gate::functions;
 static unsigned ready=2, installs=0, originals=0, checks=0, failed=0, retry=0;
 static std::string control_path;
 static bool retry_each=false; static std::map<std::string,unsigned> target_tries;
 static uint32_t interest=0; static bool partial=false;
 static std::map<std::string,uint32_t> rows; static KilnCapsApi caps{};
-static KilnHooksApi ht{}; static KilnApi api{};
-struct Link { KilnTypedFn fn; void* user; };
-static std::vector<Link> links;
+static KilnHooksApi ht{}; static KilnGateFunctionsApi gfa{}; static KilnApi api{};
+using DestroyFn = decltype(KilnGameFuncSubDesc::destroy_user);
+struct SubRec { uint32_t func_id; uint32_t phase; KilnGameFuncFn fn; void* user; DestroyFn destroy; };
+struct TapRec { DestroyFn destroy; void* user; };
+static std::vector<SubRec> subs;
+static std::vector<TapRec> tap_recs;
+static std::set<uint32_t> resolved_funcs;
+static std::map<std::pair<uint32_t,uint32_t>, uintptr_t> resolved_taps;
+static std::set<uint32_t> installed_funcs;
+static std::vector<uint32_t> installed_order;
+static bool tap_body_checked_refused=false;
 #define CHECK(x) do { ++checks; if(!(x)) { ++failed; std::printf("FAIL %d %s\n",__LINE__,#x); } } while(0)
 static uint32_t KILN_CALL event(KilnGameplayEvent*,void*) { return interest; }
-// No-world fallback: the unchecked typed install, refusals other than unchecked threads, everything logged.
+// No-world fallback: the unchecked install, refusals other than unchecked threads, everything logged.
 static unsigned unchecked_installs=0; static bool sigfail=false, always_unchecked=false; static std::vector<std::string> logged;
 static long seen(const char* text) { return std::count_if(logged.begin(),logged.end(),[&](const std::string& s) { return s.find(text)!=std::string::npos; }); }
+
+static void dispatch_func(uint32_t func_id, KilnCallFrame& f) {
+    KilnGameFuncCall call{};
+    call.size = sizeof(call);
+    call.func_id = func_id;
+    call.frame = &f;
+    for (auto& s : subs) {
+        if (s.func_id == func_id && s.phase == KILN_GF_PHASE_BEFORE) {
+            s.fn(&call, s.user);
+            if (call.flags & KILN_GF_CALL_CANCELLED) break;
+        }
+    }
+    if (!(call.flags & KILN_GF_CALL_CANCELLED)) {
+        ++originals;
+        f.rax = 7;
+    }
+    for (auto& s : subs) {
+        if (s.func_id == func_id && s.phase == KILN_GF_PHASE_AFTER) s.fn(&call, s.user);
+    }
+}
+
+static void cleanup() {
+    for (auto& s : subs) if (s.destroy && s.user) s.destroy(s.user);
+    for (auto& t : tap_recs) if (t.destroy && t.user) t.destroy(t.user);
+    subs.clear();
+    tap_recs.clear();
+}
+
 int main(int argc,char** argv) {
     const std::string mode=argc>1 ? argv[1] : "craft";
     ht.header={sizeof ht,2};
     ht.typed_install_ready=[]()->uint32_t { return ready; };
-    ht.raw_detour=[](KilnOwner,uintptr_t,const KilnHookOrder*,void*,void**,KilnHandle*)->KilnResult { ++installs; return KILN_ERR_INTERNAL; };
-    ht.detour_typed_checked=[](KilnOwner,uintptr_t,const KilnHookOrder* order,const KilnSig* sig,KilnTypedFn f,void* u,KilnHandle* out)->KilnResult {
-        ++installs; CHECK(order->priority==0 && kg::sv(order->before)=="kiln.set,kiln.shroudforge,kiln.npcai" && kg::sv(order->after)=="kiln.creatures,kiln.build,kiln.rules");
-        CHECK(sig->argc>=2 && sig->argc<=6);
-        if(sigfail) return KILN_HOOKS_ERR_SIG_MISMATCH;
-        if(always_unchecked) return KILN_HOOKS_ERR_UNCHECKED;
-        if(retry_each && ++target_tries[std::string(kg::sv(order->label))]<3) return KILN_HOOKS_ERR_UNCHECKED;
-        if(retry && (!partial || installs>1)) { --retry; return KILN_HOOKS_ERR_UNCHECKED; }
-        *out=links.size()+1; links.push_back({f,u}); return KILN_OK;
+    gfa.header={sizeof gfa, KILN_GATE_FUNCTIONS_VERSION};
+    gfa.info=[](uint32_t id, KilnGameFuncInfo* out)->KilnResult {
+        if (!resolved_funcs.count(id)) return KILN_ERR_NOT_FOUND;
+        out->state = KILN_GF_STATE_RESOLVED;
+        out->address = 100;
+        return KILN_OK;
     };
-    ht.detour_typed=[](KilnOwner,uintptr_t,const KilnHookOrder*,const KilnSig*,KilnTypedFn f,void* u,KilnHandle* out)->KilnResult {
-        ++unchecked_installs; *out=links.size()+1; links.push_back({f,u}); return KILN_OK;
+    gfa.tap_info=[](uint32_t id, uint32_t idx, KilnGameFuncTapInfo* out)->KilnResult {
+        auto it = resolved_taps.find({id, idx});
+        if (it == resolved_taps.end() || !it->second) return KILN_ERR_NOT_FOUND;
+        out->state = KILN_GF_STATE_RESOLVED;
+        out->address = it->second;
+        return KILN_OK;
     };
-    // PlaceProp's mid hooks (since 0.2.0-dev.32.12): its result sites always go in; its body site, the last, stands for
-    // the target in these counts and gets the detours' policy (one install, one link, the same refusals)
-    ht.mid2_checked=[](KilnOwner o,uintptr_t t,const KilnHookOrder* order,KilnMidFn,void*,KilnHandle* out,uint32_t* unchecked)->KilnResult {
-        *out=1; if(kg::sv(order->label)!="gameplay/PlacePropBody") return KILN_OK;
-        KilnSig sig{}; sig.argc=3; KilnHandle h=0;
-        const KilnResult rc=ht.detour_typed_checked(o,t,order,&sig,nullptr,nullptr,&h);
-        *unchecked=rc==KILN_HOOKS_ERR_UNCHECKED; return rc==KILN_HOOKS_ERR_UNCHECKED ? KILN_ERR_UNAVAILABLE : rc;
+    gfa.subscribe=[](KilnOwner, const KilnGameFuncSubDesc* desc, KilnGameFuncFn fn, void* user, KilnHandle* out)->KilnResult {
+        const bool first = !installed_funcs.count(desc->func_id);
+        if (first) {
+            const bool checked = (desc->flags & KILN_GF_SUB_CHECKED) != 0;
+            if (!checked) {
+                ++unchecked_installs;
+                installed_funcs.insert(desc->func_id);
+                installed_order.push_back(desc->func_id);
+            } else {
+                ++installs;
+                if (sigfail) return KILN_HOOKS_ERR_SIG_MISMATCH;
+                if (always_unchecked) return KILN_HOOKS_ERR_UNCHECKED;
+                if (retry_each && ++target_tries[std::string(kg::sv(desc->label))] < 3) return KILN_HOOKS_ERR_UNCHECKED;
+                if (retry && (!partial || installs > 1)) { --retry; return KILN_HOOKS_ERR_UNCHECKED; }
+                installed_funcs.insert(desc->func_id);
+                installed_order.push_back(desc->func_id);
+            }
+        }
+        subs.push_back({desc->func_id, desc->phase, fn, user, desc->destroy_user});
+        *out = subs.size();
+        return KILN_OK;
     };
-    ht.mid2=[](KilnOwner o,uintptr_t t,const KilnHookOrder* order,KilnMidFn,void*,KilnHandle* out)->KilnResult {
-        *out=1; if(kg::sv(order->label)!="gameplay/PlacePropBody") return KILN_OK;
-        KilnSig sig{}; KilnHandle h=0; return ht.detour_typed(o,t,order,&sig,nullptr,nullptr,&h);
+    gfa.subscribe_tap=[](KilnOwner, const KilnGameFuncTapDesc* desc, KilnGameTapFn, void* user, KilnHandle* out)->KilnResult {
+        if (kg::sv(desc->label) == "gameplay/PlacePropBody") {
+            // Mirror no-world unchecked fallback for PlacePropBody (the schema tap sets KILN_GF_SUB_CHECKED).
+            if (tap_body_checked_refused && ready == 2) {
+                tap_body_checked_refused = false;
+                ++unchecked_installs;
+                tap_recs.push_back({desc->destroy_user, user});
+                *out = 1000 + tap_recs.size();
+                return KILN_OK;
+            }
+            ++installs;
+            if (sigfail) return KILN_HOOKS_ERR_SIG_MISMATCH;
+            if (always_unchecked) { tap_body_checked_refused = (ready == 2); return KILN_HOOKS_ERR_UNCHECKED; }
+            if (retry_each && ++target_tries[std::string(kg::sv(desc->label))] < 3) {
+                tap_body_checked_refused = (ready == 2);
+                return KILN_HOOKS_ERR_UNCHECKED;
+            }
+            if (retry && (!partial || installs > 1)) { --retry; return KILN_HOOKS_ERR_UNCHECKED; }
+        }
+        tap_recs.push_back({desc->destroy_user, user});
+        *out = 1000 + tap_recs.size();
+        return KILN_OK;
     };
-    ht.call_original_frame=[](KilnCallFrame* f)->KilnResult { ++originals; f->rax=7; return KILN_OK; };
-    ht.caller=[](KilnHandle)->uintptr_t { return 0; };
     caps.report=[](KilnOwner,KilnStr name,uint32_t state,uint32_t,KilnStr)->KilnResult { rows[std::string(kg::sv(name))]=state; return KILN_OK; };
-    api.size=sizeof api; api.service=[](KilnStr name,uint32_t)->const void* { return kg::sv(name)=="kiln.hooks" ? static_cast<const void*>(&ht) : kg::sv(name)=="kiln.caps" ? &caps : nullptr; };
+    api.size=sizeof api;
+    api.service=[](KilnStr name,uint32_t)->const void* {
+        if (kg::sv(name)=="kiln.hooks") return static_cast<const void*>(&ht);
+        if (kg::sv(name)==KILN_GATE_FUNCTIONS_SERVICE) return static_cast<const void*>(&gfa);
+        if (kg::sv(name)=="kiln.caps") return &caps;
+        return nullptr;
+    };
     api.session=[](KilnSessionInfo* s)->KilnResult { s->worlds[0]=ready==2 ? 0 : 1; return KILN_OK; };
     api.server_world=[]()->uintptr_t { return 0; }; api.on_tick_thread=[]()->bool { return true; };
     api.log=[](KilnOwner,int,KilnStr t){ logged.emplace_back(t.ptr,t.len); }; api.feature=[](KilnStr)->bool { return true; };
@@ -84,11 +161,25 @@ int main(int argc,char** argv) {
              s=="spawn/storage.entity_map" ? 0x100 : 0x10; return KILN_OK;
     };
     kg::g_api=&api; kg::g_owner=1; kg::L.world_storage=8;
-    kg::F.craft=kg::F.terraform=kg::F.spawn=true; kg::fn.craft=kg::fn.terraform=kg::fn.queue_spawn=100;
+    gf::bind(&gfa);
+    kg::F.craft=kg::F.terraform=kg::F.spawn=true;
+    resolved_funcs.insert(gf::gameplay::craftRecipe::kStableId);
+    resolved_funcs.insert(gf::gameplay::terraformImpact::kStableId);
+    resolved_funcs.insert(gf::gameplay::queueSpawn::kStableId);
+    resolved_funcs.insert(gf::spawn::createEntity::kStableId);
+    resolved_funcs.insert(gf::spawn::destroyEntity::kStableId);
     if(mode.starts_with("r4-")) {
         kg::F.build=true;
-        kg::fn.place_block=kg::fn.place_prop=kg::fn.dismantle=kg::fn.dismantle2=kg::fn.pick_up=100;
-        kg::fn.place_prop_body=101; kg::fn.place_prop_false=102; kg::fn.place_prop_done=103; kg::fn.place_prop_done_false=104;
+        namespace pp = gf::gameplay::placeProp;
+        resolved_funcs.insert(gf::gameplay::placeBlueprint::kStableId);
+        resolved_funcs.insert(pp::kStableId);
+        resolved_funcs.insert(gf::gameplay::dismantleBlock::kStableId);
+        resolved_funcs.insert(gf::gameplay::dismantleBlock2::kStableId);
+        resolved_funcs.insert(gf::gameplay::pickUpProp::kStableId);
+        resolved_taps[{pp::kStableId, pp::tap_body::kTapIndex}] = 101;
+        resolved_taps[{pp::kStableId, pp::tap_done::kTapIndex}] = 103;
+        resolved_taps[{pp::kStableId, pp::tap_doneFalse::kTapIndex}] = 104;
+        kg::fn.place_prop_false = 102;
     }
     if(mode.find("inject")!=std::string::npos || mode=="r4-build-unmarked") {
         control_path=(std::filesystem::path(std::getenv("KILN_OUT"))/"gameplay-inject-fixture").string();
@@ -108,14 +199,12 @@ int main(int argc,char** argv) {
         const KilnGameplayFn counted=[](KilnGameplayEvent*,void*)->uint32_t { ++runs; return 0; };
         CHECK(kg::t_subscribe(77,1,counted,nullptr,&h)==KILN_OK); CHECK(kg::t_subscribe(78,1,counted,nullptr,&kept)==KILN_OK);
         kg::tick_subscribers(); CHECK(runs==2);
-        kg::subs_owner_retiring(77,nullptr);  // the core revokes owner 77 (on the tick thread here)
+        kg::subs_owner_retiring(77,nullptr);
         kg::tick_subscribers(); CHECK(runs==3);
         CHECK(kg::t_subscribe(77,1,counted,nullptr,&h)==KILN_ERR_REVOKED); CHECK(kg::t_unsubscribe(kept)==KILN_OK);
-        std::printf("remaining %s: %u checks, %u failures\n",mode.c_str(),checks,failed); return failed ? 1 : 0;
+        cleanup(); std::printf("remaining %s: %u checks, %u failures\n",mode.c_str(),checks,failed); return failed ? 1 : 0;
     }
-    if(mode=="owner-retire-off-thread") {  // bugs-1206 (owner-retire-p1): another thread (a Greeneye client world) revokes
-        // owner 77 after this step's posted tasks ran: none of its subscribers runs in the step that is running, in the
-        // tick dispatch or an event dispatch, before the task posted for the next Pre; the task then changes nothing
+    if(mode=="owner-retire-off-thread") {
         static int runs=0,mine=0,tag=0; static KilnTaskFn posted=nullptr; static void* posted_user=nullptr; KilnHandle h=0,kept=0;
         const KilnGameplayFn counted=[](KilnGameplayEvent*,void* u)->uint32_t { ++runs; if(u) ++mine; return 0; };
         CHECK(kg::t_subscribe(77,1,counted,&tag,&h)==KILN_OK); CHECK(kg::t_subscribe(78,1,counted,nullptr,&kept)==KILN_OK);
@@ -125,26 +214,26 @@ int main(int argc,char** argv) {
         std::thread revoker([] { kg::subs_owner_retiring(77,nullptr); }); revoker.join();
         api.on_tick_thread=[]()->bool { return true; };
         CHECK(posted!=nullptr);
-        kg::tick_subscribers(); CHECK(runs==3 && mine==1);  // this step's tick dispatch
+        kg::tick_subscribers(); CHECK(runs==3 && mine==1);
         KilnGameplayEvent ev{}; ev.size=sizeof ev; ev.kind=KILN_GAMEPLAY_TICK;
-        kg::dispatch(&ev); CHECK(runs==4 && mine==1);       // and an event dispatch
+        kg::dispatch(&ev); CHECK(runs==4 && mine==1);
         std::printf("after the observer returned on another thread, before the task: owner 77 ran %d more time(s) (expected 0)\n",mine-1);
-        if(posted) posted(posted_user);                     // the next Pre's task
+        if(posted) posted(posted_user);
         kg::tick_subscribers(); CHECK(runs==5 && mine==1);
         CHECK(kg::t_subscribe(77,1,counted,&tag,&h)==KILN_ERR_REVOKED); CHECK(kg::t_unsubscribe(kept)==KILN_OK);
-        std::printf("remaining %s: %u checks, %u failures\n",mode.c_str(),checks,failed); return failed ? 1 : 0;
+        cleanup(); std::printf("remaining %s: %u checks, %u failures\n",mode.c_str(),checks,failed); return failed ? 1 : 0;
     }
     if(mode.starts_with("r4-")) {
         if(mode=="r4-legacy-retry" || mode=="r4-legacy-retry-noworld") {
             retry_each=true; ready=mode=="r4-legacy-retry" ? 1 : 2;
             if(ready==1) { KilnWorldEvent e{}; e.event=KILN_WORLD_STARTED; e.kind=KILN_WORLD_SERVER; kg::on_build_world(&e,nullptr); }
             else { KilnGameplayStatus s{}; s.size=sizeof s; CHECK(kg::t_status(&s)==KILN_OK); }
-            if(ready==2) {  // no world: a refusal for unchecked threads goes in unchecked at once, as dev.28 installed at start
+            if(ready==2) {
                 CHECK(installs==10); CHECK(unchecked_installs==10); CHECK(kg::build_installed());
                 CHECK(seen("installed unchecked: no world running")==10); CHECK(seen("no demand-aware host: all gameplay hooks installed as before")==1);
             } else {
-            CHECK(installs==5); // one attempt per group in the batch, no immediate retry after a refusal
-            kg::hooks_poll(); CHECK(installs==5); // ordinary on_pre later in that SAME first Pre
+            CHECK(installs==5);
+            kg::hooks_poll(); CHECK(installs==5);
             ready=1; for(int n=0;n<30;++n) kg::hooks_poll(); CHECK(installs==30); CHECK(kg::build_installed()); CHECK(unchecked_installs==0);
             }
         } else if(mode=="r4-legacy-status" || mode=="r4-aware-status") {
@@ -156,26 +245,25 @@ int main(int argc,char** argv) {
             ready=0; CHECK(kg::t_request_build(77)==KILN_OK); ready=1;
             for(int n=0;n<4;++n) kg::hooks_poll();
             const auto count=mode=="r4-build-inject-0" ? 0u : 2u;
-            CHECK(installs==count); CHECK(links.size()==count); CHECK(!kg::build_installed()); CHECK(kg::build_state()==2);
+            CHECK(installs==count); CHECK(!kg::build_installed()); CHECK(kg::build_state()==2);
             CHECK(kg::build_mask()==((1u<<count)-1)); CHECK(kg::build_reason().find("three attempts")!=std::string::npos);
             CHECK(kg::build_reason().find("next no-world moment")!=std::string::npos);
             CHECK(seen("kiln.gameplay: LAB build target")==3); CHECK(seen("build hooks wait for the next no-world moment")==1);
-            if(count) { KilnCallFrame f{}; CHECK(links[0].fn(&f,links[0].user)==KILN_TYPED_CONTINUE); CHECK(originals==0); }
-            kg::hooks_poll(); CHECK(installs==count); CHECK(unchecked_installs==0);  // no fourth attempt while the world runs
-            ready=2; kg::hooks_poll_no_world();  // the next no-world moment: the forced target goes in unchecked, the rest checked
+            if(count) { KilnCallFrame f{}; dispatch_func(installed_order[0], f); CHECK(originals==1); }
+            kg::hooks_poll(); CHECK(installs==count); CHECK(unchecked_installs==0);
+            ready=2; kg::hooks_poll_no_world();
             CHECK(seen("kiln.gameplay: LAB build target")==4); CHECK(unchecked_installs==1); CHECK(installs==4);
             CHECK(kg::build_installed()); CHECK(kg::build_state()==1); CHECK(kg::build_mask()==31);
             CHECK(seen("installed unchecked: no world running (the checked install refused by gameplay.unchecked)")==1);
             CHECK(seen("build hooks installed with no world running, after waiting since the refusal during play")==1);
             std::filesystem::remove_all(control_path);
         } else if(mode=="r4-build-inject-noworld") {
-            ready=2; CHECK(kg::t_request_build(77)==KILN_OK);  // forced refusal before any world: the fallback, not a wait
+            ready=2; CHECK(kg::t_request_build(77)==KILN_OK);
             CHECK(seen("kiln.gameplay: LAB build target 2 unchecked attempt 1 (nothing written)")==1);
             CHECK(unchecked_installs==1); CHECK(installs==4); CHECK(kg::build_installed()); CHECK(kg::build_mask()==31);
             CHECK(seen("build hooks: gameplay/DismantleBlock installed unchecked: no world running")==1);
             std::filesystem::remove_all(control_path);
         } else if(mode=="r4-fallback-noworld") {
-            // No world runs: a checked install refused for threads it cannot check goes in unchecked, as dev.28 did at start.
             always_unchecked=true; ready=2;
             CHECK(kg::t_request_build(77)==KILN_OK);
             CHECK(installs==5); CHECK(unchecked_installs==5); CHECK(kg::build_installed()); CHECK(kg::build_state()==1);
@@ -183,10 +271,8 @@ int main(int argc,char** argv) {
             CHECK(seen("kiln.gameplay: build hooks: gameplay/PlaceBlueprint installed unchecked: no world running")==1);
             CHECK(seen("installed unchecked: no world running (the checked install found threads it could not check")==5);
         } else if(mode=="r4-fallback-play") {
-            // While a world runs: three checked attempts, then the group waits for the next no-world moment (a client's
-            // menu frame through the UI tick) and goes in there, unchecked where it must.
-            static KilnUiTickApi ui{}; static KilnUiFrameTickFn menu=nullptr; static unsigned subs=0, unsubs=0; static bool in_menu=false;
-            ui.header={sizeof ui,1}; ui.subscribe=[](KilnOwner,KilnUiFrameTickFn fn,void*,KilnHandle* h)->KilnResult { menu=fn; *h=++subs; return KILN_OK; };
+            static KilnUiTickApi ui{}; static KilnUiFrameTickFn menu=nullptr; static unsigned ui_subs=0, unsubs=0; static bool in_menu=false;
+            ui.header={sizeof ui,1}; ui.subscribe=[](KilnOwner,KilnUiFrameTickFn fn,void*,KilnHandle* h)->KilnResult { menu=fn; *h=++ui_subs; return KILN_OK; };
             ui.unsubscribe=[](KilnHandle)->KilnResult { ++unsubs; return KILN_OK; }; ui.in_menu=[]()->bool { return in_menu; };
             kg::g_compat_ui=&ui;
             always_unchecked=true; ready=0; CHECK(kg::t_request_build(77)==KILN_OK); ready=1;
@@ -194,28 +280,26 @@ int main(int argc,char** argv) {
             CHECK(installs==3); CHECK(unchecked_installs==0); CHECK(!kg::build_installed()); CHECK(kg::build_state()==2);
             CHECK(kg::build_reason().find("waiting for the next no-world moment (the next menu)")!=std::string::npos);
             CHECK(rows["gameplay.build_hooks"]==KILN_CAP_PENDING);
-            CHECK(seen("kiln.gameplay: build hooks wait for the next no-world moment (the next menu)")==1); CHECK(subs==1);
-            for(int n=0;n<5;++n) kg::hooks_poll(); CHECK(installs==3);  // no attempt while the world runs
-            CHECK(kg::t_request_build(88)==KILN_OK); CHECK(installs==3);  // more demand while the world runs: still waiting
+            CHECK(seen("kiln.gameplay: build hooks wait for the next no-world moment (the next menu)")==1); CHECK(ui_subs==1);
+            for(int n=0;n<5;++n) kg::hooks_poll(); CHECK(installs==3);
+            CHECK(kg::t_request_build(88)==KILN_OK); CHECK(installs==3);
             KilnGameplayZone zone{}; zone.size=sizeof zone; zone.shape=KILN_GAMEPLAY_ZONE_SPHERE; zone.radius=10; uint64_t none=0;
             zone.allowed_steam_ids=&none; zone.deny=KILN_GAMEPLAY_DENY_BUILD; uint32_t id=0;
-            CHECK(kg::zone_add(77,&zone,&id)==KILN_ERR_UNAVAILABLE); CHECK(id==0);  // protection refused while it waits
-            menu(1,nullptr); CHECK(installs==3);  // a UI frame while a world steps installs nothing
-            ready=2; in_menu=true; menu(2,nullptr);  // the menu: no world in the process
+            CHECK(kg::zone_add(77,&zone,&id)==KILN_ERR_UNAVAILABLE); CHECK(id==0);
+            menu(1,nullptr); CHECK(installs==3);
+            ready=2; in_menu=true; menu(2,nullptr);
             CHECK(installs==8); CHECK(unchecked_installs==5); CHECK(kg::build_installed()); CHECK(kg::build_state()==1);
             CHECK(unsubs==1); CHECK(rows["gameplay.build_hooks"]==KILN_CAP_AVAILABLE);
             CHECK(seen("build hooks installed with no world running, after waiting since the refusal during play")==1);
             CHECK(kg::zone_add(77,&zone,&id)==KILN_OK);
         } else if(mode=="r4-fallback-server") {
-            // A dedicated server has no menu: the wait lasts until the next server start, and says so.
             always_unchecked=true; ready=0; CHECK(kg::t_request_hooks(77,KILN_GAMEPLAY_HOOK_CRAFT)==KILN_OK); ready=1;
             for(int n=0;n<6;++n) kg::hooks_poll();
             KilnGameplayStatus st{}; kg::hooks_status(&st);
             CHECK(st.hook_groups[0].state==2); CHECK(std::string(st.hook_groups[0].reason).find("(the next server start)")!=std::string::npos);
             CHECK(installs==3); CHECK(unchecked_installs==0);
-            CHECK(kg::t_request_hooks(99,KILN_GAMEPLAY_HOOK_CRAFT)==KILN_OK);  // pending, not refused
+            CHECK(kg::t_request_hooks(99,KILN_GAMEPLAY_HOOK_CRAFT)==KILN_OK);
         } else if(mode=="r4-fallback-other") {
-            // A refusal for another reason (the code does not fit, the bytes changed) never falls back, with or without a world.
             sigfail=true; ready=2;
             CHECK(kg::t_request_build(77)==KILN_ERR_UNAVAILABLE);
             CHECK(installs==1); CHECK(unchecked_installs==0); CHECK(kg::build_state()==3); CHECK(!kg::build_installed());
@@ -233,8 +317,6 @@ int main(int argc,char** argv) {
             ready=0; CHECK(kg::t_request_hooks(77,31)==KILN_OK); CHECK(installs==0); ready=1;
             for(unsigned n=1;n<=5;++n) { kg::hooks_poll(); CHECK(installs==n*2); CHECK(kg::build_installed()==(n==5)); }
         } else if(mode=="r4-late-timing") {
-            // A write while a world runs stops the game's other threads: each one is logged at info with the time the
-            // installer call took and its place in the Pre. Nobody plays during a no-world install: no line then.
             static std::vector<std::string> lines;
             api.log=[](KilnOwner,int level,KilnStr t) { if(level==KILN_LOG_INFO) lines.emplace_back(t.ptr,t.len); };
             auto seen=[&](const char* text) { return std::count_if(lines.begin(),lines.end(),[&](const std::string& s) { return s.find(text)!=std::string::npos; }); };
@@ -255,7 +337,7 @@ int main(int argc,char** argv) {
         const bool compatibility=mode=="r4-old-host" || mode=="r4-native-only" || mode=="r4-client-menu";
         if(compatibility || mode=="r4-aware-host" || mode=="r4-client-menu") {
             if(!compatibility) CHECK(kg::t_request_hooks(99,0)==KILN_OK);
-            ready=mode=="r4-client-menu" ? 2 : 1; // core's first authoritative world notification is inside TypedPreScope, before Host OnLoad
+            ready=mode=="r4-client-menu" ? 2 : 1;
             KilnWorldEvent ev{}; ev.event=KILN_WORLD_STARTED; ev.kind=KILN_WORLD_SERVER;
             if(mode=="r4-client-menu") {
                 KilnUiTickApi ui{}; ui.unsubscribe=[](KilnHandle)->KilnResult { return KILN_OK; };
@@ -280,16 +362,16 @@ int main(int argc,char** argv) {
         }
         }
         if(mode=="r4-build-unmarked") std::filesystem::remove_all(control_path);
-        kg::zones_retire(); // the snapshots a Post would free (LeakSanitizer at exit)
+        kg::zones_retire();
+        cleanup();
         std::printf("remaining %s: %u checks, %u failures\n",mode.c_str(),checks,failed); return failed ? 1 : 0;
     }
     if(mode=="idle") {
         uint8_t from[16]={1},to[16]={2}; CHECK(kg::hooks_spawn_replace(77,from,to,0)==KILN_OK);
         CHECK(kg::hooks_spawn_replace_clear(77)==0); CHECK(kg::entity_filter(0)==KILN_OK); kg::hooks_poll(); CHECK(installs==0);
-        std::printf("remaining idle: %u checks, %u failures\n",checks,failed); return failed ? 1 : 0;
+        cleanup(); std::printf("remaining idle: %u checks, %u failures\n",checks,failed); return failed ? 1 : 0;
     }
     unsigned group=mode.find("terraform")!=std::string::npos ? 4 : mode.find("spawn")!=std::string::npos ? 8 : mode.find("entities")!=std::string::npos ? 16 : 2;
-    // "refuse": the thread check refuses three times while the world runs; "sigrefuse": refused for its code (final)
     const bool sig=mode.find("sigrefuse")!=std::string::npos;
     const bool late=mode.find("late")!=std::string::npos, denied=!sig && mode.find("refuse")!=std::string::npos;
     if(late || denied || sig) ready=0;
@@ -312,32 +394,31 @@ int main(int argc,char** argv) {
         CHECK(kg::zone_add(77,&zone,&id)==(late ? KILN_ERR_UNAVAILABLE : KILN_OK));
         CHECK(kg::zone_count()==(late ? 0 : 1));
         if(mode.find("sphere")!=std::string::npos) {
-            // since 0.2.0-dev.32.16: zone_denies_sphere (kiln.rules' tool radius asks whether a scaled hit reaches a zone)
             CHECK(kg::kTable.header.size>=offsetof(KilnGameplayApi,zone_denies_sphere)+sizeof(void*) && kg::kTable.zone_denies_sphere);
             const auto reach=[](KilnEntity p,KilnVec3 c,double r,uint32_t action) {
                 uint32_t z=1234; const bool d=kg::kTable.zone_denies_sphere(p,c,r,action,&z); return d ? (z ? z : ~0u) : 0u; };
             const uint32_t T=KILN_GAMEPLAY_DENY_TERRAFORM;
-            CHECK(reach(5,{13,0,0},4,T)==id);        // the sphere reaches 9 m from the zone's center: inside its 10 m
-            CHECK(reach(5,{13,0,0},3,T)==id);        // touching counts (fail closed)
+            CHECK(reach(5,{13,0,0},4,T)==id);
+            CHECK(reach(5,{13,0,0},3,T)==id);
             CHECK(reach(5,{13,0,0},2.9,T)==0);
-            CHECK(reach(5,{0,0,0},0.5,T)==id);       // inside
-            CHECK(reach(5,{13,0,0},4,KILN_GAMEPLAY_DENY_BUILD)==0);  // the zone denies terraforming only
-            CHECK(reach(0,{13,0,0},4,T)==0);         // zones restrict players only
-            CHECK(reach(5,{13,0,0},-1,T)==~0u);      // a radius that is not a positive number cannot decide: denied, no zone
+            CHECK(reach(5,{0,0,0},0.5,T)==id);
+            CHECK(reach(5,{13,0,0},4,KILN_GAMEPLAY_DENY_BUILD)==0);
+            CHECK(reach(0,{13,0,0},4,T)==0);
+            CHECK(reach(5,{13,0,0},-1,T)==~0u);
             CHECK(reach(5,{13,0,0},std::nan(""),T)==~0u);
             KilnGameplayZone box=zone; box.shape=KILN_GAMEPLAY_ZONE_BOX; box.min={100,0,100}; box.max={110,10,110}; uint32_t bid=0;
             CHECK(kg::zone_add(77,&box,&bid)==KILN_OK);
-            CHECK(reach(5,{95,5,105},5,T)==bid);     // touches the box's face
+            CHECK(reach(5,{95,5,105},5,T)==bid);
             CHECK(reach(5,{95,5,105},4.9,T)==0);
-            CHECK(reach(5,{96,13,105},4.9,T)==0);    // its top edge is 5 m away
+            CHECK(reach(5,{96,13,105},4.9,T)==0);
             CHECK(reach(5,{96,13,105},5,T)==bid);
             KilnGameplayZone cyl=zone; cyl.shape=KILN_GAMEPLAY_ZONE_CYLINDER; cyl.center={200,0,200}; cyl.radius=5; cyl.min={0,0,0}; cyl.max={0,10,0}; uint32_t cid=0;
             CHECK(kg::zone_add(77,&cyl,&cid)==KILN_OK);
-            CHECK(reach(5,{200,15,200},5,T)==cid);   // above its top
+            CHECK(reach(5,{200,15,200},5,T)==cid);
             CHECK(reach(5,{200,15.1,200},5,T)==0);
-            CHECK(reach(5,{208,5,200},3,T)==cid);    // beside it
+            CHECK(reach(5,{208,5,200},3,T)==cid);
             CHECK(reach(5,{208,5,200},2.9,T)==0);
-            CHECK(reach(5,{208,13,200},2.9,T)==0);   // the rim's edge is 4.24 m away
+            CHECK(reach(5,{208,13,200},2.9,T)==0);
             CHECK(reach(5,{208,13,200},4.3,T)==cid);
         }
     } else if(mode.find("replace")!=std::string::npos) {
@@ -351,8 +432,8 @@ int main(int argc,char** argv) {
         KilnHandle h=0;
         const auto kind=group==2 ? KILN_GAMEPLAY_CRAFTED : group==8 ? KILN_GAMEPLAY_SPAWN : KILN_GAMEPLAY_ENTITY_LEFT;
         if(group==4 && mode.find("subscribe")!=std::string::npos)
-            CHECK(kg::t_subscribe(77,1u<<KILN_GAMEPLAY_BUILD,&event,nullptr,&h)==KILN_ERR_UNAVAILABLE); // missing five-piece symbols; terraform still requested
-        else if(group==4) CHECK(kg::t_request_hooks(77,group)==KILN_OK); // Build itself retains its separate stop policy.
+            CHECK(kg::t_subscribe(77,1u<<KILN_GAMEPLAY_BUILD,&event,nullptr,&h)==KILN_ERR_UNAVAILABLE);
+        else if(group==4) CHECK(kg::t_request_hooks(77,group)==KILN_OK);
         else CHECK(kg::t_subscribe(77,1u<<kind,&event,nullptr,&h)==KILN_OK);
         if(h) CHECK(kg::t_unsubscribe(h)==KILN_OK);
     }
@@ -365,7 +446,6 @@ int main(int argc,char** argv) {
     }
     const auto count=group==16 ? 2u : 1u;
     if(sig) {
-        // Refused for its code, not for threads: final, and never written unchecked, also when no world runs.
         CHECK(installs==1); CHECK(unchecked_installs==0); CHECK(!kg::hooks_installed(group));
         KilnGameplayStatus st{}; kg::hooks_status(&st); CHECK(st.hook_groups[gi].state==3u); CHECK(rows[row]==KILN_CAP_UNAVAILABLE);
         if(group==8) { CHECK(rows["gameplay.spawn_replace"]==KILN_CAP_UNAVAILABLE);
@@ -373,23 +453,21 @@ int main(int argc,char** argv) {
         if(group==16) CHECK(rows["gameplay.entity_events"]==KILN_CAP_UNAVAILABLE);
         CHECK(!kg::hooks_request(group,99)); ready=2; kg::hooks_poll_no_world(); kg::hooks_poll();
         CHECK(installs==1); CHECK(unchecked_installs==0); CHECK(seen("installed unchecked")==0);
-        if(mode.find("replace")!=std::string::npos) CHECK(kg::hooks_spawn_replace_clear(77)==1u);  // the inert rule is still removable
-        kg::zones_retire(); // the snapshots a Post would free (LeakSanitizer at exit)
+        if(mode.find("replace")!=std::string::npos) CHECK(kg::hooks_spawn_replace_clear(77)==1u);
+        kg::zones_retire(); cleanup();
         std::printf("remaining %s: %u checks, %u failures\n",mode.c_str(),checks,failed); return failed ? 1 : 0;
     }
     if(denied) {
-        // Three thread-check refusals while the world runs: no unchecked write during play; the group waits for the next
-        // no-world moment (this harness has no UI tick: a server's next start) instead of staying refused.
         CHECK(installs==(partial ? 4u : 3u)); CHECK(unchecked_installs==0); CHECK(!kg::hooks_installed(group));
         KilnGameplayStatus st{}; kg::hooks_status(&st); CHECK(st.hook_groups[gi].state==2u);
         CHECK(std::string(st.hook_groups[gi].reason).find("waiting for the next no-world moment (the next server start)")!=std::string::npos);
         CHECK(rows[row]==KILN_CAP_PENDING);
         CHECK(seen((std::string("kiln.gameplay: ")+names[gi]+" hooks wait for the next no-world moment").c_str())==1);
-        if(group==8) CHECK(rows["gameplay.spawn_replace"]==KILN_CAP_AVAILABLE);  // a pending replacement stays registered
+        if(group==8) CHECK(rows["gameplay.spawn_replace"]==KILN_CAP_AVAILABLE);
         if(group==16) CHECK(rows["gameplay.entity_events"]==KILN_CAP_AVAILABLE);
         CHECK(kg::hooks_request(group,99)); for(int n=0;n<4;++n) kg::hooks_poll(); CHECK(installs==(partial ? 4u : 3u));
-        if(partial) { CHECK(links.size()==1); KilnCallFrame f{}; CHECK(links[0].fn(&f,links[0].user)==KILN_TYPED_CONTINUE); CHECK(originals==0); }
-        ready=2; kg::hooks_poll_no_world();  // the next no-world moment: the checked install succeeds now
+        if(partial) { CHECK(installed_order.size()==1); KilnCallFrame f{}; dispatch_func(installed_order[0], f); CHECK(originals==1); }
+        ready=2; kg::hooks_poll_no_world();
         CHECK(unchecked_installs==0);
         CHECK(seen((std::string("kiln.gameplay: ")+names[gi]+" hooks installed with no world running, after waiting").c_str())==1);
     }
@@ -403,8 +481,11 @@ int main(int argc,char** argv) {
     CHECK(kg::hooks_request(group,99)); kg::hooks_poll(); CHECK(installs==expected);
     {
         KilnCallFrame frame{}; frame.slot=1; uint64_t stack[2]{}; frame.stack=stack;
-        CHECK(links[0].fn(&frame,links[0].user)==KILN_TYPED_SKIP); CHECK(originals==1); CHECK(frame.rax==7);
+        const unsigned before_orig = originals;
+        dispatch_func(installed_order[0], frame);
+        CHECK(originals==before_orig+1); CHECK(frame.rax==7);
     }
-    kg::zones_retire(); // the snapshots a Post would free (LeakSanitizer at exit)
+    kg::zones_retire();
+    cleanup();
     std::printf("remaining %s: %u checks, %u failures\n",mode.c_str(),checks,failed); return failed ? 1 : 0;
 }

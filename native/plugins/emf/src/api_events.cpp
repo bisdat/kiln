@@ -21,7 +21,10 @@
 #include <map>
 
 #include "emf_internal.h"
+#include "game_functions/gameplay.g.h"
 #include "services/kiln_caps.h"
+
+namespace gf = kiln::gate::functions;
 
 namespace kemf {
 
@@ -381,18 +384,11 @@ uint32_t api_read_events(void* ctx, const char* name, uint32_t expected, EmfEven
     return n;
 }
 
-// The game's own emitter, as kiln.gameplay uses it (gameplay/EmitEvent, JobEventBuffer, JobProgramId, ProgramTime):
+// The game's own emitter, as kiln.gameplay uses it (gameplay.emitEvent, jobEventBuffer, jobProgramId, programTime):
 // every events-out slot of the iterator holds the program's job; emitEvent(job buffer, hash, size, program id) appends
 // a zeroed record and returns it; the caller stamps GameEvent-derived events with the program time.
 struct Emitter {
-    using EmitFn = void* (*)(void* buffer, uint32_t hash, uint32_t size, uint16_t program);
-    using JobProgramIdFn = uint16_t (*)(void* job);
-    using JobBufferFn = void* (*)(void* job);
-    using ProgramTimeFn = int64_t* (*)(void* ctx, int64_t* out);
-    EmitFn emit = nullptr;
-    JobProgramIdFn program = nullptr;
-    JobBufferFn buffer = nullptr;
-    ProgramTimeFn time = nullptr;
+    bool has_time = false;
     bool ok = false;
 } EM;
 
@@ -415,13 +411,17 @@ struct EmitCall {
 };
 void emit_thunk(void* p) {
     auto* c = static_cast<EmitCall*>(p);
-    void* buf = c->em->buffer(c->job);
-    const uint16_t pid = c->em->program(c->job);
-    c->out = buf ? c->em->emit(buf, c->hash, c->size, pid) : nullptr;
-    if (c->out && c->stamp && c->em->time) {
+    auto buf = gf::gameplay::jobEventBuffer::call(g_owner, c->job);
+    auto pid = gf::gameplay::jobProgramId::call(g_owner, c->job);
+    if (!buf.ok() || !buf.value || !pid.ok()) {
+        c->out = nullptr;
+        return;
+    }
+    auto emitted = gf::gameplay::emitEvent::call(g_owner, buf.value, c->hash, c->size, pid.value);
+    c->out = emitted.ok() ? emitted.value : nullptr;
+    if (c->out && c->stamp && c->em->has_time) {
         int64_t now = 0;
-        c->em->time(c->ctx, &now);
-        std::memcpy(c->out, &now, 8);
+        if (gf::gameplay::programTime::call(g_owner, c->ctx, &now).ok()) std::memcpy(c->out, &now, 8);
     }
 }
 
@@ -493,16 +493,10 @@ void events_on_ready() {
         std::scoped_lock both(g_ev_mutex, g_prog_mutex);
         g_ready_done = true;
     }
-    auto sym = [](const char* n) {
-        uintptr_t v = 0;
-        return g_api->symbol(kstr(n), &v) == KILN_OK ? v : uintptr_t{0};
-    };
-    EM.emit = reinterpret_cast<Emitter::EmitFn>(sym("gameplay/EmitEvent"));
-    EM.program = reinterpret_cast<Emitter::JobProgramIdFn>(sym("gameplay/JobProgramId"));
-    EM.buffer = reinterpret_cast<Emitter::JobBufferFn>(sym("gameplay/JobEventBuffer"));
-    EM.time = reinterpret_cast<Emitter::ProgramTimeFn>(sym("gameplay/ProgramTime"));
-    EM.ok = EM.emit && EM.program && EM.buffer;
-    if (!EM.time) logf(KILN_LOG_WARN, "gameplay/ProgramTime is not resolved: emitted events get no timeStamp");
+    EM.ok = gf::gameplay::emitEvent::is_resolved() && gf::gameplay::jobProgramId::is_resolved() &&
+            gf::gameplay::jobEventBuffer::is_resolved();
+    EM.has_time = gf::gameplay::programTime::is_resolved();
+    if (!EM.has_time) logf(KILN_LOG_WARN, "gameplay/ProgramTime is not resolved: emitted events get no timeStamp");
     Q.first = cst("combat/evq.first");
     Q.blocks = cst("combat/evq.blocks");
     Q.count = cst("combat/evq.count");

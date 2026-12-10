@@ -21,7 +21,10 @@
 #include <unordered_map>
 
 #include "engine.h"
+#include "game_functions/items.g.h"
+#include "game_functions/world.g.h"
 #include "instances.h"
+#include "xfer.h"
 
 namespace kitems {
 void items_log(int level, const char* fmt, ...);
@@ -50,19 +53,29 @@ T rdv(const void* p, int64_t off) {
 }
 
 // ---- raw game reads (plain data, SEH-guarded) ----
+namespace gf = kiln::gate::functions;
+thread_local bool t_inst_gf_faulted = false;
 
 const uint8_t* comp_at(uintptr_t world, uint32_t hash, uint32_t e, uint64_t min_size) {
     PtrSize ps{};
-    E.get_component(&ps, world, hash, e);
-    return ps.ptr && ps.size >= min_size ? static_cast<const uint8_t*>(ps.ptr) : nullptr;
+    const auto r = gf::world::getComponent::call(items_owner(), &ps, reinterpret_cast<void*>(world), hash, e);
+    if (r.status == KILN_GF_ERR_FAULTED) {
+        t_inst_gf_faulted = true;
+        return nullptr;
+    }
+    return r.ok() && ps.ptr && ps.size >= min_size ? static_cast<const uint8_t*>(ps.ptr) : nullptr;
 }
 
 // One attribute value of an attribute block, as the record builder reads it. false: not there.
 bool attr_value(void* attributes, const uint8_t* c, uint32_t attr, int32_t* out) {
     if (!c || !attr || !(c[6] & 1)) return false;
     AttrRef r{};
-    E.attr_find(&r, attr, attributes);
-    if (r.error || !r.desc || rdv<uint32_t>(r.desc, 0) != rdv<uint32_t>(c, 0)) return false;
+    const auto ar = gf::items::attrFind::call(items_owner(), &r, attr, attributes);
+    if (ar.status == KILN_GF_ERR_FAULTED) {
+        t_inst_gf_faulted = true;
+        return false;
+    }
+    if (!ar.ok() || r.error || !r.desc || rdv<uint32_t>(r.desc, 0) != rdv<uint32_t>(c, 0)) return false;
     const uint16_t index = rdv<uint16_t>(r.desc, 0xC);
     if (index >= c[7]) return false;
     *out = rdv<int32_t>(c, rdv<uint16_t>(c, 4) + 4ll * index);
@@ -98,13 +111,22 @@ void raw_item_impl(uintptr_t world, uint32_t e, InstItem* r) {
 }
 
 bool raw_item(uintptr_t world, uint32_t e, InstItem* r) {
+    const bool prev = t_inst_gf_faulted;
+    t_inst_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         std::memset(r, 0, sizeof *r);
         raw_item_impl(world, e, r);
-        return true;
+        seh_ok = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    const bool gf_fault = t_inst_gf_faulted;
+    t_inst_gf_faulted = prev;
+    if (!seh_ok || gf_fault) {
+        std::memset(r, 0, sizeof *r);
         return false;
     }
+    return true;
 }
 
 struct InstRecord {
@@ -165,13 +187,22 @@ void raw_record_impl(uintptr_t world, void* attributes, uint32_t e, InstRecord* 
 }
 
 bool raw_record(uintptr_t world, void* attributes, uint32_t e, InstRecord* r) {
+    const bool prev = t_inst_gf_faulted;
+    t_inst_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         std::memset(r, 0, sizeof *r);
         raw_record_impl(world, attributes, e, r);
-        return true;
+        seh_ok = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    const bool gf_fault = t_inst_gf_faulted;
+    t_inst_gf_faulted = prev;
+    if (!seh_ok || gf_fault) {
+        std::memset(r, 0, sizeof *r);
         return false;
     }
+    return true;
 }
 
 // An inventory in a holder's link tree, numbered as the game's savers number it.
@@ -219,19 +250,28 @@ void walk_tree(uintptr_t world, const uint8_t* setup, InstTree* t, int depth, in
 }
 
 bool raw_tree(uintptr_t world, uint32_t holder, InstTree* t) {
+    const bool prev = t_inst_gf_faulted;
+    t_inst_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         std::memset(t, 0, sizeof *t);
         const uint8_t* setup = comp_at(world, kHashInventorySetup, holder, kSetupSize);
-        if (!setup) return true;
-        t->found = 1;
-        t->initialized = setup[E.setup_initialized];
-        int generic = 0;
-        walk_tree(world, setup, t, 0, -1, &generic);
-        return true;
+        if (setup) {
+            t->found = 1;
+            t->initialized = setup[E.setup_initialized];
+            int generic = 0;
+            walk_tree(world, setup, t, 0, -1, &generic);
+        }
+        seh_ok = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    const bool gf_fault = t_inst_gf_faulted;
+    t_inst_gf_faulted = prev;
+    if (!seh_ok || gf_fault) {
         std::memset(t, 0, sizeof *t);
         return false;
     }
+    return true;
 }
 
 struct InstStacks {
@@ -240,20 +280,30 @@ struct InstStacks {
 };
 
 bool raw_stacks(uintptr_t world, uint32_t inv, InstStacks* s) {
+    const bool prev = t_inst_gf_faulted;
+    t_inst_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         std::memset(s, 0, sizeof *s);
         const uint8_t* c = comp_at(world, kHashInventory, inv, kInventorySize);
-        if (!c) return true;
-        s->ok = 1;
-        for (int k = 0; k < 8; ++k) {
-            s->item[k] = rdv<uint32_t>(c, 12 * k);
-            s->count[k] = rdv<uint32_t>(c, 12 * k + 4);
-            s->pide[k] = rdv<uint32_t>(c, 12 * k + 8);
+        if (c) {
+            s->ok = 1;
+            for (int k = 0; k < 8; ++k) {
+                s->item[k] = rdv<uint32_t>(c, 12 * k);
+                s->count[k] = rdv<uint32_t>(c, 12 * k + 4);
+                s->pide[k] = rdv<uint32_t>(c, 12 * k + 8);
+            }
         }
-        return true;
+        seh_ok = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    const bool gf_fault = t_inst_gf_faulted;
+    t_inst_gf_faulted = prev;
+    if (!seh_ok || gf_fault) {
+        std::memset(s, 0, sizeof *s);
         return false;
     }
+    return true;
 }
 
 bool raw_counter(uintptr_t world, uint32_t* out) {

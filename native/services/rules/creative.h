@@ -4,8 +4,8 @@
 #include <cstdint>
 #include <string>
 
+#include "game_functions/rules.g.h"
 #include "kiln_api.h"
-#include "safetyhook.hpp"  // safetyhook::Context (falls.cpp's gravity)
 #include "services/kiln_rules.h"
 
 // rules.cpp gives creative.cpp the rule snapshots and its log.
@@ -83,7 +83,7 @@ void counters(uint64_t* takeoffs, uint64_t* landings, uint64_t* ends, uint64_t* 
 // For noclip.cpp, on a program thread: `dyn` (an entity's DynamicLocomotion) is in a flight Kiln started, and the rules
 // of `ctx`'s entity carry NoClip now (the server world's per-entity rules, or the local player's in a joined client's
 // prediction). Fills `entity`. False while Creative Mode runs and before flight's hooks are installed.
-bool noclip_flight(void* ctx, const uint8_t* dyn, uint32_t* entity);
+bool noclip_flight(void* ctx, const uint8_t* dyn, uint32_t* entity, bool* faulted = nullptr);
 }  // namespace kiln_rules_flight
 
 namespace kiln_rules_noclip {
@@ -150,9 +150,9 @@ void world_started();  // the first world started (on_world)
 // Returns the bits whose placing failed now (that rule stays off).
 uint32_t tick();
 bool active(uint32_t hook_bit);  // that hook is placed
-// The falling gravity (rules.cpp's gravity hook, for an Actor that is not gliding, inside its guard): xmm6 = the
-// gravity the game picked, rdi = the ProgramContext.
-void gravity(safetyhook::Context& c);
+// The falling gravity (rules.cpp's gravity hook, for an Actor that is not gliding, inside its guard): gravity = the
+// gravity the game picked, programCtx = the ProgramContext, frameBase = rbp.
+void gravity(kiln::gate::functions::rules::gravityApplyVelocityActor::tap_glideGravity::ModifyEvent& ev);
 uint64_t blocked();  // steps a glider was kept closed
 uint64_t falls();    // steps a top falling speed was scaled
 uint64_t faults();

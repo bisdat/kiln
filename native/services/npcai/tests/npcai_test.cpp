@@ -4,19 +4,25 @@
 #include <thread>
 #include <limits>
 #include <iostream>
+#include "fake_gf.h"
 #include "../npcai.cpp"
 
 namespace {
 thread_local bool test_tick = true;
 uint8_t factions[4] = {0, 3, 5, 3};
 bool exists[4] = {false, true, true, true};
-bool game_ptr(const uint8_t* a, const uint8_t* b) { return a && b && *a != *b; }
+bool game_ptr(void* a, void* b) { return a && b && *static_cast<const uint8_t*>(a) != *static_cast<const uint8_t*>(b); }
 bool game_val(uint8_t a, uint8_t b) { return a != b; }
-bool game_friend(const uint8_t* a, const uint8_t* b) { return a && b && *a == *b; }
-bool game_opt(const uint8_t* a, const uint8_t* b, const void*) { return game_friend(a, b); }
+bool game_friend(void* a, void* b) { return a && b && *static_cast<const uint8_t*>(a) == *static_cast<const uint8_t*>(b); }
+bool game_opt(void* a, void* b, void*) { return game_friend(a, b); }
 bool game_friend_val(uint8_t a, uint8_t b) { return a == b; }
+bool call_hostile(uint8_t* a, uint8_t* b) { return gf::npcai::factionHostile::invoke_for_test(a, b).value; }
+bool call_friend(uint8_t* a, uint8_t* b) { return gf::npcai::factionFriend::invoke_for_test(a, b).value; }
+bool call_friend_opt(uint8_t* a, uint8_t* b, void* o) { return gf::npcai::factionFriendOpt::invoke_for_test(a, b, o).value; }
+bool call_hostile_val(uint8_t a, uint8_t b) { return gf::combat::isEnemyFaction::invoke_for_test(a, b).value; }
+bool call_friend_val(uint8_t a, uint8_t b) { return gf::combat::isFriendFaction::invoke_for_test(a, b).value; }
 void tick() { on_pre(nullptr, nullptr); }
-void died(uint32_t e) { safetyhook::Context c{0x1000, e}; hk_destroy(c); }
+void died(uint32_t e) { gf::spawn::destroyEntity::invoke_for_test(reinterpret_cast<void*>(uintptr_t{0x1000}), e, 0, 0); }
 }
 
 int main() {
@@ -33,42 +39,51 @@ int main() {
     g_world = &world; g_faction_hash = 1; g_storage_offset = 0; g_lifecycle = true;
     // The observer's link goes in only once spawn/DestroyEntity resolved (as in the game).
     static uint8_t destroy_site[32] = {};
-    g_destroy_at = reinterpret_cast<uintptr_t>(destroy_site);
-    g_at[0] = reinterpret_cast<uintptr_t>(&game_ptr);
-    g_at[1] = reinterpret_cast<uintptr_t>(&game_val);
-    g_at[2] = reinterpret_cast<uintptr_t>(&game_friend);
-    g_at[3] = reinterpret_cast<uintptr_t>(&game_opt);
-    g_at[4] = reinterpret_cast<uintptr_t>(&game_friend_val);
+    kiln_npcai_test::GfHost gf_host;
+    gf_host.symbols["spawn/DestroyEntity"] = reinterpret_cast<uintptr_t>(destroy_site);
+    gf_host.symbols["npcai/FactionHostile"] = 0x2001000;
+    gf_host.symbols["combat/pvp.IsEnemyFaction"] = 0x2002000;
+    gf_host.symbols["npcai/FactionFriend"] = 0x2003000;
+    gf_host.symbols["npcai/FactionFriendOpt"] = 0x2004000;
+    gf_host.symbols["combat/pvp.IsFriendFaction"] = 0x2005000;
+    gf_host.rebuild();
+    auto fake_destroy = gf::spawn::destroyEntity::set_fake([](void*, uint32_t, uint8_t, uint8_t) -> uint8_t { return 1; });
+    auto fake_h = gf::npcai::factionHostile::set_fake(&game_ptr);
+    auto fake_hv = gf::combat::isEnemyFaction::set_fake(&game_val);
+    auto fake_f = gf::npcai::factionFriend::set_fake(&game_friend);
+    auto fake_fo = gf::npcai::factionFriendOpt::set_fake(&game_opt);
+    auto fake_fv = gf::combat::isFriendFaction::set_fake(&game_friend_val);
+    g_destroy_at = gf::spawn::destroyEntity::address();
     g_resolved = 1;
     assert(!usable() && !prepare());
     assert(relation_set(1, 3, 5, 3) == KILN_ERR_UNAVAILABLE);
-    g_resolved = 31;
+    resolve();
     assert(prepare());
     assert(g_installed == 0);
     for (auto& hook : g_h) assert(!hook);
     g_table[(3 << 8) | 5] = KILN_REL_NEUTRAL; g_table_n = 1;
-    kiln::test::on_install = [](uintptr_t) { assert(hk_hostile(&factions[1], &factions[2])); }; // no partial-family answers
-    kiln::test::fail_target = g_at[2];
-    const int revokes = kiln::test::revokes;
+    gf_host.on_install = [](uintptr_t) { assert(call_hostile(&factions[1], &factions[2])); }; // no partial-family answers
+    gf_host.fail_target = 0x2003000;
+    const int revokes = gf_host.unsubscribes.load();
     assert(!install() && g_installed == 0);
     for (auto& hook : g_h) assert(!hook);
-    assert(kiln::test::revokes == revokes + 2); // the two links already in were revoked, not left half-installed
+    assert(gf_host.unsubscribes.load() == revokes + 2); // the two links already in were revoked, not left half-installed
     assert(g_install_failed && relation_set(1, 3, 5, 3) == KILN_ERR_UNAVAILABLE);
-    kiln::test::fail_target = 0;
+    gf_host.fail_target = 0;
     g_install_failed = false;
-    kiln::test::on_install = nullptr;
+    gf_host.on_install = nullptr;
 
     assert(relation_set(1, 3, 5, KILN_REL_NEUTRAL) == KILN_OK);
     tick(); assert(g_installed == 31);
-    assert(!hk_hostile(&factions[1], &factions[2]));
-    assert(!hk_friend(&factions[1], &factions[2]));
-    assert(!hk_friend_opt(&factions[1], &factions[2], nullptr));
-    assert(!hk_hostile_value(3, 5) && !hk_friend_value(3, 5));
+    assert(!call_hostile(&factions[1], &factions[2]));
+    assert(!call_friend(&factions[1], &factions[2]));
+    assert(!call_friend_opt(&factions[1], &factions[2], nullptr));
+    assert(!call_hostile_val(3, 5) && !call_friend_val(3, 5));
     assert(relation_set(2, 3, 5, KILN_REL_FRIENDLY) == KILN_OK);
-    assert(hk_friend_value(3, 5));
+    assert(call_friend_val(3, 5));
     owner_release(2); assert(relation_get(3, 5) == KILN_REL_NEUTRAL);
     owner_release(1); tick(); assert(g_installed == 0);
-    assert(hk_hostile_value(3, 5)); // original trampoline remains callable after removal
+    assert(call_hostile_val(3, 5)); // original remains callable after removal
 
     uint8_t row[256]{};
     assert(entity_row(1, 1, row) == KILN_OK);
@@ -79,7 +94,7 @@ int main() {
     g_lifecycle = true;
     assert(entity_row(1, 1, row) == KILN_OK);
     entity_row(2, 1, nullptr); assert(g_rows.size() == 1); // an owner cannot clear another's row
-    tick(); assert(hk_friend(&factions[1], &factions[2]));
+    tick(); assert(call_friend(&factions[1], &factions[2]));
     auto before_query = g_by_row.load();
     uint32_t h = 0, f = 0;
     assert(query(1, 2, &h, &f) == KILN_OK && !h && f);
@@ -87,18 +102,18 @@ int main() {
     auto old = g_live.load();
     auto lifetime = entity_lifetime(1);
     assert(pair_set(1, 1, 2, KILN_REL_NEUTRAL, 0) == KILN_OK);
-    tick(); assert(!hk_friend(&factions[1], &factions[2]));
+    tick(); assert(!call_friend(&factions[1], &factions[2]));
     pair_set(2, 1, 2, KILN_REL_GAME, 0); assert(g_pairs.size() == 1);
     assert(pair_set(1, 1, 2, 1, std::numeric_limits<float>::quiet_NaN()) == KILN_ERR_INVALID_ARGUMENT);
     assert(pair_set(1, 1, 2, 1, -1) == KILN_ERR_INVALID_ARGUMENT);
     // Same id and exact same component address, with no observable exists=false gap.
     died(1);
     assert(!find_row(old.get(), &factions[1]));
-    assert(hk_hostile(&factions[1], &factions[2]));
+    assert(call_hostile(&factions[1], &factions[2]));
     assert(entity_lifetime(1) != lifetime);
     tick(); assert(g_rows.empty() && g_pairs.empty() && g_installed == 0);
     assert(entity_row(1, 1, row) == KILN_OK);
-    tick(); assert(hk_friend(&factions[1], &factions[2]));
+    tick(); assert(call_friend(&factions[1], &factions[2]));
     assert(pair_set(1, 1, 2, KILN_REL_NEUTRAL, 0.1f) == KILN_OK);
     tick(); test_now += 200; tick(); assert(g_pairs.empty());
 
@@ -109,27 +124,26 @@ int main() {
         KilnWorldEvent early{};
         early.kind = KILN_WORLD_SERVER; early.event = KILN_WORLD_STOPPING;
         assert(pair_set(1, 1, 2, KILN_REL_NEUTRAL, 0) == KILN_OK);
-        tick(); assert(g_installed == 31 && g_destroy);
-        const int revokes0 = kiln::test::revokes;
+        tick(); assert(g_installed == 31 && g_destroy_h);
+        const int revokes0 = gf_host.unsubscribes.load();
         on_world(&early, nullptr);
-        assert(g_installed == 0 && !g_destroy && !g_answering && kiln::test::revokes == revokes0 + 6);
+        assert(g_installed == 0 && !g_destroy_h && !g_answering && gf_host.unsubscribes.load() == revokes0 + 6);
     }
 
-    // kiln.hooks never frees a link: a relation that keeps coming and going (timed pairs) stops adding links after
-    // kMaxCycles sets, and the links then stay in through the idle spells without answering.
-    const int installs0 = kiln::test::installs;
+    // After kMaxCycles sets, the subscriptions stay active through idle spells without answering.
+    const int installs0 = gf_host.subscribes.load();
     for (int i = 0; i < 200; ++i) {
         assert(pair_set(1, 1, 2, KILN_REL_NEUTRAL, 0.1f) == KILN_OK);
-        tick(); assert(g_answering && !hk_hostile(&factions[1], &factions[2]));
+        tick(); assert(g_answering && !call_hostile(&factions[1], &factions[2]));
         test_now += 200; tick(); assert(g_pairs.empty() && !g_answering);
-        if (g_cycles >= kMaxCycles) assert(g_installed == 31 && g_destroy);
+        if (g_cycles >= kMaxCycles) assert(g_installed == 31 && g_destroy_h);
     }
     assert(g_cycles == kMaxCycles && g_installed == 31);
-    assert(kiln::test::installs - installs0 <= 6 * static_cast<int>(kMaxCycles));
-    assert(hk_hostile(&factions[1], &factions[2]));  // idle: the game decides
+    assert(gf_host.subscribes.load() - installs0 <= 6 * static_cast<int>(kMaxCycles));
+    assert(call_hostile(&factions[1], &factions[2]));  // idle: the game decides
     assert(pair_set(1, 1, 2, KILN_REL_NEUTRAL, 0) == KILN_OK);
-    tick(); assert(g_answering && !hk_hostile(&factions[1], &factions[2]));  // the same links answer again
-    assert(kiln::test::installs - installs0 <= 6 * static_cast<int>(kMaxCycles));
+    tick(); assert(g_answering && !call_hostile(&factions[1], &factions[2]));  // the same links answer again
+    assert(gf_host.subscribes.load() - installs0 <= 6 * static_cast<int>(kMaxCycles));
     owner_release(1); tick(); assert(!g_answering && g_installed == 31);
 
     // A world stop goes through the same cap: past kMaxCycles its links stay in (answers stop), so the next world's first
@@ -137,13 +151,13 @@ int main() {
     KilnWorldEvent stopped{};
     stopped.kind = KILN_WORLD_SERVER; stopped.event = KILN_WORLD_STOPPING;
     {
-        const int installs1 = kiln::test::installs, revokes1 = kiln::test::revokes;
+        const int installs1 = gf_host.subscribes.load(), revokes1 = gf_host.unsubscribes.load();
         assert(pair_set(1, 1, 2, KILN_REL_NEUTRAL, 0) == KILN_OK);
         tick(); assert(g_answering);
         on_world(&stopped, nullptr);
-        assert(g_installed == 31 && !g_answering && g_destroy && kiln::test::revokes == revokes1);
+        assert(g_installed == 31 && !g_answering && g_destroy_h && gf_host.unsubscribes.load() == revokes1);
         assert(pair_set(1, 1, 2, KILN_REL_NEUTRAL, 0) == KILN_OK);  // the next world
-        tick(); assert(g_answering && g_installed == 31 && kiln::test::installs == installs1);
+        tick(); assert(g_answering && g_installed == 31 && gf_host.subscribes.load() == installs1);
         owner_release(1); tick(); assert(!g_answering && g_installed == 31);
     }
 
@@ -154,7 +168,7 @@ int main() {
             uint32_t h = 0, f = 0;
             assert(query_factions(3, 5, &h, &f) == KILN_OK);
             assert(relation_get(3, 5) <= 3);
-            hk_hostile(&factions[1], &factions[2]);
+            call_hostile(&factions[1], &factions[2]);
             KilnNpcAiStatus status_value{}; status_value.size = sizeof status_value;
             assert(status(&status_value) == KILN_OK);
         }
@@ -171,7 +185,7 @@ int main() {
     assert(g_installed == 31 && !g_answering);  // at the cap the links stay through the world stop
     assert(g_rows.empty() && g_pairs.empty() && g_cells.empty() && g_table_n == 0);
     on_unload(nullptr);
-    assert(g_installed == 0 && !g_destroy && !g_live.load() && !g_life_index.load());
-    for (auto& hook : g_h) assert(!hook && hook.original<void*>());
+    assert(g_installed == 0 && !g_destroy_h && !g_live.load() && !g_life_index.load());
+    for (auto& hook : g_h) assert(!hook);
     std::cout << "npcai host tests passed\n";
 }

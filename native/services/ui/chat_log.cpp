@@ -2,6 +2,7 @@
 // gate: binder localRender (kiln.ui's own drawing and the game client's window, UI, render and upscaler memory it
 // hooks or reads: the client-owned kind localRender, schema/registry/localRender.json (outlines, the overlay, Kiln's
 // menu lines; nothing of it reaches another player); DESIGN 8.1 G15)
+// gate: raw-function resolves non-function return-address anchor chatui/ClientReceiveAddLine via api->symbol; chat/ChatLogAdd hook uses kiln::gate::functions
 // kiln.ui's chat log, the scrollback's store (GitHub issue 44 phase 4, slice S4.1; out/chat-design/DESIGN.md 5; sigdb
 // client.d/chatui-rich.json feature chat.ui.log). The store is chat_log.h (host test tests/chat_log_test.cpp); this file
 // is its raw link on chat/ChatLogAdd and its locks. Kiln.Ui reads it through kiln.ui's internal chat_lines slot (ops 6
@@ -27,8 +28,9 @@
 #include <string_view>
 
 #include "chat_log.h"
+#include "game_functions/chat.g.h"
 #include "kiln_call_site.hpp"
-#include "kiln_hook.hpp"
+#include "kiln_hook.hpp"  // kiln::hooks_v2 for read_original in from_client_receive
 #include "ui.h"
 
 namespace kui {
@@ -62,7 +64,16 @@ cl::Store g_store;
 std::atomic<size_t> g_pending{0};  // g_store.pending(), for the renderer hook's cheap test
 std::atomic<bool> g_on{false};
 std::atomic<uint32_t> g_changes{0};
-kiln::RawHook g_add_hook;
+kiln::gate::functions::Subscription& chat_log_sub() {
+    static auto* s = new kiln::gate::functions::Subscription;  // never destroyed: static dtors must not call into kiln-core at process exit
+    return *s;
+}
+const KilnGateFunctionsApi* chat_log_gf_api() noexcept {
+    if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
+        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+    }
+    return kiln::gate::functions::bound();
+}
 uintptr_t g_client_ret = 0;
 uintptr_t g_add_fn = 0;  // ChatLogAdd itself: the game's call is the E8 that targets it
 thread_local int t_local = 0;
@@ -113,20 +124,16 @@ bool from_client_receive(uintptr_t ret) {
     return site == g_client_ret;
 }
 
-// The game's return address is read before anything else (kiln_hook.hpp: right whatever link ran before this one).
-uint8_t* __fastcall hk_chat_log_add(uint8_t* out, uint8_t* sys, uint8_t type, const StrView* text, uint32_t tag1, uint32_t tag2,
-                                    uint32_t handle, uint64_t account, const void* time) {
-    const uintptr_t caller = g_add_hook.caller();
-    uint8_t* const r = g_add_hook.call<uint8_t*>(out, sys, type, text, tag1, tag2, handle, account, time);
-    if (!g_on.load(std::memory_order_relaxed) || !(t_local > 0 || from_client_receive(caller))) return r;
+void on_chat_log_add(const kiln::gate::functions::chat::chatLogAdd::Event& ev) {
+    if (ev.cancelled()) return;
+    if (!g_on.load(std::memory_order_relaxed) || !(t_local > 0 || from_client_receive(ev.caller()))) return;
     uint8_t code = 1;
     StrView v{};
-    if (!seh_copy(&code, out, 1) || code != 0) return r;  // the game refused it: not in its chat either
-    if (!seh_copy(&v, text, sizeof v) || v.size > cl::kMaxText) return r;
+    if (!seh_copy(&code, ev.resultOut, 1) || code != 0) return;  // the game refused it: not in its chat either
+    if (!seh_copy(&v, ev.text, sizeof v) || v.size > cl::kMaxText) return;
     char bytes[cl::kMaxText];
-    if (v.size > 0 && !seh_copy(bytes, v.data, static_cast<size_t>(v.size))) return r;
-    add(type, bytes, static_cast<size_t>(v.size), tag1, tag2, account, t_local > 0);
-    return r;
+    if (v.size > 0 && !seh_copy(bytes, v.data, static_cast<size_t>(v.size))) return;
+    add(ev.type, bytes, static_cast<size_t>(v.size), ev.tag1, ev.tag2, ev.account, t_local > 0);
 }
 
 }  // namespace
@@ -141,9 +148,10 @@ bool chat_log_install() {
         logf(KILN_LOG_INFO, "ui: chat log off (%s)", forced == 0 ? "KILN_CHAT_LOG=0" : "kiln.json ui.chatLog");
         return false;
     }
-    uintptr_t add_fn = 0;
-    if (!g_api->feature(KilnStr{"chat.ui.log", sizeof("chat.ui.log") - 1}) ||
-        g_api->symbol(KilnStr{"chat/ChatLogAdd", sizeof("chat/ChatLogAdd") - 1}, &add_fn) != KILN_OK || !add_fn ||
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = chat_log_gf_api();
+    const uintptr_t add_fn = gf::chat::chatLogAdd::address(gf_api);
+    if (!g_api->feature(KilnStr{"chat.ui.log", sizeof("chat.ui.log") - 1}) || !add_fn ||
         g_api->symbol(KilnStr{"chatui/ClientReceiveAddLine", sizeof("chatui/ClientReceiveAddLine") - 1}, &g_client_ret) !=
             KILN_OK ||
         !g_client_ret) {
@@ -157,12 +165,13 @@ bool chat_log_install() {
         std::lock_guard lk(g_mu);
         g_store.set_capacity(capacity);
     }
-    if (!g_add_hook.install(g_api, g_owner, add_fn, reinterpret_cast<void*>(&hk_chat_log_add), "kiln.ui/chat log (ChatLogAdd)",
-                            kAfterEveryLink)) {
-        logf(KILN_LOG_WARN, "ui: chat log off: its link on ChatLogAdd was refused (%s)",
-             g_add_hook.error() ? g_add_hook.error() : "no reason given");
+    auto sub = gf::chat::chatLogAdd::observe(
+        gf_api, g_owner, &on_chat_log_add, kAfterEveryLink, 0, "kiln.ui/chat log (ChatLogAdd)");
+    if (!sub) {
+        logf(KILN_LOG_WARN, "ui: chat log off: its link on ChatLogAdd was refused (%d)", static_cast<int>(sub.status()));
         return false;
     }
+    chat_log_sub() = std::move(sub);
     g_on.store(true, std::memory_order_release);
     g_changes.fetch_add(1, std::memory_order_acq_rel);
     logf(KILN_LOG_INFO, "ui: chat log on: the last %zu lines of the game's chat, in memory only (cleared when the game ends)",

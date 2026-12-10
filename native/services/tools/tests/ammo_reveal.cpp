@@ -15,8 +15,13 @@ static bool KILN_CALL ammo_thread(){return true;}
 static int backpack_answer;
 static int backpack_fixture(uint32_t,uint32_t){return backpack_answer;}
 static unsigned equip_calls;
+static uintptr_t game_caller;
 static void KILN_CALL equip_fixture(SelectorGroup*,void*,uint8_t,uint32_t,uint32_t){++equip_calls;}
 static void KILN_CALL finalizer_fixture(SelectorGroup*,void*,void*,void*,void*,void*){}
+static void do_pick(SelectorGroup* g,void* in,uint8_t cat,uint32_t item,uint32_t extra){
+    ammo_pick_caller_addr=game_caller;
+    ammo_pick_call(g,in,cat,item,extra);
+}
 static uint64_t count_999=9; // the game's count of its row 999 (0: the stack left, its row kept)
 static void vanilla_selector(SelectorGroup* groups,void*,uint8_t) {
     for(unsigned i=0;i<7;++i) {
@@ -35,7 +40,6 @@ static KilnResult KILN_CALL ammo_raw(KilnOwner,uintptr_t target,const KilnHookOr
 // tool's material-from-crosshair pick 0x3afcd3; and 0x3a9617 / 0x3ade49 in functions nothing calls.
 constexpr uintptr_t kPick=0x14040c150,kCycleRet=0x1403afb07,kSelectRet=0x1403afa7a,kEventRet=0x1402bce29,kAutoRet=0x1402b484b,
     kCrosshairRet=0x1403afcd3,kDeadRet1=0x1403a9617,kDeadRet2=0x1403ade49;
-static uintptr_t game_caller;
 static uintptr_t KILN_CALL fake_caller(KilnHandle){return game_caller;}
 static std::map<std::string,uintptr_t> symbols;
 static std::map<std::string,int64_t> constants;
@@ -72,8 +76,8 @@ int main() {
     ammo_client_state.size=sizeof ammo_client_state;ammo_client_state.side=KILN_SIDE_CLIENT;ammo_client_state.session=KILN_SESSION_HOST;
     ammo_client_state.generation=7;ammo_client_state.client_session=9;ammo_client_state.local_player=123;ammo_client_state.client_steps=10;
     selector_game=&ammo_selector_fixture;
-    CHECK(ammo::pick_hook.install(&fake,child,21,reinterpret_cast<void*>(&ammo::pick),"ammo pick fixture"));
-    CHECK(ammo::finalizer_hook.install(&fake,child,22,reinterpret_cast<void*>(&ammo::finalizer),"ammo finalizer fixture"));
+    ammo_pick_game=&equip_fixture;
+    ammo_finalizer_game=&finalizer_fixture;
     ammo::catalog[0]={999,1257792166u,555,556};ammo::catalog[1]={999,1257792166u,777,778};ammo::catalog_session=9;
     for(uint32_t i=0;i<KILN_TOOL_HOOK_COUNT;++i)kiln_tools_report_hook(i,1);
     auto tool=definition();KilnHandle tool_handle=0;CHECK(kiln_tools_define_family(7,&tool,&tool_handle)==KILN_OK);
@@ -104,7 +108,7 @@ int main() {
     // Without the reveal qualified (no symbols yet) nothing reveals; the pick still reaches the provider.
     CHECK(!ammo::reveal_setup(kPick));
     backpack_answer=0;game_caller=kCycleRet;cycle_count()=41;
-    ammo::pick(groups,input,0,555,100);CHECK(equip_calls==0&&cycle_count()==41&&drain()==1&&picks[0].item==555);
+    do_pick(groups,input,0,555,100);CHECK(equip_calls==0&&cycle_count()==41&&drain()==1&&picks[0].item==555);
 
     symbols={{"ui/AmmoCycleReturn",kCycleRet},{"ui/AmmoSelectReturn",kSelectRet}};
     constants={{"ui/ammo.groups",int64_t(kGroups)},{"ui/ammo.cycle_count",int64_t(kCount)}};
@@ -115,7 +119,7 @@ int main() {
     constants["ui/ammo.cycle_count"]=kGroups;CHECK(!ammo::reveal_setup(kPick));
     constants["ui/ammo.cycle_count"]=kCount+1;CHECK(!ammo::reveal_setup(kPick));
     constants["ui/ammo.cycle_count"]=kCount;
-    fake_hooks.caller=nullptr;CHECK(!ammo::reveal_setup(kPick));fake_hooks.caller=&fake_caller;
+    fake_hooks.read_original=nullptr;CHECK(!ammo::reveal_setup(kPick));fake_hooks.read_original=&call_bytes;
     symbols.erase("ui/AmmoSelectReturn");CHECK(!ammo::reveal_setup(kPick));symbols["ui/AmmoSelectReturn"]=kSelectRet;
     // The symbols and constants Kiln reads resolve, but another link of the chain did not (the list draw no longer fades
     // from the stamped time, or the watcher moved): the feature is off, so the count is never touched. Without a
@@ -127,44 +131,44 @@ int main() {
     // A user's cycle to a mod row (arrows, the bow's list is the active one): the list shows once, the wish reaches the
     // provider once, and neither the game's equip request nor its pending selection is written.
     cycle_count()=41;equip_calls=0;
-    ammo::pick(groups,input,0,555,101);
+    do_pick(groups,input,0,555,101);
     CHECK(cycle_count()==42&&equip_calls==0&&drain()==1&&picks[0].item==555&&picks[0].kind==KUA_KIND_ARROW);
     // The other direction lands on the other mod row: once more, and the absolute selection the same.
-    ammo::pick(groups,input,0,556,102);CHECK(cycle_count()==43&&drain()==1&&picks[0].item==556);
-    game_caller=kSelectRet;ammo::pick(groups,input,0,555,103);CHECK(cycle_count()==44&&drain()==1&&picks[0].item==555);
+    do_pick(groups,input,0,556,102);CHECK(cycle_count()==43&&drain()==1&&picks[0].item==556);
+    game_caller=kSelectRet;do_pick(groups,input,0,555,103);CHECK(cycle_count()==44&&drain()==1&&picks[0].item==555);
     CHECK(std::equal(input_before.begin(),input_before.end(),input)&&pending_untouched());
     // Spells, with the staff's list active.
     active_group()=1;game_caller=kCycleRet;
-    ammo::pick(groups,input,1,777,104);CHECK(cycle_count()==45&&drain()==1&&picks[0].item==777&&picks[0].kind==KUA_KIND_SPELL);
-    ammo::pick(groups,input,1,778,105);CHECK(cycle_count()==46&&drain()==1&&picks[0].item==778);
+    do_pick(groups,input,1,777,104);CHECK(cycle_count()==45&&drain()==1&&picks[0].item==777&&picks[0].kind==KUA_KIND_SPELL);
+    do_pick(groups,input,1,778,105);CHECK(cycle_count()==46&&drain()==1&&picks[0].item==778);
     // A pick for a list the HUD does not show (the spell list while the bow's is active, or no active list): no reveal,
     // the wish still goes to the provider.
-    active_group()=0;ammo::pick(groups,input,1,777,106);CHECK(cycle_count()==46&&drain()==1);
-    active_group()=7;ammo::pick(groups,input,0,555,107);CHECK(cycle_count()==46&&drain()==1);
+    active_group()=0;do_pick(groups,input,1,777,106);CHECK(cycle_count()==46&&drain()==1);
+    active_group()=7;do_pick(groups,input,0,555,107);CHECK(cycle_count()==46&&drain()==1);
     active_group()=0;
     // The game's automatic selections never reopen the list.
     for(const uintptr_t from:{kEventRet,kAutoRet,kCrosshairRet,kDeadRet1,kDeadRet2,uintptr_t(0),kCycleRet+1}) {
-        game_caller=from;ammo::pick(groups,input,0,555,108);CHECK(cycle_count()==46&&drain()==1);
+        game_caller=from;do_pick(groups,input,0,555,108);CHECK(cycle_count()==46&&drain()==1);
     }
     game_caller=kCycleRet;
     // Unreadable backpack, a stale session: no event and no reveal.
-    backpack_answer=-1;ammo::pick(groups,input,0,555,109);CHECK(cycle_count()==46&&equip_calls==0&&drain()==0);
-    backpack_answer=0;++ammo_client_state.generation;ammo::pick(groups,input,0,555,110);
+    backpack_answer=-1;do_pick(groups,input,0,555,109);CHECK(cycle_count()==46&&equip_calls==0&&drain()==0);
+    backpack_answer=0;++ammo_client_state.generation;do_pick(groups,input,0,555,110);
     CHECK(cycle_count()==46&&equip_calls==0&&drain()==0);--ammo_client_state.generation;
     // The player carries the stack: the game's own pick, exactly once; Kiln reveals nothing (the host's answer does).
-    backpack_answer=1;ammo::pick(groups,input,0,555,111);CHECK(cycle_count()==46&&equip_calls==1&&drain()==0);
+    backpack_answer=1;do_pick(groups,input,0,555,111);CHECK(cycle_count()==46&&equip_calls==1&&drain()==0);
     // A row the game lists itself with stock: the game's, once.
-    backpack_answer=0;ammo::pick(groups,input,0,999,112);CHECK(cycle_count()==46&&equip_calls==2&&drain()==0);
+    backpack_answer=0;do_pick(groups,input,0,999,112);CHECK(cycle_count()==46&&equip_calls==2&&drain()==0);
     // A row no mod provided: the game's, once.
-    ammo::pick(groups,input,0,1257792166u,113);CHECK(cycle_count()==46&&equip_calls==3&&drain()==0);
+    do_pick(groups,input,0,1257792166u,113);CHECK(cycle_count()==46&&equip_calls==3&&drain()==0);
     // A faulted adapter leaves picks to their old paths and reveals nothing.
-    ammo::faulted.store(true);ammo::pick(groups,input,0,555,114);CHECK(cycle_count()==46);ammo::faulted.store(false);drain();
+    ammo::faulted.store(true);do_pick(groups,input,0,555,114);CHECK(cycle_count()==46);ammo::faulted.store(false);drain();
     // The HUD hides the list again by itself: Kiln counts one change per pick and nothing on its own ticks, builds or
     // finalizer.
-    ammo::report_post(nullptr,nullptr);selector(groups,acc,0);ammo::finalizer(groups,nullptr,nullptr,nullptr,nullptr,nullptr);
+    ammo::report_post(nullptr,nullptr);selector(groups,acc,0);ammo_finalizer_call(groups,nullptr,nullptr,nullptr,nullptr,nullptr);
     ammo::report_post(nullptr,nullptr);CHECK(cycle_count()==46);
     // The count wraps as the game's own increment does.
-    cycle_count()=0xffffffffu;ammo::pick(groups,input,0,555,115);CHECK(cycle_count()==0&&drain()==1);
+    cycle_count()=0xffffffffu;do_pick(groups,input,0,555,115);CHECK(cycle_count()==0&&drain()==1);
     CHECK(std::equal(input_before.begin(),input_before.end(),input)&&pending_untouched());
     // Append as Ui.AmmoList publishes it since 0.2.0-dev.31.12 (GitHub issue 145): the quiver's row of 999, which the game
     // lists with stock, sits behind the game's row; 556 is the quiver's own. 999's stack was in the backpack at the bind.
@@ -181,30 +185,30 @@ int main() {
         active_group()=0;equip_calls=0;cycle_count()=50;drain();
         // The stack is there: the user's cycle and selection and the game's automatic selections are the game's, once
         // each; Kiln shows nothing (the host's answer does) and raises nothing.
-        for(const uintptr_t from:{kCycleRet,kSelectRet,kEventRet,kAutoRet}){game_caller=from;ammo::pick(groups,input,0,999,130);}
+        for(const uintptr_t from:{kCycleRet,kSelectRet,kEventRet,kAutoRet}){game_caller=from;do_pick(groups,input,0,999,130);}
         CHECK(equip_calls==4&&cycle_count()==50&&drain()==0);
         // The quiver's server half swapped 999 out before the game built its rows again: the user's picks raise Picked
         // and show the list, once each ...
-        backpack_answer=0;game_caller=kCycleRet;ammo::pick(groups,input,0,999,131);
+        backpack_answer=0;game_caller=kCycleRet;do_pick(groups,input,0,999,131);
         CHECK(equip_calls==4&&cycle_count()==51&&drain()==1&&picks[0].item==999&&picks[0].row==0);
-        game_caller=kSelectRet;ammo::pick(groups,input,0,999,132);CHECK(cycle_count()==52&&drain()==1);
+        game_caller=kSelectRet;do_pick(groups,input,0,999,132);CHECK(cycle_count()==52&&drain()==1);
         // ... the game's automatic selections raise it as in 0.2.0-dev.31.10 (the backpack lacks the stack) and show nothing.
         for(const uintptr_t from:{kEventRet,kAutoRet,kCrosshairRet}) {
-            game_caller=from;ammo::pick(groups,input,0,999,133);CHECK(equip_calls==4&&cycle_count()==52&&drain()==1);
+            game_caller=from;do_pick(groups,input,0,999,133);CHECK(equip_calls==4&&cycle_count()==52&&drain()==1);
         }
         // After the game's rebuild (999 kept at count 0) and before Kiln.Ui's next publication: the same.
         count_999=0;selector(groups,acc,0);CHECK(groups[0].count==2&&groups[0].data[0].count==0);
-        game_caller=kCycleRet;ammo::pick(groups,input,0,999,134);CHECK(equip_calls==4&&cycle_count()==53&&drain()==1);
-        game_caller=kEventRet;ammo::pick(groups,input,0,999,135);CHECK(equip_calls==4&&cycle_count()==53&&drain()==1);
+        game_caller=kCycleRet;do_pick(groups,input,0,999,134);CHECK(equip_calls==4&&cycle_count()==53&&drain()==1);
+        game_caller=kEventRet;do_pick(groups,input,0,999,135);CHECK(equip_calls==4&&cycle_count()==53&&drain()==1);
         // And bound again: the count-0 row as issue 131 decides it.
-        bind();game_caller=kSelectRet;ammo::pick(groups,input,0,999,136);CHECK(equip_calls==4&&cycle_count()==54&&drain()==1);
-        game_caller=kAutoRet;ammo::pick(groups,input,0,999,137);CHECK(equip_calls==4&&cycle_count()==54&&drain()==1);
+        bind();game_caller=kSelectRet;do_pick(groups,input,0,999,136);CHECK(equip_calls==4&&cycle_count()==54&&drain()==1);
+        game_caller=kAutoRet;do_pick(groups,input,0,999,137);CHECK(equip_calls==4&&cycle_count()==54&&drain()==1);
         count_999=9;backpack_answer=0;game_caller=kCycleRet;
     }
     // stop() turns the reveal off with the rest.
     ammo::stop();cycle_count()=5;ammo::ready.store(true);ammo::catalog[0]={999,1257792166u,555,556};ammo::catalog_session=9;
     selector(groups,acc,0);publish(KUA_KIND_ARROW,arrows);selector(groups,acc,0);
-    ammo::pick(groups,input,0,555,116);CHECK(cycle_count()==5&&drain()==1);
+    do_pick(groups,input,0,555,116);CHECK(cycle_count()==5&&drain()==1);
     ammo::retire(7);CHECK(kiln_tools_remove_family(7,tool_handle)==KILN_OK);
     ammo::stop();ammo::backpack_probe=nullptr;api=nullptr;child=retiring=0;
     std::cout<<"ammo HUD reveal: "<<checks<<" checks passed (includes presentation fixture)\n";

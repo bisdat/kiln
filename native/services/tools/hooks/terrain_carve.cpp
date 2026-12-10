@@ -1,20 +1,36 @@
 // SPDX-License-Identifier: MIT
 // gate: binder tools (kiln.tools: tool strokes counted per family owner as the Gate's event:ToolAction, lock-free; families reach it through one path, G13's kiln:toolFamilies feeds it)
-// Scoped edits inside vanilla terraforming, never Build.Dig/the cell writer. Mining yield, replication and building
-// history remain the game's own operation. Engine evidence: docs/re/terrain-tool-carve.md.
+// Scoped edits inside vanilla terraforming via kiln.gate.functions, never Build.Dig/the cell writer. Mining yield,
+// replication and building history remain the game's own operation. Engine evidence: docs/re/terrain-tool-carve.md.
 #ifdef _WIN32
 #include <windows.h>
 #endif
 #include "terrain_carve.h"
 #include "../include/kiln_tools_policy.h"
 #include "../action_trace.h"
+#include "game_functions/tools.g.h"
 #include "kiln_hook.hpp"
 #include "services/kiln_caps.h"
 #include <atomic>
 
 namespace {
+namespace gf = kiln::gate::functions;
 using namespace kiln::tools::carve;
-kiln::RawHook kernel_hook, dispatch_hook, buildings_hook;
+struct ManualSub {
+    const KilnGateFunctionsApi* api = nullptr;
+    KilnHandle handle = 0;
+    void assign(const KilnGateFunctionsApi* a, gf::Subscription&& s) noexcept {
+        reset();
+        if (s.ok()) { api = a; handle = s.detach(); }
+    }
+    void reset() noexcept {
+        if (api && handle && api->unsubscribe) api->unsubscribe(handle);
+        api = nullptr;
+        handle = 0;
+    }
+    explicit operator bool() const noexcept { return handle != 0; }
+};
+ManualSub kernel_sub, dispatch_sub, buildings_sub;
 const KilnApi* carve_api = nullptr;
 const KilnHooksApi* carve_hooks = nullptr;
 const KilnCapsApi* carve_caps = nullptr;
@@ -26,9 +42,6 @@ constexpr KilnStr carve_capability{"build.filtered_terrain", sizeof("build.filte
 void report_capability(const KilnCapsApi* caps, KilnOwner owner, uint32_t state, uint32_t reason, const char* text) {
     if (caps) caps->report(owner, carve_capability, state, reason, {text, std::strlen(text)});
 }
-using Kernel = bool (*)(void*, void*, void*, const int32_t*, const uint32_t*);
-using Buildings = uint8_t (*)(void*, void*, uint32_t);
-using Dispatch = bool (*)(void*, void*, void*, const int32_t*, const uint32_t*, const uint8_t*, void*);
 
 bool copy_memory(void* dst, const void* src, size_t n) {
 #ifdef _WIN32
@@ -40,47 +53,60 @@ bool copy_memory(void* dst, const void* src, size_t n) {
 #endif
 }
 
-bool filtered_kernel(void* brush, void* cells, void* unknown, const int32_t* origin, const uint32_t* dims) {
+void on_kernel_override(gf::tools::terrainCarveKernel::OverrideEvent& ev) {
     const auto* policy = kiln_tools_active_policy();
-    if (!policy || policy->mode != 1) return kernel_hook.original<Kernel>()(brush, cells, unknown, origin, dims);
+    if (!policy || policy->mode != 1) {
+        (void)ev.call_original();
+        return;
+    }
     // Never repair a bad active policy by running an unrestricted kernel.
-    if (policy->size < offsetof(KilnToolPolicyView, remove_cells) + sizeof policy->remove_cells) return false;
+    if (policy->size < offsetof(KilnToolPolicyView, remove_cells) + sizeof policy->remove_cells) {
+        ev.set_result(false);
+        return;
+    }
     BrushCopy owned;
     std::array<float, 256> coefficients;
     bool removable = false;
-    if (!filter_brush(brush, policy->remove_cells, owned, coefficients, &copy_memory, &removable)) {
+    if (!filter_brush(ev.brush, policy->remove_cells, owned, coefficients, &copy_memory, &removable)) {
         kiln::tools::note_brush_fault();
-        return false;
+        ev.set_result(false);
+        return;
     }
     // The stroke's trace (action_trace.h): whether an allowed cell is minable, and whether the kernel's own removal
     // report grew. Two guarded 4-byte reads; the report and the cells stay the game's.
     const ReportLayout layout{report_at.load(std::memory_order_relaxed), report_total_at.load(std::memory_order_relaxed)};
     float before = 0, after = 0;
     const bool measured = report_total(owned, layout, &copy_memory, before);
-    const bool result = kernel_hook.original<Kernel>()(owned.bytes.data(), cells, unknown, origin, dims);
+    ev.brush = owned.bytes.data();
+    const bool ok = ev.call_original() == KILN_OK;
+    const bool result = ok ? ev.result() : false;
     kiln::tools::note_kernel(removable, measured && report_total(owned, layout, &copy_memory, after) ? (after > before ? 1 : 0) : -1);
-    return result;
+    ev.set_result(result);
 }
 
-bool filtered_dispatch(void* terrain, void* box, void* buffers, const int32_t* begin, const uint32_t* end,
-                       const uint8_t* flags, void* brush) {
+void on_dispatch_override(gf::tools::terrainCarveDispatch::OverrideEvent& ev) {
     const auto* policy = kiln_tools_active_policy();
-    if (!policy || policy->mode != KILN_TOOL_POLICY_REMOVE)
-        return dispatch_hook.original<Dispatch>()(terrain, box, buffers, begin, end, flags, brush);
+    if (!policy || policy->mode != KILN_TOOL_POLICY_REMOVE) {
+        (void)ev.call_original();
+        return;
+    }
     uint8_t owned_flags[3];
-    if (!flags || !copy_memory(owned_flags, flags, sizeof owned_flags)) return false;
+    if (!ev.flags || !copy_memory(owned_flags, ev.flags, sizeof owned_flags)) {
+        ev.set_result(false);
+        return;
+    }
     // These post-kernel passes remove isolated terrain / material-bearing air without consulting coefficients.
     // Keep snapshot/history flag 0, but disable both unfiltered cleanup passes for this invocation only.
     owned_flags[1] = owned_flags[2] = 0;
-    return dispatch_hook.original<Dispatch>()(terrain, box, buffers, begin, end, owned_flags, brush);
+    ev.flags = owned_flags;
+    (void)ev.call_original();
 }
 
-uint8_t filtered_buildings(void* operation, void* brush, uint32_t item) {
+void on_buildings_before(gf::tools::removeBuildingVoxels::BeforeEvent& ev) {
     const auto* policy = kiln_tools_active_policy();
     // Returning success is essential: the outer game operation must finish its terrain edit/yield/history.
-    // Calling this continuation, even with zero terrain coefficients, would still enter building removal.
-    if (policy && policy->mode == 1) return 1;
-    return buildings_hook.original<Buildings>()(operation, brush, item);
+    // Calling the original, even with zero terrain coefficients, would still enter building removal.
+    if (policy && policy->mode == 1) ev.cancel(1);
 }
 
 constexpr uint8_t kernel_prologue[] = {
@@ -122,12 +148,12 @@ void kiln_tools_carve_uninstall() {
     kiln_tools_report_hook(KILN_TOOL_HOOK_BUILDING_SUPPRESS, 0);
     report_capability(carve_caps, carve_parent, KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_POLICY,
                       "terrain removal hooks are not installed");
-    buildings_hook.revoke();
-    dispatch_hook.revoke();
-    kernel_hook.revoke();
+    buildings_sub.reset();
+    dispatch_sub.reset();
+    kernel_sub.reset();
     if (carve_owner) {
-        carve_hooks->revoke_owner(carve_owner);
-        carve_api->owner_revoke(carve_owner);
+        if (carve_hooks && carve_hooks->revoke_owner) carve_hooks->revoke_owner(carve_owner);
+        if (carve_api && carve_api->owner_revoke) carve_api->owner_revoke(carve_owner);
     }
     carve_owner = carve_parent = 0;
     report_at.store(-1, std::memory_order_relaxed);
@@ -139,10 +165,6 @@ void kiln_tools_carve_uninstall() {
 
 void kiln_tools_carve_install(const KilnApi* api, KilnOwner owner) {
     kiln_tools_carve_uninstall();
-    uintptr_t kernel = 0, dispatch = 0, buildings = 0;
-    const KilnStr dispatch_name{"tools/TerrainCarveDispatch", sizeof("tools/TerrainCarveDispatch") - 1};
-    const KilnStr kernel_name{"tools/TerrainCarveKernel", sizeof("tools/TerrainCarveKernel") - 1};
-    const KilnStr buildings_name{"tools/RemoveBuildingVoxels", sizeof("tools/RemoveBuildingVoxels") - 1};
     if (!api || api->size < sizeof(KilnApi) || !api->service) return;
     carve_parent = owner;
     const auto* caps = static_cast<const KilnCapsApi*>(api->service({KILN_CAPS_SERVICE, sizeof(KILN_CAPS_SERVICE) - 1},
@@ -153,8 +175,10 @@ void kiln_tools_carve_install(const KilnApi* api, KilnOwner owner) {
                       "terrain removal requires a qualified executable and enabled game hooks");
     if (!qualified_build(api)) return;
     const auto* hooks = kiln::hooks_v2(api);
-    if (!hooks || hooks->header.size < offsetof(KilnHooksApi, code_state) + sizeof(hooks->code_state) ||
-        !hooks->read_original || !hooks->code_state || !hooks->raw_detour || !hooks->revoke || !hooks->revoke_owner ||
+    const auto* gf_api = static_cast<const KilnGateFunctionsApi*>(
+        api->service({KILN_GATE_FUNCTIONS_SERVICE, sizeof(KILN_GATE_FUNCTIONS_SERVICE) - 1}, KILN_GATE_FUNCTIONS_VERSION));
+    if (!hooks || !gf_api || hooks->header.size < offsetof(KilnHooksApi, code_state) + sizeof(hooks->code_state) ||
+        !hooks->read_original || !hooks->code_state || !hooks->revoke_owner ||
         !api->owner_create || !api->owner_revoke) {
         report_capability(carve_caps, owner, KILN_CAP_UNAVAILABLE, hooks ? KILN_CAP_REASON_SERVICE_OLDER :
                           KILN_CAP_REASON_SERVICE_MISSING, "hook provenance and child-owner lifecycle APIs are required");
@@ -162,8 +186,10 @@ void kiln_tools_carve_install(const KilnApi* api, KilnOwner owner) {
     }
     report_capability(carve_caps, owner, KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_SYMBOL_MISSING,
                       "terrain removal symbols or original entry bytes are not qualified");
-    if (!api->symbol || api->symbol(kernel_name, &kernel) != KILN_OK ||
-        api->symbol(dispatch_name, &dispatch) != KILN_OK || api->symbol(buildings_name, &buildings) != KILN_OK ||
+    const uintptr_t kernel = gf::tools::terrainCarveKernel::address(gf_api);
+    const uintptr_t dispatch = gf::tools::terrainCarveDispatch::address(gf_api);
+    const uintptr_t buildings = gf::tools::removeBuildingVoxels::address(gf_api);
+    if (!kernel || !dispatch || !buildings ||
         kernel == buildings || kernel == dispatch || dispatch == buildings ||
         !prologue(hooks, kernel, kernel_prologue) || !prologue(hooks, dispatch, dispatch_prologue) ||
         !prologue(hooks, buildings, building_prologue)) return;
@@ -183,11 +209,12 @@ void kiln_tools_carve_install(const KilnApi* api, KilnOwner owner) {
     }
     carve_api = api;
     carve_hooks = hooks;
-    const bool installed =
-        kernel_hook.install(api, carve_owner, kernel, reinterpret_cast<void*>(&filtered_kernel), "tools/TerrainCarveKernel") &&
-        dispatch_hook.install(api, carve_owner, dispatch, reinterpret_cast<void*>(&filtered_dispatch), "tools/TerrainCarveDispatch") &&
-        buildings_hook.install(api, carve_owner, buildings, reinterpret_cast<void*>(&filtered_buildings), "tools/RemoveBuildingVoxels");
-    if (!installed) {
+    kernel_sub.assign(gf_api, gf::tools::terrainCarveKernel::override_fn(gf_api, carve_owner, &on_kernel_override, 0, 0, "tools/TerrainCarveKernel"));
+    if (kernel_sub)
+        dispatch_sub.assign(gf_api, gf::tools::terrainCarveDispatch::override_fn(gf_api, carve_owner, &on_dispatch_override, 0, 0, "tools/TerrainCarveDispatch"));
+    if (dispatch_sub)
+        buildings_sub.assign(gf_api, gf::tools::removeBuildingVoxels::before(gf_api, carve_owner, &on_buildings_before, 0, 0, "tools/RemoveBuildingVoxels"));
+    if (!kernel_sub || !dispatch_sub || !buildings_sub) {
         const auto* reporter = carve_caps;
         kiln_tools_carve_uninstall();
         report_capability(reporter, owner, KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED,

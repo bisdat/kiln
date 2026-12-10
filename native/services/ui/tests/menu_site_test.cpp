@@ -114,6 +114,35 @@ int main() {
     check(draws(Call::direct, w, 5), "the next frame's direct call draws again");
     check(!draws(Call::direct, w, 5), "...once");
 
+    // kiln.gate.functions dispatch_entry_impl stack layout: KilnGameFuncCall.caller and spilled caller parameters
+    // sit below the real [entry_rsp] return-address slot; find_return_slot must skip them and handle >256-slot frames.
+    {
+        std::vector<uintptr_t> stack(900, 0x11);
+        stack[42] = kWrapper;   // simulated KilnGameFuncCall.caller inside dispatch_entry_impl
+        stack[110] = kWrapper;  // simulated spilled caller argument in entry_trampoline
+        stack[300] = kWrapper;  // real [entry_rsp] return address pushed by the wrapper (>256 slots above callback)
+        stack[300 + 1 + 400] = kSiteA;  // wrapper frame (400 slots) then game's Settings return address
+        const uintptr_t* top = stack.data() + stack.size();
+        const uintptr_t* slot = find_return_slot(kWrapper, stack.data(), top);
+        check(slot == stack.data() + 300,
+              "find_return_slot skips earlier dispatch_entry_impl caller copies and lands on [entry_rsp] (>256 slots)");
+        Where gw = where(kWrapper, {});
+        gw.above = slot ? slot + 1 : nullptr;
+        gw.slots = slot ? static_cast<size_t>(top - gw.above) : 0;
+        check(classify(gw) == Call::wrapped,
+              "wrapped Settings call with 400-slot wrapper frame still classifies after skipping dispatch caller copies");
+
+        // Zero caller must never match zero stack slots or trigger a stack scan.
+        std::vector<uintptr_t> zeros(64, 0);
+        zeros[20] = kSiteA;
+        check(find_return_slot(0, zeros.data(), zeros.data() + zeros.size()) == nullptr,
+              "find_return_slot rejects zero caller");
+        check(!needs_stack_scan(where(0, zeros)), "zero caller does not need stack scan");
+        check(!needs_stack_scan(where(kSiteA, zeros)), "direct Settings call does not need stack scan");
+        check(!needs_stack_scan(where(kPlaySite, zeros)), "other in-image call does not need stack scan");
+        check(needs_stack_scan(where(kWrapper, zeros)), "external wrapper caller needs stack scan");
+    }
+
     std::printf("menu site: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }

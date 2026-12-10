@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // gate: binder saves (the world's save requests, save events and identity; the Gate's instance records ride its
 // stagings, DESIGN 2.5, 8.1 G1b)
+// gate: raw-function return-address anchors saves/RetAutosave, saves/RetShutdown, saves/RetPlayerLeave for caller classification
 // kiln.saves: world save events, "save now" through the game's own request, and the world's identity.
 // Engine evidence: docs/re/saves.md. Usage: docs/kiln/services/saves.md. Table: native/core/abi/services/kiln_saves.h.
 //
@@ -37,7 +38,8 @@
 
 #include "kiln_api.h"
 #include "nlohmann/json.hpp"
-#include "kiln_hook.hpp"
+#include "game_functions/core.g.h"
+#include "game_functions/saves.g.h"
 #include "services/kiln_saves.h"
 #include "services/kiln_log.h"
 // the names of the core's two Kiln-internal Gate tables (only the names are used here)
@@ -51,6 +53,8 @@ static_assert(sizeof(KilnSavesApi) == 72, "kiln.saves v1 with gate_table (0.2.0-
 
 namespace {
 
+namespace gf = kiln::gate::functions;
+
 const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
 uintptr_t g_base = 0;
@@ -61,15 +65,21 @@ struct Offsets {
     int64_t ss_state = 0, ss_flags = 0;
     int64_t s2_result = 0, s2_guid = 0, s2_rev_rel = 0, s2_slot = 0;
 } O;
-bool g_can_request = false, g_can_write = false, g_can_load = false, g_can_reason = false;
+bool g_can_request = false, g_can_write = false, g_can_load = false, g_can_reason = false, g_can_wait_jobs = false;
 uintptr_t g_ret_autosave = 0, g_ret_shutdown = 0, g_ret_player_left = 0;
 int64_t g_autosave_ns = 0;
 
-using RequestFn = void(__fastcall*)(uintptr_t inst);
-using WaitJobsFn = void(__cdecl*)(uintptr_t world);
-RequestFn g_request_fn = nullptr;
-WaitJobsFn g_wait_jobs = nullptr;
-kiln::RawHook g_h_request, g_h_write, g_h_load;
+struct SavesSubs {
+    gf::Subscription request_before;
+    gf::Subscription request_after;
+    gf::Subscription write_before;
+    gf::Subscription write_after;
+    gf::Subscription load_observe;
+};
+SavesSubs& subs() {
+    static auto* s = new SavesSubs;
+    return *s;
+}
 
 // ---- logging ----
 void logv(int level, const char* fmt, va_list ap) {
@@ -354,6 +364,16 @@ bool g_in_pump = false;     // tick thread
 thread_local uint32_t tl_own_reason = 0;
 thread_local bool tl_in_pre = false;
 
+template <class T>
+struct ScopedValue {
+    T& ref;
+    T prev;
+    ScopedValue(T& target, T value) noexcept : ref(target), prev(target) { ref = value; }
+    ~ScopedValue() noexcept { ref = prev; }
+    ScopedValue(const ScopedValue&) = delete;
+    ScopedValue& operator=(const ScopedValue&) = delete;
+};
+
 uint64_t push_event(KilnSaveEvent ev) {  // g_mu held
     ev.size = sizeof ev;
     ev.seq = ++g_seq;
@@ -390,12 +410,6 @@ bool invoke_pump(KilnSavesPumpFn fn, uint32_t kind, void* user, DWORD* code) {
         return false;
     }
 }
-void invoke_wait(WaitJobsFn fn, uintptr_t world) {
-    __try {
-        fn(world);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-    }
-}
 
 void call_pump(uint32_t kind) {  // tick thread
     KilnSavesPumpFn fn = g_pump.load();
@@ -404,12 +418,14 @@ void call_pump(uint32_t kind) {  // tick thread
         std::lock_guard lk(g_mu);
         g_pumped_seq = g_seq;
     }
-    g_in_pump = true;
     DWORD code = 0;
-    const double t0 = mono_ms();
-    const bool ok = invoke_pump(fn, kind, g_pump_user.load(), &code);
-    g_io.pump(mono_ms() - t0);
-    g_in_pump = false;
+    bool ok = false;
+    {
+        ScopedValue<bool> pump_guard(g_in_pump, true);
+        const double t0 = mono_ms();
+        ok = invoke_pump(fn, kind, g_pump_user.load(), &code);
+        g_io.pump(mono_ms() - t0);
+    }
     if (!ok) {
         g_pump.store(nullptr);
         logf(KILN_LOG_ERROR, "saves: the pump faulted (0x%08lx) and was removed; save events stop reaching managed code",
@@ -419,13 +435,12 @@ void call_pump(uint32_t kind) {  // tick thread
 
 void wait_world_jobs() {
     const uintptr_t world = g_api->server_world ? g_api->server_world() : 0;
-    if (world && g_wait_jobs) invoke_wait(g_wait_jobs, world);
+    if (world && g_can_wait_jobs) (void)gf::core::waitWorldJobs::call(g_owner, reinterpret_cast<void*>(world));
 }
 
 // ---- hooks ----
-uint32_t classify(void* ret) {
+uint32_t classify(uintptr_t r) {
     if (tl_own_reason) return tl_own_reason;
-    const auto r = reinterpret_cast<uintptr_t>(ret);
     if (g_can_reason) {
         if (r == g_ret_autosave) return KILN_SAVE_REASON_AUTOSAVE;
         if (r == g_ret_shutdown) return KILN_SAVE_REASON_SHUTDOWN;
@@ -434,18 +449,57 @@ uint32_t classify(void* ret) {
     return KILN_SAVE_REASON_UNKNOWN;
 }
 
-void __fastcall hk_request(uintptr_t inst) {
-    void* ret = reinterpret_cast<void*>(g_h_request.caller());  // the game's call site, read before the original
-    if (inst) g_inst.store(inst);
+struct RequestCtx {
     uintptr_t ss = 0;
-    uint8_t before = 0xFF, after = 0xFF;
-    const bool have_ss = inst && rd(inst + static_cast<uintptr_t>(O.inst_save_sys), &ss) && ss &&
-                         rd(ss + static_cast<uintptr_t>(O.ss_state), &before);
-    g_h_request.call(inst);
-    if (have_ss) rd(ss + static_cast<uintptr_t>(O.ss_state), &after);
-    const uint32_t reason = classify(ret);
+    uint8_t before = 0xFF;
+    bool have_ss = false;
+};
+struct RequestFrame {
+    void* instance = nullptr;
+    RequestCtx ctx{};
+};
+struct RequestStack {
+    static constexpr size_t kMax = 8;
+    RequestFrame frames[kMax]{};
+    size_t depth = 0;
+};
+struct WriteFrame {
+    void* save2 = nullptr;
+    ksaves::StageBarrier::Wait staged{};
+};
+struct WriteStack {
+    static constexpr size_t kMax = 8;
+    WriteFrame frames[kMax]{};
+    size_t depth = 0;
+};
+thread_local RequestStack tl_req{};
+thread_local WriteStack tl_write_staged{};
+
+void on_request_before(gf::saves::requestServerSave::BeforeEvent& ev) {
+    const auto inst = reinterpret_cast<uintptr_t>(ev.instance);
+    if (inst) g_inst.store(inst);
+    RequestCtx ctx{};
+    ctx.have_ss = inst && rd(inst + static_cast<uintptr_t>(O.inst_save_sys), &ctx.ss) && ctx.ss &&
+                  rd(ctx.ss + static_cast<uintptr_t>(O.ss_state), &ctx.before);
+    if (tl_req.depth < RequestStack::kMax) {
+        tl_req.frames[tl_req.depth++] = RequestFrame{ev.instance, ctx};
+    }
+}
+
+void on_request_after(gf::saves::requestServerSave::AfterEvent& ev) {
+    RequestCtx ctx{};
+    bool matched = false;
+    if (tl_req.depth > 0 && tl_req.frames[tl_req.depth - 1].instance == ev.instance) {
+        ctx = tl_req.frames[--tl_req.depth].ctx;
+        matched = true;
+    }
+    if (ev.cancelled() || !matched) return;
+    const auto inst = reinterpret_cast<uintptr_t>(ev.instance);
+    uint8_t after = 0xFF;
+    if (ctx.have_ss) rd(ctx.ss + static_cast<uintptr_t>(O.ss_state), &after);
+    const uint32_t reason = classify(ev.caller());
     if (reason == KILN_SAVE_REASON_SHUTDOWN) shutdown_begins("the shutdown's save request");
-    const bool accepted = have_ss && before == 0 && after == 1;
+    const bool accepted = ctx.have_ss && ctx.before == 0 && after == 1;
     if (!accepted) {
         std::lock_guard lk(g_mu);
         ++g_st.refused;
@@ -496,11 +550,22 @@ void __fastcall hk_request(uintptr_t inst) {
     }
 }
 
-void __fastcall hk_write(uintptr_t save2, uintptr_t user) {
+void on_write_before(gf::saves::save2WriteWorld::BeforeEvent& ev) {
     // The world file must not reach the disk before Kiln.Saves' writer has this save's pending manifest there: the tick
     // thread no longer writes it itself (stage_barrier.h). This thread is the game's Save2Thread; the world steps on.
     const ksaves::StageBarrier::Wait staged = g_stage.wait(kWorldWriteWait);  // shortened once the shutdown begins
-    g_h_write.call(save2, user);
+    if (tl_write_staged.depth < WriteStack::kMax) {
+        tl_write_staged.frames[tl_write_staged.depth++] = WriteFrame{ev.save2, staged};
+    }
+}
+
+void on_write_after(gf::saves::save2WriteWorld::AfterEvent& ev) {
+    ksaves::StageBarrier::Wait staged{};
+    if (tl_write_staged.depth > 0 && tl_write_staged.frames[tl_write_staged.depth - 1].save2 == ev.save2) {
+        staged = tl_write_staged.frames[--tl_write_staged.depth].staged;
+    }
+    if (ev.cancelled()) return;
+    const auto save2 = reinterpret_cast<uintptr_t>(ev.save2);
     g_save2.store(save2);
     uint8_t result = 0xFF;
     rd(save2 + static_cast<uintptr_t>(O.s2_result), &result);
@@ -587,10 +652,11 @@ void __fastcall hk_write(uintptr_t save2, uintptr_t user) {
              reason_name(reason), static_cast<unsigned long long>(save_seq), GetCurrentThreadId());
 }
 
-uintptr_t __fastcall hk_load(uintptr_t out, uintptr_t inst) {
-    const uintptr_t r = g_h_load.call<uintptr_t>(out, inst);
+void on_load_observe(const gf::saves::loadSavegameStep::Event& ev) {
+    const auto out = reinterpret_cast<uintptr_t>(ev.out);
+    const auto inst = reinterpret_cast<uintptr_t>(ev.instance);
     uint8_t code = 0xFF;
-    if (!rd(out, &code) || code != 0 || g_loaded.exchange(true)) return r;
+    if (!rd(out, &code) || code != 0 || g_loaded.exchange(true)) return;
     g_inst.store(inst);
     uint8_t valid = 0;
     uint16_t slot = 0;
@@ -638,7 +704,6 @@ uintptr_t __fastcall hk_load(uintptr_t out, uintptr_t inst) {
          slot, file.empty() ? "?" : u8s(file.filename()).c_str(), have ? guid_text(guid).c_str() : "guid ?", rev,
          have ? "ok" : "unreadable", hdr ? "ok" : "missing", h.revision, static_cast<unsigned long long>(g_step.load()),
          GetCurrentThreadId(), g_api->on_tick_thread() ? " (tick thread)" : " (NOT the tick thread)");
-    return r;
 }
 
 // ---- staged restore (Saves.RestoreOnNextStart -> kiln/backups/restore.json) ----
@@ -795,11 +860,11 @@ void issue_pending() {  // tick thread, Pre
         std::lock_guard lk(g_mu);
         return g_st.accepted;
     }();
-    tl_own_reason = reason;
-    tl_in_pre = true;
-    g_request_fn(inst);  // through the hook: it records the save and runs the pump
-    tl_in_pre = false;
-    tl_own_reason = 0;
+    {
+        ScopedValue<uint32_t> reason_guard(tl_own_reason, reason);
+        ScopedValue<bool> pre_guard(tl_in_pre, true);
+        (void)gf::saves::requestServerSave::call(g_owner, reinterpret_cast<void*>(inst));  // through the hook: it records the save and runs the pump
+    }
     std::lock_guard lk(g_mu);
     if (g_st.accepted > accepted_before) {
         g_pending_reason.store(0);
@@ -1034,23 +1099,13 @@ bool sym(const char* name, uintptr_t* out) { return g_api->symbol(KilnStr{name, 
 bool cst(const char* name, int64_t* out) { return g_api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK; }
 bool feat(const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); }
 
-template <typename F>
-bool hook(kiln::RawHook& h, uintptr_t target, F* detour, const char* what, const char* label) {
-    h.install(g_api, g_owner, target, reinterpret_cast<void*>(detour), label);
-    if (!h) {
-        logf(KILN_LOG_ERROR, "saves: hooking %s at rva 0x%llx failed", what,
-             static_cast<unsigned long long>(target - g_base));
-        return false;
-    }
-    return true;
-}
-
 }  // namespace
 
 extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api, KilnOwner owner, KilnPluginInfo* info) {
     if (api->abi_version != KILN_ABI_VERSION || api->size < sizeof(KilnApi)) return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    gf::bind_from(api);
     g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     info->id = KilnStr{KILN_SAVES_SERVICE, sizeof(KILN_SAVES_SERVICE) - 1};
     info->version = KilnStr{"1", 1};
@@ -1081,13 +1136,12 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
         }
     }
 
-    uintptr_t req = 0, write = 0, load = 0;
-    g_can_write = feat("saves.write") && sym("saves/Save2WriteWorld", &write) && cst("saves/s2.result", &O.s2_result) &&
+    g_can_write = feat("saves.write") && gf::saves::save2WriteWorld::is_resolved() && cst("saves/s2.result", &O.s2_result) &&
                   cst("saves/s2.guid", &O.s2_guid) && cst("saves/s2.rev_rel", &O.s2_rev_rel) &&
                   cst("saves/s2.slot", &O.s2_slot);
-    g_can_load = feat("saves.load") && sym("saves/LoadSavegameStep", &load) &&
+    g_can_load = feat("saves.load") && gf::saves::loadSavegameStep::is_resolved() &&
                  cst("saves/inst.slot_valid", &O.inst_slot_valid) && cst("saves/inst.save2", &O.inst_save2);
-    g_can_request = feat("saves.request") && sym("saves/RequestServerSave", &req) &&
+    g_can_request = feat("saves.request") && gf::saves::requestServerSave::is_resolved() &&
                     cst("saves/inst.save_block", &O.inst_save_block) && cst("saves/inst.save_sys", &O.inst_save_sys) &&
                     cst("saves/ss.state", &O.ss_state) && cst("saves/ss.flags", &O.ss_flags) &&
                     cst("saves/inst.last_request", &O.inst_last_request);
@@ -1096,19 +1150,47 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
                    sym("saves/RetShutdown", &g_ret_shutdown) && sym("saves/RetPlayerLeave", &g_ret_player_left) &&
                    cst("saves/autosave.lo", &lo) && cst("saves/autosave.hi", &hi);
     if (g_can_reason) g_autosave_ns = (hi << 32) | (lo & 0xFFFFFFFFll);
-    uintptr_t wait = 0;
-    if (feat("tick.wait_jobs") && sym("WaitWorldJobs", &wait)) g_wait_jobs = reinterpret_cast<WaitJobsFn>(wait);
+    g_can_wait_jobs = feat("tick.wait_jobs") && gf::core::waitWorldJobs::is_resolved();
 
     if (!g_can_request && !g_can_write) {
         logf(KILN_LOG_WARN, "saves: features saves.request and saves.write are unavailable on this build; kiln.saves is off");
         return KILN_ERR_UNAVAILABLE;
     }
-    if (g_can_write && !hook(g_h_write, write, &hk_write, "save2WriteWorld", "saves/Save2WriteWorld")) g_can_write = false;
-    if (g_can_load && !hook(g_h_load, load, &hk_load, "loadSavegameStep", "saves/LoadSavegameStep")) g_can_load = false;
+    const uintptr_t req = gf::saves::requestServerSave::address();
+    const uintptr_t write = gf::saves::save2WriteWorld::address();
+    const uintptr_t load = gf::saves::loadSavegameStep::address();
+    auto& s = subs();
+    if (g_can_write) {
+        s.write_after = gf::saves::save2WriteWorld::after(owner, &on_write_after, 0, 0, "saves/Save2WriteWorld.after");
+        s.write_before = s.write_after.ok()
+                             ? gf::saves::save2WriteWorld::before(owner, &on_write_before, 0, 0, "saves/Save2WriteWorld.before")
+                             : gf::Subscription{};
+        if (!s.write_before || !s.write_after) {
+            s.write_before.reset();
+            s.write_after.reset();
+            logf(KILN_LOG_ERROR, "saves: hooking save2WriteWorld at rva 0x%llx failed",
+                 static_cast<unsigned long long>(write ? write - g_base : 0));
+            g_can_write = false;
+        }
+    }
+    if (g_can_load) {
+        s.load_observe = gf::saves::loadSavegameStep::observe(owner, &on_load_observe, 0, 0, "saves/LoadSavegameStep");
+        if (!s.load_observe) {
+            logf(KILN_LOG_ERROR, "saves: hooking loadSavegameStep at rva 0x%llx failed",
+                 static_cast<unsigned long long>(load ? load - g_base : 0));
+            g_can_load = false;
+        }
+    }
     if (g_can_request) {
-        if (hook(g_h_request, req, &hk_request, "requestServerSave", "saves/RequestServerSave")) {
-            g_request_fn = reinterpret_cast<RequestFn>(req);
-        } else {
+        s.request_after = gf::saves::requestServerSave::after(owner, &on_request_after, 0, 0, "saves/RequestServerSave.after");
+        s.request_before = s.request_after.ok()
+                               ? gf::saves::requestServerSave::before(owner, &on_request_before, 0, 0, "saves/RequestServerSave.before")
+                               : gf::Subscription{};
+        if (!s.request_before || !s.request_after) {
+            s.request_before.reset();
+            s.request_after.reset();
+            logf(KILN_LOG_ERROR, "saves: hooking requestServerSave at rva 0x%llx failed",
+                 static_cast<unsigned long long>(req ? req - g_base : 0));
             g_can_request = g_can_reason = false;
         }
     }
@@ -1129,7 +1211,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
         KilnHandle sh = 0;
         section = ts->add_section(owner, "saves", &saves_tick_section, nullptr, &sh) == KILN_OK;
     }
-    g_can_snapshot_stage.store(g_can_request && g_can_write && g_wait_jobs &&
+    g_can_snapshot_stage.store(g_can_request && g_can_write && g_can_wait_jobs &&
         api->subscribe_tick(owner, KILN_TICK_POST, &on_post, nullptr, &h) == KILN_OK);
     if (g_client) {
         std::string dirs;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // gate: binder vfx (the game layer of VFX plays: per-call, owned, client-local, D4 and D12; its client Gate kind is G15's)
-// kiln.vfx, the game layer: symbols from sigdb/symbols/client.d/vfx.json, three inline hooks and SEH-guarded calls into the VFX
-// system and the EcsFxController (docs/re/vfx.md section 4, client 26430625 RVAs in brackets).
+// kiln.vfx, the game layer: constants from sigdb/symbols/client.d/vfx.json, three kiln.gate.functions subscriptions and calls
+// into the VFX system and the EcsFxController (docs/re/vfx.md section 4, client 26430625 RVAs in brackets).
 //  - VfxCreateInstance [0x197de0] (guard): VfxResolve aborts on a GUID the system did not register. Every VFX of the game reaches
 //    it through RenderCreateVfx, so an unknown GUID stops here with handle 0, the path an empty instance pool takes.
 //  - FxStart [0x2a1b50] (guard): the FxController retries a start whose create returned 0 every frame for ever, holding a pool
@@ -22,9 +22,12 @@
 
 #include "game.h"
 #include "resource_read.h"
-#include "kiln_hook.hpp"
+#include "game_functions/vfx.g.h"
+#include "game_functions/world.g.h"
 
 namespace kvx {
+
+namespace gf = kiln::gate::functions;
 
 namespace {
 
@@ -36,43 +39,18 @@ struct Layout {
     int64_t table_capacity = -1;
     int64_t render_holder = -1, holder_scene = -1, fxc_render = -1, fxc_world = -1, fxc_pool = -1;
     int64_t fx_guid = -1, fx_vfx_handle = -1, fx_has_end = -1, fx_end_time = -1, fx_has_finish = -1, fx_finish_time = -1;
-    int64_t reg_map = -1, reg_limit = -1, init_state = -1;  // the resource budget's reads (sigdb client.d/dev29-17a-vfx-cap.json)
+    int64_t reg_map = -1, reg_limit = -1, init_state = -1;  // the resource budget's reads (sigdb client.d/vfx.json)
 } L;
 // Why the registry cannot be read on this build (nullptr: it can). Set once, in real_game.
 const char* g_reg_missing = "kiln.vfx's signatures are not resolved";
 
-using CreateInstanceFn = uint32_t* (*)(uint32_t* out, uintptr_t scene, const uint8_t* guid, const void* transform, const void* params);
-using FxStartFn = void (*)(uintptr_t fxc, uint8_t* entry, int64_t now, void* timing);
-using FxUpdateFn = void (*)(uintptr_t fxc, int64_t now, uint16_t mask);
-using FxPlayAtFn = uint32_t (*)(uintptr_t fxc, int64_t now, const uint8_t* guid, const WorldTransform* t, const FxParams* p, const FxTiming* d);
-using FxPlayOnFn = uint32_t (*)(uintptr_t fxc, int64_t now, const uint8_t* guid, const FxAttach* a, const FxParams* p, const FxTiming* d);
-using FxStopFn = void (*)(uintptr_t fxc, uint32_t* handle, int64_t now, const FxTiming* fade);
-using FxLookupFn = uint8_t* (*)(uintptr_t pool, uint32_t handle);
 struct ParamSpan {
     const void* data;
     size_t size;
 };
-using SetParameterFn = void (*)(uintptr_t scene, uint32_t instance, uint32_t hash, uint32_t type, const ParamSpan* value);
-// VfxSetTransform (vfx/SetTransform, feature vfx.move; the reading Radiance 1.2.0 by Greeneye0, MIT, uses as FxMove): a stale
-// instance is a no-op; a changed transform is copied in and the instance marked moved.
-using SetTransformFn = void (*)(uintptr_t scene, uint32_t instance, const WorldTransform* t);
-using RenderCreateFn = uint32_t (*)(uintptr_t render, const uint8_t* guid, const FxParams* p, const WorldTransform* t);
-using ResolveFn = uint32_t (*)(uintptr_t sys, const uint8_t* guid);
-using GetTransformFn = const int64_t* (*)(uintptr_t world, uint32_t entity);
 
-struct Fns {
-    FxPlayAtFn play_at = nullptr;
-    FxPlayOnFn play_on = nullptr;
-    FxStopFn stop = nullptr;
-    FxLookupFn lookup = nullptr;
-    SetParameterFn set_param = nullptr;
-    SetTransformFn set_transform = nullptr;  // null: vfx.move is off on this build
-    RenderCreateFn render_create = nullptr;
-    ResolveFn resolve = nullptr;
-    GetTransformFn get_transform = nullptr;
-} F;
-
-kiln::RawHook g_create_hook, g_start_hook, g_update_hook;
+bool g_can_move = false;      // false: vfx.move or vfx.setTransform is off on this build
+bool g_has_transform = false; // false: world.getEntityTransform is unresolved
 KilnOwner g_owner = 0;
 
 std::atomic<bool> g_guard_on{false};    // hooked and not found wrong
@@ -87,10 +65,6 @@ std::atomic<bool> g_play_on{false};     // the FxController path is hooked and n
 std::atomic<bool> g_map_checked{false};
 std::atomic<uintptr_t> g_sys{0};        // the last VFX system seen
 
-bool sym(const char* n, uintptr_t* out) {
-    *out = 0;
-    return g_api->symbol(KilnStr{n, std::strlen(n)}, out) == KILN_OK && *out;
-}
 bool cst(const char* n, int64_t* out) { return g_api->constant(KilnStr{n, std::strlen(n)}, out) == KILN_OK; }
 bool feat(const char* n) { return g_api->feature(KilnStr{n, std::strlen(n)}); }
 
@@ -161,94 +135,10 @@ bool seh_params(uintptr_t sys, const MapView* v, const uint8_t* guid, VfxParamLa
         return false;
     }
 }
-bool seh_play_at(uintptr_t fxc, int64_t now, const uint8_t* g, const WorldTransform* t, const FxParams* p, const FxTiming* d, uint32_t* out) {
-    __try {
-        *out = F.play_at(fxc, now, g, t, p, d);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        *out = 0;
-        return false;
-    }
-}
-bool seh_play_on(uintptr_t fxc, int64_t now, const uint8_t* g, const FxAttach* a, const FxParams* p, const FxTiming* d, uint32_t* out) {
-    __try {
-        *out = F.play_on(fxc, now, g, a, p, d);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        *out = 0;
-        return false;
-    }
-}
-bool seh_stop(uintptr_t fxc, uint32_t fx, int64_t now) {
-    __try {
-        uint32_t h = fx;
-        const FxTiming fade{};
-        F.stop(fxc, &h, now, &fade);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-// The entry behind a handle: nullptr = gone.
-bool seh_lookup(uintptr_t fxc, uint32_t fx, uint8_t** out) {
-    __try {
-        *out = F.lookup(fxc + L.fxc_pool, fx);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        *out = nullptr;
-        return false;
-    }
-}
 bool seh_finish_now(uint8_t* entry, int64_t now) {  // what the game writes when an effect has died: the next update destroys it
     __try {
         *reinterpret_cast<int64_t*>(entry + L.fx_finish_time) = now;
         entry[L.fx_has_finish] = 1;
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-bool seh_set_param(uintptr_t scene, uint32_t inst, uint32_t hash, uint32_t type, const void* data, size_t size) {
-    __try {
-        const ParamSpan s{data, size};
-        F.set_param(scene, inst, hash, type, &s);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-bool seh_set_transform(uintptr_t scene, uint32_t inst, const WorldTransform* t) {
-    __try {
-        F.set_transform(scene, inst, t);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-bool seh_render_create(uintptr_t render, const uint8_t* g, const FxParams* p, const WorldTransform* t, uint32_t* out) {
-    __try {
-        *out = F.render_create(render, g, p, t);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        *out = 0;
-        return false;
-    }
-}
-bool seh_resolve(uintptr_t sys, const uint8_t* g) {
-    __try {
-        F.resolve(sys, g);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-bool seh_transform(uintptr_t world, uint32_t e, int64_t out[3]) {
-    __try {
-        const int64_t* t = F.get_transform(world, e);
-        if (!t) return false;
-        out[0] = t[0];
-        out[1] = t[1];
-        out[2] = t[2];
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -350,27 +240,29 @@ void trace_create(const uint8_t* guid, const void* params) {
          has_block ? "parameter block " : "the VFX's own defaults", data, static_cast<unsigned long long>(late), from);
 }
 
-uint32_t* hk_create(uint32_t* out, uintptr_t scene, const uint8_t* guid, const void* transform, const void* params) {
-    if (g_trace_ms.load(std::memory_order_relaxed) && GetTickCount64() < g_trace_until.load(std::memory_order_relaxed)) trace_create(guid, params);
+void on_create_before(gf::vfx::createInstance::BeforeEvent& ev) {
+    const auto* guid = static_cast<const uint8_t*>(ev.guid);
+    if (g_trace_ms.load(std::memory_order_relaxed) && GetTickCount64() < g_trace_until.load(std::memory_order_relaxed))
+        trace_create(guid, ev.params);
     if (g_guard_on.load(std::memory_order_relaxed)) {
-        const uintptr_t sys = sys_of_scene(scene);
+        const uintptr_t sys = sys_of_scene(static_cast<uintptr_t>(ev.scene));
         const int r = sys ? guard_lookup(sys, guid) : -2;
         if (r == 0 || r == -1 || core_build_refuses(guid)) {  // -1: the system has no entries yet, and VfxResolve would abort just the same
             uint8_t g[16] = {};
             seh_read(reinterpret_cast<uintptr_t>(guid), g, 16);
             guard_refused(g, "VfxCreateInstance");
-            *out = 0;
-            return out;
+            if (ev.out) *static_cast<uint32_t*>(ev.out) = 0;
+            ev.cancel(ev.out);
         }
     }
-    return g_create_hook.call<uint32_t*>(out, scene, guid, transform, params);
 }
 
-void hk_fx_start(uintptr_t fxc, uint8_t* entry, int64_t now, void* timing) {
+void on_fx_start_before(gf::vfx::fxStart::BeforeEvent& ev) {
+    auto* entry = static_cast<uint8_t*>(ev.entry);
     if (g_guard_on.load(std::memory_order_relaxed) && entry && entry[0] == 1) {
         uint8_t* guid = entry + L.fx_guid;
         if (!zero16(guid)) {
-            const uintptr_t sys = sys_of_scene(scene_of(fxc));
+            const uintptr_t sys = sys_of_scene(scene_of(static_cast<uintptr_t>(ev.fxController)));
             // not ready (-1): leave it; the create above refuses it and the FxController asks again next frame
             if (sys && (guard_lookup(sys, guid) == 0 || core_build_refuses(guid))) {
                 guard_refused(guid, "FxStart");
@@ -378,16 +270,15 @@ void hk_fx_start(uintptr_t fxc, uint8_t* entry, int64_t now, void* timing) {
             }
         }
     }
-    g_start_hook.call<void>(fxc, entry, now, timing);
 }
 
-void hk_fx_update(uintptr_t fxc, int64_t now, uint16_t mask) {
+void on_fx_update_before(gf::vfx::fxUpdate::BeforeEvent& ev) {
+    const uintptr_t fxc = static_cast<uintptr_t>(ev.fxController);
     if (fxc) {
         const uintptr_t sys = sys_of_scene(scene_of(fxc));
         if (sys) check_map(sys);
-        core_update(reinterpret_cast<void*>(fxc), now);
+        core_update(reinterpret_cast<void*>(fxc), ev.now);
     }
-    g_update_hook.call<void>(fxc, now, mask);  // the game's own code: a fault there stays the game's, not swallowed
 }
 
 // ---- the Game interface ----
@@ -432,38 +323,61 @@ public:
         return sys && L.sys_table >= 0 && read_view(sys, &v) && seh_resource(sys, &v, guid, out, n);
     }
 
+    struct PlayGuard {
+        bool prev;
+        PlayGuard() noexcept : prev(t_kiln_play) { t_kiln_play = true; }
+        ~PlayGuard() noexcept { t_kiln_play = prev; }
+        PlayGuard(const PlayGuard&) = delete;
+        PlayGuard& operator=(const PlayGuard&) = delete;
+    };
+
     uint32_t play_at(const Frame& f, const uint8_t guid[16], const WorldTransform& t, const FxParams& p, const FxTiming& d) override {
-        uint32_t fx = 0;
         trace_window();
-        t_kiln_play = true;
-        if (!seh_play_at(reinterpret_cast<uintptr_t>(f.fxc), f.now, guid, &t, &p, &d, &fx)) fault("FxPlayAt");
-        t_kiln_play = false;
-        return fx;
+        PlayGuard guard;
+        const auto r = gf::vfx::fxPlayAt::call(g_owner, reinterpret_cast<uint64_t>(f.fxc), f.now,
+                                               const_cast<uint8_t*>(guid), const_cast<WorldTransform*>(&t),
+                                               const_cast<FxParams*>(&p), const_cast<FxTiming*>(&d));
+        if (!r.ok()) {
+            fault("FxPlayAt");
+            return 0;
+        }
+        return r.value;
     }
 
     uint32_t play_on(const Frame& f, const uint8_t guid[16], const FxAttach& a, const FxParams& p, const FxTiming& d) override {
-        uint32_t fx = 0;
         trace_window();
-        t_kiln_play = true;
-        if (!seh_play_on(reinterpret_cast<uintptr_t>(f.fxc), f.now, guid, &a, &p, &d, &fx)) fault("FxPlayAttached");
-        t_kiln_play = false;
-        return fx;
+        PlayGuard guard;
+        const auto r = gf::vfx::fxPlayAttached::call(g_owner, reinterpret_cast<uint64_t>(f.fxc), f.now,
+                                                     const_cast<uint8_t*>(guid), const_cast<FxAttach*>(&a),
+                                                     const_cast<FxParams*>(&p), const_cast<FxTiming*>(&d));
+        if (!r.ok()) {
+            fault("FxPlayAttached");
+            return 0;
+        }
+        return r.value;
     }
 
     void stop(const Frame& f, uint32_t fx, bool immediate) override {
         const uintptr_t fxc = reinterpret_cast<uintptr_t>(f.fxc);
         uint8_t* entry = nullptr;
-        if (immediate && !seh_lookup(fxc, fx, &entry)) fault("FxLookup");
-        if (!seh_stop(fxc, fx, f.now)) fault("FxStop");
+        if (immediate) {
+            const auto lr = gf::vfx::fxLookup::call(g_owner, static_cast<uint64_t>(fxc + L.fxc_pool), fx);
+            if (!lr.ok()) fault("FxLookup");
+            else entry = static_cast<uint8_t*>(lr.value);
+        }
+        uint32_t h = fx;
+        FxTiming fade{};
+        if (!gf::vfx::fxStop::call(g_owner, static_cast<uint64_t>(fxc), &h, f.now, &fade).ok()) fault("FxStop");
         if (entry && !seh_finish_now(entry, f.now)) fault("writing the FX entry");
     }
 
     bool lookup(const Frame& f, uint32_t fx, uint32_t* instance) override {
-        uint8_t* entry = nullptr;
-        if (!seh_lookup(reinterpret_cast<uintptr_t>(f.fxc), fx, &entry)) {
+        const auto r = gf::vfx::fxLookup::call(g_owner, reinterpret_cast<uint64_t>(f.fxc) + static_cast<uint64_t>(L.fxc_pool), fx);
+        if (!r.ok()) {
             fault("FxLookup");
             return false;
         }
+        auto* entry = static_cast<uint8_t*>(r.value);
         if (!entry) return false;
         uint32_t inst = 0;
         if (!seh_read(reinterpret_cast<uintptr_t>(entry) + L.fx_vfx_handle, &inst, sizeof inst)) {
@@ -476,23 +390,29 @@ public:
 
     void set_param(const Frame& f, uint32_t instance, uint32_t hash, uint32_t type, const void* data, size_t size) override {
         const uintptr_t scene = scene_of(reinterpret_cast<uintptr_t>(f.fxc));
-        if (scene && !seh_set_param(scene, instance, hash, type, data, size)) fault("VfxSetParameter");
+        ParamSpan s{data, size};
+        if (scene && !gf::vfx::setParameter::call(g_owner, static_cast<uint64_t>(scene), instance, hash, type, &s).ok())
+            fault("VfxSetParameter");
     }
 
-    bool can_move() const override { return F.set_transform && g_play_on.load(std::memory_order_relaxed); }
+    bool can_move() const override { return g_can_move && g_play_on.load(std::memory_order_relaxed); }
 
     void set_transform(const Frame& f, uint32_t instance, const WorldTransform& t) override {
-        if (!F.set_transform || !instance) return;
+        if (!g_can_move || !instance) return;
         const uintptr_t scene = scene_of(reinterpret_cast<uintptr_t>(f.fxc));
-        if (scene && !seh_set_transform(scene, instance, &t)) fault("VfxSetTransform");
+        if (scene && !gf::vfx::setTransform::call(g_owner, static_cast<uint64_t>(scene), instance,
+                                                  const_cast<WorldTransform*>(&t)).ok())
+            fault("VfxSetTransform");
     }
 
     bool entity_position(const Frame& f, uint32_t entity, KilnVec3* out) override {
         uintptr_t world = 0;
-        if (!F.get_transform || !entity || !seh_read(reinterpret_cast<uintptr_t>(f.fxc) + L.fxc_world, &world, sizeof world) || !world)
+        if (!g_has_transform || !entity || !seh_read(reinterpret_cast<uintptr_t>(f.fxc) + L.fxc_world, &world, sizeof world) || !world)
             return false;
+        const auto r = gf::world::getEntityTransform::call(g_owner, reinterpret_cast<void*>(world), entity);
+        if (!r.ok() || !r.value) return false;
         int64_t p[3];
-        if (!seh_transform(world, entity, p)) return false;
+        if (!seh_read(reinterpret_cast<uintptr_t>(r.value), p, sizeof p)) return false;
         out->x = fixed_to_m(p[0]);
         out->y = fixed_to_m(p[1]);
         out->z = fixed_to_m(p[2]);
@@ -502,18 +422,23 @@ public:
     uint32_t create_direct(const Frame& f, const uint8_t guid[16]) override {
         uintptr_t render = 0;
         if (!render_of(reinterpret_cast<uintptr_t>(f.fxc), &render)) return 0;
-        const FxParams p{};
+        FxParams p{};
         WorldTransform t{};
         t.rot[3] = 1.f;
         t.scale[0] = t.scale[1] = t.scale[2] = 1.f;
-        uint32_t inst = 0;
-        if (!seh_render_create(render, guid, &p, &t, &inst)) fault("RenderCreateVfx");
-        return inst;
+        const auto r = gf::vfx::renderCreateVfx::call(g_owner, static_cast<uint64_t>(render),
+                                                      const_cast<uint8_t*>(guid), &p, &t);
+        if (!r.ok()) {
+            fault("RenderCreateVfx");
+            return 0;
+        }
+        return r.value;
     }
 
     void preload(const Frame& f, const uint8_t guid[16]) override {
         const uintptr_t sys = sys_of_scene(scene_of(reinterpret_cast<uintptr_t>(f.fxc)));
-        if (sys && !seh_resolve(sys, guid)) fault("VfxResolve");
+        if (sys && !gf::vfx::resolve::call(g_owner, static_cast<uint64_t>(sys), const_cast<uint8_t*>(guid)).ok())
+            fault("VfxResolve");
     }
 
     // The map's count and slots as the guard reads them, the count limit beside the count, the system's state byte: plain reads
@@ -569,29 +494,28 @@ void real_game_trace(double seconds) {
 Game* real_game(const KilnApi* api, KilnOwner owner) {
     g_api = api;
     g_owner = owner;
+    gf::bind_from(api);
     if (!feat("vfx.guard")) {
         KV_W("vfx: the guard's signatures did not resolve on this game build (sigdb client.d/vfx.json): kiln.vfx is off, mods play nothing");
         return nullptr;
     }
-    uintptr_t a_create = 0, a_resolve = 0;
-    if (!sym("vfx/CreateInstance", &a_create) || !sym("vfx/Resolve", &a_resolve) || !cst("vfx/scene.sys", &L.scene_sys) ||
+    if (!gf::vfx::createInstance::is_resolved() || !gf::vfx::resolve::is_resolved() || !cst("vfx/scene.sys", &L.scene_sys) ||
         !cst("vfx/map.count", &L.map_count) || !cst("vfx/map.cap", &L.map_cap) || !cst("vfx/map.bits", &L.map_bits) ||
         !cst("vfx/map.keys", &L.map_keys)) {
         KV_W("vfx: a guard symbol is missing although vfx.guard is on: kiln.vfx is off, mods play nothing");
         return nullptr;
     }
-    F.resolve = reinterpret_cast<ResolveFn>(a_resolve);
     if (!cst("caps/vfx.table_capacity_offset", &L.table_capacity) || L.table_capacity <= 0 || L.table_capacity > 0x100000)
         L.table_capacity = -1;
     // the resource budget's reads (package 17a S2): the count limit the game enforces is the u32 right before the map's count
     // (find-slot compares [map+0x54] with [map+0x50]), and VfxInitResources' state byte. A layout that says otherwise is not read.
     int64_t reg_map = -1, reg_limit = -1, init_state = -1;
     if (!cst("caps/vfx.map", &reg_map))
-        g_reg_missing = "constant caps/vfx.map did not resolve on this game build (sigdb client.d/dev29-17a-vfx-cap.json)";
+        g_reg_missing = "constant caps/vfx.map did not resolve on this game build (sigdb client.d/vfx.json)";
     else if (!cst("caps/vfx.map_limit_relative", &reg_limit))
-        g_reg_missing = "constant caps/vfx.map_limit_relative did not resolve on this game build (sigdb client.d/dev29-17a-vfx-cap.json)";
+        g_reg_missing = "constant caps/vfx.map_limit_relative did not resolve on this game build (sigdb client.d/vfx.json)";
     else if (!cst("caps/vfx.init_state", &init_state))
-        g_reg_missing = "constant caps/vfx.init_state did not resolve on this game build (sigdb client.d/dev29-17a-vfx-cap.json)";
+        g_reg_missing = "constant caps/vfx.init_state did not resolve on this game build (sigdb client.d/vfx.json)";
     else if (reg_map + reg_limit + 4 != L.map_count || reg_map <= 0 || reg_limit <= 0 || init_state <= 0)
         g_reg_missing = "the VFX map's count limit (caps/vfx.map + caps/vfx.map_limit_relative) is not next to its count (vfx/map.count) on "
                         "this game build";
@@ -600,17 +524,18 @@ Game* real_game(const KilnApi* api, KilnOwner owner) {
         g_reg_missing = nullptr;
     }
     if (g_reg_missing) KV_W("vfx: the resource budget cannot read the game's VFX table: %s", g_reg_missing);
-    g_create_hook.install(api, owner, a_create, reinterpret_cast<void*>(&hk_create), "vfx/CreateInstance");
-    if (!g_create_hook) {
+    auto create_sub = gf::vfx::createInstance::before(owner, &on_create_before, 0, 0, "vfx/CreateInstance");
+    if (!create_sub) {
         KV_W("vfx: could not hook VfxCreateInstance: kiln.vfx is off, mods play nothing");
         return nullptr;
     }
+    create_sub.detach();
     g_guard_on.store(true);
 
-    uintptr_t a_start = 0, a_update = 0, a_at = 0, a_on = 0, a_stop = 0, a_lookup = 0, a_param = 0, a_render = 0, a_tf = 0;
-    const bool play = feat("vfx.play") && sym("vfx/FxStart", &a_start) && sym("vfx/FxUpdate", &a_update) && sym("vfx/FxPlayAt", &a_at) &&
-                      sym("vfx/FxPlayAttached", &a_on) && sym("vfx/FxStop", &a_stop) && sym("vfx/FxLookup", &a_lookup) &&
-                      sym("vfx/SetParameter", &a_param) && sym("vfx/RenderCreateVfx", &a_render) &&
+    const bool play = feat("vfx.play") && gf::vfx::fxStart::is_resolved() && gf::vfx::fxUpdate::is_resolved() &&
+                      gf::vfx::fxPlayAt::is_resolved() && gf::vfx::fxPlayAttached::is_resolved() &&
+                      gf::vfx::fxStop::is_resolved() && gf::vfx::fxLookup::is_resolved() &&
+                      gf::vfx::setParameter::is_resolved() && gf::vfx::renderCreateVfx::is_resolved() &&
                       cst("vfx/render.holder", &L.render_holder) && cst("vfx/holder.scene", &L.holder_scene) &&
                       cst("vfx/fxc.render", &L.fxc_render) && cst("vfx/fxc.world", &L.fxc_world) && cst("vfx/fxc.pool", &L.fxc_pool) &&
                       cst("vfx/fx.guid", &L.fx_guid) && cst("vfx/fx.vfx_handle", &L.fx_vfx_handle) && cst("vfx/fx.has_end", &L.fx_has_end) &&
@@ -623,24 +548,19 @@ Game* real_game(const KilnApi* api, KilnOwner owner) {
         KV_W("vfx: feature vfx.play is off on this game build (sigdb client.d/vfx.json): the guard runs, mods play nothing");
         return &g_real;
     }
-    F.play_at = reinterpret_cast<FxPlayAtFn>(a_at);
-    F.play_on = reinterpret_cast<FxPlayOnFn>(a_on);
-    F.stop = reinterpret_cast<FxStopFn>(a_stop);
-    F.lookup = reinterpret_cast<FxLookupFn>(a_lookup);
-    F.set_param = reinterpret_cast<SetParameterFn>(a_param);
-    F.render_create = reinterpret_cast<RenderCreateFn>(a_render);
     // moving a live instance has its own feature: without it only Vfx.Move is off (capability vfx.move)
-    uintptr_t a_move = 0;
-    if (feat("vfx.move") && sym("vfx/SetTransform", &a_move)) F.set_transform = reinterpret_cast<SetTransformFn>(a_move);
-    else KV_W("vfx: feature vfx.move is off on this game build (sigdb client.d/vfx.json): effects play, Vfx.Move answers Unavailable");
-    if (sym("GetEntityTransform", &a_tf)) F.get_transform = reinterpret_cast<GetTransformFn>(a_tf);
-    else KV_W("vfx: GetEntityTransform missing: effects on an entity won't start");
-    g_start_hook.install(api, owner, a_start, reinterpret_cast<void*>(&hk_fx_start), "vfx/FxStart");
-    g_update_hook.install(api, owner, a_update, reinterpret_cast<void*>(&hk_fx_update), "vfx/FxUpdate");
-    if (!g_start_hook || !g_update_hook) {
+    g_can_move = feat("vfx.move") && gf::vfx::setTransform::is_resolved();
+    if (!g_can_move) KV_W("vfx: feature vfx.move is off on this game build (sigdb client.d/vfx.json): effects play, Vfx.Move answers Unavailable");
+    g_has_transform = gf::world::getEntityTransform::is_resolved();
+    if (!g_has_transform) KV_W("vfx: GetEntityTransform missing: effects on an entity won't start");
+    auto start_sub = gf::vfx::fxStart::before(owner, &on_fx_start_before, 0, 0, "vfx/FxStart");
+    auto update_sub = gf::vfx::fxUpdate::before(owner, &on_fx_update_before, 0, 0, "vfx/FxUpdate");
+    if (!start_sub || !update_sub) {
         KV_W("vfx: could not hook the FxController: the guard runs, mods play nothing");
         return &g_real;
     }
+    start_sub.detach();
+    update_sub.detach();
     g_play_on.store(true);
     return &g_real;
 }

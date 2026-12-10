@@ -2,6 +2,7 @@
 // gate: binder localRender (kiln.ui's own drawing and the game client's window, UI, render and upscaler memory it
 // hooks or reads: the client-owned kind localRender, schema/registry/localRender.json (outlines, the overlay, Kiln's
 // menu lines; nothing of it reaches another player); DESIGN 8.1 G15)
+// gate: raw-function resolves non-function return-address anchors chatui/HudLineReturn and chatui/SocialLineReturn via api->symbol; ui/UiNodeRect call and chatui/LineTextReturn tap use kiln::gate::functions
 // Clickable Kiln lines in the game's own chat (GitHub issue 44 phase 3, slice S3.1; out/chat-design/DESIGN.md 4.2 and 10;
 // sigdb client.d/chatui-rich.json features chat.ui.click and chat.ui.lognames). The rules and the checks are
 // chat_click.h (host test tests/chat_click_test.cpp); this file installs the one mid hook, reads game memory under SEH,
@@ -32,7 +33,8 @@
 
 #include "chat_click.h"
 #include "chat_log.h"
-#include "kiln_hook.hpp"
+#include "game_functions/chat.g.h"
+#include "game_functions/ui.g.h"
 #include "ui.h"
 
 namespace kui {
@@ -64,27 +66,33 @@ struct GameMem final : cc::Mem {
 };
 const GameMem kMem;
 
-using RectFn = const float*(__fastcall*)(void*);
-uintptr_t g_rect_fn = 0;
+bool g_rect_ready = false;
 bool g_rect_faulted = false;  // UI thread: ui/UiNodeRect faulted this frame (clicks go off for the game)
 // ui/UiNodeRect(node): the node's laid-out rectangle (UI units), as chat_input_probe.cpp reads the chat field's.
-__declspec(noinline) bool node_rect(uintptr_t node, float raw[4]) {
-    if (!g_rect_fn || node < kNullPageLimit) return false;
-    const float* r = nullptr;
-    __try {
-        r = reinterpret_cast<RectFn>(g_rect_fn)(reinterpret_cast<void*>(node));
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        g_rect_faulted = true;
+bool node_rect(uintptr_t node, float raw[4]) {
+    if (!g_rect_ready || node < kNullPageLimit) return false;
+    const auto res = kiln::gate::functions::ui::nodeRect::call(g_owner, reinterpret_cast<void*>(node));
+    if (!res.ok()) {
+        if (res.status == KILN_GF_ERR_FAULTED) g_rect_faulted = true;
         return false;
     }
-    return r && seh_copy(raw, r, 4 * sizeof(float));
+    return res.value && seh_copy(raw, res.value, 4 * sizeof(float));
 }
 
 // ---- state ----
 cc::Layout L;
 uintptr_t g_hud_ret = 0, g_social_ret = 0;
 int64_t g_frame_arg = 0, g_viewport = 0, g_ppu = 0;
-kiln::MidHook2 g_line_hook;
+kiln::gate::functions::Subscription& chat_click_sub() {
+    static auto* s = new kiln::gate::functions::Subscription;  // never destroyed: static dtors must not call into kiln-core at process exit
+    return *s;
+}
+const KilnGateFunctionsApi* chat_click_gf_api() noexcept {
+    if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
+        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+    }
+    return kiln::gate::functions::bound();
+}
 std::atomic<bool> g_installed{false};       // the hook is in (clicks, the log's names, or both)
 std::atomic<bool> g_clicks{false};           // clicks installed
 std::atomic<bool> g_hud_on{false}, g_social_on{false};
@@ -148,8 +156,7 @@ bool view(uintptr_t at, size_t cap, std::string* out) {
 }
 
 // The chat log's read of the line LineRender just drew (UI thread).
-void capture_drawn(const KilnRegisters& r) {
-    const uintptr_t line = r.rbx;
+void capture_drawn(uintptr_t line, uintptr_t rsp) {
     uint8_t type = 0, own = 0;
     uint32_t tag1 = 0, tag2 = 0;
     uint64_t account = 0;
@@ -163,7 +170,7 @@ void capture_drawn(const KilnRegisters& r) {
     if (!view(line + N.text, kMaxRawText, &text)) return;  // longer than the game's limit: not a line the log has
     if (chat_log::spoken(type) && !view(line + N.name, kMaxRawName, &name)) name.clear();
     if (tag1 != 0) {
-        const uintptr_t arg = r.rsp + static_cast<uintptr_t>(static_cast<intptr_t>(N.text_arg));
+        const uintptr_t arg = rsp + static_cast<uintptr_t>(static_cast<intptr_t>(N.text_arg));
         if (!view(arg, kMaxMarkup, &markup)) markup.clear();
     }
     try {
@@ -173,10 +180,13 @@ void capture_drawn(const KilnRegisters& r) {
 }
 
 // The mid hook at chatui/LineTextReturn (UI thread). Every line passes; nothing is written.
-void on_line(KilnRegisters& r) {
+void on_line(const kiln::gate::functions::chat::lineRender::tap_textReturn::Event& ev) {
+    const uintptr_t rbp = reinterpret_cast<uintptr_t>(ev.frameBase);
+    const uintptr_t rbx = reinterpret_cast<uintptr_t>(ev.chatLine);
+    const uintptr_t rsp = reinterpret_cast<uintptr_t>(ev.stackPtr);
     if (g_hud_on.load(std::memory_order_relaxed) || g_social_on.load(std::memory_order_relaxed)) {
         cc::Seen s;
-        switch (cc::observe(kMem, L, r.rbp, r.rbx, g_hud_ret, g_social_ret, &s)) {
+        switch (cc::observe(kMem, L, rbp, rbx, g_hud_ret, g_social_ret, &s)) {
             case cc::Observe::recorded: g_seen.add(s); break;
             case cc::Observe::frame:
                 clicks_off("the chat line renderer was called by neither chat (its frame is not as this build's sigdb says)");
@@ -184,7 +194,7 @@ void on_line(KilnRegisters& r) {
             case cc::Observe::fault: clicks_off("the chat line or its renderer's frame could not be read"); break;
         }
     }
-    if (g_names.load(std::memory_order_relaxed) && chat_log_pending() > 0) capture_drawn(r);
+    if (g_names.load(std::memory_order_relaxed) && chat_log_pending() > 0) capture_drawn(rbx, rsp);
 }
 
 bool metrics(uintptr_t sys10, cc::Metrics* m) {
@@ -215,15 +225,20 @@ bool chat_click_install() {
     if (!clicks) why = forced == 0 ? "KILN_CHAT_CLICKS=0" : "kiln.json ui.chatClicks";
     else if (!feat("chat.ui.click")) why = "this game build lacks feature chat.ui.click";
     else if (!chat_field_geometry()) why = "the chat field's rectangle is not followed (Tab completion and the history's search are off)";
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = chat_click_gf_api();
     if (!why) {
         int64_t tag1 = 0, tag2 = 0, node = 0, entry = 0;
+        const bool rect_ok = gf::ui::nodeRect::is_resolved(gf_api);
         if (!cst("chatui/line.tag1", &tag1) || !cst("chatui/line.tag2", &tag2) || !cst("chatui/lr.textobj_node", &node) ||
             !cst("chatui/lr.entry", &entry) || !cc::layout_click(tag1, tag2, node, entry, &L) ||
             !sym("chatui/HudLineReturn", &g_hud_ret) || !sym("chatui/SocialLineReturn", &g_social_ret) ||
-            g_hud_ret == g_social_ret || !sym("ui/UiNodeRect", &g_rect_fn) || !cst("ui/sys.frame_arg", &g_frame_arg) ||
+            g_hud_ret == g_social_ret || !rect_ok || !cst("ui/sys.frame_arg", &g_frame_arg) ||
             !cst("ui/sys.viewport", &g_viewport) || !cst("ui/sys.px_per_unit", &g_ppu) || g_frame_arg < 0 || g_viewport < 0 ||
             g_ppu < 0 || g_frame_arg >= 0x10000 || g_viewport >= 0x10000 || g_ppu >= 0x10000)
             why = "chat.ui.click's layout is not usable on this build";
+        else
+            g_rect_ready = true;
     }
     clicks = !why;
     if (!clicks) logf(KILN_LOG_INFO, "ui: clickable chat lines off (%s)", why);
@@ -251,13 +266,18 @@ bool chat_click_install() {
     }
     if (!clicks && !names) return false;
 
-    uintptr_t site = 0;
-    if (!sym("chatui/LineTextReturn", &site) ||
-        !g_line_hook.install_checked(g_api, g_owner, site, &on_line, "kiln.ui/chat lines (LineTextReturn)")) {
-        logf(KILN_LOG_WARN, "ui: clickable chat lines and the chat log's names off: the hook in the chat line renderer failed "
-                            "(%s)", g_line_hook.error() ? g_line_hook.error() : "unresolved");
+    if (!gf::chat::lineRender::tap_textReturn::is_resolved(gf_api)) {
+        logf(KILN_LOG_WARN, "ui: clickable chat lines and the chat log's names off: the hook in the chat line renderer failed (unresolved)");
         return false;
     }
+    auto line_sub = gf::chat::lineRender::tap_textReturn::observe(
+        gf_api, g_owner, &on_line, 0, KILN_GF_SUB_CHECKED, "kiln.ui/chat lines (LineTextReturn)");
+    if (!line_sub) {
+        logf(KILN_LOG_WARN, "ui: clickable chat lines and the chat log's names off: the hook in the chat line renderer failed (%d)",
+             static_cast<int>(line_sub.status()));
+        return false;
+    }
+    chat_click_sub() = std::move(line_sub);
     g_names.store(names, std::memory_order_release);
     g_hud_on.store(clicks, std::memory_order_release);
     g_social_on.store(clicks, std::memory_order_release);

@@ -3,6 +3,7 @@
 #include "../storage.cpp"
 #include "../storage_engine.cpp"
 #include "fake_types.h"
+#include "gf_test_shim.h"
 #include <cstdio>
 #include <cstdarg>
 #include <malloc.h>
@@ -37,6 +38,8 @@ unsigned setup_lookup_mode = 0;
 void* readonly_setup = nullptr;
 std::vector<std::string> storage_logs;
 unsigned creates = 0, destroys = 0, writes = 0, converts = 0;
+kiln::gate::functions::ScopedFake g_fake_get_component;
+kiln::gate::functions::ScopedFake g_fake_write_other;
 #define CHECK(...)                                                                                                     \
     do {                                                                                                               \
         ++checks;                                                                                                      \
@@ -510,10 +513,11 @@ void service_tests() {
     kitems::death_before_wrap = 1;
     kitems::death_after_wrap = 2;
     kitems::structural_access = access;
-    E.component_map_find = +[](void*, const uint32_t*) -> uint16_t* {
-        static uint16_t index = 0;
-        return &index;
-    };
+    const auto f_cmap = kiln::gate::functions::items::componentMapFind::set_fake(
+        [](void*, const void*) -> void* {
+            static uint16_t index = 0;
+            return &index;
+        });
     service_lock.unlock();
     kitems::post(nullptr, nullptr);
     s.size = sizeof s;
@@ -649,10 +653,11 @@ void review_tests() {
     for (int i = 0; i < A_COUNT; ++i)
         access.acc[i] = i == A_SETUP ? kHashInventorySetup : i == A_INVENTORY ? kHashInventory : kHashSlotSelection;
     kitems::structural_access = access;
-    E.component_map_find = +[](void*, const uint32_t*) -> uint16_t* {
-        static uint16_t index = 0;
-        return &index;
-    };
+    const auto f_cmap = kiln::gate::functions::items::componentMapFind::set_fake(
+        [](void*, const void*) -> void* {
+            static uint16_t index = 0;
+            return &index;
+        });
     item_bytes[E.item_flags] = 0;
 
     // 1. A live storage of 64 stacks and a held bag of the same key; the mod unloads. The held bag keeps its reason,
@@ -889,10 +894,11 @@ void holder_retry_tests() {
     kitems::world_api = &world;
     kitems::death_before_wrap = 1;
     kitems::death_after_wrap = 2;
-    E.component_map_find = +[](void*, const uint32_t*) -> uint16_t* {
-        static uint16_t index = 0;
-        return &index;
-    };
+    const auto f_cmap = kiln::gate::functions::items::componentMapFind::set_fake(
+        [](void*, const void*) -> void* {
+            static uint16_t index = 0;
+            return &index;
+        });
     auto prepare = [&] {
         kitems::structural_access.storage = game_storage();
         review_player(1);
@@ -1085,17 +1091,16 @@ void world_convention_tests() {
     const NativeCall old_call = make(reinterpret_cast<uintptr_t>(game_storage()), &d);
     std::printf("  #135 old call: native=%s raw=%u native_error=0x%08x\n",
                 old_call.error ? "fault" : "returned", old_call.value, old_call.error);
-    CHECK(old_call.called && old_call.value == 0 && old_call.error == 0xc0000005u && creates == creates_before);
+    CHECK(old_call.called && old_call.value == 0 && old_call.error == kGfFaultError && creates == creates_before);
 
     // 1b. SEH fault capture on remove(), clear_holder_references(), and reference_write() (only_from / fault paths).
     destroy_fault = true;
     NativeCall remove_call{};
     CHECK(!remove(game_storage(), 9999, &remove_call) && remove_call.called && remove_call.value == 0 &&
-          remove_call.error == 0xe0000013u);
+          remove_call.error == kGfFaultError);
     destroy_fault = false;
     {
-        auto saved_get = E.get_component;
-        auto saved_write = E.write_other;
+        namespace gf = kiln::gate::functions;
         Holder ref_h;
         ref_h.entity = 7100;
         ref_h.pages = {7101};
@@ -1114,18 +1119,30 @@ void world_convention_tests() {
         CHECK(reference_write(a, 1, 14, slot_new, false, &match_from));
         CHECK(kitems::storage::read<uint64_t>(components[{1, kHashSlotSelection}].data(), 14 * 8) == slot_new);
         std::memcpy(components[{1, kHashSlotSelection}].data() + 14 * 8, &slot_other, 8);
-        E.write_other = +[](PtrSize*, void*, void*, uint64_t, uint32_t, uint8_t) -> PtrSize* {
-            RaiseException(0xe0000015, 0, 0, nullptr);
-            return nullptr;
-        };
-        CHECK(!reference_write(a, 1, 14, slot_new));
-        E.write_other = saved_write;
-        E.get_component = +[](PtrSize*, uintptr_t, uint32_t, uint32_t) -> PtrSize* {
-            RaiseException(0xe0000016, 0, 0, nullptr);
-            return nullptr;
-        };
-        CHECK(!clear_holder_references(game_world(), 1, ref_h));
-        E.get_component = saved_get;
+        {
+            const auto f_wo = gf::items::writeOther::set_fake(
+                [](void*, void*, void*, uint64_t, uint32_t, uint8_t) -> void* {
+                    RaiseException(0xe0000015, 0, 0, nullptr);
+                    return nullptr;
+                });
+            CHECK(!reference_write(a, 1, 14, slot_new));
+        }
+        g_fake_write_other = gf::items::writeOther::set_fake(
+            [](void* out, void* st, void* tr, uint64_t acc, uint32_t e, uint8_t fl) -> void* {
+                return write_other(static_cast<PtrSize*>(out), st, tr, acc, e, fl);
+            });
+        {
+            const auto f_gc = gf::world::getComponent::set_fake(
+                [](void*, void*, uint32_t, uint32_t) -> void* {
+                    RaiseException(0xe0000016, 0, 0, nullptr);
+                    return nullptr;
+                });
+            CHECK(!clear_holder_references(game_world(), 1, ref_h));
+        }
+        g_fake_get_component = gf::world::getComponent::set_fake(
+            [](void* out, void* w, uint32_t h, uint32_t e) -> void* {
+                return get(static_cast<PtrSize*>(out), reinterpret_cast<uintptr_t>(w), h, e);
+            });
         components[{1, kHashSlotSelection}].assign(216, 0);
     }
 
@@ -1176,10 +1193,11 @@ void world_convention_tests() {
     kitems::world_api = &fake_world_api;
     kitems::death_before_wrap = 1;
     kitems::death_after_wrap = 2;
-    E.component_map_find = +[](void*, const uint32_t*) -> uint16_t* {
-        static uint16_t index = 0;
-        return &index;
-    };
+    const auto f_cmap = kiln::gate::functions::items::componentMapFind::set_fake(
+        [](void*, const void*) -> void* {
+            static uint16_t index = 0;
+            return &index;
+        });
     review_player(1);
     review_register(90, "world:bag", 9);
     auto join = kitems::model.join(0, 55, {}, 31, 1);
@@ -1580,23 +1598,44 @@ void guard_ready_tests() {
 int main() {
     using namespace kitems;
     using namespace kitems::storage;
+    namespace gf = kiln::gate::functions;
     std::setvbuf(stdout, nullptr, _IONBF, 0); // a faulting check must not lose the lines before it
-    E.get_component = &get;
-    E.read_other = &other;
-    E.write_other = &write_other;
-    E.job_tracker = &tracker;
-    E.job_write_flag = &flag;
+    gf_test_shim::reset();
+    std::vector<gf::ScopedFake> fakes;
+    g_fake_get_component = gf::world::getComponent::set_fake([](void* out, void* w, uint32_t h, uint32_t e) -> void* {
+        return get(static_cast<PtrSize*>(out), reinterpret_cast<uintptr_t>(w), h, e);
+    });
+    fakes.push_back(gf::world::readOther::set_fake([](void* out, void* st, uint64_t acc, uint32_t e) -> void* {
+        return other(static_cast<PtrSize*>(out), st, acc, e);
+    }));
+    g_fake_write_other = gf::items::writeOther::set_fake([](void* out, void* st, void* tr, uint64_t acc, uint32_t e, uint8_t fl) -> void* {
+        return write_other(static_cast<PtrSize*>(out), st, tr, acc, e, fl);
+    });
+    fakes.push_back(gf::items::jobTracker::set_fake([](void* j) -> void* { return tracker(j); }));
+    fakes.push_back(gf::items::jobWriteFlag::set_fake([](void* c) -> uint8_t { return flag(c); }));
     E.setup_initialized = 83;
     E.world_storage = kWorldStorage;
     S.server_world = &server_world_now;
-    S.create = &create;
-    S.destroy = &destroy;
-    S.convert = &convert;
-    S.write = &writer;
-    S.read = &reader;
-    S.rebuild = &rebuild;
-    S.tick_write = &tick_write;
-    E.item_find = &lookup_item;
+    fakes.push_back(gf::items::createEntity::set_fake([](void* w, const void* d) -> uint32_t {
+        return create(reinterpret_cast<uintptr_t>(w), static_cast<const CreateDesc*>(d));
+    }));
+    fakes.push_back(gf::spawn::destroyEntity::set_fake([](void* st, uint32_t e, uint8_t mode, uint8_t skip) -> uint8_t {
+        return destroy(st, e, mode, skip);
+    }));
+    fakes.push_back(gf::items::recordFromStack::set_fake(
+        [](void* out, void* r, const void* st, uint8_t slot, void* attrs, void* bindings, void* ref) -> void* {
+            return convert(static_cast<Result8*>(out), r, st, slot, attrs, bindings, static_cast<EntityRef*>(ref));
+        }));
+    fakes.push_back(gf::items::recordWrite::set_fake([](void* stream, const void* rec) { writer(stream, rec); }));
+    fakes.push_back(gf::items::recordRead::set_fake([](void* out, void* stream) { reader(out, stream); }));
+    fakes.push_back(gf::items::pideFromRecord::set_fake(
+        [](const void* rec, uint32_t owner, const void* info, const void* ctx) -> uint32_t {
+            return rebuild(rec, owner, info, ctx);
+        }));
+    fakes.push_back(gf::items::writeComponentTick::set_fake([](void* out, void* w, uint32_t h, uint32_t e) -> void* {
+        return tick_write(static_cast<PtrSize*>(out), reinterpret_cast<uintptr_t>(w), h, e);
+    }));
+    fakes.push_back(gf::content::itemRegistryFind::set_fake([](uint32_t item, void* reg) -> void* { return lookup_item(item, reg); }));
     E.item_flags = 0x20;
     E.item_max_stack = 0x24;
     uint16_t max_stack = 100;

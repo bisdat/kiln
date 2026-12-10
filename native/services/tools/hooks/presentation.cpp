@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder tools (kiln.tools: tool strokes counted per family owner as the Gate's event:ToolAction, lock-free; families reach it through one path, G13's kiln:toolFamilies feeds it)
+// gate: raw-function resolves non-function anchors (tools/BrushQuery, ui/AmmoCycleReturn, ui/AmmoSelectReturn, ui/AmmoItemLookup, ui/AmmoItemMap)
 #include "../presentation_api.h"
 #include "../presentation.h"
 #include "../held_observer.h"
@@ -7,6 +8,9 @@
 #include "../brush_trace.h"
 #include "../internal.h"
 #include "../impact_binding.h"
+#include "game_functions/content.g.h"
+#include "game_functions/tools.g.h"
+#include "game_functions/ui.g.h"
 #include "kiln_hook.hpp"
 #include "kiln_mid_frames.hpp"
 #include "services/kiln_caps.h"
@@ -14,17 +18,21 @@
 #include "../ammo_runtime.h"
 #include <deque>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <string>
 
 namespace {
+namespace gf = kiln::gate::functions;
 using namespace kiln::tools;
 const KilnApi* api{};
 const KilnHooksApi* hooks{};
+const KilnGateFunctionsApi* gf_api{};
 KilnOwner child{}, parent_owner{};
 KilnHandle retiring{};
 Registry families;
@@ -33,9 +41,24 @@ struct Registration { KilnOwner owner; uint32_t tool; std::vector<uint32_t> ids;
 std::map<KilnHandle,Registration> registrations;
 std::map<uint32_t,std::array<uint8_t,16>> identities;
 KilnHandle next_handle=1;
-kiln::RawHook lookup_hook, preview_hook, identity_hook;
-kiln::MidHook2 selector_body_hook, selector_done_hook; // tools/MaterialSelector's two halves (selector_enter)
-kiln::MidHook2 brush_frame_hook;
+// Process-resident subscription handle with a trivial destructor: explicit reset() unsubscribes on shutdown/rollback,
+// while DLL_PROCESS_DETACH never calls back into kiln-core under the loader lock.
+struct ManualSub {
+    const KilnGateFunctionsApi* api{};
+    KilnHandle handle{};
+    void assign(const KilnGateFunctionsApi* a,gf::Subscription&& s) noexcept {
+        reset();
+        if(s.ok()){api=a;handle=s.detach();}
+    }
+    void reset() noexcept {
+        if(api&&handle&&api->unsubscribe)api->unsubscribe(handle);
+        api=nullptr;handle=0;
+    }
+    explicit operator bool() const noexcept {return handle!=0;}
+};
+ManualSub lookup_sub, preview_before_sub, preview_after_sub, identity_before_sub, identity_after_sub;
+ManualSub selector_body_sub, selector_done_sub; // tools.materialSelector's two taps (NEVER entry-hooked!)
+ManualSub brush_frame_sub;
 std::atomic<uintptr_t> brush_query_resume{};
 BrushTrace brush_trace;
 const KilnClientApi* trace_client{};
@@ -132,14 +155,13 @@ void clear_preview_view(PreviewOwner* out) noexcept {
 #endif
 }
 
-const uint8_t* KILN_CALL lookup(void* registry,uint8_t cell) {
+void on_lookup_before(gf::tools::terrainConfigLookup::BeforeEvent& ev) {
     const auto* policy=kiln_tools_active_policy();
     if(policy&&policy->mode==KILN_TOOL_POLICY_ADD) {
         bool allowed=false;
-        if(policy->pool_count<=64&&policy->pool)for(uint32_t i=0;i<policy->pool_count;++i)if(policy->pool[i].cell==cell){allowed=true;break;}
-        if(!allowed)return nullptr;
+        if(policy->pool_count<=64&&policy->pool)for(uint32_t i=0;i<policy->pool_count;++i)if(policy->pool[i].cell==ev.materialId){allowed=true;break;}
+        if(!allowed)ev.cancel(nullptr);
     }
-    return lookup_hook.call<const uint8_t*>(registry,cell);
 }
 // tools/MaterialSelector (C 0x40e5d0, void(groups, access, currentOnly)) builds the picker's seven groups. Kiln's two halves
 // of it run inside the function, never at its entry: other mods find it by its first bytes (Building Tools 0.34.0 by its
@@ -183,13 +205,15 @@ void selector_leave(uintptr_t frame,SelectorGroup* groups) noexcept {
     }
     selector_calls.pop();
 }
-void selector_body(KilnRegisters& r) {
-    selector_enter(reinterpret_cast<SelectorGroup*>(r.rcx),reinterpret_cast<void*>(r.rdx),uint8_t(r.r8&0xff),r.rsp);
+void on_selector_body(const gf::tools::materialSelector::tap_body::Event& ev) {
+    selector_enter(static_cast<SelectorGroup*>(ev.groups),ev.access,ev.currentOnly,reinterpret_cast<uintptr_t>(ev.frameRsp));
 }
-void selector_done(KilnRegisters& r) {selector_leave(r.rsp,reinterpret_cast<SelectorGroup*>(r.rsi));}
+void on_selector_done(const gf::tools::materialSelector::tap_done::Event& ev) {
+    selector_leave(reinterpret_cast<uintptr_t>(ev.frameRsp),static_cast<SelectorGroup*>(ev.selectorState));
+}
 void report_caps();
 // Hot path: every frame the picker draws. Each exit is counted (relaxed atomics); nothing here allocates or logs.
-void brush_query_frame(KilnRegisters& regs) {
+void on_brush_query_frame(gf::tools::brushQueryFrame::tap_queryFrame::ModifyEvent& ev) {
     const auto resume=brush_query_resume.load(std::memory_order_acquire);
     if(!resume){brush_trace.record(BrushFrameExit::Disabled);return;}
     const auto family=held_family();
@@ -200,27 +224,78 @@ void brush_query_frame(KilnRegisters& regs) {
     // (std::min): brush_frame.h includes <windows.h>, whose min macro the native suites (test-ammo.ps1, no NOMINMAX) keep.
     std::array<uint32_t,brush_family_capacity> items{};const size_t count=(std::min)(items.size(),family->brushes.size());
     for(size_t i=0;i<count;++i)items[i]=family->brushes[i].item;
-    const auto outcome=patch_brush_frame({regs.rsp,regs.rbp,regs.rcx,regs.rdx,regs.r8,regs.r9},family->tool,guid,{items.data(),count});
+    const auto outcome=patch_brush_frame(
+        {reinterpret_cast<uintptr_t>(ev.stackPtr),reinterpret_cast<uintptr_t>(ev.frameBase),
+         reinterpret_cast<uintptr_t>(ev.arg1),reinterpret_cast<uintptr_t>(ev.arg2),
+         reinterpret_cast<uintptr_t>(ev.arg3),reinterpret_cast<uintptr_t>(ev.arg4)},
+        family->tool,guid,{items.data(),count});
     brush_trace.record(outcome);
     if(outcome.result==BrushFrameResult::WriteFault) {
-        regs.rip=resume; // Skip only this query after a partial write; its fresh output remains empty.
+        ev.nextIp=reinterpret_cast<void*>(resume); // Skip only this query after a partial write; its fresh output remains empty.
         brush_query_resume.store(0,std::memory_order_release);
         kiln_tools_report_hook(KILN_TOOL_HOOK_BRUSH_PICKER,0);report_caps();
     }
 }
-PreviewOwner* KILN_CALL preview(PreviewOwner* out,const uint32_t* item,SelectorGroup* group) {
-    kt::ToolPolicyScope no_impact_policy(nullptr);
+struct PreviewFrame {
+    std::optional<kt::ToolPolicyScope> no_impact_policy;
+    std::shared_ptr<const Family> family;
+    void* out{};
+    const void* item_ptr{};
+    void reset() noexcept {family.reset();out=nullptr;item_ptr=nullptr;no_impact_policy.reset();}
+};
+struct PreviewStack {
+    std::array<PreviewFrame,8> frames{};
+    size_t depth=0;
+    PreviewFrame* push() noexcept {return depth<frames.size()?&frames[depth++]:nullptr;}
+    PreviewFrame* top() noexcept {return depth?&frames[depth-1]:nullptr;}
+    void pop() noexcept {if(depth)frames[--depth].reset();}
+};
+thread_local PreviewStack preview_frames;
+
+void on_preview_before(gf::tools::materialPreview::BeforeEvent& ev) {
+    PreviewFrame* pf=preview_frames.push();
+    if(!pf)return;
+    pf->no_impact_policy.emplace(static_cast<const KilnToolPolicyView*>(nullptr));
+    pf->out=ev.out;
+    pf->item_ptr=ev.itemPtr;
     // Capture this invocation's explicit item identity before the original runs. A nested item-presentation
     // constructor cannot lend its family to this call; only the owned immutable metadata stays pinned.
-    auto family=families.family(families.root(presentation_item(item)));
-    auto* result=preview_hook.call<PreviewOwner*>(out,item,group);
-    if(result&&family&&!filter_preview_view(result,family->materials))clear_preview_view(result);
-    return result;
+    pf->family=families.family(families.root(presentation_item(static_cast<const uint32_t*>(ev.itemPtr))));
 }
+void on_preview_after(gf::tools::materialPreview::AfterEvent& ev) {
+    PreviewFrame* pf=preview_frames.top();
+    if(!pf||pf->out!=ev.out||pf->item_ptr!=ev.itemPtr)return;
+    auto* result=static_cast<PreviewOwner*>(ev.result());
+    if(!ev.cancelled()&&result&&pf->family&&!filter_preview_view(result,pf->family->materials))clear_preview_view(result);
+    preview_frames.pop();
+}
+
 struct RootIdentity {uint32_t item,name,description;uint8_t present,reserved[3];};
 static_assert(sizeof(RootIdentity)==16);
-RootIdentity* KILN_CALL identity(RootIdentity* out,const uint32_t* item) {
-    kt::ToolPolicyScope no_impact_policy(nullptr);
+struct IdentityFrame {
+    std::optional<kt::ToolPolicyScope> no_impact_policy;
+    void* out{};
+    const void* item{};
+    void reset() noexcept {out=nullptr;item=nullptr;no_impact_policy.reset();}
+};
+struct IdentityStack {
+    std::array<IdentityFrame,8> frames{};
+    size_t depth=0;
+    IdentityFrame* push() noexcept {return depth<frames.size()?&frames[depth++]:nullptr;}
+    IdentityFrame* top() noexcept {return depth?&frames[depth-1]:nullptr;}
+    void pop() noexcept {if(depth)frames[--depth].reset();}
+};
+thread_local IdentityStack identity_frames;
+
+void on_identity_before(gf::content::itemShown::BeforeEvent& ev) {
+    IdentityFrame* idf=identity_frames.push();
+    if(idf) {
+        idf->no_impact_policy.emplace(static_cast<const KilnToolPolicyView*>(nullptr));
+        idf->out=ev.out;
+        idf->item=ev.item;
+    }
+    auto* out=static_cast<RootIdentity*>(ev.out);
+    const auto* item=static_cast<const uint32_t*>(ev.item);
     if(out&&item) {
         const auto root=families.root(presentation_item(item));
         if(root) {
@@ -228,12 +303,16 @@ RootIdentity* KILN_CALL identity(RootIdentity* out,const uint32_t* item) {
             {std::lock_guard lock(gate);auto i=identities.find(root);if(i!=identities.end())guid=i->second;}
             if(fnv(guid.data(),guid.size())==root) {
                 const RootIdentity value{root,text_tag(guid,"kiln.item.name"),text_tag(guid,"kiln.item.description"),1,{}};
-                if(copy_game_value(out,&value,sizeof value))return out;
+                if(copy_game_value(out,&value,sizeof value)){ev.cancel(out);return;}
             }
         }
     }
-    return identity_hook.call<RootIdentity*>(out,item);
 }
+void on_identity_after(gf::content::itemShown::AfterEvent& ev) {
+    IdentityFrame* idf=identity_frames.top();
+    if(idf&&idf->out==ev.out&&idf->item==ev.item)identity_frames.pop();
+}
+
 // Compare verified original bytes, not live detour bytes. Managed chains are valid on reinstall.
 bool qualify(uintptr_t address,const char* pattern) {
     if(!hooks||!hooks->read_original||!hooks->code_state)return false;
@@ -296,28 +375,31 @@ void report_caps() {
     report("tools.brush_families",online&&build.side==KILN_SIDE_CLIENT&&kiln_tools_hook_installed(KILN_TOOL_HOOK_BRUSH_PICKER),"caller-scoped brush frame or owned held-tool observer is unavailable");
     report("tools.identity",online&&build.side==KILN_SIDE_CLIENT&&kiln_tools_hook_installed(KILN_TOOL_HOOK_IDENTITY),"root identity mapping is unavailable or its hook was refused");
 }
-bool install(kiln::RawHook& hook,const char* symbol,const char* pattern,void* function) {
-    uintptr_t address=0;
-    return api->symbol({symbol,std::strlen(symbol)},&address)==KILN_OK&&address&&qualify(address,pattern)&&hook.install(api,child,address,function,symbol);
-}
+constexpr char kLookupPattern[]="4C 8B 51 38 4D 85 D2 74 ?? 45 8B 5A 04 33 C9 4D 85 DB 74 ?? 4D 63 0A 45 33 C0 66 0F 1F 44 00 00 45 85 C9 75 ?? 33 C0 EB ?? 4B 8D 04 0A 49 03 C0 38 10 74 ?? 48 FF C1 49 81 C0 B8 00 00 00";
+constexpr char kPreviewPattern[]="48 89 5C 24 20 4C 89 44 24 18 48 89 4C 24 08 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 B0 F9 FF FF 48 81 EC 50 07 00 00";
+constexpr char kIdentityPattern[]="48 89 5C 24 20 56 48 83 EC 20 48 8B F1 48 85 D2 0F 84 ?? ?? ?? ?? 8B 82 D8 05 00 00";
 #include "../ammo_runtime.inl"
 // tools/MaterialSelector's two halves (selector_enter): the function qualified by its first bytes as the game wrote them,
 // each site by its own instructions, both inside it. The site after the body goes in first, so a call that is inside the
-// body while the hooks go in finds no first half at the second site and stays the game's.
+// body while the taps go in finds no first half at the second site and stays the game's. NEVER entry-hook MaterialSelector!
 bool install_selector() {
-    constexpr char fn_symbol[]="tools/MaterialSelector",body_symbol[]="tools/MaterialSelectorBody",done_symbol[]="tools/MaterialSelectorDone";
-    uintptr_t fn=0,body=0,done=0;
-    if(!api->feature||!api->feature({"qualified/ui.ammo.list",22})||
-       api->symbol({fn_symbol,sizeof fn_symbol-1},&fn)!=KILN_OK||!fn||api->symbol({body_symbol,sizeof body_symbol-1},&body)!=KILN_OK||
-       api->symbol({done_symbol,sizeof done_symbol-1},&done)!=KILN_OK||body<=fn||done<=body)return false;
-    if(!selector_done_hook.install_checked(api,child,done,&selector_done,done_symbol))return false;
-    if(selector_body_hook.install_checked(api,child,body,&selector_body,body_symbol))return true;
-    selector_done_hook.revoke();return false;
+    namespace ms = gf::tools::materialSelector;
+    constexpr char body_symbol[]="tools/MaterialSelectorBody",done_symbol[]="tools/MaterialSelectorDone";
+    if(!gf_api||!api->feature||!api->feature({"qualified/ui.ammo.list",22}))return false;
+    const uintptr_t fn=ms::address(gf_api),body=ms::tap_body::address(gf_api),done=ms::tap_done::address(gf_api);
+    if(!fn||!body||!done||body<=fn||done<=body)return false;
+    selector_done_sub.assign(gf_api,ms::tap_done::observe(gf_api,child,&on_selector_done,0,KILN_GF_SUB_CHECKED,done_symbol));
+    if(!selector_done_sub)return false;
+    selector_body_sub.assign(gf_api,ms::tap_body::observe(gf_api,child,&on_selector_body,0,KILN_GF_SUB_CHECKED,body_symbol));
+    if(selector_body_sub)return true;
+    selector_done_sub.reset();return false;
 }
 bool install_brush_frame() {
-    uintptr_t site=0,query=0;
+    namespace bq = gf::tools::brushQueryFrame;
+    uintptr_t query=0;
     constexpr char site_symbol[]="tools/BrushQueryFrame",query_symbol[]="tools/BrushQuery";
-    if(api->symbol({site_symbol,sizeof site_symbol-1},&site)!=KILN_OK||site<7||
+    const uintptr_t site=gf_api?bq::tap_queryFrame::address(gf_api):0;
+    if(site<7||
        api->symbol({query_symbol,sizeof query_symbol-1},&query)!=KILN_OK||!query||
        !qualify(site-7,"0F 29 85 00 01 00 00 E8 ?? ?? ?? ?? 48 8B 05 ?? ?? ?? ?? 48 8B 88 C8 00 00 00 48 81 C1 E0 A7 00 00 E8 ?? ?? ?? ?? 89 45 74")||
        !qualify(query,"4C 89 44 24 18 48 89 54 24 10 55 53 56 41 54 41 55 41 57 48 8D 6C 24 D1 48 81 EC C8 00 00 00"))return false;
@@ -326,7 +408,8 @@ bool install_brush_frame() {
     std::memcpy(&relative,call+1,4);
     if(int64_t(site)+5+relative!=int64_t(query))return false;
     brush_query_resume.store(site+5,std::memory_order_release);
-    if(brush_frame_hook.install_checked(api,child,site,&brush_query_frame,site_symbol))return true;
+    brush_frame_sub.assign(gf_api,bq::tap_queryFrame::modify(gf_api,child,&on_brush_query_frame,0,KILN_GF_SUB_CHECKED,site_symbol));
+    if(brush_frame_sub)return true;
     brush_query_resume.store(0,std::memory_order_release);return false;
 }
 }
@@ -430,6 +513,9 @@ void kiln_tools_presentation_install(const KilnApi* value,KilnOwner parent) {
     api=value;parent_owner=parent;struct Report {~Report(){report_caps();}} report;
     if(!api||child)return;
     hooks=kiln::hooks_v2(api);if(!hooks||hooks->header.size<offsetof(KilnHooksApi,code_state)+sizeof(hooks->code_state))return;
+    gf_api=static_cast<const KilnGateFunctionsApi*>(
+        api->service({KILN_GATE_FUNCTIONS_SERVICE,sizeof(KILN_GATE_FUNCTIONS_SERVICE)-1},KILN_GATE_FUNCTIONS_VERSION));
+    if(!gf_api)return;
     KilnBuildInfo build{};build.size=sizeof build;
     if(api->build_info(&build)!=KILN_OK||!build.verified||!build.hooks_enabled)return;
     // The adapter's hooks are qualified per build: the running exe's build record qualifies tools.presentation
@@ -443,15 +529,40 @@ void kiln_tools_presentation_install(const KilnApi* value,KilnOwner parent) {
     child=api->owner_create({"kiln.tools.presentation",23});
     if(!child||child==parent){child=0;return;} // Never hook or revoke under the service's parent owner.
     if(hooks->subscribe_owner_retiring(child,&owner_retiring,nullptr,&retiring)!=KILN_OK){api->owner_revoke(child);child=0;return;}
-    const bool lookup_ok=(client||server)&&install(lookup_hook,"tools/TerrainConfigLookup","4C 8B 51 38 4D 85 D2 74 ?? 45 8B 5A 04 33 C9 4D 85 DB 74 ?? 4D 63 0A 45 33 C0 66 0F 1F 44 00 00 45 85 C9 75 ?? 33 C0 EB ?? 4B 8D 04 0A 49 03 C0 38 10 74 ?? 48 FF C1 49 81 C0 B8 00 00 00",reinterpret_cast<void*>(&lookup));
+    const uintptr_t lookup_addr=gf::tools::terrainConfigLookup::address(gf_api);
+    bool lookup_ok=false;
+    if((client||server)&&lookup_addr&&qualify(lookup_addr,kLookupPattern)) {
+        lookup_sub.assign(gf_api,gf::tools::terrainConfigLookup::before(gf_api,child,&on_lookup_before,0,0,"tools/TerrainConfigLookup"));
+        lookup_ok=static_cast<bool>(lookup_sub);
+    }
     kiln_tools_report_hook(KILN_TOOL_HOOK_MATERIAL_LOOKUP,lookup_ok);
     if(client) {
-        kiln_tools_report_hook(KILN_TOOL_HOOK_PREVIEW,install(preview_hook,"tools/MaterialPreview","48 89 5C 24 20 4C 89 44 24 18 48 89 4C 24 08 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 B0 F9 FF FF 48 81 EC 50 07 00 00",reinterpret_cast<void*>(&preview)));
-        kiln_tools_report_hook(KILN_TOOL_HOOK_IDENTITY,install(identity_hook,"tools/RootIdentity","48 89 5C 24 20 56 48 83 EC 20 48 8B F1 48 85 D2 0F 84 ?? ?? ?? ?? 8B 82 D8 05 00 00",reinterpret_cast<void*>(&identity)));
+        const uintptr_t preview_addr=gf::tools::materialPreview::address(gf_api);
+        bool preview_ok=false;
+        if(preview_addr&&qualify(preview_addr,kPreviewPattern)) {
+            preview_after_sub.assign(gf_api,gf::tools::materialPreview::after(gf_api,child,&on_preview_after,0,0,"tools/MaterialPreview"));
+            if(preview_after_sub)
+                preview_before_sub.assign(gf_api,gf::tools::materialPreview::before(gf_api,child,&on_preview_before,0,0,"tools/MaterialPreview"));
+            preview_ok=preview_before_sub&&preview_after_sub;
+            if(!preview_ok){preview_before_sub.reset();preview_after_sub.reset();}
+        }
+        kiln_tools_report_hook(KILN_TOOL_HOOK_PREVIEW,preview_ok);
+
+        const uintptr_t identity_addr=gf::content::itemShown::address(gf_api);
+        bool identity_ok=false;
+        if(identity_addr&&qualify(identity_addr,kIdentityPattern)) {
+            identity_after_sub.assign(gf_api,gf::content::itemShown::after(gf_api,child,&on_identity_after,0,0,"tools/RootIdentity"));
+            if(identity_after_sub)
+                identity_before_sub.assign(gf_api,gf::content::itemShown::before(gf_api,child,&on_identity_before,0,0,"tools/RootIdentity"));
+            identity_ok=identity_before_sub&&identity_after_sub;
+            if(!identity_ok){identity_before_sub.reset();identity_after_sub.reset();}
+        }
+        kiln_tools_report_hook(KILN_TOOL_HOOK_IDENTITY,identity_ok);
+
         const bool held_ready=held_observer.start(api,child);
         kiln_tools_report_hook(KILN_TOOL_HOOK_SELECTOR_BUILDER,held_ready&&ammo_client&&install_selector());
         if(kiln_tools_hook_installed(KILN_TOOL_HOOK_SELECTOR_BUILDER))ammo::start();
-        brush_trace.reset();trace_published={}; // before the frame hook can count
+        brush_trace.reset();trace_published={}; // before the frame tap can count
         kiln_tools_report_hook(KILN_TOOL_HOOK_BRUSH_PICKER,held_ready&&install_brush_frame());
         if(kiln_tools_hook_installed(KILN_TOOL_HOOK_BRUSH_PICKER)) {
             const auto* client_service=static_cast<const KilnClientApi*>(api->service({KILN_CLIENT_SERVICE,sizeof(KILN_CLIENT_SERVICE)-1},KILN_CLIENT_VERSION));
@@ -467,12 +578,19 @@ void kiln_tools_presentation_uninstall() {
     KilnOwner retiring_child=0;
     {std::lock_guard lock(gate);retiring_child=child;child=0;retiring=0;} // Close family admission before stopping producers.
     ammo::stop();
+    brush_frame_sub.reset();
+    selector_body_sub.reset();selector_done_sub.reset();
+    identity_before_sub.reset();identity_after_sub.reset();
+    preview_before_sub.reset();preview_after_sub.reset();
+    lookup_sub.reset();
     held_provider.store(nullptr,std::memory_order_release);held_observer.stop();
     if(trace_tick_handle&&trace_client)trace_client->unsubscribe(trace_tick_handle);trace_tick_handle=0;trace_client=nullptr;
     for(auto id:{KILN_TOOL_HOOK_MATERIAL_LOOKUP,KILN_TOOL_HOOK_SELECTOR_BUILDER,KILN_TOOL_HOOK_PREVIEW,KILN_TOOL_HOOK_BRUSH_PICKER,KILN_TOOL_HOOK_IDENTITY})kiln_tools_report_hook(id,0);
     report_caps(); // Parent-owned capability reports must close before the child hooks are revoked.
     {std::lock_guard lock(gate);for(const auto& [_,registration]:registrations)remove_locked(registration);registrations.clear();}
-    if(retiring_child&&hooks)hooks->revoke_owner(retiring_child);if(retiring_child&&api)api->owner_revoke(retiring_child);
+    if(retiring_child&&hooks&&hooks->revoke_owner)hooks->revoke_owner(retiring_child);
+    if(retiring_child&&api&&api->owner_revoke)api->owner_revoke(retiring_child);
+    gf_api=nullptr;
     brush_query_resume.store(0,std::memory_order_release);
 }
 

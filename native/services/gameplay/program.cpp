@@ -4,6 +4,7 @@
 // inject() queued, with the game's own emitter, so they reach the game's handlers (and kiln.gameplay's Pre) exactly as a
 // client's or a villager's would: CraftRecipeEvent (handle_crafting_events), AcceptOfferedInteractionEvent
 // (interaction_attempt), LootInteractionEvent (loot_pickup_item, immediate_loot_action).
+#include "game_functions/gameplay.g.h"
 #include "internal.h"
 #include "services/kiln_types.h"
 #include "services/kiln_world.h"
@@ -15,12 +16,12 @@
 
 namespace kg {
 namespace {
+namespace gf = kiln::gate::functions;
 
 const KilnWorldApi* g_world_api = nullptr;
 KilnHandle g_program = 0;
 int32_t g_slot_accept = -1, g_slot_craft = -1, g_slot_loot = -1;
-using ProgramTimeFn = int64_t* (*)(void* ctx, int64_t* out);
-ProgramTimeFn g_time = nullptr;
+bool g_has_time = false;
 
 std::mutex g_mu;
 std::vector<KilnGameplayInject> g_queue;
@@ -78,16 +79,20 @@ void emit_one(KilnProgramCtx* ctx, const uint64_t* iter, const KilnGameplayInjec
     if (!layout || !layout->emit_ok()) return;
     void* job = reinterpret_cast<void*>(iter[slot]);
     if (!job) return;
-    void* buf = fn.job_buffer(job);
-    const uint16_t pid = fn.job_program(job);
+    const auto buf_r = gf::gameplay::jobEventBuffer::call(g_owner, job);
+    const auto pid_r = gf::gameplay::jobProgramId::call(g_owner, job);
+    if (!buf_r.ok() || !pid_r.ok()) return;
+    void* buf = buf_r.value;
+    const uint16_t pid = pid_r.value;
     g_pid.store(pid, std::memory_order_relaxed);
-    auto* e = static_cast<uint8_t*>(fn.emit(buf, hash, layout->size, pid));
+    const auto emit_r = gf::gameplay::emitEvent::call(g_owner, buf, hash, layout->size, pid);
+    auto* e = emit_r.ok() ? static_cast<uint8_t*>(emit_r.value) : nullptr;
     if (!e) {
         KG_W("inject: the event buffer is full; request kind %u dropped", r.kind);
         return;
     }
     int64_t now = 0;
-    if (g_time) g_time(ctx, &now);
+    if (g_has_time) (void)gf::gameplay::programTime::call(g_owner, ctx, &now);
     std::memcpy(e + layout->time, &now, sizeof now);
     std::memcpy(e + layout->actor, &r.actor, sizeof r.actor);
     std::memcpy(e + layout->target, &r.target, sizeof r.target);
@@ -142,8 +147,7 @@ void program_register(const void* api) {
         return;
     }
     g_player_input = g_world_api->component_hash(kstr("PlayerInput"));
-    uintptr_t t = 0;
-    if (g_api->symbol(KilnStr{"gameplay/ProgramTime", 20}, &t) == KILN_OK && t) g_time = reinterpret_cast<ProgramTimeFn>(t);
+    g_has_time = gf::gameplay::programTime::is_resolved();
     static const KilnStr kOut[] = {kstr("AcceptOfferedInteractionEvent"), kstr("CraftRecipeEvent"),
                                    kstr("LootInteractionEvent")};
     KilnProgramDesc d{};
@@ -161,7 +165,7 @@ void program_register(const void* api) {
     g_slot_loot = g_world_api->program_slot(g_program, KILN_SLOT_EVENT_OUT, kOut[2]);
     g_active = g_slot_accept >= 0 && g_slot_craft >= 0 && g_slot_loot >= 0;
     KG_I("program kiln_gameplay accepted (event-out slots %d %d %d, program time %s)", g_slot_accept, g_slot_craft,
-         g_slot_loot, g_time ? "yes" : "no");
+         g_slot_loot, g_has_time ? "yes" : "no");
 }
 
 uint16_t program_pid() { return g_pid.load(std::memory_order_relaxed); }

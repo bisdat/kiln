@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder worldState (kiln.rules.base_count: named Flame Altars taken back off the game's own per-step altar count, within the room under its base structures)
+// gate: raw-function resolves non-function ECS program anchors rules/BaseCount, rules/BaseCountReset and call-target anchor rules/BaseLimitFn
 // kiln.rules.base_count (native/core/abi/services/kiln_base_count.h): Flame Altars left out of the game's own altar
 // count, for altar classes (managed Kiln.Rules, AltarClass.Uncounted). The game's side: docs/re/build.md section 14.
 //
@@ -31,12 +32,14 @@
 #include <string_view>
 #include <initializer_list>
 
+#include "game_functions/limits.g.h"
 #include "services/kiln_base_count.h"
 #include "services/kiln_world.h"
 
 namespace kiln_rules_base_count {
 namespace {
 
+namespace gf = kiln::gate::functions;
 const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
 const KilnWorldApi* W = nullptr;
@@ -53,9 +56,8 @@ void logf(int32_t level, const char* fmt, ...) {
 }
 
 // ---- the build's names (resolve, once) ----
-using LimitFn = uint32_t(__fastcall*)(void* balancing, uint32_t level);
 struct Layout {
-    uintptr_t base_count = 0, reset = 0, limit = 0;  // absolute: home_base_count's and the reset's updates, AltarLimit
+    uintptr_t base_count = 0, reset = 0;  // absolute: home_base_count's and the reset's updates
     int64_t abandoned = 0, count = 0, highest = 0, level = 0, hard = 0;
 };
 Layout L;
@@ -69,10 +71,11 @@ bool cst(const char* name, int64_t* out, int64_t lo, int64_t hi) {
 std::string resolve() {
     if (!g_api->feature(ks("rules.base_count"))) return "sigdb feature rules.base_count is off on this game build";
     uintptr_t fn = 0;
+    const uintptr_t limit = gf::limits::altarLimit::address();
     if (!sym("rules/BaseCount", &L.base_count) || !sym("rules/BaseCountReset", &L.reset) || !sym("rules/BaseLimitFn", &fn) ||
-        !sym("limits/AltarLimit", &L.limit))
+        !limit)
         return "the game's altar count or limit was not found on this game build";
-    if (fn != L.limit) return "the game's altar checks call another function than limits/AltarLimit";
+    if (fn != limit) return "the game's altar checks call another function than limits/AltarLimit";
     if (!cst("rules/basecount.abandoned", &L.abandoned, 0, 0xff) || !cst("rules/basecount.count", &L.count, 0, 0xfc) ||
         !cst("rules/basecount.highest", &L.highest, 0, 0xfc) || !cst("rules/basecount.level", &L.level, 0, 0xfc) ||
         !cst("rules/basecount.slots", &L.hard, 1, 255) || (L.count & 3) || (L.level & 3) || L.count == L.highest ||
@@ -235,13 +238,8 @@ uint32_t room_of(int64_t limit, int64_t hard) { return limit < 0 || hard <= 0 ||
 
 // The game's altar limit, as its checks get it (BalancingRegistry, the world's Flame level); -1 on a fault.
 int64_t call_limit(void* balancing, uint32_t level) {
-    uint32_t v = 0;
-    __try {
-        v = reinterpret_cast<LimitFn>(L.limit)(balancing, level);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return -1;
-    }
-    return v;
+    const auto res = gf::limits::altarLimit::call(g_owner, balancing, level);
+    return res.ok() ? static_cast<int64_t>(res.value) : -1;
 }
 
 // A step's results, at the next step's first Before.
@@ -513,6 +511,7 @@ const KilnBaseCountApi kTable = {{sizeof(KilnBaseCountApi), KILN_BASE_COUNT_VERS
 KilnResult publish(const KilnApi* api, KilnOwner owner) {
     g_api = api;
     g_owner = owner;
+    if (!gf::bound() && api) gf::bind_from(api);
     W = static_cast<const KilnWorldApi*>(api->service(ks(KILN_WORLD_SERVICE), 4));
     g_off = resolve();
     if (g_off.empty() && !wraps_api()) g_off = "kiln.world has no program wraps here";

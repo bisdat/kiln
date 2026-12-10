@@ -29,6 +29,10 @@
 
 #include "../../core/src/gate_events.h"
 #include "engine.h"
+#include "game_functions/abilities.g.h"
+#include "game_functions/combat.g.h"
+#include "game_functions/items.g.h"
+#include "game_functions/world.g.h"
 #include "kiln_api.h"
 #include "impact_watch.h"
 #include "item_use.h"
@@ -36,7 +40,6 @@
 #include "services/kiln_caps.h"
 #include "sequence_layout.h"
 #include "nlohmann/json.hpp"
-#include "kiln_hook.hpp"
 #include "natives_core.h"
 #include "natives_json.h"
 #include "program_ref.h"
@@ -761,41 +764,45 @@ int alloc_slot() {  // g_mu held
 }
 
 // ---------------------------------------------------------------------------------------- hooks ----------------
-kiln::RawHook g_h_register, g_h_create, g_h_run;
+namespace gf = kiln::gate::functions;
 
-uint64_t __fastcall hk_register(uintptr_t registry, uint32_t hash, NativeFn fn, const void* name, uint8_t argc) {
-    const uint64_t r = g_h_register.call<uint64_t>(registry, hash, fn, name, argc);
-    if (!t_kiln_registering) {
-        Captured c{hash, fn, argc, {}};
-        struct Sl {
-            const char* p;
-            uint64_t n;
-        } sl{};
-        if (name && read_bytes(name, &sl, sizeof sl) && sl.p && sl.n)
-            read_bytes(sl.p, c.name, std::min<uint64_t>(sl.n, 32));
-        std::lock_guard lock(g_mu);
-        auto& list = g_registries[registry];
-        if (registry != g_last_registry) {
-            g_last_registry = registry;
-            if (list.size() >= 100) list.clear();  // a registry address reused by a new world's setup
-        }
-        bool dup = false;
-        for (auto& x : list)
-            if (x.hash == hash) {
-                x = c;
-                dup = true;
-            }
-        if (!dup) list.push_back(c);
+void on_register_after(const gf::abilities::registerNative::AfterEvent& ev) {
+    if (ev.cancelled() || t_kiln_registering) return;
+    const uintptr_t registry = reinterpret_cast<uintptr_t>(ev.registry);
+    NativeFn fn = nullptr;
+    std::memcpy(&fn, &ev.fn, sizeof(fn));
+    Captured c{ev.hash, fn, ev.argc, {}};
+    struct Sl {
+        const char* p;
+        uint64_t n;
+    } sl{};
+    if (ev.name && read_bytes(ev.name, &sl, sizeof sl) && sl.p && sl.n)
+        read_bytes(sl.p, c.name, std::min<uint64_t>(sl.n, 32));
+    std::lock_guard lock(g_mu);
+    auto& list = g_registries[registry];
+    if (registry != g_last_registry) {
+        g_last_registry = registry;
+        if (list.size() >= 100) list.clear();  // a registry address reused by a new world's setup
     }
-    return r;
+    bool dup = false;
+    for (auto& x : list)
+        if (x.hash == ev.hash) {
+            x = c;
+            dup = true;
+        }
+    if (!dup) list.push_back(c);
 }
 
 bool lab_lockhold_armed();  // lab only (below, with lab_lockhold)
 void lab_hold_lock_now();
 
-uint32_t __fastcall hk_create(uintptr_t system, uint32_t program_id, uint32_t entity) {
-    const uint32_t id = g_h_create.call<uint32_t>(system, program_id, entity);
-    if (!id) return id;
+void on_create_after(const gf::abilities::createInstance::AfterEvent& ev) {
+    if (ev.cancelled()) return;
+    const uint32_t id = ev.result();
+    if (!id) return;
+    const uintptr_t system = reinterpret_cast<uintptr_t>(ev.system);
+    const uint32_t program_id = ev.programId;
+    const uint32_t entity = ev.entity;
     if (lab_lockhold_armed()) lab_hold_lock_now();
     g_system.store(system, std::memory_order_relaxed);
     iw::on_created(system, id, program_id, entity);  // the impact pool watch: creation time and maker (lock-free, no allocation)
@@ -806,9 +813,9 @@ uint32_t __fastcall hk_create(uintptr_t system, uint32_t program_id, uint32_t en
     const bool want_hold = (interest & KILN_ABILITY_INTEREST_HOLD) != 0;
     const bool want_ended = (interest >> KILN_ABILITY_EV_IMPACT_ENDED) & 1u;
     if (!want_started && !want_hold && !want_ended && g_entity_ovr_count.load(std::memory_order_relaxed) == 0)
-        return id;
+        return;
     bool held = false;
-    if (!bounded_lock(g_mu)) return id;  // review P1: no unbounded wait on a job thread; this instance runs unheld
+    if (!bounded_lock(g_mu)) return;  // review P1: no unbounded wait on a job thread; this instance runs unheld
     {
         std::lock_guard lock(g_mu, std::adopt_lock);
         auto it = g_entity_ovr.find(entity);
@@ -825,14 +832,13 @@ uint32_t __fastcall hk_create(uintptr_t system, uint32_t program_id, uint32_t en
         recount_pending();
     }
     if (want_started || held) {
-        KilnAbilityEvent ev = new_event(KILN_ABILITY_EV_IMPACT_STARTED);
-        ev.impact_id = id;
-        ev.program_id = program_id;
-        ev.self = entity;
-        ev.held = held;
-        push_event(ev);
+        KilnAbilityEvent event = new_event(KILN_ABILITY_EV_IMPACT_STARTED);
+        event.impact_id = id;
+        event.program_id = program_id;
+        event.self = entity;
+        event.held = held;
+        push_event(event);
     }
-    return id;
 }
 
 // Applies config overrides to a live instance (tick thread in Pre, or a job thread at its first run). Returns
@@ -875,8 +881,10 @@ std::pair<uint32_t, uint32_t> apply_overrides(uint32_t impact_id, const std::vec
     return {applied, mismatched};
 }
 
-void __fastcall hk_run(uintptr_t system, uint32_t impact_id, uintptr_t iter_ctx) {
+void on_run_before(gf::abilities::runImpact::BeforeEvent& ev) {
     c_runs.fetch_add(1, std::memory_order_relaxed);
+    const uintptr_t iter_ctx = reinterpret_cast<uintptr_t>(ev.iterCtx);
+    const uint32_t impact_id = ev.impactId;
     if (!g_native_registry.load(std::memory_order_relaxed) && iter_ctx) {
         uintptr_t reg = 0;
         if (read_bytes(reinterpret_cast<const void*>(iter_ctx + 0x110), &reg, 8) && reg)
@@ -885,10 +893,16 @@ void __fastcall hk_run(uintptr_t system, uint32_t impact_id, uintptr_t iter_ctx)
     if (g_pending.load(std::memory_order_acquire) != 0) {
         Overrides ovr;
         bool have_ovr = false;
-        if (!bounded_lock(g_mu)) return;  // review P1: no unbounded wait on a job thread; held or not, it runs next step
+        if (!bounded_lock(g_mu)) {  // review P1: no unbounded wait on a job thread; held or not, it runs next step
+            ev.cancel();
+            return;
+        }
         {
             std::lock_guard lock(g_mu, std::adopt_lock);
-            if (g_held.count(impact_id) || g_canceled.count(impact_id)) return;  // not this step
+            if (g_held.count(impact_id) || g_canceled.count(impact_id)) {
+                ev.cancel();  // not this step
+                return;
+            }
             auto it = g_impact_ovr.find(impact_id);
             if (it != g_impact_ovr.end()) {
                 ovr = std::move(it->second);
@@ -899,7 +913,6 @@ void __fastcall hk_run(uintptr_t system, uint32_t impact_id, uintptr_t iter_ctx)
         }
         if (have_ovr) apply_overrides(impact_id, ovr.list);
     }
-    g_h_run.call<void>(system, impact_id, iter_ctx);
 }
 
 // ------------------------------------------------------------------------------- world setup and registration ---
@@ -908,10 +921,13 @@ uintptr_t g_setup_registry = 0;   // the native registry they went into
 
 bool register_slot_in(int slot, uintptr_t registry) {  // tick thread
     Slot& s = g_slots[slot];
-    t_kiln_registering = true;
+    struct RegisteringGuard {
+        bool prev;
+        RegisteringGuard() noexcept : prev(t_kiln_registering) { t_kiln_registering = true; }
+        ~RegisteringGuard() noexcept { t_kiln_registering = prev; }
+    } guard;
     const bool ok = register_native(registry, s.hash, kThunks[slot], s.name, std::strlen(s.name),
                                     static_cast<uint8_t>(s.argc));
-    t_kiln_registering = false;
     if (ok) s.registered_in = registry;
     return ok;
 }
@@ -3384,10 +3400,6 @@ const KilnAbilitiesApi kTable = {
 };
 
 // ------------------------------------------------------------------------------------------- boot --------------
-uintptr_t sym(const char* name) {
-    uintptr_t a = 0;
-    return g_api->symbol(KilnStr{name, std::strlen(name)}, &a) == KILN_OK ? a : 0;
-}
 int64_t cst(const char* name, int64_t dflt) {
     int64_t v = 0;
     return g_api->constant(KilnStr{name, std::strlen(name)}, &v) == KILN_OK ? v : dflt;
@@ -3527,6 +3539,8 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
         return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    gf::bind_from(api);
+    E.owner = owner;
     {
         LARGE_INTEGER f;
         if (QueryPerformanceFrequency(&f)) g_qpf = f.QuadPart;
@@ -3565,7 +3579,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
         stop_watchdog(user);
     };
 
-    E.get_component = reinterpret_cast<Engine::GetComponentFn>(sym("GetComponent"));
+    E.has_get_component = gf::world::getComponent::is_resolved();
     E.name_cap = cst("abilities/natives.name_cap", 0x20);
     E.natives_map = cst("abilities/natives.map", 0x20);
     E.prog_count = cst("abilities/programs.count", 0xbc);
@@ -3579,48 +3593,48 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     E.inst_flags = cst("abilities/inst.flags", 0x1f2);
 
     std::string off;
-    if (feat("abilities.natives")) {
-        E.register_native = reinterpret_cast<Engine::RegisterNativeFn>(sym("abilities/RegisterNative"));
-        if (E.register_native) {
-            g_have_natives = g_h_register.install(api, owner, reinterpret_cast<uintptr_t>(E.register_native),
-                                                  reinterpret_cast<void*>(&hk_register),
-                                                  "abilities/RegisterNative");
-            // keep calling the game's function through the hook's trampoline (registrations of Kiln's own are
-            // marked with t_kiln_registering so the capture skips them)
+    if (feat("abilities.natives") && gf::abilities::registerNative::is_resolved()) {
+        E.has_register_native = true;
+        auto sub = gf::abilities::registerNative::after(owner, &on_register_after, 0, 0, "abilities/RegisterNative");
+        if (sub) {
+            sub.detach();
+            g_have_natives = true;
         }
     }
     if (feat("abilities.programs")) {
-        E.get_program = reinterpret_cast<Engine::GetProgramFn>(sym("abilities/GetProgram"));
-        g_have_programs = E.get_program != nullptr;
+        E.has_get_program = gf::abilities::getProgram::is_resolved();
+        g_have_programs = E.has_get_program;
     }
     if (feat("abilities.instances") && g_have_programs) {
-        E.create_instance = reinterpret_cast<Engine::CreateInstanceFn>(sym("abilities/CreateInstance"));
-        E.run_impact = reinterpret_cast<Engine::RunImpactFn>(sym("abilities/RunImpact"));
-        E.instance_lookup = reinterpret_cast<Engine::InstanceLookupFn>(sym("abilities/InstanceLookup"));
-        if (E.create_instance && E.run_impact && E.instance_lookup) {
-            g_h_create.install(api, owner, reinterpret_cast<uintptr_t>(E.create_instance), reinterpret_cast<void*>(&hk_create),
-                               "abilities/CreateInstance");
-            g_h_run.install(api, owner, reinterpret_cast<uintptr_t>(E.run_impact), reinterpret_cast<void*>(&hk_run),
-                            "abilities/RunImpact");
-            g_have_instances = static_cast<bool>(g_h_create) && static_cast<bool>(g_h_run);
+        E.has_create_instance = gf::abilities::createInstance::is_resolved();
+        E.has_run_impact = gf::abilities::runImpact::is_resolved();
+        E.has_instance_lookup = gf::abilities::instanceLookup::is_resolved();
+        if (E.has_create_instance && E.has_run_impact && E.has_instance_lookup) {
+            auto sub_create =
+                gf::abilities::createInstance::after(owner, &on_create_after, 0, 0, "abilities/CreateInstance");
+            auto sub_run = gf::abilities::runImpact::before(owner, &on_run_before, 0, 0, "abilities/RunImpact");
+            if (sub_create && sub_run) {
+                sub_create.detach();
+                sub_run.detach();
+                g_have_instances = true;
+            }
         }
     }
     if (feat("abilities.attributes")) {
-        E.attr_find = reinterpret_cast<Engine::AttrFindFn>(sym("combat/AttrFind"));
-        E.attr_add = reinterpret_cast<Engine::AttrAddFn>(sym("combat/AttrAdd"));
-        g_have_attrs = E.attr_find && E.attr_add && E.get_component;
+        E.has_attr_find = gf::items::attrFind::is_resolved();
+        E.has_attr_add = gf::combat::attrAdd::is_resolved();
+        g_have_attrs = E.has_attr_find && E.has_attr_add && E.has_get_component;
     }
     if (feat("abilities.sequences")) {
-        E.trigger_sequence = reinterpret_cast<Engine::TriggerSequenceFn>(sym("abilities/TriggerSequence"));
+        E.has_trigger_sequence = gf::abilities::triggerSequence::is_resolved();
         E.trigger_counter = cst("abilities/actor.trigger_counter", 0x178);
         E.world_storage = cst("world.storage", -1);
         E.storage_clock = cst("storage.clock", -1);
         E.storage_period = cst("storage.clock_period", -1);
-        g_have_sequences = E.trigger_sequence && E.get_component && E.world_storage >= 0;
+        g_have_sequences = E.has_trigger_sequence && E.has_get_component && E.world_storage >= 0;
     }
     if (g_have_natives) {
-        // the call into the game goes through the trampoline, so Kiln's own registrations are not re-captured
-        E.register_native = g_h_register.original<Engine::RegisterNativeFn>();
+        // Kiln's own registrations set t_kiln_registering so on_register_after skips re-capturing them.
         std::string why;
         add_kiln_native(owner, "kiln.Log", 1, SLOT_LOG, nullptr, why);
         add_kiln_native(owner, "kiln.Signal", 2, SLOT_SIGNAL, nullptr, why);

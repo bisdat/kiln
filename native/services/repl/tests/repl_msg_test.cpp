@@ -15,6 +15,7 @@
 
 #include "../msgcore.h"
 #include "../repl.h"
+#include "game_functions/net.g.h"
 #include "services/kiln_repl.h"
 #include "../../../core/src/hooks_protect_internal.h"
 
@@ -303,17 +304,6 @@ struct TestAlloc {
     uint8_t* data;
     uint64_t capacity = 4;
 };
-using TestAllocFn = TestAlloc* (*)(TestAlloc*, uintptr_t, uintptr_t, const void*);
-using TestCommitFn = void (*)(uintptr_t, uint64_t*);
-TestAlloc* alloc_original(TestAlloc* out, uintptr_t, uintptr_t, const void*) { return out; }
-void commit_original(uintptr_t, uint64_t*) {}
-
-// The same refusal in messages.cpp, over a fake kiln.hooks that keeps every detour it writes (as kiln.hooks does): with
-// no memory near the game at `far_site` its jump there is 14 bytes (it covers 17), elsewhere 5 (over the 8-byte mov).
-// Before its first hook on a site kiln.repl protects the byte 12 past it (kiln.internal.hooks), so the 14-byte jump is
-// refused before a byte is written; without that protection no install is attempted.
-// Either way that side's receive is off and the hook that met it gets
-// KILN_ERR_UNAVAILABLE; 5-byte jumps stay.
 namespace jumps {
 uintptr_t far_site = 0;
 int installs = 0, refusals = 0, revokes = 0, asked = 0;
@@ -323,7 +313,7 @@ int nguarded = 0;
 KilnResult protect_rc = KILN_OK;
 uintptr_t protect_fail_at = 0;  // a protected byte kiln.internal.hooks refuses (not the game's own any more)
 bool serve_internal = true;
-KilnHooksApi hooks{};
+KilnGateFunctionsApi gf{};
 KilnHooksInternalApi internal{};
 
 bool read_site(uintptr_t site, void* out, size_t n) {
@@ -332,8 +322,10 @@ bool read_site(uintptr_t site, void* out, size_t n) {
     return true;
 }
 const void* service(KilnStr name, uint32_t) {
-    if (std::string_view(name.ptr, name.len) == KILN_HOOKS_INTERNAL_SERVICE) return serve_internal ? &internal : nullptr;
-    return &hooks;
+    const std::string_view n(name.ptr, name.len);
+    if (n == KILN_HOOKS_INTERNAL_SERVICE) return serve_internal ? &internal : nullptr;
+    if (n == KILN_GATE_FUNCTIONS_SERVICE) return &gf;
+    return nullptr;
 }
 void reset(uintptr_t far_at, bool serve, KilnResult rc) {
     far_site = far_at;
@@ -346,8 +338,38 @@ void reset(uintptr_t far_at, bool serve, KilnResult rc) {
 
 void rx_jump_refusal() {
     using namespace jumps;
-    hooks.header = {sizeof hooks, KILN_HOOKS_VERSION};
-    hooks.mid2 = [](KilnOwner, uintptr_t target, const KilnHookOrder*, KilnMidFn, void*, KilnHandle* out) -> KilnResult {
+    namespace gfn = kiln::gate::functions;
+    gf = {};
+    gf.header = {sizeof gf, KILN_GATE_FUNCTIONS_VERSION};
+    gf.info = [](uint32_t id, KilnGameFuncInfo* out) -> KilnResult {
+        if (!out) return KILN_ERR_INVALID_ARGUMENT;
+        out->stable_id = id;
+        out->state = KILN_GF_STATE_RESOLVED;
+        out->address = 1;
+        return KILN_OK;
+    };
+    gf.tap_info = [](uint32_t fn_id, uint32_t tap_idx, KilnGameFuncTapInfo* out) -> KilnResult {
+        if (!out) return KILN_ERR_INVALID_ARGUMENT;
+        out->func_id = fn_id;
+        out->tap_index = tap_idx;
+        out->state = KILN_GF_STATE_RESOLVED;
+        out->address = (fn_id == gfn::net::serverReceive::kStableId &&
+                        tap_idx == gfn::net::serverReceive::tap_machineDispatch::kTapIndex)
+                           ? 0x100
+                       : (fn_id == gfn::net::serverReceive::kStableId &&
+                          tap_idx == gfn::net::serverReceive::tap_playerDispatch::kTapIndex)
+                           ? 0x200
+                           : 1;
+        return KILN_OK;
+    };
+    gf.subscribe_tap = [](KilnOwner, const KilnGameFuncTapDesc* desc, KilnGameTapFn, void* user, KilnHandle* out) -> KilnResult {
+        const uintptr_t target = (desc->func_id == gfn::net::serverReceive::kStableId &&
+                                  desc->tap_index == gfn::net::serverReceive::tap_machineDispatch::kTapIndex)
+                                     ? 0x100
+                                 : (desc->func_id == gfn::net::serverReceive::kStableId &&
+                                    desc->tap_index == gfn::net::serverReceive::tap_playerDispatch::kTapIndex)
+                                     ? 0x200
+                                     : 1;
         const uintptr_t footprint = target == far_site ? 17 : 8;
         for (int k = 0; k < nguarded; ++k)
             if (guarded[k].address < target + footprint && target < guarded[k].address + guarded[k].size) {
@@ -356,9 +378,10 @@ void rx_jump_refusal() {
             }
         ++installs;
         *out = target;
+        if (desc->destroy_user) desc->destroy_user(user);
         return KILN_OK;
     };
-    hooks.revoke = [](KilnHandle h) -> KilnResult {
+    gf.unsubscribe = [](KilnHandle h) -> KilnResult {
         revoked[revokes++ & 7] = h;
         return KILN_OK;
     };
@@ -375,9 +398,8 @@ void rx_jump_refusal() {
     api.on_tick_thread = [] { return true; };
     api.service = &service;
     api.feature = [](KilnStr) { return true; };
-    api.symbol = [](KilnStr name, uintptr_t* out) -> KilnResult {
-        const std::string_view n(name.ptr, name.len);
-        *out = n == "repl/ServerMachineDispatch" ? 0x100 : n == "repl/ServerPlayerDispatch" ? 0x200 : 1;
+    api.symbol = [](KilnStr, uintptr_t* out) -> KilnResult {
+        *out = 1;
         return KILN_OK;
     };
     api.constant = [](KilnStr, int64_t*) -> KilnResult { return KILN_ERR_NOT_FOUND; };
@@ -455,48 +477,77 @@ void player_table_shape() {
 }
 
 void player_socket_peer() {
-    static TestAllocFn alloc = nullptr;
-    static TestCommitFn commit = nullptr;
-    static KilnMidFn receive = nullptr;
-    static void* receive_site = nullptr;
-    static KilnHooksApi hooks{};
-    hooks.header = {sizeof hooks, KILN_HOOKS_VERSION};
-    hooks.raw_detour = [](KilnOwner, uintptr_t target, const KilnHookOrder*, void* fn, void** original, KilnHandle* out) -> KilnResult {
-        if (target == reinterpret_cast<uintptr_t>(&alloc_original)) {
-            alloc = reinterpret_cast<TestAllocFn>(fn);
-            *original = reinterpret_cast<void*>(&alloc_original);
-        } else {
-            commit = reinterpret_cast<TestCommitFn>(fn);
-            *original = reinterpret_cast<void*>(&commit_original);
-        }
-        *out = target;
+    namespace gfn = kiln::gate::functions;
+    static KilnGameFuncFn alloc_after = nullptr;
+    static void* alloc_user = nullptr;
+    static KilnGameFuncFn commit_before = nullptr;
+    static void* commit_user = nullptr;
+    static KilnGameTapFn receive = nullptr;
+    static void* receive_user = nullptr;
+    static KilnHandle next_h = 10;
+    static int commit_order = 0, alloc_order = 0, sub_seq = 0;
+    commit_order = alloc_order = sub_seq = 0;
+    static KilnGateFunctionsApi gf{};
+    gf = {};
+    gf.header = {sizeof gf, KILN_GATE_FUNCTIONS_VERSION};
+    gf.info = [](uint32_t id, KilnGameFuncInfo* out) -> KilnResult {
+        if (!out) return KILN_ERR_INVALID_ARGUMENT;
+        out->stable_id = id;
+        out->state = KILN_GF_STATE_RESOLVED;
+        out->address = 1;
         return KILN_OK;
     };
-    hooks.mid2 = [](KilnOwner, uintptr_t target, const KilnHookOrder*, KilnMidFn fn, void* site, KilnHandle* out) -> KilnResult {
-        if (target == 2) {
+    gf.tap_info = [](uint32_t fn_id, uint32_t tap_idx, KilnGameFuncTapInfo* out) -> KilnResult {
+        if (!out) return KILN_ERR_INVALID_ARGUMENT;
+        out->func_id = fn_id;
+        out->tap_index = tap_idx;
+        out->state = KILN_GF_STATE_RESOLVED;
+        out->address = (fn_id == gfn::net::serverReceive::kStableId &&
+                        tap_idx == gfn::net::serverReceive::tap_playerDispatch::kTapIndex)
+                           ? 2
+                           : 1;
+        return KILN_OK;
+    };
+    gf.subscribe = [](KilnOwner, const KilnGameFuncSubDesc* desc, KilnGameFuncFn fn, void* user, KilnHandle* out) -> KilnResult {
+        if (desc->func_id == gfn::net::sessionAlloc::kStableId && desc->phase == KILN_GF_PHASE_AFTER) {
+            alloc_after = fn;
+            alloc_user = user;
+            alloc_order = ++sub_seq;
+        } else if (desc->func_id == gfn::net::sessionCommit::kStableId && desc->phase == KILN_GF_PHASE_BEFORE) {
+            commit_before = fn;
+            commit_user = user;
+            commit_order = ++sub_seq;
+        }
+        *out = ++next_h;
+        return KILN_OK;
+    };
+    gf.subscribe_tap = [](KilnOwner, const KilnGameFuncTapDesc* desc, KilnGameTapFn fn, void* user, KilnHandle* out) -> KilnResult {
+        if (desc->func_id == gfn::net::serverReceive::kStableId &&
+            desc->tap_index == gfn::net::serverReceive::tap_playerDispatch::kTapIndex) {
             receive = fn;
-            receive_site = site;
+            receive_user = user;
         }
-        *out = target;
+        *out = ++next_h;
         return KILN_OK;
     };
+    gf.unsubscribe = [](KilnHandle) -> KilnResult { return KILN_OK; };
+    gf.call = [](KilnOwner, uint32_t, KilnCallFrame*) -> KilnResult { return KILN_OK; };
     static KilnApi api{};
     api.size = sizeof api;
     api.on_tick_thread = [] { return true; };
     api.service = [](KilnStr name, uint32_t) -> const void* {
-        if (std::string_view(name.ptr, name.len) == KILN_HOOKS_INTERNAL_SERVICE) {
+        const std::string_view n(name.ptr, name.len);
+        if (n == KILN_HOOKS_INTERNAL_SERVICE) {
             static KilnHooksInternalApi guard{{sizeof(KilnHooksInternalApi), KILN_HOOKS_INTERNAL_VERSION},
                 [](uint64_t, const KilnCodeRange*, size_t, KilnStr) -> KilnResult { return KILN_OK; }, nullptr};
             return &guard;
         }
-        return &hooks;
+        if (n == KILN_GATE_FUNCTIONS_SERVICE) return &gf;
+        return nullptr;
     };
     api.feature = [](KilnStr) { return true; };
-    api.symbol = [](KilnStr name, uintptr_t* out) -> KilnResult {
-        const std::string_view n(name.ptr, name.len);
-        if (n == "net/SessionAlloc") *out = reinterpret_cast<uintptr_t>(&alloc_original);
-        else if (n == "net/SessionCommit" || n == "net/SessionAbort") *out = reinterpret_cast<uintptr_t>(&commit_original);
-        else *out = n == "repl/ServerPlayerDispatch" ? 2 : 1;
+    api.symbol = [](KilnStr, uintptr_t* out) -> KilnResult {
+        *out = 1;
         return KILN_OK;
     };
     api.constant = [](KilnStr name, int64_t* out) -> KilnResult {
@@ -534,8 +585,9 @@ void player_socket_peer() {
             *static_cast<KilnReplMessage*>(out) = *m;
             return KILN_REPL_PASS;
         }, &observed, &handle) == KILN_OK);
-    CHECK(alloc && commit && receive);
-    if (!alloc || !commit || !receive) return;
+    CHECK(alloc_after && commit_before && receive);
+    CHECK(commit_order > 0 && alloc_order > commit_order);  // consumer (commit) subscribed before producer (alloc)
+    if (!alloc_after || !commit_before || !receive) return;
 
     constexpr uint32_t slot = 2, player = 0x42, peer = 0x183;
     struct Socket { uint8_t kind; uint8_t pad[3]; uint32_t channel, index; } socket{kPlayerSocket, {}, 21, slot};
@@ -558,12 +610,40 @@ void player_socket_peer() {
     auto send = [&](uintptr_t to) {
         TestAlloc out{.data = data};
         observed = {};
-        alloc(&out, to, reinterpret_cast<uintptr_t>(&socket), nullptr);
-        commit(to, &out.handle);
+        KilnCallFrame af{};
+        af.gpr[0] = reinterpret_cast<uint64_t>(&out);
+        af.gpr[1] = to;
+        af.gpr[2] = reinterpret_cast<uint64_t>(&socket);
+        af.rax = reinterpret_cast<uint64_t>(&out);
+        KilnGameFuncCall ac{sizeof(KilnGameFuncCall), 0, gfn::net::sessionAlloc::kStableId, 0, &af, 0, 0, nullptr};
+        alloc_after(&ac, alloc_user);
+        KilnCallFrame cf{};
+        cf.gpr[0] = to;
+        cf.gpr[1] = reinterpret_cast<uint64_t>(&out.handle);
+        KilnGameFuncCall cc{sizeof(KilnGameFuncCall), 0, gfn::net::sessionCommit::kStableId, 0, &cf, 0, 0, nullptr};
+        commit_before(&cc, commit_user);
         CHECK(observed.direction == KILN_REPL_SEND && observed.player_socket == 1);
     };
     send(set[0]);
     CHECK(observed.peer == peer && observed.peer_flags == 0);
+    // A cancelled sessionAlloc must not record into t_open (so commit sees no matched open alloc).
+    {
+        TestAlloc out{.data = data};
+        observed = {};
+        KilnCallFrame af{};
+        af.gpr[0] = reinterpret_cast<uint64_t>(&out);
+        af.gpr[1] = set[0];
+        af.gpr[2] = reinterpret_cast<uint64_t>(&socket);
+        af.rax = reinterpret_cast<uint64_t>(&out);
+        KilnGameFuncCall ac{sizeof(KilnGameFuncCall), KILN_GF_CALL_CANCELLED, gfn::net::sessionAlloc::kStableId, 0, &af, 0, 0, nullptr};
+        alloc_after(&ac, alloc_user);
+        KilnCallFrame cf{};
+        cf.gpr[0] = set[0];
+        cf.gpr[1] = reinterpret_cast<uint64_t>(&out.handle);
+        KilnGameFuncCall cc{sizeof(KilnGameFuncCall), 0, gfn::net::sessionCommit::kStableId, 0, &cf, 0, 0, nullptr};
+        commit_before(&cc, commit_user);
+        CHECK(observed.direction == 0);
+    }
     send(set[0] + sizeof session);  // the GameServer's record belongs to a different session
     CHECK(observed.peer == 0 && observed.peer_flags == KILN_REPL_MSG_PEER_UNKNOWN);
     sockets[21] = 0;  // the allocation's socket no longer belongs to the slot
@@ -583,7 +663,7 @@ void player_socket_peer() {
     auto recv = [&](uint32_t from) {
         r.rdi = 0xdead00000000ull | from;
         observed = {};
-        receive(&r, receive_site);
+        receive(&r, 0, receive_user);
         CHECK(observed.direction == KILN_REPL_RECEIVE && observed.player_socket == 1);
     };
     recv(player);

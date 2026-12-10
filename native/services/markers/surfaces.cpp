@@ -28,7 +28,8 @@
 #include <tuple>
 #include <vector>
 
-#include "kiln_hook.hpp"
+#include "game_functions/core.g.h"
+#include "game_functions/markers.g.h"
 #include "services/kiln_client.h"
 #include "services/kiln_hooks.h"
 #include "services/kiln_map.h"
@@ -48,6 +49,8 @@
 namespace kmk {
 
 namespace {
+
+namespace gf = kiln::gate::functions;
 
 constexpr char kMap[] = "markers.map";
 constexpr char kCompass[] = "markers.compass";
@@ -433,7 +436,6 @@ void post_map(uint64_t epoch, const std::vector<uint32_t>& order) {
 // docs/re/map.md, "The list in a frame". Feature markers.client_map_steps; without it the rows are written at the Post
 // only, as before, and kiln.log says so once.
 
-kiln::RawHook g_step_hook;
 int64_t g_world_storage = 0;  // world -> its storage, SimStep's first argument
 int64_t g_storage_kind = 0;   // storage -> its kind byte (KILN_WORLD_*)
 
@@ -491,34 +493,33 @@ void step_end(uintptr_t storage, bool ticked) {
     g_list_refs = g_keep_refs;  // issue 163: the list ends with the kept rows again (a player's delete left out)
 }
 
-// SimStep(Storage*, bool ticked): the rest of the chain (the core's Pre, the game's step, the core's Post), then step_end.
+// SimStep(Storage*, bool ticked): runs in AFTER at priority 100 (AFTER runs priority ASC, so after core's Post at 0).
 // ticked is the bool's byte, as the core's link reads it.
-uintptr_t hk_sim_step(uintptr_t storage, uintptr_t ticked, uintptr_t r8, uintptr_t r9) {
-    const uintptr_t result = g_step_hook.call<uintptr_t>(storage, ticked, r8, r9);
+void on_sim_step_after(gf::core::simStep::AfterEvent& ev) {
     try {
-        step_end(storage, (ticked & 0xff) != 0);
+        step_end(reinterpret_cast<uintptr_t>(ev.storage), (ev.ticked & 0xff) != 0);
     } catch (...) {  // never into the game; a fault in the list itself latches the map (step_end)
     }
-    return result;
 }
 
-// surfaces_ready, once the map list's guards hold and the client Post is ours (no Post, no rows to keep): the link before
-// the core's own SimStep link, so it runs after the Post.
+// surfaces_ready, once the map list's guards hold and the client Post is ours (no Post, no rows to keep): AFTER at
+// priority 100 so step_end runs after core's Post.
 bool steps_setup() {
     if (!g_map_guards || !g.client_post) return false;
-    uintptr_t sim = 0;
-    if (!g.api->feature(str("markers.client_map_steps")) || g.api->symbol(str("SimStep"), &sim) != KILN_OK || !sim ||
+    if (!g.api->feature(str("markers.client_map_steps")) || !gf::core::simStep::is_resolved() ||
         !constant("world.storage", &g_world_storage) || g_world_storage <= 0 || !constant("storage.kind", &g_storage_kind) ||
         g_storage_kind < 0) {
         logf(KILN_LOG_WARN, "markers: the end of each client step cannot be found on this build (markers.client_map_steps): map "
                             "icons are written at the client's 60 Hz steps only and can flicker at a higher frame rate");
         return false;
     }
-    if (!g_step_hook.install(g.api, g.owner, sim, reinterpret_cast<void*>(&hk_sim_step), "markers/SimStep", 0, "kiln")) {
-        logf(KILN_LOG_WARN, "markers: the link after each client step could not be installed (%s): map icons are written at the "
-                            "client's 60 Hz steps only and can flicker at a higher frame rate", g_step_hook.error());
+    auto sub = gf::core::simStep::after(g.owner, &on_sim_step_after, 100, 0, "markers/SimStep");
+    if (!sub.ok()) {
+        logf(KILN_LOG_WARN, "markers: the link after each client step could not be installed (refused): map icons are written at the "
+                            "client's 60 Hz steps only and can flicker at a higher frame rate");
         return false;
     }
+    (void)sub.detach();
     logf(KILN_LOG_INFO, "markers: map icons are written again after every client step (markers.client_map_steps)");
     return true;
 }
@@ -561,10 +562,9 @@ void reset_game_rows() {
     g_had_game_rules = false;
     game_snapshot().clear();
 }
-kiln::MidHook2 g_hidden_hook;
 bool g_hidden_ok = false;  // markers.game_hidden resolved and qualified for this build
 int g_hidden_state = 0;    // 0 not asked, 1 in, -1 refused (kiln.log says why)
-uintptr_t g_hidden_site = 0, g_hidden_to = 0;
+uintptr_t g_hidden_to = 0;
 std::atomic<bool> g_show_on{false};
 
 uint64_t steady_ms() {
@@ -573,8 +573,8 @@ uint64_t steady_ms() {
 }
 
 // the mid at the replicate's hidden test, on the replicate's job threads: one atomic load
-void on_hidden_test(KilnRegisters& r) {
-    if (g_show_on.load(std::memory_order_relaxed)) r.rip = g_hidden_to;
+void on_hidden_test(gf::markers::replicateHiddenTest::tap_hiddenTest::ModifyEvent& ev) {
+    if (g_show_on.load(std::memory_order_relaxed)) ev.nextIp = reinterpret_cast<void*>(g_hidden_to);
 }
 
 void KILN_CALL game_owner_retiring(KilnOwner owner, void*) {
@@ -654,13 +654,12 @@ void game_setup(bool steps) {
     g_game_on = true;
     report(kGameRows, KILN_CAP_AVAILABLE, KILN_CAP_REASON_NONE, "");
     update_game_rules_row(); // plans the core's hook; rule writes wait for the first completed UI tick
-    uintptr_t site = 0;
+    const uintptr_t site = gf::markers::replicateHiddenTest::tap_hiddenTest::address();
     int64_t skip = 0;
     g_hidden_ok = g.api->feature(str("qualified/markers.game_hidden")) &&
-                  g.api->symbol(str("markers/ReplicateHiddenTest"), &site) == KILN_OK && site &&
+                  gf::markers::replicateHiddenTest::tap_hiddenTest::is_resolved() && site &&
                   constant("markers/replicate.no_state", &skip) && skip > 0 && skip < 0x80;
     if (g_hidden_ok) {
-        g_hidden_site = site;
         g_hidden_to = site + kHiddenJeEnd + static_cast<uintptr_t>(skip);
         report(kGameHidden, KILN_CAP_AVAILABLE, KILN_CAP_REASON_NONE, "");
     } else {
@@ -682,16 +681,19 @@ bool game_wanted(std::shared_ptr<const RuleSet>* rules, bool* snapshot) {
     *rules = g_game_rules_on.load() ? game_rules().get() : none;
     *snapshot = !(*rules)->rules.empty() || steady_ms() < g_game_asked_ms.load() + kSnapshotKeepMs;
     if ((*rules)->show && g_hidden_ok && g_hidden_state == 0) {
-        g_hidden_state = g_hidden_hook.install(g.api, g.owner, g_hidden_site, &on_hidden_test, "markers/ReplicateHiddenTest")
-                             ? 1
-                             : -1;
-        if (g_hidden_state < 0) {
-            logf(KILN_LOG_WARN, "markers: the mid at the game's hidden-marker test could not be installed (%s): SHOW rules show "
-                                "nothing", g_hidden_hook.error());
+        auto sub = gf::markers::replicateHiddenTest::tap_hiddenTest::modify(g.owner, &on_hidden_test, 0, 0,
+                                                                            "markers/ReplicateHiddenTest");
+        if (!sub.ok()) {
+            g_hidden_state = -1;
+            logf(KILN_LOG_WARN, "markers: the mid at the game's hidden-marker test could not be installed (refused): SHOW rules show "
+                                "nothing");
             report(kGameHidden, KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED,
                    "the mid at the game's hidden-marker test could not be installed: SHOW rules show nothing");
-        } else
+        } else {
+            (void)sub.detach();
+            g_hidden_state = 1;
             logf(KILN_LOG_INFO, "markers: the game's hidden map markers are listed while a SHOW rule is set (markers.game_hidden)");
+        }
     }
     g_show_on = (*rules)->show && g_hidden_state == 1;
     return !(*rules)->rules.empty() || *snapshot || g_had_game_rules;
@@ -975,7 +977,6 @@ constexpr char kMapDelete[] = "markers.map_delete";
 constexpr uintptr_t kDeleteJeEnd = 17;
 // kiln-game-value: not a game value: Kiln's own bound on the player's deletes waiting for one client Post
 constexpr size_t kDeleteQueue = 64;
-kiln::MidHook2 g_delete_hook;
 bool g_delete_guards = false;     // markers.map_delete qualified for this build, its handle inside the entry, the mid in
 std::string g_delete_off = "needs the native map list's guards (markers.client_map)";
 uint32_t g_delete_reason = KILN_CAP_REASON_SYMBOL_MISSING;
@@ -1050,7 +1051,7 @@ bool take_delete(uintptr_t entry, uint32_t* handle) {
 }
 
 // The mid at the map's Remove (the game's UI frame).
-void on_map_delete(KilnRegisters& r) {
+void on_map_delete(gf::markers::mapDeleteRead::tap_deleteRead::ModifyEvent& ev) {
     if (!g_delete_on.load(std::memory_order_relaxed)) return;
     if (g.api->on_world_thread && !g.api->on_world_thread(KILN_WORLD_CLIENT)) {
         if (!g_delete_thread_warned.exchange(true))
@@ -1060,9 +1061,9 @@ void on_map_delete(KilnRegisters& r) {
     }
     try {
         uint32_t handle = 0;
-        if (!take_delete(r.r14, &handle)) return;
-        r.rbx = handle;       // the site's own load (a 32-bit mov zero-extends)
-        r.rip = g_delete_to;  // the push's null branch: nothing queued, the menu sound plays
+        if (!take_delete(reinterpret_cast<uintptr_t>(ev.mapEntry), &handle)) return;
+        ev.customHandle = handle;       // the site's own load (a 32-bit mov zero-extends)
+        ev.nextIp = reinterpret_cast<void*>(g_delete_to);  // the push's null branch: nothing queued, the menu sound plays
     } catch (...) {           // never into the game; the game's code runs
     }
 }
@@ -1072,14 +1073,14 @@ void delete_setup() {
     g_client = static_cast<const KilnClientApi*>(g.api->service(str(KILN_CLIENT_SERVICE), KILN_CLIENT_VERSION));
     if (g_client && g_client->header.size < offsetof(KilnClientApi, state) + sizeof g_client->state) g_client = nullptr;
     if (!g_map_guards) return;  // the default text: needs markers.client_map
-    uintptr_t site = 0;
+    const uintptr_t site = gf::markers::mapDeleteRead::tap_deleteRead::address();
     int64_t handle = 0, skip = 0;
     std::string why;
     const bool feature = g.api->feature(str("qualified/markers.map_delete"));
     if (!feature) {
         why = "the game's map Remove is not measured on this game build (markers.map_delete): its Remove on a Kiln marker "
               "is not seen";
-    } else if (g.api->symbol(str("markers/MapDeleteRead"), &site) != KILN_OK || !site ||
+    } else if (!gf::markers::mapDeleteRead::tap_deleteRead::is_resolved() || !site ||
                !constant("markers/entry.custom_handle", &handle) || handle < 0 ||
                handle + 4 > static_cast<int64_t>(g_layout.entry_size) || !constant("markers/delete.skip", &skip) || skip <= 0 ||
                skip >= 0x80) {
@@ -1092,12 +1093,14 @@ void delete_setup() {
     }
     g_custom_handle = static_cast<uint32_t>(handle);
     g_delete_to = site + kDeleteJeEnd + static_cast<uintptr_t>(skip);
-    if (!g_delete_hook.install(g.api, g.owner, site, &on_map_delete, "markers/MapDeleteRead")) {
-        g_delete_off = std::string("the mid at the game's map Remove could not be installed: ") + g_delete_hook.error();
+    auto sub = gf::markers::mapDeleteRead::tap_deleteRead::modify(g.owner, &on_map_delete, 0, 0, "markers/MapDeleteRead");
+    if (!sub.ok()) {
+        g_delete_off = "the mid at the game's map Remove could not be installed: refused";
         g_delete_reason = KILN_CAP_REASON_FAULTED;
         logf(KILN_LOG_WARN, "markers: %s", g_delete_off.c_str());
         return;
     }
+    (void)sub.detach();
     g_delete_guards = true;
     logf(KILN_LOG_INFO, "markers: the game's map Remove on a Kiln marker removes that marker and tells its owner (markers.map_delete)");
 }

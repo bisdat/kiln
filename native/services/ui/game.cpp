@@ -2,6 +2,7 @@
 // gate: binder localRender (kiln.ui's own drawing and the game client's window, UI, render and upscaler memory it
 // hooks or reads: the client-owned kind localRender, schema/registry/localRender.json (outlines, the overlay, Kiln's
 // menu lines; nothing of it reaches another player); DESIGN 8.1 G15)
+// gate: raw-function resolves non-function return-address and data anchors ui/MainMenuSettingsA, ui/MainMenuSettingsB, ui/SystemMenuSettings, ui/UiApp via api->symbol; all game function hooks and calls use kiln::gate::functions
 // kiln.ui: the game's own UI (docs/re/game-ui.md, sigdb/symbols/client.d/ui.json).
 //  - GameUiFrame: the game's UI update, once per UI frame on the UI thread (also in the main menu). After it Kiln reads
 //    the UI state (keen::UiState, keen::HudScreenType, the interaction entity, the crafting menu's selection, the
@@ -30,7 +31,6 @@
 #include "hud_screens.h"
 #include "game_functions/ui.g.h"
 #include "kiln_game_enum.hpp"
-#include "kiln_hook.hpp"
 #include "menu_rows.h"
 #include "menu_site.h"
 #include "native_images.h"
@@ -173,15 +173,33 @@ struct GameFrameSubs {
     std::mutex mu;
     kiln::gate::functions::Subscription before;
     kiln::gate::functions::Subscription after;
+    kiln::gate::functions::Subscription main_before;
+    kiln::gate::functions::Subscription sys_before;
+    kiln::gate::functions::Subscription sys_after;
+    kiln::gate::functions::Subscription craft_before;
+    kiln::gate::functions::Subscription craft_after;
 };
 GameFrameSubs& game_frame_subs() {
     static auto* s = new GameFrameSubs;  // never destroyed: static dtors must not call into kiln-core at process exit
     return *s;
 }
-kiln::RawHook g_main_hook, g_sys_hook, g_craft_hook;
+const KilnGateFunctionsApi* game_gf_api() noexcept {
+    if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
+        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+    }
+    return kiln::gate::functions::bound();
+}
+thread_local bool t_in_kiln_main_entry = false;
+thread_local bool t_in_kiln_sys_entry = false;
+struct ReentryGuard {
+    bool& flag;
+    bool prev;
+    explicit ReentryGuard(bool& f) noexcept : flag(f), prev(f) { flag = true; }
+    ~ReentryGuard() { flag = prev; }
+    ReentryGuard(const ReentryGuard&) = delete;
+    ReentryGuard& operator=(const ReentryGuard&) = delete;
+};
 KilnHandle g_builtin[2] = {0, 0};  // Kiln's own "Mods" entries (main menu, pause menu)
-using MainEntryFn = bool(__fastcall*)(void*, const MainDesc*);
-using SysEntryFn = bool(__fastcall*)(const GameText*, uint8_t, uint8_t);
 
 // ---- guarded reads (no C++ objects in these frames: __try) ----
 template <typename T>
@@ -363,16 +381,15 @@ bool settings_entry(uintptr_t r, const uintptr_t* frame) {
     w.site[1] = L.main_ret_b;
     w.image_lo = L.image_lo;
     w.image_hi = L.image_hi;
-    ULONG_PTR lo = 0, hi = 0;
-    GetCurrentThreadStackLimits(&lo, &hi);
-    const auto* top = reinterpret_cast<const uintptr_t*>(hi);
-    if (frame && reinterpret_cast<ULONG_PTR>(frame) >= lo && frame < top) {
-        const uintptr_t* slot = nullptr;  // where the renderer's return address is
-        for (const uintptr_t* p = frame; p < top && p < frame + 64; ++p)
-            if (*p == r) { slot = p; break; }
-        if (slot) {
-            w.above = slot + 1;
-            w.slots = static_cast<size_t>(top - w.above);
+    if (frame && menu_site::needs_stack_scan(w)) {
+        ULONG_PTR lo = 0, hi = 0;
+        GetCurrentThreadStackLimits(&lo, &hi);
+        const auto* top = reinterpret_cast<const uintptr_t*>(hi);
+        if (reinterpret_cast<ULONG_PTR>(frame) >= lo && frame < top) {
+            if (const uintptr_t* slot = menu_site::find_return_slot(r, frame, top)) {
+                w.above = slot + 1;
+                w.slots = static_cast<size_t>(top - w.above);
+            }
         }
     }
     const menu_site::Call call = menu_site::classify(w);
@@ -380,11 +397,15 @@ bool settings_entry(uintptr_t r, const uintptr_t* frame) {
     return menu_site::draws(call, g_wrapped_frame, g_frame_no);  // a second call in a frame (a wrapper's, a mod's detour's) draws no second set
 }
 
-bool __fastcall hk_main_entry(void* state, const MainDesc* d) {
-    const uintptr_t r = g_main_hook.caller();  // the renderer's return address, read before the original
+void on_main_entry_before(kiln::gate::functions::ui::mainMenuEntry::BeforeEvent& ev) {
+    if (t_in_kiln_main_entry) return;
+    const auto* d = static_cast<const MainDesc*>(ev.desc);
+    void* state = ev.state;
+    const uintptr_t r = ev.caller();  // the renderer's return address, read before the original
     if (d && settings_entry(r, static_cast<const uintptr_t*>(_AddressOfReturnAddress()))) {
         start_drawn("the main menu");  // progress.json: once (an atomic test on later frames)
-        page_main_menu_drawn(state);  // a menu-key request for the main-menu page is served here (menu_page.cpp)
+        page_main_menu_drawn(state);   // a menu-key request for the main-menu page is served here (menu_page.cpp)
+        const KilnGateFunctionsApi* gf_api = game_gf_api();
         for (const Entry& e : entries_of(KILN_UI_MENU_MAIN)) {
             MainDesc c = *d;  // the Settings entry's option bytes: same style, same behaviour
             // Full page contents require ImGui. Keep the same native row/slot and
@@ -396,7 +417,13 @@ bool __fastcall hk_main_entry(void* state, const MainDesc* d) {
             else
                 c.text = GameText{e.text->c_str(), e.text->size(), e.fnv};
             g_draws.fetch_add(1, std::memory_order_relaxed);
-            if (!g_main_hook.call<bool>(state, &c)) continue;
+            bool clicked = false;
+            {
+                ReentryGuard guard(t_in_kiln_main_entry);
+                const auto res = kiln::gate::functions::ui::mainMenuEntry::call(gf_api, g_owner, state, &c);
+                clicked = res.ok() && res.value;
+            }
+            if (!clicked) continue;
             // Kiln's own MODS entry: the game's own page switch, here as the game does for its entries (menu_page.cpp). The
             // page is Kiln's menu in the overlay too: watched for a frame of it on the screen (overlay_menu_ask)
             if (e.handle == g_builtin[0] && overlay_menu_ask() && page_open_from_entry(state)) {
@@ -405,14 +432,14 @@ bool __fastcall hk_main_entry(void* state, const MainDesc* d) {
             }
             activated(e.handle);
         }
-
     }
-    return g_main_hook.call<bool>(state, d);
 }
 
-bool __fastcall hk_sys_entry(const GameText* t, uint8_t p2, uint8_t attention) {
-    const uintptr_t ret = g_sys_hook.caller();  // the game's call site, read before the original
-    if (t && ret == L.sys_ret) {
+void on_sys_entry_before(kiln::gate::functions::ui::systemMenuEntry::BeforeEvent& ev) {
+    if (t_in_kiln_sys_entry) return;
+    const uintptr_t ret = ev.caller();  // the game's call site, read before the original
+    if (ev.text && ret == L.sys_ret) {
+        const KilnGateFunctionsApi* gf_api = game_gf_api();
         uint32_t rows = 0;
         for (const Entry& e : entries_of(KILN_UI_MENU_PAUSE)) {
             ++rows;
@@ -421,32 +448,44 @@ bool __fastcall hk_sys_entry(const GameText* t, uint8_t p2, uint8_t attention) {
                 ? status_text()
                 : GameText{e.text->c_str(), e.text->size(), e.fnv};
             g_draws.fetch_add(1, std::memory_order_relaxed);
-            if (g_sys_hook.call<bool>(&c, p2, static_cast<uint8_t>((e.flags & KILN_UI_ENTRY_ATTENTION) ? 1 : 0)))
-                activated(e.handle);
+            bool clicked = false;
+            {
+                ReentryGuard guard(t_in_kiln_sys_entry);
+                const auto res = kiln::gate::functions::ui::systemMenuEntry::call(
+                    gf_api, g_owner, &c, ev.flags, static_cast<uint8_t>((e.flags & KILN_UI_ENTRY_ATTENTION) ? 1 : 0));
+                clicked = res.ok() && res.value;
+            }
+            if (clicked) activated(e.handle);
         }
         scroll_rows_drawn(rows);  // Kiln's rows count among the pause menu's entries (menu_scroll.cpp)
     }
     // the scrolling pause menu's height probes: before the menu's first entry and after its last (menu_scroll.cpp)
     scroll_entry_next();
-    const bool chosen = g_sys_hook.call<bool>(t, p2, attention);
-    scroll_entry_drawn(chosen);
-    return chosen;
 }
 
-void* __fastcall hk_craft(uint64_t packed, int32_t select) {
-    const uint32_t station = static_cast<uint32_t>(packed >> 32);
+void on_sys_entry_after(const kiln::gate::functions::ui::systemMenuEntry::AfterEvent& ev) {
+    if (t_in_kiln_sys_entry) return;
+    scroll_entry_drawn(ev.result());
+}
+
+void on_craft_before(kiln::gate::functions::ui::craftingMenu::BeforeEvent& ev) {
+    const uint32_t station = static_cast<uint32_t>(ev.packed >> 32);
     t_in_builder = true;
     t_builder_station = station;
-    void* r = g_craft_hook.call<void*>(packed, select);
+}
+
+void on_craft_after(const kiln::gate::functions::ui::craftingMenu::AfterEvent& ev) {
     t_in_builder = false;
+    if (ev.cancelled()) return;
+    const uint32_t station = static_cast<uint32_t>(ev.packed >> 32);
     g_craft.frame = g_frame_no + 1;  // the frame being built (g_frame_no counts finished frames)
-    g_craft.kind = ((packed >> 8) & 0xFF) == 1 ? KILN_UI_CRAFTING_JOURNAL : KILN_UI_CRAFTING_MENU;
+    g_craft.kind = ((ev.packed >> 8) & 0xFF) == 1 ? KILN_UI_CRAFTING_JOURNAL : KILN_UI_CRAFTING_MENU;
     g_craft.station = station;
     g_craft.recipe = read_craft_recipe(station);
-    return r;
 }
 
 void after_frame(uintptr_t sys10) {
+    t_in_builder = false;  // safety net: never leave CraftingMenu's TLS flag wedged across frames on an unwind
     // Issue #44: end of the game's UI frame decides whether chat really has edit focus.
     chat_input_frame_end(sys10);
     chat_click_after_frame(sys10);  // issue #44 phase 3: this frame's clickable lines, after the chat field's rectangle
@@ -597,7 +636,8 @@ bool feat(const char* n) { return g_api->feature(KilnStr{n, std::strlen(n)}); }
 
 bool game_install() {
     set_mods_status();
-    uintptr_t main_fn = 0, sys_fn = 0, craft_fn = 0;
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = game_gf_api();
     L.screens = feat("ui.screens") && cst("ui/sys.data", &L.sys_data) &&
                 cst("ui/state.ui_state", &L.state_ui) && cst("ui/state.play", &L.state_play) &&
                 cst("ui/play.hud_screen", &L.play_hud) && cst("ui/play.interaction", &L.play_interaction);
@@ -612,9 +652,10 @@ bool game_install() {
                             "Kiln.Ui reports factory screens without their station");
     }
     L.language = feat("ui.language") && cst("ui/data.loca_pool", &L.data_loca) && cst("content/loca.language", &L.loca_language);
-    L.main_menu = feat("ui.main_menu") && sym("ui/MainMenuEntry", &main_fn) && sym("ui/MainMenuSettingsA", &L.main_ret_a) &&
-                  sym("ui/MainMenuSettingsB", &L.main_ret_b);
-    L.system_menu = feat("ui.system_menu") && sym("ui/SystemMenuEntry", &sys_fn) && sym("ui/SystemMenuSettings", &L.sys_ret);
+    L.main_menu = feat("ui.main_menu") && gf::ui::mainMenuEntry::is_resolved(gf_api) &&
+                  sym("ui/MainMenuSettingsA", &L.main_ret_a) && sym("ui/MainMenuSettingsB", &L.main_ret_b);
+    L.system_menu = feat("ui.system_menu") && gf::ui::systemMenuEntry::is_resolved(gf_api) &&
+                    sym("ui/SystemMenuSettings", &L.sys_ret);
     // the game's image: a renderer call from outside it may be a wrapper of the Settings call (menu_site.h)
     if (const auto* base = reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr))) {
         const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
@@ -626,11 +667,9 @@ bool game_install() {
             }
         }
     }
-    L.crafting = feat("ui.crafting") && sym("ui/CraftingMenu", &craft_fn) && sym("ui/UiApp", &L.ui_app) &&
+    L.crafting = feat("ui.crafting") && gf::ui::craftingMenu::is_resolved(gf_api) && sym("ui/UiApp", &L.ui_app) &&
                  cst("ui/ui.data", &L.ui_data) && cst("ui/data.craft_recipe", &L.craft_recipe) &&
                  cst("ui/data.station_recipe", &L.station_recipe);
-    namespace gf = kiln::gate::functions;
-    const KilnGateFunctionsApi* gf_api = gf::bind_from(g_api);
     // Subscribe after before before so an in-flight frame cannot see before without after; rollback resets before first.
     auto frame_after = gf::ui::gameUiFrame::after(
         gf_api, g_owner,
@@ -653,34 +692,62 @@ bool game_install() {
         L.screens = L.main_menu = L.system_menu = L.crafting = false;
         return false;
     }
-    gf::Subscription prev_before, prev_after;
+    gf::Subscription main_before, sys_before, sys_after, craft_before, craft_after;
+    if (L.main_menu) {
+        main_before = gf::ui::mainMenuEntry::before(gf_api, g_owner, &on_main_entry_before, 0, 0, "ui/MainMenuEntry");
+        L.main_menu = static_cast<bool>(main_before);
+    }
+    if (L.system_menu) {
+        sys_after = gf::ui::systemMenuEntry::after(gf_api, g_owner, &on_sys_entry_after, 0, 0, "ui/SystemMenuEntry");
+        if (sys_after)
+            sys_before = gf::ui::systemMenuEntry::before(gf_api, g_owner, &on_sys_entry_before, 0, 0, "ui/SystemMenuEntry");
+        if (!sys_after || !sys_before) {
+            sys_before.reset();
+            sys_after.reset();
+            L.system_menu = false;
+        }
+    }
+    if (L.crafting) {
+        craft_after = gf::ui::craftingMenu::after(gf_api, g_owner, &on_craft_after, 0, 0, "ui/CraftingMenu");
+        if (craft_after)
+            craft_before = gf::ui::craftingMenu::before(gf_api, g_owner, &on_craft_before, 0, 0, "ui/CraftingMenu");
+        if (!craft_after || !craft_before) {
+            craft_before.reset();
+            craft_after.reset();
+            L.crafting = false;
+        }
+    }
+    gf::Subscription prev_before, prev_after, prev_main, prev_sys_b, prev_sys_a, prev_craft_b, prev_craft_a;
     {
         auto& subs = game_frame_subs();
         std::lock_guard lk(subs.mu);
         prev_before = std::move(subs.before);
         prev_after = std::move(subs.after);
+        prev_main = std::move(subs.main_before);
+        prev_sys_b = std::move(subs.sys_before);
+        prev_sys_a = std::move(subs.sys_after);
+        prev_craft_b = std::move(subs.craft_before);
+        prev_craft_a = std::move(subs.craft_after);
         subs.after = std::move(frame_after);
         subs.before = std::move(frame_before);
+        subs.main_before = std::move(main_before);
+        subs.sys_after = std::move(sys_after);
+        subs.sys_before = std::move(sys_before);
+        subs.craft_after = std::move(craft_after);
+        subs.craft_before = std::move(craft_before);
     }
     prev_before.reset();
     prev_after.reset();
-    if (L.main_menu) {
-        g_main_hook.install(g_api, g_owner, main_fn, reinterpret_cast<void*>(&hk_main_entry), "ui/MainMenuEntry");
-        L.main_menu = static_cast<bool>(g_main_hook);
-    }
+    prev_main.reset();
+    prev_sys_b.reset();
+    prev_sys_a.reset();
+    prev_craft_b.reset();
+    prev_craft_a.reset();
     const bool page = page_install(L.main_menu);
     const bool popups = popups_install();  // the game's popup panels, for Ui.Inventory's marks (issue 117)
-    if (L.system_menu) {
-        g_sys_hook.install(g_api, g_owner, sys_fn, reinterpret_cast<void*>(&hk_sys_entry), "ui/SystemMenuEntry");
-        L.system_menu = static_cast<bool>(g_sys_hook);
-    }
     if (L.system_menu) scroll_install(true);
     else scroll_install(false);
     const bool backpack = backpack_scroll_install();  // kiln#206: native Backpack scrolling & >128 slot growth
-    if (L.crafting) {
-        g_craft_hook.install(g_api, g_owner, craft_fn, reinterpret_cast<void*>(&hk_craft), "ui/CraftingMenu");
-        L.crafting = static_cast<bool>(g_craft_hook);
-    }
     add_builtin_entries();
     chat_input_probe_install();  // opt-in read-only probe or KILN_CHAT_HISTORY preview; default no hook
     chat_offline_install();      // the game's own chat in an offline world (chat.ui.offline; on unless switched off)
@@ -701,15 +768,25 @@ bool game_install() {
 }
 
 void game_unload() {
-    kiln::gate::functions::Subscription before, after;
+    kiln::gate::functions::Subscription before, after, main_before, sys_before, sys_after, craft_before, craft_after;
     {
         auto& subs = game_frame_subs();
         std::lock_guard lk(subs.mu);
         before = std::move(subs.before);
         after = std::move(subs.after);
+        main_before = std::move(subs.main_before);
+        sys_before = std::move(subs.sys_before);
+        sys_after = std::move(subs.sys_after);
+        craft_before = std::move(subs.craft_before);
+        craft_after = std::move(subs.craft_after);
     }
     before.reset();
     after.reset();
+    main_before.reset();
+    sys_before.reset();
+    sys_after.reset();
+    craft_before.reset();
+    craft_after.reset();
 }
 
 void game_ready() {

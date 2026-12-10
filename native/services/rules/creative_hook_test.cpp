@@ -3,6 +3,7 @@
 #define KILN_RULES_HOST_TEST
 #include "rules.cpp"
 #include "creative.cpp"
+#include "fake_gf.h"
 
 #include <cstdlib>
 #include <string>
@@ -14,20 +15,29 @@ void counters(uint64_t* a, uint64_t* b, uint64_t* c, uint64_t* d) { *a = *b = *c
 }  // namespace kiln_rules_flight
 
 namespace {
+kiln_rules_test::GfHost g_gf;
+kiln::gate::functions::ScopedFake g_fake_alt, g_fake_remove, g_fake_fog;
 int failures = 0, payments = 0, removals = 0, fog_calls = 0;
+float last_fog_range = 0.0f;
 void check(bool ok, const char* message) {
     std::printf("%s %s\n", ok ? "PASS" : "FAIL", message);
     failures += !ok;
 }
-uint32_t pay(void*, int64_t*, uint32_t, uint32_t, void*) { ++payments; return 9; }
-kiln_rules_creative::Result12* remove_items(kiln_rules_creative::Result12* out, void*, uint32_t, uint32_t, uint64_t, uint32_t) {
+uint32_t pay(void*, void*, uint32_t, uint32_t, void*) { ++payments; return 9; }
+void* remove_items(void* out_raw, void*, uint32_t, uint32_t, uint64_t, uint32_t) {
+    auto* out = static_cast<kiln_rules_creative::Result12*>(out_raw);
     ++removals; out->error = 1; out->value = 1; return out;
 }
-void fog(void*, const float*, float range) {
+KilnResult fog_fault(void*, const void*, float range) {
     ++fog_calls;
-    if (range > 120) throw 1; // widened discovery can fault while the game's original range still works
+    last_fog_range = range;
+    if (range > 120) return KILN_GF_ERR_FAULTED;
+    return KILN_OK;
 }
-void fog_record(void*, const float*, float) { ++fog_calls; }
+void fog_record(void*, const void*, float range) {
+    ++fog_calls;
+    last_fog_range = range;
+}
 
 // kiln.flame and a game API with no symbols, for the Creative Mode check
 bool flame_on = false;
@@ -47,7 +57,9 @@ const KilnFlameApi flame_table_old = {{offsetof(KilnFlameApi, symbols), KILN_FLA
 const KilnFlameApi* flame_published_table = &flame_table;
 bool flame_published = true;
 const void* KILN_CALL api_service(KilnStr name, uint32_t) {
-    return flame_published && std::string(name.ptr, name.len) == KILN_FLAME_SERVICE ? flame_published_table : nullptr;
+    const std::string_view s(name.ptr, name.len);
+    if (s == KILN_GATE_FUNCTIONS_SERVICE) return g_gf.table();
+    return flame_published && s == KILN_FLAME_SERVICE ? flame_published_table : nullptr;
 }
 uint32_t KILN_CALL api_side() { return KILN_SIDE_CLIENT; }
 // the features and symbols this build "has" (empty: none)
@@ -70,6 +82,40 @@ KilnResult KILN_CALL api_constant(KilnStr, int64_t*) { return KILN_ERR_NOT_FOUND
 
 int main() {
     namespace c = kiln_rules_creative;
+    namespace gf = kiln::gate::functions;
+    bool use_test_symbols = true;
+    g_gf.side = KILN_SIDE_CLIENT;
+    g_gf.custom_resolve = [&](std::string_view name, uintptr_t* out) {
+        if (use_test_symbols) {
+            if (name == "rules/RecipePayAlt") { *out = 0x3000; return true; }
+            if (name == "items/InventoryRemoveItems") { *out = 0x3100; return true; }
+            if (name == "rules/client.FogDiscover") { *out = 0x3200; return true; }
+            if (name == "rules/InventoryPay") { *out = 0x3300; return true; }
+        }
+        return api_symbol(KilnStr{name.data(), name.size()}, out) == KILN_OK;
+    };
+    g_gf.rebuild();
+    g_fake_alt = gf::rules::recipePayAlt::set_fake(&pay);
+    g_fake_remove = gf::items::inventoryRemoveItems::set_fake(&remove_items);
+    g_fake_fog = gf::rules::fogDiscover::set_fake(&fog_record);
+    auto bind_test_hooks = [&] {
+        c::g_subs.alt = gf::rules::recipePayAlt::before(0, &c::hk_alt_before, 0, 0, "rules/RecipePayAlt");
+        c::g_subs.remove = gf::items::inventoryRemoveItems::before(0, &c::hk_remove_before, 0, 0, "items/InventoryRemoveItems");
+        c::g_subs.fog_after = gf::rules::fogDiscover::after(0, &c::hk_fog_after, 0, 0, "rules/client.FogDiscover");
+        c::g_subs.fog_before = gf::rules::fogDiscover::before(0, &c::hk_fog_before, 0, 0, "rules/client.FogDiscover");
+    };
+    bind_test_hooks();
+    auto call_alt = [](void* tx, void* costs, uint32_t owner, uint32_t mult, void* extra, uintptr_t caller) {
+        return gf::rules::recipePayAlt::invoke_for_test(tx, costs, owner, mult, extra, caller).value;
+    };
+    auto call_remove = [](c::Result12* out, void* tx, uint32_t owner, uint32_t item, uint64_t a5, uint32_t count, uintptr_t caller) {
+        return static_cast<c::Result12*>(
+            gf::items::inventoryRemoveItems::invoke_for_test(out, tx, owner, item, a5, count, caller).value);
+    };
+    auto call_fog_hook = [](void* fow, const float* pos, float range) {
+        gf::rules::fogDiscover::invoke_for_test(fow, pos, range);
+    };
+
     auto rules = kDefault;
     rules.flags = KILN_RULES_FREE_CRAFTING | KILN_RULES_KEEP_CONSUMABLES;
     store(g_players[3], &rules);
@@ -80,7 +126,6 @@ int main() {
     uint8_t before[sizeof tx];
     std::memcpy(before, tx, sizeof tx);
     c::g_recipe_ret = 100;
-    c::h_alt.target = reinterpret_cast<void*>(&pay);
     check(c::pay_free(100, tx, 3), "only the recipe payment by its authorized inventory owner is free");
     check(!storage_payment_free(400, 400, 3, 3), "free crafting alone never makes a storage upgrade free");
     check(!c::pay_free(101, tx, 3) && !c::pay_free(100, tx, 4) && !c::pay_free(100, tx, 2000),
@@ -90,13 +135,10 @@ int main() {
     actor = 2000;
     check(!c::pay_free(100, tx, 2000), "an autonomous station still pays");
     actor = 3;
-    kiln::test::caller = 107;
-    check(c::hk_alt(tx, nullptr, 3, 10, nullptr) == 0, "flagged recipe payer accepts its exact recipe call");
-    kiln::test::caller = 108;
-    check(c::hk_alt(tx, nullptr, 3, 1, nullptr) == 9, "flagged recipe payer refuses unrelated return addresses");
+    check(call_alt(tx, nullptr, 3, 10, nullptr, 107) == 0, "flagged recipe payer accepts its exact recipe call");
+    check(call_alt(tx, nullptr, 3, 1, nullptr, 108) == 9, "flagged recipe payer refuses unrelated return addresses");
     c::g_recipe_ret = 0;
-    kiln::test::caller = 7;
-    check(c::hk_alt(tx, nullptr, 3, 1, nullptr) == 9 && !c::pay_free(100, tx, 3),
+    check(call_alt(tx, nullptr, 3, 1, nullptr, 7) == 9 && !c::pay_free(100, tx, 3),
           "a missing recipe call disables both waivers");
     check(payments == 2, "both refused alternate payments ran the original payer exactly once");
     check(std::memcmp(before, tx, sizeof tx) == 0, "waivers never queue removals or outputs, including multi-craft payments");
@@ -106,28 +148,22 @@ int main() {
     check(!c::pay_free(100, tx, 3), "revoking free crafting takes effect on the next repeated craft");
     store(g_players[3], &rules);
 
-    c::h_remove.target = reinterpret_cast<void*>(&remove_items);
     c::g_ammo_ret = 200;
     c::g_cost_ret = 300;
     c::g_buff_ret = 250;  // food and potions: ApplyBuffEvent's consume
     c::Result12 out{};
     for (auto ret : {uintptr_t{200}, uintptr_t{300}, uintptr_t{250}}) {
-        kiln::test::caller = ret;
         out = {1, {}, 1, 1};
-        check(c::hk_remove(&out, tx, 3, 7, uint64_t{8}, 1) == &out && out.error == 0 && out.zero == 0 && out.value == 0,
+        check(call_remove(&out, tx, 3, 7, uint64_t{8}, 1, ret) == &out && out.error == 0 && out.zero == 0 && out.value == 0,
               "each consume site returns success with no removal for the rule's player");
     }
-    kiln::test::caller = 201;
-    check(c::hk_remove(&out, tx, 3, 7, uint64_t{8}, 1)->error == 1, "other inventory-removal callers still remove items");
-    kiln::test::caller = 251;
-    check(c::hk_remove(&out, tx, 3, 7, uint64_t{8}, 1)->error == 1, "buff application outside the exact consume call cannot borrow a waiver");
-    kiln::test::caller = 250;
-    check(c::hk_remove(&out, tx, 4, 7, uint64_t{8}, 1)->error == 1, "food consumed by another player is still removed");
-    kiln::test::caller = 200;
-    check(c::hk_remove(&out, tx, 4, 7, uint64_t{8}, 1)->error == 1, "consumption by another player still removes items");
-    check(c::hk_remove(&out, tx, 3, 7, uint64_t{8}, 2)->error == 1, "consume waiver requires the pinned one-item removal");
+    check(call_remove(&out, tx, 3, 7, uint64_t{8}, 1, 201)->error == 1, "other inventory-removal callers still remove items");
+    check(call_remove(&out, tx, 3, 7, uint64_t{8}, 1, 251)->error == 1, "buff application outside the exact consume call cannot borrow a waiver");
+    check(call_remove(&out, tx, 4, 7, uint64_t{8}, 1, 250)->error == 1, "food consumed by another player is still removed");
+    check(call_remove(&out, tx, 4, 7, uint64_t{8}, 1, 200)->error == 1, "consumption by another player still removes items");
+    check(call_remove(&out, tx, 3, 7, uint64_t{8}, 2, 200)->error == 1, "consume waiver requires the pinned one-item removal");
     store(g_players[3], nullptr);
-    check(c::hk_remove(&out, tx, 3, 7, uint64_t{8}, 1)->error == 1, "revoking kept consumables takes effect immediately");
+    check(call_remove(&out, tx, 3, 7, uint64_t{8}, 1, 200)->error == 1, "revoking kept consumables takes effect immediately");
     check(removals == 6, "unrelated removals ran the game's path exactly once each");
     check(std::memcmp(before, tx, sizeof tx) == 0, "kept consumables queue neither removals nor duplicate replacement items");
 
@@ -142,9 +178,8 @@ int main() {
     {
         // ... and the other way round: the local player's rule (a guest's game told by its server, or edited) never makes
         // a real craft free. The server world's payment reads only the server's rules for the transaction's operator.
-        kiln::test::caller = 107;
         const int paid = payments;
-        check(!c::pay_free(100, tx, 3) && c::hk_alt(tx, nullptr, 3, 1, nullptr) == 9 && payments == paid + 1,
+        check(!c::pay_free(100, tx, 3) && call_alt(tx, nullptr, 3, 1, nullptr, 107) == 9 && payments == paid + 1,
               "a local FREE_CRAFTING without the server's rule leaves both real recipe payments to the game");
     }
     {
@@ -168,41 +203,57 @@ int main() {
     store(g_local, nullptr);
     check(!kiln_rules_free_crafting_preview(0), "revoking the local rule gives the dry run back to the game at once");
 
-    c::h_fog.target = reinterpret_cast<void*>(&fog);
     c::g_map_mode = KILN_RULES_MAP_RADIUS;
     c::g_map_radius = 200;
-    bool fault = false;
-    try { c::hk_fog(nullptr, nullptr, 120); } catch (...) { fault = true; }
-    check(!fault && fog_calls == 2, "a widened discovery fault falls back to the game's original range");
+    last_fog_range = 0.0f;
+    const auto map_before = c::S.map.load();
+    call_fog_hook(nullptr, nullptr, 120);
+    check(last_fog_range == 400.0f && c::S.map.load() == map_before + 1, "radius mode widens the fog discovery range");
     c::g_sweep_fow = c::g_done_fow = tx;
     c::reset_map();
     check(c::g_map_mode == KILN_RULES_MAP_DEFAULT && !c::g_sweep_fow && !c::g_done_fow,
           "world lifecycle clears the map mode and sweep identity even if the next world reuses the address");
-    c::h_fog.target = reinterpret_cast<void*>(&fog_record);
     c::g_map_mode = KILN_RULES_MAP_WHOLE;
     float map[2] = {10240, 10240};
     bool bounded = true;
     for (int frame = 0; frame < 120; ++frame) {
         const auto was = fog_calls;
-        c::hk_fog(map, nullptr, 120);
+        call_fog_hook(map, nullptr, 120);
         bounded &= fog_calls - was <= 1 + creative_math::kSweepPerFrame;
     }
     check(bounded && c::g_done_fow == map, "the whole map completes with at most four added discover calls per frame");
     const auto was = fog_calls;
-    c::hk_fog(map, nullptr, 120);
+    call_fog_hook(map, nullptr, 120);
     check(fog_calls == was + 1, "a completed sweep adds no more discovery work");
+    c::reset_map();
+    c::g_map_mode = KILN_RULES_MAP_WHOLE;
+    g_fake_fog = gf::rules::fogDiscover::set_fake(&fog_fault);
+    const auto faults_sweep = c::S.faults.load();
+    call_fog_hook(map, nullptr, 120);
+    check(c::S.faults == faults_sweep + 1 && c::g_done_fow == map, "a faulting sweep call disables the sweep and counts");
+    g_fake_fog = gf::rules::fogDiscover::set_fake(&fog_record);
     c::reset_map();
     c::g_map_mode = KILN_RULES_MAP_WHOLE;
     map[0] = 0;
     const auto faults = c::S.faults.load();
-    c::hk_fog(map, nullptr, 120);
+    call_fog_hook(map, nullptr, 120);
     check(c::S.faults == faults + 1 && c::g_done_fow == map, "an unknown map layout disables the sweep for that object");
     c::g_hooks = KILN_RULES_HOOK_CRAFT | KILN_RULES_HOOK_CONSUME;
     c::pay_hook_failed();
-    check(c::g_hooks == KILN_RULES_HOOK_CONSUME && !c::h_alt && !c::pay_free(100, tx, 3),
+    check(c::g_hooks == KILN_RULES_HOOK_CONSUME && !c::g_subs.alt && !c::pay_free(100, tx, 3),
           "failure to install the shared payer disables both recipe waivers while leaving consumption available");
 
+    g_fake_alt.reset();
+    g_fake_remove.reset();
+    g_fake_fog.reset();
+    c::g_subs.alt.reset();
+    c::g_subs.remove.reset();
+    c::g_subs.fog_before.reset();
+    c::g_subs.fog_after.reset();
+    use_test_symbols = false;
+    g_gf.rebuild();
     KilnApi api{};
+    api.size = sizeof api;
     api.service = &api_service;
     api.side = &api_side;
     api.feature = &api_feature;
@@ -222,15 +273,15 @@ int main() {
         features_on = ",rules.craft_ui,stations.craft_ui,";
         symbols_on = ",rules/client.CraftableAmount,";
         items_loaded = true;
-        const int attempts = kiln::test::attempts;
+        const int attempts = g_gf.attempts.load();
         off.clear();
         check(c::install(&api, 0, off) == KILN_RULES_HOOK_CRAFT_UI && off.find("craft buttons") == std::string::npos,
               "with kiln-items' dry run the craft buttons are on");
-        check(kiln::test::attempts == attempts, "nothing is hooked for the craft buttons (the menu's status cache is left alone)");
+        check(g_gf.attempts.load() == attempts, "nothing is hooked for the craft buttons (the menu's status cache is left alone)");
         items_loaded = false;
         off.clear();
         check(c::install(&api, 0, off) == 0 && off.find("craft buttons (stations.craft_ui)") != std::string::npos &&
-                  kiln::test::attempts == attempts,
+                  g_gf.attempts.load() == attempts,
               "without kiln-items' bridge the craft buttons are off and say why; the status cache is still not hooked");
         items_loaded = true;
         features_on = ",rules.craft_ui,";
@@ -273,17 +324,29 @@ int main() {
         flame_on = false;
         c::g_flame = true;  // as the checks above left it: Creative Mode seen running
     }
+    g_fake_alt.reset();
+    g_fake_remove.reset();
+    g_fake_fog.reset();
+    c::g_subs.alt.reset();
+    c::g_subs.remove.reset();
+    c::g_subs.fog_before.reset();
+    c::g_subs.fog_after.reset();
+    use_test_symbols = true;
+    g_gf.rebuild();
+    g_fake_alt = gf::rules::recipePayAlt::set_fake(&pay);
+    g_fake_remove = gf::items::inventoryRemoveItems::set_fake(&remove_items);
+    g_fake_fog = gf::rules::fogDiscover::set_fake(&fog_record);
+    bind_test_hooks();
     store(g_players[3], &rules);
     c::g_recipe_ret = 100;
     check(!c::pay_free(100, tx, 3), "late Creative Mode disables an already installed recipe waiver");
     const int old_removals = removals;
-    kiln::test::caller = 250;
-    check(c::hk_remove(&out, tx, 3, 7, uint64_t{8}, 1)->error == 1 && removals == old_removals + 1,
+    check(call_remove(&out, tx, 3, 7, uint64_t{8}, 1, 250)->error == 1 && removals == old_removals + 1,
           "late Creative Mode makes installed food hooks call the original exactly once");
     store(g_local, &rules);
     check(!kiln_rules_free_crafting_preview(1), "late Creative Mode gives the crafting menu's dry run back to the game");
     const int old_fog = fog_calls;
-    c::hk_fog(map, nullptr, 120);
+    call_fog_hook(map, nullptr, 120);
     check(fog_calls == old_fog + 1, "late Creative Mode disables installed map widening and sweeps");
     struct { uint64_t prefix; uint64_t canary; } short_status{8, 0x12345678};
     check(c::creative_status(reinterpret_cast<KilnRulesCreative*>(&short_status)) == KILN_OK && short_status.canary == 0x12345678,

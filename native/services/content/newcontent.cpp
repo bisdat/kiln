@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder definitions (the items and recipes entries' back-end: registry AddLike lowers into nc_define, and NewContent.Register, data packs' and blocks' items and recipes are registry entries too, registry_entries.h)
+// gate: raw-function data global content/UiApp for crafting menu configuration
 // kiln.content: new items and recipes (Forge's DeferredRegister) on the server and in the game client.
 //
 // A definition names a fixed GUID (id = FNV-1a over its 16 bytes, as the game computes ItemId / RecipeId), a base
@@ -70,8 +71,10 @@
 #include "services/kiln_assets.h"
 #include "services/kiln_caps.h"  // the row content.text
 #include "services/kiln_client_game_input.h"  // null-item: released attacks while the held item is one this game lacks
+#include "game_functions/content.g.h"
+#include "game_functions/core.g.h"
+#include "services/kiln_hooks.h"
 #include "services/kiln_ui.h"  // kiln.craftmenu (the crafting menu extension point, implemented here)
-#include "kiln_hook.hpp"
 
 namespace kc {
 void set_kitbash_mod(const std::string* mod);  // refs.cpp
@@ -105,6 +108,28 @@ const KilnAssetsApi* assets_api() {  // also used by refs.cpp
 
 
 namespace {
+namespace gf = kiln::gate::functions;
+struct NcSubs {
+    gf::Subscription loot_items;
+    gf::Subscription menu;
+    gf::Subscription reg_singleton;
+    gf::Subscription item_update;
+    gf::Subscription item_find;
+    gf::Subscription loca_lookup;
+    gf::Subscription loca_record;
+    gf::Subscription ui_tex;
+    gf::Subscription recipe_all;
+    gf::Subscription item_shown;
+    gf::Subscription shown_tooltip;
+    gf::Subscription shown_presentation;
+};
+NcSubs& nc_subs() {
+    static auto* s = new NcSubs;
+    return *s;
+}
+thread_local bool t_itemfind_bypass = false;
+thread_local bool t_loca_bypass = false;
+
 std::atomic<std::shared_ptr<const registry::Visibility>> g_visibility{std::make_shared<const registry::Visibility>()};
 registry::FilterIo filter_io() { return {&rd, &near_alloc}; }
 // New item id -> its root base (the game item at the end of its BaseOn chain), recorded when a clone is built and read by the
@@ -116,7 +141,6 @@ struct NcEngine {
     bool on = false;  // content.new
     int64_t ws_map = 0, ws_stride = 0, ws_count = 0, ws_max = 0;
     bool loca = false, uitex = false, recipe_ui = false;
-    uintptr_t loca_fn = 0, uitex_fn = 0, recipe_all_fn = 0;
     int64_t loca_special = 0x18, uitex_type = 0x10, all_array = 8;
     bool ui_refresh = false;
     bool menu = false;  // content.recipe_menu: the crafting menu's per-workshop category lists (client)
@@ -124,7 +148,6 @@ struct NcEngine {
     int64_t app_config = 0, menu_ws = 0, cat_stride = 0x38, cat_subs = 0x30, sub_stride = 0x28, sub_recipes = 0x20;
     int64_t ui_version = 0;  // G38UiPlayData: the knowledge version unlocked_recipes_ui compares (u32)
     bool loot = false;       // content.loot_new: the random-loot candidate getter (LootItems) is hooked
-    uintptr_t loot_items_fn = 0;
     int64_t lootreg_data = 0x38, loot_items = 0x14;
     // content.shown_self*: the game's shown-item swap (client): the item view helper, the tooltip, the presentation constructor
     bool shown = false, shown_tooltip = false, shown_presentation = false;
@@ -2348,7 +2371,6 @@ struct LootSpan {
     uintptr_t data;
     uint64_t count;
 };
-kiln::RawHook g_lootitems_hook;
 struct LootCache {
     uintptr_t src = 0;
     uint64_t count = 0, gen = ~0ull;
@@ -2359,14 +2381,16 @@ struct LootCache {
 
 std::atomic<uint64_t> g_loot_calls{0}, g_loot_extended{0};  // rolls that read the candidates / got the new items
 
-LootSpan* __fastcall hk_lootitems(LootSpan* out, uintptr_t lreg) {
-    LootSpan* r = g_lootitems_hook.call<LootSpan*>(out, lreg);
+void on_lootitems_after(gf::content::lootItems::AfterEvent& ev) {
+    if (ev.cancelled()) return;
+    auto* r = static_cast<LootSpan*>(ev.result());
+    const uintptr_t lreg = reinterpret_cast<uintptr_t>(ev.lootRegistry);
     g_loot_calls.fetch_add(1, std::memory_order_relaxed);
-    if (!r || !r->data || !r->count || !LL.ok) return r;
+    if (!r || !r->data || !r->count || !LL.ok) return;
     std::lock_guard lock(g_loot_mu);
     const auto visibility = g_visibility.load();
     const std::vector<uintptr_t> extra = lreg == g_loot_reg ? g_loot_extra : std::vector<uintptr_t>{};
-    if (extra.empty() && visibility->loot.empty()) return r;
+    if (extra.empty() && visibility->loot.empty()) return;
     g_loot_extended.fetch_add(1, std::memory_order_relaxed);
     LootCache& c = g_loot_cache;
     if (c.src != r->data || c.count != r->count || c.gen != g_loot_gen || c.visibility != visibility->generation || (!c.ext && c.ext_count)) {
@@ -2375,14 +2399,13 @@ LootSpan* __fastcall hk_lootitems(LootSpan* out, uintptr_t lreg) {
         if (!filtered) {
             static bool said = false;
             if (!said) LOGW("registry: random loot view refused: %s; returning no candidates", why.c_str());
-            said = true; r->data = 0; r->count = 0; return r;
+            said = true; r->data = 0; r->count = 0; return;
         }
         c = LootCache{r->data, r->count, g_loot_gen, filtered->data, filtered->count, visibility->generation};
         LOGI("new content: random loot rolls see %zu item(s) after registry visibility", filtered->count);
     }
     r->data = c.ext;
     r->count = c.ext_count;
-    return r;
 }
 
 // Drop tables (DefaultInventoryResource, docs/re/content.md 8.4): the stack applier resolves `item` by id, so a new
@@ -3748,7 +3771,6 @@ int32_t shown_workshop(int32_t workshop, bool say) {
 }
 
 // The menu's category lookup (UI thread = main thread, while the crafting menu builds): the UI pointer is valid here.
-kiln::RawHook g_menu_hook;
 // kiln.stationmenus' pending hold: while a joined game waits for the server's menus (set_pending(1)), a mod's own workshop lists
 // nothing: the lookup is asked for a workshop id the menu's live list proves absent. The game's own workshops are not held.
 uint32_t menu_hold(int32_t workshop) {
@@ -3773,11 +3795,14 @@ uint32_t menu_hold(int32_t workshop) {
     return ml::hold_workshop(static_cast<uint32_t>(workshop), game, live, shown_workshop(workshop, false) != workshop);
 }
 
-uint64_t __fastcall hk_menu(void* lists, void* p2, int32_t workshop, uint8_t p4) {
-    cm_sync(shown_workshop(workshop, false));  // kiln.craftmenu: Kiln tabs / subcategories first, then the placement of new recipes
-    menu_sync(g_ws[KILN_WORLD_CLIENT]);        // and the stations' own menus
-    if (const uint32_t none = menu_hold(workshop)) return g_menu_hook.call<uint64_t>(lists, p2, static_cast<int32_t>(none), p4);
-    return g_menu_hook.call<uint64_t>(lists, p2, shown_workshop(workshop, true), p4);
+void on_menu_before(gf::content::craftMenuCategories::BeforeEvent& ev) {
+    cm_sync(shown_workshop(ev.workshop, false));  // kiln.craftmenu: Kiln tabs / subcategories first, then the placement of new recipes
+    menu_sync(g_ws[KILN_WORLD_CLIENT]);           // and the stations' own menus
+    if (const uint32_t none = menu_hold(ev.workshop)) {
+        ev.workshop = static_cast<int32_t>(none);
+        return;
+    }
+    ev.workshop = shown_workshop(ev.workshop, true);
 }
 
 void client_diag(uintptr_t world) {
@@ -3880,18 +3905,21 @@ void KILN_CALL on_client_pre(const KilnTickInfo* t, void*) {
 // (apply_armor: docs/re/content.md section 9). So a client world gets the definitions when its item registry finishes
 // loading, on the loading screen, whatever world came before it in this process. Each world has its own registry; the
 // binding comes from the game's own RegisterSingleton call, so a world at a reused address starts clean.
-kiln::RawHook g_regsingleton_hook, g_itemupdate_hook, g_itemfind_hook;
-// The continuations, called directly (a plain function pointer). ItemRegistryFind's handler calls through its hook
-// object instead (g_itemfind_hook.call): that hook goes in while the game runs, and install() publishes the continuation
-// before the detour is reachable, while a global assigned after install() returns would still be null for a job thread
-// that enters at once.
-using FourArgFn = uintptr_t(__fastcall*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t);
-FourArgFn g_itemupdate_orig = nullptr, g_regsingleton_orig = nullptr;
 int64_t g_kind_off = -1;                  // world + world.storage + storage.kind
 std::atomic<uintptr_t> g_early_world{0};  // the world being set up or running, of kind g_early_kind
 std::atomic<uintptr_t> g_early_ireg{0};   // its item registry
 bool g_early_test = false;                // <kiln>/data/content/early-test: the same path on a server world (labs)
 uint64_t g_first_step_ms[KILN_WORLD_KINDS] = {};
+
+uintptr_t call_itemfind_orig(uint32_t id, uintptr_t reg) {
+    struct Bypass {
+        bool prev;
+        Bypass() : prev(t_itemfind_bypass) { t_itemfind_bypass = true; }
+        ~Bypass() { t_itemfind_bypass = prev; }
+    } b;
+    const auto r = gf::content::itemRegistryFind::call(g_owner, id, reinterpret_cast<void*>(reg));
+    return r.ok() ? reinterpret_cast<uintptr_t>(r.value) : 0u;
+}
 
 // ---- ids this game does not know (client world only) ----
 // The server sends item ids, not definitions. A client that lacks a mod (or has not received a server's definitions
@@ -3905,7 +3933,7 @@ std::mutex g_unknown_mu;
 std::atomic<uintptr_t> g_unknown_reg{0};   // the registry whose misses are answered
 std::atomic<uintptr_t> g_unknown_tmpl{0};  // the clone copied per id
 uint32_t g_unknown_id = 0;                 // Kiln_Unknown_Item's own id
-uintptr_t g_itemfind_fn = 0;
+bool g_itemfind_resolved = false;
 bool g_itemfind_tried = false;             // installed (it stays until the process ends), or failed for good; a checked refusal is tried again
 constexpr uint32_t kUnknownProbe = 0x4B494C4E;  // the self-check's id ("KILN"), asked once per world; the null item's own id is kNullItemId
 
@@ -3997,7 +4025,7 @@ uintptr_t copy_source(uint32_t id, uintptr_t tmpl) {
     const Field* flags = L.item.find("flags");
     const uintptr_t reg = g_unknown_reg.load(std::memory_order_relaxed);
     if (!e || !e->root || !flags || !reg) return tmpl;
-    const uintptr_t base = g_itemfind_hook.call<uintptr_t>(e->root, reg);
+    const uintptr_t base = call_itemfind_orig(e->root, reg);
     uint32_t bits = 0;
     if (!base || !rd(base + flags->offset, &bits, std::min<size_t>(flags->bytes, 4)) || (bits & kToolNpcFlags)) return tmpl;
     return base;
@@ -4159,14 +4187,14 @@ void missing_prepare_body() {
     g_prep_last = now;
     g_prepare_wanted.store(false, std::memory_order_relaxed);
     const uintptr_t reg = g_unknown_reg.load(std::memory_order_acquire), tmpl = g_unknown_tmpl.load(std::memory_order_acquire);
-    if (!reg || !tmpl || !g_itemfind_hook) return;
+    if (!reg || !tmpl || !nc_subs().item_find.ok()) return;
     PhaseTimer pt(PH_MISSING);
     const IndexMap* index = g_missing_index.load(std::memory_order_acquire);
     const UnknownMap* asked = g_unknown.load(std::memory_order_acquire);
     // 1. the lacking set: an id of the index or one the game asked for, that this registry (asked as the game does) lacks
     std::vector<uint32_t> ids;
     const auto consider = [&](uint32_t id) {
-        if (id && id != kUnknownProbe && id != kNullItemId && !is_game_item(id) && !g_itemfind_hook.call<uintptr_t>(id, reg)) ids.push_back(id);
+        if (id && id != kUnknownProbe && id != kNullItemId && !is_game_item(id) && !call_itemfind_orig(id, reg)) ids.push_back(id);
     };
     if (index)
         for (const auto& [id, e] : *index) consider(id);
@@ -4232,14 +4260,17 @@ void missing_prepare_step() {
     input_sync();  // after the set: it follows the set's being empty or not
 }
 
-uintptr_t __fastcall hk_itemfind(uint32_t id, uintptr_t reg) {
-    // the hook object's continuation, published before the detour is reachable (a job thread may enter while install() runs)
-    const uintptr_t r = g_itemfind_hook.call<uintptr_t>(id, reg);
-    if (r || !id || reg != g_unknown_reg.load(std::memory_order_relaxed)) return r;
+void on_itemfind_after(gf::content::itemRegistryFind::AfterEvent& ev) {
+    if (t_itemfind_bypass || ev.cancelled()) return;
+    if (ev.result() || !ev.itemId || reinterpret_cast<uintptr_t>(ev.registry) != g_unknown_reg.load(std::memory_order_relaxed))
+        return;
     if (const UnknownMap* m = g_unknown.load(std::memory_order_acquire))
-        if (auto it = m->find(id); it != m->end()) return it->second;
-    if (is_game_item(id)) return 0;  // the game's own item outside its registry: NULL, as without Kiln
-    return unknown_make(id);
+        if (auto it = m->find(ev.itemId); it != m->end()) {
+            ev.set_result(reinterpret_cast<void*>(it->second));
+            return;
+        }
+    if (is_game_item(ev.itemId)) return;  // the game's own item outside its registry: NULL, as without Kiln
+    if (const uintptr_t p = unknown_make(ev.itemId)) ev.set_result(reinterpret_cast<void*>(p));
 }
 
 // ---- the item lookup hook, on first need (GitHub issue 39) ----
@@ -4267,26 +4298,20 @@ size_t mod_items() {
     return n;
 }
 
-void itemfind_place(KilnRegisters&) {}  // the checked placer's mid link: it only places the detour, then goes
-
 enum class FindInstall { ok, unchecked, failed };  // unchecked: the checked install was refused, nothing was written
 
 FindInstall itemfind_install(bool world_runs, std::string* why) {
     static const char kLabel[] = "content/ItemRegistryFind";
-    const auto raw = [&] {
-        if (g_itemfind_hook.install(g_api, g_owner, g_itemfind_fn, reinterpret_cast<void*>(&hk_itemfind), kLabel)) return true;
-        *why = g_itemfind_hook.error() ? g_itemfind_hook.error() : "kiln.hooks refused the hook";
-        return false;
-    };
-    if (!world_runs) return raw() ? FindInstall::ok : FindInstall::failed;
-    kiln::MidHook2 placer;
-    if (!placer.install_checked(g_api, g_owner, g_itemfind_fn, &itemfind_place, kLabel)) {
-        *why = placer.error() ? placer.error() : "the checked installation was refused";
+    const uint32_t flags = world_runs ? KILN_GF_SUB_CHECKED : 0u;
+    nc_subs().item_find = gf::content::itemRegistryFind::after(g_owner, &on_itemfind_after, 0, flags, kLabel);
+    if (nc_subs().item_find.ok()) return FindInstall::ok;
+    const KilnResult rc = nc_subs().item_find.status();
+    if (world_runs && rc == KILN_HOOKS_ERR_UNCHECKED) {
+        *why = "the checked installation was refused";
         return FindInstall::unchecked;
     }
-    const bool ok = raw();  // the target has its detour now: the link joins its chain without writing a game byte
-    placer.revoke();
-    return ok ? FindInstall::ok : FindInstall::failed;
+    *why = "kiln.gate.functions refused the hook (rc " + std::to_string(rc) + ")";
+    return FindInstall::failed;
 }
 
 // The client world's registry is complete (unknown_enable): whether the lookup is hooked for it, installing it on first
@@ -4295,16 +4320,16 @@ bool itemfind_hooked(WorldState& ws) {
     if (g_no_answers) return false;  // <kiln>/data/content/no-unknown-items: the null item stays defined, nothing answers with it
     const char* w = wname(g_early_kind);
     if (ws.find_decided) {
-        if (!g_itemfind_hook && !ws.find_late_said && mod_items() > ws.find_items) {
+        if (!nc_subs().item_find.ok() && !ws.find_late_said && mod_items() > ws.find_items) {
             ws.find_late_said = true;
             LOGI("new content: %s world: an item was defined while this world runs and the game's item lookup is not hooked: "
                  "its Missing mod item placeholder starts with the next world", w);
         }
-        return static_cast<bool>(g_itemfind_hook);
+        return nc_subs().item_find.ok();
     }
     ws.find_decided = true;
     const size_t items = ws.find_items = mod_items();
-    if (g_itemfind_hook) {
+    if (nc_subs().item_find.ok()) {
         LOGI("new content: %s world: the game's item lookup is hooked (%s)", w,
              g_early_test ? "at boot: <kiln>/data/content/early-test" : "since an earlier world of this game");
         return true;
@@ -4349,7 +4374,7 @@ bool itemfind_hooked(WorldState& ws) {
 
 // The registry is complete here: every item of the game's registry is in it, so a miss is an item outside it.
 void unknown_enable(WorldState& ws) {
-    if (g_no_answers || !g_unknown_id || !g_itemfind_fn) return;  // no answers: no-unknown-items, no symbol, or the template was refused
+    if (g_no_answers || !g_unknown_id || !g_itemfind_resolved) return;  // no answers: no-unknown-items, no symbol, or the template was refused
     const auto it = ws.items.find(g_unknown_id);
     if (it == ws.items.end()) return;
     if (!itemfind_hooked(ws) || g_unknown_reg.load() == ws.ireg) return;
@@ -4360,9 +4385,9 @@ void unknown_enable(WorldState& ws) {
         g_unknown.store(nullptr, std::memory_order_release);
     }
     g_unknown_reg.store(ws.ireg);
-    const auto find = reinterpret_cast<uintptr_t(__fastcall*)(uint32_t, uintptr_t)>(g_itemfind_fn);  // the hooked entry
     uint32_t back = 0;
-    const uintptr_t got = find(kUnknownProbe, ws.ireg);
+    const auto got_r = gf::content::itemRegistryFind::call(g_owner, kUnknownProbe, reinterpret_cast<void*>(ws.ireg));
+    const uintptr_t got = got_r.ok() ? reinterpret_cast<uintptr_t>(got_r.value) : 0u;
     if (got) rdv(got + L.i_id, back);
     if (back != kUnknownProbe) {
         LOGW("new content: the self-check of unknown item ids failed (lookup = %p); an unknown id stays NULL", reinterpret_cast<void*>(got));
@@ -4380,15 +4405,19 @@ void unknown_enable(WorldState& ws) {
     size_t outside = 0;
     uint32_t sample = 0;
     for (uint32_t id : game)
-        if (!g_itemfind_hook.call<uintptr_t>(id, ws.ireg) && (++outside, !sample || id < sample)) sample = id;
+        if (!call_itemfind_orig(id, ws.ireg) && (++outside, !sample || id < sample)) sample = id;
     if (!outside)
         LOGI("new content: all %zu keen::ItemInfo resources of the game are in this registry", game.size());
-    else if (const uintptr_t r = find(sample, ws.ireg); !r)
-        LOGI("new content: %zu of the game's %zu keen::ItemInfo resources are not in this registry; they stay NULL as in the game "
-             "(self-check with 0x%08x: ok)", outside, game.size(), sample);
-    else
-        LOGW("new content: the game's item 0x%08x is not in this registry and its lookup answered %p, not NULL as in the game",
-             sample, reinterpret_cast<void*>(r));
+    else {
+        const auto sr = gf::content::itemRegistryFind::call(g_owner, sample, reinterpret_cast<void*>(ws.ireg));
+        const uintptr_t r = sr.ok() ? reinterpret_cast<uintptr_t>(sr.value) : 0u;
+        if (!r)
+            LOGI("new content: %zu of the game's %zu keen::ItemInfo resources are not in this registry; they stay NULL as in the game "
+                 "(self-check with 0x%08x: ok)", outside, game.size(), sample);
+        else
+            LOGW("new content: the game's item 0x%08x is not in this registry and its lookup answered %p, not NULL as in the game",
+                 sample, reinterpret_cast<void*>(r));
+    }
 }
 
 bool g_in_update_hook = false;  // early_sync is on the stack (the registry's thread)
@@ -4430,9 +4459,12 @@ void early_bind(uintptr_t world, uintptr_t ireg) {
          wname(g_early_kind), reinterpret_cast<void*>(world), si.sessions[g_early_kind] + 1, reinterpret_cast<void*>(ireg));
 }
 
-uintptr_t __fastcall hk_regsingleton(uintptr_t world, uintptr_t name, uintptr_t object, uintptr_t options) {
-    const uintptr_t r = g_regsingleton_orig(world, name, object, options);
-    if (!(r & 0xFF) || !world || !object) return r;
+void on_regsingleton_after(gf::core::registerSingleton::AfterEvent& ev) {
+    if (ev.cancelled()) return;
+    const uintptr_t world = reinterpret_cast<uintptr_t>(ev.world);
+    const uintptr_t name = reinterpret_cast<uintptr_t>(ev.name);
+    const uintptr_t object = reinterpret_cast<uintptr_t>(ev.object);
+    if (!(ev.result() & 0xFF) || !world || !object) return;
     struct GameStr {
         const char* ptr;
         uint64_t len;
@@ -4441,14 +4473,13 @@ uintptr_t __fastcall hk_regsingleton(uintptr_t world, uintptr_t name, uintptr_t 
     char text[sizeof kItem] = {};
     if (!rd(name, &s, sizeof s) || s.len != sizeof kItem - 1 || !rd(reinterpret_cast<uintptr_t>(s.ptr), text, sizeof kItem - 1) ||
         std::memcmp(text, kItem, sizeof kItem - 1) != 0)
-        return r;
+        return;
     // Any world's new registry: at the old client registry's address (the allocator reuses it, a hosted server world first
     // of all) its misses are not ours to answer.
     uintptr_t expected = object;
     if (g_unknown_reg.compare_exchange_strong(expected, 0)) missing_reset(false);
     uint8_t kind = 0xFF;
     if (rdv(world + g_kind_off, kind) && kind == g_early_kind) early_bind(world, object);
-    return r;
 }
 
 void early_sync() {
@@ -4479,10 +4510,9 @@ void early_sync_guarded() {
 }
 
 // Every frame of every registry (the client world's, the hosted server world's, the game's menu one): one compare.
-uintptr_t __fastcall hk_itemupdate(uintptr_t ireg, uintptr_t a, uintptr_t b, uintptr_t c) {
-    const uintptr_t r = g_itemupdate_orig(ireg, a, b, c);
-    if (ireg == g_early_ireg.load(std::memory_order_relaxed)) early_sync_guarded();
-    return r;
+void on_itemupdate_after(gf::content::itemRegistryUpdate::AfterEvent& ev) {
+    if (ev.cancelled()) return;
+    if (reinterpret_cast<uintptr_t>(ev.registry) == g_early_ireg.load(std::memory_order_relaxed)) early_sync_guarded();
 }
 
 // A world's first step, before its first Pre. Last chance for the prediction world's first step, and the log line.
@@ -4518,7 +4548,7 @@ void KILN_CALL on_world(const KilnWorldEvent* ev, void*) {
         if (ev->kind == g_early_kind) {
             // the world is still intact and its teardown may ask: unknown ids stay answered until a new registry appears
             // (hk_regsingleton); without that hook nothing would ever stop answering at this address
-            if (!g_regsingleton_hook) g_unknown_reg.store(0);
+            if (!nc_subs().reg_singleton.ok()) g_unknown_reg.store(0);
             missing_reset(true);  // nothing is lacking in a world that is gone, and its server's index goes with it
             input_sync();         // and nothing is held back in the input
             g_early_ireg.store(0);
@@ -4542,8 +4572,6 @@ void KILN_CALL on_world(const KilnWorldEvent* ev, void*) {
 }
 
 // ============================================================================================= client hooks ====
-kiln::RawHook g_loca_hook, g_locarec_hook, g_uitex_hook, g_all_hook;
-
 struct LocaRecResult {  // the game's Result<const LocaTagResource*>
     uint8_t error;
     uint8_t pad[3];
@@ -4554,17 +4582,17 @@ struct LocaRecResult {  // the game's Result<const LocaTagResource*>
 void note_pool(void* pool);  // game texts (below): the LocaPool the game looks its texts up in
 void lang_pool_seen(const void* pool);  // text languages (below): the row content.text_language once the pool is seen
 
-LocaRecResult* __fastcall hk_locarec(LocaRecResult* out, void* pool, uint32_t id) {
-    note_pool(pool);
-    if (id)
-        if (const TextView* t = text_for(id, pool); t && t->rec) {
+void on_locarec_before(gf::content::locaRecord::BeforeEvent& ev) {
+    note_pool(ev.pool);
+    if (ev.id)
+        if (const TextView* t = text_for(ev.id, ev.pool); t && t->rec) {
             g_loca_hits.fetch_add(1, std::memory_order_relaxed);
+            auto* out = static_cast<LocaRecResult*>(ev.out);
             out->error = 0;
             out->zero = 0;
             out->rec = t->rec;
-            return out;
+            ev.cancel(ev.out);
         }
-    return g_locarec_hook.call<LocaRecResult*>(out, pool, id);
 }
 
 struct LocaResult {  // the game's Result<StringView>
@@ -4575,24 +4603,25 @@ struct LocaResult {  // the game's Result<StringView>
     uint64_t len;
 };
 
-LocaResult* __fastcall hk_loca(LocaResult* out, void* pool, uint32_t id) {
+void on_loca_before(gf::content::locaLookup::BeforeEvent& ev) {
+    if (t_loca_bypass) return;
     g_loca_calls.fetch_add(1, std::memory_order_relaxed);
-    note_pool(pool);
+    note_pool(ev.pool);
     if (g_loca_trace.load(std::memory_order_relaxed)) {
         std::lock_guard lock(g_trace_mu);
-        if (g_trace_ids.size() < 4096 && std::find(g_trace_ids.begin(), g_trace_ids.end(), id) == g_trace_ids.end())
-            g_trace_ids.push_back(id);
+        if (g_trace_ids.size() < 4096 && std::find(g_trace_ids.begin(), g_trace_ids.end(), ev.id) == g_trace_ids.end())
+            g_trace_ids.push_back(ev.id);
     }
-    if (id)
-        if (const TextView* t = text_for(id, pool)) {
+    if (ev.id)
+        if (const TextView* t = text_for(ev.id, ev.pool)) {
             g_loca_hits.fetch_add(1, std::memory_order_relaxed);
+            auto* out = static_cast<LocaResult*>(ev.out);
             out->error = 0;
             out->zero = 0;
             out->text = t->p;
             out->len = t->n;
-            return out;
+            ev.cancel(ev.out);
         }
-    return g_loca_hook.call<LocaResult*>(out, pool, id);
 }
 
 // ============================================================================================= shown items =====
@@ -4600,8 +4629,6 @@ LocaResult* __fastcall hk_loca(LocaResult* out, void* pool, uint32_t id) {
 // building-tool flag as the tool the flag stands for, from the tool's id written into the code, in three places. A new item the
 // game would show as its root base (a copy of the Construction Hammer) is shown as itself there. Only the game's UI thread runs
 // these; g_shown_roots is read without a lock.
-kiln::RawHook g_shown_hook;
-kiln::MidHook2 g_shown_tooltip_hook, g_shown_presentation_hook;
 std::atomic<uint64_t> g_shown_fixed{0};  // answers changed (diagnostics: content's status line)
 
 bool shown_read_id(uint64_t p, uint32_t* out) { return rd(static_cast<uintptr_t>(p), out, 4); }
@@ -4615,26 +4642,27 @@ void item_shown_after(shown::Identity* out, const uint8_t* item) {
     if (shown::fix_identity(g_shown_roots, id, out)) g_shown_fixed.fetch_add(1, std::memory_order_relaxed);
 }
 
-shown::Identity* __fastcall hk_item_shown(shown::Identity* out, const uint8_t* item) {
-    shown::Identity* r = g_shown_hook.call<shown::Identity*>(out, item);
-    item_shown_after(r, item);
-    return r;
+void on_item_shown_after(gf::content::itemShown::AfterEvent& ev) {
+    if (ev.cancelled()) return;
+    item_shown_after(static_cast<shown::Identity*>(ev.result()), static_cast<const uint8_t*>(ev.item));
 }
 
 // content/ItemShownTooltip: the tooltip after its tool lookup, at the store before `test rsi, rsi`: rsi the ItemInfo looked up
 // for the tool (or null), r14 the item's (sigdb's pattern pins both, and the site's own id compare at +0).
-void hk_shown_tooltip(KilnRegisters& r) {
-    const uint64_t to = shown::fix_shown(g_shown_roots, r.rsi, r.r14, &shown_read_id);
-    if (to != r.rsi) g_shown_fixed.fetch_add(1, std::memory_order_relaxed);
-    r.rsi = static_cast<uintptr_t>(to);
+void on_shown_tooltip(gf::content::itemTooltip::tap_shownTool::ModifyEvent& ev) {
+    const uint64_t cur = reinterpret_cast<uintptr_t>(ev.toolItemInfo);
+    const uint64_t to = shown::fix_shown(g_shown_roots, cur, reinterpret_cast<uintptr_t>(ev.itemInfo), &shown_read_id);
+    if (to != cur) g_shown_fixed.fetch_add(1, std::memory_order_relaxed);
+    ev.toolItemInfo = reinterpret_cast<void*>(static_cast<uintptr_t>(to));
 }
 
 // content/ItemShownPresentation: the item presentation constructor (tools/MaterialPreview) after its tool lookup, at the store
 // before `test rdi, rdi`: rdi the ItemInfo looked up for the tool (or null), rsi the item's.
-void hk_shown_presentation(KilnRegisters& r) {
-    const uint64_t to = shown::fix_shown(g_shown_roots, r.rdi, r.rsi, &shown_read_id);
-    if (to != r.rdi) g_shown_fixed.fetch_add(1, std::memory_order_relaxed);
-    r.rdi = static_cast<uintptr_t>(to);
+void on_shown_presentation(gf::content::itemPresentation::tap_shownTool::ModifyEvent& ev) {
+    const uint64_t cur = reinterpret_cast<uintptr_t>(ev.toolItemInfo);
+    const uint64_t to = shown::fix_shown(g_shown_roots, cur, reinterpret_cast<uintptr_t>(ev.itemInfo), &shown_read_id);
+    if (to != cur) g_shown_fixed.fetch_add(1, std::memory_order_relaxed);
+    ev.toolItemInfo = reinterpret_cast<void*>(static_cast<uintptr_t>(to));
 }
 
 // ============================================================================================= game texts ======
@@ -4706,14 +4734,14 @@ uint32_t pool_language(const void* pool) {
     return lang;
 }
 
-// The game's lookup, guarded (no C++ objects in this frame: SEH).
+// The game's lookup, guarded through kiln.gate.functions with bypass of Kiln's own before hook.
 bool call_lookup(void* pool, uint32_t id, LocaResult* r) {
-    __try {
-        g_loca_hook.call<LocaResult*>(r, pool, id);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    struct Bypass {
+        bool prev;
+        Bypass() : prev(t_loca_bypass) { t_loca_bypass = true; }
+        ~Bypass() { t_loca_bypass = prev; }
+    } b;
+    return gf::content::locaLookup::call(g_owner, r, pool, id).ok();
 }
 
 // Boot (kiln_plugin_main, after nc_boot): the row, before any mod loads.
@@ -4893,12 +4921,11 @@ struct LocaView {  // the game's StringView: what the per-slot search (content/L
     const char* text;
     uint64_t len;
 };
-using SlotFindFn = bool(__fastcall*)(LocaView* out, void* slot, uint32_t tag);
 
 struct LocaTables {
     bool on = false;   // content.loca_tables resolved and the hooks of content.loca are in
     int64_t language = 0, fallback_language = 0, selected_slot = 0, fallback_slot = 0, slot_table = 0;
-    uintptr_t slot_find = 0;
+    bool has_slot_find = false;
     uint32_t reason = KILN_CAP_REASON_SYMBOL_MISSING;
     std::string why = "needs content.loca_tables: the game's text pool layout did not resolve on this build";
 } LT;
@@ -4999,16 +5026,6 @@ void lang_pool_seen(const void* pool) {
     if (state != KILN_CAP_AVAILABLE) LOGW("new content: %s", why.c_str());
 }
 
-// Guarded calls into the game (no C++ objects in these frames: SEH).
-bool call_slot_find(uintptr_t fn, void* slot, uint32_t tag, LocaView* out, bool* found) {
-    __try {
-        *found = reinterpret_cast<SlotFindFn>(fn)(out, slot, tag);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
 bool copy_text(const char* p, uint64_t n, std::string* out) {
     if (!p || !n || n > kMaxName) return false;
     std::string s(static_cast<size_t>(n), '\0');
@@ -5042,11 +5059,11 @@ int shown_text(void* pool, uint32_t tag, std::string* out) {
 // A tag's text in the fallback language: Kiln's own in that language, else the game's search of the fallback slot alone.
 bool fallback_text(void* pool, const textnames::PoolRead& pr, uint32_t tag, std::string* out) {
     if (const TextView* t = own_text(tag, pr.fallback)) return copy_text(t->p, t->n, out);
-    if (!pr.fallback_table || !LT.slot_find) return false;
+    if (!pr.fallback_table || !LT.has_slot_find) return false;
     LocaView v{};
-    bool found = false;
     void* slot = static_cast<uint8_t*>(pool) + LT.fallback_slot;
-    return call_slot_find(LT.slot_find, slot, tag, &v, &found) && found && copy_text(v.text, v.len, out);
+    const auto r = gf::content::locaSlotFind::call(g_owner, &v, slot, tag);
+    return r.ok() && r.value && copy_text(v.text, v.len, out);
 }
 
 // The copy being made (the client world's thread only).
@@ -5206,26 +5223,37 @@ KilnResult KILN_CALL nc_item_name_api(uint32_t item_id, uint32_t flags, char* bu
 
 namespace {
 
-void* __fastcall hk_uitex(void* cache, const uint8_t* key, uint8_t flag) {
-    if (key && g_any_alias.load(std::memory_order_acquire)) {
+void on_uitex_override(gf::content::uiTextureGet::OverrideEvent& ev) {
+    if (ev.key && g_any_alias.load(std::memory_order_acquire)) {
         uint8_t g[16];
         const AliasMap* m = nullptr;
-        if (rd(reinterpret_cast<uintptr_t>(key), g, 16) && (m = alias_shard(gk(g)).load(std::memory_order_acquire))) {
+        if (rd(reinterpret_cast<uintptr_t>(ev.key), g, 16) && (m = alias_shard(gk(g)).load(std::memory_order_acquire))) {
             // a PNG icon kiln.assets serves under the item's own GUID: look it up unchanged (the cache knows it);
             // in every other state (none, pending, failed) the alias stays (an unknown key stops the game)
-            if (const KilnAssetsApi* a = assets_api(); a && a->icon_state && a->icon_state(g) == KILN_ICON_SERVED)
-                return g_uitex_hook.call<void*>(cache, key, flag);
+            if (const KilnAssetsApi* a = assets_api(); a && a->icon_state && a->icon_state(g) == KILN_ICON_SERVED) {
+                (void)ev.call_original();
+                return;
+            }
             auto it = m->find(gk(g));
             if (it != m->end()) {
-                alignas(16) uint8_t k[32];
-                std::memcpy(k, key, 32);  // {guid, type, part, ...}: the callers build 32 bytes
-                std::memcpy(k, &it->second.a, 8);
-                std::memcpy(k + 8, &it->second.b, 8);
-                return g_uitex_hook.call<void*>(cache, k, flag);
+                alignas(32) uint8_t k[32];
+                if (rd(reinterpret_cast<uintptr_t>(ev.key), k, sizeof k)) {  // {guid, type, part, ...}: the callers build 32 bytes
+                    std::memcpy(k, &it->second.a, 8);
+                    std::memcpy(k + 8, &it->second.b, 8);
+                    const void* const orig_key = ev.key;
+                    struct KeyRestore {
+                        const void*& dst;
+                        const void* orig;
+                        ~KeyRestore() noexcept { dst = orig; }
+                    } restore{ev.key, orig_key};
+                    ev.key = k;
+                    (void)ev.call_original();
+                    return;
+                }
             }
         }
     }
-    return g_uitex_hook.call<void*>(cache, key, flag);
+    (void)ev.call_original();
 }
 
 // RecipeRegistry -> {resource recipes, count}. With new recipes listed in that registry: the same array copied
@@ -5244,9 +5272,11 @@ struct ExtCache {
 };
 ExtCache g_ext[2];
 
-Span* __fastcall hk_all(Span* out, uintptr_t rreg) {
-    Span* r = g_all_hook.call<Span*>(out, rreg);
-    if (!r || !r->data || !r->count || !L.ok) return r;
+void on_all_after(gf::content::recipeAll::AfterEvent& ev) {
+    if (ev.cancelled()) return;
+    auto* r = static_cast<Span*>(ev.result());
+    const uintptr_t rreg = reinterpret_cast<uintptr_t>(ev.recipeRegistry);
+    if (!r || !r->data || !r->count || !L.ok) return;
     std::vector<uintptr_t> added;
     {
         std::lock_guard lock(g_ui_mu);
@@ -5257,7 +5287,7 @@ Span* __fastcall hk_all(Span* out, uintptr_t rreg) {
         }
     }
     const auto visibility = g_visibility.load();
-    if (added.empty() && visibility->recipes.empty()) return r;
+    if (added.empty() && visibility->recipes.empty()) return;
     std::sort(added.begin(), added.end());
     ExtCache& c = g_ext[g_ws[KILN_WORLD_CLIENT].rreg == rreg ? 0 : 1];
     if (c.reg != rreg || c.src != r->data || c.count != r->count || c.added != added || c.visibility != visibility->generation || (!c.ext && c.ext_count)) {
@@ -5265,14 +5295,13 @@ Span* __fastcall hk_all(Span* out, uintptr_t rreg) {
         const auto filtered = registry::filter_array(r->data, r->count, L.recipe.size, L.r_id, added, L.recipe_relocs, visibility->recipes, filter_io(), &why);
         if (!filtered) {
             LOGW("registry: crafting recipe view refused: %s; returning no recipes", why.c_str());
-            r->data = 0; r->count = 0; return r;
+            r->data = 0; r->count = 0; return;
         }
         c = ExtCache{rreg, r->data, r->count, added, filtered->data, filtered->count, visibility->generation};
         LOGI("new content: the crafting UI sees %zu recipe(s) after registry visibility", filtered->count);
     }
     r->data = c.ext;
     r->count = c.ext_count;
-    return r;
 }
 
 // ============================================================================================= definitions =====
@@ -6169,7 +6198,7 @@ std::string nc_info_json(const std::string& refs_json) {
     // by the new ones, and LootFind's map has them
     if (N.loot && lreg && g_api->on_world_thread(KILN_WORLD_SERVER)) {
         LootSpan sp{};
-        reinterpret_cast<LootSpan*(__fastcall*)(LootSpan*, uintptr_t)>(N.loot_items_fn)(&sp, lreg);
+        (void)gf::content::lootItems::call(g_owner, &sp, reinterpret_cast<void*>(lreg));
         uint32_t tail_ok = 0, find_ok = 0;
         for (size_t i = 0; i < extra.size() && sp.count >= extra.size(); ++i) {
             uint32_t want = 0, got = 0;
@@ -6439,6 +6468,7 @@ void define_null_item() {
 // Client worlds: registration at registry load, and answers for unknown ids. Everything here fails soft: without a
 // hook the definitions go in at the first Pre as before and a miss stays NULL (kiln.log says so).
 void early_boot() {
+    if (!gf::bound() && g_api) gf::bind_from(g_api);
     const auto file = [](const char* n) { return path_exists(data_dir() + "\\content\\" + n); };
     g_early_test = file("early-test");
     g_no_answers = file("no-unknown-items");
@@ -6448,31 +6478,35 @@ void early_boot() {
         g_early_kind = KILN_WORLD_SERVER;
         LOGW("new content: <kiln>/data/content/early-test: the client worlds' early registration runs on the server world (lab check)");
     }
-    const auto sym = [](const char* n, uintptr_t* out) { return g_api->symbol(KilnStr{n, std::strlen(n)}, out) == KILN_OK && *out; };
     int64_t storage = 0, kind = 0;
-    uintptr_t reg_fn = 0, upd_fn = 0;
-    bool early = !file("no-early-registration") && sym("RegisterSingleton", &reg_fn) && sym("content/ItemRegistryUpdate", &upd_fn) &&
-                 g_api->constant(KilnStr{"world.storage", 13}, &storage) == KILN_OK && g_api->constant(KilnStr{"storage.kind", 12}, &kind) == KILN_OK;
+    bool early = !file("no-early-registration") && gf::core::registerSingleton::is_resolved() &&
+                 gf::content::itemRegistryUpdate::is_resolved() &&
+                 g_api->constant(KilnStr{"world.storage", 13}, &storage) == KILN_OK &&
+                 g_api->constant(KilnStr{"storage.kind", 12}, &kind) == KILN_OK;
     if (early) {
         g_kind_off = storage + kind;
-        g_regsingleton_hook.install(g_api, g_owner, reg_fn, reinterpret_cast<void*>(&hk_regsingleton), "RegisterSingleton");
-        g_itemupdate_hook.install(g_api, g_owner, upd_fn, reinterpret_cast<void*>(&hk_itemupdate), "content/ItemRegistryUpdate");
-        early = static_cast<bool>(g_regsingleton_hook) && static_cast<bool>(g_itemupdate_hook);
-        if (g_regsingleton_hook) g_regsingleton_orig = g_regsingleton_hook.original<FourArgFn>();
-        if (g_itemupdate_hook) g_itemupdate_orig = g_itemupdate_hook.original<FourArgFn>();
+        auto& s = nc_subs();
+        s.reg_singleton = gf::core::registerSingleton::after(g_owner, &on_regsingleton_after, 0, 0, "RegisterSingleton");
+        s.item_update = gf::content::itemRegistryUpdate::after(g_owner, &on_itemupdate_after, 0, 0, "content/ItemRegistryUpdate");
+        early = s.reg_singleton.ok() && s.item_update.ok();
+        if (!early) {
+            s.reg_singleton.reset();
+            s.item_update.reset();
+        }
     }
     // The item lookup is hooked on first need (itemfind_hooked), not here; the lab's early-test file hooks it at boot.
-    bool unknown = !g_no_answers && g_unknown_id && sym("content/ItemRegistryFind", &g_itemfind_fn);
+    g_itemfind_resolved = gf::content::itemRegistryFind::is_resolved();
+    bool unknown = !g_no_answers && g_unknown_id && g_itemfind_resolved;
     if (unknown && g_early_test) {
         g_itemfind_tried = true;
-        unknown = g_itemfind_hook.install(g_api, g_owner, g_itemfind_fn, reinterpret_cast<void*>(&hk_itemfind),
-                                          "content/ItemRegistryFind");
+        nc_subs().item_find = gf::content::itemRegistryFind::after(g_owner, &on_itemfind_after, 0, 0, "content/ItemRegistryFind");
+        unknown = nc_subs().item_find.ok();
     }
     LOGI("new content: client worlds: registration at registry load %s, unknown item ids %s", early ? "on" : "OFF (at the first Pre)",
-         !unknown         ? "NOT answered (a miss stays NULL)"
-         : g_itemfind_hook ? "answered by a placeholder (the game's item lookup is hooked at boot: early-test)"
-                           : "answered by a placeholder when needed (the game's item lookup is hooked when a client world's item "
-                             "registry loads, and only if this game joined a server or mods define items)");
+         !unknown                   ? "NOT answered (a miss stays NULL)"
+         : nc_subs().item_find.ok() ? "answered by a placeholder (the game's item lookup is hooked at boot: early-test)"
+                                    : "answered by a placeholder when needed (the game's item lookup is hooked when a client world's item "
+                                      "registry loads, and only if this game joined a server or mods define items)");
 }
 
 namespace {
@@ -6520,9 +6554,7 @@ bool nc_menu_render(uint32_t* reason, std::string* detail) {
 }
 
 void nc_boot() {
-    auto sym = [](const char* n, uintptr_t* out) {
-        return g_api->symbol(KilnStr{n, std::strlen(n)}, out) == KILN_OK && *out;
-    };
+    if (!gf::bound() && g_api) gf::bind_from(g_api);
     auto cst = [](const char* n, int64_t* out) { return g_api->constant(KilnStr{n, std::strlen(n)}, out) == KILN_OK; };
     auto feat = [](const char* n) { return g_api->feature(KilnStr{n, std::strlen(n)}); };
     int64_t map2 = 0, all_res = 0;
@@ -6536,17 +6568,17 @@ void nc_boot() {
         g_text_off = "needs content.new: kiln.content's client hooks (the text lookup among them) are off on this build";
         return;
     }
+    auto& s = nc_subs();
     // client only: names, icons, the crafting UI
-    uintptr_t locarec = 0;
-    N.loca = feat("content.loca") && sym("content/LocaLookup", &N.loca_fn) && sym("content/LocaRecord", &locarec) &&
+    N.loca = feat("content.loca") && gf::content::locaLookup::is_resolved() && gf::content::locaRecord::is_resolved() &&
              cst("content/loca.special", &N.loca_special);
     // the LocaPool's current language (keen::LanguageId), read by the loca hooks to pick a definition's text
     int64_t lang_off = 0;
     if (N.loca && feat("content.loca_language") && cst("content/loca.language", &lang_off) && lang_off > 0x20 && lang_off < 0x400)
         g_loca_lang_off = lang_off;
-    N.uitex = feat("content.ui_texture") && sym("content/UiTextureGet", &N.uitex_fn);
-    uintptr_t menu_fn = 0;
-    N.menu = feat("content.recipe_menu") && sym("content/CraftMenuCategories", &menu_fn) && sym("content/UiApp", &N.ui_app) &&
+    N.uitex = feat("content.ui_texture") && gf::content::uiTextureGet::is_resolved();
+    N.menu = feat("content.recipe_menu") && gf::content::craftMenuCategories::is_resolved() &&
+             g_api->symbol(KilnStr{"content/UiApp", 13}, &N.ui_app) == KILN_OK && N.ui_app &&
              cst("content/ui.app_config", &N.app_config) &&
              cst("content/ui.menu_workshops", &N.menu_ws) && cst("content/ui.menu_category_stride", &N.cat_stride) &&
              cst("content/ui.menu_category_subs", &N.cat_subs) && cst("content/ui.menu_sub_stride", &N.sub_stride) &&
@@ -6554,21 +6586,26 @@ void nc_boot() {
     int64_t vb = 0;
     N.ui_refresh = feat("content.recipe_ui_refresh") && cst("content/ui.version_a", &N.ui_version) &&
                    cst("content/ui.version_b", &vb) && vb == N.ui_version + 4 && N.ui_version > 0 && N.ui_version < 0x100000;
-    N.recipe_ui = feat("content.recipe_ui") && sym("content/RecipeAll", &N.recipe_all_fn) &&
+    N.recipe_ui = feat("content.recipe_ui") && gf::content::recipeAll::is_resolved() &&
                   cst("content/recipes.all_array", &N.all_array) && cst("content/recipes.resource", &all_res) &&
                   all_res == E.recipes_resource;
     const bool loca_wanted = N.loca;
     if (N.loca) {
-        g_loca_hook.install(g_api, g_owner, N.loca_fn, reinterpret_cast<void*>(&hk_loca), "content/LocaLookup");
-        g_locarec_hook.install(g_api, g_owner, locarec, reinterpret_cast<void*>(&hk_locarec), "content/LocaRecord");
-        N.loca = static_cast<bool>(g_loca_hook) && static_cast<bool>(g_locarec_hook);
+        s.loca_lookup = gf::content::locaLookup::before(g_owner, &on_loca_before, 0, 0, "content/LocaLookup");
+        s.loca_record = gf::content::locaRecord::before(g_owner, &on_locarec_before, 0, 0, "content/LocaRecord");
+        N.loca = s.loca_lookup.ok() && s.loca_record.ok();
+        if (!N.loca) {
+            s.loca_lookup.reset();
+            s.loca_record.reset();
+        }
     }
     // text_language() / item_name() (since 0.2.0-dev.32.17): the pool's languages, its two slots and the per-slot search
     if (N.loca && g_loca_lang_off && feat("content.loca_tables") && cst("content/loca.language", &LT.language) &&
         cst("content/loca.fallback_language", &LT.fallback_language) && cst("content/loca.active_slot", &LT.selected_slot) &&
         cst("content/loca.fallback_slot", &LT.fallback_slot) && cst("content/loca.slot_table", &LT.slot_table) &&
-        sym("content/LocaSlotFind", &LT.slot_find) && LT.language == g_loca_lang_off && LT.fallback_language > 0 &&
+        gf::content::locaSlotFind::is_resolved() && LT.language == g_loca_lang_off && LT.fallback_language > 0 &&
         LT.selected_slot > 0 && LT.fallback_slot > 0 && LT.slot_table > 0 && LT.selected_slot != LT.fallback_slot) {
+        LT.has_slot_find = true;
         LT.on = true;
     } else if (N.loca) {
         if (feat("content.loca_tables")) {  // resolved, but not a layout the readers can use: nothing is guessed
@@ -6593,35 +6630,43 @@ void nc_boot() {
     g_text_off = loca_wanted ? "the hook on the game's text lookup (content/LocaLookup) could not be installed"
                              : "needs content.loca: the game's text lookup did not resolve on this build";
     if (N.uitex) {
-        N.uitex = g_uitex_hook.install(g_api, g_owner, N.uitex_fn, reinterpret_cast<void*>(&hk_uitex), "content/UiTextureGet");
+        s.ui_tex = gf::content::uiTextureGet::override_fn(g_owner, &on_uitex_override, 0, 0, "content/UiTextureGet");
+        N.uitex = s.ui_tex.ok();
     }
     // the game's shown-item swap (shown_self.h): a new item the game would show as its root base shows as itself; each of the
     // three places on its own (a build without one names such a copy after its base there only)
-    uintptr_t shown_fn = 0, shown_tip = 0, shown_pres = 0;
     int64_t shown_name = -1, shown_description = -1, shown_present = -1;
-    if (feat("content.shown_self") && sym("content/ItemShown", &shown_fn)) {
+    if (feat("content.shown_self") && gf::content::itemShown::is_resolved()) {
         if (cst("content/shown.name", &shown_name) && cst("content/shown.description", &shown_description) &&
-            cst("content/shown.present", &shown_present) && shown::identity_layout(shown_name, shown_description, shown_present))
-            N.shown = g_shown_hook.install(g_api, g_owner, shown_fn, reinterpret_cast<void*>(&hk_item_shown), "content/ItemShown");
-        else
+            cst("content/shown.present", &shown_present) && shown::identity_layout(shown_name, shown_description, shown_present)) {
+            s.item_shown = gf::content::itemShown::after(g_owner, &on_item_shown_after, 0, 0, "content/ItemShown");
+            N.shown = s.item_shown.ok();
+        } else {
             LOGW("new content: item view shown-self hook off: the build's answer layout differs from Kiln's Identity");
+        }
     }
-    if (feat("content.shown_self_tooltip") && sym("content/ItemShownTooltip", &shown_tip))
-        N.shown_tooltip = g_shown_tooltip_hook.install(g_api, g_owner, shown_tip, &hk_shown_tooltip, "content/ItemShownTooltip");
-    if (feat("content.shown_self_presentation") && sym("content/ItemShownPresentation", &shown_pres))
-        N.shown_presentation =
-            g_shown_presentation_hook.install(g_api, g_owner, shown_pres, &hk_shown_presentation, "content/ItemShownPresentation");
+    if (feat("content.shown_self_tooltip") && gf::content::itemTooltip::tap_shownTool::is_resolved()) {
+        s.shown_tooltip = gf::content::itemTooltip::tap_shownTool::modify(g_owner, &on_shown_tooltip, 0, 0, "content/ItemShownTooltip");
+        N.shown_tooltip = s.shown_tooltip.ok();
+    }
+    if (feat("content.shown_self_presentation") && gf::content::itemPresentation::tap_shownTool::is_resolved()) {
+        s.shown_presentation = gf::content::itemPresentation::tap_shownTool::modify(
+            g_owner, &on_shown_presentation, 0, 0, "content/ItemShownPresentation");
+        N.shown_presentation = s.shown_presentation.ok();
+    }
     g_menu_wanted = N.menu;
     if (N.menu) {
-        N.menu = g_menu_hook.install(g_api, g_owner, menu_fn, reinterpret_cast<void*>(&hk_menu), "content/CraftMenuCategories");
+        s.menu = gf::content::craftMenuCategories::before(g_owner, &on_menu_before, 0, 0, "content/CraftMenuCategories");
+        N.menu = s.menu.ok();
     }
     if (N.menu)  // kiln.craftmenu: kiln.ui's crafting-menu extension point (tabs, subcategories, which workshop)
         g_api->register_service(g_owner, KilnStr{KILN_CRAFTMENU_SERVICE, std::strlen(KILN_CRAFTMENU_SERVICE)}, &kCraftMenu);
     if (N.recipe_ui) {
-        N.recipe_ui = g_all_hook.install(g_api, g_owner, N.recipe_all_fn, reinterpret_cast<void*>(&hk_all), "content/RecipeAll");
+        s.recipe_all = gf::content::recipeAll::after(g_owner, &on_all_after, 0, 0, "content/RecipeAll");
+        N.recipe_ui = s.recipe_all.ok();
     }
     // random loot of new items: the candidate getter (server world; on a client it serves a hosted world)
-    N.loot = E.loot && feat("content.loot_new") && sym("content/LootItems", &N.loot_items_fn) &&
+    N.loot = E.loot && feat("content.loot_new") && gf::content::lootItems::is_resolved() &&
              cst("content/lootreg.data", &N.lootreg_data) && cst("content/loot.items", &N.loot_items) &&
              N.lootreg_data > 0 && N.lootreg_data < 0x100 && N.loot_items == 0x14;
     if (N.loot && path_exists(data_dir() + "\\content\\no-loot-hook")) {
@@ -6629,8 +6674,9 @@ void nc_boot() {
         N.loot = false;
     }
     if (N.loot) {
-        g_lootitems_hook.install(g_api, g_owner, N.loot_items_fn, reinterpret_cast<void*>(&hk_lootitems), "content/LootItems");
-        N.loot = static_cast<bool>(g_lootitems_hook) && loot_layout();
+        s.loot_items = gf::content::lootItems::after(g_owner, &on_lootitems_after, 0, 0, "content/LootItems");
+        N.loot = s.loot_items.ok() && loot_layout();
+        if (!N.loot) s.loot_items.reset();
     }
     KilnHandle h = 0;
     g_api->subscribe_tick(g_owner, KILN_TICK_PRE, &on_server_pre, nullptr, &h);

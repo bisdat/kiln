@@ -5,10 +5,7 @@
 #include "../brush_frame.h"
 static uint32_t held_item;
 static uint32_t KILN_CALL fixture_held() {return held_item;}
-static KilnMidFn mid_callback;static void* mid_user;static uintptr_t mid_site;
-static KilnResult KILN_CALL checked_mid(KilnOwner,uintptr_t target,const KilnHookOrder*,KilnMidFn fn,void* user,KilnHandle* out,uint32_t* unchecked) {
-    mid_callback=fn;mid_user=user;mid_site=target;*out=55;*unchecked=0;return KILN_OK;
-}
+static uintptr_t mid_site;
 struct Frame {
     alignas(16) std::array<uint8_t,0x2b28> bytes{};
     uint32_t info{};
@@ -26,7 +23,13 @@ struct Frame {
     struct Row {uint64_t lead;uint32_t item;uint8_t zero[0x34];uint32_t nominator,denominator;};
     Row row(size_t i) const {Row r;std::memcpy(&r,reinterpret_cast<const void*>(regs.rbp+0x6b8+i*72),72);return r;}
 };
-static void invoke(uintptr_t site,Frame& frame) {if(site==mid_site)mid_callback(&frame.regs,mid_user);}
+static void invoke(uintptr_t site,Frame& frame) {
+    if(site==mid_site) {
+        auto ev=gf::tools::brushQueryFrame::tap_queryFrame::ModifyEvent::from_regs_(&frame.regs,0);
+        on_brush_query_frame(ev);
+        ev.flush_(&frame.regs);
+    }
+}
 static std::vector<std::string> logged;
 static void KILN_CALL capture_log(KilnOwner,int32_t,KilnStr text) {logged.emplace_back(text.ptr,text.len);}
 int main() {
@@ -36,9 +39,8 @@ int main() {
     for(uint32_t i=0;i<KILN_TOOL_HOOK_COUNT;++i)kiln_tools_report_hook(i,1);
     auto family=definition();KilnToolBrush brushes[]={{3155237504u,0,0.5},{3172015123u,0,1},{3255903218u,0,2}};family.brushes=brushes;family.brush_count=3;
     KilnHandle handle=0;CHECK(kiln_tools_define_family(7,&family,&handle)==KILN_OK);
-    fake_hooks.mid2_checked=&checked_mid;
     brush_query_resume.store(0xc3fe1d);
-    CHECK(brush_frame_hook.install_checked(&fake,child,0xc3fe18,&brush_query_frame,"brush fixture"));
+    mid_site=0xc3fe18;
     kiln_tools_presentation_set_held_provider(&fixture_held);held_item=family.tool;
     Frame own(family.tool);const auto saved=own.regs;invoke(0xc3fe18,own);
     CHECK(own.own_tag(family.identity));CHECK(!std::memcmp(reinterpret_cast<const void*>(own.regs.r8),family.identity,16));

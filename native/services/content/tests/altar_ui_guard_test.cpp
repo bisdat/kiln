@@ -50,6 +50,7 @@ constexpr uintptr_t site = 0x1000, next = site + 0x200;
 KilnApi api{};
 KilnCapsApi caps{};
 KilnHooksApi hooks{};
+KilnGateFunctionsApi gf_api{};
 uint32_t side = KILN_SIDE_CLIENT, state = KILN_CODE_ORIGINAL, reason = 0;
 int64_t allocator = 32;     // limits/ui.allocator as the build's grow callback reads it
 std::string_view lost;      // a limits/ui.* constant this build did not resolve
@@ -58,8 +59,9 @@ int installs = 0, notices = 0, reads = 0, revokes = 0;
 uint32_t after_install = KILN_CODE_MANAGED, tail = KILN_CODE_ORIGINAL;
 uintptr_t skip = next;
 std::string held, missing, detail;
-KilnMidFn cb = nullptr;
+KilnGameTapFn cb = nullptr;
 void* cb_user = nullptr;
+KilnGameFuncDestroyFn cb_destroy = nullptr;
 // cmp r15,[r13+16]; jae site+0x200; mov r14,[r13+8]; imul rsi,rax,80
 uint8_t code[] = {0x4d,0x3b,0xbd,0x10,0,0,0,0x0f,0x83,0xf3,1,0,0,0x4d,0x8b,0xb5,8,0,0,0,0x48,0x69,0xf0,80,0,0,0};
 std::string_view view(KilnStr s) { return {s.ptr, s.len}; }
@@ -67,11 +69,14 @@ std::string_view view(KilnStr s) { return {s.ptr, s.len}; }
 void api_setup() {
     api.size = sizeof api;
     api.side = [] { return side; };
-    api.service = [](KilnStr n, uint32_t) -> const void* { return view(n) == "kiln.caps" ? static_cast<void*>(&caps) : &hooks; };
+    api.service = [](KilnStr n, uint32_t) -> const void* {
+        if (view(n) == "kiln.caps") return &caps;
+        if (view(n) == KILN_GATE_FUNCTIONS_SERVICE) return &gf_api;
+        return &hooks;
+    };
     api.feature = [](KilnStr n) { assert(view(n) == "limits.altar_ui_layout"); return have_layout; };
     api.symbol = [](KilnStr n, uintptr_t* address) -> KilnResult {
-        if (view(n) == "limits/AltarUiFill") *address = site;
-        else if (view(n) == "limits/AltarUiNext") *address = skip;
+        if (view(n) == "limits/AltarUiNext") *address = skip;
         else return KILN_ERR_NOT_FOUND;
         return KILN_OK;
     };
@@ -111,18 +116,34 @@ void api_setup() {
         assert(size == next - at + 35);
         *s = cb ? (at == site ? after_install : tail) : state; *gen = 1; return KILN_OK;
     };
-    hooks.mid2_checked = [](KilnOwner o, uintptr_t at, const KilnHookOrder*, KilnMidFn fn, void* user, KilnHandle* out, uint32_t* unchecked) -> KilnResult {
-        assert(o == owner && at == site);
+    gf_api.header = {sizeof gf_api, KILN_GATE_FUNCTIONS_VERSION};
+    gf_api.tap_info = [](uint32_t sid, uint32_t ti, KilnGameFuncTapInfo* out) -> KilnResult {
+        if (sid != kiln::gate::functions::limits::altarUiFill::kStableId ||
+            ti != kiln::gate::functions::limits::altarUiFill::tap_fillGuard::kTapIndex)
+            return KILN_ERR_NOT_FOUND;
+        out->address = site;
+        out->state = KILN_GF_STATE_RESOLVED;
+        return KILN_OK;
+    };
+    gf_api.subscribe_tap = [](KilnOwner o, const KilnGameFuncTapDesc* desc, KilnGameTapFn fn, void* user, KilnHandle* out) -> KilnResult {
+        assert(o == owner && desc && desc->func_id == kiln::gate::functions::limits::altarUiFill::kStableId);
+        assert((desc->flags & KILN_GF_SUB_CHECKED) != 0);
         ++installs;
-        if (!hook_ok) { *unchecked = 1; return KILN_ERR_UNAVAILABLE; }
-        cb = fn; cb_user = user; *out = 1;
-        KilnRegisters regs{}; // the callback may already fire while install_checked is returning
+        if (!hook_ok) return KILN_HOOKS_ERR_UNCHECKED;
+        cb = fn; cb_user = user; cb_destroy = desc->destroy_user; *out = 1;
+        KilnRegisters regs{}; // the callback may already fire while subscribe_tap is returning
         regs.r13 = 1;
-        cb(&regs, user);
+        cb(&regs, 0, user);
         assert(regs.r15 == 0);
         return KILN_OK;
     };
-    hooks.revoke = [](KilnHandle h) -> KilnResult { assert(h == 1); cb = nullptr; ++revokes; return KILN_OK; };
+    gf_api.unsubscribe = [](KilnHandle h) -> KilnResult {
+        assert(h == 1);
+        if (cb_destroy) cb_destroy(cb_user);
+        cb = nullptr; cb_user = nullptr; cb_destroy = nullptr;
+        ++revokes;
+        return KILN_OK;
+    };
 }
 
 void expect(uint32_t r) {
@@ -175,7 +196,7 @@ void world_tests() {
         std::memset(&regs, 0xa5, sizeof regs);
         regs.r13 = reinterpret_cast<uintptr_t>(ui.data()); regs.r15 = id; regs.rax = index;
         KilnRegisters want = regs; want.r15 = expected;
-        cb(&regs, cb_user);
+        cb(&regs, 0, cb_user);
         assert(std::memcmp(&want, &regs, sizeof regs) == 0);
     };
     for (unsigned world = 0; world < 2; ++world) {  // a new local or remote world, same installed hook

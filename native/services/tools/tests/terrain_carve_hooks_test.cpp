@@ -27,11 +27,18 @@ std::string scenario;
 std::array<uint8_t, 64> kernel_entry{}, dispatch_entry{}, building_entry{}, kernel_file{}, dispatch_file{}, building_file{};
 bool kernel_patched = false, dispatch_patched = false, building_patched = false;
 std::vector<KilnHandle> revocations;
-Kernel installed_kernel = nullptr;
-Buildings installed_buildings = nullptr;
-using DispatchFixture = bool (*)(void*, void*, void*, const int32_t*, const uint32_t*, const uint8_t*, void*);
+struct GfSlot {
+    KilnHandle handle = 0;
+    KilnGameFuncFn fn = nullptr;
+    void* user = nullptr;
+    KilnGameFuncDestroyFn destroy_user = nullptr;
+};
+GfSlot kernel_slot{}, dispatch_slot{}, buildings_slot{};
+bool installed_kernel(void* brush, void* data, void* unknown, const int32_t* origin, const uint32_t* dims);
+bool installed_dispatch(void* a0, void* a1, void* data, const int32_t* origin, const uint32_t* dims,
+                        const uint8_t* flags, void* brush);
+uint8_t installed_buildings(void* a0, void* a1, uint32_t item);
 bool vanilla_dispatch(void*, void*, void*, const int32_t*, const uint32_t*, const uint8_t*, void*);
-DispatchFixture installed_dispatch = &vanilla_dispatch;
 const uint8_t* expected_flags = nullptr;
 bool expect_original_flags = false;
 thread_local void* expected_brush = nullptr;
@@ -115,16 +122,30 @@ bool KILN_CALL feature(KilnStr name) {
            sha == "d6037fd60049a7f4a596f8d5015441e27ffa8d607893ed57231d8cb1c08a3605" ||
            sha == "3eda8e4e573afc5cea38620d1cc00edfc9944ccab1dc2a9fe8360dfe7c3ed956";
 }
-KilnResult KILN_CALL symbol(KilnStr name, uintptr_t* out) {
-    const std::string n(name.ptr, name.len);
-    if ((n == "tools/TerrainCarveKernel" && scenario == "missing-kernel") ||
-        (n == "tools/TerrainCarveDispatch" && scenario == "missing-dispatch") ||
-        (n == "tools/RemoveBuildingVoxels" && scenario == "missing-buildings")) return KILN_ERR_NOT_FOUND;
-    *out = reinterpret_cast<uintptr_t>(n == "tools/TerrainCarveKernel" ? kernel_entry.data() :
-                                       n == "tools/TerrainCarveDispatch" ? dispatch_entry.data() : building_entry.data());
+KilnResult KILN_CALL gf_info(uint32_t id, KilnGameFuncInfo* out) {
+    if (!out) return KILN_ERR_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof *out);
+    out->size = sizeof *out;
+    out->stable_id = id;
+    uintptr_t addr = 0;
+    if (id == gf::tools::terrainCarveKernel::kStableId) {
+        if (scenario == "missing-kernel") { out->state = KILN_GF_STATE_UNRESOLVED; return KILN_OK; }
+        addr = reinterpret_cast<uintptr_t>(kernel_entry.data());
 #ifdef _WIN32
-    if (scenario == "unreadable" && n == "tools/TerrainCarveKernel") *out = 1;
+        if (scenario == "unreadable") addr = 1;
 #endif
+    } else if (id == gf::tools::terrainCarveDispatch::kStableId) {
+        if (scenario == "missing-dispatch") { out->state = KILN_GF_STATE_UNRESOLVED; return KILN_OK; }
+        addr = reinterpret_cast<uintptr_t>(dispatch_entry.data());
+    } else if (id == gf::tools::removeBuildingVoxels::kStableId) {
+        if (scenario == "missing-buildings") { out->state = KILN_GF_STATE_UNRESOLVED; return KILN_OK; }
+        addr = reinterpret_cast<uintptr_t>(building_entry.data());
+    } else {
+        out->state = KILN_GF_STATE_UNRESOLVED;
+        return KILN_OK;
+    }
+    out->state = KILN_GF_STATE_RESOLVED;
+    out->address = addr;
     return KILN_OK;
 }
 // The report layout as sigdb captures it; missing (or naming the coefficient table) in the report-layout scenarios.
@@ -137,40 +158,131 @@ KilnResult KILN_CALL constant(KilnStr name, int64_t* out) {
     return KILN_OK;
 }
 bool report_layout_scenario() { return scenario == "no-report-layout" || scenario == "bad-report-layout"; }
-KilnResult KILN_CALL raw_detour(KilnOwner owner, uintptr_t target, const KilnHookOrder*, void* handler,
-                               void** continuation, KilnHandle* handle) {
+KilnResult KILN_CALL gf_subscribe(KilnOwner owner, const KilnGameFuncSubDesc* desc, KilnGameFuncFn fn,
+                                  void* user, KilnHandle* handle) {
     CHECK(owner != 9 && owner == live_child);
     ++installs;
-    if (target == reinterpret_cast<uintptr_t>(kernel_entry.data())) {
+    if (desc->func_id == gf::tools::terrainCarveKernel::kStableId) {
         if (refuse_kernel) return KILN_ERR_UNAVAILABLE;
-        *continuation = reinterpret_cast<void*>(&vanilla_kernel);
-        installed_kernel = reinterpret_cast<Kernel>(handler);
+        kernel_slot = {static_cast<KilnHandle>(installs), fn, user, desc->destroy_user};
         // kiln.hooks retains its physical detour even when the last link is revoked.
         kernel_entry[0] = 0xe9;
         kernel_patched = true;
-    } else if (target == reinterpret_cast<uintptr_t>(dispatch_entry.data())) {
+    } else if (desc->func_id == gf::tools::terrainCarveDispatch::kStableId) {
         if (refuse_dispatch) return KILN_ERR_UNAVAILABLE;
-        *continuation = reinterpret_cast<void*>(&vanilla_dispatch);
-        installed_dispatch = reinterpret_cast<DispatchFixture>(handler);
+        dispatch_slot = {static_cast<KilnHandle>(installs), fn, user, desc->destroy_user};
         dispatch_entry[0] = 0xe9;
         dispatch_patched = true;
     } else {
-        CHECK(target == reinterpret_cast<uintptr_t>(building_entry.data()));
+        CHECK(desc->func_id == gf::tools::removeBuildingVoxels::kStableId);
         if (refuse_buildings) return KILN_ERR_UNAVAILABLE;
-        *continuation = reinterpret_cast<void*>(&vanilla_buildings);
-        installed_buildings = reinterpret_cast<Buildings>(handler);
+        buildings_slot = {static_cast<KilnHandle>(installs), fn, user, desc->destroy_user};
         building_entry[0] = 0xe9;
         building_patched = true;
     }
-    *handle = installs;
+    *handle = static_cast<KilnHandle>(installs);
     return KILN_OK;
 }
-KilnResult KILN_CALL revoke(KilnHandle handle) {
+KilnResult KILN_CALL gf_unsubscribe(KilnHandle handle) {
     // Admission must close before either link disappears; the physical entry deliberately remains patched.
     CHECK(reported_kernel == 0 && reported_buildings == 0);
+    for (GfSlot* s : {&kernel_slot, &dispatch_slot, &buildings_slot}) {
+        if (s->handle == handle) {
+            auto copy = *s;
+            *s = {};
+            if (copy.destroy_user) copy.destroy_user(copy.user);
+            break;
+        }
+    }
     revocations.push_back(handle);
     ++revoked;
     return KILN_OK;
+}
+KilnResult KILN_CALL gf_call_original(KilnGameFuncCall* call) {
+    if (call->func_id == gf::tools::terrainCarveKernel::kStableId) {
+        bool res = vanilla_kernel(
+            gf::detail::read_arg<void*, 0>(call->frame),
+            gf::detail::read_arg<void*, 1>(call->frame),
+            gf::detail::read_arg<void*, 2>(call->frame),
+            gf::detail::read_arg<const int32_t*, 3>(call->frame),
+            gf::detail::read_arg<const uint32_t*, 4>(call->frame));
+        gf::detail::write_ret<bool>(call->frame, res);
+        call->flags |= KILN_GF_CALL_ORIG_CALLED;
+        return KILN_OK;
+    }
+    if (call->func_id == gf::tools::terrainCarveDispatch::kStableId) {
+        bool res = vanilla_dispatch(
+            gf::detail::read_arg<void*, 0>(call->frame),
+            gf::detail::read_arg<void*, 1>(call->frame),
+            gf::detail::read_arg<void*, 2>(call->frame),
+            gf::detail::read_arg<const int32_t*, 3>(call->frame),
+            gf::detail::read_arg<const uint32_t*, 4>(call->frame),
+            gf::detail::read_arg<const uint8_t*, 5>(call->frame),
+            gf::detail::read_arg<void*, 6>(call->frame));
+        gf::detail::write_ret<bool>(call->frame, res);
+        call->flags |= KILN_GF_CALL_ORIG_CALLED;
+        return KILN_OK;
+    }
+    return KILN_ERR_UNAVAILABLE;
+}
+bool installed_kernel(void* brush, void* data, void* unknown, const int32_t* origin, const uint32_t* dims) {
+    uint64_t stack_slots[1]{};
+    KilnCallFrame frame{};
+    frame.stack = stack_slots;
+    gf::detail::write_arg<0>(&frame, brush);
+    gf::detail::write_arg<1>(&frame, data);
+    gf::detail::write_arg<2>(&frame, unknown);
+    gf::detail::write_arg<3>(&frame, origin);
+    gf::detail::write_arg<4>(&frame, dims);
+    KilnGameFuncCall call{};
+    call.size = sizeof call;
+    call.func_id = gf::tools::terrainCarveKernel::kStableId;
+    call.frame = &frame;
+    if (kernel_slot.fn) {
+        call.handle = kernel_slot.handle;
+        kernel_slot.fn(&call, kernel_slot.user);
+        return gf::detail::read_ret<bool>(&frame);
+    }
+    return vanilla_kernel(brush, data, unknown, origin, dims);
+}
+bool installed_dispatch(void* a0, void* a1, void* data, const int32_t* origin, const uint32_t* dims,
+                        const uint8_t* flags, void* brush) {
+    uint64_t stack_slots[3]{};
+    KilnCallFrame frame{};
+    frame.stack = stack_slots;
+    gf::detail::write_arg<0>(&frame, a0);
+    gf::detail::write_arg<1>(&frame, a1);
+    gf::detail::write_arg<2>(&frame, data);
+    gf::detail::write_arg<3>(&frame, origin);
+    gf::detail::write_arg<4>(&frame, dims);
+    gf::detail::write_arg<5>(&frame, flags);
+    gf::detail::write_arg<6>(&frame, brush);
+    KilnGameFuncCall call{};
+    call.size = sizeof call;
+    call.func_id = gf::tools::terrainCarveDispatch::kStableId;
+    call.frame = &frame;
+    if (dispatch_slot.fn) {
+        call.handle = dispatch_slot.handle;
+        dispatch_slot.fn(&call, dispatch_slot.user);
+        return gf::detail::read_ret<bool>(&frame);
+    }
+    return vanilla_dispatch(a0, a1, data, origin, dims, flags, brush);
+}
+uint8_t installed_buildings(void* a0, void* a1, uint32_t item) {
+    KilnCallFrame frame{};
+    gf::detail::write_arg<0>(&frame, a0);
+    gf::detail::write_arg<1>(&frame, a1);
+    gf::detail::write_arg<2>(&frame, item);
+    KilnGameFuncCall call{};
+    call.size = sizeof call;
+    call.func_id = gf::tools::removeBuildingVoxels::kStableId;
+    call.frame = &frame;
+    if (buildings_slot.fn) {
+        call.handle = buildings_slot.handle;
+        buildings_slot.fn(&call, buildings_slot.user);
+        if (call.flags & KILN_GF_CALL_CANCELLED) return gf::detail::read_ret<uint8_t>(&frame);
+    }
+    return vanilla_buildings(a0, a1, item);
 }
 KilnResult KILN_CALL read_original(uintptr_t address, void* out, size_t size) {
     if (scenario == "original-error") return KILN_ERR_UNAVAILABLE;
@@ -224,10 +336,12 @@ KilnResult KILN_CALL cap_report(KilnOwner owner, KilnStr name, uint32_t state, u
     return KILN_OK;
 }
 KilnHooksApi hooks{};
+KilnGateFunctionsApi gf_api{};
 KilnCapsApi caps{};
 const void* KILN_CALL service(KilnStr name, uint32_t version) {
     const std::string n(name.ptr, name.len);
     if (n == "kiln.caps") { CHECK(version == 1); return &caps; }
+    if (n == KILN_GATE_FUNCTIONS_SERVICE) { CHECK(version == KILN_GATE_FUNCTIONS_VERSION); return &gf_api; }
     CHECK(n == "kiln.hooks" && version == 2);
     return scenario == "no-hooks" ? nullptr : &hooks;
 }
@@ -269,14 +383,17 @@ int main(int argc, char** argv) {
     refuse_kernel = scenario == "refuse-kernel";
     refuse_dispatch = scenario == "refuse-dispatch";
     refuse_buildings = scenario == "refuse-buildings" || scenario == "retry-buildings";
-    hooks.header = {sizeof hooks, 2}; hooks.raw_detour = &raw_detour; hooks.revoke = &revoke;
+    hooks.header = {sizeof hooks, 2};
     hooks.revoke_owner = &revoke_owner;
+    gf_api.header = {sizeof gf_api, KILN_GATE_FUNCTIONS_VERSION};
+    gf_api.info = &gf_info; gf_api.subscribe = &gf_subscribe; gf_api.unsubscribe = &gf_unsubscribe;
+    gf_api.call_original = &gf_call_original;
     caps.header = {sizeof caps, 1}; caps.report = &cap_report;
     hooks.read_original = &read_original; hooks.code_state = &code_state;
     if (scenario == "short-hooks") hooks.header.size = offsetof(KilnHooksApi, code_state);
     if (scenario == "no-original") hooks.read_original = nullptr;
     if (scenario == "no-code-state") hooks.code_state = nullptr;
-    KilnApi api{}; api.size = sizeof api; api.build_info = &build_info; api.symbol = &symbol; api.service = &service;
+    KilnApi api{}; api.size = sizeof api; api.build_info = &build_info; api.service = &service;
     api.constant = &constant; api.feature = &feature;
     if (scenario == "no-feature") api.feature = nullptr;
     api.owner_create = &owner_create; api.owner_revoke = &owner_revoke;
@@ -288,7 +405,7 @@ int main(int argc, char** argv) {
         CHECK(reported_kernel == 0 && reported_buildings == 0 && revoked == 2);
         CHECK(kernel_patched && kernel_entry[0] == 0xe9);
         kiln_tools_carve_uninstall(); // Idempotent even after a partial installation rolled back.
-        CHECK(revoked == 2 && !kernel_hook && !dispatch_hook && !buildings_hook);
+        CHECK(revoked == 2 && !kernel_sub && !dispatch_sub && !buildings_sub);
         refuse_buildings = false;
         kiln_tools_carve_install(&api, 9);
         CHECK(reported_kernel == 1 && reported_buildings == 1 && installs == 6);
@@ -309,7 +426,7 @@ int main(int argc, char** argv) {
         if (refuse_kernel || refuse_dispatch || refuse_buildings || scenario == "owner-failure" || scenario == "parent-owner")
             CHECK(cap_reason == KILN_CAP_REASON_FAULTED);
         kiln_tools_carve_uninstall();
-        CHECK(!kernel_hook && !dispatch_hook && !buildings_hook);
+        CHECK(!kernel_sub && !dispatch_sub && !buildings_sub);
         CHECK(revoked == (refuse_buildings ? 2 : refuse_dispatch ? 1 : 0));
         std::printf("terrain hooks %s: %d checks passed\n", scenario.c_str(), checks.load());
         return 0;
@@ -335,18 +452,17 @@ int main(int argc, char** argv) {
     const auto good_build = scenario;
     scenario = "unknown-build";
     kiln_tools_carve_install(&api, 9);
-    CHECK(reported_kernel == 0 && reported_buildings == 0 && !kernel_hook && !dispatch_hook && !buildings_hook);
+    CHECK(reported_kernel == 0 && reported_buildings == 0 && !kernel_sub && !dispatch_sub && !buildings_sub);
     CHECK(revocations == std::vector<KilnHandle>({3, 2, 1}));
     scenario = good_build;
     kiln_tools_carve_install(&api, 9);
     CHECK(reported_kernel == 1 && reported_buildings == 1 && installs == 6);
     kiln_tools_carve_uninstall();
-    CHECK(reported_kernel == 0 && reported_buildings == 0 && !kernel_hook && !dispatch_hook && !buildings_hook);
+    CHECK(reported_kernel == 0 && reported_buildings == 0 && !kernel_sub && !dispatch_sub && !buildings_sub);
     CHECK(revocations == std::vector<KilnHandle>({3, 2, 1, 6, 5, 4}));
     kiln_tools_carve_uninstall();
     CHECK(revoked == 6);
-    CHECK(kernel_hook.original<Kernel>() == &vanilla_kernel);
-    CHECK(buildings_hook.original<Buildings>() == &vanilla_buildings);
+    CHECK(!kernel_slot.fn && !dispatch_slot.fn && !buildings_slot.fn);
     kiln_tools_carve_install(&api, 9);
     CHECK(reported_kernel == 1 && reported_buildings == 1 && installs == 9);
     KilnToolPolicyView policy{}; policy.size = sizeof policy; policy.mode = 1;
@@ -501,7 +617,7 @@ int main(int argc, char** argv) {
     }
     active = nullptr;
     kiln_tools_carve_uninstall();
-    CHECK(reported_kernel == 0 && reported_buildings == 0 && !kernel_hook && !dispatch_hook && !buildings_hook);
+    CHECK(reported_kernel == 0 && reported_buildings == 0 && !kernel_sub && !dispatch_sub && !buildings_sub);
     CHECK(revocations == std::vector<KilnHandle>({3,2,1,6,5,4,9,8,7}));
     CHECK(!live_child && owner_revoke_calls == 3 && hooks_revoke_owner_calls == 3);
     CHECK(cap_state == KILN_CAP_UNAVAILABLE);

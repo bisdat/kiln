@@ -350,21 +350,13 @@ void reset_world() {
     register_item(kItemSword, 2, 1);
 
     E = Engine{};
-    E.read_other = &fake_read_other;
-    E.item_find = &fake_item_find;
-    E.tx_ctor = &fake_tx_ctor;
-    E.tx_init = &fake_tx_init;
-    E.commit = &fake_commit;
-    E.rollback = &fake_rollback;
-    E.free_arrays = &fake_free_arrays;
-    E.unequip_item = &fake_unequip_item;
-    E.select_equipment = &fake_select_equipment;
-    E.equip_location_kind = &fake_equip_location_kind;
     E.equip_ok = true;
     E.give_equip_ok = true;
     E.give_equip_instance_ammo_ok = true;
     E.equip_in_place_ok = true;
     E.setup_initialized = 0x50;
+    static std::vector<kiln::gate::functions::ScopedFake> g_other_fakes;
+    g_other_fakes.clear();
     g_equip_fake.reset();
     if (!g_gf_core) {
         kiln::gate::GameFunctionsEnv env{};
@@ -376,6 +368,33 @@ void reset_world() {
         g_gf_core = std::make_unique<kiln::gate::GameFunctionsCore>(env);
     }
     kiln::gate::functions::bind(g_gf_core->table());
+    g_other_fakes.push_back(kiln::gate::functions::world::readOther::set_fake(
+        [](void* out, void* st, uint64_t acc, uint32_t e) -> void* {
+            return fake_read_other(static_cast<PtrSize*>(out), st, acc, e);
+        }));
+    g_other_fakes.push_back(kiln::gate::functions::content::itemRegistryFind::set_fake(
+        [](uint32_t id, void* reg) -> void* { return const_cast<void*>(fake_item_find(id, reg)); }));
+    g_other_fakes.push_back(kiln::gate::functions::items::inventoryTxCtor::set_fake(
+        [](void* tx) -> void* { return fake_tx_ctor(tx); }));
+    g_other_fakes.push_back(kiln::gate::functions::items::inventoryTxInit::set_fake(
+        [](void* tx, const void* setup) { fake_tx_init(tx, setup); }));
+    g_other_fakes.push_back(kiln::gate::functions::items::inventoryCommit::set_fake(
+        [](void* tx) { fake_commit(tx); }));
+    g_other_fakes.push_back(kiln::gate::functions::items::inventoryRollback::set_fake(
+        [](void* tx) { fake_rollback(tx); }));
+    g_other_fakes.push_back(kiln::gate::functions::items::inventoryFreeArrays::set_fake(
+        [](void* tx) { fake_free_arrays(tx); }));
+    g_other_fakes.push_back(kiln::gate::functions::items::unequipItem::set_fake(
+        [](void* out, void* tx, uint64_t cell, uint8_t game_slot) -> void* {
+            return fake_unequip_item(static_cast<Result12*>(out), tx, cell, game_slot);
+        }));
+    g_other_fakes.push_back(kiln::gate::functions::items::selectEquipment::set_fake(
+        [](void* out, void* tx, uint8_t remove, uint32_t player, const void* sel, uint8_t slot, uint64_t cell,
+           const void* info, uint32_t pide) -> void* {
+            return fake_select_equipment(static_cast<Result12*>(out), tx, remove, player, sel, slot, cell, info, pide);
+        }));
+    g_other_fakes.push_back(kiln::gate::functions::items::equipLocationKind::set_fake(
+        [](const void* info) -> uint8_t { return fake_equip_location_kind(info); }));
     g_equip_fake = kiln::gate::functions::items::equipItem::set_fake(
         [](void* out, void* tx, uint64_t cell, uint8_t game_slot) -> kiln::gate::functions::CallResult<void*> {
             if (W.equip_call_override != KILN_OK) return {W.equip_call_override, nullptr};

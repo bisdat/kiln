@@ -169,8 +169,6 @@ class Once {
     void note(bool propagate) { propagate_ = propagate; }
     void reset() { *this = Once{}; }
 };
-using TemplateFn = const void *(KILN_CALL *)(uintptr_t, uint32_t, uint32_t);
-inline TemplateFn get_template = nullptr;
 const void *template_component(uintptr_t world, uint32_t entity);
 bool guarded(KilnInlineHitFn, const KilnInlineHit *, KilnInlineHitChange *, void *);
 } // namespace kc::inlinehit

@@ -30,16 +30,22 @@
 
 #include "kiln_api.h"
 #include "client_leases.h"
+#include "game_functions/abilities.g.h"
+#include "game_functions/content.g.h"
+#include "game_functions/gamedata.g.h"
+#include "game_functions/gameplay.g.h"
+#include "game_functions/players.g.h"
+#include "game_functions/world.g.h"
 #include "held_inputs.h"
 #include "kiln_playerstate.h"
 #include "playerstate.h"
-#include "kiln_hook.hpp"
 #include "services/kiln_build.h"
 #include "services/kiln_client.h"
 #include "services/kiln_players.h"
 
 namespace kiln::playerstate {
 namespace {
+namespace gf = kiln::gate::functions;
 
 const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
@@ -81,28 +87,20 @@ bool rd(uintptr_t a, T& v) {
 }
 
 // ------------------------------------------------------------------------------------------- the game's functions ----
-using TypeByHashFn = uintptr_t (*)(uint32_t);
-using GetComponentFn = void (*)(void* out, uintptr_t world, uint32_t hash, uint32_t entity);
-using GetTransformFn = const int64_t* (*)(uintptr_t world, uint32_t entity);
-using ItemFindFn = const uint8_t* (*)(uint32_t id, void* registry);
-using BuffFindFn = const uint8_t* (*)(uint32_t id, void* registry);
-using SubSequenceFn = const uint8_t* (*)(void* registry, uint32_t sequence, uint8_t sub);
-using ActionResetFn = void (*)(void* actor);
 struct EntityTime {
     uint32_t entity, pad;
     int64_t time;
 };
-using TriggerFn = void* (*)(void* out, void* actor_input, const EntityTime* who, uint32_t sequence, uint16_t trigger, uint8_t input);
 
-struct Fns {
-    TypeByHashFn type_by_hash = nullptr;
-    GetComponentFn get_component = nullptr;
-    GetTransformFn get_transform = nullptr;
-    ItemFindFn item_find = nullptr;
-    BuffFindFn buff_find = nullptr;
-    SubSequenceFn sub_sequence = nullptr;
-    ActionResetFn action_reset = nullptr;
-    TriggerFn trigger = nullptr;
+struct ResolvedFns {
+    bool type_by_hash = false;
+    bool get_component = false;
+    bool get_transform = false;
+    bool item_find = false;
+    bool buff_find = false;
+    bool sub_sequence = false;
+    bool action_reset = false;
+    bool trigger = false;
 } F;
 
 struct TypeLayout {
@@ -146,11 +144,9 @@ std::string text(uintptr_t p, uint64_t n) {
 }
 
 uintptr_t guarded_type(uint32_t hash) {
-    __try {
-        return F.type_by_hash ? F.type_by_hash(hash) : 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
+    if (!F.type_by_hash) return 0;
+    const auto res = gf::content::typeByHash::call(g_owner, hash);
+    return res.ok() ? reinterpret_cast<uintptr_t>(res.value) : 0;
 }
 uintptr_t type_named(std::string_view name) { return guarded_type(fnv1a(name)); }
 
@@ -558,12 +554,10 @@ struct PtrSize {
 };
 
 const uint8_t* comp_of(uintptr_t world, Comp c, uint32_t entity, uint64_t* size = nullptr) {
+    if (!F.get_component) return nullptr;
     alignas(16) uint8_t out[48] = {};
-    __try {
-        F.get_component(out, world, g_comp_hash[c], entity);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    if (!gf::world::getComponent::call(g_owner, out, reinterpret_cast<void*>(world), g_comp_hash[c], entity).ok())
         return nullptr;
-    }
     PtrSize ps;
     std::memcpy(&ps, out, sizeof ps);
     if (size) *size = ps.size;
@@ -746,9 +740,10 @@ void refresh_bases() {
 
 bool position_of(uintptr_t world, KilnEntity e, double out[3]) {
     if (!F.get_transform) return false;
+    const auto res = gf::world::getEntityTransform::call(g_owner, reinterpret_cast<void*>(world), e);
+    if (!res.ok() || !res.value) return false;
     __try {
-        const int64_t* t = F.get_transform(world, e);
-        if (!t) return false;
+        const auto* t = static_cast<const int64_t*>(res.value);
         for (int i = 0; i < 3; ++i) out[i] = static_cast<double>(t[i]) / 4294967296.0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -1007,25 +1002,19 @@ void enum_name_of(const char* type, uint64_t value, char* out, size_t capacity) 
 }
 
 const uint8_t* guarded_item(uint32_t id, void* registry) {
-    __try {
-        return F.item_find(id, registry);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return nullptr;
-    }
+    if (!F.item_find) return nullptr;
+    const auto res = gf::content::itemRegistryFind::call(g_owner, id, registry);
+    return res.ok() ? static_cast<const uint8_t*>(res.value) : nullptr;
 }
 const uint8_t* guarded_buff(uint32_t id, void* registry) {
-    __try {
-        return F.buff_find ? F.buff_find(id, registry) : nullptr;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return nullptr;
-    }
+    if (!F.buff_find) return nullptr;
+    const auto res = gf::gamedata::getBuffType::call(g_owner, id, registry);
+    return res.ok() ? static_cast<const uint8_t*>(res.value) : nullptr;
 }
 const uint8_t* guarded_sub(void* registry, uint32_t sequence, uint8_t sub) {
-    __try {
-        return F.sub_sequence(registry, sequence, sub);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return nullptr;
-    }
+    if (!F.sub_sequence) return nullptr;
+    const auto res = gf::players::subSequence::call(g_owner, registry, sequence, sub);
+    return res.ok() ? static_cast<const uint8_t*>(res.value) : nullptr;
 }
 
 // A keen::BlobString: {i32 offset from the field, u32 length}.
@@ -1105,12 +1094,7 @@ KilnResult KILN_CALL t_sequence_name(uint32_t sequence, uint32_t sub, char* name
 }
 
 bool guarded_reset(void* actor) {
-    __try {
-        F.action_reset(actor);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return F.action_reset && gf::players::actionReset::call(g_owner, actor).ok();
 }
 
 KilnResult KILN_CALL t_cancel_action(KilnEntity e, uint32_t sequence, int64_t trigger_time) {
@@ -1129,12 +1113,7 @@ KilnResult KILN_CALL t_cancel_action(KilnEntity e, uint32_t sequence, int64_t tr
 }
 
 bool guarded_trigger(void* out, void* ai, const EntityTime* who, uint32_t seq, uint16_t trigger, uint8_t input) {
-    __try {
-        F.trigger(out, ai, who, seq, trigger, input);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return F.trigger && gf::abilities::triggerSequence::call(g_owner, out, ai, const_cast<EntityTime*>(who), seq, trigger, input).ok();
 }
 
 KilnResult KILN_CALL t_lab_use_item(KilnEntity e, uint32_t sequence, uint32_t trigger, uint32_t input, uint64_t slot, uint32_t item) {
@@ -1170,7 +1149,6 @@ constexpr uint32_t kHeldBytes = sizeof(KilnPlayerHeldAction::payload);
 static_assert(kHeldBytes == kHeldPayload, "held_inputs.h keeps a KilnPlayerHeldAction payload");
 constexpr uint32_t kHoldStale = 8;  // DeliverEvents calls without a hold() before holding ends by itself
 
-kiln::RawHook g_deliver_hook;
 // What is held, and for whom (held_inputs.h): the server world's thread only, like everything below. Since
 // 0.2.0-dev.29 each held action keeps its holder (the server world, its session, the player's connection): an answer
 // is applied only to that holder, and a world's stop drops what it held.
@@ -1238,13 +1216,12 @@ void KILN_CALL on_world_event(const KilnWorldEvent* e, void*) {
 }
 
 // DeliverEvents(storage): SimStep's call right after InputApply. Every register argument goes through untouched.
-uintptr_t __fastcall hk_deliver_events(uintptr_t storage, uintptr_t rdx, uintptr_t r8, uintptr_t r9) {
+void on_deliver_events_before(gf::gameplay::deliverEvents::BeforeEvent& ev) {
     try {
-        hold_check(storage);
+        hold_check(reinterpret_cast<uintptr_t>(ev.storage));
     } catch (...) {
         // out of memory: the game runs on unheld
     }
-    return g_deliver_hook.call<uintptr_t>(storage, rdx, r8, r9);
 }
 
 KilnResult KILN_CALL t_client_action_hold(const KilnEntity* entities, uint32_t count) {
@@ -1411,12 +1388,6 @@ const KilnPlayerStateApi kTable = {
     &t_client_action_interest,  // since 0.2.0-dev.29
 };
 
-template <class Fn>
-void sym(const char* name, Fn* out) {
-    uintptr_t a = 0;
-    if (g_api->symbol(kstr(name), &a) == KILN_OK) *out = reinterpret_cast<Fn>(a);
-}
-
 void constant(const char* name, int64_t* out) {
     int64_t v = 0;
     if (g_api->constant(kstr(name), &v) == KILN_OK) *out = v;
@@ -1428,7 +1399,7 @@ void main(const KilnApi* api, KilnOwner owner) {
     g_api = api;
     g_owner = owner;
     if (api->feature(kstr("players.reflection"))) {
-        sym("players/TypeByHash", &F.type_by_hash);
+        F.type_by_hash = gf::content::typeByHash::is_resolved();
         constant("players/type.qname", &T.qname);
         constant("players/type.inner", &T.inner);
         constant("players/type.size", &T.size);
@@ -1442,20 +1413,21 @@ void main(const KilnApi* api, KilnOwner owner) {
         constant("players/enum.stride", &T.enum_stride);
         constant("players/enum.value", &T.enum_value);
     }
-    sym("GetComponent", &F.get_component);
-    sym("GetEntityTransform", &F.get_transform);
-    sym("items/ItemRegistryFind", &F.item_find);
-    sym("gamedata/GetBuffType", &F.buff_find);
-    if (api->feature(kstr("players.action_cancel"))) sym("players/ActionReset", &F.action_reset);
-    if (api->feature(kstr("players.sequence_names"))) sym("players/SubSequence", &F.sub_sequence);
+    F.get_component = gf::world::getComponent::is_resolved();
+    F.get_transform = gf::world::getEntityTransform::is_resolved();
+    F.item_find = gf::content::itemRegistryFind::is_resolved();
+    F.buff_find = gf::gamedata::getBuffType::is_resolved();
+    if (api->feature(kstr("players.action_cancel"))) F.action_reset = gf::players::actionReset::is_resolved();
+    if (api->feature(kstr("players.sequence_names"))) F.sub_sequence = gf::players::subSequence::is_resolved();
     // Client actions can be refused only before the step's programs run (see "holding client actions").
-    uintptr_t deliver = 0;
-    if (api->feature(kstr("players.client_action_hold")) && api->symbol(kstr("gameplay/DeliverEvents"), &deliver) == KILN_OK && deliver) {
-        g_deliver_hook.install(g_api, g_owner, deliver, reinterpret_cast<void*>(&hk_deliver_events), "gameplay/DeliverEvents");
-        g_hold_ok = static_cast<bool>(g_deliver_hook);
-        if (!g_hold_ok) PSW("hooking DeliverEvents at %p failed: client actions can be seen but not canceled", reinterpret_cast<void*>(deliver));
+    if (api->feature(kstr("players.client_action_hold")) && gf::gameplay::deliverEvents::is_resolved()) {
+        auto sub = gf::gameplay::deliverEvents::before(g_owner, &on_deliver_events_before, 0, 0, "gameplay/DeliverEvents");
+        g_hold_ok = static_cast<bool>(sub);
+        if (g_hold_ok) (void)sub.detach();
+        else PSW("subscribing gameplay.deliverEvents failed (%d): client actions can be seen but not canceled",
+                 static_cast<int>(sub.status()));
     }
-    sym("abilities/TriggerSequence", &F.trigger);
+    F.trigger = gf::abilities::triggerSequence::is_resolved();
     constant("world.storage", &g_storage);
     constant("storage.clock", &g_clock);
     constant("storage.clock_period", &g_period);

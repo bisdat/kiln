@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <chrono>
 
+#include "game_functions/items.g.h"
+#include "game_functions/world.g.h"
 #include "services/kiln_component_changes.h"
 #include "services/kiln_types.h"
 #include "transform_layout.h"
@@ -19,11 +21,11 @@
 namespace kw {
 namespace {
 
+namespace gf = kiln::gate::functions;
+
 constexpr const char* kProgramName = "kiln_world_writes";
 constexpr const char* kAttributeRegistry = "impact::AttributeRegistry";
 constexpr const char* kSpawnTime = "SpawnTime";  // an entity's generation: set when it is spawned, 8 bytes (docs/re/spawn.md)
-
-using AttrChangedFn = void (*)(void* component, void* registry);
 
 WriteDeclarations g_types;
 WriteQueue g_queue;
@@ -38,7 +40,6 @@ std::atomic<bool> g_bits_due{false};      // the save and replication bits are r
 WriteWatchdog g_watchdog;                 // tick thread
 std::atomic<uint64_t> g_epoch{0};         // server worlds registered so far: a request belongs to the one it was asked in
 KilnHandle g_program = 0;
-AttrChangedFn g_attr_changed = nullptr;
 int64_t g_reg_replicated = -1, g_reg_saved = -1;
 bool g_made = false;                      // the program was handed to register_program
 std::atomic<bool> g_broken{false};        // an engine call faulted: no more writes this session
@@ -96,9 +97,9 @@ struct EngineStore final : WriteStore {
         const uint64_t acc = accessor(type);
         if (!acc) return true;
         Slice s{};
-        unsigned long code = 0;
-        if (!seh_read_other(&s, storage, reinterpret_cast<void*>(acc), entity, &code)) {
-            broken("the game's component read faulted", code);
+        const auto res = gf::world::readOther::call(g_owner, &s, storage, acc, entity);
+        if (!res.ok()) {
+            broken("the game's component read faulted", static_cast<unsigned long>(res.status));
             return false;
         }
         if (!s.ptr || s.size == 0 || s.size > UINT32_MAX) return true;
@@ -111,10 +112,17 @@ struct EngineStore final : WriteStore {
         *size = 0;
         const uint64_t acc = accessor(type);
         if (!acc) return true;
+        const auto tracker = gf::items::jobTracker::call(g_owner, ctx->job);
+        const auto flag = gf::items::jobWriteFlag::call(g_owner, ctx);
         Slice s{};
-        unsigned long code = 0;
-        if (!seh_write_other(&s, storage, ctx, acc, entity, &code)) {
-            broken("the game's tracked write (WriteOther) faulted", code);
+        if (!tracker.ok() || !flag.ok()) {
+            const KilnResult st = !tracker.ok() ? tracker.status : flag.status;
+            broken("the game's tracked write (WriteOther) faulted", static_cast<unsigned long>(st));
+            return false;
+        }
+        const auto res = gf::items::writeOther::call(g_owner, &s, storage, tracker.value, acc, entity, flag.value);
+        if (!res.ok()) {
+            broken("the game's tracked write (WriteOther) faulted", static_cast<unsigned long>(res.status));
             return false;
         }
         if (!s.ptr || s.size > UINT32_MAX) return true;
@@ -132,10 +140,10 @@ struct EngineStore final : WriteStore {
     bool formulas(uint8_t* component, const WriteType&) override {
         // The game checks the block's "has values" flag before it uses an attribute (actor_interaction).
         void* registry = g_registry_slot >= 0 ? reinterpret_cast<void*>(iter[g_registry_slot]) : nullptr;
-        if (!g_attr_changed || !registry || !(component[6] & 1)) return true;
-        unsigned long code = 0;
-        if (!seh_attr_changed(reinterpret_cast<void (*)(void*, void*)>(g_attr_changed), component, registry, &code)) {
-            broken("the game's attribute formulas (AttrChanged) faulted", code);
+        if (!gf::items::attrChanged::is_resolved() || !registry || !(component[6] & 1)) return true;
+        const auto res = gf::items::attrChanged::call(g_owner, component, registry);
+        if (!res.ok()) {
+            broken("the game's attribute formulas (AttrChanged) faulted", static_cast<unsigned long>(res.status));
             return false;
         }
         return true;
@@ -152,9 +160,9 @@ struct EngineStore final : WriteStore {
         }
         if (slot < 0 || !iter[slot]) return false;
         Slice s{};
-        unsigned long code = 0;
-        if (!seh_read_other(&s, storage, reinterpret_cast<void*>(iter[slot]), entity, &code)) {
-            broken("the game's SpawnTime read faulted", code);
+        const auto res = gf::world::readOther::call(g_owner, &s, storage, iter[slot], entity);
+        if (!res.ok()) {
+            broken("the game's SpawnTime read faulted", static_cast<unsigned long>(res.status));
             return false;
         }
         return s.ptr && s.size == 8 && seh_copy(out, s.ptr, 8);
@@ -212,7 +220,8 @@ bool verify(ProgramCtx* ctx, const uint64_t* iter) {
     if (!program_world_slots(g_program, world, &map))
         why = "no layout of this world's registration (the program was laid out for another world)";
     else
-        check_writer_slots(map, writes, g_generations.load() ? &spawn : nullptr, g_attr_changed ? kAttributeRegistry : "", iter,
+        check_writer_slots(map, writes, g_generations.load() ? &spawn : nullptr,
+                           gf::items::attrChanged::is_resolved() ? kAttributeRegistry : "", iter,
                            128, held, now, got, why);
     if (!why.empty()) {
         KW_E("tracked writes: the program's layout in world 0x%llx is not the engine's: %s; they are off until the server restarts",
@@ -552,15 +561,13 @@ bool writes_available() {
     WriteDeps d;
     d.programs = F.programs;
     d.write_other = F.write_other;
-    d.read_other = F.read_other && fn.read_other;
+    d.read_other = F.read_other && gf::world::readOther::is_resolved();
     d.names = F.names;
     d.job_storage = L.job_storage;
     return write_deps_ok(d);
 }
 
 void writes_resolve() {
-    uintptr_t address = 0;
-    if (g_api->symbol(kstr("items/AttrChanged"), &address) == KILN_OK) g_attr_changed = reinterpret_cast<AttrChangedFn>(address);
     if (g_api->feature(kstr("world.component_bits"))) {
         int64_t value = -1;
         if (g_api->constant(kstr("world/registry.replicated"), &value) == KILN_OK) g_reg_replicated = value;
@@ -610,7 +617,7 @@ void writes_before_world(uintptr_t world) {
         d.flags = KILN_PROGRAM_SYSTEM | KILN_PROGRAM_HOST_ONLY;
         d.name = kstr(kProgramName);
         d.update = &writes_update;
-        if (g_attr_changed) {
+        if (gf::items::attrChanged::is_resolved()) {
             d.singletons_read = KilnNames{&registry, 1, 0};
             d.singletons_read_optional = 1;  // without it the program still runs; attributes then get no formulas
         }
@@ -851,7 +858,7 @@ KilnResult KILN_CALL write_status(KilnWorldWriteStatus* out) {
     if (g_broken.load()) out->program = KILN_PROGRAM_FAULTED;
     out->available = writes_available();
     out->running = out->program == KILN_PROGRAM_ACTIVE && g_verified.load() && now_ms() - g_last_update_ms.load() < 2000;
-    out->attributes = g_attr_changed != nullptr && program_types() != nullptr;
+    out->attributes = gf::items::attrChanged::is_resolved() && program_types() != nullptr;
     out->bits = g_reg_replicated >= 0 && g_reg_saved >= 0;
     g_types.counts(&out->declared, &out->refused);
     out->pending = static_cast<uint32_t>(g_queue.waiting());

@@ -36,7 +36,8 @@
 #include <unordered_map>
 #include <vector>
 
-#include "kiln_hook.hpp"
+#include "game_functions/net.g.h"
+#include "game_functions/repl.g.h"
 #include "nlohmann/json.hpp"
 #include "repl.h"
 #include "services/kiln_caps.h"
@@ -45,6 +46,7 @@
 #include "wire.h"
 
 namespace repl {
+namespace gf = kiln::gate::functions;
 namespace {
 
 constexpr uint32_t kMachines = KILN_REPL_MACHINES;
@@ -187,23 +189,22 @@ uint32_t g_pres = 0;    // Pres since the fakes were added
 Guard g_harness_guard{"lab-harness"};  // the harness's own code in Prepare, RelevanceDriver, RelevanceStep, SendCallback
 Guard g_writer_guard{"lab-writer"};
 Guard g_delta_guard{"lab-delta"};
-kiln::RawHook h_prepare, h_reset, h_reldriver, h_relstep, h_callback, h_writer, h_delta;
+struct LabSubs {
+    gf::Subscription prepare_after;
+    gf::Subscription prepare_before;
+    gf::Subscription reset;
+    gf::Subscription reldriver;
+    gf::Subscription relstep;
+    gf::Subscription callback;
+    gf::Subscription writer_after;
+    gf::Subscription writer_before;
+    gf::Subscription delta;
+};
+LabSubs& lab_subs() {
+    static auto* s = new LabSubs;
+    return *s;
+}
 bool g_hooked = false;
-
-using PrepareFn = void (*)(void* out, uintptr_t world, ItemList* in, uint64_t also_pred);
-using ResetFn = void (*)(uintptr_t world, uint64_t machine);
-using RelDriverFn = void (*)(uintptr_t world);
-using AckProcessFn = void (*)(uintptr_t world, uint64_t machine);
-using RelStepFn = void (*)(uintptr_t ctx, uintptr_t world);
-using CallbackFn = void (*)(CbPair* pair);
-using RecordSentFn = void (*)(uintptr_t world, MsgEntry* msg, uint64_t machine, uint64_t pred);
-using WriterFn = uint64_t (*)(WriterOut* out, uint8_t* args);
-using DeltaFn = uint64_t (*)(void* bits, uintptr_t registry, const uint8_t* snap, const uint8_t* base, uint64_t tmpl_flag,
-                             void* base_ref, uint64_t pred);
-using TemplateStateFn = StateRef* (*)(StateRef* out, TemplateArgs* args);
-using DecodeFn = StateRef* (*)(StateRef* out, Alloc* alloc, const Slice* payload, const uint8_t* base, uint64_t pred,
-                               uintptr_t registry, uint64_t tick, void* zero);
-using AckReceiveFn = void (*)(uintptr_t world, uint64_t machine, const Slice* msg, uint64_t pred);
 
 bool is_fake(uint32_t mask, uint32_t m) { return m < kMachines && ((mask >> m) & 1); }
 
@@ -235,25 +236,50 @@ void prepare_items(void* p) {
         }
     c->list = ItemList{c->items, n};
 }
-void d_prepare(void* out, uintptr_t world, ItemList* in, uint64_t also_pred) {
-    const auto original = h_prepare.original<PrepareFn>();
+struct PrepareFrame {
+    void* out = nullptr;
+    void* world = nullptr;
+    PrepareCall call{};
+};
+struct PrepareStack {
+    static constexpr size_t kMax = 4;
+    PrepareFrame frames[kMax]{};
+    size_t depth = 0;
+};
+thread_local PrepareStack t_prepare{};
+void on_prepare_before(gf::repl::prepare::BeforeEvent& ev) {
     const uint32_t mask = g_broken.load(std::memory_order_relaxed) ? 0 : g_fakes.load(std::memory_order_acquire);
-    PrepareCall c{in, mask, {}, {}, 0};
-    if (!mask || !in || !observe(g_harness_guard, &prepare_items, &c)) {
+    if (!mask || !ev.items || t_prepare.depth >= PrepareStack::kMax) {
+        g_frame_fakes.store(0, std::memory_order_release);
+        return;
+    }
+    PrepareFrame& f = t_prepare.frames[t_prepare.depth];
+    f.out = ev.out;
+    f.world = ev.world;
+    f.call = PrepareCall{static_cast<ItemList*>(ev.items), mask, {}, {}, 0};
+    if (!observe(g_harness_guard, &prepare_items, &f.call)) {
         g_frame_fakes.store(0, std::memory_order_release);
         if (g_harness_guard.disabled.load()) g_broken.store(true);
-        return original(out, world, in, also_pred);
+        return;
     }
-    g_frame_fakes.store(c.appended, std::memory_order_release);
+    ++t_prepare.depth;
+    g_frame_fakes.store(f.call.appended, std::memory_order_release);
     g_pending.store(true, std::memory_order_relaxed);
-    original(out, world, &c.list, also_pred);
+    ev.items = &f.call.list;
+}
+void on_prepare_after(gf::repl::prepare::AfterEvent& ev) {
+    if (t_prepare.depth == 0) return;
+    const PrepareFrame& top = t_prepare.frames[t_prepare.depth - 1];
+    if (ev.items == &top.call.list || (top.out == ev.out && top.world == ev.world)) {
+        --t_prepare.depth;
+    }
 }
 
 // ---- ResetMachine: a fake's object stays ----
-void d_reset(uintptr_t world, uint64_t machine) {
-    const uint32_t m = static_cast<uint8_t>(machine);
-    if (!g_broken.load(std::memory_order_relaxed) && is_fake(g_fakes.load(std::memory_order_acquire), m)) return;
-    h_reset.original<ResetFn>()(world, machine);
+void on_reset_before(gf::repl::resetMachine::BeforeEvent& ev) {
+    const uint32_t m = static_cast<uint8_t>(ev.machine);
+    if (!g_broken.load(std::memory_order_relaxed) && is_fake(g_fakes.load(std::memory_order_acquire), m))
+        ev.cancel();
 }
 
 // ---- RelevanceDriver: the fakes' queued acks first ----
@@ -263,17 +289,15 @@ struct AckProcessCall {
 };
 void ack_process_fakes(void* p) {
     auto* c = static_cast<AckProcessCall*>(p);
-    const auto fn = reinterpret_cast<AckProcessFn>(F.ack_process);
     for (uint32_t m = 0; m < kMachines; ++m)
-        if (is_fake(c->mask, m)) fn(c->world, m);
+        if (is_fake(c->mask, m)) gf::repl::ackProcess::call(g_owner, reinterpret_cast<void*>(c->world), m);
 }
-void d_reldriver(uintptr_t world) {
+void on_reldriver_before(gf::repl::relevanceDriver::BeforeEvent& ev) {
     const uint32_t mask = g_broken.load(std::memory_order_relaxed) ? 0 : g_fakes.load(std::memory_order_acquire);
     if (mask) {
-        AckProcessCall c{world, mask};
+        AckProcessCall c{reinterpret_cast<uintptr_t>(ev.world), mask};
         if (!observe(g_harness_guard, &ack_process_fakes, &c)) g_broken.store(true);
     }
-    h_reldriver.original<RelDriverFn>()(world);
 }
 
 // ---- RelevanceStep: the forced entities of a fake context ----
@@ -311,13 +335,12 @@ void force_relevant(void* p) {
         *count = static_cast<uint16_t>(*count + 1);
     }
 }
-void d_relstep(uintptr_t ctx, uintptr_t world) {
+void on_relstep_before(gf::net::relevanceStep::BeforeEvent& ev) {
     const uint32_t mask = g_broken.load(std::memory_order_relaxed) ? 0 : g_fakes.load(std::memory_order_acquire);
     if (mask) {
-        RelStepCall c{ctx, world, mask};
+        RelStepCall c{reinterpret_cast<uintptr_t>(ev.playerCtx), reinterpret_cast<uintptr_t>(ev.world), mask};
         if (!observe(g_harness_guard, &force_relevant, &c)) g_broken.store(true);
     }
-    h_relstep.original<RelStepFn>()(ctx, world);
 }
 
 // ---- SendCallback: a fake batch is captured, never sent ----
@@ -329,7 +352,6 @@ void capture_batch(void* p) {
     auto* c = static_cast<CallbackCall*>(p);
     Batch* b = c->b;
     Capture& cap = g_cap[b->machine][b->pred & 1];
-    const auto record = reinterpret_cast<RecordSentFn>(F.record_sent);
     for (uint32_t i = 0; i < b->count; ++i) {
         MsgEntry& msg = b->msgs[i];
         if (cap.bytes && cap.n < kCaptureMsgs && msg.size <= kCaptureBytes - cap.used) {
@@ -339,32 +361,39 @@ void capture_batch(void* p) {
         } else {
             ++cap.dropped;
         }
-        record(c->world, &msg, b->machine, b->pred);  // what the game's callback does after its commit
+        gf::repl::recordSent::call(g_owner, reinterpret_cast<void*>(c->world), &msg, b->machine, b->pred);  // what the game's callback does after its commit
     }
 }
-void d_callback(CbPair* pair) {
+void on_callback_before(gf::repl::sendCallback::BeforeEvent& ev) {
+    auto* pair = static_cast<CbPair*>(ev.pair);
     Batch* b = pair ? pair->batch : nullptr;
     if (b && is_fake(g_frame_fakes.load(std::memory_order_acquire), b->machine)) {
         CallbackCall c{b, g_world.load(std::memory_order_relaxed)};
         if (!c.world || !observe(g_harness_guard, &capture_batch, &c)) g_broken.store(true);
         b->sent = b->count;  // no socket: nothing was refused
-        return;
+        ev.cancel();
     }
-    h_callback.original<CallbackFn>()(pair);
 }
 
 // ---- EntityWriter + DeltaWriter: the snapshot of each fake message ----
 struct WriterTls {
+    void* out = nullptr;
+    void* args = nullptr;
     int32_t machine = -1;
     uint8_t pred = 0;
     uint32_t seq = 0, entity = 0;
 };
-thread_local WriterTls t_writer;
+struct WriterStack {
+    static constexpr size_t kMax = 8;
+    WriterTls frames[kMax]{};
+    size_t depth = 0;
+};
+thread_local WriterStack t_writer{};
 
 struct WriterCall {
     WriterOut* out;
     uint8_t* args;
-    uint64_t result;
+    WriterTls* tls;
 };
 void writer_before(void* p) {
     auto* c = static_cast<WriterCall*>(p);
@@ -376,24 +405,31 @@ void writer_before(void* p) {
     const int m = machine_of_ctx(world, ctx, &pred);
     if (m < 0 || !is_fake(mask, static_cast<uint32_t>(m))) return;
     const uintptr_t entry = *reinterpret_cast<const uintptr_t*>(c->args + kWriterEntry);
-    t_writer.seq = *reinterpret_cast<const uint32_t*>(c->args + kWriterSeq);
-    t_writer.entity = *reinterpret_cast<const uint32_t*>(entry);
-    t_writer.pred = pred;
-    t_writer.machine = m;
+    c->tls->seq = *reinterpret_cast<const uint32_t*>(c->args + kWriterSeq);
+    c->tls->entity = *reinterpret_cast<const uint32_t*>(entry);
+    c->tls->pred = pred;
+    c->tls->machine = m;
 }
-uint64_t d_writer(WriterOut* out, uint8_t* args) {
-    WriterCall c{out, args, 0};
-    t_writer.machine = -1;
-    const uint64_t r = detour(g_writer_guard, &c, &writer_before, nullptr, h_writer.original<WriterFn>(), out, args);
-    t_writer.machine = -1;
-    return r;
+void on_writer_before(gf::repl::entityWriter::BeforeEvent& ev) {
+    if (t_writer.depth >= WriterStack::kMax) return;
+    WriterTls& f = t_writer.frames[t_writer.depth++];
+    f = WriterTls{ev.out, ev.args, -1, 0, 0, 0};
+    WriterCall c{static_cast<WriterOut*>(ev.out), static_cast<uint8_t*>(ev.args), &f};
+    observe(g_writer_guard, &writer_before, &c);
+}
+void on_writer_after(gf::repl::entityWriter::AfterEvent& ev) {
+    if (t_writer.depth == 0) return;
+    const WriterTls& top = t_writer.frames[t_writer.depth - 1];
+    if (top.out == ev.out && top.args == ev.args) {
+        t_writer.frames[--t_writer.depth] = WriterTls{};
+    }
 }
 
 struct DeltaCall {
     const uint8_t* snap;
 };
 void delta_before(void* p) {
-    const WriterTls w = t_writer;
+    const WriterTls w = t_writer.depth > 0 ? t_writer.frames[t_writer.depth - 1] : WriterTls{};
     auto* c = static_cast<DeltaCall*>(p);
     if (w.machine < 0 || !c->snap) return;
     Snaps& s = g_snap[w.machine][w.pred & 1];
@@ -406,11 +442,9 @@ void delta_before(void* p) {
     std::memcpy(s.bytes + s.used, c->snap, len);
     s.used += len;
 }
-uint64_t d_delta(void* bits, uintptr_t registry, const uint8_t* snap, const uint8_t* base, uint64_t tmpl_flag, void* base_ref,
-                 uint64_t pred) {
-    DeltaCall c{snap};
-    return detour(g_delta_guard, &c, &delta_before, nullptr, h_delta.original<DeltaFn>(), bits, registry, snap, base,
-                  tmpl_flag, base_ref, pred);
+void on_delta_before(gf::repl::deltaWriter::BeforeEvent& ev) {
+    DeltaCall c{static_cast<const uint8_t*>(ev.snap)};
+    observe(g_delta_guard, &delta_before, &c);
 }
 
 // ---- the client side, on the tick thread ----
@@ -443,7 +477,11 @@ uint8_t* seh_template_state(uintptr_t registry, uintptr_t template_info, uint8_t
     TemplateArgs args{&holder, registry, template_info, pred, {}};
     StateRef out{};
     __try {
-        reinterpret_cast<TemplateStateFn>(F.template_state)(&out, &args);
+        const auto r = gf::repl::templateState::call(g_owner, &out, &args);
+        if (!r.ok()) {
+            if (code) *code = static_cast<unsigned long>(r.status);
+            return nullptr;
+        }
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
         return nullptr;
     }
@@ -458,7 +496,11 @@ uint8_t* seh_decode(uintptr_t registry, const uint8_t* payload, uint32_t len, co
     Slice s{payload, len};
     StateRef out{};
     __try {
-        reinterpret_cast<DecodeFn>(F.decode)(&out, &g_alloc, &s, base, pred, registry, tick, nullptr);
+        const auto r = gf::repl::decode::call(g_owner, &out, &g_alloc, &s, base, pred, reinterpret_cast<void*>(registry), tick, nullptr);
+        if (!r.ok()) {
+            if (code) *code = static_cast<unsigned long>(r.status);
+            return nullptr;
+        }
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
         return nullptr;
     }
@@ -468,8 +510,7 @@ uint8_t* seh_decode(uintptr_t registry, const uint8_t* payload, uint32_t len, co
 bool seh_ack_receive(uintptr_t world, uint32_t m, const uint8_t* msg, size_t len, uint8_t pred) {
     Slice s{msg, len};
     __try {
-        reinterpret_cast<AckReceiveFn>(F.ack_receive)(world, m, &s, pred);
-        return true;
+        return gf::repl::ackReceive::call(g_owner, reinterpret_cast<void*>(world), m, &s, pred).ok();
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -477,8 +518,7 @@ bool seh_ack_receive(uintptr_t world, uint32_t m, const uint8_t* msg, size_t len
 
 bool seh_reset(uintptr_t world, uint32_t m) {
     __try {
-        reinterpret_cast<ResetFn>(F.reset_machine)(world, m);  // through the hook chain: the harness's link passes it on
-        return true;
+        return gf::repl::resetMachine::call(g_owner, reinterpret_cast<void*>(world), m).ok();  // through the hook chain: the harness's link passes it on
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -636,7 +676,16 @@ bool alloc_buffers(uint32_t m) {
 }
 
 void unhook() {
-    for (kiln::RawHook* h : {&h_prepare, &h_reset, &h_reldriver, &h_relstep, &h_callback, &h_writer, &h_delta}) h->revoke();
+    auto& subs = lab_subs();
+    subs.prepare_before.reset();
+    subs.prepare_after.reset();
+    subs.reset.reset();
+    subs.reldriver.reset();
+    subs.relstep.reset();
+    subs.callback.reset();
+    subs.writer_before.reset();
+    subs.writer_after.reset();
+    subs.delta.reset();
     g_hooked = false;
 }
 
@@ -644,26 +693,30 @@ bool hook(std::string* why) {
     if (g_hooked) return true;
     // Innermost (lowest priority): another link on these functions sees the game's call first, also for a fake.
     constexpr int32_t kLast = -1000;
-    struct One {
-        kiln::RawHook* h;
-        uintptr_t target;
-        void* fn;
-        const char* label;
-    } all[] = {
-        {&h_prepare, F.prepare, reinterpret_cast<void*>(&d_prepare), "repl/lab Prepare"},
-        {&h_reset, F.reset_machine, reinterpret_cast<void*>(&d_reset), "repl/lab ResetMachine"},
-        {&h_reldriver, F.relevance_driver, reinterpret_cast<void*>(&d_reldriver), "repl/lab RelevanceDriver"},
-        {&h_relstep, F.relevance_step, reinterpret_cast<void*>(&d_relstep), "repl/lab RelevanceStep"},
-        {&h_callback, F.send_callback, reinterpret_cast<void*>(&d_callback), "repl/lab SendCallback"},
-        {&h_writer, F.entity_writer, reinterpret_cast<void*>(&d_writer), "repl/lab EntityWriter"},
-        {&h_delta, F.delta_writer, reinterpret_cast<void*>(&d_delta), "repl/lab DeltaWriter"},
+    auto& subs = lab_subs();
+    auto sub_fail = [&](const char* label, const gf::Subscription& sub) {
+        *why = std::string(label) + ": rc " + std::to_string(static_cast<int>(sub.status()));
+        unhook();
+        return false;
     };
-    for (const One& o : all)
-        if (!o.h->install(g_api, g_owner, o.target, o.fn, o.label, kLast)) {
-            *why = std::string(o.label) + ": " + (o.h->error() ? o.h->error() : "?");
-            unhook();
-            return false;
-        }
+    subs.prepare_after = gf::repl::prepare::after(g_owner, &on_prepare_after, kLast, 0, "repl/lab Prepare after");
+    if (!subs.prepare_after.ok()) return sub_fail("repl/lab Prepare after", subs.prepare_after);
+    subs.prepare_before = gf::repl::prepare::before(g_owner, &on_prepare_before, kLast, 0, "repl/lab Prepare");
+    if (!subs.prepare_before.ok()) return sub_fail("repl/lab Prepare", subs.prepare_before);
+    subs.reset = gf::repl::resetMachine::before(g_owner, &on_reset_before, kLast, 0, "repl/lab ResetMachine");
+    if (!subs.reset.ok()) return sub_fail("repl/lab ResetMachine", subs.reset);
+    subs.reldriver = gf::repl::relevanceDriver::before(g_owner, &on_reldriver_before, kLast, 0, "repl/lab RelevanceDriver");
+    if (!subs.reldriver.ok()) return sub_fail("repl/lab RelevanceDriver", subs.reldriver);
+    subs.relstep = gf::net::relevanceStep::before(g_owner, &on_relstep_before, kLast, 0, "repl/lab RelevanceStep");
+    if (!subs.relstep.ok()) return sub_fail("repl/lab RelevanceStep", subs.relstep);
+    subs.callback = gf::repl::sendCallback::before(g_owner, &on_callback_before, kLast, 0, "repl/lab SendCallback");
+    if (!subs.callback.ok()) return sub_fail("repl/lab SendCallback", subs.callback);
+    subs.writer_after = gf::repl::entityWriter::after(g_owner, &on_writer_after, kLast, 0, "repl/lab EntityWriter after");
+    if (!subs.writer_after.ok()) return sub_fail("repl/lab EntityWriter after", subs.writer_after);
+    subs.writer_before = gf::repl::entityWriter::before(g_owner, &on_writer_before, kLast, 0, "repl/lab EntityWriter");
+    if (!subs.writer_before.ok()) return sub_fail("repl/lab EntityWriter", subs.writer_before);
+    subs.delta = gf::repl::deltaWriter::before(g_owner, &on_delta_before, kLast, 0, "repl/lab DeltaWriter");
+    if (!subs.delta.ok()) return sub_fail("repl/lab DeltaWriter", subs.delta);
     g_hooked = true;
     return true;
 }
@@ -725,15 +778,14 @@ bool lab_init() {
     g_vtbl[1] = reinterpret_cast<void*>(&a_alloc);
     g_vtbl[2] = reinterpret_cast<void*>(&a_free);
     for (Guard* g : {&g_harness_guard, &g_writer_guard, &g_delta_guard}) add_guard(g);
-    auto sym = [](const char* name, uintptr_t* out) { return g_api->symbol(KilnStr{name, std::strlen(name)}, out) == KILN_OK; };
     auto cst = [](const char* name, int64_t* out) { return g_api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK; };
-    g_resolved = g_api->feature(KilnStr{"repl.loopback", 13}) && sym("repl/Prepare", &F.prepare) &&
-                 sym("repl/ResetMachine", &F.reset_machine) && sym("repl/RelevanceDriver", &F.relevance_driver) &&
-                 sym("net/RelevanceStep", &F.relevance_step) && sym("repl/AckProcess", &F.ack_process) &&
-                 sym("repl/RecordSent", &F.record_sent) && sym("repl/TemplateState", &F.template_state) &&
-                 sym("repl/Decode", &F.decode) && sym("repl/SendCallback", &F.send_callback) &&
-                 sym("repl/EntityWriter", &F.entity_writer) && sym("repl/DeltaWriter", &F.delta_writer) &&
-                 sym("repl/StateIndex", &F.state_index) && sym("repl/AckReceive", &F.ack_receive) &&
+    g_resolved = g_api->feature(KilnStr{"repl.loopback", 13}) && gf::repl::prepare::is_resolved() &&
+                 gf::repl::resetMachine::is_resolved() && gf::repl::relevanceDriver::is_resolved() &&
+                 gf::net::relevanceStep::is_resolved() && gf::repl::ackProcess::is_resolved() &&
+                 gf::repl::recordSent::is_resolved() && gf::repl::templateState::is_resolved() &&
+                 gf::repl::decode::is_resolved() && gf::repl::sendCallback::is_resolved() &&
+                 gf::repl::entityWriter::is_resolved() && gf::repl::deltaWriter::is_resolved() &&
+                 gf::repl::stateIndex::is_resolved() && gf::repl::ackReceive::is_resolved() &&
                  cst("repl/world.objects", &L.world_objects) && cst("repl/obj.stride", &L.obj_stride) &&
                  cst("repl/obj.client_ctx", &L.obj_client_ctx) && cst("repl/obj.pred_ctx", &L.obj_pred_ctx) &&
                  cst("repl/world.slot_mask", &L.world_slot_mask) && cst("repl/ctx.heap", &L.ctx_heap) &&

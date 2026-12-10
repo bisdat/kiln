@@ -40,8 +40,9 @@
 #include <unordered_map>
 #include <vector>
 
+#include "game_functions/combat.g.h"
+#include "game_functions/world.g.h"
 #include "kiln_api.h"
-#include "kiln_hook.hpp"
 #include "sampler_bind.h"
 #include "speed_core.h"
 #include "combo_core.h"
@@ -62,11 +63,6 @@ void on_ready();
 namespace kc::sampler::seh {  // sampler_seh.cpp
 bool read(uintptr_t at, void* out, size_t n);
 bool write(uintptr_t at, const void* in, size_t n);
-bool entity(uintptr_t fn, uintptr_t accessor, uint32_t* out);
-bool slot_to_world(uintptr_t fn, void* out, const void* slot, const void* origin, bool* ok);
-bool cast(uintptr_t fn, uintptr_t system, uint32_t impact, uint32_t source, uint32_t type, const void* shape, const void* poses,
-          unsigned long* code);
-bool backend(uintptr_t fn, bool* jolt);
 }  // namespace kc::sampler::seh
 
 namespace {
@@ -107,16 +103,13 @@ bool g_local_catalog = false;  // kiln.items' catalog classifies here (a server 
 bool g_local_classes = false;  // the game's weapon classes were read here: a guest's list is ignored
 std::string g_classes_why;     // why the weapon classes are off here (empty: on, or not tried yet)
 
-using CurrentEntityFn = uint32_t*(__fastcall*)(void* accessor, uint32_t* out);
-CurrentEntityFn g_current_entity = nullptr;
-uintptr_t g_seq_site = 0, g_bind_site = 0, g_eval_site = 0, g_bow_site = 0;
+namespace gf = kiln::gate::functions;
 uint32_t g_parts = 0;
 std::atomic<uint32_t> g_local_player{0};
 std::atomic<bool> g_active{false};
 std::atomic<uint32_t> g_wraps_bits{0};
 std::mutex g_mu;  // activation, wraps, detail
 std::string g_detail;
-kiln::MidHook2 g_seq_hook, g_bind_hook, g_eval_hook, g_bow_hook;
 bool g_seq_on = false, g_graph_on = false, g_bow_on = false;
 
 thread_local Mark t_mark;
@@ -125,33 +118,33 @@ thread_local Mark t_mark;
 namespace ks = kc::sampler;
 ks::State g_sampler;            // per-player records, pending contacts, counters (fixed storage)
 ks::SLayout g_slayout;
-uintptr_t g_hand_site = 0, g_create_site = 0, g_move_site = 0, g_writer_site = 0, g_impact_site = 0;
-uintptr_t g_slot_to_world = 0, g_cast_shape = 0, g_backend = 0;
 bool g_sampler_parts = false;   // resolved, layouts checked, not switched off: KILN_SPEED_SAMPLING can work here
 bool g_sampler_on = false;      // its links are installed
 std::atomic<bool> g_sampler_tried{false};
-kiln::MidHook2 g_hand_hook, g_create_hook, g_move_hook, g_writer_hook, g_impact_hook;
 thread_local ks::CastScratch t_scratch;
 std::atomic<unsigned long> g_cast_fault{0};
 
-uint32_t sampler_entity(uintptr_t accessor) {
-    uint32_t e = 0;
-    return g_current_entity && ks::seh::entity(reinterpret_cast<uintptr_t>(g_current_entity), accessor, &e) ? e : 0;
+uint32_t entity_of(uintptr_t accessor) {
+    if (!accessor) return 0;
+    uint32_t out = 0;
+    const auto r = gf::world::currentEntityId::call(g_owner, reinterpret_cast<void*>(accessor), &out);
+    return (r.ok() && r.value) ? *static_cast<uint32_t*>(r.value) : 0;
 }
+uint32_t sampler_entity(uintptr_t accessor) { return entity_of(accessor); }
 bool sampler_slot_to_world(ks::WorldXform* out, const void* slot, const void* origin) {
-    bool ok = false;
-    return ks::seh::slot_to_world(g_slot_to_world, out, slot, origin, &ok) && ok;
+    const auto r = gf::combat::slotToWorld::call(g_owner, out, slot, origin);
+    return r.ok() && r.value != 0;
 }
 bool sampler_cast(uintptr_t system, uint32_t impact, uint32_t source, uint32_t type, const ks::ShapeRef* shape,
                   const ks::CastPair* poses) {
-    unsigned long code = 0;
-    if (ks::seh::cast(g_cast_shape, system, impact, source, type, shape, poses, &code)) return true;
-    g_cast_fault.store(code ? code : 1, std::memory_order_relaxed);
+    const auto r = gf::combat::castShape::call(g_owner, reinterpret_cast<void*>(system), impact, source, type, shape, poses);
+    if (r.ok()) return true;
+    g_cast_fault.store(1, std::memory_order_relaxed);
     return false;
 }
 bool sampler_jolt() {
-    bool jolt = false;
-    return ks::seh::backend(g_backend, &jolt) && jolt;
+    const auto r = gf::combat::collisionBackend::call(g_owner);
+    return r.ok() && r.value != 0;
 }
 
 ks::SEnv sampler_env() {
@@ -162,13 +155,6 @@ ks::SEnv sampler_env() {
     e.read = &ks::seh::read, e.write = &ks::seh::write, e.entity_of = &sampler_entity;
     e.slot_to_world = &sampler_slot_to_world, e.cast = &sampler_cast, e.jolt = &sampler_jolt;
     return e;
-}
-
-uint32_t entity_of(uintptr_t accessor) {
-    if (!accessor || !g_current_entity) return 0;
-    uint32_t out = 0;
-    const uint32_t* p = g_current_entity(reinterpret_cast<void*>(accessor), &out);
-    return p ? *p : 0;
 }
 
 Env env_now() {
@@ -182,8 +168,13 @@ Env env_now() {
     return e;
 }
 
-void hk_seq(KilnRegisters& r) {
+void hk_seq(const gf::combat::seqAdvance::tap_seqClock::Event& ev) {
     if (!g_rates.scaling()) return;
+    KilnRegisters r{};
+    r.rax = reinterpret_cast<uintptr_t>(ev.elapsedNsPtr);
+    r.rbx = reinterpret_cast<uintptr_t>(ev.rowAccessor);
+    r.rsi = reinterpret_cast<uintptr_t>(ev.actionSequenceServer);
+    r.rdi = reinterpret_cast<uintptr_t>(ev.actionSequenceClient);
     if (!g_sampler_on || !g_rates.melee_fast()) return seq_clock(r, g_layout, env_now(), g_counters);
     const Env env = env_now();
     SeqSeen seen;
@@ -191,33 +182,69 @@ void hk_seq(KilnRegisters& r) {
     if (seen.kind == KILN_ACTION_MELEE) ks::record_step(g_sampler, seen, env.mark);
 }
 // the sampler's links: each returns at once while no melee rate is above 2.0
-void hk_hand(KilnRegisters& r) {
+void hk_hand(const gf::combat::animGraphSlotsUpdate::tap_handSlots::Event& ev) {
     if (!g_rates.melee_fast()) return;
+    KilnRegisters r{};
+    r.r15 = reinterpret_cast<uintptr_t>(ev.rowAccessor);
+    r.rsp = reinterpret_cast<uintptr_t>(ev.stackPtr);
     ks::hand_slots(r, g_slayout, sampler_env(), g_sampler);
 }
-void hk_create(KilnRegisters& r) {
+void hk_create(const gf::combat::sequenceEventCollider::tap_colliderCreate::Event& ev) {
     if (!g_rates.melee_fast()) return;
+    KilnRegisters r{};
+    r.rcx = reinterpret_cast<uintptr_t>(ev.colliderSystem);
+    r.rdx = ev.impact;
+    r.r8 = ev.source;
+    r.r9 = reinterpret_cast<uintptr_t>(ev.posePair);
+    r.r14 = reinterpret_cast<uintptr_t>(ev.eventColliders);
+    r.rbp = reinterpret_cast<uintptr_t>(ev.frameBase);
     ks::collider(r, g_slayout, sampler_env(), g_sampler, t_scratch, true);
 }
-void hk_move(KilnRegisters& r) {
+void hk_move(const gf::combat::sequenceEventCollider::tap_colliderMove::Event& ev) {
     if (!g_rates.melee_fast()) return;
+    KilnRegisters r{};
+    r.rcx = reinterpret_cast<uintptr_t>(ev.colliderSystem);
+    r.rsi = reinterpret_cast<uintptr_t>(ev.rowAccessor);
+    r.r8 = reinterpret_cast<uintptr_t>(ev.currentPose);
+    r.r14 = reinterpret_cast<uintptr_t>(ev.eventColliders);
+    r.rbp = reinterpret_cast<uintptr_t>(ev.frameBase);
     ks::collider(r, g_slayout, sampler_env(), g_sampler, t_scratch, false);
 }
-void hk_writer(KilnRegisters& r) { ks::contact_writer(r, t_scratch); }  // a thread-local test: every stock cast passes it
-void hk_impact(KilnRegisters& r) {
+void hk_writer(gf::combat::castShapeInner::tap_contactWriter::ModifyEvent& ev) {
+    KilnRegisters r{};
+    r.r13 = reinterpret_cast<uintptr_t>(ev.contactList);
+    ks::contact_writer(r, t_scratch);  // a thread-local test: every stock cast passes it
+    ev.contactList = reinterpret_cast<void*>(r.r13);
+}
+void hk_impact(const gf::combat::impactPrepareHelper::tap_impactContacts::Event& ev) {
     if (t_mark.program != kProgImpact || !g_sampler.pending.impacts()) return;
+    KilnRegisters r{};
+    r.rbp = reinterpret_cast<uintptr_t>(ev.frameBase);
+    r.rsi = reinterpret_cast<uintptr_t>(ev.impactObj);
     ks::impact_contacts(r, g_slayout, sampler_env(), g_sampler);
 }
-void hk_bind(KilnRegisters& r) {
+void hk_bind(const gf::combat::graphWrap::tap_graphBind::Event& ev) {
     if (!g_rates.scaling()) return;
+    KilnRegisters r{};
+    r.rax = reinterpret_cast<uintptr_t>(ev.graphInstance);
+    r.rbp = reinterpret_cast<uintptr_t>(ev.callerFrameBase);
     graph_bind(r, g_layout, env_now());
 }
-void hk_eval(KilnRegisters& r) {
+void hk_eval(gf::combat::graphEval::tap_entry::ModifyEvent& ev) {
     if (!g_rates.scaling()) return;
+    KilnRegisters r{};
+    r.rcx = reinterpret_cast<uintptr_t>(ev.instance);
+    r.r8 = ev.pass;
+    std::memcpy(r.xmm3.bytes, &ev.deltaSeconds, sizeof(float));
     graph_eval(r, env_now(), g_counters);
+    std::memcpy(&ev.deltaSeconds, r.xmm3.bytes, sizeof(float));
 }
-void hk_bow(KilnRegisters& r) {
+void hk_bow(const gf::combat::rangedWeaponUpdate::tap_bowTiming::Event& ev) {
     if (!g_rates.scaling()) return;
+    KilnRegisters r{};
+    r.rax = reinterpret_cast<uintptr_t>(ev.weaponParams);
+    r.rbp = reinterpret_cast<uintptr_t>(ev.frameBase);
+    r.r12 = reinterpret_cast<uintptr_t>(ev.rowAccessor);
     bow_timing(r, g_layout, env_now(), g_counters);
 }
 
@@ -326,13 +353,10 @@ uint32_t wrap_bits() {
 }
 
 // ---- activation (the first table with a rate other than 1) ----
-template <class Fn>
-bool install(kiln::MidHook2& h, uintptr_t at, Fn fn, const char* label) {
-    const KilnHooksApi* hv = kiln::hooks_v2(g_api);
-    const bool checked = hv && hv->header.size >= offsetof(KilnHooksApi, mid2_checked) + sizeof(void*) && hv->mid2_checked;
-    const bool ok = checked ? h.install_checked(g_api, g_owner, at, fn, label) : h.install(g_api, g_owner, at, fn, label);
-    if (!ok) LOGW("mid link %s at %p failed (%s)", label, reinterpret_cast<void*>(at), h.error());
-    return ok;
+bool log_tap_result(const gf::Subscription& sub, const char* label) {
+    if (sub) return true;
+    LOGW("mid link %s failed (status %d)", label, sub.status());
+    return false;
 }
 
 KilnResult activate() {
@@ -341,14 +365,25 @@ KilnResult activate() {
         if (g_active.load()) return KILN_OK;
         if (!(g_parts & (KILN_SPEED_SEQUENCE | KILN_SPEED_BOW)) || !(g_parts & KILN_SPEED_WRAPS)) return KILN_ERR_UNAVAILABLE;
         if (g_parts & KILN_SPEED_SEQUENCE) {
-            g_seq_on = install(g_seq_hook, g_seq_site, &hk_seq, "speed/SeqClock");
-            if (g_seq_on && (g_parts & KILN_SPEED_GRAPH)) {
-                g_graph_on = install(g_bind_hook, g_bind_site, &hk_bind, "speed/GraphBind") &&
-                             install(g_eval_hook, g_eval_site, &hk_eval, "speed/GraphEval");
-                if (!g_graph_on) g_bind_hook.revoke(), g_eval_hook.revoke();
+            auto seq_sub = gf::combat::seqAdvance::tap_seqClock::observe(g_owner, &hk_seq, 0, KILN_GF_SUB_CHECKED, "speed/SeqClock");
+            g_seq_on = log_tap_result(seq_sub, "speed/SeqClock");
+            if (g_seq_on) {
+                seq_sub.detach();
+                if (g_parts & KILN_SPEED_GRAPH) {
+                    auto bind_sub = gf::combat::graphWrap::tap_graphBind::observe(g_owner, &hk_bind, 0, KILN_GF_SUB_CHECKED, "speed/GraphBind");
+                    auto eval_sub = bind_sub
+                                        ? gf::combat::graphEval::tap_entry::modify(g_owner, &hk_eval, 0, KILN_GF_SUB_CHECKED, "speed/GraphEval")
+                                        : gf::Subscription{};
+                    g_graph_on = log_tap_result(bind_sub, "speed/GraphBind") && log_tap_result(eval_sub, "speed/GraphEval");
+                    if (g_graph_on) bind_sub.detach(), eval_sub.detach();
+                }
             }
         }
-        if (g_parts & KILN_SPEED_BOW) g_bow_on = install(g_bow_hook, g_bow_site, &hk_bow, "speed/BowTiming");
+        if (g_parts & KILN_SPEED_BOW) {
+            auto bow_sub = gf::combat::rangedWeaponUpdate::tap_bowTiming::observe(g_owner, &hk_bow, 0, KILN_GF_SUB_CHECKED, "speed/BowTiming");
+            g_bow_on = log_tap_result(bow_sub, "speed/BowTiming");
+            if (g_bow_on) bow_sub.detach();
+        }
         if (!g_seq_on) g_detail += "the sequence clock link could not be installed; ";
         if ((g_parts & KILN_SPEED_GRAPH) && !g_graph_on) g_detail += "the graph links could not be installed; ";
         if ((g_parts & KILN_SPEED_BOW) && !g_bow_on) g_detail += "the bow link could not be installed; ";
@@ -377,17 +412,34 @@ void activate_sampler() {
             return;
         }
         // the writer and the impact link first (inert alone), then the hand capture, then the casts
-        const bool ok = install(g_writer_hook, g_writer_site, &hk_writer, "speed/ContactWriter") &&
-                        install(g_impact_hook, g_impact_site, &hk_impact, "speed/ImpactContacts") &&
-                        install(g_hand_hook, g_hand_site, &hk_hand, "speed/HandSlots") &&
-                        install(g_create_hook, g_create_site, &hk_create, "speed/ColliderCreate") &&
-                        install(g_move_hook, g_move_site, &hk_move, "speed/ColliderMove");
+        auto writer_sub = gf::combat::castShapeInner::tap_contactWriter::modify(g_owner, &hk_writer, 0, KILN_GF_SUB_CHECKED, "speed/ContactWriter");
+        auto impact_sub = writer_sub
+                              ? gf::combat::impactPrepareHelper::tap_impactContacts::observe(g_owner, &hk_impact, 0, KILN_GF_SUB_CHECKED, "speed/ImpactContacts")
+                              : gf::Subscription{};
+        auto hand_sub = impact_sub
+                            ? gf::combat::animGraphSlotsUpdate::tap_handSlots::observe(g_owner, &hk_hand, 0, KILN_GF_SUB_CHECKED, "speed/HandSlots")
+                            : gf::Subscription{};
+        auto create_sub = hand_sub
+                              ? gf::combat::sequenceEventCollider::tap_colliderCreate::observe(g_owner, &hk_create, 0, KILN_GF_SUB_CHECKED, "speed/ColliderCreate")
+                              : gf::Subscription{};
+        auto move_sub = create_sub
+                            ? gf::combat::sequenceEventCollider::tap_colliderMove::observe(g_owner, &hk_move, 0, KILN_GF_SUB_CHECKED, "speed/ColliderMove")
+                            : gf::Subscription{};
+        const bool ok = log_tap_result(writer_sub, "speed/ContactWriter") &&
+                        log_tap_result(impact_sub, "speed/ImpactContacts") &&
+                        log_tap_result(hand_sub, "speed/HandSlots") &&
+                        log_tap_result(create_sub, "speed/ColliderCreate") &&
+                        log_tap_result(move_sub, "speed/ColliderMove");
         if (!ok) {
-            for (kiln::MidHook2* h : {&g_move_hook, &g_create_hook, &g_hand_hook, &g_impact_hook, &g_writer_hook}) h->revoke();
             g_sampler_parts = false;
             g_detail += "melee sampling: off, a sampler link could not be installed (see kiln.log); ";
             return;
         }
+        writer_sub.detach();
+        impact_sub.detach();
+        hand_sub.detach();
+        create_sub.detach();
+        move_sub.detach();
         g_sampler_on = true;
         LOGI("melee sampling on: up to %u overlap casts per impact and step (%u per step in all), contacts merged into the "
              "impact before damage; links owned by kiln-combat",
@@ -858,7 +910,6 @@ const KilnActionSpeedApi kTable = {
     &t_set_class_rates, &t_weapon_classes, &t_set_weapon_classes, &t_combo_speed,
 };
 
-bool sym(const char* name, uintptr_t* out) { return g_api->symbol(KilnStr{name, std::strlen(name)}, out) == KILN_OK && *out; }
 bool cst(const char* name, int64_t* out) { return g_api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK; }
 bool feat(const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); }
 int64_t disp8(int64_t v) { return v >= 0x80 ? v - 0x100 : v; }
@@ -891,10 +942,13 @@ void boot_sampler() {
         g_sampler.off.store(true);
         return note("melee sampling: off by kiln/config/combat.json (meleeSampling: false)");
     }
-    if (!feat("combat.melee_sampling") || !sym("speed/HandSlots", &g_hand_site) || !sym("speed/ColliderCreate", &g_create_site) ||
-        !sym("speed/ColliderMove", &g_move_site) || !sym("speed/ContactWriter", &g_writer_site) ||
-        !sym("speed/ImpactContacts", &g_impact_site) || !sym("speed/SlotToWorld", &g_slot_to_world) ||
-        !sym("speed/CastShape", &g_cast_shape) || !sym("speed/CollisionBackend", &g_backend))
+    if (!feat("combat.melee_sampling") || !gf::combat::animGraphSlotsUpdate::tap_handSlots::is_resolved() ||
+        !gf::combat::sequenceEventCollider::tap_colliderCreate::is_resolved() ||
+        !gf::combat::sequenceEventCollider::tap_colliderMove::is_resolved() ||
+        !gf::combat::castShapeInner::tap_contactWriter::is_resolved() ||
+        !gf::combat::impactPrepareHelper::tap_impactContacts::is_resolved() ||
+        !gf::combat::slotToWorld::is_resolved() || !gf::combat::castShape::is_resolved() ||
+        !gf::combat::collisionBackend::is_resolved())
         return note("melee sampling: off, its sites did not resolve on this game build (combat.melee_sampling)");
     ks::SigValues v{};
     const bool all = cst("speed/hand.buffer", &v.hand_buffer) && cst("speed/hand.origin", &v.hand_origin) &&
@@ -923,12 +977,14 @@ namespace kc::speed {
 void boot(const KilnApi* api, KilnOwner owner) {
     g_api = api;
     g_owner = owner;
+    if (!gf::bound()) gf::bind_from(api);
     const bool client = api->size >= offsetof(KilnApi, side) + sizeof(void*) && api->side && api->side() == KILN_SIDE_CLIENT;
-    uintptr_t ce = 0;
-    if (sym("world/CurrentEntityId", &ce)) g_current_entity = reinterpret_cast<CurrentEntityFn>(ce);
+    const bool has_current_entity = gf::world::currentEntityId::is_resolved();
     int64_t modrm = -1, time = -1, srv = 0, cli = 0, params = -1;
-    const bool seq = feat("combat.action_speed") && g_current_entity && sym("speed/SeqClock", &g_seq_site) &&
-                     sym("speed/GraphBind", &g_bind_site) && sym("speed/GraphEval", &g_eval_site) &&
+    const bool seq = feat("combat.action_speed") && has_current_entity &&
+                     gf::combat::seqAdvance::tap_seqClock::is_resolved() &&
+                     gf::combat::graphWrap::tap_graphBind::is_resolved() &&
+                     gf::combat::graphEval::tap_entry::is_resolved() &&
                      cst("speed/seq.modrm", &modrm) && cst("speed/seq.time", &time) && cst("speed/graph.server_actor", &srv) &&
                      (modrm >> 6) == 2 && ((modrm & 7) == 6 || (modrm & 7) == 7) && time == 0x180;
     if (seq) {
@@ -946,8 +1002,8 @@ void boot(const KilnApi* api, KilnOwner owner) {
             note("combat.action_speed.client is off on this game client: the local player's swing is shown at the game's speed");
         }
     }
-    if (feat("combat.bow_timing") && g_current_entity && sym("speed/BowTiming", &g_bow_site) && cst("speed/bow.params", &params) &&
-        params > 0 && params < 0x1000) {
+    if (feat("combat.bow_timing") && has_current_entity && gf::combat::rangedWeaponUpdate::tap_bowTiming::is_resolved() &&
+        cst("speed/bow.params", &params) && params > 0 && params < 0x1000) {
         g_layout.bow_params = params;
         g_parts |= KILN_SPEED_BOW;
     } else {

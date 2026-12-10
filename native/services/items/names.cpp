@@ -15,11 +15,15 @@
 #include <mutex>
 
 #include "engine.h"
+#include "game_functions/items.g.h"
+#include "game_functions/world.g.h"
 #include "names.h"
 #include "xfer.h"
 
 namespace kitems {
 namespace {
+
+namespace gf = kiln::gate::functions;
 
 template <typename T>
 T rdn(const void* p, int64_t off) {
@@ -65,7 +69,12 @@ uintptr_t table_for(uintptr_t world, bool client = false) {
 int lookup_impl(uintptr_t world, KilnEntity entity, char* buf, uint32_t capacity, uint32_t* len, uint32_t* total,
                 bool client) {
     PtrSize ps{};
-    E.get_component(&ps, world, kHashCustomPlayerString, entity);
+    const auto r = gf::world::getComponent::call(items_owner(), &ps, reinterpret_cast<void*>(world), kHashCustomPlayerString, entity);
+    if (r.status == KILN_GF_ERR_FAULTED) {
+        if (!client) set_detail("reading the string table faulted");
+        return 2;
+    }
+    if (!r.ok()) return 2;
     if (!ps.ptr || ps.size < 8) return 1;
     const uint64_t key = rdn<uint64_t>(ps.ptr, 0);
     if (key == 0) return 1;
@@ -170,12 +179,10 @@ struct TextView {
     const char* ptr;
     uint64_t len;
 };
-using SetStringFn = void*(__fastcall*)(void* out, uintptr_t strings, uint64_t old_id, const TextView* text);
-using AddComponentFn = void*(__fastcall*)(uintptr_t world, uint32_t entity, uint32_t hash, const TextView* data);
 
 bool set_for_lab_impl(uintptr_t world, KilnEntity entity, const char* text, char* msg, uint32_t cap) {
     const uintptr_t strings = table_for(world);
-    if (!strings || !E.set_string || !E.add_component) {
+    if (!strings || !gf::items::setString::is_resolved() || !gf::items::addComponent::is_resolved()) {
         std::snprintf(msg, cap, "no string table or no set_string / AddComponent on this build");
         return false;
     }
@@ -186,7 +193,11 @@ bool set_for_lab_impl(uintptr_t world, KilnEntity entity, const char* text, char
                       KILN_ITEMS_NAME_CAPACITY);
         return false;
     }
-    reinterpret_cast<SetStringFn>(E.set_string)(out, strings, 0, &tv);
+    const auto sr = gf::items::setString::call(items_owner(), out, reinterpret_cast<void*>(strings), 0, &tv);
+    if (!sr.ok()) {
+        std::snprintf(msg, cap, sr.status == KILN_GF_ERR_FAULTED ? "naming faulted" : "set_string is unavailable");
+        return false;
+    }
     if (out[0] != 0) {
         std::snprintf(msg, cap, "set_string refused the text (error 0x%02x)", out[0]);
         return false;
@@ -197,17 +208,30 @@ bool set_for_lab_impl(uintptr_t world, KilnEntity entity, const char* text, char
         return false;
     }
     PtrSize ps{};
-    E.get_component(&ps, world, kHashCustomPlayerString, entity);
-    if (ps.ptr && ps.size >= 8 && E.write_component_tick) {
+    const auto gr = gf::world::getComponent::call(items_owner(), &ps, reinterpret_cast<void*>(world), kHashCustomPlayerString, entity);
+    if (!gr.ok()) {
+        std::snprintf(msg, cap, gr.status == KILN_GF_ERR_FAULTED ? "naming faulted" : "GetComponent is unavailable");
+        return false;
+    }
+    if (ps.ptr && ps.size >= 8 && gf::items::writeComponentTick::is_resolved()) {
         // the handler's tracked write (WriteOther with the world's tracker), so the save and players get it
-        reinterpret_cast<PtrSize*(__fastcall*)(PtrSize*, uintptr_t, uint32_t, uint32_t)>(E.write_component_tick)(&ps, world,
-                                                                                                         kHashCustomPlayerString, entity);
+        const auto wr = gf::items::writeComponentTick::call(items_owner(), &ps, reinterpret_cast<void*>(world),
+                                                            kHashCustomPlayerString, entity);
+        if (!wr.ok()) {
+            std::snprintf(msg, cap, wr.status == KILN_GF_ERR_FAULTED ? "naming faulted" : "WriteComponentTick is unavailable");
+            return false;
+        }
         if (ps.ptr && ps.size >= 8) std::memcpy(ps.ptr, &id, 8);
     } else if (ps.ptr && ps.size >= 8) {
         std::memcpy(ps.ptr, &id, 8);
     } else {
         const TextView data{reinterpret_cast<const char*>(&id), 8};
-        reinterpret_cast<AddComponentFn>(E.add_component)(world, entity, kHashCustomPlayerString, &data);
+        const auto ar = gf::items::addComponent::call(items_owner(), reinterpret_cast<void*>(world), entity,
+                                                      kHashCustomPlayerString, &data);
+        if (!ar.ok()) {
+            std::snprintf(msg, cap, ar.status == KILN_GF_ERR_FAULTED ? "naming faulted" : "AddComponent is unavailable");
+            return false;
+        }
     }
     std::snprintf(msg, cap, "named entity %u \"%s\" (id %016llx)", entity, text, static_cast<unsigned long long>(id));
     return true;
@@ -220,7 +244,6 @@ bool set_for_lab_impl(uintptr_t world, KilnEntity entity, const char* text, char
 // world's own tracker: replication and the save), set_string with the old id it releases, AddComponent for an object
 // that has never had a name. Each is guarded; a fault reports false.
 namespace {
-using WriteTickFn = PtrSize*(__fastcall*)(PtrSize* out, uintptr_t world, uint32_t hash, uint32_t entity);
 
 bool table_has_impl(const uint8_t* map, uint64_t key) {
     const uint64_t cap = rdn<uint64_t>(map, E.hmap_capacity);
@@ -243,7 +266,8 @@ bool name_component(uintptr_t world, KilnEntity entity, bool* has, uint64_t* id)
     if (!E.rename_ok || !world) return false;
     __try {
         PtrSize ps{};
-        E.get_component(&ps, world, kHashCustomPlayerString, entity);
+        const auto r = gf::world::getComponent::call(items_owner(), &ps, reinterpret_cast<void*>(world), kHashCustomPlayerString, entity);
+        if (!r.ok()) return false;
         if (ps.ptr && ps.size >= 8) {
             *has = true;
             *id = rdn<uint64_t>(ps.ptr, 0);
@@ -284,31 +308,26 @@ bool names_set_string(uintptr_t world, uint64_t old_id, const char* text, uint32
     if (!E.rename_ok || !world || len > KILN_ITEMS_NAME_CAPACITY) return false;  // set_string stops the server past its record
     const uintptr_t strings = table_for(world);
     if (!strings) return false;
-    __try {
-        alignas(16) uint8_t out[32] = {};
-        const TextView tv{len ? text : "", len};
-        reinterpret_cast<SetStringFn>(E.set_string)(out, strings, old_id, &tv);
-        *error = out[0];
-        *id = rdn<uint64_t>(out, 8);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        set_detail("set_string faulted during a rename");
+    alignas(16) uint8_t out[32] = {};
+    const TextView tv{len ? text : "", len};
+    const auto r = gf::items::setString::call(items_owner(), out, reinterpret_cast<void*>(strings), old_id, &tv);
+    if (!r.ok()) {
+        if (r.status == KILN_GF_ERR_FAULTED) set_detail("set_string faulted during a rename");
         return false;
     }
+    *error = out[0];
+    *id = rdn<uint64_t>(out, 8);
+    return true;
 }
 
 bool names_track(uintptr_t world, KilnEntity entity, void** slot) {
     *slot = nullptr;
-    if (!E.rename_ok || !world || !E.write_component_tick) return false;
-    __try {
-        PtrSize ps{};
-        reinterpret_cast<WriteTickFn>(E.write_component_tick)(&ps, world, kHashCustomPlayerString, entity);
-        if (!ps.ptr || ps.size < 8) return false;
-        *slot = ps.ptr;
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    if (!E.rename_ok || !world) return false;
+    PtrSize ps{};
+    const auto r = gf::items::writeComponentTick::call(items_owner(), &ps, reinterpret_cast<void*>(world), kHashCustomPlayerString, entity);
+    if (!r.ok() || !ps.ptr || ps.size < 8) return false;
+    *slot = ps.ptr;
+    return true;
 }
 
 bool names_store(void* slot, uint64_t id) {
@@ -322,14 +341,10 @@ bool names_store(void* slot, uint64_t id) {
 }
 
 bool names_add_id(uintptr_t world, KilnEntity entity, uint64_t id) {
-    if (!E.rename_ok || !world || !E.add_component) return false;
-    __try {
-        const TextView data{reinterpret_cast<const char*>(&id), 8};
-        reinterpret_cast<AddComponentFn>(E.add_component)(world, entity, kHashCustomPlayerString, &data);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    if (!E.rename_ok || !world) return false;
+    const TextView data{reinterpret_cast<const char*>(&id), 8};
+    const auto r = gf::items::addComponent::call(items_owner(), reinterpret_cast<void*>(world), entity, kHashCustomPlayerString, &data);
+    return r.ok();
 }
 
 bool name_set_for_lab(uintptr_t world, KilnEntity entity, const char* text, char* msg, uint32_t cap) {

@@ -16,6 +16,7 @@
 #include <memory>
 
 #include "services/kiln_gate.h"
+#include "services/kiln_gate_functions.h"
 #include "services/kiln_hooks.h"
 #include "imgui/imgui.h"  // the vendored ImGui kiln.ui passes input_text flags to: the mock honours its real values
 namespace kset { void bindHooks(const KilnApi* api, KilnOwner owner); }
@@ -48,6 +49,7 @@ KilnPlayersApi toolsPlayers{};
 bool toolsPlayerService=false;
 // A fake kiln.hooks for Hooks.rule: one pattern is "found", the entry hook is kept so a test can run a call through it.
 KilnHooksApi hooksApi{};
+KilnGateFunctionsApi gfApi{};
 std::map<std::string,uintptr_t> hookScans;
 std::map<uintptr_t,std::pair<KilnMidFn,void*>> hookMids;
 bool hooksOn=true;
@@ -63,6 +65,9 @@ void initHooks(){
  hooksApi.scan=[](KilnStr p,uintptr_t* out,uint32_t,uint32_t* count)->KilnResult{auto it=hookScans.find(std::string(p.ptr,p.len));if(it==hookScans.end()){*count=0;return KILN_ERR_NOT_FOUND;}*count=1;out[0]=it->second;return KILN_OK;};
  hooksApi.mid=[](KilnOwner,uintptr_t at,int32_t,KilnMidFn fn,void* user,KilnHandle* out)->KilnResult{hookMids[at]={fn,user};*out=hookMids.size();return KILN_OK;};
  hooksApi.raw_detour=[](KilnOwner,uintptr_t,const KilnHookOrder*,void*,void** original,KilnHandle* out)->KilnResult{*original=nullptr;*out=99;return KILN_OK;};
+ gfApi.header={sizeof(gfApi),KILN_GATE_FUNCTIONS_VERSION};
+ gfApi.subscribe=[](KilnOwner,const KilnGameFuncSubDesc*,KilnGameFuncFn,void*,KilnHandle* out)->KilnResult{*out=99;return KILN_OK;};
+ gfApi.unsubscribe=[](KilnHandle)->KilnResult{return KILN_OK;};
 }
 const void* resourcePtr=nullptr;size_t resourceSize=0;
 bool tickThread=true;
@@ -91,7 +96,7 @@ void initServices(){
  world.component=[](KilnEntity,uint32_t,uint32_t* size)->const void*{*size=actual;return component;};
  world.entity_count=[]()->uint32_t{return 1;};
  assets.header={sizeof(assets),1};assets.resource_data=[](const KilnAssetKey*,const void** p,size_t* n)->KilnResult{*p=resourcePtr;*n=resourceSize;return resourcePtr?KILN_OK:KILN_ERR_NOT_FOUND;};
- core.service=[](KilnStr n,uint32_t)->const void*{std::string_view s(n.ptr,n.len);return s=="kiln.types"?static_cast<const void*>(&types):s=="kiln.world"?static_cast<const void*>(&world):s=="kiln.assets"?static_cast<const void*>(&assets):s=="kiln.players"&&toolsPlayerService?static_cast<const void*>(&toolsPlayers):s=="kiln.hooks"&&hooksOn?static_cast<const void*>(&hooksApi):nullptr;};
+ core.service=[](KilnStr n,uint32_t)->const void*{std::string_view s(n.ptr,n.len);return s=="kiln.types"?static_cast<const void*>(&types):s=="kiln.world"?static_cast<const void*>(&world):s=="kiln.assets"?static_cast<const void*>(&assets):s=="kiln.players"&&toolsPlayerService?static_cast<const void*>(&toolsPlayers):s=="kiln.hooks"&&hooksOn?static_cast<const void*>(&hooksApi):s==KILN_GATE_FUNCTIONS_SERVICE&&hooksOn?static_cast<const void*>(&gfApi):nullptr;};
  core.symbol=[](KilnStr,uintptr_t*)->KilnResult{return KILN_ERR_NOT_FOUND;};initHooks();
  core.on_tick_thread=[](){return tickThread;};core.server_world=[]()->uintptr_t{return 1;};
  core.owner_create=[](KilnStr)->KilnOwner{return ++nextOwner;};core.owner_revoke=[](KilnOwner){};

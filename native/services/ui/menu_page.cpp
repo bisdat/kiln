@@ -2,6 +2,7 @@
 // gate: binder localRender (kiln.ui's own drawing and the game client's window, UI, render and upscaler memory it
 // hooks or reads: the client-owned kind localRender, schema/registry/localRender.json (outlines, the overlay, Kiln's
 // menu lines; nothing of it reaches another player); DESIGN 8.1 G15)
+// gate: raw-function resolves non-function return-address and data anchors ui/PreGameCreditsRet and ui/UiApp via api->symbol; all game function hooks and calls use kiln::gate::functions
 // kiln.ui: the Kiln menu as a page of the game's main menu (feature ui.menu_page; docs/re/game-ui.md "Main-menu
 // pages", docs/kiln/ui.md "Two hosts"). Static analysis of client 26430625; nothing here has been seen running yet.
 //
@@ -35,7 +36,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "kiln_hook.hpp"
+#include "game_functions/ui.g.h"
 #include "ui.h"
 
 namespace kui {
@@ -54,18 +55,28 @@ constexpr uint64_t kWatchdogMs = 1000;     // ... and this long: leave
 constexpr float kPadX = 80.0f, kPadY = 50.0f;
 
 struct PageLayout {
-    uintptr_t go_to = 0, credits = 0, credits_ret = 0;
+    uintptr_t credits_ret = 0;
     int64_t page = 0, page_credits = 0, page_main_menu = 0, main_menu = 0;
     int64_t frame_arg = 0, canvas_w = 0, canvas_h = 0, viewport = 0, ppu = 0;  // system offsets (frame_arg: sys10 = system + it)
     int64_t popups = 0, popup_error = 0;                                      // sys10 + popups + popup_error: u8
-    uintptr_t ui_app = 0, play_sound = 0;
+    uintptr_t ui_app = 0;
     int64_t ui_config = 0, sound_cancel = 0;
     bool on = false, popup = false, sound = false;
 } P;
 
-kiln::RawHook g_credits_hook;
-using GoToFn = void(__fastcall*)(uintptr_t pregame, int32_t page);
-using PlaySoundFn = void(__fastcall*)(uintptr_t ctx, const void* sound);
+struct PageSubs {
+    kiln::gate::functions::Subscription credits;
+};
+PageSubs& page_subs() {
+    static auto* s = new PageSubs;  // never destroyed: static dtors must not call into kiln-core at process exit
+    return *s;
+}
+const KilnGateFunctionsApi* page_gf_api() noexcept {
+    if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
+        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+    }
+    return kiln::gate::functions::bound();
+}
 
 std::atomic<uint32_t> g_phase{KILN_UI_PAGE_HIDDEN};
 std::atomic<uint32_t> g_by{0};
@@ -122,15 +133,6 @@ bool rd(uintptr_t a, T& out) {
     }
 }
 
-bool call_go_to(uintptr_t fn, uintptr_t pregame, int32_t page) {
-    __try {
-        reinterpret_cast<GoToFn>(fn)(pregame, page);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
 // UiPlaySound(*UiApp, &sound): the game's back sound, as its PlaySelection page plays it (0xc5e4c5). The 16-byte sound
 // reference is copied from the UI config first, as the game does. Only inside a UI frame (UiApp is current then).
 bool play_cancel_sound() {
@@ -146,12 +148,7 @@ bool play_cancel_sound() {
     struct alignas(16) Sound {
         uint64_t a, b;
     } sound{raw.a, raw.b};
-    __try {
-        reinterpret_cast<PlaySoundFn>(P.play_sound)(ctx, &sound);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return kiln::gate::functions::ui::playSound::call(page_gf_api(), g_owner, reinterpret_cast<void*>(ctx), &sound).ok();
 }
 
 const char* by_name(uint32_t by) { return by == KILN_UI_PAGE_BY_KEY ? "the menu key" : "the MODS entry"; }
@@ -189,7 +186,9 @@ bool open_now(void* entry_state, uint32_t by) {
     g_by.store(by);
     g_phase.store(KILN_UI_PAGE_OPENING);
     g_page_capture.store(true);
-    if (!call_go_to(P.go_to, pregame, static_cast<int32_t>(P.page_credits))) {
+    if (!kiln::gate::functions::ui::preGameGoTo::call(page_gf_api(), g_owner, reinterpret_cast<void*>(pregame),
+                                                      static_cast<int32_t>(P.page_credits))
+             .ok()) {
         g_phase.store(KILN_UI_PAGE_HIDDEN);
         g_page_capture.store(false);
         g_broken.store(true);
@@ -202,16 +201,20 @@ bool open_now(void* entry_state, uint32_t by) {
     return true;
 }
 
-bool __fastcall hk_credits() {
-    const uintptr_t r = g_credits_hook.caller();  // the game's call site, read before the original
+void hk_credits(kiln::gate::functions::ui::preGameCredits::OverrideEvent& ev) {
+    const uintptr_t r = ev.caller();  // the game's call site, read before the original
     const uint32_t ph = g_phase.load();
-    if (ph == KILN_UI_PAGE_HIDDEN || r != P.credits_ret) return g_credits_hook.call<bool>();
+    if (ph == KILN_UI_PAGE_HIDDEN || r != P.credits_ret) {
+        ev.call_original();
+        return;
+    }
     const uint64_t f = g_ui_frame.load() + 1;
     if (g_leave.exchange(false)) {
         play_cancel_sound();
         g_leaves.fetch_add(1, std::memory_order_relaxed);
         close_page("left; the game goes back to its main menu");
-        return false;
+        ev.set_result(false);
+        return;
     }
     // (not while the game's error popup has the input: the overlay may draw nothing then)
     if (ph == KILN_UI_PAGE_SHOWN && !g_popup.load() && f > g_drawn_frame.load() + kWatchdogFrames &&
@@ -219,7 +222,8 @@ bool __fastcall hk_credits() {
         g_broken.store(true);
         g_watchdogs.fetch_add(1, std::memory_order_relaxed);
         close_page("no host drew it for a while: back to the game's main menu; the MODS entry opens the Kiln menu over it from now on");
-        return false;
+        ev.set_result(false);
+        return;
     }
     if (ph == KILN_UI_PAGE_OPENING) {
         g_drawn_frame.store(f);  // the host's grace starts when the page appears
@@ -227,7 +231,7 @@ bool __fastcall hk_credits() {
         g_phase.store(KILN_UI_PAGE_SHOWN);
     }
     g_shown_frame.store(f);
-    return true;
+    ev.set_result(true);
 }
 
 bool sym(const char* n, uintptr_t* out) { return g_api->symbol(KilnStr{n, std::strlen(n)}, out) == KILN_OK && *out; }
@@ -246,7 +250,9 @@ bool page_install(bool main_menu_hooked) {
     if (!overlay_drawing_on()) return false; // page contents require overlay; native menu rows remain
     P = PageLayout{};
     if (!main_menu_hooked) return false;
-    P.on = feat("ui.menu_page") && sym("ui/PreGameGoTo", &P.go_to) && sym("ui/PreGameCredits", &P.credits) &&
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = page_gf_api();
+    P.on = feat("ui.menu_page") && gf::ui::preGameGoTo::is_resolved(gf_api) && gf::ui::preGameCredits::is_resolved(gf_api) &&
            sym("ui/PreGameCreditsRet", &P.credits_ret) && cst("ui/pregame.page", &P.page) &&
            cst("ui/pregame.page_credits", &P.page_credits) && cst("ui/pregame.page_main_menu", &P.page_main_menu) &&
            cst("ui/pregame.main_menu", &P.main_menu) && cst("ui/sys.frame_arg", &P.frame_arg) &&
@@ -262,15 +268,16 @@ bool page_install(bool main_menu_hooked) {
         logf(KILN_LOG_INFO, "ui: main-menu page unavailable on this build (feature ui.menu_page off): the Kiln menu opens over the main menu");
         return false;
     }
-    g_credits_hook.install(g_api, g_owner, P.credits, reinterpret_cast<void*>(&hk_credits), "ui/PreGameCredits");
-    if (!g_credits_hook) {
-        logf(KILN_LOG_WARN, "ui: hooking the game's Credits page failed (%s): the Kiln menu opens over the main menu",
-             g_credits_hook.error() ? g_credits_hook.error() : "?");
+    auto credits_sub = gf::ui::preGameCredits::override_fn(gf_api, g_owner, &hk_credits, 0, 0, "ui/PreGameCredits");
+    if (!credits_sub) {
+        logf(KILN_LOG_WARN, "ui: hooking the game's Credits page failed (%d): the Kiln menu opens over the main menu",
+             static_cast<int>(credits_sub.status()));
         P.on = false;
         return false;
     }
+    page_subs().credits = std::move(credits_sub);
     P.popup = feat("ui.error_popup") && cst("ui/sys.popups", &P.popups) && cst("ui/popups.error", &P.popup_error);
-    P.sound = feat("ui.menu_page_sound") && sym("ui/UiApp", &P.ui_app) && sym("ui/UiPlaySound", &P.play_sound) &&
+    P.sound = feat("ui.menu_page_sound") && sym("ui/UiApp", &P.ui_app) && gf::ui::playSound::is_resolved(gf_api) &&
               cst("ui/ui.config", &P.ui_config) && cst("ui/cfg.sound_entry_cancel", &P.sound_cancel);
     logf(KILN_LOG_INFO, "ui: main-menu page on (Credits slot, page %lld; back sound %s, error popup %s)",
          static_cast<long long>(P.page_credits), P.sound ? "on" : "off", P.popup ? "on" : "off");
@@ -419,7 +426,7 @@ void page_reset_for_tests() {
     g_by = 0;
     g_seq = 0;
     for (auto& w : g_words) w = 0;
-    g_credits_hook.revoke();
+    page_subs().credits.reset();
 }
 #endif
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder creatureState (kiln.combat registers the Gate's creatureState kind: gate_binder.cpp, creature_state.h)
+// gate: raw-function validates combat/FallEntityId call-target anchor against world.currentEntityId
 // kiln.combat: health, hits, invulnerability and combat events on the server world.
 //
 // Engine path (docs/re/combat.md): impact programs queue HitCandidates (0x150 B) in impact::ImpactSystem's pending
@@ -49,9 +50,10 @@
 #include "inline_hit_layout.h"
 #include "environment_damage.h"
 #include "villager_guard.h"
+#include "game_functions/combat.g.h"
+#include "game_functions/items.g.h"
+#include "game_functions/world.g.h"
 #include "kiln_api.h"
-#include "kiln_hook.hpp"
-#include "safetyhook.hpp"  // Context only: mid handlers keep their safetyhook::Context& signature
 #include "services/kiln_assets.h"
 #include "services/kiln_caps.h"
 #include "services/kiln_combat.h"
@@ -122,14 +124,14 @@ void logf(int32_t level, const char* fmt, ...) {
 #define LOGW(...) logf(KILN_LOG_WARN, __VA_ARGS__)
 #define LOGI(...) logf(KILN_LOG_INFO, __VA_ARGS__)
 
+namespace gf = kiln::gate::functions;
+
 // ---- feature state ----
 bool g_health_ok = false, g_hits_ok = false, g_deaths_ok = false;
 // The HitCandidate's two transforms a damage request writes (reflected_hit.h), by name from the build's reflection at
 // on_ready (resolve_reflected). ok false: damage() refuses alone.
 DamageLayout DL;
 bool g_falls_ok = false, g_regen_ok = false, g_attr_ok = false;
-kiln::RawHook g_conclusion_hook, g_apply_hook;
-kiln::MidHook2 g_fall_check_hook, g_fall_store_hook, g_regen_hook, g_attr_hook;
 const KilnWorldApi* g_world_api = nullptr;
 const KilnSpawnApi* g_spawn_api = nullptr;
 KilnHandle g_died_program = 0;
@@ -592,12 +594,23 @@ std::atomic<bool> g_inline_on{false},g_inline_faulted{false};
 thread_local kc::inlinehit::Once t_inline_once;
 uint64_t g_env_fog_at=0;uint32_t g_env_fog_size=0;int64_t g_env_death=-1;bool g_env_fog=false;
 
-void __fastcall hk_conclusion(void* ctx) {
+thread_local void* t_conclusion_sys[8]{};
+thread_local size_t t_conclusion_depth = 0;
+
+void on_conclusion_before(gf::combat::hitConclusion::BeforeEvent&) {
     t_inline_once.reset();
     void* sys = g_system.load(std::memory_order_acquire);
+    const size_t d = t_conclusion_depth++;
+    if (d < 8) t_conclusion_sys[d] = sys;
     const auto parts = sys ? damage_land(sys) : kc::damage::Landings{};
     if (sys) before_conclusion(sys, parts);
-    g_conclusion_hook.call<void>(ctx);
+}
+
+void on_conclusion_after(gf::combat::hitConclusion::AfterEvent&) {
+    if (t_conclusion_depth == 0) return;
+    const size_t d = --t_conclusion_depth;
+    void* sys = d < 8 ? t_conclusion_sys[d] : nullptr;
+    if (d < 8) t_conclusion_sys[d] = nullptr;
     if (sys) after_conclusion();
 }
 
@@ -735,19 +748,35 @@ bool inline_before(uint8_t* hit) {
     return false;
 }
 
-void __fastcall hk_apply_hit(uint8_t* prop, void* handle, void* ctx, uint8_t* hit) {
-    struct NotePropagation {uint8_t* out;~NotePropagation(){t_inline_once.note(out && *out!=0);}} note{prop};
-    if(inline_before(hit)) {
-        if(prop)*prop=0;
-        uint32_t impact=0;
-        if(read_u32(hit+H.impact,&impact) && (impact&0xff000000u)==kKilnImpactTag) {
+struct ApplyHitFrame {
+    uint8_t* prop = nullptr;
+    uint8_t* hit = nullptr;
+    uint32_t target = 0, impact = 0, flags = 0, interest = 0;
+    int32_t hc = 0, before = -1, vg_before = 0;
+    uint32_t vg_attacker = 0;
+    vguard::Verdict verdict = vguard::Verdict::Pass;
+    bool kiln = false, track = false;
+};
+constexpr size_t kMaxApplyDepth = 16;
+thread_local ApplyHitFrame t_apply_frames[kMaxApplyDepth];
+thread_local size_t t_apply_depth = 0;
+
+void on_apply_hit_before(gf::combat::applyHit::BeforeEvent& ev) {
+    auto* prop = static_cast<uint8_t*>(ev.outPropagate);
+    auto* hit = static_cast<uint8_t*>(ev.hit);
+    if (inline_before(hit)) {
+        if (prop) *prop = 0;
+        uint32_t impact = 0;
+        if (read_u32(hit + H.impact, &impact) && (impact & 0xff000000u) == kKilnImpactTag) {
             std::lock_guard lock(g_mu);
-            if(auto r=g_req_by_impact.find(impact);r!=g_req_by_impact.end())
-                if(auto state=g_req_state.find(r->second);state!=g_req_state.end()) {
-                    state->second.st.state=KILN_HIT_DROPPED;state->second.step_done=g_step.load();
+            if (auto r = g_req_by_impact.find(impact); r != g_req_by_impact.end())
+                if (auto state = g_req_state.find(r->second); state != g_req_state.end()) {
+                    state->second.st.state = KILN_HIT_DROPPED;
+                    state->second.step_done = g_step.load();
                 }
         }
-        return; // no original, health/stamina, event, reaction, aggro or credit
+        ev.cancel();  // no original, health/stamina, event, reaction, aggro or credit
+        return;
     }
     const bool retired_root = root_denied(hit);
     const bool pet_denied = !retired_root && pets_denied(hit);
@@ -767,6 +796,7 @@ void __fastcall hk_apply_hit(uint8_t* prop, void* handle, void* ctx, uint8_t* hi
             }
         }
         if (retired_root && c_root_denied.fetch_add(1, std::memory_order_relaxed) == 0) LOGI("a hit of a retired or quarantined root was denied");
+        ev.cancel();
         return;
     }
     uint32_t target = 0, impact = 0, flags = 0;
@@ -775,10 +805,7 @@ void __fastcall hk_apply_hit(uint8_t* prop, void* handle, void* ctx, uint8_t* hi
     const bool readable = read_u32(hit + H.target, &target) && read_u8(hit + H.kind, &kind) &&
                           read_u32(hit + H.health_change, reinterpret_cast<uint32_t*>(&hc)) &&
                           read_u32(hit + H.impact, &impact) && read_u32(hit + H.flags, &flags);
-    if (!readable || kind != 0) {
-        g_apply_hook.call<void>(prop, handle, ctx, hit);
-        return;
-    }
+    if (!readable || kind != 0) return;
     c_seen.fetch_add(1, std::memory_order_relaxed);
     const bool kiln = (impact & 0xFF000000u) == kKilnImpactTag;
     // the shelter (shelter.cpp): a hit of a creature not on the players' side on a sheltered player never happens, as on
@@ -795,7 +822,8 @@ void __fastcall hk_apply_hit(uint8_t* prop, void* handle, void* ctx, uint8_t* hi
                 }
             }
         }
-        return;  // no health or stamina change, no HitEvent, no reaction
+        ev.cancel();  // no health or stamina change, no HitEvent, no reaction
+        return;
     }
     // the villager guard: before god mode and before the original, so a dropped hit never happened
     vguard::Facts vf;
@@ -835,7 +863,8 @@ void __fastcall hk_apply_hit(uint8_t* prop, void* handle, void* ctx, uint8_t* hi
                     }
                 }
             }
-            return;  // the hit never happened: no health change, no HitEvent, no reaction
+            ev.cancel();  // the hit never happened: no health change, no HitEvent, no reaction
+            return;
         }
         if (verdict == vguard::Verdict::Clamp) {
             at<int32_t>(hit, H.health_change) = clamped;  // what the original applies: he keeps 1 health
@@ -854,41 +883,58 @@ void __fastcall hk_apply_hit(uint8_t* prop, void* handle, void* ctx, uint8_t* hi
                 }
             }
         }
-        return;  // the hit never happened (no health change, no HitEvent, no reaction)
+        ev.cancel();  // the hit never happened (no health change, no HitEvent, no reaction)
+        return;
     }
     const uint32_t interest = g_interest.load(std::memory_order_relaxed);
     const bool track = hc != 0 && (kiln || (interest & (KILN_COMBAT_MASK(KILN_COMBAT_DAMAGED) |
                                                          KILN_COMBAT_MASK(KILN_COMBAT_DIED))));
-    int32_t before = -1, after = -1, max = -1;
+    int32_t before = -1, max = -1;
     if (track && !read_health(world(), registry(), target, &before, &max)) before = -1;
-    g_apply_hook.call<void>(prop, handle, ctx, hit);
-    if (verdict == vguard::Verdict::Clamp) {
+    if ((verdict == vguard::Verdict::Clamp || track) && t_apply_depth < kMaxApplyDepth) {
+        ApplyHitFrame& frame = t_apply_frames[t_apply_depth++];
+        frame = ApplyHitFrame{prop, hit, target, impact, flags, interest, hc, before, vg_before, vg_attacker, verdict, kiln, track};
+    }
+}
+
+void on_apply_hit_after(gf::combat::applyHit::AfterEvent& ev) {
+    auto* prop = static_cast<uint8_t*>(ev.outPropagate);
+    auto* hit = static_cast<uint8_t*>(ev.hit);
+    t_inline_once.note(prop && *prop != 0);
+    if (t_apply_depth == 0) return;
+    const ApplyHitFrame& top = t_apply_frames[t_apply_depth - 1];
+    if (top.hit != hit || top.prop != prop) return;
+    const ApplyHitFrame frame = t_apply_frames[--t_apply_depth];
+    if (ev.cancelled()) return;
+    if (frame.verdict == vguard::Verdict::Clamp) {
         int32_t now = -1, m = 0;
-        read_health(world(), registry(), target, &now, &m);
+        read_health(world(), registry(), frame.target, &now, &m);
         vguard::Downed d;
-        d.entity = target, d.attacker = vg_attacker, d.health_before = vg_before, d.damage = -hc, d.health_after = now, d.step = g_step.load();
+        d.entity = frame.target, d.attacker = frame.vg_attacker, d.health_before = frame.vg_before, d.damage = -frame.hc,
+        d.health_after = now, d.step = g_step.load();
         g_vg.downed(d);
         if (c_vg_clamped.fetch_add(1, std::memory_order_relaxed) == 0)
-            LOGI("villager guard: a lethal hit on villager %u (by %u) left him at %d health; he is downed", target, vg_attacker, now);
+            LOGI("villager guard: a lethal hit on villager %u (by %u) left him at %d health; he is downed", frame.target, frame.vg_attacker, now);
     }
-    if (!track) return;
-    if (before >= 0 && !read_health(world(), registry(), target, &after, &max)) after = -1;
-    const bool killing = before > 0 && after >= 0 && after <= 0;
+    if (!frame.track) return;
+    int32_t after = -1, max = -1;
+    if (frame.before >= 0 && !read_health(world(), registry(), frame.target, &after, &max)) after = -1;
+    const bool killing = frame.before > 0 && after >= 0 && after <= 0;
     std::lock_guard lock(g_mu);
     if (killing) {
         uint32_t attacker = 0, source = 0;
         read_u32(hit + H.root_source, &attacker);
         read_u32(hit + H.source, &source);
-        g_kills[target] = Kill{attacker, source, g_step.load(), static_cast<uint8_t>(kiln ? KILN_ORIGIN_KILN : KILN_ORIGIN_GAME),
-                               flags};
-        g_dying[target] = g_step.load();
+        g_kills[frame.target] = Kill{attacker, source, g_step.load(),
+                                     static_cast<uint8_t>(frame.kiln ? KILN_ORIGIN_KILN : KILN_ORIGIN_GAME), frame.flags};
+        g_dying[frame.target] = g_step.load();
     }
-    if (kiln) {
-        if (auto r = g_req_by_impact.find(impact); r != g_req_by_impact.end()) {
+    if (frame.kiln) {
+        if (auto r = g_req_by_impact.find(frame.impact); r != g_req_by_impact.end()) {
             auto s = g_req_state.find(r->second);
             if (s != g_req_state.end() && s->second.st.state == KILN_HIT_QUEUED) {
                 s->second.st.state = KILN_HIT_APPLIED;
-                s->second.st.health_before = before;
+                s->second.st.health_before = frame.before;
                 s->second.st.health_after = after;
                 s->second.st.killing_blow = killing;
                 s->second.step_done = g_step.load();
@@ -897,21 +943,21 @@ void __fastcall hk_apply_hit(uint8_t* prop, void* handle, void* ctx, uint8_t* hi
             }
         }
     }
-    if (before >= 0 && (interest & KILN_COMBAT_MASK(KILN_COMBAT_DAMAGED)) && g_damaged.size() < 20000) {
-        KilnCombatEvent ev = blank(KILN_COMBAT_DAMAGED);
+    if (frame.before >= 0 && (frame.interest & KILN_COMBAT_MASK(KILN_COMBAT_DAMAGED)) && g_damaged.size() < 20000) {
+        KilnCombatEvent dev = blank(KILN_COMBAT_DAMAGED);
         HitBuf copy;
         const bool copied = copy_bytes(copy.b, hit, static_cast<size_t>(H.size));
-        if (copied) fill_from_hit(ev, copy.b);
-        ev.target = target;  // the entity whose health changed (each hierarchy level reports itself)
-        ev.amount = after >= 0 ? before - after : -hc;
-        ev.health_before = before;
-        ev.health_after = after;
-        ev.health_max = max;
-        ev.lethal = killing;
-        if (killing) ev.hit_flags |= HB.killing_blow;  // 0 on a build without WasKillingBlow: `lethal` still says it
-        ev.id = g_next_id++;
-        if (copied) kc::damaged::attach_damaged(g_active_landings, hit_group(copy.b, H), kiln, ev, g_damaged_parts);
-        g_damaged.push_back(ev);
+        if (copied) fill_from_hit(dev, copy.b);
+        dev.target = frame.target;  // the entity whose health changed (each hierarchy level reports itself)
+        dev.amount = after >= 0 ? frame.before - after : -frame.hc;
+        dev.health_before = frame.before;
+        dev.health_after = after;
+        dev.health_max = max;
+        dev.lethal = killing;
+        if (killing) dev.hit_flags |= HB.killing_blow;  // 0 on a build without WasKillingBlow: `lethal` still says it
+        dev.id = g_next_id++;
+        if (copied) kc::damaged::attach_damaged(g_active_landings, hit_group(copy.b, H), frame.kiln, dev, g_damaged_parts);
+        g_damaged.push_back(dev);
     }
 }
 
@@ -929,14 +975,11 @@ void KILN_CALL died_each(KilnProgramCtx*, uint64_t* iter, KilnEntity, void*) {
 
 // ============================================================================ falls, regeneration, attribute heals (worker threads)
 
-uint32_t seh_current_entity(void* program_ctx) {
-    __try {
-        uint32_t id = 0;
-        const uint32_t* p = E.current_entity(program_ctx, &id);
-        return p ? *p : 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
+uint32_t current_entity_of(void* program_ctx) {
+    if (!program_ctx) return 0;
+    uint32_t id = 0;
+    const auto r = gf::world::currentEntityId::call(g_owner, program_ctx, &id);
+    return (r.ok() && r.value) ? *static_cast<uint32_t*>(r.value) : 0;
 }
 
 float* seh_fall_pct(uintptr_t rbp) {
@@ -955,15 +998,15 @@ struct FallRestore {
 thread_local FallRestore tl_fall_restore;
 
 // fall_damage_infliction, per FallDamage entity, before `if (DynamicFallDamage.pct <= 0) skip`.
-void hk_fall_check(safetyhook::Context& c) {
+void hk_fall_check(const gf::combat::fallDamageInfliction::tap_fallCheck::Event& ev) {
     const bool want = (g_interest.load(std::memory_order_relaxed) & KILN_COMBAT_MASK(KILN_COMBAT_FALL)) != 0 &&
                       g_listener.load(std::memory_order_relaxed);
     if (!want && g_fall_pending.load(std::memory_order_relaxed) == 0) return;
-    float* pct = seh_fall_pct(c.rbp);
+    float* pct = seh_fall_pct(reinterpret_cast<uintptr_t>(ev.frameBase));
     if (!pct) return;
     const float v = *pct;
     if (v <= 0 && g_fall_pending.load(std::memory_order_relaxed) == 0) return;
-    const uint32_t e = seh_current_entity(reinterpret_cast<void*>(c.r15));
+    const uint32_t e = current_entity_of(ev.programCtx);
     if (!e) return;
     std::lock_guard lock(g_mu);
     if (auto d = g_fall_decided.find(e); d != g_fall_decided.end()) {
@@ -992,38 +1035,37 @@ void hk_fall_check(safetyhook::Context& c) {
 
 // fall_damage_infliction, the store of the flipped pct (movss [rax+pct], xmm6): keep the game's own "applied" value
 // when Kiln applied a different amount.
-void hk_fall_store(safetyhook::Context& c) {
+void hk_fall_store(gf::combat::fallDamageInfliction::tap_fallStore::ModifyEvent& ev) {
     FallRestore& r = tl_fall_restore;
     if (!r.dfd) return;
-    if (c.rax == r.dfd) c.xmm6.f32[0] = r.value;
+    if (reinterpret_cast<uintptr_t>(ev.dynamicFallDamage) == r.dfd) ev.flippedPct = r.value;
     r.dfd = 0;
 }
 
 // health_recharge, before `Health[current] += points`: the points are withheld and re-added in Pre after the listener.
-void hk_regen(safetyhook::Context& c) {
+void hk_regen(gf::combat::regenProgram::tap_regenAdd::ModifyEvent& ev) {
     if (!(g_interest.load(std::memory_order_relaxed) & KILN_COMBAT_MASK(KILN_COMBAT_HEAL)) ||
         !g_listener.load(std::memory_order_relaxed))
         return;
-    const int32_t amount = static_cast<int32_t>(c.rax & 0xFFFFFFFFu);
+    const int32_t amount = ev.regenPoints;
     if (amount <= 0) return;
-    const uint32_t e = seh_current_entity(reinterpret_cast<void*>(c.r13));
+    const uint32_t e = current_entity_of(ev.programCtx);
     if (!e) return;
     {
         std::lock_guard lock(g_mu);
         if (g_regen.size() >= 20000) return;
         g_regen.push_back(RegenRec{e, amount});
     }
-    c.rax &= ~static_cast<uintptr_t>(0xFFFFFFFFu);  // add 0 (the attribute recalculation still runs)
+    ev.regenPoints = 0;  // add 0 (the attribute recalculation still runs)
 }
 
 // changeAttributeValue, its record of a Health/Stamina/Mana change (ebx attribute, edi entity, r13d old, r14d new).
-void hk_attr(safetyhook::Context& c) {
+void hk_attr(const gf::combat::changeAttributeValue::tap_attrChangeRecord::Event& ev) {
     if (!(g_interest.load(std::memory_order_relaxed) & KILN_COMBAT_MASK(KILN_COMBAT_HEAL))) return;
-    if (static_cast<uint32_t>(c.rbx) != kAttrHealth) return;
-    const int32_t before = static_cast<int32_t>(c.r13 & 0xFFFFFFFFu), after = static_cast<int32_t>(c.r14 & 0xFFFFFFFFu);
-    if (after <= before) return;
+    if (ev.attributeId != kAttrHealth) return;
+    if (ev.afterValue <= ev.beforeValue) return;
     std::lock_guard lock(g_mu);
-    if (g_attr.size() < 20000) g_attr.push_back(AttrRec{static_cast<uint32_t>(c.rdi), before, after});
+    if (g_attr.size() < 20000) g_attr.push_back(AttrRec{ev.entity, ev.beforeValue, ev.afterValue});
 }
 
 // ============================================================================ Pre (tick thread) ==================
@@ -2947,27 +2989,14 @@ void KILN_CALL owner_retiring(KilnOwner owner, void*) {
 
 // ============================================================================ boot ===============================
 
-bool sym(const char* name, uintptr_t* out) {
-    return g_api->symbol(KilnStr{name, std::strlen(name)}, out) == KILN_OK && *out;
-}
 bool cst(const char* name, int64_t* out) { return g_api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK; }
 bool feat(const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); }
 
 void resolve() {
-    uintptr_t a = 0;
-    if (sym("combat/AttrFind", &a)) E.attr_find = reinterpret_cast<AttrFindFn>(a);
-    if (sym("combat/AttrAdd", &a)) E.attr_add = reinterpret_cast<AttrAddFn>(a);
-    if (sym("GetComponent", &a)) E.get_component = reinterpret_cast<GetComponentFn>(a);
-    if (sym("GetEntityTransform", &a)) E.get_transform = reinterpret_cast<GetEntityTransformFn>(a);
-    if (sym("combat/AllocPendingHit", &a)) E.alloc_hit = reinterpret_cast<AllocPendingHitFn>(a);
-    if (sym("combat/AlreadyHit", &a)) E.already_hit = reinterpret_cast<AlreadyHitFn>(a);
-    sym("combat/ApplyHit", &E.apply_hit);
-    sym("combat/HitConclusion", &E.conclusion);
     cst("combat/actor.state", &E.actor_state);
     // The override layer of the game's state test; without it the raw state bits are read (as before).
     int64_t af = -1, on = -1, off = -1;
-    uintptr_t state_test = 0;
-    if (feat("combat.actor_states") && sym("combat/ActorStateTest", &state_test) && cst("combat/actor.state_flags", &af) &&
+    if (feat("combat.actor_states") && gf::combat::actorStateTest::is_resolved() && cst("combat/actor.state_flags", &af) &&
         cst("combat/actor.state_on", &on) && cst("combat/actor.state_off", &off) && af > 0 && on > 0 && off > 0)
         E.actor_flags = af, E.actor_on = on, E.actor_off = off;
     LOGI("actor state: +0x%llx%s", static_cast<unsigned long long>(E.actor_state),
@@ -2981,14 +3010,17 @@ void resolve() {
     const bool attr_layout = cst("combat/attr.desc_slot", &slot) && cst("combat/attr.storage", &storage) &&
                              cst("combat/attr.flags", &aflags) && cst("combat/attr.count", &count) && disp8_pos(slot) &&
                              disp8_pos(storage) && disp8_pos(aflags) && disp8_pos(count);
-    g_health_ok = feat("combat.health") && E.attr_find && E.attr_add && E.get_component && singletons && attr_layout;
+    g_health_ok = feat("combat.health") && gf::items::attrFind::is_resolved() && gf::combat::attrAdd::is_resolved() &&
+                  gf::world::getComponent::is_resolved() && singletons && attr_layout;
     if (g_health_ok) {
         E.attr_slot = slot, E.attr_storage = storage, E.attr_flags = aflags, E.attr_count = count;
         E.attr_min = (std::max)({int64_t{sizeof(uint32_t)}, storage + int64_t{sizeof(uint16_t)}, aflags + 1, count + 1});
     }
     int64_t size = 0, kind = 0, flags = 0, hc = 0;
     HitFields ent;  // the entity ids (since 0.2.0-dev.32.16 captured: @combat/HitConclusion.entities, inputs of combat.hits)
-    g_hits_ok = g_health_ok && feat("combat.hits") && E.alloc_hit && E.apply_hit && E.conclusion && E.get_transform &&
+    g_hits_ok = g_health_ok && feat("combat.hits") && gf::combat::allocPendingHit::is_resolved() &&
+                gf::combat::applyHit::is_resolved() && gf::combat::hitConclusion::is_resolved() &&
+                gf::world::getEntityTransform::is_resolved() &&
                 cst("combat/hits.pool", &E.hits_pool) && cst("combat/hits.count", &E.hits_count) &&
                 cst("combat/hit.size", &size) && cst("combat/hit.kind", &kind) && cst("combat/hit.flags", &flags) &&
                 cst("combat/hit.health_change", &hc) && cst("combat/hit.target", &ent.target) &&
@@ -3003,57 +3035,76 @@ void resolve() {
                   cst("combat/evq.next", &E.evq_next) && cst("combat/evq.block_shift", &E.evq_shift) &&
                   E.evq_shift >= 8 && E.evq_shift <= 16 && E.actor_state > 0;
     // Falls, regeneration, attribute heals (mid points; docs/re/combat.md "Fall damage", "Regeneration").
-    uintptr_t ce = 0, fall_eid = 0;
-    if (sym("world/CurrentEntityId", &ce)) E.current_entity = reinterpret_cast<Engine::CurrentEntityFn>(ce);
+    const uintptr_t ce = gf::world::currentEntityId::address();
+    uintptr_t fall_eid = 0;
+    const bool fall_eid_ok = g_api->symbol(KilnStr{"combat/FallEntityId", 19}, &fall_eid) == KILN_OK && fall_eid && fall_eid == ce;
     int64_t frame = 0, pct = -1, pct2 = -1;
-    g_falls_ok = g_health_ok && feat("combat.falls") && E.current_entity && sym("combat/FallCheck", &E.fall_check) &&
-                 sym("combat/FallStore", &E.fall_store) && sym("combat/FallEntityId", &fall_eid) && fall_eid == ce &&
+    g_falls_ok = g_health_ok && feat("combat.falls") && ce != 0 &&
+                 gf::combat::fallDamageInfliction::tap_fallCheck::is_resolved() &&
+                 gf::combat::fallDamageInfliction::tap_fallStore::is_resolved() && fall_eid_ok &&
                  cst("combat/fall.frame", &frame) && cst("combat/fall.pct", &pct) && cst("combat/fall.pct2", &pct2) &&
                  pct == pct2 && pct == 0xC && frame >= 0x80 && frame <= 0xFF;
     if (g_falls_ok) {
         E.fall_frame = frame - 0x100;  // a negative rbp displacement (disp8)
         E.fall_pct = pct;
     }
-    g_regen_ok = g_health_ok && feat("combat.regen") && E.current_entity && sym("combat/RegenAdd", &E.regen_add);
-    g_attr_ok = g_health_ok && feat("combat.attr_heals") && sym("combat/AttrChangeRecord", &E.attr_record);
+    g_regen_ok = g_health_ok && feat("combat.regen") && ce != 0 && gf::combat::regenProgram::tap_regenAdd::is_resolved();
+    g_attr_ok = g_health_ok && feat("combat.attr_heals") && gf::combat::changeAttributeValue::tap_attrChangeRecord::is_resolved();
     LOGI("resolved: falls %s, regeneration %s, attribute heals %s", g_falls_ok ? "on" : "OFF", g_regen_ok ? "on" : "OFF",
          g_attr_ok ? "on" : "OFF");
     LOGI("resolved: health %s, hits %s (record 0x%llx), deaths %s", g_health_ok ? "on" : "OFF",
          g_hits_ok ? "on" : "OFF", static_cast<unsigned long long>(size), g_deaths_ok ? "on" : "OFF");
 }
 
-bool install_mid(kiln::MidHook2& h, uintptr_t at, void (*fn)(safetyhook::Context&), const char* what, const char* label) {
-    if (!h.install(g_api, g_owner, at, fn, label)) {
-        LOGE("mid hook %s at %p failed (%s)", what, reinterpret_cast<void*>(at), h.error());
-        return false;
-    }
-    return true;
+bool log_mid(const gf::Subscription& sub, const char* what) {
+    if (sub) return true;
+    LOGE("mid hook %s failed (status %d)", what, sub.status());
+    return false;
 }
 
 void install_mid_hooks() {
     if (g_falls_ok) {
-        g_falls_ok = install_mid(g_fall_check_hook, E.fall_check, &hk_fall_check, "fall check", "combat/FallCheck") &&
-                     install_mid(g_fall_store_hook, E.fall_store, &hk_fall_store, "fall store", "combat/FallStore");
-        if (!g_falls_ok) g_fall_check_hook = {}, g_fall_store_hook = {};
+        auto store_sub = gf::combat::fallDamageInfliction::tap_fallStore::modify(g_owner, &hk_fall_store, 0, 0, "combat/FallStore");
+        auto check_sub = store_sub
+                             ? gf::combat::fallDamageInfliction::tap_fallCheck::observe(g_owner, &hk_fall_check, 0, 0, "combat/FallCheck")
+                             : gf::Subscription{};
+        g_falls_ok = log_mid(store_sub, "fall store") && log_mid(check_sub, "fall check");
+        if (g_falls_ok) store_sub.detach(), check_sub.detach();
     }
-    if (g_regen_ok) g_regen_ok = install_mid(g_regen_hook, E.regen_add, &hk_regen, "regeneration add", "combat/RegenAdd");
-    if (g_attr_ok)
-        g_attr_ok = install_mid(g_attr_hook, E.attr_record, &hk_attr, "attribute change record", "combat/AttrChangeRecord");
+    if (g_regen_ok) {
+        auto regen_sub = gf::combat::regenProgram::tap_regenAdd::modify(g_owner, &hk_regen, 0, 0, "combat/RegenAdd");
+        g_regen_ok = log_mid(regen_sub, "regeneration add");
+        if (g_regen_ok) regen_sub.detach();
+    }
+    if (g_attr_ok) {
+        auto attr_sub = gf::combat::changeAttributeValue::tap_attrChangeRecord::observe(g_owner, &hk_attr, 0, 0, "combat/AttrChangeRecord");
+        g_attr_ok = log_mid(attr_sub, "attribute change record");
+        if (g_attr_ok) attr_sub.detach();
+    }
     LOGI("mid hooks: fall_damage_infliction %s, health_recharge %s, changeAttributeValue %s", g_falls_ok ? "on" : "off",
          g_regen_ok ? "on" : "off", g_attr_ok ? "on" : "off");
 }
 
 bool install_hooks() {
     if (!g_hits_ok) return false;
-    if (!g_conclusion_hook.install(g_api, g_owner, E.conclusion, reinterpret_cast<void*>(&hk_conclusion), "combat/HitConclusion")) {
-        LOGE("hooking impact_hit_conclusion failed");
+    auto c_after = gf::combat::hitConclusion::after(g_owner, &on_conclusion_after, 0, 0, "combat/HitConclusion");
+    auto c_before = c_after ? gf::combat::hitConclusion::before(g_owner, &on_conclusion_before, 0, 0, "combat/HitConclusion")
+                            : gf::Subscription{};
+    if (!c_before || !c_after) {
+        LOGE("hooking impact_hit_conclusion failed (before %d, after %d)", c_before.status(), c_after.status());
         return false;
     }
-    if (!g_apply_hook.install(g_api, g_owner, E.apply_hit, reinterpret_cast<void*>(&hk_apply_hit), "combat/ApplyHit")) {
-        LOGE("hooking applyHitToEntity failed");
-        g_conclusion_hook.revoke();  // both or neither, as before
-        return false;
+    auto a_after = gf::combat::applyHit::after(g_owner, &on_apply_hit_after, 0, 0, "combat/ApplyHit");
+    auto a_before = a_after ? gf::combat::applyHit::before(g_owner, &on_apply_hit_before, 0, 0, "combat/ApplyHit")
+                            : gf::Subscription{};
+    if (!a_before || !a_after) {
+        LOGE("hooking applyHitToEntity failed (before %d, after %d)", a_before.status(), a_after.status());
+        return false;  // RAII rolls back impact_hit_conclusion too: both or neither, as before
     }
+    c_before.detach();
+    c_after.detach();
+    a_before.detach();
+    a_after.detach();
     return true;
 }
 
@@ -3120,6 +3171,7 @@ void inline_caps() {
 }
 
 void KILN_CALL on_ready(void*) {
+    if (!gf::bound()) gf::bind_from(g_api);
     g_inline_layout=kc::inlinehit::resolve(kiln::game_enum::types(g_api),static_cast<uint32_t>(H.size));
     if(g_inline_layout.ok) {
         using namespace kc::inlinehit;
@@ -3130,10 +3182,9 @@ void KILN_CALL on_ready(void*) {
                 g_inline_layout.ok=false;g_inline_layout.why="reflected hit fields disagree with the qualified hook captures";break;
             }
     }
-    uintptr_t template_fn=0;
-    if(sym("GetTemplateComponent",&template_fn))kc::inlinehit::get_template=reinterpret_cast<kc::inlinehit::TemplateFn>(template_fn);
-    else if(g_inline_layout.ok)g_inline_layout.why="GetTemplateComponent is unavailable";
-    g_inline_on=g_hits_ok && E.get_component && kc::inlinehit::get_template && g_inline_layout.ok;
+    const bool has_template=gf::world::getTemplateComponent::is_resolved();
+    if(!has_template && g_inline_layout.ok)g_inline_layout.why="GetTemplateComponent is unavailable";
+    g_inline_on=g_hits_ok && gf::world::getComponent::is_resolved() && has_template && g_inline_layout.ok;
     inline_caps();
     const auto*env_types=kiln::game_enum::types(g_api);uint32_t fog_width=0;
     g_env_fog_size=kiln::game_enum::type_size(env_types,"keen::ecs::EnvironmentSensor");
@@ -3226,6 +3277,8 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
         return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    E.owner = owner;
+    gf::bind_from(api);
     info->id = KilnStr{kName, std::strlen(kName)};
     info->version = KilnStr{"1", 1};
     info->on_ready = &on_ready;
@@ -3236,8 +3289,9 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     resolve();
     if (g_hits_ok && !install_hooks()) g_hits_ok = false;
     install_mid_hooks();
-    if (g_hits_ok) LOGI("hooked impact_hit_conclusion %p and applyHitToEntity %p", reinterpret_cast<void*>(E.conclusion),
-                        reinterpret_cast<void*>(E.apply_hit));
+    if (g_hits_ok) LOGI("hooked impact_hit_conclusion %p and applyHitToEntity %p",
+                        reinterpret_cast<void*>(gf::combat::hitConclusion::address()),
+                        reinterpret_cast<void*>(gf::combat::applyHit::address()));
     KilnHandle h = 0;
     if (KilnResult rc = api->subscribe_tick(owner, KILN_TICK_PRE, &on_pre, nullptr, &h); rc != KILN_OK) return rc;
     // A hosting client destroys its server world when the player leaves (menu, another server); a core without world

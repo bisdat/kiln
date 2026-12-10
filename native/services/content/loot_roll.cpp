@@ -19,9 +19,11 @@
 #include <cstring>
 
 #include "../../core/src/owners_internal.h"
+#include "game_functions/content.g.h"
+#include "game_functions/items.g.h"
 #include "loot_roll.h"
 #include "loot_logic.h"
-#include "kiln_hook.hpp"
+#include "services/kiln_hooks.h"
 
 namespace kiln::loot {
 namespace {
@@ -32,17 +34,23 @@ static_assert(sizeof(KilnLootStatus) == 176 && offsetof(KilnLootStatus, calls) =
               offsetof(KilnLootStatus, reason) == 48);
 static_assert(sizeof(KilnLootApi) == 32 && offsetof(KilnLootApi, status) == 24);
 
+namespace gf = kiln::gate::functions;
+
 const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
 const KilnOwnersInternalApi* g_owners = nullptr;
 Listeners g_listeners;
 Counters g_counters;
-kiln::MidHook2 g_hook;
+struct LootSubs {
+    gf::Subscription context;
+};
+LootSubs& loot_subs() {
+    static auto* s = new LootSubs;
+    return *s;
+}
 std::atomic<bool> g_available{false}, g_installed{false};
 const char* g_reason = "not initialized";  // set once before publication; only static strings
 
-using JobStorageFn = void* (*)(void* job);
-JobStorageFn g_job_storage = nullptr;
 int64_t g_storage_kind = -1, g_context_disp = 0, g_saved_host = 0, g_level_base = 0;
 int64_t g_slots_base = 0;       // offset of slots_min in the generation-input record; valid only when g_slots
 bool g_slots = false;           // set once, before the hook is published
@@ -60,39 +68,40 @@ bool guarded_listener(const Listener& listener, KilnLootRoll& roll) {
     }
 }
 
-bool body(const KilnRegisters& regs, const ListenerList& listeners) {
-    if (!regs.r14) return false;
-    void* job = *reinterpret_cast<void**>(regs.r14);  // R14 = this interaction program's ProgramContext
+bool body(const gf::content::lootContainerGenerate::tap_contextBuilt::Event& ev, const ListenerList& listeners) {
+    if (!ev.programContext) return false;
+    void* job = *reinterpret_cast<void**>(ev.programContext);  // R14 = this interaction program's ProgramContext
     if (!job) return false;
-    const auto* storage = static_cast<const uint8_t*>(g_job_storage(job));
-    if (!storage) return false;
+    const auto jr = gf::items::jobStorage::call(g_owner, job);
+    if (!jr.ok() || !jr.value) return false;
+    const auto* storage = static_cast<const uint8_t*>(jr.value);
     if (!server_world(storage[g_storage_kind])) return true;  // prediction/client/unknown: not a dispatch or a fault
-    if (!regs.rbp || !regs.rsp || !regs.r13) return false;
-    const uintptr_t context = regs.rbp + static_cast<uintptr_t>(g_context_disp);
-    const uintptr_t saved = *reinterpret_cast<const uintptr_t*>(regs.rsp + g_saved_host);
+    if (!ev.frameBase || !ev.stackPtr || !ev.inputs) return false;
+    const uintptr_t context = reinterpret_cast<uintptr_t>(ev.frameBase) + static_cast<uintptr_t>(g_context_disp);
+    const uintptr_t saved = *reinterpret_cast<const uintptr_t*>(reinterpret_cast<uintptr_t>(ev.stackPtr) + g_saved_host);
     if (!context || saved < sizeof(KilnEntity)) return false;
     const KilnEntity source = *reinterpret_cast<const KilnEntity*>(saved);
     const KilnEntity opener = *reinterpret_cast<const KilnEntity*>(saved - sizeof(KilnEntity));
-    const uint32_t scene_node = *reinterpret_cast<const uint32_t*>(regs.r13);
+    const uint32_t scene_node = *reinterpret_cast<const uint32_t*>(ev.inputs);
     auto& levels = *reinterpret_cast<Levels*>(context + g_level_base);
     // v2: R13 + the captured offset is the game's min/max/cap/players; none when this build's inputs are not verified.
-    auto* slots = g_slots ? reinterpret_cast<Slots*>(static_cast<uintptr_t>(regs.r13) + static_cast<uintptr_t>(g_slots_base)) : nullptr;
+    auto* slots = g_slots ? reinterpret_cast<Slots*>(reinterpret_cast<uintptr_t>(ev.inputs) + static_cast<uintptr_t>(g_slots_base)) : nullptr;
     apply(levels, source, opener, scene_node, listeners, g_counters, guarded_listener, slots);
     return true;
 }
 
-void guarded_body(const KilnRegisters& regs, const ListenerList& listeners) {
+void guarded_body(const gf::content::lootContainerGenerate::tap_contextBuilt::Event& ev, const ListenerList& listeners) {
     __try {
-        if (!body(regs, listeners)) g_counters.faults.fetch_add(1, std::memory_order_relaxed);
+        if (!body(ev, listeners)) g_counters.faults.fetch_add(1, std::memory_order_relaxed);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         g_counters.faults.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
-void hk_context(KilnRegisters& regs) {
+void on_context(const gf::content::lootContainerGenerate::tap_contextBuilt::Event& ev) {
     if (g_listeners.empty()) return;  // one atomic load, no game-memory access on the empty fast path
     auto read = g_listeners.read();  // reader lifetime stays outside the SEH frame; no job-thread locks/reclamation
-    if (const auto* list = read.get()) guarded_body(regs, *list);
+    if (const auto* list = read.get()) guarded_body(ev, *list);
 }
 
 void KILN_CALL on_owner_retiring(KilnOwner owner, void*) { g_listeners.remove_owner(owner); }
@@ -149,9 +158,9 @@ void resolve_slots() {
 }
 
 void install() {
+    if (!gf::bound()) gf::bind_from(g_api);
     if (!g_api->feature(kstr("content.loot_roll"))) { g_reason = "content.loot_roll is unavailable"; return; }
-    uintptr_t site = 0;
-    if (g_api->symbol(kstr("content/LootContextBuilt"), &site) != KILN_OK || !site) {
+    if (!gf::content::lootContainerGenerate::tap_contextBuilt::is_resolved()) {
         g_reason = "content/LootContextBuilt did not resolve";
         return;
     }
@@ -166,12 +175,10 @@ void install() {
         return;
     }
     g_context_disp = displacement < 128 ? displacement : displacement - 256;  // sigdb's d8 is unsigned
-    uintptr_t job_storage = 0;
-    if (g_api->symbol(kstr("items/JobStorage"), &job_storage) != KILN_OK || !job_storage) {
+    if (!gf::items::jobStorage::is_resolved()) {
         g_reason = "items/JobStorage did not resolve";
         return;
     }
-    g_job_storage = reinterpret_cast<JobStorageFn>(job_storage);
     if (!constant("storage.kind", g_storage_kind) || g_storage_kind < 0) {
         g_reason = "storage.kind did not resolve";
         return;
@@ -182,9 +189,10 @@ void install() {
         g_reason = "owner liveness is unavailable";
         return;
     }
-    const auto* hooks = kiln::hooks_v2(g_api);
+    const auto* hooks = static_cast<const KilnHooksApi*>(g_api->service(kstr(KILN_HOOKS_SERVICE), 2));
     KilnHandle observer = 0;
-    if (!hooks || hooks->header.size < offsetof(KilnHooksApi, subscribe_owner_retiring) + sizeof hooks->subscribe_owner_retiring ||
+    if (!hooks || hooks->header.version < 2 ||
+        hooks->header.size < offsetof(KilnHooksApi, subscribe_owner_retiring) + sizeof hooks->subscribe_owner_retiring ||
         !hooks->subscribe_owner_retiring ||
         hooks->subscribe_owner_retiring(g_owner, on_owner_retiring, nullptr, &observer) != KILN_OK) {
         g_reason = "owner cleanup is unavailable";
@@ -192,8 +200,10 @@ void install() {
     }
     resolve_slots();
     g_available.store(true, std::memory_order_release);
-    if (!g_hook.install(g_api, g_owner, site, &hk_context, "content/LootContextBuilt")) {
-        g_reason = g_hook.error() ? g_hook.error() : "loot context mid-hook installation failed";
+    loot_subs().context = gf::content::lootContainerGenerate::tap_contextBuilt::observe(
+        g_owner, &on_context, 0, 0, "content/LootContextBuilt");
+    if (!loot_subs().context.ok()) {
+        g_reason = "loot context tap installation failed";
         return;
     }
     g_reason = "";

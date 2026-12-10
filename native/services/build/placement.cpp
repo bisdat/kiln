@@ -5,6 +5,7 @@
 // BuildZoneSystem's dynamic and no-build zone lists with the cursor's zone kinds, and the playable-area test on both
 // corners of the placement box. Functions, answer bits and kinds are the build's (sigdb feature build.placement), so
 // nothing here knows the game's numbers. Evidence: docs/re/build.md section 7, "Placement checks".
+#include "game_functions/build.g.h"
 #include "internal.h"
 
 namespace kb {
@@ -32,19 +33,31 @@ KilnResult zone_query(KilnBuildZoneQuery* q) {
         0.0f,
         static_cast<float>(q->no_build_max.x), static_cast<float>(q->no_build_max.y), static_cast<float>(q->no_build_max.z),
         0.0f};
+    namespace gf = kiln::gate::functions;
     uint8_t hit = 0;
-    if (!seh_no_build(fn.no_build_query, bzs, box, static_cast<uint8_t>(L.no_build_kinds), &hit)) {
+    const auto nb_res = gf::build::noBuildZoneQuery::call(
+        g_owner, &hit, reinterpret_cast<void*>(bzs), box, static_cast<uint8_t>(L.no_build_kinds), 0u);
+    if (!nb_res.ok()) {
         set_detail("the game's no-build query faulted");
         return KILN_ERR_INTERNAL;
     }
     const int64_t lo[3] = {m_to_fixed(q->bounds_min.x), m_to_fixed(q->bounds_min.y), m_to_fixed(q->bounds_min.z)};
     const int64_t hi[3] = {m_to_fixed(q->bounds_max.x), m_to_fixed(q->bounds_max.y), m_to_fixed(q->bounds_max.z)};
-    bool in_lo = false, in_hi = false;
     // like the cursor: the second corner is asked only when the first is inside
-    if (!seh_playable(fn.playable_contains, bzs, lo, &in_lo) ||
-        (in_lo && !seh_playable(fn.playable_contains, bzs, hi, &in_hi))) {
+    const auto r_lo = gf::build::playableAreaContains::call(g_owner, reinterpret_cast<void*>(bzs), lo);
+    if (!r_lo.ok()) {
         set_detail("the game's playable-area test faulted");
         return KILN_ERR_INTERNAL;
+    }
+    const bool in_lo = r_lo.value;
+    bool in_hi = false;
+    if (in_lo) {
+        const auto r_hi = gf::build::playableAreaContains::call(g_owner, reinterpret_cast<void*>(bzs), hi);
+        if (!r_hi.ok()) {
+            set_detail("the game's playable-area test faulted");
+            return KILN_ERR_INTERNAL;
+        }
+        in_hi = r_hi.value;
     }
     uint32_t r = 0;
     if (hit & static_cast<uint8_t>(L.nobuild_lenient)) r |= KILN_BUILD_ZONE_LENIENT;

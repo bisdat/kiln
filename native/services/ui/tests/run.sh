@@ -60,8 +60,9 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -I"$here/../../
 "$out/outline_test"
 # kiln.preview's pure lifetime core and NULL-backend service: Linux host only, no game/GPU/Wine.
 vkh=$here/../../../third_party/imgui/vulkan-headers/include
-g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined '-D__declspec(x)=' -I"$here/../../../core/abi" -I"$here/stubs" \
-    -I"$vkh" "$here/character_preview_test.cpp" -o "$out/character_preview_test"
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined '-D__declspec(x)=' -I"$here/../../../core/abi" -I"$here/../../../core/src" \
+    -I"$here/../../../third_party" -I"$here/stubs" -I"$vkh" \
+    "$here/character_preview_test.cpp" "$here/../../../core/src/services/game_functions_core.cpp" -o "$out/character_preview_test"
 "$out/character_preview_test"
 # kiln.preview's engine backend (kiln#167 steps 2c and 3): the instance, its two targets, fences, teardown and faults over
 # a fake engine; the overlay's textures over a fake bridge; ui.character_preview's truth table; and the service's
@@ -255,12 +256,14 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined "$here/key_name
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -I"$here/chain_host" "$here/wndproc_chain_test.cpp" -o "$out/wndproc_chain_test"
 "$out/wndproc_chain_test"
 # (UBSan errors stop it: a misaligned read of the game's config, as the cancel sound's was until 0.2.0-dev.32.12, fails)
-g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined -fno-sanitize-recover=undefined \
-    -I"$here/stubs" -I"$here/../../../core/abi" "$here/menu_page_host_test.cpp" -o "$out/menu_page_host_test"
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined -fno-sanitize-recover=undefined '-D__declspec(x)=' \
+    -I"$here/stubs" -I"$here/../../../core/abi" -I"$here/../../../core/src" -I"$here/../../../third_party" \
+    "$here/menu_page_host_test.cpp" "$here/../../../core/src/services/game_functions_core.cpp" -o "$out/menu_page_host_test"
 # the game's popup panels over its UI, for Ui.Inventory's marks (popups.cpp, GitHub issue 117): a fake builder, frame and
 # node, the error popup byte; and the sigdb definitions' anchors on the client exe when it is installed (read only)
-g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined \
-    -I"$here/stubs" -I"$here/../../../core/abi" "$here/popups_host_test.cpp" -o "$out/popups_host_test"
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined '-D__declspec(x)=' \
+    -I"$here/stubs" -I"$here/../../../core/abi" -I"$here/../../../core/src" -I"$here/../../../third_party" \
+    "$here/popups_host_test.cpp" "$here/../../../core/src/services/game_functions_core.cpp" -o "$out/popups_host_test"
 "$out/popups_host_test"
 python3 -I "$here/popups_sigdb_test.py"
 "$out/menu_page_host_test"

@@ -25,7 +25,7 @@ namespace {
 
 using namespace kcam;
 
-// client 26430625's numbers (sigdb/symbols/client.d/dev28-03-camera.json)
+// client 26430625's numbers (sigdb/symbols/client.d/camera.json)
 const std::map<std::string, int64_t> kConstants = {
     {"camera/render.client_world", 464},     {"camera/render.pose_start", 4616872},   {"camera/render.pose_block1", 4616888},
     {"camera/render.pose_block2", 4616904},  {"camera/render.pose_tail", 4616920},    {"camera/render.near", 4616928},

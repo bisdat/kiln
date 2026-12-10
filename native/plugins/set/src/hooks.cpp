@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder hooks (SET's native hook rules: call-frame arguments and return values are behaviour, D7; never a lifted protection)
+// gate: raw-function dynamic SET rule mid-hook engine wired into kiln.gate.functions overlap map
 // kiln-set: SET's native hooks (hooks.h) on kiln.hooks. Kiln's own implementation of SET's documented behaviour
 // (Shrouded Engine Tweaks api-reference "Native hooks", MIT): one kiln.hooks mid hook per target at its entry reads
 // the Win64 argument positions (rcx/rdx/r8/r9 or xmm0-3, then the stack). It first applies the target's rules
@@ -28,6 +29,10 @@
 #include "kiln_api.h"
 #include "level.h"
 #include "services/kiln_hooks.h"
+#include "../../compat/game_functions_compat.h"
+#include "game_functions/core.g.h"
+#include "game_functions/set.g.h"
+#include "game_functions/types.g.h"
 
 namespace kset {
 void bindHooks(const KilnApi* api, KilnOwner owner);
@@ -36,6 +41,7 @@ void bindHooks(const KilnApi* api, KilnOwner owner);
 namespace {
 const KilnApi* g_api = nullptr;
 const KilnHooksApi* H = nullptr;
+const KilnGateFunctionsApi* g_gf = nullptr;
 KilnOwner g_owner = 0;
 hk::Log g_log = nullptr;
 int64_t g_qpc0 = 0, g_qpf = 1;
@@ -337,21 +343,11 @@ void KILN_CALL on_mid(KilnRegisters* r, void* user) {
     if (res.after && t->afterLink.load(std::memory_order_relaxed)) t_pending = {t, word, res.after};
 }
 
-// ---- return-change links: one handler per catalog target that allows it, with that function's own signature ----
-// combat_xp (contracts.cpp): (u32 level, optional level*, f32 xp modifier, u32 players, context) -> u32 in rax. The
-// integer positions and stack slots 5 to 8 pass through as the caller left them; position 3 is read from xmm2.
-using CombatXpFn = uint64_t(KILN_CALL*)(uint64_t, uint64_t, float, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
-void* g_xp_original = nullptr;
+// ---- return-change links: catalog targets that allow return modification via kiln.gate.functions ----
 std::atomic<Target*> g_xp_target{nullptr};
-uint64_t KILN_CALL combat_xp_after(uint64_t a, uint64_t b, float c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h) {
-    const Pending p = std::exchange(t_pending, {});
-    uint64_t ret = reinterpret_cast<CombatXpFn>(g_xp_original)(a, b, c, d, e, f, g, h);
-    if (p.mask && p.target && p.target == g_xp_target.load(std::memory_order_relaxed)) ret = finish_after(p, ret);
-    return ret;
-}
 
-bool raw_links() {
-    return H && H->header.size >= offsetof(KilnHooksApi, raw_detour) + sizeof(H->raw_detour) && H->raw_detour;
+bool after_links() {
+    return g_gf && g_gf->subscribe;
 }
 
 int hexDigit(char c) {
@@ -455,6 +451,18 @@ bool admissible(uintptr_t fn, const std::string& key, std::string& err) {
         fail(key, err, "target is reserved by Kiln (" + it->second + ")");
         return false;
     }
+    if (kcompat::gf::is_reserved_game_function(g_gf, fn)) {
+        const std::string what = kcompat::gf::resolve_function_name(g_gf, fn);
+        fail(key, err, "target is reserved by Kiln (" + (what.empty() ? std::string("runtime") : what) + ")");
+        return false;
+    }
+    {
+        std::string reserved_id;
+        if (kcompat::gf::overlaps_reserved_game_function(g_gf, fn, 16, &reserved_id)) {
+            err = "target overlaps a reserved Kiln hook (" + (reserved_id.empty() ? std::string("runtime") : reserved_id) + ")";
+            return false;
+        }
+    }
     auto overlaps = [fn](uintptr_t other) { return (fn > other ? fn - other : other - fn) < 16; };
     for (const auto& [at, what] : g_reserved) if (overlaps(at)) {
         err = "target overlaps a reserved Kiln hook (" + what + ")";
@@ -478,10 +486,11 @@ Target* target_for(uintptr_t fn, const std::string& key, std::string& err) {
     nt->fn = fn;
     nt->index = int(g_target_list.size());
     Target* t = nt.get();
-    if (H->mid(g_owner, fn, 0, &on_mid, t, &t->hook) != KILN_OK) {
+    if (H->mid(g_owner, fn, 10, &on_mid, t, &t->hook) != KILN_OK) {
         fail(key, err, "kiln.hooks could not hook the target");
         return nullptr;
     }
+    kcompat::gf::log_overlap_if_registered(g_api, g_owner, g_gf, "set", fn, key.c_str());
     g_targets.emplace(fn, std::move(nt));
     g_target_list.push_back(t);
     return t;
@@ -492,9 +501,10 @@ void kset::bindHooks(const KilnApi* api, KilnOwner owner) {
     g_api = api;
     g_owner = owner;
     H = static_cast<const KilnHooksApi*>(api->service(KilnStr{KILN_HOOKS_SERVICE, sizeof(KILN_HOOKS_SERVICE) - 1}, 1));
-    // The first block is what SET calls (read, scan, mid; raw_detour is checked where a rule needs it): a core whose
-    // table covers it is enough, never the whole table of the header SET was built with (kiln.hooks only appends).
+    // The first block is what SET calls (read, scan, mid): a core whose table covers it is enough, never the whole
+    // table of the header SET was built with (kiln.hooks only appends).
     if (H && H->header.size < offsetof(KilnHooksApi, mid) + sizeof(H->mid)) H = nullptr;
+    g_gf = kcompat::gf::bind(api);
     LARGE_INTEGER f, n;
     QueryPerformanceFrequency(&f);
     QueryPerformanceCounter(&n);
@@ -502,9 +512,11 @@ void kset::bindHooks(const KilnApi* api, KilnOwner owner) {
     g_qpc0 = n.QuadPart;
     rules::setEnv({&read_memory, &write_memory, &on_stack});
     // Targets Kiln itself hooks for the runtime: refused, like SET's own reserved targets.
-    for (const char* s : {"SimStep", "types/ProgramRunner"}) {
-        uintptr_t a = 0;
-        if (api->symbol(KilnStr{s, std::strlen(s)}, &a) == KILN_OK && a) g_reserved[a] = s;
+    if (g_gf) {
+        if (const uintptr_t a = kiln::gate::functions::core::simStep::address(g_gf))
+            g_reserved[a] = kiln::gate::functions::core::simStep::kId;
+        if (const uintptr_t a = kiln::gate::functions::types::programRunner::address(g_gf))
+            g_reserved[a] = kiln::gate::functions::types::programRunner::kId;
     }
 }
 
@@ -834,16 +846,21 @@ bool install_after(Target& t, hk::AfterThunk thunk, const std::string& key, std:
     if (!hk::afterAvailable(thunk, why)) return fail(key, err, "changing a return value isn't available: " + why) >= 0;
     Target* other = g_xp_target.load();
     if (other && other != &t) return fail(key, err, "the return-change link is already on another function") >= 0;
-    static const char label[] = "kiln-set/combat_xp after";
-    KilnHookOrder order{};
-    order.size = sizeof order;
-    order.priority = -1000;
-    order.label = KilnStr{label, sizeof label - 1};
-    g_xp_target.store(&t);
-    if (H->raw_detour(g_owner, t.fn, &order, reinterpret_cast<void*>(&combat_xp_after), &g_xp_original, &t.afterHook) != KILN_OK) {
-        g_xp_target.store(nullptr);
-        return fail(key, err, "kiln.hooks could not install the return-change link") >= 0;
+    g_xp_target.store(&t, std::memory_order_release);
+    auto sub = kiln::gate::functions::set::combatXp::after(
+        g_gf, g_owner,
+        [](kiln::gate::functions::set::combatXp::AfterEvent& ev) {
+            const Pending p = std::exchange(t_pending, {});
+            if (!ev.cancelled() && p.mask && p.target && p.target == g_xp_target.load(std::memory_order_relaxed)) {
+                ev.set_result(static_cast<uint32_t>(finish_after(p, ev.result())));
+            }
+        },
+        /*priority=*/-1000, /*flags=*/0, "kiln-set/combat_xp after");
+    if (!sub) {
+        g_xp_target.store(nullptr, std::memory_order_release);
+        return fail(key, err, "kiln.gate.functions could not install the return-change link") >= 0;
     }
+    t.afterHook = sub.detach();
     t.afterLink.store(true, std::memory_order_release);
     return true;
 }
@@ -907,7 +924,7 @@ bool hk::afterAvailable(AfterThunk thunk, std::string& why) {
     why.clear();
     if (!H) why = "kiln.hooks is not running";
     else if (thunk == NoThunk) why = "Kiln has no return-change link for this function";
-    else if (!raw_links()) why = "it needs kiln.hooks 2 (raw links)";
+    else if (!after_links()) why = "it needs kiln.gate.functions";
     return why.empty();
 }
 

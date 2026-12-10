@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // gate: binder steamguard (the client's achievement reports to Steam: client-owned, never another player's;
 // DESIGN 8.1 G1b)
+// gate: raw-function steamguard/AchievementUnlockText (.rdata string anchor; steamguard.reportAchievements hooked via kiln.gate.functions)
 // kiln.steamguard: the achievement guard of the game client. Contract:
 // native/core/abi/services/kiln_steamguard.h; evidence and the reverse engineering:
 // native/services/steamguard/README.md.
@@ -33,10 +34,11 @@
 #include <string>
 #include <vector>
 
+#include "game_functions/steamguard.g.h"
 #include "kiln_api.h"
 #ifndef KILN_STEAMGUARD_HOST_TEST
-#include "kiln_hook.hpp"
 #include "nlohmann/json.hpp"
+#include "services/kiln_hooks.h"
 #endif
 #include "services/kiln_steamguard.h"
 
@@ -45,6 +47,8 @@ static_assert(sizeof(KilnSteamGuardStatus) == 32 + KILN_STEAMGUARD_REASON_MAX);
 static_assert(sizeof(KilnSteamGuardApi) == sizeof(KilnServiceHeader) + 4 * sizeof(void*));
 
 namespace {
+
+namespace gf = kiln::gate::functions;
 
 // What a dropped call returns: 0, the function's own result when every operation went through (its result byte is
 // the first error code, 0 when none). The game's null provider answers the same slot with 0 too. The caller stores the
@@ -95,15 +99,15 @@ bool guard_active() { return g_latched.load(std::memory_order_acquire) || g_hold
 void logf(int32_t level, const char* fmt, ...);
 
 // ------------------------------------------------------------------------------------------------- the backend ----
-// These five operations are the only contact with kiln.hooks and the game. The host test replaces them with
-// stand-ins so the guard's logic runs with no game and no Wine.
+// These operations are the only contact with kiln.hooks / kiln.gate.functions and the game. The host test replaces
+// them with stand-ins so the guard's logic runs with no game and no Wine.
 
-bool bk_resolve(const char* name, uintptr_t* out);           // sigdb symbol -> address (0/1 match; the core's rule)
-bool bk_read(uintptr_t addr, void* dst, size_t n);           // SEH-guarded read of game memory
-bool bk_install(uintptr_t target);                           // put the detour in; false on any failure
-bool bk_link_present(uintptr_t target);                      // kiln.hooks still has our link on the target
-bool bk_foreign_over(uintptr_t target);                      // another module hooked over our detour
-uint64_t bk_call_original(void* a, void* b, void* c, void* d);  // the rest of the chain, then the real function
+bool bk_resolve_target(uintptr_t* out);   // steamguard.reportAchievements via kiln.gate.functions
+bool bk_resolve_sign(uintptr_t* out);     // steamguard/AchievementUnlockText (.rdata string anchor)
+bool bk_read(uintptr_t addr, void* dst, size_t n);  // SEH-guarded read of game memory
+bool bk_install(uintptr_t target);        // subscribe steamguard.reportAchievements; false on any failure
+bool bk_link_present(uintptr_t target);   // kiln.hooks still has our link on the target
+bool bk_foreign_over(uintptr_t target);   // another module hooked over our detour
 
 // ------------------------------------------------------------------------------------------------- the detour ----
 
@@ -129,15 +133,15 @@ void on_dropped(void* ops) {
 }
 
 // The target's own signature is enough integer arguments for this build (rcx provider, rdx, r8 ops, r9). When the
-// guard is on the call is replaced: the chain and the real function never run, so nothing reaches Steam. When it is
-// off the call passes through and is counted.
-uint64_t KILN_CALL hk_report(void* provider, void* a2, void* ops, void* a4) {
+// guard is on the call is cancelled with kDropReturn: the real function never runs, so nothing reaches Steam. When it
+// is off the call passes through and is counted.
+void on_report_before(gf::steamguard::reportAchievements::BeforeEvent& ev) {
     if (guard_active()) {
-        on_dropped(ops);
-        return kDropReturn;
+        on_dropped(ev.ops);
+        ev.cancel(kDropReturn);
+        return;
     }
     g_passed.fetch_add(1, std::memory_order_relaxed);
-    return bk_call_original(provider, a2, ops, a4);
 }
 
 // ------------------------------------------------------------------------------------- boot-time verification ----
@@ -164,12 +168,12 @@ bool second_sign_ok(uintptr_t sign) {
 
 // Runs once, before any install, while the target still holds the game's own bytes.
 void verify_at_boot() {
-    if (!bk_resolve("steamguard/ReportAchievements", &g_target) || g_target == 0) {
-        set_reason("steamguard/ReportAchievements did not resolve on this build");
+    if (!bk_resolve_target(&g_target) || g_target == 0) {
+        set_reason("steamguard.reportAchievements did not resolve on this build");
         g_failed.store(true, std::memory_order_release);
         return;
     }
-    if (!bk_resolve("steamguard/AchievementUnlockText", &g_sign) || g_sign == 0) {
+    if (!bk_resolve_sign(&g_sign) || g_sign == 0) {
         set_reason("the achievement log text (the second sign) did not resolve");
         g_failed.store(true, std::memory_order_release);
         return;
@@ -325,7 +329,7 @@ const KilnSteamGuardApi kTable = {{sizeof(KilnSteamGuardApi), KILN_STEAMGUARD_VE
 #ifndef KILN_STEAMGUARD_HOST_TEST
 
 const KilnHooksApi* g_hooks = nullptr;
-kiln::RawHook g_hook;  // process lifetime; never revoked (the guard has no "off")
+KilnHandle g_sub_handle = 0;  // process lifetime; never unsubscribed (the guard has no "off")
 
 void logf(int32_t level, const char* fmt, ...) {
     char buf[320];
@@ -340,28 +344,38 @@ void logf(int32_t level, const char* fmt, ...) {
     g_api->log(g_owner, level, KilnStr{line.data(), line.size()});
 }
 
-bool bk_resolve(const char* name, uintptr_t* out) {
-    return g_api->symbol(KilnStr{name, std::strlen(name)}, out) == KILN_OK;
+bool bk_resolve_target(uintptr_t* out) {
+    *out = gf::steamguard::reportAchievements::address();
+    return *out != 0;
+}
+
+bool bk_resolve_sign(uintptr_t* out) {
+    static constexpr const char kSign[] = "steamguard/AchievementUnlockText";
+    return g_api->symbol(KilnStr{kSign, sizeof(kSign) - 1}, out) == KILN_OK && *out != 0;
 }
 
 bool bk_read(uintptr_t addr, void* dst, size_t n) {
     return g_hooks && g_hooks->read(addr, dst, n) == KILN_OK;
 }
 
-constexpr char kLinkLabel[] = "steamguard/ReportAchievements";
+// kiln.gate.functions labels the physical kiln.hooks link with the canonical gameFunctions id.
+constexpr const char* kLinkLabel = gf::steamguard::reportAchievements::kId;
+constexpr int32_t kGuardPriority = 1000000;
 constexpr size_t kJumpBytes = 16;     // covers safetyhook's 5-byte rel32 jmp and its 14-byte absolute form
 uint8_t g_after_install[kJumpBytes];  // the target's bytes right after our detour went in (Kiln's own jump)
 
 bool bk_install(uintptr_t target) {
-    if (!g_hooks) return false;
-    if (!g_hook.install(g_api, g_owner, target, reinterpret_cast<void*>(&hk_report), kLinkLabel)) {
-        logf(KILN_LOG_WARN, "%s", g_hook.error() ? g_hook.error() : "install failed");
+    if (!g_hooks || !gf::bound()) return false;
+    auto sub = gf::steamguard::reportAchievements::before(g_owner, &on_report_before, kGuardPriority, 0, kLinkLabel);
+    if (!sub) {
+        logf(KILN_LOG_WARN, "subscribe %s failed (%d)", kLinkLabel, sub.status());
         return false;
     }
     if (!bk_read(target, g_after_install, sizeof g_after_install)) {
         logf(KILN_LOG_WARN, "the target could not be read after the install");
         return false;
     }
+    g_sub_handle = sub.detach();
     logf(KILN_LOG_INFO, "detour on %s at 0x%llx", kLinkLabel, static_cast<unsigned long long>(target));
     return true;
 }
@@ -417,9 +431,17 @@ MapVerdict map_verdict(uintptr_t target) {
     return v;
 }
 
-// kiln.hooks reports our link on the target, and the target still begins with the jump our install left there.
+// kiln.hooks reports our link on the target, kiln.gate.functions still has an active subscriber on
+// steamguard.reportAchievements, and the target still begins with the jump our install left there.
 bool bk_link_present(uintptr_t target) {
-    if (!g_hook) return false;
+    if (!g_sub_handle) return false;
+    const KilnGateFunctionsApi* api = gf::bound();
+    KilnGameFuncInfo fi{};
+    fi.size = sizeof fi;
+    if (!api || !api->info || api->info(gf::steamguard::reportAchievements::kStableId, &fi) != KILN_OK ||
+        fi.state != KILN_GF_STATE_HOOKED || fi.subscriber_count == 0) {
+        return false;
+    }
     uint8_t live[kJumpBytes];
     if (!bk_read(target, live, sizeof live) || std::memcmp(live, g_after_install, sizeof live) != 0) return false;
     const MapVerdict v = map_verdict(target);
@@ -437,10 +459,6 @@ bool bk_foreign_over(uintptr_t target) {
     return v.read && v.foreign;
 }
 
-uint64_t bk_call_original(void* a, void* b, void* c, void* d) {
-    return g_hook.call<uint64_t>(a, b, c, d);
-}
-
 bool switched_off() {
     char v[8];
     const DWORD n = GetEnvironmentVariableA("KILN_STEAMGUARD", v, sizeof v);
@@ -450,19 +468,15 @@ bool switched_off() {
 // =============================================================================================== test backend ====
 #else
 
-// The host test drives the guard with these stand-ins for kiln.hooks and the game. bk_read reads real test buffers,
-// so the entry-byte check and the second-sign check run the same code they run in the game; the stand-in game
-// function and the install/link/foreign flags let each refusal path be exercised with no game and no Wine.
-using TestGameFn = uint64_t (*)(void*, void*, void*, void*);
+// The host test drives the guard through the real kiln.gate.functions core with these stand-ins for memory reads and
+// hook-map checks, so boot verification, before-phase cancellation and every refusal path run with no game and no Wine.
 int g_test_installs = 0;
 bool g_test_install_ok = true;
 bool g_test_link_present = true;
 bool g_test_foreign_over = false;
 uintptr_t g_test_target_addr = 0;
 uintptr_t g_test_sign_addr = 0;
-TestGameFn g_test_game_fn = nullptr;
-int g_test_game_called = 0;
-uint64_t g_test_game_ret = 0x7777;
+KilnHandle g_test_sub = 0;
 
 void logf(int32_t level, const char* fmt, ...) {
     char buf[320];
@@ -473,10 +487,13 @@ void logf(int32_t level, const char* fmt, ...) {
     std::printf("[log %d] steamguard: %s\n", level, buf);
 }
 
-bool bk_resolve(const char* name, uintptr_t* out) {
-    if (std::strcmp(name, "steamguard/ReportAchievements") == 0) *out = g_test_target_addr;
-    else if (std::strcmp(name, "steamguard/AchievementUnlockText") == 0) *out = g_test_sign_addr;
-    else *out = 0;
+bool bk_resolve_target(uintptr_t* out) {
+    *out = gf::steamguard::reportAchievements::address();
+    return *out != 0;
+}
+
+bool bk_resolve_sign(uintptr_t* out) {
+    *out = g_test_sign_addr;
     return *out != 0;
 }
 
@@ -488,17 +505,23 @@ bool bk_read(uintptr_t addr, void* dst, size_t n) {
 
 bool bk_install(uintptr_t) {
     if (!g_test_install_ok) return false;
+    auto sub = gf::steamguard::reportAchievements::before(g_owner, &on_report_before, 1000000, 0,
+                                                          gf::steamguard::reportAchievements::kId);
+    if (!sub) return false;
+    g_test_sub = sub.detach();
     ++g_test_installs;
     return true;
 }
 
-bool bk_link_present(uintptr_t) { return g_test_link_present; }
-bool bk_foreign_over(uintptr_t) { return g_test_foreign_over; }
-
-uint64_t bk_call_original(void* a, void* b, void* c, void* d) {
-    ++g_test_game_called;
-    return g_test_game_fn ? g_test_game_fn(a, b, c, d) : g_test_game_ret;
+bool bk_link_present(uintptr_t) {
+    if (!g_test_link_present || !g_test_sub) return false;
+    const KilnGateFunctionsApi* api = gf::bound();
+    KilnGameFuncInfo fi{};
+    fi.size = sizeof fi;
+    return api && api->info && api->info(gf::steamguard::reportAchievements::kStableId, &fi) == KILN_OK &&
+           fi.state == KILN_GF_STATE_HOOKED && fi.subscriber_count > 0;
 }
+bool bk_foreign_over(uintptr_t) { return g_test_foreign_over; }
 
 // Drop every piece of state between test cases.
 void test_reset() {
@@ -518,8 +541,7 @@ void test_reset() {
     g_test_install_ok = true;
     g_test_link_present = true;
     g_test_foreign_over = false;
-    g_test_game_called = 0;
-    g_test_game_ret = 0x7777;
+    g_test_sub = 0;
 }
 
 #endif  // !KILN_STEAMGUARD_HOST_TEST
@@ -551,8 +573,9 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     }
     g_hooks = static_cast<const KilnHooksApi*>(
         api->service(KilnStr{KILN_HOOKS_SERVICE, sizeof(KILN_HOOKS_SERVICE) - 1}, 2));
-    if (!g_hooks || g_hooks->header.version < 2) {
-        set_reason("kiln.hooks v2 is not available: the guard cannot hook the achievement report");
+    gf::bind_from(api);
+    if (!g_hooks || g_hooks->header.version < 2 || !gf::bound()) {
+        set_reason("kiln.hooks v2 or kiln.gate.functions is not available: the guard cannot hook the achievement report");
         g_failed.store(true, std::memory_order_release);
         logf(KILN_LOG_WARN, "%s", g_reason);
         return api->register_service(owner, KilnStr{KILN_STEAMGUARD_SERVICE, sizeof(KILN_STEAMGUARD_SERVICE) - 1}, &kTable);

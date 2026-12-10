@@ -30,8 +30,10 @@
 #include <vector>
 
 #include "bot.h"
+#include "game_functions/labbot.g.h"
+#include "game_functions/net.g.h"
+#include "game_functions/saves.g.h"
 #include "kiln_api.h"
-#include "kiln_hook.hpp"
 #include "nlohmann/json.hpp"
 #include "services/kiln_caps.h"
 #include "services/kiln_hooks.h"
@@ -41,6 +43,8 @@
 #include "services/kiln_world.h"
 
 namespace {
+
+namespace gf = kiln::gate::functions;
 
 constexpr uint8_t kKickBanRight = 1;  // kiln_chat.h KILN_CHAT_PERM_KICK_BAN: the user group's canKickBan
 
@@ -65,11 +69,6 @@ void logf(int level, const char* fmt, ...) {
 KilnStr kstr(const char* s) { return KilnStr{s, std::strlen(s)}; }
 
 // ------------------------------------------------------------------------------------------- what it resolved ------
-struct Functions {
-    uintptr_t publish = 0, server_receive = 0, add_player = 0, save2_receive = 0, machine_login = 0, request_save = 0,
-              array_reserve = 0;
-} F;
-
 struct Layout {
     int64_t session_current = -1, session_buffers = -1, session_stride = -1;
     int64_t gs_sockets = -1, sockets_machines = -1, machine_stride = -1;
@@ -91,8 +90,14 @@ uint32_t g_lab_port = 0;
 bool g_allowed = false;
 std::string g_why_off = "not started";
 
-kiln::RawHook g_publish_hook;
-kiln::RawHook g_receive_hook;
+struct LabbotSubs {
+    gf::Subscription publish;
+    gf::Subscription receive;
+};
+LabbotSubs& subs() {
+    static auto* s = new LabbotSubs;
+    return *s;
+}
 
 // ------------------------------------------------------------------------------------ guarded game access ----------
 bool valid_ptr(uintptr_t p) { return p >= 0x10000 && p < 0x00007FFFFFFFFFFFull; }
@@ -121,55 +126,10 @@ bool write_u8(uintptr_t address, uint8_t v) {
     }
 }
 
-using AddPlayerFn = void(__fastcall*)(uintptr_t gs, uint32_t machine, const uint8_t* login);
-using Save2ReceiveFn = uint8_t(__fastcall*)(uint8_t* final_requested, uintptr_t save2, uint32_t player, const void* view);
-using MachineLoginFn = void(__fastcall*)(uintptr_t gs, uint32_t machine, const uint8_t* message);
-using RequestSaveFn = void(__fastcall*)(uintptr_t gs);
-using ArrayReserveFn = uint8_t(__fastcall*)(uintptr_t array, uint64_t capacity, uint8_t flag);
-
-bool call_add_player(uintptr_t gs, uint32_t machine, const uint8_t* login) {
-    __try {
-        reinterpret_cast<AddPlayerFn>(F.add_player)(gs, machine, login);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
 struct View {
     const uint8_t* data;
     uint64_t size;
 };
-bool call_save2(uintptr_t save2, uint32_t player, const View* v, uint8_t* fin, uint8_t* ret) {
-    __try {
-        *ret = reinterpret_cast<Save2ReceiveFn>(F.save2_receive)(fin, save2, player, v);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-bool call_machine_login(uintptr_t gs, uint32_t machine, const uint8_t* message) {
-    __try {
-        reinterpret_cast<MachineLoginFn>(F.machine_login)(gs, machine, message);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-bool call_request_save(uintptr_t gs) {
-    __try {
-        reinterpret_cast<RequestSaveFn>(F.request_save)(gs);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-bool call_reserve(uintptr_t array, uint64_t capacity) {
-    __try {
-        return reinterpret_cast<ArrayReserveFn>(F.array_reserve)(array, capacity, 0) != 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
 // put_entries / clear_entries on a game buffer, under a guard. -1 = fault.
 int guarded_put(uint8_t* buf, const SnapEntry& e) {
     __try {
@@ -227,12 +187,14 @@ struct BufferOps final : labbot::Publisher::Ops {
     bool grow(const SnapEntry& e) override {
         const uintptr_t arr = reinterpret_cast<uintptr_t>(buf) + g_snap.machines +
                               static_cast<uintptr_t>(g_snap.machine_stride) * e.machine_index + g_snap.m_players;
-        return call_reserve(arr, 1);
+        const auto r = gf::labbot::arrayReserve::call(g_owner, reinterpret_cast<void*>(arr), 1, 0);
+        return r.ok() && r.value != 0;
     }
     bool clear(const SnapEntry& e) override { return guarded_clear(buf, e) > 0; }
 };
 
-void __fastcall hk_publish(uintptr_t session, uint8_t* buffer) {
+void on_publish_before(gf::labbot::sessionPublish::BeforeEvent& ev) {
+    auto* buffer = static_cast<uint8_t*>(ev.buffer);
     g_publish_calls.fetch_add(1, std::memory_order_relaxed);
     if (buffer && g_pub_active.load(std::memory_order_acquire)) {
         std::lock_guard<std::mutex> lk(g_pub_mu);
@@ -241,7 +203,6 @@ void __fastcall hk_publish(uintptr_t session, uint8_t* buffer) {
         if (g_pub.apply(ops)) g_publishes.fetch_add(1, std::memory_order_relaxed);
         g_pub_active.store(!g_pub.idle(), std::memory_order_release);
     }
-    g_publish_hook.call<void>(session, buffer);
 }
 
 // GameServer thread: list or unlist a bot's entries from the next publish on.
@@ -271,7 +232,9 @@ struct GameEngine final : labbot::Engine {
                (sockets ? "yes" : "no");
         return pub > 0 && sockets;
     }
-    bool add_player(uint32_t machine, const uint8_t* login) override { return call_add_player(gs, machine, login); }
+    bool add_player(uint32_t machine, const uint8_t* login) override {
+        return gf::labbot::addPlayer::call(g_owner, reinterpret_cast<void*>(gs), machine, login).ok();
+    }
     labbot::RecordView record(uint32_t slot) override {
         labbot::RecordView v;
         uint8_t r[0x148];
@@ -303,22 +266,22 @@ struct GameEngine final : labbot::Engine {
         const uintptr_t s2 = save2();
         if (!valid_ptr(s2) || message.empty()) return false;
         const View v{message.data(), message.size()};
-        uint8_t fin = 0, ret = 0;
-        if (!call_save2(s2, player, &v, &fin, &ret)) return false;
+        uint8_t fin = 0;
+        if (!gf::labbot::save2Receive::call(g_owner, &fin, reinterpret_cast<void*>(s2), player, &v).ok()) return false;
         *final_requested = fin != 0;
         return true;
     }
     bool machine_login(uint32_t machine, uint8_t type) override {
         std::vector<uint8_t> m(g_login.size, 0);
         m[g_login.type] = type;
-        return call_machine_login(gs, machine, m.data());
+        return gf::net::machineLogin::call(g_owner, reinterpret_cast<void*>(gs), machine, m.data()).ok();
     }
     bool end_game(uint32_t slot) override {
         // what ServerReceive does after a final request of a record in game: state 4 (its entity goes, the final save
         // follows), and a world save
         const uintptr_t st = record_addr(gs, slot) + static_cast<uintptr_t>(Ly.rec_state);
         if (rd<uint8_t>(st) != labbot::kRecInGame) return true;
-        return write_u8(st, labbot::kRecRemovingEntity) && call_request_save(gs);
+        return write_u8(st, labbot::kRecRemovingEntity) && gf::saves::requestServerSave::call(g_owner, reinterpret_cast<void*>(gs)).ok();
     }
 };
 
@@ -496,14 +459,14 @@ void step_bots(uintptr_t gs) {
     }
 }
 
-uint64_t __fastcall hk_receive(uintptr_t gs) {
-    const uint64_t r = g_receive_hook.call<uint64_t>(gs);
+void on_receive_after(gf::net::serverReceive::AfterEvent& ev) {
+    if (ev.cancelled()) return;
+    const auto gs = reinterpret_cast<uintptr_t>(ev.gameServer);
     if (g_allowed && gs) {
         g_gs.store(gs, std::memory_order_relaxed);
         g_receive_ms.store(GetTickCount64(), std::memory_order_relaxed);
         step_bots(gs);
     }
-    return r;
 }
 
 // The user group a join asks for: the id the GameServer looks a player's rights up by (userGroups of
@@ -783,6 +746,7 @@ void report(uint32_t state, uint32_t reason, const std::string& text) {
 }
 
 void KILN_CALL on_ready(void*) {
+    if (!gf::bound()) gf::bind_from(g_api);
     if (!g_resolved) return;
     const auto* net = static_cast<const KilnNetApi*>(g_api->service(kstr(KILN_NET_SERVICE), 1));
     KilnNetStatus st{};
@@ -798,11 +762,13 @@ void KILN_CALL on_ready(void*) {
         return;
     }
     // lab server: the hooks go in now, never on a server where real players join
-    if (!g_publish_hook.install(g_api, g_owner, F.publish, reinterpret_cast<void*>(&hk_publish), "labbot/SessionPublish")) {
-        g_why_off = std::string("the session's publish could not be hooked: ") + g_publish_hook.error();
-    } else if (!g_receive_hook.install(g_api, g_owner, F.server_receive, reinterpret_cast<void*>(&hk_receive), "net/ServerReceive")) {
-        g_publish_hook.revoke();
-        g_why_off = std::string("the GameServer's receive could not be hooked: ") + g_receive_hook.error();
+    auto& s = subs();
+    s.publish = gf::labbot::sessionPublish::before(g_owner, &on_publish_before, 0, 0, "labbot/SessionPublish");
+    if (!s.publish) {
+        g_why_off = "the session's publish could not be hooked: status " + std::to_string(s.publish.status());
+    } else if (!(s.receive = gf::net::serverReceive::after(g_owner, &on_receive_after, 0, 0, "net/ServerReceive"))) {
+        s.publish.reset();
+        g_why_off = "the GameServer's receive could not be hooked: status " + std::to_string(s.receive.status());
     } else {
         g_allowed = true;
         g_why_off.clear();
@@ -818,7 +784,6 @@ void KILN_CALL on_ready(void*) {
 }
 
 bool resolve() {
-    auto sym = [](const char* n, uintptr_t* o) { return g_api->symbol(kstr(n), o) == KILN_OK && *o; };
     auto cst = [](const char* n, int64_t* o) { return g_api->constant(kstr(n), o) == KILN_OK; };
     auto c32 = [&](const char* n, uint32_t* o) {
         int64_t v = -1;
@@ -831,9 +796,10 @@ bool resolve() {
         return false;
     }
     const bool ok =
-        sym("labbot/SessionPublish", &F.publish) && sym("net/ServerReceive", &F.server_receive) && sym("labbot/AddPlayer", &F.add_player) &&
-        sym("labbot/Save2Receive", &F.save2_receive) && sym("net/MachineLogin", &F.machine_login) &&
-        sym("saves/RequestServerSave", &F.request_save) && sym("labbot/ArrayReserve", &F.array_reserve) &&
+        gf::labbot::sessionPublish::is_resolved() && gf::net::serverReceive::is_resolved() &&
+        gf::labbot::addPlayer::is_resolved() && gf::labbot::save2Receive::is_resolved() &&
+        gf::net::machineLogin::is_resolved() && gf::saves::requestServerSave::is_resolved() &&
+        gf::labbot::arrayReserve::is_resolved() &&
         cst("labbot/session.current", &Ly.session_current) && cst("labbot/session.buffers", &Ly.session_buffers) &&
         cst("labbot/session.stride", &Ly.session_stride) && cst("net/gs.session", &Ly.gs_session) && cst("net/gs.sockets", &Ly.gs_sockets) &&
         cst("net/sockets.machines", &Ly.sockets_machines) && cst("net/machine.stride", &Ly.machine_stride) &&
@@ -899,6 +865,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
         return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    gf::bind_from(api);
     info->id = kstr(KILN_LABBOT_SERVICE);
     info->version = KilnStr{"1", 1};
     if (api->side() != KILN_SIDE_SERVER) return KILN_ERR_UNAVAILABLE;  // dedicated lab servers only

@@ -87,7 +87,155 @@ static KilnOwnerRetiringFn retiring = nullptr;
 static void* retiring_user = nullptr;
 static KilnHooksApi hooks{};
 static KilnOwnersInternalApi owners{};
+static KilnGateFunctionsApi gf_api{};
 static KilnApi api{};
+struct FakeGfFns {
+    uint32_t (*context)(uint32_t) = nullptr;
+    void (*apply_op)(void*, void*, const void*) = nullptr;
+    const uint8_t* (*player_find)(const void*, uint32_t) = nullptr;
+    const uint8_t* (*world_find)(const void*, uint32_t) = nullptr;
+    uint64_t (*index)(const void*, const uint32_t*) = nullptr;
+    uint64_t (*apply_player)(void*, void*, const void*, uint64_t) = nullptr;
+} G{};
+static bool gf_all_resolved = false;
+struct FakeEntrySub {
+    KilnHandle h = 0;
+    uint32_t func_id = 0;
+    uint32_t phase = 0;
+    KilnGameFuncFn fn = nullptr;
+    void* user = nullptr;
+    KilnGameFuncDestroyFn destroy_user = nullptr;
+};
+struct FakeTapSub {
+    KilnHandle h = 0;
+    uint32_t func_id = 0;
+    uint32_t tap_index = 0;
+    KilnGameTapFn fn = nullptr;
+    void* user = nullptr;
+    KilnGameFuncDestroyFn destroy_user = nullptr;
+};
+static std::vector<FakeEntrySub> gf_subs;
+static std::vector<FakeTapSub> gf_taps;
+static KilnHandle gf_next_h = 1;
+
+static KilnResult KILN_CALL fake_gf_info(uint32_t id, KilnGameFuncInfo* out) {
+    if (!out) return KILN_ERR_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof *out);
+    out->size = sizeof *out;
+    out->stable_id = id;
+    bool ok = gf_all_resolved;
+    if (!ok) {
+        if (id == gf::players::knowledgePlayerContext::kStableId) ok = G.context != nullptr;
+        else if (id == gf::quests::knowledgeApplyOp::kStableId) ok = G.apply_op != nullptr;
+        else if (id == gf::quests::staticPlayerFind::kStableId) ok = G.player_find != nullptr;
+        else if (id == gf::quests::staticWorldFind::kStableId) ok = G.world_find != nullptr;
+        else if (id == gf::players::knowledgeIndex::kStableId) ok = G.index != nullptr;
+        else if (id == gf::quests::knowledgeApplyPlayer::kStableId) ok = G.apply_player != nullptr;
+        else if (id == gf::quests::questReward::kStableId) ok = true;
+    }
+    out->state = ok ? KILN_GF_STATE_RESOLVED : KILN_GF_STATE_UNRESOLVED;
+    if (ok) out->address = 0x1000;
+    return KILN_OK;
+}
+static KilnResult KILN_CALL fake_gf_tap_info(uint32_t id, uint32_t tap_index, KilnGameFuncTapInfo* out) {
+    if (!out) return KILN_ERR_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof *out);
+    out->size = sizeof *out;
+    out->func_id = id;
+    out->tap_index = tap_index;
+    out->state = gf_all_resolved ? KILN_GF_STATE_RESOLVED : KILN_GF_STATE_UNRESOLVED;
+    if (gf_all_resolved) out->address = 0x1000;
+    return KILN_OK;
+}
+static KilnResult KILN_CALL fake_gf_sub(KilnOwner, const KilnGameFuncSubDesc* desc, KilnGameFuncFn fn, void* user,
+                                        KilnHandle* out) {
+    const KilnHandle h = gf_next_h++;
+    gf_subs.push_back({h, desc->func_id, desc->phase, fn, user, desc->destroy_user});
+    if (out) *out = h;
+    return KILN_OK;
+}
+static KilnResult KILN_CALL fake_gf_sub_tap(KilnOwner, const KilnGameFuncTapDesc* desc, KilnGameTapFn fn, void* user,
+                                            KilnHandle* out) {
+    const KilnHandle h = gf_next_h++;
+    gf_taps.push_back({h, desc->func_id, desc->tap_index, fn, user, desc->destroy_user});
+    if (out) *out = h;
+    return KILN_OK;
+}
+static KilnResult KILN_CALL fake_gf_unsub(KilnHandle h) {
+    for (auto it = gf_subs.begin(); it != gf_subs.end(); ++it) {
+        if (it->h == h) {
+            if (it->destroy_user) it->destroy_user(it->user);
+            gf_subs.erase(it);
+            return KILN_OK;
+        }
+    }
+    for (auto it = gf_taps.begin(); it != gf_taps.end(); ++it) {
+        if (it->h == h) {
+            if (it->destroy_user) it->destroy_user(it->user);
+            gf_taps.erase(it);
+            return KILN_OK;
+        }
+    }
+    return KILN_ERR_NOT_FOUND;
+}
+static KilnResult KILN_CALL fake_gf_call(KilnOwner, uint32_t id, KilnCallFrame* f) {
+    auto ptr = [&](int i) { return reinterpret_cast<void*>(static_cast<uintptr_t>(f->gpr[i])); };
+    auto u32 = [&](int i) { return static_cast<uint32_t>(f->gpr[i]); };
+    try {
+        if (id == gf::players::knowledgePlayerContext::kStableId && G.context) {
+            f->rax = G.context(u32(0));
+            return KILN_OK;
+        }
+        if (id == gf::quests::knowledgeApplyOp::kStableId && G.apply_op) {
+            G.apply_op(ptr(0), ptr(1), ptr(2));
+            return KILN_OK;
+        }
+        if (id == gf::quests::staticPlayerFind::kStableId && G.player_find) {
+            f->rax = reinterpret_cast<uintptr_t>(G.player_find(ptr(0), u32(1)));
+            return KILN_OK;
+        }
+        if (id == gf::quests::staticWorldFind::kStableId && G.world_find) {
+            f->rax = reinterpret_cast<uintptr_t>(G.world_find(ptr(0), u32(1)));
+            return KILN_OK;
+        }
+        if (id == gf::players::knowledgeIndex::kStableId && G.index) {
+            f->rax = G.index(ptr(0), static_cast<const uint32_t*>(ptr(1)));
+            return KILN_OK;
+        }
+    } catch (...) {
+        return KILN_ERR_INTERNAL;
+    }
+    return KILN_ERR_UNAVAILABLE;
+}
+static void init_fake_gf() {
+    gf_api = {};
+    gf_api.header = {sizeof gf_api, KILN_GATE_FUNCTIONS_VERSION};
+    gf_api.info = &fake_gf_info;
+    gf_api.tap_info = &fake_gf_tap_info;
+    gf_api.subscribe = &fake_gf_sub;
+    gf_api.subscribe_tap = &fake_gf_sub_tap;
+    gf_api.unsubscribe = &fake_gf_unsub;
+    gf_api.call = &fake_gf_call;
+    gf::bind(&gf_api);
+}
+static uint64_t hk_apply_player(void* reg, void* xp, const void* op, uint64_t player) {
+    KilnCallFrame frame{};
+    frame.gpr[0] = reinterpret_cast<uintptr_t>(reg);
+    frame.gpr[1] = reinterpret_cast<uintptr_t>(xp);
+    frame.gpr[2] = reinterpret_cast<uintptr_t>(op);
+    frame.gpr[3] = player;
+    KilnGameFuncCall call{};
+    call.size = sizeof call;
+    call.func_id = gf::quests::knowledgeApplyPlayer::kStableId;
+    call.frame = &frame;
+    gf::quests::knowledgeApplyPlayer::BeforeEvent bev(&call);
+    on_apply_player_before(bev);
+    bev.flush_();
+    if (G.apply_player) frame.rax = G.apply_player(reg, xp, op, player);
+    gf::quests::knowledgeApplyPlayer::AfterEvent aev(&call);
+    on_apply_player_after(aev);
+    return frame.rax;
+}
 // kiln.progression's side of a quest reward (kf-quest-xp): what it was told
 struct Told { KilnEntity player = 0; uint32_t entry = 0, count = 0, amounts[8] = {}; uint8_t withheld = 0; int calls = 0; } told;
 static KilnProgressionInternalApi progression{};
@@ -95,12 +243,13 @@ struct Block { uint64_t capacity = 0; uintptr_t values = 0; uint8_t valid = 1; }
 struct Registry { Block* blocks; uint64_t count = 1; uint8_t single = 0; };
 
 void xp_setup() {
+    init_fake_gf();
     g_xp_ok = true;
     L.xp_list = offsetof(Sink, list);
     L.xplist_count = offsetof(XpList, count);
     L.xplist_cap = offsetof(XpList, capacity);
-    F.context = [](uint32_t p) { return p; };
-    F.apply_op = [](void*, void* s, const void*) { ++applies; ++static_cast<Sink*>(s)->list->count; };
+    G.context = [](uint32_t p) { return p; };
+    G.apply_op = [](void*, void* s, const void*) { ++applies; ++static_cast<Sink*>(s)->list->count; };
 }
 void xp_bounds_and_refusal() {
     xp_setup();
@@ -120,23 +269,22 @@ void xp_bounds_and_refusal() {
     // A requested no-XP grant refuses before calling the game if its pending list cannot be marked.
     sink.list = nullptr;
     applies = 0;
-    F.apply_op = [](void*, void*, const void*) { ++applies; };
+    G.apply_op = [](void*, void*, const void*) { ++applies; };
     const auto bad = grant_op(1, &sink, 1, 9, KILN_KNOW_BOOL, 1, true);
     CHECK(!bad.ok && applies == 0);
     // A readable pre-mark alone does not prove that the post-apply list could be read.
     xp_setup();
     sink.list = &list;
     list.count = 2;
-    F.apply_op = [](void*, void* s, const void*) { static_cast<Sink*>(s)->list = nullptr; };
+    G.apply_op = [](void*, void* s, const void*) { static_cast<Sink*>(s)->list = nullptr; };
     const auto lost = grant_op(1, &sink, 1, 9, KILN_KNOW_BOOL, 1, true);
     CHECK(!lost.ok && !lost.xp_known);
 }
 
 Registry* setup(Block& block, Registry& reg) {
+    init_fake_gf();
+    gf_all_resolved = false;
     hooks.header = {sizeof hooks, 2};
-    hooks.raw_detour = [](KilnOwner, uintptr_t target, const KilnHookOrder*, void*, void** original, KilnHandle* out) -> KilnResult {
-        *original = reinterpret_cast<void*>(target); *out = 1; return KILN_OK;
-    };
     hooks.subscribe_owner_retiring = [](KilnOwner, KilnOwnerRetiringFn fn, void* user, KilnHandle* out) -> KilnResult {
         retiring = fn; retiring_user = user; *out = 2; return KILN_OK;
     };
@@ -146,6 +294,7 @@ Registry* setup(Block& block, Registry& reg) {
     api.service = [](KilnStr name, uint32_t) -> const void* {
         const std::string_view n(name.ptr, name.len);
         if (n == KILN_HOOKS_SERVICE) return &hooks;
+        if (n == KILN_GATE_FUNCTIONS_SERVICE) return &gf_api;
         if (n == KILN_OWNERS_INTERNAL_SERVICE) return &owners;
         if (n == KILN_PROGRESSION_INTERNAL_SERVICE) return &progression;
         return nullptr;
@@ -161,13 +310,15 @@ Registry* setup(Block& block, Registry& reg) {
     L.block_values = offsetof(Block, values);
     L.stride = sizeof(Block);
     L.data_player_map = 0;
-    F.player_find = [](const void*, uint32_t) -> const uint8_t* { return nullptr; };
-    F.index = [](const void*, const uint32_t*) -> uint64_t { return 0; };
+    G.player_find = [](const void*, uint32_t) -> const uint8_t* { return nullptr; };
+    g_player_find_ok = true;
+    G.index = [](const void*, const uint32_t*) -> uint64_t { return 0; };
     // the per-player apply queues the player's XP entry for a gain (the guard's detour cuts it back out)
-    F.apply_player = reinterpret_cast<uintptr_t>(+[](void*, void* xp, const void*, uint64_t) -> uint64_t {
+    G.apply_player = +[](void*, void* xp, const void*, uint64_t) -> uint64_t {
         if (xp) ++static_cast<Sink*>(xp)->list->count;
         return 0;
-    });
+    };
+    g_apply_player_ok = true;
     g_know_ok = g_changes_ok = g_xp_ok = g_world_ok = g_applying = true;
     g_reg_any = reinterpret_cast<uintptr_t>(&reg);
     g_res_any = reinterpret_cast<uintptr_t>(&reg);
@@ -253,7 +404,8 @@ void submit_world_lifetime() {
         Registry reg;
         setup(block, reg);
         L.static_type = 0;
-        F.world_find = F.player_find = [](const void*, uint32_t) { return &type; };
+        G.world_find = G.player_find = [](const void*, uint32_t) { return &type; };
+        g_world_find_ok = g_player_find_ok = true;
         const KilnKnowledgeRequest req{sizeof req, KILN_KNOW_OP_GRANT, target, 19, 1, 0, nullptr, nullptr};
         watched_read = target ? static_cast<const void*>(&block.valid) : &type;
         read_entered = read_release = stop_entered = false;
@@ -297,7 +449,8 @@ void submit_world_lifetime() {
         CHECK(t_submit(0, &req, &late_id) == KILN_ERR_UNAVAILABLE && late_id == 0 && c_submitted == submitted);
         world_reset();
     }
-    F.world_find = nullptr;
+    G.world_find = nullptr;
+    g_world_find_ok = false;
 }
 void single_block_record() {
     Block block;
@@ -326,12 +479,35 @@ void* fake_reward(void* out, void*, const uint32_t*, void*, uint32_t) {
     RewardEntry list[2] = {{3, {}, 500}, {3, {}, 250}};
     paid = 0;
     if (!push_ok) return out;
-    safetyhook::Context c{};
-    c.rax = list_length;
-    c.rsi = reinterpret_cast<uintptr_t>(list);
-    hk_quest_reward_paid(c);
-    for (uint64_t i = 0; i < c.rax && i < 2; ++i) paid += list[i].amount;
+    KilnRegisters regs{};
+    regs.rax = list_length;
+    regs.rsi = reinterpret_cast<uintptr_t>(list);
+    auto ev = gf::quests::questReward::tap_rewardPaid::ModifyEvent::from_regs_(&regs, 0);
+    on_quest_reward_paid(ev);
+    ev.flush_(&regs);
+    for (uint64_t i = 0; i < regs.rax && i < 2; ++i) paid += list[i].amount;
     return out;
+}
+void* hk_quest_reward(void* out, void* a1, const uint32_t* player, void* a3, uint32_t quest) {
+    uint64_t stack_args[1] = {quest};
+    KilnCallFrame frame{};
+    frame.gpr[0] = reinterpret_cast<uintptr_t>(out);
+    frame.gpr[1] = reinterpret_cast<uintptr_t>(a1);
+    frame.gpr[2] = reinterpret_cast<uintptr_t>(player);
+    frame.gpr[3] = reinterpret_cast<uintptr_t>(a3);
+    frame.stack = stack_args;
+    KilnGameFuncCall call{};
+    call.size = sizeof call;
+    call.func_id = gf::quests::questReward::kStableId;
+    call.frame = &frame;
+    gf::quests::questReward::BeforeEvent bev(&call);
+    on_quest_reward_before(bev);
+    bev.flush_();
+    void* r = fake_reward(out, a1, player, a3, quest);
+    frame.rax = reinterpret_cast<uintptr_t>(r);
+    gf::quests::questReward::AfterEvent aev(&call);
+    on_quest_reward_after(aev);
+    return r;
 }
 void quest_setup() {
     progression.header = {sizeof progression, KILN_PROGRESSION_INTERNAL_VERSION};
@@ -341,8 +517,6 @@ void quest_setup() {
     };
     L.quest_amount = offsetof(RewardEntry, amount);
     L.quest_stride = sizeof(RewardEntry);
-    if (!g_quest_hook)  // once: a second install revokes the first link, and the fake kiln.hooks has no revoke
-        CHECK(g_quest_hook.install(&api, 1, reinterpret_cast<uintptr_t>(&fake_reward), reinterpret_cast<void*>(&hk_quest_reward), "test"));
     g_quest_state = 1;
 }
 void quest_rewards_guarded() {
@@ -443,7 +617,7 @@ void guard_after_faults() {
         const uint64_t withheld = g_xp_withheld;
         hk_apply_player(nullptr, &sink, &id, player);
         CHECK(list.count == 2 && g_xp_withheld == withheld + 1);  // working: the player's XP entry is cut
-        F.apply_op = [](void*, void*, const void*) { throw 1; };   // a structured exception on Windows
+        G.apply_op = [](void*, void*, const void*) { throw 1; };   // a structured exception on Windows
         Req q;
         q.r.op = KILN_KNOW_OP_GRANT;
         q.r.target = player;
@@ -500,7 +674,8 @@ void withheld_events() {
     const uint32_t xp_value = 0xabcd1234;
     std::memset(t_xp_object, 0, sizeof t_xp_object);
     std::memcpy(t_xp_object + 32 + Q.obj_xp, &xp_value, 4);
-    F.player_find = [](const void*, uint32_t id) -> const uint8_t* { return id == 19 ? t_xp_object + 32 : nullptr; };
+    G.player_find = [](const void*, uint32_t id) -> const uint8_t* { return id == 19 ? t_xp_object + 32 : nullptr; };
+    g_player_find_ok = true;
     const uint32_t player = 1, quest = 0x77, id = 19, plain = 0x99, both[2] = {19, 0x77};
     uint8_t out[8] = {};
     XpList list;
@@ -545,7 +720,7 @@ void withheld_events() {
     on_post(&tick, nullptr);
     CHECK(t_last_seq() == before + 4);
     g_xp_faulted = false;
-    F.player_find = [](const void*, uint32_t) -> const uint8_t* { return nullptr; };
+    G.player_find = [](const void*, uint32_t) -> const uint8_t* { return nullptr; };
     g_quest_state = 0;
     world_reset();
 }
@@ -560,7 +735,7 @@ void withheld_event_duplicates_and_overflow() {
     CHECK(t_experience_guard(7, 1, &id, 1) == KILN_OK);
     XpList list;
     Sink sink{&list};
-    F.apply_op = [](void* r, void* s, const void* op) { hk_apply_player(r, s, op, 1); };
+    G.apply_op = [](void* r, void* s, const void* op) { hk_apply_player(r, s, op, 1); };
     const uint64_t before = t_last_seq();
     CHECK(grant_op(1, &sink, 1, id, KILN_KNOW_COUNTER, 1, true).ok);
     CHECK(grant_op(1, &sink, 1, id, KILN_KNOW_COUNTER, 1, true).ok);
@@ -572,7 +747,7 @@ void withheld_event_duplicates_and_overflow() {
     // A later step is a new event; a grant that appends no XP is not a withholding.
     const uint64_t next = t_last_seq();
     CHECK(grant_op(1, &sink, 1, id, KILN_KNOW_COUNTER, 1, true).ok);
-    F.apply_op = [](void*, void*, const void*) {};
+    G.apply_op = [](void*, void*, const void*) {};
     CHECK(grant_op(1, &sink, 1, id, KILN_KNOW_BOOL, 1, true).ok);
     post_withheld();
     CHECK(t_events(next, ev, 8, &n) == KILN_OK && n == 1 && ev[0].request == 1);
@@ -636,8 +811,9 @@ void list_states_types() {
     L.stride = sizeof(ListBlock);
     L.static_type = offsetof(StaticObject, type);
     L.data_player_map = 0;
-    F.player_find = [](const void*, uint32_t id) { return find_in(kPlayerObjects, 3, id); };
-    F.world_find = [](const void*, uint32_t id) { return find_in(kWorldObjects, 1, id); };
+    G.player_find = [](const void*, uint32_t id) { return find_in(kPlayerObjects, 3, id); };
+    G.world_find = [](const void*, uint32_t id) { return find_in(kWorldObjects, 1, id); };
+    g_player_find_ok = g_world_find_ok = true;
     g_w.reg = reinterpret_cast<uintptr_t>(&reg);
     g_reg_any = reinterpret_cast<uintptr_t>(&reg);
     g_res_any = reinterpret_cast<uintptr_t>(&reg);
@@ -672,7 +848,8 @@ void list_states_types() {
     api.on_tick_thread = [] { return false; };
     CHECK(t_list_states(1, out, 8, &n) == KILN_ERR_WRONG_THREAD);
     api.on_tick_thread = [] { return true; };
-    F.world_find = nullptr;
+    G.world_find = nullptr;
+    g_world_find_ok = false;
     g_w.reg = 0;
     world_reset();
 }
@@ -745,7 +922,7 @@ void objects_need_blob_capture() {
     for (const char* f : {"cap", "values", "bits", "keys", "count"})
         t_consts[std::string("quests/reg.world_") + f] = 0x100 + t_consts[std::string("quests/block.") + f];
     api.feature = [](KilnStr n) { return std::string_view(n.ptr, n.len) != "quests.objects" || t_objects_feature; };
-    api.symbol = [](KilnStr, uintptr_t* out) -> KilnResult { *out = 0x1000; return KILN_OK; };
+    gf_all_resolved = true;
     api.constant = [](KilnStr n, int64_t* out) -> KilnResult {
         const auto it = t_consts.find(std::string(n.ptr, n.len));
         if (it == t_consts.end()) {
@@ -768,7 +945,93 @@ void objects_need_blob_capture() {
     CHECK(t_object_count(KILN_KNOW_OBJECTS_WORLD) == 0);
     t_objects_feature = false;  // quests.objects off as well: its own reason
     CHECK(load() && g_know_ok && !g_objects_ok && share_reason().find("feature quests.objects is off") != std::string::npos);
-    api.feature = nullptr, api.symbol = nullptr, api.constant = nullptr;
+    gf_all_resolved = false;
+    api.feature = nullptr, api.constant = nullptr;
+}
+void nested_cancel_and_order() {
+    Block block;
+    Registry reg;
+    setup(block, reg);
+    xp_setup();
+    quest_setup();
+    // Verify after-before-before subscription order for the lazily installed knowledgeApplyPlayer pair.
+    CHECK(gf_subs.size() >= 2);
+    size_t ap_after = 0, ap_before = 0;
+    for (size_t i = 0; i < gf_subs.size(); ++i) {
+        if (gf_subs[i].func_id == gf::quests::knowledgeApplyPlayer::kStableId) {
+            if (gf_subs[i].phase == KILN_GF_PHASE_AFTER) ap_after = i + 1;
+            if (gf_subs[i].phase == KILN_GF_PHASE_BEFORE) ap_before = i + 1;
+        }
+    }
+    CHECK(ap_after > 0 && ap_before > ap_after);
+
+    const uint32_t player = 1, id = 19, other_id = 20, quest = 0x77, other_quest = 0x78;
+    const uint32_t both[2] = {id, quest};
+    CHECK(t_experience_guard(7, player, both, 2) == KILN_OK);
+
+    // Higher-priority cancel on a nested knowledgeApplyPlayer: on_apply_player_before is skipped, on_apply_player_after
+    // still runs with cancelled=true. The outer guarded frame must stay intact and still cut its appended XP.
+    XpList list;
+    list.count = 2;
+    Sink sink{&list};
+    G.apply_player = +[](void* r, void* xp, const void* op, uint64_t p) -> uint64_t {
+        if (xp) ++static_cast<Sink*>(xp)->list->count;
+        uint32_t nested_op = 20;
+        KilnCallFrame nf{};
+        nf.gpr[0] = reinterpret_cast<uintptr_t>(r);
+        nf.gpr[1] = reinterpret_cast<uintptr_t>(xp);
+        nf.gpr[2] = reinterpret_cast<uintptr_t>(&nested_op);
+        nf.gpr[3] = p;
+        KilnGameFuncCall nc{};
+        nc.size = sizeof nc;
+        nc.func_id = gf::quests::knowledgeApplyPlayer::kStableId;
+        nc.frame = &nf;
+        nc.flags = KILN_GF_CALL_CANCELLED;
+        gf::quests::knowledgeApplyPlayer::AfterEvent aev(&nc);
+        on_apply_player_after(aev);
+        CHECK(t_apply_player.depth == 1);
+        (void)op;
+        return 0;
+    };
+    const uint64_t withheld_before = g_xp_withheld.load();
+    hk_apply_player(nullptr, &sink, &id, player);
+    CHECK(list.count == 2 && g_xp_withheld.load() == withheld_before + 1 && t_apply_player.depth == 0);
+    (void)other_id;
+
+    // Higher-priority cancel on a nested questReward must not deactivate the enclosing QuestCall.
+    uint8_t outer_out[8] = {}, inner_out[8] = {};
+    KilnCallFrame of{};
+    of.gpr[0] = reinterpret_cast<uintptr_t>(outer_out);
+    of.gpr[2] = reinterpret_cast<uintptr_t>(&player);
+    uint64_t o_stack[1] = {quest};
+    of.stack = o_stack;
+    KilnGameFuncCall oc{};
+    oc.size = sizeof oc;
+    oc.func_id = gf::quests::questReward::kStableId;
+    oc.frame = &of;
+    gf::quests::questReward::BeforeEvent obev(&oc);
+    on_quest_reward_before(obev);
+    CHECK(t_quest.active);
+    KilnCallFrame nf{};
+    nf.gpr[0] = reinterpret_cast<uintptr_t>(inner_out);
+    nf.gpr[2] = reinterpret_cast<uintptr_t>(&player);
+    uint64_t n_stack[1] = {other_quest};
+    nf.stack = n_stack;
+    KilnGameFuncCall nc{};
+    nc.size = sizeof nc;
+    nc.func_id = gf::quests::questReward::kStableId;
+    nc.frame = &nf;
+    nc.flags = KILN_GF_CALL_CANCELLED;
+    gf::quests::questReward::AfterEvent naev(&nc);
+    on_quest_reward_after(naev);
+    CHECK(t_quest.active);
+    const int told_before = told.calls;
+    (void)fake_reward(outer_out, nullptr, &player, nullptr, quest);
+    gf::quests::questReward::AfterEvent oaev(&oc);
+    on_quest_reward_after(oaev);
+    CHECK(!t_quest.active && paid == 0 && told.calls == told_before + 1 && told.withheld == 1);
+    g_quest_state = 0;
+    world_reset();
 }
 int main() {
     quest_fixture::use();  // the game's quest layouts, as every supported build has them (knowledge.cpp reads by them)
@@ -785,6 +1048,9 @@ int main() {
     withheld_events();
     withheld_event_duplicates_and_overflow();
     objects_need_blob_capture();
+    nested_cancel_and_order();
+    while (!gf_subs.empty()) fake_gf_unsub(gf_subs.back().h);
+    while (!gf_taps.empty()) fake_gf_unsub(gf_taps.back().h);
     std::printf("share_runtime_test: %d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder worldState (kiln.build's save regions: its chunks join the game's save list; keep/release are Kiln's records)
+// gate: raw-function resolves return-address anchors build/RetSaveRegions* for caller classification
 // Kiln save regions. The game saves voxel edits only inside player-base build zones. build/SaveRegions builds the list of
 // the active (not abandoned) base zones from BuildZoneSystem: entries {BaseId[16], float3 min, pad, float3 max, pad},
 // 0x30 bytes, in a game array {data, count, capacity, grow}. Three places in the game call it (docs/re/build.md §12):
@@ -52,8 +53,8 @@
 #ifndef KILN_REGIONS_HOST_TEST
 #include <cstddef>
 
+#include "game_functions/build.g.h"
 #include "internal.h"
-#include "kiln_hook.hpp"
 #include "services/kiln_caps.h"
 #include "services/kiln_saves.h"
 #endif
@@ -372,10 +373,6 @@ void announce_sites(const CallSites& s) {
     report_callers_row(n.available, n.text);
 }
 
-#ifndef KILN_REGIONS_HOST_TEST
-kiln::RawHook g_hook;
-kiln::RawHook g_water_hook;  // the water save of one record: build/WaterSaveRecord
-#endif
 std::atomic<bool> g_water_told{false};       // kiln.log said once that a Kiln box's water save got its chunk bounds
 std::atomic<bool> g_base_water_told{false};  // ... and that a base's got the bounds its load reads
 bool g_fix_base_water = true;  // kiln/config/build.json "fixBaseWaterSave" (default on); set before the hook installs
@@ -1018,9 +1015,10 @@ void after_save_regions(uintptr_t ret, const uint8_t* r, GameArray* list, const 
 }
 
 #ifndef KILN_REGIONS_HOST_TEST
-uint8_t* __fastcall hk_save_regions(uint8_t* result, GameArray* list, uintptr_t zones) {
-    const uintptr_t ret = g_hook.caller();  // the game's call site: valid only before the original runs
-    uint8_t* r = g_hook.call<uint8_t*>(result, list, zones);
+void on_save_regions_after(kiln::gate::functions::build::saveRegions::AfterEvent& ev) {
+    const uintptr_t ret = ev.caller();
+    const auto* r = static_cast<const uint8_t*>(ev.result());
+    auto* list = static_cast<GameArray*>(ev.list);
     g_saves_seen.fetch_add(1, std::memory_order_relaxed);
     // for the world save the voxel serializer runs next, from this list; transient cells are on disk already (journaled
     // before their commit): this only compacts the journal, whoever called
@@ -1038,19 +1036,23 @@ uint8_t* __fastcall hk_save_regions(uint8_t* result, GameArray* list, uintptr_t 
     } catch (...) {
         // nothing may escape into the game's save
     }
-    return r;
 }
 
 // The world save's water save of one record (water_save_box): a Kiln box's gets the box's chunk bounds; with
 // fixBaseWaterSave on (the default) every other record's gets its bounds as the load reads them back, else it goes
-// through as the game wrote it. `box` is 16-byte aligned (the game reads it with movaps), so is the copy.
-uint8_t __fastcall hk_water_save(void* blob, uint32_t* stat, const float* box, void* sim) {
+// through as the game wrote it. `box` is 16-byte aligned (the game reads it with movaps), so is the thread_local copy.
+alignas(16) thread_local float t_water_box[8];
+
+void on_water_save_before(kiln::gate::functions::build::waterSaveRecord::BeforeEvent& ev) {
+    const auto* box = static_cast<const float*>(ev.box);
     alignas(16) float in[8], own[8];
-    const float* use = box;
     try {
         if (box && guarded_copy(in, box, sizeof in)) {
             const WaterSave kind = water_save_box(in, g_fix_base_water, own);
-            if (kind != WaterSave::Game) use = own;
+            if (kind != WaterSave::Game) {
+                std::memcpy(t_water_box, own, sizeof own);
+                ev.box = t_water_box;
+            }
             if (kind == WaterSave::KilnBox && !g_water_told.exchange(true))
                 KB_I("save regions: the water inside Kiln's boxes is saved with their chunk bounds, the ones its load reads");
             if (kind == WaterSave::Rounded && std::memcmp(in, own, sizeof in) != 0 && !g_base_water_told.exchange(true))
@@ -1059,7 +1061,6 @@ uint8_t __fastcall hk_water_save(void* blob, uint32_t* stat, const float* box, v
         }
     } catch (...) {
     }
-    return g_water_hook.call<uint8_t>(blob, stat, use, sim);
 }
 
 // kiln/config/build.json (the config folder: kiln/config, or the active profile's configDir): fixBaseWaterSave
@@ -1092,8 +1093,8 @@ bool regions_install() {
     size_t len = 0;
     if (g_api->path(KILN_PATH_DATA, buf, sizeof buf, &len) == KILN_OK)
         g_dir = std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(buf), len)) / "kiln.build" / "regions";  // UTF-8
-    uintptr_t a = 0;
-    if (g_api->symbol(kstr("build/SaveRegions"), &a) != KILN_OK || !a) {
+    namespace gf = kiln::gate::functions;
+    if (!gf::build::saveRegions::is_resolved()) {
         KB_W("save regions: sigdb name build/SaveRegions not resolved on this game build: Kiln's edits outside bases are "
              "not kept across a restart, and the water save fixes are off (Kiln's boxes, fixBaseWaterSave)");
         return F.persist = false;
@@ -1107,11 +1108,13 @@ bool regions_install() {
     g_sites.world_save = site("build/RetSaveRegionsWorldSave");
     g_sites.base_zones = site("build/RetSaveRegionsBaseZones");
     g_sites.base_query = site("build/RetSaveRegionsBaseQuery");
-    if (!g_hook.install(g_api, g_owner, a, reinterpret_cast<void*>(&hk_save_regions), "build/SaveRegions")) {
+    gf::Subscription save_sub = gf::build::saveRegions::after(g_owner, &on_save_regions_after, 0, 0, "build/SaveRegions");
+    if (!save_sub) {
         KB_E("hooking the save-region builder failed: Kiln edits outside bases are not saved, and the water save fixes are "
              "off (Kiln's boxes, fixBaseWaterSave)");
         return F.persist = false;
     }
+    (void)save_sub.detach();
     announce_sites(g_sites);
     // Water inside Kiln's boxes: without its own water save it is dropped at every load (water_save_bounds); the boxes'
     // terrain is kept either way. A base's water: the game's own save moves it half a metre where a bound lies on a half
@@ -1119,13 +1122,17 @@ bool regions_install() {
     read_build_config();
     KB_I("save regions: base water save fix %s", g_fix_base_water ? "on (kiln/config/build.json fixBaseWaterSave)"
                                                                   : "off by kiln/config/build.json (fixBaseWaterSave: false)");
-    const uintptr_t water = site("build/WaterSaveRecord");
-    if (!water)
+    if (!gf::build::waterSaveRecord::is_resolved()) {
         KB_W("save regions: sigdb name build/WaterSaveRecord not resolved on this game build: water inside Kiln's save "
              "boxes is not kept across a restart (their terrain is), and bases keep the game's own water save");
-    else if (!g_water_hook.install(g_api, g_owner, water, reinterpret_cast<void*>(&hk_water_save), "build/WaterSaveRecord"))
-        KB_W("save regions: hooking the water save failed: water inside Kiln's save boxes is not kept across a restart "
-             "(their terrain is), and bases keep the game's own water save");
+    } else {
+        gf::Subscription water_sub =
+            gf::build::waterSaveRecord::before(g_owner, &on_water_save_before, 0, 0, "build/WaterSaveRecord");
+        if (!water_sub)
+            KB_W("save regions: hooking the water save failed: water inside Kiln's save boxes is not kept across a restart "
+                 "(their terrain is), and bases keep the game's own water save");
+        else (void)water_sub.detach();
+    }
     return true;
 }
 

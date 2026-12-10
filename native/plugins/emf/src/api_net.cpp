@@ -19,6 +19,7 @@
 #include <sstream>
 
 #include "emf_internal.h"
+#include "game_functions/net.g.h"
 #include "net_bridge.h"
 #include "net/mods_check_service.h"
 #include "net/net_service.h"
@@ -62,24 +63,27 @@ std::unique_ptr<emf::core::ModsCheck> g_mods_check; // made in net_on_ready, nev
 std::atomic<uint32_t> g_client_session{0};          // +1 per client world: the list is sent and the note shown again
 std::atomic<uint64_t> g_mods_tick_at{0};
 
-uintptr_t KILN_CALL observe_receive(KilnHookCall *call, void *) {
-    if (call && call->arg_count)
-        g_game_server.store(call->args[0]);
-    return S.hooks->call_original(call);
-}
 bool reader_gate_install() {
-    if (!S.hooks || !S.hooks->detour || !S.hooks->revoke || !S.hooks->call_original || !g_api || !g_api->symbol ||
-        !g_api->constant)
+    if (!g_api || !g_api->constant)
         return false;
-    uintptr_t target = 0;
-    if (g_api->symbol(kstr("chat/ServerReceive"), &target) != KILN_OK || !target ||
+    namespace gf = kiln::gate::functions;
+    if (!gf::net::serverReceive::is_resolved() ||
         g_api->constant(kstr("chat/gs.chat"), &g_server_chat) != KILN_OK ||
         g_api->constant(kstr("chat/sys.reader_pending"), &g_reader_pending) != KILN_OK ||
         g_api->constant(kstr("chat/sys.reader_stride"), &g_reader_stride) != KILN_OK || g_server_chat < 0 ||
         g_server_chat > 0x100000 || g_reader_pending < 0 || g_reader_pending > 0x1000 || g_reader_stride < 4 ||
         g_reader_stride > 256)
         return false;
-    return S.hooks->detour(g_owner, target, 0, &observe_receive, nullptr, &g_receive_hook) == KILN_OK;
+    auto sub = gf::net::serverReceive::before(
+        g_owner,
+        [](gf::net::serverReceive::BeforeEvent &ev) {
+            g_game_server.store(reinterpret_cast<uintptr_t>(ev.gameServer), std::memory_order_relaxed);
+        },
+        /*priority=*/0, /*flags=*/0, "kiln-emf/net.serverReceive");
+    if (!sub)
+        return false;
+    g_receive_hook = sub.release();
+    return true;
 }
 bool reader_ready(uint32_t reader) {
     const uintptr_t server = g_game_server.load();
@@ -629,8 +633,10 @@ void net_shutdown() {
     }
     net_client_stop();
     g_game_server = 0;
-    if (g_receive_hook && S.hooks && S.hooks->revoke)
-        S.hooks->revoke(g_receive_hook);
+    if (g_receive_hook) {
+        if (const auto *gf = kiln::gate::functions::bound(); gf && gf->unsubscribe)
+            gf->unsubscribe(g_receive_hook);
+    }
     g_receive_hook = 0;
     if (g_chat_sub && S.chat && S.chat->unsubscribe)
         S.chat->unsubscribe(g_chat_sub);

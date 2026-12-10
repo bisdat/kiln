@@ -234,20 +234,33 @@ KilnAssetsApi t_assets_api = [] {
     return a;
 }();
 
-// kiln.hooks: the raw detour goes in or not
-KilnResult KILN_CALL h_raw(KilnOwner, uintptr_t, const KilnHookOrder*, void*, void** original, KilnHandle* h) {
-    if (!t_hook_ok) return KILN_ERR_UNAVAILABLE;
-    *original = nullptr;
-    *h = 5;
+// kiln.gate.functions: assets.resourceInit resolved / subscribed or not
+KilnResult KILN_CALL gf_info(uint32_t id, KilnGameFuncInfo* out) {
+    if (!out) return KILN_ERR_INVALID_ARGUMENT;
+    std::memset(out, 0, sizeof *out);
+    out->size = sizeof *out;
+    out->stable_id = id;
+    if (t_symbol && id == kiln::gate::functions::assets::resourceInit::kStableId) {
+        out->state = KILN_GF_STATE_RESOLVED;
+        out->address = 0x1000;
+    } else {
+        out->state = KILN_GF_STATE_UNRESOLVED;
+    }
     return KILN_OK;
 }
-KilnResult KILN_CALL h_revoke(KilnHandle) { return KILN_OK; }
-KilnHooksApi t_hooks_api = [] {
-    KilnHooksApi h{};
-    h.header = {sizeof(KilnHooksApi), KILN_HOOKS_VERSION};
-    h.raw_detour = &h_raw;
-    h.revoke = &h_revoke;
-    return h;
+KilnResult KILN_CALL gf_sub(KilnOwner, const KilnGameFuncSubDesc*, KilnGameFuncFn, void*, KilnHandle* h) {
+    if (!t_hook_ok) return KILN_ERR_UNAVAILABLE;
+    if (h) *h = 5;
+    return KILN_OK;
+}
+KilnResult KILN_CALL gf_unsub(KilnHandle) { return KILN_OK; }
+KilnGateFunctionsApi t_gf_api = [] {
+    KilnGateFunctionsApi g{};
+    g.header = {sizeof(KilnGateFunctionsApi), KILN_GATE_FUNCTIONS_VERSION};
+    g.info = &gf_info;
+    g.subscribe = &gf_sub;
+    g.unsubscribe = &gf_unsub;
+    return g;
 }();
 
 // kiln.boot: what it published, and the activation faults it was told
@@ -279,7 +292,7 @@ KilnBootApiV1 t_boot_api = [] {
 const void* KILN_CALL f_service(KilnStr name, uint32_t) {
     const std::string n(name.ptr, name.len);
     if (n == KILN_ASSETS_SERVICE) return t_assets ? &t_assets_api : nullptr;
-    if (n == KILN_HOOKS_SERVICE) return &t_hooks_api;
+    if (n == KILN_GATE_FUNCTIONS_SERVICE) return &t_gf_api;
     if (n == KILN_BOOT_SERVICE) return &t_boot_api;
     return nullptr;  // kiln.profile (drop-ins are scanned), kiln.content
 }

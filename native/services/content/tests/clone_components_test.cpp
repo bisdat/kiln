@@ -738,7 +738,19 @@ void setup_world() {
     fake::world_ptr = reinterpret_cast<uintptr_t>(&fake::tstorage_ptr);
     g_templates = true;
     g_storage = 0, g_tarr = 0, g_tcount = 0, g_tcap = 8;
-    g_register = &fake::fake_register;
+    static KilnGateFunctionsApi fake_gf = [] {
+        KilnGateFunctionsApi a{};
+        a.header = {sizeof a, KILN_GATE_FUNCTIONS_VERSION};
+        a.call = [](KilnOwner, uint32_t sid, KilnCallFrame* f) -> KilnResult {
+            if (sid != kiln::gate::functions::gamedata::registerTemplateInfo::kStableId) return KILN_ERR_NOT_FOUND;
+            f->rax = static_cast<uint64_t>(fake::fake_register(
+                static_cast<uintptr_t>(f->gpr[0]), reinterpret_cast<const void*>(static_cast<uintptr_t>(f->gpr[1])),
+                reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(f->gpr[2])), static_cast<uint8_t>(f->gpr[3])));
+            return KILN_OK;
+        };
+        return a;
+    }();
+    kiln::gate::functions::bind(&fake_gf);
     g_defs_owner = 2;
 
     GRegistry& T = greg(KILN_GD_TEMPLATES);

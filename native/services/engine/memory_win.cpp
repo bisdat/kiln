@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder engine (SEH copies and the write gate's memory primitives)
+// gate: raw-function generic SEH invoke helper for dynamic reflected engine pointers
 // Windows bodies of memory.h. Adapted from ShroudForge (MIT, Copyright (c) 2026 bonsaibauer),
 // modules/game-runtime/native/engine-context/resolve_engine_owners.cpp:16-20, lock_scene_access.cpp:21-63 and
 // ecs/read_entity_membership.cpp:52-58.

@@ -36,14 +36,6 @@ struct Offsets {
 };
 extern Offsets L;
 
-// Game functions (absolute addresses; 0 = unresolved).
-struct Functions {
-    uintptr_t send_step = 0, send_callback = 0, entity_writer = 0, delta_writer = 0, state_index = 0, ack_receive = 0,
-              ecs_reset = 0, prepare = 0, reset_machine = 0, relevance_driver = 0, relevance_step = 0, ack_process = 0,
-              record_sent = 0, template_state = 0, decode = 0;
-};
-extern Functions F;
-
 // The server world and the GameServer as the last frame saw them (0 = none). Set on the tick thread (world) and in the
 // send step (gs); read anywhere.
 extern std::atomic<uintptr_t> g_world;

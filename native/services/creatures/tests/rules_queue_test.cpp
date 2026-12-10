@@ -4,29 +4,50 @@
 #include <cassert>
 #include <cstdarg>
 #include <iostream>
+#include <memory>
 #include <thread>
+#include "services/game_functions_core.h"
 #include "../rules.cpp"
 
 namespace {
 bool test_exists[4] = {false, true, true, true};
 bool test_lifecycle = true, test_symbol = true;
 int warnings = 0, drops = 0;
+int g_entry_installs = 0;
 KilnWorldEventFn world_event = nullptr;
+std::unique_ptr<kiln::gate::GameFunctionsCore> g_gf;
+
+void reset_gf() {
+    kcr::rules_lifetime_unload(nullptr);
+    kiln::gate::functions::bind(nullptr);
+    kiln::gate::GameFunctionsEnv env{};
+    env.side = KILN_SIDE_SERVER;
+    env.resolve_symbol = [](void*, std::string_view, uintptr_t* out) -> bool {
+        if (!test_symbol) return false;
+        *out = 0x2000;
+        return true;
+    };
+    env.install_entry_hook = [](void*, uint32_t, uintptr_t, uint32_t, uint32_t, bool, KilnTypedFn, void*,
+                                KilnHandle* out) -> KilnResult {
+        *out = static_cast<KilnHandle>(++g_entry_installs);
+        return KILN_OK;
+    };
+    g_gf = std::make_unique<kiln::gate::GameFunctionsCore>(env);
+    kiln::gate::functions::bind(g_gf->table());
+}
+
+uint32_t sub_count(uint32_t stable_id) {
+    KilnGameFuncInfo inf{};
+    inf.size = sizeof inf;
+    return g_gf && g_gf->info(stable_id, &inf) == KILN_OK ? inf.subscriber_count : 0u;
+}
+
 void destroyed(uint32_t e, uintptr_t storage = 0x1020) {
-    safetyhook::Context ctx{storage, e};
-    kcr::hk_life_destroy(ctx);
+    auto rc = kiln::gate::functions::spawn::destroyEntity::invoke_for_test(reinterpret_cast<void*>(storage), e, 0, 0);
+    assert(rc.ok());
 }
 void pre() { kcr::rules_pre_work(); }
 }
-
-// kiln::RawHook leaks its small state block on purpose (a handler may still read it after a re-install).
-extern "C" const char* __lsan_default_suppressions() { return "leak:kiln::RawHook::install\n"; }
-
-// kiln.hooks v2 stand-in: kiln::MidHook2 needs api->service("kiln.hooks", 2) with mid2 and revoke.
-KilnHooksApi g_hooks{};
-int g_mid_links = 0;  // live mid links
-constexpr KilnHandle kRawBase = 1000;  // raw link handles start here
-int g_raw_added = 0, g_raw_live = 0;   // raw links ever added / live
 
 namespace kcr {
 const KilnApi* g_api = nullptr;
@@ -59,35 +80,20 @@ int main() {
     KilnApi api{};
     api.size = sizeof api;
     api.feature = [](KilnStr) { return test_lifecycle; };
-    api.symbol = [](KilnStr, uintptr_t* out) -> KilnResult {
-        *out = test_symbol ? 0x2000 : 0;
-        return test_symbol ? KILN_OK : KILN_ERR_UNAVAILABLE;
+    api.constant = [](KilnStr, int64_t*) -> KilnResult { return KILN_ERR_NOT_FOUND; };
+    api.service = [](KilnStr name, uint32_t) -> const void* {
+        if (name.ptr && std::string_view(name.ptr, name.len) == KILN_GATE_FUNCTIONS_SERVICE && g_gf) return g_gf->table();
+        return nullptr;
     };
-    g_hooks.header = {sizeof g_hooks, KILN_HOOKS_VERSION};
-    g_hooks.mid2 = [](KilnOwner, uintptr_t, const KilnHookOrder*, KilnMidFn, void*, KilnHandle* out) -> KilnResult {
-        *out = ++g_mid_links;
-        return KILN_OK;
-    };
-    g_hooks.raw_detour = [](KilnOwner, uintptr_t, const KilnHookOrder*, void* fn, void** original, KilnHandle* out) -> KilnResult {
-        *original = fn;  // never called here
-        *out = kRawBase + static_cast<KilnHandle>(++g_raw_added);
-        ++g_raw_live;
-        return KILN_OK;
-    };
-    g_hooks.revoke = [](KilnHandle h) -> KilnResult {
-        if (h > kRawBase) --g_raw_live;
-        else --g_mid_links;
-        return KILN_OK;
-    };
-    api.service = [](KilnStr, uint32_t) -> const void* { return &g_hooks; };
     api.subscribe_world = [](KilnOwner, KilnWorldEventFn fn, void*, KilnHandle*) -> KilnResult {
         world_event = fn;
         return KILN_OK;
     };
     g_api = &api;
     L.world_storage = 0x20;
+    reset_gf();
     rules_lifetime_init();
-    assert(g_mid_links == 1);  // the destroy observer is one mid link on spawn/DestroyEntity
+    assert(subs().life_destroy && sub_count(gf::spawn::destroyEntity::kStableId) == 1);
     pre();
     assert(g_life_storage == 0x1020 && world_event);
     KilnRuleWork out[2]{};
@@ -145,10 +151,12 @@ int main() {
     want(W_ACTION, 1, 19);
     assert(g_want.back().life != original);
     rules_lifetime_unload(nullptr);
-    assert(g_want.empty() && g_lives.empty() && !g_life_destroy && g_mid_links == 0);  // the unload revoked its link
+    assert(g_want.empty() && g_lives.empty() && !subs().life_destroy &&
+           sub_count(gf::spawn::destroyEntity::kStableId) == 0);  // the unload unsubscribed its observer
 
     // Unknown builds retain ID-based behaviour, with one warning for repeated actions.
     test_symbol = false;
+    reset_gf();
     rules_lifetime_init();
     want(W_ACTION, 1, 20);
     want(W_ACTION, 1, 21);
@@ -159,24 +167,35 @@ int main() {
     assert(rules_drain_api(out, 1) == 1 && warnings == 1);
     test_symbol = true;
     test_lifecycle = false;
+    reset_gf();
     rules_lifetime_init();
-    assert(!g_life_destroy);
+    assert(!subs().life_destroy);
     api.size = offsetof(KilnApi, side);  // old core: do not read appended lifecycle entries
     rules_lifetime_init();
-    assert(!g_life_destroy);
+    assert(!subs().life_destroy);
 
-    // Link churn: kiln.hooks never frees a link. Rules that come and go install the constraint/action pair at most
-    // kMaxRounds times; after that the links stay in through idle spells and the next use adds none.
+    // Subscription churn: rules that come and go subscribe/unsubscribe ConstraintEval and ActionExec at most
+    // kMaxRounds times; after that the subscriptions stay parked through idle spells and the next use adds none.
     api.size = sizeof api;
-    g_s_constraint = 0x3000;
-    g_s_action = 0x3100;
+    test_lifecycle = true;
+    reset_gf();
+    L.ctx_dyn = 0;
+    rules_resolve();
+    assert(rules_dispatcher_resolved());
+    g_entry_installs = 0;
     for (int i = 0; i < 200; ++i) {
-        assert(rules_ensure_hooks() && g_rule_hooks && g_raw_live == 2);
+        assert(rules_ensure_hooks() && g_rule_hooks);
+        assert(sub_count(gf::creatures::constraintEval::kStableId) == 1 &&
+               sub_count(gf::creatures::actionExec::kStableId) == 1);
         rules_unhook_if_idle();  // nothing uses them (no handlers, no arsenal rules, no overrides)
         assert(!g_rule_hooks);
+        const uint32_t want_subs = (i + 1) < static_cast<int>(kMaxRounds) ? 0u : 1u;
+        assert(sub_count(gf::creatures::constraintEval::kStableId) == want_subs &&
+               sub_count(gf::creatures::actionExec::kStableId) == want_subs);
     }
-    assert(g_raw_added == 2 * static_cast<int>(kMaxRounds) && g_raw_live == 2);  // parked, not revoked
-    assert(rules_ensure_hooks() && g_rule_hooks && g_raw_added == 2 * static_cast<int>(kMaxRounds));
+    assert(g_rule_rounds == kMaxRounds);
+    assert(g_entry_installs == 2);  // one physical entry hook per function across all rounds
+    assert(rules_ensure_hooks() && g_rule_hooks && g_rule_rounds == kMaxRounds);
 
     // bugs-1206 (owner-retire-p2): the core revoked owner 70 (a stopped Greeneye generation). The owner-retiring
     // observer's admission part (creatures.cpp: mark, then rules_close_owner) takes its job handlers at once, on the
@@ -236,9 +255,37 @@ int main() {
     g_on_current_entity = nullptr;
     check(!calls || got == old_tag, "a revoked generation's handler never gets the next generation's user");
     check(g_handlers[9].fn.load() == tagged_new && g_handlers[9].owner == 91, "id 9 is the next generation's");
+    {
+        // RAII TLS guard regression: PickGuard and BypassGuard always restore TLS state even on unwind.
+        assert(!t_pick.active && !t_bypass_select);
+        try {
+            PickGuard pg(Pick{true, 3, 0x5u});
+            assert(t_pick.active && t_pick.forced == 3 && t_pick.allow == 0x5u);
+            throw 42;
+        } catch (int) {
+        }
+        check(!t_pick.active && t_pick.forced == -1 && t_pick.allow == ~0u,
+              "PickGuard restores t_pick on exception unwind");
+        bool saw_bypass = false;
+        auto sel_fake = gf::creatures::selectAttack::set_fake([&](void* out, void*, uint64_t) -> void* {
+            saw_bypass = t_bypass_select;
+            return out;
+        });
+        uint8_t sel_out[32]{};
+        uint8_t sel_ctx[16]{};
+        assert(call_orig_select(sel_out, sel_ctx, 0) == sel_out);
+        check(saw_bypass && !t_bypass_select, "call_orig_select scopes t_bypass_select via RAII BypassGuard");
+        sel_fake.reset();
+    }
     if (retire_failures) {
         std::cerr << "creatures rule queue owner-retire: " << retire_failures << " failure(s)\n";
+        rules_lifetime_unload(nullptr);
+        kiln::gate::functions::bind(nullptr);
+        g_gf.reset();
         return 1;
     }
+    rules_lifetime_unload(nullptr);
+    kiln::gate::functions::bind(nullptr);
+    g_gf.reset();
     std::cout << "creatures rule queue: normal, replacement, target, lifecycle, fallback, link churn and owner-retire tests passed\n";
 }

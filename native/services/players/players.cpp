@@ -25,6 +25,8 @@
 #include <vector>
 
 #include "kiln_api.h"
+#include "game_functions/core.g.h"
+#include "game_functions/world.g.h"
 #include "gameplay_flags.h"
 #include "character_name.h"
 #include "log_tracker.h"
@@ -32,11 +34,11 @@
 #include "playerstate.h"
 #include "progression.h"
 #include "gate_players_live.h"
-#include "kiln_hook.hpp"
 #include "services/kiln_players.h"
 #include "services/kiln_caps.h"
 
 namespace {
+namespace gf = kiln::gate::functions;
 
 using kiln::players::LogEvent;
 using kiln::players::LogSlot;
@@ -66,10 +68,10 @@ struct Layout {
     bool records = false, admin = false, map = false;
 } L;
 
-uintptr_t g_get_transform = 0;  // core symbol GetEntityTransform: WorldTransform*(world, entity)
+bool g_has_transform = false;  // core function world.getEntityTransform
 
 std::atomic<uintptr_t> g_world{0}, g_server_players{0}, g_basic_infos{0}, g_world_infos{0};
-kiln::RawHook g_reg_hook;
+bool g_reg_hook_ok = false;
 
 // Set once (kiln_plugin_main, then the first scan), read from any thread.
 std::atomic<bool> g_records_ok{false};  // records usable (validated at the first scan)
@@ -115,11 +117,11 @@ bool guarded_copy(void* dst, uintptr_t src, size_t n) {
     }
 }
 
-using GetTransformFn = const int64_t*(__fastcall*)(uintptr_t world, uint32_t entity);
-bool guarded_position(uintptr_t fn, uintptr_t world, uint32_t entity, int64_t out[3]) {
+bool guarded_position(uintptr_t world, uint32_t entity, int64_t out[3]) {
+    const auto res = gf::world::getEntityTransform::call(g_owner, reinterpret_cast<void*>(world), entity);
+    if (!res.ok() || !res.value) return false;
     __try {
-        const int64_t* t = reinterpret_cast<GetTransformFn>(fn)(world, entity);
-        if (!t) return false;
+        const auto* t = static_cast<const int64_t*>(res.value);
         out[0] = t[0];
         out[1] = t[1];
         out[2] = t[2];
@@ -215,10 +217,11 @@ void capture(uintptr_t world, const GameStr* name, uintptr_t object) {
     }
 }
 
-uintptr_t __fastcall hk_register_singleton(uintptr_t world, const GameStr* name, uintptr_t object, uintptr_t options) {
-    const uintptr_t r = g_reg_hook.call<uintptr_t>(world, name, object, options);
-    if (r & 0xFF) capture(world, name, object);
-    return r;
+void on_register_singleton_after(gf::core::registerSingleton::AfterEvent& ev) {
+    if (!ev.cancelled() && (ev.result() & 0xFF)) {
+        capture(reinterpret_cast<uintptr_t>(ev.world), static_cast<const GameStr*>(ev.name),
+                reinterpret_cast<uintptr_t>(ev.object));
+    }
 }
 
 // ---------------------------------------------------------------------------------------------- state ------------
@@ -353,7 +356,7 @@ void read_admin(KilnPlayer& p, uintptr_t infos) {
 void read_position(KilnPlayer& p, uintptr_t world) {
     if (!g_positions_ok || !world || p.state != KILN_PLAYER_IN_GAME) return;
     int64_t fx[3];
-    if (!guarded_position(g_get_transform, world, p.entity, fx)) return;
+    if (!guarded_position(world, p.entity, fx)) return;
     p.position = KilnVec3{to_m(fx[0]), to_m(fx[1]), to_m(fx[2])};
     p.flags |= KILN_PLAYER_HAS_POSITION;
 }
@@ -402,7 +405,7 @@ void validate_once() {
     }
     g_records_ok = L.records && sp && world && server_world && (g_map_ok || !L.map) && gs_ok && !g_sim;
     g_admin_ok = L.admin && bi && g_world_infos.load() == world && (map_bi == bi || !L.map);
-    g_positions_ok = g_get_transform && world && server_world;
+    g_positions_ok = g_has_transform && world && server_world;
     g_slots = (g_records_ok || (g_sim && L.records)) ? static_cast<uint32_t>(L.rec_count) : 16u;
     if (g_sim) {
         g_log_ok = true;
@@ -781,7 +784,7 @@ KilnResult KILN_CALL t_position(KilnEntity entity, KilnVec3* out) {
     if (p.state != KILN_PLAYER_IN_GAME) return KILN_ERR_NOT_FOUND;
     if (on_tick_thread()) {
         int64_t fx[3];
-        if (!guarded_position(g_get_transform, g_world.load(), entity, fx)) return KILN_ERR_NOT_FOUND;
+        if (!guarded_position(g_world.load(), entity, fx)) return KILN_ERR_NOT_FOUND;
         *out = KilnVec3{to_m(fx[0]), to_m(fx[1]), to_m(fx[2])};
         return KILN_OK;
     }
@@ -888,7 +891,7 @@ KilnResult KILN_CALL t_probe_position(KilnEntity entity, KilnVec3* out) {
     if (!on_tick_thread()) return KILN_ERR_WRONG_THREAD;
     if (!g_positions_ok) return KILN_ERR_UNAVAILABLE;
     int64_t fx[3];
-    if (!guarded_position(g_get_transform, g_world.load(), entity, fx)) return KILN_ERR_NOT_FOUND;
+    if (!guarded_position(g_world.load(), entity, fx)) return KILN_ERR_NOT_FOUND;
     *out = KilnVec3{to_m(fx[0]), to_m(fx[1]), to_m(fx[2])};
     return KILN_OK;
 }
@@ -932,11 +935,11 @@ void load_layout() {
             c("players/singleton.hash", L.sg_hash);
     c("world.storage", L.world_storage);
     c("storage.kind", L.storage_kind);
-    uintptr_t t = 0;
-    if (g_api->symbol(KilnStr{"GetEntityTransform", 18}, &t) == KILN_OK) g_get_transform = t;
+    g_has_transform = gf::world::getEntityTransform::is_resolved();
 }
 
 void KILN_CALL on_ready(void*) {
+    if (!gf::bound()) gf::bind_from(g_api);
     const auto* items = static_cast<const KilnItemsApi*>(g_api->service(KilnStr{KILN_ITEMS_SERVICE, sizeof(KILN_ITEMS_SERVICE) - 1}, 1));
     const auto* caps = static_cast<const KilnCapsApi*>(g_api->service(KilnStr{KILN_CAPS_SERVICE, sizeof(KILN_CAPS_SERVICE) - 1}, 1));
     if (caps && caps->header.size >= offsetof(KilnCapsApi, report) + sizeof(caps->report) && caps->report) {
@@ -1018,6 +1021,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (api->abi_version != KILN_ABI_VERSION || api->size < sizeof(KilnApi)) return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    gf::bind_from(api);
     info->id = KilnStr{KILN_PLAYERS_SERVICE, sizeof(KILN_PLAYERS_SERVICE) - 1};
     info->version = KilnStr{"1", 1};
     info->on_ready = &on_ready;
@@ -1044,12 +1048,16 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
             logf(KILN_LOG_WARN, "players: the file named by KILN_PLAYERS_SIMULATE cannot be opened; ignored");
         }
     }
-    uintptr_t reg = 0;
-    if (api->symbol(KilnStr{"players/RegisterSingleton", 25}, &reg) == KILN_OK) {
-        g_reg_hook.install(g_api, g_owner, reg, reinterpret_cast<void*>(&hk_register_singleton), "players/RegisterSingleton");
-        if (!g_reg_hook) logf(KILN_LOG_WARN, "players: hooking RegisterSingleton at %p failed", reinterpret_cast<void*>(reg));
+    if (gf::core::registerSingleton::is_resolved()) {
+        auto sub = gf::core::registerSingleton::after(g_owner, &on_register_singleton_after, 0, 0, "players/RegisterSingleton");
+        if (sub) {
+            (void)sub.detach();
+            g_reg_hook_ok = true;
+        } else {
+            logf(KILN_LOG_WARN, "players: subscribing core.registerSingleton failed (%d)", static_cast<int>(sub.status()));
+        }
     }
-    if (!g_reg_hook) {
+    if (!g_reg_hook_ok) {
         L.records = false;
         L.admin = false;
     }
@@ -1068,7 +1076,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     }
     logf(KILN_LOG_INFO, "players: layout %s, admin bit %s, singleton map %s, GetEntityTransform %s, log mirror %s",
          L.records ? "resolved" : "unresolved", L.admin ? "resolved" : "unresolved", L.map ? "resolved" : "unresolved",
-         g_get_transform ? "resolved" : "unresolved", g_log_ok ? "subscribed" : "unavailable");
+         g_has_transform ? "resolved" : "unresolved", g_log_ok ? "subscribed" : "unavailable");
     kiln::gate_players_live::main(api, owner);  // kiln.internal.players.gate (the Gate's playerState, lane G8)
     kiln::progression::main(api, owner);  // kiln.progression (docs/kiln/services/progression.md)
     kiln::playerstate::main(api, owner);  // kiln.playerstate (docs/kiln/services/player-state.md)

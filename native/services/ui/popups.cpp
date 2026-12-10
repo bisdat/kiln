@@ -30,21 +30,32 @@
 #include <cstring>
 #include <mutex>
 
-#include "kiln_hook.hpp"
+#include "game_functions/ui.g.h"
 #include "ui.h"
 
 namespace kui {
 namespace {
 
 struct PopupLayout {
-    uintptr_t begin = 0;
     int64_t subframe = 0, panel = 0, rect = 0;  // frame + subframe (the panel's frame), frame + panel -> node, node + rect
     int64_t popups = 0, error = 0;              // sys10 + popups + error: u8, the error popup (feature ui.error_popup)
     bool error_on = false;
 } P;  // written by popups_install only while g_on is false; read on the UI thread after g_on's acquire
 std::atomic<bool> g_on{false};
 
-kiln::RawHook g_begin_hook;
+struct PopupsSubs {
+    kiln::gate::functions::Subscription begin;
+};
+PopupsSubs& popups_subs() {
+    static auto* s = new PopupsSubs;  // never destroyed: static dtors must not call into kiln-core at process exit
+    return *s;
+}
+const KilnGateFunctionsApi* popups_gf_api() noexcept {
+    if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
+        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+    }
+    return kiln::gate::functions::bound();
+}
 
 // the UI frame being built (UI thread only)
 struct Collect {
@@ -95,13 +106,6 @@ void note_panel(uintptr_t frame) {
     c.rect[c.count++] = r;
 }
 
-uintptr_t __fastcall hk_begin(uintptr_t frame, void* closed, void* params, void* name) {
-    const uintptr_t r = g_begin_hook.call<uintptr_t>(frame, closed, params, name);
-    if (t_collect.active) note_panel(r ? r : frame);  // the builder returns its frame
-    return r;
-}
-
-bool sym(const char* n, uintptr_t* out) { return g_api->symbol(KilnStr{n, std::strlen(n)}, out) == KILN_OK && *out; }
 bool cst(const char* n, int64_t* out) { return g_api->constant(KilnStr{n, std::strlen(n)}, out) == KILN_OK; }
 bool feat(const char* n) { return g_api->feature(KilnStr{n, std::strlen(n)}); }
 
@@ -109,13 +113,16 @@ bool feat(const char* n) { return g_api->feature(KilnStr{n, std::strlen(n)}); }
 
 bool popups_install() {
     g_on.store(false, std::memory_order_release);
+    popups_subs().begin.reset();
     {
         std::lock_guard lk(g_mu);
         g_state = KilnUiPopups{};
     }
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = popups_gf_api();
     PopupLayout l{};
-    bool on = feat("ui.popups") && sym("ui/PopupWindowBegin", &l.begin) && cst("ui/popup.subframe", &l.subframe) &&
-              cst("ui/popup.panel", &l.panel) && cst("ui/node.rect", &l.rect);
+    bool on = feat("ui.popups") && gf::ui::popupWindowBegin::is_resolved(gf_api) &&
+              cst("ui/popup.subframe", &l.subframe) && cst("ui/popup.panel", &l.panel) && cst("ui/node.rect", &l.rect);
     // what the reads rely on: the panel's node is the child frame's second word, small offsets inside the frame and node
     if (on && (l.subframe <= 0 || l.subframe > 0x1000 || l.panel != l.subframe + 8 || l.rect <= 0 || l.rect > 0x1000)) {
         logf(KILN_LOG_WARN, "ui: ui.popups constants look wrong on this build: Ui.Inventory marks ignore the game's popups");
@@ -127,13 +134,22 @@ bool popups_install() {
         return false;
     }
     l.error_on = feat("ui.error_popup") && cst("ui/sys.popups", &l.popups) && cst("ui/popups.error", &l.error);
-    P = l;  // g_on is false: no UI frame reads it (hk_begin counts nothing before popups_frame_begin saw g_on)
-    g_begin_hook.install(g_api, g_owner, P.begin, reinterpret_cast<void*>(&hk_begin), "ui/PopupWindowBegin");
-    if (!g_begin_hook) {
-        logf(KILN_LOG_WARN, "ui: hooking the game's popup-panel builder failed (%s): Ui.Inventory marks ignore the game's popups",
-             g_begin_hook.error() ? g_begin_hook.error() : "?");
+    P = l;  // g_on is false: no UI frame reads it (the callback counts nothing before popups_frame_begin saw g_on)
+    auto sub = gf::ui::popupWindowBegin::after(
+        gf_api, g_owner,
+        [](const gf::ui::popupWindowBegin::AfterEvent& ev) {
+            if (ev.cancelled() || !t_collect.active) return;
+            const uintptr_t r = reinterpret_cast<uintptr_t>(ev.result());
+            const uintptr_t frame = reinterpret_cast<uintptr_t>(ev.frame);
+            note_panel(r ? r : frame);  // the builder returns its frame
+        },
+        /*priority=*/0, /*flags=*/0, "ui/PopupWindowBegin");
+    if (!sub) {
+        logf(KILN_LOG_WARN, "ui: hooking the game's popup-panel builder failed (%d): Ui.Inventory marks ignore the game's popups",
+             static_cast<int>(sub.status()));
         return false;
     }
+    popups_subs().begin = std::move(sub);
     {
         std::lock_guard lk(g_mu);
         g_state.available = 1;
@@ -183,7 +199,7 @@ void popups_reset_for_tests() {
     t_collect = Collect{};
     std::lock_guard lk(g_mu);
     g_state = KilnUiPopups{};
-    g_begin_hook.revoke();
+    popups_subs().begin.reset();
 }
 #endif
 

@@ -58,7 +58,7 @@ bool read_game_value(const std::string& name, double* out, std::string* why) {
     if (name == "altarCap") {
         uintptr_t fn = 0;
         int64_t cap = 0, table = 0, registry = 0;
-        if (!g_env.symbol || !g_env.symbol("limits/AltarLimit", &fn) || !fn) return *why = "the game's altar limit was not found on this game build", false;
+        if (!g_env.fn_address || !g_env.fn_address("limits/AltarLimit", &fn) || !fn) return *why = "the game's altar limit was not found on this game build", false;
         if (!g_env.constant || !g_env.constant("limits/altars.cap", &cap) || cap <= 0 || cap > 255 || !g_env.constant("limits/altars.table", &table) ||
             table <= 0 || table > 0x10000 || !g_env.constant("limits/altars.registry", &registry) || !registry_slot_ok(registry))
             return *why = "the game's altar limit has another shape on this game build", false;
@@ -67,7 +67,7 @@ bool read_game_value(const std::string& name, double* out, std::string* why) {
     }
     if (name == "giftRange") {
         uintptr_t fn = 0;
-        if (!g_env.symbol || !g_env.symbol("limits/GiftRange", &fn) || !fn) return *why = "the game's gifting distance was not found on this game build", false;
+        if (!g_env.fn_address || !g_env.fn_address("limits/GiftRange", &fn) || !fn) return *why = "the game's gifting distance was not found on this game build", false;
         // the getter is `movss xmm0,[rip+d]; ret`: the literal is at fn + 8 + d. Its code as the exe file has it where kiln.hooks
         // can give that (a hook another module put in first starts the live bytes with its jump), else the live bytes
         uint8_t code[9] = {};
@@ -266,15 +266,21 @@ void probe_clear(const std::string& name) {
 std::optional<double> game_answer(const std::string& name, uint32_t table_value, std::string* why) {
     uintptr_t fn = 0;
     int64_t off = 0, slot = 0;
+    std::function<bool(uint32_t*, void*, uint32_t)> call_altar;
+    std::function<bool(float*)> call_gift;
     {
         std::lock_guard lk(g_mu);
         const char* sym = name == "altarCap" ? "limits/AltarLimit" : name == "giftRange" ? "limits/GiftRange" : nullptr;
-        if (!sym || !g_env.symbol || !g_env.symbol(sym, &fn) || !fn) return *why = "the game's function was not found on this game build", std::nullopt;
+        if (!sym || !g_env.fn_address || !g_env.fn_address(sym, &fn) || !fn)
+            return *why = "the game's function was not found on this game build", std::nullopt;
+        call_altar = g_env.call_altar;
+        call_gift = g_env.call_gift;
         if (name == "altarCap" && (!g_env.constant || !g_env.constant("limits/altars.table", &off))) off = 0;
         if (name == "altarCap" && (!g_env.constant || !g_env.constant("limits/altars.registry", &slot))) slot = 0;
     }
     if (name == "giftRange") {
-        const float squared = reinterpret_cast<float (*)()>(fn)();
+        float squared = 0;
+        if (!call_gift || !call_gift(&squared)) return *why = "the game's gifting distance call failed", std::nullopt;
         const auto m = gift_range_of(squared);
         if (!m) return *why = "the game's gifting distance is not a distance", std::nullopt;
         return *m;
@@ -293,7 +299,9 @@ std::optional<double> game_answer(const std::string& name, uint32_t table_value,
     std::vector<uint8_t> registry(static_cast<size_t>(slot) + sizeof(uintptr_t), 0);
     const uintptr_t t = reinterpret_cast<uintptr_t>(table.data());
     std::memcpy(registry.data() + slot, &t, sizeof t);
-    const uint32_t answer = reinterpret_cast<uint32_t (*)(void*, uint32_t)>(fn)(registry.data(), 0);
+    uint32_t answer = 0;
+    if (!call_altar || !call_altar(&answer, registry.data(), 0))
+        return *why = "the game's altar limit call failed", std::nullopt;
     return static_cast<double>(answer);
 }
 
@@ -320,7 +328,7 @@ std::vector<OtherHook> other_hooks(const json& map, uint64_t rva, const std::str
         if (t.contains("links") && t["links"].is_array())
             for (const json& l : t["links"]) {
                 const std::string owner = l.is_object() && l.contains("owner") && l["owner"].is_string() ? l["owner"].get<std::string>() : std::string();
-                if (!own.empty() && owner.find(own) != std::string::npos) {
+                if (owner == "kiln" || (!own.empty() && owner.find(own) != std::string::npos)) {
                     kiln_seen = true;
                     continue;
                 }

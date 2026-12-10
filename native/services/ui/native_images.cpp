@@ -26,8 +26,9 @@
 #include <mutex>
 
 #include "character_preview_backend.h"
+#include "game_functions/preview.g.h"
+#include "game_functions/ui.g.h"
 #include "gpu_frames.h"
-#include "kiln_hook.hpp"
 #include "native_images.h"
 #include "native_images_core.h"
 #include "services/kiln_caps.h"
@@ -47,7 +48,6 @@ struct UploadHead {
 };
 
 struct Sites {
-    uintptr_t allocate = 0, release = 0, upload = 0, reg = 0, bind = 0, unreg = 0, destroy = 0;
     uint32_t app_target_renderer = 0, renderer_graph_owner = 0, owner_device = 0, device_upload_heap = 0, heap_limit = 0;
     uint32_t scope_node = 0, node_ui = 0, ui_ctx = 0, ctx_kind = 0, ctx_kind_draw = 0, ctx_draw_list = 0;
     uint32_t registry_owner = 0, bind_count = 0, bind_base = 0;
@@ -63,20 +63,25 @@ const KilnClientApi* g_client = nullptr;
 std::atomic<bool> g_on{false};
 std::mutex g_row_mu;  // the row's text; never held across a report
 char g_off_why[160] = "";
-kiln::MidHook2 g_destroy_hook;
+struct NativeImagesSubs {
+    kiln::gate::functions::Subscription destroy;
+};
+NativeImagesSubs& ni_subs() {
+    static auto* s = new NativeImagesSubs;  // never destroyed: static dtors must not call into kiln-core at process exit
+    return *s;
+}
+const KilnGateFunctionsApi* ni_gf_api() noexcept {
+    if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
+        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+    }
+    return kiln::gate::functions::bound();
+}
 
 void log_line(int level, const char* text) {
     if (g_api && g_api->log) g_api->log(g_owner, level, KilnStr{text, std::strlen(text)});
 }
 
-// ---- guarded game memory and calls (no C++ objects with destructors in these frames: __try) ----
-using AllocateFn = void*(__fastcall*)(void* out, void* owner, const void* description);
-using ReleaseFn = void(__fastcall*)(void* owner, void* reference);
-using UploadFn = void*(__fastcall*)(void* result, void* owner, const void* reference, uint32_t mode, const void* access);
-using RegisterFn = uint32_t(__fastcall*)(void* registry, const void* reference, uint64_t origin, uint64_t size, uint8_t bind);
-using BindFn = void(__fastcall*)(void* owner, uint32_t slot, const void* reference);
-using UnregisterFn = void(__fastcall*)(void* registry, uint32_t id);
-
+// ---- guarded game memory reads (no C++ objects with destructors in these frames: __try) ----
 bool seh_ptr(uintptr_t at, uintptr_t* out) {
     __try {
         *out = *reinterpret_cast<const uintptr_t*>(at);
@@ -95,67 +100,30 @@ bool seh_u32(uintptr_t at, uint32_t* out) {
         return false;
     }
 }
-bool seh_allocate(uintptr_t fn, uintptr_t owner, const uint8_t* description, knimg::ImageRef* out) {
+bool seh_copy(void* dst, const void* src, size_t n) {
     __try {
-        alignas(16) uint8_t scratch[16] = {};
-        const void* made = reinterpret_cast<AllocateFn>(fn)(scratch, reinterpret_cast<void*>(owner), description);
-        if (made) std::memcpy(out, made, sizeof *out);  // the stock caller copies the returned reference
+        std::memcpy(dst, src, n);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
-bool seh_release(uintptr_t fn, uintptr_t owner, knimg::ImageRef* ref) {
-    __try {
-        reinterpret_cast<ReleaseFn>(fn)(reinterpret_cast<void*>(owner), ref);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-bool seh_upload(uintptr_t fn, uintptr_t owner, const knimg::ImageRef* ref, knimg::Mapped* out) {
-    __try {
-        // Upload fills a whole result block through its first argument, not just the three qwords Kiln reads: on every
-        // client build it stores through +0x38 (0x40 bytes: docs/re/map.md section 14). A buffer of the three qwords let
-        // those stores run over this frame's saved registers and return address (kiln#184). kUploadRoom is checked
-        // against sigdb ui/upload.result_bytes at ready.
-        alignas(16) uint8_t result[kUploadRoom] = {};
-        UploadHead head;
-        alignas(8) uint64_t access = 0x400;  // the game's own callers' access (RE.md 8)
-        reinterpret_cast<UploadFn>(fn)(result, reinterpret_cast<void*>(owner), ref, 7, &access);
-        std::memcpy(&head, result, sizeof head);
-        out->data = head.mapped;
-        out->bytes = head.bytes;
-        out->pitch = head.pitch;
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-bool seh_register(uintptr_t fn, uintptr_t registry, const knimg::ImageRef* ref, uint64_t size, uint32_t* id) {
-    __try {
-        *id = reinterpret_cast<RegisterFn>(fn)(reinterpret_cast<void*>(registry), ref, 0, size, 0);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        *id = 0;
-        return false;
-    }
-}
-bool seh_bind(uintptr_t fn, uintptr_t owner, uint32_t slot, const knimg::ImageRef* ref) {
-    __try {
-        reinterpret_cast<BindFn>(fn)(reinterpret_cast<void*>(owner), slot, ref);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-bool seh_unregister(uintptr_t fn, uintptr_t registry, uint32_t id) {
-    __try {
-        reinterpret_cast<UnregisterFn>(fn)(reinterpret_cast<void*>(registry), id);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+bool call_upload(uintptr_t owner, const knimg::ImageRef* ref, knimg::Mapped* out) {
+    // Upload fills a whole result block through its first argument, not just the three qwords Kiln reads: on every
+    // client build it stores through +0x38 (0x40 bytes: docs/re/map.md section 14). A buffer of the three qwords let
+    // those stores run over this frame's saved registers and return address (kiln#184). kUploadRoom is checked
+    // against sigdb ui/upload.result_bytes at ready.
+    alignas(16) uint8_t result[kUploadRoom] = {};
+    UploadHead head{};
+    alignas(8) uint64_t access = 0x400;  // the game's own callers' access (RE.md 8)
+    const auto res = kiln::gate::functions::ui::imageUpload::call(
+        ni_gf_api(), g_owner, result, reinterpret_cast<void*>(owner), ref, 7, &access);
+    if (!res.ok()) return false;
+    std::memcpy(&head, result, sizeof head);
+    out->data = head.mapped;
+    out->bytes = head.bytes;
+    out->pitch = head.pitch;
+    return true;
 }
 
 // The game, as the core calls it.
@@ -173,15 +141,23 @@ struct GameEngine final : knimg::Engine {
         alignas(8) uint8_t d[kDescRoom];
         kpreview::fill_target_description(d, sizeof d, g_s.target, width, height, 1, g_s.target_flags, 1,
                                           static_cast<uint8_t>(g_s.format), static_cast<uint16_t>(g_s.usage));
-        if (!seh_allocate(g_s.allocate, owner, d, out)) return *out = {}, knimg::Call::faulted;
+        alignas(16) uint8_t scratch[16] = {};
+        const auto res = kiln::gate::functions::preview::imageAllocate::call(
+            ni_gf_api(), g_owner, scratch, reinterpret_cast<void*>(owner), d);
+        if (!res.ok()) return *out = {}, knimg::Call::faulted;
+        if (res.value && !seh_copy(out, res.value, sizeof *out)) return *out = {}, knimg::Call::faulted;
         return out->lo ? knimg::Call::ok : knimg::Call::failed;
     }
     knimg::Call upload(uintptr_t owner, const knimg::ImageRef& ref, knimg::Mapped* out) override {
         *out = {};
-        return seh_upload(g_s.upload, owner, &ref, out) ? knimg::Call::ok : knimg::Call::faulted;
+        return call_upload(owner, &ref, out) ? knimg::Call::ok : knimg::Call::faulted;
     }
     knimg::Call release(uintptr_t owner, knimg::ImageRef* ref) override {
-        return seh_release(g_s.release, owner, ref) ? knimg::Call::ok : knimg::Call::faulted;
+        return kiln::gate::functions::preview::imageRelease::call(
+                   ni_gf_api(), g_owner, reinterpret_cast<void*>(owner), ref)
+                   .ok()
+                   ? knimg::Call::ok
+                   : knimg::Call::faulted;
     }
     // [[[widget + scope.node] + node.ui] + ui.ctx]: a drawing UI context when [ctx + kind] is kind_draw; its draw list
     // [ctx + draw_list]; the registry is the draw list's first qword
@@ -208,7 +184,10 @@ struct GameEngine final : knimg::Engine {
         // the size packs the width in the low dword and the height in the high one (docs/re/map.md: RE.md 5 has it the
         // other way round; square tiles do not tell them apart)
         const uint64_t size = (uint64_t{height} << 32) | width;
-        if (!seh_register(g_s.reg, registry, &ref, size, id)) return knimg::Call::faulted;
+        const auto res = kiln::gate::functions::ui::imageRegister::call(
+            ni_gf_api(), g_owner, reinterpret_cast<void*>(registry), &ref, 0, size, 0);
+        if (!res.ok()) return *id = 0, knimg::Call::faulted;
+        *id = res.value;
         return *id ? knimg::Call::ok : knimg::Call::failed;
     }
     // as UiImageRegister binds (@ui/UiImageBind): nothing while the registry has no bindless slots
@@ -219,10 +198,18 @@ struct GameEngine final : knimg::Engine {
         if (!count) return knimg::Call::ok;
         if (!seh_u32(registry + g_s.bind_base, &base) || !seh_ptr(registry + g_s.registry_owner, &owner)) return knimg::Call::faulted;
         if (!owner) return knimg::Call::failed;
-        return seh_bind(g_s.bind, owner, base + (id & 0xfffffu), &ref) ? knimg::Call::ok : knimg::Call::faulted;
+        return kiln::gate::functions::ui::bindImage::call(
+                   ni_gf_api(), g_owner, reinterpret_cast<void*>(owner), base + (id & 0xfffffu), &ref)
+                   .ok()
+                   ? knimg::Call::ok
+                   : knimg::Call::faulted;
     }
     knimg::Call unregister(uintptr_t registry, uint32_t id) override {
-        return seh_unregister(g_s.unreg, registry, id) ? knimg::Call::ok : knimg::Call::faulted;
+        return kiln::gate::functions::ui::imageUnregister::call(
+                   ni_gf_api(), g_owner, reinterpret_cast<void*>(registry), id)
+                   .ok()
+                   ? knimg::Call::ok
+                   : knimg::Call::faulted;
     }
     void log(int level, const char* text) override { log_line(level, text); }
 };
@@ -286,15 +273,11 @@ void KILN_CALL on_world(const KilnWorldEvent* e, void*) {
     if (e->event == KILN_WORLD_STOPPING) g_core.world(0);
     else sync_world();
 }
-void hk_registry_destroy(KilnRegisters& regs) { g_core.registry_destroyed(regs.rcx); }
+void hk_registry_destroy(const kiln::gate::functions::ui::registryDestroy::tap_entry::Event& ev) {
+    g_core.registry_destroyed(reinterpret_cast<uintptr_t>(ev.registry));
+}
 
 // ---- sigdb ----
-bool sym(const char* name, uintptr_t* out, char (&why)[160]) {
-    *out = 0;
-    if (g_api->symbol && g_api->symbol(KilnStr{name, std::strlen(name)}, out) == KILN_OK && *out) return true;
-    std::snprintf(why, sizeof why, "%s did not resolve", name);
-    return false;
-}
 bool cst(const char* name, uint32_t* out, char (&why)[160]) {
     int64_t v = 0;
     if (g_api->constant && g_api->constant(KilnStr{name, std::strlen(name)}, &v) == KILN_OK && v >= 0 &&
@@ -307,16 +290,22 @@ bool cst(const char* name, uint32_t* out, char (&why)[160]) {
 }
 
 // Every name of ui.native_images and the stock target description's layout; false: `why` names the first missing one.
-bool resolve(char (&why)[160]) {
+bool resolve(const KilnGateFunctionsApi* gf_api, char (&why)[160]) {
+    namespace gf = kiln::gate::functions;
     Sites& s = g_s;
-    const struct {
-        const char* name;
-        uintptr_t* to;
-    } symbols[] = {{"preview/ImageAllocate", &s.allocate}, {"preview/ImageRelease", &s.release}, {"ui/ImageUpload", &s.upload},
-                   {"ui/UiImageRegister", &s.reg},        {"ui/BindImage", &s.bind},           {"ui/UiImageUnregister", &s.unreg},
-                   {"ui/UiRegistryDestroy", &s.destroy}};
-    for (const auto& n : symbols)
-        if (!sym(n.name, n.to, why)) return false;
+    const auto need_fn = [&](bool ok, const char* name) {
+        if (ok) return true;
+        std::snprintf(why, sizeof why, "%s did not resolve", name);
+        return false;
+    };
+    if (!need_fn(gf::preview::imageAllocate::is_resolved(gf_api), gf::preview::imageAllocate::kSymbol) ||
+        !need_fn(gf::preview::imageRelease::is_resolved(gf_api), gf::preview::imageRelease::kSymbol) ||
+        !need_fn(gf::ui::imageUpload::is_resolved(gf_api), gf::ui::imageUpload::kSymbol) ||
+        !need_fn(gf::ui::imageRegister::is_resolved(gf_api), gf::ui::imageRegister::kSymbol) ||
+        !need_fn(gf::ui::bindImage::is_resolved(gf_api), gf::ui::bindImage::kSymbol) ||
+        !need_fn(gf::ui::imageUnregister::is_resolved(gf_api), gf::ui::imageUnregister::kSymbol) ||
+        !need_fn(gf::ui::registryDestroy::tap_entry::is_resolved(gf_api), gf::ui::registryDestroy::tap_entry::kSymbol))
+        return false;
     const struct {
         const char* name;
         uint32_t* to;
@@ -395,6 +384,7 @@ void ready(const KilnApi* api, KilnOwner owner) {
     const auto* client = static_cast<const KilnClientApi*>(service(KILN_CLIENT_SERVICE, 1));
     if (client && client->header.size >= offsetof(KilnClientApi, state) + sizeof(client->state) && client->state) g_client = client;
 
+    const KilnGateFunctionsApi* gf_api = ni_gf_api();
     const bool is_client = !(api->size >= offsetof(KilnApi, side) + sizeof(api->side) && api->side) || api->side() == KILN_SIDE_CLIENT;
     char why[160] = "";
     uint32_t reason = KILN_CAP_REASON_NONE;
@@ -407,18 +397,25 @@ void ready(const KilnApi* api, KilnOwner owner) {
     } else if (!api->feature(KilnStr{"render.gpu_frames", 17})) {
         reason = KILN_CAP_REASON_SYMBOL_MISSING;
         std::snprintf(why, sizeof why, "the GPU frame clock (render.gpu_frames) is off on this game build");
-    } else if (char miss[160] = ""; !resolve(miss)) {
+    } else if (char miss[160] = ""; !resolve(gf_api, miss)) {
         reason = KILN_CAP_REASON_SYMBOL_MISSING;
         std::snprintf(why, sizeof why, "%s", miss);
     } else if (char link[160] = ""; !kui::preview_frame_link(link)) {
         reason = KILN_CAP_REASON_FAULTED;
         std::snprintf(why, sizeof why, "the character preview's frame link is not in: %s", link);
-    } else if (!g_destroy_hook && !g_destroy_hook.install(api, owner, g_s.destroy, &hk_registry_destroy, "ui/UiRegistryDestroy")) {
-        reason = KILN_CAP_REASON_FAULTED;
-        std::snprintf(why, sizeof why, "the UI image registry's teardown link could not be installed: %s",
-                      g_destroy_hook.error() ? g_destroy_hook.error() : "");
     } else {
-        on = true;
+        auto& destroy_sub = ni_subs().destroy;
+        if (!destroy_sub) {
+            destroy_sub = kiln::gate::functions::ui::registryDestroy::tap_entry::observe(
+                gf_api, owner, &hk_registry_destroy, 0, 0, "ui/UiRegistryDestroy");
+        }
+        if (!destroy_sub) {
+            reason = KILN_CAP_REASON_FAULTED;
+            std::snprintf(why, sizeof why, "the UI image registry's teardown link could not be installed (%d)",
+                          static_cast<int>(destroy_sub.status()));
+        } else {
+            on = true;
+        }
     }
     {
         std::lock_guard lk(g_row_mu);

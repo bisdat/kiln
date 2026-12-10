@@ -16,10 +16,12 @@
 #include <unordered_map>
 #include <vector>
 
+#include "game_functions/repl.g.h"
 #include "msgcore.h"
 #include "repl.h"
 
 namespace repl {
+namespace gf = kiln::gate::functions;
 namespace {
 
 struct BitCursor {             // the game's bit cursor (0x30 bytes)
@@ -32,11 +34,8 @@ struct BitCursor {             // the game's bit cursor (0x30 bytes)
     uint8_t pad[7];
 };
 static_assert(sizeof(BitCursor) == 0x30);
-using EncodeFn = void (*)(BitCursor* cursor, const void* msg, const void* schema);
-using DecodeFn = bool (*)(void* out, BitCursor* cursor, const void* schema);
 
 bool g_resolved = false;
-uintptr_t f_encode = 0, f_decode = 0;
 std::once_flag g_scan_once;
 std::mutex g_mu;  // the map (filled once)
 std::unordered_map<std::string, uintptr_t> g_by_name;
@@ -125,15 +124,15 @@ bool valid(uint64_t schema) {
 
 bool seh_decode(void* out, BitCursor* c, const void* s) {
     __try {
-        return reinterpret_cast<DecodeFn>(f_decode)(out, c, s);
+        const auto r = gf::repl::schemaDecode::call(g_owner, out, c, s);
+        return r.ok() && r.value;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
 bool seh_encode(BitCursor* c, const void* msg, const void* s) {
     __try {
-        reinterpret_cast<EncodeFn>(f_encode)(c, msg, s);
-        return true;
+        return gf::repl::schemaEncode::call(g_owner, c, msg, s).ok();
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -176,8 +175,8 @@ bool schema_check(const char* name, const uint8_t* data, uint32_t length) {
 }
 
 void schema_start() {
-    auto sym = [](const char* name, uintptr_t* out) { return g_api->symbol(KilnStr{name, std::strlen(name)}, out) == KILN_OK; };
-    g_resolved = g_api->feature(KilnStr{"repl.schema", 11}) && sym("repl/SchemaEncode", &f_encode) && sym("repl/SchemaDecode", &f_decode);
+    g_resolved = g_api->feature(KilnStr{"repl.schema", 11}) && gf::repl::schemaEncode::is_resolved() &&
+                 gf::repl::schemaDecode::is_resolved();
     logf(KILN_LOG_INFO, "repl: message codec %s", g_resolved ? "on (the game's own SchemaEncode / SchemaDecode; schemas found at first use)"
                                                            : "off (sigdb feature repl.schema is off on this build)");
 }

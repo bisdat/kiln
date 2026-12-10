@@ -6,47 +6,72 @@
 #include <windows.h>
 
 #include "combat_internal.h"
+#include "game_functions/combat.g.h"
+#include "game_functions/items.g.h"
+#include "game_functions/world.g.h"
 
 namespace kc {
+
+namespace gf = kiln::gate::functions;
 
 HitOffsets H;
 HitBits HB;
 Engine E;
 
-void* component(uintptr_t world, uint32_t hash, uint32_t entity, uint64_t* size) {
-    if (!world || !E.get_component || !entity) return nullptr;
-    Slice s{};
+namespace {
+
+bool read_attr_header(const uint8_t* comp, uint32_t* root, uint16_t* off, uint8_t* count) {
     __try {
-        E.get_component(&s, world, hash, entity);
+        if (!(comp[E.attr_flags] & 1)) return false;  // AttributeComponent.flags bit 0: initialised
+        *root = *reinterpret_cast<const uint32_t*>(comp);
+        *off = *reinterpret_cast<const uint16_t*>(comp + E.attr_storage);
+        *count = comp[E.attr_count];
+        return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return nullptr;
+        return false;
     }
+}
+
+bool read_attr_desc(const uint8_t* info, uint32_t* root, uint16_t* slot) {
+    __try {
+        *root = *reinterpret_cast<const uint32_t*>(info);
+        *slot = *reinterpret_cast<const uint16_t*>(info + E.attr_slot);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+}  // namespace
+
+void* component(uintptr_t world, uint32_t hash, uint32_t entity, uint64_t* size) {
+    if (!world || !entity) return nullptr;
+    Slice s{};
+    if (!gf::world::getComponent::call(E.owner, &s, reinterpret_cast<void*>(world), hash, entity).ok()) return nullptr;
     if (size) *size = s.size;
     return s.ptr;
 }
 
 bool health_slots(const void* registry, uint8_t* comp, int32_t** cur, int32_t** max) {
-    if (!registry || !comp || !E.attr_find || E.attr_min < 0) return false;
-    __try {
-        if (!(comp[E.attr_flags] & 1)) return false;  // AttributeComponent.flags bit 0: initialised
-        const uint32_t root = *reinterpret_cast<const uint32_t*>(comp);
-        const uint16_t off = *reinterpret_cast<const uint16_t*>(comp + E.attr_storage);
-        const uint8_t count = comp[E.attr_count];
-        AttrFindResult r{};
-        E.attr_find(&r, kAttrHealth, registry);
-        if (r.err || !r.info || *reinterpret_cast<const uint32_t*>(r.info) != root) return false;
-        const uint16_t s_cur = *reinterpret_cast<const uint16_t*>(r.info + E.attr_slot);
-        AttrFindResult m{};
-        E.attr_find(&m, kAttrHealthMax, registry);
-        if (m.err || !m.info || *reinterpret_cast<const uint32_t*>(m.info) != root) return false;
-        const uint16_t s_max = *reinterpret_cast<const uint16_t*>(m.info + E.attr_slot);
-        if (s_cur >= count || s_max >= count) return false;
-        *cur = reinterpret_cast<int32_t*>(comp + off + s_cur * 4u);
-        *max = reinterpret_cast<int32_t*>(comp + off + s_max * 4u);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    if (!registry || !comp || E.attr_min < 0) return false;
+    uint32_t root = 0;
+    uint16_t off = 0;
+    uint8_t count = 0;
+    if (!read_attr_header(comp, &root, &off, &count)) return false;
+    AttrFindResult r{};
+    if (!gf::items::attrFind::call(E.owner, &r, kAttrHealth, const_cast<void*>(registry)).ok() || r.err || !r.info) return false;
+    uint32_t r_root = 0;
+    uint16_t s_cur = 0;
+    if (!read_attr_desc(r.info, &r_root, &s_cur) || r_root != root) return false;
+    AttrFindResult m{};
+    if (!gf::items::attrFind::call(E.owner, &m, kAttrHealthMax, const_cast<void*>(registry)).ok() || m.err || !m.info) return false;
+    uint32_t m_root = 0;
+    uint16_t s_max = 0;
+    if (!read_attr_desc(m.info, &m_root, &s_max) || m_root != root) return false;
+    if (s_cur >= count || s_max >= count) return false;
+    *cur = reinterpret_cast<int32_t*>(comp + off + s_cur * 4u);
+    *max = reinterpret_cast<int32_t*>(comp + off + s_max * 4u);
+    return true;
 }
 
 bool read_health(uintptr_t world, const void* registry, uint32_t entity, int32_t* cur, int32_t* max) {
@@ -63,27 +88,14 @@ bool read_health(uintptr_t world, const void* registry, uint32_t entity, int32_t
 }
 
 bool add_health(const void* registry, uint8_t* comp, int32_t delta) {
-    if (!E.attr_add) return false;
-    __try {
-        E.attr_add(comp, registry, delta, kAttrHealth);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return gf::combat::attrAdd::call(E.owner, comp, registry, delta, kAttrHealth).ok();
 }
 
 bool attr_lookup(const void* registry, uint32_t id, uint32_t* root, uint16_t* slot) {
-    if (!registry || !E.attr_find || E.attr_min < 0) return false;
-    __try {
-        AttrFindResult r{};
-        E.attr_find(&r, id, registry);
-        if (r.err || !r.info) return false;
-        *root = *reinterpret_cast<const uint32_t*>(r.info);
-        *slot = *reinterpret_cast<const uint16_t*>(r.info + E.attr_slot);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    if (!registry || E.attr_min < 0) return false;
+    AttrFindResult r{};
+    if (!gf::items::attrFind::call(E.owner, &r, id, const_cast<void*>(registry)).ok() || r.err || !r.info) return false;
+    return read_attr_desc(r.info, root, slot);
 }
 
 bool attr_values(const uint8_t* comp, uint64_t size, uint32_t root, int32_t** values, uint8_t* count) {
@@ -112,25 +124,14 @@ bool read_i32(const int32_t* p, int32_t* out) {
 }
 
 bool attr_add_id(const void* registry, uint8_t* comp, int32_t delta, uint32_t id) {
-    if (!E.attr_add) return false;
-    __try {
-        E.attr_add(comp, registry, delta, id);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return gf::combat::attrAdd::call(E.owner, comp, registry, delta, id).ok();
 }
 
 bool transform(uintptr_t world, uint32_t entity, WorldTransform* out) {
-    if (!world || !E.get_transform || !entity || !E.transform_ok) return false;
-    __try {
-        const WorldTransform* t = E.get_transform(world, entity);
-        if (!t) return false;
-        *out = *t;
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    if (!world || !entity || !E.transform_ok) return false;
+    const auto r = gf::world::getEntityTransform::call(E.owner, reinterpret_cast<void*>(world), entity);
+    if (!r.ok() || !r.value) return false;
+    return copy_bytes(out, r.value, sizeof(WorldTransform));
 }
 
 bool actor_states(uintptr_t world, uint32_t entity, ActorStates* out, bool* has_actor) {
@@ -176,21 +177,15 @@ bool actor_dead_after_check(uintptr_t world, uint32_t entity, int32_t health, bo
 }
 
 uint8_t* alloc_hit(void* impact_system) {
-    if (!impact_system || !E.alloc_hit) return nullptr;
-    __try {
-        return E.alloc_hit(impact_system, 0);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return nullptr;
-    }
+    if (!impact_system) return nullptr;
+    const auto r = gf::combat::allocPendingHit::call(E.owner, impact_system, 0);
+    return r.ok() ? static_cast<uint8_t*>(r.value) : nullptr;
 }
 
 bool already_hit(void* impact_system, uint32_t impact_id, uint32_t target) {
-    if (!impact_system || !E.already_hit || !target) return false;
-    __try {
-        return E.already_hit(impact_system, impact_id, target);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    if (!impact_system || !target) return false;
+    const auto r = gf::combat::alreadyHit::call(E.owner, impact_system, impact_id, target);
+    return r.ok() && r.value;
 }
 
 bool read_u8(const void* p, uint8_t* out) {

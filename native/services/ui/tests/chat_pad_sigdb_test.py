@@ -35,21 +35,21 @@ assert '{chatui/TextInputState:rel32}' in pattern and not re.search(r'\{chatui/[
     'TextInputFocus checks TextInputState and captures no layout value (no new compiled-in or voted game value)'
 
 code = (root / 'native/services/ui/chat_input_probe.cpp').read_text()
-assert code.count('"chatui/TextInputFocus"') == 1
+assert code.count('textInputFocus::is_resolved') == 1
+assert code.count('textInputFocus::call') == 1
 install = code[code.index('static void install_pad('):]
 install = install[:install.index('\n}\n')]
-assert '"chat.ui.padkeyboard"' in install and 'symbol("chatui/TextInputFocus", &g_focus_fn)' in install, \
+assert '"chat.ui.padkeyboard"' in install and 'gf::chat::textInputFocus::is_resolved(gf_api)' in install, \
     'TextInputFocus is resolved only together with its feature'
 assert code.count('game_focus(') == 2, 'one definition, one call'
 assert 'if (!game_focus(widget, label))' in code[code.index('void pad_keyboard('):]
-hook = code[code.index('void* __fastcall hk_input('):]
+hook = code[code.index('void on_input_before('):]
 hook = hook[:hook.index('\n}\n')]
-assert 'if (scoped && g_pad_keyboard_on.load(std::memory_order_relaxed)) pad_keyboard(widget, label, hud);' in hook
+assert 'if (scoped && g_pad_keyboard_on.load(std::memory_order_relaxed)) pad_keyboard(ev.widget, ev.label, hud);' in hook
+assert 'textInputProcess::before(gf_api, g_owner, &on_input_before' in code, 'asked before the game processes the field'
 body = code[code.index('void pad_keyboard('):]
 assert body.index('g_keys.take_keyboard()') < body.index('game_focus('), 'one request per accepted press, focused field only'
 assert body.index('editing(game_state(widget))') < body.index('g_keys.take_keyboard()'), 'the focused field takes it'
-
-assert hook.index('pad_keyboard(widget, label, hud)') < hook.index('g_input.call<'), 'asked before the game processes the field'
 input_cpp = (root / 'native/services/ui/input.cpp').read_text()
 assert 'captured ? nullptr : g_chat_pad.load(' in input_cpp and \
     'keys_dispatch_to(k, KILN_UI_KEYS_PAD, controller, chat)' in input_cpp, \

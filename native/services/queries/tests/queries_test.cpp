@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "../queries.cpp"
-#include "kiln_hook.hpp"
+#include "services/game_functions_core.h"
 
 // Both production service translation units are linked; only the game-memory and game-call leaves are fake.
 #include "../path_core.h"
@@ -301,10 +301,11 @@ static std::map<std::string, int64_t> path_constants;
 static KilnResult find_result = KILN_OK, position_result = KILN_OK;
 static const uintptr_t kMinimum = 0x500000;
 static KilnWorldApi service_world{};
-// water (since 0.2.0-dev.32.14): its server-pointer constant only when a test sets it; kiln.hooks for its update hook
+// water (since 0.2.0-dev.32.14): its server-pointer constant only when a test sets it; kiln.gate.functions for its update hook
 static int64_t water_sim = -1;
-static KilnHooksApi fake_hooks{};
-static void* water_hook_fn = nullptr;
+static std::unique_ptr<kiln::gate::GameFunctionsCore> g_gf;
+static std::vector<kiln::gate::functions::ScopedFake> g_fakes;
+static bool water_hook_installed = false;
 static uintptr_t water_hook_target = 0;
 static int water_update_calls = 0, water_calls = 0;
 static double water_surface = 0;
@@ -335,79 +336,99 @@ static void write_seen(void* resource, const int64_t* position) {
     }
 }
 namespace kq {
-bool seh_path_defaults(uintptr_t, void*) { ++game_calls; return false; }
-bool seh_path_create(uintptr_t, void*, uint32_t*, const void*) { ++game_calls; return false; }
-bool seh_path_result(uintptr_t, void*, void*, uint32_t, bool*) { ++game_calls; return false; }
-bool seh_path_destroy(uintptr_t, void*, uint32_t, uint32_t, bool*) { ++game_calls; return false; }
 bool seh_copy(uintptr_t address, void* out, size_t n) { return fake_read(address, out, n); }
-// the shroud sampler (kiln#142 G2; tests/ground_test.cpp drives it): never reached here, its constants are not given
-bool seh_fog(uintptr_t, void*, const void*, const int64_t*, unsigned long*) { ++game_calls; return false; }
-// the game's in-water test over a flat surface at water_surface metres
-bool seh_water(uintptr_t fn, void* resource, const int64_t* position, uint8_t* inside, unsigned long* code) {
-    if (fn == 0x640000) {  // InArea, the same shape as the in-water test
+}
+
+static void fake_update(void*, void*);
+
+static void install_gf_fakes() {
+    namespace gf = kiln::gate::functions;
+    const auto* t = g_gf->table();
+    g_fakes.push_back(gf::queries::pathQueryDefaults::set_fake(t, [](void*) -> gf::CallResult<void*> {
+        ++game_calls;
+        return {KILN_GF_ERR_FAULTED, nullptr};
+    }));
+    g_fakes.push_back(gf::queries::createPathQuery::set_fake(t, [](void*, void*, const void*) -> gf::CallResult<void*> {
+        ++game_calls;
+        return {KILN_GF_ERR_FAULTED, nullptr};
+    }));
+    g_fakes.push_back(gf::queries::getPathQueryResult::set_fake(t, [](void*, void*, uint32_t, bool) -> gf::CallResult<bool> {
+        ++game_calls;
+        return {KILN_GF_ERR_FAULTED, false};
+    }));
+    g_fakes.push_back(gf::queries::destroyPathQuery::set_fake(t, [](void*, uint32_t, uint32_t) -> gf::CallResult<bool> {
+        ++game_calls;
+        return {KILN_GF_ERR_FAULTED, false};
+    }));
+    g_fakes.push_back(gf::queries::fogSample::set_fake(t, [](void*, const void*, const void*) -> KilnResult {
+        ++game_calls;
+        return KILN_GF_ERR_FAULTED;
+    }));
+    g_fakes.push_back(gf::queries::waterServerUpdate::set_fake(t, [](void* server, void* arg) {
+        fake_update(server, arg);
+    }));
+    g_fakes.push_back(gf::queries::waterInside::set_fake(t, [](void* resource, const void* pos) -> gf::CallResult<uint8_t> {
+        ++water_calls;
+        water_resource_seen = reinterpret_cast<uintptr_t>(resource);
+        if (water_fault) return {KILN_GF_ERR_FAULTED, 0};
+        const auto* position = static_cast<const int64_t*>(pos);
+        return {KILN_OK, static_cast<uint8_t>(static_cast<double>(position[1]) / 4294967296.0 < water_surface)};
+    }));
+    g_fakes.push_back(gf::queries::waterInArea::set_fake(t, [](void* resource, const void* pos) -> gf::CallResult<uint8_t> {
         ++in_area_calls;
-        write_seen(resource, position);
-        if (write_fault) { *code = 0xc0000005; return false; }
-        *inside = in_area_answer;
-        return true;
-    }
-    CHECK(fn == 0x600000);
-    ++water_calls;
-    water_resource_seen = reinterpret_cast<uintptr_t>(resource);
-    if (water_fault) { *code = 0xc0000005; return false; }
-    *inside = static_cast<double>(position[1]) / 4294967296.0 < water_surface;
-    return true;
-}
-// the game's water writes (since 0.2.0-dev.32.17): each records what it was given
-bool seh_water_add(uintptr_t fn, void* resource, const int64_t* position, uint32_t units, float radius, uint8_t sphere, void* result,
-                   unsigned long* code) {
-    CHECK(fn == 0x610000 && (reinterpret_cast<uintptr_t>(result) & 15) == 0);
-    ++add_calls;
-    write_seen(resource, position);
-    last_units = units, last_radius = radius, last_sphere = sphere;
-    if (write_fault) { *code = 0xc0000005; return false; }
-    auto* r = static_cast<unsigned char*>(result);
-    std::memset(r, 0xcd, 12);  // the game writes 8 bytes at +0 and the added count at +8
-    r[0] = add_error;
-    std::memcpy(r + 8, &add_added, sizeof add_added);
-    return true;
-}
-bool seh_water_remove(uintptr_t fn, void* resource, const int64_t* position, uint32_t units, float radius, uint32_t* removed,
-                      unsigned long* code) {
-    CHECK(fn == 0x620000);
-    ++remove_calls;
-    write_seen(resource, position);
-    last_units = units, last_radius = radius;
-    if (write_fault) { *code = 0xc0000005; return false; }
-    *removed = remove_answer;
-    return true;
-}
-bool seh_water_clear(uintptr_t fn, void* resource, const float* box, unsigned long* code) {
-    CHECK(fn == 0x630000 && (reinterpret_cast<uintptr_t>(box) & 15) == 0);
-    ++clear_calls;
-    write_seen(resource, nullptr);
-    std::memcpy(last_box, box, sizeof last_box);
-    if (write_fault) { *code = 0xc0000005; return false; }
-    return true;
-}
-bool seh_ray(uintptr_t fn, void* out, uintptr_t grid, const float* from, const float* to, const uint8_t* options, unsigned long* code) {
-    CHECK(fn == 0x600000 && grid == kGrid);
-    CHECK((reinterpret_cast<uintptr_t>(out) & 15) == 0);
-    CHECK((reinterpret_cast<uintptr_t>(from) & 15) == 0 && (reinterpret_cast<uintptr_t>(to) & 15) == 0);
-    CHECK(from[3] == 0 && to[3] == 0);
-    CHECK(options[0] == 0 && options[1] == 0 && options[2] == 1 && options[3] == 1);
-    ++game_calls;
-    if (game_reenter) {
-        KilnQueryRayRequest r{sizeof r, 0, {1, 10, 1}, {2, 10, 1}};
-        KilnQueryRayResult answer{};
-        answer.size = sizeof answer;
-        CHECK(t_ray_voxels(&r, &answer) == KILN_OK && !answer.ok);
-        CHECK(std::string(answer.reason.ptr, answer.reason.len) == "ReentrantQuery");
-    }
-    if (game_fault) { *code = 0xc0000005; return false; }
-    hit(static_cast<unsigned char*>(out), true, false, false);
-    return true;
-}
+        write_seen(resource, static_cast<const int64_t*>(pos));
+        if (write_fault) return {KILN_GF_ERR_FAULTED, 0};
+        return {KILN_OK, static_cast<uint8_t>(in_area_answer ? 1 : 0)};
+    }));
+    g_fakes.push_back(gf::queries::waterAdd::set_fake(t, [](void* result, void* resource, const void* pos, uint32_t units, float radius, uint8_t sphere) -> gf::CallResult<void*> {
+        CHECK((reinterpret_cast<uintptr_t>(result) & 15) == 0);
+        ++add_calls;
+        write_seen(resource, static_cast<const int64_t*>(pos));
+        last_units = units, last_radius = radius, last_sphere = sphere;
+        if (write_fault) return {KILN_GF_ERR_FAULTED, nullptr};
+        auto* r = static_cast<unsigned char*>(result);
+        std::memset(r, 0xcd, 12);  // the game writes 8 bytes at +0 and the added count at +8
+        r[0] = add_error;
+        std::memcpy(r + 8, &add_added, sizeof add_added);
+        return {KILN_OK, result};
+    }));
+    g_fakes.push_back(gf::queries::waterRemove::set_fake(t, [](void* resource, const void* pos, uint32_t units, float radius) -> gf::CallResult<uint32_t> {
+        ++remove_calls;
+        write_seen(resource, static_cast<const int64_t*>(pos));
+        last_units = units, last_radius = radius;
+        if (write_fault) return {KILN_GF_ERR_FAULTED, 0};
+        return {KILN_OK, remove_answer};
+    }));
+    g_fakes.push_back(gf::queries::waterClearBox::set_fake(t, [](void* resource, const void* box_ptr) -> KilnResult {
+        const auto* box = static_cast<const float*>(box_ptr);
+        CHECK((reinterpret_cast<uintptr_t>(box) & 15) == 0);
+        ++clear_calls;
+        write_seen(resource, nullptr);
+        std::memcpy(last_box, box, sizeof last_box);
+        if (write_fault) return KILN_GF_ERR_FAULTED;
+        return KILN_OK;
+    }));
+    g_fakes.push_back(gf::queries::voxelRay::set_fake(t, [](void* out, void* grid, const void* from_ptr, const void* to_ptr, const void* opt_ptr) -> gf::CallResult<void*> {
+        const auto* from = static_cast<const float*>(from_ptr);
+        const auto* to = static_cast<const float*>(to_ptr);
+        const auto* options = static_cast<const uint8_t*>(opt_ptr);
+        CHECK(reinterpret_cast<uintptr_t>(grid) == kGrid);
+        CHECK((reinterpret_cast<uintptr_t>(out) & 15) == 0);
+        CHECK((reinterpret_cast<uintptr_t>(from) & 15) == 0 && (reinterpret_cast<uintptr_t>(to) & 15) == 0);
+        CHECK(from[3] == 0 && to[3] == 0);
+        CHECK(options[0] == 0 && options[1] == 0 && options[2] == 1 && options[3] == 1);
+        ++game_calls;
+        if (game_reenter) {
+            KilnQueryRayRequest r{sizeof r, 0, {1, 10, 1}, {2, 10, 1}};
+            KilnQueryRayResult answer{};
+            answer.size = sizeof answer;
+            CHECK(t_ray_voxels(&r, &answer) == KILN_OK && !answer.ok);
+            CHECK(std::string(answer.reason.ptr, answer.reason.len) == "ReentrantQuery");
+        }
+        if (game_fault) return {KILN_GF_ERR_FAULTED, nullptr};
+        hit(static_cast<unsigned char*>(out), true, false, false);
+        return {KILN_OK, out};
+    }));
 }
 
 // kiln.internal.gate as kiln.queries sees it: frame_charge counted here, answering gate_answer (the _by entries' charge)
@@ -516,11 +537,39 @@ static void service_start(uint32_t minimum) {
     service_api.service = [](KilnStr name, uint32_t) -> const void* {
         const std::string n(name.ptr, name.len);
         if (n == KILN_GATE_INTERNAL_SERVICE) return &fake_gate;
-        if (n == KILN_HOOKS_SERVICE) return &fake_hooks;
+        if (n == KILN_GATE_FUNCTIONS_SERVICE) return g_gf ? g_gf->table() : nullptr;
         return n == KILN_CAPS_SERVICE ? static_cast<const void*>(&service_caps) : &service_world;
     };
     service_api.subscribe_world = [](KilnOwner, KilnWorldEventFn, void*, KilnHandle*) -> KilnResult { return KILN_OK; };
     service_api.register_service = [](KilnOwner, KilnStr, const void*) -> KilnResult { return KILN_OK; };
+    g_fakes.clear();
+    g_gf.reset();
+    kiln::gate::GameFunctionsEnv env{};
+    env.side = KILN_SIDE_SERVER;
+    env.resolve_symbol = [](void*, std::string_view name, uintptr_t* out) -> bool {
+        const std::string key(name);
+        if (key.starts_with("queries/Water") && key != "queries/WaterServerUpdate" && key != "queries/WaterInside") {
+            const auto it = write_symbols.find(key);
+            if (it == write_symbols.end()) return false;
+            *out = it->second;
+            return true;
+        }
+        *out = 0x600000;
+        return true;
+    };
+    env.feature_on = [](void*, std::string_view cap) -> bool {
+        const std::string key(cap);
+        return key != service_feature_off && (key != "queries.path" || path_feature_enabled) &&
+               key != "queries.playable_bounds" && key != "queries.shroud";
+    };
+    env.install_entry_hook = [](void*, uint32_t, uintptr_t target, uint32_t, uint32_t, bool, KilnTypedFn, void*, KilnHandle* out) -> KilnResult {
+        water_hook_installed = true;
+        water_hook_target = target;
+        *out = 77;
+        return KILN_OK;
+    };
+    g_gf = std::make_unique<kiln::gate::GameFunctionsCore>(env);
+    install_gf_fakes();
     KilnPluginInfo info{};
     info.size = sizeof info;
     CHECK(kiln_plugin_main(&service_api, 1, &info) == KILN_OK);
@@ -660,10 +709,6 @@ static std::vector<RawPoint> route(std::initializer_list<std::array<float, 3>> p
     for (auto& p : pts) v.push_back(RawPoint{p[0], p[1], p[2], move, {}});
     return v;
 }
-
-// RawHook states deliberately live for the process (kiln_hook.hpp); this fixture installs synthetic water hooks.
-// Match the creature PreferTarget fixture: suppress only those standing hook allocations, not other leaks.
-extern "C" const char* __lsan_default_suppressions() { return "leak:kiln::RawHook::install\n"; }
 
 static void test_path_classify() {
     const double target[3] = {10, 0, 0};
@@ -1077,18 +1122,8 @@ static void fake_update(void*, void*) {
 }
 
 static void water_start(int64_t sim) {
-    fake_hooks = {};
-    fake_hooks.header = {sizeof fake_hooks, 2};
-    fake_hooks.raw_detour = [](KilnOwner, uintptr_t target, const KilnHookOrder*, void* fn, void** original, KilnHandle* out) -> KilnResult {
-        water_hook_target = target;
-        water_hook_fn = fn;
-        *original = reinterpret_cast<void*>(&fake_update);
-        *out = 77;
-        return KILN_OK;
-    };
-    fake_hooks.revoke = [](KilnHandle) -> KilnResult { return KILN_OK; };
-    fake_hooks.caller = [](KilnHandle) -> uintptr_t { return 0; };
-    water_hook_fn = nullptr;
+    water_hook_installed = false;
+    water_hook_target = 0;
     water_update_calls = water_calls = 0;
     water_fault = water_reenter = false;
     water_surface = 11.3;
@@ -1098,15 +1133,17 @@ static void water_start(int64_t sim) {
     g_mem[kServer].assign(0x200, 0);
     poke<uintptr_t>(kServer, 0x1a8, kResource);
 }
-static void update_once() { reinterpret_cast<WaterUpdateFn>(water_hook_fn)(reinterpret_cast<void*>(kServer), nullptr); }
+static void update_once() {
+    (void)kiln::gate::functions::queries::waterServerUpdate::invoke_for_test(reinterpret_cast<void*>(kServer), nullptr);
+}
 
 static void test_water() {
     // the constant did not resolve: water is off, the game untouched
     water_start(-1);
-    CHECK(water_hook_fn == nullptr);
+    CHECK(!water_hook_installed);
     water(10, 4, KILN_ERR_UNAVAILABLE);
     water_start(0x1a8);
-    CHECK(water_hook_fn != nullptr && water_hook_target == 0x600000);
+    CHECK(water_hook_installed && water_hook_target == 0x600000);
     // the arguments are checked first, then the thread
     water(NAN, 1, KILN_ERR_INVALID_ARGUMENT);
     water(10, -1, KILN_ERR_INVALID_ARGUMENT);
@@ -1282,7 +1319,7 @@ static void test_water_writes() {
 
     // ---- the writes without the reader: the update's hook still goes in ---------------------------------------------------
     write_start(true, "queries.water");
-    CHECK(water_hook_fn != nullptr);
+    CHECK(water_hook_installed);
     water(10, 0, KILN_ERR_UNAVAILABLE);
     update_once();
     auto r = add(10, 20, 30, 1, 256, KILN_OK);
@@ -1463,6 +1500,9 @@ int main() {
     test_legacy_poll_point_contract();
     test_water();
     test_water_writes();
+    g_fakes.clear();
+    kiln::gate::functions::bind(nullptr);
+    g_gf.reset();
     std::printf("queries-test: PASS (%d checks)\n", g_checks);
     return 0;
 }

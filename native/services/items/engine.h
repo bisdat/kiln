@@ -42,107 +42,28 @@ struct OptF32 {
 };
 static_assert(sizeof(Result12) == 12 && sizeof(OptU32) == 8 && sizeof(OptU8) == 2 && sizeof(OptF32) == 8);
 
-using TxCtorFn = void*(__fastcall*)(void* tx);
-using TxInitFn = void(__fastcall*)(void* tx, const void* setup);
-using TxFn = void(__fastcall*)(void* tx);
-using AddItemsFn = Result12*(__fastcall*)(Result12* out, void* tx, uint32_t owner, uint64_t slot, uint32_t item,
-                                          uint32_t count, OptU32* level, OptU8* rarity, OptF32* fuel);
-using RemoveItemsFn = Result12*(__fastcall*)(Result12* out, void* tx, uint32_t owner, uint32_t item, uint64_t slot,
-                                             uint32_t count);
-// The output half of applyRecipe: 0 ok, 2 no room, 4 requirements not met, 5 props missing (docs/re/items.md section 10).
-using RecipeApplyFn = uint32_t(__fastcall*)(void* tx, const void* recipe, const void* inputs, uint64_t props,
-                                            const void* station, const uint32_t* workshop, uint32_t owner, int32_t count);
-using RecipeFindFn = void*(__fastcall*)(uint32_t id, void* registry);
-using ReadOtherFn = PtrSize*(__fastcall*)(PtrSize* out, void* storage, uint64_t accessor, uint32_t entity);
-using JobStorageFn = void*(__fastcall*)(void* job);
-using ItemFindFn = void*(__fastcall*)(uint32_t id, void* registry);
-using GuidToIdFn = uint32_t(__fastcall*)(const void* guid);
-using ComponentMapFindFn = uint16_t*(__fastcall*)(void* map, const uint32_t* hash);
-using GetComponentFn = PtrSize*(__fastcall*)(PtrSize* out, uintptr_t world, uint32_t hash, uint32_t entity);
-using RegisterProgramFn = uint8_t(__fastcall*)(uintptr_t world, void* desc, uint8_t disabled);
-using RegisterAllFn = void(__fastcall*)(uintptr_t world);
-using IterBeginFn = void(__fastcall*)(void* ctx, uint64_t* iter, uint32_t size);
-// Tracked writes (docs/re/items.md section 12): WriteOther returns another entity's component like ReadOther and marks
-// it written in the job's tracker (replication and the save); the job's tracker and the flag come from two getters.
-using WriteOtherFn = PtrSize*(__fastcall*)(PtrSize* out, void* storage, void* tracker, uint64_t accessor,
-                                           uint32_t entity, uint8_t flag);
-using JobTrackerFn = void*(__fastcall*)(void* job);
-using JobWriteFlagFn = uint8_t(__fastcall*)(void* ctx);
 struct AttrRef {  // {u8 error (0 = found); u32 0; const AttributeDesc*}
     uint8_t error;
     uint8_t pad[3];
     uint32_t zero;
     const uint8_t* desc;  // +0 u32 attribute group (= the component's first u32), +0xC u16 index into its values
 };
-using AttrFindFn = AttrRef*(__fastcall*)(AttrRef* out, uint32_t attribute, void* registry);
-using AttrChangedFn = void(__fastcall*)(void* component, void* registry);  // re-runs the attribute's formulas (clamps)
-// The game's slot transfer (EMF "moveStack", shroudlink `transfer`; docs/re/items.md section 13): moves a stack
-// (mode 0), half of it (1) or one item (2) from slot `src` to slot `dst` (InventorySlotId packed into a register: entity
-// | index << 32) inside the transaction, item entity and all; Result12.value = items moved.
-using SlotTransferFn = Result12*(__fastcall*)(Result12* out, void* tx, uint64_t dst, uint64_t src, int32_t mode);
-// Quick stack (a player's R key; once per chest for a Quick Stack Station) and move all: shroudlink's `quick_stack` /
-// `move_all` hook points. Both run on the game's transaction `tx`.
-using QuickStackFn = Result12*(__fastcall*)(Result12* out, void* tx, uint32_t to, uint32_t from, void* feedback);
-using MoveAllFn = Result12*(__fastcall*)(Result12* out, void* tx, uint32_t from, uint32_t to, uint32_t mode, uint8_t flag);
-// The game's equip and unequip (v5, docs/re/items.md section 16): (out, tx, InventorySlotId, keen::EquipmentSlot). The
-// player is the running program's current entity (ProgramContext + 8), not an argument.
-using EquipFn = Result12*(__fastcall*)(Result12* out, void* tx, uint64_t slot, uint8_t equipment_slot);
 
-// The selection half of EquipItem, queues op7; it never moves the stack or commits (docs/re/items.md section 21).
-using SelectEquipmentFn = Result12*(__fastcall*)(Result12*, void* tx, uint8_t remove, uint32_t player,
-                                                 const void* selection, uint8_t slot, uint64_t cell, const void* info, uint32_t pide);
-// EquipItem's first decision (docs/re/items.md section 22): the inventory link category an item of this ItemInfo's
-// EquipmentSlotType is equipped in. 4 (Generic) = selected in place where it lies, 2 (Equipment) = moved to an
-// equipment page, 0 = not equippable. A pure leaf: it reads ItemInfo+0x104 and a jump table.
-using EquipLocationKindFn = uint8_t(__fastcall*)(const void* info);
-
-// ---- what the service resolved at boot ----
+// ---- what the service resolved at boot (all game functions and taps route through kiln.gate.functions) ----
 struct Engine {
-    TxCtorFn tx_ctor = nullptr;
-    TxInitFn tx_init = nullptr;
-    AddItemsFn add_items = nullptr;
-    RemoveItemsFn remove_items = nullptr;
-    RecipeApplyFn recipe_apply = nullptr;  // optional: feature items.recipe
-    RecipeFindFn recipe_find = nullptr;
     RecipeLayout recipe_layout{};  // GiveRecipeResult only; never a shared transaction dependency
-    TxFn commit = nullptr, rollback = nullptr, free_arrays = nullptr;
-    ReadOtherFn read_other = nullptr;
-    JobStorageFn job_storage = nullptr;
-    ItemFindFn item_find = nullptr;
-    GuidToIdFn guid_to_id = nullptr;
-    ComponentMapFindFn component_map_find = nullptr;
-    GetComponentFn get_component = nullptr;
-    RegisterProgramFn register_program = nullptr;
-    RegisterAllFn register_all = nullptr;
-    IterBeginFn iter_begin = nullptr;
-    WriteOtherFn write_other = nullptr;      // feature items.fuel
-    JobTrackerFn job_tracker = nullptr;
-    JobWriteFlagFn job_write_flag = nullptr;
-    AttrFindFn attr_find = nullptr;
-    bool wear_ok = false;  // wear.h's facts resolved on an approved build (items.tool_wear_debit)
-    AttrChangedFn attr_changed = nullptr;
-    SlotTransferFn slot_transfer = nullptr;  // feature items.move
-    QuickStackFn quick_stack = nullptr;      // features items.move (quick stack by a mod), items.transfer (hook)
-    MoveAllFn move_all = nullptr;
-    uintptr_t area_deposit = 0;        // feature items.transfer: only checked, never called or hooked
-    // feature items.transfer.sort (EMBER #1): three sites in the game's sort (gameplay/InventorySort) where kiln.items
-    // keeps the stacks of transfer keep rules in place; frame offsets (from rbp) of its transaction and page array, and
-    // the program context word holding PlayerInput (r14 + sort_input; the target at + sort_target)
-    uintptr_t sort_ready = 0, sort_take = 0, sort_take_next = 0, sort_put = 0;
+    bool recipe_ok = false;        // optional: feature items.recipe (items.recipeApply + content.recipeFind + layout)
+    bool wear_ok = false;          // wear.h's facts resolved on an approved build (items.tool_wear_debit)
+    // feature items.transfer.sort (EMBER #1): branch target for items/SortTake skip, frame offsets (from rbp) of its
+    // transaction and page array, and the program context word holding PlayerInput (r14 + sort_input; target at + sort_target)
+    uintptr_t sort_take_next = 0;
     int64_t sort_tx = 0, sort_pages = 0, sort_input = 0, sort_target = 0;
     bool sort_ok = false;
-    uintptr_t set_string = 0;          // feature items.names
-    uintptr_t add_component = 0;       // features items.names (the lab's self-test) and items.rename: the rename handler's AddComponent
-    uintptr_t write_component_tick = 0;  // feature items.rename: the rename handler's tracked write (WriteOther, the world's tracker)
-    // items/EquipItem is invoked through kiln::gate::functions::items::equipItem (kiln.gate.functions).
-    EquipFn unequip_item = nullptr;    // feature items.equip (v5)
-    SelectEquipmentFn select_equipment = nullptr;
     bool give_equip_ok = false;
     // feature items.give_equip.instance_ammo (#139): instance-backed Arrow/Spell/FishingBait (eternal spells) given in
-    // place. Needs give_equip_ok, the game's EquipLocationKind and the in-place equip/unequip/commit probes.
-    EquipLocationKindFn equip_location_kind = nullptr;
+    // place. Needs give_equip_ok, items.equipLocationKind and the in-place equip/unequip/commit probes.
     bool give_equip_instance_ammo_ok = false;
-    // #186: Equip(..., KILN_ITEMS_EQUIP_IN_PLACE) selects kind-4 items in place using SelectEquipment and EquipLocationKind.
+    // #186: Equip(..., KILN_ITEMS_EQUIP_IN_PLACE) selects kind-4 items in place using items.selectEquipment and items.equipLocationKind.
     bool equip_in_place_ok = false;
     // feature items.equip_sets (v6): the commit's own rollback conditions, captured from InventoryCommit's first bytes
     // (sigdb @items/CommitGuards): flags byte (bit 0x40 = roll back), the InventoryEmptyState accessor's slot, the touched
@@ -201,8 +122,7 @@ struct Engine {
     bool sets_ok = false;       // feature items.equip_sets: equip plus the commit's guards (v6; also needs kiln.decisions)
 };
 extern Engine E;
-// After resolve(): blank the game functions a feature that is off must never call. items.move off drops the slot transfer
-// only; quick stack and move all stay while items.transfer can still hook them, and go only when both features are off.
+// Validates feature/flag consistency after resolve().
 void gate_features();
 
 // ---- fixed layouts (types.json + disassembly of this build; see docs/re/items.md) ----
@@ -366,7 +286,7 @@ bool read_pages(const Access& a, KilnEntity e, PageSet* out, bool* initialized);
 // accessors of `a` and `entity` as its operator, no flags (the caller commits or rolls back, then frees its arrays);
 // and whether every op queued on it takes a plain stack (op 1 without an item entity). Not guarded: call them inside
 // the caller's structured-exception guard.
-void tx_begin(const Access& a, KilnEntity entity, uint8_t* tx);
+bool tx_begin(const Access& a, KilnEntity entity, uint8_t* tx, bool* faulted = nullptr);
 bool tx_takes_plain_only(const uint8_t* tx);
 // InventorySetup's flags byte (kSetupFlags) through the accessors of `a`. False: no setup (or a fault).
 bool setup_flags(const Access& a, KilnEntity e, uint8_t* flags);

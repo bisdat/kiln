@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // gate: binder net (channel 12 of the game's connections, the Gameplay Ready gate, withholding from replication; the
 // Gate's own channel kiln:gate rides it, DESIGN 2.6, 8.1 G1b)
+// gate: raw-function epilogue jump target net/SessionReceiveExit for session receive budget
 // kiln.net: Kiln frames between clients and the server over game channel 12 (docs/re/network.md,
 // native/core/abi/services/kiln_net.h).
 //
@@ -56,9 +57,8 @@
 #include "outbound.h"
 #include "kiln_api.h"
 #include "lab.h"
+#include "game_functions/net.g.h"
 #include "nlohmann/json.hpp"
-#include "kiln_hook.hpp"
-#include "safetyhook.hpp"  // safetyhook::Context: the mid handlers' register view
 #include "services/kiln_assets.h"
 #include "services/kiln_net.h"
 #include "services/kiln_net_holds.h"
@@ -72,8 +72,9 @@
 
 namespace {
 
-using knet::F;
+namespace gf = kiln::gate::functions;
 using knet::L;
+using knet::R;
 
 const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
@@ -85,17 +86,34 @@ int g_gs_register = 13;
 bool g_world_api = false;  // KilnApi has the client-support functions (subscribe_world_tick, ...)
 std::atomic<bool> g_client_faulted{false};
 
-kiln::MidHook2 g_after_sync;
-kiln::RawHook g_client_recv;
-kiln::RawHook g_machine_login;   // server role: Gameplay Ready (net/MachineLogin)
-kiln::RawHook g_enqueue;         // server role: an entity queued for a player (net/ReplicationEnqueue)
-kiln::MidHook2 g_client_ready;       // client role: right before the game sends Gameplay Ready (net/ClientGameplayReady)
-kiln::MidHook2 g_create_guard;       // client role: the create path's use of its template lookup (net/CreateTemplateCall)
-kiln::MidHook2 g_create_miss;        // client role: the game's own branch for a template it lacks (net/CreateTemplateMiss)
-// The game's machine loops read channel 12 too and free what they find (no handler): Kiln reads it there instead
-// (session_io.h take_at_game_read, docs/re/network.md "The game's loops read channel 12 too").
-kiln::MidHook2 g_client_take;        // client role: ClientReceive's machine-loop read call (net/ClientMachineRead)
-kiln::MidHook2 g_server_take;        // server role: ServerReceive's machine-loop read call (net/ServerMachineRead)
+struct NetSubs {
+    gf::Subscription after_sync;
+    gf::Subscription client_recv;
+    gf::Subscription machine_login;   // server role: Gameplay Ready (net/MachineLogin)
+    gf::Subscription enqueue;         // server role: an entity queued for a player (net/ReplicationEnqueue)
+    gf::Subscription client_ready;    // client role: right before the game sends Gameplay Ready (net/ClientGameplayReady)
+    gf::Subscription create_guard;    // client role: the create path's use of its template lookup (net/CreateTemplateCall)
+    gf::Subscription create_miss;     // client role: the game's own branch for a template it lacks (net/CreateTemplateMiss)
+    // The game's machine loops read channel 12 too and free what they find (no handler): Kiln reads it there instead
+    // (session_io.h take_at_game_read, docs/re/network.md "The game's loops read channel 12 too").
+    gf::Subscription client_take;     // client role: ClientReceive's machine-loop read call (net/ClientMachineRead)
+    gf::Subscription server_take;     // server role: ServerReceive's machine-loop read call (net/ServerMachineRead)
+    gf::Subscription recv_entry;      // net/SessionReceiveEntry: a call of the receive step begins (session thread)
+    gf::Subscription recv_next;       // net/SessionReceiveNext: the loop is about to take its next packet (session thread)
+};
+NetSubs& subs() {
+    static auto* s = new NetSubs;
+    return *s;
+}
+
+struct BoolGuard {
+    bool& flag;
+    bool prev;
+    explicit BoolGuard(bool& f) : flag(f), prev(f) { flag = true; }
+    ~BoolGuard() { flag = prev; }
+};
+thread_local bool tl_bypass_machine_login = false;
+thread_local bool tl_bypass_enqueue = false;
 std::atomic<uint64_t> g_taken_client{0}, g_taken_server{0};  // frames Kiln read at the game's read (the game freed them before)
 
 constexpr uint32_t kDefaultMaxFrame = 8000;  // channel 12 carries up to 8192 bytes per message
@@ -228,7 +246,6 @@ std::atomic<uint32_t> g_resend_slots{0};      // slots whose kept-back entities 
 std::atomic<uint64_t> g_withheld_total{0};
 uint32_t g_test_slots = 0;                    // lab_selftest: slots forced to withhold
 std::atomic<uint32_t> g_lab_kick_fail{0};     // lab_selftest KICK_FAIL: 1 the login failure fails, 2 the session kick too
-uintptr_t g_create_reader = 0, g_relevance_step = 0;  // lab_selftest only
 // What a player's replication job kept back. Touched only when an entity is really kept back or sent, or when a new
 // Kiln-only template exists that a cleared player hasn't acknowledged yet.
 struct KeptBack {
@@ -292,8 +309,6 @@ knet::Outbound g_out{kOutboxFrames, kRetryMs};
 knet::health::Watch g_health;
 knet::health::ReceiveBudget g_budget;
 bool g_have_pool = false;
-kiln::MidHook2 g_recv_entry;  // net/SessionReceiveEntry: a call of the receive step begins (session thread)
-kiln::MidHook2 g_recv_next;   // net/SessionReceiveNext: the loop is about to take its next packet (session thread)
 uintptr_t g_recv_exit = 0;    // net/SessionReceiveExit: the loop's own way out when no packet waits
 std::atomic<bool> g_budget_on{false};
 std::atomic<uint64_t> g_health_due_at{0};
@@ -564,12 +579,14 @@ void gate_pump(uintptr_t gs) {
             it = g_held.erase(it);
         }
     }
-    const auto game_login = g_machine_login ? g_machine_login.original<knet::MachineLoginFn>() : nullptr;
     for (KilnPeer peer : go) {
         if (peer & KILN_NET_PEER_LAB) {
             logf(KILN_LOG_INFO, "net: lab peer 0x%x passed the gate", peer);
-        } else if (!knet::machine_login(game_login, gs, peer, kLoginGameplayReady)) {
-            logf(KILN_LOG_ERROR, "net: processing the held Gameplay Ready of peer 0x%x faulted", peer);
+        } else {
+            BoolGuard bypass(tl_bypass_machine_login);
+            if (!subs().machine_login || !knet::machine_login(gs, peer, kLoginGameplayReady)) {
+                logf(KILN_LOG_ERROR, "net: processing the held Gameplay Ready of peer 0x%x faulted", peer);
+            }
         }
     }
     for (KilnPeer peer : refuse) {
@@ -585,12 +602,16 @@ void gate_pump(uintptr_t gs) {
     }
 }
 
-void __fastcall hk_machine_login(uintptr_t gs, uint32_t peer, const uint8_t* message) {
-    if (message && *message == kLoginGameplayReady && !is_local_machine(peer)) {
+void on_machine_login_before(gf::net::machineLogin::BeforeEvent& ev) {
+    if (tl_bypass_machine_login) return;
+    const auto* message = static_cast<const uint8_t*>(ev.message);
+    if (message && *message == kLoginGameplayReady && !is_local_machine(ev.peer)) {
         std::lock_guard<std::mutex> lk(g_mu);
-        if (!gate_admit_locked(peer)) return;
+        if (!gate_admit_locked(ev.peer)) {
+            ev.cancel();
+            return;
+        }
     }
-    g_machine_login.call<void>(gs, peer, message);
 }
 
 // `id`, or a parent of it, has a template the game doesn't ship. Lock-free: kiln.assets answers from its snapshot.
@@ -625,7 +646,11 @@ void resend_kept_back(uintptr_t storage, uintptr_t player, uint8_t slot) {
         uint8_t flags = 0;
         const uintptr_t state = knet::player_entity_state(player, id, &flags);
         if (!state || (flags & kStateInHeap) != 0 || keep(storage, slot, id)) continue;
-        g_enqueue.call<void>(storage, player, state, id, options);
+        {
+            BoolGuard bypass(tl_bypass_enqueue);
+            (void)gf::net::replicationEnqueue::call(g_owner, reinterpret_cast<void*>(storage), reinterpret_cast<void*>(player),
+                                                    reinterpret_cast<void*>(state), id, options);
+        }
         g_hold_sent.fetch_add(1, std::memory_order_relaxed);
     }
 }
@@ -717,7 +742,10 @@ bool keep(uintptr_t storage, uint8_t slot, uint32_t entity) {
 // For a cleared peer this is a few loads and the call while no Kiln-only template was added since its clear; after one
 // was, it looks up the entity's template until the peer is cleared again.
 // With a hold in the world, each push for any slot also walks the entity's parents in the hold table (keep()).
-void __fastcall hk_enqueue(uintptr_t storage, uintptr_t player, uintptr_t state, uint32_t entity, void* options) {
+void on_enqueue_before(gf::net::replicationEnqueue::BeforeEvent& ev) {
+    if (tl_bypass_enqueue) return;
+    const auto storage = reinterpret_cast<uintptr_t>(ev.storage);
+    const auto player = reinterpret_cast<uintptr_t>(ev.player);
     const uint32_t slots = g_withheld_slots.load(std::memory_order_acquire);
     const uint32_t cleared = g_cleared_slots.load(std::memory_order_relaxed);
     const uint32_t resend = g_resend_slots.load(std::memory_order_relaxed);
@@ -727,10 +755,12 @@ void __fastcall hk_enqueue(uintptr_t storage, uintptr_t player, uintptr_t state,
         if (slot < 32) {
             // What the job kept back goes out (keep() looks at each id again): a hold let go, or the slot cleared.
             if (((resend >> slot) & 1) != 0) resend_kept_back(storage, player, slot);
-            if (keep(storage, slot, entity)) return;
+            if (keep(storage, slot, ev.entity)) {
+                ev.cancel();
+                return;
+            }
         }
     }
-    g_enqueue.call<void>(storage, player, state, entity, options);
 }
 
 // Logs, from the tick thread, the first entity kept from a cleared player for a template added after its clear.
@@ -808,8 +838,8 @@ void drain_server(uintptr_t gs) {
     gate_pump(gs);
 }
 
-void hk_after_sync(safetyhook::Context& ctx) {
-    const uintptr_t gs = g_gs_register == 15 ? ctx.r15 : ctx.r13;
+void on_after_sync(const gf::net::serverReceive::tap_syncReturn::Event& ev) {
+    const uintptr_t gs = reinterpret_cast<uintptr_t>(g_gs_register == 15 ? ev.gameServerR15 : ev.gameServerR13);
     drain_server(gs);
 }
 
@@ -826,12 +856,14 @@ void note_taken(std::atomic<uint64_t>& count, int taken, const char* where) {
 // session, r8 the socket of channel r14 / 8, r9d the machine. Kiln's channel: Kiln reads what waits (into the inbox, as
 // its drain after SyncSockets does) and the game reads no socket, so nothing of Kiln's reaches the game's "invalid
 // machine message" free. Server thread, inside the game's loop: only the game's own read and free are called.
-void hk_server_take(safetyhook::Context& ctx) {
-    if (ctx.r14 != static_cast<uint64_t>(L.channel) * 8) return;
+void on_server_take(gf::net::serverReceive::tap_machineRead::ModifyEvent& ev) {
+    if (ev.channelOffset != static_cast<uint64_t>(L.channel) * 8) return;
     try {
-        DrainCtx dc{static_cast<KilnPeer>(ctx.r9 & 0xFFFFFFFFu)};
+        DrainCtx dc{static_cast<KilnPeer>(ev.machine)};
         int taken = 0;
-        ctx.r8 = knet::take_at_read(ctx.rdx, ctx.r8, true, &sink_server, &dc, &taken);
+        const uintptr_t next = knet::take_at_read(reinterpret_cast<uintptr_t>(ev.session),
+                                                  reinterpret_cast<uintptr_t>(ev.socket), true, &sink_server, &dc, &taken);
+        ev.socket = reinterpret_cast<void*>(next);
         note_taken(g_taken_server, taken, "server");
     } catch (...) {
         C.dropped.fetch_add(1, std::memory_order_relaxed);
@@ -854,9 +886,9 @@ double qpc_ms() {
     QueryPerformanceCounter(&c);
     return static_cast<double>(c.QuadPart) * 1000.0 / freq;
 }
-void hk_recv_entry(safetyhook::Context&) { g_budget.begin(qpc_ms()); }
-void hk_recv_next(safetyhook::Context& ctx) {
-    if (g_budget.next(qpc_ms())) ctx.rip = g_recv_exit;
+void on_recv_entry(const gf::net::sessionReceiveLoop::tap_entry::Event&) { g_budget.begin(qpc_ms()); }
+void on_recv_next(gf::net::sessionReceiveLoop::tap_next::ModifyEvent& ev) {
+    if (g_budget.next(qpc_ms())) ev.nextIp = reinterpret_cast<void*>(g_recv_exit);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1362,9 +1394,9 @@ void client_knock_on_time() {
 
 // The game is about to send Gameplay Ready (0x86d9f0; called until it has). The proof goes first, in this call, so a
 // slow load can't put Gameplay Ready ahead of it; the server reads channel 12 before the game's own channels.
-void hk_client_ready(safetyhook::Context& ctx) {
+void on_client_ready(const gf::net::clientGameplayReady::tap_entry::Event& ev) {
     if (g_client_faulted.load()) return;
-    const uintptr_t gc = ctx.rcx;
+    const auto gc = reinterpret_cast<uintptr_t>(ev.gameClient);
     try {
         uintptr_t session = 0, set = 0;
         const uintptr_t socket = knet::client_socket(gc, &session, &set);
@@ -1394,13 +1426,13 @@ std::string guid_text(const uint8_t g[16]) {
 // since client 27054636), or xmm6 at the call on client 26430625's reader (net/CreateTemplateMiss's first strategy pins
 // both: the load into xmm6 and nothing writing it before the call). Null where neither: the guard works without it, only
 // its log lines cannot name the template.
-const knet::TemplateGuid* create_guid(const safetyhook::Context& ctx, bool at_call, knet::TemplateGuid* out) {
+const knet::TemplateGuid* create_guid(uintptr_t rbp, const KilnXmm* xmm6, knet::TemplateGuid* out) {
     if (L.create_guid >= 0) {
-        std::memcpy(out->data(), reinterpret_cast<const void*>(ctx.rbp + L.create_guid), out->size());
+        std::memcpy(out->data(), reinterpret_cast<const void*>(rbp + L.create_guid), out->size());
         return out;
     }
-    if (at_call && g_guid_in_xmm6) {
-        std::memcpy(out->data(), ctx.xmm6.u8, out->size());
+    if (xmm6 && g_guid_in_xmm6) {
+        std::memcpy(out->data(), xmm6->bytes, out->size());
         return out;
     }
     return nullptr;
@@ -1414,7 +1446,7 @@ std::string guid_name(const knet::TemplateGuid* guid) {
 // kiln.content's "registered in the client world: TemplateInfo ..." line), once per template in this process: whether a
 // placed Kiln prop reached this client at all.
 std::set<std::array<uint8_t, 16>> g_kiln_created;
-void note_kiln_create(const safetyhook::Context& ctx, const knet::TemplateGuid& guid) {
+void note_kiln_create(uintptr_t rbp, void* template_info, const knet::TemplateGuid& guid) {
     const KilnAssetsApi* a = assets_api();
     if (!a) return;
     KilnAssetKey key{};
@@ -1424,7 +1456,7 @@ void note_kiln_create(const safetyhook::Context& ctx, const knet::TemplateGuid& 
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_kiln_created.size() >= 4096 || !g_kiln_created.insert(guid).second) return;
     logf(KILN_LOG_INFO, "net: this game creates entity %u of the Kiln template %s (TemplateInfo %p; first of that template)",
-         *reinterpret_cast<const uint32_t*>(ctx.rbp + L.create_entity), guid_text(key.guid).c_str(), reinterpret_cast<void*>(ctx.r14));
+         *reinterpret_cast<const uint32_t*>(rbp + L.create_entity), guid_text(key.guid).c_str(), template_info);
 }
 
 void tell_missing(const knet::TemplateGuid* guid, uint32_t entity) {
@@ -1435,56 +1467,59 @@ void tell_missing(const knet::TemplateGuid* guid, uint32_t entity) {
 // The game's create path right before it uses its template lookup (net/CreateTemplateCall: C 0x961d07, C2 0x96848a), the
 // only call of it a message can make fail while the entity doesn't exist yet: r14 is the TemplateInfo. On client 26430625's
 // reader it is 0 on a miss, and the game doesn't test it; readers since 27054636 drop a miss on their own branch first
-// (hk_create_game_drop), so r14 is a template here. On every entity create, so the usual case is one test; a lock and a
+// (on_create_game_drop), so r14 is a template here. On every entity create, so the usual case is one test; a lock and a
 // set lookup once something was dropped on this connection.
 // Dropping resumes at the branch the game takes when that call fails (@net.create_guard_shape): it frees what the call's
 // argument set up and returns an empty result, and its caller then discards the message (C 0x9c70ee).
-void hk_create_template(safetyhook::Context& ctx) {
-    const bool found = ctx.r14 != 0;
+void on_create_template(gf::net::createEntityReader::tap_templateCall::ModifyEvent& ev) {
+    const bool found = ev.templateInfo != nullptr;
+    const auto rbp = reinterpret_cast<uintptr_t>(ev.frameBase);
     knet::TemplateGuid g{};
-    const knet::TemplateGuid* guid = create_guid(ctx, true, &g);
-    if (found && guid) note_kiln_create(ctx, *guid);
+    const knet::TemplateGuid* guid = create_guid(rbp, &ev.templateGuidXmm, &g);
+    if (found && guid) note_kiln_create(rbp, ev.templateInfo, *guid);
     if (found && g_guard.quiet()) return;
-    const uint32_t entity = *reinterpret_cast<const uint32_t*>(ctx.rbp + L.create_entity);
-    const uint32_t parent = *reinterpret_cast<const uint32_t*>(ctx.rbp + L.create_parent);
+    const uint32_t entity = *reinterpret_cast<const uint32_t*>(rbp + L.create_entity);
+    const uint32_t parent = *reinterpret_cast<const uint32_t*>(rbp + L.create_parent);
     bool first = false;
     if (!g_guard.at_call(found, entity, parent, guid, &first)) return;
     if (first) tell_missing(guid, entity);
-    ctx.rip = g_create_resume;
+    ev.nextIp = reinterpret_cast<void*>(g_create_resume);
 }
 
 // Readers since client 27054636: the game's own branch for a create whose template it lacks (net/CreateTemplateMiss; C2
 // 0x968400). The game writes its line ("Could not find entity template ...") and returns an empty result by itself; Kiln
 // only reads here, to name the server mod's template once and to drop that create's children at the call, as on the
 // older reader. Rare: only creates of a template this game lacks come here.
-void hk_create_game_drop(safetyhook::Context& ctx) {
+void on_create_game_drop(const gf::net::createEntityReader::tap_templateMiss::Event& ev) {
+    const auto rbp = reinterpret_cast<uintptr_t>(ev.frameBase);
     knet::TemplateGuid g{};
-    const knet::TemplateGuid* guid = create_guid(ctx, false, &g);
-    const uint32_t entity = *reinterpret_cast<const uint32_t*>(ctx.rbp + L.create_entity);
+    const knet::TemplateGuid* guid = create_guid(rbp, nullptr, &g);
+    const uint32_t entity = *reinterpret_cast<const uint32_t*>(rbp + L.create_entity);
     bool first = false;
     g_guard.game_dropped(entity, guid, &first);
     if (first) tell_missing(guid, entity);
 }
 
-using ClientReceiveFn = void(__fastcall*)(uintptr_t gc);
-
 // ClientReceive's machine loop, at its first SessionRead call of a channel (net/ClientMachineRead; the pattern fixes the
 // registers): rdx the session, r8 the server machine's socket of channel rsi. Kiln's channel: Kiln reads what came since
 // its drain at the start of this call (the session thread queues while the loop works the voxel and ECS channels, most of
 // all while the world loads) and the game reads no socket, so its loop frees nothing of Kiln's. Main thread.
-void hk_client_take(safetyhook::Context& ctx) {
-    if (ctx.rsi != static_cast<uint64_t>(L.channel) || g_client_faulted.load(std::memory_order_relaxed)) return;
+void on_client_take(gf::net::clientReceive::tap_machineRead::ModifyEvent& ev) {
+    if (ev.channel != static_cast<uint64_t>(L.channel) || g_client_faulted.load(std::memory_order_relaxed)) return;
     try {
         int taken = 0;
-        ctx.r8 = knet::take_at_read(ctx.rdx, ctx.r8, true, &sink_client, nullptr, &taken);
+        const uintptr_t next = knet::take_at_read(reinterpret_cast<uintptr_t>(ev.session),
+                                                  reinterpret_cast<uintptr_t>(ev.socket), true, &sink_client, nullptr, &taken);
+        ev.socket = reinterpret_cast<void*>(next);
         note_taken(g_taken_client, taken, "client");
     } catch (...) {
         C.dropped.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
-void __fastcall hk_client_receive(uintptr_t gc) {
-    if (g_client_faulted.load()) return g_client_recv.call<void>(gc);
+void on_client_receive_before(gf::net::clientReceive::BeforeEvent& ev) {
+    if (g_client_faulted.load()) return;
+    const auto gc = reinterpret_cast<uintptr_t>(ev.gameClient);
     g_last_client_hook.store(now_ms(), std::memory_order_relaxed);
     uintptr_t session = 0, set = 0;
     const uintptr_t socket = knet::client_socket(gc, &session, &set);
@@ -1510,7 +1545,6 @@ void __fastcall hk_client_receive(uintptr_t gc) {
         if (!g_client_faulted.exchange(true))
             logf(KILN_LOG_ERROR, "net: exception in ClientReceive; Kiln client networking disabled until restart");
     }
-    g_client_recv.call<void>(gc);
 }
 
 void KILN_CALL on_client_pre(const KilnTickInfo*, void*) {
@@ -1823,7 +1857,7 @@ KilnResult KILN_CALL t_gate_info(KilnNetGateInfo* out) {
     out->withheld_slots = g_withheld_slots.load(std::memory_order_relaxed);
     out->withheld_entities = g_withheld_total.load(std::memory_order_relaxed);
     out->dropped_creates = g_guard.dropped_total();
-    if (g_create_guard) out->caps |= KILN_NET_GATE_CAN_GUARD;
+    if (subs().create_guard) out->caps |= KILN_NET_GATE_CAN_GUARD;
     if (g_can_disconnect) out->caps |= KILN_NET_GATE_CAN_DISCONNECT;
     for (uint32_t slot = 0; slot < 32; ++slot) {
         std::lock_guard<std::mutex> k(g_kept[slot].mu);
@@ -1937,25 +1971,6 @@ KilnResult KILN_CALL t_release(KilnEntity entity) {
 
 const KilnNetHoldsApi kHoldsTable = {{sizeof(KilnNetHoldsApi), KILN_NET_HOLDS_VERSION}, &t_holds_status, &t_hold, &t_release};
 
-using CreateReaderFn = uint64_t*(__fastcall*)(uint64_t* out, uintptr_t world, const void* message, uint32_t id, uint8_t prediction);
-using RelevanceStepFn = void(__fastcall*)(uintptr_t player, uintptr_t world);
-
-int seh_note_fault(EXCEPTION_POINTERS* e, uintptr_t* where) {
-    *where = reinterpret_cast<uintptr_t>(e->ExceptionRecord->ExceptionAddress);
-    return EXCEPTION_EXECUTE_HANDLER;
-}
-
-// 0 when the reader returned; else the address of its fault.
-uintptr_t seh_create_reader(uintptr_t fn, uint64_t* result, uintptr_t world, const void* message) {
-    uintptr_t where = 0;
-    __try {
-        reinterpret_cast<CreateReaderFn>(fn)(result, world, message, 1, 0);
-        return 0;
-    } __except (seh_note_fault(GetExceptionInformation(), &where)) {
-        return where ? where : 1;
-    }
-}
-
 // A player's replication object in `world`, as the game finds it (0x62b3ec, 0x6690e7): 0x125850 bytes per slot, at +8.
 uintptr_t player_object(uintptr_t world, uint32_t slot) {
     uintptr_t base = 0;
@@ -1963,12 +1978,11 @@ uintptr_t player_object(uintptr_t world, uint32_t slot) {
     return base + slot * 0x125850ull + 8;
 }
 
-bool seh_relevance_step(uintptr_t fn, uintptr_t player, uintptr_t world, uint32_t entity) {
+bool write_relevance_input(uintptr_t player, uint32_t entity) {
     __try {
         std::memset(reinterpret_cast<void*>(player + 0x8dba0), 0, 0x14);  // the step's list of newly relevant entities
         *reinterpret_cast<uint32_t*>(player + 0x8dba0) = entity;
         *reinterpret_cast<uint16_t*>(player + 0x92ba0) = 1;
-        reinterpret_cast<RelevanceStepFn>(fn)(player, world);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -1982,7 +1996,7 @@ KilnResult KILN_CALL t_lab_selftest(uint32_t op, uint64_t a, uint64_t b, uint64_
     *out = 0;
     switch (op) {
         case KILN_NET_SELFTEST_CREATE: {
-            if (!g_create_guard || !g_create_reader) return KILN_ERR_UNAVAILABLE;
+            if (!subs().create_guard || !gf::net::createEntityReader::is_resolved()) return KILN_ERR_UNAVAILABLE;
             // The message as the writer lays it out (0x62c886): tick, entity, parent, GUID, u8, u16 data length.
             uint8_t m[0x40] = {};
             const uint32_t entity = static_cast<uint32_t>(b), parent = static_cast<uint32_t>(b >> 32);
@@ -1991,8 +2005,9 @@ KilnResult KILN_CALL t_lab_selftest(uint32_t op, uint64_t a, uint64_t b, uint64_
             std::memcpy(m + 0xc, reinterpret_cast<const void*>(a), 16);
             const void* slice[2] = {m, reinterpret_cast<const void*>(sizeof(m))};
             uint64_t result[2] = {0xAAAA, 0xAAAA};
-            if (const uintptr_t where = seh_create_reader(g_create_reader, result, world, slice)) {
-                logf(KILN_LOG_WARN, "net: lab_selftest: the create reader faulted at rva 0x%llx", static_cast<unsigned long long>(where - g_base));
+            const auto res = gf::net::createEntityReader::call(g_owner, result, reinterpret_cast<void*>(world), slice, 1, 0);
+            if (!res.ok()) {
+                logf(KILN_LOG_WARN, "net: lab_selftest: the create reader failed (status %d)", res.status);
                 return KILN_ERR_INTERNAL;
             }
             *out = result[0];
@@ -2012,13 +2027,15 @@ KilnResult KILN_CALL t_lab_selftest(uint32_t op, uint64_t a, uint64_t b, uint64_
             return KILN_OK;
         }
         case KILN_NET_SELFTEST_QUEUE: {
-            if (!g_enqueue || !g_relevance_step) return KILN_ERR_UNAVAILABLE;
+            if (!subs().enqueue || !gf::net::relevanceStep::is_resolved()) return KILN_ERR_UNAVAILABLE;
             const uintptr_t player = player_object(world, static_cast<uint32_t>(a));
             if (!player) return KILN_ERR_NOT_FOUND;
             g_step.fetch_add(1, std::memory_order_acq_rel);  // on the tick thread, not in a step's jobs: read kiln.assets' count anew
             // A free slot's byte is 0xFF: mark it taken, as the game does when a player joins. The lab never fills this slot.
             *reinterpret_cast<uint8_t*>(player) = static_cast<uint8_t>(a);
-            if (!seh_relevance_step(g_relevance_step, player, world, static_cast<uint32_t>(b))) return KILN_ERR_INTERNAL;
+            if (!write_relevance_input(player, static_cast<uint32_t>(b)) ||
+                !gf::net::relevanceStep::call(g_owner, reinterpret_cast<void*>(player), reinterpret_cast<void*>(world)).ok())
+                return KILN_ERR_INTERNAL;
             knet::read_mem(player + 0x8f8, out, sizeof(*out));  // the heap's size (0x6692e0)
             return KILN_OK;
         }
@@ -2182,7 +2199,7 @@ void init_health() {
                   cst("net/pool.peak", &L.pool_peak) && cst("net/pool.allocs", &L.pool_allocs) &&
                   cst("net/pool.capacity", &L.pool_capacity) && cst("net/pool.stride", &L.pool_stride);
     const char* budget = "not on this build (sigdb net.receive_budget)";
-    uintptr_t entry = 0, next = 0, exit = 0;
+    uintptr_t next = 0, exit = 0;
     if (g_side != 0) {
         budget = "for the dedicated server only";
     } else if (!receive_budget_wanted()) {
@@ -2191,21 +2208,24 @@ void init_health() {
         // It sets rip on the game's session thread: matching patterns are not enough, the loop's locks and its free were
         // read on each exe its sigdb qualification names (server.d/net.json). Another build keeps the game's own step.
         budget = "off: not measured on this game build (sigdb net.receive_budget's qualification)";
-    } else if (feat("net.receive_budget") && sym("net/SessionReceiveEntry", &entry) && sym("net/SessionReceiveNext", &next) &&
-               sym("net/SessionReceiveExit", &exit) && exit) {
+    } else if (feat("net.receive_budget") && gf::net::sessionReceiveLoop::tap_entry::is_resolved() &&
+               gf::net::sessionReceiveLoop::tap_next::is_resolved() && sym("net/SessionReceiveExit", &exit) && exit) {
+        next = gf::net::sessionReceiveLoop::tap_next::address();
         g_recv_exit = exit;
+        auto& s = subs();
         // The turn's hook only with the call's: without the start of each call the count would run across calls. Checked
-        // installs (no thread inside the bytes; kiln-net loads before the session thread starts, so nothing runs there).
-        if (g_recv_entry.install_checked(g_api, g_owner, entry, &hk_recv_entry, "net/SessionReceiveEntry"))
-            g_recv_next.install_checked(g_api, g_owner, next, &hk_recv_next, "net/SessionReceiveNext");
-        if (g_recv_entry && g_recv_next) {
+        // installs (kChecked=true on both taps; kiln-net loads before the session thread starts, so nothing runs there).
+        s.recv_entry = gf::net::sessionReceiveLoop::tap_entry::observe(g_owner, &on_recv_entry, 0, 0, "net/SessionReceiveEntry");
+        if (s.recv_entry)
+            s.recv_next = gf::net::sessionReceiveLoop::tap_next::modify(g_owner, &on_recv_next, 0, 0, "net/SessionReceiveNext");
+        if (s.recv_entry && s.recv_next) {
             g_budget_on.store(true, std::memory_order_relaxed);
             budget = "on";
         } else {
-            const char* why = !g_recv_entry ? g_recv_entry.error() : g_recv_next.error();
-            g_recv_next = {};
-            g_recv_entry = {};
-            logf(KILN_LOG_WARN, "net: the receive budget's hooks did not install (%s)", why ? why : "?");
+            const KilnResult st = !s.recv_entry ? s.recv_entry.status() : s.recv_next.status();
+            s.recv_next.reset();
+            s.recv_entry.reset();
+            logf(KILN_LOG_WARN, "net: the receive budget's hooks did not install (status %d)", st);
             budget = "off: its hooks did not install";
         }
     }
@@ -2220,12 +2240,15 @@ void init_health() {
     logf(KILN_LOG_INFO, "net: session watch: packet pool reading %s, receive budget %s (512 packets or 25 ms a call, rva 0x%llx), "
          "tick-stats \"net\" section %s",
          g_have_pool ? "on" : "off (sigdb net.packet_pool)", budget,
-         static_cast<unsigned long long>(g_budget_on.load() ? next - g_base : 0), section ? "on" : "off (no kiln.internal.tickstats)");
+         static_cast<unsigned long long>(g_budget_on.load() && next ? next - g_base : 0), section ? "on" : "off (no kiln.internal.tickstats)");
 }
 
 bool resolve_session_fns() {
-    return sym("net/SessionRead", &F.read) && sym("net/SessionFree", &F.free) && sym("net/SessionAlloc", &F.alloc) &&
-           sym("net/SessionCommit", &F.commit) && sym("net/SessionAbort", &F.abort) && cst("net/channel", &L.channel);
+    const bool ok = gf::net::sessionRead::is_resolved() && gf::net::sessionFree::is_resolved() &&
+                    gf::net::sessionAlloc::is_resolved() && gf::net::sessionCommit::is_resolved() &&
+                    gf::net::sessionAbort::is_resolved() && cst("net/channel", &L.channel);
+    R.session_io = ok;
+    return ok;
 }
 
 // The guard for a Kiln client (kiln_net.h). Fails soft: without it a client behaves as before, and says so.
@@ -2233,25 +2256,27 @@ bool resolve_session_fns() {
 // drops it (miss == call); readers since 27054636 drop a miss on the game's own branch, where Kiln only learns of it, and
 // the call drops that create's children. Both hooks or none on those readers: the call alone would never see a miss.
 void init_create_guard() {
-    uintptr_t call = 0, miss = 0;
-    if (feat("net.client_guard") && sym("net/CreateTemplateCall", &call) && sym("net/CreateTemplateMiss", &miss) &&
+    const uintptr_t call = gf::net::createEntityReader::tap_templateCall::address();
+    const uintptr_t miss = gf::net::createEntityReader::tap_templateMiss::address();
+    auto& s = subs();
+    if (feat("net.client_guard") && call && miss &&
         cst("net/create.entity", &L.create_entity) && cst("net/create.parent", &L.create_parent)) {
         if (!cst("net/create.guid", &L.create_guid)) L.create_guid = -1;  // only where the reader keeps it in its frame
         g_guid_in_xmm6 = miss == call;
         g_create_resume = call + 0x11;  // after the call and its test, which the pattern fixes: the failure branch
-        if (miss == call || g_create_miss.install(g_api, g_owner, miss, &hk_create_game_drop, "net/CreateTemplateMiss")) {
-            if (!g_create_guard.install(g_api, g_owner, call, &hk_create_template, "net/CreateTemplateCall"))
-                g_create_miss.revoke();
+        if (miss == call || (s.create_miss = gf::net::createEntityReader::tap_templateMiss::observe(g_owner, &on_create_game_drop, 0, 0, "net/CreateTemplateMiss"))) {
+            s.create_guard = gf::net::createEntityReader::tap_templateCall::modify(g_owner, &on_create_template, 0, 0, "net/CreateTemplateCall");
+            if (!s.create_guard) s.create_miss.reset();
         } else {
-            logf(KILN_LOG_WARN, "net: the game's branch for a template it lacks could not be hooked (%s): no guard",
-                 g_create_miss.error() ? g_create_miss.error() : "?");
+            logf(KILN_LOG_WARN, "net: the game's branch for a template it lacks could not be hooked (status %d): no guard",
+                 s.create_miss.status());
         }
-        if (g_create_guard)
+        if (s.create_guard)
             logf(KILN_LOG_INFO, "net: guard on the game's create path: %s", miss == call
                      ? "a create of a template this game lacks is dropped, and its children"
                      : "the game drops a create of a template it lacks, Kiln names it and drops its children");
     }
-    if (g_create_guard) return;
+    if (s.create_guard) return;
     // A build the guard isn't ported to: one whose reader tests the template itself (sigdb net.create_game_drops) drops
     // such a create on its own branch (no crash), but nothing names the server mod.
     if (feat("net.create_game_drops"))
@@ -2264,19 +2289,18 @@ void init_create_guard() {
 // Fails soft, one piece at a time. Kiln clients don't need either piece; Kiln.Network reads the result (gate_info) and
 // refuses vanilla clients rather than letting them crash when a piece is missing and something is at stake.
 void init_vanilla_gate() {
-    uintptr_t login = 0;
-    if (feat("net.gate") && sym("net/MachineLogin", &login)) {
-        g_machine_login.install(g_api, g_owner, login, reinterpret_cast<void*>(&hk_machine_login), "net/MachineLogin");
-        g_can_hold = static_cast<bool>(g_machine_login);
+    auto& s = subs();
+    if (feat("net.gate") && gf::net::machineLogin::is_resolved()) {
+        s.machine_login = gf::net::machineLogin::before(g_owner, &on_machine_login_before, 0, 0, "net/MachineLogin");
+        g_can_hold = static_cast<bool>(s.machine_login);
     }
     cst("world.storage", &g_world_storage);
-    uintptr_t enqueue = 0;
-    if (feat("net.withhold") && sym("net/ReplicationEnqueue", &enqueue) && cst("spawn/storage.entity_map", &L.entity_map) &&
+    if (feat("net.withhold") && gf::net::replicationEnqueue::is_resolved() && cst("spawn/storage.entity_map", &L.entity_map) &&
         cst("spawn/storage.entity_map_cap", &L.entity_map_cap) && cst("spawn/storage.entity_records", &L.entity_records) &&
         cst("spawn/record.parent", &L.rec_parent) && cst("spawn/record.template", &L.rec_template) && cst("spawn/record.id", &L.rec_id) &&
         cst("net/player.state_map", &L.player_state_map)) {
-        g_enqueue.install(g_api, g_owner, enqueue, reinterpret_cast<void*>(&hk_enqueue), "net/ReplicationEnqueue");
-        g_can_withhold = static_cast<bool>(g_enqueue);
+        s.enqueue = gf::net::replicationEnqueue::before(g_owner, &on_enqueue_before, 0, 0, "net/ReplicationEnqueue");
+        g_can_withhold = static_cast<bool>(s.enqueue);
     }
     logf(g_can_hold && g_can_withhold ? KILN_LOG_INFO : KILN_LOG_WARN, "net: clients without Kiln: gate %s, withholding %s",
          g_can_hold ? "available" : "NOT available on this build", g_can_withhold ? "available" : "NOT available on this build");
@@ -2284,9 +2308,9 @@ void init_vanilla_gate() {
 
 bool init_server_role() {
     const char* feature = g_side == 0 ? "net.transport" : "net.host";
-    uintptr_t after = 0;
+    const uintptr_t after = gf::net::serverReceive::tap_syncReturn::address();
     int64_t reg = 13;
-    if (!feat(feature) || !sym("net/SyncReturn", &after) || !cst("net/gs.sockets", &L.gs_sockets) ||
+    if (!feat(feature) || !after || !cst("net/gs.sockets", &L.gs_sockets) ||
         !cst("net/sockets.machines", &L.sockets_machines) || !cst("net/machine.stride", &L.machine_stride) ||
         !cst("net/machine.sockets", &L.machine_sockets) || !cst("net/gs.machines", &L.gs_machines) ||
         !cst("net/gs.machine_count", &L.machine_count) || !cst("net/after_sync.gs_register", &reg) ||
@@ -2299,58 +2323,60 @@ bool init_server_role() {
                      cst("net/rec.count", &L.rec_count) && cst("net/rec.state", &L.rec_state) &&
                      cst("net/rec.peer", &L.rec_peer) && cst("net/rec.account", &L.rec_account) &&
                      cst("net/rec.name", &L.rec_name) && cst("net/rec.entity", &L.rec_entity);
-    g_can_kick = feat("net.kick") && sym("net/SendLoginResult", &F.login_result);
+    g_can_kick = feat("net.kick") && gf::net::sendLoginResult::is_resolved();
+    R.login_result = g_can_kick;
     // The dedicated server only: a hosted world (the client exe) keeps a refused peer blocked, as before.
-    g_can_disconnect = g_side == 0 && feat("net.disconnect") && sym("net/SessionKickMachine", &F.session_kick) &&
+    g_can_disconnect = g_side == 0 && feat("net.disconnect") && gf::net::sessionKickMachine::is_resolved() &&
                        cst("net/gs.session", &L.gs_session);
-    if (!g_after_sync.install(g_api, g_owner, after, &hk_after_sync, "net/SyncReturn")) {
-        logf(KILN_LOG_ERROR, "net: mid hook at rva 0x%llx failed (%s): no server role",
-             static_cast<unsigned long long>(after - g_base), g_after_sync.error());
+    R.session_kick = g_can_disconnect;
+    auto& s = subs();
+    s.after_sync = gf::net::serverReceive::tap_syncReturn::observe(g_owner, &on_after_sync, 0, 0, "net/SyncReturn");
+    if (!s.after_sync) {
+        logf(KILN_LOG_ERROR, "net: mid hook at rva 0x%llx failed (status %d): no server role",
+             static_cast<unsigned long long>(after - g_base), s.after_sync.status());
         return false;
     }
     KilnHandle h = 0;
     if (g_api->subscribe_tick(g_owner, KILN_TICK_PRE, &on_server_pre, nullptr, &h) != KILN_OK) {
         logf(KILN_LOG_WARN, "net: no server tick: frames cannot be delivered (server role off)");
-        g_after_sync = {};
+        s.after_sync.reset();
         return false;
     }
     init_vanilla_gate();
     // Fails soft: without it the game's loop frees a Kiln frame that came after the drain above, as before 0.2.0-dev.32.
-    uintptr_t take = 0;
-    if (feat(g_side == 0 ? "net.transport_take" : "net.host_take") && sym("net/ServerMachineRead", &take))
-        g_server_take.install(g_api, g_owner, take, &hk_server_take, "net/ServerMachineRead");
-    if (!g_server_take)
+    if (feat(g_side == 0 ? "net.transport_take" : "net.host_take") && gf::net::serverReceive::tap_machineRead::is_resolved())
+        s.server_take = gf::net::serverReceive::tap_machineRead::modify(g_owner, &on_server_take, 0, 0, "net/ServerMachineRead");
+    if (!s.server_take)
         logf(KILN_LOG_WARN, "net: no hold on channel 12 in the game's machine loop on this build: a Kiln frame that arrives while the loop runs is freed by the game");
     init_health();
     logf(KILN_LOG_INFO, "net: server role on: after-sync hook rva 0x%llx (GameServer in r%d), channel %lld, players %s, kick %s, session kick %s, loop read %s",
          static_cast<unsigned long long>(after - g_base), g_gs_register, static_cast<long long>(L.channel),
-         g_have_players ? "on" : "off", g_can_kick ? "on" : "off", g_can_disconnect ? "on" : "off", g_server_take ? "Kiln's" : "the game's");
+         g_have_players ? "on" : "off", g_can_kick ? "on" : "off", g_can_disconnect ? "on" : "off", s.server_take ? "Kiln's" : "the game's");
     return true;
 }
 
 bool init_client_role() {
-    uintptr_t recv = 0;
-    if (!feat("net.client") || !sym("net/ClientReceive", &recv) || !cst("net/gc.sockets", &L.gc_sockets) ||
+    const uintptr_t recv = gf::net::clientReceive::address();
+    if (!feat("net.client") || !recv || !cst("net/gc.sockets", &L.gc_sockets) ||
         !cst("net/client.server_sockets", &L.client_server_sockets)) {
         logf(KILN_LOG_INFO, "net: feature net.client is off on this build: no client role");
         return false;
     }
-    g_client_recv.install(g_api, g_owner, recv, reinterpret_cast<void*>(&hk_client_receive), "net/ClientReceive");
-    if (!g_client_recv) {
+    auto& s = subs();
+    s.client_recv = gf::net::clientReceive::before(g_owner, &on_client_receive_before, 0, 0, "net/ClientReceive");
+    if (!s.client_recv) {
         logf(KILN_LOG_ERROR, "net: hooking ClientReceive at rva 0x%llx failed: no client role", static_cast<unsigned long long>(recv - g_base));
         return false;
     }
-    uintptr_t ready = 0;
-    if (feat("net.client_ready") && sym("net/ClientGameplayReady", &ready)) {
-        g_client_ready.install(g_api, g_owner, ready, &hk_client_ready, "net/ClientGameplayReady");
+    if (feat("net.client_ready") && gf::net::clientGameplayReady::tap_entry::is_resolved()) {
+        s.client_ready = gf::net::clientGameplayReady::tap_entry::observe(g_owner, &on_client_ready, 0, 0, "net/ClientGameplayReady");
     }
-    if (!g_client_ready) logf(KILN_LOG_WARN, "net: no hook on the client's Gameplay Ready on this build: the proof goes out on its timers only");
+    if (!s.client_ready) logf(KILN_LOG_WARN, "net: no hook on the client's Gameplay Ready on this build: the proof goes out on its timers only");
     init_create_guard();
     // Fails soft: without it the game's loop frees a Kiln frame that came after the drain, as before 0.2.0-dev.32.
-    uintptr_t take = 0;
-    if (feat("net.client_take") && sym("net/ClientMachineRead", &take))
-        g_client_take.install(g_api, g_owner, take, &hk_client_take, "net/ClientMachineRead");
-    if (!g_client_take)
+    if (feat("net.client_take") && gf::net::clientReceive::tap_machineRead::is_resolved())
+        s.client_take = gf::net::clientReceive::tap_machineRead::modify(g_owner, &on_client_take, 0, 0, "net/ClientMachineRead");
+    if (!s.client_take)
         logf(KILN_LOG_WARN, "net: no hold on channel 12 in ClientReceive's loop on this build: a Kiln frame that arrives while the loop runs is freed by the game");
     bool ticks = false;
     if (g_world_api) {
@@ -2358,7 +2384,7 @@ bool init_client_role() {
         ticks = g_api->subscribe_world_tick(g_owner, KILN_WORLD_CLIENT, KILN_TICK_PRE, &on_client_pre, nullptr, &h) == KILN_OK;
     }
     logf(KILN_LOG_INFO, "net: client role on: ClientReceive rva 0x%llx, delivery on %s, loop read %s", static_cast<unsigned long long>(recv - g_base),
-         ticks ? "the client world's Pre (main thread)" : "the receive hook (main thread)", g_client_take ? "Kiln's" : "the game's");
+         ticks ? "the client world's Pre (main thread)" : "the receive hook (main thread)", s.client_take ? "Kiln's" : "the game's");
     return true;
 }
 
@@ -2466,6 +2492,8 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (api->abi_version != KILN_ABI_VERSION || api->size < offsetof(KilnApi, side)) return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    gf::bind_from(api);
+    knet::set_owner(owner);
     g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     info->id = KilnStr{KILN_NET_SERVICE, sizeof(KILN_NET_SERVICE) - 1};
     info->version = KilnStr{"1", 1};
@@ -2497,8 +2525,6 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
                 logf(KILN_LOG_WARN, "net: LAB transport open on 127.0.0.1:%u (tests only; remove labPort on real servers)", g_lab_port);
                 // The server exe has the same create reader, unused: lab_selftest runs the guard on the real function.
                 if (g_side == 0) {
-                    sym("net/CreateEntityReader", &g_create_reader);
-                    sym("net/RelevanceStep", &g_relevance_step);
                     init_create_guard();
                 }
             } else {

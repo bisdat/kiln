@@ -46,8 +46,9 @@
 #include "catalog.h"
 #include "config.h"
 #include "game.h"
+#include "game_functions/content.g.h"
+#include "game_functions/settings.g.h"
 #include "kiln_api.h"
-#include "kiln_hook.hpp"
 #include "../../core/src/owners_internal.h"  // kiln.internal.owners (Kiln-internal): a caller's mod id
 #include "services/kiln_registry.h"
 #include "services/kiln_settings.h"
@@ -56,13 +57,12 @@
 
 namespace {
 
+namespace gf = kiln::gate::functions;
 using namespace kset;
 
 const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
 Layout L;
-TypeByHashFn g_type_by_hash = nullptr;
-kiln::RawHook g_hook;
 uintptr_t g_image = 0;
 
 constexpr const char* kTypeName = "keen::ecs::GameSettings";
@@ -637,7 +637,7 @@ void try_init(uintptr_t instance) {
     uintptr_t block = 0;
     if (!rd(instance + L.inst_settings, block) || !block) return give_up("the GameServer instance has no settings block yet");
     if (g_count.load(std::memory_order_acquire) == 0) {
-        const uintptr_t type = type_by_hash(g_type_by_hash, fnv1a(kTypeName));
+        const uintptr_t type = type_by_hash(fnv1a(kTypeName));
         Reflected R;
         std::string err;
         if (!reflect(L, type, kTypeName, R, err)) return give_up(std::string("reflection of ") + kTypeName + ": " + err);
@@ -790,26 +790,43 @@ bool request_resend() {
 
 // SendServerInfo(GameServer instance): runs on the GameServer thread after the world stepped. kiln.settings only
 // learns the instance here and counts the sends it asked for; the original runs unchanged.
-uintptr_t __fastcall hk_send_server_info(uintptr_t instance, uintptr_t a2, uintptr_t a3, uintptr_t a4) {
+struct ResendFrame {
+    void* game_server = nullptr;
+    uintptr_t caller = 0;
+};
+constexpr uint32_t kResendCap = 8;
+thread_local ResendFrame t_resend_stack[kResendCap]{};
+thread_local uint32_t t_resend_depth = 0;
+
+void on_send_server_info_before(gf::settings::sendServerInfo::BeforeEvent& ev) {
+    const uintptr_t instance = reinterpret_cast<uintptr_t>(ev.gameServer);
     if (instance && instance != g_instance.load(std::memory_order_relaxed)) {
         g_instance.store(instance, std::memory_order_release);
-        logf(KILN_LOG_INFO, "settings: GameServer instance %p (SendServerInfo)", reinterpret_cast<void*>(instance));
+        logf(KILN_LOG_INFO, "settings: GameServer instance %p (SendServerInfo)", ev.gameServer);
         if (!g_api->on_tick_thread() && !g_hook_thread_warned.exchange(true))
             logf(KILN_LOG_WARN, "settings: SendServerInfo runs on thread %lu, not on the tick thread", GetCurrentThreadId());
     }
     uint8_t before = 0;
     const bool have = instance && L.inst_resend >= 0 && rd(instance + L.inst_resend, before);
-    const uintptr_t result = g_hook.call<uintptr_t>(instance, a2, a3, a4);
-    if (have && before) {
-        uint8_t after = 1;
-        if (rd(instance + L.inst_resend, after) && !after) {
-            const uint64_t n = g_resends_sent.fetch_add(1) + 1;
-            if (g_pending_resend.exchange(false))
-                logf(KILN_LOG_INFO, "settings: the game sent the settings block to the players (send #%llu)",
-                     static_cast<unsigned long long>(n));
-        }
+    if (have && before != 0 && t_resend_depth < kResendCap) {
+        t_resend_stack[t_resend_depth++] = ResendFrame{ev.gameServer, ev.caller()};
     }
-    return result;
+}
+
+void on_send_server_info_after(gf::settings::sendServerInfo::AfterEvent& ev) {
+    if (t_resend_depth == 0) return;
+    const ResendFrame& top = t_resend_stack[t_resend_depth - 1];
+    if (top.game_server != ev.gameServer || top.caller != ev.caller()) return;
+    --t_resend_depth;
+    if (ev.cancelled()) return;
+    const uintptr_t instance = reinterpret_cast<uintptr_t>(ev.gameServer);
+    uint8_t after = 1;
+    if (instance && rd(instance + L.inst_resend, after) && !after) {
+        const uint64_t n = g_resends_sent.fetch_add(1) + 1;
+        if (g_pending_resend.exchange(false))
+            logf(KILN_LOG_INFO, "settings: the game sent the settings block to the players (send #%llu)",
+                 static_cast<unsigned long long>(n));
+    }
 }
 
 // ------------------------------------------------------------------------------------------------ table
@@ -1308,7 +1325,6 @@ const KilnSettingsApi kTable = {
 bool constant(const char* name, int64_t& out) {
     return g_api->constant(KilnStr{name, std::strlen(name)}, &out) == KILN_OK;
 }
-bool symbol(const char* name, uintptr_t& out) { return g_api->symbol(KilnStr{name, std::strlen(name)}, &out) == KILN_OK; }
 bool feature(const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); }
 
 bool load_layout() {
@@ -1357,7 +1373,7 @@ void load_world_layout() {
         WL = kset::world::Layout{};
         return;
     }
-    if (!symbol("settings/WorldSettingsStore", g_world_store)) g_world_store = 0;
+    g_world_store = gf::settings::worldSettingsStore::address();
 }
 
 void init_paths() {
@@ -1389,24 +1405,31 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (api->abi_version != KILN_ABI_VERSION || api->size < sizeof(KilnApi)) return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    gf::bind_from(api);
+    kset::set_owner(owner);
     info->id = KilnStr{KILN_SETTINGS_SERVICE, sizeof(KILN_SETTINGS_SERVICE) - 1};
     info->version = KilnStr{"1", 1};
     g_image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-    uintptr_t send = 0, type_by_hash_fn = 0;
-    if (!feature("settings.live") || !symbol("settings/SendServerInfo", send) ||
-        !symbol("settings/TypeByHash", type_by_hash_fn) || !load_layout()) {
+    const uintptr_t send = gf::settings::sendServerInfo::address();
+    if (!feature("settings.live") || !send || !gf::content::typeByHash::is_resolved() || !load_layout()) {
         logf(KILN_LOG_WARN, "settings: unavailable on this game build (sigdb feature settings.live is off)");
         return KILN_ERR_UNAVAILABLE;
     }
-    g_type_by_hash = reinterpret_cast<TypeByHashFn>(type_by_hash_fn);
     g_client = api->side() == KILN_SIDE_CLIENT;
     init_paths();
     load_world_layout();
-    g_hook.install(api, owner, send, reinterpret_cast<void*>(&hk_send_server_info), "settings/SendServerInfo");
-    if (!g_hook) {
-        logf(KILN_LOG_ERROR, "settings: hooking SendServerInfo at %p failed; unavailable", reinterpret_cast<void*>(send));
+    // Subscribe after before before so an in-flight call can never push an unmatched resend frame.
+    auto sub_after = gf::settings::sendServerInfo::after(owner, &on_send_server_info_after, 0, 0, "settings.sendServerInfo");
+    auto sub_before =
+        sub_after ? gf::settings::sendServerInfo::before(owner, &on_send_server_info_before, 0, 0, "settings.sendServerInfo")
+                  : gf::Subscription{};
+    if (!sub_after || !sub_before) {
+        logf(KILN_LOG_ERROR, "settings: hooking SendServerInfo at %p failed (%d %d); unavailable", reinterpret_cast<void*>(send),
+             sub_before.status(), sub_after.status());
         return KILN_ERR_UNAVAILABLE;
     }
+    sub_after.detach();
+    sub_before.detach();
     KilnHandle h = 0;
     api->subscribe_world(owner, &on_world, nullptr, &h);
     if (KilnResult rc = api->subscribe_tick(owner, KILN_TICK_PRE, &on_pre, nullptr, &h); rc != KILN_OK) return rc;

@@ -30,19 +30,28 @@
 
 #include "../abilities/engine.h"  // kab::NativeCtx, kab::ImpactVariable, kab::ArgSlice: Kiln's mirror of the native ABI
 #include "creative.h"
+#include "game_functions/gameplay.g.h"
 #include "kiln_game_enum.hpp"
-#include "kiln_hook.hpp"
 #include "services/kiln_gameplay.h"
 #include "tool_tuning.h"
 
 namespace kiln_rules_tuning {
 namespace {
 
+namespace gf = kiln::gate::functions;
 namespace tt = kiln_tool_tuning;
+namespace TerraformFn = gf::gameplay::terraformImpact;
 static_assert(tt::impact_id("TerraformingType") == kab::fnv1a("TerraformingType"));
 
+// Runs outermost on gameplay.terraformImpact: before kiln.rules (100) and kiln.tools/kiln.gameplay (0).
+constexpr int32_t kTunePriority = 200;
+
 const KilnApi* g_api = nullptr;
-kiln::RawHook h_tune;
+struct Subs {
+    gf::Subscription before;
+    gf::Subscription after;
+};
+Subs& g_subs = *new Subs();
 tt::Layout g_layout;   // written before the link goes in; read-only after
 tt::Hardness g_hard;   // written before g_mine_on is published
 std::atomic<bool> g_mine_on{false};
@@ -80,10 +89,6 @@ void logf(int level, const char* fmt, ...) {
     if (n > 0) kiln_rules_bridge::log(level, b);
 }
 
-bool sym(const char* name, uintptr_t* out) {
-    *out = 0;
-    return g_api->symbol(KilnStr{name, std::strlen(name)}, out) == KILN_OK && *out;
-}
 bool cst(const char* name, int64_t* out) { return g_api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK; }
 bool feat(const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); }
 
@@ -188,25 +193,36 @@ tt::Scaled reach(const kab::NativeCtx& c, const tt::Impact& in, const uint8_t* d
     return tt::Scaled::Ok;
 }
 
-uint8_t* __fastcall hk_tune(uint8_t* out, void** args, int64_t* ctx) {
-    if (!kiln_rules_bridge::any_tool_radius() || !args || !ctx) return h_tune.call<uint8_t*>(out, args, ctx);
+struct TuneFrame {
+    kab::NativeCtx copy{};
+    std::unique_ptr<uint8_t[]> data;
+    void* out = nullptr;
+    void* args = nullptr;
+    void* orig_ctx = nullptr;
+};
+constexpr int kTuneDepth = 8;
+thread_local TuneFrame t_tune_stack[kTuneDepth];
+thread_local int t_tune_depth = 0;
+
+void hk_tune_before(TerraformFn::BeforeEvent& ev) {
+    if (t_tune_depth >= kTuneDepth || !kiln_rules_bridge::any_tool_radius() || !ev.args || !ev.ctx) return;
     Raw raw{};
     unsigned long code = 0;
-    if (!read_raw(args, ctx, &raw, &code)) {
+    if (!read_raw(ev.args, ev.ctx, &raw, &code)) {
         if (code) g_faults.fetch_add(1, std::memory_order_relaxed);
         else skip(tt::Scaled::Layout);
-        return h_tune.call<uint8_t*>(out, args, ctx);
+        return;
     }
     const uint64_t n = raw.ctx.data_size;
     if (!raw.ctx.data || n == 0 || n > kMaxData) {
         skip(tt::Scaled::Layout);
-        return h_tune.call<uint8_t*>(out, args, ctx);
+        return;
     }
     std::unique_ptr<uint8_t[]> data(new (std::nothrow) uint8_t[n]);
-    if (!data) return h_tune.call<uint8_t*>(out, args, ctx);
+    if (!data) return;
     if (!copy_data(raw.ctx.data, data.get(), n, &code)) {
         g_faults.fetch_add(1, std::memory_order_relaxed);
-        return h_tune.call<uint8_t*>(out, args, ctx);
+        return;
     }
     tt::Impact in;
     in.argc = static_cast<uint32_t>(raw.argc);
@@ -214,22 +230,38 @@ uint8_t* __fastcall hk_tune(uint8_t* out, void** args, int64_t* ctx) {
         if (raw.have[i]) in.arg[i] = {true, raw.vars[i].type, raw.vars[i].size, raw.vars[i].offset};
     const uint32_t player = tt::root(g_layout, in, data.get(), n);
     KilnRulesPlayer rules;
-    if (!player || !kiln_rules_bridge::rules_of(player, &rules)) return h_tune.call<uint8_t*>(out, args, ctx);
+    if (!player || !kiln_rules_bridge::rules_of(player, &rules)) return;
     const tt::Tool tool = tt::tool(g_layout, in, data.get(), n);
     const float f = tt::factor(rules, tool);
-    if (tool == tt::Tool::None || f == 1.0f) return h_tune.call<uint8_t*>(out, args, ctx);
+    if (tool == tt::Tool::None || f == 1.0f) return;
     float reached = 0.0f;
     tt::Scaled s = tt::scale(g_layout, in, data.get(), n, tool, f, &reached);
     if (s == tt::Scaled::Ok) s = reach(raw.ctx, in, data.get(), n, player, reached, &code);
     if (s != tt::Scaled::Ok) {
         if (code) g_faults.fetch_add(1, std::memory_order_relaxed);
         skip(s);
-        return h_tune.call<uint8_t*>(out, args, ctx);
+        return;
     }
-    kab::NativeCtx copy = raw.ctx;
-    copy.data = data.get();
+    TuneFrame& frame = t_tune_stack[t_tune_depth++];
+    frame.copy = raw.ctx;
+    frame.copy.data = data.get();
+    frame.data = std::move(data);
+    frame.out = ev.resultOut;
+    frame.args = ev.args;
+    frame.orig_ctx = ev.ctx;
     g_scaled.fetch_add(1, std::memory_order_relaxed);
-    return h_tune.call<uint8_t*>(out, args, reinterpret_cast<int64_t*>(&copy));
+    ev.ctx = &frame.copy;
+}
+
+void hk_tune_after(TerraformFn::AfterEvent& ev) {
+    if (t_tune_depth <= 0) return;
+    TuneFrame& frame = t_tune_stack[t_tune_depth - 1];
+    if (ev.ctx != &frame.copy && !(ev.resultOut == frame.out && ev.args == frame.args && ev.ctx != frame.orig_ctx)) return;
+    --t_tune_depth;
+    frame.data.reset();
+    frame.out = nullptr;
+    frame.args = nullptr;
+    frame.orig_ctx = nullptr;
 }
 
 bool resolve_hardness(const KilnTypesApi* t, tt::Hardness* h) {
@@ -305,6 +337,9 @@ bool resolve_reach(const KilnApi* api, std::string& why_not) {
 
 uint32_t install(const KilnApi* api, const KilnTypesApi* types, bool dig, std::string& off) {
     g_api = api;
+    if (!gf::bound() && api) gf::bind_from(api);
+    g_subs.before.reset();
+    g_subs.after.reset();
     g_mine_on.store(false, std::memory_order_release);  // resolved anew (install runs once; host tests run it again)
     g_hard = tt::Hardness{};
     uint32_t bits = 0;
@@ -319,7 +354,6 @@ uint32_t install(const KilnApi* api, const KilnTypesApi* types, bool dig, std::s
         bits |= KILN_RULES_HOOK_MINE_ANY;
     }
     // the radius: its own link on TerraformImpact
-    uintptr_t fn = 0;
     int64_t base = -1, offset = -1, stride = -1, at[6] = {-1, -1, -1, -1, -1, -1};
     static const char* const kArgs[6] = {"rules/terraform.arg_root", "rules/terraform.arg_type", "rules/terraform.arg_damage",
                                          "rules/terraform.arg_range", "rules/terraform.arg_range_flatten",
@@ -328,7 +362,7 @@ uint32_t install(const KilnApi* api, const KilnTypesApi* types, bool dig, std::s
     for (int i = 0; i < 6; ++i) places = places && cst(kArgs[i], &at[i]) && at[i] >= 0 && at[i] < int64_t(tt::kMaxArgs);
     std::string why_not;
     if (!feat("rules.tool_radius")) note("tool radius (rules.tool_radius)");
-    else if (!sym("gameplay/TerraformImpact", &fn) || !cst("gameplay/impact.arg_base", &base) ||
+    else if (!TerraformFn::is_resolved() || !cst("gameplay/impact.arg_base", &base) ||
              !cst("gameplay/impact.arg_offset", &offset) || !cst("gameplay/impact.arg_stride", &stride) || !places)
         note("tool radius (sigdb)");
     else if (base != int64_t(offsetof(kab::NativeCtx, data)) || offset != int64_t(offsetof(kab::ImpactVariable, offset)) ||
@@ -343,10 +377,15 @@ uint32_t install(const KilnApi* api, const KilnTypesApi* types, bool dig, std::s
         g_layout.ok = true;
         const char* id = "kiln.rules.tuning";
         const KilnOwner owner = api->owner_create ? api->owner_create(KilnStr{id, std::strlen(id)}) : 0;
-        if (owner && h_tune.install(api, owner, fn, reinterpret_cast<void*>(&hk_tune), "rules/ToolRadius", 0,
-                                    "kiln.tools,kiln.gameplay,kiln.rules"))
+        if (owner) {
+            g_subs.after = TerraformFn::after(owner, &hk_tune_after, kTunePriority, 0, "rules/ToolRadius");
+            if (g_subs.after) g_subs.before = TerraformFn::before(owner, &hk_tune_before, kTunePriority, 0, "rules/ToolRadius");
+        }
+        if (g_subs.before && g_subs.after) {
             bits |= KILN_RULES_HOOK_TOOL_RADIUS;
-        else {
+        } else {
+            g_subs.before.reset();
+            g_subs.after.reset();
             g_layout.ok = false;
             note("tool radius (hook failed)");
         }

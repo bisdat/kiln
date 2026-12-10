@@ -27,11 +27,12 @@
 #include <vector>
 
 #include "engine.h"
+#include "game_functions/items.g.h"
+#include "game_functions/world.g.h"
 #include "gear.h"
 #include "history.h"
 #include "instances.h"
 #include "inventory_kinds_logic.h"
-#include "kiln_hook.hpp"
 #include "received.h"
 #include "received_logic.h"
 #include "xfer.h"
@@ -41,6 +42,9 @@ namespace kitems {
 // Inside a namespace of its own: the host test compiles this file into one unit with engine.cpp and xfer.cpp.
 namespace rcv {
 namespace {
+
+namespace gf = kiln::gate::functions;
+thread_local bool t_rcv_gf_faulted = false;
 
 constexpr uint32_t kMaxOps = 512;      // ops read per transaction (more: truncated)
 constexpr uint32_t kMaxRows = 64;      // rows per transaction
@@ -82,7 +86,6 @@ std::atomic<bool> g_installed{false};
 std::atomic<uint64_t> g_next{1ull << 41};
 std::atomic<uint64_t> g_step{0};
 std::atomic<uint64_t> g_commits{0}, g_rows{0}, g_dropped{0}, g_truncated{0}, g_faults{0}, g_unread{0}, g_nested{0};
-kiln::RawHook h_commit;
 // kiln.spawn's table for the source origin (v3): looked up outside the game's transactions (listen, status, the Pre's
 // delivery) and kept; the hook only loads it. Null: no kiln.spawn yet, or one without origin() (the rows say UNKNOWN).
 std::atomic<const KilnSpawnApi*> g_spawn{nullptr};
@@ -153,14 +156,23 @@ bool accessor_ok(const Access& a, int which) {
     void* registry = *static_cast<void**>(a.storage);
     if (!registry) return false;
     const uint32_t hash = kAccHashes[which];
-    const uint16_t* want = E.component_map_find(static_cast<uint8_t*>(registry) + E.registry_components, &hash);
+    const auto mr = gf::items::componentMapFind::call(items_owner(), static_cast<uint8_t*>(registry) + E.registry_components, &hash);
+    if (mr.status == KILN_GF_ERR_FAULTED) {
+        t_rcv_gf_faulted = true;
+        return false;
+    }
+    const auto* want = mr.ok() ? static_cast<const uint16_t*>(mr.value) : nullptr;
     return want && rd<uint16_t>(reinterpret_cast<const void*>(a.acc[which]), 0) == *want;
 }
 
 const void* read_comp(const Access& a, int which, uint32_t entity) {
     PtrSize ps{};
-    E.read_other(&ps, a.storage, a.acc[which], entity);
-    return ps.size ? ps.ptr : nullptr;
+    const auto r = gf::world::readOther::call(items_owner(), &ps, a.storage, a.acc[which], entity);
+    if (r.status == KILN_GF_ERR_FAULTED) {
+        t_rcv_gf_faulted = true;
+        return nullptr;
+    }
+    return r.ok() && ps.size ? ps.ptr : nullptr;
 }
 
 // Whether item entity `e` lies in a slot of `owner`'s Inventory (the slot's item entity is e): how a worn backpack, an
@@ -168,8 +180,12 @@ const void* read_comp(const Access& a, int which, uint32_t entity) {
 // A chest or a tame animal (OwnerRelationship: its session owner) never lies in a slot.
 bool lies_in_slot(const Access& a, uint32_t e, uint32_t owner) {
     PtrSize ps{};
-    E.read_other(&ps, a.storage, a.acc[A_INVENTORY], owner);
-    if (!ps.ptr || ps.size < kInventorySize) return false;
+    const auto r = gf::world::readOther::call(items_owner(), &ps, a.storage, a.acc[A_INVENTORY], owner);
+    if (r.status == KILN_GF_ERR_FAULTED) {
+        t_rcv_gf_faulted = true;
+        return false;
+    }
+    if (!r.ok() || !ps.ptr || ps.size < kInventorySize) return false;
     for (uint32_t k = 0; k < kInventorySize / 12; ++k)
         if (rd<uint32_t>(ps.ptr, 12 * k + 8) == e) return true;
     return false;
@@ -299,13 +315,27 @@ bool before_impl(void* tx, Scratch* s) {
 }
 
 bool before(void* tx, Scratch* s) {
+    const bool prev = t_rcv_gf_faulted;
+    t_rcv_gf_faulted = false;
     unsigned long code = 0;
+    bool seh_ok = false;
+    bool ok = false;
     __try {
-        return before_impl(tx, s);
+        ok = before_impl(tx, s);
+        seh_ok = true;
     } __except (code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+    }
+    const bool gf_fault = t_rcv_gf_faulted;
+    t_rcv_gf_faulted = prev;
+    if (!seh_ok) {
         fault(code);
         return false;
     }
+    if (gf_fault) {
+        fault(static_cast<unsigned long>(KILN_GF_ERR_FAULTED));
+        return false;
+    }
+    return ok;
 }
 
 // Before the original commit, when a row is WORLD: who made its source (kiln.spawn's origin(), any thread). A fault in that
@@ -373,37 +403,36 @@ Scratch* scratch() {
     return t_scratch;
 }
 
-void around(void* tx, CommitFn original, Scratch* s) {
-    ++t_depth;
-    const bool rows = before(tx, s);
-    if (rows) ask_origin(s);
-    __try {
-        original(tx);
-    } __finally {
-        --t_depth;
-    }
-    if (!rows) return;
-    after(s);
-}
-
-void on_commit(void* tx, CommitFn original);
-
-void __fastcall hk_commit(void* tx) {
-    on_commit(tx, [](void* t) { h_commit.call<void>(t); });
-}
+void on_commit_before(void* tx);
+void on_commit_after(void* tx, bool cancelled);
 
 // The first listener (or the move history's start, take-unchanged) installs the hook (g_mu held). It is never removed.
+// Subscribe after first, then before, so an in-flight commit never sees an unmatched after without before.
 bool install_locked() {
     if (g_installed.load()) return true;
     if (g_install_failed) return false;
-    if (!h_commit.install(items_api(), items_owner(), reinterpret_cast<uintptr_t>(E.commit), reinterpret_cast<void*>(&hk_commit),
-                          "items/InventoryCommit")) {
+    auto sub_after = gf::items::inventoryCommit::after(
+        items_owner(),
+        [](gf::items::inventoryCommit::AfterEvent& ev) { on_commit_after(ev.tx, ev.cancelled()); },
+        0, 0, "items/InventoryCommit");
+    auto sub_before = sub_after ? gf::items::inventoryCommit::before(
+        items_owner(),
+        [](gf::items::inventoryCommit::BeforeEvent& ev) { on_commit_before(ev.tx); },
+        0, 0, "items/InventoryCommit")
+        : gf::Subscription{};
+    if (!sub_after || !sub_before) {
+        const KilnResult err = !sub_after ? sub_after.status() : sub_before.status();
+        sub_before.reset();
+        sub_after.reset();
         g_install_failed = true;
         g_hook_broken.store(true);
-        std::snprintf(g_detail, sizeof g_detail, "the hook on the game's inventory commit could not be placed: %s", h_commit.error());
+        std::snprintf(g_detail, sizeof g_detail, "the hook on the game's inventory commit could not be placed (status %d)",
+                      static_cast<int>(err));
         items_log(KILN_LOG_ERROR, "items received: %s", g_detail);
         return false;
     }
+    sub_after.detach();
+    sub_before.detach();
     g_installed.store(true);
     items_log(KILN_LOG_INFO, "items received: the hook on the game's inventory commit is in");
     return true;
@@ -606,7 +635,7 @@ void history_note(void* tx) {
     if (!g_history.moved(t_hist_ids.get(), n)) history_lost("no memory to remember a commit", true);
 }
 
-bool history_available_impl() { return E.received_ok && E.commit && !g_hook_broken.load() && !g_history.dead(); }
+bool history_available_impl() { return E.received_ok && E.tx_ok && !g_hook_broken.load() && !g_history.dead(); }
 
 bool history_start_impl() {
     if (g_hist.load(std::memory_order_acquire)) return true;
@@ -625,29 +654,67 @@ bool history_start_impl() {
     return true;
 }
 
-void commit_rows(void* tx, CommitFn original) {
-    if (!g_on.load(std::memory_order_acquire)) return original(tx);
-    if (t_depth) {  // a commit inside a commit (not seen in the game): not read
-        g_nested.fetch_add(1, std::memory_order_relaxed);
-        return original(tx);
+struct CommitFrame {
+    void* tx = nullptr;
+    bool hist_active = false;
+    bool depth_bumped = false;
+    bool has_rows = false;
+    Scratch* scratch_ptr = nullptr;
+};
+constexpr uint32_t kMaxCommitFrames = 16;
+struct CommitStack {
+    CommitFrame frames[kMaxCommitFrames]{};
+    uint32_t depth = 0;
+    uint32_t overflow_depth = 0;
+};
+thread_local CommitStack t_commit_stack{};
+
+void on_commit_before(void* tx) {
+    CommitFrame f{};
+    f.tx = tx;
+    if (g_hist.load(std::memory_order_acquire)) {
+        g_history.commit_begin();
+        f.hist_active = true;
+        history_note(tx);  // before the original commit, nested ones too
     }
-    Scratch* s = scratch();
-    if (!s) return original(tx);
-    around(tx, original, s);
-    if (s->nrows) queue(s);
-    s->nrows = 0;
+    if (g_on.load(std::memory_order_acquire)) {
+        if (t_depth) {  // a commit inside a commit (not seen in the game): not read
+            g_nested.fetch_add(1, std::memory_order_relaxed);
+        } else if (Scratch* s = scratch()) {
+            ++t_depth;
+            f.depth_bumped = true;
+            f.scratch_ptr = s;
+            f.has_rows = before(tx, s);
+            if (f.has_rows) ask_origin(s);
+        }
+    }
+    if (t_commit_stack.overflow_depth > 0 || t_commit_stack.depth >= kMaxCommitFrames) {
+        // Fallback if nesting exceeds 16: clean up immediately so counters never leak.
+        ++t_commit_stack.overflow_depth;
+        if (f.depth_bumped) --t_depth;
+        if (f.hist_active) g_history.commit_end();
+    } else {
+        t_commit_stack.frames[t_commit_stack.depth++] = f;
+    }
 }
 
-void on_commit(void* tx, CommitFn original) {
-    if (!g_hist.load(std::memory_order_acquire)) return commit_rows(tx, original);
-    g_history.commit_begin();
-    __try {
-        history_note(tx);  // before the original commit, nested ones too
-        commit_rows(tx, original);
-    } __finally {
-        // A fault in the original must not leave every later read marked stale forever.
-        g_history.commit_end();
+void on_commit_after(void* tx, bool cancelled) {
+    if (t_commit_stack.overflow_depth > 0) {
+        --t_commit_stack.overflow_depth;
+        return;
     }
+    if (t_commit_stack.depth == 0) return;
+    if (t_commit_stack.frames[t_commit_stack.depth - 1].tx != tx) return;
+    const CommitFrame f = t_commit_stack.frames[--t_commit_stack.depth];
+    if (f.depth_bumped) --t_depth;
+    if (f.has_rows && f.scratch_ptr) {
+        if (!cancelled) {
+            after(f.scratch_ptr);
+            if (f.scratch_ptr->nrows) queue(f.scratch_ptr);
+        }
+        f.scratch_ptr->nrows = 0;
+    }
+    if (f.hist_active) g_history.commit_end();
 }
 
 void set_step(uint64_t step) { g_step.store(step, std::memory_order_relaxed); }
@@ -746,7 +813,16 @@ void replaced_end() {
 }
 bool replaced_tag_open() { return rcv::t_replaced; }
 
-void received_on_commit(void* tx, CommitFn original) { rcv::on_commit(tx, original); }
+void received_on_commit(void* tx, CommitFn original) {
+    rcv::on_commit_before(tx);
+    bool completed = false;
+    __try {
+        original(tx);
+        completed = true;
+    } __finally {
+        rcv::on_commit_after(tx, !completed);
+    }
+}
 void received_set_step(uint64_t step) { rcv::set_step(step); }
 void received_deliver() { rcv::deliver(); }
 void received_cancel_owner(KilnOwner owner) { rcv::cancel_owner(owner); }

@@ -38,9 +38,9 @@
 #include <vector>
 
 #include "device_merge.h"
+#include "game_functions/render.g.h"
 #include "graphics_aside.h"
 #include "graphics_settings.h"
-#include "kiln_hook.hpp"
 #include "ui.h"
 #include "upscale.h"
 #include "upscale_backend.h"
@@ -61,11 +61,23 @@ struct Layout {
     int64_t writer = 0, chunk = 0, view = 0, image = 0, w = 0, h = 0, fmt = 0, table = 0, last = 0, create_render = 0, create_output = 0;
     DescLayout desc;
 } L;
-using FlushFn = void (*)(void* ctx, uint64_t mask);
-using AllocFn = uint8_t* (*)(void* pool);
-FlushFn g_flush = nullptr;
-AllocFn g_alloc = nullptr;
-kiln::RawHook h_record, h_fsr, h_exec, h_create;
+struct UpscaleSubs {
+    kiln::gate::functions::Subscription record_before;
+    kiln::gate::functions::Subscription record_after;
+    kiln::gate::functions::Subscription fsr;
+    kiln::gate::functions::Subscription exec;
+    kiln::gate::functions::Subscription create;
+};
+UpscaleSubs& upscale_subs() {
+    static auto* s = new UpscaleSubs;  // never destroyed: static dtors must not call into kiln-core at process exit
+    return *s;
+}
+const KilnGateFunctionsApi* upscale_gf_api() noexcept {
+    if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
+        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+    }
+    return kiln::gate::functions::bound();
+}
 
 uint32_t g_fault_code = 0;
 int fault_filter(EXCEPTION_POINTERS* ep) {
@@ -130,6 +142,8 @@ HistoryGuard g_hist;
 uint64_t g_world = 0;                      // bumped when FSR frames stop for over half a second (a load, a menu)
 int64_t g_qpc_last = 0, g_qpc_freq = 0;
 thread_local const uint8_t* t_in = nullptr;  // PassRecord's input struct, for the Fsr3Dispatch inside it
+thread_local const uint8_t* t_in_saved[8] = {};
+thread_local int t_in_depth = 0;
 
 // One slot per frame in flight for Kiln's command (record -> execute; the same thread, but kept apart by seq)
 struct Slot {
@@ -615,29 +629,42 @@ bool build_frame(const uint8_t* desc_p, const uint8_t* in_p, Frame* f, Why* why,
 // before Kiln's command, so they are in SHADER_READ_ONLY / GENERAL when it runs), then the command, in the writer's
 // current chunk (a new chunk from the game's own allocator when it is full, linked as the game's DLSS branch does).
 bool flush_guarded(void* ctx) {
+    return kiln::gate::functions::render::passFlushBarriers::call(g_owner, ctx, 0x7ffffffffULL).ok();
+}
+bool read_chunk_head(void* ctx, uint8_t** out_writer, uint8_t** out_chunk, uint8_t** out_wp, uint8_t** out_end) {
     __try {
-        g_flush(ctx, 0x7ffffffffULL);
+        uint8_t* writer = *reinterpret_cast<uint8_t**>(static_cast<uint8_t*>(ctx) + L.writer);
+        uint8_t* chunk = *reinterpret_cast<uint8_t**>(writer + L.chunk);
+        *out_writer = writer;
+        *out_chunk = chunk;
+        *out_wp = *reinterpret_cast<uint8_t**>(chunk + 8);
+        *out_end = *reinterpret_cast<uint8_t**>(chunk + 0x10);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
-bool write_cmd(void* ctx, const KCmd& c) {
+bool read_writer_pool(uint8_t* writer, void** out_pool) {
     __try {
-        uint8_t* writer = *reinterpret_cast<uint8_t**>(static_cast<uint8_t*>(ctx) + L.writer);
-        uint8_t* chunk = *reinterpret_cast<uint8_t**>(writer + L.chunk);
-        uint8_t* wp = *reinterpret_cast<uint8_t**>(chunk + 8);
-        uint8_t* end = *reinterpret_cast<uint8_t**>(chunk + 0x10);
-        if (!chunk_has_room(reinterpret_cast<uintptr_t>(wp), reinterpret_cast<uintptr_t>(end))) {
-            uint8_t* fresh = g_alloc(*reinterpret_cast<void**>(writer));
-            if (!fresh) return false;
-            *reinterpret_cast<uint8_t**>(chunk) = fresh;  // the old chunk's next
-            *reinterpret_cast<uint8_t**>(writer + L.chunk) = fresh;
-            chunk = fresh;
-            wp = *reinterpret_cast<uint8_t**>(chunk + 8);
-            end = *reinterpret_cast<uint8_t**>(chunk + 0x10);
-            if (!chunk_has_room(reinterpret_cast<uintptr_t>(wp), reinterpret_cast<uintptr_t>(end))) return false;
-        }
+        *out_pool = *reinterpret_cast<void**>(writer);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+bool link_chunk(uint8_t* writer, uint8_t* old_chunk, uint8_t* fresh, uint8_t** out_wp, uint8_t** out_end) {
+    __try {
+        *reinterpret_cast<uint8_t**>(old_chunk) = fresh;  // the old chunk's next
+        *reinterpret_cast<uint8_t**>(writer + L.chunk) = fresh;
+        *out_wp = *reinterpret_cast<uint8_t**>(fresh + 8);
+        *out_end = *reinterpret_cast<uint8_t**>(fresh + 0x10);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+bool commit_cmd(uint8_t* chunk, uint8_t* wp, const KCmd& c) {
+    __try {
         std::memcpy(wp, &c, sizeof c);
         *reinterpret_cast<uint8_t**>(chunk + 8) = wp + sizeof(KCmd);
         ++*reinterpret_cast<uint64_t*>(chunk + 0x18);
@@ -645,6 +672,21 @@ bool write_cmd(void* ctx, const KCmd& c) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+}
+bool write_cmd(void* ctx, const KCmd& c) {
+    uint8_t *writer = nullptr, *chunk = nullptr, *wp = nullptr, *end = nullptr;
+    if (!read_chunk_head(ctx, &writer, &chunk, &wp, &end)) return false;
+    if (!chunk_has_room(reinterpret_cast<uintptr_t>(wp), reinterpret_cast<uintptr_t>(end))) {
+        void* pool = nullptr;
+        if (!read_writer_pool(writer, &pool)) return false;
+        const auto alloc_res = kiln::gate::functions::render::cmdChunkAlloc::call(g_owner, pool);
+        uint8_t* fresh = alloc_res.ok() ? static_cast<uint8_t*>(alloc_res.value) : nullptr;
+        if (!fresh) return false;
+        if (!link_chunk(writer, chunk, fresh, &wp, &end)) return false;
+        chunk = fresh;
+        if (!chunk_has_room(reinterpret_cast<uintptr_t>(wp), reinterpret_cast<uintptr_t>(end))) return false;
+    }
+    return commit_cmd(chunk, wp, c);
 }
 
 // The context for this frame's sizes: made at the first frame after a set-up, and again when the textures outgrow it.
@@ -747,18 +789,23 @@ bool check_output(uint64_t n) {
 // ---------------------------------------------------------------------------------------------------------------
 // The hooks
 
-void hk_record(void* ctx, uint8_t* state, uint8_t* in) {
+void on_record_before(const kiln::gate::functions::render::passRecord::BeforeEvent& ev) {
     uint8_t mode = 0;
-    copy_guarded(&mode, state, 1);
+    copy_guarded(&mode, ev.state, 1);
     if (mode == 1) g_last_fsr_ms.store(now_ms(), std::memory_order_relaxed);
-    const uint8_t* was = t_in;
-    t_in = mode == 1 ? in : nullptr;
-    h_record.call<void>(ctx, state, in);
-    t_in = was;
+    if (t_in_depth < 8) t_in_saved[t_in_depth] = t_in;
+    ++t_in_depth;
+    t_in = mode == 1 ? static_cast<const uint8_t*>(ev.input) : nullptr;
 }
 
-void* hk_create(void* a, void* b, void* c, const uint8_t* p) {
-    void* r = h_create.call<void*>(a, b, c, p);
+void on_record_after(const kiln::gate::functions::render::passRecord::AfterEvent&) {
+    if (t_in_depth > 0) {
+        --t_in_depth;
+        t_in = t_in_depth < 8 ? t_in_saved[t_in_depth] : nullptr;
+    }
+}
+
+void on_create_after(const kiln::gate::functions::render::fsr3Create::AfterEvent& ev) {
     // the choice applies at an FSR set-up, as the DLSS settings do
     const uint32_t ch = g_choice.load(), pin = g_pin.load();
     const bool changed = !g_latched_any.load() || g_latched.load() != ch || g_latched_pin.load() != pin;
@@ -766,6 +813,7 @@ void* hk_create(void* a, void* b, void* c, const uint8_t* p) {
     g_latched_pin = pin;
     g_latched_any = true;
     g_setup_pending = true;
+    const auto* p = static_cast<const uint8_t*>(ev.params);
     uint32_t v[4] = {};
     copy_guarded(v, p + L.create_render, 8);
     copy_guarded(v + 2, p + L.create_output, 8);
@@ -779,22 +827,23 @@ void* hk_create(void* a, void* b, void* c, const uint8_t* p) {
              : !swap_on()                           ? "the game's own FSR 3 (the upscaler is not ready)"
                                                     : g_backend->name().c_str());
     }
-    return r;
 }
 
 // The game's own FSR 3 for this frame. Its first frame after Kiln's has the game's history from before them: the
 // description's reset byte asks the game's FSR 3 to drop it (the game supports it; it never sets it itself).
 bool g_kiln_recorded = false;  // the last FSR frame was Kiln's (main thread)
-void game_fsr(void* ctx, uint8_t* fsr, uint8_t* desc) {
+void game_fsr(kiln::gate::functions::render::fsr3Dispatch::OverrideEvent& ev) {
     if (g_kiln_recorded) {
         g_kiln_recorded = false;
         const uint8_t one = 1;
-        copy_guarded(desc + L.desc.reset, &one, 1);
+        copy_guarded(static_cast<uint8_t*>(ev.desc) + L.desc.reset, &one, 1);
     }
-    h_fsr.call<void>(ctx, fsr, desc);
+    (void)ev.call_original();
 }
 
-void hk_fsr(void* ctx, uint8_t* fsr, uint8_t* desc) {
+void on_fsr_override(kiln::gate::functions::render::fsr3Dispatch::OverrideEvent& ev) {
+    void* const ctx = ev.ctx;
+    auto* const desc = static_cast<uint8_t*>(ev.desc);
     const uint64_t t = now_ms();
     g_last_fsr_ms.store(t, std::memory_order_relaxed);
     const uint64_t n = g_fsr_frames.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -834,12 +883,12 @@ void hk_fsr(void* ctx, uint8_t* fsr, uint8_t* desc) {
             g_ctx = false;
             g_running = static_cast<uint32_t>(Running::off);
         }
-        game_fsr(ctx, fsr, desc);
+        game_fsr(ev);
         return;
     }
     // the output check's result, once it is in (it may step FSR 4 down to FSR 3.1, or end the swap for the session)
     if (!check_output(n)) {
-        game_fsr(ctx, fsr, desc);
+        game_fsr(ev);
         return;
     }
     Frame f;
@@ -857,7 +906,7 @@ void hk_fsr(void* ctx, uint8_t* fsr, uint8_t* desc) {
         if (bad >= 120) fall_back(why, detail);  // every frame for about two seconds: for the session
         say_why(why, detail);
         g_hist.drop();  // the game's FSR 3 has this frame: the backend's history is older than the picture after it
-        game_fsr(ctx, fsr, desc);
+        game_fsr(ev);
         return;
     }
     if (bad) {
@@ -866,11 +915,11 @@ void hk_fsr(void* ctx, uint8_t* fsr, uint8_t* desc) {
     }
     if (VkDevice sd = vk_swapchain_device(); sd && sd != g_device.load()) {
         fall_back(Why::no_vulkan, "the game draws with another Vulkan device than the one Kiln set the upscaler up on");
-        game_fsr(ctx, fsr, desc);
+        game_fsr(ev);
         return;
     }
     if (!ensure_context(f)) {
-        game_fsr(ctx, fsr, desc);
+        game_fsr(ev);
         return;
     }
     f.frame = n;
@@ -895,7 +944,7 @@ void hk_fsr(void* ctx, uint8_t* fsr, uint8_t* desc) {
         // a fault in the game's own flush: its barrier list may be half written, so Kiln writes nothing more there
         s.seq.store(0, std::memory_order_relaxed);
         fall_back(Why::fault, "a fault in the game's barrier flush before Kiln's command");
-        game_fsr(ctx, fsr, desc);
+        game_fsr(ev);
         return;
     }
     if (!write_cmd(ctx, make_cmd(kUpscale, seq, seq % kSlots))) {
@@ -903,7 +952,7 @@ void hk_fsr(void* ctx, uint8_t* fsr, uint8_t* desc) {
         static uint32_t said = 0;
         if (said++ < 3) logf(KILN_LOG_WARN, "graphics: upscaler: writing Kiln's render command failed: the game's FSR 3 runs this frame");
         g_hist.drop();
-        game_fsr(ctx, fsr, desc);
+        game_fsr(ev);
         return;
     }
     g_kiln_recorded = true;
@@ -1003,18 +1052,19 @@ void run_cmd(VkCommandBuffer cb, const KCmd& c) {
     guarded([&]() { blit_fallback(cb, f); });
 }
 
-void hk_exec(void* st, void* fns, VkCommandBuffer cb, const uint8_t* cmd) {
-    if (cmd && cmd[2] == kCmdType) {
+void on_exec_before(kiln::gate::functions::render::cmdExecute::BeforeEvent& ev) {
+    const auto* cmd = static_cast<const uint8_t*>(ev.cmd);
+    uint8_t cmd_type = 0;
+    if (cmd && copy_guarded(&cmd_type, cmd + 2, 1) && cmd_type == kCmdType) {
         KCmd c;
         if (copy_guarded(&c, cmd, sizeof c) && is_kiln_cmd(reinterpret_cast<const uint8_t*>(&c), sizeof c, &c)) {
-            run_cmd(cb, c);
+            run_cmd(static_cast<VkCommandBuffer>(ev.cmdBuf), c);
+            ev.cancel();
             return;
         }
     }
-    h_exec.call<void>(st, fns, cb, cmd);
 }
 
-bool sym(const char* n, uintptr_t* out) { return g_api->symbol(KilnStr{n, std::strlen(n)}, out) == KILN_OK && *out; }
 bool cst(const char* n, int64_t* out) { return g_api->constant(KilnStr{n, std::strlen(n)}, out) == KILN_OK; }
 bool feat(const char* n) { return g_api->feature(KilnStr{n, std::strlen(n)}); }
 
@@ -1049,11 +1099,13 @@ void upscale_start(const gfx::Settings& s, uint32_t aside, const std::string& as
         logf(KILN_LOG_WARN, "graphics: upscaler: %s is not in this build of Kiln: the game's own FSR 3 runs", name);
         return;
     }
-    uintptr_t record = 0, fsr = 0, exec = 0, flush = 0, alloc = 0, create = 0;
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = upscale_gf_api();
     int64_t d[12] = {};
-    const bool ok = feat("upscale.swap") && sym("upscale/client.PassRecord", &record) && sym("upscale/client.Fsr3Dispatch", &fsr) &&
-                    sym("upscale/client.CmdExecute", &exec) && sym("upscale/client.FlushBarriers", &flush) &&
-                    sym("upscale/client.CmdChunkAlloc", &alloc) && sym("upscale/client.Fsr3Create", &create) &&
+    const bool ok = feat("upscale.swap") && gf::render::passRecord::is_resolved(gf_api) &&
+                    gf::render::fsr3Dispatch::is_resolved(gf_api) && gf::render::cmdExecute::is_resolved(gf_api) &&
+                    gf::render::passFlushBarriers::is_resolved(gf_api) && gf::render::cmdChunkAlloc::is_resolved(gf_api) &&
+                    gf::render::fsr3Create::is_resolved(gf_api) &&
                     cst("upscale/client.ctx.writer", &L.writer) && cst("upscale/client.writer.chunk", &L.chunk) &&
                     cst("upscale/client.tex.view", &L.view) && cst("upscale/client.tex.image", &L.image) && cst("upscale/client.tex.width", &L.w) &&
                     cst("upscale/client.tex.height", &L.h) && cst("upscale/client.tex.format", &L.fmt) && cst("upscale/client.handle.table", &L.table) &&
@@ -1074,38 +1126,59 @@ void upscale_start(const gfx::Settings& s, uint32_t aside, const std::string& as
         return;
     }
     // another tool already on the game's FSR 3 pass: step aside (Kiln never hooks over another tool)
-    const uintptr_t mine[] = {record, fsr, exec, create};
-    for (uintptr_t at : mine) {
+    const uint32_t mine[] = {
+        gf::render::passRecord::kStableId,
+        gf::render::fsr3Dispatch::kStableId,
+        gf::render::cmdExecute::kStableId,
+        gf::render::fsr3Create::kStableId,
+    };
+    for (uint32_t sid : mine) {
+        KilnGameFuncInfo fi{};
+        fi.size = sizeof fi;
+        if (!gf_api || !gf_api->info || gf_api->info(sid, &fi) != KILN_OK || fi.address == 0) continue;
+        if (fi.state == KILN_GF_STATE_HOOKED) continue;  // already hooked by Kiln itself
         uint8_t b[16] = {};
-        if (copy_guarded(b, reinterpret_cast<const void*>(at), sizeof b) && gfx::patched_entry(b)) {
+        if (copy_guarded(b, reinterpret_cast<const void*>(fi.address), sizeof b) && gfx::patched_entry(b)) {
             g_aside_run.fetch_or(gfx::kAsideUpscaler);
             g_why = static_cast<uint32_t>(Why::aside);
             set_detail("another module already patched the game's FSR 3 pass");
             logf(KILN_LOG_WARN, "graphics: upscaler: the game's FSR 3 pass at rva 0x%llx is already patched by another module: Kiln steps aside",
-                 static_cast<unsigned long long>(at - reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))));
+                 static_cast<unsigned long long>(fi.address - reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))));
             g_backend.reset();
             return;
         }
     }
-    g_flush = reinterpret_cast<FlushFn>(flush);
-    g_alloc = reinterpret_cast<AllocFn>(alloc);
     // the executor first (it must know Kiln's command before any is written), the record side last
-    struct HookDef { kiln::RawHook* h; uintptr_t at; void* fn; const char* name; } hs[] = {
-        {&h_exec, exec, reinterpret_cast<void*>(&hk_exec), "upscale/client.CmdExecute"},
-        {&h_create, create, reinterpret_cast<void*>(&hk_create), "upscale/client.Fsr3Create"},
-        {&h_fsr, fsr, reinterpret_cast<void*>(&hk_fsr), "upscale/client.Fsr3Dispatch"},
-        {&h_record, record, reinterpret_cast<void*>(&hk_record), "upscale/client.PassRecord"},
-    };
-    for (auto& h : hs) {
-        if (h.h->install(g_api, g_owner, h.at, h.fn, h.name)) continue;
-        logf(KILN_LOG_ERROR, "graphics: upscaler: hooking %s failed (%s): the game's own FSR 3 runs", h.name, h.h->error() ? h.h->error() : "?");
-        for (auto& o : hs) o.h->revoke();
-        // the pass could not be taken over on this game build (LOAD_FAILED would say the vendor's files did not load)
+    gf::Subscription exec_sub, create_sub, fsr_sub, rec_after, rec_before;
+    auto fail_hook = [&](const char* sym_name, KilnResult rc) {
+        // Unsubscribe in reverse order BEFORE destroying g_backend so no in-flight render callback touches a freed backend.
+        rec_before.reset();
+        rec_after.reset();
+        fsr_sub.reset();
+        create_sub.reset();
+        exec_sub.reset();
+        logf(KILN_LOG_ERROR, "graphics: upscaler: hooking %s failed (%d): the game's own FSR 3 runs", sym_name, static_cast<int>(rc));
         g_why = static_cast<uint32_t>(Why::no_signatures);
-        set_detail(std::string("hooking ") + h.name + " failed");
+        set_detail(std::string("hooking ") + sym_name + " failed");
         g_backend.reset();
-        return;
-    }
+    };
+    exec_sub = gf::render::cmdExecute::before(gf_api, g_owner, &on_exec_before, /*priority=*/0, 0, "upscale/client.CmdExecute");
+    if (!exec_sub) return fail_hook("upscale/client.CmdExecute", exec_sub.status());
+    create_sub = gf::render::fsr3Create::after(gf_api, g_owner, &on_create_after, /*priority=*/0, 0, "upscale/client.Fsr3Create");
+    if (!create_sub) return fail_hook("upscale/client.Fsr3Create", create_sub.status());
+    fsr_sub = gf::render::fsr3Dispatch::override_fn(gf_api, g_owner, &on_fsr_override, /*priority=*/0, 0, "upscale/client.Fsr3Dispatch");
+    if (!fsr_sub) return fail_hook("upscale/client.Fsr3Dispatch", fsr_sub.status());
+    // Subscribe PassRecord after before before so an in-flight call never runs before without after.
+    rec_after = gf::render::passRecord::after(gf_api, g_owner, &on_record_after, /*priority=*/10, 0, "upscale/client.PassRecord");
+    if (!rec_after) return fail_hook("upscale/client.PassRecord", rec_after.status());
+    rec_before = gf::render::passRecord::before(gf_api, g_owner, &on_record_before, /*priority=*/10, 0, "upscale/client.PassRecord");
+    if (!rec_before) return fail_hook("upscale/client.PassRecord", rec_before.status());
+    auto& subs = upscale_subs();
+    subs.exec = std::move(exec_sub);
+    subs.create = std::move(create_sub);
+    subs.fsr = std::move(fsr_sub);
+    subs.record_after = std::move(rec_after);
+    subs.record_before = std::move(rec_before);
     g_hooked = true;
     logf(KILN_LOG_INFO, "graphics: upscaler: %s is chosen: Kiln hooks the game's FSR 3 pass (PassRecord, Fsr3Dispatch, CmdExecute, Fsr3Create) "
          "and checks %s's files when the game makes its Vulkan instance", name, g_backend->component());

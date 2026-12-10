@@ -49,9 +49,11 @@
 #include "../../core/src/owners_internal.h"
 #include "../players/kiln_players_gate_internal.h"  // the Gate's playerState is told a player's grants and revokes (G8)
 #include "../players/progression_internal.h"  // kiln.progression is told quest rewards (kf-quest-xp)
+#include "game_functions/players.g.h"
+#include "game_functions/quests.g.h"
+#include "game_functions/world.g.h"
 #include "nlohmann/json.hpp"
 #include "kiln_hook.hpp"
-#include "safetyhook.hpp"  // safetyhook::Context: the mid handlers' register view
 #include "services/kiln_caps.h"
 #include "services/kiln_world.h"
 
@@ -104,6 +106,8 @@ bool blob(uintptr_t field, uintptr_t* base, uint32_t* count) {
 
 namespace {
 
+namespace gf = kiln::gate::functions;
+
 static_assert(sizeof(KilnKnowledgeInfo) == 28 && sizeof(KilnKnowledgeState) == 32 && sizeof(KilnKnowledgeResult) == 184 &&
               sizeof(KilnKnowledgeRequest) == 40 && sizeof(KilnKnowledgeQuery) == 12 && sizeof(KilnKnowledgeName) == 32 &&
               sizeof(KilnJournalQuest) == 64 && sizeof(KilnJournalStep) == 56 && sizeof(KilnKnowledgeNpc) == 36 &&
@@ -117,32 +121,7 @@ static_assert(sizeof(KilnKnowledgeInfo) == 28 && sizeof(KilnKnowledgeState) == 3
 const KilnWorldApi* W = nullptr;
 
 // ------------------------------------------------------------------------------------------- the game ---------
-using IndexFn = uint64_t (*)(const void* map, const uint32_t* id);
-using ContextFn = uint32_t (*)(uint32_t entity);
-using PushFn = bool (*)(void* queue, const void* op16);
-using StaticFindFn = const uint8_t* (*)(const void* map, uint32_t id);
-using ApplyOpFn = void (*)(void* reg, void* sink, const void* op16);
-using ApplyQueueFn = void (*)(void* reg, void* queue, void* sink);
-using ListAppendFn = void (*)(void* list, uint32_t id, uint64_t state);
-using StoreFn = bool (*)(void* map, const uint32_t* id, const uint64_t* state);
-using QueryEvalFn = uint8_t* (*)(uint8_t* out16, void* knowledge, const void* query12, uint32_t player, const void* opts);
-using ProgramEntityFn = const uint32_t* (*)(void* ctx, uint32_t* out);
-
-struct Fns {
-    IndexFn index = nullptr;
-    ContextFn context = nullptr;
-    PushFn push = nullptr;
-    StaticFindFn world_find = nullptr, player_find = nullptr;
-    ApplyOpFn apply_op = nullptr;
-    uintptr_t apply_queue = 0;
-    ListAppendFn list_append = nullptr;
-    StoreFn store = nullptr;
-    QueryEvalFn query_eval = nullptr;
-    ProgramEntityFn program_entity = nullptr;
-    uintptr_t dialog_site = 0, input_site = 0;
-    uintptr_t apply_player = 0;  // the per-player apply (the experience guard's detour)
-    uintptr_t quest_reward = 0, quest_reward_paid = 0;  // trigger_quest_rewards' helper and its paid site (kf-quest-xp)
-} F;
+bool g_world_find_ok = false, g_player_find_ok = false, g_apply_player_ok = false;
 
 struct Layout {
     int64_t system = -1;  // G38Knowledge -> registry
@@ -185,56 +164,26 @@ void set_reason(const char* fmt, ...) {
 
 // ------------------------------------------------------------------------------------------- guarded calls ----
 uint64_t g_index(const void* map, uint32_t id) {
-    __try {
-        return F.index(map, &id);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return ~0ull;
-    }
-}
-const uint8_t* g_find(StaticFindFn fn, const void* map, uint32_t id, bool* fault) {
-    __try {
-        return fn(map, id);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        *fault = true;
-        return nullptr;
-    }
+    const auto r = gf::players::knowledgeIndex::call(g_owner, const_cast<void*>(map), &id);
+    return r.ok() ? r.value : ~0ull;
 }
 bool g_push(void* queue, const void* op16) {
-    __try {
-        return F.push(queue, op16);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    const auto r = gf::players::knowledgeQueuePush::call(g_owner, queue, const_cast<void*>(op16));
+    return r.ok() && r.value;
 }
 uint32_t g_context(uint32_t entity) {
-    __try {
-        return F.context(entity);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
+    const auto r = gf::players::knowledgePlayerContext::call(g_owner, entity);
+    return r.ok() ? r.value : 0u;
 }
 bool g_apply_op(void* reg, void* sink, const void* op16) {
-    __try {
-        F.apply_op(reg, sink, op16);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return gf::quests::knowledgeApplyOp::call(g_owner, reg, sink, const_cast<void*>(op16)).ok();
 }
 bool g_list_append(void* list, uint32_t id, uint64_t state) {
-    __try {
-        F.list_append(list, id, state);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return gf::quests::changeListAppend::call(g_owner, list, id, state).ok();
 }
 bool g_store(void* map, uint32_t id, uint64_t state) {
-    __try {
-        return F.store(map, &id, &state);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    const auto r = gf::quests::blockStore::call(g_owner, map, &id, &state);
+    return r.ok() && r.value;
 }
 // 0 ok, else the game's error byte (0x100 = fault, 0x101 = the query does not encode: the build's KnowledgeQueryData
 // layout did not read, or a kind is none of Kiln's). The query goes to the game in its layout and numbers, by name.
@@ -242,26 +191,20 @@ int g_query_eval(void* know, const KilnKnowledgeQuery* q, uint32_t player, uint3
     alignas(8) uint8_t q12[64] = {};
     if (!qb::encode_query(qb::layout(), qb::Query{q->id, q->compare_value, q->compare, q->type, q->player_only}, q12, sizeof q12))
         return 0x101;
-    __try {
-        alignas(8) uint8_t out[16] = {};
-        alignas(8) uint8_t opts[8] = {};
-        std::memcpy(opts, &mode, 4);
-        opts[4] = mode != 0 ? 1 : 0;
-        F.query_eval(out, know, q12, player, opts);
-        *result = out[8];
-        return out[0];
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0x100;
-    }
+    alignas(8) uint8_t out[16] = {};
+    alignas(8) uint8_t opts[8] = {};
+    std::memcpy(opts, &mode, 4);
+    opts[4] = mode != 0 ? 1 : 0;
+    if (!gf::quests::queryEval::call(g_owner, out, know, q12, player, opts).ok()) return 0x100;
+    *result = out[8];
+    return out[0];
 }
 uint32_t g_program_entity(void* ctx) {
-    __try {
-        uint32_t tmp = 0;
-        const uint32_t* p = F.program_entity(ctx, &tmp);
-        return p ? *p : 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
+    uint32_t tmp = 0;
+    const auto r = gf::world::currentEntityId::call(g_owner, ctx, &tmp);
+    if (!r.ok() || !r.value) return 0;
+    uint32_t out = 0;
+    return rd(reinterpret_cast<uintptr_t>(r.value), &out) ? out : 0;
 }
 template <class T>
 bool wr(uintptr_t a, const T& v) {
@@ -376,17 +319,15 @@ bool map_each(uintptr_t base, Fn&& fn) {
 // The static objects (GameKnowledgeResource maps). Any thread (the resource is read-only data).
 const uint8_t* world_object(uint32_t id) {
     const uintptr_t res = g_res_any.load(std::memory_order_acquire);
-    if (!res || !F.world_find) return nullptr;
-    bool fault = false;
-    const uint8_t* o = g_find(F.world_find, reinterpret_cast<const void*>(res), id, &fault);
-    return fault ? nullptr : o;
+    if (!res || !g_world_find_ok) return nullptr;
+    const auto r = gf::quests::staticWorldFind::call(g_owner, reinterpret_cast<void*>(res), id);
+    return r.ok() ? static_cast<const uint8_t*>(r.value) : nullptr;
 }
 const uint8_t* player_object(uint32_t id) {
     const uintptr_t res = g_res_any.load(std::memory_order_acquire);
-    if (!res || !F.player_find) return nullptr;
-    bool fault = false;
-    const uint8_t* o = g_find(F.player_find, reinterpret_cast<const void*>(res + L.data_player_map), id, &fault);
-    return fault ? nullptr : o;
+    if (!res || !g_player_find_ok) return nullptr;
+    const auto r = gf::quests::staticPlayerFind::call(g_owner, reinterpret_cast<void*>(res + L.data_player_map), id);
+    return r.ok() ? static_cast<const uint8_t*>(r.value) : nullptr;
 }
 uint8_t object_type(const uint8_t* o) {
     uint8_t t = KILN_KNOW_NONE;
@@ -402,11 +343,12 @@ uint32_t object_flags(const uint8_t* o) {
 uint8_t listed_type(KilnEntity target, uint32_t id, uint8_t* why) {
     *why = KILN_KNOW_TYPE_UNREAD;
     const uintptr_t res = g_res_any.load(std::memory_order_acquire);
-    const StaticFindFn find = target ? F.player_find : F.world_find;
-    if (!res || !find) return KILN_KNOW_NONE;
-    bool fault = false;
-    const uint8_t* o = g_find(find, reinterpret_cast<const void*>(target ? res + L.data_player_map : res), id, &fault);
-    if (fault) return KILN_KNOW_NONE;
+    if (!res || (target ? !g_player_find_ok : !g_world_find_ok)) return KILN_KNOW_NONE;
+    const auto r = target
+        ? gf::quests::staticPlayerFind::call(g_owner, reinterpret_cast<void*>(res + L.data_player_map), id)
+        : gf::quests::staticWorldFind::call(g_owner, reinterpret_cast<void*>(res), id);
+    if (!r.ok()) return KILN_KNOW_NONE;
+    const auto* o = static_cast<const uint8_t*>(r.value);
     if (!o) {
         *why = KILN_KNOW_TYPE_NO_OBJECT;
         return KILN_KNOW_NONE;
@@ -863,7 +805,6 @@ std::array<std::unordered_set<uint32_t>, 64> g_guard_ids;          // per block:
 std::atomic<uint64_t> g_guard_players{0};                          // bit i: block i has ids (the detour's fast check)
 std::atomic<uint32_t> g_guard_count{0};
 std::atomic<int> g_guard_hook_state{0};  // 0 not installed, 1 installed, -1 the install failed
-kiln::RawHook g_player_hook;
 
 // The guard withholds only while every part it needs works: ShareStatus.guard's test (owner liveness aside: without it
 // no id is ever admitted). Each part only ever turns off, at load or by a fault (xp_fault, changes_fault, the detour's
@@ -871,7 +812,7 @@ kiln::RawHook g_player_hook;
 // reward's empty list) asks it at the moment it would withhold, and guard_off drops the ids so none outlive the fault.
 bool guard_live() {
     return g_know_ok.load(std::memory_order_relaxed) && g_changes_ok.load(std::memory_order_relaxed) &&
-           g_xp_ok.load(std::memory_order_relaxed) && F.apply_player &&
+           g_xp_ok.load(std::memory_order_relaxed) && g_apply_player_ok &&
            g_guard_hook_state.load(std::memory_order_relaxed) >= 0;
 }
 
@@ -934,26 +875,54 @@ bool guarded(KilnEntity p, uint32_t id) {
     return g_guard_ids[p - 1].contains(id);
 }
 
-uint64_t hk_apply_player(void* reg, void* xp, const void* op, uint64_t player) {
-    const uint32_t p = static_cast<uint32_t>(player);
-    const uint64_t mask = g_guard_players.load(std::memory_order_acquire);
-    if (p == 0 || p > 64 || !((mask >> (p - 1)) & 1)) return g_player_hook.call<uint64_t>(reg, xp, op, player);
+struct ApplyPlayerFrame {
+    void* op16 = nullptr;
+    void* xp_list = nullptr;
+    uint64_t player_arg = 0;
+    uint32_t player = 0;
     uint32_t id = 0;
-    const bool withhold = op && rd(reinterpret_cast<uintptr_t>(op), &id) && guarded(p, id);
-    const XpMark m = withhold ? xp_mark(xp) : XpMark{};
-    const uint64_t r = g_player_hook.call<uint64_t>(reg, xp, op, player);
-    if (withhold && guard_live()) {  // off since (a fault on another thread): the XP is paid
+    XpMark mark{};
+};
+struct ApplyPlayerStack {
+    static constexpr size_t kCap = 16;
+    ApplyPlayerFrame frames[kCap];
+    size_t depth = 0;
+};
+thread_local ApplyPlayerStack t_apply_player;
+
+void on_apply_player_before(gf::quests::knowledgeApplyPlayer::BeforeEvent& ev) {
+    const uint32_t p = static_cast<uint32_t>(ev.player);
+    const uint64_t mask = g_guard_players.load(std::memory_order_acquire);
+    if (p == 0 || p > 64 || !((mask >> (p - 1)) & 1)) return;
+    uint32_t id = 0;
+    if (!ev.op16 || !rd(reinterpret_cast<uintptr_t>(ev.op16), &id) || !guarded(p, id)) return;
+    if (t_apply_player.depth >= ApplyPlayerStack::kCap) return;
+    ApplyPlayerFrame& f = t_apply_player.frames[t_apply_player.depth++];
+    f.op16 = ev.op16;
+    f.xp_list = ev.xpList;
+    f.player_arg = ev.player;
+    f.player = p;
+    f.id = id;
+    f.mark = xp_mark(ev.xpList);
+}
+
+void on_apply_player_after(gf::quests::knowledgeApplyPlayer::AfterEvent& ev) {
+    if (t_apply_player.depth == 0) return;
+    const ApplyPlayerFrame& top = t_apply_player.frames[t_apply_player.depth - 1];
+    if (top.op16 != ev.op16 || top.xp_list != ev.xpList || top.player_arg != ev.player) return;
+    const ApplyPlayerFrame f = top;
+    --t_apply_player.depth;
+    if (!ev.cancelled() && guard_live()) {  // off since (a fault on another thread): the XP is paid
         bool dropped = false, known = false;
-        const uint32_t n = xp_since(m, true, &dropped, &known);
+        const uint32_t n = xp_since(f.mark, true, &dropped, &known);
         if (dropped) {
             g_xp_withheld.fetch_add(n, std::memory_order_relaxed);
             Withheld w;
-            w.player = p, w.id = id, w.flags = KILN_KNOW_WITHHELD_KNOWLEDGE, w.entries = n;
+            w.player = f.player, w.id = f.id, w.flags = KILN_KNOW_WITHHELD_KNOWLEDGE, w.entries = n;
             note_withheld(w);
         }
         if (!known) xp_fault();  // natural play still runs; never guess a count or leave the guard advertised as working
     }
-    return r;
 }
 
 void guard_rebuild_locked(uint32_t block) {
@@ -998,14 +967,14 @@ void guard_player_left(KilnEntity player) {
 // withheld amounts as its own events). Installed at load: the helper runs once per finished quest.
 struct QuestCall {
     bool active = false, withhold = false, seen = false, bad = false, withheld = false;
+    void* out_arg = nullptr;
+    void* player_ptr = nullptr;
     KilnEntity player = 0;
     uint32_t entry = 0, count = 0;
     uint32_t amounts[KILN_PROGRESSION_QUEST_AMOUNTS] = {};
     uint8_t sources[KILN_PROGRESSION_QUEST_AMOUNTS] = {};
 };
-thread_local QuestCall t_quest;  // the helper runs on the program's job thread; detour and mid hook share it
-kiln::RawHook g_quest_hook;
-kiln::MidHook2 g_quest_paid_hook;
+thread_local QuestCall t_quest;  // the helper runs on the program's job thread; before/after and tap share it
 std::atomic<int> g_quest_state{0};  // 0 not resolved on this build, 1 hooks in, -1 an install failed or a read faulted
 std::atomic<uint64_t> g_quest_withheld{0};  // XP the guard kept from quest rewards since the start
 
@@ -1015,17 +984,18 @@ void quest_fault(const char* what) {
     if (g_quest_state.exchange(-1) != -1) set_reason("quest rewards: %s: quest-reward XP is not withheld any more", what);
 }
 
-void hk_quest_reward_paid(safetyhook::Context& c) {
+void on_quest_reward_paid(gf::quests::questReward::tap_rewardPaid::ModifyEvent& ev) {
     QuestCall& t = t_quest;
     if (!t.active || t.seen) return;
     t.seen = true;
-    const uint64_t n = c.rax;
+    const uint64_t n = ev.rewardCount;
     if (n > KILN_PROGRESSION_QUEST_AMOUNTS) {
         t.bad = true;  // never guess: the game pays as it would
         return;
     }
+    const uintptr_t base = reinterpret_cast<uintptr_t>(ev.rewardList);
     for (uint64_t i = 0; i < n; ++i) {
-        const uintptr_t e = c.rsi + static_cast<uintptr_t>(i * L.quest_stride);
+        const uintptr_t e = base + static_cast<uintptr_t>(i * L.quest_stride);
         // the entry's first byte is its source (sigdb: the payment loop's event fill reads it without a displacement)
         if (!rd(e + L.quest_amount, &t.amounts[i]) || !rd(e, &t.sources[i])) {
             t.bad = true;
@@ -1034,31 +1004,37 @@ void hk_quest_reward_paid(safetyhook::Context& c) {
     }
     t.count = static_cast<uint32_t>(n);
     if (t.withhold && n && guard_live()) {  // the guard may have gone off since the call began: then the game pays
-        c.rax = 0;  // an empty list: the mark stays pushed, nothing is paid or announced
+        ev.rewardCount = 0;  // an empty list: the mark stays pushed, nothing is paid or announced
         t.withheld = true;
     }
 }
 
-void* hk_quest_reward(void* out, void* ctx, const uint32_t* player, void* rewards, uint32_t knowledge) {
-    QuestCall& t = t_quest;
+void on_quest_reward_before(gf::quests::questReward::BeforeEvent& ev) {
     // not re-entered by the game; once a fault turned the part off (or it never went on) the call passes through: no
     // list is read and kiln.progression is told nothing, so QuestEntryId stays 0 while quests.quest_rewards is off
-    if (t.active || g_quest_state.load(std::memory_order_relaxed) <= 0)
-        return g_quest_hook.call<void*>(out, ctx, player, rewards, knowledge);
+    if (t_quest.active || g_quest_state.load(std::memory_order_relaxed) <= 0) return;
+    QuestCall& t = t_quest;
     t = QuestCall{};
+    t.out_arg = ev.out;
+    t.player_ptr = ev.playerPtr;
     uint32_t p = 0;
-    if (player) rd(reinterpret_cast<uintptr_t>(player), &p);
+    if (ev.playerPtr) rd(reinterpret_cast<uintptr_t>(ev.playerPtr), &p);
     t.player = p;
-    t.entry = knowledge;
-    t.withhold = guarded(p, knowledge);
+    t.entry = ev.knowledgeId;
+    t.withhold = guarded(p, ev.knowledgeId);
     t.active = true;
-    void* r = g_quest_hook.call<void*>(out, ctx, player, rewards, knowledge);
+}
+
+void on_quest_reward_after(gf::quests::questReward::AfterEvent& ev) {
+    QuestCall& t = t_quest;
+    if (!t.active || t.out_arg != ev.out || t.player_ptr != ev.playerPtr || t.entry != ev.knowledgeId) return;
     t.active = false;
+    if (ev.cancelled()) return;
     if (t.bad) {
         quest_fault("the reward list did not read");
-        return r;
+        return;
     }
-    if (!t.seen || !t.count) return r;  // the mark was not pushed (the game pays nothing then), or no XP rewards
+    if (!t.seen || !t.count) return;  // the mark was not pushed (the game pays nothing then), or no XP rewards
     uint64_t sum = 0;
     for (uint32_t i = 0; i < t.count; ++i) sum += t.amounts[i];
     if (t.withheld) {
@@ -1073,7 +1049,6 @@ void* hk_quest_reward(void* out, void* ctx, const uint32_t* player, void* reward
         }
     }
     kiln::progression::quest_reward(g_api, t.player, t.entry, t.amounts, t.sources, t.count, t.withheld);
-    return r;
 }
 
 bool quest_on() { return g_quest_state.load() > 0; }
@@ -1132,19 +1107,41 @@ KilnResult share_owner_check(KilnOwner owner) {
     return g_share_owners->grants(owner, &grants);
 }
 
-kiln::RawHook g_apply_hook;
-
-void hk_apply_queue(void* reg, void* queue, void* sink) {
+struct ApplyQueueFrame {
+    void* registry = nullptr;
+    void* queue = nullptr;
+    void* sink = nullptr;
+    bool ours = false;
     uint32_t n = 0;
-    if (queue && rd(reinterpret_cast<uintptr_t>(queue) + L.queue_count, &n)) {
+};
+struct ApplyQueueStack {
+    static constexpr size_t kCap = 8;
+    ApplyQueueFrame frames[kCap];
+    size_t depth = 0;
+};
+thread_local ApplyQueueStack t_apply_queue;
+
+void on_apply_queue_before(gf::quests::knowledgeApplyQueue::BeforeEvent& ev) {
+    uint32_t n = 0;
+    if (ev.queue && rd(reinterpret_cast<uintptr_t>(ev.queue) + L.queue_count, &n)) {
         uint32_t m = g_queue_max.load();
         while (n > m && !g_queue_max.compare_exchange_weak(m, n)) {
         }
     }
-    const bool ours = g_changes_ok.load(std::memory_order_relaxed) && reinterpret_cast<uintptr_t>(reg) == g_reg_any.load();
-    if (ours && !g_applying.exchange(true)) baseline_world(reinterpret_cast<uintptr_t>(reg));
-    g_apply_hook.call<void>(reg, queue, sink);
-    if (!ours) return;
+    const bool ours = g_changes_ok.load(std::memory_order_relaxed) &&
+                      reinterpret_cast<uintptr_t>(ev.registry) == g_reg_any.load();
+    if (ours && !g_applying.exchange(true)) baseline_world(reinterpret_cast<uintptr_t>(ev.registry));
+    if (t_apply_queue.depth < ApplyQueueStack::kCap)
+        t_apply_queue.frames[t_apply_queue.depth++] = ApplyQueueFrame{ev.registry, ev.queue, ev.sink, ours, n};
+}
+
+void on_apply_queue_after(gf::quests::knowledgeApplyQueue::AfterEvent& ev) {
+    if (t_apply_queue.depth == 0) return;
+    const ApplyQueueFrame& top = t_apply_queue.frames[t_apply_queue.depth - 1];
+    if (top.registry != ev.registry || top.queue != ev.queue || top.sink != ev.sink) return;
+    const ApplyQueueFrame f = top;
+    --t_apply_queue.depth;
+    if (ev.cancelled() || !f.ours) return;
     g_detour_runs.fetch_add(1);
     g_last_detour_step = g_step.load();
     std::deque<Req> todo;
@@ -1160,7 +1157,7 @@ void hk_apply_queue(void* reg, void* queue, void* sink) {
             d.cb = q.r.callback;
             d.owner = q.owner, d.value = q.r.value;
             d.user = q.r.user;
-            apply_request(reinterpret_cast<uintptr_t>(reg), sink, q, d);
+            apply_request(reinterpret_cast<uintptr_t>(ev.registry), ev.sink, q, d);
             done.push_back(d);
         }
         std::lock_guard lock(g_mu);
@@ -1172,7 +1169,7 @@ void hk_apply_queue(void* reg, void* queue, void* sink) {
     }
     // the catch-ups' grants of this step, after the game's queue (n operations) and Kiln's single requests
     if (g_changes_ok.load(std::memory_order_relaxed))
-        run_catch_ups(reinterpret_cast<uintptr_t>(reg), sink, n, static_cast<uint32_t>(todo.size()));
+        run_catch_ups(reinterpret_cast<uintptr_t>(ev.registry), ev.sink, f.n, static_cast<uint32_t>(todo.size()));
 }
 
 // ------------------------------------------------------------------------------------------- shadows / changes --
@@ -1319,13 +1316,12 @@ void update_flags_locked() {
     g_check = g_set.check_dialogue;
 }
 
-// handle_knowledge_trigger_input, just before the game's KnowledgeQueuePush: rdx = the operation (16 bytes). A vetoed
-// operation keeps its slot with id 0 (the game drops unknown ids), so the input still counts as consumed.
-kiln::MidHook2 g_input_hook, g_dialog_hook;
-
-void hk_input(safetyhook::Context& c) {
+// handle_knowledge_trigger_input, just before the game's KnowledgeQueuePush: knowledgeOp (rdx) = the operation
+// (16 bytes). A vetoed operation keeps its slot with id 0 (the game drops unknown ids), so the input still counts as
+// consumed (declared mutatesMemory: true on the tap).
+void on_input_push(const gf::quests::knowledgeInputPush::tap_inputPush::Event& ev) {
     uint8_t op[16] = {};
-    if (!copy_guarded(op, reinterpret_cast<const void*>(c.rdx), 16)) return;
+    if (!copy_guarded(op, ev.knowledgeOp, 16)) return;
     KilnKnowledgeOp o{};
     std::memcpy(&o.id, op, 4);
     o.type = op[4];
@@ -1349,49 +1345,51 @@ void hk_input(safetyhook::Context& c) {
             h.held_step = g_step.load();
             g_held.push_back(std::move(h));
         }
-        KilnKnowledgeEvent ev{};
-        ev.kind = KILN_KNOW_EVENT_CLIENT;
-        ev.target = player;
-        ev.id = o.id;
-        ev.old_value = o.type;
-        ev.new_value = o.value;
-        ev.request = held;
-        ev.flags = veto ? 1u : 0u;
-        emit(ev);
+        KilnKnowledgeEvent ev_out{};
+        ev_out.kind = KILN_KNOW_EVENT_CLIENT;
+        ev_out.target = player;
+        ev_out.id = o.id;
+        ev_out.old_value = o.type;
+        ev_out.new_value = o.value;
+        ev_out.request = held;
+        ev_out.flags = veto ? 1u : 0u;
+        emit(ev_out);
         if (g_set.log_client && g_logged_client.insert((static_cast<uint64_t>(player) << 32) | o.id).second)
             KI("client knowledge from player %u: 0x%08x type %u value %u (%s; first time this session)", player, o.id,
                o.type, o.value, veto ? "held by the veto" : "passed");
     }
     if (veto) {
         const uint32_t zero = 0;
-        if (!copy_guarded(reinterpret_cast<void*>(c.rdx), &zero, 4)) KW("could not neutralise a client operation");
+        if (!copy_guarded(ev.knowledgeOp, &zero, 4)) KW("could not neutralise a client operation");
         c_vetoed.fetch_add(1);
     }
 }
 
-// unlock_knowledge_from_dialog_option_input, right after FindDialogLine: rax = the line (NpcDialogOptionResourceBase),
-// rsi = the player's SelectDialogOptionAction {line id, target NPC, version}, r14 = the program context. Holding sets
-// rax to 0: the game then pushes nothing for this input and still marks it consumed.
-void hk_dialog(safetyhook::Context& c) {
-    if (!c.rax || !(g_check.load(std::memory_order_relaxed) || (g_listen.load(std::memory_order_relaxed) & KILN_KNOW_LISTEN_DIALOGUE)))
+// unlock_knowledge_from_dialog_option_input, right after FindDialogLine: dialogOption (rax) = the line
+// (NpcDialogOptionResourceBase), selectAction (rsi) = the player's SelectDialogOptionAction {line id, target NPC,
+// version}, programCtx (r14) = the program context. Holding clears dialogOption: the game then pushes nothing for this
+// input and still marks it consumed.
+void on_dialog_line(gf::quests::dialogLineFound::tap_lineFound::ModifyEvent& ev) {
+    if (!ev.dialogOption || !(g_check.load(std::memory_order_relaxed) || (g_listen.load(std::memory_order_relaxed) & KILN_KNOW_LISTEN_DIALOGUE)))
         return;
     // the line's requirement and operations with the build's layout (by name): off, the game keeps the line (no hold)
     const qb::Layout& Q = qb::layout();
     if (!Q.has(qb::kPartLines) || Q.op_size > 64) return;
     uint32_t act[2] = {};
-    if (!copy_guarded(act, reinterpret_cast<const void*>(c.rsi), 8)) return;
-    const uint32_t player = g_program_entity(reinterpret_cast<void*>(c.r14));
+    if (!copy_guarded(act, ev.selectAction, 8)) return;
+    const uint32_t player = g_program_entity(ev.programCtx);
     if (!player) return;
+    const uintptr_t line_addr = reinterpret_cast<uintptr_t>(ev.dialogOption);
     Held h;
     h.kind = KILN_KNOW_LISTEN_DIALOGUE;
     h.player = player;
     h.npc = act[1];
     h.line = act[0];
-    h.requirement = game_query(c.rax + Q.line_requirement);
+    h.requirement = game_query(line_addr + Q.line_requirement);
     uintptr_t base = 0;
     uint32_t n = 0;
     const uint32_t ctx = g_context(player);
-    if (blob(c.rax + Q.line_ops, &base, &n) && base && n <= 8) {
+    if (blob(line_addr + Q.line_ops, &base, &n) && base && n <= 8) {
         for (uint32_t i = 0; i < n; ++i) {
             uint8_t e[64] = {};
             if (!copy_guarded(e, reinterpret_cast<const void*>(base + uint64_t{i} * Q.op_size), Q.op_size)) break;
@@ -1411,7 +1409,7 @@ void hk_dialog(safetyhook::Context& c) {
         g_held.push_back(std::move(h));
     }
     c_held.fetch_add(1);
-    c.rax = 0;
+    ev.dialogOption = nullptr;
 }
 
 std::vector<uint32_t> parse_ids_locked();
@@ -2623,14 +2621,23 @@ KilnResult experience_guard_set(KilnOwner owner, KilnEntity player, const uint32
             }
     }
     if (g_guard_hook_state.load() == 0) {
-        if (!g_player_hook.install(g_api, g_owner, F.apply_player, reinterpret_cast<void*>(&hk_apply_player),
-                                   "quests/KnowledgeApplyPlayer")) {
+        auto sub_a = gf::quests::knowledgeApplyPlayer::after(g_owner, &on_apply_player_after, 0, 0,
+                                                             "quests/KnowledgeApplyPlayer");
+        auto sub_b = sub_a.ok()
+            ? gf::quests::knowledgeApplyPlayer::before(g_owner, &on_apply_player_before, 0, 0,
+                                                       "quests/KnowledgeApplyPlayer")
+            : gf::Subscription{};
+        if (!sub_a.ok() || !sub_b.ok()) {
+            sub_b.reset();
+            sub_a.reset();
             g_guard_hook_state = -1;
             guard_off("its detour did not install");  // none can be held yet (the first set installs it): kept uniform
             set_reason("detour on the per-player knowledge apply failed: no experience guard");
             report_share_rows();
             return refuse(KILN_KNOW_GUARD_OFF);
         }
+        (void)sub_a.detach();
+        (void)sub_b.detach();
         g_guard_hook_state = 1;
         KI("experience guard: detour on the per-player knowledge apply installed (first use)");
     }
@@ -2710,13 +2717,6 @@ static_assert(sizeof(KilnNpcUnlockReply) == 40 && offsetof(KilnNpcUnlockReply, r
 
 // ------------------------------------------------------------------------------------------- setup ------------
 bool cst(const char* name, int64_t* out) { return g_api->constant(kstr(name), out) == KILN_OK; }
-template <class T>
-bool sym(const char* name, T* out) {
-    uintptr_t a = 0;
-    if (g_api->symbol(kstr(name), &a) != KILN_OK || !a) return false;
-    *out = reinterpret_cast<T>(a);
-    return true;
-}
 bool feat(const char* name) { return g_api->feature(kstr(name)); }
 
 bool load_layout() {
@@ -2727,9 +2727,11 @@ bool load_layout() {
     if (cst("quests/blob.count", &blob_count) && blob_count >= static_cast<int64_t>(sizeof(uint32_t)) &&
         blob_count <= static_cast<int64_t>(sizeof(uint64_t)))
         g_blob_count = static_cast<uint32_t>(blob_count);
-    bool know = feat("quests.knowledge") && sym("players/KnowledgeIndex", &F.index) &&
-                sym("players/KnowledgePlayerContext", &F.context) && sym("players/KnowledgeQueuePush", &F.push) &&
-                sym("quests/StaticWorldFind", &F.world_find) && sym("quests/StaticPlayerFind", &F.player_find) &&
+    const bool world_find_ok = gf::quests::staticWorldFind::is_resolved();
+    const bool player_find_ok = gf::quests::staticPlayerFind::is_resolved();
+    bool know = feat("quests.knowledge") && gf::players::knowledgeIndex::is_resolved() &&
+                gf::players::knowledgePlayerContext::is_resolved() && gf::players::knowledgeQueuePush::is_resolved() &&
+                world_find_ok && player_find_ok &&
                 cst("players/know.system", &L.system) && cst("players/know.single", &L.single) &&
                 cst("quests/reg.data", &L.reg_data) && cst("quests/data.resource", &L.data_resource) &&
                 cst("quests/data.player_map", &L.data_player_map) && cst("quests/static.type", &L.static_type) &&
@@ -2751,13 +2753,15 @@ bool load_layout() {
         know = false;
     }
     g_know_ok = know;
+    g_world_find_ok = know && world_find_ok;
+    g_player_find_ok = know && player_find_ok;
     if (!know) {
         set_reason("feature quests.knowledge is off on this build: kiln.knowledge unavailable");
         return false;
     }
-    g_changes_ok = feat("quests.changes") && sym("quests/KnowledgeApplyQueue", &F.apply_queue) &&
-                   sym("quests/KnowledgeApplyOp", &F.apply_op) && sym("quests/ChangeListAppend", &F.list_append) &&
-                   sym("quests/BlockStore", &F.store) && cst("quests/reg.world_changes", &L.world_changes) &&
+    g_changes_ok = feat("quests.changes") && gf::quests::knowledgeApplyQueue::is_resolved() &&
+                   gf::quests::knowledgeApplyOp::is_resolved() && gf::quests::changeListAppend::is_resolved() &&
+                   gf::quests::blockStore::is_resolved() && cst("quests/reg.world_changes", &L.world_changes) &&
                    cst("quests/reg.world_dirty", &L.world_dirty) && cst("quests/block.changes", &L.block_changes) &&
                    cst("quests/block.dirty", &L.block_dirty) && cst("quests/list.count", &L.list_count) &&
                    cst("quests/list.entry", &L.list_entry) && L.list_entry == 16;
@@ -2766,7 +2770,7 @@ bool load_layout() {
     // experience guard's detour, installed at its first use) and the static maps' id lists
     g_xp_ok = g_changes_ok && feat("quests.grant_no_xp") && cst("quests/xp.list", &L.xp_list) &&
               cst("quests/xplist.count", &L.xplist_count) && cst("quests/xplist.capacity", &L.xplist_cap);
-    if (g_xp_ok && !sym("quests/KnowledgeApplyPlayer", &F.apply_player)) F.apply_player = 0;
+    g_apply_player_ok = g_xp_ok && gf::quests::knowledgeApplyPlayer::is_resolved();
     g_objects_ok = feat("quests.objects") && cst("quests/static_map.keys", &L.static_keys);
     g_objects_off = "feature quests.objects is off on this build: no object lists";
     if (g_objects_ok && !g_blob_count) {  // after the feature's own check: a feature sigdb holds keeps its reason
@@ -2775,18 +2779,18 @@ bool load_layout() {
         set_reason("%s", g_objects_off);
     }
     // quest rewards under the guard (kf-quest-xp): the list's entries must hold their amount
-    if (feat("quests.quest_rewards") && sym("quests/QuestReward", &F.quest_reward) &&
-        sym("quests/QuestRewardPaid", &F.quest_reward_paid) && cst("quests/qreward.amount", &L.quest_amount) &&
+    if (feat("quests.quest_rewards") && gf::quests::questReward::is_resolved() &&
+        gf::quests::questReward::tap_rewardPaid::is_resolved() && cst("quests/qreward.amount", &L.quest_amount) &&
         cst("quests/qreward.stride", &L.quest_stride) && L.quest_amount >= 1 && L.quest_stride >= L.quest_amount + 4 &&
         L.quest_stride <= 64)  // kiln-game-value: not a game value: Kiln's sanity bound on sigdb quests/qreward.stride
         g_quest_state = 2;    // resolved; install_hooks makes it 1
     else
         set_reason("feature quests.quest_rewards is off on this build: quest-reward XP cannot be withheld");
-    g_journal_ok = feat("quests.journal") && sym("quests/QueryEval", &F.query_eval);
+    g_journal_ok = feat("quests.journal") && gf::quests::queryEval::is_resolved();
     g_npc_ok = feat("quests.npc");
-    g_dialogue_ok = feat("quests.dialogue") && sym("quests/DialogLineFound", &F.dialog_site) &&
-                    sym("quests/ProgramEntity", &F.program_entity) && cst("quests/npcdialog.resource", &L.npcdialog_resource);
-    g_input_ok = feat("quests.client_input") && sym("quests/KnowledgeInputPush", &F.input_site) &&
+    g_dialogue_ok = feat("quests.dialogue") && gf::quests::dialogLineFound::tap_lineFound::is_resolved() &&
+                    gf::world::currentEntityId::is_resolved() && cst("quests/npcdialog.resource", &L.npcdialog_resource);
+    g_input_ok = feat("quests.client_input") && gf::quests::knowledgeInputPush::tap_inputPush::is_resolved() &&
                  cst("quests/input.knowledge", &L.input_knowledge);
     // the engine's events-in queue layout (captured by kiln.combat from trigger_knowledge_on_kill)
     if (!(cst("combat/evq.first", &L.evq_first) && cst("combat/evq.blocks", &L.evq_blocks) &&
@@ -2800,38 +2804,70 @@ bool load_layout() {
 
 void install_hooks() {
     if (g_changes_ok) {
-        if (!g_apply_hook.install(g_api, g_owner, F.apply_queue, reinterpret_cast<void*>(&hk_apply_queue),
-                                  "quests/KnowledgeApplyQueue")) {
+        auto sub_a = gf::quests::knowledgeApplyQueue::after(g_owner, &on_apply_queue_after, 0, 0,
+                                                            "quests/KnowledgeApplyQueue");
+        auto sub_b = sub_a.ok()
+            ? gf::quests::knowledgeApplyQueue::before(g_owner, &on_apply_queue_before, 0, 0,
+                                                      "quests/KnowledgeApplyQueue")
+            : gf::Subscription{};
+        if (!sub_a.ok() || !sub_b.ok()) {
+            sub_b.reset();
+            sub_a.reset();
             set_reason("detour on KnowledgeApplyQueue failed: no revoke/set");
             g_changes_ok = false;
+        } else {
+            (void)sub_a.detach();
+            (void)sub_b.detach();
         }
         g_changes_loaded = g_changes_ok.load();
     }
     if (g_input_ok) {
-        if (!g_input_hook.install(g_api, g_owner, F.input_site, &hk_input, "quests/KnowledgeInputPush")) {
+        auto sub = gf::quests::knowledgeInputPush::tap_inputPush::observe(g_owner, &on_input_push, 0, 0,
+                                                                          "quests/KnowledgeInputPush");
+        if (!sub.ok()) {
             set_reason("mid hook on the client knowledge input failed: no client veto");
             g_input_ok = false;
+        } else {
+            (void)sub.detach();
         }
     }
     if (g_dialogue_ok) {
-        if (!g_dialog_hook.install(g_api, g_owner, F.dialog_site, &hk_dialog, "quests/DialogLineFound")) {
+        auto sub = gf::quests::dialogLineFound::tap_lineFound::modify(g_owner, &on_dialog_line, 0, 0,
+                                                                      "quests/DialogLineFound");
+        if (!sub.ok()) {
             set_reason("mid hook on the dialogue-line knowledge failed: no dialogue hold");
             g_dialogue_ok = false;
+        } else {
+            (void)sub.detach();
         }
     }
     if (g_quest_state.load() == 2) {
-        // the mid hook first: a detour without it only passes calls through
-        if (!g_quest_paid_hook.install(g_api, g_owner, F.quest_reward_paid, &hk_quest_reward_paid, "quests/QuestRewardPaid") ||
-            !g_quest_hook.install(g_api, g_owner, F.quest_reward, reinterpret_cast<void*>(&hk_quest_reward), "quests/QuestReward")) {
+        // the mid hook and after first: an in-flight call can never push TLS state without an installed after to clear it
+        auto sub_paid = gf::quests::questReward::tap_rewardPaid::modify(g_owner, &on_quest_reward_paid, 0, 0,
+                                                                        "quests/QuestRewardPaid");
+        auto sub_a = sub_paid.ok()
+            ? gf::quests::questReward::after(g_owner, &on_quest_reward_after, 0, 0, "quests/QuestReward")
+            : gf::Subscription{};
+        auto sub_b = sub_a.ok()
+            ? gf::quests::questReward::before(g_owner, &on_quest_reward_before, 0, 0, "quests/QuestReward")
+            : gf::Subscription{};
+        if (!sub_paid.ok() || !sub_a.ok() || !sub_b.ok()) {
+            sub_b.reset();
+            sub_a.reset();
+            sub_paid.reset();
             g_quest_state = 0;
             quest_fault("the hooks on trigger_quest_rewards' payment did not install");
         } else {
+            (void)sub_paid.detach();
+            (void)sub_a.detach();
+            (void)sub_b.detach();
             g_quest_state = 1;
         }
     }
 }
 
 void KILN_CALL on_ready(void*) {
+    if (!gf::bound()) gf::bind_from(g_api);
     ensure_layout();      // the game's quest layouts by name (kiln.types, sigdb): every service is loaded now
     roster_ready();       // the npcs.* rows
     report_share_rows();  // quests.catch_up, quests.experience_guard
@@ -2852,6 +2888,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (api->abi_version != KILN_ABI_VERSION || api->size < sizeof(KilnApi)) return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    kiln::gate::functions::bind_from(api);
     info->id = KilnStr{KILN_KNOWLEDGE_SERVICE, sizeof(KILN_KNOWLEDGE_SERVICE) - 1};
     info->version = KilnStr{"1", 1};
     info->on_ready = &on_ready;

@@ -54,19 +54,8 @@ struct Layout {
 extern Layout L;
 
 struct Fns {
-    // ecs::VoxelGrid's read slot: bool (Request*, wrapper)
+    // ecs::VoxelGrid interface slot addresses (verified against game_functions resolved addresses)
     uintptr_t grid_read = 0, grid_ready = 0;
-    using WriteFn = void (*)(uintptr_t world, void* span, const uint32_t* dims, const int32_t* origin);
-    WriteFn write = nullptr;
-    using ItemFindFn = const uint8_t* (*)(uint32_t item, uintptr_t registry);
-    ItemFindFn item_find = nullptr;
-    using SpawnWrapperFn = uint32_t (*)(uintptr_t world, const uint8_t* guid, const void* slice);
-    SpawnWrapperFn spawn = nullptr;
-    using GetTransformFn = const int64_t* (*)(uintptr_t world, uint32_t entity);
-    GetTransformFn get_transform = nullptr;
-    // build.placement: build/NoBuildZoneQuery u8* (u8* out, bzs, const f32 box[8], u8 kinds, u32 exclude) and
-    // build/PlayableAreaContains bool (bzs, const i64 pos[3])
-    uintptr_t no_build_query = 0, playable_contains = 0;
 };
 extern Fns fn;
 
@@ -202,16 +191,6 @@ struct CellSpan {
     uint16_t* data;
     uint64_t count;
 };
-bool seh_read(uintptr_t fn, ReadRequest* req, uintptr_t wrapper, bool* ok);
-bool seh_ready(uintptr_t fn, uintptr_t wrapper, float* point4, bool* ok);
-bool seh_write(Fns::WriteFn fn, uintptr_t world, CellSpan* span, const uint32_t* dims, const int32_t* origin,
-               unsigned long* code);
 bool seh_copy(void* dst, const void* src, size_t n);
-bool seh_item(uint32_t item, uintptr_t registry, const uint8_t** out);
-bool seh_spawn(uintptr_t world, const uint8_t* guid, const void* slice, uint32_t* out, unsigned long* code);
-bool seh_transform(uintptr_t world, uint32_t entity, const int64_t** out);
-// build.placement: false when the game's code faulted
-bool seh_no_build(uintptr_t fn, uintptr_t bzs, const float* box8, uint8_t kinds, uint8_t* out);
-bool seh_playable(uintptr_t fn, uintptr_t bzs, const int64_t* pos3, bool* inside);
 
 }  // namespace kb

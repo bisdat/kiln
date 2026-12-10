@@ -35,11 +35,11 @@
 #include <unordered_map>
 #include <vector>
 
+#include "game_functions/render.g.h"
 #include "kiln_game_enum.hpp"  // kiln.types by name: the model's and the pose's layouts (shapes, v5)
-#include "kiln_hook.hpp"
+#include "kiln_hook.hpp"       // kiln::hooks_v2 for OwnedMem read_owned
 #include "outline_core.h"
 #include "outline_mem.h"
-#include "safetyhook.hpp"  // safetyhook::Context: the palette hooks' register view
 #include "services/kiln_caps.h"
 #include "services/kiln_render.h"
 #include "services/kiln_world.h"
@@ -53,12 +53,7 @@ struct Span {
     const void* data;
     uint64_t count;
 };
-using SetGroupsFn = void(__fastcall*)(void* renderer, const Span* handles, const Span* groups);
-using InstanceFn = uint8_t*(__fastcall*)(void* renderer, uint32_t handle, bool checked);
-SetGroupsFn g_set_groups = nullptr;
-InstanceFn g_instance = nullptr;
 int64_t g_group_off = 0, g_renderer_off = 0;
-uintptr_t g_sites[4] = {};
 const char* const kSiteNames[4] = {"outline/Palette0.Group1", "outline/Palette0.Group2", "outline/Palette1.Group1",
                                    "outline/Palette1.Group2"};
 bool g_resolved = false;
@@ -90,7 +85,19 @@ std::string g_detail;  // why off or failed
 kout::Book g_book;
 std::atomic<int> g_setting{kout::kGameFirst};
 std::atomic<uint64_t> g_slots[2] = {0, 0};  // the palette words of groups 4 and 5 (outline_core slot_word)
-kiln::MidHook2 g_hooks[4];
+struct OutlineSubs {
+    kiln::gate::functions::Subscription palette[4];
+};
+OutlineSubs& outline_subs() {
+    static auto* s = new OutlineSubs;  // never destroyed: static dtors must not call into kiln-core at process exit
+    return *s;
+}
+const KilnGateFunctionsApi* outline_gf_api() noexcept {
+    if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
+        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+    }
+    return kiln::gate::functions::bound();
+}
 int g_hooks_in = 0, g_hook_tries = 0;  // main thread
 std::once_flag g_start_once;
 std::atomic<bool> g_started{false};
@@ -133,7 +140,6 @@ void set_detail(const std::string& s) {
     g_detail = s;
 }
 
-bool sym(const char* n, uintptr_t* out) { return g_api->symbol(KilnStr{n, std::strlen(n)}, out) == KILN_OK && *out; }
 bool cst(const char* n, int64_t* out) { return g_api->constant(KilnStr{n, std::strlen(n)}, out) == KILN_OK; }
 bool feat(const char* n) { return g_api->feature(KilnStr{n, std::strlen(n)}); }
 KilnStr ks(const char* s) { return KilnStr{s, std::strlen(s)}; }
@@ -156,14 +162,12 @@ void fail(const std::string& why) {
         caps->report(g_owner, ks("ui.world_outline"), KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, KilnStr{why.data(), why.size()});
 }
 
-// ---- the game's calls, each under a structured-exception guard (nothing with a destructor in these frames) ----
-bool seh_instance(uintptr_t renderer, uint32_t handle, uint8_t** out) {
-    __try {
-        *out = g_instance(reinterpret_cast<void*>(renderer), handle, true);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+// ---- guarded memory reads (nothing with a destructor in these frames); game calls go through kiln.gate.functions ----
+bool call_instance(uintptr_t renderer, uint32_t handle, uint8_t** out) {
+    const auto res = kiln::gate::functions::render::outlineInstance::call(g_owner, reinterpret_cast<void*>(renderer), handle, true);
+    if (!res.ok()) return false;
+    *out = static_cast<uint8_t*>(res.value);
+    return true;
 }
 bool seh_byte(const uint8_t* p, uint8_t* out) {
     __try {
@@ -181,13 +185,8 @@ bool seh_ptr(uintptr_t p, uintptr_t* out) {
         return false;
     }
 }
-bool seh_set(uintptr_t renderer, const Span* h, const Span* g) {
-    __try {
-        g_set_groups(reinterpret_cast<void*>(renderer), h, g);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+bool call_set_groups(uintptr_t renderer, const Span* h, const Span* g) {
+    return kiln::gate::functions::render::outlineSetGroups::call(g_owner, reinterpret_cast<void*>(renderer), h, g).ok();
 }
 
 // kiln.types' layouts for the shapes, once kiln.types is here (any thread). True when shapes can be read.
@@ -271,7 +270,7 @@ void read_shapes(uintptr_t renderer, const kout::Plan& plan, const std::vector<u
         if (!kout::reads_shape(t, res[i])) continue;  // not shown, or every request on it has NO_SHAPES (the Box skip): no read
         uint8_t* inst = nullptr;
         if (shapes.size() >= kout::kMaxShapes) break;
-        bool faulted = !seh_instance(renderer, t.model, &inst);
+        bool faulted = !call_instance(renderer, t.model, &inst);
         if (!faulted && !inst) continue;
         kout::Shape sh;
         bool copied = false;
@@ -306,7 +305,7 @@ struct GameIo final : kout::RendererIo {
         if (!model || faulted) return -1;
         uint8_t* inst = nullptr;
         uint8_t g = 0;
-        if (!seh_instance(renderer, model, &inst)) return faulted = true, -1;
+        if (!call_instance(renderer, model, &inst)) return faulted = true, -1;
         if (!inst) return -1;  // destroyed (hidden, streamed out, remade): the handle's generation no longer matches
         if (!seh_byte(inst + g_group_off, &g)) return faulted = true, -1;
         return g;
@@ -314,16 +313,16 @@ struct GameIo final : kout::RendererIo {
     void set(const uint32_t* models, const uint8_t* groups, size_t n) override {
         if (faulted) return;
         const Span h{models, n}, g{groups, n};
-        if (!seh_set(renderer, &h, &g)) faulted = true;
+        if (!call_set_groups(renderer, &h, &g)) faulted = true;
     }
 };
 
-// ---- the palette hooks (render thread): edx holds the group's colour as the renderer is about to convert it ----
-template <int Slot>
-void hk_palette(safetyhook::Context& c) {
+// ---- the palette taps (render thread): edx holds the group's colour as the renderer is about to convert it ----
+template <int Slot, typename EventT>
+void on_palette(EventT& ev) {
     const uint64_t w = g_slots[Slot].load(std::memory_order_relaxed);
     if (!(w & kout::kSlotOn)) return;  // not Kiln's now: the game's own entry (transparent) goes through
-    c.rdx = kout::palette_value(w, static_cast<uint32_t>(c.rdx), GetTickCount64());
+    ev.rgba = kout::palette_value(w, ev.rgba, GetTickCount64());
 }
 
 // ---- the stage (the world's thread) ----
@@ -398,16 +397,36 @@ void KILN_CALL noop(void*) {}
 // Hooks one palette call per step (each a checked install: every other thread stopped and checked), then the stage.
 void install_step() {
     if (g_hooks_in < 4) {
+        namespace gf = kiln::gate::functions;
+        const KilnGateFunctionsApi* gf_api = outline_gf_api();
         const int i = g_hooks_in;
-        const bool ok = (i % 2 == 0) ? g_hooks[i].install_checked(g_api, g_owner, g_sites[i], &hk_palette<0>, kSiteNames[i])
-                                     : g_hooks[i].install_checked(g_api, g_owner, g_sites[i], &hk_palette<1>, kSiteNames[i]);
-        if (ok) {
+        gf::Subscription sub;
+        switch (i) {
+            case 0:
+                sub = gf::render::outlinePalette0::tap_group1::modify(
+                    gf_api, g_owner, [](auto& ev) { on_palette<0>(ev); }, 0, KILN_GF_SUB_CHECKED, kSiteNames[0]);
+                break;
+            case 1:
+                sub = gf::render::outlinePalette0::tap_group2::modify(
+                    gf_api, g_owner, [](auto& ev) { on_palette<1>(ev); }, 0, KILN_GF_SUB_CHECKED, kSiteNames[1]);
+                break;
+            case 2:
+                sub = gf::render::outlinePalette1::tap_group1::modify(
+                    gf_api, g_owner, [](auto& ev) { on_palette<0>(ev); }, 0, KILN_GF_SUB_CHECKED, kSiteNames[2]);
+                break;
+            case 3:
+                sub = gf::render::outlinePalette1::tap_group2::modify(
+                    gf_api, g_owner, [](auto& ev) { on_palette<1>(ev); }, 0, KILN_GF_SUB_CHECKED, kSiteNames[3]);
+                break;
+        }
+        if (sub) {
+            outline_subs().palette[i] = std::move(sub);
             ++g_hooks_in;
             g_hook_tries = 0;
             if (g_hooks_in == 4) logf(KILN_LOG_INFO, "render: outlines: the palette of Kiln's highlight groups is hooked (4 checked mid hooks)");
         } else if (++g_hook_tries >= 20) {  // a thread inside the 5 bytes (the render thread converting) refuses one try
-            fail(std::string("the palette hook ") + kSiteNames[i] + " could not be installed: " +
-                 (g_hooks[i].error() ? g_hooks[i].error() : "unknown"));
+            fail(std::string("the palette hook ") + kSiteNames[i] + " could not be installed (rc " +
+                 std::to_string(static_cast<int>(sub.status())) + ")");
         }
         return;
     }
@@ -679,17 +698,20 @@ namespace kui {
 
 // Plugin main: what sigdb found. Nothing is hooked here.
 bool outline_init() {
-    uintptr_t set = 0, inst = 0;
-    bool ok = feat("ui.world_outline") && sym("outline/SetGroups", &set) && sym("outline/Instance", &inst) &&
-              cst("outline/inst.group", &g_group_off) && cst("outline/scene.renderer", &g_renderer_off);
-    for (int i = 0; ok && i < 4; ++i) ok = sym(kSiteNames[i], &g_sites[i]);
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = outline_gf_api();
+    const bool ok = feat("ui.world_outline") && gf::render::outlineSetGroups::is_resolved(gf_api) &&
+                    gf::render::outlineInstance::is_resolved(gf_api) &&
+                    gf::render::outlinePalette0::tap_group1::is_resolved(gf_api) &&
+                    gf::render::outlinePalette0::tap_group2::is_resolved(gf_api) &&
+                    gf::render::outlinePalette1::tap_group1::is_resolved(gf_api) &&
+                    gf::render::outlinePalette1::tap_group2::is_resolved(gf_api) &&
+                    cst("outline/inst.group", &g_group_off) && cst("outline/scene.renderer", &g_renderer_off);
     if (!ok) {
         set_detail("the game's highlight is not found on this build (feature ui.world_outline off)");
         logf(KILN_LOG_INFO, "render: outlines are off on this build (feature ui.world_outline)");
         return false;
     }
-    g_set_groups = reinterpret_cast<SetGroupsFn>(set);
-    g_instance = reinterpret_cast<InstanceFn>(inst);
     g_resolved = true;
     // v5 (0.2.0-dev.32.13): where an instance keeps its model and pose (GreeneyeDS' Quick Deposit and Find, MIT)
     g_shape_sigdb = feat("ui.world_outline.mesh") && cst("outline/inst.resource", &g_shape_layout.inst_resource) &&

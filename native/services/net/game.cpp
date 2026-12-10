@@ -8,25 +8,24 @@
 
 #include <cstring>
 
+#include "game_functions/net.g.h"
+
 namespace knet {
 
+namespace gf = kiln::gate::functions;
+
 Layout L;
-Functions F;
+Ready R;
 
 namespace {
 
-using ReadFn = ReadRes*(__fastcall*)(ReadRes* out, uintptr_t session, uintptr_t socket);
-using FreeFn = void(__fastcall*)(uintptr_t session, uint64_t* handle);
-using AllocFn = AllocRes*(__fastcall*)(AllocRes* out, uintptr_t session, uintptr_t socket, const AllocSpec* spec);
-using CommitFn = void(__fastcall*)(uintptr_t session, uint64_t* handle);
-using LoginResultFn = uint64_t(__fastcall*)(uintptr_t gs, uint32_t peer, uint8_t reason);
-// 0xa02c90 (server f0d824be): builds command 3 {+0x604 machine, +0x608 ban} on its stack and pushes it into the session's
-// command queue (spin-locked ring; it waits only while the ring is full, as for every command the game queues).
-using SessionKickFn = void(__fastcall*)(uintptr_t session, uint32_t machine, uint8_t ban);
+KilnOwner g_game_owner = 0;
 
 bool valid_ptr(uintptr_t p) { return p >= 0x10000 && p < 0x00007FFFFFFFFFFFull; }
 
 }  // namespace
+
+void set_owner(uint64_t owner) { g_game_owner = owner; }
 
 bool read_mem(uintptr_t address, void* out, size_t n) {
     if (!valid_ptr(address) || address > UINTPTR_MAX - n) return false;
@@ -149,48 +148,23 @@ uintptr_t client_socket(uintptr_t gc, uintptr_t* session, uintptr_t* socket_set)
 namespace {
 
 bool g_read(uintptr_t session, uintptr_t socket, ReadRes* out) {
-    __try {
-        reinterpret_cast<ReadFn>(F.read)(out, session, socket);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return gf::net::sessionRead::call(g_game_owner, out, reinterpret_cast<void*>(session), reinterpret_cast<void*>(socket)).ok();
 }
 
 bool g_release(uintptr_t session, uint64_t* handle) {
-    __try {
-        reinterpret_cast<FreeFn>(F.free)(session, handle);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return gf::net::sessionFree::call(g_game_owner, reinterpret_cast<void*>(session), handle).ok();
 }
 
 bool g_alloc(uintptr_t session, uintptr_t socket, const AllocSpec* spec, AllocRes* out) {
-    __try {
-        reinterpret_cast<AllocFn>(F.alloc)(out, session, socket, spec);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return gf::net::sessionAlloc::call(g_game_owner, out, reinterpret_cast<void*>(session), reinterpret_cast<void*>(socket), spec).ok();
 }
 
 bool g_commit(uintptr_t session, uint64_t* handle) {
-    __try {
-        reinterpret_cast<CommitFn>(F.commit)(session, handle);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return gf::net::sessionCommit::call(g_game_owner, reinterpret_cast<void*>(session), handle).ok();
 }
 
 bool g_abort(uintptr_t session, uint64_t* handle) {
-    __try {
-        reinterpret_cast<CommitFn>(F.abort)(session, handle);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return gf::net::sessionAbort::call(g_game_owner, reinterpret_cast<void*>(session), handle).ok();
 }
 
 bool g_copy(uint8_t* to, const uint8_t* from, size_t n, size_t pad) {
@@ -217,56 +191,40 @@ const SessionCalls kGame{&g_read, &g_release, &g_alloc, &g_commit, &g_abort, &g_
 }  // namespace
 
 int drain(uintptr_t session, uintptr_t socket, FrameSink sink, void* user) {
-    if (!valid_ptr(session) || !valid_ptr(socket) || !F.read || !F.free) return -1;
+    if (!valid_ptr(session) || !valid_ptr(socket) || !R.session_io) return -1;
     return drain_messages(kGame, session, socket, sink, user);
 }
 
 uintptr_t take_at_read(uintptr_t session, uintptr_t socket, bool kiln_channel, FrameSink sink, void* user, int* taken) {
     if (taken) *taken = 0;
     // Kiln can't read here: the game's read goes on as before (and frees what it finds, as it always did)
-    if (!kiln_channel || !valid_ptr(session) || !valid_ptr(socket) || !F.read || !F.free) return socket;
+    if (!kiln_channel || !valid_ptr(session) || !valid_ptr(socket) || !R.session_io) return socket;
     return take_at_game_read(kGame, session, socket, true, sink, user, taken);
 }
 
 uint32_t send(uintptr_t session, uintptr_t socket, const uint8_t* data, uint32_t len, uint64_t* capacity) {
-    if (!valid_ptr(session) || !valid_ptr(socket) || !F.alloc || !F.commit || !F.abort) return 0xFF;
+    if (!valid_ptr(session) || !valid_ptr(socket) || !R.session_io) return 0xFF;
     return send_message(kGame, session, socket, data, len, capacity);
 }
 
 bool login_failure(uintptr_t gs, uint32_t peer, uint8_t reason) {
-    if (!valid_ptr(gs) || !F.login_result || peer == 0) return false;
-    const auto fn = reinterpret_cast<LoginResultFn>(F.login_result);
-    __try {
-        fn(gs, peer, reason);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    if (!valid_ptr(gs) || !R.login_result || peer == 0) return false;
+    return gf::net::sendLoginResult::call(g_game_owner, reinterpret_cast<void*>(gs), peer, reason).ok();
 }
 
 bool session_kick(uintptr_t gs, uint32_t machine) {
-    if (!valid_ptr(gs) || !F.session_kick || L.gs_session < 0) return false;
-    const auto fn = reinterpret_cast<SessionKickFn>(F.session_kick);
-    __try {
-        const uintptr_t session = *reinterpret_cast<const uintptr_t*>(gs + static_cast<uintptr_t>(L.gs_session));
-        if (!valid_ptr(session)) return false;
-        fn(session, machine, 0);  // ban 0: nothing goes on the server's ban list
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    if (!valid_ptr(gs) || !R.session_kick || L.gs_session < 0) return false;
+    uintptr_t session = 0;
+    if (!read_mem(gs + static_cast<uintptr_t>(L.gs_session), &session, sizeof session) || !valid_ptr(session)) return false;
+    // ban 0: nothing goes on the server's ban list
+    return gf::net::sessionKickMachine::call(g_game_owner, reinterpret_cast<void*>(session), machine, 0).ok();
 }
 
-bool machine_login(MachineLoginFn fn, uintptr_t gs, uint32_t peer, uint8_t type) {
-    if (!valid_ptr(gs) || !fn || peer == 0) return false;
+bool machine_login(uintptr_t gs, uint32_t peer, uint8_t type) {
+    if (!valid_ptr(gs) || peer == 0) return false;
     // The game reads the message's first byte only (0x7af4e0: "movzx ecx, byte ptr [r8]"; r8 is then overwritten).
     uint8_t message[16] = {type};
-    __try {
-        fn(gs, peer, message);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return gf::net::machineLogin::call(g_game_owner, reinterpret_cast<void*>(gs), peer, message).ok();
 }
 
 namespace {

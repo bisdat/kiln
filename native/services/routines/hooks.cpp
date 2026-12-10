@@ -247,31 +247,42 @@ bool Engine::target_dropped(void* ctx) const noexcept {
     return std::fabs(t[0]) <= epsilon && std::fabs(t[1]) <= epsilon && std::fabs(t[2]) <= epsilon;
 }
 
-void Engine::on_worker(void* ctx) {
+Engine::WorkerAction Engine::on_worker_before(void* ctx) {
     stats.workers.fetch_add(1, std::memory_order_relaxed);
     const Snapshot* snap = live_.load(std::memory_order_acquire);
     // a worker inside a worker on one thread is not something the game does: stay out of it
-    if (!snap || !ctx || t_auth.ctx) return game.worker_next(ctx);
+    if (!snap || !ctx || t_auth.ctx) return WorkerAction::Pass;
     const void* tmpl = read<const void*>(ctx, layout.ctx_template);
     const void* dyn = read<const void*>(ctx, layout.ctx_dynamic);
     const Bind* slot = tmpl && dyn ? snap->find(read<uint32_t>(tmpl, 0)) : nullptr;
-    if (!slot) return game.worker_next(ctx);
+    if (!slot) return WorkerAction::Pass;
     // Another world's copy of the villager, or a record that moved since Pre: the game's code for this step.
     if (slot->dynamic != reinterpret_cast<uintptr_t>(dyn)) {
         stats.stale.fetch_add(1, std::memory_order_relaxed);
-        return game.worker_next(ctx);
+        return WorkerAction::Pass;
     }
     if (slot->skip_worker) {
         // another brain moves him this step: the game's worker stays out (the record is left as it was)
         stats.skipped_workers.fetch_add(1, std::memory_order_relaxed);
-        return;
+        return WorkerAction::Skip;
     }
     stats.owned.fetch_add(1, std::memory_order_relaxed);
     t_auth = Auth{ctx, slot, false};
     if (slot->keep_home) snapshot_home(ctx, *slot);
-    game.worker_next(ctx);
+    return WorkerAction::Owned;
+}
+
+void Engine::on_worker_after(void* ctx, bool owned) {
+    if (!owned) return;
     if (t_auth.keep) keep_home(ctx, false);  // defensive: any other home write in the worker
     t_auth = Auth{};
+}
+
+void Engine::on_worker(void* ctx) {
+    const WorkerAction act = on_worker_before(ctx);
+    if (act == WorkerAction::Skip) return;
+    game.worker_next(ctx);
+    on_worker_after(ctx, act == WorkerAction::Owned);
 }
 
 void Engine::on_decide(void* ctx, uint8_t phase) {
@@ -366,7 +377,7 @@ void Engine::enter(void* ctx, uint8_t phase, const Bind& slot, int32_t window, K
     rt.skip_window = window;
 }
 
-void Engine::on_set_state(void* ctx, uint8_t state) {
+Engine::SetStateFrame Engine::on_set_state_before(void* ctx, uint8_t& state) {
     // since 0.2.0-dev.32.3: a Reset the worker takes (SetState(Start) inside ProcessCommands) writes the command's home
     if (t_in_command && state == native::Start && t_auth.slot && t_auth.ctx == ctx) t_auth.reset = true;
     const Auth a = t_auth;
@@ -387,39 +398,56 @@ void Engine::on_set_state(void* ctx, uint8_t state) {
         stats.roams_stood.fetch_add(1, std::memory_order_relaxed);
         state = native::Idle;
     }
-    game.set_state_next(ctx, state);
-    if (!a.slot || a.ctx != ctx) return;
-    Runtime& rt = *a.slot->runtime;
+    return SetStateFrame{a.slot, a.ctx, a.choosing};
+}
+
+void Engine::on_set_state_after(void* ctx, uint8_t state, const SetStateFrame& frame) {
+    if (!frame.slot || frame.ctx != ctx) return;
+    Runtime& rt = *frame.slot->runtime;
     rt.native_state = state_of(ctx);
-    if (a.choosing || !deciding(a, ctx) || !running(rt)) return;
+    const Auth a{frame.ctx, frame.slot, frame.choosing};
+    if (frame.choosing || !deciding(a, ctx) || !running(rt)) return;
     if (state == native::AvoidBuildingCursor || state == native::AvoidWater || state == native::InsideWater)
         rt.push(TaskState::Suspended, Reason::Safety);
 }
 
-bool Engine::on_finish_state(void* ctx, uint8_t condition) {
+void Engine::on_set_state(void* ctx, uint8_t state) {
+    const SetStateFrame frame = on_set_state_before(ctx, state);
+    game.set_state_next(ctx, state);
+    on_set_state_after(ctx, state, frame);
+}
+
+Engine::FinishFrame Engine::on_finish_state_before(void* ctx) {
     const Auth a = t_auth;
     const bool watch = deciding(a, ctx) && !a.choosing;
-    const uint8_t before = watch ? state_of(ctx) : 0;
-    const uint64_t invocation = watch ? a.slot->runtime->invocation : 0;
-    const bool moved = game.finish_state_next(ctx, condition);
-    if (!watch) return moved;
-    Runtime& rt = *a.slot->runtime;
+    return FinishFrame{a.slot, a.ctx, watch, watch ? state_of(ctx) : uint8_t{0}, watch ? a.slot->runtime->invocation : 0ull};
+}
+
+void Engine::on_finish_state_after(void* ctx, uint8_t condition, const FinishFrame& frame) {
+    if (!frame.watch) return;
+    Runtime& rt = *frame.slot->runtime;
     // The game's FinishState can enter DecideTask at once (its SetState runs the new state's enter): the plan then chose
     // the next task inside this call, and this finish belongs to the task before it, which that decision closed.
-    if (rt.invocation != invocation) {
+    if (rt.invocation != frame.invocation) {
         rt.native_state = state_of(ctx);
-        return moved;
+        return;
     }
     rt.native_state = state_of(ctx);
-    if (rt.state != TaskState::Started || rt.task == Kind::Vanilla || rt.task == Kind::None) return moved;
-    const bool terminal = before == terminal_of(rt.task);
-    if (!terminal && !preparatory(rt.task, before)) return moved;  // a state that is not this task's
+    if (rt.state != TaskState::Started || rt.task == Kind::Vanilla || rt.task == Kind::None) return;
+    const bool terminal = frame.before == terminal_of(rt.task);
+    if (!terminal && !preparatory(rt.task, frame.before)) return;  // a state that is not this task's
     if (condition == 1) {
         rt.push(TaskState::Refused, Reason::TaskFailed);
         rt.skip_window = rt.window;
     } else if (condition == 0 && terminal) {
         rt.push(TaskState::Completed, Reason::None);
     }
+}
+
+bool Engine::on_finish_state(void* ctx, uint8_t condition) {
+    const FinishFrame frame = on_finish_state_before(ctx);
+    const bool moved = game.finish_state_next(ctx, condition);
+    on_finish_state_after(ctx, condition, frame);
     return moved;
 }
 
@@ -476,20 +504,33 @@ bool Engine::on_sleep_check(void* ctx) {
     return false;
 }
 
-void Engine::on_adopt(void* ctx) {
-    game.adopt_next(ctx);
+void Engine::on_adopt_after(void* ctx) {
     // The adoption's remaining calls do not read spawnPosition. Restore before returning to the worker: its interrupt
     // pass may return before SleepCheck (water, a dialogue, the build cursor), but the FSM and its leash still run.
     // This boundary occurs once per player-near update; nested SleepChecks must not finish a tail after we restored it.
     if (t_auth.slot && t_auth.ctx == ctx && t_auth.slot->keep_home) keep_home(ctx, true);
 }
 
-void Engine::on_commands(void* ctx) {
+void Engine::on_adopt(void* ctx) {
+    game.adopt_next(ctx);
+    on_adopt_after(ctx);
+}
+
+bool Engine::on_commands_before() {
     stats.commands.fetch_add(1, std::memory_order_relaxed);
-    if (t_in_command) return game.commands_next(ctx);  // nested: the outer call's flag holds
+    const bool outer = t_in_command;
     t_in_command = true;
+    return outer;
+}
+
+void Engine::on_commands_after(bool outer) {
+    t_in_command = outer;
+}
+
+void Engine::on_commands(void* ctx) {
+    const bool outer = on_commands_before();
     game.commands_next(ctx);
-    t_in_command = false;
+    on_commands_after(outer);
 }
 
 void Engine::mark(void* ctx, uint32_t record, uint32_t tracker) {

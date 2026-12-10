@@ -17,18 +17,19 @@
 
 #include "../../core/src/gate_actions.h"
 #include "../../core/src/gate_events.h"
+#include "game_functions/repl.g.h"
 #include "msgcore.h"
-#include "kiln_hook.hpp"
 #include "repl.h"
 #include "services/kiln_caps.h"
 #include "services/kiln_repl.h"
 
 namespace repl {
 
+namespace gf = kiln::gate::functions;
+
 const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
 Offsets L;
-Functions F;
 std::atomic<uintptr_t> g_world{0};
 std::atomic<uintptr_t> g_gs{0};
 
@@ -54,11 +55,9 @@ bool read_mem(uintptr_t address, void* out, size_t n) {
 
 bool state_index(uint8_t* index, const uint8_t* state, uintptr_t registry_address) {
     std::memset(index, 0, kIndexBytes);  // StateIndex ORs mask bits and leaves absent components alone (§2.7)
-    if (!F.state_index || !state || !registry_address) return false;
-    using StateIndexFn = void (*)(uint8_t* index, const uint8_t* state, uintptr_t registry);
+    if (!gf::repl::stateIndex::is_resolved() || !state || !registry_address) return false;
     __try {
-        reinterpret_cast<StateIndexFn>(F.state_index)(index, state, registry_address);
-        return true;
+        return gf::repl::stateIndex::call(g_owner, index, state, reinterpret_cast<void*>(registry_address)).ok();
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -93,17 +92,38 @@ std::atomic<size_t> g_guard_n{0};
 
 // ---- the send step: the GameServer of this frame ----
 Guard g_send_step_guard{"send-step"};
-kiln::RawHook g_send_step;
-using SendStepFn = void (*)(uintptr_t gs);
-struct SendStepCall {
-    uintptr_t gs;
-    uint64_t start;  // lab: rdtsc before the game's send step (lab_hook_cost's yardstick)
+struct SendStepSubs {
+    gf::Subscription before;
+    gf::Subscription after;
 };
-void send_step_before(void* p) { g_gs.store(static_cast<SendStepCall*>(p)->gs, std::memory_order_relaxed); }
-void send_step_after(void* p) { note_send_step(static_cast<SendStepCall*>(p)->start, __rdtsc()); }
-void d_send_step(uintptr_t gs) {
-    SendStepCall c{gs, g_measure.load(std::memory_order_relaxed) ? __rdtsc() : 0};
-    detour(g_send_step_guard, &c, &send_step_before, c.start ? &send_step_after : nullptr, g_send_step.original<SendStepFn>(), gs);
+SendStepSubs& send_step_subs() {
+    static auto* s = new SendStepSubs;
+    return *s;
+}
+struct SendStepFrame {
+    void* gs = nullptr;
+    uint64_t start = 0;
+};
+struct SendStepStack {
+    static constexpr size_t kMax = 8;
+    SendStepFrame frames[kMax]{};
+    size_t depth = 0;
+};
+thread_local SendStepStack t_send_step{};
+void send_step_before_body(void* p) { g_gs.store(*static_cast<uintptr_t*>(p), std::memory_order_relaxed); }
+void send_step_after_body(void* p) { note_send_step(*static_cast<uint64_t*>(p), __rdtsc()); }
+void on_send_step_before(gf::repl::sendStep::BeforeEvent& ev) {
+    if (t_send_step.depth < SendStepStack::kMax) {
+        t_send_step.frames[t_send_step.depth++] =
+            SendStepFrame{ev.gameServer, g_measure.load(std::memory_order_relaxed) ? __rdtsc() : 0};
+    }
+    uintptr_t gs = reinterpret_cast<uintptr_t>(ev.gameServer);
+    observe(g_send_step_guard, &send_step_before_body, &gs);
+}
+void on_send_step_after(gf::repl::sendStep::AfterEvent& ev) {
+    if (t_send_step.depth == 0 || t_send_step.frames[t_send_step.depth - 1].gs != ev.gameServer) return;
+    uint64_t start = t_send_step.frames[--t_send_step.depth].start;
+    if (!ev.cancelled() && start) observe(g_send_step_guard, &send_step_after_body, &start);
 }
 
 // ---- machine -> peer, snapshot each Pre ----
@@ -444,6 +464,7 @@ void gate_inject_ready(const KilnGateInternalApi* gi) {
 }
 
 void KILN_CALL on_ready(void*) {
+    if (!gf::bound()) gf::bind_from(g_api);
     {
         const auto* gi = static_cast<const KilnGateInternalApi*>(
             g_api->service(KilnStr{KILN_GATE_INTERNAL_SERVICE, sizeof KILN_GATE_INTERNAL_SERVICE - 1}, KILN_GATE_INTERNAL_VERSION));
@@ -458,7 +479,6 @@ void KILN_CALL on_ready(void*) {
 }
 
 // ---- start ----
-bool sym(const char* name, uintptr_t* out) { return g_api->symbol(KilnStr{name, std::strlen(name)}, out) == KILN_OK; }
 bool cst(const char* name, int64_t* out) { return g_api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK; }
 bool feature(const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); }
 
@@ -487,10 +507,10 @@ bool resolve_observe() {
         report_layout_off("repl.observe");
         return false;
     }
-    return sym("repl/SendStep", &F.send_step) && sym("repl/SendCallback", &F.send_callback) &&
-           sym("repl/EntityWriter", &F.entity_writer) && sym("repl/DeltaWriter", &F.delta_writer) &&
-           sym("repl/StateIndex", &F.state_index) && sym("repl/AckReceive", &F.ack_receive) &&
-           sym("repl/EcsReset", &F.ecs_reset) && cst("repl/world.objects", &L.world_objects) &&
+    return gf::repl::sendStep::is_resolved() && gf::repl::sendCallback::is_resolved() &&
+           gf::repl::entityWriter::is_resolved() && gf::repl::deltaWriter::is_resolved() &&
+           gf::repl::stateIndex::is_resolved() && gf::repl::ackReceive::is_resolved() &&
+           gf::repl::ecsReset::is_resolved() && cst("repl/world.objects", &L.world_objects) &&
            cst("repl/obj.stride", &L.obj_stride) && cst("repl/obj.client_ctx", &L.obj_client_ctx) &&
            cst("repl/obj.pred_ctx", &L.obj_pred_ctx) && cst("repl/world.tick", &L.world_tick) &&
            cst("repl/obj.count", &L.obj_count) && cst("net/gs.machines", &L.gs_machines) && L.obj_count == KILN_REPL_MACHINES;
@@ -563,6 +583,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
         return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    gf::bind_from(api);
     info->id = KilnStr{KILN_REPL_SERVICE, sizeof(KILN_REPL_SERVICE) - 1};
     info->version = KilnStr{"1", 1};
     g_side = api->side();
@@ -579,20 +600,30 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     // watch hooks install on demand.
     if (!resolve_observe()) {
         logf(KILN_LOG_INFO, "repl: observe off (%s)", row_text("repl.observe", "feature repl.observe is off on this build").c_str());
-    } else if (!g_send_step.install(api, owner, F.send_step, reinterpret_cast<void*>(&d_send_step), "repl/SendStep")) {
-        logf(KILN_LOG_WARN, "repl: observe off (the send step could not be hooked: %s)", g_send_step.error());
-        report_off("repl.observe", KILN_CAP_REASON_FAULTED, std::string("the send step could not be hooked: ") + g_send_step.error());
     } else {
-        g_observe = true;
-        stats_init();
-        watch_init();
-        logf(KILN_LOG_INFO, "repl: observe on (send step hooked; per-peer stats and watches install their hooks when asked)");
-        if (!g_template_ok)
-            logf(KILN_LOG_WARN, "repl: send watches and captures off (spawn/record.template did not resolve or is out of "
-                                "range on this build); per-peer stats and tracking stay on");
-        if (!g_map_ok)
-            logf(KILN_LOG_WARN, "repl: peer_entities off (the state map captures repl/ctx.state_map and repl/map.* did not "
-                                "resolve or are out of range on this build); tracking stays on");
+        auto& subs = send_step_subs();
+        subs.after = gf::repl::sendStep::after(owner, &on_send_step_after, 0, 0, "repl/SendStep after");
+        subs.before = subs.after.ok() ? gf::repl::sendStep::before(owner, &on_send_step_before, 0, 0, "repl/SendStep")
+                                      : gf::Subscription{};
+        if (!subs.before.ok() || !subs.after.ok()) {
+            const KilnResult rc = !subs.after.ok() ? subs.after.status() : subs.before.status();
+            subs.before.reset();
+            subs.after.reset();
+            const std::string err = "rc " + std::to_string(static_cast<int>(rc));
+            logf(KILN_LOG_WARN, "repl: observe off (the send step could not be hooked: %s)", err.c_str());
+            report_off("repl.observe", KILN_CAP_REASON_FAULTED, "the send step could not be hooked: " + err);
+        } else {
+            g_observe = true;
+            stats_init();
+            watch_init();
+            logf(KILN_LOG_INFO, "repl: observe on (send step hooked; per-peer stats and watches install their hooks when asked)");
+            if (!g_template_ok)
+                logf(KILN_LOG_WARN, "repl: send watches and captures off (spawn/record.template did not resolve or is out of "
+                                    "range on this build); per-peer stats and tracking stay on");
+            if (!g_map_ok)
+                logf(KILN_LOG_WARN, "repl: peer_entities off (the state map captures repl/ctx.state_map and repl/map.* did not "
+                                    "resolve or are out of range on this build); tracking stays on");
+        }
     }
     // repl.client: a Kiln client's receive side.
     if (g_side == KILN_SIDE_CLIENT) {

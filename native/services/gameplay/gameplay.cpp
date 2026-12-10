@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder gameplay (event:Gameplay: subscribers' cancel/allow decisions are Gate event writes; worldState's zone, spawnRule, offer and inject count the old calls)
+// gate: raw-function resolves non-function jump/return anchors (gameplay/PlacePropFalse, gameplay/RandomSpawnerSpawnRet)
 // kiln.gameplay: player/world interaction events (crafting, interaction, loot, pickups, building, terraforming,
 // teleports, natural spawns) with cancellation where the server can refuse safely, plus native protection zones.
 // See native/core/abi/services/kiln_gameplay.h for the contract and docs/re/gameplay.md for the evidence.
@@ -8,6 +9,8 @@
 #include <cstdarg>
 #include <cstdio>
 
+#include "game_functions/gameplay.g.h"
+#include "game_functions/world.g.h"
 #include "gate_fields.h"
 #include "internal.h"
 #include "nlohmann/json.hpp"
@@ -504,6 +507,7 @@ bool cst(const char* name, int64_t* out) { return g_api->constant(KilnStr{name, 
 bool feat(const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); }
 
 void resolve() {
+    namespace gf = kiln::gate::functions;
     H.craft_request = ecs_hash("CraftRecipeEvent");
     H.accept_offer = ecs_hash("AcceptOfferedInteractionEvent");
     H.loot = ecs_hash("LootInteractionEvent");
@@ -513,16 +517,9 @@ void resolve() {
     H.teleport = ecs_hash("Teleport");
     H.teleport_count = ecs_hash("TeleportCount");
 
-    uintptr_t a = 0;
     cst("world.storage", &L.world_storage);
-    if (sym("GetComponent", &a)) {
-        fn.get_component = reinterpret_cast<Fns::GetComponentFn>(a);
-        F.components = L.world_storage > 0;
-    }
-    if (sym("GetEntityTransform", &a)) {
-        fn.get_transform = reinterpret_cast<Fns::GetTransformFn>(a);
-        F.transforms = true;
-    }
+    F.components = L.world_storage > 0 && gf::world::getComponent::is_resolved();
+    F.transforms = gf::world::getEntityTransform::is_resolved();
     if (feat("gameplay.intercept") && cst("gameplay/storage.pending", &L.pending) &&
         cst("gameplay/storage.pending_count", &L.pending_count) && cst("gameplay/buffer.used", &L.buffer_used) &&
         cst("gameplay/record.size", &L.record_size)) {
@@ -538,16 +535,11 @@ void resolve() {
                    cst("gameplay/events.map.count", &L.ev_count) && cst("gameplay/events.map.bits", &L.ev_bits) &&
                    cst("gameplay/events.map.keys", &L.ev_keys) && cst("gameplay/events.map.values", &L.ev_values);
     }
-    if (feat("gameplay.emit") && sym("gameplay/EmitEvent", &a)) {
-        fn.emit = reinterpret_cast<Fns::EmitFn>(a);
-        uintptr_t p = 0, b = 0;
-        if (sym("gameplay/JobProgramId", &p) && sym("gameplay/JobEventBuffer", &b)) {
-            fn.job_program = reinterpret_cast<Fns::JobProgramIdFn>(p);
-            fn.job_buffer = reinterpret_cast<Fns::JobBufferFn>(b);
-            F.emit = true;
-        }
+    if (feat("gameplay.emit")) {
+        F.emit = gf::gameplay::emitEvent::is_resolved() && gf::gameplay::jobProgramId::is_resolved() &&
+                 gf::gameplay::jobEventBuffer::is_resolved();
     }
-    if (feat("gameplay.craft")) F.craft = sym("gameplay/CraftRecipe", &fn.craft);
+    if (feat("gameplay.craft")) F.craft = gf::gameplay::craftRecipe::is_resolved();
     if (F.craft && feat("gameplay.craft_phase")) {  // since 0.2.0-dev.29: an automated station's cycle is one CRAFTED
         int64_t flags = -1, ctx = -1, outputs = 0;
         if (cst("gameplay/craft.flags_frame", &flags) && cst("gameplay/craft.ctx_frame", &ctx) &&
@@ -557,20 +549,20 @@ void resolve() {
         }
     }
     if (feat("gameplay.build")) {
-        F.build = sym("gameplay/PlaceBlueprint", &fn.place_block) && sym("gameplay/PlaceProp", &fn.place_prop) &&
-                  sym("gameplay/PlacePropBody", &fn.place_prop_body) && sym("gameplay/PlacePropFalse", &fn.place_prop_false) &&
-                  sym("gameplay/PlacePropDone", &fn.place_prop_done) &&
-                  sym("gameplay/PlacePropDoneFalse", &fn.place_prop_done_false) &&
-                  sym("gameplay/DismantleBlock", &fn.dismantle) && sym("gameplay/DismantleBlock2", &fn.dismantle2) &&
-                  sym("gameplay/PickUpProp", &fn.pick_up) && cst("gameplay/op.player", &L.op_player) &&
+        namespace pp = gf::gameplay::placeProp;
+        F.build = gf::gameplay::placeBlueprint::is_resolved() && pp::is_resolved() &&
+                  pp::tap_body::is_resolved() && sym("gameplay/PlacePropFalse", &fn.place_prop_false) &&
+                  pp::tap_done::is_resolved() && pp::tap_doneFalse::is_resolved() &&
+                  gf::gameplay::dismantleBlock::is_resolved() && gf::gameplay::dismantleBlock2::is_resolved() &&
+                  gf::gameplay::pickUpProp::is_resolved() && cst("gameplay/op.player", &L.op_player) &&
                   L.op_player > 0 && L.op_player < 0x1000;
     }
     if (feat("gameplay.terraform")) {
-        F.terraform = sym("gameplay/TerraformImpact", &fn.terraform) && cst("gameplay/impact.arg_offset", &L.arg_offset) &&
+        F.terraform = gf::gameplay::terraformImpact::is_resolved() && cst("gameplay/impact.arg_offset", &L.arg_offset) &&
                       cst("gameplay/impact.arg_base", &L.arg_base) && cst("gameplay/impact.arg_stride", &L.arg_stride);
     }
     if (feat("gameplay.spawn"))
-        F.spawn = sym("gameplay/QueueSpawn", &fn.queue_spawn) && sym("gameplay/RandomSpawnerSpawnRet", &fn.spawner_ret);
+        F.spawn = gf::gameplay::queueSpawn::is_resolved() && sym("gameplay/RandomSpawnerSpawnRet", &fn.spawner_ret);
     if (feat("gameplay.discard"))
         F.discard = F.components && cst("gameplay/pi.item.version", &L.pi_item_version) &&
                     cst("gameplay/pi.item.type", &L.pi_item_type) && cst("gameplay/pi.item.slot", &L.pi_item_slot) &&
@@ -599,6 +591,7 @@ void KILN_CALL on_no_world_frame(uint64_t,void*) {
     hooks_poll_no_world();
 }
 void KILN_CALL on_ready(void*) {
+    if (!kiln::gate::functions::bound()) kiln::gate::functions::bind_from(g_api);
     g_compat_ui=static_cast<const KilnUiTickApi*>(g_api->service(kstr(KILN_UI_TICK_SERVICE),1));
     if(g_compat_ui && g_compat_ui->header.size>=sizeof(KilnUiTickApi) && g_compat_ui->subscribe && g_compat_ui->unsubscribe)
         g_compat_ui->subscribe(g_owner,&on_compat_menu,nullptr,&g_compat_menu);
@@ -647,6 +640,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (api->abi_version != KILN_ABI_VERSION || api->size < sizeof(KilnApi)) return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    kiln::gate::functions::bind_from(api);
     info->id = KilnStr{KILN_GAMEPLAY_SERVICE, sizeof(KILN_GAMEPLAY_SERVICE) - 1};
     info->version = KilnStr{"1", 1};
     info->on_ready = &on_ready;

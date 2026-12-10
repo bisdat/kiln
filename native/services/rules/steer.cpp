@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder playerState (rules.glideSteer: glider steering)
+// gate: raw-function validates call-target anchor rules/GlideSteerEntityId against world.currentEntityId
 // kiln.rules' glider steering (feature rules.glide_steer; docs/re/rules.md 7; docs/kiln/services/rules.md "Gliding"):
 // the glider's own pitch, steered per entity without touching the shared ItemInfo.
 //
@@ -25,13 +26,16 @@
 #include <string>
 
 #include "creative.h"
+#include "game_functions/rules.g.h"
+#include "game_functions/world.g.h"
 #include "glide_steer_math.h"
-#include "kiln_hook.hpp"
-#include "safetyhook.hpp"  // safetyhook::Context: the mid handlers' register view
 #include "services/kiln_client.h"
 
 namespace kiln_rules_steer {
 namespace {
+
+namespace gf = kiln::gate::functions;
+using SteerTap = gf::rules::actorRotation::tap_glideSteer;
 
 const KilnApi* g_api = nullptr;
 const KilnClientApi* g_client = nullptr;
@@ -45,19 +49,14 @@ void logf(int level, const char* fmt, ...) {
     if (n > 0) kiln_rules_bridge::log(level, b);
 }
 
-template <typename F>
-bool sym(const char* name, F* out) {
-    uintptr_t a = 0;
-    if (g_api->symbol(KilnStr{name, std::strlen(name)}, &a) != KILN_OK || !a) return false;
-    *out = reinterpret_cast<F>(a);
-    return true;
+bool sym(const char* name, uintptr_t* out) {
+    *out = 0;
+    return g_api->symbol(KilnStr{name, std::strlen(name)}, out) == KILN_OK && *out;
 }
 bool cst(const char* name, int64_t* out) { return g_api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK; }
 bool feat(const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); }
 
-using CurrentEntityIdFn = uint32_t*(__fastcall*)(void* ctx, uint32_t* out);
-CurrentEntityIdFn g_entity_of = nullptr;
-kiln::MidHook2 h_steer;
+gf::Subscription& g_sub = *new gf::Subscription();
 std::atomic<bool> g_active{false};
 // Placed late (dev.30.1): ShroudForge 1.8.1's runtime.patch.glider_pitch reads actor_rotation's live code and refuses
 // a procedure holding another module's jump, so the mid hook goes in only once a rule set asks for GlideSteer, on the
@@ -90,7 +89,11 @@ uint32_t local_player() {
 // The same lookup as rules.cpp's glide_rules (the glide step, its gravity and stamina).
 bool rules_for(void* ctx, KilnRulesPlayer* out) {
     uint32_t entity = 0;
-    g_entity_of(ctx, &entity);
+    const auto res = gf::world::currentEntityId::call(g_owner_steer, ctx, &entity);
+    if (!res.ok()) {
+        if (res.status == KILN_GF_ERR_FAULTED) S.faults.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
     if (entity == 0) return false;
     if (kiln_rules_bridge::rules_of(entity, out)) return true;
     if (!kiln_rules_bridge::local_rules(out)) return false;
@@ -100,23 +103,24 @@ bool rules_for(void* ctx, KilnRulesPlayer* out) {
 std::atomic<bool> g_told{false};
 
 // At the roll-rate load: xmm6 = the game's pitch step, xmm14 = the pitch, xmm2 = the game's max step.
-void steer_body(safetyhook::Context& c) {
+void steer_body(SteerTap::ModifyEvent& ev) {
     if (!(kiln_rules_bridge::flags_seen() & KILN_RULES_GLIDE_STEER)) return;  // no rule set ever asked for it
-    const auto* input = *reinterpret_cast<const uint8_t* const*>(c.rbp + static_cast<int8_t>(L.player_input));
+    const auto rbp = reinterpret_cast<uintptr_t>(ev.frameBase);
+    const auto* input = *reinterpret_cast<const uint8_t* const*>(rbp + static_cast<int8_t>(L.player_input));
     if (!input) return;  // players only
-    void* ctx = *reinterpret_cast<void* const*>(c.rbp + L.ctx);
+    void* ctx = *reinterpret_cast<void* const*>(rbp + L.ctx);
     if (!ctx) return;
     KilnRulesPlayer r;
     if (!rules_for(ctx, &r) || !(r.flags & KILN_RULES_GLIDE_STEER)) return;
-    const auto* ai = *reinterpret_cast<const uint8_t* const*>(c.rbp + static_cast<int8_t>(L.actor_input));
+    const auto* ai = *reinterpret_cast<const uint8_t* const*>(rbp + static_cast<int8_t>(L.actor_input));
     if (!ai) return;
     float z = 0.0f;
     std::memcpy(&z, ai + L.move_z, sizeof z);
     const uint8_t mode = input[L.stick_mode];
-    const float game = c.xmm6.f32[0], pitch = c.xmm14.f32[0];
-    const float step = kiln_glide::steer_step(game, pitch, c.xmm2.f32[0], z, mode, r.glide_steer_limit);
+    const float game = ev.pitchStep, pitch = ev.pitch;
+    const float step = kiln_glide::steer_step(game, pitch, ev.maxStep, z, mode, r.glide_steer_limit);
     if (!std::isfinite(step) || step == game) return;
-    c.xmm6.f32[0] = step;
+    ev.pitchStep = step;
     S.steered.fetch_add(1, std::memory_order_relaxed);
     if (!g_told.exchange(true))
         logf(KILN_LOG_INFO, "glider steering: first steered step (pitch %.2f degrees nose down, stick %.2f: the game's step %.4g, "
@@ -124,9 +128,9 @@ void steer_body(safetyhook::Context& c) {
              r.glide_steer_limit);
 }
 
-void hk_steer(safetyhook::Context& c) {
+void hk_steer(SteerTap::ModifyEvent& ev) {
     __try {
-        steer_body(c);
+        steer_body(ev);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         S.faults.fetch_add(1, std::memory_order_relaxed);
     }
@@ -145,16 +149,19 @@ uint64_t faults() { return S.faults.load(std::memory_order_relaxed); }
 
 uint32_t install(const KilnApi* api, KilnOwner owner, std::string& off) {
     g_api = api;
+    if (!gf::bound() && api) gf::bind_from(api);
     g_active.store(false);
     g_ready.store(false);
     g_tried.store(false);
-    h_steer = {};
+    g_sub.reset();
     g_client = static_cast<const KilnClientApi*>(
         api->service(KilnStr{KILN_CLIENT_SERVICE, sizeof(KILN_CLIENT_SERVICE) - 1}, KILN_CLIENT_VERSION));
     auto note = [&off](const char* why) { off += (off.empty() ? "glider steering (" : ", glider steering (") + std::string(why) + ")"; };
-    uintptr_t site = 0, called = 0, current = 0;
-    if (!(feat("rules.glide_steer") && sym("rules/GlideSteer", &site) && sym("rules/GlideSteerEntityId", &called) &&
-          sym("rules/CurrentEntityId", &current) && cst("rules/rot.ctx", &L.ctx) && cst("rules/rot.actor_input", &L.actor_input) &&
+    const uintptr_t site = SteerTap::address();
+    const uintptr_t current = gf::world::currentEntityId::address();
+    uintptr_t called = 0;
+    if (!(feat("rules.glide_steer") && site && sym("rules/GlideSteerEntityId", &called) && current &&
+          cst("rules/rot.ctx", &L.ctx) && cst("rules/rot.actor_input", &L.actor_input) &&
           cst("rules/rot.player_input", &L.player_input) && cst("rules/rot.move_z", &L.move_z) &&
           cst("rules/input.stick_mode", &L.stick_mode))) {
         note("rules.glide_steer");
@@ -167,7 +174,6 @@ uint32_t install(const KilnApi* api, KilnOwner owner, std::string& off) {
         note("context check failed");
         return 0;
     }
-    g_entity_of = reinterpret_cast<CurrentEntityIdFn>(current);
     g_owner_steer = owner;
     g_site = site;
     g_ready.store(true);
@@ -185,8 +191,8 @@ int tick() {
         return 0;
     g_tried.store(true);
     const auto rva = static_cast<unsigned long long>(g_site - reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
-    h_steer.install(g_api, g_owner_steer, g_site, &hk_steer, "rules/GlideSteer");
-    if (!h_steer) {
+    g_sub = SteerTap::modify(g_owner_steer, &hk_steer, 0, 0, "rules/GlideSteer");
+    if (!g_sub) {
         logf(KILN_LOG_ERROR, "glider steering: hooking actor_rotation's pitch step at rva 0x%llx failed; it stays off", rva);
         return -1;
     }

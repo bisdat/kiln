@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // gate: binder clientStations (the game client's own station cache, copied while read: the view kind clientStations,
 // schema/registry/clientStations.json, a client view of server-owned data; DESIGN 8.1 G15)
+// gate: raw-function (non-function HUD call-target cross-check anchor: stations/client.HudFactorySpeed)
 // kiln.stations.client (since 0.2.0-dev.31.13, mod API 0.2.22): a read-only copy of the game client's own station cache
 // (ClientFactoryInfo), for a player who joined someone else's world. ABI: native/core/abi/services/kiln_stations_client.h;
 // pure part: client_stations_logic.h (host test tests/client_stations_test.cpp); symbols: sigdb client.d/
@@ -27,6 +28,7 @@
 #include "../../core/src/services/client_gate.h"
 #include "client_stations_logic.h"
 #include "engine.h"
+#include "game_functions/stations.g.h"
 #include "services/kiln_caps.h"
 #include "services/kiln_items.h"
 #include "services/kiln_stations_client.h"
@@ -36,6 +38,7 @@
 namespace kitems {
 namespace {
 
+namespace gf = kiln::gate::functions;
 using namespace client_view;
 using CvStack = client_view::Stack;  // kitems::Stack (engine.h) is another type
 #define CVLOGI(...) items_log(KILN_LOG_INFO, __VA_ARGS__)
@@ -44,15 +47,12 @@ using CvStack = client_view::Stack;  // kitems::Stack (engine.h) is another type
 constexpr const char* kFeature = "stations.client_view";
 constexpr uint32_t kInventoryEvery = 15;  // copies between reads of the stations' inventories (a quarter second at 60 Hz)
 
-using SpeedFn = float(__fastcall*)(void* balancing);
-
 const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
 std::atomic<bool> g_on{false}, g_fault{false}, g_world{false};
 std::atomic<uint64_t> g_read_ms{0};
 RowLayout g_l;
 int64_t g_count_at = 8, g_clock_at = 0, g_duration_at = 0x38;
-SpeedFn g_speed = nullptr;
 
 std::mutex g_mu;  // the copy and the detail
 std::vector<KilnStationClientView> g_rows;
@@ -110,13 +110,11 @@ void raw_copy(RawCopy* c) {
         c->ok = false;
     }
 }
-bool speed_of(void* balancing, float* out) {
-    __try {
-        *out = g_speed(balancing);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+KilnResult speed_of(void* balancing, float* out) {
+    const auto r = gf::stations::factorySpeed::call(g_owner, balancing);
+    if (!r.ok()) return r.status;
+    *out = r.value;
+    return KILN_OK;
 }
 
 void fault(const char* what) {
@@ -142,7 +140,11 @@ void copy_now(uint64_t step) {
     raw_copy(&rc);
     if (!rc.ok) return fault("its rows were read");
     float factor = 1.0f;  // the game's HUD: 1 when the registry is not there
-    if (balancing && !speed_of(balancing, &factor)) return fault("the game's FactorySpeed ran");
+    if (balancing) {
+        const KilnResult sr = speed_of(balancing, &factor);
+        if (sr == KILN_GF_ERR_FAULTED) return fault("the game's FactorySpeed ran");
+        if (sr != KILN_OK) return skip("the game's FactorySpeed is unavailable right now");
+    }
     const bool inventories = g_copies++ % kInventoryEvery == 0;
     std::unordered_map<uint32_t, RecipeFacts> seen;
     std::vector<KilnStationClientView> out;
@@ -297,7 +299,8 @@ void client_stations_resolve() {
     }
     RowLayout l;
     int64_t max_rows = 0, play_clock = -1, cfi_duration = 0, duration = 0;
-    uintptr_t speed = 0, hud_speed = 0;
+    const uintptr_t speed = gf::stations::factorySpeed::address();
+    uintptr_t hud_speed = 0;
     const bool consts = cst("stations/cfi.row_size", &l.size) && cst("stations/cfi.workshop", &l.workshop) &&
                         cst("stations/cfi.recipe", &l.recipe) && cst("stations/cfi.position", &l.position) &&
                         cst("stations/cfi.start", &l.start) && cst("stations/cfi.sel_category", &l.sel_category) &&
@@ -308,7 +311,7 @@ void client_stations_resolve() {
                         cst("stations/cfi.base", &l.base) && cst("stations/cfi.count", &g_count_at) &&
                         cst("stations/cfi.max_rows", &max_rows) && cst("stations/play.clock", &play_clock) &&
                         cst("stations/cfi.recipe_duration", &cfi_duration) && cst("stations/recipe.duration", &duration);
-    const bool fns = sym("stations/FactorySpeed", &speed) && sym("stations/client.HudFactorySpeed", &hud_speed);
+    const bool fns = speed != 0 && sym("stations/client.HudFactorySpeed", &hud_speed);
     const char* why = !consts ? "a constant of stations.client_view is missing"
                       : !fns ? "stations/FactorySpeed did not resolve"
                       : hud_speed != speed ? "the HUD's speed call is not stations/FactorySpeed"
@@ -325,7 +328,6 @@ void client_stations_resolve() {
     g_l = l;
     g_clock_at = play_clock;
     g_duration_at = duration;
-    g_speed = reinterpret_cast<SpeedFn>(speed);
     g_on = true;
     set_detail("");
 }

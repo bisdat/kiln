@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder chat (kiln.chat: chat[world].send/say/inject, actions of the Gate)
+// gate: raw-function chat/ReceiveAddLine (call-site return address anchor for caller check; all game functions via kiln.gate.functions)
 // kiln.chat: players' chat lines in, server lines out (docs/re/chat.md).
 //
 // Game side:
@@ -42,6 +43,8 @@
 
 #include "../../core/src/gate_actions.h"
 
+#include "game_functions/chat.g.h"
+#include "game_functions/net.g.h"
 #include "kiln_api.h"
 #include "kiln_call_site.hpp"
 #include "kiln_hook.hpp"
@@ -49,6 +52,7 @@
 #include "../owner_retire.h"
 
 namespace {
+namespace gf = kiln::gate::functions;
 
 const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
@@ -70,8 +74,6 @@ struct OptTime {
 };
 static_assert(sizeof(ChatResult) == 8 && sizeof(StrView) == 16 && sizeof(OptTime) == 16);
 
-using MarkSentFn = void(__fastcall*)(void* sys, void* node, uint32_t reader, uint32_t size);
-
 struct SysOffsets {
     int64_t max_text = 0x400, inbox_tail = -1, inbox_count = -1, r_active = -1, r_gen = -1, r_pending = -1,
             r_stride = -1, readers = -1, n_len = -1, n_handle = -1, n_account = -1, n_mask = -1, n_text = -1,
@@ -82,13 +84,12 @@ struct PlayerOffsets {
             account = -1, state = -1;
 } P;
 
-kiln::RawHook g_add_hook, g_recv_hook;  // links of the kiln.hooks v2 chains on ChatLogAdd and ChatReceive
-MarkSentFn g_mark_sent = nullptr;
 uintptr_t g_receive_ret = 0;  // return address of the receive loop's ChatLogAdd call
 uintptr_t g_add_target = 0;   // ChatLogAdd itself: the game's call is the E8 that targets it
 bool g_can_receive = false, g_can_send = false, g_can_players = false;
 std::atomic<uint8_t*> g_gs{nullptr};
 bool g_logged_ready = false;
+thread_local bool t_in_kiln_add = false;
 
 struct Pending {
     uint8_t type;
@@ -150,19 +151,28 @@ bool guarded_sub(KilnChatReceiveFn fn, const KilnChatMessage* m, void* user, boo
         return false;
     }
 }
-bool guarded_add(ChatResult* r, uint8_t* sys, uint8_t type, const StrView* v, uint32_t tag1, uint32_t tag2,
-                 uint32_t handle, uint64_t account, const OptTime* t) {
+bool guarded_add_inner(ChatResult* r, uint8_t* sys, uint8_t type, const StrView* v, uint32_t tag1, uint32_t tag2,
+                       uint32_t handle, uint64_t account, const OptTime* t) {
     __try {
-        g_add_hook.call<ChatResult*>(r, sys, type, v, tag1, tag2, handle, account, t);
-        return true;
+        return gf::chat::chatLogAdd::call(g_owner, r, sys, type, v, tag1, tag2, handle, account, t).ok();
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
+bool guarded_add(ChatResult* r, uint8_t* sys, uint8_t type, const StrView* v, uint32_t tag1, uint32_t tag2,
+                 uint32_t handle, uint64_t account, const OptTime* t) {
+    struct AddGuard {
+        bool prev;
+        AddGuard() noexcept : prev(t_in_kiln_add) { t_in_kiln_add = true; }
+        ~AddGuard() noexcept { t_in_kiln_add = prev; }
+        AddGuard(const AddGuard&) = delete;
+        AddGuard& operator=(const AddGuard&) = delete;
+    } guard;
+    return guarded_add_inner(r, sys, type, v, tag1, tag2, handle, account, t);
+}
 bool guarded_mark(uint8_t* sys, uint8_t* node, uint32_t reader, uint32_t size) {
     __try {
-        g_mark_sent(sys, node, reader, size);
-        return true;
+        return gf::chat::markSent::call(g_owner, sys, node, reader, size).ok();
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -309,8 +319,7 @@ bool enqueue(uint8_t type, const char* text, size_t len, uint32_t tag1, uint32_t
 // frame in between, and the exe file's bytes there a direct call of ChatLogAdd), never guessed. Read it before calling the
 // original or any other hooked function. Each such caller is named in kiln.log once (FirstCallers: no lock, allocation or
 // module lookup on a chat line once it was named).
-bool from_receive_loop() {
-    const uintptr_t ret = g_add_hook.caller();
+bool from_receive_loop(uintptr_t ret) {
     if (ret == g_receive_ret) return true;
     const auto* h = kiln::hooks_v2(g_api);
     const bool readable = h && h->header.size >= offsetof(KilnHooksApi, read_original) + sizeof(h->read_original) && h->read_original;
@@ -332,25 +341,27 @@ bool from_receive_loop() {
     return site == g_receive_ret;
 }
 
-ChatResult* __fastcall hk_chat_log_add(ChatResult* out, uint8_t* sys, uint8_t type, const StrView* text, uint32_t tag1,
-                                       uint32_t tag2, uint32_t handle, uint64_t account, const OptTime* time) {
-    if (g_receive_ret && type == 0 && g_sub_count.load(std::memory_order_relaxed) > 0 && text && text->data &&
-        text->size > 0 && text->size <= static_cast<uint64_t>(C.max_text) && from_receive_loop()) {
-        if (enqueue(type, text->data, static_cast<size_t>(text->size), tag1, tag2, handle, account, false, time)) {
-            out->code = 0;  // what ChatLogAdd returns on success; the caller does not look at it anyway
-            out->value = 0;
-            return out;
+void on_chat_log_add_before(gf::chat::chatLogAdd::BeforeEvent& ev) {
+    if (t_in_kiln_add || ev.cancelled()) return;
+    StrView view{};
+    if (g_receive_ret && ev.type == 0 && g_sub_count.load(std::memory_order_relaxed) > 0 && ev.text &&
+        guarded_copy(&view, ev.text, sizeof view) && view.data && view.size > 0 &&
+        view.size <= static_cast<uint64_t>(C.max_text) && from_receive_loop(ev.caller())) {
+        if (enqueue(ev.type, view.data, static_cast<size_t>(view.size), ev.tag1, ev.tag2, ev.connection, ev.account,
+                    false, static_cast<const OptTime*>(ev.time))) {
+            ChatResult ok{};  // code 0, value 0: what ChatLogAdd returns on success
+            if (ev.resultOut) guarded_copy(ev.resultOut, &ok, sizeof ok);
+            ev.cancel(ev.resultOut);
         }
     }
-    return g_add_hook.call<ChatResult*>(out, sys, type, text, tag1, tag2, handle, account, time);
 }
 
-uintptr_t __fastcall hk_chat_receive(uint8_t* gs, uintptr_t a, uintptr_t b, uintptr_t c) {
+void on_server_receive_before(gf::net::serverReceive::BeforeEvent& ev) {
+    auto* gs = static_cast<uint8_t*>(ev.gameServer);
     if (g_gs.load(std::memory_order_relaxed) != gs) {
         g_gs.store(gs);
         logf(KILN_LOG_INFO, "chat: GameServer at %p", static_cast<void*>(gs));
     }
-    return g_recv_hook.call<uintptr_t>(gs, a, b, c);
 }
 
 // ---- delivery (tick thread, Pre) ----
@@ -775,19 +786,8 @@ const KilnChatApi kTable = {{sizeof(KilnChatApi), KILN_CHAT_VERSION},
                             &inject_by,
                             &send_tagged_by};
 
-bool sym(const char* name, uintptr_t* out) { return g_api->symbol(KilnStr{name, std::strlen(name)}, out) == KILN_OK; }
 bool cst(const char* name, int64_t* out) { return g_api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK; }
 bool feat(const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); }
-
-// A link on `target` in kiln.hooks' chain, labelled like the sigdb symbol so kiln.log and state/hooks.json name it.
-bool hook(kiln::RawHook& h, uintptr_t target, void* detour, const char* what, const char* label) {
-    if (!h.install(g_api, g_owner, target, detour, label)) {
-        logf(KILN_LOG_ERROR, "chat: hooking %s at rva 0x%llx failed (%s)", what,
-             static_cast<unsigned long long>(target - g_base), h.error() ? h.error() : "unknown");
-        return false;
-    }
-    return true;
-}
 
 }  // namespace
 
@@ -796,17 +796,19 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     g_api = api;
     g_owner = owner;
     g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    gf::bind_from(api);
     info->id = KilnStr{KILN_CHAT_SERVICE, sizeof(KILN_CHAT_SERVICE) - 1};
     info->version = KilnStr{"1", 1};
     if (info->size >= offsetof(KilnPluginInfo, on_ready) + sizeof(info->on_ready)) info->on_ready = &on_ready;
 
-    uintptr_t add = 0, receive = 0, receive_call = 0, mark = 0;
-    if (!sym("chat/ChatLogAdd", &add) || !sym("chat/ServerReceive", &receive) || !cst("chat/gs.chat", &P.gs_chat) ||
-        !cst("chat/max_text", &C.max_text)) {
+    const uintptr_t add = gf::chat::chatLogAdd::address();
+    const uintptr_t receive = gf::net::serverReceive::address();
+    uintptr_t receive_call = 0;
+    if (!add || !receive || !cst("chat/gs.chat", &P.gs_chat) || !cst("chat/max_text", &C.max_text)) {
         logf(KILN_LOG_WARN, "chat: ChatLogAdd / ChatReceive unresolved on this build; kiln.chat is off");
         return KILN_ERR_UNAVAILABLE;
     }
-    g_can_send = feat("chat.send") && sym("chat/MarkSent", &mark) && cst("chat/sys.inbox_tail", &C.inbox_tail) &&
+    g_can_send = feat("chat.send") && gf::chat::markSent::is_resolved() && cst("chat/sys.inbox_tail", &C.inbox_tail) &&
                  cst("chat/sys.inbox_count", &C.inbox_count) && cst("chat/sys.reader_active", &C.r_active) &&
                  cst("chat/sys.reader_gen", &C.r_gen) && cst("chat/sys.reader_pending", &C.r_pending) &&
                  cst("chat/sys.reader_stride", &C.r_stride) && cst("chat/sys.readers", &C.readers) &&
@@ -814,22 +816,31 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
                  cst("chat/node.account", &C.n_account) && cst("chat/node.mask", &C.n_mask) &&
                  cst("chat/node.text", &C.n_text);
     if (g_can_send && !cst("chat/node.tag2", &C.n_tag2)) C.n_tag2 = -1;  // optional: only last_line's tag2
-    g_mark_sent = reinterpret_cast<MarkSentFn>(mark);
     g_can_players = feat("chat.players") && cst("chat/gs.players", &P.gs_players) &&
                     cst("chat/gs.player_stride", &P.stride) && cst("chat/gs.players_size", &P.size) &&
                     cst("chat/player.peer", &P.peer) && cst("chat/player.permissions", &P.perms) &&
                     cst("chat/player.name", &P.name) && cst("chat/player.entity", &P.entity) &&
                     cst("chat/player.account", &P.account) && cst("chat/player.state", &P.state);
-    const bool receive_ok = feat("chat.receive") && sym("chat/ReceiveAddLine", &receive_call);
+    const bool receive_ok =
+        feat("chat.receive") && api->symbol(KilnStr{"chat/ReceiveAddLine", 19}, &receive_call) == KILN_OK && receive_call;
     g_receive_ret = receive_ok ? receive_call + 5 : 0;  // return address after the E8 rel32 call
     g_add_target = add;
 
-    if (!hook(g_recv_hook, receive, reinterpret_cast<void*>(&hk_chat_receive), "ChatReceive", "chat/ChatReceive"))
+    auto recv_sub = gf::net::serverReceive::before(owner, &on_server_receive_before, 0, 0, "chat/ChatReceive");
+    if (!recv_sub) {
+        logf(KILN_LOG_ERROR, "chat: hooking ChatReceive at rva 0x%llx failed (%d)",
+             static_cast<unsigned long long>(receive - g_base), static_cast<int>(recv_sub.status()));
         return KILN_ERR_UNAVAILABLE;
+    }
+    recv_sub.detach();
     if (receive_ok || g_can_send) {
-        if (!hook(g_add_hook, add, reinterpret_cast<void*>(&hk_chat_log_add), "ChatLogAdd", "chat/ChatLogAdd")) {
+        auto add_sub = gf::chat::chatLogAdd::before(owner, &on_chat_log_add_before, 0, 0, "chat/ChatLogAdd");
+        if (!add_sub) {
+            logf(KILN_LOG_ERROR, "chat: hooking ChatLogAdd at rva 0x%llx failed (%d)",
+                 static_cast<unsigned long long>(add - g_base), static_cast<int>(add_sub.status()));
             g_can_send = false;
         } else {
+            add_sub.detach();
             g_can_receive = receive_ok;
         }
     }

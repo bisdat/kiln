@@ -2,6 +2,7 @@
 // gate: binder localRender (kiln.ui's own drawing and the game client's window, UI, render and upscaler memory it
 // hooks or reads: the client-owned kind localRender, schema/registry/localRender.json (outlines, the overlay, Kiln's
 // menu lines; nothing of it reaches another player); DESIGN 8.1 G15)
+// gate: raw-function resolves non-function data/callsite anchors ui/UiApp, ui/MainMenuFooterBuildLine, ui/MainMenuFooterWindowCall via api->symbol and invokes relocated code_clone copy/XHL-Core thunks; all game function hooks and calls use kiln::gate::functions
 // kiln.ui: Kiln's line in the main menu's footer, "Kiln <version> - <N> Mods Loaded" with Kiln's mark (feature
 // ui.menu_footer; menu_footer.h has the rules, docs/re/game-ui.md "The main menu's footer" the game's code).
 //
@@ -39,8 +40,8 @@
 
 #include "code_clone.h"
 #include "code_copy_win.h"
+#include "game_functions/ui.g.h"
 #include "imgui.h"
-#include "kiln_hook.hpp"
 #include "menu_footer.h"
 #include "menu_footer_logo.h"
 #include "ui.h"
@@ -59,11 +60,12 @@ struct GameText {  // the UI's string view: UTF-8, byte length, FNV-1a 64 of the
 };
 
 struct Names {
-    uintptr_t fn = 0, site = 0, win = 0, line = 0, draw = 0, align = 0, rect = 0, ui_app = 0;
+    uintptr_t fn = 0, site = 0, win = 0, line = 0, ui_app = 0;
     int64_t config = 0, font = 0, text = 0, node = 0, shown = 0, color = 0, flags = 0, bits = 0, color2 = 0, flags2 = 0,
             size = 0;
     int64_t text_next = 0;  // the footer's second line's text object (its frame slot): the object's size is the difference
     int64_t frame_arg = 0, viewport = 0, ppu = 0;
+    bool has_rect = false;
     bool metrics = false;
 } N;
 // Kiln's room for the game's text object (draw_line's stack buffer): the object is 0x150 bytes on 26430625..27093864;
@@ -72,13 +74,22 @@ constexpr size_t kTextRoom = 0x200;  // kiln-game-value: sigdb ui/footer.text_ne
 bool sym(const char* n, uintptr_t* out);
 
 using LineFn = void*(__fastcall*)(void* out, const GameText* text, const void* style, uint32_t mode);
-using DrawFn = void(__fastcall*)(void* text);
-using AlignFn = void(__fastcall*)(void* node, const uint16_t* align);
-using RectFn = const float*(__fastcall*)(void* node);
 using FooterFn = void(__fastcall*)();
 using WindowFn = void*(__fastcall*)(void*, void*, uint64_t, uint64_t, uint64_t, uint64_t);
 
-kiln::RawHook g_hook;
+struct FooterSubs {
+    kiln::gate::functions::Subscription footer;
+};
+FooterSubs& footer_subs() {
+    static auto* s = new FooterSubs;  // never destroyed: static dtors must not call into kiln-core at process exit
+    return *s;
+}
+const KilnGateFunctionsApi* footer_gf_api() noexcept {
+    if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
+        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+    }
+    return kiln::gate::functions::bound();
+}
 FooterFn g_copy = nullptr;           // Kiln's copy of the footer function (ready: it passed its check)
 uint32_t g_size = 0;                 // the function's length
 std::vector<uint8_t> g_file;         // its bytes as the exe file has them
@@ -352,17 +363,18 @@ void xhl_update() {
 
 uint8_t* field(uint8_t* obj, int64_t f) { return obj + (f - N.text); }
 
-// Kiln's line: built and drawn as the game builds its build-number line (same style, mode, alignment, colour alpha,
-// flags and size), right before it. No C++ objects in this frame (__try).
-bool draw_line(const GameText* t, const void* style, uint32_t mode, float rect[4]) {
+bool seh_prepare_node(uint8_t* obj, void** node_out) {
     __try {
-        alignas(16) uint8_t obj[kTextRoom];  // the game's text object (its size from the build: checked at install)
-        std::memset(obj, 0, sizeof obj);
-        reinterpret_cast<LineFn>(N.line)(obj, t, style, mode);
-        void* node = *reinterpret_cast<void**>(field(obj, N.node));
+        *node_out = *reinterpret_cast<void**>(field(obj, N.node));
         *field(obj, N.shown) = 1;
-        const uint16_t align = 0x301;  // the game's footer lines' alignment (the pattern holds the same constant)
-        reinterpret_cast<AlignFn>(N.align)(node, &align);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool seh_finish_style(uint8_t* obj) {
+    __try {
         uint32_t c = 0;
         std::memcpy(&c, field(obj, N.color), 4);
         c = (c & 0xFFFFFFu) | 0x7F000000u;
@@ -380,15 +392,32 @@ bool draw_line(const GameText* t, const void* style, uint32_t mode, float rect[4
         const uintptr_t ctx = *reinterpret_cast<const uintptr_t*>(N.ui_app);
         const uintptr_t cfg = *reinterpret_cast<const uintptr_t*>(ctx + N.config);
         std::memcpy(field(obj, N.size), reinterpret_cast<const void*>(cfg + N.font), 4);
-        reinterpret_cast<DrawFn>(N.draw)(obj);
-        if (N.rect && node) {
-            const float* r = reinterpret_cast<RectFn>(N.rect)(node);
-            for (int i = 0; i < 4; ++i) rect[i] = r[i];
-        }
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+}
+
+// Kiln's line: built and drawn as the game builds its build-number line (same style, mode, alignment, colour alpha,
+// flags and size), right before it.
+bool draw_line(const GameText* t, const void* style, uint32_t mode, float rect[4]) {
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = footer_gf_api();
+    alignas(16) uint8_t obj[kTextRoom];  // the game's text object (its size from the build: checked at install)
+    std::memset(obj, 0, sizeof obj);
+    if (!gf::ui::nativeTextLine::call(gf_api, g_owner, obj, t, style, mode).ok()) return false;
+    void* node = nullptr;
+    if (!seh_prepare_node(obj, &node)) return false;
+    const uint16_t align = 0x301;  // the game's footer lines' alignment (the pattern holds the same constant)
+    if (!gf::ui::nodeAlign::call(gf_api, g_owner, node, &align).ok()) return false;
+    if (!seh_finish_style(obj)) return false;
+    if (!gf::ui::nativeTextDraw::call(gf_api, g_owner, obj).ok()) return false;
+    if (N.has_rect && node) {
+        const auto r_res = gf::ui::nodeRect::call(gf_api, g_owner, node);
+        if (!r_res.ok() || !r_res.value || !copy_guarded(rect, reinterpret_cast<uintptr_t>(r_res.value), 4 * sizeof(float)))
+            return false;
+    }
+    return true;
 }
 
 void* __fastcall line_thunk(void* out, const GameText* text, const void* style, uint32_t mode) {
@@ -408,10 +437,12 @@ void* __fastcall line_thunk(void* out, const GameText* text, const void* style, 
     }
     // the build number: through XHL-Core's line first while Kiln follows XHL-Core (it draws its line, then calls the game's)
     const uintptr_t x = g_follow.load(std::memory_order_relaxed) ? g_xhl_line.load(std::memory_order_relaxed) : 0;
-    return reinterpret_cast<LineFn>(x ? x : N.line)(out, text, style, mode);
+    if (x) return reinterpret_cast<LineFn>(x)(out, text, style, mode);
+    const auto res = kiln::gate::functions::ui::nativeTextLine::call(footer_gf_api(), g_owner, out, text, style, mode);
+    return res.ok() ? res.value : out;
 }
 
-void __fastcall hk_footer() {
+void hk_footer(kiln::gate::functions::ui::mainMenuFooter::OverrideEvent& ev) {
     const auto take = menu_footer::take(g_copy != nullptr, g_shown.load(std::memory_order_relaxed),
                                         g_mods.load(std::memory_order_relaxed), g_failed.load(std::memory_order_relaxed));
     if (take == menu_footer::Take::copy && live_check() && g_copy) {
@@ -419,7 +450,7 @@ void __fastcall hk_footer() {
         g_copy();
         return;
     }
-    g_hook.call<void>();
+    ev.call_original();
 }
 
 bool sym(const char* n, uintptr_t* out) { return g_api->symbol(KilnStr{n, std::strlen(n)}, out) == KILN_OK && *out; }
@@ -431,8 +462,12 @@ bool feat(const char* n) { return g_api->feature(KilnStr{n, std::strlen(n)}); }
 bool footer_install() {
     const KilnStr v = g_api->version();
     g_version = menu_footer::release_version(std::string_view(v.ptr ? v.ptr : "", v.ptr ? v.len : 0));
-    const bool names = feat("ui.menu_footer") && sym("ui/MainMenuFooter", &N.fn) && sym("ui/MainMenuFooterBuildLine", &N.site) &&
-                       sym("ui/NativeTextLine", &N.line) && sym("ui/NativeTextDraw", &N.draw) && sym("ui/UiNodeAlign", &N.align) &&
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = footer_gf_api();
+    N.fn = gf::ui::mainMenuFooter::address(gf_api);
+    N.line = gf::ui::nativeTextLine::address(gf_api);
+    const bool names = feat("ui.menu_footer") && N.fn != 0 && sym("ui/MainMenuFooterBuildLine", &N.site) &&
+                       N.line != 0 && gf::ui::nativeTextDraw::is_resolved(gf_api) && gf::ui::nodeAlign::is_resolved(gf_api) &&
                        sym("ui/UiApp", &N.ui_app) && cst("ui/ui.config", &N.config) && cst("ui/cfg.footer_font", &N.font) &&
                        cst("ui/footer.text", &N.text) && cst("ui/footer.text_node", &N.node) &&
                        cst("ui/footer.text_shown", &N.shown) && cst("ui/footer.text_color", &N.color) &&
@@ -452,21 +487,22 @@ bool footer_install() {
         return false;
     }
     // the line's place for the mark (optional): UiNodeRect and the canvas metrics
-    if (!sym("ui/UiNodeRect", &N.rect)) N.rect = 0;
+    N.has_rect = gf::ui::nodeRect::is_resolved(gf_api);
     N.metrics = cst("ui/sys.frame_arg", &N.frame_arg) && cst("ui/sys.viewport", &N.viewport) && cst("ui/sys.px_per_unit", &N.ppu);
     std::string why;
     if (!make_copy(&why)) {
         logf(KILN_LOG_WARN, "ui: the main menu's footer has no Kiln line: %s", why.c_str());
         return false;
     }
-    g_hook.install(g_api, g_owner, N.fn, reinterpret_cast<void*>(&hk_footer), "ui/MainMenuFooter");
-    if (!g_hook) {
-        logf(KILN_LOG_WARN, "ui: the main menu's footer has no Kiln line: hooking the footer failed (%s)",
-             g_hook.error() ? g_hook.error() : "no reason given");
+    auto footer_sub = gf::ui::mainMenuFooter::override_fn(gf_api, g_owner, &hk_footer, 0, 0, "ui/MainMenuFooter");
+    if (!footer_sub) {
+        logf(KILN_LOG_WARN, "ui: the main menu's footer has no Kiln line: hooking the footer failed (%d)",
+             static_cast<int>(footer_sub.status()));
         g_copy = nullptr;
         return false;
     }
-    if (overlay_drawing_on() && N.rect && N.metrics)
+    footer_subs().footer = std::move(footer_sub);
+    if (overlay_drawing_on() && N.has_rect && N.metrics)
         g_mark = image_load(g_owner, menu_footer::kMarkPng, sizeof menu_footer::kMarkPng);
     logf(KILN_LOG_INFO, "ui: the main menu's footer: Kiln's line goes above the build number (Kiln's copy of the footer, %u "
                         "bytes; mark %s)", g_size, g_mark ? "by the overlay" : "off: no overlay drawing or no layout read");

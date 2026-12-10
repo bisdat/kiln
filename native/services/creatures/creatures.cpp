@@ -4,11 +4,17 @@
 // evidence: docs/re/creatures.md; usage: docs/kiln/services/creatures.md.
 // gate: binder creatureState (kiln.creatures' per-entity values: the old owner layers and the Gate's layer above them;
 // the old API's writes are journaled under their mod through ../combat/gate_note.h)
+// gate: raw-function reads non-function .data global creatures/TransitionTable via api->symbol
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
 
 #include "../combat/gate_note.h"
+#include "game_functions/content.g.h"
+#include "game_functions/creatures.g.h"
+#include "game_functions/gameplay.g.h"
+#include "game_functions/items.g.h"
+#include "game_functions/world.g.h"
 #include "internal.h"
 #include "../owner_retire.h"
 #include "services/kiln_spawn.h"
@@ -70,38 +76,31 @@ bool cst(const char* name, int64_t* out) {
 bool feat(const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); }
 
 void resolve() {
+    namespace gf = kiln::gate::functions;
     uintptr_t a = 0;
-    if (cst("world.storage", &L.world_storage) && sym("GetComponent", &a)) {
-        fn.get_component = reinterpret_cast<Fns::GetComponentFn>(a);
+    if (cst("world.storage", &L.world_storage) && gf::world::getComponent::is_resolved()) {
         F.components = true;
     }
-    if (sym("GetEntityTransform", &a)) fn.get_transform = reinterpret_cast<Fns::GetTransformFn>(a);
-    if (feat("creatures.slots") && sym("GetTemplateComponent", &a)) {
-        fn.get_template_component = reinterpret_cast<Fns::GetTemplateComponentFn>(a);
-        uintptr_t m = 0, e = 0;
-        F.slots = F.components && sym("creatures/ComponentMapFind", &m) && sym("creatures/EntityMapFind", &e) &&
+    if (feat("creatures.slots") && gf::world::getTemplateComponent::is_resolved()) {
+        F.slots = F.components && gf::items::componentMapFind::is_resolved() &&
+                  gf::creatures::entityMapFind::is_resolved() &&
                   cst("creatures/registry.tpl_map", &L.tpl_map) && cst("creatures/storage.entity_map", &L.entity_map) &&
                   cst("creatures/map.cap", &L.map_cap) && cst("creatures/map.values", &L.map_values) &&
                   cst("creatures/record.archetype", &L.rec_archetype) && cst("creatures/record.index", &L.rec_index) &&
                   cst("creatures/record.chunk", &L.rec_chunk) && cst("creatures/archetype.tpl_columns", &L.tpl_columns);
-        fn.component_map_find = reinterpret_cast<Fns::ComponentMapFindFn>(m);
-        fn.entity_map_find = reinterpret_cast<Fns::EntityMapFindFn>(e);
         int64_t rt = 0;
         if (cst("spawn/record.template", &rt)) L.rec_template = rt;
     }
     if (feat("creatures.ai")) {
-        uintptr_t s = 0, h = 0, b = 0, c = 0;
-        F.ai = sym("creatures/SetState", &s) && sym("creatures/HandleCondition", &h) &&
-               sym("creatures/BehaviorUpdate", &b) && sym("world/CurrentEntityId", &c) &&
+        F.ai = gf::creatures::setState::tap_entry::is_resolved() &&
+               gf::creatures::handleCondition::tap_entry::is_resolved() &&
+               gf::creatures::behaviorUpdate::tap_entry::is_resolved() &&
+               gf::world::currentEntityId::is_resolved() &&
                cst("creatures/ctx.dyn", &L.ctx_dyn) && cst("creatures/ctx.tpl", &L.ctx_tpl) &&
                cst("creatures/ctx.program", &L.ctx_program) && cst("creatures/fsm.conditions", &L.conditions) &&
                cst("creatures/dyn.enabled_features", &L.dyn_enabled) &&
                cst("creatures/dyn.disabled_features", &L.dyn_disabled) &&
                cst("creatures/tpl.enabled_features", &L.tpl_enabled);
-        fn.set_state = s;
-        fn.handle_condition = h;
-        fn.behavior_update = b;
-        fn.current_entity = reinterpret_cast<Fns::CurrentEntityFn>(c);
     } else {
         cst("creatures/dyn.enabled_features", &L.dyn_enabled);
         cst("creatures/dyn.disabled_features", &L.dyn_disabled);
@@ -112,13 +111,11 @@ void resolve() {
     }
     F.ready = feat("creatures.ready") && cst("creatures/actor.state", &L.actor_state) &&
               cst("creatures/actor.ready_bit", &L.ready_bit) && L.ready_bit >= 0 && L.ready_bit < 64;
-    if (feat("creatures.arsenals") && sym("creatures/ArsenalFind", &a)) {
-        fn.arsenal_find = reinterpret_cast<Fns::ArsenalFindFn>(a);
+    if (feat("creatures.arsenals") && gf::creatures::arsenalFind::is_resolved()) {
         cst("creatures/arsenals.data", &L.arsenals_data);
         F.arsenals = true;
     }
-    if (feat("creatures.reflection") && sym("creatures/TypeByHash", &a)) {
-        fn.type_by_hash = reinterpret_cast<Fns::TypeByHashFn>(a);
+    if (feat("creatures.reflection") && gf::content::typeByHash::is_resolved()) {
         F.reflection = cst("creatures/type.hash", &L.type_hash) && cst("creatures/type.qname", &L.type_qname) &&
                        cst("creatures/type.inner", &L.type_inner) && cst("creatures/type.size", &L.type_size) &&
                        cst("creatures/type.count", &L.type_count) && cst("creatures/type.kind", &L.type_kind) &&
@@ -128,11 +125,8 @@ void resolve() {
                        cst("creatures/enum.value", &L.enum_value);
     }
     if (feat("creatures.commands")) {
-        uintptr_t e = 0, p = 0, b = 0;
-        F.commands = sym("gameplay/EmitEvent", &e) && sym("gameplay/JobProgramId", &p) && sym("gameplay/JobEventBuffer", &b);
-        fn.emit = reinterpret_cast<Fns::EmitFn>(e);
-        fn.job_program = reinterpret_cast<Fns::JobProgramIdFn>(p);
-        fn.job_buffer = reinterpret_cast<Fns::JobBufferFn>(b);
+        F.commands = gf::gameplay::emitEvent::is_resolved() && gf::gameplay::jobProgramId::is_resolved() &&
+                     gf::gameplay::jobEventBuffer::is_resolved();
     }
 }
 
@@ -182,6 +176,7 @@ void KILN_CALL on_pre(const KilnTickInfo* t, void*) {
 }
 
 void KILN_CALL on_ready(void*) {
+    if (!kiln::gate::functions::bound()) kiln::gate::functions::bind_from(g_api);
     g_spawn = static_cast<const KilnSpawnApi*>(g_api->service(kstr(KILN_SPAWN_SERVICE), 1));
     stats_init();  // creatures.stats: the formula values of the game's code (stats.cpp)
     catalog_init(g_spawn);
@@ -522,6 +517,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (api->abi_version != KILN_ABI_VERSION || api->size < offsetof(KilnApi, side)) return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    kiln::gate::functions::bind_from(api);
     g_gate_notes.init(api, owner);
     info->id = kstr(KILN_CREATURES_SERVICE);
     info->version = kstr("1");

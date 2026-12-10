@@ -2,11 +2,17 @@
 // gate: binder inventoryState (player storage: restore item entities and holder slots through the game's inventory)
 // Game-memory adapters. Structural calls require the no-jobs Post gate; inventory writes use program accessors.
 #include "storage_engine.h"
+#include "game_functions/content.g.h"
+#include "game_functions/items.g.h"
+#include "game_functions/spawn.g.h"
+#include "game_functions/world.g.h"
 #include "xfer.h"
 #include <windows.h>
 namespace kitems::storage {
 EngineStorage S;
 namespace {
+namespace gf = kiln::gate::functions;
+constexpr uint32_t kGfFaultError = 0xE0474601u;
 template <class T> T read(const void* p, size_t at) {
     T v{};
     std::memcpy(&v, static_cast<const uint8_t*>(p) + at, sizeof v);
@@ -33,95 +39,66 @@ __declspec(noinline) bool copy(void* out, const void* in, size_t n, uint32_t* er
 __declspec(noinline) void* component(uintptr_t world, uint32_t hash, uint32_t entity, size_t size,
                                         uint32_t* error = nullptr, uint64_t* actual_size = nullptr) {
     PtrSize p{};
-    __try {
-        E.get_component(&p, world, hash, entity);
-        if (actual_size)
-            *actual_size = p.size;
-        return p.size >= size ? p.ptr : nullptr;
-    } __except (capture(GetExceptionCode(), error)) {
+    const auto r = gf::world::getComponent::call(items_owner(), &p, reinterpret_cast<void*>(world), hash, entity);
+    if (!r.ok()) {
+        if (error)
+            *error = r.status == KILN_GF_ERR_FAULTED ? kGfFaultError : static_cast<uint32_t>(r.status);
         return nullptr;
     }
-}
-__declspec(noinline) bool create_guarded(uintptr_t world, const CreateDesc* d, uint32_t* value, uint32_t* error) {
-    __try {
-        *value = S.create(world, d);
-        return true;
-    } __except (capture(GetExceptionCode(), error)) {
-        *value = 0;
-        return false;
-    }
+    if (actual_size)
+        *actual_size = p.size;
+    return p.size >= size ? p.ptr : nullptr;
 }
 NativeCall make(uintptr_t world, const CreateDesc* d) {
     NativeCall result{};
     result.called = true;
-    create_guarded(world, d, &result.value, &result.error);
+    const auto r = gf::items::createEntity::call(items_owner(), reinterpret_cast<void*>(world), d);
+    if (r.ok())
+        result.value = r.value;
+    else
+        result.error = r.status == KILN_GF_ERR_FAULTED ? kGfFaultError : static_cast<uint32_t>(r.status);
     return result;
-}
-__declspec(noinline) bool destroy_guarded(void* storage, uint32_t entity, uint32_t* value, uint32_t* error) {
-    __try {
-        *value = S.destroy(storage, entity, 1, 0);
-        return true;
-    } __except (capture(GetExceptionCode(), error)) {
-        *value = 0;
-        return false;
-    }
 }
 bool remove(void* storage, uint32_t entity, NativeCall* out = nullptr) {
     NativeCall result{};
     result.called = true;
-    destroy_guarded(storage, entity, &result.value, &result.error);
+    const auto r = gf::spawn::destroyEntity::call(items_owner(), storage, entity, 1, 0);
+    if (r.ok())
+        result.value = r.value;
+    else
+        result.error = r.status == KILN_GF_ERR_FAULTED ? kGfFaultError : static_cast<uint32_t>(r.status);
     if (out)
         *out = result;
     return !result.error && result.value != 0;
 }
-__declspec(noinline) bool write_record(const uint8_t record[56], uint8_t* out, uint8_t* length) {
-    __try {
-        uint64_t buffer[]{reinterpret_cast<uint64_t>(out), KIS_RECORD_MAX, 0};
-        uint64_t ptr = reinterpret_cast<uint64_t>(buffer);
-        S.write(&ptr, record);
-        if (buffer[2] < 8 || buffer[2] > KIS_RECORD_MAX)
-            return false;
-        *length = static_cast<uint8_t>(buffer[2]);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+bool write_record(const uint8_t record[56], uint8_t* out, uint8_t* length) {
+    uint64_t buffer[]{reinterpret_cast<uint64_t>(out), KIS_RECORD_MAX, 0};
+    uint64_t ptr = reinterpret_cast<uint64_t>(buffer);
+    const auto r = gf::items::recordWrite::call(items_owner(), &ptr, record);
+    if (!r.ok() || buffer[2] < 8 || buffer[2] > KIS_RECORD_MAX)
         return false;
-    }
+    *length = static_cast<uint8_t>(buffer[2]);
+    return true;
 }
-__declspec(noinline) bool convert_record(uint8_t record[56], const void* stack, uint8_t slot, void* attrs,
-                                         void* bindings, EntityRef* ref) {
-    __try {
-        Result8 out{};
-        S.convert(&out, record, stack, slot, attrs, bindings, ref);
-        return !out.error;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+bool convert_record(uint8_t record[56], const void* stack, uint8_t slot, void* attrs, void* bindings, EntityRef* ref) {
+    Result8 out{};
+    const auto r = gf::items::recordFromStack::call(items_owner(), &out, record, stack, slot, attrs, bindings, ref);
+    return r.ok() && !out.error;
 }
-__declspec(noinline) bool read_record(const uint8_t* data, size_t length, uint8_t out[56]) {
-    __try {
-        uint64_t buffer[]{reinterpret_cast<uint64_t>(data), length, 0, 0, 0, 0, 0};
-        uint64_t ptr = reinterpret_cast<uint64_t>(buffer);
-        std::memset(out, 0, 56);
-        S.read(out, &ptr);
-        return buffer[3] == length && !(buffer[4] & 255u);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+bool read_record(const uint8_t* data, size_t length, uint8_t out[56]) {
+    uint64_t buffer[]{reinterpret_cast<uint64_t>(data), length, 0, 0, 0, 0, 0};
+    uint64_t ptr = reinterpret_cast<uint64_t>(buffer);
+    std::memset(out, 0, 56);
+    const auto r = gf::items::recordRead::call(items_owner(), out, &ptr);
+    return r.ok() && buffer[3] == length && !(buffer[4] & 255u);
 }
-__declspec(noinline) uint32_t rebuild_record(const uint8_t record[56], uint32_t owner, const void* info,
-                                             const void* ctx) {
-    __try {
-        return S.rebuild(record, owner, info, ctx);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
+uint32_t rebuild_record(const uint8_t record[56], uint32_t owner, const void* info, const void* ctx) {
+    const auto r = gf::items::pideFromRecord::call(items_owner(), record, owner, info, ctx);
+    return r.ok() ? r.value : 0u;
 }
-__declspec(noinline) void* item_info(uint32_t item, void* registry) {
-    __try {
-        return E.item_find(item, registry);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return nullptr;
-    }
+void* item_info(uint32_t item, void* registry) {
+    const auto r = gf::content::itemRegistryFind::call(items_owner(), item, registry);
+    return r.ok() ? r.value : nullptr;
 }
 bool contains_page(const uint32_t* pages, size_t count, uint32_t id) {
     for (size_t i = 0; i < count; ++i)
@@ -133,7 +110,8 @@ __declspec(noinline) bool clear_holder_references_guarded(uintptr_t world, uint3
                                                           size_t page_count) {
     __try {
         PtrSize ps{};
-        E.get_component(&ps, world, kHashSlotSelection, player);
+        if (!gf::world::getComponent::call(items_owner(), &ps, reinterpret_cast<void*>(world), kHashSlotSelection, player).ok())
+            return false;
         if (!ps.ptr)
             return true;
         if (ps.size < 216)
@@ -147,7 +125,8 @@ __declspec(noinline) bool clear_holder_references_guarded(uintptr_t world, uint3
         }
         if (!needed)
             return true;
-        S.tick_write(&ps, world, kHashSlotSelection, player);
+        if (!gf::items::writeComponentTick::call(items_owner(), &ps, reinterpret_cast<void*>(world), kHashSlotSelection, player).ok())
+            return false;
         if (!ps.ptr || ps.size < 216)
             return false;
         for (auto slot : equip) {
@@ -165,7 +144,14 @@ __declspec(noinline) bool reference_write_guarded(const Access* a, uint32_t play
                                                   size_t only_from_count) {
     __try {
         PtrSize p{};
-        E.write_other(&p, a->storage, E.job_tracker(a->job), a->acc[A_SLOTSEL], player, E.job_write_flag(a->ctx));
+        const auto tr = gf::items::jobTracker::call(items_owner(), a->job);
+        if (!tr.ok())
+            return false;
+        const auto fr = gf::items::jobWriteFlag::call(items_owner(), a->ctx);
+        if (!fr.ok())
+            return false;
+        if (!gf::items::writeOther::call(items_owner(), &p, a->storage, tr.value, a->acc[A_SLOTSEL], player, fr.value).ok())
+            return false;
         if (!p.ptr || p.size < 216)
             return false;
         const auto current = read<uint64_t>(p.ptr, equip * 8);
@@ -296,8 +282,8 @@ bool create_holder(const Access& a, uint32_t player, uint32_t slots, Holder* out
         return false;
     };
     result.stage = HolderStage::Preconditions;
-    if (!S.structural_gate || !S.create || !S.destroy || !S.server_world || !a.storage || !player || !slots ||
-        slots > KIS_MAX_SLOTS)
+    if (!S.structural_gate || !gf::items::createEntity::is_resolved() || !gf::spawn::destroyEntity::is_resolved() ||
+        !S.server_world || !a.storage || !player || !slots || slots > KIS_MAX_SLOTS)
         return failed();
     // items/CreateEntity takes the World and finds the entity storage itself: hand it the live server World that owns
     // this storage, never the storage (#135) and never another world's.
@@ -356,7 +342,7 @@ bool create_holder(const Access& a, uint32_t player, uint32_t slots, Holder* out
     return true;
 }
 static bool destroy_holder_impl(const Access& a, const Holder* h, HolderCleanup* result) {
-    if (!S.structural_gate || !S.structural_gate() || !S.destroy)
+    if (!S.structural_gate || !S.structural_gate() || !gf::spawn::destroyEntity::is_resolved())
         return false;
     // Cleanup is only for exact native holders, never a player or a player's own Generic pages.
     if (!h || h->entity <= kMaxPlayer || h->entity == UINT32_MAX)
@@ -424,7 +410,7 @@ bool insert_record(const Access& a, const Holder& h, const KilnStorageRecord& in
     if (record.slot != input.slot || record.item != input.item || record.count != input.count)
         return false;
     uint8_t memory[56]{};
-    if (!S.read || !read_record(input.data, input.length, memory))
+    if (!gf::items::recordRead::is_resolved() || !read_record(input.data, input.length, memory))
         return false;
     if (record.slot >= h.slots || record.slot >= h.pages.size() * 8) {
         *reason = KIS_QUARANTINE_SLOT;
@@ -519,7 +505,7 @@ bool insert_record(const Access& a, const Holder& h, const KilnStorageRecord& in
     return true;
 }
 bool freeze_holder(const Holder& h, void* attrs, void* bindings, EntityRef* ref, Entry* out) {
-    if (!S.convert || !S.write || !ref || !ref->world)
+    if (!gf::items::recordFromStack::is_resolved() || !gf::items::recordWrite::is_resolved() || !ref || !ref->world)
         return false;
     const uintptr_t world = ref->world; // the game's own reference names the World (characters/CapturesDone)
     out->records.clear();
@@ -565,7 +551,7 @@ bool freeze_holder(const Holder& h, void* attrs, void* bindings, EntityRef* ref,
     return true;
 }
 bool clear_holder_references(uintptr_t world, uint32_t player, const Holder& h) {
-    if (!S.structural_gate || !S.structural_gate() || !S.tick_write)
+    if (!S.structural_gate || !S.structural_gate() || !gf::items::writeComponentTick::is_resolved())
         return false;
     return clear_holder_references_guarded(world, player, h.pages.data(), h.pages.size());
 }

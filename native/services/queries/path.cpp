@@ -17,6 +17,7 @@
 #include <vector>
 #include <set>
 
+#include "game_functions/queries.g.h"
 #include "internal.h"
 #include "path_core.h"
 #include "seh.h"
@@ -24,13 +25,14 @@
 namespace kq {
 namespace {
 
+namespace gf = kiln::gate::functions;
+
 #define KQP_STR(s) KilnStr{s, sizeof(s) - 1}
 
 constexpr char kPathFeature[] = "queries.path";
 constexpr size_t kQuerySize = 0x110, kResultSize = 0x28;
 PathQueue g_queue;
 std::atomic<bool> g_path_on{false};
-uintptr_t g_defaults = 0, g_create = 0, g_result = 0, g_destroy = 0;
 int64_t c_start = 0, c_target = 0, c_iterations = 0, c_moves = 0, c_job_realm = 0;
 // The fields Kiln sets beside those (sigdb captures too; docs/re/queries.md): the target type, the vertical start and
 // target search distances and the free space, in half metres.
@@ -133,7 +135,7 @@ void KILN_CALL each(KilnProgramCtx* ctx, uint64_t* iter, KilnEntity, void*) {
                     break;
                 }
                 alignas(16) unsigned char q[kQuerySize] = {};
-                if (!seh_path_defaults(g_defaults, q)) {  // once, on zeroed bytes; then only the tested fields
+                if (!gf::queries::pathQueryDefaults::call(g_owner, q).ok()) {  // once, on zeroed bytes; then only the tested fields
                     path_off(KILN_CAP_REASON_FAULTED, "GameCallFault", "the game's path query defaults faulted");
                     return;
                 }
@@ -166,7 +168,7 @@ void KILN_CALL each(KilnProgramCtx* ctx, uint64_t* iter, KilnEntity, void*) {
                 put<uint32_t>(q, c_space_h, w.params.hspace);
                 put<uint32_t>(q, c_space_v, w.params.vspace);
                 uint32_t id = 0;
-                if (!seh_path_create(g_create, cb, &id, q)) {
+                if (!gf::queries::createPathQuery::call(g_owner, cb, &id, q).ok()) {
                     path_off(KILN_CAP_REASON_FAULTED, "GameCallFault", "the game's path query create faulted");
                     return;
                 }
@@ -176,12 +178,12 @@ void KILN_CALL each(KilnProgramCtx* ctx, uint64_t* iter, KilnEntity, void*) {
             }
             case PathQueue::Op::Poll: {
                 alignas(16) unsigned char out[kResultSize] = {};
-                bool readable = false;
-                if (!seh_path_result(g_result, ctx, out, w.game_id, &readable)) {
+                const auto res = gf::queries::getPathQueryResult::call(g_owner, ctx, out, w.game_id, false);
+                if (!res.ok()) {
                     path_off(KILN_CAP_REASON_FAULTED, "GameCallFault", "the game's path query result faulted");
                     return;
                 }
-                if (!readable) break;  // no final result yet: never "no path"
+                if (!res.value) break;  // no final result yet: never "no path"
                 uintptr_t points = 0;
                 uint64_t count = 0;
                 std::memcpy(&points, out, sizeof points);
@@ -208,12 +210,12 @@ void KILN_CALL each(KilnProgramCtx* ctx, uint64_t* iter, KilnEntity, void*) {
                 [[fallthrough]];
             }
             case PathQueue::Op::Destroy: {
-                bool queued = false;
-                if (!seh_path_destroy(g_destroy, cb, w.params.anchor, w.game_id, &queued)) {
+                const auto res = gf::queries::destroyPathQuery::call(g_owner, cb, w.params.anchor, w.game_id);
+                if (!res.ok()) {
                     path_off(KILN_CAP_REASON_FAULTED, "GameCallFault", "the game's path query destroy faulted");
                     return;
                 }
-                if (queued) g_queue.destroyed(token);  // else the command buffer was full: again next update
+                if (res.value) g_queue.destroyed(token);  // else the command buffer was full: again next update
                 break;
             }
         }
@@ -258,9 +260,8 @@ void path_resolve() {
     const char* why = nullptr;
     if (!g_api->feature || !g_api->feature(KQP_STR(kPathFeature))) why = "the feature is unavailable on this game build";
     else if (!g_grid_ok.load()) why = "the voxel grid it checks endpoints against did not resolve";
-    else if (g_api->symbol(KQP_STR("queries/PathQueryDefaults"), &g_defaults) != KILN_OK || g_api->symbol(KQP_STR("queries/CreatePathQuery"), &g_create) != KILN_OK ||
-             g_api->symbol(KQP_STR("queries/GetPathQueryResult"), &g_result) != KILN_OK || g_api->symbol(KQP_STR("queries/DestroyPathQuery"), &g_destroy) != KILN_OK ||
-             !g_defaults || !g_create || !g_result || !g_destroy)
+    else if (!gf::queries::pathQueryDefaults::is_resolved() || !gf::queries::createPathQuery::is_resolved() ||
+             !gf::queries::getPathQueryResult::is_resolved() || !gf::queries::destroyPathQuery::is_resolved())
         why = "a path query function is missing";
     else if (!constant("queries/query.start", &c_start) || !constant("queries/query.target", &c_target) || !constant("queries/query.max_iterations", &c_iterations) ||
              !constant("queries/query.moves", &c_moves) || !constant("queries/job.realm", &c_job_realm) ||

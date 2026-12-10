@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: MIT
 // gate: binder inventoryState (player storage: a holder's slots parked and restored by kiln.items)
+// gate: raw-function (non-function template GUID data pointer: items/PageTemplateGuid)
 // Player storage: native-only capture hooks; persistence pumps at captures-done and quiescent Post housekeeping.
 #include "storage.h"
 #include "../characters/kiln_characters.h"
 #include "../spawn/midstep.h"
-#include "kiln_hook.hpp"
+#include "game_functions/characters.g.h"
+#include "game_functions/gameplay.g.h"
+#include "game_functions/items.g.h"
+#include "game_functions/saves.g.h"
+#include "game_functions/spawn.g.h"
+#include "game_functions/world.g.h"
 #include "services/kiln_caps.h"
 #include "services/kiln_gamedata.h"
+#include "services/kiln_hooks.h"
 #include "services/kiln_players.h"
 #include "services/kiln_playerstate.h"
 #include "services/kiln_saves.h"
@@ -21,6 +28,7 @@
 namespace kitems {
 KilnResult items_item_info(uint32_t, KilnItemInfo*);
 namespace {
+namespace gf = kiln::gate::functions;
 using namespace storage;
 std::recursive_mutex storage_mu;
 std::recursive_mutex callback_mu;
@@ -30,9 +38,6 @@ const KilnWorldApi* world_api = nullptr;
 const KilnTypesApi* types_api = nullptr;
 const KilnPlayersApi* players_api = nullptr;
 const KilnSavesApi* saves_api = nullptr;
-kiln::RawHook capture_hook, read_hook, join_hook, stage_hook;
-// The client guard's continuation: kiln.hooks writes it before the link can be reached, and never frees it.
-void* transfer_next = nullptr;
 KilnStorageStageFn stage_fn = nullptr;
 void* stage_user = nullptr;
 std::atomic<bool> enabled{false};
@@ -41,6 +46,14 @@ uint32_t reason = KILN_CAP_REASON_SYMBOL_MISSING;
 std::string detail = "player storage is starting";
 uint64_t step = 0, restore_count = 0, capture_count = 0;
 thread_local int read_slot = -1;
+constexpr size_t kJoinDepth = 4;
+struct JoinSlotFrame {
+    void* result_out = nullptr;
+    int prev_slot = -1;
+};
+thread_local JoinSlotFrame join_slot_stack[kJoinDepth]{};
+thread_local size_t join_slot_depth = 0;
+thread_local size_t join_slot_overflow = 0;
 thread_local bool in_post = false;
 Access structural_access{};
 std::vector<Holder> garbage;
@@ -233,12 +246,22 @@ bool constant(const char* name, int64_t* out) {
     detail = std::string("constant missing: ") + name;
     return false;
 }
-template <class F> bool function(const char* name, F* out) {
-    uintptr_t at = 0;
-    if (!symbol(name, &at))
-        return false;
-    *out = reinterpret_cast<F>(at);
-    return true;
+bool gf_resolved(const char* name, bool ok) {
+    if (ok)
+        return true;
+    detail = std::string("symbol missing: ") + name;
+    return false;
+}
+bool gf_address(const char* name, uintptr_t at, uintptr_t* out) {
+    if (at) {
+        *out = at;
+        return true;
+    }
+    detail = std::string("symbol missing: ") + name;
+    return false;
+}
+const KilnHooksApi* hooks_v2_api() {
+    return api ? static_cast<const KilnHooksApi*>(api->service(str(KILN_HOOKS_SERVICE), 2)) : nullptr;
 }
 // The module that holds an address (its file name, never the path, and the offset), or an empty name (a hook's relay or
 // stub memory, or nothing mapped).
@@ -263,7 +286,7 @@ ModulePlace module_place(uintptr_t at) {
 // detour, which the new link joins). Otherwise detail says why, where another module's jump leads (through its relay)
 // and what to do, with the bytes kiln.hooks saw.
 bool qualified(uintptr_t at, const char* name) {
-    const auto* hooks = kiln::hooks_v2(api);
+    const auto* hooks = hooks_v2_api();
     const auto v = code_verdict(hooks, at);
     if (v.ok)
         return true;
@@ -402,14 +425,9 @@ bool build_bindings(const Access& a) {
     for (size_t i = 0; i < 7; ++i) {
         uint32_t hash = hash_name(names[i]);
         uint16_t index = 0;
-        __try {
-            auto ptr = E.component_map_find(static_cast<uint8_t*>(registry) + E.registry_components, &hash);
-            if (!ptr)
-                return false;
-            index = *ptr;
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        const auto cr = gf::items::componentMapFind::call(items_owner(), static_cast<uint8_t*>(registry) + E.registry_components, &hash);
+        if (!cr.ok() || !cr.value || !storage_copy(&index, cr.value, sizeof index))
             return false;
-        }
         if (binding_offsets[i] < 0 || binding_offsets[i] + 2 > bindings.size())
             return false;
         std::memcpy(bindings.data() + binding_offsets[i], &index, 2);
@@ -490,33 +508,31 @@ void begin_save() {
     ticks.HighPart = time.dwHighDateTime;
     model.metadata(tag, static_cast<int64_t>(ticks.QuadPart / 10000ull - 11644473600000ull), guid);
 }
-using CaptureFn = Result8*(__fastcall*)(Result8*, void*, void*, void*, void*, void*, EntityRef*);
-Result8* __fastcall capture(Result8* out, void* character, void* opaque3, void* attrs, void* bind, void* opaque6,
-                            EntityRef* ref) {
-    auto ret = capture_hook.call<Result8*>(out, character, opaque3, attrs, bind, opaque6, ref);
+void on_capture_after(gf::characters::capture::AfterEvent& ev) {
+    if (ev.cancelled())
+        return;
     Result8 result{};
     EntityRef entity{};
-    if (!storage_copy(&result, out, sizeof result) || result.error || !storage_copy(&entity, ref, sizeof entity) ||
+    if (!storage_copy(&result, ev.resultOut, sizeof result) || result.error || !storage_copy(&entity, ev.entityRef, sizeof entity) ||
         entity.id < 1 || entity.id > 16)
-        return ret;
+        return;
     std::lock_guard lock(storage_mu);
     if (!enabled)
-        return ret;
+        return;
     uint32_t slot = entity.id - 1;
     auto p = model.players.find(slot);
     if (p == model.players.end() || (p->second.witness.flags & KIS_WITNESS_LEFT))
-        return ret; // left (or never read by this Kiln): no new pair for this slot
+        return; // left (or never read by this Kiln): no new pair for this slot
     uint64_t w = 0;
     std::vector<Entry> entries;
-    bool ok = character_witness(character, &w) &&
-              (!p->second.restored || p->second.locked || freeze(p->second, attrs, bind, &entity, &entries));
+    bool ok = character_witness(ev.character, &w) &&
+              (!p->second.restored || p->second.locked || freeze(p->second, ev.attrs, ev.bindings, &entity, &entries));
     p->second.witness.step = step;
     begin_save();
     model.capture(slot, w, entries, !ok, KILN_CAP_REASON_FAULTED);
     ++capture_count;
     if (!ok)
         refused_capture_slots |= 1u << slot;
-    return ret;
 }
 // After the game read a character inside JoinApply. The slot's previous character never survives the read: its
 // holders go and it is marked left, so a new occupant can neither use its storage nor pair a capture with it.
@@ -548,24 +564,38 @@ void after_read(int slot, const void* character) {
     }
     model.join(static_cast<uint32_t>(slot), account, id, w, step, witness_flags);
 }
-Result8* __fastcall read_character(Result8* out, void* character, void* reader, void* context) {
-    auto ret = read_hook.call<Result8*>(out, character, reader, context);
+void on_read_after(gf::characters::read::AfterEvent& ev) {
+    if (ev.cancelled())
+        return;
     Result8 r{};
-    if (read_slot >= 0 && storage_copy(&r, out, sizeof r) && !r.error)
-        after_read(read_slot, character);
-    return ret;
+    if (read_slot >= 0 && storage_copy(&r, ev.resultOut, sizeof r) && !r.error)
+        after_read(read_slot, ev.character);
 }
-Result8* __fastcall join_apply(Result8* out, void* blob, void* server, uint32_t slot, void* setup) {
-    int previous = read_slot;
-    read_slot = slot < 16 ? static_cast<int>(slot) : -1;
-    auto ret = join_hook.call<Result8*>(out, blob, server, slot, setup);
-    read_slot = previous;
-    Result8 r{};
-    if (slot < 16 && storage_copy(&r, out, sizeof r) && !r.error) {
-        std::lock_guard lock(storage_mu);
-        model.applied(slot, slot + 1);
+void on_join_apply_before(gf::characters::joinApply::BeforeEvent& ev) {
+    if (ev.cancelled())
+        return;
+    if (join_slot_overflow > 0 || join_slot_depth >= kJoinDepth) {
+        ++join_slot_overflow;
+    } else {
+        join_slot_stack[join_slot_depth++] = JoinSlotFrame{ev.resultOut, read_slot};
     }
-    return ret;
+    read_slot = ev.slot < 16 ? static_cast<int>(ev.slot) : -1;
+}
+void on_join_apply_after(gf::characters::joinApply::AfterEvent& ev) {
+    if (join_slot_overflow > 0) {
+        --join_slot_overflow;
+        read_slot = -1;
+    } else if (join_slot_depth > 0 && join_slot_stack[join_slot_depth - 1].result_out == ev.resultOut) {
+        --join_slot_depth;
+        read_slot = join_slot_stack[join_slot_depth].prev_slot;
+    }
+    if (ev.cancelled())
+        return;
+    Result8 r{};
+    if (ev.slot < 16 && storage_copy(&r, ev.resultOut, sizeof r) && !r.error) {
+        std::lock_guard lock(storage_mu);
+        model.applied(ev.slot, ev.slot + 1);
+    }
 }
 void capture_diagnostics() {
     bool dropped = false;
@@ -612,8 +642,9 @@ bool housekeeping(uint32_t kind, std::unique_lock<std::recursive_mutex>& lock) {
     }
     return ok;
 }
-void __fastcall captures_done(void* save2, void* storage, void* context) {
-    stage_hook.call(save2, storage, context);
+void on_captures_done_after(gf::saves::capturesDone::AfterEvent& ev) {
+    if (ev.cancelled())
+        return;
     std::lock_guard callback_lock(callback_mu);
     KilnStorageStageFn fn = nullptr;
     void* user = nullptr;
@@ -660,13 +691,9 @@ void __fastcall captures_done(void* save2, void* storage, void* context) {
     }
 }
 bool get_component_pair(uintptr_t world, uint32_t player, PtrSize* pi, PtrSize* used) {
-    __try {
-        E.get_component(pi, world, hash_name("PlayerInput"), player);
-        E.get_component(used, world, hash_name("ServerConsumedPlayerInput"), player);
-        return pi->ptr && used->ptr;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return gf::world::getComponent::call(items_owner(), pi, reinterpret_cast<void*>(world), hash_name("PlayerInput"), player).ok() &&
+           gf::world::getComponent::call(items_owner(), used, reinterpret_cast<void*>(world), hash_name("ServerConsumedPlayerInput"), player).ok() &&
+           pi->ptr && used->ptr;
 }
 std::set<uint32_t> unreadable_pages;
 // The guard never stops guarding: a fault turns storage off once (no more moves or captures) and the scan goes on.
@@ -731,11 +758,10 @@ void guard_client_inputs(uintptr_t storage) {
         }
     }
 }
-uintptr_t __fastcall client_guard(uintptr_t storage, uintptr_t rdx, uintptr_t r8, uintptr_t r9) {
-    using Deliver = uintptr_t(__fastcall*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t);
-    auto result = reinterpret_cast<Deliver>(transfer_next)(storage, rdx, r8, r9);
-    guard_client_inputs(storage);
-    return result;
+void on_deliver_events_after(gf::gameplay::deliverEvents::AfterEvent& ev) {
+    if (ev.cancelled())
+        return;
+    guard_client_inputs(reinterpret_cast<uintptr_t>(ev.storage));
 }
 KilnResult public_state(KilnOwner owner, uint32_t handle, uint32_t entity, KilnStorageState* out) {
     if (!out || out->size < sizeof *out)
@@ -1820,10 +1846,14 @@ void storage_init() {
     if (ok)
         ok = derive_layout(layout, &S.layout, &detail);
     if (ok)
-        ok = function("items/RecordFromStack", &S.convert) && function("items/RecordWrite", &S.write) &&
-             function("items/RecordRead", &S.read) && function("items/WriteComponentTick", &S.tick_write) &&
-             function("items/PideFromRecord", &S.rebuild) && function("items/CreateEntity", &S.create) &&
-             function("spawn/DestroyEntity", &S.destroy) && symbol("items/PageTemplateGuid", &template_at);
+        ok = gf_resolved("items/RecordFromStack", gf::items::recordFromStack::is_resolved()) &&
+             gf_resolved("items/RecordWrite", gf::items::recordWrite::is_resolved()) &&
+             gf_resolved("items/RecordRead", gf::items::recordRead::is_resolved()) &&
+             gf_resolved("items/WriteComponentTick", gf::items::writeComponentTick::is_resolved()) &&
+             gf_resolved("items/PideFromRecord", gf::items::pideFromRecord::is_resolved()) &&
+             gf_resolved("items/CreateEntity", gf::items::createEntity::is_resolved()) &&
+             gf_resolved("spawn/DestroyEntity", gf::spawn::destroyEntity::is_resolved()) &&
+             symbol("items/PageTemplateGuid", &template_at);
     uint8_t guid[16]{};
     if (ok && (!storage_copy(guid, reinterpret_cast<void*>(template_at), 16) ||
                std::memcmp(guid, default_inventory_guid, 16))) {
@@ -1839,24 +1869,40 @@ void storage_init() {
         ok = constant("players/rec.stride", &player_stride) && constant("players/rec.account", &account_offset) &&
              constant("characters/rec.character", &id_offset);
     if (ok)
-        ok = symbol("characters/Capture", &capture_at) && symbol("characters/Read", &read_at) &&
-             symbol("characters/JoinApply", &join_at) && symbol("gameplay/DeliverEvents", &transfer_at);
+        ok = gf_address("characters/Capture", gf::characters::capture::address(), &capture_at) &&
+             gf_address("characters/Read", gf::characters::read::address(), &read_at) &&
+             gf_address("characters/JoinApply", gf::characters::joinApply::address(), &join_at) &&
+             gf_address("gameplay/DeliverEvents", gf::gameplay::deliverEvents::address(), &transfer_at);
     if (ok)
         ok = qualified(capture_at, "characters/Capture") && qualified(read_at, "characters/Read") &&
              qualified(join_at, "characters/JoinApply") && qualified(transfer_at, "gameplay/DeliverEvents");
     if (ok) {
-        ok = capture_hook.install(api, items_owner(), capture_at, reinterpret_cast<void*>(&capture),
-                                  "characters/Capture") &&
-             read_hook.install(api, items_owner(), read_at, reinterpret_cast<void*>(&read_character),
-                               "characters/Read") &&
-             join_hook.install(api, items_owner(), join_at, reinterpret_cast<void*>(&join_apply),
-                               "characters/JoinApply");
-        if (!ok)
+        auto s_cap = gf::characters::capture::after(items_owner(), &on_capture_after, 0, 0, "characters/Capture");
+        auto s_read = s_cap.ok() ? gf::characters::read::after(items_owner(), &on_read_after, 0, 0, "characters/Read")
+                                 : gf::Subscription{};
+        auto s_join_after = s_read.ok() ? gf::characters::joinApply::after(items_owner(), &on_join_apply_after, 0, 0, "characters/JoinApply-after")
+                                        : gf::Subscription{};
+        auto s_join_before = s_join_after.ok() ? gf::characters::joinApply::before(items_owner(), &on_join_apply_before, 0, 0, "characters/JoinApply-before")
+                                               : gf::Subscription{};
+        ok = s_join_before.ok();
+        if (ok) {
+            s_cap.detach();
+            s_read.detach();
+            s_join_after.detach();
+            s_join_before.detach();
+        } else {
             detail = "items.storage: character hook installation failed";
+        }
     }
-    stage_point =
-        ok && symbol("saves/CapturesDone", &stage_at) && qualified(stage_at, "saves/CapturesDone") &&
-        stage_hook.install(api, items_owner(), stage_at, reinterpret_cast<void*>(&captures_done), "saves/CapturesDone");
+    stage_point = false;
+    if (ok && gf_address("saves/CapturesDone", gf::saves::capturesDone::address(), &stage_at) &&
+        qualified(stage_at, "saves/CapturesDone")) {
+        auto s_stage = gf::saves::capturesDone::after(items_owner(), &on_captures_done_after, 0, 0, "saves/CapturesDone");
+        if (s_stage.ok()) {
+            s_stage.detach();
+            stage_point = true;
+        }
+    }
     if (!stage_point)
         report("items.storage.persist", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_SYMBOL_MISSING,
                "no captures-done hook on this build");
@@ -1875,25 +1921,16 @@ void storage_init() {
 }
 namespace {
 void KILN_CALL storage_owner_retiring(KilnOwner, void*);
-const char* result_name(KilnResult rc) {
-    switch (rc) {
-    case KILN_ERR_INVALID_ARGUMENT: return "invalid argument";
-    case KILN_ERR_NOT_FOUND: return "not found";
-    case KILN_ERR_UNAVAILABLE: return "unavailable: kiln.log says why";
-    case KILN_ERR_REVOKED: return "revoked";
-    case KILN_ERR_INTERNAL: return "internal";
-    default: return "error";
-    }
-}
-// The client inventory guard: a post link on gameplay/DeliverEvents, in Kiln's hook registry. On a refusal detail says
-// which check failed: the sigdb feature, the symbol, the live code, the reflected client input layout or the install.
-bool install_client_guard(const KilnHooksApi* hooks) {
+// The client inventory guard: an after subscription on gameplay/DeliverEvents, through kiln.gate.functions.
+// On a refusal detail says which check failed: the sigdb feature, the symbol, the live code, the reflected client input layout or the install.
+bool install_client_guard() {
     uintptr_t at = 0;
     if (!api->feature(str("players.client_action_hold"))) {
         detail = "sigdb feature players.client_action_hold is off on this build";
         return false;
     }
-    if (!symbol("gameplay/DeliverEvents", &at) || !qualified(at, "gameplay/DeliverEvents"))
+    if (!gf_address("gameplay/DeliverEvents", gf::gameplay::deliverEvents::address(), &at) ||
+        !qualified(at, "gameplay/DeliverEvents"))
         return false;
     ClientLayout layout;
     if (auto why = client_layout(types_api, &layout); !why.empty()) {
@@ -1903,19 +1940,12 @@ bool install_client_guard(const KilnHooksApi* hooks) {
     client_actions = std::move(layout.actions);
     input_size = layout.input_size;
     consumed_size = layout.consumed_size;
-    KilnHookOrder order{};
-    order.size = sizeof order;
-    order.label = str("items/StorageClientGuard");
-    KilnHandle handle = 0;
-    const KilnResult rc = hooks->raw_detour(items_owner(), at, &order, reinterpret_cast<void*>(&client_guard),
-                                            &transfer_next, &handle);
-    if (rc != KILN_OK) {
-        detail = "gameplay/DeliverEvents: kiln.hooks raw_detour returned " + std::to_string(rc) + " (" +
-                 result_name(rc) + ")";
-        if (kiln::hooks_targets_full(hooks))
-            detail += "; every hook target slot is in use";
+    auto sub = gf::gameplay::deliverEvents::after(items_owner(), &on_deliver_events_after, 0, 0, "items/StorageClientGuard");
+    if (!sub.ok()) {
+        detail = "gameplay/DeliverEvents: kiln.gate.functions subscription failed";
         return false;
     }
+    sub.detach();
     return true;
 }
 }
@@ -1938,7 +1968,7 @@ void storage_ready() {
         off(KILN_CAP_REASON_SERVICE_MISSING, "items.storage: world/types/players/saves service missing");
         return;
     }
-    auto hooks = kiln::hooks_v2(api);
+    auto hooks = hooks_v2_api();
     if (!hooks ||
         hooks->header.size <
             offsetof(KilnHooksApi, subscribe_owner_retiring) + sizeof(hooks->subscribe_owner_retiring) ||
@@ -1948,7 +1978,7 @@ void storage_ready() {
         off(KILN_CAP_REASON_SERVICE_MISSING, "items.storage: hooks.owner_cleanup unavailable");
         return;
     }
-    if (!install_client_guard(hooks)) {
+    if (!install_client_guard()) {
         off(KILN_CAP_REASON_SYMBOL_MISSING, "items.storage: client inventory guard is unavailable: " + detail);
         return;
     }

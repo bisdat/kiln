@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
-// gate: binder gameplay (installs the event hooks on demand; reads only)
+// gate: binder gameplay (installs the event hooks on demand through kiln.gate.functions; reads only)
 #include "demand_hooks.h"
+#include "game_functions/common.g.h"
+#include "kiln_hook.hpp"
 #include "services/kiln_caps.h"
 #include <algorithm>
 #include <chrono>
@@ -10,11 +12,11 @@
 namespace kg {
 std::recursive_mutex& hooks_publication() { static std::recursive_mutex mutex; return mutex; }
 namespace {
+namespace gf = kiln::gate::functions;
 struct Entry {
-    FrameLink* link; uintptr_t target; const char* label; KilnTypedFn handler;
-    std::array<KilnSigArg,6> args{}; uint32_t argc, result; KilnHandle handle=0;
-    // a target wrapped by mid hooks (mid_register): its sites and their handles, installed one by one, kept across retries
-    std::array<MidSite,4> mids{}; std::array<KilnHandle,4> mid_handles{}; uint32_t nmids=0;
+    const char* label;
+    HookInstallFn install;
+    bool resolved;
 };
 struct Group {
     std::vector<Entry> entries;
@@ -44,32 +46,17 @@ void publish(int i) {
         g.state==3 ? g.reason_code : static_cast<uint32_t>(KILN_CAP_REASON_NONE),kstr(g.state==3 ? g.reason : "resolved; see the hook group row for installation state"));
 }
 const KilnHooksApi* installer() {
+    if (!gf::bound()) gf::bind_from(g_api);
+    if (!gf::bound()) return nullptr;
     const auto* h=kiln::hooks_v2(g_api);
-    return h && h->header.size>=offsetof(KilnHooksApi,detour_typed_checked)+sizeof(h->detour_typed_checked) &&
-           h->typed_install_ready && h->detour_typed_checked && h->call_original_frame ? h : nullptr;
+    return h && h->header.size>=offsetof(KilnHooksApi,typed_install_ready)+sizeof(h->typed_install_ready) &&
+           h->typed_install_ready ? h : nullptr;
 }
 void refuse(int i, const std::string& why) {
     auto& g=groups[i]; g.state=3; g.reason_code=KILN_CAP_REASON_FAULTED; g.reason="refused: "+why+"; installed pass-through targets "+std::to_string(g.next);
     KG_W("kiln.gameplay: %s hooks %s",names[i],g.reason.c_str()); publish(i);
 }
 unsigned pre_writes=0;  // late installer calls in the current hooks_poll (one Pre)
-// The sites of a mid entry not in yet. checked: mid2_checked, whose refusal for threads it could not check is
-// KILN_HOOKS_ERR_UNCHECKED here as for detour_typed_checked; else mid2 (the no-world fallback).
-KilnResult install_mids(const KilnHooksApi* h, Entry& e, const KilnHookOrder& base, bool checked) {
-    for(uint32_t k=0;k<e.nmids;++k) {
-        if(e.mid_handles[k]) continue;
-        const MidSite& s=e.mids[k];
-        KilnHookOrder order=base; order.label=kstr(s.label);
-        KilnHandle handle=0; uint32_t unchecked=0;
-        KilnResult rc;
-        if(checked) rc=h->mid2_checked ? h->mid2_checked(g_owner,s.target,&order,s.fn,nullptr,&handle,&unchecked)
-                                       : static_cast<KilnResult>(KILN_ERR_UNAVAILABLE);
-        else rc=h->mid2 ? h->mid2(g_owner,s.target,&order,s.fn,nullptr,&handle) : static_cast<KilnResult>(KILN_ERR_UNAVAILABLE);
-        if(rc!=KILN_OK) return checked && unchecked ? static_cast<KilnResult>(KILN_HOOKS_ERR_UNCHECKED) : rc;
-        e.mid_handles[k]=handle ? handle : 1;
-    }
-    return KILN_OK;
-}
 void advance(int i, const KilnHooksApi* h, unsigned& budget) {
     auto& g=groups[i];
     // While a world runs, each checked write stops the game's other threads (kiln.hooks logs that time at debug and
@@ -78,21 +65,15 @@ void advance(int i, const KilnHooksApi* h, unsigned& budget) {
     if(!late) g.deferred=false;  // a no-world moment: a group that waited since a refusal during play is tried now
     while(g.next<g.entries.size() && budget) {
         auto& e=g.entries[g.next];
-        if(!e.target) { refuse(i,std::string(e.label)+" did not resolve"); return; }
-        KilnSig sig{}; sig.size=sizeof sig; sig.argc=e.argc; sig.args=e.args.data(); sig.ret_kind=e.result;
-        // Services used to precede plugin-owned priority-zero links. Pin the supported peers explicitly so a
-        // late join keeps that order. EMF's priority-one newest-first links still precede gameplay; rules has its
-        // own before-kiln.gameplay constraint. Creature lifetime registration precedes gameplay in service load order.
-        const auto order=kiln::hook_detail::make_order(0,e.label,"kiln.set,kiln.shroudforge,kiln.npcai","kiln.creatures,kiln.build,kiln.rules");
-        FrameLink::api=h; --budget;
+        if(!e.resolved || !e.install) { refuse(i,std::string(e.label)+" did not resolve"); return; }
+        --budget;
         // Lab negative control only: a second marker was required at service load. Refuse BEFORE the installer,
         // so the lab cannot accidentally patch the selected target or anything after it.
         std::string forced; unsigned target=0;
         if(lab_enabled) { std::ifstream control(lab_control / "gameplay.unchecked"); control >> forced >> target; }
         const bool inject=forced==names[i] && target==g.next;
         const auto t0=std::chrono::steady_clock::now();
-        const auto rc=inject ? static_cast<KilnResult>(KILN_HOOKS_ERR_UNCHECKED) :
-            e.nmids ? install_mids(h,e,order,true) : h->detour_typed_checked(g_owner,e.target,&order,&sig,e.handler,e.link,&e.handle);
+        const auto rc=inject ? static_cast<KilnResult>(KILN_HOOKS_ERR_UNCHECKED) : e.install(true);
         if(inject) KG_W("kiln.gameplay: LAB %s target %u unchecked attempt %u (nothing written)",names[i],g.next,g.retries+1);
         else if(late) {
             const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t0).count();
@@ -101,14 +82,13 @@ void advance(int i, const KilnHooksApi* h, unsigned& budget) {
         }
         if(rc!=KILN_OK) {
             char text[512]{}; size_t n=0;
-            if(!inject && !e.nmids && h->typed_refusal) h->typed_refusal(text,sizeof text,&n);
+            if(!inject && h->header.size>=offsetof(KilnHooksApi,typed_refusal)+sizeof(h->typed_refusal) && h->typed_refusal)
+                h->typed_refusal(text,sizeof text,&n);
             if(rc==KILN_HOOKS_ERR_UNCHECKED && !late) {
                 // No world runs in the process (start, a menu, after a stop): no game job runs and nobody plays, the moment
                 // dev.28 wrote every one of these hooks unchecked. Only a refusal for threads that could not be checked
                 // falls back; any other refusal (the code does not fit its descriptor, the bytes changed) stays one.
-                const auto plain=e.nmids ? install_mids(h,e,order,false) :
-                                 h->detour_typed ? h->detour_typed(g_owner,e.target,&order,&sig,e.handler,e.link,&e.handle)
-                                                 : static_cast<KilnResult>(KILN_ERR_UNAVAILABLE);
+                const auto plain=e.install(false);
                 if(plain!=KILN_OK) {
                     refuse(i,std::string(e.label)+" (error "+std::to_string(plain)+"): the checked install was refused for threads "
                            "it could not check, and the unchecked install with no world running failed too; see kiln.log"); return;
@@ -146,26 +126,11 @@ void advance(int i, const KilnHooksApi* h, unsigned& budget) {
     }
 }
 }
-void hook_register(uint32_t bit,FrameLink* link,uintptr_t target,const char* label,KilnTypedFn handler,
-                   std::initializer_list<uint32_t> args,uint32_t result) {
+void hook_register(uint32_t bit,bool resolved,const char* label,HookInstallFn install) {
     int i=index(bit); auto& g=groups[i]; std::lock_guard lock(hooks_publication());
-    Entry e{}; e.link=link; e.target=target; e.label=label; e.handler=handler; e.argc=static_cast<uint32_t>(args.size()); e.result=result;
-    unsigned j=0; for(auto a:args) e.args[j++].kind=a;
+    Entry e{}; e.label=label; e.install=install; e.resolved=resolved;
     g.entries.push_back(e);
-    if(!target) { g.state=3; g.reason_code=KILN_CAP_REASON_SYMBOL_MISSING; g.reason=std::string("refused: ")+label+" symbols/layout did not resolve"; }
-    publish(i);
-}
-void mid_register(uint32_t bit,const char* label,std::initializer_list<MidSite> sites) {
-    int i=index(bit); auto& g=groups[i]; std::lock_guard lock(hooks_publication());
-    Entry e{}; e.label=label; e.target=sites.size() && sites.size()<=e.mids.size() ? 1 : 0;
-    for(const MidSite& s:sites) {
-        if(!s.target) e.target=0;
-        bool seen=false; for(uint32_t k=0;k<e.nmids;++k) seen|=e.mids[k].target==s.target;
-        if(!seen && e.nmids<e.mids.size()) e.mids[e.nmids++]=s;
-    }
-    if(e.target) e.target=e.mids[0].target;
-    g.entries.push_back(e);
-    if(!e.target) { g.state=3; g.reason_code=KILN_CAP_REASON_SYMBOL_MISSING; g.reason=std::string("refused: ")+label+" symbols/layout did not resolve"; }
+    if(!resolved) { g.state=3; g.reason_code=KILN_CAP_REASON_SYMBOL_MISSING; g.reason=std::string("refused: ")+label+" symbols/layout did not resolve"; }
     publish(i);
 }
 bool hooks_installed(uint32_t bit) { int i=index(bit); return i>=0 && groups[i].installed.load(std::memory_order_acquire); }

@@ -357,6 +357,11 @@ inline SetOutcome execute(SetEngine& g, const SetJob& job, const PlanOptions& op
 
     // ---- Validated -> TxOpen ----
     if (!g.tx_open(dry)) return fault("setting up the transaction", true, false);
+    if (const KilnResult call_err = g.last_call_error(); call_err != KILN_OK) {
+        o.status = SetStatus::Unavailable;
+        std::snprintf(o.reason, sizeof o.reason, "setting up the transaction is unavailable (status %d)", static_cast<int>(call_err));
+        return o;
+    }
     bool refused = false;
     bool unavailable = false;
     of_steps = static_cast<uint32_t>(plan.steps.size());
@@ -396,8 +401,16 @@ inline SetOutcome execute(SetEngine& g, const SetJob& job, const PlanOptions& op
                               s.game_slot, static_cast<int>(call_err));
                 break;
             }
-        } else if (!g.unequip(s.source, s.game_slot, &err)) {
-            return fault("in its unequip", true, false);
+        } else {
+            if (!g.unequip(s.source, s.game_slot, &err)) return fault("in its unequip", true, false);
+            if (const KilnResult call_err = g.last_call_error(); call_err != KILN_OK) {
+                refused = true;
+                unavailable = true;
+                o.failed_operation = i;
+                std::snprintf(o.reason, sizeof o.reason, "step %u (unequip equipment slot %u): unequip call unavailable (status %d)", i,
+                              s.game_slot, static_cast<int>(call_err));
+                break;
+            }
         }
         ++o.steps;
         if (err != 0) {
@@ -423,7 +436,7 @@ inline SetOutcome execute(SetEngine& g, const SetJob& job, const PlanOptions& op
     }
 
     // ---- refusal or dry run: rollback once, compare while the accessors are valid, free once ----
-    if (refused || dry) {
+    auto rollback_and_verify = [&]() {
         if (!g.rollback()) return fault("in its rollback", true, false);
         SetModel back;
         SnapStatus bst = SnapStatus::Ok;
@@ -451,10 +464,17 @@ inline SetOutcome execute(SetEngine& g, const SetJob& job, const PlanOptions& op
         }
         o.status = unavailable ? SetStatus::Unavailable : (refused ? SetStatus::Refused : SetStatus::Simulated);
         return o;  // Changes stay empty: a dry run says what it would do in its plan, not as deltas
-    }
+    };
+    if (refused || dry) return rollback_and_verify();
 
     // ---- CommitCalled: never a rollback after it ----
     if (!g.commit()) return fault("in its commit", true, true);
+    if (const KilnResult call_err = g.last_call_error(); call_err != KILN_OK) {
+        refused = true;
+        unavailable = true;
+        std::snprintf(o.reason, sizeof o.reason, "committing the transaction is unavailable (status %d)", static_cast<int>(call_err));
+        return rollback_and_verify();
+    }
     if (!g.free_arrays()) return fault("freeing the transaction after its commit", true, true);
     SetModel done;
     SnapStatus dst = SnapStatus::Ok;

@@ -59,12 +59,13 @@ click_code, click_used = names('native/services/ui/chat_click.cpp')
 assert click_used, 'chat_click.cpp names no sigdb symbol'
 assert click_used <= gated('chat.ui.click', 'chat.ui.lognames'), \
     f'chat_click.cpp reads names its features do not gate: {sorted(click_used - gated("chat.ui.click", "chat.ui.lognames"))}'
-hooks = re.findall(r'install_checked\(g_api, g_owner, (\w+),', click_code)
-assert hooks == ['site'] and 'sym("chatui/LineTextReturn", &site)' in click_code, 'chat_click.cpp hooks LineTextReturn only'
-assert '"chat/ChatLogAdd"' not in click_code, 'chat_click.cpp never hooks ChatLogAdd (chat_log.cpp does)'
+hooks = re.findall(r'gf::([A-Za-z0-9_:]+)::(?:observe|modify|before|after|override_fn)\(', click_code)
+assert hooks == ['chat::lineRender::tap_textReturn'] and 'KILN_GF_SUB_CHECKED' in click_code, 'chat_click.cpp hooks LineTextReturn only'
+assert '"chat/ChatLogAdd"' not in click_code and 'chatLogAdd' not in click_code, 'chat_click.cpp never hooks ChatLogAdd (chat_log.cpp does)'
 log_code, log_used = names('native/services/ui/chat_log.cpp')
 assert log_used <= gated('chat.ui.log'), f'chat_log.cpp reads names chat.ui.log does not gate: {sorted(log_used - gated("chat.ui.log"))}'
-assert log_code.count('.install(') == 1 and 'kiln.ui/chat log (ChatLogAdd)' in log_code and 'MidHook' not in log_code
+log_hooks = re.findall(r'gf::([A-Za-z0-9_:]+)::(?:observe|modify|before|after|override_fn)\(', log_code)
+assert log_hooks == ['chat::chatLogAdd'] and 'kiln.ui/chat log (ChatLogAdd)' in log_code and 'MidHook' not in log_code and 'RawHook' not in log_code
 # the chat log never writes a file or logs a line's text: no file API, every logf a fixed text
 for banned in ('ofstream', 'CreateFile', 'fopen', 'WriteFile'):
     assert banned not in log_code, f'chat_log.cpp must stay in memory ({banned})'

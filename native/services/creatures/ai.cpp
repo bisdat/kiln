@@ -17,9 +17,8 @@
 #include <filesystem>
 #include <unordered_set>
 
+#include "game_functions/creatures.g.h"
 #include "internal.h"
-#include "kiln_hook.hpp"
-#include "safetyhook.hpp"  // Context only: mid handlers keep their safetyhook::Context& signature
 
 namespace kcr {
 
@@ -29,10 +28,12 @@ AiStats AS;
 
 namespace {
 
-kiln::MidHook2 g_cond_hook, g_set_hook, g_behavior_hook;
+namespace gf = kiln::gate::functions;
+
 std::atomic<uint32_t> g_interest{0};
 std::atomic<bool> g_diag{false}, g_guard{false};
 bool g_installed = false;
+bool g_behavior_hooked = false;
 
 thread_local uintptr_t t_ctx = 0;
 thread_local uint8_t t_cond = 255;
@@ -53,20 +54,20 @@ std::unordered_map<KilnEntity, Active> g_active;
 int64_t g_off_target = -1, g_off_target_root = -1;
 bool g_targets_resolved = false;
 
-void hk_condition(safetyhook::Context& c) {
+void on_condition(const gf::creatures::handleCondition::tap_entry::Event& ev) {
     if (!(g_interest.load(std::memory_order_relaxed) & KILN_CREATURE_MASK(KILN_CREATURE_EV_STATE))) return;
-    t_ctx = c.rcx;
-    t_cond = static_cast<uint8_t>(c.rdx & 0xFF);
+    t_ctx = reinterpret_cast<uintptr_t>(ev.ctx);
+    t_cond = ev.condition;
 }
 
-void hk_set_state(safetyhook::Context& c) {
+void on_set_state(const gf::creatures::setState::tap_entry::Event& tap_ev) {
     if (!(g_interest.load(std::memory_order_relaxed) & KILN_CREATURE_MASK(KILN_CREATURE_EV_STATE))) return;
     AS.state_changes.fetch_add(1, std::memory_order_relaxed);
-    const uintptr_t ctx = c.rcx;
+    const uintptr_t ctx = reinterpret_cast<uintptr_t>(tap_ev.ctx);
     KilnCreatureEvent ev{};
     ev.size = sizeof ev;
     ev.kind = KILN_CREATURE_EV_STATE;
-    ev.to = static_cast<uint8_t>(c.rdx & 0xFF);
+    ev.to = tap_ev.state;
     ev.condition = t_ctx == ctx ? t_cond : 255;
     t_ctx = 0;
     uintptr_t dyn = 0, pctx = 0;
@@ -84,21 +85,13 @@ void hk_set_state(safetyhook::Context& c) {
     g_ev.push_back(ev);
 }
 
-void hk_behavior(safetyhook::Context& c) {
-    if (g_guard.load(std::memory_order_relaxed)) rules_behavior_guard(reinterpret_cast<uint8_t*>(c.rcx));
+void on_behavior(const gf::creatures::behaviorUpdate::tap_entry::Event& ev) {
+    if (g_guard.load(std::memory_order_relaxed)) rules_behavior_guard(static_cast<uint8_t*>(ev.ctx));
     if (!g_diag.load(std::memory_order_relaxed)) return;
     uintptr_t tpl = 0;
-    if (seh_read(reinterpret_cast<void*>(c.rcx + L.ctx_tpl), &tpl, 8) && tpl && is_private_copy(reinterpret_cast<void*>(tpl)))
+    if (seh_read(reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(ev.ctx) + L.ctx_tpl), &tpl, 8) && tpl &&
+        is_private_copy(reinterpret_cast<void*>(tpl)))
         AS.copy_reads.fetch_add(1, std::memory_order_relaxed);
-}
-
-bool install_mid(kiln::MidHook2& h, uintptr_t at, void (*f)(safetyhook::Context&), const char* what, const char* label) {
-    if (!at) return false;
-    if (!h.install(g_api, g_owner, at, f, label)) {
-        KC_W("mid hook on %s (0x%llx) failed", what, static_cast<unsigned long long>(at));
-        return false;
-    }
-    return true;
 }
 
 std::string data_file(const char* name) {
@@ -143,23 +136,46 @@ bool ai_hooks_on() { return g_installed; }
 
 void ai_install() {
     if (!F.ai) return;
-    bool ok = install_mid(g_cond_hook, fn.handle_condition, &hk_condition, "HandleCondition", "creatures/HandleCondition") &&
-              install_mid(g_set_hook, fn.set_state, &hk_set_state, "SetState", "creatures/SetState");
-    if (!ok) {
-        g_cond_hook = {};
-        g_set_hook = {};
+    auto cond_sub =
+        gf::creatures::handleCondition::tap_entry::observe(g_owner, &on_condition, 0, 0, "creatures/HandleCondition");
+    if (!cond_sub) {
+        KC_W("tap observe on HandleCondition failed (%d)", static_cast<int>(cond_sub.status()));
         return;
     }
+    auto set_sub = gf::creatures::setState::tap_entry::observe(g_owner, &on_set_state, 0, 0, "creatures/SetState");
+    if (!set_sub) {
+        KC_W("tap observe on SetState failed (%d)", static_cast<int>(set_sub.status()));
+        return;
+    }
+    cond_sub.detach();
+    set_sub.detach();
     g_installed = true;
-    if (file_exists(data_file("diag")) && install_mid(g_behavior_hook, fn.behavior_update, &hk_behavior, "BehaviorUpdate", "creatures/BehaviorUpdate")) {
-        g_diag = true;
-        KC_I("diagnostics on (kiln/data/kiln.creatures/diag): counting behaviour updates that read a private copy");
+    if (file_exists(data_file("diag"))) {
+        auto beh_sub =
+            gf::creatures::behaviorUpdate::tap_entry::observe(g_owner, &on_behavior, 0, 0, "creatures/BehaviorUpdate");
+        if (beh_sub) {
+            beh_sub.detach();
+            g_behavior_hooked = true;
+            g_diag = true;
+            KC_I("diagnostics on (kiln/data/kiln.creatures/diag): counting behaviour updates that read a private copy");
+        } else {
+            KC_W("tap observe on BehaviorUpdate failed (%d)", static_cast<int>(beh_sub.status()));
+        }
     }
 }
 
 void ai_behavior_guard_arm() {
-    if (g_guard.load(std::memory_order_relaxed) || !fn.behavior_update) return;
-    if (!g_behavior_hook && !install_mid(g_behavior_hook, fn.behavior_update, &hk_behavior, "BehaviorUpdate", "creatures/BehaviorUpdate")) return;
+    if (g_guard.load(std::memory_order_relaxed) || !gf::creatures::behaviorUpdate::tap_entry::is_resolved()) return;
+    if (!g_behavior_hooked) {
+        auto beh_sub =
+            gf::creatures::behaviorUpdate::tap_entry::observe(g_owner, &on_behavior, 0, 0, "creatures/BehaviorUpdate");
+        if (!beh_sub) {
+            KC_W("tap observe on BehaviorUpdate failed (%d)", static_cast<int>(beh_sub.status()));
+            return;
+        }
+        beh_sub.detach();
+        g_behavior_hooked = true;
+    }
     g_guard.store(true, std::memory_order_relaxed);
 }
 

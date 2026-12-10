@@ -765,6 +765,11 @@ inline SetOutcome execute_layout(LayoutEngine& g, const SetJob& job, const Layou
 
     // ---- TxOpen: every step, each one's cells read again in the staged transaction first ----
     if (!g.tx_open(dry)) return fault("setting up the transaction", true, false);
+    if (const KilnResult call_err = g.last_call_error(); call_err != KILN_OK) {
+        o.status = SetStatus::Unavailable;
+        std::snprintf(o.reason, sizeof o.reason, "setting up the transaction is unavailable (status %d)", static_cast<int>(call_err));
+        return o;
+    }
     bool refused = false;
     bool unavailable = false;
     of_steps = static_cast<uint32_t>(plan.steps.size());
@@ -773,11 +778,40 @@ inline SetOutcome execute_layout(LayoutEngine& g, const SetJob& job, const Layou
         at_step = i;
         Stack a{}, b{};
         const uint64_t from = s.from, to = s.op == LayoutOp::Fill ? 0 : s.to;
-        if (!g.peek(from, &a) || (to && !g.peek(to, &b))) return fault("reading a cell in the transaction", true, false);
+        if (!g.peek(from, &a)) return fault("reading a cell in the transaction", true, false);
+        if (const KilnResult call_err = g.last_call_error(); call_err != KILN_OK) {
+            refused = true;
+            unavailable = true;
+            o.failed_operation = i;
+            std::snprintf(o.reason, sizeof o.reason, "step %u: reading a cell in the transaction is unavailable (status %d)", i,
+                          static_cast<int>(call_err));
+            break;
+        }
+        if (to) {
+            if (!g.peek(to, &b)) return fault("reading a cell in the transaction", true, false);
+            if (const KilnResult call_err = g.last_call_error(); call_err != KILN_OK) {
+                refused = true;
+                unavailable = true;
+                o.failed_operation = i;
+                std::snprintf(o.reason, sizeof o.reason, "step %u: reading a cell in the transaction is unavailable (status %d)", i,
+                              static_cast<int>(call_err));
+                break;
+            }
+        }
         // a fill into a slot that names its cell: that cell must be empty now (the game's equip would swap otherwise)
         Stack eqc{};
         const uint64_t named = s.op == LayoutOp::Fill ? now.equipment[selection_index(s.game_slot)] : 0;
-        if (named && !g.peek(named, &eqc)) return fault("reading a cell in the transaction", true, false);
+        if (named) {
+            if (!g.peek(named, &eqc)) return fault("reading a cell in the transaction", true, false);
+            if (const KilnResult call_err = g.last_call_error(); call_err != KILN_OK) {
+                refused = true;
+                unavailable = true;
+                o.failed_operation = i;
+                std::snprintf(o.reason, sizeof o.reason, "step %u: reading a cell in the transaction is unavailable (status %d)", i,
+                              static_cast<int>(call_err));
+                break;
+            }
+        }
         if (is_empty(a) || pide_of(a) != s.pide || a.item != s.item || (to && !is_empty(b)) || (named && !is_empty(eqc))) {
             refused = true;
             o.failed_operation = i;
@@ -797,12 +831,13 @@ inline SetOutcome execute_layout(LayoutEngine& g, const SetJob& job, const Layou
         if (!called)
             return fault(s.op == LayoutOp::Remove ? "in its removal" : s.op == LayoutOp::Fill || s.op == LayoutOp::Select ? "in its equip"
                          : s.op == LayoutOp::Deselect ? "in its deselection" : "in its slot transfer", true, false);
-        if ((s.op == LayoutOp::Fill || s.op == LayoutOp::Select) && g.last_call_error() != KILN_OK) {
+        if (const KilnResult call_err = g.last_call_error(); call_err != KILN_OK) {
             refused = true;
             unavailable = true;
             o.failed_operation = i;
-            std::snprintf(o.reason, sizeof o.reason, "step %u (%s equipment slot %u): equip call unavailable (status %d)", i,
-                          s.op == LayoutOp::Fill ? "equip into" : "select into", s.game_slot, static_cast<int>(g.last_call_error()));
+            std::snprintf(o.reason, sizeof o.reason, "step %u (%s equipment slot %u): call unavailable (status %d)", i,
+                          s.op == LayoutOp::Remove ? "remove from" : s.op == LayoutOp::Fill ? "equip into" : s.op == LayoutOp::Deselect ? "deselect"
+                          : s.op == LayoutOp::Select ? "select into" : "pass through a cell for", s.game_slot, static_cast<int>(call_err));
             break;
         }
         ++o.steps;
@@ -826,7 +861,7 @@ inline SetOutcome execute_layout(LayoutEngine& g, const SetJob& job, const Layou
     }
 
     // ---- refusal or dry run: rollback once, compare the gear and the storages, free once ----
-    if (refused || dry) {
+    auto rollback_and_verify = [&]() {
         if (!g.rollback()) return fault("in its rollback", true, false);
         SetModel back;
         SnapStatus bst = SnapStatus::Ok;
@@ -853,10 +888,17 @@ inline SetOutcome execute_layout(LayoutEngine& g, const SetJob& job, const Layou
         }
         o.status = unavailable ? SetStatus::Unavailable : (refused ? SetStatus::Refused : SetStatus::Simulated);
         return o;
-    }
+    };
+    if (refused || dry) return rollback_and_verify();
 
     // ---- CommitCalled: never a rollback after it ----
     if (!g.commit()) return fault("in its commit", true, true);
+    if (const KilnResult call_err = g.last_call_error(); call_err != KILN_OK) {
+        refused = true;
+        unavailable = true;
+        std::snprintf(o.reason, sizeof o.reason, "committing the transaction is unavailable (status %d)", static_cast<int>(call_err));
+        return rollback_and_verify();
+    }
     if (!g.free_arrays()) return fault("freeing the transaction after its commit", true, true);
     SetModel done;
     SnapStatus dst = SnapStatus::Ok;

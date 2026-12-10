@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder hooks (behaviour, D7: where a hook sits in kiln.hooks' chain; no game data)
+// gate: raw-function dynamic Greeneye mod detour chain placement wired into kiln.gate.functions overlap map
 // Greeneye's hooks at a function's start are raw links in kiln.hooks' chain (hot.cpp ChainHook; docs/kiln/engines/greeneye.md
 // "Kiln's hook chain"): whether a link may take a new target slot, and the link itself. Header-only: the host tests run it.
 #pragma once
@@ -8,6 +9,7 @@
 #include <cstdint>
 #include <string>
 
+#include "../../compat/game_functions_compat.h"
 #include "kiln_hook.hpp"
 
 namespace kgreeneye {
@@ -36,7 +38,8 @@ inline bool ChainRoom(const KilnHooksApi* h, uintptr_t target, const char** why)
 // kiln-shroudtopia), so a mod's detour runs before Kiln's own links (priority 0) and the newest first. *original is written
 // before the link can be reached (raw_detour). Not KILN_OK: *why says why Greeneye's own jump is used instead.
 inline KilnResult PlaceLink(const KilnHooksApi* h, KilnOwner owner, const std::string& mod_id, uintptr_t target, void* fn,
-                            void** original, KilnHandle* link, const char** why) {
+                            void** original, KilnHandle* link, const char** why, const KilnApi* api = nullptr,
+                            const KilnGateFunctionsApi* gf = nullptr) {
     *why = "kiln.hooks v2 is not available";
     if (!h || !h->raw_detour || !ChainRoom(h, target, why)) return KILN_ERR_UNAVAILABLE;
     const std::string label = "greeneye:" + (mod_id.empty() ? std::string("loader") : mod_id);
@@ -46,6 +49,7 @@ inline KilnResult PlaceLink(const KilnHooksApi* h, KilnOwner owner, const std::s
     order.label = KilnStr{label.data(), label.size()};
     order.flags = KILN_HOOK_NEWEST_FIRST;
     const KilnResult rc = h->raw_detour(owner, target, &order, fn, original, link);
+    if (rc == KILN_OK && gf) kcompat::gf::log_overlap_if_registered(api, owner, gf, "greeneye", target, label.c_str());
     *why = rc == KILN_OK ? "" : rc == KILN_ERR_REVOKED ? "the mod's owner was revoked"
                                 : "kiln.hooks refused it (protected code, no free link slot, or its entry check)";
     return rc;

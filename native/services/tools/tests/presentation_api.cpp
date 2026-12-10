@@ -22,7 +22,106 @@ static bool identity_has_policy;
 static RootIdentity* vanilla_identity(RootIdentity* out,const uint32_t*) {identity_has_policy=kiln_tools_active_policy()!=nullptr;*out={123,456,789,1,{}};return out;}
 static unsigned lookup_calls;
 static const uint8_t* KILN_CALL vanilla_lookup(void*,uint8_t) {static uint8_t config; ++lookup_calls;return &config;}
+static RootIdentity* identity(RootIdentity* out,const uint32_t* item) {
+    KilnCallFrame frame{};
+    gf::detail::write_arg<0>(&frame,static_cast<void*>(out));
+    gf::detail::write_arg<1>(&frame,static_cast<void*>(const_cast<uint32_t*>(item)));
+    KilnGameFuncCall call{};
+    call.size=sizeof call;call.func_id=gf::content::itemShown::kStableId;call.frame=&frame;
+    gf::content::itemShown::BeforeEvent bev(&call);
+    on_identity_before(bev);bev.flush_();
+    if(!(call.flags & KILN_GF_CALL_CANCELLED)) gf::detail::write_ret<void*>(&frame,vanilla_identity(out,item));
+    gf::content::itemShown::AfterEvent aev(&call);
+    on_identity_after(aev);
+    return static_cast<RootIdentity*>(gf::detail::read_ret<void*>(&frame));
+}
+static const uint8_t* lookup(void* cfg,uint8_t cell) {
+    KilnCallFrame frame{};
+    gf::detail::write_arg<0>(&frame,cfg);
+    gf::detail::write_arg<1>(&frame,cell);
+    KilnGameFuncCall call{};
+    call.size=sizeof call;call.func_id=gf::tools::terrainConfigLookup::kStableId;call.frame=&frame;
+    gf::tools::terrainConfigLookup::BeforeEvent bev(&call);
+    on_lookup_before(bev);bev.flush_();
+    if(!(call.flags & KILN_GF_CALL_CANCELLED)) gf::detail::write_ret<void*>(&frame,const_cast<uint8_t*>(vanilla_lookup(cfg,cell)));
+    return static_cast<const uint8_t*>(gf::detail::read_ret<void*>(&frame));
+}
+static PreviewOwner* (*preview_game)(PreviewOwner*,const uint32_t*,SelectorGroup*){};
+static PreviewOwner* preview(PreviewOwner* out,const uint32_t* item,SelectorGroup* groups) {
+    KilnCallFrame frame{};
+    gf::detail::write_arg<0>(&frame,static_cast<void*>(out));
+    gf::detail::write_arg<1>(&frame,static_cast<void*>(const_cast<uint32_t*>(item)));
+    gf::detail::write_arg<2>(&frame,static_cast<void*>(groups));
+    KilnGameFuncCall call{};
+    call.size=sizeof call;call.func_id=gf::tools::materialPreview::kStableId;call.frame=&frame;
+    gf::tools::materialPreview::BeforeEvent bev(&call);
+    on_preview_before(bev);bev.flush_();
+    if(!(call.flags & KILN_GF_CALL_CANCELLED) && preview_game) gf::detail::write_ret<void*>(&frame,preview_game(out,item,groups));
+    gf::tools::materialPreview::AfterEvent aev(&call);
+    on_preview_after(aev);
+    return static_cast<PreviewOwner*>(gf::detail::read_ret<void*>(&frame));
+}
+static void (*ammo_finalizer_game)(SelectorGroup*,void*,void*,void*,void*,void*){};
+static void ammo_finalizer_call(SelectorGroup* groups,void* a1,void* a2,void* a3,void* a4,void* a5) {
+    uint64_t stack_slots[2]{};
+    KilnCallFrame frame{};frame.stack=stack_slots;
+    gf::detail::write_arg<0>(&frame,static_cast<void*>(groups));
+    gf::detail::write_arg<1>(&frame,a1);gf::detail::write_arg<2>(&frame,a2);gf::detail::write_arg<3>(&frame,a3);
+    gf::detail::write_arg<4>(&frame,a4);gf::detail::write_arg<5>(&frame,a5);
+    KilnGameFuncCall call{};call.size=sizeof call;call.func_id=gf::ui::ammoFinalizer::kStableId;call.frame=&frame;
+    gf::ui::ammoFinalizer::BeforeEvent bev(&call);
+    ammo::finalizer_before(bev);bev.flush_();
+    if(!(call.flags & KILN_GF_CALL_CANCELLED) && ammo_finalizer_game) ammo_finalizer_game(groups,a1,a2,a3,a4,a5);
+    gf::ui::ammoFinalizer::AfterEvent aev(&call);
+    ammo::finalizer_after(aev);
+}
+static void (*ammo_pick_game)(SelectorGroup*,void*,uint8_t,uint32_t,uint32_t){};
+static uintptr_t ammo_pick_caller_addr{};
+static void ammo_pick_call(SelectorGroup* groups,void* input,uint8_t category,uint32_t item,uint32_t extra) {
+    uint64_t stack_slots[1]{};
+    KilnCallFrame frame{};frame.stack=stack_slots;
+    gf::detail::write_arg<0>(&frame,static_cast<void*>(groups));
+    gf::detail::write_arg<1>(&frame,input);
+    gf::detail::write_arg<2>(&frame,category);
+    gf::detail::write_arg<3>(&frame,item);
+    gf::detail::write_arg<4>(&frame,extra);
+    KilnGameFuncCall call{};call.size=sizeof call;call.func_id=gf::ui::ammoPick::kStableId;call.frame=&frame;
+    call.caller=ammo_pick_caller_addr;
+    gf::ui::ammoPick::BeforeEvent bev(&call);
+    ammo::pick_before(bev);bev.flush_();
+    if(!(call.flags & KILN_GF_CALL_CANCELLED) && ammo_pick_game) ammo_pick_game(groups,input,category,item,extra);
+    gf::ui::ammoPick::AfterEvent aev(&call);
+    ammo::pick_after(aev);
+}
+static void* (*ammo_action_game)(void*,SelectorGroup*,uint8_t,void*,void*,void*,void*,void*){};
+static void* ammo_action_call(void* out,SelectorGroup* group,uint8_t category,void* a3,void* a4,void* a5,void* a6,void* a7) {
+    uint64_t stack_slots[4]{};
+    KilnCallFrame frame{};frame.stack=stack_slots;
+    gf::detail::write_arg<0>(&frame,out);
+    gf::detail::write_arg<1>(&frame,static_cast<void*>(group));
+    gf::detail::write_arg<2>(&frame,category);
+    gf::detail::write_arg<3>(&frame,a3);gf::detail::write_arg<4>(&frame,a4);
+    gf::detail::write_arg<5>(&frame,a5);gf::detail::write_arg<6>(&frame,a6);gf::detail::write_arg<7>(&frame,a7);
+    KilnGameFuncCall call{};call.size=sizeof call;call.func_id=gf::ui::ammoSelectAction::kStableId;call.frame=&frame;
+    gf::ui::ammoSelectAction::BeforeEvent bev(&call);
+    ammo::select_action_before(bev);bev.flush_();
+    if(!(call.flags & KILN_GF_CALL_CANCELLED) && ammo_action_game)
+        gf::detail::write_ret<void*>(&frame,ammo_action_game(out,group,category,a3,a4,a5,a6,a7));
+    gf::ui::ammoSelectAction::AfterEvent aev(&call);
+    ammo::select_action_after(aev);
+    return gf::detail::read_ret<void*>(&frame);
+}
+static void (*ammo_draw_game)(SelectorGroup*){};
+static void ammo_draw_call(SelectorGroup* group) {
+    KilnCallFrame frame{};
+    gf::detail::write_arg<0>(&frame,static_cast<void*>(group));
+    KilnGameFuncCall call{};call.size=sizeof call;call.func_id=gf::ui::ammoListDraw::kStableId;call.frame=&frame;
+    gf::ui::ammoListDraw::BeforeEvent bev(&call);
+    ammo::draw_before(bev);bev.flush_();
+    if(!(call.flags & KILN_GF_CALL_CANCELLED) && ammo_draw_game) ammo_draw_game(group);
+}
 static KilnHooksApi fake_hooks{};
+static KilnGateFunctionsApi fake_gf_api{};
 static KilnOwner revoked_owner{};
 static bool statuses_closed{};
 static KilnCapsApi fake_caps{};
@@ -33,7 +132,10 @@ static KilnResult KILN_CALL report_cap(KilnOwner,KilnStr name,uint32_t state,uin
 }
 static const void* KILN_CALL service(KilnStr name,uint32_t) {
     const std::string id(name.ptr,name.len);
-    return id==KILN_HOOKS_SERVICE?static_cast<const void*>(&fake_hooks):id==KILN_CAPS_SERVICE?&fake_caps:nullptr;
+    if(id==KILN_HOOKS_SERVICE)return &fake_hooks;
+    if(id==KILN_GATE_FUNCTIONS_SERVICE)return &fake_gf_api;
+    if(id==KILN_CAPS_SERVICE)return &fake_caps;
+    return nullptr;
 }
 static unsigned retiring_attempts;
 static KilnOwner KILN_CALL parent_returned(KilnStr) {return 66;}
@@ -84,9 +186,9 @@ static KilnToolFamilyDef definition(uint8_t last=1) {
 }
 int main() {
     fake_hooks.header={sizeof(fake_hooks),KILN_HOOKS_VERSION};fake_hooks.raw_detour=&raw;fake_hooks.revoke=&revoke;fake_hooks.revoke_owner=&revoke_owner;
+    fake_gf_api.header={sizeof(fake_gf_api),KILN_GATE_FUNCTIONS_VERSION};
     KilnApi fake{};fake.size=sizeof fake;fake.abi_version=KILN_ABI_VERSION;fake.service=&service;fake.subscribe_tick=&tick;fake.unsubscribe=&unsubscribe;fake.owner_revoke=&owner_revoke;
     fake.constant=&catalog_fixture_constant;fake.feature=&catalog_fixture_feature;api=&fake;hooks=&fake_hooks;child=88;retiring=99;
-    CHECK(identity_hook.install(&fake,child,1,reinterpret_cast<void*>(&identity),"test identity"));
     for(uint32_t i=0;i<KILN_TOOL_HOOK_COUNT;++i)kiln_tools_report_hook(i,1);
     auto first=definition();CHECK(first.tool==3205570361u);
     KilnHandle one=0;CHECK(kiln_tools_define_family(7,&first,&one)==KILN_OK&&one!=0);
@@ -109,7 +211,6 @@ int main() {
     first.primary.mode=KILN_TOOL_MODE_ADD;std::memset(first.primary.remove_cells,0,32);
     kiln_tools_report_hook(KILN_TOOL_HOOK_SELECTOR_BUILDER,0);
     CHECK(kiln_tools_define_family(7,&first,&one)==KILN_OK&&one!=0); // Client presentation never gates server Add.
-    CHECK(lookup_hook.install(&fake,child,2,reinterpret_cast<void*>(&lookup),"test material lookup"));
     lookup_calls=0;CHECK(lookup(nullptr,69)!=nullptr&&lookup_calls==1); // Vanilla is unchanged with a policy registered.
     {
         kt::ToolPolicyScope scope(kt::policy_for_tool(first.tool,0));const auto* p=kiln_tools_active_policy();

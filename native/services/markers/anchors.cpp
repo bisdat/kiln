@@ -17,8 +17,10 @@
 #include <cstring>
 #include <string>
 
+#include "game_functions/net.g.h"
+#include "game_functions/spawn.g.h"
+#include "game_functions/world.g.h"
 #include "kiln_api.h"
-#include "kiln_hook.hpp"
 #include "services/kiln_caps.h"
 #include "services/kiln_markers.h"
 #include "services/kiln_markers_lab.h"
@@ -33,6 +35,8 @@ namespace kmk {
 
 namespace {
 
+namespace gf = kiln::gate::functions;
+
 constexpr char kRowServer[] = "markers.anchors.server";
 constexpr char kRowClient[] = "markers.anchors.client";
 const char* row_of(uint32_t kind) { return kind == KILN_WORLD_CLIENT ? kRowClient : kRowServer; }
@@ -43,16 +47,16 @@ const char* world_name(uint32_t kind) { return kind == KILN_WORLD_CLIENT ? "clie
 Watches& g_w = *new Watches;
 
 struct Resolved {
-    GetComponentFn get_component = nullptr;
-    uintptr_t create = 0, destroy = 0, net_create = 0;
+    bool has_get_component = false;
+    bool has_create = false;
+    bool has_destroy = false;
+    bool has_net_create = false;
     int64_t storage = -1, net_entity = -1, net_parent = -1;
 } R;
 
 bool g_feature[KILN_WORLD_KINDS] = {};             // sigdb resolved what that side needs
 std::atomic<bool> g_on[KILN_WORLD_KINDS] = {};     // captures and follow reads on that world now
 const KilnTypesApi* g_types = nullptr;
-kiln::RawHook g_create_hook, g_destroy_hook;
-kiln::MidHook2 g_net_hook;
 std::atomic<bool> g_net_faulted{false}, g_net_fault_told{false};
 bool g_lab = false;  // kiln.markers.lab is published (a dedicated lab server); set before any observer is installed
 
@@ -78,19 +82,20 @@ void note(std::atomic<uint64_t>& counter) {
 // ---- the observers (any thread) -----------------------------------------------------------------------------------------
 
 // u32 CreateEntity(storage, requestedId, const SpawnRequest*, const void* mask): 0 refused, else the created id.
-uint32_t hk_create(uintptr_t storage, uint32_t requested, const void* request, const void* mask) {
+void on_create_before(gf::spawn::createEntity::BeforeEvent& ev) {
     note(g_obs.creates);
-    if (requested) g_w.structural(storage, requested);  // an explicit id: before the game reuses it
-    const uint32_t id = g_create_hook.call<uint32_t>(storage, requested, request, mask);
-    if (id) g_w.structural(storage, id);
-    return id;
+    if (ev.entityId) g_w.structural(ev.storage, ev.entityId);  // an explicit id: before the game reuses it
+}
+
+void on_create_after(gf::spawn::createEntity::AfterEvent& ev) {
+    if (!ev.cancelled())
+        if (const uint32_t id = ev.result()) g_w.structural(ev.storage, id);
 }
 
 // u8 DestroyEntity(storage, id, mode, skipReplication): before it runs (a failed attempt ends the watch too).
-uint8_t hk_destroy(uintptr_t storage, uint32_t id, uint8_t mode, uint8_t skip) {
+void on_destroy_before(gf::spawn::destroyEntity::BeforeEvent& ev) {
     note(g_obs.destroys);
-    g_w.structural(storage, id);
-    return g_destroy_hook.call<uint8_t>(storage, id, mode, skip);
+    g_w.structural(reinterpret_cast<uintptr_t>(ev.storage), ev.entity);
 }
 
 // A guarded stack read: inside this thread's stack and under an exception guard (no object with a destructor here).
@@ -109,11 +114,12 @@ bool stack_u32(uintptr_t at, uint32_t* out) {
 // The client's network create path (net/CreateTemplateCall), read-only, ahead of kiln.net's guard (priority 100 over its
 // 0), on every create attempt: the entity id the message creates (and its parent) from the frame. Registers and rip are
 // never changed. A failed read turns client anchors off and ends every client watch (told at the next client Post).
-void hk_net_create(KilnRegisters& ctx) {
+void on_net_create(const gf::net::createEntityReader::tap_templateCall::Event& ev) {
     note(g_obs.nets);
+    const uintptr_t rbp = reinterpret_cast<uintptr_t>(ev.frameBase);
     uint32_t entity = 0, parent = 0;
-    if (!stack_u32(ctx.rbp + static_cast<uintptr_t>(R.net_entity), &entity) ||
-        !stack_u32(ctx.rbp + static_cast<uintptr_t>(R.net_parent), &parent)) {
+    if (!stack_u32(rbp + static_cast<uintptr_t>(R.net_entity), &entity) ||
+        !stack_u32(rbp + static_cast<uintptr_t>(R.net_parent), &parent)) {
         g_on[KILN_WORLD_CLIENT].store(false);
         if (g.sw) g.sw->anchors_client.store(false);
         g_net_faulted.store(true);
@@ -154,12 +160,44 @@ bool control_file(const char* leaf) {
     return n > 0 && GetFileAttributesW(wide) != INVALID_FILE_ATTRIBUTES;
 }
 
+bool copy_component_bytes(void* dst, const void* src, uint32_t size) {
+    __try {
+        std::memcpy(dst, src, size);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+TransformRead read_transform_gf(uintptr_t world, uint32_t world_kind, uint32_t entity) {
+    TransformRead r;
+    if (!R.has_get_component || !world || !entity) return r;
+    const TransformSource& src = transform_source(world_kind);
+    ComponentSlice s{nullptr, 0};
+    const auto res = gf::world::getComponent::call(g.owner, &s, reinterpret_cast<void*>(world), src.hash, entity);
+    if (!res.ok()) {
+        if (res.status == KILN_GF_ERR_FAULTED) r.kind = ReadKind::Fault;
+        return r;
+    }
+    if (!s.data) return r;
+    if (s.size != src.size) {
+        r.kind = ReadKind::WrongSize;
+        return r;
+    }
+    uint8_t buf[176];
+    if (!copy_component_bytes(buf, s.data, src.size)) {
+        r.kind = ReadKind::Fault;
+        return r;
+    }
+    return decode_transform(buf, s.size, src);
+}
+
 struct ReadNote {
     ReadKind kind = ReadKind::Absent;
 };
 
 TransformRead capture_read(uint32_t kind, uint32_t entity, void* ctx) {
-    const TransformRead r = read_transform(R.get_component, g.api->world(kind), kind, entity);
+    const TransformRead r = read_transform_gf(g.api->world(kind), kind, entity);
     static_cast<ReadNote*>(ctx)->kind = r.kind;
     return r;
 }
@@ -193,7 +231,7 @@ KilnResult KILN_CALL lab_follow_now(KilnOwner owner, KilnMarkerAnchor anchor, Ki
     uint64_t epoch = 0;
     if (!g_w.lease(owner, anchor, &t, &kind, &epoch)) return KILN_ERR_NOT_FOUND;
     if (!on_world_thread(kind)) return KILN_ERR_WRONG_THREAD;
-    if (g_on[kind].load() && t.serial) g_w.read_done(t, read_transform(R.get_component, g.api->world(kind), kind, t.entity));
+    if (g_on[kind].load() && t.serial) g_w.read_done(t, read_transform_gf(g.api->world(kind), kind, t.entity));
     const uint32_t size = out->size;
     std::memset(out, 0, sizeof *out);
     out->size = size;
@@ -243,21 +281,10 @@ struct LabRequest {
 };
 static_assert(sizeof(LabTransform) == 56 && sizeof(LabRequest) == 0x30 && offsetof(LabRequest, components) == 0x18, "lab request layout");
 
-using CreateFn = uint32_t (*)(uintptr_t storage, uint32_t requested, const void* request, const void* mask);
-
-bool seh_create(uintptr_t fn, uintptr_t storage, uint32_t requested, const LabRequest* req, uint32_t* out) {
-    __try {
-        *out = reinterpret_cast<CreateFn>(fn)(storage, requested, req, nullptr);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
 KilnResult KILN_CALL lab_create_raw(uint32_t requested, const uint8_t guid[16], KilnVec3 p, KilnEntity* out) {
     if (!guid || !out || !position_ok(p)) return KILN_ERR_INVALID_ARGUMENT;
     *out = 0;
-    if (!R.create || R.storage <= 0) return KILN_ERR_UNAVAILABLE;
+    if (!R.has_create || R.storage <= 0) return KILN_ERR_UNAVAILABLE;
     if (!on_world_thread(KILN_WORLD_SERVER)) return KILN_ERR_WRONG_THREAD;
     const uintptr_t world = g.api->world(KILN_WORLD_SERVER);
     if (!world) return KILN_ERR_UNAVAILABLE;
@@ -272,10 +299,10 @@ KilnResult KILN_CALL lab_create_raw(uint32_t requested, const uint8_t guid[16], 
     std::memcpy(req.guid, guid, 16);
     req.components = &comp;
     req.count = 1;
-    uint32_t id = 0;
-    if (!seh_create(R.create, world + static_cast<uintptr_t>(R.storage), requested, &req, &id)) return KILN_ERR_INTERNAL;
-    if (!id) return KILN_ERR_NOT_FOUND;
-    *out = id;
+    const auto res = gf::spawn::createEntity::call(g.owner, world + static_cast<uintptr_t>(R.storage), requested, &req, nullptr);
+    if (!res.ok()) return KILN_ERR_INTERNAL;
+    if (!res.value) return KILN_ERR_NOT_FOUND;
+    *out = res.value;
     return KILN_OK;
 }
 
@@ -287,15 +314,15 @@ const KilnMarkersLabApi kLabTable = {{sizeof(KilnMarkersLabApi), KILN_MARKERS_LA
 
 void anchors_start() {
     const KilnApi* api = g.api;
-    auto sym = [api](const char* n, uintptr_t* out) { return api->symbol(KilnStr{n, std::strlen(n)}, out) == KILN_OK && *out; };
     auto cst = [api](const char* n, int64_t* out) { return api->constant(KilnStr{n, std::strlen(n)}, out) == KILN_OK; };
     auto feat = [api](const char* n) { return api->feature && api->feature(KilnStr{n, std::strlen(n)}); };
-    uintptr_t component = 0;
-    const bool common = sym("GetComponent", &component) && sym("spawn/CreateEntity", &R.create) && sym("spawn/DestroyEntity", &R.destroy) &&
-                        cst("world.storage", &R.storage) && R.storage > 0;
-    if (common) R.get_component = reinterpret_cast<GetComponentFn>(component);
+    R.has_get_component = gf::world::getComponent::is_resolved();
+    R.has_create = gf::spawn::createEntity::is_resolved();
+    R.has_destroy = gf::spawn::destroyEntity::is_resolved();
+    R.has_net_create = gf::net::createEntityReader::tap_templateCall::is_resolved();
+    const bool common = R.has_get_component && R.has_create && R.has_destroy && cst("world.storage", &R.storage) && R.storage > 0;
     g_feature[KILN_WORLD_SERVER] = common && feat(kRowServer);
-    g_feature[KILN_WORLD_CLIENT] = g.side == KILN_SIDE_CLIENT && common && feat(kRowClient) && sym("net/CreateTemplateCall", &R.net_create) &&
+    g_feature[KILN_WORLD_CLIENT] = g.side == KILN_SIDE_CLIENT && common && feat(kRowClient) && R.has_net_create &&
                                    cst("net/create.entity", &R.net_entity) && cst("net/create.parent", &R.net_parent) && R.net_entity > 0 &&
                                    R.net_parent > 0;
     // a lab server's own table (kiln_markers_lab.h): only with kiln/control/markers.lab there at start
@@ -338,23 +365,35 @@ void anchors_ready() {
         why[KILN_WORLD_CLIENT] = "the game's render transform layout is not the checked one: " + w;
     else
         ok[KILN_WORLD_CLIENT] = true;
-    // the observers: one create link and one destroy link serve both worlds; the network create site the client's
+    // the observers: one create pair (after before before) and one destroy before-sub serve both worlds; the network create tap serves the client's
     if (ok[KILN_WORLD_SERVER] || ok[KILN_WORLD_CLIENT]) {
-        const bool create = g_create_hook.install(g.api, g.owner, R.create, reinterpret_cast<void*>(&hk_create), "spawn/CreateEntity");
-        const bool destroy = create && g_destroy_hook.install(g.api, g.owner, R.destroy, reinterpret_cast<void*>(&hk_destroy), "spawn/DestroyEntity");
-        if (!create || !destroy) {
-            const std::string e = std::string("the create/destroy observers could not be installed (") +
-                                  (create ? g_destroy_hook.error() : g_create_hook.error()) + ")";
-            g_create_hook.revoke();
-            g_destroy_hook.revoke();
+        auto s_ca = gf::spawn::createEntity::after(g.owner, &on_create_after, 0, 0, "spawn/CreateEntity");
+        auto s_cb = s_ca.ok() ? gf::spawn::createEntity::before(g.owner, &on_create_before, 0, 0, "spawn/CreateEntity")
+                              : gf::Subscription{};
+        auto s_db = s_cb.ok() ? gf::spawn::destroyEntity::before(g.owner, &on_destroy_before, 0, 0, "spawn/DestroyEntity")
+                              : gf::Subscription{};
+        if (!s_ca.ok() || !s_cb.ok() || !s_db.ok()) {
+            const std::string e = "the create/destroy observers could not be installed (refused)";
+            s_db.reset();
+            s_cb.reset();
+            s_ca.reset();
             for (uint32_t k : {static_cast<uint32_t>(KILN_WORLD_SERVER), static_cast<uint32_t>(KILN_WORLD_CLIENT)})
                 if (ok[k]) ok[k] = false, reason[k] = KILN_CAP_REASON_FAULTED, why[k] = e;
+        } else {
+            (void)s_ca.detach();
+            (void)s_cb.detach();
+            (void)s_db.detach();
         }
     }
-    if (ok[KILN_WORLD_CLIENT] && !g_net_hook.install(g.api, g.owner, R.net_create, &hk_net_create, "net/CreateTemplateCall", 100)) {
-        ok[KILN_WORLD_CLIENT] = false;
-        reason[KILN_WORLD_CLIENT] = KILN_CAP_REASON_FAULTED;
-        why[KILN_WORLD_CLIENT] = std::string("the network create observer could not be installed (") + g_net_hook.error() + ")";
+    if (ok[KILN_WORLD_CLIENT]) {
+        auto s_net = gf::net::createEntityReader::tap_templateCall::observe(g.owner, &on_net_create, 100, 0, "net/CreateTemplateCall");
+        if (!s_net.ok()) {
+            ok[KILN_WORLD_CLIENT] = false;
+            reason[KILN_WORLD_CLIENT] = KILN_CAP_REASON_FAULTED;
+            why[KILN_WORLD_CLIENT] = "the network create observer could not be installed (refused)";
+        } else {
+            (void)s_net.detach();
+        }
     }
     g_on[KILN_WORLD_SERVER].store(ok[KILN_WORLD_SERVER]);
     g_on[KILN_WORLD_CLIENT].store(ok[KILN_WORLD_CLIENT]);
@@ -416,7 +455,7 @@ void anchors_post(uint32_t kind) {
     if (!n) return;
     const uintptr_t world = g.api->world(kind);
     for (uint32_t i = 0; i < n; ++i) {
-        const TransformRead r = read_transform(R.get_component, world, kind, b[i].entity);
+        const TransformRead r = read_transform_gf(world, kind, b[i].entity);
         if (r.kind == ReadKind::Fault || r.kind == ReadKind::WrongSize) {
             lower(kind, r.kind == ReadKind::Fault ? "a follow read faulted" : "a transform had another size than the checked layout");
             return;

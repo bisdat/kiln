@@ -21,6 +21,9 @@
 #include <string>
 #include <vector>
 
+#include "game_functions/combat.g.h"
+#include "game_functions/items.g.h"
+#include "game_functions/world.g.h"
 #include "hostility_core.h"
 #include "../owner_retire.h"
 #include "kiln_api.h"
@@ -58,28 +61,13 @@ constexpr uint32_t kHash[NativeCount] = {0x79b5a97bu, 0xac31b17du, 0xd6bb2b78u, 
 constexpr const char* kName[NativeCount] = {"isEnemy", "isFriend", "filterFriends", "filterFaction", "hasFaction"};
 
 // ---- the game's helpers (combat-pvp.json) ----
-using IterSelfFn = uint32_t*(__fastcall*)(void* iter, uint32_t* out);
-using FactionOfFn = uint8_t(__fastcall*)(void* ctx, uint32_t entity);
-using LeafFn = bool(__fastcall*)(uint8_t a, uint8_t b);
-using ListCountFn = uint32_t(__fastcall*)(void* store, uint32_t impact, uint64_t list);
-using ListElementFn = uint32_t(__fastcall*)(void* ctx, uint64_t list, uint32_t index, uint32_t self);
-using ListRemoveFn = void(__fastcall*)(void* store, uint32_t impact, uint64_t list, uint32_t index);
-using StorageFn = void*(__fastcall*)(void* x);
+namespace gf = kiln::gate::functions;
 struct ReadOut {
     void* component;
     uint64_t extra;
 };
-using ReadFn = ReadOut*(__fastcall*)(ReadOut* out, void* storage, void* accessor, uint32_t entity);
 
 struct Fns {
-    IterSelfFn iter_self = nullptr;
-    FactionOfFn faction_of = nullptr;
-    LeafFn is_enemy = nullptr, is_friend = nullptr;
-    ListCountFn count = nullptr;
-    ListElementFn element = nullptr;
-    ListRemoveFn remove = nullptr;
-    StorageFn storage = nullptr;
-    ReadFn read = nullptr;
     int64_t list_store = 0x110, ctx_impact = 0x40, acc_hierarchy = 0x168, root_field = 4;
     int64_t var_offset = -1;  // ImpactVariable.offsetInBytes (sigdb combat/pvp.var_offset, since 0.2.0-dev.32.16)
 };
@@ -97,34 +85,54 @@ struct Game {
     uint8_t* iter() const { return *reinterpret_cast<uint8_t**>(ctx + kCtxIter); }
     uint32_t self() {
         uint32_t e = 0;
-        uint32_t* p = F.iter_self(*reinterpret_cast<void**>(iter()), &e);
-        return p ? *p : 0;
+        const auto r = gf::world::currentEntityId::call(g_owner, *reinterpret_cast<void**>(iter()), &e);
+        return (r.ok() && r.value) ? *static_cast<uint32_t*>(r.value) : 0;
     }
     uint32_t program() const { return call->program_id; }
     uint32_t site() const { return call->site; }
     uint32_t root(uint32_t e) {
         void* acc = *reinterpret_cast<void**>(iter() + F.acc_hierarchy);
         if (!acc) return 0;
-        void* storage = F.storage(**reinterpret_cast<void***>(iter()));
+        const auto sr = gf::items::jobStorage::call(g_owner, **reinterpret_cast<void***>(iter()));
+        if (!sr.ok() || !sr.value) return 0;
         ReadOut out{};
-        ReadOut* r = F.read(&out, storage, acc, e);
-        if (!r || !r->component) return 0;
+        const auto rr = gf::world::readOther::call(g_owner, &out, sr.value, reinterpret_cast<uint64_t>(acc), e);
+        if (!rr.ok() || !rr.value) return 0;
+        const auto* r = static_cast<const ReadOut*>(rr.value);
+        if (!r->component) return 0;
         uint32_t root = 0;
         std::memcpy(&root, static_cast<uint8_t*>(r->component) + F.root_field, 4);
         return root;
     }
-    uint8_t faction(uint32_t e) { return F.faction_of(ctx, e); }
-    bool is_enemy_faction(uint8_t a, uint8_t b) { return F.is_enemy(a, b); }
-    bool is_friend_faction(uint8_t a, uint8_t b) { return F.is_friend(a, b); }
+    uint8_t faction(uint32_t e) {
+        const auto r = gf::combat::pvpFactionOf::call(g_owner, ctx, e);
+        return r.ok() ? r.value : 0;
+    }
+    bool is_enemy_faction(uint8_t a, uint8_t b) {
+        const auto r = gf::combat::isEnemyFaction::call(g_owner, a, b);
+        return r.ok() && r.value;
+    }
+    bool is_friend_faction(uint8_t a, uint8_t b) {
+        const auto r = gf::combat::isFriendFaction::call(g_owner, a, b);
+        return r.ok() && r.value;
+    }
     void* store() const { return *reinterpret_cast<void**>(iter() + F.list_store); }
     uint32_t impact() const {
         uint32_t id = 0;
         std::memcpy(&id, ctx + F.ctx_impact, 4);
         return id;
     }
-    uint32_t list_count(uint64_t l) { return F.count(store(), impact(), l); }
-    uint32_t list_element(uint64_t l, uint32_t i, uint32_t self) { return F.element(ctx, l, i, self); }
-    void list_remove(uint64_t l, uint32_t i) { F.remove(store(), impact(), l, i); }
+    uint32_t list_count(uint64_t l) {
+        const auto r = gf::combat::pvpListCount::call(g_owner, store(), impact(), l);
+        return r.ok() ? r.value : 0;
+    }
+    uint32_t list_element(uint64_t l, uint32_t i, uint32_t self) {
+        const auto r = gf::combat::pvpListElement::call(g_owner, ctx, l, i, self);
+        return r.ok() ? r.value : 0;
+    }
+    void list_remove(uint64_t l, uint32_t i) {
+        (void)gf::combat::pvpListRemove::call(g_owner, store(), impact(), l, i);
+    }
 };
 
 // ---- state ----
@@ -354,19 +362,8 @@ const KilnCombatHostilityApi kTable = {
     &t_set_group, &t_set_hostile, &t_clear_owner, &t_is_hostile, &t_status, &t_group_of, &t_census, &t_census_rows,
 };
 
-bool sym(const char* name, uintptr_t* out) {
-    *out = 0;
-    return g_api->symbol(KilnStr{name, std::strlen(name)}, out) == KILN_OK && *out != 0;
-}
 bool cst(const char* name, int64_t* out) { return g_api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK; }
 bool feat(const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); }
-template <typename T>
-bool fn(const char* name, T* out) {
-    uintptr_t a = 0;
-    if (!sym(name, &a)) return false;
-    *out = reinterpret_cast<T>(a);
-    return true;
-}
 
 void set_reason(const std::string& r) {
     std::lock_guard lock(g_status_mu);
@@ -380,20 +377,29 @@ namespace kc::hostility {
 void boot(const KilnApi* api, KilnOwner owner) {
     g_api = api;
     g_owner = owner;
-    const bool helpers = fn("combat/pvp.IterSelf", &F.iter_self) && fn("combat/pvp.FactionOf", &F.faction_of) &&
-                         fn("combat/pvp.ListCount", &F.count) && fn("combat/pvp.ListElement", &F.element) &&
-                         fn("combat/pvp.ListRemove", &F.remove) && fn("combat/pvp.Storage", &F.storage) &&
-                         fn("combat/pvp.Read", &F.read) && cst("combat/pvp.list_mgr", &F.list_store) &&
+    if (!gf::bound()) gf::bind_from(api);
+    const bool helpers = gf::world::currentEntityId::is_resolved() && gf::combat::pvpFactionOf::is_resolved() &&
+                         gf::combat::pvpListCount::is_resolved() && gf::combat::pvpListElement::is_resolved() &&
+                         gf::combat::pvpListRemove::is_resolved() && gf::items::jobStorage::is_resolved() &&
+                         gf::world::readOther::is_resolved() && cst("combat/pvp.list_mgr", &F.list_store) &&
                          cst("combat/pvp.ctx_impact", &F.ctx_impact) && cst("combat/pvp.acc_hierarchy", &F.acc_hierarchy) &&
                          cst("combat/pvp.root_field", &F.root_field) && cst("combat/pvp.var_offset", &F.var_offset) &&
                          F.var_offset >= 0 && F.var_offset <= 24 - 2 && F.ctx_impact == 0x40 && F.root_field == 4 &&
                          F.list_store > 0 && F.list_store < 0x1000 && F.acc_hierarchy > 0 && F.acc_hierarchy < 0x1000;
-    const bool leaves = fn("combat/pvp.IsEnemyFaction", &F.is_enemy) && fn("combat/pvp.IsFriendFaction", &F.is_friend);
+    const bool leaves = gf::combat::isEnemyFaction::is_resolved() && gf::combat::isFriendFaction::is_resolved();
     std::string why;
     // The leaves are pure functions of two faction bytes: ask them once (the cross-check of the RE).
     if (leaves) {
-        const uint16_t mask = enemy_mask_from([](uint8_t a, uint8_t b) { return F.is_enemy(a, b); });
-        const bool friends = F.is_friend(7, 7) && !F.is_enemy(7, 7) && F.is_friend(7, 8) && !F.is_friend(7, 3);
+        auto enemy = [owner](uint8_t a, uint8_t b) {
+            const auto r = gf::combat::isEnemyFaction::call(owner, a, b);
+            return r.ok() && r.value;
+        };
+        auto friend_of = [owner](uint8_t a, uint8_t b) {
+            const auto r = gf::combat::isFriendFaction::call(owner, a, b);
+            return r.ok() && r.value;
+        };
+        const uint16_t mask = enemy_mask_from(enemy);
+        const bool friends = friend_of(7, 7) && !enemy(7, 7) && friend_of(7, 8) && !friend_of(7, 3);
         if (mask != kExpectedEnemyMask || !friends) {
             LOGW("the faction leaves answer differently on this build (players' enemies 0x%04x, expected 0x%04x; players "
                  "friends %s): player-against-player hits stay off", mask, kExpectedEnemyMask, friends ? "yes" : "NO");

@@ -9,6 +9,7 @@
 
 namespace kui {
 const KilnApi* g_api = nullptr;
+KilnOwner g_owner = 0;
 static thread_local bool drawing = false;
 bool in_frame() { return drawing; }
 KilnHandle next_handle() { static std::atomic<KilnHandle> h{1}; return h++; }

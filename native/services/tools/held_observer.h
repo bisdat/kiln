@@ -3,6 +3,7 @@
 #pragma once
 #include "held_state.h"
 #include "component_layout.h"
+#include "game_functions/world.g.h"
 #include "kiln_api.h"
 #include "services/kiln_client.h"
 #include <atomic>
@@ -11,14 +12,14 @@
 #include <windows.h>
 #endif
 namespace kiln::tools {
-// Shipped GetComponent ABI (world/world_internal.h). Only invoked from the client Post callback.
+// Shipped GetComponent ABI via kiln.gate.functions (world.getComponent). Only invoked from the client Post callback.
 struct HeldSlice {const void* pointer;uint64_t size;};
-using HeldGetComponent=void(KILN_CALL*)(HeldSlice*,uintptr_t,uint32_t,uint32_t);
-inline bool copy_held_component(HeldGetComponent get,uintptr_t world,uint32_t entity,uint32_t hash,void* out,size_t expected) {
+inline bool copy_held_component(const KilnGateFunctionsApi* gf_api,KilnOwner owner,uintptr_t world,uint32_t entity,uint32_t hash,void* out,size_t expected) {
+    HeldSlice slice{};
+    if(!kiln::gate::functions::world::getComponent::call(gf_api,owner,&slice,reinterpret_cast<void*>(world),hash,entity).ok())return false;
 #ifdef _WIN32
     __try {
 #endif
-        HeldSlice slice{};get(&slice,world,hash,entity);
         if(!slice.pointer||slice.size!=expected)return false;
         std::memcpy(out,slice.pointer,expected);return true;
 #ifdef _WIN32
@@ -29,7 +30,7 @@ class HeldObserver final {
     struct Sample {KilnOwner owner;uint32_t generation,session,actor,item;uint64_t step;};
     std::atomic<KilnOwner> owner_{};
     std::atomic<std::shared_ptr<const Sample>> sample_;
-    const KilnApi* api_{};const KilnClientApi* client_{};HeldGetComponent get_{};
+    const KilnApi* api_{};const KilnClientApi* client_{};const KilnGateFunctionsApi* gf_api_{};
     KilnHandle tick_{},world_{};size_t actionbar_offset_{};
     static bool live(const KilnClientState& state) {
         return state.side==KILN_SIDE_CLIENT&&state.session!=KILN_SESSION_NONE&&state.local_player&&state.client_session&&
@@ -49,10 +50,10 @@ class HeldObserver final {
             if(!client_->on_client_thread()||client_->state(&before)!=KILN_OK||!live(before)){sample_.store({});return;}
             const uintptr_t world=client_->client_world();if(!world){sample_.store({});return;}
             struct Source final:HeldComponents {
-                HeldGetComponent get;uintptr_t world;
-                Source(HeldGetComponent function,uintptr_t value):get(function),world(value){}
-                bool snapshot(uint32_t entity,uint32_t hash,void* out,size_t size) override {return copy_held_component(get,world,entity,hash,out,size);}
-            } source(get_,world);
+                const KilnGateFunctionsApi* gf_api;KilnOwner owner;uintptr_t world;
+                Source(const KilnGateFunctionsApi* g,KilnOwner o,uintptr_t value):gf_api(g),owner(o),world(value){}
+                bool snapshot(uint32_t entity,uint32_t hash,void* out,size_t size) override {return copy_held_component(gf_api,owner,world,entity,hash,out,size);}
+            } source(gf_api_,owner,world);
             const auto item=read_held_item(source,before.local_player,actionbar_offset_);
             KilnClientState after{};after.size=sizeof after;
             if(client_->state(&after)!=KILN_OK||!same(before,after)||client_->client_world()!=world||owner_.load(std::memory_order_acquire)!=owner){sample_.store({});return;}
@@ -61,13 +62,14 @@ class HeldObserver final {
     }
 public:
     bool start(const KilnApi* api,KilnOwner owner) {
-        if(!api||!owner||!api->service||!api->symbol||!api->subscribe_world||!api->unsubscribe)return false;
+        if(!api||!owner||!api->service||!api->subscribe_world||!api->unsubscribe)return false;
         const auto* client=static_cast<const KilnClientApi*>(api->service({KILN_CLIENT_SERVICE,sizeof(KILN_CLIENT_SERVICE)-1},KILN_CLIENT_VERSION));
         if(!client||client->header.size<offsetof(KilnClientApi,client_world)+sizeof(client->client_world)||!client->state||!client->subscribe_tick||!client->unsubscribe||!client->on_client_thread||!client->client_world)return false;
-        uintptr_t get=0;if(api->symbol({"GetComponent",12},&get)!=KILN_OK||!get)return false;
+        const auto* gf_api=static_cast<const KilnGateFunctionsApi*>(api->service({KILN_GATE_FUNCTIONS_SERVICE,sizeof(KILN_GATE_FUNCTIONS_SERVICE)-1},KILN_GATE_FUNCTIONS_VERSION));
+        if(!gf_api||!kiln::gate::functions::world::getComponent::is_resolved(gf_api))return false;
         KilnClientState state{};state.size=sizeof state;
         if(client->state(&state)!=KILN_OK||state.side!=KILN_SIDE_CLIENT||!(state.flags&KILN_CLIENT_LIFECYCLE))return false;
-        // The layout check runs after the sigdb symbol and side checks, so its reason never hides theirs.
+        // The layout check runs after the function and side checks, so its reason never hides theirs.
         if(!held_actionbar_offset(api,sizeof(HeldSelection),actionbar_offset_)) {
             if(api->log) {
                 constexpr char reason[]="tools: held-item observer unavailable: SlotSelection.actionbarSlotSelection/index layout is missing or outside the copied component";
@@ -75,7 +77,7 @@ public:
             }
             return false;
         }
-        api_=api;client_=client;get_=reinterpret_cast<HeldGetComponent>(get);owner_.store(owner,std::memory_order_release);
+        api_=api;client_=client;gf_api_=gf_api;owner_.store(owner,std::memory_order_release);
         if(api->subscribe_world(owner,&lifecycle,this,&world_)!=KILN_OK||client->subscribe_tick(owner,KILN_TICK_POST,&post,this,&tick_)!=KILN_OK){stop();return false;}
         return true;
     }
@@ -91,6 +93,7 @@ public:
         owner_.store(0,std::memory_order_release);sample_.store({},std::memory_order_release);
         if(tick_&&client_&&client_->unsubscribe)client_->unsubscribe(tick_);
         if(world_&&api_&&api_->unsubscribe)api_->unsubscribe(world_);tick_=world_=0;
+        gf_api_=nullptr;
     }
 };
 } // namespace kiln::tools

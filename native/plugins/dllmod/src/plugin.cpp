@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder hosted (kiln-dllmod: packages as Gate sub-owners dllmod:<id>; its world-start hooks are behaviour, D7; the packages' own code is best effort: hook map, code_state, drift)
+// gate: raw-function foreign dllmod entry bridge wired into kiln.gate.functions overlap map
 // kiln-dllmod.dll: a Kiln plugin (<game>/kiln/plugins/) that runs mods made for AndyPimms' Enshrouded ModLoader
 // (github.com/aebischer/Enshrouded-ModLoader; packages of a DLL and a <file>.dll.mod manifest, ABI 1: CarryOn, Belt
 // Lantern) without that loader's dinput8.dll. Kiln's own code, written from the package format and the observable
@@ -26,6 +27,7 @@
 #include <set>
 
 #include "../../compat/compat.h"
+#include "../../compat/game_functions_compat.h"
 #include "../../compat/gate_owner.h"
 #include "kiln_hook.hpp"
 #include "package.h"
@@ -474,6 +476,9 @@ bool install_hooks(std::string* why) {
         *why = std::string("could not hook the game's world start: ") + (g_start_local.error() ? g_start_local.error() : "?");
         return false;
     }
+    const KilnGateFunctionsApi* gf = kcompat::gf::bind(H.api);
+    kcompat::gf::log_overlap_if_registered(H.api, H.owner, gf, "dllmod", session, "session-start");
+    kcompat::gf::log_overlap_if_registered(H.api, H.owner, gf, "dllmod", local, "world-start");
     return true;
 }
 

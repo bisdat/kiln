@@ -5,7 +5,7 @@ using namespace kiln::tools;
 const KilnClientApi* client{};
 const KilnWorldApi* world_api{};
 std::atomic<bool> ready{},faulted{};
-kiln::RawHook pick_hook,finalizer_hook;
+ManualSub pick_before_sub,pick_after_sub,finalizer_before_sub,finalizer_after_sub;
 std::mutex mutex;
 thread_local unsigned builder_depth{};
 struct Publication {
@@ -91,7 +91,7 @@ uint32_t held(unsigned i,uintptr_t group) {
        s.local_player!=h.player){drop_hold(i);return 0;}
     return h.group==group?h.item:0;
 }
-kiln::RawHook action_hook,draw_hook;
+ManualSub action_before_sub,action_after_sub,draw_before_sub;
 AmmoTrace trace; // the pick trace (ammo_trace.h): off unless kiln.json or KILN_AMMO_TRACE turns it on at the start
 std::atomic<uintptr_t> trace_groups{}; // the play data's groups the HUD draws one of (set by full builds while tracing)
 uint64_t drawn_index{}; // the draw's remembered index as Kiln reckons it: the last index it drew (its widget state +0x10)
@@ -478,7 +478,7 @@ bool reveal_setup(uintptr_t pick) {
     // (ui/AmmoCycleWatch) and the list draw's read of it (ui/AmmoListRevealRead, ui/ammo.reveal_time). Without them a
     // count change could play the UI sound with no list to show.
     if(!api||!api->symbol||!api->constant||!api->feature||!api->feature({"ui.ammo.reveal",14})||!hooks||
-       hooks->header.size<offsetof(KilnHooksApi,caller)+sizeof(hooks->caller)||!hooks->read_original||!hooks->caller)return false;
+       !hooks->read_original)return false;
     Reveal r{};
     if(api->symbol({"ui/AmmoCycleReturn",18},&r.cycle)!=KILN_OK||api->symbol({"ui/AmmoSelectReturn",19},&r.select)!=KILN_OK||
        api->constant({"ui/ammo.groups",14},&r.groups)!=KILN_OK||api->constant({"ui/ammo.cycle_count",19},&r.count)!=KILN_OK)return false;
@@ -500,21 +500,45 @@ void reveal(SelectorGroup* groups,uint8_t category) {
     uint32_t n=0;if(!read(n,count))return;
     ++n;copy_game_value(count,&n,sizeof n);
 }
-void KILN_CALL pick(SelectorGroup* groups,void* input,uint8_t category,uint32_t item,uint32_t version) try {
-    kt::ToolPolicyScope no_impact_policy(nullptr);
+struct PickFrame {
+    std::optional<kt::ToolPolicyScope> no_impact_policy;
+    AmmoTraceEvent e{};
+    SelectorGroup* group{};
+    void* groups_arg{};
+    uint8_t category_arg{};
+    uint32_t item_arg{};
+    bool armed{};
+    void reset() noexcept {
+        if(armed)try{e.at[0]=cursor(group);trace.pick(e,std::chrono::steady_clock::now());}catch(...){}
+        armed=false;group=nullptr;groups_arg=nullptr;category_arg=0;item_arg=0;
+        no_impact_policy.reset();
+    }
+};
+struct PickStack {
+    std::array<PickFrame,8> frames{};
+    size_t depth=0;
+    PickFrame* push() noexcept {return depth<frames.size()?&frames[depth++]:nullptr;}
+    PickFrame* top() noexcept {return depth?&frames[depth-1]:nullptr;}
+    void pop() noexcept {if(depth)frames[--depth].reset();}
+};
+thread_local PickStack pick_frames;
+
+void pick_before(gf::ui::ammoPick::BeforeEvent& ev) try {
+    PickFrame* pf=pick_frames.push();
+    if(pf) {
+        pf->groups_arg=ev.groups;
+        pf->category_arg=ev.category;
+        pf->item_arg=ev.item;
+        pf->no_impact_policy.emplace(static_cast<const KilnToolPolicyView*>(nullptr));
+    }
+    auto* groups=static_cast<SelectorGroup*>(ev.groups);
+    const uint8_t category=ev.category;
+    const uint32_t item=ev.item;
     const bool tracing=trace.on()&&groups&&category<2;
-    // Read before any call: caller() is the game's call site only until the handler calls on. The trace reads it too
-    // where kiln.hooks answers it (reveal_setup requires it as well).
-    const bool callers=hooks&&hooks->header.size>=offsetof(KilnHooksApi,caller)+sizeof(hooks->caller)&&hooks->caller;
-    const uintptr_t from=(tracing&&callers)||reveal_ready.load(std::memory_order_acquire)?pick_hook.caller():0;
-    // The pick trace's line: who took the pick and the cursor after it, recorded however this call ends.
-    struct PickNote {
-        AmmoTraceEvent e{};SelectorGroup* group{};bool armed{};
-        ~PickNote() {if(armed)try{e.at[0]=cursor(group);trace.pick(e,std::chrono::steady_clock::now());}catch(...){}}
-    } note;
-    if(tracing) {
-        note.armed=true;note.group=group_at(groups,category);note.e.kind=category;note.e.item=item;note.e.route=AmmoPickRoute::Dropped;
-        note.e.site=!from||!reveal_sites.cycle?AmmoPickSite::Unknown:from==reveal_sites.cycle?AmmoPickSite::Cycle:
+    const uintptr_t from=tracing||reveal_ready.load(std::memory_order_acquire)?ev.caller():0;
+    if(tracing&&pf) {
+        pf->armed=true;pf->group=group_at(groups,category);pf->e={};pf->e.kind=category;pf->e.item=item;pf->e.route=AmmoPickRoute::Dropped;
+        pf->e.site=!from||!reveal_sites.cycle?AmmoPickSite::Unknown:from==reveal_sites.cycle?AmmoPickSite::Cycle:
             from==reveal_sites.select?AmmoPickSite::Select:AmmoPickSite::Game;
     }
     std::shared_ptr<const Publication> p;Observation original{};KilnUiAmmoRow picked{};
@@ -543,11 +567,12 @@ void KILN_CALL pick(SelectorGroup* groups,void* input,uint8_t category,uint32_t 
     // A pick that goes to the game ends a held pick of that list: the game's own pending pick holds the cursor now.
     if(!provided) {
         if(groups&&category<2&&holding.load(std::memory_order_acquire)){std::lock_guard lock(mutex);drop_hold(category);}
-        note.e.route=AmmoPickRoute::NotProvided;pick_hook.call<void>(groups,input,category,item,version);return;
+        if(pf)pf->e.route=AmmoPickRoute::NotProvided;
+        return;
     }
     const auto vanilla=[&](uint32_t count,uint64_t step,Backpack why) {
         {std::lock_guard lock(mutex);note_handoff(*p,item,count,original,step,why);drop_hold(category);}
-        note.e.route=AmmoPickRoute::Game;pick_hook.call<void>(groups,input,category,item,version);
+        if(pf)pf->e.route=AmmoPickRoute::Game;
     };
     const uint32_t count=uint32_t(std::min<uint64_t>(stock,UINT32_MAX));
     KilnClientState before{};const bool live=state(before)&&same(before,original);
@@ -564,19 +589,19 @@ void KILN_CALL pick(SelectorGroup* groups,void* input,uint8_t category,uint32_t 
     }
     else if(!live) {
         if(!bound){vanilla(count,original.step,Backpack::Stale);return;} // the game's own row, as before this window existed
-        return; // A stale synthetic row is never native equip permission.
+        ev.cancel();return; // A stale synthetic row is never native equip permission.
     }
     const int actual=backpack(before.local_player,item);
     KilnClientState after{};const bool steady=state(after)&&after.generation==before.generation&&after.client_session==before.client_session&&after.local_player==before.local_player;
     if(stocked>=0&&(!steady||actual!=0)){vanilla(count,before.client_steps,actual>0?Backpack::Held:Backpack::Unreadable);return;}
-    if(!steady)return;
+    if(!steady){ev.cancel();return;}
     if(actual==1){vanilla(count,before.client_steps,Backpack::Held);return;}
-    if(actual<0)return;
+    if(actual<0){ev.cancel();return;}
     std::lock_guard lock(mutex);
-    if(publications[category]!=p||!available()||!select_identity(group_at(groups,category),item))return;
+    if(publications[category]!=p||!available()||!select_identity(group_at(groups,category),item)){ev.cancel();return;}
     if(pending.size()==KUA_CAPACITY)pending.pop_front();
     pending.push_back({p->owner,{sizeof(KilnUiAmmoPick),p->kind,item,picked.count,picked.row,before.client_session,before.client_steps},before.generation,before.local_player});
-    note.e.route=AmmoPickRoute::Mod;
+    if(pf)pf->e.route=AmmoPickRoute::Mod;
     // Kiln holds this pick's cursor over the game's selection sync until the mod's swap reaches the game (holds above). A
     // repeat of the held item keeps its start, so the game's own automatic picks of it cannot hold it longer.
     {
@@ -585,65 +610,128 @@ void KILN_CALL pick(SelectorGroup* groups,void* input,uint8_t category,uint32_t 
             h={g,item,before.client_session,before.generation,before.local_player,p->owner,std::chrono::steady_clock::now()};
         holding.store(true,std::memory_order_release);
     }
-    // Deliberately do not call the continuation: no inventoryStockCycleAction version/item or pending native
+    // Deliberately cancel original: no inventoryStockCycleAction version/item or pending native
     // selection at group+0x63c/+0x640 is written for a non-backpack row. The server half alone performs a swap.
     // The game's own automatic selections (other call sites) never show the list.
     if(from&&reveal_ready.load(std::memory_order_acquire)&&(from==reveal_sites.cycle||from==reveal_sites.select))reveal(groups,category);
+    ev.cancel();
 }
-catch(...) {fault(nullptr);}
-void KILN_CALL finalizer(SelectorGroup* groups,void* a,void* b,void* c,void* d,void* e) {
-    kt::ToolPolicyScope no_impact_policy(nullptr);
+catch(...) {fault(nullptr);ev.cancel();}
+
+void pick_after(gf::ui::ammoPick::AfterEvent& ev) {
+    PickFrame* pf=pick_frames.top();
+    if(pf&&pf->groups_arg==ev.groups&&pf->category_arg==ev.category&&pf->item_arg==ev.item)pick_frames.pop();
+}
+
+struct FinalizerFrame {
+    std::optional<kt::ToolPolicyScope> no_impact_policy;
+    SelectorGroup* groups{};
     uint32_t selected[2]{};
-    const bool tracing=trace.on()&&groups&&!builder_depth;AmmoTraceEvent notes[2]{};
+    bool tracing{};
+    AmmoTraceEvent notes[2]{};
+    void reset() noexcept {groups=nullptr;no_impact_policy.reset();}
+};
+struct FinalizerStack {
+    std::array<FinalizerFrame,8> frames{};
+    size_t depth=0;
+    FinalizerFrame* push() noexcept {return depth<frames.size()?&frames[depth++]:nullptr;}
+    FinalizerFrame* top() noexcept {return depth?&frames[depth-1]:nullptr;}
+    void pop() noexcept {if(depth)frames[--depth].reset();}
+};
+thread_local FinalizerStack finalizer_frames;
+
+void finalizer_before(gf::ui::ammoFinalizer::BeforeEvent& ev) {
+    FinalizerFrame* ff=finalizer_frames.push();
+    if(!ff)return;
+    ff->no_impact_policy.emplace(static_cast<const KilnToolPolicyView*>(nullptr));
+    auto* groups=static_cast<SelectorGroup*>(ev.groups);
+    ff->groups=groups;
+    ff->selected[0]=ff->selected[1]=0;
+    ff->tracing=trace.on()&&groups&&!builder_depth;
+    ff->notes[0]=ff->notes[1]={};
     if(groups&&!builder_depth) {
         std::lock_guard lock(mutex);
         for(unsigned i=0;i<2;++i)if(bindings.contains(reinterpret_cast<uintptr_t>(group_at(groups,i)))) {
-            selected[i]=selection(group_at(groups,i));
-            if(tracing){notes[i].stage=AmmoTraceStage::Final;notes[i].kind=uint8_t(i);notes[i].at[0]=cursor(group_at(groups,i));}
+            ff->selected[i]=selection(group_at(groups,i));
+            if(ff->tracing){ff->notes[i].stage=AmmoTraceStage::Final;ff->notes[i].kind=uint8_t(i);ff->notes[i].at[0]=cursor(group_at(groups,i));}
         }
     }
-    finalizer_hook.call<void>(groups,a,b,c,d,e);
-    if(groups)for(unsigned i=0;i<2;++i)if(selected[i]) {
-        if(tracing)notes[i].at[1]=cursor(group_at(groups,i));
+}
+void finalizer_after(gf::ui::ammoFinalizer::AfterEvent& ev) {
+    FinalizerFrame* ff=finalizer_frames.top();
+    if(!ff||ff->groups!=static_cast<SelectorGroup*>(ev.groups))return;
+    auto* groups=ff->groups;
+    if(!ev.cancelled()&&groups)for(unsigned i=0;i<2;++i)if(ff->selected[i]) {
+        if(ff->tracing)ff->notes[i].at[1]=cursor(group_at(groups,i));
         {
             std::lock_guard lock(mutex);const auto at=bindings.find(reinterpret_cast<uintptr_t>(group_at(groups,i)));
             if(at==bindings.end())continue;
-            select_identity(group_at(groups,i),selected[i]);
+            select_identity(group_at(groups,i),ff->selected[i]);
         }
-        if(tracing){notes[i].at[2]=cursor(group_at(groups,i));trace.record(notes[i],std::chrono::steady_clock::now());}
+        if(ff->tracing){ff->notes[i].at[2]=cursor(group_at(groups,i));trace.record(ff->notes[i],std::chrono::steady_clock::now());}
     }
+    finalizer_frames.pop();
 }
+
+struct SelectActionFrame {
+    std::optional<kt::ToolPolicyScope> no_impact_policy;
+    void* out_arg{};
+    SelectorGroup* group{};
+    uint8_t category{};
+    bool tracing{};
+    AmmoTraceEvent e{};
+    void reset() noexcept {out_arg=nullptr;group=nullptr;category=0;no_impact_policy.reset();}
+};
+struct SelectActionStack {
+    std::array<SelectActionFrame,8> frames{};
+    size_t depth=0;
+    SelectActionFrame* push() noexcept {return depth<frames.size()?&frames[depth++]:nullptr;}
+    SelectActionFrame* top() noexcept {return depth?&frames[depth-1]:nullptr;}
+    void pop() noexcept {if(depth)frames[--depth].reset();}
+};
+thread_local SelectActionStack select_action_frames;
+
 // ui/AmmoSelectAction (0x40cf00, out, group, category, ...): client_cycle_inventory_stock's selection sync of the HUD's
 // active group (holds above). Its result's first byte is 4 when it selected the item the game's reconciliation named.
-void* KILN_CALL select_action(void* out,SelectorGroup* group,uint8_t category,void* context,void* a5,void* a6,void* a7,void* a8) {
-    kt::ToolPolicyScope no_impact_policy(nullptr);
-    const bool tracing=trace.on()&&group&&category<2;
-    AmmoTraceEvent e{};e.stage=AmmoTraceStage::Sync;e.kind=category;
-    if(tracing)e.at[0]=cursor(group);
-    void* result=action_hook.call<void*>(out,group,category,context,a5,a6,a7,a8);
-    if(!group||category>=2||(!tracing&&!holding.load(std::memory_order_acquire)))return result;
-    try {
-        if(tracing)e.at[1]=cursor(group);
+void select_action_before(gf::ui::ammoSelectAction::BeforeEvent& ev) {
+    SelectActionFrame* sf=select_action_frames.push();
+    if(!sf)return;
+    sf->no_impact_policy.emplace(static_cast<const KilnToolPolicyView*>(nullptr));
+    sf->out_arg=ev.out;
+    sf->group=static_cast<SelectorGroup*>(ev.group);
+    sf->category=ev.category;
+    sf->tracing=trace.on()&&sf->group&&sf->category<2;
+    sf->e={};sf->e.stage=AmmoTraceStage::Sync;sf->e.kind=sf->category;
+    if(sf->tracing)sf->e.at[0]=cursor(sf->group);
+}
+void select_action_after(gf::ui::ammoSelectAction::AfterEvent& ev) {
+    SelectActionFrame* sf=select_action_frames.top();
+    if(!sf||sf->out_arg!=ev.out||sf->group!=static_cast<SelectorGroup*>(ev.group)||sf->category!=ev.category)return;
+    auto* group=sf->group;
+    const uint8_t category=sf->category;
+    if(!ev.cancelled()&&group&&category<2&&(sf->tracing||holding.load(std::memory_order_acquire)))try {
+        if(sf->tracing)sf->e.at[1]=cursor(group);
         {
             std::lock_guard lock(mutex);const auto g=reinterpret_cast<uintptr_t>(group);
             // held() first: a hold that ended (its time, session, world or player) goes also when the rows are gone.
             if(const uint32_t item=held(category,g);item&&available()&&bindings.contains(g)) {
                 uint8_t code=0;
-                if(selection(group)==item){if(read(code,out)&&code==4){drop_hold(category);e.landed=true;}} // the swap arrived
+                if(selection(group)==item){if(read(code,ev.out)&&code==4){drop_hold(category);sf->e.landed=true;}} // the swap arrived
                 else {
-                    e.held_ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-holds[category].since).count();
-                    if(select_identity(group,item))e.held=true;else drop_hold(category); // no longer listed: nothing to hold
+                    sf->e.held_ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-holds[category].since).count();
+                    if(select_identity(group,item))sf->e.held=true;else drop_hold(category); // no longer listed: nothing to hold
                 }
             }
         }
-        if(tracing){e.at[2]=cursor(group);trace.record(e,std::chrono::steady_clock::now());}
+        if(sf->tracing){sf->e.at[2]=cursor(group);trace.record(sf->e,std::chrono::steady_clock::now());}
     } catch(...) {fault(nullptr);}
-    return result;
+    select_action_frames.pop();
 }
 // ui/AmmoListDraw (0xbe5150, the HUD's list of the active group; hooked only while the pick trace is on). It draws the
 // group's selection when its selection-valid flag is set, else its remembered index, the index it drew last (its widget
 // state +0x10, which each draw sets; docs/re/building.md). Kiln reckons that index the same way, from the first draw on.
-void KILN_CALL draw(SelectorGroup* group) {
+void draw_before(gf::ui::ammoListDraw::BeforeEvent& ev) {
+    auto* group=static_cast<SelectorGroup*>(ev.group);
     if(trace.on()&&group)try {
         trace.next_frame();
         AmmoTraceEvent e{};e.stage=AmmoTraceStage::Draw;
@@ -658,7 +746,6 @@ void KILN_CALL draw(SelectorGroup* group) {
             e.kind=uint8_t((at-base)/layout.stride);trace.record(e,std::chrono::steady_clock::now());
         }
     } catch(...) {}
-    draw_hook.call<void>(group);
 }
 KilnResult KILN_CALL publish(KilnOwner owner,const KilnUiAmmoPublish* value) {
     if(!value||value->size<sizeof *value||index(value->kind)>1||value->mode>KUA_MODE_REPLACE||value->reserved||value->count>KUA_CAPACITY||(!value->rows&&value->count))return KILN_ERR_INVALID_ARGUMENT;
@@ -717,17 +804,12 @@ void retire(KilnOwner owner) {
     pending.erase(std::remove_if(pending.begin(),pending.end(),[&](const auto& p){return p.owner==owner;}),pending.end());
 }
 // Discovery and the original register/layout contracts live together in sigdb, not duplicated game bytes here.
-// RawHook still uses the managed hook chain; the two selector mids use install_checked.
-bool install_ammo(kiln::RawHook& hook,const char* symbol,void* function) {
-    uintptr_t address=0;
-    return api->symbol({symbol,std::strlen(symbol)},&address)==KILN_OK&&address&&
-        hook.install(api,child,address,function,symbol);
-}
+// Entry hooks go through kiln.gate.functions; the two selector taps use checked installation.
 bool start() {
-    // The installer loaded layout before either selector mid could run. Do not rewrite it under those hooks.
+    // The installer loaded layout before either selector tap could run. Do not rewrite it under those hooks.
     client=static_cast<const KilnClientApi*>(api->service({KILN_CLIENT_SERVICE,sizeof(KILN_CLIENT_SERVICE)-1},KILN_CLIENT_VERSION));
     world_api=static_cast<const KilnWorldApi*>(api->service({KILN_WORLD_SERVICE,sizeof(KILN_WORLD_SERVICE)-1},KILN_WORLD_VERSION));
-    if(!client||client->header.size<offsetof(KilnClientApi,client_world)+sizeof(client->client_world)||!client->state||!client->on_client_thread||!client->subscribe_tick||!client->unsubscribe||
+    if(!gf_api||!client||client->header.size<offsetof(KilnClientApi,client_world)+sizeof(client->client_world)||!client->state||!client->on_client_thread||!client->subscribe_tick||!client->unsubscribe||
        !world_api||world_api->header.size<offsetof(KilnWorldApi,ecs_snapshot)+sizeof(world_api->ecs_snapshot)||!world_api->game_world_session||!world_api->entity_open||!world_api->ecs_snapshot||
        !api->subscribe_world||api->subscribe_world(child,&lifecycle,nullptr,&lifecycle_handle)!=KILN_OK||client->subscribe_tick(child,KILN_TICK_POST,&report_post,nullptr,&report_tick)!=KILN_OK)return false;
     uintptr_t lookup=0,map=0;
@@ -737,22 +819,49 @@ bool start() {
     uint8_t call[5]{};int32_t rel=0;
     if(hooks->read_original(lookup+21,call,5)!=KILN_OK||call[0]!=0xe8)return false;
     std::memcpy(&rel,call+1,4);if(int64_t(lookup)+26+rel!=int64_t(map))return false;
-    const bool final=install_ammo(finalizer_hook,"ui/AmmoFinalizer",reinterpret_cast<void*>(&finalizer));
-    const bool pick_ok=install_ammo(pick_hook,"ui/AmmoPick",reinterpret_cast<void*>(&pick));
-    uintptr_t pick_at=0;
-    if(final&&pick_ok&&api->symbol({"ui/AmmoPick",11},&pick_at)==KILN_OK&&!reveal_setup(pick_at)&&api->log) {
+    if(gf::ui::ammoFinalizer::is_resolved(gf_api)) {
+        finalizer_after_sub.assign(gf_api,gf::ui::ammoFinalizer::after(gf_api,child,&finalizer_after,0,0,"ui/AmmoFinalizer"));
+        if(finalizer_after_sub)
+            finalizer_before_sub.assign(gf_api,gf::ui::ammoFinalizer::before(gf_api,child,&finalizer_before,0,0,"ui/AmmoFinalizer"));
+        if(!finalizer_before_sub)finalizer_after_sub.reset();
+    }
+    const bool final=finalizer_before_sub&&finalizer_after_sub;
+    if(final&&gf::ui::ammoPick::is_resolved(gf_api)) {
+        pick_after_sub.assign(gf_api,gf::ui::ammoPick::after(gf_api,child,&pick_after,0,0,"ui/AmmoPick"));
+        if(pick_after_sub)
+            pick_before_sub.assign(gf_api,gf::ui::ammoPick::before(gf_api,child,&pick_before,0,0,"ui/AmmoPick"));
+        if(!pick_before_sub)pick_after_sub.reset();
+    }
+    const bool pick_ok=pick_before_sub&&pick_after_sub;
+    if(!(final&&pick_ok)) {
+        pick_before_sub.reset();pick_after_sub.reset();
+        finalizer_before_sub.reset();finalizer_after_sub.reset();
+    }
+    const uintptr_t pick_at=gf::ui::ammoPick::address(gf_api);
+    if(final&&pick_ok&&pick_at&&!reveal_setup(pick_at)&&api->log) {
         constexpr char line[]="ui.ammo: picks of mod rows do not show the HUD list again on this game build (the stock-cycle reveal is not qualified)";
         api->log(parent_owner,KILN_LOG_INFO,{line,sizeof line-1});
     }
     // The game's selection sync (holds above). Without it only a build puts a held pick back, so the HUD can show the
     // equipped item between the sync and the next build, as before.
-    if(final&&pick_ok&&(!api->feature({"ui.ammo.cursor",14})||!install_ammo(action_hook,"ui/AmmoSelectAction",reinterpret_cast<void*>(&select_action)))&&api->log) {
-        constexpr char line[]="ui.ammo: after a pick of a mod row the HUD list can show the equipped item again until the mod's swap arrives on "
-            "this game build (the game's selection sync, ui/AmmoSelectAction, is not qualified)";
-        api->log(parent_owner,KILN_LOG_INFO,{line,sizeof line-1});
+    if(final&&pick_ok) {
+        const bool want_action=api->feature({"ui.ammo.cursor",14})&&gf::ui::ammoSelectAction::is_resolved(gf_api);
+        if(want_action) {
+            action_after_sub.assign(gf_api,gf::ui::ammoSelectAction::after(gf_api,child,&select_action_after,0,0,"ui/AmmoSelectAction"));
+            if(action_after_sub)
+                action_before_sub.assign(gf_api,gf::ui::ammoSelectAction::before(gf_api,child,&select_action_before,0,0,"ui/AmmoSelectAction"));
+            if(!action_before_sub)action_after_sub.reset();
+        }
+        if((!action_before_sub||!action_after_sub)&&api->log) {
+            constexpr char line[]="ui.ammo: after a pick of a mod row the HUD list can show the equipped item again until the mod's swap arrives on "
+                "this game build (the game's selection sync, ui/AmmoSelectAction, is not qualified)";
+            api->log(parent_owner,KILN_LOG_INFO,{line,sizeof line-1});
+        }
     }
     if(final&&pick_ok&&trace.on()&&api->log) {
-        const bool drawn=api->feature({"ui.ammo.trace",13})&&install_ammo(draw_hook,"ui/AmmoListDraw",reinterpret_cast<void*>(&draw));
+        if(api->feature({"ui.ammo.trace",13})&&gf::ui::ammoListDraw::is_resolved(gf_api))
+            draw_before_sub.assign(gf_api,gf::ui::ammoListDraw::before(gf_api,child,&draw_before,0,0,"ui/AmmoListDraw"));
+        const bool drawn=static_cast<bool>(draw_before_sub);
         const std::string line=std::string("ui.ammo: the pick trace is on (kiln.json \"ui\": {\"ammoTrace\": true} or KILN_AMMO_TRACE=1): ")+
             "\"ui.ammo trace:\" lines for 2 s after each pick of an arrow or spell row"+(drawn?"":
             "; the HUD list draw is not traced on this game build (ui/AmmoListDraw is not qualified), so every frame number is 0");
@@ -763,6 +872,10 @@ bool start() {
 }
 void stop() {
     ready.store(false,std::memory_order_release);reveal_ready.store(false,std::memory_order_release);
+    draw_before_sub.reset();
+    action_before_sub.reset();action_after_sub.reset();
+    pick_before_sub.reset();pick_after_sub.reset();
+    finalizer_before_sub.reset();finalizer_after_sub.reset();
     if(report_tick&&client&&client->unsubscribe)client->unsubscribe(report_tick);report_tick=0;
     if(lifecycle_handle&&api&&api->unsubscribe)api->unsubscribe(lifecycle_handle);lifecycle_handle=0;
     std::lock_guard lock(mutex);clear_session();

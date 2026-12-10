@@ -75,23 +75,8 @@ struct AttrFindResult {
     const uint8_t* info;  // +0 u32 rootId, + Engine::attr_slot u16 index into the component's values
 };
 
-using AttrFindFn = void*(__fastcall*)(AttrFindResult* out, uint32_t id, const void* registry);
-using AttrAddFn = void(__fastcall*)(void* comp, const void* registry, int32_t delta, uint32_t id);
-using GetComponentFn = void(__fastcall*)(Slice* out, uintptr_t world, uint32_t hash, uint32_t entity);
-using GetEntityTransformFn = const WorldTransform*(__fastcall*)(uintptr_t world, uint32_t entity);
-using AllocPendingHitFn = uint8_t*(__fastcall*)(void* impact_system, uint8_t kind);
-using ApplyHitFn = void(__fastcall*)(uint8_t* out_propagate, void* handle, void* ctx, uint8_t* hit);
-using ConclusionFn = void(__fastcall*)(void* program_ctx);
-using AlreadyHitFn = bool(__fastcall*)(void* impact_system, uint32_t impact_id, uint32_t target);
-
 struct Engine {
-    AttrFindFn attr_find = nullptr;
-    AttrAddFn attr_add = nullptr;
-    GetComponentFn get_component = nullptr;
-    GetEntityTransformFn get_transform = nullptr;
-    AllocPendingHitFn alloc_hit = nullptr;
-    AlreadyHitFn already_hit = nullptr;  // impact `id` already hit `target` (the conclusion's repeat-hit check)
-    uintptr_t apply_hit = 0, conclusion = 0;
+    KilnOwner owner = 0;
     int64_t hits_pool = -1, hits_count = -1;  // ImpactSystem: primary pending array {data +pool, count +count}
     int64_t actor_state = -1;                 // Actor u64 state bits; bit 7 = dead
     // The game's state test (combat/ActorStateTest): with Actor[actor_flags] bit 0 set, a state bit counts from
@@ -106,14 +91,9 @@ struct Engine {
     // info + attr_slot; the component's u16 storage offset at + attr_storage, its flags byte (bit 0 initialised) at
     // + attr_flags, its value count (u8) at + attr_count; attr_min = the bytes that covers. -1: no attribute is read.
     int64_t attr_slot = -1, attr_storage = -1, attr_flags = -1, attr_count = -1, attr_min = -1;
-    // fall_damage_infliction mid points (docs/re/combat.md "Fall damage"): the per-entity pct test and the flip store
-    uintptr_t fall_check = 0, fall_store = 0;
+    // fall_damage_infliction layout (docs/re/combat.md "Fall damage")
     int64_t fall_frame = 0;   // rbp-relative slot of the DynamicFallDamage pointer (signed)
     int64_t fall_pct = -1;    // DynamicFallDamage.detectedFallDamagePercentage (+0xC); distance is pct - 4
-    // health_recharge: the add of the whole regenerated points; changeAttributeValue: its Health/Stamina/Mana record
-    uintptr_t regen_add = 0, attr_record = 0;
-    using CurrentEntityFn = uint32_t*(__fastcall*)(void* program_ctx, uint32_t* out);
-    CurrentEntityFn current_entity = nullptr;
     // WorldTransform matches the build's reflection (reflected_hit.h check_transform_layout at on_ready): transform() reads
     // nothing until then, nor ever on a build where it differs
     bool transform_ok = false;

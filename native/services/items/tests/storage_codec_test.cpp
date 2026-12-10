@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Calls only the pure item-record codec in mapped read-only executable copies. No game process or DLL loader.
 #include "../storage_engine.cpp"
+#include "gf_test_shim.h"
 #include "nlohmann/json.hpp"
 #include <cstdio>
 #include <fstream>
@@ -8,6 +9,7 @@
 namespace kitems {
 Engine E;
 const KilnApi* items_api() { return nullptr; }
+KilnOwner items_owner() { return 10; }
 }
 using namespace kitems::storage;
 using nlohmann::json;
@@ -98,8 +100,15 @@ void run(const char* path, uint32_t read_rva, uint32_t write_rva, const json& ve
         check(false, "map executable codec fixture");
         return;
     }
-    S.read = reinterpret_cast<ReadFn>(image.base + read_rva);
-    S.write = reinterpret_cast<WriteFn>(image.base + write_rva);
+    using ReadFn = void*(__fastcall*)(void*, void*);
+    using WriteFn = void(__fastcall*)(void*, const void*);
+    const auto read_fn = reinterpret_cast<ReadFn>(image.base + read_rva);
+    const auto write_fn = reinterpret_cast<WriteFn>(image.base + write_rva);
+    gf_test_shim::reset();
+    const auto f_read = kiln::gate::functions::items::recordRead::set_fake(
+        [read_fn](void* out, void* buf) { read_fn(out, buf); });
+    const auto f_write = kiln::gate::functions::items::recordWrite::set_fake(
+        [write_fn](void* buf, const void* rec) { write_fn(buf, rec); });
     check(true, "map executable codec fixture");
     for (const auto& v : vectors) {
         std::vector<Record> records;

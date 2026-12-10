@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "game_functions/repl.g.h"
 #include "kiln_api.h"
 #include "services/kiln_caps.h"
 #include "services/kiln_hooks.h"
@@ -46,7 +47,11 @@ std::string g_fail;
 uint64_t g_links = 0;
 std::map<std::string, KilnHandle> g_live;  // label -> handle of a live link
 std::map<KilnHandle, std::string> g_label;
-void* g_store_detour = nullptr;
+KilnGameFuncFn g_store_before = nullptr, g_store_after = nullptr;
+void* g_store_before_user = nullptr;
+void* g_store_after_user = nullptr;
+KilnHandle g_store_before_h = 0, g_store_after_h = 0;
+uint64_t g_store_before_seq = 0, g_store_after_seq = 0;
 int g_store_originals = 0;
 KilnTickFn g_client_pre = nullptr;
 KilnOwnerRetiringFn g_retiring = nullptr;
@@ -75,22 +80,49 @@ KilnResult KILN_CALL api_constant(KilnStr name, int64_t* out) {
 }
 KilnResult KILN_CALL caps_find(KilnStr, KilnCapRow*) { return KILN_ERR_NOT_FOUND; }
 KilnResult KILN_CALL caps_report(KilnOwner, KilnStr, uint32_t, uint32_t, KilnStr) { return KILN_OK; }
-KilnResult KILN_CALL hooks_raw_detour(KilnOwner, uintptr_t target, const KilnHookOrder* order, void* fn, void** original,
-                                      KilnHandle* out) {
-    const std::string label = order ? std::string(order->label.ptr, order->label.len) : std::string();
+KilnResult KILN_CALL gf_info(uint32_t fn_id, KilnGameFuncInfo* out) {
+    namespace gfn = kiln::gate::functions;
+    if (!out) return KILN_ERR_INVALID_ARGUMENT;
+    out->stable_id = fn_id;
+    out->state = KILN_GF_STATE_RESOLVED;
+    out->address = fn_id == gfn::repl::clientStore::kStableId ? reinterpret_cast<uintptr_t>(&dummy_store)
+                 : fn_id == gfn::repl::decode::kStableId      ? reinterpret_cast<uintptr_t>(&dummy_decode)
+                                                              : reinterpret_cast<uintptr_t>(&dummy_other);
+    return KILN_OK;
+}
+KilnResult KILN_CALL gf_subscribe(KilnOwner, const KilnGameFuncSubDesc* desc, KilnGameFuncFn fn, void* user, KilnHandle* out) {
+    namespace gfn = kiln::gate::functions;
+    const std::string label = desc->label.ptr ? std::string(desc->label.ptr, desc->label.len) : std::string();
     if (!g_fail.empty() && label.find(g_fail) != std::string::npos) return KILN_ERR_UNAVAILABLE;
-    if (target == reinterpret_cast<uintptr_t>(&dummy_store)) {
-        g_store_detour = fn;
-        if (original) *original = reinterpret_cast<void*>(&store_original);
-    } else if (original) {
-        *original = reinterpret_cast<void*>(&decode_original);
-    }
     *out = ++g_links;
+    if (desc->func_id == gfn::repl::clientStore::kStableId) {
+        if (desc->phase == KILN_GF_PHASE_BEFORE) {
+            g_store_before = fn;
+            g_store_before_user = user;
+            g_store_before_h = *out;
+            g_store_before_seq = *out;
+        } else if (desc->phase == KILN_GF_PHASE_AFTER) {
+            g_store_after = fn;
+            g_store_after_user = user;
+            g_store_after_h = *out;
+            g_store_after_seq = *out;
+        }
+    }
     g_live[label] = *out;
     g_label[*out] = label;
     return KILN_OK;
 }
-KilnResult KILN_CALL hooks_revoke(KilnHandle h) {
+KilnResult KILN_CALL gf_unsubscribe(KilnHandle h) {
+    if (h == g_store_before_h) {
+        g_store_before = nullptr;
+        g_store_before_user = nullptr;
+        g_store_before_h = 0;
+    }
+    if (h == g_store_after_h) {
+        g_store_after = nullptr;
+        g_store_after_user = nullptr;
+        g_store_after_h = 0;
+    }
     auto it = g_label.find(h);
     if (it != g_label.end()) {
         if (g_live[it->second] == h) g_live.erase(it->second);
@@ -98,6 +130,7 @@ KilnResult KILN_CALL hooks_revoke(KilnHandle h) {
     }
     return KILN_OK;
 }
+KilnResult KILN_CALL hooks_revoke(KilnHandle h) { return gf_unsubscribe(h); }
 KilnResult KILN_CALL hooks_subscribe_retiring(KilnOwner, KilnOwnerRetiringFn fn, void*, KilnHandle* out) {
     g_retiring = fn;
     *out = 77;
@@ -114,14 +147,22 @@ const void* KILN_CALL api_service(KilnStr name, uint32_t) {
     static KilnHooksApi hooks = [] {
         KilnHooksApi t{};
         t.header = {sizeof t, KILN_HOOKS_VERSION};
-        t.raw_detour = &hooks_raw_detour;
         t.revoke = &hooks_revoke;
         t.subscribe_owner_retiring = &hooks_subscribe_retiring;
+        return t;
+    }();
+    static KilnGateFunctionsApi gf = [] {
+        KilnGateFunctionsApi t{};
+        t.header = {sizeof t, KILN_GATE_FUNCTIONS_VERSION};
+        t.info = &gf_info;
+        t.subscribe = &gf_subscribe;
+        t.unsubscribe = &gf_unsubscribe;
         return t;
     }();
     const std::string n(name.ptr, name.len);
     if (n == KILN_CAPS_SERVICE) return &caps;
     if (n == KILN_HOOKS_SERVICE) return &hooks;
+    if (n == KILN_GATE_FUNCTIONS_SERVICE) return &gf;
     return nullptr;
 }
 KilnResult KILN_CALL api_register(KilnOwner, KilnStr name, const void* table) {
@@ -204,8 +245,21 @@ std::vector<uint8_t> destroy_msg(uint32_t tick, uint32_t seq, std::vector<uint32
 }
 
 void store(const std::vector<uint8_t>& m, uint64_t pred) {
+    namespace gfn = kiln::gate::functions;
     const Slice s{m.data(), m.size()};
-    if (g_store_detour) reinterpret_cast<StoreFn>(g_store_detour)(0, &s, pred);
+    KilnCallFrame frame{};
+    frame.gpr[0] = 0;
+    frame.gpr[1] = reinterpret_cast<uint64_t>(&s);
+    frame.gpr[2] = pred;
+    if (g_store_before) {
+        KilnGameFuncCall c{sizeof(KilnGameFuncCall), 0, gfn::repl::clientStore::kStableId, 0, &frame, 0, 0, nullptr};
+        g_store_before(&c, g_store_before_user);
+    }
+    store_original(0, &s, pred);
+    if (g_store_after) {
+        KilnGameFuncCall c{sizeof(KilnGameFuncCall), 0, gfn::repl::clientStore::kStableId, 0, &frame, 0, 0, nullptr};
+        g_store_after(&c, g_store_after_user);
+    }
 }
 
 const KilnReplPeerStats* row(const std::vector<KilnReplPeerStats>& rows, uint8_t ch) {
@@ -248,6 +302,7 @@ int main() {
     KilnResult rc = KILN_ERR_INTERNAL;
     CHECK(rows_now(&rc).empty() && rc == KILN_OK);
     CHECK(g_table->stats_enable(5, true) == KILN_OK);
+    CHECK(g_store_after_seq > 0 && g_store_before_seq > g_store_after_seq);  // after subscribed before before
     CHECK(g_live.count("repl/client ClientStore") == 1 && g_live.count("repl/client Decode") == 0);  // the store only
     const auto c1 = entity_msg(2, 100, 1, 2542, 9), u1 = entity_msg(3, 100, 2, 2542, 5), u2 = entity_msg(3, 101, 3, 2542, 4);
     const auto d1 = destroy_msg(101, 4, {7}, {8, 9}), p1 = entity_msg(3, 101, 1, 1, 6);

@@ -3,6 +3,7 @@
 #define KILN_RULES_HOST_TEST
 #include "rules.cpp"
 #include "view_ranges.cpp"
+#include "fake_gf.h"
 
 #include <array>
 #include <limits>
@@ -14,7 +15,7 @@ void check(bool ok, const std::string& why) {
     std::printf("%s %s\n", ok ? "PASS" : "FAIL", why.c_str());
     failures += !ok;
 }
-using Handler = void (*)(safetyhook::Context&);
+using Handler = void (*)(KilnRegisters&);
 struct Site {
     const char* symbol;
     const char* feature;
@@ -23,22 +24,33 @@ struct Site {
     float KilnRulesPlayer::*field;
     float vanilla;
     bool squared;
-    float& (*scalar)(safetyhook::Context&);
+    void (*write_scalar)(KilnRegisters&, float);
 };
+template <typename Tap, void (*Fn)(typename Tap::ModifyEvent&)>
+void invoke_site(KilnRegisters& c) {
+    auto ev = Tap::ModifyEvent::from_regs_(&c, 0);
+    Fn(ev);
+    ev.flush_(&c);
+}
 const std::array<Site, 4> sites{{
     {"rules/client.PlayerCompassDistance", "rules.player_compass", KILN_RULES_HOOK_PLAYER_COMPASS,
-     &kiln_rules_view_ranges::hk_compass, &KilnRulesPlayer::player_compass_distance, 200, true,
-     [](safetyhook::Context& c) -> float& { return c.xmm7.f32[0]; }},
+     &invoke_site<kiln_rules_view_ranges::CompassTap, &kiln_rules_view_ranges::hk_compass>,
+     &KilnRulesPlayer::player_compass_distance, 200, true,
+     [](KilnRegisters& c, float v) { std::memcpy(c.xmm7.bytes, &v, sizeof v); }},
     {"rules/client.PlayerNameplateDistance", "rules.player_nameplate", KILN_RULES_HOOK_PLAYER_NAMEPLATE,
-     &kiln_rules_view_ranges::hk_nameplate, &KilnRulesPlayer::player_nameplate_distance, 70, false,
-     [](safetyhook::Context& c) -> float& { return c.xmm6.f32[0]; }},
+     &invoke_site<kiln_rules_view_ranges::NameplateTap, &kiln_rules_view_ranges::hk_nameplate>,
+     &KilnRulesPlayer::player_nameplate_distance, 70, false,
+     [](KilnRegisters& c, float v) { std::memcpy(c.xmm6.bytes, &v, sizeof v); }},
     {"rules/client.PlayerNearDistance", "rules.player_near", KILN_RULES_HOOK_PLAYER_NEAR,
-     &kiln_rules_view_ranges::hk_near, &KilnRulesPlayer::player_near_distance, 50, true,
-     [](safetyhook::Context& c) -> float& { return c.xmm0.f32[0]; }},
+     &invoke_site<kiln_rules_view_ranges::NearTap, &kiln_rules_view_ranges::hk_near>,
+     &KilnRulesPlayer::player_near_distance, 50, true,
+     [](KilnRegisters& c, float v) { std::memcpy(c.xmm0.bytes, &v, sizeof v); }},
     {"rules/client.PlayerNearDistanceExtra", "rules.player_near_extra", KILN_RULES_HOOK_PLAYER_NEAR_EXTRA,
-     &kiln_rules_view_ranges::hk_near_extra, &KilnRulesPlayer::player_near_distance, 50, true,
-     [](safetyhook::Context& c) -> float& { return c.xmm0.f32[0]; }},
+     &invoke_site<kiln_rules_view_ranges::NearExtraTap, &kiln_rules_view_ranges::hk_near_extra>,
+     &KilnRulesPlayer::player_near_distance, 50, true,
+     [](KilnRegisters& c, float v) { std::memcpy(c.xmm0.bytes, &v, sizeof v); }},
 }};
+kiln_rules_test::GfHost g_gf;
 uint32_t side = KILN_SIDE_CLIENT;
 std::string missing_feature, missing_symbol, wrong_literal;
 std::vector<uintptr_t> installed;
@@ -47,6 +59,9 @@ float compass_literal = 40000, base_literal = 50, extra_literal = 20, near_liter
 uint32_t KILN_CALL get_side() { return side; }
 bool KILN_CALL feature(KilnStr name) { return std::string(name.ptr, name.len) != missing_feature; }
 void KILN_CALL log(KilnOwner, int32_t, KilnStr text) { logs.emplace_back(text.ptr, text.len); }
+const void* KILN_CALL service(KilnStr name, uint32_t) {
+    return std::string_view(name.ptr, name.len) == KILN_GATE_FUNCTIONS_SERVICE ? g_gf.table() : nullptr;
+}
 KilnResult KILN_CALL symbol(KilnStr name, uintptr_t* out) {
     const std::string n(name.ptr, name.len);
     *out = 0;
@@ -64,7 +79,7 @@ void on_install(uintptr_t target) { installed.push_back(target); }
 constexpr uint32_t all_hooks = KILN_RULES_HOOK_PLAYER_COMPASS | KILN_RULES_HOOK_PLAYER_NAMEPLATE |
                                KILN_RULES_HOOK_PLAYER_NEAR | KILN_RULES_HOOK_PLAYER_NEAR_EXTRA;
 void unchanged(const Site& s, const char* why) {
-    safetyhook::Context c;
+    KilnRegisters c;
     std::memset(&c, 0x5a, sizeof c);
     const auto before = c;
     s.handler(c);
@@ -86,10 +101,10 @@ int main() {
             store(g_local, &r);
             KilnRulesPlayer out;
             check(load(g_local, &out) && !is_default(out), std::string(s.feature) + ": a distance-only rule is active");
-            safetyhook::Context c;
+            KilnRegisters c;
             std::memset(&c, 0x5a, sizeof c);
             auto expected = c;
-            s.scalar(expected) = s.squared ? value * value : value;
+            s.write_scalar(expected, s.squared ? value * value : value);
             s.handler(c);
             check(std::memcmp(&expected, &c, sizeof c) == 0,
                   std::string(s.feature) + ": only its scalar register changes, upper lanes and all other registers stay");
@@ -142,18 +157,51 @@ int main() {
     }
 
     KilnApi api{};
+    api.size = sizeof api;
+    api.service = &service;
     api.side = &get_side;
     api.feature = &feature;
     api.symbol = &symbol;
     api.log = &log;
     g_api = &api;
-    kiln::test::on_install = &on_install;
+    g_gf.custom_resolve = [](std::string_view name, uintptr_t* out) {
+        return symbol(KilnStr{name.data(), name.size()}, out) == KILN_OK;
+    };
+    g_gf.custom_feature = [](std::string_view name) {
+        return feature(KilnStr{name.data(), name.size()});
+    };
+    g_gf.on_install = &on_install;
+    auto rebuild_gf = [&] {
+        kiln_rules_view_ranges::g_subs.compass.reset();
+        kiln_rules_view_ranges::g_subs.nameplate.reset();
+        kiln_rules_view_ranges::g_subs.near_dist.reset();
+        kiln_rules_view_ranges::g_subs.near_extra.reset();
+        g_gf.side = side;
+        g_gf.rebuild();
+    };
     std::string off;
+    rebuild_gf();
     check(kiln_rules_view_ranges::install(&api, 1, off) == all_hooks && off.empty() && installed.size() == 4,
           "client installs all four distinct sites");
     check(installed == std::vector<uintptr_t>{0x1000, 0x1100, 0x1200, 0x1300}, "only the four client sites are installed");
+    {
+        // Also verify full dispatch through GameFunctionsCore write-masking on an installed tap.
+        auto r2 = kDefault;
+        r2.player_compass_distance = 120.0f;
+        store(g_local, &r2);
+        KilnRegisters c;
+        std::memset(&c, 0x5a, sizeof c);
+        auto expected = c;
+        const float sq = 120.0f * 120.0f;
+        std::memcpy(expected.xmm7.bytes, &sq, sizeof sq);
+        kiln_rules_view_ranges::CompassTap::trigger_for_test(c);
+        check(std::memcmp(&expected, &c, sizeof c) == 0,
+              "installed tap dispatched via GameFunctionsCore changes only scalar xmm7");
+        store(g_local, nullptr);
+    }
     side = KILN_SIDE_SERVER;
     installed.clear();
+    rebuild_gf();
     check(kiln_rules_view_ranges::install(&api, 1, off) == 0 && installed.empty() && off.empty(),
           "dedicated server installs none even with all client symbols and features supplied");
     side = KILN_SIDE_CLIENT;
@@ -161,10 +209,11 @@ int main() {
         for (int mode = 0; mode < 3; ++mode) {
             missing_feature = mode == 0 ? s.feature : "";
             missing_symbol = mode == 1 ? s.symbol : "";
-            kiln::test::fail_target = mode == 2 ? 0x1000 + (&s - sites.data()) * 0x100 : 0;
+            g_gf.fail_target = mode == 2 ? 0x1000 + (&s - sites.data()) * 0x100 : 0;
             installed.clear();
             logs.clear();
             off.clear();
+            rebuild_gf();
             const auto bits = kiln_rules_view_ranges::install(&api, 1, off);
             check(bits == (all_hooks & ~s.bit) && installed.size() == 3 && off.find(s.feature) != std::string::npos,
                   std::string(s.feature) + ": missing feature/symbol or refused install disables only its hook");
@@ -172,7 +221,7 @@ int main() {
         }
         missing_feature.clear();
         missing_symbol.clear();
-        kiln::test::fail_target = 0;
+        g_gf.fail_target = 0;
     }
     for (const auto& [literal, bit] : std::array<std::pair<const char*, uint32_t>, 5>{{
              {"rules/client.CompassLiteral", KILN_RULES_HOOK_PLAYER_COMPASS},
@@ -183,6 +232,7 @@ int main() {
         wrong_literal = literal;
         installed.clear();
         off.clear();
+        rebuild_gf();
         check(kiln_rules_view_ranges::install(&api, 1, off) == (all_hooks & ~bit) && installed.size() == 3 && !off.empty(),
               std::string(literal) + ": a changed literal refuses only its own hook");
     }

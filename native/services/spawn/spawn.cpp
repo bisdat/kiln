@@ -21,6 +21,7 @@
 
 #include "catalog.h"
 #include "game.h"
+#include "game_functions/common.g.h"
 #include "kiln_api.h"
 #include "midstep.h"
 #include "origin.h"
@@ -883,6 +884,7 @@ void resolve_pickup() {
     }
 }
 void KILN_CALL on_ready(void*) {
+    if (!kiln::gate::functions::bound()) kiln::gate::functions::bind_from(g_api);
     attach_world_state();
     resolve_pickup();
 }
@@ -1749,6 +1751,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
         return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    kiln::gate::functions::bind_from(api);
     info->id = KilnStr{KILN_SPAWN_SERVICE, sizeof(KILN_SPAWN_SERVICE) - 1};
     info->version = KilnStr{"1", 1};
     catalog::init();

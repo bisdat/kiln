@@ -7,6 +7,7 @@
 #include <thread>
 #include <unordered_map>
 #include "../character_preview.cpp"
+#include "services/game_functions_core.h"
 #include "vk_bridge_fake.h"
 
 namespace kui {
@@ -368,9 +369,27 @@ int main() {
     hooks.subscribe_owner_retiring = [](KilnOwner, KilnOwnerRetiringFn fn, void*, KilnHandle* out) -> KilnResult {
         revoked = fn; *out = 91; return KILN_OK;
     };
-    hooks.mid2 = [](KilnOwner, uintptr_t site, const KilnHookOrder*, KilnMidFn fn, void* user, KilnHandle* out) -> KilnResult {
-        installed_site = site; mid_callback = fn; mid_user = user; ++installs; *out = 93; return KILN_OK;
+    kiln::gate::GameFunctionsEnv gf_env{};
+    gf_env.side = KILN_SIDE_CLIENT;
+    gf_env.resolve_symbol = [](void*, std::string_view name, uintptr_t* out) -> bool {
+        if (name == "preview/PredicateResult") { *out = 0x140388ef7ull; return true; }
+        return false;
     };
+    gf_env.feature_on = [](void*, std::string_view name) -> bool {
+        return feature_enabled && name == "ui.character_preview_backend";
+    };
+    gf_env.owner_alive = [](void*, KilnOwner) -> bool { return true; };
+    gf_env.owner_name = [](void*, KilnOwner) -> std::string { return "kiln.ui"; };
+    gf_env.owner_is_advanced_mod = [](void*, KilnOwner) -> bool { return false; };
+    gf_env.install_tap_hook = [](void*, uint32_t, uint32_t, uintptr_t site, bool, KilnMidFn fn, void* user,
+                                 KilnHandle* out) -> KilnResult {
+        installed_site = site; mid_callback = fn; mid_user = user; ++installs;
+        if (out) *out = 93;
+        return KILN_OK;
+    };
+    kiln::gate::GameFunctionsCore gf_core(gf_env);
+    static const KilnGateFunctionsApi* gf_table = nullptr;
+    gf_table = gf_core.table();
     KilnApi host{}; host.size = sizeof host;
     host.build_info = [](KilnBuildInfo* out) -> KilnResult {
         out->side = KILN_SIDE_CLIENT;
@@ -409,6 +428,7 @@ int main() {
     host.service = [](KilnStr name, uint32_t) -> const void* {
         if (std::strcmp(name.ptr, KILN_CLIENT_SERVICE) == 0) return &client;
         if (std::strcmp(name.ptr, KILN_HOOKS_SERVICE) == 0) return &hooks;
+        if (std::strcmp(name.ptr, KILN_GATE_FUNCTIONS_SERVICE) == 0) return gf_table;
         return nullptr;
     };
     host.subscribe_world = [](KilnOwner, KilnWorldEventFn fn, void*, KilnHandle* out) -> KilnResult {
@@ -542,6 +562,9 @@ int main() {
     CHECK(api->create(25, 20, 30, &h) == KILN_OK);
     CHECK(!kui::preview_snapshot(&captured));
     CHECK(api->release(h) == KILN_OK && kui::images.empty());
+    kui::preview_unload();
+    kiln::gate::functions::bind(nullptr);
+    gf_table = nullptr;
     std::printf("character_preview_test: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

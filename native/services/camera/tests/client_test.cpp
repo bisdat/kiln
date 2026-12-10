@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 // kiln.camera's client side through the real entry point (camera.cpp + local.cpp) on a host: a fake core with
-// kiln.hooks (mid2 records the hooks), kiln.caps (records the rows), kiln.client, kiln.types and a fake GetComponent.
+// kiln.gate.functions (real GameFunctionsCore recording tap hooks), kiln.caps (records the rows), kiln.client,
+// kiln.types and a fake GetComponent.
 // One scenario per process (the service keeps globals): run.sh runs each by name.
 //   ok             both hooks, every local row, a lens through the hooks: only xmm6's low float changes, get_visual
 //   no-constants   the renderer's layout constants are missing: no hook, the rows say why
 //   no-capture     the capture place is not resolved: no write row, no snapshot
-//   no-mid2        kiln.hooks predates ordered mid hooks
+//   no-mid2        kiln.gate.functions is unavailable (older core)
 //   bad-reflection RenderTransform is not the checked type: no follow profile (the only part that reads a position)
 //   pose-row-off   the sigdb row camera.local_pose is off: that row only
 //   sampler-fault  GetComponent answers another size in a world: the follow profile off until the next world
@@ -14,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -23,6 +25,7 @@
 #include "services/kiln_client.h"
 #include "services/kiln_hooks.h"
 #include "services/kiln_types.h"
+#include "services/game_functions_core.h"
 #include "../seh.h"
 
 extern "C" KilnResult KILN_CALL kiln_plugin_main(const KilnApi*, KilnOwner, KilnPluginInfo*);
@@ -58,7 +61,7 @@ const std::map<std::string, int64_t> kConstants = {
     {"camera/render.proj_near", 4625340},    {"camera/render.proj_far", 4625344},     {"camera/render.proj_fov", 4625348},
 };
 
-// ---- kiln.hooks: mid2 records, the owner observer is there ----
+// ---- kiln.hooks (owner observer) + kiln.gate.functions (real GameFunctionsCore) ----
 struct Hook {
     uintptr_t at;
     KilnMidFn fn;
@@ -68,12 +71,20 @@ struct Hook {
 };
 std::vector<Hook> hooks;
 KilnHooksApi hooks_table{};
-KilnResult KILN_CALL mid2(KilnOwner owner, uintptr_t at, const KilnHookOrder* order, KilnMidFn fn, void* user, KilnHandle* out) {
-    CHECK(owner == kService && order && order->size == sizeof(KilnHookOrder));
-    hooks.push_back({at, fn, user, order->priority, str(order->label)});
-    *out = hooks.size();
-    return KILN_OK;
+std::unique_ptr<kiln::gate::GameFunctionsCore> gf_core;
+KilnGateFunctionsApi gf_table{};
+KilnResult (KILN_CALL* orig_subscribe_tap)(KilnOwner, const KilnGameFuncTapDesc*, KilnGameTapFn, void*, KilnHandle*) = nullptr;
+int32_t pending_priority = 0;
+std::string pending_label;
+
+KilnResult KILN_CALL wrap_subscribe_tap(KilnOwner owner, const KilnGameFuncTapDesc* desc, KilnGameTapFn fn, void* user,
+                                        KilnHandle* out) {
+    CHECK(owner == kService && desc);
+    pending_priority = desc->priority;
+    pending_label = str(desc->label);
+    return orig_subscribe_tap(owner, desc, fn, user, out);
 }
+
 KilnResult KILN_CALL subscribe_owner(KilnOwner, KilnOwnerRetiringFn, void*, KilnHandle* h) {
     *h = 99;
     return KILN_OK;
@@ -185,6 +196,7 @@ bool live = false;
 const void* KILN_CALL service(KilnStr name, uint32_t) {
     const std::string n = str(name);
     if (n == KILN_HOOKS_SERVICE) return &hooks_table;
+    if (n == KILN_GATE_FUNCTIONS_SERVICE) return scenario == "no-mid2" ? nullptr : &gf_table;
     if (n == KILN_CAPS_SERVICE) return &caps_table;
     if (n == KILN_CLIENT_SERVICE) return &client_table;
     if (n == KILN_TYPES_SERVICE) return &types_table;
@@ -321,8 +333,7 @@ constexpr uint64_t kWrites = KILN_CAMERA_CAP_LOCAL_FOV | KILN_CAMERA_CAP_LOCAL_P
 
 int main(int argc, char** argv) {
     scenario = argc > 1 ? argv[1] : "ok";
-    hooks_table.header = {scenario == "no-mid2" ? static_cast<uint32_t>(offsetof(KilnHooksApi, mid2)) : static_cast<uint32_t>(sizeof hooks_table), KILN_HOOKS_VERSION};
-    hooks_table.mid2 = &mid2;
+    hooks_table.header = {static_cast<uint32_t>(sizeof hooks_table), KILN_HOOKS_VERSION};
     hooks_table.subscribe_owner_retiring = &subscribe_owner;
     caps_table.header = {sizeof caps_table, KILN_CAPS_VERSION};
     caps_table.report = &report;
@@ -338,6 +349,37 @@ int main(int argc, char** argv) {
     const float rot[4] = {0, 0, 0, 1}, scale[3] = {1, 1, 1};
     std::memcpy(render_transform + 24, rot, sizeof rot);
     std::memcpy(render_transform + 40, scale, sizeof scale);
+
+    kiln::gate::GameFunctionsEnv env{};
+    env.side = KILN_SIDE_CLIENT;
+    env.resolve_symbol = [](void*, std::string_view name, uintptr_t* out) -> bool {
+        return symbol(KilnStr{name.data(), name.size()}, out) == KILN_OK;
+    };
+    env.feature_on = [](void*, std::string_view name) -> bool {
+        return feature(KilnStr{name.data(), name.size()});
+    };
+    env.on_thread = [](void*, uint32_t) -> bool { return true; };
+    env.owner_alive = [](void*, KilnOwner) -> bool { return true; };
+    env.install_tap_hook = [](void*, uint32_t, uint32_t, uintptr_t target, bool, KilnMidFn trampoline,
+                              void* trampoline_user, KilnHandle* out) -> KilnResult {
+        hooks.push_back({target, trampoline, trampoline_user, pending_priority, pending_label});
+        *out = hooks.size();
+        return KILN_OK;
+    };
+    env.call_with_frame = [](void*, uintptr_t target, KilnCallFrame* frame, uint32_t) -> bool {
+        if (target == reinterpret_cast<uintptr_t>(&fake_get_component)) {
+            auto* out_slice = reinterpret_cast<Slice*>(static_cast<uintptr_t>(frame->gpr[0]));
+            fake_get_component(out_slice, static_cast<uintptr_t>(frame->gpr[1]),
+                               static_cast<uint32_t>(frame->gpr[2]), static_cast<uint32_t>(frame->gpr[3]));
+            frame->rax = reinterpret_cast<uint64_t>(out_slice);
+            return true;
+        }
+        return false;
+    };
+    gf_core = std::make_unique<kiln::gate::GameFunctionsCore>(env);
+    gf_table = *gf_core->table();
+    orig_subscribe_tap = gf_table.subscribe_tap;
+    gf_table.subscribe_tap = &wrap_subscribe_tap;
 
     KilnApi api{};
     api.size = sizeof api;

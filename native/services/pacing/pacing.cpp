@@ -33,17 +33,10 @@
 #include <string>
 
 #include "../../core/src/gate_events.h"
+#include "game_functions/pacing.g.h"
 #include "kiln_api.h"
-#ifdef KILN_PACING_HOST_TEST
-namespace safetyhook {
-struct Context {
-    uintptr_t rax = 0, rbx = 0, r8 = 0, r9 = 0;
-};
-}  // namespace safetyhook
-#else
-#include "kiln_hook.hpp"
+#ifndef KILN_PACING_HOST_TEST
 #include "nlohmann/json.hpp"
-#include "safetyhook.hpp"  // safetyhook::Context: the hooks' register view
 #endif
 #include "services/kiln_pacing.h"
 
@@ -51,6 +44,8 @@ struct Context {
 static_assert(sizeof(KilnPacingLoopWait) == 24 && sizeof(KilnPacingStatus) == 48 && sizeof(KilnPacingApi) == 48);
 
 namespace {
+
+namespace gf = kiln::gate::functions;
 
 const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
@@ -79,16 +74,16 @@ void logf(int32_t level, const char* fmt, ...) {
 enum Place { kLoop, kMessage, kServerWait, kDefaultWorkers, kBackgroundWorkers, kPlaces };
 
 struct Info {
-    const char* symbol;  // sigdb name (server.d/pacing.json, client.d/pacing.json)
+    const char* id;    // gameFunctions id (server.d/pacing.json, client.d/pacing.json)
     const char* what;
-    uint32_t bit;        // KILN_PACING_*
+    uint32_t bit;      // KILN_PACING_*
 };
 constexpr Info kInfo[kPlaces] = {
-    {"pacing/LoopWait", "the event loop's wait on its handles", KILN_PACING_LOOP_WAIT},
-    {"pacing/MessageWait", "the client loop's wait on handles and window messages", KILN_PACING_MESSAGE_WAIT},
-    {"pacing/ServerWait", "the server loop's wait between two passes", KILN_PACING_SERVER_WAIT},
-    {"pacing/DefaultWorkers", "the default task group's worker limit", KILN_PACING_TASK_WORKERS},
-    {"pacing/BackgroundWorkers", "the background task group's worker limit", KILN_PACING_TASK_WORKERS},
+    {gf::pacing::loopWait::kId, "the event loop's wait on its handles", KILN_PACING_LOOP_WAIT},
+    {gf::pacing::messageWait::kId, "the client loop's wait on handles and window messages", KILN_PACING_MESSAGE_WAIT},
+    {gf::pacing::serverWait::kId, "the server loop's wait between two passes", KILN_PACING_SERVER_WAIT},
+    {gf::pacing::defaultWorkers::kId, "the default task group's worker limit", KILN_PACING_TASK_WORKERS},
+    {gf::pacing::backgroundWorkers::kId, "the background task group's worker limit", KILN_PACING_TASK_WORKERS},
 };
 
 struct Slot {
@@ -96,7 +91,7 @@ struct Slot {
     bool found = false;    // sigdb resolved it (and the side has it)
     bool hooked = false;   // the hook is in the game's code
     bool refused = false;  // putting the hook in failed: never retried
-    void* hook = nullptr;  // kiln::MidHook2, leaked on purpose (see above)
+    KilnHandle sub = 0;    // process-lifetime kiln.gate.functions tap subscription
 };
 Slot g_slot[kPlaces];
 
@@ -126,12 +121,12 @@ void deliver_loop(uint32_t ms, int64_t left_ns, uint32_t kind, uint32_t bit) {
     receiver->loop(&wait, receiver->user);
 }
 
-void hk_loop_wait(safetyhook::Context& c) {
-    deliver_loop(static_cast<uint32_t>(c.r9), static_cast<int64_t>(c.rbx), KILN_PACING_KIND_HANDLES, KILN_PACING_LOOP_WAIT);
+void on_loop_wait(const gf::pacing::loopWait::tap_loopWait::Event& ev) {
+    deliver_loop(static_cast<uint32_t>(ev.timeoutMs), static_cast<int64_t>(ev.frameBudget), KILN_PACING_KIND_HANDLES, KILN_PACING_LOOP_WAIT);
 }
 
-void hk_message_wait(safetyhook::Context& c) {
-    deliver_loop(static_cast<uint32_t>(c.r8), static_cast<int64_t>(c.rbx), KILN_PACING_KIND_MESSAGES, KILN_PACING_MESSAGE_WAIT);
+void on_message_wait(const gf::pacing::messageWait::tap_messageWait::Event& ev) {
+    deliver_loop(static_cast<uint32_t>(ev.timeoutMs), static_cast<int64_t>(ev.frameBudget), KILN_PACING_KIND_MESSAGES, KILN_PACING_MESSAGE_WAIT);
 }
 
 // What the loop may be told to wait, when a receiver changed it: a negative value (the game's ns are signed) is garbage and
@@ -149,21 +144,21 @@ uint64_t clamp_wait(uint64_t wait, uint64_t before) {
 kiln::gate::events::Kind g_gate_wait("event:ServerWait", {{"waitNs", KILN_REGISTRY_TYPE_INT}});
 std::atomic<bool> g_gate_ready{false};
 
-void hk_server_wait(safetyhook::Context& c) {
+void on_server_wait(gf::pacing::serverWait::tap_serverWait::ModifyEvent& ev) {
     if (!(g_armed.load(std::memory_order_relaxed) & KILN_PACING_SERVER_WAIT)) return;
     const Receiver* receiver = g_receiver.load(std::memory_order_acquire);
     if (!receiver || !receiver->server) return;
-    const uint64_t before = c.r9;
+    const uint64_t before = ev.waitNs;
     uint64_t wait = before;
     g_server_calls.fetch_add(1, std::memory_order_relaxed);
     receiver->server(&wait, receiver->user);
     if (wait != before) {
-        c.r9 = static_cast<uintptr_t>(clamp_wait(wait, before));
+        ev.waitNs = clamp_wait(wait, before);
         if (g_gate_ready.load(std::memory_order_relaxed)) {
             KilnContentValue v{};
-            v.type = KILN_CV_INT, v.i = static_cast<int64_t>(c.r9), v.f = static_cast<double>(v.i);
-            kiln::gate::events::Dispatch scope(g_gate_wait, &c, sizeof c);
-            g_gate_wait.write(g_owner, 0, v, &c);
+            v.type = KILN_CV_INT, v.i = static_cast<int64_t>(ev.waitNs), v.f = static_cast<double>(v.i);
+            kiln::gate::events::Dispatch scope(g_gate_wait, &ev, sizeof ev);
+            g_gate_wait.write(g_owner, 0, v, &ev);
         }
     }
 }
@@ -178,33 +173,30 @@ void KILN_CALL gate_ready(void*) {
 // rax is the group's own limit, a byte the game loaded from its settings; the cap only lowers it.
 uint64_t capped(uint64_t limit, uint32_t cap) { return cap != 0 && limit > cap ? cap : limit; }
 
-void hk_default_workers(safetyhook::Context& c) {
+void on_default_workers(gf::pacing::defaultWorkers::tap_defaultWorkers::ModifyEvent& ev) {
     g_tasks_started.store(true, std::memory_order_relaxed);
-    c.rax = static_cast<uintptr_t>(capped(c.rax, g_cap_default.load(std::memory_order_relaxed)));
+    ev.workerLimit = capped(ev.workerLimit, g_cap_default.load(std::memory_order_relaxed));
 }
 
-void hk_background_workers(safetyhook::Context& c) {
+void on_background_workers(gf::pacing::backgroundWorkers::tap_backgroundWorkers::ModifyEvent& ev) {
     g_tasks_started.store(true, std::memory_order_relaxed);
-    c.rax = static_cast<uintptr_t>(capped(c.rax, g_cap_background.load(std::memory_order_relaxed)));
+    ev.workerLimit = capped(ev.workerLimit, g_cap_background.load(std::memory_order_relaxed));
 }
-
-using HookFn = void (*)(safetyhook::Context&);
-constexpr HookFn kHooks[kPlaces] = {&hk_loop_wait, &hk_message_wait, &hk_server_wait, &hk_default_workers,
-                                    &hk_background_workers};
 
 // -------------------------------------------------------------------------------------------- installing ----
 
-#ifdef KILN_PACING_HOST_TEST
-bool g_test_refuse = false;
-int g_test_refuse_place = -1;
-int g_test_installs = 0;
-bool put_in(Slot& s, HookFn) {
-    if (g_test_refuse || &s - g_slot == g_test_refuse_place) return false;
-    ++g_test_installs;
-    s.hook = &s;
-    return true;
+gf::Subscription subscribe_tap(Place p) {
+    switch (p) {
+        case kLoop: return gf::pacing::loopWait::tap_loopWait::observe(g_owner, &on_loop_wait, 0, 0, kInfo[p].id);
+        case kMessage: return gf::pacing::messageWait::tap_messageWait::observe(g_owner, &on_message_wait, 0, 0, kInfo[p].id);
+        case kServerWait: return gf::pacing::serverWait::tap_serverWait::modify(g_owner, &on_server_wait, 0, 0, kInfo[p].id);
+        case kDefaultWorkers: return gf::pacing::defaultWorkers::tap_defaultWorkers::modify(g_owner, &on_default_workers, 0, 0, kInfo[p].id);
+        case kBackgroundWorkers: return gf::pacing::backgroundWorkers::tap_backgroundWorkers::modify(g_owner, &on_background_workers, 0, 0, kInfo[p].id);
+        default: return {};
+    }
 }
-#else
+
+#ifndef KILN_PACING_HOST_TEST
 // Where a jump at the start of the site leads, as "jmp to module+0xoffset": another loader's hook that is already there
 // (Enshwick's is a 5-byte jmp to a relay in its own image). Empty when the site holds the game's own instruction.
 std::string foreign_jump(uintptr_t at) {
@@ -240,35 +232,36 @@ std::string foreign_jump(uintptr_t at) {
     else std::snprintf(text, sizeof text, "jmp to %s+0x%llx", name, static_cast<unsigned long long>(target - base));
     return text;
 }
+#endif
 
-// Created enabled, on the live bytes of the moment: if another loader's jump is already at the site, the decoder moves it
-// into this hook's trampoline and both run (docs/kiln/engines/enshwick.md, "Hooks next to Kiln").
-bool put_in(Slot& s, HookFn fn) {
+// Created enabled, on the live bytes of the moment: if another loader's jump is already at the site, kiln.gate.functions'
+// trampoline moves it and both run (docs/kiln/engines/enshwick.md, "Hooks next to Kiln").
+bool put_in(Place p, Slot& s) {
+#ifndef KILN_PACING_HOST_TEST
     const std::string other = foreign_jump(s.at);
-    if (!other.empty()) logf(KILN_LOG_INFO, "%s is already hooked by someone else (%s); this hook chains with it", kInfo[&s - g_slot].symbol, other.c_str());
-    auto* hook = new kiln::MidHook2;
-    if (!hook->install(g_api, g_owner, s.at, fn, kInfo[&s - g_slot].symbol)) {
-        logf(KILN_LOG_WARN, "%s: %s", kInfo[&s - g_slot].symbol, hook->error());
-        delete hook;
+    if (!other.empty()) logf(KILN_LOG_INFO, "%s is already hooked by someone else (%s); this hook chains with it", kInfo[p].id, other.c_str());
+#endif
+    auto sub = subscribe_tap(p);
+    if (!sub) {
+        logf(KILN_LOG_WARN, "%s: subscribe failed (%d)", kInfo[p].id, sub.status());
         return false;
     }
-    s.hook = hook;
+    s.sub = sub.detach();
     return true;
 }
-#endif
 
 // Under g_mu. True when the place's hook is in the game's code.
 bool install(Place p) {
     Slot& s = g_slot[p];
     if (s.hooked) return true;
     if (!s.found || s.refused) return false;
-    if (!put_in(s, kHooks[p])) {
+    if (!put_in(p, s)) {
         s.refused = true;
-        logf(KILN_LOG_WARN, "the hook on %s (%s) was refused; that place stays unpaced", kInfo[p].symbol, kInfo[p].what);
+        logf(KILN_LOG_WARN, "the hook on %s (%s) was refused; that place stays unpaced", kInfo[p].id, kInfo[p].what);
         return false;
     }
     s.hooked = true;
-    logf(KILN_LOG_INFO, "hook on %s (%s) at 0x%llx", kInfo[p].symbol, kInfo[p].what, static_cast<unsigned long long>(s.at));
+    logf(KILN_LOG_INFO, "hook on %s (%s) at 0x%llx", kInfo[p].id, kInfo[p].what, static_cast<unsigned long long>(s.at));
     return true;
 }
 
@@ -373,7 +366,6 @@ void KILN_CALL on_unload(void*) {
     g_receiver.store(nullptr, std::memory_order_release);
 }
 
-bool sym(const char* name, uintptr_t* out) { return g_api->symbol(KilnStr{name, std::strlen(name)}, out) == KILN_OK; }
 bool feat(const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); }
 
 // <config>/kiln-pacing.json, the operator's caps: {"taskWorkers": 4} or {"taskWorkers": {"default": 4, "background": 2}}.
@@ -421,16 +413,23 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (api->abi_version != KILN_ABI_VERSION || api->size < offsetof(KilnApi, side) + sizeof(void*)) return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    gf::bind_from(api);
     g_server = api->side() == KILN_SIDE_SERVER;
     info->id = KilnStr{KILN_PACING_SERVICE, sizeof(KILN_PACING_SERVICE) - 1};
     info->version = KilnStr{"1", 1};
     info->on_unload = &on_unload;
     if (info->size >= offsetof(KilnPluginInfo, on_ready) + sizeof(info->on_ready)) info->on_ready = &gate_ready;
 
+    const uintptr_t addrs[kPlaces] = {
+        gf::pacing::loopWait::tap_loopWait::address(),
+        gf::pacing::messageWait::tap_messageWait::address(),
+        gf::pacing::serverWait::tap_serverWait::address(),
+        gf::pacing::defaultWorkers::tap_defaultWorkers::address(),
+        gf::pacing::backgroundWorkers::tap_backgroundWorkers::address(),
+    };
     for (int p = 0; p < kPlaces; ++p) {
-        uintptr_t at = 0;
-        if (sym(kInfo[p].symbol, &at) && at != 0) {
-            g_slot[p].at = at;
+        if (addrs[p] != 0) {
+            g_slot[p].at = addrs[p];
             g_slot[p].found = true;
         }
     }

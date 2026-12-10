@@ -6,8 +6,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 : "${KILN_OUT:=/tmp/kiln-review-rulesq}"
 mkdir -p "$KILN_OUT/creatures-tests"
 g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections \
-    -fsanitize=address,undefined -I"$here/stubs" -I"$here/../../../core/abi" \
-    "$here/rules_queue_test.cpp" -o "$KILN_OUT/creatures-tests/rules-queue-test"
+    -fsanitize=address,undefined -I"$here/stubs" -I"$here/../../../core/abi" -I"$here/../../../core/src" \
+    -I"$here/../../../core/src/services" -I"$here/../../../third_party" \
+    "$here/rules_queue_test.cpp" "$here/../../../core/src/services/game_functions_core.cpp" \
+    -o "$KILN_OUT/creatures-tests/rules-queue-test"
 "$KILN_OUT/creatures-tests/rules-queue-test"
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -I"$here/stubs" \
     -I"$here/../../../core/abi" "$here/copy_relative_test.cpp" -o "$KILN_OUT/creatures-tests/copy-relative-test"
@@ -19,7 +21,9 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-r
 # PreferTarget (since 0.2.0-dev.32.2): the API, timer and expiry here, every byte through kiln.world's ai.target binder (a fake)
 g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections \
     -fsanitize=address,undefined -fno-sanitize-recover=all -I"$here/stubs" -I"$here/../../../core/abi" \
-    "$here/prefer_test.cpp" -o "$KILN_OUT/creatures-tests/prefer-test"
+    -I"$here/../../../core/src" -I"$here/../../../core/src/services" -I"$here/../../../third_party" \
+    "$here/prefer_test.cpp" "$here/../../../core/src/services/game_functions_core.cpp" \
+    -o "$KILN_OUT/creatures-tests/prefer-test"
 "$KILN_OUT/creatures-tests/prefer-test"
 # The shipped catalog knows the game's newest creatures (0.2.0-dev.32.7, Enshrouded Patch #2: the DLC pet, the new Scavengers)
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all \

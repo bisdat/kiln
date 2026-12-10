@@ -25,14 +25,16 @@
 #include <initializer_list>
 #include <mutex>
 
+#include "game_functions/queries.g.h"
 #include "ground_core.h"
 #include "internal.h"
 #include "kiln_game_enum.hpp"
-#include "kiln_hook.hpp"
 #include "seh.h"
 
 namespace kq {
 namespace {
+
+namespace gf = kiln::gate::functions;
 
 #define KQG_STR(s) KilnStr{s, sizeof(s) - 1}
 constexpr char kBoundsFeature[] = "queries.playable_bounds";
@@ -52,12 +54,8 @@ bool constant(const char* name, int64_t* out) { return g_api->constant(KilnStr{n
 
 // ---- playable_bounds ------------------------------------------------------------------------------------------------
 
-using SetterFn = void* (*)(void* manager, const void* source, void* a, void* b);
-
-uintptr_t g_setter = 0;
 int64_t g_captured_min = -1, g_captured_max = -1;
 BoundsLayout g_bounds;
-kiln::RawHook g_setter_hook;
 const char* g_bounds_off_why = nullptr;  // why it is off from the start (boot, on_ready)
 std::atomic<bool> g_bounds_on{false};    // latched off: never back on in this process
 
@@ -87,10 +85,8 @@ void note_source(const void* source) {
 }
 
 // The scene's reset-box setter: the game's own, then noted.
-void* hk_setter(void* manager, const void* source, void* a, void* b) {
-    void* r = g_setter_hook.original<SetterFn>()(manager, source, a, b);
-    if (source && g_bounds_on.load(std::memory_order_acquire)) note_source(source);
-    return r;
+void on_reset_bounds_after(gf::queries::resetBoundsSet::AfterEvent& ev) {
+    if (ev.source && g_bounds_on.load(std::memory_order_acquire)) note_source(ev.source);
 }
 
 // kiln.types' layout of the setter's source on this build. False: *why says what is missing.
@@ -119,7 +115,6 @@ bool reflect_bounds(const KilnTypesApi* t, const char** why) {
 
 // ---- shroud_sample --------------------------------------------------------------------------------------------------
 
-uintptr_t g_fog_sample = 0;
 FogLayout g_fog;
 uint64_t g_progress_at = 0;
 const char* g_shroud_off_why = nullptr;
@@ -151,7 +146,7 @@ void ground_resolve() {
     g_bounds_on.store(false, std::memory_order_release);
     if (!g_api->feature || !g_api->feature(KQG_STR(kBoundsFeature))) {
         g_bounds_off_why = "the feature did not resolve on this game build";
-    } else if (g_api->symbol(KQG_STR("queries/ResetBoundsSet"), &g_setter) != KILN_OK || !g_setter) {
+    } else if (!gf::queries::resetBoundsSet::is_resolved()) {
         g_bounds_off_why = "the reset-box setter's symbol is missing";
     } else if (!constant("queries/bounds.world_min", &g_captured_min) || !constant("queries/bounds.world_max", &g_captured_max)) {
         g_bounds_off_why = "a constant of queries.playable_bounds is missing";
@@ -162,7 +157,7 @@ void ground_resolve() {
     g_shroud_on.store(false, std::memory_order_release);
     if (!g_api->feature || !g_api->feature(KQG_STR(kShroudFeature))) {
         g_shroud_off_why = "the feature did not resolve on this game build";
-    } else if (g_api->symbol(KQG_STR("queries/FogSample"), &g_fog_sample) != KILN_OK || !g_fog_sample) {
+    } else if (!gf::queries::fogSample::is_resolved()) {
         g_shroud_off_why = "the shroud sampler's symbol is missing";
     } else if (!constant("queries/fog.world", &g_fog.world) || !constant("queries/fog.mapping", &g_fog.mapping) ||
                !constant("queries/fog.weights", &g_fog.weights) || !constant("queries/fog.out_tail", &g_fog.tail)) {
@@ -187,13 +182,15 @@ void ground_ready() {
             report(kBoundsFeature, KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, why);
         } else {
             g_bounds_on.store(true, std::memory_order_release);  // before the hook: a set right after it is noted
-            if (!g_setter_hook.install(g_api, g_owner, g_setter, reinterpret_cast<void*>(&hk_setter), "queries/ResetBoundsSet")) {
+            gf::Subscription sub = gf::queries::resetBoundsSet::after(g_owner, &on_reset_bounds_after, 0, 0, "queries/ResetBoundsSet");
+            if (!sub) {
                 g_bounds_on.store(false, std::memory_order_release);
                 g_bounds_off_why = "the reset-box setter's hook did not go in";
-                logf(KILN_LOG_ERROR, "queries: queries/ResetBoundsSet: %s; playable_bounds is unavailable",
-                     g_setter_hook.error() ? g_setter_hook.error() : "not hooked");
+                logf(KILN_LOG_ERROR, "queries: queries/ResetBoundsSet: refused (%d); playable_bounds is unavailable",
+                     static_cast<int>(sub.status()));
                 report(kBoundsFeature, KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, g_bounds_off_why);
             } else {
+                (void)sub.detach();
                 logf(KILN_LOG_INFO, "queries: playable_bounds on (box 0 copied from the reset-box setter's source; worldMin +%llu, worldMax +%llu)",
                      static_cast<unsigned long long>(g_bounds.world_min), static_cast<unsigned long long>(g_bounds.world_max));
             }
@@ -277,8 +274,9 @@ KilnResult KILN_CALL t_shroud_sample(KilnOwner owner, const KilnQueryShroudReque
     if (!frame_charge(owner, 1)) return refuse(out, KQG_STR("FrameBudget"));
     alignas(16) unsigned char answer[kFogAnswerBytes] = {};
     alignas(16) const int64_t position[3] = {water_fixed(req->at.x), water_fixed(req->at.y), water_fixed(req->at.z)};
-    unsigned long code = 0;
-    if (!seh_fog(g_fog_sample, answer, reinterpret_cast<const void*>(query), position, &code)) {
+    const auto res = gf::queries::fogSample::call(g_owner, answer, reinterpret_cast<const void*>(query), position);
+    if (!res.ok()) {
+        const unsigned long code = res.status == KILN_GF_ERR_FAULTED ? 0xC0000005ul : static_cast<unsigned long>(res.status);
         char why[96];
         std::snprintf(why, sizeof why, "the game's shroud sampler faulted (0x%08lx)", code);
         shroud_off(why);

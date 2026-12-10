@@ -3,6 +3,8 @@
 #include "internal.h"
 #include "block_runtime.h"
 #include "block_ops.h"
+#include "game_functions/build.g.h"
+#include "game_functions/tools.g.h"
 #include "services/kiln_caps.h"
 #include <map>
 #include <limits>
@@ -13,11 +15,8 @@
 
 namespace kb {
 namespace {
-uintptr_t building_config=0,terrain_config=0;
 int64_t hardness_offset=-1,health_offset=-1;
 bool metadata_on=false,provenance_on=false,provenance_faulted=false;
-BlockBaseFunctions base_functions;
-uintptr_t damage_get_fn=0,damage_add_fn=0;
 bool damage_on=false,damage_faulted=false,clock_valid=false;
 int64_t now_ns=0;uint32_t clock_tick=0;uint64_t damage_session=0;
 uintptr_t damage_world=0;
@@ -56,7 +55,7 @@ int32_t provenance(void* p,const int32_t* c,KilnVoxel current) {
     auto it=ctx.baked.find(brick);
     if(it==ctx.baked.end()) {
         std::pair<bool,std::array<KilnVoxel,512>> copy{};
-        const int rc=block_base_brick(base_functions,ctx.editor,brick.data(),copy.second.data());
+        const int rc=block_base_brick(ctx.editor,brick.data(),copy.second.data(),g_owner);
         if(rc<0) {
             provenance_faulted=true;F.write=false;
             set_detail("baked-world read faulted; restart required before further world edits");return -1;
@@ -93,14 +92,14 @@ KilnResult write(void*,const KilnBuildWrite* q,KilnBuildResult* r) {
 }
 bool metadata(void* p,uint8_t material,int32_t* h,int32_t* hp) {
     const auto* c=static_cast<const Context*>(p);
-    return c->registry && block_config_read(material>=128?building_config:terrain_config,c->registry,
-        material>=128?static_cast<uint8_t>(material-128):material,hardness_offset,health_offset,h,hp);
+    return c->registry && block_config_read(material>=128,c->registry,
+        material>=128?static_cast<uint8_t>(material-128):material,hardness_offset,health_offset,h,hp,g_owner);
 }
 bool drop_info(void* p,uint8_t material,uint32_t* item,int32_t* rate) {
     const auto& c=*static_cast<const Context*>(p);uint8_t guid[16]{};
     const auto& fields=material>=128?loot_layout.building:loot_layout.terrain;
-    if(!block_drop_read(material>=128?building_config:terrain_config,c.registry,
-        material>=128?static_cast<uint8_t>(material-128):material,fields,guid,rate))return false;
+    if(!block_drop_read(material>=128,c.registry,
+        material>=128?static_cast<uint8_t>(material-128):material,fields,guid,rate,g_owner))return false;
     bool nonzero=false;for(auto b:guid)nonzero|=b!=0;
     *item=nonzero?fnv1a(std::string_view(reinterpret_cast<const char*>(guid),sizeof guid)):0;
     if(!*item || !*rate)return true;
@@ -122,7 +121,7 @@ bool damage_get(void* p,const int32_t* c,uint8_t material,uint8_t* out) {
     if(material<128){*out=terrain_damage.get(now_ns,{c[0],c[1],c[2]},material);return true;}
     const auto& ctx=*static_cast<Context*>(p);
     if(!ctx.damage_store || !damage_on || c[0]<0 || c[1]<0 || c[2]<0)return false;
-    if(block_damage_read(damage_get_fn,ctx.damage_store,c,out))return true;
+    if(block_damage_read(ctx.damage_store,c,out,g_owner))return true;
     damage_faulted=true;F.write=false;set_detail("building damage read faulted; restart required");return false;
 }
 uint32_t damage_add(void* p,const int32_t* c,uint8_t material,uint8_t amount,double expiry,uint8_t* out) {
@@ -134,7 +133,7 @@ uint32_t damage_add(void* p,const int32_t* c,uint8_t material,uint8_t amount,dou
     }
     const auto& ctx=*static_cast<Context*>(p);
     if(!ctx.damage_store || !damage_on || c[0]<0 || c[1]<0 || c[2]<0)return KILN_BUILD_BLOCK_FAULTED;
-    if(block_damage_apply(damage_add_fn,ctx.damage_store,now_ns,clock_tick,c,amount,out))return KILN_BUILD_BLOCK_NONE;
+    if(block_damage_apply(ctx.damage_store,now_ns,clock_tick,c,amount,out,g_owner))return KILN_BUILD_BLOCK_NONE;
     damage_faulted=true;F.write=false;set_detail("building damage mutation faulted; restart required");return KILN_BUILD_BLOCK_FAULTED;
 }
 KilnResult prepare(blocks::Source& src,Context& c,uint32_t& why) {
@@ -206,23 +205,23 @@ void block_tick(const KilnTickInfo* tick) {
     now_ns=tick->clock_period*static_cast<int64_t>(tick->clock);clock_tick=tick->clock;clock_valid=true;
 }
 void block_ready() {
+    namespace gf=kiln::gate::functions;
     cap_reports={};
-    auto symbol=[&](const char* n,uintptr_t& p){return g_api->symbol(kstr(n),&p)==KILN_OK && p;};
     auto constant=[&](const char* n,int64_t& v){return g_api->constant(kstr(n),&v)==KILN_OK;};
-    metadata_on=g_api->feature(kstr("build.block_metadata")) && symbol("build/BuildingConfigFind",building_config) &&
-        symbol("tools/TerrainConfigLookup",terrain_config) && constant("build/block_config.hardness",hardness_offset) &&
+    metadata_on=g_api->feature(kstr("build.block_metadata")) && gf::build::buildingConfigFind::is_resolved() &&
+        gf::tools::terrainConfigLookup::is_resolved() && constant("build/block_config.hardness",hardness_offset) &&
         constant("build/block_config.health",health_offset) && hardness_offset==0x14 && health_offset==0x1c;
-    provenance_on=g_api->feature(kstr("build.block_provenance")) && symbol("build/BaseColumnAcquire",base_functions.acquire) &&
-        symbol("build/BaseColumnSeekBrick",base_functions.seek) && symbol("build/BaseBrickDecode",base_functions.decode) &&
-        symbol("build/BaseColumnRelease",base_functions.release);
+    provenance_on=g_api->feature(kstr("build.block_provenance")) && gf::build::baseColumnAcquire::is_resolved() &&
+        gf::build::baseColumnSeekBrick::is_resolved() && gf::build::baseBrickDecode::is_resolved() &&
+        gf::build::baseColumnRelease::is_resolved();
     for(const auto& entry:std::initializer_list<std::pair<const char*,int64_t>>{
         {"handle_size",0xa0},{"ready",0x90},{"data",0x20},{"loader",0x10},{"id",0x18},{"lock",0},{"lock_mode",8},
         {"seek",0x30},{"uniform",0x80},{"material",0x68},{"fill",0x70},{"compressed",0x50},{"end",0x60},{"size",0x88},{"decode_count",512}}) {
         int64_t actual=-1;std::string name="build/base_column.";name+=entry.first;
         provenance_on=constant(name.c_str(),actual) && actual==entry.second && provenance_on;
     }
-    damage_on=g_api->feature(kstr("build.block_damage")) && symbol("build/VoxelDamageGet",damage_get_fn) &&
-        symbol("build/VoxelDamageAdd",damage_add_fn);
+    damage_on=g_api->feature(kstr("build.block_damage")) && gf::build::voxelDamageGet::is_resolved() &&
+        gf::build::voxelDamageAdd::is_resolved();
     resolve_drops();
     settings=static_cast<const KilnSettingsApi*>(g_api->service(kstr(KILN_SETTINGS_SERVICE),1));
     if(!settings || settings->header.size<offsetof(KilnSettingsApi,get)+sizeof(void*) || !settings->get || !settings->find)settings=nullptr;

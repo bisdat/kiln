@@ -27,11 +27,10 @@
 #include <mutex>
 
 #include "engine.h"
+#include "game_functions/items.g.h"
 #include "instances.h"
-#include "kiln_hook.hpp"
 #include "scale_logic.h"
 #include "services/kiln_caps.h"
-#include "services/kiln_hooks.h"
 #include "services/kiln_types.h"
 
 namespace kitems {
@@ -39,6 +38,8 @@ void items_log(int level, const char* fmt, ...);
 uintptr_t items_server_world();
 
 namespace {
+
+namespace gf = kiln::gate::functions;
 
 #define LOGI(...) items_log(KILN_LOG_INFO, __VA_ARGS__)
 #define LOGW(...) items_log(KILN_LOG_WARN, __VA_ARGS__)
@@ -64,13 +65,9 @@ struct Kind {
 };
 Kind g_power, g_armor;
 
-uintptr_t g_power_fn = 0, g_armor_base = 0, g_armor_end = 0;
 int64_t g_power_off = 0;     // the entry's power (captured: mov [rsi+d8], eax)
 int64_t g_armor_pide = 0;    // the piece's pide on the slot function's stack (captured: mov r9d, [rsp+d8])
 constexpr int64_t kEntryPide = 0x0C;  // the entry starts with the ItemInstanceInfo it copies; pide at +0x0c (checked)
-
-kiln::RawHook h_power;
-kiln::MidHook2 h_armor_base, h_armor_end;
 
 std::atomic<uint64_t> g_powered{0}, g_armored{0}, g_faults{0};
 uint64_t g_epoch = 0;  // the stamp table's epoch the entries were set under (g_mu)
@@ -105,39 +102,48 @@ void switch_off(Kind& k, const char* feature, const char* why) {
 }
 
 // The storage the job runs on is the server world's (never a game client's own world).
-bool server_job(void* const* job_ref) {
-    if (!job_ref || !E.job_storage || !E.world_storage) return false;
+bool server_job(void* const* job_ref, bool* faulted) {
+    if (!job_ref || !E.world_storage) return false;
     void* job = *job_ref;
     if (!job) return false;
     const uintptr_t world = items_server_world();
-    return world && reinterpret_cast<uintptr_t>(E.job_storage(job)) == world + static_cast<uintptr_t>(E.world_storage);
+    if (!world) return false;
+    const auto r = gf::items::jobStorage::call(g_owner, job);
+    if (r.status == KILN_GF_ERR_FAULTED) {
+        if (faulted) *faulted = true;
+        return false;
+    }
+    return r.ok() && reinterpret_cast<uintptr_t>(r.value) == world + static_cast<uintptr_t>(E.world_storage);
 }
 
 // ---- power ----
-using PowerFn = uint64_t(__fastcall*)(uint8_t* entry, const uint8_t* info, void* ctx, void* const* job_ref);
-
 bool scale_power(uint8_t* entry, void* const* job_ref) {
+    bool gf_faulted = false;
+    bool seh_ok = false;
     __try {
         const int32_t power = rd<int32_t>(entry, g_power_off);
-        if (power <= 0) return true;
-        const float s = g_table.power(rd<uint32_t>(entry, kEntryPide));
-        if (s == 1.0f || !server_job(job_ref)) return true;
-        const int32_t scaled = scale::apply(power, s);
-        std::memcpy(entry + g_power_off, &scaled, 4);
-        g_powered.fetch_add(1, std::memory_order_relaxed);
-        return true;
+        if (power > 0) {
+            const float s = g_table.power(rd<uint32_t>(entry, kEntryPide));
+            if (s != 1.0f && server_job(job_ref, &gf_faulted)) {
+                const int32_t scaled = scale::apply(power, s);
+                std::memcpy(entry + g_power_off, &scaled, 4);
+                g_powered.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+        seh_ok = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
+        seh_ok = false;
     }
+    return seh_ok && !gf_faulted;
 }
 
-uint64_t __fastcall hk_power(uint8_t* entry, const uint8_t* info, void* ctx, void* const* job_ref) {
-    const uint64_t rv = h_power.original<PowerFn>()(entry, info, ctx, job_ref);
+void on_power_after(gf::items::itemPower::AfterEvent& ev) {
+    auto* entry = static_cast<uint8_t*>(ev.entry);
+    auto* job_ref = static_cast<void* const*>(ev.jobRef);
     if (entry && g_table.live() != 0 && !g_power.off.load(std::memory_order_relaxed) && !scale_power(entry, job_ref)) {
         g_faults.fetch_add(1, std::memory_order_relaxed);
         switch_off(g_power, kPowerFeature, "a fault while scaling an item's power (the game's power stood)");
     }
-    return rv;
 }
 
 // ---- armour ----
@@ -148,28 +154,36 @@ struct ArmorFrame {
 };
 thread_local ArmorFrame t_armor;
 
-bool armor_base(KilnRegisters& c) {
+bool armor_base(const void* stack_ptr, void* const* job_ref, void* armor_values) {
+    bool gf_faulted = false;
+    bool seh_ok = false;
     __try {
         t_armor.values = nullptr;
-        const uint32_t pide = rd<uint32_t>(reinterpret_cast<const void*>(c.rsp), g_armor_pide);
+        const uint32_t pide = rd<uint32_t>(stack_ptr, g_armor_pide);
         const float s = g_table.armor(pide);
-        if (s == 1.0f || !c.r15 || !server_job(reinterpret_cast<void* const*>(c.r14))) return true;
-        auto* values = reinterpret_cast<int32_t*>(c.r15);
-        std::memcpy(t_armor.before, values, sizeof t_armor.before);
-        t_armor.scale = s;
-        t_armor.values = values;
-        return true;
+        if (s != 1.0f && armor_values && server_job(job_ref, &gf_faulted)) {
+            auto* values = static_cast<int32_t*>(armor_values);
+            std::memcpy(t_armor.before, values, sizeof t_armor.before);
+            t_armor.scale = s;
+            t_armor.values = values;
+        }
+        seh_ok = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        t_armor.values = nullptr;
+        seh_ok = false;
+    }
+    if (!seh_ok || gf_faulted) {
         t_armor.values = nullptr;
         return false;
     }
+    return true;
 }
 
-bool armor_end(KilnRegisters& c) {
+bool armor_end(void* armor_values) {
     __try {
         int32_t* values = t_armor.values;
         t_armor.values = nullptr;
-        if (!values || reinterpret_cast<uintptr_t>(values) != c.r15) return true;  // not this call's piece
+        if (!values || values != armor_values) return true;  // not this call's piece
         scale::apply_armor(values, t_armor.before, kArmorValues, t_armor.scale);
         g_armored.fetch_add(1, std::memory_order_relaxed);
         return true;
@@ -178,20 +192,20 @@ bool armor_end(KilnRegisters& c) {
     }
 }
 
-void hk_armor_base(KilnRegisters& c) {
+void on_armor_base(const gf::items::armorSlot::tap_armorSlotBase::Event& ev) {
     if (g_table.live() == 0 || g_armor.off.load(std::memory_order_relaxed)) {
         t_armor.values = nullptr;
         return;
     }
-    if (!armor_base(c)) {
+    if (!armor_base(ev.stackPtr, static_cast<void* const*>(ev.jobRef), ev.armorValues)) {
         g_faults.fetch_add(1, std::memory_order_relaxed);
         switch_off(g_armor, kArmorFeature, "a fault while reading an armour piece (the game's armour stood)");
     }
 }
 
-void hk_armor_end(KilnRegisters& c) {
+void on_armor_end(const gf::items::armorSlot::tap_armorSlotEnd::Event& ev) {
     if (!t_armor.values) return;
-    if (!armor_end(c)) {
+    if (!armor_end(ev.armorValues)) {
         g_faults.fetch_add(1, std::memory_order_relaxed);
         switch_off(g_armor, kArmorFeature, "a fault while scaling an armour piece (the game's armour stood)");
     }
@@ -274,17 +288,22 @@ bool ensure_hooked(Kind& k, bool power) {
         }
         k.layout = true;
     }
-    bool ok;
+    bool ok = false;
     if (power) {
-        ok = h_power.install(g_api, g_owner, g_power_fn, reinterpret_cast<void*>(&hk_power), "items/ItemPower");
-        if (!ok) set_why(k, "items/ItemPower could not be hooked: %s", h_power.error() ? h_power.error() : "?");
+        auto sub = gf::items::itemPower::after(g_owner, &on_power_after, 0, 0, "items/ItemPower");
+        ok = sub.ok();
+        if (ok) sub.detach();
+        else set_why(k, "items/ItemPower could not be hooked");
     } else {
-        ok = h_armor_end.install(g_api, g_owner, g_armor_end, &hk_armor_end, "items/ArmorSlotEnd") &&
-             h_armor_base.install(g_api, g_owner, g_armor_base, &hk_armor_base, "items/ArmorSlotBase");
-        if (!ok) {
-            set_why(k, "the armour mid hooks could not be installed: %s",
-                    h_armor_end.error() ? h_armor_end.error() : h_armor_base.error() ? h_armor_base.error() : "?");
-            h_armor_end.revoke();  // a lone end hook does nothing (no frame is ever recorded), but take it out
+        auto sub_end = gf::items::armorSlot::tap_armorSlotEnd::observe(g_owner, &on_armor_end, 0, 0, "items/ArmorSlotEnd");
+        auto sub_base = sub_end.ok() ? gf::items::armorSlot::tap_armorSlotBase::observe(g_owner, &on_armor_base, 0, 0, "items/ArmorSlotBase")
+                                     : gf::Subscription{};
+        ok = sub_end.ok() && sub_base.ok();
+        if (ok) {
+            sub_end.detach();
+            sub_base.detach();
+        } else {
+            set_why(k, "the armour mid hooks could not be installed");
         }
     }
     if (!ok) {
@@ -304,13 +323,12 @@ bool ensure_hooked(Kind& k, bool power) {
 void scale_resolve(const KilnApi* api, KilnOwner owner) {
     g_api = api;
     g_owner = owner;
-    auto sym = [api](const char* n, uintptr_t* out) { return api->symbol(str(n), out) == KILN_OK && *out; };
     auto cst = [api](const char* n, int64_t* out) { return api->constant(str(n), out) == KILN_OK; };
     std::lock_guard lock(g_mu);
-    const bool world = E.job_storage && E.world_storage > 0 && E.instances_ok;
+    const bool world = gf::items::jobStorage::is_resolved() && E.world_storage > 0 && E.instances_ok;
     if (!api->feature(str(kPowerFeature))) {
         set_why(g_power, "the sigdb feature items.gear.power is off on this build");
-    } else if (!world || !sym("items/ItemPower", &g_power_fn) || !cst("items/ItemPower.power", &g_power_off) ||
+    } else if (!world || !gf::items::itemPower::is_resolved() || !cst("items/ItemPower.power", &g_power_off) ||
                g_power_off <= kEntryPide || g_power_off > 0x7C) {
         set_why(g_power, "items.gear.power needs item instances, the job's storage and the entry's power offset");
         lower(kPowerFeature, KILN_CAP_REASON_SYMBOL_MISSING, g_power.why);
@@ -319,8 +337,9 @@ void scale_resolve(const KilnApi* api, KilnOwner owner) {
     }
     if (!api->feature(str(kArmorFeature))) {
         set_why(g_armor, "the sigdb feature items.gear.armor is off on this build");
-    } else if (!world || !sym("items/ArmorSlotBase", &g_armor_base) || !sym("items/ArmorSlotEnd", &g_armor_end) ||
-               !cst("items/ArmorSlot.pide", &g_armor_pide) || g_armor_pide <= 0 || g_armor_pide > 0x88) {
+    } else if (!world || !gf::items::armorSlot::tap_armorSlotBase::is_resolved() ||
+               !gf::items::armorSlot::tap_armorSlotEnd::is_resolved() || !cst("items/ArmorSlot.pide", &g_armor_pide) ||
+               g_armor_pide <= 0 || g_armor_pide > 0x88) {
         set_why(g_armor, "items.gear.armor needs item instances, the job's storage and the piece's pide offset");
         lower(kArmorFeature, KILN_CAP_REASON_SYMBOL_MISSING, g_armor.why);
     } else {

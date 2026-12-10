@@ -6,8 +6,10 @@
 #include <cassert>
 #include <cstdarg>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <vector>
+#include "services/game_functions_core.h"
 #include "../../world/kiln_world_aitarget_internal.h"  // the binder's table this test fakes
 #include "../rules.cpp"
 
@@ -29,12 +31,10 @@ struct Call {
 std::vector<Call> calls;
 KilnResult ready_rc = KILN_OK, prefer_rc = KILN_OK;
 KilnWorldAiTargetInternalApi target_table{};
-KilnHooksApi hooks{};
+std::unique_ptr<kiln::gate::GameFunctionsCore> g_gf;
 KilnWorldEventFn world_event = nullptr;
 std::vector<std::string> logs;
 }  // namespace
-
-extern "C" const char* __lsan_default_suppressions() { return "leak:kiln::RawHook::install\n"; }
 
 namespace kcr {
 const KilnApi* g_api = nullptr;
@@ -224,12 +224,19 @@ int main() {
     KilnApi api{};
     api.size = sizeof api;
     api.feature = [](KilnStr) { return true; };
-    api.symbol = [](KilnStr, uintptr_t* out) -> KilnResult { return *out = 0x2000, KILN_OK; };
-    hooks.header = {sizeof hooks, KILN_HOOKS_VERSION};
-    hooks.mid2 = [](KilnOwner, uintptr_t, const KilnHookOrder*, KilnMidFn, void*, KilnHandle* out) -> KilnResult {
-        return *out = 1, KILN_OK;
+    kiln::gate::GameFunctionsEnv env{};
+    env.side = KILN_SIDE_SERVER;
+    env.resolve_symbol = [](void*, std::string_view, uintptr_t* out) -> bool {
+        *out = 0x2000;
+        return true;
     };
-    hooks.revoke = [](KilnHandle) -> KilnResult { return KILN_OK; };
+    env.install_entry_hook = [](void*, uint32_t, uintptr_t, uint32_t, uint32_t, bool, KilnTypedFn, void*,
+                                KilnHandle* out) -> KilnResult {
+        *out = 1;
+        return KILN_OK;
+    };
+    g_gf = std::make_unique<kiln::gate::GameFunctionsCore>(env);
+    kiln::gate::functions::bind(g_gf->table());
     target_table.header = {sizeof target_table, KILN_WORLD_AITARGET_INTERNAL_VERSION};
     target_table.ready = [](char* why, size_t cap) {
         if (why && cap) std::snprintf(why, cap, "%s", ready_rc == KILN_OK ? "" : "test: both target components must be READY");
@@ -246,7 +253,8 @@ int main() {
     api.service = [](KilnStr name, uint32_t) -> const void* {
         const std::string n(name.ptr, name.len);
         if (n == KILN_WORLD_AITARGET_INTERNAL_SERVICE) return &target_table;
-        return &hooks;
+        if (n == KILN_GATE_FUNCTIONS_SERVICE && g_gf) return g_gf->table();
+        return nullptr;
     };
     api.subscribe_world = [](KilnOwner, KilnWorldEventFn fn, void*, KilnHandle*) -> KilnResult {
         world_event = fn;
@@ -261,6 +269,9 @@ int main() {
     test_prefer_explicit_release();
     test_prefer_owner_release();
     test_prefer_world_change();
+    kcr::rules_lifetime_unload(nullptr);
+    kiln::gate::functions::bind(nullptr);
+    g_gf.reset();
     std::printf("creatures prefer: %d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;
 }

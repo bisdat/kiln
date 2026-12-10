@@ -25,14 +25,21 @@
 #include <mutex>
 
 #include "creative.h"
-#include "kiln_hook.hpp"
+#include "game_functions/rules.g.h"
 #include "services/kiln_caps.h"
 
 namespace kiln_rules_noclip {
 namespace {
 
+namespace gf = kiln::gate::functions;
+namespace ResolveFn = gf::rules::resolveActorCollider;
+
 const KilnApi* g_api = nullptr;
-kiln::RawHook h_resolve;
+struct Subs {
+    gf::Subscription before;
+    gf::Subscription after;
+};
+Subs& g_subs = *new Subs();
 
 void logf(int level, const char* fmt, ...) {
     char b[512];
@@ -94,7 +101,11 @@ uint8_t* decide(void* ctx, uint8_t* slots) {
     auto* collider = *reinterpret_cast<uint8_t**>(slots + L.collider);
     if (!dyn || !collider) return nullptr;
     uint32_t e = 0;
-    if (!kiln_rules_flight::noclip_flight(ctx, dyn, &e)) return nullptr;
+    bool faulted = false;
+    if (!kiln_rules_flight::noclip_flight(ctx, dyn, &e, &faulted)) {
+        if (faulted) S.faults.fetch_add(1, std::memory_order_relaxed);
+        return nullptr;
+    }
     mark(e);
     return collider + L.enabled;
 }
@@ -108,51 +119,43 @@ uint8_t* decide_guarded(void* ctx, uint8_t* slots) {
     return nullptr;
 }
 
-// The game's step with the switch held off, and the switch put back however the call ends: by returning, or by an
-// exception passing through (the game's own fault, or a later link of the hook chain). The exception goes on to
-// whoever handles it; the byte is never left at 0 behind it.
-void step_without_collision(uint8_t* enabled, void* ctx, void* iter, void* frame, void* platform, void* a5, uint8_t* slots,
-                            void* a7, void* a8, void* a9) {
-    // This program has the entity's MovementCollider for writing, so no other thread reads it during the call.
-    const uint8_t was = *enabled;
-    *enabled = 0;
-#ifdef KILN_RULES_HOST_TEST
-    // the host tests stand C++ exceptions in for SEH (tests/stubs/windows.h): the same cleanup, then on with it
-    try {
-        h_resolve.call<void>(ctx, iter, frame, platform, a5, slots, a7, a8, a9);
-    } catch (...) {
-        *enabled = was;
-        throw;
-    }
-    *enabled = was;
-#else
-    __try {
-        h_resolve.call<void>(ctx, iter, frame, platform, a5, slots, a7, a8, a9);
-    } __finally {
-        *enabled = was;
-    }
-#endif
-}
+struct ResolveFrame {
+    void* write_slots = nullptr;
+    uint8_t* enabled = nullptr;
+    uint8_t was = 0;
+};
+constexpr int kResolveDepth = 8;
+thread_local ResolveFrame t_resolve_stack[kResolveDepth];
+thread_local int t_resolve_depth = 0;
 
 // resolve_actor_collider's per-entity step: (ctx, iterator, the entity's InertialFrame, its platform's, then four
-// pointers into the iterator and a null).
-void __fastcall hk_resolve(void* ctx, void* iter, void* frame, void* platform, void* a5, uint8_t* slots, void* a7, void* a8,
-                           void* a9) {
-    uint8_t* enabled = ctx && slots ? decide_guarded(ctx, slots) : nullptr;
-    if (!enabled) {
-        h_resolve.call<void>(ctx, iter, frame, platform, a5, slots, a7, a8, a9);
-        return;
-    }
-    step_without_collision(enabled, ctx, iter, frame, platform, a5, slots, a7, a8, a9);
+// pointers into the iterator and a null). Holds MovementCollider.isEnabled at 0 over the call and puts it back in after.
+void hk_resolve_before(ResolveFn::BeforeEvent& ev) {
+    if (t_resolve_depth >= kResolveDepth) return;
+    auto* slots = static_cast<uint8_t*>(ev.writeSlots);
+    uint8_t* enabled = ev.ctx && slots ? decide_guarded(ev.ctx, slots) : nullptr;
+    if (!enabled) return;
+    // This program has the entity's MovementCollider for writing, so no other thread reads it during the call.
+    ResolveFrame& f = t_resolve_stack[t_resolve_depth];
+    f.write_slots = ev.writeSlots;
+    f.was = *enabled;
+    *enabled = 0;
+    f.enabled = enabled;
+    ++t_resolve_depth;
 }
 
-template <typename F>
-bool sym(const char* name, F* out) {
-    uintptr_t a = 0;
-    if (g_api->symbol(KilnStr{name, std::strlen(name)}, &a) != KILN_OK || !a) return false;
-    *out = reinterpret_cast<F>(a);
-    return true;
+void hk_resolve_after(ResolveFn::AfterEvent& ev) {
+    if (t_resolve_depth <= 0) return;
+    ResolveFrame& f = t_resolve_stack[t_resolve_depth - 1];
+    if (f.write_slots != ev.writeSlots) return;
+    --t_resolve_depth;
+    if (f.enabled) {
+        *f.enabled = f.was;
+        f.enabled = nullptr;
+    }
+    f.write_slots = nullptr;
 }
+
 bool cst(const char* name, int64_t* out) { return g_api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK; }
 bool feat(const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); }
 
@@ -179,11 +182,14 @@ void tick() { g_tick.fetch_add(1, std::memory_order_relaxed); }
 
 uint32_t install(const KilnApi* api, KilnOwner owner, bool flight, std::string& off) {
     g_api = api;
+    if (!gf::bound() && api) gf::bind_from(api);
+    g_subs.before.reset();
+    g_subs.after.reset();
     auto note = [&off](const char* why) { off += off.empty() ? why : std::string(", ") + why; };
     // rules.noclip also holds the branch the step takes with the switch off and that exit's bytes (sigdb): the
     // feature is on only where "off" means "clear the results and return".
-    uintptr_t step = 0;
-    if (!(feat("rules.noclip") && sym("rules/ResolveActorCollider", &step) && cst("rules/resolve.collider", &L.collider) &&
+    const uintptr_t step = ResolveFn::address();
+    if (!(feat("rules.noclip") && step && cst("rules/resolve.collider", &L.collider) &&
           cst("rules/resolve.dynloco", &L.dynloco) && cst("rules/collider.enabled", &L.enabled))) {
         note("NoClip (rules.noclip)");
         return 0;
@@ -204,8 +210,11 @@ uint32_t install(const KilnApi* api, KilnOwner owner, bool flight, std::string& 
               "character flight's hooks are off here (rules.flight, or Creative Mode runs): NoClip flies with them");
         return 0;
     }
-    h_resolve.install(api, owner, step, reinterpret_cast<void*>(&hk_resolve), "rules/ResolveActorCollider");
-    if (!h_resolve) {
+    g_subs.after = ResolveFn::after(owner, &hk_resolve_after, 0, 0, "rules/ResolveActorCollider");
+    if (g_subs.after) g_subs.before = ResolveFn::before(owner, &hk_resolve_before, 0, 0, "rules/ResolveActorCollider");
+    if (!g_subs.before || !g_subs.after) {
+        g_subs.before.reset();
+        g_subs.after.reset();
         logf(KILN_LOG_ERROR, "NoClip: hooking the collision step failed; it stays off");
         note("NoClip (hook failed)");
         lower(owner, KILN_CAP_REASON_FAULTED, "the hook on the collision step could not be installed");
@@ -218,7 +227,7 @@ uint32_t install(const KilnApi* api, KilnOwner owner, bool flight, std::string& 
 
 KilnResult KILN_CALL state(KilnEntity entity, KilnRulesNoClip* out) {
     if (!out || out->size < 8) return KILN_ERR_INVALID_ARGUMENT;
-    if (!h_resolve) return KILN_ERR_UNAVAILABLE;
+    if (!g_subs.before || !g_subs.after) return KILN_ERR_UNAVAILABLE;
     KilnRulesNoClip v{};
     v.total = S.total.load();
     v.faults = S.faults.load();

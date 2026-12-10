@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <shared_mutex>
 
+#include "game_functions/items.g.h"
 #include "internal.h"
 #include "services/kiln_spawn.h"
 
@@ -199,7 +200,8 @@ void catalog_check_engine() {
                     g_api->constant(kstr("spawn/registry.template_map_cap"), &tcap) == KILN_OK &&
                     g_api->constant(kstr("spawn/registry.template_map_values"), &tvals) == KILN_OK &&
                     g_api->constant(kstr("spawn/registry.component_map"), &cmap) == KILN_OK &&
-                    g_api->constant(kstr("spawn/template.components"), &tcomps) == KILN_OK && fn.component_map_find;
+                    g_api->constant(kstr("spawn/template.components"), &tcomps) == KILN_OK &&
+                    kiln::gate::functions::items::componentMapFind::is_resolved();
     const uintptr_t w = world();
     if (!ok || !w) {
         if (first)

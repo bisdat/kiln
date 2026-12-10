@@ -4,8 +4,13 @@
 #include <windows.h>
 
 #include "engine.h"
+#include "game_functions/abilities.g.h"
+#include "game_functions/combat.g.h"
+#include "game_functions/items.g.h"
+#include "game_functions/world.g.h"
 
 namespace kab {
+namespace gf = kiln::gate::functions;
 
 Engine E;
 
@@ -30,28 +35,31 @@ bool write_bytes(void* dst, const void* src, size_t n) {
 }
 
 const uint8_t* get_program(uintptr_t program_registry, uint32_t id) {
-    if (!program_registry || !E.get_program || !id) return nullptr;
+    if (!program_registry || !E.has_get_program || !id) return nullptr;
     __try {
-        return E.get_program(program_registry, id);
+        auto r = gf::abilities::getProgram::call(E.owner, reinterpret_cast<void*>(program_registry), id);
+        return r.ok() ? static_cast<const uint8_t*>(r.value) : nullptr;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return nullptr;
     }
 }
 
 uint8_t* instance(uintptr_t system, uint32_t impact_id) {
-    if (!system || !E.instance_lookup || !impact_id) return nullptr;
+    if (!system || !E.has_instance_lookup || !impact_id) return nullptr;
     __try {
-        return E.instance_lookup(system, impact_id);
+        auto r = gf::abilities::instanceLookup::call(E.owner, reinterpret_cast<void*>(system), impact_id);
+        return r.ok() ? static_cast<uint8_t*>(r.value) : nullptr;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return nullptr;
     }
 }
 
 void* component(uintptr_t world, uint32_t hash, uint32_t entity, uint64_t* size) {
-    if (!world || !E.get_component || !entity) return nullptr;
+    if (!world || !E.has_get_component || !entity) return nullptr;
     Engine::Slice s{};
     __try {
-        E.get_component(&s, world, hash, entity);
+        if (!gf::world::getComponent::call(E.owner, &s, reinterpret_cast<void*>(world), hash, entity).ok())
+            return nullptr;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return nullptr;
     }
@@ -62,14 +70,14 @@ void* component(uintptr_t world, uint32_t hash, uint32_t entity, uint64_t* size)
 // A SInt32Attribute component ({u32 rootId, u16 storageOffset, u8 flags, u8 storageCount, s32 data[]}) and one of
 // its attribute ids -> the slot (the same rule kiln.combat uses for Health).
 bool attr_slot(const void* registry, uint8_t* comp, uint32_t attr, int32_t** slot) {
-    if (!registry || !comp || !E.attr_find) return false;
+    if (!registry || !comp || !E.has_attr_find) return false;
     __try {
         if (!(comp[6] & 1)) return false;  // flags bit 0: initialised
         const uint32_t root = *reinterpret_cast<const uint32_t*>(comp);
         const uint16_t off = *reinterpret_cast<const uint16_t*>(comp + 4);
         const uint8_t count = comp[7];
         Engine::AttrFindResult r{};
-        E.attr_find(&r, attr, registry);
+        if (!gf::items::attrFind::call(E.owner, &r, attr, const_cast<void*>(registry)).ok()) return false;
         if (r.err || !r.info || *reinterpret_cast<const uint32_t*>(r.info) != root) return false;
         const uint16_t s = *reinterpret_cast<const uint16_t*>(r.info + 0xC);
         if (s >= count) return false;
@@ -81,22 +89,22 @@ bool attr_slot(const void* registry, uint8_t* comp, uint32_t attr, int32_t** slo
 }
 
 bool attr_add(const void* registry, void* comp, uint32_t attr, int32_t delta) {
-    if (!registry || !comp || !E.attr_add) return false;
+    if (!registry || !comp || !E.has_attr_add) return false;
     __try {
-        E.attr_add(comp, registry, delta, attr);
-        return true;
+        return gf::combat::attrAdd::call(E.owner, comp, registry, delta, attr).ok();
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
 
 bool trigger_sequence(void* actor_input, uint32_t entity, uint32_t sequence, int64_t now, uint16_t trigger) {
-    if (!E.trigger_sequence || !actor_input || E.input_none < 0) return false;
+    if (!E.has_trigger_sequence || !actor_input || E.input_none < 0) return false;
     alignas(8) uint8_t out[0x18] = {};
     Engine::EntityTime who{entity, 0, now};
     __try {
-        E.trigger_sequence(out, actor_input, &who, sequence, trigger, static_cast<uint8_t>(E.input_none));
-        return true;
+        return gf::abilities::triggerSequence::call(E.owner, out, actor_input, &who, sequence, trigger,
+                                                    static_cast<uint8_t>(E.input_none))
+            .ok();
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -122,11 +130,14 @@ struct NameSlice {  // keen Slice<char>
 }  // namespace
 
 bool register_native(uintptr_t registry, uint32_t hash, NativeFn fn, const char* name, size_t name_len, uint8_t argc) {
-    if (!registry || !E.register_native) return false;
+    if (!registry || !E.has_register_native) return false;
     if (name_len > static_cast<size_t>(E.name_cap)) name_len = static_cast<size_t>(E.name_cap);  // the engine traps
     NameSlice s{name, name_len};
+    void* fn_ptr = nullptr;
+    std::memcpy(&fn_ptr, &fn, sizeof(fn_ptr));
     __try {
-        return (E.register_native(registry, hash, fn, &s, argc) & 0xff) != 0;
+        auto r = gf::abilities::registerNative::call(E.owner, reinterpret_cast<void*>(registry), hash, fn_ptr, &s, argc);
+        return r.ok() && (r.value & 0xff) != 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }

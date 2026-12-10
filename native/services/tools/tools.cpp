@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // gate: binder tools (kiln.tools: tool strokes counted per family owner as the Gate's event:ToolAction, lock-free; families reach it through one path, G13's kiln:toolFamilies feeds it)
 #include "kiln_api.h"
+#include "game_functions/common.g.h"
 #include "services/kiln_caps.h"
 #include "services/kiln_tools.h"
 #include "bootstrap.h"
@@ -186,6 +187,7 @@ void KILN_CALL changed(const KilnWorldEvent* event,void*) {
     report_caps();
 }
 void KILN_CALL ready(void*) {
+    if(!kiln::gate::functions::bound())kiln::gate::functions::bind_from(api);
     caps=static_cast<const KilnCapsApi*>(api->service(str(KILN_CAPS_SERVICE),KILN_CAPS_VERSION));
     const bool life=api->feature(str("world.lifecycle")) &&
         api->subscribe_world(service_owner,&changed,nullptr,&world_subscription)==KILN_OK &&
@@ -222,6 +224,7 @@ const KilnToolsApi table={{sizeof(KilnToolsApi),KILN_TOOLS_VERSION},&status,&reg
 extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* host,KilnOwner owner,KilnPluginInfo* info) {
     if(!host || host->abi_version!=KILN_ABI_VERSION || host->size<sizeof(KilnApi) || !info)return KILN_ERR_UNAVAILABLE;
     api=host;service_owner=owner;
+    kiln::gate::functions::bind_from(host);
     info->id=str(KILN_TOOLS_SERVICE);info->version=str("1");info->on_ready=&ready;info->on_unload=&shutdown;
     const auto result=api->register_service(owner,str(KILN_TOOLS_SERVICE),&table);
 #if KILN_TOOLS_PRESENTATION

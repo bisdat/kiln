@@ -38,9 +38,10 @@
 #include <unordered_set>
 #include <vector>
 
+#include "game_functions/combat.g.h"
+#include "game_functions/npcai.g.h"
+#include "game_functions/spawn.g.h"
 #include "kiln_api.h"
-#include "kiln_hook.hpp"
-#include "safetyhook.hpp"  // safetyhook::Context: the mid handler's register view
 #include "services/kiln_caps.h"
 #include "services/kiln_combat_shelter.h"
 #include "services/kiln_npcai.h"
@@ -48,6 +49,8 @@
 #include "services/kiln_world.h"
 
 namespace {
+
+namespace gf = kiln::gate::functions;
 
 const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
@@ -99,13 +102,11 @@ Lives g_lives;  // tick only; hooks read the immutable published index
 std::atomic<std::shared_ptr<const Lives>> g_life_index;
 std::atomic<uintptr_t> g_storage{0};
 int64_t g_storage_offset = -1;
-// A kiln.hooks link, added when the first creature relation needs it and revoked when none is left. Revoking only
-// takes the link out of Kiln's chain (the detour stays, so another module's hook over it is never undone).
-kiln::MidHook2 g_destroy;
+// A kiln.gate.functions subscription, added when the first creature relation needs it and unsubscribed when none is left.
+KilnHandle g_destroy_h = 0;
 uintptr_t g_destroy_at = 0;
-// The target kiln.hooks refused the observer's link on. entity_support() runs for every tracked creature on every tick: a
-// refusal (it also leaks arena memory and logs an error in the core each time) is final for that target. A retry is only
-// sound for another one (g_destroy_at resolved again).
+// The target kiln.gate.functions refused the observer on. entity_support() runs for every tracked creature on every tick:
+// a refusal is final for that target. A retry is only sound for another one (g_destroy_at resolved again).
 uintptr_t g_destroy_refused_at = 0;
 bool g_lifecycle = false;
 
@@ -116,14 +117,13 @@ std::shared_ptr<Life> life_of(KilnEntity e) {
     return life;
 }
 
-// Entry observer only: RCX is storage, EDX is the id. Do not change registers, flags, RIP or the stack.
-// Invalidate before memory can be recycled, including a destroy followed by a create in the same step.
+// Destroy observer: invalidate before memory can be recycled by a subsequent create in the same step.
 // A refused destroy conservatively drops overrides too; it can never transfer them to another entity.
-void hk_destroy(safetyhook::Context& ctx) {
+void on_destroy_entity(const gf::spawn::destroyEntity::Event& ev) {
     const auto storage = g_storage.load(std::memory_order_acquire);
-    if (!storage || ctx.rcx != storage) return;
+    if (!storage || reinterpret_cast<uintptr_t>(ev.storage) != storage) return;
     if (auto lives = g_life_index.load(std::memory_order_acquire)) {
-        auto it = lives->find(static_cast<KilnEntity>(ctx.rdx));
+        auto it = lives->find(static_cast<KilnEntity>(ev.entity));
         if (it != lives->end()) it->second->alive.store(false, std::memory_order_release);
     }
 }
@@ -218,34 +218,22 @@ inline uint8_t find_pair(const Snapshot* s, const uint8_t* a, const uint8_t* b) 
 }
 
 // ---------------------------------------------------------------------------------------------------- hooks ----
-using PtrFn = bool (*)(const uint8_t*, const uint8_t*);
-using PtrOptFn = bool (*)(const uint8_t*, const uint8_t*, const void*);
-using ValFn = bool (*)(uint8_t, uint8_t);
-
 enum : uint32_t { kHostile = 1, kHostileValue = 2, kFriend = 4, kFriendOpt = 8, kFriendValue = 16 };
-uintptr_t g_at[5] = {};
-// kiln.hooks links: added with the first relation, revoked when the last one goes. A link's continuation (original())
-// stays valid after revoke, so a game thread still inside a handler finishes safely.
-std::array<kiln::RawHook, 5> g_h;
+// kiln.gate.functions subscriptions: added with the first relation, unsubscribed when the last one goes.
+std::array<KilnHandle, 5> g_h{};
 uint32_t g_resolved = 0;
-// kiln.hooks never frees a link (65536 in all, five per cycle here), so relations that come and go must not add five
-// every time: after kMaxCycles sets of links the links stay in through idle spells and just answer nothing.
+// After kMaxCycles subscribe/unsubscribe cycles the subscriptions stay active through idle spells and just answer nothing.
 constexpr uint32_t kMaxCycles = 64;
-uint32_t g_cycles = 0;  // sets of links added so far (tick thread)
+uint32_t g_cycles = 0;  // sets of subscriptions added so far (tick thread)
 std::atomic<uint32_t> g_installed{0};
 std::atomic<bool> g_answering{false}, g_install_failed{false};
-// The game's function past Kiln's link: the link's continuation once it was ever installed (it stays valid after
-// revoke), else the function's own entry (query() before the first relation: no link of ours is on it).
-template <class F>
-F orig(int i) {
-    const F f = g_h[i].original<F>();
-    return f ? f : reinterpret_cast<F>(g_at[i]);
-}
-bool g_o_hostile(const uint8_t* a, const uint8_t* b) { return orig<PtrFn>(0)(a, b); }
-bool g_o_hostile_value(uint8_t a, uint8_t b) { return orig<ValFn>(1)(a, b); }
-bool g_o_friend(const uint8_t* a, const uint8_t* b) { return orig<PtrFn>(2)(a, b); }
-bool g_o_friend_opt(const uint8_t* a, const uint8_t* b, const void* o) { return orig<PtrOptFn>(3)(a, b, o); }
-bool g_o_friend_value(uint8_t a, uint8_t b) { return orig<ValFn>(4)(a, b); }
+thread_local bool t_bypass_faction = false;
+
+struct BypassGuard {
+    bool prev;
+    BypassGuard() noexcept : prev(t_bypass_faction) { t_bypass_faction = true; }
+    ~BypassGuard() noexcept { t_bypass_faction = prev; }
+};
 
 std::atomic<uint64_t> g_calls{0}, g_answered{0}, g_by_pair{0}, g_by_row{0}, g_by_table{0}, g_by_shield{0};
 
@@ -290,98 +278,116 @@ uint8_t relation_val(uint8_t a, uint8_t b) {
 inline int hostile_of(uint8_t r) { return r == KILN_REL_HOSTILE ? 1 : r ? 0 : -1; }
 inline int friend_of(uint8_t r) { return r == KILN_REL_FRIENDLY ? 1 : r ? 0 : -1; }
 
-bool hk_hostile(const uint8_t* a, const uint8_t* b) {
-    if (!g_answering.load(std::memory_order_acquire)) return g_o_hostile(a, b);
+void on_hostile_before(gf::npcai::factionHostile::BeforeEvent& ev) {
+    if (t_bypass_faction || !g_answering.load(std::memory_order_acquire)) return;
+    const auto* a = static_cast<const uint8_t*>(ev.factionA);
+    const auto* b = static_cast<const uint8_t*>(ev.factionB);
     g_calls.fetch_add(1, std::memory_order_relaxed);
     if (shielded(b)) {
         g_answered.fetch_add(1, std::memory_order_relaxed);
         g_by_shield.fetch_add(1, std::memory_order_relaxed);
-        return false;
+        ev.cancel(false);
+        return;
     }
     if (int v = hostile_of(relation_ptr(a, b)); v >= 0) {
         g_answered.fetch_add(1, std::memory_order_relaxed);
-        return v != 0;
+        ev.cancel(v != 0);
     }
-    return g_o_hostile(a, b);
-}
-bool hk_friend(const uint8_t* a, const uint8_t* b) {
-    if (!g_answering.load(std::memory_order_acquire)) return g_o_friend(a, b);
-    g_calls.fetch_add(1, std::memory_order_relaxed);
-    if (int v = friend_of(relation_ptr(a, b)); v >= 0) {
-        g_answered.fetch_add(1, std::memory_order_relaxed);
-        return v != 0;
-    }
-    return g_o_friend(a, b);
-}
-bool hk_friend_opt(const uint8_t* a, const uint8_t* b, const void* o) {
-    if (!g_answering.load(std::memory_order_acquire)) return g_o_friend_opt(a, b, o);
-    g_calls.fetch_add(1, std::memory_order_relaxed);
-    if (int v = friend_of(relation_ptr(a, b)); v >= 0) {
-        g_answered.fetch_add(1, std::memory_order_relaxed);
-        return v != 0;
-    }
-    return g_o_friend_opt(a, b, o);
-}
-bool hk_hostile_value(uint8_t a, uint8_t b) {
-    if (!g_answering.load(std::memory_order_acquire)) return g_o_hostile_value(a, b);
-    g_calls.fetch_add(1, std::memory_order_relaxed);
-    if (int v = hostile_of(relation_val(a, b)); v >= 0) {
-        g_answered.fetch_add(1, std::memory_order_relaxed);
-        return v != 0;
-    }
-    return g_o_hostile_value(a, b);
-}
-bool hk_friend_value(uint8_t a, uint8_t b) {
-    if (!g_answering.load(std::memory_order_acquire)) return g_o_friend_value(a, b);
-    g_calls.fetch_add(1, std::memory_order_relaxed);
-    if (int v = friend_of(relation_val(a, b)); v >= 0) {
-        g_answered.fetch_add(1, std::memory_order_relaxed);
-        return v != 0;
-    }
-    return g_o_friend_value(a, b);
 }
 
-void* const kDetours[5] = {reinterpret_cast<void*>(&hk_hostile), reinterpret_cast<void*>(&hk_hostile_value),
-                           reinterpret_cast<void*>(&hk_friend), reinterpret_cast<void*>(&hk_friend_opt),
-                           reinterpret_cast<void*>(&hk_friend_value)};
-const char* const kNames[5] = {"npcai/FactionHostile", "npcai/FactionHostileValue", "npcai/FactionFriend",
-                               "npcai/FactionFriendOpt", "npcai/FactionFriendValue"};
+void on_friend_before(gf::npcai::factionFriend::BeforeEvent& ev) {
+    if (t_bypass_faction || !g_answering.load(std::memory_order_acquire)) return;
+    const auto* a = static_cast<const uint8_t*>(ev.factionA);
+    const auto* b = static_cast<const uint8_t*>(ev.factionB);
+    g_calls.fetch_add(1, std::memory_order_relaxed);
+    if (int v = friend_of(relation_ptr(a, b)); v >= 0) {
+        g_answered.fetch_add(1, std::memory_order_relaxed);
+        ev.cancel(v != 0);
+    }
+}
+
+void on_friend_opt_before(gf::npcai::factionFriendOpt::BeforeEvent& ev) {
+    if (t_bypass_faction || !g_answering.load(std::memory_order_acquire)) return;
+    const auto* a = static_cast<const uint8_t*>(ev.factionA);
+    const auto* b = static_cast<const uint8_t*>(ev.factionB);
+    g_calls.fetch_add(1, std::memory_order_relaxed);
+    if (int v = friend_of(relation_ptr(a, b)); v >= 0) {
+        g_answered.fetch_add(1, std::memory_order_relaxed);
+        ev.cancel(v != 0);
+    }
+}
+
+void on_hostile_value_after(gf::combat::isEnemyFaction::AfterEvent& ev) {
+    if (ev.cancelled() || t_bypass_faction || !g_answering.load(std::memory_order_acquire)) return;
+    g_calls.fetch_add(1, std::memory_order_relaxed);
+    if (int v = hostile_of(relation_val(ev.factionA, ev.factionB)); v >= 0) {
+        g_answered.fetch_add(1, std::memory_order_relaxed);
+        ev.set_result(v != 0);
+    }
+}
+
+void on_friend_value_after(gf::combat::isFriendFaction::AfterEvent& ev) {
+    if (ev.cancelled() || t_bypass_faction || !g_answering.load(std::memory_order_acquire)) return;
+    g_calls.fetch_add(1, std::memory_order_relaxed);
+    if (int v = friend_of(relation_val(ev.factionA, ev.factionB)); v >= 0) {
+        g_answered.fetch_add(1, std::memory_order_relaxed);
+        ev.set_result(v != 0);
+    }
+}
+
+const char* const kNames[5] = {gf::npcai::factionHostile::kId, gf::combat::isEnemyFaction::kId, gf::npcai::factionFriend::kId,
+                               gf::npcai::factionFriendOpt::kId, gf::combat::isFriendFaction::kId};
+
+void unsub(KilnHandle& h) {
+    if (!h) return;
+    if (const auto* api = gf::bound(); api && api->unsubscribe) api->unsubscribe(h);
+    h = 0;
+}
 
 void resolve() {
-    for (int i = 0; i < 5; ++i) {
-        uintptr_t at = 0;
-        if (g_api->symbol(KilnStr{kNames[i], std::strlen(kNames[i])}, &at) == KILN_OK && at) {
-            g_at[i] = at;
-            g_resolved |= 1u << i;
-        }
-    }
+    g_resolved = 0;
+    if (gf::npcai::factionHostile::is_resolved()) g_resolved |= kHostile;
+    if (gf::combat::isEnemyFaction::is_resolved()) g_resolved |= kHostileValue;
+    if (gf::npcai::factionFriend::is_resolved()) g_resolved |= kFriend;
+    if (gf::npcai::factionFriendOpt::is_resolved()) g_resolved |= kFriendOpt;
+    if (gf::combat::isFriendFaction::is_resolved()) g_resolved |= kFriendValue;
 }
 
 // Require the whole family: a partial override can make the same pair both hostile and friendly.
 bool usable() { return g_resolved == 0x1f; }
 
-// Checked before game entry: the links themselves go in with the first relation (kiln.hooks v2 adds and revokes them
-// while the game runs, without freezing threads).
-bool prepare() { return usable() && kiln::hooks_v2(g_api) != nullptr; }
+// Checked before game entry: subscriptions go in with the first relation.
+bool prepare() { return usable() && gf::bound() != nullptr; }
 
 void uninstall() {
     g_answering.store(false, std::memory_order_release);
     for (int i = 0; i < 5; ++i) {
         if (!g_h[i]) continue;
-        g_h[i].revoke();
+        unsub(g_h[i]);
         g_installed.fetch_and(~(1u << i));
     }
-    if (g_lives.empty() && g_destroy) g_destroy.revoke();
+    if (g_lives.empty() && g_destroy_h) unsub(g_destroy_h);
 }
 
-// No relation is left (or the world is gone): answers stop now. The links go out too, unless they have come and gone
-// kMaxCycles times already: kiln.hooks never frees a link, so every caller that takes them out goes through here.
+// No relation is left (or the world is gone): answers stop now. The subscriptions come out too, unless they have come
+// and gone kMaxCycles times already.
 void idle() {
     if (g_cycles >= kMaxCycles && g_installed.load() == 0x1f) {
         g_answering.store(false, std::memory_order_release);
         return;
     }
     uninstall();
+}
+
+gf::Subscription subscribe_faction(int i) {
+    switch (i) {
+        case 0: return gf::npcai::factionHostile::before(g_owner, &on_hostile_before, 0, 0, "npcai.factionHostile");
+        case 1: return gf::combat::isEnemyFaction::after(g_owner, &on_hostile_value_after, 0, 0, "npcai.factionHostileValue");
+        case 2: return gf::npcai::factionFriend::before(g_owner, &on_friend_before, 0, 0, "npcai.factionFriend");
+        case 3: return gf::npcai::factionFriendOpt::before(g_owner, &on_friend_opt_before, 0, 0, "npcai.factionFriendOpt");
+        case 4: return gf::combat::isFriendFaction::after(g_owner, &on_friend_value_after, 0, 0, "npcai.factionFriendValue");
+        default: return {};
+    }
 }
 
 bool install() {
@@ -393,12 +399,14 @@ bool install() {
     if (g_installed.load() == 0) ++g_cycles;
     for (int i = 0; i < 5; ++i) {
         if (g_h[i]) continue;
-        if (!g_h[i].install(g_api, g_owner, g_at[i], kDetours[i], kNames[i])) {
-            NA_W("the hook on %s failed; the game decides alone", kNames[i]);
+        auto sub = subscribe_faction(i);
+        if (!sub) {
+            NA_W("the hook on %s failed (%d); the game decides alone", kNames[i], sub.status());
             uninstall();
             g_install_failed.store(true);
             return false;
         }
+        g_h[i] = sub.release();
         g_installed.fetch_or(1u << i);
     }
     g_answering.store(true, std::memory_order_release);
@@ -408,13 +416,15 @@ bool install() {
 bool entity_support() {
     if (!g_world || !g_faction_hash || !g_destroy_at || !g_lifecycle || !server_world_ok()) return false;
     g_storage.store(g_api->server_world() + static_cast<uintptr_t>(g_storage_offset), std::memory_order_release);
-    if (g_destroy) return true;
-    if (g_destroy_refused_at == g_destroy_at) return false;  // refused on this target already: no second install()
-    if (!g_destroy.install(g_api, g_owner, g_destroy_at, &hk_destroy, "spawn/DestroyEntity")) {
+    if (g_destroy_h) return true;
+    if (g_destroy_refused_at == g_destroy_at) return false;  // refused on this target already: no second subscribe
+    auto sub = gf::spawn::destroyEntity::observe(g_owner, &on_destroy_entity, 0, 0, "npcai.destroyEntity");
+    if (!sub) {
         g_destroy_refused_at = g_destroy_at;
-        NA_W("the entity lifetime observer did not install (%s): per-creature relations are refused", g_destroy.error());
+        NA_W("the entity lifetime observer did not install (%d): per-creature relations are refused", sub.status());
         return false;
     }
+    g_destroy_h = sub.release();
     return true;
 }
 
@@ -726,21 +736,49 @@ KilnResult KILN_CALL query(KilnEntity a, KilnEntity b, uint32_t* hostile, uint32
     if (!fa || !fb) return KILN_ERR_NOT_FOUND;
     // as the hooks answer (they may not be in before the next Pre): Kiln's relation, else the game's own code
     const uint8_t r = relation_ptr(fa, fb, false);
-    const PtrFn game_hostile = orig<PtrFn>(0);
-    const PtrOptFn game_friend = orig<PtrOptFn>(3);
-    const uint8_t opt[2] = {0, 0};
-    if (hostile) *hostile = hostile_of(r) >= 0 ? static_cast<uint32_t>(hostile_of(r)) : game_hostile(fa, fb) ? 1u : 0u;
-    if (friendly) *friendly = friend_of(r) >= 0 ? static_cast<uint32_t>(friend_of(r)) : game_friend && game_friend(fa, fb, opt) ? 1u : 0u;
+    uint8_t opt[2] = {0, 0};
+    if (hostile) {
+        if (hostile_of(r) >= 0) {
+            *hostile = static_cast<uint32_t>(hostile_of(r));
+        } else {
+            BypassGuard bypass;
+            const auto res = gf::npcai::factionHostile::call(g_owner, const_cast<uint8_t*>(fa), const_cast<uint8_t*>(fb));
+            *hostile = (res && res.value) ? 1u : 0u;
+        }
+    }
+    if (friendly) {
+        if (friend_of(r) >= 0) {
+            *friendly = static_cast<uint32_t>(friend_of(r));
+        } else {
+            BypassGuard bypass;
+            const auto res = gf::npcai::factionFriendOpt::call(g_owner, const_cast<uint8_t*>(fa), const_cast<uint8_t*>(fb), opt);
+            *friendly = (res && res.value) ? 1u : 0u;
+        }
+    }
     return KILN_OK;
 }
 
 KilnResult KILN_CALL query_factions(uint8_t a, uint8_t b, uint32_t* hostile, uint32_t* friendly) {
     if (!usable() || g_install_failed.load()) return KILN_ERR_UNAVAILABLE;
     const uint8_t r = g_table[(static_cast<uint32_t>(a) << 8) | b].load(std::memory_order_relaxed);
-    const ValFn game_hostile = g_o_hostile_value;
-    const ValFn game_friend = g_o_friend_value;
-    if (hostile) *hostile = hostile_of(r) >= 0 ? static_cast<uint32_t>(hostile_of(r)) : game_hostile(a, b) ? 1u : 0u;
-    if (friendly) *friendly = friend_of(r) >= 0 ? static_cast<uint32_t>(friend_of(r)) : game_friend(a, b) ? 1u : 0u;
+    if (hostile) {
+        if (hostile_of(r) >= 0) {
+            *hostile = static_cast<uint32_t>(hostile_of(r));
+        } else {
+            BypassGuard bypass;
+            const auto res = gf::combat::isEnemyFaction::call(g_owner, a, b);
+            *hostile = (res && res.value) ? 1u : 0u;
+        }
+    }
+    if (friendly) {
+        if (friend_of(r) >= 0) {
+            *friendly = static_cast<uint32_t>(friend_of(r));
+        } else {
+            BypassGuard bypass;
+            const auto res = gf::combat::isFriendFaction::call(g_owner, a, b);
+            *friendly = (res && res.value) ? 1u : 0u;
+        }
+    }
     return KILN_OK;
 }
 
@@ -835,10 +873,13 @@ void KILN_CALL on_ready(void*) {
                                      KilnStr{KILN_COMBAT_SHELTER_SERVICE, sizeof(KILN_COMBAT_SHELTER_SERVICE) - 1}, KILN_COMBAT_SHELTER_VERSION))
                                : nullptr;
     if (g_shelter && (g_shelter->header.size < sizeof(KilnCombatShelterApi) || !g_shelter->list)) g_shelter = nullptr;
-    // the lifetime observer's link goes in with the first creature relation (entity_support)
-    if (!(g_api->constant(KilnStr{"world.storage", 13}, &g_storage_offset) == KILN_OK && g_storage_offset > 0 &&
-          g_api->symbol(KilnStr{"spawn/DestroyEntity", 19}, &g_destroy_at) == KILN_OK && g_destroy_at))
+    // the lifetime observer goes in with the first creature relation (entity_support)
+    if (g_api->constant(KilnStr{"world.storage", 13}, &g_storage_offset) == KILN_OK && g_storage_offset > 0 &&
+        gf::spawn::destroyEntity::is_resolved()) {
+        g_destroy_at = gf::spawn::destroyEntity::address();
+    } else {
         g_destroy_at = 0;
+    }
     if (!g_destroy_at) NA_W("entity lifetime observer unavailable: per-creature relations are refused");
     if (!g_world) NA_W("kiln.world is not here: only the faction table works (no creature's own relations)");
 }
@@ -849,6 +890,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (api->abi_version != KILN_ABI_VERSION || api->size < sizeof(KilnApi)) return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    gf::bind_from(api);
     info->id = KilnStr{KILN_NPCAI_SERVICE, sizeof(KILN_NPCAI_SERVICE) - 1};
     info->version = KilnStr{"1", 1};
     info->on_ready = &on_ready;

@@ -38,7 +38,7 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -pthrea
     -I"$abi" "$here/threads_test.cpp" "$here/../mode.cpp" "$here/../state.cpp" -o "$out/threads-asan"
 "$out/threads-asan" 6000
 g++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -pthread \
-    -I"$abi" -I"$here/../../../third_party" "$here/client_test.cpp" "$here/../camera.cpp" "$here/../mode.cpp" "$here/../state.cpp" "$here/../capture.cpp" "$here/../local.cpp" "$here/../sampler.cpp" "$here/../render_tx.cpp" "$here/../bridge.cpp" -o "$out/client-test"
+    -I"$abi" -I"$here/../../../core/src" -I"$here/../../../third_party" "$here/client_test.cpp" "$here/../camera.cpp" "$here/../mode.cpp" "$here/../state.cpp" "$here/../capture.cpp" "$here/../local.cpp" "$here/../sampler.cpp" "$here/../render_tx.cpp" "$here/../bridge.cpp" "$here/../../../core/src/services/game_functions_core.cpp" -o "$out/client-test"
 for scenario in ok no-constants no-capture no-mid2 bad-reflection pose-row-off sampler-fault; do "$out/client-test" "$scenario"; done
 # the render path and the client Pre on their own threads, under ThreadSanitizer (which warns that it does not model
 # the seqlocks' fences; a race it does see still fails the run)

@@ -21,8 +21,7 @@
 #include "text_style.h"
 #include "theme.h"
 #include "text_glyphs.h"
-#include "kiln_hook.hpp"
-#include "safetyhook.hpp"  // safetyhook::Context: the camera hook's register view
+#include "game_functions/client.g.h"
 #include "services/kiln_render.h"
 #include "render_texture.h"
 #include "faces.h"
@@ -56,7 +55,16 @@ CamData g_cam{};
 std::atomic<uint64_t> g_cam_frames{0}, g_cam_ms{0};
 std::atomic<uint64_t> g_draws{0};
 std::atomic<bool> g_cam_on{false};
-kiln::MidHook2 g_cam_hook;
+kiln::gate::functions::Subscription& cam_sub() {
+    static auto* s = new kiln::gate::functions::Subscription;  // never destroyed: static dtors must not call into kiln-core at process exit
+    return *s;
+}
+const KilnGateFunctionsApi* render_gf_api() noexcept {
+    if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
+        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+    }
+    return kiln::gate::functions::bound();
+}
 std::atomic<bool> g_cam_logged{false};
 constexpr double kFixed = 1.0 / 4294967296.0;  // WorldPosition: metres in 32.32 fixed point
 constexpr uint64_t kCamFreshMs = 500;
@@ -93,12 +101,12 @@ bool finite_cam(const CamData& d) {
            fov > 0 && fov < 3.14159265f && std::isfinite(d.distance);
 }
 
-// Main thread, after the client wrote ClientPlayerInput.camera: rbp = the client game, r14 = the local player's
-// ClientPlayerInput. Read only.
-void hk_camera(safetyhook::Context& c) {
-    if (!c.rbp || !c.r14 || !cam_obj_present(c.rbp)) return;  // no camera object: nothing was written this frame
+// Main thread, after the client wrote ClientPlayerInput.camera: clientGame (rbp) = the client game,
+// playerInput (r14) = the local player's ClientPlayerInput. Read only.
+void on_camera_written(const kiln::gate::functions::client::inputWriter::tap_cameraWritten::Event& ev) {
+    if (!ev.clientGame || !ev.playerInput || !cam_obj_present(reinterpret_cast<uintptr_t>(ev.clientGame))) return;  // no camera object: nothing was written this frame
     CamData d;
-    if (!read_cam(reinterpret_cast<const uint8_t*>(c.r14), &d) || !finite_cam(d)) return;
+    if (!read_cam(static_cast<const uint8_t*>(ev.playerInput), &d) || !finite_cam(d)) return;
     const float norm = std::sqrt(d.rot[0] * d.rot[0] + d.rot[1] * d.rot[1] + d.rot[2] * d.rot[2] + d.rot[3] * d.rot[3]);
     for (float& r : d.rot) r /= norm;
     {
@@ -381,7 +389,6 @@ const KilnRenderApi kTable = {
 };
 static_assert(sizeof(kTable) == 312 && offsetof(KilnRenderApi, gpu_frames) == 304, "kiln.render v8 and v9 (a flag, no member): 312 bytes");
 
-bool sym(const char* n, uintptr_t* out) { return g_api->symbol(KilnStr{n, std::strlen(n)}, out) == KILN_OK && *out; }
 bool cst(const char* n, int64_t* out) { return g_api->constant(KilnStr{n, std::strlen(n)}, out) == KILN_OK; }
 bool feat(const char* n) { return g_api->feature(KilnStr{n, std::strlen(n)}); }
 
@@ -390,8 +397,9 @@ bool feat(const char* n) { return g_api->feature(KilnStr{n, std::strlen(n)}); }
 namespace kui {
 
 bool render_install() {
-    uintptr_t site = 0;
-    const bool ok = feat("render.camera") && sym("render/client.CameraWritten", &site) &&
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = render_gf_api();
+    const bool ok = feat("render.camera") && gf::client::inputWriter::tap_cameraWritten::is_resolved(gf_api) &&
                     cst("render/client.cam.obj", &L.cam_obj) && cst("render/client.cpi.camera", &L.cpi_camera) &&
                     cst("render/client.cpi.rotation", &L.rotation) && cst("render/client.cpi.distance", &L.distance) &&
                     cst("render/client.cpi.fov_y", &L.fov_y) && cst("render/client.cpi.aspect", &L.aspect) &&
@@ -401,10 +409,15 @@ bool render_install() {
              "world positions do not");
         return false;
     }
-    g_cam_hook.install(g_api, g_owner, site, &hk_camera, "render/client.CameraWritten");
-    g_cam_on = static_cast<bool>(g_cam_hook);
-    if (g_cam_on) logf(KILN_LOG_INFO, "render: camera hooked (read only)");
-    else logf(KILN_LOG_ERROR, "render: hooking the camera failed: world positions do not work");
+    auto sub = gf::client::inputWriter::tap_cameraWritten::observe(
+        gf_api, g_owner, &on_camera_written, /*priority=*/0, /*flags=*/0, "render/client.CameraWritten");
+    g_cam_on = static_cast<bool>(sub);
+    if (g_cam_on) {
+        cam_sub() = std::move(sub);
+        logf(KILN_LOG_INFO, "render: camera hooked (read only)");
+    } else {
+        logf(KILN_LOG_ERROR, "render: hooking the camera failed (%d): world positions do not work", static_cast<int>(sub.status()));
+    }
     return g_cam_on;
 }
 

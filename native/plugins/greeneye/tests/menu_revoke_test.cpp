@@ -30,7 +30,9 @@ void popups_after_frame(uintptr_t, uint64_t) {}
 void footer_after_frame(uintptr_t) {}
 void scale_after_frame(uintptr_t, uint64_t) {}
 void scroll_after_frame(uint64_t) {}
+void backpack_scroll_after_frame() {}
 void chat_rich_after_frame() {}
+void input_set_ui_state(uint8_t) {}
 bool in_frame() { return false; }
 KilnResult input_feed_subscribe(KilnOwner, KilnUiWindowInputFn, void*, KilnHandle*) { return KILN_ERR_UNAVAILABLE; }
 // owner_retire.cpp's game part: the owner is gone, its game-UI records go

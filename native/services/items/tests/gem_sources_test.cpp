@@ -4,6 +4,7 @@
 // Gems links outside a base), gems_sources_resolve and gems_server_pre, craft_pay_impl's kPayGems branch (wilds forge
 // outside any base, base forge bag->base->links, trampoline-safe gems/PayLines scoping, explicit GemPayer coexistence
 // via gems_in_routed_pay), and client set_gem_stock forwarding to kiln.ui.values + AvailableListRet display.
+#include "gf_test_shim.h"
 #include "../stations.cpp"
 #include "station_layout_fixture.h"
 #include <cstdarg>
@@ -173,6 +174,7 @@ const void* KILN_CALL service(KilnStr name, uint32_t) {
     if (s == KILN_HOOKS_SERVICE) return &hooks;
     if (s == KILN_CAPS_SERVICE) return &caps;
     if (s == KILN_UI_VALUES_SERVICE) return &uv_api;
+    if (s == KILN_GATE_FUNCTIONS_SERVICE) return gf_test_shim::api();
     return nullptr;
 }
 uint32_t side_now = KILN_SIDE_SERVER;
@@ -205,10 +207,46 @@ int fail = 0, pass = 0;
 
 int main() {
     g_api = &api; g_owner = 10;
+    gf_test_shim::reset();
+    gf_test_shim::state().auto_resolve_fakes = false;
+    auto fk_pay = gf::gems::payMaterial::set_fake([](void* o, void* t, uint32_t e, uint32_t it, uint32_t n) -> void* {
+        return pay(static_cast<PayOut*>(o), t, e, it, n);
+    });
+    auto fk_stock = gf::stations::baseStockForPlayer::set_fake([](void* e, void* s, uint64_t a, uint64_t b, void* c, uint32_t d) {
+        base_stock(static_cast<StockErr*>(e), static_cast<StockLists*>(s), a, b, c, d);
+    });
+    auto fk_base_at = gf::stations::baseAtPosition::set_fake([](void* h, void* b, const void* p) -> void* {
+        return base_at(static_cast<BaseHit*>(h), b, static_cast<const float*>(p));
+    });
+    auto fk_comp = gf::world::getComponent::set_fake([](void* o, void* w, uint32_t h, uint32_t e) -> void* {
+        return component(static_cast<PtrSize*>(o), reinterpret_cast<uintptr_t>(w), h, e);
+    });
+    auto fk_avail = gf::stations::clientUiAvailableCount::set_fake([](uint32_t it, const void* v, const void* m) -> uint32_t {
+        return fake_avail_orig(it, v, m);
+    });
+    auto fk_pay_lines = gf::gems::payLines::set_fake([](void* o, void* a, void* b, uint32_t c, uint32_t d) -> void* {
+        return fake_pay_lines_orig(o, a, b, c, d);
+    });
+    auto sync_gems_gf = [&] {
+        auto get = [&](const char* k) -> uintptr_t { auto it = symbols.find(k); return it == symbols.end() ? 0 : it->second; };
+        gf_test_shim::set_addr(gf::gems::payLines::kStableId, get("gems/PayLines"));
+        gf_test_shim::set_tap_addr(gf::gems::gemAction::kStableId, gf::gems::gemAction::tap_paySlot::kTapIndex, get("gems/PaySlot"));
+        gf_test_shim::set_addr(gf::rules::inventoryPay::kStableId, get("rules/InventoryPay"));
+        gf_test_shim::set_addr(gf::ui::gemForgeActions::kStableId, get("ui/GemForgeActions"));
+        gf_test_shim::set_tap_addr(gf::ui::gemForgeActions::kStableId, gf::ui::gemForgeActions::tap_affordSlot::kTapIndex, get("ui/GemForgeAffordSlot"));
+        gf_test_shim::set_tap_addr(gf::ui::gemForgeActions::kStableId, gf::ui::gemForgeActions::tap_affordUpgrade::kTapIndex, get("ui/GemForgeAffordUpgrade"));
+        gf_test_shim::set_addr(gf::stations::clientUiAvailableCount::kStableId, get("stations/client.UiAvailableCount"));
+    };
+    auto resolve_gems = [&] { sync_gems_gf(); gems_sources_resolve(); };
+    gf_test_shim::state().on_subscribe = [&](uint32_t func_id, uint32_t phase, const char*) -> KilnResult {
+        if (phase == KILN_GF_PHASE_BEFORE) {
+            KilnGameFuncInfo fi{}; fi.size = sizeof fi;
+            if (gf_test_shim::api()->info(func_id, &fi) == KILN_OK && fi.address) ++raw_links[fi.address];
+        }
+        return KILN_OK;
+    };
     KilnWorldApi world{}; world.position = &position; g_w = &world;
     G.craft_ok = G.registered_ok = G.read = true;
-    G.pay = &pay; G.base_stock = &base_stock; G.base_at = &base_at;
-    E.get_component = &component;
     H_FACTORY = 99;
     G.recipe_paid = 0x5555;
     seed_station_layout(G);
@@ -246,25 +284,25 @@ int main() {
 
     // ---- 1. Resolve on server & client ----
     side_now = KILN_SIDE_SERVER;
-    gems_sources_resolve();
+    resolve_gems();
     CHECK(g_gems_feat && g_gems.pay_lines == pay_lines && g_gems.pay_slot == pay_slot && lowered.empty());
 
     // Wrong call target lowers crafting.gem_sources
     symbols["rules/InventoryPay"] = inv_pay + 4;
-    gems_sources_resolve();
+    resolve_gems();
     CHECK(!g_gems_feat && lowered["crafting.gem_sources"] == KILN_CAP_REASON_SYMBOL_MISSING);
     symbols["rules/InventoryPay"] = inv_pay; lowered.clear();
 
     // Client resolve also checks GemForgeAffordSlot & Upgrade -> UiAvailableCount
     side_now = KILN_SIDE_CLIENT;
-    gems_sources_resolve();
+    resolve_gems();
     CHECK(g_gems_feat && lowered.empty());
     symbols["ui/GemForgeAffordUpgrade"] = actions + 0x10;
-    gems_sources_resolve();
+    resolve_gems();
     CHECK(!g_gems_feat && lowered["crafting.gem_sources"] == KILN_CAP_REASON_SYMBOL_MISSING);
     symbols["ui/GemForgeAffordUpgrade"] = afford_upg; lowered.clear();
     side_now = KILN_SIDE_SERVER;
-    gems_sources_resolve();
+    resolve_gems();
     CHECK(g_gems_feat);
 
     // ---- 2. Registration + source_stock(KILN_CRAFT_SOURCE_STOCK_GEMS) ----
@@ -363,15 +401,16 @@ int main() {
     // hk_avail on AvailableListRet adds linked essence; AvailableRowRet1 stays unchanged
     g_avail_fn = avail_fn;
     g_avail_sites.list = 0x7001; g_avail_sites.row1 = 0x7002;
-    h_avail.install(g_api, g_owner, avail_fn, reinterpret_cast<void*>(&hk_avail), "test");
+    auto sub_avail = gf::stations::clientUiAvailableCount::after(g_owner, &hk_avail, 0, 0, "test");
+    auto call_avail = [&](uint32_t item) { return gf::stations::clientUiAvailableCount::invoke_for_test(item, nullptr, nullptr, fake_caller_ret).value; };
     fake_avail_game = 3; fake_caller_ret = 0x7001;
-    CHECK(hk_avail(ESSENCE, nullptr, nullptr) == 28);
-    CHECK(hk_avail(OTHER, nullptr, nullptr) == 3);
+    CHECK(call_avail(ESSENCE) == 28);
+    CHECK(call_avail(OTHER) == 3);
     fake_caller_ret = 0x7002;
-    CHECK(hk_avail(ESSENCE, nullptr, nullptr) == 3);
+    CHECK(call_avail(ESSENCE) == 3);
     CHECK(t_set_gem_stock(0, nullptr, 0) == KILN_OK && !g_gem_on.load());
     fake_caller_ret = 0x7001;
-    CHECK(hk_avail(ESSENCE, nullptr, nullptr) == 3);
+    CHECK(call_avail(ESSENCE) == 3);
 
     // Trailing count-0 row for duplicate item clears rather than keeping earlier count
     {
@@ -388,9 +427,9 @@ int main() {
         g_craft_on.store(true);
     }
     fake_caller_ret = 0x7001;
-    CHECK(hk_avail(ESSENCE, nullptr, nullptr) == 28 && hk_avail(OTHER, nullptr, nullptr) == 3);
+    CHECK(call_avail(ESSENCE) == 28 && call_avail(OTHER) == 3);
     fake_caller_ret = 0x7002;
-    CHECK(hk_avail(ESSENCE, nullptr, nullptr) == 3);
+    CHECK(call_avail(ESSENCE) == 3);
     {
         std::lock_guard lk(g_craft_mu);
         g_craft_have.clear();
@@ -403,7 +442,7 @@ int main() {
     fixture::uv_result = KILN_ERR_UNAVAILABLE;
     CHECK(t_set_gem_stock(1, snap, 1) == KILN_ERR_UNAVAILABLE && !g_gem_on.load());
     fake_caller_ret = 0x7001;
-    CHECK(hk_avail(ESSENCE, nullptr, nullptr) == 3);
+    CHECK(call_avail(ESSENCE) == 3);
     CHECK(t_set_gem_stock(1, snap, 1) == KILN_ERR_UNAVAILABLE && !g_gem_on.load());
     {
         int warns = 0;

@@ -2,6 +2,7 @@
 // gate: binder localRender (kiln.ui's own drawing and the game client's window, UI, render and upscaler memory it
 // hooks or reads: the client-owned kind localRender, schema/registry/localRender.json (outlines, the overlay, Kiln's
 // menu lines; nothing of it reaches another player); DESIGN 8.1 G15)
+// gate: raw-function resolves non-function global data pointer ui/UiApp via api->symbol; all UI functions and mid-hooks use kiln::gate::functions
 // kiln.ui: the pause menu in the game's own scroll view, an experiment (menu_scroll.h has the rules and the reasons;
 // docs/re/game-ui.md "Layout and scrolling" the evidence). Feature ui.menu_scroll (sigdb client.d/ui.json).
 //
@@ -29,7 +30,7 @@
 #include <string>
 #include <utility>
 
-#include "kiln_hook.hpp"
+#include "game_functions/ui.g.h"
 #include "menu_scroll.h"
 #include "services/kiln_caps.h"
 #include "ui.h"
@@ -37,40 +38,13 @@
 namespace kui {
 namespace {
 
-using ScrollBeginFn = void(__fastcall*)(void* layout, uint8_t kind, void* state, void* r9, void* params);
-using ScrollEndFn = void(__fastcall*)(void* layout);
-using ScrollSpeedFn = float(__fastcall*)(void* layout);
-using ScrollSetSpeedFn = void(__fastcall*)(void* layout, float speed);
-using ParamsInitFn = void*(__fastcall*)(void* params);
-using BarInitFn = void*(__fastcall*)(void* bar);
-using FrameStateFn = void*(__fastcall*)(void* node, uint64_t hash, uint32_t size, void* ctor, uint32_t flag);
-using StateIsNewFn = bool(__fastcall*)(void* state);
-using VStackFn = void*(__fastcall*)(void* builder, float spacing);
-using FrameEndFn = void(__fastcall*)(void* builder);
-using NodeAlignFn = void(__fastcall*)(void* node, const uint16_t* align);
-using NodeSizeFn = void(__fastcall*)(void* node, uint64_t size);  // two floats in one register, as the game passes them
-using NodeRectFn = const float*(__fastcall*)(void* node);
-
 struct Fns {
-    ScrollBeginFn begin = nullptr;
-    ScrollEndFn end = nullptr;
-    ScrollSpeedFn speed = nullptr;
-    ScrollSetSpeedFn set_speed = nullptr;
-    ParamsInitFn params_init = nullptr;
-    BarInitFn bar_init = nullptr;
     uintptr_t ui_app = 0;                           // the global UiApp pointer's address
     int64_t ui_config = 0;                          // UiApp + ui_config -> the UI config
     menu_scroll::ParamsLayout params;               // the parameter and scrollbar blocks' fields (captured)
     menu_scroll::FrameLayout frame;                 // a frame builder's node, the builder's and the layout's sizes
-    FrameStateFn state = nullptr;
-    void* state_nop = nullptr;
-    StateIsNewFn state_new = nullptr;
-    VStackFn vstack = nullptr;
-    FrameEndFn frame_end = nullptr;
-    NodeAlignFn align = nullptr;
-    NodeSizeFn size = nullptr;
-    NodeRectFn rect = nullptr;
-    int64_t column = 0, column_node = 0;  // the builder's column (rbp-relative) and its node pointer
+    void* state_nop = nullptr;                      // ui/UiStateNop callback address passed to UiFrameState
+    int64_t column = 0, column_node = 0;            // the builder's column (rbp-relative) and its node pointer
 } F;
 
 // Kiln's own state-block key on the column's node (the credits use 0xeb56c10a5766ad62 on theirs): FNV-1a 64 of
@@ -97,7 +71,20 @@ void* g_state = nullptr;  // this call's 4-byte state block: the scroll offset (
 float g_last_offset = 0.0f;
 int g_offset_lines = 0;   // kiln.log lines about the offset moving (the first few only)
 
-kiln::MidHook2 g_open_hook, g_close_hook;
+struct ScrollSubs {
+    kiln::gate::functions::Subscription open;
+    kiln::gate::functions::Subscription close;
+};
+ScrollSubs& scroll_subs() {
+    static auto* s = new ScrollSubs;  // never destroyed: static dtors must not call into kiln-core at process exit
+    return *s;
+}
+const KilnGateFunctionsApi* scroll_gf_api() noexcept {
+    if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
+        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+    }
+    return kiln::gate::functions::bound();
+}
 std::atomic<bool> g_on{false};
 std::atomic<uint32_t> g_status{KILN_UI_SCROLL_UNAVAILABLE};
 menu_scroll::Pair g_pair;  // UI thread
@@ -190,8 +177,10 @@ uint64_t pack(float a, float b) {
 void rect_of(void* node, float out[4]) {
     out[0] = out[1] = out[2] = out[3] = NAN;
     if (!node) return;
+    const auto res = kiln::gate::functions::ui::nodeRect::call(scroll_gf_api(), g_owner, node);
+    if (!res.ok() || !res.value) return;
+    const auto* r = static_cast<const float*>(res.value);
     __try {
-        const float* r = F.rect(node);
         for (int i = 0; i < 4; ++i) out[i] = r[i];
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
@@ -257,11 +246,14 @@ bool guarded(Fn&& f) {
 
 // Closes what this call's begin opened, innermost first (menu_scroll::unwind_order). False when a close faulted.
 bool unwind() {
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = scroll_gf_api();
     menu_scroll::Close order[2];
     const int n = menu_scroll::unwind_order(g_nest, order);
     bool ok = true;
     for (int i = 0; i < n && ok; ++i)
-        ok = order[i] == menu_scroll::Close::inner ? guarded([] { F.frame_end(g_inner); }) : guarded([] { F.end(g_layout); });
+        ok = order[i] == menu_scroll::Close::inner ? gf::ui::frameEnd::call(gf_api, g_owner, g_inner).ok()
+                                                   : gf::ui::scrollLayoutEnd::call(gf_api, g_owner, g_layout).ok();
     g_nest = {};
     return ok;
 }
@@ -270,46 +262,56 @@ bool unwind() {
 // builder goes on as without Kiln). From the begin on, a fault closes what was opened, in order; a begin or a stack that
 // faulted half way, or a close that faults, cannot be put back in order: give_up.
 bool begin_scroll(uint8_t* column) {
-    void* state = nullptr;
-    const bool before = guarded([&] {
-        void* node = *reinterpret_cast<void**>(column + (F.column_node - F.column));
-        if (!node) return;
-        std::memset(g_params, 0, sizeof g_params);
-        F.params_init(g_params);  // the game's defaults: scissor on, auto scrolling on
-        // the scrollbar's look from the UI config and the list settings, as the game's own lists set them
-        const uint8_t* app = *reinterpret_cast<uint8_t* const*>(F.ui_app);
-        const uint8_t* cfg = app ? *reinterpret_cast<uint8_t* const*>(app + F.ui_config) : nullptr;
-        if (!cfg) return;
-        std::memset(g_bar, 0, sizeof g_bar);
-        F.bar_init(g_bar);
-        menu_scroll::style_params(g_params, g_bar, cfg, F.params);
-        state = F.state(node, kStateHash, 4, F.state_nop, 1);
-        if (state && F.state_new(state)) *static_cast<uint32_t*>(state) = 0;
-    });
-    if (!before || !state) return false;
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = scroll_gf_api();
+    void* node = nullptr;
+    const uint8_t* cfg = nullptr;
+    if (!guarded([&] {
+            node = *reinterpret_cast<void**>(column + (F.column_node - F.column));
+            if (!node) return;
+            const uint8_t* app = *reinterpret_cast<uint8_t* const*>(F.ui_app);
+            cfg = app ? *reinterpret_cast<uint8_t* const*>(app + F.ui_config) : nullptr;
+        }) ||
+        !node || !cfg)
+        return false;
+    std::memset(g_params, 0, sizeof g_params);
+    if (!gf::ui::scrollParamsInit::call(gf_api, g_owner, g_params).ok()) return false;
+    std::memset(g_bar, 0, sizeof g_bar);
+    if (!gf::ui::scrollbarParamsInit::call(gf_api, g_owner, g_bar).ok()) return false;
+    if (!guarded([&] { menu_scroll::style_params(g_params, g_bar, cfg, F.params); })) return false;
+    const auto st_res = gf::ui::frameState::call(gf_api, g_owner, node, kStateHash, 4, F.state_nop, 1);
+    if (!st_res.ok() || !st_res.value) return false;
+    void* state = st_res.value;
+    const auto new_res = gf::ui::stateIsNew::call(gf_api, g_owner, state);
+    if (!new_res.ok()) return false;
+    if (new_res.value && !guarded([&] { *static_cast<uint32_t*>(state) = 0; })) return false;
+
     g_state = state;
     g_nest = {};
     std::memset(g_layout, 0, sizeof g_layout);
-    if (!guarded([&] { F.begin(g_layout, 1, state, nullptr, g_params); })) give_up("faulted inside the game's begin");
+    if (!gf::ui::scrollLayoutBegin::call(gf_api, g_owner, g_layout, 1, state, nullptr, g_params).ok())
+        give_up("faulted inside the game's begin");
     g_nest.layout = true;
     // the view takes the column's height: the builder's own spacers are flexible children of the column too
     // (menu_scroll.h kViewWeight)
-    if (!guarded([] {
-            F.set_speed(g_layout, F.speed(g_layout));
-            if (void* outer = node_of(g_layout)) F.size(outer, pack(1.0f, menu_scroll::kViewWeight));
-        })) {
+    const auto sp_res = gf::ui::scrollLayoutSpeed::call(gf_api, g_owner, g_layout);
+    bool outer_ok = sp_res.ok() && gf::ui::scrollLayoutSetSpeed::call(gf_api, g_owner, g_layout, sp_res.value).ok();
+    void* outer = nullptr;
+    if (outer_ok) outer_ok = guarded([&] { outer = node_of(g_layout); });
+    if (outer_ok && outer) outer_ok = gf::ui::nodeSize::call(gf_api, g_owner, outer, pack(1.0f, menu_scroll::kViewWeight)).ok();
+    if (!outer_ok) {
         if (!unwind()) give_up("faulted, and so did closing its scroll view");
         return false;
     }
     std::memset(g_inner, 0, sizeof g_inner);
-    if (!guarded([] { F.vstack(g_inner, 0.0f); })) give_up("faulted inside the game's stack");  // the column's own kind
+    if (!gf::ui::vstack::call(gf_api, g_owner, g_inner, 0.0f).ok()) give_up("faulted inside the game's stack");  // the column's own kind
     g_nest.inner = true;
-    const bool set = guarded([] {
-        if (void* inner = node_of(g_inner)) {
-            F.align(inner, &kColumnAlign);
-            F.size(inner, pack(1.0f, 0.0f));  // full width, height from the entries
-        }
-    });
+    void* inner = nullptr;
+    bool set = guarded([&] { inner = node_of(g_inner); });
+    if (set && inner) {
+        set = gf::ui::nodeAlign::call(gf_api, g_owner, inner, &kColumnAlign).ok() &&
+              gf::ui::nodeSize::call(gf_api, g_owner, inner, pack(1.0f, 0.0f)).ok();  // full width, height from the entries
+    }
     if (!set) {
         if (!unwind()) give_up("faulted, and so did closing what it opened");
         return false;
@@ -352,7 +354,7 @@ void clear_marker(const char* why) {
         logf(KILN_LOG_INFO, "ui: the pause menu's crash guard is cleared: %s", why);
 }
 
-void on_open(KilnRegisters& r) {
+void on_open_rbp(uintptr_t rbp) {
     g_in_call = false;
     g_entries_now = 0;
     g_top_placed = g_first_placed = false;
@@ -376,7 +378,7 @@ void on_open(KilnRegisters& r) {
         turn_off(KILN_UI_SCROLL_OFF_FAULTED, "its crash guard could not write kiln/state/menu-scroll.trying");
         return;
     }
-    auto* column = reinterpret_cast<uint8_t*>(r.rbp + static_cast<intptr_t>(F.column));
+    auto* column = reinterpret_cast<uint8_t*>(rbp + static_cast<intptr_t>(F.column));
     if (!begin_scroll(column)) {
         // nothing of it is open any more (begin_scroll closed what it had opened): the builder goes on as without Kiln
         g_broken = true;
@@ -386,22 +388,27 @@ void on_open(KilnRegisters& r) {
     }
     g_in_call = true;
 }
+void on_open(const kiln::gate::functions::ui::systemMenuColumn::tap_opened::Event& ev) {
+    on_open_rbp(reinterpret_cast<uintptr_t>(ev.frameBase));
+}
 
 // A height probe: an empty stack with no width and no height, opened and closed where the entries are (the column, or
 // Kiln's stack in the scroll view). The game lays it out as one more child: its top is where the next row would start
 // (menu_scroll.h "wrap by height"). The same calls as Kiln's own stack in the scroll view. False when it was not placed
 // (scrolling went off).
 bool place_probe(uint8_t* b) {
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = scroll_gf_api();
     if (!arm(menu_scroll::Try::probe)) {
         turn_off(KILN_UI_SCROLL_OFF_FAULTED, "its crash guard could not write kiln/state/menu-scroll.trying");
         return false;
     }
     std::memset(b, 0, kBuilderRoom);
-    if (!guarded([b] { F.vstack(b, 0.0f); })) give_up("faulted inside the game's stack (its height probe)");
-    const bool sized = guarded([b] {
-        if (void* node = node_of(b)) F.size(node, pack(0.0f, 0.0f));
-    });
-    if (!guarded([b] { F.frame_end(b); })) give_up("faulted while closing its height probe");
+    if (!gf::ui::vstack::call(gf_api, g_owner, b, 0.0f).ok()) give_up("faulted inside the game's stack (its height probe)");
+    void* node = nullptr;
+    bool sized = guarded([&] { node = node_of(b); });
+    if (sized && node) sized = gf::ui::nodeSize::call(gf_api, g_owner, node, pack(0.0f, 0.0f)).ok();
+    if (!gf::ui::frameEnd::call(gf_api, g_owner, b).ok()) give_up("faulted while closing its height probe");
     if (!sized) {
         g_broken = true;
         turn_off(KILN_UI_SCROLL_OFF_FAULTED, "sizing its height probe faulted (closed again in order)");
@@ -499,7 +506,7 @@ void wrapped_frames(uint8_t* column) {
              game_pause_mods_rows(), col[2], col[3], col[0], col[1], outer[2], outer[3], inner[2], inner[3]);
 }
 
-void on_close(KilnRegisters& r) {
+void on_close_rbp(uintptr_t rbp) {
     const bool wrapped = menu_scroll::at_close(g_pair) == menu_scroll::At::end;
     if (wrapped && !unwind()) give_up("faulted while closing its scroll view");
     const bool in_call = std::exchange(g_in_call, false);
@@ -516,19 +523,15 @@ void on_close(KilnRegisters& r) {
         if (top && menu_scroll::guard_step(g_guard, menu_scroll::Try::probe)) g_clear_marker = true;
         if (wrapped && menu_scroll::guard_step(g_guard, menu_scroll::Try::wrap)) g_clear_marker = true;
     }
-    auto* column = reinterpret_cast<uint8_t*>(r.rbp + static_cast<intptr_t>(F.column));
+    auto* column = reinterpret_cast<uint8_t*>(rbp + static_cast<intptr_t>(F.column));
     if (wrapped) wrapped_frames(column);
     if (in_call && g_on.load(std::memory_order_relaxed) && !g_broken) decide(column, wrapped, probed, entries + kiln_rows);
 }
+void on_close(const kiln::gate::functions::ui::systemMenuColumn::tap_closing::Event& ev) {
+    on_close_rbp(reinterpret_cast<uintptr_t>(ev.frameBase));
+}
 
 bool sym(const char* n, uintptr_t* out) { return g_api->symbol(KilnStr{n, std::strlen(n)}, out) == KILN_OK && *out; }
-template <typename T>
-bool fn(const char* n, T* out) {
-    uintptr_t a = 0;
-    if (!sym(n, &a)) return false;
-    *out = reinterpret_cast<T>(a);
-    return true;
-}
 bool cst(const char* n, int64_t* out) { return g_api->constant(KilnStr{n, std::strlen(n)}, out) == KILN_OK; }
 
 std::string state_dir() {
@@ -561,16 +564,21 @@ bool scroll_install(bool system_menu_hooked) {
                             "symbol did not resolve)");
         return false;
     }
-    uintptr_t open_site = 0, close_site = 0;
-    const bool ok = sym("ui/SystemMenuColumnOpened", &open_site) && sym("ui/SystemMenuColumnClosing", &close_site) &&
-                    fn("ui/ScrollLayoutBegin", &F.begin) && fn("ui/ScrollLayoutEnd", &F.end) &&
-                    fn("ui/ScrollLayoutSpeed", &F.speed) && fn("ui/ScrollLayoutSetSpeed", &F.set_speed) &&
-                    fn("ui/ScrollParamsInit", &F.params_init) && fn("ui/ScrollbarParamsInit", &F.bar_init) &&
-                    sym("ui/UiApp", &F.ui_app) && cst("ui/ui.config", &F.ui_config) && fn("ui/UiFrameState", &F.state) &&
-                    fn("ui/UiStateNop", &F.state_nop) && fn("ui/UiStateIsNew", &F.state_new) &&
-                    fn("ui/UiVStack", &F.vstack) && fn("ui/UiFrameEnd", &F.frame_end) && fn("ui/UiNodeAlign", &F.align) &&
-                    fn("ui/UiNodeSize", &F.size) && fn("ui/UiNodeRect", &F.rect) && cst("ui/sysmenu.column", &F.column) &&
-                    cst("ui/sysmenu.column_node", &F.column_node);
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = scroll_gf_api();
+    const uintptr_t state_nop_addr = gf::ui::stateNop::address(gf_api);
+    F.state_nop = reinterpret_cast<void*>(state_nop_addr);
+    const bool ok = gf::ui::systemMenuColumn::tap_opened::is_resolved(gf_api) &&
+                    gf::ui::systemMenuColumn::tap_closing::is_resolved(gf_api) &&
+                    gf::ui::scrollLayoutBegin::is_resolved(gf_api) && gf::ui::scrollLayoutEnd::is_resolved(gf_api) &&
+                    gf::ui::scrollLayoutSpeed::is_resolved(gf_api) && gf::ui::scrollLayoutSetSpeed::is_resolved(gf_api) &&
+                    gf::ui::scrollParamsInit::is_resolved(gf_api) && gf::ui::scrollbarParamsInit::is_resolved(gf_api) &&
+                    sym("ui/UiApp", &F.ui_app) && cst("ui/ui.config", &F.ui_config) &&
+                    gf::ui::frameState::is_resolved(gf_api) && state_nop_addr != 0 &&
+                    gf::ui::stateIsNew::is_resolved(gf_api) && gf::ui::vstack::is_resolved(gf_api) &&
+                    gf::ui::frameEnd::is_resolved(gf_api) && gf::ui::nodeAlign::is_resolved(gf_api) &&
+                    gf::ui::nodeSize::is_resolved(gf_api) && gf::ui::nodeRect::is_resolved(gf_api) &&
+                    cst("ui/sysmenu.column", &F.column) && cst("ui/sysmenu.column_node", &F.column_node);
     // the blocks the game's calls fill, read off the build (menu_scroll.h; since 0.2.0-dev.32.16): after the feature's
     // own check above, so a capture sigdb could not find keeps sigdb's reason; here only values that do not fit
     const bool laid = ok && menu_scroll::resolve_frame_layout(cst, kBuilderRoom, kLayoutRoom, &F.frame) &&
@@ -641,15 +649,21 @@ bool scroll_install(bool system_menu_hooked) {
         if (off != menu_scroll::File::absent) DeleteFileW(g_off.c_str());  // another Kiln version or game build: one more try
         break;
     }
-    g_open_hook.install(g_api, g_owner, open_site, &on_open, "ui/SystemMenuColumnOpened");
-    g_close_hook.install(g_api, g_owner, close_site, &on_close, "ui/SystemMenuColumnClosing");
-    if (!g_open_hook || !g_close_hook) {
-        g_open_hook = {};
-        g_close_hook = {};
+    // Subscribe closing before opened so no in-flight column open can run without its matching close.
+    auto close_sub = gf::ui::systemMenuColumn::tap_closing::observe(gf_api, g_owner, &on_close, 0, 0, "ui/SystemMenuColumnClosing");
+    gf::Subscription open_sub;
+    if (close_sub)
+        open_sub = gf::ui::systemMenuColumn::tap_opened::observe(gf_api, g_owner, &on_open, 0, 0, "ui/SystemMenuColumnOpened");
+    if (!close_sub || !open_sub) {
+        open_sub.reset();
+        close_sub.reset();
         logf(KILN_LOG_WARN, "ui: the pause menu cannot scroll: its hooks could not be installed");
         report(KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, "its hooks could not be installed");
         return false;
     }
+    auto& subs = scroll_subs();
+    subs.close = std::move(close_sub);
+    subs.open = std::move(open_sub);
     // the crash guard's orderly ends besides the frames: a world destroyed in order (feature world.lifecycle; without it
     // no event comes) and the exit with code 0 (scroll_exit, kiln.ui's on_unload)
     KilnHandle world_sub = 0;

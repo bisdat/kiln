@@ -1,24 +1,28 @@
 // SPDX-License-Identifier: MIT
 // gate: binder tools (kiln.tools: tool strokes counted per family owner as the Gate's event:ToolAction, lock-free; families reach it through one path, G13's kiln:toolFamilies feeds it)
-// Generic TerraformImpact binding. Existing gameplay and rules links remain in the continuation chain.
+// Generic TerraformImpact binding via kiln.gate.functions (priority 150: inside kiln.rules.tuning at 200, outside kiln.rules at 100 and kiln.gameplay at 0).
 // Only native immutable values cross simulation workers. No mod delegate, tick-only service or input hook is called.
 #ifdef _WIN32
 #include <windows.h>
 #endif
 #include "../../core/src/gate_events.h"
+#include "game_functions/gameplay.g.h"
 #include "impact_binding.h"
 #include "impact_args.h"
 #include "action_trace.h"
 #include "impact_entry.h"
 #include "internal.h"
 #include "qualified_entry.h"
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 
 namespace {
+namespace gf = kiln::gate::functions;
 using kiln::tools::ActionExit;
 using kiln::tools::ActionDetail;
 struct Binding {
@@ -47,7 +51,25 @@ std::atomic<bool> installed{}, accepting{}, continuation_faulted{};
 std::atomic<uint32_t> inflight{};
 std::mutex drain_gate;
 std::condition_variable drained;
-KilnHandle impact_handle=0, owner_watch=0;
+// Process-resident subscription handle with a trivial destructor: explicit reset() unsubscribes on shutdown/reinstall,
+// while DLL_PROCESS_DETACH never calls back into kiln-core under the loader lock.
+struct ManualSub {
+    const KilnGateFunctionsApi* api = nullptr;
+    KilnHandle handle = 0;
+    void assign(const KilnGateFunctionsApi* a, gf::Subscription&& s) noexcept {
+        reset();
+        if (s.ok()) { api = a; handle = s.detach(); }
+    }
+    void reset() noexcept {
+        if (api && handle && api->unsubscribe) api->unsubscribe(handle);
+        api = nullptr;
+        handle = 0;
+    }
+    explicit operator bool() const noexcept { return handle != 0; }
+};
+constexpr int32_t kImpactPriority = 150;
+ManualSub impact_before_sub, impact_override_sub, impact_after_sub;
+KilnHandle owner_watch=0;
 void KILN_CALL owner_retired(KilnOwner owner,void*) {kiln_tools_unbind_programs(owner,0);}
 std::atomic<uint64_t> dispatched{}, refused{};
 // The Gate's per-use counts of tool actions (lane G10, D4): each stroke a family's binding ran is a use of that family's
@@ -64,14 +86,15 @@ struct Admission {
         admitted=true;
     }
     ~Admission(){if(admitted){inflight.fetch_sub(1,std::memory_order_acq_rel);drained.notify_all();}}
+    Admission(const Admission&) = delete;
+    Admission& operator=(const Admission&) = delete;
 };
 
-uintptr_t refuse(KilnHookCall2* call,ActionExit exit,const ActionDetail& detail={}) {
+void write_refuse_out(void* result_out,ActionExit exit,const ActionDetail& detail={}) {
     refused.fetch_add(1,std::memory_order_relaxed);
     action_trace.record(exit,detail);
-    auto* out=reinterpret_cast<uint8_t*>(call->args[0]);
+    auto* out=static_cast<uint8_t*>(result_out);
     if (out) { out[0]=0x18; std::memset(out+4,0,4); out[8]=0; }
-    return reinterpret_cast<uintptr_t>(out);
 }
 bool read_context(const void* source,kab::NativeCtx* out) {
 #ifdef _WIN32
@@ -121,37 +144,190 @@ ActionExit prepare(const kab::NativeCtx* ctx,const kab::ArgSlice* args,uint32_t 
 // The game's own result of the impact it ran: its code (+0: 0, 6 cancelled, 0x11 internal, 0x18 missing argument) and,
 // with code 0, its value (+8: 1 the building operation finished, 0 it stopped, as on a cursor refusal). The result is
 // the NativeResult the caller passed (args[0]); 0xff when it cannot be read.
-void read_result(uintptr_t result,uint8_t* code,uint8_t* done) {
+void read_result(const void* result,uint8_t* code,uint8_t* done) {
     *code=*done=0xff;
 #ifdef _WIN32
     __try {
 #endif
         if (result) {
-            *code=*reinterpret_cast<const uint8_t*>(result);
-            *done=*reinterpret_cast<const uint8_t*>(result+offsetof(kab::NativeResult,value));
+            const auto* p=static_cast<const uint8_t*>(result);
+            *code=*p;
+            *done=*(p+offsetof(kab::NativeResult,value));
         }
 #ifdef _WIN32
     } __except(EXCEPTION_EXECUTE_HANDLER) { *code=*done=0xff; }
 #endif
 }
-bool continue_guarded(KilnHookCall2* call,uintptr_t* result) {
+
+// Fixed-capacity per-thread stack so nested impacts never reallocate and pointers into ImpactCopy remain stable.
+struct ImpactFrame {
+    std::optional<kt::ToolPolicyScope> clear_scope;
+    std::optional<Admission> admission;
+    std::optional<kt::ToolPolicyScope> policy_scope;
+    std::optional<kiln::tools::StrokeScope> stroke_scope;
+    std::shared_ptr<const Binding> binding;
+    kt::ImpactCopy copy{};
+    kiln::tools::StrokeTally tally{};
+    ActionDetail detail{};
+    void* orig_out = nullptr;
+    void* expected_args = nullptr;
+    void* expected_ctx = nullptr;
+    bool active_tool = false;
+    bool faulted = false;
+    void reset() noexcept {
+        stroke_scope.reset();
+        policy_scope.reset();
+        admission.reset();
+        clear_scope.reset();
+        binding.reset();
+        orig_out = nullptr;
+        expected_args = nullptr;
+        expected_ctx = nullptr;
+        active_tool = false;
+        faulted = false;
+    }
+};
+struct ImpactStack {
+    std::array<ImpactFrame, 8> frames{};
+    size_t depth = 0;
+    ImpactFrame* push() noexcept { return depth < frames.size() ? &frames[depth++] : nullptr; }
+    ImpactFrame* top() noexcept { return depth ? &frames[depth - 1] : nullptr; }
+    void pop() noexcept {
+        if (!depth) return;
+        frames[--depth].reset();
+    }
+};
+thread_local ImpactStack t_impacts;
+
+bool call_original_guarded(gf::gameplay::terraformImpact::OverrideEvent& ev) {
 #ifdef _WIN32
     __try {
 #else
     try {
 #endif
-        *result=hooks->call_original2(call); return true;
+        return ev.call_original() == KILN_OK;
 #ifdef _WIN32
     } __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
 #else
     } catch (...) { return false; }
 #endif
 }
-struct RestoreArgs {
-    KilnHookCall2* call; uintptr_t args,context;
-    ~RestoreArgs() {call->args[1]=args;call->args[2]=context;}
-};
+
+void on_impact_before(gf::gameplay::terraformImpact::BeforeEvent& ev) {
+    ImpactFrame* frame = t_impacts.push();
+    if (!frame) {
+        write_refuse_out(ev.resultOut, ActionExit::NoMemory);
+        ev.cancel(ev.resultOut);
+        return;
+    }
+    frame->orig_out = ev.resultOut;
+    frame->expected_args = ev.args;
+    frame->expected_ctx = ev.ctx;
+    // A nested unrelated impact must not inherit this tool's policy. Restore the enclosing policy in after@150.
+    frame->clear_scope.emplace(static_cast<const KilnToolPolicyView*>(nullptr));
+
+    kab::NativeCtx context{};
+    auto map = bindings.load(std::memory_order_acquire);
+    // No tool family bound (no tool mod, or every one removed): every impact is the game's own. It passes through
+    // untouched, without its context even being read or counted, so a player without a tool mod keeps vanilla terraforming.
+    if (!map || map->empty()) return;
+    if (!read_context(ev.ctx, &context)) {
+        write_refuse_out(ev.resultOut, ActionExit::Unreadable);
+        ev.cancel(ev.resultOut);
+        return;
+    }
+    auto found = map->find(context.program_id);
+    if (found == map->end()) {
+        action_trace.other();
+        return;
+    }
+    auto binding = found->second;
+    frame->detail = ActionDetail{};
+    frame->detail.program = binding->program;
+    auto refuse_before = [&](ActionExit exit) {
+        write_refuse_out(ev.resultOut, exit, frame->detail);
+        ev.cancel(ev.resultOut);
+    };
+    try {
+        // A fault latch also closes admission: name the latch, the more specific reason, first.
+        if (kiln_tools_actions_faulted()) { refuse_before(ActionExit::Faulted); return; }
+        frame->admission.emplace();
+        if (!frame->admission->admitted) { refuse_before(ActionExit::Closed); return; }
+        if (!binding->live.load(std::memory_order_acquire)) { refuse_before(ActionExit::Retired); return; }
+        if (!kiln_tools_actions_ready(binding->policy.mode)) { refuse_before(ActionExit::NotReady); return; }
+        uintptr_t zones = 0;
+        const auto prepared = prepare(&context, static_cast<const kab::ArgSlice*>(ev.args), binding->policy.mode,
+                                      &frame->copy, &zones, server_world.load(std::memory_order_acquire));
+        if (prepared != admitted) { refuse_before(prepared); return; }
+        frame->detail.item = frame->copy.used_item;
+        frame->detail.radius = static_cast<float>(frame->copy.radius);
+        bool family_item = false, brush_ok = false;
+        for (const auto& brush : binding->brushes) {
+            if (brush.item == frame->copy.used_item || binding->tool == frame->copy.used_item) {
+                family_item = true;
+                if (static_cast<double>(static_cast<float>(brush.radius)) == frame->copy.radius) brush_ok = true;
+            }
+        }
+        if (!family_item) { refuse_before(ActionExit::NotFamilyItem); return; }
+        if (!brush_ok) { refuse_before(ActionExit::RadiusMismatch); return; }
+        if (!area_check(zones, frame->copy.actor, frame->copy.hit, frame->copy.radius)) {
+            refuse_before(ActionExit::OutsideBase);
+            return;
+        }
+        if (!binding->live.load(std::memory_order_acquire)) { refuse_before(ActionExit::Retired); return; }
+        if (kiln_tools_actions_faulted()) { refuse_before(ActionExit::Faulted); return; }
+        frame->policy_scope.emplace(binding->policy);
+        if (!kiln_tools_active_policy()) { refuse_before(ActionExit::NoMemory); return; }
+        frame->binding = std::move(binding);
+        frame->tally = kiln::tools::StrokeTally{};
+        frame->stroke_scope.emplace(&frame->tally);
+        frame->active_tool = true;
+        ev.args = &frame->copy.arguments;
+        ev.ctx = &frame->copy.context;
+        frame->expected_args = ev.args;
+        frame->expected_ctx = ev.ctx;
+    } catch (...) {
+        refuse_before(ActionExit::NoMemory);
+    }
 }
+
+void on_impact_override(gf::gameplay::terraformImpact::OverrideEvent& ev) {
+    ImpactFrame* frame = t_impacts.top();
+    if (!frame || !frame->active_tool || frame->orig_out != ev.resultOut ||
+        frame->expected_args != ev.args || frame->expected_ctx != ev.ctx) {
+        (void)ev.call_original();
+        return;
+    }
+    const bool ran = call_original_guarded(ev);
+    frame->stroke_scope.reset();
+    if (!ran) {
+        // The engine may have committed part of this stroke. Keep undo/history resident, but never admit another
+        // tool action in this process, including held repeats or a later family/impact reinstallation.
+        continuation_faulted.store(true, std::memory_order_release);
+        accepting.store(false, std::memory_order_release);
+        frame->faulted = true;
+        write_refuse_out(ev.resultOut, ActionExit::ContinuationFault, frame->detail);
+        ev.set_result(ev.resultOut);
+    }
+}
+
+void on_impact_after(gf::gameplay::terraformImpact::AfterEvent& ev) {
+    ImpactFrame* frame = t_impacts.top();
+    if (!frame || frame->orig_out != ev.resultOut ||
+        frame->expected_args != ev.args || frame->expected_ctx != ev.ctx) return;
+    if (frame->active_tool && !frame->faulted) {
+        frame->stroke_scope.reset();
+        dispatched.fetch_add(1, std::memory_order_relaxed);
+        stroke_uses.bump(frame->binding->owner);  // the Gate: one stroke of the family's owner (lane G10)
+        read_result(ev.result(), &frame->detail.game, &frame->detail.done);
+        action_trace.record(
+            kiln::tools::stroke_outcome(frame->binding->policy.mode, frame->tally, frame->detail.game, frame->detail.done),
+            frame->detail);
+    }
+    t_impacts.pop();
+}
+
+}  // namespace
 
 bool kiln_tools_bind_programs(KilnOwner owner,const KilnToolFamilyDef& family) noexcept {
     if (!owner || !family.tool || !family.brushes || !family.brush_count || family.brush_count>64 ||
@@ -226,13 +402,14 @@ bool kiln_tools_impact_close() noexcept {
 }
 void kiln_tools_impact_uninstall() noexcept {
     if(!kiln_tools_impact_close())return; // process-resident: retain all pointers if an admitted call outlasted the bound
-    if(hooks && impact_handle && hooks->revoke)hooks->revoke(impact_handle);
+    impact_before_sub.reset();
+    impact_override_sub.reset();
+    impact_after_sub.reset();
     if(hooks && owner_watch && hooks->unsubscribe_owner_retiring)hooks->unsubscribe_owner_retiring(owner_watch);
-    impact_handle=owner_watch=0;
+    owner_watch=0;
     bindings.store({},std::memory_order_release);
     bound_programs.store(0,std::memory_order_relaxed);
     server_world.store(0,std::memory_order_release);
-    // Continuations and module code remain resident. Do not null hooks while an unrelated vanilla entry can run.
 }
 uint64_t kiln_tools_actions_dispatched() noexcept {return dispatched.load(std::memory_order_relaxed);}
 // The tick thread (kiln.tools' Pre): the strokes since the last flush, as the Gate's event writes under each family owner.
@@ -251,78 +428,16 @@ uint64_t kiln_tools_actions_refused() noexcept {return refused.load(std::memory_
 kiln::tools::ActionTrace& kiln_tools_action_trace() noexcept {return action_trace;}
 uint32_t kiln_tools_bound_programs() noexcept {return bound_programs.load(std::memory_order_relaxed);}
 
-uintptr_t KILN_CALL kiln_tools_impact_detour(KilnHookCall2* call,void*) {
-    // A nested unrelated impact must not inherit this tool's policy. Restore the enclosing policy afterwards.
-    kt::ToolPolicyScope clear(static_cast<const KilnToolPolicyView*>(nullptr));
-    kab::NativeCtx context{};
-    if(!call || !hooks)return 0;
-    auto map=bindings.load(std::memory_order_acquire);
-    // No tool family bound (no tool mod, or every one removed): every impact is the game's own. It passes through
-    // untouched, without its context even being read or counted, so a player without a tool mod keeps vanilla terraforming.
-    if(!map || map->empty())return hooks->call_original2(call);
-    if(!read_context(reinterpret_cast<void*>(call->args[2]),&context))return refuse(call,ActionExit::Unreadable);
-    auto found=map->find(context.program_id);
-    if(found==map->end()) {action_trace.other();return hooks->call_original2(call);}
-    auto binding=found->second;
-    ActionDetail detail;detail.program=binding->program;
-    try {
-        // A fault latch also closes admission: name the latch, the more specific reason, first.
-        if(kiln_tools_actions_faulted())return refuse(call,ActionExit::Faulted,detail);
-        Admission admission;
-        if(!admission.admitted)return refuse(call,ActionExit::Closed,detail);
-        if(!binding->live.load(std::memory_order_acquire))return refuse(call,ActionExit::Retired,detail);
-        if(!kiln_tools_actions_ready(binding->policy.mode))return refuse(call,ActionExit::NotReady,detail);
-        kt::ImpactCopy copy;
-        uintptr_t zones=0;
-        const auto prepared=prepare(&context,reinterpret_cast<const kab::ArgSlice*>(call->args[1]),binding->policy.mode,&copy,&zones,
-            server_world.load(std::memory_order_acquire));
-        if(prepared!=admitted)return refuse(call,prepared,detail);
-        detail.item=copy.used_item;detail.radius=static_cast<float>(copy.radius);
-        bool family_item=false,brush_ok=false;
-        for(const auto& brush:binding->brushes)
-            if(brush.item==copy.used_item || binding->tool==copy.used_item) {
-                family_item=true;
-                if(static_cast<double>(static_cast<float>(brush.radius))==copy.radius)brush_ok=true;
-            }
-        if(!family_item)return refuse(call,ActionExit::NotFamilyItem,detail);
-        if(!brush_ok)return refuse(call,ActionExit::RadiusMismatch,detail);
-        if(!area_check(zones,copy.actor,copy.hit,copy.radius))return refuse(call,ActionExit::OutsideBase,detail);
-        if(!binding->live.load(std::memory_order_acquire))return refuse(call,ActionExit::Retired,detail);
-        if(kiln_tools_actions_faulted())return refuse(call,ActionExit::Faulted,detail);
-        kt::ToolPolicyScope scope(binding->policy);
-        if(!kiln_tools_active_policy())return refuse(call,ActionExit::NoMemory,detail); // never unscoped generic terraform
-        RestoreArgs restore{call,call->args[1],call->args[2]};
-        call->args[1]=reinterpret_cast<uintptr_t>(&copy.arguments);
-        call->args[2]=reinterpret_cast<uintptr_t>(&copy.context);
-        uintptr_t result=0;
-        kiln::tools::StrokeTally tally; // what the terrain kernel sees during this stroke, on this thread
-        bool ran=false;
-        {
-            kiln::tools::StrokeScope stroke(&tally);
-            // Catch native faults before returning through RAII. Never replay the continuation after a partial edit.
-            ran=continue_guarded(call,&result);
-        }
-        if(!ran) {
-            // The engine may have committed part of this stroke. Keep undo/history resident, but never admit another
-            // tool action in this process, including held repeats or a later family/impact reinstallation.
-            continuation_faulted.store(true,std::memory_order_release);
-            accepting.store(false,std::memory_order_release);
-            return refuse(call,ActionExit::ContinuationFault,detail);
-        }
-        dispatched.fetch_add(1,std::memory_order_relaxed);
-        stroke_uses.bump(binding->owner);  // the Gate: one stroke of the family's owner (lane G10)
-        read_result(result,&detail.game,&detail.done);
-        action_trace.record(kiln::tools::stroke_outcome(binding->policy.mode,tally,detail.game,detail.done),detail);
-        return result;
-    } catch (...) {return refuse(call,ActionExit::NoMemory,detail);}
-}
 bool kiln_tools_impact_install(const KilnApi* api,KilnOwner owner,KilnToolAreaCheck check) noexcept {
     if(!api || !owner || !check || kiln_tools_actions_faulted())return false;
     auto* h=static_cast<const KilnHooksApi*>(api->service({KILN_HOOKS_SERVICE,sizeof(KILN_HOOKS_SERVICE)-1},2));
-    uintptr_t address=0;int64_t offset=-1;
-    if(!h || h->header.size<offsetof(KilnHooksApi,unsubscribe_owner_retiring)+sizeof(h->unsubscribe_owner_retiring) ||
-       !h->detour2 || !h->call_original2 || !h->subscribe_owner_retiring || !h->unsubscribe_owner_retiring ||
-       api->symbol({"gameplay/TerraformImpact",24},&address)!=KILN_OK ||
+    auto* gf_api=static_cast<const KilnGateFunctionsApi*>(
+        api->service({KILN_GATE_FUNCTIONS_SERVICE,sizeof(KILN_GATE_FUNCTIONS_SERVICE)-1},KILN_GATE_FUNCTIONS_VERSION));
+    int64_t offset=-1;
+    const uintptr_t address = gf_api ? gf::gameplay::terraformImpact::address(gf_api) : 0;
+    if(!h || !gf_api || h->header.size<offsetof(KilnHooksApi,unsubscribe_owner_retiring)+sizeof(h->unsubscribe_owner_retiring) ||
+       !h->subscribe_owner_retiring || !h->unsubscribe_owner_retiring ||
+       !address ||
        api->constant({"tools/area.access_zones",23},&offset)!=KILN_OK || offset<0 || offset>0x1000)return false;
     // Without the world layout an impact's world cannot be told from the authoritative one: refuse installation.
     int64_t jobs=-1,worlds=-1;
@@ -331,14 +446,25 @@ bool kiln_tools_impact_install(const KilnApi* api,KilnOwner owner,KilnToolAreaCh
     // The qualified entry's shape on every build, whichever callee-saved registers it pushes (impact_entry.h); the exe
     // file's bytes, never the registry-patched live ones.
     if(!kt::qualified_entry_shape<kt::impact_entry_size>(h,address,kt::impact_entry_shape))return false;
+    impact_before_sub.reset();
+    impact_override_sub.reset();
+    impact_after_sub.reset();
+    if(owner_watch && hooks && hooks->unsubscribe_owner_retiring) {hooks->unsubscribe_owner_retiring(owner_watch);owner_watch=0;}
     hooks=h;area_check=check;area_offset=offset;job_storage=jobs;world_storage=worlds;
     if(h->subscribe_owner_retiring(owner,&owner_retired,nullptr,&owner_watch)!=KILN_OK)return false;
-    // Run outside gameplay/rules: both see the copied generic arguments and retain their normal protections.
-    KilnHookOrder order{sizeof(order),100,{"tools/TerrainAction",19},{"kiln.gameplay,kiln.rules",24},{},0};
-    KilnHandle handle=0;
-    const bool on=h->detour2(owner,address,&order,3,&kiln_tools_impact_detour,nullptr,&handle)==KILN_OK;
-    if(!on) {h->unsubscribe_owner_retiring(owner_watch);owner_watch=0;}
-    impact_handle=handle;
+    // Run inside tuning (200) and outside rules (100) and gameplay (0): rules/gameplay see the copied generic arguments.
+    // Subscribe after first and before last so a concurrent worker never pushes a frame without its matching after.
+    impact_after_sub.assign(gf_api, gf::gameplay::terraformImpact::after(gf_api, owner, &on_impact_after, kImpactPriority, 0, "tools/TerrainAction"));
+    if(impact_after_sub) impact_override_sub.assign(gf_api, gf::gameplay::terraformImpact::override_fn(gf_api, owner, &on_impact_override, kImpactPriority, 0, "tools/TerrainAction"));
+    if(impact_override_sub) impact_before_sub.assign(gf_api, gf::gameplay::terraformImpact::before(gf_api, owner, &on_impact_before, kImpactPriority, 0, "tools/TerrainAction"));
+    const bool on = impact_before_sub && impact_override_sub && impact_after_sub;
+    if(!on) {
+        impact_before_sub.reset();
+        impact_override_sub.reset();
+        impact_after_sub.reset();
+        h->unsubscribe_owner_retiring(owner_watch);
+        owner_watch=0;
+    }
     accepting.store(on,std::memory_order_release);
     installed.store(on,std::memory_order_release);
     return on;

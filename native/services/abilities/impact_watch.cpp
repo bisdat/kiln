@@ -27,6 +27,7 @@
 #include <string>
 
 #include "engine.h"
+#include "game_functions/abilities.g.h"
 #include "impact_settings.h"
 #include "impact_watch.h"
 #include "kiln_api.h"
@@ -77,8 +78,7 @@ bool g_gameplay_looked = false;
 void subscribe_teleports();
 
 // the orphan cleanup (slice 3): off unless kiln.json says "orphanCleanup": true, and only with feature impact.end
-using ScheduleEndFn = void(__fastcall*)(uintptr_t system, uint32_t impact_id);
-ScheduleEndFn g_schedule_end = nullptr;
+bool g_has_schedule_end = false;
 ImpactSettings g_settings;
 bool g_cleanup = false;                       // on for the server world
 Suspects<8192, 32> g_suspects;                // 160 KiB, the server world's thread
@@ -382,9 +382,10 @@ void look_at_new(World& w) {
 
 // impact/ScheduleEnd(system, id) under SEH; true when the instance is then on the game's end list (its flag says so).
 bool schedule_end(uintptr_t system, uint32_t id, uint8_t* inst) {
-    if (!g_schedule_end) return false;
+    if (!g_has_schedule_end) return false;
     __try {
-        g_schedule_end(system, id);
+        if (!kiln::gate::functions::abilities::scheduleEnd::call(g_owner, reinterpret_cast<void*>(system), id).ok())
+            return false;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -827,7 +828,7 @@ void init(const KilnApi* api, KilnOwner owner, VanillaFn is_vanilla) {
     g_api = api;
     g_owner = owner;
     g_is_vanilla = is_vanilla;
-    if (!api->feature(KilnStr{"impact.pool", 11}) || !E.get_component) {
+    if (!api->feature(KilnStr{"impact.pool", 11}) || !E.has_get_component) {
         logi("kiln.abilities: impact pool watch unavailable on this build (sigdb feature impact.pool)");
         return;
     }
@@ -852,10 +853,8 @@ void init(const KilnApi* api, KilnOwner owner, VanillaFn is_vanilla) {
     g_settings = impact_settings(read_kiln_json());
     if (!g_settings.note.empty()) logw("kiln.abilities: kiln.json: %s", g_settings.note.c_str());
     if (g_settings.orphan_cleanup) {
-        uintptr_t a = 0;
-        const char* n = "impact/ScheduleEnd";
-        if (c_comp_instance >= 0 && api->symbol(KilnStr{n, std::strlen(n)}, &a) == KILN_OK && a) {
-            g_schedule_end = reinterpret_cast<ScheduleEndFn>(a);
+        if (c_comp_instance >= 0 && kiln::gate::functions::abilities::scheduleEnd::is_resolved()) {
+            g_has_schedule_end = true;
             g_cleanup = true;
             logi("kiln.abilities: impact orphan cleanup on (kiln.json impacts.orphanCleanup): on the server world, an impact instance "
                  "whose impact entity has been gone for %u s is put on the game's own end list (checked every 10 s)",

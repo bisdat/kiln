@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder itemState (gear options at creation: behaviour hooks of the game's item creation)
+// gate: raw-function (non-function data and code-range anchors: items/PideLevelIndex, items/PideSpawnEnd)
 // kiln.items: gear options at creation (KILN_ITEMS_UNLOCK, KILN_ITEMS_GEM_SLOT; docs/re/items.md section 10,
 // docs/re/creative-mode-146.md Part 3 section 2). createPide builds a list of component overrides
 // {u32 component hash; void* data; u64 size} and spawns the item's pide template with it. A mid hook right before it
@@ -43,17 +44,22 @@
 #include <unordered_set>
 #include <vector>
 
-#include "kiln_hook.hpp"
+#include "game_functions/items.g.h"
 #include "pide.h"
 #include "qualified_code.h"
 #include "rolls_logic.h"
-#include "safetyhook.hpp"  // Context only: the mid handler keeps its safetyhook::Context& signature
 #ifndef KILN_ITEMS_HOST_TEST
 #include "services/kiln_types.h"
 #endif
 
 namespace kitems {
 namespace {
+
+namespace gf = kiln::gate::functions;
+
+const KilnHooksApi* hooks_v2_api(const KilnApi* api) {
+    return api ? static_cast<const KilnHooksApi*>(api->service(KilnStr{KILN_HOOKS_SERVICE, sizeof KILN_HOOKS_SERVICE - 1}, 2)) : nullptr;
+}
 
 constexpr uint32_t kPerkContainerNew = 0xe288d50cu;  // keen::ecs::PerkContainerNew {u8 available, u8 unlocked}
 constexpr uint32_t kLevel = 0xe550da37u;             // keen::ecs::Level: 8-byte attribute header, u32 values[2]
@@ -78,7 +84,6 @@ struct Override {
 static_assert(sizeof(Override) == 24);
 
 alignas(16) uint8_t g_zero_gem[16] = {};  // the appended gem slot's data (read by the spawn, never written)
-kiln::MidHook2 h_spawn;
 int64_t g_list = 0, g_count = 0, g_category = 0;  // rbp displacements (int8), ItemInfo offset
 int64_t g_override = 0;                          // v7: ItemInfo.gemSlotOverride.isSet (0 = feature gems.sockets off)
 const uint32_t* g_level_index = nullptr;         // createPide's current-level index into Level's values
@@ -118,7 +123,6 @@ struct Counters {
 
 // v8 (P5): rarity rolls. The merged rules are published as an immutable sorted vector the hook reads without a lock;
 // replaced vectors stay alive for the process (rules change at mod loads, not per item).
-kiln::MidHook2 h_rarity;
 bool g_rolls_hooked = false;  // items/PideRarity hooked (feature items.gear.rolls)
 uint32_t g_perk_refs = 0;     // ItemInfo.perkReferences (5 x 16 bytes), by reflection; 0 = not resolved yet
 std::mutex g_rules_mu;
@@ -135,15 +139,15 @@ struct RollCounters {
 // g_perk_refs themselves). false + why: not found.
 bool (*g_resolve_perk_refs)(uint32_t* offset, char* why, size_t cap) = nullptr;
 
-void apply_roll(safetyhook::Context& c) {
+void apply_roll(gf::items::createPide::tap_pideRarity::ModifyEvent& ev) {
     const auto* rules = g_published.load(std::memory_order_acquire);
-    const auto* info = reinterpret_cast<const uint8_t*>(c.rdi);
+    const auto* info = static_cast<const uint8_t*>(ev.itemInfo);
     if (!rules || !info || !g_perk_refs) return;
     uint32_t item;
     std::memcpy(&item, info, 4);  // ItemInfo.itemId (+0; the UsedItem override createPide builds reads the same)
     const rolls::Rule* r = rolls::Table::find(*rules, item);
     if (!r) return;
-    const uint32_t word = static_cast<uint32_t>(c.rbx) & 0xFFFFu;  // the asked rarity: {u8 value, u8 has}
+    const uint32_t word = static_cast<uint32_t>(ev.rarityOpt) & 0xFFFFu;  // the asked rarity: {u8 value, u8 has}
     const uint32_t source = rolls::source_of(t_item != 0 && t_item == item, (word >> 8) != 0);
     if (!(r->sources & source)) {
         R.kept.fetch_add(1, std::memory_order_relaxed);
@@ -161,14 +165,14 @@ void apply_roll(safetyhook::Context& c) {
         R.no_slot.fetch_add(1, std::memory_order_relaxed);
         return;
     }
-    c.rbx = (c.rbx & ~uintptr_t{0xFFFF}) | 0x100u | static_cast<uint32_t>(rarity);
+    ev.rarityOpt = (ev.rarityOpt & ~uint64_t{0xFFFF}) | 0x100u | static_cast<uint32_t>(rarity);
     R.rolled[rarity].fetch_add(1, std::memory_order_relaxed);
 }
 
-void hk_rarity(safetyhook::Context& c) {
+void hk_rarity(gf::items::createPide::tap_pideRarity::ModifyEvent& ev) {
     if (!g_published.load(std::memory_order_relaxed)) return;  // no rules: one load per created item
     __try {
-        apply_roll(c);
+        apply_roll(ev);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         R.faults.fetch_add(1, std::memory_order_relaxed);
     }
@@ -229,12 +233,12 @@ bool layout_ok(int64_t list, int64_t count, int64_t category) {
         static_cast<int8_t>(count) == static_cast<int8_t>(list) + 8 && category > 0 && category <= 0x1000;
 }
 
-void apply(safetyhook::Context& c) {
-    const auto rbp = static_cast<uintptr_t>(c.rbp);
+void apply(const gf::items::createPide::tap_pideSpawn::Event& ev) {
+    const auto rbp = reinterpret_cast<uintptr_t>(ev.frameBase);
     auto*& list = *reinterpret_cast<Override**>(rbp + static_cast<int8_t>(g_list));
     auto& count = *reinterpret_cast<uint64_t*>(rbp + static_cast<int8_t>(g_count));
     const uint64_t cap = *reinterpret_cast<const uint64_t*>(rbp + static_cast<int8_t>(g_count) + 8);
-    const auto* info = reinterpret_cast<const uint8_t*>(c.rdi);
+    const auto* info = static_cast<const uint8_t*>(ev.itemInfo);
     if (!list || count > 64 || cap < count) return;
     Override* perks = nullptr;
     Override* level = nullptr;
@@ -310,17 +314,17 @@ void apply(safetyhook::Context& c) {
     }
 }
 
-void apply_guarded(safetyhook::Context& c) {
+void apply_guarded(const gf::items::createPide::tap_pideSpawn::Event& ev) {
     __try {
-        apply(c);
+        apply(ev);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         C.faults.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
-void hk_spawn(safetyhook::Context& c) {
+void hk_spawn(const gf::items::createPide::tap_pideSpawn::Event& ev) {
     // v7: with feature gems.sockets every creation is looked at (one byte of ItemInfo; gemSlotOverride and rolls)
-    if (t_equipped || (t_flags & kPideFlags) || g_override) apply_guarded(c);
+    if (t_equipped || (t_flags & kPideFlags) || g_override) apply_guarded(ev);
 }
 
 }  // namespace
@@ -330,8 +334,9 @@ bool pide_install(const KilnApi* api, KilnOwner owner) {
         return api->symbol(KilnStr{n, std::strlen(n)}, out) == KILN_OK && *out;
     };
     auto cst = [api](const char* n, int64_t* out) { return api->constant(KilnStr{n, std::strlen(n)}, out) == KILN_OK; };
-    uintptr_t site = 0, index = 0;
-    if (!api->feature(KilnStr{"items.pide_options", 18}) || !sym("items/PideSpawn", &site) || !sym("items/PideLevelIndex", &index) ||
+    const uintptr_t site = gf::items::createPide::tap_pideSpawn::address();
+    uintptr_t index = 0;
+    if (!api->feature(KilnStr{"items.pide_options", 18}) || !site || !sym("items/PideLevelIndex", &index) ||
         !cst("items/pide.list", &g_list) || !cst("items/pide.count", &g_count) || !cst("items/item.category", &g_category))
         return false;
     // plausibility: rbp-relative slots of the list (pointer, count, capacity follow each other), a byte field of ItemInfo
@@ -349,7 +354,14 @@ bool pide_install(const KilnApi* api, KilnOwner owner) {
     if (!cst("items/item.pid_entity", &pid_entity) || pid_entity <= g_category || pid_entity >= 0x1000 ||
         !sym("items/PideSpawnEnd", &end))
         return false;
-    g_ok = qualified_range(kiln::hooks_v2(api), site, end) && h_spawn.install(api, owner, site, &hk_spawn, "items/PideSpawn");
+    g_ok = false;
+    if (qualified_range(hooks_v2_api(api), site, end)) {
+        auto sub = gf::items::createPide::tap_pideSpawn::observe(owner, &hk_spawn, 0, 0, "items/PideSpawn");
+        if (sub.ok()) {
+            sub.detach();
+            g_ok = true;
+        }
+    }
     if (g_ok && sockets) g_override = gem_override;
     return g_ok;
 }
@@ -515,18 +527,21 @@ bool resolve_perk_refs(uint32_t* offset, char* why, size_t cap) {
 #endif
 
 bool pide_install_rolls(const KilnApi* api, KilnOwner owner) {
-    uintptr_t site = 0;
-    if (!api->feature(KilnStr{"items.gear.rolls", 16}) ||
-        api->symbol(KilnStr{"items/PideRarity", 16}, &site) != KILN_OK || !site)
+    if (!api->feature(KilnStr{"items.gear.rolls", 16}) || !gf::items::createPide::tap_pideRarity::is_resolved())
         return false;
 #ifndef KILN_ITEMS_HOST_TEST
     g_types_api = api;
     g_resolve_perk_refs = &resolve_perk_refs;
 #endif
     std::lock_guard lock(g_rules_mu);
-    g_rolls_hooked = h_rarity.install(api, owner, site, &hk_rarity, "items/PideRarity");
-    if (g_rolls_hooked) std::snprintf(g_rolls_why, sizeof g_rolls_why, "rule sets resolve ItemInfo.perkReferences first");
-    else std::snprintf(g_rolls_why, sizeof g_rolls_why, "items/PideRarity could not be hooked: %s", h_rarity.error() ? h_rarity.error() : "?");
+    auto sub = gf::items::createPide::tap_pideRarity::modify(owner, &hk_rarity, 0, 0, "items/PideRarity");
+    g_rolls_hooked = sub.ok();
+    if (g_rolls_hooked) {
+        sub.detach();
+        std::snprintf(g_rolls_why, sizeof g_rolls_why, "rule sets resolve ItemInfo.perkReferences first");
+    } else {
+        std::snprintf(g_rolls_why, sizeof g_rolls_why, "items/PideRarity could not be hooked");
+    }
     return g_rolls_hooked;
 }
 

@@ -6,6 +6,7 @@
 #include <thread>
 #ifndef KILN_PINS_TEST
 #include <windows.h>
+#include "game_functions/pins.g.h"
 #include "glue.h"
 #include "services/kiln_hooks.h"
 #include "../../core/src/owners_internal.h"
@@ -141,10 +142,10 @@ void Watch::deliver(const std::vector<KilnPinEvent>& batch) {
 #ifndef KILN_PINS_TEST
 namespace kmk {
 namespace {
+namespace gf = kiln::gate::functions;
 using namespace pins;
 std::unique_ptr<Watch> watch;
 const KilnOwnersInternalApi* owners = nullptr;
-uintptr_t generation_fn = 0, header_fn = 0, create_fn = 0, remove_fn = 0;
 bool write_sites = false;
 std::mutex types_mu;
 std::shared_ptr<const std::vector<uint32_t>> types;
@@ -167,18 +168,16 @@ bool registry_read(void*, uintptr_t* out) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool generation_read(void*, uintptr_t registry, uint32_t* out) {
-    __try {
-        using Fn = uint32_t(KILN_CALL*)(uintptr_t);
-        *out = reinterpret_cast<Fn>(generation_fn)(registry);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    const auto r = gf::pins::generation::call(g.owner, reinterpret_cast<void*>(registry));
+    if (!r.ok()) return false;
+    *out = r.value;
+    return true;
 }
 bool header_read(void*, uintptr_t registry, Header* out) {
+    const auto r = gf::pins::listHeader::call(g.owner, reinterpret_cast<void*>(registry));
+    if (!r.ok() || reinterpret_cast<uintptr_t>(r.value) != registry + 0x80) return false;
     __try {
-        using Fn = const Header*(KILN_CALL*)(uintptr_t);
-        const Header* header = reinterpret_cast<Fn>(header_fn)(registry);
-        if (reinterpret_cast<uintptr_t>(header) != registry + 0x80) return false;
-        std::memcpy(out, header, sizeof *out);
+        std::memcpy(out, r.value, sizeof *out);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -189,17 +188,16 @@ bool node_read(void*, uintptr_t at, Node* out) {
 bool create_native(void*, uintptr_t registry, const KilnPin* spec, uint32_t* status) {
     struct Result { uint8_t code, reserved[3]; uint32_t detail; };
     struct View { const char* data; size_t length; };
-    __try {
-        Result result{0xff, {}, 0}; const int64_t position[3] = {spec->x, spec->y, spec->z};
-        const View name{spec->name, spec->name_len};
-        using Fn = Result*(KILN_CALL*)(Result*, uintptr_t, const int64_t*, uint32_t, uint8_t, const View*);
-        reinterpret_cast<Fn>(create_fn)(&result, registry, position, spec->type, spec->colour, &name);
-        *status = result.code; return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    Result result{0xff, {}, 0};
+    int64_t position[3] = {spec->x, spec->y, spec->z};
+    View name{spec->name, spec->name_len};
+    if (!gf::pins::create::call(g.owner, &result, reinterpret_cast<void*>(registry), position, spec->type, spec->colour, &name).ok())
+        return false;
+    *status = result.code;
+    return true;
 }
 bool remove_native(void*, uintptr_t registry, uint32_t slot) {
-    __try { using Fn = void(KILN_CALL*)(uintptr_t, uint32_t); reinterpret_cast<Fn>(remove_fn)(registry, slot); return true; }
-    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    return gf::pins::remove::call(g.owner, reinterpret_cast<void*>(registry), slot).ok();
 }
 bool pool_read(void*, uintptr_t registry, Pool* out) {
     __try {
@@ -239,10 +237,10 @@ KilnResult KILN_CALL t_remove(KilnOwner owner, uint64_t id, KilnPinDoneFn done, 
 }
 const KilnPinsApi kPinsTable = {{sizeof(KilnPinsApi), KILN_PINS_VERSION}, &t_status, &t_snapshot, &t_subscribe, &t_unsubscribe, &t_create, &t_remove};
 void pins_start(bool pre) {
-    auto sym = [](const char* name, uintptr_t* out) { return g.api->symbol && g.api->symbol(text(name), out) == KILN_OK && *out; };
     const bool client = g.side == KILN_SIDE_CLIENT;
     bool sites = client && g.lifecycle && g.client_post && g.api->world && g.api->singleton && g.api->feature &&
-                 g.api->feature(text("markers.personal_pins")) && sym("pins/Generation", &generation_fn) && sym("pins/ListHeader", &header_fn);
+                 g.api->feature(text("markers.personal_pins")) && gf::pins::generation::is_resolved() &&
+                 gf::pins::listHeader::is_resolved();
     // Where G38UiPlayData publishes the registry: the build's own store, captured (its pattern ties it to the registry
     // the client state's getter returns: pins/client_state.registry needs both captures to agree).
     int64_t published = 0;
@@ -263,7 +261,7 @@ void pins_start(bool pre) {
         int64_t value = 0;
         if (!g.api->constant || g.api->constant(text(name), &value) != KILN_OK || value != expected) { sites = false; break; }
     }
-    write_sites = sites && pre && sym("pins/Create", &create_fn) && sym("pins/Remove", &remove_fn);
+    write_sites = sites && pre && gf::pins::create::is_resolved() && gf::pins::remove::is_resolved();
     watch = std::make_unique<Watch>(client, sites, false, Access{nullptr, &registry_read, &generation_read, &header_read, &node_read,
                                    &create_native, &remove_native, &pool_read, &bitmap_read, &type_known},
                                    Owners{nullptr, &owner_alive}, !client ? "personal pins are client only" :

@@ -2,11 +2,12 @@
 // gate: binder gameplay (entity create/destroy events: event:Gameplay entity decisions)
 // Every entity the server world creates or destroys (Forge: EntityJoinLevelEvent / EntityLeaveLevelEvent), not only
 // Kiln.Spawn's: creatures from spawners, NPCs, props, pickups, loot, child entities, players, and the entities the save
-// loads. Two checked typed kiln.hooks links on the engine's immediate entity functions (docs/re/spawn.md, docs/re/gameplay.md section 9):
-//  - createEntity(storage, id, SpawnRequest*, mask*) -> id: every creation path ends here (SpawnWrapper for Kiln.Spawn
-//    and admin spawns, the command executor for the queued creates of game programs, the save loader).
-//  - destroyEntity(storage, id, mode, skip_culled) -> bool: the command executor's queued destroys, the game's own
-//    removal loops (LifeTime, culling) and Kiln.Spawn.
+// loads. Two checked subscriptions through kiln.gate.functions on the engine's immediate entity functions
+// (docs/re/spawn.md, docs/re/gameplay.md section 9):
+//  - spawn.createEntity(storage, id, SpawnRequest*, mask*) -> id: every creation path ends here (SpawnWrapper for
+//    Kiln.Spawn and admin spawns, the command executor for the queued creates of game programs, the save loader).
+//  - spawn.destroyEntity(storage, id, mode, skip_culled) -> bool: the command executor's queued destroys, the game's
+//    own removal loops (LifeTime, culling) and Kiln.Spawn.
 // Both may run on game worker threads inside the step. With nobody subscribed the hooks only test an atomic mask. With
 // subscribers they read the entity record (template, parent) and position, classify the template through kiln.spawn
 // (thread-safe) against the category filter, and append a record; Post reports them on the tick thread.
@@ -17,17 +18,17 @@
 #define __except(x) catch (...)
 #endif
 
-#include "internal.h"
+#include <array>
+
 #include "demand_hooks.h"
+#include "game_functions/spawn.g.h"
+#include "internal.h"
 #include "services/kiln_spawn.h"
 
 namespace kg {
 namespace {
+namespace gf = kiln::gate::functions;
 
-using CreateFn = uint32_t(__fastcall*)(uintptr_t storage, uint32_t id, void* request, void* mask);
-using DestroyFn = uint8_t(__fastcall*)(uintptr_t storage, uint32_t id, uint8_t mode, uint8_t skip_culled);
-
-FrameLink h_create{KILN_GAMEPLAY_HOOK_ENTITIES}, h_destroy{KILN_GAMEPLAY_HOOK_ENTITIES};
 const KilnSpawnApi* g_spawn = nullptr;
 
 struct Offs {
@@ -136,23 +137,77 @@ void push(const Rec& r) {
     g_recs.push_back(r);
 }
 
-uint32_t __fastcall hk_create(uintptr_t storage, uint32_t id, void* request, void* mask) {
-    const uint32_t made = h_create.call<uint32_t>(storage, id, request, mask);
+void on_create_after(gf::spawn::createEntity::AfterEvent& ev) {
+    if (!hooks_installed(KILN_GAMEPLAY_HOOK_ENTITIES) || ev.cancelled()) return;
+    const uint32_t made = ev.result();
+    const auto storage = static_cast<uintptr_t>(ev.storage);
     if (made && g_categories.load(std::memory_order_relaxed) && server_storage(storage)) {
         Rec r{};
         if (capture(storage, made, true, &r)) push(r);
     }
-    return made;
 }
 
-uint8_t __fastcall hk_destroy(uintptr_t storage, uint32_t id, uint8_t mode, uint8_t skip_culled) {
-    if (!g_categories.load(std::memory_order_relaxed) || !server_storage(storage))
-        return h_destroy.call<uint8_t>(storage, id, mode, skip_culled);
-    Rec r{};
-    const bool have = capture(storage, id, false, &r);
-    const uint8_t ok = h_destroy.call<uint8_t>(storage, id, mode, skip_culled);
-    if (ok && have) push(r);
-    return ok;
+struct DestroyPending {
+    void* storage;
+    uint32_t id;
+    bool have;
+    Rec rec;
+};
+struct DestroyStack {
+    std::array<DestroyPending, 16> frames{};
+    size_t depth = 0;
+};
+thread_local DestroyStack t_destroy;
+
+void on_destroy_before(gf::spawn::destroyEntity::BeforeEvent& ev) {
+    if (!hooks_installed(KILN_GAMEPLAY_HOOK_ENTITIES)) return;
+    const auto storage = reinterpret_cast<uintptr_t>(ev.storage);
+    if (!g_categories.load(std::memory_order_relaxed) || !server_storage(storage)) return;
+    if (t_destroy.depth >= t_destroy.frames.size()) return;
+    DestroyPending& p = t_destroy.frames[t_destroy.depth++];
+    p.storage = ev.storage;
+    p.id = ev.entity;
+    p.rec = Rec{};
+    p.have = capture(storage, ev.entity, false, &p.rec);
+}
+
+void on_destroy_after(gf::spawn::destroyEntity::AfterEvent& ev) {
+    if (!t_destroy.depth) return;
+    const DestroyPending& top = t_destroy.frames[t_destroy.depth - 1];
+    if (top.storage != ev.storage || top.id != ev.entity) return;
+    const DestroyPending cur = top;
+    --t_destroy.depth;
+    if (!ev.cancelled() && ev.result() && cur.have) push(cur.rec);
+}
+
+KilnResult install_create(bool checked) {
+    static bool in = false;
+    if (in) return KILN_OK;
+    const uint32_t flags = checked ? KILN_GF_SUB_CHECKED : 0u;
+    auto sub = gf::spawn::createEntity::after(g_owner, &on_create_after, 0, flags, "spawn/CreateEntity");
+    if (!sub) return sub.status();
+    (void)sub.detach();
+    in = true;
+    return KILN_OK;
+}
+
+KilnResult install_destroy(bool checked) {
+    static bool before_in = false;
+    static bool after_in = false;
+    const uint32_t flags = checked ? KILN_GF_SUB_CHECKED : 0u;
+    if (!after_in) {
+        auto sub = gf::spawn::destroyEntity::after(g_owner, &on_destroy_after, 0, flags, "spawn/DestroyEntity");
+        if (!sub) return sub.status();
+        (void)sub.detach();
+        after_in = true;
+    }
+    if (!before_in) {
+        auto sub = gf::spawn::destroyEntity::before(g_owner, &on_destroy_before, 0, flags, "spawn/DestroyEntity");
+        if (!sub) return sub.status();
+        (void)sub.detach();
+        before_in = true;
+    }
+    return KILN_OK;
 }
 
 bool g_ready = false;
@@ -162,33 +217,27 @@ bool g_ready = false;
 void entities_set_spawn_service(const void* p) { g_spawn = static_cast<const KilnSpawnApi*>(p); }
 
 bool entities_install() {
-    uintptr_t create = 0, destroy = 0;
-    auto sym = [](const char* n, uintptr_t* out) {
-        return g_api->symbol(KilnStr{n, std::strlen(n)}, out) == KILN_OK && *out;
-    };
     auto cst = [](const char* n, int64_t* out) { return g_api->constant(KilnStr{n, std::strlen(n)}, out) == KILN_OK; };
     auto resolve = [&]() -> bool {
-    if (!g_api->feature(kstr("gameplay.entities"))) return false;
-    if (!sym("spawn/CreateEntity", &create) || !sym("spawn/DestroyEntity", &destroy)) return false;
-    if (!cst("spawn/storage.entity_map", &O.entity_map) || !cst("spawn/storage.entity_map_cap", &O.entity_cap) ||
-        !cst("spawn/storage.entity_records", &O.entity_records) || !cst("spawn/record.template", &O.rec_template))
-        return false;
-    cst("spawn/record.id", &O.rec_id);
-    cst("spawn/record.parent", &O.rec_parent);
-    if (O.entity_cap != O.entity_map + 0x10 || O.entity_records != O.entity_map + 0x40 || O.rec_template <= 0 ||
-        O.rec_template > 0x100 || L.world_storage <= 0) {
-        KG_W("entity map layout unexpected (map %lld cap %lld records %lld template %lld): entity events off",
-             static_cast<long long>(O.entity_map), static_cast<long long>(O.entity_cap),
-             static_cast<long long>(O.entity_records), static_cast<long long>(O.rec_template));
-        return false;
-    }
-    return true;
+        if (!g_api->feature(kstr("gameplay.entities"))) return false;
+        if (!gf::spawn::createEntity::is_resolved() || !gf::spawn::destroyEntity::is_resolved()) return false;
+        if (!cst("spawn/storage.entity_map", &O.entity_map) || !cst("spawn/storage.entity_map_cap", &O.entity_cap) ||
+            !cst("spawn/storage.entity_records", &O.entity_records) || !cst("spawn/record.template", &O.rec_template))
+            return false;
+        cst("spawn/record.id", &O.rec_id);
+        cst("spawn/record.parent", &O.rec_parent);
+        if (O.entity_cap != O.entity_map + 0x10 || O.entity_records != O.entity_map + 0x40 || O.rec_template <= 0 ||
+            O.rec_template > 0x100 || L.world_storage <= 0) {
+            KG_W("entity map layout unexpected (map %lld cap %lld records %lld template %lld): entity events off",
+                 static_cast<long long>(O.entity_map), static_cast<long long>(O.entity_cap),
+                 static_cast<long long>(O.entity_records), static_cast<long long>(O.rec_template));
+            return false;
+        }
+        return true;
     };
-    g_ready=resolve();
-    hook_register(KILN_GAMEPLAY_HOOK_ENTITIES,&h_create,g_ready ? create : 0,"spawn/CreateEntity",&FrameLink::dispatch<&hk_create>,
-                  {KILN_SIG_PTR,KILN_SIG_U32,KILN_SIG_PTR,KILN_SIG_PTR},KILN_SIG_U32);
-    hook_register(KILN_GAMEPLAY_HOOK_ENTITIES,&h_destroy,g_ready ? destroy : 0,"spawn/DestroyEntity",&FrameLink::dispatch<&hk_destroy>,
-                  {KILN_SIG_PTR,KILN_SIG_U32,KILN_SIG_U8,KILN_SIG_U8},KILN_SIG_U8);
+    g_ready = resolve();
+    hook_register(KILN_GAMEPLAY_HOOK_ENTITIES, g_ready, "spawn/CreateEntity", &install_create);
+    hook_register(KILN_GAMEPLAY_HOOK_ENTITIES, g_ready, "spawn/DestroyEntity", &install_destroy);
     return g_ready;
 }
 
@@ -196,7 +245,8 @@ bool entities_ready() { return hooks_installed(KILN_GAMEPLAY_HOOK_ENTITIES); }
 
 KilnResult entity_filter(uint32_t categories) {
     if (!g_ready) return KILN_ERR_UNAVAILABLE;
-    if ((categories & KILN_GAMEPLAY_ENTITY_ALL) && !hooks_request(KILN_GAMEPLAY_HOOK_ENTITIES,g_owner)) return KILN_ERR_UNAVAILABLE;
+    if ((categories & KILN_GAMEPLAY_ENTITY_ALL) && !hooks_request(KILN_GAMEPLAY_HOOK_ENTITIES, g_owner))
+        return KILN_ERR_UNAVAILABLE;
     const uint32_t old = g_categories.exchange(categories & KILN_GAMEPLAY_ENTITY_ALL);
     if (old != (categories & KILN_GAMEPLAY_ENTITY_ALL))
         KG_I("entity events: categories 0x%x (was 0x%x)", categories & KILN_GAMEPLAY_ENTITY_ALL, old);

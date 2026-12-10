@@ -15,8 +15,12 @@
 #include "diff_attr.h"
 #include "emf_internal.h"
 #include "entity_scan.h"
+#include "game_functions/content.g.h"
+#include "game_functions/world.g.h"
 #include "services/kiln_types.h"
 #include "nlohmann/json.hpp"
+
+namespace gf = kiln::gate::functions;
 
 namespace kemf {
 
@@ -31,7 +35,7 @@ struct Layout {
     // entity map (keen hash map inside the storage); see docs/re/world.md "Entity map"
     int64_t ent = -1, ent_cap = -1, ent_values = -1, ent_bits = -1, ent_keys = -1;
     bool map_ok = false;
-    uintptr_t get_component = 0, get_template = 0, type_by_hash = 0;
+    bool get_component = false, get_template = false, type_by_hash = false;
     int64_t type_size = -1;
 };
 Layout L;
@@ -41,20 +45,15 @@ int64_t cst(const char* name) {
     int64_t v = -1;
     return g_api->constant(kstr(name), &v) == KILN_OK ? v : -1;
 }
-uintptr_t sym(const char* name) {
-    uintptr_t v = 0;
-    return g_api->symbol(kstr(name), &v) == KILN_OK ? v : 0;
-}
 
 void load_layout() {
     L.storage = cst("world.storage");
     L.kind = cst("storage.kind");
     L.clock = cst("storage.clock");
     L.clock_period = cst("storage.clock_period");
-    L.get_component = sym("GetComponent");
-    L.get_template = sym("GetTemplateComponent");
-    L.type_by_hash = sym("settings/TypeByHash");
-    if (!L.type_by_hash) L.type_by_hash = sym("content/TypeByHash");
+    L.get_component = gf::world::getComponent::is_resolved();
+    L.get_template = gf::world::getTemplateComponent::is_resolved();
+    L.type_by_hash = gf::content::typeByHash::is_resolved();
     L.type_size = cst("settings/type.size");
     if (L.type_size < 0) L.type_size = 64;  // keen reflection record: u32 size at +0x40 (docs/re/settings.md)
     const int64_t ent = cst("world/storage.entities"), cap = cst("world/storage.entities.cap"),
@@ -476,26 +475,24 @@ struct Slice {
     const void* ptr;
     uint64_t size;
 };
-using GetComponentFn = void (*)(Slice* out, uintptr_t world, uint32_t hash, uint32_t entity);
 struct GcCall {
-    GetComponentFn fn;
     Slice* out;
-    uintptr_t w;
+    void* w;
     uint32_t hash, entity;
+    bool ok;
 };
 void gc_thunk(void* p) {
     auto* c = static_cast<GcCall*>(p);
-    c->fn(c->out, c->w, c->hash, c->entity);
+    c->ok = gf::world::getComponent::call(g_owner, c->out, c->w, c->hash, c->entity).ok();
 }
-using TypeByHashFn = uintptr_t(__fastcall*)(uint32_t);
 struct TbhCall {
-    TypeByHashFn fn;
     uint32_t hash;
     uintptr_t out;
 };
 void tbh_thunk(void* p) {
     auto* c = static_cast<TbhCall*>(p);
-    c->out = c->fn(c->hash);
+    auto r = gf::content::typeByHash::call(g_owner, c->hash);
+    c->out = r.ok() ? reinterpret_cast<uintptr_t>(r.value) : 0;
 }
 }  // namespace
 
@@ -513,25 +510,24 @@ const void* component_of(EmfWorld* w, uint32_t hash, uint32_t entity, uint64_t* 
     const Layout& l = layout();
     if (!l.get_component || !on_thread_of(w)) return nullptr;
     Slice s{};
-    GcCall c{reinterpret_cast<GetComponentFn>(l.get_component), &s, world, hash, entity};
+    GcCall c{&s, w, hash, entity, false};
     unsigned long code;
     uintptr_t at;
-    if (!seh_call(&gc_thunk, &c, &code, &at) || !s.ptr) return nullptr;
+    if (!seh_call(&gc_thunk, &c, &code, &at) || !c.ok || !s.ptr) return nullptr;
     if (size) *size = s.size;
     return s.ptr;
 }
 
 namespace {
-using GetTemplateFn = void* (*)(uintptr_t world, uint32_t hash, uint32_t entity);
 struct GtCall {
-    GetTemplateFn fn;
-    uintptr_t w;
+    void* w;
     uint32_t hash, entity;
     void* out;
 };
 void gt_thunk(void* p) {
     auto* c = static_cast<GtCall*>(p);
-    c->out = c->fn(c->w, c->hash, c->entity);
+    auto r = gf::world::getTemplateComponent::call(g_owner, c->w, c->hash, c->entity);
+    c->out = r.ok() ? r.value : nullptr;
 }
 }  // namespace
 
@@ -541,7 +537,7 @@ void* template_component_of(EmfWorld* w, uint32_t hash, uint32_t entity, uint64_
     if (size) *size = 0;
     const Layout& l = layout();
     if (!w || !hash || !entity || !l.get_template || !on_thread_of(w)) return nullptr;
-    GtCall c{reinterpret_cast<GetTemplateFn>(l.get_template), reinterpret_cast<uintptr_t>(w), hash, entity, nullptr};
+    GtCall c{w, hash, entity, nullptr};
     unsigned long code;
     uintptr_t at;
     if (!seh_call(&gt_thunk, &c, &code, &at) || !c.out) return nullptr;
@@ -552,7 +548,7 @@ void* template_component_of(EmfWorld* w, uint32_t hash, uint32_t entity, uint64_
 uint32_t type_size(uint32_t qualified_hash) {
     const Layout& l = layout();
     if (!l.type_by_hash) return 0;
-    TbhCall c{reinterpret_cast<TypeByHashFn>(l.type_by_hash), qualified_hash, 0};
+    TbhCall c{qualified_hash, 0};
     unsigned long code;
     uintptr_t at;
     if (!seh_call(&tbh_thunk, &c, &code, &at) || !c.out) return 0;

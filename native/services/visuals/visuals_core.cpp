@@ -416,48 +416,53 @@ KilnResult Store::status(KilnVisualsStatus* out) const {
     return KILN_OK;
 }
 
-void Store::apply_equipment_visuals(const VisualLayout& layout, const VisualMemOps& mem,
-                                  void* out_slots_ptr, uint32_t* in_out_hide_mask,
-                                  uint32_t* opt_out_blend_mask, const void* params,
-                                  ResolveEquipmentOrigFn call_orig, void* orig_user) const {
-    if (!call_orig) return;
+bool Store::prepare_equipment_visuals(const VisualLayout& layout, const VisualMemOps& mem,
+                                      void* out_slots_ptr, uint32_t* in_out_hide_mask,
+                                      uint32_t* opt_out_blend_mask, const void* params,
+                                      EquipmentPending* out_pending) const {
+    if (!out_pending) return false;
+    out_pending->active = false;
     if (!layout.equipment_valid || active_count() == 0 || !mem.copy_in || !mem.copy_out ||
         !mem.current_entity_id || !mem.item_registry_find || !out_slots_ptr || !in_out_hide_mask || !params) {
-        call_orig(out_slots_ptr, in_out_hide_mask, opt_out_blend_mask, params, orig_user);
-        return;
+        return false;
     }
 
     const void* ctx = nullptr;
     if (!mem.copy_in(reinterpret_cast<uintptr_t>(params), &ctx, sizeof(ctx), mem.user) || !ctx) {
-        call_orig(out_slots_ptr, in_out_hide_mask, opt_out_blend_mask, params, orig_user);
-        return;
+        return false;
     }
 
     uint32_t entity_id = 0;
     if (!mem.current_entity_id(ctx, &entity_id, mem.user) || entity_id == 0) {
-        call_orig(out_slots_ptr, in_out_hide_mask, opt_out_blend_mask, params, orig_user);
-        return;
+        return false;
     }
 
-    EntityEffective ov{};
-    if (!copy_entity_effective(entity_id, &ov) || !ov.has_any_equipment) {
-        call_orig(out_slots_ptr, in_out_hide_mask, opt_out_blend_mask, params, orig_user);
-        return;
+    if (!copy_entity_effective(entity_id, &out_pending->ov) || !out_pending->ov.has_any_equipment) {
+        return false;
     }
 
     uint32_t orig_hide_mask = 0;
     if (!mem.copy_in(reinterpret_cast<uintptr_t>(in_out_hide_mask), &orig_hide_mask, sizeof(orig_hide_mask), mem.user)) {
-        call_orig(out_slots_ptr, in_out_hide_mask, opt_out_blend_mask, params, orig_user);
-        return;
+        return false;
     }
     uint32_t orig_blend_mask = 0;
     if (opt_out_blend_mask &&
         !mem.copy_in(reinterpret_cast<uintptr_t>(opt_out_blend_mask), &orig_blend_mask, sizeof(orig_blend_mask), mem.user)) {
-        call_orig(out_slots_ptr, in_out_hide_mask, opt_out_blend_mask, params, orig_user);
-        return;
+        return false;
     }
 
-    call_orig(out_slots_ptr, in_out_hide_mask, opt_out_blend_mask, params, orig_user);
+    out_pending->orig_hide_mask = orig_hide_mask;
+    out_pending->orig_blend_mask = orig_blend_mask;
+    out_pending->active = true;
+    return true;
+}
+
+void Store::finish_equipment_visuals(const VisualLayout& layout, const VisualMemOps& mem,
+                                     void* out_slots_ptr, uint32_t* in_out_hide_mask,
+                                     uint32_t* opt_out_blend_mask, const void* params,
+                                     const EquipmentPending& pending) const {
+    if (!pending.active) return;
+    const EntityEffective& ov = pending.ov;
 
     GameVisualSpan span{};
     if (!mem.copy_in(reinterpret_cast<uintptr_t>(out_slots_ptr), &span, sizeof(span), mem.user)) return;
@@ -510,8 +515,8 @@ void Store::apply_equipment_visuals(const VisualLayout& layout, const VisualMemO
         if (!mem.copy_out(reinterpret_cast<uintptr_t>(span.data), slots, bytes, mem.user)) return;
     }
 
-    uint32_t hide = orig_hide_mask;
-    uint32_t blend = orig_blend_mask;
+    uint32_t hide = pending.orig_hide_mask;
+    uint32_t blend = pending.orig_blend_mask;
     for (uint32_t i = 0; i < layout.slot_count; ++i) {
         const uintptr_t info = reinterpret_cast<uintptr_t>(slots[i].item_info);
         if (!info) continue;
@@ -535,6 +540,21 @@ void Store::apply_equipment_visuals(const VisualLayout& layout, const VisualMemO
     (void)mem.copy_out(reinterpret_cast<uintptr_t>(in_out_hide_mask), &hide, sizeof(hide), mem.user);
     if (opt_out_blend_mask) {
         (void)mem.copy_out(reinterpret_cast<uintptr_t>(opt_out_blend_mask), &blend, sizeof(blend), mem.user);
+    }
+}
+
+void Store::apply_equipment_visuals(const VisualLayout& layout, const VisualMemOps& mem,
+                                  void* out_slots_ptr, uint32_t* in_out_hide_mask,
+                                  uint32_t* opt_out_blend_mask, const void* params,
+                                  ResolveEquipmentOrigFn call_orig, void* orig_user) const {
+    if (!call_orig) return;
+    EquipmentPending pending{};
+    const bool ok = prepare_equipment_visuals(layout, mem, out_slots_ptr, in_out_hide_mask,
+                                              opt_out_blend_mask, params, &pending);
+    call_orig(out_slots_ptr, in_out_hide_mask, opt_out_blend_mask, params, orig_user);
+    if (ok) {
+        finish_equipment_visuals(layout, mem, out_slots_ptr, in_out_hide_mask,
+                                 opt_out_blend_mask, params, pending);
     }
 }
 

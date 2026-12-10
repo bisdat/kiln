@@ -4,9 +4,12 @@
 // with a destructor, as __try requires.
 #include <windows.h>
 
+#include "game_functions/world.g.h"
 #include "internal.h"
 
 namespace kg {
+namespace gf = kiln::gate::functions;
+
 bool seh_build_target(uintptr_t target) {
     MEMORY_BASIC_INFORMATION m{};
     if (!VirtualQuery(reinterpret_cast<void*>(target), &m, sizeof m) || m.State != MEM_COMMIT ||
@@ -16,7 +19,6 @@ bool seh_build_target(uintptr_t target) {
     __try { volatile const uint8_t* p = reinterpret_cast<const uint8_t*>(target); for (int i=0; i<16; ++i) (void)p[i]; return true; }
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
-
 
 bool seh_call(WalkFn f, void* ctx, unsigned long* code) {
     __try {
@@ -42,27 +44,26 @@ struct PtrSize {
 };
 
 bool seh_get_component(uintptr_t world, uint32_t hash, uint32_t entity, void** ptr, uint32_t* size) {
-    __try {
-        PtrSize out{nullptr, 0};
-        fn.get_component(&out, world, hash, entity);
-        *ptr = out.ptr;
-        *size = static_cast<uint32_t>(out.size);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    PtrSize out{nullptr, 0};
+    const auto res = gf::world::getComponent::call(g_owner, &out, reinterpret_cast<void*>(world), hash, entity);
+    if (!res.ok()) {
         *ptr = nullptr;
         *size = 0;
         return false;
     }
+    *ptr = out.ptr;
+    *size = static_cast<uint32_t>(out.size);
+    return true;
 }
 
 bool seh_get_transform(uintptr_t world, uint32_t entity, const int64_t** out) {
-    __try {
-        *out = fn.get_transform(world, entity);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    const auto res = gf::world::getEntityTransform::call(g_owner, reinterpret_cast<void*>(world), entity);
+    if (!res.ok()) {
         *out = nullptr;
         return false;
     }
+    *out = static_cast<const int64_t*>(res.value);
+    return true;
 }
 
 }  // namespace kg

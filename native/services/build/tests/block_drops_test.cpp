@@ -38,11 +38,11 @@ KilnResult vox_write(const KilnBuildWrite* q,KilnBuildResult* r,uint32_t){
     if(q->flags&KILN_BUILD_F_DRY_RUN){r->flags=KILN_BUILD_R_DRY_RUN;return KILN_OK;}
     ++writes;cell=q->cells[0];r->flags=KILN_BUILD_R_VERIFIED;return KILN_OK;
 }
-bool block_config_read(uintptr_t,uintptr_t,uint8_t,int64_t,int64_t,int32_t* h,int32_t* hp){*h=0;*hp=100;return true;}
-bool block_drop_read(uintptr_t,uintptr_t,uint8_t,const DropFields&,uint8_t guid[16],int32_t* rate){guid[0]=42;*rate=2;return drop_known;}
-int block_base_brick(const BlockBaseFunctions&,uintptr_t,const int32_t*,KilnVoxel*){return 0;}
-bool block_damage_read(uintptr_t,uintptr_t,const int32_t*,uint8_t*){return false;}
-bool block_damage_apply(uintptr_t,uintptr_t,int64_t,uint32_t,const int32_t*,uint8_t,uint8_t*){return false;}
+bool block_config_read(bool,uintptr_t,uint8_t,int64_t,int64_t,int32_t* h,int32_t* hp,KilnOwner){*h=0;*hp=100;return true;}
+bool block_drop_read(bool,uintptr_t,uint8_t,const DropFields&,uint8_t guid[16],int32_t* rate,KilnOwner){guid[0]=42;*rate=2;return drop_known;}
+int block_base_brick(uintptr_t,const int32_t*,KilnVoxel*,KilnOwner){return 0;}
+bool block_damage_read(uintptr_t,const int32_t*,uint8_t*,KilnOwner){return false;}
+bool block_damage_apply(uintptr_t,int64_t,uint32_t,const int32_t*,uint8_t,uint8_t*,KilnOwner){return false;}
 }
 int main(){
     int checks=0,failed=0;auto check=[&](bool ok,const char* what){++checks;if(!ok){++failed;std::printf("FAIL %s\n",what);}};

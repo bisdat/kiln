@@ -2,6 +2,7 @@
 // gate: binder localRender (kiln.ui's own drawing and the game client's window, UI, render and upscaler memory it
 // hooks or reads: the client-owned kind localRender, schema/registry/localRender.json (outlines, the overlay, Kiln's
 // menu lines, backpack scrolling; nothing of it reaches another player); DESIGN 8.1 G15)
+// gate: raw-function resolves non-function global data pointer ui/UiApp via api->symbol; all UI functions and mid-hooks use kiln::gate::functions
 // kiln.ui: native Backpack grid scrolling and >128 slot vector growth (kiln#206, contributed by sdfox945;
 // backpack_scroll.h has the portable logic, docs/kiln/ui.md and docs/re/game-ui.md the details).
 // Feature ui.backpack_scroll (sigdb/symbols/client.d/backpack-scroll.json).
@@ -38,28 +39,13 @@
 
 #include "backpack_scroll.h"
 #include "chat_setting.h"
+#include "game_functions/ui.g.h"
 #include "kiln_game_enum.hpp"
-#include "kiln_hook.hpp"
 #include "services/kiln_caps.h"
 #include "ui.h"
 
 namespace kui {
 namespace {
-
-using ScrollBeginFn = void(__fastcall*)(void* layout, uint8_t kind, void* state, void* r9, void* params);
-using ScrollEndFn = void(__fastcall*)(void* layout);
-using ScrollSpeedFn = float(__fastcall*)(void* layout);
-using ScrollSetSpeedFn = void(__fastcall*)(void* layout, float speed);
-using ParamsInitFn = void*(__fastcall*)(void* params);
-using BarInitFn = void*(__fastcall*)(void* bar);
-using FrameStateFn = void*(__fastcall*)(void* node, uint64_t hash, uint32_t size, void* ctor, uint32_t flag);
-using StateIsNewFn = bool(__fastcall*)(void* state);
-using VStackFn = void*(__fastcall*)(void* builder, float spacing);
-using FrameEndFn = void(__fastcall*)(void* builder);
-using NodeAlignFn = void(__fastcall*)(void* node, const uint16_t* align);
-using NodeSizeFn = void(__fastcall*)(void* node, uint64_t size);
-using NodeRectFn = const float*(__fastcall*)(void* node);
-using NodeFixedHeightFn = void(__fastcall*)(void* node, float height);
 
 // Storage the game's scroll calls fill (UI thread only; one Backpack grid at a time), checked to fit at install.
 constexpr size_t kLayoutRoom = 0x800;   // kiln-game-value: sigdb ui/scroll.layout_tail (checked to fit at install)
@@ -84,24 +70,27 @@ struct AllocatorRuntime {
 } g_alloc;
 static_assert(std::is_trivially_destructible_v<AllocatorRuntime>);
 
+struct BackpackSubs {
+    kiln::gate::functions::Subscription close;
+    kiln::gate::functions::Subscription open;
+    kiln::gate::functions::Subscription collect;
+    kiln::gate::functions::Subscription model;
+};
+BackpackSubs& bp_subs() {
+    static auto* s = new BackpackSubs;  // never destroyed: static dtors must not call into kiln-core at process exit
+    return *s;
+}
+const KilnGateFunctionsApi* bp_gf_api() noexcept {
+    if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
+        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+    }
+    return kiln::gate::functions::bound();
+}
+
 struct BackpackState {
-    ScrollBeginFn begin = nullptr;
-    ScrollEndFn end = nullptr;
-    ScrollSpeedFn speed = nullptr;
-    ScrollSetSpeedFn set_speed = nullptr;
-    ParamsInitFn params_init = nullptr;
-    BarInitFn bar_init = nullptr;
     uintptr_t ui_app = 0;
     int64_t ui_config = 0;
-    FrameStateFn state_fn = nullptr;
     void* state_nop = nullptr;
-    StateIsNewFn state_new = nullptr;
-    VStackFn vstack = nullptr;
-    FrameEndFn frame_end = nullptr;
-    NodeAlignFn align = nullptr;
-    NodeSizeFn size = nullptr;
-    NodeRectFn rect = nullptr;
-    NodeFixedHeightFn fixed_height = nullptr;
 
     menu_scroll::ParamsLayout params_layout{};
     menu_scroll::FrameLayout frame{};
@@ -109,7 +98,6 @@ struct BackpackState {
     backpack_scroll::BackpackScreens screens{};
     std::atomic<bool> screens_read{false};
 
-    kiln::MidHook2 open_hook, close_hook, model_hook, collect_hook;
     std::atomic<bool> on{false};
     bool broken = false;
     menu_scroll::Pair pair{};
@@ -340,92 +328,91 @@ __declspec(noinline) bool seh_read_grid_inputs(uintptr_t frame_ptr, uintptr_t gr
     }
 }
 
-__declspec(noinline) void rect_of(void* node, float out[4]) {
+__declspec(noinline) bool seh_copy_rect(const float* r, float out[4]) {
+    if (reinterpret_cast<uintptr_t>(r) < kMinUserAddr) return false;
+    __try {
+        for (int i = 0; i < 4; ++i) out[i] = r[i];
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void rect_of(void* node, float out[4]) {
     out[0] = out[1] = out[2] = out[3] = NAN;
     if (reinterpret_cast<uintptr_t>(node) < kMinUserAddr) return;
-    __try {
-        const float* r = g_bp.rect(node);
-        for (int i = 0; i < 4; ++i) out[i] = r[i];
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-    }
+    const auto res = kiln::gate::functions::ui::nodeRect::call(bp_gf_api(), g_owner, node);
+    if (!res.ok() || !res.value) return;
+    seh_copy_rect(static_cast<const float*>(res.value), out);
 }
 
-__declspec(noinline) bool seh_prepare_scroll(void* grid_node, const uint8_t* config, float** out_state) {
+__declspec(noinline) bool seh_configure_params(const uint8_t* config) {
     __try {
-        std::memset(g_bp.scroll_params, 0, sizeof g_bp.scroll_params);
-        std::memset(g_bp.scroll_bar, 0, sizeof g_bp.scroll_bar);
-        g_bp.params_init(g_bp.scroll_params);
-        g_bp.bar_init(g_bp.scroll_bar);
         backpack_scroll::configure_params(g_bp.scroll_params, g_bp.scroll_bar, config, g_bp.params_layout, g_bp.layout);
-        auto* st = static_cast<float*>(
-            g_bp.state_fn(grid_node, backpack_scroll::kStateHash, sizeof(float), g_bp.state_nop, 1));
-        if (st && g_bp.state_new(st)) *st = 0.0f;
-        *out_state = st;
-        return st != nullptr;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
-__declspec(noinline) bool seh_begin(float* state) {
-    __try {
-        g_bp.begin(g_bp.scroll_layout, 1, state, nullptr, g_bp.scroll_params);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
 
-__declspec(noinline) bool seh_style_outer(float height) {
+__declspec(noinline) bool seh_zero_float(float* p) {
+    if (reinterpret_cast<uintptr_t>(p) < kMinUserAddr) return false;
     __try {
-        g_bp.set_speed(g_bp.scroll_layout, g_bp.speed(g_bp.scroll_layout));
-        void* outer = node_of(g_bp.scroll_layout);
-        if (!outer) return false;
-        g_bp.size(outer, pack_f32(1.0f, 0.0f));
-        g_bp.fixed_height(outer, height);
+        *p = 0.0f;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
 
-__declspec(noinline) bool seh_vstack() {
+__declspec(noinline) bool seh_node_of(const uint8_t* builder, void** out) {
     __try {
-        g_bp.vstack(g_bp.scroll_inner, 0.0f);
-        return true;
+        *out = node_of(builder);
+        return *out != nullptr;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        *out = nullptr;
         return false;
     }
 }
 
-__declspec(noinline) bool seh_style_inner() {
-    __try {
-        void* inner = node_of(g_bp.scroll_inner);
-        if (!inner) return false;
-        g_bp.align(inner, &kInnerAlign);
-        g_bp.size(inner, pack_f32(1.0f, 0.0f));
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+bool prepare_scroll(void* grid_node, const uint8_t* config, float** out_state) {
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = bp_gf_api();
+    std::memset(g_bp.scroll_params, 0, sizeof g_bp.scroll_params);
+    std::memset(g_bp.scroll_bar, 0, sizeof g_bp.scroll_bar);
+    if (!gf::ui::scrollParamsInit::call(gf_api, g_owner, g_bp.scroll_params).ok()) return false;
+    if (!gf::ui::scrollbarParamsInit::call(gf_api, g_owner, g_bp.scroll_bar).ok()) return false;
+    if (!seh_configure_params(config)) return false;
+    const auto st_res = gf::ui::frameState::call(gf_api, g_owner, grid_node, backpack_scroll::kStateHash, sizeof(float),
+                                                 g_bp.state_nop, 1);
+    if (!st_res.ok() || !st_res.value) return false;
+    auto* st = static_cast<float*>(st_res.value);
+    const auto new_res = gf::ui::stateIsNew::call(gf_api, g_owner, st);
+    if (!new_res.ok()) return false;
+    if (new_res.value && !seh_zero_float(st)) return false;
+    *out_state = st;
+    return true;
 }
 
-__declspec(noinline) bool seh_frame_end() {
-    __try {
-        g_bp.frame_end(g_bp.scroll_inner);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+bool style_outer(float height) {
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = bp_gf_api();
+    const auto sp_res = gf::ui::scrollLayoutSpeed::call(gf_api, g_owner, g_bp.scroll_layout);
+    if (!sp_res.ok() || !gf::ui::scrollLayoutSetSpeed::call(gf_api, g_owner, g_bp.scroll_layout, sp_res.value).ok())
         return false;
-    }
+    void* outer = nullptr;
+    if (!seh_node_of(g_bp.scroll_layout, &outer)) return false;
+    return gf::ui::nodeSize::call(gf_api, g_owner, outer, pack_f32(1.0f, 0.0f)).ok() &&
+           gf::ui::nodeFixedHeight::call(gf_api, g_owner, outer, height).ok();
 }
 
-__declspec(noinline) bool seh_end() {
-    __try {
-        g_bp.end(g_bp.scroll_layout);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+bool style_inner() {
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = bp_gf_api();
+    void* inner = nullptr;
+    if (!seh_node_of(g_bp.scroll_inner, &inner)) return false;
+    return gf::ui::nodeAlign::call(gf_api, g_owner, inner, &kInnerAlign).ok() &&
+           gf::ui::nodeSize::call(gf_api, g_owner, inner, pack_f32(1.0f, 0.0f)).ok();
 }
 
 __declspec(noinline) bool seh_read_float(const float* p, float* out) {
@@ -439,27 +426,34 @@ __declspec(noinline) bool seh_read_float(const float* p, float* out) {
 }
 
 bool unwind() {
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = bp_gf_api();
     menu_scroll::Close order[2];
     const int n = menu_scroll::unwind_order(g_bp.nest, order);
     bool ok = true;
     for (int i = 0; i < n && ok; ++i)
-        ok = order[i] == menu_scroll::Close::inner ? seh_frame_end() : seh_end();
+        ok = order[i] == menu_scroll::Close::inner ? gf::ui::frameEnd::call(gf_api, g_owner, g_bp.scroll_inner).ok()
+                                                   : gf::ui::scrollLayoutEnd::call(gf_api, g_owner, g_bp.scroll_layout).ok();
     g_bp.nest = {};
     return ok;
 }
 
 // ---- hooks ----
-void before_local_inventory_model(KilnRegisters& r) {
-    if (!g_bp.on.load(std::memory_order_acquire) || g_bp.broken || !r.rcx) return;
-    seh_arm_model_vectors(r.rcx);
+void before_local_inventory_model(const kiln::gate::functions::ui::playerUiUpdate::tap_backpackLocalModelFill::Event& ev) {
+    const uintptr_t model = reinterpret_cast<uintptr_t>(ev.inventoryModel);
+    if (!g_bp.on.load(std::memory_order_acquire) || g_bp.broken || !model) return;
+    seh_arm_model_vectors(model);
 }
 
-void before_backpack_collection(KilnRegisters& r) {
-    if (!g_bp.on.load(std::memory_order_acquire) || g_bp.broken || !r.rcx || !r.rdx) return;
-    seh_arm_collection_vector(r.rcx, r.rdx);
+void before_backpack_collection(const kiln::gate::functions::ui::backpackScreen::tap_collectSlots::Event& ev) {
+    // Note: ui.backpackScreen#collectSlots maps rcx -> stackVec (inventory model) and rdx -> model (filtered stack vector).
+    const uintptr_t model_ptr = reinterpret_cast<uintptr_t>(ev.stackVec);
+    const uintptr_t out_vec_ptr = reinterpret_cast<uintptr_t>(ev.model);
+    if (!g_bp.on.load(std::memory_order_acquire) || g_bp.broken || !model_ptr || !out_vec_ptr) return;
+    seh_arm_collection_vector(model_ptr, out_vec_ptr);
 }
 
-void on_backpack_grid(KilnRegisters& r) {
+void on_backpack_grid(const kiln::gate::functions::ui::backpackScreen::tap_gridDrawCall::Event& ev) {
     if (!g_bp.on.load(std::memory_order_acquire) || g_bp.broken) return;
     if (g_bp.pair.open) {
         g_bp.broken = true;
@@ -472,10 +466,13 @@ void on_backpack_grid(KilnRegisters& r) {
     if (game_screen(&screen) != KILN_OK || screen.ui_state != KILN_UI_STATE_PLAY ||
         !backpack_scroll::is_backpack_screen(g_bp.screens, screen.hud_screen))
         return;
-    if (!r.rbp || !r.r14) return;
+    const uintptr_t rbp = reinterpret_cast<uintptr_t>(ev.frameBase);
+    const uintptr_t r14 = reinterpret_cast<uintptr_t>(ev.groupDesc);
+    const uintptr_t r15 = reinterpret_cast<uintptr_t>(ev.builder);
+    if (!rbp || !r14) return;
 
     GridInputs in{};
-    if (!seh_read_grid_inputs(r.rbp, r.r14, r.r15, !g_bp.inventory_logged, &in)) return;
+    if (!seh_read_grid_inputs(rbp, r14, r15, !g_bp.inventory_logged, &in)) return;
     if (in.have_model_counts && in.slots >= 88 && !g_bp.inventory_logged) {
         g_bp.inventory_logged = true;
         logf(KILN_LOG_INFO, "ui: backpack model %llu views, %llu inventory indices, %llu grid cells",
@@ -499,19 +496,22 @@ void on_backpack_grid(KilnRegisters& r) {
     }
 
     float* state = nullptr;
-    if (!seh_prepare_scroll(in.grid_node, in.config, &state)) {
+    if (!prepare_scroll(in.grid_node, in.config, &state)) {
         g_bp.broken = true;
         turn_off("its game-owned scroll state was unavailable");
         return;
     }
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = bp_gf_api();
     g_bp.state = state;
     g_bp.nest = {};
     std::memset(g_bp.scroll_layout, 0, sizeof g_bp.scroll_layout);
-    if (!seh_begin(state)) give_up("faulted inside the game's scroll begin");
+    if (!gf::ui::scrollLayoutBegin::call(gf_api, g_owner, g_bp.scroll_layout, 1, state, nullptr, g_bp.scroll_params).ok())
+        give_up("faulted inside the game's scroll begin");
     g_bp.nest.layout = true;
     g_bp.pair.open = true;
 
-    if (!seh_style_outer(vp.height)) {
+    if (!style_outer(vp.height)) {
         if (!unwind()) give_up("faulted while sizing its scroll view, and so did closing it");
         g_bp.pair.open = false;
         g_bp.broken = true;
@@ -520,10 +520,11 @@ void on_backpack_grid(KilnRegisters& r) {
     }
 
     std::memset(g_bp.scroll_inner, 0, sizeof g_bp.scroll_inner);
-    if (!seh_vstack()) give_up("faulted inside the game's scroll content stack");
+    if (!gf::ui::vstack::call(gf_api, g_owner, g_bp.scroll_inner, 0.0f).ok())
+        give_up("faulted inside the game's scroll content stack");
     g_bp.nest.inner = true;
 
-    if (!seh_style_inner()) {
+    if (!style_inner()) {
         if (!unwind()) give_up("faulted while aligning its scroll content, and so did closing it");
         g_bp.pair.open = false;
         g_bp.broken = true;
@@ -538,7 +539,7 @@ void on_backpack_grid(KilnRegisters& r) {
     }
 }
 
-void after_backpack_grid(KilnRegisters&) {
+void after_backpack_grid(const kiln::gate::functions::ui::backpackScreen::tap_gridAfterDraw::Event&) {
     if (menu_scroll::at_close(g_bp.pair) != menu_scroll::At::end) return;
     if (!unwind()) give_up("faulted while closing its scroll view");
     {
@@ -563,13 +564,6 @@ void KILN_CALL on_world(const KilnWorldEvent* e, void*) {
 }
 
 bool sym(const char* n, uintptr_t* out) { return g_api->symbol(KilnStr{n, std::strlen(n)}, out) == KILN_OK && *out; }
-template <typename T>
-bool fn(const char* n, T* out) {
-    uintptr_t a = 0;
-    if (!sym(n, &a)) return false;
-    *out = reinterpret_cast<T>(a);
-    return true;
-}
 bool cst(const char* n, int64_t* out) { return g_api->constant(KilnStr{n, std::strlen(n)}, out) == KILN_OK; }
 
 std::string state_dir() {
@@ -582,10 +576,11 @@ std::string state_dir() {
 #ifndef _WIN32
 // Host-test helper: resets module state between isolated test cases (never compiled into Windows DLLs).
 void backpack_scroll_test_reset() {
-    g_bp.open_hook = {};
-    g_bp.close_hook = {};
-    g_bp.model_hook = {};
-    g_bp.collect_hook = {};
+    auto& subs = bp_subs();
+    subs.model.reset();
+    subs.collect.reset();
+    subs.open.reset();
+    subs.close.reset();
     g_bp.on.store(false);
     g_bp.broken = false;
     g_bp.pair = {};
@@ -632,19 +627,24 @@ bool backpack_scroll_install() {
         return false;
     }
 
-    uintptr_t begin = 0, end = 0, model = 0, collect = 0;
-    const bool syms_ok = sym("ui/BackpackGridDrawCall", &begin) && sym("ui/BackpackGridAfterDraw", &end) &&
-                         end >= begin + 14 && end - begin <= 32 &&
-                         sym("ui/BackpackLocalModelFill", &model) && sym("ui/BackpackCollectSlots", &collect) &&
-                         fn("ui/BackpackNodeFixedHeight", &g_bp.fixed_height) &&
-                         fn("ui/ScrollLayoutBegin", &g_bp.begin) && fn("ui/ScrollLayoutEnd", &g_bp.end) &&
-                         fn("ui/ScrollLayoutSpeed", &g_bp.speed) && fn("ui/ScrollLayoutSetSpeed", &g_bp.set_speed) &&
-                         fn("ui/ScrollParamsInit", &g_bp.params_init) && fn("ui/ScrollbarParamsInit", &g_bp.bar_init) &&
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = bp_gf_api();
+    const uintptr_t begin = gf::ui::backpackScreen::tap_gridDrawCall::address(gf_api);
+    const uintptr_t end = gf::ui::backpackScreen::tap_gridAfterDraw::address(gf_api);
+    const uintptr_t state_nop_addr = gf::ui::stateNop::address(gf_api);
+    g_bp.state_nop = reinterpret_cast<void*>(state_nop_addr);
+    const bool syms_ok = begin != 0 && end != 0 && end >= begin + 14 && end - begin <= 32 &&
+                         gf::ui::playerUiUpdate::tap_backpackLocalModelFill::is_resolved(gf_api) &&
+                         gf::ui::backpackScreen::tap_collectSlots::is_resolved(gf_api) &&
+                         gf::ui::nodeFixedHeight::is_resolved(gf_api) &&
+                         gf::ui::scrollLayoutBegin::is_resolved(gf_api) && gf::ui::scrollLayoutEnd::is_resolved(gf_api) &&
+                         gf::ui::scrollLayoutSpeed::is_resolved(gf_api) && gf::ui::scrollLayoutSetSpeed::is_resolved(gf_api) &&
+                         gf::ui::scrollParamsInit::is_resolved(gf_api) && gf::ui::scrollbarParamsInit::is_resolved(gf_api) &&
                          sym("ui/UiApp", &g_bp.ui_app) && cst("ui/ui.config", &g_bp.ui_config) &&
-                         fn("ui/UiFrameState", &g_bp.state_fn) && fn("ui/UiStateNop", &g_bp.state_nop) &&
-                         fn("ui/UiStateIsNew", &g_bp.state_new) && fn("ui/UiVStack", &g_bp.vstack) &&
-                         fn("ui/UiFrameEnd", &g_bp.frame_end) && fn("ui/UiNodeAlign", &g_bp.align) &&
-                         fn("ui/UiNodeSize", &g_bp.size) && fn("ui/UiNodeRect", &g_bp.rect);
+                         gf::ui::frameState::is_resolved(gf_api) && state_nop_addr != 0 &&
+                         gf::ui::stateIsNew::is_resolved(gf_api) && gf::ui::vstack::is_resolved(gf_api) &&
+                         gf::ui::frameEnd::is_resolved(gf_api) && gf::ui::nodeAlign::is_resolved(gf_api) &&
+                         gf::ui::nodeSize::is_resolved(gf_api) && gf::ui::nodeRect::is_resolved(gf_api);
     const bool laid = syms_ok &&
                       menu_scroll::resolve_frame_layout(cst, kBuilderRoom, kLayoutRoom, &g_bp.frame) &&
                       menu_scroll::resolve_params_layout(cst, kParamsRoom, kBarRoom, &g_bp.params_layout) &&
@@ -717,19 +717,33 @@ bool backpack_scroll_install() {
     g_bp.tagged_allocator = reinterpret_cast<uintptr_t>(&g_alloc.obj) | g_bp.layout.alloc_tag;
 
     // Install close_hook before open_hook so a mid-hook at BackpackGridDrawCall never overlaps BackpackGridAfterDraw.
-    if (!g_bp.close_hook.install_checked(g_api, g_owner, end, &after_backpack_grid, "ui/BackpackGridAfterDraw") ||
-        !g_bp.open_hook.install_checked(g_api, g_owner, begin, &on_backpack_grid, "ui/BackpackGridDrawCall") ||
-        !g_bp.collect_hook.install_checked(g_api, g_owner, collect, &before_backpack_collection, "ui/BackpackCollectSlots") ||
-        !g_bp.model_hook.install_checked(g_api, g_owner, model, &before_local_inventory_model, "ui/BackpackLocalModelFill")) {
-        g_bp.model_hook = {};
-        g_bp.collect_hook = {};
-        g_bp.open_hook = {};
-        g_bp.close_hook = {};
+    auto close_sub = gf::ui::backpackScreen::tap_gridAfterDraw::observe(
+        gf_api, g_owner, &after_backpack_grid, 0, KILN_GF_SUB_CHECKED, "ui/BackpackGridAfterDraw");
+    gf::Subscription open_sub, collect_sub, model_sub;
+    if (close_sub)
+        open_sub = gf::ui::backpackScreen::tap_gridDrawCall::observe(
+            gf_api, g_owner, &on_backpack_grid, 0, KILN_GF_SUB_CHECKED, "ui/BackpackGridDrawCall");
+    if (open_sub)
+        collect_sub = gf::ui::backpackScreen::tap_collectSlots::observe(
+            gf_api, g_owner, &before_backpack_collection, 0, KILN_GF_SUB_CHECKED, "ui/BackpackCollectSlots");
+    if (collect_sub)
+        model_sub = gf::ui::playerUiUpdate::tap_backpackLocalModelFill::observe(
+            gf_api, g_owner, &before_local_inventory_model, 0, KILN_GF_SUB_CHECKED, "ui/BackpackLocalModelFill");
+    if (!close_sub || !open_sub || !collect_sub || !model_sub) {
+        model_sub.reset();
+        collect_sub.reset();
+        open_sub.reset();
+        close_sub.reset();
         g_bp.trying.clear();
         logf(KILN_LOG_WARN, "ui: native backpack scrolling could not install its hooks");
         report(KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, "its hooks could not be installed");
         return false;
     }
+    auto& subs = bp_subs();
+    subs.close = std::move(close_sub);
+    subs.open = std::move(open_sub);
+    subs.collect = std::move(collect_sub);
+    subs.model = std::move(model_sub);
 
     KilnHandle world_sub = 0;
     if (g_api->subscribe_world(g_owner, &on_world, nullptr, &world_sub) != KILN_OK)

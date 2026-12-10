@@ -4,6 +4,7 @@
 // respec branch on fake stock-mode-2 transactions (the respec payer's InventoryPay call, its return respec/RespecPaid),
 // the server half's code check, a Kiln client's snapshot and the unlearn / reskill / item-row mid hooks (fake registers),
 // resolve against fake symbols, and the stand-downs. No game: what the game sends and draws is the real-game check.
+#include "gf_test_shim.h"
 #include "../stations.cpp"
 #include "station_layout_fixture.h"
 #include <cstdarg>
@@ -111,7 +112,10 @@ KilnResult KILN_CALL report(KilnOwner,KilnStr feature,uint32_t,uint32_t reason,K
 KilnCapsApi caps = [] { KilnCapsApi t{}; t.header = {sizeof t, KILN_CAPS_VERSION}; t.report = &report; return t; }();
 const void* KILN_CALL service(KilnStr name,uint32_t) {
     const std::string s(name.ptr, name.len);
-    return s == KILN_HOOKS_SERVICE ? static_cast<const void*>(&hooks) : s == KILN_CAPS_SERVICE ? static_cast<const void*>(&caps) : nullptr;
+    return s == KILN_HOOKS_SERVICE ? static_cast<const void*>(&hooks)
+         : s == KILN_CAPS_SERVICE ? static_cast<const void*>(&caps)
+         : s == KILN_GATE_FUNCTIONS_SERVICE ? static_cast<const void*>(gf_test_shim::api())
+         : nullptr;
 }
 uint32_t side_now = KILN_SIDE_SERVER;
 uint32_t KILN_CALL side() { return side_now; }
@@ -148,8 +152,38 @@ int main() {
     auto logged=[&](const char* s) { for(const auto& l:logs) if(l.find(s)!=std::string::npos) return true; return false; };
     KilnApi api{}; api.size=sizeof api;api.session=&session;api.on_tick_thread=&tick_thread;api.singleton=&singleton;
     api.service=&service;api.side=&side;api.symbol=&symbol;api.constant=&constant;api.feature=&feature; g_api=&api;
-    G.read=G.craft_ok=G.registered_ok=G.outputs_ok=true;G.base_at=&base_at;G.base_stock=&base_stock;G.pay=&pay;G.recipe_paid=0x1234;
-    E.get_component=&component;H_FACTORY=99;
+    gf_test_shim::reset();
+    auto fk_base_at = gf::stations::baseAtPosition::set_fake([](void* h, void* b, const void* p) -> void* {
+        return base_at(static_cast<BaseHit*>(h), b, static_cast<const float*>(p));
+    });
+    auto fk_base_stock = gf::stations::baseStockForPlayer::set_fake([](void* e, void* s, uint64_t a, uint64_t b, void* c, uint32_t d) {
+        base_stock(static_cast<StockErr*>(e), static_cast<StockLists*>(s), a, b, c, d);
+    });
+    auto fk_pay = gf::gems::payMaterial::set_fake([](void* o, void* t, uint32_t e, uint32_t it, uint32_t n) -> void* {
+        return pay(static_cast<PayOut*>(o), t, e, it, n);
+    });
+    auto fk_comp = gf::world::getComponent::set_fake([](void* o, void* w, uint32_t h, uint32_t e) -> void* {
+        return component(static_cast<PtrSize*>(o), reinterpret_cast<uintptr_t>(w), h, e);
+    });
+    auto sync_gf = [&] {
+        auto get = [&](const char* k) -> uintptr_t { auto it = symbols.find(k); return it == symbols.end() ? 0 : it->second; };
+        gf_test_shim::set_addr(gf::rules::inventoryPay::kStableId, get("rules/InventoryPay"));
+        gf_test_shim::set_addr(gf::stations::clientUiAvailableCount::kStableId, get("stations/client.UiAvailableCount"));
+        gf_test_shim::set_tap_addr(gf::respec::clientNodeDetails::kStableId, gf::respec::clientNodeDetails::tap_nodeCountRet::kTapIndex,
+                                   get("respec/client.NodeCountRet"));
+        gf_test_shim::set_tap_addr(gf::respec::clientAltarReskill::kStableId, gf::respec::clientAltarReskill::tap_altarCountRet::kTapIndex,
+                                   get("respec/client.AltarCountRet"));
+        gf_test_shim::set_tap_addr(gf::respec::clientTreeHeader::kStableId, gf::respec::clientTreeHeader::tap_headerCountRet::kTapIndex,
+                                   get("respec/client.HeaderCountRet"));
+    };
+    auto resolve_respec = [&] { sync_gf(); respec_resolve(); };
+    gf_test_shim::state().on_subscribe_tap = [&](uint32_t func_id, uint32_t tap_index, const char*) -> KilnResult {
+        KilnGameFuncTapInfo ti{}; ti.size = sizeof ti;
+        if (gf_test_shim::api()->tap_info(func_id, tap_index, &ti) == KILN_OK && ti.address) ++mid2_links[ti.address];
+        return KILN_OK;
+    };
+    G.read=G.craft_ok=G.registered_ok=G.outputs_ok=true;G.recipe_paid=0x1234;
+    H_FACTORY=99;
     for (LogLimit* l : {&g_log_respec_pay,&g_log_respec_world,&g_log_respec_snap,&g_log_respec_check,&g_log_left,&g_log_paid,
                         &g_log_refused,&g_log_tx,&g_log_dry}) l->budget=100000;
     uint8_t infos[0xa0*2]={};wr(infos,0,uint32_t{1});infos[0x9d]=2;
@@ -168,39 +202,39 @@ int main() {
                {"respec/client.HeaderCountRet", header}, {"stations/client.UiAvailableCount", avail}};
     constants = {{"respec/item", RUNE}, {"respec/client.ui.item", 0x44b238}, {"respec/client.ui.cost", 0x44b23c},
                  {"respec/client.header.modrm", 0x8b}};
-    respec_resolve();
+    resolve_respec();
     CHECK(g_respec_feat && g_respec.item == RUNE && g_respec.paid == paid && !g_respec.node_ret && lowered.empty());  // a server
-    respec_feature=false;g_respec_feat=false;respec_resolve();CHECK(!g_respec_feat && lowered.empty());  // feature off: nothing
+    respec_feature=false;g_respec_feat=false;resolve_respec();CHECK(!g_respec_feat && lowered.empty());  // feature off: nothing
     respec_feature=true;
-    symbols["respec/RespecPaid"]=paid+1;respec_resolve();  // not the return of a call to InventoryPay
+    symbols["respec/RespecPaid"]=paid+1;resolve_respec();  // not the return of a call to InventoryPay
     CHECK(!g_respec_feat && g_respec.paid==0 && lowered["crafting.respec_sources"]==KILN_CAP_REASON_SYMBOL_MISSING);
     symbols["respec/RespecPaid"]=paid;lowered.clear();
     side_now=KILN_SIDE_CLIENT;
-    symbols.erase("respec/client.HeaderCountRet");respec_resolve();
+    symbols.erase("respec/client.HeaderCountRet");resolve_respec();
     CHECK(g_respec_feat && g_respec.node_ret==node && g_respec.altar_ret==altar && !g_respec_row_feat && lowered.empty() &&
           logged("the respec tree's item row keeps the game's count"));  // display only: the feature stays
     symbols["respec/client.HeaderCountRet"]=header;
-    symbols["respec/client.AltarCountRet"]=altar-1;respec_resolve();
+    symbols["respec/client.AltarCountRet"]=altar-1;resolve_respec();
     CHECK(!g_respec_feat && lowered["crafting.respec_sources"]==KILN_CAP_REASON_SYMBOL_MISSING);  // a check's call did not check out
-    symbols["respec/client.AltarCountRet"]=altar;lowered.clear();respec_resolve();
+    symbols["respec/client.AltarCountRet"]=altar;lowered.clear();resolve_respec();
     CHECK(g_respec_feat && g_respec_row_feat && g_respec.ui_item==0x44b238 && g_respec.ui_cost==0x44b23c);
     CHECK(g_respec.header_reg==3);  // client 26430625: mov ecx,[rbx+ui.item]
     // the row's base register is the ModRM's r/m (respec/client.header.modrm, per build): rdi since client 27054636
-    constants["respec/client.header.modrm"]=0x8f;respec_resolve();CHECK(g_respec_feat && g_respec_row_feat && g_respec.header_reg==7);
-    constants["respec/client.header.modrm"]=0x8e;respec_resolve();CHECK(g_respec_row_feat && g_respec.header_reg==6);
+    constants["respec/client.header.modrm"]=0x8f;resolve_respec();CHECK(g_respec_feat && g_respec_row_feat && g_respec.header_reg==7);
+    constants["respec/client.header.modrm"]=0x8e;resolve_respec();CHECK(g_respec_row_feat && g_respec.header_reg==6);
     // not mov ecx,[base+disp32] with a register the call keeps: the row stays off with its reason, the feature stays
     for (int64_t bad : {int64_t{0x8c} /* rm 4: a SIB byte */, int64_t{0x8d} /* rm 5: rbp */, int64_t{0x8a} /* rm 2: rdx */,
                         int64_t{0x83} /* reg eax */, int64_t{0x4b} /* disp8 */, int64_t{0x0b}, int64_t{0x18b}, int64_t{-1}}) {
-        constants["respec/client.header.modrm"]=bad;logs.clear();respec_resolve();
+        constants["respec/client.header.modrm"]=bad;logs.clear();resolve_respec();
         CHECK(g_respec_feat && !g_respec_row_feat && g_respec.header_reg==0 && lowered.empty() &&
               logged("the respec tree's item row keeps the game's count") && logged("respec/client.header.modrm"));
     }
-    constants.erase("respec/client.header.modrm");logs.clear();respec_resolve();
+    constants.erase("respec/client.header.modrm");logs.clear();resolve_respec();
     CHECK(g_respec_feat && !g_respec_row_feat && lowered.empty() && logged("the respec tree's item row keeps the game's count"));
     constants["respec/client.header.modrm"]=0x8b;
-    symbols["respec/client.HeaderCountRet"]=header+1;respec_resolve();  // the row's return must follow its UiAvailableCount call
+    symbols["respec/client.HeaderCountRet"]=header+1;resolve_respec();  // the row's return must follow its UiAvailableCount call
     CHECK(g_respec_feat && !g_respec_row_feat && lowered.empty());
-    symbols["respec/client.HeaderCountRet"]=header;respec_resolve();CHECK(g_respec_row_feat && g_respec.header_reg==3);
+    symbols["respec/client.HeaderCountRet"]=header;resolve_respec();CHECK(g_respec_row_feat && g_respec.header_reg==3);
     side_now=KILN_SIDE_SERVER;
 
     // ---- registration and source_stock's respec row ----
@@ -297,7 +331,7 @@ int main() {
     foreign.clear();g_respec_off.store(false);lowered.clear();respec_server_pre();CHECK(g_respec_ready.load());
 
     // ---- a Kiln client: the snapshot and the unlearn / reskill / item-row hooks ----
-    side_now=KILN_SIDE_CLIENT;respec_resolve();CHECK(g_respec_feat && g_respec_row_feat);
+    side_now=KILN_SIDE_CLIENT;resolve_respec();CHECK(g_respec_feat && g_respec_row_feat);
     KilnStationStack snap[2]={{RUNE,20},{OTHER,1}};
     CHECK(t_set_respec_stock(2,nullptr,0)==KILN_ERR_INVALID_ARGUMENT && t_set_respec_stock(1,nullptr,1)==KILN_ERR_INVALID_ARGUMENT);
     {KilnStationStack zero[1]={{0,1}};CHECK(t_set_respec_stock(1,zero,1)==KILN_ERR_INVALID_ARGUMENT);}
@@ -310,9 +344,9 @@ int main() {
     respec_client_pre();CHECK(mid2_links[node]==1);  // once
     static uint8_t ui[0x44b240]={};wr(ui,0x44b238,RUNE);
     auto node_check=[&](uint32_t game,uint16_t cost) { KilnRegisters r{};r.rax=game;r.r14=0xabcd0000u|cost;r.r12=reinterpret_cast<uintptr_t>(ui);
-                                                      logs.clear();hk_respec_node(r);return static_cast<uint32_t>(r.rax); };
+                                                      logs.clear();gf::respec::clientNodeDetails::tap_nodeCountRet::trigger_for_test(r);return static_cast<uint32_t>(r.rax); };
     auto altar_check=[&](uint32_t game,uint32_t cost) { wr(ui,0x44b23c,cost);KilnRegisters r{};r.rax=game;r.rdi=reinterpret_cast<uintptr_t>(ui);
-                                                       logs.clear();hk_respec_altar(r);return static_cast<uint32_t>(r.rax); };
+                                                       logs.clear();gf::respec::clientAltarReskill::tap_altarCountRet::trigger_for_test(r);return static_cast<uint32_t>(r.rax); };
     // the unlearn: the game's count (bag mirror + published chests) 2, the node costs 5: 2 + 20 linked, offered
     CHECK(node_check(2,5)==22 && logged("respec: the skill tree's unlearn check counts the linked sources: item 0x41a792dc, the game's count 2 + linked 20, needs 5 (offered)"));
     CHECK(node_check(2,5)==22 && logs.empty());   // once per change (the UI runs every frame)
@@ -323,25 +357,25 @@ int main() {
     // another item at the UI's slot (a mod changed it): no row, the game's count, one line
     wr(ui,0x44b238,uint32_t{0x99});CHECK(altar_check(3,12)==3 && logged("no snapshot row for the item"));wr(ui,0x44b238,RUNE);
     // the item row (display only)
-    {KilnRegisters r{};r.rax=4;r.rbx=reinterpret_cast<uintptr_t>(ui);hk_respec_row(r);CHECK(r.rax==24);}
+    {KilnRegisters r{};r.rax=4;r.rbx=reinterpret_cast<uintptr_t>(ui);gf::respec::clientTreeHeader::tap_headerCountRet::trigger_for_test(r);CHECK(r.rax==24);}
     // since client 27054636 G38UiPlayData is in rdi (rbx holds the stock map): the row reads the register the ModRM names
     {
         static uint8_t other[0x44b240]={};wr(other,0x44b238,uint32_t{0x99});  // what rbx would give: another item, no row
-        constants["respec/client.header.modrm"]=0x8f;respec_resolve();CHECK(g_respec_row_feat && g_respec.header_reg==7);
-        KilnRegisters r{};r.rax=4;r.rbx=reinterpret_cast<uintptr_t>(other);r.rdi=reinterpret_cast<uintptr_t>(ui);hk_respec_row(r);
+        constants["respec/client.header.modrm"]=0x8f;resolve_respec();CHECK(g_respec_row_feat && g_respec.header_reg==7);
+        KilnRegisters r{};r.rax=4;r.rbx=reinterpret_cast<uintptr_t>(other);r.rdi=reinterpret_cast<uintptr_t>(ui);gf::respec::clientTreeHeader::tap_headerCountRet::trigger_for_test(r);
         CHECK(r.rax==24 && r.rbx==reinterpret_cast<uintptr_t>(other) && r.rdi==reinterpret_cast<uintptr_t>(ui));
-        constants["respec/client.header.modrm"]=0x8e;respec_resolve();
-        r={};r.rax=4;r.rsi=reinterpret_cast<uintptr_t>(ui);r.rdi=reinterpret_cast<uintptr_t>(other);hk_respec_row(r);CHECK(r.rax==24);
-        constants["respec/client.header.modrm"]=0x8b;respec_resolve();CHECK(g_respec.header_reg==3);
-        r={};r.rax=4;r.rbx=reinterpret_cast<uintptr_t>(other);r.rdi=reinterpret_cast<uintptr_t>(ui);hk_respec_row(r);CHECK(r.rax==4);
+        constants["respec/client.header.modrm"]=0x8e;resolve_respec();
+        r={};r.rax=4;r.rsi=reinterpret_cast<uintptr_t>(ui);r.rdi=reinterpret_cast<uintptr_t>(other);gf::respec::clientTreeHeader::tap_headerCountRet::trigger_for_test(r);CHECK(r.rax==24);
+        constants["respec/client.header.modrm"]=0x8b;resolve_respec();CHECK(g_respec.header_reg==3);
+        r={};r.rax=4;r.rbx=reinterpret_cast<uintptr_t>(other);r.rdi=reinterpret_cast<uintptr_t>(ui);gf::respec::clientTreeHeader::tap_headerCountRet::trigger_for_test(r);CHECK(r.rax==4);
     }
 #ifdef _WIN32
     // Windows SEH only: the Linux fixture does not model faults from invalid addresses.
     // the row faults: only the row keeps the game's count; the checks go on
-    {KilnRegisters r{};r.rax=4;r.rbx=0xdead000000000000ull;logs.clear();hk_respec_row(r);  // a non-canonical address faults
+    {KilnRegisters r{};r.rax=4;r.rbx=0xdead000000000000ull;logs.clear();gf::respec::clientTreeHeader::tap_headerCountRet::trigger_for_test(r);  // a non-canonical address faults
 
      CHECK(r.rax==4 && g_respec_row_off.load() && !g_respec_off.load() && logged("the row keeps the game's count"));
-     r.rbx=reinterpret_cast<uintptr_t>(ui);hk_respec_row(r);CHECK(r.rax==4);}
+     r.rbx=reinterpret_cast<uintptr_t>(ui);gf::respec::clientTreeHeader::tap_headerCountRet::trigger_for_test(r);CHECK(r.rax==4);}
 #endif
     CHECK(node_check(2,5)==22);
     // the snapshot cleared (the server's last Respec link went): the game's count again
@@ -353,7 +387,7 @@ int main() {
     // a fault in the unlearn check's hook: the feature stands down at once, its row on the next Pre (never from the hook)
     CHECK(t_set_respec_stock(1,snap,2)==KILN_OK);
 #ifdef _WIN32
-    {KilnRegisters r{};r.rax=2;r.r14=5;r.r12=0xdead000000000000ull;logs.clear();hk_respec_node(r);
+    {KilnRegisters r{};r.rax=2;r.r14=5;r.r12=0xdead000000000000ull;logs.clear();gf::respec::clientNodeDetails::tap_nodeCountRet::trigger_for_test(r);
      CHECK(r.rax==2 && g_respec_off.load() && logged("the skill tree's unlearn check hook faulted") && !lowered.count("crafting.respec_sources"));}
 #else
     respec_fault("the skill tree's unlearn check hook", 0);  // model the stand-down, not Windows SEH
@@ -426,7 +460,9 @@ int main() {
         G.bases_count = 0; G.stride = 0x100;
         wr(bases, G.bases_count, uint32_t{1});
         wr(bases, G.stock_items, chest_list); wr(bases, G.stock_items_count, uint64_t{1});
-        g_respec_price = {RUNE, +[] { return true; }};
+        bool fake_free = true;
+        auto fk_free = gf::respec::freeSkills::set_fake([&]() -> bool { return fake_free; });
+        g_respec_price = {RUNE, true};
         g_respec_feat = false;  // base price data works independently of the optional links adapter
         KilnRespecPayInfo info{sizeof info};
         KilnRespecSource rows[4]{};
@@ -441,9 +477,9 @@ int main() {
         CHECK(t_respec_sources(PLAYER, &info, rows, 4, &n) == KILN_OK && n == 1 && info.base_access == 0);
         infos[0x9d] = 2;
         fixture::in_base = false;  // away from the base: no base chest
-        g_respec_price.free_fn = +[] { return false; };
+        fake_free = false;
         CHECK(t_respec_sources(PLAYER, &info, rows, 4, &n) == KILN_OK && n == 1 && info.base == -1 && !info.free_skills && info.free_known);
-        g_respec_price.free_fn = nullptr;
+        g_respec_price.free_resolved = false;
         CHECK(t_respec_sources(PLAYER, &info, rows, 4, &n) == KILN_OK && !info.free_known);
         CHECK(t_respec_sources(0, &info, rows, 4, &n) == KILN_ERR_INVALID_ARGUMENT);
         CHECK(fixture::inventory == before && fixture::calls.empty());

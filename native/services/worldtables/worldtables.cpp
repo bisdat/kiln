@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "game_functions/common.g.h"
 #include "kiln_api.h"
 #include "kiln_boot_collector.hpp"
 #include "merge.h"
@@ -2238,6 +2239,7 @@ KilnResult KILN_CALL prepare_boot(void*, const KilnBootPrepareInputV1* in, KilnB
 
 // After every service's on_ready order is settled: kiln.assets is registered, S isn't up yet.
 void KILN_CALL on_ready(void*) {
+    if (!kiln::gate::functions::bound()) kiln::gate::functions::bind_from(g_api);
     g_assets = static_cast<const KilnAssetsApi*>(g_api->service(KilnStr{KILN_ASSETS_SERVICE, sizeof(KILN_ASSETS_SERVICE) - 1}, KILN_ASSETS_VERSION));
     if (!g_assets || g_assets->header.size < sizeof(KilnAssetsApi)) {
         std::lock_guard lock(g_mu);
@@ -2266,6 +2268,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (api->abi_version != KILN_ABI_VERSION || api->size < sizeof(KilnApi)) return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_self = owner;
+    kiln::gate::functions::bind_from(api);
     g_pending_boot.capture(pending_base()); // before managed OnBoot/OnLoad; never recaptured
     info->id = KilnStr{KILN_WORLDTABLES_SERVICE, sizeof(KILN_WORLDTABLES_SERVICE) - 1};
     info->version = KilnStr{"1", 1};

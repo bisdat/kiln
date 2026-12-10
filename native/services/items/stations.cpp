@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // gate: binder stations (event:Station: the stock and fill answers Kiln gives the game's queries are Gate event writes;
 // worldState's craft, collect and craftSource count the owner-taking calls)
+// gate: raw-function (return-address, code-probe, and data anchors only: altar/WorkshopCheck, build/ApplyMaterialsPaid, build/BlueprintApplyRet, build/StockCount, build/client.MaterialRowStock, build/client.NoContainerKey, locks/InventoryItemCount, respec/Payer, respec/RespecPaid, rules/RecipePaid, stations/MaterialPageFetchRet, stations/MaterialPreferredPageFetchRet, stations/client.AvailableListRet, stations/client.AvailableRowRet1, stations/client.AvailableRowRet2, stations/client.CraftAltStockRead, stations/client.CraftAltStockTakeRet, stations/client.CraftAltTakeRet, stations/client.CraftPreviewReturn, stations/client.CraftStockTable)
 // kiln.stations (since 0.2.0-dev.29): the production stations of a base and the game's own station actions, for code.
 // ABI native/core/abi/services/kiln_stations.h, evidence docs/re/stations.md, logic without game memory in
 // stations_logic.h (host test tests/stations_test.cpp).
@@ -53,8 +54,20 @@
 #include "equip.h"
 #include "equip_logic.h"
 #include "kiln_call_site.hpp"
-#include "kiln_hook.hpp"
 #include "kiln_mid_frames.hpp"
+#include "services/kiln_hooks.h"
+#include "game_functions/build.g.h"
+#include "game_functions/content.g.h"
+#include "game_functions/gameplay.g.h"
+#include "game_functions/gems.g.h"
+#include "game_functions/items.g.h"
+#include "game_functions/locks.g.h"
+#include "game_functions/respec.g.h"
+#include "game_functions/rules.g.h"
+#include "game_functions/stations.g.h"
+#include "game_functions/tools.g.h"
+#include "game_functions/ui.g.h"
+#include "game_functions/world.g.h"
 #include "../../core/src/hooks_protect_internal.h"
 #include "instances.h"
 #include "sets.h"
@@ -72,6 +85,8 @@
 
 namespace kitems {
 namespace {
+
+namespace gf = kiln::gate::functions;
 
 // ---- the Gate (lane G9, docs/kiln/services/worldstate.md) ----
 // event:Station (D4, lane G10's writers): when an answer Kiln gives the game's own query changes what the game counts (the
@@ -133,50 +148,21 @@ uint32_t comp_hash(const char* name) {
 }
 KilnStr str(const char* s) { return KilnStr{s, std::strlen(s)}; }
 
-// ---- the game's functions and layouts (sigdb server.d/stations.json) ----
+// ---- the game's value types and layouts (sigdb server.d/stations.json) ----
 struct BaseHit {  // BaseAtPosition's result: {u8 error (0 found, 0x1f none); ...; u8 index at +8}
     uint8_t error;
     uint8_t pad[7];
     uint8_t index;
     uint8_t pad2[7];
 };
-using BaseAtFn = BaseHit*(__fastcall*)(BaseHit* out, void* bases, const float* position);
-// int AutoTransferRecipe(tx, const BaseStock* {A.ptr, A.count, B.ptr, B.count}, const {stacks*, count}* inputs,
-//                        u32 station, u16 crafts, u32 waterCharges, u32 player)
-using FillFn = int32_t(__fastcall*)(void* tx, const void* stock, const void* inputs, uint32_t station, uint16_t crafts,
-                                    uint32_t water_charges, uint32_t player);
-// AutoTransferItem(tx, {u32* ids, count}* stock, item, station, u16 amount, player): the station screen's per-ingredient
-// transfer (S 0x198bf0, C 0x3f7950; docs/re/stations.md section 10.9). 0 moved, 4 short, 2 no room.
-using ItemFillFn = int32_t(__fastcall*)(void* tx, const void* stock, uint32_t item, uint32_t station, uint16_t amount,
-                                        uint32_t player);
-// ResolveRecipeInputs(recipe, DynamicArray<RecipeItemStack 24 B>* out, const RecipeInputCategorySelections*, RecipeRegistry*)
-using ResolveFn = void(__fastcall*)(const void* recipe, void* out, const void* selections, void* recipes);
-using InvalidateFn = void(__fastcall*)(void* factory_info, uint32_t station);
-using SpeedFn = float(__fastcall*)(void* balancing);
-using ProgramTimeFn = int64_t*(__fastcall*)(void* ctx, int64_t* out);
-using RecipeFindFn = void*(__fastcall*)(uint32_t id, void* recipes);
-using GetTemplateFn = void* (*)(uintptr_t world, uint32_t hash, uint32_t entity);
 // InventoryPay's base-stock call (docs/re/stations.md §10): err byte, then the 4-qword stock
 // {items*, count, water*, count}. arg3/bases are the tx's copied setup slots [0xD] and [0xE].
 struct StockErr { uint8_t error; uint8_t pad[3]; uint32_t value; };
 struct StockLists { uint32_t* items; uint64_t nitems; uint32_t* water; uint64_t nwater; };
-using BaseStockFn = void(__fastcall*)(StockErr* err, StockLists* stock, uint64_t arg3, uint64_t bases, void* pos, uint32_t player);
 // gems/PayMaterial: removeItems of one item, no preferred slot. out.left is still missing when error is 0.
 struct PayOut { uint8_t error; uint8_t pad[3]; uint32_t zero; uint32_t left; };
-using PayFn = PayOut*(__fastcall*)(PayOut* out, void* tx, uint32_t entity, uint32_t item, uint32_t count);
 
 struct Game {
-    BaseAtFn base_at = nullptr;
-    FillFn fill = nullptr;
-    ItemFillFn fill_item = nullptr;  // GitHub #132 (0.2.0-dev.31.16)
-    ResolveFn resolve = nullptr;
-    InvalidateFn invalidate = nullptr;
-    SpeedFn speed = nullptr;
-    ProgramTimeFn program_time = nullptr;
-    RecipeFindFn recipe_find = nullptr;
-    GetTemplateFn get_template = nullptr;  // InventoryCraftingStock when the deposit override is unset; missing: unknown stays allowed
-    BaseStockFn base_stock = nullptr;
-    PayFn pay = nullptr;
     uintptr_t recipe_paid = 0;  // rules/RecipePaid: InventoryPay's return inside RecipeApply
     int64_t bases_count = 0, stride = 0, aabb_y = 0, zone_mask_rel = 0, zones = 0, stock_items = 0, stock_items_count = 0,
             stock_water = 0, stock_water_count = 0;
@@ -338,13 +324,36 @@ void switch_off(const char* why) {
     }
 }
 
+const KilnHooksApi* hooks_v2_api() {
+    if (!g_api || !g_api->service) return nullptr;
+    const auto* h = static_cast<const KilnHooksApi*>(g_api->service(str(KILN_HOOKS_SERVICE), KILN_HOOKS_VERSION));
+    return h && h->header.version == KILN_HOOKS_VERSION && h->header.size >= sizeof(KilnHooksApi) ? h : nullptr;
+}
+
+thread_local bool t_stations_gf_faulted = false;
+
+template <typename R>
+bool gf_check_fault(const R& r) {
+    if (r.status == KILN_GF_ERR_FAULTED) {
+        t_stations_gf_faulted = true;
+        return true;
+    }
+    return false;
+}
+
 bool guard(void (*fn)(void*), void* p, unsigned long* code) {
+    const bool prev = t_stations_gf_faulted;
+    t_stations_gf_faulted = false;
+    bool ok = false;
     __try {
         fn(p);
-        return true;
+        ok = !t_stations_gf_faulted;
+        if (!ok && code) *code = static_cast<unsigned long>(KILN_GF_ERR_FAULTED);
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
-        return false;
+        ok = false;
     }
+    t_stations_gf_faulted = prev;
+    return ok;
 }
 
 bool here() {
@@ -410,11 +419,12 @@ struct HitCall {
 };
 void base_at_impl(void* p) {
     auto* h = static_cast<HitCall*>(p);
-    G.base_at(&h->hit, h->sys, h->pos);
+    const auto r = gf::stations::baseAtPosition::call(g_owner, &h->hit, h->sys, h->pos);
+    if (gf_check_fault(r) || !r.ok()) return;
 }
 // The base (record index) a position is in, by the game's own lookup; -1: none.
 int32_t base_index_at(void* sys, const KilnVec3& pos) {
-    if (!sys || !G.base_at) return -1;
+    if (!sys || !gf::stations::baseAtPosition::is_resolved()) return -1;
     HitCall h{sys, {static_cast<float>(pos.x), static_cast<float>(pos.y), static_cast<float>(pos.z)}, {}};
     h.hit.error = 0xff;
     unsigned long code = 0;
@@ -530,7 +540,9 @@ struct RecipeCall {
 };
 void recipe_impl(void* p) {
     auto* c = static_cast<RecipeCall*>(p);
-    const auto* r = static_cast<const uint8_t*>(G.recipe_find(c->id, c->registry));
+    const auto rr = gf::content::recipeFind::call(g_owner, c->id, c->registry);
+    if (gf_check_fault(rr) || !rr.ok()) return;
+    const auto* r = static_cast<const uint8_t*>(rr.value);
     if (!r) return;
     c->found = true;
     KilnStationRecipe& o = *c->out;
@@ -566,7 +578,7 @@ void recipe_impl(void* p) {
 
 KilnResult recipe_info(uint32_t id, KilnStationRecipe* out) {
     void* reg = recipes_registry();
-    if (!reg || !G.recipe_find) return KILN_ERR_UNAVAILABLE;
+    if (!reg || !gf::content::recipeFind::is_resolved()) return KILN_ERR_UNAVAILABLE;
     const uint32_t size = out->size;
     std::memset(out, 0, sizeof *out);
     out->size = size;
@@ -589,9 +601,11 @@ struct ResolveCall {
     KilnStationStack out[KILN_STATIONS_MAX_INPUTS];
     uint32_t n;
     bool too_many;
+    bool ok;
 };
 void resolve_impl(void* p) {
     auto* c = static_cast<ResolveCall*>(p);
+    c->ok = false;
     if (!G.stack_layout.ok) { c->n = 0; return; }
     if (rd<uint32_t>(c->recipe, kRecipeInputs + 4) > kRecipeVecInline) {  // no grow function given: never overflow
         c->too_many = true;
@@ -604,12 +618,14 @@ void resolve_impl(void* p) {
     c->vec.alloc = 0;
     alignas(8) uint8_t sel[32] = {};
     if (c->choices) std::memcpy(sel, c->choices, 32);
-    G.resolve(c->recipe, &c->vec, sel, c->registry);
+    const auto rr = gf::stations::resolveRecipeInputs::call(g_owner, c->recipe, &c->vec, sel, c->registry);
+    if (gf_check_fault(rr) || !rr.ok()) return;
     c->n = static_cast<uint32_t>(std::min<uint64_t>(c->vec.count, kRecipeVecInline));
     for (uint32_t i = 0; i < c->n; ++i) {
         c->out[i].item = rd<uint32_t>(c->vec.inline_, i * G.stack_layout.stride + G.stack_layout.item);
         c->out[i].count = rd<uint32_t>(c->vec.inline_, i * G.stack_layout.stride + G.stack_layout.count);
     }
+    c->ok = true;
 }
 struct FindCall {
     uint32_t id;
@@ -618,12 +634,14 @@ struct FindCall {
 };
 void find_impl(void* p) {
     auto* f = static_cast<FindCall*>(p);
-    f->recipe = G.recipe_find(f->id, f->registry);
+    const auto r = gf::content::recipeFind::call(g_owner, f->id, f->registry);
+    if (gf_check_fault(r) || !r.ok()) return;
+    f->recipe = r.value;
 }
 const void* find_recipe(uint32_t id, void* reg) {
     FindCall f{id, reg, nullptr};
     unsigned long code = 0;
-    if (!G.recipe_find || !reg || !guard(&find_impl, &f, &code)) return nullptr;
+    if (!gf::content::recipeFind::is_resolved() || !reg || !guard(&find_impl, &f, &code)) return nullptr;
     return f.recipe;
 }
 // Tick thread or inside the program (the function reads the registry only).
@@ -633,8 +651,9 @@ bool resolve_inputs(const void* recipe, const KilnStationChoice* choices, void* 
     c->registry = reg;
     c->n = 0;
     c->too_many = false;
+    c->ok = false;
     unsigned long code = 0;
-    return G.stack_layout.ok && guard(&resolve_impl, c, &code) && !c->too_many;
+    return G.stack_layout.ok && guard(&resolve_impl, c, &code) && c->ok && !c->too_many;
 }
 
 // ================================================================================ stations (tick thread) ====
@@ -793,7 +812,7 @@ void lenders(KilnEntity target, int32_t base, const std::vector<uint32_t>& items
 // cursor's stock count); kiln.hooks' read_original gives the file's bytes, else the live ones are read.
 bool call_matches(uintptr_t ret, uintptr_t target);
 bool call_matches_original(uintptr_t ret, uintptr_t target) {
-    const auto* h = kiln::hooks_v2(g_api);
+    const auto* h = hooks_v2_api();
     uint8_t call[5] = {};
     if (ret >= 5 && target && h && h->header.size >= offsetof(KilnHooksApi, read_original) + sizeof(h->read_original) &&
         h->read_original && h->read_original(ret - 5, call, sizeof call) == KILN_OK)
@@ -810,19 +829,23 @@ bool call_matches(uintptr_t ret, uintptr_t target) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-struct OnePay { void* tx; uint32_t entity, item, count; PayOut out; };
+struct OnePay { void* tx; uint32_t entity, item, count; PayOut out; bool ok; };
 void one_pay_impl(void* p) {
     auto* j = static_cast<OnePay*>(p);
     j->out = {};
-    if (PayOut* r = G.pay(&j->out, j->tx, j->entity, j->item, j->count); r && r != &j->out) j->out = *r;
+    j->ok = false;
+    const auto cr = gf::gems::payMaterial::call(g_owner, &j->out, j->tx, j->entity, j->item, j->count);
+    if (gf_check_fault(cr) || !cr.ok()) return;
+    if (auto* r = static_cast<PayOut*>(cr.value); r && r != &j->out) j->out = *r;
+    j->ok = true;
 }
 // False: the call faulted (the transaction may already hold a take). *refused: the game's error byte (0: none).
 bool pay_one(void* tx, uint32_t entity, uint32_t item, uint32_t* left, uint8_t* refused = nullptr) {
     if (refused) *refused = 0;
     if (!*left || !entity) return true;
-    OnePay j{tx, entity, item, *left, {}};
+    OnePay j{tx, entity, item, *left, {}, false};
     unsigned long code = 0;
-    if (!guard(&one_pay_impl, &j, &code)) return false;
+    if (!guard(&one_pay_impl, &j, &code) || !j.ok) return false;
     // The game ignores the out value when the error byte is set and tries the next source (InventoryPay).
     if (j.out.error == 0) *left = j.out.left;
     else if (refused) *refused = j.out.error;
@@ -865,12 +888,16 @@ struct StockJob {
     uint32_t player;
     StockErr err;
     StockLists stock;
+    bool ok;
 };
 void stock_job_impl(void* p) {
     auto* j = static_cast<StockJob*>(p);
+    j->ok = false;
     alignas(8) uint8_t pos[16] = {};
     std::memcpy(pos, j->head->pos, 12);
-    G.base_stock(&j->err, &j->stock, j->head->bases, j->head->arg4, pos, j->player);
+    const auto cr = gf::stations::baseStockForPlayer::call(g_owner, &j->err, &j->stock, j->head->bases, j->head->arg4, pos, j->player);
+    if (gf_check_fault(cr) || !cr.ok()) return;
+    j->ok = true;
 }
 // One base record's stock list in the bases system `sys`: the arrays BaseStockForPlayer returns after its permission
 // test (S 0x208251). Only the lab's stand-in reads it (KILN_STATIONS_CRAFT_LAB, below).
@@ -932,13 +959,14 @@ struct CompRead {
 void comp_read_impl(void* p) {
     auto* c = static_cast<CompRead*>(p);
     PtrSize ps{};
-    E.get_component(&ps, c->world, c->hash, c->entity);
+    const auto cr = gf::world::getComponent::call(g_owner, &ps, reinterpret_cast<void*>(c->world), c->hash, c->entity);
+    if (gf_check_fault(cr) || !cr.ok()) return;
     if (!ps.ptr || ps.size < c->want) return;
     std::memcpy(c->buf, ps.ptr, c->want);
     c->ok = true;
 }
 bool comp_read(uintptr_t world, uint32_t hash, uint32_t entity, uint32_t want, uint8_t* out) {
-    if (!world || !E.get_component || !entity || want > sizeof(CompRead::buf)) return false;
+    if (!world || !gf::world::getComponent::is_resolved() || !entity || want > sizeof(CompRead::buf)) return false;
     CompRead c{world, hash, entity, want, {}, false};
     unsigned long code = 0;
     if (!guard(&comp_read_impl, &c, &code) || !c.ok) return false;
@@ -985,9 +1013,10 @@ struct SourceContainerJob { uint32_t container; bool ok; };
 void source_container_impl(void* p) {
     auto& j=*static_cast<SourceContainerJob*>(p);
     const uintptr_t world=items_server_world();
-    if(!world || !E.get_component || !H_FACTORY)return;
+    if(!world || !gf::world::getComponent::is_resolved() || !H_FACTORY)return;
     PtrSize factory{};
-    E.get_component(&factory,world,H_FACTORY,j.container);
+    const auto cr = gf::world::getComponent::call(g_owner, &factory, reinterpret_cast<void*>(world), H_FACTORY, j.container);
+    if(gf_check_fault(cr) || !cr.ok())return;
     if(factory.ptr)return;
     bool container=false;unsigned long fault=0;
     j.ok=inventory_matches(world,j.container,KILN_ITEMS_FIND_CONTAINERS,&container,&fault) && container;
@@ -1069,7 +1098,7 @@ LogLimit g_log_left{6}, g_log_paid{20}, g_log_refused{12}, g_log_raised{12}, g_l
 LogLimit g_log_dry{4}, g_log_tx{8}, g_log_craft{24};
 
 // GitHub #132 (0.2.0-dev.31.12): a block placement's payment from the player's building links (build section below).
-// t_build_pay: set by the RawHook on ApplyMaterials for the blueprint program's own call, read by craft_pay_impl.
+// t_build_pay: set by the gameFunctions hook on ApplyMaterials for the blueprint program's own call, read by craft_pay_impl.
 struct BuildSites {
     uintptr_t cursor_ret = 0, stock_fn = 0, apply = 0, blueprint_ret = 0, paid = 0, pay_fn = 0;
     uint32_t material = 0;  // build/cursor.material: the cursor query's material reference (+0x68, +0x78 from 27054636 on)
@@ -1094,7 +1123,7 @@ RespecSites g_respec;
 // game's free-skills function (respec/FreeSkills: player_skilltree passes its negation as skills/Reset's pay flag)
 struct RespecPrice {
     uint32_t item = 0;
-    bool (*free_fn)() = nullptr;
+    bool free_resolved = false;
 };
 RespecPrice g_respec_price;
 bool g_respec_feat = false;                 // crafting.respec_sources resolved (stations_resolve)
@@ -1154,21 +1183,41 @@ bool g_gems_feat = false;
 std::atomic<bool> g_gems_off{false};
 std::atomic<bool> g_gems_ready{false};
 std::atomic<bool> g_gems_hooked{false};
-kiln::RawHook h_gems_pay_lines;
 thread_local void* t_gems_pay_tx = nullptr;
+struct GemsPayFrame {
+    void* tx = nullptr;
+    void* saved = nullptr;
+};
+struct GemsPayStack {
+    GemsPayFrame frames[16]{};
+    uint32_t depth = 0;
+    uint32_t overflow = 0;
+};
+thread_local GemsPayStack t_gems_pay_stack;
 std::mutex g_gem_snap_mu;
 std::atomic<bool> g_gem_on{false};
 std::unordered_map<uint32_t, uint32_t> g_gem_have;  // extra linked counts for AvailableListRet while forge is open
 LogLimit g_log_gems_pay{24}, g_log_gems_snap{8};
 
-using GemPayLinesFn = void*(__fastcall*)(void* out, void* iter, void* tx, uint32_t item, uint32_t count);
-void* __fastcall hk_gems_pay_lines(void* out, void* iter, void* tx, uint32_t item, uint32_t count) {
-    struct Scope {
-        void* prev = t_gems_pay_tx;
-        ~Scope() { t_gems_pay_tx = prev; }
-    } scope;
-    t_gems_pay_tx = tx;
-    return h_gems_pay_lines.original<GemPayLinesFn>()(out, iter, tx, item, count);
+void hk_gems_pay_lines_before(gf::gems::payLines::BeforeEvent& ev) {
+    if (ev.cancelled()) return;
+    if (t_gems_pay_stack.overflow > 0 || t_gems_pay_stack.depth >= 16) {
+        ++t_gems_pay_stack.overflow;
+    } else {
+        t_gems_pay_stack.frames[t_gems_pay_stack.depth++] = GemsPayFrame{ev.tx, t_gems_pay_tx};
+    }
+    t_gems_pay_tx = ev.tx;
+}
+void hk_gems_pay_lines_after(gf::gems::payLines::AfterEvent& ev) {
+    if (t_gems_pay_stack.overflow > 0) {
+        --t_gems_pay_stack.overflow;
+        t_gems_pay_tx = nullptr;
+        return;
+    }
+    if (t_gems_pay_stack.depth == 0) return;
+    if (t_gems_pay_stack.frames[t_gems_pay_stack.depth - 1].tx != ev.tx) return;
+    --t_gems_pay_stack.depth;
+    t_gems_pay_tx = t_gems_pay_stack.frames[t_gems_pay_stack.depth].saved;
 }
 
 bool gems_may_pay(uint32_t owner) {
@@ -1195,13 +1244,23 @@ bool g_altar_feat = false;
 std::atomic<bool> g_altar_off{false};
 std::atomic<bool> g_altar_ready{false};
 std::atomic<bool> g_altar_hooked{false};
-kiln::RawHook h_altar_apply;
+KilnHandle g_altar_apply_before_sub = 0, g_altar_apply_after_sub = 0;
 struct AltarApplyScope {
     void* tx = nullptr;
     uint32_t recipe = 0;
     uint32_t workshop = 0;
 };
 thread_local AltarApplyScope t_altar_apply;
+struct AltarApplyFrame {
+    void* tx = nullptr;
+    AltarApplyScope saved{};
+};
+struct AltarApplyStack {
+    AltarApplyFrame frames[16]{};
+    uint32_t depth = 0;
+    uint32_t overflow = 0;
+};
+thread_local AltarApplyStack t_altar_apply_stack;
 std::mutex g_altar_snap_mu;
 std::atomic<bool> g_altar_on{false};
 std::unordered_map<uint32_t, uint32_t> g_altar_have;  // total (bag + base + Altar links) for altar/flame preview & UI
@@ -1219,15 +1278,16 @@ void altar_recipe_meta_impl(void* p) {
     r->id = rd<uint32_t>(r->recipe, kRecipeId);
     r->ws = rd<uint32_t>(r->recipe, r->ws_off);
 }
-uint32_t __fastcall hk_altar_apply(void* tx, const void* recipe, const void* inputs, uint64_t props, const void* station,
-                                   const uint32_t* workshop, uint32_t owner, int32_t amount) {
-    struct Scope {
-        AltarApplyScope prev = t_altar_apply;
-        ~Scope() { t_altar_apply = prev; }
-    } scope;
-    AltarApplyScope cur{tx, 0, 0};
-    if (recipe && g_altar_feat) {
-        AltarRecipeMetaRead m{recipe, g_altar.recipe_ws};
+void hk_altar_apply_before(gf::items::recipeApply::BeforeEvent& ev) {
+    if (ev.cancelled()) return;
+    if (t_altar_apply_stack.overflow > 0 || t_altar_apply_stack.depth >= 16) {
+        ++t_altar_apply_stack.overflow;
+    } else {
+        t_altar_apply_stack.frames[t_altar_apply_stack.depth++] = AltarApplyFrame{ev.tx, t_altar_apply};
+    }
+    AltarApplyScope cur{ev.tx, 0, 0};
+    if (ev.recipe && g_altar_feat) {
+        AltarRecipeMetaRead m{ev.recipe, g_altar.recipe_ws};
         unsigned long fault = 0;
         if (guard(&altar_recipe_meta_impl, &m, &fault)) {
             cur.recipe = m.id;
@@ -1235,7 +1295,17 @@ uint32_t __fastcall hk_altar_apply(void* tx, const void* recipe, const void* inp
         }
     }
     t_altar_apply = cur;
-    return h_altar_apply.original<RecipeApplyFn>()(tx, recipe, inputs, props, station, workshop, owner, amount);
+}
+void hk_altar_apply_after(gf::items::recipeApply::AfterEvent& ev) {
+    if (t_altar_apply_stack.overflow > 0) {
+        --t_altar_apply_stack.overflow;
+        t_altar_apply = {};
+        return;
+    }
+    if (t_altar_apply_stack.depth == 0) return;
+    if (t_altar_apply_stack.frames[t_altar_apply_stack.depth - 1].tx != ev.tx) return;
+    --t_altar_apply_stack.depth;
+    t_altar_apply = t_altar_apply_stack.frames[t_altar_apply_stack.depth].saved;
 }
 
 bool altar_may_pay(uint32_t owner) {
@@ -1409,10 +1479,10 @@ int craft_pay_impl(void* tx, void* costs, uint32_t owner, uint32_t multiplier, v
         }
         return 0;
     }
-    StockJob stock{&head, owner, {}, {}};
-    if (head.mode != 0 && !guard(&stock_job_impl, &stock, &fault)) {
+    StockJob stock{&head, owner, {}, {}, false};
+    if (head.mode != 0 && (!guard(&stock_job_impl, &stock, &fault) || !stock.ok)) {
         CS.skipped.fetch_add(1, std::memory_order_relaxed);
-        left_to_game("the base stock call faulted", head.mode, 0, owner, kind);
+        left_to_game(fault ? "the base stock call faulted" : "the base stock call is unavailable", head.mode, 0, owner, kind);
         return 0;
     }
     const int32_t base = base_index_at(srv_bases, KilnVec3{head.pos[0], head.pos[1], head.pos[2]});
@@ -1613,7 +1683,8 @@ int craft_adjust_impl(uint32_t, uint32_t, uint32_t, const void*, uint32_t*) { re
 // functions but not this call site. The caller ALWAYS rolls this transaction back, including after success.
 // That preview's descriptor byte tx+0xb0 is 0x40 (| 0x08 at a workshop) on client 26430625, so RecipeApply pays it with
 // RecipePayAlt, not InventoryPay (GitHub #132, docs/re/stations.md §10.5; since 0.2.0-dev.31.12 observed here too).
-kiln::RawHook h_preview_apply, h_preview_take, h_preview_fetch, h_preview_alt;
+KilnHandle g_preview_apply_before_sub = 0, g_preview_apply_after_sub = 0;
+KilnHandle g_preview_take_sub = 0, g_preview_fetch_sub = 0, g_preview_alt_sub = 0;
 uintptr_t g_preview_apply = 0, g_preview_ret = 0, g_preview_pay = 0, g_preview_paid = 0, g_preview_take = 0;
 uintptr_t g_preview_remove = 0, g_preview_fetch = 0, g_preview_fetch_ret = 0, g_preview_preferred_ret = 0;
 uintptr_t g_preview_stock = 0, g_preview_rollback = 0;
@@ -1630,11 +1701,15 @@ struct PreviewCall {
     RawCosts costs{};
     bool saw_take = false;
     const char* take_error = nullptr;
+    // Per-PayMaterial page-fetch counters reset after each PayMaterial completes inside this preview transaction.
+    uint32_t fetch_calls = 0;
+    const char* fetch_error = nullptr;
     // From the descriptor: the payer RecipeApply calls (its return address) and, for RecipePayAlt, where every take of
     // that payer returns (0 = not checked: InventoryPay also pays from bases' stock through other sites).
     uintptr_t pay_ret = 0, take_ret = 0;
     uint8_t route = 0;  // kPreviewPayRoute or kPreviewAltRoute once the descriptor was read
     bool altar = false; // GitHub #211: true when recipe's workshop is AltarUpgrade or FlameUpgrade
+    bool payment_done = false; // stop observing InventoryPageFetch after payment (output InventoryAddItems)
 };
 thread_local PreviewCall t_preview;
 
@@ -1661,7 +1736,7 @@ const char* preview_route_name(uint8_t route) {
     return route == kPreviewPayRoute ? "InventoryPay" : route == kPreviewAltRoute ? "RecipePayAlt" : "install";
 }
 
-// Foreign (e.g. CBS), unreadable and unknown code stays vanilla. RawHook may join Kiln's existing physical detour,
+// Foreign (e.g. CBS), unreadable and unknown code stays vanilla. gameFunctions may join Kiln's existing physical detour,
 // never patch over a foreign one. Recheck at entry as another loader can install later.
 struct PreviewCodeRefusal {
     const char* name = nullptr;
@@ -1671,7 +1746,7 @@ struct PreviewCodeRefusal {
     KilnResult rc = KILN_ERR_UNAVAILABLE;
 };
 bool preview_code_ok(PreviewCodeRefusal* why, uint8_t route) {
-    const auto* h = kiln::hooks_v2(g_api);
+    const auto* h = hooks_v2_api();
     if (!h || h->header.size < offsetof(KilnHooksApi, code_state) + sizeof(h->code_state) || !h->code_state) {
         if (why) why->name = "kiln.hooks' code-state check";
         return false;
@@ -1743,53 +1818,42 @@ void log_preview_refusal(const PreviewDiagnostic& diag, int32_t amount, uint32_t
 
 // InventoryRemoveItems can skip failed page fetches and still answer {error=0,left=remaining}. Observe its actual
 // participating fetches inside each native PayMaterial call, including base-stock payers, without another simulation.
-using PreviewFetchFn = void*(__fastcall*)(void* out, void* tx, uint32_t page);
-struct PreviewFetchRead { void* tx; uint32_t calls = 0; const char* error = nullptr; };
-thread_local PreviewFetchRead* t_preview_fetch = nullptr;
-void* __fastcall hk_preview_fetch(void* out, void* tx, uint32_t page) {
-    const uintptr_t ret = h_preview_fetch.caller();
-    PreviewFetchRead* const read = t_preview_fetch && t_preview_fetch->tx == tx && t_preview.tx == tx ? t_preview_fetch : nullptr;
-    void* const result = h_preview_fetch.original<PreviewFetchFn>()(out, tx, page);
-    if (read) {
-        if (read->calls == UINT32_MAX) read->error = "page-observation-overflow";
-        else ++read->calls;
-        uint8_t error = 0xff;
-        __try {
-            // The native fetch always returns its out pointer; success carries a nonnull inventory view at +8.
-            if (result && result == out && rd<void*>(result, 8)) error = rd<uint8_t>(result, 0);
-        } __except (EXCEPTION_EXECUTE_HANDLER) {}
-        if (!read->error) {
-            if (error != 0) read->error = "native-page-read-error";
-            else if (ret != g_preview_fetch_ret && ret != g_preview_preferred_ret) read->error = "unrecognized-page-caller";
-        }
+void hk_preview_fetch(gf::items::inventoryPageFetch::AfterEvent& ev) {
+    if (ev.cancelled() || !t_preview.tx || t_preview.tx != ev.tx || t_preview.payment_done) return;
+    if (t_preview.fetch_calls == UINT32_MAX) t_preview.fetch_error = "page-observation-overflow";
+    else ++t_preview.fetch_calls;
+    uint8_t error = 0xff;
+    void* const result = ev.result();
+    __try {
+        // The native fetch always returns its out pointer; success carries a nonnull inventory view at +8.
+        if (result && result == ev.resultOut && rd<void*>(result, 8)) error = rd<uint8_t>(result, 0);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    if (!t_preview.fetch_error) {
+        if (error != 0) t_preview.fetch_error = "native-page-read-error";
+        else if (ev.caller() != g_preview_fetch_ret && ev.caller() != g_preview_preferred_ret) t_preview.fetch_error = "unrecognized-page-caller";
     }
-    return result;
-}
-PayOut* preview_native_take(PayOut* out, void* tx, uint32_t entity, uint32_t item, uint32_t count, PreviewFetchRead* read) {
-    struct Scope { PreviewFetchRead* saved = t_preview_fetch; ~Scope() { t_preview_fetch = saved; } } scope;
-    t_preview_fetch = t_preview.tx == tx && tx ? read : nullptr;
-    return h_preview_take.original<PayFn>()(out, tx, entity, item, count);
 }
 // Preserve every native result. An unobserved/incomplete fetch or any outer error prevents complementing code 4. Inside
 // RecipePayAlt every take must return to the one site its mode uses (the owner's take: the table is never taken from).
-PayOut* __fastcall hk_preview_take(PayOut* out, void* tx, uint32_t entity, uint32_t item, uint32_t count) {
-    const uintptr_t ret = h_preview_take.caller();  // before the original
-    PreviewFetchRead read{tx};
-    PayOut* const result = preview_native_take(out, tx, entity, item, count, &read);
-    if (t_preview.tx == tx && tx) {
-        t_preview.saw_take = true;
-        if (!t_preview.take_error && t_preview.take_ret && ret != t_preview.take_ret)
-            t_preview.take_error = "unrecognized-take-caller";
-        uint8_t error = 0xff;
-        __try { if (result && result == out && result->left <= count) error = result->error; }
-        __except (EXCEPTION_EXECUTE_HANDLER) {}
-        if (!t_preview.take_error) {
-            if (error != 0) t_preview.take_error = "native-material-take-error";
-            else if (!read.calls) t_preview.take_error = "no-native-page-read";
-            else t_preview.take_error = read.error;
-        }
+void hk_preview_take(gf::gems::payMaterial::AfterEvent& ev) {
+    if (ev.cancelled() || !t_preview.tx || t_preview.tx != ev.tx) return;
+    const uint32_t calls = t_preview.fetch_calls;
+    const char* const fetch_err = t_preview.fetch_error;
+    t_preview.fetch_calls = 0;
+    t_preview.fetch_error = nullptr;
+    t_preview.saw_take = true;
+    if (!t_preview.take_error && t_preview.take_ret && ev.caller() != t_preview.take_ret)
+        t_preview.take_error = "unrecognized-take-caller";
+    auto* const out = static_cast<PayOut*>(ev.resultOut);
+    auto* const result = static_cast<PayOut*>(ev.result());
+    uint8_t error = 0xff;
+    __try { if (result && result == out && result->left <= ev.count) error = result->error; }
+    __except (EXCEPTION_EXECUTE_HANDLER) {}
+    if (!t_preview.take_error) {
+        if (error != 0) t_preview.take_error = "native-material-take-error";
+        else if (!calls) t_preview.take_error = "no-native-page-read";
+        else t_preview.take_error = fetch_err;
     }
-    return result;
 }
 struct PreviewRead {
     PreviewCall call;
@@ -1832,8 +1896,12 @@ void preview_read_impl(void* arg) {
     const auto ctx = rd<void*>(tx, 0);
     const auto job = ctx ? rd<void*>(ctx, 0) : nullptr;
     Access a{};
-    a.storage = job && E.job_storage ? E.job_storage(job) : nullptr;
-    if (!a.storage || rd<uint8_t>(a.storage, 8) != 2 || !E.component_map_find || !E.read_other) return;
+    if (job && gf::items::jobStorage::is_resolved()) {
+        const auto sr = gf::items::jobStorage::call(g_owner, job);
+        if (gf_check_fault(sr)) return;
+        if (sr.ok()) a.storage = sr.value;
+    }
+    if (!a.storage || rd<uint8_t>(a.storage, 8) != 2 || !gf::items::componentMapFind::is_resolved() || !gf::world::readOther::is_resolved()) return;
     void* const registry = rd<void*>(a.storage, 0);
     if (!registry) return;
     j.stage = "client-inventory-accessors";
@@ -1841,7 +1909,9 @@ void preview_read_impl(void* arg) {
     for (auto [which, offset] : {std::pair<Acc, int>{A_SETUP, 0x18}, {A_INVENTORY, 0x20}}) {
         a.acc[which] = rd<uint64_t>(tx, offset);
         const uint32_t hash = comp_hash(which == A_SETUP ? "InventorySetup" : "Inventory");
-        const auto index = E.component_map_find(static_cast<uint8_t*>(registry) + E.registry_components, &hash);
+        const auto cm = gf::items::componentMapFind::call(g_owner, static_cast<uint8_t*>(registry) + E.registry_components, &hash);
+        if (gf_check_fault(cm) || !cm.ok()) return;
+        const auto* index = static_cast<const uint16_t*>(cm.value);
         if (!index || !a.acc[which] || rd<uint16_t>(reinterpret_cast<void*>(a.acc[which]), 0) != *index) return;
     }
     PageSet pages{};
@@ -1851,53 +1921,83 @@ void preview_read_impl(void* arg) {
     j.stage = "owner-inventory-view";
     for (uint32_t i = 0; i < pages.n; ++i) {
         PtrSize ps{};
-        E.read_other(&ps, a.storage, a.acc[A_INVENTORY], pages.p[i].entity);
+        const auto ro = gf::world::readOther::call(g_owner, &ps, a.storage, a.acc[A_INVENTORY], pages.p[i].entity);
+        if (gf_check_fault(ro) || !ro.ok()) return;
         if (!ps.ptr || ps.size < kInventorySize) return;
     }
     j.stage = "preview-cost-lines";
     j.call.costs.costs = static_cast<const uint8_t*>(j.inputs);
     costs_impl(&j.call.costs);
-    if (!j.call.costs.n || !E.item_find) return;
+    if (!j.call.costs.n || !gf::content::itemRegistryFind::is_resolved()) return;
     j.stage = "preview-item-identity";
     void* const items = rd<void*>(tx, 8);
     if (!items) return;
-    for (uint32_t i = 0; i < j.call.costs.n; ++i)
-        if (!j.call.costs.item[i] || !j.call.costs.count[i] || !E.item_find(j.call.costs.item[i], items)) return;
+    for (uint32_t i = 0; i < j.call.costs.n; ++i) {
+        if (!j.call.costs.item[i] || !j.call.costs.count[i]) return;
+        const auto itf = gf::content::itemRegistryFind::call(g_owner, j.call.costs.item[i], items);
+        if (gf_check_fault(itf) || !itf.ok() || !itf.value) return;
+    }
     j.ok = true;
 }
 
-uint32_t __fastcall hk_preview_apply(void* tx, const void* recipe, const void* inputs, uint64_t props,
-                                    const void* station, const uint32_t* workshop, uint32_t owner, int32_t amount) {
-    const uintptr_t ret = h_preview_apply.caller();
-    struct Scope {
-        PreviewCall saved = t_preview;
-        PreviewDiagnostic* diagnostic = t_preview_diag;
-        ~Scope() { t_preview = saved; t_preview_diag = diagnostic; }
-    } scope;
+struct PreviewFrame {
+    void* tx = nullptr;
+    PreviewCall saved_preview{};
+    PreviewDiagnostic* saved_diag = nullptr;
+    PreviewDiagnostic diag{};
+    bool scoped = false;
+};
+struct PreviewStack {
+    PreviewFrame frames[8]{};
+    uint32_t depth = 0;
+    uint32_t overflow = 0;
+};
+thread_local PreviewStack t_preview_stack;
+
+void hk_preview_apply_before(gf::items::recipeApply::BeforeEvent& ev) {
+    if (ev.cancelled()) return;
+    const uintptr_t ret = ev.caller();
+    if (t_preview_stack.overflow > 0 || t_preview_stack.depth >= 8) {
+        ++t_preview_stack.overflow;
+        return;
+    }
+    PreviewFrame* const f = &t_preview_stack.frames[t_preview_stack.depth++];
+    f->tx = ev.tx;
+    f->saved_preview = t_preview;
+    f->saved_diag = t_preview_diag;
+    f->diag = PreviewDiagnostic{ev.tx};
     t_preview = {};
     t_preview_diag = nullptr;
-    PreviewDiagnostic diag{tx};
-    const bool scoped = !g_off.load() && ret == g_preview_ret &&
-                        (g_craft_on.load(std::memory_order_acquire) || g_altar_on.load(std::memory_order_acquire) || preview_free());
-    if (scoped) {
-        t_preview_diag = &diag;
-        if (tx && recipe && inputs && owner && owner <= kMaxPlayerEntity && amount > 0 && amount <= 1000) {
+    f->scoped = !g_off.load() && ret == g_preview_ret &&
+                (g_craft_on.load(std::memory_order_acquire) || g_altar_on.load(std::memory_order_acquire) || preview_free());
+    if (f->scoped) {
+        t_preview_diag = &f->diag;
+        if (ev.tx && ev.recipe && ev.inputs && ev.owner && ev.owner <= kMaxPlayerEntity && ev.count > 0 && ev.count <= 1000) {
             // The descriptor first (a guarded read): it names the payer, and only that payer's code is checked.
-            PreviewRead j{{tx, owner, static_cast<uint32_t>(amount)}, recipe, inputs};
-            const bool readable = guard(&preview_read_impl, &j, &diag.fault);
-            diag.recipe = j.call.recipe;
-            diag.route = j.call.route, diag.flags = j.flags, diag.mode = j.mode;
-            diag.entry = readable && j.ok ? nullptr : j.stage;
+            PreviewRead j{{ev.tx, ev.owner, static_cast<uint32_t>(ev.count)}, ev.recipe, ev.inputs};
+            const bool readable = guard(&preview_read_impl, &j, &f->diag.fault);
+            f->diag.recipe = j.call.recipe;
+            f->diag.route = j.call.route, f->diag.flags = j.flags, f->diag.mode = j.mode;
+            f->diag.entry = readable && j.ok ? nullptr : j.stage;
             if (readable && j.ok) {
-                if (!preview_code_ok(&diag.code, j.call.route)) diag.entry = "entry-code";
+                if (!preview_code_ok(&f->diag.code, j.call.route)) f->diag.entry = "entry-code";
                 else t_preview = j.call;
             }
         }
     }
-    // All eligibility, props, water, output capacity and recipe logic stays in the game's function.
-    const uint32_t result = h_preview_apply.original<RecipeApplyFn>()(tx, recipe, inputs, props, station, workshop, owner, amount);
-    if (scoped && result) log_preview_refusal(diag, amount, result);
-    return result;
+}
+void hk_preview_apply_after(gf::items::recipeApply::AfterEvent& ev) {
+    if (t_preview_stack.overflow > 0) {
+        --t_preview_stack.overflow;
+        return;
+    }
+    if (t_preview_stack.depth == 0) return;
+    if (t_preview_stack.frames[t_preview_stack.depth - 1].tx != ev.tx) return;
+    --t_preview_stack.depth;
+    PreviewFrame& f = t_preview_stack.frames[t_preview_stack.depth];
+    if (!ev.cancelled() && f.scoped && ev.result()) log_preview_refusal(f.diag, ev.count, ev.result());
+    t_preview = f.saved_preview;
+    t_preview_diag = f.saved_diag;
 }
 
 // Called AFTER the original InventoryPay, through its already existing kiln.rules hook, or after the original
@@ -1907,6 +2007,7 @@ uint32_t __fastcall hk_preview_apply(void* tx, const void* recipe, const void* i
 uint32_t craft_preview_impl(void* tx, void* costs, uint32_t owner, uint32_t amount, void* extra, uintptr_t ret, uint32_t game) {
     PreviewDiagnostic* const diag = t_preview_diag && tx && t_preview_diag->tx == tx ? t_preview_diag : nullptr;
     if (diag) { diag->saw_payment = true; diag->game_payment = game; }
+    if (tx && t_preview.tx == tx) t_preview.payment_done = true;
     const auto refuse = [diag, game](const char* reason) {
         if (diag) diag->payment = reason;
         return game;
@@ -1965,13 +2066,13 @@ uint32_t craft_preview_impl(void* tx, void* costs, uint32_t owner, uint32_t amou
     return 0;
 }
 // RecipePayAlt (tx, costs, owner, multiplier, extra) -> 0 or 4: the same arguments as InventoryPay. kiln.rules' free
-// crafting may already have a link here; RawHook joins it. Outside the exact preview scope the native result is returned.
-using AltPayFn = uint32_t(__fastcall*)(void* tx, void* costs, uint32_t owner, uint32_t multiplier, void* extra);
-uint32_t __fastcall hk_preview_alt(void* tx, void* costs, uint32_t owner, uint32_t multiplier, void* extra) {
-    const uintptr_t ret = h_preview_alt.caller();  // before the original
-    const uint32_t game = h_preview_alt.original<AltPayFn>()(tx, costs, owner, multiplier, extra);
-    if (!tx || (t_preview.tx != tx && !(t_preview_diag && t_preview_diag->tx == tx))) return game;
-    return craft_preview_impl(tx, costs, owner, multiplier, extra, ret, game);
+// crafting may already have a link here; gameFunctions joins it. Outside the exact preview scope the native result is kept.
+void hk_preview_alt(gf::rules::recipePayAlt::AfterEvent& ev) {
+    if (ev.cancelled()) return;
+    const uint32_t game = ev.result();
+    if (!ev.tx || (t_preview.tx != ev.tx && !(t_preview_diag && t_preview_diag->tx == ev.tx))) return;
+    const uint32_t out = craft_preview_impl(ev.tx, ev.costs, ev.owner, ev.multiplier, ev.extra, ev.caller(), game);
+    if (out != game) ev.set_result(out);
 }
 // Once a Kiln server's craft-stock snapshot is on (linked crafting) or the local player crafts free (free crafting).
 void preview_hook_on_demand() {
@@ -1985,30 +2086,43 @@ void preview_hook_on_demand() {
              "kept; the game's own craft status is used, for linked and free crafting alike; checked again in the next world)", note);
         return;
     }
-    if (!h_preview_fetch && !h_preview_fetch.install(g_api, g_owner, g_preview_fetch, reinterpret_cast<void*>(&hk_preview_fetch),
-                                                    "stations/client.CraftPreviewFetch")) {
-        g_preview_failed = true;
-        LOGW("stations: linked craft preview stands down: native page reads cannot be observed (%s)",
-             h_preview_fetch.error() ? h_preview_fetch.error() : "hook refused");
-        return;
+    if (!g_preview_fetch_sub) {
+        auto sub = gf::items::inventoryPageFetch::after(g_owner, &hk_preview_fetch, 0, 0, "stations/client.CraftPreviewFetch");
+        if (!sub) {
+            g_preview_failed = true;
+            LOGW("stations: linked craft preview stands down: native page reads cannot be observed (status %d)", static_cast<int>(sub.status()));
+            return;
+        }
+        g_preview_fetch_sub = sub.release();
     }
-    if (!h_preview_take && !h_preview_take.install(g_api, g_owner, g_preview_take, reinterpret_cast<void*>(&hk_preview_take), "stations/client.CraftPreviewTake")) {
-        g_preview_failed = true;
-        LOGW("stations: linked craft preview stands down: native material errors cannot be observed (%s)",
-             h_preview_take.error() ? h_preview_take.error() : "hook refused");
-        return;
+    if (!g_preview_take_sub) {
+        auto sub = gf::gems::payMaterial::after(g_owner, &hk_preview_take, 0, 0, "stations/client.CraftPreviewTake");
+        if (!sub) {
+            g_preview_failed = true;
+            LOGW("stations: linked craft preview stands down: native material errors cannot be observed (status %d)", static_cast<int>(sub.status()));
+            return;
+        }
+        g_preview_take_sub = sub.release();
     }
-    if (!h_preview_alt && !h_preview_alt.install(g_api, g_owner, g_preview_alt, reinterpret_cast<void*>(&hk_preview_alt),
-                                                "stations/client.CraftPreviewAltPay")) {
-        g_preview_failed = true;
-        LOGW("stations: linked craft preview stands down: the crafting menu's payer cannot be observed (%s)",
-             h_preview_alt.error() ? h_preview_alt.error() : "hook refused");
-        return;
+    if (!g_preview_alt_sub) {
+        auto sub = gf::rules::recipePayAlt::after(g_owner, &hk_preview_alt, 0, 0, "stations/client.CraftPreviewAltPay");
+        if (!sub) {
+            g_preview_failed = true;
+            LOGW("stations: linked craft preview stands down: the crafting menu's payer cannot be observed (status %d)", static_cast<int>(sub.status()));
+            return;
+        }
+        g_preview_alt_sub = sub.release();
     }
-    if (!h_preview_apply.install(g_api, g_owner, g_preview_apply, reinterpret_cast<void*>(&hk_preview_apply), "stations/client.CraftPreview")) {
-        g_preview_failed = true;
-        LOGW("stations: linked craft preview stands down: %s", h_preview_apply.error() ? h_preview_apply.error() : "hook refused");
-        return;
+    if (!g_preview_apply_before_sub) {
+        auto after_sub = gf::items::recipeApply::after(g_owner, &hk_preview_apply_after, 0, 0, "stations/client.CraftPreview");
+        auto before_sub = after_sub ? gf::items::recipeApply::before(g_owner, &hk_preview_apply_before, 0, 0, "stations/client.CraftPreview") : gf::Subscription{};
+        if (!after_sub || !before_sub) {
+            g_preview_failed = true;
+            LOGW("stations: linked craft preview stands down: status %d", static_cast<int>(!after_sub ? after_sub.status() : before_sub.status()));
+            return;
+        }
+        g_preview_apply_after_sub = after_sub.release();
+        g_preview_apply_before_sub = before_sub.release();
     }
     g_preview_hooked.store(true);
     LOGI("stations: the crafting menus' dry-run material check hooked (%s); native status and real payment remain authoritative",
@@ -2021,7 +2135,6 @@ void preview_hook_on_demand() {
 // "+1" and "+10" fill when the type-3 query answers 1. Hooked on demand: the client world's Pre installs it the first
 // time a Kiln server's craft-stock snapshot is on (never with a vanilla server, never while no opted-in station of the
 // player's base holds outputs). Without an answer for the exact station, recipe and choices it returns the game's status.
-kiln::RawHook h_ui_status;
 std::atomic<bool> g_fill_hooked{false};
 bool g_fill_failed = false;  // the client world's thread only
 bool g_fill_feat = false;    // stations.fill_ui with its symbol (stations_resolve)
@@ -2047,22 +2160,22 @@ bool copy_choices(const void* sel, KilnStationChoice* out) {
     }
 }
 
-uint32_t __fastcall hk_ui_status(void* ui, uint32_t station, uint32_t recipe, uint32_t item, uint32_t amount, uint32_t type,
-                                 const void* sel) {
-    const uint32_t game = h_ui_status.call<uint32_t>(ui, station, recipe, item, amount, type, sel);
-    if (type != kUiQueryFill || game != kUiMissing || !g_craft_on.load(std::memory_order_acquire)) return game;
+void hk_ui_status(gf::stations::clientUiActionStatus::AfterEvent& ev) {
+    if (ev.cancelled()) return;
+    const uint32_t game = ev.result();
+    if (ev.queryType != kUiQueryFill || game != kUiMissing || !g_craft_on.load(std::memory_order_acquire)) return;
     KilnStationChoice c[4] = {};
-    if (sel && !copy_choices(sel, c)) {
+    if (ev.selections && !copy_choices(ev.selections, c)) {
         g_fill_faults.fetch_add(1, std::memory_order_relaxed);
-        return game;
+        return;
     }
-    const KilnStationFillKey k = fill_key(station, recipe, c);
-    const uint32_t want = amount & 0xffffu;  // the amount is a u16 (a stack argument)
+    const KilnStationFillKey k = fill_key(ev.station, ev.recipe, c);
+    const uint32_t want = ev.amount & 0xffffu;  // the amount is a u16 (a stack argument)
     bool answered = false;
     uint32_t out = game;
     {
         std::lock_guard lock(g_fill_mu);
-        out = fill_ui_status(game, type, want, k, g_fill_answers, &answered);
+        out = fill_ui_status(game, ev.queryType, want, k, g_fill_answers, &answered);
         if (!answered) note_fill_ask(&g_fill_asks, k, KILN_STATIONS_MAX_FILL_KEYS);
     }
     if (out != game) {
@@ -2071,7 +2184,7 @@ uint32_t __fastcall hk_ui_status(void* ui, uint32_t station, uint32_t recipe, ui
         // once per station, recipe and amount, in a few lines: the real-client check reads them
         static std::mutex mu;
         static std::unordered_map<uint64_t, uint32_t> said;
-        const uint64_t key = (static_cast<uint64_t>(station) << 32) | recipe;
+        const uint64_t key = (static_cast<uint64_t>(ev.station) << 32) | ev.recipe;
         bool fresh = false;
         {
             std::lock_guard lock(mu);
@@ -2083,9 +2196,9 @@ uint32_t __fastcall hk_ui_status(void* ui, uint32_t station, uint32_t recipe, ui
         if (fresh)
             if (const uint32_t n = g_log_fill.take())
                 LOGI("stations: the station screen's fill of %u craft(s) of recipe 0x%08x at station %u is offered: the server's "
-                     "fill covers it with station outputs%s", want, recipe, station, n > 1 ? " (more held back)" : "");
+                     "fill covers it with station outputs%s", want, ev.recipe, ev.station, n > 1 ? " (more held back)" : "");
+        ev.set_result(out);
     }
-    return out;
 }
 
 // The ingredient rows' "available" count (stations/client.UiAvailableCount, the game's UI thread): u32 (u32 item,
@@ -2094,25 +2207,20 @@ uint32_t __fastcall hk_ui_status(void* ui, uint32_t station, uint32_t recipe, ui
 // game's count and the snapshot's. The list adds the game's count of the view's fixed slots right after its call
 // (stations/client.UiFixedSlotsCount, u32 (u32 item, inventory view*)), which the snapshot already holds, so there Kiln
 // asks that count first and leaves it out. docs/re/stations.md §10.3.
-kiln::RawHook h_avail;
 std::atomic<bool> g_avail_hooked{false};
 bool g_avail_failed = false;  // the client world's thread only
 bool g_avail_feat = false;    // stations.stock_ui with its symbols (stations_resolve)
 uintptr_t g_avail_fn = 0;
 AvailSites g_avail_sites;     // set once by avail_resolve, before the hook can go in
-using FixedSlotsFn = uint32_t(__fastcall*)(uint32_t item, const void* view);
-FixedSlotsFn g_avail_fixed = nullptr;
 std::atomic<uint32_t> g_avail_raised{0}, g_avail_faults{0};
 LogLimit g_log_avail{12};
 
 // The game's own count of the view's fixed slots, as the list asks it next (the same item and view). False: it faulted.
 bool fixed_slots(uint32_t item, const void* view, uint32_t* out) {
-    __try {
-        *out = g_avail_fixed(item, view);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    const auto r = gf::stations::clientUiFixedSlotsCount::call(g_owner, item, view);
+    if (!r.ok()) return false;
+    *out = r.value;
+    return true;
 }
 
 // The snapshot's count of an item (the game's UI thread). False: the snapshot does not name it.
@@ -2163,42 +2271,44 @@ uint32_t avail_gem_extra(uint32_t item) {
     return it != g_gem_have.end() ? it->second : 0;
 }
 
-uint32_t __fastcall hk_avail(uint32_t item, const void* view, const void* stock) {
-    const uintptr_t ret = h_avail.caller();  // the game's call site (read before the original runs)
-    const uint32_t game = h_avail.call<uint32_t>(item, view, stock);
+void hk_avail(gf::stations::clientUiAvailableCount::AfterEvent& ev) {
+    if (ev.cancelled()) return;
+    const uintptr_t ret = ev.caller();
+    const uint32_t game = ev.result();
     const uint32_t site = stock_ui_site(ret, g_avail_sites);
-    if (site == kAvailOther) return game;
+    if (site == kAvailOther) return;
     if (g_gem_on.load(std::memory_order_acquire)) {
         if (site == kAvailMenuList) {
-            if (const uint32_t extra = avail_gem_extra(item))
-                return static_cast<uint32_t>(std::min<uint64_t>(uint64_t{game} + extra, 0x7fffffffu));
+            if (const uint32_t extra = avail_gem_extra(ev.item))
+                ev.set_result(static_cast<uint32_t>(std::min<uint64_t>(uint64_t{game} + extra, 0x7fffffffu)));
         }
-        return game;
+        return;
     }
     if (g_altar_on.load(std::memory_order_acquire)) {
         if (site == kAvailMenuList || site == kAvailMenuOption) {
             uint64_t have = 0;
-            const bool named = avail_altar_snapshot(item, &have);
+            const bool named = avail_altar_snapshot(ev.item, &have);
             uint32_t fixed = 0;
-            if (stock_ui_needs_fixed(site, named, have, game) && (!g_avail_fixed || !fixed_slots(item, view, &fixed))) {
+            if (stock_ui_needs_fixed(site, named, have, game) && (!gf::stations::clientUiFixedSlotsCount::is_resolved() || !fixed_slots(ev.item, ev.view, &fixed))) {
                 g_avail_faults.fetch_add(1, std::memory_order_relaxed);
-                return game;
+                return;
             }
-            return avail_shown(item, game, site, named, have, fixed);
+            const uint32_t out = avail_shown(ev.item, game, site, named, have, fixed);
+            if (out != game) ev.set_result(out);
         }
-        return game;
+        return;
     }
     if (g_craft_on.load(std::memory_order_acquire)) {
         uint64_t have = 0;
-        const bool named = avail_snapshot(item, &have);
+        const bool named = avail_snapshot(ev.item, &have);
         uint32_t fixed = 0;
-        if (stock_ui_needs_fixed(site, named, have, game) && (!g_avail_fixed || !fixed_slots(item, view, &fixed))) {
+        if (stock_ui_needs_fixed(site, named, have, game) && (!gf::stations::clientUiFixedSlotsCount::is_resolved() || !fixed_slots(ev.item, ev.view, &fixed))) {
             g_avail_faults.fetch_add(1, std::memory_order_relaxed);
-            return game;
+            return;
         }
-        return avail_shown(item, game, site, named, have, fixed);
+        const uint32_t out = avail_shown(ev.item, game, site, named, have, fixed);
+        if (out != game) ev.set_result(out);
     }
-    return game;
 }
 
 // The crafting menu's option count on a build that inlined UiAvailableCount there (clients 27054636, 27063612, 27093864):
@@ -2207,29 +2317,28 @@ uint32_t __fastcall hk_avail(uint32_t item, const void* view, const void* stock)
 // crafting menu's list at [rbp + stations/client.option.menu_slot], its flag at + stations/client.menu.stock_flag. The
 // call's site was only reached with that flag set; without it the row counts the bag alone and keeps that count here too.
 // Display only: a fault stands this site down alone (the next Pre says so on the capability row).
-kiln::MidHook2 h_avail_option;
 std::atomic<bool> g_avail_option_hooked{false}, g_avail_option_off{false}, g_avail_option_fault_report{false};
 bool g_avail_option_failed = false;        // the client world's thread only
 uintptr_t g_avail_option_at = 0;           // the join; 0: this build calls UiAvailableCount there (g_avail_sites.option)
 int64_t g_avail_option_slot = 0, g_avail_option_flag = 0;  // set once by avail_resolve, before the hook can go in
 
-void avail_option_impl(KilnRegisters& r) {
+void avail_option_impl(gf::stations::clientCraftingMenuOption::tap_availableOptionRet::ModifyEvent& ev) {
     if (g_gem_on.load(std::memory_order_acquire)) return;
     const bool use_altar = g_altar_on.load(std::memory_order_acquire);
     if (!use_altar && !g_craft_on.load(std::memory_order_acquire)) return;
-    const auto* menu = rd<const uint8_t*>(reinterpret_cast<const void*>(r.rbp), g_avail_option_slot);
+    const auto* menu = rd<const uint8_t*>(ev.frameBase, g_avail_option_slot);
     if (!menu || !rd<uint8_t>(menu, g_avail_option_flag)) return;  // the bag alone: the game's own count
-    const uint32_t item = rd<uint32_t>(reinterpret_cast<const void*>(r.rsi), 0), game = static_cast<uint32_t>(r.rdi);
+    const uint32_t item = rd<uint32_t>(ev.optionRecord, 0), game = ev.count;
     uint64_t have = 0;
     const bool named = use_altar ? avail_altar_snapshot(item, &have) : avail_snapshot(item, &have);
     const uint32_t out = avail_shown(item, game, kAvailMenuOption, named, have, 0);
-    if (out != game) r.rdi = out;  // a 32-bit register: the upper half is zero
+    if (out != game) ev.count = out;
 }
-void hk_avail_option(KilnRegisters& r) {
+void hk_avail_option(gf::stations::clientCraftingMenuOption::tap_availableOptionRet::ModifyEvent& ev) {
     if (g_avail_option_off.load(std::memory_order_relaxed) ||
         !(g_craft_on.load(std::memory_order_acquire) || g_altar_on.load(std::memory_order_acquire))) return;
     __try {
-        avail_option_impl(r);
+        avail_option_impl(ev);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         g_avail_faults.fetch_add(1, std::memory_order_relaxed);
         if (!g_avail_option_off.exchange(true)) {
@@ -2250,26 +2359,30 @@ void avail_hook_on_demand() {
           g_gem_on.load(std::memory_order_acquire)))
         return;
     if (!g_avail_failed && !g_avail_hooked.load(std::memory_order_acquire)) {
-        if (!h_avail.install(g_api, g_owner, g_avail_fn, reinterpret_cast<void*>(&hk_avail), "stations/client.UiAvailableCount")) {
+        auto sub = gf::stations::clientUiAvailableCount::after(g_owner, &hk_avail, 0, 0, "stations/client.UiAvailableCount");
+        if (!sub) {
             g_avail_failed = true;
-            LOGE("stations: hooking the ingredient rows' available count failed: %s", h_avail.error() ? h_avail.error() : "?");
+            LOGE("stations: hooking the ingredient rows' available count failed: status %d", static_cast<int>(sub.status()));
             lower("stations.stock_ui", KILN_CAP_REASON_FAULTED, "hooking the ingredient rows' available count failed (see kiln.log)");
             return;
         }
+        sub.detach();
         g_avail_hooked.store(true, std::memory_order_release);
         LOGI("stations: the ingredient rows' available count %p hooked (the station screen and the crafting menu count what the "
              "server's snapshot names)", reinterpret_cast<void*>(g_avail_fn));
     }
     if (!g_avail_option_at || g_avail_failed || g_avail_option_failed || g_avail_option_hooked.load(std::memory_order_acquire))
         return;
-    if (!h_avail_option.install(g_api, g_owner, g_avail_option_at, &hk_avail_option, "stations/client.AvailableOptionRet")) {
+    auto opt_sub = gf::stations::clientCraftingMenuOption::tap_availableOptionRet::modify(g_owner, &hk_avail_option, 0, 0, "stations/client.AvailableOptionRet");
+    if (!opt_sub) {
         g_avail_option_failed = true;
-        LOGE("stations: hooking the crafting menu's option count failed: %s (its options keep the game's count)",
-             h_avail_option.error() ? h_avail_option.error() : "?");
+        LOGE("stations: hooking the crafting menu's option count failed: status %d (its options keep the game's count)",
+             static_cast<int>(opt_sub.status()));
         lower("stations.stock_ui", KILN_CAP_REASON_FAULTED,
               "hooking the crafting menu's option count failed (see kiln.log): its options keep the game's count");
         return;
     }
+    opt_sub.detach();
     g_avail_option_hooked.store(true, std::memory_order_release);
     LOGI("stations: the crafting menu's inlined option count %p hooked (its options count what the server's snapshot names)",
          reinterpret_cast<void*>(g_avail_option_at));
@@ -2279,12 +2392,14 @@ void avail_hook_on_demand() {
 void fill_hook_on_demand() {
     if (!g_fill_feat || g_fill_failed || g_fill_hooked.load(std::memory_order_acquire) || !g_craft_on.load(std::memory_order_acquire))
         return;
-    if (!h_ui_status.install(g_api, g_owner, g_ui_status, reinterpret_cast<void*>(&hk_ui_status), "stations/client.UiActionStatus")) {
+    auto sub = gf::stations::clientUiActionStatus::after(g_owner, &hk_ui_status, 0, 0, "stations/client.UiActionStatus");
+    if (!sub) {
         g_fill_failed = true;
-        LOGE("stations: hooking the station screen's fill query failed: %s", h_ui_status.error() ? h_ui_status.error() : "?");
+        LOGE("stations: hooking the station screen's fill query failed: status %d", static_cast<int>(sub.status()));
         lower("stations.fill_ui", KILN_CAP_REASON_FAULTED, "hooking the station screen's fill query failed (see kiln.log)");
         return;
     }
+    sub.detach();
     g_fill_hooked.store(true, std::memory_order_release);
     LOGI("stations: the station screen's fill query %p hooked (a fill only station outputs cover is offered when the server says so)",
          reinterpret_cast<void*>(g_ui_status));
@@ -2672,7 +2787,9 @@ void extra_check_impl(void* p) {
     const std::pair<uint64_t, uint32_t> want[4] = {{r.acc_factory, H_FACTORY}, {r.acc_netfuel, H_NETWORK_FUEL},
                                                     {r.acc_transform, H_TRANSFORM}, {r.acc_crafting, H_CRAFTING}};
     for (const auto& [acc, h] : want) {
-        const uint16_t* idx = E.component_map_find(static_cast<uint8_t*>(registry) + E.registry_components, &h);
+        const auto cm = gf::items::componentMapFind::call(g_owner, static_cast<uint8_t*>(registry) + E.registry_components, &h);
+        if (gf_check_fault(cm)) return;
+        const auto* idx = cm.ok() ? static_cast<const uint16_t*>(cm.value) : nullptr;
         if (!acc || !idx || *reinterpret_cast<const uint16_t*>(acc) != *idx) {
             std::snprintf(x->why, sizeof x->why, "an accessor of kiln_items_stations is not the component it names (hash %08x)", h);
             return;
@@ -2711,7 +2828,8 @@ bool verify(KilnProgramCtx* ctx, uint64_t* it, Run* run, char* why) {
 
 const uint8_t* other(const Run& r, uint64_t acc, KilnEntity e, uint64_t min) {
     PtrSize ps{};
-    E.read_other(&ps, r.a.storage, acc, e);
+    const auto cr = gf::world::readOther::call(g_owner, &ps, r.a.storage, acc, e);
+    if (gf_check_fault(cr) || !cr.ok()) return nullptr;
     return ps.ptr && ps.size >= min ? static_cast<const uint8_t*>(ps.ptr) : nullptr;
 }
 
@@ -2757,10 +2875,15 @@ struct FillCall {
     const void* inputs;  // {ptr, count}
     uint32_t station, crafts, water, player;
     int32_t rc;
+    bool unavailable;
 };
 void fill_call_impl(void* p) {
     auto* f = static_cast<FillCall*>(p);
-    f->rc = G.fill(f->tx, f->stock, f->inputs, f->station, static_cast<uint16_t>(f->crafts), f->water, f->player);
+    f->unavailable = false;
+    const auto cr = gf::stations::autoTransferRecipe::call(g_owner, f->tx, f->stock, f->inputs, f->station, static_cast<uint16_t>(f->crafts), f->water, f->player);
+    if (gf_check_fault(cr)) return;
+    if (!cr.ok()) { f->unavailable = true; return; }
+    f->rc = cr.value;
 }
 
 void setup_for_fill(const Run& r, KilnEntity player, const float pos[3], uint8_t* s) {
@@ -2956,6 +3079,7 @@ void run_fill(const Run& run, const Req& q, KilnStationResult* res) {
     alignas(16) uint8_t setup[kSetupBlock];
     setup_for_fill(run, r.player, pos, setup);
     char fault[128] = "";
+    char unavail[128] = "";
     uint64_t from_outputs = 0, from_chests = 0, from_linked = 0;
     std::vector<uint32_t> lenders_used;  // the stations a committed fill took from (their screens refresh too)
     const bool layers = outs || q.chest_n != 0 || (linked && !links.empty());
@@ -2970,15 +3094,48 @@ void run_fill(const Run& run, const Req& q, KilnStationResult* res) {
         const bool take_chests = q.chest_n && any_share(chest_sh);
         const bool lend = outs && any_share(out_sh);
         const bool take_linked = linked && (any_share(sh.linked) || any_share(sh.linked_after));
-        E.tx_ctor(g_tx);
-        E.tx_init(g_tx, setup);
+        const auto ctor_r = gf::items::inventoryTxCtor::call(g_owner, g_tx);
+        if (gf_check_fault(ctor_r)) {
+            std::snprintf(fault, sizeof fault, "the game faulted (0x%08lx) in its fill of station %u",
+                          static_cast<unsigned long>(KILN_GF_ERR_FAULTED), r.station);
+            t_stations_gf_faulted = false;
+            return kAttemptFault;
+        }
+        if (!ctor_r.ok()) {
+            std::snprintf(unavail, sizeof unavail, "the inventory transaction constructor is unavailable");
+            return kAttemptFault;
+        }
+        const auto init_r = gf::items::inventoryTxInit::call(g_owner, g_tx, setup);
+        if (gf_check_fault(init_r)) {
+            abandon_tx(g_tx);
+            std::snprintf(fault, sizeof fault, "the game faulted (0x%08lx) in its fill of station %u",
+                          static_cast<unsigned long>(KILN_GF_ERR_FAULTED), r.station);
+            t_stations_gf_faulted = false;
+            return kAttemptFault;
+        }
+        if (!init_r.ok()) {
+            std::snprintf(unavail, sizeof unavail, "the inventory transaction initializer is unavailable");
+            return kAttemptFault;
+        }
         unsigned long code = 0;
         auto call = [&](const uint64_t* st, const void* ins, uint32_t crafts, uint32_t w, KilnEntity pl) -> int32_t {
-            FillCall f{&run, g_tx, st, ins, r.station, crafts, w, pl, -1};
+            FillCall f{&run, g_tx, st, ins, r.station, crafts, w, pl, -1, false};
             // the game's function owns nothing of ours: a fault leaves the transaction to roll back
             if (!guard(&fill_call_impl, &f, &code)) {
                 abandon_tx(g_tx);
                 std::snprintf(fault, sizeof fault, "the game faulted (0x%08lx) in its fill of station %u", code, r.station);
+                return kAttemptFault;
+            }
+            if (f.unavailable) {
+                if (!gf_check_fault(gf::items::inventoryRollback::call(g_owner, g_tx)))
+                    gf_check_fault(gf::items::inventoryFreeArrays::call(g_owner, g_tx));
+                if (t_stations_gf_faulted) {
+                    std::snprintf(fault, sizeof fault, "the game faulted (0x%08lx) rolling back fill of station %u",
+                                  static_cast<unsigned long>(KILN_GF_ERR_FAULTED), r.station);
+                    t_stations_gf_faulted = false;
+                } else {
+                    std::snprintf(unavail, sizeof unavail, "the game's station fill call is unavailable");
+                }
                 return kAttemptFault;
             }
             return f.rc;
@@ -3046,15 +3203,45 @@ void run_fill(const Run& run, const Req& q, KilnStationResult* res) {
                 if (out_sh[k])
                     if (const auto by = lent.by.find(p.in[k].item); by != lent.by.end())
                         lenders_used.insert(lenders_used.end(), by->second.begin(), by->second.end());
-            if (dry) E.rollback(g_tx);
-            else E.commit(g_tx);
-            E.free_arrays(g_tx);
+            if (dry) {
+                const auto rbr = gf::items::inventoryRollback::call(g_owner, g_tx);
+                if (gf_check_fault(rbr)) return kAttemptFault;
+                if (!rbr.ok()) {
+                    gf_check_fault(gf::items::inventoryFreeArrays::call(g_owner, g_tx));
+                    if (t_stations_gf_faulted) return kAttemptFault;
+                    std::snprintf(unavail, sizeof unavail, "the inventory rollback is unavailable");
+                    return kAttemptFault;
+                }
+            } else {
+                const auto cr = gf::items::inventoryCommit::call(g_owner, g_tx);
+                if (gf_check_fault(cr)) return kAttemptFault;
+                if (!cr.ok()) {
+                    if (!gf_check_fault(gf::items::inventoryRollback::call(g_owner, g_tx)))
+                        gf_check_fault(gf::items::inventoryFreeArrays::call(g_owner, g_tx));
+                    if (t_stations_gf_faulted) return kAttemptFault;
+                    std::snprintf(unavail, sizeof unavail, "the inventory commit is unavailable");
+                    return kAttemptFault;
+                }
+            }
+            const auto fr = gf::items::inventoryFreeArrays::call(g_owner, g_tx);
+            if (gf_check_fault(fr)) return kAttemptFault;
+            if (!fr.ok()) {
+                std::snprintf(unavail, sizeof unavail, "the inventory cleanup is unavailable");
+                return kAttemptFault;
+            }
             return 0;
         }
-        E.rollback(g_tx);
-        E.free_arrays(g_tx);
+        const auto rbr = gf::items::inventoryRollback::call(g_owner, g_tx);
+        if (gf_check_fault(rbr)) return kAttemptFault;
+        const auto fr = gf::items::inventoryFreeArrays::call(g_owner, g_tx);
+        if (gf_check_fault(fr)) return kAttemptFault;
+        if (!rbr.ok() || !fr.ok()) {
+            std::snprintf(unavail, sizeof unavail, !rbr.ok() ? "the inventory rollback is unavailable" : "the inventory cleanup is unavailable");
+            return kAttemptFault;
+        }
         return rc0;
     });
+    if (t_stations_gf_faulted) return;
     res->from_outputs = static_cast<uint32_t>(std::min<uint64_t>(from_outputs, UINT32_MAX));
     res->from_chests = static_cast<uint32_t>(std::min<uint64_t>(from_chests, UINT32_MAX));
     res->from_linked = static_cast<uint32_t>(std::min<uint64_t>(from_linked, UINT32_MAX));
@@ -3062,16 +3249,18 @@ void run_fill(const Run& run, const Req& q, KilnStationResult* res) {
         switch_off(fault);
         return finish_text(res, KILN_STATION_UNAVAILABLE, fault);
     }
+    if (unavail[0]) return finish_text(res, KILN_STATION_UNAVAILABLE, unavail);
     res->game_error = at.ok ? 0 : at.code;
     const int32_t status = fill_status(at, p.wanted);
     if (at.ok) {
         res->crafts_added = at.n;
         res->crafts_after = p.loaded + at.n;
-        if (!dry && G.invalidate && run.factory_info) {
-            G.invalidate(run.factory_info, r.station);
+        if (!dry && gf::stations::factoryInfoInvalidate::is_resolved() && run.factory_info) {
+            if (gf_check_fault(gf::stations::factoryInfoInvalidate::call(g_owner, run.factory_info, r.station))) return;
             std::sort(lenders_used.begin(), lenders_used.end());
             lenders_used.erase(std::unique(lenders_used.begin(), lenders_used.end()), lenders_used.end());
-            for (uint32_t e : lenders_used) G.invalidate(run.factory_info, e);
+            for (uint32_t e : lenders_used)
+                if (gf_check_fault(gf::stations::factoryInfoInvalidate::call(g_owner, run.factory_info, e))) return;
         }
         if (status == KILN_STATION_DONE) return void(res->status = KILN_STATION_DONE);
         // fewer than wanted: what the plan saw, or the station's room when the game refused more
@@ -3103,10 +3292,15 @@ struct ItemFillCall {
     const uint64_t* stock;  // {u32* ids, count, ...}
     uint32_t item, station, amount, player;
     int32_t rc;
+    bool unavailable;
 };
 void item_fill_call_impl(void* p) {
     auto* f = static_cast<ItemFillCall*>(p);
-    f->rc = G.fill_item(f->tx, f->stock, f->item, f->station, static_cast<uint16_t>(f->amount), f->player);
+    f->unavailable = false;
+    const auto cr = gf::stations::autoTransferItem::call(g_owner, f->tx, f->stock, f->item, f->station, static_cast<uint16_t>(f->amount), f->player);
+    if (gf_check_fault(cr)) return;
+    if (!cr.ok()) { f->unavailable = true; return; }
+    f->rc = cr.value;
 }
 LogLimit g_log_item{16};
 
@@ -3183,15 +3377,32 @@ void run_item_fill(const Run& run, const Req& q, KilnStationResult* res) {
     alignas(16) uint8_t setup[kSetupBlock];
     setup_for_fill(run, r.player, pos, setup);
     char fault[128] = "";
+    char unavail[128] = "";
     unsigned long code = 0;
-    E.tx_ctor(g_tx);
-    E.tx_init(g_tx, setup);
+    const auto ctor_r = gf::items::inventoryTxCtor::call(g_owner, g_tx);
+    if (gf_check_fault(ctor_r)) return;
+    if (!ctor_r.ok()) return finish_text(res, KILN_STATION_UNAVAILABLE, "the inventory transaction constructor is unavailable");
+    const auto init_r = gf::items::inventoryTxInit::call(g_owner, g_tx, setup);
+    if (gf_check_fault(init_r)) return;
+    if (!init_r.ok()) return finish_text(res, KILN_STATION_UNAVAILABLE, "the inventory transaction initializer is unavailable");
     auto call = [&](const uint64_t* from, uint32_t amount, KilnEntity pl) -> int32_t {
-        ItemFillCall c{g_tx, from, r.item, r.station, amount, pl, -1};
+        ItemFillCall c{g_tx, from, r.item, r.station, amount, pl, -1, false};
         // the game's function owns nothing of ours: a fault leaves the transaction to roll back
         if (!guard(&item_fill_call_impl, &c, &code)) {
             abandon_tx(g_tx);
             std::snprintf(fault, sizeof fault, "the game faulted (0x%08lx) in its item transfer into station %u", code, r.station);
+            return kAttemptFault;
+        }
+        if (c.unavailable) {
+            if (!gf_check_fault(gf::items::inventoryRollback::call(g_owner, g_tx)))
+                gf_check_fault(gf::items::inventoryFreeArrays::call(g_owner, g_tx));
+            if (t_stations_gf_faulted) {
+                std::snprintf(fault, sizeof fault, "the game faulted (0x%08lx) rolling back item transfer into station %u",
+                              static_cast<unsigned long>(KILN_GF_ERR_FAULTED), r.station);
+                t_stations_gf_faulted = false;
+            } else {
+                std::snprintf(unavail, sizeof unavail, "the game's item transfer call is unavailable");
+            }
             return kAttemptFault;
         }
         return c.rc;
@@ -3211,12 +3422,19 @@ void run_item_fill(const Run& run, const Req& q, KilnStationResult* res) {
     take_links(f.linked_after, links.after);
     if (rc0 == 0 && f.game) rc0 = call(stock, f.game, r.player);
     if (rc0 == kAttemptFault) {
-        switch_off(fault);
-        return finish_text(res, KILN_STATION_UNAVAILABLE, fault);
+        if (fault[0]) {
+            switch_off(fault);
+            return finish_text(res, KILN_STATION_UNAVAILABLE, fault);
+        }
+        return finish_text(res, KILN_STATION_UNAVAILABLE, unavail[0] ? unavail : "the game's item transfer call is unavailable");
     }
     if (rc0 != 0) {
-        E.rollback(g_tx);
-        E.free_arrays(g_tx);
+        const auto rbr = gf::items::inventoryRollback::call(g_owner, g_tx);
+        if (gf_check_fault(rbr)) return;
+        const auto fr = gf::items::inventoryFreeArrays::call(g_owner, g_tx);
+        if (gf_check_fault(fr)) return;
+        if (!rbr.ok() || !fr.ok())
+            return finish_text(res, KILN_STATION_UNAVAILABLE, !rbr.ok() ? "the inventory rollback is unavailable" : "the inventory cleanup is unavailable");
         res->game_error = rc0;
         char line[320];
         std::snprintf(line, sizeof line, "stations: player %u's transfer of %u x item 0x%08x into station %u: the game refused it (code %d): nothing moved",
@@ -3235,13 +3453,35 @@ void run_item_fill(const Run& run, const Req& q, KilnStationResult* res) {
     }
     res->change_count = 0;
     ledger(g_tx, res);
-    if (dry) E.rollback(g_tx);
-    else E.commit(g_tx);
-    E.free_arrays(g_tx);
+    if (dry) {
+        const auto rbr = gf::items::inventoryRollback::call(g_owner, g_tx);
+        if (gf_check_fault(rbr)) return;
+        if (!rbr.ok()) {
+            gf_check_fault(gf::items::inventoryFreeArrays::call(g_owner, g_tx));
+            if (t_stations_gf_faulted) return;
+            res->change_count = 0;
+            return finish_text(res, KILN_STATION_UNAVAILABLE, "the inventory rollback is unavailable");
+        }
+    } else {
+        const auto cr = gf::items::inventoryCommit::call(g_owner, g_tx);
+        if (gf_check_fault(cr)) return;
+        if (!cr.ok()) {
+            if (!gf_check_fault(gf::items::inventoryRollback::call(g_owner, g_tx)))
+                gf_check_fault(gf::items::inventoryFreeArrays::call(g_owner, g_tx));
+            if (t_stations_gf_faulted) return;
+            res->change_count = 0;
+            return finish_text(res, KILN_STATION_UNAVAILABLE, "the inventory commit is unavailable");
+        }
+    }
+    const auto fr = gf::items::inventoryFreeArrays::call(g_owner, g_tx);
+    if (gf_check_fault(fr)) return;
+    if (!fr.ok()) return finish_text(res, KILN_STATION_UNAVAILABLE, "the inventory cleanup is unavailable");
     res->from_linked = f.linked + f.linked_after;
     res->crafts_added = f.math.planned;
     res->crafts_after = static_cast<uint32_t>(std::min<uint64_t>(before_n + f.math.planned, UINT32_MAX));
-    if (!dry && G.invalidate && run.factory_info) G.invalidate(run.factory_info, r.station);
+    if (!dry && gf::stations::factoryInfoInvalidate::is_resolved() && run.factory_info) {
+        if (gf_check_fault(gf::stations::factoryInfoInvalidate::call(g_owner, run.factory_info, r.station))) return;
+    }
     if (!dry) say_line(item_fill_text(f, r.item, r.crafts, r.station, r.player).c_str());
     res->status = KILN_STATION_DONE;
 }
@@ -3320,7 +3560,9 @@ void run_control(const Run& run, Req& q, KilnStationResult* res, bool* keep_wait
                           ((r.flags & KILN_STATION_KEEP_STOPPED) || !now[G.fs_stopped]);
         if (same) return finish(res, KILN_STATION_UNCHANGED, "the station has this recipe selected already");
     }
-    if (G.invalidate && run.factory_info) G.invalidate(run.factory_info, r.station);  // as player_crafting, before the write
+    if (gf::stations::factoryInfoInvalidate::is_resolved() && run.factory_info) {
+        if (gf_check_fault(gf::stations::factoryInfoInvalidate::call(g_owner, run.factory_info, r.station))) return;  // as player_crafting, before the write
+    }
     uint8_t* w = write_factory(run, r.station);
     if (!w) return finish(res, KILN_STATION_NOT_A_STATION, "entity %u has no FactoryStation to write", r.station);
     switch (r.action) {
@@ -3348,9 +3590,10 @@ struct MaxCall {
 void max_call_impl(void* p) {
     auto* c = static_cast<MaxCall*>(p);
     c->max = 1;
-    if (!E.item_find || !c->items || E.item_max_stack <= 0) return;
-    const auto* info = static_cast<const uint8_t*>(E.item_find(c->item, c->items));
-    if (!info) return;
+    if (!gf::content::itemRegistryFind::is_resolved() || !c->items || E.item_max_stack <= 0) return;
+    const auto cr = gf::content::itemRegistryFind::call(g_owner, c->item, c->items);
+    if (gf_check_fault(cr) || !cr.ok() || !cr.value) return;
+    const auto* info = static_cast<const uint8_t*>(cr.value);
     const uint16_t m = rd<uint16_t>(info, E.item_max_stack);
     if (m) c->max = m;
 }
@@ -3370,8 +3613,10 @@ struct TplCall {
 void tpl_call_impl(void* p) {
     auto* c = static_cast<TplCall*>(p);
     c->bytes = nullptr;
-    if (!G.get_template || !c->world || !c->entity) return;
-    c->bytes = static_cast<const uint8_t*>(G.get_template(c->world, c->hash, c->entity));
+    if (!gf::world::getTemplateComponent::is_resolved() || !c->world || !c->entity) return;
+    const auto cr = gf::world::getTemplateComponent::call(g_owner, reinterpret_cast<void*>(c->world), c->hash, c->entity);
+    if (gf_check_fault(cr) || !cr.ok()) return;
+    c->bytes = static_cast<const uint8_t*>(cr.value);
 }
 
 // The template's canReceiveAreaDeposit when it can be read. A fault, a missing reader or an entity whose archetype lacks
@@ -3424,7 +3669,7 @@ void copy_move_changes(KilnStationResult* res, const KilnItemsMoveResult& mv) {
 // later chest. A fault switches the service's actions off, as a faulted fill does (kiln_stations.h KilnStationCollect).
 void run_collect(const Run& run, const Req& q, KilnStationResult* res) {
     res->action = KILN_STATION_COLLECT;
-    if (!E.slot_transfer || !E.move_ok) return finish(res, KILN_STATION_UNAVAILABLE, "items.move is off on this build");
+    if (!gf::items::slotTransfer::is_resolved() || !E.move_ok) return finish(res, KILN_STATION_UNAVAILABLE, "items.move is off on this build");
     const uint8_t* fsp = other(run, run.acc_factory, q.r.station, static_cast<uint64_t>(G.fs_size));
     if (!fsp) return finish(res, KILN_STATION_NOT_A_STATION, "entity %u has no FactoryStation", q.r.station);
     FsBytes fs{};
@@ -3575,8 +3820,16 @@ struct TickCall {
 void tick_impl(void* p) {
     auto* t = static_cast<TickCall*>(p);
     int64_t v = 0;
-    if (G.program_time) t->now = *G.program_time(t->ctx, &v);
-    if (G.speed && t->balancing) t->speed = G.speed(t->balancing);
+    if (gf::gameplay::programTime::is_resolved()) {
+        const auto cr = gf::gameplay::programTime::call(g_owner, t->ctx, &v);
+        if (gf_check_fault(cr)) return;
+        if (cr.ok() && cr.value) t->now = *static_cast<const int64_t*>(cr.value);
+    }
+    if (gf::stations::factorySpeed::is_resolved() && t->balancing) {
+        const auto cr = gf::stations::factorySpeed::call(g_owner, t->balancing);
+        if (gf_check_fault(cr)) return;
+        if (cr.ok()) t->speed = cr.value;
+    }
 }
 
 const char* action_name(uint32_t a) {
@@ -4176,7 +4429,7 @@ bool source_recipes(const FsBytes& fs, void* reg, SourceRecipes* out) {
         rec.size = sizeof rec;
         RecipeCall c{ids[k], reg, &rec, false};
         unsigned long code = 0;
-        if (!reg || !G.recipe_find || !guard(&recipe_impl, &c, &code)) return false;  // unreadable: lends nothing
+        if (!reg || !gf::content::recipeFind::is_resolved() || !guard(&recipe_impl, &c, &code)) return false;  // unreadable: lends nothing
         if (!c.found) continue;
         any = true;
         for (uint32_t i = 0; i < rec.output_count; ++i) out->outputs.push_back(rec.outputs[i].item);
@@ -4651,8 +4904,6 @@ struct LockFrame {
     uint32_t row_item = 0, row_amount = 0;                 // locks/client.LockRowCount: r14 + item / amount (u16)
 };
 LockFrame g_lock_frame;
-using CurrentEntityFn = uint32_t* (*)(void* ctx, uint32_t* out);
-CurrentEntityFn g_lock_current = nullptr;
 bool g_lock_feat = false;          // items.lock_sources resolved with its pinned layout (stations_resolve)
 std::atomic<bool> g_lock_off{false};  // a stand-down: a foreign patch, a failed hook, a fault
 // The prompt's requirement line (locks/client.LockRowCount) is display only, and a hosting client's server half shares
@@ -4660,7 +4911,6 @@ std::atomic<bool> g_lock_off{false};  // a stand-down: a foreign patch, a failed
 // it, its hook not going in or faulting leave only the line to the game (logged); nothing else stands down, no row lowered.
 bool g_lock_row_feat = false;             // locks/client.LockRowCount resolved (stations_resolve, a client)
 std::atomic<bool> g_lock_row_off{false};  // the line's own stand-down
-kiln::MidHook2 h_lock_eval, h_lock_paid, h_lock_ui, h_lock_row;
 std::atomic<bool> g_lock_eval_on{false}, g_lock_paid_on{false}, g_lock_ui_on{false}, g_lock_row_on{false};
 // A hosting client puts the hooks in from two threads: its server world's Pre (the tick thread) and its client world's
 // Pre (the main thread). Both may want h_lock_eval; the installs and their failure flags go under one lock.
@@ -4804,19 +5054,22 @@ bool lock_snapshot(uint32_t item, uint64_t* held, bool* row) {
 // world, 1 prediction, 2 client; 0xff unreadable.
 uint8_t ctx_world(void* ctx) {
     __try {
-        if (!ctx || !E.job_storage) return 0xff;
+        if (!ctx || !gf::items::jobStorage::is_resolved()) return 0xff;
         void* const job = *static_cast<void**>(ctx);
         if (!job) return 0xff;
-        const void* const storage = E.job_storage(job);
-        return storage ? rd<uint8_t>(storage, 8) : 0xff;
+        const auto sr = gf::items::jobStorage::call(g_owner, job);
+        if (!sr.ok() || !sr.value) return 0xff;
+        return rd<uint8_t>(sr.value, 8);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0xff;
     }
 }
 uint32_t ctx_entity(void* ctx) {
     __try {
+        if (!ctx || !gf::world::currentEntityId::is_resolved()) return 0;
         uint32_t out = 0;
-        const uint32_t* p = g_lock_current && ctx ? g_lock_current(ctx, &out) : nullptr;
+        const auto cr = gf::world::currentEntityId::call(g_owner, ctx, &out);
+        const auto* p = cr.ok() ? static_cast<const uint32_t*>(cr.value) : nullptr;
         return p ? *p : 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
@@ -4881,13 +5134,13 @@ uint32_t lock_check(uint8_t world, uint32_t player, uint32_t item, uint32_t bag,
 
 // locks/LockCountRet: rbp-0x68 the count's {u8 error; u32; u32 count}, r14 the InteractionLock (item +0x10, amount u16
 // +0x16), [rsp+0x58] the program context (all pinned by the pattern).
-void lock_eval_impl(KilnRegisters& r) {
-    auto* out = reinterpret_cast<uint8_t*>(r.rbp - 0x68);
+void lock_eval_impl(const gf::locks::evalLock::tap_lockCountRet::Event& ev) {
+    auto* out = static_cast<uint8_t*>(ev.frameBase) - 0x68;
     if (out[0] != 0) return;  // the game's own refusal (no initialized inventory): left to it
-    const auto* lock = reinterpret_cast<const uint8_t*>(r.r14);
+    const auto* lock = static_cast<const uint8_t*>(ev.interactionLock);
     const uint32_t item = rd<uint32_t>(lock, 0x10), need = rd<uint16_t>(lock, 0x16), bag = rd<uint32_t>(out, 8);
     if (bag >= need) return;
-    void* const ctx = rd<void*>(reinterpret_cast<const void*>(r.rsp), 0x58);
+    void* const ctx = rd<void*>(ev.stackPtr, 0x58);
     const uint8_t world = ctx_world(ctx);
     if (world == 0xff) return;
     const uint32_t player = world == 0 ? ctx_entity(ctx) : 0;
@@ -4906,21 +5159,21 @@ void lock_fault_lower() {
     if (g_lock_fault_report.exchange(false))
         lower("items.lock_sources", KILN_CAP_REASON_FAULTED, "a lock hook faulted (see kiln.log): the game's own lock checks and payments are used");
 }
-void hk_lock_eval(KilnRegisters& r) {
+void hk_lock_eval(const gf::locks::evalLock::tap_lockCountRet::Event& ev) {
     __try {
-        lock_eval_impl(r);
+        lock_eval_impl(ev);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         lock_fault("the lock check's hook", GetExceptionCode());
     }
 }
 // locks/client.UiLockCountRet: rbp + client.ui_result the count's result (its count at rbp + client.ui_count; per build),
 // rdi the InteractionLock (pinned by the pattern).
-void hk_lock_ui(KilnRegisters& r) {
+void hk_lock_ui(const gf::locks::clientLockedPrompt::tap_uiLockCountRet::Event& ev) {
     __try {
-        const auto* out = reinterpret_cast<const uint8_t*>(r.rbp + g_lock_frame.ui_result);
-        auto* count = reinterpret_cast<uint8_t*>(r.rbp + g_lock_frame.ui_count);
+        const auto* out = static_cast<const uint8_t*>(ev.frameBase) + g_lock_frame.ui_result;
+        auto* count = static_cast<uint8_t*>(ev.frameBase) + g_lock_frame.ui_count;
         if (out[0] != 0) return;
-        const auto* lock = reinterpret_cast<const uint8_t*>(r.rdi);
+        const auto* lock = static_cast<const uint8_t*>(ev.interactionLock);
         const uint32_t item = rd<uint32_t>(lock, 0x10), need = rd<uint16_t>(lock, 0x16), bag = rd<uint32_t>(count, 0);
         if (bag >= need) return;
         const uint32_t counted = lock_check(2, 0, item, bag, need, false);
@@ -4934,13 +5187,13 @@ void hk_lock_ui(KilnRegisters& r) {
 // item + client.row_item, amount u16 + client.row_amount, captured per build: +0xd8 / +0xdc on 26430625, +0xde on 27054636). The line is met (not red) when the count reaches max(amount,
 // 1); the count is shown too, so it is raised to bag + linked as the press and the locked prompt count. Logs the line's
 // state once per change (the HUD runs every frame), so a player's log shows whether the line counted the links and why not.
-void lock_row_impl(KilnRegisters& r) {
-    const auto* rec = reinterpret_cast<const uint8_t*>(r.r14);
+void lock_row_impl(gf::locks::clientPromptDraw::tap_lockRowCount::ModifyEvent& ev) {
+    const auto* rec = static_cast<const uint8_t*>(ev.promptRecord);
     const uint32_t item = rd<uint32_t>(rec, g_lock_frame.row_item), amount = rd<uint16_t>(rec, g_lock_frame.row_amount);
-    const uint32_t need = amount > 1 ? amount : 1, bag = static_cast<uint32_t>(r.r8);
+    const uint32_t need = amount > 1 ? amount : 1, bag = ev.count;
     const LockDecision d = lock_decide(2, 0, item, bag, need);
     if (d.state == kLockUnasked) return;
-    if (d.counted != bag) r.r8 = d.counted, gate_answered(kEvLock);  // a 32-bit register write: the upper half is zero
+    if (d.counted != bag) ev.count = d.counted, gate_answered(kEvLock);
     const uint64_t key = (uint64_t{item} << 8) | d.state;
     if (g_lock_prompt_last.exchange(key, std::memory_order_relaxed) == key) return;
     if (const uint32_t n = g_log_lock_prompt.take()) {
@@ -4958,10 +5211,10 @@ void lock_row_fault(unsigned long code) {
     LOGE("locks: the lock prompt's requirement line hook faulted (0x%08lx): the line keeps the game's count (the bag only); the lock "
          "checks, the locked prompt and the payment still count linked sources", code);
 }
-void hk_lock_row(KilnRegisters& r) {
+void hk_lock_row(gf::locks::clientPromptDraw::tap_lockRowCount::ModifyEvent& ev) {
     if (g_lock_row_off.load(std::memory_order_relaxed)) return;
     __try {
-        lock_row_impl(r);
+        lock_row_impl(ev);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         lock_row_fault(GetExceptionCode());
     }
@@ -4977,7 +5230,7 @@ bool lock_pay_impl(void* tx, uint32_t guest, uint32_t item, uint32_t need, uint3
         return false;
     };
     if (!guest || guest > kMaxPlayerEntity || !item || !left || left > need) return false;
-    if (g_lock_off.load(std::memory_order_relaxed) || !G.registered_ok || !G.pay) return stand("locks from linked sources are off here");
+    if (g_lock_off.load(std::memory_order_relaxed) || !G.registered_ok || !gf::gems::payMaterial::is_resolved()) return stand("locks from linked sources are off here");
     void* const bases = g_srv_bases.load(std::memory_order_acquire);
     Access a{};
     if (!bases || !access_from_tx_reads(tx, &a)) return stand("not the server world's transaction (its accessors did not check out)");
@@ -5047,15 +5300,15 @@ bool lock_pay_impl(void* tx, uint32_t guest, uint32_t item, uint32_t need, uint3
 // locks/LockPaid: rsp + paid.result PayMaterial's {u8 error; u32; u32 left} (left at rsp + paid.left), rbp + paid.tx the
 // transaction (all three per build), r14 the event's guest, rsi the InteractionLock (item +0x10, amount +0x16, mask +0x18
 // bit 0 Consume): pinned by the pattern.
-void lock_paid_impl(KilnRegisters& r) {
-    const auto* out = reinterpret_cast<const uint8_t*>(r.rsp + g_lock_frame.paid_result);
-    auto* left_at = reinterpret_cast<uint8_t*>(r.rsp + g_lock_frame.paid_left);
+void lock_paid_impl(const gf::locks::interactionAttemptPay::tap_lockPaid::Event& ev) {
+    const auto* out = static_cast<const uint8_t*>(ev.stackPtr) + g_lock_frame.paid_result;
+    auto* left_at = static_cast<uint8_t*>(ev.stackPtr) + g_lock_frame.paid_left;
     const uint32_t left = rd<uint32_t>(left_at, 0);
     if (!left) return;  // the bag paid it: the game's own lock
-    const auto* lock = reinterpret_cast<const uint8_t*>(r.rsi);
+    const auto* lock = static_cast<const uint8_t*>(ev.interactionLock);
     const uint32_t item = rd<uint32_t>(lock, 0x10), need = rd<uint16_t>(lock, 0x16);
     const bool consume = (lock[0x18] & 1) != 0;
-    const uint32_t guest = rd<uint32_t>(reinterpret_cast<const void*>(r.r14), 0);
+    const uint32_t guest = rd<uint32_t>(ev.guestPtr, 0);
     if (out[0] != 0) {
         if (!craft_sources_copy(guest).empty())
             if (const uint32_t n = g_log_lock_pay.take())
@@ -5063,12 +5316,12 @@ void lock_paid_impl(KilnRegisters& r) {
                      item, need, out[0], n > 1 ? " (more held back)" : "");
         return;
     }
-    if (lock_pay_impl(reinterpret_cast<void*>(r.rbp + g_lock_frame.paid_tx), guest, item, need, left, consume))
+    if (lock_pay_impl(static_cast<uint8_t*>(ev.frameBase) + g_lock_frame.paid_tx, guest, item, need, left, consume))
         wr<uint32_t>(left_at, 0, 0);
 }
-void hk_lock_paid(KilnRegisters& r) {
+void hk_lock_paid(const gf::locks::interactionAttemptPay::tap_lockPaid::Event& ev) {
     __try {
-        lock_paid_impl(r);
+        lock_paid_impl(ev);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         lock_fault("the lock payment's hook", GetExceptionCode());
     }
@@ -5132,7 +5385,6 @@ std::atomic<bool> g_respec_on{false};
 std::unordered_map<uint32_t, uint32_t> g_respec_have;  // g_respec_snap_mu
 bool g_respec_row_feat = false;                         // respec/client.HeaderCountRet resolved (a client; display only)
 std::atomic<bool> g_respec_row_off{false};             // the Rune row's own stand-down
-kiln::MidHook2 h_respec_node, h_respec_altar, h_respec_row;
 std::atomic<bool> g_respec_node_on{false}, g_respec_altar_on{false}, g_respec_row_on{false};
 std::atomic<bool> g_respec_fault_report{false};  // a hook faulted: the next Pre lowers crafting.respec_sources (faulted)
 LogLimit g_log_respec_snap{8}, g_log_respec_check{24};
@@ -5195,30 +5447,30 @@ void respec_fault_lower() {
               "a respec hook faulted (see kiln.log): the game's own respec counts and payment are used");
 }
 // respec/client.NodeCountRet: eax the game's count, r14d the node's cost (a u16), r12 G38UiPlayData (all pinned).
-void respec_node_impl(KilnRegisters& r) {
-    const uint32_t item = rd<uint32_t>(reinterpret_cast<const void*>(r.r12), static_cast<size_t>(g_respec.ui_item));
-    const uint32_t game = static_cast<uint32_t>(r.rax), need = static_cast<uint32_t>(r.r14 & 0xffff);
+void respec_node_impl(gf::respec::clientNodeDetails::tap_nodeCountRet::ModifyEvent& ev) {
+    const uint32_t item = rd<uint32_t>(ev.uiPlayData, static_cast<size_t>(g_respec.ui_item));
+    const uint32_t game = ev.count, need = ev.nodeCost;
     const uint32_t counted = respec_check(kRespecNode, item, game, need);
-    if (counted != game) r.rax = counted;  // a 32-bit register: the upper half is zero
+    if (counted != game) ev.count = counted;
 }
-void hk_respec_node(KilnRegisters& r) {
+void hk_respec_node(gf::respec::clientNodeDetails::tap_nodeCountRet::ModifyEvent& ev) {
     __try {
-        if (!g_respec_off.load(std::memory_order_relaxed)) respec_node_impl(r);
+        if (!g_respec_off.load(std::memory_order_relaxed)) respec_node_impl(ev);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         respec_fault("the skill tree's unlearn check hook", GetExceptionCode());
     }
 }
 // respec/client.AltarCountRet: eax the game's count, rdi G38UiPlayData (its respec cost next, compared with eax).
-void respec_altar_impl(KilnRegisters& r) {
-    const auto* ui = reinterpret_cast<const uint8_t*>(r.rdi);
+void respec_altar_impl(gf::respec::clientAltarReskill::tap_altarCountRet::ModifyEvent& ev) {
+    const auto* ui = static_cast<const uint8_t*>(ev.uiPlayData);
     const uint32_t item = rd<uint32_t>(ui, static_cast<size_t>(g_respec.ui_item)), need = rd<uint32_t>(ui, static_cast<size_t>(g_respec.ui_cost));
-    const uint32_t game = static_cast<uint32_t>(r.rax);
+    const uint32_t game = ev.count;
     const uint32_t counted = respec_check(kRespecAltar, item, game, need);
-    if (counted != game) r.rax = counted;
+    if (counted != game) ev.count = counted;
 }
-void hk_respec_altar(KilnRegisters& r) {
+void hk_respec_altar(gf::respec::clientAltarReskill::tap_altarCountRet::ModifyEvent& ev) {
     __try {
-        if (!g_respec_off.load(std::memory_order_relaxed)) respec_altar_impl(r);
+        if (!g_respec_off.load(std::memory_order_relaxed)) respec_altar_impl(ev);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         respec_fault("the Flame Altar's reskill check hook", GetExceptionCode());
     }
@@ -5226,22 +5478,22 @@ void hk_respec_altar(KilnRegisters& r) {
 // respec/client.HeaderCountRet: eax the count the respec tree's item row shows; G38UiPlayData in the register the row's
 // mov ecx,[base+ui.item] names (g_respec.header_reg from respec/client.header.modrm: rbx on client 26430625, rdi since
 // 27054636), one the call keeps. Display only: a fault leaves only the row to the game.
-uint64_t respec_row_base(const KilnRegisters& r) {
+const void* respec_row_base(const gf::respec::clientTreeHeader::tap_headerCountRet::ModifyEvent& ev) {
     switch (g_respec.header_reg) {
-    case 3: return r.rbx;
-    case 6: return r.rsi;
-    case 7: return r.rdi;
-    default: return 0;
+    case 3: return ev.uiPlayDataRbx;
+    case 6: return ev.uiPlayDataRsi;
+    case 7: return ev.uiPlayDataRdi;
+    default: return nullptr;
     }
 }
-void hk_respec_row(KilnRegisters& r) {
+void hk_respec_row(gf::respec::clientTreeHeader::tap_headerCountRet::ModifyEvent& ev) {
     if (g_respec_row_off.load(std::memory_order_relaxed) || g_respec_off.load(std::memory_order_relaxed)) return;
     __try {
-        const uint64_t base = respec_row_base(r);
+        const void* const base = respec_row_base(ev);
         if (!base) return;
-        const uint32_t item = rd<uint32_t>(reinterpret_cast<const void*>(base), static_cast<size_t>(g_respec.ui_item));
-        const uint32_t game = static_cast<uint32_t>(r.rax), counted = respec_check(kRespecRow, item, game, 0);
-        if (counted != game) r.rax = counted, gate_answered(kEvRespec);
+        const uint32_t item = rd<uint32_t>(base, static_cast<size_t>(g_respec.ui_item));
+        const uint32_t game = ev.count, counted = respec_check(kRespecRow, item, game, 0);
+        if (counted != game) ev.count = counted, gate_answered(kEvRespec);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         if (!g_respec_row_off.exchange(true))
             LOGE("respec: the respec tree's item row hook faulted (0x%08lx): the row keeps the game's count; the unlearn and "
@@ -5536,8 +5788,16 @@ KilnResult KILN_CALL t_source_stock(KilnEntity player, uint32_t flags, KilnStati
 bool g_build_feat = false;  // crafting.build_sources resolved (stations_resolve)
 std::atomic<bool> g_build_off{false}, g_build_cursor_on{false}, g_build_apply_on{false};
 std::mutex g_build_install_mu;
-kiln::MidHook2 h_build_cursor;
-kiln::RawHook h_build_apply;
+struct BuildPayFrame {
+    const void* ctx = nullptr;
+    bool saved = false;
+};
+struct BuildPayStack {
+    BuildPayFrame frames[16]{};
+    uint32_t depth = 0;
+    uint32_t overflow = 0;
+};
+thread_local BuildPayStack t_build_pay_stack;
 std::mutex g_build_mu;  // the server's count of each player's building links (tick thread writes)
 // GitHub #204: per item, what the links outside the base the player stands in hold, and what its linked Magic chests hold
 struct BuildHeld {
@@ -5625,13 +5885,13 @@ uint32_t build_check(uint8_t world, uint32_t player, uint32_t item, uint32_t bas
 // build/CursorStockRet: eax the base's stock count, ebx the bag's, ebp the blocks needed, rsi the cursor query (the
 // material item at [[rsi + build/cursor.material]], the game's own load before the call, captured per build: GitHub #189,
 // +0x68 read on 27093864 faulted), rdi the cursor context (its first qword the program context); pinned by the pattern.
-void build_cursor_impl(KilnRegisters& r) {
-    const uint32_t base = static_cast<uint32_t>(r.rax), bag = static_cast<uint32_t>(r.rbx), need = static_cast<uint32_t>(r.rbp);
-    if (!need || static_cast<uint64_t>(base) + bag >= need || !r.rsi || !r.rdi) return;
-    const auto* material = rd<const uint32_t*>(reinterpret_cast<const void*>(r.rsi), g_build.material);
+void build_cursor_impl(gf::build::cursorCheck::tap_cursorStockRet::ModifyEvent& ev) {
+    const uint32_t base = ev.baseCount, bag = ev.bagCount, need = ev.neededCount;
+    if (!need || static_cast<uint64_t>(base) + bag >= need || !ev.cursorQuery || !ev.cursorCtx) return;
+    const auto* material = rd<const uint32_t*>(ev.cursorQuery, g_build.material);
     const uint32_t item = material ? *material : 0;
     if (!item) return;
-    void* const ctx = rd<void*>(reinterpret_cast<const void*>(r.rdi), 0);
+    void* const ctx = rd<void*>(ev.cursorCtx, 0);
     const uint8_t world = ctx_world(ctx);
     uint32_t player = 0;
     uint64_t linked = 0, linked_base = 0;
@@ -5646,11 +5906,11 @@ void build_cursor_impl(KilnRegisters& r) {
         return;  // a prediction world's check stays the game's
     }
     const uint32_t counted = build_check(world, player, item, base, bag, need, known, linked, linked_base);
-    if (counted != base) r.rax = counted;
+    if (counted != base) ev.baseCount = counted;
 }
-void hk_build_cursor(KilnRegisters& r) {
+void hk_build_cursor(gf::build::cursorCheck::tap_cursorStockRet::ModifyEvent& ev) {
     __try {
-        if (!g_build_off.load(std::memory_order_relaxed)) build_cursor_impl(r);
+        if (!g_build_off.load(std::memory_order_relaxed)) build_cursor_impl(ev);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         if (!g_build_off.exchange(true)) {
             LOGE("build: the build cursor's material hook faulted (0x%08lx): block placements from linked sources stand down", GetExceptionCode());
@@ -5661,7 +5921,6 @@ void hk_build_cursor(KilnRegisters& r) {
 
 // rules/ApplyMaterials(cost context, list, take): only the blueprint program's own take (build/BlueprintApplyRet) may pay
 // from building links; any other caller (props, undo, dismantling, terraforming, impact natives) and a give stay the game's.
-using BuildApplyFn = bool(__fastcall*)(void* ctx, void* list, uint8_t take);
 // Building Tools (0.34.0) redirects the blueprint program's call to its own code, which then calls ApplyMaterials (once
 // for the charge; its Replace refunds are gives): the caller is then in its DLL, and the game's call is found behind it
 // (kiln_call_site.hpp), so a placement it routes pays from the links as the game's own does. A take that cannot be
@@ -5710,7 +5969,7 @@ uintptr_t blueprint_frame_site(const void* ctx, uintptr_t here) {
     }
 }
 uintptr_t build_payment_site(uintptr_t ret, const void* ctx, uintptr_t here) {
-    const auto* h = kiln::hooks_v2(g_api);
+    const auto* h = hooks_v2_api();
     const bool readable = h && h->header.size >= offsetof(KilnHooksApi, read_original) + sizeof(h->read_original) && h->read_original;
     uintptr_t site = kiln::game_call_of(ret, g_build.apply, [&](uintptr_t at, void* out, size_t n) {
         return readable && h->read_original(at, out, n) == KILN_OK;
@@ -5721,17 +5980,29 @@ uintptr_t build_payment_site(uintptr_t ret, const void* ctx, uintptr_t here) {
     return site;
 }
 // never inlined: `here` must be this function's own return slot (blueprint_frame_site looks above it)
-__declspec(noinline) bool __fastcall hk_build_apply(void* ctx, void* list, uint8_t take) {
-    const uintptr_t ret = h_build_apply.caller();  // before the original
+__declspec(noinline) void hk_build_apply_before(gf::rules::applyMaterials::BeforeEvent& ev) {
+    if (ev.cancelled()) return;
+    const uintptr_t ret = ev.caller();
     const auto here = reinterpret_cast<uintptr_t>(_AddressOfReturnAddress());
-    struct Scope {
-        bool saved = t_build_pay;
-        ~Scope() { t_build_pay = saved; }
-    } scope;
-    const bool candidate = take != 0 && g_build.blueprint_ret && !g_build_off.load(std::memory_order_relaxed);
-    const uintptr_t site = candidate && ret != g_build.blueprint_ret ? build_payment_site(ret, ctx, here) : ret;
+    if (t_build_pay_stack.overflow > 0 || t_build_pay_stack.depth >= 16) {
+        ++t_build_pay_stack.overflow;
+    } else {
+        t_build_pay_stack.frames[t_build_pay_stack.depth++] = BuildPayFrame{ev.ctx, t_build_pay};
+    }
+    const bool candidate = ev.take != 0 && g_build.blueprint_ret && !g_build_off.load(std::memory_order_relaxed);
+    const uintptr_t site = candidate && ret != g_build.blueprint_ret ? build_payment_site(ret, ev.ctx, here) : ret;
     t_build_pay = candidate && site == g_build.blueprint_ret;
-    return h_build_apply.original<BuildApplyFn>()(ctx, list, take);
+}
+void hk_build_apply_after(gf::rules::applyMaterials::AfterEvent& ev) {
+    if (t_build_pay_stack.overflow > 0) {
+        --t_build_pay_stack.overflow;
+        t_build_pay = false;
+        return;
+    }
+    if (t_build_pay_stack.depth == 0) return;
+    if (t_build_pay_stack.frames[t_build_pay_stack.depth - 1].ctx != ev.ctx) return;
+    --t_build_pay_stack.depth;
+    t_build_pay = t_build_pay_stack.frames[t_build_pay_stack.depth].saved;
 }
 
 // True when the only bytes of [at, at + size) that are not the game's or Kiln's are the rel32 of the game's call that ends at
@@ -5775,7 +6046,7 @@ uintptr_t live_call_target(uintptr_t ret) {
 // Cross-Base Storage's build check), ApplyMaterials' entry and take, the blueprint program's call. Named once in kiln.log.
 // A redirect of the cursor's or the blueprint program's call alone is followed, not stood down for (only_call_redirected).
 bool build_code_ok(bool cursor, bool payment, PreviewCodeRefusal* why) {
-    const auto* h = kiln::hooks_v2(g_api);
+    const auto* h = hooks_v2_api();
     if (!h || h->header.size < offsetof(KilnHooksApi, code_state) + sizeof(h->code_state) || !h->code_state) {
         why->name = "kiln.hooks' code-state check";
         return false;
@@ -5831,13 +6102,10 @@ constexpr uint32_t kRowGroups = 7;
 constexpr size_t kRowStride = 24, kRowStock = 0x10;
 size_t g_build_row_group = 0;  // build/client.row_group_stride: the imul of the gatherer's own row add call (StockRowsRet)
 constexpr uint64_t kRowMax = 4096;
-// build/client.MaterialRowAdd(group, {item, count, 0}, container key, slot, pool row): the game's add (C 0x40c010)
-using RowAddFn = void(__fastcall*)(void* group, const uint32_t* record, uint32_t key, uint64_t slot, uint8_t pool_row);
 using RowSnapshot = std::shared_ptr<const std::unordered_map<uint32_t, uint64_t>>;
 RowSnapshot g_build_rows_snap;  // under g_build_snap_mu: set_build_stock's rows, shared by the calls that read them
 bool g_build_ui_feat = false;   // crafting.build_ui resolved (stations_resolve, a client)
 std::atomic<bool> g_build_rows_on{false}, g_build_rows_off{false};
-kiln::MidHook2 h_build_rows_body, h_build_rows_done, h_build_rows_add;
 uintptr_t g_build_rows_fn = 0, g_build_rows_body = 0, g_build_rows_done = 0, g_build_row_add = 0, g_build_stock_rows_ret = 0,
           g_build_row_stock = 0, g_build_no_container = 0;
 std::atomic<uint64_t> g_build_rows_added{0};  // rows the links raised or added (the first one is logged)
@@ -5887,7 +6155,8 @@ void build_rows_add_impl(void* p) {
     // the game's add appends with its grow callback when the rows are full, and stops the game without one
     if (!has_row && n + 1 > capacity && !rd<void*>(group, 0x18)) return;
     const uint32_t record[3] = {item, static_cast<uint32_t>(std::min<uint64_t>(it->second, UINT32_MAX)), 0};
-    reinterpret_cast<RowAddFn>(g_build_row_add)(group, record, rd<uint32_t>(reinterpret_cast<const void*>(g_build_no_container), 0), 0, 0);
+    const auto cr = gf::build::clientMaterialRowAdd::call(g_owner, group, record, rd<uint32_t>(reinterpret_cast<const void*>(g_build_no_container), 0), 0, 0);
+    if (gf_check_fault(cr) || !cr.ok()) return;
     j.added = true;
 }
 void build_rows_enter(uint8_t* state, uintptr_t frame) {
@@ -5914,17 +6183,21 @@ void build_rows_add(uint8_t* state, uintptr_t frame, const uint8_t* pool, uint64
 void build_rows_leave(uintptr_t frame) {
     if (t_build_rows.leave(frame)) t_build_rows.pop();  // its first half did not run (the hooks went in while it was inside)
 }
-void hk_build_rows_body(KilnRegisters& r) { build_rows_enter(reinterpret_cast<uint8_t*>(r.rcx), r.rsp); }
-// build/client.StockRowsRet: rsi the state, r15 the pool, r14 the material's index, r12b its group (pinned by the patterns)
-void hk_build_rows_add(KilnRegisters& r) {
-    build_rows_add(reinterpret_cast<uint8_t*>(r.rsi), r.rsp, reinterpret_cast<const uint8_t*>(r.r15), r.r14,
-                   static_cast<uint32_t>(r.r12 & 0xff));
+void hk_build_rows_body(const gf::tools::materialSelector::tap_body::Event& ev) {
+    build_rows_enter(static_cast<uint8_t*>(ev.groups), reinterpret_cast<uintptr_t>(ev.frameRsp));
 }
-void hk_build_rows_done(KilnRegisters& r) { build_rows_leave(r.rsp); }
+// build/client.StockRowsRet: rsi the state, r15 the pool, r14 the material's index, r12b its group (pinned by the patterns)
+void hk_build_rows_add(const gf::tools::materialSelector::tap_stockRowsRet::Event& ev) {
+    build_rows_add(static_cast<uint8_t*>(ev.selectorState), static_cast<uintptr_t>(ev.frameRsp),
+                   static_cast<const uint8_t*>(ev.materialPool), ev.materialIndex, ev.groupIndex);
+}
+void hk_build_rows_done(const gf::tools::materialSelector::tap_done::Event& ev) {
+    build_rows_leave(reinterpret_cast<uintptr_t>(ev.frameRsp));
+}
 // Once the cursor hook is in: the menu's counts too, unless another module changed the gatherer or the row add.
 void build_rows_install() {
     if (!g_build_ui_feat || g_build_rows_on.load() || g_build_rows_off.load()) return;
-    const auto* h = kiln::hooks_v2(g_api);
+    const auto* h = hooks_v2_api();
     PreviewCodeRefusal why;
     if (!h || h->header.size < offsetof(KilnHooksApi, code_state) + sizeof(h->code_state) || !h->code_state) {
         why.name = "kiln.hooks' code-state check";
@@ -5954,18 +6227,20 @@ void build_rows_install() {
     }
     // the last half first, the first half last: a call already inside the gatherer finds no first half and keeps the
     // game's counts (its stock step finds no open call)
-    const bool done = h_build_rows_done.install(g_api, g_owner, g_build_rows_done, &hk_build_rows_done, "build/client.MaterialRowsDone");
-    const bool add = done && h_build_rows_add.install(g_api, g_owner, g_build_stock_rows_ret, &hk_build_rows_add, "build/client.StockRowsRet");
-    if (!add || !h_build_rows_body.install(g_api, g_owner, g_build_rows_body, &hk_build_rows_body, "build/client.MaterialRowsBody")) {
-        const char* const err = !done ? h_build_rows_done.error() : !add ? h_build_rows_add.error() : h_build_rows_body.error();
-        h_build_rows_add.revoke();
-        h_build_rows_done.revoke();
+    auto done = gf::tools::materialSelector::tap_done::observe(g_owner, &hk_build_rows_done, 0, 0, "build/client.MaterialRowsDone");
+    auto add = done ? gf::tools::materialSelector::tap_stockRowsRet::observe(g_owner, &hk_build_rows_add, 0, 0, "build/client.StockRowsRet") : gf::Subscription{};
+    auto body = add ? gf::tools::materialSelector::tap_body::observe(g_owner, &hk_build_rows_body, 0, 0, "build/client.MaterialRowsBody") : gf::Subscription{};
+    if (!done || !add || !body) {
+        const KilnResult st = !done ? done.status() : !add ? add.status() : body.status();
         g_build_rows_off.store(true);
         LOGW("build: the build menu's gatherer (build/client.MaterialRowsBody, build/client.StockRowsRet, "
-             "build/client.MaterialRowsDone) could not be hooked (%s): the build menu keeps the game's counts", err ? err : "refused");
+             "build/client.MaterialRowsDone) could not be hooked (status %d): the build menu keeps the game's counts", static_cast<int>(st));
         lower("crafting.build_ui", KILN_CAP_REASON_FAULTED, "the build menu's hook could not be installed (see kiln.log)");
         return;
     }
+    done.detach();
+    add.detach();
+    body.detach();
     g_build_rows_on.store(true);
     LOGI("build: the build menu's material counts include the building links (the server's snapshot): every tab, the hammer's "
          "list and the cursor");
@@ -5979,13 +6254,15 @@ bool build_install_cursor() {
         build_stand_down("the build cursor's count of linked sources", why);
         return false;
     }
-    if (!h_build_cursor.install(g_api, g_owner, g_build.cursor_ret, &hk_build_cursor, "build/CursorStockRet")) {
+    auto sub = gf::build::cursorCheck::tap_cursorStockRet::modify(g_owner, &hk_build_cursor, 0, 0, "build/CursorStockRet");
+    if (!sub) {
         g_build_off.store(true);
-        LOGW("build: build/CursorStockRet could not be hooked (%s): block placements from linked sources stand down",
-             h_build_cursor.error() ? h_build_cursor.error() : "refused");
+        LOGW("build: build/CursorStockRet could not be hooked (status %d): block placements from linked sources stand down",
+             static_cast<int>(sub.status()));
         lower("crafting.build_sources", KILN_CAP_REASON_FAULTED, "a building hook could not be installed (see kiln.log)");
         return false;
     }
+    sub.detach();
     g_build_cursor_on.store(true);
     return true;
 }
@@ -6015,14 +6292,19 @@ void build_server_pre(uint64_t step) {
         return;
     }
     if (!g_build_apply_on.load()) {
-        if (!h_build_apply.install(g_api, g_owner, g_build.apply, reinterpret_cast<void*>(&hk_build_apply), "build/ApplyMaterials")) {
+        auto after_sub = gf::rules::applyMaterials::after(g_owner, &hk_build_apply_after, 0, 0, "build/ApplyMaterials");
+        auto before_sub = after_sub ? gf::rules::applyMaterials::before(g_owner, &hk_build_apply_before, 0, 0, "build/ApplyMaterials") : gf::Subscription{};
+        if (!after_sub || !before_sub) {
             failed = true;
             g_build_off.store(true);
-            LOGW("build: rules/ApplyMaterials could not be hooked (%s): block placements from linked sources stand down",
-                 h_build_apply.error() ? h_build_apply.error() : "refused");
+            const KilnResult st = !after_sub ? after_sub.status() : before_sub.status();
+            LOGW("build: rules/ApplyMaterials could not be hooked (status %d): block placements from linked sources stand down",
+                 static_cast<int>(st));
             lower("crafting.build_sources", KILN_CAP_REASON_FAULTED, "a building hook could not be installed (see kiln.log)");
             return;
         }
+        after_sub.detach();
+        before_sub.detach();
         g_build_apply_on.store(true);
     }
     if (!build_install_cursor()) {
@@ -6107,11 +6389,6 @@ KilnResult KILN_CALL t_set_base_stock_lists(const uint8_t* add, uint32_t add_n, 
 // respec-apis (0.2.0-dev.32.11): the skill reset's price data for a mod that charges for a respec itself (Kiln.Blocks
 // SkillRespec.Price). Read-only: the item and the free flag through the game's own function, then the sources holding the
 // item in the payer's order (craft_sources.h respec_pay_sources, the payment adapter's own merge for the links).
-struct RespecFreeJob { bool (*fn)(); bool on; };
-void respec_free_impl(void* p) {
-    auto& j = *static_cast<RespecFreeJob*>(p);
-    j.on = j.fn();
-}
 struct RespecAccessJob { void* bases; uint32_t player; bool ok; };
 void respec_access_impl(void* p) {
     auto& j = *static_cast<RespecAccessJob*>(p);
@@ -6132,9 +6409,9 @@ KilnResult KILN_CALL t_respec_sources(KilnEntity player, KilnRespecPayInfo* info
     if (!price.item || !bases) return KILN_ERR_UNAVAILABLE;
     info->item = price.item;
     unsigned long code = 0;
-    if (price.free_fn) {
-        RespecFreeJob f{price.free_fn, false};
-        if (guard(&respec_free_impl, &f, &code)) info->free_known = 1, info->free_skills = f.on ? 1 : 0;
+    if (price.free_resolved) {
+        if (const auto r = gf::respec::freeSkills::call(g_owner); r.ok())
+            info->free_known = 1, info->free_skills = r.value ? 1 : 0;
     }
     RespecAccessJob a{bases, player, false};
     info->base_access = guard(&respec_access_impl, &a, &code) && a.ok ? 1 : 0;
@@ -6189,14 +6466,6 @@ bool sym(const char* name, uintptr_t* out) {
     *out = 0;
     return g_api->symbol(str(name), out) == KILN_OK && *out;
 }
-
-template <typename F>
-bool sym(const char* name, F* out) {
-    uintptr_t a = 0;
-    if (g_api->symbol(str(name), &a) != KILN_OK || !a) return false;
-    *out = reinterpret_cast<F>(a);
-    return true;
-}
 bool cst(const char* name, int64_t* out) { return g_api->constant(str(name), out) == KILN_OK; }
 bool feat(const char* name) { return g_api->feature(str(name)); }
 
@@ -6209,13 +6478,14 @@ bool feat(const char* name) { return g_api->feature(str(name)); }
 // with no call site left the count itself is not proven and nothing is hooked.
 bool avail_resolve() {
     AvailSites s;
-    uintptr_t fixed = 0, row1 = 0, row2 = 0, list = 0, option = 0;
+    uintptr_t row1 = 0, row2 = 0, list = 0, option = 0;
     int64_t slot = 0, flag = 0;
     g_avail_option_at = 0;
-    g_avail_feat = sym("stations/client.UiAvailableCount", &g_avail_fn) && sym("stations/client.AvailableRowRet1", &row1) &&
+    g_avail_fn = gf::stations::clientUiAvailableCount::address();
+    option = gf::stations::clientCraftingMenuOption::tap_availableOptionRet::address();
+    g_avail_feat = g_avail_fn && sym("stations/client.AvailableRowRet1", &row1) &&
                    sym("stations/client.AvailableRowRet2", &row2) && sym("stations/client.AvailableListRet", &list) &&
-                   sym("stations/client.AvailableOptionRet", &option) && sym("stations/client.UiFixedSlotsCount", &fixed) &&
-                   g_avail_fn && row1 && row2 && list && option && fixed;
+                   option && gf::stations::clientUiFixedSlotsCount::is_resolved() && row1 && row2 && list;
     if (!g_avail_feat) {
         lower("stations.stock_ui", KILN_CAP_REASON_SYMBOL_MISSING,
               "stations/client.UiAvailableCount, its sites or the crafting menu's fixed-slot count did not resolve");
@@ -6264,7 +6534,6 @@ bool avail_resolve() {
         lower("stations.stock_ui", KILN_CAP_REASON_SYMBOL_MISSING, why);
     }
     g_avail_sites = s;
-    g_avail_fixed = reinterpret_cast<FixedSlotsFn>(fixed);
     return true;
 }
 
@@ -6321,14 +6590,20 @@ void lock_resolve() {
                           lock_offset("locks/client.ui_count", 0x10000, &f.ui_count) &&
                           f.ui_count == f.ui_result + kLockResultCount));
     if (layout) g_lock_frame = f;
-    g_lock_feat = layout && sym("locks/LockCountRet", &g_lock.count_ret) && sym("locks/InventoryItemCount", &g_lock.count_fn) &&
-                  sym("locks/LockPaid", &g_lock.paid) && sym("gems/PayMaterial", &g_lock.pay_fn) &&
-                  sym("world/CurrentEntityId", &g_lock_current) && call_matches(g_lock.count_ret, g_lock.count_fn) &&
-                  call_matches(g_lock.paid, g_lock.pay_fn) && E.job_storage && E.component_map_find;
+    g_lock.count_ret = gf::locks::evalLock::tap_lockCountRet::address();
+    g_lock.paid = gf::locks::interactionAttemptPay::tap_lockPaid::address();
+    g_lock.pay_fn = gf::gems::payMaterial::address();
+    g_lock_feat = layout && g_lock.count_ret && sym("locks/InventoryItemCount", &g_lock.count_fn) &&
+                  g_lock.paid && g_lock.pay_fn && gf::world::currentEntityId::is_resolved() &&
+                  call_matches(g_lock.count_ret, g_lock.count_fn) &&
+                  call_matches(g_lock.paid, g_lock.pay_fn) && gf::items::jobStorage::is_resolved() &&
+                  gf::items::componentMapFind::is_resolved();
     if (g_lock_feat && g_api->side() == KILN_SIDE_CLIENT) {
-        g_lock_feat = sym("locks/client.UiLockCountRet", &g_lock.ui_ret) && call_matches(g_lock.ui_ret, g_lock.count_fn);
+        g_lock.ui_ret = gf::locks::clientLockedPrompt::tap_uiLockCountRet::address();
+        g_lock_feat = g_lock.ui_ret && call_matches(g_lock.ui_ret, g_lock.count_fn);
         // the requirement line: display only, not part of the feature (g_lock_row_feat)
-        g_lock_row_feat = g_lock_feat && sym("locks/client.LockRowCount", &g_lock.row) &&
+        g_lock.row = gf::locks::clientPromptDraw::tap_lockRowCount::address();
+        g_lock_row_feat = g_lock_feat && g_lock.row &&
                           lock_offset("locks/client.row_item", 0x1000, &g_lock_frame.row_item) &&
                           lock_offset("locks/client.row_amount", 0x1000, &g_lock_frame.row_amount);
         if (g_lock_feat && !g_lock_row_feat)
@@ -6336,7 +6611,6 @@ void lock_resolve() {
                  "record offsets (locks/client.row_item, row_amount) did not resolve on this build; the lock checks, the locked "
                  "prompt and the payment still count linked sources");
     }
-    if (!G.pay) sym("gems/PayMaterial", &G.pay);
     if (!g_lock_feat) {
         LOGW("locks: locks from linked sources are unavailable: a symbol or the InteractionLock layout of items.lock_sources did not check out");
         lower("items.lock_sources", KILN_CAP_REASON_SYMBOL_MISSING,
@@ -6353,24 +6627,30 @@ void lock_resolve() {
 // size); the 12-01 game update moved both, and a build without them keeps the game's checks.
 void build_resolve() {
     if (!feat("crafting.build_sources")) return;
-    if (!g_lock_current) sym("world/CurrentEntityId", &g_lock_current);
     int64_t material = -1, row_group = -1;
+    g_build.cursor_ret = gf::build::cursorCheck::tap_cursorStockRet::address();
+    g_build.apply = gf::rules::applyMaterials::address();
+    g_build.pay_fn = gf::rules::inventoryPay::address();
     g_build_feat = cst("build/cursor.material", &material) && material > 0 && material < 0x80 && material % 8 == 0 &&
-                   sym("build/CursorStockRet", &g_build.cursor_ret) && sym("build/StockCount", &g_build.stock_fn) &&
-                   sym("rules/ApplyMaterials", &g_build.apply) && sym("build/BlueprintApplyRet", &g_build.blueprint_ret) &&
-                   sym("build/ApplyMaterialsPaid", &g_build.paid) && sym("rules/InventoryPay", &g_build.pay_fn) &&
+                   g_build.cursor_ret && sym("build/StockCount", &g_build.stock_fn) &&
+                   g_build.apply && sym("build/BlueprintApplyRet", &g_build.blueprint_ret) &&
+                   sym("build/ApplyMaterialsPaid", &g_build.paid) && g_build.pay_fn &&
                    call_matches_original(g_build.cursor_ret, g_build.stock_fn) &&
                    call_matches_original(g_build.blueprint_ret, g_build.apply) && call_matches(g_build.paid, g_build.pay_fn) &&
-                   g_lock_current && E.job_storage;
+                   gf::world::currentEntityId::is_resolved() && gf::items::jobStorage::is_resolved();
     if (g_build_feat) g_build.material = static_cast<uint32_t>(material);
     if (g_build_feat && g_api->side() == KILN_SIDE_CLIENT && feat("crafting.build_ui")) {  // the build menu's counts
+        g_build_rows_fn = gf::tools::materialSelector::address();
+        g_build_rows_body = gf::tools::materialSelector::tap_body::address();
+        g_build_rows_done = gf::tools::materialSelector::tap_done::address();
+        g_build_stock_rows_ret = gf::tools::materialSelector::tap_stockRowsRet::address();
+        g_build_row_add = gf::build::clientMaterialRowAdd::address();
         g_build_ui_feat = cst("build/client.row_group_stride", &row_group) && row_group >= 0x20 && row_group <= 0x10000 &&
                           row_group % 8 == 0 &&
-                          sym("build/client.MaterialRows", &g_build_rows_fn) && sym("build/client.MaterialRowsBody", &g_build_rows_body) &&
-                          sym("build/client.MaterialRowsDone", &g_build_rows_done) && g_build_rows_body > g_build_rows_fn &&
-                          g_build_rows_body - g_build_rows_fn < 0x40 && g_build_rows_done > g_build_rows_body &&
-                          g_build_rows_done - g_build_rows_fn < 0xb3c && sym("build/client.StockRowsRet", &g_build_stock_rows_ret) &&
-                          sym("build/client.MaterialRowAdd", &g_build_row_add) && sym("build/client.MaterialRowStock", &g_build_row_stock) &&
+                          g_build_rows_fn && g_build_rows_body && g_build_rows_done &&
+                          g_build_rows_body > g_build_rows_fn && g_build_rows_body - g_build_rows_fn < 0x40 &&
+                          g_build_rows_done > g_build_rows_body && g_build_rows_done - g_build_rows_fn < 0xb3c &&
+                          g_build_stock_rows_ret && g_build_row_add && sym("build/client.MaterialRowStock", &g_build_row_stock) &&
                           call_matches(g_build_stock_rows_ret, g_build_row_add) && g_build_row_stock > g_build_row_add &&
                           g_build_row_stock < g_build_row_add + 0x134 && g_build_stock_rows_ret > g_build_rows_body &&
                           g_build_stock_rows_ret < g_build_rows_done && sym("build/client.NoContainerKey", &g_build_no_container);
@@ -6397,7 +6677,7 @@ struct LockCodeRefusal {
     KilnResult rc = KILN_ERR_UNAVAILABLE;
 };
 bool lock_dep_ok(uintptr_t at, size_t size, const char* name, LockCodeRefusal* why) {
-    const auto* h = kiln::hooks_v2(g_api);
+    const auto* h = hooks_v2_api();
     if (!h || h->header.size < offsetof(KilnHooksApi, code_state) + sizeof(h->code_state) || !h->code_state) {
         why->name = "kiln.hooks' code-state check";
         return false;
@@ -6429,14 +6709,17 @@ void lock_stand_down(const char* what, const LockCodeRefusal& why) {
     LOGW("locks: %s stands down%s (the game's own lock checks and payments are used)", what, note);
     lower("items.lock_sources", KILN_CAP_REASON_FAULTED, "another module patched the code a lock hook reads (see kiln.log)");
 }
-bool lock_install(kiln::MidHook2& hook, std::atomic<bool>& on, uintptr_t at, void (*fn)(KilnRegisters&), const char* label) {
+template <typename Tap, typename Fn>
+bool lock_install_observe(std::atomic<bool>& on, Fn&& fn, const char* label) {
     if (on.load()) return true;
-    if (!hook.install(g_api, g_owner, at, fn, label)) {
+    auto sub = Tap::observe(g_owner, std::forward<Fn>(fn), 0, 0, label);
+    if (!sub.ok()) {
         if (!g_lock_off.exchange(true))
-            LOGW("locks: %s could not be hooked (%s): locks from linked sources stand down", label, hook.error() ? hook.error() : "refused");
+            LOGW("locks: %s could not be hooked (rc %d): locks from linked sources stand down", label, static_cast<int>(sub.status()));
         lower("items.lock_sources", KILN_CAP_REASON_FAULTED, "a lock hook could not be installed (see kiln.log)");
         return false;
     }
+    sub.detach();
     on.store(true);
     return true;
 }
@@ -6457,13 +6740,15 @@ bool lock_row_install() {
              "checks, the locked prompt and the payment still count linked sources)", note);
         return false;
     }
-    if (!h_lock_row.install(g_api, g_owner, g_lock.row, &hk_lock_row, "locks/client.LockRowCount")) {
+    auto sub = gf::locks::clientPromptDraw::tap_lockRowCount::modify(g_owner, &hk_lock_row, 0, 0, "locks/client.LockRowCount");
+    if (!sub.ok()) {
         g_lock_row_off.store(true);
-        LOGW("locks: locks/client.LockRowCount could not be hooked (%s): the lock prompt's requirement line keeps the game's count "
+        LOGW("locks: locks/client.LockRowCount could not be hooked (rc %d): the lock prompt's requirement line keeps the game's count "
              "(the bag only); the lock checks, the locked prompt and the payment still count linked sources",
-             h_lock_row.error() ? h_lock_row.error() : "refused");
+             static_cast<int>(sub.status()));
         return false;
     }
+    sub.detach();
     g_lock_row_on.store(true);
     return true;
 }
@@ -6480,27 +6765,31 @@ void respec_resolve() {
         RespecPrice p;
         int64_t item = 0;
         if (cst("respec/item", &item) && item > 0 && item <= 0xffffffffll) p.item = static_cast<uint32_t>(item);
-        sym("respec/FreeSkills", &p.free_fn);
+        p.free_resolved = gf::respec::freeSkills::is_resolved();
         g_respec_price = p;
-        if (!p.free_fn)
+        if (!p.free_resolved)
             LOGI("respec: the game's free-skills flag is not read on this build (respec/FreeSkills did not resolve): "
                  "SkillRespec.Price says it is unknown");
     }
     if (!feat("crafting.respec_sources")) return;
     RespecSites s;
     int64_t item = 0;
+    s.pay_fn = gf::rules::inventoryPay::address();
     bool ok = cst("respec/item", &item) && item > 0 && item <= 0xffffffffll && sym("respec/Payer", &s.payer) &&
-              sym("respec/RespecPaid", &s.paid) && sym("rules/InventoryPay", &s.pay_fn) && call_matches(s.paid, s.pay_fn) &&
+              sym("respec/RespecPaid", &s.paid) && s.pay_fn && call_matches(s.paid, s.pay_fn) &&
               s.paid > s.payer && s.paid - s.payer < 0x21a;
     if (ok && g_api->side() == KILN_SIDE_CLIENT) {
-        ok = sym("respec/client.NodeCountRet", &s.node_ret) && sym("respec/client.AltarCountRet", &s.altar_ret) &&
-             sym("stations/client.UiAvailableCount", &s.avail_fn) && cst("respec/client.ui.item", &s.ui_item) &&
+        s.node_ret = gf::respec::clientNodeDetails::tap_nodeCountRet::address();
+        s.altar_ret = gf::respec::clientAltarReskill::tap_altarCountRet::address();
+        s.avail_fn = gf::stations::clientUiAvailableCount::address();
+        ok = s.node_ret && s.altar_ret && s.avail_fn && cst("respec/client.ui.item", &s.ui_item) &&
              cst("respec/client.ui.cost", &s.ui_cost) && s.ui_item > 0 && s.ui_cost == s.ui_item + 4 &&
              call_matches(s.node_ret, s.avail_fn) && call_matches(s.altar_ret, s.avail_fn);
         // the row (display only): its return must follow a call to UiAvailableCount, and its base register comes from the
         // ModRM of its mov ecx,[base+disp32] (mod 10, reg ecx), a register the call keeps (rbx, rsi or rdi)
         int64_t modrm = -1;
-        const bool row_site = ok && sym("respec/client.HeaderCountRet", &s.header_ret) && call_matches(s.header_ret, s.avail_fn);
+        s.header_ret = gf::respec::clientTreeHeader::tap_headerCountRet::address();
+        const bool row_site = ok && s.header_ret && call_matches(s.header_ret, s.avail_fn);
         const bool row_reg = row_site && cst("respec/client.header.modrm", &modrm) && modrm >= 0 && modrm <= 0xff &&
                              (modrm >> 6) == 2 && ((modrm >> 3) & 7) == 1 &&
                              ((modrm & 7) == 3 || (modrm & 7) == 6 || (modrm & 7) == 7);
@@ -6581,20 +6870,26 @@ void respec_client_pre() {
         respec_stand_down("the client's respec checks from linked sources", why);
         return;
     }
-    auto install = [&](kiln::MidHook2& hook, std::atomic<bool>& on, uintptr_t at, void (*fn)(KilnRegisters&), const char* label) {
+    auto install_mod = [&](std::atomic<bool>& on, auto subscribe_fn, const char* label) {
         if (on.load()) return true;
-        if (!hook.install(g_api, g_owner, at, fn, label)) {
+        auto sub = subscribe_fn();
+        if (!sub.ok()) {
             if (!g_respec_off.exchange(true))
-                LOGW("respec: %s could not be hooked (%s): the skill respec from linked sources stands down", label,
-                     hook.error() ? hook.error() : "refused");
+                LOGW("respec: %s could not be hooked (rc %d): the skill respec from linked sources stands down", label,
+                     static_cast<int>(sub.status()));
             lower("crafting.respec_sources", KILN_CAP_REASON_FAULTED, "a respec hook could not be installed (see kiln.log)");
             return false;
         }
+        sub.detach();
         on.store(true);
         return true;
     };
-    if (!install(h_respec_node, g_respec_node_on, g_respec.node_ret, &hk_respec_node, "respec/client.NodeCountRet") ||
-        !install(h_respec_altar, g_respec_altar_on, g_respec.altar_ret, &hk_respec_altar, "respec/client.AltarCountRet")) {
+    if (!install_mod(g_respec_node_on,
+                     [] { return gf::respec::clientNodeDetails::tap_nodeCountRet::modify(g_owner, &hk_respec_node, 0, 0, "respec/client.NodeCountRet"); },
+                     "respec/client.NodeCountRet") ||
+        !install_mod(g_respec_altar_on,
+                     [] { return gf::respec::clientAltarReskill::tap_altarCountRet::modify(g_owner, &hk_respec_altar, 0, 0, "respec/client.AltarCountRet"); },
+                     "respec/client.AltarCountRet")) {
         failed = true;
         return;
     }
@@ -6602,12 +6897,15 @@ void respec_client_pre() {
     if (g_respec_row_feat && !g_respec_row_off.load()) {
         // the window covers both shapes' patterns up to the count's store (26430625's from ret-0x3d, the newer clients' from
         // ret-0x1e, in the same function)
-        if (!lock_dep_ok(g_respec.header_ret - 0x3d, 0x3d + 7, "the respec tree's item row count", &why) ||
-            !h_respec_row.install(g_api, g_owner, g_respec.header_ret, &hk_respec_row, "respec/client.HeaderCountRet")) {
+        auto sub = lock_dep_ok(g_respec.header_ret - 0x3d, 0x3d + 7, "the respec tree's item row count", &why)
+                       ? gf::respec::clientTreeHeader::tap_headerCountRet::modify(g_owner, &hk_respec_row, 0, 0, "respec/client.HeaderCountRet")
+                       : gf::Subscription{};
+        if (!sub.ok()) {
             g_respec_row_off.store(true);
             LOGW("respec: the respec tree's item row keeps the game's count (its code or hook did not check out); the unlearn and "
                  "reskill checks still count linked sources");
         } else {
+            sub.detach();
             g_respec_row_on.store(true);
             row = true;
         }
@@ -6620,12 +6918,17 @@ void respec_client_pre() {
 void gems_sources_resolve() {
     if (!feat("crafting.gem_sources")) return;
     GemSites s;
-    bool ok = sym("gems/PayLines", &s.pay_lines) && sym("gems/PaySlot", &s.pay_slot) &&
-              sym("rules/InventoryPay", &s.pay_fn) && s.pay_slot > s.pay_lines && s.pay_slot - s.pay_lines < 200 &&
+    s.pay_lines = gf::gems::payLines::address();
+    s.pay_slot = gf::gems::gemAction::tap_paySlot::address();
+    s.pay_fn = gf::rules::inventoryPay::address();
+    bool ok = s.pay_lines && s.pay_slot && s.pay_fn && s.pay_slot > s.pay_lines && s.pay_slot - s.pay_lines < 200 &&
               call_matches(s.pay_slot + 5, s.pay_fn);
     if (ok && g_api->side() == KILN_SIDE_CLIENT) {
-        ok = sym("ui/GemForgeActions", &s.actions) && sym("ui/GemForgeAffordSlot", &s.afford_slot) &&
-             sym("ui/GemForgeAffordUpgrade", &s.afford_upgrade) && sym("stations/client.UiAvailableCount", &s.avail_fn) &&
+        s.actions = gf::ui::gemForgeActions::address();
+        s.afford_slot = gf::ui::gemForgeActions::tap_affordSlot::address();
+        s.afford_upgrade = gf::ui::gemForgeActions::tap_affordUpgrade::address();
+        s.avail_fn = gf::stations::clientUiAvailableCount::address();
+        ok = s.actions && s.afford_slot && s.afford_upgrade && s.avail_fn &&
              call_matches(s.afford_slot, s.avail_fn) && call_matches(s.afford_upgrade, s.avail_fn);
     }
     g_gems_feat = ok;
@@ -6655,14 +6958,19 @@ void gems_server_pre() {
         return;
     }
     if (!g_gems_hooked.load()) {
-        if (!h_gems_pay_lines.install(g_api, g_owner, g_gems.pay_lines, reinterpret_cast<void*>(&hk_gems_pay_lines),
-                                      "gems/PayLines")) {
+        auto sub_after = gf::gems::payLines::after(g_owner, &hk_gems_pay_lines_after, 0, 0, "gems/PayLines.after");
+        auto sub_before = sub_after.ok()
+                              ? gf::gems::payLines::before(g_owner, &hk_gems_pay_lines_before, 0, 0, "gems/PayLines.before")
+                              : gf::Subscription{};
+        if (!sub_after.ok() || !sub_before.ok()) {
+            const KilnResult err = !sub_after.ok() ? sub_after.status() : sub_before.status();
             g_gems_off.store(true);
-            LOGW("gems: gems/PayLines could not be hooked (%s): Shroud Forge linked essence stands down",
-                 h_gems_pay_lines.error() ? h_gems_pay_lines.error() : "refused");
+            LOGW("gems: gems/PayLines could not be hooked (rc %d): Shroud Forge linked essence stands down", static_cast<int>(err));
             lower("crafting.gem_sources", KILN_CAP_REASON_FAULTED, "gems/PayLines hook could not be installed (see kiln.log)");
             return;
         }
+        sub_after.detach();
+        sub_before.detach();
         g_gems_hooked.store(true, std::memory_order_release);
     }
     g_gems_ready.store(true, std::memory_order_release);
@@ -6675,8 +6983,10 @@ void altar_resolve() {
     if (!feat("crafting.altar_sources")) return;
     AltarSites s;
     int64_t ws_off = -1, wa = -1, wf = -1;
-    bool ok = sym("altar/WorkshopCheck", &s.ws_check) && sym("items/RecipeApply", &s.apply_fn) &&
-              sym("rules/RecipePaid", &s.paid) && sym("rules/InventoryPay", &s.pay_fn) &&
+    s.apply_fn = gf::items::recipeApply::address();
+    s.pay_fn = gf::rules::inventoryPay::address();
+    bool ok = sym("altar/WorkshopCheck", &s.ws_check) && s.apply_fn &&
+              sym("rules/RecipePaid", &s.paid) && s.pay_fn &&
               call_matches(s.paid, s.pay_fn) && cst("altar/recipe.workshop", &ws_off) &&
               cst("altar/workshop.altar", &wa) && cst("altar/workshop.flame", &wf) &&
               ws_off == kRecipeWorkshop && wa > 0 && wa <= 0xffffffffll && wf > 0 && wf <= 0xffffffffll && wa != wf;
@@ -6706,7 +7016,12 @@ void altar_server_pre() {
         !lock_dep_ok(g_altar.paid - 5, 16, "items/RecipeApply's payment call (rules/RecipePaid)", &why)) {
         g_altar_off.store(true);
         g_altar_ready.store(false);
-        if (g_altar_hooked.exchange(false)) h_altar_apply.revoke();
+        if (g_altar_hooked.exchange(false)) {
+            if (const auto* f = gf::bound(); f && f->unsubscribe) {
+                if (g_altar_apply_before_sub) { f->unsubscribe(g_altar_apply_before_sub); g_altar_apply_before_sub = 0; }
+                if (g_altar_apply_after_sub) { f->unsubscribe(g_altar_apply_after_sub); g_altar_apply_after_sub = 0; }
+            }
+        }
         PreviewCodeRefusal p{why.name, why.at, why.size, why.state, why.rc};
         char note[512]{};
         preview_code_note(p, note, sizeof note);
@@ -6717,14 +7032,20 @@ void altar_server_pre() {
         return;
     }
     if (!g_altar_hooked.load()) {
-        if (!h_altar_apply.install(g_api, g_owner, g_altar.apply_fn, reinterpret_cast<void*>(&hk_altar_apply),
-                                   "altar/RecipeApply")) {
+        auto sub_after = gf::items::recipeApply::after(g_owner, &hk_altar_apply_after, 0, 0, "altar/RecipeApply.after");
+        auto sub_before = sub_after.ok()
+                              ? gf::items::recipeApply::before(g_owner, &hk_altar_apply_before, 0, 0, "altar/RecipeApply.before")
+                              : gf::Subscription{};
+        if (!sub_after.ok() || !sub_before.ok()) {
+            const KilnResult err = !sub_after.ok() ? sub_after.status() : sub_before.status();
             g_altar_off.store(true);
-            LOGW("altar: items/RecipeApply could not be hooked (%s): Flame Altar / Flame upgrades from linked sources stand down",
-                 h_altar_apply.error() ? h_altar_apply.error() : "refused");
+            LOGW("altar: items/RecipeApply could not be hooked (rc %d): Flame Altar / Flame upgrades from linked sources stand down",
+                 static_cast<int>(err));
             lower("crafting.altar_sources", KILN_CAP_REASON_FAULTED, "items/RecipeApply hook could not be installed (see kiln.log)");
             return;
         }
+        g_altar_apply_after_sub = sub_after.release();
+        g_altar_apply_before_sub = sub_before.release();
         g_altar_hooked.store(true, std::memory_order_release);
     }
     if (!g_altar_ready.load() && g_registered.any_altar()) {
@@ -6753,8 +7074,8 @@ void lock_server_pre(uint64_t step) {
         lock_stand_down("the server's lock check and payment from linked sources", why);
         return;
     }
-    if (!lock_install(h_lock_eval, g_lock_eval_on, g_lock.count_ret, &hk_lock_eval, "locks/LockCountRet") ||
-        !lock_install(h_lock_paid, g_lock_paid_on, g_lock.paid, &hk_lock_paid, "locks/LockPaid")) {
+    if (!lock_install_observe<gf::locks::evalLock::tap_lockCountRet>(g_lock_eval_on, &hk_lock_eval, "locks/LockCountRet") ||
+        !lock_install_observe<gf::locks::interactionAttemptPay::tap_lockPaid>(g_lock_paid_on, &hk_lock_paid, "locks/LockPaid")) {
         failed = true;
         return;
     }
@@ -6781,8 +7102,8 @@ void lock_client_pre() {
         lock_stand_down("the client's lock check and locked prompt from linked sources", why);
         return;
     }
-    if (!lock_install(h_lock_eval, g_lock_eval_on, g_lock.count_ret, &hk_lock_eval, "locks/LockCountRet") ||
-        !lock_install(h_lock_ui, g_lock_ui_on, g_lock.ui_ret, &hk_lock_ui, "locks/client.UiLockCountRet")) {
+    if (!lock_install_observe<gf::locks::evalLock::tap_lockCountRet>(g_lock_eval_on, &hk_lock_eval, "locks/LockCountRet") ||
+        !lock_install_observe<gf::locks::clientLockedPrompt::tap_uiLockCountRet>(g_lock_ui_on, &hk_lock_ui, "locks/client.UiLockCountRet")) {
         failed = true;
         return;
     }
@@ -6892,7 +7213,7 @@ void KILN_CALL client_pre(const KilnTickInfo*, void*) {
             LOGW("stations: the linked crafting preview is unavailable here: %s", why.c_str());
             lower("stations.craft_ui", reason, why.c_str());
             lower("crafting.source_ui", reason, why.c_str());
-        } else if (!G.resolve || !G.recipe_find) {
+        } else if (!gf::stations::resolveRecipeInputs::is_resolved() || !gf::content::recipeFind::is_resolved()) {
             LOGW("stations: the linked crafting preview is unavailable here: the recipe reads did not resolve");
             lower("stations.craft_ui", KILN_CAP_REASON_SYMBOL_MISSING, "stations/ResolveRecipeInputs or content/RecipeFind did not resolve");
             lower("crafting.source_ui", KILN_CAP_REASON_SYMBOL_MISSING, "stations/ResolveRecipeInputs or content/RecipeFind did not resolve");
@@ -6984,7 +7305,6 @@ void stations_resolve() {
     g_owner = items_owner();
     H_FACTORY = comp_hash("FactoryStation");
     H_STOCK = comp_hash("InventoryCraftingStock");
-    sym("GetTemplateComponent", &G.get_template);
     H_SETUP = comp_hash("InventorySetup");
     H_CRAFTING = comp_hash("Crafting");
     H_BASE_ID = comp_hash("BaseIdComponent");
@@ -7000,9 +7320,9 @@ void stations_resolve() {
     G.fs_running_sel = fs_running_sel;
     G.fs_pause = fs_pause;
     G.fs_missing = fs_missing;
-    G.read = feat("stations.read") && layout && E.read_ok && sym("stations/BaseAtPosition", &G.base_at) &&
-             sym("stations/ResolveRecipeInputs", &G.resolve) && sym("content/RecipeFind", &G.recipe_find) &&
-             sym("stations/FactorySpeed", &G.speed) && sym("gameplay/ProgramTime", &G.program_time) &&
+    G.read = feat("stations.read") && layout && E.read_ok && gf::stations::baseAtPosition::is_resolved() &&
+             gf::stations::resolveRecipeInputs::is_resolved() && gf::content::recipeFind::is_resolved() &&
+             gf::stations::factorySpeed::is_resolved() && gf::gameplay::programTime::is_resolved() &&
              cst("stations/bases.count", &G.bases_count) && cst("stations/bases.stride", &G.stride) &&
              cst("stations/bases.aabb_y", &G.aabb_y) && cst("stations/bases.zone_mask_rel", &G.zone_mask_rel) &&
              cst("stations/bases.zones", &G.zones) && cst("stations/stock.items", &G.stock_items) &&
@@ -7018,32 +7338,37 @@ void stations_resolve() {
              G.fs_stopped < G.fs_size && G.fs_missing < G.fs_size;
     // The station recipe reader passed its own checks before its private layout is queried.
     station_layout::stack(G.read, cst, sizeof(ResolveVec{}.inline_) / kRecipeVecInline, &G.stack_layout);
-    // A joined client has no server world, so stations.read stays off, but its crafting menu still resolves recipes.
-    // The count hook needs these two even then (docs/re/stations.md §10.2). Missing symbols leave the game's count.
-    if (!G.resolve) sym("stations/ResolveRecipeInputs", &G.resolve);
-    if (!G.recipe_find) sym("content/RecipeFind", &G.recipe_find);
     // The station screen's fill buttons (GitHub #68, a Kiln client; docs/re/stations.md §10.3). Hooked on demand.
     if (g_api->side() == KILN_SIDE_CLIENT && feat("stations.fill_ui")) {
-        g_fill_feat = sym("stations/client.UiActionStatus", &g_ui_status) && g_ui_status;
+        g_ui_status = gf::stations::clientUiActionStatus::address();
+        g_fill_feat = g_ui_status != 0;
         if (!g_fill_feat)
             lower("stations.fill_ui", KILN_CAP_REASON_SYMBOL_MISSING, "stations/client.UiActionStatus did not resolve");
     }
     // Exact client-only type-1 dry run, with its unconditional rollback. A joined client need not have a server world.
     if (g_api->side() == KILN_SIDE_CLIENT && feat("stations.craft_ui")) {
         uintptr_t alt_read = 0;
-        g_preview_feat = sym("items/RecipeApply", &g_preview_apply) && sym("stations/client.CraftPreviewReturn", &g_preview_ret) &&
-            sym("rules/InventoryPay", &g_preview_pay) && sym("rules/RecipePaid", &g_preview_paid) && sym("gems/PayMaterial", &g_preview_take) &&
-            sym("items/InventoryRemoveItems", &g_preview_remove) && sym("items/InventoryPageFetch", &g_preview_fetch) &&
+        g_preview_apply = gf::items::recipeApply::address();
+        g_preview_pay = gf::rules::inventoryPay::address();
+        g_preview_take = gf::gems::payMaterial::address();
+        g_preview_remove = gf::items::inventoryRemoveItems::address();
+        g_preview_fetch = gf::items::inventoryPageFetch::address();
+        g_preview_stock = gf::stations::baseStockForPlayer::address();
+        g_preview_rollback = gf::items::inventoryRollback::address();
+        g_preview_alt = gf::rules::recipePayAlt::address();
+        g_preview_feat = g_preview_apply && sym("stations/client.CraftPreviewReturn", &g_preview_ret) &&
+            g_preview_pay && sym("rules/RecipePaid", &g_preview_paid) && g_preview_take &&
+            g_preview_remove && g_preview_fetch &&
             sym("stations/MaterialPageFetchRet", &g_preview_fetch_ret) && sym("stations/MaterialPreferredPageFetchRet", &g_preview_preferred_ret) &&
-            sym("stations/BaseStockForPlayer", &g_preview_stock) && sym("items/InventoryRollback", &g_preview_rollback) &&
+            g_preview_stock && g_preview_rollback &&
             call_matches(g_preview_fetch_ret, g_preview_fetch) && call_matches(g_preview_preferred_ret, g_preview_fetch) &&
             call_matches(g_preview_ret, g_preview_apply) && call_matches(g_preview_paid, g_preview_pay) &&
-            sym("rules/RecipePayAlt", &g_preview_alt) && sym("stations/client.CraftAltTakeRet", &g_preview_alt_take_ret) &&
+            g_preview_alt && sym("stations/client.CraftAltTakeRet", &g_preview_alt_take_ret) &&
             sym("stations/client.CraftAltStockTakeRet", &g_preview_alt_stock_take_ret) &&
             sym("stations/client.CraftStockTable", &g_preview_alt_table) && sym("stations/client.CraftAltStockRead", &alt_read) &&
             call_matches(alt_read, g_preview_alt_table) &&
             call_matches(g_preview_paid + 7, g_preview_alt) && call_matches(g_preview_alt_take_ret, g_preview_take) &&
-            call_matches(g_preview_alt_stock_take_ret, g_preview_take) && G.recipe_find && E.tx_ok;
+            call_matches(g_preview_alt_stock_take_ret, g_preview_take) && gf::content::recipeFind::is_resolved() && E.tx_ok;
         if (g_preview_feat) g_preview_alt_ret = g_preview_paid + 7;
         if (!g_preview_feat) LOGW("stations: linked craft preview unavailable: the scoped dry run did not resolve; native status kept");
     }
@@ -7053,19 +7378,19 @@ void stations_resolve() {
         station_layout::stack(true, cst, sizeof(ResolveVec{}.inline_) / kRecipeVecInline, &G.stack_layout);
     // The ingredient rows' "available" count (the same snapshot). Hooked on demand.
     if (g_api->side() == KILN_SIDE_CLIENT && feat("stations.stock_ui")) avail_resolve();
-    lock_resolve();  // GitHub #147, after G.pay may have resolved
+    lock_resolve();  // GitHub #147
     build_resolve();  // GitHub #132
     respec_resolve();  // GitHub #150
     gems_sources_resolve();  // GitHub #210
     altar_resolve();  // GitHub #211
-    G.fill_ok = G.read && feat("stations.fill") && E.tx_ok && sym("stations/AutoTransferRecipe", &G.fill) &&
-                sym("stations/FactoryInfoInvalidate", &G.invalidate) && E.setup_operator > 0 &&
+    G.fill_ok = G.read && feat("stations.fill") && E.tx_ok && gf::stations::autoTransferRecipe::is_resolved() &&
+                gf::stations::factoryInfoInvalidate::is_resolved() && E.setup_operator > 0 &&
                 E.setup_operator + 4 <= static_cast<int64_t>(kSetupBlock);
     station_layout::fill(G.fill_ok && E.op_layout_ok, cst, kSetupBlock, &G.fill_layout);
-    G.control = G.read && feat("stations.control") && (G.invalidate || sym("stations/FactoryInfoInvalidate", &G.invalidate));
+    G.control = G.read && feat("stations.control") && gf::stations::factoryInfoInvalidate::is_resolved();
     // GitHub #132 (0.2.0-dev.31.16): the per-ingredient transfer's own function, pinned by sigdb at the press's call
     // (@stations/AutoTransferAction.item: tx, list A, item, station, u16 amount, player)
-    G.fill_items_ok = G.fill_ok && feat("stations.fill_items") && sym("stations/AutoTransferItem", &G.fill_item);
+    G.fill_items_ok = G.fill_ok && feat("stations.fill_items") && gf::stations::autoTransferItem::is_resolved();
     // 0.2.0-dev.32.15: a fill's change list reads the op list; without its layout only the fills refuse (run_fill,
     // run_item_fill, t_fill_flags). fill_ok stays: crafting and lock sources build on it and read no op list.
     if (G.fill_ok && !E.op_layout_ok) lower("stations.fill", KILN_CAP_REASON_SYMBOL_MISSING, kNoOpLayout);
@@ -7077,10 +7402,10 @@ void stations_resolve() {
                        cst("stations/stack.size", &stack_size) && stack_item == 0x10 && stack_size == 24;
     }
     uintptr_t pay = 0, paid = 0;
-    G.craft_ok = G.outputs_ok && feat("stations.craft_sources") && sym("gems/PayMaterial", &G.pay) &&
-                 sym("stations/BaseStockForPlayer", &G.base_stock) && sym("rules/InventoryPay", &pay) &&
-                 sym("rules/RecipePaid", &paid) && call_matches(paid, pay) && E.get_component && E.job_storage &&
-                 E.component_map_find;
+    G.craft_ok = G.outputs_ok && feat("stations.craft_sources") && gf::gems::payMaterial::is_resolved() &&
+                 gf::stations::baseStockForPlayer::is_resolved() && (pay = gf::rules::inventoryPay::address()) != 0 &&
+                 sym("rules/RecipePaid", &paid) && call_matches(paid, pay) && gf::world::getComponent::is_resolved() &&
+                 gf::items::jobStorage::is_resolved() && gf::items::componentMapFind::is_resolved();
     station_layout::stock(G.craft_ok, cst, E.tx_size, &G.stock_layout);
     if (G.craft_ok) G.recipe_paid = paid;
     else if (feat("stations.craft_sources"))

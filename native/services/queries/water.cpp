@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder worldState (kiln.queries water: the game's in-water test (a read, since 0.2.0-dev.32.14) and its Add, Remove and ClearBox (the water writes, since 0.2.0-dev.32.17), all called between the server's updates on their own thread)
+// gate: raw-function reads non-function .rdata constant queries/WaterCellSize via api->symbol
 // kiln.queries water (services/kiln_queries.h "water", since 0.2.0-dev.32.14): whether a point is under the server's
 // water and how far the water reaches above it. The sites are Town Portals 2.0.4's (GreeneyeDS / Greeneye0, MIT;
 // src/portal_water.cpp; sigdb/symbols/server.d/queries-water.json): the GameServer's update, which reads the
@@ -21,7 +22,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "kiln_hook.hpp"
+#include "game_functions/queries.g.h"
 #include "internal.h"
 #include "seh.h"
 #include "water_core.h"
@@ -29,28 +30,25 @@
 namespace kq {
 namespace {
 
+namespace gf = kiln::gate::functions;
+
 #define KQW_STR(s) KilnStr{s, sizeof(s) - 1}
 constexpr char kWaterFeature[] = "queries.water";
 constexpr char kWriteFeature[] = "queries.water_write";
 
-using UpdateFn = void (*)(void* server, void* arg);
-
 // the update site both features rest on (queries/WaterServerUpdate, queries/water.server_sim)
-uintptr_t g_update_at = 0;
 int64_t g_sim_offset = -1;
-kiln::RawHook g_update;
 std::atomic<void*> g_server{nullptr};  // the GameServer whose update ran last; cleared when the server world stops
 std::atomic<unsigned long> g_update_thread{0};
 thread_local bool t_in_update = false;
 std::atomic<bool> g_told_thread{false};
 
 // the reader
-uintptr_t g_inside = 0;
 const char* g_off_why = nullptr;     // why it is off from the start (boot, on_ready)
 std::atomic<bool> g_on{false};       // latched off: never back on in this process
 
 // the writes
-uintptr_t g_add = 0, g_remove = 0, g_clear = 0, g_in_area = 0, g_cell_at = 0;
+uintptr_t g_cell_at = 0;
 int64_t g_origin = -1, g_origin_z = -1, g_size = -1, g_size_z = -1, g_add_added = -1;
 float g_cell = 0;
 const char* g_write_off_why = nullptr;
@@ -73,14 +71,14 @@ void write_off(const char* why) {
     report(kWriteFeature, KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, why);
 }
 
-// The GameServer's update: noted, then the game's own.
-void hk_update(void* server, void* arg) {
+// The GameServer's update: noted before and cleared after the game's own.
+void on_update_before(gf::queries::waterServerUpdate::BeforeEvent& ev) {
     g_update_thread.store(GetCurrentThreadId(), std::memory_order_relaxed);
-    g_server.store(server, std::memory_order_release);
+    g_server.store(ev.server, std::memory_order_release);
     t_in_update = true;
-    g_update.original<UpdateFn>()(server, arg);
-    t_in_update = false;
 }
+
+void on_update_after(gf::queries::waterServerUpdate::AfterEvent&) { t_in_update = false; }
 
 KilnResult refuse(KilnQueryWaterResult* out, KilnStr reason) {
     out->ok = 0;
@@ -116,7 +114,7 @@ Gate gate_world(const Clock& c, void** resource) {
 
 // The update site: the update's hook and the server's pointer to the simulation. False: *why says what is missing.
 bool resolve_update_site(const char** why) {
-    if (g_api->symbol(KQW_STR("queries/WaterServerUpdate"), &g_update_at) != KILN_OK || !g_update_at) {
+    if (!gf::queries::waterServerUpdate::is_resolved()) {
         *why = "the server update's symbol is missing";
     } else if (g_api->constant(KQW_STR("queries/water.server_sim"), &g_sim_offset) != KILN_OK || g_sim_offset <= 0 ||
                g_sim_offset > 0xffff) {  // kiln-game-value: not a game value: a bound on sigdb's queries/water.server_sim (a disp32 the update reads), Town Portals 2.0.4's sanity range
@@ -205,8 +203,12 @@ bool read_area(void* handle, WaterArea* area) {
 
 // InArea for an Add or a Remove: 1 inside, 0 outside, -1 faulted (*code).
 int in_area(void* handle, const int64_t* position, unsigned long* code) {
-    uint8_t inside = 0;
-    return seh_water(g_in_area, handle, position, &inside, code) ? inside != 0 : -1;
+    const auto res = gf::queries::waterInArea::call(g_owner, handle, position);
+    if (!res.ok()) {
+        *code = res.status == KILN_GF_ERR_FAULTED ? 0xC0000005ul : static_cast<unsigned long>(res.status);
+        return -1;
+    }
+    return res.value != 0 ? 1 : 0;
 }
 
 }  // namespace
@@ -219,15 +221,14 @@ void water_resolve() {
         g_off_why = "the feature did not resolve on this game build";
     } else if (!resolve_update_site(&site)) {
         g_off_why = "a symbol or constant of queries.water is missing";
-    } else if (g_api->symbol(KQW_STR("queries/WaterInside"), &g_inside) != KILN_OK || !g_inside) {
+    } else if (!gf::queries::waterInside::is_resolved()) {
         g_off_why = "a symbol of queries.water is missing";
     }
     if (g_off_why) logf(KILN_LOG_WARN, "queries: %s: water is unavailable", g_off_why);
 
     g_write_off_why = nullptr;
     g_write_on.store(false, std::memory_order_release);
-    uintptr_t* const symbols[] = {&g_add, &g_remove, &g_clear, &g_in_area, &g_cell_at};
-    const char* const symbol_names[] = {"queries/WaterAdd", "queries/WaterRemove", "queries/WaterClearBox", "queries/WaterInArea", "queries/WaterCellSize"};
+    g_cell_at = 0;
     int64_t* const offsets[] = {&g_origin, &g_origin_z, &g_size, &g_size_z, &g_add_added};
     const char* const offset_names[] = {"queries/water.origin", "queries/water.origin_z", "queries/water.size", "queries/water.size_z", "queries/water.add_added"};
     if (!g_api->feature || !g_api->feature(KQW_STR(kWriteFeature))) {
@@ -235,9 +236,10 @@ void water_resolve() {
     } else if (!resolve_update_site(&site)) {
         g_write_off_why = site;
     } else {
-        for (size_t i = 0; i < sizeof symbols / sizeof *symbols && !g_write_off_why; ++i)
-            if (g_api->symbol(KilnStr{symbol_names[i], std::strlen(symbol_names[i])}, symbols[i]) != KILN_OK || !*symbols[i])
-                g_write_off_why = "a symbol of queries.water_write is missing";
+        if (!gf::queries::waterAdd::is_resolved() || !gf::queries::waterRemove::is_resolved() ||
+            !gf::queries::waterClearBox::is_resolved() || !gf::queries::waterInArea::is_resolved() ||
+            g_api->symbol(KQW_STR("queries/WaterCellSize"), &g_cell_at) != KILN_OK || !g_cell_at)
+            g_write_off_why = "a symbol of queries.water_write is missing";
         for (size_t i = 0; i < sizeof offsets / sizeof *offsets && !g_write_off_why; ++i)
             if (!sim_offset(offset_names[i], offsets[i])) g_write_off_why = "a constant of queries.water_write is missing or not an offset";
         // Add's Result: the error byte first and the units added at add_added, inside the scratch Kiln hands it
@@ -251,13 +253,22 @@ void water_resolve() {
 // question is "WorldNotReady" and a write NOT_READY.
 void water_ready() {
     if (g_off_why && g_write_off_why) return;
-    if (!g_update.install(g_api, g_owner, g_update_at, reinterpret_cast<void*>(&hk_update), "queries/WaterServerUpdate")) {
+    gf::Subscription after_sub =
+        gf::queries::waterServerUpdate::after(g_owner, &on_update_after, 0, 0, "queries/WaterServerUpdate.after");
+    gf::Subscription before_sub =
+        after_sub ? gf::queries::waterServerUpdate::before(g_owner, &on_update_before, 0, 0, "queries/WaterServerUpdate")
+                  : gf::Subscription{};
+    if (!after_sub || !before_sub) {
+        const KilnResult rc = !after_sub ? after_sub.status() : before_sub.status();
+        after_sub.reset();
         const char* why = "the server update's hook did not go in";
-        logf(KILN_LOG_ERROR, "queries: queries/WaterServerUpdate: %s; water is unavailable", g_update.error() ? g_update.error() : "not hooked");
+        logf(KILN_LOG_ERROR, "queries: queries/WaterServerUpdate: refused (%d); water is unavailable", static_cast<int>(rc));
         if (!g_off_why) report(kWaterFeature, KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, why), g_off_why = why;
         if (!g_write_off_why) report(kWriteFeature, KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, why), g_write_off_why = why;
         return;
     }
+    (void)after_sub.detach();
+    (void)before_sub.detach();
     if (!g_off_why) {
         g_on.store(true, std::memory_order_release);
         logf(KILN_LOG_INFO, "queries: water on (the server's simulation at +0x%llx; read between its updates, on their thread)",
@@ -306,8 +317,12 @@ KilnResult KILN_CALL t_water(KilnOwner owner, const KilnQueryWaterRequest* req, 
     unsigned long code = 0;
     const WaterLevel level = water_level(req->max_rise, [&](double rise) -> int {
         const int64_t position[3] = {x, water_fixed(req->at.y + rise), z};
-        uint8_t inside = 0;
-        return seh_water(g_inside, resource, position, &inside, &code) ? inside != 0 : -1;
+        const auto res = gf::queries::waterInside::call(g_owner, resource, position);
+        if (!res.ok()) {
+            code = res.status == KILN_GF_ERR_FAULTED ? 0xC0000005ul : static_cast<unsigned long>(res.status);
+            return -1;
+        }
+        return res.value != 0 ? 1 : 0;
     });
     if (level.fault) {
         char why[96];
@@ -333,9 +348,11 @@ KilnResult KILN_CALL t_water_add(KilnOwner owner, const KilnQueryWaterWriteReque
     if (inside < 0) return write_fault(out, owner, "the game's water area test faulted", code);
     if (!inside) return write_status(out, KILN_QUERY_WATER_WRITE_OUTSIDE);
     alignas(16) unsigned char result[kWaterAddResultBytes] = {};
-    if (!seh_water_add(g_add, handle, position, req->units, static_cast<float>(req->radius),
-                       (req->flags & KILN_QUERY_WATER_F_SPHERE) ? 1 : 0, result, &code))
-        return write_fault(out, owner, "the game's water Add faulted", code);
+    if (const auto res = gf::queries::waterAdd::call(g_owner, result, handle, position, req->units, static_cast<float>(req->radius),
+                                                     (req->flags & KILN_QUERY_WATER_F_SPHERE) ? uint8_t{1} : uint8_t{0});
+        !res.ok())
+        return write_fault(out, owner, "the game's water Add faulted",
+                           res.status == KILN_GF_ERR_FAULTED ? 0xC0000005ul : static_cast<unsigned long>(res.status));
     int32_t added = 0;
     std::memcpy(&added, result + g_add_added, sizeof added);
     const uint32_t status = water_add_status(result[0]);
@@ -354,10 +371,11 @@ KilnResult KILN_CALL t_water_remove(KilnOwner owner, const KilnQueryWaterWriteRe
     const int inside = in_area(handle, position, &code);
     if (inside < 0) return write_fault(out, owner, "the game's water area test faulted", code);
     if (!inside) return write_status(out, KILN_QUERY_WATER_WRITE_OUTSIDE);
-    uint32_t removed = 0;
-    if (!seh_water_remove(g_remove, handle, position, req->units, static_cast<float>(req->radius), &removed, &code))
-        return write_fault(out, owner, "the game's water Remove faulted", code);
-    out->units = removed;
+    const auto res = gf::queries::waterRemove::call(g_owner, handle, position, req->units, static_cast<float>(req->radius));
+    if (!res.ok())
+        return write_fault(out, owner, "the game's water Remove faulted",
+                           res.status == KILN_GF_ERR_FAULTED ? 0xC0000005ul : static_cast<unsigned long>(res.status));
+    out->units = res.value;
     return write_status(out, KILN_QUERY_WATER_WRITE_DONE);
 }
 
@@ -370,8 +388,9 @@ KilnResult KILN_CALL t_water_clear_box(KilnOwner owner, const KilnQueryWaterBoxR
     if (!water_area_ok(area)) return write_status(out, KILN_QUERY_WATER_WRITE_NOT_READY);  // no area yet
     WaterClamp clamp{};
     if (!water_clamp_box(area, req->min, req->max, &clamp)) return write_status(out, KILN_QUERY_WATER_WRITE_OUTSIDE);
-    unsigned long code = 0;
-    if (!seh_water_clear(g_clear, handle, clamp.box, &code)) return write_fault(out, owner, "the game's water ClearBox faulted", code);
+    if (const auto res = gf::queries::waterClearBox::call(g_owner, handle, clamp.box); !res.ok())
+        return write_fault(out, owner, "the game's water ClearBox faulted",
+                           res.status == KILN_GF_ERR_FAULTED ? 0xC0000005ul : static_cast<unsigned long>(res.status));
     out->min = clamp.min;
     out->max = clamp.max;
     return write_status(out, KILN_QUERY_WATER_WRITE_DONE);

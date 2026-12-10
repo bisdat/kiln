@@ -31,11 +31,16 @@
 
 #include "creative.h"
 #include "fall_math.h"
-#include "kiln_hook.hpp"
-#include "safetyhook.hpp"  // safetyhook::Context: the mid handlers' register view
+#include "game_functions/rules.g.h"
+#include "game_functions/world.g.h"
 
 namespace kiln_rules_falls {
 namespace {
+
+namespace gf = kiln::gate::functions;
+using GliderTap = gf::rules::playerCanTriggerGlider::tap_gliderAllowed;
+using FallLimitTap = gf::rules::gravityApplyVelocityActor::tap_fallLimit;
+using GlideGravTap = gf::rules::gravityApplyVelocityActor::tap_glideGravity;
 
 const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
@@ -49,10 +54,6 @@ void logf(int level, const char* fmt, ...) {
     if (n > 0) kiln_rules_bridge::log(level, b);
 }
 
-bool sym(const char* name, uintptr_t* out) {
-    *out = 0;
-    return g_api->symbol(KilnStr{name, std::strlen(name)}, out) == KILN_OK && *out;
-}
 bool cst(const char* name, int64_t* out) { return g_api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK; }
 bool feat(const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); }
 
@@ -67,12 +68,15 @@ struct Late {
     const char* name;  // for the log and status
     const char* site_name;
     uintptr_t site = 0;
-    kiln::MidHook2 hook;
-    void (*handler)(safetyhook::Context&) = nullptr;
     std::atomic<bool> ready{false}, tried{false}, active{false};
 };
 Late g_glider{"no glider", "rules/GliderAllowed"};
 Late g_fall{"fall speed", "rules/FallLimit"};
+struct Subs {
+    gf::Subscription glider;
+    gf::Subscription fall;
+};
+Subs& g_subs = *new Subs();
 std::atomic<bool> g_world{false};
 
 struct Stats {
@@ -80,57 +84,60 @@ struct Stats {
 } S;
 std::atomic<bool> g_told_glider{false}, g_told_fall{false};
 
-void* slot(const safetyhook::Context& c, int64_t disp) { return *reinterpret_cast<void* const*>(c.rbp + static_cast<int8_t>(disp)); }
+void* slot(void* rbp, int64_t disp) {
+    return *reinterpret_cast<void* const*>(reinterpret_cast<uintptr_t>(rbp) + static_cast<int8_t>(disp));
+}
 
 // player_can_trigger_glider, where its answer is in cl: rbx = the ProgramContext.
-void glider_body(safetyhook::Context& c) {
+void glider_body(GliderTap::ModifyEvent& ev) {
     if (!kiln_rules_bridge::any_no_glider()) return;  // no snapshot carries the rule now
-    if ((c.rcx & 0xff) == 0) return;  // kiln-game-value: not a game value: cl, the low byte of rcx (the game already says no)
+    if (ev.canTrigger == 0) return;  // kiln-game-value: not a game value: cl, the low byte of rcx (the game already says no)
     KilnRulesPlayer r;
-    if (!kiln_rules_bridge::program_rules(reinterpret_cast<void*>(c.rbx), &r) || !(r.flags & KILN_RULES_NO_GLIDER)) return;
-    c.rcx &= ~uintptr_t{0xff};  // kiln-game-value: not a game value: cl = 0, "may not open the glider"
+    if (!kiln_rules_bridge::program_rules(ev.programCtx, &r) || !(r.flags & KILN_RULES_NO_GLIDER)) return;
+    ev.canTrigger = 0;  // kiln-game-value: not a game value: cl = 0, "may not open the glider"
     S.blocked.fetch_add(1, std::memory_order_relaxed);
     if (!g_told_glider.exchange(true)) logf(KILN_LOG_INFO, "no glider: first step a player's glider was kept closed");
 }
 
 // gravity_apply_velocity_actor at its top falling speed: xmm6 = that speed (positive), rdi = the ProgramContext.
-void limit_body(safetyhook::Context& c) {
+void limit_body(FallLimitTap::ModifyEvent& ev) {
     if (!kiln_rules_bridge::any_fall_speed()) return;
-    void* actor = slot(c, L.actor);
+    void* actor = slot(ev.frameBase, L.actor);
     if (!actor || kiln_rules_bridge::actor_gliding(actor)) return;  // a glider's sink is GlideSink's
     KilnRulesPlayer r;
-    if (!kiln_rules_bridge::program_rules(reinterpret_cast<void*>(c.rdi), &r)) return;
-    float top = c.xmm6.f32[0];
+    if (!kiln_rules_bridge::program_rules(ev.programCtx, &r)) return;
+    float top = ev.topFallSpeed;
     if (!kiln_fall::limit(r.fall_speed, &top)) return;
-    c.xmm6.f32[0] = top;
+    ev.topFallSpeed = top;
     S.falls.fetch_add(1, std::memory_order_relaxed);
     if (!g_told_fall.exchange(true))
         logf(KILN_LOG_INFO, "fall speed: first step a player fell at x%.3g of the game's speed", static_cast<double>(r.fall_speed));
 }
 
-void hk_glider(safetyhook::Context& c) {
+void hk_glider(GliderTap::ModifyEvent& ev) {
     __try {
-        glider_body(c);
+        glider_body(ev);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         S.faults.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
-void hk_limit(safetyhook::Context& c) {
+void hk_limit(FallLimitTap::ModifyEvent& ev) {
     __try {
-        limit_body(c);
+        limit_body(ev);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         S.faults.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
 // Places one late hook when its rule is in some snapshot: 1 placed, -1 failed (it stays off), 0 nothing to do.
-int place(Late& h, bool wanted) {
+template <typename Tap, typename Handler>
+int place(Late& h, gf::Subscription& sub, bool wanted, Handler&& fn) {
     // tried once, by whichever world's tick asks first (the server world's, or a joined game's client world's)
     if (!h.ready.load(std::memory_order_relaxed) || !wanted || h.tried.exchange(true)) return 0;
     const auto rva = static_cast<unsigned long long>(h.site - reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
-    h.hook.install(g_api, g_owner, h.site, h.handler, h.site_name);
-    if (!h.hook) {
+    sub = Tap::modify(g_owner, std::forward<Handler>(fn), 0, 0, h.site_name);
+    if (!sub) {
         logf(KILN_LOG_ERROR, "%s: hooking %s at rva 0x%llx failed; the rule stays off", h.name, h.site_name, rva);
         return -1;
     }
@@ -143,42 +150,43 @@ int place(Late& h, bool wanted) {
 
 // gravity_apply_velocity_actor's falling gravity, for an actor that is not gliding (rules.cpp's gravity hook calls this
 // inside its own guard): xmm6 = the gravity the game picked, rdi = the ProgramContext.
-void gravity(safetyhook::Context& c) {
+void gravity(GlideGravTap::ModifyEvent& ev) {
     if (!g_fall.active.load(std::memory_order_relaxed) || !kiln_rules_bridge::any_fall_speed()) return;
-    void* actor = slot(c, L.actor);
+    void* actor = slot(ev.frameBase, L.actor);
     if (!actor || kiln_rules_bridge::actor_gliding(actor)) return;  // the caller checks too: a glider's sink stays GlideSink's
-    const auto* v = static_cast<const uint8_t*>(slot(c, L.velocity));
+    const auto* v = static_cast<const uint8_t*>(slot(ev.frameBase, L.velocity));
     if (!v) return;
     KilnRulesPlayer r;
-    if (!kiln_rules_bridge::program_rules(reinterpret_cast<void*>(c.rdi), &r)) return;
-    float vy = 0.0f, g = c.xmm6.f32[0];
+    if (!kiln_rules_bridge::program_rules(ev.programCtx, &r)) return;
+    float vy = 0.0f, g = ev.gravity;
     std::memcpy(&vy, v + L.velocity_y, sizeof vy);
-    if (kiln_fall::gravity(vy, r.fall_speed, &g)) c.xmm6.f32[0] = g;
+    if (kiln_fall::gravity(vy, r.fall_speed, &g)) ev.gravity = g;
 }
 
 uint32_t install(const KilnApi* api, KilnOwner owner, bool glide, std::string& off) {
     g_api = api;
     g_owner = owner;
+    if (!gf::bound() && api) gf::bind_from(api);
     uint32_t bits = 0;
     auto note = [&off](const std::string& s) { off += (off.empty() ? "" : ", ") + s; };
+    g_subs.glider.reset();
+    g_subs.fall.reset();
     for (Late* h : {&g_glider, &g_fall}) {
         h->ready.store(false);
         h->tried.store(false);
         h->active.store(false);
-        h->hook = {};
+        h->site = 0;
     }
-    uintptr_t entity = 0;
-    if (feat("rules.no_glider") && sym("rules/GliderAllowed", &g_glider.site) && sym("rules/CurrentEntityId", &entity)) {
-        g_glider.handler = &hk_glider;
+    const bool has_entity = gf::world::currentEntityId::is_resolved();
+    if (feat("rules.no_glider") && (g_glider.site = GliderTap::address()) != 0 && has_entity) {
         g_glider.ready.store(true);
         bits |= KILN_RULES_HOOK_NO_GLIDER;
     } else {
         note("no glider (rules.no_glider)");
     }
     // the falling gravity rides on the glider's gravity hook: without it the top speed alone would change the fall's shape
-    if (glide && feat("rules.fall_speed") && sym("rules/FallLimit", &g_fall.site) && sym("rules/CurrentEntityId", &entity) &&
+    if (glide && feat("rules.fall_speed") && (g_fall.site = FallLimitTap::address()) != 0 && has_entity &&
         cst("rules/grav.actor", &L.actor) && cst("rules/grav.velocity", &L.velocity) && cst("rules/velocity.y", &L.velocity_y)) {
-        g_fall.handler = &hk_limit;
         g_fall.ready.store(true);
         bits |= KILN_RULES_HOOK_FALL_SPEED;
     } else {
@@ -195,8 +203,10 @@ void world_started() { g_world.store(true, std::memory_order_relaxed); }
 uint32_t tick() {
     if (!g_world.load(std::memory_order_relaxed)) return 0;
     uint32_t failed = 0;
-    if (place(g_glider, kiln_rules_bridge::any_no_glider()) < 0) failed |= KILN_RULES_HOOK_NO_GLIDER;
-    if (place(g_fall, kiln_rules_bridge::any_fall_speed()) < 0) failed |= KILN_RULES_HOOK_FALL_SPEED;
+    if (place<GliderTap>(g_glider, g_subs.glider, kiln_rules_bridge::any_no_glider(), &hk_glider) < 0)
+        failed |= KILN_RULES_HOOK_NO_GLIDER;
+    if (place<FallLimitTap>(g_fall, g_subs.fall, kiln_rules_bridge::any_fall_speed(), &hk_limit) < 0)
+        failed |= KILN_RULES_HOOK_FALL_SPEED;
     return failed;
 }
 

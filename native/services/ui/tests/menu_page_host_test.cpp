@@ -9,10 +9,12 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
 
+#include "services/game_functions_core.h"
 #include "../menu_page.cpp"
 
 namespace kui {
@@ -78,6 +80,11 @@ static constexpr uintptr_t kCreditsRet = 0x140c6aac5, kEndCreditsRet = 0x140bd15
 static std::set<std::string> g_features;
 static std::map<std::string, uintptr_t> g_symbols;
 static std::map<std::string, int64_t> g_constants;
+static int g_gf_installs = 0;
+static uintptr_t g_gf_fail_target = 0;
+static std::unique_ptr<kiln::gate::GameFunctionsCore> g_gf_core;
+static kiln::gate::functions::ScopedFake g_credits_fake;
+
 static std::string str(KilnStr s) { return std::string(s.ptr, s.len); }
 static bool KILN_CALL api_feature(KilnStr n) { return g_features.count(str(n)) > 0; }
 static KilnResult KILN_CALL api_symbol(KilnStr n, uintptr_t* out) {
@@ -91,6 +98,61 @@ static KilnResult KILN_CALL api_constant(KilnStr n, int64_t* out) {
     if (it == g_constants.end()) return KILN_ERR_NOT_FOUND;
     *out = it->second;
     return KILN_OK;
+}
+static const void* KILN_CALL api_service(KilnStr n, uint32_t) {
+    if (str(n) == KILN_GATE_FUNCTIONS_SERVICE && g_gf_core) return g_gf_core->table();
+    return nullptr;
+}
+
+static void rebuild_gf() {
+    kui::page_reset_for_tests();
+    g_credits_fake.reset();
+    g_gf_core.reset();
+    kiln::gate::GameFunctionsEnv env{};
+    env.side = KILN_SIDE_CLIENT;
+    env.resolve_symbol = [](void*, std::string_view name, uintptr_t* out) -> bool {
+        auto it = g_symbols.find(std::string(name));
+        if (it == g_symbols.end() || !it->second) return false;
+        *out = it->second;
+        return true;
+    };
+    env.feature_on = [](void*, std::string_view name) -> bool {
+        return g_features.count(std::string(name)) > 0;
+    };
+    env.owner_alive = [](void*, KilnOwner) -> bool { return true; };
+    env.owner_name = [](void*, KilnOwner) -> std::string { return "kiln.ui"; };
+    env.owner_is_advanced_mod = [](void*, KilnOwner) -> bool { return false; };
+    env.install_entry_hook = [](void*, uint32_t, uintptr_t target, uint32_t, uint32_t, bool, KilnTypedFn, void*,
+                                KilnHandle* out) -> KilnResult {
+        if (g_gf_fail_target && target == g_gf_fail_target) return KILN_ERR_INTERNAL;
+        ++g_gf_installs;
+        if (out) *out = static_cast<KilnHandle>(100 + g_gf_installs);
+        return KILN_OK;
+    };
+    env.call_with_frame = [](void*, uintptr_t target, KilnCallFrame* frame, uint32_t) -> bool {
+        try {
+            if (target == reinterpret_cast<uintptr_t>(&fake_goto)) {
+                fake_goto(static_cast<uintptr_t>(frame->gpr[0]), static_cast<int32_t>(frame->gpr[1]));
+                return true;
+            }
+            if (target == reinterpret_cast<uintptr_t>(&fake_play_sound)) {
+                fake_play_sound(static_cast<uintptr_t>(frame->gpr[0]), reinterpret_cast<const void*>(frame->gpr[1]));
+                return true;
+            }
+            return false;
+        } catch (...) {
+            return false;
+        }
+    };
+    g_gf_core = std::make_unique<kiln::gate::GameFunctionsCore>(env);
+    kiln::gate::functions::bind(g_gf_core->table());
+    g_credits_fake = kiln::gate::functions::ui::preGameCredits::set_fake(g_gf_core->table(), []() -> bool {
+        return fake_credits();
+    });
+}
+
+static bool invoke_credits(uintptr_t caller) {
+    return kiln::gate::functions::ui::preGameCredits::invoke_for_test(g_gf_core->table(), caller).value;
 }
 
 static void sigdb_26430625() {
@@ -121,9 +183,8 @@ static bool g_credits_hook_ran = false, g_credits_hook_result = false;
 static void ui_frame(bool main_menu_draws_entries = true) {
     g_credits_hook_ran = false;
     if (page_field() == 6) {
-        kiln::test::caller = kCreditsRet;
         g_credits_hook_ran = true;
-        g_credits_hook_result = kui::hk_credits();
+        g_credits_hook_result = invoke_credits(kCreditsRet);
         if (!g_credits_hook_result) fake_goto(reinterpret_cast<uintptr_t>(g_pregame), 3);
     } else if (page_field() == 3 && main_menu_draws_entries) {
         kui::page_main_menu_drawn(entry_state());
@@ -133,7 +194,7 @@ static void ui_frame(bool main_menu_draws_entries = true) {
 }
 
 static void fresh(bool host = true) {
-    kui::page_reset_for_tests();
+    rebuild_gf();
     kui::g_menu_open = false;
     std::memset(g_pregame, 0, sizeof g_pregame);
     page_field() = 3;
@@ -159,9 +220,11 @@ static KilnUiMenuPage state() {
 
 int main() {
     KilnApi api{};
+    api.size = sizeof api;
     api.feature = &api_feature;
     api.symbol = &api_symbol;
     api.constant = &api_constant;
+    api.service = &api_service;
     kui::g_api = &api;
     // UiApp -> ctx -> config: the cancel sound's first 8 bytes are a marker
     *reinterpret_cast<uintptr_t*>(g_ctx + 0xc8) = reinterpret_cast<uintptr_t>(g_config);
@@ -173,10 +236,10 @@ int main() {
     g_features.clear();
     g_symbols.clear();
     g_constants.clear();
-    kui::page_reset_for_tests();
-    const int installs = kiln::test::installs;
+    rebuild_gf();
+    const int installs = g_gf_installs;
     CHECK(!kui::page_install(true));
-    CHECK(kiln::test::installs == installs);
+    CHECK(g_gf_installs == installs);
     kui::page_host(1);
     CHECK(!kui::page_usable());
     CHECK(!kui::page_open_from_entry(entry_state()));
@@ -193,15 +256,19 @@ int main() {
     // one symbol missing is the same
     sigdb_26430625();
     g_symbols.erase("ui/PreGameCreditsRet");
+    rebuild_gf();
     CHECK(!kui::page_install(true));
     sigdb_26430625();
+    rebuild_gf();
     CHECK(!kui::page_install(false));  // no main-menu entry hook: nothing to open the page with
-    // the hook refused by kiln.hooks
-    kiln::test::fail_target = reinterpret_cast<uintptr_t>(&fake_credits);
+    // the hook refused by kiln.gate.functions
+    g_gf_fail_target = reinterpret_cast<uintptr_t>(&fake_credits);
+    rebuild_gf();
     CHECK(!kui::page_install(true));
-    kiln::test::fail_target = 0;
+    g_gf_fail_target = 0;
     // implausible constants
     g_constants["ui/pregame.page_credits"] = 3;
+    rebuild_gf();
     CHECK(!kui::page_install(true));
     sigdb_26430625();
 
@@ -238,12 +305,10 @@ int main() {
         CHECK(g_credits_hook_result && g_credits_calls == 0);
     }
     // other callers pass through while the page shows: the end-game credits, a mod calling it, no caller at all
-    kiln::test::caller = kEndCreditsRet;
     g_credits_result = false;
-    CHECK(!kui::hk_credits() && g_credits_calls == 1);
+    CHECK(!invoke_credits(kEndCreditsRet) && g_credits_calls == 1);
     g_credits_result = true;
-    kiln::test::caller = 0;
-    CHECK(kui::hk_credits() && g_credits_calls == 2);
+    CHECK(invoke_credits(0) && g_credits_calls == 2);
     // the window grows to 3440x1440: the rectangle follows (canvas 2580x1080 units at 1.333 px/unit)
     set_metrics(2580, 1080, 0, 0, 3440, 1440, 1440.0f / 1080.0f);
     ui_frame();
@@ -400,6 +465,10 @@ int main() {
     char line[256];
     kui::page_status_line(line, sizeof line);
     CHECK(std::strstr(line, "main-menu page on") != nullptr);
+
+    kui::page_reset_for_tests();
+    g_credits_fake.reset();
+    g_gf_core.reset();
 
     std::printf("menu_page: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;

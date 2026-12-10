@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// gate: binder visuals (kiln.visuals v1 plugin entry, sigdb + kiln.types resolution, SafetyHook attachment, and owner cleanup)
+// gate: binder visuals (kiln.visuals v1 plugin entry, sigdb + kiln.types resolution, kiln.gate.functions subscriptions, and owner cleanup)
 #include <windows.h>
 
 #include <cstdarg>
@@ -9,9 +9,10 @@
 
 #include "kiln_api.h"
 #include "kiln_game_enum.hpp"
-#include "kiln_hook.hpp"
 #include "../owner_retire.h"
-#include "safetyhook.hpp"
+#include "game_functions/content.g.h"
+#include "game_functions/visuals.g.h"
+#include "game_functions/world.g.h"
 #include "services/kiln_caps.h"
 #include "services/kiln_types.h"
 #include "services/kiln_visuals.h"
@@ -21,6 +22,8 @@
 
 namespace {
 
+namespace gf = kiln::gate::functions;
+
 const KilnApi*     g_api = nullptr;
 KilnOwner          g_owner = 0;
 const KilnCapsApi* g_caps = nullptr;
@@ -29,11 +32,16 @@ const KilnCapsApi* g_caps = nullptr;
 kvis::Store&        g_store = *new kvis::Store();
 kvis::VisualLayout  g_layout;
 
-kvis::seh::CurrentEntityIdFn  g_fn_current_entity_id = nullptr;
-kvis::seh::ItemRegistryFindFn g_fn_item_registry_find = nullptr;
-
-kiln::RawHook  g_hk_equipment;
-kiln::MidHook2 g_hk_glider;
+constexpr uintptr_t kMinUserAddr = 0x10000; // kiln-game-value: not a game value: Win64 null-guard page floor
+constexpr size_t    kEqStackCap = 16;
+struct EquipmentFrame {
+    void*                  out_slots = nullptr;
+    void*                  params = nullptr;
+    uintptr_t              caller = 0;
+    kvis::EquipmentPending pending{};
+};
+thread_local EquipmentFrame t_eq_stack[kEqStackCap]{};
+thread_local size_t         t_eq_depth = 0;
 
 KilnStr ks(const char* s) { return KilnStr{s, s ? std::strlen(s) : 0}; }
 
@@ -50,11 +58,6 @@ void logf(int level, const char* fmt, ...) {
 void report_cap(const char* name, uint32_t state, uint32_t reason, const char* text) {
     if (!g_caps || !g_caps->report) return;
     g_caps->report(g_owner, ks(name), state, reason, ks(text));
-}
-
-bool sym(const char* name, uintptr_t* out) {
-    *out = 0;
-    return g_api && g_api->symbol && g_api->symbol(ks(name), out) == KILN_OK && *out != 0;
 }
 
 bool cst(const char* name, uint32_t* out) {
@@ -127,11 +130,26 @@ bool mem_copy_out(uintptr_t addr, const void* src, size_t n, void*) {
 }
 
 bool mem_current_entity_id(const void* ctx, uint32_t* out_id, void*) {
-    return kvis::seh::current_entity_id(g_fn_current_entity_id, ctx, out_id);
+    if (reinterpret_cast<uintptr_t>(ctx) < kMinUserAddr || !out_id) return false;
+    uint32_t id = 0;
+    const auto r = gf::world::currentEntityId::call(g_owner, const_cast<void*>(ctx), &id);
+    if (!r.ok()) {
+        *out_id = 0;
+        return false;
+    }
+    *out_id = id;
+    return true;
 }
 
 bool mem_item_registry_find(uint32_t item_id, const void* registry, const void** out_info, void*) {
-    return kvis::seh::item_registry_find(g_fn_item_registry_find, item_id, registry, out_info);
+    if (reinterpret_cast<uintptr_t>(registry) < kMinUserAddr || !out_info || item_id == 0) return false;
+    const auto r = gf::content::itemRegistryFind::call(g_owner, item_id, const_cast<void*>(registry));
+    if (!r.ok()) {
+        *out_info = nullptr;
+        return false;
+    }
+    *out_info = r.value;
+    return true;
 }
 
 const kvis::VisualMemOps kLiveMemOps{
@@ -142,20 +160,33 @@ const kvis::VisualMemOps kLiveMemOps{
     nullptr,
 };
 
-void call_orig_equipment_visuals(void* out_slots, uint32_t* in_out_hide_mask, uint32_t* opt_out_blend_mask,
-                                 const void* params, void*) {
-    g_hk_equipment.call<void>(out_slots, in_out_hide_mask, opt_out_blend_mask, params);
+void on_equipment_before(gf::visuals::resolveEquipmentVisuals::BeforeEvent& ev) {
+    if (t_eq_depth >= kEqStackCap) return;
+    kvis::EquipmentPending pending{};
+    if (g_store.prepare_equipment_visuals(
+            g_layout, kLiveMemOps, ev.outSlots, static_cast<uint32_t*>(ev.inOutHideMask),
+            static_cast<uint32_t*>(ev.optOutBlendMask), ev.params, &pending) &&
+        pending.active) {
+        t_eq_stack[t_eq_depth++] = EquipmentFrame{ev.outSlots, ev.params, ev.caller(), pending};
+    }
 }
 
-void __fastcall hook_resolve_equipment_visuals(void* out_slots, uint32_t* in_out_hide_mask,
-                                               uint32_t* opt_out_blend_mask, const void* params) {
-    g_store.apply_equipment_visuals(g_layout, kLiveMemOps, out_slots, in_out_hide_mask, opt_out_blend_mask,
-                                    params, &call_orig_equipment_visuals, nullptr);
+void on_equipment_after(gf::visuals::resolveEquipmentVisuals::AfterEvent& ev) {
+    if (t_eq_depth == 0) return;
+    const EquipmentFrame& top = t_eq_stack[t_eq_depth - 1];
+    if (top.out_slots != ev.outSlots || top.params != ev.params || top.caller != ev.caller()) return;
+    const kvis::EquipmentPending pending = top.pending;
+    t_eq_stack[--t_eq_depth] = EquipmentFrame{};
+    if (!pending.active || ev.cancelled()) return;
+    g_store.finish_equipment_visuals(
+        g_layout, kLiveMemOps, ev.outSlots, static_cast<uint32_t*>(ev.inOutHideMask),
+        static_cast<uint32_t*>(ev.optOutBlendMask), ev.params, pending);
 }
 
-void hook_resolve_spawn_entity_mid(safetyhook::Context& regs) {
-    g_store.apply_glider_spawn(g_layout, kLiveMemOps, static_cast<uintptr_t>(regs.rsi),
-                               reinterpret_cast<uintptr_t*>(&regs.rax));
+void on_resolve_spawn_entity_mid(gf::visuals::resolveSpawnEntity::tap_resolveMid::ModifyEvent& ev) {
+    uintptr_t item_info = reinterpret_cast<uintptr_t>(ev.itemInfo);
+    g_store.apply_glider_spawn(g_layout, kLiveMemOps, reinterpret_cast<uintptr_t>(ev.iter), &item_info);
+    ev.itemInfo = reinterpret_cast<void*>(item_info);
 }
 
 void KILN_CALL owner_retiring(KilnOwner owner, void*) {
@@ -208,11 +239,8 @@ void KILN_CALL on_ready(void*) {
     g_caps = static_cast<const KilnCapsApi*>(g_api->service(ks(KILN_CAPS_SERVICE), KILN_CAPS_VERSION));
     const KilnTypesApi* types = kiln::game_enum::types(g_api);
 
-    uintptr_t cur_ent_addr = 0;
-    uintptr_t item_find_addr = 0;
-    const bool have_common_syms = sym("world/CurrentEntityId", &cur_ent_addr) && sym("items/ItemRegistryFind", &item_find_addr);
-    g_fn_current_entity_id = reinterpret_cast<kvis::seh::CurrentEntityIdFn>(cur_ent_addr);
-    g_fn_item_registry_find = reinterpret_cast<kvis::seh::ItemRegistryFindFn>(item_find_addr);
+    const bool have_common_syms =
+        gf::world::currentEntityId::is_resolved() && gf::content::itemRegistryFind::is_resolved();
 
     uint32_t sig_slot = 0, sig_hide = 0, sig_blend = 0, sig_placed = 0;
     const bool have_eq_item_csts =
@@ -318,26 +346,33 @@ void KILN_CALL on_ready(void*) {
 
     // 1. visuals.equipment
     if (feat("visuals.equipment") && !kiln_caps_held(g_caps, ks("visuals.equipment"))) {
-        uintptr_t eq_addr = 0;
         if (!have_common_syms || !eq_item_offsets_ok || !slot_layout_ok || !eq_enums_ok ||
-            !sym("visuals/ResolveEquipmentVisuals", &eq_addr)) {
+            !gf::visuals::resolveEquipmentVisuals::is_resolved()) {
             report_cap("visuals.equipment", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED,
                        "missing symbols or ItemInfo/ItemInstanceInfo/VisualEquippedItems reflection");
             detail += "eq:layout/sym missing; ";
         } else {
             g_layout.equipment_valid = true;
-            g_hk_equipment = kiln::RawHook::create(
-                g_api, g_owner, eq_addr, reinterpret_cast<void*>(&hook_resolve_equipment_visuals),
-                "visuals/ResolveEquipmentVisuals");
-            if (g_hk_equipment) {
+            // Subscribe after before before so an in-flight call can never leave t_eq_stack unmatched
+            // (and partial-failure rollback unsubscribes before before after).
+            auto sub_after = gf::visuals::resolveEquipmentVisuals::after(
+                g_owner, &on_equipment_after, 0, 0, "visuals/ResolveEquipmentVisuals");
+            auto sub_before =
+                sub_after ? gf::visuals::resolveEquipmentVisuals::before(
+                                g_owner, &on_equipment_before, 0, 0, "visuals/ResolveEquipmentVisuals")
+                          : gf::Subscription{};
+            if (sub_after && sub_before) {
+                sub_after.detach();
+                sub_before.detach();
                 eq_installed = true;
                 logf(KILN_LOG_INFO, "visuals: hooked ResolveEquipmentVisuals at 0x%llx",
-                     static_cast<unsigned long long>(eq_addr));
+                     static_cast<unsigned long long>(gf::visuals::resolveEquipmentVisuals::address()));
             } else {
                 g_layout.equipment_valid = false;
-                const char* err = g_hk_equipment.error() ? g_hk_equipment.error() : "hook failed";
-                report_cap("visuals.equipment", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, err);
-                logf(KILN_LOG_WARN, "visuals: ResolveEquipmentVisuals hook failed (%s)", err);
+                const KilnResult rc = !sub_after ? sub_after.status() : sub_before.status();
+                const std::string err = "hook failed (rc=" + std::to_string(rc) + ")";
+                report_cap("visuals.equipment", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, err.c_str());
+                logf(KILN_LOG_WARN, "visuals: ResolveEquipmentVisuals hook failed (%s)", err.c_str());
                 detail += "eq:hook failed; ";
             }
         }
@@ -347,31 +382,25 @@ void KILN_CALL on_ready(void*) {
 
     // 2. visuals.glider (runs on dedicated server and hosted SP/co-op server sim)
     if (feat("visuals.glider") && !kiln_caps_held(g_caps, ks("visuals.glider"))) {
-        uintptr_t mid_addr = 0;
         if (!have_common_syms || !glider_item_offsets_ok || !glider_enum_ok ||
-            !sym("visuals/ResolveSpawnEntityMid", &mid_addr)) {
+            !gf::visuals::resolveSpawnEntity::tap_resolveMid::is_resolved()) {
             report_cap("visuals.glider", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED,
                        "missing symbols or ItemInfo/EquipmentSlotType reflection");
             detail += "glider:layout/sym missing";
         } else {
             g_layout.glider_valid = true;
-            const KilnHooksApi* hv = kiln::hooks_v2(g_api);
-            const bool has_checked =
-                hv && hv->header.size >= offsetof(KilnHooksApi, mid2_checked) + sizeof(void*) && hv->mid2_checked;
-            const bool ok = has_checked
-                ? g_hk_glider.install_checked(g_api, g_owner, mid_addr, &hook_resolve_spawn_entity_mid,
-                                              "visuals/ResolveSpawnEntityMid")
-                : g_hk_glider.install(g_api, g_owner, mid_addr, &hook_resolve_spawn_entity_mid,
-                                      "visuals/ResolveSpawnEntityMid");
-            if (ok) {
+            auto sub_glider = gf::visuals::resolveSpawnEntity::tap_resolveMid::modify(
+                g_owner, &on_resolve_spawn_entity_mid, 0, 0, "visuals/ResolveSpawnEntityMid");
+            if (sub_glider) {
+                sub_glider.detach();
                 glider_installed = true;
                 logf(KILN_LOG_INFO, "visuals: hooked ResolveSpawnEntityMid at 0x%llx",
-                     static_cast<unsigned long long>(mid_addr));
+                     static_cast<unsigned long long>(gf::visuals::resolveSpawnEntity::tap_resolveMid::address()));
             } else {
                 g_layout.glider_valid = false;
-                const char* err = g_hk_glider.error() ? g_hk_glider.error() : "hook failed";
-                report_cap("visuals.glider", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, err);
-                logf(KILN_LOG_WARN, "visuals: ResolveSpawnEntityMid hook failed (%s)", err);
+                const std::string err = "hook failed (rc=" + std::to_string(sub_glider.status()) + ")";
+                report_cap("visuals.glider", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, err.c_str());
+                logf(KILN_LOG_WARN, "visuals: ResolveSpawnEntityMid hook failed (%s)", err.c_str());
                 detail += "glider:hook failed";
             }
         }
@@ -401,6 +430,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     }
     g_api = api;
     g_owner = owner;
+    gf::bind_from(api);
     info->id = ks(KILN_VISUALS_SERVICE);
     info->version = ks("1");
     info->on_ready = &on_ready;

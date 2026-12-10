@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder itemState inventoryState (kiln.items: give / take / move / fuel and the reads; its members are front-ends that tell the Gate)
+// gate: raw-function (non-function branch target anchor: items/SortTakeNext)
 // kiln.items: give / take items through the game's inventory transaction, read inventories, the item catalog.
 //
 // The transaction needs a ProgramContext and other-entity accessors, so the service runs it inside its own ECS system
@@ -56,9 +57,12 @@
 #include "storage.h"
 #include "storage_guard.h"
 #include "wear.h"
+#include "game_functions/content.g.h"
+#include "game_functions/gameplay.g.h"
 #include "game_functions/items.g.h"
+#include "game_functions/world.g.h"
 #include "kiln_api.h"
-#include "kiln_hook.hpp"
+#include "services/kiln_hooks.h"
 #include "services/kiln_items.h"
 #include "services/kiln_items_inventory_kinds.h"
 #include "services/kiln_items_layout.h"
@@ -339,18 +343,16 @@ KilnHandle g_slots_program = 0;
 Access g_access;       // verified accessors (stable across updates)
 bool g_verified = false;
 
-kiln::RawHook g_register_hook;
-
 void KILN_CALL world_update(KilnProgramCtx* ctx, void* user);
 void __fastcall own_update(void* ctx);
 
 bool guarded_iter_begin(void* ctx, uint64_t* it, uint32_t size, unsigned long* code) {
-    __try {
-        E.iter_begin(ctx, it, size);
-        return true;
-    } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+    const auto r = kiln::gate::functions::world::iterBegin::call(g_owner, ctx, it, size);
+    if (!r.ok()) {
+        *code = static_cast<unsigned long>(r.status);
         return false;
     }
+    return true;
 }
 
 bool resolve_world_slots(KilnHandle program) {
@@ -762,8 +764,7 @@ bool server_world_kind(uintptr_t world) {
     return *reinterpret_cast<const uint8_t*>(world + static_cast<uintptr_t>(E.world_storage + g_storage_kind)) == 0;
 }
 
-void __fastcall hk_register_all(uintptr_t world) {
-    g_register_hook.call<void>(world);
+void on_register_all(uintptr_t world) {
     if (!server_world_kind(world)) {
         LOGI("RegisterAllPrograms for a world of kind %u: not the server world; no kiln_items program there",
              *reinterpret_cast<const uint8_t*>(world + static_cast<uintptr_t>(E.world_storage + g_storage_kind)));
@@ -800,12 +801,17 @@ bool register_own() {
     g_desc.events_out = NameList{kEventsOut, 2};
     g_desc.flags = 0x4 | 0x10;  // system program (no entity query), not in a client's prediction world
     g_desc.interval = 1;
-    if (!g_register_hook.install(g_api, g_owner, reinterpret_cast<uintptr_t>(E.register_all),
-                                 reinterpret_cast<void*>(&hk_register_all),
-                                 "items/RegisterAllPrograms")) {
-        LOGE("hooking RegisterAllPrograms failed");
+    auto sub = kiln::gate::functions::world::registerAllPrograms::after(
+        g_owner,
+        [](const kiln::gate::functions::world::registerAllPrograms::AfterEvent& ev) {
+            on_register_all(reinterpret_cast<uintptr_t>(ev.world));
+        },
+        0, 0, "items/RegisterAllPrograms");
+    if (!sub) {
+        LOGE("hooking RegisterAllPrograms failed (status %d)", static_cast<int>(sub.status()));
         return false;
     }
+    sub.detach();
     g_program.store(KILN_ITEMS_PROGRAM_PENDING);
     set_detail("waiting for the server world");
     LOGI("program %s: own registration (kiln.world not used), hooked RegisterAllPrograms", kProgramName);
@@ -2040,7 +2046,8 @@ void selftest_init() {
 }
 
 void selftest_name_chest() {
-    if (!E.names_ok || !E.set_string || !E.add_component) {
+    if (!E.names_ok || !kiln::gate::functions::items::setString::is_resolved() ||
+        !kiln::gate::functions::items::addComponent::is_resolved()) {
         LOGI("items selftest: SKIP naming (no names / set_string / AddComponent on this build)");
         g_st_phase = 99;
         return;
@@ -2303,33 +2310,24 @@ void selftest_pre(uint64_t step) {
 
 // ============================================================================================= boot ============
 
-template <typename F>
-bool sym(const char* name, F* out) {
-    uintptr_t a = 0;
-    if (g_api->symbol(KilnStr{name, std::strlen(name)}, &a) != KILN_OK || !a) return false;
-    *out = reinterpret_cast<F>(a);
-    return true;
+// Non-function address lookup (items/SortTakeNext branch target only).
+bool sym_addr(const char* name, uintptr_t* out) {
+    *out = 0;
+    return g_api->symbol(KilnStr{name, std::strlen(name)}, out) == KILN_OK && *out != 0;
 }
 bool cst(const char* name, int64_t* out) {
     return g_api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK;
 }
 bool feat(const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); }
-bool gf_resolved(uint32_t stable_id) {
-    const KilnGateFunctionsApi* gf_api = kiln::gate::functions::bound();
-    if (!gf_api || !gf_api->info) return false;
-    KilnGameFuncInfo info{};
-    info.size = sizeof info;
-    return gf_api->info(stable_id, &info) == KILN_OK &&
-           (info.state == KILN_GF_STATE_RESOLVED || info.state == KILN_GF_STATE_HOOKED) && info.address != 0;
-}
 
 void resolve() {
-    bool ok = feat("items.transaction") && sym("items/InventoryTxCtor", &E.tx_ctor) &&
-              sym("items/InventoryTxInit", &E.tx_init) && sym("items/InventoryAddItems", &E.add_items) &&
-              sym("items/InventoryRemoveItems", &E.remove_items) && sym("items/InventoryCommit", &E.commit) &&
-              sym("items/InventoryRollback", &E.rollback) && sym("items/InventoryFreeArrays", &E.free_arrays) &&
-              sym("items/ReadOther", &E.read_other) && sym("items/JobStorage", &E.job_storage) &&
-              sym("items/ItemRegistryFind", &E.item_find);
+    namespace gf = kiln::gate::functions;
+    bool ok = feat("items.transaction") && gf::items::inventoryTxCtor::is_resolved() &&
+              gf::items::inventoryTxInit::is_resolved() && gf::items::inventoryAddItems::is_resolved() &&
+              gf::items::inventoryRemoveItems::is_resolved() && gf::items::inventoryCommit::is_resolved() &&
+              gf::items::inventoryRollback::is_resolved() && gf::items::inventoryFreeArrays::is_resolved() &&
+              gf::world::readOther::is_resolved() && gf::items::jobStorage::is_resolved() &&
+              gf::content::itemRegistryFind::is_resolved();
     int64_t result = 0;
     ok = ok && cst("items/tx.result", &result) && cst("items/tx.ops", &E.tx_ops) &&
          cst("items/tx.operator", &E.tx_operator) && cst("items/setup.operator", &E.setup_operator) &&
@@ -2351,26 +2349,25 @@ void resolve() {
         LOGW("Kiln's item gives, takes, recipes, equipment gives, gem forge actions, gear upgrade payments and station fills "
              "held: the op record's captures (items/op.*) are missing or outside the record; moves, transfers and payments "
              "stay on");
-    sym("items/GuidToItemId", &E.guid_to_id);
-    if (feat("items.recipe") && !(sym("items/RecipeApply", &E.recipe_apply) && sym("content/RecipeFind", &E.recipe_find) &&
-                                  resolve_recipe_layout(true, cst, &E.recipe_layout))) {
-        E.recipe_apply = nullptr;
+    E.recipe_ok = feat("items.recipe") && gf::items::recipeApply::is_resolved() &&
+                  gf::content::recipeFind::is_resolved() && resolve_recipe_layout(true, cst, &E.recipe_layout);
+    if (feat("items.recipe") && !E.recipe_ok) {
         LOGW("recipe-result gives held: their recipe/station-argument layout or functions did not resolve; other item actions stay on");
     }
     // Shared by the transaction checks, reading, the scan and the catalog.
-    const bool common = sym("items/ComponentMapFind", &E.component_map_find) && sym("GetComponent", &E.get_component) &&
+    const bool common = gf::items::componentMapFind::is_resolved() && gf::world::getComponent::is_resolved() &&
                         cst("items/registry.components", &E.registry_components) &&
                         cst("items/registry.items", &E.registry_items) && cst("items/hmap.capacity", &E.hmap_capacity) &&
                         cst("items/hmap.count", &E.hmap_count) && cst("items/hmap.bits", &E.hmap_bits) &&
                         cst("items/hmap.keys", &E.hmap_keys) && cst("items/hmap.values", &E.hmap_values) &&
                         cst("world.storage", &E.world_storage);
     E.tx_ok = ok && common;
-    E.read_ok = feat("items.read") && common && E.item_find && cst("items/setup_c.initialized", &E.setup_initialized) &&
-                cst("items/item.flags", &E.item_flags);
+    E.read_ok = feat("items.read") && common && gf::content::itemRegistryFind::is_resolved() &&
+                cst("items/setup_c.initialized", &E.setup_initialized) && cst("items/item.flags", &E.item_flags);
     E.catalog_ok = feat("items.catalog") && common && cst("items/item.max_stack", &E.item_max_stack);
     E.scan_ok = feat("items.scan") && E.read_ok && cst("items/storage.entities", &E.storage_entities);
-    E.program_ok = feat("items.program") && common && sym("items/RegisterProgram", &E.register_program) &&
-                   sym("items/RegisterAllPrograms", &E.register_all) && sym("items/IterBegin", &E.iter_begin) &&
+    E.program_ok = feat("items.program") && common && gf::world::registerProgram::is_resolved() &&
+                   gf::world::registerAllPrograms::is_resolved() && gf::world::iterBegin::is_resolved() &&
                    cst("items/world.program_count", &E.program_count);
     const bool pide = E.tx_ok && pide_install(g_api, g_owner);
     LOGI("gear options at creation (KILN_ITEMS_UNLOCK, KILN_ITEMS_GEM_SLOT): %s", pide ? "on" : "OFF (items.pide_options)");
@@ -2381,13 +2378,11 @@ void resolve() {
     LOGI("rarity rolls at creation (rarity_rolls): %s", rolls ? "on" : "OFF (items.gear.rolls)");
     // v3 (docs/re/items.md sections 13 and 14)
     {
-        const bool qs = sym("items/QuickStack", &E.quick_stack) && sym("items/MoveAll", &E.move_all);
-        const bool mv = sym("items/SlotTransfer", &E.slot_transfer);
-        uintptr_t area = 0;
-        sym("items/AreaDeposit", &area);
-        E.area_deposit = area;
+        const bool qs = gf::items::quickStack::is_resolved() && gf::items::moveAll::is_resolved();
+        const bool mv = gf::items::slotTransfer::is_resolved();
+        const bool area = gf::items::areaDeposit::is_resolved();
         E.move_ok = E.tx_ok && feat("items.move") && qs && mv;
-        E.transfer_ok = E.tx_ok && feat("items.transfer") && qs && area != 0;
+        E.transfer_ok = E.tx_ok && feat("items.transfer") && qs && area;
         // 0.2.0-dev.32.11 (docs/re/items.md section 25): items received (a hook on the commit reads the op list) and moves
         // like a pickup (a committing move arms the commit's pickup notice). Every offset must lie inside its record.
         {
@@ -2410,7 +2405,8 @@ void resolve() {
             const bool guards = cst("items/tx.guard_flags", &E.tx_guard_flags) && cst("items/tx.empty_state", &E.tx_empty_state) &&
                                 cst("items/tx.touched_count", &E.tx_touched_count) && E.tx_guard_flags == E.tx_flags &&
                                 E.tx_empty_state > 0 && E.tx_touched_count > 0 && E.tx_touched_count + 8 <= E.tx_size;
-            E.received_ok = E.tx_ok && feat("items.received") && op && words && guards && E.component_map_find;
+            E.received_ok = E.tx_ok && feat("items.received") && op && words && guards &&
+                            gf::items::componentMapFind::is_resolved();
             E.pickup_move_ok = E.move_ok && feat("items.move.pickup") && words && cst("items/tx.knowledge", &E.tx_knowledge) &&
                                E.tx_knowledge > 0 && E.tx_knowledge + 8 <= E.tx_size;
             LOGI("items received (kiln.items.received): %s; moves like a pickup (KILN_ITEMS_MOVE_AS_PICKUP): %s",
@@ -2420,9 +2416,12 @@ void resolve() {
         // slot; the frame offsets must look like the sort handler's (the page array below rbp, the transaction above it)
         {
             int64_t pages = 0;
-            E.sort_ok = E.transfer_ok && feat("items.transfer.sort") && sym("items/SortTxReady", &E.sort_ready) &&
-                        sym("items/SortTake", &E.sort_take) && sym("items/SortTakeNext", &E.sort_take_next) &&
-                        sym("items/SortPut", &E.sort_put) && cst("items/sort.tx", &E.sort_tx) && cst("items/sort.pages", &pages) &&
+            E.sort_ok = E.transfer_ok && feat("items.transfer.sort") &&
+                        gf::gameplay::inventorySort::tap_sortTxReady::is_resolved() &&
+                        gf::gameplay::inventorySort::tap_sortTake::is_resolved() &&
+                        sym_addr("items/SortTakeNext", &E.sort_take_next) &&
+                        gf::gameplay::inventorySort::tap_sortPut::is_resolved() &&
+                        cst("items/sort.tx", &E.sort_tx) && cst("items/sort.pages", &pages) &&
                         cst("items/sort.input", &E.sort_input) && cst("gameplay/pi.sort.target", &E.sort_target);
             E.sort_pages = static_cast<int8_t>(static_cast<uint8_t>(pages));  // a disp8 below rbp ([rbp-0x48])
             if (E.sort_ok && !(E.sort_tx > 0 && E.sort_tx < 0x8000 && (E.sort_tx & 7) == 0 && E.sort_pages < 0 && (E.sort_pages & 7) == 0 &&
@@ -2434,13 +2433,10 @@ void resolve() {
                      static_cast<unsigned long long>(E.sort_input), static_cast<unsigned long long>(E.sort_target));
             }
         }
-        uintptr_t str = 0, add = 0;
-        sym("items/SetString", &str);
-        sym("items/AddComponent", &add);
-        E.set_string = str;
-        E.add_component = add;
+        const bool has_set_string = gf::items::setString::is_resolved();
+        const bool has_add_component = gf::items::addComponent::is_resolved();
         int64_t s_cap = 0, s_keys = 0, s_vals = 0, s_cnt = 0;
-        E.names_ok = E.read_ok && feat("items.names") && cst("items/strings.bitmap", &E.strings_bitmap) && str != 0 &&
+        E.names_ok = E.read_ok && feat("items.names") && cst("items/strings.bitmap", &E.strings_bitmap) && has_set_string &&
                      cst("items/strings.capacity", &s_cap) && cst("items/strings.keys", &s_keys) &&
                      cst("items/strings.values", &s_vals) && cst("items/strings.count", &s_cnt);
         // the string table's map must have the item registry's layout, relative to its bitmap pointer
@@ -2454,11 +2450,9 @@ void resolve() {
         // the name component (captured at the handler's call), AddComponent; and refuse before the string table is full
         // (the insert's fixed limit and its record pool, captured from the insert; both offsets must agree with the map)
         {
-            uintptr_t wt = 0;
-            sym("items/WriteComponentTick", &wt);
-            E.write_component_tick = wt;
+            const bool has_write_tick = gf::items::writeComponentTick::is_resolved();
             int64_t used = 0, limit = 0, map = 0, pool_cap = 0, pool_used = 0;
-            E.rename_ok = E.names_ok && add != 0 && wt != 0 && feat("items.rename") && cst("items/strings.used", &used) &&
+            E.rename_ok = E.names_ok && has_add_component && has_write_tick && feat("items.rename") && cst("items/strings.used", &used) &&
                           cst("items/strings.limit", &limit) && cst("items/strings.map", &map) &&
                           cst("items/strings.pool_cap", &pool_cap) && cst("items/strings.pool_used", &pool_used) &&
                           map == E.strings_bitmap - E.hmap_bits && map + pool_used == used && limit > 0 && limit <= (1 << 20) &&
@@ -2478,14 +2472,14 @@ void resolve() {
         // bytes do not fit the 12-byte results the code reads
         gate_features();
     }
-    E.fuel_ok = E.tx_ok && feat("items.fuel") && sym("items/WriteOther", &E.write_other) &&
-                sym("items/JobTracker", &E.job_tracker) && sym("items/JobWriteFlag", &E.job_write_flag) &&
-                sym("items/AttrFind", &E.attr_find) && sym("items/AttrChanged", &E.attr_changed);
+    E.fuel_ok = E.tx_ok && feat("items.fuel") && gf::items::writeOther::is_resolved() &&
+                gf::items::jobTracker::is_resolved() && gf::items::jobWriteFlag::is_resolved() &&
+                gf::items::attrFind::is_resolved() && gf::items::attrChanged::is_resolved();
     // v4 (docs/kiln/services/items.md "Item instances"): the entity id counter (captured twice: createEntity and the
     // command queues' setup, which must agree) and the record builder's attribute ids. Any missing: no stamps, no reads.
     {
         int64_t next_id = 0, queue_ptr = 0, d = 0, dm = 0, f = 0, fm = 0, l = 0;
-        E.instances_ok = E.read_ok && feat("items.instances") && sym("items/AttrFind", &E.attr_find) &&
+        E.instances_ok = E.read_ok && feat("items.instances") && gf::items::attrFind::is_resolved() &&
                          cst("items/storage.next_id", &next_id) && cst("items/queue.next_id", &queue_ptr) &&
                          cst("items/attr.durability", &d) && cst("items/attr.durability_max", &dm) &&
                          cst("items/attr.fuel", &f) && cst("items/attr.fuel_max", &fm) && cst("items/attr.level", &l) &&
@@ -2500,10 +2494,9 @@ void resolve() {
             E.attr_level = static_cast<uint32_t>(l);
         }
     }
-    // v5 (docs/re/items.md section 16): the game's equip (via kiln.gate.functions) and unequip; they also need kiln.world (equip.cpp)
+    // v5 (docs/re/items.md section 16): the game's equip and unequip (via kiln.gate.functions); they also need kiln.world (equip.cpp)
     E.equip_ok = E.tx_ok && E.read_ok && feat("items.equip") &&
-                 gf_resolved(kiln::gate::functions::items::equipItem::kStableId) &&
-                 sym("items/UnequipItem", &E.unequip_item);
+                 gf::items::equipItem::is_resolved() && gf::items::unequipItem::is_resolved();
     // v6 (chapter 10): equipment sets stage many equips on one transaction and must know when the commit would roll back
     // by itself. Its three guards are captured from the commit's first bytes and must agree with the transaction layout
     // sigdb already has: the flags byte is tx.flags, the touched count follows the touched array's pointer.
@@ -2519,18 +2512,23 @@ void resolve() {
                  static_cast<unsigned long long>(E.tx_guard_flags), static_cast<unsigned long long>(E.tx_empty_state),
                  static_cast<unsigned long long>(E.tx_touched_count));
     }
-    E.give_equip_ok=E.sets_ok && E.move_ok && feat("items.give_equip") && sym("items/SelectEquipment",&E.select_equipment) &&
-        qualified_code(kiln::hooks_v2(g_api), reinterpret_cast<uintptr_t>(E.select_equipment), kSelectEquipmentCode);
+    const auto hooks_v2 = []() -> const KilnHooksApi* {
+        if (!g_api || !g_api->service) return nullptr;
+        const auto* h = static_cast<const KilnHooksApi*>(
+            g_api->service(KilnStr{KILN_HOOKS_SERVICE, sizeof(KILN_HOOKS_SERVICE) - 1}, KILN_HOOKS_VERSION));
+        return h && h->header.version == KILN_HOOKS_VERSION && h->header.size >= sizeof(KilnHooksApi) ? h : nullptr;
+    };
+    E.give_equip_ok = E.sets_ok && E.move_ok && feat("items.give_equip") && gf::items::selectEquipment::is_resolved() &&
+                      qualified_code(hooks_v2(), gf::items::selectEquipment::address(), kSelectEquipmentCode);
     if (E.give_equip_ok && !E.op_layout_ok) {  // a give-and-equip checks its op list (engine.cpp give_equip_run)
         E.give_equip_ok = false;
         LOGW("give-and-equip off: the inventory op record's layout did not resolve on this build");
     }
     // #139 (docs/re/items.md section 22): instance-backed arrows, spells and bait (eternal spells). The feature's probes
     // are the in-place branches of EquipItem and UnequipItem and the commit's IsEquipped write; the kind leaf is called.
-    E.give_equip_instance_ammo_ok=E.give_equip_ok && feat("items.give_equip.instance_ammo") &&
-        sym("items/EquipLocationKind",&E.equip_location_kind) &&
-        qualified_code(kiln::hooks_v2(g_api), reinterpret_cast<uintptr_t>(E.equip_location_kind), kEquipLocationKindCode);
-    if (!E.give_equip_instance_ammo_ok) E.equip_location_kind=nullptr;
+    E.give_equip_instance_ammo_ok = E.give_equip_ok && feat("items.give_equip.instance_ammo") &&
+                                    gf::items::equipLocationKind::is_resolved() &&
+                                    qualified_code(hooks_v2(), gf::items::equipLocationKind::address(), kEquipLocationKindCode);
     E.equip_in_place_ok = E.equip_ok && E.give_equip_instance_ammo_ok;
     if (E.give_equip_ok)
         LOGI("give-and-equip: instance-backed ammo (eternal spells) %s", E.give_equip_instance_ammo_ok ? "on" : "OFF");
@@ -2544,7 +2542,7 @@ void resolve() {
          "equipment sets %s",
          E.tx_ok ? "on" : "OFF", static_cast<long long>(E.tx_size), E.read_ok ? "on" : "OFF",
          E.catalog_ok ? "on" : "OFF", E.scan_ok ? "on" : "OFF", E.program_ok ? "possible" : "OFF",
-         E.recipe_apply ? "on" : "OFF", E.fuel_ok ? "on" : "OFF", E.move_ok ? "on" : "OFF", E.transfer_ok ? "possible" : "OFF", E.sort_ok ? "possible" : "OFF",
+         E.recipe_ok ? "on" : "OFF", E.fuel_ok ? "on" : "OFF", E.move_ok ? "on" : "OFF", E.transfer_ok ? "possible" : "OFF", E.sort_ok ? "possible" : "OFF",
          E.names_ok ? "on" : "OFF", E.rename_ok ? "on" : "OFF", E.instances_ok ? "on" : "OFF", E.equip_ok ? "possible" : "OFF",
          E.sets_ok ? "possible" : "OFF");
     // dev.28 (chapter 16b): the durability debit's functions and frames; needs the attribute lookup and the item reads

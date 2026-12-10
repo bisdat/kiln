@@ -3,10 +3,13 @@
 // test checks what kiln.build passes them (BuildZoneSystem, the cursor's box layout and kinds, 32.32 corners) and how
 // their answers become KILN_BUILD_ZONE_* through the build's captured bits.
 #include "../internal.h"
+#include "game_functions/build.g.h"
+#include "services/game_functions_core.h"
 #include <cstdio>
 #include <limits>
 namespace kb {
 const KilnApi* g_api = nullptr;
+KilnOwner g_owner = 1;
 Features F;
 Layout L;
 Fns fn;
@@ -30,23 +33,6 @@ int64_t pa_pos[2][3] = {};
 int pa_calls = 0;
 bool pa_answer[2] = {true, true};
 bool pa_fault = false;
-bool seh_no_build(uintptr_t, uintptr_t bzs, const float* box8, uint8_t kinds, uint8_t* out) {
-    ++nb.calls;
-    nb.bzs = bzs;
-    for (int i = 0; i < 8; ++i) nb.box[i] = box8[i];
-    nb.kinds = kinds;
-    nb.aligned = (reinterpret_cast<uintptr_t>(box8) & 15) == 0;
-    *out = nb_fault ? 0 : nb_answer;
-    return !nb_fault;
-}
-bool seh_playable(uintptr_t, uintptr_t, const int64_t* pos3, bool* inside) {
-    if (pa_fault) return *inside = false, false;
-    const int i = pa_calls < 2 ? pa_calls : 1;
-    for (int a = 0; a < 3; ++a) pa_pos[i][a] = pos3[a];
-    *inside = pa_answer[i];
-    ++pa_calls;
-    return true;
-}
 }  // namespace kb
 namespace {
 uintptr_t g_bzs = 456;
@@ -74,13 +60,43 @@ int main() {
     KilnApi api{};
     api.singleton = &singleton;
     kb::g_api = &api;
+    namespace gf = kiln::gate::functions;
+    kiln::gate::GameFunctionsEnv env{};
+    env.side = KILN_SIDE_SERVER;
+    env.resolve_symbol = [](void*, std::string_view, uintptr_t* out) -> bool {
+        *out = 0x1000;
+        return true;
+    };
+    kiln::gate::GameFunctionsCore gf_core(env);
+    gf::bind(gf_core.table());
+    auto fake_nb = gf::build::noBuildZoneQuery::set_fake(
+        gf_core.table(), [](void* out, void* bzs, const void* box_ptr, uint8_t kinds, uint32_t exclude) -> gf::CallResult<void*> {
+            const auto* box8 = static_cast<const float*>(box_ptr);
+            ++kb::nb.calls;
+            kb::nb.bzs = reinterpret_cast<uintptr_t>(bzs);
+            for (int i = 0; i < 8; ++i) kb::nb.box[i] = box8[i];
+            kb::nb.kinds = kinds;
+            kb::nb.aligned = (reinterpret_cast<uintptr_t>(box8) & 15) == 0 && exclude == 0;
+            if (kb::nb_fault) return {KILN_GF_ERR_FAULTED, nullptr};
+            *static_cast<uint8_t*>(out) = kb::nb_answer;
+            return {KILN_OK, out};
+        });
+    auto fake_pa = gf::build::playableAreaContains::set_fake(
+        gf_core.table(), [](void*, const void* pos_ptr) -> gf::CallResult<bool> {
+            if (kb::pa_fault) return {KILN_GF_ERR_FAULTED, false};
+            const auto* pos3 = static_cast<const int64_t*>(pos_ptr);
+            const int i = kb::pa_calls < 2 ? kb::pa_calls : 1;
+            for (int a = 0; a < 3; ++a) kb::pa_pos[i][a] = pos3[a];
+            const bool inside = kb::pa_answer[i];
+            ++kb::pa_calls;
+            return {KILN_OK, inside};
+        });
     auto q = query();
     check(kb::zone_query(&q) == KILN_ERR_UNAVAILABLE && q.result == 0 && kb::nb.calls == 0,
           "build.placement off on this build: UNAVAILABLE, the game is not called");
     // the build's captures, with the answer bits moved off today's (2 strict, 1 lenient): they come from sigdb
     kb::F.placement = true;
     kb::L.nobuild_strict = 1, kb::L.nobuild_lenient = 4, kb::L.no_build_kinds = 0x7d;
-    kb::fn.no_build_query = 1, kb::fn.playable_contains = 2;
     q = query();
     check(kb::zone_query(&q) == KILN_OK && q.result == 0, "every check passes: OK and result 0");
     check(kb::nb.calls == 1 && kb::nb.bzs == 456 && kb::nb.kinds == 0x7d && kb::nb.aligned,
@@ -141,6 +157,9 @@ int main() {
     q = query();
     g_bzs = 0;
     check(kb::zone_query(&q) == KILN_ERR_UNAVAILABLE && kb::nb.calls == 0, "no BuildZoneSystem: UNAVAILABLE");
+    fake_nb.reset();
+    fake_pa.reset();
+    gf::bind(nullptr);
     std::printf("placement zones: %d passed, %d failed\n", total - failed, failed);
     return failed ? 1 : 0;
 }

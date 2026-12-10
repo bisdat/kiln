@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // gate: binder localRender (kiln.render's GPU frame clock: the game client's graphics device counters, read only, never
 // written, hooked or called; the client-owned kind localRender, schema/registry/localRender.json; DESIGN 8.1 G15)
+// gate: raw-function resolves non-function vtable address symbol preview/VulkanBackendVtable via api->symbol; no game functions called or hooked
 // kiln.render v8's GPU frame clock (0.2.0-dev.32.17, kiln#184; kiln_render.h KilnRenderGpuFrames, docs/kiln/render.md
 // "GPU frame clock"). The game's graphics device counts the frame its renderer builds (next), the last one it handed
 // to the GPU (submitted) and the last one the GPU finished (completed); BeginFrame waits on that before it reuses a

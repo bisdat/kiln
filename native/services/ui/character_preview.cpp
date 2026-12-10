@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder localRender (kiln.preview's client-only producer result, owned UI play-data snapshot and its own engine preview)
+// gate: raw-function resolves non-function data/rdata/vtable symbols preview/FactorySize, preview/UiContext, preview/AnimationGuidText, preview/Gender0Guid, preview/Gender1Guid, preview/HashGuidText, preview/DegreesToRadians, preview/VulkanBackendVtable via api->symbol; all 11 engine functions and all 5 mid-hooks use kiln::gate::functions
 // kiln.preview: contract/lifetime, the game's gear/appearance input refresh (2b), since step 2c Kiln's own preview
 // instance per live handle, rendered into Kiln-owned engine targets inside the game's own frame recording, and since
 // step 3 the bridge: each published target's VkImage is an external texture of Kiln's overlay (kui::vk, vk_external.h)
@@ -28,8 +29,8 @@
 #include <thread>
 #include <unordered_map>
 #include <vector>
+#include "game_functions/preview.g.h"
 #include "game_functions/ui.g.h"
-#include "kiln_hook.hpp"
 #include "character_preview.h"
 #include "character_preview_backend.h"
 #include "character_preview_core.h"
@@ -50,7 +51,6 @@ std::atomic<uint32_t> g_preview_live{0};
 std::atomic<bool> g_preview_work{false};       // live handles or queued retirement: the recording hooks do anything
 std::atomic<uint64_t> g_preview_refreshes{0};  // forced producer refreshes (2b's result site)
 uint64_t g_preview_refresh_floor = 0;          // refreshes when demand last rose from zero (g_preview_mu)
-kiln::MidHook2 g_preview_predicate_hook;
 kpreview::InputLayout g_preview_inputs;
 bool g_preview_inputs_ready = false; // protected by g_preview_mu
 uint64_t g_preview_copy_sequence = 0;
@@ -104,13 +104,32 @@ bool site_missing(const char* name) {
     return false;
 }
 
+struct PreviewGfSubs {
+    kiln::gate::functions::Subscription predicate;
+    kiln::gate::functions::Subscription teardown;
+    kiln::gate::functions::Subscription record_entry;
+    kiln::gate::functions::Subscription record_hook;
+    kiln::gate::functions::Subscription ui_slot;
+};
+PreviewGfSubs& preview_gf_subs() {
+    static auto* s = new PreviewGfSubs;  // never destroyed: static dtors must not call into kiln-core at process exit
+    return *s;
+}
+const KilnGateFunctionsApi* preview_gf_api() noexcept {
+    if (g_preview_api && g_preview_api->size >= offsetof(KilnApi, service) + sizeof(g_preview_api->service) &&
+        g_preview_api->service) {
+        if (const auto* t = kiln::gate::functions::bind_from(g_preview_api)) return t;
+    }
+    return kiln::gate::functions::bound();
+}
+
 // Installed ONLY at LocalProducer+0x97, after its local-player match and predicate call, before test al,al. Never
 // patch the shared predicate, any other caller, HUD-screen selection or stock options/target. With zero demand this
 // is one atomic load and no register write. The game's following test instruction sets flags as it always did.
-void hk_preview_predicate(KilnRegisters& regs) {
+void on_preview_predicate(kiln::gate::functions::preview::localProducer::tap_predicateResult::ModifyEvent& ev) {
     const uint32_t demand = g_preview_live.load(std::memory_order_acquire);
     if (demand) {
-        regs.rax = kpreview::force_result(demand, regs.rax);
+        ev.active = static_cast<uint8_t>(kpreview::force_result(demand, ev.active));
         g_preview_refreshes.fetch_add(1, std::memory_order_release);  // the producer refreshes UI play data next
     }
 }
@@ -180,7 +199,8 @@ bool preview_qualified_build(const KilnApi* api, const KilnBuildInfo& build) {
     return false;
 }
 
-bool preview_inputs_install(const KilnApi* api, KilnOwner owner, const KilnBuildInfo& build) {
+bool preview_inputs_install(const KilnApi* api, const KilnGateFunctionsApi* gf_api, KilnOwner owner, const KilnBuildInfo& build) {
+    namespace gf = kiln::gate::functions;
     constexpr char feature[] = "ui.character_preview_backend";
     constexpr char label[] = "preview/PredicateResult";
     if (!api->feature || !api->symbol || !api->constant || !api->feature(KilnStr{feature, sizeof feature - 1})) {
@@ -193,8 +213,7 @@ bool preview_inputs_install(const KilnApi* api, KilnOwner owner, const KilnBuild
         return false;
     }
     if (!preview_qualified_build(api, build)) return false;
-    uintptr_t site = 0;
-    if (!preview_symbol(api, label, &site)) return false;
+    if (!gf::preview::localProducer::tap_predicateResult::is_resolved(gf_api)) return site_missing(label);
     kpreview::InputLayout layout;
     uint32_t prefix_bytes = 0;
     if (!preview_constant(api, "preview/play.prefix", &layout.prefix) || !preview_constant(api, "preview/play.prefix_mask", &layout.prefix_mask) ||
@@ -204,12 +223,18 @@ bool preview_inputs_install(const KilnApi* api, KilnOwner owner, const KilnBuild
     layout.bytes = kpreview::layout_end(layout);  // the part of the play data read: this build's offsets decide it
     if (prefix_bytes != kpreview::kPrefixBytes || !kpreview::valid_input_layout(layout)) return site_missing("the UI play-data layout");
     g_cap_sites = true;  // so far: the backend's own names come next (preview_backend_resolve)
-    if (!g_preview_predicate_hook && !g_preview_predicate_hook.install(api, owner, site, &hk_preview_predicate, label)) {
-        if (api->log) {
-            const char* error = g_preview_predicate_hook.error();
-            api->log(owner, KILN_LOG_WARN, KilnStr{error, std::strlen(error)});
+    auto& pred = preview_gf_subs().predicate;
+    if (!pred) {
+        pred = gf::preview::localProducer::tap_predicateResult::modify(gf_api, owner, &on_preview_predicate, 0, 0, label);
+        if (!pred) {
+            if (api->log) {
+                char msg[160];
+                std::snprintf(msg, sizeof msg, "preview: subscribing preview.localProducer#predicateResult via kiln.gate.functions failed (%d)",
+                              static_cast<int>(pred.status()));
+                api->log(owner, KILN_LOG_WARN, KilnStr{msg, std::strlen(msg)});
+            }
+            return false;
         }
-        return false;
     }
     g_preview_inputs = layout;
     return true;
@@ -245,8 +270,7 @@ bool snapshot_locked(kpreview::Inputs* out) {
 // ---------------- step 2c: the engine backend ----------------
 // What sigdb found for this build (on_ready, before the game's entry point). Offsets are unsigned displacements.
 struct PreviewSites {
-    uintptr_t factory = 0, destroy = 0, update = 0, render = 0, allocate = 0, release = 0, owner = 0, format = 0;
-    uintptr_t pending = 0, size = 0, format_of = 0, factory_size = 0, ui_context = 0, teardown_hook = 0;
+    uintptr_t factory_size = 0, ui_context = 0;
     uintptr_t vulkan_vtable = 0;  // step 3: the Vulkan backend's vtable
     int32_t context = 0;  // the frame context's RBP displacement (-0x38)
     uint32_t app_options = 0, app_client_host = 0, client_host_client = 0, client_ready = 0, client_started = 0,
@@ -272,19 +296,7 @@ constexpr size_t kConfigRoom = 0x30;  // kiln-game-value: sigdb preview/factory.
 constexpr size_t kResultRoom = 0x20;  // kiln-game-value: sigdb preview/factory.made (the result's last field; checked to fit)
 constexpr size_t kTargetRoom = 0x30;  // kiln-game-value: sigdb preview/target.zero_b1 (the description's last store; checked to fit)
 
-using FactoryFn = void*(__fastcall*)(void* result, void* allocator, const void* config);
-using DestroyFn = void(__fastcall*)(void* allocator, void* preview);
-using UpdateFn = void(__fastcall*)(void* preview, const void* options, int64_t now, int64_t elapsed);
-using RenderFn = void(__fastcall*)(void* preview, void* target, uint64_t optional, void* context, const void* options);
-using AllocateFn = void*(__fastcall*)(void* out, void* owner, const void* description);
-using ReleaseFn = void(__fastcall*)(void* owner, void* reference);
-using RendererFn = void*(__fastcall*)(void* renderer);
-using FormatFn = uint8_t(__fastcall*)(void* renderer);
-using PendingFn = bool(__fastcall*)(const void* reference);
-using SizeFn = uint64_t(__fastcall*)(const void* reference);
-using FormatOfFn = uint8_t(__fastcall*)(const void* reference);
-
-// ---- guarded game memory and calls (no C++ objects with destructors in these frames: __try) ----
+// ---- guarded game memory reads/writes (no C++ objects with destructors in these frames: __try) ----
 bool seh_ptr(uintptr_t at, uintptr_t* out) {
     __try {
         *out = *reinterpret_cast<const uintptr_t*>(at);
@@ -302,79 +314,17 @@ bool seh_copy(void* to, uintptr_t from, size_t bytes) {
         return false;
     }
 }
-bool seh_factory(uintptr_t fn, void* result, uintptr_t allocator, const void* config) {
+bool seh_write_u8(uintptr_t at, uint8_t value) {
     __try {
-        reinterpret_cast<FactoryFn>(fn)(result, reinterpret_cast<void*>(allocator), config);
+        *reinterpret_cast<uint8_t*>(at) = value;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
-bool seh_destroy(uintptr_t fn, uintptr_t allocator, uintptr_t preview) {
+bool seh_read_u8(uintptr_t at, uint8_t* out) {
     __try {
-        reinterpret_cast<DestroyFn>(fn)(reinterpret_cast<void*>(allocator), reinterpret_cast<void*>(preview));
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-bool seh_update(uintptr_t fn, uintptr_t preview, const void* options, int64_t now, int64_t elapsed) {
-    __try {
-        reinterpret_cast<UpdateFn>(fn)(reinterpret_cast<void*>(preview), options, now, elapsed);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-bool seh_render(uintptr_t fn, uintptr_t preview, void* target, uintptr_t context, const void* options,
-                uint32_t recorded_offset, bool* recorded) {
-    __try {
-        // Render's resource/revision early exits leave this byte unchanged. It is only an output (Factory clears it;
-        // Render+0x6f0..+0x6f9 sets it iff the inner recorder returned 0x7ff). Reset Kiln's OWN instance so a previous
-        // success cannot certify a skipped render, then inspect this call's result. ImagePending is allocation only.
-        auto* done = reinterpret_cast<uint8_t*>(preview + recorded_offset);
-        *done = 0;
-        reinterpret_cast<RenderFn>(fn)(reinterpret_cast<void*>(preview), target, 0, reinterpret_cast<void*>(context), options);
-        *recorded = *done == 1;
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-bool seh_renderer(uintptr_t owner_fn, uintptr_t format_fn, uintptr_t renderer, uintptr_t* owner, uint8_t* format) {
-    __try {
-        *owner = reinterpret_cast<uintptr_t>(reinterpret_cast<RendererFn>(owner_fn)(reinterpret_cast<void*>(renderer)));
-        if (format) *format = reinterpret_cast<FormatFn>(format_fn)(reinterpret_cast<void*>(renderer));
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-bool seh_allocate(uintptr_t fn, uintptr_t owner, const uint8_t* description, kpreview::ImageRef* out) {
-    __try {
-        alignas(16) uint8_t scratch[16] = {};
-        const void* made = reinterpret_cast<AllocateFn>(fn)(scratch, reinterpret_cast<void*>(owner), description);
-        if (made) std::memcpy(out, made, sizeof *out);  // the stock caller copies the returned reference
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-bool seh_release(uintptr_t fn, uintptr_t owner, kpreview::ImageRef* ref) {
-    __try {
-        reinterpret_cast<ReleaseFn>(fn)(reinterpret_cast<void*>(owner), ref);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-bool seh_published(const PreviewSites& s, const kpreview::ImageRef* ref, bool* pending, uint64_t* size, uint8_t* format) {
-    __try {
-        *pending = reinterpret_cast<PendingFn>(s.pending)(ref);
-        if (!*pending) {
-            *size = reinterpret_cast<SizeFn>(s.size)(ref);
-            *format = reinterpret_cast<FormatOfFn>(s.format_of)(ref);
-        }
+        *out = *reinterpret_cast<const uint8_t*>(at);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -435,7 +385,10 @@ struct GameEngine final : kpreview::Engine {
         alignas(16) uint8_t config[kConfigRoom];
         kpreview::fill_factory_config(config, sizeof config, l, resources, renderer, shared, color_helper, size);
         alignas(16) uint8_t result[kResultRoom] = {};
-        if (!seh_factory(s.factory, result, allocator, config)) return Call::faulted;
+        if (!kiln::gate::functions::preview::factory::call(
+                 preview_gf_api(), g_preview_owner, result, reinterpret_cast<void*>(allocator), config)
+                 .ok())
+            return Call::faulted;
         uintptr_t made = 0;
         std::memcpy(&made, result + l.made, sizeof made);
         if (result[l.status] != 0 || !made) return Call::failed;  // status 0x4f etc.: the factory's own refusal
@@ -445,51 +398,83 @@ struct GameEngine final : kpreview::Engine {
     Call destroy(uintptr_t client, uintptr_t preview) override {
         uintptr_t allocator = 0;
         if (!seh_ptr(client, &allocator) || !allocator) return Call::failed;
-        return seh_destroy(g_sites.destroy, allocator, preview) ? Call::ok : Call::faulted;
+        return kiln::gate::functions::preview::destroy::call(
+                   preview_gf_api(), g_preview_owner, reinterpret_cast<void*>(allocator), reinterpret_cast<void*>(preview))
+                   .ok()
+                   ? Call::ok
+                   : Call::faulted;
     }
     Call allocate(uintptr_t app, uint32_t width, uint32_t height, kpreview::ImageRef* out) override {
         *out = {};
         const auto& s = g_sites;
-        uintptr_t renderer = 0, owner = 0;
-        uint8_t format = 0;
+        namespace gf = kiln::gate::functions;
+        const KilnGateFunctionsApi* gf_api = preview_gf_api();
+        uintptr_t renderer = 0;
         if (!seh_ptr(app + s.app_target_renderer, &renderer) || !renderer) return Call::failed;
-        if (!seh_renderer(s.owner, s.format, renderer, &owner, &format)) return Call::faulted;
-        if (!owner) return Call::failed;
+        const auto owner_res = gf::preview::renderGraphOwner::call(gf_api, g_preview_owner, reinterpret_cast<void*>(renderer));
+        if (!owner_res.ok()) return Call::faulted;
+        const auto fmt_res = gf::preview::imageFormat::call(gf_api, g_preview_owner, reinterpret_cast<void*>(renderer));
+        if (!fmt_res.ok()) return Call::faulted;
+        if (!owner_res.value) return Call::failed;
         // The stock target description (0x140858710+0xdc..+0x117) where this build's stock call lays it out
         // (s.target_layout, checked at install), at Kiln's size: depth 1, the stock flags, byte 1, the renderer's format
         // and usage 0x4c (no transfer source).
         alignas(8) uint8_t d[kTargetRoom];
-        kpreview::fill_target_description(d, sizeof d, s.target_layout, width, height, 1, s.target_flags, 1, format,
+        kpreview::fill_target_description(d, sizeof d, s.target_layout, width, height, 1, s.target_flags, 1, fmt_res.value,
                                           static_cast<uint16_t>(s.target_usage));
-        if (!seh_allocate(s.allocate, owner, d, out)) return *out = {}, Call::faulted;
+        alignas(16) uint8_t scratch[16] = {};
+        const auto alloc_res = gf::preview::imageAllocate::call(gf_api, g_preview_owner, scratch, owner_res.value, d);
+        if (!alloc_res.ok()) return *out = {}, Call::faulted;
+        if (alloc_res.value && !seh_copy(out, reinterpret_cast<uintptr_t>(alloc_res.value), sizeof *out))
+            return *out = {}, Call::faulted;
         return out->lo ? Call::ok : Call::failed;
     }
     Call release(uintptr_t app, kpreview::ImageRef* ref) override {
         const auto& s = g_sites;
-        uintptr_t renderer = 0, owner = 0;
+        namespace gf = kiln::gate::functions;
+        const KilnGateFunctionsApi* gf_api = preview_gf_api();
+        uintptr_t renderer = 0;
         if (!seh_ptr(app + s.app_target_renderer, &renderer) || !renderer) return Call::failed;
-        if (!seh_renderer(s.owner, 0, renderer, &owner, nullptr)) return Call::faulted;
-        if (!owner) return Call::failed;
-        return seh_release(s.release, owner, ref) ? Call::ok : Call::faulted;
+        const auto owner_res = gf::preview::renderGraphOwner::call(gf_api, g_preview_owner, reinterpret_cast<void*>(renderer));
+        if (!owner_res.ok()) return Call::faulted;
+        if (!owner_res.value) return Call::failed;
+        return gf::preview::imageRelease::call(gf_api, g_preview_owner, owner_res.value, ref).ok() ? Call::ok : Call::faulted;
     }
     Call update(uintptr_t preview, const kpreview::Options& options, int64_t now, int64_t elapsed) override {
-        return seh_update(g_sites.update, preview, options.data(), now, elapsed) ? Call::ok : Call::faulted;
+        return kiln::gate::functions::preview::update::call(
+                   preview_gf_api(), g_preview_owner, reinterpret_cast<void*>(preview), options.data(), now, elapsed)
+                   .ok()
+                   ? Call::ok
+                   : Call::faulted;
     }
     Call render(uintptr_t preview, const kpreview::ImageRef& target, uintptr_t context, const kpreview::Options& options) override {
         kpreview::ImageRef copy = target;  // the stock caller passes a copy of its reference (RecordFrame+0x462)
-        bool recorded = false;
-        if (!seh_render(g_sites.render, preview, &copy, context, options.data(), g_sites.instance_recorded, &recorded)) return Call::faulted;
-        return recorded ? Call::ok : Call::failed;
+        // Render's resource/revision early exits leave this byte unchanged. It is only an output (Factory clears it;
+        // Render+0x6f0..+0x6f9 sets it iff the inner recorder returned 0x7ff). Reset Kiln's OWN instance so a previous
+        // success cannot certify a skipped render, then inspect this call's result. ImagePending is allocation only.
+        if (!seh_write_u8(preview + g_sites.instance_recorded, 0)) return Call::faulted;
+        if (!kiln::gate::functions::preview::render::call(
+                 preview_gf_api(), g_preview_owner, reinterpret_cast<void*>(preview), &copy, 0,
+                 reinterpret_cast<void*>(context), options.data())
+                 .ok())
+            return Call::faulted;
+        uint8_t done = 0;
+        if (!seh_read_u8(preview + g_sites.instance_recorded, &done)) return Call::faulted;
+        return done == 1 ? Call::ok : Call::failed;
     }
     Call published(const kpreview::ImageRef& target, kpreview::PublishedTarget* out) override {
-        bool pending = true;
-        uint64_t size = 0;
-        uint8_t format = 0;
-        if (!seh_published(g_sites, &target, &pending, &size, &format)) return Call::faulted;
-        if (pending) return Call::failed;
-        out->width = static_cast<uint32_t>(size);
-        out->height = static_cast<uint32_t>(size >> 32);
-        out->format = format;
+        namespace gf = kiln::gate::functions;
+        const KilnGateFunctionsApi* gf_api = preview_gf_api();
+        const auto pend_res = gf::preview::imagePending::call(gf_api, g_preview_owner, &target);
+        if (!pend_res.ok()) return Call::faulted;
+        if (pend_res.value) return Call::failed;
+        const auto sz_res = gf::preview::imageSize::call(gf_api, g_preview_owner, &target);
+        if (!sz_res.ok()) return Call::faulted;
+        const auto fmt_res = gf::preview::imageFormatOf::call(gf_api, g_preview_owner, &target);
+        if (!fmt_res.ok()) return Call::faulted;
+        out->width = static_cast<uint32_t>(sz_res.value);
+        out->height = static_cast<uint32_t>(sz_res.value >> 32);
+        out->format = fmt_res.value;
         return Call::ok;
     }
     Call texture(const kpreview::ImageRef& target, kpreview::TextureFacts* out, const char** why) override {
@@ -535,16 +520,6 @@ static_assert(static_cast<uint32_t>(kui::vkext::State::pending) == kpreview::kTe
               static_cast<uint32_t>(kui::vkext::State::dropped) == kpreview::kTexDropped);
 OverlayBridge g_bridge;
 kpreview::Backend* g_backend = nullptr;  // process lifetime once attached (never destroyed: no implicit release)
-kiln::MidHook2 g_teardown_hook;
-struct PreviewGfSubs {
-    kiln::gate::functions::Subscription record_entry;
-    kiln::gate::functions::Subscription record_hook;
-    kiln::gate::functions::Subscription ui_slot;
-};
-PreviewGfSubs& preview_gf_subs() {
-    static auto* s = new PreviewGfSubs;  // never destroyed: static dtors must not call into kiln-core at process exit
-    return *s;
-}
 uint32_t g_epoch = 0;  // RecordHook frames that did preview work (g_preview_mu)
 thread_local uintptr_t t_record_app = 0;
 
@@ -959,13 +934,13 @@ void on_ui_slot(const kiln::gate::functions::ui::gameUiFrame::tap_slotLoaded::Ev
     if (g_ui_slot.load(std::memory_order_relaxed) != slot)
         g_ui_slot.store(slot, std::memory_order_release);
 }
-void hk_teardown(KilnRegisters& regs) {
+void on_teardown(const kiln::gate::functions::preview::clientTeardown::tap_teardownHook::Event& ev) {
     if (!g_preview_work.load(std::memory_order_acquire)) return;
     {
         std::lock_guard lock(g_preview_mu);
         if (!g_backend || !g_backend->live_engine_previews()) return;
         g_previews.end_all(KILN_PREVIEW_ENDED, KILN_PREVIEW_BINDING_CHANGED, "the client session ended");
-        g_backend->teardown(regs.r14);
+        g_backend->teardown(reinterpret_cast<uintptr_t>(ev.appState));
         preview_check_fault();
         update_preview_demand();
         diag_reset_if_idle_locked();
@@ -978,6 +953,7 @@ bool preview_backend_resolve(const KilnApi* api, const KilnGateFunctionsApi* gf_
     auto& s = g_sites;
     const auto sym = [&](const char* n, uintptr_t* out) { return preview_symbol(api, n, out); };
     const auto cst = [&](const char* n, uint32_t* out) { return preview_constant(api, n, out); };
+    const auto fn_ready = [&](bool ok, const char* symbol) { return ok || site_missing(symbol); };
     const auto tap_ready = [&](uint32_t func_id, uint32_t tap_index, const char* symbol) {
         if (!gf_api || !gf_api->tap_info) return site_missing(symbol);
         KilnGameFuncTapInfo ti{};
@@ -987,18 +963,27 @@ bool preview_backend_resolve(const KilnApi* api, const KilnGateFunctionsApi* gf_
             return site_missing(symbol);
         return true;
     };
-    if (!sym("preview/Factory", &s.factory) || !sym("preview/Destroy", &s.destroy) || !sym("preview/Update", &s.update) ||
-        !sym("preview/Render", &s.render) || !sym("preview/ImageAllocate", &s.allocate) || !sym("preview/ImageRelease", &s.release) ||
-        !sym("preview/RenderGraphOwner", &s.owner) || !sym("preview/ImageFormat", &s.format) || !sym("preview/ImagePending", &s.pending) ||
-        !sym("preview/ImageSize", &s.size) || !sym("preview/ImageFormatOf", &s.format_of) || !sym("preview/FactorySize", &s.factory_size) ||
-        !sym("preview/UiContext", &s.ui_context) ||
+    if (!fn_ready(gf::preview::factory::is_resolved(gf_api), gf::preview::factory::kSymbol) ||
+        !fn_ready(gf::preview::destroy::is_resolved(gf_api), gf::preview::destroy::kSymbol) ||
+        !fn_ready(gf::preview::update::is_resolved(gf_api), gf::preview::update::kSymbol) ||
+        !fn_ready(gf::preview::render::is_resolved(gf_api), gf::preview::render::kSymbol) ||
+        !fn_ready(gf::preview::imageAllocate::is_resolved(gf_api), gf::preview::imageAllocate::kSymbol) ||
+        !fn_ready(gf::preview::imageRelease::is_resolved(gf_api), gf::preview::imageRelease::kSymbol) ||
+        !fn_ready(gf::preview::renderGraphOwner::is_resolved(gf_api), gf::preview::renderGraphOwner::kSymbol) ||
+        !fn_ready(gf::preview::imageFormat::is_resolved(gf_api), gf::preview::imageFormat::kSymbol) ||
+        !fn_ready(gf::preview::imagePending::is_resolved(gf_api), gf::preview::imagePending::kSymbol) ||
+        !fn_ready(gf::preview::imageSize::is_resolved(gf_api), gf::preview::imageSize::kSymbol) ||
+        !fn_ready(gf::preview::imageFormatOf::is_resolved(gf_api), gf::preview::imageFormatOf::kSymbol) ||
+        !sym("preview/FactorySize", &s.factory_size) || !sym("preview/UiContext", &s.ui_context) ||
         !tap_ready(gf::ui::gameUiFrame::kStableId, gf::ui::gameUiFrame::tap_slotLoaded::kTapIndex,
                    gf::ui::gameUiFrame::tap_slotLoaded::kSymbol) ||
         !tap_ready(gf::ui::recordFrame::kStableId, gf::ui::recordFrame::tap_entry::kTapIndex,
                    gf::ui::recordFrame::tap_entry::kSymbol) ||
         !tap_ready(gf::ui::recordFrame::kStableId, gf::ui::recordFrame::tap_recordHook::kTapIndex,
                    gf::ui::recordFrame::tap_recordHook::kSymbol) ||
-        !sym("preview/TeardownHook", &s.teardown_hook)) return false;
+        !tap_ready(gf::preview::clientTeardown::kStableId, gf::preview::clientTeardown::tap_teardownHook::kTapIndex,
+                   gf::preview::clientTeardown::tap_teardownHook::kSymbol))
+        return false;
     uint32_t disp8 = 0, valid = 0, snapshot = 0, payload = 0;
     if (!cst("preview/frame.context.disp8", &disp8) || disp8 > 0xff || !cst("preview/app.options", &s.app_options) ||
         !cst("preview/app.client_host", &s.app_client_host) || !cst("preview/client_host.client", &s.client_host_client) ||
@@ -1093,11 +1078,6 @@ bool preview_backend_resolve(const KilnApi* api, const KilnGateFunctionsApi* gf_
 bool preview_backend_install(const KilnApi* api, const KilnGateFunctionsApi* gf_api, KilnOwner owner) {
     static kpreview::DescriptionConstants constants;
     if (!preview_backend_resolve(api, gf_api, &constants)) return g_cap_sites = false;
-    const auto log_error = [&](const kiln::MidHook2& h) {
-        if (!api->log) return;
-        const char* error = h.error();
-        api->log(owner, KILN_LOG_WARN, KilnStr{error, std::strlen(error)});
-    };
     const auto log_sub_error = [&](const char* site, KilnResult rc) {
         if (!api->log) return;
         char msg[160];
@@ -1106,33 +1086,34 @@ bool preview_backend_install(const KilnApi* api, const KilnGateFunctionsApi* gf_
         api->log(owner, KILN_LOG_WARN, KilnStr{msg, std::strlen(msg)});
     };
     namespace gf = kiln::gate::functions;
-    if (!g_teardown_hook.install(api, owner, g_sites.teardown_hook, &hk_teardown, "preview/TeardownHook"))
-        return log_error(g_teardown_hook), false;
-    auto record_entry = gf::ui::recordFrame::tap_entry::observe(gf_api, owner, &on_record_entry);
-    if (!record_entry) {
-        log_sub_error("ui.recordFrame#entry", record_entry.status());
-        g_teardown_hook.revoke();
+    auto teardown = gf::preview::clientTeardown::tap_teardownHook::observe(gf_api, owner, &on_teardown, 0, 0, "preview/TeardownHook");
+    if (!teardown) {
+        log_sub_error("preview.clientTeardown#teardownHook", teardown.status());
         return false;
     }
+    // Subscribe record_hook before record_entry so an in-flight RecordFrame never sets t_record_app without clearing it.
     auto record_hook = gf::ui::recordFrame::tap_recordHook::observe(gf_api, owner, &on_record_hook);
     if (!record_hook) {
         log_sub_error("ui.recordFrame#recordHook", record_hook.status());
-        g_teardown_hook.revoke();
+        return false;
+    }
+    auto record_entry = gf::ui::recordFrame::tap_entry::observe(gf_api, owner, &on_record_entry);
+    if (!record_entry) {
+        log_sub_error("ui.recordFrame#entry", record_entry.status());
         return false;
     }
     auto ui_slot = gf::ui::gameUiFrame::tap_slotLoaded::observe(gf_api, owner, &on_ui_slot);
     if (!ui_slot) {
         log_sub_error("ui.gameUiFrame#slotLoaded", ui_slot.status());
-        g_teardown_hook.revoke();
         return false;
     }
     auto* backend = new kpreview::Backend(g_engine, g_bridge, constants);
     if (!g_previews.attach(backend, true)) {  // advertised (step 3): kiln.ui's image draws sample its targets
         delete backend;  // never reachable: the hooks act only through g_backend
-        g_teardown_hook.revoke();
         return false;
     }
     auto& subs = preview_gf_subs();
+    subs.teardown = std::move(teardown);
     subs.record_entry = std::move(record_entry);
     subs.record_hook = std::move(record_hook);
     subs.ui_slot = std::move(ui_slot);
@@ -1273,17 +1254,21 @@ bool preview_frame_link(char (&why)[160]) {
     return false;
 }
 void preview_unload() {
-    kiln::gate::functions::Subscription ui_slot, record_hook, record_entry;
+    kiln::gate::functions::Subscription ui_slot, record_hook, record_entry, teardown, predicate;
     {
         std::lock_guard lock(g_preview_mu);
         auto& subs = preview_gf_subs();
         ui_slot = std::move(subs.ui_slot);
         record_hook = std::move(subs.record_hook);
         record_entry = std::move(subs.record_entry);
+        teardown = std::move(subs.teardown);
+        predicate = std::move(subs.predicate);
     }
     ui_slot.reset();
-    record_hook.reset();
     record_entry.reset();
+    record_hook.reset();
+    teardown.reset();
+    predicate.reset();
 }
 void preview_ready(const KilnApi* api, KilnOwner owner) {
     if (!api || !api->service) return;
@@ -1302,7 +1287,7 @@ void preview_ready(const KilnApi* api, KilnOwner owner) {
         g_cap_sites = false;
         g_cap_sites_why[0] = 0;
         KilnBuildInfo build;
-        g_preview_inputs_ready = preview_client_build(api, &build) && preview_inputs_install(api, owner, build);
+        g_preview_inputs_ready = preview_client_build(api, &build) && preview_inputs_install(api, gf_api, owner, build);
         if (client && client->header.size >= offsetof(KilnClientApi, state) + sizeof(client->state) && client->state)
             g_preview_client = client;
         backend = g_preview_inputs_ready && (g_backend || preview_backend_install(api, gf_api, owner));

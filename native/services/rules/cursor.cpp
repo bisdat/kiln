@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder playerState (rules.*: the build cursor waivers)
+// gate: raw-function resolves non-function return-address anchor rules/AltarCursorMainReturn
 // kiln.rules' build cursor waivers (feature rules.cursor; docs/re/rules.md 2.1; docs/kiln/services/rules.md "Building"):
 // the bits of the cursor's refusal flags (keen::ecs::CursorFlag) a player's rules waive are cleared where the game
 // stores them.
@@ -42,13 +43,30 @@
 #include "altar_placement.h"
 #include "creative.h"
 #include "game_bits.h"
-#include "kiln_hook.hpp"
-#include "safetyhook.hpp"  // safetyhook::Context: the mid handler's register view
+#include "game_functions/content.g.h"
+#include "game_functions/rules.g.h"
 
 namespace kiln_rules_cursor {
 namespace {
 
-kiln::MidHook2 h_stored, h_occupied, h_reported;
+namespace gf = kiln::gate::functions;
+using StoredTap = gf::rules::cursorFlags::tap_cursorFlagsStored;
+using OccupiedTap = gf::rules::cursorFlags::tap_cursorFlagsOccupied;
+using FinalTap = gf::rules::cursorFlags::tap_altarPlacementFinal;
+using CaptureTap = gf::rules::altarCursorMain::tap_altarPlacementCapture;
+using ReportedTap = gf::rules::serverCursorNoPrediction::tap_cursorReported;
+using RemovalTap = gf::rules::altarRemovalCheck::tap_altarRemovalInhibitor;
+
+struct Subs {
+    gf::Subscription stored;
+    gf::Subscription occupied;
+    gf::Subscription reported;
+    gf::Subscription altar_capture;
+    gf::Subscription altar_final;
+    gf::Subscription altar_removal;
+};
+Subs& g_subs = *new Subs();
+KilnOwner g_owner = 0;
 std::atomic<uint64_t> g_cleared{0}, g_faults{0};
 int64_t g_cctx = 0, g_primary = 0, g_secondary = 0;  // rules/cursor.cctx (rbp + it), the ServerCursor's two flag words
 
@@ -63,10 +81,7 @@ struct AltarLayout {
     uintptr_t cursor_main_return = 0;
 };
 AltarLayout g_altar;
-kiln::MidHook2 h_altar_capture, h_altar_final, h_altar_removal;
 std::atomic<bool> g_altar_placement{false};
-using FindItem = const uint8_t* (__fastcall*)(uint32_t, const void*);
-FindItem g_find_item = nullptr;
 
 struct Base {
     altar::Bounds bounds;
@@ -131,29 +146,34 @@ thread_local CursorCall reported;
 
 // Both cursor programs: the main checks' bounds live in the helper's frame. Accept only the expected immediate caller.
 // Its frame at the call site is restored after the helper: rbp + 0x158 holds the return address, followed by that frame.
-void capture(const safetyhook::Context& c) {
-    if (!c.rbp || !c.r13 || !c.rdi || !c.rsi ||
-        read<uintptr_t>(reinterpret_cast<void*>(c.rbp + g_altar.helper_return)) != g_altar.cursor_main_return) return;
+void capture(const CaptureTap::Event& ev) {
+    const auto rbp = reinterpret_cast<uintptr_t>(ev.frameBase);
+    const auto r13 = reinterpret_cast<uintptr_t>(ev.queryPtr);
+    const auto rdi = reinterpret_cast<uintptr_t>(ev.flagsPtr);
+    const auto rsi = reinterpret_cast<uintptr_t>(ev.cursorCtx);
+    if (!rbp || !r13 || !rdi || !rsi ||
+        read<uintptr_t>(reinterpret_cast<void*>(rbp + g_altar.helper_return)) != g_altar.cursor_main_return) return;
     KilnRulesPlayer s;
-    auto* ctx = reinterpret_cast<uint8_t*>(c.rsi);
+    auto* ctx = static_cast<uint8_t*>(ev.cursorCtx);
     if (!kiln_rules_bridge::cursor_rules(ctx, &s) || !s.active_altar_placement) return;
-    const auto* query = reinterpret_cast<const uint8_t*>(c.r13);
+    const auto* query = static_cast<const uint8_t*>(ev.queryPtr);
     if (kind_of(read<const uint8_t*>(query + g_altar.item_offset)) == ItemKind::Other) return;
-    const auto bounds = read<altar::Bounds>(reinterpret_cast<void*>(c.rbp + g_altar.bounds_offset));
+    const auto bounds = read<altar::Bounds>(reinterpret_cast<void*>(rbp + g_altar.bounds_offset));
     const auto* zones = read<const uint8_t*>(ctx + g_altar.zones_offset);
-    candidate = {c.rbp + g_altar.helper_return + sizeof(uintptr_t), c.rdi, c.rsi, c.r13, coverage(zones, bounds)};
+    candidate = {rbp + g_altar.helper_return + sizeof(uintptr_t), rdi, rsi, r13, coverage(zones, bounds)};
 }
 
-void hk_altar_capture(safetyhook::Context& c) {
+void hk_altar_capture(const CaptureTap::Event& ev) {
     if (!g_altar_placement.load(std::memory_order_acquire)) return;
     candidate = {};
     if (!kiln_rules_bridge::any_altar_rules()) return;
-    __try { capture(c); }
+    __try { capture(ev); }
     __except (EXCEPTION_EXECUTE_HANDLER) { g_faults.fetch_add(1, std::memory_order_relaxed); }
 }
 
-bool matches(const Evaluation& e, const safetyhook::Context& c) {
-    return e.flags && e.flags == c.rbx && e.context == c.rsi && e.query == c.rdi && e.frame == c.rsp;
+bool matches(const Evaluation& e, void* flags, void* ctx, void* query, void* stack) {
+    return e.flags && e.flags == reinterpret_cast<uintptr_t>(flags) && e.context == reinterpret_cast<uintptr_t>(ctx) &&
+           e.query == reinterpret_cast<uintptr_t>(query) && e.frame == reinterpret_cast<uintptr_t>(stack);
 }
 
 void stage_reported(uintptr_t frame, uintptr_t ctx, uintptr_t flags, uint32_t mask = 0, bool force_outside = false) {
@@ -168,16 +188,19 @@ void stage_reported(uintptr_t frame, uintptr_t ctx, uintptr_t flags, uint32_t ma
     reported = {};
 }
 
-void final(const safetyhook::Context& c, const Evaluation& e) {
+void final(const FinalTap::Event& ev, const Evaluation& e) {
     // CursorFlags' CallerStack = its epilogue rsp + 0x140 locals + 3 pushed registers + return address.
-    const uintptr_t caller_frame = c.rsp + g_altar.caller_stack;
+    const auto rsp = reinterpret_cast<uintptr_t>(ev.stackPtr);
+    const auto rsi = reinterpret_cast<uintptr_t>(ev.cursorCtx);
+    const auto rbx = reinterpret_cast<uintptr_t>(ev.flagsPtr);
+    const uintptr_t caller_frame = rsp + g_altar.caller_stack;
     // Clear any prior result for this flags word even when the new evaluation could not establish coverage.
-    if (reported.frame == caller_frame && reported.context == c.rsi) stage_reported(caller_frame, c.rsi, c.rbx);
-    if (!matches(e, c)) return;
+    if (reported.frame == caller_frame && reported.context == rsi) stage_reported(caller_frame, rsi, rbx);
+    if (!matches(e, ev.flagsPtr, ev.cursorCtx, ev.queryPtr, ev.stackPtr)) return;
     KilnRulesPlayer s;
-    if (!kiln_rules_bridge::cursor_rules(reinterpret_cast<void*>(c.rsi), &s) || !s.active_altar_placement) return;
+    if (!kiln_rules_bridge::cursor_rules(ev.cursorCtx, &s) || !s.active_altar_placement) return;
     const auto& b = kiln_rules_bits::g_cursor;
-    auto* flags = reinterpret_cast<uint32_t*>(c.rbx);
+    auto* flags = static_cast<uint32_t*>(ev.flagsPtr);
     const uint32_t before = *flags;
     const uint32_t after = altar::apply(before, s.active_altar_placement, e.covered, e.vanilla_outside, b);
     if (after != before) {
@@ -186,30 +209,31 @@ void final(const safetyhook::Context& c, const Evaluation& e) {
     }
     if (before & (b.invalid | b.disabled)) return;
     if (e.covered == altar::Coverage::Outside && (s.active_altar_placement & KILN_RULES_ALTAR_REQUIRE_FULL_COVERAGE)) {
-        stage_reported(caller_frame, c.rsi, c.rbx, 0, true);
+        stage_reported(caller_frame, rsi, rbx, 0, true);
     } else if (e.covered == altar::Coverage::Inside && !e.vanilla_outside && !(before & b.outside_zone)) {
         const uint32_t mask = altar::waived(s.active_altar_placement, b) & (b.occupied | b.surface_normal);
-        stage_reported(caller_frame, c.rsi, c.rbx, mask);
+        stage_reported(caller_frame, rsi, rbx, mask);
     }
 }
 
-void hk_altar_final(safetyhook::Context& c) {
+void hk_altar_final(const FinalTap::Event& ev) {
     if (!g_altar_placement.load(std::memory_order_acquire)) return;
     const auto e = candidate;
     candidate = {};
     if (!e.flags && !reported.frame) return;
-    __try { final(c, e); }
+    __try { final(ev, e); }
     __except (EXCEPTION_EXECUTE_HANDLER) { g_faults.fetch_add(1, std::memory_order_relaxed); }
 }
 
-void removal(const safetyhook::Context& c) {
-    if (!c.rsp || !c.rdi || !c.rsi) return;
-    auto* result = reinterpret_cast<uint8_t*>(c.rsp + g_altar.removal_result);
+void removal(const RemovalTap::Event& ev) {
+    const auto rsp = reinterpret_cast<uintptr_t>(ev.stackPtr);
+    if (!rsp || !ev.cursorCtx || !ev.candidateTarget) return;
+    auto* result = reinterpret_cast<uint8_t*>(rsp + g_altar.removal_result);
     if (!*result) return;
     KilnRulesPlayer s;
-    auto* ctx = reinterpret_cast<uint8_t*>(c.rdi);
+    auto* ctx = static_cast<uint8_t*>(ev.cursorCtx);
     if (!kiln_rules_bridge::cursor_rules(ctx, &s) || !(s.flags & KILN_RULES_IGNORE_ACTIVE_ALTAR_REMOVAL)) return;
-    auto* target = reinterpret_cast<const uint8_t*>(c.rsi);
+    const auto* target = static_cast<const uint8_t*>(ev.candidateTarget);
     if (!read<uint64_t>(target + g_altar.target_handle)) return;
     const auto type = target[g_altar.target_kind];
     const auto item_id = read<uint32_t>(target + g_altar.target_item);
@@ -217,20 +241,26 @@ void removal(const safetyhook::Context& c) {
     const auto point = read<std::array<int64_t, 3>>(target + g_altar.target_point);
     const altar::Bounds bounds{{point[0], point[1], point[2]}, {point[0], point[1], point[2]}};
     if (coverage(read<const uint8_t*>(ctx + g_altar.removal_zones_offset), bounds) != altar::Coverage::Inside) return;
-    const auto* registry = read<const void*>(ctx + g_altar.registry_offset);
+    void* registry = read<void*>(ctx + g_altar.registry_offset);
     if (!registry) return;
-    const auto item = kind_of(g_find_item(item_id, registry));
+    const auto found = gf::content::itemRegistryFind::call(g_owner, item_id, registry);
+    if (found.status == KILN_GF_ERR_FAULTED) {
+        g_faults.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    const auto item = kind_of(found.ok() ? static_cast<const uint8_t*>(found.value) : nullptr);
     if ((type == 0 && item == ItemKind::Prop) || (type == 1 && item == ItemKind::Voxel)) *result = 0;
 }
 
-void hk_altar_removal(safetyhook::Context& c) {
+void hk_altar_removal(const RemovalTap::Event& ev) {
     if (!kiln_rules_bridge::any_altar_rules()) return;
-    __try { removal(c); }
+    __try { removal(ev); }
     __except (EXCEPTION_EXECUTE_HANDLER) { g_faults.fetch_add(1, std::memory_order_relaxed); }
 }
 
-void body(uint32_t* flags, void* cctx, const safetyhook::Context* stored) {
-    if (stored && matches(candidate, *stored)) candidate.vanilla_outside = (*flags & kiln_rules_bits::g_cursor.outside_zone) != 0;
+void body(uint32_t* flags, void* cctx, const StoredTap::Event* stored) {
+    if (stored && matches(candidate, stored->flagsPtr, stored->cursorCtx, stored->queryPtr, stored->stackPtr))
+        candidate.vanilla_outside = (*flags & kiln_rules_bits::g_cursor.outside_zone) != 0;
     KilnRulesPlayer s;
     if (!kiln_rules_bridge::cursor_rules(cctx, &s)) return;
     const uint32_t m = waived(s);
@@ -265,7 +295,7 @@ void body_reported(uint8_t* cursor, void* cctx, const CursorCall& call) {
     if (any) g_cleared.fetch_add(1, std::memory_order_relaxed);
 }
 
-bool guarded(uint32_t* flags, void* cctx, const safetyhook::Context* stored) {
+bool guarded(uint32_t* flags, void* cctx, const StoredTap::Event* stored) {
     __try {
         body(flags, cctx, stored);
         return true;
@@ -304,32 +334,35 @@ uint32_t waived(const KilnRulesPlayer& s) {
 }
 
 // rbx: the flags (u32*), rsi: the cursor context.
-void apply_global(safetyhook::Context& c, const safetyhook::Context* stored) {
-    auto* flags = reinterpret_cast<uint32_t*>(c.rbx);
-    void* cctx = reinterpret_cast<void*>(c.rsi);
+void apply_global(void* flags_ptr, void* cctx, const StoredTap::Event* stored) {
+    auto* flags = static_cast<uint32_t*>(flags_ptr);
     if (flags && cctx && !guarded(flags, cctx, stored)) g_faults.fetch_add(1, std::memory_order_relaxed);
 }
 
 // rules/CursorFlagsOccupied: the same registers as at the +0xfa site.
-void hk_stored(safetyhook::Context& c) { apply_global(c, &c); }
-void hk_occupied(safetyhook::Context& c) { apply_global(c, nullptr); }
+void hk_stored(const StoredTap::Event& ev) { apply_global(ev.flagsPtr, ev.cursorCtx, &ev); }
+void hk_occupied(const OccupiedTap::Event& ev) { apply_global(ev.flagsPtr, ev.cursorCtx, nullptr); }
 
 // rules/CursorReported: rax the ServerCursor, rbp + rules/cursor.cctx the cursor context.
-void hk_reported(safetyhook::Context& c) {
+void hk_reported(const ReportedTap::Event& ev) {
     const auto call = reported;
     reported = {};
-    auto* cursor = reinterpret_cast<uint8_t*>(c.rax);
-    if (!cursor || !c.rbp) return;
-    void* cctx = reinterpret_cast<void*>(c.rbp + static_cast<uintptr_t>(g_cctx));
-    const bool match = call.frame == c.rsp && call.context == reinterpret_cast<uintptr_t>(cctx);
+    auto* cursor = static_cast<uint8_t*>(ev.serverCursor);
+    const auto rbp = reinterpret_cast<uintptr_t>(ev.frameBase);
+    if (!cursor || !rbp) return;
+    void* cctx = reinterpret_cast<void*>(rbp + static_cast<uintptr_t>(g_cctx));
+    const bool match = call.frame == reinterpret_cast<uintptr_t>(ev.stackPtr) &&
+                       call.context == reinterpret_cast<uintptr_t>(cctx);
     if (!guarded_reported(cursor, cctx, match ? call : CursorCall{})) g_faults.fetch_add(1, std::memory_order_relaxed);
 }
 
 bool install(const KilnApi* api, KilnOwner owner) {
-    uintptr_t site = 0;
+    if (!gf::bound() && api) gf::bind_from(api);
+    g_subs.stored.reset();
     constexpr char kSite[] = "rules/CursorFlagsStored";
-    if (api->symbol(KilnStr{kSite, sizeof kSite - 1}, &site) != KILN_OK || !site) return false;
-    if (!h_stored.install(api, owner, site, &hk_stored, kSite)) {
+    if (!StoredTap::is_resolved()) return false;
+    g_subs.stored = StoredTap::observe(owner, &hk_stored, 0, 0, kSite);
+    if (!g_subs.stored) {
         kiln_rules_bridge::log(KILN_LOG_ERROR, "hooking the cursor flags' store (rules/CursorFlagsStored) failed");
         return false;
     }
@@ -337,23 +370,25 @@ bool install(const KilnApi* api, KilnOwner owner) {
 }
 
 uint32_t install_late(const KilnApi* api, KilnOwner owner, bool occupied, bool reported, std::string& off) {
+    if (!gf::bound() && api) gf::bind_from(api);
+    g_subs.occupied.reset();
+    g_subs.reported.reset();
     auto note = [&off](const char* s) { off += off.empty() ? s : std::string(", ") + s; };
-    auto sym = [api](const char* n, uintptr_t* out) { return api->symbol(KilnStr{n, std::strlen(n)}, out) == KILN_OK && *out; };
     auto cst = [api](const char* n, int64_t* out) { return api->constant(KilnStr{n, std::strlen(n)}, out) == KILN_OK; };
     uint32_t hooks = 0;
-    uintptr_t site = 0;
     constexpr char kOccupied[] = "rules/CursorFlagsOccupied", kReported[] = "rules/CursorReported";
-    if (occupied && sym(kOccupied, &site)) {
-        if (h_occupied.install(api, owner, site, &hk_occupied, kOccupied)) hooks |= KILN_RULES_HOOK_CURSOR_OCCUPIED;
+    if (occupied && OccupiedTap::is_resolved()) {
+        g_subs.occupied = OccupiedTap::observe(owner, &hk_occupied, 0, 0, kOccupied);
+        if (g_subs.occupied) hooks |= KILN_RULES_HOOK_CURSOR_OCCUPIED;
         else kiln_rules_bridge::log(KILN_LOG_ERROR, "hooking the cursor flags' collider query (rules/CursorFlagsOccupied) failed");
     }
     if (!(hooks & KILN_RULES_HOOK_CURSOR_OCCUPIED)) note("not enough free space after the collider query (rules.cursor_occupied)");
-    site = 0;
     int64_t cctx = 0, primary = 0, secondary = 0;
-    if (reported && sym(kReported, &site) && cst("rules/cursor.cctx", &cctx) && cst("rules/cursor.primary", &primary) &&
+    if (reported && ReportedTap::is_resolved() && cst("rules/cursor.cctx", &cctx) && cst("rules/cursor.primary", &primary) &&
         cst("rules/cursor.secondary", &secondary) && cctx > 0 && primary >= 0 && secondary >= 0) {
         g_cctx = cctx, g_primary = primary, g_secondary = secondary;
-        if (h_reported.install(api, owner, site, &hk_reported, kReported)) hooks |= KILN_RULES_HOOK_CURSOR_REPORTED;
+        g_subs.reported = ReportedTap::observe(owner, &hk_reported, 0, 0, kReported);
+        if (g_subs.reported) hooks |= KILN_RULES_HOOK_CURSOR_REPORTED;
         else kiln_rules_bridge::log(KILN_LOG_ERROR, "hooking the server cursor's reported flags (rules/CursorReported) failed");
     }
     if (!(hooks & KILN_RULES_HOOK_CURSOR_REPORTED)) note("the refusals a player's game reports (rules.cursor_reported)");
@@ -361,6 +396,11 @@ uint32_t install_late(const KilnApi* api, KilnOwner owner, bool occupied, bool r
 }
 
 uint32_t install_altar(const KilnApi* api, KilnOwner owner, const KilnTypesApi* types, bool stored, bool reported_hook) {
+    if (!gf::bound() && api) gf::bind_from(api);
+    g_owner = owner;
+    g_subs.altar_capture.reset();
+    g_subs.altar_final.reset();
+    g_subs.altar_removal.reset();
     auto sym = [api](const char* n, uintptr_t* out) { return api->symbol(KilnStr{n, std::strlen(n)}, out) == KILN_OK && *out; };
     auto cst = [api](const char* n, int64_t* out) { return api->constant(KilnStr{n, std::strlen(n)}, out) == KILN_OK; };
     auto is = [&cst](const char* n, int64_t expected) {
@@ -416,7 +456,6 @@ uint32_t install_altar(const KilnApi* api, KilnOwner owner, const KilnTypesApi* 
     g_altar.terrain_object += equipment;
 
     uint32_t hooks = 0;
-    uintptr_t capture_site = 0, final_site = 0;
     int64_t helper_frame = 0, outer_locals = 0, bounds_end = 0;
     const auto& bits = kiln_rules_bits::g_cursor;
     const uint32_t needed = altar::waived(KILN_RULES_ALTAR_PLACEMENT_MASK, bits) |
@@ -424,7 +463,7 @@ uint32_t install_altar(const KilnApi* api, KilnOwner owner, const KilnTypesApi* 
     // The current feature covers 11 distinct waivable refusals, plus the three guard bits. A missing enum or alias
     // must disable the feature and preserve vanilla, especially when the invalid/disabled bits cannot be identified.
     if (stored && reported_hook && std::popcount(needed) == 14 && feature("rules.active_altar_placement") &&
-        sym("rules/AltarPlacementCapture", &capture_site) && sym("rules/AltarPlacementFinal", &final_site) &&
+        CaptureTap::is_resolved() && FinalTap::is_resolved() &&
         sym("rules/AltarCursorMainReturn", &g_altar.cursor_main_return) &&
         cst("rules/altar.zones", &g_altar.zones_offset) && g_altar.zones_offset > 0 &&
         cst("rules/altar.bounds", &g_altar.bounds_offset) && g_altar.bounds_offset > 0 &&
@@ -435,26 +474,26 @@ uint32_t install_altar(const KilnApi* api, KilnOwner owner, const KilnTypesApi* 
         g_altar.helper_return = -helper_frame;
         // Three saved registers and the return address, qualified by the CursorFlags prologue and epilogue.
         g_altar.caller_stack = outer_locals + 4 * sizeof(uintptr_t);
-        if (h_altar_capture.install(api, owner, capture_site, &hk_altar_capture, "rules/AltarPlacementCapture") &&
-            h_altar_final.install(api, owner, final_site, &hk_altar_final, "rules/AltarPlacementFinal")) {
+        g_subs.altar_final = FinalTap::observe(owner, &hk_altar_final, 0, 0, "rules/AltarPlacementFinal");
+        if (g_subs.altar_final) g_subs.altar_capture = CaptureTap::observe(owner, &hk_altar_capture, 0, 0, "rules/AltarPlacementCapture");
+        if (g_subs.altar_capture && g_subs.altar_final) {
             g_altar_placement.store(true, std::memory_order_release);
             hooks |= KILN_RULES_HOOK_ACTIVE_ALTAR_PLACEMENT;
         } else {
-            h_altar_capture = {};
+            g_subs.altar_capture.reset();
+            g_subs.altar_final.reset();
         }
     }
-    uintptr_t removal_site = 0, item_find = 0;
-    if (feature("rules.active_altar_removal") && sym("rules/AltarRemovalInhibitor", &removal_site) &&
-        sym("items/ItemRegistryFind", &item_find) && cst("rules/altar.removal_zones", &g_altar.removal_zones_offset) &&
+    if (feature("rules.active_altar_removal") && RemovalTap::is_resolved() &&
+        gf::content::itemRegistryFind::is_resolved() && cst("rules/altar.removal_zones", &g_altar.removal_zones_offset) &&
         g_altar.removal_zones_offset > 0 && cst("rules/altar.removal_registry", &g_altar.registry_offset) &&
         g_altar.registry_offset > 0 && cst("rules/altar.removal_item", &g_altar.target_item) && g_altar.target_item > 0 &&
         cst("rules/altar.removal_point", &g_altar.target_point) && g_altar.target_point > 0 &&
         cst("rules/altar.removal_handle", &g_altar.target_handle) && g_altar.target_handle > 0 &&
         cst("rules/altar.removal_kind", &g_altar.target_kind) && g_altar.target_kind > 0 &&
         cst("rules/altar.removal_result", &g_altar.removal_result) && g_altar.removal_result > 0) {
-        g_find_item = reinterpret_cast<FindItem>(item_find);
-        if (h_altar_removal.install(api, owner, removal_site, &hk_altar_removal, "rules/AltarRemovalInhibitor"))
-            hooks |= KILN_RULES_HOOK_ACTIVE_ALTAR_REMOVAL;
+        g_subs.altar_removal = RemovalTap::observe(owner, &hk_altar_removal, 0, 0, "rules/AltarRemovalInhibitor");
+        if (g_subs.altar_removal) hooks |= KILN_RULES_HOOK_ACTIVE_ALTAR_REMOVAL;
     }
     return hooks;
 }

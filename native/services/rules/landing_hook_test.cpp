@@ -5,6 +5,7 @@
 #include "rules.cpp"
 #include "falls.cpp"
 #include "landing.cpp"
+#include "fake_gf.h"
 
 #include <cstdlib>
 #include <map>
@@ -21,11 +22,14 @@ constexpr uintptr_t kServer = 0x5000, kPrediction = 0x6000, kClient = 0x7000;
 constexpr uint32_t kColliderHash = 0x11111111u, kTeleportHash = 0x22222222u;
 std::map<std::tuple<uintptr_t, uint32_t, uint32_t>, std::vector<uint8_t>> g_components;
 bool g_fault = false;
-void get_component(void* out, uintptr_t world, uint32_t hash, uint32_t entity) {
-    if (g_fault) throw 1;  // a fault in the game's function (SEH on Windows)
+kiln_rules_test::GfHost g_gf;
+kiln::gate::functions::CallResult<void*> get_component(void* out, void* world_ptr, uint32_t hash, uint32_t entity) {
+    if (g_fault) return {KILN_GF_ERR_FAULTED, nullptr};  // a fault in the game's function (SEH on Windows)
+    const auto world = reinterpret_cast<uintptr_t>(world_ptr);
     auto* s = static_cast<kiln_rules_landing::Slice*>(out);
     auto it = g_components.find({world, hash, entity});
     *s = it == g_components.end() ? kiln_rules_landing::Slice{} : kiln_rules_landing::Slice{it->second.data(), it->second.size()};
+    return {KILN_OK, out};
 }
 void collider(uintptr_t world, uint32_t e, uint8_t ready) {
     std::vector<uint8_t> c(84, 0);  // keen::ecs::MovementCollider: 84 bytes on the pinned builds
@@ -52,9 +56,12 @@ KilnResult KILN_CALL symbol(KilnStr n, uintptr_t* out) {
     if (s == "GetComponent" && has_get) *out = reinterpret_cast<uintptr_t>(&get_component);
     else if (s == "rules/GliderAllowed") *out = 0x1000;
     else if (s == "rules/FallLimit") *out = 0x2000;
-    else if (s == "rules/CurrentEntityId") *out = 0x3000;
+    else if (s == "rules/CurrentEntityId" || s == "world/CurrentEntityId") *out = 0x3000;
     else return KILN_ERR_NOT_FOUND;
     return KILN_OK;
+}
+const void* KILN_CALL service(KilnStr n, uint32_t) {
+    return std::string_view(n.ptr, n.len) == KILN_GATE_FUNCTIONS_SERVICE ? g_gf.table() : nullptr;
 }
 int64_t ready_sig = 4;
 KilnResult KILN_CALL constant(KilnStr n, int64_t* out) {
@@ -134,11 +141,21 @@ bool kiln_rules_bridge::actor_gliding(void*) { return false; }
 int main() {
     namespace la = kiln_rules_landing;
     KilnApi api{};
+    api.size = sizeof api;
+    api.service = &service;
     api.feature = &feature;
     api.symbol = &symbol;
     api.constant = &constant;
     api.on_world_thread = &on_world_thread;
     api.world = &world;
+    g_gf.custom_resolve = [](std::string_view name, uintptr_t* out) {
+        return symbol(KilnStr{name.data(), name.size()}, out) == KILN_OK;
+    };
+    g_gf.custom_feature = [](std::string_view name) {
+        return feature(KilnStr{name.data(), name.size()});
+    };
+    g_gf.rebuild();
+    auto fake_get = kiln::gate::functions::world::getComponent::set_fake(&get_component);
     pinned_types();
     KilnTypesApi types = make_types();
     std::string off;

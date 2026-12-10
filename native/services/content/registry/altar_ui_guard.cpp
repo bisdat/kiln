@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 // gate: binder definitions (the limits registry arms and owns the client altar list guard)
+// gate: raw-function branch-target address limits/AltarUiNext for pre-install instruction verification
 #include "altar_ui_guard.h"
 
-#include "kiln_hook.hpp"
+#include "game_functions/limits.g.h"
 #include "services/kiln_caps.h"
+#include "services/kiln_hooks.h"
 #include <windows.h>
 #include <atomic>
 #include <cstring>
@@ -11,10 +13,17 @@
 
 namespace kc::registry::altar_ui {
 namespace {
+namespace gf = kiln::gate::functions;
 constexpr char kSite[] = "limits/AltarUiFill";
 constexpr char kGuard[] = "limits.altar_ui_guard";
 constexpr char kLayout[] = "limits.altar_ui_layout";
-kiln::MidHook2 hook;
+struct AltarUiSubs {
+    gf::Subscription fill;
+};
+AltarUiSubs& altar_subs() {
+    static auto* s = new AltarUiSubs;
+    return *s;
+}
 Layout layout{};
 std::atomic<bool> active{false};
 const KilnApi* notice_api = nullptr;
@@ -23,18 +32,18 @@ std::atomic_flag notice_posted{};
 
 KilnStr str(const char* s) { return {s, std::strlen(s)}; }
 
-void fill(KilnRegisters& r) {
+void fill(gf::limits::altarUiFill::tap_fillGuard::ModifyEvent& ev) {
     // The game loaded an 8-bit base index and copied it to EAX. The comparison
     // uses R15 and the following array lookup uses RAX.
-    if (!active.load(std::memory_order_acquire) || r.r15 > UINT8_MAX || r.r15 != r.rax) return;
+    if (!active.load(std::memory_order_acquire) || ev.index > UINT8_MAX || ev.index != ev.count) return;
     uintptr_t base;
     __try {
-        base = checked_base(layout, r.r13, r.r15);
+        base = checked_base(layout, reinterpret_cast<uintptr_t>(ev.altarList), static_cast<uintptr_t>(ev.index));
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return;
     }
-    if (base == r.r15) return;
-    r.r15 = base;
+    if (base == ev.index) return;
+    ev.index = static_cast<uint64_t>(base);
     // Kiln's native logger queues the line for its writer thread. A joined client can
     // report its first skip even when this process has no authoritative server tick.
     if (!notice_posted.test(std::memory_order_relaxed) && !notice_posted.test_and_set(std::memory_order_relaxed))
@@ -78,7 +87,7 @@ struct Status {
 Status install(const KilnApi* api, KilnOwner owner, const KilnCapsApi* caps) {
     if (api->side() != KILN_SIDE_CLIENT) return {KILN_CAP_REASON_WRONG_SIDE, "base menus are client-only"};
     if (kiln_caps_held(caps, str(kGuard))) return {KILN_CAP_REASON_POLICY, "the base-menu guard is held"};
-    if (hook) return {KILN_CAP_REASON_NONE, "a full base-menu altar list skips surplus entries"};
+    if (altar_subs().fill.ok()) return {KILN_CAP_REASON_NONE, "a full base-menu altar list skips surplus entries"};
     for (const char* name : {"kiln.hooks", "hooks.read_original", "hooks.code_state", kLayout}) {
         KilnCapRow row{};
         row.size = sizeof row;
@@ -90,31 +99,39 @@ Status install(const KilnApi* api, KilnOwner owner, const KilnCapsApi* caps) {
             return {row.reason, why};
         }
     }
-    uintptr_t site = 0, next = 0;
+    const auto* gf_api = static_cast<const KilnGateFunctionsApi*>(
+        api->service(str(KILN_GATE_FUNCTIONS_SERVICE), KILN_GATE_FUNCTIONS_VERSION));
+    if (!gf_api) return {KILN_CAP_REASON_SERVICE_MISSING, "missing service kiln.gate.functions"};
+    const uintptr_t site = gf::limits::altarUiFill::tap_fillGuard::address(gf_api);
+    uintptr_t next = 0;
     Layout l{};
     int64_t used = 0, capacity = 0, grow = 0;
     const auto cst = [&](const char* name, int64_t& value) { return api->constant(str(name), &value) == KILN_OK; };
-    if (!api->feature(str(kLayout)) || api->symbol(str(kSite), &site) != KILN_OK || !site ||
+    if (!api->feature(str(kLayout)) || !site ||
         api->symbol(str("limits/AltarUiNext"), &next) != KILN_OK || !next ||
         !cst("limits/ui.array", l.array) || !cst("limits/ui.count", l.count) ||
         !cst("limits/ui.stride", l.stride) || !cst("limits/ui.list", l.list) ||
         !cst("limits/ui.used", used) || !cst("limits/ui.capacity", capacity) ||
         !cst("limits/ui.grow", grow) || !cst("limits/ui.allocator", l.allocator) || !l.valid(used, capacity, grow))
         return {KILN_CAP_REASON_SYMBOL_MISSING, "the base-menu altar fill or its layout could not be verified"};
-    const auto* hooks = kiln::hooks_v2(api);
+    const auto* hooks = static_cast<const KilnHooksApi*>(api->service(str(KILN_HOOKS_SERVICE), 2));
+    if (!hooks || hooks->header.version < 2)
+        return {KILN_CAP_REASON_FAULTED, "kiln.hooks v2 is unavailable"};
     if (!verified_fill(hooks, site, next, l))
         return {KILN_CAP_REASON_FAULTED, "the original base-menu comparison, array lookup or skip path could not be verified"};
     notice_api = api;
     notice_owner = owner;
     layout = l;
-    if (!hook.install_checked(api, owner, site, &fill, kSite)) return {KILN_CAP_REASON_FAULTED, hook.error()};
-    // A writer can run between code_state and install_checked. Keep the callback inert
+    altar_subs().fill = gf::limits::altarUiFill::tap_fillGuard::modify(gf_api, owner, &fill, 0, 0, kSite);
+    if (!altar_subs().fill.ok())
+        return {KILN_CAP_REASON_FAULTED, "the base-menu altar guard tap could not be installed"};
+    // A writer can run between code_state and checked tap install. Keep the callback inert
     // until the patch is accounted for and the rest of the fill still reads original.
     // A 5- or 14-byte detour can replace 7 or 20 bytes of these complete instructions.
     const auto span = next - site + next_step_size;
     if (!code_state_is(hooks, site, span, KILN_CODE_MANAGED) ||
         !code_state_is(hooks, site + 20, span - 20, KILN_CODE_ORIGINAL)) {
-        hook.revoke();
+        altar_subs().fill.reset();
         return {KILN_CAP_REASON_FAULTED, "the base-menu fill changed during guard installation"};
     }
     active.store(true, std::memory_order_release);

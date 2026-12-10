@@ -1072,8 +1072,35 @@ static void glue() {
         if (out) *out = 500 + gf_tap_installs;
         return KILN_OK;
     };
+    gf_env.call_with_frame = [](void*, uintptr_t target, KilnCallFrame* frame, uint32_t) -> bool {
+        try {
+            if (target == reinterpret_cast<uintptr_t>(&game::render)) {
+                game::render(reinterpret_cast<void*>(frame->gpr[0]), reinterpret_cast<void*>(frame->gpr[1]),
+                             frame->gpr[2], reinterpret_cast<void*>(frame->gpr[3]),
+                             reinterpret_cast<const void*>(frame->stack[0]));
+                return true;
+            }
+            return false;
+        } catch (...) {
+            return false;
+        }
+    };
     kiln::gate::GameFunctionsCore gf_core(gf_env);
     gf_table = gf_core.table();
+    std::vector<kiln::gate::functions::ScopedFake> gf_fakes;
+    {
+        namespace gf = kiln::gate::functions;
+        gf_fakes.push_back(gf::preview::factory::set_fake(gf_table, game::factory));
+        gf_fakes.push_back(gf::preview::destroy::set_fake(gf_table, game::destroy));
+        gf_fakes.push_back(gf::preview::update::set_fake(gf_table, game::update));
+        gf_fakes.push_back(gf::preview::imageAllocate::set_fake(gf_table, game::allocate));
+        gf_fakes.push_back(gf::preview::imageRelease::set_fake(gf_table, game::release));
+        gf_fakes.push_back(gf::preview::renderGraphOwner::set_fake(gf_table, game::owner));
+        gf_fakes.push_back(gf::preview::imageFormat::set_fake(gf_table, game::format));
+        gf_fakes.push_back(gf::preview::imagePending::set_fake(gf_table, game::pending));
+        gf_fakes.push_back(gf::preview::imageSize::set_fake(gf_table, game::size));
+        gf_fakes.push_back(gf::preview::imageFormatOf::set_fake(gf_table, game::format_of));
+    }
     static KilnClientState state{};
     static KilnClientApi client_api{};
     static KilnHooksApi hooks{};
@@ -1190,9 +1217,9 @@ static void glue() {
     CHECK(fakevk::listener != nullptr);
     fakevk::listener();
     CHECK(cap_state == KILN_CAP_AVAILABLE && cap_reason == KILN_CAP_REASON_NONE && cap_text.empty());
-    // the result site, the client teardown guard (MidHook2), plus RecordFrame's entry, RecordHook and UiSlotHook
-    // (multiplexed taps via kiln.gate.functions); never the shared predicate
-    CHECK(gf_tap_installs == 3);
+    // all 5 taps (PredicateResult, TeardownHook, RecordFrame, RecordHook, UiSlotHook) install via kiln.gate.functions;
+    // never the shared predicate
+    CHECK(gf_tap_installs == 5);
     CHECK(mids.size() == 5 && mids.count(0x140388ef7) && mids.count(0x14084e7e6) && mids.count(0x140861990) &&
           mids.count(0x140861f7f) && mids.count(0x140bd0fd7));
     const auto* api = kui::preview_table();
@@ -1549,7 +1576,7 @@ static void glue() {
     CHECK(game::calls.render == renders && game::calls.update == updates && game::calls.factory == factories);
     CHECK(api->release(h) == KILN_OK && api->release(other) == KILN_OK && api->release(after) == KILN_OK);
     CHECK(kui::images.empty());
-    // Unload cleans up all three kiln.gate.functions tap subscriptions cleanly (and is idempotent on double call).
+    // Unload cleans up all five kiln.gate.functions tap subscriptions cleanly (and is idempotent on double call).
     kui::preview_unload();
     kui::preview_unload();
     namespace gf = kiln::gate::functions;
@@ -1561,6 +1588,11 @@ static void glue() {
           ti.subscriber_count == 0);
     CHECK(gf_table->tap_info(gf::ui::gameUiFrame::kStableId, gf::ui::gameUiFrame::tap_slotLoaded::kTapIndex, &ti) == KILN_OK &&
           ti.subscriber_count == 0);
+    CHECK(gf_table->tap_info(gf::preview::clientTeardown::kStableId, gf::preview::clientTeardown::tap_teardownHook::kTapIndex, &ti) == KILN_OK &&
+          ti.subscriber_count == 0);
+    CHECK(gf_table->tap_info(gf::preview::localProducer::kStableId, gf::preview::localProducer::tap_predicateResult::kTapIndex, &ti) == KILN_OK &&
+          ti.subscriber_count == 0);
+    gf_fakes.clear();
     gf::bind(nullptr);
     gf_table = nullptr;
 }

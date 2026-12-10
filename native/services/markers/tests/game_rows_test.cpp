@@ -22,7 +22,7 @@ static int g_fail = 0, g_pass = 0;
         }                                     \
     } while (0)
 
-// the measured entry (dev28-04-markers.json): 0xa0 bytes, loca id +8, x/y +0x10, z +0x20, type +0x30, visibility +0x34
+// the measured entry (markers.json): 0xa0 bytes, loca id +8, x/y +0x10, z +0x20, type +0x30, visibility +0x34
 static MapLayout layout() {
     MapLayout l;
     l.header = 0x100;

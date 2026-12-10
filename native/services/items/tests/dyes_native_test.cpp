@@ -3,7 +3,9 @@
 #include <cstdio>
 #include <map>
 #include "../dyes.cpp"
+#include "gf_test_shim.h"
 namespace {
+namespace gf = kiln::gate::functions;
 int checks=0,failures=0,bag=0,chest=1,palette=0,calls=0,takes=0;
 bool allowed=true,registered=true,generation=true,deny=false,revoke_in_handler=false,remove_in_handler=false,seh_fault=false,commit_guard=false;
 bool inspect_ordinary=false,wrong_original=false,fail_entry=false;
@@ -57,6 +59,16 @@ kitems::Result12* __fastcall remove_one(kitems::Result12* out,void*,uint32_t hol
  if(holder!=1&&seh_fault){if(n)--n;RaiseException(0xe0000001,0,0,nullptr);}
  if(n){--n;*out={};}else *out={0,{0,0,0},0,1};return out;
 }
+void run_row(KilnRegisters& r){
+ auto ev=gf::dyes::clientPaletteGrid::tap_rowCount::ModifyEvent::from_regs_(&r,0);
+ kitems::on_row(ev);
+ ev.flush_(&r);
+}
+void run_detail(KilnRegisters& r){
+ auto ev=gf::dyes::clientPaletteGrid::tap_detailCount::ModifyEvent::from_regs_(&r,0);
+ kitems::on_detail(ev);
+ ev.flush_(&r);
+}
 void __fastcall vanilla(const uint64_t* action,const uint64_t*){
  ++calls;if(inspect_ordinary){check(kitems::route==nullptr,"an ordinary nested Tint cannot inherit a reserved-key payment route");return;}
  check(KILN_SLOT_INDEX(action[1])<8,"server entry resolves the reserved key to a live ordinary slot");
@@ -67,7 +79,8 @@ void __fastcall vanilla(const uint64_t* action,const uint64_t*){
  kitems::dyes::put(tx,0x70,uint64_t(1));if(commit_guard)tx[0xb0]=0x40;
  if(revoke_in_handler)allowed=false;if(remove_in_handler)registered=false;
  int before_bag=bag,before_chest=chest;
- kitems::Result12 out{};kitems::hk_pay(&out,tx,1,123,action[1],1);
+ kitems::Result12 out{};
+ gf::items::inventoryRemoveItems::invoke_for_test(&out,tx,uint32_t(1),uint32_t(123),action[1],uint32_t(1),kitems::pay_ret);
  if(out.error||out.value){bag=before_bag;chest=before_chest;}else palette=1;
 }
 std::array<kitems::dyes::View,16> ui_rows;
@@ -80,7 +93,7 @@ void __fastcall draw_palette(void* state){
  auto* h=static_cast<uint8_t*>(state)+0x90b80;
  auto* rows=reinterpret_cast<kitems::dyes::View*>(kitems::dyes::get<uintptr_t>(h,0));
  drawn=static_cast<int>(kitems::dyes::get<uint64_t>(h,8));
- for(int i=0;i<drawn;++i){KilnRegisters r{};r.rbx=reinterpret_cast<uintptr_t>(rows[i].data());r.rax=0;kitems::on_row(r);kitems::dyes::put(rows[i].data(),16,static_cast<uint32_t>(r.rax));}
+ for(int i=0;i<drawn;++i){KilnRegisters r{};r.rbx=reinterpret_cast<uintptr_t>(rows[i].data());r.rax=0;run_row(r);kitems::dyes::put(rows[i].data(),16,static_cast<uint32_t>(r.rax));}
 }
 void reset(){bag=0;chest=1;palette=calls=takes=0;allowed=registered=generation=true;deny=revoke_in_handler=remove_in_handler=seh_fault=commit_guard=false;
  kitems::faulted.store(false);kitems::server_ok.store(true);kitems::active_server_storage.store(storage);storage[8]=0;returned_storage=storage;kitems::route=nullptr;}
@@ -101,14 +114,34 @@ int main(){
  using namespace kitems;
  fake_api.size=sizeof fake_api;fake_api.service=&service;fake_api.side=&side;
  fake_hooks.header={sizeof fake_hooks,2};fake_hooks.raw_detour=&raw;fake_hooks.caller=&caller;fake_hooks.revoke=&revoke;
- api=&fake_api;actor_fn=&actor;pay_ret=0x555;
- E.job_storage=&job_storage;E.component_map_find=&component;E.item_find=&item_find;
+ api=&fake_api;pay_ret=0x555;
+ gf_test_shim::reset();
+ const auto f_job=gf::items::jobStorage::set_fake([](void* j)->void*{return job_storage(j);});
+ const auto f_comp=gf::items::componentMapFind::set_fake([](void* m,const void* h)->void*{return component(m,static_cast<const uint32_t*>(h));});
+ const auto f_item=gf::content::itemRegistryFind::set_fake([](uint32_t item,void* reg)->void*{return item_find(item,reg);});
+ const auto f_actor=gf::world::currentEntityId::set_fake([](void* c,void* out)->void*{return actor(c,out);});
+ const auto f_remove=gf::items::inventoryRemoveItems::set_fake([](void* out,void* tx,uint32_t holder,uint32_t item,uint64_t slot,uint32_t count)->void*{
+  return remove_one(static_cast<kitems::Result12*>(out),tx,holder,item,slot,count);
+ });
+ const auto f_tint=gf::dyes::tintAction::set_fake([](const void* a,const void* it){vanilla(static_cast<const uint64_t*>(a),static_cast<const uint64_t*>(it));});
+ const auto f_build=gf::dyes::clientPaletteBuild::set_fake([](void* h){build_palette(h);});
+ const auto f_grid=gf::dyes::clientPaletteGrid::set_fake([](void* st){draw_palette(st);});
+ gf_test_shim::set_addr(gf::dyes::tintAction::kStableId,0x1000);
+ gf_test_shim::set_addr(gf::items::inventoryRemoveItems::kStableId,0x2000);
+ gf_test_shim::state().on_subscribe=[](uint32_t func_id,uint32_t,const char*)->KilnResult{
+  ++installs;
+  if(fail_entry&&func_id==gf::dyes::tintAction::kStableId)return KILN_ERR_UNAVAILABLE;
+  return KILN_OK;
+ };
  E.tx_layout_ok=true;E.tx_owner=0x90;E.tx_empty_state=0xa0;E.tx_slot_selection=0xe8;
  dyes::put(storage,0,reinterpret_cast<uint64_t>(registry));info[0xcc]=16;info[0x748]=1;
  iterator[0]=reinterpret_cast<uint64_t>(ctx);iterator[0xd8/8]=1;iterator[0xc8/8]=1;
  for(const auto& p:std::initializer_list<std::pair<int,int>>{{0x148,A_INVENTORY},{0x158,A_EMPTY},{0x160,A_SETUP},{0x168,A_ITEMSTATE},{0x178,A_OWNER},{0x190,A_SLOTSEL}})iterator[p.first/8]=reinterpret_cast<uint64_t>(&types[p.second]);
- check(entry_hook.install(&fake_api,1,reinterpret_cast<uintptr_t>(&vanilla),reinterpret_cast<void*>(&hk_entry),"entry"),"entry hook continuation installs");
- check(pay_hook.install(&fake_api,1,reinterpret_cast<uintptr_t>(&remove_one),reinterpret_cast<void*>(&hk_pay),"payment"),"payment hook continuation installs");
+ auto entry_sub=gf::dyes::tintAction::override_fn(1,&on_entry_override,0,0,"entry");
+ auto pay_sub=gf::items::inventoryRemoveItems::before(1,&on_pay_before,0,0,"payment");
+ check(entry_sub.ok(),"entry hook continuation installs");
+ check(pay_sub.ok(),"payment hook continuation installs");
+ auto hk_entry=[](const uint64_t* a,const uint64_t* it){gf::dyes::tintAction::invoke_for_test(a,it);};
  uint64_t action[2]{KILN_SLOT_ID(1001,0),dyes::token(123)};
  reset();hk_entry(action,iterator);check(palette==1&&chest==0,"source-only dye pays within the original Tint transaction");check(route==nullptr,"entry restores thread-local routing");
  reset();bag=1;hk_entry(action,iterator);check(palette==1&&bag==0&&chest==1&&takes==1,"bag pays first when a registered source also holds dye");
@@ -126,9 +159,10 @@ int main(){
  reset();Route outer{1,123,ctx,storage};route=&outer;inspect_ordinary=true;
  uint64_t ordinary[2]{action[0],KILN_SLOT_ID(1000,0)};hk_entry(ordinary,iterator);
  check(route==&outer,"a nested ordinary Tint restores its caller's payment route");inspect_ordinary=false;route=nullptr;
- std::vector<dyes::Stock> stock{{123,3}};auto row=dyes::view(123,0);KilnRegisters r{};r.rax=5;r.rbx=reinterpret_cast<uintptr_t>(row.data());r.rflags=0x246;drawing=&stock;on_row(r);
- check(r.rax==8&&r.rflags==0x246,"palette row mid updates only the count register");r.rax=7;r.r15=123;on_detail(r);check(r.rax==10,"palette detail mid adds registered dye counts");
- drawing=nullptr;KilnRegisters before=r;on_row(r);on_detail(r);check(std::memcmp(&r,&before,sizeof r)==0,"client mids leave every register alone without a live supported offer");
+ entry_sub.reset();pay_sub.reset();
+ std::vector<dyes::Stock> stock{{123,3}};auto row=dyes::view(123,0);KilnRegisters r{};r.rax=5;r.rbx=reinterpret_cast<uintptr_t>(row.data());r.rflags=0x246;drawing=&stock;run_row(r);
+ check(r.rax==8&&r.rflags==0x246,"palette row mid updates only the count register");r.rax=7;r.r15=123;run_detail(r);check(r.rax==10,"palette detail mid adds registered dye counts");
+ drawing=nullptr;KilnRegisters before=r;run_row(r);run_detail(r);check(std::memcmp(&r,&before,sizeof r)==0,"client mids leave every register alone without a live supported offer");
  ui_feature=true;client_world.store(1);KilnStationStack rows[2]{{123,2},{123,3}};
  check(dyes_set_stock(1,rows,2)==KILN_ERR_INVALID_ARGUMENT,"duplicate snapshot items are refused");
  check(dyes_set_stock(1,rows,1)==KILN_OK&&!current_offer(1).empty(),"a live server announcement enables only its player");
@@ -143,14 +177,36 @@ int main(){
  // the local player in PlayStateUi per build (sigdb ui/play.localEntity): +0x20 on 27054636, +0x18 on 26430625 (a
  // different word there now)
  play_local=0x20;dyes::put(play.data(),0x20,uint32_t(1));dyes::put(play.data(),0x18,uint32_t(77));dyes::put(play.data(),0x1cd8,uint8_t(42));
- build_fn=&build_palette;build_palette(state.data()+0x90b80);ui_ok.store(true);
- check(grid_hook.install(&fake_api,1,reinterpret_cast<uintptr_t>(&draw_palette),reinterpret_cast<void*>(&hk_grid),"palette"),"palette hook continuation installs");
+ build_palette(state.data()+0x90b80);ui_ok.store(true);
+ auto grid_after=gf::dyes::clientPaletteGrid::after(1,&on_grid_after,0,0,"palette-after");
+ auto grid_before=gf::dyes::clientPaletteGrid::before(1,&on_grid_before,0,0,"palette-before");
+ check(grid_before.ok()&&grid_after.ok(),"palette hook continuation installs");
+ auto hk_grid=[](void* st){gf::dyes::clientPaletteGrid::invoke_for_test(st);};
  hk_grid(state.data());check(drawn==1,"without a supported server announcement the palette hook adds no row");
  dyes_set_stock(1,rows,1);hk_grid(state.data());check(drawn==2&&dyes::id(ui_rows[0])==123&&dyes::key(ui_rows[0])==dyes::token(123)&&dyes::count(ui_rows[0])==2&&dyes::id(ui_rows[1])==999,"palette hook injects a reserved-key source dye, sorts it with the dyes the player has by count (#132), and the live row mid supplies its count");
+ // Nested clientPaletteGrid calls (pushing multiple frames onto grid_frames) must preserve the outer frame's drawing pointer.
+ {
+  const std::vector<dyes::Stock>* outer_ptr=nullptr;
+  int nested_depth=0;
+  std::vector<uint8_t> inner_state(0x90ba0);
+  build_palette(inner_state.data()+0x90b80);
+  auto fk_nested=gf::dyes::clientPaletteGrid::set_fake([&](void* st){
+   if(nested_depth==0){
+    outer_ptr=drawing;
+    ++nested_depth;
+    for(int k=0;k<8;++k)gf::dyes::clientPaletteGrid::invoke_for_test(inner_state.data());
+    --nested_depth;
+    check(drawing==outer_ptr&&drawing!=nullptr&&!drawing->empty()&&(*drawing)[0].item==123,"nested clientPaletteGrid preserves outer drawing pointer across deque growth");
+   }
+   draw_palette(st);
+  });
+  hk_grid(state.data());
+ }
  dyes_set_stock(0,nullptr,0);hk_grid(state.data());check(drawn==1,"closing or losing the server offer rebuilds the unmodified game palette list");
  std::vector<dyes::Stock> outer_drawing{{999,3}};drawing=&outer_drawing;ui_ok.store(false);modified_state=nullptr;
  hk_grid(state.data());check(dyes::count(ui_rows[0])==0,"an ordinary nested grid cannot inherit an outer source-count offer");
  check(drawing==&outer_drawing,"an ordinary nested grid restores its caller's drawing scope");drawing=nullptr;ui_ok.store(true);
+ grid_before.reset();grid_after.reset();
  struct WireSchema {uintptr_t name=0,unused=0,fields=0;uint64_t count=1;};
  std::array<WireSchema,6> schemas{};std::array<std::array<uint8_t,64>,6> fields{};
  const char* names[]{"newestEntry","data","versionedActions","itemAction","secondarySlotId","slotIndex"};
@@ -172,13 +228,13 @@ int main(){
  // kiln.items reads no file bytes of its own, it only asks whether another module changed the live code.
  live_code=KILN_CODE_ORIGINAL;wrong_original=true;server_ok.store(false);installs=code_reads=state_reads=0;dyes_register();
  check(server_ok.load()&&installs==2&&code_reads==0&&state_reads>=2,"the sigdb patterns qualify the file prologues: no byte check of its own");
- entry_hook.revoke();pay_hook.revoke();
+ gf_test_shim::clear_subs();
  wrong_original=false;live_code=KILN_CODE_MANAGED;server_ok.store(false);installs=code_reads=state_reads=0;dyes_register();
  check(server_ok.load()&&installs==2&&code_reads==0&&state_reads>=2,"registry-managed live code permits both hooks");
- entry_hook.revoke();pay_hook.revoke();fail_entry=true;server_ok.store(false);dyes_register();
- check(!server_ok.load()&&!entry_hook&&!pay_hook,"entry installation failure revokes the unused payment link");fail_entry=false;
+ gf_test_shim::clear_subs();fail_entry=true;server_ok.store(false);dyes_register();
+ check(!server_ok.load()&&gf_test_shim::entry_sub_count(gf::dyes::tintAction::kStableId)==0&&gf_test_shim::entry_sub_count(gf::items::inventoryRemoveItems::kStableId)==0,"entry installation failure revokes the unused payment link");fail_entry=false;
  // The checked client code ends where the build's sigdb dyes/client.*End symbols say (since 0.2.0-dev.32.16).
- grid_at=0x3000;build_fn=reinterpret_cast<BuildFn>(0x4000);row_at=0x5000;detail_at=0x6000;
+ grid_at=0x3000;build_at=0x4000;row_at=0x5000;detail_at=0x6000;
  build_end=0x4000+13;row_end=row_at+3;detail_end=detail_at+7;code_reads=0;
  check(client_code()&&code_reads==0,"pattern-qualified client grid builder and both count seams permit palette hooks");
  live_code=KILN_CODE_FOREIGN;check(!client_code(),"foreign client palette code is refused");live_code=KILN_CODE_ORIGINAL;

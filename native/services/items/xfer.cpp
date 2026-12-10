@@ -33,8 +33,10 @@
 #include <vector>
 
 #include "engine.h"
+#include "game_functions/gameplay.g.h"
+#include "game_functions/items.g.h"
+#include "game_functions/world.g.h"
 #include "names.h"
-#include "kiln_hook.hpp"
 #include "xfer.h"
 #include "xfer_logic.h"
 
@@ -62,6 +64,8 @@ bool xfer_mod_end() {
 }
 
 namespace {
+
+namespace gf = kiln::gate::functions;
 
 constexpr uint32_t kMaxPerKind = 256;
 constexpr size_t kMaxReports = 256;
@@ -145,18 +149,12 @@ char g_detail[160] = "";         // g_mu
 TxWhy g_broken_tx;               // g_mu: the check that failed (set once, with g_broken): the status detail (broken_detail)
 std::atomic<uint64_t> g_other_world{0};  // calls of another world (a hosting client's prediction) passed through
 
-// The game's sort (EMBER #1): its three mid hooks, all in or none (g_sort_on), installed with the transfer hooks.
-kiln::MidHook2 h_sort_ready, h_sort_take, h_sort_put;
+// The game's sort (EMBER #1): its three mid-function taps, all in or none (g_sort_on), installed with the transfer hooks.
 std::atomic<bool> g_sort_on{false};
 bool g_sort_failed = false;       // g_mu
 char g_sort_detail[120] = "";     // g_mu
 std::atomic<bool> g_sort_warned{false};
 std::atomic<uint64_t> g_sorts_kept{0};  // sorts that kept a stack in place
-
-// Raw kiln.hooks links on quick stack and move all (kiln::RawHook is never unhooked by its destructor, and these are
-// never revoked either: another loader may hook on top). Installed in place: a game thread may enter the hook at once.
-kiln::RawHook h_qs;
-kiln::RawHook h_ma;
 
 std::deque<KilnItemsTransferReport> g_reports;  // g_mu
 std::atomic<uint32_t> g_reporters{0};
@@ -248,8 +246,8 @@ uint32_t lost_items(Call* c) {
 uint8_t* live_stack_ptr(const Access& a, uint64_t slot) {
     if ((slot >> 40) != 0 || KILN_SLOT_INDEX(slot) > 7) return nullptr;
     PtrSize ps{};
-    E.read_other(&ps, a.storage, a.acc[A_INVENTORY], KILN_SLOT_INVENTORY(slot));
-    if (!ps.ptr || ps.size < kInventorySize) return nullptr;
+    const auto r = gf::world::readOther::call(items_owner(), &ps, a.storage, a.acc[A_INVENTORY], KILN_SLOT_INVENTORY(slot));
+    if (!r.ok() || !ps.ptr || ps.size < kInventorySize) return nullptr;
     return static_cast<uint8_t*>(ps.ptr) + 12 * KILN_SLOT_INDEX(slot);
 }
 
@@ -356,26 +354,15 @@ bool call_handler(const HandlerRec& h, const KilnItemsTransferEvent* ev, unsigne
 }
 
 // ---- the hook proper ----
-struct QsArgs {
-    Result12* out;
-    void* tx;
-    uint32_t to, from;
-    void* feedback;
-};
-struct MaArgs {
-    Result12* out;
-    void* tx;
-    uint32_t from, to, mode;
-    uint8_t flag;
-};
-
-Result12* vanilla_qs(void* p) {
-    auto* a = static_cast<QsArgs*>(p);
-    return h_qs.call<Result12*>(a->out, a->tx, a->to, a->from, a->feedback);
+Result12* vanilla_qs_ev(void* p) {
+    auto* ev = static_cast<gf::items::quickStack::OverrideEvent*>(p);
+    ev->call_original();
+    return static_cast<Result12*>(ev->result());
 }
-Result12* vanilla_ma(void* p) {
-    auto* a = static_cast<MaArgs*>(p);
-    return h_ma.call<Result12*>(a->out, a->tx, a->from, a->to, a->mode, a->flag);
+Result12* vanilla_ma_ev(void* p) {
+    auto* ev = static_cast<gf::items::moveAll::OverrideEvent*>(p);
+    ev->call_original();
+    return static_cast<Result12*>(ev->result());
 }
 
 void queue_report(const Call& c, uint32_t flags, uint32_t moved) {
@@ -460,16 +447,24 @@ Result12* around(uint32_t kind, void* tx, uint32_t from, uint32_t to, Vanilla va
     return out;
 }
 
-Result12* __fastcall hk_quick_stack(Result12* out, void* tx, uint32_t to, uint32_t from, void* feedback) {
-    QsArgs a{out, tx, to, from, feedback};
-    if (g_active.load(std::memory_order_acquire) == 0) return vanilla_qs(&a);
-    return around(KILN_TRANSFER_QUICK_STACK, tx, from, to, &vanilla_qs, &a, out);
+void on_quick_stack(gf::items::quickStack::OverrideEvent& ev) {
+    if (g_active.load(std::memory_order_acquire) == 0) {
+        ev.call_original();
+        return;
+    }
+    auto* out = static_cast<Result12*>(ev.resultOut);
+    Result12* r = around(KILN_TRANSFER_QUICK_STACK, ev.tx, ev.fromEntity, ev.toEntity, &vanilla_qs_ev, &ev, out);
+    ev.set_result(r);
 }
 
-Result12* __fastcall hk_move_all(Result12* out, void* tx, uint32_t from, uint32_t to, uint32_t mode, uint8_t flag) {
-    MaArgs a{out, tx, from, to, mode, flag};
-    if (g_active.load(std::memory_order_acquire) == 0) return vanilla_ma(&a);
-    return around(KILN_TRANSFER_MOVE_ALL, tx, from, to, &vanilla_ma, &a, out);
+void on_move_all(gf::items::moveAll::OverrideEvent& ev) {
+    if (g_active.load(std::memory_order_acquire) == 0) {
+        ev.call_original();
+        return;
+    }
+    auto* out = static_cast<Result12*>(ev.resultOut);
+    Result12* r = around(KILN_TRANSFER_MOVE_ALL, ev.tx, ev.fromEntity, ev.toEntity, &vanilla_ma_ev, &ev, out);
+    ev.set_result(r);
 }
 
 // ---- the game's sort (EMBER #1): kept stacks stay in their slots ----
@@ -522,7 +517,7 @@ bool any_sort_keep(const Registry& reg) {
     return false;
 }
 
-void sort_ready_mid(KilnRegisters& r) {
+void sort_ready_mid(const gf::gameplay::inventorySort::tap_sortTxReady::Event& ev) {
     if (SortCall* last = t_sort) last->armed = false, last->skipped_n = 0;
     if (!g_sort_on.load(std::memory_order_acquire) || g_broken.load(std::memory_order_relaxed)) return;
     const auto reg = snapshot();
@@ -531,7 +526,7 @@ void sort_ready_mid(KilnRegisters& r) {
     if (!t_sort) return;
     SortCall& s = *t_sort;
     TxWhy why;
-    switch (sort_read(r.rbp, r.r14, &s, &why)) {
+    switch (sort_read(reinterpret_cast<uintptr_t>(ev.frameBase), reinterpret_cast<uintptr_t>(ev.programCtx), &s, &why)) {
         case SortRead::OtherWorld: return;
         case SortRead::Failed:
             if (!g_sort_warned.exchange(true)) {
@@ -550,13 +545,13 @@ void sort_ready_mid(KilnRegisters& r) {
     s.armed = s.keep.keep_count > 0;
 }
 
-void sort_take_mid(KilnRegisters& r) {
+void sort_take_mid(gf::gameplay::inventorySort::tap_sortTake::ModifyEvent& ev) {
     if (!t_sort || !t_sort->armed) return;
     SortCall& s = *t_sort;
-    const uint64_t slot = KILN_SLOT_ID(static_cast<uint32_t>(r.rbx), static_cast<uint8_t>(r.rdi));
+    const uint64_t slot = KILN_SLOT_ID(ev.pageEntity, ev.slotIndex);
     if (!slot_kept(s.keep.keep, s.keep.keep_count, slot) || s.skipped_n >= kMaxKeeps) return;
     s.skipped[s.skipped_n++] = slot;
-    r.rip = E.sort_take_next;  // the take is skipped: the stack stays, and the game goes on with the next slot
+    ev.nextIp = E.sort_take_next;  // the take is skipped: the stack stays, and the game goes on with the next slot
 }
 
 // The page entities of the sort's page array (plain data: SEH-guarded); 0 pages when it cannot be read.
@@ -573,20 +568,20 @@ uint32_t sort_page_ids(uintptr_t rbp, uint32_t* out, uint32_t cap) {
     }
 }
 
-void sort_put_mid(KilnRegisters& r) {
+void sort_put_mid(gf::gameplay::inventorySort::tap_sortPut::ModifyEvent& ev) {
     if (!t_sort || !t_sort->armed || t_sort->skipped_n == 0) return;
     SortCall& s = *t_sort;
     uint32_t pages[KILN_ITEMS_MAX_INVENTORIES];
-    const uint32_t n = sort_page_ids(r.rbp, pages, KILN_ITEMS_MAX_INVENTORIES);
+    const uint32_t n = sort_page_ids(reinterpret_cast<uintptr_t>(ev.frameBase), pages, KILN_ITEMS_MAX_INVENTORIES);
     // none (an unreadable array, or every slot kept): the game's own slot, a kept one; its put fails and the game rolls
     // the whole sort back, so nothing is sorted over a kept stack
-    const uint64_t slot = n ? sort_put_slot(pages, n, s.skipped, s.skipped_n, r.r15) : 0;
+    const uint64_t slot = n ? sort_put_slot(pages, n, s.skipped, s.skipped_n, ev.stackIndex) : 0;
     if (!slot) return;
-    r.rax = slot;
-    if (r.r15 == 0) g_sorts_kept.fetch_add(1, std::memory_order_relaxed);
+    ev.targetSlot = slot;
+    if (ev.stackIndex == 0) g_sorts_kept.fetch_add(1, std::memory_order_relaxed);
 }
 
-// g_mu held, after the transfer hooks went in: the sort's three hooks, last the one that arms them, so the other two never
+// g_mu held, after the transfer hooks went in: the sort's three taps, last the one that arms them, so the other two never
 // see an armed sort before all three are in. A failure takes back what went in; the transfer hooks are not affected.
 void install_sort_locked() {
     if (g_sort_on.load() || g_sort_failed) return;
@@ -596,56 +591,61 @@ void install_sort_locked() {
         items_log(KILN_LOG_INFO, "transfer hooks: a sort ignores the keep rules on this build (items.transfer.sort is off)");
         return;
     }
-    const bool put = h_sort_put.install_checked(items_api(), items_owner(), E.sort_put, &sort_put_mid, "items/SortPut");
-    const bool take = put && h_sort_take.install_checked(items_api(), items_owner(), E.sort_take, &sort_take_mid, "items/SortTake");
-    const bool ready = take && h_sort_ready.install_checked(items_api(), items_owner(), E.sort_ready, &sort_ready_mid, "items/SortTxReady");
-    if (!ready) {
-        const char* err = !put ? h_sort_put.error() : !take ? h_sort_take.error() : h_sort_ready.error();
-        h_sort_ready.revoke();
-        h_sort_take.revoke();
-        h_sort_put.revoke();
+    auto sub_put = gf::gameplay::inventorySort::tap_sortPut::modify(items_owner(), &sort_put_mid, 0, 0, "items/SortPut");
+    auto sub_take = sub_put ? gf::gameplay::inventorySort::tap_sortTake::modify(items_owner(), &sort_take_mid, 0, 0, "items/SortTake")
+                            : gf::Subscription{};
+    auto sub_ready = sub_take ? gf::gameplay::inventorySort::tap_sortTxReady::observe(items_owner(), &sort_ready_mid, 0, 0, "items/SortTxReady")
+                              : gf::Subscription{};
+    if (!sub_put || !sub_take || !sub_ready) {
+        const KilnResult err = !sub_put ? sub_put.status() : !sub_take ? sub_take.status() : sub_ready.status();
+        sub_ready.reset();
+        sub_take.reset();
+        sub_put.reset();
         g_sort_failed = true;
-        std::snprintf(g_sort_detail, sizeof g_sort_detail, "hooking the game's sort failed (%s)", err ? err : "?");
-        items_log(KILN_LOG_WARN, "transfer hooks: hooking the game's sort failed (%s); a sort ignores the keep rules, quick stack and "
-                  "move all keep them", err ? err : "?");
+        std::snprintf(g_sort_detail, sizeof g_sort_detail, "hooking the game's sort failed (status %d)", static_cast<int>(err));
+        items_log(KILN_LOG_WARN, "transfer hooks: hooking the game's sort failed (status %d); a sort ignores the keep rules, quick stack and "
+                  "move all keep them", static_cast<int>(err));
         return;
     }
+    sub_put.detach();
+    sub_take.detach();
+    sub_ready.detach();
     g_sort_on.store(true, std::memory_order_release);
     items_log(KILN_LOG_INFO, "transfer hooks: the game's sort keeps the stacks of keep rules in place (items/SortTxReady %p, SortTake %p, "
-              "SortPut %p)", reinterpret_cast<void*>(E.sort_ready), reinterpret_cast<void*>(E.sort_take), reinterpret_cast<void*>(E.sort_put));
+              "SortPut %p)", reinterpret_cast<void*>(gf::gameplay::inventorySort::tap_sortTxReady::address()),
+              reinterpret_cast<void*>(gf::gameplay::inventorySort::tap_sortTake::address()),
+              reinterpret_cast<void*>(gf::gameplay::inventorySort::tap_sortPut::address()));
 }
 
-// The first registration installs the hooks (g_mu held). They are links in kiln.hooks' chain on each function: a hook
-// another loader already put there is chained over by the registry (logged as "chained over <module>") and still runs,
-// after ours.
-using HookFactory = bool (*)(kiln::RawHook& hook, uintptr_t target, void* replacement, const char* label);
-bool make_hook(kiln::RawHook& hook, uintptr_t target, void* replacement, const char* label) {
-    return hook.install(items_api(), items_owner(), target, replacement, label);
-}
-bool install_locked(HookFactory create = &make_hook) {
+// The first registration subscribes quick stack and move all through kiln.gate.functions (g_mu held).
+bool install_locked() {
     if (g_installed.load()) return true;
     if (g_install_failed) return false;
-    if (!E.transfer_ok || !E.quick_stack || !E.move_all) {
+    if (!E.transfer_ok) {
         g_install_failed = true;
         std::snprintf(g_detail, sizeof g_detail, "the quick-stack / move-all hook points are not available on this build");
         return false;
     }
-    // A link is live as soon as it is registered, and both handlers pass straight through while g_active is zero, so a
-    // half-installed pair is safe: one link may stay active when the other fails, and registration then fails.
-    const bool qs = create(h_qs, reinterpret_cast<uintptr_t>(E.quick_stack), reinterpret_cast<void*>(&hk_quick_stack),
-                           "items/QuickStack");
-    const bool ma = create(h_ma, reinterpret_cast<uintptr_t>(E.move_all), reinterpret_cast<void*>(&hk_move_all), "items/MoveAll");
-    if (!qs || !ma) {
+    // Subscriptions are live as soon as registered, and both handlers pass straight through while g_active is zero, so
+    // a half-installed pair is safe: if the second fails, the first stays detached (never torn down mid-call).
+    auto sub_qs = gf::items::quickStack::override_fn(items_owner(), &on_quick_stack, 0, 0, "items/QuickStack");
+    auto sub_ma = gf::items::moveAll::override_fn(items_owner(), &on_move_all, 0, 0, "items/MoveAll");
+    if (!sub_qs || !sub_ma) {
         // kept on purpose: a half-installed pair is never taken apart
+        sub_qs.detach();
+        sub_ma.detach();
         g_install_failed = true;
         std::snprintf(g_detail, sizeof g_detail, "hooking quick stack / move all failed");
         items_log(KILN_LOG_ERROR, "transfer hooks: hooking the game's quick stack / move all failed; transfer rules, handlers and "
                   "reports are off");
         return false;
     }
+    sub_qs.detach();
+    sub_ma.detach();
     g_installed.store(true);
-    items_log(KILN_LOG_INFO, "transfer hooks: quick stack %p and move all %p hooked (chained with any hook already there; never "
-              "removed)", reinterpret_cast<void*>(E.quick_stack), reinterpret_cast<void*>(E.move_all));
+    items_log(KILN_LOG_INFO, "transfer hooks: quick stack %p and move all %p hooked (via kiln.gate.functions; never removed)",
+              reinterpret_cast<void*>(gf::items::quickStack::address()),
+              reinterpret_cast<void*>(gf::items::moveAll::address()));
     install_sort_locked();
     return true;
 }

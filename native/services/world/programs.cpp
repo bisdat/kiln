@@ -15,7 +15,9 @@
 #include <shared_mutex>
 #include <thread>
 
-#include "kiln_hook.hpp"
+#include "game_functions/gameplay.g.h"
+#include "game_functions/items.g.h"
+#include "game_functions/world.g.h"
 #include "layout.h"
 #include "world_internal.h"
 #include "wraps.h"
@@ -24,6 +26,8 @@
 
 namespace kw {
 namespace {
+
+namespace gf = kiln::gate::functions;
 
 // Kiln's own quota (chapter 17.4; 32 until 0.2.0-dev.29): programs registered through kiln.world in this process, its own
 // services' and compat loaders' and the mods' together; one typed trampoline each. Not the game's limit: the world's
@@ -98,7 +102,7 @@ struct Program : ProgramLayout {  // name, lists, singleton masks, group counts:
 std::mutex g_mutex;
 std::vector<Program*> g_programs;  // never freed: the engine keeps pointers into each descriptor
 Program* g_by_slot[kMaxPrograms] = {};
-kiln::RawHook g_hook;
+bool g_register_all_hooked = false;
 std::atomic<bool> g_registered_once{false};
 std::atomic<uintptr_t> g_finalize_checked{0};
 thread_local ProgramCtx* t_context = nullptr;
@@ -161,19 +165,22 @@ void repair(ProgramCtx* ctx) {
     seh_copy(&ctx->index, &done, sizeof done);
 }
 
-// The engine's CurrentEntity under the guard (a client-table slice: its world may be stopping under it).
-struct EntityStep {
-    ProgramCtx* ctx;
-    uint32_t entity;
-};
-void entity_step(void* raw) {
-    auto& st = *static_cast<EntityStep*>(raw);
-    fn.current_entity(st.ctx, &st.entity);
-}
+// The engine's CurrentEntity under kiln.gate.functions (a client-table slice: its world may be stopping under it).
 bool guarded_entity(ProgramCtx* ctx, uint32_t* out, unsigned long* code) {
-    EntityStep st{ctx, 0};
-    if (!seh_call(&entity_step, &st, code)) return false;
-    *out = st.entity;
+    uint32_t e = 0;
+    const auto res = gf::world::currentEntityId::call(g_owner, ctx, &e);
+    if (!res.ok()) {
+        *code = static_cast<unsigned long>(res.status);
+        return false;
+    }
+    if (res.value && res.value != &e) {
+        if (!seh_copy(out, res.value, sizeof *out)) {
+            *code = 0xC0000005u;
+            return false;
+        }
+    } else {
+        *out = e;
+    }
     return true;
 }
 
@@ -204,8 +211,8 @@ void run_each(Program* p, ProgramCtx* ctx) {
     alignas(16) uint64_t it[kMaxIterBytes / 8 + 2];
     auto* kctx = reinterpret_cast<KilnProgramCtx*>(ctx);
     unsigned long code = 0;
-    if (!seh_iter_begin(ctx, it, p->iter_size, &code)) {
-        fault(p, "iter_begin faulted", code);
+    if (const auto br = gf::world::iterBegin::call(g_owner, ctx, it, p->iter_size); !br.ok()) {
+        fault(p, "iter_begin faulted", static_cast<unsigned long>(br.status));
         return;
     }
     t_iterator = it;
@@ -215,17 +222,21 @@ void run_each(Program* p, ProgramCtx* ctx) {
     }
     bool faulted = false;
     for (;;) {
-        bool more = false;
-        if (!seh_iter_next(ctx, it, p->iter_size, &more, &code)) {
-            fault(p, "iter_next faulted", code);
+        const auto nr = gf::world::iterNext::call(g_owner, ctx, it, p->iter_size);
+        if (!nr.ok()) {
+            fault(p, "iter_next faulted", static_cast<unsigned long>(nr.status));
             repair(ctx);
             return;
         }
-        if (!more) break;
+        if (!nr.value) break;
         p->entities.fetch_add(1, std::memory_order_relaxed);
         if (faulted) continue;
         uint32_t e = 0;
-        fn.current_entity(ctx, &e);
+        if (!guarded_entity(ctx, &e, &code)) {
+            fault(p, "current_entity faulted", code);
+            repair(ctx);
+            return;
+        }
         if (!seh_each(p->each, kctx, it, e, p->user, &code)) {
             faulted = true;
             fault(p, "update faulted", code);
@@ -337,8 +348,8 @@ void run_each_side(Program* p, Side& s, uint32_t kind, KilnProgramEachFn each, v
     alignas(16) uint64_t it[kMaxIterBytes / 8 + 2];
     auto* kctx = reinterpret_cast<KilnProgramCtx*>(ctx);
     unsigned long code = 0;
-    if (!seh_iter_begin(ctx, it, p->iter_size, &code)) {
-        fault_side(p, s, kind, "iter_begin faulted", code, session);
+    if (const auto br = gf::world::iterBegin::call(g_owner, ctx, it, p->iter_size); !br.ok()) {
+        fault_side(p, s, kind, "iter_begin faulted", static_cast<unsigned long>(br.status), session);
         return;
     }
     t_iterator = it;
@@ -349,13 +360,13 @@ void run_each_side(Program* p, Side& s, uint32_t kind, KilnProgramEachFn each, v
     bool faulted = false;
     for (;;) {
         if (side_gone(s, session)) return late_slice(p, kind, ctx);
-        bool more = false;
-        if (!seh_iter_next(ctx, it, p->iter_size, &more, &code)) {
-            fault_side(p, s, kind, "iter_next faulted", code, session);
+        const auto nr = gf::world::iterNext::call(g_owner, ctx, it, p->iter_size);
+        if (!nr.ok()) {
+            fault_side(p, s, kind, "iter_next faulted", static_cast<unsigned long>(nr.status), session);
             repair(ctx);
             return;
         }
-        if (!more) break;
+        if (!nr.value) break;
         s.entities.fetch_add(1, std::memory_order_relaxed);
         if (faulted) continue;
         uint32_t e = 0;
@@ -519,13 +530,13 @@ void register_into(uintptr_t world) {
                  static_cast<long long>(L.programs_max));
             continue;
         }
-        bool ok = false;
-        unsigned long code = 0;
-        if (!seh_register_program(fn.register_program, world, &p->desc, &ok, &code)) {
+        const auto reg = gf::world::registerProgram::call(g_owner, reinterpret_cast<void*>(world), &p->desc, false);
+        if (!reg.ok()) {
             p->state.store(KILN_PROGRAM_REFUSED);
-            KW_E("program %s: RegisterProgram faulted (0x%08lx)", p->name.c_str(), code);
+            KW_E("program %s: RegisterProgram faulted (rc %d)", p->name.c_str(), static_cast<int>(reg.status));
             continue;
         }
+        const bool ok = reg.value;
         const uint16_t after = *count_at;
         const uintptr_t entry = world + L.programs_table + static_cast<uintptr_t>(after - 1) * L.programs_stride;
         if (!ok || after != before + 1 || *reinterpret_cast<const EngineDesc* const*>(entry) != &p->desc) {
@@ -646,10 +657,13 @@ void register_step(void* raw) {
         r.result = RegisterStep::FULL;
         return;
     }
-    if (!seh_register_program(fn.register_program, r.world, &r.s->desc, &r.ok, &r.code)) {
+    const auto reg = gf::world::registerProgram::call(g_owner, reinterpret_cast<void*>(r.world), &r.s->desc, false);
+    if (!reg.ok()) {
+        r.code = static_cast<unsigned long>(reg.status);
         r.result = RegisterStep::ENGINE_FAULT;
         return;
     }
+    r.ok = reg.value;
     r.after = *count_at;
     if (!r.ok && r.after == r.before) {  // the engine said no and left its table as it was (a duplicate name)
         r.result = RegisterStep::ENGINE_REFUSED;
@@ -846,10 +860,10 @@ void on_world(uintptr_t world) {
     writes_after_world();
 }
 
-void __fastcall hk_register_all(uintptr_t world) {
-    g_hook.call<void>(world);
+void on_register_all_after(gf::world::registerAllPrograms::AfterEvent& ev) {
+    if (ev.cancelled()) return;
     try {
-        on_world(world);
+        on_world(reinterpret_cast<uintptr_t>(ev.world));
     } catch (const std::exception& e) {
         KW_E("program registration failed: %s", e.what());
     } catch (...) {
@@ -935,11 +949,14 @@ bool in_client_program() { return t_side_kind != 0; }
 
 bool programs_init() {
     if (!F.programs) return false;
-    g_hook.install(g_api, g_owner, fn.register_all, reinterpret_cast<void*>(&hk_register_all), "world/RegisterAllPrograms");
-    if (!g_hook) {
-        KW_E("hooking RegisterAllPrograms at %p failed", reinterpret_cast<void*>(fn.register_all));
+    if (g_register_all_hooked) return true;
+    auto sub = gf::world::registerAllPrograms::after(g_owner, &on_register_all_after, 0, 0, "world/RegisterAllPrograms");
+    if (!sub) {
+        KW_E("hooking RegisterAllPrograms failed (%d)", static_cast<int>(sub.status()));
         return false;
     }
+    sub.detach();
+    g_register_all_hooked = true;
     return true;
 }
 
@@ -1240,8 +1257,9 @@ KilnResult iter_begin(KilnProgramCtx* c, uint64_t* iter, uint32_t size) {
     // The engine ignores the size: the buffer must hold the whole iterator.
     if (t_prog && size < t_prog->iter_size) return KILN_ERR_BUFFER_TOO_SMALL;
     if (ctx != t_context) return KILN_ERR_INVALID_ARGUMENT;
-    if (!fn.iter_begin) return KILN_ERR_UNAVAILABLE;
-    fn.iter_begin(ctx, iter, size);
+    if (!gf::world::iterBegin::is_resolved()) return KILN_ERR_UNAVAILABLE;
+    const auto res = gf::world::iterBegin::call(g_owner, ctx, iter, size);
+    if (!res.ok()) return res.status == KILN_GF_ERR_FAULTED ? KILN_ERR_INTERNAL : KILN_ERR_UNAVAILABLE;
     t_iterator = iter;
     return KILN_OK;
 }
@@ -1249,21 +1267,15 @@ KilnResult iter_begin(KilnProgramCtx* c, uint64_t* iter, uint32_t size) {
 bool iter_next(KilnProgramCtx* c, uint64_t* iter, uint32_t size) {
     auto* ctx = reinterpret_cast<ProgramCtx*>(c);
     if (!ctx || ctx != t_context || !t_in_program || !t_prog || iter != t_iterator ||
-        !iter || size < t_prog->iter_size || !fn.iter_next || call_gone()) return false;
-    if (t_side_kind == 0) return fn.iter_next(ctx, iter, size);
-    bool more = false;
-    unsigned long code = 0;
-    return seh_iter_next(ctx, iter, size, &more, &code) && more;
+        !iter || size < t_prog->iter_size || !gf::world::iterNext::is_resolved() || call_gone()) return false;
+    const auto res = gf::world::iterNext::call(g_owner, ctx, iter, size);
+    return res.ok() && res.value;
 }
 
 KilnEntity current_entity(KilnProgramCtx* c) {
     auto* ctx = reinterpret_cast<ProgramCtx*>(c);
-    if (!ctx || ctx != t_context || !t_in_program || !fn.current_entity || call_gone()) return 0;
+    if (!ctx || ctx != t_context || !t_in_program || !gf::world::currentEntityId::is_resolved() || call_gone()) return 0;
     uint32_t e = 0;
-    if (t_side_kind == 0) {
-        fn.current_entity(ctx, &e);
-        return e;
-    }
     unsigned long code = 0;
     return guarded_entity(ctx, &e, &code) ? e : 0;
 }
@@ -1281,14 +1293,14 @@ void* queue_push(KilnProgramCtx* c, uint8_t kind, uint32_t size, KilnEntity enti
     void* cb = command_buffer(c);
     if (!cb || size < 16 || size > 0x8000 || kind == 0x11) return nullptr;  // 0x11 is fatal in the queue
     if (g_queue_broken.load(std::memory_order_relaxed)) return nullptr;
-    void* r = nullptr;
-    if (!seh_queue_push(cb, static_cast<uint8_t*>(cb) + L.cmdbuf_queue, kind, size, entity, &r)) {
-        if (!g_queue_broken.exchange(true))
-            KW_E("QueuePush faulted (kind %u, %u bytes, entity %u); command-buffer pushes are off from now on",
-                 kind, size, entity);
+    const auto res = gf::world::queuePush::call(g_owner, cb, static_cast<uint8_t*>(cb) + L.cmdbuf_queue, kind, size, entity);
+    if (!res.ok()) {
+        if (res.status == KILN_GF_ERR_FAULTED && !g_queue_broken.exchange(true))
+            KW_E("QueuePush faulted (kind %u, %u bytes, entity %u, rc %d); command-buffer pushes are off from now on",
+                 kind, size, entity, static_cast<int>(res.status));
         return nullptr;
     }
-    return r;
+    return res.value;
 }
 
 KilnResult queue_add(KilnProgramCtx* c, KilnEntity entity, uint32_t hash, const void* data, uint32_t size) {
@@ -1322,48 +1334,31 @@ void mark_written(KilnProgramCtx* c, const uint64_t* w) {
     // program writes is saved or sent. A no-op there.
     if (t_side_kind != 0) return;
     if (!c || reinterpret_cast<ProgramCtx*>(c) != t_context || !w || !t_in_program || !t_prog ||
-        !t_iterator || !F.write || !fn.mark_written) return;
+        !t_iterator || !F.write || !gf::world::markWritten::is_resolved()) return;
     bool declared = false;
     for (int id : {L_WRITE, L_WRITE_OPT})
         for (int32_t slot : t_prog->lists[id].slot)
             if (slot >= 0 && w == t_iterator + slot) { declared = true; break; }
     if (!declared || !w[5]) return;
     program_slot_write();
-    fn.mark_written(reinterpret_cast<void*>(w[5]), reinterpret_cast<void*>(w[1]), reinterpret_cast<void*>(w[2]),
-                    reinterpret_cast<void*>(w[3]), static_cast<uint16_t>(w[4]), static_cast<uint8_t>(w[4] >> 16));
+    (void)gf::world::markWritten::call(g_owner, reinterpret_cast<void*>(w[5]), reinterpret_cast<void*>(w[1]),
+                                       reinterpret_cast<void*>(w[2]), reinterpret_cast<void*>(w[3]),
+                                       static_cast<uint16_t>(w[4]), static_cast<uint8_t>(w[4] >> 16));
 }
 
 const void* read_other(KilnProgramCtx* c, uint64_t accessor, KilnEntity entity, uint32_t* out_size) {
     if (out_size) *out_size = 0;
     auto* ctx = reinterpret_cast<ProgramCtx*>(c);
     if (!ctx || ctx != t_context || !t_in_program || !t_prog || !t_iterator || !F.read_other ||
-        !fn.read_other || L.job_storage < 0 || !accessor || !entity || call_gone()) return nullptr;
+        !gf::world::readOther::is_resolved() || L.job_storage < 0 || !accessor || !entity || call_gone()) return nullptr;
     bool declared = false;
     for (int32_t slot : t_prog->lists[L_OREAD].slot)
         if (slot >= 0 && t_iterator[slot] == accessor) { declared = true; break; }
     if (!declared) return nullptr;
+    void* storage = nullptr;
+    if (!seh_copy(&storage, ctx->job + L.job_storage, sizeof storage)) return nullptr;
     Slice s{};
-    if (t_side_kind == 0) {
-        void* storage = *reinterpret_cast<void* const*>(ctx->job + L.job_storage);
-        fn.read_other(&s, storage, reinterpret_cast<void*>(accessor), entity);
-    } else {  // a client-table call: the job and the engine's read under the guard
-        struct Step {
-            ProgramCtx* ctx;
-            uint64_t accessor;
-            uint32_t entity;
-            Slice out;
-        } st{ctx, accessor, entity, {}};
-        unsigned long code = 0;
-        if (!seh_call(
-                [](void* raw) {
-                    auto& r = *static_cast<Step*>(raw);
-                    void* storage = *reinterpret_cast<void* const*>(r.ctx->job + L.job_storage);
-                    fn.read_other(&r.out, storage, reinterpret_cast<void*>(r.accessor), r.entity);
-                },
-                &st, &code))
-            return nullptr;
-        s = st.out;
-    }
+    if (!gf::world::readOther::call(g_owner, &s, storage, accessor, entity).ok()) return nullptr;
     if (s.size > UINT32_MAX) return nullptr;
     if (out_size) *out_size = static_cast<uint32_t>(s.size);
     return s.ptr;
@@ -1383,9 +1378,14 @@ void* write_other(KilnProgramCtx* c, uint64_t accessor, KilnEntity entity, uint3
     for (int32_t slot : t_prog->lists[L_OWRITE].slot)
         if (slot >= 0 && t_iterator[slot] == accessor) { declared = true; break; }
     if (!declared) return nullptr;
+    void* storage = nullptr;
+    if (!seh_copy(&storage, ctx->job + L.job_storage, sizeof storage)) return nullptr;
+    const auto tracker = gf::items::jobTracker::call(g_owner, ctx->job);
+    const auto flag = gf::items::jobWriteFlag::call(g_owner, ctx);
     Slice s{};
-    void* storage = *reinterpret_cast<void* const*>(ctx->job + L.job_storage);
-    fn.write_other(&s, storage, fn.job_tracker(ctx->job), accessor, entity, fn.job_write_flag(ctx));
+    if (!tracker.ok() || !flag.ok() ||
+        !gf::items::writeOther::call(g_owner, &s, storage, tracker.value, accessor, entity, flag.value).ok())
+        return nullptr;
     if (s.size > UINT32_MAX) return nullptr;
     if (out_size) *out_size = static_cast<uint32_t>(s.size);
     if (s.ptr) program_slot_write();
@@ -1570,7 +1570,9 @@ KilnResult KILN_CALL program_emit(KilnProgramCtx* c, KilnStr name, const void* d
     if (slot < 0) return KILN_ERR_INVALID_ARGUMENT;
     const auto* types = program_types();
     KilnTypeInfo info{};
-    if (!event_info(types,name,info) || !fn.emit_event || !fn.job_event_buffer || !fn.job_program_id) return KILN_ERR_UNAVAILABLE;
+    if (!event_info(types, name, info) || !gf::gameplay::emitEvent::is_resolved() ||
+        !gf::gameplay::jobEventBuffer::is_resolved() || !gf::gameplay::jobProgramId::is_resolved())
+        return KILN_ERR_UNAVAILABLE;
     if (size != info.type_size) return KILN_ERR_INVALID_ARGUMENT;
     uint8_t copy[256];
     if (!seh_copy(copy,data,size)) return KILN_ERR_INVALID_ARGUMENT;
@@ -1579,37 +1581,18 @@ KilnResult KILN_CALL program_emit(KilnProgramCtx* c, KilnStr name, const void* d
         if (sv(info.name) == "GameEvent") { stamp = true; break; }
         if (!info.inner || types->type_info(info.inner,&info) != KILN_OK) break;
     }
-    if (stamp && (!fn.program_time || size < 8)) return KILN_ERR_UNAVAILABLE;
+    if (stamp && (!gf::gameplay::programTime::is_resolved() || size < 8)) return KILN_ERR_UNAVAILABLE;
     auto* ctx = reinterpret_cast<ProgramCtx*>(c);
-    void* out = nullptr;
-    if (t_side_kind == 0) {
-        void* buffer = fn.job_event_buffer(ctx->job);
-        out = buffer ? fn.emit_event(buffer,component_hash(sv(name)),size,fn.job_program_id(ctx->job)) : nullptr;
-    } else {  // a client-table call: the job's event buffer, the engine's emit, the copy and the stamp under the guard
-        struct Step {
-            ProgramCtx* ctx;
-            uint32_t hash, size;
-            const uint8_t* copy;
-            bool stamp;
-            void* out;
-        } st{ctx, component_hash(sv(name)), size, copy, stamp, nullptr};
-        unsigned long code = 0;
-        if (!seh_call(
-                [](void* raw) {
-                    auto& r = *static_cast<Step*>(raw);
-                    void* buffer = fn.job_event_buffer(r.ctx->job);
-                    r.out = buffer ? fn.emit_event(buffer, r.hash, r.size, fn.job_program_id(r.ctx->job)) : nullptr;
-                    if (!r.out) return;
-                    std::memcpy(r.out, r.copy, r.size);
-                    if (r.stamp) fn.program_time(r.ctx, static_cast<int64_t*>(r.out));
-                },
-                &st, &code))
-            return KILN_ERR_INTERNAL;
-        return st.out ? KILN_OK : KILN_ERR_BUFFER_TOO_SMALL;
-    }
-    if (!out) return KILN_ERR_BUFFER_TOO_SMALL;
-    std::memcpy(out,copy,size);
-    if (stamp) fn.program_time(ctx,static_cast<int64_t*>(out));
+    const auto buf = gf::gameplay::jobEventBuffer::call(g_owner, ctx->job);
+    if (!buf.ok()) return KILN_ERR_INTERNAL;
+    if (!buf.value) return KILN_ERR_BUFFER_TOO_SMALL;
+    const auto pid = gf::gameplay::jobProgramId::call(g_owner, ctx->job);
+    if (!pid.ok()) return KILN_ERR_INTERNAL;
+    const auto out = gf::gameplay::emitEvent::call(g_owner, buf.value, component_hash(sv(name)), size, pid.value);
+    if (!out.ok()) return KILN_ERR_INTERNAL;
+    if (!out.value) return KILN_ERR_BUFFER_TOO_SMALL;
+    if (!seh_copy(out.value, copy, size)) return KILN_ERR_INTERNAL;
+    if (stamp && !gf::gameplay::programTime::call(g_owner, ctx, out.value).ok()) return KILN_ERR_INTERNAL;
     return KILN_OK;
 }
 
@@ -1690,7 +1673,7 @@ void programs_client_init(bool client_tick, bool world_events) {
     const char* why = nullptr;
     uint32_t reason = KILN_CAP_REASON_SYMBOL_MISSING;
     if (!client) why = "a client world runs only in the game client", reason = KILN_CAP_REASON_WRONG_SIDE;
-    else if (!F.programs || !g_hook || L.programs_count < 0 || L.programs_max <= 0 || L.programs_table < 0 || L.storage_kind < 0)
+    else if (!F.programs || !g_register_all_hooked || L.programs_count < 0 || L.programs_max <= 0 || L.programs_table < 0 || L.storage_kind < 0)
         why = "kiln.world's program registration did not resolve or hook on this build (world.programs)";
     else if (!F.names)
         why = "the world's name maps did not resolve on this build (world.names): a client world's names could not be checked";

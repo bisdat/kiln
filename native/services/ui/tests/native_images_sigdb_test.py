@@ -122,19 +122,22 @@ NOT_STORES = ('cmp', 'test', 'call', 'jmp', 'push', 'nop', 'prefetcht0', 'prefet
 
 
 def kiln_upload_room(src=None):
-    """the bytes of the result block seh_upload (native_images.cpp) gives ui/ImageUpload: its `alignas(N) <type>
+    """the bytes of the result block call_upload (native_images.cpp) gives ui/ImageUpload: its `alignas(N) <type>
     result[<count>]`, the count a number or a constexpr of the file, passed as the call's first argument"""
     text = src if src is not None else NATIVE_IMAGES_CPP.read_text()
-    fn = re.search(r'\bbool seh_upload\(.*?\n}\n', text, re.S)
-    check(fn is not None, 'native_images.cpp has seh_upload')
+    fn = re.search(r'\bbool (?:call_upload|seh_upload)\(.*?\n}\n', text, re.S)
+    check(fn is not None, 'native_images.cpp has call_upload')
     body = fn.group(0)
     buf = re.search(r'alignas\(\d+\)\s+(u?int\d+_t)\s+result\[\s*(\w+)\s*\]', body)
-    check(buf is not None and buf.group(1) in ELEMENT, 'seh_upload\'s result is `alignas(N) <uintN_t> result[<count>]`')
-    check(re.search(r'UploadFn>\(fn\)\(\s*result\s*,', body) is not None, 'seh_upload passes `result` as Upload\'s first argument')
+    check(buf is not None and buf.group(1) in ELEMENT, 'call_upload\'s result is `alignas(N) <uintN_t> result[<count>]`')
+    check(
+        re.search(r'(?:UploadFn>\(fn\)|imageUpload::call)\(\s*(?:[^,]+,\s*[^,]+,\s*)?result\s*,', body) is not None,
+        'call_upload passes `result` as Upload\'s first argument',
+    )
     count = buf.group(2)
     if not re.fullmatch(r'0[xX][0-9a-fA-F]+|\d+', count):
         const = re.search(r'\bconstexpr\s+\w+\s+' + count + r'\s*=\s*(0[xX][0-9a-fA-F]+|\d+)\s*;', text)
-        check(const is not None, f'seh_upload\'s result count {count} is a constexpr of native_images.cpp')
+        check(const is not None, f'call_upload\'s result count {count} is a constexpr of native_images.cpp')
         count = const.group(1)
     return int(count, 0) * ELEMENT[buf.group(1)]
 

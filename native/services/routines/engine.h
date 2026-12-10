@@ -230,6 +230,30 @@ public:
     void on_commands(void* ctx);
     void on_adopt(void* ctx);
 
+    // Split before/after entry points for kiln.gate.functions subscriptions.
+    enum class WorkerAction : uint8_t { Pass, Skip, Owned };
+    struct SetStateFrame {
+        const Bind* slot = nullptr;
+        void* ctx = nullptr;
+        bool choosing = false;
+    };
+    struct FinishFrame {
+        const Bind* slot = nullptr;
+        void* ctx = nullptr;
+        bool watch = false;
+        uint8_t before = 0;
+        uint64_t invocation = 0;
+    };
+    WorkerAction on_worker_before(void* ctx);
+    void on_worker_after(void* ctx, bool owned);
+    SetStateFrame on_set_state_before(void* ctx, uint8_t& state);
+    void on_set_state_after(void* ctx, uint8_t state, const SetStateFrame& frame);
+    FinishFrame on_finish_state_before(void* ctx);
+    void on_finish_state_after(void* ctx, uint8_t condition, const FinishFrame& frame);
+    bool on_commands_before();
+    void on_commands_after(bool outer);
+    void on_adopt_after(void* ctx);
+
     // The invocation serial given last (tick thread reads it for tests).
     uint64_t invocations() const noexcept { return invocations_.load(std::memory_order_relaxed); }
 

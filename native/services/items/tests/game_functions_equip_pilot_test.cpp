@@ -31,8 +31,10 @@
 #include "../setexec.h"
 #include "../setsvc.h"
 #include "../xfer.h"
+#include "game_functions/content.g.h"
 #include "game_functions/items.g.h"
 #include "game_functions/ui.g.h"
+#include "game_functions/world.g.h"
 #include "nlohmann/json.hpp"
 #include "services/game_functions_core.h"
 #include "services/kiln_caps.h"
@@ -743,15 +745,6 @@ void reset_for_setexec() {
     W.ring_info[0x104] = kitems::slot_type_of(10);  // Ring0
 
     kitems::E = kitems::Engine{};
-    kitems::E.read_other = &read_other;
-    kitems::E.item_find = &item_find;
-    kitems::E.tx_ctor = &tx_ctor;
-    kitems::E.tx_init = &tx_init;
-    kitems::E.commit = &commit;
-    kitems::E.rollback = &rollback;
-    kitems::E.free_arrays = &free_arrays;
-    kitems::E.slot_transfer = &slot_transfer;
-    kitems::E.add_items = &add_items;
     kitems::E.setup_initialized = 0x53;
     kitems::E.item_flags = 0x10;
     kitems::E.item_max_stack = 0x20;
@@ -765,6 +758,33 @@ void reset_for_setexec() {
     kitems::E.op_amount = 0x10;
     kitems::E.op_stride = 0x34;
     kitems::E.op_layout_ok = true;
+}
+
+std::vector<gf::ScopedFake> install_sim_fakes() {
+    std::vector<gf::ScopedFake> fakes;
+    fakes.push_back(gf::world::readOther::set_fake(
+        [](void* out, void* st, uint64_t acc, uint32_t e) -> void* {
+            return read_other(static_cast<kitems::PtrSize*>(out), st, acc, e);
+        }));
+    fakes.push_back(gf::content::itemRegistryFind::set_fake(
+        [](uint32_t id, void* reg) -> void* { return item_find(id, reg); }));
+    fakes.push_back(gf::items::inventoryTxCtor::set_fake([](void* tx) -> void* { return tx_ctor(tx); }));
+    fakes.push_back(gf::items::inventoryTxInit::set_fake([](void* tx, const void* s) { tx_init(tx, s); }));
+    fakes.push_back(gf::items::inventoryCommit::set_fake([](void* tx) { commit(tx); }));
+    fakes.push_back(gf::items::inventoryRollback::set_fake([](void* tx) { rollback(tx); }));
+    fakes.push_back(gf::items::inventoryFreeArrays::set_fake([](void* tx) { free_arrays(tx); }));
+    fakes.push_back(gf::items::slotTransfer::set_fake(
+        [](void* out, void* tx, uint64_t dst, uint64_t src, int32_t max_amt) -> void* {
+            return slot_transfer(static_cast<kitems::Result12*>(out), tx, dst, src, max_amt);
+        }));
+    fakes.push_back(gf::items::inventoryAddItems::set_fake(
+        [](void* out, void* tx, uint32_t owner, uint64_t slot, uint32_t item, uint32_t count, void* opt_u32,
+           void* opt_u8, void* opt_f32) -> void* {
+            return add_items(static_cast<kitems::Result12*>(out), tx, owner, slot, item, count,
+                             static_cast<kitems::OptU32*>(opt_u32), static_cast<kitems::OptU8*>(opt_u8),
+                             static_cast<kitems::OptF32*>(opt_f32));
+        }));
+    return fakes;
 }
 
 kitems::Access make_access() {
@@ -791,6 +811,7 @@ void test_setexec_through_game_functions() {
     host.owner_names[g_items_owner_val] = "kiln.items";
     GameFunctionsCore core(host.make_env(false));
     gf::bind(core.table());
+    auto sim_fakes = sim::install_sim_fakes();
 
     sim::reset_for_setexec();
     const auto a = sim::make_access();
@@ -922,7 +943,75 @@ void test_setexec_through_game_functions() {
               sim::W.commits == 0 && sim::W.rollbacks == 0 && sim::W.frees == 0,
           "setexec layout: KILN_GF_ERR_FAULTED stops with engine_fault=true, seh=true, zero commits/rollbacks");
 
+    // Regression: unequip non-fault KILN_ERR_UNAVAILABLE must roll back cleanly with SetStatus::Unavailable (not Done!).
+    {
+        sim::reset_for_setexec();
+        const uint64_t eq_cell = KILN_SLOT_ID(sim::kEqInv, 0);
+        sim::write_slot(sim::W.eq, 0, sim::kRingItem, 1, sim::kRingPide);
+        sim::write_slot(sim::W.bp, 0, 0, 0, 0);
+        sim::put64(sim::W.state, 0, eq_cell);
+        sim::put32(sim::W.owner_comp, 0, sim::kEqInv);
+        sim::put64(sim::W.sel, 10 * 8, eq_cell);
+        kitems::sets::SetModel worn_snap{};
+        check(kitems::sets::read_model(reader, layout, sim::kPlayer, &worn_snap) == kitems::sets::SnapStatus::Ok,
+              "setexec unequip: captured worn snapshot");
+        kitems::sets::SetJob unequip_job{};
+        unequip_job.ticket = 2;
+        unequip_job.player = sim::kPlayer;
+        unequip_job.prefix.world_epoch = 7;
+        unequip_job.prefix.player = sim::kPlayer;
+        kitems::sets::encode(unequip_job.prefix, worn_snap, &unequip_job.baseline);
+        unequip_job.count = 1;
+        KilnSetOpV1 uop{};
+        uop.size = sizeof(uop);
+        uop.equipment_slot = 10;
+        uop.kind = 0;  // unequip
+        unequip_job.entries[0] = uop;
+        int unequip_calls = 0;
+        auto fake_un = gf::items::unequipItem::set_fake(
+            [&](void*, void*, uint64_t, uint8_t) -> gf::CallResult<void*> {
+                ++unequip_calls;
+                return {KILN_ERR_UNAVAILABLE, nullptr};
+            });
+        out = kitems::sets::SetOutcome{};
+        kitems::set_run(a, sim::kPlayer, tx, unequip_job, &out);
+        check(unequip_calls == 1 && out.status == kitems::sets::SetStatus::Unavailable && !out.engine_fault && !out.seh &&
+                  sim::W.commits == 0 && sim::W.rollbacks == 1 && sim::W.frees == 1,
+              "setexec: non-fault unequip KILN_ERR_UNAVAILABLE rolls back cleanly with SetStatus::Unavailable");
+    }
+
+    // Regression: non-fault inventoryTxInit unavailability returns SetStatus::Unavailable without engine_fault/seh or rollback.
+    {
+        sim::reset_for_setexec();
+        inject_rc = KILN_OK;
+        fake_calls = 0;
+        sim_fakes[3] = gf::items::inventoryTxInit::set_fake(
+            [](void*, const void*) -> KilnResult { return KILN_ERR_UNAVAILABLE; });
+        out = kitems::sets::SetOutcome{};
+        kitems::set_run(a, sim::kPlayer, tx, job, &out);
+        check(fake_calls == 0 && out.status == kitems::sets::SetStatus::Unavailable && !out.engine_fault && !out.seh &&
+                  sim::W.commits == 0 && sim::W.rollbacks == 0 && sim::W.frees == 0,
+              "setexec: non-fault tx_open KILN_ERR_UNAVAILABLE returns Unavailable without engine_fault/seh");
+        sim_fakes[3] = gf::items::inventoryTxInit::set_fake([](void* t, const void* s) { sim::tx_init(t, s); });
+    }
+
+    // Regression: non-fault inventoryCommit unavailability rolls back, verifies restoration, and returns SetStatus::Unavailable.
+    {
+        sim::reset_for_setexec();
+        inject_rc = KILN_OK;
+        fake_calls = 0;
+        sim_fakes[4] = gf::items::inventoryCommit::set_fake(
+            [](void*) -> KilnResult { return KILN_ERR_UNAVAILABLE; });
+        out = kitems::sets::SetOutcome{};
+        kitems::set_run(a, sim::kPlayer, tx, job, &out);
+        check(fake_calls == 1 && out.status == kitems::sets::SetStatus::Unavailable && !out.engine_fault && !out.seh &&
+                  sim::W.commits == 0 && sim::W.rollbacks == 1 && sim::W.frees == 1,
+              "setexec: non-fault commit KILN_ERR_UNAVAILABLE rolls back cleanly with SetStatus::Unavailable");
+        sim_fakes[4] = gf::items::inventoryCommit::set_fake([](void* t) { sim::commit(t); });
+    }
+
     fake_eq.reset();
+    sim_fakes.clear();
     gf::bind(nullptr);
 }
 
@@ -933,6 +1022,7 @@ void test_engine_give_equip_through_game_functions() {
     host.owner_names[g_items_owner_val] = "kiln.items";
     GameFunctionsCore core(host.make_env(false));
     gf::bind(core.table());
+    auto sim_fakes = sim::install_sim_fakes();
 
     auto setup_plain_ammo = [] {
         sim::reset_for_setexec();
@@ -1013,7 +1103,42 @@ void test_engine_give_equip_through_game_functions() {
               sim::W.commits == 0 && sim::W.rollbacks == 1 && sim::W.frees == 1,
           "engine: non-fault KILN_ERR_UNAVAILABLE rolls back cleanly with KILN_ITEMS_REFUSED");
 
+    // Regression: KILN_GF_ERR_FAULTED from readOther inside give_equip_run (via stack_at/other_sized)
+    // must propagate to run_give_equip (return false, code=KILN_GF_ERR_FAULTED) and must not leak t_gf_faulted.
+    {
+        setup_plain_ammo();
+        eq_calls = 0;
+        eq_rc = KILN_OK;
+        int inv_reads = 0;
+        sim_fakes[0] = gf::world::readOther::set_fake(
+            [&](void* out_p, void* st, uint64_t acc, uint32_t e) -> gf::CallResult<void*> {
+                // Let preflight succeed, then fault the post-transfer stack_at read while tx is open.
+                if (acc == 2 && ++inv_reads == 5) return {KILN_GF_ERR_FAULTED, nullptr};
+                return {KILN_OK, sim::read_other(static_cast<kitems::PtrSize*>(out_p), st, acc, e)};
+            });
+        res = KilnItemsEquipResult{};
+        res.size = sizeof(res);
+        code = 0;
+        check(!kitems::run_give_equip(a, req, tx, &res, &code),
+              "engine: readOther KILN_GF_ERR_FAULTED inside give_equip_run makes run_give_equip return false");
+        check(code == static_cast<unsigned long>(KILN_GF_ERR_FAULTED) &&
+                  res.status == KILN_ITEMS_UNAVAILABLE && sim::W.commits == 0 && sim::W.rollbacks == 1 && sim::W.frees == 1,
+              "engine: readOther KILN_GF_ERR_FAULTED rolled back tx without committing and set code=KILN_GF_ERR_FAULTED");
+        // Verify t_gf_faulted was restored and a subsequent call succeeds cleanly.
+        sim_fakes[0] = gf::world::readOther::set_fake(
+            [](void* out_p, void* st, uint64_t acc, uint32_t e) -> void* {
+                return sim::read_other(static_cast<kitems::PtrSize*>(out_p), st, acc, e);
+            });
+        setup_plain_ammo();
+        res = KilnItemsEquipResult{};
+        res.size = sizeof(res);
+        code = 0;
+        check(kitems::run_give_equip(a, req, tx, &res, &code) && res.status == KILN_ITEMS_DONE,
+              "engine: run_give_equip recovers cleanly after prior readOther fault (no t_gf_faulted leak)");
+    }
+
     fake_eq.reset();
+    sim_fakes.clear();
     gf::bind(nullptr);
 }
 

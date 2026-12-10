@@ -25,8 +25,9 @@
 #include <cstring>
 #include <string>
 
+#include "game_functions/decisions.g.h"
+#include "game_functions/world.g.h"
 #include "host.h"
-#include "kiln_hook.hpp"
 #include "pickup_core.h"
 #include "producer_arm.h"
 #include "services/kiln_players.h"
@@ -34,19 +35,16 @@
 namespace kiln::decisions::pickup_producer {
 namespace {
 
-using CurrentEntityFn = uint32_t* (*)(void* ctx, uint32_t* out);
+namespace gf = kiln::gate::functions;
+using PickupEntryEv = gf::decisions::pickupInRange::tap_entry::ModifyEvent;
 
 constexpr uint8_t kNothingAdded = 0x15;     // the helper's own "nothing added" result
 constexpr uint32_t kRangeReceiver = 4;      // DynamicIsPlayerInRange (16 bytes): receiver +4 (the caller reads it there)
 
-CurrentEntityFn g_current = nullptr;
 pickup::DropLayout g_drop;  // the helper's contract on this build (ready())
-uintptr_t g_get_template = 0;  // GetTemplateComponent: the samples' template read where the build falls back to it
 uint32_t g_zone_hash = 0, g_range_hash = 0, g_item_hash = 0, g_tpl_hash = 0;
 const KilnPlayersApi* g_players = nullptr;
 
-kiln::MidHook2 g_hook;
-uintptr_t g_helper = 0;  // events/PickupInRange: hooked at the first listener (ProducerArm)
 pickup::Exposures g_exposures;
 ProducerArm g_arm;  // Ready at the start, Armed once a mod listens for a walk-over pickup
 std::atomic<uint32_t> g_logged{0};
@@ -55,25 +53,32 @@ std::atomic<uint64_t> g_off_world{0};
 KilnStr ks(const char* s) { return KilnStr{s, std::strlen(s)}; }
 
 struct HookPorts {
-    KilnRegisters& r;
+    PickupEntryEv& ev;
     uint32_t e = UINT32_MAX;
 
     bool armed() const { return g_arm.armed() && host::holding_allowed(); }
-    bool server_world() const { return host::in_server_world(reinterpret_cast<const void*>(r.rdx)); }  // RDX: the context
-    uint32_t receiver() const { return pickup::entry_receiver(g_drop, r.rsp); }
+    bool server_world() const { return host::in_server_world(ev.ctx); }  // RDX: the context
+    uint32_t receiver() const { return pickup::entry_receiver(g_drop, reinterpret_cast<uintptr_t>(ev.stackPtr)); }
     bool any_interest() const { return host::interest_state(KILN_DECISION_WALKOVER) != 0; }
     uint32_t entity() {
         if (e == UINT32_MAX) {
             uint32_t out = 0;
-            const uint32_t* p = g_current(reinterpret_cast<void*>(r.rdx), &out);
-            e = p ? *p : 0;
+            const auto res = gf::world::currentEntityId::call(host::owner(), ev.ctx, &out);
+            if (res.status == KILN_GF_ERR_FAULTED) {
+                host::hook_faulted("the walk-over pickup hook (CurrentEntityId)", 0);
+                e = 0;
+            } else {
+                e = (res.ok() && res.value) ? *static_cast<uint32_t*>(res.value) : 0;
+            }
         }
         return e;
     }
     bool interested(uint32_t entity) const { return host::interested(KILN_DECISION_WALKOVER, entity); }
     // R8: the source slice; R9: the template slot where the build's helper falls back to it
-    bool item(uint32_t* item, uint32_t* amount) const { return pickup::hook_item(g_drop, r.r8, r.r9, item, amount); }
-    uint32_t feedback() const { return pickup::entry_feedback(g_drop, r.rsp); }
+    bool item(uint32_t* item, uint32_t* amount) const {
+        return pickup::hook_item(g_drop, reinterpret_cast<uintptr_t>(ev.source), reinterpret_cast<uintptr_t>(ev.templateSlot), item, amount);
+    }
+    uint32_t feedback() const { return pickup::entry_feedback(g_drop, reinterpret_cast<uintptr_t>(ev.stackPtr)); }
     uint64_t epoch() const { return host::epoch(); }
     uint64_t step() const { return host::step(); }
     bool holding() const { return host::holding(); }
@@ -87,17 +92,18 @@ struct HookPorts {
     }
 };
 
-void pickup_body(KilnRegisters& r) {
-    HookPorts p{r};
+void pickup_body(void* ctx) {
+    auto& ev = *static_cast<PickupEntryEv*>(ctx);
+    HookPorts p{ev};
     const uint64_t filed = g_exposures.stats.filed.load(std::memory_order_relaxed);
     if (g_exposures.visit(p, host::broker()) != pickup::Visit::Refuse) return;
     // The helper's own ordinary "nothing added": 8 bytes, the rest of the caller's buffer untouched; return to the
     // caller with out in RAX, as the helper does.
-    auto* out = reinterpret_cast<uint8_t*>(r.rcx);
+    auto* out = static_cast<uint8_t*>(ev.resultOut);
     std::memset(out, 0, 8);
     out[0] = kNothingAdded;
-    r.rax = r.rcx;
-    r.trampoline_rsp = r.rsp;
+    ev.returnVal = ev.resultOut;
+    ev.trampolineRsp = ev.stackPtr;
     if (g_exposures.stats.filed.load(std::memory_order_relaxed) != filed) {
         const unsigned long tid = GetCurrentThreadId();
         const bool worker = tid != host::world_thread();
@@ -106,10 +112,10 @@ void pickup_body(KilnRegisters& r) {
     }
 }
 
-void pickup_mid(KilnRegisters& r) {
+void pickup_mid(PickupEntryEv& ev) {
     unsigned long code = 0;
     // A fault before the refusal's last three writes leaves the registers as they were: the helper runs (Pass).
-    if (!seh::call(&pickup_body, r, &code)) host::hook_faulted("the walk-over pickup hook", code);
+    if (!seh::call(&pickup_body, &ev, &code)) host::hook_faulted("the walk-over pickup hook", code);
 }
 
 // The window samples: the drop's DynamicIsPlayerInRange and its item (the build's per-entity pickup component, and the
@@ -123,12 +129,13 @@ struct SamplePorts {
         *receiver = *reinterpret_cast<const uint32_t*>(range + kRangeReceiver);
         const auto* rec = static_cast<const uint8_t*>(w->component(drop, g_item_hash, &size));
         auto tpl = [drop](uint32_t* n) -> const uint8_t* {
-            const void* p = nullptr;
             const uintptr_t world = host::api()->server_world();
             *n = 0;
-            if (!world || !seh::template_component(g_get_template, world, g_tpl_hash, drop, &p) || !p) return nullptr;
+            if (!world) return nullptr;
+            const auto res = gf::world::getTemplateComponent::call(host::owner(), reinterpret_cast<void*>(world), g_tpl_hash, drop);
+            if (!res.ok() || !res.value) return nullptr;
             *n = g_drop.template_size;
-            return static_cast<const uint8_t*>(p);
+            return static_cast<const uint8_t*>(res.value);
         };
         return pickup::sample_item(g_drop, rec, size, tpl, item, amount);
     }
@@ -148,7 +155,7 @@ void not_in(const char* why, uint32_t reason, int level) {
 
 void ready() {
     const KilnApi* api = host::api();
-    uintptr_t helper = 0, current = 0;
+    if (!gf::bound()) gf::bind_from(api);
     if (kiln_caps_held(host::caps(), ks("events.pickup")))  // a hold the owner put on the row (none since 0.2.0-dev.29)
         return not_in("events.pickup is held by the core's gate list (\"preview\" in kiln.json lifts it)", KILN_CAP_REASON_POLICY,
                       KILN_LOG_INFO);
@@ -161,15 +168,14 @@ void ready() {
         return not_in("a constant of the walk-over helper's arguments did not resolve (events/pickup.*)", KILN_CAP_REASON_SYMBOL_MISSING, KILN_LOG_WARN);
     if (std::string layout_why; !pickup::drop_layout(kiln::game_enum::types(api), c, &g_drop, &layout_why))
         return not_in(layout_why.c_str(), KILN_CAP_REASON_SYMBOL_MISSING, KILN_LOG_WARN);
-    if (g_drop.template_fallback && (api->symbol(ks("GetTemplateComponent"), &g_get_template) != KILN_OK || !g_get_template))
+    if (g_drop.template_fallback && !gf::world::getTemplateComponent::is_resolved())
         return not_in("GetTemplateComponent did not resolve: the samples could not read a drop's template item where this build's helper "
                       "falls back to it", KILN_CAP_REASON_SYMBOL_MISSING, KILN_LOG_WARN);
     if (!host::world_layout_known())
         return not_in("the world layout constants world.storage, storage.kind and items/storage.next_id did not resolve: the hook could not tell the server world "
                       "from a hosting client's client and prediction worlds",
                       KILN_CAP_REASON_SYMBOL_MISSING, KILN_LOG_WARN);
-    if (api->symbol(ks("events/PickupInRange"), &helper) != KILN_OK || api->symbol(ks("world/CurrentEntityId"), &current) != KILN_OK || !helper ||
-        !current)
+    if (!gf::decisions::pickupInRange::tap_entry::is_resolved() || !gf::world::currentEntityId::is_resolved())
         return not_in("a symbol of the pickup hook did not resolve (events/PickupInRange, world/CurrentEntityId)", KILN_CAP_REASON_SYMBOL_MISSING,
                       KILN_LOG_WARN);
     const KilnWorldApi* world = host::world();
@@ -178,8 +184,6 @@ void ready() {
     g_item_hash = world->component_hash(ks(g_drop.component.c_str()));
     g_tpl_hash = g_drop.template_fallback ? world->component_hash(ks(g_drop.template_component.c_str())) : 0;
     g_players = static_cast<const KilnPlayersApi*>(api->service(ks(KILN_PLAYERS_SERVICE), KILN_PLAYERS_VERSION));
-    g_current = reinterpret_cast<CurrentEntityFn>(current);
-    g_helper = helper;
     g_arm.ready();
     host::hook_kind(KILN_DECISION_WALKOVER);
     host::logf(KILN_LOG_INFO, "decisions: walk-over pickups can be held; the entry hook at events/PickupInRange goes in when a mod listens "
@@ -192,8 +196,13 @@ bool arm() {
     auto preparation = g_arm.preparing();
     if (g_arm.armed()) return true;
     const bool ok = g_arm.prepare(host::install_safe(), [](std::string& error) {
-        if (g_hook.install_checked(host::api(), host::owner(), g_helper, &pickup_mid, "kiln.decisions/walk-over-pickup", 100)) return true;
-        error = g_hook.error() ? g_hook.error() : "the pickup hook could not be installed";
+        auto sub = gf::decisions::pickupInRange::tap_entry::modify(
+            host::owner(), &pickup_mid, 100, KILN_GF_SUB_CHECKED, "kiln.decisions/walk-over-pickup");
+        if (sub) {
+            sub.detach();
+            return true;
+        }
+        error = "the pickup hook could not be installed (status " + std::to_string(sub.status()) + ")";
         return false;
     });
     if (g_arm.pending()) { host::pending("events.pickup"); return true; }

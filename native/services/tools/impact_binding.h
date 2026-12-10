@@ -30,5 +30,3 @@ uint64_t kiln_tools_actions_refused() noexcept;
 kiln::tools::ActionTrace& kiln_tools_action_trace() noexcept;
 // Tool programs bound in this process (two per family with both actions): 0 means no family was published here.
 uint32_t kiln_tools_bound_programs() noexcept;
-// Production callback exposed privately for native host tests; it never invokes managed code.
-uintptr_t KILN_CALL kiln_tools_impact_detour(KilnHookCall2* call, void* user);

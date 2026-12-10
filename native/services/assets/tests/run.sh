@@ -31,7 +31,7 @@ echo "PASS ioring.install: install_content_hooks patches the game's GetProcAddre
 # review-3129: only a start whose content path is on keeps the game off the ring. The GetProcAddress patch comes after the
 # KfcContentMap and AsyncIoCreate hooks are in, so a start where one of them is refused (content off) keeps the game's I/O ring.
 content_body=$(sed -n '/^bool install_content_hooks(/,/^}/p' "$here/../hooks.cpp")
-hooks_line=$(grep -n 'hook(h_io_create, Y.io_create' <<<"$content_body" | head -1 | cut -d: -f1)
+hooks_line=$(grep -n 'gf::assets::asyncIoCreate::before' <<<"$content_body" | head -1 | cut -d: -f1)
 gate_line=$(grep -n 'patch_iat("KERNEL32.dll", "GetProcAddress"' <<<"$content_body" | head -1 | cut -d: -f1)
 [ -n "$hooks_line" ] && [ -n "$gate_line" ] && [ "$gate_line" -gt "$hooks_line" ] ||
   { echo "FAIL ioring.content-off: install_content_hooks patches GetProcAddress (line ${gate_line:-none}) before the content hooks are in (line ${hooks_line:-none})"; exit 1; }

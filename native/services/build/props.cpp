@@ -11,6 +11,9 @@
 #include <map>
 #include <unordered_map>
 
+#include "game_functions/content.g.h"
+#include "game_functions/spawn.g.h"
+#include "game_functions/world.g.h"
 #include "internal.h"
 #include "prop_scale.h"
 #include "services/kiln_caps.h"
@@ -68,9 +71,8 @@ const uint8_t* item_info(uint32_t item) {
     if (!F.items || !item) return nullptr;
     const uintptr_t reg = item_registry();
     if (!reg) return nullptr;
-    const uint8_t* p = nullptr;
-    if (!seh_item(item, reg, &p)) return nullptr;
-    return p;
+    const auto res = kiln::gate::functions::content::itemRegistryFind::call(g_owner, item, reinterpret_cast<void*>(reg));
+    return res.ok() ? static_cast<const uint8_t*>(res.value) : nullptr;
 }
 
 void build_template_map() {
@@ -133,8 +135,9 @@ bool fill_info(KilnEntity e, KilnBuildPropInfo* out) {
 }  // namespace
 
 void props_resolve() {
+    namespace gf = kiln::gate::functions;
     g_items = static_cast<const KilnItemsApi*>(g_api->service(kstr(KILN_ITEMS_SERVICE), 1));
-    F.props = fn.spawn && fn.get_transform && g_spawn && g_world;
+    F.props = gf::spawn::spawnWrapper::is_resolved() && gf::world::getEntityTransform::is_resolved() && g_spawn && g_world;
     if (!g_items) KB_W("kiln.items is unavailable: props get no UsedItem unless the caller names the item");
     g_scale_hash = ecs_hash("ScaleComponent");
     props_scale_caps();
@@ -273,12 +276,15 @@ KilnResult prop_place(const KilnBuildProp* p, KilnEntity* out) {
     SpawnComponent comps[3] = {{kCurrentTransform, 0, &xf, sizeof xf}, {kDisableLoot, 0, &disable, 1},
                                {kUsedItem, 0, &item, 4}};
     const SpawnSlice slice{comps, item ? 3u : 2u};
-    uint32_t id = 0;
-    unsigned long code = 0;
-    if (!seh_spawn(w, guid.b, &slice, &id, &code)) {
+    const auto spawn_res = kiln::gate::functions::spawn::spawnWrapper::call(
+        g_owner, reinterpret_cast<void*>(w), guid.b, &slice);
+    if (!spawn_res.ok()) {
+        const unsigned long code =
+            spawn_res.status == KILN_GF_ERR_FAULTED ? 0xC0000005ul : static_cast<unsigned long>(spawn_res.status);
         KB_E("prop spawn of %s faulted (0x%08lx)", ti.name, code);
         return KILN_ERR_INTERNAL;
     }
+    const uint32_t id = spawn_res.value;
     if (!id) {
         KB_W("the engine refused to create %s (see the game log)", ti.name);
         return KILN_ERR_INTERNAL;

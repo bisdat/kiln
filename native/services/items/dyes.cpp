@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder inventoryState (crafting sources: a holder's slots read for dyes; kiln.items' own service code)
+// gate: raw-function (non-function return-address, data-pointer, code-end anchors and DynamicArray GrowFn struct callback: dyes/TintPayRet, dyes/WireRoot, ui/UiApp, dyes/client.PaletteBuildEnd, dyes/client.RowCountEnd, dyes/client.DetailCountEnd)
 // Registered crafting sources also supply dyes (#125). A source row sends an item id, never a chest slot. The
 // reserved secondary slot index 0xff survives the full-u8 input wire; without this entry hook SlotInfo refuses it.
 // The entry only resolves a live slot. The payment rechecks the registration, player generation and access inside
@@ -9,36 +10,34 @@
 #endif
 #include <windows.h>
 #include <atomic>
+#include <deque>
 #include <mutex>
 #include <vector>
 #include "dyes.h"
 #include "dye_sources_logic.h"
 #include "engine.h"
+#include "game_functions/content.g.h"
+#include "game_functions/dyes.g.h"
+#include "game_functions/items.g.h"
+#include "game_functions/world.g.h"
 #include "xfer.h"
 #include "stations.h"
 #include "craft_sources.h"
 #include "kiln_call_site.hpp"
-#include "kiln_hook.hpp"
 #include "services/kiln_caps.h"
+#include "services/kiln_hooks.h"
 #include "services/kiln_ui.h"
 namespace kitems {
 namespace {
+namespace gf = kiln::gate::functions;
 using namespace dyes;
-using EntryFn=void(__fastcall*)(const uint64_t*,const uint64_t*);
-using ActorFn=uint32_t*(__fastcall*)(void*,void*);
-using BuildFn=void(__fastcall*)(void*);
-using GridFn=void(__fastcall*)(void*);
 using GrowFn=uint8_t(__fastcall*)(void*,int64_t,uint8_t);
 const KilnApi* api=nullptr;
-kiln::RawHook entry_hook,pay_hook,grid_hook;
-kiln::MidHook2 row_hook,detail_hook;
-ActorFn actor_fn=nullptr;
-BuildFn build_fn=nullptr;
-uintptr_t pay_ret=0,pay_at=0,grid_at=0,row_at=0,detail_at=0,app_at=0,wire_at=0;
+uintptr_t pay_ret=0,pay_at=0,grid_at=0,build_at=0,row_at=0,detail_at=0,app_at=0,wire_at=0;
 uintptr_t build_end=0,row_end=0,detail_end=0;  // sigdb dyes/client.*End: where the checked code ends (since 0.2.0-dev.32.16)
 uint32_t play_local=0;  // PlayStateUi's local player entity, per build (sigdb ui/play.localEntity: 0x18 on 26430625, 0x20 on 27054636)
 std::atomic<bool> server_ok{false},ui_ok{false},faulted{false};
-bool server_feature=false,ui_feature=false;
+bool server_feature=false,ui_feature=false,grid_installed=false;
 std::atomic<void*> active_server_storage{nullptr};
 std::atomic<uintptr_t> client_world{0};
 std::atomic<uint64_t> client_epoch{0};
@@ -47,9 +46,17 @@ std::mutex offer_mu;
 Offer offer;
 struct Route {uint32_t player=0,item=0;void* ctx=nullptr;void* storage=nullptr;};
 thread_local Route* route=nullptr;
+struct RouteGuard {
+ Route* previous;
+ explicit RouteGuard(Route* next):previous(route){route=next;}
+ ~RouteGuard(){route=previous;}
+};
 thread_local const std::vector<Stock>* drawing=nullptr;
 thread_local void* modified_state=nullptr;
+struct GridFrame {void* state=nullptr;const std::vector<Stock>* prev_drawing=nullptr;std::vector<Stock> stock;};
+thread_local std::deque<GridFrame> grid_frames;
 KilnStr str(const char* s){return {s,std::strlen(s)};}
+const KilnHooksApi* hooks_v2_api(){return api?static_cast<const KilnHooksApi*>(api->service(str(KILN_HOOKS_SERVICE),2)):nullptr;}
 enum Cap {SourceCap,UiCap,SourceSessionCap,UiSessionCap};
 const char* const cap_names[]{"crafting.dye_sources","crafting.dye_ui","crafting.dye_sources_session","crafting.dye_ui_session"};
 struct CapReport {
@@ -85,7 +92,7 @@ template<class T> bool load(const void* p,size_t off,T* out){return p&&reinterpr
 // start with the entries, the dyes/client.*End symbols close the checked instructions). Refuse foreign/unreadable live
 // code before installing a hook; registry-owned detours remain valid after revocation.
 bool unmodified(uintptr_t at,size_t extent){
- const auto* h=kiln::hooks_v2(api);
+ const auto* h=hooks_v2_api();
  if(!h||h->header.size<offsetof(KilnHooksApi,code_state)+sizeof(h->code_state)||!h->code_state||!at||!extent||
     extent>KILN_HOOKS_CODE_RANGE_MAX)return false;
  uint32_t state=KILN_CODE_UNKNOWN;uint64_t generation=0;
@@ -96,7 +103,7 @@ bool server_code(uintptr_t entry,uintptr_t pay){
  return unmodified(entry,640)&&unmodified(pay,0x2c0);
 }
 bool client_code(){
- return unmodified(grid_at,3072)&&through(reinterpret_cast<uintptr_t>(build_fn),build_end)&&
+ return unmodified(grid_at,3072)&&through(build_at,build_end)&&
   through(row_at,row_end)&&through(detail_at,detail_end);
 }
 // Validate the very schema the input sender/receiver uses, not merely the reflected C++ type. A narrowed slot index
@@ -122,15 +129,19 @@ bool wire_valid(){
 // do not use access_from_tx's full-set cache or a world/singleton lookup on a game worker thread.
 bool validate_access(Access* a){
  __try {
-  if(!a->ctx||!E.job_storage||!E.component_map_find)return false;
+  if(!a->ctx)return false;
   a->job=*static_cast<void**>(a->ctx);if(!a->job)return false;
-  a->storage=E.job_storage(a->job);
+  const auto sr=gf::items::jobStorage::call(items_owner(),a->job);
+  if(!sr.ok())return false;
+  a->storage=sr.value;
   if(!a->storage||a->storage!=active_server_storage.load(std::memory_order_acquire)||get<uint8_t>(a->storage,8)!=0||!a->items)return false;
   void* registry=*static_cast<void**>(a->storage);if(!registry)return false;
   for(int i:{A_INVENTORY,A_EMPTY,A_SETUP,A_ITEMSTATE,A_OWNER,A_SLOTSEL}){
    if(!a->acc[i])return false;
-   const auto* type=E.component_map_find(static_cast<uint8_t*>(registry)+E.registry_components,&kAccHashes[i]);
-   if(!type||*reinterpret_cast<const uint16_t*>(a->acc[i])!=*type)return false;
+   const auto mr=gf::items::componentMapFind::call(items_owner(),static_cast<uint8_t*>(registry)+E.registry_components,&kAccHashes[i]);
+   if(!mr.ok()||!mr.value)return false;
+   const auto* type=static_cast<const uint16_t*>(mr.value);
+   if(*reinterpret_cast<const uint16_t*>(a->acc[i])!=*type)return false;
   }
   return true;
  }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
@@ -141,7 +152,10 @@ bool entry_access(const uint64_t* it,Access* a,uint32_t* player,void** bases){
   a->acc[A_INVENTORY]=it[0x148/8];a->acc[A_EMPTY]=it[0x158/8];a->acc[A_SETUP]=it[0x160/8];
   a->acc[A_ITEMSTATE]=it[0x168/8];a->acc[A_OWNER]=it[0x178/8];a->acc[A_SLOTSEL]=it[0x190/8];
   if(!validate_access(a))return false;
-  alignas(16) uint8_t out[64]{};const uint32_t* who=actor_fn(a->ctx,out);
+  alignas(16) std::array<uint8_t,64> out{};
+  const auto wr=gf::world::currentEntityId::call(items_owner(),a->ctx,out.data());
+  if(!wr.ok())return false;
+  const auto* who=static_cast<const uint32_t*>(wr.value);
   if(!who||!*who||*who>1023)return false;
   *player=*who;*bases=reinterpret_cast<void*>(it[0xc8/8]);return *bases!=nullptr;
  }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
@@ -156,8 +170,12 @@ bool tx_access(void* tx,Access* a){
 }
 bool guards(void* tx){__try {return !(get<uint8_t>(tx,0xb0)&0x40)&&get<uintptr_t>(tx,0xa0)!=0;}__except(EXCEPTION_EXECUTE_HANDLER){return false;}}
 bool dye_item(const Access& a,uint32_t item){
- __try {const auto* info=static_cast<uint8_t*>(E.item_find(item,a.items));return info&&info[0xcc]==16&&info[0x748]!=0;}
- __except(EXCEPTION_EXECUTE_HANDLER){return false;}
+ __try {
+  const auto ir=gf::content::itemRegistryFind::call(items_owner(),item,a.items);
+  if(!ir.ok())return false;
+  const auto* info=static_cast<const uint8_t*>(ir.value);
+  return info&&info[0xcc]==16&&info[0x748]!=0;
+ }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
 }
 uint64_t find_slot(const Access& a,uint32_t holder,uint32_t item){
  PageSet pages{};bool init=false;
@@ -177,47 +195,58 @@ bool resolve_action(const uint64_t* action,const uint64_t* it,uint32_t item,uint
   copy[1]=slot;*active={player,item,a.ctx,a.storage};return true;
  }catch(...){faulted.store(true);return false;}
 }
-void call_entry(const uint64_t* action,const uint64_t* it,Route* active){
- Route* previous=route;route=active;
- __try {entry_hook.original<EntryFn>()(action,it);}
- __finally {route=previous;}
-}
-void hk_entry(const uint64_t* action,const uint64_t* it){
+void on_entry_override(gf::dyes::tintAction::OverrideEvent& ev){
+ const auto* action=static_cast<const uint64_t*>(ev.action);
+ const auto* it=static_cast<const uint64_t*>(ev.iter);
  uint64_t secondary=0;uint32_t item=0;
  // A nested ordinary Tint must not borrow the outer reserved request's payment authority.
- if(!load(action,8,&secondary)||!token_item(secondary,&item))return call_entry(action,it,nullptr);
+ if(!load(action,8,&secondary)||!token_item(secondary,&item)){
+  RouteGuard guard(nullptr);
+  ev.call_original();
+  return;
+ }
  if(!server_ok.load()||faulted.load())return;
  uint64_t copy[2]{};Route active{};
- if(resolve_action(action,it,item,copy,&active))call_entry(copy,it,&active);
+ if(resolve_action(action,it,item,copy,&active)){
+  RouteGuard guard(&active);
+  ev.action=copy;
+  ev.call_original();
+  ev.action=action;
+ }
 }
 Result12* take_guarded(Result12* out,void* tx,uint32_t holder,uint32_t item){
- __try {if(pay_hook.original<RemoveItemsFn>()(out,tx,holder,item,uint64_t(0),uint32_t(1))!=out)*out={0x27,{0,0,0},0,0};return out;}
- __except(EXCEPTION_EXECUTE_HANDLER){*out={0x27,{0,0,0},0,0};faulted.store(true);return out;}
+ // Clear route so on_pay_before does not re-intercept this inner removal.
+ RouteGuard guard(nullptr);
+ const auto r=gf::items::inventoryRemoveItems::call(items_owner(),out,tx,holder,item,uint64_t(0),uint32_t(1));
+ if(r.status==KILN_GF_ERR_FAULTED){*out={0x27,{0,0,0},0,0};faulted.store(true);return out;}
+ if(!r.ok()||r.value!=out)*out={0x27,{0,0,0},0,0};
+ return out;
 }
 // The game's call that entered the removal. caller() is the game's own whatever other link of Kiln's chain runs before this one
 // (a Greeneye mod's included); behind another module's detour over the function's entry that calls its trampoline (Creative
 // Mode's, in players' reports) the game's call is found on this thread's stack instead (kiln_call_site.hpp), never guessed.
-uintptr_t pay_caller(){
- const uintptr_t ret=pay_hook.caller();
- return ret==pay_ret?ret:kiln::game_caller(kiln::hooks_v2(api),ret,pay_at);
+uintptr_t pay_caller(uintptr_t ret){
+ return ret==pay_ret?ret:kiln::game_caller(hooks_v2_api(),ret,pay_at);
 }
-Result12* hk_pay(Result12* out,void* tx,uint32_t owner,uint32_t item,uint64_t preferred,uint32_t amount){
- const uintptr_t caller=route?pay_caller():0;  // read before the original
- if(!route||caller!=pay_ret)return pay_hook.original<RemoveItemsFn>()(out,tx,owner,item,preferred,amount);
+void on_pay_before(gf::items::inventoryRemoveItems::BeforeEvent& ev){
+ if(!route||ev.cancelled())return;
+ if(pay_caller(ev.caller())!=pay_ret)return;
+ auto* out=static_cast<Result12*>(ev.resultOut);
  *out={0x27,{0,0,0},0,0};
  try {
   Access a{};void* bases=nullptr;
-  if(faulted.load()||owner!=route->player||item!=route->item||amount!=1||!tx_access(tx,&a)||a.ctx!=route->ctx||a.storage!=route->storage||
-     !load(tx,0x70,&bases)||!bases||!guards(tx))return out;
-  const auto registrations=craft_sources_copy(owner);std::vector<uint32_t> sources;
-  for(const auto& s:registrations)if(s.allows(item)&&std::find(sources.begin(),sources.end(),s.container)==sources.end())sources.push_back(s.container);
-  const Payment result=pay_one(owner,sources,[&](uint32_t container){
-   if(!craft_source_access(bases,owner,container))return false;
-   PageSet pages{};bool init=false;return read_pages(a,container,&pages,&init)&&init&&!(pages.flags&3);
-  },[&](uint32_t holder){Result12 got{};take_guarded(&got,tx,holder,item);return Payment{got.error,got.value};},[&]{return !faulted.load()&&guards(tx);});
-  out->error=result.error;out->value=result.left;out->zero=0;
+  if(!faulted.load()&&ev.owner==route->player&&ev.item==route->item&&ev.count==1&&tx_access(ev.tx,&a)&&a.ctx==route->ctx&&a.storage==route->storage&&
+     load(ev.tx,0x70,&bases)&&bases&&guards(ev.tx)){
+   const auto registrations=craft_sources_copy(ev.owner);std::vector<uint32_t> sources;
+   for(const auto& s:registrations)if(s.allows(ev.item)&&std::find(sources.begin(),sources.end(),s.container)==sources.end())sources.push_back(s.container);
+   const Payment result=pay_one(ev.owner,sources,[&](uint32_t container){
+    if(!craft_source_access(bases,ev.owner,container))return false;
+    PageSet pages{};bool init=false;return read_pages(a,container,&pages,&init)&&init&&!(pages.flags&3);
+   },[&](uint32_t holder){Result12 got{};take_guarded(&got,ev.tx,holder,ev.item);return Payment{got.error,got.value};},[&]{return !faulted.load()&&guards(ev.tx);});
+   out->error=result.error;out->value=result.left;out->zero=0;
+  }
  }catch(...){faulted.store(true);}
- return out;
+ ev.cancel(out);
 }
 
 std::vector<Stock> current_offer(uint32_t player){
@@ -232,7 +261,9 @@ bool ui_player(uint32_t* player){
   *player=get<uint32_t>(reinterpret_cast<void*>(play),play_local);return play_local&&*player!=0;
  }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
 }
-bool rebuild(void* state){__try {build_fn(static_cast<uint8_t*>(state)+0x90b80);return true;}__except(EXCEPTION_EXECUTE_HANDLER){return false;}}
+bool rebuild(void* state){
+ return gf::dyes::clientPaletteBuild::call(items_owner(),static_cast<uint8_t*>(state)+0x90b80).ok();
+}
 bool replace_rows(void* state,const std::vector<View>& rows,uint32_t selected){
  __try {
   auto* h=static_cast<uint8_t*>(state)+0x90b80;
@@ -245,18 +276,23 @@ bool replace_rows(void* state,const std::vector<View>& rows,uint32_t selected){
   put(state,8,found);return true;
  }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
 }
-void draw_grid(void* state,const std::vector<Stock>* stock){
- const std::vector<Stock>* previous=drawing;drawing=stock;
- __try {grid_hook.original<GridFn>()(state);}
- __finally {drawing=previous;}
-}
-void hk_grid(void* state){
- // Even a vanilla nested grid needs its own scope: mids must not see an outer palette's source counts.
- if(!ui_ok.load()&&modified_state!=state)return draw_grid(state,nullptr);
+void on_grid_before(gf::dyes::clientPaletteGrid::BeforeEvent& ev){
+ void* state=ev.state;
  try {
-  uint32_t player=0;if(!ui_player(&player))return draw_grid(state,nullptr);
+  grid_frames.push_back(GridFrame{state,drawing,{}});
+ }catch(...){
+  ui_ok.store(false);drawing=nullptr;
+  CapReporter{}.fail(UiCap,"a dye palette view faulted; source rows are disabled until restart");
+  return;
+ }
+ auto& frame=grid_frames.back();
+ drawing=nullptr;
+ // Even a vanilla nested grid needs its own scope: mids must not see an outer palette's source counts.
+ if(!ui_ok.load()&&modified_state!=state)return;
+ try {
+  uint32_t player=0;if(!ui_player(&player))return;
   auto stock=ui_ok.load()?current_offer(player):std::vector<Stock>{};
-  if(stock.empty()&&modified_state!=state)return draw_grid(state,nullptr);
+  if(stock.empty()&&modified_state!=state)return;
   uintptr_t selected_ptr=0;uint32_t selected=0;
   if(load(state,8,&selected_ptr)&&selected_ptr)load(reinterpret_cast<void*>(selected_ptr),8,&selected);
   if(!rebuild(state))throw 1;
@@ -266,22 +302,37 @@ void hk_grid(void* state){
   if(count&&!read(rows.data(),reinterpret_cast<void*>(data),rows.size()*view_bytes))throw 1;
   merge(&rows,stock);order_with_sources(&rows);if(!replace_rows(state,rows,selected))throw 1;
   modified_state=stock.empty()?nullptr:state;
-  draw_grid(state,&stock);
- }catch(...){ui_ok.store(false);CapReporter{}.fail(UiCap,"a dye palette view faulted; source rows are disabled until restart");}
+  frame.stock=std::move(stock);
+  drawing=&frame.stock;
+ }catch(...){ui_ok.store(false);drawing=nullptr;CapReporter{}.fail(UiCap,"a dye palette view faulted; source rows are disabled until restart");}
 }
-void on_row(KilnRegisters& r){if(drawing){uint32_t item=0;if(load(reinterpret_cast<void*>(r.rbx),8,&item))r.rax=available(static_cast<uint32_t>(r.rax),extra(*drawing,item));}}
-void on_detail(KilnRegisters& r){if(drawing)r.rax=available(static_cast<uint32_t>(r.rax),extra(*drawing,static_cast<uint32_t>(r.r15)));}
+void on_grid_after(gf::dyes::clientPaletteGrid::AfterEvent& ev){
+ if(grid_frames.empty()||grid_frames.back().state!=ev.state)return;
+ drawing=grid_frames.back().prev_drawing;
+ grid_frames.pop_back();
+}
+void on_row(gf::dyes::clientPaletteGrid::tap_rowCount::ModifyEvent& ev){if(drawing){uint32_t item=0;if(load(ev.rowView,8,&item))ev.count=available(ev.count,extra(*drawing,item));}}
+void on_detail(gf::dyes::clientPaletteGrid::tap_detailCount::ModifyEvent& ev){if(drawing)ev.count=available(ev.count,extra(*drawing,ev.itemId));}
 void KILN_CALL client_pre(const KilnTickInfo*,void*){
  const CapReporter caps;
  const uintptr_t world=api->world(KILN_WORLD_CLIENT);
  if(client_world.exchange(world)!=world){client_epoch.fetch_add(1);std::lock_guard lock(offer_mu);offer={};}
  bool wanted=false;{std::lock_guard lock(offer_mu);wanted=offer.player!=0&&offer.expires>GetTickCount64();}
- if(wanted&&ui_feature&&!ui_ok.load()&&!grid_hook){
-  if(!wire_valid()||!client_code()||!row_hook.install(api,items_owner(),row_at,&on_row,"dyes/client.RowCount")||
-     !detail_hook.install(api,items_owner(),detail_at,&on_detail,"dyes/client.DetailCount")||
-     !grid_hook.install(api,items_owner(),grid_at,reinterpret_cast<void*>(&hk_grid),"dyes/client.PaletteGrid")){
-   row_hook.revoke();detail_hook.revoke();caps.fail(UiCap,"the qualified dye palette hooks could not be installed");ui_feature=false;
-  }else ui_ok.store(true);
+ if(wanted&&ui_feature&&!ui_ok.load()&&!grid_installed){
+  if(!wire_valid()||!client_code()){
+   caps.fail(UiCap,"the qualified dye palette hooks could not be installed");ui_feature=false;
+  }else{
+   auto s_row=gf::dyes::clientPaletteGrid::tap_rowCount::modify(items_owner(),&on_row,0,0,"dyes/client.RowCount");
+   auto s_detail=s_row.ok()?gf::dyes::clientPaletteGrid::tap_detailCount::modify(items_owner(),&on_detail,0,0,"dyes/client.DetailCount"):gf::Subscription{};
+   auto s_grid_after=s_detail.ok()?gf::dyes::clientPaletteGrid::after(items_owner(),&on_grid_after,0,0,"dyes/client.PaletteGrid-after"):gf::Subscription{};
+   auto s_grid_before=s_grid_after.ok()?gf::dyes::clientPaletteGrid::before(items_owner(),&on_grid_before,0,0,"dyes/client.PaletteGrid-before"):gf::Subscription{};
+   if(!s_grid_before.ok()){
+    caps.fail(UiCap,"the qualified dye palette hooks could not be installed");ui_feature=false;
+   }else{
+    s_row.detach();s_detail.detach();s_grid_after.detach();s_grid_before.detach();
+    grid_installed=true;ui_ok.store(true);
+   }
+  }
  }
  caps.report(UiSessionCap,wanted&&ui_ok.load()?KILN_CAP_AVAILABLE:KILN_CAP_PENDING,wanted&&ui_ok.load()?KILN_CAP_REASON_NONE:KILN_CAP_REASON_SESSION,
         wanted?"waiting for the dye palette hooks":"no live dye-source announcement from a Kiln server",session_id(KILN_WORLD_CLIENT),world);
@@ -332,17 +383,20 @@ KilnResult KILN_CALL dyes_set_stock(KilnEntity player,const KilnStationStack* ro
  }catch(...){return KILN_ERR_INTERNAL;}
 }
 void dyes_resolve(){
- api=items_api();uintptr_t actor=0,build=0,entry=0,pay=0;
+ api=items_api();
  const CapReporter caps;
- server_feature=api->feature(str("crafting.dye_sources"))&&server_layout()&&E.read_ok&&E.tx_ok&&symbol("dyes/TintAction",&entry)&&
-  symbol("items/InventoryRemoveItems",&pay)&&symbol("dyes/TintPayRet",&pay_ret)&&symbol("dyes/ProgramEntity",&actor)&&symbol("dyes/WireRoot",&wire_at)&&wire_valid();
- actor_fn=reinterpret_cast<ActorFn>(actor);
+ server_feature=api->feature(str("crafting.dye_sources"))&&server_layout()&&E.read_ok&&E.tx_ok&&
+  gf::dyes::tintAction::is_resolved()&&gf::items::inventoryRemoveItems::is_resolved()&&
+  symbol("dyes/TintPayRet",&pay_ret)&&gf::world::currentEntityId::is_resolved()&&symbol("dyes/WireRoot",&wire_at)&&wire_valid();
  if(api->side()==KILN_SIDE_CLIENT){
-  ui_feature=api->feature(str("crafting.dye_ui"))&&layout_is("dyes/ui.palettes",0x90b80)&&layout_is("dyes/ui.palette_count",0x90b88)&&symbol("dyes/client.PaletteGrid",&grid_at)&&symbol("dyes/client.PaletteBuild",&build)&&
-   symbol("dyes/client.RowCount",&row_at)&&symbol("dyes/client.DetailCount",&detail_at)&&symbol("ui/UiApp",&app_at)&&symbol("dyes/WireRoot",&wire_at)&&wire_valid()&&
+  grid_at=gf::dyes::clientPaletteGrid::address();
+  build_at=gf::dyes::clientPaletteBuild::address();
+  row_at=gf::dyes::clientPaletteGrid::tap_rowCount::address();
+  detail_at=gf::dyes::clientPaletteGrid::tap_detailCount::address();
+  ui_feature=api->feature(str("crafting.dye_ui"))&&layout_is("dyes/ui.palettes",0x90b80)&&layout_is("dyes/ui.palette_count",0x90b88)&&
+   grid_at&&build_at&&row_at&&detail_at&&symbol("ui/UiApp",&app_at)&&symbol("dyes/WireRoot",&wire_at)&&wire_valid()&&
    symbol("dyes/client.PaletteBuildEnd",&build_end)&&symbol("dyes/client.RowCountEnd",&row_end)&&symbol("dyes/client.DetailCountEnd",&detail_end)&&
    [&]{int64_t v=0;if(api->constant(str("ui/play.localEntity"),&v)!=KILN_OK||v<=0||v>=0x1cd8)return false;play_local=static_cast<uint32_t>(v);return true;}();
-  build_fn=reinterpret_cast<BuildFn>(build);
  }else caps.report(UiCap,KILN_CAP_UNAVAILABLE,KILN_CAP_REASON_WRONG_SIDE,"the dye palette screen runs only in a game client");
  if(!server_feature)caps.report(SourceCap,KILN_CAP_UNAVAILABLE,KILN_CAP_REASON_SYMBOL_MISSING,"the tint transaction, sparse accessors or full-u8 input schema did not qualify");
  if(api->side()==KILN_SIDE_CLIENT&&!ui_feature)caps.report(UiCap,KILN_CAP_UNAVAILABLE,KILN_CAP_REASON_SYMBOL_MISSING,"the palette screen or full-u8 input schema did not qualify");
@@ -351,13 +405,17 @@ void dyes_resolve(){
 }
 void dyes_register(){
  const CapReporter caps;
- uintptr_t entry=0,pay=0;
- if(server_feature&&symbol("dyes/TintAction",&entry)&&symbol("items/InventoryRemoveItems",&pay)){
+ const uintptr_t entry=gf::dyes::tintAction::address();
+ const uintptr_t pay=gf::items::inventoryRemoveItems::address();
+ if(server_feature&&entry&&pay){
   // Install the payment link first: the entry must never translate a reserved key without its authoritative debit.
   pay_at=pay;
-  if(server_code(entry,pay)&&pay_hook.install(api,items_owner(),pay,reinterpret_cast<void*>(&hk_pay),"dyes/TintPay")&&
-     entry_hook.install(api,items_owner(),entry,reinterpret_cast<void*>(&hk_entry),"dyes/TintAction"))server_ok.store(true);
-  else {pay_hook.revoke();caps.fail(SourceCap,"the tint code could not be verified or its entry/payment hooks could not be installed");}
+  if(server_code(entry,pay)){
+   auto s_pay=gf::items::inventoryRemoveItems::before(items_owner(),&on_pay_before,0,0,"dyes/TintPay");
+   auto s_entry=s_pay.ok()?gf::dyes::tintAction::override_fn(items_owner(),&on_entry_override,0,0,"dyes/TintAction"):gf::Subscription{};
+   if(s_entry.ok()){s_pay.detach();s_entry.detach();server_ok.store(true);}
+   else caps.fail(SourceCap,"the tint code could not be verified or its entry/payment hooks could not be installed");
+  }else caps.fail(SourceCap,"the tint code could not be verified or its entry/payment hooks could not be installed");
  }
  KilnHandle h=0;
  api->subscribe_world_tick(items_owner(),KILN_WORLD_SERVER,KILN_TICK_PRE,&server_pre,nullptr,&h);

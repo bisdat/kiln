@@ -58,12 +58,10 @@ static void* KILN_CALL action_fixture(void* out,SelectorGroup* g,uint8_t,void*,v
     return out; // the game: the cursor's row, which its caller then picks (code 0)
 }
 static void KILN_CALL draw_fixture(SelectorGroup*) {++draw_calls;}
-static uintptr_t game_caller; // the pick's call site as kiln.hooks reports it
-static uintptr_t KILN_CALL hook_caller(KilnHandle) {return game_caller;}
-static KilnResult KILN_CALL ammo_raw(KilnOwner,uintptr_t target,const KilnHookOrder*,void*,void** original,KilnHandle* handle) {
-    *original=target==20?reinterpret_cast<void*>(&ammo_selector_fixture):target==21?reinterpret_cast<void*>(&equip_fixture):
-        target==23?reinterpret_cast<void*>(&action_fixture):target==24?reinterpret_cast<void*>(&draw_fixture):reinterpret_cast<void*>(&finalizer_fixture);
-    *handle=target;return KILN_OK;
+static uintptr_t game_caller; // the pick's call site
+static void do_pick(SelectorGroup* g,void* in,uint8_t cat,uint32_t item,uint32_t extra){
+    ammo_pick_caller_addr=game_caller;
+    ammo_pick_call(g,in,cat,item,extra);
 }
 #ifdef _WIN32
 static bool guarded_ammo(SelectorGroup* groups,void* access) {
@@ -72,7 +70,6 @@ static bool guarded_ammo(SelectorGroup* groups,void* access) {
 #endif
 int main() {
     presentation_fixture();
-    fake_hooks.raw_detour=&ammo_raw;
     KilnClientApi client_table{};client_table.state=&ammo_state;client_table.on_client_thread=&ammo_thread;
     KilnApi fake{};fake.size=sizeof fake;fake.abi_version=KILN_ABI_VERSION;fake.subscribe_tick=&tick;fake.unsubscribe=&unsubscribe;fake.service=&service;fake.log=&capture_log;
     fake.constant=&catalog_fixture_constant;fake.feature=&catalog_fixture_feature;api=&fake;hooks=&fake_hooks;child=88;retiring=99;ammo::load_readers();
@@ -80,8 +77,8 @@ int main() {
     ammo_client_state.size=sizeof ammo_client_state;ammo_client_state.side=KILN_SIDE_CLIENT;ammo_client_state.session=KILN_SESSION_HOST;
     ammo_client_state.generation=7;ammo_client_state.client_session=9;ammo_client_state.local_player=123;ammo_client_state.client_steps=10;
     selector_game=&ammo_selector_fixture;
-    CHECK(ammo::pick_hook.install(&fake,child,21,reinterpret_cast<void*>(&ammo::pick),"ammo pick fixture"));
-    CHECK(ammo::finalizer_hook.install(&fake,child,22,reinterpret_cast<void*>(&ammo::finalizer),"ammo finalizer fixture"));
+    ammo_pick_game=&equip_fixture;
+    ammo_finalizer_game=&finalizer_fixture;
     ammo::catalog[0]={999,1257792166u,555};ammo::catalog[1]={999,1257792166u,555};ammo::catalog_session=9;
     for(uint32_t i=0;i<KILN_TOOL_HOOK_COUNT;++i)kiln_tools_report_hook(i,1);
     auto tool=definition();KilnHandle tool_handle=0;CHECK(kiln_tools_define_family(7,&tool,&tool_handle)==KILN_OK);
@@ -107,32 +104,32 @@ int main() {
     CHECK(ammo::publish(7,&pub)==KILN_OK);selector(groups,const_cast<void*>(static_cast<const void*>(access)),0);
     CHECK(groups[0].selected==1&&groups[0].data[1].item==555);
     std::swap(supplied[0],supplied[1]);CHECK(ammo::publish(7,&pub)==KILN_OK);selector(groups,const_cast<void*>(static_cast<const void*>(access)),0);
-    groups[0].selected=1;ammo::finalizer(groups,nullptr,nullptr,nullptr,nullptr,nullptr);CHECK(groups[0].selected==1&&finalizer_calls==1);
-    backpack_answer=0;equip_calls=0;ammo::pick(groups,nullptr,0,555,100);CHECK(equip_calls==0);
+    groups[0].selected=1;ammo_finalizer_call(groups,nullptr,nullptr,nullptr,nullptr,nullptr);CHECK(groups[0].selected==1&&finalizer_calls==1);
+    backpack_answer=0;equip_calls=0;do_pick(groups,nullptr,0,555,100);CHECK(equip_calls==0);
     CHECK(groups[0].has_selected&&groups[0].data[groups[0].selected].item==555); // A direct click need not have updated the native index yet.
     KilnUiAmmoPick picks[64]{};uint32_t written=99;CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==1&&picks[0].item==555&&picks[0].row==3);
-    backpack_answer=1;ammo::pick(groups,nullptr,0,555,101);CHECK(equip_calls==1); // A real stack uses the game, even for a provider row.
-    backpack_answer=-1;ammo::pick(groups,nullptr,0,555,102);CHECK(equip_calls==1); // Unreadable is never equip permission.
+    backpack_answer=1;do_pick(groups,nullptr,0,555,101);CHECK(equip_calls==1); // A real stack uses the game, even for a provider row.
+    backpack_answer=-1;do_pick(groups,nullptr,0,555,102);CHECK(equip_calls==1); // Unreadable is never equip permission.
     CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==0);
-    ammo::pick(groups,nullptr,1,999,103);CHECK(equip_calls==2); // Unprovided Spell unchanged.
+    do_pick(groups,nullptr,1,999,103);CHECK(equip_calls==2); // Unprovided Spell unchanged.
     pub.mode=KUA_MODE_GAME;pub.count=0;pub.rows=nullptr;CHECK(ammo::publish(7,&pub)==KILN_OK);
-    backpack_answer=0;ammo::pick(groups,nullptr,0,555,104);CHECK(equip_calls==2); // Removed provider's already drawn virtual row is still suppressed.
+    backpack_answer=0;do_pick(groups,nullptr,0,555,104);CHECK(equip_calls==2); // Removed provider's already drawn virtual row is still suppressed.
     selector(groups,const_cast<void*>(static_cast<const void*>(access)),0);CHECK(groups[0].data[0].item==999&&groups[0].count==2);
     CHECK(ammo::context(7,KUA_KIND_ARROW,&context)==KILN_OK);
     pub.mode=KUA_MODE_REPLACE;pub.count=2;pub.rows=supplied;pub.serial=context.game_serial;
     CHECK(ammo::publish(7,&pub)==KILN_OK);selector(groups,const_cast<void*>(static_cast<const void*>(access)),0);
-    backpack_answer=0;for(unsigned i=0;i<70;++i)ammo::pick(groups,nullptr,0,555,200+i);
+    backpack_answer=0;for(unsigned i=0;i<70;++i)do_pick(groups,nullptr,0,555,200+i);
     CHECK(ammo::take_picks(8,picks,64,&written)==KILN_OK&&written==0);
     CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==64);
-    ammo::pick(groups,nullptr,0,555,299);CHECK(ammo::publish(7,&pub)==KILN_OK);
+    do_pick(groups,nullptr,0,555,299);CHECK(ammo::publish(7,&pub)==KILN_OK);
     CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==0); // Old row keys cannot retarget new publications.
     selector(groups,const_cast<void*>(static_cast<const void*>(access)),0);
     // The client session can survive a world-generation or local-player change before the queue is drained.
-    ammo::pick(groups,nullptr,0,555,300);++ammo_client_state.generation;
+    do_pick(groups,nullptr,0,555,300);++ammo_client_state.generation;
     CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==0);--ammo_client_state.generation;
-    ammo::pick(groups,nullptr,0,555,300);++ammo_client_state.local_player;
+    do_pick(groups,nullptr,0,555,300);++ammo_client_state.local_player;
     CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==0);--ammo_client_state.local_player;
-    ammo::pick(groups,nullptr,0,555,300);++ammo_client_state.client_session;
+    do_pick(groups,nullptr,0,555,300);++ammo_client_state.client_session;
     CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==0);--ammo_client_state.client_session;
 #ifdef _WIN32
     CHECK(guarded_ammo(groups,reinterpret_cast<void*>(1))); // Unreadable access never inherits outer admission.
@@ -148,14 +145,14 @@ int main() {
     auto* const acc=const_cast<void*>(static_cast<const void*>(access));
     selector(groups,acc,0);CHECK(groups[0].count==2&&groups[0].data[0].item==555&&groups[0].data[1].item==999); // Replace {555,999}
     // A row the game itself lists is the game's own in Replace too, whatever the backpack probe says.
-    equip_calls=0;backpack_answer=-1;ammo::pick(groups,nullptr,0,999,301);CHECK(equip_calls==1);
-    backpack_answer=0;ammo::pick(groups,nullptr,0,999,302);CHECK(equip_calls==2);
+    equip_calls=0;backpack_answer=-1;do_pick(groups,nullptr,0,999,301);CHECK(equip_calls==1);
+    backpack_answer=0;do_pick(groups,nullptr,0,999,302);CHECK(equip_calls==2);
     CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==0);
     // A world event forgets the session, not the rows already written: the old binding keeps its synthetic row from the
     // game's equip (no event), and the group's next build takes the row out before vanilla enumeration retains it.
     KilnWorldEvent world_event{};world_event.size=sizeof world_event;world_event.kind=KILN_WORLD_CLIENT;
     ammo::lifecycle(&world_event,nullptr);
-    ammo::pick(groups,nullptr,0,555,303);CHECK(equip_calls==2);
+    do_pick(groups,nullptr,0,555,303);CHECK(equip_calls==2);
     CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==0);
     selector(groups,acc,0);CHECK(!entry_synthetic&&groups[0].count==2&&groups[0].data[0].item==999);
     // Stale sessions' bindings never starve the current one of the bounded binding table.
@@ -173,19 +170,19 @@ int main() {
     game_lists_555=true;game_555_count=0;republish(KUA_MODE_REPLACE);
     CHECK(context.game_count==3&&context.game_rows[2].item==555&&context.game_rows[2].count==0);
     CHECK(groups[0].count==2&&groups[0].data[0].item==555&&groups[0].data[0].count==12);
-    equip_calls=0;backpack_answer=0;ammo::pick(groups,nullptr,0,555,400);CHECK(equip_calls==0);
+    equip_calls=0;backpack_answer=0;do_pick(groups,nullptr,0,555,400);CHECK(equip_calls==0);
     CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==1&&picks[0].item==555&&picks[0].count==12&&picks[0].row==3);
-    backpack_answer=-1;ammo::pick(groups,nullptr,0,555,401);CHECK(equip_calls==0); // Unreadable: no equip, no event.
-    backpack_answer=1;ammo::pick(groups,nullptr,0,555,402);CHECK(equip_calls==1); // The player carries it again: vanilla.
+    backpack_answer=-1;do_pick(groups,nullptr,0,555,401);CHECK(equip_calls==0); // Unreadable: no equip, no event.
+    backpack_answer=1;do_pick(groups,nullptr,0,555,402);CHECK(equip_calls==1); // The player carries it again: vanilla.
     CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==0);
     republish(KUA_MODE_APPEND); // Append shows the game's row (count 0), and its pick is decided the same way.
     CHECK(groups[0].count==3&&groups[0].data[2].item==555&&groups[0].data[2].count==0);
-    backpack_answer=0;ammo::pick(groups,nullptr,0,555,403);CHECK(equip_calls==1);
+    backpack_answer=0;do_pick(groups,nullptr,0,555,403);CHECK(equip_calls==1);
     CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==1&&picks[0].item==555);
     game_555_count=4;republish(KUA_MODE_REPLACE); // A row the game lists with stock stays the game's own.
     CHECK(groups[0].data[0].item==555&&groups[0].data[0].count==12);
-    backpack_answer=0;ammo::pick(groups,nullptr,0,555,404);CHECK(equip_calls==2);
-    backpack_answer=-1;ammo::pick(groups,nullptr,0,555,405);CHECK(equip_calls==3);
+    backpack_answer=0;do_pick(groups,nullptr,0,555,404);CHECK(equip_calls==2);
+    backpack_answer=-1;do_pick(groups,nullptr,0,555,405);CHECK(equip_calls==3);
     CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==0);
     // GitHub issue 145: the list was built while the backpack held the stack, then a swap moved the stack out before the
     // game built the list again. The row still shows count 1; vanilla would equip nothing and empty the slot.
@@ -195,17 +192,17 @@ int main() {
         const uint32_t shown=mode==KUA_MODE_REPLACE?0:2;
         CHECK(groups[0].data[shown].item==555&&groups[0].data[shown].count==(mode==KUA_MODE_REPLACE?12:1));
         groups[0].selected=1;equip_calls=0;
-        backpack_answer=0;ammo::pick(groups,nullptr,0,555,500);CHECK(equip_calls==0); // the stack left: the mod's pick
+        backpack_answer=0;do_pick(groups,nullptr,0,555,500);CHECK(equip_calls==0); // the stack left: the mod's pick
         CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==1&&picks[0].item==555&&picks[0].count==12&&picks[0].row==3);
         CHECK(groups[0].has_selected&&groups[0].data[groups[0].selected].item==555);
-        backpack_answer=-1;ammo::pick(groups,nullptr,0,555,501);CHECK(equip_calls==1); // unreadable: as before, the game's
+        backpack_answer=-1;do_pick(groups,nullptr,0,555,501);CHECK(equip_calls==1); // unreadable: as before, the game's
         // The currently equipped spell or arrow: its stack is the selected backpack cell, so the game's row counts it
         // and the backpack holds it. The game's own pick, exactly once, no event.
-        backpack_answer=1;ammo::pick(groups,nullptr,0,555,502);CHECK(equip_calls==2);
+        backpack_answer=1;do_pick(groups,nullptr,0,555,502);CHECK(equip_calls==2);
         CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==0);
         // A build that did not find the stack (a reader that cannot see that stock) keeps issue 127's rule: the game's.
         game_555_count=2;backpack_answer=0;republish(mode);equip_calls=0;
-        ammo::pick(groups,nullptr,0,555,503);CHECK(equip_calls==1);
+        do_pick(groups,nullptr,0,555,503);CHECK(equip_calls==1);
         CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==0);
         // Between the game's new build (the stack's row kept at count 0) and the mod's next publication there is no
         // binding: the game's own rows show, and its count-0 row of a provided item is decided as in issue 131.
@@ -218,23 +215,23 @@ int main() {
         }
         selector(groups,acc,0);
         CHECK(groups[0].count==3&&groups[0].data[2].item==555&&groups[0].data[2].count==0);
-        equip_calls=0;backpack_answer=0;ammo::pick(groups,nullptr,0,555,504);CHECK(equip_calls==0);
+        equip_calls=0;backpack_answer=0;do_pick(groups,nullptr,0,555,504);CHECK(equip_calls==0);
         CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==1&&picks[0].item==555&&picks[0].row==3);
         CHECK(groups[0].has_selected&&groups[0].data[groups[0].selected].item==555);
-        backpack_answer=-1;ammo::pick(groups,nullptr,0,555,505);CHECK(equip_calls==0); // unreadable: no equip, no event
-        backpack_answer=1;ammo::pick(groups,nullptr,0,555,506);CHECK(equip_calls==1); // carried again: the game's
-        backpack_answer=0;ammo::pick(groups,nullptr,0,999,507);CHECK(equip_calls==2); // the game's row with stock
+        backpack_answer=-1;do_pick(groups,nullptr,0,555,505);CHECK(equip_calls==0); // unreadable: no equip, no event
+        backpack_answer=1;do_pick(groups,nullptr,0,555,506);CHECK(equip_calls==1); // carried again: the game's
+        backpack_answer=0;do_pick(groups,nullptr,0,999,507);CHECK(equip_calls==2); // the game's row with stock
         // The window decides by the row the group shows now, not by the last observation (another selector state or a
         // build Kiln did not observe may have changed it): a shown row with stock is the game's.
-        groups[0].data[2].count=5;ammo::pick(groups,nullptr,0,555,520);CHECK(equip_calls==3);
+        groups[0].data[2].count=5;do_pick(groups,nullptr,0,555,520);CHECK(equip_calls==3);
         groups[0].data[2].count=0;CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==0);
         // While the service is faulted Kiln leaves every pick in that window to the game, as before the window existed.
-        ammo::faulted.store(true);ammo::pick(groups,nullptr,0,555,521);CHECK(equip_calls==4);ammo::faulted.store(false);
+        ammo::faulted.store(true);do_pick(groups,nullptr,0,555,521);CHECK(equip_calls==4);ammo::faulted.store(false);
         equip_calls=2;
-        ammo::pick(groups,nullptr,0,1257792166u,508);CHECK(equip_calls==3);           // a row no mod provided
+        do_pick(groups,nullptr,0,1257792166u,508);CHECK(equip_calls==3);           // a row no mod provided
         CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==0);
         // A stale session is no permission for a synthetic pick in that window either; the game's row goes the game's way.
-        ++ammo_client_state.generation;backpack_answer=0;ammo::pick(groups,nullptr,0,555,509);CHECK(equip_calls==4);
+        ++ammo_client_state.generation;backpack_answer=0;do_pick(groups,nullptr,0,555,509);CHECK(equip_calls==4);
         --ammo_client_state.generation;CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==0);
     }
     // The bind-time backpack reads: only game rows with stock whose item the publication provides (555 and 999 here, not
@@ -269,35 +266,35 @@ int main() {
         game_555_count=2;backpack_reads=0;bind();CHECK(backpack_reads==1);
         game_555_count=1;bind();CHECK(backpack_reads==2);
         // The real stocked game row: the game's own pick, exactly once, and no event.
-        equip_calls=0;backpack_answer=1;ammo::pick(groups,nullptr,0,555,700);CHECK(equip_calls==1);
+        equip_calls=0;backpack_answer=1;do_pick(groups,nullptr,0,555,700);CHECK(equip_calls==1);
         CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==0);
         // The quiver's server half swaps 556 in and 555 out. Before the game builds its rows again 555 still shows count
         // 1: the pick raises Picked for the quiver's row, and the game's equip (which would empty the slot) never runs.
-        backpack_answer=0;ammo::pick(groups,nullptr,0,555,701);CHECK(equip_calls==1);
+        backpack_answer=0;do_pick(groups,nullptr,0,555,701);CHECK(equip_calls==1);
         CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==1&&picks[0].item==555&&picks[0].count==30&&picks[0].row==0);
         // The game's rebuild keeps 555 at count 0; before Kiln.Ui publishes for the new rows, the game's own rows show.
         game_555_count=0;selector(groups,acc,0);CHECK(groups[0].count==3&&groups[0].data[2].item==555&&groups[0].data[2].count==0);
-        ammo::pick(groups,nullptr,0,555,702);CHECK(equip_calls==1);
+        do_pick(groups,nullptr,0,555,702);CHECK(equip_calls==1);
         CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==1&&picks[0].item==555&&picks[0].row==0);
         // Kiln.Ui's publication for them (555's row again behind the game's count-0 row): as issue 131 decides it.
-        bind();ammo::pick(groups,nullptr,0,555,703);CHECK(equip_calls==1);
+        bind();do_pick(groups,nullptr,0,555,703);CHECK(equip_calls==1);
         CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==1&&picks[0].item==555);
         // The stack comes back with stock: read again once, then the game's.
         game_555_count=4;backpack_answer=1;backpack_reads=0;bind();CHECK(backpack_reads==1);
-        ammo::pick(groups,nullptr,0,555,704);CHECK(equip_calls==2);
+        do_pick(groups,nullptr,0,555,704);CHECK(equip_calls==2);
         // More stock than before: read again, as any new rows.
         game_555_count=7;backpack_reads=0;bind();CHECK(backpack_reads==1);
         // A row the backpack read did not find (issue 127: a reader that cannot see that stock) is read again when the rows
         // change, and stays the game's.
         game_555_count=0;bind();game_555_count=6;backpack_answer=0;backpack_reads=0;bind();CHECK(backpack_reads==1);
         game_555_count=5;backpack_reads=0;bind();CHECK(backpack_reads==1);
-        ammo::pick(groups,nullptr,0,555,705);CHECK(equip_calls==3);
+        do_pick(groups,nullptr,0,555,705);CHECK(equip_calls==3);
         CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==0);
         // Another client generation reads again too.
         backpack_answer=1;bind();++ammo_client_state.generation;game_555_count=4;backpack_reads=0;bind();CHECK(backpack_reads==1);
         --ammo_client_state.generation;bind();
         // The quiver's own row 556 (not in the backpack) is the quiver's, as always.
-        backpack_answer=0;ammo::pick(groups,nullptr,0,556,706);CHECK(equip_calls==3);
+        backpack_answer=0;do_pick(groups,nullptr,0,556,706);CHECK(equip_calls==3);
         CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==1&&picks[0].item==556&&picks[0].row==1);
         ammo::catalog[0]={999,1257792166u,555};
     }
@@ -308,8 +305,8 @@ int main() {
         game_555_count=3;backpack_answer=1;republish(mode); // bound: the read found the stacks of 555 and 999
         game_555_count=2;backpack_answer=0;backpack_reads=0;republish(mode);
         CHECK(backpack_reads==2); // 555 (fell) and 999 (same count) in the one walk of the new rows
-        equip_calls=0;ammo::pick(groups,nullptr,0,555,510);CHECK(equip_calls==1);
-        ammo::pick(groups,nullptr,0,999,511);CHECK(equip_calls==2);
+        equip_calls=0;do_pick(groups,nullptr,0,555,510);CHECK(equip_calls==1);
+        do_pick(groups,nullptr,0,999,511);CHECK(equip_calls==2);
         CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==0);
     }
     backpack_answer=0;
@@ -319,21 +316,21 @@ int main() {
     CHECK(std::count_if(log_lines.begin(),log_lines.end(),[](const auto& l){return l.first==KILN_LOG_DEBUG;})<=8);
     log_lines.clear();ammo::handoff_window={};
     game_555_count=1;backpack_answer=1;republish(KUA_MODE_REPLACE);
-    ammo::pick(groups,nullptr,0,555,600);ammo::report_post(nullptr,nullptr);
+    do_pick(groups,nullptr,0,555,600);ammo::report_post(nullptr,nullptr);
     CHECK(log_lines.size()==1&&log_lines[0].first==KILN_LOG_DEBUG);
     CHECK(log_lines[0].second.rfind("ui.ammo: a pick of arrow 0x0000022b (a row a mod provided) went to the game: game row count 1 "
         "(list revision ",0)==0);
     CHECK(log_lines[0].second.find("; backpack: holds it")!=std::string::npos);
     CHECK(log_lines[0].second.find(" ms, 0 client steps before the pick)")!=std::string::npos);
     log_lines.clear();game_555_count=2;backpack_answer=0;republish(KUA_MODE_REPLACE);
-    ammo::pick(groups,nullptr,0,555,601);ammo::pick(groups,nullptr,0,1257792166u,602);ammo::report_post(nullptr,nullptr);
+    do_pick(groups,nullptr,0,555,601);do_pick(groups,nullptr,0,1257792166u,602);ammo::report_post(nullptr,nullptr);
     CHECK(log_lines.size()==1); // an unprovided row's pick is no mod's: no line
     CHECK(log_lines[0].second.find("; backpack: not read (the list's build did not find it there)")!=std::string::npos);
-    log_lines.clear();ammo::handoff_window={};for(unsigned i=0;i<20;++i)ammo::pick(groups,nullptr,0,555,610+i);
+    log_lines.clear();ammo::handoff_window={};for(unsigned i=0;i<20;++i)do_pick(groups,nullptr,0,555,610+i);
     ammo::report_post(nullptr,nullptr);ammo::report_post(nullptr,nullptr);
     CHECK(log_lines.size()==8&&log_lines[7].second.find("; 12 more such picks not logged")!=std::string::npos);
     CHECK(log_lines[6].second.find("more such picks")==std::string::npos);
-    log_lines.clear();for(unsigned i=0;i<10;++i)ammo::pick(groups,nullptr,0,555,640+i);
+    log_lines.clear();for(unsigned i=0;i<10;++i)do_pick(groups,nullptr,0,555,640+i);
     ammo::report_post(nullptr,nullptr);CHECK(log_lines.empty()); // 8 lines this second already
     ammo::handoff_window={};ammo::report_post(nullptr,nullptr); // the next second
     CHECK(log_lines.size()==8&&log_lines[7].second.find("; 2 more such picks not logged")!=std::string::npos);
@@ -355,7 +352,7 @@ int main() {
         CHECK(ammo::publish(7,&spells)==KILN_OK);selector(groups,acc,0);
         CHECK(groups[1].count==3&&groups[1].data[0].item==555&&groups[1].data[1].item==556&&groups[1].data[2].item==999);
         // The player picks 556 (a stored spell: the mod's swap), then scrolls on to 555 while the swap is under way.
-        equip_calls=0;backpack_answer=0;ammo::pick(groups,nullptr,1,556,800);ammo::pick(groups,nullptr,1,555,801);CHECK(equip_calls==0);
+        equip_calls=0;backpack_answer=0;do_pick(groups,nullptr,1,556,800);do_pick(groups,nullptr,1,555,801);CHECK(equip_calls==0);
         CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==2&&picks[0].item==556&&picks[1].item==555);
         CHECK(groups[1].has_selected&&groups[1].data[groups[1].selected].item==555);
         // The swap comes back: 556 is in the backpack, 999 went to the storage (the game keeps its row at 0). The game
@@ -368,8 +365,8 @@ int main() {
         CHECK(groups[1].count==3&&groups[1].data[0].item==555&&groups[1].data[groups[1].selected].item==555);
         // Picks of the kept rows are decided against the new rows (GitHub issue 145): 556 is the game's (the backpack holds
         // its stack), 999 (kept at 0, in the storage now) the mod's, keyed by the publication that is up.
-        ammo::pick(groups,nullptr,1,556,802);CHECK(equip_calls==1);
-        backpack_answer=0;ammo::pick(groups,nullptr,1,999,803);CHECK(equip_calls==1);
+        do_pick(groups,nullptr,1,556,802);CHECK(equip_calls==1);
+        backpack_answer=0;do_pick(groups,nullptr,1,999,803);CHECK(equip_calls==1);
         CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==1&&picks[0].item==999&&picks[0].row==12&&picks[0].kind==KUA_KIND_SPELL);
         CHECK(groups[1].data[groups[1].selected].item==999);
         // Kiln.Ui publishes for the new revision: its rows show, and the cursor stays on its item.
@@ -430,7 +427,7 @@ int main() {
     // a pick Kiln takes for a mod writes no pending pick of the game's. Kiln holds its pick over it, and over a build.
     {
         ammo::catalog[1]={999,1257792166u,555,556};log_lines.clear();
-        CHECK(ammo::action_hook.install(&fake,child,23,reinterpret_cast<void*>(&ammo::select_action),"ammo select action fixture"));
+        ammo_action_game=&action_fixture;
         auto spell_context=[&] {
             KilnUiAmmoContext c{};c.size=sizeof c;CHECK(ammo::context(7,KUA_KIND_SPELL,&c)==KILN_OK&&c.ok);return c;
         };
@@ -442,50 +439,50 @@ int main() {
         };
         auto cursor=[&]{return groups[1].has_selected&&groups[1].selected<groups[1].count?groups[1].data[groups[1].selected].item:0u;};
         ActionResult r{};
-        auto sync=[&]{action_calls=0;ammo::select_action(&r,groups+1,1,nullptr,nullptr,nullptr,nullptr,nullptr);CHECK(action_calls==1);return cursor();};
+        auto sync=[&]{action_calls=0;ammo_action_call(&r,groups+1,1,nullptr,nullptr,nullptr,nullptr,nullptr);CHECK(action_calls==1);return cursor();};
         bind();equipped_item=999;
         CHECK(sync()==999&&r.code==4); // no pick: the sync is the game's own
         // The player scrolls to 556, a stored spell: the mod's swap (Picked); the game's equip is kept back.
-        equip_calls=0;backpack_answer=0;ammo::pick(groups,nullptr,1,556,900);CHECK(equip_calls==0&&cursor()==556);
+        equip_calls=0;backpack_answer=0;do_pick(groups,nullptr,1,556,900);CHECK(equip_calls==0&&cursor()==556);
         CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==1&&picks[0].item==556);
         // The sync runs before the swap arrives and names the equipped 999: the cursor stays on 556, and the build keeps it.
         CHECK(sync()==556&&r.code==4);
         selector(groups,acc,0);CHECK(cursor()==556);CHECK(sync()==556);
         // Scrolling on to 555 while the swap is under way: the cursor stays where the player is.
-        ammo::pick(groups,nullptr,1,555,901);CHECK(sync()==555);
+        do_pick(groups,nullptr,1,555,901);CHECK(sync()==555);
         // The swap of 556 arrives first (the game equips it): not Kiln's last pick, so the cursor stays on 555.
         equipped_item=556;CHECK(sync()==555);selector(groups,acc,0);CHECK(cursor()==555);
         // The swap of 555 arrives: the sync names 555 itself, and the hold ends. From then on the sync is the game's again.
         equipped_item=555;CHECK(sync()==555&&ammo::holds[1].item==0&&!ammo::holding.load());
         equipped_item=999;CHECK(sync()==999);
         // A hold lasts 1 s at most: a swap that never comes leaves the equipped spell, as before.
-        ammo::pick(groups,nullptr,1,556,902);CHECK(sync()==556);
+        do_pick(groups,nullptr,1,556,902);CHECK(sync()==556);
         ammo::holds[1].since-=std::chrono::seconds(2);CHECK(sync()==999&&ammo::holds[1].item==0);
         // A repeat of the held item keeps the hold's start (the game's own automatic picks of the cursor's row are repeats).
-        ammo::pick(groups,nullptr,1,556,903);const auto since=ammo::holds[1].since;ammo::pick(groups,nullptr,1,556,904);
+        do_pick(groups,nullptr,1,556,903);const auto since=ammo::holds[1].since;do_pick(groups,nullptr,1,556,904);
         CHECK(ammo::holds[1].since==since);
         // A pick that goes to the game ends the hold: its own pending pick holds the cursor from there (999 is in the backpack).
-        backpack_answer=1;ammo::pick(groups,nullptr,1,999,905);CHECK(equip_calls==1&&ammo::holds[1].item==0);backpack_answer=0;
+        backpack_answer=1;do_pick(groups,nullptr,1,999,905);CHECK(equip_calls==1&&ammo::holds[1].item==0);backpack_answer=0;
         // So does a pick of a row no mod lists.
-        ammo::pick(groups,nullptr,1,556,906);CHECK(ammo::holds[1].item==556);
-        ammo::pick(groups,nullptr,1,1257792166u,907);CHECK(equip_calls==2&&ammo::holds[1].item==0);
+        do_pick(groups,nullptr,1,556,906);CHECK(ammo::holds[1].item==556);
+        do_pick(groups,nullptr,1,1257792166u,907);CHECK(equip_calls==2&&ammo::holds[1].item==0);
         // Another client session, a GAME clear, the owner's retirement, the world's client event: no hold.
-        ammo::pick(groups,nullptr,1,556,908);++ammo_client_state.client_session;equipped_item=999;
-        ammo::select_action(&r,groups+1,1,nullptr,nullptr,nullptr,nullptr,nullptr);CHECK(ammo::holds[1].item==0&&cursor()==999);
+        do_pick(groups,nullptr,1,556,908);++ammo_client_state.client_session;equipped_item=999;
+        ammo_action_call(&r,groups+1,1,nullptr,nullptr,nullptr,nullptr,nullptr);CHECK(ammo::holds[1].item==0&&cursor()==999);
         --ammo_client_state.client_session;
-        ammo::pick(groups,nullptr,1,556,909);CHECK(ammo::holds[1].item==556);
+        do_pick(groups,nullptr,1,556,909);CHECK(ammo::holds[1].item==556);
         KilnUiAmmoPublish clear{sizeof clear,KUA_KIND_SPELL,KUA_MODE_GAME,0,0,0,0,nullptr};CHECK(ammo::publish(7,&clear)==KILN_OK);
         CHECK(ammo::holds[1].item==0);
-        bind();ammo::pick(groups,nullptr,1,556,910);ammo::retire(7);CHECK(ammo::holds[1].item==0);
-        bind();ammo::pick(groups,nullptr,1,556,911);ammo::lifecycle(&world_event,nullptr);CHECK(ammo::holds[1].item==0&&!ammo::holding.load());
+        bind();do_pick(groups,nullptr,1,556,910);ammo::retire(7);CHECK(ammo::holds[1].item==0);
+        bind();do_pick(groups,nullptr,1,556,911);ammo::lifecycle(&world_event,nullptr);CHECK(ammo::holds[1].item==0&&!ammo::holding.load());
         ammo::catalog[0]={999,1257792166u,555};ammo::catalog[1]={999,1257792166u,555,556};ammo::catalog_session=9;
         // Nor another world or player in the same client session (review of 0.2.0-dev.31.23).
-        bind();ammo::pick(groups,nullptr,1,556,9111);CHECK(ammo::holds[1].item==556);++ammo_client_state.generation;
+        bind();do_pick(groups,nullptr,1,556,9111);CHECK(ammo::holds[1].item==556);++ammo_client_state.generation;
         CHECK(sync()==999&&ammo::holds[1].item==0&&!ammo::holding.load());--ammo_client_state.generation;
-        bind();ammo::pick(groups,nullptr,1,556,9112);CHECK(ammo::holds[1].item==556);++ammo_client_state.local_player;
+        bind();do_pick(groups,nullptr,1,556,9112);CHECK(ammo::holds[1].item==556);++ammo_client_state.local_player;
         CHECK(sync()==999&&ammo::holds[1].item==0&&!ammo::holding.load());--ammo_client_state.local_player;
         // Only while Kiln's rows are up: over the game's own rows (no binding) the sync's choice is the game's.
-        bind();ammo::pick(groups,nullptr,1,556,912);spell_swapped=true;selector(groups,acc,0); // kept over the swap's build
+        bind();do_pick(groups,nullptr,1,556,912);spell_swapped=true;selector(groups,acc,0); // kept over the swap's build
         ammo::keeps[1].since-=std::chrono::seconds(2);selector(groups,acc,0);
         CHECK(groups[1].count==3&&groups[1].data[2].item==556); // past keep_limit: the game's rows
         CHECK(sync()==999);
@@ -498,14 +495,14 @@ int main() {
             selector(groups,acc,0);KilnUiAmmoContext a{};a.size=sizeof a;CHECK(ammo::context(7,KUA_KIND_ARROW,&a)==KILN_OK);
             KilnUiAmmoPublish arrows{sizeof arrows,KUA_KIND_ARROW,KUA_MODE_REPLACE,2,9,0,a.game_serial,quiver};
             CHECK(ammo::publish(7,&arrows)==KILN_OK);selector(groups,acc,0);CHECK(groups[0].data[0].item==555);
-            ammo::pick(groups,nullptr,0,555,913);CHECK(ammo::holds[0].item==555);
-            ammo::select_action(&r,groups+0,0,nullptr,nullptr,nullptr,nullptr,nullptr);
+            do_pick(groups,nullptr,0,555,913);CHECK(ammo::holds[0].item==555);
+            ammo_action_call(&r,groups+0,0,nullptr,nullptr,nullptr,nullptr,nullptr);
             CHECK(groups[0].has_selected&&groups[0].data[groups[0].selected].item==555);
             KilnUiAmmoPublish none{sizeof none,KUA_KIND_ARROW,KUA_MODE_GAME,0,0,0,0,nullptr};CHECK(ammo::publish(7,&none)==KILN_OK);
             CHECK(ammo::holds[0].item==0);
         }
         // The build keeps a held pick also when the sync ran without Kiln (a build where ui/AmmoSelectAction did not resolve).
-        bind();ammo::pick(groups,nullptr,1,556,914);
+        bind();do_pick(groups,nullptr,1,556,914);
         groups[1].selected=2;CHECK(cursor()==999); // the game's sync, as on a build without the hook
         selector(groups,acc,0);CHECK(cursor()==556);
         // A cursor whose item the new rows no longer list takes the game's own selection, never none (which the HUD draws
@@ -518,14 +515,14 @@ int main() {
         }
         // The pick trace (ammo_trace.h): off, nothing; on, one line per stage of a pick, under one pick number and frame count.
         {
-            ammo::trace.reset();bind();ammo::pick(groups,nullptr,1,556,915);sync();ammo::report_post(nullptr,nullptr);
+            ammo::trace.reset();bind();do_pick(groups,nullptr,1,556,915);sync();ammo::report_post(nullptr,nullptr);
             CHECK(std::none_of(log_lines.begin(),log_lines.end(),[](const auto& l){return l.second.rfind("ui.ammo trace:",0)==0;}));
-            CHECK(ammo::draw_hook.install(&fake,child,24,reinterpret_cast<void*>(&ammo::draw),"ammo list draw fixture"));
+            ammo_draw_game=&draw_fixture;
             ammo::trace.enable(true);ammo::trace.reset();bind();equipped_item=999;log_lines.clear();draw_calls=0;
-            ammo::draw(groups+1);CHECK(draw_calls==1); // before a pick: no line
-            fake_hooks.caller=&hook_caller;game_caller=0xc7c1f;ammo::reveal_sites.cycle=0xc7c1e;ammo::pick(groups,nullptr,1,555,916);sync();selector(groups,acc,0);ammo::draw(groups+1);
-            groups[1].has_selected=0;ammo::draw(groups+1);groups[1].has_selected=1;
-            finalizer_spell=999;ammo::finalizer(groups,nullptr,nullptr,nullptr,nullptr,nullptr);finalizer_spell=0;
+            ammo_draw_call(groups+1);CHECK(draw_calls==1); // before a pick: no line
+            game_caller=0xc7c1f;ammo::reveal_sites.cycle=0xc7c1e;do_pick(groups,nullptr,1,555,916);sync();selector(groups,acc,0);ammo_draw_call(groups+1);
+            groups[1].has_selected=0;ammo_draw_call(groups+1);groups[1].has_selected=1;
+            finalizer_spell=999;ammo_finalizer_call(groups,nullptr,nullptr,nullptr,nullptr,nullptr);finalizer_spell=0;
             ammo::report_post(nullptr,nullptr);
             std::vector<std::string> trace;for(const auto& l:log_lines)if(l.second.rfind("ui.ammo trace:",0)==0)trace.push_back(l.second);
             CHECK(trace.size()==6);
@@ -539,9 +536,9 @@ int main() {
             CHECK(trace[4].find(" frame 3: draw: index 0 of 3, 0x0000022b (the remembered index: no selection)")!=std::string::npos);
             CHECK(trace[5].find(" frame 3: final: before 0x0000022b index 0 of 3; the game's 0x000003e7 index 2 of 3; after 0x0000022b "
                 "index 0 of 3")!=std::string::npos);
-            ammo::trace.enable(false);ammo::trace.reset();ammo::reveal_sites={};ammo::draw_hook={};fake_hooks.caller=nullptr;
+            ammo::trace.enable(false);ammo::trace.reset();ammo::reveal_sites={};ammo_draw_game=nullptr;game_caller=0;
         }
-        ammo::retire(7);ammo::action_hook={};equipped_item=0;log_lines.clear();
+        ammo::retire(7);ammo_action_game=nullptr;equipped_item=0;log_lines.clear();
         ammo::catalog[1]={999,1257792166u,555};
     }
     ammo::retire(7);CHECK(ammo::take_picks(7,picks,64,&written)==KILN_OK&&written==0);

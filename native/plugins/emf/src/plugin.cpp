@@ -14,6 +14,7 @@
 #include <cstdio>
 
 #include "emf_internal.h"
+#include "game_functions/common.g.h"
 #include "../../../core/src/boot_with_chain.h"
 #include "../../../core/src/emf_loader.h"
 #include "mod_cost.h"
@@ -179,6 +180,7 @@ void KILN_CALL on_ready(void*) {
     const bool emf_loader_running = GetEnvironmentVariableW(kiln::emf_loader::kRunningVar, nullptr, 0) > 0;
 
     // services (in-core and DLL services are all published by now)
+    kiln::gate::functions::bind_from(g_api);
     S.build = service<KilnBuildApi>(KILN_BUILD_SERVICE, 1);
     S.caps = service<KilnCapsApi>(KILN_CAPS_SERVICE, 1);
     S.world = service<KilnWorldApi>(KILN_WORLD_SERVICE, 1);
@@ -390,6 +392,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     g_api = api;
     g_owner = owner;
     g_side = api->side();
+    kiln::gate::functions::bind_from(api);
     info->id = KilnStr{kPluginId, std::strlen(kPluginId)};
     info->version = KilnStr{kPluginVersion, std::strlen(kPluginVersion)};
     if (info->size >= offsetof(KilnPluginInfo, on_ready) + sizeof(void*)) info->on_ready = &on_ready;

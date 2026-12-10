@@ -17,6 +17,7 @@
 #include "callbacks.h"
 #include "engine.h"
 #include "equip_logic.h"
+#include "game_functions/items.g.h"
 #include "names.h"
 #include "rename.h"
 #include "rename_logic.h"
@@ -150,8 +151,10 @@ bool guarded_done(KilnItemsRenameDoneFn fn, const KilnItemsRenameResult* r, void
 void rename_resolved() {
     if (E.rename_ok) return;
     set_detail(!E.names_ok ? "items.rename needs items.names, which is off on this build"
-               : !E.add_component || !E.write_component_tick ? "items.rename is off on this build (the rename handler's calls were not found)"
-                                                               : "items.rename is off on this build (the string table's layout differs)");
+               : !kiln::gate::functions::items::addComponent::is_resolved() ||
+                     !kiln::gate::functions::items::writeComponentTick::is_resolved()
+                     ? "items.rename is off on this build (the rename handler's calls were not found)"
+                     : "items.rename is off on this build (the string table's layout differs)");
 }
 
 KilnResult rename_submit(KilnOwner owner, const KilnItemsRenameRequest* r, KilnItemsRenameDoneFn done, void* user,

@@ -24,6 +24,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "game_functions/world.g.h"
 #include "kiln_api.h"
 #include "kiln_knowledge.h"
 #include "services/kiln_build.h"
@@ -40,6 +41,8 @@
 
 namespace kiln::survivors {
 namespace {
+
+namespace gf = kiln::gate::functions;
 
 const KilnApi* A = nullptr;
 KilnOwner O = 0;
@@ -82,7 +85,7 @@ uint32_t session_now() {
     return s.worlds[KILN_WORLD_SERVER] ? s.sessions[KILN_WORLD_SERVER] : 0;
 }
 
-// ---- layout (sigdb: sigdb/symbols/server.d/dev31-18-survivors.json, feature survivors.assignment.layout)
+// ---- layout (sigdb: sigdb/symbols/server.d/survivors.json, feature survivors.assignment.layout)
 struct Layout {
     int64_t common_bed = 0, common_size = 0, bed_npc = 0, bed_size = 0, saved_size = 0, saved_home = 0;
     int64_t base_size = 0, base_abandoned = 0, tpl_bed_radius = 0;
@@ -112,16 +115,8 @@ void load_layout() {
 }
 
 // ---- the NPC's template data (bed radius): the game's GetTemplateComponent (core sigdb), on the world's thread
-using GetTemplateFn = void* (*)(uintptr_t world, uint32_t hash, uint32_t entity);
-GetTemplateFn g_get_tpl = nullptr;
+bool g_has_tpl = false;
 uint32_t h_tpl_npc = 0;
-void* tpl_guarded(GetTemplateFn f, uintptr_t w, uint32_t h, uint32_t e) {
-    __try {
-        return f(w, h, e);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return nullptr;
-    }
-}
 bool float_guarded(const void* p, float* out) {
     __try {
         std::memcpy(out, p, 4);
@@ -133,8 +128,9 @@ bool float_guarded(const void* p, float* out) {
 // The NPC's bed radius (ActiveNpcState.searchTargetSetup.bedRadius, template data); -1 when it cannot be read.
 float bed_radius_of(KilnEntity npc) {
     const uintptr_t w = A->server_world();
-    if (!g_get_tpl || !w || !h_tpl_npc || !g_layout_ok) return -1;
-    const auto* t = static_cast<const uint8_t*>(tpl_guarded(g_get_tpl, w, h_tpl_npc, npc));
+    if (!g_has_tpl || !w || !h_tpl_npc || !g_layout_ok) return -1;
+    const auto res = gf::world::getTemplateComponent::call(O, reinterpret_cast<void*>(w), h_tpl_npc, npc);
+    const auto* t = res.ok() ? static_cast<const uint8_t*>(res.value) : nullptr;
     float r = -1;
     if (!t || !float_guarded(t + L.tpl_bed_radius, &r) || !std::isfinite(r) || r <= 0 || r > 10000) return -1;
     return r;
@@ -1351,8 +1347,7 @@ void survivors_ready() {
         h_base = W->component_hash(ks("BaseIdComponent"));
         h_tpl_npc = W->component_hash(ks("ActiveNpcState"));
     }
-    uintptr_t gt = 0;
-    if (A->symbol(ks("GetTemplateComponent"), &gt) == KILN_OK && gt) g_get_tpl = reinterpret_cast<GetTemplateFn>(gt);
+    g_has_tpl = gf::world::getTemplateComponent::is_resolved();
     register_program();  // the server world: a dedicated server, or a game while it hosts
     if (g_prog) {
         KilnWorldProgramInfo info{};

@@ -16,6 +16,7 @@
 
 #include "kiln_api.h"
 #include "services/kiln_caps.h"
+#include "services/kiln_gate_functions.h"
 #include "services/kiln_hooks.h"
 #include "services/kiln_net.h"
 #include "services/kiln_repl.h"
@@ -77,6 +78,21 @@ KilnResult KILN_CALL net_status(KilnNetStatus* out) {
     out->lab_port = 0;
     return KILN_OK;
 }
+KilnResult KILN_CALL gf_info(uint32_t id, KilnGameFuncInfo* out) {
+    if (!out) return KILN_ERR_INVALID_ARGUMENT;
+    out->stable_id = id;
+    out->state = KILN_GF_STATE_RESOLVED;
+    out->address = reinterpret_cast<uintptr_t>(&dummy_game_function);
+    return KILN_OK;
+}
+KilnResult KILN_CALL gf_subscribe(KilnOwner, const KilnGameFuncSubDesc* desc, KilnGameFuncFn, void* user, KilnHandle* out) {
+    const std::string l = desc->label.ptr ? std::string(desc->label.ptr, desc->label.len) : std::string();
+    if (!g_fail.empty() && l.find(g_fail) != std::string::npos) return KILN_ERR_UNAVAILABLE;
+    *out = ++g_links;
+    if (desc->destroy_user) desc->destroy_user(user);
+    return KILN_OK;
+}
+KilnResult KILN_CALL gf_unsubscribe(KilnHandle) { return KILN_OK; }
 KilnResult KILN_CALL hooks_raw_detour(KilnOwner, uintptr_t target, const KilnHookOrder* order, void*, void** original,
                                       KilnHandle* out) {
     const std::string label = order ? std::string(order->label.ptr, order->label.len) : std::string();
@@ -113,10 +129,19 @@ const void* KILN_CALL api_service(KilnStr name, uint32_t) {
         t.subscribe_owner_retiring = &hooks_subscribe_retiring;
         return t;
     }();
+    static KilnGateFunctionsApi gf = [] {
+        KilnGateFunctionsApi t{};
+        t.header = {sizeof t, KILN_GATE_FUNCTIONS_VERSION};
+        t.info = &gf_info;
+        t.subscribe = &gf_subscribe;
+        t.unsubscribe = &gf_unsubscribe;
+        return t;
+    }();
     const std::string n(name.ptr, name.len);
     if (n == KILN_CAPS_SERVICE) return &caps;
     if (n == KILN_NET_SERVICE) return &net;
     if (n == KILN_HOOKS_SERVICE) return &hooks;
+    if (n == KILN_GATE_FUNCTIONS_SERVICE) return &gf;
     return nullptr;
 }
 KilnResult KILN_CALL api_register(KilnOwner, KilnStr name, const void* table) {

@@ -2,6 +2,7 @@
 // kiln.rules.base_count on the host (no game, no Windows binary): the real stages over a fake kiln.world that steps a fake
 // home_base_count_reset + home_base_count, the room under the game's base structures, the checks that turn it off.
 #include "base_count.cpp"
+#include "fake_gf.h"
 
 #include <algorithm>
 #include <map>
@@ -163,9 +164,21 @@ void* KILN_CALL w_slot(KilnGameSlice*, const uint64_t* iter, int32_t list, int32
 
 KilnApi api{};
 KilnWorldApi world{};
+kiln_rules_test::GfHost g_gf;
+kiln::gate::functions::ScopedFake g_fake_limit;
 
 const void* KILN_CALL f_service(KilnStr n, uint32_t) {
-    return std::string(n.ptr, n.len) == KILN_WORLD_SERVICE ? &world : nullptr;
+    const std::string_view s(n.ptr, n.len);
+    if (s == KILN_WORLD_SERVICE) return &world;
+    if (s == KILN_GATE_FUNCTIONS_SERVICE) return g_gf.table();
+    return nullptr;
+}
+
+void sync_gf() {
+    g_fake_limit.reset();
+    g_gf.symbols = symbols;
+    g_gf.rebuild();
+    g_fake_limit = kiln::gate::functions::limits::altarLimit::set_fake(&fake_limit);
 }
 
 void reset_fake() {
@@ -228,6 +241,7 @@ void reset_fake() {
     world.game_wrap_info = &w_wrap_info;
     world.game_slice_iterate = &w_iterate;
     world.game_slice_slot = &w_slot;
+    sync_gf();
 }
 
 // The world: `n` altars (ids 600..), every `abandoned` one abandoned.
@@ -440,6 +454,7 @@ void off_case(const char* why, void (*change)(), const char* text) {
     reset_fake();
     altars(2);
     change();
+    sync_gf();
     publish(&api, 1);
     const KilnEntity one[] = {600};
     const KilnResult rc = table_of()->set(one, 1);

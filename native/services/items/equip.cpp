@@ -25,7 +25,9 @@
 
 #include "callbacks.h"
 #include "engine.h"
+#include "game_functions/content.g.h"
 #include "game_functions/items.g.h"
+#include "game_functions/world.g.h"
 #include "received.h"
 #include "storage_guard.h"
 #include "gems_logic.h"
@@ -268,10 +270,17 @@ bool resolve_slots() {
 }
 
 // ---- inside the program: plain reads through the program's accessors ----
+namespace gf = kiln::gate::functions;
+thread_local bool t_equip_gf_faulted = false;
+
 const void* other(const Access& a, Acc which, KilnEntity e, uint64_t min_size) {
     PtrSize ps{};
-    E.read_other(&ps, a.storage, a.acc[which], e);
-    return ps.ptr && ps.size >= min_size ? ps.ptr : nullptr;
+    const auto r = gf::world::readOther::call(items_owner(), &ps, a.storage, a.acc[which], e);
+    if (r.status == KILN_GF_ERR_FAULTED) {
+        t_equip_gf_faulted = true;
+        return nullptr;
+    }
+    return r.ok() && ps.ptr && ps.size >= min_size ? ps.ptr : nullptr;
 }
 
 struct Selection {
@@ -423,15 +432,34 @@ void equip_impl(const Access& a, KilnEntity p, const KilnItemsEquipRequest& r, u
     res->item = src.item;
     res->pide = pide_of(src);
     res->from = from;
-    const auto* info = static_cast<const uint8_t*>(E.item_find(src.item, a.items));
+    const auto info_r = gf::content::itemRegistryFind::call(items_owner(), src.item, a.items);
+    if (info_r.status == KILN_GF_ERR_FAULTED) {
+        if (faulted) { *faulted = true; return; }
+        return fail(res, KILN_ITEMS_UNAVAILABLE, "reading the item registry faulted");
+    }
+    const auto* info = info_r.ok() ? static_cast<const uint8_t*>(info_r.value) : nullptr;
     const uint8_t item_slot_type = info ? info[0x104] : 0;  // ItemInfo +0x104 EquipmentSlotType
-    if (unequip && storage_source && (!E.equip_location_kind || !info || E.equip_location_kind(info) != 4))
-        return fail(res, KILN_ITEMS_REFUSED, "storage-selected equipment cannot be unequipped into the backpack");
+    if (unequip && storage_source) {
+        if (!E.give_equip_instance_ammo_ok || !info)
+            return fail(res, KILN_ITEMS_REFUSED, "storage-selected equipment cannot be unequipped into the backpack");
+        const auto kr = gf::items::equipLocationKind::call(items_owner(), info);
+        if (kr.status == KILN_GF_ERR_FAULTED) {
+            if (faulted) { *faulted = true; return; }
+            return fail(res, KILN_ITEMS_UNAVAILABLE, "checking equip location kind faulted");
+        }
+        if (!kr.ok() || kr.value != 4)
+            return fail(res, KILN_ITEMS_REFUSED, "storage-selected equipment cannot be unequipped into the backpack");
+    }
     if (in_place) {
         if (!storage_source && page_category(v[0], from) != kLinkGeneric)
             return fail(res, KILN_ITEMS_REFUSED, "in-place equip requires a backpack, action-bar, or player storage slot");
         if (!info) return fail(res, KILN_ITEMS_REFUSED, "unknown item: cannot equip in place");
-        if (E.equip_location_kind(info) != 4)
+        const auto kr = gf::items::equipLocationKind::call(items_owner(), info);
+        if (kr.status == KILN_GF_ERR_FAULTED) {
+            if (faulted) { *faulted = true; return; }
+            return fail(res, KILN_ITEMS_UNAVAILABLE, "checking equip location kind faulted");
+        }
+        if (!kr.ok() || kr.value != 4)
             return fail(res, KILN_ITEMS_REFUSED, "the item cannot be equipped in place (worn equipment requires an equip move)");
         const uint8_t target_slot = in_place_slot_of(gslot, item_slot_type);
         const int target_idx = selection_index(target_slot);
@@ -462,27 +490,89 @@ void equip_impl(const Access& a, KilnEntity p, const KilnItemsEquipRequest& r, u
             }
         }
         const uint32_t prev_pide = has_prev ? pide_of(prev) : 0;
-        const void* prev_info = (prev_pide && prev_pide != res->pide) ? E.item_find(prev.item, a.items) : nullptr;
+        const void* prev_info = nullptr;
+        if (prev_pide && prev_pide != res->pide) {
+            const auto pir = gf::content::itemRegistryFind::call(items_owner(), prev.item, a.items);
+            if (pir.status == KILN_GF_ERR_FAULTED) {
+                if (faulted) { *faulted = true; return; }
+                return fail(res, KILN_ITEMS_UNAVAILABLE, "reading the item registry faulted");
+            }
+            if (pir.ok()) prev_info = pir.value;
+        }
         if (prev_pide && prev_pide != res->pide && !prev_info)
             return fail(res, KILN_ITEMS_REFUSED, "unknown previously equipped item: cannot clear selection safely");
 
+        if (t_equip_gf_faulted) {
+            if (faulted) { *faulted = true; return; }
+            return fail(res, KILN_ITEMS_UNAVAILABLE, "reading the player's inventory faulted");
+        }
         alignas(16) uint8_t s[kSetupBlock];
         fill_equip_setup(a, p, dry, s);
-        E.tx_ctor(tx);
-        E.tx_init(tx, s);
+        const auto ctor_r = gf::items::inventoryTxCtor::call(items_owner(), tx);
+        if (ctor_r.status == KILN_GF_ERR_FAULTED) {
+            if (faulted) { *faulted = true; return; }
+            return fail(res, KILN_ITEMS_UNAVAILABLE, "the inventory transaction constructor faulted");
+        }
+        if (!ctor_r.ok()) return fail(res, KILN_ITEMS_UNAVAILABLE, "the inventory transaction constructor is unavailable");
+        const auto init_r = gf::items::inventoryTxInit::call(items_owner(), tx, s);
+        if (init_r.status == KILN_GF_ERR_FAULTED) {
+            if (faulted) { *faulted = true; return; }
+            return fail(res, KILN_ITEMS_UNAVAILABLE, "the inventory transaction initializer faulted");
+        }
+        if (!init_r.ok()) return fail(res, KILN_ITEMS_UNAVAILABLE, "the inventory transaction initializer is unavailable");
         alignas(8) Result12 out[3] = {};
         uint8_t err = 0;
+        KilnResult call_err = KILN_OK;
         if (prev_info) {
-            E.select_equipment(&out[0], tx, 1, p, sel_ptr, target_slot, 0, prev_info, prev_pide);
-            err = out[0].error;
+            const auto sr = gf::items::selectEquipment::call(items_owner(), &out[0], tx, 1, p, sel_ptr, target_slot, 0, prev_info, prev_pide);
+            if (sr.status == KILN_GF_ERR_FAULTED) {
+                if (faulted) { *faulted = true; return; }
+                gf::items::inventoryRollback::call(items_owner(), tx);
+                gf::items::inventoryFreeArrays::call(items_owner(), tx);
+                return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's select equipment faulted");
+            }
+            if (!sr.ok()) call_err = sr.status;
+            else err = out[0].error;
         }
-        if (err == 0) {
-            E.select_equipment(&out[0], tx, 0, p, sel_ptr, target_slot, from, info, res->pide);
-            err = out[0].error;
+        if (call_err == KILN_OK && err == 0) {
+            const auto sr = gf::items::selectEquipment::call(items_owner(), &out[0], tx, 0, p, sel_ptr, target_slot, from, info, res->pide);
+            if (sr.status == KILN_GF_ERR_FAULTED) {
+                if (faulted) { *faulted = true; return; }
+                gf::items::inventoryRollback::call(items_owner(), tx);
+                gf::items::inventoryFreeArrays::call(items_owner(), tx);
+                return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's select equipment faulted");
+            }
+            if (!sr.ok()) call_err = sr.status;
+            else err = out[0].error;
         }
-        if (err == 0 && !dry) E.commit(tx);
-        else E.rollback(tx);
-        E.free_arrays(tx);
+        if (call_err != KILN_OK) {
+            const auto rbr = gf::items::inventoryRollback::call(items_owner(), tx);
+            if (rbr.status == KILN_GF_ERR_FAULTED && faulted) { *faulted = true; return; }
+            const auto fr = gf::items::inventoryFreeArrays::call(items_owner(), tx);
+            if (fr.status == KILN_GF_ERR_FAULTED && faulted) { *faulted = true; return; }
+            return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's select equipment is unavailable (status %u)",
+                        static_cast<uint32_t>(call_err));
+        }
+        if (err == 0 && !dry) {
+            const auto cr = gf::items::inventoryCommit::call(items_owner(), tx);
+            if (cr.status == KILN_GF_ERR_FAULTED) {
+                if (faulted) { *faulted = true; return; }
+                gf::items::inventoryFreeArrays::call(items_owner(), tx);
+                return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's inventory commit faulted");
+            }
+            if (!cr.ok()) {
+                const auto rbr = gf::items::inventoryRollback::call(items_owner(), tx);
+                if (rbr.status == KILN_GF_ERR_FAULTED && faulted) { *faulted = true; return; }
+                const auto fr = gf::items::inventoryFreeArrays::call(items_owner(), tx);
+                if (fr.status == KILN_GF_ERR_FAULTED && faulted) { *faulted = true; return; }
+                return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's inventory commit is unavailable");
+            }
+        } else {
+            const auto rbr = gf::items::inventoryRollback::call(items_owner(), tx);
+            if (rbr.status == KILN_GF_ERR_FAULTED && faulted) { *faulted = true; return; }
+        }
+        const auto fr = gf::items::inventoryFreeArrays::call(items_owner(), tx);
+        if (fr.status == KILN_GF_ERR_FAULTED && faulted) { *faulted = true; return; }
         res->equipment_slot = target_slot;
         res->game_error = err;
         res->status = equip_status_of(err, false, true);
@@ -503,28 +593,61 @@ void equip_impl(const Access& a, KilnEntity p, const KilnItemsEquipRequest& r, u
     }
     const bool fits = unequip || idx < 0 || !info || item_slot_type == slot_type_of(gslot);
 
+    if (t_equip_gf_faulted) {
+        if (faulted) { *faulted = true; return; }
+        return fail(res, KILN_ITEMS_UNAVAILABLE, "reading the player's inventory faulted");
+    }
     alignas(16) uint8_t s[kSetupBlock];
     fill_equip_setup(a, p, dry, s);
-    E.tx_ctor(tx);
-    E.tx_init(tx, s);
+    const auto ctor_r = gf::items::inventoryTxCtor::call(items_owner(), tx);
+    if (ctor_r.status == KILN_GF_ERR_FAULTED) {
+        if (faulted) { *faulted = true; return; }
+        return fail(res, KILN_ITEMS_UNAVAILABLE, "the inventory transaction constructor faulted");
+    }
+    if (!ctor_r.ok()) return fail(res, KILN_ITEMS_UNAVAILABLE, "the inventory transaction constructor is unavailable");
+    const auto init_r = gf::items::inventoryTxInit::call(items_owner(), tx, s);
+    if (init_r.status == KILN_GF_ERR_FAULTED) {
+        if (faulted) { *faulted = true; return; }
+        return fail(res, KILN_ITEMS_UNAVAILABLE, "the inventory transaction initializer faulted");
+    }
+    if (!init_r.ok()) return fail(res, KILN_ITEMS_UNAVAILABLE, "the inventory transaction initializer is unavailable");
     alignas(8) Result12 out[3] = {};
     if (unequip) {
-        E.unequip_item(&out[0], tx, from, gslot);
+        const auto call_res = gf::items::unequipItem::call(items_owner(), &out[0], tx, from, gslot);
+        if (call_res.status == KILN_GF_ERR_FAULTED) {
+            if (faulted) {
+                *faulted = true;
+                return;
+            }
+            gf::items::inventoryRollback::call(items_owner(), tx);
+            gf::items::inventoryFreeArrays::call(items_owner(), tx);
+            return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's unequip faulted");
+        }
+        if (!call_res.ok()) {
+            const auto rbr = gf::items::inventoryRollback::call(items_owner(), tx);
+            if (rbr.status == KILN_GF_ERR_FAULTED && faulted) { *faulted = true; return; }
+            const auto fr = gf::items::inventoryFreeArrays::call(items_owner(), tx);
+            if (fr.status == KILN_GF_ERR_FAULTED && faulted) { *faulted = true; return; }
+            return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's unequip is unavailable (status %u)",
+                        static_cast<uint32_t>(call_res.status));
+        }
     } else {
-        const auto call_res = kiln::gate::functions::items::equipItem::call(
+        const auto call_res = gf::items::equipItem::call(
             items_owner(), &out[0], tx, from, idx >= 0 ? gslot : kEquipSlotChoose);
         if (call_res.status == KILN_GF_ERR_FAULTED) {
             if (faulted) {
                 *faulted = true;
                 return;
             }
-            E.rollback(tx);
-            E.free_arrays(tx);
+            gf::items::inventoryRollback::call(items_owner(), tx);
+            gf::items::inventoryFreeArrays::call(items_owner(), tx);
             return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's equip faulted");
         }
         if (!call_res.ok()) {
-            E.rollback(tx);
-            E.free_arrays(tx);
+            const auto rbr = gf::items::inventoryRollback::call(items_owner(), tx);
+            if (rbr.status == KILN_GF_ERR_FAULTED && faulted) { *faulted = true; return; }
+            const auto fr = gf::items::inventoryFreeArrays::call(items_owner(), tx);
+            if (fr.status == KILN_GF_ERR_FAULTED && faulted) { *faulted = true; return; }
             return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's equip is unavailable (status %u)",
                         static_cast<uint32_t>(call_res.status));
         }
@@ -557,9 +680,32 @@ void equip_impl(const Access& a, KilnEntity p, const KilnItemsEquipRequest& r, u
                 !storage_accepts(storage_source, after.item, pide_of(after) != 0, after.slot)) filtered = true;
         }
     }
-    if (err == 0 && !dry && !filtered) E.commit(tx);
-    else E.rollback(tx);
-    E.free_arrays(tx);
+    if (t_equip_gf_faulted) {
+        if (faulted) { *faulted = true; return; }
+        gf::items::inventoryRollback::call(items_owner(), tx);
+        gf::items::inventoryFreeArrays::call(items_owner(), tx);
+        return fail(res, KILN_ITEMS_UNAVAILABLE, "reading the staged equipment state faulted");
+    }
+    if (err == 0 && !dry && !filtered) {
+        const auto cr = gf::items::inventoryCommit::call(items_owner(), tx);
+        if (cr.status == KILN_GF_ERR_FAULTED) {
+            if (faulted) { *faulted = true; return; }
+            gf::items::inventoryFreeArrays::call(items_owner(), tx);
+            return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's inventory commit faulted");
+        }
+        if (!cr.ok()) {
+            const auto rbr = gf::items::inventoryRollback::call(items_owner(), tx);
+            if (rbr.status == KILN_GF_ERR_FAULTED && faulted) { *faulted = true; return; }
+            const auto fr = gf::items::inventoryFreeArrays::call(items_owner(), tx);
+            if (fr.status == KILN_GF_ERR_FAULTED && faulted) { *faulted = true; return; }
+            return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's inventory commit is unavailable");
+        }
+    } else {
+        const auto rbr = gf::items::inventoryRollback::call(items_owner(), tx);
+        if (rbr.status == KILN_GF_ERR_FAULTED && faulted) { *faulted = true; return; }
+    }
+    const auto fr = gf::items::inventoryFreeArrays::call(items_owner(), tx);
+    if (fr.status == KILN_GF_ERR_FAULTED && faulted) { *faulted = true; return; }
     if (filtered) return fail(res, KILN_ITEMS_FILTERED, "the replaced item fails the player storage filter");
     if (err == 0 && !unequip) {
         // the item chose its slot: the committed selection names it (a dry run cannot know it: 0xFF)
@@ -590,6 +736,8 @@ void equip_impl(const Access& a, KilnEntity p, const KilnItemsEquipRequest& r, u
 bool run_equip(const Access& a, KilnEntity p, const Request& q, uint8_t* tx, KilnItemsEquipResult* res,
                unsigned long* code) {
     if (q.give.size) return run_give_equip(a, q.give, tx, res, code);
+    const bool prev_fault = t_equip_gf_faulted;
+    t_equip_gf_faulted = false;
     bool gf_faulted = false;
     bool seh_faulted = false;
     __try {
@@ -597,8 +745,10 @@ bool run_equip(const Access& a, KilnEntity p, const Request& q, uint8_t* tx, Kil
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
         seh_faulted = true;
     }
+    const bool read_fault = t_equip_gf_faulted;
+    t_equip_gf_faulted = prev_fault;
     if (seh_faulted) return false;
-    if (gf_faulted) {
+    if (gf_faulted || read_fault) {
         *code = static_cast<unsigned long>(KILN_GF_ERR_FAULTED);
         return false;
     }
@@ -795,9 +945,13 @@ void KILN_CALL each(KilnProgramCtx* ctx, uint64_t* it, KilnEntity player, void*)
 bool guarded_component(uintptr_t world, uint32_t hash, KilnEntity e, bool* found, unsigned long* code) {
     __try {
         PtrSize ps{};
-        E.get_component(&ps, world, hash, e);
-        *found = ps.ptr != nullptr;
-        return true;
+        const auto r = gf::world::getComponent::call(items_owner(), &ps, reinterpret_cast<void*>(world), hash, e);
+        if (r.status == KILN_GF_ERR_FAULTED) {
+            *code = static_cast<unsigned long>(KILN_GF_ERR_FAULTED);
+            return false;
+        }
+        *found = r.ok() && ps.ptr != nullptr;
+        return r.ok();
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -1281,7 +1435,7 @@ void equip_pre(uintptr_t world, uint64_t step) {
         g_pending_n.store(static_cast<uint32_t>(g_pending.size()), std::memory_order_release);
     }
     // A request for an entity that is no player character in this world would wait forever: end it now.
-    if (world && E.get_component && !check.empty()) {
+    if (world && E.read_ok && !check.empty()) {
         std::vector<uint64_t> gone;
         for (const auto& [ticket, player] : check) {
             bool found = true;
@@ -1574,7 +1728,7 @@ bool layout_writable_now(void*, uint64_t cell) { return storage_mutable(KILN_SLO
 
 bool layouts_available(char* why, size_t cap) {
     if (!sets_available(why, cap)) return false;
-    if (!E.give_equip_ok || !E.select_equipment || !E.slot_transfer)
+    if (!E.give_equip_ok || !E.move_ok)
         return std::snprintf(why, cap, "the game's selection removal or slot transfer did not resolve on this build (feature items.give_equip)"), false;
     return true;
 }

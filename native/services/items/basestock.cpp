@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder stations (storage.craftingStock's live back-end: kiln.internal.basestock takes the registry's values, step 2; it edits the game's per-frame base stock lists and the area deposit's view of them, writes no game data)
+// gate: raw-function (non-function code-range reach and call-site anchors: stations/RebuildBaseStockReach, stations/AddToBaseStockReach, stations/BaseStockForPlayerReach, stations/AreaDepositStockCall, stations/AreaDepositStockEnd)
 // kiln.stations' live crafting-stock overlay (0.2.0-dev.32.3, cstock-live step 1). The table is kiln.internal.basestock v1
 // (basestock_internal.h), the logic without game memory basestock_logic.h (host test tests/basestock_test.cpp), the
 // evidence out/research/rcstock/ANSWER.md and docs/re/stations.md section 16.1; sigdb feature stations.stock_overlay
@@ -38,8 +39,10 @@
 
 #include "basestock_internal.h"
 #include "basestock_logic.h"
+#include "game_functions/items.g.h"
+#include "game_functions/stations.g.h"
+#include "game_functions/world.g.h"
 #include "kiln_call_site.hpp"
-#include "kiln_hook.hpp"
 #include "services/kiln_caps.h"
 #include "services/kiln_hooks.h"
 #include "../../core/src/hooks_protect_internal.h"
@@ -49,7 +52,20 @@
 namespace kitems {
 namespace {
 
+namespace gf = kiln::gate::functions;
 using namespace basestock;
+
+thread_local bool t_bs_gf_faulted = false;
+
+template <typename R>
+bool gf_ok(const R& r) {
+    if (r.status == KILN_GF_ERR_FAULTED) t_bs_gf_faulted = true;
+    return r.ok();
+}
+
+const KilnHooksApi* hooks_v2_api(const KilnApi* api) {
+    return api ? static_cast<const KilnHooksApi*>(api->service(KilnStr{KILN_HOOKS_SERVICE, sizeof KILN_HOOKS_SERVICE - 1}, 2)) : nullptr;
+}
 
 #define LOGI(...) items_log(KILN_LOG_INFO, __VA_ARGS__)
 #define LOGW(...) items_log(KILN_LOG_WARN, __VA_ARGS__)
@@ -84,23 +100,16 @@ struct AddOut {
     uint8_t pad[3];
     uint32_t value;
 };
-using RebuildFn = void(__fastcall*)(void* sys, void* storage);
-using AddFn = AddOut*(__fastcall*)(AddOut* out, void* sys, const void* record, uint8_t water);
-using MapFindFn = uint16_t*(__fastcall*)(void* map, const uint32_t* hash);
 struct PtrSize {
     void* ptr;
     uint64_t size;
 };
-using GetComponentFn = PtrSize*(__fastcall*)(PtrSize* out, uintptr_t world, uint32_t hash, uint32_t entity);
 
 // sigdb stations.stock_overlay (resolve)
 struct Layout {
     uintptr_t rebuild = 0, add = 0, deposit_ret = 0, stock_fn = 0;
     uintptr_t rebuild_reach = 0, add_reach = 0, stock_reach = 0, deposit_call = 0, deposit_end = 0;  // range ends (sigdb)
     CallRange deposit;  // [AreaDepositStockCall, AreaDepositStockEnd) (resolve)
-    AddFn add_fn = nullptr;
-    MapFindFn map_find = nullptr;
-    GetComponentFn get_component = nullptr;
     uint32_t rebuild_size = 0, add_size = 0, stock_size = 0;  // from the loaded image's .pdata (resolve)
     int64_t bases_count = 0, stride = 0, items = 0, items_count = 0, view = 0, view_count = 0, tpl_components = 0,
             dyn_components = 0, entity_map = 0, entity_cap = 0, entity_records = 0, rec_id = 0, rec_template = 0, tmap = 0,
@@ -119,8 +128,7 @@ std::atomic<uint32_t> g_status{KILN_BASESTOCK_UNAVAILABLE};
 std::string g_why = "not resolved";  // g_mu
 
 std::mutex g_install_mu;
-kiln::RawHook h_rebuild;
-kiln::MidHook2 h_deposit;
+KilnHandle g_rebuild_sub = 0, g_deposit_sub = 0;  // released handles; unsubscribed explicitly in retire_unused_hooks (no static dtor)
 std::atomic<bool> g_hooks_on{false};
 std::atomic<bool> g_off{false};          // stood down (foreign code, an install refused, a fault): no value applies
 std::atomic<bool> g_armed{false};        // a world has an overlay entry (the post-hook takes the lock)
@@ -195,12 +203,22 @@ void armed_changed() {
 // ---- game reads (guarded) ----
 template <class F>
 bool guarded(F* job, void (*fn)(F*), unsigned long* code) {
+    const bool prev = t_bs_gf_faulted;
+    t_bs_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         fn(job);
-        return true;
+        seh_ok = true;
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+        seh_ok = false;
+    }
+    const bool gf_fault = t_bs_gf_faulted;
+    t_bs_gf_faulted = prev;
+    if (seh_ok && gf_fault) {
+        if (code) *code = 0xE0474601ul;
         return false;
     }
+    return seh_ok;
 }
 
 uint32_t id_hash(uint32_t k) {  // the entity map's hash (server 0x650c50; ecs_lookup.h)
@@ -243,8 +261,14 @@ void plan_impl(PlanJob* j) {
     const auto* reg = rd<uint8_t*>(reinterpret_cast<const void*>(j->storage), 0);
     if (!reg) return void(j->why = "the world has no ECS registry yet");
     const uint32_t h = kHashStock;
-    const uint16_t* ix = L.map_find(const_cast<uint8_t*>(reg) + L.tpl_components, &h);
-    if (!ix) ix = L.map_find(const_cast<uint8_t*>(reg) + L.dyn_components, &h);  // as the game's collector does
+    const auto r1 = gf::items::componentMapFind::call(g_owner, const_cast<uint8_t*>(reg) + L.tpl_components, &h);
+    if (!gf_ok(r1)) return void(j->why = "component map lookup is unavailable");
+    const auto* ix = static_cast<const uint16_t*>(r1.value);
+    if (!ix) {
+        const auto r2 = gf::items::componentMapFind::call(g_owner, const_cast<uint8_t*>(reg) + L.dyn_components, &h);  // as the game's collector does
+        if (!gf_ok(r2)) return void(j->why = "component map lookup is unavailable");
+        ix = static_cast<const uint16_t*>(r2.value);
+    }
     if (!ix || *ix >= kComponentBits) return void(j->why = "InventoryCraftingStock is not a component type of this world");
     const uint32_t index = *ix;
     const uint64_t cap = rd<uint64_t>(reg, L.tmap_cap);
@@ -331,7 +355,7 @@ struct GameEnv {
     uintptr_t template_of(uint32_t id) { return entity_template(storage, id); }
     bool record(uint32_t id, uint8_t* rec) {
         PtrSize ps{};
-        L.get_component(&ps, world, kHashTransform, id);
+        if (!gf_ok(gf::world::getComponent::call(g_owner, &ps, reinterpret_cast<void*>(world), kHashTransform, id))) return false;
         if (!ps.ptr || ps.size < kTransformSize) return false;
         std::memset(rec, 0, kRecordSize);
         std::memcpy(rec, &id, 4);
@@ -340,7 +364,9 @@ struct GameEnv {
     }
     uint8_t add(const uint8_t* rec) {
         AddOut out{0xff, {}, 0};
-        const AddOut* r = L.add_fn(&out, sys, rec, 0);
+        const auto cr = gf::stations::addToBaseStock::call(g_owner, &out, sys, rec, uint8_t(0));
+        if (!gf_ok(cr)) return 0xff;
+        const auto* r = static_cast<const AddOut*>(cr.value);
         return r ? r->error : out.error;
     }
 };
@@ -433,24 +459,32 @@ void overlay(void* sys, void* storage) {
 }
 
 // A stopped feature must leave no active hook links. Keep the guard (and the rebuild that clears its marks) until every
-// world's unsafe tail has gone through the game's next rebuild, or that world stopped. Revoking a RawHook keeps its
-// continuation valid, including when this is called by the link itself (kiln_hook.hpp).
+// world's unsafe tail has gone through the game's next rebuild, or that world stopped. Unsubscribe outside g_install_mu
+// so it is safe when called from the rebuild after-hook itself.
 void retire_unused_hooks() {
     if ((!g_off.load() && !g_guard_off.load()) || g_marks_any.load(std::memory_order_acquire)) return;
-    std::lock_guard il(g_install_mu);
-    if (g_marks_any.load(std::memory_order_acquire)) return;
-    if (g_off.load()) {
-        h_rebuild.revoke();
-        g_hooks_on.store(false);
+    KilnHandle drop_rebuild = 0, drop_deposit = 0;
+    {
+        std::lock_guard il(g_install_mu);
+        if (g_marks_any.load(std::memory_order_acquire)) return;
+        if (g_off.load()) {
+            drop_rebuild = g_rebuild_sub;
+            g_rebuild_sub = 0;
+            g_hooks_on.store(false);
+        }
+        if (g_off.load() || g_guard_off.load()) {
+            drop_deposit = g_deposit_sub;
+            g_deposit_sub = 0;
+            g_guard_on.store(false);
+        }
     }
-    if (g_off.load() || g_guard_off.load()) {
-        h_deposit.revoke();
-        g_guard_on.store(false);
+    if (const auto* f = gf::bound(); f && f->unsubscribe) {
+        if (drop_rebuild) f->unsubscribe(drop_rebuild);
+        if (drop_deposit) f->unsubscribe(drop_deposit);
     }
 }
-void __fastcall hk_rebuild(void* sys, void* storage) {
-    h_rebuild.original<RebuildFn>()(sys, storage);
-    if (g_armed.load(std::memory_order_acquire) || g_marks_any.load(std::memory_order_acquire)) overlay(sys, storage);
+void on_rebuild_after(gf::stations::rebuildBaseStock::AfterEvent& ev) {
+    if (g_armed.load(std::memory_order_acquire) || g_marks_any.load(std::memory_order_acquire)) overlay(ev.sys, ev.storage);
     retire_unused_hooks();
 }
 
@@ -464,9 +498,9 @@ void view_read_impl(ViewJob* j) {
     j->count = rd<uint64_t>(j->view, L.view_count - L.view);
 }
 void view_write_impl(ViewJob* j) { wr<uint64_t>(j->view, L.view_count - L.view, j->count); }
-void hk_deposit(KilnRegisters& r) {
+void on_deposit(const gf::items::areaDeposit::tap_areaDepositStockRet::Event& ev) {
     if (!g_marks_any.load(std::memory_order_acquire)) return;
-    ViewJob v{reinterpret_cast<uint8_t*>(r.rbp + static_cast<uintptr_t>(L.view)), 0, 0};
+    ViewJob v{static_cast<uint8_t*>(ev.frameBase) + static_cast<ptrdiff_t>(L.view), 0, 0};
     unsigned long code = 0;
     if (!guarded(&v, &view_read_impl, &code)) {
         g_guard_off.store(true);  // no more adds from the next rebuild on; removals go on (Pre says it)
@@ -592,7 +626,7 @@ std::string code_note(const Dep& d, uintptr_t at, size_t size) {
 // The code states of what the pass relies on (RebuildBaseStock, AddToBaseStock) and, while the guard can still go in, of what
 // the guard relies on (BaseStockForPlayer, the deposit's call): code_verdict's answer, with the refused one's note.
 CodeVerdict code_check(std::string* note) {
-    const auto* h = kiln::hooks_v2(g_api);
+    const auto* h = hooks_v2_api(g_api);
     if (!h || h->header.size < offsetof(KilnHooksApi, code_state) + sizeof(h->code_state) || !h->code_state) {
         *note = "kiln.hooks' code-state check is not here";
         return {Verdict::StandDown, 0};
@@ -644,18 +678,23 @@ bool install() {
     }
     if (v.verdict == Verdict::RemovalsOnly) guard_off(note);
     // the guard first: no container is added before the area deposit's view can be cut back
+    gf::Subscription sub_deposit;
     if (g_guard_feat && !g_guard_off.load()) {
-        if (h_deposit.install(g_api, g_owner, L.deposit_ret, &hk_deposit, "stations/AreaDepositStockRet"))
+        sub_deposit = gf::items::areaDeposit::tap_areaDepositStockRet::observe(g_owner, &on_deposit, 0, 0, "stations/AreaDepositStockRet");
+        if (sub_deposit.ok())
             g_guard_on.store(true);
         else
-            guard_off(std::string("stations/AreaDepositStockRet could not be hooked: ") + (h_deposit.error() ? h_deposit.error() : "refused"));
+            guard_off("stations/AreaDepositStockRet could not be hooked");
     }
-    if (!h_rebuild.install(g_api, g_owner, L.rebuild, reinterpret_cast<void*>(&hk_rebuild), "stations/RebuildBaseStock")) {
-        if (g_guard_on.exchange(false)) h_deposit.revoke();
-        stand_down(std::string("stations/RebuildBaseStock could not be hooked: ") + (h_rebuild.error() ? h_rebuild.error() : "refused"),
+    auto sub_rebuild = gf::stations::rebuildBaseStock::after(g_owner, &on_rebuild_after, 0, 0, "stations/RebuildBaseStock");
+    if (!sub_rebuild.ok()) {
+        g_guard_on.store(false);
+        stand_down("stations/RebuildBaseStock could not be hooked",
                    "the live crafting-stock overlay's hook could not be installed (see kiln.log)");
         return false;
     }
+    g_deposit_sub = sub_deposit.release();
+    g_rebuild_sub = sub_rebuild.release();
     g_hooks_on.store(true);
     if (g_guard_on.load() && !g_guard_off.load()) {
         set_status(KILN_BASESTOCK_ACTIVE, "the hooks are in (RebuildBaseStock post-hook, the area deposit's guard)");
@@ -862,7 +901,7 @@ struct CallJob {
 void call_impl(CallJob* j) { j->ok = kiln::call_target(reinterpret_cast<const uint8_t*>(j->ret - 5), j->ret) == j->target; }
 bool calls(uintptr_t ret, uintptr_t target) {
     if (ret < 5 || !target) return false;
-    const auto* h = kiln::hooks_v2(g_api);
+    const auto* h = hooks_v2_api(g_api);
     uint8_t call[5] = {};
     if (h && h->header.size >= offsetof(KilnHooksApi, read_original) + sizeof(h->read_original) && h->read_original &&
         h->read_original(ret - 5, call, sizeof call) == KILN_OK)
@@ -889,9 +928,10 @@ void basestock_resolve() {
         set_status(KILN_BASESTOCK_UNAVAILABLE, "stations.stock_overlay did not resolve on this game build");
         return;
     }
-    uintptr_t add = 0, map_find = 0, get_component = 0;
-    const bool syms = sym("stations/RebuildBaseStock", &L.rebuild) && sym("stations/AddToBaseStock", &add) &&
-                      sym("items/ComponentMapFind", &map_find) && sym("GetComponent", &get_component) &&
+    L.rebuild = gf::stations::rebuildBaseStock::address();
+    L.add = gf::stations::addToBaseStock::address();
+    const bool syms = L.rebuild != 0 && L.add != 0 && gf::items::componentMapFind::is_resolved() &&
+                      gf::world::getComponent::is_resolved() &&
                       sym("stations/RebuildBaseStockReach", &L.rebuild_reach) && sym("stations/AddToBaseStockReach", &L.add_reach);
     const bool csts = cst("stations/bases.count", &L.bases_count) && cst("stations/bases.stride", &L.stride) &&
                       cst("stations/stock.items", &L.items) && cst("stations/stock.items_count", &L.items_count) &&
@@ -916,21 +956,19 @@ void basestock_resolve() {
         LOGW("stations: the live crafting-stock overlay is unavailable: %s", why);
         return;
     }
-    const auto* h = kiln::hooks_v2(g_api);
+    const auto* h = hooks_v2_api(g_api);
     if (!h || h->header.size < offsetof(KilnHooksApi, code_state) + sizeof(h->code_state) || !h->code_state) {
         set_status(KILN_BASESTOCK_UNAVAILABLE, "kiln.hooks' code-state check is not here");
         lower(KILN_CAP_REASON_SERVICE_OLDER, "kiln.hooks' code-state check is not here");
         return;
     }
-    L.add_fn = reinterpret_cast<AddFn>(add);
-    L.map_find = reinterpret_cast<MapFindFn>(map_find);
-    L.get_component = reinterpret_cast<GetComponentFn>(get_component);
-    L.add = add;
     // follow-up B: the area deposit's guard on its own (its feature, its view on the deposit's frame, the call's target)
     std::string guard_why;
+    L.deposit_ret = gf::items::areaDeposit::tap_areaDepositStockRet::address();
+    L.stock_fn = gf::stations::baseStockForPlayer::address();
     if (!g_api->feature(str(kGuardCap)))
         guard_why = "stations.stock_overlay_guard did not resolve on this game build";
-    else if (!sym("stations/AreaDepositStockRet", &L.deposit_ret) || !sym("stations/BaseStockForPlayer", &L.stock_fn) ||
+    else if (!L.deposit_ret || !L.stock_fn ||
              !sym("stations/BaseStockForPlayerReach", &L.stock_reach) || !sym("stations/AreaDepositStockCall", &L.deposit_call) ||
              !sym("stations/AreaDepositStockEnd", &L.deposit_end) ||
              !cst("stations/deposit.view", &L.view) || !cst("stations/deposit.view_count", &L.view_count))

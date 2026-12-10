@@ -18,19 +18,19 @@
 #include <mutex>
 #include <iterator>
 
-#include "kiln_hook.hpp"
+#include "game_functions/repl.g.h"
 #include "repl.h"
 #include "rings.h"
 #include "wire.h"
 
 namespace repl {
+namespace gf = kiln::gate::functions;
 namespace {
 
 constexpr uint32_t kMaxRx = 16;
 constexpr uint64_t kRxTag = 0x5258ull << 48;  // "RX"
 
 bool g_resolved = false;
-uintptr_t f_store = 0, f_decode = 0;
 
 struct RxWatch {
     std::atomic<uint64_t> handle{0};
@@ -54,7 +54,15 @@ std::atomic<const Registry*> g_reg_hot{nullptr};
 std::atomic<uint64_t> g_records{0};
 
 Guard g_store_guard{"client-store"}, g_decode_guard{"client-decode"};
-kiln::RawHook h_store, h_decode;
+struct ClientSubs {
+    gf::Subscription store_before;
+    gf::Subscription store_after;
+    gf::Subscription decode;
+};
+ClientSubs& client_subs() {
+    static auto* s = new ClientSubs;
+    return *s;
+}
 bool g_hooked = false;         // ClientStore (receive watches or the receive counters)
 bool g_decode_hooked = false;  // Decode (receive watches only)
 
@@ -70,9 +78,6 @@ std::mutex g_rx_owners_mu;  // the main thread and an owner-retiring callback (a
 KilnOwner g_rx_owners[kMaxRxOwners];
 uint32_t g_rx_owner_n = 0;
 std::atomic<bool> g_rx_counting{false};
-using StoreFn = void (*)(uintptr_t world, const Slice* msg, uint64_t pred);
-using DecodeFn = StateRef* (*)(StateRef* out, void* alloc, const Slice* payload, const uint8_t* base, uint64_t pred,
-                               uintptr_t registry, uint64_t tick, void* zero);
 
 enum : uint16_t { kRecState = 1, kRecDestroy = 2 };
 struct StateRec {
@@ -90,12 +95,18 @@ struct DestroyRec {
 };
 static_assert(sizeof(StateRec) == 24 && sizeof(Comp) == 16);
 
-// The message the store is handling now (main thread only).
+// The message the store is handling now (main thread only), frame-matched stack for nesting/cancel safety.
 struct Current {
+    const void* msg = nullptr;
     bool active = false;
     uint32_t entity = 0, kind = 0, tick = 0, seq = 0;
 };
-thread_local Current t_cur;
+struct CurrentStack {
+    static constexpr size_t kMax = 8;
+    Current frames[kMax]{};
+    size_t depth = 0;
+};
+thread_local CurrentStack t_cur;
 
 bool watched(uint32_t entity) {
     const uint32_t n = g_hot_n.load(std::memory_order_acquire);
@@ -108,6 +119,7 @@ bool watched(uint32_t entity) {
 struct StoreCall {
     const Slice* msg;
     uint64_t pred;
+    Current* cur;
 };
 // The receive counters: every message of both channels, as the client's session handed it to the game.
 void count_received(const uint8_t* d, uint64_t size, uint32_t ch) {
@@ -132,7 +144,7 @@ void count_received(const uint8_t* d, uint64_t size, uint32_t ch) {
 
 void store_before(void* p) {
     const auto* c = static_cast<StoreCall*>(p);
-    t_cur.active = false;
+    if (c->cur) c->cur->active = false;
     if (!c->msg || !c->msg->ptr || c->msg->size < 4) return;
     if (g_rx_counting.load(std::memory_order_relaxed)) count_received(c->msg->ptr, c->msg->size, (c->pred & 0xff) ? 1 : 0);
     if ((c->pred & 0xff) != 0) return;  // tracks and watches: the client channel only
@@ -143,7 +155,7 @@ void store_before(void* p) {
     if (kind == kKindCreate || kind == kKindUpdate) {
         Header h{};
         if (!parse_header(d, c->msg->size, &h) || !watched(h.entity)) return;
-        t_cur = Current{true, h.entity, h.kind, h.tick, h.seq};
+        if (c->cur) *c->cur = Current{c->msg, true, h.entity, h.kind, h.tick, h.seq};
     } else if (kind == kKindDestroyList) {
         DestroyList l;
         if (!parse_destroy(d, c->msg->size, &l)) return;
@@ -155,10 +167,19 @@ void store_before(void* p) {
         }
     }
 }
-void d_store(uintptr_t world, const Slice* msg, uint64_t pred) {
-    StoreCall c{msg, pred};
-    detour(g_store_guard, &c, &store_before, nullptr, h_store.original<StoreFn>(), world, msg, pred);
-    t_cur.active = false;  // outside the guard: the next message starts clean
+void on_store_before(gf::repl::clientStore::BeforeEvent& ev) {
+    Current* slot = nullptr;
+    if (t_cur.depth < CurrentStack::kMax) {
+        slot = &t_cur.frames[t_cur.depth++];
+        *slot = Current{ev.msg, false, 0, 0, 0, 0};
+    }
+    StoreCall c{static_cast<const Slice*>(ev.msg), ev.pred, slot};
+    observe(g_store_guard, &store_before, &c);
+}
+void on_store_after(gf::repl::clientStore::AfterEvent& ev) {
+    if (t_cur.depth > 0 && t_cur.frames[t_cur.depth - 1].msg == ev.msg) {
+        t_cur.frames[--t_cur.depth] = Current{};  // outside the guard: the next message starts clean
+    }
 }
 
 // ---- Decode: the state the game decoded for the current message ----
@@ -170,8 +191,10 @@ struct DecodeCall {
 };
 void decode_after(void* p) {
     const auto* c = static_cast<DecodeCall*>(p);
-    if (!t_cur.active || (c->pred & 0xff) != 0 || !c->result || !c->result->state) return;
-    t_cur.active = false;  // one decode per message
+    if (t_cur.depth == 0) return;
+    Current& cur = t_cur.frames[t_cur.depth - 1];
+    if (!cur.active || (c->pred & 0xff) != 0 || !c->result || !c->result->state) return;
+    cur.active = false;  // one decode per message
     const Registry* reg = g_reg_hot.load(std::memory_order_acquire);
     if (!reg) return;  // the client world's registry is read at the next Pre; this record is missed
     const uint8_t* st = c->result->state;
@@ -185,7 +208,7 @@ void decode_after(void* p) {
     const uint32_t len = static_cast<uint32_t>(sizeof(StateRec) + n * sizeof(Comp)) + data;
     uint8_t* rec = g_ring.reserve(kRecState, len);
     if (!rec) return;
-    const StateRec h{t_cur.entity, t_cur.tick, t_cur.seq, t_cur.kind, static_cast<uint16_t>(n), 0, data};
+    const StateRec h{cur.entity, cur.tick, cur.seq, cur.kind, static_cast<uint16_t>(n), 0, data};
     std::memcpy(rec, &h, sizeof h);
     uint8_t* comps = rec + sizeof h;
     uint8_t* out = comps + n * sizeof(Comp);
@@ -200,11 +223,11 @@ void decode_after(void* p) {
     g_ring.commit(len);
     g_records.fetch_add(1, std::memory_order_relaxed);
 }
-StateRef* d_decode(StateRef* out, void* alloc, const Slice* payload, const uint8_t* base, uint64_t pred, uintptr_t registry,
-                   uint64_t tick, void* zero) {
-    DecodeCall c{out, registry, pred, nullptr};
-    return detour(g_decode_guard, &c, nullptr, &decode_after, h_decode.original<DecodeFn>(), out, alloc, payload, base, pred,
-                  registry, tick, zero);
+void on_decode_after(gf::repl::decode::AfterEvent& ev) {
+    if (ev.cancelled()) return;
+    DecodeCall c{static_cast<StateRef*>(ev.out), reinterpret_cast<uintptr_t>(ev.registry), ev.pred,
+                 static_cast<StateRef*>(ev.result())};
+    observe(g_decode_guard, &decode_after, &c);
 }
 
 // ---- delivery (the client world's Pre, main thread) ----
@@ -311,21 +334,35 @@ void apply() {
     }
     // the message store for the watches and the counters; the decode for the watches
     const bool want_store = n || counting || track_client_active(), want_decode = n != 0;  // + kiln.repl.net's receive tracks
+    auto& subs = client_subs();
     if (want_store && !g_hooked) {
-        g_hooked = h_store.install(g_api, g_owner, f_store, reinterpret_cast<void*>(&d_store), "repl/client ClientStore");
-        if (g_hooked) logf(KILN_LOG_INFO, "repl: receive hook installed (message store) for %s", n ? "a receive watch" : counting ? "the receive counters" : "receive tracking");
-        else logf(KILN_LOG_WARN, "repl: receive hook not installed (%s)", h_store.error() ? h_store.error() : "?");
+        subs.store_after = gf::repl::clientStore::after(g_owner, &on_store_after, 0, 0, "repl/client ClientStore after");
+        subs.store_before = subs.store_after.ok()
+                                ? gf::repl::clientStore::before(g_owner, &on_store_before, 0, 0, "repl/client ClientStore")
+                                : gf::Subscription{};
+        g_hooked = subs.store_before.ok() && subs.store_after.ok();
+        if (g_hooked) {
+            logf(KILN_LOG_INFO, "repl: receive hook installed (message store) for %s",
+                 n ? "a receive watch" : counting ? "the receive counters" : "receive tracking");
+        } else {
+            const KilnResult rc = !subs.store_after.ok() ? subs.store_after.status() : subs.store_before.status();
+            subs.store_before.reset();
+            subs.store_after.reset();
+            logf(KILN_LOG_WARN, "repl: receive hook not installed (rc %d)", static_cast<int>(rc));
+        }
     } else if (!want_store && g_hooked) {
-        h_store.revoke();
+        subs.store_before.reset();
+        subs.store_after.reset();
         g_hooked = false;
         logf(KILN_LOG_INFO, "repl: receive hook removed (no receive watch, no counters)");
     }
     if (want_decode && g_hooked && !g_decode_hooked) {
-        g_decode_hooked = h_decode.install(g_api, g_owner, f_decode, reinterpret_cast<void*>(&d_decode), "repl/client Decode");
+        subs.decode = gf::repl::decode::after(g_owner, &on_decode_after, 0, 0, "repl/client Decode");
+        g_decode_hooked = subs.decode.ok();
         if (g_decode_hooked) logf(KILN_LOG_INFO, "repl: receive hook installed (decode) for the receive watches");
-        else logf(KILN_LOG_WARN, "repl: receive hook not installed (%s)", h_decode.error() ? h_decode.error() : "?");
+        else logf(KILN_LOG_WARN, "repl: receive hook not installed (rc %d)", static_cast<int>(subs.decode.status()));
     } else if ((!want_decode || !g_hooked) && g_decode_hooked) {
-        h_decode.revoke();
+        subs.decode.reset();
         g_decode_hooked = false;
         logf(KILN_LOG_INFO, "repl: receive hook removed (decode: no receive watch)");
     }
@@ -377,9 +414,9 @@ void KILN_CALL on_client_world(const KilnWorldEvent* ev, void*) {
 
 bool client_init() {
     auto cst = [](const char* n, int64_t* v) { return g_api->constant(KilnStr{n, std::strlen(n)}, v) == KILN_OK; };
-    auto sym = [](const char* name, uintptr_t* out) { return g_api->symbol(KilnStr{name, std::strlen(name)}, out) == KILN_OK; };
-    g_resolved = side() == KILN_SIDE_CLIENT && g_api->feature(KilnStr{"repl.client", 11}) && sym("repl/ClientStore", &f_store) &&
-                 sym("repl/Decode", &f_decode) && sym("repl/StateIndex", &F.state_index) && L.world_storage > 0;
+    g_resolved = side() == KILN_SIDE_CLIENT && g_api->feature(KilnStr{"repl.client", 11}) &&
+                 gf::repl::clientStore::is_resolved() && gf::repl::decode::is_resolved() &&
+                 gf::repl::stateIndex::is_resolved() && L.world_storage > 0;
     // Checked once the feature resolved, so a row sigdb already holds keeps the core's own reason.
     if (g_resolved && !resolve_index_layout(cst, kIndexBytes, kMaxComponents, &g_index_layout)) {
         report_layout_off("repl.client");

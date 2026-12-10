@@ -2,6 +2,7 @@
 // #132: the actual scoped client RecipeApply/InventoryPay preview bridge on fake game functions. No game is run.
 // Since 0.2.0-dev.31.12 also the alternate payer (RecipePayAlt, client 26430625 0x3f9700) the real preview takes: its
 // descriptor byte tx+0xb0 is 0x40 (docs/re/stations.md §10.5). alt_pay below mirrors that function's control flow.
+#include "gf_test_shim.h"
 #include "../stations.cpp"
 #include "station_layout_fixture.h"
 #include <cstdarg>
@@ -76,9 +77,9 @@ void* __fastcall fetch(void* out,void*,uint32_t page) {
     return fixture::null_fetch?nullptr:out;
 }
 PayOut* __fastcall take(PayOut* out,void* tx,uint32_t entity,uint32_t,uint32_t count) {
-    uint8_t page[56]={};const auto get=fixture::fetch_detour?fixture::fetch_detour:&fetch;
-    if(fixture::unrelated_fetch)get(page,reinterpret_cast<void*>(2),2400);
-    if(!(fixture::skip_base_fetch && entity==2100))get(page,tx,entity==1?99:entity);
+    uint8_t page[56]={};
+    if(fixture::unrelated_fetch) gf::items::inventoryPageFetch::invoke_for_test(page,reinterpret_cast<void*>(2),2400,fixture::fetch_ret);
+    if(!(fixture::skip_base_fetch && entity==2100)) gf::items::inventoryPageFetch::invoke_for_test(page,tx,entity==1?99:entity,fixture::fetch_ret);
     // Native InventoryRemoveItems skips a failed page, yet returns error 0 and the unpaid remainder.
     *out={};out->error=fixture::native_error;out->left=count+fixture::bad_remainder;
     fixture::last_outer_error=out->error;fixture::last_outer_left=out->left;
@@ -101,7 +102,7 @@ uint32_t __fastcall alt_pay(void* tx,void* costs,uint32_t owner,uint32_t multipl
         if(fixture::alt_skip_take)return 4;
         fixture::take_ret=fixture::take_site_override?fixture::take_site_override:mode?g_preview_alt_stock_take_ret:g_preview_alt_take_ret;
         ++fixture::alt_takes;
-        PayOut out{};hk_preview_take(&out,tx,owner,item,need);
+        PayOut out{};gf::gems::payMaterial::invoke_for_test(&out,tx,owner,item,need,fixture::take_ret);
         if((out.error==0?out.left:need)!=0)return 4;
     }
     return 0;
@@ -112,10 +113,10 @@ uint32_t __fastcall apply(void* tx,const void*,const void* inputs,uint64_t,const
     // RecipeApply 0x3f8fe3: `test al,0x40` picks RecipePayAlt (returns to 0x3f8ff3) over InventoryPay (0x3f8fec)
     if((static_cast<uint8_t*>(tx)[0xb0]&0x40) && !fixture::pay_route_override) {
         if(fixture::late_foreign)fixture::code_states[fixture::late_foreign]=KILN_CODE_FOREIGN;
-        const uint32_t paid=hk_preview_alt(tx,const_cast<void*>(inputs),owner,amount,nullptr);
+        const uint32_t paid=gf::rules::recipePayAlt::invoke_for_test(tx,const_cast<void*>(inputs),owner,amount,nullptr,fixture::alt_ret).value;
         return paid?paid:fixture::after_payment;
     }
-    PayOut out{};if(fixture::observe_take) {hk_preview_take(&out,tx,owner,7,5);hk_preview_take(&out,tx,2100,7,5);}
+    PayOut out{};if(fixture::observe_take) {gf::gems::payMaterial::invoke_for_test(&out,tx,owner,7,5,fixture::take_ret);gf::gems::payMaterial::invoke_for_test(&out,tx,2100,7,5,fixture::take_ret);}
     if(fixture::late_foreign)fixture::code_states[fixture::late_foreign]=KILN_CODE_FOREIGN;
     const uint32_t paid=craft_preview_impl(tx,const_cast<void*>(inputs),owner,amount,nullptr,g_preview_paid,fixture::native_payment);
     return paid?paid:fixture::after_payment;
@@ -146,7 +147,9 @@ KilnResult KILN_CALL describe_conflict(uintptr_t at,size_t n,char* text,size_t s
 }
 KilnHooksInternalApi internal_hooks={{sizeof internal_hooks,KILN_HOOKS_INTERNAL_VERSION},nullptr,&describe_conflict};
 const void* KILN_CALL service(KilnStr name,uint32_t) {
-    if(std::string_view(name.ptr,name.len)==KILN_HOOKS_INTERNAL_SERVICE) return &internal_hooks;
+    const std::string_view sv(name.ptr,name.len);
+    if(sv==KILN_HOOKS_INTERNAL_SERVICE) return &internal_hooks;
+    if(sv==KILN_GATE_FUNCTIONS_SERVICE) return gf_test_shim::api();
     return &hooks;
 }
 }
@@ -156,8 +159,33 @@ int main() {
     int checks=0,failed=0;
 #define CHECK(x) do {++checks;if(!(x)){++failed;std::printf("FAIL %d %s\n",__LINE__,#x);}}while(0)
     KilnApi api{};api.size=sizeof api;api.service=&service;g_api=&api;g_owner=10;
-    E.tx_ok=true;E.job_storage=&job_storage;E.component_map_find=&component_index;E.read_other=&read_other;
-    G.resolve=&resolve;G.recipe_find=&recipe_find;E.item_find=&item_find;g_preview_paid=0x1234;g_client_recipes.store(reinterpret_cast<void*>(1));
+    gf_test_shim::reset();
+    gf_test_shim::state().on_subscribe = [](uint32_t, uint32_t phase, const char*) -> KilnResult {
+        if (phase == KILN_GF_PHASE_AFTER) ++fixture::installs;
+        return KILN_OK;
+    };
+    auto fk_js = gf::items::jobStorage::set_fake([](void* j) -> void* { return job_storage(j); });
+    auto fk_cmf = gf::items::componentMapFind::set_fake([](void* m, const void* h) -> void* { return component_index(m, static_cast<const uint32_t*>(h)); });
+    auto fk_ro = gf::world::readOther::set_fake([](void* o, void* s, uint64_t a, uint32_t e) -> void* { return read_other(static_cast<PtrSize*>(o), s, a, e); });
+    auto fk_res = gf::stations::resolveRecipeInputs::set_fake([](const void* r, void* v, const void* s, void* reg) { resolve(r, v, s, reg); });
+    auto fk_rf = gf::content::recipeFind::set_fake([](uint32_t id, void* reg) -> void* { return recipe_find(id, reg); });
+    auto make_item_find_fake = [] { return gf::content::itemRegistryFind::set_fake([](uint32_t id, void* reg) -> void* { return item_find(id, reg); }); };
+    auto fk_if = make_item_find_fake();
+    auto fk_fetch = gf::items::inventoryPageFetch::set_fake([](void* o, void* t, uint32_t p) -> void* { return fetch(o, t, p); });
+    auto fk_take = gf::gems::payMaterial::set_fake([](void* o, void* t, uint32_t e, uint32_t it, uint32_t c) -> void* { return take(static_cast<PayOut*>(o), t, e, it, c); });
+    auto fk_alt = gf::rules::recipePayAlt::set_fake([](void* t, void* c, uint32_t o, uint32_t m, void* x) -> uint32_t { return alt_pay(t, c, o, m, x); });
+    auto fk_apply = gf::items::recipeApply::set_fake([](void* t, const void* r, const void* in, uint64_t f, const void* s, const void* p, uint32_t o, int32_t a) -> uint32_t {
+        return apply(t, r, in, f, s, static_cast<const uint32_t*>(p), o, a);
+    });
+    auto reset_preview_hooks = [&] {
+        const auto* f = gf::bound();
+        if (g_preview_apply_before_sub) { f->unsubscribe(g_preview_apply_before_sub); g_preview_apply_before_sub = 0; }
+        if (g_preview_apply_after_sub) { f->unsubscribe(g_preview_apply_after_sub); g_preview_apply_after_sub = 0; }
+        if (g_preview_take_sub) { f->unsubscribe(g_preview_take_sub); g_preview_take_sub = 0; }
+        if (g_preview_alt_sub) { f->unsubscribe(g_preview_alt_sub); g_preview_alt_sub = 0; }
+        g_preview_hooked.store(false);
+    };
+    E.tx_ok=true;g_preview_paid=0x1234;g_client_recipes.store(reinterpret_cast<void*>(1));
     g_preview_apply=reinterpret_cast<uintptr_t>(&apply);g_preview_ret=0x5678;g_preview_pay=0x9876;g_preview_take=reinterpret_cast<uintptr_t>(&take);g_preview_feat=true;
     g_preview_remove=0x140411360;g_preview_stock=0x14046fa10;g_preview_rollback=0x140418150;
     g_preview_fetch=reinterpret_cast<uintptr_t>(&fetch);g_preview_fetch_ret=0x14041154b;g_preview_preferred_ret=0x140411474;
@@ -192,7 +220,7 @@ int main() {
     uint8_t lines[48]={};wr(lines,0x10,uint32_t{7});wr(lines,0x14,uint32_t{5});wr(lines,0x28,uint32_t{8});wr(lines,0x2c,uint32_t{2});
     struct {void* ptr;uint64_t n;} costs{lines,2};
     fixture::ret=g_preview_ret;
-    auto run=[&] {return hk_preview_apply(tx,fixture::recipe,&costs,0,nullptr,nullptr,1,1);};
+    auto run=[&] {return gf::items::recipeApply::invoke_for_test(tx,fixture::recipe,&costs,0,nullptr,nullptr,1,1,fixture::ret).value;};
     // Beside those two patches: the RecipePayAlt preview complements, an InventoryPay-route preview stays native and says
     // which code it saw (route, descriptor, module offset).
     fixture::code_states[g_preview_pay+0x10e]=KILN_CODE_FOREIGN;fixture::code_states[0x14046fa10+0x155]=KILN_CODE_FOREIGN;
@@ -236,8 +264,19 @@ int main() {
     fixture::empty_fetch_view=true;CHECK(run()==4);fixture::empty_fetch_view=false;
     fixture::fetch_ret=0x9999;CHECK(run()==4);fixture::fetch_ret=g_preview_preferred_ret;CHECK(run()==0);fixture::fetch_ret=g_preview_fetch_ret;
     fixture::unrelated_fetch=true;CHECK(run()==0);fixture::unrelated_fetch=false;
-    uint8_t outside[56]={};CHECK(hk_preview_fetch(outside,tx,2400)==outside && outside[0]==0x1f);CHECK(run()==0);
-    CHECK(!t_preview_fetch);
+    uint8_t outside[56]={};CHECK(gf::items::inventoryPageFetch::invoke_for_test(outside,tx,2400,fixture::fetch_ret).value==outside && outside[0]==0x1f);CHECK(run()==0);
+    CHECK(!t_preview.fetch_calls && !t_preview.fetch_error);
+    // Regression: post-payment output page fetch inside RecipeApply must not poison preview fetch_error.
+    {
+        auto fk_apply_post = gf::items::recipeApply::set_fake(
+            [](void* t, const void* r, const void* in, uint64_t f, const void* s, const void* p, uint32_t o, int32_t a) -> uint32_t {
+                const uint32_t rc = apply(t, r, in, f, s, static_cast<const uint32_t*>(p), o, a);
+                uint8_t post_page[56]{};
+                gf::items::inventoryPageFetch::invoke_for_test(post_page, t, 99, 0x7777);
+                return rc;
+            });
+        CHECK(run()==0 && !t_preview.fetch_calls && !t_preview.fetch_error);
+    }
     fixture::native_error=0x0b;CHECK(run()==4);fixture::native_error=0;
     g_log_preview_payment.budget.store(2);
     fixture::observe_take=false;CHECK(run()==4);fixture::observe_take=true;
@@ -259,14 +298,14 @@ int main() {
     tx[0xb0]=0;
     tx[0xb1]=1;CHECK(run()==4);tx[0xb1]=2;
     E.tx_ok=false;CHECK(run()==4);E.tx_ok=true;
-    E.item_find=nullptr;CHECK(run()==4);E.item_find=&item_find;
+    fk_if.reset();CHECK(run()==4);fk_if=make_item_find_fake();
     wr(tx,8,uint64_t{0});CHECK(run()==4);wr(tx,8,reinterpret_cast<void*>(1));
     fixture::initialized=false;CHECK(run()==4);fixture::initialized=true;
     fixture::pages_ok=false;CHECK(run()==4);fixture::pages_ok=true;
     wr(fixture::recipe,0x10,uint32_t{99});CHECK(run()==4);wr(fixture::recipe,0x10,uint32_t{7});
     wr(lines,0x14,uint32_t{0});CHECK(run()==4);wr(lines,0x14,uint32_t{5});
     wr(lines,0x28,uint32_t{7});CHECK(run()==4);wr(lines,0x28,uint32_t{8}); // duplicate lines cannot spend one snapshot twice
-    CHECK(hk_preview_apply(tx,fixture::recipe,&costs,0,nullptr,nullptr,1,2)==4); // multiplication must be covered too
+    CHECK(gf::items::recipeApply::invoke_for_test(tx,fixture::recipe,&costs,0,nullptr,nullptr,1,2,fixture::ret).value==4); // multiplication must be covered too
     fixture::code_states[g_preview_apply]=KILN_CODE_FOREIGN;CHECK(run()==4);
     fixture::code_states[g_preview_apply]=KILN_CODE_MANAGED;CHECK(run()==0);fixture::code_states.clear();
     // Address-specific dependency checks, including changes after entering the preview's original call.
@@ -280,7 +319,7 @@ int main() {
         }
         fixture::code_states[at]=KILN_CODE_MANAGED;CHECK(run()==0);fixture::code_states.clear();
         fixture::late_foreign=at;CHECK(run()==4);fixture::late_foreign=0;fixture::code_states.clear();
-        h_preview_apply={};h_preview_take={};h_preview_alt={};g_preview_hooked.store(false);g_preview_failed=false;fixture::installs=0;
+        reset_preview_hooks();g_preview_failed=false;fixture::installs=0;
         for(uint32_t state : {KILN_CODE_FOREIGN,KILN_CODE_UNKNOWN}) {
             fixture::code_states[at]=state;g_preview_failed=false;preview_hook_on_demand();CHECK(fixture::installs==(pay_route_only?3u:0u));
         }
@@ -303,7 +342,7 @@ int main() {
     stock[1].count=1;t_set_craft_stock(stock,2);fixture::last_info.clear();CHECK(run()==4);
     CHECK(fixture::last_info.find("snapshot-insufficient (payment 4 via RecipePayAlt, descriptor 0x40 mode 2, item 0x00000008, need 2, counted 1")!=std::string::npos);
     stock[1].count=2;t_set_craft_stock(stock,2);
-    CHECK(hk_preview_apply(tx,fixture::recipe,&costs,0,nullptr,nullptr,1,2)==4); // the multiplier counts here too
+    CHECK(gf::items::recipeApply::invoke_for_test(tx,fixture::recipe,&costs,0,nullptr,nullptr,1,2,fixture::ret).value==4); // the multiplier counts here too
     // identities: the payer's return, each take's return site, and the payer the descriptor names
     fixture::alt_ret=g_preview_paid;fixture::last_info.clear();CHECK(run()==4);
     CHECK(fixture::last_info.find("payment-caller")!=std::string::npos);fixture::alt_ret=g_preview_alt_ret;
@@ -324,14 +363,14 @@ int main() {
     // outside the exact preview (another caller, another thread's craft, a server station's 0x40 cycle): native result
     fixture::ret=0x9999;CHECK(run()==4);fixture::ret=g_preview_ret;
     {fixture::take_ret=g_preview_alt_stock_take_ret;const auto calls=fixture::alt_calls;
-     CHECK(hk_preview_alt(tx,&costs,1,1,nullptr)==4 && fixture::alt_calls==calls+1);}
+     CHECK(gf::rules::recipePayAlt::invoke_for_test(tx,&costs,1,1,nullptr,fixture::alt_ret).value==4 && fixture::alt_calls==calls+1);}
     // code state of the payer and its stock-table read, at entry and changed during the call; and at install
     for(uintptr_t at : {g_preview_alt+0x10,g_preview_alt+0x1f0,uintptr_t{0x1404709a0}}) {
         for(uint32_t state : {KILN_CODE_FOREIGN,KILN_CODE_UNKNOWN}) {fixture::code_states[at]=state;CHECK(run()==4);fixture::code_states.clear();}
         fixture::code_states[at]=KILN_CODE_MANAGED;CHECK(run()==0);fixture::code_states.clear(); // kiln.rules' free-crafting link
         fixture::late_foreign=at;CHECK(run()==4);fixture::late_foreign=0;fixture::code_states.clear();
     }
-    h_preview_apply={};h_preview_take={};h_preview_alt={};g_preview_hooked.store(false);fixture::installs=0;
+    reset_preview_hooks();fixture::installs=0;
     for(uintptr_t at : {g_preview_alt+0x10,uintptr_t{0x1404709a0}}) {
         fixture::code_states[at]=KILN_CODE_FOREIGN;g_preview_failed=false;fixture::last_warn.clear();preview_hook_on_demand();
         CHECK(fixture::installs==0 && fixture::last_warn.find(at==0x1404709a0?"stock table":"RecipePayAlt")!=std::string::npos);
@@ -339,7 +378,7 @@ int main() {
     }
     g_preview_failed=false;preview_hook_on_demand();CHECK(fixture::installs==3 && g_preview_hooked.load()); // fetch kept
     // A stand-down is checked again in the next world, not once per session (Fuzen777's third ask on #132).
-    h_preview_apply={};h_preview_take={};h_preview_alt={};g_preview_hooked.store(false);fixture::installs=0;
+    reset_preview_hooks();fixture::installs=0;
     fixture::code_states[g_preview_alt+0x10]=KILN_CODE_FOREIGN;g_preview_failed=false;preview_hook_on_demand();
     CHECK(fixture::installs==0 && g_preview_failed.load());
     fixture::code_states.clear();preview_hook_on_demand();CHECK(fixture::installs==0); // the same world: still down
@@ -350,7 +389,7 @@ int main() {
     t_set_craft_stock(stock,2);tx[0xb0]=0;
     // ---- free crafting (AlphaNovaLight, 0.2.0-dev.31.31: Craft needed the materials with Kiln's free crafting on) ----
     // The same exact dry run answers the material payment "paid" while kiln.rules says the local player crafts free.
-    h_preview_apply={};h_preview_take={};h_preview_alt={};g_preview_hooked.store(false);g_preview_failed=false;fixture::installs=0;
+    reset_preview_hooks();g_preview_failed=false;fixture::installs=0;
     fixture::code_states.clear();fixture::table.clear();tx[0xb0]=0x40;tx[0xb1]=2;
     g_client_recipes.store(reinterpret_cast<void*>(1));         // the world stop above cleared it (client_pre reads it again)
     t_set_craft_stock(nullptr,0);                               // no linked stock at all
@@ -363,7 +402,7 @@ int main() {
     {const auto takes=fixture::alt_takes;fixture::free_counted=0;fixture::last_info.clear();g_log_preview_free.budget.store(4);
      CHECK(run()==0 && fixture::alt_takes==takes+1 && fixture::free_counted==1);
      CHECK(fixture::last_info.find("free crafting (the local player's FreeCrafting) answers the materials paid")!=std::string::npos);}
-    CHECK(hk_preview_apply(tx,fixture::recipe,&costs,0,nullptr,nullptr,1,10)==0);
+    CHECK(gf::items::recipeApply::invoke_for_test(tx,fixture::recipe,&costs,0,nullptr,nullptr,1,10,fixture::ret).value==0);
     tx[0xb1]=0;CHECK(run()==0);tx[0xb1]=2;                      // the owner alone (stock mode 0)
     tx[0xb0]=0x48;CHECK(run()==0);tx[0xb0]=0x40;                // a workshop's inputs-only bit
     tx[0xb0]=0;CHECK(run()==0);tx[0xb0]=0x40;                   // the InventoryPay route (kiln.rules' payment hook)

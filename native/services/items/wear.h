@@ -30,14 +30,7 @@ struct WearEnv {
 static_assert(sizeof(WearEnv) == 0x28 && offsetof(WearEnv, durability_index) == 0x08 && offsetof(WearEnv, ctx) == 0x10 &&
               offsetof(WearEnv, attributes) == 0x18 && offsetof(WearEnv, skill_tree) == 0x20);
 
-// void WearItem(durability other-write accessor, PlayerSkillsUi other-read accessor, actor, item entity, delta, env)
-using WearItemFn = void(__fastcall*)(uint64_t durability_write, uint64_t skills_read, uint32_t actor, uint32_t item_entity,
-                                     int32_t delta, WearEnv* env);
-// void WearDelta(Durability*, const PlayerSkillsUi* or null, delta, the actor to notify, env). A null or read-only
-// Durability is ignored by the game. With skills given, a negative delta may be saved by the game's skill roll.
-using WearDeltaFn = void(__fastcall*)(void* durability, const void* skills, int32_t delta, uint32_t notify_actor, WearEnv* env);
-// bool EnableDurability(const BalancingRegistry*): the world's setting. The hit and the spawn producer ask it; burndown does not.
-using EnableDurabilityFn = bool(__fastcall*)(const void* balancing);
+// Game functions (items/WearItem, items/WearDelta, items/EnableDurability) are resolved and invoked via kiln::gate::functions.
 
 // An attribute container's header (the Durability component is one, 16 bytes with its two values).
 struct AttrHeader {
@@ -84,13 +77,9 @@ inline constexpr char kQualification[] = "qualified/items.tool_wear_debit";
 struct Facts {
     bool ok = false;
     char why[160] = "";
-    WearItemFn wear_item = nullptr;
-    WearDeltaFn wear_delta = nullptr;
-    EnableDurabilityFn enable_durability = nullptr;
     uintptr_t hit_update = 0;      // items/ToolWearUpdate: durability_loss' update
     uintptr_t spawn_update = 0;    // items/ActorSpawnUpdate: actor_spawn_entity's update
     uintptr_t weapon_return = 0;   // items/WeaponWearReturn: where WearItem returns to for the attacker's weapon
-    uintptr_t spawn_call = 0;      // items/SpawnWearCall: the call of WearDelta after a projectile spawn
     int64_t spawn_request_local = 0;     // [rbp + this]: the actor's current ActionSequence
     int64_t spawn_durability_local = 0;  // [rbp + this]: the Durability other-write accessor
     int64_t spawn_request_pide = 0;      // ActionSequence + this: usedItem's item entity
@@ -126,6 +115,6 @@ bool resolve(const KilnApi* api, uint64_t owner);
 // The facts as resolved; ok false before resolve and whenever it failed.
 const Facts& facts();
 // An attribute's index in its container, through the game's own lookup (items/AttrFind). -1: not found.
-int attribute_index(void* attributes, uint32_t attribute);
+int attribute_index(void* attributes, uint32_t attribute, bool* faulted = nullptr);
 
 }  // namespace kitems::wear

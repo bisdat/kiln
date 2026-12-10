@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder frame (kiln.world: the Gate's frame back-end and frame kind; component reads, tracked writes, CAS, programs and wraps are its engine side: gate_frame.h)
+// gate: raw-function casts dynamic per-ECS-program table entry update pointer (UpdateFn) read from the world's program table
 // kiln.world v4, program wraps: Kiln's code before, after or instead of the update of one of the game's programs, per
 // slice, in the program's own slot, thread and scheduling place (chapter 06a; section 9 is normative).
 //
@@ -31,6 +32,9 @@
 #include <utility>
 #include <thread>
 
+#include "game_functions/items.g.h"
+#include "game_functions/types.g.h"
+#include "game_functions/world.g.h"
 #include "layout.h"
 #include "services/kiln_caps.h"
 #include "services/kiln_hooks.h"
@@ -38,6 +42,8 @@
 
 namespace kw {
 namespace {
+
+namespace gf = kiln::gate::functions;
 
 constexpr uint32_t kOverrunsToDisable = 10;
 constexpr size_t kFinishedKept = 1024;   // removed and refused wraps kept for game_wrap_info
@@ -156,8 +162,6 @@ uint64_t g_seq = 0;
 bool g_client_ready = false;         // lifecycle and both client subscriptions succeeded
 bool g_ok = false;                    // the layout wraps need resolved
 bool g_counts_ok = false;             // the job's group counts resolved (per-entity iteration and slots)
-using AttrChangedFn = void (*)(void* component, void* registry);
-AttrChangedFn g_attr_changed_fn = nullptr;  // the game's attribute formulas (items/AttrChanged)
 std::atomic<uint32_t> g_external{0};  // kiln.types' external runner, as last seen
 uint32_t g_external_pre = 0;          // as the last Pre saw it (g_mu): what the capability row says
 const KilnCapsApi* g_wrap_caps = nullptr;
@@ -167,25 +171,43 @@ std::atomic<uint32_t> g_tick_closed{0};               // pools whose admission a
 
 // The archetype's scheduler-stable source (feature world.slice_record, since 0.2.0-dev.29). ProgramRunner (rdx = the
 // engine's slice record) reads the program's table entry from that record and calls entry+0x28, the update or a
-// trampoline: so a trampoline entered by the runner runs inside the runner call whose record is the slice's own. A
-// checked typed link scopes the record to the runner continuation: normal return, a downstream skip and exception
-// unwind restore the outer capture. Dispatch consumes it once; nested runner calls cannot steal the outer record.
-// The record's layout is the one the runner gave the column setup for this slice. The link is installed lazily in Pre;
-// until then, and wherever its descriptor/checked install is refused, only server slices use the narrowed map fallback.
+// trampoline: so a trampoline entered by the runner runs inside the runner call whose record is the slice's own. Checked
+// before/after subscriptions at priority 1000 scope the record to the runner call with a per-thread nesting stack.
+// Dispatch consumes it once; nested runner calls restore the outer record on exit. The link is installed lazily in Pre;
+// until then, and wherever its checked install is refused, only server slices use the narrowed map fallback.
 constexpr uint32_t kRecordAttempts = 8;   // checked installs tried, kRecordSpacing Pres apart
 constexpr uint32_t kRecordSpacing = 16;
+constexpr size_t kRunnerStackMax = 16;
 thread_local uintptr_t t_runner_record = 0;
+thread_local uintptr_t t_runner_saved[kRunnerStackMax]{};
+thread_local uintptr_t t_runner_pushed[kRunnerStackMax]{};
+thread_local size_t t_runner_depth = 0;
 std::atomic<bool> g_record_live{false}, g_record_wanted{false}, g_record_gaveup{false}, g_record_busy{false};
-bool g_record_ok = false;                    // the feature, its constants, the runner and kiln.hooks' detour_typed_checked
-uintptr_t g_runner = 0;                      // types/ProgramRunner
-const KilnHooksApi* g_hooks_api = nullptr;
+bool g_record_ok = false;                    // the feature, its constants, and types.programRunner
 std::atomic<uint32_t> g_record_attempts{0}, g_record_wait{0};
 std::atomic<uint64_t> g_arch_record[kWrapPools]{}, g_arch_map[kWrapPools]{}, g_arch_mismatch[kWrapPools]{};
-uintptr_t KILN_CALL runner_entry(KilnCallFrame* frame, void*) {
-    runner_scope(&t_runner_record, frame->gpr[1], +[](void* p) {
-        g_hooks_api->call_original_frame(static_cast<KilnCallFrame*>(p));
-    }, frame);
-    return KILN_TYPED_SKIP; // the continuation has already run, including its return fields
+void on_runner_before(gf::types::programRunner::BeforeEvent& ev) {
+    const uintptr_t slice = reinterpret_cast<uintptr_t>(ev.slice);
+    if (t_runner_depth < kRunnerStackMax) {
+        t_runner_saved[t_runner_depth] = t_runner_record;
+        t_runner_pushed[t_runner_depth] = slice;
+    }
+    ++t_runner_depth;
+    t_runner_record = slice;
+}
+void on_runner_after(gf::types::programRunner::AfterEvent& ev) {
+    if (t_runner_depth == 0) {
+        t_runner_record = 0;
+        return;
+    }
+    // A higher-priority before (> 1000) can cancel before on_runner_before runs while after still executes;
+    // do not pop an enclosing runner call's frame when this cancelled call never pushed.
+    if (ev.cancelled() && t_runner_depth <= kRunnerStackMax &&
+        t_runner_pushed[t_runner_depth - 1] != reinterpret_cast<uintptr_t>(ev.slice)) {
+        return;
+    }
+    --t_runner_depth;
+    t_runner_record = t_runner_depth < kRunnerStackMax ? t_runner_saved[t_runner_depth] : 0;
 }
 std::chrono::steady_clock::time_point g_next_reap{};
 
@@ -812,22 +834,14 @@ void wraps_init() {
            g_api->feature(kstr("world.programs"));
     g_wrap_caps = static_cast<const KilnCapsApi*>(g_api->service(kstr(KILN_CAPS_SERVICE), 1));
     g_world_of = g_api->size >= offsetof(KilnApi, session) + sizeof(void*) ? g_api->world : nullptr;
-    {
-        uintptr_t address = 0;
-        if (g_api->symbol(kstr("items/AttrChanged"), &address) == KILN_OK) g_attr_changed_fn = reinterpret_cast<AttrChangedFn>(address);
-    }
     const auto* hooks = static_cast<const KilnHooksApi*>(g_api->service(kstr(KILN_HOOKS_SERVICE), KILN_HOOKS_VERSION));
-    g_hooks_api = hooks && hooks->header.size >= offsetof(KilnHooksApi, detour_typed_checked) + sizeof(void*) && hooks->detour_typed_checked && hooks->call_original_frame
-                      ? hooks : nullptr;
-    g_runner = 0;
-    g_record_ok = g_hooks_api && L.slice_entry >= 0 && L.slice_layout >= 0 && L.slice_first >= 0 && L.slice_end >= 0 &&
-                  g_api->feature(kstr("world.slice_record")) &&
-                  g_api->symbol(kstr("types/ProgramRunner"), &g_runner) == KILN_OK && g_runner;
+    g_record_ok = L.slice_entry >= 0 && L.slice_layout >= 0 && L.slice_first >= 0 && L.slice_end >= 0 &&
+                  g_api->feature(kstr("world.slice_record")) && gf::types::programRunner::is_resolved();
     g_record_live = g_record_wanted = g_record_gaveup = g_record_busy = false;
     g_record_attempts = 0;
     g_record_wait = 0;
     if (!g_record_ok)
-        KW_I("wraps: no slice-record link here (world.slice_record or kiln.hooks' detour_typed_checked is missing); WhenArchetype "
+        KW_I("wraps: no slice-record link here (world.slice_record or types.programRunner is missing); WhenArchetype "
              "uses the server entity-map fallback (narrowed, not proven); client filters are unavailable");
     KilnHandle retiring = 0;
     g_retiring_subscribed = hooks && hooks->header.size >= offsetof(KilnHooksApi, unsubscribe_owner_retiring) + sizeof(void*) &&
@@ -927,16 +941,18 @@ void record_install() {
         return;
     }
     const uint32_t attempt = g_record_attempts.fetch_add(1) + 1;
-    KilnHookOrder order{};
-    order.size = sizeof order;
-    order.priority = 1000;  // before the other links: every runner call records its slice before anything can skip it
-    order.label = kstr("world/slice-record");
-    KilnHandle handle = 0;
-    const KilnSigArg args[] = {{kstr("storage"), KILN_SIG_PTR, 0}, {kstr("slice"), KILN_SIG_PTR, 0},
-                               {kstr("index"), KILN_SIG_U64, 0}, {kstr("worker"), KILN_SIG_U64, 0}};
-    KilnSig sig{};
-    sig.size = sizeof sig; sig.argc = 4; sig.args = args; sig.ret_kind = KILN_SIG_VOID;
-    const KilnResult rc = g_hooks_api->detour_typed_checked(g_owner, g_runner, &order, &sig, &runner_entry, nullptr, &handle);
+    // Priority 1000: outermost in BEFORE (runs before lower-priority links) and outermost-exit in AFTER (LIFO).
+    auto after_sub = gf::types::programRunner::after(g_owner, &on_runner_after, 1000, KILN_GF_SUB_CHECKED, "world/slice-record");
+    KilnResult rc = after_sub.status();
+    if (after_sub) {
+        auto before_sub =
+            gf::types::programRunner::before(g_owner, &on_runner_before, 1000, KILN_GF_SUB_CHECKED, "world/slice-record");
+        rc = before_sub.status();
+        if (before_sub) {
+            after_sub.detach();
+            before_sub.detach();
+        }
+    }
     if (rc == KILN_OK) {
         g_record_live.store(true);
         KW_I("wraps: WhenArchetype reads each slice's archetype from the engine's slice record (a scoped checked link on "
@@ -1426,17 +1442,25 @@ KilnResult KILN_CALL game_slice_iterate(KilnGameSlice* slice, KilnSliceEntityFn 
     if (!f) return KILN_ERR_WRONG_THREAD;
     if (!each) return KILN_ERR_INVALID_ARGUMENT;
     if (f->iter) return KILN_ERR_WRONG_THREAD;  // already inside an iteration of this slice
-    if (!g_counts_ok || !fn.iter_begin || !fn.iter_next || !fn.current_entity) return KILN_ERR_UNAVAILABLE;
+    if (!g_counts_ok || !gf::world::iterBegin::is_resolved() || !gf::world::iterNext::is_resolved() ||
+        !gf::world::currentEntityId::is_resolved())
+        return KILN_ERR_UNAVAILABLE;
     const uint32_t size = job_counts(f->ctx->job).iter_size();
     if (size > kMaxIter) return KILN_ERR_BUFFER_TOO_SMALL;
     alignas(16) uint64_t it[kMaxIter / 8 + 2];
     const uint32_t saved = f->ctx->index;
     f->ctx->index = 0;
-    fn.iter_begin(f->ctx, it, size);
+    if (!gf::world::iterBegin::call(g_owner, f->ctx, it, size).ok()) {
+        f->ctx->index = saved;
+        return KILN_ERR_INTERNAL;
+    }
     f->iter = it;
-    for (uint32_t row = 0; fn.iter_next(f->ctx, it, size); ++row) {
+    for (uint32_t row = 0;; ++row) {
+        const auto next = gf::world::iterNext::call(g_owner, f->ctx, it, size);
+        if (!next.ok() || !next.value) break;
         uint32_t e = 0;
-        fn.current_entity(f->ctx, &e);
+        const auto cur = gf::world::currentEntityId::call(g_owner, f->ctx, &e);
+        if (cur.ok() && cur.value && cur.value != &e) (void)seh_copy(&e, cur.value, sizeof e);
         f->entity = e;
         f->marked = 0;
         if (each(it, row, e, user)) break;
@@ -1469,15 +1493,16 @@ KilnResult KILN_CALL game_slice_mark(KilnGameSlice* slice, const uint64_t* iter,
     const int32_t slot = view_slot(*f, list, i, &v);
     if (slot < 0) return KILN_ERR_INVALID_ARGUMENT;
     const uint64_t* rec = iter + slot;
-    if (!F.write || !fn.mark_written || !rec[5]) return KILN_ERR_UNAVAILABLE;
+    if (!F.write || !gf::world::markWritten::is_resolved() || !rec[5]) return KILN_ERR_UNAVAILABLE;
     const uint32_t bit = (static_cast<uint32_t>(slot) - (1 + v->layout.T + v->layout.R)) / 6;
     if (bit < 64) {
         if (f->marked >> bit & 1) return KILN_OK;  // once per entity and component
         f->marked |= uint64_t{1} << bit;
     }
     if (!rec[0]) return KILN_ERR_INVALID_ARGUMENT;  // an optional component the entity lacks
-    fn.mark_written(reinterpret_cast<void*>(rec[5]), reinterpret_cast<void*>(rec[1]), reinterpret_cast<void*>(rec[2]),
-                    reinterpret_cast<void*>(rec[3]), static_cast<uint16_t>(rec[4]), static_cast<uint8_t>(rec[4] >> 16));
+    (void)gf::world::markWritten::call(g_owner, reinterpret_cast<void*>(rec[5]), reinterpret_cast<void*>(rec[1]),
+                                       reinterpret_cast<void*>(rec[2]), reinterpret_cast<void*>(rec[3]),
+                                       static_cast<uint16_t>(rec[4]), static_cast<uint8_t>(rec[4] >> 16));
     return KILN_OK;
 }
 
@@ -1580,7 +1605,7 @@ KilnResult KILN_CALL game_slice_attr_changed(KilnGameSlice* slice, const uint64_
     if (list != L_WRITE && list != L_WRITE_OPT) return KILN_ERR_INVALID_ARGUMENT;
     const auto valid = game_slice_attr_validate(slice, iter, list, i);
     if (valid != KILN_OK) return valid;
-    if (!g_attr_changed_fn) return KILN_ERR_UNAVAILABLE;
+    if (!gf::items::attrChanged::is_resolved()) return KILN_ERR_UNAVAILABLE;
     const View* v = nullptr;
     const int32_t slot = view_slot(*f, list, i, &v);
     if (slot < 0) return KILN_ERR_INVALID_ARGUMENT;
@@ -1595,9 +1620,7 @@ KilnResult KILN_CALL game_slice_attr_changed(KilnGameSlice* slice, const uint64_
     }
     uint8_t flags = 0;
     if (!registry || !seh_copy(&flags, component + 6, 1) || !(flags & 1)) return KILN_ERR_INVALID_ARGUMENT;
-    unsigned long code = 0;
-    return seh_attr_changed(reinterpret_cast<void (*)(void*, void*)>(g_attr_changed_fn), component, registry, &code)
-               ? KILN_OK : KILN_ERR_INTERNAL;
+    return gf::items::attrChanged::call(g_owner, component, registry).ok() ? KILN_OK : KILN_ERR_INTERNAL;
 }
 
 // ---- platform ----

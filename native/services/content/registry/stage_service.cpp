@@ -55,7 +55,8 @@
 #include "stage_owner.h"
 #include "live_table.h"
 #include "limits.h"
-#include "kiln_hook.hpp"
+#include "game_functions/limits.g.h"
+#include "services/kiln_hooks.h"
 #include "view_service.h"
 #include "declared_table.h"
 
@@ -1053,26 +1054,45 @@ const KilnRegistryHostApi kHostTable = {{sizeof(KilnRegistryHostApi), KILN_REGIS
                                         &h_missing_list};
 
 // ---- the limits registry's hooks (limits.h): installed only when a registry value is not the game's ----
-kiln::RawHook g_altar_hook, g_gift_hook;
-uint32_t hk_altar_limit(void* registry, uint32_t level) {
-    const uint32_t original = g_altar_hook.call<uint32_t>(registry, level);
-    return limits::altar_hook_answer(registry, level, original);
+namespace gf = kiln::gate::functions;
+struct LimitSubs {
+    gf::Subscription altar;
+    gf::Subscription gift;
+};
+LimitSubs& limit_subs() {
+    static auto* s = new LimitSubs;
+    return *s;
 }
-float hk_gift_range() {
+const KilnHooksApi* hooks_v2_api() {
+    if (!g_api) return nullptr;
+    const auto* h = static_cast<const KilnHooksApi*>(
+        g_api->service(KilnStr{KILN_HOOKS_SERVICE, sizeof(KILN_HOOKS_SERVICE) - 1}, 2));
+    return (h && h->header.version >= 2) ? h : nullptr;
+}
+void on_altar_limit_after(gf::limits::altarLimit::AfterEvent& ev) {
+    ev.set_result(limits::altar_hook_answer(ev.balancing, ev.flameLevel, ev.result()));
+}
+void on_gift_range_before(gf::limits::giftRange::BeforeEvent& ev) {
     float squared = 0;
-    if (limits::gift_hook_answer(&squared)) return squared;
-    return g_gift_hook.call<float>();
+    if (limits::gift_hook_answer(&squared)) ev.cancel(squared);
 }
 bool install_limit_hook(const std::string& name, std::string* why) {
-    const bool altar = name == "altarCap";
-    const char* sym = altar ? "limits/AltarLimit" : name == "giftRange" ? "limits/GiftRange" : nullptr;
-    uintptr_t target = 0;
-    if (!sym || g_api->symbol(KilnStr{sym, std::strlen(sym)}, &target) != KILN_OK || !target) return *why = "the game's function was not found on this game build", false;
-    kiln::RawHook& hook = altar ? g_altar_hook : g_gift_hook;
-    void* fn = altar ? reinterpret_cast<void*>(&hk_altar_limit) : reinterpret_cast<void*>(&hk_gift_range);
-    if (!hook.install(g_api, g_owner, target, fn, sym)) return *why = hook.error() ? hook.error() : "kiln.hooks refused the hook", false;
-    LOGI("registry: limits: Kiln's hook of %s is in", sym);
-    return true;
+    if (!gf::bound() && g_api) gf::bind_from(g_api);
+    if (name == "altarCap") {
+        if (!gf::limits::altarLimit::is_resolved()) return *why = "the game's function was not found on this game build", false;
+        limit_subs().altar = gf::limits::altarLimit::after(g_owner, &on_altar_limit_after, 0, 0, "limits/AltarLimit");
+        if (!limit_subs().altar.ok()) return *why = "kiln.gate.functions refused the hook", false;
+        LOGI("registry: limits: Kiln's hook of limits/AltarLimit is in");
+        return true;
+    }
+    if (name == "giftRange") {
+        if (!gf::limits::giftRange::is_resolved()) return *why = "the game's function was not found on this game build", false;
+        limit_subs().gift = gf::limits::giftRange::before(g_owner, &on_gift_range_before, 0, 0, "limits/GiftRange");
+        if (!limit_subs().gift.ok()) return *why = "kiln.gate.functions refused the hook", false;
+        LOGI("registry: limits: Kiln's hook of limits/GiftRange is in");
+        return true;
+    }
+    return *why = "the game's function was not found on this game build", false;
 }
 
 // Another mod's or plugin's own hook of a function Kiln's hook of a limits value answers through (limits.h other_hooks;
@@ -1098,7 +1118,7 @@ void look_for_other_hooks(bool force) {
         if (g_others_seen) runner().set_hook_lines({});
         return;
     }
-    const KilnHooksApi* h = kiln::hooks_v2(g_api);
+    const KilnHooksApi* h = hooks_v2_api();
     if (!h || !h->stats || !h->map_json || !h->image_base) return;
     KilnHooksStats st{};
     st.size = sizeof st;
@@ -1117,9 +1137,10 @@ void look_for_other_hooks(bool force) {
     const uintptr_t base = h->image_base();
     std::vector<Line> lines;
     for (const auto& [name, vg] : taken) {
-        const char* sym = name == "altarCap" ? "limits/AltarLimit" : name == "giftRange" ? "limits/GiftRange" : nullptr;
-        uintptr_t target = 0;
-        if (!sym || g_api->symbol(KilnStr{sym, std::strlen(sym)}, &target) != KILN_OK || !target || target < base) continue;
+        const uintptr_t target = name == "altarCap" ? gf::limits::altarLimit::address()
+                                 : name == "giftRange" ? gf::limits::giftRange::address()
+                                                       : 0;
+        if (!target || target < base) continue;
         const auto others = limits::other_hooks(map, target - base, "kiln-content");
         const std::string mod = runner().winner_of({"limits", "game:limits", limits::field_of_value(name)});
         for (Line& l : limits::hook_lines(name, others, vg.first, vg.second, mod)) {
@@ -1277,15 +1298,37 @@ void bind_service() {
         [](const std::vector<FrontEnd>& f) { applied_fronts() = f; }, &boothook::reward_copy_refusal};
     // the limits registry: the game's own values from its code (sigdb), Kiln's hooks only where a value is not the game's
     limits::Env lenv;
-    lenv.symbol = [](const char* n, uintptr_t* out) { return g_api->symbol(KilnStr{n, std::strlen(n)}, out) == KILN_OK && *out != 0; };
+    lenv.fn_address = [](const char* n, uintptr_t* out) {
+        if (!gf::bound() && g_api) gf::bind_from(g_api);
+        uintptr_t a = 0;
+        if (std::strcmp(n, "limits/AltarLimit") == 0) a = gf::limits::altarLimit::address();
+        else if (std::strcmp(n, "limits/GiftRange") == 0) a = gf::limits::giftRange::address();
+        if (!a) return false;
+        *out = a;
+        return true;
+    };
     lenv.constant = [](const char* n, int64_t* out) { return g_api->constant(KilnStr{n, std::strlen(n)}, out) == KILN_OK; };
     lenv.read = [](uintptr_t a, void* out, size_t n) { return kc::rd(a, out, n); };
     lenv.read_code = [](uintptr_t a, void* out, size_t n) {  // the exe file's code (kiln.hooks read_original, dev.29.19)
-        const KilnHooksApi* h = kiln::hooks_v2(g_api);
+        const KilnHooksApi* h = hooks_v2_api();
         return h && h->header.size >= offsetof(KilnHooksApi, read_original) + sizeof(h->read_original) && h->read_original &&
                h->read_original(a, out, n) == KILN_OK;
     };
     lenv.install = &install_limit_hook;
+    lenv.call_altar = [](uint32_t* out, void* registry, uint32_t level) {
+        if (!gf::bound() && g_api) gf::bind_from(g_api);
+        const auto r = gf::limits::altarLimit::call(g_owner, registry, level);
+        if (!r.ok()) return false;
+        *out = r.value;
+        return true;
+    };
+    lenv.call_gift = [](float* out) {
+        if (!gf::bound() && g_api) gf::bind_from(g_api);
+        const auto r = gf::limits::giftRange::call(g_owner);
+        if (!r.ok()) return false;
+        *out = r.value;
+        return true;
+    };
     lenv.log = [](int level, const std::string& line) {
         if (level >= 2) LOGE("%s", line.c_str());
         else if (level == 1) LOGW("%s", line.c_str());

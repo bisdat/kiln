@@ -12,7 +12,9 @@
 
 #include "engine.h"
 #include "equip.h"
+#include "game_functions/content.g.h"
 #include "game_functions/items.g.h"
+#include "game_functions/world.g.h"
 #include "instances.h"
 #include "layout.h"
 #include "setexec.h"
@@ -24,6 +26,8 @@ namespace kitems {
 namespace {
 
 using namespace sets;
+namespace gf = kiln::gate::functions;
+thread_local bool t_set_read_faulted = false;
 
 // ---- the program's reader ----
 class ProgramReader final : public SnapReader {
@@ -40,8 +44,12 @@ public:
             case Part::Owner: which = A_OWNER, size = l_.owner_size; break;
         }
         PtrSize ps{};
-        E.read_other(&ps, a_.storage, a_.acc[which], e);
-        return ps.ptr && ps.size >= size ? static_cast<const uint8_t*>(ps.ptr) : nullptr;
+        const auto r = gf::world::readOther::call(items_owner(), &ps, a_.storage, a_.acc[which], e);
+        if (r.status == KILN_GF_ERR_FAULTED) {
+            t_set_read_faulted = true;
+            return nullptr;
+        }
+        return r.ok() && ps.ptr && ps.size >= size ? static_cast<const uint8_t*>(ps.ptr) : nullptr;
     }
     uint32_t stamp(uint32_t pide, uint32_t item) override { return stamp_for(pide, item); }
 
@@ -52,51 +60,57 @@ private:
 
 // ---- guarded calls (no object with a destructor in these frames) ----
 bool g_read(SnapReader* r, const SetLayout* l, uint32_t player, SetModel* m, SnapStatus* st) {
+    const bool prev = t_set_read_faulted;
+    t_set_read_faulted = false;
+    bool seh_ok = false;
     __try {
         *st = read_model(*r, *l, player, m);
-        return true;
+        seh_ok = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
     }
+    const bool gf_fault = t_set_read_faulted;
+    t_set_read_faulted = prev;
+    return seh_ok && !gf_fault;
 }
 
 bool g_read_roots(SnapReader* r, const SetLayout* l, uint32_t player, const std::vector<uint32_t>& roots, SetModel* m, SnapStatus* st) {
+    const bool prev = t_set_read_faulted;
+    t_set_read_faulted = false;
+    bool seh_ok = false;
     __try {
         *st = read_model_roots(*r, *l, player, roots, m);
-        return true;
+        seh_ok = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
     }
+    const bool gf_fault = t_set_read_faulted;
+    t_set_read_faulted = prev;
+    return seh_ok && !gf_fault;
 }
 
-bool g_open(uint8_t* tx, const uint8_t* setup) {
-    __try {
-        E.tx_ctor(tx);
-        E.tx_init(tx, setup);
+bool g_open(uint8_t* tx, const uint8_t* setup, KilnResult* call_err) {
+    *call_err = KILN_OK;
+    const auto r1 = gf::items::inventoryTxCtor::call(items_owner(), tx);
+    if (r1.status == KILN_GF_ERR_FAULTED) return false;
+    if (!r1.ok()) {
+        *call_err = r1.status;
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
     }
+    const auto r2 = gf::items::inventoryTxInit::call(items_owner(), tx, setup);
+    if (r2.status == KILN_GF_ERR_FAULTED) return false;
+    if (!r2.ok()) {
+        *call_err = r2.status;
+        return true;
+    }
+    return true;
 }
 
 // EquipResult8 ({u8 error; pad; u32 zero}); kiln.items backs it with the oversized buffer its single equip uses.
-// Unequip stays under local SEH until Phase 4b; equip routes through kiln.gate.functions (SEH-guarded inside kiln-core).
-bool g_unequip(uint8_t* tx, uint64_t source, uint8_t slot, uint8_t* error) {
-    __try {
-        alignas(8) Result12 out[3] = {};
-        E.unequip_item(&out[0], tx, source, slot);
-        *error = out[0].error;
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
+// Both equip and unequip route through kiln.gate.functions (SEH-guarded inside kiln-core).
 bool g_equip(uint8_t* tx, uint64_t source, uint8_t slot, bool unequip, uint8_t* error, KilnResult* call_err) {
     *call_err = KILN_OK;
-    if (unequip) return g_unequip(tx, source, slot, error);
     alignas(8) Result12 out[3] = {};
-    const auto res = kiln::gate::functions::items::equipItem::call(items_owner(), &out[0], tx, source, slot);
+    const auto res = unequip ? gf::items::unequipItem::call(items_owner(), &out[0], tx, source, slot)
+                             : gf::items::equipItem::call(items_owner(), &out[0], tx, source, slot);
     if (res.status == KILN_GF_ERR_FAULTED) return false;
     if (!res.ok()) {
         *call_err = res.status;
@@ -136,15 +150,20 @@ bool g_set_bit(uint8_t* tx) {
     }
 }
 
-bool g_tx(uint8_t* tx, int which) {
-    __try {
-        if (which == 0) E.commit(tx);
-        else if (which == 1) E.rollback(tx);
-        else E.free_arrays(tx);
+bool g_tx(uint8_t* tx, int which, KilnResult* call_err = nullptr) {
+    if (call_err) *call_err = KILN_OK;
+    const auto r = which == 0 ? gf::items::inventoryCommit::call(items_owner(), tx)
+                   : which == 1 ? gf::items::inventoryRollback::call(items_owner(), tx)
+                                : gf::items::inventoryFreeArrays::call(items_owner(), tx);
+    if (which == 0 && call_err) {
+        if (r.status == KILN_GF_ERR_FAULTED) return false;
+        if (!r.ok()) {
+            *call_err = r.status;
+            return true;
+        }
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
     }
+    return r.ok();
 }
 
 // SetEngine::full: every byte of the program's seven components of the entities in `ents`, as records (setexec.h). Two
@@ -160,8 +179,12 @@ bool g_full(const Access* a, const uint32_t* ents, uint32_t n, uint8_t* buf, uin
             for (int k = 0; k < A_COUNT; ++k) {
                 if (!a->acc[k]) continue;
                 PtrSize ps{};
-                E.read_other(&ps, a->storage, a->acc[k], ents[i]);
-                const uint32_t size = !ps.ptr ? 0 : ps.size <= 0x10000 ? static_cast<uint32_t>(ps.size) : sets::kFullUnreadable;
+                const auto r = gf::world::readOther::call(items_owner(), &ps, a->storage, a->acc[k], ents[i]);
+                if (r.status == KILN_GF_ERR_FAULTED) return false;
+                const uint32_t size = !r.ok() ? sets::kFullUnreadable
+                                    : !ps.ptr ? 0
+                                    : ps.size <= 0x10000 ? static_cast<uint32_t>(ps.size)
+                                                         : sets::kFullUnreadable;
                 const uint32_t bytes = size == sets::kFullUnreadable ? 0 : size;
                 if (buf) {
                     if (at + 9 + bytes > cap) return *used = UINT64_MAX, true;  // changed between the passes: not the same
@@ -182,12 +205,18 @@ bool g_full(const Access* a, const uint32_t* ents, uint32_t n, uint8_t* buf, uin
 // ---- a layout's own calls (layout.h), each under its guard ----
 
 // One cell's stack in the staged transaction (the program's Inventory accessor); all zero when empty or unreadable.
-bool g_peek(const Access* a, uint64_t cell, Stack* out) {
+bool g_peek(const Access* a, uint64_t cell, Stack* out, KilnResult* call_err) {
+    *call_err = KILN_OK;
     __try {
         *out = Stack{};
         out->slot = cell;
         PtrSize ps{};
-        E.read_other(&ps, a->storage, a->acc[A_INVENTORY], KILN_SLOT_INVENTORY(cell));
+        const auto r = gf::world::readOther::call(items_owner(), &ps, a->storage, a->acc[A_INVENTORY], KILN_SLOT_INVENTORY(cell));
+        if (r.status == KILN_GF_ERR_FAULTED) return false;
+        if (!r.ok()) {
+            *call_err = r.status;
+            return true;
+        }
         if (!ps.ptr || ps.size < kInventorySize || KILN_SLOT_INDEX(cell) >= kSlotsPerPage) return true;
         const auto* p = static_cast<const uint8_t*>(ps.ptr) + 12 * KILN_SLOT_INDEX(cell);
         std::memcpy(&out->item, p, 4);
@@ -202,19 +231,35 @@ bool g_peek(const Access* a, uint64_t cell, Stack* out) {
 }
 
 // Only the selection removal: queued on this transaction, with no stack transfer.
-bool g_deselect(uint8_t* tx, const Access* a, KilnEntity player, uint8_t slot, uint32_t pide, uint32_t item, uint8_t* error) {
-    __try {
-        PtrSize sel{};
-        E.read_other(&sel, a->storage, a->acc[A_SLOTSEL], player);
-        const void* info = E.item_find(item, a->items);
-        if (!sel.ptr || !info) return *error = 0x1f, true;
-        alignas(8) Result12 out[3] = {};
-        E.select_equipment(&out[0], tx, 1, player, sel.ptr, slot, 0, info, pide);
-        *error = out[0].error;
+bool g_deselect(uint8_t* tx, const Access* a, KilnEntity player, uint8_t slot, uint32_t pide, uint32_t item, uint8_t* error,
+                KilnResult* call_err) {
+    *call_err = KILN_OK;
+    PtrSize sel{};
+    const auto rr = gf::world::readOther::call(items_owner(), &sel, a->storage, a->acc[A_SLOTSEL], player);
+    if (rr.status == KILN_GF_ERR_FAULTED) return false;
+    if (!rr.ok()) {
+        *call_err = rr.status;
+        *error = 0;
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
     }
+    const auto fr = gf::content::itemRegistryFind::call(items_owner(), item, a->items);
+    if (fr.status == KILN_GF_ERR_FAULTED) return false;
+    if (!fr.ok()) {
+        *call_err = fr.status;
+        *error = 0;
+        return true;
+    }
+    if (!sel.ptr || !fr.value) return *error = 0x1f, true;
+    alignas(8) Result12 out[3] = {};
+    const auto sr = gf::items::selectEquipment::call(items_owner(), &out[0], tx, 1, player, sel.ptr, slot, 0, fr.value, pide);
+    if (sr.status == KILN_GF_ERR_FAULTED) return false;
+    if (!sr.ok()) {
+        *call_err = sr.status;
+        *error = 0;
+        return true;
+    }
+    *error = out[0].error;
+    return true;
 }
 
 // The game's unequip with a declared cell (docs/re/items.md section 24): UnequipItem queues its selection removal
@@ -222,29 +267,34 @@ bool g_deselect(uint8_t* tx, const Access* a, KilnEntity player, uint8_t slot, u
 // the slot transfer (mode 0, the whole stack) out of the equipment cell; here the destination is `to` instead of the
 // first free Generic cell the game searches for (a search that queues nothing).
 bool g_remove(uint8_t* tx, const Access* a, KilnEntity player, uint8_t slot, uint64_t equipped, uint64_t to, uint32_t pide, uint32_t item,
-              uint8_t* error) {
-    __try {
-        if (!g_deselect(tx, a, player, slot, pide, item, error)) return false;
-        if (*error) return true;
-        alignas(8) Result12 moved[3] = {};
-        E.slot_transfer(&moved[0], tx, to, equipped, 0);
-        *error = moved[0].error ? moved[0].error : moved[0].value != 1 ? 0x11 : 0;
+              uint8_t* error, KilnResult* call_err) {
+    if (!g_deselect(tx, a, player, slot, pide, item, error, call_err)) return false;
+    if (*call_err != KILN_OK || *error) return true;
+    alignas(8) Result12 moved[3] = {};
+    const auto tr = gf::items::slotTransfer::call(items_owner(), &moved[0], tx, to, equipped, 0);
+    if (tr.status == KILN_GF_ERR_FAULTED) return false;
+    if (!tr.ok()) {
+        *call_err = tr.status;
+        *error = 0;
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
     }
+    *error = moved[0].error ? moved[0].error : moved[0].value != 1 ? 0x11 : 0;
+    return true;
 }
 
 // The game's slot transfer of a whole stack (a worn item passing on out of the cell it passed through).
-bool g_transfer(uint8_t* tx, uint64_t from, uint64_t to, uint8_t* error) {
-    __try {
-        alignas(8) Result12 moved[3] = {};
-        E.slot_transfer(&moved[0], tx, to, from, 0);
-        *error = moved[0].error ? moved[0].error : moved[0].value != 1 ? 0x11 : 0;
+bool g_transfer(uint8_t* tx, uint64_t from, uint64_t to, uint8_t* error, KilnResult* call_err) {
+    *call_err = KILN_OK;
+    alignas(8) Result12 moved[3] = {};
+    const auto tr = gf::items::slotTransfer::call(items_owner(), &moved[0], tx, to, from, 0);
+    if (tr.status == KILN_GF_ERR_FAULTED) return false;
+    if (!tr.ok()) {
+        *call_err = tr.status;
+        *error = 0;
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
     }
+    *error = moved[0].error ? moved[0].error : moved[0].value != 1 ? 0x11 : 0;
+    return true;
 }
 
 // SetEngine for a set, and (with the layout's calls and its roots) for a layout: one class, so both stage, compare and
@@ -256,18 +306,18 @@ public:
     bool read(SetModel* m, SnapStatus* st) override {
         return roots_ ? g_read_roots(&reader_, &l_, player_, *roots_, m, st) : g_read(&reader_, &l_, player_, m, st);
     }
-    bool peek(uint64_t cell, Stack* out) override { return g_peek(&a_, cell, out); }
+    bool peek(uint64_t cell, Stack* out) override { return g_peek(&a_, cell, out, &last_call_err_); }
     bool deselect(uint8_t slot, uint32_t pide, uint32_t item, uint8_t* error) override {
-        return g_deselect(tx_, &a_, player_, slot, pide, item, error);
+        return g_deselect(tx_, &a_, player_, slot, pide, item, error, &last_call_err_);
     }
     bool remove_to(uint8_t slot, uint64_t equipped, uint64_t to, uint32_t pide, uint32_t item, uint8_t* error) override {
-        return g_remove(tx_, &a_, player_, slot, equipped, to, pide, item, error);
+        return g_remove(tx_, &a_, player_, slot, equipped, to, pide, item, error, &last_call_err_);
     }
-    bool move(uint64_t from, uint64_t to, uint8_t* error) override { return g_transfer(tx_, from, to, error); }
+    bool move(uint64_t from, uint64_t to, uint8_t* error) override { return g_transfer(tx_, from, to, error, &last_call_err_); }
     bool tx_open(bool dry) override {
         alignas(16) uint8_t setup[kSetupBlock];
         equip_setup_block(a_, player_, dry, setup);  // as the game's equipment_actions sets it up (equip.cpp)
-        return g_open(tx_, setup);
+        return g_open(tx_, setup, &last_call_err_);
     }
     bool equip(uint64_t source, uint8_t slot, uint8_t* error) override { return g_equip(tx_, source, slot, false, error, &last_call_err_); }
     bool unequip(uint64_t equipped, uint8_t slot, uint8_t* error) override { return g_equip(tx_, equipped, slot, true, error, &last_call_err_); }
@@ -282,7 +332,7 @@ public:
     }
     bool guards(bool* would) override { return g_guards(tx_, would); }
     bool force_guard_bit() override { return g_set_bit(tx_); }
-    bool commit() override { return g_tx(tx_, 0); }
+    bool commit() override { return g_tx(tx_, 0, &last_call_err_); }
     bool rollback() override { return g_tx(tx_, 1); }
     bool free_arrays() override { return g_tx(tx_, 2); }
     bool full(const SetModel& m, std::vector<uint8_t>* out) override {
@@ -319,7 +369,8 @@ private:
 
 uint8_t slot_type_of_item(uint32_t item, void* registry) {
     // ItemInfo +0x104 EquipmentSlotType, through the program's item registry (equip.cpp reads it the same way)
-    const auto* info = static_cast<const uint8_t*>(E.item_find(item, registry));
+    const auto fr = gf::content::itemRegistryFind::call(items_owner(), item, registry);
+    const auto* info = fr.ok() ? static_cast<const uint8_t*>(fr.value) : nullptr;
     return info ? info[0x104] : 0;
 }
 

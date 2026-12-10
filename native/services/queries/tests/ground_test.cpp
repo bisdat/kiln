@@ -24,6 +24,7 @@ static int g_checks = 0;
 
 #include "../ground.cpp"
 #include "../../../plugins/emf/tests/fake_game_types.h"
+#include "services/game_functions_core.h"
 
 // ---- the service's shared globals and the game's leaves, faked --------------------------------------------------------
 namespace kq {
@@ -55,27 +56,6 @@ static int fog_calls = 0;
 static bool fog_fault = false, fog_loaded = true;
 static const void* fog_query_seen = nullptr;
 static int64_t fog_position[3] = {};
-bool seh_fog(uintptr_t fn, void* answer, const void* query, const int64_t* position, unsigned long* code) {
-    ++fog_calls;
-    CHECK(fn == 0x610000);
-    CHECK((reinterpret_cast<uintptr_t>(answer) & 15) == 0 && (reinterpret_cast<uintptr_t>(position) & 15) == 0);
-    if (fog_fault) {
-        *code = 0xc0000005;
-        return false;
-    }
-    fog_query_seen = query;
-    std::memcpy(fog_position, position, sizeof fog_position);
-    auto* a = static_cast<unsigned char*>(answer);
-    std::memset(a, 0, 0x50);  // what the game writes: the byte at +0, a u32 at +4, 18 weights from +8
-    if (!fog_loaded) {
-        a[0] = 1;
-        return true;
-    }
-    float w[18];
-    for (int i = 0; i < 18; ++i) w[i] = static_cast<float>(i) / 100.0f;
-    std::memcpy(a + 8, w, sizeof w);
-    return true;
-}
 }  // namespace kq
 using namespace kq;
 
@@ -84,7 +64,8 @@ static KilnApi api{};
 static fake_game_types::Catalog catalog;
 static KilnTypesApi types{};
 static bool types_present = true;
-static KilnHooksApi hooks{};
+static std::unique_ptr<kiln::gate::GameFunctionsCore> g_gf;
+static std::vector<kiln::gate::functions::ScopedFake> g_fakes;
 static KilnCapsApi caps{};
 static KilnWorldApi world_api{};
 static bool tick = true, inside_program = false, null_server_world = false;
@@ -93,7 +74,7 @@ static std::map<std::string, uintptr_t> symbols;
 static std::map<std::string, int64_t> constants;
 static std::map<std::string, uintptr_t> singletons;
 static std::map<std::string, uint32_t> reported;  // capability row -> state
-static void* hook_fn = nullptr;
+static bool hook_installed = false;
 static uintptr_t hook_target = 0;
 static bool hook_refused = false;
 static int setter_calls = 0;
@@ -141,7 +122,7 @@ static void reset(bool bounds = true, bool shroud = true) {
                   {"FogVoxelMapping", m},
                   {"ecs::ServerProgressSystem", reinterpret_cast<uintptr_t>(progress_system)}};
     reported.clear();
-    hook_fn = nullptr;
+    hook_installed = false;
     hook_target = 0;
     hook_refused = false;
     setter_calls = 0;
@@ -164,6 +145,51 @@ static void reset(bool bounds = true, bool shroud = true) {
 }
 
 static void start() {
+    namespace gf = kiln::gate::functions;
+    g_fakes.clear();
+    gf::bind(nullptr);
+    g_gf.reset();
+    kiln::gate::GameFunctionsEnv env{};
+    env.side = KILN_SIDE_SERVER;
+    env.resolve_symbol = [](void*, std::string_view name, uintptr_t* out) -> bool {
+        const auto it = symbols.find(std::string(name));
+        if (it == symbols.end()) return false;
+        *out = it->second;
+        return true;
+    };
+    env.feature_on = [](void*, std::string_view cap) -> bool {
+        return features.count(std::string(cap)) != 0;
+    };
+    env.install_entry_hook = [](void*, uint32_t, uintptr_t target, uint32_t, uint32_t, bool, KilnTypedFn, void*, KilnHandle* out) -> KilnResult {
+        if (hook_refused) return KILN_ERR_UNAVAILABLE;
+        hook_target = target;
+        hook_installed = true;
+        *out = 41;
+        return KILN_OK;
+    };
+    g_gf = std::make_unique<kiln::gate::GameFunctionsCore>(env);
+    const auto* t = g_gf->table();
+    gf::bind(t);
+    g_fakes.push_back(gf::queries::resetBoundsSet::set_fake(t, [](void* manager, const void* source, void* a2, void* a3) -> void* {
+        return fake_setter(manager, source, a2, a3);
+    }));
+    g_fakes.push_back(gf::queries::fogSample::set_fake(t, [](void* answer, const void* query, const void* pos) -> KilnResult {
+        ++fog_calls;
+        CHECK((reinterpret_cast<uintptr_t>(answer) & 15) == 0 && (reinterpret_cast<uintptr_t>(pos) & 15) == 0);
+        if (fog_fault) return KILN_GF_ERR_FAULTED;
+        fog_query_seen = query;
+        std::memcpy(fog_position, pos, sizeof fog_position);
+        auto* a = static_cast<unsigned char*>(answer);
+        std::memset(a, 0, 0x50);  // what the game writes: the byte at +0, a u32 at +4, 18 weights from +8
+        if (!fog_loaded) {
+            a[0] = 1;
+            return KILN_OK;
+        }
+        float w[18];
+        for (int i = 0; i < 18; ++i) w[i] = static_cast<float>(i) / 100.0f;
+        std::memcpy(a + 8, w, sizeof w);
+        return KILN_OK;
+    }));
     types = fake_game_types::api(&catalog);
     ground_resolve();
     ground_ready();
@@ -201,20 +227,9 @@ static void setup_api() {
     api.service = [](KilnStr n, uint32_t) -> const void* {
         const std::string s(n.ptr, n.len);
         if (s == KILN_TYPES_SERVICE) return types_present ? &types : nullptr;
-        if (s == KILN_HOOKS_SERVICE) return &hooks;
+        if (s == KILN_GATE_FUNCTIONS_SERVICE) return g_gf ? g_gf->table() : nullptr;
         return nullptr;
     };
-    hooks.header = {sizeof hooks, 2};
-    hooks.raw_detour = [](KilnOwner, uintptr_t target, const KilnHookOrder*, void* fn, void** original, KilnHandle* out) -> KilnResult {
-        if (hook_refused) return KILN_ERR_UNAVAILABLE;
-        hook_target = target;
-        hook_fn = fn;
-        *original = reinterpret_cast<void*>(&fake_setter);
-        *out = 41;
-        return KILN_OK;
-    };
-    hooks.revoke = [](KilnHandle) -> KilnResult { return KILN_OK; };
-    hooks.caller = [](KilnHandle) -> uintptr_t { return 0; };
     caps.header = {sizeof caps, KILN_CAPS_VERSION};
     caps.report = [](KilnOwner, KilnStr name, uint32_t state, uint32_t reason, KilnStr) -> KilnResult {
         CHECK(reason == KILN_CAP_REASON_FAULTED);
@@ -228,8 +243,9 @@ static void setup_api() {
     g_world = &world_api;
 }
 
-using Setter = void* (*)(void*, const void*, void*, void*);
-static void game_sets(const Source& s) { reinterpret_cast<Setter>(hook_fn)(reinterpret_cast<void*>(0x5000), &s, nullptr, nullptr); }
+static void game_sets(const Source& s) {
+    (void)kiln::gate::functions::queries::resetBoundsSet::invoke_for_test(reinterpret_cast<void*>(0x5000), &s, nullptr, nullptr);
+}
 
 static KilnQueryPlayableBounds bounds(KilnResult want) {
     KilnQueryPlayableBounds b{};
@@ -304,7 +320,7 @@ static void bounds_service() {
     reset();
     start();
     // the setter is hooked at its symbol (an observer); before the game set its box nothing is known
-    CHECK(hook_target == 0x600000 && hook_fn);
+    CHECK(hook_target == 0x600000 && hook_installed);
     auto b = bounds(KILN_OK);
     CHECK(!b.ok && reason(b.reason) == "NotSet" && b.sets == 0);
     // the game's set: its own setter runs once with its arguments, then box 0 is copied from the source
@@ -350,34 +366,34 @@ static void bounds_service() {
     reset();
     constants["queries/bounds.world_min"] = 16;
     start();
-    CHECK(!hook_fn && reported_off("queries.playable_bounds"));
+    CHECK(!hook_installed && reported_off("queries.playable_bounds"));
     bounds(KILN_ERR_UNAVAILABLE);
     // kiln.types without the type, or without kiln.types at all
     reset();
     catalog.drop("keen::SceneResetPlayersOutOfBounds");
     start();
-    CHECK(!hook_fn && reported_off("queries.playable_bounds"));
+    CHECK(!hook_installed && reported_off("queries.playable_bounds"));
     reset();
     types_present = false;
     start();
-    CHECK(!hook_fn && reported_off("queries.playable_bounds"));
+    CHECK(!hook_installed && reported_off("queries.playable_bounds"));
     // the feature, the symbol or a capture missing: off from the start (sigdb reports a missing feature itself; if
     // sigdb said the feature is on while a symbol or capture check failed, ground_ready reports it faulted)
     reset(false, true);
     start();
-    CHECK(!hook_fn && !reported.count("queries.playable_bounds"));
+    CHECK(!hook_installed && !reported.count("queries.playable_bounds"));
     bounds(KILN_ERR_UNAVAILABLE);
     reset();
     symbols.erase("queries/ResetBoundsSet");
     start();
-    CHECK(!hook_fn && reported_off("queries.playable_bounds"));
+    CHECK(!hook_installed && reported_off("queries.playable_bounds"));
     bounds(KILN_ERR_UNAVAILABLE);
     reset();
     constants.erase("queries/bounds.world_max");
     start();
-    CHECK(!hook_fn && reported_off("queries.playable_bounds"));
+    CHECK(!hook_installed && reported_off("queries.playable_bounds"));
     bounds(KILN_ERR_UNAVAILABLE);
-    // kiln.hooks refuses the hook: off, said
+    // kiln.gate.functions refuses the hook: off, said
     reset();
     hook_refused = true;
     start();
@@ -496,14 +512,14 @@ static void shroud_service() {
     bounds(KILN_ERR_UNAVAILABLE);
 }
 
-// kiln::RawHook states live for the process by design (kiln_hook.hpp); this fixture installs synthetic hooks.
-extern "C" const char* __lsan_default_suppressions() { return "leak:kiln::RawHook::install\n"; }
-
 int main() {
     setup_api();
     core();
     bounds_service();
     shroud_service();
+    g_fakes.clear();
+    kiln::gate::functions::bind(nullptr);
+    g_gf.reset();
     std::printf("queries ground (G2): %d checks passed\n", g_checks);
     return 0;
 }

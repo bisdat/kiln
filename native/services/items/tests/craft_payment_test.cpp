@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The actual RecipePaid adapter on fake server transactions. No game, no live world.
+#include "gf_test_shim.h"
 #include "../stations.cpp"
 #include "station_layout_fixture.h"
 #include <cstdarg>
@@ -106,8 +107,21 @@ int main() {
     int checks=0,failed=0;
 #define CHECK(x) do {++checks;if(!(x)){++failed;std::printf("FAIL %d %s\n",__LINE__,#x);}}while(0)
     KilnApi api{}; api.session=&session;api.on_tick_thread=&tick_thread;api.singleton=&singleton;api.service=&service; g_api=&api;
-    G.read=G.craft_ok=G.registered_ok=G.outputs_ok=true;G.base_at=&base_at;G.base_stock=&base_stock;G.pay=&pay;G.recipe_paid=0x1234;
-    E.get_component=&component;H_FACTORY=99;
+    gf_test_shim::reset();
+    auto fk_base_at = gf::stations::baseAtPosition::set_fake([](void* h, void* b, const void* p) -> void* {
+        return base_at(static_cast<BaseHit*>(h), b, static_cast<const float*>(p));
+    });
+    auto fk_base_stock = gf::stations::baseStockForPlayer::set_fake([](void* e, void* s, uint64_t a, uint64_t b, void* c, uint32_t d) {
+        base_stock(static_cast<StockErr*>(e), static_cast<StockLists*>(s), a, b, c, d);
+    });
+    auto fk_pay = gf::gems::payMaterial::set_fake([](void* o, void* t, uint32_t e, uint32_t it, uint32_t n) -> void* {
+        return pay(static_cast<PayOut*>(o), t, e, it, n);
+    });
+    auto fk_comp = gf::world::getComponent::set_fake([](void* o, void* w, uint32_t h, uint32_t e) -> void* {
+        return component(static_cast<PtrSize*>(o), reinterpret_cast<uintptr_t>(w), h, e);
+    });
+    G.read=G.craft_ok=G.registered_ok=G.outputs_ok=true;G.recipe_paid=0x1234;
+    H_FACTORY=99;
     uint8_t infos[0xa0*2]={};wr(infos,0,uint32_t{1});infos[0x9d]=2;
     uint8_t bases[0x400]={};wr(bases,0x10,infos);g_srv_bases.store(bases);fixture::bases=bases;
     uint8_t tx[0x100]={};wr(tx,0x70,bases);fixture::expected_tx=tx;

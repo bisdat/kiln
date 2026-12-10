@@ -21,9 +21,11 @@
 
 #include "../stamps.cpp"
 #include "../instances.cpp"
+#include "gf_test_shim.h"
 
 namespace kitems {
 Engine E;
+KilnOwner items_owner() { return 10; }
 void gate_features() {}
 void items_log(int level, const char* fmt, ...) {
     char b[512];
@@ -88,9 +90,20 @@ bool fake_list(std::vector<KilnEntity>* out) {
     return true;
 }
 
+kiln::gate::functions::ScopedFake g_fake_get_component;
+kiln::gate::functions::ScopedFake g_fake_attr_find;
+
 void setup_engine() {
-    E.get_component = &fake_get_component;
-    E.attr_find = &fake_attr_find;
+    namespace gf = kiln::gate::functions;
+    gf_test_shim::reset();
+    g_fake_get_component = gf::world::getComponent::set_fake(
+        [](void* out, void* world, uint32_t hash, uint32_t entity) -> void* {
+            return fake_get_component(static_cast<PtrSize*>(out), reinterpret_cast<uintptr_t>(world), hash, entity);
+        });
+    g_fake_attr_find = gf::items::attrFind::set_fake(
+        [](void* out, uint32_t attr, void* registry) -> void* {
+            return fake_attr_find(static_cast<AttrRef*>(out), attr, registry);
+        });
     E.setup_initialized = 0x53;
     E.world_storage = 0;
     E.storage_next_id = 0x498;

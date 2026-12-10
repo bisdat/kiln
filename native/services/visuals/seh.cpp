@@ -33,29 +33,4 @@ __declspec(noinline) bool copy_out(uintptr_t addr, const void* src, size_t n) {
     }
 }
 
-__declspec(noinline) bool current_entity_id(CurrentEntityIdFn fn, const void* ctx, uint32_t* out_id) {
-    if (!fn || reinterpret_cast<uintptr_t>(ctx) < kMinUserAddr || !out_id) return false;
-    __try {
-        uint32_t id = 0;
-        fn(ctx, &id);
-        *out_id = id;
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        *out_id = 0;
-        return false;
-    }
-}
-
-__declspec(noinline) bool item_registry_find(ItemRegistryFindFn fn, uint32_t item_id, const void* registry, const void** out_info) {
-    if (!fn || reinterpret_cast<uintptr_t>(registry) < kMinUserAddr || !out_info || item_id == 0) return false;
-    __try {
-        const void* found = fn(item_id, registry);
-        *out_info = found;
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        *out_info = nullptr;
-        return false;
-    }
-}
-
 } // namespace kvis::seh

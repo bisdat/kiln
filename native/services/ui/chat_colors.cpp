@@ -2,6 +2,7 @@
 // gate: binder localRender (kiln.ui's own drawing and the game client's window, UI, render and upscaler memory it
 // hooks or reads: the client-owned kind localRender, schema/registry/localRender.json (outlines, the overlay, Kiln's
 // menu lines; nothing of it reaches another player); DESIGN 8.1 G15)
+// gate: raw-function resolves non-function code/rdata anchors chatui/MarkupCloseFound, chatui/NameStyleSelf, chatui/NameStyleOther via api->symbol; all 3 mid-hooks use kiln::gate::functions
 // kiln.ui's chat colours (GitHub #44 phase 5, owner OK 12-02; out/chat-design/DESIGN.md 6; sigdb client.d/chatui-colors.json;
 // the rules and the pure parts: chat_colors.h). Three mid hooks, each acting only for Kiln's own names and passing
 // everything else through untouched:
@@ -35,7 +36,7 @@
 #include "chat_colors_api.h"
 #include "chat_rich_cache.h"
 #include "chat_setting.h"
-#include "kiln_hook.hpp"
+#include "game_functions/chat.g.h"
 #include "ui.h"
 
 namespace kui {
@@ -65,7 +66,21 @@ const GameMem kMem;
 
 cc::Layout L;
 cc::Sheet g_sheet;
-kiln::MidHook2 g_open_hook, g_close_hook, g_name_hook;
+struct ChatColorsSubs {
+    kiln::gate::functions::Subscription open;
+    kiln::gate::functions::Subscription close;
+    kiln::gate::functions::Subscription name;
+};
+ChatColorsSubs& colors_subs() {
+    static auto* s = new ChatColorsSubs;  // never destroyed: static dtors must not call into kiln-core at process exit
+    return *s;
+}
+const KilnGateFunctionsApi* colors_gf_api() noexcept {
+    if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
+        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+    }
+    return kiln::gate::functions::bound();
+}
 std::atomic<bool> g_markup_live{false}, g_names_live{false};
 std::atomic<uint32_t> g_changes{0};
 std::atomic<bool> g_said_open{false}, g_said_close{false}, g_said_name{false};
@@ -159,40 +174,41 @@ bool guard_before() {
 }
 
 // ---- the three mid hooks ----
-void on_open_miss(KilnRegisters& r) {
+void on_open_miss(kiln::gate::functions::chat::markupParser::tap_tagMiss::ModifyEvent& ev) {
     if (!g_markup_live.load(std::memory_order_relaxed)) return;
     const cc::Aliases* a = g_aliases.load(std::memory_order_acquire);
     if (!a) return;
-    uintptr_t rax = r.rax, rbx = r.rbx;
-    switch (cc::open_miss(kMem, L, *a, r.rbp, &rax, &rbx)) {
+    uintptr_t rax = reinterpret_cast<uintptr_t>(ev.resolvedView);
+    uintptr_t rbx = static_cast<uintptr_t>(ev.tagNameLen);
+    switch (cc::open_miss(kMem, L, *a, reinterpret_cast<uintptr_t>(ev.frameBase), &rax, &rbx)) {
         case cc::Act::pass: return;
         case cc::Act::frame: return markup_off("the markup's tag parser is not as this build's sigdb says (alias miss)");
         case cc::Act::fault: return markup_off("reading the markup's tag name faulted");
         case cc::Act::done: break;
     }
     if (!guard_before()) return;
-    r.rax = rax;
-    r.rbx = rbx;
+    ev.resolvedView = reinterpret_cast<void*>(rax);
+    ev.tagNameLen = static_cast<uint64_t>(rbx);
     if (!g_said_open.exchange(true)) logf(KILN_LOG_INFO, "ui: chat colours: the first extra colour tag resolved");
 }
 
-void on_close_miss(KilnRegisters& r) {
+void on_close_miss(kiln::gate::functions::chat::markupParser::tap_closeMiss::ModifyEvent& ev) {
     if (!g_markup_live.load(std::memory_order_relaxed)) return;
     const cc::Aliases* a = g_aliases.load(std::memory_order_acquire);
     if (!a) return;
-    uintptr_t rip = r.rip;
-    switch (cc::close_miss(kMem, L, *a, r.rbp, &rip)) {
+    uintptr_t rip = static_cast<uintptr_t>(ev.curIp);
+    switch (cc::close_miss(kMem, L, *a, reinterpret_cast<uintptr_t>(ev.frameBase), &rip)) {
         case cc::Act::pass: return;
         case cc::Act::frame:
         case cc::Act::fault: return markup_off("reading the markup's closing tag name faulted");
         case cc::Act::done: break;
     }
     if (!guard_before()) return;
-    r.rip = rip;
+    ev.curIp = static_cast<uint64_t>(rip);
     if (!g_said_close.exchange(true)) logf(KILN_LOG_INFO, "ui: chat colours: the first extra colour closing tag resolved");
 }
 
-void on_name_style(KilnRegisters& r) {
+void on_name_style(const kiln::gate::functions::chat::lineRender::tap_nameStyleReturn::Event& ev) {
     if (!g_names_live.load(std::memory_order_relaxed) || !chat_rich_live()) return;
     std::shared_ptr<const cc::NameMap> names;
     {
@@ -204,12 +220,14 @@ void on_name_style(KilnRegisters& r) {
     if (!v) return;
     // a write happens only for a speaker with a colour some style is near; the guard's marker goes first
     const bool extensions = g_markup_live.load(std::memory_order_relaxed);
+    const uintptr_t rbp = reinterpret_cast<uintptr_t>(ev.frameBase);
+    const uintptr_t rbx = reinterpret_cast<uintptr_t>(ev.chatLine);
     uint64_t account = 0;
-    if (!kMem.read(r.rbx + L.account, &account, sizeof account)) return names_off("reading the chat line's speaker faulted");
+    if (!kMem.read(rbx + L.account, &account, sizeof account)) return names_off("reading the chat line's speaker faulted");
     const auto it = account ? names->find(account) : names->end();
     if (it == names->end() || cc::name_style(*v, it->second, extensions) < 0) return;
     if (!guard_before()) return;
-    switch (cc::name_swap(kMem, L, r.rbp, r.rbx, *names, *v, extensions)) {
+    switch (cc::name_swap(kMem, L, rbp, rbx, *names, *v, extensions)) {
         case cc::Act::pass: return;
         case cc::Act::frame: return names_off("the chat line renderer's frame is not as this build's sigdb says (name style)");
         case cc::Act::fault: return names_off("writing the speaker name's style faulted");
@@ -220,35 +238,51 @@ void on_name_style(KilnRegisters& r) {
 
 bool install_markup(std::string* why) {
     if (!feat("chat.ui.colors")) return *why = "this game build lacks feature chat.ui.colors", false;
-    uintptr_t open = 0, close = 0, found = 0;
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = colors_gf_api();
+    uintptr_t found = 0;
     int64_t tag_name = 0, close_name = 0, count_at = 0, stride = 0;
-    if (!sym("chatui/MarkupTagMiss", &open) || !sym("chatui/MarkupCloseMiss", &close) || !sym("chatui/MarkupCloseFound", &found) ||
+    if (!gf::chat::markupParser::tap_tagMiss::is_resolved(gf_api) ||
+        !gf::chat::markupParser::tap_closeMiss::is_resolved(gf_api) || !sym("chatui/MarkupCloseFound", &found) ||
         !cst("chatui/markup.tag_name", &tag_name) || !cst("chatui/markup.close_name", &close_name) ||
         !cst("chatui/bundle.styles_count", &count_at) || !cst("chatui/style.size", &stride) ||
         !cc::layout_markup(tag_name, close_name, found, &L) || count_at < 4 || count_at > 64 || stride <= 0 || stride > 4096)
         return *why = "chat.ui.colors' layout is not usable on this build", false;
     g_sheet.count_at = static_cast<uint64_t>(count_at);
     g_sheet.stride = static_cast<uint64_t>(stride);
-    if (!g_close_hook.install_checked(g_api, g_owner, close, &on_close_miss, "chatui/MarkupCloseMiss"))
-        return *why = g_close_hook.error() ? g_close_hook.error() : "the closing tag's hook failed", false;
-    if (!g_open_hook.install_checked(g_api, g_owner, open, &on_open_miss, "chatui/MarkupTagMiss")) {
-        *why = g_open_hook.error() ? g_open_hook.error() : "the tag's hook failed";
-        g_close_hook.revoke();
+    auto close_sub = gf::chat::markupParser::tap_closeMiss::modify(
+        gf_api, g_owner, &on_close_miss, 0, KILN_GF_SUB_CHECKED, "chatui/MarkupCloseMiss");
+    if (!close_sub)
+        return *why = "the closing tag's hook failed (" + std::to_string(static_cast<int>(close_sub.status())) + ")", false;
+    auto open_sub = gf::chat::markupParser::tap_tagMiss::modify(
+        gf_api, g_owner, &on_open_miss, 0, KILN_GF_SUB_CHECKED, "chatui/MarkupTagMiss");
+    if (!open_sub) {
+        *why = "the tag's hook failed (" + std::to_string(static_cast<int>(open_sub.status())) + ")";
+        close_sub.reset();
         return false;
     }
+    auto& subs = colors_subs();
+    subs.close = std::move(close_sub);
+    subs.open = std::move(open_sub);
     return true;
 }
 
 bool install_names(std::string* why) {
     if (!feat("chat.ui.namecolor")) return *why = "this game build lacks feature chat.ui.namecolor", false;
-    uintptr_t site = 0, self = 0, other = 0;
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = colors_gf_api();
+    uintptr_t self = 0, other = 0;
     int64_t name_style = 0, name_style_len = 0, account = 0;
-    if (!sym("chatui/NameStyleReturn", &site) || !sym("chatui/NameStyleSelf", &self) || !sym("chatui/NameStyleOther", &other) ||
-        !cst("chatui/lr.name_style", &name_style) || !cst("chatui/lr.name_style_len", &name_style_len) ||
-        !cst("chatui/line.account", &account) || !cc::layout_names(name_style, name_style_len, account, self, other, &L))
+    if (!gf::chat::lineRender::tap_nameStyleReturn::is_resolved(gf_api) || !sym("chatui/NameStyleSelf", &self) ||
+        !sym("chatui/NameStyleOther", &other) || !cst("chatui/lr.name_style", &name_style) ||
+        !cst("chatui/lr.name_style_len", &name_style_len) || !cst("chatui/line.account", &account) ||
+        !cc::layout_names(name_style, name_style_len, account, self, other, &L))
         return *why = "chat.ui.namecolor's layout is not usable on this build", false;
-    if (!g_name_hook.install_checked(g_api, g_owner, site, &on_name_style, "chatui/NameStyleReturn"))
-        return *why = g_name_hook.error() ? g_name_hook.error() : "its hook failed", false;
+    auto name_sub = gf::chat::lineRender::tap_nameStyleReturn::observe(
+        gf_api, g_owner, &on_name_style, 0, KILN_GF_SUB_CHECKED, "chatui/NameStyleReturn");
+    if (!name_sub)
+        return *why = "its hook failed (" + std::to_string(static_cast<int>(name_sub.status())) + ")", false;
+    colors_subs().name = std::move(name_sub);
     return true;
 }
 

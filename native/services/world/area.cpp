@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder worldState (kiln.world.area: owner-scoped leases that keep a far area loaded; three hooks add a lease's point to the game's own per-step lists, nothing else is written)
+// gate: raw-function resolves return-address anchor world/DespawnGatherReturn for caller classification
 // kiln.world.area (native/core/abi/services/kiln_world_area.h, since 0.2.0-dev.32.14): World.KeepAreaLoaded's native
 // side. The lease table and what the hooks do with a point are area_core.h (host-tested); here they meet the game:
 // the sigdb features world.keep_area.{relevance,creatures,cells} (sigdb/symbols/server.d/world-area.json) and kiln.types'
@@ -18,8 +19,8 @@
 #include <string>
 
 #include "area_core.h"
+#include "game_functions/world.g.h"
 #include "kiln_game_enum.hpp"
-#include "kiln_hook.hpp"
 #include "services/kiln_caps.h"
 #include "services/kiln_hooks.h"
 #include "services/kiln_world_area.h"
@@ -28,13 +29,11 @@
 namespace kw {
 namespace {
 
+namespace gf = kiln::gate::functions;
+
 using kw_area::Point;
 constexpr uint32_t kCells = KILN_WORLD_AREA_CELLS, kCreatures = KILN_WORLD_AREA_CREATURES, kRelevant = KILN_WORLD_AREA_RELEVANT;
 constexpr const char* kRow = "world.keep_area";
-
-using ObserversFn = void* (*)(void* block, uint8_t* storage, uint8_t simd);
-using GatherFn = uint64_t (*)(int64_t* list, void* query);
-using UnloadFn = uint64_t (*)(uint8_t* storage, uint8_t* cell);
 
 kw_area::Table g_table;
 kw_area::Published g_pub;
@@ -50,8 +49,7 @@ std::atomic<uint32_t> g_off{0};   // parts off for the process (a fault, a hook 
 std::atomic<const char*> g_off_why[3] = {};  // why (a constant text: hooks write it on the game's threads)
 std::atomic<uint32_t> g_hooked{0};
 std::atomic<bool> g_row_dirty{false};
-uintptr_t g_at_observers = 0, g_at_gather = 0, g_at_gather_ret = 0, g_at_unload = 0;
-kiln::RawHook g_observers, g_gather, g_unload;
+uintptr_t g_at_gather_ret = 0;
 
 std::atomic<uint64_t> g_slots_known{0}, g_slots_present{0};  // what the observer hook saw of the leases' player slots
 // What the observer hook saw of one world's player slots is not the next world's: a lease taken there before the next
@@ -158,7 +156,8 @@ void relevance_body(void* c) {
             ++x.set;
     }
 }
-void* hk_observers(void* block, uint8_t* storage, uint8_t simd) {
+void on_observers(gf::world::observerList::BeforeEvent& ev) {
+    auto* storage = static_cast<uint8_t*>(ev.storage);
     if (storage && !g_pub.empty() && !(g_off.load(std::memory_order_relaxed) & kRelevant) && is_server_storage(storage)) {
         Point pts[kw_area::kMaxLeases];
         uint32_t n = 0;
@@ -173,7 +172,6 @@ void* hk_observers(void* block, uint8_t* storage, uint8_t simd) {
             }
         }
     }
-    return g_observers.original<ObserversFn>()(block, storage, simd);
 }
 
 struct CreatureCtx {
@@ -197,14 +195,13 @@ void creature_body(void* c) {
             ++x.skipped;
     }
 }
-uint64_t hk_gather(int64_t* list, void* query) {
-    const uintptr_t from = g_gather.caller();  // before the original: valid only until then
-    const uint64_t result = g_gather.original<GatherFn>()(list, query);
-    if (!list || from != g_at_gather_ret || g_pub.empty() || (g_off.load(std::memory_order_relaxed) & kCreatures)) return result;
+void on_gather(gf::world::despawnGather::AfterEvent& ev) {
+    if (!ev.list || ev.caller() != g_at_gather_ret || g_pub.empty() || (g_off.load(std::memory_order_relaxed) & kCreatures))
+        return;
     Point pts[kw_area::kMaxLeases];
     uint32_t n = 0;
-    if (!g_pub.read(pts, &n) || !n) return result;
-    CreatureCtx c{reinterpret_cast<uint8_t*>(list), pts, n, 0, 0};
+    if (!g_pub.read(pts, &n) || !n) return;
+    CreatureCtx c{static_cast<uint8_t*>(ev.list), pts, n, 0, 0};
     unsigned long code = 0;
     if (!seh_call(&creature_body, &c, &code)) {
         fault(kCreatures, code);
@@ -212,7 +209,6 @@ uint64_t hk_gather(int64_t* list, void* query) {
         if (c.added) c_creatures.fetch_add(c.added, std::memory_order_relaxed);
         if (c.skipped) c_creatures_skipped.fetch_add(c.skipped, std::memory_order_relaxed);
     }
-    return result;
 }
 
 struct CellCtx {
@@ -234,7 +230,9 @@ void cell_body(void* c) {
     x.keep = kw_area::cell_corner(index, columns, size, &x0, &z0) && kw_area::keeps_cell(x.p, x.n, x0, z0, size);
 }
 // The game asks to unload a far cell every step; a cell a lease holds is refused ("did nothing") and asked for again.
-uint64_t hk_unload(uint8_t* storage, uint8_t* cell) {
+void on_unload(gf::world::sceneCellUnload::BeforeEvent& ev) {
+    auto* storage = static_cast<uint8_t*>(ev.storage);
+    auto* cell = static_cast<uint8_t*>(ev.cell);
     if (storage && cell && !g_pub.empty() && !(g_off.load(std::memory_order_relaxed) & kCells) && is_server_storage(storage)) {
         Point pts[kw_area::kMaxLeases];
         uint32_t n = 0;
@@ -245,39 +243,35 @@ uint64_t hk_unload(uint8_t* storage, uint8_t* cell) {
                 fault(kCells, code);
             } else if (c.keep) {
                 c_cells.fetch_add(1, std::memory_order_relaxed);
-                return 0;
+                ev.cancel(0);
             }
         }
     }
-    return g_unload.original<UnloadFn>()(storage, cell);
 }
 
 // The parts `want` asks for that are here and not hooked yet go in now (tick thread). A hook that does not go in turns
 // its part off.
 void hook_parts(uint32_t want) {
     want &= g_have & ~g_off.load() & ~g_hooked.load();
-    struct Site {
-        uint32_t part;
-        kiln::RawHook* hook;
-        uintptr_t at;
-        void* fn;
-        const char* label;
-    };
-    const Site sites[] = {
-        {kCells, &g_unload, g_at_unload, reinterpret_cast<void*>(&hk_unload), "world/SceneCellUnload"},
-        {kCreatures, &g_gather, g_at_gather, reinterpret_cast<void*>(&hk_gather), "world/DespawnGather"},
-        {kRelevant, &g_observers, g_at_observers, reinterpret_cast<void*>(&hk_observers), "world/ObserverList"},
-    };
-    for (const Site& s : sites) {
-        if (!(want & s.part)) continue;
-        if (s.hook->install(g_api, g_owner, s.at, s.fn, s.label)) {
-            g_hooked.fetch_or(s.part);
-            KW_I("world.keep_area.%s: %s hooked (the first lease asked for it)", part_name(s.part), s.label);
+    auto install = [](uint32_t part, const char* label, gf::Subscription sub) {
+        if (sub) {
+            sub.detach();
+            g_hooked.fetch_or(part);
+            KW_I("world.keep_area.%s: %s hooked (the first lease asked for it)", part_name(part), label);
         } else {
-            KW_E("world.keep_area.%s: %s: %s", part_name(s.part), s.label, s.hook->error() ? s.hook->error() : "not hooked");
-            part_off(s.part, "its hook did not go in (see kiln.log)", 0);
+            KW_E("world.keep_area.%s: %s: subscribe failed (%d)", part_name(part), label, static_cast<int>(sub.status()));
+            part_off(part, "its hook did not go in (see kiln.log)", 0);
         }
-    }
+    };
+    if (want & kCells)
+        install(kCells, "world/SceneCellUnload",
+                gf::world::sceneCellUnload::before(g_owner, &on_unload, 0, 0, "world/SceneCellUnload"));
+    if (want & kCreatures)
+        install(kCreatures, "world/DespawnGather",
+                gf::world::despawnGather::after(g_owner, &on_gather, 0, 0, "world/DespawnGather"));
+    if (want & kRelevant)
+        install(kRelevant, "world/ObserverList",
+                gf::world::observerList::before(g_owner, &on_observers, 0, 0, "world/ObserverList"));
     g_row_dirty.store(true, std::memory_order_release);
 }
 
@@ -408,7 +402,6 @@ void KILN_CALL owner_retiring(KilnOwner owner, void*) {
 void area_resolve() {
     // relevance: the observer list and its hot points and send states
     const bool rel = feature("world.keep_area.relevance");
-    g_at_observers = sym("world/ObserverList");
     g_lay.hot_x = cst("world/storage.hot_x");
     g_lay.hot_z = cst("world/storage.hot_z");
     g_lay.hot_set = cst("world/storage.hot_set");
@@ -420,27 +413,26 @@ void area_resolve() {
     g_lay.state_player = cst("world/send_state.player");
     g_lay.state_stride = cst("world/send_state.stride");
     g_lay.state_factor = cst("world/send_state.factor");
-    if (!rel || !g_at_observers) g_why[2] = "world.keep_area.relevance did not resolve on this game build";
+    if (!rel || !gf::world::observerList::is_resolved()) g_why[2] = "world.keep_area.relevance did not resolve on this game build";
     else if (!kw_area::relevance_layout_ok(g_lay)) g_why[2] = "the hot point or send state layout this build captured is not one Kiln can use";
     else g_have |= kRelevant;
     // creatures: the despawn check's player list (the transform's fields come from kiln.types at on_ready)
     const bool cre = feature("world.keep_area.creatures");
-    g_at_gather = sym("world/DespawnGather");
     g_at_gather_ret = sym("world/DespawnGatherReturn");
     g_lay.list_count = cst("world/gather_list.count");
     g_lay.list_capacity = cst("world/gather_list.capacity");
     g_lay.entry_stride = cst("world/gather_entry.stride");
     g_lay.entry_id = from_end(g_lay.entry_stride, cst("world/gather_entry.id_from_end"));
     g_lay.entry_transform = from_end(g_lay.entry_stride, cst("world/gather_entry.transform_from_end"));
-    if (!cre || !g_at_gather || !g_at_gather_ret) g_why[1] = "world.keep_area.creatures did not resolve on this game build";
+    if (!cre || !gf::world::despawnGather::is_resolved() || !g_at_gather_ret)
+        g_why[1] = "world.keep_area.creatures did not resolve on this game build";
     // cells: the unload request and the grid
     const bool cel = feature("world.keep_area.cells");
-    g_at_unload = sym("world/SceneCellUnload");
     g_lay.cell_grid = cst("world/storage.cell_grid");
     g_lay.grid_columns = cst("world/cell_grid.columns");
     g_lay.cell_index = cst("world/cell.index");
     g_lay.cell_size = cst("world/scene_cell.size");
-    if (!cel || !g_at_unload) g_why[0] = "world.keep_area.cells did not resolve on this game build";
+    if (!cel || !gf::world::sceneCellUnload::is_resolved()) g_why[0] = "world.keep_area.cells did not resolve on this game build";
     else if (!kw_area::cells_layout_ok(g_lay)) g_why[0] = "the scene cell layout this build captured is not one Kiln can use";
     else g_have |= kCells;
     if (L.world_storage < 0) {

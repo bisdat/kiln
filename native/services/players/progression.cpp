@@ -33,12 +33,16 @@
 #include "kiln_progression.h"
 #include "../skills/kiln_skills.h"
 #include "../assets/kiln_assets_internal.h"  // carry_now (KILN_ASSET_PUT_GAME_LAYOUT, 0.2.0-dev.32.14)
+#include "game_functions/gameplay.g.h"
+#include "game_functions/items.g.h"
+#include "game_functions/players.g.h"
+#include "game_functions/respec.g.h"
+#include "game_functions/skills.g.h"
 #include "progression.h"
 #include "progression_caches.h"
 #include "progression_plan.h"
 #include "progression_xp_tags.h"
 #include "knowledge_points.h"
-#include "kiln_hook.hpp"
 #include "progression_internal.h"
 #include "gate_players.h"  // the Gate's playerState binder (lane G8)
 #include "services/kiln_caps.h"
@@ -46,6 +50,7 @@
 
 namespace kiln::progression {
 namespace {
+namespace gf = kiln::gate::functions;
 
 const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
@@ -74,48 +79,27 @@ constexpr uint32_t fnv1a(std::string_view s, uint32_t h = 0x811c9dc5u) {
 constexpr uint32_t ecs_hash(std::string_view name) { return fnv1a(name, fnv1a("keen::ecs::")); }
 
 // ------------------------------------------------------------------------------------------------ the game ------
-using AttrFindFn = void* (*)(void* out16, uint32_t id, void* registry);
-using AttrRecomputeFn = void (*)(void* component, void* registry);
-using XpForLevelFn = uint32_t (*)(uint32_t level, void* balancing);
-using LevelCapFn = uint32_t (*)(void* balancing);
-using PerLevelFn = uint32_t (*)(void* balancing);
-using NodeByIdFn = uint8_t* (*)(uint32_t id, void* tree);
-using ReachableFn = bool (*)(uint32_t id, const void* ui_masks, void* tree);
-using NodeSetFn = bool (*)(uint32_t id, void* unlocked, bool unlock, void* tree);
-using UiRebuildFn = bool (*)(void* ui, const void* unlocked, void* tree);
-using ConnectedFn = bool (*)(const void* ui, void* tree);
-using PointsTotalFn = void* (*)(void* out12, void* knowledge, void* balancing, uint32_t level, uint32_t entity);
-using PointsSpentFn = int32_t (*)(const void* ui_masks, const void* ui_levels, void* tree);
-using KnowledgeIndexFn = uint64_t (*)(const void* block, const uint32_t* id);
-using PlayerContextFn = uint32_t (*)(uint32_t entity);
-using QueuePushFn = bool (*)(void* queue, const void* op16);
-using EmitFn = void* (*)(void* buffer, uint32_t hash, uint32_t size, uint16_t program);
-using JobProgramIdFn = uint16_t (*)(void* job);
-using JobBufferFn = void* (*)(void* job);
-using ProgramTimeFn = int64_t* (*)(void* ctx, int64_t* out);
-using FreeSkillsFn = bool (*)();
-
-struct Fns {
-    AttrFindFn attr_find = nullptr;
-    AttrRecomputeFn recompute = nullptr, recompute_need = nullptr;
-    XpForLevelFn xp_for_level = nullptr;
-    LevelCapFn level_cap = nullptr;
-    PerLevelFn per_level = nullptr;
-    NodeByIdFn node_by_id = nullptr;
-    ReachableFn reachable = nullptr;
-    NodeSetFn node_set = nullptr;
-    UiRebuildFn ui_rebuild = nullptr;
-    ConnectedFn connected = nullptr;
-    PointsTotalFn points_total = nullptr;
-    PointsSpentFn points_spent = nullptr;
-    KnowledgeIndexFn know_index = nullptr;
-    PlayerContextFn know_ctx = nullptr;
-    QueuePushFn know_push = nullptr;
-    EmitFn emit = nullptr;
-    JobProgramIdFn job_program = nullptr;
-    JobBufferFn job_buffer = nullptr;
-    ProgramTimeFn program_time = nullptr;
-    FreeSkillsFn free_skills = nullptr;  // respec/FreeSkills (optional): the world's free-skills flag, as the game reads it
+struct ResolvedFns {
+    bool attr_find = false;
+    bool recompute = false, recompute_need = false;
+    bool xp_for_level = false;
+    bool level_cap = false;
+    bool per_level = false;
+    bool node_by_id = false;
+    bool reachable = false;
+    bool node_set = false;
+    bool ui_rebuild = false;
+    bool connected = false;
+    bool points_total = false;
+    bool points_spent = false;
+    bool know_index = false;
+    bool know_ctx = false;
+    bool know_push = false;
+    bool emit = false;
+    bool job_program = false;
+    bool job_buffer = false;
+    bool program_time = false;
+    bool free_skills = false;  // respec.freeSkills (optional): the world's free-skills flag, as the game reads it
 } F;
 
 struct Layout {
@@ -192,9 +176,9 @@ bool g_memcpy(void* dst, const void* src, size_t n) {
 // The u32 storage word of attribute `id` in an attribute component, or nullptr.
 uint32_t* attr_slot(void* comp, uint32_t id, void* reg) {
     if (!comp || !reg || !F.attr_find) return nullptr;
+    alignas(8) uint8_t out[16] = {};
+    if (!gf::items::attrFind::call(g_owner, out, id, reg).ok()) return nullptr;
     __try {
-        alignas(8) uint8_t out[16] = {};
-        F.attr_find(out, id, reg);
         if (out[0] != 0) return nullptr;
         const uint8_t* info = *reinterpret_cast<uint8_t* const*>(out + 8);
         auto* c = static_cast<uint8_t*>(comp);
@@ -208,104 +192,83 @@ uint32_t* attr_slot(void* comp, uint32_t id, void* reg) {
     }
 }
 
-bool g_recompute(AttrRecomputeFn fn, void* comp, void* reg) {
-    if (!fn) return false;
-    __try {
-        fn(comp, reg);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+bool g_recompute_u32(void* comp, void* reg) {
+    return F.recompute && gf::items::attrChangedU32::call(g_owner, comp, reg).ok();
+}
+
+bool g_recompute_need(void* comp, void* reg) {
+    return F.recompute_need && gf::items::attrChanged::call(g_owner, comp, reg).ok();
 }
 
 bool g_xp_for_level(uint32_t level, void* bal, uint32_t* out) {
-    __try {
-        *out = F.xp_for_level(level, bal);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    const auto r = gf::players::xpForLevel::call(g_owner, level, bal);
+    if (!r.ok()) return false;
+    *out = r.value;
+    return true;
 }
 
-bool g_u32_of(LevelCapFn fn, void* bal, uint32_t* out) {
-    __try {
-        *out = fn(bal);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+bool g_level_cap(void* bal, uint32_t* out) {
+    const auto r = gf::players::levelCap::call(g_owner, bal);
+    if (!r.ok()) return false;
+    *out = r.value;
+    return true;
+}
+
+bool g_per_level(void* bal, uint32_t* out) {
+    const auto r = gf::players::skillPointsPerLevel::call(g_owner, bal);
+    if (!r.ok()) return false;
+    *out = r.value;
+    return true;
 }
 
 uint8_t* g_node(uint32_t id, void* tree) {
     if (!F.node_by_id || !tree) return nullptr;
-    __try {
-        return F.node_by_id(id, tree);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return nullptr;
-    }
+    const auto r = gf::skills::nodeById::call(g_owner, id, tree);
+    return r.ok() ? static_cast<uint8_t*>(r.value) : nullptr;
 }
 
 // result: 0 false, 1 true, -1 fault
 int g_reachable(uint32_t id, const void* ui, void* tree) {
-    __try {
-        return F.reachable(id, ui, tree) ? 1 : 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return -1;
-    }
+    const auto r = gf::skills::reachable::call(g_owner, id, const_cast<void*>(ui), tree);
+    return r.ok() ? (r.value ? 1 : 0) : -1;
 }
 int g_node_set(uint32_t id, void* unlocked, bool unlock, void* tree) {
-    __try {
-        return F.node_set(id, unlocked, unlock, tree) ? 1 : 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return -1;
-    }
+    const auto r = gf::skills::nodeSet::call(g_owner, id, unlocked, unlock, tree);
+    return r.ok() ? (r.value ? 1 : 0) : -1;
 }
 int g_ui_rebuild(void* ui, const void* unlocked, void* tree) {
-    __try {
-        return F.ui_rebuild(ui, unlocked, tree) ? 1 : 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return -1;
-    }
+    const auto r = gf::skills::uiRebuild::call(g_owner, ui, const_cast<void*>(unlocked), tree);
+    return r.ok() ? (r.value ? 1 : 0) : -1;
 }
 int g_connected(const void* ui, void* tree) {
-    __try {
-        return F.connected(ui, tree) ? 1 : 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return -1;
-    }
+    const auto r = gf::skills::treeConnected::call(g_owner, const_cast<void*>(ui), tree);
+    return r.ok() ? (r.value ? 1 : 0) : -1;
 }
 // -1 fault, -2 the game answered an error
 int64_t g_points_total(void* know, void* bal, uint32_t level, uint32_t entity) {
-    __try {
-        alignas(8) uint8_t out[16] = {};
-        F.points_total(out, know, bal, level, entity);
-        if (out[0] != 0) return -2;
-        return *reinterpret_cast<const uint32_t*>(out + 8);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return -1;
-    }
+    alignas(8) uint8_t out[16] = {};
+    if (!gf::players::skillPointsTotal::call(g_owner, out, know, bal, level, entity).ok()) return -1;
+    if (out[0] != 0) return -2;
+    return *reinterpret_cast<const uint32_t*>(out + 8);
 }
-// The world's free-skills flag through the game's own function (respec/FreeSkills): 1 on, 0 off, -1 not read (it did not
+// The world's free-skills flag through the game's own function (respec.freeSkills): 1 on, 0 off, -1 not read (it did not
 // resolve on this build, or faulted).
 int g_free_skills() {
     if (!F.free_skills) return -1;
-    __try {
-        return F.free_skills() ? 1 : 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return -1;
-    }
+    const auto r = gf::respec::freeSkills::call(g_owner);
+    return r.ok() ? (r.value ? 1 : 0) : -1;
 }
 int64_t g_points_spent(const void* ui, void* tree) {
-    __try {
-        return F.points_spent(ui, static_cast<const uint8_t*>(ui) + kUi_Levels, tree);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return -1;
-    }
+    const auto r = gf::skills::pointsSpent::call(
+        g_owner, const_cast<void*>(ui), const_cast<uint8_t*>(static_cast<const uint8_t*>(ui) + kUi_Levels), tree);
+    return r.ok() ? r.value : -1;
 }
 // 1 owned, 0 not owned, -1 fault / no block
 int g_know_owned(const uint8_t* block, uint32_t id) {
+    const auto idx_r = gf::players::knowledgeIndex::call(g_owner, const_cast<uint8_t*>(block), &id);
+    if (!idx_r.ok()) return -1;
     __try {
-        const uint64_t i = F.know_index(block, &id);
+        const uint64_t i = idx_r.value;
         const uint64_t cap = *reinterpret_cast<const uint64_t*>(block + L.know_cap);
         if (i >= cap) return 0;
         const uint64_t* values = *reinterpret_cast<uint64_t* const*>(block + L.know_values);
@@ -315,33 +278,31 @@ int g_know_owned(const uint8_t* block, uint32_t id) {
     }
 }
 bool g_know_push(void* queue, uint32_t id, uint32_t entity) {
-    __try {
-        alignas(8) uint8_t op[16] = {};
-        std::memcpy(op, &id, 4);  // KnowledgeUnlockOperation {id, type Bool (0), value 1} + the player's context
-        const uint32_t value = 1;
-        std::memcpy(op + 8, &value, 4);
-        const uint32_t ctx = F.know_ctx(entity);
-        std::memcpy(op + 12, &ctx, 4);
-        return F.know_push(queue, op);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    const auto ctx_r = gf::players::knowledgePlayerContext::call(g_owner, entity);
+    if (!ctx_r.ok()) return false;
+    alignas(8) uint8_t op[16] = {};
+    std::memcpy(op, &id, 4);  // KnowledgeUnlockOperation {id, type Bool (0), value 1} + the player's context
+    const uint32_t value = 1;
+    std::memcpy(op + 8, &value, 4);
+    const uint32_t ctx = ctx_r.value;
+    std::memcpy(op + 12, &ctx, 4);
+    const auto push_r = gf::players::knowledgeQueuePush::call(g_owner, queue, op);
+    return push_r.ok() && push_r.value;
 }
 void* g_emit(void* job, uint32_t hash, uint32_t size) {
-    __try {
-        void* buf = F.job_buffer(job);
-        const uint16_t pid = F.job_program(job);
-        return F.emit(buf, hash, size, pid);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return nullptr;
-    }
+    const auto buf_r = gf::gameplay::jobEventBuffer::call(g_owner, job);
+    const auto pid_r = gf::gameplay::jobProgramId::call(g_owner, job);
+    if (!buf_r.ok() || !pid_r.ok()) return nullptr;
+    const auto r = gf::gameplay::emitEvent::call(g_owner, buf_r.value, hash, size, pid_r.value);
+    return r.ok() ? r.value : nullptr;
 }
 int64_t g_time(void* ctx) {
     if (!F.program_time) return 0;
+    int64_t t = 0;
+    const auto r = gf::gameplay::programTime::call(g_owner, ctx, &t);
+    if (!r.ok()) return 0;
     __try {
-        int64_t t = 0;
-        const int64_t* r = F.program_time(ctx, &t);
-        return r ? *r : t;
+        return r.value ? *static_cast<const int64_t*>(r.value) : t;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
     }
@@ -349,13 +310,6 @@ int64_t g_time(void* ctx) {
 
 // ------------------------------------------------------------------------------------------------ setup ---------
 bool constant(const char* name, int64_t* out) { return g_api->constant(kstr(name), out) == KILN_OK; }
-template <class T>
-bool sym(const char* name, T* out) {
-    uintptr_t a = 0;
-    if (g_api->symbol(kstr(name), &a) != KILN_OK || !a) return false;
-    *out = reinterpret_cast<T>(a);
-    return true;
-}
 
 // The player's knowledge block (the layout of the game's KnowledgePoints sum), or nullptr.
 const uint8_t* know_block(void* knowledge, KilnEntity entity) {
@@ -381,7 +335,23 @@ const uint8_t* know_block(void* knowledge, KilnEntity entity) {
 // kiln.types has no map of the resource's type, kiln.assets carries only declared ranges. A copy kiln.assets does not carry:
 // nothing happens.
 struct KnowledgePointsResult { uint8_t error, padding[3]; uint32_t reserved, value; };
-RawHook g_knowledge_hook;
+// Process-resident subscription handle with a trivial destructor: explicit reset() unsubscribes on re-init/tests,
+// while DLL_PROCESS_DETACH never calls back into kiln-core under the loader lock.
+struct ManualSub {
+    const KilnGateFunctionsApi* api = nullptr;
+    KilnHandle handle = 0;
+    void assign(const KilnGateFunctionsApi* a, gf::Subscription&& s) noexcept {
+        reset();
+        if (s.ok()) { api = a; handle = s.detach(); }
+    }
+    void reset() noexcept {
+        if (api && handle && api->unsubscribe) api->unsubscribe(handle);
+        api = nullptr;
+        handle = 0;
+    }
+    explicit operator bool() const noexcept { return handle != 0; }
+};
+ManualSub g_knowledge_hook;
 int64_t g_reward_amount = -1, g_reward_stride = -1;
 std::atomic<const KilnAssetsInternalApi*> g_assets_internal{nullptr};
 std::atomic<const uint8_t*> g_rewards_declared{nullptr};  // the copy whose reward amounts were declared scalars last
@@ -430,8 +400,10 @@ void* hk_knowledge_points(KnowledgePointsResult* out, const uint8_t* sys, const 
             for (uint32_t i = 0; i < count; ++i) {
                 const auto* reward = rewards + size_t{i} * g_reward_stride;
                 const auto* id = reinterpret_cast<const uint32_t*>(reward);
-                const uint64_t index = F.know_index(block, id);
-                if (index < cap && static_cast<uint32_t>(values[index])) sum += reward[g_reward_amount];
+                const auto idx_r = gf::players::knowledgeIndex::call(
+                    g_owner, const_cast<uint8_t*>(block), const_cast<uint32_t*>(id));
+                if (idx_r.ok() && idx_r.value < cap && static_cast<uint32_t>(values[idx_r.value]))
+                    sum += reward[g_reward_amount];
             }
         }
         out->value = sum;
@@ -465,7 +437,7 @@ void setup_world() {
         return;
     }
     uint32_t cap = 0, per = 0, need1 = 0;
-    if (g_level_ok && (!g_u32_of(F.level_cap, g_w.balancing, &cap) || cap == 0 || cap > 1000 ||
+    if (g_level_ok && (!g_level_cap(g_w.balancing, &cap) || cap == 0 || cap > 1000 ||
                        !g_xp_for_level(1, g_w.balancing, &need1) || need1 == 0)) {
         set_reason("the level cap / experience table did not read (cap %u, need(1) %u)", cap, need1);
         g_level_ok = false;
@@ -517,7 +489,7 @@ void setup_world() {
             g_skills_ok = false;
             tree.clear();
         }
-        if (g_skills_ok && !g_u32_of(F.per_level, g_w.balancing, &per)) {
+        if (g_skills_ok && !g_per_level(g_w.balancing, &per)) {
             set_reason("skill points per level did not read");
             g_skills_ok = false;
         }
@@ -839,10 +811,10 @@ void apply_level(Pending& q, const Comps& c, const Ctx& x) {
     }
     // as AdminSetCharacterLevel: level, granted 0, experience 0; needed as player_level sets it for a level reached
     // by playing (the admin command itself sets the next level's value)
-    bool ok = set_attr(c.level, L.attr_level, x.reg, level) && g_recompute(F.recompute, c.level, x.reg);
+    bool ok = set_attr(c.level, L.attr_level, x.reg, level) && g_recompute_u32(c.level, x.reg);
     ok = ok && set_attr(c.exp, L.attr_pending, x.reg, 0) && set_attr(c.exp, L.attr_xp, x.reg, 0) &&
-         g_recompute(F.recompute, c.exp, x.reg);
-    ok = ok && set_attr(c.exp, L.attr_need, x.reg, need) && g_recompute(F.recompute_need, c.exp, x.reg);
+         g_recompute_u32(c.exp, x.reg);
+    ok = ok && set_attr(c.exp, L.attr_need, x.reg, need) && g_recompute_need(c.exp, x.reg);
     if (!ok) {
         r.status = KILN_ERR_INTERNAL;
         set_res_reason(r, "an attribute write failed");
@@ -856,7 +828,7 @@ void apply_experience(Pending& q, const Comps& c, const Ctx& x, KilnProgramCtx* 
                       KilnEntity e) {
     KilnProgressionResult& r = q.res;
     if (q.req.op == KILN_PROG_OP_SET_EXPERIENCE) {
-        if (!set_attr(c.exp, L.attr_xp, x.reg, q.req.value) || !g_recompute(F.recompute, c.exp, x.reg)) {
+        if (!set_attr(c.exp, L.attr_xp, x.reg, q.req.value) || !g_recompute_u32(c.exp, x.reg)) {
             r.status = KILN_ERR_INTERNAL;
             set_res_reason(r, "an attribute write failed");
             return;
@@ -879,7 +851,7 @@ void apply_experience(Pending& q, const Comps& c, const Ctx& x, KilnProgramCtx* 
     const uint64_t sum = static_cast<uint64_t>(old) + q.req.value;
     const uint32_t v = sum > 0x7fffffffu ? 0x7fffffffu : static_cast<uint32_t>(sum);
     // as the game's quest/item-set rewards: granted += amount, the formulas re-run, XPGainedEvent
-    if (!g_memcpy(pend, &v, 4) || !g_recompute(F.recompute, c.exp, x.reg)) {
+    if (!g_memcpy(pend, &v, 4) || !g_recompute_u32(c.exp, x.reg)) {
         r.status = KILN_ERR_INTERNAL;
         set_res_reason(r, "an attribute write failed");
         return;
@@ -1168,13 +1140,13 @@ struct GameRefreshOps {
     void* bal;
     bool (*mark)(void* ctx, bool level);
     void* ctx;
-    bool cap(uint32_t* out) const { return F.level_cap && bal && g_u32_of(F.level_cap, bal, out); }
+    bool cap(uint32_t* out) const { return F.level_cap && bal && g_level_cap(bal, out); }
     bool read_max(uint32_t* out) const {
         const uint32_t* p = g_attr_level_max ? attr_slot(level, g_attr_level_max, reg) : nullptr;
         return p && g_memcpy(out, p, 4);
     }
     bool write_max(uint32_t v) const {
-        return mark(ctx, true) && set_attr(level, g_attr_level_max, reg, v) && g_recompute(F.recompute, level, reg);
+        return mark(ctx, true) && set_attr(level, g_attr_level_max, reg, v) && g_recompute_u32(level, reg);
     }
     bool read_level(uint32_t* out) const {
         const uint32_t* p = attr_slot(level, L.attr_level, reg);
@@ -1186,7 +1158,7 @@ struct GameRefreshOps {
         return p && g_memcpy(out, p, 4);
     }
     bool write_need(uint32_t v) const {
-        return mark(ctx, false) && set_attr(exp, L.attr_need, reg, v) && g_recompute(F.recompute_need, exp, reg);
+        return mark(ctx, false) && set_attr(exp, L.attr_need, reg, v) && g_recompute_need(exp, reg);
     }
 };
 
@@ -1967,9 +1939,9 @@ KilnResult KILN_CALL t_plan(KilnEntity e, const KilnSkillPlanEntry* build, uint3
 
 // The root id the registry gives an attribute (the value the game puts into a component's rootId at init).
 bool attr_root(uint32_t id, void* reg, uint32_t* root) {
+    alignas(8) uint8_t out[16] = {};
+    if (!gf::items::attrFind::call(g_owner, out, id, reg).ok()) return false;
     __try {
-        alignas(8) uint8_t out[16] = {};
-        F.attr_find(out, id, reg);
         const uint8_t* info = *reinterpret_cast<uint8_t* const*>(out + 8);
         if (out[0] != 0 || !info) return false;
         *root = *reinterpret_cast<const uint32_t*>(info);
@@ -2003,7 +1975,7 @@ KilnResult KILN_CALL t_attr_probe(KilnAttrProbe* pr) {
     pr->root = root;
     if (pr->set_id) {
         if (!set_attr(c, pr->set_id, g_w.attr_reg, pr->set_value)) return KILN_ERR_NOT_FOUND;
-        const bool ok = g_recompute(pr->set_id == L.attr_need ? F.recompute_need : F.recompute, c, g_w.attr_reg);
+        const bool ok = pr->set_id == L.attr_need ? g_recompute_need(c, g_w.attr_reg) : g_recompute_u32(c, g_w.attr_reg);
         if (!ok) return KILN_ERR_INTERNAL;
     }
     std::memcpy(pr->storage, c + 8, 4 * count);
@@ -2059,6 +2031,8 @@ void finish(Pending& q) {
 void main(const KilnApi* api, KilnOwner owner) {
     g_api = api;
     g_owner = owner;
+    if (!gf::bound()) gf::bind_from(api);
+    g_knowledge_hook.reset();
     auto feat = [&](const char* n) { return api->feature(kstr(n)); };
     int64_t v = 0;
     auto c32 = [&](const char* n, uint32_t* out) {
@@ -2066,20 +2040,38 @@ void main(const KilnApi* api, KilnOwner owner) {
         *out = static_cast<uint32_t>(v);
         return true;
     };
-    bool level = feat("players.progression") && sym("players/AttrFind", &F.attr_find) &&
-                 sym("players/AttrRecompute", &F.recompute) && sym("players/AttrRecomputeNeed", &F.recompute_need) &&
-                 sym("players/XpForLevel", &F.xp_for_level) && sym("players/LevelCap", &F.level_cap) &&
+    F.attr_find = gf::items::attrFind::is_resolved();
+    F.recompute = gf::items::attrChangedU32::is_resolved();
+    F.recompute_need = gf::items::attrChanged::is_resolved();
+    F.xp_for_level = gf::players::xpForLevel::is_resolved();
+    F.level_cap = gf::players::levelCap::is_resolved();
+    F.node_by_id = gf::skills::nodeById::is_resolved();
+    F.reachable = gf::skills::reachable::is_resolved();
+    F.node_set = gf::skills::nodeSet::is_resolved();
+    F.ui_rebuild = gf::skills::uiRebuild::is_resolved();
+    F.connected = gf::skills::treeConnected::is_resolved();
+    F.points_total = gf::players::skillPointsTotal::is_resolved();
+    F.points_spent = gf::skills::pointsSpent::is_resolved();
+    F.per_level = gf::players::skillPointsPerLevel::is_resolved();
+    F.know_index = gf::players::knowledgeIndex::is_resolved();
+    F.know_ctx = gf::players::knowledgePlayerContext::is_resolved();
+    F.know_push = gf::players::knowledgeQueuePush::is_resolved();
+    F.emit = gf::gameplay::emitEvent::is_resolved();
+    F.job_program = gf::gameplay::jobProgramId::is_resolved();
+    F.job_buffer = gf::gameplay::jobEventBuffer::is_resolved();
+    F.program_time = gf::gameplay::programTime::is_resolved();
+    F.free_skills = gf::respec::freeSkills::is_resolved();
+
+    bool level = feat("players.progression") && F.attr_find && F.recompute && F.recompute_need &&
+                 F.xp_for_level && F.level_cap &&
                  c32("players/attr.level", &L.attr_level) && c32("players/attr.xp", &L.attr_xp) &&
                  c32("players/attr.pending", &L.attr_pending) && c32("players/attr.need", &L.attr_need);
-    bool skills = feat("players.skills") && sym("players/SkillNodeById", &F.node_by_id) &&
-                  sym("players/SkillReachable", &F.reachable) && sym("players/SkillNodeSet", &F.node_set) &&
-                  sym("players/SkillUiRebuild", &F.ui_rebuild) && sym("players/SkillTreeConnected", &F.connected) &&
-                  sym("players/SkillPointsTotal", &F.points_total) && sym("players/SkillPointsSpent", &F.points_spent) &&
-                  sym("players/SkillPointsPerLevel", &F.per_level);
+    bool skills = feat("players.skills") && F.node_by_id && F.reachable && F.node_set && F.ui_rebuild &&
+                  F.connected && F.points_total && F.points_spent && F.per_level;
     int64_t k[10] = {};
     const bool know_system = constant("players/know.system", &k[0]);
     bool know_layout = (feat("players.skill_knowledge") || feat("players.knowledge_points_wide")) &&
-                sym("players/KnowledgeIndex", &F.know_index) &&
+                F.know_index &&
                 constant("players/know.single", &k[1]) &&
                 constant("players/know.blocks", &k[2]) && constant("players/know.block_valid", &k[3]) &&
                 constant("players/know.data", &k[4]) && constant("players/know.data_resource", &k[5]) &&
@@ -2090,19 +2082,16 @@ void main(const KilnApi* api, KilnOwner owner) {
         L.know_res = k[5], L.know_points = k[6], L.know_cap = k[7], L.know_values = k[8], L.know_stride = k[9];
         know_layout = L.know_stride > 0 && L.know_stride < 0x1000;
     }
-    const bool know = know_layout && know_system && feat("players.skill_knowledge") &&
-        sym("players/KnowledgePlayerContext", &F.know_ctx) && sym("players/KnowledgeQueuePush", &F.know_push);
-    bool events = level && feat("players.progression_events") && sym("players/EmitEvent", &F.emit) &&
-                  sym("players/JobProgramId", &F.job_program) && sym("players/JobEventBuffer", &F.job_buffer) &&
+    const bool know = know_layout && know_system && feat("players.skill_knowledge") && F.know_ctx && F.know_push;
+    bool events = level && feat("players.progression_events") && F.emit && F.job_program && F.job_buffer &&
                   c32("players/event.xp_gained", &L.ev_xp) && c32("players/event.xp_gained_size", &L.ev_xp_size);
-    if (events) sym("players/ProgramTime", &F.program_time);
     // the game's XP gains (0.2.0-dev.32.13): XPGainedEvent's fields, read by program kiln_players_xp_gained
     g_xp_seen_ok = feat("players.xp_gained") && c32("players/xp_event.player", &L.xpe_player) &&
                    c32("players/xp_event.amount", &L.xpe_amount) && c32("players/xp_event.source", &L.xpe_source) &&
                    L.xpe_player < 0x100 && L.xpe_amount < 0x100 && L.xpe_source < 0x100;
     // unlock-pricing: the world's free-skills flag, read with the game's own function (the respec's sigdb row; optional:
     // without it Kiln's unlock and plan keep the cost check, as the game does with the flag off on every shipped build)
-    if (skills && !sym("respec/FreeSkills", &F.free_skills))
+    if (skills && !F.free_skills)
         PI("skills: the game's free-skills flag is not read on this build (respec/FreeSkills did not resolve): Kiln's unlock "
            "keeps its cost check");
     // live-balance 4b: Level_Max, the copied maximum in the same Level block (the id items/attr.level_max captures from
@@ -2127,16 +2116,24 @@ void main(const KilnApi* api, KilnOwner owner) {
     if (g_api->feature(kstr("players.knowledge_points_wide")) && F.know_index && L.know_stride > 0 &&
         constant("players/know.reward_amount", &g_reward_amount) &&
         constant("players/know.reward_stride", &g_reward_stride) && g_reward_amount >= 0 &&
-        g_reward_stride > g_reward_amount) {
-        uintptr_t target = 0;
-        g_api->symbol(kstr("players/KnowledgePoints"), &target);
-        if (target) g_knowledge_hook.install(g_api, g_owner, target, reinterpret_cast<void*>(&hk_knowledge_points), "players/KnowledgePoints");
+        g_reward_stride > g_reward_amount && gf::players::knowledgePoints::is_resolved()) {
+        g_knowledge_hook.assign(
+            gf::bound(),
+            gf::players::knowledgePoints::override_fn(
+                g_owner,
+                [](gf::players::knowledgePoints::OverrideEvent& ev) {
+                    void* res = hk_knowledge_points(static_cast<KnowledgePointsResult*>(ev.out),
+                                                    static_cast<const uint8_t*>(ev.knowledgeSystem),
+                                                    static_cast<const uint32_t*>(ev.entityPtr));
+                    ev.set_result(res);
+                },
+                0, 0, "players/KnowledgePoints"));
     }
     if (g_knowledge_hook) PI("knowledge skill points: 32-bit sum enabled");
     else PW("knowledge skill points: 32-bit sum unavailable (players.knowledge_points_wide)");
     static const KilnProgressionInternalApi internal = {
         {sizeof(KilnProgressionInternalApi), KILN_PROGRESSION_INTERNAL_VERSION}, &progression_balance_changed,
-        +[]() -> uint8_t { return bool(g_knowledge_hook); }, &quest_reward};
+        +[]() -> uint8_t { return g_knowledge_hook ? 1u : 0u; }, &quest_reward};
     api->register_service(owner, kstr(KILN_PROGRESSION_INTERNAL_SERVICE), &internal);
     if (!available()) {
         PW("nothing of kiln.progression works on this build: public service not published");
@@ -2154,8 +2151,8 @@ void progression_balance_changed() {
     if (balancing) {
         auto next = g_balance.values();
         // These getters dereference the BalancingRegistry's resident table, exactly as setup_world does.
-        if ((F.level_cap && !g_u32_of(F.level_cap, balancing, &next.level_cap)) ||
-            (F.per_level && !g_u32_of(F.per_level, balancing, &next.per_level)))
+        if ((F.level_cap && !g_level_cap(balancing, &next.level_cap)) ||
+            (F.per_level && !g_per_level(balancing, &next.per_level)))
             PW("resident balance refresh failed; the previous cache pair was retained");
         else
             g_balance.refresh(next);
@@ -2194,7 +2191,7 @@ void pre(uint64_t step) {
     // per-level input in step with the getter SkillPointsTotal uses, rather than retaining the world's initial value.
     if (g_w.balancing && F.per_level) {
         auto balance = g_balance.values();
-        if (g_u32_of(F.per_level, g_w.balancing, &balance.per_level)) g_balance.refresh(balance);
+        if (g_per_level(g_w.balancing, &balance.per_level)) g_balance.refresh(balance);
     }
     if (!g_world_logged && g_w.looked) {
         g_world_logged = true;

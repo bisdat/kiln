@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder inventoryState (kiln.items.client: the client world's inventories read; the local player's own transfer and equip requests handed to the game client's UI dispatcher, which the server checks and performs)
+// gate: raw-function (non-function switch-case and event-hash address anchors: clientitems/UiTransferCase, clientitems/UiEquipCase, clientitems/ChangeEquipEventHash)
 // kiln.items.client (since 0.2.0-dev.32.13, equips since 0.2.0-dev.32.33): a game client's own view of inventories, and
 // the local player's item moves and equips sent the way the game's inventory windows send them, so a joined player's
 // mods work on any server. ABI: native/core/abi/services/kiln_items_client.h; pure part: client_items_logic.h (host test
@@ -32,6 +33,7 @@
 #include "client_items_logic.h"
 #include "engine.h"
 #include "game_functions/ui.g.h"
+#include "game_functions/world.g.h"
 #include "kiln_game_enum.hpp"
 #include "names.h"
 #include "services/kiln_caps.h"
@@ -263,7 +265,9 @@ struct TransformRead {
 bool read_transform(TransformRead* r) {
     __try {
         PtrSize ps{};
-        E.get_component(&ps, r->world, kw::kCurrentTransformHash, r->entity);
+        const auto res = gf::world::getComponent::call(g_owner, &ps, reinterpret_cast<void*>(r->world),
+                                                       kw::kCurrentTransformHash, r->entity);
+        if (!res.ok()) return false;
         r->found = ps.ptr && ps.size >= kw::kTransformMinSize;
         if (r->found) std::memcpy(r->bytes, ps.ptr, kw::kTransformMinSize);
         return true;

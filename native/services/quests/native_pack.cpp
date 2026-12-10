@@ -41,9 +41,9 @@
 #include "knowledge_internal.h"
 #include "questpack.h"
 #include "start_stop.h"
+#include "game_functions/assets.g.h"
 #include "kiln_boot_collector.hpp"
 #include "kiln_game_enum.hpp"
-#include "kiln_hook.hpp"
 #include "services/kiln_assets.h"
 #include "services/kiln_content.h"
 #include "services/kiln_profile.h"
@@ -89,11 +89,12 @@ void ensure_layout() {
 
 namespace {
 
+namespace gf = kiln::gate::functions;
+
 std::mutex g_mu;
 bool g_built = false;
 std::string g_manifest = "{\"mods\":[],\"errors\":[]}";
 std::unordered_map<std::string, uint32_t> g_names;  // "<mod>:<name>" (lower case) -> knowledge id
-kiln::RawHook g_init_hook;
 const KilnAssetsApi* A = nullptr;
 // The shared tables and templates are the bytes beneath with values changed in place and the new data appended past them
 // (questbuild.cpp: rebuild_knowledge, rebuild_map, compact_knowledge's retained prefix, grow_array, edit_template): they keep
@@ -1283,10 +1284,8 @@ void build_once() {
     for (const LeftOut& l : left_out) kiln::boot::activation_fault(g_api, g_owner, l.mod, "knowledge", "", "kiln.knowledge: " + l.why);
 }
 
-char __fastcall hk_resource_init(uintptr_t S, void* cfg) {
-    const char ok = g_init_hook.call<char>(S, cfg);
-    if (ok) build_once();
-    return ok;
+void on_resource_init_after(gf::assets::resourceInit::AfterEvent& ev) {
+    if (ev.result()) build_once();
 }
 
 // The lab switch's word (kiln/control/knowledge.fail-build), logged at every start while the file is there.
@@ -1343,6 +1342,7 @@ void KILN_CALL on_late(const KilnTickInfo*, void*) {
 }  // namespace
 
 void native_pack_install() {
+    if (!gf::bound()) gf::bind_from(g_api);
     g_fail = read_fail_switch();
     g_no_hook.clear();
     g_served.clear();
@@ -1351,8 +1351,7 @@ void native_pack_install() {
         KilnHandle h = 0;
         g_api->subscribe_world_tick(g_owner, KILN_WORLD_SERVER, KILN_TICK_POST, &on_late, nullptr, &h);
     }
-    uintptr_t a = 0;
-    if (g_api->symbol(kstr("assets/ResourceInit"), &a) != KILN_OK || !a) {
+    if (!gf::assets::resourceInit::is_resolved()) {
         KW("native: assets/ResourceInit is not resolved: mods' native quests and NPCs are off");
         g_no_hook = "assets/ResourceInit is not resolved on this game build, so nothing builds them at the game's resource start";
         return;
@@ -1362,15 +1361,15 @@ void native_pack_install() {
         g_no_hook = "the hook on the game's resource start (assets/ResourceInit) was not installed (" + kFailSwitch + ": hook)";
         return;
     }
-    // before kiln.assets' link (as the old layered hook ran): its post-init code (the resource service it serves our
-    // data through) runs first, then build_once
-    if (!g_init_hook.install(g_api, g_owner, a, reinterpret_cast<void*>(&hk_resource_init), "assets/ResourceInit", 0,
-                             "kiln.assets")) {
+    // AFTER runs priority ASC: kiln.assets subscribes at 0, so priority 10 runs after kiln.assets' post-init
+    // (the resource service it serves our data through is ready, then build_once runs).
+    auto sub = gf::assets::resourceInit::after(g_owner, &on_resource_init_after, 10, 0, "assets/ResourceInit");
+    if (!sub.ok()) {
         KW("native: hook on ResourceInit failed: mods' native quests and NPCs are off");
-        g_no_hook = std::string("the hook on the game's resource start (assets/ResourceInit) could not be installed (") +
-                    (g_init_hook.error() ? g_init_hook.error() : "refused") + ")";
+        g_no_hook = "the hook on the game's resource start (assets/ResourceInit) could not be installed (refused)";
         return;
     }
+    (void)sub.detach();
 }
 
 namespace {

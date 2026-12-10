@@ -84,59 +84,97 @@ uint8_t known_item[0x140];  // as long as an ItemInfo of the layout the later ca
 std::unordered_map<uint32_t, uintptr_t> registry = {{kKnown, reinterpret_cast<uintptr_t>(known_item)}};
 constexpr uintptr_t kReg = 0x5000, kReg2 = 0x6000;  // two client worlds' item registries
 
-using Find = uintptr_t (*)(uint32_t, uintptr_t);
-// The game's ItemRegistryFind, and its entry: once hooked, the entry leads to the chain (the hook), whose
-// continuation is the real function.
+// The game's ItemRegistryFind, and its entry: once subscribed via kiln.gate.functions, the entry runs real_find and
+// invokes the after handler.
 uintptr_t real_find(uint32_t id, uintptr_t) {
     const auto it = registry.find(id);
     return it == registry.end() ? 0 : it->second;
 }
-Find detour = nullptr;
-uintptr_t entry(uint32_t id, uintptr_t reg) { return detour ? detour(id, reg) : real_find(id, reg); }
+KilnGameFuncFn detour = nullptr;
+void* detour_user = nullptr;
+uintptr_t entry(uint32_t id, uintptr_t reg) {
+    const uintptr_t r = real_find(id, reg);
+    if (!detour) return r;
+    KilnCallFrame frame{};
+    frame.gpr[0] = static_cast<uint64_t>(id);
+    frame.gpr[1] = static_cast<uint64_t>(reg);
+    frame.rax = static_cast<uint64_t>(r);
+    KilnGameFuncCall call{};
+    call.size = sizeof call;
+    call.func_id = kiln::gate::functions::content::itemRegistryFind::kStableId;
+    call.frame = &frame;
+    detour(&call, detour_user);
+    return static_cast<uintptr_t>(frame.rax);
+}
 // RegisterSingleton and ItemRegistryUpdate (distinct addresses; never called here)
 uintptr_t other_fn(uintptr_t, uintptr_t, uintptr_t, uintptr_t) { return 0; }
 uintptr_t other_fn2(uintptr_t, uintptr_t, uintptr_t, uintptr_t) { return 1; }
-uintptr_t entered = 0;  // what the link answered when entered inside raw_detour
+uintptr_t entered = 0;  // what the link answered when entered inside subscribe
 
-KilnResult KILN_CALL raw_detour(KilnOwner, uintptr_t target, const KilnHookOrder* o, void* fn, void** original, KilnHandle* out) {
-    installs.emplace_back(o && o->label.ptr ? std::string(o->label.ptr, o->label.len) : "?");
-    if (target == reinterpret_cast<uintptr_t>(&entry)) {
-        if (!placed && !detour) ++unchecked_patches;      // the first link on the target writes its detour
-        *original = reinterpret_cast<void*>(&real_find);  // the continuation is published first, as kiln.hooks does
-        detour = reinterpret_cast<Find>(fn);              // from here the link is reachable
-        if (enter_during_install) entered = detour(kKnown, kReg);
-    } else {
-        *original = reinterpret_cast<void*>(&other_fn);
+KilnResult KILN_CALL gf_info(uint32_t sid, KilnGameFuncInfo* out) {
+    uintptr_t a = 0;
+    if (sid == kiln::gate::functions::content::itemRegistryFind::kStableId) a = reinterpret_cast<uintptr_t>(&entry);
+    else if (sid == kiln::gate::functions::core::registerSingleton::kStableId) a = reinterpret_cast<uintptr_t>(&other_fn);
+    else if (sid == kiln::gate::functions::content::itemRegistryUpdate::kStableId) a = reinterpret_cast<uintptr_t>(&other_fn2);
+    if (!a) return KILN_ERR_NOT_FOUND;
+    out->state = KILN_GF_STATE_RESOLVED;
+    out->address = a;
+    return KILN_OK;
+}
+
+std::unordered_map<KilnHandle, std::pair<void*, KilnGameFuncDestroyFn>> gf_users;
+
+KilnResult KILN_CALL gf_subscribe(KilnOwner, const KilnGameFuncSubDesc* desc, KilnGameFuncFn fn, void* user, KilnHandle* out) {
+    if (!desc) return KILN_ERR_INVALID_ARGUMENT;
+    const bool is_find = desc->func_id == kiln::gate::functions::content::itemRegistryFind::kStableId;
+    const bool is_checked = (desc->flags & KILN_GF_SUB_CHECKED) != 0;
+    if (is_find && is_checked) {
+        checked.emplace_back(refuse_checked ? "refused" : "placed");
+        if (refuse_checked) return KILN_HOOKS_ERR_UNCHECKED;
+        placed = true;
+    }
+    installs.emplace_back(desc->label.ptr ? std::string(desc->label.ptr, desc->label.len) : "?");
+    if (is_find) {
+        if (!is_checked && !detour) ++unchecked_patches;
+        detour = fn;
+        detour_user = user;
+        if (enter_during_install) entered = entry(kKnown, kReg);
     }
     *out = next_handle++;
+    if (desc->destroy_user) gf_users[*out] = {user, desc->destroy_user};
     return KILN_OK;
 }
-// The checked mid installation: places the target's detour, or refuses before writing anything.
-KilnResult KILN_CALL mid2_checked(KilnOwner, uintptr_t target, const KilnHookOrder*, KilnMidFn, void*, KilnHandle* out, uint32_t* unchecked) {
-    if (target == reinterpret_cast<uintptr_t>(&entry)) checked.emplace_back(refuse_checked ? "refused" : "placed");
-    if (refuse_checked) {
-        if (unchecked) *unchecked = 1;
-        return KILN_HOOKS_ERR_UNCHECKED;
-    }
-    if (target == reinterpret_cast<uintptr_t>(&entry)) placed = true, placer = next_handle;
-    *out = next_handle++;
-    return KILN_OK;
-}
-KilnResult KILN_CALL revoke(KilnHandle h) {
-    if (h && h == placer) placer_revoked = true;
-    return KILN_OK;
-}
-uintptr_t KILN_CALL caller(KilnHandle) { return 0; }
 
-KilnHooksApi hooks = [] {
-    KilnHooksApi h{};
-    h.header.size = sizeof h;
-    h.header.version = 2;
-    h.raw_detour = &raw_detour;
-    h.mid2_checked = &mid2_checked;
-    h.revoke = &revoke;
-    h.caller = &caller;
-    return h;
+KilnResult KILN_CALL gf_unsubscribe(KilnHandle h) {
+    auto it = gf_users.find(h);
+    if (it != gf_users.end()) {
+        if (detour_user == it->second.first) {
+            detour = nullptr;
+            detour_user = nullptr;
+        }
+        it->second.second(it->second.first);
+        gf_users.erase(it);
+    }
+    return KILN_OK;
+}
+
+KilnResult KILN_CALL gf_call(KilnOwner, uint32_t sid, KilnCallFrame* f) {
+    if (sid == kiln::gate::functions::content::itemRegistryFind::kStableId) {
+        f->rax = static_cast<uint64_t>(entry(static_cast<uint32_t>(f->gpr[0]), static_cast<uintptr_t>(f->gpr[1])));
+        return KILN_OK;
+    }
+    return KILN_ERR_NOT_FOUND;
+}
+
+KilnGateFunctionsApi gf_api = [] {
+    KilnGateFunctionsApi a{};
+    a.header.size = sizeof a;
+    a.header.version = KILN_GATE_FUNCTIONS_VERSION;
+    a.info = &gf_info;
+    a.subscribe = &gf_subscribe;
+    a.unsubscribe = &gf_unsubscribe;
+    a.call = &gf_call;
+    return a;
 }();
 
 // kiln.client.game_input (v2): the handler kiln-content subscribes while the lacking set is not empty
@@ -167,7 +205,8 @@ KilnClientGameInputApi game_input = [] {
 const void* KILN_CALL service(KilnStr name, uint32_t version) {
     const std::string n(name.ptr, name.len);
     if (n == KILN_CLIENT_GAME_INPUT_SERVICE) return input_available && version <= KILN_CLIENT_GAME_INPUT_VERSION ? &game_input : nullptr;
-    return n == KILN_HOOKS_SERVICE ? &hooks : nullptr;
+    if (n == KILN_GATE_FUNCTIONS_SERVICE) return &gf_api;
+    return nullptr;
 }
 KilnResult KILN_CALL symbol(KilnStr name, uintptr_t* out) {
     const std::string n(name.ptr, name.len);
@@ -458,8 +497,7 @@ void case_host_items() {
     registry_loaded(fake::kReg, 1);
     check(fake::has(fake::installs, kFind), "a host with item mods: hooked at the registry load");
     check(fake::checked.size() == 1 && fake::checked[0] == "placed" && fake::unchecked_patches == 0,
-          "a host with item mods: the checked installer placed the detour (the server world runs); the raw link wrote nothing");
-    check(fake::placer_revoked, "a host with item mods: the checked placer's mid link is revoked once the raw link is in");
+          "a host with item mods: the checked installer placed the detour (the server world runs); no unchecked patch");
     check(fake::logged("item lookup is hooked") && fake::logged("define") && fake::logged("checked install: a world runs"),
           "a host with item mods: kiln.log says it is hooked, why and how");
     const uintptr_t u = fake::entry(0x0badf00d, fake::kReg);
@@ -546,7 +584,7 @@ void case_null_item_server() {
     check(d && d->texts[2]["fr"].find("serveur") != std::string::npos && d->texts[2]["*"].find("server keeps the real item") != std::string::npos,
           "the description is there too, in French and in English");
     check(d && d->icon_file.empty(), "a server draws no icon: the definition has none");
-    check(!fake::has(fake::installs, kFind) && !kc::g_itemfind_hook, "a dedicated server hooks nothing (no client world, nothing to answer)");
+    check(!fake::has(fake::installs, kFind) && !kc::nc_subs().item_find.ok(), "a dedicated server hooks nothing (no client world, nothing to answer)");
     check(kc::mod_items() == 0, "the null item is no mod item (the lookup's need is decided by mods' items alone)");
 }
 
@@ -947,6 +985,71 @@ void case_answering_refused() {
     registry_loaded(fake::kReg, 1);
     check((kc::missing_state() & 1) == 0, "(i) the hook could not be installed: not answering");
 }
+
+void case_uitex_key_restore() {
+    boot();
+    uint8_t from[16]{}, to[16]{};
+    for (int i = 0; i < 16; ++i) {
+        from[i] = static_cast<uint8_t>(0x10 + i);
+        to[i] = static_cast<uint8_t>(0xA0 + i);
+    }
+    kc::set_alias(from, to);
+    alignas(32) uint8_t orig_key[32]{};
+    std::memcpy(orig_key, from, 16);
+    for (int i = 16; i < 32; ++i) orig_key[i] = static_cast<uint8_t>(0x50 + i);
+
+    static uintptr_t seen_key_ptr = 0;
+    static uint8_t seen_key[32]{};
+    seen_key_ptr = 0;
+    std::memset(seen_key, 0, sizeof seen_key);
+
+    KilnGateFunctionsApi gf{};
+    gf.header = {sizeof gf, KILN_GATE_FUNCTIONS_VERSION};
+    gf.call_original = [](KilnGameFuncCall* c) -> KilnResult {
+        seen_key_ptr = static_cast<uintptr_t>(c->frame->gpr[1]);
+        std::memcpy(seen_key, reinterpret_cast<const void*>(seen_key_ptr), sizeof seen_key);
+        c->flags |= KILN_GF_CALL_ORIG_CALLED;
+        return KILN_OK;
+    };
+
+    KilnCallFrame frame{};
+    frame.gpr[0] = 0x1234;
+    frame.gpr[1] = reinterpret_cast<uint64_t>(orig_key);
+    KilnGameFuncCall call{};
+    call.size = sizeof call;
+    call.func_id = kiln::gate::functions::content::uiTextureGet::kStableId;
+    call.frame = &frame;
+    {
+        kiln::gate::functions::content::uiTextureGet::OverrideEvent ev(&gf, &call);
+        kc::on_uitex_override(ev);
+        ev.flush_();  // mirrors subscribe_impl<OverrideEvent, true, true>
+    }
+    check(seen_key_ptr != 0 && seen_key_ptr != reinterpret_cast<uintptr_t>(orig_key),
+          "uiTextureGet override passes an aliased stack key to call_original");
+    check((seen_key_ptr & 31u) == 0, "uiTextureGet aliased stack key is 32-byte aligned");
+    check(std::memcmp(seen_key, to, 16) == 0 && std::memcmp(seen_key + 16, orig_key + 16, 16) == 0,
+          "uiTextureGet aliased stack key replaces GUID and preserves trailing 16 bytes");
+    check(frame.gpr[1] == reinterpret_cast<uint64_t>(orig_key),
+          "uiTextureGet override restores frame->gpr[1] to original key pointer before returning");
+}
+
+void case_cancelled_after_ignored() {
+    boot();
+    fake::server_world = 0;
+    registry_loaded(fake::kReg, 1);
+    KilnCallFrame frame{};
+    frame.gpr[0] = 0x0badf00d;
+    frame.gpr[1] = fake::kReg;
+    frame.rax = 0;
+    KilnGameFuncCall call{};
+    call.size = sizeof call;
+    call.func_id = kiln::gate::functions::content::itemRegistryFind::kStableId;
+    call.flags = KILN_GF_CALL_CANCELLED;
+    call.frame = &frame;
+    kiln::gate::functions::content::itemRegistryFind::AfterEvent ev(&call);
+    kc::on_itemfind_after(ev);
+    check(frame.rax == 0, "itemRegistryFind after ignores cancelled calls");
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -977,6 +1080,8 @@ int main(int argc, char** argv) {
         {"answering", &case_answering},
         {"answering off (no-unknown-items)", &case_answering_off},
         {"answering off (hook refused)", &case_answering_refused},
+        {"uiTextureGet key restore and 32B alignment", &case_uitex_key_restore},
+        {"cancelled itemRegistryFind after ignored", &case_cancelled_after_ignored},
     };
     std::string failed;
     for (const auto& [name, fn] : cases) {

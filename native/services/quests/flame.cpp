@@ -36,6 +36,7 @@
 #include <string_view>
 #include <vector>
 
+#include "game_functions/items.g.h"
 #include "kiln_game_enum.hpp"
 #include "knowledge_internal.h"
 #include "services/kiln_world.h"
@@ -44,17 +45,14 @@
 namespace kiln::knowledge {
 namespace {
 
+namespace gf = kiln::gate::functions;
+
 #define FI(...) ::kiln::knowledge::logf(KILN_LOG_INFO, "flame: " __VA_ARGS__)
 #define FW(...) ::kiln::knowledge::logf(KILN_LOG_WARN, "flame: " __VA_ARGS__)
 
 static_assert(sizeof(KilnFlameStatus) == 160 && sizeof(KilnFlameResult) == 152);
 
-using AttrFindFn = void* (*)(void* out16, uint32_t id, void* registry);
-using AttrRecomputeFn = void (*)(void* component, void* registry);
-
 const KilnWorldApi* W = nullptr;
-AttrFindFn g_find = nullptr;
-AttrRecomputeFn g_recompute = nullptr;
 int64_t g_attr_level = 0;  // the Level attribute's id (0x724bf568)
 KilnHandle g_prog = 0;
 int32_t s_nsp = -1, s_level = -1, s_reg = -1;
@@ -181,10 +179,10 @@ bool write_u32(void* p, uint32_t v) {
 // The u32 storage word of attribute `id` in an attribute component: the game's AttrFind says which slot, the
 // component's own header (rootId, storageOffset, flags, storageCount) says where; both must agree.
 uint32_t* attr_slot(void* comp, uint32_t id, void* reg, uint32_t* count) {
-    if (!comp || !reg || !g_find || !g_fl.ok) return nullptr;
+    if (!comp || !reg || !g_fl.ok) return nullptr;
+    alignas(16) uint8_t out[kFindOut] = {};
+    if (!gf::items::attrFind::call(g_owner, out, id, reg).ok()) return nullptr;
     __try {
-        alignas(16) uint8_t out[kFindOut] = {};
-        g_find(out, id, reg);
         if (out[0] != 0) return nullptr;
         const uint8_t* info = *reinterpret_cast<uint8_t* const*>(out + g_fl.find_info);
         auto* c = static_cast<uint8_t*>(comp);
@@ -205,13 +203,7 @@ uint32_t* attr_slot(void* comp, uint32_t id, void* reg, uint32_t* count) {
 uint32_t* max_word(uint32_t* level_word) { return level_word + 1; }
 
 bool run_recompute(void* comp, void* reg) {
-    if (!g_recompute) return false;
-    __try {
-        g_recompute(comp, reg);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return gf::items::attrChangedU32::call(g_owner, comp, reg).ok();
 }
 
 bool mark(KilnProgramCtx* ctx, const uint64_t* iter, int32_t slot) {
@@ -702,10 +694,8 @@ bool flame_layout(const KilnApi* api, FlameLayout* out, std::string* why) {
 // Called from kiln.knowledge's on_ready (the same moment its own program registers): kiln.world accepts programs now.
 void flame_ready() {
     int64_t level_id = 0;
-    uintptr_t find = 0, recompute = 0;
     if (!g_api->feature(kstr("players.progression")) || !g_api->feature(kstr("quests.flame")) ||
-        g_api->symbol(kstr("players/AttrFind"), &find) != KILN_OK || !find ||
-        g_api->symbol(kstr("players/AttrRecompute"), &recompute) != KILN_OK || !recompute ||
+        !gf::items::attrFind::is_resolved() || !gf::items::attrChangedU32::is_resolved() ||
         g_api->constant(kstr("players/attr.level"), &level_id) != KILN_OK || level_id == 0) {
         set_reason("the game's attribute functions, the Level attribute id or their layout (quests.flame) are not resolved on this build");
         FW("off: %s", g_reason.c_str());
@@ -724,8 +714,6 @@ void flame_ready() {
         FW("off: %s", g_reason.c_str());
         return;
     }
-    g_find = reinterpret_cast<AttrFindFn>(find);
-    g_recompute = reinterpret_cast<AttrRecomputeFn>(recompute);
     g_attr_level = level_id;
     static const KilnStr kRead[] = {{"NetworkServerProgress", 21}};
     static const KilnStr kWrite[] = {{"Level", 5}};

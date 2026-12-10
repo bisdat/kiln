@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 // gate: binder playerState (jump candidate selection: the chooser's result byte, not a component write)
-// Step 1's players/JumpTypeChosen is the shared epilogue before rbx is restored: rbx=result, rdi=choice context.
+// Step 1's players.jumpTypeChooser.jumpTypeChosen is the shared epilogue before rbx is restored: rbx=result, rdi=choice context.
 // Both pinned exes: the caller S 0xb4590 / C 0x2c9040 stores [r14] at [rbp+0x40] (+0xa7/+0xaa), passes that block
 // as rdx (+0x31c), then calls the chooser (+0x34c). r14 is its input iterator (+0x27), whose first slot is the
 // ProgramContext (docs/re/world.md, "The update and its iterator"). The chooser keeps rdx in rdi and rcx in rbx;
 // tests/jump_sigdb_test.py checks those registers through the shared return on both exes.
-// CurrentEntityId S 0x65b870 / C 0x9bf9e0 reads ProgramContext.index and the job's current entity list, or returns 0.
-// JobStorage S 0x65ba10 / C 0x9bfb80 reads the job's +0x30 storage, as rules.cpp world_kind_of and world/writes.cpp
-// prepare do. storage.kind (sigdb, 8 on these builds) distinguishes 0 authority / 1 prediction even in a host.
+// world.currentEntityId reads ProgramContext.index and the job's current entity list, or returns 0.
+// items.jobStorage reads the job's +0x30 storage, as rules.cpp world_kind_of and world/writes.cpp prepare do.
+// storage.kind (sigdb, 8 on these builds) distinguishes 0 authority / 1 prediction even in a host.
 // No game layout offset is guessed here. Only the caller-owned candidate byte at result+8 is written; result+0
 // (status), costs and validation remain the game's. No listener: no game-memory reads or writes at all.
 #include <windows.h>
@@ -17,12 +17,16 @@
 #include <cstring>
 
 #include "../../core/src/owners_internal.h"
+#include "game_functions/items.g.h"
+#include "game_functions/players.g.h"
+#include "game_functions/world.g.h"
 #include "jump.h"
 #include "jump_logic.h"
 #include "kiln_hook.hpp"
 
 namespace kiln::jump {
 namespace {
+namespace gf = kiln::gate::functions;
 
 static_assert(sizeof(KilnJumpChoice) == 12 && offsetof(KilnJumpChoice, chosen) == 10);
 static_assert(sizeof(KilnJumpStatus) == 176 && offsetof(KilnJumpStatus, calls) == 16 &&
@@ -34,14 +38,9 @@ KilnOwner g_owner = 0;
 const KilnOwnersInternalApi* g_owners = nullptr;
 Listeners g_listeners;
 Counters g_counters;
-kiln::MidHook2 g_hook;
 std::atomic<bool> g_available{false}, g_installed{false};
 const char* g_reason = "not initialized";  // set once during main(), before publishing the table; static strings only
 
-using CurrentEntityFn = uint32_t* (*)(void* ctx, uint32_t* out);
-using JobStorageFn = void* (*)(void* job);
-CurrentEntityFn g_current_entity = nullptr;
-JobStorageFn g_job_storage = nullptr;
 int64_t g_storage_kind = -1;
 
 KilnStr kstr(const char* text) { return {text, std::strlen(text)}; }
@@ -62,12 +61,13 @@ void body(uintptr_t result, uintptr_t context, const ListenerList& listeners) {
     if (!program) return;
     void* job = *static_cast<void**>(program);
     if (!job) return;
-    const auto* storage = static_cast<const uint8_t*>(g_job_storage(job));
-    if (!storage) return;
+    const auto st_res = gf::items::jobStorage::call(g_owner, job);
+    if (!st_res.ok() || !st_res.value) return;
+    const auto* storage = static_cast<const uint8_t*>(st_res.value);
     const uint8_t world = storage[g_storage_kind];
     if (world != KILN_JUMP_WORLD_SERVER && world != KILN_JUMP_WORLD_PREDICTION) return;
     KilnEntity entity = 0;
-    g_current_entity(program, &entity);
+    (void)gf::world::currentEntityId::call(g_owner, program, &entity);
     apply(*reinterpret_cast<uint8_t*>(result + 8), entity, world, listeners, g_counters, guarded_listener);
 }
 
@@ -79,10 +79,12 @@ void guarded_body(uintptr_t result, uintptr_t context, const ListenerList& liste
     }
 }
 
-void hk_chosen(KilnRegisters& regs) {
+void on_chosen(const gf::players::jumpTypeChooser::tap_jumpTypeChosen::Event& ev) {
     if (g_listeners.empty()) return;
     auto read = g_listeners.read();  // lock-free; lifetime stays outside the SEH frame
-    if (const auto* list = read.get()) guarded_body(regs.rbx, regs.rdi, *list);
+    if (const auto* list = read.get()) {
+        guarded_body(reinterpret_cast<uintptr_t>(ev.jumpResult), reinterpret_cast<uintptr_t>(ev.choiceCtx), *list);
+    }
 }
 
 void KILN_CALL on_owner_retiring(KilnOwner owner, void*) { g_listeners.remove_owner(owner); }
@@ -120,23 +122,12 @@ KilnResult KILN_CALL t_status(KilnJumpStatus* out) {
 
 const KilnJumpApi kTable = {{sizeof(KilnJumpApi), KILN_JUMP_VERSION}, &t_listen, &t_unlisten, &t_status};
 
-template <class Fn>
-bool symbol(const char* name, Fn& out) {
-    uintptr_t address = 0;
-    if (g_api->symbol(kstr(name), &address) != KILN_OK || !address) return false;
-    out = reinterpret_cast<Fn>(address);
-    return true;
-}
-
 void install() {
     if (!g_api->feature(kstr("players.jump_type"))) { g_reason = "players.jump_type is unavailable"; return; }
-    uintptr_t site = 0;
-    if (g_api->symbol(kstr("players/JumpTypeChosen"), &site) != KILN_OK || !site) {
-        g_reason = "players/JumpTypeChosen did not resolve";
-        return;
-    }
-    if (!symbol("world/CurrentEntityId", g_current_entity)) { g_reason = "world/CurrentEntityId did not resolve"; return; }
-    if (!symbol("items/JobStorage", g_job_storage)) { g_reason = "items/JobStorage did not resolve"; return; }
+    using tap = gf::players::jumpTypeChooser::tap_jumpTypeChosen;
+    if (!tap::is_resolved()) { g_reason = "players/JumpTypeChosen did not resolve"; return; }
+    if (!gf::world::currentEntityId::is_resolved()) { g_reason = "world/CurrentEntityId did not resolve"; return; }
+    if (!gf::items::jobStorage::is_resolved()) { g_reason = "items/JobStorage did not resolve"; return; }
     if (g_api->constant(kstr("storage.kind"), &g_storage_kind) != KILN_OK || g_storage_kind < 0) {
         g_reason = "storage.kind did not resolve";
         return;
@@ -157,10 +148,12 @@ void install() {
         return;
     }
     g_available.store(true, std::memory_order_release);
-    if (!g_hook.install(g_api, g_owner, site, &hk_chosen, "players/JumpTypeChosen")) {
-        g_reason = g_hook.error() ? g_hook.error() : "jump return-site mid-hook installation failed";
+    auto sub = tap::observe(g_owner, &on_chosen, 0, 0, "players/JumpTypeChosen");
+    if (!sub) {
+        g_reason = "jump return-site tap installation failed";
         return;
     }
+    (void)sub.detach();
     g_reason = "";
     g_installed.store(true, std::memory_order_release);
 }

@@ -25,9 +25,12 @@ TypeList* orig_by_type(TypeList* out, uintptr_t S, uint32_t type, uint32_t*) {
     return out;
 }
 #include "vfx_copy_keys.inc"
-#define __fastcall
 #include "vfx_by_type.inc"
-#undef __fastcall
+TypeList* hk_by_type(TypeList* out, uintptr_t S, uint32_t type, uint32_t* p) {
+    orig_by_type(out, S, type, p);
+    merge_by_type_out(out, type);
+    return out;
+}
 }  // namespace vfx_hook
 #endif
 

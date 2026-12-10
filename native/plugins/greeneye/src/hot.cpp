@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder hooks (Greeneye's hook owner: hook sites, D7; the jumps it writes are told to plugin.cpp, which records them as greeneye:<id> raw entries)
+// gate: raw-function dynamic Greeneye mod detour bridge wired into kiln.gate.functions overlap map
 // Ported from Greeneye Loader 1.2.2 src/hot.cpp (MIT, Copyright (c) 2026 Greeneye0; licenses/GreeneyeLoader-LICENSE.txt),
 // github.com/Greeneye0/greeneye-loader-enshrouded commit 4b13108. Changes for Kiln: logging through Kiln (one log
 // tag per mod), mod folders from Kiln profiles as well as greeneye/, an extra safe point on Kiln's client-world tick,

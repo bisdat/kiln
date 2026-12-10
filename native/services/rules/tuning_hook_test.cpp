@@ -5,6 +5,7 @@
 #define KILN_RULES_HOST_TEST
 #include "rules.cpp"
 #include "tuning.cpp"
+#include "fake_gf.h"
 
 #include <cstdlib>
 #include <string>
@@ -128,10 +129,14 @@ KilnGameplayApi g_gameplay_table = [] {
     t.zone_denies_sphere = &zone_denies_sphere;
     return t;
 }();
+kiln_rules_test::GfHost g_gf;
+kiln::gate::functions::ScopedFake g_fake_impact;
 const void* KILN_CALL service(KilnStr n, uint32_t) {
-    return gameplay_on && std::string_view(n.ptr, n.len) == KILN_GAMEPLAY_SERVICE ? &g_gameplay_table : nullptr;
+    const std::string_view s(n.ptr, n.len);
+    if (s == KILN_GATE_FUNCTIONS_SERVICE) return g_gf.table();
+    return gameplay_on && s == KILN_GAMEPLAY_SERVICE ? &g_gameplay_table : nullptr;
 }
-uint8_t* KILN_CALL fake_impact(uint8_t* out, void** args, int64_t* ctx);
+void* fake_impact(void* out_raw, void* args_raw, void* ctx_raw);
 bool KILN_CALL feature(KilnStr n) {
     const std::string s(n.ptr, n.len);
     return (s == "rules.tool_radius" && feature_radius) || (s == "rules.mine_any" && feature_mine);
@@ -169,6 +174,7 @@ KilnOwner KILN_CALL owner_create(KilnStr id) {
 void KILN_CALL log(KilnOwner, int32_t, KilnStr) {}
 KilnApi fake_api() {
     KilnApi a{};
+    a.size = sizeof a;
     a.feature = &feature;
     a.symbol = &symbol;
     a.constant = &constant;
@@ -176,6 +182,13 @@ KilnApi fake_api() {
     a.log = &log;
     a.service = &service;
     return a;
+}
+void rebuild_gf() {
+    g_fake_impact.reset();
+    kiln_rules_tuning::g_subs.before.reset();
+    kiln_rules_tuning::g_subs.after.reset();
+    g_gf.rebuild();
+    g_fake_impact = kiln::gate::functions::gameplay::terraformImpact::set_fake(&fake_impact);
 }
 
 // ---- a fake Terraforming call: nine arguments bound to their own variables ----
@@ -210,7 +223,8 @@ struct Program {
         ctx.iter_ctx = reinterpret_cast<uintptr_t>(g_iter);
     }
     uint8_t* call(uint8_t* out) {
-        return kiln_rules_tuning::hk_tune(out, reinterpret_cast<void**>(&slice), reinterpret_cast<int64_t*>(&ctx));
+        return static_cast<uint8_t*>(
+            kiln::gate::functions::gameplay::terraformImpact::invoke_for_test(out, &slice, &ctx).value);
     }
 };
 
@@ -223,13 +237,20 @@ struct Seen {
     uint32_t program = 0;
     int calls = 0;
 } seen;
-uint8_t* KILN_CALL fake_impact(uint8_t* out, void** args, int64_t* ctx) {
-    const auto* c = reinterpret_cast<const kab::NativeCtx*>(ctx);
-    const auto* s = reinterpret_cast<const kab::ArgSlice*>(args);
+std::function<void()> on_impact;
+void* fake_impact(void* out_raw, void* args_raw, void* ctx_raw) {
+    auto* out = static_cast<uint8_t*>(out_raw);
+    const auto* c = static_cast<const kab::NativeCtx*>(ctx_raw);
+    const auto* s = static_cast<const kab::ArgSlice*>(args_raw);
     const auto* vars = reinterpret_cast<const kab::ImpactVariable*>(c->layout);
-    seen.ctx = ctx, seen.data = c->data, seen.program = c->program_id, ++seen.calls;
+    seen.ctx = ctx_raw, seen.data = c->data, seen.program = c->program_id, ++seen.calls;
     std::memcpy(&seen.range, c->data + vars[s->data[5] & 0xffff].offset, 4);
     std::memcpy(seen.damage, c->data + vars[s->data[3] & 0xffff].offset, 20);
+    if (on_impact) {
+        auto cb = std::move(on_impact);
+        on_impact = nullptr;
+        cb();
+    }
     out[0] = 0;
     return out;
 }
@@ -256,15 +277,81 @@ float damage_of(const uint8_t* r) {
 int main() {
     namespace tn = kiln_rules_tuning;
     KilnApi api = fake_api();
+    g_gf.custom_resolve = [](std::string_view name, uintptr_t* out) {
+        return symbol(KilnStr{name.data(), name.size()}, out) == KILN_OK;
+    };
+    g_gf.custom_feature = [](std::string_view name) {
+        return feature(KilnStr{name.data(), name.size()});
+    };
+    rebuild_gf();
     std::string off;
     world();
     {
         const uint32_t bits = tn::install(&api, fake_types(), true, off);
         check(bits == (KILN_RULES_HOOK_TOOL_RADIUS | KILN_RULES_HOOK_MINE_ANY) && off.empty(), "both are on with every name");
         check(owner_made == "kiln.rules.tuning", "the radius link has its own owner (ordered before kiln.tools)");
-        check(tn::h_tune.target == reinterpret_cast<void*>(&fake_impact), "the link is on TerraformImpact");
+        check(tn::g_subs.before && tn::g_subs.after, "the link is on TerraformImpact");
     }
     uint8_t out[16];
+    {
+        // Verify relative priority ordering in BOTH directions:
+        // - before: tuning (priority 200) runs before rules.cpp (priority 100), so priority-100 sees the scaled copy.
+        // - after: LIFO runs priority-100 BEFORE priority-200, so the copied NativeCtx/data is still live during
+        //   priority-100's after callback and freed only when priority-200's after finishes.
+        const void* inner_ctx = nullptr;
+        bool inner_after_live = false;
+        auto inner_after = kiln::gate::functions::gameplay::terraformImpact::after(
+            0,
+            [&](kiln::gate::functions::gameplay::terraformImpact::AfterEvent& ev) {
+                inner_after_live = tn::t_tune_depth == 1 && tn::t_tune_stack[0].data != nullptr &&
+                                   ev.ctx == &tn::t_tune_stack[0].copy;
+            },
+            100, 0, "test.rules_inner_after");
+        auto inner = kiln::gate::functions::gameplay::terraformImpact::before(
+            0, [&inner_ctx](kiln::gate::functions::gameplay::terraformImpact::BeforeEvent& ev) { inner_ctx = ev.ctx; },
+            100, 0, "test.rules_inner");
+        KilnRulesPlayer r_prio = kDefault;
+        r_prio.dig_radius = 2;
+        store(g_players[7], &r_prio);
+        Program p_prio(7, 0, 1.5f);
+        p_prio.call(out);
+        check(inner_ctx != nullptr && inner_ctx != &p_prio.ctx && inner_ctx == seen.ctx,
+              "priority 200 tuning runs outermost before priority 100 rules subscriber");
+        check(inner_after_live && tn::t_tune_depth == 0 && tn::t_tune_stack[0].data == nullptr,
+              "after runs LIFO (100 before 200) keeping scaled data live for inner after, then freeing on outer after");
+
+        // Higher-priority cancel (250) on a nested call skips tuning's before while still running tuning's after:
+        // the cancelled nested call must NOT pop or free the active outer frame's copied data.
+        Program p_outer(7, 0, 1.5f);
+        Program p_nested(7, 0, 1.5f);
+        uint8_t out_nested[16]{};
+        bool nested_cancelled = false;
+        bool outer_still_live_after_nested = false;
+        auto blocker = kiln::gate::functions::gameplay::terraformImpact::before(
+            0,
+            [&](kiln::gate::functions::gameplay::terraformImpact::BeforeEvent& ev) {
+                if (ev.args == &p_nested.slice) {
+                    nested_cancelled = true;
+                    ev.cancel(ev.resultOut);
+                }
+            },
+            250, 0, "test.high_cancel");
+        on_impact = [&] {
+            p_nested.call(out_nested);
+            outer_still_live_after_nested =
+                tn::t_tune_depth == 1 && tn::t_tune_stack[0].data != nullptr &&
+                tn::t_tune_stack[0].copy.data == tn::t_tune_stack[0].data.get();
+        };
+        p_outer.call(out);
+        check(nested_cancelled && outer_still_live_after_nested && tn::t_tune_depth == 0 && tn::t_tune_stack[0].data == nullptr,
+              "higher-priority cancel on nested terraformImpact does not pop or free outer scaled frame");
+        // Top-level higher-priority cancel leaves depth balanced at 0.
+        nested_cancelled = false;
+        p_nested.call(out_nested);
+        check(nested_cancelled && tn::t_tune_depth == 0, "top-level higher-priority cancel leaves tune depth at 0");
+        store(g_players[7], nullptr);
+        tn::g_scaled.store(0);
+    }
     {
         Program p(7, 0, 1.5f);
         p.call(out);
@@ -392,6 +479,7 @@ int main() {
         // install's refusals: each switch holds only what reads it
         auto again = [&](const KilnTypesApi* t, bool dig) {
             off.clear();
+            rebuild_gf();
             return tn::install(&api, t, dig, off);
         };
         check(again(nullptr, true) == 0 && off.find("mine any (kiln.types)") != std::string::npos &&
@@ -444,10 +532,10 @@ int main() {
         check(again(fake_types(), true) == KILN_RULES_HOOK_MINE_ANY && off == "tool radius (keen::WorldTransform.position)",
               "a build without WorldTransform.position holds the radius (no hit point)");
         transform.fields[0].name = "position";
-        kiln::test::fail_all = true;
+        g_gf.fail_all = true;
         check(again(fake_types(), true) == KILN_RULES_HOOK_MINE_ANY && off == "tool radius (hook failed)",
               "a link that does not go in holds the radius");
-        kiln::test::fail_all = false;
+        g_gf.fail_all = false;
     }
     std::printf("tuning hook: %d failure(s)\n", failures);
     return failures ? 1 : 0;

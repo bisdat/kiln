@@ -562,15 +562,24 @@ void test_results() {
     check(a.rc == KILN_OK && a.r.ok && a.r.disposition == KILN_DEFINITION_REGISTERED && a.r.slots_consumed == 1 && a.r.reason_code == 0 &&
               a.report["reason"].is_null(),
           "RequireRegistered in a world: Registered, SlotsConsumed 1");
-    g_get_buff = [](uint32_t id, uintptr_t reg) -> uintptr_t {
+    KilnGateFunctionsApi fake_gf{};
+    fake_gf.header = {sizeof fake_gf, KILN_GATE_FUNCTIONS_VERSION};
+    fake_gf.call = [](KilnOwner, uint32_t sid, KilnCallFrame* f) -> KilnResult {
+        if (sid != kiln::gate::functions::gamedata::getBuffType::kStableId) return KILN_ERR_NOT_FOUND;
+        const uint32_t id = static_cast<uint32_t>(f->gpr[0]);
+        const uintptr_t reg = static_cast<uintptr_t>(f->gpr[1]);
         uintptr_t header = 0; std::memcpy(&header, reinterpret_cast<void*>(reg + 0x20), 8);
-        return game_lookup(header, id, kStride);
+        f->rax = static_cast<uint64_t>(game_lookup(header, id, kStride));
+        return KILN_OK;
     };
+    kiln::gate::functions::bind(&fake_gf);
+    g_can_get_buff = true;
     auto& looked = g_defs.front();
     looked.probed.clear(); probe_buff(looked, 0x7000);
     check(clones_status()["buffLookups"][kc::guid_text(looked.guid)]["server"] == true,
           "boundary proof names the GUID whose ordinary game lookup succeeded");
-    g_get_buff = nullptr;
+    g_can_get_buff = false;
+    kiln::gate::functions::bind(nullptr);
     uint8_t first[16];
     std::memcpy(first, a.r.registration_id, 16);
     b = budget();

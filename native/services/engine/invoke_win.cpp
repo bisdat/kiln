@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder engine (guarded calls for the Gate's back-ends)
+// gate: raw-function generic SEH invoke helper for dynamic reflected engine pointers
 // Windows bodies of invoke.h's call functions (Kiln-internal). Adapted from ShroudForge (MIT,
 // Copyright (c) 2026 bonsaibauer), modules/game-runtime/native/impact/submit_building_prop_spawn.cpp:713-718 (invoke:
 // the engine function through a __fastcall pointer under __try / __except) and :837-842 (GetCurrentThreadStackLimits).

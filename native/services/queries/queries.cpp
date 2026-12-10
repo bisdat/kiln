@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder frame (kiln.queries: per-frame reads of live state, the Gate's frame views; reads only)
+// gate: raw-function reads non-function .rdata constant queries/RayMinLength via api->symbol
 // kiln.queries (services/kiln_queries.h): the first voxel surface on a segment, and the entities whose origin is inside
 // a sphere or a box. Read-only; server world; tick thread. docs/kiln/services/queries.md, docs/re/queries.md.
 //
@@ -22,6 +23,7 @@
 #include <string>
 #include <vector>
 
+#include "game_functions/queries.g.h"
 #include "kiln_api.h"
 #include "services/kiln_caps.h"
 #include "services/kiln_queries.h"
@@ -72,9 +74,10 @@ void kq::logf(int32_t level, const char* fmt, ...) {
 namespace {
 using kq::logf;
 
+namespace gf = kiln::gate::functions;
+
 // ---- the ray: what was resolved, and whether it may still be used -------------------------------------------------
 
-uintptr_t g_ray = 0;
 std::atomic<bool> g_ray_on{false};  // false from the start, or latched off: never back on in this process
 std::string g_ray_start_failure;    // retained until on_ready can report through kiln.caps
 kq::Budget g_budget;                // tick thread
@@ -106,7 +109,7 @@ bool constant(const char* name, int64_t* out) { return g_api->constant(KilnStr{n
 bool resolve_ray(const char** why) {
     *why = nullptr;
     if (!g_api->feature || !g_api->feature(KQ_STR(kRayFeature))) return *why = "the feature did not resolve on this game build", false;
-    if (g_api->symbol(KQ_STR("queries/VoxelRay"), &g_ray) != KILN_OK || !g_ray) return *why = "symbol queries/VoxelRay is missing", false;
+    if (!gf::queries::voxelRay::is_resolved()) return *why = "symbol queries/VoxelRay is missing", false;
     if (!constant("queries/grid.realms", &g_layout.realms) || !constant("queries/grid.realm_count", &g_layout.realm_count) ||
         !constant("queries/realm.stride", &g_layout.realm_stride) || !constant("queries/ray_grid.origin", &g_layout.origin) ||
         !constant("queries/ray_grid.shift", &g_layout.shift) || !constant("queries/ray_grid.horizontal_count", &g_layout.count_h) ||
@@ -237,15 +240,15 @@ KilnResult ray_voxels(KilnOwner owner, const KilnQueryRayRequest* req, KilnQuery
     }
     alignas(16) unsigned char hit[kq::kHitBytes] = {};
     const uint8_t options[4] = {static_cast<uint8_t>(req->realm), 0, 1, 1};
-    unsigned long code = 0;
     LARGE_INTEGER t0, t1;
     g_in_ray = true;
     QueryPerformanceCounter(&t0);
-    const bool returned = kq::seh_ray(g_ray, hit, grid, ray.from, ray.to, options, &code);
+    const auto res = gf::queries::voxelRay::call(g_owner, hit, reinterpret_cast<void*>(grid), ray.from, ray.to, options);
     QueryPerformanceCounter(&t1);
     g_in_ray = false;
     g_budget.charge(static_cast<uint64_t>(static_cast<double>(t1.QuadPart - t0.QuadPart) * g_qpc_ns));
-    if (!returned) {
+    if (!res.ok()) {
+        const unsigned long code = res.status == KILN_GF_ERR_FAULTED ? 0xC0000005ul : static_cast<unsigned long>(res.status);
         char why[96];
         std::snprintf(why, sizeof why, "the game's voxel ray faulted (0x%08lx)", code);
         ray_off(KILN_CAP_REASON_FAULTED, why);
@@ -408,6 +411,7 @@ void read_config() {
 }
 
 void KILN_CALL on_ready(void*) {
+    if (!gf::bound()) gf::bind_from(g_api);
     g_world = static_cast<const KilnWorldApi*>(g_api->service(KQ_STR(KILN_WORLD_SERVICE), KILN_WORLD_VERSION));
     g_caps = static_cast<const KilnCapsApi*>(g_api->service(KQ_STR(KILN_CAPS_SERVICE), KILN_CAPS_VERSION));
     // sigdb can resolve every symbol while the mandatory live byte/layout check fails. The table still serves origins,
@@ -433,6 +437,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (api->abi_version != KILN_ABI_VERSION || api->size < sizeof(KilnApi)) return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    gf::bind_from(api);
     info->id = KQ_STR(KILN_QUERIES_SERVICE);
     info->version = KilnStr{"1", 1};
     info->on_ready = &on_ready;

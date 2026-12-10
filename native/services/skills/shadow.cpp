@@ -31,9 +31,10 @@
 #include <unordered_set>
 
 #include "cost_ledger.h"
+#include "game_functions/skills.g.h"
+#include "game_functions/world.g.h"
 #include "game_request.h"
 #include "login_diagnostic.h"
-#include "kiln_hook.hpp"
 #include "player_scan.h"
 #include "record_layout.h"
 #include "services/kiln_client.h"
@@ -42,6 +43,8 @@
 
 namespace kiln::skills::shadow {
 namespace {
+
+namespace gf = kiln::gate::functions;
 
 const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
@@ -62,23 +65,14 @@ void logf(int level, const char* fmt, ...) {
 }
 KilnStr kstr(const char* s) { return KilnStr{s, std::strlen(s)}; }
 
-using IsUnlockedFn = bool (*)(uint32_t id, const uint8_t* masks, void* tree);
-using NodeSetFn = bool (*)(uint32_t id, uint8_t* unlocked, bool unlock, void* tree);
-using ReachableFn = bool (*)(uint32_t id, const uint8_t* ui, void* tree);
-using PointsSpentFn = int32_t (*)(const uint8_t* masks, const uint8_t* levels, void* tree);
-using ResetFn = void (*)(uint8_t* iter, char paid);
-using TreeUiFn = void (*)(void* ctx);
 struct Slice {
     const void* ptr;
     uint64_t size;
 };
-using GetComponentFn = void (*)(Slice* out, uintptr_t world, uint32_t hash, uint32_t entity);
 
-uintptr_t a_is = 0, a_set = 0, a_reach = 0, a_spent = 0, a_reset = 0, a_ui = 0;
-GetComponentFn g_get_component = nullptr;
+bool g_has_get_component = false;
 int64_t L_unlocked = 0x80, L_records = 0, L_masks = 0, L_record = 0x44;
 request::Unlocked g_reset_layout;
-kiln::RawHook h_is, h_set, h_reach, h_spent, h_reset, h_ui;
 std::atomic<uint32_t> g_level{0};
 std::string g_why;
 
@@ -322,20 +316,21 @@ void publish_owners_locked() {
 }
 
 // ---- hooks (job threads: no allocation on the vanilla path) ----
-bool hk_is(uint32_t id, const uint8_t* masks, void* tree) {
+void on_is_before(gf::skills::isUnlocked::BeforeEvent& ev) {
     if (g_any.load(std::memory_order_relaxed)) {
         const NodesSnap* ns = g_nodes.get();
-        if (ns && ns->m.count(id)) return level_of(owner_of(masks), id) > 0;
+        if (ns && ns->m.count(ev.nodeId)) {
+            ev.cancel(level_of(owner_of(ev.masks), ev.nodeId) > 0);
+            return;
+        }
     }
-    return h_is.call<bool>(id, masks, tree);
 }
 
 bool unlocked_any(uint32_t id, const uint8_t* ui, void* tree, const NodesSnap* ns, uint64_t key) {
     if (ns->m.count(id)) return level_of(key, id) > 0;
-    return h_is.call<bool>(id, ui, tree);  // the game's own bit test (a native node: index < 256)
+    const auto r = gf::skills::isUnlocked::call(g_owner, id, const_cast<uint8_t*>(ui), tree);
+    return r.ok() && r.value;  // the game's own bit test (a native node: index < 256)
 }
-
-bool reach_game(uint32_t id, const uint8_t* ui, void* tree);
 
 // The node's price: a shadow node's from the table, a game node's from the tree (0 when it cannot be read).
 uint16_t price_of(uint32_t id, void* tree) {
@@ -350,7 +345,8 @@ uint16_t price_of(uint32_t id, void* tree) {
 // A game node's level as PointsSpent sees it (S 0x9222f0): 0 not taken, 1 a node without levels, else the level byte at
 // its levelIndex >> 5. -1: it can't be told (the record then counts all its rows, as before).
 int ui_level(uint32_t id, const uint8_t* masks, const uint8_t* levels, void* tree) {
-    if (!h_is.call<bool>(id, masks, tree)) return 0;
+    const auto u = gf::skills::isUnlocked::call(g_owner, id, const_cast<uint8_t*>(masks), tree);
+    if (!u.ok() || !u.value) return 0;
     NativeNode n{};
     if (!g_native_node || !g_native_node(id, tree, &n)) return -1;
     if (!n.max) return 1;
@@ -386,104 +382,104 @@ bool unlock_note(uint64_t key, uint32_t id, void* tree, PendingUnlock* out) {
     return true;
 }
 
-bool hk_reach(uint32_t id, const uint8_t* ui, void* tree) {
+void on_reach_before(gf::skills::reachable::BeforeEvent& ev) {
     // an unlearn's discount waits for the game's undo inside that same unlearn (no Reachable in it, S 0xbbab0): a new
     // unlock through the game's handler starts here, so a discount given back earlier can never ride on it
     t_given_back.on = false;
-    const bool r = reach_game(id, ui, tree);
-    if (!g_cost_any.load(std::memory_order_relaxed)) return r;
+    if (g_any.load(std::memory_order_relaxed)) {
+        const NodesSnap* ns = g_nodes.get();
+        auto it = ns ? ns->m.find(ev.nodeId) : decltype(ns->m.end()){};
+        if (ns && it != ns->m.end()) {
+            const auto* ui = static_cast<const uint8_t*>(ev.uiMasks);
+            const uint64_t key = owner_of(ui);
+            const uint8_t lv = level_of(key, ev.nodeId);
+            bool ok = false;
+            if (lv > 0) {
+                ok = it->second.max > 0 && lv < it->second.max;  // the game: more levels only
+            } else {
+                for (auto& [src, root] : it->second.from)
+                    if (root || unlocked_any(src, ui, ev.tree, ns, key)) {
+                        ok = true;
+                        break;
+                    }
+                if (!ok) {
+                    for (uint32_t dst : it->second.to)
+                        if (unlocked_any(dst, ui, ev.tree, ns, key)) {
+                            ok = true;
+                            break;
+                        }
+                }
+            }
+            ev.cancel(ok);
+        }
+    }
+}
+
+void on_reach_after(gf::skills::reachable::AfterEvent& ev) {
+    if (!g_cost_any.load(std::memory_order_relaxed)) return;
     t_pending.on = false;
     // only the game's own unlock handler (Reachable's one call site): never Kiln's queries (t_is_unlocked) or its scoped
     // calls (kiln.progression: its plan on scratch copies, its own unlock, which notes through cost_unlock instead)
-    if (!r || t_scope_key || t_kiln_query) return r;
+    if (!ev.result() || t_scope_key || t_kiln_query) return;
     PendingUnlock p;
-    if (unlock_note(owner_of(ui), id, tree, &p)) t_pending = p;
-    return r;
+    if (unlock_note(owner_of(ev.uiMasks), ev.nodeId, ev.tree, &p)) t_pending = p;
 }
 
-bool reach_game(uint32_t id, const uint8_t* ui, void* tree) {
-    if (g_any.load(std::memory_order_relaxed)) {
-        const NodesSnap* ns = g_nodes.get();
-        auto it = ns ? ns->m.find(id) : decltype(ns->m.end()){};
-        if (ns && it != ns->m.end()) {
-            const uint64_t key = owner_of(ui);
-            const uint8_t lv = level_of(key, id);
-            if (lv > 0) return it->second.max > 0 && lv < it->second.max;  // the game: more levels only
-            for (auto& [src, root] : it->second.from)
-                if (root || unlocked_any(src, ui, tree, ns, key)) return true;
-            for (uint32_t dst : it->second.to)
-                if (unlocked_any(dst, ui, tree, ns, key)) return true;
-            return false;
-        }
-    }
-    return h_reach.call<bool>(id, ui, tree);
-}
+struct NodeSetFrame {
+    uint32_t node_id = 0;
+    void* unlocked = nullptr;
+    bool unlock = false;
+    void* tree = nullptr;
+    bool shadow_handled = false;
+    PendingUnlock p;
+    GivenBack g;
+    PendingUnlock k;
+    uint64_t key = 0;
+    bool scoped = false;
+};
+struct NodeSetStack {
+    static constexpr size_t kCap = 16;
+    NodeSetFrame frames[kCap];
+    size_t depth = 0;
+};
+thread_local NodeSetStack t_node_set;
 
-bool set_game(uint32_t id, uint8_t* unlocked, bool unlock, void* tree);
-
-bool hk_set(uint32_t id, uint8_t* unlocked, bool unlock, void* tree) {
+void on_set_before(gf::skills::nodeSet::BeforeEvent& ev) {
     // what this thread noted is for this NodeSet only, whatever happens to it
-    PendingUnlock p = t_pending;
-    const GivenBack g = t_given_back;
-    const PendingUnlock k = t_kiln_unlock;
+    NodeSetFrame f{};
+    f.node_id = ev.nodeId;
+    f.unlocked = ev.unlocked;
+    f.unlock = ev.unlock;
+    f.tree = ev.tree;
+    f.p = t_pending;
+    f.g = t_given_back;
+    f.k = t_kiln_unlock;
     t_pending.on = false;
     t_given_back.on = false;
     t_kiln_unlock.on = false;
     // Attribution belongs to this invocation, like the consumed note: a downstream hook may re-enter a scoped query
     // before the game's setter returns. Its scope changes must not lose this unlock's already-checked discount.
-    const uint64_t key = owner_of(unlocked);
-    const bool scoped = t_scope_key != 0;
-    const bool ok = set_game(id, unlocked, unlock, tree);
-    if (!ok || !g_cost_any.load(std::memory_order_relaxed)) return ok;
-    if (scoped) {
-        // kiln.progression's scoped calls write no record (its plan's scratch copy, a forced unlock, its lock), except
-        // its own unlock that cost_unlock noted: recorded exactly as the game's unlock records the level it let through
-        if (!unlock || !(k.on && k.key == key && k.node == id)) return ok;
-        p = k;
-    }
-    if (!key) return ok;
-    // the node's level now: the record's rows follow it (a row per level), so rows left by a reset or an unlearn the
-    // hooks never saw (another world, a solo game) are replaced, never added to
-    const NodesSnap* ns = g_nodes.get();
-    const int level = ns && ns->m.count(id) ? level_of(key, id) : list_level(id, unlocked);
-    std::lock_guard lock(g_mu);
-    if (unlock) {
-        uint16_t d = 0;
-        bool noted = false;
-        if (p.on && p.key == key && p.node == id) d = p.discount, noted = true;        // the unlock the cost check let through
-        else if (g.on && g.key == key && g.node == id) d = g.discount, noted = true;   // the game undoing an unlearn
-        cost_edit_locked(key, [&](CostEntry& e) {
-            // Kiln's own NodeSet (no Reachable before it) pays the game's price: kept as 0 for a node in the record only
-            if (!noted && !e.ledger.has(id)) return false;
-            e.ledger.taken(id, d, level);
-            return true;
-        });
-    } else {
-        uint16_t d = 0;
-        if (cost_edit_locked(key, [&](CostEntry& e) {
-                if (!e.ledger.has(id)) return false;
-                d = e.ledger.given_back(id, level);
-                return true;
-            }))
-            t_given_back = GivenBack{true, key, id, d};
-    }
-    return ok;
-}
+    f.key = owner_of(ev.unlocked);
+    f.scoped = t_scope_key != 0;
 
-bool set_game(uint32_t id, uint8_t* unlocked, bool unlock, void* tree) {
     if (g_any.load(std::memory_order_relaxed)) {
         const NodesSnap* ns = g_nodes.get();
-        auto it = ns ? ns->m.find(id) : decltype(ns->m.end()){};
+        auto it = ns ? ns->m.find(ev.nodeId) : decltype(ns->m.end()){};
         if (ns && it != ns->m.end()) {
-            const uint64_t key = owner_of(unlocked);
-            if (!key) return false;  // a scratch list: a shadow node cannot go into UnlockedSkillNodes
+            f.shadow_handled = true;
+            if (t_node_set.depth < NodeSetStack::kCap) t_node_set.frames[t_node_set.depth++] = f;
+            const uint64_t key = f.key;
+            if (!key) {
+                ev.cancel(false);  // a scratch list: a shadow node cannot go into UnlockedSkillNodes
+                return;
+            }
             const uint8_t max = it->second.max;
             bool ok = false;
             std::lock_guard lock(g_mu);
             edit_locked(key, [&](Levels& lv) {
-                const uint8_t cur = lv.count(id) ? lv[id] : 0;
+                const uint8_t cur = lv.count(ev.nodeId) ? lv[ev.nodeId] : 0;
                 uint8_t nl = cur;
-                if (unlock) {
+                if (ev.unlock) {
                     if (max == 0 ? cur >= 1 : cur >= max) return false;
                     nl = static_cast<uint8_t>(cur + 1);
                 } else {
@@ -491,21 +487,63 @@ bool set_game(uint32_t id, uint8_t* unlocked, bool unlock, void* tree) {
                     nl = static_cast<uint8_t>(cur - 1);
                     // the game's rule for its own nodes: an unlearn may not cut others off. A native neighbour's state
                     // isn't known here (no masks), so it counts as a link: this only refuses shadow-on-shadow chains.
-                    if (nl == 0 && !all_linked(lv, *ns, id, [](uint32_t) { return true; })) return false;
+                    if (nl == 0 && !all_linked(lv, *ns, ev.nodeId, [](uint32_t) { return true; })) return false;
                 }
-                if (nl) lv[id] = nl;
-                else lv.erase(id);
-                record_locked(key, id, cur, nl, KILN_SKILLS_SHADOW_GAME);
+                if (nl) lv[ev.nodeId] = nl;
+                else lv.erase(ev.nodeId);
+                record_locked(key, ev.nodeId, cur, nl, KILN_SKILLS_SHADOW_GAME);
                 ok = true;
                 return true;
             });
-            return ok;
+            ev.cancel(ok);
+            return;
         }
     }
-    return h_set.call<bool>(id, unlocked, unlock, tree);
+    if (t_node_set.depth < NodeSetStack::kCap) t_node_set.frames[t_node_set.depth++] = f;
 }
 
-int32_t spent_game(const uint8_t* masks, const uint8_t* levels, void* tree);
+void on_set_after(gf::skills::nodeSet::AfterEvent& ev) {
+    if (t_node_set.depth == 0) return;
+    const NodeSetFrame& top = t_node_set.frames[t_node_set.depth - 1];
+    if (top.node_id != ev.nodeId || top.unlocked != ev.unlocked || top.unlock != ev.unlock || top.tree != ev.tree) return;
+    NodeSetFrame f = top;
+    --t_node_set.depth;
+    if ((ev.cancelled() && !f.shadow_handled) || !ev.result() || !g_cost_any.load(std::memory_order_relaxed)) return;
+    const uint64_t key = f.key;
+    if (f.scoped) {
+        // kiln.progression's scoped calls write no record (its plan's scratch copy, a forced unlock, its lock), except
+        // its own unlock that cost_unlock noted: recorded exactly as the game's unlock records the level it let through
+        if (!ev.unlock || !(f.k.on && f.k.key == key && f.k.node == ev.nodeId)) return;
+        f.p = f.k;
+    }
+    if (!key) return;
+    // the node's level now: the record's rows follow it (a row per level), so rows left by a reset or an unlearn the
+    // hooks never saw (another world, a solo game) are replaced, never added to
+    const NodesSnap* ns = g_nodes.get();
+    const int level = ns && ns->m.count(ev.nodeId) ? level_of(key, ev.nodeId)
+                                                   : list_level(ev.nodeId, static_cast<const uint8_t*>(ev.unlocked));
+    std::lock_guard lock(g_mu);
+    if (ev.unlock) {
+        uint16_t d = 0;
+        bool noted = false;
+        if (f.p.on && f.p.key == key && f.p.node == ev.nodeId) d = f.p.discount, noted = true;        // the unlock the cost check let through
+        else if (f.g.on && f.g.key == key && f.g.node == ev.nodeId) d = f.g.discount, noted = true;   // the game undoing an unlearn
+        cost_edit_locked(key, [&](CostEntry& e) {
+            // Kiln's own NodeSet (no Reachable before it) pays the game's price: kept as 0 for a node in the record only
+            if (!noted && !e.ledger.has(ev.nodeId)) return false;
+            e.ledger.taken(ev.nodeId, d, level);
+            return true;
+        });
+    } else {
+        uint16_t d = 0;
+        if (cost_edit_locked(key, [&](CostEntry& e) {
+                if (!e.ledger.has(ev.nodeId)) return false;
+                d = e.ledger.given_back(ev.nodeId, level);
+                return true;
+            }))
+            t_given_back = GivenBack{true, key, ev.nodeId, d};
+    }
+}
 
 // The record's discounts of the levels a player has taken now (masks and levels: their PlayerSkillsUi); inside the
 // game's join check, game nodes only (it judges the native tree).
@@ -519,38 +557,39 @@ int64_t counted_for(uint64_t key, const CostEntry* e, const uint8_t* masks, cons
     });
 }
 
-int32_t hk_spent(const uint8_t* masks, const uint8_t* levels, void* tree) {
-    const int32_t r = spent_game(masks, levels, tree);
-    if (!g_cost_any.load(std::memory_order_relaxed)) return r;
-    const uint64_t key = owner_of(masks);
-    if (!key) return r;
-    const int64_t counted = counted_for(key, cost_of(key), masks, levels, tree);
-    const int64_t fixed = client_side(key) && !t_native_only ? g_client_fixed.load(std::memory_order_relaxed) : 0;
-    int64_t pending = 0;
-    if (t_pending.on && !t_pending.counted && t_pending.key == key && !t_native_only && !t_kiln_query && !t_scope_key) {
-        pending = t_pending.discount;
-        t_pending.counted = true;
+void on_spent_after(gf::skills::pointsSpent::AfterEvent& ev) {
+    if (ev.cancelled()) return;
+    const auto* masks = static_cast<const uint8_t*>(ev.uiMasks);
+    const auto* levels = static_cast<const uint8_t*>(ev.uiLevels);
+    int32_t r = ev.result();
+    if (g_any.load(std::memory_order_relaxed) && !t_native_only) {
+        const uint64_t key = owner_of(masks);
+        const NodesSnap* ns = key ? g_nodes.get() : nullptr;
+        const LevelsSnap* ls = ns ? g_levels.get() : nullptr;
+        if (ls) {
+            if (auto it = ls->m.find(key); it != ls->m.end()) {
+                for (auto& [id, lv] : it->second) {
+                    auto n = ns->m.find(id);
+                    if (n == ns->m.end()) continue;
+                    r += n->second.max ? static_cast<int32_t>(lv) * n->second.cost : n->second.cost;
+                }
+            }
+        }
     }
-    return cost::spent(r, counted, fixed, pending);
-}
-
-int32_t spent_game(const uint8_t* masks, const uint8_t* levels, void* tree) {
-    int32_t r = h_spent.call<int32_t>(masks, levels, tree);
-    if (!g_any.load(std::memory_order_relaxed)) return r;
-    if (t_native_only) return r;
-    const uint64_t key = owner_of(masks);
-    if (!key) return r;
-    const NodesSnap* ns = g_nodes.get();
-    const LevelsSnap* ls = g_levels.get();
-    if (!ns || !ls) return r;
-    auto it = ls->m.find(key);
-    if (it == ls->m.end()) return r;
-    for (auto& [id, lv] : it->second) {
-        auto n = ns->m.find(id);
-        if (n == ns->m.end()) continue;
-        r += n->second.max ? static_cast<int32_t>(lv) * n->second.cost : n->second.cost;
+    if (g_cost_any.load(std::memory_order_relaxed)) {
+        const uint64_t key = owner_of(masks);
+        if (key) {
+            const int64_t counted = counted_for(key, cost_of(key), masks, levels, ev.tree);
+            const int64_t fixed = client_side(key) && !t_native_only ? g_client_fixed.load(std::memory_order_relaxed) : 0;
+            int64_t pending = 0;
+            if (t_pending.on && !t_pending.counted && t_pending.key == key && !t_native_only && !t_kiln_query && !t_scope_key) {
+                pending = t_pending.discount;
+                t_pending.counted = true;
+            }
+            r = cost::spent(r, counted, fixed, pending);
+        }
     }
-    return r;
+    ev.set_result(r);
 }
 
 // SEH part of the reset hook: the unlocked list before / after.
@@ -568,31 +607,6 @@ bool copy_list(uint8_t* iter, uint8_t* out, uint8_t** unlocked) {
     }
 }
 
-void reset_game(uint8_t* iter, char paid);
-
-void reset_with_costs(uint8_t* iter, char paid) {
-    // a pending unlock's discount belongs to the unlock's cost check only, never to a respec's price
-    t_pending.on = false;
-    if (!g_cost_any.load(std::memory_order_relaxed)) return reset_game(iter, paid);
-    const size_t bytes = size_t{g_reset_layout.slots} * (sizeof(uint32_t) + sizeof(uint8_t));
-    std::vector<uint8_t> before(bytes), after(bytes);
-    uint8_t* u = nullptr;
-    const bool have = copy_list(iter, before.data(), &u);
-    reset_game(iter, paid);
-    uint8_t* u2 = nullptr;
-    if (!have || !copy_list(iter, after.data(), &u2) || u2 != u) return;
-    if (std::memcmp(before.data(), after.data(), bytes) == 0) return;  // refused (a paid respec without the items): nothing reset
-    const uint64_t key = owner_of(u);
-    if (!key) return;
-    // a respec, or the join check's free reset: nothing is taken any more, so nothing was paid either
-    std::lock_guard lock(g_mu);
-    cost_edit_locked(key, [](CostEntry& e) {
-        if (e.ledger.empty()) return false;
-        e.ledger.clear();
-        return true;
-    });
-}
-
 int saved_node_count(uint8_t* iter) {
     if (!g_reset_layout.slots) return -1;
     __try {
@@ -607,41 +621,83 @@ int saved_node_count(uint8_t* iter) {
         return count;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
 }
-void hk_reset(uint8_t* iter, char paid) {
-    const int before = paid ? -1 : saved_node_count(iter);
-    reset_with_costs(iter, paid);
-    if (diagnostic::reset_cleared(before, paid ? -1 : saved_node_count(iter)))
-        logf(KILN_LOG_WARN, "skills: observed a free reset: %d unlocked native node(s) cleared", before);
+
+struct ResetFrame {
+    void* iter = nullptr;
+    bool paid = false;
+    int before_saved = -1;
+    bool check_any = false;
+    bool check_cost = false;
+    bool have = false;
+    uint8_t* u = nullptr;
+    std::vector<uint8_t> before;
+};
+thread_local std::vector<ResetFrame> t_reset;
+
+void on_reset_before(gf::skills::reset::BeforeEvent& ev) {
+    auto* iter = static_cast<uint8_t*>(ev.iter);
+    // a pending unlock's discount belongs to the unlock's cost check only, never to a respec's price
+    t_pending.on = false;
+    ResetFrame f;
+    f.iter = ev.iter;
+    f.paid = ev.paid;
+    f.before_saved = ev.paid ? -1 : saved_node_count(iter);
+    f.check_any = g_any.load(std::memory_order_relaxed);
+    f.check_cost = g_cost_any.load(std::memory_order_relaxed);
+    if (f.check_any || f.check_cost) {
+        const size_t bytes = size_t{g_reset_layout.slots} * (sizeof(uint32_t) + sizeof(uint8_t));
+        f.before.resize(bytes);
+        f.have = copy_list(iter, f.before.data(), &f.u);
+    }
+    t_reset.push_back(std::move(f));
 }
 
-void reset_game(uint8_t* iter, char paid) {
-    if (!g_any.load(std::memory_order_relaxed)) return h_reset.call<void>(iter, paid);
-    const size_t bytes = size_t{g_reset_layout.slots} * (sizeof(uint32_t) + sizeof(uint8_t));
-    std::vector<uint8_t> before(bytes), after(bytes);
-    uint8_t* u = nullptr;
-    const bool have = copy_list(iter, before.data(), &u);
-    h_reset.call<void>(iter, paid);
-    uint8_t* u2 = nullptr;
-    if (!have || !copy_list(iter, after.data(), &u2) || u2 != u) return;
-    // done: the list changed, or there was no game node unlocked (nothing to pay for, nothing to change)
-    bool any = false;
-    for (uint32_t i = 0; i < g_reset_layout.slots && !any; ++i) {
-        uint32_t id;
-        std::memcpy(&id, before.data() + i * sizeof id, sizeof id);
-        any = diagnostic::unlocked_slot(id, before[size_t{g_reset_layout.slots} * sizeof(uint32_t) + i]);
+void on_reset_after(gf::skills::reset::AfterEvent& ev) {
+    if (t_reset.empty()) return;
+    if (t_reset.back().iter != ev.iter || t_reset.back().paid != ev.paid) return;
+    ResetFrame f = std::move(t_reset.back());
+    t_reset.pop_back();
+    if (ev.cancelled()) return;
+    auto* iter = static_cast<uint8_t*>(ev.iter);
+    if (f.have && (f.check_any || f.check_cost)) {
+        const size_t bytes = f.before.size();
+        std::vector<uint8_t> after(bytes);
+        uint8_t* u2 = nullptr;
+        if (copy_list(iter, after.data(), &u2) && u2 == f.u) {
+            const bool changed = std::memcmp(f.before.data(), after.data(), bytes) != 0;
+            const uint64_t key = owner_of(f.u);
+            if (f.check_any && key) {
+                // done: the list changed, or there was no game node unlocked (nothing to pay for, nothing to change)
+                bool any = false;
+                for (uint32_t i = 0; i < g_reset_layout.slots && !any; ++i) {
+                    uint32_t id;
+                    std::memcpy(&id, f.before.data() + i * sizeof id, sizeof id);
+                    any = diagnostic::unlocked_slot(id, f.before[size_t{g_reset_layout.slots} * sizeof(uint32_t) + i]);
+                }
+                if (changed || !any) {
+                    std::lock_guard lock(g_mu);
+                    edit_locked(key, [&](Levels& lv) {
+                        if (lv.empty()) return false;
+                        const uint8_t reason = ev.paid ? KILN_SKILLS_SHADOW_RESET : KILN_SKILLS_SHADOW_LOGIN;
+                        for (auto& [id, l] : lv) record_locked(key, id, l, 0, reason);
+                        lv.clear();
+                        return true;
+                    });
+                }
+            }
+            if (f.check_cost && changed && key) {
+                // a respec, or the join check's free reset: nothing is taken any more, so nothing was paid either
+                std::lock_guard lock(g_mu);
+                cost_edit_locked(key, [](CostEntry& e) {
+                    if (e.ledger.empty()) return false;
+                    e.ledger.clear();
+                    return true;
+                });
+            }
+        }
     }
-    const bool changed = std::memcmp(before.data(), after.data(), bytes) != 0;
-    if (!changed && any) return;  // a paid respec the game refused
-    const uint64_t key = owner_of(u);
-    if (!key) return;
-    std::lock_guard lock(g_mu);
-    edit_locked(key, [&](Levels& lv) {
-        if (lv.empty()) return false;
-        const uint8_t reason = paid ? KILN_SKILLS_SHADOW_RESET : KILN_SKILLS_SHADOW_LOGIN;
-        for (auto& [id, l] : lv) record_locked(key, id, l, 0, reason);
-        lv.clear();
-        return true;
-    });
+    if (diagnostic::reset_cleared(f.before_saved, ev.paid ? -1 : saved_node_count(iter)))
+        logf(KILN_LOG_WARN, "skills: observed a free reset: %d unlocked native node(s) cleared", f.before_saved);
 }
 
 // ---- client: the screen's records ----
@@ -677,8 +733,7 @@ bool write_records(uintptr_t play, const uint32_t* order, size_t count, uint64_t
 
 std::atomic<bool> g_ui_fault{false};
 
-void hk_ui(void* ctx) {
-    h_ui.call<void>(ctx);
+void on_ui_after(gf::skills::treeUi::AfterEvent&) {
     if (!g_any.load(std::memory_order_relaxed) || g_ui_fault.load(std::memory_order_relaxed)) return;
     const uintptr_t w = g_api->world(KILN_WORLD_CLIENT);
     if (!w) return;
@@ -693,14 +748,10 @@ void hk_ui(void* ctx) {
     }
 }
 
-template <class F>
-bool hook(kiln::RawHook& h, uintptr_t at, F* fn, const char* what, const char* label) {
-    h.install(g_api, g_owner, at, reinterpret_cast<void*>(fn), label);
-    if (!h) logf(KILN_LOG_WARN, "skills: the %s hook did not install", what);
-    return static_cast<bool>(h);
+bool check_sub(const gf::Subscription& s, const char* what) {
+    if (!s.ok()) logf(KILN_LOG_WARN, "skills: the %s hook did not install", what);
+    return s.ok();
 }
-
-bool sym(const char* n, uintptr_t* out) { return g_api->symbol(kstr(n), out) == KILN_OK && *out; }
 
 }  // namespace
 
@@ -709,44 +760,75 @@ bool init(const KilnApi* api, KilnOwner owner) {
     g_owner = owner;
     int64_t v = 0;
     if (api->constant(kstr("skills/login.unlocked"), &v) == KILN_OK) L_unlocked = v;
-    const bool syms = api->feature(kstr("skills.shadow")) && sym("skills/IsUnlocked", &a_is) && sym("skills/NodeSet", &a_set) &&
-                      sym("skills/Reachable", &a_reach) && sym("skills/PointsSpent", &a_spent) && sym("skills/Reset", &a_reset);
+    const bool syms = api->feature(kstr("skills.shadow")) && gf::skills::isUnlocked::is_resolved() &&
+                      gf::skills::nodeSet::is_resolved() && gf::skills::reachable::is_resolved() &&
+                      gf::skills::pointsSpent::is_resolved() && gf::skills::reset::is_resolved();
     if (!syms) {
         g_why = "feature skills.shadow is off on this build: nodes past the game's caps are refused";
         return false;
     }
-    const bool ok = hook(h_is, a_is, &hk_is, "IsUnlocked", "skills/IsUnlocked") &&
-                    hook(h_set, a_set, &hk_set, "NodeSet", "skills/NodeSet") &&
-                    hook(h_reach, a_reach, &hk_reach, "Reachable", "skills/Reachable") &&
-                    hook(h_spent, a_spent, &hk_spent, "PointsSpent", "skills/PointsSpent") &&
-                    hook(h_reset, a_reset, &hk_reset, "Reset", "skills/Reset");
+    gf::Subscription s_is = gf::skills::isUnlocked::before(owner, &on_is_before, 0, 0, "skills/IsUnlocked");
+    gf::Subscription s_set_a, s_set_b, s_reach_a, s_reach_b, s_spent, s_reset_a, s_reset_b, s_ui;
+    bool ok = check_sub(s_is, "IsUnlocked");
+    if (ok) {
+        s_set_a = gf::skills::nodeSet::after(owner, &on_set_after, 0, 0, "skills/NodeSet");
+        s_set_b = s_set_a.ok() ? gf::skills::nodeSet::before(owner, &on_set_before, 0, 0, "skills/NodeSet") : gf::Subscription{};
+        ok = check_sub(s_set_a, "NodeSet") && check_sub(s_set_b, "NodeSet");
+    }
+    if (ok) {
+        s_reach_a = gf::skills::reachable::after(owner, &on_reach_after, 0, 0, "skills/Reachable");
+        s_reach_b = s_reach_a.ok() ? gf::skills::reachable::before(owner, &on_reach_before, 0, 0, "skills/Reachable")
+                                   : gf::Subscription{};
+        ok = check_sub(s_reach_a, "Reachable") && check_sub(s_reach_b, "Reachable");
+    }
+    if (ok) {
+        s_spent = gf::skills::pointsSpent::after(owner, &on_spent_after, 0, 0, "skills/PointsSpent");
+        ok = check_sub(s_spent, "PointsSpent");
+    }
+    if (ok) {
+        s_reset_a = gf::skills::reset::after(owner, &on_reset_after, 0, 0, "skills/Reset");
+        s_reset_b = s_reset_a.ok() ? gf::skills::reset::before(owner, &on_reset_before, 0, 0, "skills/Reset")
+                                   : gf::Subscription{};
+        ok = check_sub(s_reset_a, "Reset") && check_sub(s_reset_b, "Reset");
+    }
     if (!ok) {
         // all or nothing: a partial set would answer some queries and not others
-        h_is = {}, h_set = {}, h_reach = {}, h_spent = {}, h_reset = {};
+        s_reset_b.reset(), s_reset_a.reset(), s_spent.reset(), s_reach_b.reset(), s_reach_a.reset();
+        s_set_b.reset(), s_set_a.reset(), s_is.reset();
         g_why = "a shadow hook did not install: nodes past the game's caps are refused";
         return false;
     }
     g_level = 1;
-    uintptr_t gc = 0;
-    if (sym("GetComponent", &gc)) g_get_component = reinterpret_cast<GetComponentFn>(gc);
+    g_has_get_component = gf::world::getComponent::is_resolved();
     if (api->side() == KILN_SIDE_CLIENT) {
         int64_t rec = 0, masks = 0, rs = 0;
-        if (api->feature(kstr("skills.shadow_ui")) && sym("skills/TreeUi", &a_ui) &&
+        if (api->feature(kstr("skills.shadow_ui")) && gf::skills::treeUi::is_resolved() &&
             api->constant(kstr("skills/ui.records"), &rec) == KILN_OK && api->constant(kstr("skills/ui.masks"), &masks) == KILN_OK &&
-            g_get_component) {
+            g_has_get_component) {
             L_records = rec;
             L_masks = masks;
             if (api->constant(kstr("skills/ui.record_size"), &rs) == KILN_OK && rs > 0x43) L_record = rs;
-            if (hook(h_ui, a_ui, &hk_ui, "skill-tree screen", "skills/TreeUi")) g_level = 2;
+            s_ui = gf::skills::treeUi::after(owner, &on_ui_after, 0, 0, "skills/TreeUi");
+            if (check_sub(s_ui, "skill-tree screen")) g_level = 2;
         }
         if (g_level < 2) {
             g_why = "the skill-tree screen hook (feature skills.shadow_ui) is off: nodes past the game's caps are hidden on this client";
             // a client without the screen part shows nothing past the caps (the first 256 indices stay the server's)
-            h_is = {}, h_set = {}, h_reach = {}, h_spent = {}, h_reset = {};
+            s_ui.reset(), s_reset_b.reset(), s_reset_a.reset(), s_spent.reset(), s_reach_b.reset(), s_reach_a.reset();
+            s_set_b.reset(), s_set_a.reset(), s_is.reset();
             g_level = 0;
             return false;
         }
     }
+    (void)s_is.detach();
+    (void)s_set_a.detach();
+    (void)s_set_b.detach();
+    (void)s_reach_a.detach();
+    (void)s_reach_b.detach();
+    (void)s_spent.detach();
+    (void)s_reset_a.detach();
+    (void)s_reset_b.detach();
+    if (s_ui.ok()) (void)s_ui.detach();
     return true;
 }
 
@@ -894,19 +976,15 @@ bool login_waits(const void* unlocked) {
 
 namespace {
 bool get_component(uintptr_t world, uint32_t hash, uint32_t e, const void** out) {
-    __try {
-        Slice s{};
-        g_get_component(&s, world, hash, e);
-        *out = s.ptr;
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    Slice s{};
+    if (!gf::world::getComponent::call(g_owner, &s, reinterpret_cast<void*>(world), hash, e).ok()) return false;
+    *out = s.ptr;
+    return true;
 }
 }  // namespace
 
 void pre_client() {
-    if (!g_level || !C || !g_get_component) return;
+    if (!g_level || !C || !g_has_get_component) return;
     KilnClientState st{sizeof st};
     if (C->state(&st) != KILN_OK || !st.local_player) return;
     const uintptr_t w = g_api->world(KILN_WORLD_CLIENT);
@@ -1039,7 +1117,12 @@ KilnResult t_linked(uint32_t world, KilnEntity e, const void* ui, void* tree, ui
     auto it = ls->m.find(key_of(world, e));
     if (it == ls->m.end()) return KILN_OK;
     const auto* masks = static_cast<const uint8_t*>(ui);
-    *ok = all_linked(it->second, *ns, without, [&](uint32_t id) { return h_is.call<bool>(id, masks, tree); }) ? 1 : 0;
+    *ok = all_linked(it->second, *ns, without, [&](uint32_t id) {
+              const auto r = gf::skills::isUnlocked::call(g_owner, id, const_cast<uint8_t*>(masks), tree);
+              return r.ok() && r.value;
+          })
+              ? 1
+              : 0;
     return KILN_OK;
 }
 
@@ -1059,22 +1142,6 @@ void* server_tree() {
     const uintptr_t w = g_api->server_world();
     return w ? reinterpret_cast<void*>(g_api->singleton(w, kstr("g38_skilltree::SkillTree"))) : nullptr;
 }
-bool call_spent(const uint8_t* ui, void* tree, int32_t* out) {
-    __try {
-        *out = reinterpret_cast<PointsSpentFn>(a_spent)(ui, ui + 0x20, tree);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-bool call_bool(uintptr_t fn, uint32_t id, const uint8_t* p, void* tree, int32_t* out) {
-    __try {
-        *out = reinterpret_cast<IsUnlockedFn>(fn)(id, p, tree) ? 1 : 0;
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
 }  // namespace
 
 KilnResult t_spent(KilnEntity e, int32_t* out) {
@@ -1088,9 +1155,11 @@ KilnResult t_spent(KilnEntity e, int32_t* out) {
     pre_server();  // the address map of this very step
     t_pending.on = false;  // Kiln's own sum is no unlock's cost check
     t_kiln_query = true;
-    const bool ok = call_spent(ui, tree, out);
+    const auto res = gf::skills::pointsSpent::call(g_owner, const_cast<uint8_t*>(ui), const_cast<uint8_t*>(ui + 0x20), tree);
     t_kiln_query = false;
-    return ok ? KILN_OK : KILN_ERR_INTERNAL;
+    if (!res.ok()) return KILN_ERR_INTERNAL;
+    *out = res.value;
+    return KILN_OK;
 }
 
 // ---- skill unlock cost ----
@@ -1220,13 +1289,14 @@ KilnResult t_is_unlocked(KilnEntity e, uint32_t node, int32_t* unlocked, int32_t
     const auto* ui = static_cast<const uint8_t*>(W->component(e, H_UI, &sz));
     if (!tree || !ui || sz != 136) return KILN_ERR_NOT_FOUND;
     pre_server();
-    int32_t u = 0, r = 0;
     t_kiln_query = true;  // Kiln's own Reachable: no pending unlock
-    const bool ok = call_bool(a_is, node, ui, tree, &u) && call_bool(a_reach, node, ui, tree, &r);
+    const auto ru = gf::skills::isUnlocked::call(g_owner, node, const_cast<uint8_t*>(ui), tree);
+    const auto rr = ru.ok() ? gf::skills::reachable::call(g_owner, node, const_cast<uint8_t*>(ui), tree)
+                            : gf::CallResult<bool>{};
     t_kiln_query = false;
-    if (!ok) return KILN_ERR_INTERNAL;
-    if (unlocked) *unlocked = u;
-    if (reachable) *reachable = r;
+    if (!ru.ok() || !rr.ok()) return KILN_ERR_INTERNAL;
+    if (unlocked) *unlocked = ru.value ? 1 : 0;
+    if (reachable) *reachable = rr.value ? 1 : 0;
     return KILN_OK;
 }
 

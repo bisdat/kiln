@@ -15,7 +15,7 @@
 
 namespace kiln::decisions::seh {
 bool counter(uintptr_t, uint32_t*) { return false; }
-bool call(void (*)(KilnRegisters&), KilnRegisters&, unsigned long*) { return false; }
+bool call(void (*)(void*), void*, unsigned long*) { return false; }
 }  // namespace kiln::decisions::seh
 namespace kiln::decisions::pickup_producer {
 bool arm() { return false; }

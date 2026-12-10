@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // gate: binder creatureState (the NPC roster's capacity behind survivors: boot-time hooks for behaviour, no mod value, D7)
 // kiln.knowledge's roster (package 17c; chapter 17.3 decisions I2 and I7; the consumer audit docs/re/npc-roster.md;
-// the portable part roster_core.h; signatures sigdb/symbols/{server,client}.d/dev29-17c-roster-cap.json).
+// the portable part roster_core.h; signatures sigdb/symbols/{server,client}.d/quests.json).
 //
 // What runs, by player:
 //  - Mods add no roster NPC, or keep the roster within 64 entries: nothing is hooked. Two Post callbacks (server
@@ -46,7 +46,7 @@
 #include <string_view>
 #include <vector>
 
-#include "kiln_hook.hpp"
+#include "game_functions/quests.g.h"
 #include "knowledge_internal.h"
 #include "questbuild.h"
 #include "roster_core.h"
@@ -55,17 +55,12 @@
 namespace kiln::knowledge {
 namespace {
 
+namespace gf = kiln::gate::functions;
 using namespace kiln::roster;
-
-using EvalFn = Result16* (*)(Result16* out, void* ctx, uint16_t* seen, const Span* span);
-using SetFn = void (*)(uintptr_t registry, uint64_t mask, uint16_t version);
-using QueryFn = uint8_t* (*)(uint8_t* out16, uintptr_t registry, uint32_t npc_id);
-using FindFn = const uint8_t* (*)(uintptr_t registry, uint32_t npc_id);
 
 // ---- what this side has
 struct RosterLayout {
     int64_t npcs = -1, version = -1, state = -1, mask = -1, stride = -1, eval_error = -1, query_invalid = -1;
-    uintptr_t eval = 0, set = 0, query = 0, find = 0;
 } R;
 bool g_layout_ok = false;     // the registry's cache can be read (feature quests.npc): the reads work at 64
 bool g_pages_ok = false;      // feature quests.npc_pages and its cross-checks: the second page could be installed
@@ -78,10 +73,15 @@ std::mutex g_install_mu;
 std::string g_install_why;    // a failed installation
 bool g_install_failed = false;
 
-kiln::RawHook g_eval_hook, g_set_hook, g_query_hook;
-FindFn g_find = nullptr;
 Sidecars g_sidecars;
 thread_local PendingStack t_pending;
+thread_local bool t_in_eval_pages = false;
+
+struct EvalPagesScope {
+    bool prev;
+    EvalPagesScope() noexcept : prev(t_in_eval_pages) { t_in_eval_pages = true; }
+    ~EvalPagesScope() { t_in_eval_pages = prev; }
+};
 
 Snapshots g_snaps;
 Owners g_owners;              // written once by the boot build (before any world), read on world threads
@@ -112,7 +112,6 @@ void note_thread(std::atomic<bool>& said, const char* what) {
 }
 
 bool cst_value(const char* name, int64_t* out) { return g_api->constant(kstr(name), out) == KILN_OK; }
-bool sym_value(const char* name, uintptr_t* out) { return g_api->symbol(kstr(name), out) == KILN_OK && *out; }
 
 const KilnCapsApi* caps() {
     static const KilnCapsApi* c = static_cast<const KilnCapsApi*>(g_api->service(kstr(KILN_CAPS_SERVICE), 1));
@@ -142,31 +141,29 @@ bool read_live(uintptr_t reg, LiveCache* live) {
            read_span(reg, &live->span_ptr, &live->count);
 }
 
-const uint8_t* find_guarded(uintptr_t reg, uint32_t id, bool* fault) {
-    __try {
-        return g_find(reg, id);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        *fault = true;
-        return nullptr;
-    }
-}
-
 // ---- the hooks (worker threads: a dedicated server evaluates the roster on workers once a player is in)
-Result16* hk_eval(Result16* out, void* ctx, uint16_t* seen, const Span* span) {
+void on_eval_before(gf::quests::npcEvalUnlocks::BeforeEvent& ev) {
+    if (t_in_eval_pages) return;
+    auto* out = static_cast<Result16*>(ev.out);
+    auto* seen = static_cast<uint16_t*>(ev.seenVersion);
+    const auto* span = static_cast<const Span*>(ev.span);
     Span s{};
     if (!span || !seen || !out || !copy_guarded(&s, span, sizeof s) || s.count <= kPage || s.count > kExpanded)
-        return g_eval_hook.call<Result16*>(out, ctx, seen, span);  // the game's own call, unchanged
+        return;  // the game's own call, unchanged
     uint64_t epochs[3];
     g_sidecars.epochs(epochs);  // before the evaluation: a world that stops during it gets no page from it
-    const auto original = g_eval_hook.original<EvalFn>();
-    const PageOutcome o = eval_pages(out, ctx, seen, s, static_cast<uint64_t>(R.stride), static_cast<uint8_t>(R.eval_error),
-                                     [original](Result16* r, void* c, uint16_t* v, const Span* sp) { original(r, c, v, sp); });
+    EvalPagesScope scope;
+    const PageOutcome o = eval_pages(out, ev.ctx, seen, s, static_cast<uint64_t>(R.stride), static_cast<uint8_t>(R.eval_error),
+                                     [](Result16* r, void* c, uint16_t* v, const Span* sp) {
+                                         if (!gf::quests::npcEvalUnlocks::call(g_owner, r, c, v, const_cast<Span*>(sp)).ok())
+                                             *r = Result16{static_cast<uint8_t>(R.eval_error), {}, 0, 0};
+                                     });
     c_paged.fetch_add(1, std::memory_order_relaxed);
     note_thread(g_said_eval_off, "a paged evaluation ran");
     if (o.complete) {
         Pending p;
         for (uint32_t k = 0; k < 3; ++k) p.epochs[k] = epochs[k];
-        p.ctx = reinterpret_cast<uintptr_t>(ctx);
+        p.ctx = reinterpret_cast<uintptr_t>(ev.ctx);
         p.span_ptr = s.ptr;
         p.count = s.count;
         p.pages = o.pages;
@@ -174,11 +171,13 @@ Result16* hk_eval(Result16* out, void* ctx, uint16_t* seen, const Span* span) {
         p.version = o.version;
         t_pending.push(p);
     }
-    return out;
+    ev.cancel(ev.out);
 }
 
-void hk_set(uintptr_t reg, uint64_t mask, uint16_t version) {
-    g_set_hook.call<void>(reg, mask, version);  // the game's write first, always once
+void on_set_after(gf::quests::npcRegistrySetUnlocks::AfterEvent& ev) {
+    const uintptr_t reg = reinterpret_cast<uintptr_t>(ev.registry);
+    const uint64_t mask = ev.mask;
+    const uint16_t version = ev.version;
     uintptr_t ptr = 0;
     uint64_t count = 0;
     Pending p;
@@ -199,11 +198,16 @@ void hk_set(uintptr_t reg, uint64_t mask, uint16_t version) {
     g_sidecars.invalidate(reg);  // whatever page this registry had no longer belongs to its cache
 }
 
-uint8_t* hk_query(uint8_t* out, uintptr_t reg, uint32_t id) {
-    bool fault = false;
-    const uint8_t* res = out && reg && g_find ? find_guarded(reg, id, &fault) : nullptr;
-    if (fault) c_faults.fetch_add(1, std::memory_order_relaxed);
-    if (!res) return g_query_hook.call<uint8_t*>(out, reg, id);  // unknown id, unreadable registry: the game's own answer
+void on_query_before(gf::quests::npcIsUnlocked::BeforeEvent& ev) {
+    auto* out = static_cast<uint8_t*>(ev.out16);
+    const uintptr_t reg = reinterpret_cast<uintptr_t>(ev.registry);
+    const uint8_t* res = nullptr;
+    if (out && reg) {
+        const auto r = gf::quests::npcFind::call(g_owner, ev.registry, ev.npcId);
+        if (!r.ok()) c_faults.fetch_add(1, std::memory_order_relaxed);
+        else res = static_cast<const uint8_t*>(r.value);
+    }
+    if (!res) return;  // unknown id, unreadable registry: the game's own answer
     const uintptr_t at = reinterpret_cast<uintptr_t>(res);
     const QueryAnswer a = page_query(
         g_sidecars, reg, [reg](LiveCache* l) { return read_live(reg, l); },
@@ -212,7 +216,7 @@ uint8_t* hk_query(uint8_t* out, uintptr_t reg, uint32_t id) {
             *index = (at - l.span_ptr) / static_cast<uint64_t>(R.stride);  // past the collection: the page says Stale
             return true;
         });
-    if (a.kind == QueryAnswer::Kind::Game) return g_query_hook.call<uint8_t*>(out, reg, id);
+    if (a.kind == QueryAnswer::Kind::Game) return;
     uint8_t status = static_cast<uint8_t>(R.query_invalid), value = 0;
     if (a.kind == QueryAnswer::Kind::Page) {
         status = 0;
@@ -235,25 +239,17 @@ uint8_t* hk_query(uint8_t* out, uintptr_t reg, uint32_t id) {
     out[0] = status;
     std::memset(out + 4, 0, 4);
     out[8] = value;
-    return out;
+    ev.cancel(ev.out16);
 }
 
-void place_noop(KilnRegisters&) {}
-
-// The checked installation (kiln.hooks' mid2_checked) places the physical detour, refusing before any byte is written
-// while a thread cannot be shown to be outside the replaced bytes; the raw link then joins that target, which writes no
-// game byte. A refusal is retried twice, then reported.
-bool install_one(kiln::RawHook& hook, uintptr_t target, void* fn, const char* label, std::string* why) {
+// Checked installation via kiln.gate.functions (KILN_GF_SUB_CHECKED), refusing before any byte is written while a thread
+// cannot be shown to be outside the replaced bytes. A refusal is retried twice, then reported.
+template <typename SubscribeFn>
+bool install_one(gf::Subscription& out, SubscribeFn&& subscribe, const char* label, std::string* why) {
     for (int attempt = 0; attempt < 3; ++attempt) {
-        kiln::MidHook2 placer;
-        if (placer.install_checked(g_api, g_owner, target, &place_noop, label)) {
-            const bool ok = hook.install(g_api, g_owner, target, fn, label);
-            placer.revoke();
-            if (ok) return true;
-            *why = std::string(label) + ": " + (hook.error() ? hook.error() : "the hook was refused");
-            return false;
-        }
-        *why = std::string(label) + ": " + (placer.error() ? placer.error() : "the checked installation was refused");
+        out = subscribe();
+        if (out.ok()) return true;
+        *why = std::string(label) + ": the checked installation was refused";
         Sleep(5);
     }
     return false;
@@ -273,15 +269,6 @@ std::wstring kiln_path(uint32_t kind, const char* leaf) {
 bool control_file(const char* leaf) {
     const std::wstring p = kiln_path(KILN_PATH_CONTROL, leaf);
     return !p.empty() && GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES;
-}
-
-bool eval_guarded(EvalFn f, Result16* r, void* c, uint16_t* v, const Span* sp) {
-    __try {
-        f(r, c, v, sp);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
 }
 
 const char* kind_name(uint32_t kind) { return kind == KILN_WORLD_SERVER ? "server" : kind == KILN_WORLD_CLIENT ? "client" : "prediction"; }
@@ -389,12 +376,12 @@ void recover(uint32_t kind, WorldSeen& w) {
     }
     Pending p;
     g_sidecars.epochs(p.epochs);
-    const auto original = g_eval_hook.original<EvalFn>();
+    EvalPagesScope scope;
     bool fault = false;
     const bool ok = recompute(live, Span{live.span_ptr, live.count}, static_cast<uint64_t>(R.stride), static_cast<uint8_t>(R.eval_error),
                               reinterpret_cast<void*>(ctx),
                               [&](Result16* r, void* c, uint16_t* v, const Span* sp) {
-                                  if (!eval_guarded(original, r, c, v, sp)) {
+                                  if (!gf::quests::npcEvalUnlocks::call(g_owner, r, c, v, const_cast<Span*>(sp)).ok()) {
                                       fault = true;
                                       *r = Result16{static_cast<uint8_t>(R.eval_error), {}, 0, 0};
                                   }
@@ -504,8 +491,8 @@ void roster_main() {
         g_pages_why = "the NPC registry's layout did not resolve on this build (feature quests.npc)";
     } else if (!sigs) {
         g_pages_why = "the roster's unlock functions did not resolve on this build (feature quests.npc_pages)";
-    } else if (!sym_value("quests/NpcEvalUnlocks", &R.eval) || !sym_value("quests/NpcRegistrySetUnlocks", &R.set) ||
-               !sym_value("quests/NpcIsUnlocked", &R.query) || !sym_value("quests/NpcFind", &R.find) ||
+    } else if (!gf::quests::npcEvalUnlocks::is_resolved() || !gf::quests::npcRegistrySetUnlocks::is_resolved() ||
+               !gf::quests::npcIsUnlocked::is_resolved() || !gf::quests::npcFind::is_resolved() ||
                !cst_value("quests/npcreg.mask", &mask) || !cst_value("quests/npc.stride", &stride) ||
                !cst_value("quests/npceval.error", &R.eval_error) || !cst_value("quests/npcquery.invalid", &R.query_invalid) ||
                !cst_value("quests/npcquery.state", &qstate) || !cst_value("quests/npcfind.npcs", &fnpcs)) {
@@ -514,14 +501,13 @@ void roster_main() {
                R.eval_error > 0xff || R.query_invalid <= 0 || R.query_invalid > 0xff) {
         g_pages_why = "the roster's functions do not agree with the registry's layout on this build";
         g_pages_reason = KILN_CAP_REASON_FAULTED;
-    } else if (!kiln::hooks_v2(g_api) || kiln::hooks_v2(g_api)->header.size < offsetof(KilnHooksApi, mid2_checked) + sizeof(void*)) {
-        g_pages_why = "kiln.hooks has no checked installation";
+    } else if (!gf::bound()) {
+        g_pages_why = "kiln.gate.functions is unavailable";
         g_pages_reason = KILN_CAP_REASON_SERVICE_OLDER;
     } else if (!g_api->feature(kstr("singletons"))) {
         g_pages_why = "the worlds' singletons cannot be read on this build (feature singletons): a page could not be kept per world";
     } else {
         g_pages_ok = true;
-        g_find = reinterpret_cast<FindFn>(R.find);
     }
     // the switches, loud at every start while present
     g_ctl_fail_install = control_file("roster.fail-install");
@@ -592,13 +578,20 @@ uint32_t roster_max(uint32_t needed, std::string* why) {
     }
     if (needed > kExpanded) return kExpanded;  // refused at 128 by the build: nothing to install for it
     std::string err;
-    bool ok = install_one(g_query_hook, R.query, reinterpret_cast<void*>(&hk_query), "quests/NpcIsUnlocked", &err);
-    ok = ok && install_one(g_set_hook, R.set, reinterpret_cast<void*>(&hk_set), "quests/NpcRegistrySetUnlocks", &err);
-    ok = ok && install_one(g_eval_hook, R.eval, reinterpret_cast<void*>(&hk_eval), "quests/NpcEvalUnlocks", &err);
+    gf::Subscription query_sub, set_sub, eval_sub;
+    bool ok = install_one(query_sub, [] {
+        return gf::quests::npcIsUnlocked::before(g_owner, &on_query_before, 0, KILN_GF_SUB_CHECKED, "quests/NpcIsUnlocked");
+    }, "quests/NpcIsUnlocked", &err);
+    ok = ok && install_one(set_sub, [] {
+        return gf::quests::npcRegistrySetUnlocks::after(g_owner, &on_set_after, 0, KILN_GF_SUB_CHECKED, "quests/NpcRegistrySetUnlocks");
+    }, "quests/NpcRegistrySetUnlocks", &err);
+    ok = ok && install_one(eval_sub, [] {
+        return gf::quests::npcEvalUnlocks::before(g_owner, &on_eval_before, 0, KILN_GF_SUB_CHECKED, "quests/NpcEvalUnlocks");
+    }, "quests/NpcEvalUnlocks", &err);
     if (!ok) {
-        g_eval_hook.revoke();
-        g_set_hook.revoke();
-        g_query_hook.revoke();
+        eval_sub.reset();
+        set_sub.reset();
+        query_sub.reset();
         g_install_failed = true;
         g_install_why = "the hooks could not be installed (" + err + ")";
         KW("roster: the second unlock page is not installed: %s; the roster keeps 64 entries", g_install_why.c_str());
@@ -606,6 +599,9 @@ uint32_t roster_max(uint32_t needed, std::string* why) {
         report_expanded();
         return kPage;
     }
+    (void)query_sub.detach();
+    (void)set_sub.detach();
+    (void)eval_sub.detach();
     g_limit.expand();
     KI("roster: a mod's roster needs %u entries: the second unlock page is installed (quests/NpcEvalUnlocks, NpcRegistrySetUnlocks, "
        "NpcIsUnlocked); the roster holds 128", needed);

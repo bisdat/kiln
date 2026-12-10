@@ -23,7 +23,9 @@
 #include <set>
 
 #include "../../compat/compat.h"
+#include "../../compat/game_functions_compat.h"
 #include "../../compat/gate_owner.h"
+#include "game_functions/ui.g.h"
 #include "kiln_hook.hpp"
 #include "bridge.h"
 #include "chain_place.h"
@@ -62,10 +64,15 @@ KilnOwner gate_owner_of(const std::string& id) {
     if (it == g_gate_owners.end()) it = g_gate_owners.emplace(id, kcompat::gate::sub_owner(H.api, H.owner, "greeneye", id)).first;
     return it->second;
 }
+const KilnGateFunctionsApi* g_gf = nullptr;
+KilnHandle g_ui_safe_point = 0;
+
 void note_jump(const std::string& id, uintptr_t at, const uint8_t* before, const uint8_t* after, size_t n) {
     static const KilnHooksApi* hooks = kcompat::gate::hooks_with_note(H.api);
-    if (const KilnOwner o = hooks ? gate_owner_of(id) : 0)
+    if (const KilnOwner o = hooks ? gate_owner_of(id) : 0) {
         kcompat::gate::note_write(hooks, o, at, before, after, n, KILN_GATE_REMOVAL_KEEP, "greeneye hook site");
+        kcompat::gf::log_overlap_if_registered(H.api, o, g_gf, "greeneye", at, id.c_str());
+    }
 }
 
 // greeneye-chain: a hook at a function's start is a raw link of the mod's Gate sub-owner in kiln.hooks' chain (chain_place.h; the
@@ -73,7 +80,7 @@ void note_jump(const std::string& id, uintptr_t at, const uint8_t* before, const
 const KilnHooksApi* g_chain_hooks = nullptr;
 KilnResult chain_place(const std::string& id, uintptr_t target, void* fn, void** original, KilnHandle* link, const char** why) {
     KilnOwner owner = id.empty() ? 0 : gate_owner_of(id);
-    return PlaceLink(g_chain_hooks, owner ? owner : H.owner, id, target, fn, original, link, why);
+    return PlaceLink(g_chain_hooks, owner ? owner : H.owner, id, target, fn, original, link, why, H.api, g_gf);
 }
 void chain_revoke(KilnHandle link) { g_chain_hooks->revoke(link); }
 const hot::ChainFns g_chain_fns{&chain_place, &chain_revoke};
@@ -426,6 +433,7 @@ void KILN_CALL on_ready(void*) {
     hot::Init(g_side == KILN_SIDE_SERVER ? kGreeneyeServer : kGreeneyeClient, with_slash(game), g_hot, kiln_code_reader(),
               KILN_HOOKS_CODE_RANGE_MAX);
     hot::SetNote(&note_jump);  // G5b
+    g_gf = kcompat::gf::bind(H.api);
     g_chain_hooks = kiln::hooks_v2(H.api);  // greeneye-chain
     if (g_chain_hooks && g_chain_hooks->raw_detour && g_chain_hooks->revoke) hot::SetChain(&g_chain_fns);
     hot::SetRevoke(&revoke_generation);  // bugs-1206
@@ -454,7 +462,17 @@ void KILN_CALL on_ready(void*) {
         started += ok;
         Log("%s %s (%s): %s", e.name.c_str(), e.version.c_str(), e.origin.c_str(), line.c_str());
     }
-    hot::InstallSafePoint();
+    bool gf_safe_point = false;
+    if (g_hot && g_side == KILN_SIDE_CLIENT && g_gf && kiln::gate::functions::ui::commandLoop::is_resolved(g_gf)) {
+        auto sub = kiln::gate::functions::ui::commandLoop::before(
+            g_gf, H.owner, [](const auto&) { hot::PollFromKiln(); }, /*priority=*/100, 0, "greeneye:loader");
+        if (sub) {
+            g_ui_safe_point = sub.release();
+            gf_safe_point = true;
+            Log("hot reload: UI frame safe point subscribed via gameFunctions (ui.commandLoop)");
+        }
+    }
+    if (!gf_safe_point) hot::InstallSafePoint();
     hot::StartWatcher();
     if (g_hot && g_side == KILN_SIDE_CLIENT) {
         KilnHandle h = 0;
@@ -466,6 +484,10 @@ void KILN_CALL on_ready(void*) {
 }
 
 void KILN_CALL on_unload(void*) {
+    if (g_ui_safe_point && g_gf && g_gf->unsubscribe) {
+        g_gf->unsubscribe(g_ui_safe_point);
+        g_ui_safe_point = 0;
+    }
     hot::Stop();
     write_status();
     std::lock_guard lock(g_file_mu);

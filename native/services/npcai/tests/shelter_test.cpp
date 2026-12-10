@@ -6,6 +6,7 @@
 #include <cassert>
 #include <iostream>
 #include <set>
+#include "fake_gf.h"
 #include "../npcai.cpp"
 
 namespace {
@@ -17,13 +18,25 @@ constexpr uint32_t kFaction = 1, kNpc = 2, kHealth = 3;
 std::set<KilnEntity> sheltered;  // what kiln.combat.shelter says
 // the game's Hostile: never between the players' side, otherwise between different factions
 bool side(uint8_t f) { return f == 7 || f == 8 || f == 11; }
-bool game_hostile(const uint8_t* a, const uint8_t* b) { return a && b && *a != *b && !(side(*a) && side(*b)); }
+bool game_hostile(void* a, void* b) {
+    const auto* pa = static_cast<const uint8_t*>(a);
+    const auto* pb = static_cast<const uint8_t*>(b);
+    return pa && pb && *pa != *pb && !(side(*pa) && side(*pb));
+}
 bool game_val(uint8_t a, uint8_t b) { return a != b && !(side(a) && side(b)); }
-bool game_friend(const uint8_t* a, const uint8_t* b) { return a && b && (*a == *b || (side(*a) && side(*b))); }
-bool game_opt(const uint8_t* a, const uint8_t* b, const void*) { return game_friend(a, b); }
+bool game_friend(void* a, void* b) {
+    const auto* pa = static_cast<const uint8_t*>(a);
+    const auto* pb = static_cast<const uint8_t*>(b);
+    return pa && pb && (*pa == *pb || (side(*pa) && side(*pb)));
+}
+bool game_opt(void* a, void* b, void*) { return game_friend(a, b); }
 bool game_friend_val(uint8_t a, uint8_t b) { return a == b || (side(a) && side(b)); }
+bool call_hostile(uint8_t* a, uint8_t* b) { return gf::npcai::factionHostile::invoke_for_test(a, b).value; }
+bool call_friend(uint8_t* a, uint8_t* b) { return gf::npcai::factionFriend::invoke_for_test(a, b).value; }
+bool call_friend_opt(uint8_t* a, uint8_t* b, void* o) { return gf::npcai::factionFriendOpt::invoke_for_test(a, b, o).value; }
+bool call_hostile_val(uint8_t a, uint8_t b) { return gf::combat::isEnemyFaction::invoke_for_test(a, b).value; }
 void tick() { on_pre(nullptr, nullptr); }
-const uint8_t* F(int e) { return &factions[e]; }
+uint8_t* F(int e) { return &factions[e]; }
 }  // namespace
 
 int main() {
@@ -65,13 +78,22 @@ int main() {
     g_faction_hash = kFaction, g_npc_hash = kNpc, g_health_hash = kHealth;
     g_storage_offset = 0, g_lifecycle = true;
     static uint8_t destroy_site[32] = {};
-    g_destroy_at = reinterpret_cast<uintptr_t>(destroy_site);
-    g_at[0] = reinterpret_cast<uintptr_t>(&game_hostile);
-    g_at[1] = reinterpret_cast<uintptr_t>(&game_val);
-    g_at[2] = reinterpret_cast<uintptr_t>(&game_friend);
-    g_at[3] = reinterpret_cast<uintptr_t>(&game_opt);
-    g_at[4] = reinterpret_cast<uintptr_t>(&game_friend_val);
-    g_resolved = 31;
+    kiln_npcai_test::GfHost gf_host;
+    gf_host.symbols["spawn/DestroyEntity"] = reinterpret_cast<uintptr_t>(destroy_site);
+    gf_host.symbols["npcai/FactionHostile"] = 0x2001000;
+    gf_host.symbols["combat/pvp.IsEnemyFaction"] = 0x2002000;
+    gf_host.symbols["npcai/FactionFriend"] = 0x2003000;
+    gf_host.symbols["npcai/FactionFriendOpt"] = 0x2004000;
+    gf_host.symbols["combat/pvp.IsFriendFaction"] = 0x2005000;
+    gf_host.rebuild();
+    auto fake_destroy = gf::spawn::destroyEntity::set_fake([](void*, uint32_t, uint8_t, uint8_t) -> uint8_t { return 1; });
+    auto fake_h = gf::npcai::factionHostile::set_fake(&game_hostile);
+    auto fake_hv = gf::combat::isEnemyFaction::set_fake(&game_val);
+    auto fake_f = gf::npcai::factionFriend::set_fake(&game_friend);
+    auto fake_fo = gf::npcai::factionFriendOpt::set_fake(&game_opt);
+    auto fake_fv = gf::combat::isFriendFaction::set_fake(&game_friend_val);
+    g_destroy_at = gf::spawn::destroyEntity::address();
+    resolve();
     assert(prepare());
     // on_ready finds the table (the same lookup the service makes)
     g_shelter = static_cast<const KilnCombatShelterApi*>(
@@ -85,40 +107,37 @@ int main() {
     sheltered = {1};
     tick();
     assert(g_sheltered.count(1) && g_installed == 31 && g_answering);
-    assert(!hk_hostile(F(3), F(1)));  // the Vukah does not take her as a target
-    assert(!hk_hostile(F(5), F(1)));  // nor does the skeleton
-    assert(hk_hostile(F(3), F(2)));   // Bob is the game's: the Vukah fights him
-    assert(hk_hostile(F(1), F(3)));   // she still fights the Vukah (player-to-creature is unchanged)
-    assert(hk_hostile(F(4), F(3)));   // and so does her wolf
+    assert(!call_hostile(F(3), F(1)));  // the Vukah does not take her as a target
+    assert(!call_hostile(F(5), F(1)));  // nor does the skeleton
+    assert(call_hostile(F(3), F(2)));   // Bob is the game's: the Vukah fights him
+    assert(call_hostile(F(1), F(3)));   // she still fights the Vukah (player-to-creature is unchanged)
+    assert(call_hostile(F(4), F(3)));   // and so does her wolf
     // between the players' side nothing changes (the game never makes them hostile; PvP is kiln.combat.hostility's)
-    assert(!hk_hostile(F(2), F(1)) && !hk_hostile(F(4), F(1)));
-    assert(hk_friend(F(2), F(1)) && hk_friend_opt(F(4), F(1), nullptr));
+    assert(!call_hostile(F(2), F(1)) && !call_hostile(F(4), F(1)));
+    assert(call_friend(F(2), F(1)) && call_friend_opt(F(4), F(1), nullptr));
     // the by-value leaves are not per entity: unchanged
-    assert(hk_hostile_value(3, 7));
+    assert(call_hostile_val(3, 7));
     // Bob too, then Alice is unsheltered: she is the game's again, Bob stays shielded
     sheltered = {1, 2};
     tick();
-    assert(!hk_hostile(F(3), F(2)));
+    assert(!call_hostile(F(3), F(2)));
     sheltered = {2};
     tick();
-    assert(hk_hostile(F(3), F(1)) && !hk_hostile(F(3), F(2)));
+    assert(call_hostile(F(3), F(1)) && !call_hostile(F(3), F(2)));
     // Bob's entity is destroyed (he leaves): his slot dies at once, before kiln.combat drops his holds
-    {
-        safetyhook::Context c{0x1000, 2};
-        hk_destroy(c);
-    }
-    assert(hk_hostile(F(3), F(2)));
+    gf::spawn::destroyEntity::invoke_for_test(reinterpret_cast<void*>(uintptr_t{0x1000}), 2u, 0u, 0u);
+    assert(call_hostile(F(3), F(2)));
     exists[2] = false;
     tick();
     assert(g_sheltered.empty());  // gone from the world: not shielded even while still listed
     // he joins again into the same entity and is sheltered again: a fresh lifetime
     exists[2] = true;
     tick();
-    assert(g_sheltered.count(2) && g_sheltered[2]->alive.load() && !hk_hostile(F(3), F(2)));
+    assert(g_sheltered.count(2) && g_sheltered[2]->alive.load() && !call_hostile(F(3), F(2)));
     // the last one is unsheltered: nothing to answer for, the links go out as for any idle spell
     sheltered.clear();
     tick();
-    assert(g_sheltered.empty() && !g_answering && hk_hostile(F(3), F(2)));
+    assert(g_sheltered.empty() && !g_answering && call_hostile(F(3), F(2)));
     // the world stops: forgotten; the next world's Pre reads the list again
     sheltered = {1};
     tick();
@@ -127,10 +146,10 @@ int main() {
     on_world(&stop, nullptr);
     assert(g_sheltered.empty());
     tick();
-    assert(g_sheltered.count(1) && !hk_hostile(F(3), F(1)));
+    assert(g_sheltered.count(1) && !call_hostile(F(3), F(1)));
     // without kiln.combat.shelter (an older kiln-combat.dll) nothing of this runs
     g_shelter = nullptr;
     tick();
-    assert(g_sheltered.empty() && hk_hostile(F(3), F(1)));
+    assert(g_sheltered.empty() && call_hostile(F(3), F(1)));
     std::cout << "npcai shelter-test: ok" << std::endl;
 }

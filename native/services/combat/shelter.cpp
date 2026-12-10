@@ -38,6 +38,7 @@
 #include <vector>
 
 #include "combat_internal.h"
+#include "game_functions/world.g.h"
 #include "hold_filter.h"
 #include "kiln_api.h"
 #include "services/kiln_abilities.h"
@@ -114,9 +115,8 @@ uint64_t g_pres = 0;           // tick: Pre runs with a server world
 std::atomic<uint64_t> c_hits{0}, c_slots{0}, c_targets{0}, c_kept{0}, c_ended{0};
 
 // ---- buffs (the applyBuff attachment) ----
+namespace gf = kiln::gate::functions;
 const KilnAbilitiesApi* g_ab = nullptr;
-using IterSelfFn = uint32_t*(__fastcall*)(void* iter, uint32_t* out);
-IterSelfFn g_iter_self = nullptr;      // combat/shelter.IterSelf: the iterator's entity, the source applyBuff passes on
 int64_t g_ctx_iter = 0x30;             // NativeCtx's iterator (combat/shelter.ctx_iter)
 int64_t g_hier_root = -1;              // the reflected ImpactHierarchy.rootImpactId
 constexpr uint32_t kHierarchyHash = fnv1a("keen::ecs::ImpactHierarchy");
@@ -365,12 +365,12 @@ struct BuffGame {
     uintptr_t world;
     uint32_t source() const {
         auto* ctx = static_cast<uint8_t*>(c->engine[2]);
-        if (!ctx || !g_iter_self) return 0;
+        if (!ctx) return 0;
         void* iter = *reinterpret_cast<void**>(ctx + g_ctx_iter);
         if (!iter) return 0;
         uint32_t e = 0;
-        const uint32_t* p = g_iter_self(*reinterpret_cast<void**>(iter), &e);
-        return p ? *p : 0;
+        const auto r = gf::world::currentEntityId::call(g_owner, *reinterpret_cast<void**>(iter), &e);
+        return (r.ok() && r.value) ? *static_cast<uint32_t*>(r.value) : 0;
     }
     uint32_t root(uint32_t e) const {
         uint64_t size = 0;
@@ -535,6 +535,7 @@ void boot(const KilnApi* api, KilnOwner owner, bool hits) {
     g_api = api;
     g_owner = owner;
     g_hits = hits;
+    if (!gf::bound()) gf::bind_from(api);
     g_caps = static_cast<const KilnCapsApi*>(api->service(ks(KILN_CAPS_SERVICE), 1));
     report_row();
     if (!kiln::retire::attach(api, owner, &owner_retiring)) LOGW("kiln.hooks has no owner cleanup: a revoked owner's holds stay");
@@ -558,15 +559,15 @@ void on_ready() {
     // buffs: the sigdb feature with the layout the attachment reads by, kiln.abilities' attachments, and the reflected
     // ImpactHierarchy root
     {
+        if (!gf::bound()) gf::bind_from(g_api);
         const bool feature = g_api->feature(ks("combat.shelter.buffs"));
         int64_t target_arg = -1, var_offset = -1, ctx_data = -1, ctx_iter = -1, applied = -1;
-        uintptr_t iter_self = 0;
         const bool layout = feature && g_api->constant(ks("combat/shelter.target_arg"), &target_arg) == KILN_OK &&
                             g_api->constant(ks("combat/shelter.var_offset"), &var_offset) == KILN_OK &&
                             g_api->constant(ks("combat/shelter.ctx_data"), &ctx_data) == KILN_OK &&
                             g_api->constant(ks("combat/shelter.ctx_iter"), &ctx_iter) == KILN_OK &&
                             g_api->constant(ks("combat/shelter.applied"), &applied) == KILN_OK &&
-                            g_api->symbol(ks("combat/shelter.IterSelf"), &iter_self) == KILN_OK && iter_self &&
+                            gf::world::currentEntityId::is_resolved() &&
                             target_arg == 4 * kBuffArgTarget && var_offset == kVarOffset && ctx_data == 0x10 &&
                             ctx_iter > 0 && ctx_iter < 0x100 && applied == 1;
         g_ab = static_cast<const KilnAbilitiesApi*>(g_api->service(ks(KILN_ABILITIES_SERVICE), 1));
@@ -586,13 +587,13 @@ void on_ready() {
         const bool types = hier && field(hier, "rootImpactId", &root) && root >= 0 && root + 4 <= size_of(hier);
         const std::string why = buffs_why(feature, layout, g_ab != nullptr && natives, types);
         if (why.empty()) {
-            g_iter_self = reinterpret_cast<IterSelfFn>(iter_self);
             g_ctx_iter = ctx_iter;
             g_hier_root = root;
             g_buffs_ok = true;
             set_buffs_why("");
             LOGI("buffs: ready (applyBuff's target args[1], source IterSelf %p of NativeCtx+0x%llx, ImpactHierarchy.rootImpactId "
-                 "+0x%llx): attached while anyone is sheltered", reinterpret_cast<void*>(iter_self),
+                 "+0x%llx): attached while anyone is sheltered",
+                 reinterpret_cast<void*>(gf::world::currentEntityId::address()),
                  static_cast<unsigned long long>(ctx_iter), static_cast<unsigned long long>(root));
         } else {
             LOGW("buffs off: %s; enemies' buffs (poison, fire, acid, frost) still land on sheltered players", why.c_str());

@@ -17,6 +17,7 @@
 
 #include "engine.h"
 #include "equip.h"
+#include "game_functions/world.g.h"
 #include "instances.h"
 #include "setexec.h"
 #include "setplan.h"
@@ -181,34 +182,55 @@ public:
             case Part::Owner: hash = kHashOwner, size = l_.owner_size; break;
         }
         PtrSize ps{};
-        E.get_component(&ps, world_, hash, e);
-        return ps.ptr && ps.size >= size ? static_cast<const uint8_t*>(ps.ptr) : nullptr;
+        const auto r = kiln::gate::functions::world::getComponent::call(items_owner(), &ps, reinterpret_cast<void*>(world_), hash, e);
+        if (r.status == KILN_GF_ERR_FAULTED) {
+            faulted_ = true;
+            return nullptr;
+        }
+        return r.ok() && ps.ptr && ps.size >= size ? static_cast<const uint8_t*>(ps.ptr) : nullptr;
     }
     uint32_t stamp(uint32_t pide, uint32_t item) override { return stamp_for(pide, item); }
+    bool faulted() const noexcept { return faulted_; }
+    void reset_fault() noexcept { faulted_ = false; }
 
 private:
     uintptr_t world_;
     const SetLayout& l_;
+    bool faulted_ = false;
 };
 
 // A fault in the game's reads ends the read; nothing with a destructor lives in this frame.
-bool guarded_read(SnapReader* r, const SetLayout* l, uint32_t player, SetModel* m, SnapStatus* st, unsigned long* code) {
+bool guarded_read(PreReader* r, const SetLayout* l, uint32_t player, SetModel* m, SnapStatus* st, unsigned long* code) {
+    r->reset_fault();
+    bool seh_ok = false;
     __try {
         *st = read_model(*r, *l, player, m);
-        return true;
+        seh_ok = true;
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+    }
+    if (!seh_ok) return false;
+    if (r->faulted()) {
+        *code = static_cast<unsigned long>(KILN_GF_ERR_FAULTED);
         return false;
     }
+    return true;
 }
 
-bool guarded_read_roots(SnapReader* r, const SetLayout* l, uint32_t player, const std::vector<uint32_t>& roots, SetModel* m, SnapStatus* st,
+bool guarded_read_roots(PreReader* r, const SetLayout* l, uint32_t player, const std::vector<uint32_t>& roots, SetModel* m, SnapStatus* st,
                         unsigned long* code) {
+    r->reset_fault();
+    bool seh_ok = false;
     __try {
         *st = read_model_roots(*r, *l, player, roots, m);
-        return true;
+        seh_ok = true;
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+    }
+    if (!seh_ok) return false;
+    if (r->faulted()) {
+        *code = static_cast<unsigned long>(KILN_GF_ERR_FAULTED);
         return false;
     }
+    return true;
 }
 
 void copy_reason(KilnSetSnapshotV1* out, bool tail, uint32_t refusal, const char* fmt, uint32_t x = 0) {

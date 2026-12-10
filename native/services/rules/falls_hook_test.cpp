@@ -4,6 +4,7 @@
 #define KILN_RULES_HOST_TEST
 #include "rules.cpp"
 #include "falls.cpp"
+#include "fake_gf.h"
 
 #include <atomic>
 #include <cstdlib>
@@ -21,14 +22,18 @@ bool KILN_CALL feature(KilnStr n) {
     const std::string s(n.ptr, n.len);
     return (s == "rules.no_glider" && feature_glider) || (s == "rules.fall_speed" && feature_fall);
 }
+kiln_rules_test::GfHost g_gf;
 int entity_fn = 0;  // stands in for CurrentEntityId's address
 KilnResult KILN_CALL symbol(KilnStr n, uintptr_t* out) {
     const std::string s(n.ptr, n.len);
     if (s == "rules/GliderAllowed") *out = 0x1000;
     else if (s == "rules/FallLimit") *out = 0x2000;
-    else if (s == "rules/CurrentEntityId") *out = reinterpret_cast<uintptr_t>(&entity_fn);
+    else if (s == "rules/CurrentEntityId" || s == "world/CurrentEntityId") *out = reinterpret_cast<uintptr_t>(&entity_fn);
     else return KILN_ERR_NOT_FOUND;
     return KILN_OK;
+}
+const void* KILN_CALL service(KilnStr n, uint32_t) {
+    return std::string_view(n.ptr, n.len) == KILN_GATE_FUNCTIONS_SERVICE ? g_gf.table() : nullptr;
 }
 KilnResult KILN_CALL constant(KilnStr n, int64_t* out) {
     const std::string s(n.ptr, n.len);
@@ -60,9 +65,18 @@ bool kiln_rules_bridge::actor_gliding(void* actor) { return static_cast<FakeActo
 int main() {
     namespace fl = kiln_rules_falls;
     KilnApi api{};
+    api.size = sizeof api;
+    api.service = &service;
     api.feature = &feature;
     api.symbol = &symbol;
     api.constant = &constant;
+    g_gf.custom_resolve = [](std::string_view name, uintptr_t* out) {
+        return symbol(KilnStr{name.data(), name.size()}, out) == KILN_OK;
+    };
+    g_gf.custom_feature = [](std::string_view name) {
+        return feature(KilnStr{name.data(), name.size()});
+    };
+    g_gf.rebuild();
 
     // ---- the arithmetic ----
     {
@@ -98,36 +112,42 @@ int main() {
     check(fl::install(&api, 0, false, off) == KILN_RULES_HOOK_NO_GLIDER && off.find("glider's gravity hook") != std::string::npos,
           "without the glider's gravity hook the fall speed stays off (its falling gravity rides on that hook)");
     off.clear();
-    const int attempts_at_boot = kiln::test::attempts;
+    const int attempts_at_boot = g_gf.attempts.load();
     check(fl::install(&api, 0, true, off) == (KILN_RULES_HOOK_NO_GLIDER | KILN_RULES_HOOK_FALL_SPEED) && off.empty() &&
-              kiln::test::attempts == attempts_at_boot && !fl::active(KILN_RULES_HOOK_NO_GLIDER) &&
+              g_gf.attempts.load() == attempts_at_boot && !fl::active(KILN_RULES_HOOK_NO_GLIDER) &&
               !fl::active(KILN_RULES_HOOK_FALL_SPEED),
           "with both features both rules are available, and nothing is hooked at boot");
     auto noglider = kDefault;
     noglider.flags = KILN_RULES_NO_GLIDER;
     set_rule(3, &noglider);
-    check(fl::tick() == 0 && !fl::active(KILN_RULES_HOOK_NO_GLIDER) && kiln::test::attempts == attempts_at_boot,
+    check(fl::tick() == 0 && !fl::active(KILN_RULES_HOOK_NO_GLIDER) && g_gf.attempts.load() == attempts_at_boot,
           "before the first world a tick hooks nothing");
     set_rule(3, nullptr);
     fl::world_started();
-    check(fl::tick() == 0 && kiln::test::attempts == attempts_at_boot,
+    check(fl::tick() == 0 && g_gf.attempts.load() == attempts_at_boot,
           "no rule set carries either rule: player_can_trigger_glider and gravity_apply_velocity_actor stay unhooked");
 
     // ---- NoGlider on a fake player_can_trigger_glider step ----
     uint32_t e = 3;
-    safetyhook::Context c{};
+    KilnRegisters c{};
     c.rbx = reinterpret_cast<uintptr_t>(&e);
     auto answer = [&](uintptr_t cl) {
         c.rcx = 0xabcd00 | cl;
-        fl::hk_glider(c);
+        if (fl::active(KILN_RULES_HOOK_NO_GLIDER)) {
+            fl::GliderTap::trigger_for_test(c);
+        } else {
+            auto ev = fl::GliderTap::ModifyEvent::from_regs_(&c, 0);
+            fl::hk_glider(ev);
+            ev.flush_(&c);
+        }
         return c.rcx;
     };
     check(answer(1) == 0xabcd01 && lookups == 0, "no rule set carries NoGlider: no lookup, the game's answer");
     set_rule(3, &noglider);
     check(fl::tick() == 0 && fl::active(KILN_RULES_HOOK_NO_GLIDER) && !fl::active(KILN_RULES_HOOK_FALL_SPEED) &&
-              kiln::test::attempts == attempts_at_boot + 1,
+              g_gf.attempts.load() == attempts_at_boot + 1,
           "the first rule set with NoGlider: the next tick after the first world places its hook only");
-    check(fl::tick() == 0 && kiln::test::attempts == attempts_at_boot + 1, "placed once");
+    check(fl::tick() == 0 && g_gf.attempts.load() == attempts_at_boot + 1, "placed once");
     const uint64_t blocked = fl::blocked();
     check(answer(1) == 0xabcd00 && fl::blocked() == blocked + 1,
           "the rule's player: the answer is \"no\" (cl 0, the rest of rcx kept), counted");
@@ -164,25 +184,37 @@ int main() {
     void* vp = velocity;
     std::memcpy(rbp - 0x28, &ap, sizeof ap);
     std::memcpy(rbp - 0x31, &vp, sizeof vp);
-    safetyhook::Context f{};
+    KilnRegisters f{};
     f.rbp = reinterpret_cast<uintptr_t>(rbp);
     uint32_t fe = 3;
     f.rdi = reinterpret_cast<uintptr_t>(&fe);
     auto top = [&](float game) {
-        f.xmm6.f32[0] = game;
-        fl::hk_limit(f);
-        return f.xmm6.f32[0];
+        std::memcpy(f.xmm6.bytes, &game, sizeof game);
+        if (fl::active(KILN_RULES_HOOK_FALL_SPEED)) {
+            fl::FallLimitTap::trigger_for_test(f);
+        } else {
+            auto ev = fl::FallLimitTap::ModifyEvent::from_regs_(&f, 0);
+            fl::hk_limit(ev);
+            ev.flush_(&f);
+        }
+        float out = 0.0f;
+        std::memcpy(&out, f.xmm6.bytes, sizeof out);
+        return out;
     };
     auto gravity = [&](float game) {
-        f.xmm6.f32[0] = game;
-        fl::gravity(f);
-        return f.xmm6.f32[0];
+        std::memcpy(f.xmm6.bytes, &game, sizeof game);
+        auto ev = fl::GlideGravTap::ModifyEvent::from_regs_(&f, 0);
+        fl::gravity(ev);
+        ev.flush_(&f);
+        float out = 0.0f;
+        std::memcpy(&out, f.xmm6.bytes, sizeof out);
+        return out;
     };
     auto slow = kDefault;
     slow.fall_speed = 0.5f;
     set_rule(3, &slow);
     check(gravity(20.0f) == 20.0f, "before its hook is placed the falling gravity stays the game's (the shapes stay whole)");
-    check(fl::tick() == 0 && fl::active(KILN_RULES_HOOK_FALL_SPEED) && kiln::test::attempts == attempts_at_boot + 2,
+    check(fl::tick() == 0 && fl::active(KILN_RULES_HOOK_FALL_SPEED) && g_gf.attempts.load() == attempts_at_boot + 2,
           "the first rule set with a fall speed: the next tick places the top-speed hook");
     const uint64_t falls = fl::falls();
     check(top(40.0f) == 20.0f && fl::falls() == falls + 1, "the rule's player falls at half the game's top speed (counted)");
@@ -233,16 +265,19 @@ int main() {
 
     // a hook that fails when it is placed leaves its rule off, tried once
     off.clear();
+    fl::g_subs.glider.reset();
+    fl::g_subs.fall.reset();
+    g_gf.rebuild();
     check(fl::install(&api, 0, true, off) == (KILN_RULES_HOOK_NO_GLIDER | KILN_RULES_HOOK_FALL_SPEED) &&
               !fl::active(KILN_RULES_HOOK_NO_GLIDER) && !fl::active(KILN_RULES_HOOK_FALL_SPEED),
           "a second install starts unplaced again");
-    kiln::test::fail_all = true;
+    g_gf.fail_all = true;
     set_rule(3, &noglider);
     set_rule(4, &slow);
     check(fl::tick() == (KILN_RULES_HOOK_NO_GLIDER | KILN_RULES_HOOK_FALL_SPEED) && fl::tick() == 0 &&
               !fl::active(KILN_RULES_HOOK_NO_GLIDER) && !fl::active(KILN_RULES_HOOK_FALL_SPEED),
           "hooks that fail when their rule first asks leave those rules off (reported once), tried once");
-    kiln::test::fail_all = false;
+    g_gf.fail_all = false;
     set_rule(3, nullptr);
     set_rule(4, nullptr);
 
@@ -250,11 +285,14 @@ int main() {
     // asks first places each hook, once, also when both ask at the same moment
     {
         int twice = 0;
-        set_rule(3, &noglider);  // one rule: one install per round (the stub's counter is not atomic)
+        set_rule(3, &noglider);  // one rule: one install per round
         for (int round = 0; round < 200; ++round) {
             off.clear();
+            fl::g_subs.glider.reset();
+            fl::g_subs.fall.reset();
+            g_gf.rebuild();
             fl::install(&api, 0, true, off);
-            const int before = kiln::test::attempts;
+            const int before = g_gf.attempts.load();
             std::atomic<int> waiting{2};
             auto tick = [&] {
                 waiting.fetch_sub(1);
@@ -265,7 +303,7 @@ int main() {
             std::thread a(tick), b(tick);
             a.join();
             b.join();
-            if (kiln::test::attempts - before != 1 || !fl::active(KILN_RULES_HOOK_NO_GLIDER)) ++twice;
+            if (g_gf.attempts.load() - before != 1 || !fl::active(KILN_RULES_HOOK_NO_GLIDER)) ++twice;
         }
         check(twice == 0, "two world ticks at once: the late hook is placed exactly once (200 rounds)");
         set_rule(3, nullptr);

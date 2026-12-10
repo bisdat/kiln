@@ -46,6 +46,30 @@ struct Where {
 // inlined helper, and five saved registers); another build of it may keep more.
 constexpr size_t kMaxSlots = 512;
 
+// How far above the hook callback's own return address slot the caller's real return-address slot is looked for:
+// 512 slots (4 KiB), enough to cross kiln.gate.functions' dispatch_entry_impl (KilnCallFrame snapshots + stack-arg
+// scratch + SEH frames) and kiln_hk_typed. Taking the highest match inside that window skips local copies of `caller`
+// stored in KilnGameFuncCall.caller and dispatch parameters below the real [entry_rsp] slot.
+constexpr size_t kMaxDispatchScan = 512;
+
+inline const uintptr_t* find_return_slot(uintptr_t caller, const uintptr_t* frame, const uintptr_t* top,
+                                         size_t max_scan = kMaxDispatchScan) {
+    if (!caller || !frame || !top || frame >= top) return nullptr;
+    const uintptr_t* limit = top;
+    if (static_cast<size_t>(top - frame) > max_scan) limit = frame + max_scan;
+    const uintptr_t* slot = nullptr;
+    for (const uintptr_t* p = frame; p < limit; ++p)
+        if (*p == caller) slot = p;
+    return slot;
+}
+
+inline bool needs_stack_scan(const Where& w) {
+    if (!w.caller) return false;
+    if (w.caller == w.site[0] || w.caller == w.site[1]) return false;
+    if (w.image_lo < w.image_hi && w.caller >= w.image_lo && w.caller < w.image_hi) return false;
+    return true;
+}
+
 inline Call classify(const Where& w) {
     const auto is_site = [&](uintptr_t v) { return v != 0 && (v == w.site[0] || v == w.site[1]); };
     if (is_site(w.caller)) return Call::direct;

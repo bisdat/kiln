@@ -42,9 +42,6 @@ std::string lower(std::string s);
 
 // ============================================================================================= resolved layout ====
 struct Engine {
-    using TypeByHashFn = uintptr_t(__fastcall*)(uint32_t hash);
-    TypeByHashFn type_by_hash = nullptr;
-    uintptr_t default_inventory_acquire = 0;  // hook target
     uintptr_t stack_clamp = 0;                // the `jbe` of validateItemStack's clamp
     uintptr_t level_clamp = 0;                // the ModRM byte of rebalance_perks_and_level's upper cmova
     int64_t type_hash = 0x50, type_qname = 0x20, type_inner = 0x38, type_size = 0x40, type_count = 0x48,

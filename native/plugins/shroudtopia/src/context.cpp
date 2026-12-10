@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder hosted (kiln-shroudtopia: ModContext memory.* writes as raw entries of the mod's sub-owner shroudtopia:<mod>; detours through kiln.hooks; the mods' own code best effort)
+// gate: raw-function dynamic Shroudtopia mod detour bridge wired into kiln.gate.functions overlap map
 // The ModContext of Shroudtopia's mod API (include/shroudtopia/shroudtopia.h), built on Kiln:
 //  - config.*: typed getters over shroudtopia.json "mods.<modKey>.<key>", with nlohmann::json's conversions (the
 //    library Shroudtopia itself uses), so a value reads the same as under Shroudtopia;
@@ -17,6 +18,7 @@
 #include <map>
 #include <mutex>
 
+#include "../../compat/game_functions_compat.h"
 #include "../../compat/gate_owner.h"
 #include "kiln_hook.hpp"
 #include "safetyhook.hpp"
@@ -614,6 +616,9 @@ bool ctx_create_detour(LPVOID target, LPVOID detour, void** trampoline) {
         ctx_log("Failed to install detour: kiln.hooks refused the target or ran out of link slots (see kiln.log)");
         return false;
     }
+    const KilnGateFunctionsApi* gf = kcompat::gf::bind(H.api);
+    kcompat::gf::log_overlap_if_registered(H.api, owner_of(mod), gf, "shroudtopia",
+                                           reinterpret_cast<uintptr_t>(target), label.c_str());
     ctx_log("Successfully installed detour");
     return true;
 }

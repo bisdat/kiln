@@ -49,7 +49,7 @@ code = (root / 'native/services/ui/chat_colors.cpp').read_text()
 used = set(re.findall(r'"((?:chatui|ui)/[A-Za-z0-9_.]+)"', code))
 assert used, 'chat_colors.cpp names no sigdb symbol'
 assert used <= gated, f'read but not gated by a chat colour feature: {sorted(used - gated)}'
-hooked = set(re.findall(r'install_checked\([^;]*?"([A-Za-z]+/[A-Za-z0-9_.]+)"\)', code, re.S))
+hooked = set(re.findall(r'gf::chat::[A-Za-z0-9_:]+::(?:modify|observe)\([^;]*?"([A-Za-z]+/[A-Za-z0-9_.]+)"\)', code, re.S))
 assert hooked == {'chatui/MarkupTagMiss', 'chatui/MarkupCloseMiss', 'chatui/NameStyleReturn'}, hooked
 assert set(re.findall(r'feat\("([a-z.]+)"\)', code)) == {'chat.ui.colors', 'chat.ui.namecolor'}
 

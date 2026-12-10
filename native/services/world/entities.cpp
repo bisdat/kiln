@@ -7,11 +7,14 @@
 #include <functional>
 #include <cmath>
 
+#include "game_functions/world.g.h"
 #include "transform_layout.h"
 #include "world_internal.h"
 
 namespace kw {
 namespace {
+
+namespace gf = kiln::gate::functions;
 
 const uint32_t kCurrentTransform = 0x027ac564u;  // FNV-1a("keen::ecs::CurrentTransform")
 
@@ -34,7 +37,7 @@ bool has_by_layout(uintptr_t rec, uint16_t type) {
 
 bool has_by_call(uintptr_t world, uint32_t hash, uint32_t e) {
     Slice s{};
-    return seh_get_component(world, hash, e, &s) && s.ptr;
+    return gf::world::getComponent::call(g_owner, &s, reinterpret_cast<void*>(world), hash, e).ok() && s.ptr;
 }
 
 }  // namespace
@@ -81,7 +84,8 @@ const void* component(KilnEntity entity, uint32_t hash, uint32_t* out_size) {
     const uintptr_t world = g_world.load(std::memory_order_acquire);
     if (!F.entities || !world || !entity || !hash || !may_touch_world()) return nullptr;
     Slice s{};
-    if (!seh_get_component(world, hash, entity, &s) || !s.ptr) return nullptr;
+    if (!gf::world::getComponent::call(g_owner, &s, reinterpret_cast<void*>(world), hash, entity).ok() || !s.ptr)
+        return nullptr;
     if (out_size) *out_size = static_cast<uint32_t>(s.size);
     return s.ptr;
 }
@@ -109,19 +113,21 @@ static uint32_t reflected_size(uint32_t hash) {
 const void* template_component(KilnEntity entity, uint32_t hash, uint32_t* out_size) {
     if (out_size) *out_size = 0;
     const uintptr_t world = g_world.load(std::memory_order_acquire);
-    if (!F.entities || !fn.get_template_component || !world || !entity || !hash || !may_touch_world()) return nullptr;
+    if (!F.entities || !gf::world::getTemplateComponent::is_resolved() || !world || !entity || !hash || !may_touch_world())
+        return nullptr;
     const uint32_t size = reflected_size(hash);
-    const void* p = nullptr;
-    if (!size || !seh_get_template_component(world, hash, entity, &p) || !p) return nullptr;
+    if (!size) return nullptr;
+    const auto res = gf::world::getTemplateComponent::call(g_owner, reinterpret_cast<void*>(world), hash, entity);
+    if (!res.ok() || !res.value) return nullptr;
     if (out_size) *out_size = size;
-    return p;
+    return res.value;
 }
 
 bool exists(KilnEntity entity) {
     const uintptr_t world = g_world.load(std::memory_order_acquire);
     if (!F.entities || !world || !entity || !may_touch_world()) return false;
-    const void* t = nullptr;
-    return seh_get_transform(world, entity, &t) && t;
+    const auto res = gf::world::getEntityTransform::call(g_owner, reinterpret_cast<void*>(world), entity);
+    return res.ok() && res.value != nullptr;
 }
 
 KilnResult transform(KilnEntity entity, KilnTransform* out) {

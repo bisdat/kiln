@@ -4,7 +4,9 @@
 // its body in __try. Layouts: docs/re/items.md (svn 1285601, cross-checked against EMF 0.3.3's notes for 1269579 /
 // 1273043, MIT).
 #include "engine.h"
+#include "game_functions/content.g.h"
 #include "game_functions/items.g.h"
+#include "game_functions/world.g.h"
 #include "history.h"
 #include "instances.h"
 #include "pide.h"
@@ -31,10 +33,7 @@ namespace kitems {
 
 Engine E;
 
-void gate_features() {
-    if (!E.move_ok) E.slot_transfer = nullptr;
-    if (!E.move_ok && !E.transfer_ok) { E.quick_stack = nullptr; E.move_all = nullptr; }
-}
+void gate_features() {}
 
 const char* const kAccNames[A_COUNT] = {"Fuel",     "Inventory",         "InventoryEmptyState", "InventorySetup",
                                         "ItemState", "OwnerRelationship", "SlotSelection"};
@@ -42,6 +41,44 @@ const uint32_t kAccHashes[A_COUNT] = {0x04182abbu, 0xb19528a9u, 0x37c4cfe7u, 0xc
                                       0x3a2fac75u, 0xd7361788u, 0x34bc3e2fu};
 
 namespace {
+
+namespace gf = kiln::gate::functions;
+
+// Thread-local fault / commit-error latches for guarded engine entry points (POD-safe inside /EHa __try frames).
+thread_local bool t_gf_faulted = false;
+thread_local KilnResult t_gf_commit_status = KILN_OK;
+
+template <typename T>
+inline bool gf_ok(const gf::CallResult<T>& r) noexcept {
+    if (r.status == KILN_GF_ERR_FAULTED) t_gf_faulted = true;
+    return r.ok();
+}
+
+inline bool gf_tx_open(uint8_t* tx, const uint8_t* setup) noexcept {
+    const auto r1 = gf::items::inventoryTxCtor::call(items_owner(), tx);
+    if (!gf_ok(r1)) return false;
+    const auto r2 = gf::items::inventoryTxInit::call(items_owner(), tx, setup);
+    if (!gf_ok(r2)) return false;
+    return true;
+}
+
+inline bool gf_tx_commit(uint8_t* tx) noexcept {
+    const auto r = gf::items::inventoryCommit::call(items_owner(), tx);
+    t_gf_commit_status = r.status;
+    return gf_ok(r);
+}
+
+inline void gf_tx_rollback(uint8_t* tx) noexcept {
+    gf_ok(gf::items::inventoryRollback::call(items_owner(), tx));
+}
+
+inline void gf_tx_free(uint8_t* tx) noexcept {
+    gf_ok(gf::items::inventoryFreeArrays::call(items_owner(), tx));
+}
+
+void KILN_CALL gf_commit_thunk(void* tx) {
+    gf_tx_commit(static_cast<uint8_t*>(tx));
+}
 
 template <typename T>
 T rd(const void* p, int64_t off) {
@@ -91,7 +128,7 @@ void walk(const uint8_t* setup, SetupOf get, const void* ctx, Tree* t, int depth
 // ---- inside the program: other-entity accessors ----
 void* other(const Access& a, Acc which, KilnEntity e) {
     PtrSize ps{};
-    E.read_other(&ps, a.storage, a.acc[which], e);
+    if (!gf_ok(gf::world::readOther::call(items_owner(), &ps, a.storage, a.acc[which], e))) return nullptr;
     return ps.ptr;
 }
 
@@ -106,7 +143,7 @@ struct WorldCtx {
 
 const void* component(uintptr_t world, uint32_t hash, KilnEntity e, uint64_t min_size) {
     PtrSize ps{};
-    E.get_component(&ps, world, hash, e);
+    if (!gf_ok(gf::world::getComponent::call(items_owner(), &ps, reinterpret_cast<void*>(world), hash, e))) return nullptr;
     if (!ps.ptr || ps.size < min_size) return nullptr;
     return ps.ptr;
 }
@@ -123,7 +160,9 @@ bool verify_impl(const uint64_t* it, const int* sing, const int* accs, const int
     a->ctx = ctx;
     a->job = *static_cast<void**>(ctx);
     if (!a->job) return say(why, "program context without a job"), true;
-    a->storage = E.job_storage(a->job);
+    const auto sr = gf::items::jobStorage::call(items_owner(), a->job);
+    if (!gf_ok(sr)) return say(why, "the job storage lookup is unavailable"), true;
+    a->storage = sr.value;
     if (!a->storage) return say(why, "the job has no entity storage"), true;
     if (rd<uint8_t>(a->storage, 8) != 0) return say(why, "the program ran in a world that is not the server world"), true;
     a->balancing = reinterpret_cast<void*>(it[sing[0]]);
@@ -145,7 +184,9 @@ bool verify_impl(const uint64_t* it, const int* sing, const int* accs, const int
     uint16_t want[A_COUNT];
     for (int i = 0; i < A_COUNT; ++i) {
         const uint32_t h = kAccHashes[i];
-        const uint16_t* p = E.component_map_find(static_cast<uint8_t*>(registry) + E.registry_components, &h);
+        const auto mr = gf::items::componentMapFind::call(items_owner(), static_cast<uint8_t*>(registry) + E.registry_components, &h);
+        if (!gf_ok(mr)) return say(why, "the component map lookup is unavailable"), true;
+        const auto* p = static_cast<const uint16_t*>(mr.value);
         if (!p) {
             char b[160];
             std::snprintf(b, sizeof b, "component %s is not in this world", kAccNames[i]);
@@ -253,7 +294,7 @@ const uint8_t* stack_at(const Access& a, uint64_t slot) {
 // An item entity's ItemState flag bits (IsEquipped 1 << 3, HasWeaponGemSlot 1 << 8); false: no readable ItemState.
 bool item_state_bits(const Access& a, uint32_t pide, uint16_t* state) {
     PtrSize ps{};
-    E.read_other(&ps, a.storage, a.acc[A_ITEMSTATE], pide);
+    if (!gf_ok(gf::world::readOther::call(items_owner(), &ps, a.storage, a.acc[A_ITEMSTATE], pide))) return false;
     if (!ps.ptr || ps.size < kItemStateSize) return false;
     *state = rd<uint16_t>(static_cast<const uint8_t*>(ps.ptr), 0x0E);
     return true;
@@ -295,7 +336,8 @@ bool replace_source_ok(const Access& a, const KilnItemsRequest& r, uint32_t old_
 bool socket_bytes(const Access& a, uint32_t pide, bool* present, uint64_t* size, uint32_t* w) {
     __try {
         PtrSize ps{};
-        E.read_other(&ps, a.storage, a.socket, pide);
+        const auto r = gf::world::readOther::call(items_owner(), &ps, a.storage, a.socket, pide);
+        if (!r.ok()) return false;
         *present = ps.ptr != nullptr;
         *size = ps.ptr ? ps.size : 0;
         if (ps.ptr && ps.size >= 12) std::memcpy(w, ps.ptr, 12);
@@ -407,7 +449,8 @@ bool take_check_ok(const Access& a, uint32_t id, uint32_t pide, uint32_t stamp, 
 bool replace_take(const Access& a, const KilnItemsRequest& r, uint32_t old_item, uint8_t* tx, KilnItemsResult* res) {
     (void)a;
     Result12 out{};
-    E.remove_items(&out, tx, r.entity, old_item, r.slot, 1);
+    const auto rr = gf::items::inventoryRemoveItems::call(items_owner(), &out, tx, r.entity, old_item, r.slot, 1);
+    if (!gf_ok(rr)) return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's inventory removal is unavailable"), false;
     const Ops ops = ops_of(tx);
     uint32_t takes = 0;
     bool exact = true;
@@ -429,7 +472,7 @@ bool replace_take(const Access& a, const KilnItemsRequest& r, uint32_t old_item,
 void commit_replaced(uint8_t* tx, const PideOptions& o, const ReplacedDecl& d) {
     replaced_begin(d);
     __try {
-        pide_commit(tx, E.commit, o);
+        pide_commit(tx, &gf_commit_thunk, o);
     } __finally {
         replaced_end();
     }
@@ -448,7 +491,9 @@ void run_give(const Access& a, const Job& job, uint8_t* tx, KilnItemsResult* res
     if (!setup) return fail(res, KILN_ITEMS_NO_INVENTORY, "entity %u has no inventory (no InventorySetup)", r.entity);
     if (!setup[E.setup_initialized])
         return fail(res, KILN_ITEMS_NO_INVENTORY, "entity %u's inventory is not initialized yet", r.entity);
-    const auto* info = static_cast<const uint8_t*>(E.item_find(r.item, a.items));
+    const auto fr = gf::content::itemRegistryFind::call(items_owner(), r.item, a.items);
+    if (!gf_ok(fr)) return fail(res, KILN_ITEMS_UNAVAILABLE, "the item registry lookup is unavailable");
+    const auto* info = static_cast<const uint8_t*>(fr.value);
     if (!info) return fail(res, KILN_ITEMS_UNKNOWN_ITEM, "item 0x%08x is not in the item registry", r.item);
     if (r.slot && !slot_in_tree(a, setup, r.slot))
         return fail(res, KILN_ITEMS_SLOT_CHANGED, "the slot (inventory %u) is not one of entity %u's slots",
@@ -475,18 +520,21 @@ void run_give(const Access& a, const Job& job, uint8_t* tx, KilnItemsResult* res
     if ((r.flags & KILN_ITEMS_NO_MERGE) || replace) flags |= 0x80;
     alignas(16) uint8_t s[kSetupBlock];
     fill_setup(a, r, flags, s);
-    E.tx_ctor(tx);
-    E.tx_init(tx, s);
+    if (t_gf_faulted) return;
+    if (!gf_tx_open(tx, s)) return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's inventory transaction is unavailable");
     // gem-slot-replace: the old item's gem slot, in this transaction, the last read before the take
     if (linked && !replace_socket_ok(a, r, job.old_socket, gem_flag, res)) {
-        E.rollback(tx);
-        E.free_arrays(tx);
+        if (t_gf_faulted) return;
+        gf_tx_rollback(tx);
+        gf_tx_free(tx);
         res->change_count = 0;
         return;
     }
+    if (t_gf_faulted) return;
     if (replace && !replace_take(a, r, old_item, tx, res)) {  // nothing of the give runs: roll the take back
-        E.rollback(tx);
-        E.free_arrays(tx);
+        if (t_gf_faulted) return;
+        gf_tx_rollback(tx);
+        gf_tx_free(tx);
         res->change_count = 0;
         return;
     }
@@ -494,12 +542,20 @@ void run_give(const Access& a, const Job& job, uint8_t* tx, KilnItemsResult* res
     OptU8 rarity{r.rarity, static_cast<uint8_t>((r.flags & KILN_ITEMS_RARITY) ? 1 : 0)};
     OptF32 fuel{0.0f, 0, {}};
     Result12 out{};
-    E.add_items(&out, tx, r.entity, r.slot, r.item, r.count, &level, &rarity, &fuel);
+    const auto ar = gf::items::inventoryAddItems::call(items_owner(), &out, tx, r.entity, r.slot, r.item, r.count, &level, &rarity, &fuel);
+    if (!gf_ok(ar)) {
+        if (t_gf_faulted) return;
+        gf_tx_rollback(tx);
+        gf_tx_free(tx);
+        res->change_count = 0;
+        return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's inventory add is unavailable");
+    }
     const Ops ops = ops_of(tx);
     for (uint64_t i = 0; i < ops.n && ops.p; ++i) {
         const uint8_t* op = ops.p + i * E.op_stride;
         if (op[E.op_type] == 0 && !storage_accepts(r.entity, rd<uint32_t>(op, E.op_item), gear, rd<uint64_t>(op, 0))) {
-            E.rollback(tx); E.free_arrays(tx);
+            gf_tx_rollback(tx);
+            gf_tx_free(tx);
             return fail(res, KILN_ITEMS_FILTERED, "the add would exceed the player storage's filter or slots");
         }
     }
@@ -517,6 +573,7 @@ void run_give(const Access& a, const Job& job, uint8_t* tx, KilnItemsResult* res
     const bool dry = (r.flags & KILN_ITEMS_DRY_RUN) != 0;
     const bool all = (r.flags & KILN_ITEMS_ALL_OR_NOTHING) != 0 || replace;  // a replace is both halves or neither
     const bool commit = out.error == 0 && res->done > 0 && !(all && remaining > 0) && !dry;
+    bool commit_ok = true;
     if (commit) {
         PideOptions o;
         o.flags = r.flags;
@@ -524,14 +581,24 @@ void run_give(const Access& a, const Job& job, uint8_t* tx, KilnItemsResult* res
         o.item = r.item;
         o.dye = job.dye;
         o.durability = job.durability;
+        t_gf_commit_status = KILN_OK;
         if (linked)  // the commit hook names the old item in the new item's rows only if this commit's op list takes exactly it
             commit_replaced(tx, o, ReplacedDecl{r.entity, r.pide, old_stamp, old_item, r.slot, r.item});
         else
-            pide_commit(tx, E.commit, o);  // createPide runs inside the commit
+            pide_commit(tx, &gf_commit_thunk, o);  // createPide runs inside the commit
+        if (t_gf_faulted) return;
+        commit_ok = t_gf_commit_status == KILN_OK;
+        if (!commit_ok) gf_tx_rollback(tx);
     } else {
-        E.rollback(tx);
+        gf_tx_rollback(tx);
     }
-    E.free_arrays(tx);
+    gf_tx_free(tx);
+    if (t_gf_faulted) return;
+    if (!commit_ok) {
+        res->done = 0;
+        res->change_count = 0;
+        return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's inventory commit is unavailable");
+    }
     if (out.error) {
         res->done = 0;
         res->change_count = 0;
@@ -564,13 +631,15 @@ void run_give(const Access& a, const Job& job, uint8_t* tx, KilnItemsResult* res
 // KILN_ITEMS_RECIPE: the game's own recipe result function, with the transaction flag that skips the inputs (0x10). It
 // calls addItems per output with no level, rarity or fuel, as crafting does: docs/re/items.md section 10.
 void run_recipe(const Access& a, const KilnItemsRequest& r, uint8_t* tx, KilnItemsResult* res) {
-    if (!E.recipe_apply || !E.recipe_find || !a.recipes)
+    if (!E.recipe_ok || !a.recipes)
         return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's recipe functions are not available on this build");
     const auto* setup = static_cast<const uint8_t*>(other(a, A_SETUP, r.entity));
     if (!setup) return fail(res, KILN_ITEMS_NO_INVENTORY, "entity %u has no inventory (no InventorySetup)", r.entity);
     if (!setup[E.setup_initialized])
         return fail(res, KILN_ITEMS_NO_INVENTORY, "entity %u's inventory is not initialized yet", r.entity);
-    const auto* recipe = static_cast<const uint8_t*>(E.recipe_find(r.item, a.recipes));
+    const auto rfr = gf::content::recipeFind::call(items_owner(), r.item, a.recipes);
+    if (!gf_ok(rfr)) return fail(res, KILN_ITEMS_UNAVAILABLE, "the recipe registry lookup is unavailable");
+    const auto* recipe = static_cast<const uint8_t*>(rfr.value);
     if (!recipe) return fail(res, KILN_ITEMS_UNKNOWN_ITEM, "recipe 0x%08x is not in the recipe registry", r.item);
     alignas(8) uint8_t station[64] = {};
     if (!recipe_station(E.recipe_layout, recipe, station, sizeof station))
@@ -580,15 +649,21 @@ void run_recipe(const Access& a, const KilnItemsRequest& r, uint8_t* tx, KilnIte
     if (r.flags & KILN_ITEMS_NO_MERGE) flags |= 0x80;
     alignas(16) uint8_t s[kSetupBlock];
     fill_setup(a, r, flags, s);
-    E.tx_ctor(tx);
-    E.tx_init(tx, s);
+    if (!gf_tx_open(tx, s)) return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's inventory transaction is unavailable");
     const uint64_t no_inputs[2] = {};
     // The station's state, as the recipe wants it: {u32 level; bool has} x 3 (level, comfort, server progress), u16
     // happy NPCs, bool has. No station here, and these checks are not what this path is for.
 
-    const uint32_t rc = E.recipe_apply(tx, recipe, no_inputs, ~0ull, station,
-                                       reinterpret_cast<const uint32_t*>(recipe + E.recipe_layout.workshop), r.entity,
-                                       static_cast<int32_t>(r.count));
+    const auto rar = gf::items::recipeApply::call(items_owner(), tx, recipe, no_inputs, ~0ull, station,
+                                                  reinterpret_cast<const uint32_t*>(recipe + E.recipe_layout.workshop), r.entity,
+                                                  static_cast<int32_t>(r.count));
+    if (!gf_ok(rar)) {
+        if (t_gf_faulted) return;
+        gf_tx_rollback(tx);
+        gf_tx_free(tx);
+        return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's recipe apply is unavailable");
+    }
+    const uint32_t rc = rar.value;
     const Ops ops = ops_of(tx);
     for (uint64_t i = 0; i < ops.n && ops.p; ++i) {
         const uint8_t* op = ops.p + i * E.op_stride;
@@ -597,15 +672,28 @@ void run_recipe(const Access& a, const KilnItemsRequest& r, uint8_t* tx, KilnIte
     for (uint64_t i = 0; i < ops.n && ops.p; ++i) {
         const uint8_t* op = ops.p + i * E.op_stride;
         if (op[E.op_type] == 0 && !storage_accepts(r.entity, rd<uint32_t>(op, E.op_item), false, rd<uint64_t>(op, 0))) {
-            E.rollback(tx); E.free_arrays(tx); res->change_count = 0;
+            gf_tx_rollback(tx);
+            gf_tx_free(tx);
+            res->change_count = 0;
             return fail(res, KILN_ITEMS_FILTERED, "recipe outputs fail the player storage filter");
         }
     }
     res->game_error = rc;
     const bool dry = (r.flags & KILN_ITEMS_DRY_RUN) != 0;
-    if (rc == 0 && !dry) E.commit(tx);
-    else E.rollback(tx);
-    E.free_arrays(tx);
+    bool commit_ok = true;
+    if (rc == 0 && !dry) {
+        commit_ok = gf_tx_commit(tx);
+        if (t_gf_faulted) return;
+        if (!commit_ok) gf_tx_rollback(tx);
+    } else {
+        gf_tx_rollback(tx);
+    }
+    gf_tx_free(tx);
+    if (t_gf_faulted) return;
+    if (!commit_ok) {
+        res->change_count = 0;
+        return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's inventory commit is unavailable");
+    }
     if (rc != 0) {
         res->change_count = 0;
         if (rc == 2) return fail(res, KILN_ITEMS_NO_ROOM, "no room for the outputs of recipe 0x%08x in entity %u", r.item, r.entity);
@@ -652,18 +740,27 @@ void run_take(const Access& a, const KilnItemsRequest& r, uint32_t stamp, uint64
     }
     alignas(16) uint8_t s[kSetupBlock];
     fill_setup(a, r, 0, s);
-    E.tx_ctor(tx);
-    E.tx_init(tx, s);
+    if (t_gf_faulted) return;
+    if (!gf_tx_open(tx, s)) return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's inventory transaction is unavailable");
     // checked-take: the slot's item entity (stamp, gem slot) in this transaction, the last read before the removal
     if (checked && !(exact && r.slot && take_check_ok(a, seen_id, seen_pide, stamp, mark, res))) {
+        if (t_gf_faulted) return;
         if (!exact || !r.slot) fail(res, KILN_ITEMS_REFUSED, "a checked take needs an exact slot");
-        E.rollback(tx);
-        E.free_arrays(tx);
+        gf_tx_rollback(tx);
+        gf_tx_free(tx);
         res->change_count = 0;
         return;
     }
+    if (t_gf_faulted) return;
     Result12 out{};
-    E.remove_items(&out, tx, r.entity, r.item, r.slot, r.count);
+    const auto rr = gf::items::inventoryRemoveItems::call(items_owner(), &out, tx, r.entity, r.item, r.slot, r.count);
+    if (!gf_ok(rr)) {
+        if (t_gf_faulted) return;
+        gf_tx_rollback(tx);
+        gf_tx_free(tx);
+        res->change_count = 0;
+        return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's inventory removal is unavailable");
+    }
     const Ops ops = ops_of(tx);
     bool off_slot = false;
     for (uint64_t i = 0; i < ops.n && ops.p; ++i) {
@@ -677,9 +774,20 @@ void run_take(const Access& a, const KilnItemsRequest& r, uint32_t stamp, uint64
     res->game_error = out.error;
     const bool dry = (r.flags & KILN_ITEMS_DRY_RUN) != 0;
     const bool commit = out.error == 0 && missing == 0 && !off_slot && !dry;
-    if (commit) E.commit(tx);
-    else E.rollback(tx);
-    E.free_arrays(tx);
+    bool commit_ok = true;
+    if (commit) {
+        commit_ok = gf_tx_commit(tx);
+        if (t_gf_faulted) return;
+        if (!commit_ok) gf_tx_rollback(tx);
+    } else {
+        gf_tx_rollback(tx);
+    }
+    gf_tx_free(tx);
+    if (t_gf_faulted) return;
+    if (!commit_ok) {
+        res->change_count = 0;
+        return fail(res, KILN_ITEMS_UNAVAILABLE, "the game's inventory commit is unavailable");
+    }
     // v4: the stamps of the item entities the take destroys (tombstones from now on), or would destroy (dry run)
     for (uint32_t i = 0; i < res->change_count; ++i)
         res->changes[i].reserved = commit ? stamp_destroyed(res->changes[i].pide, res->changes[i].item)
@@ -736,10 +844,13 @@ void read_impl(uintptr_t world, void* registry, KilnEntity e, ReadOut* out) {
             if (sl.item && sl.count) {
                 ++inf.used_slots;
                 if (registry) {
-                    if (const auto* info = static_cast<const uint8_t*>(E.item_find(sl.item, registry))) {
+                    const auto fr = gf::content::itemRegistryFind::call(items_owner(), sl.item, registry);
+                    if (gf_ok(fr) && fr.value) {
+                        const auto* info = static_cast<const uint8_t*>(fr.value);
                         sl.rarity = info[0x17];
                         if (rd<uint32_t>(info, E.item_flags) & 2u) sl.flags |= KILN_ITEMS_SLOT_GEAR;
                     }
+                    if (t_gf_faulted) return;
                 }
                 if (sl.pide) {
                     sl.flags |= KILN_ITEMS_SLOT_GEAR;
@@ -857,7 +968,12 @@ void copy_impl(void* registry, RawItem* rows, uint32_t capacity, uint32_t* writt
             r.level_min = rd<uint32_t>(info, levels);
             r.level_max = rd<uint32_t>(info, levels + 4);
         }
-        r.guid_id = E.guid_to_id ? E.guid_to_id(info + 4) : r.id;
+        const auto gr = gf::items::guidToItemId::call(items_owner(), info + 4);
+        if (gr.status == KILN_GF_ERR_FAULTED) {
+            t_gf_faulted = true;
+            return;
+        }
+        r.guid_id = gr.ok() ? gr.value : r.id;
         // debugName: BlobString {u32 offset from the field itself, u32 length}
         const uint32_t off = rd<uint32_t>(info, 0x820), len = rd<uint32_t>(info, 0x824);
         if (off != 0 && len > 0 && len < sizeof r.name) {
@@ -886,15 +1002,18 @@ void register_impl(uintptr_t world, void* desc, int* outcome, char* why) {
     if (!registry) return say(why, "no ECS registry");
     for (int i = 0; i < A_COUNT; ++i) {
         const uint32_t h = kAccHashes[i];
-        if (!E.component_map_find(static_cast<uint8_t*>(registry) + E.registry_components, &h)) {
+        const auto mr = gf::items::componentMapFind::call(items_owner(), static_cast<uint8_t*>(registry) + E.registry_components, &h);
+        if (!gf_ok(mr)) return say(why, "component map lookup is unavailable");
+        if (!mr.value) {
             char b[160];
             std::snprintf(b, sizeof b, "component %s is not in this world", kAccNames[i]);
             return say(why, b);
         }
     }
-    const uint8_t ok = E.register_program(world, desc, 0);
+    const auto rr = gf::world::registerProgram::call(items_owner(), reinterpret_cast<void*>(world), desc, false);
+    if (!gf_ok(rr)) return say(why, "RegisterProgram is unavailable");
     const uint16_t after = rd<uint16_t>(w, E.program_count);
-    if (!(ok & 1) || after != count + 1) return say(why, "RegisterProgram refused it (duplicate name?)");
+    if (!rr.value || after != count + 1) return say(why, "RegisterProgram refused it (duplicate name?)");
     *outcome = 1;
 }
 
@@ -914,11 +1033,11 @@ struct FuelSlots {
 bool fuel_slots(void* attributes, const uint8_t* comp, FuelSlots* fs) {
     if (!comp || !(comp[6] & 1)) return false;
     AttrRef r{};
-    E.attr_find(&r, kAttrFuel, attributes);
+    if (!gf_ok(gf::items::attrFind::call(items_owner(), &r, kAttrFuel, attributes))) return false;
     if (r.error || !r.desc || rd<uint32_t>(r.desc, 0) != rd<uint32_t>(comp, 0)) return false;
     fs->cur = rd<uint16_t>(r.desc, 0xC);
     AttrRef m{};
-    E.attr_find(&m, kAttrFuelMax, attributes);
+    if (!gf_ok(gf::items::attrFind::call(items_owner(), &m, kAttrFuelMax, attributes))) return false;
     if (m.error || !m.desc || rd<uint32_t>(m.desc, 0) != rd<uint32_t>(comp, 0)) return false;
     fs->max = rd<uint16_t>(m.desc, 0xC);
     const uint8_t count = comp[7];
@@ -945,7 +1064,7 @@ int32_t fuel_target(const KilnItemsFuelRequest& r, int32_t cur, int32_t max) {
 bool fuel_one(const Access& a, const KilnItemsFuelRequest& r, KilnEntity e, KilnItemId item, uint64_t slot,
               KilnItemsFuelResult* res) {
     PtrSize ps{};
-    E.read_other(&ps, a.storage, a.acc[A_FUEL], e);
+    if (!gf_ok(gf::world::readOther::call(items_owner(), &ps, a.storage, a.acc[A_FUEL], e))) return false;
     auto* comp = static_cast<uint8_t*>(ps.ptr);
     FuelSlots fs;
     if (!comp || !fuel_slots(a.attributes, comp, &fs)) return false;
@@ -957,11 +1076,14 @@ bool fuel_one(const Access& a, const KilnItemsFuelRequest& r, KilnEntity e, Kiln
     if (!(r.flags & KILN_ITEMS_FUEL_DRY_RUN)) {
         // The same component through the tracked path: WriteOther marks it written for this job (replication to
         // players, the next save), as the game's own programs do before they change another entity's Fuel.
+        const auto tr = gf::items::jobTracker::call(items_owner(), a.job);
+        const auto fl = gf::items::jobWriteFlag::call(items_owner(), a.ctx);
+        if (!gf_ok(tr) || !gf_ok(fl)) return true;
         PtrSize w{};
-        E.write_other(&w, a.storage, E.job_tracker(a.job), a.acc[A_FUEL], e, E.job_write_flag(a.ctx));
+        if (!gf_ok(gf::items::writeOther::call(items_owner(), &w, a.storage, tr.value, a.acc[A_FUEL], e, fl.value))) return true;
         if (w.ptr != comp) return true;  // not the block we read: leave it alone
         fuel_values(comp)[fs.cur] = after;
-        E.attr_changed(comp, a.attributes);  // the attribute's own formulas: the 0..max clamp
+        if (!gf_ok(gf::items::attrChanged::call(items_owner(), comp, a.attributes))) return true;  // the attribute's own formulas: the 0..max clamp
     }
     ++res->changed;
     if (res->change_count < KILN_ITEMS_MAX_FUEL_CHANGES) {
@@ -1008,7 +1130,7 @@ void run_fuel_impl(const Access& a, const KilnItemsFuelRequest& r, KilnItemsFuel
 // ---- moves (v3): docs/re/items.md section 13 ----
 const void* other_sized(const Access& a, Acc which, KilnEntity e, uint64_t min_size) {
     PtrSize ps{};
-    E.read_other(&ps, a.storage, a.acc[which], e);
+    if (!gf_ok(gf::world::readOther::call(items_owner(), &ps, a.storage, a.acc[which], e))) return nullptr;
     return ps.ptr && ps.size >= min_size ? ps.ptr : nullptr;
 }
 
@@ -1078,10 +1200,13 @@ uint32_t read_slots_impl(const Access& a, KilnEntity e, KilnItemsSlot* out, uint
                 sl.item = st.item;
                 sl.count = st.count;
                 sl.pide = pide_of(st);
-                if (const auto* info = static_cast<const uint8_t*>(E.item_find(st.item, a.items))) {
+                const auto fr = gf::content::itemRegistryFind::call(items_owner(), st.item, a.items);
+                if (gf_ok(fr) && fr.value) {
+                    const auto* info = static_cast<const uint8_t*>(fr.value);
                     sl.rarity = info[0x17];
                     if (rd<uint32_t>(info, E.item_flags) & 2u) sl.flags |= KILN_ITEMS_SLOT_GEAR;
                 }
+                if (t_gf_faulted) return 0;
                 if (sl.pide) {
                     sl.flags |= KILN_ITEMS_SLOT_GEAR;
                     sl.reserved = stamp_for(sl.pide, sl.item);  // v4: its stamp, at this read
@@ -1123,7 +1248,7 @@ bool matches_witness(const Stack* cell, const KilnItemsSlotWitness& witness) {
 uint32_t move_stack_impl(const Access& a, void* tx, KilnEntity from, uint64_t slot, KilnEntity to, uint32_t count,
                          uint64_t to_slot, bool allow_equipped, bool actionbar, MoveOutcome* mo, const MoveJob* checked = nullptr) {
     *mo = MoveOutcome{};
-    if (!E.slot_transfer) return move_why(mo, KILN_ITEMS_UNAVAILABLE, "the game's slot transfer is not available"), 0;
+    if (!E.move_ok) return move_why(mo, KILN_ITEMS_UNAVAILABLE, "the game's slot transfer is not available"), 0;
     std::vector<PageSet> sets(2);
     PageSet& fp = sets[0];
     PageSet& tp = sets[1];
@@ -1146,7 +1271,9 @@ uint32_t move_stack_impl(const Access& a, void* tx, KilnEntity from, uint64_t sl
         return move_why(mo, KILN_ITEMS_REFUSED, "the slot is equipped or held by player %u", from), 0;
     if (gf.is_player && !actionbar && (inv == gf.actionbar[0] || inv == gf.actionbar[1]))
         return move_why(mo, KILN_ITEMS_REFUSED, "the slot is on player %u's action bar", from), 0;
-    const auto* info = static_cast<const uint8_t*>(E.item_find(first.item, a.items));
+    const auto fr = gf::content::itemRegistryFind::call(items_owner(), first.item, a.items);
+    if (!gf_ok(fr)) return move_why(mo, KILN_ITEMS_UNAVAILABLE, "the item registry lookup is unavailable"), 0;
+    const auto* info = static_cast<const uint8_t*>(fr.value);
     if (!info) return move_why(mo, KILN_ITEMS_REFUSED, "item 0x%08x is not in the item registry", first.item), 0;
     const uint32_t max_stack = rd<uint16_t>(info, E.item_max_stack);
     const bool gear = pide_of(first) != 0 || (rd<uint32_t>(info, E.item_flags) & 2u) != 0;
@@ -1182,7 +1309,11 @@ uint32_t move_stack_impl(const Access& a, void* tx, KilnEntity from, uint64_t sl
         if (where != DestKind::Found || (checked && to_slot && dst != to_slot)) break;
         if (!storage_accepts(to, first.item, gear, dst)) break;
         alignas(8) Result12 r[3] = {};
-        E.slot_transfer(&r[0], tx, dst, slot, whole ? 0 : 2);
+        const auto tr = gf::items::slotTransfer::call(items_owner(), &r[0], tx, dst, slot, whole ? 0 : 2);
+        if (!gf_ok(tr)) {
+            if (t_gf_faulted) return 0;
+            return move_why(mo, KILN_ITEMS_UNAVAILABLE, "the game's slot transfer is not available"), 0;
+        }
         if (r[0].error != 0) {
             mo->error = r[0].error;
             break;
@@ -1249,7 +1380,7 @@ void run_move_impl(const Access& a, const MoveJob& job, uint8_t* tx, KilnItemsMo
     if ((r.from >= 1 && r.from <= 16 && !storage_actor(r.to, r.from)) ||
         (r.to >= 1 && r.to <= 16 && !storage_actor(r.from, r.to)))
         return move_fail(res, KILN_ITEMS_REFUSED, "the storage belongs to another player");
-    if (!E.slot_transfer || !E.quick_stack || !E.move_all)
+    if (!E.move_ok)
         return move_fail(res, KILN_ITEMS_UNAVAILABLE, "the game's slot transfer is not available on this build");
     std::vector<PageSet> v(4);
     bool init_f = false, init_t = false;
@@ -1265,8 +1396,8 @@ void run_move_impl(const Access& a, const MoveJob& job, uint8_t* tx, KilnItemsMo
     const bool dry = (r.flags & KILN_ITEMS_MOVE_DRY_RUN) != 0;
     alignas(16) uint8_t s[kSetupBlock];
     fill_setup_for(a, 0, 0, s);
-    E.tx_ctor(tx);
-    E.tx_init(tx, s);
+    if (!gf_tx_open(tx, s))
+        return move_fail(res, KILN_ITEMS_UNAVAILABLE, "the game's inventory transaction is unavailable");
     bool canceled = false;
     uint32_t game_error = 0;
     uint64_t named = 0;
@@ -1275,6 +1406,7 @@ void run_move_impl(const Access& a, const MoveJob& job, uint8_t* tx, KilnItemsMo
         const uint32_t moved = move_stack_impl(a, tx, r.from, r.slot, r.to, r.count, r.to_slot,
                                                (r.flags & KILN_ITEMS_MOVE_EQUIPPED) != 0,
                                                (r.flags & KILN_ITEMS_MOVE_ACTIONBAR) != 0, &mo, checked);
+        if (t_gf_faulted) return;
         res->status = mo.status;
         res->game_error = mo.error;
         std::snprintf(res->message, sizeof res->message, "%s", mo.why);
@@ -1288,15 +1420,31 @@ void run_move_impl(const Access& a, const MoveJob& job, uint8_t* tx, KilnItemsMo
     } else {
         Result12 out[3] = {};
         xfer_mod_begin((r.flags & KILN_ITEMS_MOVE_SILENT) != 0, dry);
+        KilnResult call_status = KILN_OK;
         if (r.kind == KILN_MOVE_QUICK_STACK) {
-            E.quick_stack(&out[0], tx, r.to, r.from, nullptr);
+            const auto qr = gf::items::quickStack::call(items_owner(), &out[0], tx, r.to, r.from, nullptr);
+            call_status = qr.status;
         } else {
             PlayerGuard g;
             player_guard_impl(a, r.from, &g);
+            if (t_gf_faulted) {
+                xfer_mod_end();
+                return;
+            }
             const bool bar = (r.flags & KILN_ITEMS_MOVE_ACTIONBAR) != 0;
-            E.move_all(&out[0], tx, r.from, r.to, 1, (g.is_player && !bar) ? 0 : 1);
+            const auto mr = gf::items::moveAll::call(items_owner(), &out[0], tx, r.from, r.to, 1, (g.is_player && !bar) ? 0 : 1);
+            call_status = mr.status;
         }
         canceled = xfer_mod_end();
+        if (call_status == KILN_GF_ERR_FAULTED) {
+            t_gf_faulted = true;
+            return;
+        }
+        if (call_status != KILN_OK) {
+            gf_tx_rollback(tx);
+            gf_tx_free(tx);
+            return move_fail(res, KILN_ITEMS_UNAVAILABLE, "the game's transfer is unavailable");
+        }
         game_error = out[0].error;
         res->game_error = game_error;
         res->status = KILN_ITEMS_DONE;
@@ -1304,6 +1452,7 @@ void run_move_impl(const Access& a, const MoveJob& job, uint8_t* tx, KilnItemsMo
     // what changed, from the inventories themselves (the writes are in place before the commit)
     read_pages_impl(a, r.from, &v[1], nullptr);
     read_pages_impl(a, r.to, &v[3], nullptr);
+    if (t_gf_faulted) return;
     std::vector<Change> landed;
     const LedgerTotals totals = fill_changes(res, v, &landed);
     if (r.kind == KILN_MOVE_STACK && (res->status == KILN_ITEMS_DONE || res->status == KILN_ITEMS_PARTIAL)) {
@@ -1311,6 +1460,7 @@ void run_move_impl(const Access& a, const MoveJob& job, uint8_t* tx, KilnItemsMo
         // destination rules allow (or in the accepted to_slot), and nothing may have left the slot without arriving.
         DestRules rules;
         dest_rules_for(a, r.to, v[3], (r.flags & KILN_ITEMS_MOVE_ACTIONBAR) != 0, nullptr, &rules);
+        if (t_gf_faulted) return;
         uint32_t astray = 0;
         for (const Change& c : landed)
             if (!may_land(rules, v[3].p, v[3].cat, v[3].n, c.to_slot, named)) astray += c.amount;
@@ -1346,13 +1496,22 @@ void run_move_impl(const Access& a, const MoveJob& job, uint8_t* tx, KilnItemsMo
     // A canceled quick stack / move all still commits what a handler moved itself first (shroudlink's `on_transfer`
     // moves are the mods' own, whatever the game's transfer then does); nothing moved: nothing to commit.
     const bool failed = game_error != 0 || (r.kind != KILN_MOVE_STACK && canceled && res->done == 0);
+    bool commit_ok = true;
     if (!failed && ok && !dry) {
         if (r.flags & KILN_ITEMS_MOVE_AS_PICKUP) arm_pickup(a, tx, r.from, r.to);  // 0.2.0-dev.32.11: only a move that commits
-        E.commit(tx);
+        commit_ok = gf_tx_commit(tx);
+        if (t_gf_faulted) return;
+        if (!commit_ok) gf_tx_rollback(tx);
     } else {
-        E.rollback(tx);
+        gf_tx_rollback(tx);
     }
-    E.free_arrays(tx);
+    gf_tx_free(tx);
+    if (t_gf_faulted) return;
+    if (!commit_ok) {
+        res->done = 0;
+        res->change_count = 0;
+        return move_fail(res, KILN_ITEMS_UNAVAILABLE, "the game's inventory commit is unavailable");
+    }
     if (r.kind == KILN_MOVE_STACK) {
         if (!ok) {
             res->done = 0;
@@ -1381,13 +1540,16 @@ bool access_from_tx_impl(void* tx, Access* a, TxWhy* why) {
         why->accessor = accessor;
         return false;
     };
-    if (!tx || !E.tx_layout_ok || !E.job_storage || !E.component_map_find) return no(TxCheck::NoSymbols);
+    if (!tx || !E.tx_layout_ok || !gf::bound()) return no(TxCheck::NoSymbols);
     auto* w = static_cast<void**>(tx);
     a->ctx = w[0];
     if (!a->ctx) return no(TxCheck::NoContext);
     a->job = *static_cast<void**>(a->ctx);
     if (!a->job) return no(TxCheck::NoJob);
-    a->storage = E.job_storage(a->job);
+    const auto sr = gf::items::jobStorage::call(items_owner(), a->job);
+    if (sr.status == KILN_GF_ERR_FAULTED) return no(TxCheck::Fault);
+    if (!sr.ok()) return no(TxCheck::NoSymbols);
+    a->storage = sr.value;
     if (!a->storage) return no(TxCheck::NoStorage);
     // the server world only: a hosting client's prediction and client worlds run the player's transfer too
     if (const TxCheck world = world_check(rd<uint8_t>(a->storage, 8)); world != TxCheck::Ok) return no(world);
@@ -1408,7 +1570,10 @@ bool access_from_tx_impl(void* tx, Access* a, TxWhy* why) {
     for (int i = 0; i < A_COUNT; ++i) {
         if (!a->acc[i]) return no(TxCheck::NullAccessor, i);
         const uint32_t h = kAccHashes[i];
-        const uint16_t* p = E.component_map_find(static_cast<uint8_t*>(registry) + E.registry_components, &h);
+        const auto mr = gf::items::componentMapFind::call(items_owner(), static_cast<uint8_t*>(registry) + E.registry_components, &h);
+        if (mr.status == KILN_GF_ERR_FAULTED) return no(TxCheck::Fault);
+        if (!mr.ok()) return no(TxCheck::NoSymbols);
+        const auto* p = static_cast<const uint16_t*>(mr.value);
         if (!p || *reinterpret_cast<const uint16_t*>(a->acc[i]) != *p) return no(TxCheck::Accessor, i);
     }
     g_tx_registry.store(registry, std::memory_order_release);
@@ -1419,11 +1584,12 @@ bool access_from_tx_impl(void* tx, Access* a, TxWhy* why) {
 
 // kiln.items' WeaponGemSlot other-read accessor (engine.h): kept only when its type index is the world's WeaponGemSlot
 uint64_t socket_accessor(const Access& a, uint64_t accessor) {
-    if (!accessor || !a.storage || !E.component_map_find) return 0;
+    if (!accessor || !a.storage || !gf::bound()) return 0;
     void* registry = *static_cast<void**>(a.storage);
     if (!registry) return 0;
     const uint32_t h = kHashWeaponGemSlot;
-    const uint16_t* p = E.component_map_find(static_cast<uint8_t*>(registry) + E.registry_components, &h);
+    const auto mr = gf::items::componentMapFind::call(items_owner(), static_cast<uint8_t*>(registry) + E.registry_components, &h);
+    const auto* p = mr.ok() ? static_cast<const uint16_t*>(mr.value) : nullptr;
     return p && *reinterpret_cast<const uint16_t*>(accessor) == *p ? accessor : 0;
 }
 
@@ -1452,12 +1618,25 @@ bool replace_linked_request_valid(const KilnItemsRequest* r) {
 
 bool verify_access(const uint64_t* it, const int* sing, const int* accs, const int* evs, void* ctx, Access* a,
                    bool* ok, char* why, unsigned long* code) {
+    const bool prev = t_gf_faulted;
+    t_gf_faulted = false;
+    bool seh_ok = false;
+    bool ret = false;
     __try {
-        return verify_impl(it, sing, accs, evs, ctx, a, ok, why);
+        ret = verify_impl(it, sing, accs, evs, ctx, a, ok, why);
+        seh_ok = true;
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+        *ok = false;
+    }
+    const bool gf_fault = t_gf_faulted;
+    t_gf_faulted = prev;
+    if (!seh_ok) return false;
+    if (gf_fault) {
+        *code = static_cast<unsigned long>(KILN_GF_ERR_FAULTED);
         *ok = false;
         return false;
     }
+    return ret;
 }
 
 bool run_job(const Access& a, const Job& job, uint8_t* tx, KilnItemsResult* res, unsigned long* code) {
@@ -1467,48 +1646,81 @@ bool run_job(const Access& a, const Job& job, uint8_t* tx, KilnItemsResult* res,
     if (!E.op_layout_ok) {  // every job reads its op list (transaction_layout.h)
         fail(res, KILN_ITEMS_UNAVAILABLE, "the inventory op record's layout did not resolve on this build"); return true;
     }
+    const bool prev = t_gf_faulted;
+    t_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         if (job.take) run_take(a, job.r, job.old_stamp, job.mark, tx, res);
         else if (job.r.flags & KILN_ITEMS_RECIPE) run_recipe(a, job.r, tx, res);
         else run_give(a, job, tx, res);
-        return true;
+        seh_ok = true;
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+    }
+    const bool gf_fault = t_gf_faulted;
+    t_gf_faulted = prev;
+    if (!seh_ok) return false;
+    if (gf_fault) {
+        *code = static_cast<unsigned long>(KILN_GF_ERR_FAULTED);
         return false;
     }
+    return true;
 }
 
 bool run_fuel(const Access& a, const FuelJob& job, KilnItemsFuelResult* res, unsigned long* code) {
+    const bool prev = t_gf_faulted;
+    t_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         run_fuel_impl(a, job.r, res);
-        return true;
+        seh_ok = true;
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+    }
+    const bool gf_fault = t_gf_faulted;
+    t_gf_faulted = prev;
+    if (!seh_ok) return false;
+    if (gf_fault) {
+        *code = static_cast<unsigned long>(KILN_GF_ERR_FAULTED);
         return false;
     }
+    return true;
 }
 
 bool read_fuel(uintptr_t world, void* attributes, KilnEntity entity, int32_t* current, int32_t* max, bool* found,
                unsigned long* code) {
+    const bool prev = t_gf_faulted;
+    t_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         *found = false;
         PtrSize ps{};
-        E.get_component(&ps, world, kHashFuel, entity);
-        auto* comp = static_cast<uint8_t*>(ps.ptr);
-        FuelSlots fs;
-        if (!comp || !fuel_slots(attributes, comp, &fs)) return true;
-        const int32_t* v = fuel_values(comp);
-        *current = v[fs.cur];
-        *max = v[fs.max];
-        *found = true;
-        return true;
+        if (gf_ok(gf::world::getComponent::call(items_owner(), &ps, reinterpret_cast<void*>(world), kHashFuel, entity))) {
+            auto* comp = static_cast<uint8_t*>(ps.ptr);
+            FuelSlots fs;
+            if (comp && fuel_slots(attributes, comp, &fs)) {
+                const int32_t* v = fuel_values(comp);
+                *current = v[fs.cur];
+                *max = v[fs.max];
+                *found = true;
+            }
+        }
+        seh_ok = true;
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+    }
+    const bool gf_fault = t_gf_faulted;
+    t_gf_faulted = prev;
+    if (!seh_ok) return false;
+    if (gf_fault) {
+        *code = static_cast<unsigned long>(KILN_GF_ERR_FAULTED);
+        *found = false;
         return false;
     }
+    return true;
 }
 
 void abandon_tx(uint8_t* tx) {
     __try {
-        E.rollback(tx);
-        E.free_arrays(tx);
+        gf::items::inventoryRollback::call(items_owner(), tx);
+        gf::items::inventoryFreeArrays::call(items_owner(), tx);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
 }
@@ -1525,31 +1737,61 @@ bool commit_rolls_back(const uint8_t* tx) {
 }
 
 bool read_inventory(uintptr_t world, void* registry, KilnEntity entity, ReadOut* out, unsigned long* code) {
+    const bool prev = t_gf_faulted;
+    t_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         read_impl(world, registry, entity, out);
-        return true;
+        seh_ok = true;
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+    }
+    const bool gf_fault = t_gf_faulted;
+    t_gf_faulted = prev;
+    if (!seh_ok) return false;
+    if (gf_fault) {
+        *code = static_cast<unsigned long>(KILN_GF_ERR_FAULTED);
         return false;
     }
+    return true;
 }
 
 bool scan_inventories(uintptr_t world, uint32_t flags, KilnEntity* ids, uint32_t capacity, uint32_t* total,
                       unsigned long* code) {
+    const bool prev = t_gf_faulted;
+    t_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         scan_impl(world, flags, ids, capacity, total);
-        return true;
+        seh_ok = true;
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+    }
+    const bool gf_fault = t_gf_faulted;
+    t_gf_faulted = prev;
+    if (!seh_ok) return false;
+    if (gf_fault) {
+        *code = static_cast<unsigned long>(KILN_GF_ERR_FAULTED);
         return false;
     }
+    return true;
 }
 
 bool inventory_matches(uintptr_t world, KilnEntity e, uint32_t flags, bool* match, unsigned long* code) {
+    const bool prev = t_gf_faulted;
+    t_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         *match = matches(world, e, flags);
-        return true;
+        seh_ok = true;
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+    }
+    const bool gf_fault = t_gf_faulted;
+    t_gf_faulted = prev;
+    if (!seh_ok) return false;
+    if (gf_fault) {
+        *code = static_cast<unsigned long>(KILN_GF_ERR_FAULTED);
         return false;
     }
+    return true;
 }
 
 static bool setup_flags_of_impl(uintptr_t world, KilnEntity e, uint8_t* flags) {
@@ -1560,11 +1802,18 @@ static bool setup_flags_of_impl(uintptr_t world, KilnEntity e, uint8_t* flags) {
 }
 
 bool inventory_setup_flags(uintptr_t world, KilnEntity e, uint8_t* flags) {
+    const bool prev = t_gf_faulted;
+    t_gf_faulted = false;
+    bool seh_ok = false;
+    bool ok = false;
     __try {
-        return setup_flags_of_impl(world, e, flags);
+        ok = setup_flags_of_impl(world, e, flags);
+        seh_ok = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
     }
+    const bool gf_fault = t_gf_faulted;
+    t_gf_faulted = prev;
+    return seh_ok && !gf_fault && ok;
 }
 
 bool registry_count(void* registry, uint32_t* count, unsigned long* code) {
@@ -1579,29 +1828,58 @@ bool registry_count(void* registry, uint32_t* count, unsigned long* code) {
 }
 
 bool copy_registry(void* registry, RawItem* rows, uint32_t capacity, uint32_t* written, unsigned long* code) {
+    const bool prev = t_gf_faulted;
+    t_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         copy_impl(registry, rows, capacity, written);
-        return true;
+        seh_ok = true;
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+    }
+    const bool gf_fault = t_gf_faulted;
+    t_gf_faulted = prev;
+    if (!seh_ok) return false;
+    if (gf_fault) {
+        *code = static_cast<unsigned long>(KILN_GF_ERR_FAULTED);
         return false;
     }
+    return true;
 }
 
 bool register_program(uintptr_t world, void* desc, int* outcome, char* why, unsigned long* code) {
+    const bool prev = t_gf_faulted;
+    t_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         register_impl(world, desc, outcome, why);
-        return true;
+        seh_ok = true;
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+    }
+    const bool gf_fault = t_gf_faulted;
+    t_gf_faulted = prev;
+    if (!seh_ok) return false;
+    if (gf_fault) {
+        *code = static_cast<unsigned long>(KILN_GF_ERR_FAULTED);
         return false;
     }
+    return true;
 }
 
 // Upgrades (gear.cpp, v8 package P3): a transaction of ours on the accessors of `a`, operator `entity`, no flags.
-void tx_begin(const Access& a, KilnEntity entity, uint8_t* tx) {
+bool tx_begin(const Access& a, KilnEntity entity, uint8_t* tx, bool* faulted) {
     alignas(16) uint8_t s[kSetupBlock];
     fill_setup_for(a, entity, 0, s);
-    E.tx_ctor(tx);
-    E.tx_init(tx, s);
+    const auto r1 = gf::items::inventoryTxCtor::call(items_owner(), tx);
+    if (!r1.ok()) {
+        if (faulted && r1.status == KILN_GF_ERR_FAULTED) *faulted = true;
+        return false;
+    }
+    const auto r2 = gf::items::inventoryTxInit::call(items_owner(), tx, s);
+    if (!r2.ok()) {
+        if (faulted && r2.status == KILN_GF_ERR_FAULTED) *faulted = true;
+        return false;
+    }
+    return true;
 }
 
 bool tx_takes_plain_only(const uint8_t* tx) {
@@ -1637,12 +1915,22 @@ void dest_rules_for(const Access& a, KilnEntity to, const PageSet& tp, bool acti
 }
 
 bool read_pages(const Access& a, KilnEntity e, PageSet* out, bool* initialized) {
+    const bool prev = t_gf_faulted;
+    t_gf_faulted = false;
+    bool seh_ok = false;
+    bool ok = false;
     __try {
-        return read_pages_impl(a, e, out, initialized);
+        ok = read_pages_impl(a, e, out, initialized);
+        seh_ok = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    const bool gf_fault = t_gf_faulted;
+    t_gf_faulted = prev;
+    if (!seh_ok || gf_fault) {
         out->n = 0;
         return false;
     }
+    return ok;
 }
 
 static bool setup_flags_impl(const Access& a, KilnEntity e, uint8_t* flags) {
@@ -1653,37 +1941,67 @@ static bool setup_flags_impl(const Access& a, KilnEntity e, uint8_t* flags) {
 }
 
 bool setup_flags(const Access& a, KilnEntity e, uint8_t* flags) {
+    const bool prev = t_gf_faulted;
+    t_gf_faulted = false;
+    bool seh_ok = false;
+    bool ok = false;
     __try {
-        return setup_flags_impl(a, e, flags);
+        ok = setup_flags_impl(a, e, flags);
+        seh_ok = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
     }
+    const bool gf_fault = t_gf_faulted;
+    t_gf_faulted = prev;
+    return seh_ok && !gf_fault && ok;
 }
 
 void player_guard(const Access& a, KilnEntity e, PlayerGuard* g) {
+    const bool prev = t_gf_faulted;
+    t_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         player_guard_impl(a, e, g);
+        seh_ok = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        *g = PlayerGuard{};
     }
+    const bool gf_fault = t_gf_faulted;
+    t_gf_faulted = prev;
+    if (!seh_ok || gf_fault) *g = PlayerGuard{};
 }
 
 uint32_t move_stack_in(const Access& a, void* tx, KilnEntity from, uint64_t slot, KilnEntity to, uint32_t count,
                        uint64_t to_slot, bool allow_equipped, bool actionbar, MoveOutcome* out) {
+    const bool prev = t_gf_faulted;
+    t_gf_faulted = false;
+    bool seh_ok = false;
+    uint32_t moved = 0;
     __try {
-        return move_stack_impl(a, tx, from, slot, to, count, to_slot, allow_equipped, actionbar, out);
+        moved = move_stack_impl(a, tx, from, slot, to, count, to_slot, allow_equipped, actionbar, out);
+        seh_ok = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    const bool gf_fault = t_gf_faulted;
+    t_gf_faulted = prev;
+    if (!seh_ok || gf_fault) {
         move_why(out, KILN_ITEMS_UNAVAILABLE, "the move faulted");
         return 0;
     }
+    return moved;
 }
 
 uint32_t read_slots(const Access& a, KilnEntity e, KilnItemsSlot* out, uint32_t capacity) {
+    const bool prev = t_gf_faulted;
+    t_gf_faulted = false;
+    bool seh_ok = false;
+    uint32_t n = 0;
     __try {
-        return read_slots_impl(a, e, out, capacity);
+        n = read_slots_impl(a, e, out, capacity);
+        seh_ok = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
     }
+    const bool gf_fault = t_gf_faulted;
+    t_gf_faulted = prev;
+    return (seh_ok && !gf_fault) ? n : 0;
 }
 
 namespace {
@@ -1693,13 +2011,16 @@ bool access_from_tx_reads_impl(void* tx, Access* a, TxWhy* why) {
         why->accessor = accessor;
         return false;
     };
-    if (!tx || !E.tx_layout_ok || !E.job_storage || !E.component_map_find) return no(TxCheck::NoSymbols);
+    if (!tx || !E.tx_layout_ok || !gf::bound()) return no(TxCheck::NoSymbols);
     auto* w = static_cast<void**>(tx);
     a->ctx = w[0];
     if (!a->ctx) return no(TxCheck::NoContext);
     a->job = *static_cast<void**>(a->ctx);
     if (!a->job) return no(TxCheck::NoJob);
-    a->storage = E.job_storage(a->job);
+    const auto sr = gf::items::jobStorage::call(items_owner(), a->job);
+    if (sr.status == KILN_GF_ERR_FAULTED) return no(TxCheck::Fault);
+    if (!sr.ok()) return no(TxCheck::NoSymbols);
+    a->storage = sr.value;
     if (!a->storage) return no(TxCheck::NoStorage);
     if (const TxCheck world = world_check(rd<uint8_t>(a->storage, 8)); world != TxCheck::Ok) return no(world);  // the server world only
     a->items = w[1];
@@ -1718,7 +2039,10 @@ bool access_from_tx_reads_impl(void* tx, Access* a, TxWhy* why) {
     for (const int i : {static_cast<int>(A_SETUP), static_cast<int>(A_INVENTORY)}) {
         if (!a->acc[i]) return no(TxCheck::NullAccessor, i);
         const uint32_t h = kAccHashes[i];
-        const uint16_t* p = E.component_map_find(static_cast<uint8_t*>(registry) + E.registry_components, &h);
+        const auto mr = gf::items::componentMapFind::call(items_owner(), static_cast<uint8_t*>(registry) + E.registry_components, &h);
+        if (mr.status == KILN_GF_ERR_FAULTED) return no(TxCheck::Fault);
+        if (!mr.ok()) return no(TxCheck::NoSymbols);
+        const auto* p = static_cast<const uint16_t*>(mr.value);
         if (!p || *reinterpret_cast<const uint16_t*>(a->acc[i]) != *p) return no(TxCheck::Accessor, i);
     }
     why->check = TxCheck::Ok;
@@ -1780,7 +2104,7 @@ void run_move_within_impl(const Access& a, const MoveJob& job, uint8_t* tx, Kiln
     const KilnEntity owner = r.from;
     res->requested = r.count;
     if (!storage_mutable(owner)) return within_fail(res, KILN_ITEMS_UNAVAILABLE, "player storage persistence is unavailable");
-    if (!E.slot_transfer) return within_fail(res, KILN_ITEMS_UNAVAILABLE, "the game's slot transfer is not available on this build");
+    if (!E.move_ok) return within_fail(res, KILN_ITEMS_UNAVAILABLE, "the game's slot transfer is not available on this build");
     std::vector<PageSet> v(2);  // the owner's pages before and after the transfer
     bool init = false;
     if (!read_pages_impl(a, owner, &v[0], &init) || !init)
@@ -1793,8 +2117,15 @@ void run_move_within_impl(const Access& a, const MoveJob& job, uint8_t* tx, Kiln
     // the witnesses, in this transaction's step: nothing changes between this check and the transfer
     if (!matches_witness(s, job.source) || !matches_witness(d, job.destination))
         return within_fail(res, KILN_ITEMS_SLOT_CHANGED, "the selected source or destination stack changed (read again)");
-    const auto* si = static_cast<const uint8_t*>(E.item_find(s->item, a.items));
-    const auto* di = is_empty(*d) ? nullptr : static_cast<const uint8_t*>(E.item_find(d->item, a.items));
+    const auto sfr = gf::content::itemRegistryFind::call(items_owner(), s->item, a.items);
+    if (!gf_ok(sfr)) return within_fail(res, KILN_ITEMS_UNAVAILABLE, "the item registry lookup is unavailable");
+    const auto* si = static_cast<const uint8_t*>(sfr.value);
+    const uint8_t* di = nullptr;
+    if (!is_empty(*d)) {
+        const auto dfr = gf::content::itemRegistryFind::call(items_owner(), d->item, a.items);
+        if (!gf_ok(dfr)) return within_fail(res, KILN_ITEMS_UNAVAILABLE, "the item registry lookup is unavailable");
+        di = static_cast<const uint8_t*>(dfr.value);
+    }
     if (!si || (!is_empty(*d) && !di))
         return move_fail(res, KILN_ITEMS_REFUSED, "item 0x%08x is not in the item registry", si ? d->item : s->item);
     const bool bar = (r.flags & KILN_ITEMS_MOVE_ACTIONBAR) != 0;
@@ -1830,12 +2161,18 @@ void run_move_within_impl(const Access& a, const MoveJob& job, uint8_t* tx, Kiln
     const bool dry = (r.flags & KILN_ITEMS_MOVE_DRY_RUN) != 0;
     alignas(16) uint8_t setup[kSetupBlock];
     fill_setup_for(a, 0, 0, setup);
-    E.tx_ctor(tx);
-    E.tx_init(tx, setup);
+    if (!gf_tx_open(tx, setup))
+        return within_fail(res, KILN_ITEMS_UNAVAILABLE, "the game's inventory transaction is unavailable");
     uint32_t error = 0;
     for (uint32_t i = 0; i < p.calls; ++i) {
         alignas(8) Result12 out[3] = {};
-        E.slot_transfer(&out[0], tx, r.to_slot, r.slot, p.mode);
+        const auto tr = gf::items::slotTransfer::call(items_owner(), &out[0], tx, r.to_slot, r.slot, p.mode);
+        if (!gf_ok(tr)) {
+            if (t_gf_faulted) return;
+            gf_tx_rollback(tx);
+            gf_tx_free(tx);
+            return within_fail(res, KILN_ITEMS_UNAVAILABLE, "the game's slot transfer is unavailable");
+        }
         if (out[0].error != 0) {
             error = out[0].error;
             break;
@@ -1844,6 +2181,7 @@ void run_move_within_impl(const Access& a, const MoveJob& job, uint8_t* tx, Kiln
     }
     // the writes are in place before the commit: the owner's pages must hold the planned result and nothing else changed
     read_pages_impl(a, owner, &v[1], nullptr);
+    if (t_gf_faulted) return;
     const within::Outcome outcome = within::verify(p, v[0].p, v[0].n, v[1].p, v[1].n, r.count);
     res->game_error = error;
     if (error) {
@@ -1873,9 +2211,23 @@ void run_move_within_impl(const Access& a, const MoveJob& job, uint8_t* tx, Kiln
         res->stacks = n;
     }
     const bool ok = res->status == KILN_ITEMS_DONE || res->status == KILN_ITEMS_PARTIAL;
-    if (ok && !dry) E.commit(tx);
-    else E.rollback(tx);
-    E.free_arrays(tx);
+    bool commit_ok = true;
+    if (ok && !dry) {
+        commit_ok = gf_tx_commit(tx);
+        if (t_gf_faulted) return;
+        if (!commit_ok) gf_tx_rollback(tx);
+    } else {
+        gf_tx_rollback(tx);
+    }
+    gf_tx_free(tx);
+    if (t_gf_faulted) return;
+    if (!commit_ok) {
+        within_fail(res, KILN_ITEMS_UNAVAILABLE, "the game's inventory commit is unavailable");
+        res->done = 0;
+        res->change_count = 0;
+        res->stacks = 0;
+        return;
+    }
     if (!ok) {
         res->done = 0;
         res->change_count = 0;
@@ -1885,14 +2237,25 @@ void run_move_within_impl(const Access& a, const MoveJob& job, uint8_t* tx, Kiln
 }  // namespace
 
 bool run_move(const Access& a, const MoveJob& job, uint8_t* tx, KilnItemsMoveResult* res, unsigned long* code) {
+    const bool prev = t_gf_faulted;
+    t_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         if (job.r.flags & KILN_ITEMS_MOVE_WITHIN) run_move_within_impl(a, job, tx, res);
         else run_move_impl(a, job, tx, res);
-        return true;
+        seh_ok = true;
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
         xfer_mod_end();
+    }
+    const bool gf_fault = t_gf_faulted;
+    t_gf_faulted = prev;
+    if (!seh_ok) return false;
+    if (gf_fault) {
+        xfer_mod_end();
+        *code = static_cast<unsigned long>(KILN_GF_ERR_FAULTED);
         return false;
     }
+    return true;
 }
 
 // ---- kiln.component_changes (07 S7): engine.h WatchNote, NoteLease ----
@@ -1933,7 +2296,7 @@ bool note_read(const Access& a, uint32_t index, KilnEntity e, uint8_t* out, uint
     const Acc which = kNoteAcc[index];
     if (which == A_COUNT || !a.acc[which] || !e) return false;
     PtrSize ps{};
-    E.read_other(&ps, a.storage, a.acc[which], e);
+    if (!gf_ok(gf::world::readOther::call(items_owner(), &ps, a.storage, a.acc[which], e))) return false;
     if (!ps.ptr || ps.size == 0 || ps.size > 256) return false;
     std::memcpy(out, ps.ptr, ps.size);
     *size = static_cast<uint32_t>(ps.size);
@@ -1979,16 +2342,27 @@ void note_begin_impl(const Access& a, const KilnEntity* holders, uint32_t n, Not
 }
 
 bool note_begin_guarded(const Access& a, const KilnEntity* holders, uint32_t n, NoteLease* lease, WatchNote** note) {
+    const bool prev = t_gf_faulted;
+    t_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         note_begin_impl(a, holders, n, lease);
-        return true;
+        seh_ok = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    const bool gf_fault = t_gf_faulted;
+    t_gf_faulted = prev;
+    if (!seh_ok || gf_fault) {
         if (*note) (*note)->count = 0;
         return false;
     }
+    return true;
 }
 
 bool note_end_guarded(const Access& a, const WatchNote& note, const KilnComponentChangesApiV1* t, KilnOwner owner) {
+    const bool prev = t_gf_faulted;
+    t_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         uint8_t now[256];
         for (uint32_t i = 0; i < note.count; ++i) {
@@ -1996,11 +2370,14 @@ bool note_end_guarded(const Access& a, const WatchNote& note, const KilnComponen
             uint32_t size = 0;
             if (note_read(a, it.index, it.entity, now, &size) && size == it.size && std::memcmp(now, it.bytes, size) != 0)
                 kiln_component_write(t, owner, it.index, it.entity, it.bytes, now, size, 0, "kiln.items");
+            if (t_gf_faulted) break;
         }
-        return true;
+        seh_ok = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
     }
+    const bool gf_fault = t_gf_faulted;
+    t_gf_faulted = prev;
+    return seh_ok && !gf_fault;
 }
 }  // namespace
 
@@ -2060,12 +2437,15 @@ static void give_equip_run(const Access& a, const KilnItemsGiveEquipRequest& r, 
     if (!read_pages(a, r.player, &pages[0], &initialized) || !initialized)
         return fail(KILN_ITEMS_NO_INVENTORY, "the player has no initialized inventory");
     PtrSize selection_part{};
-    E.read_other(&selection_part,a.storage,a.acc[A_SLOTSEL],r.player);
-    const auto* selection=static_cast<const uint8_t*>(selection_part.ptr);
-    if (!selection || selection_part.size<216) return fail(KILN_ITEMS_NO_INVENTORY, "the player has no equipment selection");
+    const auto sel_r = gf::world::readOther::call(items_owner(), &selection_part, a.storage, a.acc[A_SLOTSEL], r.player);
+    if (sel_r.status == KILN_GF_ERR_FAULTED) { state->faulted = true; return; }
+    const auto* selection = sel_r.ok() ? static_cast<const uint8_t*>(selection_part.ptr) : nullptr;
+    if (!selection || selection_part.size < 216) return fail(KILN_ITEMS_NO_INVENTORY, "the player has no equipment selection");
     uint64_t selected[kEquipSlots]{};
     for (uint32_t i=0; i<kEquipSlots; ++i) selected[i] = rd<uint64_t>(selection,i*8) & 0xffffffffffull;
-    const auto* info = static_cast<const uint8_t*>(E.item_find(r.item,a.items));
+    const auto info_r = gf::content::itemRegistryFind::call(items_owner(), r.item, a.items);
+    if (info_r.status == KILN_GF_ERR_FAULTED) { state->faulted = true; return; }
+    const auto* info = info_r.ok() ? static_cast<const uint8_t*>(info_r.value) : nullptr;
     if (!info) return fail(KILN_ITEMS_UNKNOWN_ITEM, "the item is not in the registry");
     if (info[0x104] != slot_type_of(r.equipment_slot))
         return fail(KILN_ITEMS_REFUSED, "the item does not fit that equipment slot: the game refused it");
@@ -2081,8 +2461,12 @@ static void give_equip_run(const Access& a, const KilnItemsGiveEquipRequest& r, 
     if (instance_ammo && !E.give_equip_instance_ammo_ok)
         return fail(KILN_ITEMS_REFUSED, "instance-backed ammo (eternal spells) needs feature items.give_equip.instance_ammo, "
                                         "which this game build did not resolve");
-    if (instance_ammo && (!E.equip_location_kind || E.equip_location_kind(info)!=kLinkGeneric))
-        return fail(KILN_ITEMS_REFUSED, "the game does not equip this instance-backed ammo in place");
+    if (instance_ammo) {
+        const auto kr = gf::items::equipLocationKind::call(items_owner(), info);
+        if (kr.status == KILN_GF_ERR_FAULTED) { state->faulted = true; return; }
+        if (!kr.ok() || kr.value != kLinkGeneric)
+            return fail(KILN_ITEMS_REFUSED, "the game does not equip this instance-backed ammo in place");
+    }
     if ((gear && r.count!=1) || r.count>rd<uint16_t>(info,E.item_max_stack))
         return fail(KILN_ITEMS_REFUSED, "count must fit one equipment stack (one item for gear)");
     const int index = selection_index(r.equipment_slot);
@@ -2145,7 +2529,9 @@ static void give_equip_run(const Access& a, const KilnItemsGiveEquipRequest& r, 
     // A Generic cell may have been reused since this ammo reference was selected. Neither Backpack nor Take may
     // evacuate unrelated contents: validate the old stack's provenance before even constructing the transaction.
     if (ammo && old.item) {
-        const auto* previous_info=static_cast<const uint8_t*>(E.item_find(old.item,a.items));
+        const auto prev_r = gf::content::itemRegistryFind::call(items_owner(), old.item, a.items);
+        if (prev_r.status == KILN_GF_ERR_FAULTED) { state->faulted = true; return; }
+        const auto* previous_info = prev_r.ok() ? static_cast<const uint8_t*>(prev_r.value) : nullptr;
         const uint32_t previous_flags=previous_info ? rd<uint32_t>(previous_info,E.item_flags) : 0;
         if (!previous_info || previous_info[0x104]!=slot_type_of(r.equipment_slot) || previous_info[0xCC]!=8 ||
             (previous_flags&4) || ((previous_flags&2) && !E.give_equip_instance_ammo_ok))
@@ -2175,24 +2561,42 @@ static void give_equip_run(const Access& a, const KilnItemsGiveEquipRequest& r, 
         if(!backpack) return fail(KILN_ITEMS_NO_ROOM,"no free slot in the player's backpack for the replaced item");
     }
     const uint32_t old_pide = pide_of(old);
-    const auto* old_info = old_pide && !take ? E.item_find(old.item, a.items) : nullptr;
+    const void* old_info = nullptr;
+    if (old_pide && !take) {
+        const auto oir = gf::content::itemRegistryFind::call(items_owner(), old.item, a.items);
+        if (oir.status == KILN_GF_ERR_FAULTED) { state->faulted = true; return; }
+        if (oir.ok()) old_info = oir.value;
+    }
     if (old_pide && !take && !old_info) return fail(KILN_ITEMS_REFUSED, "the replaced equipment's item type cannot be read");
     alignas(16) uint8_t setup[kSetupBlock];
     fill_setup_for(a,r.player,0x80,setup); // no merge, no notification or InventoryFull before a possible rollback
-    E.tx_ctor(tx); state->constructed=true; E.tx_init(tx,setup);
+    if (t_gf_faulted) { state->faulted = true; return; }
+    const auto ctor_r = gf::items::inventoryTxCtor::call(items_owner(), tx);
+    if (ctor_r.status == KILN_GF_ERR_FAULTED) { state->faulted = true; return; }
+    if (!ctor_r.ok()) return fail(KILN_ITEMS_UNAVAILABLE, "the inventory transaction constructor is unavailable");
+    state->constructed=true;
+    const auto init_r = gf::items::inventoryTxInit::call(items_owner(), tx, setup);
+    if (init_r.status == KILN_GF_ERR_FAULTED) { state->faulted = true; return; }
     Result12 out{};
-    bool ok=true;
-    const char* why="the game refused deselecting the old equipment";
-    if (old_pide && !take) {
+    bool ok=init_r.ok();
+    const char* why=ok ? "the game refused deselecting the old equipment" : "the inventory transaction initializer is unavailable";
+    if (ok && old_pide && !take) {
         // Transfer's op5 changes containment/owner, not IsEquipped. Op7 is the game's only unequip-state write.
-        E.select_equipment(&out,tx,1,r.player,selection,r.equipment_slot,target,old_info,old_pide);
-        ok=out.error==0;
+        const auto sr = gf::items::selectEquipment::call(items_owner(), &out, tx, 1, r.player, selection, r.equipment_slot, target, old_info, old_pide);
+        if (sr.status == KILN_GF_ERR_FAULTED) { state->faulted = true; return; }
+        ok = sr.ok() && out.error == 0;
     }
     if(ok && old.item) {
         why="the game refused evacuating the old equipment";
-        if(take) E.remove_items(&out,tx,r.player,old.item,target,old.count);
-        else E.slot_transfer(&out,tx,backpack,target,0);
-        ok=out.error==0 && (take ? out.value==0 : out.value==old.count);
+        if(take) {
+            const auto rr = gf::items::inventoryRemoveItems::call(items_owner(), &out, tx, r.player, old.item, target, old.count);
+            if (rr.status == KILN_GF_ERR_FAULTED) { state->faulted = true; return; }
+            ok = rr.ok() && out.error == 0 && out.value == 0;
+        } else {
+            const auto tr = gf::items::slotTransfer::call(items_owner(), &out, tx, backpack, target, 0);
+            if (tr.status == KILN_GF_ERR_FAULTED) { state->faulted = true; return; }
+            ok = tr.ok() && out.error == 0 && out.value == old.count;
+        }
         const auto* st=stack_at(a,target);
         ok=ok && st && rd<uint32_t>(st,4)==0;
         if (ok && !take) {
@@ -2203,8 +2607,9 @@ static void give_equip_run(const Access& a, const KilnItemsGiveEquipRequest& r, 
     }
     if(ok) {
         OptU32 level{}; OptU8 rarity{}; OptF32 fuel{};
-        E.add_items(&out,tx,r.player,target,r.item,r.count,&level,&rarity,&fuel);
-        ok=out.error==0 && out.value==0;
+        const auto ar = gf::items::inventoryAddItems::call(items_owner(), &out, tx, r.player, target, r.item, r.count, &level, &rarity, &fuel);
+        if (ar.status == KILN_GF_ERR_FAULTED) { state->faulted = true; return; }
+        ok = ar.ok() && out.error == 0 && out.value == 0;
         const auto* st=stack_at(a,target);
         ok=ok && st && rd<uint32_t>(st,0)==r.item && rd<uint32_t>(st,4)==r.count;
         // A preferred-slot give may spill: every creation must be exactly the final equipped stack.
@@ -2238,7 +2643,13 @@ static void give_equip_run(const Access& a, const KilnItemsGiveEquipRequest& r, 
                 out = eq_out[0];
             }
         } else {
-            E.select_equipment(&out,tx,0,r.player,selection,r.equipment_slot,target,info,0);
+            const auto sr = gf::items::selectEquipment::call(items_owner(), &out, tx, 0, r.player, selection, r.equipment_slot, target, info, 0);
+            if (sr.status == KILN_GF_ERR_FAULTED) { state->faulted = true; return; }
+            if (!sr.ok()) {
+                out = {};
+                ok = false;
+                why = "the game's select equipment is unavailable";
+            }
         }
         if (ok) {
             ok=out.error==0;
@@ -2252,6 +2663,7 @@ static void give_equip_run(const Access& a, const KilnItemsGiveEquipRequest& r, 
         ok=moved && rd<uint32_t>(moved,0)==old.item && rd<uint32_t>(moved,4)==old.count && rd<uint32_t>(moved,8)==old.pide;
         if (!ok) why="the replaced stack moved before the equipment commit";
     }
+    if (t_gf_faulted) { state->faulted = true; return; }
     const bool guarded=commit_rolls_back(tx);
     if(ok && guarded) { ok=false; why="the inventory commit would roll back"; }
     res->game_error=out.error;
@@ -2259,10 +2671,27 @@ static void give_equip_run(const Access& a, const KilnItemsGiveEquipRequest& r, 
     if(ok && !dry) {
         PideOptions options; options.item=r.item; options.equipped=true; options.equipped_slot=target;
         state->committing=true;
-        pide_commit(tx,E.commit,options);
-    } else E.rollback(tx);
+        const bool prev_fault = t_gf_faulted;
+        t_gf_faulted = false;
+        t_gf_commit_status = KILN_OK;
+        pide_commit(tx, &gf_commit_thunk, options);
+        const bool commit_fault = t_gf_faulted;
+        const KilnResult commit_status = t_gf_commit_status;
+        t_gf_faulted = prev_fault;
+        if (commit_fault) { state->faulted = true; return; }
+        if (commit_status != KILN_OK) {
+            ok = false;
+            why = "the inventory commit is unavailable";
+            const auto rbr = gf::items::inventoryRollback::call(items_owner(), tx);
+            if (rbr.status == KILN_GF_ERR_FAULTED) { state->faulted = true; return; }
+        }
+    } else {
+        const auto rbr = gf::items::inventoryRollback::call(items_owner(), tx);
+        if (rbr.status == KILN_GF_ERR_FAULTED) { state->faulted = true; return; }
+    }
     state->freeing=true;
-    E.free_arrays(tx);
+    const auto fr = gf::items::inventoryFreeArrays::call(items_owner(), tx);
+    if (fr.status == KILN_GF_ERR_FAULTED) { state->faulted = true; return; }
     if(!ok) return fail(KILN_ITEMS_REFUSED,why);
     res->item=r.item; res->to=target; res->from=0;
     res->replaced=old.item; res->replaced_pide=pide_of(old); res->reserved[0]=old.count;
@@ -2288,10 +2717,10 @@ static bool give_equip_fault_cleanup(const GiveEquipTxState& state, uint8_t* tx,
                                      unsigned long code) {
     // A preflight fault has no transaction. A commit may have already queued instances: never roll it back.
     if (state.constructed && !state.finalizing) {
-        __try { E.rollback(tx); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        __try { gf::items::inventoryRollback::call(items_owner(), tx); } __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
     if (state.constructed && !state.freeing) {
-        __try { E.free_arrays(tx); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        __try { gf::items::inventoryFreeArrays::call(items_owner(), tx); } __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
     result->status=KILN_ITEMS_UNAVAILABLE;
     std::snprintf(result->message,sizeof result->message,
@@ -2301,12 +2730,16 @@ static bool give_equip_fault_cleanup(const GiveEquipTxState& state, uint8_t* tx,
 }
 
 bool run_give_equip(const Access& a, const KilnItemsGiveEquipRequest& r, uint8_t* tx, KilnItemsEquipResult* result, unsigned long* code) {
+    const bool prev = t_gf_faulted;
+    t_gf_faulted = false;
     GiveEquipTxState state{};
     bool seh_faulted = false;
     __try { give_equip_run(a, r, tx, result, &state); }
     __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) { seh_faulted = true; }
+    const bool gf_fault = t_gf_faulted;
+    t_gf_faulted = prev;
     if (seh_faulted) return give_equip_fault_cleanup(state, tx, result, *code);
-    if (state.faulted) {
+    if (state.faulted || gf_fault) {
         *code = static_cast<unsigned long>(KILN_GF_ERR_FAULTED);
         return give_equip_fault_cleanup(state, tx, result, *code);
     }

@@ -35,11 +35,13 @@
 #include <string>
 
 #include "creative.h"
+#include "game_functions/world.g.h"
 #include "kiln_game_enum.hpp"
 
 namespace kiln_rules_landing {
 namespace {
 
+namespace gf = kiln::gate::functions;
 const KilnApi* g_api = nullptr;
 
 void logf(int level, const char* fmt, ...) {
@@ -52,14 +54,12 @@ void logf(int level, const char* fmt, ...) {
 }
 
 // The game's GetComponent(out, world, component hash, entity): out = {data, size} (a size of 0: the entity has none).
-using GetComponentFn = void (*)(void* out, uintptr_t world, uint32_t hash, uint32_t entity);
 struct Slice {
     const uint8_t* ptr;
     uint64_t size;
 };
 
 struct Layout {
-    GetComponentFn get = nullptr;
     int64_t ready_sig = -1;       // sigdb rules/collider.ready: the collision step's own read
     uint32_t collider = 0;        // keen::ecs::MovementCollider's component hash (kiln.types)
     uint64_t ready = 0;           // isWorldColliderReady's offset, where sigdb and the reflection agree
@@ -71,9 +71,7 @@ std::atomic<bool> g_booted{false}, g_on{false};
 
 bool read_component(uintptr_t world, uint32_t hash, uint32_t entity, Slice* out) {
     *out = Slice{};
-    __try {
-        L.get(out, world, hash, entity);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    if (!gf::world::getComponent::call(0, out, reinterpret_cast<void*>(world), hash, entity).ok()) {
         *out = Slice{};
         return false;
     }
@@ -104,16 +102,15 @@ bool component_of(const KilnTypesApi* t, const char* name, uint32_t* hash, uint3
 
 uint32_t install(const KilnApi* api, std::string& off) {
     g_api = api;
+    if (!gf::bound() && api) gf::bind_from(api);
     g_booted.store(false);
     g_on.store(false);
     L = Layout{};
-    uintptr_t get = 0;
-    if (!api->feature(KilnStr{"rules.landing", 13}) || api->symbol(KilnStr{"GetComponent", 12}, &get) != KILN_OK || !get ||
+    if (!api->feature(KilnStr{"rules.landing", 13}) || !gf::world::getComponent::is_resolved() ||
         api->constant(KilnStr{"rules/collider.ready", 20}, &L.ready_sig) != KILN_OK || L.ready_sig < 0) {
         off = "landing read (rules.landing)";
         return 0;
     }
-    L.get = reinterpret_cast<GetComponentFn>(get);
     g_booted.store(true);
     return 0;  // on: from resolve(), once kiln.types answers
 }

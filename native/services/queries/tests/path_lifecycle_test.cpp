@@ -7,6 +7,7 @@
 #include <string>
 
 #include "../path.cpp"
+#include "services/game_functions_core.h"
 
 static int checks = 0;
 #define CHECK(x) do { ++checks; if (!(x)) { \
@@ -27,6 +28,8 @@ Clock clock_value{1, 10, true};
 KilnApi api{};
 KilnWorldApi world{};
 KilnCapsApi caps{};
+std::unique_ptr<kiln::gate::GameFunctionsCore> g_gf;
+std::vector<kiln::gate::functions::ScopedFake> g_fakes;
 KilnProgramEachFn program_each = nullptr;
 KilnTickFn pre = nullptr;
 bool tick = true, inside = false, exists = true, stamped = true, revoked = false, feature = true, layout = true;
@@ -143,6 +146,61 @@ void setup() {
         CHECK(state == KILN_CAP_UNAVAILABLE); ++reports; return KILN_OK;
     };
     g_api = &api; g_world = &world; g_caps = &caps; g_layout = {0, 8, 8, 0, 12, 16, 20}; g_grid_ok = true;
+    namespace gf = kiln::gate::functions;
+    kiln::gate::GameFunctionsEnv env{};
+    env.side = KILN_SIDE_SERVER;
+    env.resolve_symbol = [](void*, std::string_view name, uintptr_t* out) -> bool {
+        *out = name == "queries/PathQueryDefaults" ? 1 : name == "queries/CreatePathQuery" ? 2 : name == "queries/GetPathQueryResult" ? 3 : 4;
+        return true;
+    };
+    env.feature_on = [](void*, std::string_view) -> bool { return feature; };
+    g_gf = std::make_unique<kiln::gate::GameFunctionsCore>(env);
+    const auto* t = g_gf->table();
+    gf::bind(t);
+    g_fakes.push_back(gf::queries::pathQueryDefaults::set_fake(t, [](void* q) -> gf::CallResult<void*> {
+        ++defaults_calls;
+        CHECK(get<uint32_t>(q, 0) == 0);
+        static_cast<unsigned char*>(q)[0x80] = 0x5a;
+        return {fault == "defaults" ? KILN_GF_ERR_FAULTED : KILN_OK, q};
+    }));
+    g_fakes.push_back(gf::queries::createPathQuery::set_fake(t, [](void* cb, void* id_ptr, const void* q) -> gf::CallResult<void*> {
+        CHECK(cb == &command_buffer);
+        ++create_calls;
+        CHECK(get<uint32_t>(q, 0) == 2000 && get<float>(q, 0x1c) == 3);
+        CHECK(get<uint32_t>(q, 0x48) == 2000 && get<uint16_t>(q, 0x54) == (extended ? 0x7d : 1));
+        CHECK(get<uint32_t>(q, 0x100) == 1 && get<uint32_t>(q, 0x104) == 4 && get<uint8_t>(q, 0x80) == 0x5a);
+        if (extended) CHECK(get<uint8_t>(q, 0x56) == 2 && get<uint8_t>(q, 0x57) == 4 && (get<uint32_t>(q, 0x60) & (1u << 19)));
+        if (retire_in_create) t_path_retire(owner);
+        *static_cast<uint32_t*>(id_ptr) = create_id;
+        return {fault == "create" ? KILN_GF_ERR_FAULTED : KILN_OK, id_ptr};
+    }));
+    g_fakes.push_back(gf::queries::getPathQueryResult::set_fake(t, [](void*, void* out, uint32_t id, bool accept_dirty) -> gf::CallResult<bool> {
+        CHECK(id == create_id && !accept_dirty);
+        ++result_calls;
+        if (readable) {
+            const uintptr_t points = reinterpret_cast<uintptr_t>(raw.data());
+            // as the build's own function stores it: points, count, aux pair, counter (u32 or u16), result after it
+            auto* o = static_cast<unsigned char*>(out);
+            std::memcpy(o, &points, 8); std::memcpy(o + 8, &result_count, 8);
+            const uintptr_t dp = reinterpret_cast<uintptr_t>(doors.data()); const uint64_t dn = doors.size();
+            std::memcpy(o + 0x10, &dp, 8); std::memcpy(o + 0x18, &dn, 8);
+            if (build == Build::New) {
+                const uint16_t counter = 0x0101;  // +0x23.. stay as the caller left them (+0x24 is no result here)
+                std::memcpy(o + 0x20, &counter, 2);
+                o[0x22] = static_cast<uint8_t>(result);
+            } else {
+                const uint32_t counter = 0x0101;
+                std::memcpy(o + 0x20, &counter, 4);
+                o[0x24] = static_cast<uint8_t>(result);
+            }
+        }
+        return {fault == "result" ? KILN_GF_ERR_FAULTED : KILN_OK, readable};
+    }));
+    g_fakes.push_back(gf::queries::destroyPathQuery::set_fake(t, [](void* cb, uint32_t anchor, uint32_t id) -> gf::CallResult<bool> {
+        CHECK(cb == &command_buffer && anchor == 2000 && id == create_id);
+        ++destroy_calls;
+        return {fault == "destroy" ? KILN_GF_ERR_FAULTED : KILN_OK, destroy_queued};
+    }));
     path_resolve(); path_ready();
 }
 }  // namespace
@@ -165,46 +223,6 @@ bool seh_copy(uintptr_t p, void* out, size_t n) {
           readable_range(p, n, &ray, sizeof ray) || readable_range(p, n, raw.data(), raw.size() * sizeof(RawPoint)) || readable_range(p,n,doors.data(),doors.size()*4))) return false;
     std::memcpy(out, reinterpret_cast<const void*>(p), n); return true;
 }
-bool seh_path_defaults(uintptr_t fn, void* q) {
-    CHECK(fn == 1); ++defaults_calls;
-    CHECK(get<uint32_t>(q, 0) == 0); static_cast<unsigned char*>(q)[0x80] = 0x5a;
-    return fault != "defaults";
-}
-bool seh_path_create(uintptr_t fn, void* cb, uint32_t* id, const void* q) {
-    CHECK(fn == 2 && cb == &command_buffer); ++create_calls;
-    CHECK(get<uint32_t>(q, 0) == 2000 && get<float>(q, 0x1c) == 3);
-    CHECK(get<uint32_t>(q, 0x48) == 2000 && get<uint16_t>(q, 0x54) == (extended ? 0x7d : 1));
-    CHECK(get<uint32_t>(q, 0x100) == 1 && get<uint32_t>(q, 0x104) == 4 && get<uint8_t>(q, 0x80) == 0x5a);
-    if (extended) CHECK(get<uint8_t>(q,0x56) == 2 && get<uint8_t>(q,0x57) == 4 && (get<uint32_t>(q,0x60) & (1u<<19)));
-    if (retire_in_create) t_path_retire(owner);
-    *id = create_id; return fault != "create";
-}
-bool seh_path_result(uintptr_t fn, void*, void* out, uint32_t id, bool* ready) {
-    CHECK(fn == 3 && id == create_id); ++result_calls;
-    *ready = readable;
-    if (readable) {
-        const uintptr_t points = reinterpret_cast<uintptr_t>(raw.data());
-        // as the build's own function stores it: points, count, aux pair, counter (u32 or u16), result after it
-        auto* o = static_cast<unsigned char*>(out);
-        std::memcpy(o, &points, 8); std::memcpy(o + 8, &result_count, 8);
-        const uintptr_t dp=reinterpret_cast<uintptr_t>(doors.data()); const uint64_t dn=doors.size();
-        std::memcpy(o+0x10,&dp,8); std::memcpy(o+0x18,&dn,8);
-        if (build == Build::New) {
-            const uint16_t counter = 0x0101;  // +0x23.. stay as the caller left them (+0x24 is no result here)
-            std::memcpy(o + 0x20, &counter, 2);
-            o[0x22] = static_cast<uint8_t>(result);
-        } else {
-            const uint32_t counter = 0x0101;
-            std::memcpy(o + 0x20, &counter, 4);
-            o[0x24] = static_cast<uint8_t>(result);
-        }
-    }
-    return fault != "result";
-}
-bool seh_path_destroy(uintptr_t fn, void* cb, uint32_t anchor, uint32_t id, bool* queued) {
-    CHECK(fn == 4 && cb == &command_buffer && anchor == 2000 && id == create_id); ++destroy_calls;
-    *queued = destroy_queued; return fault != "destroy";
-}
 }  // namespace kq
 
 int main(int argc, char** argv) {
@@ -225,7 +243,7 @@ int main(int argc, char** argv) {
         CHECK(t_path_submit_ex(owner,&r,&a)==KILN_OK && a.admission.ok);
         poll(KQ_PENDING,false); stamped=false; step();
         CHECK(create_calls==0); poll(KQ_OWNER_GONE,true); empty();
-        std::printf("queries lost stamp: PASS (%d checks)\n",checks); return 0;
+        std::printf("queries lost stamp: PASS (%d checks)\n", checks); g_fakes.clear(); kiln::gate::functions::bind(nullptr); g_gf.reset(); return 0;
     }
     if (scenario == "extended") {
         extended=true; stamped=false;
@@ -250,7 +268,7 @@ int main(int argc, char** argv) {
         CHECK(plan.jump_up == 2 && plan.jump_down == 4 && plan.horizontal_space == .5 && plan.vertical_space == 2);
         for (int i=0; i<6; ++i) CHECK(points[i].display_name[0] && points[i].move == raw[i].move && points[i].door == (i == 4 ? 888u : 0u));
         CHECK(!g_queue.open());
-        std::printf("queries extended path: PASS (%d checks)\n",checks); return 0;
+        std::printf("queries extended path: PASS (%d checks)\n", checks); g_fakes.clear(); kiln::gate::functions::bind(nullptr); g_gf.reset(); return 0;
     }
     if (scenario == "layout" || scenario == "feature" || scenario == "result-layout" || scenario == "result-missing") {
         CHECK(!program_each && !g_path_on); KilnQueryPathAdmission a{};
@@ -342,5 +360,8 @@ int main(int argc, char** argv) {
             }
         }
     }
+    g_fakes.clear();
+    kiln::gate::functions::bind(nullptr);
+    g_gf.reset();
     std::printf("queries path lifecycle %s: PASS (%d checks)\n", argv[1], checks);
 }

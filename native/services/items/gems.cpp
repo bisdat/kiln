@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder itemState (gem sockets of an item entity; the forge actions stay kiln.gemcraft's, see the lane report)
+// gate: raw-function (non-function .rdata float constant pointer: gems/MultiplierOne)
 // kiln.gemcraft (gem wave G3): a Shroud Forge's four gem actions from code, and the players' own forge actions before
 // (held for one step, cancelable) and after (what changed, what was paid). docs/re/gems-forge.md, ABI
 // native/core/abi/services/kiln_gemcraft.h, logic without game memory in gems_logic.h (host test gems_test.cpp).
@@ -37,13 +38,17 @@
 #include <vector>
 
 #include "engine.h"
+#include "game_functions/content.g.h"
+#include "game_functions/gems.g.h"
+#include "game_functions/items.g.h"
+#include "game_functions/rules.g.h"
+#include "game_functions/world.g.h"
 #include "received.h"
 #include "equip.h"
 #include "equip_logic.h"
 #include "gems_logic.h"
 #include "instances.h"
 #include "xfer.h"
-#include "kiln_hook.hpp"
 #include "services/kiln_caps.h"
 #include "services/kiln_gemcraft.h"
 #include "services/kiln_players.h"
@@ -63,7 +68,16 @@ static_assert(sizeof(KilnGemcraftApi) == 8 + 14 * 8, "kiln_gemcraft.h: the table
 namespace kitems {
 namespace {
 
+namespace gf = kiln::gate::functions;
 using gems::Snapshot;
+
+thread_local bool t_gems_gf_faulted = false;
+
+template <typename R>
+bool gf_ok(const R& r) {
+    if (r.status == KILN_GF_ERR_FAULTED) t_gems_gf_faulted = true;
+    return r.ok();
+}
 
 #define LOGI(...) items_log(KILN_LOG_INFO, __VA_ARGS__)
 #define LOGW(...) items_log(KILN_LOG_WARN, __VA_ARGS__)
@@ -102,30 +116,9 @@ uint32_t fnv(const char* s) {
 }
 KilnStr str(const char* s) { return KilnStr{s, std::strlen(s)}; }
 
-// ---- the game's functions and layouts (sigdb server.d/gems-forge.json) ----
-using GemActionFn = void(__fastcall*)(uint64_t* it);
-using ReadTemplateFn = const uint8_t*(__fastcall*)(void* storage, uint64_t accessor, uint32_t entity);
-using SlotCostFn = uint64_t(__fastcall*)(uint32_t max_level, float multiplier, float modifier, void* balancing);
-using UpgradeCostFn = uint64_t(__fastcall*)(uint32_t level, uint32_t max_level, float multiplier, float modifier, void* balancing);
-using RecycleYieldFn = uint64_t(__fastcall*)(uint32_t level, uint32_t max_level, void* balancing);
-using MultiplierFn = float(__fastcall*)(uint32_t material, uint32_t key, void* recipes);
-using CurrentEntityFn = uint32_t*(__fastcall*)(void* ctx, uint32_t* out);
-// The forge Unslot's move (server 0x1b4bb0, client 0x415010): takes `amount` from the slot `src` (a socket {carrier, 0}
-// through the tx's WeaponGemSlot accessor) and puts it into `owner`'s inventory on `tx`; out.value = what did not fit.
-// The handler calls it with (out, tx, {weaponPide, 0}, the player, 1, 1, 1, 1).
-using UnslotMoveFn = Result12*(__fastcall*)(Result12* out, void* tx, uint64_t src, uint32_t owner, uint16_t amount, uint32_t a6,
-                                            uint8_t a7, uint8_t a8);
-
+// ---- the game's layouts (sigdb server.d/gems-forge.json); functions invoked through kiln::gate::functions ----
 struct Game {
-    GemActionFn action = nullptr;
-    ReadTemplateFn read_template = nullptr;
-    SlotCostFn slot_cost = nullptr, unslot_cost = nullptr;
-    UpgradeCostFn upgrade_cost = nullptr;
-    RecycleYieldFn recycle_yield = nullptr;
-    MultiplierFn multiplier = nullptr;
-    UnslotMoveFn unslot_move = nullptr;
     const float* one = nullptr;
-    CurrentEntityFn current_entity = nullptr;
     int64_t in_weapon = 0, in_source = 0, in_forge = 0, in_material = 0, in_version = 0, in_action = 0;
     int64_t consumed_version = 0;
     int64_t tpl_material = 0, tpl_allow = 0, tpl_max = 0, tpl_modifier = 0;
@@ -133,7 +126,7 @@ struct Game {
     int64_t iter_size = 0, iter_forge_tpl = 0;  // from the bytes: the iterator's size, the ShroudForge accessor's offset
     uint32_t attr_level = 0, attr_cap = 0, mult_key = 0;
     bool ok = false;
-    // gems.payers: the handler's own calls Kiln's mid hooks sit on (the call instructions; their arguments are set).
+    // gems.payers: the handler's own calls Kiln's taps sit on (the call instructions; their arguments are set).
     // 26430253: three calls of removeItems(out, tx, owner = r8, item = r9, count = [rsp+0x20]); 27054986: the three
     // symbols name the one InventoryPay(tx, {lines, 1}, owner = r8, 1, 0) call of the helper every branch pays through
     uintptr_t pay_slot = 0, pay_unslot = 0, pay_upgrade = 0;
@@ -157,7 +150,6 @@ std::deque<gems::Layout> g_lays;  // g_mu
 std::atomic<bool> g_off{false};  // switched off after a fault or a failed check, until restart
 
 // hook
-kiln::RawHook g_hook;
 std::atomic<bool> g_hooked{false};
 bool g_hook_failed = false;  // g_mu
 std::atomic<uint64_t> g_hold_until{0};
@@ -238,7 +230,6 @@ void end_code_action() {
     t_route = Route{};
     t_in_code = false;
 }
-kiln::MidHook2 g_mid_pay[3], g_mid_give, g_mid_unslot;
 std::atomic<int> g_route_hooks{0};  // 0 not installed, 1 installed, 2 failed (gems.payers off)
 char g_payers_why[160] = "";        // g_mu
 
@@ -299,8 +290,9 @@ bool view_of(uint64_t* it, const gems::Layout* L, View* v) {
     if (!v->ctx) return false;
     void* job = *static_cast<void**>(v->ctx);
     if (!job) return false;
-    v->storage = E.job_storage(job);
-    if (!v->storage) return false;
+    const auto sr = gf::items::jobStorage::call(g_owner, job);
+    if (!gf_ok(sr) || !sr.value) return false;
+    v->storage = sr.value;
     v->balancing = reinterpret_cast<void*>(at(it, *L, gems::R_BALANCING));
     v->items = reinterpret_cast<void*>(at(it, *L, gems::R_ITEMS));
     v->recipes = reinterpret_cast<void*>(at(it, *L, gems::R_RECIPES));
@@ -330,7 +322,9 @@ bool view_checked(const View& v, char* why, size_t cap) {
         char name[64];
         std::snprintf(name, sizeof name, "keen::ecs::%s", gems::kOtherWrite[i]);
         const uint32_t h = fnv(name);
-        const uint16_t* want = E.component_map_find(static_cast<uint8_t*>(registry) + E.registry_components, &h);
+        const auto mr = gf::items::componentMapFind::call(g_owner, static_cast<uint8_t*>(registry) + E.registry_components, &h);
+        if (!gf_ok(mr)) return false;
+        const auto* want = static_cast<const uint16_t*>(mr.value);
         const uint64_t acc = at(v.it, *v.L, static_cast<gems::Role>(gems::R_INVENTORY + i));
         if (!want || !acc || *reinterpret_cast<const uint16_t*>(acc) != *want)
             return std::snprintf(why, cap, "the handler's accessor %d is not %s (iterator layout)", i, gems::kOtherWrite[i]), false;
@@ -342,7 +336,7 @@ bool view_checked(const View& v, char* why, size_t cap) {
 const uint8_t* other(const View& v, uint64_t acc, uint32_t e, uint64_t min) {
     if (!acc || !e) return nullptr;
     PtrSize ps{};
-    E.read_other(&ps, v.storage, acc, e);
+    if (!gf_ok(gf::world::readOther::call(g_owner, &ps, v.storage, acc, e))) return nullptr;
     return ps.ptr && ps.size >= min ? static_cast<const uint8_t*>(ps.ptr) : nullptr;
 }
 
@@ -350,7 +344,7 @@ const uint8_t* other(const View& v, uint64_t acc, uint32_t e, uint64_t min) {
 bool attr_value(const View& v, const uint8_t* block, uint32_t attribute, uint32_t* out) {
     if (!block || !(block[6] & 1)) return false;
     AttrRef r{};
-    E.attr_find(&r, attribute, v.attributes);
+    if (!gf_ok(gf::items::attrFind::call(g_owner, &r, attribute, v.attributes))) return false;
     if (r.error || !r.desc || rd<uint32_t>(r.desc, 0) != rd<uint32_t>(block, 0)) return false;
     *out = rd<uint32_t>(block, rd<uint16_t>(block, 4) + 4ll * rd<uint16_t>(r.desc, 0xc));
     return true;
@@ -431,12 +425,14 @@ struct Forge {
 Forge forge_of(const View& v, uint32_t forge) {
     Forge f;
     if (!forge) return f;
-    const uint8_t* t = G.read_template(v.storage, at(v.it, *v.L, gems::R_FORGE_TPL), forge);
-    if (!t) return f;
+    const auto tr = gf::gems::readTemplate::call(g_owner, v.storage, at(v.it, *v.L, gems::R_FORGE_TPL), forge);
+    if (!gf_ok(tr) || !tr.value) return f;
+    const auto* t = static_cast<const uint8_t*>(tr.value);
     f.max_level = rd<uint32_t>(t, G.tpl_max);
     std::memcpy(&f.modifier, t + G.tpl_modifier, 4);
     f.allow_all = t[G.tpl_allow] != 0;
-    f.essence = E.guid_to_id ? E.guid_to_id(t + G.tpl_material) : 0;
+    const auto gr = gf::items::guidToItemId::call(g_owner, t + G.tpl_material);
+    f.essence = gf_ok(gr) ? gr.value : 0;
     f.ok = f.max_level != 0;
     return f;
 }
@@ -450,12 +446,28 @@ struct Act {
 // What the game will charge (Slot, Unslot, Upgrade: in `material`) or give (Recycle: the forge's essence).
 uint32_t game_price(const View& v, const Act& a, const Forge& f, uint32_t level) {
     float mult = G.one ? *G.one : 1.0f;
-    if (f.allow_all && a.action != KILN_GEM_ACTION_RECYCLE) mult = G.multiplier(a.material, G.mult_key, v.recipes);
+    if (f.allow_all && a.action != KILN_GEM_ACTION_RECYCLE) {
+        const auto mr = gf::gems::materialMultiplier::call(g_owner, a.material, G.mult_key, v.recipes);
+        if (!gf_ok(mr)) return 0;
+        mult = mr.value;
+    }
     switch (a.action) {
-        case KILN_GEM_ACTION_SLOT: return static_cast<uint32_t>(G.slot_cost(f.max_level, mult, f.modifier, v.balancing));
-        case KILN_GEM_ACTION_UNSLOT: return static_cast<uint32_t>(G.unslot_cost(f.max_level, mult, f.modifier, v.balancing));
-        case KILN_GEM_ACTION_UPGRADE: return static_cast<uint32_t>(G.upgrade_cost(level, f.max_level, mult, f.modifier, v.balancing));
-        case KILN_GEM_ACTION_RECYCLE: return static_cast<uint32_t>(G.recycle_yield(level, f.max_level, v.balancing));
+        case KILN_GEM_ACTION_SLOT: {
+            const auto r = gf::gems::gemSlotCost::call(g_owner, f.max_level, mult, f.modifier, v.balancing);
+            return gf_ok(r) ? static_cast<uint32_t>(r.value) : 0;
+        }
+        case KILN_GEM_ACTION_UNSLOT: {
+            const auto r = gf::gems::gemUnslotCost::call(g_owner, f.max_level, mult, f.modifier, v.balancing);
+            return gf_ok(r) ? static_cast<uint32_t>(r.value) : 0;
+        }
+        case KILN_GEM_ACTION_UPGRADE: {
+            const auto r = gf::gems::gemUpgradeCost::call(g_owner, level, f.max_level, mult, f.modifier, v.balancing);
+            return gf_ok(r) ? static_cast<uint32_t>(r.value) : 0;
+        }
+        case KILN_GEM_ACTION_RECYCLE: {
+            const auto r = gf::gems::gemRecycleYield::call(g_owner, level, f.max_level, v.balancing);
+            return gf_ok(r) ? static_cast<uint32_t>(r.value) : 0;
+        }
         default: return 0;
     }
 }
@@ -481,8 +493,10 @@ void snapshot(const View& v, KilnEntity player, const Act& a, uint32_t material,
         s->level_known = level_of(v, s->gem_pide, &s->level, &s->cap);
         // what the item is (the handler never asks; precheck refuses a non-gem)
         const uint32_t gem_item = s->gem_pide == s->source_pide ? s->source_item : s->socket_item;
-        if (const auto* info = gem_item ? static_cast<const uint8_t*>(E.item_find(gem_item, v.items)) : nullptr)
-            s->gem_category = info[G.item_category];
+        if (gem_item) {
+            const auto ir = gf::content::itemRegistryFind::call(g_owner, gem_item, v.items);
+            if (gf_ok(ir) && ir.value) s->gem_category = static_cast<const uint8_t*>(ir.value)[G.item_category];
+        }
     }
     if (ret && ret != player) {
         s->material = count_in(v, player, material, 0, 0).a;
@@ -565,8 +579,7 @@ void push_crafted(const KilnGemCraft& c) {
 }
 
 void call_handler(uint64_t* it) {
-    if (g_hooked.load(std::memory_order_acquire)) g_hook.call<void>(it);
-    else G.action(it);
+    gf_ok(gf::gems::gemAction::call(g_owner, it));
 }
 
 // ================================================================================ gems.payers: the route ====
@@ -584,7 +597,11 @@ void route_pay(Route& rt, void* tx, uint32_t count, uint32_t* last, uint32_t* la
     uint32_t missing = 0;
     for (const gems::PayStep& s : p.before) {
         Result12 out{};
-        E.remove_items(&out, tx, s.payer, rt.material, 0, s.take);
+        const auto rr = gf::items::inventoryRemoveItems::call(g_owner, &out, tx, s.payer, rt.material, uint64_t(0), s.take);
+        if (!gf_ok(rr)) {
+            missing += s.take;
+            continue;
+        }
         missing += out.error ? s.take : std::min(out.value, s.take);
     }
     rt.moved_pay = count;
@@ -594,47 +611,48 @@ void route_pay(Route& rt, void* tx, uint32_t count, uint32_t* last, uint32_t* la
 
 // The payment, server 26430253 / client 26430625: removeItems(out = rcx, tx = rdx, owner = r8d, item = r9d, count =
 // [rsp+0x20]) through the game's wrapper, one call per branch.
-void on_pay(KilnRegisters& r) {
+template <typename Ev>
+void on_pay(Ev& ev) {
     Route& rt = t_route;
     if (!t_in_code || !rt.active || rt.n == 0) return;
-    if (static_cast<uint32_t>(r.r8) != rt.player || static_cast<uint32_t>(r.r9) != rt.material) return;
-    auto* count = reinterpret_cast<uint32_t*>(r.rsp + 0x20);
+    if (ev.owner != rt.player || ev.itemOrMult != rt.material) return;
+    auto* count = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(ev.stackPtr) + 0x20);
     uint32_t last = 0, last_count = 0;
-    route_pay(rt, reinterpret_cast<void*>(r.rdx), *count, &last, &last_count);
-    r.r8 = last;
+    route_pay(rt, ev.txOrLines, *count, &last, &last_count);
+    ev.owner = last;
     *count = last_count;
 }
 
 // The payment, server 27054986: the one InventoryPay(tx = rcx, {lines, 1} = rdx, owner = r8d, 1 = r9d, 0 = [rsp+0x20])
 // call of the helper every branch pays through. The game's call keeps its transaction's stock mode 2, which adds the
 // base's chests only for a player owner: a container Kiln points it at pays alone, as on 26430253.
-void on_pay_lines(KilnRegisters& r) {
+void on_pay_lines(gf::gems::gemAction::tap_paySlot::ModifyEvent& ev) {
     Route& rt = t_route;
     if (!t_in_code || !rt.active || rt.n == 0) return;
-    if (static_cast<uint32_t>(r.r8) != rt.player) return;
+    if (ev.owner != rt.player) return;
     uint64_t override_item = 0;
-    std::memcpy(&override_item, reinterpret_cast<const void*>(r.rsp + 0x20), sizeof override_item);
+    std::memcpy(&override_item, static_cast<const uint8_t*>(ev.stackPtr) + 0x20, sizeof override_item);
     gems::PayLine line;
-    if (!gems::pay_line(reinterpret_cast<const uint64_t*>(r.rdx), r.r9, override_item, &line) || line.item != rt.material) return;
+    if (!gems::pay_line(static_cast<const uint64_t*>(ev.txOrLines), ev.itemOrMult, override_item, &line) || line.item != rt.material) return;
     uint32_t last = 0, last_count = 0;
-    route_pay(rt, reinterpret_cast<void*>(r.rcx), line.count, &last, &last_count);
-    r.r8 = last;
+    route_pay(rt, ev.txOrOut, line.count, &last, &last_count);
+    ev.owner = last;
     gems::set_line_count(line, last_count);
 }
 
 // Recycle's essence: addItems(out, tx, owner = r8d, ...).
-void on_give(KilnRegisters& r) {
+void on_give(gf::gems::gemAction::tap_recycleGive::ModifyEvent& ev) {
     Route& rt = t_route;
-    if (!t_in_code || !rt.active || !rt.return_to || static_cast<uint32_t>(r.r8) != rt.player) return;
-    r.r8 = rt.return_to;
+    if (!t_in_code || !rt.active || !rt.return_to || ev.owner != rt.player) return;
+    ev.owner = rt.return_to;
     ++rt.moved_return;
 }
 
 // Unslot's move of the socket's gem: UnslotMove(out, tx, src, owner = r9d, ...).
-void on_unslot(KilnRegisters& r) {
+void on_unslot(gf::gems::gemAction::tap_unslotMoveCall::ModifyEvent& ev) {
     Route& rt = t_route;
-    if (!t_in_code || !rt.active || !rt.return_to || static_cast<uint32_t>(r.r9) != rt.player) return;
-    r.r9 = rt.return_to;
+    if (!t_in_code || !rt.active || !rt.return_to || ev.owner != rt.player) return;
+    ev.owner = rt.return_to;
     ++rt.moved_return;
 }
 
@@ -643,15 +661,14 @@ bool install_route_hooks() {
     const int st = g_route_hooks.load(std::memory_order_acquire);
     if (st != 0) return st == 1;
     if (!G.payers) return false;
-    const char* names[3] = {"gems/PaySlot", "gems/PayUnslot", "gems/PayUpgrade"};
     const uintptr_t pays[3] = {G.pay_slot, G.pay_unslot, G.pay_upgrade};
     // each site is the call instruction the static RE measured: E8 to the function it must call (docs/re/gems-forge.md).
     // 26430253: three calls of gems/PayMaterial; 27054986: the three names are the helper's one call of rules/InventoryPay
-    uintptr_t pay_fn = 0, inventory_pay = 0, give_fn = 0, unslot_fn = 0;
-    g_api->symbol(str("gems/PayMaterial"), &pay_fn);
-    g_api->symbol(str("rules/InventoryPay"), &inventory_pay);
-    const bool targets = g_api->symbol(str("items/InventoryAddItems"), &give_fn) == KILN_OK &&
-                         g_api->symbol(str("gems/UnslotMove"), &unslot_fn) == KILN_OK;
+    const uintptr_t pay_fn = gf::gems::payMaterial::address();
+    const uintptr_t inventory_pay = gf::rules::inventoryPay::address();
+    const uintptr_t give_fn = gf::items::inventoryAddItems::address();
+    const uintptr_t unslot_fn = gf::gems::unslotMove::address();
+    const bool targets = give_fn != 0 && unslot_fn != 0;
     auto calls = [](uintptr_t site, uintptr_t fn) {
         if (!site || !fn) return false;
         const auto* b = reinterpret_cast<const uint8_t*>(site);
@@ -670,20 +687,33 @@ bool install_route_hooks() {
         return false;
     }
     G.pay_kind = material ? gems::PayKind::Material : gems::PayKind::Lines;
+    gf::Subscription s_pay[3], s_give, s_unslot;
     bool ok = true;
-    if (material)
-        for (int i = 0; i < 3 && ok; ++i) ok = g_mid_pay[i].install(g_api, g_owner, pays[i], &on_pay, names[i]);
-    else
-        ok = g_mid_pay[0].install(g_api, g_owner, pays[0], &on_pay_lines, "gems/PaySlot (InventoryPay)");
-    if (ok) ok = g_mid_give.install(g_api, g_owner, G.recycle_give, &on_give, "gems/RecycleGive");
-    if (ok) ok = g_mid_unslot.install(g_api, g_owner, G.unslot_call, &on_unslot, "gems/UnslotMoveCall");
+    if (material) {
+        s_pay[0] = gf::gems::gemAction::tap_paySlot::modify(g_owner, &on_pay<gf::gems::gemAction::tap_paySlot::ModifyEvent>, 0, 0, "gems/PaySlot");
+        s_pay[1] = s_pay[0].ok() ? gf::gems::gemAction::tap_payUnslot::modify(g_owner, &on_pay<gf::gems::gemAction::tap_payUnslot::ModifyEvent>, 0, 0, "gems/PayUnslot") : gf::Subscription{};
+        s_pay[2] = s_pay[1].ok() ? gf::gems::gemAction::tap_payUpgrade::modify(g_owner, &on_pay<gf::gems::gemAction::tap_payUpgrade::ModifyEvent>, 0, 0, "gems/PayUpgrade") : gf::Subscription{};
+        ok = s_pay[2].ok();
+    } else {
+        // On 27054986+ all three pay taps alias to the same InventoryPay call; subscribe only paySlot so it fires once.
+        s_pay[0] = gf::gems::gemAction::tap_paySlot::modify(g_owner, &on_pay_lines, 0, 0, "gems/PaySlot (InventoryPay)");
+        ok = s_pay[0].ok();
+    }
+    if (ok) {
+        s_give = gf::gems::gemAction::tap_recycleGive::modify(g_owner, &on_give, 0, 0, "gems/RecycleGive");
+        ok = s_give.ok();
+    }
+    if (ok) {
+        s_unslot = gf::gems::gemAction::tap_unslotMoveCall::modify(g_owner, &on_unslot, 0, 0, "gems/UnslotMoveCall");
+        ok = s_unslot.ok();
+    }
     if (!ok) {
-        for (auto& h : g_mid_pay) h.revoke();
-        g_mid_give.revoke();
-        g_mid_unslot.revoke();
         payers_off(KILN_CAP_REASON_FAULTED, "the mid hooks on the gem handler's payment, unslot move or Recycle give could not be installed (see kiln.log)");
         return false;
     }
+    for (auto& s : s_pay) s.detach();
+    s_give.detach();
+    s_unslot.detach();
     g_route_hooks.store(1, std::memory_order_release);
     if (material)
         LOGI("gems: payers and returns routed (mid hooks on the handler's payment %p %p %p, give %p, unslot %p)",
@@ -732,7 +762,7 @@ bool prepare_impl(uint64_t* it, const gems::Layout& L, HookCall* h, char* why) {
     if (!new_action(it, L, &h->version)) return false;
     if (!view_of(it, &L, &h->v) || !view_checked(h->v, why, 160)) return false;
     uint32_t e = 0;
-    G.current_entity(h->v.ctx, &e);
+    if (!gf_ok(gf::world::currentEntityId::call(g_owner, h->v.ctx, &e))) return false;
     h->player = e;
     h->act = act_of(reinterpret_cast<const uint8_t*>(at(it, L, gems::R_INPUT)));
     h->forge = forge_of(h->v, h->act.forge);
@@ -771,12 +801,18 @@ bool prepare_impl(uint64_t* it, const gems::Layout& L, HookCall* h, char* why) {
     return true;
 }
 bool prepare(uint64_t* it, const gems::Layout& L, HookCall* h, bool* go, char* why) {
+    const bool prev = t_gems_gf_faulted;
+    t_gems_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         *go = prepare_impl(it, L, h, why);
-        return true;
+        seh_ok = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
+        seh_ok = false;
     }
+    const bool gf_fault = t_gems_gf_faulted;
+    t_gems_gf_faulted = prev;
+    return seh_ok && !gf_fault;
 }
 
 // After an allowed (or never held) action ran: what it did.
@@ -802,23 +838,56 @@ void after_impl(HookCall* h) {
     push_crafted(c);
 }
 bool after(HookCall* h) {
+    const bool prev = t_gems_gf_faulted;
+    t_gems_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         after_impl(h);
+        seh_ok = true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        seh_ok = false;
+    }
+    const bool gf_fault = t_gems_gf_faulted;
+    t_gems_gf_faulted = prev;
+    return seh_ok && !gf_fault;
+}
+
+// Per-thread scratch for redirecting a canceled GemAction to a copy without a forge (stores consumed version only)
+// and carrying watched HookCall state from before() to after().
+constexpr size_t kGemActionDepth = 2;
+struct GemCancelBuf {
+    alignas(16) uint8_t input[kInputCopy];
+    uint64_t copy[gems::kMaxIterQwords];
+};
+struct GemWatchFrame {
+    void* iter = nullptr;
+    bool watch = false;
+    HookCall h{};
+};
+thread_local GemCancelBuf t_cancel_bufs[kGemActionDepth];
+thread_local GemWatchFrame t_watch_frames[kGemActionDepth];
+thread_local size_t t_gem_action_depth = 0;
+thread_local size_t t_gem_action_overflow = 0;
+
+bool build_cancel_copy(GemCancelBuf* buf, uint64_t* it, const gems::Layout& L) {
+    __try {
+        std::memcpy(buf->copy, it, L.bytes());
+        std::memcpy(buf->input, reinterpret_cast<const void*>(at(it, L, gems::R_INPUT)), sizeof buf->input);
+        wr<uint32_t>(buf->input, G.in_forge, 0);
+        buf->copy[L.slot[gems::R_INPUT]] = reinterpret_cast<uint64_t>(buf->input);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
 
-// The handler on a copy of the iterator whose request has no forge: it only stores the consumed version.
-void cancel_call(uint64_t* it, const gems::Layout& L) {
-    alignas(16) uint8_t input[kInputCopy];
-    uint64_t copy[gems::kMaxIterQwords];
-    std::memcpy(copy, it, L.bytes());
-    std::memcpy(input, reinterpret_cast<const void*>(at(it, L, gems::R_INPUT)), sizeof input);
-    wr<uint32_t>(input, G.in_forge, 0);
-    copy[L.slot[gems::R_INPUT]] = reinterpret_cast<uint64_t>(input);
-    call_handler(copy);
+void redirect_cancel(gf::gems::gemAction::BeforeEvent& ev, uint64_t* it, const gems::Layout& L, size_t slot) {
+    if (slot < kGemActionDepth && build_cancel_copy(&t_cancel_bufs[slot], it, L)) {
+        ev.iter = t_cancel_bufs[slot].copy;
+        t_watch_frames[slot].iter = ev.iter;
+        return;
+    }
+    ev.cancel();
 }
 
 // The player and the unconsumed version of one call, nothing else read: what the book needs when nothing new is held.
@@ -827,18 +896,24 @@ bool who_impl(uint64_t* it, const gems::Layout& L, uint32_t* player, uint32_t* v
     void* ctx = reinterpret_cast<void*>(it[0]);
     if (!ctx) return false;
     uint32_t e = 0;
-    G.current_entity(ctx, &e);
+    if (!gf_ok(gf::world::currentEntityId::call(g_owner, ctx, &e))) return false;
     *player = e;
     if (source) *source = act_of(reinterpret_cast<const uint8_t*>(at(it, L, gems::R_INPUT))).source;
     return e != 0;
 }
 bool who(uint64_t* it, const gems::Layout& L, uint32_t* player, uint32_t* version, bool* go, uint64_t* source = nullptr) {
+    const bool prev = t_gems_gf_faulted;
+    t_gems_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         *go = who_impl(it, L, player, version, source);
-        return true;
+        seh_ok = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
+        seh_ok = false;
     }
+    const bool gf_fault = t_gems_gf_faulted;
+    t_gems_gf_faulted = prev;
+    return seh_ok && !gf_fault;
 }
 
 // Real time for offers (milliseconds; a dedicated server's step rate is not fixed).
@@ -918,18 +993,28 @@ gems::HoldBook::Now book_on(uint32_t player, uint32_t version, uint64_t step, co
     return now;
 }
 
-void __fastcall hook_gem_action(uint64_t* it) {
-    if (t_in_code) return g_hook.call<void>(it);  // our own request (kiln_items_gems), never a player's action
+void on_gem_action_before(gf::gems::gemAction::BeforeEvent& ev) {
+    if (ev.cancelled()) return;
+    size_t slot = kGemActionDepth;
+    if (t_gem_action_overflow > 0 || t_gem_action_depth >= kGemActionDepth) {
+        ++t_gem_action_overflow;
+    } else {
+        slot = t_gem_action_depth++;
+        t_watch_frames[slot].iter = ev.iter;
+        t_watch_frames[slot].watch = false;
+    }
+    if (t_in_code) return;  // our own request (kiln_items_gems), never a player's action
+    auto* it = static_cast<uint64_t*>(ev.iter);
     const uint64_t step = current_step();
     const bool holding = step <= g_hold_until.load(std::memory_order_acquire);
     const bool watching = g_watch.load(std::memory_order_acquire);
     const bool book = g_book_n.load(std::memory_order_acquire) != 0;
     const bool sources = g_sources_used.load(std::memory_order_acquire);
-    if (!holding && !watching && !book && !sources) return g_hook.call<void>(it);
+    if (!holding && !watching && !book && !sources) return;
     // the iterator's layout in this world: without it nothing of the iterator can be read (the first Pre of a world
     // publishes it, before the world's first step; a declaration Kiln cannot lay out keeps gems.craft off)
     const gems::Layout* lay = g_lay.load(std::memory_order_acquire);
-    if (!lay) return g_hook.call<void>(it);
+    if (!lay) return;
     const gems::Layout& L = *lay;
     const bool on = g_layout.load(std::memory_order_acquire) == 1 && !g_off.load(std::memory_order_acquire);
     if (!on || (!holding && !watching && !sources)) {
@@ -947,14 +1032,14 @@ void __fastcall hook_gem_action(uint64_t* it) {
             }
             if (named) {
                 refused_foreign(player, source, 0, 0, "the forge actions are off and the gem slot is a page an offer named");
-                return cancel_call(it, L);
+                return redirect_cancel(ev, it, L, slot);
             }
         }
         // Only the book: an answer given while holding still stands (a cancel stays a cancel after the handler's mod
         // stopped listening, holding lapsed or gems.craft went off); nothing new is held, read or reported.
         if (read && book && book_on(player, version, step, nullptr, false) == gems::HoldBook::Now::Cancel)
-            return cancel_call(it, L);
-        return g_hook.call<void>(it);
+            return redirect_cancel(ev, it, L, slot);
+        return;
     }
     HookCall h;
     bool go = false;
@@ -962,11 +1047,11 @@ void __fastcall hook_gem_action(uint64_t* it) {
     if (!prepare(it, L, &h, &go, why)) {
         if (g_hook_faults.fetch_add(1) == 0) LOGE("gems: reading a player's forge action faulted; the hook passes everything through");
         switch_off("reading a player's forge action faulted (see kiln.log)");
-        return g_hook.call<void>(it);
+        return;
     }
     if (!go) {
         if (why[0]) switch_off(why);
-        return g_hook.call<void>(it);
+        return;
     }
     if (h.foreign) {
         // A gem outside the player's own inventories: only an offer makes it a request Kiln runs (the offer's holder,
@@ -986,23 +1071,41 @@ void __fastcall hook_gem_action(uint64_t* it) {
             refused_foreign(h.player, h.act.source, h.act.action, h.act.weapon,
                             h.foreign_carrier ? "the carrier is not in the player's own inventories"
                                               : "the gem slot is outside the player's inventories and no live offer of it to this player (in this session)");
-            return cancel_call(it, L);
+            return redirect_cancel(ev, it, L, slot);
         }
         if (holding || book) {  // GemCraftingEvent sees it as any other forge action of the player
             const gems::HoldBook::Now now = book_on(h.player, h.version, step, &h.info, holding);
-            if (now == gems::HoldBook::Now::Hold) return;
-            if (now == gems::HoldBook::Now::Cancel) return cancel_call(it, L);
+            if (now == gems::HoldBook::Now::Hold) return ev.cancel();
+            if (now == gems::HoldBook::Now::Cancel) return redirect_cancel(ev, it, L, slot);
         }
         if (!take_foreign(h, ms, session)) refused_foreign(h.player, h.act.source, h.act.action, h.act.weapon, "the offer lapsed, was used, or no room to queue it");
-        return cancel_call(it, L);
+        return redirect_cancel(ev, it, L, slot);
     }
     if (holding || book) {
         const gems::HoldBook::Now now = book_on(h.player, h.version, step, &h.info, holding);
-        if (now == gems::HoldBook::Now::Hold) return;  // not passed on: the version stays unconsumed, the game offers it again
-        if (now == gems::HoldBook::Now::Cancel) return cancel_call(it, L);
+        if (now == gems::HoldBook::Now::Hold) return ev.cancel();  // not passed on: the version stays unconsumed, the game offers it again
+        if (now == gems::HoldBook::Now::Cancel) return redirect_cancel(ev, it, L, slot);
     }
-    g_hook.call<void>(it);
-    if (watching && !after(&h)) switch_off("reading the state after a player's forge action faulted");
+    if (watching && slot < kGemActionDepth) {
+        t_watch_frames[slot].h = h;
+        t_watch_frames[slot].watch = true;
+    }
+}
+
+void on_gem_action_after(gf::gems::gemAction::AfterEvent& ev) {
+    if (t_gem_action_overflow > 0) {
+        --t_gem_action_overflow;
+        return;
+    }
+    if (t_gem_action_depth == 0) return;
+    const size_t slot = t_gem_action_depth - 1;
+    if (t_watch_frames[slot].iter != ev.iter) return;
+    --t_gem_action_depth;
+    if (t_watch_frames[slot].watch) {
+        t_watch_frames[slot].watch = false;
+        if (!ev.cancelled() && !after(&t_watch_frames[slot].h))
+            switch_off("reading the state after a player's forge action faulted");
+    }
 }
 
 bool install_hook(char* why, size_t cap) {
@@ -1010,14 +1113,19 @@ bool install_hook(char* why, size_t cap) {
     std::lock_guard lock(g_mu);
     if (g_hooked.load()) return true;
     if (g_hook_failed) return std::snprintf(why, cap, "the gem handler hook could not be installed (see kiln.log)"), false;
-    uintptr_t target = 0;
-    if (g_api->symbol(str("gems/GemAction"), &target) != KILN_OK || !target)
+    const uintptr_t target = gf::gems::gemAction::address();
+    if (!target)
         return std::snprintf(why, cap, "gems/GemAction is not resolved"), false;
-    if (!g_hook.install(g_api, g_owner, target, reinterpret_cast<void*>(&hook_gem_action), "gems/GemAction")) {
+    auto s_after = gf::gems::gemAction::after(g_owner, &on_gem_action_after, 0, 0, "gems/GemAction-after");
+    auto s_before = s_after.ok() ? gf::gems::gemAction::before(g_owner, &on_gem_action_before, 0, 0, "gems/GemAction-before")
+                                 : gf::Subscription{};
+    if (!s_before.ok()) {
         g_hook_failed = true;
-        LOGE("gems: hooking the game's gem handler failed: %s", g_hook.error() ? g_hook.error() : "?");
+        LOGE("gems: hooking the game's gem handler failed");
         return std::snprintf(why, cap, "hooking the game's gem handler failed"), false;
     }
+    s_after.detach();
+    s_before.detach();
     g_hooked.store(true, std::memory_order_release);
     LOGI("gems: the game's gem handler %p hooked (players' forge actions: hold, cancel, report)", reinterpret_cast<void*>(target));
     return true;
@@ -1149,8 +1257,10 @@ void restore(const Access& acc, bool take, KilnEntity player, uint32_t item, uin
 // destroyed by the take and come back new (level, perks, socket lost) from a refund, and could be the carrier or the
 // gem of the action itself.
 bool plain_item(const View& v, uint32_t item) {
-    const auto* info = static_cast<const uint8_t*>(E.item_find(item, v.items));
-    return info && (rd<uint32_t>(info, E.item_flags) & 2u) == 0;
+    const auto ir = gf::content::itemRegistryFind::call(g_owner, item, v.items);
+    if (!gf_ok(ir) || !ir.value) return false;
+    const auto* info = static_cast<const uint8_t*>(ir.value);
+    return (rd<uint32_t>(info, E.item_flags) & 2u) == 0;
 }
 
 // KILN_GEM_RETURN (Gems.ReturnSocketedGems): the gem in the carrier's socket into the player's own inventory without a
@@ -1171,14 +1281,37 @@ void run_return(CodeRun* cr, const View& v, KilnGemCraft* c) {
     if (st != KILN_GEM_DONE) return finish_status(c, st, pre);
     alignas(16) uint8_t s[kSetupBlock];
     gems::handler_setup(*cr->L, cr->h, player, static_cast<uint32_t>(E.setup_operator), s);
-    E.tx_ctor(g_tx);
-    E.tx_init(g_tx, s);
+    if (!gf_ok(gf::items::inventoryTxCtor::call(g_owner, g_tx)))
+        return t_gems_gf_faulted ? void() : finish_status(c, KILN_GEM_UNAVAILABLE, "the inventory transaction constructor is unavailable");
+    if (!gf_ok(gf::items::inventoryTxInit::call(g_owner, g_tx, s)))
+        return t_gems_gf_faulted ? void() : finish_status(c, KILN_GEM_UNAVAILABLE, "the inventory transaction initializer is unavailable");
     Result12 out{};
-    G.unslot_move(&out, g_tx, KILN_SLOT_ID(r.carrier, 0), player, 1, 1, 1, 1);
+    if (!gf_ok(gf::gems::unslotMove::call(g_owner, &out, g_tx, KILN_SLOT_ID(r.carrier, 0), player, uint16_t(1), uint32_t(1), uint8_t(1), uint8_t(1)))) {
+        if (t_gems_gf_faulted) return;
+        if (!gf_ok(gf::items::inventoryRollback::call(g_owner, g_tx)) && t_gems_gf_faulted) return;
+        if (!gf_ok(gf::items::inventoryFreeArrays::call(g_owner, g_tx)) && t_gems_gf_faulted) return;
+        return finish_status(c, KILN_GEM_UNAVAILABLE, "the game's unslot move is unavailable");
+    }
     const bool commit = out.error == 0 && out.value == 0;  // the handler's own condition
-    if (commit) E.commit(g_tx);
-    else E.rollback(g_tx);
-    E.free_arrays(g_tx);
+    bool commit_ok = true;
+    if (commit) {
+        if (!gf_ok(gf::items::inventoryCommit::call(g_owner, g_tx))) {
+            if (t_gems_gf_faulted) return;
+            commit_ok = false;
+            if (!gf_ok(gf::items::inventoryRollback::call(g_owner, g_tx)) && t_gems_gf_faulted) return;
+        }
+    } else {
+        if (!gf_ok(gf::items::inventoryRollback::call(g_owner, g_tx))) {
+            if (t_gems_gf_faulted) return;
+            if (!gf_ok(gf::items::inventoryFreeArrays::call(g_owner, g_tx)) && t_gems_gf_faulted) return;
+            return finish_status(c, KILN_GEM_UNAVAILABLE, "the inventory rollback is unavailable");
+        }
+    }
+    if (!gf_ok(gf::items::inventoryFreeArrays::call(g_owner, g_tx))) {
+        if (t_gems_gf_faulted) return;
+        return finish_status(c, KILN_GEM_UNAVAILABLE, commit_ok ? "the inventory cleanup is unavailable" : "the inventory commit is unavailable");
+    }
+    if (!commit_ok) return finish_status(c, KILN_GEM_UNAVAILABLE, "the inventory commit is unavailable");
     Snapshot after;
     snapshot(v, player, a, 0, 0, b.socket_pide, &after);
     const gems::Outcome o = gems::judge(KILN_GEM_ACTION_UNSLOT, b, after);
@@ -1414,12 +1547,22 @@ void run_code_impl(CodeRun* cr) {
 }
 
 bool run_code(CodeRun* cr, unsigned long* code) {
+    const bool prev = t_gems_gf_faulted;
+    t_gems_gf_faulted = false;
+    bool seh_ok = false;
     __try {
         run_code_impl(cr);
-        return true;
+        seh_ok = true;
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+        seh_ok = false;
+    }
+    const bool gf_fault = t_gems_gf_faulted;
+    t_gems_gf_faulted = prev;
+    if (seh_ok && gf_fault) {
+        if (code) *code = 0xE0474601ul;
         return false;
     }
+    return seh_ok;
 }
 
 KilnGemCraft result_base(const Request& q) {
@@ -1463,11 +1606,17 @@ bool probe_forges_impl(const gems::Layout* L, const uint64_t* h, const uint32_t*
     return true;
 }
 bool probe_forges(const gems::Layout* L, const uint64_t* h, const uint32_t* forges, uint32_t n, uint32_t* out) {
+    const bool prev = t_gems_gf_faulted;
+    t_gems_gf_faulted = false;
+    bool res = false;
     __try {
-        return probe_forges_impl(L, h, forges, n, out);
+        res = probe_forges_impl(L, h, forges, n, out);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
+        res = false;
     }
+    const bool gf_fault = t_gems_gf_faulted;
+    t_gems_gf_faulted = prev;
+    return res && !gf_fault;
 }
 
 void KILN_CALL each(KilnProgramCtx* ctx, uint64_t* it, KilnEntity player, void*) {
@@ -1987,11 +2136,10 @@ const KilnGemcraftApi kTable = {
     &t_extras, &t_offer, &t_withdraw, &t_sources, &t_payers, &t_forge_material,
 };
 
-template <typename F>
-bool sym(const char* name, F* out) {
+bool sym_addr(const char* name, uintptr_t* out) {
     uintptr_t a = 0;
     if (g_api->symbol(str(name), &a) != KILN_OK || !a) return false;
-    *out = reinterpret_cast<F>(a);
+    *out = a;
     return true;
 }
 bool cst(const char* name, int64_t* out) { return g_api->constant(str(name), out) == KILN_OK; }
@@ -2004,13 +2152,13 @@ void gems_resolve() {
     int64_t lvl = 0, cap = 0, key = 0, iter = 0;
     uintptr_t one = 0;
     // E.op_layout_ok (0.2.0-dev.32.15): the forge's gives and takes run as kiln.items jobs, which read their op list
-    bool ok = g_api->feature(str(kFeature)) && E.tx_ok && E.op_layout_ok && E.read_ok && E.attr_find && E.guid_to_id && E.component_map_find &&
-              sym("gems/GemAction", &G.action) && sym("gems/ReadTemplate", &G.read_template) &&
-              sym("gems/GemSlotCost", &G.slot_cost) && sym("gems/GemUnslotCost", &G.unslot_cost) &&
-              sym("gems/GemUpgradeCost", &G.upgrade_cost) && sym("gems/GemRecycleYield", &G.recycle_yield) &&
-              sym("gems/MaterialMultiplier", &G.multiplier) && sym("gems/MultiplierOne", &one) &&
-              sym("gems/UnslotMove", &G.unslot_move) &&
-              sym("world/CurrentEntityId", &G.current_entity) && cst("gems/iter.size", &iter) &&
+    bool ok = g_api->feature(str(kFeature)) && E.tx_ok && E.op_layout_ok && E.read_ok && gf::items::attrFind::is_resolved() &&
+              gf::items::guidToItemId::is_resolved() && gf::items::componentMapFind::is_resolved() &&
+              gf::gems::gemAction::is_resolved() && gf::gems::readTemplate::is_resolved() &&
+              gf::gems::gemSlotCost::is_resolved() && gf::gems::gemUnslotCost::is_resolved() &&
+              gf::gems::gemUpgradeCost::is_resolved() && gf::gems::gemRecycleYield::is_resolved() &&
+              gf::gems::materialMultiplier::is_resolved() && sym_addr("gems/MultiplierOne", &one) &&
+              gf::gems::unslotMove::is_resolved() && gf::world::currentEntityId::is_resolved() && cst("gems/iter.size", &iter) &&
               cst("gems/iter.forge_tpl", &G.iter_forge_tpl) &&
               cst("gems/input.weapon", &G.in_weapon) && cst("gems/input.source", &G.in_source) &&
               cst("gems/input.material", &G.in_material) && cst("gems/input.version", &G.in_version) &&
@@ -2047,9 +2195,13 @@ void gems_resolve() {
     }
     LOGI("gems: forge actions %s", G.ok ? "possible (needs kiln.world)" : "OFF");
     // gems.payers: the handler's payment calls, its unslot move and Recycle's give (mid hooks, installed on first use)
-    G.payers = G.ok && g_api->feature(str(kPayersFeature)) && sym("gems/PaySlot", &G.pay_slot) && sym("gems/PayUnslot", &G.pay_unslot) &&
-               sym("gems/PayUpgrade", &G.pay_upgrade) && sym("gems/RecycleGive", &G.recycle_give) &&
-               sym("gems/UnslotMoveCall", &G.unslot_call) && E.remove_items;
+    G.pay_slot = gf::gems::gemAction::tap_paySlot::address();
+    G.pay_unslot = gf::gems::gemAction::tap_payUnslot::address();
+    G.pay_upgrade = gf::gems::gemAction::tap_payUpgrade::address();
+    G.recycle_give = gf::gems::gemAction::tap_recycleGive::address();
+    G.unslot_call = gf::gems::gemAction::tap_unslotMoveCall::address();
+    G.payers = G.ok && g_api->feature(str(kPayersFeature)) && G.pay_slot && G.pay_unslot && G.pay_upgrade && G.recycle_give &&
+               G.unslot_call && gf::items::inventoryRemoveItems::is_resolved();
     if (!G.payers) {
         std::snprintf(g_payers_why, sizeof g_payers_why, "%s", !G.ok ? "gems.craft is off" : "gems.payers did not resolve on this build");
         if (G.ok && g_api->feature(str(kPayersFeature))) lower_row(kPayersFeature, KILN_CAP_REASON_SYMBOL_MISSING, g_payers_why);

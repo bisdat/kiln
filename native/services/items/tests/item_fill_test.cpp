@@ -7,6 +7,7 @@
 // back. What moves, from where and in which calls; that a short, refused or faulting layer moves nothing at all; that a
 // dry run moves nothing; that no link is the station, the player, a Magic chest of the base, another player's, a filtered
 // one or a production station. No game: the real press is the real-game check.
+#include "gf_test_shim.h"
 #include "../stations.cpp"
 #include "station_layout_fixture.h"
 #include <cstdarg>
@@ -33,7 +34,10 @@ Engine E{};
 KilnResult KILN_CALL dyes_set_stock(KilnEntity,const KilnStationStack*,uint32_t) { return KILN_ERR_UNAVAILABLE; }
 const char* const kAccNames[A_COUNT] = {};
 bool verify_access(const uint64_t*,const int*,const int*,const int*,void*,Access*,bool*,char*,unsigned long*) { std::abort(); }
-void abandon_tx(uint8_t* tx) { E.rollback(tx); E.free_arrays(tx); }
+void abandon_tx(uint8_t* tx) {
+    kiln::gate::functions::items::inventoryRollback::call(items_owner(), tx);
+    kiln::gate::functions::items::inventoryFreeArrays::call(items_owner(), tx);
+}
 bool note_wanted() { return false; }
 NoteLease::~NoteLease() {}
 void NoteLease::begin(const Access&,const uint32_t*,uint32_t) { std::abort(); }
@@ -156,12 +160,30 @@ int main() {
     api.service = &service; api.side = &side; g_api = &api;
     KilnWorldApi world{}; world.component = &world_component; world.position = &world_position; g_w = &world;
     G.read = G.fill_ok = G.craft_ok = G.registered_ok = G.outputs_ok = true;
-    G.fill_items_ok = true; G.fill_item = &item_fill; G.invalidate = &invalidate;
+    G.fill_items_ok = true;
     G.fs_size = sizeof fs; G.fs_stopped = 0x10;
-    G.base_at = &base_at; G.bases_count = 0x100; G.stride = 0x80; G.stock_items = 0x108; G.stock_items_count = 0x110;
+    G.bases_count = 0x100; G.stride = 0x80; G.stock_items = 0x108; G.stock_items_count = 0x110;
     G.stock_water = 0x118; G.stock_water_count = 0x120; G.aabb_y = 0x134; G.zone_mask_rel = 0x20;
-    E.get_component = &component; E.read_other = &read_other; H_FACTORY = 99;
-    E.tx_ctor = &tx_ctor; E.tx_init = &tx_init; E.commit = &tx_commit; E.rollback = &tx_rollback; E.free_arrays = &tx_free;
+    gf_test_shim::reset();
+    auto fk_item_fill = gf::stations::autoTransferItem::set_fake([](void* t, const void* s, uint32_t it, uint32_t st, uint16_t amt, uint32_t pl) -> int32_t {
+        return item_fill(t, s, it, st, amt, pl);
+    });
+    auto fk_inv = gf::stations::factoryInfoInvalidate::set_fake([](void* fi, uint32_t st) { invalidate(fi, st); });
+    auto fk_base_at = gf::stations::baseAtPosition::set_fake([](void* o, void* b, const void* p) -> void* {
+        return base_at(static_cast<BaseHit*>(o), b, static_cast<const float*>(p));
+    });
+    auto fk_comp = gf::world::getComponent::set_fake([](void* o, void* w, uint32_t h, uint32_t e) -> void* {
+        return component(static_cast<PtrSize*>(o), reinterpret_cast<uintptr_t>(w), h, e);
+    });
+    auto fk_read_other = gf::world::readOther::set_fake([](void* o, void* st, uint64_t acc, uint32_t e) -> void* {
+        return read_other(static_cast<PtrSize*>(o), st, acc, e);
+    });
+    auto fk_ctor = gf::items::inventoryTxCtor::set_fake([](void* t) -> void* { return tx_ctor(t); });
+    auto fk_init = gf::items::inventoryTxInit::set_fake([](void* t, const void* s) { tx_init(t, s); });
+    auto fk_commit = gf::items::inventoryCommit::set_fake([](void* t) { tx_commit(t); });
+    auto fk_rb = gf::items::inventoryRollback::set_fake([](void* t) { tx_rollback(t); });
+    auto fk_free = gf::items::inventoryFreeArrays::set_fake([](void* t) { tx_free(t); });
+    H_FACTORY = 99;
     E.setup_operator = 0x60; E.op_layout_ok = true;
     alignas(16) static uint8_t tx[0x100]; g_tx = tx;
     g_log_item.budget = 100000;

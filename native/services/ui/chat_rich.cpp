@@ -2,6 +2,7 @@
 // gate: binder localRender (kiln.ui's own drawing and the game client's window, UI, render and upscaler memory it
 // hooks or reads: the client-owned kind localRender, schema/registry/localRender.json (outlines, the overlay, Kiln's
 // menu lines; nothing of it reaches another player); DESIGN 8.1 G15)
+// gate: raw-function resolves non-function rdata table symbols chatui/MarkupTags and chatui/MarkupImages via api->symbol; both mid-hooks use kiln::gate::functions
 // Rich lines in the game's own chat (GitHub issue 44 phase 2; out/chat-design/DESIGN.md 4.1 and 10; sigdb
 // client.d/chatui-rich.json). A Kiln server sends a rich peer its line as a plain notice whose tag2 is the line's id, and
 // the line's components on kiln:chatlines (RichLine). Kiln.Ui hands every RichLine here (kiln.ui's internal chat_lines
@@ -43,7 +44,7 @@
 #include "chat_rich_markup.h"
 #include "chat_rich_wire.h"
 #include "chat_setting.h"
-#include "kiln_hook.hpp"
+#include "game_functions/chat.g.h"
 #include "look_palette.h"
 #include "services/kiln_assets.h"
 #include "services/kiln_types.h"
@@ -75,7 +76,20 @@ struct GameMem final : cr::Mem {
 const GameMem kMem;
 
 cr::Layout L;
-kiln::MidHook2 g_escape_hook, g_text_hook;
+struct ChatRichSubs {
+    kiln::gate::functions::Subscription escape;
+    kiln::gate::functions::Subscription text;
+};
+ChatRichSubs& chat_rich_subs() {
+    static auto* s = new ChatRichSubs;  // never destroyed: static dtors must not call into kiln-core at process exit
+    return *s;
+}
+const KilnGateFunctionsApi* chat_rich_gf_api() noexcept {
+    if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
+        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+    }
+    return kiln::gate::functions::bound();
+}
 std::atomic<bool> g_installed{false};
 std::atomic<bool> g_rich_live{false}, g_colour_live{false}, g_images{false};
 std::atomic<uint32_t> g_changes{0};
@@ -324,11 +338,14 @@ cr::BuildOptions build_options() {
 }
 
 // ---- the two mid hooks (UI thread) ----
-void on_text_escaped(KilnRegisters& r) {
+void on_text_escaped(const kiln::gate::functions::chat::lineRender::tap_textEscapeReturn::Event& ev) {
     t_handoff = cr::Handoff{};
     if (!g_rich_live.load(std::memory_order_relaxed)) return;
+    const uintptr_t rax = reinterpret_cast<uintptr_t>(ev.escapeResult);
+    const uintptr_t rbp = reinterpret_cast<uintptr_t>(ev.frameBase);
+    const uintptr_t rbx = reinterpret_cast<uintptr_t>(ev.chatLine);
     uint32_t id = 0;
-    switch (cr::line_ids(kMem, L, r.rbx, &id)) {
+    switch (cr::line_ids(kMem, L, rbx, &id)) {
         case cr::Seen::other: return;
         case cr::Seen::fault: return rich_off("the chat line could not be read where this build keeps its tags");
         case cr::Seen::kiln: break;
@@ -347,9 +364,9 @@ void on_text_escaped(KilnRegisters& r) {
     options.key_labels = keys.get();
     cr::prepare(*e, *v, options);
     g_pins.hold(e);
-    t_handoff = cr::Handoff{true, r.rbp, r.rbx, e->line_colour && g_colour_live.load(std::memory_order_relaxed), e->rgb};
+    t_handoff = cr::Handoff{true, rbp, rbx, e->line_colour && g_colour_live.load(std::memory_order_relaxed), e->rgb};
     if (!e->ok || !guard_before()) return;
-    switch (cr::substitute(kMem, L, r.rbp, r.rax, e->markup.data(), e->markup.size(), e->hash)) {
+    switch (cr::substitute(kMem, L, rbp, rax, e->markup.data(), e->markup.size(), e->hash)) {
         case cr::Put::done:
             if (g_drawn.fetch_add(1, std::memory_order_relaxed) == 0)
                 logf(KILN_LOG_INFO, "ui: rich chat lines: the first Kiln line drawn with the game's markup (no text logged)");
@@ -359,11 +376,14 @@ void on_text_escaped(KilnRegisters& r) {
     }
 }
 
-void on_text_built(KilnRegisters& r) {
+void on_text_built(const kiln::gate::functions::chat::lineRender::tap_textReturn::Event& ev) {
+    const uintptr_t rax = reinterpret_cast<uintptr_t>(ev.textObj);
+    const uintptr_t rbp = reinterpret_cast<uintptr_t>(ev.frameBase);
+    const uintptr_t rbx = reinterpret_cast<uintptr_t>(ev.chatLine);
     uint32_t rgb = 0;
-    if (!cr::take(t_handoff, r.rbp, r.rbx, &rgb) || !g_colour_live.load(std::memory_order_relaxed)) return;
+    if (!cr::take(t_handoff, rbp, rbx, &rgb) || !g_colour_live.load(std::memory_order_relaxed)) return;
     if (!guard_before()) return;
-    switch (cr::colour(kMem, L, r.rbp, r.rax, rgb)) {
+    switch (cr::colour(kMem, L, rbp, rax, rgb)) {
         case cr::Put::done: return;
         case cr::Put::frame: return colour_off("the chat line renderer's frame is not as this build's sigdb says (text object)");
         case cr::Put::fault: return colour_off("writing the chat line's colour faulted");
@@ -435,11 +455,12 @@ bool chat_rich_install() {
         logf(KILN_LOG_INFO, "ui: rich chat lines off: this game build lacks feature chat.ui.rich; Kiln's lines show as plain text");
         return false;
     }
+    namespace gf = kiln::gate::functions;
+    const KilnGateFunctionsApi* gf_api = chat_rich_gf_api();
     int64_t tag1 = 0, tag2 = 0, result = 0, result_text = 0;
-    uintptr_t escape_site = 0, text_site = 0;
-    if (!sym("chatui/LineTextEscapeReturn", &escape_site) || !cst("chatui/line.tag1", &tag1) || !cst("chatui/line.tag2", &tag2) ||
-        !cst("chatui/lr.text_result", &result) || !cst("chatui/lr.text_result_text", &result_text) ||
-        !cr::layout_rich(tag1, tag2, result, result_text, &L)) {
+    if (!gf::chat::lineRender::tap_textEscapeReturn::is_resolved(gf_api) || !cst("chatui/line.tag1", &tag1) ||
+        !cst("chatui/line.tag2", &tag2) || !cst("chatui/lr.text_result", &result) ||
+        !cst("chatui/lr.text_result_text", &result_text) || !cr::layout_rich(tag1, tag2, result, result_text, &L)) {
         logf(KILN_LOG_WARN, "ui: rich chat lines off: chat.ui.rich's layout is not usable on this build");
         return false;
     }
@@ -459,16 +480,25 @@ bool chat_rich_install() {
                             "(kiln/state/chat-rich.trying); the next start tries again");
         return false;
     }
-    if (!g_escape_hook.install_checked(g_api, g_owner, escape_site, &on_text_escaped, "chatui/LineTextEscapeReturn")) {
-        logf(KILN_LOG_WARN, "ui: rich chat lines off: the hook in the chat line renderer failed (%s)",
-             g_escape_hook.error() ? g_escape_hook.error() : "no reason given");
+    auto escape_sub = gf::chat::lineRender::tap_textEscapeReturn::observe(
+        gf_api, g_owner, &on_text_escaped, 0, KILN_GF_SUB_CHECKED, "chatui/LineTextEscapeReturn");
+    if (!escape_sub) {
+        logf(KILN_LOG_WARN, "ui: rich chat lines off: the hook in the chat line renderer failed (%d)",
+             static_cast<int>(escape_sub.status()));
         return false;
     }
+    chat_rich_subs().escape = std::move(escape_sub);
     std::string colour_why;
-    bool colours = colour_layout(&colour_why) && sym("chatui/LineTextReturn", &text_site);
-    if (colours && !g_text_hook.install_checked(g_api, g_owner, text_site, &on_text_built, "chatui/LineTextReturn")) {
-        colour_why = g_text_hook.error() ? g_text_hook.error() : "its hook failed";
-        colours = false;
+    bool colours = colour_layout(&colour_why) && gf::chat::lineRender::tap_textReturn::is_resolved(gf_api);
+    if (colours) {
+        auto text_sub = gf::chat::lineRender::tap_textReturn::observe(
+            gf_api, g_owner, &on_text_built, 0, KILN_GF_SUB_CHECKED, "chatui/LineTextReturn");
+        if (!text_sub) {
+            colour_why = "its hook failed (" + std::to_string(static_cast<int>(text_sub.status())) + ")";
+            colours = false;
+        } else {
+            chat_rich_subs().text = std::move(text_sub);
+        }
     }
     g_colour_live.store(colours);
     g_rich_live.store(true);

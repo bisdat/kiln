@@ -27,12 +27,13 @@
 #include <iterator>
 #include <string>
 
-#include "kiln_hook.hpp"
+#include "game_functions/repl.g.h"
 #include "repl.h"
 #include "rings.h"
 #include "wire.h"
 
 namespace repl {
+namespace gf = kiln::gate::functions;
 namespace {
 
 constexpr uint32_t kMaxWatches = 64;
@@ -79,10 +80,11 @@ bool g_rings = false;  // tick thread
 
 // ---- the DeltaWriter hook ----
 Guard g_delta_guard{"watch-delta"};
-kiln::RawHook h_delta;
+gf::Subscription& watch_delta_sub() {
+    static auto* s = new gf::Subscription;
+    return *s;
+}
 bool g_delta_hooked = false;
-using DeltaFn = uint64_t (*)(void* bits, uintptr_t registry, const uint8_t* snap, const uint8_t* base, uint64_t tmpl_flag,
-                             void* base_ref, uint64_t pred);
 
 // The queue reader's entity of this call, set by the EntityWriter hook only when it is watched for this machine.
 struct Tls {
@@ -186,11 +188,9 @@ void delta_before(void* p) {
         ws.delta_cycles.fetch_add(__rdtsc() - t0, std::memory_order_relaxed);
     }
 }
-uint64_t d_delta(void* bits, uintptr_t registry, const uint8_t* snap, const uint8_t* base, uint64_t tmpl_flag, void* base_ref,
-                 uint64_t pred) {
-    DeltaCall c{snap, registry};
-    return detour(g_delta_guard, &c, &delta_before, nullptr, h_delta.original<DeltaFn>(), bits, registry, snap, base, tmpl_flag,
-                  base_ref, pred);
+void on_delta_before(gf::repl::deltaWriter::BeforeEvent& ev) {
+    DeltaCall c{static_cast<const uint8_t*>(ev.snap), reinterpret_cast<uintptr_t>(ev.registry)};
+    observe(g_delta_guard, &delta_before, &c);
 }
 
 // ---- delivery (tick thread) ----
@@ -693,12 +693,17 @@ void watch_apply() {
         if (!alloc_rings()) {
             logf(KILN_LOG_WARN, "repl: watches have no rings (out of memory): no events");
             n = 0;
-        } else if (!h_delta.install(g_api, g_owner, F.delta_writer, reinterpret_cast<void*>(&d_delta), "repl/watch DeltaWriter")) {
-            logf(KILN_LOG_WARN, "repl: the watch hook could not be installed (%s): no events", h_delta.error() ? h_delta.error() : "?");
-            n = 0;
         } else {
-            g_delta_hooked = true;
-            logf(KILN_LOG_INFO, "repl: watch hooks installed");
+            auto& sub = watch_delta_sub();
+            sub = gf::repl::deltaWriter::before(g_owner, &on_delta_before, 0, 0, "repl/watch DeltaWriter");
+            if (!sub.ok()) {
+                logf(KILN_LOG_WARN, "repl: the watch hook could not be installed (rc %d): no events",
+                     static_cast<int>(sub.status()));
+                n = 0;
+            } else {
+                g_delta_hooked = true;
+                logf(KILN_LOG_INFO, "repl: watch hooks installed");
+            }
         }
     }
     if (!g_delta_hooked) {
@@ -708,7 +713,7 @@ void watch_apply() {
         g_hot.n.store(n, std::memory_order_release);
         g_hot.capture.store(cap, std::memory_order_release);
         if (!need) {
-            h_delta.revoke();
+            watch_delta_sub().reset();
             g_delta_hooked = false;
             bool any_slot = false;
             for (Watch& w : g_w) any_slot = any_slot || w.handle.load(std::memory_order_relaxed) != 0;

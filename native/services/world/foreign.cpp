@@ -14,6 +14,8 @@
 #include <mutex>
 #include <unordered_map>
 
+#include "game_functions/items.g.h"
+#include "game_functions/world.g.h"
 #include "layout.h"
 #include "world_internal.h"
 #include "wraps.h"
@@ -22,8 +24,9 @@
 namespace kw {
 namespace {
 
+namespace gf = kiln::gate::functions;
+
 constexpr const char* kAttributeRegistry = "impact::AttributeRegistry";
-using AttrChangedFn = void (*)(void* component, void* registry);
 
 // A computed view: immutable after foreign_layout made it, except each accessor's failure latch. Kept for the
 // process (one per program and world session that asked: a handful).
@@ -48,8 +51,6 @@ struct ForeignView {
 
 std::mutex g_foreign_mu;
 std::deque<ForeignView> g_views;  // stable addresses: a handle is a view's address
-std::atomic<AttrChangedFn> g_attr_fn{nullptr};
-std::atomic<bool> g_attr_resolved{false};
 
 struct LastWrite {
     const ForeignView* view = nullptr;
@@ -191,11 +192,6 @@ KilnResult KILN_CALL foreign_layout(uint32_t world_kind, KilnStr name, KilnForei
     const uint32_t counts[8] = {p.T, p.R, p.W, p.S, p.OT, p.O, p.EI, p.EO};
     std::memcpy(out->counts, counts, sizeof counts);
     out->handle = reinterpret_cast<uint64_t>(made);
-    if (!g_attr_resolved.exchange(true)) {
-        uintptr_t address = 0;
-        if (g_api->symbol(kstr("items/AttrChanged"), &address) == KILN_OK)
-            g_attr_fn.store(reinterpret_cast<AttrChangedFn>(address), std::memory_order_release);
-    }
     return KILN_OK;
 }
 
@@ -232,15 +228,17 @@ const void* KILN_CALL foreign_read(const KilnForeignLayout* layout, const uint64
     if (size) *size = 0;
     const ForeignView* v = view_of(layout);
     ProgramCtx* ctx = ctx_of(iter);
-    if (!v || !ctx || foreign_check(layout, iter, nullptr) != KILN_OK || !F.read_other || !fn.read_other) return set_rc(rc, KILN_ERR_UNAVAILABLE), nullptr;
+    if (!v || !ctx || foreign_check(layout, iter, nullptr) != KILN_OK || !F.read_other ||
+        !gf::world::readOther::is_resolved())
+        return set_rc(rc, KILN_ERR_UNAVAILABLE), nullptr;
     const ForeignView::Access* a = access_of(*v, component);
     if (!a || a->read < 0) return set_rc(rc, KILN_ERR_NOT_FOUND), nullptr;
     if (!accessor_ok(*v, a->read, a->index, iter)) return set_rc(rc, KILN_ERR_UNAVAILABLE), nullptr;
     void* storage = storage_of_job(ctx);
     if (!storage) return set_rc(rc, KILN_ERR_UNAVAILABLE), nullptr;
     Slice s{};
-    unsigned long code = 0;
-    if (!seh_read_other(&s, storage, reinterpret_cast<void*>(iter[a->read]), entity, &code)) return set_rc(rc, KILN_ERR_INTERNAL), nullptr;
+    if (!gf::world::readOther::call(g_owner, &s, storage, iter[a->read], entity).ok())
+        return set_rc(rc, KILN_ERR_INTERNAL), nullptr;
     set_rc(rc, KILN_OK);
     if (!s.ptr || s.size == 0 || s.size > UINT32_MAX) return nullptr;
     if (size) *size = static_cast<uint32_t>(s.size);
@@ -262,9 +260,12 @@ void* KILN_CALL foreign_write(const KilnForeignLayout* layout, const uint64_t* i
     if (!accessor_ok(*v, a->write, a->index, iter)) return set_rc(rc, KILN_ERR_UNAVAILABLE), nullptr;
     void* storage = storage_of_job(ctx);
     if (!storage) return set_rc(rc, KILN_ERR_UNAVAILABLE), nullptr;
+    const auto tracker = gf::items::jobTracker::call(g_owner, ctx->job);
+    const auto flag = gf::items::jobWriteFlag::call(g_owner, ctx);
     Slice s{};
-    unsigned long code = 0;
-    if (!seh_write_other(&s, storage, ctx, iter[a->write], entity, &code)) return set_rc(rc, KILN_ERR_INTERNAL), nullptr;
+    if (!tracker.ok() || !flag.ok() ||
+        !gf::items::writeOther::call(g_owner, &s, storage, tracker.value, iter[a->write], entity, flag.value).ok())
+        return set_rc(rc, KILN_ERR_INTERNAL), nullptr;
     set_rc(rc, KILN_OK);
     if (!s.ptr || s.size == 0 || s.size > UINT32_MAX) return nullptr;
     if (size) *size = static_cast<uint32_t>(s.size);
@@ -278,8 +279,7 @@ KilnResult KILN_CALL foreign_attr_changed(const KilnForeignLayout* layout, const
     if (in_client_program()) return KILN_ERR_UNAVAILABLE;
     const ForeignView* v = view_of(layout);
     if (!v || !iter) return KILN_ERR_UNAVAILABLE;
-    const AttrChangedFn f = g_attr_fn.load(std::memory_order_acquire);
-    if (!f) return KILN_ERR_UNAVAILABLE;
+    if (!gf::items::attrChanged::is_resolved()) return KILN_ERR_UNAVAILABLE;
     if (t_last_write.view != v || t_last_write.iter != iter || t_last_write.component != component ||
         t_last_write.size < 8 || t_last_write.attribute == 0) return KILN_ERR_INVALID_ARGUMENT;
     if (t_last_write.attribute < 0 || foreign_check(layout, iter, nullptr) != KILN_OK) return KILN_ERR_UNAVAILABLE;
@@ -287,8 +287,9 @@ KilnResult KILN_CALL foreign_attr_changed(const KilnForeignLayout* layout, const
     if (!component || v->attr_registry < 1 || !iter[v->attr_registry] ||
         !seh_copy(&flags, static_cast<const uint8_t*>(component) + 6, 1) || !(flags & 1))
         return KILN_ERR_INVALID_ARGUMENT;
-    unsigned long code = 0;
-    return seh_attr_changed(f, component, reinterpret_cast<void*>(iter[v->attr_registry]), &code) ? KILN_OK : KILN_ERR_INTERNAL;
+    return gf::items::attrChanged::call(g_owner, component, reinterpret_cast<void*>(iter[v->attr_registry])).ok()
+               ? KILN_OK
+               : KILN_ERR_INTERNAL;
 }
 
 }  // namespace kw

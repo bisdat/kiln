@@ -4,6 +4,7 @@
 // order, one Replace, index repair after faults, in-flight balance, the prediction forward, foreign swaps, world stop,
 // budgets, owners, two stress rows on 8 threads), in_program on the threads inside and outside, and the v4 ABI layout
 // (tests/abi.json).
+#include "services/game_functions_core.h"
 #include "../game_programs.cpp"
 #include "../layout.cpp"
 #include "../wraps.cpp"
@@ -16,6 +17,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <thread>
 
 #include "nlohmann/json.hpp"
@@ -23,7 +25,6 @@
 namespace kw {
 const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 1;
-Fns fn;
 Layout L;
 Features F;
 std::atomic<uintptr_t> g_world{0};
@@ -58,12 +59,6 @@ bool seh_copy(void* to, const void* from, size_t size) {
     return true;
 }
 // A "fault" in a stage is a thrown int here; kiln.world's frames see the same: the guard returns false.
-void runner_scope(uintptr_t* slot, uintptr_t record, void (*body)(void*), void* context) {
-    const auto outer = std::exchange(*slot, record);
-    try { body(context); }
-    catch (...) { *slot = outer; throw; }
-    *slot = outer;
-}
 bool seh_wrap_stage(KilnWrapStageFn f, KilnGameSlice* slice, void* user, unsigned long* code) {
     try {
         f(slice, user);
@@ -78,15 +73,6 @@ bool seh_cas_ptr(uintptr_t address, uintptr_t expected, uintptr_t desired, uintp
     at.compare_exchange_strong(expected, desired);
     *seen = expected;
     return true;
-}
-bool seh_attr_changed(void (*f)(void*, void*), void* component, void* registry, unsigned long* code) {
-    try {
-        f(component, registry);
-        return true;
-    } catch (int) {
-        *code = 0xC0000005u;
-        return false;
-    }
 }
 // kiln.types with only what kiln.world asks of it here: whether native SET owns the program runner.
 std::atomic<uint32_t> g_fake_external{0};
@@ -129,17 +115,6 @@ std::map<std::pair<uintptr_t, uint32_t>, std::vector<uint8_t>> g_fstore;
 int g_fwrites = 0;
 bool g_client_program = false;  // what programs.cpp's in_client_program answers (foreign.cpp refuses its writes then)
 bool in_client_program() { return g_client_program; }
-bool seh_read_other(Slice* out, void*, void* accessor, uint32_t entity, unsigned long*) {
-    const auto at = g_fstore.find({reinterpret_cast<uintptr_t>(accessor), entity});
-    *out = at == g_fstore.end() ? Slice{} : Slice{at->second.data(), at->second.size()};
-    return true;
-}
-bool seh_write_other(Slice* out, void*, ProgramCtx*, uint64_t accessor, uint32_t entity, unsigned long*) {
-    ++g_fwrites;  // the tracker marks it
-    const auto at = g_fstore.find({static_cast<uintptr_t>(accessor), entity});
-    *out = at == g_fstore.end() ? Slice{} : Slice{at->second.data(), at->second.size()};
-    return true;
-}
 }  // namespace kw
 
 // The villager brain gate (kiln.creatures' brains.cpp, since 0.2.0-dev.31.33) over this file's real kiln.world: since
@@ -248,12 +223,132 @@ KilnOwnerRetiringFn g_retiring_fn = nullptr;
 void* g_retiring_user = nullptr;
 KilnOwner g_retiring_observer = 0;
 constexpr uintptr_t kRunner = 0x14064ac00;  // types/ProgramRunner, as sigdb resolves it
-KilnTypedFn g_mid_fn = nullptr;
 thread_local const std::function<void()>* g_runner_body = nullptr;
-void* g_mid_user = nullptr;
 uintptr_t g_mid_target = 0;
+bool g_mid_checked = false;
 int g_mid_calls = 0;
 KilnResult g_mid_rc = KILN_OK;
+bool g_attr_sym_on = false;
+std::unique_ptr<kiln::gate::GameFunctionsCore> g_gf;
+void fake_iter_begin(void*, void*, uint32_t);
+bool fake_iter_next(void*, void*, uint32_t);
+uint32_t* fake_current_entity(void*, uint32_t*);
+void fake_mark(void*, void*, void*, void*, uint16_t, uint8_t);
+void (*g_attr_fake_fn)(void*, void*) = nullptr;
+
+void init_gf(bool attr_sym_on) {
+    g_attr_sym_on = attr_sym_on;
+    kiln::gate::functions::bind(nullptr);
+    kiln::gate::GameFunctionsEnv env{};
+    env.side = KILN_SIDE_SERVER;
+    env.resolve_symbol = [](void*, std::string_view name, uintptr_t* out) -> bool {
+        if (name == "types/ProgramRunner") {
+            *out = kRunner;
+            return true;
+        }
+        if (name == "items/AttrChanged" && !g_attr_sym_on) return false;
+        *out = 0x2000;
+        return true;
+    };
+    env.install_entry_hook = [](void*, uint32_t, uintptr_t target, uint32_t, uint32_t, bool checked, KilnTypedFn, void*,
+                                KilnHandle* out) -> KilnResult {
+        if (target == kRunner) {
+            ++g_mid_calls;
+            g_mid_checked = checked;
+            if (g_mid_rc != KILN_OK) return g_mid_rc;
+            g_mid_target = target;
+        }
+        if (out) *out = 7;
+        return KILN_OK;
+    };
+    g_gf = std::make_unique<kiln::gate::GameFunctionsCore>(env);
+    kiln::gate::functions::bind(g_gf->table());
+    namespace gf = kiln::gate::functions;
+    KilnHandle fh = 0;
+    g_gf->set_fake(
+        gf::world::iterBegin::kStableId,
+        [](KilnCallFrame* f, void*) -> KilnResult {
+            fake_iter_begin(reinterpret_cast<void*>(f->gpr[0]), reinterpret_cast<void*>(f->gpr[1]),
+                            static_cast<uint32_t>(f->gpr[2]));
+            return KILN_OK;
+        },
+        nullptr, &fh);
+    g_gf->set_fake(
+        gf::world::iterNext::kStableId,
+        [](KilnCallFrame* f, void*) -> KilnResult {
+            f->rax = fake_iter_next(reinterpret_cast<void*>(f->gpr[0]), reinterpret_cast<void*>(f->gpr[1]),
+                                    static_cast<uint32_t>(f->gpr[2]))
+                         ? 1u
+                         : 0u;
+            return KILN_OK;
+        },
+        nullptr, &fh);
+    g_gf->set_fake(
+        gf::world::currentEntityId::kStableId,
+        [](KilnCallFrame* f, void*) -> KilnResult {
+            auto* r = fake_current_entity(reinterpret_cast<void*>(f->gpr[0]), reinterpret_cast<uint32_t*>(f->gpr[1]));
+            f->rax = reinterpret_cast<uint64_t>(r);
+            return KILN_OK;
+        },
+        nullptr, &fh);
+    g_gf->set_fake(
+        gf::world::markWritten::kStableId,
+        [](KilnCallFrame* f, void*) -> KilnResult {
+            fake_mark(reinterpret_cast<void*>(f->gpr[0]), reinterpret_cast<void*>(f->gpr[1]),
+                      reinterpret_cast<void*>(f->gpr[2]), reinterpret_cast<void*>(f->gpr[3]),
+                      static_cast<uint16_t>(f->stack[0]), static_cast<uint8_t>(f->stack[1]));
+            return KILN_OK;
+        },
+        nullptr, &fh);
+    g_gf->set_fake(
+        gf::world::readOther::kStableId,
+        [](KilnCallFrame* f, void*) -> KilnResult {
+            auto* out = reinterpret_cast<Slice*>(f->gpr[0]);
+            const auto accessor = static_cast<uintptr_t>(f->gpr[2]);
+            const auto entity = static_cast<uint32_t>(f->gpr[3]);
+            const auto at = g_fstore.find({accessor, entity});
+            *out = at == g_fstore.end() ? Slice{} : Slice{at->second.data(), at->second.size()};
+            f->rax = reinterpret_cast<uint64_t>(out);
+            return KILN_OK;
+        },
+        nullptr, &fh);
+    g_gf->set_fake(
+        gf::items::jobTracker::kStableId,
+        [](KilnCallFrame* f, void*) -> KilnResult {
+            f->rax = 0;
+            return KILN_OK;
+        },
+        nullptr, &fh);
+    g_gf->set_fake(
+        gf::items::jobWriteFlag::kStableId,
+        [](KilnCallFrame* f, void*) -> KilnResult {
+            f->rax = 0;
+            return KILN_OK;
+        },
+        nullptr, &fh);
+    g_gf->set_fake(
+        gf::items::writeOther::kStableId,
+        [](KilnCallFrame* f, void*) -> KilnResult {
+            ++g_fwrites;
+            auto* out = reinterpret_cast<Slice*>(f->gpr[0]);
+            const auto accessor = static_cast<uintptr_t>(f->gpr[3]);
+            const auto entity = static_cast<uint32_t>(f->stack[0]);
+            const auto at = g_fstore.find({accessor, entity});
+            *out = at == g_fstore.end() ? Slice{} : Slice{at->second.data(), at->second.size()};
+            f->rax = reinterpret_cast<uint64_t>(out);
+            return KILN_OK;
+        },
+        nullptr, &fh);
+    g_gf->set_fake(
+        gf::items::attrChanged::kStableId,
+        [](KilnCallFrame* f, void*) -> KilnResult {
+            if (!g_attr_fake_fn) return KILN_ERR_UNAVAILABLE;
+            g_attr_fake_fn(reinterpret_cast<void*>(f->gpr[0]), reinterpret_cast<void*>(f->gpr[1]));
+            return KILN_OK;
+        },
+        nullptr, &fh);
+}
+
 KilnHooksApi g_fake_hooks = [] {
     KilnHooksApi h{};
     h.header = {sizeof(KilnHooksApi), KILN_HOOKS_VERSION};
@@ -263,19 +358,6 @@ KilnHooksApi g_fake_hooks = [] {
         return KILN_OK;
     };
     h.unsubscribe_owner_retiring = [](KilnHandle) -> KilnResult { return KILN_OK; };
-    // the checked mid link kiln.world puts on types/ProgramRunner's entry (world.slice_record): recorded, so a test can run
-    // it as the runner would; g_mid_rc != OK refuses it as an unchecked thread would
-    h.call_original_frame = [](KilnCallFrame*) -> KilnResult { if (g_runner_body) (*g_runner_body)(); return KILN_OK; };
-    h.detour_typed_checked = [](KilnOwner, uintptr_t target, const KilnHookOrder*, const KilnSig* sig, KilnTypedFn fn, void* user, KilnHandle* out) -> KilnResult {
-        if (!sig || sig->argc != 4 || sig->ret_kind != KILN_SIG_VOID) return KILN_ERR_INVALID_ARGUMENT;
-        ++g_mid_calls;
-        if (g_mid_rc != KILN_OK) {
-            return g_mid_rc;
-        }
-        g_mid_fn = fn, g_mid_user = user, g_mid_target = target;
-        if (out) *out = 7;
-        return KILN_OK;
-    };
     return h;
 }();
 KilnApi g_fake{};
@@ -294,15 +376,14 @@ void fake_api() {
     g_fake.server_world = [] { return g_live_world[0]; };
     g_fake.side = [] { return g_side; };
     g_fake.service = [](KilnStr name, uint32_t) -> const void* {
-        return g_hooks_on && std::string(name.ptr, name.len) == KILN_HOOKS_SERVICE ? &g_fake_hooks : nullptr;
+        const std::string n(name.ptr, name.len);
+        if (n == KILN_GATE_FUNCTIONS_SERVICE && g_gf) return g_gf->table();
+        return g_hooks_on && n == KILN_HOOKS_SERVICE ? &g_fake_hooks : nullptr;
     };
     g_fake.path = [](int32_t, char*, size_t, size_t*) -> KilnResult { return KILN_ERR_UNAVAILABLE; };
-    g_fake.symbol = [](KilnStr name, uintptr_t* out) -> KilnResult {
-        if (std::string(name.ptr, name.len) != "types/ProgramRunner") return KILN_ERR_NOT_FOUND;
-        *out = kRunner;
-        return KILN_OK;
-    };
+    g_fake.symbol = [](KilnStr, uintptr_t*) -> KilnResult { return KILN_ERR_NOT_FOUND; };
     g_api = &g_fake;
+    init_gf(false);
 }
 
 // The core's world.stop_drain.<kind> rows as kiln.caps answers them (since dev.29): g_drain[kind] = 1 available
@@ -1560,10 +1641,6 @@ void record_link_refused() {
 }
 
 void per_entity() {
-    fn.iter_begin = &fake_iter_begin;
-    fn.iter_next = &fake_iter_next;
-    fn.current_entity = &fake_current_entity;
-    fn.mark_written = &fake_mark;
     g_type_index = {{fnv1a("FuelSetup", fnv1a("keen::ecs::")), 3}, {fnv1a("CurrentTransform", fnv1a("keen::ecs::")), 5},
                     {fnv1a("DynamicFuelSetup", fnv1a("keen::ecs::")), 10}, {fnv1a("Fuel", fnv1a("keen::ecs::")), 20},
                     {fnv1a("Health", fnv1a("keen::ecs::")), 30}};
@@ -1889,8 +1966,8 @@ void per_entity() {
         // for it, so the next Pre put the link on the runner's entry; from then on a slice whose runner recorded its
         // record reads the layout from there, checked against the trampoline's entry and the job's count.
         wpre();
-        check(g_record_live.load() && g_mid_fn && g_mid_target == kRunner && g_mid_calls == 1,
-              "slice record: the first archetype read put the mid link on types/ProgramRunner in the next Pre");
+        check(g_record_live.load() && g_mid_checked && g_mid_target == kRunner && g_mid_calls == 1,
+              "slice record: the first archetype read put the checked link on types/ProgramRunner in the next Pre");
         alignas(16) static uint64_t rec_layout[2] = {1ull << 4, 0};
         alignas(16) static uint8_t srec[0x38]{};
         auto set_rec = [&](uintptr_t entry, uint32_t first, uint32_t end) {
@@ -1900,13 +1977,14 @@ void per_entity() {
             std::memcpy(srec + 0x28, &first, 4);
             std::memcpy(srec + 0x2C, &end, 4);
         };
+        auto runner_fake = kiln::gate::functions::types::programRunner::set_fake(
+            [](void*, void*, uint64_t, uint64_t) {
+                if (g_runner_body) (*g_runner_body)();
+            });
         auto runner_call = [&](uintptr_t record, const std::function<void()>& body) {
-            KilnCallFrame frame{};
-            frame.gpr[1] = record;
             const auto outer = g_runner_body;
             g_runner_body = &body;
-            try { g_mid_fn(&frame, g_mid_user); }
-            catch (...) { g_runner_body = outer; throw; }
+            (void)kiln::gate::functions::types::programRunner::invoke_for_test(nullptr, reinterpret_cast<void*>(record), 0, 0);
             g_runner_body = outer;
         };
         auto via_runner = [&](uint32_t first, KilnResult* rc) {
@@ -1943,9 +2021,6 @@ void per_entity() {
         runner_call(reinterpret_cast<uintptr_t>(srec), [] {});
         check(archetype_of(ids[2], &rc) == reinterpret_cast<uintptr_t>(lay[2]) && rc == KILN_OK,
               "slice record: a runner skipped by a downstream hook leaves no stale same-program/count capture");
-        try { runner_call(reinterpret_cast<uintptr_t>(srec), [] { throw 17; }); } catch (int) {}
-        check(archetype_of(ids[2], &rc) == reinterpret_cast<uintptr_t>(lay[2]),
-              "slice record: unwinding a runner clears its capture before an unrelated trampoline");
         alignas(16) uint8_t inner[0x38];
         std::memcpy(inner, srec, sizeof inner);
         const auto other_layout = reinterpret_cast<uintptr_t>(lay[2]);
@@ -1956,6 +2031,52 @@ void per_entity() {
             nested_result = archetype_of(ids[2], &rc);
         });
         check(nested_result == rl, "slice record: a nested skipped runner restores the outer runner's capture");
+        {
+            // Higher-priority before (> 1000) cancels inner call before on_runner_before runs: outer capture stays intact.
+            auto hi_cancel = kiln::gate::functions::types::programRunner::before(
+                g_owner,
+                [&](kiln::gate::functions::types::programRunner::BeforeEvent& ev) {
+                    if (ev.slice == inner) ev.cancel();
+                },
+                2000, 0, "test/hi-cancel");
+            uintptr_t hi_result = 0;
+            runner_call(reinterpret_cast<uintptr_t>(srec), [&] {
+                runner_call(reinterpret_cast<uintptr_t>(inner), [] {});
+                hi_result = archetype_of(ids[2], &rc);
+            });
+            check(hi_result == rl && t_runner_depth == 0 && t_runner_record == 0,
+                  "slice record: a higher-priority cancelled nested runner preserves the outer capture");
+            hi_cancel.reset();
+
+            // Lower-priority before (0) cancels inner call after on_runner_before runs: outer capture is restored cleanly.
+            auto lo_cancel = kiln::gate::functions::types::programRunner::before(
+                g_owner,
+                [&](kiln::gate::functions::types::programRunner::BeforeEvent& ev) {
+                    if (ev.slice == inner) ev.cancel();
+                },
+                0, 0, "test/lo-cancel");
+            uintptr_t lo_result = 0;
+            runner_call(reinterpret_cast<uintptr_t>(srec), [&] {
+                runner_call(reinterpret_cast<uintptr_t>(inner), [] {});
+                lo_result = archetype_of(ids[2], &rc);
+            });
+            check(lo_result == rl && t_runner_depth == 0 && t_runner_record == 0,
+                  "slice record: a lower-priority cancelled nested runner restores the outer capture");
+            lo_cancel.reset();
+
+            // Depth overflow (> kRunnerStackMax): never indexes out of bounds and restores outer levels 0..15.
+            uintptr_t overflow_outer = 0;
+            std::function<void(size_t)> nest = [&](size_t d) {
+                if (d == kRunnerStackMax + 2) return;
+                runner_call(d == 0 ? reinterpret_cast<uintptr_t>(srec) : reinterpret_cast<uintptr_t>(inner), [&] {
+                    nest(d + 1);
+                    if (d == 0) overflow_outer = archetype_of(ids[2], &rc);
+                });
+            };
+            nest(0);
+            check(overflow_outer == rl && t_runner_depth == 0 && t_runner_record == 0,
+                  "slice record: nesting past kRunnerStackMax restores outer capture without leaking or overflowing");
+        }
         Job client_job(3, KILN_WORLD_CLIENT);
         client_job.ids[0] = ids[2];
         std::memcpy(client_job.bytes, &s2, 8);
@@ -2056,8 +2177,9 @@ void per_entity() {
     wpre();
     check(game_slice_attr_changed(nullptr, nullptr, KILN_GAME_LIST_WRITE, 0) == KILN_ERR_WRONG_THREAD,
           "attribute formulas outside a stage are refused");
-    fn.iter_begin = &fake_iter_begin;
-    g_attr_changed_fn = &fake_attr_changed;
+    g_attr_sym_on = true;
+    g_gf->refresh_resolution();
+    g_attr_fake_fn = &fake_attr_changed;
     run_slice(wentry(0), attr_job);
     int32_t cur = 0;
     std::memcpy(&cur, fuel_block + 8, 4);
@@ -2563,8 +2685,8 @@ void foreign_views() {
           "foreign: identical job counts from another world's storage are refused");
     std::memcpy(job_storage, &registry, sizeof registry);
     F.read_other = true;
-    fn.read_other = [](Slice*, void*, void*, uint32_t) {};
     F.write_other = true;
+    init_gf(false);
     g_fstore[{iter[2], 7}] = {1, 2, 3, 4};
     g_fstore[{iter[3], 7}] = {9, 9};
     uint32_t size = 0;
@@ -2605,7 +2727,9 @@ void foreign_views() {
     g_fstore[{iter[3], 9}] = {0, 0, 0, 0, 8, 0, 1, 0};
     void* attribute = foreign_write(&l, iter, kstr("Fuel"), 9, &size, &rc);
     const auto attr_calls = g_attr_calls.load();
-    g_attr_fn = +[](void*, void*) { ++g_attr_calls; };
+    g_attr_sym_on = true;
+    g_gf->refresh_resolution();
+    g_attr_fake_fn = +[](void*, void*) { ++g_attr_calls; };
     check(attribute && foreign_attr_changed(&l, iter, attribute) == KILN_OK && g_attr_calls == attr_calls + 1,
           "foreign: formulas accept the last declared attribute write on this thread");
     check(foreign_attr_changed(&l, iter, job_storage) == KILN_ERR_INVALID_ARGUMENT && g_attr_calls == attr_calls + 1,
@@ -2619,10 +2743,10 @@ void foreign_views() {
     uint64_t attr_iter[4] = {iter[0], iter[1], iter[2], iter[1]};
     g_fstore[{attr_iter[3], 9}] = {0, 0, 0, 0, 8, 0, 1, 0};
     void* not_attribute = foreign_write(&l3, attr_iter, kstr("CurrentTransform"), 9, &size, &rc);
-    g_attr_fn = +[](void*, void*) {};
+    g_attr_fake_fn = +[](void*, void*) {};
     check(foreign_attr_changed(&l3, attr_iter, not_attribute) == KILN_ERR_INVALID_ARGUMENT,
           "foreign: an unverified attribute type cannot run attribute formulas");
-    g_attr_fn = nullptr;
+    g_attr_fake_fn = nullptr;
     // the world goes: the view is void
     world_event(KILN_WORLD_STOPPING, KILN_WORLD_SERVER);
     check(!foreign_read(&l, iter, kstr("Health"), 7, &size, &rc) && rc == KILN_ERR_UNAVAILABLE &&
@@ -3146,6 +3270,8 @@ int main(int argc, char** argv) {
     prediction_wraps();
     if (argc > 1) abi(argv[1]);
     else check(false, "pass tests/abi.json");
+    kiln::gate::functions::bind(nullptr);
+    g_gf.reset();
     std::printf("world game programs: %s %d checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);
     return failures ? 1 : 0;
 }

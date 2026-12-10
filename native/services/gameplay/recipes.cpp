@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: MIT
 // gate: binder gameplay (the recipe registry's live read: the game's RecipeFind and workshop lists; the recipes registry writes inputs, outputs and duration into these recipes, so a read gives its applied values, G3)
-// Read-only view of g38_items::RecipeRegistry (the server world's singleton): RecipeFind (the game's own lookup) and
+// Read-only view of g38_items::RecipeRegistry (the server world's singleton): RecipeFind (via kiln.gate.functions) and
 // the workshop map at registry+0xF8 (keen map: workshop id -> SmallDynamicArray<RecipeInfo*, 512>, 0x1008 bytes, u16
 // count at +0x1000). RecipeInfo: +0x10 id, +0x24 workshop, +0x28 inputs and +0x30 outputs (BlobArray {i32 self-relative
 // offset; u32 count}; inputs 48-byte items, outputs 24-byte items, item id at +0x10, count at +0x14), +0x38 duration ns,
 // +0x48 required props mask. Evidence: docs/re/gameplay.md (EMF inventory_crafting.md, checked on svn 1285601).
+#include "game_functions/content.g.h"
 #include "internal.h"
 
 namespace kg {
 namespace {
+namespace gf = kiln::gate::functions;
 
-using RecipeFindFn = const uint8_t* (*)(uint32_t id, uintptr_t registry);
-RecipeFindFn g_find = nullptr;
 int64_t g_workshops = 0xF8;
 bool g_ok = false;
 
@@ -23,10 +23,8 @@ uintptr_t registry() {
 }
 
 struct FindCtx {
-    uintptr_t reg;
-    uint32_t id;
+    const uint8_t* recipe_ptr;
     KilnGameplayRecipe* out;
-    bool found;
 };
 
 void copy_items(const uint8_t* field, uint32_t stride, KilnGameplayItem* out, uint32_t* n) {
@@ -42,11 +40,9 @@ void copy_items(const uint8_t* field, uint32_t stride, KilnGameplayItem* out, ui
     }
 }
 
-void find_one(void* p) {
+void read_recipe_fields(void* p) {
     auto* c = static_cast<FindCtx*>(p);
-    const uint8_t* r = g_find(c->id, c->reg);
-    c->found = r != nullptr;
-    if (!r) return;
+    const uint8_t* r = c->recipe_ptr;
     KilnGameplayRecipe& o = *c->out;
     std::memcpy(&o.id, r + 0x10, 4);
     std::memcpy(&o.workshop, r + 0x24, 4);
@@ -70,7 +66,7 @@ void list_one(void* p) {
     const uint64_t* bits = *reinterpret_cast<uint64_t* const*>(map + 0x08);
     const uint64_t cap = *reinterpret_cast<const uint64_t*>(map + 0x10);
     const uint32_t* keys = *reinterpret_cast<uint32_t* const*>(map + 0x28);
-    const uint8_t* values = *reinterpret_cast<uint8_t* const*>(map + 0x40);
+    const uint8_t* values = *reinterpret_cast<const uint8_t* const*>(map + 0x40);
     c->found = false;
     c->count = 0;
     if (!bits || !keys || !values || !cap || (cap & (cap - 1))) return;
@@ -98,11 +94,8 @@ void list_one(void* p) {
 }  // namespace
 
 void recipes_init() {
-    uintptr_t a = 0;
     int64_t ws = 0;
-    g_ok = g_api->feature(KilnStr{"gameplay.recipes", 16}) &&
-           g_api->symbol(KilnStr{"gameplay/RecipeFind", 19}, &a) == KILN_OK && a;
-    if (g_ok) g_find = reinterpret_cast<RecipeFindFn>(a);
+    g_ok = g_api->feature(KilnStr{"gameplay.recipes", 16}) && gf::content::recipeFind::is_resolved();
     if (g_api->constant(KilnStr{"gameplay/recipes.workshops", 26}, &ws) == KILN_OK) g_workshops = ws;
 }
 
@@ -111,12 +104,14 @@ KilnResult recipe(uint32_t id, KilnGameplayRecipe* out) {
     if (!g_ok) return KILN_ERR_UNAVAILABLE;
     const uintptr_t reg = registry();
     if (!reg) return KILN_ERR_UNAVAILABLE;
+    const auto found = gf::content::recipeFind::call(g_owner, id, reinterpret_cast<void*>(reg));
+    if (!found.ok()) return KILN_ERR_INTERNAL;
+    if (!found.value) return KILN_ERR_NOT_FOUND;
     KilnGameplayRecipe r{};
     r.size = sizeof r;
-    FindCtx c{reg, id, &r, false};
+    FindCtx c{static_cast<const uint8_t*>(found.value), &r};
     unsigned long code = 0;
-    if (!seh_call(&find_one, &c, &code)) return KILN_ERR_INTERNAL;
-    if (!c.found) return KILN_ERR_NOT_FOUND;
+    if (!seh_call(&read_recipe_fields, &c, &code)) return KILN_ERR_INTERNAL;
     *out = r;
     return KILN_OK;
 }

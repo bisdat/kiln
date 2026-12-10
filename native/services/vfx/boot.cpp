@@ -546,7 +546,7 @@ kvb::GameCounts counts_from_game(bool* vfx_counted) {
 }
 
 // The VFX resources the game's VFX system holds, as its code says: the count limit VfxSystemCreate reserves its GUID map with
-// (sigdb caps/vfx.map_limit_request, client.d/dev29-17a-vfx-cap.json). 0: not resolved on this build (a dedicated server, a
+// (sigdb caps/vfx.map_limit_request, client.d/vfx.json). 0: not resolved on this build (a dedicated server, a
 // game update); the cook's own number (kvb::Capacity) admits then, as before. Read at the start, before the game runs.
 uint32_t capacity_in_code() {
     int64_t v = 0;

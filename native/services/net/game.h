@@ -35,13 +35,16 @@ struct Layout {
     int64_t pool_used = -1, pool_peak = -1, pool_allocs = -1, pool_capacity = -1, pool_stride = -1;
 };
 
-struct Functions {
-    uintptr_t read = 0, free = 0, alloc = 0, commit = 0, abort = 0, login_result = 0;
-    uintptr_t session_kick = 0;  // SessionKickMachine (net.disconnect)
+struct Ready {
+    bool session_io = false;
+    bool login_result = false;
+    bool session_kick = false;
 };
 
 extern Layout L;
-extern Functions F;
+extern Ready R;
+
+void set_owner(uint64_t owner);
 
 struct MachineSlot {
     uint32_t peer;
@@ -91,9 +94,8 @@ bool login_failure(uintptr_t gs, uint32_t peer, uint8_t reason);
 // machine its kick message and ends the connection about a second later. False on fault or without the function.
 bool session_kick(uintptr_t gs, uint32_t machine);
 
-// `fn` (the hook's trampoline of the game's machine login) with a login message of `type`. False on fault.
-using MachineLoginFn = void(__fastcall*)(uintptr_t gs, uint32_t peer, const uint8_t* message);
-bool machine_login(MachineLoginFn fn, uintptr_t gs, uint32_t peer, uint8_t type);
+// Calls the game's machine login with a login message of `type`. False on fault.
+bool machine_login(uintptr_t gs, uint32_t peer, uint8_t type);
 
 // The template GUID and parent id of an entity of the ECS storage `storage`. False: no such entity, or a fault.
 bool entity_template(uintptr_t storage, uint32_t id, uint8_t guid[16], uint32_t* parent);

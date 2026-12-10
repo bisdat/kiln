@@ -102,25 +102,16 @@ struct MapView {
 };
 
 struct Engine {
-    using RegisterNativeFn = uint64_t(__fastcall*)(uintptr_t registry, uint32_t hash, NativeFn fn, const void* name,
-                                                    uint8_t argc);
-    using GetProgramFn = const uint8_t*(__fastcall*)(uintptr_t program_registry, uint32_t id);
-    using CreateInstanceFn = uint32_t(__fastcall*)(uintptr_t system, uint32_t program_id, uint32_t entity);
-    using RunImpactFn = void(__fastcall*)(uintptr_t system, uint32_t impact_id, uintptr_t iter_ctx);
-    using InstanceLookupFn = uint8_t*(__fastcall*)(uintptr_t system, uint32_t impact_id);
     struct Slice {
         void* ptr;
         uint64_t size;
     };
-    using GetComponentFn = void(__fastcall*)(Slice* out, uintptr_t world, uint32_t hash, uint32_t entity);
     struct AttrFindResult {
         uint8_t err;
         uint8_t pad[3];
         uint32_t zero;
         const uint8_t* info;  // +0 u32 rootId, +0xC u16 slot
     };
-    using AttrFindFn = void*(__fastcall*)(AttrFindResult* out, uint32_t id, const void* registry);
-    using AttrAddFn = void(__fastcall*)(void* comp, const void* registry, int32_t delta, uint32_t id);
     // 0x369d0 builds SequenceRuntimeId {sequenceId = r9, triggerTime = [r8+8], actorEntityId = [r8], callIndex =
     // ActorInput.triggerCallCounter} into ActorInput.triggerContext (cleared first) and *out.
     struct EntityTime {
@@ -128,18 +119,17 @@ struct Engine {
         uint32_t pad;
         int64_t time;
     };
-    using TriggerSequenceFn = void*(__fastcall*)(void* out_runtime_id, void* actor_input, const EntityTime* who,
-                                                 uint32_t sequence, uint16_t trigger, uint8_t input);
 
-    RegisterNativeFn register_native = nullptr;
-    GetProgramFn get_program = nullptr;
-    CreateInstanceFn create_instance = nullptr;
-    RunImpactFn run_impact = nullptr;
-    InstanceLookupFn instance_lookup = nullptr;
-    GetComponentFn get_component = nullptr;
-    AttrFindFn attr_find = nullptr;
-    AttrAddFn attr_add = nullptr;
-    TriggerSequenceFn trigger_sequence = nullptr;
+    KilnOwner owner = 0;
+    bool has_register_native = false;
+    bool has_get_program = false;
+    bool has_create_instance = false;
+    bool has_run_impact = false;
+    bool has_instance_lookup = false;
+    bool has_get_component = false;
+    bool has_attr_find = false;
+    bool has_attr_add = false;
+    bool has_trigger_sequence = false;
     int input_none = -1;  // keen::ecs::PlayerInputType.Count of this build (TriggerSequence's "no input"), on_ready
     int64_t trigger_counter = 0x178, world_storage = -1, storage_clock = -1, storage_period = -1;
 

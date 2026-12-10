@@ -19,16 +19,18 @@
 #include <windows.h>
 #endif
 
+#include "game_functions/camera.g.h"
+#include "game_functions/world.g.h"
 #include "render_tx.h"
 #include "sampler.h"
 #include "services/kiln_caps.h"
 #include "services/kiln_client.h"
-#include "services/kiln_hooks.h"
 #include "services/kiln_types.h"
 #include "snapshot.h"
 #include "state.h"
 
 namespace kcam {
+namespace gf = kiln::gate::functions;
 
 namespace {
 
@@ -88,14 +90,14 @@ struct ComponentSlice {
     const void* data;
     uint64_t size;
 };
-using GetComponentFn = void (*)(ComponentSlice* out, uintptr_t world, uint32_t hash, uint32_t entity);
 
 // 1: copied, 0: the entity has none, -1: a fault or another size than the checked one. No object with a destructor here.
-int guarded_component(GetComponentFn fn, uintptr_t world, uint32_t entity, void* out, uint32_t want) {
+int guarded_component(uintptr_t world, uint32_t entity, void* out, uint32_t want) {
 #ifdef _WIN32
     __try {
         ComponentSlice s{nullptr, 0};
-        fn(&s, world, kRenderTransform, entity);
+        if (!gf::world::getComponent::call(g_owner, &s, reinterpret_cast<void*>(world), kRenderTransform, entity).ok())
+            return -1;
         if (!s.data) return 0;
         if (s.size != kRenderTransformSize) return -1;
         std::memcpy(out, s.data, want);
@@ -105,7 +107,8 @@ int guarded_component(GetComponentFn fn, uintptr_t world, uint32_t entity, void*
     }
 #else
     ComponentSlice s{nullptr, 0};
-    fn(&s, world, kRenderTransform, entity);
+    if (!gf::world::getComponent::call(g_owner, &s, reinterpret_cast<void*>(world), kRenderTransform, entity).ok())
+        return -1;
     if (!s.data) return 0;
     if (s.size != kRenderTransformSize) return -1;
     std::memcpy(out, s.data, want);
@@ -114,13 +117,13 @@ int guarded_component(GetComponentFn fn, uintptr_t world, uint32_t entity, void*
 }
 
 struct GameSource : SampleSource {
-    GetComponentFn fn = nullptr;
+    bool enabled = false;
     // The client world's thread, in its Pre (no world job runs then): the world pointer is read here, never kept.
     Read read(uint32_t entity, EnginePose* out) override {
         const uintptr_t world = g_api->world(KILN_WORLD_CLIENT);
-        if (!fn || !world) return Read::Absent;
+        if (!enabled || !world) return Read::Absent;
         uint8_t raw[kPoseBytes] = {};
-        const int rc = guarded_component(fn, world, entity, raw, kPoseValueBytes);  // the current WorldTransform at +0
+        const int rc = guarded_component(world, entity, raw, kPoseValueBytes);  // the current WorldTransform at +0
         if (rc < 0) return Read::Fault;
         if (rc == 0) return Read::Absent;
         std::memcpy(out, raw, sizeof *out);
@@ -220,22 +223,17 @@ bool render_transform_layout(std::string* why) {
 
 // ---- the hooks (render path: no game call, no author code, no waiting) ----------------------------------------------------
 
-// camera/RenderFovSelected: r13 = renderer, xmm6's low float = the selected field of view (radians), stored by the
-// instruction after this hook. Only that float of xmm6 may change; its upper lanes and every other register stay.
-void KILN_CALL mid_select(KilnRegisters* regs, void*) {
-    const Renderer r(g_mem, g_frames.layout(), regs->r13);
+// camera.renderFovSelected#fovSelected: renderer (r13), fov (xmm6 low float).
+void on_fov_selected(gf::camera::renderFovSelected::tap_fovSelected::ModifyEvent& ev) {
+    const Renderer r(g_mem, g_frames.layout(), reinterpret_cast<uintptr_t>(ev.renderer));
     const uint64_t selection = g_frames.select(r);
     if (!selection || !g_backend) return;
-    float fov = 0;
-    std::memcpy(&fov, regs->xmm6.bytes, sizeof fov);
-    const float natural = fov;
-    g_backend->on_select(r, selection, &fov);
-    if (std::memcmp(&fov, &natural, sizeof fov) != 0) std::memcpy(regs->xmm6.bytes, &fov, sizeof fov);
+    g_backend->on_select(r, selection, &ev.fov);
 }
 
-// camera/VisualFrameReady: rsi = renderer.
-void KILN_CALL mid_capture(KilnRegisters* regs, void*) {
-    const Renderer r(g_mem, g_frames.layout(), regs->rsi);
+// camera.visualFrameReady#frameReady: renderer (rsi).
+void on_frame_ready(const gf::camera::visualFrameReady::tap_frameReady::Event& ev) {
+    const Renderer r(g_mem, g_frames.layout(), reinterpret_cast<uintptr_t>(ev.renderer));
     g_frames.capture(r);
 }
 
@@ -253,26 +251,40 @@ void KILN_CALL on_world(const KilnWorldEvent* e, void*) {
     }
 }
 
-// A mid hook through the table's mid2 slot, asked for by size (an older core's table may end earlier than this
-// build's; the full-size helper would refuse it). `bits`: the client bits that are off without it.
-bool install(const KilnHooksApi* hooks, const char* symbol, KilnMidFn fn, const char* label, uint64_t bits) {
-    uintptr_t at = 0;
-    if (g_api->symbol(str(symbol), &at) != KILN_OK || !at) {
-        logf(KILN_LOG_WARN, "camera: %s is not resolved on this game build", symbol);
-        why_off(bits, KILN_CAP_REASON_SYMBOL_MISSING, std::string("symbol ") + symbol + ": not resolved on this game build");
+bool install_select(uint64_t bits) {
+    if (!gf::camera::renderFovSelected::tap_fovSelected::is_resolved()) {
+        logf(KILN_LOG_WARN, "camera: camera/RenderFovSelected is not resolved on this game build");
+        why_off(bits, KILN_CAP_REASON_SYMBOL_MISSING, "symbol camera/RenderFovSelected: not resolved on this game build");
         return false;
     }
-    KilnHookOrder order{};
-    order.size = sizeof order;
-    order.priority = -100;  // after other links on the same place: the camera reads (and writes) what they left
-    order.label = str(label);
-    KilnHandle h = 0;
-    const KilnResult rc = hooks->mid2(g_owner, at, &order, fn, nullptr, &h);
-    if (rc != KILN_OK) {
-        logf(KILN_LOG_WARN, "camera: kiln.hooks refused the hook at %s (%d)", symbol, static_cast<int>(rc));
-        why_off(bits, KILN_CAP_REASON_FAULTED, std::string("kiln.hooks refused the hook at ") + symbol);
+    auto sub = gf::camera::renderFovSelected::tap_fovSelected::modify(g_owner, &on_fov_selected, /*priority=*/-100,
+                                                                      /*flags=*/0, "camera/RenderFovSelected");
+    if (!sub) {
+        logf(KILN_LOG_WARN, "camera: kiln.gate.functions refused the tap at camera/RenderFovSelected (%d)",
+             static_cast<int>(sub.status()));
+        why_off(bits, KILN_CAP_REASON_FAULTED, "kiln.gate.functions refused the tap at camera/RenderFovSelected");
+        return false;
     }
-    return rc == KILN_OK;
+    sub.detach();
+    return true;
+}
+
+bool install_capture(uint64_t bits) {
+    if (!gf::camera::visualFrameReady::tap_frameReady::is_resolved()) {
+        logf(KILN_LOG_WARN, "camera: camera/VisualFrameReady is not resolved on this game build");
+        why_off(bits, KILN_CAP_REASON_SYMBOL_MISSING, "symbol camera/VisualFrameReady: not resolved on this game build");
+        return false;
+    }
+    auto sub = gf::camera::visualFrameReady::tap_frameReady::observe(g_owner, &on_frame_ready, /*priority=*/-100,
+                                                                     /*flags=*/0, "camera/VisualFrameReady");
+    if (!sub) {
+        logf(KILN_LOG_WARN, "camera: kiln.gate.functions refused the tap at camera/VisualFrameReady (%d)",
+             static_cast<int>(sub.status()));
+        why_off(bits, KILN_CAP_REASON_FAULTED, "kiln.gate.functions refused the tap at camera/VisualFrameReady");
+        return false;
+    }
+    sub.detach();
+    return true;
 }
 
 }  // namespace
@@ -282,6 +294,7 @@ void local_start(const KilnApi* api, KilnOwner owner, Core* core, bool client_si
     g_owner = owner;
     g_core = core;
     if (!client_side) return;
+    gf::bind_from(api);
 
     RenderLayout layout;
     std::string why;
@@ -292,24 +305,22 @@ void local_start(const KilnApi* api, KilnOwner owner, Core* core, bool client_si
     }
     g_frames.set_layout(laid_out ? layout : RenderLayout{});
 
-    const auto* hooks = static_cast<const KilnHooksApi*>(api->service(str(KILN_HOOKS_SERVICE), 2));
-    constexpr size_t kMid2End = offsetof(KilnHooksApi, mid2) + sizeof(void*);
-    const bool mid2 = hooks && hooks->header.size >= kMid2End && hooks->mid2;
-    if (!mid2) {
-        logf(KILN_LOG_WARN, "camera: kiln.hooks has no ordered mid hooks: the client camera is off");
-        why_off(kClientBits, KILN_CAP_REASON_SERVICE_OLDER, "kiln.hooks has no ordered mid hooks (mid2)");
+    const bool have_gf = gf::bound() != nullptr;
+    if (!have_gf) {
+        logf(KILN_LOG_WARN, "camera: kiln.gate.functions is unavailable: the client camera is off");
+        why_off(kClientBits, KILN_CAP_REASON_SERVICE_OLDER, "kiln.gate.functions is unavailable");
     }
 
-    // the local player and the sampler's GetComponent (the core's resolved symbol; no hook of its own)
+    // the local player and the sampler's GetComponent (resolved via kiln.gate.functions; no hook of its own)
     g_client = static_cast<const KilnClientApi*>(api->service(str(KILN_CLIENT_SERVICE), KILN_CLIENT_VERSION));
-    uintptr_t get_component = 0;
+    const bool has_get_component = gf::world::getComponent::is_resolved();
     std::string layout_why;
     g_sampling = g_client && g_client->header.size >= offsetof(KilnClientApi, state) + sizeof(void*) && g_client->state &&
-                 api->symbol(str("GetComponent"), &get_component) == KILN_OK && get_component && render_transform_layout(&layout_why);
+                 has_get_component && render_transform_layout(&layout_why);
     if (g_sampling) {
-        g_source.fn = reinterpret_cast<GetComponentFn>(get_component);
+        g_source.enabled = true;
     } else {
-        const char* missing = !g_client ? "kiln.client is not here" : !get_component ? "symbol GetComponent: not resolved on this game build" : nullptr;
+        const char* missing = !g_client ? "kiln.client is not here" : !has_get_component ? "symbol GetComponent: not resolved on this game build" : nullptr;
         logf(KILN_LOG_WARN, "camera: the client sampler is off (%s): no follow profile", missing ? missing : layout_why.c_str());
         // checked after the hooks below: a missing hook is the first reason of those rows
         layout_why = missing ? missing : "the player's position cannot be read: " + layout_why;
@@ -334,12 +345,12 @@ void local_start(const KilnApi* api, KilnOwner owner, Core* core, bool client_si
     // the backend exists before a hook can call it (it serves nothing until set_serving below)
     g_backend = std::make_unique<LocalBackend>(core, &g_frames, &g_board, &g_clock, &g_world);
     bool selection = false, captured = false;
-    if (laid_out && mid2 && lifecycle && (snapshot_row || fov_row || pose_row || profile_row || shake_row)) {
+    if (laid_out && have_gf && lifecycle && (snapshot_row || fov_row || pose_row || profile_row || shake_row)) {
         // the selection: a selection id per frame, and the one place a visual request is written
-        selection = install(hooks, "camera/RenderFovSelected", &mid_select, "camera/RenderFovSelected", kWriteBits);
+        selection = install_select(kWriteBits);
         g_frames.set_selection_hooked(selection);
         // the capture: the snapshot, and the frame that confirms what the selection wrote
-        captured = install(hooks, "camera/VisualFrameReady", &mid_capture, "camera/VisualFrameReady", kClientBits);
+        captured = install_capture(kClientBits);
     }
     if (!g_sampling) why_off(kSampledBits, layout_why.rfind("kiln.client", 0) == 0 ? KILN_CAP_REASON_SERVICE_MISSING : KILN_CAP_REASON_SYMBOL_MISSING, layout_why);
     g_snapshot = captured && snapshot_row;

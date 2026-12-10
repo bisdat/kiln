@@ -1027,6 +1027,14 @@ int main(int argc, char** argv) {
     g_api_fake.on_tick_thread = &api_tick;
     g_api_fake.subscribe_tick = &api_subscribe_tick;
     if (mode == "mismatch") g_constants["gameplay/pi.altar.version"] = 0x21c;  // sigdb and kiln.types disagree
+    KilnGateFunctionsApi gfa{};
+    gfa.header = KilnServiceHeader{sizeof gfa, KILN_GATE_FUNCTIONS_VERSION};
+    gfa.info = [](uint32_t, KilnGameFuncInfo* out) -> KilnResult {
+        out->state = KILN_GF_STATE_RESOLVED;
+        out->address = 1;
+        return KILN_OK;
+    };
+    kiln::gate::functions::bind(&gfa);
     kg::g_api = &g_api_fake;
     kg::g_owner = 3;
     kg::resolve();

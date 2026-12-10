@@ -66,7 +66,7 @@ class MaterialLookupSignatureTest(unittest.TestCase):
         # Its old prefix also matches the preceding value-returning helper; the new signature
         # extends through the pointer-or-null return, not that helper's field/default return.
         source = (ROOT / "native/services/tools/hooks/presentation.cpp").read_text()
-        entry_pattern = source.split('install(lookup_hook,"' + SYMBOL + '","', 1)[1].split('"', 1)[0]
+        entry_pattern = source.split('kLookupPattern[]="', 1)[1].split('"', 1)[0]
         rx, _, length = parse(entry_pattern)
         self.assertIsNotNone(rx.fullmatch(image.img[expected:expected + length]))
         old_hits = resolver.scan(rx, resolver.text_lo, resolver.text_hi, limit=100)

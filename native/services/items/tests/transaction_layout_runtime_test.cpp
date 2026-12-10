@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Production transaction readers on synthetic, deliberately relocated records. No game or hooks run.
+#include "gf_test_shim.h"
 #include "../engine.cpp"
 #include "../transaction_layout.h"
 #include <array>
 #include <cstdio>
 #include <map>
 #include <string>
+
+namespace kitems {
+KilnOwner items_owner() { return 10; }
+}
 
 namespace {
 int checks = 0, failed = 0;
@@ -92,8 +97,10 @@ int main() {
     void* context = &job;
     void* registry = &component_type;
     std::memcpy(storage, &registry, sizeof registry);
-    E.job_storage = &storage_of;
-    E.component_map_find = &component_find;
+    gf_test_shim::reset();
+    auto fake_job_storage = kiln::gate::functions::items::jobStorage::set_fake([](void* j) -> void* { return storage_of(j); });
+    auto fake_comp_find = kiln::gate::functions::items::componentMapFind::set_fake(
+        [](void* map, const void* hash) -> void* { return component_find(map, static_cast<const uint32_t*>(hash)); });
     E.registry_components = 0;
     auto put = [&](int64_t off, uint64_t value) { std::memcpy(tx.data() + off, &value, sizeof value); };
     put(0, reinterpret_cast<uint64_t>(context));

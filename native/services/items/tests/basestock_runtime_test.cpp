@@ -13,6 +13,7 @@ constexpr uint32_t IMAGE_NT_SIGNATURE = 0x4550, IMAGE_DIRECTORY_ENTRY_EXCEPTION 
 inline void* GetModuleHandleW(const wchar_t*) { return nullptr; }
 inline unsigned long GetExceptionCode() { return 0; }
 #define EXCEPTION_EXECUTE_HANDLER 1
+#include "gf_test_shim.h"
 #include "../basestock.cpp"
 
 namespace kitems {
@@ -23,32 +24,35 @@ int passed = 0, failed = 0, rebuilt = 0;
 #define CHECK(x) ((x) ? ++passed : (++failed, std::printf("FAIL line %d: %s\n", __LINE__, #x)))
 KilnApi fake_api{};
 KilnHooksApi fake_hooks{};
-std::vector<KilnHandle> revoked;
 bool refuse_rebuild = false;
-void original_rebuild(void*, void*) { ++rebuilt; }
-KilnResult KILN_CALL raw(KilnOwner, uintptr_t, const KilnHookOrder*, void*, void** original, KilnHandle* handle) {
-    if (refuse_rebuild) return KILN_ERR_UNAVAILABLE;
-    *original = reinterpret_cast<void*>(&original_rebuild);
-    *handle = 101;
-    return KILN_OK;
-}
-KilnResult KILN_CALL mid(KilnOwner, uintptr_t, const KilnHookOrder*, KilnMidFn, void*, KilnHandle* handle) {
-    *handle = 102;
-    return KILN_OK;
-}
-KilnResult KILN_CALL revoke(KilnHandle h) { revoked.push_back(h); return KILN_OK; }
+gf::ScopedFake g_rebuild_fake;
 KilnResult KILN_CALL state(uintptr_t, size_t, uint32_t* out, uint64_t* generation) {
     *out = KILN_CODE_ORIGINAL;
     *generation = 1;
     return KILN_OK;
 }
 const void* KILN_CALL service(KilnStr name, uint32_t) {
-    return std::string(name.ptr, name.len) == KILN_HOOKS_SERVICE ? &fake_hooks : nullptr;
+    const std::string_view sv(name.ptr, name.len);
+    if (sv == KILN_HOOKS_SERVICE) return &fake_hooks;
+    if (sv == KILN_GATE_FUNCTIONS_SERVICE) return gf_test_shim::api();
+    return nullptr;
 }
 void reset() {
-    h_rebuild.revoke();
-    h_deposit.revoke();
-    revoked.clear();
+    g_rebuild_sub = 0;
+    g_deposit_sub = 0;
+    g_rebuild_fake.reset();
+    gf_test_shim::reset();
+    gf_test_shim::set_addr(gf::stations::rebuildBaseStock::kStableId, 0x1000);
+    gf_test_shim::set_addr(gf::stations::addToBaseStock::kStableId, 0x2000);
+    gf_test_shim::set_tap_addr(gf::items::areaDeposit::kStableId, gf::items::areaDeposit::tap_areaDepositStockRet::kTapIndex, 0x4000);
+    g_rebuild_fake = gf::stations::rebuildBaseStock::set_fake([](void*, void*) -> gf::CallResult<void> {
+        ++rebuilt;
+        return {KILN_OK};
+    });
+    gf_test_shim::state().on_subscribe = [](uint32_t func_id, uint32_t, const char*) -> KilnResult {
+        if (refuse_rebuild && func_id == gf::stations::rebuildBaseStock::kStableId) return KILN_ERR_UNAVAILABLE;
+        return KILN_OK;
+    };
     rebuilt = 0;
     refuse_rebuild = false;
     g_worlds[0] = World{};
@@ -78,18 +82,18 @@ void tracked_world(int kind, uintptr_t storage) {
 }
 void stand_down_retires_after_both_rebuilds() {
     reset();
-    CHECK(install() && h_rebuild && h_deposit);
+    CHECK(install() && g_rebuild_sub && g_deposit_sub);
     tracked_world(0, 0x5000);
     tracked_world(1, 0x6000);
     stand_down("test foreign code", "test stand-down");
-    CHECK(g_status.load() == KILN_BASESTOCK_STOOD_DOWN && h_rebuild && h_deposit);
-    hk_rebuild(nullptr, reinterpret_cast<void*>(0x5000));
+    CHECK(g_status.load() == KILN_BASESTOCK_STOOD_DOWN && g_rebuild_sub && g_deposit_sub);
+    gf::stations::rebuildBaseStock::invoke_for_test(nullptr, reinterpret_cast<void*>(0x5000));
     CHECK(rebuilt == 1 && g_worlds[0].nmarks == 0 && g_worlds[1].nmarks == 1);
-    CHECK(h_deposit && revoked.empty());  // the other world still has unsafe entries
-    hk_rebuild(nullptr, reinterpret_cast<void*>(0x6000));
+    CHECK(g_deposit_sub && gf_test_shim::state().unsubscribed.empty());  // the other world still has unsafe entries
+    gf::stations::rebuildBaseStock::invoke_for_test(nullptr, reinterpret_cast<void*>(0x6000));
     CHECK(rebuilt == 2 && !g_marks_any.load());
-    CHECK(!h_rebuild && !h_deposit && !g_hooks_on.load() && !g_guard_on.load());
-    CHECK(revoked.size() == 2);
+    CHECK(!g_rebuild_sub && !g_deposit_sub && !g_hooks_on.load() && !g_guard_on.load());
+    CHECK(gf_test_shim::state().unsubscribed.size() == 2);
 }
 void stopped_world_retires_without_another_frame() {
     reset();
@@ -97,31 +101,32 @@ void stopped_world_retires_without_another_frame() {
     tracked_world(0, 0x5000);
     stand_down("test fault", "test fault");
     world_closed(0);
-    CHECK(!g_marks_any.load() && !h_rebuild && !h_deposit);
+    CHECK(!g_marks_any.load() && !g_rebuild_sub && !g_deposit_sub);
 }
 void guard_only_failure_retires_only_the_guard() {
     reset();
     CHECK(install());
+    const KilnHandle dep_h = g_deposit_sub;
     tracked_world(0, 0x5000);
     guard_off("test guard failure");
-    CHECK(h_rebuild && h_deposit);  // the current frame still needs its cut
-    hk_rebuild(nullptr, reinterpret_cast<void*>(0x5000));
-    CHECK(h_rebuild && !h_deposit && g_hooks_on.load() && !g_guard_on.load());
-    CHECK(g_status.load() == KILN_BASESTOCK_REMOVALS_ONLY && revoked == std::vector<KilnHandle>{102});
+    CHECK(g_rebuild_sub && g_deposit_sub);  // the current frame still needs its cut
+    gf::stations::rebuildBaseStock::invoke_for_test(nullptr, reinterpret_cast<void*>(0x5000));
+    CHECK(g_rebuild_sub && !g_deposit_sub && g_hooks_on.load() && !g_guard_on.load());
+    CHECK(g_status.load() == KILN_BASESTOCK_REMOVALS_ONLY && gf_test_shim::state().unsubscribed == std::vector<KilnHandle>{dep_h});
 }
 void stand_down_without_tails_retires_at_pre() {
     reset();
     CHECK(install());
     stand_down("test fault before appending", "test fault");
     world_pre(0, 0);
-    CHECK(!h_rebuild && !h_deposit);
+    CHECK(!g_rebuild_sub && !g_deposit_sub);
 }
 void refused_rebuild_leaves_no_guard() {
     reset();
     refuse_rebuild = true;
     CHECK(!install());
-    CHECK(!h_rebuild && !h_deposit && !g_hooks_on.load() && !g_guard_on.load());
-    CHECK(g_status.load() == KILN_BASESTOCK_STOOD_DOWN && revoked == std::vector<KilnHandle>{102});
+    CHECK(!g_rebuild_sub && !g_deposit_sub && !g_hooks_on.load() && !g_guard_on.load());
+    CHECK(g_status.load() == KILN_BASESTOCK_STOOD_DOWN && gf_test_shim::state().unsubscribed.size() == 1);
 }
 void both_bounded_remote_lists_are_kept_whole() {
     reset();
@@ -148,7 +153,7 @@ void guard_keeps_the_right_prefix() {
     wr<uint64_t>(frame, L.view_count, 2);
     KilnRegisters r{};
     r.rbp = reinterpret_cast<uintptr_t>(frame);
-    hk_deposit(r);
+    on_deposit(gf::items::areaDeposit::tap_areaDepositStockRet::Event::from_regs_(&r, 0));
     CHECK(rd<uint64_t>(frame, L.view_count) == 1);
     CHECK(rd<uint64_t>(frame, L.view) == 0x6100);
 }
@@ -157,13 +162,11 @@ void guard_keeps_the_right_prefix() {
 int main() {
     using namespace kitems;
     fake_hooks.header = {sizeof fake_hooks, 2};
-    fake_hooks.raw_detour = &raw;
-    fake_hooks.mid2 = &mid;
-    fake_hooks.revoke = &revoke;
     fake_hooks.code_state = &state;
     fake_api.size = sizeof fake_api;
     fake_api.service = &service;
     g_api = &fake_api;
+    gf_test_shim::bind();
     both_bounded_remote_lists_are_kept_whole();
     guard_keeps_the_right_prefix();
     stand_down_retires_after_both_rebuilds();
@@ -171,8 +174,10 @@ int main() {
     guard_only_failure_retires_only_the_guard();
     stand_down_without_tails_retires_at_pre();
     refused_rebuild_leaves_no_guard();
-    h_rebuild.revoke();
-    h_deposit.revoke();
+    g_rebuild_sub = 0;
+    g_deposit_sub = 0;
+    g_rebuild_fake.reset();
+    gf_test_shim::reset();
     std::printf("basestock-runtime-test: %d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;
 }

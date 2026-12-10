@@ -49,7 +49,7 @@ namespace kiln::decisions::pickup {
 
 // The walk-over helper's contract on the running build: where events/PickupInRange's receiver and feedback arguments are
 // at entry, where it reads the drop's item and raw amount, and which components hold them. The stack slots and the item
-// reads are sigdb captures (events/pickup.*, dev28-07-cancelable-events.json: the caller's stores, the helper's own
+// reads are sigdb captures (events/pickup.*, decisions.json: the caller's stores, the helper's own
 // loads); the components come from the build's reflection (kiln.types), and the helper's amount load must sit where the
 // reflection puts pickupAmount. Two contracts are known:
 //   server 26430253 / client 26430625: Result8* f(out, ctx, source, other, singletons, senders, u32 receiver, u8

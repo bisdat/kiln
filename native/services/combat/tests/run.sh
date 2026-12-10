@@ -16,10 +16,10 @@ from pathlib import Path
 import sys
 s=Path(sys.argv[1]).read_text()
 a=s.index("kc::inlinehit::Callbacks g_inline_callbacks;")
-b=s.index("void __fastcall hk_conclusion",a)
+b=s.index("thread_local void* t_conclusion_sys",a)
 Path(sys.argv[2]).write_text(s[a:b])
 a=s.index("uint8_t inline_class(")
-b=s.index("void __fastcall hk_apply_hit",a)
+b=s.index("struct ApplyHitFrame {",a)
 c=s.index("KilnResult KILN_CALL t_hit_subscribe(")
 d=s.index("const KilnCombatApi kTable = {",c)
 Path(sys.argv[3]).write_text(s[a:b]+s[c:d])

@@ -4,6 +4,7 @@
 // a villager without Health, and every start without bodies, is the game's. Real service, fake game leaves.
 #include <cassert>
 #include <iostream>
+#include "fake_gf.h"
 #include "../npcai.cpp"
 
 namespace {
@@ -17,11 +18,13 @@ bool is_villager[6] = {false, false, false, true, true, true};
 constexpr uint32_t kFaction = 1, kNpc = 2, kHealth = 3;
 bool body_row = true;
 uint32_t gunther_mode = KILN_VILLAGER_CIVILIAN, gunther_flags = 0;
-bool game_hostile(const uint8_t* a, const uint8_t* b) { return a && b && *a != *b; }
+bool game_hostile(void* a, void* b) { return a && b && *static_cast<const uint8_t*>(a) != *static_cast<const uint8_t*>(b); }
 bool game_val(uint8_t a, uint8_t b) { return a != b; }
-bool game_friend(const uint8_t* a, const uint8_t* b) { return a && b && *a == *b; }
-bool game_opt(const uint8_t* a, const uint8_t* b, const void*) { return game_friend(a, b); }
+bool game_friend(void* a, void* b) { return a && b && *static_cast<const uint8_t*>(a) == *static_cast<const uint8_t*>(b); }
+bool game_opt(void* a, void* b, void*) { return game_friend(a, b); }
 bool game_friend_val(uint8_t a, uint8_t b) { return a == b; }
+bool call_hostile(uint8_t* a, uint8_t* b) { return gf::npcai::factionHostile::invoke_for_test(a, b).value; }
+bool call_friend(uint8_t* a, uint8_t* b) { return gf::npcai::factionFriend::invoke_for_test(a, b).value; }
 void tick() { on_pre(nullptr, nullptr); }
 // one scan for new villagers every kVbScanEvery Pre runs
 void ticks(uint64_t n) { for (uint64_t i = 0; i < n; ++i) tick(); }
@@ -72,48 +75,54 @@ int main() {
     g_guard = &guard;
     g_storage_offset = 0, g_lifecycle = true;
     static uint8_t destroy_site[32] = {};
-    g_destroy_at = reinterpret_cast<uintptr_t>(destroy_site);
-    g_at[0] = reinterpret_cast<uintptr_t>(&game_hostile);
-    g_at[1] = reinterpret_cast<uintptr_t>(&game_val);
-    g_at[2] = reinterpret_cast<uintptr_t>(&game_friend);
-    g_at[3] = reinterpret_cast<uintptr_t>(&game_opt);
-    g_at[4] = reinterpret_cast<uintptr_t>(&game_friend_val);
-    g_resolved = 31;
+    kiln_npcai_test::GfHost gf_host;
+    gf_host.symbols["spawn/DestroyEntity"] = reinterpret_cast<uintptr_t>(destroy_site);
+    gf_host.symbols["npcai/FactionHostile"] = 0x2001000;
+    gf_host.symbols["combat/pvp.IsEnemyFaction"] = 0x2002000;
+    gf_host.symbols["npcai/FactionFriend"] = 0x2003000;
+    gf_host.symbols["npcai/FactionFriendOpt"] = 0x2004000;
+    gf_host.symbols["combat/pvp.IsFriendFaction"] = 0x2005000;
+    gf_host.rebuild();
+    auto fake_destroy = gf::spawn::destroyEntity::set_fake([](void*, uint32_t, uint8_t, uint8_t) -> uint8_t { return 1; });
+    auto fake_h = gf::npcai::factionHostile::set_fake(&game_hostile);
+    auto fake_hv = gf::combat::isEnemyFaction::set_fake(&game_val);
+    auto fake_f = gf::npcai::factionFriend::set_fake(&game_friend);
+    auto fake_fo = gf::npcai::factionFriendOpt::set_fake(&game_opt);
+    auto fake_fv = gf::combat::isFriendFaction::set_fake(&game_friend_val);
+    g_destroy_at = gf::spawn::destroyEntity::address();
+    resolve();
     assert(prepare());
 
     // the first Pre: bodies are here, the scan finds Gunther (Health) and not Hannah (none); the hooks go in for him
     tick();
     assert(g_vb_armed && g_bodies.size() == 1 && g_bodies.count(3) && g_shielded.count(3));
     assert(g_installed == 31 && g_answering);
-    assert(!hk_hostile(&factions[2], &factions[3]));   // the Vukah does not fight the civilian Gunther
-    assert(hk_hostile(&factions[2], &factions[1]));    // nor is anything else changed: it fights the player
-    assert(hk_friend(&factions[1], &factions[3]));     // friendship is the game's
-    assert(!hk_hostile(&factions[2], &factions[4]) == !game_hostile(&factions[2], &factions[4]));  // Hannah: the game's answer
+    assert(!call_hostile(&factions[2], &factions[3]));   // the Vukah does not fight the civilian Gunther
+    assert(call_hostile(&factions[2], &factions[1]));    // nor is anything else changed: it fights the player
+    assert(call_friend(&factions[1], &factions[3]));     // friendship is the game's
+    assert(!call_hostile(&factions[2], &factions[4]) == !game_hostile(&factions[2], &factions[4]));  // Hannah: the game's answer
     // his mod orders him to fight, not targetable: still shielded; targetable: the game decides again
     gunther_mode = KILN_VILLAGER_FIGHTING;
     tick();
-    assert(!hk_hostile(&factions[2], &factions[3]));
+    assert(!call_hostile(&factions[2], &factions[3]));
     gunther_flags = KILN_VILLAGER_TARGETABLE;
     tick();
-    assert(g_shielded.empty() && hk_hostile(&factions[2], &factions[3]));
+    assert(g_shielded.empty() && call_hostile(&factions[2], &factions[3]));
     assert(!g_answering);  // nothing to answer for: the links go out as for any idle spell
     // downed: shielded again, at the next Pre
     gunther_mode = KILN_VILLAGER_DOWNED;
     tick();
-    assert(g_answering && !hk_hostile(&factions[2], &factions[3]));
+    assert(g_answering && !call_hostile(&factions[2], &factions[3]));
     gunther_mode = KILN_VILLAGER_CIVILIAN, gunther_flags = 0;
     // a villager with a body appears: shielded from the next scan
     exists[5] = true;
     tick();
     assert(!g_bodies.count(5));
     ticks(kVbScanEvery);
-    assert(g_bodies.count(5) && g_shielded.count(5) && !hk_hostile(&factions[2], &factions[5]));
+    assert(g_bodies.count(5) && g_shielded.count(5) && !call_hostile(&factions[2], &factions[5]));
     // he is gone: his slot dies with him (a new entity at the same address is not shielded)
-    {
-        safetyhook::Context c{0x1000, 5};
-        hk_destroy(c);
-    }
-    assert(hk_hostile(&factions[2], &factions[5]));
+    gf::spawn::destroyEntity::invoke_for_test(reinterpret_cast<void*>(uintptr_t{0x1000}), 5u, 0u, 0u);
+    assert(call_hostile(&factions[2], &factions[5]));
     exists[5] = false;
     tick();
     assert(!g_bodies.count(5));
@@ -124,7 +133,7 @@ int main() {
     assert(g_bodies.empty() && g_shielded.empty());
     g_vb_pre = 0;
     tick();
-    assert(g_bodies.count(3) && !hk_hostile(&factions[2], &factions[3]));
+    assert(g_bodies.count(3) && !call_hostile(&factions[2], &factions[3]));
 
     // a start without combat bodies: nothing is scanned, nothing hooked for villagers
     clear_entities();

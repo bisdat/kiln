@@ -23,20 +23,49 @@ int main() {
     struct Attribute { uint32_t root; uint16_t offset; uint8_t flags, count; uint32_t value, cap; } level{7, 8, 1, 2, 3, 20};
     alignas(8) static uint8_t info[16]{};
     std::memcpy(info, &level.root, 4);
-    g_find = [](void* out, uint32_t, void*) -> void* {
-        auto* p = static_cast<uint8_t*>(out);
-        p[0] = 0;
-        *reinterpret_cast<void**>(p + 8) = info;
-        return out;
-    };
     int recomputed = 0, marked = 0;
     static int* recomputed_p = &recomputed;
     static int* marked_p = &marked;
-    g_recompute = [](void* component, void*) {
+    static uint8_t* info_p = info;
+    static void (*recompute_fn)(void*, void*) = nullptr;
+    recompute_fn = [](void* component, void*) {
         ++*recomputed_p;
         auto* a = static_cast<Attribute*>(component);
         if (a->value > a->cap) a->value = a->cap;
     };
+    KilnGateFunctionsApi gf_api{};
+    gf_api.header = {sizeof gf_api, KILN_GATE_FUNCTIONS_VERSION};
+    gf_api.info = [](uint32_t id, KilnGameFuncInfo* out) -> KilnResult {
+        if (!out) return KILN_ERR_INVALID_ARGUMENT;
+        std::memset(out, 0, sizeof *out);
+        out->size = sizeof *out;
+        out->stable_id = id;
+        out->state = KILN_GF_STATE_RESOLVED;
+        out->address = 0x1000;
+        return KILN_OK;
+    };
+    gf_api.call = [](KilnOwner, uint32_t id, KilnCallFrame* f) -> KilnResult {
+        if (id == kiln::gate::functions::items::attrFind::kStableId) {
+            auto* out = reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(f->gpr[0]));
+            out[0] = 0;
+            *reinterpret_cast<void**>(out + 8) = info_p;
+            f->rax = reinterpret_cast<uintptr_t>(out);
+            return KILN_OK;
+        }
+        if (id == kiln::gate::functions::items::attrChangedU32::kStableId) {
+            if (recompute_fn) {
+                try {
+                    recompute_fn(reinterpret_cast<void*>(static_cast<uintptr_t>(f->gpr[0])),
+                                 reinterpret_cast<void*>(static_cast<uintptr_t>(f->gpr[1])));
+                } catch (...) {
+                    return KILN_ERR_INTERNAL;
+                }
+            }
+            return KILN_OK;
+        }
+        return KILN_ERR_UNAVAILABLE;
+    };
+    kiln::gate::functions::bind(&gf_api);
     KilnWorldApi world{};
     world.mark_written = [](KilnProgramCtx*, const uint64_t*) { ++*marked_p; };
     W = &world;
@@ -83,7 +112,7 @@ int main() {
 
     // A failing game formula is a failure, never a successful result with invented readback.
     const auto old = level;
-    g_recompute = [](void* component, void*) {
+    recompute_fn = [](void* component, void*) {
         static_cast<Attribute*>(component)->cap = 2;  // partial formula work before its fault
         throw 1;
     };
@@ -104,7 +133,7 @@ int main() {
 
     // One active plus eight queued writes take 9 * (180 + 2) updates without a network mirror. They remain work until each
     // final native result; callers cannot use a shorter independent deadline and claim the later writes were lost.
-    g_recompute = [](void*, void*) {};
+    recompute_fn = [](void*, void*) {};
     g_ok = true; g_updates = 0; s_nsp = 6; s_reg = 7;
     uint16_t network = 0;
     uint64_t queue_iter[8]{reinterpret_cast<uint64_t>(&level), 0, 0, 0, 0, 1,
@@ -142,7 +171,7 @@ int main() {
     g_ws = &hub;
     g_ws_field = 7;
     g_owner = 5;
-    g_recompute = [](void* component, void*) {
+    recompute_fn = [](void* component, void*) {
         auto* a = static_cast<Attribute*>(component);
         if (a->value > a->cap) a->value = a->cap;
     };

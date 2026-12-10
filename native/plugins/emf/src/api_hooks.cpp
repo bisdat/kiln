@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder hosted (kiln-emf: EMF packages as Gate sub-owners emf:<mod>; their writes through the services' owned members and binders, in-place component writes by diff, write_memory as raw entries; reads through Kiln's services)
+// gate: raw-function dynamic EMF mod detour bridge wired into kiln.gate.functions overlap map
 // The EmfApi table, part 4: engine code. resolve() maps EMF 0.3.3's signature names (src/common/signatures.cpp,
 // extracted to sigdb/evidence/emf-0.3.3-signatures.json) onto Kiln's sigdb symbols; names Kiln has no symbol for are
 // defined as "emf/<Name>" in sigdb/symbols/server.d/emf.json. hook / hook_pattern / hook_address install each mod's
@@ -17,6 +18,7 @@
 #include <map>
 #include <vector>
 
+#include "../../compat/game_functions_compat.h"
 #include "../../compat/gate_owner.h"
 #include "emf_internal.h"
 #include "kiln_hook.hpp"
@@ -77,14 +79,19 @@ const Alias kAliases[] = {
 };
 
 uintptr_t resolve_name(std::string_view name) {
+    const KilnGateFunctionsApi* gf = kcompat::gf::bind(g_api);
     uintptr_t v = 0;
     for (const Alias& a : kAliases)
         if (name == a.emf) {
-            for (const char* k : a.kiln)
-                if (k && g_api->symbol(kstr(k), &v) == KILN_OK && v) return v;
+            for (const char* k : a.kiln) {
+                if (!k) continue;
+                if (const uintptr_t gfa = kcompat::gf::address_by_symbol(gf, k)) return gfa;
+                if (g_api->symbol(kstr(k), &v) == KILN_OK && v) return v;
+            }
             break;
         }
     const std::string own = "emf/" + std::string(name);
+    if (const uintptr_t gfa = kcompat::gf::address_by_symbol(gf, own.c_str())) return gfa;
     if (g_api->symbol(kstr(own), &v) == KILN_OK && v) return v;
     return 0;
 }
@@ -186,10 +193,14 @@ bool install(Mod* m, const char* label, uintptr_t target, void* detour, void** o
                                     "slots; see kiln.log)", h->name.c_str(), static_cast<int>(rc)).c_str()),
                false;
     }
-    mod_logf(m, KILN_LOG_INFO, "hook %s at exe+0x%llx%s%s", h->name.c_str(),
+    const KilnGateFunctionsApi* gf = kcompat::gf::bind(g_api);
+    const std::string gf_name = kcompat::gf::resolve_function_name(gf, target);
+    kcompat::gf::log_overlap_if_registered(g_api, owner, gf, "emf", target, h->name.c_str());
+    mod_logf(m, KILN_LOG_INFO, "hook %s at exe+0x%llx%s%s%s", h->name.c_str(),
              static_cast<unsigned long long>(target - exe),
              in_chain ? " (in Kiln's hook chain)" : outside,
-             earlier ? " (chained over an earlier hook)" : "");
+             earlier ? " (chained over an earlier hook)" : "",
+             gf_name.empty() ? "" : format(" (gameFunction %s)", gf_name.c_str()).c_str());
     g_hooks.push_back(std::move(h));
     return true;
 }

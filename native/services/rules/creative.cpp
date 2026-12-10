@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder playerState (rules.*: creative rules applied where the game decides them)
+// gate: raw-function resolves non-function return-address anchors rules/RecipePaid, rules/AmmoConsumed, rules/CostConsumed, rules/BuffConsumed
 // kiln.rules' creative hooks (docs/re/creative-mode-146.md, "Part 3 research"; docs/kiln/services/rules.md):
 //
 //  - map reveal (client): the fog of war's per-frame discover call (FogDiscover, its only caller the fog_of_war
@@ -39,15 +40,27 @@
 
 #include "creative.h"
 #include "creative_math.h"
-#include "kiln_flame.h"
+#include "game_functions/items.g.h"
+#include "game_functions/rules.g.h"
 #include "kiln_call_site.hpp"
-#include "kiln_hook.hpp"
+#include "kiln_flame.h"
+#include "services/kiln_hooks.h"
 
 namespace kiln_rules_creative {
 namespace {
 
+namespace gf = kiln::gate::functions;
+
 const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
+
+struct Subs {
+    gf::Subscription fog_before;
+    gf::Subscription fog_after;
+    gf::Subscription alt;
+    gf::Subscription remove;
+};
+Subs& g_subs = *new Subs();
 
 void logf(int level, const char* fmt, ...) {
     char b[512];
@@ -58,12 +71,9 @@ void logf(int level, const char* fmt, ...) {
     if (n > 0) kiln_rules_bridge::log(level, b);
 }
 
-template <typename F>
-bool sym(const char* name, F* out) {
-    uintptr_t a = 0;
-    if (g_api->symbol(KilnStr{name, std::strlen(name)}, &a) != KILN_OK || !a) return false;
-    *out = reinterpret_cast<F>(a);
-    return true;
+bool sym(const char* name, uintptr_t* out) {
+    *out = 0;
+    return g_api->symbol(KilnStr{name, std::strlen(name)}, out) == KILN_OK && *out;
 }
 bool cst(const char* name, int64_t* out) { return g_api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK; }
 bool feat(const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); }
@@ -90,8 +100,6 @@ std::atomic<uint32_t> g_hooks{0};
 
 // =========================================================================================== map reveal ========
 
-using FogDiscoverFn = void(__fastcall*)(void* fow, const float* pos, float range);
-kiln::RawHook h_fog;
 std::atomic<uint32_t> g_map_mode{KILN_RULES_MAP_DEFAULT};
 std::atomic<float> g_map_radius{400.0f};
 // the sweep (only the fog_of_war system calls FogDiscover, once a frame, so one thread at a time; the mutex is a guard)
@@ -100,6 +108,7 @@ void* g_sweep_fow = nullptr;  // the FogOfWar being swept
 void* g_done_fow = nullptr;   // the FogOfWar swept to the end
 int g_sweep_next = 0;
 creative_math::Sweep g_sweep;
+thread_local bool t_in_sweep = false;
 
 bool read_map(void* fow, float* sx, float* sy) {
     __try {
@@ -111,10 +120,12 @@ bool read_map(void* fow, float* sx, float* sy) {
 }
 
 bool call_fog(void* fow, const float* pos, float range) {
-    __try {
-        h_fog.call<void>(fow, pos, range);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    struct SweepGuard {
+        bool prev;
+        SweepGuard() : prev(t_in_sweep) { t_in_sweep = true; }
+        ~SweepGuard() { t_in_sweep = prev; }
+    } guard;
+    return gf::rules::fogDiscover::call(g_owner, fow, pos, range).ok();
 }
 
 void sweep_step(void* fow) {
@@ -151,25 +162,23 @@ void sweep_step(void* fow) {
     }
 }
 
-void __fastcall hk_fog(void* fow, const float* pos, float range) {
-    if (idle()) { h_fog.call<void>(fow, pos, range); return; }
+void hk_fog_before(gf::rules::fogDiscover::BeforeEvent& ev) {
+    if (idle() || t_in_sweep) return;
     const uint32_t mode = g_map_mode.load(std::memory_order_relaxed);
-    const float r = creative_math::fog_range(mode, g_map_radius.load(std::memory_order_relaxed), range);
-    if (r != range) S.map.fetch_add(1, std::memory_order_relaxed);
-    if (r != range) {
-        if (!call_fog(fow, pos, r)) {
-            S.faults.fetch_add(1, std::memory_order_relaxed);
-            h_fog.call<void>(fow, pos, range);
-            return;
-        }
-    } else h_fog.call<void>(fow, pos, range);
-    if (mode == KILN_RULES_MAP_WHOLE && fow) sweep_step(fow);
+    const float r = creative_math::fog_range(mode, g_map_radius.load(std::memory_order_relaxed), ev.range);
+    if (r != ev.range) {
+        S.map.fetch_add(1, std::memory_order_relaxed);
+        ev.range = r;
+    }
+}
+
+void hk_fog_after(gf::rules::fogDiscover::AfterEvent& ev) {
+    if (idle() || t_in_sweep) return;
+    if (g_map_mode.load(std::memory_order_relaxed) == KILN_RULES_MAP_WHOLE && ev.fow) sweep_step(ev.fow);
 }
 
 // ============================================================================================ free crafting ======
 
-using PayFn = uint32_t(__fastcall*)(void* tx, int64_t* costs, uint32_t owner, uint32_t multiplier, void* extra);
-kiln::RawHook h_alt;
 uintptr_t g_recipe_ret = 0;  // the recipe function's call to the inventory payment returns here
 int64_t g_tx_operator = 0;
 
@@ -190,13 +199,12 @@ bool craft_free(void* tx, uint32_t owner) {
     return kiln_rules_bridge::rules_of(op, &r) && (r.flags & KILN_RULES_FREE_CRAFTING) != 0;
 }
 
-uint32_t __fastcall hk_alt(void* tx, int64_t* costs, uint32_t owner, uint32_t multiplier, void* extra) {
+void hk_alt_before(gf::rules::recipePayAlt::BeforeEvent& ev) {
     // This payer must be scoped just as tightly as InventoryPay: other callers must still pay.
-    if (g_recipe_ret && h_alt.caller() == g_recipe_ret + 7 && craft_free(tx, owner)) {
+    if (g_recipe_ret && ev.caller() == g_recipe_ret + 7 && craft_free(ev.tx, ev.owner)) {
         S.crafts.fetch_add(1, std::memory_order_relaxed);
-        return 0;
+        ev.cancel(0);
     }
-    return h_alt.call<uint32_t>(tx, costs, owner, multiplier, extra);
 }
 
 // ============================================================================================ craft buttons ======
@@ -219,8 +227,6 @@ struct Result12 {  // InventoryRemoveItems' result: {u8 error; pad; u32 zero; u3
     uint32_t value;
 };
 static_assert(sizeof(Result12) == 12);
-using RemoveFn = Result12*(__fastcall*)(Result12* out, void* tx, uint32_t owner, uint32_t item, uint64_t slot, uint32_t count);
-kiln::RawHook h_remove;
 uintptr_t g_ammo_ret = 0, g_cost_ret = 0, g_buff_ret = 0, g_remove_at = 0;
 const KilnHooksApi* g_remove_hooks = nullptr;  // kiln.hooks (its read_original), looked up once at install: never on a call
 
@@ -246,19 +252,17 @@ bool keep_removal(Result12* out, uintptr_t ret, uint32_t owner, uint32_t count) 
 // call is found on this thread's stack (kiln_call_site.hpp), never guessed. Only for a call that could be one of the three.
 uintptr_t removal_site(uintptr_t ret, uint32_t count) {
     if (idle() || count != 1 || ret == g_ammo_ret || ret == g_cost_ret || ret == g_buff_ret) return ret;
+#ifdef _WIN32
     return kiln::game_caller(g_remove_hooks, ret, g_remove_at);  // ret in the game's code (the common case): ret, no walk
+#else
+    return ret;
+#endif
 }
 
-Result12* __fastcall hk_remove(Result12* out, void* tx, uint32_t owner, uint32_t item, uint64_t slot, uint32_t count) {
-    const uintptr_t ret = h_remove.caller();  // the game's call site, read before the original
-    if (tx && item && keep_removal(out, removal_site(ret, count), owner, count)) return out;
-    return h_remove.call<Result12*>(out, tx, owner, item, slot, count);
-}
-
-bool inline_hook(kiln::RawHook& h, uintptr_t target, void* detour, const char* what, const char* label) {
-    h.install(g_api, g_owner, target, detour, label);
-    if (!h) logf(KILN_LOG_ERROR, "hooking %s failed", what);
-    return static_cast<bool>(h);
+void hk_remove_before(gf::items::inventoryRemoveItems::BeforeEvent& ev) {
+    const uintptr_t ret = ev.caller();  // the game's call site, read before the original
+    auto* out = static_cast<Result12*>(ev.resultOut);
+    if (ev.tx && ev.item && keep_removal(out, removal_site(ret, ev.count), ev.owner, ev.count)) ev.cancel(ev.resultOut);
 }
 
 std::atomic<bool> g_flame{false};  // Creative Mode seen running (it stays: an entered mod keeps its hooks)
@@ -305,13 +309,18 @@ bool pay_free(uintptr_t ret, void* tx, uint32_t owner) {
 
 void pay_hook_failed() {
     g_recipe_ret = 0;
-    h_alt = {};
+    g_subs.alt.reset();
     g_hooks &= ~KILN_RULES_HOOK_CRAFT;
 }
 
 uint32_t install(const KilnApi* api, KilnOwner owner, std::string& off) {
     g_api = api;
     g_owner = owner;
+    if (!gf::bound() && api) gf::bind_from(api);
+    g_subs.fog_before.reset();
+    g_subs.fog_after.reset();
+    g_subs.alt.reset();
+    g_subs.remove.reset();
     auto note = [&off](const char* s) { off += off.empty() ? s : std::string(", ") + s; };
     const bool client = api->side() == KILN_SIDE_CLIENT;
     uint32_t hooks = 0;
@@ -322,10 +331,16 @@ uint32_t install(const KilnApi* api, KilnOwner owner, std::string& off) {
     }
 
     // free crafting: both payers, or neither (a recipe of either kind must not stay paid while the other is free)
-    uintptr_t pay = 0, alt = 0, recipe_ret = 0;
-    if (feat("rules.craft") && cst("items/tx.operator", &g_tx_operator) && sym("rules/InventoryPay", &pay) &&
-        sym("rules/RecipePaid", &recipe_ret) && sym("rules/RecipePayAlt", &alt) && call_returns_to(recipe_ret, pay) &&
-        call_returns_to(recipe_ret + 7, alt) && inline_hook(h_alt, alt, reinterpret_cast<void*>(&hk_alt), "the second recipe payer", "rules/RecipePayAlt")) {
+    const uintptr_t pay = gf::rules::inventoryPay::address();
+    const uintptr_t alt = gf::rules::recipePayAlt::address();
+    uintptr_t recipe_ret = 0;
+    if (feat("rules.craft") && cst("items/tx.operator", &g_tx_operator) && pay &&
+        sym("rules/RecipePaid", &recipe_ret) && alt && call_returns_to(recipe_ret, pay) &&
+        call_returns_to(recipe_ret + 7, alt)) {
+        g_subs.alt = gf::rules::recipePayAlt::before(owner, &hk_alt_before, 0, 0, "rules/RecipePayAlt");
+        if (!g_subs.alt) logf(KILN_LOG_ERROR, "hooking the second recipe payer failed");
+    }
+    if (g_subs.alt) {
         g_recipe_ret = recipe_ret;
         hooks |= KILN_RULES_HOOK_CRAFT;
         logf(KILN_LOG_INFO, "free crafting: the recipe's payments (rva 0x%llx returns to 0x%llx; second payer 0x%llx)",
@@ -336,14 +351,21 @@ uint32_t install(const KilnApi* api, KilnOwner owner, std::string& off) {
 
     // kept consumables: the ammunition removals (spawn path, cost payer) and the buff item's (food, potions), each on its
     // own feature; one hook on the removal serves both
-    uintptr_t remove = 0, ammo = 0, cost = 0, buff = 0;
-    const bool have_remove = sym("items/InventoryRemoveItems", &remove);
+    const uintptr_t remove = gf::items::inventoryRemoveItems::address();
+    uintptr_t ammo = 0, cost = 0, buff = 0;
+    const bool have_remove = remove != 0;
     const bool ammo_ok = have_remove && feat("rules.consume") && sym("rules/AmmoConsumed", &ammo) &&
                          sym("rules/CostConsumed", &cost) && call_returns_to(ammo, remove) && call_returns_to(cost, remove);
     const bool buff_ok = have_remove && feat("rules.consume_buff") && sym("rules/BuffConsumed", &buff) && call_returns_to(buff, remove);
     g_remove_at = remove;
-    g_remove_hooks = kiln::hooks_v2(api);
-    if ((ammo_ok || buff_ok) && inline_hook(h_remove, remove, reinterpret_cast<void*>(&hk_remove), "the inventory removal", "items/InventoryRemoveItems")) {
+    g_remove_hooks = api->service
+        ? static_cast<const KilnHooksApi*>(api->service(KilnStr{KILN_HOOKS_SERVICE, sizeof(KILN_HOOKS_SERVICE) - 1}, 2))
+        : nullptr;
+    if (ammo_ok || buff_ok) {
+        g_subs.remove = gf::items::inventoryRemoveItems::before(owner, &hk_remove_before, 0, 0, "items/InventoryRemoveItems");
+        if (!g_subs.remove) logf(KILN_LOG_ERROR, "hooking the inventory removal failed");
+    }
+    if (g_subs.remove) {
         if (ammo_ok) {
             g_ammo_ret = ammo;
             g_cost_ret = cost;
@@ -361,11 +383,19 @@ uint32_t install(const KilnApi* api, KilnOwner owner, std::string& off) {
     if (!(hooks & KILN_RULES_HOOK_CONSUME_BUFF)) note("kept food and potions (rules.consume_buff)");
 
     if (client) {
-        uintptr_t fog = 0;
-        if (feat("rules.map_reveal") && sym("rules/client.FogDiscover", &fog) &&
-            inline_hook(h_fog, fog, reinterpret_cast<void*>(&hk_fog), "the fog of war's discover call", "rules/client.FogDiscover"))
-            hooks |= KILN_RULES_HOOK_MAP;
-        else note("map reveal (rules.map_reveal)");
+        if (feat("rules.map_reveal") && gf::rules::fogDiscover::is_resolved()) {
+            g_subs.fog_after = gf::rules::fogDiscover::after(owner, &hk_fog_after, 0, 0, "rules/client.FogDiscover");
+            if (g_subs.fog_after)
+                g_subs.fog_before = gf::rules::fogDiscover::before(owner, &hk_fog_before, 0, 0, "rules/client.FogDiscover");
+            if (g_subs.fog_before && g_subs.fog_after) {
+                hooks |= KILN_RULES_HOOK_MAP;
+            } else {
+                g_subs.fog_before.reset();
+                g_subs.fog_after.reset();
+                logf(KILN_LOG_ERROR, "hooking the fog of war's discover call failed");
+            }
+        }
+        if (!(hooks & KILN_RULES_HOOK_MAP)) note("map reveal (rules.map_reveal)");
         // Free crafting's craft buttons: the menus' own dry run, through kiln-items (nothing hooked here; see the top).
         if (menu_dry_run()) hooks |= KILN_RULES_HOOK_CRAFT_UI;
         else note("craft buttons (stations.craft_ui)");

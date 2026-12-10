@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // gate: binder ecs (kiln.types: ecs[world].systemEnabled/postEvent, actions of the Gate; the type catalog is Kiln's translation)
+// gate: raw-function dynamic reflected ECS system update hooks discovered from .rdata at runtime
 // kiln.types: the game's type registry, ECS systems and ECS event streams (native/core/abi/services/kiln_types.h).
 //  - Types: scan.h finds the static type table in the loaded image (no code pattern). Lookups by hash and name are
 //    built once at boot.
-//  - Systems: scan.h lists the system descriptors; one detour on the program runner (sigdb types/ProgramRunner) skips
-//    switched-off systems and times every slice while the profiler runs.
+//  - Systems: scan.h lists the system descriptors; subscriptions on types.programRunner skip
+//    switched-off systems and time every slice while the profiler runs.
 //  - Events: the world's streams and the schema's event map, at offsets captured by sigdb (@types/EventStreams).
 //    Reads walk the stream pages, posts append to the world's first poster, as the game's own code does. The event
 //    hash is checked against the world's map first: an unknown hash crashes the game's distributor.
@@ -24,6 +25,7 @@
 
 #include "kiln_api.h"
 #include "kiln_hook.hpp"
+#include "game_functions/types.g.h"
 #include "scan.h"
 #include "runtime.h"
 #include "system_hooks.h"
@@ -37,6 +39,7 @@
 namespace {
 
 using namespace ktypes;
+namespace gf = kiln::gate::functions;
 
 const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
@@ -66,7 +69,8 @@ int64_t g_qpf = 1;
 std::mutex g_sys_mu;
 ProfileSession g_profile;
 SystemOwners g_system_owners;
-kiln::RawHook g_runner;
+KilnHandle g_runner_before = 0;
+KilnHandle g_runner_after = 0;
 std::atomic<bool> g_systems_ok{false};
 // When native SET may have appeared since the startup check: after a DLL load or a module-list change (3 s
 // fingerprint, no wineserver call), never per tick (the check reaches wineserver once per loaded module under Wine).
@@ -354,28 +358,74 @@ int64_t sys_index_of_job(const void* job) {
     return it != g_sys_by_fn.end() && it->first == fn ? int64_t(it->second) : -1;
 }
 
-void runner_detour(uintptr_t world, void* job, uint64_t index, uint64_t slot) {
-    if (g_off_count.load(std::memory_order_acquire)) {
-        const int64_t i = sys_index_of_job(job);
-        // g_off is republished whenever an owner's request changes or a revoked owner is reaped (on_pre)
-        if (i >= 0 && g_off[size_t(i)].load(std::memory_order_relaxed)) return;
+struct RunnerProfFrame {
+    void* storage = nullptr;
+    void* slice = nullptr;
+    uint64_t index = 0;
+    uint64_t worker = 0;
+    uintptr_t caller = 0;
+    uint64_t generation = 0;
+    int64_t start_qpc = 0;
+};
+constexpr size_t kRunnerStackCap = 16;
+thread_local RunnerProfFrame t_runner_stack[kRunnerStackCap]{};
+thread_local size_t t_runner_depth = 0;
+
+void revoke_runner() {
+    if (const auto* api = gf::bound()) {
+        if (g_runner_before) {
+            api->unsubscribe(g_runner_before);
+            g_runner_before = 0;
+        }
+        if (g_runner_after) {
+            api->unsubscribe(g_runner_after);
+            g_runner_after = 0;
+        }
+    } else {
+        g_runner_before = 0;
+        g_runner_after = 0;
     }
-    if (!g_prof.load(std::memory_order_acquire)) return g_runner.call<void>(world, job, index, slot);
+}
+
+void runner_before(gf::types::programRunner::BeforeEvent& ev) {
+    if (g_off_count.load(std::memory_order_acquire)) {
+        const int64_t i = sys_index_of_job(ev.slice);
+        // g_off is republished whenever an owner's request changes or a revoked owner is reaped (on_pre)
+        if (i >= 0 && g_off[size_t(i)].load(std::memory_order_relaxed)) {
+            ev.cancel();
+            return;
+        }
+    }
+    if (!g_prof.load(std::memory_order_acquire) || t_runner_depth >= kRunnerStackCap) return;
     uint64_t generation;
     { std::lock_guard lock(g_sys_mu); generation = g_profile.generation; }
-    LARGE_INTEGER a{}, b{};
+    LARGE_INTEGER a{};
     QueryPerformanceCounter(&a);
-    g_runner.call<void>(world, job, index, slot);
+    t_runner_stack[t_runner_depth++] =
+        RunnerProfFrame{ev.storage, ev.slice, ev.index, ev.worker, ev.caller(), generation, a.QuadPart};
+}
+
+void runner_after(gf::types::programRunner::AfterEvent& ev) {
+    if (t_runner_depth == 0) return;
+    const RunnerProfFrame& top = t_runner_stack[t_runner_depth - 1];
+    if (top.storage != ev.storage || top.slice != ev.slice || top.index != ev.index || top.worker != ev.worker ||
+        top.caller != ev.caller()) {
+        return;
+    }
+    const RunnerProfFrame frame = top;
+    --t_runner_depth;
+    if (ev.cancelled()) return;
+    LARGE_INTEGER b{};
     QueryPerformanceCounter(&b);
-    const int64_t i = sys_index_of_job(job);
+    const int64_t i = sys_index_of_job(ev.slice);
     if (i < 0) return;
     uint8_t kind = 255;
-    read_at(g_memory, world, 8, kind);
+    read_at(g_memory, reinterpret_cast<uintptr_t>(ev.storage), 8, kind);
     std::lock_guard lock(g_sys_mu);
     // A reset/start during this call must not charge an old slice to a new profile session.
-    if (!g_profile.accepts(generation)) return;
+    if (!g_profile.accepts(frame.generation)) return;
     g_calls[size_t(i)].fetch_add(1, std::memory_order_relaxed);
-    g_ticks[size_t(i)].fetch_add(uint64_t(std::max<int64_t>(0, b.QuadPart - a.QuadPart)), std::memory_order_relaxed);
+    g_ticks[size_t(i)].fetch_add(uint64_t(std::max<int64_t>(0, b.QuadPart - frame.start_qpc)), std::memory_order_relaxed);
     if (kind < 8) g_kinds[size_t(i)].fetch_or(uint8_t(1u << kind), std::memory_order_relaxed);
 }
 
@@ -577,7 +627,7 @@ void KILN_CALL on_pre(const KilnTickInfo*, void*) {
         // A later MinHook can retain our trampoline. Keep this now-passive adapter mapped until process exit;
         // restoring the entry or unloading its code here would invalidate the other runtime's hook chain.
         HMODULE pin = nullptr;
-        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&runner_detour), &pin);
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&runner_before), &pin);
         if (unsure)
             logf(KILN_LOG_WARN, "native SET check: %s: systems restored, runner passive until a check reads the loaded "
                  "modules again (looked at every %llu s)", conflict.c_str(),
@@ -621,7 +671,7 @@ void KILN_CALL on_unload(void*) {
         g_system_owners.disabled.clear();
         publish_system_switches();
     }
-    if (!g_external_runner && !g_retained_updates) g_runner.revoke();
+    if (!g_external_runner && !g_retained_updates) revoke_runner();
 }
 
 // ---- events: registered inline types, bounded maps/pages/posters, copied callback data ----
@@ -879,7 +929,6 @@ void KILN_CALL on_ready(void*) {
         g_wrap_original.store(w->wrap_original, std::memory_order_release);
 }
 
-bool sym(const char* n, uintptr_t* out) { return g_api->symbol(KilnStr{n, std::strlen(n)}, out) == KILN_OK; }
 bool cst(const char* n, int64_t* out) { return g_api->constant(KilnStr{n, std::strlen(n)}, out) == KILN_OK; }
 bool feat(const char* n) { return g_api->feature(KilnStr{n, std::strlen(n)}); }
 
@@ -908,6 +957,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (!api || !info || api->abi_version != KILN_ABI_VERSION || api->size < sizeof(KilnApi)) return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    gf::bind_from(api);
     info->on_unload = &on_unload;
     if (info->size >= offsetof(KilnPluginInfo, on_ready) + sizeof(info->on_ready)) info->on_ready = &on_ready;
     info->id = KilnStr{KILN_TYPES_SERVICE, sizeof(KILN_TYPES_SERVICE) - 1};
@@ -938,16 +988,26 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     g_kinds = std::make_unique<std::atomic<uint8_t>[]>(n);
     for (size_t i = 0; i < n; ++i) g_sys_by_fn.emplace_back(g_sys[i].fn, static_cast<uint32_t>(i));
     std::sort(g_sys_by_fn.begin(), g_sys_by_fn.end());
-    uintptr_t runner = 0;
     g_modules.arm();  // before the startup check, so a DLL loading in between is re-checked
     const std::string conflict = g_conflicts.startup();
     if (!conflict.empty()) add_detail("system runner disabled: " + conflict);
     // SET seen at start (or modules that could not be read): the runner is never installed, and wraps stay off
     if (!conflict.empty()) g_external_state.store(g_conflicts.cannot_tell() ? 2u : 1u, std::memory_order_release);
-    if (conflict.empty() && n && feat("types.systems") && sym("types/ProgramRunner", &runner) && g_im.text.has(runner, 40)) {
-        g_runner.install(g_api, g_owner, runner, reinterpret_cast<void*>(&runner_detour), "types/ProgramRunner");
-        g_systems_ok = static_cast<bool>(g_runner);
-        if (!g_systems_ok) add_detail("hooking the program runner failed");
+    const uintptr_t runner = gf::types::programRunner::address();
+    if (conflict.empty() && n && feat("types.systems") && runner && g_im.text.has(runner, 40)) {
+        // Subscribe after before before so an in-flight call can never leave a QPC frame unmatched
+        // (and partial-failure rollback unsubscribes before before after).
+        auto sub_after = gf::types::programRunner::after(g_owner, &runner_after, 0, 0, "types/ProgramRunner");
+        auto sub_before =
+            sub_after ? gf::types::programRunner::before(g_owner, &runner_before, 0, 0, "types/ProgramRunner")
+                      : gf::Subscription{};
+        if (sub_after && sub_before) {
+            g_runner_after = sub_after.release();
+            g_runner_before = sub_before.release();
+            g_systems_ok = true;
+        } else {
+            add_detail("hooking the program runner failed");
+        }
     } else {
         add_detail(n ? "the program runner was not found (sigdb types.systems)" : "no system descriptors found");
     }
@@ -957,7 +1017,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
             g_api->subscribe_world(g_owner, &on_world, nullptr, &world) != KILN_OK) {
             if (tick) g_api->unsubscribe(tick);
             if (world) g_api->unsubscribe(world);
-            g_runner.revoke();
+            revoke_runner();
             g_systems_ok = false;
             add_detail("system owner/world cleanup unavailable");
         }

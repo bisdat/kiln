@@ -7,6 +7,8 @@
 #include <cstdarg>
 #include <cstdio>
 
+#include "game_functions/items.g.h"
+#include "game_functions/world.g.h"
 #include "wraps.h"
 #include "transform_layout.h"
 
@@ -14,7 +16,6 @@ namespace kw {
 
 const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
-Fns fn;
 Layout L;
 Features F;
 std::atomic<uintptr_t> g_world{0};
@@ -52,17 +53,13 @@ bool g_seen_world_step = false;
 
 bool feature(const char* n) { return g_api->feature(KilnStr{n, std::strlen(n)}); }
 
-uintptr_t sym(const char* n) {
-    uintptr_t a = 0;
-    return g_api->symbol(KilnStr{n, std::strlen(n)}, &a) == KILN_OK ? a : 0;
-}
-
 int64_t cst(const char* n) {
     int64_t v = -1;
     return g_api->constant(KilnStr{n, std::strlen(n)}, &v) == KILN_OK ? v : -1;
 }
 
 bool resolve() {
+    namespace gf = kiln::gate::functions;
     F.programs = feature("world.programs");
     F.queue = feature("world.queue");
     F.write = feature("world.write");
@@ -75,27 +72,10 @@ bool resolve() {
     F.teleport = feature("world.teleport");
     F.dead = feature("world.dead_check");
 
-    fn.register_all = sym("world/RegisterAllPrograms");
-    fn.register_program = reinterpret_cast<RegisterProgramFn>(sym("world/RegisterProgram"));
-    fn.iter_begin = reinterpret_cast<IterBeginFn>(sym("world/IterBegin"));
-    fn.iter_next = reinterpret_cast<IterNextFn>(sym("world/IterNext"));
-    fn.current_entity = reinterpret_cast<CurrentEntityFn>(sym("world/CurrentEntityId"));
-    fn.queue_push = reinterpret_cast<QueuePushFn>(sym("world/QueuePush"));
-    fn.mark_written = reinterpret_cast<MarkWrittenFn>(sym("world/MarkWritten"));
-    fn.read_other = reinterpret_cast<ReadOtherFn>(sym("world/ReadOther"));
     // Tracked path already captured and lab checked by kiln.items (docs/re/items.md section 12).
-    fn.write_other = reinterpret_cast<WriteOtherFn>(sym("items/WriteOther"));
-    fn.job_tracker = reinterpret_cast<JobTrackerFn>(sym("items/JobTracker"));
-    fn.job_write_flag = reinterpret_cast<JobWriteFlagFn>(sym("items/JobWriteFlag"));
-    F.write_other = fn.write_other && fn.job_tracker && fn.job_write_flag;
+    F.write_other = gf::items::writeOther::is_resolved() && gf::items::jobTracker::is_resolved() &&
+                    gf::items::jobWriteFlag::is_resolved();
     writes_resolve();
-    fn.emit_event = reinterpret_cast<EmitEventFn>(sym("gameplay/EmitEvent"));
-    fn.job_program_id = reinterpret_cast<JobProgramIdFn>(sym("gameplay/JobProgramId"));
-    fn.job_event_buffer = reinterpret_cast<JobEventBufferFn>(sym("gameplay/JobEventBuffer"));
-    fn.program_time = reinterpret_cast<ProgramTimeFn>(sym("gameplay/ProgramTime"));
-    fn.get_component = reinterpret_cast<GetComponentFn>(sym("GetComponent"));
-    fn.get_template_component = reinterpret_cast<GetTemplateComponentFn>(sym("GetTemplateComponent"));
-    fn.get_transform = reinterpret_cast<GetEntityTransformFn>(sym("GetEntityTransform"));
 
     L.world_storage = cst("world.storage");
     L.storage_kind = cst("storage.kind");
@@ -187,8 +167,9 @@ bool resolve() {
         F.names = F.singletons = F.events = F.find = false;
     }
 
-    if (F.programs && !fn.register_all) F.programs = false;
-    if (!fn.get_component || !fn.get_transform || L.world_storage < 0) F.entities = false;
+    if (F.programs && !gf::world::registerAllPrograms::is_resolved()) F.programs = false;
+    if (!gf::world::getComponent::is_resolved() || !gf::world::getEntityTransform::is_resolved() || L.world_storage < 0)
+        F.entities = false;
     if (!F.entities) F.find = F.teleport = false;
     if (!F.queue || !F.programs) F.teleport = false;
     if (L.actor_state < 0) F.dead = false;
@@ -439,8 +420,10 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (api->abi_version != KILN_ABI_VERSION || api->size < sizeof(KilnApi)) return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    kiln::gate::functions::bind_from(api);
     if (info->size >= offsetof(KilnPluginInfo, on_ready) + sizeof(info->on_ready))
         info->on_ready = [](void*) {
+            if (!kiln::gate::functions::bound()) kiln::gate::functions::bind_from(g_api);
             const KilnTypesApi* types = program_types();
             std::string why;
             // Not tied to world.entities: kiln.engine's ECS position reads (ecs_engine.cpp) and the frame binder use it too.

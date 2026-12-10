@@ -87,32 +87,140 @@ bool native_node(uint32_t id, void*, NativeNode* out) {
     return true;
 }
 
-KilnHooksApi hooks{};
 KilnApi api{};
-KilnResult KILN_CALL fake_detour(KilnOwner, uintptr_t target, const KilnHookOrder*, void*, void** original, KilnHandle* out) {
-    *original = reinterpret_cast<void*>(target);  // the "game" function itself continues the chain
-    *out = 1;
+KilnGateFunctionsApi gf_api{};
+struct FakeSub {
+    KilnHandle handle = 0;
+    uint32_t func_id = 0;
+    uint32_t phase = 0;
+    KilnGameFuncFn fn = nullptr;
+    void* user = nullptr;
+    KilnGameFuncDestroyFn destroy_user = nullptr;
+};
+std::mutex gf_mu;
+std::vector<FakeSub> gf_subs;
+KilnHandle gf_next_h = 1;
+
+KilnResult KILN_CALL fake_gf_subscribe(KilnOwner, const KilnGameFuncSubDesc* desc, KilnGameFuncFn fn, void* user,
+                                       KilnHandle* out) {
+    std::lock_guard lock(gf_mu);
+    const KilnHandle h = gf_next_h++;
+    gf_subs.push_back({h, desc->func_id, desc->phase, fn, user, desc->destroy_user});
+    if (out) *out = h;
+    return KILN_OK;
+}
+KilnResult KILN_CALL fake_gf_unsubscribe(KilnHandle h) {
+    FakeSub removed{};
+    {
+        std::lock_guard lock(gf_mu);
+        for (auto it = gf_subs.begin(); it != gf_subs.end(); ++it) {
+            if (it->handle == h) {
+                removed = *it;
+                gf_subs.erase(it);
+                break;
+            }
+        }
+    }
+    if (removed.handle && removed.destroy_user) removed.destroy_user(removed.user);
+    return removed.handle ? KILN_OK : KILN_ERR_NOT_FOUND;
+}
+KilnResult KILN_CALL fake_gf_call(KilnOwner, uint32_t id, KilnCallFrame* f) {
+    std::vector<FakeSub> before, after;
+    {
+        std::lock_guard lock(gf_mu);
+        for (const auto& s : gf_subs) {
+            if (s.func_id != id) continue;
+            if (s.phase == KILN_GF_PHASE_BEFORE) before.push_back(s);
+            else if (s.phase == KILN_GF_PHASE_AFTER) after.push_back(s);
+        }
+    }
+    KilnGameFuncCall c{};
+    c.size = sizeof c;
+    c.func_id = id;
+    c.frame = f;
+    for (const auto& s : before) {
+        c.handle = s.handle;
+        s.fn(&c, s.user);
+        if (c.flags & KILN_GF_CALL_CANCELLED) break;
+    }
+    if (!(c.flags & KILN_GF_CALL_CANCELLED)) {
+        if (id == gf::skills::isUnlocked::kStableId) {
+            f->rax = game_is(static_cast<uint32_t>(f->gpr[0]),
+                             reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(f->gpr[1])),
+                             reinterpret_cast<void*>(static_cast<uintptr_t>(f->gpr[2])))
+                         ? 1u
+                         : 0u;
+        } else if (id == gf::skills::nodeSet::kStableId) {
+            f->rax = game_set(static_cast<uint32_t>(f->gpr[0]),
+                              reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(f->gpr[1])), f->gpr[2] != 0,
+                              reinterpret_cast<void*>(static_cast<uintptr_t>(f->gpr[3])))
+                         ? 1u
+                         : 0u;
+        } else if (id == gf::skills::reachable::kStableId) {
+            f->rax = game_reach(static_cast<uint32_t>(f->gpr[0]),
+                                reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(f->gpr[1])),
+                                reinterpret_cast<void*>(static_cast<uintptr_t>(f->gpr[2])))
+                         ? 1u
+                         : 0u;
+        } else if (id == gf::skills::pointsSpent::kStableId) {
+            f->rax = static_cast<uint64_t>(static_cast<uint32_t>(
+                game_spent(reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(f->gpr[0])),
+                           reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(f->gpr[1])),
+                           reinterpret_cast<void*>(static_cast<uintptr_t>(f->gpr[2])))));
+        }
+    }
+    for (const auto& s : after) {
+        c.handle = s.handle;
+        s.fn(&c, s.user);
+    }
     return KILN_OK;
 }
 void KILN_CALL fake_log(KilnOwner, int32_t, KilnStr) {}
 const void* KILN_CALL fake_service(KilnStr name, uint32_t) {
-    return std::strncmp(name.ptr, KILN_HOOKS_SERVICE, name.len) == 0 ? &hooks : nullptr;
+    return std::strncmp(name.ptr, KILN_GATE_FUNCTIONS_SERVICE, name.len) == 0 ? &gf_api : nullptr;
 }
 
+bool hk_reach(uint32_t id, uint8_t* ui, void* tree) {
+    return gf::skills::reachable::call(1, id, ui, tree).value;
+}
+bool hk_set(uint32_t id, uint8_t* list, bool unlock, void* tree) {
+    return gf::skills::nodeSet::call(1, id, list, unlock, tree).value;
+}
+int32_t hk_spent(uint8_t* masks, uint8_t* levels, void* tree) {
+    return gf::skills::pointsSpent::call(1, masks, levels, tree).value;
+}
+
+gf::Subscription sub_is, sub_set_b, sub_set_a, sub_reach_b, sub_reach_a, sub_spent;
+
 void setup() {
-    hooks.header = {sizeof hooks, 2};
-    hooks.raw_detour = &fake_detour;
+    gf_api.header = {sizeof gf_api, KILN_GATE_FUNCTIONS_VERSION};
+    gf_api.subscribe = &fake_gf_subscribe;
+    gf_api.unsubscribe = &fake_gf_unsubscribe;
+    gf_api.call = &fake_gf_call;
+    gf::bind(&gf_api);
     api.size = sizeof api;
     api.log = &fake_log;
     api.service = &fake_service;
     g_api = &api;
+    g_owner = 1;
     g_reset_layout = {2316, 0, 4, 0x804, 256};  // this fixture's reflected native-list shape (no kiln.types service)
-    CHECK(h_is.install(&api, 1, reinterpret_cast<uintptr_t>(&game_is), reinterpret_cast<void*>(&hk_is), "IsUnlocked"));
-    CHECK(h_set.install(&api, 1, reinterpret_cast<uintptr_t>(&game_set), reinterpret_cast<void*>(&hk_set), "NodeSet"));
-    CHECK(h_reach.install(&api, 1, reinterpret_cast<uintptr_t>(&game_reach), reinterpret_cast<void*>(&hk_reach), "Reachable"));
-    CHECK(h_spent.install(&api, 1, reinterpret_cast<uintptr_t>(&game_spent), reinterpret_cast<void*>(&hk_spent), "PointsSpent"));
+    sub_is = gf::skills::isUnlocked::before(1, &on_is_before, 0, 0, "IsUnlocked");
+    sub_set_a = gf::skills::nodeSet::after(1, &on_set_after, 0, 0, "NodeSet");
+    sub_set_b = gf::skills::nodeSet::before(1, &on_set_before, 0, 0, "NodeSet");
+    sub_reach_a = gf::skills::reachable::after(1, &on_reach_after, 0, 0, "Reachable");
+    sub_reach_b = gf::skills::reachable::before(1, &on_reach_before, 0, 0, "Reachable");
+    sub_spent = gf::skills::pointsSpent::after(1, &on_spent_after, 0, 0, "PointsSpent");
+    CHECK(sub_is.ok() && sub_set_b.ok() && sub_set_a.ok() && sub_reach_b.ok() && sub_reach_a.ok() && sub_spent.ok());
     g_level.store(1);
     set_native_cost(&native_node);
+}
+void teardown() {
+    sub_is.reset();
+    sub_set_b.reset();
+    sub_set_a.reset();
+    sub_reach_b.reset();
+    sub_reach_a.reset();
+    sub_spent.reset();
 }
 
 // A fresh player, mapped as the server world's Pre maps a real one (their components' addresses).
@@ -409,6 +517,37 @@ void the_game_unlock_is_unchanged() {
     CHECK(spent(p) == 1);
     t_cost_forget(KILN_WORLD_SERVER, kPlayer);
 }
+
+void nested_higher_priority_cancel_keeps_outer_frame() {
+    Player p;
+    fresh(p, kPlayer);
+    CHECK(t_cost_set(KILN_WORLD_SERVER, kPlayer, 0.5f) == KILN_OK);
+    static Player* gp = &p;
+    // Simulate a higher-priority before handler cancelling a nested nodeSet for node B while A is mid-unlock:
+    // on_set_before is skipped for B, yet on_set_after runs with cancelled=true. Frame-matched popping must leave
+    // A's frame untouched so A's discount is still recorded.
+    during_set = [] {
+        KilnCallFrame nf{};
+        nf.gpr[0] = B;
+        nf.gpr[1] = reinterpret_cast<uintptr_t>(gp->list);
+        nf.gpr[2] = 1;
+        nf.gpr[3] = reinterpret_cast<uintptr_t>(TREE);
+        nf.rax = 0;
+        KilnGameFuncCall nc{};
+        nc.size = sizeof nc;
+        nc.func_id = gf::skills::nodeSet::kStableId;
+        nc.frame = &nf;
+        nc.flags = KILN_GF_CALL_CANCELLED;
+        gf::skills::nodeSet::AfterEvent aev(&nc);
+        on_set_after(aev);
+        CHECK(t_node_set.depth == 1);
+    };
+    CHECK(game_unlock(p, A) == -1);
+    CHECK(t_node_set.depth == 0);
+    CHECK(rows(kPlayer) == (std::vector<std::pair<uint32_t, uint16_t>>{{A, 1}}));
+    CHECK(spent(p) == 1);
+    t_cost_forget(KILN_WORLD_SERVER, kPlayer);
+}
 }  // namespace
 }  // namespace kiln::skills::shadow
 
@@ -426,6 +565,8 @@ int main() {
     a_note_cannot_cross_a_node_player_world_or_thread();
     a_former_shadow_node_replaces_old_rows_at_the_current_factor();
     the_game_unlock_is_unchanged();
+    nested_higher_priority_cancel_keeps_outer_frame();
+    teardown();
     std::printf("test_unlock_cost: %d PASS, %d FAIL\n", pass, fail);
     return fail ? 1 : 0;
 }

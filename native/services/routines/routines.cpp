@@ -23,8 +23,9 @@
 #include <unordered_map>
 #include <vector>
 
+#include "game_functions/routines.g.h"
+#include "game_functions/world.g.h"
 #include "kiln_api.h"
-#include "kiln_hook.hpp"
 #include "services/kiln_caps.h"
 #include "services/kiln_hooks.h"
 #include "services/kiln_routines.h"
@@ -36,6 +37,7 @@
 
 namespace {
 
+namespace gf = kiln::gate::functions;
 using namespace kroutines;
 
 const KilnApi* g_api = nullptr;
@@ -70,16 +72,14 @@ bool world_runs() { return g_api->server_world && g_api->server_world() != 0; }
 // ------------------------------------------------------------------------------------------ what is resolved ----
 
 enum { kWorker, kDecide, kSetState, kFinishState, kSetDecision, kSleepCheck, kCommands, kSymbols };
-const char* const kNames[kSymbols] = {"routines/VillagerWorker", "routines/DecideTask",  "routines/SetState",      "routines/FinishState",
-                                      "routines/SetDecision",    "routines/SleepCheck", "routines/ProcessCommands"};
-uintptr_t g_at[kSymbols] = {};
-kiln::RawHook g_link[kSymbols];  // every function but SetDecision
-// MarkWritten, captured from the call in the game's SetDecision (no descriptor of its own: its arguments are the ones
-// that call passes, chapter 16g §4.1)
-constexpr const char* kMarkWritten = "routines/MarkWritten";
-uintptr_t g_mark_written = 0;
-uintptr_t g_adoption = 0;
-kiln::RawHook g_adoption_link;  // optional: only routines.keep_home needs this boundary
+const char* const kIds[kSymbols] = {gf::routines::villagerWorker::kId, gf::routines::decideTask::kId,
+                                    gf::routines::setState::kId,       gf::routines::finishState::kId,
+                                    gf::routines::setDecision::kId,    gf::routines::sleepCheck::kId,
+                                    gf::routines::processCommands::kId};
+const char* const kSigFeatures[kSymbols] = {"sig/routines/VillagerWorker", "sig/routines/DecideTask",  "sig/routines/SetState",
+                                            "sig/routines/FinishState",    "sig/routines/SetDecision", "sig/routines/SleepCheck",
+                                            "sig/routines/ProcessCommands"};
+bool g_adoption_linked = false;
 
 // Why the service cannot serve, in words; empty: it can. Decided once at start, and again when a link or the layout
 // fails later.
@@ -105,51 +105,201 @@ void fail(const std::string& why) {
 }
 
 // ---- the game's functions as the engine calls them ----
-void next_worker(void* ctx) { g_link[kWorker].original<void (*)(void*)>()(ctx); }
-void next_decide(void* ctx, uint8_t phase) { g_link[kDecide].original<void (*)(void*, uint8_t)>()(ctx, phase); }
-void next_set_state(void* ctx, uint8_t state) { g_link[kSetState].original<void (*)(void*, uint8_t)>()(ctx, state); }
-bool next_finish_state(void* ctx, uint8_t condition) { return g_link[kFinishState].original<bool (*)(void*, uint8_t)>()(ctx, condition); }
-void game_set_decision(void* ctx, uint8_t decision) { reinterpret_cast<void (*)(void*, uint8_t)>(g_at[kSetDecision])(ctx, decision); }
-void game_set_state(void* ctx, uint8_t state) { reinterpret_cast<void (*)(void*, uint8_t)>(g_at[kSetState])(ctx, state); }
-bool game_finish_state(void* ctx, uint8_t condition) { return reinterpret_cast<bool (*)(void*, uint8_t)>(g_at[kFinishState])(ctx, condition); }
-bool game_sleep_check(void* ctx) { return reinterpret_cast<bool (*)(void*)>(g_at[kSleepCheck])(ctx); }
-bool next_sleep_check(void* ctx) { return g_link[kSleepCheck].original<bool (*)(void*)>()(ctx); }
-void next_commands(void* ctx) { g_link[kCommands].original<void (*)(void*)>()(ctx); }
+thread_local gf::routines::decideTask::OverrideEvent* t_decide_ev = nullptr;
+thread_local gf::routines::sleepCheck::OverrideEvent* t_sleep_ev = nullptr;
+
+void next_worker(void*) {}
+void next_decide(void* ctx, uint8_t phase) {
+    if (!t_decide_ev) return;
+    t_decide_ev->ctx = ctx;
+    t_decide_ev->phase = phase;
+    t_decide_ev->call_original();
+}
+void next_set_state(void*, uint8_t) {}
+bool next_finish_state(void*, uint8_t) { return false; }
+void game_set_decision(void* ctx, uint8_t decision) { gf::routines::setDecision::call(g_owner, ctx, decision); }
+void game_set_state(void* ctx, uint8_t state) { gf::routines::setState::call(g_owner, ctx, state); }
+bool game_finish_state(void* ctx, uint8_t condition) {
+    const auto res = gf::routines::finishState::call(g_owner, ctx, condition);
+    return res && res.value;
+}
+bool game_sleep_check(void* ctx) {
+    const auto res = gf::routines::sleepCheck::call(g_owner, ctx);
+    return res && res.value;
+}
+bool next_sleep_check(void* ctx) {
+    if (!t_sleep_ev) return false;
+    t_sleep_ev->ctx = ctx;
+    if (t_sleep_ev->call_original() != KILN_OK) return false;
+    return t_sleep_ev->result();
+}
+void next_commands(void*) {}
 void game_mark_written(void* tracker, uint64_t a, uint64_t b, uint64_t c, uint16_t d, uint8_t e) {
-    reinterpret_cast<void (*)(void*, uint64_t, uint64_t, uint64_t, uint16_t, uint8_t)>(g_mark_written)(tracker, a, b, c, d, e);
+    gf::world::markWritten::call(g_owner, tracker, reinterpret_cast<void*>(static_cast<uintptr_t>(a)),
+                                 reinterpret_cast<void*>(static_cast<uintptr_t>(b)),
+                                 reinterpret_cast<void*>(static_cast<uintptr_t>(c)), d, e);
+}
+void next_adopt(void*) {}
+
+// ---- the subscriptions ----
+constexpr uint32_t kStackMax = 16;
+
+template <typename T>
+struct ScopedPtr {
+    T*& slot;
+    T* prev;
+    ScopedPtr(T*& s, T* next) noexcept : slot(s), prev(s) { slot = next; }
+    ~ScopedPtr() noexcept { slot = prev; }
+    ScopedPtr(const ScopedPtr&) = delete;
+    ScopedPtr& operator=(const ScopedPtr&) = delete;
+};
+
+struct WorkerFrame {
+    void* ctx = nullptr;
+    uintptr_t caller = 0;
+};
+thread_local WorkerFrame t_worker_stack[kStackMax]{};
+thread_local uint32_t t_worker_depth = 0;
+
+void on_worker_before_cb(gf::routines::villagerWorker::BeforeEvent& ev) {
+    const auto act = g_engine.on_worker_before(ev.ctx);
+    if (act == Engine::WorkerAction::Skip) {
+        ev.cancel();
+        return;
+    }
+    if (act == Engine::WorkerAction::Owned && t_worker_depth < kStackMax) {
+        t_worker_stack[t_worker_depth++] = WorkerFrame{ev.ctx, ev.caller()};
+    }
 }
 
-void next_adopt(void* ctx) { g_adoption_link.original<void (*)(void*)>()(ctx); }
+void on_worker_after_cb(gf::routines::villagerWorker::AfterEvent& ev) {
+    if (t_worker_depth == 0) return;
+    const WorkerFrame& top = t_worker_stack[t_worker_depth - 1];
+    if (top.ctx != ev.ctx || top.caller != ev.caller()) return;
+    --t_worker_depth;
+    // Always restore t_auth/keep_home even if a lower-priority before subscriber cancelled the call.
+    g_engine.on_worker_after(ev.ctx, true);
+}
 
-// ---- the links ----
-void hk_worker(void* ctx) { g_engine.on_worker(ctx); }
-void hk_decide(void* ctx, uint8_t phase) { g_engine.on_decide(ctx, phase); }
-void hk_set_state(void* ctx, uint8_t state) { g_engine.on_set_state(ctx, state); }
-bool hk_finish_state(void* ctx, uint8_t condition) { return g_engine.on_finish_state(ctx, condition); }
-bool hk_sleep_check(void* ctx) { return g_engine.on_sleep_check(ctx); }
-void hk_commands(void* ctx) { g_engine.on_commands(ctx); }
-void hk_adopt(void* ctx) { g_engine.on_adopt(ctx); }
+void on_decide_override_cb(gf::routines::decideTask::OverrideEvent& ev) {
+    ScopedPtr guard(t_decide_ev, &ev);
+    g_engine.on_decide(ev.ctx, ev.phase);
+}
+
+struct SetStateEntry {
+    void* ctx = nullptr;
+    uintptr_t caller = 0;
+    Engine::SetStateFrame frame{};
+};
+thread_local SetStateEntry t_set_state_stack[kStackMax]{};
+thread_local uint32_t t_set_state_depth = 0;
+
+void on_set_state_before_cb(gf::routines::setState::BeforeEvent& ev) {
+    const auto frame = g_engine.on_set_state_before(ev.ctx, ev.state);
+    if (frame.slot && frame.ctx == ev.ctx && t_set_state_depth < kStackMax) {
+        t_set_state_stack[t_set_state_depth++] = SetStateEntry{ev.ctx, ev.caller(), frame};
+    }
+}
+
+void on_set_state_after_cb(gf::routines::setState::AfterEvent& ev) {
+    if (t_set_state_depth == 0) return;
+    const SetStateEntry& top = t_set_state_stack[t_set_state_depth - 1];
+    if (top.ctx != ev.ctx || top.caller != ev.caller()) return;
+    const Engine::SetStateFrame frame = top.frame;
+    --t_set_state_depth;
+    if (!ev.cancelled()) g_engine.on_set_state_after(ev.ctx, ev.state, frame);
+}
+
+struct FinishEntry {
+    void* ctx = nullptr;
+    uintptr_t caller = 0;
+    Engine::FinishFrame frame{};
+};
+thread_local FinishEntry t_finish_stack[kStackMax]{};
+thread_local uint32_t t_finish_depth = 0;
+
+void on_finish_before_cb(gf::routines::finishState::BeforeEvent& ev) {
+    const auto frame = g_engine.on_finish_state_before(ev.ctx);
+    if (frame.watch && t_finish_depth < kStackMax) {
+        t_finish_stack[t_finish_depth++] = FinishEntry{ev.ctx, ev.caller(), frame};
+    }
+}
+
+void on_finish_after_cb(gf::routines::finishState::AfterEvent& ev) {
+    if (t_finish_depth == 0) return;
+    const FinishEntry& top = t_finish_stack[t_finish_depth - 1];
+    if (top.ctx != ev.ctx || top.caller != ev.caller()) return;
+    const Engine::FinishFrame frame = top.frame;
+    --t_finish_depth;
+    if (!ev.cancelled()) g_engine.on_finish_state_after(ev.ctx, ev.condition, frame);
+}
+
+void on_sleep_override_cb(gf::routines::sleepCheck::OverrideEvent& ev) {
+    ScopedPtr guard(t_sleep_ev, &ev);
+    const bool r = g_engine.on_sleep_check(ev.ctx);
+    ev.set_result(r);
+}
+
+struct CmdEntry {
+    void* ctx = nullptr;
+    uintptr_t caller = 0;
+    bool outer = false;
+};
+thread_local CmdEntry t_cmd_stack[kStackMax]{};
+thread_local uint32_t t_cmd_depth = 0;
+
+void on_commands_before_cb(gf::routines::processCommands::BeforeEvent& ev) {
+    const bool outer = g_engine.on_commands_before();
+    if (t_cmd_depth < kStackMax) {
+        t_cmd_stack[t_cmd_depth++] = CmdEntry{ev.ctx, ev.caller(), outer};
+    }
+}
+
+void on_commands_after_cb(gf::routines::processCommands::AfterEvent& ev) {
+    if (t_cmd_depth == 0) return;
+    const CmdEntry& top = t_cmd_stack[t_cmd_depth - 1];
+    if (top.ctx != ev.ctx || top.caller != ev.caller()) return;
+    const bool outer = top.outer;
+    --t_cmd_depth;
+    g_engine.on_commands_after(outer);
+}
+
+void on_adopt_after_cb(gf::routines::baseAdoption::AfterEvent& ev) {
+    if (!ev.cancelled()) g_engine.on_adopt_after(ev.ctx);
+}
+
 void ensure_keep_link();
 
-// Tick thread. The links of the six hooked functions, once; a failure is final.
+// Tick thread. The subscriptions of the six hooked functions, once; a failure is final.
 bool ensure_links() {
     if (g_linked) return true;
     ensure_keep_link();  // failure lowers only KEEP_HOME/PASSIVE, never the other holds
-    void* fns[kSymbols] = {};
-    fns[kWorker] = reinterpret_cast<void*>(&hk_worker);
-    fns[kDecide] = reinterpret_cast<void*>(&hk_decide);
-    fns[kSetState] = reinterpret_cast<void*>(&hk_set_state);
-    fns[kFinishState] = reinterpret_cast<void*>(&hk_finish_state);
-    fns[kSleepCheck] = reinterpret_cast<void*>(&hk_sleep_check);
-    fns[kCommands] = reinterpret_cast<void*>(&hk_commands);
-    // the worker last: until it is in, no context is authorized and the others only pass through
-    for (int i : {kDecide, kSetState, kFinishState, kSleepCheck, kCommands, kWorker}) {
-        if (g_link[i]) continue;
-        if (!g_link[i].install(g_api, g_owner, g_at[i], fns[i], kNames[i])) {
-            fail(std::string("the hook on ") + kNames[i] + " did not install (" + (g_link[i].error() ? g_link[i].error() : "?") + ")");
-            return false;
-        }
+    // Subscribe after before before on every paired hook (and keep villagerWorker last so no context is authorized
+    // before the inner hooks are in; failure unwinds locals in reverse order, unsubscribing before before after).
+    auto sub_decide = gf::routines::decideTask::override_fn(g_owner, &on_decide_override_cb, 0, 0, gf::routines::decideTask::kId);
+    auto sub_set_a = gf::routines::setState::after(g_owner, &on_set_state_after_cb, 0, 0, gf::routines::setState::kId);
+    auto sub_set_b = gf::routines::setState::before(g_owner, &on_set_state_before_cb, 0, 0, gf::routines::setState::kId);
+    auto sub_fin_a = gf::routines::finishState::after(g_owner, &on_finish_after_cb, 0, 0, gf::routines::finishState::kId);
+    auto sub_fin_b = gf::routines::finishState::before(g_owner, &on_finish_before_cb, 0, 0, gf::routines::finishState::kId);
+    auto sub_sleep = gf::routines::sleepCheck::override_fn(g_owner, &on_sleep_override_cb, 0, 0, gf::routines::sleepCheck::kId);
+    auto sub_cmd_a = gf::routines::processCommands::after(g_owner, &on_commands_after_cb, 0, 0, gf::routines::processCommands::kId);
+    auto sub_cmd_b = gf::routines::processCommands::before(g_owner, &on_commands_before_cb, 0, 0, gf::routines::processCommands::kId);
+    auto sub_wrk_a = gf::routines::villagerWorker::after(g_owner, &on_worker_after_cb, 0, 0, gf::routines::villagerWorker::kId);
+    auto sub_wrk_b = gf::routines::villagerWorker::before(g_owner, &on_worker_before_cb, 0, 0, gf::routines::villagerWorker::kId);
+    if (!sub_decide || !sub_set_a || !sub_set_b || !sub_fin_a || !sub_fin_b || !sub_sleep || !sub_cmd_a || !sub_cmd_b || !sub_wrk_a || !sub_wrk_b) {
+        fail("a routines hook did not install through kiln.gate.functions");
+        return false;
     }
+    sub_decide.detach();
+    sub_set_a.detach();
+    sub_set_b.detach();
+    sub_fin_a.detach();
+    sub_fin_b.detach();
+    sub_sleep.detach();
+    sub_cmd_a.detach();
+    sub_cmd_b.detach();
+    sub_wrk_a.detach();
+    sub_wrk_b.detach();
     g_linked = true;
     RT_I("the links on the villager worker, its chooser, SetState, FinishState, SleepCheck and ProcessCommands are in");
     return true;
@@ -210,8 +360,8 @@ bool check_layout(std::string* why) {
     if (!override_bit || override_bit > 0x80 || (override_bit & (override_bit - 1)))
         return *why = "the forced sleep window's flag is not one bit of a byte", false;
     l.sleep_override_bit = static_cast<uint8_t>(override_bit);
-    if (g_api->symbol(ks(kMarkWritten), &g_mark_written) != KILN_OK || !g_mark_written)
-        return *why = std::string("symbol ") + kMarkWritten + " is not resolved", false;
+    if (!gf::world::markWritten::is_resolved())
+        return *why = std::string("function ") + gf::world::markWritten::kId + " is not resolved", false;
     if (l.dyn_state >= kDynamicSize || l.dyn_previous >= kDynamicSize || l.dyn_decision >= kDynamicSize || l.dyn_state == l.dyn_decision ||
         l.dyn_state == l.dyn_previous)
         return *why = "the state, previous state and decision of DynamicActiveNpcState are not where a 136-byte record has them", false;
@@ -270,8 +420,7 @@ bool decide_keep_home(std::string* why, uint32_t* reason) {
     if (kiln_caps_held(g_caps, feature)) return *why = "held until its game test", false;
     if (!g_api->feature || !g_api->feature(feature)) return *why = "the villager's home is not found in the worker's context on this game build", false;
     *reason = KILN_CAP_REASON_FAULTED;
-    if (g_api->symbol(ks("routines/BaseAdoption"), &g_adoption) != KILN_OK || !g_adoption ||
-        !g_api->feature(ks("sig/routines/BaseAdoption")))
+    if (!gf::routines::baseAdoption::is_resolved() || !g_api->feature(ks("sig/routines/BaseAdoption")))
         return *why = "the base-adoption boundary or its ABI is not resolved", false;
     Layout& l = g_engine.layout;
     uint32_t saved = 0, tracker = 0;
@@ -295,9 +444,14 @@ bool decide_keep_home(std::string* why, uint32_t* reason) {
 
 // Install independently of routines.decisions: a changed adoption function drops only the home flags.
 void ensure_keep_link() {
-    if (!g_keep_off.empty() || g_adoption_link) return;
-    if (g_adoption_link.install(g_api, g_owner, g_adoption, reinterpret_cast<void*>(&hk_adopt), "routines/BaseAdoption")) return;
-    g_keep_off = "the hook on routines/BaseAdoption did not install";
+    if (!g_keep_off.empty() || g_adoption_linked) return;
+    auto sub = gf::routines::baseAdoption::after(g_owner, &on_adopt_after_cb, 0, 0, gf::routines::baseAdoption::kId);
+    if (sub) {
+        sub.detach();
+        g_adoption_linked = true;
+        return;
+    }
+    g_keep_off = "the hook on routines.baseAdoption did not install";
     g_engine.layout.ctx_saved = g_engine.layout.ctx_saved_tracker = 0;
     g_book.set_hold_flags(kHoldFlags & ~kKeepHomeFlags);
     RT_W("%s: routines.keep_home is off", g_keep_off.c_str());
@@ -625,14 +779,22 @@ bool decide(std::string* why, uint32_t* reason) {
     if (kiln_caps_held(g_caps, feature)) return *why = "held until its game test", false;  // the gate's own row says which checks
     *reason = KILN_CAP_REASON_SYMBOL_MISSING;
     if (!g_api->feature || !g_api->feature(feature)) return *why = "the villager worker's functions are not found on this game build", false;
+    const bool resolved[kSymbols] = {
+        gf::routines::villagerWorker::is_resolved(),
+        gf::routines::decideTask::is_resolved(),
+        gf::routines::setState::is_resolved(),
+        gf::routines::finishState::is_resolved(),
+        gf::routines::setDecision::is_resolved(),
+        gf::routines::sleepCheck::is_resolved(),
+        gf::routines::processCommands::is_resolved(),
+    };
     for (int i = 0; i < kSymbols; ++i) {
-        if (g_api->symbol(ks(kNames[i]), &g_at[i]) != KILN_OK || !g_at[i]) return *why = std::string("symbol ") + kNames[i] + " is not resolved", false;
+        if (!resolved[i]) return *why = std::string("function ") + kIds[i] + " is not resolved", false;
         // the function's code still takes the arguments the hooks pass (06b: one row per described symbol)
-        const std::string sig = std::string("sig/") + kNames[i];
-        if (!g_api->feature(ks(sig.c_str()))) return *why = sig + " is off: the function's code no longer fits its descriptor", false;
+        if (!g_api->feature(ks(kSigFeatures[i]))) return *why = std::string(kSigFeatures[i]) + " is off: the function's code no longer fits its descriptor", false;
     }
     *reason = KILN_CAP_REASON_SERVICE_MISSING;
-    if (!kiln::hooks_v2(g_api)) return *why = "kiln.hooks v2 is not here", false;
+    if (!gf::bound()) return *why = "kiln.gate.functions is not here", false;
     if (!W || !W->component || !W->find || !W->component_hash) return *why = "kiln.world is not here", false;
     if (!g_spawn || g_spawn->header.size < offsetof(KilnSpawnApi, entity_info) + sizeof(void*) || !g_spawn->entity_info)
         return *why = "kiln.spawn is not here to name a villager's template", false;
@@ -678,7 +840,7 @@ void KILN_CALL on_ready(void*) {
         return;
     }
     // a mod that unloads takes its routines with it, also when its managed side never says so
-    if (const KilnHooksApi* hooks = kiln::hooks_v2(g_api);
+    if (const auto* hooks = static_cast<const KilnHooksApi*>(g_api->service(ks(KILN_HOOKS_SERVICE), KILN_HOOKS_VERSION));
         hooks && hooks->header.size >= offsetof(KilnHooksApi, subscribe_owner_retiring) + sizeof(void*) && hooks->subscribe_owner_retiring)
         hooks->subscribe_owner_retiring(g_owner, &on_owner_retiring, nullptr, &h);
     g_off.clear();
@@ -692,6 +854,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (api->abi_version != KILN_ABI_VERSION || api->size < sizeof(KilnApi)) return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    gf::bind_from(api);
     g_gate_notes.init(api, owner);
     info->id = ks(KILN_ROUTINES_SERVICE);
     info->version = ks("1");

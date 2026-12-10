@@ -3,6 +3,7 @@
 #define KILN_RULES_HOST_TEST
 #include "rules.cpp"
 #include "flight.cpp"
+#include "fake_gf.h"
 #include "fake_game_types.h"
 #include "game_bits.h"
 
@@ -23,14 +24,39 @@ void tick() { ++ticks; }
 namespace {
 int failures = 0, entities = 0, flags = 0;
 void check(bool ok, const char* why) { std::printf("%s %s\n", ok ? "PASS" : "FAIL", why); failures += !ok; }
-uint32_t* entity(void* p, uint32_t* out) { ++entities; *out = *static_cast<uint32_t*>(p); return out; }
-bool actor_flag(void* p, uint8_t flag) { ++flags; return static_cast<bool*>(p)[flag]; }
+kiln_rules_test::GfHost g_gf;
+kiln::gate::functions::ScopedFake g_fake_entity, g_fake_actor, g_fake_mover;
+bool entity_faults = false, actor_faults = false;
+kiln::gate::functions::CallResult<void*> entity(void* p, void* out_raw) {
+    ++entities;
+    if (entity_faults) return {KILN_GF_ERR_FAULTED, nullptr};
+    auto* out = static_cast<uint32_t*>(out_raw);
+    *out = *static_cast<uint32_t*>(p);
+    return {KILN_OK, out};
+}
+kiln::gate::functions::CallResult<bool> actor_flag(const void* p, uint8_t flag) {
+    ++flags;
+    if (actor_faults) return {KILN_GF_ERR_FAULTED, false};
+    return {KILN_OK, static_cast<const bool*>(p)[flag]};
+}
 uint32_t session = KILN_SESSION_REMOTE, local = 3;
 KilnResult KILN_CALL client_state(KilnClientState* s) { s->local_player = local; s->session = session; return KILN_OK; }
-const void* KILN_CALL service(KilnStr, uint32_t) { return nullptr; }
+const void* KILN_CALL service(KilnStr n, uint32_t) {
+    return std::string_view(n.ptr, n.len) == KILN_GATE_FUNCTIONS_SERVICE ? g_gf.table() : nullptr;
+}
+bool feat_on = true;
 bool KILN_CALL feature(KilnStr) { return false; }
 bool KILN_CALL have_feature(KilnStr) { return true; }
-KilnResult KILN_CALL symbol(KilnStr, uintptr_t* out) { *out = 0x1000; return KILN_OK; }
+KilnResult KILN_CALL symbol(KilnStr n, uintptr_t* out) {
+    const std::string_view s(n.ptr, n.len);
+    if (s == "world/CurrentEntityId") *out = 0x1000;
+    else if (s == "combat/ActorStateTest") *out = 0x1100;
+    else if (s == "rules/LocoStateWrite") *out = 0x1200;
+    else if (s == "rules/FlightGravity") *out = 0x1300;
+    else if (s == "rules/FlightMover") *out = 0x1400;
+    else *out = 0x1500;
+    return KILN_OK;
+}
 KilnResult KILN_CALL constant(KilnStr name, int64_t* out) {
     const std::string n(name.ptr, name.len);
     *out = n == "rules/flight.locomotion" ? 0x10 : n == "rules/flight.spring_rows" ? 4 : 8;
@@ -39,15 +65,44 @@ KilnResult KILN_CALL constant(KilnStr name, int64_t* out) {
 
 // The game's BuildingFlying mover as far as the rows go: Locomotion from the iterator's slot, the row from the actor's
 // InSneakMode and Strafing flags (rules_sigdb_test.py checks this shape on both exes).
-bool mover_sneak = false, mover_strafe = false, mover_throws = false;
+bool mover_sneak = false, mover_strafe = false;
 float mover_row[4]{};
 uint8_t* mover_slot = nullptr;
 int mover_calls = 0;
-void game_mover(uint8_t* it) {
+void game_mover(void* it_raw) {
+    auto* it = static_cast<uint8_t*>(it_raw);
     ++mover_calls;
     mover_slot = *reinterpret_cast<uint8_t**>(it + 24);
     std::memcpy(mover_row, mover_slot + 4 + 16 * (int(mover_sneak) + 2 * int(mover_strafe)), sizeof mover_row);
-    if (mover_throws) throw 3;
+}
+void run_state(KilnRegisters& c) {
+    auto ev = kiln_rules_flight::StateTap::ModifyEvent::from_regs_(&c, 0);
+    kiln_rules_flight::state_body(ev);
+    ev.flush_(&c);
+}
+void run_grav(KilnRegisters& c) {
+    auto ev = kiln_rules_flight::FlightGravTap::ModifyEvent::from_regs_(&c, 0);
+    kiln_rules_flight::grav_body(ev);
+    ev.flush_(&c);
+}
+void set_xmm6(KilnRegisters& c, float v) { std::memcpy(c.xmm6.bytes, &v, sizeof v); }
+float get_xmm6(const KilnRegisters& c) {
+    float v = 0.0f;
+    std::memcpy(&v, c.xmm6.bytes, sizeof v);
+    return v;
+}
+void rebuild_gf() {
+    g_fake_entity.reset();
+    g_fake_actor.reset();
+    g_fake_mover.reset();
+    kiln_rules_flight::g_subs.state.reset();
+    kiln_rules_flight::g_subs.grav.reset();
+    kiln_rules_flight::g_subs.mover_before.reset();
+    kiln_rules_flight::g_subs.mover_after.reset();
+    g_gf.rebuild();
+    g_fake_entity = kiln::gate::functions::world::currentEntityId::set_fake(&entity);
+    g_fake_actor = kiln::gate::functions::combat::actorStateTest::set_fake(&actor_flag);
+    g_fake_mover = kiln::gate::functions::rules::flightMover::set_fake(&game_mover);
 }
 // Locomotion.springAccelerationConfig of the player body (1_Player): enabled, then velocityDefault, velocityCrouched,
 // strafingDefault, strafingCrouched (walk, run, sprint acceleration, braking deceleration)
@@ -67,33 +122,36 @@ int main() {
     // resolves them from kiln.types
     fake_types::use(fake_types::kOld);
     kiln_rules_bits::resolve(fake_types::types(), nullptr);
-    f::g_entity_of = &entity;
-    f::g_actor_state = &actor_flag;
+    g_gf.custom_resolve = [](std::string_view name, uintptr_t* out) {
+        return symbol(KilnStr{name.data(), name.size()}, out) == KILN_OK;
+    };
+    g_gf.custom_feature = [](std::string_view) { return feat_on; };
+    rebuild_gf();
     f::L.loco_actor = 16; f::L.loco_dynloco = 8; f::L.loco_state = 0x59; f::L.grav_actor = 16;
     f::L.mover_dynloco = 8; f::L.player_input = 16; f::L.input_mask = 0; f::L.mover_locomotion = 24; f::L.spring_rows = 4;
     alignas(16) uint8_t dyn[128]{};
     bool actor[64]{};
     void* frame[4] = {nullptr, dyn, actor, nullptr};
     uint32_t e = 3;
-    safetyhook::Context c{};
+    KilnRegisters c{};
     c.rbp = c.rsp = reinterpret_cast<uintptr_t>(frame); c.rsi = c.rdi = reinterpret_cast<uintptr_t>(&e);
     c.rax = flight_math::kFalling;
-    f::state_body(c);
+    run_state(c);
     check(entities == 0 && flags == 0, "no flight rules: no entity lookup, locks or actor tests");
     auto rule = kDefault; rule.flags = KILN_RULES_CHARACTER_FLIGHT;
     set_rule(e, &rule);
     e = 5000;
-    f::state_body(c);
+    run_state(c);
     check(flags == 0 && c.rax == flight_math::kFalling, "unrelated actors never read flags or acquire flight");
     e = 3;
-    f::state_body(c);
+    run_state(c);
     check(c.rax == flight_math::kBuildingFlying, "the rule's player takes off through the production hook");
-    c.xmm6.f32[0] = 9;
-    f::grav_body(c);
-    check(c.xmm6.f32[0] == 0, "only the authorized player's gravity is waived");
-    e = 4; c.xmm6.f32[0] = 9;
-    f::grav_body(c);
-    check(c.xmm6.f32[0] == 9, "another player's gravity stays intact");
+    set_xmm6(c, 9);
+    run_grav(c);
+    check(get_xmm6(c) == 0, "only the authorized player's gravity is waived");
+    e = 4; set_xmm6(c, 9);
+    run_grav(c);
+    check(get_xmm6(c) == 9, "another player's gravity stays intact");
     e = 3;
     uint64_t input[2] = {0, uint64_t{1} << 32};
     Spring spring;
@@ -124,12 +182,13 @@ int main() {
     // GitHub issue #25: in the game's sneak mode (or strafing) the mover took the crouched (strafing) row, whose sprint
     // acceleration and braking are -1: no steering at speed and none when braking. Kiln's flight steers with the default
     // row in every case, for the length of the call only.
-    f::h_mover.target = reinterpret_cast<void*>(&game_mover);
+    f::g_subs.mover_after = f::MoverFn::after(0, &f::hk_mover_after, 0, 0, "rules/FlightMover");
+    f::g_subs.mover_before = f::MoverFn::before(0, &f::hk_mover_before, 0, 0, "rules/FlightMover");
     auto* iter = reinterpret_cast<uint8_t*>(it);
     input[1] = uint64_t{1} << 55;
     for (int k = 0; k < 4; ++k) {
         mover_sneak = k & 1; mover_strafe = k & 2;
-        f::hk_mover(iter);
+        f::MoverFn::invoke_for_test(iter);
         check(mover_row[2] == 25 && mover_row[3] == 30 && reinterpret_cast<float*>(dyn)[1] == -flight_math::kClimb,
               k == 0 ? "flying: the mover steers with the default row and sneak sinks"
               : k == 1 ? "flying in the game's sneak mode: still the default row (sprint 25, braking 30), and sneak sinks"
@@ -138,44 +197,53 @@ int main() {
     }
     check(mover_slot != reinterpret_cast<uint8_t*>(&spring) && it[3] == &spring && spring.rows[1][2] == -1,
           "the mover saw Kiln's copy; the iterator's slot and the game's own rows are as they were");
-    mover_sneak = true; mover_throws = true;
-    bool threw = false;
-    try { f::hk_mover(iter); } catch (int) { threw = true; }
-    check(threw && it[3] == &spring, "a fault in the mover passes on, and the slot is put back");
-    mover_throws = false;
+    mover_sneak = true;
+    entity_faults = true;
+    const uint64_t faults_before = f::S.faults.load();
+    f::MoverFn::invoke_for_test(iter);
+    entity_faults = false;
+    check(it[3] == &spring && mover_slot == reinterpret_cast<uint8_t*>(&spring) && f::S.faults.load() == faults_before + 1,
+          "a fault resolving the entity leaves the iterator's slot untouched and counts");
     e = 4;  // a player without the rule, in a BuildingFlying state: the game's own rows
-    f::hk_mover(iter);
+    f::MoverFn::invoke_for_test(iter);
     check(mover_slot == reinterpret_cast<uint8_t*>(&spring) && mover_row[2] == -1, "a character Kiln does not fly keeps the game's rows");
     e = 3;
     void* spark[4] = {&e, dyn, nullptr, &spring};  // the building spark: no PlayerInput
-    f::hk_mover(reinterpret_cast<uint8_t*>(spark));
+    f::MoverFn::invoke_for_test(reinterpret_cast<uint8_t*>(spark));
     check(mover_slot == reinterpret_cast<uint8_t*>(&spring), "the building spark keeps the game's rows");
+    check(f::t_mover_depth == 0, "mover TLS stack returns to depth 0 across flying, faulted, and skipped calls");
+    {
+        const uint64_t fb = f::S.faults.load();
+        actor_faults = true;
+        check(!f::actor_flag(actor, 0) && f::S.faults.load() == fb + 1, "actorStateTest fault increments flight fault counter");
+        actor_faults = false;
+    }
     mover_sneak = false;
     input[1] = uint64_t{1} << 32;
     dyn[0x59] = flight_math::kBuildingFlying;
     input[1] = uint64_t{1} << 55;
     f::mover_pre(reinterpret_cast<uint8_t*>(it));
     actor[0] = true; c.rax = flight_math::kBuildingFlying;
-    f::state_body(c);
+    run_state(c);
     check(c.rax == flight_math::kWalking, "sinking while grounded lands through the production hook");
     actor[0] = false;
     dyn[0x59] = flight_math::kFalling; c.rax = flight_math::kFalling;
-    f::state_body(c); dyn[0x59] = flight_math::kBuildingFlying;
+    run_state(c); dyn[0x59] = flight_math::kBuildingFlying;
     set_rule(3, nullptr); c.rax = flight_math::kBuildingFlying;
-    f::state_body(c);
+    run_state(c);
     check(c.rax == flight_math::kFalling && !(kiln_rules_bridge::flags_seen() & KILN_RULES_CHARACTER_FLIGHT),
           "revoking the last flight rule falls without a wall-clock expiry and clears the fast hint");
     e = 5000; c.rax = flight_math::kBuildingFlying;
-    f::state_body(c);
+    run_state(c);
     check(c.rax == flight_math::kBuildingFlying, "a building spark is untouched");
     // an entity WITH the rule, in a BuildingFlying state Kiln did not start: left alone too, and not taken over
     e = 6; set_rule(6, &rule); dyn[0x59] = flight_math::kBuildingFlying; c.rax = flight_math::kBuildingFlying;
     actor[0] = true; input[1] = uint64_t{1} << 55; f::mover_pre(reinterpret_cast<uint8_t*>(it));  // grounded and sinking: Kiln's own flight would land
-    f::state_body(c);
+    run_state(c);
     check(c.rax == flight_math::kBuildingFlying && !f::flown_recently(6, dyn), "a flight Kiln did not start is not landed, ended or adopted, rule or not");
     set_rule(6, nullptr); actor[0] = false; e = 5000;
     set_rule(e, &rule); f::note_flying(e, dyn); set_rule(e, nullptr);
-    f::state_body(c);
+    run_state(c);
     check(c.rax == flight_math::kFalling, "a simulated character falls after revocation too");
     uint8_t other_dyn[128]{};
     check(!f::flown_recently(e, other_dyn), "a reused non-player id does not borrow an old object's flight ownership");
@@ -187,7 +255,7 @@ int main() {
     check(f::flown_recently(e, dyn) && f::flown_recently(3, dyn) && f::flight_possible(),
           "a world that starts leaves the flights of a running world Kiln's");
     dyn[0x59] = flight_math::kBuildingFlying; c.rax = flight_math::kBuildingFlying; set_rule(e, nullptr);
-    f::state_body(c);
+    run_state(c);
     check(c.rax == flight_math::kFalling, "and such a flight still ends when its rule goes");
     f::note_flying(e, dyn); f::note_flying(3, dyn);
     f::world(KILN_WORLD_STOPPING, KILN_WORLD_SERVER, 1, true);
@@ -221,36 +289,36 @@ int main() {
     {
         alignas(16) uint8_t moved[128]{}, again[128]{};
         e = 3; set_rule(3, &rule); actor[0] = false;
-        f::state_body(c); dyn[0x59] = static_cast<uint8_t>(c.rax);
+        run_state(c); dyn[0x59] = static_cast<uint8_t>(c.rax);
         std::memcpy(moved, dyn, sizeof moved); std::memset(dyn, 0, sizeof dyn);
         frame[1] = moved; it[1] = moved;
-        c.rax = flight_math::kBuildingFlying; f::state_body(c);
+        c.rax = flight_math::kBuildingFlying; run_state(c);
         check(c.rax == flight_math::kBuildingFlying && f::flown_recently(3, moved),
               "character flight goes on after a teleport moved the character's records");
         actor[0] = true; input[1] = uint64_t{1} << 55; f::mover_pre(reinterpret_cast<uint8_t*>(it));
-        c.rax = flight_math::kBuildingFlying; f::state_body(c);
+        c.rax = flight_math::kBuildingFlying; run_state(c);
         check(c.rax == flight_math::kWalking && !f::flown_recently(3, moved), "and it lands there as before (grounded, sinking)");
         moved[0x59] = flight_math::kFalling; actor[0] = false; input[1] = 0;
-        c.rax = flight_math::kFalling; f::state_body(c); moved[0x59] = static_cast<uint8_t>(c.rax);  // off again
+        c.rax = flight_math::kFalling; run_state(c); moved[0x59] = static_cast<uint8_t>(c.rax);  // off again
         std::memcpy(again, moved, sizeof again); std::memset(moved, 0, sizeof moved);
         frame[1] = again; it[1] = again;
-        set_rule(3, nullptr); c.rax = flight_math::kBuildingFlying; f::state_body(c);
+        set_rule(3, nullptr); c.rax = flight_math::kBuildingFlying; run_state(c);
         check(c.rax == flight_math::kFalling && !f::flown_recently(3, again), "a flight whose record moved ends with its rule: it falls");
         frame[1] = dyn; it[1] = dyn;
         f::reset(); dyn[0x59] = flight_math::kFalling; c.rax = flight_math::kFalling;
     }
 
-    KilnApi api{}; api.service = &service; api.feature = &feature;
+    KilnApi api{}; api.size = sizeof api; api.service = &service; api.feature = &feature;
     KilnClientApi client{}; client.state = &client_state;
     f::g_api = &api; f::g_client = &client;
     store(g_local, &rule); e = 3; c.rax = flight_math::kFalling; dyn[0x59] = flight_math::kFalling;
-    f::refresh(); f::state_body(c);
+    f::refresh(); run_state(c);
     check(c.rax == flight_math::kBuildingFlying, "a joined client's local player predicts its flight");
     const int ticks = kiln_rules_noclip::ticks;
     f::client_pre(nullptr, nullptr);
     check(kiln_rules_noclip::ticks == ticks + 1, "a joined client's tick ages NoClip's activity");
     session = KILN_SESSION_HOST; f::refresh(); c.rax = flight_math::kFalling;
-    f::state_body(c);
+    run_state(c);
     check(c.rax == flight_math::kFalling, "a host never regrants revoked server flight from stale local rules");
     const int host_ticks = kiln_rules_noclip::ticks;
     f::client_pre(nullptr, nullptr);
@@ -264,21 +332,26 @@ int main() {
     set_rule(e, &rule);
     kiln_rules_creative::test_idle = true;
     const auto before = entities;
-    f::state_body(c); f::grav_body(c); f::mover_pre(reinterpret_cast<uint8_t*>(it));
+    run_state(c); run_grav(c); f::mover_pre(reinterpret_cast<uint8_t*>(it));
     check(entities == before, "late Creative Mode leaves all three flight hooks idle before entity lookup");
     f::note_flying(e, dyn); dyn[0x59] = flight_math::kBuildingFlying; c.rax = flight_math::kBuildingFlying;
-    f::state_body(c);
+    run_state(c);
     check(c.rax == flight_math::kFalling, "late Creative Mode ends an existing Kiln flight before handing movement over");
     c.rax = flight_math::kBuildingFlying;
-    f::state_body(c);
+    run_state(c);
     check(c.rax == flight_math::kBuildingFlying, "after handing over, a third-party flight is left alone");
     kiln_rules_creative::test_idle = false;
     std::string off;
+    feat_on = false;
     check(f::install(&api, 0, off) == 0 && off.find("rules.flight") != std::string::npos,
           "a missing flight feature disables flight alone without changing other rule snapshots");
+    feat_on = true;
     api.feature = &have_feature; api.symbol = &symbol; api.constant = &constant;
-    kiln::test::fail_all = true;
-    check(f::install(&api, 0, off) == 0 && !f::h_state && !f::h_grav && !f::h_mover,
+    rebuild_gf();
+    g_gf.fail_all = true;
+    check(f::install(&api, 0, off) == 0 && !f::g_subs.state && !f::g_subs.grav && !f::g_subs.mover_before &&
+              !f::g_subs.mover_after,
           "a failed mover hook removes both state and gravity hooks too");
+    g_gf.fail_all = false;
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

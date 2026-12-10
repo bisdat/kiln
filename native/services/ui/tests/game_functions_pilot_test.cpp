@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "game_functions/ui.g.h"
+#include "kiln_hook.hpp"
 #include "services/game_functions_core.h"
 
 // Include real kiln.ui/game.cpp (namespace kui) using host window/hook stand-ins.

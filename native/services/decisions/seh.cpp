@@ -7,7 +7,7 @@
 // the game's registers as they were.
 #include <windows.h>
 
-#include "services/kiln_hooks.h"
+#include <cstdint>
 
 namespace kiln::decisions::seh {
 
@@ -16,23 +16,11 @@ bool counter(uintptr_t address, uint32_t* out) {
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-bool call(void (*body)(KilnRegisters& r), KilnRegisters& r, unsigned long* code) {
+bool call(void (*body)(void* ctx), void* ctx, unsigned long* code) {
     __try {
-        body(r);
+        body(ctx);
         return true;
     } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
-bool template_component(uintptr_t fn, uintptr_t world, uint32_t hash, uint32_t entity, const void** out) {
-    using Fn = const void* (*)(uintptr_t world, uint32_t hash, uint32_t entity);
-    *out = nullptr;
-    if (!fn) return false;
-    __try {
-        *out = reinterpret_cast<Fn>(fn)(world, hash, entity);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }

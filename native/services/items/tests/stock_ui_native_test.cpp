@@ -5,6 +5,7 @@
 // Since 0.2.0-dev.32.14: the option count's second shape (clients 27054636 on inline the count there), a mid hook at the
 // inlined count's join on fake registers and a fake row frame, and which shape resolve picks from the site's bytes.
 // No game, no client: what the game draws is the real-client check.
+#include "gf_test_shim.h"
 #include "../stations.cpp"
 #include "station_layout_fixture.h"
 #include <map>
@@ -87,7 +88,10 @@ KilnResult KILN_CALL report(KilnOwner,KilnStr feature,uint32_t,uint32_t reason,K
 KilnCapsApi caps = [] { KilnCapsApi t{}; t.header = {sizeof t, KILN_CAPS_VERSION}; t.report = &report; return t; }();
 const void* KILN_CALL service(KilnStr name,uint32_t) {
     const std::string s(name.ptr, name.len);
-    return s == KILN_HOOKS_SERVICE ? static_cast<const void*>(&hooks) : s == KILN_CAPS_SERVICE ? static_cast<const void*>(&caps) : nullptr;
+    return s == KILN_HOOKS_SERVICE ? static_cast<const void*>(&hooks)
+         : s == KILN_CAPS_SERVICE ? static_cast<const void*>(&caps)
+         : s == KILN_GATE_FUNCTIONS_SERVICE ? static_cast<const void*>(gf_test_shim::api())
+         : nullptr;
 }
 KilnResult KILN_CALL symbol(KilnStr name,uintptr_t* out) {
     const auto it = fixture::symbols.find(std::string(name.ptr, name.len));
@@ -117,6 +121,29 @@ int main() {
 #define CHECK(x) do {++checks;if(!(x)){++failed;std::printf("FAIL %d %s\n",__LINE__,#x);}}while(0)
     KilnApi api{}; api.size=sizeof api; api.service=&service; api.symbol=&symbol; api.constant=&constant; api.side=&side;
     g_api=&api; g_owner=10;
+    gf_test_shim::reset();
+    gf_test_shim::state().auto_resolve_fakes = false;
+    auto fk_avail = gf::stations::clientUiAvailableCount::set_fake([](uint32_t item, const void* view, const void* map) -> uint32_t {
+        return count_fn(item, view, map);
+    });
+    auto fk_fixed = gf::stations::clientUiFixedSlotsCount::set_fake([](uint32_t item, const void* view) -> uint32_t {
+        return fixed_fn(item, view);
+    });
+    auto sync_avail_gf = [&] {
+        auto get = [&](const char* k) -> uintptr_t { auto it = fixture::symbols.find(k); return it == fixture::symbols.end() ? 0 : it->second; };
+        gf_test_shim::set_addr(gf::stations::clientUiAvailableCount::kStableId, get("stations/client.UiAvailableCount"));
+        gf_test_shim::set_addr(gf::stations::clientUiFixedSlotsCount::kStableId, get("stations/client.UiFixedSlotsCount"));
+        gf_test_shim::set_tap_addr(gf::stations::clientCraftingMenuOption::kStableId,
+                                   gf::stations::clientCraftingMenuOption::tap_availableOptionRet::kTapIndex,
+                                   get("stations/client.AvailableOptionRet"));
+    };
+    auto resolve_avail = [&] { sync_avail_gf(); return avail_resolve(); };
+    gf_test_shim::state().on_subscribe_tap = [&](uint32_t func_id, uint32_t tap_index, const char*) -> KilnResult {
+        if (refuse_mid) return KILN_ERR_UNAVAILABLE;
+        KilnGameFuncTapInfo ti{}; ti.size = sizeof ti;
+        if (gf_test_shim::api()->tap_info(func_id, tap_index, &ti) == KILN_OK && ti.address) ++fixture::mid2_links[ti.address];
+        return KILN_OK;
+    };
     const auto fn = reinterpret_cast<uintptr_t>(&count_fn), fixed = reinterpret_cast<uintptr_t>(&fixed_fn);
     // the four sites: returns of calls to the count; JOIN is the inlined count's end (no call before it); OTHER another call
     const uintptr_t ROW1 = put_call(0x10, fn), ROW2 = put_call(0x30, fn), LIST = put_call(0x50, fn), OPTION = put_call(0x70, fn),
@@ -132,14 +159,14 @@ int main() {
     fixture::constants = consts;
     for (const auto& [missing, _] : all) {
         fixture::symbols = all; fixture::symbols.erase(missing); fixture::lowered.clear();
-        CHECK(!avail_resolve());
+        CHECK(!resolve_avail());
         CHECK(fixture::lowered.count("stations.stock_ui") && fixture::lowered["stations.stock_ui"] == KILN_CAP_REASON_SYMBOL_MISSING);
     }
     // a station screen or list site that is not the return of a call to the count: that site alone keeps the game's count
     // (the row lowered with the reason), the other sites stay on
     for (const char* site : {"stations/client.AvailableRowRet1", "stations/client.AvailableRowRet2", "stations/client.AvailableListRet"}) {
         fixture::symbols = all; fixture::symbols[site] = NOT_COUNT; fixture::lowered.clear();
-        CHECK(avail_resolve() && fixture::lowered["stations.stock_ui"] == KILN_CAP_REASON_SYMBOL_MISSING);
+        CHECK(resolve_avail() && fixture::lowered["stations.stock_ui"] == KILN_CAP_REASON_SYMBOL_MISSING);
         const std::string name = site;
         CHECK(g_avail_sites.row1 == (name == "stations/client.AvailableRowRet1" ? 0 : ROW1) &&
               g_avail_sites.row2 == (name == "stations/client.AvailableRowRet2" ? 0 : ROW2) &&
@@ -150,34 +177,34 @@ int main() {
     for (const char* site : {"stations/client.AvailableRowRet1", "stations/client.AvailableRowRet2", "stations/client.AvailableListRet"})
         fixture::symbols[site] = NOT_COUNT;
     fixture::symbols["stations/client.AvailableOptionRet"] = JOIN;
-    CHECK(!avail_resolve() && fixture::lowered["stations.stock_ui"] == KILN_CAP_REASON_SYMBOL_MISSING && !g_avail_option_at);
+    CHECK(!resolve_avail() && fixture::lowered["stations.stock_ui"] == KILN_CAP_REASON_SYMBOL_MISSING && !g_avail_option_at);
     // the inlined option count (27054636 on): it needs the menu's slot and flag; without them only the options keep the
     // game's count, with them the join is the mid hook's
     fixture::symbols = all; fixture::symbols["stations/client.AvailableOptionRet"] = JOIN;
     for (const char* missing : {"stations/client.option.menu_slot", "stations/client.menu.stock_flag"}) {
         fixture::constants = consts; fixture::constants.erase(missing); fixture::lowered.clear();
-        CHECK(avail_resolve() && fixture::lowered["stations.stock_ui"] == KILN_CAP_REASON_SYMBOL_MISSING && !g_avail_option_at &&
+        CHECK(resolve_avail() && fixture::lowered["stations.stock_ui"] == KILN_CAP_REASON_SYMBOL_MISSING && !g_avail_option_at &&
               g_avail_sites.option == 0 && g_avail_sites.row1 == ROW1 && g_avail_sites.row2 == ROW2 && g_avail_sites.list == LIST);
     }
     fixture::constants = consts; fixture::constants["stations/client.menu.stock_flag"] = 0x100; fixture::lowered.clear();
-    CHECK(avail_resolve() && fixture::lowered["stations.stock_ui"] == KILN_CAP_REASON_SYMBOL_MISSING && !g_avail_option_at);
+    CHECK(resolve_avail() && fixture::lowered["stations.stock_ui"] == KILN_CAP_REASON_SYMBOL_MISSING && !g_avail_option_at);
     fixture::constants = consts; fixture::lowered.clear();
-    CHECK(avail_resolve() && fixture::lowered.empty() && g_avail_option_at == JOIN && g_avail_sites.option == 0 &&
+    CHECK(resolve_avail() && fixture::lowered.empty() && g_avail_option_at == JOIN && g_avail_sites.option == 0 &&
           g_avail_option_slot == SLOT && g_avail_option_flag == FLAG && g_avail_sites.list == LIST);
     // the call's shape (26430625): the option's return filters by caller, nothing mid-function
     fixture::symbols = all; fixture::lowered.clear();
-    CHECK(avail_resolve() && fixture::lowered.empty() && g_avail_sites.option == OPTION && !g_avail_option_at);
+    CHECK(resolve_avail() && fixture::lowered.empty() && g_avail_sites.option == OPTION && !g_avail_option_at);
 
     // hooked at the first snapshot (a server's: item 7, 20 of it in the bag, the chests and the player's sources)
     const KilnStationStack rows[1] = {{7, 20}};
     CHECK(t_set_craft_stock(rows, 1) == KILN_OK);
     avail_hook_on_demand();
     CHECK(g_avail_hooked.load() && !g_avail_option_hooked.load() && fixture::mid2_links.empty());
-    if (!g_avail_hooked.load()) { std::printf("stock ui: the hook did not go in (%s)\n", h_avail.error() ? h_avail.error() : "?"); return 1; }
+    if (!g_avail_hooked.load()) { std::printf("stock ui: the hook did not go in\n"); return 1; }
     uint8_t view[16] = {}, map[16] = {};
     auto at = [&](uintptr_t ret, uint32_t item, uint32_t game, uint32_t fixed_n) {
         fixture::ret = ret; fixture::game = game; fixture::fixed = fixed_n; fixture::fixed_calls = 0;
-        return hk_avail(item, view, map);
+        return gf::stations::clientUiAvailableCount::invoke_for_test(item, view, map, ret).value;
     };
     // the crafting menu's list (#132): it adds the 3 in the view's fixed slots after this call, so 17 here shows 20
     CHECK(at(LIST, 7, 5, 3) == 17 && fixture::fixed_calls == 1 && fixture::last_item == 7 && fixture::last_view == view);
@@ -198,7 +225,7 @@ int main() {
     // ---- the inlined option count (clients 27054636, 27063612, 27093864) ----
     // resolve again on that shape: the next Pre adds the mid hook at the join; the count's hook stays
     fixture::symbols["stations/client.AvailableOptionRet"] = JOIN;
-    CHECK(avail_resolve() && g_avail_option_at == JOIN && g_avail_sites.option == 0);
+    CHECK(resolve_avail() && g_avail_option_at == JOIN && g_avail_sites.option == 0);
     refuse_mid = true; fixture::lowered.clear();
     avail_hook_on_demand();  // kiln.hooks refuses it: lowered, the other sites keep working, no second try
     CHECK(!g_avail_option_hooked.load() && g_avail_option_failed && fixture::lowered["stations.stock_ui"] == KILN_CAP_REASON_FAULTED &&
@@ -219,7 +246,7 @@ int main() {
         KilnRegisters r{};
         r.rbp = reinterpret_cast<uintptr_t>(frame); r.rsi = reinterpret_cast<uintptr_t>(record); r.rdi = game;
         r.rax = 0x1234; r.rbx = 0x5678;
-        hk_avail_option(r);
+        gf::stations::clientCraftingMenuOption::tap_availableOptionRet::trigger_for_test(r);
         CHECK(r.rax == 0x1234 && r.rbx == 0x5678 && r.rsi == reinterpret_cast<uintptr_t>(record));  // edi only
         return r.rdi;
     };
@@ -239,7 +266,8 @@ int main() {
 #ifdef _WIN32
     // Windows SEH only: the Linux fixture does not model faults from invalid addresses.
     // a fault (an unreadable frame): this site stands down alone, the next Pre lowers the row, the other sites go on
-    {KilnRegisters r{}; r.rbp = 0xdead000000000000ull; r.rdi = 5; fixture::lowered.clear(); hk_avail_option(r);
+    {KilnRegisters r{}; r.rbp = 0xdead000000000000ull; r.rdi = 5; fixture::lowered.clear();
+     gf::stations::clientCraftingMenuOption::tap_availableOptionRet::trigger_for_test(r);
      CHECK(r.rdi == 5 && g_avail_option_off.load());
      avail_hook_on_demand();
      CHECK(fixture::lowered["stations.stock_ui"] == KILN_CAP_REASON_FAULTED && option(7, 5, true) == 5 && at(ROW1, 7, 5, 3) == 20);
@@ -249,7 +277,7 @@ int main() {
 
     // ---- back on the call's shape: a production station's screen and the snapshot's end ----
     fixture::symbols["stations/client.AvailableOptionRet"] = OPTION;
-    CHECK(avail_resolve() && g_avail_sites.option == OPTION);
+    CHECK(resolve_avail() && g_avail_sites.option == OPTION);
     // a production station's screen (#132): its rows count only what their transfer buttons move, so the client names
     // every item with none there. The snapshot stays on (the "+1" / "+10" answers count only while it is), and no row of
     // any site is raised

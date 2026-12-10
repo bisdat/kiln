@@ -4,6 +4,7 @@
 // snapshot and asks, add_source's flags, source_stock's lock rows) against fake game memory: fake registers, a fake
 // InteractionLock, a fake transaction and PayMaterial. No game, no world: what the game draws and sends is the
 // real-game check.
+#include "gf_test_shim.h"
 #include "../stations.cpp"
 #include "station_layout_fixture.h"
 #include <cstdarg>
@@ -121,7 +122,10 @@ KilnResult KILN_CALL report(KilnOwner,KilnStr feature,uint32_t,uint32_t reason,K
 KilnCapsApi caps = [] { KilnCapsApi t{}; t.header = {sizeof t, KILN_CAPS_VERSION}; t.report = &report; return t; }();
 const void* KILN_CALL service(KilnStr name,uint32_t) {
     const std::string s(name.ptr, name.len);
-    return s == KILN_HOOKS_SERVICE ? static_cast<const void*>(&hooks) : s == KILN_CAPS_SERVICE ? static_cast<const void*>(&caps) : nullptr;
+    return s == KILN_HOOKS_SERVICE ? static_cast<const void*>(&hooks)
+         : s == KILN_CAPS_SERVICE ? static_cast<const void*>(&caps)
+         : s == KILN_GATE_FUNCTIONS_SERVICE ? static_cast<const void*>(gf_test_shim::api())
+         : nullptr;
 }
 uint32_t KILN_CALL side() { return KILN_SIDE_CLIENT; }  // a hosting client: its server world and its client world
 // review of 31.15: lock_resolve against a symbol table; `code` holds the three calls call_matches checks
@@ -160,9 +164,41 @@ int main() {
     auto logged=[&](const char* s) { for(const auto& l:logs) if(l.find(s)!=std::string::npos) return true; return false; };
     KilnApi api{}; api.size=sizeof api;api.session=&session;api.on_tick_thread=&tick_thread;api.singleton=&singleton;
     api.service=&service;api.side=&side; g_api=&api;
-    G.read=G.craft_ok=G.registered_ok=G.outputs_ok=true;G.pay=&pay;
-    E.get_component=&component;E.job_storage=&job_storage;H_FACTORY=99;
-    g_lock_feat=true;g_lock_row_feat=true;g_lock_current=&current_entity;  // as lock_resolve on a client with both prompt sites
+    gf_test_shim::reset();
+    gf_test_shim::state().auto_resolve_fakes = false;
+    auto fk_pay = gf::gems::payMaterial::set_fake([](void* o, void* t, uint32_t e, uint32_t it, uint32_t n) -> void* {
+        return pay(static_cast<PayOut*>(o), t, e, it, n);
+    });
+    auto fk_comp = gf::world::getComponent::set_fake([](void* o, void* w, uint32_t h, uint32_t e) -> void* {
+        return component(static_cast<PtrSize*>(o), reinterpret_cast<uintptr_t>(w), h, e);
+    });
+    auto fk_js = gf::items::jobStorage::set_fake([](void* j) -> void* { return job_storage(j); });
+    auto fk_cur = gf::world::currentEntityId::set_fake([](void* c, void* o) -> void* { return current_entity(c, static_cast<uint32_t*>(o)); });
+    auto sync_lock_gf = [&] {
+        auto get = [&](const char* k) -> uintptr_t { auto it = symbols.find(k); return it == symbols.end() ? 0 : it->second; };
+        gf_test_shim::set_tap_addr(gf::locks::evalLock::kStableId, gf::locks::evalLock::tap_lockCountRet::kTapIndex, get("locks/LockCountRet"));
+        gf_test_shim::set_tap_addr(gf::locks::interactionAttemptPay::kStableId, gf::locks::interactionAttemptPay::tap_lockPaid::kTapIndex, get("locks/LockPaid"));
+        gf_test_shim::set_addr(gf::gems::payMaterial::kStableId, get("gems/PayMaterial"));
+        gf_test_shim::set_addr(gf::world::currentEntityId::kStableId, get("world/CurrentEntityId"));
+        gf_test_shim::set_tap_addr(gf::locks::clientLockedPrompt::kStableId, gf::locks::clientLockedPrompt::tap_uiLockCountRet::kTapIndex, get("locks/client.UiLockCountRet"));
+        gf_test_shim::set_tap_addr(gf::locks::clientPromptDraw::kStableId, gf::locks::clientPromptDraw::tap_lockRowCount::kTapIndex, get("locks/client.LockRowCount"));
+    };
+    auto resolve_lock = [&] { sync_lock_gf(); lock_resolve(); };
+    gf_test_shim::set_addr(gf::items::jobStorage::kStableId, 0x1001);
+    gf_test_shim::state().on_subscribe_tap = [&](uint32_t func_id, uint32_t tap_index, const char*) -> KilnResult {
+        uintptr_t target = 0;
+        if (func_id == gf::locks::evalLock::kStableId) target = g_lock.count_ret;
+        else if (func_id == gf::locks::interactionAttemptPay::kStableId) target = g_lock.paid;
+        else if (func_id == gf::locks::clientLockedPrompt::kStableId) target = g_lock.ui_ret;
+        else if (func_id == gf::locks::clientPromptDraw::kStableId) target = g_lock.row;
+        if (target && target == mid2_refuse) return KILN_ERR_UNAVAILABLE;
+        { std::lock_guard lock(mid2_mu); ++mid2_links[target]; }
+        if (mid2_during) mid2_during(target);
+        return KILN_OK;
+    };
+    G.read=G.craft_ok=G.registered_ok=G.outputs_ok=true;
+    H_FACTORY=99;
+    g_lock_feat=true;g_lock_row_feat=true;  // as lock_resolve on a client with both prompt sites
     // the frame offsets lock_resolve captures per build (sigdb locks/paid.*, locks/client.ui_*, locks/client.row_*): client
     // 27054636 / server 27054986's, which moved every one of them (26430625: 0x58/0x60/0x230, 0x620/0x628, 0xd8/0xdc)
     g_lock_frame={0x50,0x58,0x1f0,0x6a0,0x6a8,0xd8,0xde};
@@ -210,7 +246,7 @@ int main() {
     auto eval=[&](uint32_t bag,uint8_t error=0) {
         KilnRegisters r{};r.rbp=reinterpret_cast<uintptr_t>(frame)+0x100;r.rsp=reinterpret_cast<uintptr_t>(stack);r.r14=reinterpret_cast<uintptr_t>(lock);
         uint8_t* out=frame+0x100-0x68;std::memset(out,0,12);out[0]=error;wr(out,8,bag);
-        logs.clear();lock_eval_impl(r);return rd<uint32_t>(out,8);
+        logs.clear();lock_eval_impl(gf::locks::evalLock::tap_lockCountRet::Event::from_regs_(&r,0));return rd<uint32_t>(out,8);
     };
     fixture::world_kind=0;fixture::current=PLAYER;
     CHECK(eval(0)==3 && logged("counts the linked sources: bag 0 + linked 3, needs 2"));  // the bag short: bag + opted-in links
@@ -246,10 +282,11 @@ int main() {
         static uint8_t ui[0x700]={};  // rbp+0x6a0: the prompt's count result (+0x6a8 the count), 27054636
         KilnRegisters r{};r.rbp=reinterpret_cast<uintptr_t>(ui);r.rdi=reinterpret_cast<uintptr_t>(lock);
         ui[0x6a0]=0;wr<uint32_t>(ui,0x6a8,1);wr<uint32_t>(ui,0x628,0x77);logs.clear();
-        hk_lock_ui(r);
+        hk_lock_ui(gf::locks::clientLockedPrompt::tap_uiLockCountRet::Event::from_regs_(&r,0));
         CHECK(rd<uint32_t>(ui,0x6a8)==4 && logs.empty());
         CHECK(rd<uint32_t>(ui,0x628)==0x77);  // 26430625's slot (another local on 27054636) untouched
-        snap[1]={PICK,0};t_set_lock_stock(1,snap,2);wr<uint32_t>(ui,0x6a8,1);hk_lock_ui(r);
+        snap[1]={PICK,0};t_set_lock_stock(1,snap,2);wr<uint32_t>(ui,0x6a8,1);
+        hk_lock_ui(gf::locks::clientLockedPrompt::tap_uiLockCountRet::Event::from_regs_(&r,0));
         CHECK(rd<uint32_t>(ui,0x6a8)==1);  // a row of 0: the links hold none
     }
     {   // the prompt's requirement line ("Required: Lockpick", the HUD, client only): the HUD's own count of the item in
@@ -259,7 +296,9 @@ int main() {
         wr(rec,0xd8,PICK);wr<uint16_t>(rec,0xde,2);wr<uint16_t>(rec,0xdc,0x99);  // +0xdc: 26430625's amount, another field here
         constexpr uint64_t HIGH=0xdead00000000ull;  // r8's upper half: left alone unless the count changes
         auto row=[&](uint32_t bag) {
-            KilnRegisters r{};r.r14=reinterpret_cast<uintptr_t>(rec);r.r8=HIGH|bag;hk_lock_row(r);return r.r8;
+            KilnRegisters r{};r.r14=reinterpret_cast<uintptr_t>(rec);r.r8=HIGH|bag;
+            auto ev=gf::locks::clientPromptDraw::tap_lockRowCount::ModifyEvent::from_regs_(&r,0);
+            hk_lock_row(ev);ev.flush_(&r);return r.r8;
         };
         snap[1]={PICK,3};CHECK(t_set_lock_stock(1,snap,2)==KILN_OK);logs.clear();
         CHECK(row(0)==3 && logged("the lock prompt's requirement line counts the linked sources: item 0x00000007, bag 0 + linked 3, needs 2"));
@@ -283,7 +322,7 @@ int main() {
         // the press and the locked prompt keep counting the links, and no capability row is lowered (on a hosted world the
         // same flag would have stood the server half's lock check and payment down for every player)
         KilnRegisters bad{};bad.r14=0x10;bad.r8=0;logs.clear();
-        hk_lock_row(bad);
+        { auto ev=gf::locks::clientPromptDraw::tap_lockRowCount::ModifyEvent::from_regs_(&bad,0); hk_lock_row(ev); ev.flush_(&bad); }
         CHECK(g_lock_row_off.load() && !g_lock_off.load() && !g_lock_fault_report.load() &&
               logged("the lock prompt's requirement line hook faulted") && logged("the line keeps the game's count"));
         CHECK(row(0)==(HIGH|0));  // the line: nothing counted
@@ -311,7 +350,7 @@ int main() {
         r.r14=reinterpret_cast<uintptr_t>(&guest);r.rsi=reinterpret_cast<uintptr_t>(lock);
         uint8_t* out=pstack+0x50;std::memset(out,0,12);out[0]=error;wr(out,8,bag_left);
         logs.clear();fixture::taken.clear();fixture::wrong_tx=false;
-        lock_paid_impl(r);return rd<uint32_t>(out,8);
+        lock_paid_impl(gf::locks::interactionAttemptPay::tap_lockPaid::Event::from_regs_(&r,0));return rd<uint32_t>(out,8);
     };
     auto reset=[&]{fixture::inventory={{PLAYER,{{PICK,0}}},{CRAFT,{{PICK,9}}},{LATE,{{PICK,2}}},{EARLY,{{PICK,1}}},{NINES,{{PICK,4},{NINE,6}}}};fixture::tx_view.clear();};
     // (a) the bag paid everything: nothing asked
@@ -367,7 +406,7 @@ int main() {
         KilnRegisters r{};r.rbp=reinterpret_cast<uintptr_t>(frame)+0x100;r.rsp=reinterpret_cast<uintptr_t>(stack);
         r.r14=0x10;  // an unreadable InteractionLock
         uint8_t* out=frame+0x100-0x68;std::memset(out,0,12);
-        hk_lock_eval(r);
+        hk_lock_eval(gf::locks::evalLock::tap_lockCountRet::Event::from_regs_(&r,0));
         CHECK(g_lock_off.load() && logged("the lock check's hook faulted"));
         g_registered.add(10,PLAYER,EARLY,false,true,{},0,true);
         lock_server_pre(400);
@@ -408,9 +447,10 @@ int main() {
         symbols = {{"locks/LockCountRet", C + 5}, {"locks/InventoryItemCount", count_fn}, {"locks/LockPaid", C + 0x15},
                    {"gems/PayMaterial", pay_fn}, {"world/CurrentEntityId", reinterpret_cast<uintptr_t>(&current_entity)},
                    {"locks/client.UiLockCountRet", C + 0x25}, {"locks/client.LockRowCount", 0x140bf73be}};
-        api.symbol = &symbol; api.feature = &feature; api.constant = &constant; E.component_map_find = &map_find;
+        api.symbol = &symbol; api.feature = &feature; api.constant = &constant;
+        gf_test_shim::set_addr(gf::items::componentMapFind::kStableId, 0x1002);
         lowered.clear(); logs.clear(); g_lock = {}; g_lock_frame = {};
-        lock_resolve();
+        resolve_lock();
         CHECK(g_lock_feat && g_lock_row_feat && g_lock.ui_ret == C + 0x25 && g_lock.row == 0x140bf73be && lowered.empty());
         // the frame offsets come from the build's captures, never compiled in (27054636's here)
         CHECK(g_lock_frame.paid_result == 0x50 && g_lock_frame.paid_left == 0x58 && g_lock_frame.paid_tx == 0x1f0 &&
@@ -421,24 +461,25 @@ int main() {
             const int64_t keep = constants[bad];
             constants[bad] = std::string(bad) == "locks/paid.tx" ? 0 : keep + 4;
             g_lock = {}; lowered.clear();
-            lock_resolve();
+            resolve_lock();
             CHECK(!g_lock_feat && lowered["items.lock_sources"] == KILN_CAP_REASON_SYMBOL_MISSING);
             constants[bad] = keep;
         }
         // the row's record offsets missing: only the line keeps the game's count
         constants.erase("locks/client.row_amount"); g_lock = {}; lowered.clear(); logs.clear();
-        lock_resolve();
+        resolve_lock();
         CHECK(g_lock_feat && !g_lock_row_feat && lowered.empty() && logged("or its record offsets"));
         constants["locks/client.row_amount"] = 0xde;
         symbols.erase("locks/client.LockRowCount"); g_lock = {};
-        lock_resolve();
+        resolve_lock();
         CHECK(g_lock_feat && !g_lock_row_feat && !g_lock.row && lowered.empty() &&
               logged("the lock prompt's requirement line keeps the game's count (the bag only): locks/client.LockRowCount or its "
                      "record offsets (locks/client.row_item, row_amount) did not resolve"));
         symbols.erase("locks/client.UiLockCountRet"); g_lock = {}; lowered.clear();
-        lock_resolve();  // the locked prompt's site stays required, as since 31.12
+        resolve_lock();  // the locked prompt's site stays required, as since 31.12
         CHECK(!g_lock_feat && !g_lock_row_feat && lowered["items.lock_sources"] == KILN_CAP_REASON_SYMBOL_MISSING);
-        api.symbol = nullptr; api.feature = nullptr; api.constant = nullptr; E.component_map_find = nullptr;
+        api.symbol = nullptr; api.feature = nullptr; api.constant = nullptr;
+        gf_test_shim::set_addr(gf::items::componentMapFind::kStableId, 0);
 
         g_lock = {0x140b0a97,0x140a536e,0x1402bc483,0x14093a2a0,0x1401b0d60,0x140bf73be};
         KilnStationStack on[1] = {{PICK,1}};

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder worldState (kiln.build's part: the build and terrain actions; its old members are noted per mod)
+// gate: raw-function reads non-function .rdata constant build/voxel.base_size via api->symbol
 // kiln.build: world edits the game itself saves and replicates (voxels through the engine's block writer and store
 // commit, props with the building helper's components). See native/core/abi/services/kiln_build.h for the contract and
 // docs/re/build.md for the evidence.
@@ -8,6 +9,8 @@
 #include <cstdio>
 
 #include "internal.h"
+#include "game_functions/build.g.h"
+#include "game_functions/content.g.h"
 #include "services/kiln_caps.h"
 #include "services/kiln_engine.h"
 #include "terrain_budget.h"
@@ -566,10 +569,12 @@ bool cst(const char* name, int64_t* out) { return g_api->constant(KilnStr{name, 
 bool feat(const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); }
 
 void resolve() {
-    uintptr_t a = 0;
+    namespace gf = kiln::gate::functions;
     if (feat("build.read")) {
         uintptr_t base = 0;
-        F.read = sym("build/VoxelGridRead", &fn.grid_read) && sym("build/VoxelGridReady", &fn.grid_ready) &&
+        fn.grid_read = gf::build::voxelGridRead::address();
+        fn.grid_ready = gf::build::voxelGridReady::address();
+        F.read = fn.grid_read != 0 && fn.grid_ready != 0 &&
                  sym("build/voxel.base_size", &base) && cst("build/grid.interface", &L.grid_iface) &&
                  cst("build/wrapper.world", &L.wrapper_world) && cst("build/voxel.level", &L.level) &&
                  cst("build/world.lock", &L.world_lock) && cst("build/world.initialized", &L.world_init) &&
@@ -586,18 +591,16 @@ void resolve() {
         }
         if (!F.read) set_detail("voxel layout unexpected; reads off");
     }
-    if (F.read && feat("build.write") && sym("build/VoxelWrite", &a)) {
+    if (F.read && feat("build.write") && gf::build::voxelWrite::is_resolved()) {
         int64_t wl = -1;
         cst("build/voxel.write_level", &wl);
         cst("build/store.layer", &L.store_layer);
         cst("build/store.lock", &L.store_lock);
-        fn.write = reinterpret_cast<Fns::WriteFn>(a);
         F.write = wl == L.level;
         if (!F.write) set_detail("the writer's level %lld differs from the grid's %lld; writes off", static_cast<long long>(wl),
                                  static_cast<long long>(L.level));
     }
-    if (feat("build.items") && sym("build/ItemFind", &a)) {
-        fn.item_find = reinterpret_cast<Fns::ItemFindFn>(a);
+    if (feat("build.items") && gf::content::itemRegistryFind::is_resolved()) {
         F.items = cst("build/item.material_ref", &L.item_material_ref) && cst("build/item.material_id", &L.item_material_id) &&
                   cst("build/item.placed_entity", &L.item_placed_entity) && L.item_material_id < 0x828 &&
                   L.item_placed_entity < 0x828;
@@ -610,8 +613,8 @@ void resolve() {
     // a d8 capture is one byte, and an answer bit must be a single bit for the mapping to mean anything
     if (feat("build.placement")) {
         const auto one_bit = [](int64_t v) { return v > 0 && v < 0x100 && (v & (v - 1)) == 0; };
-        F.placement = sym("build/NoBuildZoneQuery", &fn.no_build_query) &&
-                      sym("build/PlayableAreaContains", &fn.playable_contains) &&
+        F.placement = gf::build::noBuildZoneQuery::is_resolved() &&
+                      gf::build::playableAreaContains::is_resolved() &&
                       cst("build/nobuild.strict", &L.nobuild_strict) && cst("build/nobuild.lenient", &L.nobuild_lenient) &&
                       cst("build/cursor.no_build_kinds", &L.no_build_kinds) && one_bit(L.nobuild_strict) &&
                       one_bit(L.nobuild_lenient) && L.nobuild_strict != L.nobuild_lenient && L.no_build_kinds >= 0 &&
@@ -621,11 +624,10 @@ void resolve() {
         int64_t rs = 0;
         F.persist = cst("build/region.size", &rs) && rs == 0x30;
     }
-    if (sym("SpawnWrapper", &a)) fn.spawn = reinterpret_cast<Fns::SpawnWrapperFn>(a);
-    if (sym("GetEntityTransform", &a)) fn.get_transform = reinterpret_cast<Fns::GetTransformFn>(a);
 }
 
 void KILN_CALL on_ready(void*) {
+    if (!kiln::gate::functions::bound()) kiln::gate::functions::bind_from(g_api);
     g_spawn = static_cast<const KilnSpawnApi*>(g_api->service(kstr(KILN_SPAWN_SERVICE), 1));
     g_world = static_cast<const KilnWorldApi*>(g_api->service(kstr(KILN_WORLD_SERVICE), 1));
     g_gameplay = static_cast<const KilnGameplayApi*>(g_api->service(kstr(KILN_GAMEPLAY_SERVICE), 1));
@@ -651,6 +653,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (api->abi_version != KILN_ABI_VERSION || api->size < sizeof(KilnApi)) return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    kiln::gate::functions::bind_from(api);
     info->id = KilnStr{KILN_BUILD_SERVICE, sizeof(KILN_BUILD_SERVICE) - 1};
     info->version = KilnStr{"1", 1};
     info->on_ready = &on_ready;

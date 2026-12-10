@@ -5,6 +5,7 @@
 #define KILN_RULES_HOST_TEST
 #include "rules.cpp"
 #include "cursor.cpp"
+#include "fake_gf.h"
 #include "fake_game_types.h"
 #include "game_bits.h"
 
@@ -114,13 +115,19 @@ bool have_stored = true, have_late = true;
 // EMBER #12 (0.2.0-dev.32.2): rules/CursorFlagsOccupied at entry + 0x252, rules/CursorReported in the (fake) server
 // cursor program, and the constants that site needs
 constexpr size_t kOccupiedAt = 0x252, kReported = 0xa00;
+kiln_rules_test::GfHost g_gf;
+kiln::gate::functions::ScopedFake g_fake_find_item;
 KilnResult KILN_CALL symbol(KilnStr name, uintptr_t* out) {
     const std::string n(name.ptr, name.len);
     *out = n == "rules/CursorFlags" ? fn_at()
          : n == "rules/CursorFlagsStored" && have_stored ? fn_at() + kSiteAt
          : n == "rules/CursorFlagsOccupied" && have_late ? fn_at() + kOccupiedAt
-         : n == "rules/CursorReported" && have_late ? reinterpret_cast<uintptr_t>(image + kReported) : 0;
+         : n == "rules/CursorReported" && have_late ? reinterpret_cast<uintptr_t>(image + kReported)
+         : n == "content/ItemRegistryFind" ? 0x9000 : 0;
     return *out ? KILN_OK : KILN_ERR_NOT_FOUND;
+}
+const void* KILN_CALL service(KilnStr name, uint32_t) {
+    return std::string_view(name.ptr, name.len) == KILN_GATE_FUNCTIONS_SERVICE ? g_gf.table() : nullptr;
 }
 KilnResult KILN_CALL constant(KilnStr name, int64_t* out) {
     const std::string n(name.ptr, name.len);
@@ -129,15 +136,55 @@ KilnResult KILN_CALL constant(KilnStr name, int64_t* out) {
 }
 std::vector<uintptr_t> installed;
 void on_install(uintptr_t target) { installed.push_back(target); }
+void run_stored(const KilnRegisters& regs) {
+    kiln_rules_cursor::hk_stored(kiln_rules_cursor::StoredTap::Event::from_regs_(&regs, 0));
+}
+void run_occupied(const KilnRegisters& regs) {
+    kiln_rules_cursor::hk_occupied(kiln_rules_cursor::OccupiedTap::Event::from_regs_(&regs, 0));
+}
+void run_reported(const KilnRegisters& regs) {
+    kiln_rules_cursor::hk_reported(kiln_rules_cursor::ReportedTap::Event::from_regs_(&regs, 0));
+}
+void run_altar_capture(const KilnRegisters& regs) {
+    kiln_rules_cursor::hk_altar_capture(kiln_rules_cursor::CaptureTap::Event::from_regs_(&regs, 0));
+}
+void run_altar_final(const KilnRegisters& regs) {
+    kiln_rules_cursor::hk_altar_final(kiln_rules_cursor::FinalTap::Event::from_regs_(&regs, 0));
+}
+void run_altar_removal(const KilnRegisters& regs) {
+    kiln_rules_cursor::hk_altar_removal(kiln_rules_cursor::RemovalTap::Event::from_regs_(&regs, 0));
+}
+bool find_item_faults = false;
+void rebuild_gf() {
+    g_fake_find_item.reset();
+    kiln_rules_cursor::g_subs.stored.reset();
+    kiln_rules_cursor::g_subs.occupied.reset();
+    kiln_rules_cursor::g_subs.reported.reset();
+    kiln_rules_cursor::g_subs.altar_capture.reset();
+    kiln_rules_cursor::g_subs.altar_final.reset();
+    kiln_rules_cursor::g_subs.altar_removal.reset();
+    g_gf.rebuild();
+    g_fake_find_item = kiln::gate::functions::content::itemRegistryFind::set_fake(
+        [](uint32_t id, void* registry) -> kiln::gate::functions::CallResult<void*> {
+            if (find_item_faults) return {KILN_GF_ERR_FAULTED, nullptr};
+            return {KILN_OK, id == 42 && registry ? const_cast<uint8_t*>(removal_item) : nullptr};
+        });
+}
 }  // namespace
 
 int main() {
     KilnApi api{};
+    api.size = sizeof api;
+    api.service = &service;
     api.symbol = &symbol;
     api.constant = &constant;
     api.log = &log;
     g_api = &api;
-    kiln::test::on_install = &on_install;
+    g_gf.custom_resolve = [](std::string_view name, uintptr_t* out) {
+        return symbol(KilnStr{name.data(), name.size()}, out) == KILN_OK;
+    };
+    g_gf.on_install = &on_install;
+    rebuild_gf();
     build_image();
     const std::vector<uint8_t> entry = bytes_of(kEntry);
     const std::vector<uint8_t> bt_entry(entry.begin(), entry.begin() + kBtEntryBytes);
@@ -171,7 +218,7 @@ int main() {
     uint32_t entity = 7;
     uint32_t* program = &entity;
     void* cctx = &program;
-    safetyhook::Context c{};
+    KilnRegisters c{};
     uint32_t flags = 0;
     c.rbx = reinterpret_cast<uintptr_t>(&flags);
     c.rsi = reinterpret_cast<uintptr_t>(cctx);
@@ -188,34 +235,34 @@ int main() {
                          kNoPermission | (1u << 8) | 1u;
     rule = kDefault;
     flags = all;
-    hk_stored(c);
+    StoredTap::trigger_for_test(c);
     check(flags == all && cleared() == 0, "default rules: the game's flags stand");
     rule.flags = KILN_RULES_BUILD_OUTSIDE_BASES | KILN_RULES_IGNORE_ENEMIES;
-    hk_stored(c);
+    StoredTap::trigger_for_test(c);
     check(flags == (all & ~(kOutsideZone | kEnemies)) && cleared() == 1, "BuildOutsideBases and IgnoreEnemiesNearby clear their bits");
     rule.flags = KILN_RULES_IGNORE_NO_BUILD_ZONES | KILN_RULES_IGNORE_SHROUD | KILN_RULES_IGNORE_BASE_PERMISSIONS;
     rule.build_cost = 0.0f;
     flags = all;
-    hk_stored(c);
+    run_stored(c);
     check(flags == (1u | (1u << 8) | kOutsideZone | kEnemies),
           "no-build zones, the Shroud, base permissions and free building clear theirs; invalid transform and AreaOccupied stay");
     entity = 9;
     flags = all;
-    hk_stored(c);
+    run_stored(c);
     check(flags == all, "another player's cursor keeps its flags");
     entity = 7;
     flags = 0;
     const uint64_t before = cleared();
-    hk_stored(c);
+    run_stored(c);
     check(flags == 0 && cleared() == before, "nothing to clear: not counted");
     throws = true;
     flags = all;
-    hk_stored(c);
+    run_stored(c);
     check(flags == all && faults() == 1, "a fault reading the game's memory counts, and the game's flags stand");
     throws = false;
     c.rbx = 0;
     const int seen = lookups;
-    hk_stored(c);
+    run_stored(c);
     check(lookups == seen && faults() == 1, "no flags pointer: nothing read");
 
     // EMBER #12 (0.2.0-dev.32.2): too far, not enough free space, surface angle, terrain material and water.
@@ -224,18 +271,18 @@ int main() {
     rule.flags = KILN_RULES_IGNORE_TOO_FAR | KILN_RULES_IGNORE_TERRAIN_MATERIAL | KILN_RULES_IGNORE_WATER;
     const uint32_t more = all | kTooFar | kSurfaceNormal | kVoxelMaterial | kInWater | (1u << 15);
     flags = more;
-    hk_stored(c);
+    run_stored(c);
     check(flags == (more & ~(kTooFar | kVoxelMaterial | kInWater)), "too far, terrain material and water clear bits 3, 11 and 17");
     rule.flags = KILN_RULES_IGNORE_OCCUPIED | KILN_RULES_IGNORE_SURFACE_ANGLE;
     flags = more;
-    hk_stored(c);
+    run_stored(c);
     check(flags == (more & ~(kOccupied | kSurfaceNormal)), "not enough free space and surface angle clear bits 8 and 10");
     check(kOccupied == 1u << 8 && kSurfaceNormal == 1u << 10 && kTooFar == 1u << 3 && kVoxelMaterial == 1u << 11 && kInWater == 1u << 17,
           "the bits are keen::ecs::CursorFlag's (AreaOccupied 8, InvalidSurfaceNormal 10, CursorTooFarAway 3, "
           "InvalidCursorVoxelMaterial 11, CursorInsideWater 17)");
     rule.flags = 0;
     flags = more;
-    hk_stored(c);
+    run_stored(c);
     check(flags == more, "without those rules the five refusals stand");
 
     // Server 27054986 renumbered keen::ecs::CursorFlag (NoPermission split into NoPermissionItem 14 and
@@ -245,11 +292,11 @@ int main() {
     rule = kDefault;
     rule.flags = KILN_RULES_IGNORE_WATER;
     flags = (1u << 17) | (1u << 18);
-    hk_stored(c);
+    run_stored(c);
     check(flags == (1u << 17), "27054986: water clears CursorInsideWater (bit 18), not MaxTameAnimalCountReached (17)");
     rule.flags = KILN_RULES_IGNORE_BASE_PERMISSIONS;
     flags = (1u << 14) | (1u << 15) | (1u << 16);
-    hk_stored(c);
+    run_stored(c);
     check(flags == (1u << 16), "27054986: base permissions clear NoPermissionItem and NoPermissionMaterial, not DisableCursor");
     std::string gone;
     fake_types::use(fake_types::kOld);
@@ -259,7 +306,7 @@ int main() {
     kiln_rules_bits::resolve(nullptr, &gone);
     rule.flags = KILN_RULES_IGNORE_WATER | KILN_RULES_BUILD_OUTSIDE_BASES;
     flags = (1u << 17) | (1u << 1);
-    hk_stored(c);
+    run_stored(c);
     check(flags == ((1u << 17) | (1u << 1)) && gone.find("CursorFlag.CursorInsideWater") != std::string::npos,
           "without kiln.types no waiver clears anything, and the missing names are listed");
     fake_types::use(fake_types::kOld);
@@ -278,11 +325,11 @@ int main() {
     // rules/CursorFlagsOccupied: the collider's bit 8 again, with the same registers as the +0xfa site.
     rule.flags = KILN_RULES_IGNORE_OCCUPIED;
     flags = more;
-    hk_occupied(c);
+    OccupiedTap::trigger_for_test(c);
     check(flags == (more & ~kOccupied), "the occupied site clears bit 8 the collider query set");
     rule.flags = 0;
     flags = more;
-    hk_occupied(c);
+    run_occupied(c);
     check(flags == more, "... and nothing without the rule");
 
     // rules/CursorReported: rax the ServerCursor (flags at +0xc and +0x10), rbp + 0x520 the cursor context.
@@ -292,31 +339,31 @@ int main() {
     const uint32_t reported = 1u | kOccupied | kSurfaceNormal | (1u << 15) | kEnemies;
     auto set_words = [&](uint32_t v) { std::memcpy(cursor + 0xc, &v, 4); std::memcpy(cursor + 0x10, &v, 4); };
     auto word = [&](size_t at) { uint32_t v; std::memcpy(&v, cursor + at, 4); return v; };
-    safetyhook::Context r{};
+    KilnRegisters r{};
     r.rax = reinterpret_cast<uintptr_t>(cursor);
     r.rbp = reinterpret_cast<uintptr_t>(frame);
     rule.flags = KILN_RULES_IGNORE_OCCUPIED | KILN_RULES_IGNORE_SURFACE_ANGLE;
     set_words(reported);
     const uint64_t cleared_before = cleared();
-    hk_reported(r);
+    ReportedTap::trigger_for_test(r);
     check(word(0xc) == (reported & ~(kOccupied | kSurfaceNormal)) && word(0x10) == word(0xc),
           "the reported site clears the waived bits a player's game reported in both of ServerCursor's flag words");
     check(cleared() == cleared_before + 1, "... counted once for the two words");
     check(word(0xc) & 1u && word(0xc) & (1u << 15), "invalid transform and DisableCursor (never waived) stay");
     entity = 9;
     set_words(reported);
-    hk_reported(r);
+    run_reported(r);
     check(word(0xc) == reported && word(0x10) == reported, "another player's server cursor keeps them");
     entity = 7;
     throws = true;
     set_words(reported);
     const uint64_t faults_before = faults();
-    hk_reported(r);
+    run_reported(r);
     check(word(0xc) == reported && faults() == faults_before + 1, "a fault there counts, and the game's flags stand");
     throws = false;
     r.rax = 0;
     const int seen2 = lookups;
-    hk_reported(r);
+    run_reported(r);
     check(lookups == seen2, "no ServerCursor: nothing read");
 
     // Review #12: each new switch alone, with every unrelated bit set, at every site (both server words too).
@@ -332,20 +379,20 @@ int main() {
         rule = kDefault;
         rule.flags = switch_flag;
         flags = UINT32_MAX;
-        hk_stored(c);
+        run_stored(c);
         check(flags == expected, label + ": stored site clears only that bit");
         flags = UINT32_MAX;
-        hk_occupied(c);
+        run_occupied(c);
         check(flags == expected, label + ": collider site clears only that bit");
         set_words(UINT32_MAX);
-        hk_reported(r);
+        run_reported(r);
         check(word(0xc) == expected && word(0x10) == expected, label + ": reported site clears only that bit in both words");
         entity = 9;
         flags = UINT32_MAX;
-        hk_stored(c);
-        hk_occupied(c);
+        run_stored(c);
+        run_occupied(c);
         set_words(UINT32_MAX);
-        hk_reported(r);
+        run_reported(r);
         check(flags == UINT32_MAX && word(0xc) == UINT32_MAX && word(0x10) == UINT32_MAX,
               label + ": no rules for another player leaves every bit intact");
         entity = 7;
@@ -353,26 +400,29 @@ int main() {
     rule = kDefault;
     flags = UINT32_MAX;
     set_words(UINT32_MAX);
-    hk_stored(c);
-    hk_occupied(c);
-    hk_reported(r);
+    run_stored(c);
+    run_occupied(c);
+    run_reported(r);
     check(flags == UINT32_MAX && word(0xc) == UINT32_MAX && word(0x10) == UINT32_MAX,
           "default rules leave every bit intact at all sites, including vanilla reports");
 
     // A build without the later sites: only those are off, said so; rules/CursorFlagsStored is unaffected.
     installed.clear();
     have_late = false;
+    rebuild_gf();
     off.clear();
     late = install_late(&api, 1, true, true, off);
     check(late == 0 && installed.empty() && off.find("rules.cursor_occupied") != std::string::npos &&
           off.find("rules.cursor_reported") != std::string::npos, "no later sites on this build: off, naming both features");
     have_late = true;
+    rebuild_gf();
     off.clear();
     late = install_late(&api, 1, false, true, off);
     check(late == KILN_RULES_HOOK_CURSOR_REPORTED && off.find("rules.cursor_occupied") != std::string::npos,
           "a feature that did not resolve leaves only its own site off");
 
     installed.clear();
+    rebuild_gf();
     off.clear();
     late = install_late(&api, 1, true, false, off);
     check(late == KILN_RULES_HOOK_CURSOR_OCCUPIED && installed.size() == 1 &&
@@ -381,28 +431,32 @@ int main() {
     for (const auto [target, other, name] : {
              std::tuple{fn_at() + kOccupiedAt, KILN_RULES_HOOK_CURSOR_REPORTED, "rules/CursorFlagsOccupied"},
              std::tuple{reinterpret_cast<uintptr_t>(image + kReported), KILN_RULES_HOOK_CURSOR_OCCUPIED, "rules/CursorReported"}}) {
-        kiln::test::fail_target = target;
+        g_gf.fail_target = target;
         installed.clear();
         logs.clear();
         off.clear();
+        rebuild_gf();
         late = install_late(&api, 1, true, true, off);
         check(late == static_cast<uint32_t>(other) && installed.size() == 1 && !off.empty(),
               std::string(name) + " install refused: only that hook is off");
         check(logs.size() == 1 && logs[0].find(name) != std::string::npos,
               std::string(name) + " install refused: exactly one log names it");
     }
-    kiln::test::fail_target = 0;
+    g_gf.fail_target = 0;
 
     // When the site is not there (another build) or kiln.hooks refuses it: off, and said so; never the entry instead.
     installed.clear();
     have_stored = false;
+    rebuild_gf();
     check(!kiln_rules_cursor::install(&api, 1) && installed.empty(), "no rules/CursorFlagsStored on this build: no hook at all");
     have_stored = true;
-    kiln::test::fail_all = true;
+    g_gf.fail_all = true;
     logs.clear();
+    rebuild_gf();
     check(!kiln_rules_cursor::install(&api, 1) && installed.empty(), "a refused hook: off");
     check(!logs.empty() && logs.back().find("rules/CursorFlagsStored") != std::string::npos, "... with a kiln.log line naming the site");
-    kiln::test::fail_all = false;
+    g_gf.fail_all = false;
+    rebuild_gf();
     // Simulate the captured helper frame, the outer verdict, and the authority's merge of client-reported words.
     fake_types::use(fake_types::kNew);
     kiln_rules_bits::resolve(fake_types::types(), nullptr);
@@ -434,7 +488,7 @@ int main() {
     g_altar.cursor_main_return = 0x12345;
     put(helper_frame.data() + 0x158, g_altar.cursor_main_return);
 
-    safetyhook::Context capture_regs{}, final_regs{};
+    KilnRegisters capture_regs{}, final_regs{};
     capture_regs.rsi = final_regs.rsi = reinterpret_cast<uintptr_t>(access.data());
     capture_regs.r13 = final_regs.rdi = reinterpret_cast<uintptr_t>(query.data());
     capture_regs.rbp = reinterpret_cast<uintptr_t>(helper_frame.data());
@@ -446,13 +500,13 @@ int main() {
     uint32_t idle_flags = 0;
     capture_regs.rdi = final_regs.rbx = reinterpret_cast<uintptr_t>(&idle_flags);
     uint8_t idle_inhibitor = 1;
-    safetyhook::Context idle_removal{};
+    KilnRegisters idle_removal{};
     idle_removal.rdi = capture_regs.rsi;
     idle_removal.rsi = capture_regs.r13;
     idle_removal.rsp = reinterpret_cast<uintptr_t>(&idle_inhibitor);
-    hk_altar_capture(capture_regs);
-    hk_altar_final(final_regs);
-    hk_altar_removal(idle_removal);
+    run_altar_capture(capture_regs);
+    run_altar_final(final_regs);
+    run_altar_removal(idle_removal);
     check(lookups == idle_lookups, "idle altar hooks skip entity resolution");
     auto incomplete_types = *fake_types::types();
     incomplete_types.type_field = nullptr;
@@ -479,9 +533,9 @@ int main() {
         capture_regs.rdi = final_regs.rbx = reinterpret_cast<uintptr_t>(flags);
         put(helper_frame.data() + 0x50, bounds);
         *flags = verdict;
-        hk_altar_capture(capture_regs);
-        hk_stored(final_regs);
-        hk_altar_final(final_regs);
+        run_altar_capture(capture_regs);
+        run_stored(final_regs);
+        run_altar_final(final_regs);
     };
     const altar::Bounds inside{{0, 0, 0}, {9, 9, 9}}, spanning{{7, 0, 0}, {11, 9, 9}};
     auto* primary = reinterpret_cast<uint32_t*>(cursor + 0xc);
@@ -494,14 +548,14 @@ int main() {
     *secondary |= b.surface_normal;
     r.rsp = final_regs.rsp + 0x160;
     r.rbp = final_regs.rsi - g_cctx;
-    hk_reported(r);
+    run_reported(r);
     check(*primary == safe && (*secondary & b.surface_normal), "authority clears the reported bit only for its independently covered action");
     *primary |= b.surface_normal;
-    hk_reported(r);
+    run_reported(r);
     check(*primary & b.surface_normal, "the authority consumes the evaluation once");
     rule.flags = KILN_RULES_BUILD_OUTSIDE_BASES;
     eval(primary, spanning, relax);
-    hk_reported(r);
+    run_reported(r);
     check(*primary & b.outside_zone, "authority preserves the scoped outside denial even with a global outside waiver");
     eval(primary, inside, safe | relax | b.outside_zone);
     check(*primary == (safe | relax), "global outside waiver cannot make a vanilla-outside placement eligible for extra waivers");
@@ -537,10 +591,9 @@ int main() {
     g_altar.target_kind = 0x18;
     put(access.data() + 0x1b8, access.data());
     removal_item = item.data();
-    g_find_item = [](uint32_t id, const void* registry) { return id == 42 && registry ? removal_item : nullptr; };
     std::array<uint8_t, 0x68> removal_target{};
     std::array<uint8_t, 0x100> removal_stack{};
-    safetyhook::Context removal_regs{};
+    KilnRegisters removal_regs{};
     removal_regs.rsp = reinterpret_cast<uintptr_t>(removal_stack.data());
     removal_regs.rsi = reinterpret_cast<uintptr_t>(removal_target.data());
     removal_regs.rdi = reinterpret_cast<uintptr_t>(access.data());
@@ -550,27 +603,34 @@ int main() {
     removal_target[0x18] = 1;
     uint8_t& inhibited = removal_stack[0xe8];
     inhibited = 1;
-    hk_altar_removal(removal_regs);
+    run_altar_removal(removal_regs);
     check(inhibited == 1, "placement rules alone do not waive the removal inhibitor");
     rule.flags = KILN_RULES_IGNORE_ACTIVE_ALTAR_REMOVAL;
-    hk_altar_removal(removal_regs);
+    run_altar_removal(removal_regs);
     check(inhibited == 0, "active altar removal waiver clears the inhibitor on a matching voxel target");
     inhibited = 1;
     removal_target[0x18] = 0;
-    hk_altar_removal(removal_regs);
+    run_altar_removal(removal_regs);
     check(inhibited == 1, "removal waiver requires the matching item and target kinds");
     item[24] = 0;
     item[8] = 1;
     item[0] = 1;
-    hk_altar_removal(removal_regs);
+    run_altar_removal(removal_regs);
     check(inhibited == 1, "the removal inhibitor is kept for an altar-slot item");
     item[0] = 0;
     put(removal_target.data() + 0x20, std::array<int64_t, 3>{20, 2, 2});
-    hk_altar_removal(removal_regs);
+    run_altar_removal(removal_regs);
     check(inhibited == 1, "the removal inhibitor is kept beyond an active altar");
     put(removal_target.data() + 0x20, std::array<int64_t, 3>{2, 2, 2});
-    hk_altar_removal(removal_regs);
+    run_altar_removal(removal_regs);
     check(inhibited == 0, "active altar removal waiver clears the inhibitor on a matching prop target");
+    inhibited = 1;
+    find_item_faults = true;
+    const uint64_t removal_faults_before = g_faults.load();
+    run_altar_removal(removal_regs);
+    find_item_faults = false;
+    check(inhibited == 1 && g_faults.load() == removal_faults_before + 1,
+          "itemRegistryFind fault increments cursor faults and preserves removal inhibitor");
     g_altar_placement.store(false);
     fake_types::use(fake_types::kOld);
     std::printf("cursor hook: %d failure(s)\n", failures);

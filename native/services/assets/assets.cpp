@@ -13,6 +13,7 @@
 #include "blob_hash.h"
 #include "bootpack_internal.h"
 #include "contained.h"
+#include "game_functions/assets.g.h"
 #include "kiln_boot_collector.hpp"
 #include "cooktrust.h"
 #include "nlohmann/json.hpp"
@@ -1105,6 +1106,7 @@ const KilnAssetsVfxApi kVfxTable = {
 // core hook we do not own, so the dump is reachable through C# and through the table's dump() for the models worker.
 
 void KILN_CALL on_ready(void*) {
+    if (!kiln::gate::functions::bound()) kiln::gate::functions::bind_from(g_api);
     // the asset registry's Gate kind (DESIGN 6.1): before any manifest loads, so its layers name their owners from the start
     gate_register_assets_kind();
     set_mod_generations(&mod_generation);  // a service's layers for a mod take that mod's generation (two stacks)
@@ -1188,6 +1190,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (api->abi_version != KILN_ABI_VERSION || api->size < sizeof(KilnApi)) return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_self = owner;
+    kiln::gate::functions::bind_from(api);
     if (!catalog_start())
         LOGW("assets: blob catalog off: native owner cleanup is unavailable (a revoked owner's registrations stay until revert_owner)");
     info->id = KilnStr{KILN_ASSETS_SERVICE, sizeof(KILN_ASSETS_SERVICE) - 1};

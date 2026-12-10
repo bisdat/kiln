@@ -1,20 +1,13 @@
 // SPDX-License-Identifier: MIT
 // gate: binder frame (kiln.world: the Gate's frame back-end and frame kind; component reads, tracked writes, CAS, programs and wraps are its engine side: gate_frame.h)
-// Structured-exception guards around calls into consumer callbacks and game code. Each frame holds no C++ object
-// with a destructor, as __try requires.
+// Structured-exception guards around calls into consumer callbacks and raw memory reads/writes. Cataloged game
+// function invocations are SEH-guarded inside kiln.gate.functions. Each frame holds no C++ object with a destructor,
+// as __try requires.
 #include <windows.h>
 
 #include "wraps.h"
 
 namespace kw {
-
-void runner_scope(uintptr_t* slot, uintptr_t record, void (*body)(void*), void* context) {
-    const uintptr_t outer = *slot;
-    *slot = record;
-    __try { body(context); }
-    __finally { *slot = outer; }
-}
-
 
 bool seh_each(KilnProgramEachFn fn, KilnProgramCtx* ctx, uint64_t* iter, KilnEntity e, void* user,
               unsigned long* code) {
@@ -56,74 +49,6 @@ bool seh_call(void (*fn)(void*), void* ctx, unsigned long* code) {
     }
 }
 
-bool seh_register_program(RegisterProgramFn f, uintptr_t world, const EngineDesc* d, bool* ok, unsigned long* code) {
-    __try {
-        *ok = f(world, d, false);
-        return true;
-    } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
-bool seh_iter_begin(void* ctx, void* iter, uint32_t size, unsigned long* code) {
-    __try {
-        fn.iter_begin(ctx, iter, size);
-        return true;
-    } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
-bool seh_iter_next(void* ctx, void* iter, uint32_t size, bool* more, unsigned long* code) {
-    __try {
-        *more = fn.iter_next(ctx, iter, size);
-        return true;
-    } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
-bool seh_get_component(uintptr_t world, uint32_t hash, uint32_t entity, Slice* out) {
-    __try {
-        fn.get_component(out, world, hash, entity);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        out->ptr = nullptr;
-        out->size = 0;
-        return false;
-    }
-}
-
-bool seh_get_template_component(uintptr_t world, uint32_t hash, uint32_t entity, const void** out) {
-    __try {
-        *out = fn.get_template_component(world, hash, entity);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        *out = nullptr;
-        return false;
-    }
-}
-
-bool seh_get_transform(uintptr_t world, uint32_t entity, const void** out) {
-    __try {
-        *out = fn.get_transform(world, entity);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        *out = nullptr;
-        return false;
-    }
-}
-
-bool seh_queue_push(void* cb, void* buf, uint8_t kind, uint32_t size, uint32_t entity, void** out) {
-    __try {
-        *out = fn.queue_push(cb, buf, kind, size, entity);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        *out = nullptr;
-        return false;
-    }
-}
-
 bool seh_read_u64(uintptr_t address, uint64_t* out) {
     __try {
         *out = *reinterpret_cast<const volatile uint64_t*>(address);
@@ -159,37 +84,6 @@ bool seh_cas_ptr(uintptr_t address, uintptr_t expected, uintptr_t desired, uintp
 }
 
 // ---- tracked writes (writes.cpp) ----
-bool seh_read_other(Slice* out, void* storage, void* accessor, uint32_t entity, unsigned long* code) {
-    __try {
-        fn.read_other(out, storage, accessor, entity);
-        return true;
-    } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
-        out->ptr = nullptr;
-        out->size = 0;
-        return false;
-    }
-}
-
-bool seh_write_other(Slice* out, void* storage, ProgramCtx* ctx, uint64_t accessor, uint32_t entity, unsigned long* code) {
-    __try {
-        fn.write_other(out, storage, fn.job_tracker(ctx->job), accessor, entity, fn.job_write_flag(ctx));
-        return true;
-    } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
-        out->ptr = nullptr;
-        out->size = 0;
-        return false;
-    }
-}
-
-bool seh_attr_changed(void (*f)(void*, void*), void* component, void* registry, unsigned long* code) {
-    __try {
-        f(component, registry);
-        return true;
-    } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
 bool seh_write_change(KilnWorldChangeFn f, uint32_t entity, void* data, uint32_t size, void* user, bool* accepted,
                       unsigned long* code) {
     __try {

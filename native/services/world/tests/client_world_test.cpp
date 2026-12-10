@@ -4,12 +4,14 @@
 // world (kind 2) and the prediction storage (kind 1, which runs the client world's table), each with its own name maps
 // and overlapping entity ids, a second client world after the first stopped, and slices on several threads while the
 // main thread binds, unbinds and stops a world. No game, no Windows.
+#include "services/game_functions_core.h"
 #include "../programs.cpp"
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <thread>
 
 #include "nlohmann/json.hpp"
@@ -22,7 +24,6 @@ static_assert(offsetof(KilnWorldApi, register_program_world) == 496 && offsetof(
 namespace kw {
 const KilnApi* g_api;
 KilnOwner g_owner = 1;
-Fns fn;
 Layout L;
 Features F;
 std::atomic<uintptr_t> g_world{0};
@@ -102,34 +103,11 @@ bool seh_call(void (*f)(void*), void* c, unsigned long* code) {
     f(c);
     return true;
 }
-bool seh_register_program(RegisterProgramFn, uintptr_t world, const EngineDesc* d, bool* ok, unsigned long* code) {
-    ++engine_calls;
-    auto* count = reinterpret_cast<uint16_t*>(world + L.programs_count);
-    const std::string name(d->name.s, d->name.n);
-    if (name == engine_fault_name) return *code = 0xC0000005, false;
-    if (name == engine_double_name) ++*count;
-    if (*count >= L.programs_max) return *ok = false, true;
-    const uintptr_t entry = world + L.programs_table + static_cast<uintptr_t>(*count) * L.programs_stride;
-    std::memcpy(reinterpret_cast<void*>(entry), &d, 8);
-    const uint16_t id = static_cast<uint16_t>(*count + 1);
-    std::memcpy(reinterpret_cast<void*>(entry + L.entry_id), &id, 2);
-    std::memcpy(reinterpret_cast<void*>(entry + L.entry_flags), &d->flags, 4);
-    ++*count;
-    return *ok = true, true;
-}
-bool seh_iter_begin(void* ctx, void* iter, uint32_t size, unsigned long*) {
-    fn.iter_begin(ctx, iter, size);
-    return true;
-}
-bool seh_iter_next(void* ctx, void* iter, uint32_t size, bool* more, unsigned long*) {
-    *more = fn.iter_next(ctx, iter, size);
-    return true;
-}
+std::unique_ptr<kiln::gate::GameFunctionsCore> g_gf;
 bool seh_read_u64(uintptr_t address, uint64_t* value) {
     std::memcpy(value, reinterpret_cast<void*>(address), 8);
     return true;
 }
-bool seh_queue_push(void*, void*, uint8_t, uint32_t, uint32_t, void**) { return false; }
 const void* fail_copy_from = nullptr;  // the fake guard answers a fault for a read of this address
 bool seh_copy(void* to, const void* from, size_t size) {
     if (from && from == fail_copy_from) return false;
@@ -366,22 +344,60 @@ int main(int argc, char** argv) {
     L.job_tpl_count = 0x10, L.job_read_count = 0x20, L.job_write_count = 0x22, L.job_singletons = 0x28,
     L.singletons_count = 0, L.job_other_tpl_count = 0x30, L.job_other_count = 0x31, L.job_events_in_count = 0x38,
     L.job_events_out_count = 0x40, L.job_entity_count = 0x60;
-    fn.register_all = 0x1000;
-    fn.iter_begin = [](void* ctx, void*, uint32_t) { static_cast<ProgramCtx*>(ctx)->index = 0; };
-    fn.iter_next = [](void* c, void*, uint32_t) {
+    namespace gf = kiln::gate::functions;
+    kiln::gate::GameFunctionsEnv env{};
+    env.side = KILN_SIDE_CLIENT;
+    env.resolve_symbol = [](void*, std::string_view, uintptr_t* out) -> bool {
+        *out = 0x1000;
+        return true;
+    };
+    env.install_entry_hook = [](void*, uint32_t, uintptr_t, uint32_t, uint32_t, bool, KilnTypedFn, void*,
+                                KilnHandle* out) -> KilnResult {
+        *out = 1;
+        return KILN_OK;
+    };
+    g_gf = std::make_unique<kiln::gate::GameFunctionsCore>(env);
+    gf::bind(g_gf->table());
+    KilnHandle reg_fh = 0;
+    g_gf->set_fake(
+        gf::world::registerProgram::kStableId,
+        [](KilnCallFrame* frame, void*) -> KilnResult {
+            ++engine_calls;
+            const auto world = static_cast<uintptr_t>(frame->gpr[0]);
+            const auto* d = reinterpret_cast<const EngineDesc*>(frame->gpr[1]);
+            auto* count = reinterpret_cast<uint16_t*>(world + L.programs_count);
+            const std::string name(d->name.s, d->name.n);
+            if (name == engine_fault_name) return KILN_GF_ERR_FAULTED;
+            if (name == engine_double_name) ++*count;
+            if (*count >= L.programs_max) {
+                frame->rax = 0;
+                return KILN_OK;
+            }
+            const uintptr_t entry = world + L.programs_table + static_cast<uintptr_t>(*count) * L.programs_stride;
+            std::memcpy(reinterpret_cast<void*>(entry), &d, 8);
+            const uint16_t id = static_cast<uint16_t>(*count + 1);
+            std::memcpy(reinterpret_cast<void*>(entry + L.entry_id), &id, 2);
+            std::memcpy(reinterpret_cast<void*>(entry + L.entry_flags), &d->flags, 4);
+            ++*count;
+            frame->rax = 1;
+            return KILN_OK;
+        },
+        nullptr, &reg_fh);
+    auto f_ib = gf::world::iterBegin::set_fake([](void* ctx, void*, uint32_t) { static_cast<ProgramCtx*>(ctx)->index = 0; });
+    auto f_in = gf::world::iterNext::set_fake([](void* c, void*, uint32_t) -> bool {
         auto* ctx = static_cast<ProgramCtx*>(c);
         uint64_t n = 0;
         std::memcpy(&n, ctx->job + 0x60, 8);
         if (ctx->index >= n) return false;
         ++ctx->index;
         return true;
-    };
-    fn.current_entity = [](void* c, uint32_t* out) {
+    });
+    auto f_ce = gf::world::currentEntityId::set_fake([](void* c, void* out) -> void* {
         auto* ctx = static_cast<ProgramCtx*>(c);
         auto* job = reinterpret_cast<Job*>(ctx->job);  // bytes is Job's first member
-        *out = job->ids[ctx->index - 1];
+        *static_cast<uint32_t*>(out) = job->ids[ctx->index - 1];
         return out;
-    };
+    });
     check(programs_init(), "the RegisterAllPrograms link installs (the existing hook, no new one)");
 
     // ---- off: a dedicated server, and a client before the row's inputs ----
@@ -1016,7 +1032,7 @@ int main(int argc, char** argv) {
     std::atomic<int> marks{0};
     static std::atomic<int>* g_marks = nullptr;
     g_marks = &marks;
-    fn.mark_written = [](void*, void*, void*, void*, uint16_t, uint8_t) { g_marks->fetch_add(1); };
+    auto f_mark = gf::world::markWritten::set_fake([](void*, void*, void*, void*, uint16_t, uint8_t) { g_marks->fetch_add(1); });
     KilnHandle hl = 0;
     auto late_each = [](KilnProgramCtx* c, uint64_t* it, KilnEntity, void* user) {
         auto& l = *static_cast<Late*>(user);
@@ -1056,7 +1072,7 @@ int main(int argc, char** argv) {
     check(!g_latched.load() && log_count("its world began to stop while a slice of it ran") >= 1,
           "no latch: the call left at its next entity, inside the stop's wait");
     check(log_count("off until the game restarts") == off_lines, "no 'off until the game restarts' line without the latch");
-    fn.mark_written = nullptr;
+    f_mark.reset();
 
     // (2) the gate tells which world a slice belongs to: after world N stopped and N+1 registered, a job of N (its storage)
     // is refused and counted; N+1's own slices and the prediction storage's run, a second prediction storage is refused

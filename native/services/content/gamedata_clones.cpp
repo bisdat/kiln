@@ -49,6 +49,7 @@
 #include <unordered_set>
 
 #include "gamedata.h"
+#include "game_functions/gamedata.g.h"
 #include "registry_entries.h"
 #include "resource_read.h"
 #include "services/kiln_capacity.h"
@@ -186,8 +187,8 @@ void changed() {
     else after_changes();
 }
 
-using RegisterFn = uintptr_t(__fastcall*)(uintptr_t holder, const void* data, const uint8_t* guid, uint8_t force);
-RegisterFn g_register = nullptr;
+namespace gf = kiln::gate::functions;
+
 int64_t g_storage = 0, g_tarr = 0, g_tcap = 0, g_tcount = 0;
 bool g_templates = false;
 KilnOwner g_defs_owner = 0;
@@ -229,8 +230,7 @@ void journal_touch(KilnOwner owner, const uint8_t guid[16], const Def* now, bool
     }
 }
 
-using GetBuffFn = uintptr_t(__fastcall*)(uint32_t id, uintptr_t registry);
-GetBuffFn g_get_buff = nullptr;  // optional (gamedata/GetBuffType): the game's own lookup, for the self-check
+bool g_can_get_buff = false;     // optional (gamedata/GetBuffType): the game's own lookup, for the self-check
 int64_t g_buff_slot_sig = -1;    // gamedata/buffreg.collection when the sigdb has it (checked against the scan)
 
 bool valid_name(const std::string& n) {
@@ -250,19 +250,13 @@ std::string mod_of_label(const std::string& label) {
 }
 
 uintptr_t call_register(uintptr_t holder, const void* data, const uint8_t* guid) {
-    __try {
-        return g_register(holder, data, guid, 0);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
+    const auto r = gf::gamedata::registerTemplateInfo::call(g_owner, reinterpret_cast<void*>(holder), data, guid, 0);
+    return r.ok() ? reinterpret_cast<uintptr_t>(r.value) : 0u;
 }
 
 uintptr_t call_get_buff(uint32_t id, uintptr_t reg) {
-    __try {
-        return g_get_buff(id, reg);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 1;
-    }
+    const auto r = gf::gamedata::getBuffType::call(g_owner, id, reinterpret_cast<void*>(reg));
+    return r.ok() ? reinterpret_cast<uintptr_t>(r.value) : 1u;
 }
 
 // A GUID derived from another one (the loca tags of a clone): stable, v4-shaped, never a game GUID by chance.
@@ -1841,7 +1835,7 @@ bool buff_world(uintptr_t world, std::string* err) {
 // The line is written for the first clone of a world, when `say` (the last of a batch), and for every clone it does
 // not find; at thousands of clones a line each would bury the log, so the others count in the world's probes.
 void probe_buff(Def& d, uintptr_t world, bool say = false) {
-    if (!g_get_buff || d.probed.count(world)) return;
+    if (!g_can_get_buff || d.probed.count(world)) return;
     for (BuffWorld& w : BM.worlds)
         if (w.world == world) {
             d.probed.insert(world);
@@ -2330,18 +2324,16 @@ void KILN_CALL on_client_pre(const KilnTickInfo* tick, void*) {
 }  // namespace
 
 void clones_boot() {
+    if (!gf::bound() && g_api) gf::bind_from(g_api);
     g_defs_owner = g_api->owner_create(KilnStr{"gamedata:definitions", 20});
     set_owner_label(g_defs_owner, "gamedata definitions");
-    uintptr_t fn = 0;
     g_templates = g_api->feature(KilnStr{"gamedata.template_clones", 24}) &&
-                  g_api->symbol(KilnStr{"gamedata/RegisterTemplateInfo", 29}, &fn) == KILN_OK && fn &&
+                  gf::gamedata::registerTemplateInfo::is_resolved() &&
                   g_api->constant(KilnStr{"world.storage", 13}, &g_storage) == KILN_OK &&
                   g_api->constant(KilnStr{"gamedata/tmpl.array", 19}, &g_tarr) == KILN_OK &&
                   g_api->constant(KilnStr{"gamedata/tarr.cap", 17}, &g_tcap) == KILN_OK &&
                   g_api->constant(KilnStr{"gamedata/tarr.count", 19}, &g_tcount) == KILN_OK;
-    g_register = reinterpret_cast<RegisterFn>(fn);
-    uintptr_t gb = 0;
-    if (g_api->symbol(KilnStr{"gamedata/GetBuffType", 20}, &gb) == KILN_OK && gb) g_get_buff = reinterpret_cast<GetBuffFn>(gb);
+    g_can_get_buff = gf::gamedata::getBuffType::is_resolved();
     int64_t slot = -1;
     if (g_api->constant(KilnStr{"gamedata/buffreg.collection", 27}, &slot) == KILN_OK) g_buff_slot_sig = slot;
     if (g_api->side() == KILN_SIDE_CLIENT) {
@@ -2358,7 +2350,7 @@ void clones_boot() {
     }
     pending_replay();  // freeze prior-process requests now; admit once the host supplies loaded mods
     LOGI("gamedata: template clones %s; sequence, perk and buff clones on (the game's buff lookup %s)",
-         g_templates ? "on" : "OFF (gamedata.template_clones not resolved)", g_get_buff ? "resolved for the self-check" : "not resolved");
+         g_templates ? "on" : "OFF (gamedata.template_clones not resolved)", g_can_get_buff ? "resolved for the self-check" : "not resolved");
 }
 
 // Every definition, in turns of about 10 ms of the store lock: a game thread that needs it (a drop table the game loads) waits one turn
@@ -2912,7 +2904,7 @@ KilnResult define_buff_result(KilnOwner owner, const std::string& json, uint32_t
                 if (d->state == "registered") {
                     // the game's own lookup must find the record in this world
                     bool asked = false, found = false;
-                    if (g_get_buff)
+                    if (g_can_get_buff)
                         for (const BuffWorld& x : BM.worlds)
                             if (x.world == w) asked = true, found = call_get_buff(bid, x.registry) == d->data;
                     if (asked && !found)
@@ -3198,7 +3190,7 @@ gjson clones_status() {
     }
     if (!BM.why.empty()) b["why"] = BM.why;
     return gjson{{"buffCopy", b}, {"buffLookups", lookups}, {"perkMaps", g_perk_maps.size()}, {"texts", !g_texts_absent.load()},
-                 {"gameBuffLookup", g_get_buff != nullptr}};
+                 {"gameBuffLookup", g_can_get_buff}};
 }
 
 // Every definition, for the content sync (the section's "add" list on the client).

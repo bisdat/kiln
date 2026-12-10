@@ -32,12 +32,14 @@
 #include <new>
 #include <vector>
 
-#include "kiln_hook.hpp"
+#include "game_functions/repl.g.h"
 #include "repl.h"
 #include "services/kiln_hooks.h"
 #include "wire.h"
 
 namespace repl {
+
+namespace gf = kiln::gate::functions;
 
 std::atomic<bool> g_measure{false};
 std::atomic<uint64_t> g_observer_allocs{0};
@@ -78,14 +80,19 @@ std::atomic<bool> g_counting{false};     // some owner holds the stats (the hook
 
 // ---- the hooks ----
 Guard g_cb_guard{"stats-callback"}, g_wr_guard{"stats-writer"}, g_ack_guard{"stats-ack"}, g_reset_guard{"stats-reset"};
-kiln::RawHook h_cb, h_wr, h_ack, h_reset;
+struct StatsSubs {
+    gf::Subscription cb;
+    gf::Subscription wr_before;
+    gf::Subscription wr_after;
+    gf::Subscription ack;
+    gf::Subscription reset;
+};
+StatsSubs& stats_subs() {
+    static auto* s = new StatsSubs;
+    return *s;
+}
 bool g_send_hooked = false;  // tick thread: SendCallback and EntityWriter (the stats and the watches)
 bool g_tick_hooked = false;  // tick thread: AckReceive and EcsReset (the stats only)
-
-using CallbackFn = void (*)(CbPair* pair);
-using WriterFn = uint64_t (*)(WriterOut* out, uint8_t* args);
-using AckFn = void (*)(uintptr_t world, uint64_t machine, const Slice* msg, uint64_t pred);
-using ResetFn = void (*)(uintptr_t world, uint64_t machine, const Slice* ids, uint64_t pred);
 
 // SendCallback
 struct CbCall {
@@ -115,9 +122,9 @@ void cb_after(void* p) {
         add(s.cb_cycles, __rdtsc() - t0);
     }
 }
-void d_cb(CbPair* pair) {
-    CbCall c{pair};
-    detour(g_cb_guard, &c, nullptr, &cb_after, h_cb.original<CallbackFn>(), pair);
+void on_cb_after(gf::repl::sendCallback::AfterEvent& ev) {
+    CbCall c{static_cast<CbPair*>(ev.pair)};
+    observe(g_cb_guard, &cb_after, &c);
 }
 
 // EntityWriter
@@ -131,6 +138,17 @@ struct WrCall {
     int32_t machine;
     uint8_t pred;
 };
+struct WrFrame {
+    void* out = nullptr;
+    void* args = nullptr;
+    WrCall call{};
+};
+struct WrStack {
+    static constexpr size_t kMax = 8;
+    WrFrame frames[kMax]{};
+    size_t depth = 0;
+};
+thread_local WrStack t_wr{};
 void wr_before(void* p) {
     const uint64_t t0 = tsc();
     auto* c = static_cast<WrCall*>(p);
@@ -162,11 +180,25 @@ void wr_after(void* p) {
         add(s.wr_cycles, c->cycles + (__rdtsc() - t0));
     }
 }
-uint64_t d_wr(WriterOut* out, uint8_t* args) {
-    WrCall c{out, args, 0, 0, 0, 0, -1, 0};
-    const uint64_t r = detour(g_wr_guard, &c, &wr_before, &wr_after, h_wr.original<WriterFn>(), out, args);
+void on_wr_before(gf::repl::entityWriter::BeforeEvent& ev) {
+    if (t_wr.depth >= WrStack::kMax) return;
+    WrFrame& f = t_wr.frames[t_wr.depth++];
+    f.out = ev.out;
+    f.args = ev.args;
+    f.call = WrCall{static_cast<WriterOut*>(ev.out), static_cast<uint8_t*>(ev.args), 0, 0, 0, 0, -1, 0};
+    observe(g_wr_guard, &wr_before, &f.call);
+}
+void on_wr_after(gf::repl::entityWriter::AfterEvent& ev) {
+    if (t_wr.depth == 0) return;
+    const WrFrame& top = t_wr.frames[t_wr.depth - 1];
+    if (top.out != ev.out || top.args != ev.args) return;
+    WrCall call = top.call;
+    --t_wr.depth;
+    if (!ev.cancelled()) {
+        call.result = ev.result();
+        observe(g_wr_guard, &wr_after, &call);
+    }
     watch_writer_done();  // outside the guard: no watch reservation outlives the writer call
-    return r;
 }
 
 // AckReceive, EcsReset (tick thread)
@@ -186,31 +218,13 @@ void tick_before(void* p) {
         add(g_tick_cycles, __rdtsc() - t0);
     }
 }
-void d_ack(uintptr_t world, uint64_t machine, const Slice* msg, uint64_t pred) {
-    TickCall c{machine, pred, false};
-    detour(g_ack_guard, &c, &tick_before, nullptr, h_ack.original<AckFn>(), world, machine, msg, pred);
+void on_ack_before(gf::repl::ackReceive::BeforeEvent& ev) {
+    TickCall c{ev.machine, ev.pred, false};
+    observe(g_ack_guard, &tick_before, &c);
 }
-void d_reset(uintptr_t world, uint64_t machine, const Slice* ids, uint64_t pred) {
-    TickCall c{machine, pred, true};
-    detour(g_reset_guard, &c, &tick_before, nullptr, h_reset.original<ResetFn>(), world, machine, ids, pred);
-}
-
-struct One {
-    kiln::RawHook* h;
-    uintptr_t target;
-    void* fn;
-    const char* label;
-};
-
-// Installs a group of hooks, all or none.
-bool install_all(const One* all, size_t n, const char* what) {
-    for (size_t i = 0; i < n; ++i)
-        if (!all[i].h->install(g_api, g_owner, all[i].target, all[i].fn, all[i].label)) {
-            logf(KILN_LOG_WARN, "repl: %s hooks not installed (%s: %s)", what, all[i].label, all[i].h->error() ? all[i].h->error() : "?");
-            for (size_t k = 0; k < n; ++k) all[k].h->revoke();
-            return false;
-        }
-    return true;
+void on_reset_before(gf::repl::ecsReset::BeforeEvent& ev) {
+    TickCall c{ev.machine, ev.pred, true};
+    observe(g_reset_guard, &tick_before, &c);
 }
 
 }  // namespace
@@ -226,34 +240,50 @@ bool stats_apply_hooks() {
     }
     g_counting.store(counting, std::memory_order_relaxed);
     const bool want_send = counting || watch_active() || track_active(), want_tick = counting;
+    auto& subs = stats_subs();
     if (want_send != g_send_hooked) {
         if (want_send) {
-            const One send[] = {
-                {&h_cb, F.send_callback, reinterpret_cast<void*>(&d_cb), "repl/stats SendCallback"},
-                {&h_wr, F.entity_writer, reinterpret_cast<void*>(&d_wr), "repl/stats EntityWriter"},
-            };
-            g_send_hooked = install_all(send, std::size(send), "send");
-            if (g_send_hooked)
+            subs.cb = gf::repl::sendCallback::after(g_owner, &on_cb_after, 0, 0, "repl/stats SendCallback");
+            subs.wr_after = subs.cb.ok() ? gf::repl::entityWriter::after(g_owner, &on_wr_after, 0, 0, "repl/stats EntityWriter after")
+                                         : gf::Subscription{};
+            subs.wr_before = subs.wr_after.ok() ? gf::repl::entityWriter::before(g_owner, &on_wr_before, 0, 0, "repl/stats EntityWriter")
+                                                : gf::Subscription{};
+            g_send_hooked = subs.cb.ok() && subs.wr_before.ok() && subs.wr_after.ok();
+            if (!g_send_hooked) {
+                const KilnResult rc = !subs.cb.ok() ? subs.cb.status() : !subs.wr_after.ok() ? subs.wr_after.status() : subs.wr_before.status();
+                logf(KILN_LOG_WARN, "repl: send hooks not installed (rc %d)", static_cast<int>(rc));
+                subs.wr_before.reset();
+                subs.wr_after.reset();
+                subs.cb.reset();
+            } else {
                 logf(KILN_LOG_INFO, "repl: send hooks installed (send callback, entity writer) for %s",
                      counting ? "the stats" : watch_active() ? "a watch" : "sidecar tracking");
+            }
         } else {
-            h_cb.revoke();
-            h_wr.revoke();
+            subs.wr_before.reset();
+            subs.wr_after.reset();
+            subs.cb.reset();
             g_send_hooked = false;
             logf(KILN_LOG_INFO, "repl: send hooks removed (no stats, no watch)");
         }
     }
     if (want_tick != g_tick_hooked) {
         if (want_tick) {
-            const One tick[] = {
-                {&h_ack, F.ack_receive, reinterpret_cast<void*>(&d_ack), "repl/stats AckReceive"},
-                {&h_reset, F.ecs_reset, reinterpret_cast<void*>(&d_reset), "repl/stats EcsReset"},
-            };
-            g_tick_hooked = install_all(tick, std::size(tick), "ack");
-            if (g_tick_hooked) logf(KILN_LOG_INFO, "repl: ack hooks installed (ack, reset)");
+            subs.ack = gf::repl::ackReceive::before(g_owner, &on_ack_before, 0, 0, "repl/stats AckReceive");
+            subs.reset = subs.ack.ok() ? gf::repl::ecsReset::before(g_owner, &on_reset_before, 0, 0, "repl/stats EcsReset")
+                                       : gf::Subscription{};
+            g_tick_hooked = subs.ack.ok() && subs.reset.ok();
+            if (!g_tick_hooked) {
+                const KilnResult rc = !subs.ack.ok() ? subs.ack.status() : subs.reset.status();
+                logf(KILN_LOG_WARN, "repl: ack hooks not installed (rc %d)", static_cast<int>(rc));
+                subs.ack.reset();
+                subs.reset.reset();
+            } else {
+                logf(KILN_LOG_INFO, "repl: ack hooks installed (ack, reset)");
+            }
         } else {
-            h_ack.revoke();
-            h_reset.revoke();
+            subs.ack.reset();
+            subs.reset.reset();
             g_tick_hooked = false;
             logf(KILN_LOG_INFO, "repl: ack hooks removed (no owner holds the stats)");
         }

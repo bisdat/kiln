@@ -13,11 +13,13 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
 
 #include "../popups.cpp"
+#include "services/game_functions_core.h"
 
 namespace kui {
 const KilnApi* g_api = nullptr;
@@ -52,7 +54,7 @@ struct Panel {
 static Panel g_panels[6];
 alignas(16) static uint8_t g_system[0x800];  // the UI system: GameUiFrame gets system + 0x10
 static int g_begin_calls = 0;
-static uintptr_t fake_begin(uintptr_t frame, void*, void*, void*) {
+static void* fake_begin(void* frame, void*, void*, void*) {
     ++g_begin_calls;
     return frame;
 }
@@ -64,10 +66,14 @@ static void set_rect(Panel& p, float x, float y, float w, float h) {
 }
 static uintptr_t sys10() { return reinterpret_cast<uintptr_t>(g_system) + 0x10; }
 
-// ---- the fake KilnApi (sigdb) ----
+// ---- the fake KilnApi + GameFunctionsCore ----
 static std::set<std::string> g_features;
 static std::map<std::string, uintptr_t> g_symbols;
 static std::map<std::string, int64_t> g_constants;
+static bool g_fail_hooks = false;
+static std::unique_ptr<kiln::gate::GameFunctionsCore> g_gf_core;
+static kiln::gate::functions::ScopedFake g_begin_fake;
+
 static std::string str(KilnStr s) { return std::string(s.ptr, s.len); }
 static bool KILN_CALL api_feature(KilnStr n) { return g_features.count(str(n)) > 0; }
 static KilnResult KILN_CALL api_symbol(KilnStr n, uintptr_t* out) {
@@ -82,6 +88,44 @@ static KilnResult KILN_CALL api_constant(KilnStr n, int64_t* out) {
     *out = it->second;
     return KILN_OK;
 }
+static const void* KILN_CALL api_service(KilnStr name, uint32_t) {
+    if (str(name) == KILN_GATE_FUNCTIONS_SERVICE && g_gf_core) return g_gf_core->table();
+    return nullptr;
+}
+static void rebuild_gf() {
+    g_begin_fake.reset();
+    kiln::gate::functions::bind(nullptr);
+    kiln::gate::GameFunctionsEnv env{};
+    env.side = KILN_SIDE_CLIENT;
+    env.image_base = 0x140000000ull;
+    env.image_size = 0x10000000ull;
+    env.resolve_symbol = [](void*, std::string_view name, uintptr_t* out) -> bool {
+        auto it = g_symbols.find(std::string(name));
+        if (it == g_symbols.end() || !it->second) return false;
+        *out = it->second;
+        return true;
+    };
+    env.feature_on = [](void*, std::string_view cap) -> bool {
+        return g_features.count(std::string(cap)) > 0;
+    };
+    env.owner_alive = [](void*, KilnOwner) -> bool { return true; };
+    env.owner_name = [](void*, KilnOwner) -> std::string { return "kiln.ui"; };
+    env.owner_is_advanced_mod = [](void*, KilnOwner) -> bool { return false; };
+    env.install_entry_hook = [](void*, uint32_t, uintptr_t, uint32_t, uint32_t, bool, KilnTypedFn, void*,
+                                KilnHandle* out) -> KilnResult {
+        if (g_fail_hooks) return KILN_ERR_UNAVAILABLE;
+        if (out) *out = 1;
+        return KILN_OK;
+    };
+    env.guarded_invoke_sub = [](void*, KilnGameFuncFn fn, KilnGameFuncCall* call, void* user,
+                                volatile const bool*) -> bool {
+        fn(call, user);
+        return true;
+    };
+    g_gf_core = std::make_unique<kiln::gate::GameFunctionsCore>(env);
+    kiln::gate::functions::bind(g_gf_core->table());
+    g_begin_fake = kiln::gate::functions::ui::popupWindowBegin::set_fake(g_gf_core->table(), &fake_begin);
+}
 static void sigdb_26430625() {
     g_features = {"ui.popups", "ui.error_popup"};
     g_symbols = {{"ui/PopupWindowBegin", reinterpret_cast<uintptr_t>(&fake_begin)}};
@@ -93,10 +137,8 @@ static uint64_t g_frame = 0;
 // One UI frame as kiln.ui's GameUiFrame link runs it: begin, the game's frame (the panels it builds), the after-frame.
 static void ui_frame(std::vector<Panel*> panels) {
     kui::popups_frame_begin();
-    for (Panel* p : panels) {  // through Kiln's link while it is in, else the game's builder alone
-        const uintptr_t f = reinterpret_cast<uintptr_t>(p->frame);
-        if (kui::g_begin_hook) kui::hk_begin(f, nullptr, nullptr, nullptr);
-        else fake_begin(f, nullptr, nullptr, nullptr);
+    for (Panel* p : panels) {
+        (void)kiln::gate::functions::ui::popupWindowBegin::invoke_for_test(g_gf_core->table(), p->frame, nullptr, nullptr, nullptr);
     }
     kui::popups_after_frame(sys10(), ++g_frame);
 }
@@ -107,9 +149,10 @@ static KilnUiPopups state(KilnResult* rc = nullptr) {
     if (rc) *rc = r;
     return s;
 }
-static bool fresh() {
+static bool fresh(bool fail_hooks = false) {
     kui::popups_reset_for_tests();
-    kiln::test::fail_all = false;
+    g_fail_hooks = fail_hooks;
+    rebuild_gf();
     std::memset(g_panels, 0, sizeof g_panels);
     std::memset(g_system, 0, sizeof g_system);
     g_frame = 0;
@@ -119,9 +162,11 @@ static bool fresh() {
 
 int main() {
     KilnApi api{};
+    api.size = sizeof api;
     api.feature = &api_feature;
     api.symbol = &api_symbol;
     api.constant = &api_constant;
+    api.service = &api_service;
     kui::g_api = &api;
     KilnResult rc = KILN_OK;
 
@@ -139,10 +184,7 @@ int main() {
     CHECK(!fresh());
     CHECK(state(&rc).available == 0 && rc == KILN_ERR_UNAVAILABLE);
     sigdb_26430625();
-    kiln::test::fail_all = true;  // the hook refused
-    kui::popups_reset_for_tests();
-    CHECK(!kui::popups_install());
-    kiln::test::fail_all = false;
+    CHECK(!fresh(/*fail_hooks=*/true));  // the hook refused
     CHECK(state(&rc).available == 0 && rc == KILN_ERR_UNAVAILABLE);
 
     // ---- on ----
@@ -192,7 +234,7 @@ int main() {
     // a builder call outside a UI frame is not counted (and the original still runs)
     ui_frame({});
     const int calls = g_begin_calls;
-    kui::hk_begin(reinterpret_cast<uintptr_t>(g_panels[0].frame), nullptr, nullptr, nullptr);
+    (void)kiln::gate::functions::ui::popupWindowBegin::invoke_for_test(g_gf_core->table(), g_panels[0].frame, nullptr, nullptr, nullptr);
     CHECK(g_begin_calls == calls + 1);
     kui::popups_after_frame(sys10(), ++g_frame);
     CHECK(state().flags == 0 && state().count == 0);
@@ -221,5 +263,9 @@ int main() {
     CHECK(kui::popups_state(big) == KILN_OK && big[0].size == sizeof(KilnUiPopups) && big[0].available == 1);
 
     std::printf("popups host test: %d checks, %d failed\n", g_checks, g_fail);
+    kui::popups_reset_for_tests();
+    g_begin_fake.reset();
+    kiln::gate::functions::bind(nullptr);
+    g_gf_core.reset();
     return g_fail ? 1 : 0;
 }

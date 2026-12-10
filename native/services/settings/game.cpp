@@ -4,9 +4,17 @@
 
 #include <cstring>
 
+#include "game_functions/content.g.h"
+#include "game_functions/settings.g.h"
 #include "services/kiln_settings.h"
 
 namespace kset {
+
+namespace {
+KilnOwner g_owner = 0;
+}
+
+void set_owner(KilnOwner owner) { g_owner = owner; }
 
 // Each guarded function holds no C++ objects with destructors, as __try requires.
 bool read(uintptr_t address, void* out, size_t size) {
@@ -29,24 +37,15 @@ bool write(uintptr_t address, const void* in, size_t size) {
     }
 }
 
-static uintptr_t call_guarded(TypeByHashFn fn, uint32_t hash) {
-    __try {
-        return fn(hash);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
+uintptr_t type_by_hash(uint32_t hash) {
+    const auto r = kiln::gate::functions::content::typeByHash::call(g_owner, hash);
+    return r ? reinterpret_cast<uintptr_t>(r.value) : 0;
 }
-
-uintptr_t type_by_hash(TypeByHashFn fn, uint32_t hash) { return fn ? call_guarded(fn, hash) : 0; }
 
 bool call_world_store(uintptr_t fn, uintptr_t save2, const void* settings, uint32_t preset) {
     if (!fn) return false;
-    __try {
-        reinterpret_cast<WorldStoreFn>(fn)(save2, settings, static_cast<uint8_t>(preset));
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return static_cast<bool>(kiln::gate::functions::settings::worldSettingsStore::call(
+        g_owner, reinterpret_cast<void*>(save2), const_cast<void*>(settings), static_cast<uint8_t>(preset)));
 }
 
 std::string text(uintptr_t ptr, uint64_t len) {

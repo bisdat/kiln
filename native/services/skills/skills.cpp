@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // gate: binder playerState (nodes: mod nodes in the game's skill tree and the saved unlocks' guard)
+// gate: raw-function reads non-function code verification anchor skills/LoginResetCall
 // kiln.skills: mod nodes in the game's own skill tree, and a guard for saved unlocks of nodes that are gone
 // (kiln_skills.h; evidence docs/re/abilities.md section 4; symbols sigdb/symbols/server.d/skills.json, shared by the
 // client).
@@ -30,6 +31,7 @@
 #include <string>
 #include <vector>
 
+#include "game_functions/skills.g.h"
 #include "kiln_api.h"
 #include "kiln_boot_collector.hpp"
 #include "kiln_game_enum.hpp"
@@ -49,6 +51,8 @@ namespace fs = std::filesystem;
 using namespace kiln::skills;
 
 namespace {
+
+namespace gf = kiln::gate::functions;
 
 const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
@@ -95,27 +99,7 @@ std::string api_path(int kind) {
 }
 
 // ------------------------------------------------------------------------------------------------ the game ------
-using TreeLoadFn = void (*)(void* tree);
-using LoginCheckFn = void* (*)(void* out, uint8_t* iter);
-using NodeByIdFn = uint8_t* (*)(uint32_t id, void* tree);
-using NodeSetFn = bool (*)(uint32_t id, void* unlocked, bool unlock, void* tree);
-using ReachableFn = bool (*)(uint32_t id, const void* ui, void* tree);
-using UiRebuildFn = bool (*)(void* ui, const void* unlocked, void* tree);
-using ConnectedFn = bool (*)(const void* ui, void* tree);
-using LevelsValidFn = bool (*)(const void* unlocked, const void* ui, void* tree);
-using PointsSpentFn = int32_t (*)(const void* masks, const void* levels, void* tree);
-using WriteAccessFn = void* (*)(void* accessor);
-
-struct Fns {
-    NodeByIdFn node_by_id = nullptr;
-    NodeSetFn node_set = nullptr;
-    ReachableFn reachable = nullptr;
-    UiRebuildFn ui_rebuild = nullptr;
-    ConnectedFn connected = nullptr;
-    LevelsValidFn levels_valid = nullptr;
-    PointsSpentFn points_spent = nullptr;
-    WriteAccessFn write_access = nullptr;
-} G;
+bool g_node_by_id_ok = false;
 
 struct Layout {
     int64_t data = 0x20, guid = 0x38, node_map = 0x48, link_map = 0xa0, index_map = 0xf8, ids = 0x150, roots = 0x178;
@@ -157,33 +141,16 @@ bool rd(uintptr_t a, T* out) {
 }
 // node pointer or null; *fault on an exception
 uint8_t* g_node(uint32_t id, void* tree, bool* fault) {
-    __try {
-        return G.node_by_id(id, tree);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    const auto r = gf::skills::nodeById::call(g_owner, id, tree);
+    if (!r.ok()) {
         *fault = true;
         return nullptr;
     }
-}
-int g_call_bool3(void* fn, int kind, uint32_t id, void* a, void* b, void* tree) {
-    __try {
-        switch (kind) {
-        case 0: return reinterpret_cast<NodeSetFn>(fn)(id, a, b != nullptr, tree) ? 1 : 0;
-        case 1: return reinterpret_cast<ReachableFn>(fn)(id, a, tree) ? 1 : 0;
-        case 2: return reinterpret_cast<UiRebuildFn>(fn)(a, b, tree) ? 1 : 0;
-        case 3: return reinterpret_cast<ConnectedFn>(fn)(a, tree) ? 1 : 0;
-        case 4: return reinterpret_cast<LevelsValidFn>(fn)(a, b, tree) ? 1 : 0;
-        default: return -1;
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return -1;
-    }
+    return static_cast<uint8_t*>(r.value);
 }
 int64_t g_spent(const void* masks, const void* levels, void* tree) {
-    __try {
-        return G.points_spent(masks, levels, tree);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return -1;
-    }
+    const auto r = gf::skills::pointsSpent::call(g_owner, const_cast<void*>(masks), const_cast<void*>(levels), tree);
+    return r.ok() ? r.value : -1;
 }
 
 // ------------------------------------------------------------------------------------------------ texts ---------
@@ -566,8 +533,6 @@ uint32_t kind_of_tree(uintptr_t tree) {
     return g_api->side() == KILN_SIDE_SERVER ? KILN_WORLD_SERVER : 99;
 }
 
-kiln::RawHook g_load_hook, g_login_hook;
-
 // The whole tree is the game's (g_mu held): every required boot mod with a node of its own is reported.
 void late_whole(const std::string& why) {
     for (auto& d : g_defs)
@@ -679,16 +644,44 @@ void after_load(void* T) {
          ok ? "" : " - MISMATCH");
 }
 
-void hk_tree_load(void* T) {
+struct TreeLoadFrame {
+    void* tree = nullptr;
+    bool loading = false;
+};
+struct TreeLoadStack {
+    static constexpr size_t kCap = 8;
+    TreeLoadFrame frames[kCap]{};
+    size_t depth = 0;
+};
+struct LoginCheckFrame {
+    void* out = nullptr;
+    void* iter = nullptr;
+};
+struct LoginCheckStack {
+    static constexpr size_t kCap = 8;
+    LoginCheckFrame frames[kCap]{};
+    size_t depth = 0;
+};
+thread_local TreeLoadStack t_tree_load;
+thread_local LoginCheckStack t_login_check;
+
+void on_tree_load_before(gf::skills::treeLoad::BeforeEvent& ev) {
     uint64_t data = 1;
-    if (T && g_load_on.load(std::memory_order_relaxed) && rd(reinterpret_cast<uintptr_t>(T) + L.data, &data) && data == 0) {
-        before_load(T);
-        report_late();  // before the game reads the tree
-        g_load_hook.call<void>(T);
-        after_load(T);
-        return;
-    }
-    g_load_hook.call<void>(T);
+    const bool loading = ev.tree && g_load_on.load(std::memory_order_relaxed) &&
+                         rd(reinterpret_cast<uintptr_t>(ev.tree) + L.data, &data) && data == 0;
+    if (!loading || t_tree_load.depth >= TreeLoadStack::kCap) return;
+    t_tree_load.frames[t_tree_load.depth++] = TreeLoadFrame{ev.tree, true};
+    before_load(ev.tree);
+    report_late();  // before the game reads the tree
+}
+
+void on_tree_load_after(gf::skills::treeLoad::AfterEvent& ev) {
+    if (t_tree_load.depth == 0) return;
+    const TreeLoadFrame& top = t_tree_load.frames[t_tree_load.depth - 1];
+    if (top.tree != ev.tree) return;
+    const bool loading = top.loading;
+    --t_tree_load.depth;
+    if (!ev.cancelled() && loading) after_load(ev.tree);
 }
 
 // ---- login guard ----
@@ -720,13 +713,17 @@ int strip_raw(uint8_t* iter, uint32_t* ids, uint8_t* levels, uintptr_t* comp, ui
             if (shadow::is_shadow(id)) {
                 if (ns < 256) sids[ns] = id, slevels[ns] = u[kU_Levels + i], ++ns;
                 slots[n++] = i;
-            } else if (!G.node_by_id(id, tree)) {
-                slots[n++] = i;
+            } else {
+                const auto nr = gf::skills::nodeById::call(g_owner, id, tree);
+                if (!nr.ok()) return -2;
+                if (!nr.value) slots[n++] = i;
             }
         }
         *n_shadow = ns;
         if (!n) return 0;
-        uint8_t* w = static_cast<uint8_t*>(G.write_access(iter + L.login_unlocked));
+        const auto wr = gf::skills::writeAccess::call(g_owner, iter + L.login_unlocked);
+        if (!wr.ok()) return -2;
+        uint8_t* w = static_cast<uint8_t*>(wr.value);
         if (w != u) return -1;
         for (int k = 0; k < n; ++k) {
             const int i = slots[k];
@@ -781,9 +778,12 @@ void log_failed_check(const uint8_t* out, uint8_t* iter) {
         SW("the game's join check rejected a character's tree (%u nodes); %s", count, diagnostic::rejection_suffix(foreign_login_reset_call()));
         return;
     }
-    const bool rebuilt = g_call_bool3(reinterpret_cast<void*>(G.ui_rebuild), 2, 0, ui, u, tree) == 1;
-    const bool connected = rebuilt && g_call_bool3(reinterpret_cast<void*>(G.connected), 3, 0, ui, nullptr, tree) == 1;
-    const bool levels = rebuilt && g_call_bool3(reinterpret_cast<void*>(G.levels_valid), 4, 0, u, ui, tree) == 1;
+    const auto r_reb = gf::skills::uiRebuild::call(g_owner, ui, u, tree);
+    const bool rebuilt = r_reb.ok() && r_reb.value;
+    const auto r_con = rebuilt ? gf::skills::treeConnected::call(g_owner, ui, tree) : gf::CallResult<bool>{};
+    const bool connected = r_con.ok() && r_con.value;
+    const auto r_lvl = rebuilt ? gf::skills::levelsValid::call(g_owner, u, ui, tree) : gf::CallResult<bool>{};
+    const bool levels = r_lvl.ok() && r_lvl.value;
     SW("the game's join check rejected a character's tree (%u nodes): %s; %s", count,
        !rebuilt ? "a node id the tree does not know" : !connected ? "some nodes are not linked to a root (an admin force unlock?)"
        : !levels ? "a level above a node's maxLevel" : "it costs more than the character's skill points",
@@ -799,19 +799,21 @@ const uint8_t* login_list(uint8_t* iter) {
     }
 }
 
-void* hk_login(void* out, uint8_t* iter) {
+void on_login_before(gf::skills::loginCheck::BeforeEvent& ev) {
+    auto* iter = static_cast<uint8_t*>(ev.iter);
     // PlayerRules.SkillCost (review 31.33): a player's join check waits until Kiln.Rules has given their paid record, or
     // levels taken under a factor would count at the game's price and the game would reset the whole tree. The answer is
     // the game's own "not ready yet" (S 0xe01e8: out[0] = 1, the value at +4 and the verdict at +8 = 0, as while the
     // player's knowledge loads): its caller (player_skilltree S 0xd4886 / C 0x2e88e6) skips that player for this step,
     // keeps `initialized` 0 and calls the check again next step. Nothing else runs: the guard's strip comes with the
     // check that judges.
-    if (iter && out && shadow::login_waits(login_list(iter))) {
-        auto* o = static_cast<uint8_t*>(out);
+    if (iter && ev.out && shadow::login_waits(login_list(iter))) {
+        auto* o = static_cast<uint8_t*>(ev.out);
         o[0] = 1;
         std::memset(o + 4, 0, 4);
         o[8] = 0;
-        return out;
+        ev.cancel(ev.out);
+        return;
     }
     if (g_guard_on.load(std::memory_order_relaxed) && iter) {
         uint32_t ids[16] = {};
@@ -844,11 +846,19 @@ void* hk_login(void* out, uint8_t* iter) {
         }
     }
     // The game judges the native tree only: shadow costs are Kiln's to check, so they can't reset a valid native tree.
-    shadow::native_costs_only(true);
-    void* r = g_login_hook.call<void*>(out, iter);
+    if (t_login_check.depth < LoginCheckStack::kCap) {
+        t_login_check.frames[t_login_check.depth++] = LoginCheckFrame{ev.out, ev.iter};
+        shadow::native_costs_only(true);
+    }
+}
+
+void on_login_after(gf::skills::loginCheck::AfterEvent& ev) {
+    if (t_login_check.depth == 0) return;
+    const LoginCheckFrame& top = t_login_check.frames[t_login_check.depth - 1];
+    if (top.out != ev.out || top.iter != ev.iter) return;
+    --t_login_check.depth;
     shadow::native_costs_only(false);
-    log_failed_check(static_cast<const uint8_t*>(out), iter);
-    return r;
+    if (!ev.cancelled()) log_failed_check(static_cast<const uint8_t*>(ev.out), static_cast<uint8_t*>(ev.iter));
 }
 
 // ------------------------------------------------------------------------------------------------ the table -----
@@ -1122,17 +1132,26 @@ KilnResult KILN_CALL t_simulate(const KilnSkillsSimStep* steps, uint32_t count, 
         bool fault = false;
         r.known = g_node(r.node, T, &fault) != nullptr;
         r.index = index_in(T, r.node);
-        r.reachable = g_call_bool3(reinterpret_cast<void*>(G.reachable), 1, r.node, ui, nullptr, T) == 1;
+        {
+            const auto rr = gf::skills::reachable::call(g_owner, r.node, ui, T);
+            r.reachable = rr.ok() && rr.value;
+        }
         switch (r.op) {
-        case KILN_SKILLS_SIM_UNLOCK:
-            r.ok = r.reachable && g_call_bool3(reinterpret_cast<void*>(G.node_set), 0, r.node, u, u, T) == 1;
+        case KILN_SKILLS_SIM_UNLOCK: {
+            const auto rs = r.reachable ? gf::skills::nodeSet::call(g_owner, r.node, u, true, T) : gf::CallResult<bool>{};
+            r.ok = rs.ok() && rs.value;
             break;
-        case KILN_SKILLS_SIM_UNLOCK_FORCE:
-            r.ok = g_call_bool3(reinterpret_cast<void*>(G.node_set), 0, r.node, u, u, T) == 1;
+        }
+        case KILN_SKILLS_SIM_UNLOCK_FORCE: {
+            const auto rs = gf::skills::nodeSet::call(g_owner, r.node, u, true, T);
+            r.ok = rs.ok() && rs.value;
             break;
-        case KILN_SKILLS_SIM_LOCK:
-            r.ok = g_call_bool3(reinterpret_cast<void*>(G.node_set), 0, r.node, u, nullptr, T) == 1;
+        }
+        case KILN_SKILLS_SIM_LOCK: {
+            const auto rs = gf::skills::nodeSet::call(g_owner, r.node, u, false, T);
+            r.ok = rs.ok() && rs.value;
             break;
+        }
         case KILN_SKILLS_SIM_ADD_RAW:
             for (int s = 0; s < 256; ++s) {
                 uint32_t id;
@@ -1160,9 +1179,14 @@ KilnResult KILN_CALL t_simulate(const KilnSkillsSimStep* steps, uint32_t count, 
         }
         ++u[kU_Change];
         std::memset(ui, 0, sizeof ui);
-        r.rebuild = g_call_bool3(reinterpret_cast<void*>(G.ui_rebuild), 2, 0, ui, u, T) == 1;
-        r.connected = r.rebuild && g_call_bool3(reinterpret_cast<void*>(G.connected), 3, 0, ui, nullptr, T) == 1;
-        r.levels = g_call_bool3(reinterpret_cast<void*>(G.levels_valid), 4, 0, u, ui, T) == 1;
+        {
+            const auto rb = gf::skills::uiRebuild::call(g_owner, ui, u, T);
+            r.rebuild = rb.ok() && rb.value;
+            const auto rc = r.rebuild ? gf::skills::treeConnected::call(g_owner, ui, T) : gf::CallResult<bool>{};
+            r.connected = rc.ok() && rc.value;
+            const auto rl = gf::skills::levelsValid::call(g_owner, u, ui, T);
+            r.levels = rl.ok() && rl.value;
+        }
         r.spent = r.rebuild ? static_cast<int32_t>(g_spent(ui, ui + kUi_Levels, T)) : -1;
         for (int k = 0; k < 4; ++k) {
             uint64_t m;
@@ -1445,7 +1469,7 @@ KilnResult KILN_CALL t_cost_unlock(uint32_t w, KilnEntity e, uint32_t node, void
 // A node of the game's tree: its price (SkillNodeById + F::cost, the u16 the unlock handler compares; S 0xbbcd9), its
 // max level and its levelIndex (the byte PointsSpent reads, S 0x922367).
 bool native_cost(uint32_t id, void* tree, shadow::NativeNode* out) {
-    if (!G.node_by_id || !tree) return false;
+    if (!g_node_by_id_ok || !tree) return false;
     bool fault = false;
     const uint8_t* n = g_node(id, tree, &fault);
     return n && !fault && g_read(n + F::cost, &out->cost, 2) && g_read(n + F::max_level, &out->max, 1) &&
@@ -1510,12 +1534,6 @@ void KILN_CALL on_world(const KilnWorldEvent* ev, void*) {
         SI("a world with a skill tree stopped; changed definitions are built for the next world");
 }
 
-bool sym(const char* n, void* out) {
-    uintptr_t a = 0;
-    if (g_api->symbol(kstr(n), &a) != KILN_OK || !a) return false;
-    std::memcpy(out, &a, sizeof a);
-    return true;
-}
 bool cst(const char* n, int64_t* out) { return g_api->constant(kstr(n), out) == KILN_OK; }
 
 // A boot generation (chapter 08): the definitions on_ready reads without a boot profile are read here, after OnBoot, before the game's
@@ -1563,6 +1581,7 @@ KilnResult KILN_CALL prepare_boot(void*, const KilnBootPrepareInputV1* in, KilnB
 }
 
 void KILN_CALL on_ready(void*) {
+    if (!gf::bound()) gf::bind_from(g_api);
     A = static_cast<const KilnAssetsApi*>(g_api->service(kstr(KILN_ASSETS_SERVICE), 1));
     W = static_cast<const KilnWorldApi*>(g_api->service(kstr(KILN_WORLD_SERVICE), 1));
     P = static_cast<const KilnPlayersApi*>(g_api->service(kstr(KILN_PLAYERS_SERVICE), KILN_PLAYERS_VERSION));
@@ -1621,6 +1640,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (api->abi_version != KILN_ABI_VERSION || api->size < sizeof(KilnApi)) return KILN_ERR_UNAVAILABLE;
     g_api = api;
     g_owner = owner;
+    gf::bind_from(api);
     info->id = kstr(KILN_SKILLS_SERVICE);
     info->version = KilnStr{"1", 1};
     info->on_ready = &on_ready;
@@ -1636,26 +1656,43 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (cst("skills/login.unlocked", &v)) L.login_unlocked = v;
     if (cst("skills/login.ui", &v)) L.login_ui = v;
     if (cst("skills/input.unlock", &v)) g_handler_captured = true, g_handler_unlock = v;  // checked against the reflection
-    const bool fns = api->feature(kstr("skills.functions")) && sym("skills/NodeById", &G.node_by_id) &&
-                     sym("skills/NodeSet", &G.node_set) && sym("skills/Reachable", &G.reachable) &&
-                     sym("skills/UiRebuild", &G.ui_rebuild) && sym("skills/TreeConnected", &G.connected) &&
-                     sym("skills/LevelsValid", &G.levels_valid) && sym("skills/PointsSpent", &G.points_spent);
+    g_node_by_id_ok = gf::skills::nodeById::is_resolved();
+    const bool fns = api->feature(kstr("skills.functions")) && g_node_by_id_ok &&
+                     gf::skills::nodeSet::is_resolved() && gf::skills::reachable::is_resolved() &&
+                     gf::skills::uiRebuild::is_resolved() && gf::skills::treeConnected::is_resolved() &&
+                     gf::skills::levelsValid::is_resolved() && gf::skills::pointsSpent::is_resolved();
     g_fns_on = fns;
     if (!fns) set_reason("feature skills.functions is off on this build (diagnostics off)");
-    void* load = nullptr;
-    if (api->feature(kstr("skills.tree_load")) && sym("skills/TreeLoad", &load)) {
-        g_load_hook.install(api, owner, reinterpret_cast<uintptr_t>(load), reinterpret_cast<void*>(&hk_tree_load), "skills/TreeLoad");
-        g_load_on = static_cast<bool>(g_load_hook);
-        if (!g_load_on) set_reason("the skill-tree loader hook did not install");
+    if (api->feature(kstr("skills.tree_load")) && gf::skills::treeLoad::is_resolved()) {
+        auto sub_a = gf::skills::treeLoad::after(owner, &on_tree_load_after, 0, 0, "skills/TreeLoad");
+        auto sub_b = sub_a.ok() ? gf::skills::treeLoad::before(owner, &on_tree_load_before, 0, 0, "skills/TreeLoad")
+                                : gf::Subscription{};
+        if (sub_a.ok() && sub_b.ok()) {
+            (void)sub_a.detach();
+            (void)sub_b.detach();
+            g_load_on = true;
+        } else {
+            sub_b.reset();
+            sub_a.reset();
+            set_reason("the skill-tree loader hook did not install");
+        }
     } else {
         set_reason("feature skills.tree_load is off on this build: the game's tree cannot be expanded");
     }
-    void* login = nullptr;
-    if (api->feature(kstr("skills.login_guard")) && sym("skills/LoginCheck", &login) && sym("skills/NodeById", &G.node_by_id) &&
-        sym("skills/WriteAccess", &G.write_access)) {
-        g_login_hook.install(api, owner, reinterpret_cast<uintptr_t>(login), reinterpret_cast<void*>(&hk_login), "skills/LoginCheck");
-        g_guard_on = static_cast<bool>(g_login_hook);
-        if (!g_guard_on) set_reason("the login-check hook did not install");
+    if (api->feature(kstr("skills.login_guard")) && gf::skills::loginCheck::is_resolved() && g_node_by_id_ok &&
+        gf::skills::writeAccess::is_resolved()) {
+        auto sub_a = gf::skills::loginCheck::after(owner, &on_login_after, 0, 0, "skills/LoginCheck");
+        auto sub_b = sub_a.ok() ? gf::skills::loginCheck::before(owner, &on_login_before, 0, 0, "skills/LoginCheck")
+                                : gf::Subscription{};
+        if (sub_a.ok() && sub_b.ok()) {
+            (void)sub_a.detach();
+            (void)sub_b.detach();
+            g_guard_on = true;
+        } else {
+            sub_b.reset();
+            sub_a.reset();
+            set_reason("the login-check hook did not install");
+        }
     } else {
         set_reason("feature skills.login_guard is off on this build: unknown saved nodes reset the tree (the game's way)");
     }

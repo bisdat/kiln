@@ -32,12 +32,14 @@
 #include <vector>
 
 #include "filter.h"
-#include "kiln_hook.hpp"
+#include "game_functions/repl.g.h"
+#include "game_functions/world.g.h"
 #include "rings.h"
 #include "snapcore.h"
 #include "wire.h"
 
 namespace repl {
+namespace gf = kiln::gate::functions;
 namespace {
 
 constexpr uint32_t kMaxFilters = 256, kMaxPerComponent = 16, kMaxPeers = KILN_REPL_MACHINES, kMaxSources = 8;
@@ -52,9 +54,7 @@ const int64_t& kSnapRecord = g_filter_layout.record;
 constexpr uintptr_t kRecordEntity = 0x10;
 
 bool g_resolved = false;
-uintptr_t f_snapshot = 0, f_get_component = 0;
-using SnapshotFn = StateRef* (*)(StateRef* out, uint8_t* args);
-using GetComponentFn = void (*)(Slice* out, uintptr_t world, uint32_t hash, uint32_t entity);
+bool g_has_get_component = false;
 
 // ---- filters (tick thread, but faulted / removed are set anywhere) ----
 struct Filter {
@@ -126,7 +126,10 @@ std::atomic<uint64_t> g_src_touches{0};
 
 // ---- the hook ----
 Guard g_guard{"filter-snapshot"};
-kiln::RawHook h_snapshot;
+gf::Subscription& filter_snap_sub() {
+    static auto* s = new gf::Subscription;
+    return *s;
+}
 bool g_hooked = false;
 bool g_hook_failed_logged = false;
 
@@ -135,10 +138,10 @@ alignas(16) thread_local uint8_t t_scratch[kMaxScratch];
 const void* KILN_CALL ctx_read(const KilnReplFilterCtx*, uint32_t entity, uint32_t hash, uint32_t* out_size) {
     if (out_size) *out_size = 0;
     const uintptr_t world = g_world.load(std::memory_order_relaxed);
-    if (!f_get_component || !world || !entity || !hash) return nullptr;
+    if (!g_has_get_component || !world || !entity || !hash) return nullptr;
     Slice s{};
     __try {
-        reinterpret_cast<GetComponentFn>(f_get_component)(&s, world, hash, entity);
+        if (!gf::world::getComponent::call(g_owner, &s, reinterpret_cast<void*>(world), hash, entity).ok()) return nullptr;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return nullptr;
     }
@@ -300,14 +303,11 @@ void seh_step(SnapCall* c) {
     }
 }
 
-StateRef* d_snapshot(StateRef* out, uint8_t* args) {
-    SnapCall c{nullptr, args};
-    StateRef* r = h_snapshot.original<SnapshotFn>()(out, args);  // exactly once, outside any guard
-    c.result = r;
-    ++t_in_observer;
+void on_snapshot_after(gf::repl::snapshot::AfterEvent& ev) {
+    if (ev.cancelled()) return;
+    SnapCall c{static_cast<StateRef*>(ev.result()), static_cast<uint8_t*>(ev.args)};
+    ObserverScope scope;
     seh_step(&c);  // never turns itself off: the remap must keep failing closed
-    --t_in_observer;
-    return r;
 }
 
 // ---- the hot set (tick thread) ----
@@ -396,7 +396,9 @@ void rebuild() {
     if (old) g_retired.push_back(old);
     // the hook is in while anything can match
     if (hot->any && !g_hooked) {
-        if (h_snapshot.install(g_api, g_owner, f_snapshot, reinterpret_cast<void*>(&d_snapshot), "repl/filter Snapshot")) {
+        auto& sub = filter_snap_sub();
+        sub = gf::repl::snapshot::after(g_owner, &on_snapshot_after, 0, 0, "repl/filter Snapshot");
+        if (sub.ok()) {
             g_hooked = true;
             remap_hook_refused(false);
             logf(KILN_LOG_INFO, "repl: snapshot hook installed (%u filters, remap %s)", hot->n, hot->remap_machines ? "on" : "off");
@@ -404,12 +406,12 @@ void rebuild() {
             if (hot->remap_machines) remap_hook_refused(true);  // the remap stops (fails closed), reported to Kiln.Replication
             if (!g_hook_failed_logged) {
                 g_hook_failed_logged = true;
-                logf(KILN_LOG_WARN, "repl: the snapshot hook could not be installed (%s): filters do nothing and the item remap stops",
-                     h_snapshot.error() ? h_snapshot.error() : "?");
+                logf(KILN_LOG_WARN, "repl: the snapshot hook could not be installed (rc %d): filters do nothing and the item remap stops",
+                     static_cast<int>(sub.status()));
             }
         }
     } else if (!hot->any && g_hooked) {
-        h_snapshot.revoke();
+        filter_snap_sub().reset();
         g_hooked = false;
         logf(KILN_LOG_INFO, "repl: snapshot hook removed (no filter, no remapped peer)");
     }
@@ -534,9 +536,8 @@ void filter_set_dirty() { g_dirty.store(true, std::memory_order_relaxed); }
 
 // ---- repl.h ----
 void filter_start() {
-    auto sym = [](const char* name, uintptr_t* out) { return g_api->symbol(KilnStr{name, std::strlen(name)}, out) == KILN_OK; };
-    g_resolved = observe_on() && g_api->feature(KilnStr{"repl.filter", 11}) && sym("repl/Snapshot", &f_snapshot) &&
-                 F.state_index != 0;
+    g_resolved = observe_on() && g_api->feature(KilnStr{"repl.filter", 11}) && gf::repl::snapshot::is_resolved() &&
+                 gf::repl::stateIndex::is_resolved();
     // Its own captures and the state map (seh_relevant), checked once the feature resolved (a row sigdb already holds
     // keeps the core's own reason).
     if (g_resolved && !(g_map_ok && resolve_filter_layout([](const char* n, int64_t* v) {
@@ -545,7 +546,7 @@ void filter_start() {
         report_layout_off("repl.filter");
         g_resolved = false;
     }
-    sym("GetComponent", &f_get_component);  // FilterContext.read answers NULL without it
+    g_has_get_component = gf::world::getComponent::is_resolved();  // FilterContext.read answers NULL without it
     add_guard(&g_guard);
     touch_start();
     if (g_resolved)

@@ -4,6 +4,7 @@
 // kiln.items being off, the inventory refresh after a pause of the demand, and the reads leaving the stamp table alone
 // (review 31.13). Runs under Wine: native/services/items/tests/run.sh
 #include "../client_stations.cpp"
+#include "gf_test_shim.h"
 
 #include <cstdarg>
 #include <string>
@@ -170,6 +171,9 @@ void world_event(uint32_t event, uintptr_t w, uint32_t session) {
 const KilnApi* kitems::items_api() { return &g_fake; }
 
 int main() {
+    gf_test_shim::reset();
+    const auto f_speed = kiln::gate::functions::stations::factorySpeed::set_fake([](void* b) -> float { return speed(b); });
+    gf_test_shim::set_addr(kiln::gate::functions::stations::factorySpeed::kStableId, reinterpret_cast<uintptr_t>(&speed));
     put_row(fixture::cfi_rows, 4242);
     kitems::E.read_ok = true;
     kitems::client_stations_resolve();

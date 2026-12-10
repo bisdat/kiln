@@ -28,9 +28,9 @@
 #include <cstdio>
 #include <deque>
 
+#include "game_functions/creatures.g.h"
+#include "game_functions/spawn.g.h"
 #include "internal.h"
-#include "kiln_hook.hpp"
-#include "safetyhook.hpp"  // Context only: mid handlers keep their safetyhook::Context& signature
 #include "services/kiln_time.h"
 #include "../world/kiln_world_aitarget_internal.h"  // kiln.internal.world.aitarget: the frame ai.target binder's preferences
 #include "../owner_retire.h"
@@ -38,6 +38,21 @@
 namespace kcr {
 
 namespace {
+
+namespace gf = kiln::gate::functions;
+
+struct RuleSubs {
+    gf::Subscription life_destroy;
+    gf::Subscription constraint, action;
+    gf::Subscription select, available, find, start;
+};
+
+// Process-lifetime heap singleton: never calls kiln-core during DLL_PROCESS_DETACH,
+// and stays reachable from a static pointer so LSan reports zero leaks in host tests.
+RuleSubs& subs() {
+    static auto* s = new RuleSubs();
+    return *s;
+}
 
 constexpr uint32_t kSlots = 256;
 constexpr uint32_t kWords = kSlots / 64;
@@ -108,7 +123,6 @@ std::atomic<uint32_t> g_pump{0};
 std::unordered_map<KilnEntity, uint64_t> g_lives;  // protected by g_want_mu, including the destroy observer
 uint64_t g_next_life = 1;  // never reset across worlds
 std::atomic<uintptr_t> g_life_storage{0};
-kiln::MidHook2 g_life_destroy;
 bool g_life_warned = false;
 
 uint64_t capture_life(KilnEntity e) {
@@ -118,11 +132,12 @@ uint64_t capture_life(KilnEntity e) {
     return it->second;
 }
 
-void hk_life_destroy(safetyhook::Context& ctx) {
+void on_life_destroy(const gf::spawn::destroyEntity::Event& ev) {
+    if (ev.cancelled()) return;
     const auto storage = g_life_storage.load(std::memory_order_acquire);
-    if (!storage || ctx.rcx != storage) return;
+    if (!storage || reinterpret_cast<uintptr_t>(ev.storage) != storage) return;
     std::lock_guard lock(g_want_mu);
-    g_lives.erase(static_cast<KilnEntity>(ctx.rdx));
+    g_lives.erase(ev.entity);
 }
 
 std::atomic<bool> g_prefer_world_gone{false};  // a server world stopped (its thread): the next Pre forgets the preferences
@@ -214,31 +229,32 @@ bool g_time_warned = false;
 
 // ---- hooks ----
 
-using ConstraintFn = uint8_t* (*)(uint8_t*, uint8_t*, uint32_t*, void*);
-using ActionFn = uint64_t (*)(uint8_t*, uint32_t*, uint32_t*, uint64_t);
-using SelectFn = uint8_t* (*)(uint8_t*, uint8_t*, uint64_t);
-using AvailableFn = uint32_t (*)(uint8_t*, uint64_t);
-using FindFn = int64_t* (*)(int64_t*, uint8_t*, uint32_t);
-using BeginFn = void (*)(uint8_t*, const uint64_t*, uint32_t, uint64_t);
-using TargetFn = uint32_t (*)(uint8_t*);
-
-kiln::RawHook g_h_constraint, g_h_action, g_h_select, g_h_available, g_h_find;
-kiln::MidHook2 g_h_start;
-ConstraintFn g_o_constraint = nullptr;
-ActionFn g_o_action = nullptr;
-SelectFn g_o_select = nullptr;
-AvailableFn g_o_available = nullptr;
-FindFn g_o_find = nullptr;
-BeginFn g_begin = nullptr;
-TargetFn g_current_target = nullptr;
-bool g_rule_hooks = false, g_attack_hooks = false;  // the sets in use (their links answer)
-// kiln.hooks never frees a link (65536 in all), so rules that come and go must not add links every time: each set is
-// installed at most kMaxRounds times; after that its links stay in through idle spells, where the handlers pass
-// through (no Kiln variant in any arsenal, no override, g_attack_hooks false). Tick thread, like the flags.
+bool g_rule_resolved = false, g_attack_resolved = false;
+std::atomic<bool> g_rule_hooks{false}, g_attack_hooks{false};  // the sets in use (their subscriptions answer)
+// Each dynamic set is installed and torn down at most kMaxRounds times; after that its subscriptions stay parked through
+// idle spells, where the handlers pass through (no Kiln variant in any arsenal, no override, g_attack_hooks false).
 constexpr uint32_t kMaxRounds = 64;
 uint32_t g_rule_rounds = 0, g_attack_rounds = 0;
-uintptr_t g_s_constraint = 0, g_s_action = 0, g_s_select = 0, g_s_available = 0, g_s_find = 0, g_s_start = 0;
 int64_t g_ctx_arsenal = -1;
+thread_local bool t_bypass_select = false;
+
+inline uint32_t current_target_of(uint8_t* ctx) {
+    if (!gf::creatures::currentTarget::is_resolved()) return 0;
+    const auto res = gf::creatures::currentTarget::call(g_owner, ctx);
+    return res.ok() ? res.value : 0;
+}
+
+uint8_t* call_orig_select(uint8_t* out, uint8_t* ctx, uint64_t style) {
+    struct BypassGuard {
+        bool prev;
+        BypassGuard() noexcept : prev(t_bypass_select) { t_bypass_select = true; }
+        ~BypassGuard() noexcept { t_bypass_select = prev; }
+        BypassGuard(const BypassGuard&) = delete;
+        BypassGuard& operator=(const BypassGuard&) = delete;
+    } guard;
+    const auto res = gf::creatures::selectAttack::call(g_owner, out, ctx, style);
+    return res.ok() ? static_cast<uint8_t*>(res.value) : out;
+}
 
 struct Pick {
     bool active = false;
@@ -246,6 +262,14 @@ struct Pick {
     uint32_t allow = ~0u;
 };
 thread_local Pick t_pick;
+
+struct PickGuard {
+    Pick prev;
+    explicit PickGuard(Pick next) noexcept : prev(t_pick) { t_pick = next; }
+    ~PickGuard() noexcept { t_pick = prev; }
+    PickGuard(const PickGuard&) = delete;
+    PickGuard& operator=(const PickGuard&) = delete;
+};
 
 inline KilnEntity ctx_entity(uint8_t* ctx) {
     uintptr_t program = 0;
@@ -336,8 +360,14 @@ bool eval_kiln(uint8_t* ctx, const RuleCond* c) {
     }
 }
 
-uint8_t* hk_constraint(uint8_t* out, uint8_t* ctx, uint32_t* variant, void* extra) {
-    if (*variant != kRuleConstraintHash) return g_o_constraint(out, ctx, variant, extra);
+void on_constraint(gf::creatures::constraintEval::OverrideEvent& ev) {
+    auto* variant = static_cast<uint32_t*>(ev.variant);
+    if (!g_rule_hooks.load(std::memory_order_acquire) || *variant != kRuleConstraintHash) {
+        ev.call_original();
+        return;
+    }
+    auto* out = static_cast<uint8_t*>(ev.out);
+    auto* ctx = static_cast<uint8_t*>(ev.ctx);
     const bool timing = g_timing.load(std::memory_order_relaxed) != 0;
     const uint64_t t0 = timing ? __rdtsc() : 0;
     const int32_t rel = static_cast<int32_t>(variant[1]);
@@ -351,7 +381,7 @@ uint8_t* hk_constraint(uint8_t* out, uint8_t* ctx, uint32_t* variant, void* extr
         S.job_ticks.fetch_add(__rdtsc() - t0, std::memory_order_relaxed);
         S.job_calls.fetch_add(1, std::memory_order_relaxed);
     }
-    return out;
+    ev.set_result(out);
 }
 
 // The record of attack `index`, or null. Needs the record layout: without it AL is all zeros, and the arsenal's own
@@ -376,7 +406,7 @@ inline uint8_t* ctx_arsenal(uint8_t* ctx) {
 // target) goes to that attack. AttackAvailable refuses the others; the style goes to one the attack has.
 uint8_t* force_select(uint8_t* out, uint8_t* ctx, uint64_t style, int32_t index) {
     uint8_t* attack = attack_at(ctx_arsenal(ctx), static_cast<uint32_t>(index));
-    if (!attack) return g_o_select(out, ctx, style);
+    if (!attack) return call_orig_select(out, ctx, style);
     uint16_t mask = 0;
     std::memcpy(&mask, attack + AL.attack_style, 2);
     uint64_t st = style & 0xFF;
@@ -385,18 +415,19 @@ uint8_t* force_select(uint8_t* out, uint8_t* ctx, uint64_t style, int32_t index)
         while (!((mask >> st) & 1)) ++st;
     }
     uint8_t* res = out;
-    t_pick = Pick{true, index, ~0u};
-    for (int i = 0; i < 3; ++i) {  // selectionChance can refuse a roll
-        res = g_o_select(out, ctx, st);
-        if (!out[0] && out[8] == static_cast<uint8_t>(index)) break;
+    {
+        PickGuard pick_guard(Pick{true, index, ~0u});
+        for (int i = 0; i < 3; ++i) {  // selectionChance can refuse a roll
+            res = call_orig_select(out, ctx, st);
+            if (!out[0] && out[8] == static_cast<uint8_t>(index)) break;
+        }
     }
-    t_pick = Pick{};
     if (!out[0] && out[8] == static_cast<uint8_t>(index)) {
         S.selects_forced.fetch_add(1, std::memory_order_relaxed);
         return res;
     }
     // Chance 0 or no style bit at all: the loop never reached it. Answer it directly, if there is someone to hit.
-    const uint32_t target = g_current_target ? g_current_target(ctx) : 0;
+    const uint32_t target = current_target_of(ctx);
     if (!target) return res;
     float threat = 0;
     std::memcpy(&threat, attack + AL.attack_threat, 4);
@@ -409,9 +440,18 @@ uint8_t* force_select(uint8_t* out, uint8_t* ctx, uint64_t style, int32_t index)
     return out;
 }
 
-uint8_t* hk_select(uint8_t* out, uint8_t* ctx, uint64_t style) {
+void on_select(gf::creatures::selectAttack::OverrideEvent& ev) {
+    if (t_bypass_select || !g_attack_hooks.load(std::memory_order_acquire)) {
+        ev.call_original();
+        return;
+    }
     S.selects.fetch_add(1, std::memory_order_relaxed);
-    if (!g_any_override.load(std::memory_order_relaxed)) return g_o_select(out, ctx, style);
+    if (!g_any_override.load(std::memory_order_relaxed)) {
+        ev.call_original();
+        return;
+    }
+    auto* out = static_cast<uint8_t*>(ev.out);
+    auto* ctx = static_cast<uint8_t*>(ev.ctx);
     const KilnEntity e = ctx_entity(ctx);
     const Row* r = row_of(e);
     if (!r || !r->has_override) {
@@ -427,34 +467,49 @@ uint8_t* hk_select(uint8_t* out, uint8_t* ctx, uint64_t style) {
                 want(W_PICK, e);
                 std::memset(out, 0, 0x14);  // what the game's own "nothing available" writes
                 out[0] = kNoAttack;
-                return out;
+                ev.set_result(out);
+                return;
             }
         }
-        return g_o_select(out, ctx, style);
+        ev.call_original();
+        return;
     }
-    if (r->forced >= 0) return force_select(out, ctx, style, r->forced);
-    if (r->allow == ~0u) return g_o_select(out, ctx, style);
-    t_pick = Pick{true, -1, r->allow};
-    uint8_t* res = g_o_select(out, ctx, style);
-    t_pick = Pick{};
-    return res;
+    if (r->forced >= 0) {
+        ev.set_result(force_select(out, ctx, ev.style, r->forced));
+        return;
+    }
+    if (r->allow == ~0u) {
+        ev.call_original();
+        return;
+    }
+    PickGuard pick_guard(Pick{true, -1, r->allow});
+    ev.call_original();
 }
 
-uint32_t hk_available(uint8_t* ctx, uint64_t index) {
+void on_available(gf::creatures::attackAvailable::OverrideEvent& ev) {
     const Pick p = t_pick;
-    if (!p.active) return g_o_available(ctx, index);
-    const uint32_t i = static_cast<uint32_t>(index & 0xFF);
+    if (!g_attack_hooks.load(std::memory_order_acquire) || !p.active) {
+        ev.call_original();
+        return;
+    }
+    auto* ctx = static_cast<uint8_t*>(ev.ctx);
+    const uint32_t i = static_cast<uint32_t>(ev.index & 0xFF);
     if (p.forced >= 0) {
-        if (i != static_cast<uint32_t>(p.forced)) return 0;
-        const uint32_t r = g_o_available(ctx, index);
-        if (r) return r;
-        return g_current_target ? g_current_target(ctx) : 0;  // forced past its range, cooldown and constraints
+        if (i != static_cast<uint32_t>(p.forced)) {
+            ev.set_result(0);
+            return;
+        }
+        ev.call_original();
+        if (ev.result()) return;
+        ev.set_result(current_target_of(ctx));  // forced past its range, cooldown and constraints
+        return;
     }
     if (i < 32 && !((p.allow >> i) & 1)) {
         S.selects_filtered.fetch_add(1, std::memory_order_relaxed);
-        return 0;
+        ev.set_result(0);
+        return;
     }
-    return g_o_available(ctx, index);
+    ev.call_original();
 }
 
 inline bool refused(const Row* r, uint32_t index) {
@@ -465,27 +520,27 @@ inline bool refused(const Row* r, uint32_t index) {
 
 // The combo path: inside AttackExecution, a sequence's follow-up that names another attack starts that attack without
 // any selection. out = { attack record, index }. One caller.
-int64_t* hk_find(int64_t* out, uint8_t* ctx, uint32_t hash) {
-    int64_t* res = g_o_find(out, ctx, hash);
-    if (!g_any_override.load(std::memory_order_relaxed) || !out[0]) return res;
-    if (refused(row_of(ctx_entity(ctx)), static_cast<uint32_t>(out[1] & 0xFF))) {
+void on_find(gf::creatures::findAttackBySequence::AfterEvent& ev) {
+    if (!g_attack_hooks.load(std::memory_order_acquire) || !g_any_override.load(std::memory_order_relaxed)) return;
+    auto* out = static_cast<int64_t*>(ev.out);
+    if (!out || !out[0]) return;
+    if (refused(row_of(ctx_entity(static_cast<uint8_t*>(ev.ctx))), static_cast<uint32_t>(out[1] & 0xFF))) {
         S.followups_refused.fetch_add(1, std::memory_order_relaxed);
         out[0] = 0;
         out[1] = 0;
     }
-    return res;
 }
 
 // SetCurrentAttack(ctx, index): every attack that becomes the creature's selected attack goes through here.
-void hk_start(safetyhook::Context& c) {
-    const uint8_t index = static_cast<uint8_t>(c.rdx & 0xFF);
-    if (index == 0xFF) return;
+void on_start(gf::creatures::setCurrentAttack::tap_entry::ModifyEvent& ev) {
+    if (!g_attack_hooks.load(std::memory_order_acquire)) return;
+    if (ev.index == 0xFF) return;
     S.starts.fetch_add(1, std::memory_order_relaxed);
     if (!g_any_override.load(std::memory_order_relaxed)) return;
-    const Row* r = row_of(ctx_entity(reinterpret_cast<uint8_t*>(c.rcx)));
-    if (!refused(r, index)) return;
+    const Row* r = row_of(ctx_entity(static_cast<uint8_t*>(ev.ctx)));
+    if (!refused(r, ev.index)) return;
     S.starts_off.fetch_add(1, std::memory_order_relaxed);
-    if (r->forced >= 0) c.rdx = (c.rdx & ~0xFFull) | static_cast<uint8_t>(r->forced);
+    if (r->forced >= 0) ev.index = static_cast<uint8_t>(r->forced);
 }
 
 // A rule of the game's data may play an attack's sequence directly: with an override on, one it refuses does not start.
@@ -515,25 +570,35 @@ void run_attack(uint8_t* ctx, const uint8_t guid[16]) {
             break;
         }
     }
-    if (index < 0 || !g_attack_hooks || !g_o_select || !g_begin) return;  // attack links absent or idle
+    if (index < 0 || !g_attack_hooks.load(std::memory_order_acquire) || !gf::creatures::selectAttack::is_resolved() ||
+        !gf::creatures::beginAttack::is_resolved())
+        return;  // attack hooks absent or idle
     uint8_t out[32] = {};
     force_select(out, ctx, 0, index);
     if (out[0]) return;
     // as the game's SelectAttackAction: the selection's index and target go on to BeginAttack
     uint64_t sel[2] = {};
     std::memcpy(sel, out + 8, 12);
-    g_begin(ctx, sel, 0, 1);
+    (void)gf::creatures::beginAttack::call(g_owner, ctx, sel, 0u, 1ull);
 }
 
-uint64_t hk_action(uint8_t* ctx, uint32_t* rng, uint32_t* variant, uint64_t first) {
+void on_action(gf::creatures::actionExec::OverrideEvent& ev) {
+    if (!g_rule_hooks.load(std::memory_order_acquire)) {
+        ev.call_original();
+        return;
+    }
+    auto* ctx = static_cast<uint8_t*>(ev.ctx);
+    auto* variant = static_cast<uint32_t*>(ev.variant);
     const uint32_t h = *variant;
     if (h != kRuleActionHash) {
-        if (h == kPlaySequenceHash && g_any_override.load(std::memory_order_relaxed) && g_attack_hooks &&
-            sequence_refused(ctx, variant)) {
+        if (h == kPlaySequenceHash && g_any_override.load(std::memory_order_relaxed) &&
+            g_attack_hooks.load(std::memory_order_acquire) && sequence_refused(ctx, variant)) {
             S.sequences_refused.fetch_add(1, std::memory_order_relaxed);
-            return 0;
+            ev.set_result(0);
+            return;
         }
-        return g_o_action(ctx, rng, variant, first);
+        ev.call_original();
+        return;
     }
     const bool timing = g_timing.load(std::memory_order_relaxed) != 0;
     const uint64_t t0 = timing ? __rdtsc() : 0;
@@ -543,7 +608,7 @@ uint64_t hk_action(uint8_t* ctx, uint32_t* rng, uint32_t* variant, uint64_t firs
         const auto* a = reinterpret_cast<const RuleAct*>(reinterpret_cast<const uint8_t*>(variant + 1) + rel);
         switch (a->kind) {
             case KILN_RA_QUEUE:
-                want(W_ACTION, ctx_entity(ctx), a->id, g_current_target ? g_current_target(ctx) : 0);
+                want(W_ACTION, ctx_entity(ctx), a->id, current_target_of(ctx));
                 break;
             case KILN_RA_PHASE: want(W_PHASE, ctx_entity(ctx), a->id); break;
             case KILN_RA_ATTACK: run_attack(ctx, a->guid); break;
@@ -558,17 +623,7 @@ uint64_t hk_action(uint8_t* ctx, uint32_t* rng, uint32_t* variant, uint64_t firs
         S.job_ticks.fetch_add(__rdtsc() - t0, std::memory_order_relaxed);
         S.job_calls.fetch_add(1, std::memory_order_relaxed);
     }
-    return 0;
-}
-
-bool make_inline(kiln::RawHook& h, uintptr_t at, void* detour, const char* what) {
-    if (!at) return false;
-    const std::string label = std::string("creatures/") + what;  // the sigdb symbol name
-    if (!h.install(g_api, g_owner, at, detour, label.c_str())) {
-        KC_W("rules: the hook on %s (0x%llx) failed", what, static_cast<unsigned long long>(at));
-        return false;
-    }
-    return true;
+    ev.set_result(0);
 }
 
 void refresh_override_flag() {
@@ -749,39 +804,40 @@ bool rules_ai_off(KilnEntity e) {
 
 void rules_lifetime_init() {
     KilnHandle h = 0;
-    uintptr_t at = 0;
     if (g_api->size < offsetof(KilnApi, subscribe_world) + sizeof(g_api->subscribe_world) ||
         !g_api->feature || !g_api->feature(kstr("world.lifecycle")) || !g_api->subscribe_world || L.world_storage <= 0 ||
-        g_api->symbol(kstr("spawn/DestroyEntity"), &at) != KILN_OK || !at ||
+        !gf::spawn::destroyEntity::is_resolved() ||
         g_api->subscribe_world(g_owner, &on_rules_world, nullptr, &h) != KILN_OK) return;
-    g_life_destroy.install(g_api, g_owner, at, &hk_life_destroy, "spawn/DestroyEntity");
+    subs().life_destroy = gf::spawn::destroyEntity::observe(g_owner, &on_life_destroy, 0, 0, "spawn/DestroyEntity");
 }
 
 void rules_lifetime_unload(void*) {
     clear_rule_work();
-    g_life_destroy = {};
+    g_attack_hooks.store(false, std::memory_order_release);
+    g_rule_hooks.store(false, std::memory_order_release);
+    auto& s = subs();
+    s.life_destroy.reset();
+    s.start.reset();
+    s.find.reset();
+    s.available.reset();
+    s.select.reset();
+    s.action.reset();
+    s.constraint.reset();
 }
 
 void rules_resolve() {
-    const auto sym = [](const char* name, uintptr_t* out) {
-        return g_api->symbol(KilnStr{name, std::strlen(name)}, out) == KILN_OK && *out;
-    };
     const auto feat = [](const char* name) { return g_api->feature(KilnStr{name, std::strlen(name)}); };
     int64_t v = 0;
     if (g_api->constant(kstr("creatures/ctx.arsenal"), &v) == KILN_OK) g_ctx_arsenal = v;
-    if (feat("creatures.rules") && L.ctx_dyn >= 0) {
-        sym("creatures/ConstraintEval", &g_s_constraint);
-        sym("creatures/ActionExec", &g_s_action);
-    }
-    if (feat("creatures.attacks") && g_ctx_arsenal >= 0 && L.ctx_dyn >= 0) {
-        uintptr_t b = 0, t = 0;
-        sym("creatures/SelectAttack", &g_s_select);
-        sym("creatures/AttackAvailable", &g_s_available);
-        sym("creatures/FindAttackBySequence", &g_s_find);
-        sym("creatures/SetCurrentAttack", &g_s_start);
-        if (sym("creatures/BeginAttack", &b)) g_begin = reinterpret_cast<BeginFn>(b);
-        if (sym("creatures/CurrentTarget", &t)) g_current_target = reinterpret_cast<TargetFn>(t);
-    }
+    g_rule_resolved = feat("creatures.rules") && L.ctx_dyn >= 0 &&
+                      gf::creatures::constraintEval::is_resolved() &&
+                      gf::creatures::actionExec::is_resolved();
+    g_attack_resolved = feat("creatures.attacks") && g_ctx_arsenal >= 0 && L.ctx_dyn >= 0 &&
+                        gf::creatures::selectAttack::is_resolved() &&
+                        gf::creatures::attackAvailable::is_resolved() &&
+                        gf::creatures::findAttackBySequence::is_resolved() &&
+                        gf::creatures::setCurrentAttack::tap_entry::is_resolved() &&
+                        gf::creatures::beginAttack::is_resolved();
 }
 
 // Offsets by name, from the game's reflection. Called once the reflection works; missing ones turn off what needs them.
@@ -816,75 +872,88 @@ void rules_read_layout() {
          static_cast<unsigned long long>(g_off_phase), static_cast<long long>(g_buff_stride));
 }
 
-bool rules_dispatcher_resolved() { return g_s_constraint && g_s_action; }
-bool rules_attacks_resolved() { return g_s_select && g_s_available && g_s_find && g_s_start && g_begin; }
+bool rules_dispatcher_resolved() { return g_rule_resolved; }
+bool rules_attacks_resolved() { return g_attack_resolved; }
 
 bool rules_ensure_hooks() {
-    if (g_rule_hooks) return true;
+    if (g_rule_hooks.load(std::memory_order_acquire)) return true;
     if (!rules_dispatcher_resolved()) return false;
-    if (g_h_constraint && g_h_action) {  // kept in through an idle spell: they answer again
-        g_rule_hooks = true;
+    auto& s = subs();
+    if (s.constraint && s.action) {  // kept in through an idle spell: they answer again
+        g_rule_hooks.store(true, std::memory_order_release);
         return true;
     }
     if (g_rule_rounds >= kMaxRounds) return false;  // only failed installs get here: stop adding links
     ++g_rule_rounds;
     const uint64_t t0 = GetTickCount64();
-    if (!make_inline(g_h_constraint, g_s_constraint, reinterpret_cast<void*>(&hk_constraint), "ConstraintEval")) return false;
-    g_o_constraint = g_h_constraint.original<ConstraintFn>();
-    if (!make_inline(g_h_action, g_s_action, reinterpret_cast<void*>(&hk_action), "ActionExec")) {
-        g_h_constraint = {};
+    s.constraint = gf::creatures::constraintEval::override_fn(g_owner, &on_constraint, 0, 0, "creatures/ConstraintEval");
+    if (!s.constraint) {
+        KC_W("rules: the hook on ConstraintEval failed (%d)", static_cast<int>(s.constraint.status()));
         return false;
     }
-    g_o_action = g_h_action.original<ActionFn>();
-    g_rule_hooks = true;
+    s.action = gf::creatures::actionExec::override_fn(g_owner, &on_action, 0, 0, "creatures/ActionExec");
+    if (!s.action) {
+        KC_W("rules: the hook on ActionExec failed (%d)", static_cast<int>(s.action.status()));
+        s.constraint.reset();
+        return false;
+    }
+    g_rule_hooks.store(true, std::memory_order_release);
     KC_I("rules: constraint and action hooks installed (%llu ms)", static_cast<unsigned long long>(GetTickCount64() - t0));
     return true;
 }
 
 bool rules_ensure_attack_hooks() {
-    if (g_attack_hooks) return true;
+    if (g_attack_hooks.load(std::memory_order_acquire)) return true;
     if (!rules_attacks_resolved()) return false;
     // The hooks read attack records (forced pick, refused follow-ups and sequences): no layout, no hooks.
     if (!arsenal_layout_ready()) return false;
     // The rule-played sequence check sits in the action hook.
     if (rules_dispatcher_resolved() && !rules_ensure_hooks()) return false;
-    if (g_h_select && g_h_available && g_h_find && g_h_start) {  // kept in through an idle spell
-        g_attack_hooks = true;
+    auto& s = subs();
+    if (s.select && s.available && s.find && s.start) {  // kept in through an idle spell
+        g_attack_hooks.store(true, std::memory_order_release);
         return true;
     }
     if (g_attack_rounds >= kMaxRounds) return false;  // only failed installs get here: stop adding links
     ++g_attack_rounds;
     const uint64_t t0 = GetTickCount64();
-    if (!make_inline(g_h_select, g_s_select, reinterpret_cast<void*>(&hk_select), "SelectAttack")) return false;
-    g_o_select = g_h_select.original<SelectFn>();
-    if (!make_inline(g_h_available, g_s_available, reinterpret_cast<void*>(&hk_available), "AttackAvailable")) {
-        g_h_select = {};
+    s.select = gf::creatures::selectAttack::override_fn(g_owner, &on_select, 0, 0, "creatures/SelectAttack");
+    if (!s.select) {
+        KC_W("rules: the hook on SelectAttack failed (%d)", static_cast<int>(s.select.status()));
         return false;
     }
-    g_o_available = g_h_available.original<AvailableFn>();
-    if (!make_inline(g_h_find, g_s_find, reinterpret_cast<void*>(&hk_find), "FindAttackBySequence")) {
-        g_h_select = {};
-        g_h_available = {};
+    s.available = gf::creatures::attackAvailable::override_fn(g_owner, &on_available, 0, 0, "creatures/AttackAvailable");
+    if (!s.available) {
+        KC_W("rules: the hook on AttackAvailable failed (%d)", static_cast<int>(s.available.status()));
+        s.select.reset();
         return false;
     }
-    g_o_find = g_h_find.original<FindFn>();
-    if (!g_h_start.install(g_api, g_owner, g_s_start, &hk_start, "creatures/SetCurrentAttack")) {
-        KC_W("rules: the mid hook on SetCurrentAttack failed");
-        g_h_select = {};
-        g_h_available = {};
-        g_h_find = {};
+    s.find = gf::creatures::findAttackBySequence::after(g_owner, &on_find, 0, 0, "creatures/FindAttackBySequence");
+    if (!s.find) {
+        KC_W("rules: the hook on FindAttackBySequence failed (%d)", static_cast<int>(s.find.status()));
+        s.available.reset();
+        s.select.reset();
         return false;
     }
-    g_attack_hooks = true;
+    s.start = gf::creatures::setCurrentAttack::tap_entry::modify(g_owner, &on_start, 0, 0, "creatures/SetCurrentAttack");
+    if (!s.start) {
+        KC_W("rules: the tap on SetCurrentAttack failed (%d)", static_cast<int>(s.start.status()));
+        s.find.reset();
+        s.available.reset();
+        s.select.reset();
+        return false;
+    }
+    g_attack_hooks.store(true, std::memory_order_release);
     KC_I("rules: attack hooks installed (%llu ms)", static_cast<unsigned long long>(GetTickCount64() - t0));
     return true;
 }
 
-// Called in Pre when no job runs. Nothing left uses the hooks: revoke the links (assigning an empty hook revokes). The
-// registry keeps its pass-through detour on the function (it never unpatches game code), so it is an empty chain. A set
-// installed kMaxRounds times keeps its links (they pass through while idle) instead of adding new ones at the next use.
+// Called in Pre when no job runs. Nothing left uses the hooks: unsubscribe (resetting each Subscription). A set
+// installed kMaxRounds times keeps its subscriptions parked (passing through while idle) instead of churning handles.
 void rules_unhook_if_idle() {
-    if (!g_rule_hooks && !g_attack_hooks) return;
+    const bool rule_on = g_rule_hooks.load(std::memory_order_acquire);
+    const bool attack_on = g_attack_hooks.load(std::memory_order_acquire);
+    if (!rule_on && !attack_on) return;
     const RuleUses u = arsenal_uses();
     bool handlers = false;
     for (const Handler& h : g_handlers) handlers |= h.fn.load(std::memory_order_relaxed) != nullptr;
@@ -892,27 +961,27 @@ void rules_unhook_if_idle() {
     for (const auto& [e, t] : g_tracks) overrides |= !t.overrides.empty();
     const bool need_attacks = overrides || u.attack_action;
     const bool need_rules = need_attacks || handlers || u.any_kiln;
-    if (g_attack_hooks && !need_attacks && g_attack_rounds >= kMaxRounds) {
-        g_attack_hooks = false;  // g_o_select stays: hk_select still calls it
+    auto& s = subs();
+    if (attack_on && !need_attacks && g_attack_rounds >= kMaxRounds) {
+        g_attack_hooks.store(false, std::memory_order_release);
         static bool said = false;
         if (!said) said = true, KC_I("rules: attack hooks idle; their links stay in from now on (%u installs)", g_attack_rounds);
-    } else if (g_attack_hooks && !need_attacks) {
-        g_attack_hooks = false;
-        g_h_start = {};
-        g_h_find = {};
-        g_h_available = {};
-        g_h_select = {};
-        g_o_select = nullptr;
+    } else if (attack_on && !need_attacks) {
+        g_attack_hooks.store(false, std::memory_order_release);
+        s.start.reset();
+        s.find.reset();
+        s.available.reset();
+        s.select.reset();
         KC_I("rules: attack hooks removed");
     }
-    if (g_rule_hooks && !need_rules && g_rule_rounds >= kMaxRounds) {
-        g_rule_hooks = false;
+    if (rule_on && !need_rules && g_rule_rounds >= kMaxRounds) {
+        g_rule_hooks.store(false, std::memory_order_release);
         static bool said = false;
         if (!said) said = true, KC_I("rules: constraint and action hooks idle; their links stay in from now on (%u installs)", g_rule_rounds);
-    } else if (g_rule_hooks && !need_rules) {
-        g_rule_hooks = false;
-        g_h_action = {};
-        g_h_constraint = {};
+    } else if (rule_on && !need_rules) {
+        g_rule_hooks.store(false, std::memory_order_release);
+        s.action.reset();
+        s.constraint.reset();
         KC_I("rules: constraint and action hooks removed");
     }
 }
@@ -920,7 +989,7 @@ void rules_unhook_if_idle() {
 void rules_pre_work() {
     LARGE_INTEGER t0{};
     QueryPerformanceCounter(&t0);
-    if (g_life_destroy) g_life_storage.store(world() + static_cast<uintptr_t>(L.world_storage), std::memory_order_release);
+    if (subs().life_destroy) g_life_storage.store(world() + static_cast<uintptr_t>(L.world_storage), std::memory_order_release);
     std::vector<Want> wants;
     {
         std::lock_guard lock(g_want_mu);
@@ -1187,8 +1256,8 @@ KilnResult KILN_CALL rules_status_api(KilnRulesStatus* out) {
     s.writer = arsenal_writer_ready();
     s.dispatcher = rules_dispatcher_resolved();
     s.attacks = rules_attacks_resolved();
-    s.rule_hooks = g_rule_hooks;
-    s.attack_hooks = g_attack_hooks;
+    s.rule_hooks = g_rule_hooks.load(std::memory_order_acquire);
+    s.attack_hooks = g_attack_hooks.load(std::memory_order_acquire);
     s.ai_switch = g_off_enabled >= 0;
     s.arsenals = arsenal_count_kiln();
     s.tracked = on_tick() ? static_cast<uint32_t>(g_tracks.size()) : 0;

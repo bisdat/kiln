@@ -33,11 +33,56 @@ bool inside(const std::vector<Range>& rs, uintptr_t at, size_t n) {
     return false;
 }
 
-// ---- the fake kiln.hooks ----
+// ---- the fake kiln.hooks and kiln.gate.functions ----
 KilnHooksApi hooks{};
+KilnGateFunctionsApi gfApi{};
+bool gfOn = true;
 std::map<uintptr_t, std::pair<KilnMidFn, void*>> mids;
-struct RawLink { void* fn; void** original; int32_t priority; };
-std::map<uintptr_t, RawLink> raws;
+struct AfterLink { KilnGameFuncFn fn; void* user; int32_t priority; };
+std::map<uint32_t, AfterLink> afterLinks;
+bool nextAfterCancelled = false;
+struct FakeGfEntry {
+    uint32_t stable_id = 0;
+    uint32_t state = KILN_GF_STATE_RESOLVED;
+    uintptr_t address = 0;
+};
+std::map<std::string, FakeGfEntry> fakeGfById;
+std::map<uintptr_t, std::string> fakeGfResolve;
+bool fakeGfReportOversized = false;
+bool fakeGfInjectNul = false;
+KilnResult KILN_CALL gf_find(KilnStr id, KilnGameFuncInfo* out) {
+    if (!out || out->size < sizeof(KilnGameFuncInfo)) return KILN_ERR_INVALID_ARGUMENT;
+    const auto it = fakeGfById.find(std::string(id.ptr, id.len));
+    if (it == fakeGfById.end()) return KILN_ERR_NOT_FOUND;
+    *out = {};
+    out->size = sizeof(KilnGameFuncInfo);
+    out->stable_id = it->second.stable_id;
+    out->state = it->second.state;
+    out->address = it->second.address;
+    return KILN_OK;
+}
+KilnResult KILN_CALL gf_resolve(uintptr_t addr, char* buf, size_t cap, size_t* out_len) {
+    const auto it = fakeGfResolve.find(addr);
+    if (it == fakeGfResolve.end()) {
+        if (out_len) *out_len = 0;
+        return KILN_ERR_NOT_FOUND;
+    }
+    const std::string& s = it->second;
+    if (fakeGfReportOversized) {
+        if (buf && cap > 0) {
+            const size_t n = std::min(s.size(), cap);
+            std::memcpy(buf, s.data(), n);  // intentionally no NUL terminator
+        }
+        if (out_len) *out_len = cap + 500;
+        return KILN_OK;
+    }
+    if (out_len) *out_len = s.size();
+    if (!buf || cap < s.size() + 1) return KILN_ERR_BUFFER_TOO_SMALL;
+    std::memcpy(buf, s.data(), s.size());
+    buf[s.size()] = '\0';
+    if (fakeGfInjectNul && s.size() > 4) buf[4] = '\0';
+    return KILN_OK;
+}
 std::map<std::string, std::vector<uintptr_t>> scans;  // normalized pattern -> matches
 std::vector<uint8_t> image(0x1000, 0xCC);
 uintptr_t imageBase() { return reinterpret_cast<uintptr_t>(image.data()); }
@@ -58,11 +103,13 @@ KilnResult KILN_CALL h_mid(KilnOwner, uintptr_t at, int32_t, KilnMidFn fn, void*
     *out = mids.size();
     return KILN_OK;
 }
-KilnResult KILN_CALL h_raw(KilnOwner, uintptr_t at, const KilnHookOrder* order, void* fn, void** original, KilnHandle* out) {
-    raws[at] = {fn, original, order ? order->priority : 0};
-    *out = 100 + raws.size();
+KilnResult KILN_CALL gf_subscribe(KilnOwner, const KilnGameFuncSubDesc* desc, KilnGameFuncFn fn, void* user, KilnHandle* out) {
+    if (!desc || !fn || !out) return KILN_ERR_INVALID_ARGUMENT;
+    afterLinks[desc->func_id] = {fn, user, desc->priority};
+    *out = 100 + afterLinks.size();
     return KILN_OK;
 }
+KilnResult KILN_CALL gf_unsubscribe(KilnHandle) { return KILN_OK; }
 KilnResult KILN_CALL h_scan(KilnStr pattern, uintptr_t* out, uint32_t cap, uint32_t* count) {
     auto it = scans.find(std::string(pattern.ptr, pattern.len));
     if (it == scans.end()) { *count = 0; return KILN_ERR_NOT_FOUND; }
@@ -70,12 +117,17 @@ KilnResult KILN_CALL h_scan(KilnStr pattern, uintptr_t* out, uint32_t cap, uint3
     for (uint32_t i = 0; i < cap && i < *count; ++i) out[i] = it->second[i];
     return *count > cap ? KILN_ERR_BUFFER_TOO_SMALL : KILN_OK;
 }
-const void* KILN_CALL service(KilnStr, uint32_t) { return &hooks; }
+const void* KILN_CALL service(KilnStr n, uint32_t) {
+    const std::string_view s(n.ptr, n.len);
+    if (s == KILN_HOOKS_SERVICE) return &hooks;
+    if (s == KILN_GATE_FUNCTIONS_SERVICE && gfOn) return &gfApi;
+    return nullptr;
+}
 KilnResult KILN_CALL symbol(KilnStr, uintptr_t*) { return KILN_ERR_NOT_FOUND; }
 
-// One call of the "game function" at fn, as kiln.hooks would run it: the entry hook, then (unless it returned early)
-// the raw link if there is one, then the original. Integer arguments in a[0..7], floats given as their bits in the
-// same positions (fp says which of the first four sit in XMM).
+// One call of the "game function" at fn, as kiln.hooks + kiln.gate.functions would run it: the entry hook, then (unless
+// it returned early) the original, then the kiln.gate.functions after link if installed. Integer arguments in a[0..7],
+// floats given as their bits in the same positions (fp says which of the first four sit in XMM).
 using Original = uint64_t (*)(const uint64_t* a);
 struct Call {
     bool blocked = false;
@@ -83,13 +135,6 @@ struct Call {
     uint64_t seen[8]{};  // what the original got
     double xmm0 = 0;
 };
-Original g_original = nullptr;
-uint64_t g_seen[8];
-uint64_t KILN_CALL xp_original(uint64_t a, uint64_t b, float c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h) {
-    const uint64_t v[8] = {a, b, std::bit_cast<uint32_t>(c), d, e, f, g, h};
-    std::memcpy(g_seen, v, sizeof v);
-    return g_original(v);
-}
 Call call(uintptr_t fn, Original original, std::array<uint64_t, 8> a, uint8_t fp = 0) {
     Call out;
     std::array<uint64_t, 9> stack{};  // [0] the return address, [1..4] home space, [5..8] arguments 5 to 8
@@ -119,15 +164,25 @@ Call call(uintptr_t fn, Original original, std::array<uint64_t, 8> a, uint8_t fp
         else now[i] = *g[i];
     }
     for (int i = 4; i < 8; ++i) now[i] = stack[size_t(5 + i - 4)];
-    g_original = original;
-    if (auto it = raws.find(fn); it != raws.end()) {
-        *it->second.original = reinterpret_cast<void*>(&xp_original);
-        auto link = reinterpret_cast<CombatXpFn>(it->second.fn);
-        out.ret = link(now[0], now[1], std::bit_cast<float>(uint32_t(now[2])), now[3], now[4], now[5], now[6], now[7]);
-        std::memcpy(out.seen, g_seen, sizeof g_seen);
-    } else {
-        std::memcpy(out.seen, now, sizeof now);
-        out.ret = original(now);
+    std::memcpy(out.seen, now, sizeof now);
+    out.ret = original(now);
+    if (auto it = afterLinks.find(kiln::gate::functions::set::combatXp::kStableId);
+        it != afterLinks.end() && g_xp_target.load(std::memory_order_relaxed) &&
+        g_xp_target.load(std::memory_order_relaxed)->fn == fn) {
+        KilnCallFrame frame{};
+        for (int i = 0; i < 4; ++i) {
+            if (fp >> i & 1) std::memcpy(frame.xmm[i], &now[i], 8);
+            else frame.gpr[i] = now[i];
+        }
+        frame.stack = &now[4];
+        frame.rax = out.ret;
+        KilnGameFuncCall c{};
+        c.size = sizeof c;
+        c.flags = std::exchange(nextAfterCancelled, false) ? KILN_GF_CALL_CANCELLED : 0u;
+        c.func_id = kiln::gate::functions::set::combatXp::kStableId;
+        c.frame = &frame;
+        it->second.fn(&c, it->second.user);
+        out.ret = frame.rax;
     }
     stacks.pop_back();
     return out;
@@ -723,7 +778,7 @@ void checkHookBlock() {
     CHECK(!call(fn, orig, {10, 0, 0, 3}, 0b0100).blocked);
 }
 
-// Return changes: only with the catalog's typed link (kiln.hooks 2 raw links), applied after the original, only for
+// Return changes: only with the catalog's typed link (kiln.gate.functions), applied after the original, only for
 // calls whose entry matched, and gone when the rule is.
 void checkHookAfter() {
     const uintptr_t fn = 0x50000;
@@ -740,29 +795,34 @@ void checkHookAfter() {
     std::string err, c, why;
     hk::RuleDecl none = decl("mod/nothunk");
     none.thunk = hk::NoThunk;
-    CHECK(refused(fn, none).find("no return-change link") != std::string::npos && raws.empty());
-    hooks.header.size = offsetof(KilnHooksApi, raw_detour);  // a kiln.hooks 1 table: no raw links
-    CHECK(!hk::afterAvailable(hk::ThunkCombatXp, why) && why.find("kiln.hooks 2") != std::string::npos);
-    CHECK(refused(fn, decl("mod/v1")).find("isn't available") != std::string::npos && raws.empty());
-    hooks.header.size = sizeof hooks;
+    CHECK(refused(fn, none).find("no return-change link") != std::string::npos && afterLinks.empty());
+    g_gf = nullptr;
+    CHECK(!hk::afterAvailable(hk::ThunkCombatXp, why) && why.find("kiln.gate.functions") != std::string::npos);
+    CHECK(refused(fn, decl("mod/v1")).find("isn't available") != std::string::npos && afterLinks.empty());
+    g_gf = &gfApi;
     CHECK(hk::afterAvailable(hk::ThunkCombatXp, why) && !hk::afterAvailable(hk::NoThunk, why));
     hk::RuleDecl d = decl("mod/double");
     d.shape.cond[d.shape.conds++] = cond(loc(hk::U32, 0), rules::Lt, 30);
     const int id = hk::addRule(fn, d, err, c);
-    CHECK(id >= 0 && raws.count(fn) == 1 && raws[fn].priority < 0);
-    const Original xp = [](const uint64_t* a) -> uint64_t { return 0xAB00000000ull | (a[0] * 100 + a[3]); };
+    const uint32_t xpId = kiln::gate::functions::set::combatXp::kStableId;
+    CHECK(id >= 0 && afterLinks.count(xpId) == 1 && afterLinks[xpId].priority < 0);
+    const Original xp = [](const uint64_t* a) -> uint64_t { return uint32_t(a[0] * 100 + a[3]); };
     const float mod = 0.8f;
     Call lo = call(fn, xp, {10, 0x1234, std::bit_cast<uint32_t>(mod), 2, 0x55, 6, 7, 8}, 0b0100);
-    CHECK(lo.ret == (0xAB00000000ull | 2004));  // (10 * 100 + 2) * 2: the low 32 bits only
+    CHECK(lo.ret == 2004);  // (10 * 100 + 2) * 2
     CHECK(lo.seen[0] == 10 && lo.seen[1] == 0x1234 && uint32_t(lo.seen[2]) == std::bit_cast<uint32_t>(mod) && lo.seen[3] == 2 &&
           lo.seen[4] == 0x55 && lo.seen[5] == 6 && lo.seen[6] == 7 && lo.seen[7] == 8);  // every position reaches the original
-    CHECK(call(fn, xp, {29, 0, 0, 0}, 0b0100).ret == (0xAB00000000ull | 5000));  // 5800 capped
-    CHECK(call(fn, xp, {30, 0, 0, 0}, 0b0100).ret == (0xAB00000000ull | 3000));  // the condition didn't hold at the entry
+    CHECK(call(fn, xp, {29, 0, 0, 0}, 0b0100).ret == 5000);  // 5800 capped
+    CHECK(call(fn, xp, {30, 0, 0, 0}, 0b0100).ret == 3000);  // the condition didn't hold at the entry
     // An argument rule of another mod and the return change compose: the original sees the changed argument.
     addRule(fn, "other/levels", args, {}, {change(loc(hk::U32, 0), rules::Add, 5)}, 1);
-    CHECK(call(fn, xp, {10, 0, 0, 0}, 0b0100).ret == (0xAB00000000ull | 3000));  // (10 + 5) * 100 * 2
+    CHECK(call(fn, xp, {10, 0, 0, 0}, 0b0100).ret == 3000);  // (10 + 5) * 100 * 2
+    // When another subscriber cancels combatXp before original runs, after must skip finish_after and clear t_pending.
+    nextAfterCancelled = true;
+    CHECK(call(fn, xp, {10, 0, 0, 0}, 0b0100).ret == 1500);
+    CHECK(call(fn, xp, {30, 0, 0, 0}, 0b0100).ret == 3500);  // cleared t_pending did not leak to non-matching call
     hk::removeRule(id);
-    CHECK(call(fn, xp, {10, 0, 0, 0}, 0b0100).ret == (0xAB00000000ull | 1500));  // the link stays, and changes nothing
+    CHECK(call(fn, xp, {10, 0, 0, 0}, 0b0100).ret == 1500);  // the link stays, and changes nothing
     // A blocking rule and a return change in one rule, or an after on a target without the capability, are refused.
     hk::RuleDecl both = decl("mod/both");
     both.block = true;
@@ -806,6 +866,55 @@ void checkHookLimits() {
     CHECK(hk::fieldLoc({hk::EntityPtr, {}}, 2, "", l, err) && l.field && l.arg == 2 && l.width == 4 && l.num == rules::Unsigned);
     CHECK(!hk::fieldLoc({hk::U32, {}}, 0, "x", l, err) && err.find("doesn't point at a reflected type") != std::string::npos);
 }
+
+void checkGameFunctionsCompat() {
+    // bind() rejects null and undersized KilnApi tables cleanly.
+    CHECK(kcompat::gf::bind(nullptr) == nullptr);
+    KilnApi smallApi{};
+    smallApi.size = 4;
+    smallApi.service = &service;
+    CHECK(kcompat::gf::bind(&smallApi) == nullptr);
+    KilnApi okApi{};
+    okApi.size = sizeof okApi;
+    okApi.service = &service;
+    CHECK(kcompat::gf::bind(&okApi) == &gfApi);
+
+    // resolve_function_name: null gf, missing addr, normal hit, BUFFER_TOO_SMALL retry, oversized len & embedded NUL.
+    CHECK(kcompat::gf::resolve_function_name(nullptr, 0x80000).empty());
+    CHECK(kcompat::gf::resolve_function_name(&gfApi, 0).empty());
+    fakeGfResolve[0x80000] = "ui.gameUiFrame";
+    CHECK(kcompat::gf::resolve_function_name(&gfApi, 0x80000) == "ui.gameUiFrame");
+    const std::string longName(300, 'x');
+    fakeGfResolve[0x80010] = longName;
+    CHECK(kcompat::gf::resolve_function_name(&gfApi, 0x80010) == longName);
+    fakeGfReportOversized = true;
+    const std::string clamped = kcompat::gf::resolve_function_name(&gfApi, 0x80010);
+    fakeGfReportOversized = false;
+    CHECK(clamped.size() == 255 && clamped == longName.substr(0, 255));
+    fakeGfInjectNul = true;
+    CHECK(kcompat::gf::resolve_function_name(&gfApi, 0x80000) == "ui.g");
+    fakeGfInjectNul = false;
+
+    // Reserved engine-loop functions (core.simStep, types.programRunner): exact and <16-byte overlap refused.
+    fakeGfById["core.simStep"] = {1, KILN_GF_STATE_HOOKED, 0x90000};
+    fakeGfById["types.programRunner"] = {2, KILN_GF_STATE_UNRESOLVED, 0x91000};
+    fakeGfResolve[0x90000] = "core.simStep";
+    CHECK(kcompat::gf::is_reserved_game_function(&gfApi, 0x90000));
+    CHECK(!kcompat::gf::is_reserved_game_function(&gfApi, 0x91000));  // unresolved entry ignored
+    std::string rid;
+    CHECK(kcompat::gf::overlaps_reserved_game_function(&gfApi, 0x90008, 16, &rid) && rid == "core.simStep");
+    CHECK(!kcompat::gf::overlaps_reserved_game_function(&gfApi, 0x90010, 16, &rid));
+    fakeGfById["types.programRunner"].state = KILN_GF_STATE_FAULTED;
+    CHECK(kcompat::gf::is_reserved_game_function(&gfApi, 0x91000));
+
+    std::vector<hk::Arg> u64(1, {hk::U64, {}});
+    hk::RuleDecl d{"res/r", u64, rule({}, {change(loc(hk::U64, 0), rules::Add, 1)})->shape};
+    CHECK(refused(0x90000, d).find("reserved by Kiln (core.simStep)") != std::string::npos);
+    CHECK(refused(0x90008, d).find("overlaps a reserved Kiln hook (core.simStep)") != std::string::npos);
+    CHECK(refused(0x91004, d).find("overlaps a reserved Kiln hook (types.programRunner)") != std::string::npos);
+    fakeGfById.clear();
+    fakeGfResolve.clear();
+}
 }  // namespace
 
 // Reflection is not part of these cases (no reflected snapshot arguments).
@@ -819,13 +928,18 @@ int main() {
     hooks.header = {sizeof hooks, 2};
     hooks.read = &h_read;
     hooks.mid = &h_mid;
-    hooks.raw_detour = &h_raw;
     hooks.scan = &h_scan;
     hooks.image_base = []() -> uintptr_t { return imageBase(); };
     hooks.image_size = []() -> size_t { return image.size(); };
+    gfApi.header = {sizeof gfApi, KILN_GATE_FUNCTIONS_VERSION};
+    gfApi.find = &gf_find;
+    gfApi.subscribe = &gf_subscribe;
+    gfApi.unsubscribe = &gf_unsubscribe;
+    gfApi.resolve_address = &gf_resolve;
     kset::hooktest::write = &t_write;
     kset::hooktest::on_stack = &t_on_stack;
     KilnApi api{};
+    api.size = sizeof api;
     api.service = &service;
     api.symbol = &symbol;
     kset::bindHooks(&api, 7);
@@ -845,6 +959,7 @@ int main() {
     checkHookBlock();
     checkHookAfter();
     checkHookLimits();
-    std::puts("ok: rules through the entry hook (arguments, composition, fields, block, after link, limits)");
+    checkGameFunctionsCompat();
+    std::puts("ok: rules through the entry hook (arguments, composition, fields, block, after link, limits, compat)");
     std::puts("SET rules review: PASS");
 }

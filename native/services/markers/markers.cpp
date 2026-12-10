@@ -26,6 +26,7 @@
 #include <string>
 #include <vector>
 
+#include "game_functions/common.g.h"
 #include "kiln_api.h"
 #include "services/kiln_assets.h"
 #include "services/kiln_caps.h"
@@ -525,6 +526,7 @@ const KilnMarkersApi kTable = {{sizeof(KilnMarkersApi), KILN_MARKERS_VERSION},
 
 
 void KILN_CALL on_ready(void*) {
+    if (!kiln::gate::functions::bound()) kiln::gate::functions::bind_from(g.api);
     g_caps = static_cast<const KilnCapsApi*>(g.api->service(KM_STR(KILN_CAPS_SERVICE), KILN_CAPS_VERSION));
     if (g_caps && g_caps->header.size < sizeof(KilnCapsApi)) g_caps = nullptr;
     g_store.set_icon_check(&kmk::CatalogHolder::check, &g_catalog);
@@ -614,6 +616,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (api->abi_version != KILN_ABI_VERSION || api->size < sizeof(KilnApi)) return KILN_ERR_UNAVAILABLE;
     g.api = api;
     g.owner = owner;
+    kiln::gate::functions::bind_from(api);
     g.store = &g_store;
     g.subs = &g_subs;
     g.catalog = &g_catalog;

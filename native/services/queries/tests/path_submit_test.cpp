@@ -39,10 +39,6 @@ bool seh_copy(uintptr_t address, void* out, size_t n) {
     std::memcpy(out, reinterpret_cast<const void*>(address), n);
     return true;
 }
-bool seh_path_defaults(uintptr_t, void*) { return false; }
-bool seh_path_create(uintptr_t, void*, uint32_t*, const void*) { return false; }
-bool seh_path_result(uintptr_t, void*, void*, uint32_t, bool*) { return false; }
-bool seh_path_destroy(uintptr_t, void*, uint32_t, uint32_t, bool*) { return false; }
 }  // namespace kq
 
 using namespace kq;

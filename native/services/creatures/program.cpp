@@ -10,6 +10,7 @@
 //    its own component; a single write slot cannot disagree with any world's engine type-index order.
 #include <cstdio>
 
+#include "game_functions/gameplay.g.h"
 #include "internal.h"
 #include "services/kiln_world.h"
 
@@ -28,9 +29,6 @@ const char* const kEvents[EV_COUNT] = {"AddThreatTargetEvent", "RegisterControll
 const uint32_t kEventSize[EV_COUNT] = {24, 16, 24, 16, 16, 72};  // reflection sizes (docs/re/creatures.md 2.5)
 int32_t g_ev_slot[EV_COUNT] = {-1, -1, -1, -1, -1, -1};
 uint32_t g_ev_hash[EV_COUNT] = {};
-
-using ProgramTimeFn = int64_t* (*)(void* ctx, int64_t* out);
-ProgramTimeFn g_time = nullptr;
 
 std::mutex g_mu;
 std::vector<KilnCreatureCommand> g_queue;
@@ -72,16 +70,19 @@ struct MarkProg {
 MarkProg g_mark_programs[kMarkCount];
 
 bool emit(KilnProgramCtx* ctx, const uint64_t* iter, int which, uint8_t** out) {
+    namespace gf = kiln::gate::functions;
     *out = nullptr;
     if (g_ev_slot[which] < 0) return false;
     void* job = reinterpret_cast<void*>(iter[g_ev_slot[which]]);
     if (!job) return false;
-    void* buf = fn.job_buffer(job);
-    const uint16_t pid = fn.job_program(job);
-    auto* e = static_cast<uint8_t*>(fn.emit(buf, g_ev_hash[which], kEventSize[which], pid));
-    if (!e) return false;
+    const auto buf = gf::gameplay::jobEventBuffer::call(g_owner, job);
+    const auto pid = gf::gameplay::jobProgramId::call(g_owner, job);
+    if (!buf.ok() || !buf.value || !pid.ok()) return false;
+    const auto res = gf::gameplay::emitEvent::call(g_owner, buf.value, g_ev_hash[which], kEventSize[which], pid.value);
+    if (!res.ok() || !res.value) return false;
+    auto* e = static_cast<uint8_t*>(res.value);
     int64_t now = 0;
-    if (g_time) g_time(ctx, &now);
+    if (gf::gameplay::programTime::is_resolved()) (void)gf::gameplay::programTime::call(g_owner, ctx, &now);
     std::memcpy(e, &now, 8);  // GameEvent.timeStamp
     *out = e;
     return true;
@@ -230,8 +231,6 @@ void program_register(const void* api) {
     if (g_api->size < offsetof(KilnApi, subscribe_world) + sizeof(g_api->subscribe_world) || !g_api->subscribe_world ||
         g_api->subscribe_world(g_owner, &marks_world_event, nullptr, &lifecycle) != KILN_OK)
         KC_W("marks: world lifecycle unavailable; pending requests can only expire");
-    uintptr_t t = 0;
-    if (g_api->symbol(kstr("gameplay/ProgramTime"), &t) == KILN_OK && t) g_time = reinterpret_cast<ProgramTimeFn>(t);
     // Villager.SetHome (since 0.2.0-dev.31.33, Living Legends #26): a villager's home is ActiveNpcStateSaved.spawnPosition,
     // saved with the world, so Kiln.Creatures changes it with a tracked write under this service's own name. A service has
     // no manifest: it declares here, in on_ready, before the first server world registers its programs.
@@ -262,7 +261,8 @@ void program_register(const void* api) {
             }
             g_cmd_ok = all;
             KC_I("program kiln_creatures accepted (event-out slots %d %d %d %d %d %d, program time %s)", g_ev_slot[0],
-                 g_ev_slot[1], g_ev_slot[2], g_ev_slot[3], g_ev_slot[4], g_ev_slot[5], g_time ? "yes" : "no");
+                 g_ev_slot[1], g_ev_slot[2], g_ev_slot[3], g_ev_slot[4], g_ev_slot[5],
+                 kiln::gate::functions::gameplay::programTime::is_resolved() ? "yes" : "no");
         } else {
             KC_W("program kiln_creatures was refused by kiln.world: commands are off");
         }

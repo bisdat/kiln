@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // gate: binder localUi (the game's skill-tree page as this client draws it: a copy of its view and a glide of it, the
 // client-owned kind localUi's; DESIGN 8.1 G15)
+// gate: raw-function reads non-function global data pointer ui/UiApp
 // kiln.skills.canvas (since 0.2.0-dev.32.14): the game's own skill-tree page on the client. ABI:
 // native/core/abi/services/kiln_skills_canvas.h; pure part: canvas_logic.h (host test tests/test_canvas.cpp); symbols:
 // sigdb client.d/skills-canvas.json (tests/canvas_sigdb_test.py); guide: docs/kiln/services/skills.md ("The game's
@@ -32,12 +33,15 @@
 #include <vector>
 
 #include "canvas_logic.h"
-#include "kiln_hook.hpp"
+#include "game_functions/skills.g.h"
+#include "game_functions/ui.g.h"
 #include "services/kiln_caps.h"
 #include "services/kiln_skills_canvas.h"
 
 namespace kiln::skills::canvas {
 namespace {
+
+namespace gf = kiln::gate::functions;
 
 constexpr const char* kFeature = "skills.canvas";
 
@@ -48,16 +52,11 @@ std::atomic<uint64_t> g_read_ms{0}, g_draw_ms{0}, g_draws{0}, g_copies{0};
 std::atomic<uint32_t> g_glides_done{0}, g_glides_dropped{0};
 Layout L;
 
-// the probe's game functions and the frame context (sigdb, per build)
-using LayerBeginFn = void* (*)(void* layer, const void* name, uint8_t full, uint32_t order, int32_t a, uint32_t b);
-using LayerEndFn = void (*)(void* layer);
-using ScopeOpenFn = void (*)(void* scope, const void* name);
-using ScopeCloseFn = void (*)(void* scope);
-uintptr_t g_page = 0, g_layer_begin = 0, g_layer_end = 0, g_scope_open = 0, g_scope_close = 0, g_ui_app = 0;
+// the frame context global data pointer (sigdb, per build)
+uintptr_t g_ui_app = 0;
 int64_t g_scope_node = -1, g_probe_order = -1;
 // the probe layer's other arguments and the game's text view (pointer, byte length, hash), sigdb per build
 int64_t g_probe_full = -1, g_probe_index = -1, g_probe_flags = -1, g_text_len = -1, g_text_hash = -1, g_text_size = -1;
-kiln::RawHook g_page_hook;
 
 // UI-thread state (the link only)
 uintptr_t g_sys = 0, g_tree = 0;
@@ -169,19 +168,17 @@ void make_text(const char* s, GameText* t) {
 // kiln-game-value: not a game value: Kiln's buffer sizes, larger than what the game writes into them
 constexpr size_t kLayerBytes = 4096, kScopeBytes = 512;
 bool probe_calls(void* layer, void* scope, const GameText* name, uint32_t order, uintptr_t* node) {
-    __try {
-        // Find's layer arguments (sigdb: a full-screen layer, no parent index, no flags)
-        reinterpret_cast<LayerBeginFn>(g_layer_begin)(layer, name, static_cast<uint8_t>(g_probe_full), order,
-                                                      static_cast<int32_t>(static_cast<uint32_t>(g_probe_index)),
-                                                      static_cast<uint32_t>(g_probe_flags));
-        reinterpret_cast<ScopeOpenFn>(g_scope_open)(scope, name);
-        std::memcpy(node, static_cast<uint8_t*>(scope) + g_scope_node, sizeof *node);
-        reinterpret_cast<ScopeCloseFn>(g_scope_close)(scope);
-        reinterpret_cast<LayerEndFn>(g_layer_end)(layer);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    // Find's layer arguments (sigdb: a full-screen layer, no parent index, no flags)
+    if (!gf::skills::uiLayerBegin::call(g_owner, layer, const_cast<GameText*>(name), static_cast<uint8_t>(g_probe_full),
+                                        order, static_cast<int32_t>(static_cast<uint32_t>(g_probe_index)),
+                                        static_cast<uint32_t>(g_probe_flags))
+             .ok())
         return false;
-    }
+    if (!gf::ui::uiScopeOpen::call(g_owner, scope, const_cast<GameText*>(name)).ok()) return false;
+    if (!seh_copy(node, static_cast<uint8_t*>(scope) + g_scope_node, sizeof *node)) return false;
+    if (!gf::ui::frameEnd::call(g_owner, scope).ok()) return false;
+    if (!gf::skills::uiLayerEnd::call(g_owner, layer).ok()) return false;
+    return true;
 }
 
 uintptr_t probe_system(GameMem& m) {
@@ -291,7 +288,7 @@ void work(bool glide) {
     g_skip[0] = 0;
 }
 
-uint64_t hk_page(uint64_t a, uint64_t b) {
+void on_page_before(gf::skills::treePage::BeforeEvent&) {
     g_draws.fetch_add(1, std::memory_order_relaxed);
     const uint64_t now = now_ms();
     g_draw_ms.store(now, std::memory_order_relaxed);
@@ -304,7 +301,6 @@ uint64_t hk_page(uint64_t a, uint64_t b) {
         }
         if (waiting || demanded(g_read_ms.load(std::memory_order_relaxed), now)) work(waiting);
     }
-    return g_page_hook.call<uint64_t>(a, b);
 }
 
 void KILN_CALL on_world(const KilnWorldEvent* ev, void*) {
@@ -431,8 +427,9 @@ const char* load_layout() {
         g_probe_flags > 0xffffffffll || g_text_size < 16 || g_text_size > static_cast<int64_t>(kTextBytes) || g_text_len < 8 ||
         g_text_len + 8 > g_text_size || g_text_hash < 8 || g_text_hash + 8 > g_text_size || g_text_len == g_text_hash)
         return "the probe's arguments do not check out";
-    if (!sym("skills/TreePage", &g_page) || !sym("skills/UiLayerBegin", &g_layer_begin) || !sym("skills/UiLayerEnd", &g_layer_end) ||
-        !sym("ui/UiScopeOpen", &g_scope_open) || !sym("skills/UiScopeClose", &g_scope_close) || !sym("ui/UiApp", &g_ui_app))
+    if (!gf::skills::treePage::is_resolved() || !gf::skills::uiLayerBegin::is_resolved() ||
+        !gf::skills::uiLayerEnd::is_resolved() || !gf::ui::uiScopeOpen::is_resolved() ||
+        !gf::ui::frameEnd::is_resolved() || !sym("ui/UiApp", &g_ui_app))
         return "a symbol of skills.canvas is missing";
     return nullptr;
 }
@@ -453,12 +450,12 @@ KilnResult init(const KilnApi* api, KilnOwner owner) {
     } else if (const char* why = load_layout()) {
         logf(KILN_LOG_WARN, "skills: the skill-tree page is off: %s", why);
         lower(KILN_CAP_REASON_SYMBOL_MISSING, why);
-    } else if (!g_page_hook.install(api, owner, g_page, reinterpret_cast<void*>(&hk_page), "skills.canvas/TreePage")) {
-        char why[128];
-        std::snprintf(why, sizeof why, "the skill-tree page's hook did not install (%s)", g_page_hook.error());
+    } else if (auto sub = gf::skills::treePage::before(owner, &on_page_before, 0, 0, "skills.canvas/TreePage"); !sub.ok()) {
+        const char* why = "the skill-tree page's hook did not install (refused)";
         logf(KILN_LOG_WARN, "skills: %s", why);
         lower(KILN_CAP_REASON_FAULTED, why);
     } else {
+        (void)sub.detach();
         g_on = true;
         set_text(g_detail, sizeof g_detail, "");
     }

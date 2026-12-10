@@ -76,21 +76,11 @@ struct Layout {
 extern Layout L;
 
 struct Fns {
-    using GetComponentFn = void (*)(void* out, uintptr_t world, uint32_t hash, uint32_t entity);
-    using GetTransformFn = const int64_t* (*)(uintptr_t world, uint32_t entity);
-    using EmitFn = void* (*)(void* buffer, uint32_t hash, uint32_t size, uint16_t program);
-    using JobProgramIdFn = uint16_t (*)(void* job);
-    using JobBufferFn = void* (*)(void* job);
-    GetComponentFn get_component = nullptr;
-    GetTransformFn get_transform = nullptr;
-    EmitFn emit = nullptr;
-    JobProgramIdFn job_program = nullptr;
-    JobBufferFn job_buffer = nullptr;
-    uintptr_t craft = 0, place_block = 0, place_prop = 0, dismantle = 0, dismantle2 = 0, pick_up = 0, terraform = 0,
-              queue_spawn = 0, spawner_ret = 0;
-    // PlaceProp's sites (hooks.cpp hk_prop_body / hk_prop_done): after the prologue, its return-false exit, and the two
-    // places al holds the result
-    uintptr_t place_prop_body = 0, place_prop_false = 0, place_prop_done = 0, place_prop_done_false = 0;
+    // Non-function code anchors inside PlaceProp and RandomSpawner:
+    //  - place_prop_false: return-false exit inside PlaceProp (written to rip by tap_body on deny)
+    //  - spawner_ret: return address anchor after RandomSpawner's call to QueueSpawn
+    uintptr_t place_prop_false = 0;
+    uintptr_t spawner_ret = 0;
 };
 extern Fns fn;
 

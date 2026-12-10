@@ -565,7 +565,7 @@ void hooks_registry_samples() {
     const int32_t d32 = static_cast<int32_t>(d);
     std::memcpy(hooks::code + 4, &d32, 4);
     lm::Env e;
-    e.symbol = [](const char* n, uintptr_t* out) {
+    e.fn_address = [](const char* n, uintptr_t* out) {
         if (std::string(n) == "limits/AltarLimit") return *out = reinterpret_cast<uintptr_t>(&hooks::altar), true;
         if (std::string(n) == "limits/GiftRange") return *out = reinterpret_cast<uintptr_t>(&hooks::gift), true;
         return false;
@@ -580,6 +580,14 @@ void hooks_registry_samples() {
         return true;
     };
     e.install = [](const std::string& name, std::string*) { return hooks::installed.insert(name), true; };
+    e.call_altar = [](uint32_t* out, void* registry, uint32_t level) {
+        *out = hooks::altar(registry, level);
+        return true;
+    };
+    e.call_gift = [](float* out) {
+        *out = hooks::gift();
+        return true;
+    };
     lm::bind(e);
     map::RegistryMap reg;
     reg.registry = "limits";
