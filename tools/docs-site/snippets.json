@@ -76,6 +76,12 @@
       "3": { "wrap": "method" },
       "4": { "wrap": "test", "nowarn": ["KILN121: TestKit offline harness example"] }
     } },
+    "docs/kiln/services/enemy-bars.md": { "cover": "all", "fences": {
+      "1": { "wrap": "method", "method": "public override void OnLoad()" },
+      "2": { "wrap": "method", "stubs": ["EntityId target"] },
+      "3": { "wrap": "method", "stubs": ["EntityId target"] },
+      "4": { "wrap": "test", "nowarn": ["KILN121: TestKit offline harness example"] }
+    } },
     "docs/kiln/services/content.md": { "cover": "listed", "fences": {
       "1": { "wrap": "file" },
       "2": { "wrap": "file" },

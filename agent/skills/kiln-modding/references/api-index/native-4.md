@@ -202,6 +202,17 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_ui_damagenumbers.h `KilnUiDamageNumbersApi.set_labels_hidden` `upcoming` — Enables (hidden != 0) or disables (hidden == 0) global hiding of floating hit-modifier labels (Critical...
 - kiln_ui_damagenumbers.h `KilnUiDamageNumbersApi.get_labels_hidden` `upcoming` — Reads the current global hit-label-hide state (1 = hidden, 0 = shown) into *hidden.
 
+## services/kiln_ui_enemybars.h — service `kiln.ui.enemybars`
+### KilnUiEnemyBarsApi — 72 bytes
+- kiln_ui_enemybars.h `KilnUiEnemyBarsApi.prepare` @8 `upcoming`
+- kiln_ui_enemybars.h `KilnUiEnemyBarsApi.set_hidden` @16 `upcoming`
+- kiln_ui_enemybars.h `KilnUiEnemyBarsApi.get_hidden` @24 `upcoming`
+- kiln_ui_enemybars.h `KilnUiEnemyBarsApi.hide_entity` @32 `upcoming`
+- kiln_ui_enemybars.h `KilnUiEnemyBarsApi.show_entity` @40 `upcoming`
+- kiln_ui_enemybars.h `KilnUiEnemyBarsApi.clear_hidden` @48 `upcoming`
+- kiln_ui_enemybars.h `KilnUiEnemyBarsApi.is_entity_hidden` @56 `upcoming`
+- kiln_ui_enemybars.h `KilnUiEnemyBarsApi.copy_live` @64 `upcoming`
+
 ## services/kiln_ui_entity_check.h — service `kiln.ui.entitycheck`
 ### KilnUiEntityCheckApi — 24 bytes
 - kiln_ui_entity_check.h `KilnUiEntityCheckApi.status` @8 `0.2.36` — Fills *out (out->size set first).

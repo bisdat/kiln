@@ -243,6 +243,22 @@ bool call_damage_handler(KilnUiDamageNumberFn fn, const KilnUiDamageNumberEvent*
     }
 }
 
+using EnemyBarComputeAlphaFn = float(__fastcall*)(const void* entry);
+
+bool call_enemy_bar_alpha(uintptr_t fn, uintptr_t entry, float* out_alpha) {
+    if (!fn || !entry || !out_alpha) return false;
+    crash::Capture cap{};
+    unsigned long code = 0;
+    __try {
+        const float a = reinterpret_cast<EnemyBarComputeAlphaFn>(fn)(reinterpret_cast<const void*>(entry));
+        *out_alpha = (a == a && (a - a) == 0.0f) ? a : 0.0f;
+        return true;
+    } __except (crash::filter(GetExceptionInformation(), &cap, &code)) {
+        crash::report(cap, "kiln.ui.enemybars ComputeWidgetAlpha", reinterpret_cast<const void*>(fn));
+        return false;
+    }
+}
+
 // One native tooltip line, built as the game builds the detail's description (TextDraw, ui_values_internal.h), inside
 // the item detail view on the UI thread. No C++ objects with destructors here (__try).
 struct Float2 {
@@ -937,6 +953,7 @@ void wire() {
     e.qualified = [](const char* f, std::string* why) { return sigdb::qualified(f, why); };
     e.log = [](int level, const char* text) { kiln::log::write(level, "kiln", text); };
     e.call_damage_handler = &call_damage_handler;
+    e.call_enemy_bar_alpha = &call_enemy_bar_alpha;
     e.gate_noted = &gate_noted;  // the Gate (G15, ui_gate.cpp): each provider and Gem Forge change recorded under its mod
 }
 
@@ -1000,6 +1017,11 @@ bool damagenumbers_init() {
     KilnHandle h = 0;
     return kiln::tick::subscribe_world(0, &kiln::uivalues::damagenumbers_world_event, nullptr, &h) == KILN_OK;
 }
+bool enemybars_init() {
+    if (!inventory_init()) return false;
+    KilnHandle h = 0;
+    return kiln::tick::subscribe_world(0, &kiln::uivalues::enemybars_world_event, nullptr, &h) == KILN_OK;
+}
 }  // namespace
 KILN_SERVICE_ON(ui_inventory, KILN_UI_INVENTORY_SERVICE, KILN_UI_INVENTORY_VERSION, kiln::uivalues::inventory_table(),
                 &inventory_init, ::kiln::svc::kClientSide);
@@ -1048,3 +1070,7 @@ KILN_SERVICE_ON(ui_screenrows, KILN_UI_SCREENROWS_SERVICE, KILN_UI_SCREENROWS_VE
 // Client floating damage numbers (kiln#217): per-number edit/hide, global hide, live snapshot reads.
 KILN_SERVICE_ON(ui_damagenumbers, KILN_UI_DAMAGENUMBERS_SERVICE, KILN_UI_DAMAGENUMBERS_VERSION,
                 kiln::uivalues::damagenumbers_table(), &damagenumbers_init, ::kiln::svc::kClientSide);
+
+// Client enemy overhead health bars & level badges (kiln#243): global/per-enemy hide and live anchor reads.
+KILN_SERVICE_ON(ui_enemybars, KILN_UI_ENEMYBARS_SERVICE, KILN_UI_ENEMYBARS_VERSION,
+                kiln::uivalues::enemybars_table(), &enemybars_init, ::kiln::svc::kClientSide);

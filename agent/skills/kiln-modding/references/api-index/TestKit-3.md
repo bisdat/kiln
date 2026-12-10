@@ -51,6 +51,12 @@ enum: AddBackpackMaterials, Everything, NoTombstone
 - `Clear() -> void` — Clears cached per-instance handler decisions, live snapshots, and global hide state.
 - `Frame(params TestKit.FakeDamageNumber[] numbers) -> IReadOnlyList<TestKit.FakeDrawnDamageNumber>` — Simulates one `doAllDamagePoints` frame over `numbers`, running `DamageNumbers.Subscribe` handlers on each new...
 
+## TestKit.HarnessUiEnemyBars `upcoming` — Scripted client overhead enemy-bar controller for tests on `KilnHarness.UiEnemyBars`.
+- `HarnessUiEnemyBars(TestKit.KilnHarness harness)`
+- `Clear() -> void` — Clears all fake global hides, per-entity hides, and live snapshots.
+- `Frame(params TestKit.FakeEnemyBar[] bars) -> IReadOnlyList<TestKit.FakeDrawnEnemyBar>` — Simulates one UI frame over `bars`, applying active global and per-entity hides while updating `EnemyBars.Live` /...
+- `ResetWorld() -> void` — Simulates a client world unload or disconnect: clears all per-entity hides and live snapshots while preserving...
+
 ## TestKit.HarnessUiInventory `0.2.12` — The fake kiln.ui.inventory of a harness (`KilnHarness.UiInventory`): Ui.Inventory's own code runs on it.
 - `Click(int index, SlotButton button = SlotButton.Left, SlotModifiers modifiers = SlotModifiers.None) -> TestKit.FakeSlotClickResult` — The player presses `button` with `modifiers` on drawn slot `index`.
 - `ClickSubscriptions { get; } -> int` — OnClick subscriptions held now.
@@ -239,6 +245,7 @@ enum: AddBackpackMaterials, Everything, NoTombstone
 - `Time { get; } -> TestKit.HarnessTime` `0.2.2` — The server's day/night clock as the kit's fake of kiln.time runs it on the harness's virtual time.
 - `UiChest { get; } -> TestKit.HarnessUiChest` `0.2.17` — Offline native chest-button registrations and activations.
 - `UiDamageNumbers { get; } -> TestKit.HarnessUiDamageNumbers` `0.2.51` — Drives fake game floating damage-number frames against `DamageNumbers` offline.
+- `UiEnemyBars { get; } -> TestKit.HarnessUiEnemyBars` `upcoming` — Drives fake game overhead enemy health-bar frames against `EnemyBars` offline.
 - `UiInventory { get; } -> TestKit.HarnessUiInventory` `0.2.12` — The fake kiln.ui.inventory of this harness: draw a screen's slots, hover and click one, and ask what mark a drawn...
 - `UiItemDetail { get; } -> TestKit.HarnessUiItemDetail` `0.2.14` — Recordings of the game's item-detail text and values (no game renderer is simulated).
 - `UiNativeTints { get; } -> TestKit.HarnessUiNativeTints` `0.2.17` — Offline native-background tint rules; no game drawing.

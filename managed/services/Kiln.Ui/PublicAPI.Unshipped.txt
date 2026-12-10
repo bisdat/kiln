@@ -20,3 +20,40 @@ const Kiln.Ui.DamageNumbers.MaxLabelTextBytes = 128 -> int
 static Kiln.Ui.DamageNumbers.LabelsAvailable.get -> bool
 static Kiln.Ui.DamageNumbers.LabelsHidden.get -> bool
 static Kiln.Ui.DamageNumbers.LabelsHidden.set -> void
+const Kiln.Ui.EnemyBars.Capability = "ui.enemy_bars" -> string!
+Kiln.EnemyBarKind
+Kiln.EnemyBarKind.Boss = 2 -> Kiln.EnemyBarKind
+Kiln.EnemyBarKind.Friendly = 0 -> Kiln.EnemyBarKind
+Kiln.EnemyBarKind.Hostile = 1 -> Kiln.EnemyBarKind
+Kiln.EnemyBarKind.Neutral = 3 -> Kiln.EnemyBarKind
+Kiln.EnemyBarKind.Pacified = 4 -> Kiln.EnemyBarKind
+Kiln.EnemyBarKind.Tamed = 6 -> Kiln.EnemyBarKind
+Kiln.EnemyBarKind.Wildlife = 7 -> Kiln.EnemyBarKind
+Kiln.EnemyBarSnapshot
+Kiln.EnemyBarSnapshot.Alpha.get -> float
+Kiln.EnemyBarSnapshot.CanvasPosition.get -> System.Numerics.Vector2
+Kiln.EnemyBarSnapshot.DisplayName.get -> string!
+Kiln.EnemyBarSnapshot.Entity.get -> Kiln.EntityId
+Kiln.EnemyBarSnapshot.Health.get -> int
+Kiln.EnemyBarSnapshot.IsClamped.get -> bool
+Kiln.EnemyBarSnapshot.IsHiddenByGame.get -> bool
+Kiln.EnemyBarSnapshot.IsHiddenByMod.get -> bool
+Kiln.EnemyBarSnapshot.IsHostile.get -> bool
+Kiln.EnemyBarSnapshot.IsVisible.get -> bool
+Kiln.EnemyBarSnapshot.Kind.get -> Kiln.EnemyBarKind
+Kiln.EnemyBarSnapshot.Level.get -> int
+Kiln.EnemyBarSnapshot.MaxHealth.get -> int
+Kiln.EnemyBarSnapshot.Scale.get -> float
+Kiln.EnemyBarSnapshot.ScreenPosition.get -> System.Numerics.Vector2
+Kiln.Ui.EnemyBars
+static Kiln.Ui.EnemyBars.Available.get -> bool
+static Kiln.Ui.EnemyBars.ClearHidden() -> void
+static Kiln.Ui.EnemyBars.CopyLive(System.Collections.Generic.List<Kiln.EnemyBarSnapshot!>! destination) -> ulong
+static Kiln.Ui.EnemyBars.Hidden.get -> bool
+static Kiln.Ui.EnemyBars.Hidden.set -> void
+static Kiln.Ui.EnemyBars.Hide(Kiln.EntityId entity) -> void
+static Kiln.Ui.EnemyBars.IsHidden(Kiln.EntityId entity) -> bool
+static Kiln.Ui.EnemyBars.Live.get -> System.Collections.Generic.IReadOnlyList<Kiln.EnemyBarSnapshot!>!
+static Kiln.Ui.EnemyBars.Show(Kiln.EntityId entity) -> void
+static Kiln.Ui.EnemyBars.TryGetAnchor(Kiln.EntityId entity, out Kiln.EnemyBarSnapshot? snapshot) -> bool
+static Kiln.Ui.EnemyBars.UnavailableReason.get -> string!

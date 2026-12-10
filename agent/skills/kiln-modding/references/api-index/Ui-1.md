@@ -192,6 +192,26 @@ enum: Critical, Effective, Backstab, SkillShot, Resisted
 ## DockSide `0.2.23` — Which side of the other window a docked window sits on (`UiWindow.DockTo`).
 enum: Left, Right, Top, Bottom
 
+## EnemyBarKind `upcoming` — Category recorded by the game client on a cached overhead entity health widget.
+enum: Friendly, Hostile, Boss, Neutral, Pacified, Tamed, Wildlife
+
+## EnemyBarSnapshot `upcoming` — Read-only double-buffered snapshot of one enemy's overhead widget during the most recent UI frame, captured before any mod hide override skips drawing so mods can...
+- `Alpha { get; } -> float` — Computed widget opacity in `0..1` before mod suppression.
+- `CanvasPosition { get; } -> Vector2` — Anchor position in the game's UI canvas coordinate space.
+- `DisplayName { get; } -> string` — Readable summary for tools and logs.
+- `Entity { get; } -> EntityId` — Client entity id of the enemy (or explicitly hidden entity).
+- `Health { get; } -> int` — Current health rendered on the widget.
+- `IsClamped { get; } -> bool` — True when Enshrouded clamped this anchor to the viewport edge.
+- `IsHiddenByGame { get; } -> bool` — True when the player's own game HUD setting hid this bar.
+- `IsHiddenByMod { get; } -> bool` — True when a Kiln mod hid this widget (globally via `EnemyBars.Hidden` or via `EnemyBars.Hide`).
+- `IsHostile { get; } -> bool` — True when the widget belongs to the hostile health-bar group (`EnemyBarKind.Hostile`, `EnemyBarKind.Neutral`, or...
+- `IsVisible { get; } -> bool` — True when neither the game nor any mod suppressed drawing this frame.
+- `Kind { get; } -> EnemyBarKind` — Widget category reported by Enshrouded.
+- `Level { get; } -> int` — Entity level shown on the level badge (`0` if none).
+- `MaxHealth { get; } -> int` — Maximum health rendered on the widget.
+- `Scale { get; } -> float` — Combined scale multiplier (game HUD scale times per-widget scale).
+- `ScreenPosition { get; } -> Vector2` — Pixel position on the screen window, converted using the active UI frame viewport and PPU scale.
+
 ## EntityScreenKind `0.2.35` — A game screen about an entity that `Ui.OpenEntityScreen` opens for the local player: the screen the game opens itself when the player talks to that NPC or uses that...
 enum: NpcCrafting, StationCrafting, StorageChest `0.2.36`, Factory `0.2.36`, FlameAltar `0.2.36`, AltarUpgrade `0.2.45`, FlameUpgrade `0.2.45`, AltarDeactivate `0.2.45`, AltarReskill `0.2.45`, AltarItemPickup `0.2.45`
 

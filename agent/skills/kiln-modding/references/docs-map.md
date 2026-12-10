@@ -253,6 +253,7 @@ dev.31.30+ (pages in the repository's `docs/kiln/`):
 | dev.32.13+: entries in the game's own key-hint bar (`Ui.GameHints`), marks on the game's own compass (`Ui.GameCompass`) | `services/game-hud.md`; [api-ui.md](api-ui.md#the-games-key-hint-bar-and-compass-dev3213) |
 | dev.32.15+: rows on the game's own screens (`Ui.GameScreenRows`: value rows with a next value, action rows; the Flame Altar's pages) | `services/game-screen-rows.md`; [api-ui.md](api-ui.md#rows-on-the-games-own-screens-dev3215) |
 | Floating damage numbers (`Ui.DamageNumbers`: change text/colour, hide globally or per hit, read `Live` positions and age) | `services/damage-numbers.md`; [api-ui.md](api-ui.md#floating-damage-numbers) |
+| Enemy health bars & badges (`Ui.EnemyBars`: hide globally or per enemy, read live `ScreenPosition` / `CanvasPosition` anchors) | `services/enemy-bars.md`; [api-ui.md](api-ui.md#enemy-health-bars) |
 | Notices on a player's screen, places and place-change events | `services/notices.md`, `services/places.md` |
 | Villager combat, bodies and moves | `services/villager-combat.md`, `services/villager-bodies.md`, `services/villager-moves.md` |
 | Names for players (`DisplayName`, dev.31.35+) | `modding/display-names.md` |

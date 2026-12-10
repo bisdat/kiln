@@ -11849,6 +11849,62 @@
       },
       "sha256": "968ec2c06a4f3298d1f5b0fb6157c17060ef3b5521ecf5144a147f56676b9ce0"
     },
+    "native/core/abi/services/kiln_ui_enemybars.h": {
+      "function_macros": [],
+      "inline_helpers": [],
+      "layouts": {
+        "KilnUiEnemyBarSnapshot": {
+          "align": 4,
+          "fields": {
+            "alpha": 48,
+            "canvas_x": 40,
+            "canvas_y": 44,
+            "entity": 8,
+            "health": 16,
+            "kind": 12,
+            "level": 24,
+            "max_health": 20,
+            "reserved0": 28,
+            "scale": 52,
+            "screen_x": 32,
+            "screen_y": 36,
+            "size": 0,
+            "snapshot_flags": 4
+          },
+          "size": 56
+        },
+        "KilnUiEnemyBarsApi": {
+          "align": 8,
+          "fields": {
+            "clear_hidden": 48,
+            "copy_live": 64,
+            "get_hidden": 24,
+            "header": 0,
+            "hide_entity": 32,
+            "is_entity_hidden": 56,
+            "prepare": 8,
+            "set_hidden": 16,
+            "show_entity": 40
+          },
+          "size": 72
+        },
+        "KilnUiEnemyBarsStatus": {
+          "align": 8,
+          "fields": {
+            "frame": 24,
+            "hidden": 8,
+            "hidden_entity_count": 12,
+            "live_count": 16,
+            "ready": 4,
+            "reason": 32,
+            "reserved": 20,
+            "size": 0
+          },
+          "size": 192
+        }
+      },
+      "sha256": "04248049e1681d5da584e712c3542381992ecfae3c6efaaf00da1393200f4667"
+    },
     "native/core/abi/services/kiln_ui_entity_check.h": {
       "function_macros": [],
       "inline_helpers": [],
@@ -14355,7 +14411,7 @@
   },
   "outputs": {
     "src/bindings.rs": "2e02272c81ca9711cd2b3e90ce3d23c5f88aa8ec30b7c8adb460fc61b44f316f",
-    "src/layout.rs": "4cdf83866eda1ba40e09d9d02a97ae01a8706ced2fda7323052689a45ec7b6ec",
+    "src/layout.rs": "ffac7e4396db4c8e2501c12de79ac5e5347fd1b8534f740e8501e46a59ee0dda",
     "src/services/kiln_abilities.rs": "c3da9af67f24ca6cda6df041b818c75a8f9e4f4f3a09d731ae8901f116cf01db",
     "src/services/kiln_action_speed.rs": "a06289a6762a788439d26ef4beb86f3918103f0db1492a41f3e1441dfef246b2",
     "src/services/kiln_assets.rs": "4bdaf9fca201118cf90cf8b8c93d0db7f7e46e855bf2ee08829c28057e3ea426",
@@ -14462,6 +14518,7 @@
     "src/services/kiln_ui_chrome.rs": "6c5cf597ddddd47800f0c86f7d9fc796a5e62342d92e816d2c534ce8f0810d88",
     "src/services/kiln_ui_confirm.rs": "b289538b25bef43bc6d1998e86ffb5802926092441b876e4bb8e9d6ce043949e",
     "src/services/kiln_ui_damagenumbers.rs": "568a48adb87eb01cdab9f0219c1eb54cde82c03c3385a732cb8d9fb0f30981cb",
+    "src/services/kiln_ui_enemybars.rs": "f7f1281558fdf59bc4f7ee06ff43f503a2b718c1178795a97e6aed6b629a70de",
     "src/services/kiln_ui_entity_check.rs": "c7f7263a2fb8aed81644f038802f4134066ba78651f406e6b23a240c9561175a",
     "src/services/kiln_ui_entity_screens.rs": "b69e113d3b7d6de1fe9f7c3f68322fd15cb9e2e1a3d14338299706ebeadb66f3",
     "src/services/kiln_ui_gamehud.rs": "5d435e603e24a9050203e28e3a87867bbd61f8fdd212a77e4071a8ad4c862a95",
@@ -14484,7 +14541,7 @@
     "src/services/kiln_world_area.rs": "dd53fafd521a4c1e9e8de84f1c1c9e4e5c724c10de8c32772911aa5dc8697f30",
     "src/services/kiln_world_budget.rs": "b196426492d0525df1317c08e4927f3f3ff35817990bed8f2b58c02d174bab98",
     "src/services/kiln_worldtables.rs": "3d423bb8cfd5235f82230a1942bbc334d86b55d343e5e5880c671a57d1469fce",
-    "src/services/mod.rs": "2495ef2872aa0f58a240eefaeea96e2d09cef2b073157184f1129f504830491c"
+    "src/services/mod.rs": "7ae4521431eb20f25484c7dd558d1d4f79c3e0db874bd328d19875488eaf6838"
   },
   "schema": 1,
   "target": "x86_64-pc-windows-msvc"

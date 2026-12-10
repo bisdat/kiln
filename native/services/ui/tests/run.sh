@@ -385,3 +385,9 @@ if [[ -n ${KILN_CLIENT_EXE:-} ]]; then
 else
     PYTHONDONTWRITEBYTECODE=1 python3 -I "$here/ui_screen_rows_sigdb_test.py"
 fi
+echo "== ui_enemybars_sigdb_test.py"
+if [[ -n ${KILN_CLIENT_EXE:-} ]]; then
+    PYTHONDONTWRITEBYTECODE=1 python3 -I "$here/ui_enemybars_sigdb_test.py" --client "$KILN_CLIENT_EXE"
+else
+    PYTHONDONTWRITEBYTECODE=1 python3 -I "$here/ui_enemybars_sigdb_test.py"
+fi
