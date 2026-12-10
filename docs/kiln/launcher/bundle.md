@@ -84,7 +84,12 @@ is deprecated and kept only for `KILN_EMF_LUA_ARCHIVE` test comparisons against 
    names, no symlink entries (a folder: no link, FIFO or other special file either).
 4. Components (`install::resolve_components`), plus what they `require`; the selection must include `dinput8.dll`:
    - `options.components` (the player's explicit choice, `--components`): exactly those. The bundle's defaults for
-     the side that it leaves out are recorded as turned off in the receipt's `runtime.deselected`.
+     the side that it leaves out are recorded as turned off in the receipt's `runtime.deselected`. Except `greeneye`:
+     `core` brought kiln-greeneye.dll until it became a part of its own, so a list that names `core` but not
+     `greeneye` keeps it, unless `options.without` (`--without`; the launcher sends the parts the player unticked and
+     "Install without GreenEye support" sends `greeneye`) names it or `runtime.deselected` already has it.
+   - `options.without` and no list: the automatic choice below less those parts and the parts that require them,
+     recorded as turned off (`kilnctl bundle install --without greeneye`).
    - none, no receipt: the defaults of the side.
    - none, a receipt (update, reinstall, rollback, `deploy --bundle`): the installed components the bundle still has
      for the side, plus every default of the bundle not in `runtime.deselected`. So a component that is new, or

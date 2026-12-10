@@ -1276,7 +1276,7 @@ took the launcher itself, or its uninstaller, restore those from the quarantine 
 **GreenEye support is optional.** Some antivirus programs (Kaspersky among them) flag `kiln\plugins\kiln-greeneye.dll`,
 the part that runs Greeneye Loader mods, and delete it after every update. Kiln works without it; only Greeneye mods
 need it. When an antivirus blocks or removes that file, the Runtime page and Play say "Your antivirus blocked GreenEye
-support (kiln-greeneye.dll). Kiln works without it; you only need it for GreenEye mods." and offer **Install without
+support (kiln-greeneye.dll). Kiln works without it; you only need it for Greeneye mods." and offer **Install without
 GreenEye support**. You can also turn the `greeneye` part off yourself: Runtime, Install (or Update), switch off "Keep
 my parts" and untick `greeneye`. Updates keep it off until you turn it on again the same way. While it is off, Greeneye
 mods in your profile say "GreenEye support is turned off in Runtime" and do not run; everything else starts as usual.

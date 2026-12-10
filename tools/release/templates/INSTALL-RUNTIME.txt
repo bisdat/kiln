@@ -21,8 +21,8 @@ Game client
   Windows:         kilnctl.exe bundle install kiln-runtime-@VERSION@.zip --dir "C:\Program Files (x86)\Steam\steamapps\common\Enshrouded" --real
 
   --real confirms a folder inside a Steam library. The client parts are installed by default (core, sigdb-client, emf, eml,
-  shroudforge, enshwick, sfi, greeneye). Your antivirus flags kiln-greeneye.dll? Leave greeneye out with --components
-  and the full list without it (Kiln works without it; only Greeneye mods need it).
+  shroudforge, enshwick, sfi, greeneye). Your antivirus flags kiln-greeneye.dll? Add  --without greeneye  to leave
+  GreenEye support out; updates keep it out (Kiln works without it; only Greeneye mods need it).
   On Linux, Proton may need the launch option  WINEDLLOVERRIDES="dinput8=n,b" %command%  (Steam > Enshrouded >
   Properties > Launch options) so the game loads Kiln's dinput8.dll.
   Remove it again:  kilnctl bundle uninstall --dir "<the same folder>" --real

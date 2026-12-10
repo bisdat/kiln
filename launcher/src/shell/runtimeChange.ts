@@ -93,5 +93,5 @@ export function updateGame(qc: QueryClient, game: GameInstall, version: string, 
  *  parts the game would get less that one, as an explicit choice the backend keeps (runtime.deselected), so later
  *  updates leave it out too. */
 export function installWithout(qc: QueryClient, game: GameInstall, b: RuntimeBundle, bundles: RuntimeBundle[], receipt: InstallReceipt | null, part: string) {
-  return installBundle(qc, game, b, bundles, receipt?.runtime.version ?? null, { components: partsWithout(b, game.kind, receipt, part) });
+  return installBundle(qc, game, b, bundles, receipt?.runtime.version ?? null, { components: partsWithout(b, game.kind, receipt, part), without: [part] });
 }

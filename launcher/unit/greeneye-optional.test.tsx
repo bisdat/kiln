@@ -52,7 +52,7 @@ test("the backend's offer is read from detail.withoutPart; anything else is none
 });
 
 test("the words: plain and friendly for GreenEye support, the part's name for any other", () => {
-  expect(withoutText(GREENEYE_PART)).toBe("Your antivirus blocked GreenEye support (kiln-greeneye.dll). Kiln works without it; you only need it for GreenEye mods.");
+  expect(withoutText(GREENEYE_PART)).toBe("Your antivirus blocked GreenEye support (kiln-greeneye.dll). Kiln works without it; you only need it for Greeneye mods.");
   expect(withoutText(GREENEYE_PART, true)).toContain("may have removed GreenEye support (kiln-greeneye.dll)");
   expect(withoutAction(GREENEYE_PART)).toBe("Install without GreenEye support");
   expect(withoutAction("emf")).toBe("Install without emf");

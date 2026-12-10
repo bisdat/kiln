@@ -29,6 +29,7 @@ components=core,sigdb-server
 [[ -f $KILN_OUT/mods/kiln-admin/kiln.mod.json ]] && components+=,admin
 [[ -f $KILN_OUT/cmake/bin/plugins/kiln-emf.dll ]] && components+=,emf
 [[ -f $KILN_OUT/cmake/bin/plugins/kiln-eml.dll ]] && components+=,eml
+[[ -f $KILN_OUT/cmake/bin/plugins/kiln-greeneye.dll ]] && components+=,greeneye
 [[ -f $KILN_OUT/shroudforge-build/shroudforge/shroudforge-runtime.dll ]] && components+=,shroudforge
 [[ -f $KILN_OUT/enshwick-runtime/enshwick.dll ]] && components+=,enshwick
 "$repo/tools/deploy-server.sh" "$work/deploy" "${args[@]}" >/dev/null

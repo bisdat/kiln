@@ -136,8 +136,9 @@ export default function RuntimePage() {
             {st?.repairBlocked ? null : installedBundle ? t("runtime.filesMissingRepair", { count: files.missing.length }) : t("runtime.filesMissingNoBundle", { count: files.missing.length, version: current ?? "" })}
             {files.dll && <> <button type="button" className="k-link" onClick={() => void api.appOpenUrl(ANTIVIRUS_DOCS).catch((e) => toast.error(e))}>{t("runtime.antivirusHelp")}</button></>}
           </div>
-          {/* an antivirus that deletes GreenEye support after every update (Kaspersky): leave the part out instead */}
-          {files.missing.includes(GREENEYE_DLL) && !st?.repairBlocked && <WithoutPart part={GREENEYE_PART} game={game} version={current} missing />}
+          {/* an antivirus that deletes GreenEye support after every update (Kaspersky): leave the part out instead. Only
+              when that DLL is all that is gone: other missing files need Repair, not this */}
+          {files.missing.length > 0 && files.missing.every((f) => f.toLowerCase() === GREENEYE_DLL) && !st?.repairBlocked && <WithoutPart part={GREENEYE_PART} game={game} version={current} missing />}
         </Banner>
       )}
       {files.changed.length > 0 && <Banner tone="warn" title={t("runtime.changed")} actions={!st?.repairBlocked && installedBundle && (
@@ -172,7 +173,7 @@ export default function RuntimePage() {
       </Card>
 
       <InstallModal bundle={pick} side={game.kind} receipt={st?.receipt ?? null} onClose={() => setPick(null)}
-        onInstall={(b, components) => { setPick(null); install(b, { components }); }} />
+        onInstall={(b, components) => { setPick(null); install(b, components ? { components, without: partsFor(b, game.kind).map((p) => p.name).filter((p) => !components.includes(p)) } : { components }); }} />
       <ConfirmDanger open={uninstall} onClose={() => setUninstall(false)} title={t("runtime.uninstallAsk")} word={t("common.confirmWord.uninstall")} action={t("runtime.uninstall")}
         message={<>
           <p>{t("runtime.uninstallFiles")}</p>

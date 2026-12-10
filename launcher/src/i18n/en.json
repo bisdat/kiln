@@ -6075,8 +6075,8 @@
       "raw": "Details: {error}"
     },
     "runtimeWithout": {
-      "greeneye": "Your antivirus blocked GreenEye support (kiln-greeneye.dll). Kiln works without it; you only need it for GreenEye mods.",
-      "greeneyeMissing": "Your antivirus may have removed GreenEye support (kiln-greeneye.dll). Kiln works without it; you only need it for GreenEye mods.",
+      "greeneye": "Your antivirus blocked GreenEye support (kiln-greeneye.dll). Kiln works without it; you only need it for Greeneye mods.",
+      "greeneyeMissing": "Your antivirus may have removed GreenEye support (kiln-greeneye.dll). Kiln works without it; you only need it for Greeneye mods.",
       "greeneyeAction": "Install without GreenEye support",
       "text": "Your antivirus blocked a file of the {part} part. Kiln works without it.",
       "action": "Install without {part}"

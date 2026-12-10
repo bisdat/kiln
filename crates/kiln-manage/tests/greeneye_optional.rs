@@ -105,6 +105,11 @@ fn only(part: &[&str]) -> InstallOptions {
     InstallOptions { components: Some(part.iter().map(|s| s.to_string()).collect()), ..Default::default() }
 }
 
+/// Runtime's picker with greeneye unticked (and "Install without GreenEye support"): the list and the part left out.
+fn picked_without_greeneye(part: &[&str]) -> InstallOptions {
+    InstallOptions { without: vec![GREENEYE_PART.into()], ..only(part) }
+}
+
 #[test]
 fn greeneye_is_a_default_part_of_its_own_on_both_sides() {
     let t = tmp("list");
@@ -158,7 +163,7 @@ fn turned_off_greeneye_stays_off_across_updates_and_core_never_brings_it_back() 
     // Runtime's picker: everything but greeneye
     let b = bundle::create(&stage(&t.0, "b", true), &t.0.join("out"), &opts(1_793_880_000, "bbbbbbb")).unwrap();
     let b = bundle::import(&dirs, &b).unwrap().file;
-    let r = install::install(&dirs, &inst, &b, &only(&["core", "emf", "sigdb-client"]), &mut NoProgress).unwrap();
+    let r = install::install(&dirs, &inst, &b, &picked_without_greeneye(&["core", "emf", "sigdb-client"]), &mut NoProgress).unwrap();
     assert_eq!(r.runtime.deselected.as_deref(), Some(&[GREENEYE_PART.to_string()][..]));
     assert!(!inst.path.join(GREENEYE_DLL).exists(), "turning it off removes the file");
     assert!(inst.path.join("kiln/plugins/kiln-flame.dll").is_file(), "the rest of core stays");
@@ -222,7 +227,7 @@ fn a_blocked_greeneye_dll_offers_an_install_without_it_and_that_install_works() 
     let m = bundle::verify(&b, &mut NoProgress).unwrap();
     let want: Vec<String> = install::resolve_components(&m, RunSide::Client, None, None).unwrap().components
         .into_iter().filter(|c| c != GREENEYE_PART).collect();
-    let r = install::install(&dirs, &inst, &b, &InstallOptions { components: Some(want), ..Default::default() }, &mut NoProgress).unwrap();
+    let r = install::install(&dirs, &inst, &b, &InstallOptions { components: Some(want), without: vec![GREENEYE_PART.into()], ..Default::default() }, &mut NoProgress).unwrap();
     assert_eq!(comps(&r), ["core", "emf", "sigdb-client"]);
     assert_eq!(r.runtime.deselected.as_deref(), Some(&[GREENEYE_PART.to_string()][..]));
     assert!(!inst.path.join(GREENEYE_DLL).exists() && inst.path.join("dinput8.dll").is_file());
@@ -246,7 +251,7 @@ fn greeneye_mods_say_the_part_is_off_and_nothing_else_does() {
     assert!(!preview.warnings.iter().any(|w| w.contains(GREENEYE_OFF)), "{:?}", preview.warnings);
 
     // turned off in Runtime
-    install::install(&dirs, &inst, &b, &only(&["core", "emf", "sigdb-client"]), &mut NoProgress).unwrap();
+    install::install(&dirs, &inst, &b, &picked_without_greeneye(&["core", "emf", "sigdb-client"]), &mut NoProgress).unwrap();
     assert!(install::greeneye_off(&inst.path));
     let r = row(&inst.path);
     let pre = r.prerequisite.expect("the greeneye row says the part is off");
@@ -271,4 +276,94 @@ fn greeneye_mods_say_the_part_is_off_and_nothing_else_does() {
     assert!(!install::greeneye_off(&inst.path));
     assert_eq!(row(&inst.path).prerequisite, None);
     assert_eq!(install::status(&dirs, &inst).unwrap().missing_files, [GREENEYE_DLL]);
+}
+
+/// A component list from before GreenEye support was a part of its own (a kilnctl script, tools/package/parity.sh):
+/// `core` brought the DLL then, so the list never chose to drop it. Only `without` (the launcher's picker, its offer,
+/// `kilnctl --without`) or an earlier opt-out turns it off.
+#[test]
+fn an_old_component_list_that_names_core_keeps_greeneye() {
+    let t = tmp("oldlist");
+    let (dirs, inst) = game(&t.0);
+    let old = bundle::create(&stage(&t.0, "a", false), &t.0.join("out"), &opts(1_793_793_600, "aaaaaaa")).unwrap();
+    // the script's list, as written for the old bundle
+    let script = only(&["core", "emf", "sigdb-client"]);
+    let r1 = install::install(&dirs, &inst, &old, &script, &mut NoProgress).unwrap();
+    assert_eq!(component_of(&r1, GREENEYE_DLL), Some("core"));
+    // the same list on the split bundle: GreenEye support stays, now as its own part, and nothing counts as off
+    let new = bundle::create(&stage(&t.0, "b", true), &t.0.join("out"), &opts(1_793_880_000, "bbbbbbb")).unwrap();
+    let r2 = install::install(&dirs, &inst, &new, &script, &mut NoProgress).unwrap();
+    assert_eq!(comps(&r2), ["core", "emf", GREENEYE_PART, "sigdb-client"]);
+    assert_eq!(r2.runtime.deselected.as_deref(), Some(&[][..]));
+    assert_eq!(component_of(&r2, GREENEYE_DLL), Some(GREENEYE_PART));
+    assert!(inst.path.join(GREENEYE_DLL).is_file());
+    // a fresh folder with that list: the same
+    let t2 = tmp("oldlist-fresh");
+    let (dirs2, inst2) = game(&t2.0);
+    let fresh = install::install(&dirs2, &inst2, &new, &script, &mut NoProgress).unwrap();
+    assert!(comps(&fresh).contains(&GREENEYE_PART) && inst2.path.join(GREENEYE_DLL).is_file());
+    // a list without core says nothing about it either way (select_components adds core; GreenEye support with it)
+    let m = bundle::verify(&new, &mut NoProgress).unwrap();
+    let c = install::resolve_components(&m, RunSide::Client, None, Some(&["emf".into()])).unwrap();
+    assert_eq!(c.components, ["core", "emf", GREENEYE_PART]);
+
+    // turned off on purpose (the launcher's picker): off, and the old list run again later keeps it off
+    let off = install::install(&dirs, &inst, &new, &picked_without_greeneye(&["core", "emf", "sigdb-client"]), &mut NoProgress).unwrap();
+    assert_eq!(off.runtime.deselected.as_deref(), Some(&[GREENEYE_PART.to_string()][..]));
+    let again = install::install(&dirs, &inst, &new, &script, &mut NoProgress).unwrap();
+    assert!(!comps(&again).contains(&GREENEYE_PART), "an earlier opt-out stands");
+    assert_eq!(again.runtime.deselected, off.runtime.deselected);
+    assert!(!inst.path.join(GREENEYE_DLL).exists());
+    // a list that names it turns it on again
+    let on = install::install(&dirs, &inst, &new, &only(&["core", "emf", GREENEYE_PART, "sigdb-client"]), &mut NoProgress).unwrap();
+    assert!(comps(&on).contains(&GREENEYE_PART) && on.runtime.deselected.as_deref() == Some(&[][..]));
+}
+
+/// `kilnctl --without greeneye` with no list: the update's own choice less GreenEye support, recorded as off.
+#[test]
+fn without_and_no_list_leaves_greeneye_out_of_the_automatic_choice() {
+    let t = tmp("without");
+    let (dirs, inst) = game(&t.0);
+    let old = bundle::create(&stage(&t.0, "a", false), &t.0.join("out"), &opts(1_793_793_600, "aaaaaaa")).unwrap();
+    install::install(&dirs, &inst, &old, &InstallOptions::default(), &mut NoProgress).unwrap();
+    let new = bundle::create(&stage(&t.0, "b", true), &t.0.join("out"), &opts(1_793_880_000, "bbbbbbb")).unwrap();
+    let w = InstallOptions { without: vec![GREENEYE_PART.into()], ..Default::default() };
+    let r = install::install(&dirs, &inst, &new, &w, &mut NoProgress).unwrap();
+    assert_eq!(comps(&r), ["core", "emf", "sigdb-client"]);
+    assert_eq!(r.runtime.deselected.as_deref(), Some(&[GREENEYE_PART.to_string()][..]));
+    assert!(!inst.path.join(GREENEYE_DLL).exists() && install::greeneye_off(&inst.path));
+    // a part the bundle lacks, or one for the other side, is refused (nothing installed)
+    let m = bundle::verify(&new, &mut NoProgress).unwrap();
+    for bad in ["nope", "sigdb-server"] {
+        let e = install::resolve_choice(&m, RunSide::Client, None, None, &[bad.into()]).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidArgument, "{bad}");
+    }
+    // `without` on a bundle from before the split (core brings it): refused, not silently ignored
+    let mo = bundle::verify(&old, &mut NoProgress).unwrap();
+    assert!(install::resolve_choice(&mo, RunSide::Client, None, None, &[GREENEYE_PART.into()]).is_err());
+}
+
+/// A player who deletes kiln-greeneye.dll by hand after every update (or whose antivirus did): the update to the split
+/// bundle puts it back as the greeneye part (it was never turned off) and Runtime can then leave it out for good; or,
+/// with the part left out, the update leaves the folder without it and fails nowhere on the file that is gone.
+#[test]
+fn a_dll_deleted_by_hand_before_the_update() {
+    for leave_out in [false, true] {
+        let t = tmp(if leave_out { "deleted-off" } else { "deleted" });
+        let (dirs, inst) = game(&t.0);
+        let old = bundle::create(&stage(&t.0, "a", false), &t.0.join("out"), &opts(1_793_793_600, "aaaaaaa")).unwrap();
+        install::install(&dirs, &inst, &old, &InstallOptions::default(), &mut NoProgress).unwrap();
+        std::fs::remove_file(inst.path.join(GREENEYE_DLL)).unwrap();
+        assert_eq!(install::status(&dirs, &inst).unwrap().missing_files, [GREENEYE_DLL]);
+        assert!(!install::greeneye_off(&inst.path), "core still lists it: a missing file, not turned off");
+        let new = bundle::create(&stage(&t.0, "b", true), &t.0.join("out"), &opts(1_793_880_000, "bbbbbbb")).unwrap();
+        let o = if leave_out { InstallOptions { without: vec![GREENEYE_PART.into()], ..Default::default() } } else { InstallOptions::default() };
+        let r = install::install(&dirs, &inst, &new, &o, &mut NoProgress).unwrap();
+        assert_eq!(comps(&r).contains(&GREENEYE_PART), !leave_out);
+        assert_eq!(inst.path.join(GREENEYE_DLL).is_file(), !leave_out);
+        assert_eq!(install::greeneye_off(&inst.path), leave_out);
+        let st = install::status(&dirs, &inst).unwrap();
+        assert!(st.modified.is_empty() && st.missing_files.is_empty() && st.missing_parts.is_empty(), "{st:?}");
+        assert_eq!(r.files.iter().filter(|f| f.path == GREENEYE_DLL).count(), usize::from(!leave_out), "listed once, by one part");
+    }
 }
