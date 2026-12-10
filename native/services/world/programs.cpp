@@ -1339,11 +1339,12 @@ void mark_written(KilnProgramCtx* c, const uint64_t* w) {
         for (int32_t slot : t_prog->lists[id].slot)
             if (slot >= 0 && w == t_iterator + slot) { declared = true; break; }
     if (!declared || !w[5]) return;
-    if (gf::world::markWritten::call(g_owner, reinterpret_cast<void*>(w[5]), reinterpret_cast<void*>(w[1]),
-                                     reinterpret_cast<void*>(w[2]), reinterpret_cast<void*>(w[3]),
-                                     static_cast<uint16_t>(w[4]), static_cast<uint8_t>(w[4] >> 16))
-            .ok())
-        program_slot_write();
+    // counted for the Gate's programSlots whatever MarkWritten answers, as it always was (world.write needs the
+    // function, so it is resolved here)
+    program_slot_write();
+    (void)gf::world::markWritten::call(g_owner, reinterpret_cast<void*>(w[5]), reinterpret_cast<void*>(w[1]),
+                                       reinterpret_cast<void*>(w[2]), reinterpret_cast<void*>(w[3]),
+                                       static_cast<uint16_t>(w[4]), static_cast<uint8_t>(w[4] >> 16));
 }
 
 const void* read_other(KilnProgramCtx* c, uint64_t accessor, KilnEntity entity, uint32_t* out_size) {
@@ -1571,29 +1572,41 @@ KilnResult KILN_CALL program_emit(KilnProgramCtx* c, KilnStr name, const void* d
     const auto* types = program_types();
     KilnTypeInfo info{};
     if (!event_info(types, name, info)) return KILN_ERR_UNAVAILABLE;
-    if (size != info.type_size) return KILN_ERR_INVALID_ARGUMENT;
+    // The answers as they were with the up-front is_resolved checks, read only on the paths that fail (the success path
+    // stays free of them): a build without EmitEvent, JobEventBuffer or JobProgramId (or ProgramTime, for a GameEvent)
+    // is UNAVAILABLE before the argument checks; any failure of a function the build has is INTERNAL.
+    auto emit_resolved = []() -> bool {
+        return gf::gameplay::emitEvent::is_resolved() && gf::gameplay::jobEventBuffer::is_resolved() &&
+               gf::gameplay::jobProgramId::is_resolved();
+    };
+    if (size != info.type_size) return emit_resolved() ? KILN_ERR_INVALID_ARGUMENT : KILN_ERR_UNAVAILABLE;
     alignas(8) uint8_t copy[256];
-    if (!seh_copy(copy,data,size)) return KILN_ERR_INVALID_ARGUMENT;
+    if (!seh_copy(copy,data,size)) return emit_resolved() ? KILN_ERR_INVALID_ARGUMENT : KILN_ERR_UNAVAILABLE;
     bool stamp = false;
     for (unsigned depth = 0; depth < 16; ++depth) {
         if (sv(info.name) == "GameEvent") { stamp = true; break; }
         if (!info.inner || types->type_info(info.inner,&info) != KILN_OK) break;
     }
     if (stamp && size < 8) return KILN_ERR_UNAVAILABLE;
+    auto failed = [&](KilnResult status) -> KilnResult {
+        if (status == KILN_GF_ERR_FAULTED) return KILN_ERR_INTERNAL;
+        return emit_resolved() && (!stamp || gf::gameplay::programTime::is_resolved()) ? KILN_ERR_INTERNAL
+                                                                                      : KILN_ERR_UNAVAILABLE;
+    };
     auto* ctx = reinterpret_cast<ProgramCtx*>(c);
     // Stamp into the local copy before EmitEvent allocates in the event buffer so an unavailable
     // programTime fails cleanly without leaving an unstamped record.
     if (stamp) {
         const auto pt = gf::gameplay::programTime::call(g_owner, ctx, copy);
-        if (!pt.ok()) return pt.status == KILN_GF_ERR_FAULTED ? KILN_ERR_INTERNAL : KILN_ERR_UNAVAILABLE;
+        if (!pt.ok()) return failed(pt.status);
     }
     const auto buf = gf::gameplay::jobEventBuffer::call(g_owner, ctx->job);
-    if (!buf.ok()) return buf.status == KILN_GF_ERR_FAULTED ? KILN_ERR_INTERNAL : KILN_ERR_UNAVAILABLE;
+    if (!buf.ok()) return failed(buf.status);
     if (!buf.value) return KILN_ERR_BUFFER_TOO_SMALL;
     const auto pid = gf::gameplay::jobProgramId::call(g_owner, ctx->job);
-    if (!pid.ok()) return pid.status == KILN_GF_ERR_FAULTED ? KILN_ERR_INTERNAL : KILN_ERR_UNAVAILABLE;
+    if (!pid.ok()) return failed(pid.status);
     const auto out = gf::gameplay::emitEvent::call(g_owner, buf.value, component_hash(sv(name)), size, pid.value);
-    if (!out.ok()) return out.status == KILN_GF_ERR_FAULTED ? KILN_ERR_INTERNAL : KILN_ERR_UNAVAILABLE;
+    if (!out.ok()) return failed(out.status);
     if (!out.value) return KILN_ERR_BUFFER_TOO_SMALL;
     if (!seh_copy(out.value, copy, size)) return KILN_ERR_INTERNAL;
     return KILN_OK;

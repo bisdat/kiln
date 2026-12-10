@@ -56,6 +56,7 @@ int32_t provenance(void* p,const int32_t* c,KilnVoxel current) {
     if(it==ctx.baked.end()) {
         std::pair<bool,std::array<KilnVoxel,512>> copy{};
         const int rc=block_base_brick(ctx.editor,brick.data(),copy.second.data(),g_owner);
+        // -1 only for a fault or a failed release/unlock; a refused call that never ran is 0 (unknown), not latched
         if(rc<0) {
             provenance_faulted=true;F.write=false;
             set_detail("baked-world read faulted; restart required before further world edits");return -1;

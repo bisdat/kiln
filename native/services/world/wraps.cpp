@@ -179,6 +179,11 @@ std::atomic<uint32_t> g_tick_closed{0};               // pools whose admission a
 // until then, and wherever its checked install is refused, only server slices use the narrowed map fallback.
 constexpr uint32_t kRecordAttempts = 8;   // checked installs tried, kRecordSpacing Pres apart
 constexpr uint32_t kRecordSpacing = 16;
+// A live link outlives the last archetype stage by this many Pres with none (a few seconds of steps). A stage wrapped
+// again in that window (a hot reload, an unwrap and rewrap, a stage of the next world) reads the record from its first
+// slice: its uses_archetype is set by that first read, so the Pre that activates it still counts 0 and would not
+// re-install in time. Only a link idle for the whole window is taken down.
+constexpr uint32_t kRecordIdlePres = 256;
 constexpr size_t kRunnerStackMax = 16;
 struct RunnerSubs {
     gf::Subscription after;
@@ -202,6 +207,7 @@ thread_local size_t t_runner_depth = 0;
 std::atomic<bool> g_record_live{false}, g_record_wanted{false}, g_record_gaveup{false}, g_record_busy{false};
 bool g_record_ok = false;                    // the feature, its constants, and types.programRunner
 std::atomic<uint32_t> g_record_attempts{0}, g_record_wait{0};
+std::atomic<uint32_t> g_record_idle{0};      // Pres in a row with a live link and no archetype stage (record_sync)
 std::atomic<uint64_t> g_arch_record[kWrapPools]{}, g_arch_map[kWrapPools]{}, g_arch_mismatch[kWrapPools]{};
 void on_runner_before(gf::types::programRunner::BeforeEvent& ev) {
     const uint64_t gen = g_record_gen.load(std::memory_order_acquire);
@@ -866,6 +872,11 @@ uint32_t KILN_CALL in_program() {
 }
 
 void record_teardown(bool force = false);
+// No archetype stage is left and no link is live: a pending want is dropped (the stages that asked are gone).
+void drop_record_want() {
+    if (g_archetype_wrap_count.load(std::memory_order_acquire) == 0 && !g_record_live.load(std::memory_order_acquire))
+        g_record_wanted.store(false, std::memory_order_release);
+}
 void wraps_init() {
     g_client_ready = false;
     g_by_address.clear();
@@ -1019,6 +1030,7 @@ void record_install() {
             rs.before = std::move(before_sub);
             g_record_attempts.store(0, std::memory_order_relaxed);
             g_record_wait.store(0, std::memory_order_relaxed);
+            g_record_idle.store(0, std::memory_order_relaxed);
             g_record_live.store(true, std::memory_order_release);
             if (!g_record_logged.exchange(true, std::memory_order_relaxed))
                 KW_I("wraps: WhenArchetype reads each slice's archetype from the engine's slice record (a scoped checked link on "
@@ -1046,6 +1058,7 @@ void record_teardown(bool force) {
     g_record_wanted.store(false, std::memory_order_release);
     g_record_attempts.store(0, std::memory_order_relaxed);
     g_record_wait.store(0, std::memory_order_relaxed);
+    g_record_idle.store(0, std::memory_order_relaxed);
     RunnerSubs& rs = runner_subs();
     // Reset before BEFORE after so an in-flight call's after still pairs cleanly.
     rs.before.reset();
@@ -1053,13 +1066,18 @@ void record_teardown(bool force) {
     g_record_gen.fetch_add(1, std::memory_order_release);
 }
 
+// Once per Pre, after count_states: a live link with no archetype stage for kRecordIdlePres Pres in a row is taken
+// down (record_teardown rechecks the count under g_record_mu); a wanted one is put in.
 void record_sync() {
+    const uint32_t count = g_archetype_wrap_count.load(std::memory_order_acquire);
     if (g_record_live.load(std::memory_order_acquire)) {
-        if (g_archetype_wrap_count.load(std::memory_order_acquire) == 0) record_teardown();
+        if (count != 0)
+            g_record_idle.store(0, std::memory_order_relaxed);
+        else if (g_record_idle.fetch_add(1, std::memory_order_relaxed) + 1 >= kRecordIdlePres)
+            record_teardown();
         return;
     }
-    if (g_archetype_wrap_count.load(std::memory_order_acquire) > 0)
-        g_record_wanted.store(true, std::memory_order_relaxed);
+    if (count > 0) g_record_wanted.store(true, std::memory_order_relaxed);
     record_install();
 }
 
@@ -1237,23 +1255,18 @@ void wraps_world_event(const KilnWorldEvent* event) {
                               first, remaining, static_cast<long long>(waited),
                               drain.engine ? "drained by the engine" : "bounded wait only");
         drop_pool(pool, true); // retired chains retain their views until their last in-flight call exits, even on timeout
-        const bool teardown_runner =
-            g_archetype_wrap_count.load(std::memory_order_acquire) == 0 &&
-            (g_record_live.load(std::memory_order_acquire) || g_record_wanted.load(std::memory_order_acquire));
+        // A live link stays for the next world (its new stages read the record from their first slice); record_sync's
+        // idle Pres take it down if no archetype stage comes back. Only a want nobody put in yet is dropped.
+        drop_record_want();
         lock.unlock();
-        if (teardown_runner) record_teardown();
     } else if (event->event == KILN_WORLD_STARTED) {
-        bool teardown_runner = false;
         if (live_slots) {
             KW_W("world %u: a new world without a stop of the last; its trampolines are kept, the wraps re-applied", event->kind);
             drop_pool(pool, false);
-            teardown_runner =
-                g_archetype_wrap_count.load(std::memory_order_acquire) == 0 &&
-                (g_record_live.load(std::memory_order_acquire) || g_record_wanted.load(std::memory_order_acquire));
+            drop_record_want();
         }
         g_pools[pool].stopping.store(false, std::memory_order_seq_cst);
         lock.unlock();
-        if (teardown_runner) record_teardown();
     }
 }
 
@@ -1579,10 +1592,10 @@ KilnResult KILN_CALL game_slice_iterate(KilnGameSlice* slice, KilnSliceEntityFn 
     alignas(16) uint64_t it[kMaxIter / 8 + 2];
     const uint32_t saved = f->ctx->index;
     f->ctx->index = 0;
-    const auto begin = gf::world::iterBegin::call(g_owner, f->ctx, it, size);
-    if (!begin.ok()) {
+    // g_iter_ok said the three are resolved: any failure here (a fault, a refused call) is INTERNAL, as it always was
+    if (!gf::world::iterBegin::call(g_owner, f->ctx, it, size).ok()) {
         f->ctx->index = saved;
-        return begin.status == KILN_GF_ERR_FAULTED ? KILN_ERR_INTERNAL : KILN_ERR_UNAVAILABLE;
+        return KILN_ERR_INTERNAL;
     }
     f->iter = it;
     for (uint32_t row = 0;; ++row) {
@@ -1623,15 +1636,17 @@ KilnResult KILN_CALL game_slice_mark(KilnGameSlice* slice, const uint64_t* iter,
     const int32_t slot = view_slot(*f, list, i, &v);
     if (slot < 0) return KILN_ERR_INVALID_ARGUMENT;
     const uint64_t* rec = iter + slot;
+    // F.write is world.write, which needs MarkWritten: the function is resolved whenever this gets past here.
     if (!F.write || !rec[5]) return KILN_ERR_UNAVAILABLE;
     const uint32_t bit = (static_cast<uint32_t>(slot) - (1 + v->layout.T + v->layout.R)) / 6;
-    if (bit < 64 && (f->marked >> bit & 1)) return KILN_OK;  // once per entity and component
+    if (bit < 64) {
+        if (f->marked >> bit & 1) return KILN_OK;  // once per entity and component
+        f->marked |= uint64_t{1} << bit;
+    }
     if (!rec[0]) return KILN_ERR_INVALID_ARGUMENT;  // an optional component the entity lacks
-    const auto res = gf::world::markWritten::call(g_owner, reinterpret_cast<void*>(rec[5]), reinterpret_cast<void*>(rec[1]),
-                                                  reinterpret_cast<void*>(rec[2]), reinterpret_cast<void*>(rec[3]),
-                                                  static_cast<uint16_t>(rec[4]), static_cast<uint8_t>(rec[4] >> 16));
-    if (!res.ok() && res.status != KILN_GF_ERR_FAULTED) return KILN_ERR_UNAVAILABLE;
-    if (bit < 64) f->marked |= uint64_t{1} << bit;
+    (void)gf::world::markWritten::call(g_owner, reinterpret_cast<void*>(rec[5]), reinterpret_cast<void*>(rec[1]),
+                                       reinterpret_cast<void*>(rec[2]), reinterpret_cast<void*>(rec[3]),
+                                       static_cast<uint16_t>(rec[4]), static_cast<uint8_t>(rec[4] >> 16));
     return KILN_OK;
 }
 
@@ -1737,6 +1752,9 @@ KilnResult KILN_CALL game_slice_attr_changed(KilnGameSlice* slice, const uint64_
     if (list != L_WRITE && list != L_WRITE_OPT) return KILN_ERR_INVALID_ARGUMENT;
     const auto valid = game_slice_attr_validate(slice, iter, list, i);
     if (valid != KILN_OK) return valid;
+    // AttrChanged is in no feature world.write needs: a build without it says so before the block's own checks (a
+    // lock-free state read; call() alone would answer them first).
+    if (!gf::items::attrChanged::is_resolved()) return KILN_ERR_UNAVAILABLE;
     const View* v = nullptr;
     const int32_t slot = view_slot(*f, list, i, &v);
     if (slot < 0) return KILN_ERR_INVALID_ARGUMENT;
@@ -1751,9 +1769,7 @@ KilnResult KILN_CALL game_slice_attr_changed(KilnGameSlice* slice, const uint64_
     }
     uint8_t flags = 0;
     if (!registry || !seh_copy(&flags, component + 6, 1) || !(flags & 1)) return KILN_ERR_INVALID_ARGUMENT;
-    const auto res = gf::items::attrChanged::call(g_owner, component, registry);
-    if (res.ok()) return KILN_OK;
-    return res.status == KILN_GF_ERR_FAULTED ? KILN_ERR_INTERNAL : KILN_ERR_UNAVAILABLE;
+    return gf::items::attrChanged::call(g_owner, component, registry).ok() ? KILN_OK : KILN_ERR_INTERNAL;
 }
 
 // ---- platform ----

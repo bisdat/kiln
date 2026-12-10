@@ -372,20 +372,25 @@ constexpr size_t kRunnerStackCap = 16;
 thread_local RunnerProfFrame t_runner_stack[kRunnerStackCap]{};
 thread_local size_t t_runner_depth = 0;
 
-void revoke_runner() {
-    if (const auto* api = gf::bound()) {
-        if (g_runner_before) {
-            api->unsubscribe(g_runner_before);
-            g_runner_before = 0;
-        }
-        if (g_runner_after) {
-            api->unsubscribe(g_runner_after);
-            g_runner_after = 0;
-        }
-    } else {
-        g_runner_before = 0;
-        g_runner_after = 0;
+// g_sys_mu held. True once the core has dropped this service's runner subscriptions after a fault: never armed again.
+bool g_runner_dropped = false;
+
+// g_sys_mu held. Unsubscribes h and zeroes it; NOT_FOUND means the core had already switched it off (it, or its pair,
+// faulted: kiln_gate_functions.h "Faults"), which latches g_runner_dropped and is said once.
+void drop_runner_sub(const KilnGateFunctionsApi* api, KilnHandle& h) {
+    if (!h) return;
+    if (api && api->unsubscribe(h) == KILN_ERR_NOT_FOUND && !g_runner_dropped) {
+        g_runner_dropped = true;
+        logf(KILN_LOG_WARN, "types/ProgramRunner: the core had already switched this service's subscription off (a fault "
+             "in it or its pair); system switches and profiling stay unavailable until restart");
     }
+    h = 0;
+}
+
+void revoke_runner() {
+    const auto* api = gf::bound();
+    drop_runner_sub(api, g_runner_before);
+    drop_runner_sub(api, g_runner_after);
 }
 
 void runner_before(gf::types::programRunner::BeforeEvent& ev) {
@@ -418,7 +423,7 @@ void runner_after(gf::types::programRunner::AfterEvent& ev) {
     }
     const RunnerProfFrame frame = top;
     --t_runner_depth;
-    if (ev.cancelled() || ev.unwinding()) return;
+    if (!runner_call_charged(ev.cancelled(), ev.unwinding())) return;
     if (!profile_state_accepts(g_prof_state.load(std::memory_order_acquire), frame.generation)) return;
     LARGE_INTEGER b{};
     QueryPerformanceCounter(&b);
@@ -443,6 +448,12 @@ bool sync_runner_subs() {
     const RunnerSubsWanted want =
         runner_subs_wanted(g_systems_ok.load(std::memory_order_acquire),
                            g_off_count.load(std::memory_order_acquire), g_profile.active);
+    if (g_runner_dropped) {  // the faulted callback is not subscribed again
+        const auto* api = gf::bound();
+        drop_runner_sub(api, g_runner_before);
+        drop_runner_sub(api, g_runner_after);
+        return runner_subs_satisfiable(want, true);
+    }
     bool added_after = false;
     if (want.after && !g_runner_after) {
         auto sub = gf::types::programRunner::after(g_owner, &runner_after, 0, 0, "types/ProgramRunner");
@@ -453,27 +464,16 @@ bool sync_runner_subs() {
     if (want.before && !g_runner_before) {
         auto sub = gf::types::programRunner::before(g_owner, &runner_before, 0, 0, "types/ProgramRunner");
         if (!sub) {
-            if (added_after) {
-                if (const auto* api = gf::bound()) api->unsubscribe(g_runner_after);
-                g_runner_after = 0;
-            }
+            if (added_after) drop_runner_sub(gf::bound(), g_runner_after);
             return false;
         }
         g_runner_before = sub.release();
     }
-    if (const auto* api = gf::bound()) {
-        if (!want.before && g_runner_before) {
-            api->unsubscribe(g_runner_before);
-            g_runner_before = 0;
-        }
-        if (!want.after && g_runner_after) {
-            api->unsubscribe(g_runner_after);
-            g_runner_after = 0;
-        }
-    } else {
-        if (!want.before) g_runner_before = 0;
-        if (!want.after) g_runner_after = 0;
-    }
+    // Before goes before after, so an in-flight call's after still finds its frame. A NOT_FOUND here means the core
+    // had dropped both after a fault: the request that wanted them off still succeeds, and nothing is armed again.
+    const auto* api = gf::bound();
+    if (!want.before) drop_runner_sub(api, g_runner_before);
+    if (!want.after) drop_runner_sub(api, g_runner_after);
     return true;
 }
 

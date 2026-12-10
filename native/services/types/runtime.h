@@ -61,6 +61,15 @@ inline RunnerSubsWanted runner_subs_wanted(bool systems_ok, uint32_t off_count, 
     if (!systems_ok) return {false, false};
     return {off_count > 0 || profiling, profiling};
 }
+// Once the core has dropped a runner subscription after a fault (its unsubscribe answered NOT_FOUND: one owner's pair on
+// one function goes together), the callback is never subscribed again. A sync then succeeds only when it wants neither
+// subscription; any request that needs one is refused (UNAVAILABLE) instead of answering OK with nothing armed.
+inline bool runner_subs_satisfiable(RunnerSubsWanted want, bool dropped_by_core) noexcept {
+    return !dropped_by_core || (!want.before && !want.after);
+}
+// Which finished runner calls the profiler charges: every call its before timed, unless a before cancelled it (the
+// slice did not run). A call that unwinds (an exception the game handles higher up) did run, so it is charged.
+inline bool runner_call_charged(bool cancelled, bool /*unwinding*/) noexcept { return !cancelled; }
 
 // Lock-free striped writer counter for runner_after counter updates vs profile() zeroing and SET displacement.
 // Writers increment their cache-line-aligned stripe with seq_cst before re-checking g_prof_state with seq_cst,

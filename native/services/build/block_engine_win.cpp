@@ -57,6 +57,11 @@ bool base_brick_resolved() {
            gf::build::baseColumnRelease::is_resolved(api);
 }
 }
+// 1: out holds the brick. 0: unknown, not read (the caller caches it as unknown; edits continue). -1: a fault (in
+// the engine's calls or the reads of its column), or a column it acquired could not be released or unlocked; the
+// caller (block_runtime.cpp provenance()) latches that and world edits stop until restart. A refused call that did not
+// fault (wrong thread, a capability held at runtime) is 0 since the 0.2.0-dev.32 gf-perf wave; it was -1 before, which
+// stopped world edits for a call that never ran.
 int block_base_brick(uintptr_t editor,const int32_t brick[3],KilnVoxel out[512],KilnOwner owner) {
     if(!editor || !brick || !out || brick[0]<0 || brick[2]<0)return 0;
     if(!base_brick_resolved())return 0;

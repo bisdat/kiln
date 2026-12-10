@@ -3980,6 +3980,115 @@ void test_old_table_prefixes_and_descriptor_sizes() {
     full->unsubscribe(ht56);
 }
 
+// ---- Test 29: Negative resolve cache (a missing symbol is looked up once per feature_version) -----------------------
+// A call() to a function whose symbol sigdb lacks returns UNAVAILABLE without taking mu or looking the symbol up again
+// until feature_version moves (sigdb bumps it on every symbol change) or refresh_resolution() runs.
+void test_negative_resolve_cache() {
+    static const TapDesc kNegTaps[] = {
+        {"negTap", "neg/Tap", "", KILN_GF_TAP_OBSERVE, false, KILN_GF_REG_RAX, 0ull},
+    };
+    static const FuncDesc kNegFuncs[] = {
+        {"test.negFn", "Neg Fn", "neg/Fn", "", 0x00990400u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_BEFORE, 1u, 0u, KILN_SIG_U64, 8u, false, kNegTaps,
+         1u},
+    };
+    struct NegCtx {
+        MockHost host;
+        std::atomic<uint64_t> epoch{1};
+        std::atomic<int> fn_lookups{0};
+        std::atomic<int> tap_lookups{0};
+    };
+    auto make = [](NegCtx& c, bool versioned) {
+        GameFunctionsEnv env = c.host.make_env(true);
+        env.ctx = &c;
+        env.resolve_symbol = [](void* p, std::string_view name, uintptr_t* out) -> bool {
+            auto* x = static_cast<NegCtx*>(p);
+            if (name == "neg/Fn") x->fn_lookups.fetch_add(1, std::memory_order_relaxed);
+            if (name == "neg/Tap") x->tap_lookups.fetch_add(1, std::memory_order_relaxed);
+            std::lock_guard l(x->host.mu);
+            auto it = x->host.symbols.find(std::string(name));
+            if (it == x->host.symbols.end() || it->second == 0) return false;
+            *out = it->second;
+            return true;
+        };
+        if (versioned)
+            env.feature_version = [](void* p) -> uint64_t {
+                return static_cast<NegCtx*>(p)->epoch.load(std::memory_order_acquire);
+            };
+        env.call_with_frame = [](void*, uintptr_t, KilnCallFrame* f, uint32_t) -> bool {
+            f->rax = 5;
+            return true;
+        };
+        return env;
+    };
+
+    NegCtx c;
+    GameFunctionsCore core(make(c, true), kNegFuncs, 1);
+    const KilnGateFunctionsApi* api = core.table();
+    c.fn_lookups.store(0);
+    c.tap_lookups.store(0);
+    KilnCallFrame frame{};
+    for (int i = 0; i < 100; ++i)
+        check(api->call(0, 0x00990400u, &frame) == KILN_ERR_UNAVAILABLE, "neg-cache: unresolved call is UNAVAILABLE");
+    check(c.fn_lookups.load() == 1, "neg-cache: 100 unresolved calls looked the symbol up ONCE");
+
+    KilnGameFuncTapDesc td{};
+    td.size = sizeof(td);
+    td.func_id = 0x00990400u;
+    td.tap_index = 0;
+    td.mode = KILN_GF_TAP_OBSERVE;
+    KilnHandle th = 0;
+    for (int i = 0; i < 3; ++i)
+        check(api->subscribe_tap(1, &td, [](KilnRegisters*, uintptr_t, void*) {}, nullptr, &th) == KILN_ERR_UNAVAILABLE,
+              "neg-cache: unresolved tap refuses its subscription");
+    check(c.tap_lookups.load() == 1, "neg-cache: 3 tap subscribes looked the tap symbol up ONCE");
+
+    // The symbol appears without an epoch bump: the miss stands (sigdb always bumps on a change, so this cannot happen
+    // there); the bump retries once and resolves.
+    {
+        std::lock_guard l(c.host.mu);
+        c.host.symbols["neg/Fn"] = c.host.image_base + 0x130000;
+        c.host.symbols["neg/Tap"] = c.host.image_base + 0x130040;
+    }
+    check(api->call(0, 0x00990400u, &frame) == KILN_ERR_UNAVAILABLE && c.fn_lookups.load() == 1,
+          "neg-cache: an unchanged epoch keeps the miss");
+    c.epoch.fetch_add(1, std::memory_order_release);
+    frame = KilnCallFrame{};
+    check(api->call(0, 0x00990400u, &frame) == KILN_OK && frame.rax == 5 && c.fn_lookups.load() == 2,
+          "neg-cache: an epoch bump retries the lookup and the call runs");
+    check(api->address(0x00990400u) == c.host.image_base + 0x130000, "neg-cache: address resolved after the bump");
+    check(api->subscribe_tap(1, &td, [](KilnRegisters*, uintptr_t, void*) {}, nullptr, &th) == KILN_OK &&
+              c.tap_lookups.load() == 2,
+          "neg-cache: the tap resolves after the bump");
+    api->unsubscribe(th);
+
+    // refresh_resolution() retries every miss even at an unchanged epoch.
+    {
+        NegCtx r;
+        GameFunctionsCore rcore(make(r, true), kNegFuncs, 1);
+        const KilnGateFunctionsApi* rapi = rcore.table();
+        check(rapi->call(0, 0x00990400u, &frame) == KILN_ERR_UNAVAILABLE, "neg-cache refresh: unresolved first");
+        {
+            std::lock_guard l(r.host.mu);
+            r.host.symbols["neg/Fn"] = r.host.image_base + 0x140000;
+        }
+        rcore.refresh_resolution();
+        frame = KilnCallFrame{};
+        check(rapi->call(0, 0x00990400u, &frame) == KILN_OK && frame.rax == 5,
+              "neg-cache refresh: refresh_resolution resolves a cached miss");
+    }
+
+    // Without feature_version there is no cache: every unresolved call looks the symbol up (the old behaviour).
+    {
+        NegCtx u;
+        GameFunctionsCore ucore(make(u, false), kNegFuncs, 1);
+        const KilnGateFunctionsApi* uapi = ucore.table();
+        u.fn_lookups.store(0);
+        for (int i = 0; i < 10; ++i) (void)uapi->call(0, 0x00990400u, &frame);
+        check(u.fn_lookups.load() == 10, "neg-cache: no feature_version, no negative cache");
+    }
+}
+
 int main() {
     test_single_hook_multiplexing_and_order();
     test_cancel_semantics();
@@ -4010,6 +4119,7 @@ int main() {
     test_tap_typed_isolated_and_before_only_fast_path();
     test_asymmetric_ebr_mt_hammer();
     test_old_table_prefixes_and_descriptor_sizes();
+    test_negative_resolve_cache();
 
     const int passed = g_pass.load();
     const int failed = g_fail.load();
