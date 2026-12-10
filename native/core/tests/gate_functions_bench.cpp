@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstddef>
 #include <cstdio>
 #include <map>
 #include <mutex>
@@ -265,6 +266,15 @@ int main(int argc, char** argv) {
         core.info(funcs[t % kFuncs].stable_id, &fi);
         return fi.state;
     });
+    // Since gf-z: the generated is_resolved() reads state() (one lock-free read) when the table has it.
+    const KilnGateFunctionsApi* tbl = core.table();
+    if (tbl && tbl->header.size >= offsetof(KilnGateFunctionsApi, state) + sizeof(void*) && tbl->state) {
+        row("state() (generated is_resolved since gf-z), own function", [&](uint32_t t, uint64_t) -> uint64_t {
+            return tbl->state(funcs[t % kFuncs].stable_id);
+        });
+    } else {
+        std::printf("%-52s %8s\n", "state() (generated is_resolved since gf-z)", "n/a");
+    }
     std::printf("(sink %llu)\n", static_cast<unsigned long long>(g_sink.load() & 1));
     return 0;
 }
