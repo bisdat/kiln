@@ -90,12 +90,49 @@ const MOD_DATA_FILES_PER_MOD: usize = 2;
 pub const FILE_MAX: u64 = 1 << 20;
 /// Lines of one listing.
 pub const LIST_MAX: usize = 2000;
-/// All files together, before compression (the zip is a fraction of this).
-pub const TOTAL_MAX: usize = 6 << 20;
+/// All files together, before compression (the zip is a fraction of this): 7.5 MiB (owner 12-10; 6 MiB before). The
+/// relay takes at most 8 MiB of entries in all, uncompressed, and a zip of at most 8 MiB (kilnbot relay/zipcheck.mjs);
+/// with [`SUMMARY_MAX`] and [`REPORT_JSON_MAX`] this leaves 256 KiB for the zip's own bytes (headers and central
+/// directory of at most [`FILES_MAX`] entries, deflate's stored blocks for bytes that do not compress).
+pub const TOTAL_MAX: usize = 7 * (1 << 20) + (1 << 19);
 /// One file, after redaction: the relay refuses a whole report when a file in its zip is larger, uncompressed ("2 MiB an
 /// entry", kilnbot docs/relay-api.md). Redaction can lengthen a text (`<player>` for a short name, three bytes for a byte
 /// that is not UTF-8), so a file read within its own cap can still reach it ([`Ctx::add_redacted`]).
 pub const ENTRY_MAX: usize = 2 << 20;
+/// summary.txt, outside [`TOTAL_MAX`] ([`cap_summary`]; the largest of 130 real reports: 17 KB).
+pub const SUMMARY_MAX: usize = 192 * 1024;
+/// report.json, outside [`TOTAL_MAX`] ([`report_json`]; the relay takes 512 KiB; the largest of 130 real reports: 3 KB).
+pub const REPORT_JSON_MAX: usize = 64 * 1024;
+/// Entries in the zip, summary.txt and report.json among them: the relay refuses more than 300. Kiln.Host writes a
+/// `kiln/state/mod-files-<pid>.json` at each game start, and each is a state file.
+pub const FILES_MAX: usize = 250;
+
+/// summary.txt within [`SUMMARY_MAX`]: its first whole lines, then a line that says the rest was left out.
+fn cap_summary(mut s: String) -> String {
+    const NOTE: &str = "... (summary.txt stops here: the rest is over its size limit)\n";
+    if s.len() > SUMMARY_MAX {
+        s.truncate(line_end_within(&s, SUMMARY_MAX - NOTE.len()));
+        s.push_str(NOTE);
+    }
+    s
+}
+
+/// report.json (`doc` of the findings and the unread files) within [`REPORT_JSON_MAX`]: the unread files halved until
+/// it fits, then the findings (summary.txt has them all). The relay reads its format, tool and findings list.
+fn report_json(findings: &[Finding], errors: &[String], doc: impl Fn(&[Finding], &[String]) -> serde_json::Value) -> Vec<u8> {
+    let (mut f, mut e) = (findings.len(), errors.len());
+    loop {
+        let json = serde_json::to_vec_pretty(&doc(&findings[..f], &errors[..e])).unwrap_or_default();
+        if json.len() <= REPORT_JSON_MAX || f + e == 0 {
+            return json;
+        }
+        if e > 0 {
+            e /= 2;
+        } else {
+            f /= 2;
+        }
+    }
+}
 /// chain.ini as quoted in summary.txt.
 const CHAIN_IN_SUMMARY: usize = 4096;
 /// The short summary ("Copy summary"), in characters.
@@ -1502,21 +1539,20 @@ fn game_log_text(bytes: &[u8], cut: bool) -> String {
     String::from_utf8_lossy(&bytes[from..to]).replace('\r', "")
 }
 
-/// The game log's file within [`ENTRY_MAX`] once redacted, which can make it longer than the bytes read ([`Ctx::add_game_log`]):
-/// `head` whole when it fits and no `tail` was read apart, else its first lines within [`GAME_LOG_CAP_HEAD`], `marker`,
-/// and as many of the last lines of `tail` (without one: the rest of `head`) as fit. Both are whole redacted lines.
-fn fit_game_log(mut head: String, tail: Option<String>, marker: &str) -> String {
-    let mut tail = match tail {
-        Some(t) => t,
-        None if head.len() <= ENTRY_MAX => return head,
-        None => {
-            let cut = line_end_within(&head, GAME_LOG_CAP_HEAD as usize);
-            head.split_off(cut)
-        }
+/// The game log's file within `max` bytes once redacted, which can make it longer than the bytes read
+/// ([`Ctx::add_game_log`]: `max` is [`ENTRY_MAX`], or what is left of [`TOTAL_MAX`] when that is less): `head` whole when
+/// it fits and no `tail` was read apart, else its first lines within a quarter of `max` ([`GAME_LOG_CAP_HEAD`] of
+/// [`GAME_LOG_MAX`]), `marker`, and as many of the last lines of `tail` (without one: the rest of `head`) as fit. Both are
+/// whole redacted lines.
+fn fit_game_log(head: &str, tail: Option<&str>, marker: &str, max: usize) -> String {
+    let first = (max as u64 * GAME_LOG_CAP_HEAD / GAME_LOG_MAX) as usize;
+    let (head, tail) = match tail {
+        Some(t) => (&head[..line_end_within(head, first)], t),
+        None if head.len() <= max => return head.to_string(),
+        None => head.split_at(line_end_within(head, first)),
     };
-    head.truncate(line_end_within(&head, GAME_LOG_CAP_HEAD as usize));
-    let room = ENTRY_MAX.saturating_sub(head.len() + marker.len());
-    if tail.len() > room {
+    let room = max.saturating_sub(head.len() + marker.len());
+    let tail = if tail.len() > room {
         // from the first line that starts in the last `room` bytes
         let from = tail.len() - room;
         let start = if tail.as_bytes()[from - 1] == b'\n' {
@@ -1524,12 +1560,15 @@ fn fit_game_log(mut head: String, tail: Option<String>, marker: &str) -> String 
         } else {
             tail.as_bytes()[from..].iter().position(|&b| b == b'\n').map_or(tail.len(), |i| from + i + 1)
         };
-        tail.drain(..start);
-    }
-    head.reserve(marker.len() + tail.len());
-    head.push_str(marker);
-    head.push_str(&tail);
-    head
+        &tail[start..]
+    } else {
+        tail
+    };
+    let mut out = String::with_capacity(head.len() + marker.len() + tail.len());
+    out.push_str(head);
+    out.push_str(marker);
+    out.push_str(tail);
+    out
 }
 
 /// The end of the last whole line within the first `max` bytes of `text` (all of it when it is not longer).
@@ -2139,6 +2178,11 @@ impl Ctx<'_> {
             self.left_out.push((name.to_string(), t.into_bytes()));
             return;
         }
+        // the relay refuses a zip of more than 300 entries; summary.txt and report.json are two of FILES_MAX
+        if self.files.len() + 2 >= FILES_MAX {
+            self.err(name, format!("left out, a report holds at most {FILES_MAX} files"));
+            return;
+        }
         let room = TOTAL_MAX.saturating_sub(self.total);
         let left = room.min(ENTRY_MAX);
         if t.len() > left {
@@ -2196,7 +2240,8 @@ impl Ctx<'_> {
 
     /// The game's own log ([`GAME_LOGS`]): included whole up to [`GAME_LOG_MAX`], else first [`GAME_LOG_CAP_HEAD`] and
     /// last [`GAME_LOG_CAP_TAIL`] bytes with a middle omission marker, redacted as every file, and then within
-    /// [`ENTRY_MAX`] still with its first lines and its end ([`fit_game_log`]).
+    /// [`ENTRY_MAX`] still with its first lines and its end ([`fit_game_log`]); within what is left of [`TOTAL_MAX`] the
+    /// same way, when that is less (summary.txt names it).
     fn add_game_log(&mut self, log: &GameLog) {
         match &log.content {
             Ok(Some(t)) => {
@@ -2213,11 +2258,19 @@ impl Ctx<'_> {
                     crate::util::human_size(GAME_LOG_CAP_TAIL),
                 );
                 // head and tail are redacted apart (both whole lines): the marker between them is no part of the log
-                let body = if t.truncated {
-                    fit_game_log(redact(&t.report_head, self.red), Some(redact(&t.report_tail, self.red)), &marker)
+                let (head, tail) = if t.truncated {
+                    (redact(&t.report_head, self.red), Some(redact(&t.report_tail, self.red)))
                 } else {
-                    fit_game_log(redact(&t.text, self.red), None, &marker)
+                    (redact(&t.text, self.red), None)
                 };
+                let mut body = fit_game_log(&head, tail.as_deref(), &marker, ENTRY_MAX);
+                // (owner 12-10) where the budget ends first, its middle goes as well, never its first lines
+                const BUDGET_MARKER: &str = "... (middle lines left out: the report's size limit; its first and last lines kept)\n";
+                let room = TOTAL_MAX.saturating_sub(self.total);
+                if body.len() > room && room > BUDGET_MARKER.len() {
+                    body = fit_game_log(&head, tail.as_deref(), BUDGET_MARKER, room);
+                    self.err(&path, "middle lines left out, the report reached its size limit");
+                }
                 self.add_redacted(&path, body, None, true);
             }
             Ok(None) => {}
@@ -3090,6 +3143,8 @@ pub fn build(input: &ReportInput) -> Report {
         }
         Err(e) => cx.err("kiln/crash-reports", e.message),
     }
+    // (owner 12-10) Kiln's small files and the listings before the game's log: a large log is cut, never them
+    let early_state = add_early_files(&mut cx, game);
     if let Some(logs) = &game_logs {
         check_game_logs(&mut cx, &mut ls, game, logs);
     }
@@ -3135,6 +3190,7 @@ pub fn build(input: &ReportInput) -> Report {
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| (n.ends_with(".json") && !n.starts_with('.')) || format!("kiln/state/{n}") == OVERLAY_GUARD)
+        .filter(|n| !early_state.contains(n))
         .collect();
     state_files.sort();
     for n in state_files {
@@ -3160,9 +3216,6 @@ pub fn build(input: &ReportInput) -> Report {
             cx.add_file(&format!("{dir}/{n}"));
         }
     }
-    for f in [crate::paths::game::PROFILE, crate::paths::game::CHAIN, "kiln/kiln.json", crate::paths::game::RECEIPT, crate::paths::game::EMF_CHAIN] {
-        cx.add_file(f);
-    }
     greeneye_logs(&mut cx, &game, install.as_ref(), dirs.as_ref());
     for (name, why) in &mod_logs.skipped {
         cx.err(name, why);
@@ -3171,27 +3224,6 @@ pub fn build(input: &ReportInput) -> Report {
         let note = cut.then(|| format!("... (older lines left out: the last {} only)", crate::util::human_size(*max)));
         cx.add_log_text(name, text, note.as_deref());
     }
-    // listings: names, sizes and times only
-    let skip_none = |_: &str| false;
-    let mut top = Vec::new();
-    listing(&game, "", 1, &mut top, &skip_none);
-    cx.add_text("listings/game-folder.txt", &(top.join("\n") + "\n"), Some("The game folder's top level: type, size, modified, name."));
-    let mut kl = Vec::new();
-    listing(&game.join("kiln"), "kiln", 2, &mut kl, &skip_none);
-    cx.add_text("listings/kiln-folder.txt", &(kl.join("\n") + "\n"), Some("kiln/, two levels deep: type, size, modified, name."));
-    let mut ml = Vec::new();
-    let mut roots_listed: Vec<String> = Vec::new();
-    for root in mod_roots(&game) {
-        if roots_listed.contains(&root) || !rel(&game, &root).is_dir() {
-            continue;
-        }
-        let mut lines = Vec::new();
-        listing(&rel(&game, &root), &root, 2, &mut lines, &skip_none);
-        ml.push(format!("[{root}]"));
-        ml.extend(lines);
-        roots_listed.push(root);
-    }
-    cx.add_text("listings/mod-folders.txt", &(ml.join("\n") + "\n"), Some("Each engine's mods folder, two levels deep: type, size, modified, name. No file contents."));
 
     let mut body = String::new();
     let _ = writeln!(body, "\n== Game ==\n{g}\n== Kiln in the game ==\n{k}\n== Profile ==\n{pr}\n== The last start ==\n{ls}");
@@ -3864,10 +3896,59 @@ const ALLOCATOR_FATAL: &str = "No allocator set in BaseDynamicArray";
 /// [`ALLOCATOR_FATAL`] while ShroudForge's last startup pass had written startup mods into that side's game data
 /// ([`crate::sf_startup::applied`]) is the warning `allocator-fatal-startup-mods`; with no such pass, a line in "The last
 /// start". In Kiln's interpreter mode ShroudForge's record is not read (as for `sf-startup-failed`).
+/// The state files that say what the last start did, read before the game's log ([`add_early_files`]).
+const EARLY_STATE: [&str; 4] = ["boot.json", "mods.json", "native.json", "progress.json"];
+/// registry.json goes in with them when it is at most this large on disk (HTR's, 12-08: 925 KB, so it waits).
+const EARLY_REGISTRY_MAX: u64 = 256 * 1024;
+
+/// (owner 12-10) The small Kiln files a helper reads first, before the game's log can take the room they need:
+/// [`EARLY_STATE`], registry.json when it is small, the profile, the chain, kiln.json, the install receipt, EMF's chain
+/// and the listings. Returns the state files it read: the pass over all state files leaves those alone.
+fn add_early_files(cx: &mut Ctx, game: &Path) -> Vec<String> {
+    let mut state: Vec<String> = EARLY_STATE.iter().map(|n| n.to_string()).collect();
+    let registry = rel(game, crate::paths::game::STATE).join("registry.json");
+    if std::fs::symlink_metadata(&registry).is_ok_and(|m| m.is_file() && m.len() <= EARLY_REGISTRY_MAX) {
+        state.push("registry.json".into());
+    }
+    for n in &state {
+        cx.add_file(&format!("{}/{n}", crate::paths::game::STATE));
+    }
+    for f in [crate::paths::game::PROFILE, crate::paths::game::CHAIN, "kiln/kiln.json", crate::paths::game::RECEIPT, crate::paths::game::EMF_CHAIN] {
+        cx.add_file(f);
+    }
+    add_listings(cx, game);
+    state
+}
+
+/// The listings: names, sizes and times only.
+fn add_listings(cx: &mut Ctx, game: &Path) {
+    let skip_none = |_: &str| false;
+    let mut top = Vec::new();
+    listing(game, "", 1, &mut top, &skip_none);
+    cx.add_text("listings/game-folder.txt", &(top.join("\n") + "\n"), Some("The game folder's top level: type, size, modified, name."));
+    let mut kl = Vec::new();
+    listing(&game.join("kiln"), "kiln", 2, &mut kl, &skip_none);
+    cx.add_text("listings/kiln-folder.txt", &(kl.join("\n") + "\n"), Some("kiln/, two levels deep: type, size, modified, name."));
+    let mut ml = Vec::new();
+    let mut roots_listed: Vec<String> = Vec::new();
+    for root in mod_roots(game) {
+        if roots_listed.contains(&root) || !rel(game, &root).is_dir() {
+            continue;
+        }
+        let mut lines = Vec::new();
+        listing(&rel(game, &root), &root, 2, &mut lines, &skip_none);
+        ml.push(format!("[{root}]"));
+        ml.extend(lines);
+        roots_listed.push(root);
+    }
+    cx.add_text("listings/mod-folders.txt", &(ml.join("\n") + "\n"), Some("Each engine's mods folder, two levels deep: type, size, modified, name. No file contents."));
+}
+
 fn check_game_logs(cx: &mut Ctx, ls: &mut String, game: &Path, logs: &[GameLog; 2]) {
     for log in logs {
-        cx.add_game_log(log);
+        // the distilled graphics lines (at most STARTUP_GRAPHICS_MAX) before the log they come from, as the small Kiln files
         cx.add_startup_graphics(log);
+        cx.add_game_log(log);
     }
     let pass = (!crate::sfi_routing::route_of(game).interpreter()).then(|| crate::sf_startup::applied(game)).flatten();
     for log in logs {
@@ -4354,7 +4435,7 @@ fn finish(mut cx: Ctx, mut s: String, sys: String, body: String, input: &ReportI
     }
     let _ = writeln!(s, "\n== Left out ==\n{LEFT_OUT}");
     let s: String = s.lines().map(str::trim_end).collect::<Vec<_>>().join("\n") + "\n";
-    let summary = redact(&s, cx.red);
+    let summary = cap_summary(redact(&s, cx.red));
 
     let mut short = String::new();
     let _ = writeln!(short, "Kiln support report, {}", rfc(now));
@@ -4404,11 +4485,12 @@ fn finish(mut cx: Ctx, mut s: String, sys: String, body: String, input: &ReportI
     };
     let mut report = Report { written: rfc(now), summary, short, findings: cx.findings, errors: cx.errors, facts: public, files: Vec::new(),
         left_out: Vec::new() };
-    let json = serde_json::to_vec_pretty(&serde_json::json!({
-        "format": 1, "written": report.written, "tool": redact(tool, cx.red), "channel": input.channel, "findings": report.findings, "errors": report.errors,
-        "versions": report.facts.versions(), "leftOut": cx.left_out.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(),
-    }))
-    .unwrap_or_default();
+    let (tool, versions) = (redact(tool, cx.red), report.facts.versions());
+    let left_out: Vec<&str> = cx.left_out.iter().map(|(n, _)| n.as_str()).collect();
+    let json = report_json(&report.findings, &report.errors, |findings, errors| serde_json::json!({
+        "format": 1, "written": report.written, "tool": tool, "channel": input.channel, "findings": findings, "errors": errors,
+        "versions": versions, "leftOut": left_out,
+    }));
     let mut files = vec![("summary.txt".to_string(), report.summary.clone().into_bytes()), ("report.json".to_string(), json)];
     files.append(&mut cx.files);
     report.files = files;

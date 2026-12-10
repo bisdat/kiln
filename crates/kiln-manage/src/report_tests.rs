@@ -3239,7 +3239,6 @@ fn the_game_logs_tail_is_bounded_and_redacted() {
 /// its first lines and its end.
 #[test]
 fn review_gaps_the_game_log_fits_the_relays_file_limit_after_redaction() {
-    const RELAY_ENTRY_MAX: usize = 2 << 20;
     assert_eq!(ENTRY_MAX, RELAY_ENTRY_MAX);
     let f = Fx::healthy("review-gaps-entry-max");
     let busy = "[I 00:00:05,000] [app] Al Al Al Al Al Al Al Al Al Al\n";
@@ -3309,6 +3308,223 @@ fn review_gaps_game_server_steam_ids_are_redacted() {
     assert_eq!(redact("player 76561198000000001 joined", &r), "player <steamid> joined");
     for keep in ["85568392920039423", "94575592174780416", "12345678901234567", "902982738608312340", "size 90298273860831"] {
         assert_eq!(redact(keep, &r), keep);
+    }
+}
+
+// ---------------------------------------------------------------- the budget (owner 12-10: "Both")
+
+/// The relay's limits (kilnbot relay/zipcheck.mjs and app.mjs, read 12-10): the zip at most 8 MiB as sent, its entries at
+/// most 8 MiB in all uncompressed (summary.txt and report.json too) and 2 MiB each, at most 300 entries, report.json at
+/// most 512 KiB, the request at most 9 MiB.
+const RELAY_ZIP_MAX: usize = 8 << 20;
+const RELAY_TOTAL_MAX: usize = 8 << 20;
+const RELAY_ENTRY_MAX: usize = 2 << 20;
+const RELAY_ENTRIES_MAX: usize = 300;
+const RELAY_REPORT_JSON_MAX: usize = 512 << 10;
+/// What the zip's own bytes may need on top of its entries, kept free under RELAY_TOTAL_MAX (headers, central
+/// directory, deflate's stored blocks for bytes that do not compress).
+const ZIP_ROOM: usize = 256 << 10;
+
+/// `bytes` of log lines tagged `tag`, all different.
+fn log_lines(tag: &str, bytes: usize) -> String {
+    use std::fmt::Write;
+    let mut s = String::with_capacity(bytes + 128);
+    let mut n = 0u32;
+    while s.len() < bytes {
+        let _ = writeln!(s, "[I 12:{:02}:{:02}.000] [{tag}] step {n:07}: nothing to report, all is well", (n / 60) % 60, n % 60);
+        n += 1;
+    }
+    s
+}
+
+/// HTR's stuck report (12-08) at full size: Kiln's own logs past their limits, a 4 MiB game log, other mods' logs, a
+/// .install.json as large as his (172 KB), and more large state files ahead of mods.json in name order than the whole
+/// budget holds (mod-files-<pid>.json: one per game start). `registry` is registry.json's size on disk.
+fn htr_sized(name: &str, registry: usize) -> Fx {
+    let f = Fx::healthy(name);
+    f.w("kiln/logs/kiln.log", log_lines("kiln", 3 << 19));
+    f.w("kiln/logs/tick-stats.jsonl", log_lines("tick", 3 << 19));
+    f.w("shroudlink_client.log", log_lines("link", 250 << 10));
+    let mut game = String::from("[I 00:00:00,000] [app] Enshrouded version 0.8.0.0 build 27063612\n");
+    game.push_str("[I 00:00:01,002] [graphics] - vendor id     : 0x00001002\n");
+    game.push_str(&log_lines("zone", 4 << 20));
+    game.push_str("[I 23:59:59,999] [app] game log ends here\n");
+    f.w("enshrouded.log", game);
+    for n in OTHER_MOD_LOGS {
+        f.w(n, log_lines("mod", 250 << 10));
+    }
+    std::fs::create_dir_all(f.root.join("data/logs")).unwrap();
+    std::fs::write(f.root.join("data/logs/launcher.log"), log_lines("launcher", 250 << 10)).unwrap();
+    let filler = |bytes: usize| format!("{{\"entries\":\"{}\"}}", "x".repeat(bytes));
+    for (n, kib) in [("capabilities", 300), ("hooks", 200), ("last-server", 100), ("library-placements", 900), ("placement-journal", 900)] {
+        f.w(&format!("kiln/state/{n}.json"), filler(kib << 10));
+    }
+    for i in 0..20 {
+        f.w(&format!("kiln/state/mod-files-{}.json", 10000 + i), filler(300 << 10));
+    }
+    f.w("kiln/state/registry.json", filler(registry));
+    f.w("kiln/state/native.json", r#"{"format":1,"marker":"native-kept"}"#);
+    f.w("kiln/state/progress.json", r#"{"format":1,"marker":"progress-kept"}"#);
+    f.w("kiln/chain.ini", "[chain]\n; chain-ini-kept\n");
+    f.w("kiln/kiln.json", r#"{"format":1,"marker":"kiln-json-kept"}"#);
+    let mut receipt: serde_json::Value = serde_json::from_slice(&std::fs::read(f.game.join("kiln/.install.json")).unwrap()).unwrap();
+    receipt["marker"] = "install-json-kept".into();
+    receipt["padding"] = "r".repeat(170 << 10).into();
+    f.w("kiln/.install.json", serde_json::to_vec(&receipt).unwrap());
+    f
+}
+
+fn at(r: &Report, name: &str) -> usize {
+    r.files.iter().position(|(n, _)| n == name).unwrap_or_else(|| panic!("{name} is not in the report"))
+}
+
+/// Owner 12-10 ("Both"): the small Kiln files go in before the game's log, and the budget is about 7.5 MiB. With
+/// HTR's report and a 2 MiB game log, mods.json, the profile, the chain, kiln.json, the receipt and the listings are
+/// all there whole; the game's log keeps its first and last lines; large state files take what is left.
+#[test]
+fn budget_an_htr_sized_report_keeps_the_small_kiln_files_with_a_2_mib_game_log() {
+    let f = htr_sized("budget-htr", 900 << 10);
+    let r = build(&f.input());
+    let game_log = at(&r, "game/enshrouded.log");
+    for (name, mark) in [
+        ("game/kiln/state/mods.json", "chat-plus"),
+        ("game/kiln/state/boot.json", "verified-only"),
+        ("game/kiln/state/native.json", "native-kept"),
+        ("game/kiln/state/progress.json", "progress-kept"),
+        ("game/kiln/profile.json", "my-mods"),
+        ("game/kiln/chain.ini", "chain-ini-kept"),
+        ("game/kiln/kiln.json", "kiln-json-kept"),
+        ("game/kiln/.install.json", "install-json-kept"),
+        ("listings/game-folder.txt", "enshrouded.exe"),
+        ("listings/kiln-folder.txt", "kiln/state"),
+        ("listings/mod-folders.txt", "Each engine's mods folder"),
+        (STARTUP_GRAPHICS_FILE, "vendor id"),
+    ] {
+        let text = file(&r, name).unwrap_or_else(|| panic!("{name} is not in the report"));
+        assert!(text.contains(mark) && !text.contains("size limit"), "{name} was cut: {}", &text[..text.len().min(300)]);
+        assert!(at(&r, name) < game_log, "{name} goes in before the game's log");
+        assert!(!r.errors.iter().any(|e| e.starts_with(name)), "{name}: {:?}", r.errors);
+    }
+    assert!(file(&r, "game/kiln/.install.json").unwrap().len() > 170 << 10, "the receipt whole");
+    // the game's log got its full share, with its first and last lines
+    let log = file(&r, "game/enshrouded.log").unwrap();
+    assert!(log.len() > 3 << 19 && log.len() <= ENTRY_MAX, "{}", log.len());
+    assert!(log.starts_with("[I 00:00:00,000] [app] Enshrouded version") && log.ends_with("game log ends here\n"), "{}", &log[..300]);
+    // registry.json is not small here (HTR's: 925 KB): it waits with the other state files
+    assert!(at(&r, "game/kiln/state/registry.json") > game_log);
+    let files: usize = r.files.iter().filter(|(n, _)| n != "summary.txt" && n != "report.json").map(|(_, b)| b.len()).sum();
+    assert!(files <= TOTAL_MAX, "{files} > {TOTAL_MAX}");
+    assert!(files > 7 << 20, "about 7.5 MiB, and this report fills it: {files}");
+}
+
+/// Two builds of one folder give the same files in the same order (Save builds the preview and the zip apart), and
+/// the preview lists what Send uploads: the same names, sizes and order as the zip's entries. A small registry.json
+/// goes in with the other small Kiln files.
+#[test]
+fn budget_the_order_is_deterministic_and_the_preview_is_the_upload() {
+    let f = htr_sized("budget-order", 20 << 10);
+    let a = build(&f.input());
+    let b = build(&f.input());
+    let names = |r: &Report| r.files.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&a), names(&b));
+    for ((n, x), (_, y)) in a.files.iter().zip(&b.files) {
+        // summary.txt and report.json say when they were written
+        if n != "summary.txt" && n != "report.json" {
+            assert!(x == y, "{n} differs between two builds");
+        }
+    }
+    assert!(at(&a, "game/kiln/state/registry.json") < at(&a, "game/enshrouded.log"));
+    let c = contents(&a);
+    let shown: Vec<(String, u64)> = c.files.iter().filter(|x| !x.excluded).map(|x| (x.path.clone(), x.size)).collect();
+    let sent: Vec<(String, u64)> = a.files.iter().map(|(n, b)| (n.clone(), b.len() as u64)).collect();
+    assert_eq!(shown, sent);
+    assert_eq!(c.size, sent.iter().map(|(_, s)| s).sum::<u64>());
+    #[cfg(feature = "zip")]
+    {
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes(&a).unwrap())).unwrap();
+        assert_eq!(z.len(), a.files.len());
+        for (i, (name, data)) in a.files.iter().enumerate() {
+            let mut e = z.by_index(i).unwrap();
+            assert_eq!(e.name().unwrap(), name.as_str());
+            let mut got = Vec::new();
+            std::io::Read::read_to_end(&mut e, &mut got).unwrap();
+            assert!(&got == data, "{name}");
+        }
+    }
+}
+
+/// The budget and the limits of summary.txt, report.json and the number of files leave room under every relay limit,
+/// and a full report from a player who started the game 400 times (400 more mod-files-<pid>.json) is one the relay takes.
+#[test]
+fn budget_a_full_report_stays_under_every_relay_limit() {
+    assert_eq!(TOTAL_MAX, 7 * (1 << 20) + (1 << 19), "about 7.5 MiB (owner 12-10)");
+    assert!(TOTAL_MAX + SUMMARY_MAX + REPORT_JSON_MAX + ZIP_ROOM <= RELAY_TOTAL_MAX);
+    assert!(TOTAL_MAX + SUMMARY_MAX + REPORT_JSON_MAX + ZIP_ROOM <= RELAY_ZIP_MAX);
+    assert!(FILES_MAX < RELAY_ENTRIES_MAX && REPORT_JSON_MAX <= RELAY_REPORT_JSON_MAX && SUMMARY_MAX <= RELAY_ENTRY_MAX);
+    let f = htr_sized("budget-relay", 900 << 10);
+    for i in 0..400 {
+        f.w(&format!("kiln/state/mod-files-{}.json", 20000 + i), r#"{"format":1,"mods":[]}"#);
+    }
+    let r = build(&f.input());
+    let total: usize = r.files.iter().map(|(_, b)| b.len()).sum();
+    assert!(total <= RELAY_TOTAL_MAX - ZIP_ROOM, "{total}");
+    assert!(r.files.len() <= FILES_MAX, "{} files", r.files.len());
+    if let Some((n, b)) = r.files.iter().find(|(_, b)| b.len() > RELAY_ENTRY_MAX) {
+        panic!("{n}: {} bytes", b.len());
+    }
+    assert!(file(&r, "report.json").unwrap().len() <= REPORT_JSON_MAX);
+    assert!(r.errors.iter().any(|e| e.contains("a report holds at most")), "{:?}", &r.errors[..r.errors.len().min(5)]);
+    #[cfg(feature = "zip")]
+    assert!(zip_bytes(&r).unwrap().len() <= RELAY_ZIP_MAX);
+}
+
+/// summary.txt and report.json stay within their own limits however many findings and unread files there are:
+/// summary.txt keeps its first whole lines, report.json its shape (the relay checks format, tool and the findings
+/// list), the unread files halved first, then the findings.
+#[test]
+fn budget_summary_and_report_json_stay_within_their_limits() {
+    let long: String = (0..20000).map(|i| format!("- [warning] finding number {i}, with words enough to make it long\n")).collect();
+    let s = cap_summary(long);
+    assert!(s.len() <= SUMMARY_MAX, "{}", s.len());
+    assert!(s.starts_with("- [warning] finding number 0,") && s.ends_with("size limit)\n"), "{}", &s[s.len() - 200..]);
+    assert!(s.lines().rev().nth(1).unwrap().ends_with("make it long"), "whole lines");
+    assert_eq!(cap_summary("short\n".into()), "short\n");
+    let findings: Vec<Finding> = (0..3000).map(|i| Finding { id: format!("f{i}"), level: Level::Warning, text: "w".repeat(100) }).collect();
+    let errors: Vec<String> = (0..3000).map(|i| format!("game/kiln/state/mod-files-{i}.json: left out, a report holds at most 250 files")).collect();
+    let doc = |f: &[Finding], e: &[String]| serde_json::json!({"format": 1, "tool": "kiln-launcher test", "findings": f, "errors": e});
+    let json = report_json(&findings, &errors, doc);
+    assert!(json.len() <= REPORT_JSON_MAX, "{}", json.len());
+    let v: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(v["format"], 1);
+    assert!(!v["findings"].as_array().unwrap().is_empty());
+    let small = report_json(&findings[..2], &errors[..2], doc);
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&small).unwrap()["errors"].as_array().unwrap().len(), 2);
+}
+
+/// A game log that meets the end of the budget is cut in its middle, as one over GAME_LOG_MAX: its first lines (a
+/// quarter of the room), a line that says why, and its last lines, all whole; summary.txt names it.
+#[test]
+fn budget_a_game_log_that_meets_the_end_of_the_budget_keeps_its_first_and_last_lines() {
+    let f = Fx::healthy("budget-game-log-room");
+    let red = red(&f.root);
+    for size in [3 << 20, 1 << 20] {
+        let mut game = String::from("[I 00:00:00,000] [app] Enshrouded version 0.8.0.0 build 27063612\n");
+        game.push_str(&log_lines("zone", size));
+        game.push_str("[I 23:59:59,999] [app] game log ends here\n");
+        f.w("enshrouded.log", &game);
+        let room = 600 << 10;
+        let mut cx = Ctx { game: Some(&f.game), red: &red, exclude: &[], files: Vec::new(), left_out: Vec::new(),
+            total: TOTAL_MAX - room, errors: Vec::new(), findings: Vec::new() };
+        let log = GameLog { name: GAME_LOGS[0], content: read_game_log(&f.game, GAME_LOGS[0]) };
+        cx.add_game_log(&log);
+        let text = std::str::from_utf8(&cx.files[0].1).unwrap();
+        assert!(cx.total <= TOTAL_MAX && text.len() > room - 1024, "{size}: {}", text.len());
+        assert!(text.starts_with("[I 00:00:00,000] [app] Enshrouded version") && text.ends_with("game log ends here\n"), "{size}");
+        assert!(text.contains("the report's size limit"), "{size}");
+        assert!(text.lines().all(|l| l.starts_with("[I ") || l.starts_with("... (middle lines left out")), "{size}: whole lines");
+        let head = text.find("... (middle lines left out").unwrap();
+        assert!(head <= room / 4 && head > room / 4 - 1024, "{size}: the first quarter: {head}");
+        assert!(cx.errors.iter().any(|e| e.starts_with("game/enshrouded.log") && e.contains("size limit")), "{size}: {:?}", cx.errors);
     }
 }
 
