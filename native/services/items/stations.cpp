@@ -550,9 +550,6 @@ void recipe_impl(void* p) {
     }
     const auto* r = static_cast<const uint8_t*>(rr.value);
     if (!r) return;
-    const uint32_t size = c->out->size;
-    std::memset(c->out, 0, sizeof *c->out);
-    c->out->size = size;
     c->found = true;
     KilnStationRecipe& o = *c->out;
     o.id = rd<uint32_t>(r, kRecipeId);
@@ -588,17 +585,15 @@ void recipe_impl(void* p) {
 KilnResult recipe_info(uint32_t id, KilnStationRecipe* out) {
     void* reg = recipes_registry();
     if (!reg) return KILN_ERR_UNAVAILABLE;
+    // zeroed first, as before: whatever the call ends with (a fault midway included), out holds no stale fields
+    const uint32_t size = out->size;
+    std::memset(out, 0, sizeof *out);
+    out->size = size;
     RecipeCall c{id, reg, out, false};
     unsigned long code = 0;
     if (!guard(&recipe_impl, &c, &code)) return KILN_ERR_INTERNAL;
     if (c.unavailable) return KILN_ERR_UNAVAILABLE;
-    if (!c.found) {
-        const uint32_t size = out->size;
-        std::memset(out, 0, sizeof *out);
-        out->size = size;
-        return KILN_ERR_NOT_FOUND;
-    }
-    return KILN_OK;
+    return c.found ? KILN_OK : KILN_ERR_NOT_FOUND;
 }
 
 // The game's resolution of a recipe's inputs (category choices applied, counts scaled), into plain stacks.

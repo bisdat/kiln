@@ -274,7 +274,7 @@ static void init() {
     kiln::gate::functions::net::serverReceive::invoke_for_test(nullptr);
     CHECK(server_receive_sub_count() == 1);
     captured_server();
-    CHECK(server_receive_sub_count() == 0);
+    CHECK(server_receive_sub_count() == 1); // kept: every step's GameServer is taken, the latest one wins
 }
 static void loopback() {
     auto up = channel("test/up", EMF_NET_TO_SERVER);
@@ -561,6 +561,29 @@ static void backpressure_is_per_recipient() {
         if (parsed && parsed->type == 'M') delivered.push_back(parsed->payload);
     }
     CHECK((delivered == std::vector<std::string>{"first", "second"}));
+    // The game swaps its GameServer within a world (kiln.chat logs it): the reader gate reads the latest one, not the
+    // first one it saw. On the new server the first player's reader is busy, so nothing goes to it.
+    static std::array<uint8_t, 0x40> other_server{};
+    static std::array<uint8_t, 0x200> other_chat{};
+    auto *other_sys = other_chat.data();
+    std::memcpy(other_server.data() + 0x20, &other_sys, sizeof other_sys);
+    int32_t busy = 20000;
+    std::memcpy(other_chat.data() + 0x14 + person.reader * 12, &busy, 4);
+    kiln::gate::functions::net::serverReceive::invoke_for_test(other_server.data());
+    {
+        ContextScope c(&mod, ws, true);
+        CHECK(api.net_to_player(ws, 7, "test/down", "third", 5));
+    }
+    server_lines.clear();
+    server_recipients.clear();
+    net_server_pre();
+    CHECK(std::none_of(server_recipients.begin(), server_recipients.end(), [](uint32_t to) { return to == 7; }));
+    captured_server(); // and back: the queued line goes out
+    server_lines.clear();
+    server_recipients.clear();
+    net_server_pre();
+    CHECK(std::any_of(server_lines.begin(), server_lines.end(), [](const std::string &line) { return line.ends_with(" third"); }));
+    CHECK(server_receive_sub_count() == 1);
     second_person = {};
     net_world_stopping(EMF_WORLD_SERVER);
     CHECK(server_receive_sub_count() == 1);
@@ -683,7 +706,7 @@ static void mods_check_as_server() {
     net_world_started(EMF_WORLD_SERVER);
     CHECK(server_receive_sub_count() == 1);
     captured_server();
-    CHECK(server_receive_sub_count() == 0);
+    CHECK(server_receive_sub_count() == 1);
 }
 // Kiln joined a server that runs EMF 0.6.8: EMF's own NetService stands for it, with the core's emf/mods channel as
 // EMF's core sets it up. Also the greeting that comes while the game does not know its own account yet (EMF 0.6.2).

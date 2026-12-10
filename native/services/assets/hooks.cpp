@@ -147,6 +147,8 @@ void on_by_key_before(gf::assets::resourceByKey::BeforeEvent& ev) {
 
 void on_data_before(gf::assets::resourceData::BeforeEvent& ev) {
     if (tl_bypass_data) return;
+    // A synthetic handle is answered even while no resource is served (EverNew holds this hook): Kiln minted it, and the
+    // game's own ResourceData would index its table with it. Since dev.32 gf-perf; before, it reached the game then.
     const uint8_t mask = g_res_hook_mask.load(std::memory_order_acquire);
     if ((mask & kResHookHandles) == 0 && ev.handle < kSynthBase) return;
     auto* out = static_cast<DataSpan*>(ev.out);
@@ -716,39 +718,70 @@ bool sub_install(gf::Subscription& dst, gf::Subscription sub, const char* what, 
 }
 
 std::mutex g_res_hooks_mu;
+// What the lazy resource hooks lack now (hooks_status_json "resourceHooks"): "" when every wanted hook is in. Literals.
+std::atomic<const char*> g_res_hooks_note{""};
+// Kiln switched a resource subscription off after a fault (kiln_gate_functions.h, "Faults": for good). The lazy hooks are
+// then never subscribed or unsubscribed again, as when they were installed once at boot.
+std::atomic<bool> g_res_faulted{false};
 
-void sync_resource_hooks() {
-    if (!g_res_on) return;
+void on_res_sub_disabled(KilnHandle) {
+    if (g_res_faulted.exchange(true, std::memory_order_acq_rel)) return;
+    g_res_hooks_note.store("a resource hook faulted and Kiln switched it off until restart", std::memory_order_release);
+    LOGW("assets: a resource hook faulted and was switched off; the resource hooks are left as they are until restart");
+}
+
+// Subscribes or drops one lazy hook. False when it is wanted and did not install.
+template <class Make>
+bool lazy_sub(gf::Subscription& dst, bool want, Make&& make, const char* note) {
+    if (want && !dst) {
+        dst = make();
+        if (!dst) {
+            if (g_res_hooks_note.exchange(note, std::memory_order_acq_rel) != note) LOGW("assets: %s", note);
+            return false;
+        }
+    } else if (!want && dst) {
+        dst.reset();
+    }
+    return true;
+}
+
+// Called by store.cpp after a store change moved the mask (outside its lock), and again at later store calls while it
+// returns false (a hook that did not install is retried). The readers go in first: a synthetic handle is handed out
+// (ResourceByKey) only while ResourceData and ResourceKeyOf answer for it.
+bool sync_resource_hooks() {
+    if (!g_res_on) return true;
     std::lock_guard lock(g_res_hooks_mu);
+    if (g_res_faulted.load(std::memory_order_acquire)) return true;  // as it is (no retry)
     auto& s = subs();
     const uint8_t mask = g_res_hook_mask.load(std::memory_order_acquire);
     const bool want_new = (mask & kResHookNew) != 0;
     const bool want_data = (mask & (kResHookHandles | kResHookEverNew)) != 0;
     const bool want_key_of = (mask & kResHookEverNew) != 0;
-    if (want_new && !s.by_key_before) {
-        s.by_key_before = gf::assets::resourceByKey::before(g_self, &on_by_key_before, 0, 0, "assets/ResourceByKey");
-        if (!s.by_key_before) LOGW("assets: lazy hook ResourceByKey failed to install");
-    } else if (!want_new && s.by_key_before) {
-        s.by_key_before.reset();
+    bool ok = lazy_sub(s.data_before, want_data, [] {
+        return gf::assets::resourceData::before(g_self, &on_data_before, 0, 0, "assets/ResourceData", &on_res_sub_disabled);
+    }, "lazy hook ResourceData failed to install: served resources are not read by the game (retried)");
+    ok = lazy_sub(s.key_of_before, want_key_of, [] {
+        return gf::assets::resourceKeyOf::before(g_self, &on_key_of_before, 0, 0, "assets/ResourceKeyOf", &on_res_sub_disabled);
+    }, "lazy hook ResourceKeyOf failed to install: new resources are not handed out (retried)") && ok;
+    const bool new_ok = want_new && s.data_before && s.key_of_before;
+    ok = lazy_sub(s.by_key_before, new_ok, [] {
+        return gf::assets::resourceByKey::before(g_self, &on_by_key_before, 0, 0, "assets/ResourceByKey", &on_res_sub_disabled);
+    }, "lazy hook ResourceByKey failed to install: new resources are not handed out (retried)") && ok;
+    ok = ok && new_ok == want_new;
+    if (ok) g_res_hooks_note.store("", std::memory_order_release);
+    return ok;
+}
+
+// A lazily subscribed function's link goes into its chain at boot, where its subscription was made before the hooks
+// were lazy: kiln.hooks orders links of one priority by registration, so Kiln's place among other loaders' links on it
+// stays. Its plan stays empty (the entry's fast path) until sync_resource_hooks subscribes.
+bool prelink(gf::Subscription sub, const char* what, std::string* why) {
+    if (!sub) {
+        *why += std::string(*why->c_str() ? ", " : "") + "hook " + what;
+        return false;
     }
-    if (want_data && !s.data_before) {
-        s.data_before = gf::assets::resourceData::before(g_self, &on_data_before, 0, 0, "assets/ResourceData");
-        if (!s.data_before) LOGW("assets: lazy hook ResourceData failed to install");
-    } else if (!want_data && s.data_before) {
-        s.data_before.reset();
-    }
-    if (want_key_of && !s.key_of_before) {
-        s.key_of_before = gf::assets::resourceKeyOf::before(g_self, &on_key_of_before, 0, 0, "assets/ResourceKeyOf");
-        if (!s.key_of_before) LOGW("assets: lazy hook ResourceKeyOf failed to install");
-    } else if (!want_key_of && s.key_of_before) {
-        s.key_of_before.reset();
-    }
-    if (want_new && !s.by_type_after) {
-        s.by_type_after = gf::assets::resourcesByType::after(g_self, &on_by_type_after, 0, 0, "assets/ResourcesByType");
-        if (!s.by_type_after) LOGW("assets: lazy hook ResourcesByType failed to install");
-    } else if (!want_new && s.by_type_after) {
-        s.by_type_after.reset();
-    }
+    sub.reset();
+    return true;
 }
 
 }  // namespace
@@ -901,13 +934,15 @@ std::string hooks_status_json() {
     std::snprintf(b, sizeof b,
                   "{\"resources\":%s,\"resourcesWhy\":\"%s\",\"content\":%s,\"contentWhy\":\"%s\",\"container\":%d,"
                   "\"containerOpen\":%s,\"port\":%s,\"reads\":%llu,\"readBytes\":%llu,\"readMisses\":%llu,"
-                  "\"uiIcons\":%s,\"uiWhy\":\"%s\",\"uiCache\":%s,\"populates\":%llu,\"service\":\"%p\"}",
+                  "\"uiIcons\":%s,\"uiWhy\":\"%s\",\"uiCache\":%s,\"populates\":%llu,\"service\":\"%p\","
+                  "\"resourceHooks\":\"%s\"}",
                   g_res_on ? "true" : "false", g_res_why.c_str(), g_content_on ? "true" : "false", g_content_why.c_str(),
                   g_container_index == 0xFFFF ? -1 : g_container_index, g_file.load() ? "true" : "false",
                   g_port.load() ? "true" : "false", static_cast<unsigned long long>(g_reads.load()),
                   static_cast<unsigned long long>(g_read_bytes.load()), static_cast<unsigned long long>(g_read_misses.load()),
                   g_ui_on ? "true" : "false", g_ui_why.c_str(), g_ui_cache.load() ? "true" : "false",
-                  static_cast<unsigned long long>(g_populates.load()), reinterpret_cast<void*>(g_S.load()));
+                  static_cast<unsigned long long>(g_populates.load()), reinterpret_cast<void*>(g_S.load()),
+                  g_res_hooks_note.load(std::memory_order_acquire));
     return b;
 }
 
@@ -925,10 +960,17 @@ bool install_resource_hooks(std::string* why) {
               resolved_fn(gf::assets::resourcesByType::is_resolved(), "assets/ResourcesByType", &w);
     if (ok) {
         auto& s = subs();
-        // Only ResourceInit is armed at boot; ResourceByKey / ResourceData / ResourceKeyOf / ResourcesByType
-        // are lazily subscribed by sync_resource_hooks() once at least one mod asset override/addition is served.
-        ok = sub_install(s.init_after, gf::assets::resourceInit::after(g_self, &on_init_after, 0, 0, "assets/ResourceInit"), "ResourceInit", &w);
+        // ResourceByKey / ResourceData / ResourceKeyOf are linked here and subscribed by sync_resource_hooks() once a
+        // mod's override or addition is served (the game reads resources often). ResourcesByType (a cold enumeration
+        // whose handler returns at once without new resources) and ResourceInit stay subscribed. Boot still finds a
+        // hook that cannot install, as before the hooks were lazy.
+        ok = prelink(gf::assets::resourceByKey::before(g_self, &on_by_key_before, 0, 0, "assets/ResourceByKey"), "ResourceByKey", &w) &&
+             prelink(gf::assets::resourceData::before(g_self, &on_data_before, 0, 0, "assets/ResourceData"), "ResourceData", &w) &&
+             prelink(gf::assets::resourceKeyOf::before(g_self, &on_key_of_before, 0, 0, "assets/ResourceKeyOf"), "ResourceKeyOf", &w) &&
+             sub_install(s.by_type_after, gf::assets::resourcesByType::after(g_self, &on_by_type_after, 0, 0, "assets/ResourcesByType", &on_res_sub_disabled), "ResourcesByType", &w) &&
+             sub_install(s.init_after, gf::assets::resourceInit::after(g_self, &on_init_after, 0, 0, "assets/ResourceInit"), "ResourceInit", &w);
         if (!ok) {
+            s.by_type_after.reset();
             s.init_after.reset();
         }
     }

@@ -417,24 +417,24 @@ void* api_emit_event(void* ctx, const char* name, uint32_t expected) {
     if (size >= 0x100) return refuse(m, "emit_event", (std::string(name) + ": events of 256 bytes or more cannot be sent").c_str(), true), nullptr;
     void* const job = reinterpret_cast<void*>(t_prog.iter[slot]);
     if (!job) return nullptr;
-    auto fault_out = [&]() -> void* {
+    // A fault anywhere in the emit switches emit_event off, as the one guarded call did before gameFunctions. The core
+    // caught it and logged its exception code and address in kiln.log; the status is not an exception code.
+    auto fault_out = [&](const char* where) -> void* {
         refuse(m, "emit_event",
-               format("the game's emitter faulted (0x%08lx): emit_event is switched off",
-                      static_cast<unsigned long>(KILN_GF_ERR_FAULTED))
-                   .c_str());
+               format("the game's emitter faulted in %s (kiln.log has the fault): emit_event is switched off", where).c_str());
         EM.ok = false;
         return nullptr;
     };
     const auto buf = gf::gameplay::jobEventBuffer::call(g_owner, job);
-    if (buf.status == KILN_GF_ERR_FAULTED) return fault_out();
+    if (buf.status == KILN_GF_ERR_FAULTED) return fault_out("gameplay.jobEventBuffer");
     const auto pid = gf::gameplay::jobProgramId::call(g_owner, job);
-    if (pid.status == KILN_GF_ERR_FAULTED) return fault_out();
+    if (pid.status == KILN_GF_ERR_FAULTED) return fault_out("gameplay.jobProgramId");
     if (!buf.ok() || !buf.value || !pid.ok()) {
         refuse(m, "emit_event", "the game's event buffer is full", true);
         return nullptr;
     }
     const auto emitted = gf::gameplay::emitEvent::call(g_owner, buf.value, hash, size, pid.value);
-    if (emitted.status == KILN_GF_ERR_FAULTED) return fault_out();
+    if (emitted.status == KILN_GF_ERR_FAULTED) return fault_out("gameplay.emitEvent");
     void* const out = emitted.ok() ? emitted.value : nullptr;
     if (!out) {
         refuse(m, "emit_event", "the game's event buffer is full", true);
@@ -443,8 +443,8 @@ void* api_emit_event(void* ctx, const char* name, uint32_t expected) {
     if (has_timestamp(name) && EM.has_time) {
         int64_t now = 0;
         const auto tr = gf::gameplay::programTime::call(g_owner, ctx, &now);
-        if (tr.status == KILN_GF_ERR_FAULTED) return fault_out();
-        if (tr.ok() && !seh_copy(out, &now, 8)) return fault_out();
+        if (tr.status == KILN_GF_ERR_FAULTED) return fault_out("gameplay.programTime");
+        if (tr.ok() && !seh_copy(out, &now, 8)) return fault_out("the event's timestamp write");
     }
     return out;
 }

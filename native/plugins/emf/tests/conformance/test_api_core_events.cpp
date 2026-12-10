@@ -241,6 +241,7 @@ KilnResult KILN_CALL k_constant(KilnStr name, int64_t* out) {
 const void* KILN_CALL k_service(KilnStr, uint32_t) { return nullptr; }
 KilnApi g_kapi{};
 KilnGateFunctionsApi g_gf_api{};
+uint32_t g_gf_fault_id = 0;  // a function whose call faults (the core caught it): KILN_GF_ERR_FAULTED
 
 uint32_t KILN_CALL f_gf_state(uint32_t id) {
     namespace gf = kiln::gate::functions;
@@ -254,6 +255,7 @@ uint32_t KILN_CALL f_gf_state(uint32_t id) {
 KilnResult KILN_CALL f_gf_call(KilnOwner, uint32_t id, KilnCallFrame* f) {
     namespace gf = kiln::gate::functions;
     if (f_gf_state(id) != KILN_GF_STATE_RESOLVED) return KILN_ERR_UNAVAILABLE;
+    if (g_gf_fault_id && id == g_gf_fault_id) return KILN_GF_ERR_FAULTED;
     if (id == gf::gameplay::emitEvent::kStableId) {
         void* r = fake_emit(reinterpret_cast<void*>(static_cast<uintptr_t>(f->gpr[0])),
                             static_cast<uint32_t>(f->gpr[1]), static_cast<uint32_t>(f->gpr[2]),
@@ -320,6 +322,7 @@ struct Fixture {
         g_gf_api.header = {sizeof g_gf_api, KILN_GATE_FUNCTIONS_VERSION};
         g_gf_api.state = &f_gf_state;
         g_gf_api.call = &f_gf_call;
+        g_gf_fault_id = 0;
         kiln::gate::functions::bind(&g_gf_api);
         g_side = KILN_SIDE_SERVER;
         mod.id = "emf_tests";
@@ -568,6 +571,44 @@ TEST_CASE("api v3: events without a timestamp are not stamped; odd-sized events 
         CK(g_v3b.other == g_event);
         CK(g_v3b.other_first8 == 1000);  // EMF: 0 (this type has no timestamp there)
         CK(g_v3b.odd_read == 2);         // EMF: 0, refused
+    });
+}
+
+namespace {
+struct FaultResults {
+    void* first = nullptr;
+    void* second = nullptr;
+} g_fault;
+void fault_program(void* ctx, void*) {
+    const EmfApi* api = emf::api();
+    g_fault.first = api->emit_event(ctx, "C_Event", 32);
+    g_fault.second = api->emit_event(ctx, "C_Event", 32);
+}
+}  // namespace
+
+TEST_CASE("api v3: a fault in the game's event buffer switches emit_event off; the refusal names no fake exception code") {
+    in_child("emit fault", [](ChildChecks& ck) {
+        Fixture f;
+        emf::api_ref() = &f.table;
+        f.sized("C_Event", 32);
+        const char* in[] = {nullptr};
+        const char* out[] = {"C_Event", nullptr};
+        EmfProgramDef def{sizeof(EmfProgramDef), "faultprog", EMF_WORLD_SERVER, fault_program, nullptr, in, out, nullptr, nullptr, nullptr};
+        CK(f.table.register_program_def(&def));
+        f.ready();
+        std::vector<uint64_t> iter(8, 0);
+        iter[f.slot("faultprog", KILN_SLOT_EVENT_OUT, "C_Event")] = reinterpret_cast<uint64_t>(&g_job_buffer_obj);
+        g_fault = {};
+        g_lines.clear();
+        g_gf_fault_id = kiln::gate::functions::gameplay::jobEventBuffer::kStableId;
+        f.run("faultprog", iter);
+        g_gf_fault_id = 0;
+        CK(g_fault.first == nullptr);
+        CK(g_fault.second == nullptr);  // switched off: the second call does not reach the game
+        CK(g_emit.calls == 0);
+        CK(logged("faulted in gameplay.jobEventBuffer"));
+        CK(logged("emit_event is switched off"));
+        CK(!logged("0x000000c8"));
     });
 }
 

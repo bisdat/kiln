@@ -158,5 +158,24 @@ using CaptureReadFn = TransformRead (*)(uint32_t kind, uint32_t entity, void* ct
 uint32_t capture_into(Watches& w, KilnOwner owner, uint32_t kind, uint64_t expected, uint64_t current, uint32_t entity, CaptureReadFn read,
                       void* ctx, KilnMarkerAnchorResult* out);
 
+// When the lazily armed create/destroy observers may go (anchors.cpp): they stay while anything wants them, and go only
+// after kIdleSteps world steps in a row in which nothing did, so a mod that captures (and misses, or releases) every
+// step does not subscribe and unsubscribe three hooks per step. Its user's lock guards it.
+class DisarmGate {
+public:
+    static constexpr uint32_t kIdleSteps = 64;
+    void wanted() noexcept { idle_ = 0; }
+    // One world step: true once nothing wanted the observers for kIdleSteps steps in a row.
+    bool step(bool wanted_now) noexcept {
+        if (wanted_now) idle_ = 0;
+        else if (idle_ < kIdleSteps) ++idle_;
+        return expired();
+    }
+    bool expired() const noexcept { return idle_ >= kIdleSteps; }
+
+private:
+    uint32_t idle_ = 0;
+};
+
 }  // namespace kmk
 #endif

@@ -473,7 +473,11 @@ void rebuild_locked(const char* why) {
     for (auto& l : g_links) ls.push_back(l.get());
     guard_icons();
     const uint32_t need = g_api->side() == KILN_SIDE_CLIENT ? 2u : 1u;  // a client also needs the screen part
-    Built b = build(g_vanilla.data(), g_vanilla.size(), ds, false, g_set_texts != nullptr, shadow::level() >= need, &ls);
+    // Shadow nodes only once their hooks are in: prepare_tree arms them before the build (set_tree below keeps or drops
+    // them), so a hook that does not install leaves this build without shadow nodes instead of serving a tree whose
+    // nodes past the game's caps nothing answers for.
+    const bool shadow_on = ds.empty() ? shadow::level() >= need : shadow::prepare_tree();
+    Built b = build(g_vanilla.data(), g_vanilla.size(), ds, false, g_set_texts != nullptr, shadow_on, &ls);
     ++g_builds;
     g_dirty = false;
     for (const auto& p : b.problems) SW("%s", p.c_str());

@@ -245,7 +245,10 @@ constexpr uint8_t kResHookNew = 1u;
 constexpr uint8_t kResHookHandles = 2u;
 constexpr uint8_t kResHookEverNew = 4u;
 extern std::atomic<uint8_t> g_res_hook_mask;
-using ResHooksSyncFn = void (*)();
+// Arms the resource hooks the mask wants (hooks.cpp). False when one did not install: the store calls it again at its
+// next calls (up to kResHooksRetries in a row; a new mask starts the count again).
+using ResHooksSyncFn = bool (*)();
+constexpr uint32_t kResHooksRetries = 8;
 void set_res_hooks_sync(ResHooksSyncFn fn);
 extern std::atomic<const ContentSnap*> g_content;
 extern std::atomic<uint64_t> g_content_gen;

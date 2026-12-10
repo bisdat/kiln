@@ -2,6 +2,7 @@
 // unlock-pricing (0.2.0-dev.32.11): Kiln's own unlock pays what the game's own unlock pays under PlayerRules.SkillCost.
 // shadow.cpp itself (its real hooks and cost_unlock) over a fake game: the game's IsUnlocked / NodeSet / Reachable /
 // PointsSpent are host functions the fake kiln.hooks links as the originals. No Windows, no game; SEH is not modelled.
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -96,16 +97,21 @@ struct FakeSub {
     KilnGameFuncFn fn = nullptr;
     void* user = nullptr;
     KilnGameFuncDestroyFn destroy_user = nullptr;
+    KilnGameFuncDisabledFn on_disabled = nullptr;
 };
 std::mutex gf_mu;
 std::vector<FakeSub> gf_subs;
 KilnHandle gf_next_h = 1;
+uint32_t gf_fail_func = 0;  // a function whose subscriptions do not install (another loader's overlapping hook)
 
 KilnResult KILN_CALL fake_gf_subscribe(KilnOwner, const KilnGameFuncSubDesc* desc, KilnGameFuncFn fn, void* user,
                                        KilnHandle* out) {
+    if (gf_fail_func && desc->func_id == gf_fail_func) return KILN_ERR_UNAVAILABLE;
     std::lock_guard lock(gf_mu);
     const KilnHandle h = gf_next_h++;
-    gf_subs.push_back({h, desc->func_id, desc->phase, fn, user, desc->destroy_user});
+    gf_subs.push_back({h, desc->func_id, desc->phase, fn, user, desc->destroy_user,
+                       desc->size >= offsetof(KilnGameFuncSubDesc, on_disabled) + sizeof(desc->on_disabled) ? desc->on_disabled
+                                                                                                           : nullptr});
     if (out) *out = h;
     return KILN_OK;
 }
@@ -626,6 +632,119 @@ void lazy_shadow_hooks_arm_and_disarm() {
     CHECK(t_cost_client(1.0f, 0) == KILN_OK);
     CHECK(sub_count() == 0);
 }
+
+uint32_t g_test_side = KILN_SIDE_SERVER;
+size_t lazy_sub_count() {
+    std::lock_guard lock(gf_mu);
+    return gf_subs.size();
+}
+void use_side(uint32_t side) {
+    g_test_side = side;
+    api.side = +[]() -> uint32_t { return g_test_side; };
+}
+
+void a_hook_that_does_not_install_leaves_the_build_without_shadow_nodes() {
+    // A server whose NodeSet hook does not install: the build is told before it places any shadow node.
+    use_side(KILN_SIDE_SERVER);
+    CHECK(init(&api, 1));
+    CHECK(level() == 1);
+    gf_fail_func = gf::skills::nodeSet::kStableId;
+    CHECK(!prepare_tree());
+    CHECK(level() == 0);
+    CHECK(lazy_sub_count() == 0);  // all or nothing
+    CHECK(!why_off().empty());
+    set_tree({});  // the build placed none
+    CHECK(lazy_sub_count() == 0);
+    // A cost rule whose hooks do not arm is refused, not taken silently.
+    CHECK(init(&api, 1));
+    CHECK(level() == 1);
+    CHECK(t_cost_set(KILN_WORLD_SERVER, kPlayer, 0.5f) == KILN_ERR_UNAVAILABLE);
+    CHECK(level() == 0);
+    CHECK(lazy_sub_count() == 0);
+    gf_fail_func = 0;
+    CHECK(t_cost_forget(KILN_WORLD_SERVER, kPlayer) == KILN_OK);
+
+    // A client whose skill-tree screen hook does not install: no shadow nodes on this client either.
+    use_side(KILN_SIDE_CLIENT);
+    CHECK(init(&api, 1));
+    CHECK(level() == 2);
+    gf_fail_func = gf::skills::treeUi::kStableId;
+    CHECK(!prepare_tree());
+    CHECK(level() == 0);
+    CHECK(lazy_sub_count() == 0);
+    set_tree({});
+    gf_fail_func = 0;
+
+    // When they install, prepare_tree holds them until set_tree says whether the build placed shadow nodes.
+    CHECK(init(&api, 1));
+    CHECK(prepare_tree());
+    CHECK(lazy_sub_count() == 9);
+    set_tree({});
+    CHECK(lazy_sub_count() == 0);
+    ShadowNode sn{};
+    sn.id = 0x9001u;
+    sn.cost = 2;
+    sn.max_level = 1;
+    CHECK(prepare_tree());
+    set_tree({sn});
+    CHECK(lazy_sub_count() == 9);
+    set_tree({});
+    CHECK(lazy_sub_count() == 0);
+}
+
+void fire_disabled(uint32_t func_id) {
+    std::vector<FakeSub> hit;
+    {
+        std::lock_guard lock(gf_mu);
+        for (const auto& s : gf_subs)
+            if (s.func_id == func_id) hit.push_back(s);
+    }
+    for (const auto& s : hit)
+        if (s.on_disabled) s.on_disabled(s.handle, s.user);  // the core: once per subscription, outside its locks
+}
+
+void a_faulted_hook_is_never_armed_again() {
+    use_side(KILN_SIDE_SERVER);
+    CHECK(init(&api, 1));
+    ShadowNode sn{};
+    sn.id = 0x9001u;
+    sn.cost = 2;
+    sn.max_level = 1;
+    set_tree({sn});
+    CHECK(lazy_sub_count() == 8);
+    fire_disabled(gf::skills::nodeSet::kStableId);  // Kiln switched NodeSet's subscriptions off after a fault, for good
+    CHECK(level() == 0);
+    CHECK(why_off().find("faulted") != std::string::npos);
+    set_tree({});
+    CHECK(lazy_sub_count() == 8);  // never disarmed: what survived still answers for the tree already served
+    set_tree({sn});
+    CHECK(lazy_sub_count() == 8);  // and never subscribed again
+    CHECK(!prepare_tree());        // the next build places no shadow node
+    set_tree({});
+    CHECK(init(&api, 1));  // a restart starts clean
+    CHECK(lazy_sub_count() == 0);
+    CHECK(level() == 1);
+}
+
+void a_note_does_not_outlive_a_disarm() {
+    use_side(KILN_SIDE_SERVER);
+    CHECK(init(&api, 1));
+    Player p;
+    fresh(p, kPlayer);
+    CHECK(t_cost_set(KILN_WORLD_SERVER, kPlayer, 0.5f) == KILN_OK);  // arms
+    CHECK(lazy_sub_count() == 8);
+    p.rebuild();
+    CHECK(hk_reach(A, p.ui, TREE));  // the game's handler: Reachable notes A's discount on this thread
+    CHECK(t_pending.on);
+    CHECK(t_cost_forget(KILN_WORLD_SERVER, kPlayer) == KILN_OK);  // no rule left: disarmed
+    CHECK(lazy_sub_count() == 0);
+    CHECK(t_cost_set(KILN_WORLD_SERVER, kPlayer, 0.5f) == KILN_OK);  // armed again
+    CHECK(lazy_sub_count() == 8);
+    CHECK(hk_set(A, p.list, true, TREE));  // a NodeSet with no Reachable since the disarm (Kiln's own, unscoped)
+    CHECK(rows(kPlayer).empty());          // the note from before the disarm is not taken
+    CHECK(t_cost_forget(KILN_WORLD_SERVER, kPlayer) == KILN_OK);
+    CHECK(lazy_sub_count() == 0);
+}
 }  // namespace
 }  // namespace kiln::skills::shadow
 
@@ -646,6 +765,9 @@ int main() {
     nested_higher_priority_cancel_keeps_outer_frame();
     teardown();
     lazy_shadow_hooks_arm_and_disarm();
+    a_hook_that_does_not_install_leaves_the_build_without_shadow_nodes();
+    a_faulted_hook_is_never_armed_again();
+    a_note_does_not_outlive_a_disarm();
     std::printf("test_unlock_cost: %d PASS, %d FAIL\n", pass, fail);
     return fail ? 1 : 0;
 }

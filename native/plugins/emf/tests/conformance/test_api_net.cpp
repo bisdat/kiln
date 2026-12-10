@@ -266,9 +266,8 @@ struct Fixture {
         call.handle = g_observe_handle;
         call.frame = &frame;
         REQUIRE(g_observe_fn != nullptr);
-        g_observe_fn(&call, g_observe_user);  // the game's chat receive ran once: captures GameServer and unsubscribes
-        drain_retired_users();
-        REQUIRE(g_observe_fn == nullptr);
+        g_observe_fn(&call, g_observe_user);  // the game's chat receive ran once: the server's reader is known
+        REQUIRE(g_observe_fn != nullptr);      // the capture stays subscribed: every step's GameServer, latest wins
     }
     ~Fixture() {
         net_shutdown();

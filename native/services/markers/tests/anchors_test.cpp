@@ -859,6 +859,23 @@ void live_counts_per_kind() {
     kmk_test::end("live_count tracks total and per-world active watches cleanly across capture, structural end, and release");
 }
 
+void disarm_gate() {
+    kmk_test::begin();
+    DisarmGate g;
+    CHECK(!g.expired());
+    for (uint32_t i = 1; i < DisarmGate::kIdleSteps; ++i) CHECK(!g.step(false));  // idle steps, not enough yet
+    g.wanted();                                                                     // a capture (or a live watch) again
+    for (uint32_t i = 1; i < DisarmGate::kIdleSteps; ++i) CHECK(!g.step(false));
+    CHECK(!g.step(true));  // a step that wants them starts the count again
+    for (uint32_t i = 1; i < DisarmGate::kIdleSteps; ++i) CHECK(!g.step(false));
+    CHECK(g.step(false));  // kIdleSteps idle steps in a row: they may go
+    CHECK(g.expired());
+    CHECK(g.step(false));  // and stay expired while nothing wants them
+    g.wanted();
+    CHECK(!g.expired());
+    kmk_test::end("the observers' disarm gate: armed at once, dropped only after kIdleSteps idle world steps in a row");
+}
+
 }  // namespace
 
 int main() {
@@ -878,5 +895,6 @@ int main() {
     store_follow();
     store_follow_limit();
     live_counts_per_kind();
+    disarm_gate();
     return kmk_test::finish("anchors_test");
 }

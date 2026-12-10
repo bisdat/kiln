@@ -74,7 +74,9 @@ bool g_has_get_component = false;
 int64_t L_unlocked = 0x80, L_records = 0, L_masks = 0, L_record = 0x44;
 request::Unlocked g_reset_layout;
 std::atomic<uint32_t> g_level{0};
-std::string g_why;
+// Why the shadow table is off. Set from any thread (sync_shadow_hooks runs inside the NodeSet and Reset AFTERs on job
+// threads, a fault's on_disabled on the faulting thread) and read by status calls: string literals only.
+std::atomic<const char*> g_why{""};
 
 uint32_t fnv(const char* s, uint32_t h = 0x811c9dc5u) {
     for (; *s; ++s) h = (h ^ static_cast<uint8_t>(*s)) * 0x1000193u;
@@ -177,6 +179,19 @@ struct GivenBack {  // an unlearn's discount, kept for the game's undo (it sets 
     uint16_t discount = 0;
 };
 thread_local GivenBack t_given_back;
+// A note above is made by one hook for a later hook on the same thread. While the hooks are disarmed the hook that would
+// take or drop it never runs, so a note older than the last disarm is stale: the first hook of a thread after a disarm
+// drops it (a disarm means no shadow node and no cost record was left, so nothing it noted still holds).
+std::atomic<uint64_t> g_disarms{0};
+thread_local uint64_t t_notes_at = 0;
+void drop_stale_notes() {
+    const uint64_t d = g_disarms.load(std::memory_order_acquire);
+    if (d == t_notes_at) return;
+    t_notes_at = d;
+    t_pending.on = false;
+    t_given_back.on = false;
+    t_kiln_unlock.on = false;
+}
 
 uint64_t key_of(uint32_t world, KilnEntity e) { return (static_cast<uint64_t>(world) << 32) | e; }
 
@@ -318,6 +333,7 @@ void publish_owners_locked() {
 
 // ---- hooks (job threads: no allocation on the vanilla path) ----
 void on_is_before(gf::skills::isUnlocked::BeforeEvent& ev) {
+    drop_stale_notes();
     if (g_any.load(std::memory_order_relaxed)) {
         const NodesSnap* ns = g_nodes.get();
         if (ns && ns->m.count(ev.nodeId)) {
@@ -386,6 +402,7 @@ bool unlock_note(uint64_t key, uint32_t id, void* tree, PendingUnlock* out) {
 void on_reach_before(gf::skills::reachable::BeforeEvent& ev) {
     // an unlearn's discount waits for the game's undo inside that same unlearn (no Reachable in it, S 0xbbab0): a new
     // unlock through the game's handler starts here, so a discount given back earlier can never ride on it
+    drop_stale_notes();
     t_given_back.on = false;
     if (g_any.load(std::memory_order_relaxed)) {
         const NodesSnap* ns = g_nodes.get();
@@ -417,6 +434,7 @@ void on_reach_before(gf::skills::reachable::BeforeEvent& ev) {
 }
 
 void on_reach_after(gf::skills::reachable::AfterEvent& ev) {
+    drop_stale_notes();
     if (!g_cost_any.load(std::memory_order_relaxed)) return;
     t_pending.on = false;
     // only the game's own unlock handler (Reachable's one call site): never Kiln's queries (t_is_unlocked) or its scoped
@@ -446,6 +464,7 @@ struct NodeSetStack {
 thread_local NodeSetStack t_node_set;
 
 void on_set_before(gf::skills::nodeSet::BeforeEvent& ev) {
+    drop_stale_notes();
     // what this thread noted is for this NodeSet only, whatever happens to it
     NodeSetFrame f{};
     f.node_id = ev.nodeId;
@@ -504,6 +523,7 @@ void on_set_before(gf::skills::nodeSet::BeforeEvent& ev) {
 }
 
 void on_set_after(gf::skills::nodeSet::AfterEvent& ev) {
+    drop_stale_notes();  // before the undo note below (its BEFORE moved this thread's notes into the frame already)
     if (t_node_set.depth == 0) return;
     const NodeSetFrame& top = t_node_set.frames[t_node_set.depth - 1];
     if (top.node_id != ev.nodeId || top.unlocked != ev.unlocked || top.unlock != ev.unlock || top.tree != ev.tree) return;
@@ -565,6 +585,7 @@ int64_t counted_for(uint64_t key, const CostEntry* e, const uint8_t* masks, cons
 }
 
 void on_spent_after(gf::skills::pointsSpent::AfterEvent& ev) {
+    drop_stale_notes();
     if (ev.cancelled()) return;
     const auto* masks = static_cast<const uint8_t*>(ev.uiMasks);
     const auto* levels = static_cast<const uint8_t*>(ev.uiLevels);
@@ -644,6 +665,7 @@ thread_local std::vector<ResetFrame> t_reset;
 void on_reset_before(gf::skills::reset::BeforeEvent& ev) {
     auto* iter = static_cast<uint8_t*>(ev.iter);
     // a pending unlock's discount belongs to the unlock's cost check only, never to a respec's price
+    drop_stale_notes();
     t_pending.on = false;
     ResetFrame f;
     f.iter = ev.iter;
@@ -782,8 +804,24 @@ ShadowSubs& subs() {
 }
 std::mutex g_subs_mu;
 std::atomic<bool> g_lazy_hooks_ready{false};
+// A build that plans shadow nodes holds the hooks armed from before the build until set_tree publishes its nodes, so
+// no tree with shadow nodes is served before the hooks are known to be in (g_subs_mu).
+bool g_tree_hold = false;
+// Kiln switched a shadow subscription off after a fault (kiln_gate_functions.h, "Faults": for good). The hooks are then
+// never armed or disarmed again, as when they were installed once at boot: what survived keeps running for the tree
+// already served, and the level is 0 so the next build places no shadow nodes.
+std::atomic<bool> g_faulted{false};
+
+void on_sub_disabled(KilnHandle) {
+    if (g_faulted.exchange(true, std::memory_order_acq_rel)) return;
+    g_why.store("a shadow hook faulted and Kiln switched it off: nodes past the game's caps are refused",
+                std::memory_order_release);
+    g_level.store(0, std::memory_order_release);
+    logf(KILN_LOG_WARN, "skills: a shadow hook faulted and was switched off; the shadow table is off until restart");
+}
 
 void disarm_shadow_subs_locked(ShadowSubs& s) {
+    if (s.is_before) g_disarms.fetch_add(1, std::memory_order_acq_rel);  // the threads' notes are stale from here
     // Unsubscribe before before after on every paired hook.
     s.ui_after.reset();
     s.reset_before.reset();
@@ -796,12 +834,11 @@ void disarm_shadow_subs_locked(ShadowSubs& s) {
     s.is_before.reset();
 }
 
-void sync_shadow_hooks() {
-    if (!g_lazy_hooks_ready.load(std::memory_order_acquire)) return;
-    std::lock_guard lock(g_subs_mu);
+void sync_shadow_hooks_locked() {
+    if (!g_lazy_hooks_ready.load(std::memory_order_acquire) || g_faulted.load(std::memory_order_acquire)) return;
     ShadowSubs& s = subs();
     const uint32_t lvl = g_level.load(std::memory_order_acquire);
-    const bool want_any = g_any.load(std::memory_order_acquire);
+    const bool want_any = g_any.load(std::memory_order_acquire) || g_tree_hold;
     const bool want_cost = g_cost_any.load(std::memory_order_acquire);
     const bool want_core = lvl >= 1 && (want_any || want_cost);
     const bool want_ui = lvl >= 2 && want_any;
@@ -813,28 +850,28 @@ void sync_shadow_hooks() {
 
     if (!s.is_before) {
         // Subscribe after before before on every paired hook.
-        gf::Subscription s_is = gf::skills::isUnlocked::before(g_owner, &on_is_before, 0, 0, "skills/IsUnlocked");
+        gf::Subscription s_is = gf::skills::isUnlocked::before(g_owner, &on_is_before, 0, 0, "skills/IsUnlocked", &on_sub_disabled);
         gf::Subscription s_set_a, s_set_b, s_reach_a, s_reach_b, s_spent, s_reset_a, s_reset_b;
         bool ok = check_sub(s_is, "IsUnlocked");
         if (ok) {
-            s_set_a = gf::skills::nodeSet::after(g_owner, &on_set_after, 0, 0, "skills/NodeSet");
-            s_set_b = s_set_a.ok() ? gf::skills::nodeSet::before(g_owner, &on_set_before, 0, 0, "skills/NodeSet")
+            s_set_a = gf::skills::nodeSet::after(g_owner, &on_set_after, 0, 0, "skills/NodeSet", &on_sub_disabled);
+            s_set_b = s_set_a.ok() ? gf::skills::nodeSet::before(g_owner, &on_set_before, 0, 0, "skills/NodeSet", &on_sub_disabled)
                                    : gf::Subscription{};
             ok = check_sub(s_set_a, "NodeSet") && check_sub(s_set_b, "NodeSet");
         }
         if (ok) {
-            s_reach_a = gf::skills::reachable::after(g_owner, &on_reach_after, 0, 0, "skills/Reachable");
-            s_reach_b = s_reach_a.ok() ? gf::skills::reachable::before(g_owner, &on_reach_before, 0, 0, "skills/Reachable")
+            s_reach_a = gf::skills::reachable::after(g_owner, &on_reach_after, 0, 0, "skills/Reachable", &on_sub_disabled);
+            s_reach_b = s_reach_a.ok() ? gf::skills::reachable::before(g_owner, &on_reach_before, 0, 0, "skills/Reachable", &on_sub_disabled)
                                        : gf::Subscription{};
             ok = check_sub(s_reach_a, "Reachable") && check_sub(s_reach_b, "Reachable");
         }
         if (ok) {
-            s_spent = gf::skills::pointsSpent::after(g_owner, &on_spent_after, 0, 0, "skills/PointsSpent");
+            s_spent = gf::skills::pointsSpent::after(g_owner, &on_spent_after, 0, 0, "skills/PointsSpent", &on_sub_disabled);
             ok = check_sub(s_spent, "PointsSpent");
         }
         if (ok) {
-            s_reset_a = gf::skills::reset::after(g_owner, &on_reset_after, 0, 0, "skills/Reset");
-            s_reset_b = s_reset_a.ok() ? gf::skills::reset::before(g_owner, &on_reset_before, 0, 0, "skills/Reset")
+            s_reset_a = gf::skills::reset::after(g_owner, &on_reset_after, 0, 0, "skills/Reset", &on_sub_disabled);
+            s_reset_b = s_reset_a.ok() ? gf::skills::reset::before(g_owner, &on_reset_before, 0, 0, "skills/Reset", &on_sub_disabled)
                                        : gf::Subscription{};
             ok = check_sub(s_reset_a, "Reset") && check_sub(s_reset_b, "Reset");
         }
@@ -863,7 +900,7 @@ void sync_shadow_hooks() {
     }
 
     if (want_ui && !s.ui_after) {
-        s.ui_after = gf::skills::treeUi::after(g_owner, &on_ui_after, 0, 0, "skills/TreeUi");
+        s.ui_after = gf::skills::treeUi::after(g_owner, &on_ui_after, 0, 0, "skills/TreeUi", &on_sub_disabled);
         if (!check_sub(s.ui_after, "skill-tree screen")) {
             disarm_shadow_subs_locked(s);
             g_why = "the skill-tree screen hook (feature skills.shadow_ui) is off: nodes past the game's caps are hidden on this client";
@@ -874,6 +911,11 @@ void sync_shadow_hooks() {
     }
 }
 
+void sync_shadow_hooks() {
+    std::lock_guard lock(g_subs_mu);
+    sync_shadow_hooks_locked();
+}
+
 }  // namespace
 
 bool init(const KilnApi* api, KilnOwner owner) {
@@ -882,10 +924,12 @@ bool init(const KilnApi* api, KilnOwner owner) {
     {
         std::lock_guard lock(g_subs_mu);
         disarm_shadow_subs_locked(subs());
+        g_tree_hold = false;
     }
     g_lazy_hooks_ready.store(false, std::memory_order_release);
+    g_faulted.store(false, std::memory_order_release);
     g_level.store(0, std::memory_order_release);
-    g_why.clear();
+    g_why.store("", std::memory_order_release);
     int64_t v = 0;
     if (api->constant(kstr("skills/login.unlocked"), &v) == KILN_OK) L_unlocked = v;
     const bool syms = api->feature(kstr("skills.shadow")) && gf::skills::isUnlocked::is_resolved() &&
@@ -929,7 +973,14 @@ void ready() {
 }
 
 uint32_t level() { return g_level.load(); }
-std::string why_off() { return g_why; }
+std::string why_off() { return g_why.load(std::memory_order_acquire); }
+
+bool prepare_tree() {
+    std::lock_guard lock(g_subs_mu);
+    g_tree_hold = true;
+    sync_shadow_hooks_locked();  // arms as if the tree had shadow nodes; a failure sets the level to 0
+    return g_level.load(std::memory_order_acquire) >= (g_api && g_api->side() == KILN_SIDE_CLIENT ? 2u : 1u);
+}
 void native_costs_only(bool on) {
     t_native_only = on;
     t_pending.on = false;  // the join check is no unlock
@@ -950,7 +1001,9 @@ void set_tree(const std::vector<ShadowNode>& nodes) {
         g_any.store(!ns->m.empty(), std::memory_order_release);
         g_nodes.publish(std::move(ns));
     }
-    sync_shadow_hooks();
+    std::lock_guard lock(g_subs_mu);
+    g_tree_hold = false;  // the nodes are published: g_any holds the hooks from here
+    sync_shadow_hooks_locked();
 }
 
 bool is_shadow(uint32_t node) {
@@ -1290,6 +1343,7 @@ KilnResult t_cost_set(uint32_t world, KilnEntity e, float factor) {
         });
     }
     sync_shadow_hooks();
+    if (!g_level.load(std::memory_order_acquire)) return KILN_ERR_UNAVAILABLE;  // the hooks did not arm (why_off)
     return KILN_OK;
 }
 
@@ -1316,6 +1370,7 @@ KilnResult t_cost_paid_set(uint32_t world, KilnEntity e, const KilnSkillsPaid* i
         });
     }
     sync_shadow_hooks();
+    if (!g_level.load(std::memory_order_acquire)) return KILN_ERR_UNAVAILABLE;  // the hooks did not arm (why_off)
     // the player's record is in: their join check may judge the tree (login_waits)
     std::lock_guard wait(g_wait_mu);
     g_given.insert(key_of(world, e));
@@ -1365,6 +1420,7 @@ uint64_t t_cost_seq() { return g_cost_seq.load(); }
 // unlock-pricing: Kiln's own unlock charges what the game's own unlock charges under the player's rules. The price and
 // the note come from unlock_note, the rule hk_reach applies to the game's unlock; hk_set records a noted level the same way.
 KilnResult t_cost_unlock(uint32_t world, KilnEntity e, uint32_t node, void* tree, int32_t note, uint32_t* paid) {
+    drop_stale_notes();        // this thread's notes are as of now: the note made below is not taken for a stale one
     t_kiln_unlock.on = false;  // every request replaces the earlier note, including a refused request
     if (!paid || !e || !tree) return KILN_ERR_INVALID_ARGUMENT;
     const uint64_t key = key_of(world, e);
