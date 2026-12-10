@@ -31,6 +31,7 @@ internal static unsafe class GameFunctionsNative
     public const uint CallCancelled = 1u << 0;
     public const uint CallOverridden = 1u << 1;
     public const uint CallOrigCalled = 1u << 2;
+    public const uint CallUnwinding = 1u << 3;
 
     // KilnGateFunctionsApi.call_ex flags
     public const uint CallExBypassAll = 1u << 0;
@@ -107,7 +108,10 @@ internal static unsafe class GameFunctionsNative
         public fixed byte Capability[64];
     }
 
-    /// <summary>Entry hook subscription descriptor; mirrors KilnGameFuncSubDesc (48 bytes).</summary>
+    /// <summary>The descriptors' size before <c>on_disabled</c>: the least a core accepts.</summary>
+    public const uint DescV1Size = 48;
+
+    /// <summary>Entry hook subscription descriptor; mirrors KilnGameFuncSubDesc (56 bytes; 48 before on_disabled).</summary>
     [StructLayout(LayoutKind.Sequential)]
     public struct SubDescRaw
     {
@@ -119,9 +123,10 @@ internal static unsafe class GameFunctionsNative
         public uint Pad;
         public StrRaw Label;
         public delegate* unmanaged[Cdecl]<void*, void> DestroyUser;
+        public delegate* unmanaged[Cdecl]<ulong, void*, void> OnDisabled;
     }
 
-    /// <summary>Mid-function tap subscription descriptor; mirrors KilnGameFuncTapDesc (48 bytes).</summary>
+    /// <summary>Mid-function tap subscription descriptor; mirrors KilnGameFuncTapDesc (56 bytes; 48 before on_disabled).</summary>
     [StructLayout(LayoutKind.Sequential)]
     public struct TapDescRaw
     {
@@ -133,6 +138,7 @@ internal static unsafe class GameFunctionsNative
         public uint Flags;
         public StrRaw Label;
         public delegate* unmanaged[Cdecl]<void*, void> DestroyUser;
+        public delegate* unmanaged[Cdecl]<ulong, void*, void> OnDisabled;
     }
 
     /// <summary>Service table header matching KilnServiceHeader (8 bytes).</summary>
@@ -143,7 +149,10 @@ internal static unsafe class GameFunctionsNative
         public uint Version;
     }
 
-    /// <summary>The kiln.gate.functions v1 service table; mirrors KilnGateFunctionsApi (160 bytes).</summary>
+    /// <summary>The table's size up to call_ex: the least this binding uses (state/tap_state are read only beyond it).</summary>
+    public const uint TableV1Size = 160;
+
+    /// <summary>The kiln.gate.functions v1 service table; mirrors KilnGateFunctionsApi (176 bytes; 160 before state).</summary>
     [StructLayout(LayoutKind.Sequential)]
     public struct Table
     {
@@ -167,6 +176,8 @@ internal static unsafe class GameFunctionsNative
         public delegate* unmanaged[Cdecl]<nuint, byte*, nuint, nuint*, int> ResolveAddress;
         public delegate* unmanaged[Cdecl]<byte*, nuint, nuint*, int> ReportJson;
         public delegate* unmanaged[Cdecl]<ulong, uint, HooksNative.CallFrame*, int, uint, int> CallEx;
+        public delegate* unmanaged[Cdecl]<uint, uint> State;
+        public delegate* unmanaged[Cdecl]<uint, uint, uint> TapState;
     }
 
     private static nint _table;
@@ -178,10 +189,10 @@ internal static unsafe class GameFunctionsNative
         {
             var cached = (Table*)Volatile.Read(ref _table);
             if (cached != null)
-                return cached->Header.Size >= (uint)sizeof(Table) ? cached : null;
+                return cached->Header.Size >= TableV1Size ? cached : null;
             if (Volatile.Read(ref _looked) != 0) return null;
             var found = Services.Get<Table>(Name, Version);
-            if (found != null && found->Header.Size < (uint)sizeof(Table)) found = null;
+            if (found != null && found->Header.Size < TableV1Size) found = null;
             Volatile.Write(ref _table, (nint)found);
             Volatile.Write(ref _looked, 1);
             return found;
@@ -189,6 +200,26 @@ internal static unsafe class GameFunctionsNative
     }
 
     public static bool Available => T != null;
+
+    /// <summary>The table carries the lock-free <c>state</c> / <c>tap_state</c> (a core from before them does not).</summary>
+    public static bool HasState(Table* t) => t != null && t->Header.Size >= (uint)sizeof(Table) && t->State != null;
+
+    /// <summary>KILN_GF_STATE_* of a function: lock-free <c>state</c> when the core has it, else from <c>info</c>.
+    /// 0 (unresolved) for an unknown id or no service.</summary>
+    public static uint StateOf(uint stableId)
+    {
+        var t = T;
+        if (HasState(t)) return t->State(stableId);
+        return TryInfo(stableId, out var info) ? info.State : 0u;
+    }
+
+    /// <summary>KILN_GF_STATE_* of a tap: lock-free <c>tap_state</c> when the core has it, else from <c>tap_info</c>.</summary>
+    public static uint TapStateOf(uint stableId, uint tapIndex)
+    {
+        var t = T;
+        if (HasState(t) && t->TapState != null) return t->TapState(stableId, tapIndex);
+        return TryTapInfo(stableId, tapIndex, out var info) ? info.State : 0u;
+    }
 
     /// <summary>Replaces the native table for tests (null resets lookup to the core backend).</summary>
     internal static void UseForTests(Table* table)

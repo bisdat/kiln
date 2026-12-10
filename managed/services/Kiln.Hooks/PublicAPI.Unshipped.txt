@@ -20,6 +20,7 @@
 [KILNX035]Kiln.GameFunctionCall.SetRetF32(float v) -> void
 [KILNX035]Kiln.GameFunctionCall.SetRetF64(double v) -> void
 [KILNX035]Kiln.GameFunctionCall.SetRetInt(long v) -> void
+[KILNX035]Kiln.GameFunctionCall.Unwinding.get -> bool
 [KILNX035]Kiln.GameFunctionConflict
 [KILNX035]Kiln.GameFunctionConflict.<Clone>$() -> Kiln.GameFunctionConflict!
 [KILNX035]Kiln.GameFunctionConflict.Deconstruct(out string! FunctionId, out string! DisplayName, out string! Symbol, out string! Kind, out string! Winner, out string! WinnerLabel, out System.Collections.Generic.IReadOnlyList<string!>! Losers) -> void
@@ -174,23 +175,37 @@
 [KILNX035]static Kiln.GameFunctionTapInfo.operator !=(Kiln.GameFunctionTapInfo? left, Kiln.GameFunctionTapInfo? right) -> bool
 [KILNX035]static Kiln.GameFunctionTapInfo.operator ==(Kiln.GameFunctionTapInfo? left, Kiln.GameFunctionTapInfo? right) -> bool
 [KILNX035]static Kiln.GameFunctions.After(Kiln.GameFunctionDescriptor! descriptor, Kiln.GameFunctionHandler! handler, int priority = 0) -> Kiln.HookResult!
+[KILNX035]static Kiln.GameFunctions.After(Kiln.GameFunctionDescriptor! descriptor, Kiln.GameFunctionHandler! handler, int priority, System.Action! onDisabled) -> Kiln.HookResult!
 [KILNX035]static Kiln.GameFunctions.After(string! id, Kiln.GameFunctionHandler! handler, int priority = 0) -> Kiln.HookResult!
+[KILNX035]static Kiln.GameFunctions.After(string! id, Kiln.GameFunctionHandler! handler, int priority, System.Action! onDisabled) -> Kiln.HookResult!
 [KILNX035]static Kiln.GameFunctions.All() -> System.Collections.Generic.IReadOnlyList<Kiln.GameFunctionInfo!>!
 [KILNX035]static Kiln.GameFunctions.Available.get -> bool
 [KILNX035]static Kiln.GameFunctions.Before(Kiln.GameFunctionDescriptor! descriptor, Kiln.GameFunctionHandler! handler, int priority = 0) -> Kiln.HookResult!
+[KILNX035]static Kiln.GameFunctions.Before(Kiln.GameFunctionDescriptor! descriptor, Kiln.GameFunctionHandler! handler, int priority, System.Action! onDisabled) -> Kiln.HookResult!
 [KILNX035]static Kiln.GameFunctions.Before(string! id, Kiln.GameFunctionHandler! handler, int priority = 0) -> Kiln.HookResult!
+[KILNX035]static Kiln.GameFunctions.Before(string! id, Kiln.GameFunctionHandler! handler, int priority, System.Action! onDisabled) -> Kiln.HookResult!
 [KILNX035]static Kiln.GameFunctions.Conflicts() -> System.Collections.Generic.IReadOnlyList<Kiln.GameFunctionConflict!>!
 [KILNX035]static Kiln.GameFunctions.Find(string! id) -> Kiln.GameFunctionInfo?
 [KILNX035]static Kiln.GameFunctions.FindBySymbol(string! symbol) -> Kiln.GameFunctionInfo?
 [KILNX035]static Kiln.GameFunctions.FindTap(string! id, string! tapName) -> Kiln.GameFunctionTapInfo?
+[KILNX035]static Kiln.GameFunctions.IsResolved(Kiln.GameFunctionDescriptor! descriptor) -> bool
+[KILNX035]static Kiln.GameFunctions.IsResolved(string! id) -> bool
 [KILNX035]static Kiln.GameFunctions.Observe(Kiln.GameFunctionDescriptor! descriptor, Kiln.GameFunctionHandler! handler, int priority = 0) -> Kiln.HookResult!
+[KILNX035]static Kiln.GameFunctions.Observe(Kiln.GameFunctionDescriptor! descriptor, Kiln.GameFunctionHandler! handler, int priority, System.Action! onDisabled) -> Kiln.HookResult!
 [KILNX035]static Kiln.GameFunctions.Observe(string! id, Kiln.GameFunctionHandler! handler, int priority = 0) -> Kiln.HookResult!
+[KILNX035]static Kiln.GameFunctions.Observe(string! id, Kiln.GameFunctionHandler! handler, int priority, System.Action! onDisabled) -> Kiln.HookResult!
 [KILNX035]static Kiln.GameFunctions.Override(Kiln.GameFunctionDescriptor! descriptor, Kiln.GameFunctionHandler! handler, int priority = 0) -> Kiln.HookResult!
+[KILNX035]static Kiln.GameFunctions.Override(Kiln.GameFunctionDescriptor! descriptor, Kiln.GameFunctionHandler! handler, int priority, System.Action! onDisabled) -> Kiln.HookResult!
 [KILNX035]static Kiln.GameFunctions.Override(string! id, Kiln.GameFunctionHandler! handler, int priority = 0) -> Kiln.HookResult!
+[KILNX035]static Kiln.GameFunctions.Override(string! id, Kiln.GameFunctionHandler! handler, int priority, System.Action! onDisabled) -> Kiln.HookResult!
 [KILNX035]static Kiln.GameFunctions.TapModify(Kiln.GameFunctionDescriptor! descriptor, string! tapName, Kiln.GameFunctionTapHandler! handler, int priority = 0) -> Kiln.HookResult!
+[KILNX035]static Kiln.GameFunctions.TapModify(Kiln.GameFunctionDescriptor! descriptor, string! tapName, Kiln.GameFunctionTapHandler! handler, int priority, System.Action! onDisabled) -> Kiln.HookResult!
 [KILNX035]static Kiln.GameFunctions.TapModify(string! id, string! tapName, Kiln.GameFunctionTapHandler! handler, int priority = 0) -> Kiln.HookResult!
+[KILNX035]static Kiln.GameFunctions.TapModify(string! id, string! tapName, Kiln.GameFunctionTapHandler! handler, int priority, System.Action! onDisabled) -> Kiln.HookResult!
 [KILNX035]static Kiln.GameFunctions.TapObserve(Kiln.GameFunctionDescriptor! descriptor, string! tapName, Kiln.GameFunctionTapHandler! handler, int priority = 0) -> Kiln.HookResult!
+[KILNX035]static Kiln.GameFunctions.TapObserve(Kiln.GameFunctionDescriptor! descriptor, string! tapName, Kiln.GameFunctionTapHandler! handler, int priority, System.Action! onDisabled) -> Kiln.HookResult!
 [KILNX035]static Kiln.GameFunctions.TapObserve(string! id, string! tapName, Kiln.GameFunctionTapHandler! handler, int priority = 0) -> Kiln.HookResult!
+[KILNX035]static Kiln.GameFunctions.TapObserve(string! id, string! tapName, Kiln.GameFunctionTapHandler! handler, int priority, System.Action! onDisabled) -> Kiln.HookResult!
 [KILNX035]static readonly Kiln.GameFunctions.Items.AttrFind -> Kiln.GameFunctionDescriptor!
 [KILNX035]static readonly Kiln.GameFunctions.Items.EquipItem -> Kiln.GameFunctionDescriptor!
 [KILNX035]static readonly Kiln.GameFunctions.Items.GetItemVolume -> Kiln.GameFunctionDescriptor!

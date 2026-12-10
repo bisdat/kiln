@@ -418,6 +418,15 @@ public static unsafe class TypedHooks
 
     private static bool CanInstallNow() => InstallReadiness() != 0;
 
+    // For other installs that retry at safe ticks (GameFunctions after KILN_HOOKS_ERR_UNCHECKED): whether one may go in
+    // now, counting it against this tick's turns. A core without the timing query has nothing to wait for.
+    internal static bool TakeSafeInstallTurn()
+    {
+        var t = HooksNative.T;
+        if (t == null || *(uint*)t < 288 || ((HooksNative.CheckedTable*)t)->InstallReady == null) return true;
+        return CanInstallNow() && TakeInstallTurn();
+    }
+
     // kiln.hooks' typed_install_ready: 0 not now, 1 in a running world's Pre, 2 no world runs (an older core says 1 for both).
     private static uint InstallReadiness()
     {

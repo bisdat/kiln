@@ -231,15 +231,17 @@ internal sealed unsafe class KitGameFunctions : GameFunctionsView.IBackend
                 Caller = caller,
             };
             var cancelAllowed = fn.Modes.HasFlag(GameFunctionModes.Cancel);
+            var cancelIdx = -1;
 
-            foreach (var s in before)
+            for (var bi = 0; bi < before.Length; bi++)
             {
+                var s = before[bi];
                 call.Handle = s.Handle;
                 call.Reserved = null;
                 s.Fn(&call, s.User);
                 if (cancelAllowed)
                 {
-                    if ((call.Flags & GameFunctionsNative.CallCancelled) != 0) break;
+                    if ((call.Flags & GameFunctionsNative.CallCancelled) != 0) { cancelIdx = bi; break; }
                 }
                 else
                 {
@@ -274,6 +276,7 @@ internal sealed unsafe class KitGameFunctions : GameFunctionsView.IBackend
 
             foreach (var s in after)
             {
+                if (cancelIdx >= 0 && !ReachedByCancel(s, before, cancelIdx)) continue;
                 call.Handle = s.Handle;
                 call.Reserved = null;
                 s.Fn(&call, s.User);
@@ -298,6 +301,20 @@ internal sealed unsafe class KitGameFunctions : GameFunctionsView.IBackend
             frame.Stack = null;
             return unchecked((long)frame.Rax);
         }
+    }
+
+    // As kiln.gate.functions: a cancelled call runs only the AFTERs it reached. An owner (not 0) with a BEFORE here was
+    // reached when its first BEFORE in chain order ran (at or above the cancelling one), and then all its AFTERs run;
+    // any other AFTER when it sits above the cancelling BEFORE (higher priority, or same priority and subscribed first).
+    private static bool ReachedByCancel(EntrySubRecord a, EntrySubRecord[] before, int cancelIdx)
+    {
+        if (a.Owner != 0)
+        {
+            var first = Array.FindIndex(before, b => b.Owner == a.Owner);
+            if (first >= 0) return first <= cancelIdx;
+        }
+        var c = before[cancelIdx];
+        return a.Priority > c.Priority || (a.Priority == c.Priority && a.Seq < c.Seq);
     }
 
     internal Registers DispatchTap(string functionId, string tapName, Registers initial, nuint caller)
@@ -503,6 +520,8 @@ internal sealed unsafe class KitGameFunctions : GameFunctionsView.IBackend
             t->Call = &NativeCall;
             t->CallOriginal = &NativeCallOriginal;
             t->ReportJson = &NativeReportJson;
+            t->State = &NativeState;
+            t->TapState = &NativeTapState;
             _table = t;
         }
     }
@@ -677,7 +696,7 @@ internal sealed unsafe class KitGameFunctions : GameFunctionsView.IBackend
         {
             var self = Volatile.Read(ref _active);
             if (self is null) return GameFunctionsNative.Unavailable;
-            if (desc == null || desc->Size < (uint)sizeof(GameFunctionsNative.SubDescRaw) || fn == null)
+            if (desc == null || desc->Size < GameFunctionsNative.DescV1Size || fn == null)
                 return GameFunctionsNative.InvalidArgument;
             lock (self._lock)
             {
@@ -724,7 +743,7 @@ internal sealed unsafe class KitGameFunctions : GameFunctionsView.IBackend
         {
             var self = Volatile.Read(ref _active);
             if (self is null) return GameFunctionsNative.Unavailable;
-            if (desc == null || desc->Size < (uint)sizeof(GameFunctionsNative.TapDescRaw) || fn == null)
+            if (desc == null || desc->Size < GameFunctionsNative.DescV1Size || fn == null)
                 return GameFunctionsNative.InvalidArgument;
             if (desc->Mode != (uint)GameFunctionTapMode.Observe && desc->Mode != (uint)GameFunctionTapMode.Modify)
                 return GameFunctionsNative.InvalidArgument;
@@ -838,6 +857,45 @@ internal sealed unsafe class KitGameFunctions : GameFunctionsView.IBackend
             return GameFunctionsNative.Ok;
         }
         catch { return GameFunctionsNative.ErrFaulted; }
+    }
+
+    // state / tap_state: what info / tap_info report (0 for an unknown id or tap, as the core).
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint NativeState(uint stableId)
+    {
+        try
+        {
+            var self = Volatile.Read(ref _active);
+            if (self is null) return 0;
+            GameFunctionsNative.InfoRaw info;
+            lock (self._lock)
+            {
+                var fn = self._funcs.FirstOrDefault(f => f.StableId == stableId);
+                if (fn is null) return 0;
+                FillInfo(fn, &info);
+            }
+            return info.State;
+        }
+        catch { return 0; }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint NativeTapState(uint stableId, uint tapIndex)
+    {
+        try
+        {
+            var self = Volatile.Read(ref _active);
+            if (self is null) return 0;
+            GameFunctionsNative.TapInfoRaw info;
+            lock (self._lock)
+            {
+                var fn = self._funcs.FirstOrDefault(f => f.StableId == stableId);
+                if (fn is null || tapIndex >= (uint)fn.Taps.Count) return 0;
+                FillTap(fn, fn.Taps[(int)tapIndex], &info);
+            }
+            return info.State;
+        }
+        catch { return 0; }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

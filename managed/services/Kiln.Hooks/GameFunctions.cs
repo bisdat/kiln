@@ -295,8 +295,14 @@ public readonly unsafe ref struct GameFunctionCall
     /// <summary>Return address of the native caller, or 0 if unknown.</summary>
     public nuint Caller => RequireCall()->Caller;
 
-    /// <summary>True if a <see cref="GameFunctionPhase.Before"/> handler cancelled the call.</summary>
+    /// <summary>True if a <see cref="GameFunctionPhase.Before"/> handler cancelled the call. A cancelled call runs only
+    /// the <see cref="GameFunctionPhase.After"/> handlers it reached: those of a mod whose Before on this function ran,
+    /// and those (of a mod with no Before here) that sit above the cancelling Before in chain order.</summary>
     public bool Cancelled => (RequireCall()->Flags & GameFunctionsNative.CallCancelled) != 0;
+
+    /// <summary>True in an <see cref="GameFunctionPhase.After"/> handler while the call is unwinding (the original or
+    /// an override threw or faulted): there is no result to read; undo only what the paired Before set up.</summary>
+    public bool Unwinding => (RequireCall()->Flags & GameFunctionsNative.CallUnwinding) != 0;
 
     /// <summary>True if an <see cref="GameFunctionPhase.Override"/> handler is active on this call.</summary>
     public bool Overridden => (RequireCall()->Flags & GameFunctionsNative.CallOverridden) != 0;
@@ -431,10 +437,12 @@ public static unsafe partial class GameFunctions
         ModContext mod,
         StrongBox<long> inFlight,
         long cookie,
-        long install) : Hooks.Reg(mod, inFlight, cookie, install)
+        long install,
+        Action? onDisabled = null) : Hooks.Reg(mod, inFlight, cookie, install)
     {
         public readonly GameFunctionHandler Handler = handler;
         public readonly GameFunctionPhase Phase = phase;
+        public Action? OnDisabled = onDisabled;  // taken once (Interlocked.Exchange) by DisabledDispatch
     }
 
     internal sealed class TapReg(
@@ -442,9 +450,11 @@ public static unsafe partial class GameFunctions
         ModContext mod,
         StrongBox<long> inFlight,
         long cookie,
-        long install) : Hooks.Reg(mod, inFlight, cookie, install)
+        long install,
+        Action? onDisabled = null) : Hooks.Reg(mod, inFlight, cookie, install)
     {
         public readonly GameFunctionTapHandler Handler = handler;
+        public Action? OnDisabled = onDisabled;
     }
 
     private static readonly ConcurrentDictionary<long, EntryReg> EntrySubs = new();
@@ -512,6 +522,31 @@ public static unsafe partial class GameFunctions
         }
         return null;
     }
+
+    /// <summary>True when <paramref name="descriptor"/>'s function resolved on this game build (or is hooked): one
+    /// lock-free read, cheap enough to ask on every call.</summary>
+    /// <param name="descriptor">Function descriptor.</param>
+    /// <returns>False when unresolved, unavailable on this side or capability-gated, unknown, or the service is missing.</returns>
+    [AnyThread]
+    public static bool IsResolved(GameFunctionDescriptor descriptor)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return IsResolvedState(GameFunctionsNative.StateOf(descriptor.StableId));
+    }
+
+    /// <summary>True when the function <paramref name="id"/> resolved on this game build (or is hooked).</summary>
+    /// <param name="id">Canonical Kiln function identifier.</param>
+    /// <returns>False when unresolved, unavailable on this side or capability-gated, unknown, or the service is missing.</returns>
+    /// <exception cref="ArgumentException"><paramref name="id"/> is null or empty.</exception>
+    [AnyThread]
+    public static bool IsResolved(string id)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(id);
+        return GameFunctionsNative.TryFind(id, out var raw) && IsResolvedState(GameFunctionsNative.StateOf(raw.StableId));
+    }
+
+    private static bool IsResolvedState(uint state) =>
+        state is (uint)GameFunctionState.Resolved or (uint)GameFunctionState.Hooked;
 
     /// <summary>Returns all active override conflicts currently reported by <c>kiln.gate.functions</c>.</summary>
     /// <returns>Active override conflicts, or an empty list when none exist or the service is unavailable.</returns>
@@ -702,17 +737,171 @@ public static unsafe partial class GameFunctions
         return SubscribeTap("GameFunctions.TapModify", descriptor.Id, descriptor.StableId, tapName, GameFunctionTapMode.Modify, handler, priority);
     }
 
+    // ---- Subscriptions with an on-disabled callback ----
+    // onDisabled runs once (on the faulting thread, as this mod) when Kiln switches the subscription off after a native
+    // fault: its own, or one of another subscription this mod holds on the same function (a Before/After pair or a tap
+    // never runs half). Not when the handle is removed or the mod unloads. A managed exception in a handler is caught
+    // and logged and does not switch anything off.
+
+    /// <summary>Like <see cref="Observe(string, GameFunctionHandler, int)"/>, with <paramref name="onDisabled"/> run if Kiln switches the subscription off after a fault.</summary>
+    /// <param name="id">Canonical Kiln function identifier.</param>
+    /// <param name="handler">Callback invoked on a read-only call snapshot after execution completes.</param>
+    /// <param name="priority">Higher priority runs first.</param>
+    /// <param name="onDisabled">Run once if Kiln switches this subscription off after a fault.</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult Observe(string id, GameFunctionHandler handler, int priority, Action onDisabled)
+        => SubscribeEntry("GameFunctions.Observe", id, 0, GameFunctionPhase.Observe, handler, priority, RequireOnDisabled(onDisabled));
+
+    /// <summary>Like <see cref="Observe(GameFunctionDescriptor, GameFunctionHandler, int)"/>, with <paramref name="onDisabled"/> run if Kiln switches the subscription off after a fault.</summary>
+    /// <param name="descriptor">Function descriptor.</param>
+    /// <param name="handler">Callback invoked on a read-only call snapshot after execution completes.</param>
+    /// <param name="priority">Higher priority runs first.</param>
+    /// <param name="onDisabled">Run once if Kiln switches this subscription off after a fault.</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult Observe(GameFunctionDescriptor descriptor, GameFunctionHandler handler, int priority, Action onDisabled)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return SubscribeEntry("GameFunctions.Observe", descriptor.Id, descriptor.StableId, GameFunctionPhase.Observe, handler, priority, RequireOnDisabled(onDisabled));
+    }
+
+    /// <summary>Like <see cref="Before(string, GameFunctionHandler, int)"/>, with <paramref name="onDisabled"/> run if Kiln switches the subscription off after a fault.</summary>
+    /// <param name="id">Canonical Kiln function identifier.</param>
+    /// <param name="handler">Callback invoked before the original function runs.</param>
+    /// <param name="priority">Higher priority runs first.</param>
+    /// <param name="onDisabled">Run once if Kiln switches this subscription off after a fault.</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult Before(string id, GameFunctionHandler handler, int priority, Action onDisabled)
+        => SubscribeEntry("GameFunctions.Before", id, 0, GameFunctionPhase.Before, handler, priority, RequireOnDisabled(onDisabled));
+
+    /// <summary>Like <see cref="Before(GameFunctionDescriptor, GameFunctionHandler, int)"/>, with <paramref name="onDisabled"/> run if Kiln switches the subscription off after a fault.</summary>
+    /// <param name="descriptor">Function descriptor.</param>
+    /// <param name="handler">Callback invoked before the original function runs.</param>
+    /// <param name="priority">Higher priority runs first.</param>
+    /// <param name="onDisabled">Run once if Kiln switches this subscription off after a fault.</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult Before(GameFunctionDescriptor descriptor, GameFunctionHandler handler, int priority, Action onDisabled)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return SubscribeEntry("GameFunctions.Before", descriptor.Id, descriptor.StableId, GameFunctionPhase.Before, handler, priority, RequireOnDisabled(onDisabled));
+    }
+
+    /// <summary>Like <see cref="After(string, GameFunctionHandler, int)"/>, with <paramref name="onDisabled"/> run if Kiln switches the subscription off after a fault.</summary>
+    /// <param name="id">Canonical Kiln function identifier.</param>
+    /// <param name="handler">Callback invoked after the original or override completes.</param>
+    /// <param name="priority">Lower priority runs first (LIFO nesting).</param>
+    /// <param name="onDisabled">Run once if Kiln switches this subscription off after a fault.</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult After(string id, GameFunctionHandler handler, int priority, Action onDisabled)
+        => SubscribeEntry("GameFunctions.After", id, 0, GameFunctionPhase.After, handler, priority, RequireOnDisabled(onDisabled));
+
+    /// <summary>Like <see cref="After(GameFunctionDescriptor, GameFunctionHandler, int)"/>, with <paramref name="onDisabled"/> run if Kiln switches the subscription off after a fault.</summary>
+    /// <param name="descriptor">Function descriptor.</param>
+    /// <param name="handler">Callback invoked after the original or override completes.</param>
+    /// <param name="priority">Lower priority runs first (LIFO nesting).</param>
+    /// <param name="onDisabled">Run once if Kiln switches this subscription off after a fault.</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult After(GameFunctionDescriptor descriptor, GameFunctionHandler handler, int priority, Action onDisabled)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return SubscribeEntry("GameFunctions.After", descriptor.Id, descriptor.StableId, GameFunctionPhase.After, handler, priority, RequireOnDisabled(onDisabled));
+    }
+
+    /// <summary>Like <see cref="Override(string, GameFunctionHandler, int)"/>, with <paramref name="onDisabled"/> run if Kiln switches the subscription off after a fault.</summary>
+    /// <param name="id">Canonical Kiln function identifier.</param>
+    /// <param name="handler">Callback replacing or wrapping the original function.</param>
+    /// <param name="priority">Diagnostic priority hint (latest override registration wins on conflict).</param>
+    /// <param name="onDisabled">Run once if Kiln switches this subscription off after a fault.</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult Override(string id, GameFunctionHandler handler, int priority, Action onDisabled)
+        => SubscribeEntry("GameFunctions.Override", id, 0, GameFunctionPhase.Override, handler, priority, RequireOnDisabled(onDisabled));
+
+    /// <summary>Like <see cref="Override(GameFunctionDescriptor, GameFunctionHandler, int)"/>, with <paramref name="onDisabled"/> run if Kiln switches the subscription off after a fault.</summary>
+    /// <param name="descriptor">Function descriptor.</param>
+    /// <param name="handler">Callback replacing or wrapping the original function.</param>
+    /// <param name="priority">Diagnostic priority hint (latest override registration wins on conflict).</param>
+    /// <param name="onDisabled">Run once if Kiln switches this subscription off after a fault.</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult Override(GameFunctionDescriptor descriptor, GameFunctionHandler handler, int priority, Action onDisabled)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return SubscribeEntry("GameFunctions.Override", descriptor.Id, descriptor.StableId, GameFunctionPhase.Override, handler, priority, RequireOnDisabled(onDisabled));
+    }
+
+    /// <summary>Like <see cref="TapObserve(string, string, GameFunctionTapHandler, int)"/>, with <paramref name="onDisabled"/> run if Kiln switches the subscription off after a fault.</summary>
+    /// <param name="id">Canonical id of the parent game function.</param>
+    /// <param name="tapName">Declared tap name.</param>
+    /// <param name="handler">Callback receiving a read-only register snapshot.</param>
+    /// <param name="priority">Higher priority runs first.</param>
+    /// <param name="onDisabled">Run once if Kiln switches this subscription off after a fault.</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult TapObserve(string id, string tapName, GameFunctionTapHandler handler, int priority, Action onDisabled)
+        => SubscribeTap("GameFunctions.TapObserve", id, 0, tapName, GameFunctionTapMode.Observe, handler, priority, RequireOnDisabled(onDisabled));
+
+    /// <summary>Like <see cref="TapObserve(GameFunctionDescriptor, string, GameFunctionTapHandler, int)"/>, with <paramref name="onDisabled"/> run if Kiln switches the subscription off after a fault.</summary>
+    /// <param name="descriptor">Parent function descriptor.</param>
+    /// <param name="tapName">Declared tap name.</param>
+    /// <param name="handler">Callback receiving a read-only register snapshot.</param>
+    /// <param name="priority">Higher priority runs first.</param>
+    /// <param name="onDisabled">Run once if Kiln switches this subscription off after a fault.</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult TapObserve(GameFunctionDescriptor descriptor, string tapName, GameFunctionTapHandler handler, int priority, Action onDisabled)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return SubscribeTap("GameFunctions.TapObserve", descriptor.Id, descriptor.StableId, tapName, GameFunctionTapMode.Observe, handler, priority, RequireOnDisabled(onDisabled));
+    }
+
+    /// <summary>Like <see cref="TapModify(string, string, GameFunctionTapHandler, int)"/>, with <paramref name="onDisabled"/> run if Kiln switches the subscription off after a fault.</summary>
+    /// <param name="id">Canonical id of the parent game function.</param>
+    /// <param name="tapName">Declared tap name.</param>
+    /// <param name="handler">Callback modifying registers permitted by the tap's write mask.</param>
+    /// <param name="priority">Higher priority runs first.</param>
+    /// <param name="onDisabled">Run once if Kiln switches this subscription off after a fault.</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult TapModify(string id, string tapName, GameFunctionTapHandler handler, int priority, Action onDisabled)
+        => SubscribeTap("GameFunctions.TapModify", id, 0, tapName, GameFunctionTapMode.Modify, handler, priority, RequireOnDisabled(onDisabled));
+
+    /// <summary>Like <see cref="TapModify(GameFunctionDescriptor, string, GameFunctionTapHandler, int)"/>, with <paramref name="onDisabled"/> run if Kiln switches the subscription off after a fault.</summary>
+    /// <param name="descriptor">Parent function descriptor.</param>
+    /// <param name="tapName">Declared tap name.</param>
+    /// <param name="handler">Callback modifying registers permitted by the tap's write mask.</param>
+    /// <param name="priority">Higher priority runs first.</param>
+    /// <param name="onDisabled">Run once if Kiln switches this subscription off after a fault.</param>
+    /// <returns>The subscription outcome and handle.</returns>
+    [AdvancedApi, AnyThread]
+    public static HookResult TapModify(GameFunctionDescriptor descriptor, string tapName, GameFunctionTapHandler handler, int priority, Action onDisabled)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return SubscribeTap("GameFunctions.TapModify", descriptor.Id, descriptor.StableId, tapName, GameFunctionTapMode.Modify, handler, priority, RequireOnDisabled(onDisabled));
+    }
+
+    private static Action RequireOnDisabled(Action onDisabled)
+    {
+        ArgumentNullException.ThrowIfNull(onDisabled);
+        return onDisabled;
+    }
+
     // ---- Internal subscription implementation ----
 
     private static HookResult SubscribeEntry(string api, string id, uint stableHint, GameFunctionPhase phase,
-        GameFunctionHandler handler, int priority)
+        GameFunctionHandler handler, int priority, Action? onDisabled = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(id);
         ArgumentNullException.ThrowIfNull(handler);
         var mod = HooksGate.RequireAdvanced(api);
         var t = GameFunctionsNative.T;
         if (t == null || t->Subscribe == null)
-            return Refused(mod, id, "gameFunctions: kiln.gate.functions is unavailable on this build");
+            return Refused(mod, id, Unavailable);
 
         if (!TryResolveFunction(id, stableHint, out var info))
             return Refused(mod, id, $"gameFunctions: unknown function '{id}'");
@@ -720,6 +909,19 @@ public static unsafe partial class GameFunctions
         if ((GameFunctionStability)info.Stability != GameFunctionStability.Advanced)
             return Refused(mod, id, $"gameFunctions: stability denied for '{id}' (tier {(GameFunctionStability)info.Stability}; mods may only hook Advanced functions)");
 
+        var stableId = info.StableId;
+        HookResult? Attempt(int attempt) => SubscribeEntryOnce(api, mod, id, stableId, phase, handler, priority, onDisabled, attempt);
+        return Attempt(1) ?? Pend(api, mod, id, Attempt);
+    }
+
+    // Attempt `attempt` (1-based) of an entry subscription: the result, or null when kiln.hooks could not check every
+    // thread before writing the function's first hook (nothing written) and an attempt is left (Unchecked below).
+    private static HookResult? SubscribeEntryOnce(string api, ModContext mod, string id, uint stableId,
+        GameFunctionPhase phase, GameFunctionHandler handler, int priority, Action? onDisabled, int attempt)
+    {
+        var t = GameFunctionsNative.T;
+        if (t == null || t->Subscribe == null)
+            return Refused(mod, id, Unavailable);
         var owner = OwnerOf(mod);
         var labelBytes = Encoding.UTF8.GetBytes(id);
         lock (HooksGate.Lifecycle)
@@ -728,7 +930,7 @@ public static unsafe partial class GameFunctions
             var inFlight = HooksGate.Current(mod).InFlight;
             var cookie = Interlocked.Increment(ref _nextCookie);
             var install = Interlocked.Increment(ref _nextInstall);
-            var reg = new EntryReg(handler, phase, mod, inFlight, cookie, install);
+            var reg = new EntryReg(handler, phase, mod, inFlight, cookie, install, onDisabled);
             EntrySubs[cookie] = reg;
 
             ulong native = 0;
@@ -738,18 +940,19 @@ public static unsafe partial class GameFunctions
                 var desc = new GameFunctionsNative.SubDescRaw
                 {
                     Size = (uint)sizeof(GameFunctionsNative.SubDescRaw),
-                    FuncId = info.StableId,
+                    FuncId = stableId,
                     Phase = (uint)phase,
                     Priority = priority,
                     Flags = GameFunctionsNative.SubChecked | GameFunctionsNative.SubAdvancedMod,
                     Label = new GameFunctionsNative.StrRaw { Ptr = lp, Len = (nuint)labelBytes.Length },
+                    OnDisabled = &DisabledDispatch,
                 };
                 rc = t->Subscribe(owner, &desc, &EntryDispatch, (void*)(nint)cookie, &native);
             }
             if (rc != GameFunctionsNative.Ok)
             {
                 EntrySubs.TryRemove(KeyValuePair.Create(cookie, reg));
-                return Refused(mod, id, FormatRefusal(id, rc));
+                return rc == HooksNative.Unchecked ? Unchecked(mod, id, attempt) : Refused(mod, id, FormatRefusal(id, rc));
             }
             reg.Native = native;
             if (!mod.Alive || mod.Unloading)
@@ -765,7 +968,7 @@ public static unsafe partial class GameFunctions
     }
 
     private static HookResult SubscribeTap(string api, string id, uint stableHint, string tapName,
-        GameFunctionTapMode mode, GameFunctionTapHandler handler, int priority)
+        GameFunctionTapMode mode, GameFunctionTapHandler handler, int priority, Action? onDisabled = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(id);
         ArgumentException.ThrowIfNullOrEmpty(tapName);
@@ -773,7 +976,7 @@ public static unsafe partial class GameFunctions
         var mod = HooksGate.RequireAdvanced(api);
         var t = GameFunctionsNative.T;
         if (t == null || t->SubscribeTap == null)
-            return Refused(mod, $"{id}#{tapName}", "gameFunctions: kiln.gate.functions is unavailable on this build");
+            return Refused(mod, $"{id}#{tapName}", Unavailable);
 
         if (!TryResolveFunction(id, stableHint, out var info))
             return Refused(mod, $"{id}#{tapName}", $"gameFunctions: unknown function '{id}'");
@@ -794,8 +997,20 @@ public static unsafe partial class GameFunctions
         if (tapIndex == uint.MaxValue)
             return Refused(mod, $"{id}#{tapName}", $"gameFunctions: unknown tap '{tapName}' on '{id}'");
 
-        var owner = OwnerOf(mod);
+        var stableId = info.StableId;
         var label = $"{id}#{tapName}";
+        HookResult? Attempt(int attempt) => SubscribeTapOnce(api, mod, label, stableId, tapIndex, mode, handler, priority, onDisabled, attempt);
+        return Attempt(1) ?? Pend(api, mod, label, Attempt);
+    }
+
+    // Attempt `attempt` (1-based) of a tap subscription (see SubscribeEntryOnce).
+    private static HookResult? SubscribeTapOnce(string api, ModContext mod, string label, uint stableId, uint tapIndex,
+        GameFunctionTapMode mode, GameFunctionTapHandler handler, int priority, Action? onDisabled, int attempt)
+    {
+        var t = GameFunctionsNative.T;
+        if (t == null || t->SubscribeTap == null)
+            return Refused(mod, label, Unavailable);
+        var owner = OwnerOf(mod);
         var labelBytes = Encoding.UTF8.GetBytes(label);
         lock (HooksGate.Lifecycle)
         {
@@ -803,7 +1018,7 @@ public static unsafe partial class GameFunctions
             var inFlight = HooksGate.Current(mod).InFlight;
             var cookie = Interlocked.Increment(ref _nextCookie);
             var install = Interlocked.Increment(ref _nextInstall);
-            var reg = new TapReg(handler, mod, inFlight, cookie, install);
+            var reg = new TapReg(handler, mod, inFlight, cookie, install, onDisabled);
             TapSubs[cookie] = reg;
 
             ulong native = 0;
@@ -813,19 +1028,20 @@ public static unsafe partial class GameFunctions
                 var desc = new GameFunctionsNative.TapDescRaw
                 {
                     Size = (uint)sizeof(GameFunctionsNative.TapDescRaw),
-                    FuncId = info.StableId,
+                    FuncId = stableId,
                     TapIndex = tapIndex,
                     Mode = (uint)mode,
                     Priority = priority,
                     Flags = GameFunctionsNative.SubChecked | GameFunctionsNative.SubAdvancedMod,
                     Label = new GameFunctionsNative.StrRaw { Ptr = lp, Len = (nuint)labelBytes.Length },
+                    OnDisabled = &DisabledDispatch,
                 };
                 rc = t->SubscribeTap(owner, &desc, &TapDispatch, (void*)(nint)cookie, &native);
             }
             if (rc != GameFunctionsNative.Ok)
             {
                 TapSubs.TryRemove(KeyValuePair.Create(cookie, reg));
-                return Refused(mod, label, FormatRefusal(label, rc));
+                return rc == HooksNative.Unchecked ? Unchecked(mod, label, attempt) : Refused(mod, label, FormatRefusal(label, rc));
             }
             reg.Native = native;
             if (!mod.Alive || mod.Unloading)
@@ -837,6 +1053,58 @@ public static unsafe partial class GameFunctions
             }
             mod.Log.Info($"hooks: gameFunctions tap {mode} on {label} (priority {priority})");
             return new HookResult(true, null, new HookHandle(cookie, native, install, isGameFunction: true));
+        }
+    }
+
+    private const string Unavailable = "gameFunctions: kiln.gate.functions is unavailable on this build";
+
+    // KILN_HOOKS_ERR_UNCHECKED: kiln.hooks could not check every thread before writing the function's (or tap's) first
+    // hook, so nothing was written and a later attempt may succeed. Like a typed hook (TypedHooks.InstallNow): null
+    // (try again at a later safe tick) while attempts are left, then refused once.
+    private static HookResult? Unchecked(ModContext mod, string target, int attempt)
+    {
+        if (attempt < TypedHooks.CheckedInstallAttempts)
+        {
+            mod.Log.Info($"hooks: gameFunctions {target}: kiln.hooks could not check every thread before writing its " +
+                         $"first hook (nothing was written); trying again at the next safe tick (attempt {attempt} of {TypedHooks.CheckedInstallAttempts})");
+            return null;
+        }
+        return Refused(mod, target, $"kiln.hooks could not check every thread before writing the first hook on " +
+            $"{target} in {TypedHooks.CheckedInstallAttempts} attempts at safe ticks; nothing was written (kiln.log names the threads)");
+    }
+
+    // A subscription that kiln.hooks could not install yet: accepted now (Ok, Pending), tried again at later safe ticks
+    // (TypedHooks' installation turns), completed on its handle. Attempt 1 was made already.
+    private static HookResult Pend(string api, ModContext mod, string target, Func<int, HookResult?> attempt)
+    {
+        lock (HooksGate.Lifecycle)
+        {
+            HooksGate.RequireOpen(api, mod);
+            var pending = HookHandle.NewPending();
+            HooksGate.Track(mod);
+            mod.Retiring += pending.Remove;
+            var attempts = 1;
+            void InstallPending()
+            {
+                if (!mod.Alive || pending.State == HookRegistrationState.Removed) return;
+                if (!TypedHooks.TakeSafeInstallTurn()) { mod.Scheduler.Post(InstallPending); return; }  // a later safe tick
+                try
+                {
+                    var result = attempt(++attempts);
+                    if (result == null) { mod.Scheduler.Post(InstallPending); return; }  // the next safe tick
+                    pending.Complete(result);
+                }
+                catch (Exception e) { pending.Complete(Refused(mod, target, e.Message)); }
+            }
+            mod.Scheduler.Post(InstallPending);
+            // Retirement can take its cleanup list before Track attaches the first callback.
+            if (!mod.Alive || mod.Unloading)
+            {
+                pending.Remove();
+                HooksGate.Untrack(mod);
+                throw !mod.Alive ? HooksGate.Retired(api, mod) : HooksGate.Unloading(api, mod);
+            }
+            return new HookResult(true, null, pending);
         }
     }
 
@@ -962,6 +1230,48 @@ public static unsafe partial class GameFunctions
         {
             *regs = saved;
             Hooks.ReportFault(reg, "game function tap", e);
+        }
+    }
+
+    // kiln.gate.functions switched the subscription off after a native fault (its own or a grouped partner's): the
+    // mod's onDisabled, once, as that mod. Never for an unsubscribe or a revoke (native never calls it then).
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void DisabledDispatch(ulong handle, void* user)
+    {
+        Hooks.Reg? reg = null;
+        try
+        {
+            var key = (long)user;
+            Action? cb = null;
+            if (EntrySubs.TryGetValue(key, out var e) && (e.Native == 0 || e.Native == handle))
+            {
+                reg = e;
+                cb = Interlocked.Exchange(ref e.OnDisabled, null);
+            }
+            else if (TapSubs.TryGetValue(key, out var tp) && (tp.Native == 0 || tp.Native == handle))
+            {
+                reg = tp;
+                cb = Interlocked.Exchange(ref tp.OnDisabled, null);
+            }
+            if (reg is null || cb is null || !reg.Mod.Alive || reg.Mod.Unloading) return;
+            var box = reg.InFlight;
+            Interlocked.Increment(ref box.Value);
+            try
+            {
+                if (!reg.Mod.Alive || reg.Mod.Unloading) return;
+                var outer = ModContext.CurrentMod;
+                ModContext.CurrentMod = reg.Mod;
+                try { cb(); }
+                finally { ModContext.CurrentMod = outer; }
+            }
+            finally
+            {
+                Interlocked.Decrement(ref box.Value);
+            }
+        }
+        catch (Exception ex)
+        {
+            Hooks.ReportFault(reg, "game function on-disabled", ex);
         }
     }
 
