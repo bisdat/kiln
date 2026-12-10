@@ -861,6 +861,19 @@ public sealed class SettingsButtonTests
         Assert.False(page.HasSettings(id));
         Assert.True(page.HasSettings("kiln"));  // Kiln's own settings always
     }
+
+    private static ModsRow Row(string engine, string id) =>
+        new(Fixture.Mod(engine, id, id), id, ModPackageState.On, id, "", "", UiTone.Neutral, null, "1.0.0");
+
+    [Fact]
+    public void AnEmfModWithSettingsOfItsOwnGetsTheButtonAndOpensItsOwner()
+    {
+        var page = new PageMods { HasSettings = id => id is "kill_counter" or "kiln" };
+        Assert.Equal("kill_counter", page.SettingsOf(Row("emf", "kill_counter")));  // the Settings page's owner id for it
+        Assert.Null(page.SettingsOf(Row("emf", "no_settings")));
+        Assert.Null(page.SettingsOf(Row("shroudforge", "kill_counter")));  // only Kiln and EMF mods have a form here
+        Assert.Equal(SettingsOwners.IdOf("kiln"), page.SettingsOf(Row("kiln", "kiln")));  // "mod:kiln", not the bare id
+    }
 }
 
 /// <summary>Disable asks Kiln's confirmation in the shell (ConfirmPanel) with words for what it really does, and switches only

@@ -500,6 +500,32 @@
     "open_failed": "SET のツールは使えません。エンジンの状態を確認してください。"
   },
   "emf": {
+    "settings": {
+      "locked": "ホストしているワールド、またはランチャーで変更してください。",
+      "not_changed": "変更されませんでした: {why}",
+      "hint_key": "キー名（例: F3）",
+      "hint_color": "#rrggbb 形式の色",
+      "hint_text": "最大 {max} 文字",
+      "hint_number": "数値",
+      "why_switch": "スイッチはオンかオフのみです",
+      "why_number": "数値ではありません",
+      "why_whole": "整数が必要です",
+      "why_min": "最小値 {min} を下回っています",
+      "why_max": "最大値 {max} を上回っています",
+      "why_range": "範囲外です",
+      "why_choice": "選択肢にありません",
+      "why_option": "オプションにありません",
+      "why_text": "テキストが必要です",
+      "why_color": "色は #rrggbb 形式です",
+      "why_long": "長すぎます",
+      "why_breaks": "改行は使えません",
+      "why_control": "制御文字は使えません",
+      "why_quote": "引用符は使えません",
+      "why_line": "この値はコマンドとして送れません",
+      "why_write": "コマンドファイルに書き込めませんでした（{why}）",
+      "why_link": "ゲームの emf/commands.txt がリンクまたはフォルダーです",
+      "why_queued": "ゲームが前のコマンドをまだ受け取っていません"
+    },
     "switch": {
       "next": "オン/オフの切り替えは次回のゲーム起動時に反映されます。",
       "profile_off": "プロファイルでオフになっています: Kiln ランチャー（「プロファイル」）でオンにしてください",

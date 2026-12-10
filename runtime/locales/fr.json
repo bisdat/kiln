@@ -507,6 +507,32 @@
     "open_failed": "Les outils SET ne sont pas disponibles ; vérifiez l'état du moteur."
   },
   "emf": {
+    "settings": {
+      "locked": "Modifiez-le dans un monde que vous hébergez, ou dans le lanceur.",
+      "not_changed": "Non modifié : {why}",
+      "hint_key": "Un nom de touche, par exemple F3",
+      "hint_color": "Une couleur au format #rrggbb",
+      "hint_text": "Jusqu'à {max} caractères",
+      "hint_number": "Un nombre",
+      "why_switch": "un interrupteur n'accepte que activé ou désactivé",
+      "why_number": "ce n'est pas un nombre",
+      "why_whole": "un nombre entier est requis",
+      "why_min": "en dessous du minimum {min}",
+      "why_max": "au-dessus du maximum {max}",
+      "why_range": "hors limites",
+      "why_choice": "ne fait pas partie de ses choix",
+      "why_option": "ne fait pas partie de ses options",
+      "why_text": "un texte est nécessaire",
+      "why_color": "une couleur s'écrit #rrggbb",
+      "why_long": "trop long",
+      "why_breaks": "pas de retours à la ligne",
+      "why_control": "pas de caractères de contrôle",
+      "why_quote": "pas de guillemets",
+      "why_line": "cette valeur ne peut pas être envoyée comme commande",
+      "why_write": "le fichier de commandes n'a pas pu être écrit ({why})",
+      "why_link": "emf/commands.txt du jeu est un lien ou un dossier",
+      "why_queued": "le jeu n'a pas encore pris les commandes précédentes"
+    },
     "switch": {
       "next": "L'activer ou le désactiver prend effet au prochain lancement du jeu.",
       "profile_off": "Désactivé dans le profil : activez-le dans le lanceur Kiln (Profils)",

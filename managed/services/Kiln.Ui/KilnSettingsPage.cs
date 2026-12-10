@@ -39,6 +39,7 @@ internal static class SettingsOwners
     private static readonly KilnSource Kiln = new();
     private static readonly GraphicsSource Graphics = new();
     private static readonly Dictionary<string, ModSource> ModSources = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, EmfSettingsSource> EmfSources = new(StringComparer.Ordinal);
 
     /// <summary>Tests and the preview: list Graphics even without kiln.ui's graphics tools (null: when they are here).</summary>
     internal static bool? GraphicsListed;
@@ -58,17 +59,24 @@ internal static class SettingsOwners
         catch (Exception) { }
         foreach (var m in UiEngine.ConfigPageMods()) ids.Add(m);
         foreach (var r in SettingsActions.All) ids.Add(r.ModId);
+        foreach (var m in EmfSettingsStore.ModIds()) ids.Add(m);
         return ids.ToArray();
     }
 
     /// <summary>Whether the mod <paramref name="modId"/> has anything in Settings: a typed config (its generated fields), a page of
-    /// its own (Ui.AddConfigPage) or an action row (Ui.AddSettingsActions). The one definition the directory lists mods by and the
-    /// Mods page's Settings button asks (<see cref="UiEngine.HasSettingsFor"/>); "kiln" (Kiln's own settings) always has. Any
-    /// thread.</summary>
+    /// its own (Ui.AddConfigPage), an action row (Ui.AddSettingsActions) or, for an EMF mod, a setting of its own
+    /// (<see cref="EmfSettingsStore"/>). The one definition the directory lists mods by and the Mods page's Settings button asks
+    /// (<see cref="UiEngine.HasSettingsFor"/>); "kiln" (Kiln's own settings) always has. Any thread.</summary>
     internal static bool Has(string modId)
     {
         if (string.IsNullOrEmpty(modId)) return false;
         if (modId == KilnId) return true;
+        return HasKiln(modId) || EmfSettingsStore.Has(modId);
+    }
+
+    // a Kiln-side owner: a typed config, a page of its own or an action row (an EMF mod's settings never take its place)
+    private static bool HasKiln(string modId)
+    {
         try
         {
             foreach (var f in Config.All)
@@ -87,8 +95,13 @@ internal static class SettingsOwners
         if (modId.Length == 0 || modId == KilnId || !Has(modId)) return null;
         lock (ModSources)
         {
-            if (!ModSources.TryGetValue(modId, out var s)) ModSources[modId] = s = new ModSource(modId);
-            return s;
+            if (HasKiln(modId))
+            {
+                if (!ModSources.TryGetValue(modId, out var s)) ModSources[modId] = s = new ModSource(modId);
+                return s;
+            }
+            if (!EmfSources.TryGetValue(modId, out var e)) EmfSources[modId] = e = new EmfSettingsSource(modId);
+            return e;
         }
     }
 
@@ -159,7 +172,11 @@ internal static class SettingsOwners
 
     internal static void ResetForTests()
     {
-        lock (ModSources) ModSources.Clear();
+        lock (ModSources)
+        {
+            ModSources.Clear();
+            EmfSources.Clear();
+        }
         GraphicsListed = null;
     }
 
