@@ -3184,6 +3184,40 @@ void test_link_order_and_aliases() {
           "alias: a tap subscription names the tap's own link");
     for (KilnHandle h : {h0, h10, h20, h30, ht}) api->unsubscribe(h);
     check(calls().size() == 3, "alias: unsubscribing removes no alias (the link's order stays put)");
+
+    // Review-Z F1: a "kiln."-named owner is Kiln-side for the stability tiers, but a plugin or native mod can name its
+    // owner so through the public KilnApi. The host's owner_may_alias refuses those: such an owner would make the link
+    // answer to "kiln.set" in other links' before/after, and 32 of them would fill the link's aliases.
+    {
+        static std::set<KilnOwner> external;
+        external = {40};
+        MockHost host2;
+        host2.symbols["alias/Fn"] = host2.image_base + 0xC0000;
+        host2.symbols["alias/Tap"] = host2.image_base + 0xC0040;
+        host2.symbols["alias/Capped"] = host2.image_base + 0xC0100;
+        host2.owner_names[20] = "kiln.rules.tuning";
+        host2.owner_names[40] = "kiln.set";
+        GameFunctionsEnv env2 = host2.make_env(true);
+        env2.add_link_alias = env.add_link_alias;
+        env2.owner_may_alias = [](void*, KilnOwner o) { return external.count(o) == 0; };
+        GameFunctionsCore core2(env2, kAliasFuncs, 2);
+        const KilnGateFunctionsApi* api2 = core2.table();
+        {
+            std::lock_guard l(rec.mu);
+            rec.calls.clear();
+        }
+        KilnGameFuncSubDesc d2{};
+        d2.size = sizeof(d2);
+        d2.func_id = 0x00990050u;
+        d2.phase = KILN_GF_PHASE_BEFORE;
+        KilnHandle h40 = 0, h20b = 0;
+        check(api2->subscribe(40, &d2, noop, nullptr, &h40) == KILN_OK && calls().empty(),
+              "alias: an external owner named kiln.set subscribes, but claims no alias");
+        check(api2->subscribe(20, &d2, noop, nullptr, &h20b) == KILN_OK && calls().size() == 1 &&
+                  calls()[0].second == "kiln.rules.tuning",
+              "alias: a kiln.* owner Kiln made still claims its own");
+        for (KilnHandle h : {h40, h20b}) api2->unsubscribe(h);
+    }
 }
 
 int main() {

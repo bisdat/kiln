@@ -56,6 +56,10 @@ struct GameFunctionsEnv {
     // (kiln.hooks add_alias; game_functions_link.h). After every such subscription (also on a link already installed),
     // outside every lock of the core. Optional.
     void (*add_link_alias)(void* ctx, KilnHandle link, std::string_view owner_name) = nullptr;
+    // Whether that Kiln-side owner's name may be claimed as an alias (review-Z F1): the host refuses a "kiln."-named owner
+    // a plugin or native mod made through the public KilnApi, so no mod's owner can pose as a Kiln service in other
+    // links' ordering or fill the link's kMaxAliases. Optional: without it every Kiln-side owner may.
+    bool (*owner_may_alias)(void* ctx, KilnOwner owner) = nullptr;
     KilnResult (*call_original_frame)(void* ctx, KilnCallFrame* frame) = nullptr;
     uintptr_t (*caller_of)(void* ctx, KilnHandle link) = nullptr;
     // Sets the game caller the links on `link`'s target read on this thread (caller_of) and returns the one it replaced.

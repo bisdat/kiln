@@ -160,7 +160,10 @@ KilnResult KILN_CALL api_path(int32_t kind, char* buffer, size_t capacity, size_
 
 void trusted_plugin_owner_remove(KilnOwner owner);
 
-KilnOwner KILN_CALL api_owner_create(KilnStr id) { return reg::owner_create(sv(id)); }
+// The public KilnApi's owner_create (plugins, native mods): an external owner (reg::owner_external), whatever its name.
+// Kiln's own services make theirs through their KilnApi (services_api_from), the managed host through its own.
+KilnOwner KILN_CALL api_owner_create(KilnStr id) { return reg::owner_create_external(sv(id)); }
+KilnOwner KILN_CALL api_owner_create_service(KilnStr id) { return reg::owner_create(sv(id)); }
 void KILN_CALL api_owner_revoke(KilnOwner owner) {
     trusted_plugin_owner_remove(owner);
     reg::owner_revoke(owner);
@@ -408,6 +411,7 @@ KilnApi managed_host_api_from(const KilnApi& plugins) {
 KilnApi services_api_from(const KilnApi& plugins) {
     KilnApi services = plugins;
     services.service = &api_service_services;
+    services.owner_create = &api_owner_create_service;  // a kiln/services DLL of this build: its "kiln.*" owners are Kiln's
     services.register_service = &api_register_service_services;
     return services;
 }

@@ -174,6 +174,11 @@ void env_add_link_alias(void*, KilnHandle link, std::string_view owner_name) {
     hooks::chain::add_alias(link, owner_name);
 }
 
+// Review-Z F1: a "kiln."-named owner counts as Kiln-side (env_owner_is_advanced_mod) but claims an alias only when Kiln
+// made it: an owner from the public KilnApi's owner_create (a plugin's or native mod's, reg::owner_external) never does.
+// Service and trusted plugin owners are the loader's (reg::owner_create), never external.
+bool env_owner_may_alias(void*, KilnOwner owner) { return !reg::owner_external(owner); }
+
 KilnResult env_call_original_frame(void*, KilnCallFrame* frame) {
     return hooks::chain::call_original_frame(frame);
 }
@@ -455,6 +460,7 @@ bool init() {
     env.install_entry_hook = &env_install_entry_hook;
     env.install_tap_hook = &env_install_tap_hook;
     env.add_link_alias = &env_add_link_alias;
+    env.owner_may_alias = &env_owner_may_alias;
     env.call_original_frame = &env_call_original_frame;
     env.caller_of = &env_caller_of;
     env.exchange_caller = &env_exchange_caller;

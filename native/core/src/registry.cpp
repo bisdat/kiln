@@ -35,6 +35,7 @@ struct Task {
 std::mutex g_mutex;
 std::unordered_map<KilnOwner, std::string> g_owners;  // live owners
 std::unordered_set<KilnOwner> g_host_owners;          // the live ones owner_create_managed_host made
+std::unordered_set<KilnOwner> g_external_owners;      // the live ones owner_create_external made
 std::unordered_map<KilnOwner, uint32_t> g_grants;     // KILN_OWNER_GRANT_* of live owners that hold any
 KilnOwner g_next_owner = 1;
 KilnHandle g_next_handle = 1;
@@ -71,6 +72,19 @@ bool owner_managed_host(KilnOwner owner) {
     return g_host_owners.count(owner) != 0;
 }
 
+KilnOwner owner_create_external(std::string_view id) {
+    std::lock_guard lock(g_mutex);
+    const KilnOwner o = g_next_owner++;
+    g_owners.emplace(o, std::string(id));
+    g_external_owners.insert(o);
+    return o;
+}
+
+bool owner_external(KilnOwner owner) {
+    std::lock_guard lock(g_mutex);
+    return g_external_owners.count(owner) != 0;
+}
+
 std::string owner_name(KilnOwner owner) {
     if (owner == 0) return "kiln";
     std::lock_guard lock(g_mutex);
@@ -101,6 +115,7 @@ void owner_revoke(KilnOwner owner) {
         std::lock_guard lock(g_mutex);
         const bool was_alive = g_owners.erase(owner) != 0;
         g_host_owners.erase(owner);
+        g_external_owners.erase(owner);
         g_grants.erase(owner);  // grants go with the owner
         std::erase_if(g_retiring, [&](const std::shared_ptr<RetiringSub>& s) {
             if (s->owner != owner) return false;

@@ -559,6 +559,7 @@ struct GameFunctionsCore::Impl {
     void alias_link(KilnHandle link, KilnOwner o) const {
         if (!env.add_link_alias || !env.owner_name || link == 0 || o == 0 || owner_is_adv_mod(o) || !owner_is_alive(o))
             return;
+        if (env.owner_may_alias && !env.owner_may_alias(env.ctx, o)) return;
         const std::string n = env.owner_name(env.ctx, o);
         if (!n.empty()) env.add_link_alias(env.ctx, link, n);
     }
