@@ -174,6 +174,62 @@ class KilnwardenTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 kilnwarden.sync_kilnwarden(root / "server", root / "state", environ=bad_tls_env, release_resolver=resolver)
 
+    def test_reverse_proxy_trusted_proxies_and_allowed_hosts_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            data_dir = root / "server" / "kiln" / "data" / "kilnwarden"
+            data_dir.mkdir(parents=True, exist_ok=True)
+            settings_path = data_dir / "settings.json"
+            settings_path.write_text(json.dumps({"format": 1, "allowedHosts": ["existing.example.com"]}))
+
+            # KILNWARDEN_TRUSTED_PROXIES alone (without KILNWARDEN_REVERSE_PROXY) does not create reverseProxy
+            kilnwarden._configure_settings(
+                data_dir,
+                query_port=15637,
+                env={
+                    "KILNWARDEN_TRUSTED_PROXIES": "172.18.0.0/16",
+                    "KILNWARDEN_ALLOWED_HOSTS": "Panel.Example.COM, existing.example.com, admin.example.org",
+                },
+            )
+            doc1 = json.loads(settings_path.read_text())
+            self.assertNotIn("reverseProxy", doc1)
+            self.assertEqual(
+                doc1["allowedHosts"],
+                ["existing.example.com", "panel.example.com", "admin.example.org"],
+            )
+
+            # With KILNWARDEN_REVERSE_PROXY=true and no KILNWARDEN_TRUSTED_PROXIES, defaults to loopback
+            kilnwarden._configure_settings(
+                data_dir,
+                query_port=15637,
+                env={
+                    "KILNWARDEN_TLS_MODE": "off",
+                    "KILNWARDEN_REVERSE_PROXY": "true",
+                },
+            )
+            doc2 = json.loads(settings_path.read_text())
+            self.assertEqual(doc2["tls"]["mode"], "off")
+            self.assertEqual(
+                doc2["reverseProxy"],
+                {"enabled": True, "trustedProxies": ["127.0.0.1", "::1"]},
+            )
+
+            # Explicit KILNWARDEN_TRUSTED_PROXIES replaces trustedProxies with comma-separated IPs/CIDRs
+            kilnwarden._configure_settings(
+                data_dir,
+                query_port=15637,
+                env={
+                    "KILNWARDEN_TLS_MODE": "off",
+                    "KILNWARDEN_REVERSE_PROXY": "true",
+                    "KILNWARDEN_TRUSTED_PROXIES": "127.0.0.1, ::1, 172.20.0.0/24, fd00::/8",
+                },
+            )
+            doc3 = json.loads(settings_path.read_text())
+            self.assertEqual(
+                doc3["reverseProxy"],
+                {"enabled": True, "trustedProxies": ["127.0.0.1", "::1", "172.20.0.0/24", "fd00::/8"]},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

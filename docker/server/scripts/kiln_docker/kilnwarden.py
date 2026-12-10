@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 import hashlib
 import os
 import re
@@ -114,7 +115,7 @@ def _extract_kiln_from_release_zip(zip_path: Path) -> tuple[str, bytes]:
 def _configure_settings(data_dir: Path, query_port: int, env: dict[str, str]) -> None:
     settings_path = data_dir / "settings.json"
     existing = read_json_optional(settings_path)
-    settings: dict[str, Any] = existing if isinstance(existing, dict) else {"format": 1}
+    settings: dict[str, Any] = copy.deepcopy(existing) if isinstance(existing, dict) else {"format": 1}
     settings.setdefault("format", 1)
 
     bind = env_str("KILNWARDEN_BIND", "0.0.0.0", env).strip() or "0.0.0.0"
