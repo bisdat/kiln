@@ -3,6 +3,7 @@
 // generated C++20 typed bindings (abi/game_functions.g.h), and compat_overlaps.cpp gameFunction propagation.
 // Built and run under both ASan+UBSan and TSan by tests/test-gate-functions.sh.
 #include <atomic>
+#include <chrono>
 #include <climits>
 #include <cstdint>
 #include <cstdio>
@@ -97,6 +98,13 @@ struct MockHost {
     std::set<void*> fault_sub_users;
     std::set<void*> fault_tap_users;
     void* fault_after_sub_user = nullptr;
+    struct FaultReport {
+        std::string func_id, where, owner_name, label;
+        KilnOwner owner = 0;
+        KilnHandle handle = 0;
+        uint32_t also_disabled = 0;
+    };
+    std::vector<FaultReport> fault_reports;  // under mu
     bool saw_in_orig_false = false;
     bool saw_in_orig_true = false;
 
@@ -246,6 +254,12 @@ struct MockHost {
         };
         e.notify_changed = [](void* c) {
             static_cast<MockHost*>(c)->notify_count.fetch_add(1, std::memory_order_relaxed);
+        };
+        e.report_fault = [](void* c, const GameFunctionFault& f) {
+            auto* h = static_cast<MockHost*>(c);
+            std::lock_guard l(h->mu);
+            h->fault_reports.push_back(FaultReport{std::string(f.func_id), std::string(f.where), std::string(f.owner_name),
+                                                   std::string(f.label), f.owner, f.handle, f.also_disabled});
         };
         e.ctx = this;
         return e;
@@ -2098,6 +2112,289 @@ void test_modify_event_dirty_bit_writeback() {
     gf::bind(nullptr);
 }
 
+// ---- Test 15: a fault switches off every subscription its owner holds on that function (pairs go together) ---------
+void test_fault_disables_owner_pairs() {
+    static const TapDesc kPairTaps[] = {
+        {"pairTap", "pair/Tap", "", KILN_GF_TAP_MODIFY, false, KILN_GF_REG_RAX, KILN_GF_REG_RAX},
+    };
+    static const FuncDesc kPairFuncs[] = {
+        {"test.pairFn", "Pair Fn", "pair/Fn", "", 0x00990050u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER, 1u, 0u,
+         KILN_SIG_U64, 8u, false, kPairTaps, 1u},
+        {"test.otherFn", "Other Fn", "pair/Other", "", 0x00990051u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_BEFORE, 1u, 0u, KILN_SIG_U64, 8u, false, nullptr, 0u},
+    };
+    MockHost host;
+    host.symbols["pair/Fn"] = host.image_base + 0xC0000;
+    host.symbols["pair/Tap"] = host.image_base + 0xC0040;
+    host.symbols["pair/Other"] = host.image_base + 0xC1000;
+    host.owner_names[5] = "mod:noclip";
+    host.owner_names[6] = "mod:other";
+    GameFunctionsCore core(host.make_env(true), kPairFuncs, 2);
+    const KilnGateFunctionsApi* api = core.table();
+
+    struct Pair {
+        int before_runs = 0;
+        int after_runs = 0;
+        int tap_runs = 0;
+        int other_runs = 0;
+        bool collision_off = false;
+    } p5, p6;
+    int after_fault_tag = 0;
+    auto sub = [&](KilnOwner owner, uint32_t func_id, uint32_t phase, KilnGameFuncFn fn, void* user, const char* lbl) {
+        KilnGameFuncSubDesc d{};
+        d.size = sizeof(d);
+        d.func_id = func_id;
+        d.phase = phase;
+        d.label = KilnStr{lbl, std::strlen(lbl)};
+        KilnHandle h = 0;
+        check(api->subscribe(owner, &d, fn, user, &h) == KILN_OK, std::string("pairs: subscribe ") + lbl);
+        return h;
+    };
+    // Owner 5: BEFORE turns collision off, AFTER turns it back on (faults), a tap, and a BEFORE on another function.
+    sub(5, 0x00990050u, KILN_GF_PHASE_BEFORE, [](KilnGameFuncCall*, void* u) {
+        auto* p = static_cast<Pair*>(u);
+        ++p->before_runs;
+        p->collision_off = true;
+    }, &p5, "noclip-before");
+    const KilnHandle h_after = sub(5, 0x00990050u, KILN_GF_PHASE_AFTER, [](KilnGameFuncCall*, void*) {
+    }, &after_fault_tag, "noclip-after");
+    KilnGameFuncTapDesc td{};
+    td.size = sizeof(td);
+    td.func_id = 0x00990050u;
+    td.tap_index = 0;
+    td.mode = KILN_GF_TAP_OBSERVE;
+    KilnHandle h_tap = 0;
+    check(api->subscribe_tap(5, &td, [](KilnRegisters*, uintptr_t, void* u) { ++static_cast<Pair*>(u)->tap_runs; },
+                             &p5, &h_tap) == KILN_OK, "pairs: subscribe owner-5 tap");
+    sub(5, 0x00990051u, KILN_GF_PHASE_BEFORE, [](KilnGameFuncCall*, void* u) { ++static_cast<Pair*>(u)->other_runs; },
+        &p5, "noclip-other-fn");
+    // Owner 6: an AFTER on the same function, untouched by owner 5's fault.
+    sub(6, 0x00990050u, KILN_GF_PHASE_AFTER, [](KilnGameFuncCall*, void* u) { ++static_cast<Pair*>(u)->after_runs; },
+        &p6, "other-after");
+    {
+        std::lock_guard l(host.mu);
+        host.fault_sub_users.insert(&after_fault_tag);
+    }
+    const int notify_before = host.notify_count.load();
+    KilnCallFrame f{};
+    check(api->invoke_hook_for_test(0x00990050u, &f, 0) == KILN_OK, "pairs: invoke with faulting AFTER");
+    check(p5.before_runs == 1 && p6.after_runs == 1, "pairs: owner-5 BEFORE and owner-6 AFTER ran in the faulting call");
+    KilnGameFuncInfo fi{};
+    fi.size = sizeof(fi);
+    KilnGameFuncTapInfo ti{};
+    ti.size = sizeof(ti);
+    check(api->info(0x00990050u, &fi) == KILN_OK && fi.subscriber_count == 1,
+          "pairs: faulting AFTER took its owner's BEFORE with it (only owner 6's AFTER left)");
+    check(api->tap_info(0x00990050u, 0, &ti) == KILN_OK && ti.subscriber_count == 0,
+          "pairs: and its owner's tap on the same function");
+    check(api->info(0x00990051u, &fi) == KILN_OK && fi.subscriber_count == 1,
+          "pairs: its owner's subscription on another function stays");
+    check(host.notify_count.load() > notify_before, "pairs: notify_changed after the fault");
+    {
+        std::lock_guard l(host.mu);
+        check(host.fault_reports.size() == 1 && host.fault_reports[0].func_id == "test.pairFn" &&
+                  host.fault_reports[0].where == "after" && host.fault_reports[0].owner == 5 &&
+                  host.fault_reports[0].owner_name == "mod:noclip" && host.fault_reports[0].label == "noclip-after" &&
+                  host.fault_reports[0].handle == h_after && host.fault_reports[0].also_disabled == 2,
+              "pairs: one fault report naming function, stage, owner, label, handle and the 2 others switched off");
+        host.fault_sub_users.clear();
+        host.fault_reports.clear();
+    }
+    KilnCallFrame f2{};
+    check(api->invoke_hook_for_test(0x00990050u, &f2, 0) == KILN_OK && p5.before_runs == 1 && p6.after_runs == 2,
+          "pairs: next call runs owner 6's AFTER only (the BEFORE no longer turns collision off)");
+    KilnRegisters regs{};
+    check(api->trigger_tap_for_test(0x00990050u, 0, &regs, 0) == KILN_OK && p5.tap_runs == 0,
+          "pairs: owner 5's tap no longer runs");
+    check(api->unsubscribe(h_after) == KILN_ERR_NOT_FOUND && api->unsubscribe(h_tap) == KILN_ERR_NOT_FOUND,
+          "pairs: removed handles are gone");
+
+    // A faulting BEFORE: its owner's AFTER is skipped by the same call already.
+    int before_fault_tag = 0;
+    Pair p7;
+    sub(7, 0x00990050u, KILN_GF_PHASE_BEFORE, [](KilnGameFuncCall*, void*) {}, &before_fault_tag, "b7");
+    sub(7, 0x00990050u, KILN_GF_PHASE_AFTER, [](KilnGameFuncCall*, void* u) { ++static_cast<Pair*>(u)->after_runs; },
+        &p7, "a7");
+    {
+        std::lock_guard l(host.mu);
+        host.fault_sub_users.insert(&before_fault_tag);
+    }
+    KilnCallFrame f3{};
+    check(api->invoke_hook_for_test(0x00990050u, &f3, 0) == KILN_OK && p7.after_runs == 0 && p6.after_runs == 3,
+          "pairs: faulting BEFORE switched its owner's AFTER off for the same call; others still ran");
+    {
+        std::lock_guard l(host.mu);
+        check(host.fault_reports.size() == 1 && host.fault_reports[0].where == "before" &&
+                  host.fault_reports[0].also_disabled == 1,
+              "pairs: BEFORE fault reported with its 1 partner");
+        host.fault_sub_users.clear();
+        host.fault_reports.clear();
+    }
+
+    // Owner 0 (Kiln-internal callers share it): only the faulting subscription goes.
+    int zero_fault_tag = 0;
+    Pair p0;
+    sub(0, 0x00990050u, KILN_GF_PHASE_BEFORE, [](KilnGameFuncCall*, void*) {}, &zero_fault_tag, "z-bad");
+    const KilnHandle h_zgood =
+        sub(0, 0x00990050u, KILN_GF_PHASE_AFTER, [](KilnGameFuncCall*, void* u) { ++static_cast<Pair*>(u)->after_runs; },
+            &p0, "z-good");
+    {
+        std::lock_guard l(host.mu);
+        host.fault_sub_users.insert(&zero_fault_tag);
+    }
+    KilnCallFrame f4{};
+    check(api->invoke_hook_for_test(0x00990050u, &f4, 0) == KILN_OK && p0.after_runs == 1,
+          "pairs: owner 0: a faulting BEFORE leaves the other owner-0 AFTER running");
+    {
+        std::lock_guard l(host.mu);
+        check(host.fault_reports.size() == 1 && host.fault_reports[0].also_disabled == 0,
+              "pairs: owner 0 fault removes only the faulting subscription");
+        host.fault_sub_users.clear();
+    }
+
+    // The installed trampolines: with nobody subscribed (the hooks stay installed) they return at once.
+    auto [tramp, tramp_user] = host.installed_entry_trampolines[0];
+    auto [ttramp, ttramp_user] = host.installed_tap_trampolines[{0, 0}];
+    check(tramp && ttramp, "zero-subs: entry and tap trampolines installed");
+    const int orig_before = host.orig_frame_calls;
+    KilnCallFrame tf{};
+    check(tramp(&tf, tramp_user) == KILN_TYPED_SKIP && host.orig_frame_calls == orig_before + 1,
+          "zero-subs: with subscribers the trampoline dispatches (ran the original itself, SKIP)");
+    check(api->revoke_owner(6) == 1 && api->unsubscribe(h_zgood) == KILN_OK, "zero-subs: last subscribers removed");
+    check(tramp(&tf, tramp_user) == KILN_TYPED_CONTINUE && host.orig_frame_calls == orig_before + 1,
+          "zero-subs: no subscriber left: CONTINUE, no dispatch, the chain runs the original");
+    KilnRegisters tr{};
+    tr.rax = 9;
+    ttramp(&tr, ttramp_user);
+    check(tr.rax == 9, "zero-subs: tap trampoline with no subscriber returns at once");
+    KilnHandle fh = 0;
+    check(api->set_fake(0x00990050u, [](KilnCallFrame* f2, void*) -> KilnResult {
+        f2->rax = 0xFA;
+        return KILN_OK;
+    }, nullptr, &fh) == KILN_OK, "zero-subs: set_fake");
+    KilnCallFrame tf2{};
+    check(tramp(&tf2, tramp_user) == KILN_TYPED_SKIP && tf2.rax == 0xFA,
+          "zero-subs: an active fake still dispatches with no subscriber");
+    check(api->clear_fake(fh) == KILN_OK, "zero-subs: clear_fake");
+}
+
+// ---- Test 14: unsubscribe / revoke_owner / subscribe while a dispatch is in flight on another thread ----------------
+// A subscriber that is mid-call when its owner is revoked keeps its user data until that call returned (destroy_user
+// runs once, right after, without another registry change); later phases of the same call skip it; a plan published
+// during the call is used from the next call on. Entry hooks and taps alike.
+void test_unsubscribe_while_in_flight() {
+    static const TapDesc kFlightTaps[] = {
+        {"flightTap", "flight/Tap", "", KILN_GF_TAP_MODIFY, false, KILN_GF_REG_RAX, KILN_GF_REG_RAX},
+    };
+    static const FuncDesc kFlightFuncs[] = {
+        {"test.inFlight", "In Flight Fn", "flight/Fn", "", 0x00990040u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER,
+         1u, 0u, KILN_SIG_U64, 8u, false, kFlightTaps, 1u},
+    };
+    MockHost host;
+    host.symbols["flight/Fn"] = host.image_base + 0xB0000;
+    host.symbols["flight/Tap"] = host.image_base + 0xB0040;
+    GameFunctionsCore core(host.make_env(true), kFlightFuncs, 1);
+    const KilnGateFunctionsApi* api = core.table();
+
+    struct Gate {
+        std::atomic<bool> entered{false};
+        std::atomic<bool> release{false};
+        std::atomic<int> destroyed{0};
+        std::atomic<int> after_runs{0};
+        std::atomic<int> late_runs{0};
+        std::atomic<uint64_t> magic{0xA11CE5ull};
+    };
+    auto wait_for = [](const std::atomic<bool>& flag) {
+        for (int i = 0; i < 20000 && !flag.load(std::memory_order_acquire); ++i)
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
+        return flag.load(std::memory_order_acquire);
+    };
+    auto dtor = [](void* u) {
+        auto* g = static_cast<Gate*>(u);
+        g->magic.store(0xDEADull, std::memory_order_release);
+        g->destroyed.fetch_add(1, std::memory_order_acq_rel);
+    };
+
+    // Entry hook: BEFORE blocks mid-call; its owner is revoked from another thread.
+    {
+        Gate g;
+        KilnGameFuncSubDesc d{};
+        d.size = sizeof(d);
+        d.func_id = 0x00990040u;
+        d.phase = KILN_GF_PHASE_BEFORE;
+        d.destroy_user = dtor;
+        KilnHandle hb = 0;
+        check(api->subscribe(5, &d, [](KilnGameFuncCall*, void* u) {
+            auto* gg = static_cast<Gate*>(u);
+            gg->entered.store(true, std::memory_order_release);
+            for (int i = 0; i < 20000 && !gg->release.load(std::memory_order_acquire); ++i)
+                std::this_thread::sleep_for(std::chrono::microseconds(100));
+            if (gg->magic.load(std::memory_order_acquire) != 0xA11CE5ull) std::abort();  // user data freed under us
+        }, &g, &hb) == KILN_OK, "in-flight: subscribe blocking BEFORE");
+        d.phase = KILN_GF_PHASE_AFTER;
+        d.destroy_user = nullptr;
+        KilnHandle ha = 0;
+        check(api->subscribe(5, &d, [](KilnGameFuncCall*, void* u) {
+            static_cast<Gate*>(u)->after_runs.fetch_add(1, std::memory_order_acq_rel);
+        }, &g, &ha) == KILN_OK, "in-flight: subscribe AFTER of the same owner");
+
+        std::thread caller([&] {
+            KilnCallFrame f{};
+            api->invoke_hook_for_test(0x00990040u, &f, 0);
+        });
+        check(wait_for(g.entered), "in-flight: BEFORE entered on the calling thread");
+        check(api->revoke_owner(5) == 2, "in-flight: revoke_owner removed both subscriptions mid-call");
+        // A subscription published while the call is in flight is not run by that call.
+        d.phase = KILN_GF_PHASE_AFTER;
+        KilnHandle hl = 0;
+        check(api->subscribe(6, &d, [](KilnGameFuncCall*, void* u) {
+            static_cast<Gate*>(u)->late_runs.fetch_add(1, std::memory_order_acq_rel);
+        }, &g, &hl) == KILN_OK, "in-flight: subscribe a new AFTER mid-call");
+        check(g.destroyed.load() == 0, "in-flight: destroy_user deferred while the subscriber is still running");
+        g.release.store(true, std::memory_order_release);
+        caller.join();
+        check(g.destroyed.load() == 1, "in-flight: destroy_user ran exactly once as soon as the call returned");
+        check(g.after_runs.load() == 0, "in-flight: revoked AFTER skipped by the call it was revoked in");
+        check(g.late_runs.load() == 0, "in-flight: AFTER subscribed mid-call not run by that call");
+        KilnCallFrame f2{};
+        check(api->invoke_hook_for_test(0x00990040u, &f2, 0) == KILN_OK && g.late_runs.load() == 1,
+              "in-flight: AFTER subscribed mid-call runs from the next call on");
+        check(api->unsubscribe(hl) == KILN_OK, "in-flight: unsubscribe late AFTER");
+        check(g.destroyed.load() == 1, "in-flight: destroy_user still exactly once");
+    }
+
+    // Tap: a MODIFY subscriber blocks mid-callback; unsubscribe from another thread.
+    {
+        Gate g;
+        KilnGameFuncTapDesc td{};
+        td.size = sizeof(td);
+        td.func_id = 0x00990040u;
+        td.tap_index = 0;
+        td.mode = KILN_GF_TAP_MODIFY;
+        td.destroy_user = dtor;
+        KilnHandle ht = 0;
+        check(api->subscribe_tap(7, &td, [](KilnRegisters* r, uintptr_t, void* u) {
+            auto* gg = static_cast<Gate*>(u);
+            gg->entered.store(true, std::memory_order_release);
+            for (int i = 0; i < 20000 && !gg->release.load(std::memory_order_acquire); ++i)
+                std::this_thread::sleep_for(std::chrono::microseconds(100));
+            if (gg->magic.load(std::memory_order_acquire) != 0xA11CE5ull) std::abort();
+            r->rax = 77;
+        }, &g, &ht) == KILN_OK, "in-flight tap: subscribe blocking MODIFY");
+        KilnRegisters regs{};
+        std::thread caller([&] { api->trigger_tap_for_test(0x00990040u, 0, &regs, 0); });
+        check(wait_for(g.entered), "in-flight tap: callback entered");
+        check(api->unsubscribe(ht) == KILN_OK, "in-flight tap: unsubscribe mid-callback");
+        check(g.destroyed.load() == 0, "in-flight tap: destroy_user deferred while the callback runs");
+        g.release.store(true, std::memory_order_release);
+        caller.join();
+        check(g.destroyed.load() == 1 && regs.rax == 77,
+              "in-flight tap: callback finished its write, then destroy_user ran exactly once");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -2114,6 +2411,8 @@ int main() {
     test_after_unwind_safety();
     test_call_ex_bypass_and_downstream();
     test_modify_event_dirty_bit_writeback();
+    test_unsubscribe_while_in_flight();
+    test_fault_disables_owner_pairs();
 
     const int passed = g_pass.load();
     const int failed = g_fail.load();

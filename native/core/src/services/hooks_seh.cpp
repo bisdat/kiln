@@ -82,12 +82,15 @@ bool copy(void* dst, const void* src, size_t n) {
     }
 }
 
+// The code of the last fault call_gf_sub / call_gf_tap caught on this thread, for the fault's log line.
+static thread_local unsigned long t_gf_fault_code = 0;
+unsigned long last_gf_fault_code() { return t_gf_fault_code; }
+
 bool call_gf_sub(KilnGameFuncFn fn, KilnGameFuncCall* call, void* user, volatile const bool* in_original) {
-    unsigned long code = 0;
     __try {
         fn(call, user);
         return true;
-    } __except (filter(GetExceptionCode(), in_original, &code)) {
+    } __except (filter(GetExceptionCode(), in_original, &t_gf_fault_code)) {
         return false;
     }
 }
@@ -96,7 +99,7 @@ bool call_gf_tap(KilnGameTapFn fn, KilnRegisters* regs, uintptr_t caller, void* 
     __try {
         fn(regs, caller, user);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } __except (t_gf_fault_code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }

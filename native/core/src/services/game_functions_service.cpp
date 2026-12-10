@@ -88,17 +88,45 @@ std::string env_owner_name(void*, KilnOwner owner) {
     return reg::owner_name(owner);
 }
 
+// call() asks both of these on every call with a non-zero owner (service DLLs pass their own), from any thread: each
+// thread keeps its last answer instead of taking the registry's and the loader's global locks per call.
+// Alive: a "yes" stays valid while reg::version() is unchanged. owner_revoke bumps it after the owner is gone and before
+// its owner-retiring observers run (on_retiring -> revoke_owner takes the core's mutex), so the check subscribe repeats
+// under that mutex still either sees the revoke or commits before revoke_owner removes the owner's subscriptions.
+// A "no" is never kept: owner_create does not bump the version.
 bool env_owner_alive(void*, KilnOwner owner) {
-    return owner == 0 || reg::owner_alive(owner);
+    if (owner == 0) return true;
+    struct Last {
+        KilnOwner owner = 0;
+        uint64_t version = 0;
+    };
+    thread_local Last last;
+    const uint64_t version = reg::version();  // read before the lookup: a revoke in between bumps it again
+    if (last.owner == owner && last.version == version) return true;
+    if (!reg::owner_alive(owner)) return false;
+    last = Last{owner, version};
+    return true;
 }
 
+// Fixed for an owner's life (owner numbers are never reused): a kiln/services DLL owner and a trusted kiln/plugins
+// owner are marked by the loader before their kiln_plugin_main runs (and so before the DLL can pass its owner), and an
+// owner's name never changes.
 bool env_owner_is_advanced_mod(void*, KilnOwner owner) {
     if (owner == 0) return false;
-    if (kiln::service_owner(owner)) return false;
-    if (kiln::trusted_plugin_owner(owner)) return false;
-    const std::string name = reg::owner_name(owner);
-    if (name.starts_with("kiln.")) return false;
-    return true;
+    struct Last {
+        KilnOwner owner = 0;
+        bool advanced = false;
+    };
+    thread_local Last last;
+    if (last.owner == owner) return last.advanced;
+    bool advanced = true;
+    if (kiln::service_owner(owner) || kiln::trusted_plugin_owner(owner)) {
+        advanced = false;
+    } else if (reg::owner_name(owner).starts_with("kiln.")) {
+        advanced = false;
+    }
+    if (reg::owner_alive(owner)) last = Last{owner, advanced};  // a revoked owner is refused before this matters
+    return advanced;
 }
 
 KilnResult env_install_entry_hook(void*, uint32_t func_idx, uintptr_t target, uint32_t nstack, uint32_t sret_size,
@@ -163,6 +191,19 @@ bool env_guarded_invoke_tap(void*, KilnGameTapFn fn, KilnRegisters* regs, uintpt
 
 void env_notify_changed(void*) {
     hooks::mark_map_dirty();
+}
+
+// As loud as a kiln.hooks link that faulted ("... faulted (0x...) and was disabled"): one error line per fault (a
+// subscription faults once: it is gone after), plus the function's fault count in hooks.json.
+void env_report_fault(void*, const GameFunctionFault& f) {
+    std::string also;
+    if (f.also_disabled > 0)
+        also = ", with its owner's " + std::to_string(f.also_disabled) + " other subscription(s) on that function";
+    KLOG_E("game_functions: %.*s subscriber \"%.*s\" (handle %llu, owner %.*s) on %.*s faulted (0x%08lx) and was "
+           "disabled%s",
+           static_cast<int>(f.where.size()), f.where.data(), static_cast<int>(f.label.size()), f.label.data(),
+           static_cast<unsigned long long>(f.handle), static_cast<int>(f.owner_name.size()), f.owner_name.data(),
+           static_cast<int>(f.func_id.size()), f.func_id.data(), hooks::seh::last_gf_fault_code(), also.c_str());
 }
 
 void KILN_CALL on_retiring(KilnOwner retiring, void*) {
@@ -272,9 +313,12 @@ KilnResult KILN_CALL t_call(KilnOwner o, uint32_t sid, KilnCallFrame* f) {
     if (!g_core) return KILN_ERR_UNAVAILABLE;
     GF_GUARD("call", static_cast<KilnResult>(KILN_ERR_INTERNAL), return g_core->call(o, sid, f););
 }
+// Not GF_GUARD: under /EHa its catch (...) also catches structured exceptions, and a fault inside the rest of the chain
+// or the real function (the override called its original) is not the override's: it must travel on to the game's own
+// handlers, as kiln.hooks' in_original filters let it (hooks_seh.cpp). call_original itself neither allocates nor throws.
 KilnResult KILN_CALL t_call_original(KilnGameFuncCall* call) {
     if (!g_core) return KILN_ERR_UNAVAILABLE;
-    GF_GUARD("call_original", static_cast<KilnResult>(KILN_ERR_INTERNAL), return g_core->call_original(call););
+    return g_core->call_original(call);
 }
 KilnResult KILN_CALL t_set_fake(uint32_t sid, KilnGameFuncFakeFn fn, void* u, KilnHandle* out) {
     if (!g_core) return KILN_ERR_UNAVAILABLE;
@@ -355,6 +399,7 @@ bool init() {
     env.guarded_invoke_sub = &env_guarded_invoke_sub;
     env.guarded_invoke_tap = &env_guarded_invoke_tap;
     env.notify_changed = &env_notify_changed;
+    env.report_fault = &env_report_fault;
     env.ctx = nullptr;
 
     g_core = new GameFunctionsCore(env);  // process lifetime: consumers hold the table until exit
