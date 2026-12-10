@@ -46,7 +46,7 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -ffunction-sections -fdata-sections
 "$KILN_OUT/creatures-tests/program-marks-test" kiln_creatures_marks
 
 # DynamicEnemyScaling invalidation (layers.cpp + refl.cpp): same-level HealthFactor changes, Stand -> Fight,
-# proportional health scaling (no heal-to-full), shifted reflection offsets.
+# proportional health scaling (no heal-to-full), no re-run when EnemyScaling reads as before, shifted reflection offsets.
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all \
     -I"$here/stubs" -I"$here/../../../core/abi" "$here/scaling_test.cpp" \
     -o "$KILN_OUT/creatures-tests/scaling-test"

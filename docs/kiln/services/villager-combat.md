@@ -101,10 +101,13 @@ style against the `Styles` of the villager's own block.
 the player-count factor when `playerCountScaling.scaleHealth`) and passes it to MaxHealth, which multiplies the level's
 health by it last; `enemy_scaling` writes `Health_Max_Base` and scales `Health` proportionally when `prevLastLevel != 0`.
 It reads `EnemyScaling` through his template slot (the program's template list), so Kiln's private copy is his alone, and
-skips when neither `DynamicEnemyScaling.lastTargets` nor `lastLevel` changed. `kiln.creatures` invalidates
-`DynamicEnemyScaling.nextUpdateTime` and `lastLevel` (using a non-zero sentinel so injured villagers keep proportional
-health) on both `EnemyScaling` copy changes/resets and `Level` writes, so changing `HealthFactor` at the same level,
-returning it to `1`, or calling `Stand` followed by `Fight` rescales on the next step.
+skips when neither `DynamicEnemyScaling.lastTargets` nor `lastLevel` changed. When an `EnemyScaling` copy change, reset
+or refresh changes what he reads, `kiln.creatures` clears `DynamicEnemyScaling.nextUpdateTime` and sets `lastLevel` to a
+non-zero sentinel (so injured villagers keep proportional health), so changing `HealthFactor` at the same level, returning
+it to `1`, or calling `Stand` followed by `Fight` rescales on the next step. An order that leaves the factor and the level
+as they were (`Order`, or `Fight` with the same options) re-scales nothing: a re-run at the same base would set his health
+to its share of the base and undo a `Combat.RaiseMaxHealth` raise. A `Level` write clears `nextUpdateTime` only (the game
+re-scales a changed level by itself).
 
 ### Refusals
 

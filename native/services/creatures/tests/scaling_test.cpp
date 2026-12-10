@@ -332,6 +332,7 @@ void reset_state(ScalingOffsets off = {}) {
     free_all_copies();
     marks_clear();
     g_scaling = ScalingLayout{};
+    g_scaling_pending.clear();
     g_dyn_resolved = false;
     g_step = 1;
     g_w = World{};
@@ -581,19 +582,23 @@ void test_direct_enemy_scaling_edits_same_level_write_and_edge_cases() {
     CHECK(kcr::copy_set(kModOwner, 30, "Enemy01BehaviorState", "aggroRange", "25.0") == KILN_OK);
     CHECK(!kcr::test::g_w.run_enemy_scaling(30, t, 1));
 
-    // 4. Setting Level = sameLevel after external template EnemyScaling mutation triggers rescale
+    // 4. A Level write of the level he has clears nextUpdateTime only (as before this lane): enemy_scaling sees a changed
+    // Level by itself, and an unchanged one has nothing to re-scale (a re-run at the same base would put a creature with a
+    // max-health Adder at its share of the base: test_noop_changes_keep_a_raised_max_health)
     t += 40'000'000LL;
     CHECK(kcr::copy_reset(kModOwner, 30, "EnemyScaling", kHealthScalePath, nullptr) == KILN_OK);
     CHECK(kcr::test::g_w.run_enemy_scaling(30, t, 1));
     CHECK(ent.health_max == 980);
-    kcr::test::g_w.shared_scaling.healthScaleFactor = 3.0f;  // external template mutation (e.g. gamedata)
     t += 40'000'000LL;
+    kcr::test::g_w.wr_scaling<int64_t>(ent, kcr::test::g_w.offsets.next_update, t + 5'000'000'000LL);
     KilnCreatureValue same_lv{};
     same_lv.number = 5;
     CHECK(kcr::layer_set(kModOwner, 30, KILN_CF_LEVEL, 0, &same_lv) == KILN_OK);
-    CHECK(kcr::test::g_w.run_enemy_scaling(30, t, 1));
-    CHECK(ent.health_max == 2940);
-    kcr::test::g_w.shared_scaling.healthScaleFactor = 1.0f;
+    CHECK(kcr::test::g_w.rd_scaling<int64_t>(ent, kcr::test::g_w.offsets.next_update) == 0);
+    CHECK(kcr::test::g_w.rd_scaling<uint32_t>(ent, kcr::test::g_w.offsets.last_level) == 5);
+    CHECK(!kcr::test::g_w.run_enemy_scaling(30, t, 1));
+    CHECK(ent.health_max == 980);
+    CHECK(kcr::layer_reset(kModOwner, 30, KILN_CF_LEVEL, 0, nullptr) == KILN_OK);
 
     // 5. Already-scaled entity whose Level == 0 (lastTargets == 1, lastLevel == 0) still rescales proportionally
     auto& lv0 = kcr::test::g_w.add_entity(31, 0);
@@ -700,6 +705,93 @@ void test_shifted_reflection_offsets_and_fallback() {
     CHECK(kcr::test::g_w.rd_scaling<uint32_t>(e3, 12) == 4);  // untouched without reflection
 }
 
+// Review (12-09): a change that leaves the EnemyScaling the entity reads as enemy_scaling last scaled it never re-runs
+// enemy_scaling. A re-run at the same base sets Health to trunc(base x current / max), its share of the base: a villager
+// with a max-health Adder (Combat.RaiseMaxHealth) drops to a third, and kiln.combat corrects that only after the base changed.
+void test_noop_changes_keep_a_raised_max_health() {
+    kcr::test::reset_state();
+    auto& w = kcr::test::g_w;
+    auto& ent = w.add_entity(50, 1);
+    int64_t t = 1'000'000'000LL;
+    CHECK(w.run_enemy_scaling(50, t));
+    t += 40'000'000LL;
+    apply_fight_values(50, 4, 2.0);
+    CHECK(w.run_enemy_scaling(50, t));
+    CHECK(ent.health_base == 800 && ent.health_cur == 800);
+    CHECK(kcr::g_scaling_pending.size() == 1);
+    kcr::layers_pre();  // enemy_scaling took the invalidation: nothing waits any more
+    CHECK(kcr::g_scaling_pending.empty());
+    // Combat.RaiseMaxHealth to 2400: kiln.combat's share in the Adder, and he is at full health
+    ent.health_adder = 1600;
+    ent.health_max = 2400;
+    ent.health_cur = 2400;
+
+    // 1. The same order again (VillagerCombat.Order, or Fight with the same options): Values resets the factor, sets the
+    // same one and writes the same Level
+    t += 40'000'000LL;
+    apply_fight_values(50, 4, 2.0);
+    CHECK(!w.run_enemy_scaling(50, t));
+    CHECK(ent.health_max == 2400 && ent.health_cur == 2400);
+    CHECK(w.rd_scaling<uint32_t>(ent, w.offsets.last_level) == 4);
+
+    // 2. Stand and a Fight with the same options in one tick
+    t += 40'000'000LL;
+    apply_stand(50);
+    apply_fight_values(50, 4, 2.0);
+    CHECK(!w.run_enemy_scaling(50, t));
+    CHECK(ent.health_max == 2400 && ent.health_cur == 2400);
+
+    // 3. A Level write of the level he has (another mod's layer on top, then dropped)
+    t += 40'000'000LL;
+    KilnCreatureValue lv4{};
+    lv4.number = 4;
+    CHECK(kcr::layer_set(kModOwner, 50, KILN_CF_LEVEL, 0, &lv4) == KILN_OK);
+    CHECK(!w.run_enemy_scaling(50, t));
+    t += 40'000'000LL;
+    CHECK(kcr::layer_reset(kModOwner, 50, KILN_CF_LEVEL, 0, nullptr) == KILN_OK);
+    CHECK(!w.run_enemy_scaling(50, t));
+    CHECK(ent.health_cur == 2400);
+
+    // 4. A change that comes back within the tick (another mod's factor on top, then dropped) restores lastLevel
+    t += 40'000'000LL;
+    CHECK(kcr::copy_set(kModOwner, 50, "EnemyScaling", kHealthScalePath, "5.0") == KILN_OK);
+    CHECK(w.rd_scaling<uint32_t>(ent, w.offsets.last_level) != 4);
+    CHECK(kcr::copy_reset(kModOwner, 50, "EnemyScaling", kHealthScalePath, nullptr) == KILN_OK);
+    CHECK(w.rd_scaling<uint32_t>(ent, w.offsets.last_level) == 4);
+    CHECK(!w.run_enemy_scaling(50, t));
+    CHECK(ent.health_cur == 2400);
+
+    // 5. A real change still re-scales, also after a no-op in the same tick, and also once enemy_scaling took the last one
+    t += 40'000'000LL;
+    apply_fight_values(50, 4, 2.0);
+    apply_fight_values(50, 4, 3.0);
+    CHECK(w.run_enemy_scaling(50, t));
+    CHECK(ent.health_base == 1200 && ent.health_max == 2800);
+    t += 40'000'000LL;
+    apply_fight_values(50, 4, 2.0);
+    CHECK(w.run_enemy_scaling(50, t));
+    CHECK(ent.health_base == 800 && ent.health_max == 2400);
+    // the game's own re-scale: the next step's no-op order leaves him alone again
+    t += 40'000'000LL;
+    ent.health_cur = 2400;
+    apply_fight_values(50, 4, 2.0);
+    CHECK(!w.run_enemy_scaling(50, t));
+    CHECK(ent.health_cur == 2400);
+
+    // 6. The engine re-initialized his slot to the shared data while it held the same bytes as his copy: nothing to re-scale
+    t += 40'000'000LL;
+    CHECK(kcr::copy_set(kVillagerOwner, 50, "EnemyScaling", kHealthScalePath, "1.0") == KILN_OK);
+    CHECK(w.run_enemy_scaling(50, t));
+    CHECK(ent.health_base == 400);
+    ent.health_cur = ent.health_max;
+    ent.scaling_slot = &w.shared_scaling;
+    t += 40'000'000LL;
+    kcr::layers_pre();
+    CHECK(ent.scaling_slot != &w.shared_scaling);
+    CHECK(!w.run_enemy_scaling(50, t));
+    CHECK(ent.health_cur == ent.health_max);
+}
+
 }  // namespace
 
 int main() {
@@ -708,6 +800,7 @@ int main() {
     test_proportional_health_no_heal_to_full_and_never_scaled_init();
     test_direct_enemy_scaling_edits_same_level_write_and_edge_cases();
     test_shifted_reflection_offsets_and_fallback();
+    test_noop_changes_keep_a_raised_max_health();
     kcr::test::free_all_copies();
     std::printf("scaling: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

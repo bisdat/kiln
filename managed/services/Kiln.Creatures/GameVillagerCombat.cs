@@ -130,9 +130,10 @@ internal sealed unsafe class GameVillagerCombat : IVillagerCombatGame
     // enemyLevelScaling.healthScaleFactor (+0x1c, times the player-count factor) to MaxHealth, which multiplies the level's
     // health by it last; enemy_scaling writes Health_Max_Base and scales Health proportionally when prevLastLevel != 0. It
     // reads EnemyScaling through his template slot (the program's template list), so his private copy is his alone, and
-    // skips when neither lastTargets nor lastLevel changed. kiln.creatures invalidates DynamicEnemyScaling.nextUpdateTime
-    // and lastLevel (with a non-zero sentinel) on both EnemyScaling copy edits/resets and Level writes, so same-level
-    // HealthFactor changes, resets to 1.0, and Stand -> Fight rescale on the next step without healing to full.
+    // skips when neither lastTargets nor lastLevel changed. kiln.creatures invalidates DynamicEnemyScaling.lastLevel (with a
+    // non-zero sentinel) when an EnemyScaling edit changes what he reads, so same-level HealthFactor changes, resets to 1.0,
+    // and Stand -> Fight rescale on the next step without healing to full; the reset and set of an unchanged factor here
+    // re-scale nothing (a re-run at the same base would undo a Combat.RaiseMaxHealth raise).
     public void Values(EntityId v, int level, double healthFactor, double damageFactor, VillagerFightStyle style, Guid arsenal)
     {
         var c = Ref(v);
@@ -144,7 +145,7 @@ internal sealed unsafe class GameVillagerCombat : IVillagerCombatGame
             var own = c.Ai.GetNumber(HealthScale);
             c.Ai.Set(HealthScale, own * healthFactor);
         }
-        c.Level = level;  // last: sets Level and invalidates DynamicEnemyScaling so enemy_scaling rescales on the next step
+        c.Level = level;  // last: a changed level re-scales his health on the next enemy_scaling step
     }
 
     public void Combat(EntityId v, bool on)

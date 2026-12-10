@@ -447,10 +447,17 @@ Static reads of the copy in sfi/out/binaries and the 27054986 lab base's data (t
   oldHealthMax != 0`, proportional `trunc(new base * old current / old max)` (`0x132423`); if `prevLastLevel == 0 ||
   oldHealthMax == 0`, initial fill to `new base` (`0x13264a`, full heal). A creature with an Adder therefore lands at its
   share of the base, not of the max; kiln.combat corrects that for the creatures it raised (the Pre after; the base
-  changed and the creature has DynamicEnemyScaling). Because `prevLastLevel == 0` heals to full, kiln.creatures leaves
-  `lastLevel == 0` alone on never-scaled entities (`lastTargets == 0` already forces scaling because `targets >= 1`) and
-  invalidates already-scaled entities with a non-zero sentinel (`~0u`, or `~1u` if level is `~0u`) resolved via runtime
-  reflection on `keen::ecs::DynamicEnemyScaling`.
+  changed and the creature has DynamicEnemyScaling). `prevLastLevel` is only tested against 0 (`0x1323e5`, and again at
+  `0x132656` for Stamina); the level the health formula reads is the current Level, never lastLevel, and enemy_scaling is
+  the only program that reads or writes DynamicEnemyScaling (program descriptors, all 9 builds). The proportional branch
+  is float (`newBase / oldMax * oldCurrent`, `cvttss2si`): exact when the base and max are unchanged, and a dead creature
+  (0) stays at 0. Because `prevLastLevel == 0` heals to full, kiln.creatures leaves `lastLevel == 0` alone on never-scaled
+  entities (`lastTargets == 0` already forces scaling because `targets >= 1`) and invalidates already-scaled entities with
+  a non-zero sentinel (`~0u`, or `~1u` if level is `~0u`) resolved via runtime reflection on
+  `keen::ecs::DynamicEnemyScaling`, only when an EnemyScaling edit changes the bytes the entity reads; an edit that brings
+  them back before enemy_scaling ran restores the lastLevel it replaced. A forced re-run at the same base would set a
+  creature with an Adder to its share of the base, which kiln.combat's correction (base changed) does not catch, so Level
+  writes clear only nextUpdateTime.
 - **Clients.** `network_health_attribute` (around `0x8d040`) copies Health and Health_Max into `NetworkHealth {u32 health,
   u32 healthMax}` with markWritten when they change (`0x8d12a`, `0x8d164`).
 

@@ -137,6 +137,11 @@ template bytes, applies the field, and points that creature's slot at the copy; 
 - Global template edits (kiln.content `templates`) do not reach a creature that reads a private copy of that component;
   Kiln.Creatures rebuilds copies from the template's current bytes (keeping the overrides) on `ContentReadyEvent`, and
   `Creatures.RefreshCopies()` does it on demand.
+- **`EnemyScaling` re-scales at the same level.** An `EnemyScaling` edit (`Ai.Set`, `Ai.Reset`, a refresh) that changes
+  the bytes the creature reads makes the game's `enemy_scaling` re-scale its health and stamina on the next step, at the
+  level it has: Kiln sets `DynamicEnemyScaling.lastLevel` to a non-zero sentinel, so the current values scale with the
+  maximum (never a heal to full, a dead creature stays dead). An edit that leaves the bytes as they were, or brings them
+  back before that step, re-scales nothing. Evidence: [docs/re/combat.md](../../re/combat.md) (enemy_scaling).
 - Arrays in the component (`BlobArray`, `BlobString`: an offset from the field to its data) keep reading the
   template's data: the copy re-points them, and lies within 1 GB of the template data so the offset reaches (since
   0.2.0-dev.31.32; before, a copy of `ActiveNpcState`, `FleeSensor` or `SubEntities` read them from the bytes next to
