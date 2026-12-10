@@ -497,8 +497,8 @@ private void OnIdLost(ItemUidLostEvent e)
   a claim or Build's undo ever put an id a live item carries on a second item, it stays on the first: the second copy is set
   aside (`Ambiguous`), stays in its record, or the undo's item data is refused.
 - **Set aside, then claimed.** A claim of a set-aside record (`InstanceData.Claim`, `/instances claim`) takes the record's
-  id along when the item has no id of its own and no other item carries it (`ItemUidRestoredEvent`, `Claimed`); otherwise the
-  id stays in the record. `/instances` shows every id (`id=<guid>`), so an admin can find the record of a mod's id.
+  id along when the item has no id of its own, no other item carries it and no other record waits with it for its own item
+  (`ItemUidRestoredEvent`, `Claimed`); otherwise the id stays in the record. `/instances` shows every id (`id=<guid>`), so an admin can find the record of a mod's id.
 - **On players' games:** nothing new is sent, and a game client in another's world has no ids (the calls throw
   `KilnUnavailableException`). A mod that needs the id in the player's game sends a value of its own keyed by the item
   (`InstanceKeyOptions.Sync`, above), for example the id's text. Players without Kiln notice nothing.

@@ -101,6 +101,7 @@ public static partial class InstanceData
         if (!SavesRuntime.WorldDataReady)
             throw new KilnUnavailableException(Capability, InstanceCapabilities.WaitingText);
         SavesRuntime.Store.EnsureOpen();
+        InstanceCommand.Ensure();  // /instances lists, claims and discards the ids' records, also for a mod that declares no key
         return store;
     }
 }

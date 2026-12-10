@@ -289,8 +289,8 @@ one id: an edited or damaged save), a claim or Build's undo would put an id a li
 stays on the first: at a load the second copy is split off as a set-aside record of its own in that holder
 (`ItemUidLostEvent`, `Ambiguous`; the record's other values still go on their item), a claim leaves it in its record, and an
 undo is refused ("the item's id is already on another item"). A claim (a mod's `InstanceData.Claim` or `/instances claim`)
-moves a record's id along when the item has none and no other live item carries it; an admin's claim of a record that holds
-only an id does just that. InstanceData's events never name `kiln:uid`; its own are `ItemUidRestoredEvent`,
+moves a record's id along when the item has none, no other live item carries it and no other record (or item being
+decided) waits with it for its own item; an admin's claim of a record that holds only an id does just that. InstanceData's events never name `kiln:uid`; its own are `ItemUidRestoredEvent`,
 `ItemUidParkedEvent` and `ItemUidLostEvent`, posted at the same moments as InstanceData's (after the pass that raised them).
 `/instances` lists the ids (`id=<guid>`). Nothing goes to players' games (no sync; a game client in another's world gets
 `KilnUnavailableException` from the calls). A Kiln before 0.2.0-dev.32.35 reads the bundles as one more owner's data: kept

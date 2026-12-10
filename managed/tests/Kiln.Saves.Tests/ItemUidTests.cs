@@ -316,6 +316,75 @@ public sealed class ItemUidTests : IDisposable
     }
 
     [Fact]
+    public void A_set_aside_copy_of_an_id_is_not_claimed_while_its_own_record_waits_for_its_item()
+    {
+        // a damaged save gives two records one id: one item keeps it, the other copy is set aside (as above)
+        var w = _h.World;
+        w.Chest(ChestTemplate, A);
+        w.Chest(ChestTemplate, B);
+        var u1 = Uid(w.Give(w.HolderAt(ChestTemplate, A), 3, Sword));
+        Uid(w.Give(w.HolderAt(ChestTemplate, B), 3, Sword));
+        _h.Save(1);
+        _h.Restart(1, FakeInstanceWorld.Load(w.SaveGame()), tick: false);
+        foreach (var r in Store.Instances.Holders.SelectMany(h => h.Records))
+            r.Values.ByMod[InstanceStore.UidOwner][InstanceStore.UidKeyName].Json = InstanceStore.UidJson(u1.Value);
+        _h.Tick();
+        w = _h.World;
+        var carrier = Find(u1)!.Value;
+        var carrierChest = w.HolderAt(ChestTemplate, w.At(w.HolderAt(ChestTemplate, A), 3) == carrier ? A : B);
+        var otherChest = w.HolderAt(ChestTemplate, carrierChest == w.HolderAt(ChestTemplate, A) ? B : A);
+        var aside = Store.Instances.Holders.SelectMany(h => h.Records.Select(r => (h, r))).Single(x => x.r.Aside);
+        // the item that carries the id leaves the game with its chest: its record waits for it, the id with it
+        var area = w.Unload(carrierChest);
+        Assert.Null(Find(u1));
+        var target = w.At(otherChest, 3);
+        var refused = Store.Instances.ClaimRecord(aside.h, aside.r, null, target, null, "test");
+        Assert.False(refused.Ok);
+        Assert.Contains("waits for its own item", refused.Reason);
+        Assert.Null(TryUid(target));
+        // the chest comes back: the id is on its own item again, never on the claimed one
+        var again = w.Reload(area);
+        _h.Tick();
+        Assert.Equal(w.At(again, 3), Find(u1));
+        Assert.Equal(u1, TryUid(w.At(again, 3)));
+    }
+
+    [Fact]
+    public void The_index_keeps_no_destroyed_item_and_none_of_its_values()
+    {
+        var w = _h.World;
+        var chest = w.Chest(ChestTemplate, A);
+        var (sword, value) = SwordWithIdAndKills(chest);
+        w.Destroy(sword);
+        Assert.Contains(Of<ItemUidLostEvent>(), e => e.Reason == InstanceLossReason.Destroyed);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.False(value.IsAlive, "a destroyed item's values (a mod's live objects) are still held by the id index");
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private (ItemInstanceRef Sword, WeakReference Value) SwordWithIdAndKills(EntityId chest)
+    {
+        var sword = _h.World.Give(chest, 3, Sword);
+        Uid(sword);
+        var kills = _h.Get(sword);                      // the mod's live object, held by the item's values
+        kills.Count = 7;
+        return (sword, new WeakReference(kills));
+    }
+
+    [Fact]
+    public void Asking_an_id_registers_the_admin_command_also_for_a_mod_that_declares_no_key()
+    {
+        _ = typeof(Commands).Assembly;                  // Kiln.Chat is loaded, as the first service tick does in a game
+        Commands.Unregister(InstanceCommand.Name);
+        InstanceCommand.ResetForTests();
+        Assert.Null(Commands.Find("instances"));
+        Uid(_h.World.Give(_h.World.Chest(ChestTemplate, A), 1, Sword));
+        Assert.NotNull(Commands.Find("instances"));     // /instances lists, claims and discards the ids' records
+    }
+
+    [Fact]
     public void Kilns_owner_is_never_named_to_the_mods_handlers_or_in_their_lists()
     {
         var w = _h.World;

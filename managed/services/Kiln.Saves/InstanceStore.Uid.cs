@@ -7,7 +7,8 @@
 // them, and is kept, matched, set aside and dropped by the same rules (holder, flat slot, fingerprint; never a guess).
 // Records are never copied, so an item gets an id only by being asked or by its own record. A load, a claim or a Build
 // restore that would put an id a live item already carries on a second item leaves it on the first: the second copy is set
-// aside (a load), stays in its record (a claim) or the restore is refused. InstanceData's events never name kiln:uid; the
+// aside (a load), stays in its record (a claim; also while another record waits with the id for its own item) or the
+// restore is refused. InstanceData's events never name kiln:uid; the
 // id's own events (ItemUidRestoredEvent, ItemUidParkedEvent, ItemUidLostEvent) follow the same moments. Tick thread.
 using System.Text.Json;
 
@@ -27,9 +28,11 @@ internal sealed partial class InstanceStore
     private static ModContext? _uidContext;
     private InstanceKeyInfo? _uidKey;
 
-    /// <summary>The session's index: an id to the live item that carries it. Filled where a live item gets an id (drawn, a
-    /// match, a claim, a Build restore); checked on every read, so an item that went or lost the id drops out there.</summary>
-    private readonly Dictionary<Guid, LiveItem> _byUid = new();
+    /// <summary>The session's index: an id to the item (entity and stamp) that carries it. Filled where a live item gets an id
+    /// (drawn, a match, a claim, a Build restore); checked on every read, so an item that went or lost the id drops out
+    /// there. It names the item, never its <see cref="LiveItem"/>: a destroyed item's values (a mod's live objects) are not
+    /// kept by it.</summary>
+    private readonly Dictionary<Guid, EntityRef> _byUid = new();
 
     private static ModContext UidContext => _uidContext ??= HostAccess.CreateContext(
         new ModInfo(UidOwner, "Kiln item ids", "1", AppContext.BaseDirectory), 0, AppContext.BaseDirectory);
@@ -77,8 +80,8 @@ internal sealed partial class InstanceStore
     /// aside, or never was).</summary>
     private LiveItem? LiveWithUid(Guid id)
     {
-        if (!_byUid.TryGetValue(id, out var l)) return null;
-        if (_live.TryGetValue(l.Ref.Entity.Id.Value, out var now) && ReferenceEquals(now, l) && UidIn(l.Values) == id) return l;
+        if (!_byUid.TryGetValue(id, out var at)) return null;
+        if (_live.TryGetValue(at.Id.Value, out var now) && now.Ref.Entity == at && UidIn(now.Values) == id) return now;
         _byUid.Remove(id);
         return null;
     }
@@ -98,7 +101,7 @@ internal sealed partial class InstanceStore
         }
         if (UidIn(live.Values) is { } have)
         {
-            if (LiveWithUid(have) is null) _byUid[have] = live;
+            if (LiveWithUid(have) is null) _byUid[have] = live.Ref.Entity;
             return have;
         }
         if (!assign) return null;
@@ -112,7 +115,7 @@ internal sealed partial class InstanceStore
         slot.Value = null;
         slot.Type = null;
         slot.TooBig = 0;
-        _byUid[id] = live;
+        _byUid[id] = live.Ref.Entity;
         SavesRuntime.Log(LogLevel.Debug, $"Kiln.Saves: item id {id:D} given to {live.Ref} (record {live.RecordId})");
         return id;
     }
@@ -141,7 +144,7 @@ internal sealed partial class InstanceStore
             Lost(aside.Values, r.Fields.Item, ItemInstanceRef.None, InstanceLossReason.Ambiguous, $"{h.Describe} slot {r.Slot}: {aside.Reason}");
             return;
         }
-        _byUid[id] = live;
+        _byUid[id] = live.Ref.Entity;
         PostUidRestored(id, live.Ref, match, reason);
     }
 
@@ -150,19 +153,34 @@ internal sealed partial class InstanceStore
     {
         if (UidIn(r.Values) is not { } id) return "the record's item id does not read as an id";
         if (HasUidSlot(live.Values)) return "the item has an item id of its own already";
-        return LiveWithUid(id) is { } other && !ReferenceEquals(other, live) ? $"the record's item id is on another item now ({other.Ref})" : null;
+        if (LiveWithUid(id) is { } other && !ReferenceEquals(other, live)) return $"the record's item id is on another item now ({other.Ref})";
+        return UidWaiting(id, r) is { } waits ? $"the record's item id waits for its own item ({waits})" : null;
+    }
+
+    /// <summary>Where another copy of <paramref name="id"/> waits for its item, to come back by itself: an item being decided
+    /// (its player leaving) or a waiting record (not set aside) other than <paramref name="except"/>; null when none does.
+    /// Such a copy is the certain one (only a damaged save or a copy set aside at a load gives one id two records): a claim
+    /// never takes the id from it.</summary>
+    private string? UidWaiting(Guid id, SavedRecord except)
+    {
+        foreach (var p in _pending)
+            if (UidIn(p.Item.Values) == id) return $"{p.Item.Ref}, gone from character {p.Character}'s inventory, not decided yet";
+        foreach (var h in _holders)
+            foreach (var o in h.Records)
+                if (!o.Aside && !ReferenceEquals(o, except) && UidIn(o.Values) == id) return $"record {o.Id} in {h.Describe} slot {o.Slot}";
+        return null;
     }
 
     /// <summary>A claim moved values of a parked record onto a live item: the record's id goes along when the item has no
-    /// id of its own and no other live item carries it. Otherwise the id stays in the record (never two ids on one item,
-    /// never one id on two items).</summary>
+    /// id of its own, no other live item carries it and no other record waits with it for its item. Otherwise the id stays
+    /// in the record (never two ids on one item, never one id on two items).</summary>
     private bool MoveUid(SavedRecord r, LiveItem live, string detail)
     {
         if (UidRefusal(r, live) is not null) return false;
         var id = UidIn(r.Values)!.Value;
         live.Values.ByMod[UidOwner] = r.Values.ByMod[UidOwner];
         r.Values.ByMod.Remove(UidOwner);
-        _byUid[id] = live;
+        _byUid[id] = live.Ref.Entity;
         PostUidRestored(id, live.Ref, InstanceMatch.Claimed, detail);
         return true;
     }

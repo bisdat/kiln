@@ -88,7 +88,7 @@ internal sealed partial class InstanceStore
             Returned(data.RecordId, live.Values, item);
             if (UidIn(live.Values) is { } uid)  // its item id is the recreated item's (InstanceStore.Uid.cs)
             {
-                _byUid[uid] = live;
+                _byUid[uid] = item.Entity;
                 PostUidRestored(uid, item, InstanceMatch.Claimed, "restored by Build history");
             }
             if (Events.HasSubscribers<InstanceDataRestoredEvent>())
