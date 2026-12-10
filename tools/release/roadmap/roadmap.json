@@ -6161,7 +6161,7 @@
         },
         {
           "title": "Ui.EnemyBars and damage number hit labels (Mod API 0.2.53, #243)",
-          "text": "Mods can hide enemy health bars globally or per enemy and read their live positions, hide, retext or recolor damage hit labels per hit or globally, and DamageNumberEvent.ScreenPosition/AgeSeconds no longer stay 0.",
+          "text": "Mods can hide enemy health bars globally or per enemy and read their live positions, hide, retext or recolor damage hit labels per hit or globally, and DamageNumberSnapshot.ScreenPosition/AgeSeconds no longer stay 0.",
           "area": "api",
           "kind": "new",
           "gamePending": true

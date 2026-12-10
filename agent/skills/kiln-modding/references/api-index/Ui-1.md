@@ -113,7 +113,7 @@ enum: Right, Left, Bottom
 - `Station { get; init; } -> EntityId` `0.2.7` — On a factory screen, the station's entity: the entity the game's screen is about (play data +0x2c50).
 - `Workshop { get; init; } -> uint` — keen::WorkshopId of the menu (the station's kind, e.g. the Workbench 0x4da88f73; 0 = the player's own crafting).
 
-## DamageLabel `upcoming` — Floating hit-modifier label drawn alongside a damage number or above a target's health bar.
+## DamageLabel `0.2.53` — Floating hit-modifier label drawn alongside a damage number or above a target's health bar.
 enum: Critical, Effective, Backstab, SkillShot, Resisted
 
 ## DamageNumberEvent `0.2.51` — One floating damage number (or health resource-change number) about to be laid out and drawn on this client (`DamageNumbers.Subscribe`).
@@ -125,14 +125,14 @@ enum: Critical, Effective, Backstab, SkillShot, Resisted
 - `DisplayName { get; } -> string` — The current text (or formatted `DamageNumberEvent.Amount` if empty); never null.
 - `Flags { get; } -> HitFlags` — Hit flags (`keen::ecs::HitEventFlags`).
 - `GameInstanceId { get; } -> ulong` — The game's monotonic hit-number identifier, or 0 when `DamageNumberEvent.IsResourceChange` is true.
-- `GetLabelColor(DamageLabel label) -> Color?` `upcoming` — Gets the custom colour set for `label` on this hit, or `null` if unchanged.
-- `GetLabelText(DamageLabel label) -> string?` `upcoming` — Gets the replacement text set for `label` on this hit, or `null` if the game's default text is used.
+- `GetLabelColor(DamageLabel label) -> Color?` `0.2.53` — Gets the custom colour set for `label` on this hit, or `null` if unchanged.
+- `GetLabelText(DamageLabel label) -> string?` `0.2.53` — Gets the replacement text set for `label` on this hit, or `null` if the game's default text is used.
 - `HasDamageType(DamageType type) -> bool` — Whether `type` is set in `DamageNumberEvent.DamageTypes`.
-- `HasLabel(DamageLabel label) -> bool` `upcoming` — Whether `DamageNumberEvent.Flags` enables the given hit-modifier `label`.
+- `HasLabel(DamageLabel label) -> bool` `0.2.53` — Whether `DamageNumberEvent.Flags` enables the given hit-modifier `label`.
 - `HealthChange { get; } -> int` — Signed health delta from the game's hit event (negative for damage, positive for healing).
 - `Hide { get; set; } -> bool` — Set to `true` to suppress drawing the game's floating damage number itself; use `DamageNumberEvent.HideLabels` or...
-- `HideLabel(DamageLabel label, bool hide = true) -> void` `upcoming` — Hides or shows a specific hit-modifier `label` for this hit.
-- `HideLabels { get; set; } -> bool` `upcoming` — Set to `true` to suppress all floating hit-modifier labels (`DamageLabel`) for this hit without altering the damage...
+- `HideLabel(DamageLabel label, bool hide = true) -> void` `0.2.53` — Hides or shows a specific hit-modifier `label` for this hit.
+- `HideLabels { get; set; } -> bool` `0.2.53` — Set to `true` to suppress all floating hit-modifier labels (`DamageLabel`) for this hit without altering the damage...
 - `Id { get; } -> ulong` — Stable per-number identifier across frames of this number's lifetime (never 0).
 - `ImpactId { get; } -> uint` — The engine's `keen::impact::ImpactId` (0 when unknown or resource change).
 - `IsBackstab { get; } -> bool` — Whether `DamageNumberEvent.Flags` includes `HitFlags.Backstab`.
@@ -142,17 +142,17 @@ enum: Critical, Effective, Backstab, SkillShot, Resisted
 - `IsImmune { get; } -> bool` — True on the game's Immune / Ineffective draw path.
 - `IsIneffective { get; } -> bool` — Whether `DamageNumberEvent.Flags` includes `HitFlags.Ineffective`.
 - `IsKillingBlow { get; } -> bool` — Whether `DamageNumberEvent.Flags` includes `HitFlags.KillingBlow`.
-- `IsLabelHidden(DamageLabel label) -> bool` `upcoming` — Whether a handler has hidden `label` on this hit.
+- `IsLabelHidden(DamageLabel label) -> bool` `0.2.53` — Whether a handler has hidden `label` on this hit.
 - `IsParried { get; } -> bool` — Whether `DamageNumberEvent.Flags` includes `HitFlags.Parried`.
-- `IsResisted { get; } -> bool` `upcoming` — Whether `DamageNumberEvent.Flags` includes `HitFlags.Resistance`.
+- `IsResisted { get; } -> bool` `0.2.53` — Whether `DamageNumberEvent.Flags` includes `HitFlags.Resistance`.
 - `IsResourceChange { get; } -> bool` — True when this number came from a passive `ResourceChangeEvent` rather than a `HitEvent`.
-- `IsSkillShot { get; } -> bool` `upcoming` — Whether `DamageNumberEvent.Flags` includes `HitFlags.SkillShot`.
+- `IsSkillShot { get; } -> bool` `0.2.53` — Whether `DamageNumberEvent.Flags` includes `HitFlags.SkillShot`.
 - `IsWeakspot { get; } -> bool` — Whether `DamageNumberEvent.Flags` includes `HitFlags.Weakspot`.
 - `OriginalText { get; } -> string` — Text formatted by the game before any handler edited it (for example `"142"` or `"Immune"`).
 - `Part { get; } -> EntityId` — Entity hit directly (weakspot or body part; equals `DamageNumberEvent.Target` otherwise).
 - `Reaction { get; } -> HitReaction` — Hit reaction strength from the hit event.
-- `SetLabelColor(DamageLabel label, Color? color) -> void` `upcoming` — Overrides the RGBA colour of `label` for this hit (`null` keeps the game's colour).
-- `SetLabelText(DamageLabel label, string? text) -> void` `upcoming` — Replaces the text of `label` for this hit (at most 128 UTF-8 bytes, no NUL).
+- `SetLabelColor(DamageLabel label, Color? color) -> void` `0.2.53` — Overrides the RGBA colour of `label` for this hit (`null` keeps the game's colour).
+- `SetLabelText(DamageLabel label, string? text) -> void` `0.2.53` — Replaces the text of `label` for this hit (at most 128 UTF-8 bytes, no NUL).
 - `Source { get; } -> EntityId` — Direct source entity: weapon, projectile, spell or attacker.
 - `Target { get; } -> EntityId` — Root target entity whose health changed (or hit target when no root target exists).
 - `Text { get; set; } -> string` — Text to display (starts as `DamageNumberEvent.OriginalText`; at most 128 UTF-8 bytes, no NUL).
@@ -192,10 +192,10 @@ enum: Critical, Effective, Backstab, SkillShot, Resisted
 ## DockSide `0.2.23` — Which side of the other window a docked window sits on (`UiWindow.DockTo`).
 enum: Left, Right, Top, Bottom
 
-## EnemyBarKind `upcoming` — Category recorded by the game client on a cached overhead entity health widget.
+## EnemyBarKind `0.2.53` — Category recorded by the game client on a cached overhead entity health widget.
 enum: Friendly, Hostile, Boss, Neutral, Pacified, Tamed, Wildlife
 
-## EnemyBarSnapshot `upcoming` — Read-only double-buffered snapshot of one enemy's overhead widget during the most recent UI frame, captured before any mod hide override skips drawing so mods can...
+## EnemyBarSnapshot `0.2.53` — Read-only double-buffered snapshot of one enemy's overhead widget during the most recent UI frame, captured before any mod hide override skips drawing so mods can...
 - `Alpha { get; } -> float` — Computed widget opacity in `0..1` before mod suppression.
 - `CanvasPosition { get; } -> Vector2` — Anchor position in the game's UI canvas coordinate space.
 - `DisplayName { get; } -> string` — Readable summary for tools and logs.

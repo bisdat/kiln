@@ -159,6 +159,7 @@ public:
     // swallow key releases; native game input needs those to avoid stuck keys.
     // `scan`: the press's scan code (0: none), for a log panel binding on a punctuation key's place (key_names.h).
     bool key(uint32_t vk, uint32_t mods, bool down, uint32_t scan = 0) {
+        // kiln-game-value: not a game value: Win32 virtual-key codes (VK_XBUTTON1, VK_UP, ...)
         constexpr uint32_t kXButton1 = 0x05, kUp = 0x26, kDown = 0x28, kTab = 0x09, kEscape = 0x1b;
         constexpr uint32_t kReturn = 0x0d, kBack = 0x08, kCtrl = 1, kShift = 2, kAlt = 4;
         const auto binding = log_binding_.load(std::memory_order_acquire);
@@ -504,6 +505,7 @@ private:
     // A key press while the panel is open, or the press of its binding: always taken (but Alt's system shortcuts), each
     // once per press (raw and legacy keydowns, auto-repeat), Enter's and Esc's WM_CHAR with it.
     bool log_press(uint32_t vk, uint32_t mods, uint32_t scan, LogBinding binding) {
+        // kiln-game-value: not a game value: Win32 virtual-key codes (VK_XBUTTON1, VK_UP, ...)
         constexpr uint32_t kXButton1 = 0x05, kUp = 0x26, kDown = 0x28, kTab = 0x09, kEscape = 0x1b, kReturn = 0x0d, kBack = 0x08,
                            kPageUp = 0x21, kPageDown = 0x22, kCtrl = 1, kShift = 2, kAlt = 4;
         const bool open = log_open();

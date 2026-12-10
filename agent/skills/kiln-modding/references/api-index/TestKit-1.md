@@ -153,7 +153,7 @@ enum: Apply, Update, End
 - `WeaponCategory { get; init; } -> uint` — Engine `WeaponCategoryId`.
 - `WorldPosition { get; init; } -> WorldPosition` — World hit position in metres.
 
-## TestKit.FakeDrawnDamageLabel `upcoming` — Outcome recorded for one hit-modifier label on a drawn hit in `FakeDrawnDamageNumber.Labels`.
+## TestKit.FakeDrawnDamageLabel `0.2.53` — Outcome recorded for one hit-modifier label on a drawn hit in `FakeDrawnDamageNumber.Labels`.
 - `FakeDrawnDamageLabel(DamageLabel Label, bool Visible, string Text, Color? Color)`
 - `Color { get; init; } -> Color?` — Custom label colour, or `null` to use the game's colour.
 - `Label { get; init; } -> DamageLabel` — Which hit-modifier label slot was active.
@@ -169,13 +169,13 @@ enum: Apply, Update, End
 - `Hidden { get; init; } -> bool` — Whether drawing was suppressed (globally or per hit).
 - `Id { get; init; } -> ulong` — Stable per-number identifier.
 - `IsImmune { get; init; } -> bool` — True on the Immune / Ineffective draw path.
-- `Labels { get; init; } -> IReadOnlyDictionary<DamageLabel, TestKit.FakeDrawnDamageLabel>` `upcoming` — Per-label outcomes for the hit-modifier flags active on this hit.
-- `LabelsHidden { get; init; } -> bool` `upcoming` — True when all hit-modifier labels were suppressed for this hit (globally via `DamageNumbers.LabelsHidden` or per hit...
+- `Labels { get; init; } -> IReadOnlyDictionary<DamageLabel, TestKit.FakeDrawnDamageLabel>` `0.2.53` — Per-label outcomes for the hit-modifier flags active on this hit.
+- `LabelsHidden { get; init; } -> bool` `0.2.53` — True when all hit-modifier labels were suppressed for this hit (globally via `DamageNumbers.LabelsHidden` or per hit...
 - `Scale { get; init; } -> float` — Animation scale multiplier.
 - `ScreenPosition { get; init; } -> Vector2` — Screen position in swapchain pixels.
 - `Text { get; init; } -> string` — Displayed text (custom text if edited by a handler, otherwise original text).
 
-## TestKit.FakeDrawnEnemyBar `upcoming` — Outcome recorded for one overhead widget evaluated by `HarnessUiEnemyBars.Frame`.
+## TestKit.FakeDrawnEnemyBar `0.2.53` — Outcome recorded for one overhead widget evaluated by `HarnessUiEnemyBars.Frame`.
 - `FakeDrawnEnemyBar(EntityId Entity, EnemyBarKind Kind, int Health, int MaxHealth, int Level, Vector2 ScreenPosition, Vector2 CanvasPosition, float Alpha, float Scale, bool Hidden, bool HiddenByMod, bool HiddenByGame, bool IsHostile, bool IsClamped)`
 - `Alpha { get; init; } -> float` — Computed widget alpha in `[0, 1]`.
 - `CanvasPosition { get; init; } -> Vector2` — Canvas anchor coordinates in game UI units.
@@ -198,7 +198,7 @@ enum: Apply, Update, End
 - `Native { get; init; } -> string` — The native's node name (`"applyDamage"`) or "0x" and its hash.
 - `Site { get; init; } -> uint` — The ECALL's call-site id.
 
-## TestKit.FakeEnemyBar `upcoming` — One simulated enemy overhead widget fed into `HarnessUiEnemyBars.Frame`.
+## TestKit.FakeEnemyBar `0.2.53` — One simulated enemy overhead widget fed into `HarnessUiEnemyBars.Frame`.
 - `Alpha { get; init; } -> float` — Widget alpha in `[0, 1]`.
 - `CanvasPosition { get; init; } -> Vector2` — Canvas position in UI units.
 - `Entity { get; init; } -> EntityId` — Entity id displayed by the overhead bar.
