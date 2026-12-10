@@ -95,9 +95,13 @@ bool call_permissions(uintptr_t, uint32_t id, uintptr_t infos, uint8_t* out) {
     return static_cast<bool>(
         gf::ui::entityCheckPermissions::call(gf_api, 0, out, id, reinterpret_cast<const void*>(infos)));
 }
-bool call_guid_to_seq(uintptr_t, uintptr_t guid, uint32_t* out) {
+bool call_guid_to_seq(uintptr_t fn, uintptr_t guid, uint32_t* out) {
     const KilnGateFunctionsApi* gf_api = gate::game_functions::table();
-    if (!gf_api) return false;
+    if (!gf_api || !fn) return false;
+    // `fn` is ui/EntityCheckGuidToSeq (whole-body pattern, checked against the game's own call at install); the catalog's
+    // items.guidToItemId is items/GuidToItemId (a 12-byte prefix pattern). Equal on every recorded build; on a build where
+    // they differ the check refuses instead of calling a function it did not verify.
+    if (gf::items::guidToItemId::address(gf_api) != fn) return false;
     const auto r = gf::items::guidToItemId::call(gf_api, 0, reinterpret_cast<const void*>(guid));
     if (!r) return false;
     *out = r.value;

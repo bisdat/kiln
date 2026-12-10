@@ -170,6 +170,7 @@ void* g_fake_app_ptr = g_fake_app;
 std::string g_build_sha = "build-1";
 std::string g_kiln_ver = "0.2.0-dev.32.29";
 bool g_feature_on = true;
+bool g_chest_buttons_on = true;  // ui.chest.buttons: the capability of ui.chestWindow's entry (ui_native_chest)
 std::map<std::string, uintptr_t> g_syms;
 std::map<std::string, int64_t> g_consts;
 
@@ -244,6 +245,7 @@ void rebuild_gf() {
     };
     env.feature_on = [](void*, std::string_view name) -> bool {
         if (name == "ui.backpack_scroll") return g_feature_on;
+        if (name == "ui.chest.buttons") return g_chest_buttons_on;
         return true;
     };
     env.owner_alive = [](void*, KilnOwner) -> bool { return true; };
@@ -414,6 +416,7 @@ void reset_all() {
     g_test_env_switch = -1;
     g_test_json_opt = true;
     g_feature_on = true;
+    g_chest_buttons_on = true;
     g_build_sha = "build-1";
     g_kiln_ver = "0.2.0-dev.32.29";
     init_symbols_and_constants();
@@ -653,6 +656,20 @@ int main() {
     CHECK(backpack_scroll_install());
     CHECK(g_gf_installs == 14 && g_gf_all_checked);
     CHECK(g_last_cap_state == KILN_CAP_AVAILABLE);
+
+    // The two chest collect taps sit on ui.chestWindow, whose entry capability is ui.chest.buttons (the chest buttons
+    // service). The taps carry their own ui.backpack_scroll capability, so a hold on chest buttons leaves them on, as the
+    // base's separate raw hooks were.
+    reset_all();
+    g_chest_buttons_on = false;
+    {
+        namespace gf = kiln::gate::functions;
+        CHECK(backpack_scroll_install());
+        CHECK(g_gf_installs == 14 && g_gf_all_checked);
+        CHECK(g_last_cap_state == KILN_CAP_AVAILABLE);
+        CHECK(tap_sub_count(gf::ui::chestWindow::kStableId, gf::ui::chestWindow::tap_factoryCollectSlots::kTapIndex) == 1);
+        CHECK(tap_sub_count(gf::ui::chestWindow::kStableId, gf::ui::chestWindow::tap_storageCollectSlots::kTapIndex) == 1);
+    }
 
     // Feature missing / layout check / overlapping hook distance / missing state dir refuse cleanly.
     reset_all();
