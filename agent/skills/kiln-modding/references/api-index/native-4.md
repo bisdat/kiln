@@ -387,7 +387,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_villager_guard.h `KilnVillagerGuardApi.status` @32 `0.2.30` — any thread.
 
 ## services/kiln_visuals.h — service `kiln.visuals`
-### KilnVisualsApi — 64 bytes
+### KilnVisualsApi — 88 bytes
 - kiln_visuals.h `KilnVisualsApi.set` @8 `0.2.51`
 - kiln_visuals.h `KilnVisualsApi.set_batch` @16 `0.2.51`
 - kiln_visuals.h `KilnVisualsApi.clear_slot` @24 `0.2.51`
@@ -395,6 +395,9 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_visuals.h `KilnVisualsApi.clear_owner` @40 `0.2.51`
 - kiln_visuals.h `KilnVisualsApi.get_effective` @48 `0.2.51`
 - kiln_visuals.h `KilnVisualsApi.status` @56 `0.2.51`
+- kiln_visuals.h `KilnVisualsApi.set_ex` @64 `upcoming` — v2, since 0.2.0-dev.32.35 (check header.size >= offsetof(KilnVisualsApi, get_effective_ex) +...
+- kiln_visuals.h `KilnVisualsApi.set_batch_ex` @72 `upcoming`
+- kiln_visuals.h `KilnVisualsApi.get_effective_ex` @80 `upcoming`
 
 ## services/kiln_window_clock.h — service `kiln.window_clock`
 ### KilnWindowClockApiV1 — 16 bytes

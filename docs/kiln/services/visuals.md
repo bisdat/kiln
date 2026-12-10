@@ -1,12 +1,12 @@
 # kiln.visuals / Kiln.Visuals: equipment and glider visual overrides
 
-Since 0.2.0-dev.32.30. `Kiln.Visuals` (`<KilnServices>Visuals</KilnServices>`) lets server and client mods override the visual appearance of an entity's five armour slots (`Head`, `UpperBody`, `Arms`, `LowerBody`, `Feet`), `Shield`, `MainHand`, and `Glider` without altering real equipped items, armour ratings, perks, gems, damage, hitboxes, durability, or glider flight physics.
+Since 0.2.0-dev.32.30. `Kiln.Visuals` (`<KilnServices>Visuals</KilnServices>`) lets server and client mods override the visual appearance of an entity's five armour slots (`Head`, `UpperBody`, `Arms`, `LowerBody`, `Feet`), `Shield`, `MainHand`, and `Glider` without altering real equipped items, armour ratings, perks, gems, damage, hitboxes, durability, or glider flight physics. Since 0.2.0-dev.32.35 they can also give a slot or an item its own three tint colours ([Colours](#colours-since-020-dev3235)).
 
 | Part | Where | What |
 |---|---|---|
-| `kiln.visuals` v1 | `native/core/abi/services/kiln_visuals.h`, `native/services/visuals/` (`kiln-visuals.dll`) | Lock-free RCU snapshot store, `ResolveEquipmentVisuals` detour (armour/shield/main-hand substitution, dye control, mask recomputation, shield/main-hand hide via `hideMask` bits), `kiln_visuals_entities` server ECS program (replicated held weapon/shield visual entities for villagers and NPCs without `Equipment` + `PlayerState`), `ResolveSpawnEntityRequest` mid-hook (glider `placedEntity` substitution), owner-revocation cleanup |
-| `Kiln.Visuals` | `managed/services/Kiln.Visuals/` | `VisualSlot`, `VisualOverrideFlags`, `VisualOverride`, `Visuals` static API, server priority resolution, `EffectiveChanged`, client local preview tracking, and internal `kiln:visuals` v1 replication |
-| `Kiln.TestKit` | `managed/Kiln.TestKit/Fakes/Visuals/` | Recording fake of `kiln.visuals` v1 (`KilnHarness.Visuals`) for offline `dotnet test` mod suites |
+| `kiln.visuals` v2 | `native/core/abi/services/kiln_visuals.h`, `native/services/visuals/` (`kiln-visuals.dll`) | Lock-free RCU snapshot store, `ResolveEquipmentVisuals` detour (armour/shield/main-hand substitution, dye control, tint colours through Kiln-owned dye copies, mask recomputation, shield/main-hand hide via `hideMask` bits), `kiln_visuals_entities` server ECS program (replicated held weapon/shield visual entities for villagers and NPCs without `Equipment` + `PlayerState`), `ResolveSpawnEntityRequest` mid-hook (glider `placedEntity` substitution), owner-revocation cleanup. v2 (0.2.0-dev.32.35) appends `set_ex`, `set_batch_ex` and `get_effective_ex` (colours), `KILN_VISUAL_KEEP` and the `COLORS` and `BASE_LAYER` flags to the v1 table |
+| `Kiln.Visuals` | `managed/services/Kiln.Visuals/` | `VisualSlot`, `VisualOverrideFlags`, `VisualOverride`, `VisualColors`, `Visuals` static API, server priority resolution, `EffectiveChanged`, client local preview tracking, per-item colours, and internal `kiln:visuals` (v1) and `kiln:visuals2` (with colours) replication |
+| `Kiln.TestKit` | `managed/Kiln.TestKit/Fakes/Visuals/` | Recording fake of `kiln.visuals` v2 (`KilnHarness.Visuals`, colours included) for offline `dotnet test` mod suites |
 | Lab test mod | `mods/tests/visuals-test/` (with companion `Peer/`) | Dedicated/hosted lab verification for weapons, shields, shield hide stance preservation, gliders, two-mod priority, and cleanup |
 
 ## Server-authoritative overrides
@@ -71,11 +71,180 @@ if (Visuals.Available)
 - Local preview overrides carry `KILN_VISUAL_FLAG_LOCAL_PREVIEW` and always win locally over synced server overrides on this client, regardless of priority.
 - Local preview entries are never sent to the server and never visible to remote players.
 - Local preview entries are cleared automatically when the mod unloads, when disconnecting from the server, or when changing client worlds.
-- Because `local_player_ui_render_setup` calls `ResolveEquipmentVisuals`, `UiCharacterPreview` automatically reflects both synced armour overrides and local try-on previews.
+- Because `local_player_ui_render_setup` calls `ResolveEquipmentVisuals`, `UiCharacterPreview` automatically reflects both synced armour overrides and local try-on previews. Tint colours are the exception: the preview shows the slot's dye, not the colours ([Colours](#what-is-not-coloured)).
+- A try-on can carry colours: `Visuals.SetLocalPreview(VisualOverride.Recolor(VisualSlot.UpperBody, colors))` (needs `Visuals.ColorsAvailable`).
 
-## Replication (`kiln:visuals` v1)
+## Colours (since 0.2.0-dev.32.35)
 
-- Opened automatically at startup by `VisualsStartup` as `Network.Channel("kiln:visuals", "1", required: false)`.
+Every armour piece, shield and weapon is drawn with three tint colours, the colour combination its dye gives it. A slot
+or an item can now have its own three colours instead. `VisualColors` holds them (`Color0`, `Color1`, `Color2`, each a
+`Kiln.Color`; `VisualColors.All(color)` gives one colour to all three).
+
+```csharp
+var teal = new VisualColors(new Color(16, 128, 144), new Color(32, 48, 64), new Color(230, 220, 200));
+
+if (Visuals.Available && Visuals.ColorsAvailable)
+{
+    // per slot, by a mod, with priority like any override: keep the worn piece, change its colours
+    Visuals.Set(player, VisualOverride.Recolor(VisualSlot.UpperBody, teal, priority: 5));
+    // or swap the piece and colour it in one override
+    Visuals.Set(player, VisualOverride.Show(VisualSlot.Head, hoodItem) with { Colors = teal });
+}
+
+// per item: the colours stay with this cloak, whoever wears it
+if (Visuals.ColorsAvailable && Capabilities.Is("saves.instance_data") && Capabilities.Is("items.instances"))
+{
+    var cloak = Items.Equipped(player, EquipmentSlot.ArmourUpperBody);
+    if (!cloak.IsNone)
+    {
+        Visuals.SetItemColors(cloak, teal);
+        VisualColors? kept = Visuals.ItemColors(cloak);   // teal
+        Visuals.ClearItemColors(cloak);                   // back to the cloak's dye
+    }
+}
+```
+
+### Per slot and per item
+
+| | Per slot (`VisualOverride.Colors`, `VisualOverride.Recolor`) | Per item (`Visuals.SetItemColors`) |
+|---|---|---|
+| Belongs to | the mod that set it, on one entity's slot | the item |
+| Lasts | until the mod clears it, the entity leaves or despawns, or the mod unloads (like every override) | until `ClearItemColors` or the item is destroyed; through moves between players and chests, saves and restarts |
+| Slots | `Head`..`Feet`, `Shield`, `MainHand` (not `Glider`: no colours) | the item's slot while it is the piece drawn there: the vanity piece, else the armour piece; the shield; the held item |
+| Entities | players, and villagers and NPCs whose armour the game draws (`RenderEquipment`) | players |
+| Where | server (`Set`), or one client (`SetLocalPreview`) | server (the host when hosting) |
+
+- `Recolor` keeps the piece the player wears in that slot (vanity over armour, as the game draws it) and changes only its
+  colours (native `KILN_VISUAL_KEEP` with `KILN_VISUAL_FLAG_COLORS`). It is an override like the others: when it wins, the
+  worn piece shows, not a lower override's swap. It can carry a dye too (`with { Dye = dye }`).
+  `Show(...) with { Colors = ... }` swaps the piece and colours it.
+- `Colors` on a `Hide` or on the `Glider` slot throws `ArgumentException`. Colours need `Visuals.ColorsAvailable`
+  (`visuals.colors`); without it `Set` and `SetLocalPreview` throw `KilnUnavailableException` for an entry with colours,
+  and overrides without colours work as before.
+- `Visuals.Effective(entity, slot)` returns the winning override with its `Colors` (null when it has none).
+- Per-item colours are Kiln's own instance data: owner `kiln:visuals`, key `colors` (the three colours as `Color.Rgba`),
+  in the same bundles as every mod's item data (`instances/kiln:visuals`, `character-instances/<character>/kiln:visuals`),
+  kept, matched, parked and dropped by the [instance data](saves.md) rules. `InstanceDataChangedEvent` and the restore
+  and loss events name the owner `kiln:visuals` like a mod; a mod that watches every owner sees them.
+- On the server tick Kiln finds what each player's slots draw and gives the slots whose item has colours an entry of its
+  own (owner `kiln.visuals.items`): right after a change, and every 30 steps for equipment changes, joins and loads. A
+  player who swaps a coloured piece in sees its colours within about a second.
+
+### Precedence
+
+From the top:
+
+1. a local try-on on that client (`SetLocalPreview`, with or without colours);
+2. any mod's override of the slot (`Set`: `Show`, `Hide`, `Recolor`), by priority, then owner id: whatever its priority,
+   it wins over item colours;
+3. the item's colours (`SetItemColors`);
+4. the game: the worn piece with its dye.
+
+Clearing a layer shows the next. Kiln's item-colour entries use the native base layer
+(`KILN_VISUAL_FLAG_BASE_LAYER`), which every entry without it beats.
+
+### Kiln clients only
+
+- Colours draw on Kiln clients with this kiln.visuals (`visuals.colors` on). Players without Kiln, and Kiln clients from
+  before 0.2.0-dev.32.35, see the worn piece in its dye: the server sends colours on `kiln:visuals2` only, and gives
+  older Kiln clients (`kiln:visuals` only) the same overrides without them (a `Recolor` entry is left out, a swap with
+  colours arrives as the plain swap).
+- Nothing about the item changes in the game: the colours are not saved in the game's world or character file, not seen
+  by the game's own sync, and gone with the mod or Kiln. Per-item colours come back whenever Kiln runs with the saves.
+
+### What is not coloured
+
+- **Trim without a tint mask stays unchanged.** The colours replace the three tint colours of the piece's colour
+  combination, so only the parts of its texture that take tint colours change. Gold trim or metal that the artists did
+  not put in a tint channel keeps its own colour, whatever the colours are; which parts take which colour depends on the
+  piece.
+- **The game's previews show the dye.** The equipment screen's character and `UiCharacterPreview` look the slot's dye
+  up again by its id, so they show the dye, not Kiln's colours (docs/re/building.md 3.2.1). The character in the world is
+  coloured, try-ons included.
+- Gliders have no colours.
+- **The held weapon and the shield: not confirmed.** The game draws them as their own entities, spawned from the item's
+  `visualEntity`; that spawn never reads the slot's dye pointer (docs/re/building.md 3.2.1), and whether their colours
+  come from the slot's `RenderEquipment.colors` has not been seen in a game yet. Kiln takes and syncs colour entries
+  for `Shield` and `MainHand`; if they do not show, they cost nothing. Villagers' held items (spawned by
+  `kiln_visuals_entities`) are not coloured.
+
+### How it works (native)
+
+`ResolveEquipmentVisuals` fills each slot with its item, its dye id and a pointer to the dye's `ItemInfo`. The renderer
+reads that dye pointer for the slot's three colours only, within the frame (docs/re/building.md 3.2.1). For a slot with
+colours kiln.visuals hands it a Kiln-owned copy of the dye's `ItemInfo` (of the item's own when it has no dye) with the
+colours and `isSet` written at the offsets the game's type data gives (`ItemInfo.itemColorCombinationSetup`). The dye id
+stays, so everything that looks the dye up by id still finds the real dye. Copies are shared by every slot with the same
+colours, freed 5 seconds after their last use, and at most 4096 live at once; past that a slot keeps its dye's colours
+until copies free up. With the colour fields missing from the type data `visuals.colors` is off and colour entries
+draw as their plain override.
+
+### Example: a window with three pickers recolouring the chest piece
+
+A client window with three [colour pickers](../ui.md#a-colour-picker-since-020-dev3235): the player sees the colours
+on their own character while dragging (a try-on), and "Keep" asks the mod's server side to keep them on the chest piece.
+The mod decides who may do it and what it costs; Kiln does not.
+
+```csharp
+public sealed record KeepChestColors(uint C0, uint C1, uint C2) : INetMessage<KeepChestColors>
+{
+    public void Encode(NetWriter w) => w.UInt32(C0).UInt32(C1).UInt32(C2);
+    public static KeepChestColors Decode(ref NetReader r) => new(r.UInt32(), r.UInt32(), r.UInt32());
+}
+
+public sealed class Wardrobe : Mod
+{
+    private NetChannel _net = null!;
+    private Color _c0 = new(176, 32, 32), _c1 = new(40, 40, 40), _c2 = new(212, 175, 55);
+
+    public override void OnLoad()
+    {
+        _net = Network.Channel("wardrobe:main", "1").Register<KeepChestColors>((m, ctx) =>
+        {
+            // server, tick thread: the mod's own rules go here
+            if (!Visuals.ColorsAvailable || !Capabilities.Is("items.instances") || !Capabilities.Is("saves.instance_data")) return;
+            var chest = Items.Equipped(ctx.Player, EquipmentSlot.ArmourUpperBody);
+            if (!chest.IsNone)
+                Visuals.SetItemColors(chest, new VisualColors(Color.FromRgba(m.C0), Color.FromRgba(m.C1), Color.FromRgba(m.C2)));
+        }, NetDirection.ToServer);
+
+        Ui.Window("Chest colours", ui =>
+        {
+            if (!Visuals.Available || !Visuals.ColorsAvailable)
+            {
+                ui.TextDisabled("Colours need Kiln 0.2.0-dev.32.35 or later");
+                return;
+            }
+            var changed = false;
+            ui.Text("Main");   changed |= ui.ColorPicker("c0", ref _c0, size: 140 * ui.Scale);
+            ui.Text("Second"); changed |= ui.ColorPicker("c1", ref _c1, size: 140 * ui.Scale);
+            ui.Text("Trim");   changed |= ui.ColorPicker("c2", ref _c2, size: 140 * ui.Scale);
+            if (changed) Visuals.SetLocalPreview(VisualOverride.Recolor(VisualSlot.UpperBody, new VisualColors(_c0, _c1, _c2)));
+            if (ui.Button("Keep")) _net.SendToServer(new KeepChestColors(_c0.Rgba, _c1.Rgba, _c2.Rgba));
+            ui.SameLine();
+            if (ui.Button("Back")) Visuals.ClearLocalPreview(VisualSlot.UpperBody);
+        }, new UiWindowOptions { Width = 360, Height = 640, StartOpen = false });
+    }
+}
+```
+
+The try-on shows only on this client; once the server keeps the colours, every Kiln client sees them, and they stay
+with the chest piece through trades and restarts. (The third picker is named "Trim": on pieces whose trim takes a tint
+colour. See [What is not coloured](#what-is-not-coloured).)
+
+### No policy
+
+Kiln gives the mechanism only: no cost, no limit on how many items or players have colours, no allowed palette, and no
+rule about who may colour what. A mod that wants a dye cost, an unlock or a palette builds it on top.
+
+## Replication (`kiln:visuals` v1, `kiln:visuals2`)
+
+- Opened automatically at startup by `VisualsStartup` as `Network.Channel("kiln:visuals", "1", required: false)`, and
+  since 0.2.0-dev.32.35 `Network.Channel("kiln:visuals2", "1", required: false)` beside it.
+- A peer with `kiln:visuals2` gets every frame in format 2 (format 1 with `KEEP` entries and 12 colour bytes after each
+  entry that has `COLORS`) on that channel only. A peer with only `kiln:visuals` (Kiln before 0.2.0-dev.32.35) gets format
+  1 frames: `KEEP` entries become "no override", colours are dropped. Each channel's decoder takes only its own format.
+- A client whose kiln.visuals has no v2 table (a mismatched native core) applies format 2 frames without the colours.
 - When a Kiln client becomes ready, the server pushes a compact binary full snapshot (chunked when large; a static 4-byte reset frame when empty).
 - Subsequent winning changes broadcast compact binary deltas (or `ClearEntity` when an entity has no active overrides left).
 - In hosted single-player or co-op games (`Client.IsHosting`), the host client shares the same native `kiln.visuals` table as the server and is skipped during broadcasts so sync entries are never duplicated.
@@ -86,7 +255,8 @@ if (Visuals.Available)
 
 | Row | Constant | Scope | Meaning |
 |---|---|---|---|
-| `kiln.visuals` | (service table) | Client and server | `kiln-visuals.dll` v1 table is loaded |
+| `kiln.visuals` | (service table) | Client and server | `kiln-visuals.dll` table is loaded (v1; v2 with colours since 0.2.0-dev.32.35) |
 | `visuals.equipment` | `Visuals.EquipmentCapability` | Client and server | `ResolveEquipmentVisuals` hook active (`Visuals.Available`) |
 | `visuals.glider` | `Visuals.GliderCapability` | Client and server | `ResolveSpawnEntityRequest` glider mid-hook active (`Visuals.GliderAvailable`) |
 | `visuals.sync` | `Visuals.SyncCapability` | Client and server | `kiln:visuals` v1 synchronization available (`kiln.visuals` and `kiln.net`) |
+| `visuals.colors` | `Visuals.ColorsCapability` | Client and server | Since 0.2.0-dev.32.35: kiln.visuals v2 with its equipment hook in and `ItemInfo`'s colour fields found in the type data (`Visuals.ColorsAvailable`). Lowered when the managed side finds no v2 table. Per-item colours also need `saves.instance_data` |

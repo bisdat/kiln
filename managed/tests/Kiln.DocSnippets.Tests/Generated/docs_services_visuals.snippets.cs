@@ -86,3 +86,88 @@ if (Visuals.Available)
         }
     }
 }
+
+namespace DocSnippets.docs_services_visuals_4
+{
+    using static DocSnippets.docs_services_visuals_4.Stubs;
+    internal static class Stubs
+    {
+        public static EntityId player => default!;
+        public static ItemId hoodItem => default!;
+    }
+    public sealed partial class Snippet : Mod
+    {
+        public async Task Run()
+        {
+#line 84 "docs/kiln/services/visuals.md"
+var teal = new VisualColors(new Color(16, 128, 144), new Color(32, 48, 64), new Color(230, 220, 200));
+
+if (Visuals.Available && Visuals.ColorsAvailable)
+{
+    // per slot, by a mod, with priority like any override: keep the worn piece, change its colours
+    Visuals.Set(player, VisualOverride.Recolor(VisualSlot.UpperBody, teal, priority: 5));
+    // or swap the piece and colour it in one override
+    Visuals.Set(player, VisualOverride.Show(VisualSlot.Head, hoodItem) with { Colors = teal });
+}
+
+// per item: the colours stay with this cloak, whoever wears it
+if (Visuals.ColorsAvailable && Capabilities.Is("saves.instance_data") && Capabilities.Is("items.instances"))
+{
+    var cloak = Items.Equipped(player, EquipmentSlot.ArmourUpperBody);
+    if (!cloak.IsNone)
+    {
+        Visuals.SetItemColors(cloak, teal);
+        VisualColors? kept = Visuals.ItemColors(cloak);   // teal
+        Visuals.ClearItemColors(cloak);                   // back to the cloak's dye
+    }
+}
+#line default
+        }
+    }
+}
+
+namespace DocSnippets.docs_services_visuals_5
+{
+#line 189 "docs/kiln/services/visuals.md"
+public sealed record KeepChestColors(uint C0, uint C1, uint C2) : INetMessage<KeepChestColors>
+{
+    public void Encode(NetWriter w) => w.UInt32(C0).UInt32(C1).UInt32(C2);
+    public static KeepChestColors Decode(ref NetReader r) => new(r.UInt32(), r.UInt32(), r.UInt32());
+}
+
+public sealed class Wardrobe : Mod
+{
+    private NetChannel _net = null!;
+    private Color _c0 = new(176, 32, 32), _c1 = new(40, 40, 40), _c2 = new(212, 175, 55);
+
+    public override void OnLoad()
+    {
+        _net = Network.Channel("wardrobe:main", "1").Register<KeepChestColors>((m, ctx) =>
+        {
+            // server, tick thread: the mod's own rules go here
+            if (!Visuals.ColorsAvailable || !Capabilities.Is("items.instances") || !Capabilities.Is("saves.instance_data")) return;
+            var chest = Items.Equipped(ctx.Player, EquipmentSlot.ArmourUpperBody);
+            if (!chest.IsNone)
+                Visuals.SetItemColors(chest, new VisualColors(Color.FromRgba(m.C0), Color.FromRgba(m.C1), Color.FromRgba(m.C2)));
+        }, NetDirection.ToServer);
+
+        Ui.Window("Chest colours", ui =>
+        {
+            if (!Visuals.Available || !Visuals.ColorsAvailable)
+            {
+                ui.TextDisabled("Colours need Kiln 0.2.0-dev.32.35 or later");
+                return;
+            }
+            var changed = false;
+            ui.Text("Main");   changed |= ui.ColorPicker("c0", ref _c0, size: 140 * ui.Scale);
+            ui.Text("Second"); changed |= ui.ColorPicker("c1", ref _c1, size: 140 * ui.Scale);
+            ui.Text("Trim");   changed |= ui.ColorPicker("c2", ref _c2, size: 140 * ui.Scale);
+            if (changed) Visuals.SetLocalPreview(VisualOverride.Recolor(VisualSlot.UpperBody, new VisualColors(_c0, _c1, _c2)));
+            if (ui.Button("Keep")) _net.SendToServer(new KeepChestColors(_c0.Rgba, _c1.Rgba, _c2.Rgba));
+            ui.SameLine();
+            if (ui.Button("Back")) Visuals.ClearLocalPreview(VisualSlot.UpperBody);
+        }, new UiWindowOptions { Width = 360, Height = 640, StartOpen = false });
+    }
+}
+#line default
+}

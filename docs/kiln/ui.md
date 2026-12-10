@@ -1035,7 +1035,7 @@ the hue, and an optional row of swatches under them. There is no text or hex fie
 private Color _cloak = new(176, 32, 32);
 private static readonly Color[] Dyes = [new(176, 32, 32), new(32, 96, 176), new(212, 175, 55), new(40, 40, 40)];
 
-Ui.Window("Cloak colour", ui =>
+public override void OnLoad() => Ui.Window("Cloak colour", ui =>
 {
     ui.Text("Cloak");
     if (ui.ColorPicker("cloak", ref _cloak, Dyes)) Client.Post(() => Preview(_cloak));   // true in the frames it changed
