@@ -477,9 +477,12 @@ fn every_request_needs_the_token_the_host_and_no_browser() {
         let r = post(port, Some(&token), &[("Host", host)], &init);
         assert_eq!(r.status, 403, "Host {host}: {}", r.body);
     }
-    for origin in ["https://evil.example", "http://127.0.0.1", "null"] {
+    // (the launcher's own check refuses every Origin, even its own address; rmcp's origin validation behind it is a
+    // second wall, so the body says which one answered)
+    for origin in ["https://evil.example", "http://127.0.0.1", "null", &format!("http://127.0.0.1:{port}")] {
         let r = post(port, Some(&token), &[("Origin", origin)], &init);
         assert_eq!(r.status, 403, "Origin {origin}: {}", r.body);
+        assert!(r.body.contains("browser pages cannot use"), "Origin {origin}: {}", r.body);
         assert_eq!(r.header("access-control-allow-origin"), None);
     }
     let auth = format!("Bearer {token}");
@@ -1257,7 +1260,10 @@ fn a_package_from_another_pc_always_asks_and_an_own_build_does_not() {
         let _ = std::fs::remove_file(&link);
         std::os::unix::fs::symlink(&kiln_file, &link).unwrap();
         let (t, err) = call(port, &token, "package_inspect", json!({"path": link.display().to_string()}));
-        assert!(err && t.contains("link"), "{t}");
+        assert!(err && t.contains("a link is not taken"), "{t}");
+        // the file it points to is taken (the refusal above is the link's)
+        let (t, err) = call(port, &token, "package_inspect", json!({"path": kiln_file}));
+        assert!(!err, "{t}");
     }
     // what is no package, a file that is not there
     for path in [f.root.join("src/glow/kiln.mod.json"), f.root.join("missing.kilnpack")] {

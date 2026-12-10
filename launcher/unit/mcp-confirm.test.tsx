@@ -5,7 +5,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { KilnEvents, McpAsk, McpStatus } from "../src/api/commands";
-import { DeckMcpButtons, McpAskBody, McpButtons } from "../src/components/McpConfirmDialog";
+import { ARM_MS, DeckMcpButtons, McpAskBody, McpButtons, useArmed } from "../src/components/McpConfirmDialog";
 import { dialogFirst } from "../src/deck/ui";
 import { t } from "../src/i18n";
 import en from "../src/i18n/en.json";
@@ -99,10 +99,19 @@ test("No has the first focus, on the desktop and the Deck; Yes never has it and 
   expect(dialogFirst([yes, no])).toBe(no);
   // the desktop Modal focuses [data-autofocus] first; Escape and a click beside it close it (No)
   const src = readFileSync(join(import.meta.dirname, "..", "src", "components", "McpConfirmDialog.tsx"), "utf8");
-  expect(src).toContain('onClose={() => answer(false)}');
+  // both dialogs (desktop and Deck): closing is No, and only the two Yes buttons say Yes
+  expect(src.match(/onClose=\{\(\) => answer\(false\)\}/g)?.length).toBe(2);
+  expect(src.match(/answer\(true\)/g)?.length).toBe(2);
   expect(src).not.toMatch(/autoFocus[^>]*answer\(true\)/);
   const modal = readFileSync(join(import.meta.dirname, "..", "src", "ui", "Modal.tsx"), "utf8");
   expect(modal).toContain('querySelector<HTMLElement>("[data-autofocus]")');
+});
+
+test("Yes is off when a question first shows, for a second (the owner's call, 12-10)", () => {
+  expect(ARM_MS).toBe(1000);
+  // the first render of a question (each question remounts by its id): not armed
+  const Probe = () => <i>{String(useArmed())}</i>;
+  expect(renderToStaticMarkup(<Probe />)).toBe("<i>false</i>");
 });
 
 test("an answer leaves the page at once and goes to mcp_confirm_answer; one the backend no longer has is fine", async () => {

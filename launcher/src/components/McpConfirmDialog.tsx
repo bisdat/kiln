@@ -24,8 +24,8 @@ function useNow(ms = 1000): number {
   return now;
 }
 
-/** False until the question has been on screen ARM_MS. */
-function useArmed(): boolean {
+/** False until the question has been on screen ARM_MS (exported for its test). */
+export function useArmed(): boolean {
   const [armed, setArmed] = useState(false);
   useEffect(() => {
     const id = setTimeout(() => setArmed(true), ARM_MS);
