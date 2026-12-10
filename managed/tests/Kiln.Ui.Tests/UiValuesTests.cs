@@ -34,6 +34,7 @@ internal static unsafe class FakeUiValues
     public static uint NativeLinesFlags;
     public const uint PlainValues = uint.MaxValue;  // ValuesFlags when the provider came in through tooltip_values (no flags)
     public static uint ValuesFlags = PlainValues;
+    public static uint BarFlags = PlainValues;  // subscribe_flags' flags of the last bar registration (PlainValues: subscribe)
     public static byte NativeLinesOn;
     public static nint ValuesFn, ValuesUser;
     public static uint OpenOk;
@@ -48,7 +49,7 @@ internal static unsafe class FakeUiValues
     {
         Free();
         // room for every appended slot (Gem Forge snapshot, gems.sockets, gem sources, tooltips); the header says which ones are there
-        Table = (UiValuesNative.Table*)NativeMemory.AllocZeroed((nuint)sizeof(UiValuesNative.TooltipFlagsTable));
+        Table = (UiValuesNative.Table*)NativeMemory.AllocZeroed((nuint)sizeof(UiValuesNative.BarFlagsTable));
         Table->Header = new ServiceHeader { Size = (uint)sizeof(UiValuesNative.Table), Version = 1 };
         Table->Subscribe = &Subscribe;
         Table->Unsubscribe = &Unsubscribe;
@@ -66,8 +67,11 @@ internal static unsafe class FakeUiValues
         tooltip->TooltipNativeState = &TooltipNativeState;
         var flagged = (UiValuesNative.TooltipFlagsTable*)Table;  // present once a test raises Header.Size to the flags table (kiln#249)
         flagged->TooltipValuesFlags = &TooltipValuesFlagsFn;
+        var bars = (UiValuesNative.BarFlagsTable*)Table;  // present once a test raises Header.Size to the bar flags table (kiln#249)
+        bars->SubscribeFlags = &SubscribeFlags;
         NativeLinesFlags = 0;
         ValuesFlags = PlainValues;
+        BarFlags = PlainValues;
         NativeLinesOn = 0;
         Ops = (UiValuesNative.TextOps*)NativeMemory.AllocZeroed((nuint)sizeof(UiValuesNative.TextOps));
         Ops->Size = (uint)sizeof(UiValuesNative.TextOps);
@@ -98,10 +102,23 @@ internal static unsafe class FakeUiValues
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int SubscribeFlags(ulong owner, uint kind, uint item, uint flags,
+        delegate* unmanaged[Cdecl]<UiValuesNative.ProviderContext*, UiValuesNative.ItemView*, UiValuesNative.BarValue*, UiValuesNative.BarEdit*, void*, int> fn,
+        void* user, UiValuesNative.Registration* r)
+    {
+        lock (Subscribed) Subscribed.Add((owner, kind, item, (nint)fn, (nint)user));
+        BarFlags = flags;
+        r->Ok = 1;
+        r->Handle = NextHandle++;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static int Subscribe(ulong owner, uint kind, uint item,
         delegate* unmanaged[Cdecl]<UiValuesNative.ProviderContext*, UiValuesNative.ItemView*, UiValuesNative.BarValue*, UiValuesNative.BarEdit*, void*, int> fn,
         void* user, UiValuesNative.Registration* r)
     {
+        BarFlags = PlainValues;
         lock (Subscribed) Subscribed.Add((owner, kind, item, (nint)fn, (nint)user));
         r->Ok = SubscribeRc == 0 ? SubscribeOk : 0;
         r->Reason = SubscribeReason;
@@ -692,6 +709,66 @@ public sealed unsafe class UiValuesTests : IDisposable
                 seenView.FuelMax, seenView.ServerEntity));
         Assert.Equal((0.5f, 50u, 100u), (seenIn!.Fraction, seenIn.Current, seenIn.Max));
         Assert.Null(seenIn.LabelOverride);
+    }
+
+    // kiln#249: a detail bar told which exact item it draws (Ui.Values.InstanceItemBar), and the bars that were not.
+    private static UiValuesNative.ItemView ProvenDetail => new()
+    {
+        Flags = 1 | 2 | 4 | 8, LocalPlayer = 77, ClientEntity = 900, ServerEntity = 900, Item = 0xAA, InventoryPage = 0x5000, Count = 1,
+        UnitsPerCharge = 64,
+    };
+
+    [Fact]
+    public void An_instance_item_bar_asks_for_the_server_entity_and_is_given_it()
+    {
+        Assert.Equal(168, sizeof(UiValuesNative.TooltipFlagsTable));
+        Assert.Equal(176, sizeof(UiValuesNative.BarFlagsTable));
+        FakeUiValues.Table->Header.Size = (uint)sizeof(UiValuesNative.BarFlagsTable);
+        UiItemView seen = default;
+        var r = Ui.Values.InstanceItemBar(new ItemId(0xAA), (in UiValueContext c, in UiItemView v, UiBarValue a) =>
+        {
+            seen = v;
+            return UiProviderDecision.Pass;
+        });
+        Assert.True(r.Ok);
+        Assert.Equal(UiValuesNative.BarServerEntity, FakeUiValues.BarFlags);
+        Assert.Equal(((uint)UiValueKind.Detail, 0xAAu), (FakeUiValues.Subscribed[^1].Kind, FakeUiValues.Subscribed[^1].Item));
+        Assert.Equal(0, Invoke(UiValueKind.Detail, view: ProvenDetail).Rc);
+        Assert.Equal((new EntityId(900), 15u), (seen.ServerEntity, seen.Flags));
+    }
+
+    [Fact]
+    public void A_plain_bar_is_never_given_the_server_entity()
+    {
+        // a native that fills the entity for every provider (or a test table): ItemBar and SlotBar still see None, flag 2 off
+        FakeUiValues.Table->Header.Size = (uint)sizeof(UiValuesNative.BarFlagsTable);
+        UiItemView seen = default;
+        UiProviderDecision Look(in UiValueContext c, in UiItemView v, UiBarValue a)
+        {
+            seen = v;
+            return UiProviderDecision.Pass;
+        }
+        Assert.True(Ui.Values.ItemBar(default, Look).Ok);
+        Assert.Equal(FakeUiValues.PlainValues, FakeUiValues.BarFlags);  // through subscribe: no flag
+        Invoke(UiValueKind.Detail, view: ProvenDetail);
+        Assert.Equal((EntityId.None, 13u, new EntityId(900)), (seen.ServerEntity, seen.Flags, seen.ClientEntity));
+        seen = default;
+        Assert.True(Ui.Values.SlotBar(default, Look).Ok);
+        Assert.Equal(FakeUiValues.PlainValues, FakeUiValues.BarFlags);
+        Invoke(UiValueKind.Slot, view: ProvenDetail);
+        Assert.Equal((EntityId.None, 13u), (seen.ServerEntity, seen.Flags));
+    }
+
+    [Fact]
+    public void An_instance_item_bar_on_an_older_core_registers_as_a_plain_one()
+    {
+        // a table that ends before subscribe_flags: the provider works through subscribe, with no flag the core would refuse
+        FakeUiValues.Table->Header.Size = (uint)sizeof(UiValuesNative.TooltipFlagsTable);
+        Assert.Null(UiValuesNative.BarFlagsT);
+        var r = Ui.Values.InstanceItemBar(new ItemId(0xAA), Pass);
+        Assert.True(r.Ok);
+        Assert.Equal(FakeUiValues.PlainValues, FakeUiValues.BarFlags);
+        Assert.Equal(((uint)UiValueKind.Detail, 0xAAu), (FakeUiValues.Subscribed[^1].Kind, FakeUiValues.Subscribed[^1].Item));
     }
 
     [Fact]

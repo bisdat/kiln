@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
-// S8 (included by ui_values_test.cpp): the server entity of a detail view's item (kiln#249). A tooltip provider that
-// asked for it (tooltip_lines_native with KUI_LINES_SERVER_ENTITY, tooltip_values_flags with KUI_VALUES_SERVER_ENTITY) sees
-// the item's server entity (and flag 2) when the item sits in a slot of a holder #121 proves (the local player, the open
-// container) in the last completed UI frame, and nothing otherwise; its registration installs the slot capture that proof
-// reads. Every other provider of a detail view (tooltip lines, tooltip values, a detail bar) sees it clear and installs no
-// capture. Scripted against the real slot capture (GameUiFrame / ItemSlot) and the real ItemDetail links.
+// S8 (included by ui_values_test.cpp): the server entity of a detail view's item (kiln#249). A detail-view provider that
+// asked for it (tooltip_lines_native with KUI_LINES_SERVER_ENTITY, tooltip_values_flags with KUI_VALUES_SERVER_ENTITY, a
+// KUI_DETAIL subscribe_flags with KUI_BAR_SERVER_ENTITY) sees the item's server entity (and flag 2) when the item sits in a
+// slot of a holder #121 proves (the local player, the open container) in the last completed UI frame, and nothing
+// otherwise; its registration installs the slot capture that proof reads. Every other provider (tooltip lines, tooltip
+// values, a detail bar, a slot bar) sees it clear and installs no capture. Scripted against the real slot capture
+// (GameUiFrame / ItemSlot) and the real ItemDetail links.
 
 constexpr uint32_t kClientView = KUI_DETAIL_COPY | KUI_INVENTORY_SLOT | KUI_CLIENT_ENTITY;
 constexpr uint32_t kProvenView = kClientView | KUI_SERVER_ENTITY;
@@ -33,6 +34,19 @@ KilnHandle add_values_instance(KilnOwner o, ViewSeen* s, uint32_t flags = KUI_VA
 KilnHandle add_values_type_only(KilnOwner o, ViewSeen* s) {
     auto r = reg_record();
     return T()->tooltip_values(o, 0, &scale_view_provider, s, &r) == KILN_OK && r.ok ? r.handle : 0;
+}
+// A bar provider through subscribe_flags (KUI_DETAIL with KUI_BAR_SERVER_ENTITY: it asked).
+KilnHandle add_bar_flags(KilnOwner o, Seen* s, uint32_t kind = KUI_DETAIL, uint32_t flags = KUI_BAR_SERVER_ENTITY) {
+    auto r = reg_record();
+    return T()->subscribe_flags(o, kind, 0, flags, &observe, s, &r) == KILN_OK && r.ok ? r.handle : 0;
+}
+// The detail view's bar for the local player's item 0xAA (entity 900) as the game draws it.
+void draw_detail_bar(Seen& bar) {
+    fill_bar(0.0f, 0, 100);
+    fill_view_bytes(g_mem.record, 0x5000, 0, 0xAA, 1, 900, 0, 0);
+    bar.view = KilnUiItemView{};
+    bar.calls = 0;
+    draw_detail();
 }
 size_t slot_hooks_installed() {
     size_t n = 0;
@@ -236,15 +250,19 @@ void detail_server_entity_type_only() {
     plain.lines = {"plain"};
     native_plain.lines = {"native"};
     ViewSeen vs;
-    Seen bar;
+    Seen bar, bar0, slot;
     StyledScript styled;
     styled.lines = {{"styled", 0}};
     CHECK(add_lines(o, 0, &plain) != 0 && add_lines_instance(o, &native_plain, 0) != 0 && add_values_type_only(o, &vs) != 0 &&
               add_values_instance(o, &vs, 0) != 0 && add_value(o, KUI_DETAIL, 0, &observe, &bar) != 0 &&
-              add_styled(o, &styled) != 0 && arm_tooltip(),
-          "type-only: lines, native lines (in-game), values, values with flags 0, a detail bar and styled lines register");
+              add_bar_flags(o, &bar0, KUI_DETAIL, 0) != 0 && add_styled(o, &styled) != 0 && arm_tooltip(),
+          "type-only: lines, native lines (in-game), values, values with flags 0, detail bars (subscribe, subscribe_flags 0) "
+          "and styled lines register");
+    // the hotbar's slot bars run in every frame: a slot bar (subscribe, or subscribe_flags with flags 0) brings nothing in
+    CHECK(add_value(o, KUI_SLOT, 0, &observe, &slot) != 0 && add_bar_flags(o, &slot, KUI_SLOT, 0) != 0,
+          "type-only: slot bar providers register");
     CHECK(slot_hooks_installed() == 0 && !arm_slots(),
-          "type-only: no registration of a detail view installs the slot capture (%zu hooks)", slot_hooks_installed());
+          "type-only: no registration of a detail view or a bar installs the slot capture (%zu hooks)", slot_hooks_installed());
 
     // another feature (a slot subscriber, a mod's slot marks) brings the capture in: the type-only providers still see none
     g_slot_hook = nullptr;
@@ -267,12 +285,12 @@ void detail_server_entity_type_only() {
     g_stats_draw = false;
     CHECK(vs.calls >= 2 && vs.view.server_entity == 0 && vs.view.flags == kClientView,
           "type-only: tooltip values providers (tooltip_values and flags 0) see ServerEntity None (flags %u)", vs.view.flags);
-    fill_bar(0.0f, 0, 100);
-    fill_view_bytes(g_mem.record, 0x5000, 0, 0xAA, 1, 900, 0, 0);
-    bar.view = KilnUiItemView{};
-    draw_detail();
+    bar0.view = KilnUiItemView{};
+    draw_detail_bar(bar);
     CHECK(bar.calls >= 1 && bar.view.server_entity == 0 && !(bar.view.flags & KUI_SERVER_ENTITY),
           "type-only: the detail bar provider sees ServerEntity None (flags %u)", bar.view.flags);
+    CHECK(bar0.calls >= 1 && bar0.view.server_entity == 0 && !(bar0.view.flags & KUI_SERVER_ENTITY),
+          "type-only: so does one of subscribe_flags with flags 0 (flags %u)", bar0.view.flags);
     const auto window = read_details(o, 1);
     CHECK(window.ok == 1 && window.client_entity == 900 && window.view_flags == kClientView,
           "type-only: Kiln's details window snapshot carries no server entity either (flags %u)", window.view_flags);
@@ -287,11 +305,12 @@ void detail_server_entity_per_provider() {
     wants_native.lines = {"native"};
     plain.lines = {"plain"};
     ViewSeen vwants, vplain;
-    Seen bar;
+    Seen bar, bar_wants, bar_after;
     CHECK(add_lines(o, 0, &plain) != 0 && add_lines_instance(o, &wants) != 0 &&
               add_lines_instance(o, &wants_native, KUI_LINES_SERVER_ENTITY | KUI_LINES_IN_GAME_TOOLTIP) != 0 &&
               add_values_type_only(o, &vplain) != 0 && add_values_instance(o, &vwants) != 0 &&
-              add_value(o, KUI_DETAIL, 0, &observe, &bar) != 0 && arm_tooltip(),
+              add_value(o, KUI_DETAIL, 0, &observe, &bar) != 0 && add_bar_flags(o, &bar_wants) != 0 &&
+              add_value(o, KUI_DETAIL, 0, &observe, &bar_after) != 0 && arm_tooltip(),
           "per provider: providers that asked and providers that did not register together");
     CHECK(slot_capture_armed(), "per provider: the providers that asked installed the capture");
     FakeSlot a;
@@ -311,12 +330,15 @@ void detail_server_entity_per_provider() {
           vwants.view.flags);
     CHECK(vplain.view.server_entity == 0 && vplain.view.flags == kClientView, "per provider: the values provider that did not ask sees None (flags %u)",
           vplain.view.flags);
-    fill_bar(0.0f, 0, 100);
-    fill_view_bytes(g_mem.record, 0x5000, 0, 0xAA, 1, 900, 0, 0);
-    bar.view = KilnUiItemView{};
-    draw_detail();
-    CHECK(bar.calls >= 1 && bar.view.server_entity == 0 && !(bar.view.flags & KUI_SERVER_ENTITY),
-          "per provider: a detail bar provider never asks: None (flags %u)", bar.view.flags);
+    bar_wants.view = bar_after.view = KilnUiItemView{};
+    bar_wants.calls = bar_after.calls = 0;
+    draw_detail_bar(bar);
+    CHECK(bar_wants.calls == 1 && bar_wants.view.server_entity == 900 && bar_wants.view.flags == kProvenView,
+          "per provider: the detail bar provider that asked (subscribe_flags) sees the entity (flags %u)", bar_wants.view.flags);
+    CHECK(bar.calls == 1 && bar.view.server_entity == 0 && bar.view.flags == kClientView && bar_after.calls == 1 &&
+              bar_after.view.server_entity == 0 && bar_after.view.flags == kClientView,
+          "per provider: the detail bar providers that did not ask, before and after it, see None (flags %u, %u)",
+          bar.view.flags, bar_after.view.flags);
     const auto window = read_details(o, 1);
     CHECK(window.ok == 1 && window.view_flags == kProvenView, "per provider: Kiln's details window snapshot carries it while a provider asked (flags %u)",
           window.view_flags);
@@ -325,7 +347,7 @@ void detail_server_entity_per_provider() {
 void detail_server_flags() {
     prime_detail_server();
     static_assert(offsetof(KilnUiValuesApi, gemforge_linked_stock) == 152 && offsetof(KilnUiValuesApi, tooltip_values_flags) == 160 &&
-                  sizeof(KilnUiValuesApi) == 168);
+                  offsetof(KilnUiValuesApi, subscribe_flags) == 168 && sizeof(KilnUiValuesApi) == 176);
     const KilnOwner o = fake::owner("mod:detail-flags");
     LinesScript ls;
     ls.lines = {"line"};
@@ -349,10 +371,42 @@ void detail_server_flags() {
           "flags: a values registration with the flag returns a handle that unsubscribe takes");
 }
 
+// subscribe_flags (kiln#249): KUI_BAR_SERVER_ENTITY is the detail bar's; a refused registration installs nothing, the
+// first detail bar that asks installs the capture.
+void detail_server_bar_flags() {
+    prime_detail_server();
+    const KilnOwner o = fake::owner("mod:detail-bar-flags");
+    Seen s;
+    auto r = reg_record();
+    CHECK(T()->header.size == sizeof(KilnUiValuesApi) && T()->subscribe_flags, "bar flags: the table's size covers subscribe_flags");
+    CHECK(T()->subscribe_flags(o, KUI_DETAIL, 0, 2, &observe, &s, &r) == KILN_ERR_INVALID_ARGUMENT && !r.ok,
+          "bar flags: an unknown flag bit -> INVALID_ARGUMENT");
+    bool other_kinds = true;
+    for (uint32_t kind : {uint32_t{KUI_SLOT}, uint32_t{KUI_HELD}, uint32_t{KUI_HEALTH}, uint32_t{KUI_STAMINA}, uint32_t{KUI_MANA}}) {
+        r = reg_record();
+        other_kinds = other_kinds && T()->subscribe_flags(o, kind, 0, KUI_BAR_SERVER_ENTITY, &observe, &s, &r) == KILN_ERR_INVALID_ARGUMENT && !r.ok;
+    }
+    CHECK(other_kinds, "bar flags: KUI_BAR_SERVER_ENTITY on a slot, held or HUD provider -> INVALID_ARGUMENT");
+    r = reg_record();
+    CHECK(T()->subscribe_flags(0, KUI_DETAIL, 0, KUI_BAR_SERVER_ENTITY, &observe, &s, &r) == KILN_ERR_INVALID_ARGUMENT &&
+              T()->subscribe_flags(o, KUI_DETAIL, 0, KUI_BAR_SERVER_ENTITY, nullptr, &s, &r) == KILN_ERR_INVALID_ARGUMENT &&
+              T()->subscribe_flags(o, KUI_DETAIL, 0, KUI_BAR_SERVER_ENTITY, &observe, &s, nullptr) == KILN_ERR_INVALID_ARGUMENT &&
+              T()->subscribe_flags(o, kValueKinds, 0, 0, &observe, &s, &r) == KILN_ERR_INVALID_ARGUMENT &&
+              T()->subscribe_flags(o, KUI_HEALTH, 0xAA, 0, &observe, &s, &r) == KILN_ERR_INVALID_ARGUMENT,
+          "bar flags: owner 0, no callback, no result record, an unknown kind or a HUD item -> INVALID_ARGUMENT");
+    CHECK(slot_hooks_installed() == 0, "bar flags: refused registrations install nothing");
+    r = reg_record();
+    CHECK(T()->subscribe_flags(o, KUI_DETAIL, 0xAA, KUI_BAR_SERVER_ENTITY, &observe, &s, &r) == KILN_OK && r.ok && r.handle,
+          "bar flags: a detail bar registration with the flag returns a handle");
+    CHECK(slot_capture_armed(), "bar flags: the first detail bar that asks installs the slot capture");
+    CHECK(T()->unsubscribe(r.handle) == KILN_OK, "bar flags: unsubscribe takes its handle");
+}
+
 void detail_server_tests() {
     detail_server_entity();
     detail_server_entity_without_capture();
     detail_server_entity_type_only();
     detail_server_entity_per_provider();
     detail_server_flags();
+    detail_server_bar_flags();
 }

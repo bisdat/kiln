@@ -421,6 +421,7 @@ enum: End, AfterStats
 - `const HeldCapability = "ui.values.held" -> string` — The capability rows.
 - `static Hud(HudValue vital, UiBarProvider provider) -> UiValueRegistration` — Replaces one of the local player's HUD pairs (Current/Max in the vital's units; Max above 0).
 - `const HudCapability = "ui.values.hud" -> string` — The capability rows.
+- `static InstanceItemBar(ItemId item, UiBarProvider provider) -> UiValueRegistration` `upcoming` — Replaces the number and bar of `item`'s detail view as `Values.ItemBar` does, for a provider that reads the exact...
 - `static ItemBar(ItemId item, UiBarProvider provider) -> UiValueRegistration` — Replaces the number and bar of `item`'s detail view (`ItemId` 0: every item).
 - `static ItemDetail(EntityId entity, ItemId item = default(ItemId), int? level = null, ItemRarity? rarity = null) -> UiItemDetailResult` `0.2.14` — Starts capture on first use and reads a completed panel for this CLIENT presentation entity (for example...
 - `static ItemDetail(ItemId item, int? level = null, ItemRarity? rarity = null) -> UiItemDetailResult` `0.2.14` — Reads the most recently inspected matching variant in this client session, optionally constrained by level and rarity.

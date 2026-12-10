@@ -3,3 +3,4 @@ static Kiln.Ui.Tooltip.AddInstanceLines(Kiln.ItemId item, Kiln.UiTooltipLinesPro
 static Kiln.Ui.Tooltip.AddInstanceLines(Kiln.UiTooltipLinesProvider! provider, Kiln.TooltipPlace place = Kiln.TooltipPlace.End) -> Kiln.UiValueRegistration!
 static Kiln.Ui.Tooltip.AddInstanceValues(Kiln.ItemId item, Kiln.UiTooltipValuesProvider! provider) -> Kiln.UiValueRegistration!
 static Kiln.Ui.Tooltip.AddInstanceValues(Kiln.UiTooltipValuesProvider! provider) -> Kiln.UiValueRegistration!
+static Kiln.Ui.Values.InstanceItemBar(Kiln.ItemId item, Kiln.UiBarProvider! provider) -> Kiln.UiValueRegistration!

@@ -14,6 +14,7 @@ pub type KilnUiGemForgeFn = Option<unsafe extern "C" fn(*const KilnUiGemForgeFra
 pub const KILN_UI_VALUES_SERVICE: &[u8] = b"kiln.ui.values\0";
 pub const KILN_UI_VALUES_VERSION: u32 = 1;
 pub const KUI_ADDED: i32 = 0;
+pub const KUI_BAR_SERVER_ENTITY: i32 = 1;
 pub const KUI_BUFFER_SMALL: i32 = 7;
 pub const KUI_CALLBACK_FAULT: i32 = 4;
 pub const KUI_CLIENT_ENTITY: i32 = 1;
@@ -443,4 +444,5 @@ pub struct KilnUiValuesApi {
     pub tooltip_native_state: Option<unsafe extern "C" fn(*mut KilnUiTooltipNativeState) -> KilnResult>,
     pub gemforge_linked_stock: Option<unsafe extern "C" fn(u32, *const KilnUiGemForgeStock, u32) -> KilnResult>,
     pub tooltip_values_flags: Option<unsafe extern "C" fn(KilnOwner, u32, u32, KilnUiScaleFn, *mut core::ffi::c_void, *mut KilnUiRegistration) -> KilnResult>,
+    pub subscribe_flags: Option<unsafe extern "C" fn(KilnOwner, u32, u32, u32, KilnUiValueFn, *mut core::ffi::c_void, *mut KilnUiRegistration) -> KilnResult>,
 }

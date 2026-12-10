@@ -74,7 +74,8 @@ images. Crafting panels show at production stations only with `CraftingPanelOpti
 
 **Values in the game's own UI (dev.28+, client; not confirmed in a real game).** `Ui.Values` replaces the numbers and bars
 the game draws for an item (`ItemBar`, `SlotBar`, `HeldBar`) and the local player's health, stamina and mana (`Hud`):
-the picture only, never the values. `Ui.Values.Slots()` / `SubscribeSlots` read the slots drawn each frame;
+the picture only, never the values. `InstanceItemBar` (next release) is `ItemBar` for a provider that reads the exact item
+(`UiItemView.ServerEntity`, see the tooltip entry below). `Ui.Values.Slots()` / `SubscribeSlots` read the slots drawn each frame;
 dev.29.11+ `GemForgeCandidates()` the forge's GEMS list. Rows `ui.values.*`, `ui.slots.inspect`.
 
 **Graphics (dev.29.18+, client).** `kiln/state/graphics.json` (schema `schema/state-graphics.schema.json`) says what
@@ -273,15 +274,17 @@ Ui.Tooltip.AddValues(myItem, (in UiValueContext c, in UiItemView v) => UiTooltip
   this client only). Since 0.2.0-dev.32.30, compact hover popups also draw `TooltipPlace.AfterStats` lines before
   `TooltipPlace.End` lines (same order as the full item detail panel). Lines also list in Kiln's Item details window, which is
   the fallback where the game's view cannot take them. 16 lines per view for all providers. Rows `ui.values.tooltip_lines`,
-  `ui.tooltip.lines`, `ui.tooltip.values`. Which item a provider is shown: `AddLines` / `AddValues` (and `Ui.Values.TooltipLines`, the detail bar) know
-  the item's type only. `AddInstanceLines` / `AddInstanceValues` (same arguments; new in the next release) also get
+  `ui.tooltip.lines`, `ui.tooltip.values`. Which item a provider is shown: `AddLines` / `AddValues` (and `Ui.Values.TooltipLines`, `ItemBar` and the other bars) know
+  the item's type only. `AddInstanceLines` / `AddInstanceValues` and `Ui.Values.InstanceItemBar(item, provider)` (the
+  detail view's number and bar; same arguments as `ItemBar`) (new in the next release) also get
   `UiItemView.ServerEntity` (flag 2): the server's id of an item in the local player's or the open container's inventory
   that the last UI frame drew (read its synced values with `InstanceData.Synced(v.ServerEntity)`); it is `EntityId.None` for
   another holder's item, a plain stack and a synthetic detail (flag 16, a recipe): a provider needing the instance passes
   then. It needs the `ui.slots.inspect` row; registering an instance provider brings its capture in (a little work in every
   UI frame), so use it only when the provider reads the item's own data, and register it when that data exists. On an older
-  Kiln it registers as a plain provider and ServerEntity stays None. TestKit: `FakeUiItem.ServerEntity { get; init; }`
-  with `KilnHarness.UiValues.DetailLines` (instance lines only).
+  Kiln it registers as a plain provider and ServerEntity stays None. A slot bar is never given it. TestKit:
+  `FakeUiItem.ServerEntity { get; init; }` with `KilnHarness.UiValues.DetailLines` (instance lines only) and
+  `Draw(0, ...)` (`InstanceItemBar` only).
 - **`Ui.Values.ItemDetail(entity | item, level?, rarity?)`** (30.5, row `ui.item_detail`) reads the text and numbers the game
   built for an item panel the player **has inspected**: `UiItemDetailResult` (`Ok`, `Reason`, `Snapshot` with `Lines`). It
   computes nothing: an uninspected item answers `Ok = false`. Any thread; presentation data, never gameplay authority.

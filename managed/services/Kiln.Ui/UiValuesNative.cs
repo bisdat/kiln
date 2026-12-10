@@ -161,8 +161,9 @@ internal static unsafe class UiValuesNative
 
     // KilnUiLineFlags (bits 0..3: KilnUiLineColor = TooltipColor) and KilnUiNativeLinesFlags
     public const uint LineSmall = 0x10, LineAfterStats = 0x100, LinesInGameTooltip = 1;
-    // kiln#249: the tooltip providers that read the hovered item's instance (KilnUiNativeLinesFlags / KilnUiNativeValuesFlags)
-    public const uint LinesServerEntity = 2, ValuesServerEntity = 1;
+    // kiln#249: the detail-view providers that read the hovered item's instance (KilnUiNativeLinesFlags /
+    // KilnUiNativeValuesFlags / KilnUiNativeBarFlags)
+    public const uint LinesServerEntity = 2, ValuesServerEntity = 1, BarServerEntity = 1;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct TooltipOpen
@@ -342,6 +343,28 @@ internal static unsafe class UiValuesNative
             if (t == null || t->Header.Size < sizeof(TooltipFlagsTable) || TooltipT == null) return null;
             var s = (TooltipFlagsTable*)t;
             return s->TooltipValuesFlags != null ? s : null;
+        }
+    }
+
+    // ---- appended (kiln#249): subscribe_flags, after tooltip_values_flags ----
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BarFlagsTable
+    {
+        public TooltipFlagsTable Base;
+        public delegate* unmanaged[Cdecl]<ulong, uint, uint, uint,
+            delegate* unmanaged[Cdecl]<ProviderContext*, ItemView*, BarValue*, BarEdit*, void*, int>, void*, Registration*, int> SubscribeFlags;
+    }
+
+    /// <summary>The table with subscribe_flags (a detail bar provider that asks for the item's server entity), or null (a
+    /// server, an older native service: a provider that asks then works through subscribe and is given none).</summary>
+    public static BarFlagsTable* BarFlagsT
+    {
+        get
+        {
+            var t = T;
+            if (t == null || t->Header.Size < sizeof(BarFlagsTable)) return null;
+            var s = (BarFlagsTable*)t;
+            return s->SubscribeFlags != null ? s : null;
         }
     }
 

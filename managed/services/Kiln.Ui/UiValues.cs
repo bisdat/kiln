@@ -124,11 +124,13 @@ public sealed record UiProviderDecision(bool Ok, string? Reason, UiBarEdit Edit)
 /// entity: type-only providers may answer it, instance providers pass). <see cref="ServerEntity"/> is the item entity again,
 /// proven to be the server's (flag 2), for the detail view of an item that sits in a slot of the local player or of the open
 /// container (a chest, the chest-style transfer screen, a factory station) which the last completed UI frame drew; read that
-/// item's synced values with <c>InstanceData.Synced</c>. Only a tooltip provider that asked for it is given it: one added with
-/// <see cref="Ui.Tooltip.AddInstanceLines(ItemId, UiTooltipLinesProvider, TooltipPlace)"/> or
-/// <see cref="Ui.Tooltip.AddInstanceValues(ItemId, UiTooltipValuesProvider)"/> (it brings in the slot capture, a little work in
-/// every UI frame, which a type-only provider does not need). Every other provider (<c>Ui.Tooltip.AddLines</c> and
-/// <c>AddValues</c>, <see cref="Ui.Values.TooltipLines"/>, the bar providers) sees <see cref="EntityId.None"/> and flag 2 off.
+/// item's synced values with <c>InstanceData.Synced</c>. Only a detail-view provider that asked for it is given it: one added
+/// with <see cref="Ui.Tooltip.AddInstanceLines(ItemId, UiTooltipLinesProvider, TooltipPlace)"/>,
+/// <see cref="Ui.Tooltip.AddInstanceValues(ItemId, UiTooltipValuesProvider)"/> or
+/// <see cref="Ui.Values.InstanceItemBar(ItemId, UiBarProvider)"/> (it brings in the slot capture, a little work in every UI
+/// frame, which a type-only provider does not need). Every other provider (<c>Ui.Tooltip.AddLines</c> and <c>AddValues</c>,
+/// <see cref="Ui.Values.TooltipLines"/>, <see cref="Ui.Values.ItemBar(ItemId, UiBarProvider)"/> and the other bar providers)
+/// sees <see cref="EntityId.None"/> and flag 2 off.
 /// It is <see cref="EntityId.None"/> (flag 2 off) too for any other holder's item, an item that frame did not draw, a plain
 /// stack, a synthetic detail, and for slot, held and HUD values: a client id is never matched to server data by number.
 /// Fuel/FuelMax are always raw fuel units;
@@ -136,7 +138,7 @@ public sealed record UiProviderDecision(bool Ok, string? Reason, UiBarEdit Edit)
 /// <param name="Flags">What the game drew the value for, as bit flags: 1 a client entity, 2 a proven server entity, 4 a real inventory slot, 8 the item detail view's own copy, 16 a synthetic detail.</param>
 /// <param name="LocalPlayer">The local player's entity.</param>
 /// <param name="ClientEntity">The item's entity in the client's world (flag 1); none for a plain stack and a synthetic detail.</param>
-/// <param name="ServerEntity">The item's server entity (flag 2) in a detail view of the local player's or the open container's items, for a provider added with <c>Ui.Tooltip.AddInstanceLines</c> or <c>AddInstanceValues</c>. <see cref="EntityId.None"/> otherwise.</param>
+/// <param name="ServerEntity">The item's server entity (flag 2) in a detail view of the local player's or the open container's items, for a provider added with <c>Ui.Tooltip.AddInstanceLines</c>, <c>Ui.Tooltip.AddInstanceValues</c> or <c>Ui.Values.InstanceItemBar</c>. <see cref="EntityId.None"/> otherwise.</param>
 /// <param name="Item">The item's id.</param>
 /// <param name="InventoryPage">The inventory page entity of the slot (flag 4: a real slot).</param>
 /// <param name="SlotIndex">The slot's index on its page (flag 4: a real slot).</param>
@@ -211,14 +213,31 @@ public static partial class Ui
 
         /// <summary>Replaces the number and bar of <paramref name="item"/>'s detail view (<see cref="ItemId"/> 0: every
         /// item). Current/Max are what the game prints (water: charges, numbers up to 2,147,483,647); the fraction is
-        /// the bar. A label edit replaces the bar's label.</summary>
+        /// the bar. A label edit replaces the bar's label. The provider knows the item's type, not which exact item it is:
+        /// <see cref="UiItemView.ServerEntity"/> is always <see cref="EntityId.None"/> here (see
+        /// <see cref="InstanceItemBar(ItemId, UiBarProvider)"/>).</summary>
         [ClientOnly, AnyThread, RequiresCapability(DetailCapability)]
         public static UiValueRegistration ItemBar(ItemId item, UiBarProvider provider) =>
             UiValueBridge.Register(UiValueKind.Detail, item, provider);
 
+        /// <summary>Replaces the number and bar of <paramref name="item"/>'s detail view as
+        /// <see cref="ItemBar(ItemId, UiBarProvider)"/> does, for a provider that reads the exact item it is drawn for:
+        /// <see cref="UiItemView.ServerEntity"/> is that item's server entity (flag 2) when the item sits in the local
+        /// player's inventory or in the open container and the last UI frame drew it there, so a value synced for that item
+        /// (<c>InstanceData.Synced(item.ServerEntity)</c>, a replicated extension's <c>TryGet(item.ServerEntity, ...)</c>) is
+        /// that item's; it is <see cref="EntityId.None"/> for any other item: pass then. As with
+        /// <see cref="Ui.Tooltip.AddInstanceLines(ItemId, UiTooltipLinesProvider, TooltipPlace)"/>, registering it brings in
+        /// Kiln's slot capture (row <c>ui.slots.inspect</c>: a little work in every UI frame from then on), and without that
+        /// row, or on a Kiln older than this call, the provider works and <c>ServerEntity</c> stays None. A slot bar
+        /// (<see cref="SlotBar(ItemId, UiBarProvider)"/>) is never given the entity. New in the next release.</summary>
+        [ClientOnly, AnyThread, RequiresCapability(DetailCapability)]
+        public static UiValueRegistration InstanceItemBar(ItemId item, UiBarProvider provider) =>
+            UiValueBridge.Register(UiValueKind.Detail, item, provider, instance: true);
+
         /// <summary>Replaces the bar on <paramref name="item"/>'s inventory slots (0: every item). Only the fraction is
         /// drawn; Current/Max are raw fuel units. A slot whose water is 0/0 is drawn full by the game and stays full
-        /// when the providers pass.</summary>
+        /// when the providers pass. The provider knows the item's type only (<see cref="UiItemView.ServerEntity"/> is
+        /// always <see cref="EntityId.None"/>).</summary>
         [ClientOnly, AnyThread, RequiresCapability(SlotCapability)]
         public static UiValueRegistration SlotBar(ItemId item, UiBarProvider provider) =>
             UiValueBridge.Register(UiValueKind.Slot, item, provider);
@@ -256,7 +275,7 @@ internal static unsafe class UiValueBridge
         public UiTooltipLinesProvider? NativeLines;  // Ui.Tooltip.AddLines
         public TooltipPlace Place;
         public UiTooltipValuesProvider? Values;  // Ui.Tooltip.AddValues
-        public bool Instance;  // Ui.Tooltip.AddInstanceLines / AddInstanceValues: told the item's server entity (kiln#249)
+        public bool Instance;  // Ui.Tooltip.AddInstanceLines / AddInstanceValues, Ui.Values.InstanceItemBar: told the item's server entity (kiln#249)
         public ModContext? Mod;
         public string ModName = "kiln";
         public ulong Handle;
@@ -299,7 +318,9 @@ internal static unsafe class UiValueBridge
         if (!Capabilities.Is(row)) throw new KilnUnavailableException(row, Capabilities.Why(row));
     }
 
-    internal static UiValueRegistration Register(UiValueKind kind, ItemId item, UiBarProvider provider)
+    /// <summary>Registers a bar provider; <paramref name="instance"/> (a detail bar only, Ui.Values.InstanceItemBar) asks
+    /// for the item's server entity through subscribe_flags, or through subscribe on an older core (given none).</summary>
+    internal static UiValueRegistration Register(UiValueKind kind, ItemId item, UiBarProvider provider, bool instance = false)
     {
         ArgumentNullException.ThrowIfNull(provider);
         var row = RowOf(kind);
@@ -311,12 +332,15 @@ internal static unsafe class UiValueBridge
         var reg = new Reg
         {
             Id = Interlocked.Increment(ref _nextId), Kind = kind, Item = item, Provider = provider, Mod = mod,
-            ModName = mod?.Info.Id ?? "kiln",
+            ModName = mod?.Info.Id ?? "kiln", Instance = instance,
         };
         Regs[reg.Id] = reg;
         UiValuesNative.Registration r = default;
         r.Size = (uint)sizeof(UiValuesNative.Registration);
-        var rc = t->Subscribe(OwnerOf(mod), (uint)kind, item.Value, &OnValue, (void*)reg.Id, &r);
+        var flagged = instance ? UiValuesNative.BarFlagsT : null;
+        var rc = flagged != null
+            ? flagged->SubscribeFlags(OwnerOf(mod), (uint)kind, item.Value, UiValuesNative.BarServerEntity, &OnValue, (void*)reg.Id, &r)
+            : t->Subscribe(OwnerOf(mod), (uint)kind, item.Value, &OnValue, (void*)reg.Id, &r);
         if (rc != UiValuesNative.Ok || r.Ok == 0) Regs.TryRemove(reg.Id, out _);
         switch (rc)
         {
@@ -415,6 +439,7 @@ internal static unsafe class UiValueBridge
         if (!Regs.TryGetValue(id, out var reg) || reg.Mod is { Alive: false }) return UiValuesNative.Ok;  // pass
         var ctx = new UiValueContext((UiValueKind)c->Kind, c->Session, c->Frame, c->ClientStep);
         var view = ViewOf(v);
+        if (!reg.Instance) view = WithoutServerEntity(in view);  // kiln#249: only Ui.Values.InstanceItemBar is given it
         var acc = new UiBarValue(input->Fraction, input->Current, input->Maximum,
             input->LabelIsOverride != 0 ? new UiText(UiValuesNative.Resolve(c, input->LabelId) ?? "") : null);
         UiProviderDecision? d;

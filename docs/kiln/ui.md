@@ -424,6 +424,7 @@ see the game unchanged. Native: in-core `kiln.ui.values` (`native/core/abi/servi
 | Member | Draws | Current / Max | Edit | Row (guided check) |
 |---|---|---|---|---|
 | `ItemBar(item, provider)` | detail view number and bar, its label | what the game prints (water: **charges**; at most 2,147,483,647) | fraction, numbers, label | `ui.values.detail` (`05a-c1`) |
+| `InstanceItemBar(item, provider)` | as `ItemBar`, for a provider that reads the exact item: it is given `UiItemView.ServerEntity` (see Identity below) and brings in the slot capture | as `ItemBar` | as `ItemBar` | `ui.values.detail`, and `ui.slots.inspect` for the entity |
 | `SlotBar(item, provider)` | the slot bar (only its fraction shows) | raw fuel units | fraction, numbers | `ui.values.slot` (`05a-c1`) |
 | `HeldBar(provider)` | the held item's indicator | raw fuel units | numbers, Max above 0 | `ui.values.held` (`05a-c3`) |
 | `Hud(HudValue, provider)` | health / stamina / mana pair | the vital's units | numbers, Max above 0 | `ui.values.hud` (`05a-c2`) |
@@ -473,11 +474,11 @@ serial of it. Pixel rectangles stay null until `05a-c5` verified the mapping. A 
 authority: a server decides what a slot key may do.
 
 **Identity.** `UiItemView.ClientEntity` is the stack's client-world entity. `ServerEntity` (flag 2) is that same id, proven
-to be the server's, for the **detail view** of an item, **to a tooltip provider that asked for it**: one added with
-`Ui.Tooltip.AddInstanceLines` or `Ui.Tooltip.AddInstanceValues` (new in the next release, GitHub issue 249).
-A provider added with `Ui.Tooltip.AddLines` / `AddValues`, with `Ui.Values.TooltipLines` or as a detail bar
-(`Ui.Values.ItemBar`) knows the item's type and nothing more: for it `ServerEntity` is `EntityId.None` with flag 2 off (the
-client entity is still there). It is set when the item sits in a slot of the **local player** or of the **open container**
+to be the server's, for the **detail view** of an item, **to a provider that asked for it**: one added with
+`Ui.Tooltip.AddInstanceLines`, `Ui.Tooltip.AddInstanceValues` or, for the detail view's number and bar,
+`Ui.Values.InstanceItemBar` (new in the next release, GitHub issue 249). A provider added with `Ui.Tooltip.AddLines` /
+`AddValues`, with `Ui.Values.TooltipLines` or as a bar (`Ui.Values.ItemBar`, `SlotBar`, `HeldBar`, `Hud`) knows the item's
+type and nothing more: for it `ServerEntity` is `EntityId.None` with flag 2 off (the client entity is still there). It is set when the item sits in a slot of the **local player** or of the **open container**
 (a storage chest, the chest-style transfer screen, a factory station) and the UI frame completed just before the detail was
 built drew it there: the same proof as `VisibleSlot.ServerEntity` (a joined client keeps every replicated id, see
 [Inventory](modding/inventory.md)), looked up by the item's entity, id and page in that frame's slot table. A provider
@@ -488,12 +489,16 @@ completed frame did not draw (the first frame of a new screen, an item hovered o
 stack (no entity, flag 1 off); a synthetic detail (the game builds one for an item id alone, e.g. a recipe: flag 16, no slot,
 count or entity); and for slot, held and HUD values, which are not detail views.
 **What it costs.** The proof reads Kiln's slot capture (row `ui.slots.inspect`: three hooks that run in every UI frame, hovered
-item or not). Kiln installs them when the first instance provider is registered and not for a type-only one, so a tooltip
-mod that only needs the item's type (`AddLines`, `AddValues`) adds no per-frame work of its own. Register an instance
+item or not). Kiln installs them when the first instance provider is registered, and they stay for the rest of the
+process like every hook of this service (unregistering the last one does not take them out); a type-only provider, the
+hotbar's slot bars included, never installs them, so a mod that only needs the item's type (`AddLines`, `AddValues`,
+`ItemBar`, `SlotBar`) adds no per-frame work of its own. Register an instance
 provider when the data it reads exists (Kiln's gear tooltip waits for a synced kept value; a game whose server keeps none
 registers nothing). With that row off, its hooks not installable on this build, or a Kiln core older than the opt-in,
-`ServerEntity` stays None and the provider works (it is registered as a plain one, never refused). `AddInstanceLines` /
-`AddInstanceValues` are additive: the existing providers are unchanged and see `ServerEntity` as None.
+`ServerEntity` stays None and the provider works (it is registered as a plain one, never refused). `AddInstanceLines`,
+`AddInstanceValues` and `InstanceItemBar` are additive: the existing providers are unchanged and see `ServerEntity` as None.
+A slot bar is never told which item it draws: a value keyed by the item (the BigCan sample's water) shows in the detail
+view only.
 
 Limits: 128 registrations per mod (values, lines, slots and change subscriptions together; one more comes back with
 `Ok` false), 16 tooltip lines per detail view (all providers together). Bad arguments throw `ArgumentException`, a row
