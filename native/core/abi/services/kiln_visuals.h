@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT
  * kiln.visuals v1 (in-core/service plugin, since 0.2.0-dev.32.30): entity equipment and glider visual override
  * registry and hooks for armor/shield/mainhand transmog, mask recomputation, and glider spawn template substitution.
+ * v2 (since 0.2.0-dev.32.35): custom tint colours (KilnVisualColors, set_ex / set_batch_ex / get_effective_ex at the
+ * table's tail), KILN_VISUAL_KEEP (keep the worn item, change only its dye or colours) and KILN_VISUAL_FLAG_BASE_LAYER.
  *
  * Results:
  *   KILN_OK                    request applied or queried successfully.
@@ -23,7 +25,7 @@ extern "C" {
 #endif
 
 #define KILN_VISUALS_SERVICE "kiln.visuals"
-#define KILN_VISUALS_VERSION 1u
+#define KILN_VISUALS_VERSION 2u /* v2 appends set_ex, set_batch_ex, get_effective_ex */
 
 /* Target slot for a visual override (maps to VisualEquippedItems slots + Glider spawn substitution). */
 enum KilnVisualSlot {
@@ -41,7 +43,9 @@ enum KilnVisualSlot {
 enum KilnVisualMode {
     KILN_VISUAL_NONE = 0, /* Remove override for this (owner, entity, slot) */
     KILN_VISUAL_ITEM = 1, /* Render item_id in place of equipped item */
-    KILN_VISUAL_HIDE = 2  /* Hide the slot's visual (armor: clear slot; shield/mainhand: hideMask bit) */
+    KILN_VISUAL_HIDE = 2, /* Hide the slot's visual (armor: clear slot; shield/mainhand: hideMask bit) */
+    KILN_VISUAL_KEEP = 3  /* v2: keep the worn item's look (item_id must be 0); only the dye flags and colours apply.
+                             An empty slot stays empty. Not for KILN_VISUAL_GLIDER. A v1 core refuses mode 3. */
 };
 
 enum KilnVisualFlags {
@@ -50,7 +54,15 @@ enum KilnVisualFlags {
     KILN_VISUAL_FLAG_OVERRIDE_DYE        = 1u << 1, /* Use dye_item_id instead of worn item's ColorPaletteItem */
     KILN_VISUAL_FLAG_CLEAR_DYE           = 1u << 2, /* Strip worn dye (render base item colors) */
     KILN_VISUAL_FLAG_PRESERVE_ANIM_SETS  = 1u << 3, /* (MainHand/Shield) Keep real item's animation set if class differs */
-    KILN_VISUAL_FLAG_LOCAL_PREVIEW       = 1u << 4  /* Client-only local preview layer (highest priority, never synced) */
+    KILN_VISUAL_FLAG_LOCAL_PREVIEW       = 1u << 4, /* Client-only local preview layer (highest priority, never synced) */
+    /* v2: draw the slot with the three colours of the entry's KilnVisualColors instead of its dye's colours (ITEM or KEEP
+     * mode; not GLIDER). Only set_ex / set_batch_ex carry colours: set / set_batch refuse the flag. Colours show on Kiln
+     * clients in the world; the game's equipment preview and UiCharacterPreview look the dye up by id and show the dye
+     * (docs/re/building.md 3.2.1). A colour on a part of a model that has no tint mask changes nothing. */
+    KILN_VISUAL_FLAG_COLORS              = 1u << 5,
+    /* v2: the entry sits below every entry without this flag on its (entity, slot), whatever their priorities; among base
+     * entries the usual priority and owner order applies. Kiln's per-item colours use it so a mod's override always wins. */
+    KILN_VISUAL_FLAG_BASE_LAYER          = 1u << 6
 };
 
 typedef struct KilnVisualOverride {
@@ -63,6 +75,16 @@ typedef struct KilnVisualOverride {
     uint32_t flags;       /* enum KilnVisualFlags */
     int32_t  priority;    /* Higher wins across mods; default 0 */
 } KilnVisualOverride;
+
+/* v2: three tint colours, the dye's color0..2 (keen::ItemRenderColors). Each is a keen::Color packed 0xAABBGGRR (red in the
+ * low byte), 8 bits per channel, the same values a vanilla dye stores in its itemColorCombinationSetup; Kiln converts
+ * nothing. Fixed layout (no size field): arrays of it have a 16-byte stride. */
+typedef struct KilnVisualColors {
+    uint32_t color0;
+    uint32_t color1;
+    uint32_t color2;
+    uint32_t reserved; /* 0 */
+} KilnVisualColors;
 
 typedef struct KilnVisualsStatus {
     uint32_t size;                     /* sizeof(KilnVisualsStatus) = 148 */
@@ -82,12 +104,28 @@ typedef struct KilnVisualsApi {
     KilnResult (KILN_CALL* clear_owner)(KilnOwner owner);
     KilnResult (KILN_CALL* get_effective)(uint32_t entity_id, uint32_t slot, KilnVisualOverride* out);
     KilnResult (KILN_CALL* status)(KilnVisualsStatus* out);
+
+    /* ---- v2, since 0.2.0-dev.32.35 (check header.size >= offsetof(KilnVisualsApi, get_effective_ex) + sizeof(void*)) ----
+     * set_ex: set with colours. colors is read when entry->flags has KILN_VISUAL_FLAG_COLORS (then it must not be NULL and
+     *   its reserved must be 0); it may be NULL otherwise. Same results as set.
+     * set_batch_ex: set_batch with colours: colors is NULL or an array of count KilnVisualColors parallel to entries (entry
+     *   i's colours are colors[i]); NULL refuses any entry with KILN_VISUAL_FLAG_COLORS. All or nothing, as set_batch.
+     * get_effective_ex: get_effective plus the winner's colours in *out_colors (all 0 when it has no
+     *   KILN_VISUAL_FLAG_COLORS; out_colors may be NULL). */
+    KilnResult (KILN_CALL* set_ex)(KilnOwner owner, const KilnVisualOverride* entry, const KilnVisualColors* colors);
+    KilnResult (KILN_CALL* set_batch_ex)(KilnOwner owner, const KilnVisualOverride* entries, const KilnVisualColors* colors,
+                                         uint32_t count);
+    KilnResult (KILN_CALL* get_effective_ex)(uint32_t entity_id, uint32_t slot, KilnVisualOverride* out,
+                                             KilnVisualColors* out_colors);
 } KilnVisualsApi;
 
 #ifdef __cplusplus
 static_assert(sizeof(KilnVisualOverride) == 32, "KilnVisualOverride ABI v1 size mismatch");
 static_assert(sizeof(KilnVisualsStatus) == 148, "KilnVisualsStatus ABI v1 size mismatch");
-static_assert(sizeof(KilnVisualsApi) == 64, "KilnVisualsApi ABI v1 size mismatch");
+static_assert(sizeof(KilnVisualColors) == 16, "KilnVisualColors ABI v2 size mismatch");
+static_assert(offsetof(KilnVisualsApi, status) == 56, "KilnVisualsApi v1 tail (status) moved");
+static_assert(offsetof(KilnVisualsApi, set_ex) == 64, "KilnVisualsApi v2 set_ex after the v1 table");
+static_assert(sizeof(KilnVisualsApi) == 88, "KilnVisualsApi ABI v2 size mismatch");
 }
 #endif
 #endif /* KILN_VISUALS_H */

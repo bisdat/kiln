@@ -1172,6 +1172,332 @@ void test_concurrent_rcu_reads_and_writes() {
     for (auto& th : readers) th.join();
 }
 
+// ---- v2: colours, KEEP mode, BASE_LAYER, colour copies ----
+
+// An ItemInfo with a colour setup: the equipment prefix the other tests use, then itemColorCombinationSetup.
+struct FakeColorItem {
+    FakeItemInfo base{};
+    uint8_t      pad[24]{};
+    uint32_t     color0 = 0;
+    uint32_t     color1 = 0;
+    uint32_t     color2 = 0;
+    uint8_t      is_set = 0;
+    uint8_t      tail[7]{};
+};
+
+uint64_t g_test_now_ms = 1000;
+uint64_t test_clock() { return g_test_now_ms; }
+
+kvis::VisualLayout make_color_layout() {
+    kvis::VisualLayout l = make_test_layout();
+    l.colors_valid = true;
+    l.item_info_size = static_cast<uint32_t>(sizeof(FakeColorItem));
+    l.color_off[0] = static_cast<uint32_t>(offsetof(FakeColorItem, color0));
+    l.color_off[1] = static_cast<uint32_t>(offsetof(FakeColorItem, color1));
+    l.color_off[2] = static_cast<uint32_t>(offsetof(FakeColorItem, color2));
+    l.color_is_set_off = static_cast<uint32_t>(offsetof(FakeColorItem, is_set));
+    return l;
+}
+
+KilnVisualColors make_colors(uint32_t c0, uint32_t c1, uint32_t c2) {
+    KilnVisualColors c{};
+    c.color0 = c0;
+    c.color1 = c1;
+    c.color2 = c2;
+    return c;
+}
+
+void test_colors_validation() {
+    kvis::Store store;
+    const KilnOwner owner = 7;
+    const uint32_t player = 500;
+    const KilnVisualColors red = make_colors(0xff0000ffu, 0xff00ff00u, 0xffff0000u);
+
+    // set / set_batch (v1 shapes) carry no colours: the flag is refused.
+    KilnVisualOverride keep_col = make_ov(player, KILN_VISUAL_UPPER_BODY, KILN_VISUAL_KEEP, 0, 0, KILN_VISUAL_FLAG_COLORS);
+    CHECK_EQ(store.set(owner, &keep_col), KILN_ERR_INVALID_ARGUMENT);
+    CHECK_EQ(store.set_batch(owner, &keep_col, 1), KILN_ERR_INVALID_ARGUMENT);
+    CHECK_EQ(store.set_ex(owner, &keep_col, nullptr), KILN_ERR_INVALID_ARGUMENT);
+
+    // COLORS on HIDE, on GLIDER; KEEP on GLIDER; KEEP with an item id; reserved colours word; unknown mode 4.
+    KilnVisualOverride hide_col = make_ov(player, KILN_VISUAL_HEAD, KILN_VISUAL_HIDE, 0, 0, KILN_VISUAL_FLAG_COLORS);
+    CHECK_EQ(store.set_ex(owner, &hide_col, &red), KILN_ERR_INVALID_ARGUMENT);
+    KilnVisualOverride glider_col = make_ov(player, KILN_VISUAL_GLIDER, KILN_VISUAL_ITEM, 99, 0, KILN_VISUAL_FLAG_COLORS);
+    CHECK_EQ(store.set_ex(owner, &glider_col, &red), KILN_ERR_INVALID_ARGUMENT);
+    KilnVisualOverride glider_keep = make_ov(player, KILN_VISUAL_GLIDER, KILN_VISUAL_KEEP);
+    CHECK_EQ(store.set(owner, &glider_keep), KILN_ERR_INVALID_ARGUMENT);
+    KilnVisualOverride keep_item = make_ov(player, KILN_VISUAL_HEAD, KILN_VISUAL_KEEP, 12);
+    CHECK_EQ(store.set(owner, &keep_item), KILN_ERR_INVALID_ARGUMENT);
+    KilnVisualColors bad = red;
+    bad.reserved = 1;
+    CHECK_EQ(store.set_ex(owner, &keep_col, &bad), KILN_ERR_INVALID_ARGUMENT);
+    KilnVisualOverride mode4 = make_ov(player, KILN_VISUAL_HEAD, 4u);
+    CHECK_EQ(store.set(owner, &mode4), KILN_ERR_INVALID_ARGUMENT);
+    uint32_t ents = 9, entries = 9;
+    store.get_counts(&ents, &entries);
+    CHECK_EQ(entries, 0u);
+
+    // KEEP + COLORS through set_ex; the v1 reader sees the entry, the v2 reader its colours too.
+    CHECK_EQ(store.set_ex(owner, &keep_col, &red), KILN_OK);
+    KilnVisualOverride got{};
+    got.size = sizeof(got);
+    KilnVisualColors got_c{};
+    CHECK_EQ(store.get_effective_ex(player, KILN_VISUAL_UPPER_BODY, &got, &got_c), KILN_OK);
+    CHECK_EQ(got.mode, static_cast<uint32_t>(KILN_VISUAL_KEEP));
+    CHECK((got.flags & KILN_VISUAL_FLAG_COLORS) != 0);
+    CHECK_EQ(got_c.color0, red.color0);
+    CHECK_EQ(got_c.color1, red.color1);
+    CHECK_EQ(got_c.color2, red.color2);
+    KilnVisualOverride got_v1{};
+    got_v1.size = sizeof(got_v1);
+    CHECK_EQ(store.get_effective(player, KILN_VISUAL_UPPER_BODY, &got_v1), KILN_OK);
+    CHECK_EQ(got_v1.mode, static_cast<uint32_t>(KILN_VISUAL_KEEP));
+    CHECK_EQ(store.get_effective_ex(player, KILN_VISUAL_UPPER_BODY, &got, nullptr), KILN_OK);
+
+    // KEEP without colours through the v1 shape: only the dye changes.
+    KilnVisualOverride keep_dye = make_ov(player, KILN_VISUAL_HEAD, KILN_VISUAL_KEEP, 0, 901, KILN_VISUAL_FLAG_OVERRIDE_DYE);
+    CHECK_EQ(store.set(owner, &keep_dye), KILN_OK);
+    CHECK_EQ(store.get_effective_ex(player, KILN_VISUAL_HEAD, &got, &got_c), KILN_OK);
+    CHECK_EQ(got.dye_item_id, 901u);
+    CHECK_EQ(got_c.color0, 0u);  // no COLORS flag: no colours reported
+
+    // set_batch_ex: colours parallel to the entries; an entry without COLORS keeps no colours.
+    KilnVisualOverride batch[2] = {
+        make_ov(player, KILN_VISUAL_ARMS, KILN_VISUAL_KEEP, 0, 0, KILN_VISUAL_FLAG_COLORS),
+        make_ov(player, KILN_VISUAL_FEET, KILN_VISUAL_ITEM, 33),
+    };
+    const KilnVisualColors batch_c[2] = {make_colors(1, 2, 3), make_colors(4, 5, 6)};
+    CHECK_EQ(store.set_batch_ex(owner, batch, batch_c, 2), KILN_OK);
+    CHECK_EQ(store.get_effective_ex(player, KILN_VISUAL_ARMS, &got, &got_c), KILN_OK);
+    CHECK_EQ(got_c.color2, 3u);
+    CHECK_EQ(store.get_effective_ex(player, KILN_VISUAL_FEET, &got, &got_c), KILN_OK);
+    CHECK_EQ(got_c.color0, 0u);
+    // A batch with a COLORS entry and no colour array is refused whole.
+    KilnVisualOverride batch2[2] = {
+        make_ov(player, KILN_VISUAL_SHIELD, KILN_VISUAL_ITEM, 40),
+        make_ov(player, KILN_VISUAL_MAIN_HAND, KILN_VISUAL_KEEP, 0, 0, KILN_VISUAL_FLAG_COLORS),
+    };
+    CHECK_EQ(store.set_batch_ex(owner, batch2, nullptr, 2), KILN_ERR_INVALID_ARGUMENT);
+    CHECK_EQ(store.get_effective(player, KILN_VISUAL_SHIELD, &got), KILN_ERR_NOT_FOUND);
+}
+
+void test_base_layer_precedence() {
+    kvis::Store store;
+    const uint32_t player = 600;
+    const KilnOwner kiln_items = 90;   // higher owner id, base layer, highest priority
+    const KilnOwner mod = 3;           // low owner id, low priority, normal layer
+    const KilnVisualColors c = make_colors(10, 20, 30);
+
+    KilnVisualOverride base = make_ov(player, KILN_VISUAL_UPPER_BODY, KILN_VISUAL_KEEP, 0, 0,
+                                      KILN_VISUAL_FLAG_COLORS | KILN_VISUAL_FLAG_BASE_LAYER, 1000);
+    CHECK_EQ(store.set_ex(kiln_items, &base, &c), KILN_OK);
+    KilnVisualOverride got{};
+    got.size = sizeof(got);
+    CHECK_EQ(store.get_effective(player, KILN_VISUAL_UPPER_BODY, &got), KILN_OK);
+    CHECK((got.flags & KILN_VISUAL_FLAG_BASE_LAYER) != 0);
+
+    KilnVisualOverride swap = make_ov(player, KILN_VISUAL_UPPER_BODY, KILN_VISUAL_ITEM, 21, 0, 0, -50);
+    CHECK_EQ(store.set(mod, &swap), KILN_OK);
+    CHECK_EQ(store.get_effective(player, KILN_VISUAL_UPPER_BODY, &got), KILN_OK);
+    CHECK_EQ(got.mode, static_cast<uint32_t>(KILN_VISUAL_ITEM));  // the mod wins whatever the priorities
+    CHECK_EQ(got.item_id, 21u);
+
+    // Among base entries, priority then owner as before.
+    KilnVisualOverride base2 = make_ov(player, KILN_VISUAL_HEAD, KILN_VISUAL_KEEP, 0, 0, KILN_VISUAL_FLAG_BASE_LAYER, 5);
+    KilnVisualOverride base3 = make_ov(player, KILN_VISUAL_HEAD, KILN_VISUAL_KEEP, 0, 0,
+                                       KILN_VISUAL_FLAG_BASE_LAYER | KILN_VISUAL_FLAG_CLEAR_DYE, 6);
+    CHECK_EQ(store.set(kiln_items, &base2), KILN_OK);
+    CHECK_EQ(store.set(mod, &base3), KILN_OK);
+    CHECK_EQ(store.get_effective(player, KILN_VISUAL_HEAD, &got), KILN_OK);
+    CHECK((got.flags & KILN_VISUAL_FLAG_CLEAR_DYE) != 0);
+
+    // The mod clears: Kiln's base entry shows again.
+    CHECK_EQ(store.clear_slot(mod, player, KILN_VISUAL_UPPER_BODY, 0), KILN_OK);
+    CHECK_EQ(store.get_effective(player, KILN_VISUAL_UPPER_BODY, &got), KILN_OK);
+    CHECK_EQ(got.mode, static_cast<uint32_t>(KILN_VISUAL_KEEP));
+
+    // A local preview still wins over everything.
+    KilnVisualOverride preview = make_ov(player, KILN_VISUAL_UPPER_BODY, KILN_VISUAL_HIDE, 0, 0,
+                                         KILN_VISUAL_FLAG_LOCAL_PREVIEW | KILN_VISUAL_FLAG_BASE_LAYER);
+    CHECK_EQ(store.set(mod, &preview), KILN_OK);
+    CHECK_EQ(store.get_effective(player, KILN_VISUAL_UPPER_BODY, &got), KILN_OK);
+    CHECK_EQ(got.mode, static_cast<uint32_t>(KILN_VISUAL_HIDE));
+}
+
+void test_colors_apply_and_copies() {
+    const kvis::VisualLayout layout = make_color_layout();
+    kvis::Store store;
+    store.color_copies().set_clock(&test_clock);
+    g_test_now_ms = 1000;
+    FakeWorld world;
+    kvis::VisualMemOps mem{host_copy_in, host_copy_out, host_current_entity_id, host_item_registry_find, &world};
+
+    FakeColorItem helm{}, helm_xmog{}, chest{}, dye_red{}, dye_blue{};
+    helm.base.item_id = 10;
+    helm_xmog.base.item_id = 11;
+    chest.base.item_id = 20;
+    chest.color0 = 0x11111111u;
+    chest.is_set = 1;
+    dye_red.base.item_id = 900;
+    dye_red.color0 = 0xff0000ffu;
+    dye_red.is_set = 1;
+    dye_red.tail[3] = 0x5a;  // a byte the copy must carry over from the real dye
+    dye_blue.base.item_id = 901;
+    dye_blue.color0 = 0xffff0000u;
+    dye_blue.is_set = 1;
+    for (const FakeColorItem* p : {&helm, &helm_xmog, &chest, &dye_red, &dye_blue})
+        world.items[p->base.item_id] = &p->base;
+
+    int ctx_a = 1, ctx_b = 2, reg = 3, reg2 = 4;
+    const uint32_t ent_a = 41, ent_b = 42;
+    world.ctx_entities[&ctx_a] = ent_a;
+    world.ctx_entities[&ctx_b] = ent_b;
+
+    world.base_slots[15].item_id = helm.base.item_id;  // head: helm, no dye
+    world.base_slots[15].item_info = &helm.base;
+    world.base_slots[16].item_id = chest.base.item_id;  // upper body: chest dyed red
+    world.base_slots[16].item_info = &chest.base;
+    world.base_slots[16].dye_palette_item_id = dye_red.base.item_id;
+    world.base_slots[16].dye_item_info = &dye_red.base;
+
+    kvis::GameVisualSlot out[24]{};
+    kvis::GameVisualSpan span{out, 24};
+    auto resolve = [&](const void* ctx, const void* registry) {
+        FakeResolveParams params{ctx, registry};
+        uint32_t hide = 0, blend = 0;
+        std::memset(out, 0, sizeof(out));
+        store.apply_equipment_visuals(layout, mem, &span, &hide, &blend, &params, fake_orig_resolve, &world);
+    };
+
+    const KilnOwner owner = 8;
+    const KilnVisualColors green = make_colors(0xff00ff00u, 0xff010203u, 0x80405060u);
+    const KilnVisualColors pink = make_colors(0xffcc88ffu, 0u, 0u);
+
+    // KEEP + COLORS on the dyed chest: same item, same dye id (the game's previews show it), dye pointer = a copy.
+    KilnVisualOverride keep = make_ov(ent_a, KILN_VISUAL_UPPER_BODY, KILN_VISUAL_KEEP, 0, 0, KILN_VISUAL_FLAG_COLORS);
+    CHECK_EQ(store.set_ex(owner, &keep, &green), KILN_OK);
+    resolve(&ctx_a, &reg);
+    CHECK_EQ(out[16].item_info, &chest.base);
+    CHECK_EQ(out[16].item_id, chest.base.item_id);
+    CHECK_EQ(out[16].dye_palette_item_id, dye_red.base.item_id);
+    const auto* copy = static_cast<const FakeColorItem*>(out[16].dye_item_info);
+    CHECK(copy != nullptr);
+    CHECK(copy != &dye_red);
+    if (copy) {
+        CHECK_EQ(copy->color0, green.color0);
+        CHECK_EQ(copy->color1, green.color1);
+        CHECK_EQ(copy->color2, green.color2);
+        CHECK_EQ(copy->is_set, 1);
+        CHECK_EQ(copy->base.item_id, dye_red.base.item_id);  // a real dye's data
+        CHECK_EQ(copy->tail[3], 0x5a);
+    }
+    CHECK_EQ(dye_red.color0, 0xff0000ffu);  // the real dye is untouched
+    CHECK_EQ(store.color_copies().count(), 1u);
+
+    // The same colours on another entity (no dye: the copy came from a dye already) share the copy.
+    KilnVisualOverride keep_b = make_ov(ent_b, KILN_VISUAL_HEAD, KILN_VISUAL_KEEP, 0, 0, KILN_VISUAL_FLAG_COLORS);
+    CHECK_EQ(store.set_ex(owner, &keep_b, &green), KILN_OK);
+    resolve(&ctx_b, &reg);
+    CHECK_EQ(out[15].item_info, &helm.base);
+    CHECK_EQ(out[15].dye_palette_item_id, 0u);
+    CHECK_EQ(out[15].dye_item_info, static_cast<const void*>(copy));
+    CHECK_EQ(store.color_copies().count(), 1u);
+
+    // Other colours: another copy, made from the worn item when there is no dye.
+    CHECK_EQ(store.set_ex(owner, &keep_b, &pink), KILN_OK);
+    resolve(&ctx_b, &reg);
+    const auto* pink_copy = static_cast<const FakeColorItem*>(out[15].dye_item_info);
+    CHECK(pink_copy != nullptr && pink_copy != copy);
+    if (pink_copy) {
+        CHECK_EQ(pink_copy->color0, pink.color0);
+        CHECK_EQ(pink_copy->base.item_id, helm.base.item_id);
+    }
+    CHECK_EQ(store.color_copies().count(), 2u);
+
+    // Another item registry (another world in the process): its own copies.
+    resolve(&ctx_b, &reg2);
+    CHECK(out[15].dye_item_info != static_cast<const void*>(pink_copy));
+    CHECK_EQ(store.color_copies().count(), 3u);
+
+    // ITEM + COLORS: swapped item, coloured.
+    KilnVisualOverride swap = make_ov(ent_a, KILN_VISUAL_HEAD, KILN_VISUAL_ITEM, helm_xmog.base.item_id, 0,
+                                      KILN_VISUAL_FLAG_COLORS | KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY);
+    CHECK_EQ(store.set_ex(owner, &swap, &green), KILN_OK);
+    resolve(&ctx_a, &reg);
+    CHECK_EQ(out[15].item_info, &helm_xmog.base);
+    CHECK_EQ(out[15].dye_item_info, static_cast<const void*>(copy));
+
+    // KEEP on an empty slot: nothing to colour, nothing made.
+    KilnVisualOverride keep_empty = make_ov(ent_a, KILN_VISUAL_FEET, KILN_VISUAL_KEEP, 0, 0,
+                                            KILN_VISUAL_FLAG_COLORS | KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY);
+    const KilnVisualColors odd = make_colors(7, 7, 7);
+    CHECK_EQ(store.set_ex(owner, &keep_empty, &odd), KILN_OK);
+    resolve(&ctx_a, &reg);
+    CHECK_EQ(out[19].item_info, nullptr);
+    CHECK_EQ(out[19].dye_item_info, nullptr);
+    CHECK_EQ(store.color_copies().count(), 3u);
+
+    // KEEP + CLEAR_DYE without colours: the worn chest loses its dye only.
+    KilnVisualOverride clear = make_ov(ent_a, KILN_VISUAL_UPPER_BODY, KILN_VISUAL_KEEP, 0, 0, KILN_VISUAL_FLAG_CLEAR_DYE);
+    CHECK_EQ(store.set(owner, &clear), KILN_OK);
+    resolve(&ctx_a, &reg);
+    CHECK_EQ(out[16].item_info, &chest.base);
+    CHECK_EQ(out[16].dye_palette_item_id, 0u);
+    CHECK_EQ(out[16].dye_item_info, nullptr);
+    // KEEP + OVERRIDE_DYE + COLORS: the dye id the previews show is the override's, the world draws the colours.
+    KilnVisualOverride dye_col = make_ov(ent_a, KILN_VISUAL_UPPER_BODY, KILN_VISUAL_KEEP, 0, dye_blue.base.item_id,
+                                         KILN_VISUAL_FLAG_OVERRIDE_DYE | KILN_VISUAL_FLAG_COLORS);
+    CHECK_EQ(store.set_ex(owner, &dye_col, &green), KILN_OK);
+    resolve(&ctx_a, &reg);
+    CHECK_EQ(out[16].dye_palette_item_id, dye_blue.base.item_id);
+    CHECK_EQ(out[16].dye_item_info, static_cast<const void*>(copy));
+
+    // Unused copies go after the grace period; used ones stay.
+    CHECK_EQ(store.clear_owner(owner), KILN_OK);
+    g_test_now_ms += kvis::kColorCopyGraceMs - 1;
+    store.color_copies().reclaim();
+    CHECK_EQ(store.color_copies().count(), 3u);
+    g_test_now_ms += 2;
+    store.color_copies().reclaim();
+    CHECK_EQ(store.color_copies().count(), 0u);
+
+    // A layout without colour fields: no copy, the dye stays.
+    kvis::VisualLayout plain = make_test_layout();
+    CHECK_EQ(store.set_ex(owner, &keep, &green), KILN_OK);
+    FakeResolveParams params{&ctx_a, &reg};
+    uint32_t hide = 0, blend = 0;
+    store.apply_equipment_visuals(plain, mem, &span, &hide, &blend, &params, fake_orig_resolve, &world);
+    CHECK_EQ(out[16].dye_item_info, &dye_red.base);
+    CHECK_EQ(store.color_copies().count(), 0u);
+}
+
+void test_color_copy_cap() {
+    const kvis::VisualLayout layout = make_color_layout();
+    kvis::ColorCopies copies;
+    copies.set_clock(&test_clock);
+    FakeWorld world;
+    kvis::VisualMemOps mem{host_copy_in, host_copy_out, host_current_entity_id, host_item_registry_find, &world};
+    FakeColorItem src{};
+    src.base.item_id = 1;
+    int reg = 1;
+    for (size_t i = 0; i < kvis::kMaxColorCopies; ++i) {
+        const KilnVisualColors c = make_colors(static_cast<uint32_t>(i), 0, 0);
+        CHECK(copies.acquire(layout, mem, c, &reg, &src) != nullptr);
+    }
+    CHECK_EQ(copies.count(), kvis::kMaxColorCopies);
+    CHECK(!copies.hit_cap());
+    const KilnVisualColors one_more = make_colors(0xffffffffu, 1, 1);
+    CHECK(copies.acquire(layout, mem, one_more, &reg, &src) == nullptr);
+    CHECK(copies.hit_cap());
+    // An existing colour set still resolves at the cap.
+    CHECK(copies.acquire(layout, mem, make_colors(5, 0, 0), &reg, &src) != nullptr);
+    // A source that cannot be read makes nothing.
+    copies.reset();
+    world.fail_mem = true;
+    CHECK(copies.acquire(layout, mem, one_more, &reg, &src) == nullptr);
+    CHECK_EQ(copies.count(), 0u);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1182,6 +1508,10 @@ int main(int argc, char** argv) {
         test_glider_spawn_simulation();
         test_non_player_visual_entities();
         test_non_player_visual_destroy_retry();
+        test_colors_validation();
+        test_base_layer_precedence();
+        test_colors_apply_and_copies();
+        test_color_copy_cap();
     }
     test_concurrent_rcu_reads_and_writes();
     if (g_failures > 0) {

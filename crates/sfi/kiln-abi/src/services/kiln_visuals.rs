@@ -3,11 +3,13 @@
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals, unused_imports)]
 use crate::*;
 pub const KILN_VISUALS_SERVICE: &[u8] = b"kiln.visuals\0";
-pub const KILN_VISUALS_VERSION: u32 = 1;
+pub const KILN_VISUALS_VERSION: u32 = 2;
 pub const KILN_VISUAL_ARMS: i32 = 2;
 pub const KILN_VISUAL_FEET: i32 = 4;
 pub const KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY: i32 = 1;
+pub const KILN_VISUAL_FLAG_BASE_LAYER: i32 = 64;
 pub const KILN_VISUAL_FLAG_CLEAR_DYE: i32 = 4;
+pub const KILN_VISUAL_FLAG_COLORS: i32 = 32;
 pub const KILN_VISUAL_FLAG_LOCAL_PREVIEW: i32 = 16;
 pub const KILN_VISUAL_FLAG_NONE: i32 = 0;
 pub const KILN_VISUAL_FLAG_OVERRIDE_DYE: i32 = 2;
@@ -16,6 +18,7 @@ pub const KILN_VISUAL_GLIDER: i32 = 7;
 pub const KILN_VISUAL_HEAD: i32 = 0;
 pub const KILN_VISUAL_HIDE: i32 = 2;
 pub const KILN_VISUAL_ITEM: i32 = 1;
+pub const KILN_VISUAL_KEEP: i32 = 3;
 pub const KILN_VISUAL_LOWER_BODY: i32 = 3;
 pub const KILN_VISUAL_MAIN_HAND: i32 = 6;
 pub const KILN_VISUAL_NONE: i32 = 0;
@@ -34,6 +37,15 @@ pub struct KilnVisualOverride {
     pub dye_item_id: u32,
     pub flags: u32,
     pub priority: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct KilnVisualColors {
+    pub color0: u32,
+    pub color1: u32,
+    pub color2: u32,
+    pub reserved: u32,
 }
 
 #[repr(C)]
@@ -58,4 +70,7 @@ pub struct KilnVisualsApi {
     pub clear_owner: Option<unsafe extern "C" fn(KilnOwner) -> KilnResult>,
     pub get_effective: Option<unsafe extern "C" fn(u32, u32, *mut KilnVisualOverride) -> KilnResult>,
     pub status: Option<unsafe extern "C" fn(*mut KilnVisualsStatus) -> KilnResult>,
+    pub set_ex: Option<unsafe extern "C" fn(KilnOwner, *const KilnVisualOverride, *const KilnVisualColors) -> KilnResult>,
+    pub set_batch_ex: Option<unsafe extern "C" fn(KilnOwner, *const KilnVisualOverride, *const KilnVisualColors, u32) -> KilnResult>,
+    pub get_effective_ex: Option<unsafe extern "C" fn(u32, u32, *mut KilnVisualOverride, *mut KilnVisualColors) -> KilnResult>,
 }

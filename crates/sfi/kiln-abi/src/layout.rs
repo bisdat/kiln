@@ -9418,6 +9418,12 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_visuals::KilnVisualOverride, dye_item_id) == 20);
     assert!(core::mem::offset_of!(crate::services::kiln_visuals::KilnVisualOverride, flags) == 24);
     assert!(core::mem::offset_of!(crate::services::kiln_visuals::KilnVisualOverride, priority) == 28);
+    assert!(core::mem::size_of::<crate::services::kiln_visuals::KilnVisualColors>() == 16);
+    assert!(core::mem::align_of::<crate::services::kiln_visuals::KilnVisualColors>() == 4);
+    assert!(core::mem::offset_of!(crate::services::kiln_visuals::KilnVisualColors, color0) == 0);
+    assert!(core::mem::offset_of!(crate::services::kiln_visuals::KilnVisualColors, color1) == 4);
+    assert!(core::mem::offset_of!(crate::services::kiln_visuals::KilnVisualColors, color2) == 8);
+    assert!(core::mem::offset_of!(crate::services::kiln_visuals::KilnVisualColors, reserved) == 12);
     assert!(core::mem::size_of::<crate::services::kiln_visuals::KilnVisualsStatus>() == 148);
     assert!(core::mem::align_of::<crate::services::kiln_visuals::KilnVisualsStatus>() == 4);
     assert!(core::mem::offset_of!(crate::services::kiln_visuals::KilnVisualsStatus, size) == 0);
@@ -9426,7 +9432,7 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_visuals::KilnVisualsStatus, active_entities) == 12);
     assert!(core::mem::offset_of!(crate::services::kiln_visuals::KilnVisualsStatus, active_entries) == 16);
     assert!(core::mem::offset_of!(crate::services::kiln_visuals::KilnVisualsStatus, detail) == 20);
-    assert!(core::mem::size_of::<crate::services::kiln_visuals::KilnVisualsApi>() == 64);
+    assert!(core::mem::size_of::<crate::services::kiln_visuals::KilnVisualsApi>() == 88);
     assert!(core::mem::align_of::<crate::services::kiln_visuals::KilnVisualsApi>() == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_visuals::KilnVisualsApi, header) == 0);
     assert!(core::mem::offset_of!(crate::services::kiln_visuals::KilnVisualsApi, set) == 8);
@@ -9436,6 +9442,9 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_visuals::KilnVisualsApi, clear_owner) == 40);
     assert!(core::mem::offset_of!(crate::services::kiln_visuals::KilnVisualsApi, get_effective) == 48);
     assert!(core::mem::offset_of!(crate::services::kiln_visuals::KilnVisualsApi, status) == 56);
+    assert!(core::mem::offset_of!(crate::services::kiln_visuals::KilnVisualsApi, set_ex) == 64);
+    assert!(core::mem::offset_of!(crate::services::kiln_visuals::KilnVisualsApi, set_batch_ex) == 72);
+    assert!(core::mem::offset_of!(crate::services::kiln_visuals::KilnVisualsApi, get_effective_ex) == 80);
     assert!(core::mem::size_of::<crate::services::kiln_window_clock::KilnWindowStateV1>() == 48);
     assert!(core::mem::align_of::<crate::services::kiln_window_clock::KilnWindowStateV1>() == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_window_clock::KilnWindowStateV1, size) == 0);

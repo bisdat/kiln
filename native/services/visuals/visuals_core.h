@@ -17,7 +17,15 @@ namespace kvis {
 constexpr uint32_t kAllVisualFlags =
     KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY | KILN_VISUAL_FLAG_OVERRIDE_DYE |
     KILN_VISUAL_FLAG_CLEAR_DYE | KILN_VISUAL_FLAG_PRESERVE_ANIM_SETS |
-    KILN_VISUAL_FLAG_LOCAL_PREVIEW;
+    KILN_VISUAL_FLAG_LOCAL_PREVIEW | KILN_VISUAL_FLAG_COLORS | KILN_VISUAL_FLAG_BASE_LAYER;
+
+// Colour copies: a copy no resolve used for this long is freed (a resolved slot's dye pointer is read in the same frame,
+// docs/re/building.md 3.2.1). At most this many live at once (memory bound only: one per colour set and item registry
+// drawn in the last few seconds); past it a slot keeps its dye's colours.
+constexpr uint64_t kColorCopyGraceMs = 5000;
+constexpr uint64_t kColorCopyReclaimEveryMs = 1000;
+constexpr size_t   kMaxColorCopies = 4096;
+constexpr uint32_t kMaxItemInfoBytes = 64u * 1024u;               // defensive cap on the reflected keen::ItemInfo size
 
 constexpr uint32_t kVisualEqSlotCount = KILN_VISUAL_MAIN_HAND + 1; // 0..6 (Head..MainHand)
 constexpr uint32_t kMaxEngineVisualSlots = 32;                    // defensive cap over engine Count (24)
@@ -64,6 +72,12 @@ struct VisualLayout {
     uint32_t inv_slot_stride = 0;                           // sizeof(ItemStack)
     uint32_t inv_slot_count = 0;                            // 8
     uint32_t inv_slot_id_off = 0;                           // ItemStack.id
+
+    // Colour copies (v2): keen::ItemInfo's size and itemColorCombinationSetup's fields, from kiln.types.
+    bool     colors_valid = false;
+    uint32_t item_info_size = 0;                            // sizeof(keen::ItemInfo)
+    uint32_t color_off[3]{};                                // ItemInfo.itemColorCombinationSetup.color0..2
+    uint32_t color_is_set_off = 0;                          // ItemInfo.itemColorCombinationSetup.isSet
 };
 
 // 16-byte template GUID in engine byte order.
@@ -144,6 +158,7 @@ struct EntityEffective {
     uint8_t            has_slot[KILN_VISUAL_SLOT_COUNT]{};
     bool               has_any_equipment = false;
     KilnVisualOverride slots[KILN_VISUAL_SLOT_COUNT]{};
+    KilnVisualColors   colors[KILN_VISUAL_SLOT_COUNT]{};    // the winner's colours (zero without KILN_VISUAL_FLAG_COLORS)
 };
 
 struct Snapshot {
@@ -171,11 +186,59 @@ struct RawEntryKeyHash {
 
 struct RawEntryValue {
     KilnVisualOverride data{};
+    KilnVisualColors   colors{};
 };
 
 // Compares candidate winning override A against current best B.
-// Precedence: LOCAL_PREVIEW layer > higher priority > higher owner (deterministic tiebreak).
+// Precedence: LOCAL_PREVIEW layer > not BASE_LAYER > higher priority > higher owner (deterministic tiebreak).
 bool wins_over(KilnOwner owner_a, const KilnVisualOverride& a, KilnOwner owner_b, const KilnVisualOverride& b);
+
+// Kiln-owned copies of a real keen::ItemInfo with itemColorCombinationSetup replaced, one per (colour set, item registry),
+// handed to the renderer as a resolved slot's dye pointer. Any thread (one mutex); a copy unused for kColorCopyGraceMs
+// is freed. The clock is injectable for host tests.
+class ColorCopies {
+public:
+    using ClockFn = uint64_t (*)();
+
+    ColorCopies();
+    ~ColorCopies();
+    ColorCopies(const ColorCopies&) = delete;
+    ColorCopies& operator=(const ColorCopies&) = delete;
+
+    // The copy for `colors` under `registry`, made from `source` (a real ItemInfo) when there is none yet; nullptr when the
+    // layout has no colour fields, the source cannot be read, or kMaxColorCopies copies are live.
+    const void* acquire(const VisualLayout& layout, const VisualMemOps& mem, const KilnVisualColors& colors,
+                        const void* registry, const void* source);
+    void        reclaim();          // frees copies unused for kColorCopyGraceMs
+    void        reset();            // frees every copy (tests and shutdown only: no resolve may be running)
+    size_t      count() const;
+    bool        hit_cap() const;
+    void        set_clock(ClockFn fn);
+
+private:
+    struct Key {
+        uint32_t    c0 = 0, c1 = 0, c2 = 0;
+        const void* registry = nullptr;
+        bool operator==(const Key& o) const {
+            return c0 == o.c0 && c1 == o.c1 && c2 == o.c2 && registry == o.registry;
+        }
+    };
+    struct KeyHash {
+        size_t operator()(const Key& k) const noexcept;
+    };
+    struct Copy {
+        uint8_t* bytes = nullptr;
+        uint64_t last_used_ms = 0;
+    };
+
+    void reclaim_locked(uint64_t now);
+
+    mutable std::mutex                     mu_;
+    std::unordered_map<Key, Copy, KeyHash> copies_;
+    uint64_t                               last_reclaim_ms_ = 0;
+    bool                                   hit_cap_ = false;
+    std::atomic<ClockFn>                   clock_;
+};
 
 class Store {
 public:
@@ -186,6 +249,9 @@ public:
 
     KilnResult set(KilnOwner owner, const KilnVisualOverride* entry);
     KilnResult set_batch(KilnOwner owner, const KilnVisualOverride* entries, uint32_t count);
+    KilnResult set_ex(KilnOwner owner, const KilnVisualOverride* entry, const KilnVisualColors* colors);
+    KilnResult set_batch_ex(KilnOwner owner, const KilnVisualOverride* entries, const KilnVisualColors* colors,
+                            uint32_t count);
     KilnResult clear_slot(KilnOwner owner, uint32_t entity_id, uint32_t slot, uint32_t flags);
     KilnResult clear_entity(KilnOwner owner, uint32_t entity_id, uint32_t flags);
     KilnResult clear_owner(KilnOwner owner);
@@ -193,6 +259,7 @@ public:
     void       reset_all();
 
     KilnResult get_effective(uint32_t entity_id, uint32_t slot, KilnVisualOverride* out) const;
+    KilnResult get_effective_ex(uint32_t entity_id, uint32_t slot, KilnVisualOverride* out, KilnVisualColors* out_colors) const;
     void       get_counts(uint32_t* out_entities, uint32_t* out_entries) const;
     uint32_t   active_count() const { return active_count_.load(std::memory_order_acquire); }
 
@@ -210,6 +277,9 @@ public:
     // Copies all entities with at least one equipment-slot override from the current RCU snapshot.
     void copy_equipment_entities(std::vector<EntityEffective>* out) const;
 
+    // The colour copies handed to the renderer (host tests: count, clock, reclaim).
+    ColorCopies&       color_copies() const { return colors_; }
+
 private:
     static constexpr uint32_t kHazardSlots = 256;
 
@@ -226,10 +296,14 @@ private:
         uint32_t        slot_ = 0;
     };
 
+    KilnResult set_one(KilnOwner owner, const KilnVisualOverride* entry, const KilnVisualColors* colors, bool ex);
+    KilnResult set_many(KilnOwner owner, const KilnVisualOverride* entries, const KilnVisualColors* colors, uint32_t count,
+                        bool ex);
+    void store_entry_locked(KilnOwner owner, const KilnVisualOverride& e, const KilnVisualColors* colors, bool* changed);
     void rebuild_and_publish_locked();
     void reclaim_retired_locked();
     bool copy_entity_effective(uint32_t entity_id, EntityEffective* out) const;
-    bool copy_effective_slot(uint32_t entity_id, uint32_t slot, KilnVisualOverride* out) const;
+    bool copy_effective_slot(uint32_t entity_id, uint32_t slot, KilnVisualOverride* out, KilnVisualColors* out_colors) const;
 
     mutable std::mutex                                              mu_;
     std::unordered_map<RawEntryKey, RawEntryValue, RawEntryKeyHash> entries_;
@@ -240,6 +314,8 @@ private:
     std::atomic<uint32_t>             active_count_{0};
     mutable std::atomic<uintptr_t>    hazards_[kHazardSlots]{};
     mutable std::atomic<uint32_t>     hazard_cursor_{0};
+
+    mutable ColorCopies colors_;
 
     mutable std::mutex status_mu_;
     bool               equipment_hook_installed_ = false;

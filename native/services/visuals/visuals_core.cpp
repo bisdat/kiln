@@ -3,6 +3,7 @@
 #include "visuals_core.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 
@@ -10,14 +11,43 @@ namespace kvis {
 
 namespace {
 
-bool validate_override(const KilnVisualOverride* entry) {
+// colors: the entry's colours when the caller passed some (set_ex / set_batch_ex), else nullptr. ex: the call carries
+// colours at all; the v1 shapes refuse KILN_VISUAL_FLAG_COLORS.
+bool validate_override(const KilnVisualOverride* entry, const KilnVisualColors* colors, bool ex) {
     if (!entry || entry->size < sizeof(KilnVisualOverride)) return false;
     if (entry->entity_id == 0) return false;
     if (entry->slot >= KILN_VISUAL_SLOT_COUNT) return false;
-    if (entry->mode > KILN_VISUAL_HIDE) return false;
+    if (entry->mode > KILN_VISUAL_KEEP) return false;
     if ((entry->flags & ~kAllVisualFlags) != 0) return false;
     if (entry->mode == KILN_VISUAL_ITEM && entry->item_id == 0) return false;
+    if (entry->mode == KILN_VISUAL_KEEP && (entry->item_id != 0 || entry->slot == KILN_VISUAL_GLIDER)) return false;
+    if ((entry->flags & KILN_VISUAL_FLAG_COLORS) != 0) {
+        if (!ex || !colors || colors->reserved != 0) return false;
+        if (entry->slot == KILN_VISUAL_GLIDER) return false;
+        if (entry->mode != KILN_VISUAL_ITEM && entry->mode != KILN_VISUAL_KEEP) return false;
+    }
     return true;
+}
+
+KilnVisualOverride normalized(const KilnVisualOverride& e) {
+    KilnVisualOverride norm{};
+    norm.size = sizeof(KilnVisualOverride);
+    norm.entity_id = e.entity_id;
+    norm.slot = e.slot;
+    norm.mode = e.mode;
+    norm.item_id = (e.mode == KILN_VISUAL_ITEM) ? e.item_id : 0u;
+    norm.dye_item_id = ((e.mode == KILN_VISUAL_ITEM || e.mode == KILN_VISUAL_KEEP) && (e.flags & KILN_VISUAL_FLAG_OVERRIDE_DYE))
+                           ? e.dye_item_id
+                           : 0u;
+    norm.flags = e.flags;
+    norm.priority = e.priority;
+    return norm;
+}
+
+uint64_t steady_now_ms() {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                     std::chrono::steady_clock::now().time_since_epoch())
+                                     .count());
 }
 
 void copy_override_into(const KilnVisualOverride& src, KilnVisualOverride* dst) {
@@ -26,18 +56,7 @@ void copy_override_into(const KilnVisualOverride& src, KilnVisualOverride* dst) 
     dst->size = caller_size;
 }
 
-void apply_item_and_dye(const KilnVisualOverride& ov, const void* item_registry, const VisualMemOps& mem,
-                        GameVisualSlot* slot, bool* touched) {
-    if (!item_registry) return;
-    const bool has_existing = (slot->item_info != nullptr);
-    if (!has_existing && (ov.flags & KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY) == 0) return;
-
-    const void* found = nullptr;
-    if (!mem.item_registry_find(ov.item_id, item_registry, &found, mem.user) || !found) return;
-
-    slot->item_id = ov.item_id;
-    slot->item_info = found;
-
+void apply_dye_flags(const KilnVisualOverride& ov, const void* item_registry, const VisualMemOps& mem, GameVisualSlot* slot) {
     if ((ov.flags & KILN_VISUAL_FLAG_CLEAR_DYE) != 0) {
         slot->dye_palette_item_id = 0;
         slot->dye_item_info = nullptr;
@@ -56,6 +75,46 @@ void apply_item_and_dye(const KilnVisualOverride& ov, const void* item_registry,
             slot->dye_item_info = nullptr;
         }
     }
+}
+
+// KILN_VISUAL_ITEM: the override item in place of the worn one. True when the slot now shows it.
+bool apply_item_and_dye(const KilnVisualOverride& ov, const void* item_registry, const VisualMemOps& mem,
+                        GameVisualSlot* slot, bool* touched) {
+    if (!item_registry) return false;
+    const bool has_existing = (slot->item_info != nullptr);
+    if (!has_existing && (ov.flags & KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY) == 0) return false;
+
+    const void* found = nullptr;
+    if (!mem.item_registry_find(ov.item_id, item_registry, &found, mem.user) || !found) return false;
+
+    slot->item_id = ov.item_id;
+    slot->item_info = found;
+    apply_dye_flags(ov, item_registry, mem, slot);
+    *touched = true;
+    return true;
+}
+
+// KILN_VISUAL_KEEP: the worn item stays; only its dye changes. True when the slot has an item to colour.
+bool apply_keep(const KilnVisualOverride& ov, const void* item_registry, const VisualMemOps& mem, GameVisualSlot* slot,
+                bool* touched) {
+    if (!slot->item_info) return false;
+    if ((ov.flags & (KILN_VISUAL_FLAG_CLEAR_DYE | KILN_VISUAL_FLAG_OVERRIDE_DYE)) != 0) {
+        if ((ov.flags & KILN_VISUAL_FLAG_CLEAR_DYE) == 0 && !item_registry) return true;  // nothing to look the dye up in
+        apply_dye_flags(ov, item_registry, mem, slot);
+        *touched = true;
+    }
+    return true;
+}
+
+// KILN_VISUAL_FLAG_COLORS: the slot's dye pointer goes to Kiln's copy with the entry's colours (the dye id stays, for the
+// game's previews: docs/re/building.md 3.2.1). The copy is made from the slot's dye, else from its item.
+void apply_colors(const VisualLayout& layout, const VisualMemOps& mem, ColorCopies& copies, const KilnVisualColors& colors,
+                  const void* item_registry, GameVisualSlot* slot, bool* touched) {
+    const void* source = slot->dye_item_info ? slot->dye_item_info : slot->item_info;
+    if (!source || !item_registry) return;
+    const void* copy = copies.acquire(layout, mem, colors, item_registry, source);
+    if (!copy) return;
+    slot->dye_item_info = copy;
     *touched = true;
 }
 
@@ -82,8 +141,100 @@ bool wins_over(KilnOwner owner_a, const KilnVisualOverride& a, KilnOwner owner_b
     const bool a_preview = (a.flags & KILN_VISUAL_FLAG_LOCAL_PREVIEW) != 0;
     const bool b_preview = (b.flags & KILN_VISUAL_FLAG_LOCAL_PREVIEW) != 0;
     if (a_preview != b_preview) return a_preview;
+    const bool a_base = (a.flags & KILN_VISUAL_FLAG_BASE_LAYER) != 0;
+    const bool b_base = (b.flags & KILN_VISUAL_FLAG_BASE_LAYER) != 0;
+    if (a_base != b_base) return b_base;
     if (a.priority != b.priority) return a.priority > b.priority;
     return owner_a > owner_b;
+}
+
+// ---- ColorCopies ----
+
+size_t ColorCopies::KeyHash::operator()(const Key& k) const noexcept {
+    uint64_t h = static_cast<uint64_t>(k.c0) * 0x9e3779b97f4a7c15ULL;
+    h ^= (static_cast<uint64_t>(k.c1) << 32 | k.c2) + 0x517cc1b727220a95ULL + (h << 6) + (h >> 2);
+    h ^= static_cast<uint64_t>(reinterpret_cast<uintptr_t>(k.registry)) * 0xbf58476d1ce4e5b9ULL;
+    h ^= h >> 31;
+    return static_cast<size_t>(h);
+}
+
+ColorCopies::ColorCopies() : clock_(&steady_now_ms) {}
+
+ColorCopies::~ColorCopies() { reset(); }
+
+void ColorCopies::set_clock(ClockFn fn) { clock_.store(fn ? fn : &steady_now_ms, std::memory_order_release); }
+
+const void* ColorCopies::acquire(const VisualLayout& layout, const VisualMemOps& mem, const KilnVisualColors& colors,
+                                 const void* registry, const void* source) {
+    if (!layout.colors_valid || !source || !mem.copy_in || layout.item_info_size == 0 ||
+        layout.item_info_size > kMaxItemInfoBytes) {
+        return nullptr;
+    }
+    for (uint32_t i = 0; i < 3; ++i) {
+        if (static_cast<uint64_t>(layout.color_off[i]) + sizeof(uint32_t) > layout.item_info_size) return nullptr;
+    }
+    if (layout.color_is_set_off >= layout.item_info_size) return nullptr;
+
+    const uint64_t now = clock_.load(std::memory_order_acquire)();
+    const Key key{colors.color0, colors.color1, colors.color2, registry};
+    std::lock_guard<std::mutex> lk(mu_);
+    if (now - last_reclaim_ms_ >= kColorCopyReclaimEveryMs) reclaim_locked(now);
+    auto it = copies_.find(key);
+    if (it != copies_.end()) {
+        it->second.last_used_ms = now;
+        return it->second.bytes;
+    }
+    if (copies_.size() >= kMaxColorCopies) {
+        hit_cap_ = true;
+        return nullptr;
+    }
+    auto* bytes = new (std::nothrow) uint8_t[layout.item_info_size];
+    if (!bytes) return nullptr;
+    if (!mem.copy_in(reinterpret_cast<uintptr_t>(source), bytes, layout.item_info_size, mem.user)) {
+        delete[] bytes;
+        return nullptr;
+    }
+    const uint32_t values[3] = {colors.color0, colors.color1, colors.color2};
+    for (uint32_t i = 0; i < 3; ++i) std::memcpy(bytes + layout.color_off[i], &values[i], sizeof(uint32_t));
+    bytes[layout.color_is_set_off] = 1;
+    copies_.emplace(key, Copy{bytes, now});
+    return bytes;
+}
+
+void ColorCopies::reclaim_locked(uint64_t now) {
+    last_reclaim_ms_ = now;
+    for (auto it = copies_.begin(); it != copies_.end();) {
+        if (now - it->second.last_used_ms > kColorCopyGraceMs) {
+            delete[] it->second.bytes;
+            it = copies_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (copies_.size() < kMaxColorCopies) hit_cap_ = false;
+}
+
+void ColorCopies::reclaim() {
+    const uint64_t now = clock_.load(std::memory_order_acquire)();
+    std::lock_guard<std::mutex> lk(mu_);
+    reclaim_locked(now);
+}
+
+void ColorCopies::reset() {
+    std::lock_guard<std::mutex> lk(mu_);
+    for (auto& [k, c] : copies_) delete[] c.bytes;
+    copies_.clear();
+    hit_cap_ = false;
+}
+
+size_t ColorCopies::count() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return copies_.size();
+}
+
+bool ColorCopies::hit_cap() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return hit_cap_;
 }
 
 Store::ReadGuard::ReadGuard(const Store* s) : store_(s), snap_(nullptr), slot_(0) {
@@ -148,6 +299,7 @@ void Store::reclaim_retired_locked() {
 }
 
 void Store::rebuild_and_publish_locked() {
+    colors_.reclaim();  // copies the old overrides no longer need go a few seconds after the last frame drew them
     auto* next = new Snapshot();
     next->active_entries = static_cast<uint32_t>(entries_.size());
 
@@ -155,6 +307,7 @@ void Store::rebuild_and_publish_locked() {
         bool               set = false;
         KilnOwner          owner = 0;
         KilnVisualOverride ov{};
+        KilnVisualColors   colors{};
     };
     std::unordered_map<uint32_t, Winner[KILN_VISUAL_SLOT_COUNT]> grouped;
     for (const auto& [k, v] : entries_) {
@@ -164,6 +317,7 @@ void Store::rebuild_and_publish_locked() {
             w.set = true;
             w.owner = k.owner;
             w.ov = v.data;
+            w.colors = v.colors;
         }
     }
 
@@ -175,6 +329,7 @@ void Store::rebuild_and_publish_locked() {
             if (arr[s].set) {
                 eff.has_slot[s] = 1;
                 eff.slots[s] = arr[s].ov;
+                eff.colors[s] = arr[s].colors;
                 if (s < kVisualEqSlotCount) eff.has_any_equipment = true;
             }
         }
@@ -190,76 +345,67 @@ void Store::rebuild_and_publish_locked() {
     reclaim_retired_locked();
 }
 
-KilnResult Store::set(KilnOwner owner, const KilnVisualOverride* entry) {
-    if (!owner || !validate_override(entry)) return KILN_ERR_INVALID_ARGUMENT;
+void Store::store_entry_locked(KilnOwner owner, const KilnVisualOverride& e, const KilnVisualColors* colors,
+                               bool* changed) {
+    const bool local_preview = (e.flags & KILN_VISUAL_FLAG_LOCAL_PREVIEW) != 0;
+    const RawEntryKey key{owner, e.entity_id, e.slot, local_preview};
+    if (e.mode == KILN_VISUAL_NONE) {
+        if (entries_.erase(key) > 0) *changed = true;
+        return;
+    }
+    RawEntryValue v{};
+    v.data = normalized(e);
+    if ((e.flags & KILN_VISUAL_FLAG_COLORS) != 0 && colors) {
+        v.colors = *colors;
+        v.colors.reserved = 0;
+    }
+    entries_[key] = v;
+    *changed = true;
+}
+
+KilnResult Store::set_one(KilnOwner owner, const KilnVisualOverride* entry, const KilnVisualColors* colors, bool ex) {
+    if (!owner || !validate_override(entry, colors, ex)) return KILN_ERR_INVALID_ARGUMENT;
 
     std::lock_guard<std::mutex> lk(mu_);
     if (retired_owners_.count(owner)) return KILN_ERR_REVOKED;
 
-    const bool local_preview = (entry->flags & KILN_VISUAL_FLAG_LOCAL_PREVIEW) != 0;
-    const RawEntryKey key{owner, entry->entity_id, entry->slot, local_preview};
     bool changed = false;
+    store_entry_locked(owner, *entry, colors, &changed);
+    if (changed) rebuild_and_publish_locked();
+    return KILN_OK;
+}
 
-    if (entry->mode == KILN_VISUAL_NONE) {
-        changed = entries_.erase(key) > 0;
-    } else {
-        KilnVisualOverride norm{};
-        norm.size = sizeof(KilnVisualOverride);
-        norm.entity_id = entry->entity_id;
-        norm.slot = entry->slot;
-        norm.mode = entry->mode;
-        norm.item_id = (entry->mode == KILN_VISUAL_HIDE) ? 0u : entry->item_id;
-        norm.dye_item_id = (entry->mode == KILN_VISUAL_ITEM && (entry->flags & KILN_VISUAL_FLAG_OVERRIDE_DYE))
-                               ? entry->dye_item_id
-                               : 0u;
-        norm.flags = entry->flags;
-        norm.priority = entry->priority;
-
-        entries_[key] = RawEntryValue{norm};
-        changed = true;
+KilnResult Store::set_many(KilnOwner owner, const KilnVisualOverride* entries, const KilnVisualColors* colors,
+                           uint32_t count, bool ex) {
+    if (!owner) return KILN_ERR_INVALID_ARGUMENT;
+    if (count > 0 && !entries) return KILN_ERR_INVALID_ARGUMENT;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (!validate_override(&entries[i], colors ? &colors[i] : nullptr, ex)) return KILN_ERR_INVALID_ARGUMENT;
     }
+
+    std::lock_guard<std::mutex> lk(mu_);
+    if (retired_owners_.count(owner)) return KILN_ERR_REVOKED;
+
+    bool changed = false;
+    for (uint32_t i = 0; i < count; ++i) store_entry_locked(owner, entries[i], colors ? &colors[i] : nullptr, &changed);
 
     if (changed) rebuild_and_publish_locked();
     return KILN_OK;
 }
 
+KilnResult Store::set(KilnOwner owner, const KilnVisualOverride* entry) { return set_one(owner, entry, nullptr, false); }
+
 KilnResult Store::set_batch(KilnOwner owner, const KilnVisualOverride* entries, uint32_t count) {
-    if (!owner) return KILN_ERR_INVALID_ARGUMENT;
-    if (count > 0 && !entries) return KILN_ERR_INVALID_ARGUMENT;
-    for (uint32_t i = 0; i < count; ++i) {
-        if (!validate_override(&entries[i])) return KILN_ERR_INVALID_ARGUMENT;
-    }
+    return set_many(owner, entries, nullptr, count, false);
+}
 
-    std::lock_guard<std::mutex> lk(mu_);
-    if (retired_owners_.count(owner)) return KILN_ERR_REVOKED;
+KilnResult Store::set_ex(KilnOwner owner, const KilnVisualOverride* entry, const KilnVisualColors* colors) {
+    return set_one(owner, entry, colors, true);
+}
 
-    bool changed = false;
-    for (uint32_t i = 0; i < count; ++i) {
-        const KilnVisualOverride& e = entries[i];
-        const bool local_preview = (e.flags & KILN_VISUAL_FLAG_LOCAL_PREVIEW) != 0;
-        const RawEntryKey key{owner, e.entity_id, e.slot, local_preview};
-        if (e.mode == KILN_VISUAL_NONE) {
-            if (entries_.erase(key) > 0) changed = true;
-        } else {
-            KilnVisualOverride norm{};
-            norm.size = sizeof(KilnVisualOverride);
-            norm.entity_id = e.entity_id;
-            norm.slot = e.slot;
-            norm.mode = e.mode;
-            norm.item_id = (e.mode == KILN_VISUAL_HIDE) ? 0u : e.item_id;
-            norm.dye_item_id = (e.mode == KILN_VISUAL_ITEM && (e.flags & KILN_VISUAL_FLAG_OVERRIDE_DYE))
-                                   ? e.dye_item_id
-                                   : 0u;
-            norm.flags = e.flags;
-            norm.priority = e.priority;
-
-            entries_[key] = RawEntryValue{norm};
-            changed = true;
-        }
-    }
-
-    if (changed) rebuild_and_publish_locked();
-    return KILN_OK;
+KilnResult Store::set_batch_ex(KilnOwner owner, const KilnVisualOverride* entries, const KilnVisualColors* colors,
+                               uint32_t count) {
+    return set_many(owner, entries, colors, count, true);
 }
 
 KilnResult Store::clear_slot(KilnOwner owner, uint32_t entity_id, uint32_t slot, uint32_t flags) {
@@ -352,7 +498,8 @@ bool Store::copy_entity_effective(uint32_t entity_id, EntityEffective* out) cons
     return true;
 }
 
-bool Store::copy_effective_slot(uint32_t entity_id, uint32_t slot, KilnVisualOverride* out) const {
+bool Store::copy_effective_slot(uint32_t entity_id, uint32_t slot, KilnVisualOverride* out,
+                                KilnVisualColors* out_colors) const {
     if (slot >= KILN_VISUAL_SLOT_COUNT) return false;
     ReadGuard rg(this);
     const Snapshot* snap = rg.get();
@@ -360,6 +507,7 @@ bool Store::copy_effective_slot(uint32_t entity_id, uint32_t slot, KilnVisualOve
     const EntityEffective* found = snap->find(entity_id);
     if (!found || !found->has_slot[slot]) return false;
     *out = found->slots[slot];
+    if (out_colors) *out_colors = found->colors[slot];
     return true;
 }
 
@@ -374,10 +522,30 @@ KilnResult Store::get_effective(uint32_t entity_id, uint32_t slot, KilnVisualOve
     out->slot = slot;
 
     KilnVisualOverride found{};
-    if (!copy_effective_slot(entity_id, slot, &found)) {
+    if (!copy_effective_slot(entity_id, slot, &found, nullptr)) {
         return KILN_ERR_NOT_FOUND;
     }
     copy_override_into(found, out);
+    return KILN_OK;
+}
+
+KilnResult Store::get_effective_ex(uint32_t entity_id, uint32_t slot, KilnVisualOverride* out,
+                                   KilnVisualColors* out_colors) const {
+    if (out_colors) *out_colors = KilnVisualColors{};
+    if (!out || out->size < sizeof(KilnVisualOverride) || entity_id == 0 || slot >= KILN_VISUAL_SLOT_COUNT) {
+        return KILN_ERR_INVALID_ARGUMENT;
+    }
+    const uint32_t caller_size = out->size;
+    std::memset(out, 0, sizeof(KilnVisualOverride));
+    out->size = caller_size;
+    out->entity_id = entity_id;
+    out->slot = slot;
+
+    KilnVisualOverride found{};
+    KilnVisualColors colors{};
+    if (!copy_effective_slot(entity_id, slot, &found, &colors)) return KILN_ERR_NOT_FOUND;
+    copy_override_into(found, out);
+    if (out_colors) *out_colors = colors;
     return KILN_OK;
 }
 
@@ -484,25 +652,23 @@ void Store::apply_equipment_visuals(const VisualLayout& layout, const VisualMemO
         if (idx >= layout.slot_count) continue;
         GameVisualSlot& entry = slots[idx];
 
-        if (s <= KILN_VISUAL_FEET) {
-            if (o.mode == KILN_VISUAL_HIDE) {
+        bool shows = false;
+        if (o.mode == KILN_VISUAL_HIDE) {
+            if (s <= KILN_VISUAL_FEET) {
                 std::memset(&entry, 0, sizeof(entry));
                 touched_slots = true;
-            } else if (o.mode == KILN_VISUAL_ITEM) {
-                apply_item_and_dye(o, item_registry, mem, &entry, &touched_slots);
-            }
-        } else if (s == KILN_VISUAL_SHIELD) {
-            if (o.mode == KILN_VISUAL_HIDE) {
+            } else if (s == KILN_VISUAL_SHIELD) {
                 force_hide_shield = true;
-            } else if (o.mode == KILN_VISUAL_ITEM) {
-                apply_item_and_dye(o, item_registry, mem, &entry, &touched_slots);
-            }
-        } else if (s == KILN_VISUAL_MAIN_HAND) {
-            if (o.mode == KILN_VISUAL_HIDE) {
+            } else if (s == KILN_VISUAL_MAIN_HAND) {
                 force_hide_main_hand = true;
-            } else if (o.mode == KILN_VISUAL_ITEM) {
-                apply_item_and_dye(o, item_registry, mem, &entry, &touched_slots);
             }
+        } else if (o.mode == KILN_VISUAL_ITEM) {
+            shows = apply_item_and_dye(o, item_registry, mem, &entry, &touched_slots);
+        } else if (o.mode == KILN_VISUAL_KEEP) {
+            shows = apply_keep(o, item_registry, mem, &entry, &touched_slots);
+        }
+        if (shows && (o.flags & KILN_VISUAL_FLAG_COLORS) != 0) {
+            apply_colors(layout, mem, colors_, ov.colors[s], item_registry, &entry, &touched_slots);
         }
     }
 
@@ -558,7 +724,7 @@ void Store::apply_glider_spawn(const VisualLayout& layout, const VisualMemOps& m
     if (!mem.current_entity_id(ctx, &entity_id, mem.user) || entity_id == 0) return;
 
     KilnVisualOverride ov{};
-    if (!copy_effective_slot(entity_id, KILN_VISUAL_GLIDER, &ov)) return;
+    if (!copy_effective_slot(entity_id, KILN_VISUAL_GLIDER, &ov, nullptr)) return;
     if (ov.mode != KILN_VISUAL_ITEM || ov.item_id == 0) return;
 
     const void* item_registry = nullptr;

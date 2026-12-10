@@ -143,6 +143,42 @@ uint32_t reflected_size(const KilnTypesApi* types, const KilnType* type) {
     return types->type_info(type, &info) == KILN_OK ? info.type_size : 0u;
 }
 
+// keen::ItemInfo's size and ItemInfo.itemColorCombinationSetup.{color0,color1,color2,isSet}, for the colour copies (v2).
+// All from kiln.types: no game offsets in code. False (and `out` untouched) when any is missing or does not fit.
+bool resolve_color_layout(const KilnTypesApi* types, kvis::VisualLayout* out) {
+    if (!types || !types->type_by_name || !out) return false;
+    const KilnType* item_type = types->type_by_name(ks("keen::ItemInfo"));
+    if (!item_type) return false;
+    const uint32_t item_size = reflected_size(types, item_type);
+    if (item_size == 0 || item_size > kvis::kMaxItemInfoBytes) return false;
+
+    uint32_t setup_off = 0;
+    const KilnType* setup_type = nullptr;
+    if (!find_struct_field(types, item_type, "itemColorCombinationSetup", &setup_off, &setup_type) || !setup_type) {
+        return false;
+    }
+    static const char* const kColorFields[3] = {"color0", "color1", "color2"};
+    uint32_t color_off[3]{};
+    for (int i = 0; i < 3; ++i) {
+        uint32_t off = 0;
+        const KilnType* color_type = nullptr;
+        if (!find_struct_field(types, setup_type, kColorFields[i], &off, &color_type) || !color_type) return false;
+        if (reflected_size(types, color_type) != sizeof(uint32_t)) return false;
+        color_off[i] = setup_off + off;
+        if (static_cast<uint64_t>(color_off[i]) + sizeof(uint32_t) > item_size) return false;
+    }
+    uint32_t is_set_off = 0;
+    if (!find_struct_field(types, setup_type, "isSet", &is_set_off, nullptr)) return false;
+    is_set_off += setup_off;
+    if (is_set_off >= item_size) return false;
+
+    out->item_info_size = item_size;
+    for (int i = 0; i < 3; ++i) out->color_off[i] = color_off[i];
+    out->color_is_set_off = is_set_off;
+    out->colors_valid = true;
+    return true;
+}
+
 bool resolve_entity_visual_layout(const KilnTypesApi* types, const KilnWorldApi* world, kvis::VisualLayout* out) {
     if (!types || !types->type_by_name || !world || !world->component_hash || !out) return false;
 
@@ -475,6 +511,20 @@ KilnResult KILN_CALL api_status(KilnVisualsStatus* out) {
     return g_store.status(out);
 }
 
+KilnResult KILN_CALL api_set_ex(KilnOwner owner, const KilnVisualOverride* entry, const KilnVisualColors* colors) {
+    return g_store.set_ex(owner, entry, colors);
+}
+
+KilnResult KILN_CALL api_set_batch_ex(KilnOwner owner, const KilnVisualOverride* entries, const KilnVisualColors* colors,
+                                      uint32_t count) {
+    return g_store.set_batch_ex(owner, entries, colors, count);
+}
+
+KilnResult KILN_CALL api_get_effective_ex(uint32_t entity_id, uint32_t slot, KilnVisualOverride* out,
+                                          KilnVisualColors* out_colors) {
+    return g_store.get_effective_ex(entity_id, slot, out, out_colors);
+}
+
 const KilnVisualsApi kVisualsTable = {
     {sizeof(KilnVisualsApi), KILN_VISUALS_VERSION},
     &api_set,
@@ -484,6 +534,9 @@ const KilnVisualsApi kVisualsTable = {
     &api_clear_owner,
     &api_get_effective,
     &api_status,
+    &api_set_ex,
+    &api_set_batch_ex,
+    &api_get_effective_ex,
 };
 
 void KILN_CALL on_unload(void*) {
@@ -608,6 +661,12 @@ void KILN_CALL on_ready(void*) {
         }
     }
 
+    // Colour copies (v2): set before the equipment hook goes in.
+    const bool colors_layout_ok = resolve_color_layout(types, &g_layout);
+    if (!colors_layout_ok) {
+        logf(KILN_LOG_WARN, "visuals: ItemInfo.itemColorCombinationSetup reflection incomplete; custom colours inactive");
+    }
+
     bool eq_installed = false;
     bool glider_installed = false;
     std::string detail;
@@ -730,8 +789,22 @@ void KILN_CALL on_ready(void*) {
         detail += "glider:feature off";
     }
 
+    // visuals.colors: colour overrides draw here (the equipment hook is in and the colour layout resolved). The store takes
+    // colour entries either way (a server keeps and syncs them).
+    if (eq_installed && colors_layout_ok) {
+        report_cap("visuals.colors", KILN_CAP_AVAILABLE, KILN_CAP_REASON_NONE, "");
+    } else if (!eq_installed) {
+        report_cap("visuals.colors", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED,
+                   "the ResolveEquipmentVisuals hook is not active");
+    } else {
+        report_cap("visuals.colors", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_SYMBOL_MISSING,
+                   "keen::ItemInfo.itemColorCombinationSetup is missing from kiln.types");
+        detail += "colors:reflection missing; ";
+    }
+
     if (eq_installed && glider_installed) {
-        detail = "equipment and glider hooks active";
+        detail = colors_layout_ok ? "equipment (with colours) and glider hooks active"
+                                  : "equipment and glider hooks active; colors:reflection missing";
     } else if (eq_installed) {
         detail = "equipment hook active; " + detail;
     } else if (glider_installed) {
@@ -753,7 +826,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     g_api = api;
     g_owner = owner;
     info->id = ks(KILN_VISUALS_SERVICE);
-    info->version = ks("1");
+    info->version = ks("2");
     info->on_ready = &on_ready;
     if (info->size >= offsetof(KilnPluginInfo, on_unload) + sizeof(info->on_unload)) {
         info->on_unload = &on_unload;
