@@ -53,6 +53,7 @@ KilnHandle gf_next_handle = 1;
 bool gf_admit = true;
 bool gf_rejected_sub = false;
 bool gf_resolve_knowledge_points = false;
+bool gf_fault_know_index = false;  // players.knowledgeIndex answers KILN_GF_ERR_FAULTED, as call() does for a fault
 
 bool fake_gf_has(uint32_t id) {
     if (id == gf::items::attrFind::kStableId) return G.attr_find != nullptr;
@@ -137,6 +138,7 @@ KilnResult KILN_CALL fake_gf_call(KilnOwner, uint32_t id, KilnCallFrame* f) {
         f->rax = G.xp_for_level(u32(0), ptr(1));
         return KILN_OK;
     }
+    if (id == gf::players::knowledgeIndex::kStableId && gf_fault_know_index) return KILN_GF_ERR_FAULTED;
     if (id == gf::players::knowledgeIndex::kStableId && G.know_index) {
         f->rax = G.know_index(ptr(0), static_cast<const uint32_t*>(ptr(1)));
         return KILN_OK;
@@ -192,6 +194,7 @@ void init_fake_gf() {
     gf_admit = true;
     gf_rejected_sub = false;
     gf_resolve_knowledge_points = false;
+    gf_fault_know_index = false;
     gf_api = {};
     gf_api.header = {sizeof gf_api, KILN_GATE_FUNCTIONS_VERSION};
     gf_api.info = &fake_gf_info;
@@ -503,6 +506,13 @@ void wide_sum_reads_effective_resource() {
     hk_knowledge_points(&out, sys, &entity);
     CHECK(declaration_attempts == 2 && g_rewards_declared.load() == bytes.data());
     g_assets_internal.store(nullptr);
+    // a lookup that faults fails the whole sum (the game's knowledge error), as the base's direct call under the same
+    // guard did; never a short sum with error 0, which the join check would read as fewer points than the save spent
+    gf_fault_know_index = true;
+    out = KnowledgePointsResult{};
+    hk_knowledge_points(&out, sys, &entity);
+    CHECK(out.error == 1 && out.value == 0 && out.reserved == 0);
+    gf_fault_know_index = false;
     block[0] = 0; hk_knowledge_points(&out, sys, &entity);
     CHECK(out.error == 1 && out.value == 0 && out.reserved == 0);
 }

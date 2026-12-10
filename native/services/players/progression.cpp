@@ -402,7 +402,10 @@ void* hk_knowledge_points(KnowledgePointsResult* out, const uint8_t* sys, const 
                 const auto* id = reinterpret_cast<const uint32_t*>(reward);
                 const auto idx_r = gf::players::knowledgeIndex::call(
                     g_owner, const_cast<uint8_t*>(block), const_cast<uint32_t*>(id));
-                if (idx_r.ok() && idx_r.value < cap && static_cast<uint32_t>(values[idx_r.value]))
+                // A lookup that faulted fails the whole sum (error 1, value 0), as it did under this guard before: a
+                // short sum with error 0 would make the join check see fewer points than the character spent.
+                if (!idx_r.ok()) return out;
+                if (idx_r.value < cap && static_cast<uint32_t>(values[idx_r.value]))
                     sum += reward[g_reward_amount];
             }
         }
