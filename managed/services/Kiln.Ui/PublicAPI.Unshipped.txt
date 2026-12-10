@@ -3,14 +3,14 @@
 [KILNX033]Kiln.UiKey.GamepadDpadDown = 51 -> Kiln.UiKey
 [KILNX033]Kiln.UiKey.GamepadDpadLeft = 52 -> Kiln.UiKey
 [KILNX033]Kiln.UiKey.GamepadDpadRight = 53 -> Kiln.UiKey
-[KILNX033]Kiln.UiScreenOptions.TitleMark.get -> Kiln.UiTitleMark!
+[KILNX033]Kiln.UiScreenOptions.TitleMark.get -> Kiln.UiTitleMark?
 [KILNX033]Kiln.UiScreenOptions.TitleMark.init -> void
 [KILNX033]Kiln.UiTitleMark
 [KILNX033]Kiln.UiTitleMark.Icon.get -> Kiln.ModIcon?
 [KILNX033]Kiln.UiTitleMark.Image.get -> Kiln.UiImage?
 [KILNX033]Kiln.UiTitleMark.IsKilnMark.get -> bool
 [KILNX033]Kiln.UiTitleMark.IsOwnerIcon.get -> bool
-[KILNX033]Kiln.UiWindowOptions.TitleMark.get -> Kiln.UiTitleMark!
+[KILNX033]Kiln.UiWindowOptions.TitleMark.get -> Kiln.UiTitleMark?
 [KILNX033]Kiln.UiWindowOptions.TitleMark.init -> void
 [KILNX033]override Kiln.UiTitleMark.ToString() -> string!
 [KILNX033]static Kiln.UiTitleMark.KilnMark.get -> Kiln.UiTitleMark!

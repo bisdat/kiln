@@ -220,10 +220,10 @@ internal static unsafe class UiWindowChrome
 
     /// <summary>The image handle of a framed window's title-row mark this frame (<see cref="UiWindowOptions.TitleMark"/>; null:
     /// Kiln's mark): 0 is Kiln's own. Render thread.</summary>
-    internal static ulong MarkOf(UiWindow w) => (w.Options.TitleMark ?? UiTitleMark.KilnMark).Handle(w.Owner, ref w.MarkIcon);
+    internal static ulong MarkOf(UiWindow w) => (w.Options.TitleMark ?? UiTitleMark.KilnMark).Handle(w.Owner);
 
     /// <summary><see cref="MarkOf(UiWindow)"/> of a screen (<see cref="UiScreenOptions.TitleMark"/>).</summary>
-    internal static ulong MarkOf(UiScreen s) => (s.Options.TitleMark ?? UiTitleMark.KilnMark).Handle(s.Owner, ref s.MarkIcon);
+    internal static ulong MarkOf(UiScreen s) => (s.Options.TitleMark ?? UiTitleMark.KilnMark).Handle(s.Owner);
 
     /// <summary>Ends a window <see cref="Begin"/> began (always, as ImGui's End).</summary>
     internal static void End()

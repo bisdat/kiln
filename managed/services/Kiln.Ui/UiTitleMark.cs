@@ -3,6 +3,7 @@
 // KilnUiChromeWindow.mark (kiln_ui_chrome.h v1; window_skin.cpp draws it, 0: Kiln's own mark). A mod's window shows the
 // mod's own icon there by default; a window can show any image, or Kiln's mark again.
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 
 namespace Kiln;
 
@@ -35,7 +36,10 @@ public sealed class UiTitleMark
 
     /// <summary>The default: the window's mod's own icon (its manifest's <c>icon</c>, else <see cref="ModIcons.Convention"/> in
     /// its folder; <see cref="ModIcons.Of"/>) when the mod has one Kiln can read and draw; else Kiln's mark, as for Kiln's own
-    /// windows. The engine's default emblem never shows here: a mod without an icon keeps Kiln's mark.</summary>
+    /// windows. The engine's default emblem never shows here: a mod without an icon keeps Kiln's mark. The icon is read off
+    /// the render thread once per loaded mod, when its first window or screen is made (Kiln's mark shows until it is read; a
+    /// hot reload reads it again). It applies without a rebuild: a mod already built for mod API 0.2.35 or later that ships
+    /// an icon shows it from 0.2.0-dev.32.37 on.</summary>
     public static UiTitleMark OwnerIcon { get; } = new(Kind.OwnerIcon);
 
     /// <summary>Kiln's own mark, the title row's picture before 0.2.0-dev.32.37: what a mod that has an icon sets to keep it.</summary>
@@ -81,39 +85,58 @@ public sealed class UiTitleMark
         _ => _icon!.ToString(),
     };
 
-    /// <summary>The kiln.ui image handle for KilnUiChromeWindow.mark this frame (render thread): 0 is Kiln's mark.
-    /// <paramref name="ownerIcon"/> caches the owner's own icon for a window (read once: a folder read is no per-frame
-    /// work).</summary>
-    internal ulong Handle(ModContext? owner, ref OwnerIconCache ownerIcon) => _kind switch
+    /// <summary>The kiln.ui image handle for KilnUiChromeWindow.mark this frame (render thread): 0 is Kiln's mark. Never reads
+    /// a file: the owner's icon is read on the thread pool (<see cref="ReadOwnerIcon"/>), Kiln's mark shows until it is read.
+    /// A disposed or freed image has handle 0 (UiImage.Free), so its mark is Kiln's; a handle freed after this read is
+    /// harmless, kiln.ui looks every handle up and draws nothing for one it no longer holds.</summary>
+    internal ulong Handle(ModContext? owner) => _kind switch
     {
         Kind.Kiln => 0,
-        Kind.Image => _image!.Handle,
+        Kind.Image => ImageHandle(_image!),
         Kind.Icon => ModIcons.Texture(_icon!)?.Handle ?? 0,
-        _ => ownerIcon.Get(owner) is { } own ? ModIcons.OwnTexture(own)?.Handle ?? 0 : 0,
+        _ => OwnerIconNow(owner) is { } own ? ModIcons.OwnTexture(own)?.Handle ?? 0 : 0,
     };
 
-    /// <summary>A window's or screen's owner icon, read the first time its mark is drawn.</summary>
-    internal struct OwnerIconCache
-    {
-        private bool _read;
-        private ModIcon? _icon;
+    /// <summary>The item icons' size bucket the mark asks for: the mark is 26 UI units a side, so 64 px stays sharp up to a
+    /// UI scale of about 2.5 (an item image's own size, <see cref="UiImage.Width"/>).</summary>
+    internal const float ItemPixels = 64;
 
-        /// <summary>The owner's own icon; null for Kiln's windows and a mod that shows its engine's emblem.</summary>
-        public ModIcon? Get(ModContext? owner)
+    // An item's image (Ui.ItemImage) has no handle of its own: its icon comes from Kiln's item icon cache, as UiDraw.Image
+    // asks it (the placeholder while it loads).
+    private static ulong ImageHandle(UiImage image) =>
+        image.Item is { } item ? ItemIcons.Handle(item, ItemPixels, out _, out _) : image.Handle;
+
+    // A mod's own icon, read once per loaded mod (a hot reload is a new ModContext, so a changed icon is read again); shared
+    // by all its windows and screens, and let go with the ModContext.
+    private static readonly ConditionalWeakTable<ModContext, Task<ModIcon?>> OwnerIcons = new();
+
+    /// <summary>Starts reading <paramref name="owner"/>'s own icon off the render thread (once per loaded mod; any thread):
+    /// UiWindow and UiScreen start it when they are made, so the icon is ready by their first frame. The result is null for
+    /// a mod without an icon Kiln can read (the engine's emblem never shows in the title row).</summary>
+    internal static Task<ModIcon?> ReadOwnerIcon(ModContext owner) =>
+        OwnerIcons.GetValue(owner, static o => Task.Run(() => ReadOwnIcon(o)));
+
+    /// <summary>Whether <paramref name="owner"/>'s icon read has started (tests).</summary>
+    internal static bool OwnerIconStarted(ModContext owner) => OwnerIcons.TryGetValue(owner, out _);
+
+    /// <summary>The owner's icon when it has been read; null for Kiln's windows, a mod without one, or while it is read.</summary>
+    internal static ModIcon? OwnerIconNow(ModContext? owner)
+    {
+        if (owner is null) return null;
+        var read = ReadOwnerIcon(owner);
+        return read.IsCompletedSuccessfully ? read.Result : null;
+    }
+
+    private static ModIcon? ReadOwnIcon(ModContext owner)
+    {
+        try
         {
-            if (_read) return _icon;
-            _read = true;
-            if (owner is null) return null;
-            try
-            {
-                var icon = ModIcons.For("kiln", owner.Info.Directory);
-                _icon = icon.IsDefault ? null : icon;
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
-            {
-                _icon = null;  // an unreadable folder: Kiln's mark
-            }
-            return _icon;
+            var icon = ModIcons.For("kiln", owner.Info.Directory);
+            return icon.IsDefault ? null : icon;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;  // an unreadable folder: Kiln's mark
         }
     }
 }

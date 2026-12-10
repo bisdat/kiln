@@ -79,6 +79,11 @@ not suit your window.
 The picture at the start of the title row is `UiWindowOptions.TitleMark` / `UiScreenOptions.TitleMark` (KILNX033, a
 `UiTitleMark`; GitHub issue 256):
 
+**The default changed in 0.2.0-dev.32.37:** a mod whose windows wear the frame and that ships an icon now shows its icon
+in their title rows, with no rebuild and no code change (before, every title row showed Kiln's mark). Set `TitleMark =
+UiTitleMark.KilnMark` to keep Kiln's mark. Kiln reads your icon once per load of your mod, off the render thread, when
+your first window or screen is made; until it is read (the first frame or two at most) the row shows Kiln's mark.
+
 | `TitleMark` | The title row shows |
 |---|---|
 | `UiTitleMark.OwnerIcon` (the default) | your mod's own icon (the manifest's `icon`, else `mod-icon.png` in the mod folder: [mod-icons.md](mod-icons.md)), the same picture the Mods page and the launcher show. A mod without an icon Kiln can read and draw keeps Kiln's mark (never the engine's default emblem) |
