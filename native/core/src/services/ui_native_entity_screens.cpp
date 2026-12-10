@@ -91,6 +91,7 @@
 #include <vector>
 
 #include "ui_values_internal.h"
+#include "game_functions/ui.g.h"
 
 namespace kiln::uivalues {
 namespace entscreens {
@@ -253,6 +254,12 @@ bool g_install_requested = false;  // first use schedules the install for the ne
 std::atomic<bool> g_on{false};     // the hook is in and asks (published with ready under g->mu)
 std::atomic<bool> g_npc_off{false};  // the NPC window's hook was refused: NPC_CRAFTING is not opened (g_layout keeps it)
 thread_local bool t_in_merge = false;  // the merge point's handler runs on this thread
+
+struct EntScreensGfSubs {
+    gf::Subscription merge;
+    gf::Subscription npc_gate;
+};
+EntScreensGfSubs* g_gf_subs = new EntScreensGfSubs;
 
 bool crafting(uint32_t kind) {
     return kind == KILN_UI_ENTITY_SCREEN_NPC_CRAFTING || kind == KILN_UI_ENTITY_SCREEN_STATION_CRAFTING;
@@ -678,7 +685,7 @@ void drop_switches(uint64_t session) {
     }
 }
 
-void KILN_CALL on_merge(KilnRegisters* r, void*) {
+void handle_merge(uintptr_t play) {
     if (t_in_merge) return;  // a nested update on this thread (inside Kiln's call): the outer one asks
     struct InMerge {
         bool before = t_in_merge;
@@ -690,14 +697,19 @@ void KILN_CALL on_merge(KilnRegisters* r, void*) {
         // v3 (kiln#181, bisdat's review of 32.16): a navigation session's close, as the game left the play data, comes
         // before anything is asked here: the session ends CLOSED and its queued switches are dropped, so a switch never
         // puts a screen back over the player's back (or another close); then the session's screen as this update shows it
-        if (const uint64_t closed = entity_nav_update(r->rsi, true)) drop_switches(closed);
-        merge(r->rsi);
-        if (const uint64_t closed = entity_nav_update(r->rsi, false)) drop_switches(closed);
+        if (const uint64_t closed = entity_nav_update(play, true)) drop_switches(closed);
+        merge(play);
+        if (const uint64_t closed = entity_nav_update(play, false)) drop_switches(closed);
     } catch (...) {
         // The production guards catch SEH; a C++ exception from a guard wrapper is contained the same way, the flag
         // restored, before the game's update goes on.
         off(KILN_UI_ENTITY_SCREEN_FAILED, "Kiln's call of the game's HUD screen setter faulted (an exception)");
     }
+}
+
+void KILN_CALL on_merge(KilnRegisters* r, void*) {
+    if (!r) return;
+    handle_merge(r->rsi);
 }
 
 // ---- the game's NPC window (UI frame, kiln#179) ----
@@ -737,13 +749,18 @@ void npc_gate(uintptr_t play, uintptr_t record) {
     if (g->npc_target == want && g->npc_session == session) g->npc_armed = false;  // not re-armed meanwhile
 }
 
-void KILN_CALL on_npc_gate(KilnRegisters* r, void*) {
+void handle_npc_gate(uintptr_t play, uintptr_t record) {
     if (!g_on.load(std::memory_order_acquire) || g_npc_off.load(std::memory_order_acquire)) return;
     try {
-        npc_gate(r->r15, r->rcx);
+        npc_gate(play, record);
     } catch (...) {
         off(KILN_UI_ENTITY_SCREEN_FAILED, "Kiln's look at the game's NPC window threw an exception");
     }
+}
+
+void KILN_CALL on_npc_gate(KilnRegisters* r, void*) {
+    if (!r) return;
+    handle_npc_gate(r->r15, r->rcx);
 }
 
 void install_on_tick();
@@ -1026,8 +1043,21 @@ void install_on_tick() {
     }
     // A first hook goes in on a tick or load thread (kiln_hooks.h): the game's player-UI update runs on this (the main)
     // thread, in the client world's step, never while this post-frame tick runs.
+    const KilnGateFunctionsApi* api = gf_api();
     try {
-        if (!env().hook_mid || env().hook_mid(g_layout.merge, kMergeLabel, &on_merge) != KILN_OK) {
+        bool merge_ok = false;
+        if (api) {
+            g_gf_subs->merge = gf::ui::playerUiUpdate::tap_entityScreenMerge::observe(
+                api, 0,
+                [](const gf::ui::playerUiUpdate::tap_entityScreenMerge::Event& ev) {
+                    handle_merge(reinterpret_cast<uintptr_t>(ev.playData));
+                },
+                0, 0, kMergeLabel);
+            merge_ok = g_gf_subs->merge.ok();
+        } else {
+            merge_ok = env().hook_mid && env().hook_mid(g_layout.merge, kMergeLabel, &on_merge) == KILN_OK;
+        }
+        if (!merge_ok) {
             off(KILN_UI_ENTITY_SCREEN_UNAVAILABLE,
                 "kiln.hooks refused the hook inside the game's player-UI update (kiln.log says why)");
             return;
@@ -1040,7 +1070,19 @@ void install_on_tick() {
     if (g_layout.kinds & (1u << KILN_UI_ENTITY_SCREEN_NPC_CRAFTING)) {
         KilnResult rc = KILN_ERR_UNAVAILABLE;
         try {
-            rc = env().hook_mid ? env().hook_mid(g_layout.npc_gate, kNpcGateLabel, &on_npc_gate) : KILN_ERR_UNAVAILABLE;
+            if (api) {
+                g_gf_subs->npc_gate = gf::ui::entityNpcWindow::tap_npcGate::observe(
+                    api, 0,
+                    [](const gf::ui::entityNpcWindow::tap_npcGate::Event& ev) {
+                        handle_npc_gate(reinterpret_cast<uintptr_t>(ev.npcState),
+                                        reinterpret_cast<uintptr_t>(ev.screenTarget));
+                    },
+                    0, 0, kNpcGateLabel);
+                rc = g_gf_subs->npc_gate.ok() ? KILN_OK : KILN_ERR_UNAVAILABLE;
+            } else {
+                rc = env().hook_mid ? env().hook_mid(g_layout.npc_gate, kNpcGateLabel, &on_npc_gate)
+                                    : KILN_ERR_UNAVAILABLE;
+            }
         } catch (...) {
             rc = KILN_ERR_INTERNAL;
         }
@@ -1061,12 +1103,21 @@ void install_on_tick() {
             logf(KILN_LOG_WARN, "ui.entity_screens: %s", why.c_str());
         }
     }
+    bool aborted = false;
     {
         std::lock_guard lk(g->mu);
-        if (g->ready < 0) return;
-        g->ready = 1;
-        g->reason.clear();
-        g_on.store(true, std::memory_order_release);
+        if (g->ready < 0) {
+            aborted = true;
+        } else {
+            g->ready = 1;
+            g->reason.clear();
+            g_on.store(true, std::memory_order_release);
+        }
+    }
+    if (aborted) {
+        g_gf_subs->npc_gate.reset();
+        g_gf_subs->merge.reset();
+        return;
     }
     logf(KILN_LOG_INFO, "ui.entity_screens: kiln-core hooks the game's player-UI update (opens an NPC's or a station's "
                         "crafting screen, and a chest, factory or altar screen or an altar page after the server's yes, "
@@ -1252,6 +1303,7 @@ KilnResult entity_screens_request_for(KilnOwner owner, KilnEntity target, uint32
 
 void entity_screens_reset_for_tests() {
     std::lock_guard ik(entscreens::g_install_mu);
+    *entscreens::g_gf_subs = entscreens::EntScreensGfSubs{};
     delete entscreens::g;
     entscreens::g = new entscreens::State;
     entscreens::g_tick = false;

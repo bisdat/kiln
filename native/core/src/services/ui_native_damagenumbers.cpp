@@ -17,6 +17,7 @@
 //     flag, and hit metadata each doAllDamagePoints frame and commits double-buffered snapshots in hk_do_all.
 #include "ui_values_internal.h"
 #include "ui_damagenumbers_core.h"
+#include "game_functions/ui.g.h"
 
 #include <algorithm>
 #include <atomic>
@@ -87,6 +88,29 @@ using DoAllFn = void(__fastcall*)(void* ui_state);
 using DoAllFn = void (*)(void* ui_state);
 #endif
 DoAllFn g_orig_do_all = nullptr;
+
+struct DnGfSubs {
+    gf::Subscription do_all_after;
+    gf::Subscription do_all_before;
+    gf::Subscription after_anim;
+    gf::Subscription val_after_fmt;
+    gf::Subscription val_after_line;
+    gf::Subscription imm_text_call;
+    gf::Subscription imm_draw_call;
+
+    // Tear down in reverse install order: inner mid-taps first, then before, then after last
+    // so an in-flight DoAllDamagePoints frame still runs do_all_after to close TLS state.
+    void reset() noexcept {
+        imm_draw_call.reset();
+        imm_text_call.reset();
+        val_after_line.reset();
+        val_after_fmt.reset();
+        after_anim.reset();
+        do_all_before.reset();
+        do_all_after.reset();
+    }
+};
+DnGfSubs* g_gf_subs = new DnGfSubs;
 
 std::atomic<bool> g_global_hidden{false};
 std::vector<KilnOwner> g_hidden_owners;
@@ -278,13 +302,8 @@ void read_frame_context() {
     }
 }
 
-void KILN_CALL hk_do_all(void* ui_state) {
-    DoAllFn orig = g_orig_do_all;
-    if (!orig) return;
-    if (g_ready.load(std::memory_order_acquire) != 1) {
-        orig(ui_state);
-        return;
-    }
+bool do_all_before() {
+    if (g_ready.load(std::memory_order_acquire) != 1) return false;
 
     if (!g_ui_tick_subscribed.load(std::memory_order_acquire) && env().subscribe_ui_tick) {
         if (env().subscribe_ui_tick(&on_ui_tick, nullptr)) {
@@ -309,22 +328,32 @@ void KILN_CALL hk_do_all(void* ui_state) {
     t_in_do_all = true;
     t_cur.active = false;
     g_live.begin_frame(frame);
-
-    orig(ui_state);
-
-    t_in_do_all = false;
-    t_cur.active = false;
-    t_decisions.prune(frame, g_epoch.load(std::memory_order_acquire));
-    g_live.commit_frame(frame);
+    return true;
 }
 
-uint32_t read_immune_text(const KilnRegisters* r, char out[KILN_UI_DAMAGENUMBERS_TEXT_MAX + 1]) {
+void do_all_after() {
+    if (!t_in_do_all) return;
+    t_in_do_all = false;
+    t_cur.active = false;
+    t_decisions.prune(t_frame, g_epoch.load(std::memory_order_acquire));
+    g_live.commit_frame(t_frame);
+}
+
+void KILN_CALL hk_do_all(void* ui_state) {
+    DoAllFn orig = g_orig_do_all;
+    if (!orig) return;
+    const bool active = do_all_before();
+    orig(ui_state);
+    if (active) do_all_after();
+}
+
+uint32_t read_immune_text(const KilnXmm& xmm7, char out[KILN_UI_DAMAGENUMBERS_TEXT_MAX + 1]) {
     struct View {
         uint64_t ptr;
         uint64_t len;
     } v{};
-    static_assert(sizeof(View) == sizeof(r->xmm7));
-    std::memcpy(&v, &r->xmm7, sizeof v);
+    static_assert(sizeof(View) == sizeof(xmm7));
+    std::memcpy(&v, &xmm7, sizeof v);
     if (!v.ptr || v.len == 0 || v.len > KILN_UI_DAMAGENUMBERS_TEXT_MAX) {
         out[0] = '\0';
         return 0;
@@ -341,10 +370,10 @@ uint32_t read_immune_text(const KilnRegisters* r, char out[KILN_UI_DAMAGENUMBERS
     return static_cast<uint32_t>(v.len);
 }
 
-uint32_t format_orig_text(const KilnRegisters* r, bool is_immune, uint32_t abs_amount,
+uint32_t format_orig_text(const KilnXmm& xmm7, bool is_immune, uint32_t abs_amount,
                           char out[KILN_UI_DAMAGENUMBERS_TEXT_MAX + 1], bool* has_text) {
     if (is_immune) {
-        const uint32_t len = read_immune_text(r, out);
+        const uint32_t len = read_immune_text(xmm7, out);
         *has_text = (len > 0);
         return len;
     }
@@ -360,14 +389,11 @@ uint32_t format_orig_text(const KilnRegisters* r, bool is_immune, uint32_t abs_a
     return len;
 }
 
-void KILN_CALL on_after_anim(KilnRegisters* r, void*) {
+void handle_after_anim(uint8_t& visible, uintptr_t entry, uintptr_t rbp, uintptr_t rsp, const KilnXmm& xmm7) {
     t_cur.active = false;
-    if (!t_in_do_all || !r || (r->rax & 0xFFu) == 0) return;
+    if (!t_in_do_all || visible == 0) return;
     if (g_ready.load(std::memory_order_acquire) <= 0 || !env().read) return;
 
-    const uintptr_t entry = r->r14;
-    const uintptr_t rbp = r->rbp;
-    const uintptr_t rsp = r->rsp;
     if (!entry || !rbp || !rsp) return;
 
     std::vector<uint8_t> hit_buf(g_l.hit_size);
@@ -445,7 +471,7 @@ void KILN_CALL on_after_anim(KilnRegisters* r, void*) {
 
     damagenumbers::Decision local_dec{};
     if (!found) {
-        orig_len = format_orig_text(r, is_immune, abs_amount, orig_text, &has_orig_text);
+        orig_len = format_orig_text(xmm7, is_immune, abs_amount, orig_text, &has_orig_text);
 
         const auto list = snapshot_handlers();
         if (list && !list->empty()) {
@@ -545,14 +571,14 @@ void KILN_CALL on_after_anim(KilnRegisters* r, void*) {
         snap.text_len = found->text_len;
         if (found->text_len > 0) std::memcpy(snap.text, found->text, found->text_len);
     } else {
-        if (!has_orig_text) orig_len = format_orig_text(r, is_immune, abs_amount, orig_text, &has_orig_text);
+        if (!has_orig_text) orig_len = format_orig_text(xmm7, is_immune, abs_amount, orig_text, &has_orig_text);
         snap.text_len = orig_len;
         if (orig_len > 0) std::memcpy(snap.text, orig_text, orig_len);
     }
     g_live.push_staged(snap);
 
     if (effective_hide) {
-        r->rax = 0;  // makes `test al, al; je out` skip ChildFrame, text & Crit!/Weakspot cleanly
+        visible = 0;  // makes `test al, al; je out` skip ChildFrame, text & Crit!/Weakspot cleanly
         t_cur.active = false;
         return;
     }
@@ -566,6 +592,20 @@ void KILN_CALL on_after_anim(KilnRegisters* r, void*) {
         if (found->text_len > 0) std::memcpy(t_cur.text, found->text, found->text_len);
         t_cur.text[found->text_len] = '\0';
     }
+}
+
+void KILN_CALL on_after_anim(KilnRegisters* r, void*) {
+    if (!r) {
+        t_cur.active = false;
+        return;
+    }
+    uint8_t visible = static_cast<uint8_t>(r->rax & 0xFFu);
+    const uint8_t was = visible;
+    KilnXmm xmm7{};
+    static_assert(sizeof(r->xmm7) == sizeof(xmm7));
+    std::memcpy(&xmm7, &r->xmm7, sizeof xmm7);
+    handle_after_anim(visible, r->r14, r->rbp, r->rsp, xmm7);
+    if (visible == 0 && was != 0) r->rax = 0;
 }
 
 void write_game_text(uintptr_t addr) {
@@ -604,39 +644,65 @@ void write_text_color(uintptr_t obj_addr) {
     }
 }
 
-void KILN_CALL on_val_after_format(KilnRegisters* r, void*) {
-    if (!t_in_do_all || !t_cur.active || !r) return;
+void handle_val_after_format(uintptr_t rbp) {
+    if (!t_in_do_all || !t_cur.active) return;
     if (!(t_cur.edit_flags & KILN_UI_DMG_EDIT_TEXT)) return;
-    const uintptr_t buf = static_cast<uintptr_t>(static_cast<intptr_t>(r->rbp) + g_l.text_buf);
+    const uintptr_t buf = static_cast<uintptr_t>(static_cast<intptr_t>(rbp) + g_l.text_buf);
     write_game_text(buf);
 }
 
-void KILN_CALL on_val_after_textline(KilnRegisters* r, void*) {
-    if (!t_in_do_all || !t_cur.active || !r) {
+void KILN_CALL on_val_after_format(KilnRegisters* r, void*) {
+    if (!r) return;
+    handle_val_after_format(r->rbp);
+}
+
+void handle_val_after_textline(uintptr_t rbp) {
+    if (!t_in_do_all || !t_cur.active) {
         t_cur.active = false;
         return;
     }
     if (t_cur.edit_flags & KILN_UI_DMG_EDIT_COLOR) {
-        write_text_color(r->rbp + static_cast<uintptr_t>(g_l.text_obj));
+        write_text_color(rbp + static_cast<uintptr_t>(g_l.text_obj));
     }
     t_cur.active = false;
+}
+
+void KILN_CALL on_val_after_textline(KilnRegisters* r, void*) {
+    if (!r) {
+        t_cur.active = false;
+        return;
+    }
+    handle_val_after_textline(r->rbp);
+}
+
+void handle_immune_text_call(uintptr_t rsp) {
+    if (!t_in_do_all || !t_cur.active) return;
+    if (!(t_cur.edit_flags & KILN_UI_DMG_EDIT_TEXT)) return;
+    write_game_text(rsp + static_cast<uintptr_t>(g_l.imm_view));
 }
 
 void KILN_CALL on_immune_text_call(KilnRegisters* r, void*) {
-    if (!t_in_do_all || !t_cur.active || !r) return;
-    if (!(t_cur.edit_flags & KILN_UI_DMG_EDIT_TEXT)) return;
-    write_game_text(r->rsp + static_cast<uintptr_t>(g_l.imm_view));
+    if (!r) return;
+    handle_immune_text_call(r->rsp);
 }
 
-void KILN_CALL on_immune_draw_call(KilnRegisters* r, void*) {
-    if (!t_in_do_all || !t_cur.active || !r) {
+void handle_immune_draw_call(uintptr_t rbp) {
+    if (!t_in_do_all || !t_cur.active) {
         t_cur.active = false;
         return;
     }
     if (t_cur.edit_flags & KILN_UI_DMG_EDIT_COLOR) {
-        write_text_color(r->rbp + static_cast<uintptr_t>(g_l.imm_text_obj));
+        write_text_color(rbp + static_cast<uintptr_t>(g_l.imm_text_obj));
     }
     t_cur.active = false;
+}
+
+void KILN_CALL on_immune_draw_call(KilnRegisters* r, void*) {
+    if (!r) {
+        t_cur.active = false;
+        return;
+    }
+    handle_immune_draw_call(r->rbp);
 }
 
 bool ensure_prepared_locked() {
@@ -651,7 +717,8 @@ bool ensure_prepared_locked() {
         set_refused(why.c_str());
         return false;
     }
-    if (!env().hook_raw || !env().hook_mid) {
+    const KilnGateFunctionsApi* api = gf_api();
+    if (!api && (!env().hook_raw || !env().hook_mid)) {
         set_refused("kiln.hooks is not available");
         return false;
     }
@@ -659,22 +726,76 @@ bool ensure_prepared_locked() {
     g_l = l;
     g_sites = sites;
 
-    if (env().hook_raw(sites.do_all, "ui.damage_numbers/DoAllDamagePoints", 0, reinterpret_cast<void*>(&hk_do_all),
-                       reinterpret_cast<void**>(&g_orig_do_all)) != KILN_OK ||
-        !g_orig_do_all) {
-        g_orig_do_all = nullptr;
-        set_refused("could not hook ui/DoAllDamagePoints");
-        return false;
-    }
+    if (api) {
+        // Subscribe AFTER before BEFORE so every active frame closes cleanly.
+        g_gf_subs->do_all_after = gf::ui::doAllDamagePoints::after(
+            api, 0, [](gf::ui::doAllDamagePoints::AfterEvent&) { do_all_after(); },
+            0, 0, "ui.damage_numbers/DoAllDamagePoints");
+        g_gf_subs->do_all_before = gf::ui::doAllDamagePoints::before(
+            api, 0, [](gf::ui::doAllDamagePoints::BeforeEvent&) { do_all_before(); },
+            0, 0, "ui.damage_numbers/DoAllDamagePoints");
+        if (!g_gf_subs->do_all_after.ok() || !g_gf_subs->do_all_before.ok()) {
+            g_gf_subs->reset();
+            set_refused("could not hook ui/DoAllDamagePoints");
+            return false;
+        }
+        g_gf_subs->after_anim = gf::ui::drawDamageNumber::tap_afterAnim::modify(
+            api, 0,
+            [](gf::ui::drawDamageNumber::tap_afterAnim::ModifyEvent& ev) {
+                handle_after_anim(ev.visible, reinterpret_cast<uintptr_t>(ev.entry),
+                                  reinterpret_cast<uintptr_t>(ev.frameBase),
+                                  reinterpret_cast<uintptr_t>(ev.stackPtr), ev.immuneTextXmm);
+            },
+            0, 0, "ui.damage_numbers/DmgNumberAfterAnim");
+        g_gf_subs->val_after_fmt = gf::ui::drawDamageNumberValue::tap_afterFormat::observe(
+            api, 0,
+            [](const gf::ui::drawDamageNumberValue::tap_afterFormat::Event& ev) {
+                handle_val_after_format(reinterpret_cast<uintptr_t>(ev.frameBase));
+            },
+            0, 0, "ui.damage_numbers/DmgValAfterFormat");
+        g_gf_subs->val_after_line = gf::ui::drawDamageNumberValue::tap_afterTextLine::observe(
+            api, 0,
+            [](const gf::ui::drawDamageNumberValue::tap_afterTextLine::Event& ev) {
+                handle_val_after_textline(reinterpret_cast<uintptr_t>(ev.frameBase));
+            },
+            0, 0, "ui.damage_numbers/DmgValAfterTextLine");
+        g_gf_subs->imm_text_call = gf::ui::drawDamageNumber::tap_immuneTextCall::observe(
+            api, 0,
+            [](const gf::ui::drawDamageNumber::tap_immuneTextCall::Event& ev) {
+                handle_immune_text_call(reinterpret_cast<uintptr_t>(ev.stackPtr));
+            },
+            0, 0, "ui.damage_numbers/DmgImmuneTextCall");
+        g_gf_subs->imm_draw_call = gf::ui::drawDamageNumber::tap_immuneDrawCall::observe(
+            api, 0,
+            [](const gf::ui::drawDamageNumber::tap_immuneDrawCall::Event& ev) {
+                handle_immune_draw_call(reinterpret_cast<uintptr_t>(ev.frameBase));
+            },
+            0, 0, "ui.damage_numbers/DmgImmuneDrawCall");
+        if (!g_gf_subs->after_anim.ok() || !g_gf_subs->val_after_fmt.ok() ||
+            !g_gf_subs->val_after_line.ok() || !g_gf_subs->imm_text_call.ok() ||
+            !g_gf_subs->imm_draw_call.ok()) {
+            g_gf_subs->reset();
+            set_refused("a damage-number mid hook was refused");
+            return false;
+        }
+    } else {
+        if (env().hook_raw(sites.do_all, "ui.damage_numbers/DoAllDamagePoints", 0, reinterpret_cast<void*>(&hk_do_all),
+                           reinterpret_cast<void**>(&g_orig_do_all)) != KILN_OK ||
+            !g_orig_do_all) {
+            g_orig_do_all = nullptr;
+            set_refused("could not hook ui/DoAllDamagePoints");
+            return false;
+        }
 
-    if (env().hook_mid(sites.after_anim, "ui.damage_numbers/DmgNumberAfterAnim", &on_after_anim) != KILN_OK ||
-        env().hook_mid(sites.val_after_fmt, "ui.damage_numbers/DmgValAfterFormat", &on_val_after_format) != KILN_OK ||
-        env().hook_mid(sites.val_after_line, "ui.damage_numbers/DmgValAfterTextLine", &on_val_after_textline) !=
-            KILN_OK ||
-        env().hook_mid(sites.imm_text_call, "ui.damage_numbers/DmgImmuneTextCall", &on_immune_text_call) != KILN_OK ||
-        env().hook_mid(sites.imm_draw_call, "ui.damage_numbers/DmgImmuneDrawCall", &on_immune_draw_call) != KILN_OK) {
-        set_refused("a damage-number mid hook was refused");
-        return false;
+        if (env().hook_mid(sites.after_anim, "ui.damage_numbers/DmgNumberAfterAnim", &on_after_anim) != KILN_OK ||
+            env().hook_mid(sites.val_after_fmt, "ui.damage_numbers/DmgValAfterFormat", &on_val_after_format) != KILN_OK ||
+            env().hook_mid(sites.val_after_line, "ui.damage_numbers/DmgValAfterTextLine", &on_val_after_textline) !=
+                KILN_OK ||
+            env().hook_mid(sites.imm_text_call, "ui.damage_numbers/DmgImmuneTextCall", &on_immune_text_call) != KILN_OK ||
+            env().hook_mid(sites.imm_draw_call, "ui.damage_numbers/DmgImmuneDrawCall", &on_immune_draw_call) != KILN_OK) {
+            set_refused("a damage-number mid hook was refused");
+            return false;
+        }
     }
 
     if (!g_ui_tick_subscribed.load(std::memory_order_acquire) && env().subscribe_ui_tick) {
@@ -825,6 +946,7 @@ void KILN_CALL damagenumbers_world_event(const KilnWorldEvent* event, void*) {
 
 void damagenumbers_reset_for_tests() {
     std::lock_guard<std::mutex> lk(dn::g_mu);
+    dn::g_gf_subs->reset();
     dn::g_ready.store(0, std::memory_order_release);
     dn::g_reason.clear();
     dn::g_l = damagenumbers::Layout{};

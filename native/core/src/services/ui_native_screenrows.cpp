@@ -44,6 +44,7 @@
 #include <vector>
 
 #include "ui_values_internal.h"
+#include "game_functions/ui.g.h"
 
 namespace kiln::uivalues {
 namespace sr {
@@ -97,6 +98,10 @@ uint32_t g_count = 0;
 bool g_listed = false;
 Now g_now;
 std::set<uintptr_t> g_hooked;
+struct ScreenRowsGfSubs {
+    std::vector<gf::Subscription> sites;
+};
+ScreenRowsGfSubs* g_gf_subs = new ScreenRowsGfSubs;
 std::vector<Set> g_sets;  // in the order owners first set rows on a screen
 std::map<KilnOwner, std::deque<KilnUiScreenRowPress>> g_presses;
 std::atomic<uint64_t> g_drawn[KILN_UI_SCREENROWS_SCREENS_MAX];
@@ -177,7 +182,34 @@ bool load_values(Screen& s, std::string* why) {
     return true;
 }
 
+void on_site_at(uintptr_t at);
 void KILN_CALL on_site(KilnRegisters* r, void* user);
+
+bool subscribe_gf_site(const KilnGateFunctionsApi* api, uintptr_t at, const char* label, gf::Subscription* out) {
+    if (!api || !at) return false;
+    auto cb = [at](const auto&) { on_site_at(at); };
+    if (gf::ui::entityAltarUi::tap_flameAltarValuesBefore::address(api) == at) {
+        *out = gf::ui::entityAltarUi::tap_flameAltarValuesBefore::observe(api, 0, cb, 0, 0, label);
+        return true;
+    }
+    if (gf::ui::entityAltarUi::tap_flameAltarValuesAfter::address(api) == at) {
+        *out = gf::ui::entityAltarUi::tap_flameAltarValuesAfter::observe(api, 0, cb, 0, 0, label);
+        return true;
+    }
+    if (gf::ui::entityAltarUi::tap_flameAltarActionsBefore::address(api) == at) {
+        *out = gf::ui::entityAltarUi::tap_flameAltarActionsBefore::observe(api, 0, cb, 0, 0, label);
+        return true;
+    }
+    if (gf::ui::entityAltarUi::tap_flameAltarActionsAfter::address(api) == at) {
+        *out = gf::ui::entityAltarUi::tap_flameAltarActionsAfter::observe(api, 0, cb, 0, 0, label);
+        return true;
+    }
+    if (gf::ui::entityAltarUi::tap_altarUpgradeActionsAfter::address(api) == at) {
+        *out = gf::ui::entityAltarUi::tap_altarUpgradeActionsAfter::observe(api, 0, cb, 0, 0, label);
+        return true;
+    }
+    return false;
+}
 
 // Resolves a screen (g_mu held; sigdb and kiln.types only). True: try again later (kiln.types does not know the name yet).
 bool resolve_screen(Screen& s) {
@@ -215,13 +247,22 @@ bool resolve_screen(Screen& s) {
 // not hooked again.
 void install_screen(Screen& s) {
     s.installed = true;
-    if (!env().hook_mid_user) return refuse(s, "kiln.hooks is not there");
+    const KilnGateFunctionsApi* api = gf_api();
+    if (!api && !env().hook_mid_user) return refuse(s, "kiln.hooks is not there");
     for (uint32_t i = 0; i < kSites; ++i) {
         const uintptr_t at = s.site[i];
         if (!at || g_hooked.count(at)) continue;
         const std::string label = "ui.screenrows/" + s.name + "." + kSiteNames[i];
-        if (env().hook_mid_user(at, label.c_str(), &on_site, reinterpret_cast<void*>(at)) != KILN_OK)
-            return refuse(s, std::string("kiln.hooks refused the hook at ") + sym(s, kSiteNames[i]));
+        gf::Subscription sub;
+        if (api && subscribe_gf_site(api, at, label.c_str(), &sub)) {
+            if (!sub.ok())
+                return refuse(s, std::string("kiln.hooks refused the hook at ") + sym(s, kSiteNames[i]));
+            g_gf_subs->sites.push_back(std::move(sub));
+        } else {
+            if (!env().hook_mid_user) return refuse(s, "kiln.hooks is not there");
+            if (env().hook_mid_user(at, label.c_str(), &on_site, reinterpret_cast<void*>(at)) != KILN_OK)
+                return refuse(s, std::string("kiln.hooks refused the hook at ") + sym(s, kSiteNames[i]));
+        }
         g_hooked.insert(at);
     }
     s.ready = true;
@@ -275,9 +316,8 @@ void disable(int32_t hud, const char* why) {
     if (Screen* s = screen_of(hud)) refuse(*s, why);
 }
 
-void KILN_CALL on_site(KilnRegisters*, void* user) {
+void on_site_at(uintptr_t at) {
     if (!g_rows.load(std::memory_order_acquire)) return;
-    const auto at = reinterpret_cast<uintptr_t>(user);
     int32_t hud = -1;
     if (!read_hud(&hud)) return;
     if (!t_ring) t_ring = new (std::nothrow) Ring;  // the UI thread's, kept for the process
@@ -363,6 +403,8 @@ void KILN_CALL on_site(KilnRegisters*, void* user) {
         }
     }
 }
+
+void KILN_CALL on_site(KilnRegisters*, void* user) { on_site_at(reinterpret_cast<uintptr_t>(user)); }
 
 // ---- the table ----
 
@@ -502,6 +544,7 @@ void screenrows_owner_retired(KilnOwner owner) {
 
 void screenrows_reset_for_tests() {
     std::lock_guard lk(sr::g_mu);
+    *sr::g_gf_subs = sr::ScreenRowsGfSubs{};
     for (auto& s : sr::g_screens) s = sr::Screen{};
     for (auto& d : sr::g_drawn) d.store(0);
     sr::g_count = 0;

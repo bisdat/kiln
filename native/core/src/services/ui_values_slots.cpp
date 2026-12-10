@@ -37,9 +37,6 @@
 #include <intrin.h>
 #endif
 #include "game_functions/ui.g.h"
-#if defined(_WIN32)
-#include "game_functions_host.h"
-#endif
 #include "ui_values_internal.h"
 
 namespace kiln::uivalues {
@@ -69,7 +66,17 @@ struct SlotCollector {
     float inner[4] = {};
     bool inner_seen = false;
 };
+static_assert(std::is_trivially_destructible_v<SlotCollector>);
+struct SlotStack {
+    static constexpr size_t kMax = 16;
+    SlotCollector items[kMax]{};
+    SlotCollector* prev[kMax]{};
+    size_t depth = 0;
+    uint32_t overflow = 0;
+};
+static_assert(std::is_trivially_destructible_v<SlotStack>);
 thread_local SlotCollector* t_slot = nullptr;
+thread_local SlotStack t_slot_stack{};
 
 struct PageInfo {
     uint32_t holder = 0, ordinal = 0;
@@ -130,21 +137,16 @@ thread_local FrameCollector* t_frame = nullptr;
 thread_local FrameCollector t_frame_storage{};
 thread_local SlotsFrameDepth t_frame_frames{};
 
-struct SlotsFrameSubs {
-    kiln::gate::functions::Subscription before;
-    kiln::gate::functions::Subscription after;
+struct SlotsGfSubs {
+    gf::Subscription geometry;
+    gf::Subscription slot_before;
+    gf::Subscription slot_after;
+    gf::Subscription before;
+    gf::Subscription after;
 };
-SlotsFrameSubs& slots_frame_subs() {
-    static auto* s = new SlotsFrameSubs;  // never destroyed: the UI thread may publish while the process ends
+SlotsGfSubs& slots_frame_subs() {
+    static auto* s = new SlotsGfSubs;  // never destroyed: the UI thread may publish while the process ends
     return *s;
-}
-const KilnGateFunctionsApi* slots_gf_api() noexcept {
-    if (const KilnGateFunctionsApi* t = kiln::gate::functions::bound()) return t;
-#if defined(_WIN32)
-    return kiln::gate::game_functions::table();
-#else
-    return nullptr;
-#endif
 }
 
 using Frame = SlotsSnapshot;
@@ -252,6 +254,31 @@ void record(FrameCollector& f, const SlotCollector& c, uintptr_t out) {
     f.slots->push_back(s);
 }
 
+void slot_before_impl(uintptr_t descriptor) {
+    if (t_slot_stack.depth >= SlotStack::kMax) {
+        ++t_slot_stack.overflow;
+        return;
+    }
+    SlotCollector& c = t_slot_stack.items[t_slot_stack.depth];
+    c = SlotCollector{};
+    c.descriptor = descriptor;
+    t_slot_stack.prev[t_slot_stack.depth] = t_slot;
+    t_slot = &c;
+    ++t_slot_stack.depth;
+}
+
+void slot_after_impl(uintptr_t out) {
+    if (t_slot_stack.overflow > 0) {
+        --t_slot_stack.overflow;
+        return;
+    }
+    if (t_slot_stack.depth == 0) return;
+    --t_slot_stack.depth;
+    const SlotCollector c = t_slot_stack.items[t_slot_stack.depth];
+    t_slot = t_slot_stack.prev[t_slot_stack.depth];
+    if (FrameCollector* f = t_frame) record(*f, c, out);
+}
+
 void* hk_item_slot(void* out, void* descriptor, const void* options, void* context) {
     SlotCollector c;
     c.descriptor = reinterpret_cast<uintptr_t>(descriptor);
@@ -267,11 +294,13 @@ void* hk_item_slot(void* out, void* descriptor, const void* options, void* conte
     return result;
 }
 
-void KILN_CALL on_geometry(KilnRegisters* r, void*) {
+void on_geometry_impl(uintptr_t node, uintptr_t rect_ptr) {
     SlotCollector* c = t_slot;
-    if (!c || c->descriptor != r->r15) return;
-    c->inner_seen = game_read(r->rax, &c->inner);
+    if (!c || c->descriptor != node) return;
+    c->inner_seen = game_read(rect_ptr, &c->inner);
 }
+
+void KILN_CALL on_geometry(KilnRegisters* r, void*) { on_geometry_impl(r->r15, r->rax); }
 
 void publish(FrameCollector& f, uintptr_t sys10) {
     auto frame = std::make_shared<Frame>();
@@ -481,38 +510,93 @@ bool install_slots(uint32_t list) {
                 sig_constant("ui/model.viewsCount", &L.views_count) && L.stride > 0;
     if (!L.holders) logf(KILN_LOG_WARN, "ui.values: the inventory models are not readable: slots carry no holder");
     // the geometry mid first, then the slot wrapper, then the frame: each one only records into the one after it
-    KilnResult rc = env().hook_mid(geometry, "ui.values/SlotGeometry", &on_geometry);
-    if (rc == KILN_OK)
-        rc = env().hook_raw(item_slot, "ui.values/ItemSlot", 0, reinterpret_cast<void*>(&hk_item_slot),
-                            reinterpret_cast<void**>(&g_item_slot_next));
-    if (rc != KILN_OK || !g_item_slot_next) {
-        logf(KILN_LOG_ERROR, "ui.values: hooking the slot sites failed (%d)", rc);
-        return false;
-    }
-    if (const KilnGateFunctionsApi* gf_api = slots_gf_api()) {
-        // Subscribe after first, then before, so a concurrent UI frame can never run before without after.
-        auto after = kiln::gate::functions::ui::gameUiFrame::after(
-            gf_api, 0, [](const auto& ev) { slots_frame_end(reinterpret_cast<uintptr_t>(ev.uiSystem)); },
-            /*priority=*/100);
-        kiln::gate::functions::Subscription before;
-        if (after) {
-            before = kiln::gate::functions::ui::gameUiFrame::before(
-                gf_api, 0, [](const auto&) { slots_frame_begin(); }, /*priority=*/100);
+    const KilnGateFunctionsApi* api = gf_api();
+    gf::Subscription geom, slot_after, slot_before;
+    if (gf_use_or_prod(api, api && gf::ui::itemSlot::tap_geometry::is_resolved(api))) {
+        geom = gf::ui::itemSlot::tap_geometry::observe(
+            api, 0, [](const gf::ui::itemSlot::tap_geometry::Event& ev) {
+                on_geometry_impl(reinterpret_cast<uintptr_t>(ev.slotNode), reinterpret_cast<uintptr_t>(ev.rectPtr));
+            },
+            0, 0, "ui.values/SlotGeometry");
+        if (!geom) {
+            logf(KILN_LOG_ERROR, "ui.values: hooking the slot sites failed (%d)", geom.status());
+            return false;
         }
-        if (!after || !before) {
-            const KilnResult err = !after ? after.status() : before.status();
-            before.reset();
-            after.reset();
+    } else {
+        const KilnResult rc =
+            env().hook_mid ? env().hook_mid(geometry, "ui.values/SlotGeometry", &on_geometry) : KILN_ERR_UNAVAILABLE;
+        if (rc != KILN_OK) {
+            logf(KILN_LOG_ERROR, "ui.values: hooking the slot sites failed (%d)", rc);
+            return false;
+        }
+    }
+    if (gf_use_or_prod(api, api && gf::ui::itemSlot::is_resolved(api))) {
+        // Subscribe after first, then before, for each paired hook.
+        slot_after = gf::ui::itemSlot::after(
+            api, 0, [](const gf::ui::itemSlot::AfterEvent& ev) {
+                slot_after_impl(reinterpret_cast<uintptr_t>(ev.out));
+            },
+            0, 0, "ui.values/ItemSlot");
+        if (slot_after) {
+            slot_before = gf::ui::itemSlot::before(
+                api, 0, [](const gf::ui::itemSlot::BeforeEvent& ev) {
+                    slot_before_impl(reinterpret_cast<uintptr_t>(ev.descriptor));
+                },
+                0, 0, "ui.values/ItemSlot");
+        }
+        if (!slot_after || !slot_before) {
+            const KilnResult err = !slot_after ? slot_after.status() : slot_before.status();
+            slot_before.reset();
+            slot_after.reset();
+            geom.reset();
+            logf(KILN_LOG_ERROR, "ui.values: hooking the slot sites failed (%d)", err);
+            return false;
+        }
+    } else {
+        const KilnResult rc =
+            env().hook_raw ? env().hook_raw(item_slot, "ui.values/ItemSlot", 0, reinterpret_cast<void*>(&hk_item_slot),
+                                            reinterpret_cast<void**>(&g_item_slot_next))
+                           : KILN_ERR_UNAVAILABLE;
+        if (rc != KILN_OK || !g_item_slot_next) {
+            geom.reset();
+            logf(KILN_LOG_ERROR, "ui.values: hooking the slot sites failed (%d)", rc);
+            return false;
+        }
+    }
+    if (api) {
+        auto frame_after = gf::ui::gameUiFrame::after(
+            api, 0, [](const gf::ui::gameUiFrame::AfterEvent& ev) {
+                slots_frame_end(reinterpret_cast<uintptr_t>(ev.uiSystem));
+            },
+            /*priority=*/100, 0, "ui.values/GameUiFrame");
+        gf::Subscription frame_before;
+        if (frame_after) {
+            frame_before = gf::ui::gameUiFrame::before(
+                api, 0, [](const gf::ui::gameUiFrame::BeforeEvent&) { slots_frame_begin(); }, /*priority=*/100, 0,
+                "ui.values/GameUiFrame");
+        }
+        if (!frame_after || !frame_before) {
+            const KilnResult err = !frame_after ? frame_after.status() : frame_before.status();
+            frame_before.reset();
+            frame_after.reset();
+            slot_before.reset();
+            slot_after.reset();
+            geom.reset();
             logf(KILN_LOG_ERROR, "ui.values: hooking the slot sites failed (%d)", err);
             return false;
         }
         auto& subs = slots_frame_subs();
-        subs.after = std::move(after);
-        subs.before = std::move(before);
+        subs.geometry = std::move(geom);
+        subs.slot_after = std::move(slot_after);
+        subs.slot_before = std::move(slot_before);
+        subs.after = std::move(frame_after);
+        subs.before = std::move(frame_before);
         return true;
     }
-    rc = env().hook_raw(frame, "ui.values/GameUiFrame", 100, reinterpret_cast<void*>(&hk_frame),
-                        reinterpret_cast<void**>(&g_frame_next));
+    const KilnResult rc =
+        env().hook_raw ? env().hook_raw(frame, "ui.values/GameUiFrame", 100, reinterpret_cast<void*>(&hk_frame),
+                                        reinterpret_cast<void**>(&g_frame_next))
+                       : KILN_ERR_UNAVAILABLE;
     if (rc != KILN_OK || !g_frame_next) {
         logf(KILN_LOG_ERROR, "ui.values: hooking the slot sites failed (%d)", rc);
         return false;
@@ -584,8 +668,15 @@ std::shared_ptr<const SlotsSnapshot> slots_latest() {
 }
 
 void slots_reset_for_tests() {
-    slots_frame_subs().before.reset();
-    slots_frame_subs().after.reset();
+    auto& subs = slots_frame_subs();
+    subs.before.reset();
+    subs.after.reset();
+    subs.slot_before.reset();
+    subs.slot_after.reset();
+    subs.geometry.reset();
+    t_slot = nullptr;
+    t_slot_stack.depth = 0;
+    t_slot_stack.overflow = 0;
     t_frame = nullptr;
     t_frame_frames.reset();
     Ring& r = ring();

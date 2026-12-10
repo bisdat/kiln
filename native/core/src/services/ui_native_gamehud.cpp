@@ -30,6 +30,7 @@
 
 #include "ui_gamehud_core.h"
 #include "ui_values_internal.h"
+#include "game_functions/ui.g.h"
 
 namespace kiln::uivalues {
 namespace gh {
@@ -51,6 +52,20 @@ std::mutex g_mu;                  // prepare
 std::atomic<uint32_t> g_ready{0};  // the kinds on now
 uint32_t g_tried = 0;             // the kinds prepare looked at (g_mu)
 std::atomic<uint64_t> g_bars{0};
+
+struct GameHudGfSubs {
+    gf::Subscription copied;
+    gf::Subscription hint;
+    gf::Subscription bar;
+
+    // Tear down outer bar entry first, then inner ActionHint hooks.
+    void reset() noexcept {
+        bar.reset();
+        hint.reset();
+        copied.reset();
+    }
+};
+GameHudGfSubs* g_gf_subs = new GameHudGfSubs;
 
 // The entries set now (set_hints), copied into the frame by the bar's hook.
 std::mutex g_set_mu;
@@ -154,14 +169,14 @@ Frame* frame() {
     return t_frame;
 }
 
-void KILN_CALL on_bar(KilnRegisters* r, void*) {
+void handle_bar(uintptr_t& span_ptr, uintptr_t rsp) {
     if (t_frame) t_frame->kiln = 0, t_frame->entry = 0;
     if (!(g_ready.load(std::memory_order_acquire) & KILN_UI_GAMEHUD_HINTS) || !g_count_hint.load(std::memory_order_relaxed))
         return;
     Span game{};
     uintptr_t site = 0;
-    if (!game_read(r->rcx, &game) || !game.data || !game.count || game.count >= KILN_UI_GAMEHUD_BAR_MAX ||
-        !game_read(r->rsp, &site))
+    if (!game_read(span_ptr, &game) || !game.data || !game.count || game.count >= KILN_UI_GAMEHUD_BAR_MAX ||
+        !game_read(rsp, &site))
         return;
     const gamehud::EntryLayout& el = g_l.entry;
     Frame* f = frame();
@@ -184,15 +199,27 @@ void KILN_CALL on_bar(KilnRegisters* r, void*) {
     if (!count || !kiln) return;
     f->kiln = kiln;
     f->span = Span{f->bar, count};
-    r->rcx = reinterpret_cast<uintptr_t>(&f->span);
+    span_ptr = reinterpret_cast<uintptr_t>(&f->span);
     g_bars.fetch_add(1, std::memory_order_relaxed);
 }
 
-void KILN_CALL on_hint(KilnRegisters* r, void*) {
-    if (t_frame) t_frame->entry = r->rcx;
+void KILN_CALL on_bar(KilnRegisters* r, void*) {
+    if (!r) return;
+    uintptr_t span_ptr = r->rcx;
+    handle_bar(span_ptr, r->rsp);
+    r->rcx = span_ptr;
 }
 
-void KILN_CALL on_copied(KilnRegisters* r, void*) {
+void handle_hint(uintptr_t entry) {
+    if (t_frame) t_frame->entry = entry;
+}
+
+void KILN_CALL on_hint(KilnRegisters* r, void*) {
+    if (!r) return;
+    handle_hint(r->rcx);
+}
+
+void handle_copied(uintptr_t rbp) {
     Frame* f = t_frame;
     if (!f || !f->kiln || !f->entry) return;
     const auto stride = static_cast<uintptr_t>(g_l.entry.size);
@@ -200,12 +227,17 @@ void KILN_CALL on_copied(KilnRegisters* r, void*) {
     if (f->entry < base || f->entry >= base + f->kiln * stride || (f->entry - base) % stride) return;
     const auto i = static_cast<uint32_t>((f->entry - base) / stride);
     f->entry = 0;
-    const uintptr_t at = r->rbp + static_cast<uintptr_t>(g_l.copy);
+    const uintptr_t at = rbp + static_cast<uintptr_t>(g_l.copy);
     // kiln-game-value: not a game value: Kiln's own copy capacity; ui/hint.binding_size must fit it (gamehud::fits)
     uint8_t rec[0x1000];
     const auto n = static_cast<size_t>(g_l.record.size);
     if (!env().read || !env().read(rec, at, n) || !gamehud::write_record(rec, g_l.record, f->hints[i])) return;
     if (env().write) env().write(at, rec, n);
+}
+
+void KILN_CALL on_copied(KilnRegisters* r, void*) {
+    if (!r) return;
+    handle_copied(r->rbp);
 }
 
 // ---- the table ----
@@ -240,14 +272,48 @@ KilnResult KILN_CALL prepare(uint32_t kinds, KilnUiGameHudState* out) {
                         continue;
                     }
                     // the inner sites first: no bar may carry Kiln's entries before their bindings can be written
-                    if (env().hook_mid(g_l.copied, "ui.gamehud/ActionHintCopied", &on_copied) != KILN_OK ||
-                        env().hook_mid(g_l.hint, "ui.gamehud/ActionHint", &on_hint) != KILN_OK) {
-                        refuse(k, "kiln.hooks refused a hook inside the game's hint draw (ActionHint)");
-                        continue;
-                    }
-                    if (env().hook_mid(g_l.bar, "ui.gamehud/ActionHints", &on_bar) != KILN_OK) {
-                        refuse(k, "kiln.hooks refused the hook on the game's hint bar (ActionHints)");
-                        continue;
+                    if (const KilnGateFunctionsApi* api = gf_api()) {
+                        g_gf_subs->copied = gf::ui::actionHint::tap_copied::observe(
+                            api, 0,
+                            [](const gf::ui::actionHint::tap_copied::Event& ev) {
+                                handle_copied(reinterpret_cast<uintptr_t>(ev.frameBase));
+                            },
+                            0, 0, "ui.gamehud/ActionHintCopied");
+                        g_gf_subs->hint = gf::ui::actionHint::tap_entry::observe(
+                            api, 0,
+                            [](const gf::ui::actionHint::tap_entry::Event& ev) {
+                                handle_hint(reinterpret_cast<uintptr_t>(ev.entry));
+                            },
+                            0, 0, "ui.gamehud/ActionHint");
+                        if (!g_gf_subs->copied.ok() || !g_gf_subs->hint.ok()) {
+                            g_gf_subs->reset();
+                            refuse(k, "kiln.hooks refused a hook inside the game's hint draw (ActionHint)");
+                            continue;
+                        }
+                        g_gf_subs->bar = gf::ui::actionHints::tap_entry::modify(
+                            api, 0,
+                            [](gf::ui::actionHints::tap_entry::ModifyEvent& ev) {
+                                uintptr_t span_ptr = reinterpret_cast<uintptr_t>(ev.span);
+                                handle_bar(span_ptr, reinterpret_cast<uintptr_t>(ev.stackPtr));
+                                ev.span = reinterpret_cast<void*>(span_ptr);
+                            },
+                            0, 0, "ui.gamehud/ActionHints");
+                        if (!g_gf_subs->bar.ok()) {
+                            g_gf_subs->reset();
+                            refuse(k, "kiln.hooks refused the hook on the game's hint bar (ActionHints)");
+                            continue;
+                        }
+                    } else {
+                        if (!env().hook_mid ||
+                            env().hook_mid(g_l.copied, "ui.gamehud/ActionHintCopied", &on_copied) != KILN_OK ||
+                            env().hook_mid(g_l.hint, "ui.gamehud/ActionHint", &on_hint) != KILN_OK) {
+                            refuse(k, "kiln.hooks refused a hook inside the game's hint draw (ActionHint)");
+                            continue;
+                        }
+                        if (env().hook_mid(g_l.bar, "ui.gamehud/ActionHints", &on_bar) != KILN_OK) {
+                            refuse(k, "kiln.hooks refused the hook on the game's hint bar (ActionHints)");
+                            continue;
+                        }
                     }
                     ok |= k;
                 }

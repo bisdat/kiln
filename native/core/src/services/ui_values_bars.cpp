@@ -19,6 +19,7 @@
 // through the frame's play data while the UI frame runs; 1 when the registry has none, as the game does).
 #include <cstring>
 
+#include "game_functions/ui.g.h"
 #include "ui_values_internal.h"
 
 namespace kiln::uivalues {
@@ -40,6 +41,15 @@ struct Layout {
     Charges charges;
 } g_bars;
 bool g_charges_tried = false;  // installers run one at a time (ensure_installed holds its lock)
+
+struct BarsGfSubs {
+    gf::Subscription detail_bar;
+    gf::Subscription slot_bar;
+};
+BarsGfSubs& bars_gf_subs() {
+    static auto* s = new BarsGfSubs();
+    return *s;
+}
 
 bool load_bar(BarLayout* b) {
     const bool ok = sig_constant("ui/bar.fraction", &b->fraction) && sig_constant("ui/bar.current", &b->current) &&
@@ -137,20 +147,24 @@ void run_bar(uint32_t kind, uintptr_t bar, uintptr_t view_addr, uint32_t base_fl
     publish_value(kind, v, out);
 }
 
-void KILN_CALL on_detail(KilnRegisters* r, void*) {
+void on_detail_impl(uintptr_t bar, uintptr_t thumb) {
     if (!any(KUI_DETAIL)) return;
     uintptr_t record = 0;
-    if (!game_read(r->rdi + g_bars.detail_view, &record)) {
+    if (!game_read(thumb + g_bars.detail_view, &record)) {
         disable_kind(KUI_DETAIL, "detail record read fault");
         return;
     }
-    run_bar(KUI_DETAIL, r->rcx, record, KUI_DETAIL_COPY);
+    run_bar(KUI_DETAIL, bar, record, KUI_DETAIL_COPY);
 }
 
-void KILN_CALL on_slot(KilnRegisters* r, void*) {
+void on_slot_impl(uintptr_t bar, uintptr_t view) {
     if (!any(KUI_SLOT)) return;
-    run_bar(KUI_SLOT, r->rcx, r->rbx, 0);
+    run_bar(KUI_SLOT, bar, view, 0);
 }
+
+void KILN_CALL on_detail(KilnRegisters* r, void*) { on_detail_impl(r->rcx, r->rdi); }
+
+void KILN_CALL on_slot(KilnRegisters* r, void*) { on_slot_impl(r->rcx, r->rbx); }
 
 bool install_bars(uint32_t list) {
     if (!g_bars.loaded) {
@@ -170,7 +184,21 @@ bool install_bars(uint32_t list) {
             return false;
         }
         if (!g_bars.charges.ok) logf(KILN_LOG_WARN, "ui.values: the charge divisor is not readable; views say 1");
-        const KilnResult rc = env().hook_mid(at, "ui.values/DetailBarDraw", &on_detail);
+        if (const KilnGateFunctionsApi* api = gf_api()) {
+            auto sub = gf::ui::itemDetailBar::tap_barDraw::observe(
+                api, 0, [](const gf::ui::itemDetailBar::tap_barDraw::Event& ev) {
+                    on_detail_impl(reinterpret_cast<uintptr_t>(ev.barDesc), reinterpret_cast<uintptr_t>(ev.thumbDesc));
+                },
+                0, 0, "ui.values/DetailBarDraw");
+            if (!sub) {
+                logf(KILN_LOG_ERROR, "ui.values: hooking ui/DetailBarDraw failed (%d)", sub.status());
+                return false;
+            }
+            bars_gf_subs().detail_bar = std::move(sub);
+            return true;
+        }
+        const KilnResult rc =
+            env().hook_mid ? env().hook_mid(at, "ui.values/DetailBarDraw", &on_detail) : KILN_ERR_UNAVAILABLE;
         if (rc != KILN_OK) logf(KILN_LOG_ERROR, "ui.values: hooking ui/DetailBarDraw failed (%d)", rc);
         return rc == KILN_OK;
     }
@@ -179,7 +207,21 @@ bool install_bars(uint32_t list) {
             logf(KILN_LOG_ERROR, "ui.values: ui/SlotBarDraw did not resolve");
             return false;
         }
-        const KilnResult rc = env().hook_mid(at, "ui.values/SlotBarDraw", &on_slot);
+        if (const KilnGateFunctionsApi* api = gf_api()) {
+            auto sub = gf::ui::itemSlot::tap_barDraw::observe(
+                api, 0, [](const gf::ui::itemSlot::tap_barDraw::Event& ev) {
+                    on_slot_impl(reinterpret_cast<uintptr_t>(ev.barDesc), reinterpret_cast<uintptr_t>(ev.itemView));
+                },
+                0, 0, "ui.values/SlotBarDraw");
+            if (!sub) {
+                logf(KILN_LOG_ERROR, "ui.values: hooking ui/SlotBarDraw failed (%d)", sub.status());
+                return false;
+            }
+            bars_gf_subs().slot_bar = std::move(sub);
+            return true;
+        }
+        const KilnResult rc =
+            env().hook_mid ? env().hook_mid(at, "ui.values/SlotBarDraw", &on_slot) : KILN_ERR_UNAVAILABLE;
         if (rc != KILN_OK) logf(KILN_LOG_ERROR, "ui.values: hooking ui/SlotBarDraw failed (%d)", rc);
         return rc == KILN_OK;
     }
@@ -279,6 +321,11 @@ uint32_t units_per_charge(uintptr_t play) {
     if (!game_read(registry + c.root, &resource)) return 1;
     if (resource && !game_read(resource + c.amount, &units)) return 1;  // no resource: the game's fallback is 1
     return units ? units : 1;
+}
+
+void bars_reset_for_tests() {
+    bars_gf_subs().detail_bar.reset();
+    bars_gf_subs().slot_bar.reset();
 }
 
 }  // namespace kiln::uivalues

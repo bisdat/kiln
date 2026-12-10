@@ -4,7 +4,7 @@
 // notices, it has no mod caller of its own (an internal service), and nothing of it reaches another player; DESIGN 8.1 G15)
 // kiln.ui.hudline v1 (abi/services/kiln_ui_hudline.h, since 0.2.0-dev.31.35; Living Legends #41): Kiln's lines in the
 // game's +XP column and its centre banner, for Kiln.Blocks' notices (NoticePlace.GameLine, NoticePlace.Banner). The rules
-// are in ui_hudline_core.h; this gives them the game (client 26430625: sigdb/symbols/client.d/dev31-xp-line.json, the
+// are in ui_hudline_core.h; this gives them the game (client 26430625: sigdb/symbols/client.d/ui-game-hud.json, the
 // evidence in docs/re/game-ui.md "The HUD's experience line").
 //
 //   mid ui/LootLogXpUpdateCall (0xc240f1)  LootLogWindow's call of XpLineUpdate(state) -> bool. Kiln makes the call itself
@@ -35,6 +35,7 @@
 
 #include "ui_hudline_core.h"
 #include "ui_values_internal.h"
+#include "game_functions/ui.g.h"
 
 namespace kiln::uivalues {
 namespace hl {
@@ -69,6 +70,18 @@ uint32_t g_tried = 0;                      // the kinds prepare looked at (g_mu)
 // the game (kiln.hooks wrote a 14-byte jump, which covers the byte after the call too: the handler never moves rip there).
 enum Hooked : uint8_t { kNotIn = 0, kOurs, kLeft };
 Hooked g_update_hooked = kNotIn, g_draw_hooked = kNotIn;  // written under g_mu before g_ready's release
+
+struct HudLineGfSubs {
+    gf::Subscription draw_call;
+    gf::Subscription update_call;
+
+    // Tear down update_call before draw_call (reverse install order).
+    void reset() noexcept {
+        update_call.reset();
+        draw_call.reset();
+    }
+};
+HudLineGfSubs* g_gf_subs = new HudLineGfSubs;
 
 struct Site {  // this thread's HUD frame between the two calls
     bool armed = false;  // the update call ran in this frame (the draw call pairs with it)
@@ -281,16 +294,16 @@ bool draw_row(const hudline::Row& r, uintptr_t cfg) {
     return env().draw_hud_line && env().draw_hud_line(&d);
 }
 
-void KILN_CALL on_update_call(KilnRegisters* r, void*) {
+void handle_update_call(uintptr_t xp_state, uint64_t& should_draw, uint64_t& next_ip) {
     t_site = Site{};
     const uint32_t ready = g_ready.load(std::memory_order_acquire);
     if (!(ready & kBoth)) return;  // off: the game's own call runs (the trampoline)
     uint64_t rax = 0;
-    if (!env().call_game || !env().call_game(g_l.update_fn, r->rcx, 0, &rax)) {
+    if (!env().call_game || !env().call_game(g_l.update_fn, xp_state, 0, &rax)) {
         // the game's function faulted inside Kiln's call: it ran (part of it), so it is not run again
         off(kBoth, "the game's experience line update faulted inside Kiln's call");
-        r->rax = 0;
-        r->rip = g_l.update_site + 5;
+        should_draw = 0;
+        next_ip = g_l.update_site + 5;
         return;
     }
     Site s;
@@ -302,20 +315,25 @@ void KILN_CALL on_update_call(KilnRegisters* r, void*) {
     s.kiln = s.armed && on_screen;
     t_site = s;
     if ((ready & KILN_UI_HUDLINE_BANNER) && banners) push_banner();
-    r->rax = s.game || s.kiln ? 1 : 0;
-    r->rip = g_l.update_site + 5;
+    should_draw = s.game || s.kiln ? 1 : 0;
+    next_ip = g_l.update_site + 5;
 }
 
-void KILN_CALL on_draw_call(KilnRegisters* r, void*) {
+void KILN_CALL on_update_call(KilnRegisters* r, void*) {
+    if (!r) return;
+    handle_update_call(r->rcx, r->rax, r->rip);
+}
+
+void handle_draw_call(uintptr_t xp_state, uint64_t& next_ip) {
     const Site s = t_site;
     t_site = Site{};
     // Only an update with the lines hook installed and published can arm this frame.
     if (!s.armed) return;
     if (s.game) {
         uint64_t rax = 0;
-        if (!env().call_game || !env().call_game(g_l.draw_fn, r->rcx, 0, &rax)) {
+        if (!env().call_game || !env().call_game(g_l.draw_fn, xp_state, 0, &rax)) {
             off(kBoth, "the game's experience line draw faulted inside Kiln's call");
-            r->rip = g_l.draw_site + 5;
+            next_ip = g_l.draw_site + 5;
             return;
         }
     }
@@ -335,7 +353,12 @@ void KILN_CALL on_draw_call(KilnRegisters* r, void*) {
             }
         }
     }
-    r->rip = g_l.draw_site + 5;
+    next_ip = g_l.draw_site + 5;
+}
+
+void KILN_CALL on_draw_call(KilnRegisters* r, void*) {
+    if (!r) return;
+    handle_draw_call(r->rcx, r->rip);
 }
 
 // ---- the table ----
@@ -374,11 +397,27 @@ KilnResult KILN_CALL prepare(uint32_t kinds, KilnUiHudLineState* out) {
                     open &= ~KILN_UI_HUDLINE_BANNER;
                 }
                 // the draw call first: no frame may answer yes for Kiln's lines without Kiln's draw behind it
+                const KilnGateFunctionsApi* api = gf_api();
                 if ((open & KILN_UI_HUDLINE_LINES) && g_draw_hooked == kNotIn) {
-                    if (env().hook_mid(g_l.draw_site, "ui.hudline/LootLogXpDrawCall", &on_draw_call) == KILN_OK)
+                    bool hooked = false;
+                    if (api) {
+                        g_gf_subs->draw_call = gf::ui::lootLogWindow::tap_xpDrawCall::modify(
+                            api, 0,
+                            [](gf::ui::lootLogWindow::tap_xpDrawCall::ModifyEvent& ev) {
+                                handle_draw_call(reinterpret_cast<uintptr_t>(ev.xpState), ev.nextIp);
+                            },
+                            0, 0, "ui.hudline/LootLogXpDrawCall");
+                        hooked = g_gf_subs->draw_call.ok();
+                    } else {
+                        hooked = env().hook_mid &&
+                                 env().hook_mid(g_l.draw_site, "ui.hudline/LootLogXpDrawCall", &on_draw_call) == KILN_OK;
+                    }
+                    if (hooked) {
                         g_draw_hooked = returns_past(g_l.draw_site) ? kOurs : kLeft;
-                    else
+                        if (g_draw_hooked == kLeft) g_gf_subs->draw_call.reset();
+                    } else {
                         refuse(KILN_UI_HUDLINE_LINES, "kiln.hooks refused the hook on LootLogWindow's call of XpLineDraw");
+                    }
                 }
                 if ((open & KILN_UI_HUDLINE_LINES) && g_draw_hooked != kOurs) {
                     if (g_draw_hooked == kLeft)
@@ -387,10 +426,25 @@ KilnResult KILN_CALL prepare(uint32_t kinds, KilnUiHudLineState* out) {
                     open &= ~KILN_UI_HUDLINE_LINES;
                 }
                 if (open && g_update_hooked == kNotIn) {
-                    if (env().hook_mid(g_l.update_site, "ui.hudline/LootLogXpUpdateCall", &on_update_call) == KILN_OK)
+                    bool hooked = false;
+                    if (api) {
+                        g_gf_subs->update_call = gf::ui::lootLogWindow::tap_xpUpdateCall::modify(
+                            api, 0,
+                            [](gf::ui::lootLogWindow::tap_xpUpdateCall::ModifyEvent& ev) {
+                                handle_update_call(reinterpret_cast<uintptr_t>(ev.xpState), ev.shouldDraw, ev.nextIp);
+                            },
+                            0, 0, "ui.hudline/LootLogXpUpdateCall");
+                        hooked = g_gf_subs->update_call.ok();
+                    } else {
+                        hooked = env().hook_mid &&
+                                 env().hook_mid(g_l.update_site, "ui.hudline/LootLogXpUpdateCall", &on_update_call) == KILN_OK;
+                    }
+                    if (hooked) {
                         g_update_hooked = returns_past(g_l.update_site) ? kOurs : kLeft;
-                    else
+                        if (g_update_hooked == kLeft) g_gf_subs->update_call.reset();
+                    } else {
                         refuse(open, "kiln.hooks refused the hook on LootLogWindow's call of XpLineUpdate");
+                    }
                 }
                 if (open && g_update_hooked != kOurs) {
                     if (g_update_hooked == kLeft)
@@ -470,6 +524,7 @@ void KILN_CALL hudline_world_event(const KilnWorldEvent* event, void*) {
 
 void hudline_reset_for_tests() {
     std::lock_guard lk(hl::g_mu);
+    hl::g_gf_subs->reset();
     delete hl::g_q;
     hl::g_q = new hudline::Queue;
     hl::g_l = hl::Layout{};

@@ -20,6 +20,7 @@
 #include <memory>
 #include <mutex>
 
+#include "game_functions/ui.g.h"
 #include "ui_values_internal.h"
 
 namespace kiln::uivalues {
@@ -35,6 +36,25 @@ using DetailFn = void (*)(void*, uint8_t);
 DetailFn g_detail_next = nullptr;
 
 thread_local DetailCopy* t_detail = nullptr;
+struct DetailStack {
+    static constexpr size_t kMax = 16;
+    DetailCopy items[kMax];
+    DetailCopy* prev[kMax]{};
+    size_t depth = 0;
+    uint32_t overflow = 0;
+};
+thread_local DetailStack* t_detail_stack = nullptr;  // never freed: no TLS destructor in kiln-core
+
+struct LinesGfSubs {
+    gf::Subscription detail_before;
+    gf::Subscription detail_after;
+    gf::Subscription lines_append;
+};
+LinesGfSubs& lines_gf_subs() {
+    static auto* s = new LinesGfSubs();
+    return *s;
+}
+
 std::mutex g_detail_mu;
 int g_detail_state = 0;  // the ItemDetail link: 0 not tried, 1 in, -1 failed
 
@@ -214,6 +234,49 @@ void collect(DetailCopy& c) {
     d.latest = snap->count && snap->revision == providers_revision(kListLines) ? std::move(snap) : nullptr;
 }
 
+void detail_before_impl(uintptr_t detail) {
+    if (!t_detail_stack) {
+        try {
+            t_detail_stack = new DetailStack();
+        } catch (...) {
+            return;
+        }
+    }
+    if (t_detail_stack->depth >= DetailStack::kMax) {
+        ++t_detail_stack->overflow;
+        return;
+    }
+    DetailCopy& c = t_detail_stack->items[t_detail_stack->depth];
+    c = DetailCopy{};
+    t_detail_stack->prev[t_detail_stack->depth] = t_detail;
+    ++t_detail_stack->depth;
+    c.ok = detail_wanted() && env().read(c.raw, detail, sizeof c.raw);
+    c.record = detail;
+    t_detail = &c;
+    if (c.ok) {
+        tooltip_detail_enter(c);
+        item_detail_begin(c);
+    }
+}
+
+void detail_after_impl() {
+    if (!t_detail_stack) return;
+    if (t_detail_stack->overflow > 0) {
+        --t_detail_stack->overflow;
+        return;
+    }
+    if (t_detail_stack->depth == 0) return;
+    --t_detail_stack->depth;
+    const size_t idx = t_detail_stack->depth;
+    DetailCopy& c = t_detail_stack->items[idx];
+    t_detail = t_detail_stack->prev[idx];
+    struct CaptureGuard {
+        DetailCopy& copy;
+        ~CaptureGuard() noexcept { copy.capture.reset(); }
+    } capture_guard{c};
+    item_detail_end(c);
+}
+
 void hk_item_detail(void* detail, uint8_t flag) {
     DetailCopy c;
     DetailCopy* outer = t_detail;
@@ -238,7 +301,21 @@ bool install_lines(uint32_t list) {
         logf(KILN_LOG_ERROR, "ui.values: ui/ItemDetail, ui/DetailLinesAppend or the view constants did not resolve");
         return false;
     }
-    const KilnResult rc = env().hook_mid(point, "ui.values/DetailLinesAppend", &on_lines_point);
+    if (const KilnGateFunctionsApi* api = gf_api()) {
+        auto sub = gf::ui::itemDetail::tap_linesAppend::observe(
+            api, 0, [](const gf::ui::itemDetail::tap_linesAppend::Event&) {
+                if (DetailCopy* c = t_detail) collect_once(*c);
+            },
+            0, 0, "ui.values/DetailLinesAppend");
+        if (!sub || !detail_hook_install()) {
+            logf(KILN_LOG_ERROR, "ui.values: hooking the item detail view failed (%d)", sub.status());
+            return false;
+        }
+        lines_gf_subs().lines_append = std::move(sub);
+        return true;
+    }
+    const KilnResult rc =
+        env().hook_mid ? env().hook_mid(point, "ui.values/DetailLinesAppend", &on_lines_point) : KILN_ERR_UNAVAILABLE;
     if (rc != KILN_OK || !detail_hook_install()) {
         logf(KILN_LOG_ERROR, "ui.values: hooking the item detail view failed (%d)", rc);
         return false;
@@ -295,8 +372,37 @@ bool detail_hook_install() {
         g_detail_state = -1;
         return false;
     }
-    const KilnResult rc = env().hook_raw(detail, "ui.values/ItemDetail", 0, reinterpret_cast<void*>(&hk_item_detail),
-                                         reinterpret_cast<void**>(&g_detail_next));
+    if (const KilnGateFunctionsApi* api = gf_api()) {
+        // Subscribe after first, then before, so a concurrent call can never run before without after.
+        auto after = gf::ui::itemDetail::after(
+            api, 0, [](const gf::ui::itemDetail::AfterEvent&) { detail_after_impl(); },
+            0, 0, "ui.values/ItemDetail");
+        gf::Subscription before;
+        if (after) {
+            before = gf::ui::itemDetail::before(
+                api, 0, [](const gf::ui::itemDetail::BeforeEvent& ev) {
+                    detail_before_impl(reinterpret_cast<uintptr_t>(ev.detail));
+                },
+                0, 0, "ui.values/ItemDetail");
+        }
+        if (!after || !before) {
+            const KilnResult err = !after ? after.status() : before.status();
+            before.reset();
+            after.reset();
+            logf(KILN_LOG_ERROR, "ui.values: hooking the item detail view failed (%d)", err);
+            g_detail_state = -1;
+            return false;
+        }
+        auto& subs = lines_gf_subs();
+        subs.detail_after = std::move(after);
+        subs.detail_before = std::move(before);
+        g_detail_state = 1;
+        return true;
+    }
+    const KilnResult rc =
+        env().hook_raw ? env().hook_raw(detail, "ui.values/ItemDetail", 0, reinterpret_cast<void*>(&hk_item_detail),
+                                        reinterpret_cast<void**>(&g_detail_next))
+                       : KILN_ERR_UNAVAILABLE;
     if (rc != KILN_OK || !g_detail_next) {
         logf(KILN_LOG_ERROR, "ui.values: hooking the item detail view failed (%d)", rc);
         g_detail_state = -1;
@@ -406,6 +512,16 @@ KilnResult tooltip_details(KilnOwner owner, uint32_t which, KilnUiTooltipDetails
 }
 
 void lines_reset_for_tests() {
+    auto& subs = lines_gf_subs();
+    subs.lines_append.reset();
+    subs.detail_before.reset();
+    subs.detail_after.reset();
+    if (t_detail_stack) {
+        for (auto& item : t_detail_stack->items) item.capture.reset();
+        t_detail_stack->depth = 0;
+        t_detail_stack->overflow = 0;
+    }
+    t_detail = nullptr;
     Details& d = details();
     std::lock_guard lk(d.mu);
     d.latest.reset();

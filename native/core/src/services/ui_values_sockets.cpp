@@ -17,6 +17,7 @@
 #include <map>
 #include <mutex>
 
+#include "game_functions/ui.g.h"
 #include "ui_values_internal.h"
 
 namespace kiln::uivalues {
@@ -42,14 +43,26 @@ std::atomic<uint32_t> g_seen{0};
 std::atomic<bool> g_active{false};  // both hooks installed and the captured displacements valid
 int64_t g_weapons_disp = 0, g_carrier_disp = 0;
 
-void widen(const KilnRegisters* r, const int64_t& disp) {
+struct SocketsGfSubs {
+    gf::Subscription weapons_mask;
+    gf::Subscription carrier_mask;
+};
+SocketsGfSubs& sockets_gf_subs() {
+    static auto* s = new SocketsGfSubs();
+    return *s;
+}
+
+void widen_rsp(uintptr_t rsp, const int64_t& disp) {
     const uint32_t extra = g_extra.load(std::memory_order_acquire);
-    if (!extra || !r || !g_active.load(std::memory_order_acquire)) return;
-    const uintptr_t at = r->rsp + static_cast<uintptr_t>(disp);  // read after g_active: published before it
+    if (!extra || !rsp || !g_active.load(std::memory_order_acquire)) return;
+    const uintptr_t at = rsp + static_cast<uintptr_t>(disp);  // read after g_active: published before it
     uint32_t mask = 0;
     if (!env().read || !env().read(&mask, at, sizeof mask)) return;
     const uint32_t next = mask | extra;
     if (next != mask && env().write) env().write(at, &next, sizeof next);
+}
+void widen(const KilnRegisters* r, const int64_t& disp) {
+    if (r) widen_rsp(r->rsp, disp);
 }
 void KILN_CALL on_weapons(KilnRegisters* r, void*) { widen(r, g_weapons_disp); }
 void KILN_CALL on_carriers(KilnRegisters* r, void*) { widen(r, g_carrier_disp); }
@@ -72,14 +85,37 @@ bool install_locked(Sockets& s) {
              weapons <= lists || weapons - lists >= static_cast<uintptr_t>(kListsScope) || carriers <= cands ||
              carriers - cands >= static_cast<uintptr_t>(kCandidatesScope))
         why = "the Gem Forge's mask sites are missing or outside their functions";
-    else if (!env().hook_mid)
+    else if (!gf_api() && !env().hook_mid)
         why = "kiln.hooks is not here";
     if (!why) {
         g_weapons_disp = wd;
         g_carrier_disp = cd;
-        KilnResult rc = env().hook_mid(weapons, "ui.values/GemForgeWeaponsMask", &on_weapons);
-        if (rc == KILN_OK) rc = env().hook_mid(carriers, "ui.values/GemForgeCarrierMask", &on_carriers);
-        if (rc != KILN_OK) why = "kiln.hooks refused a Gem Forge mask hook";
+        if (const KilnGateFunctionsApi* api = gf_api()) {
+            auto w_sub = gf::ui::gemForgeLists::tap_weaponsMask::observe(
+                api, 0, [](const gf::ui::gemForgeLists::tap_weaponsMask::Event& ev) {
+                    widen_rsp(reinterpret_cast<uintptr_t>(ev.stackPtr), g_weapons_disp);
+                },
+                0, 0, "ui.values/GemForgeWeaponsMask");
+            auto c_sub = w_sub ? gf::ui::gemForgeCandidates::tap_carrierMask::observe(
+                                     api, 0, [](const gf::ui::gemForgeCandidates::tap_carrierMask::Event& ev) {
+                                         widen_rsp(reinterpret_cast<uintptr_t>(ev.stackPtr), g_carrier_disp);
+                                     },
+                                     0, 0, "ui.values/GemForgeCarrierMask")
+                               : gf::Subscription{};
+            if (!w_sub || !c_sub) {
+                c_sub.reset();
+                w_sub.reset();
+                why = "kiln.hooks refused a Gem Forge mask hook";
+            } else {
+                auto& subs = sockets_gf_subs();
+                subs.weapons_mask = std::move(w_sub);
+                subs.carrier_mask = std::move(c_sub);
+            }
+        } else {
+            KilnResult rc = env().hook_mid(weapons, "ui.values/GemForgeWeaponsMask", &on_weapons);
+            if (rc == KILN_OK) rc = env().hook_mid(carriers, "ui.values/GemForgeCarrierMask", &on_carriers);
+            if (rc != KILN_OK) why = "kiln.hooks refused a Gem Forge mask hook";
+        }
     }
     s.state = why ? -1 : 1;
     g_active.store(!why, std::memory_order_release);
@@ -136,6 +172,9 @@ uint32_t sockets_effective() { return g_extra.load(std::memory_order_acquire); }
 uint32_t sockets_seen() { return g_seen.load(std::memory_order_acquire); }
 
 void sockets_reset_for_tests() {
+    auto& subs = sockets_gf_subs();
+    subs.carrier_mask.reset();
+    subs.weapons_mask.reset();
     Sockets& s = sockets();
     std::lock_guard lk(s.mu);
     s.masks.clear();

@@ -703,6 +703,10 @@ void reset_for_tests() {  // host tests only: nothing dispatches while it runs
         for (auto& s : installs().state) s = 0;
     }
     text::reset_for_tests();
+    bars_reset_for_tests();
+    update_reset_for_tests();
+    tints_reset_for_tests();
+    chest_reset_for_tests();
     changes_reset_for_tests();
     slots_reset_for_tests();
     gemforge_reset_for_tests();

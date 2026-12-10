@@ -1583,19 +1583,29 @@ struct Frame {
     Link* link = nullptr;
     uintptr_t args[12] = {};
     uintptr_t caller = 0;
-    bool in_original = false;  // read by the SEH filter: a fault inside the rest of the chain is not this handler's
+    volatile bool in_original = false;  // read by the SEH filter: a fault inside the rest of the chain is not this handler's
     bool called = false;
     uintptr_t original_ret = 0;
 };
 
+struct InOrigGuard {
+    volatile bool& flag;
+    explicit InOrigGuard(volatile bool& f) noexcept : flag(f) { flag = true; }
+    ~InOrigGuard() noexcept { flag = false; }
+    InOrigGuard(const InOrigGuard&) = delete;
+    InOrigGuard& operator=(const InOrigGuard&) = delete;
+};
+
 uintptr_t run_rest(Frame* f) {
     HandlerPause pause;
-    f->in_original = true;
     f->called = true;
     const uintptr_t* a = f->args;
-    const uintptr_t r = reinterpret_cast<Fn12>(f->link->cont)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8],
-                                                              a[9], a[10], a[11]);
-    f->in_original = false;
+    uintptr_t r = 0;
+    {
+        InOrigGuard orig(f->in_original);
+        r = reinterpret_cast<Fn12>(f->link->cont)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8],
+                                                  a[9], a[10], a[11]);
+    }
     f->original_ret = r;
     return r;
 }
@@ -1661,16 +1671,15 @@ namespace {
 struct TypedState : TypedResult {
     uint32_t magic = kTypedMagic;
     Link* link = nullptr;
-    bool in_original = false;
+    volatile bool in_original = false;
 
 };
 
 void typed_rest(KilnCallFrame* frame, TypedState* st) {
     HandlerPause pause;
     st->original(*frame, [&] {
-        st->in_original = true;
+        InOrigGuard orig(st->in_original);
         kiln_hk_call_frame(st->link->cont, frame, st->link->arg_count);
-        st->in_original = false;
     });
 }
 

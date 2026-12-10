@@ -31,10 +31,12 @@
 #include "client_gate_build.h"
 #include "client_input.h"
 #include "client_state.h"
-#include "hooks_chain.h"
+#include "game_functions/client.g.h"
+#include "game_functions_host.h"
 #include "hooks_internal.h"
 #include "kiln_game_enum.hpp"
 #include "services/kiln_client.h"
+#include "services/kiln_hooks.h"
 #include "service.h"
 
 namespace kiln {
@@ -90,11 +92,14 @@ constexpr const char* kBuildingCap = "client.building_input";
 constexpr const char* kObservation = "client.input_observation";
 client_input::Site g_site{};
 
-// At client/InputObserved (the local input writer, after it filled the ClientPlayerInput): rbp = the client game's input
-// object, r14 = the ClientPlayerInput, ebx = its entity. Reads registers only; kiln.rules' camera check on the same
-// instruction sees them unchanged.
-void KILN_CALL on_input_observed(KilnRegisters* r, void*) {
-    client_input::visit(r->rbp, r->r14, static_cast<KilnEntity>(r->rbx & 0xffffffffu), g_site);
+namespace gf = gate::functions;
+
+struct ClientInputSub {
+    gf::Subscription input_observed;
+};
+ClientInputSub& client_input_sub() {
+    static auto* s = new ClientInputSub();
+    return *s;
 }
 
 // The player's own cursor's verdict in the record (sigdb client.cursor_verdict; docs/re/client.md, "The cursor's verdict"):
@@ -212,30 +217,39 @@ Link ensure_link(const char** why) {
         return Link::Failed;
     }
     g_link_tried = true;
-    hooks::chain::Order o;
-    o.label = "kiln.client/InputObserved";
-    KilnHandle h = 0;
-    uint32_t unchecked = 0;
-    const KilnResult rc = hooks::ensure_ready()
-        ? hooks::chain::install_mid(0, g_observation, o, &on_input_observed, nullptr, &h, &unchecked)
-        : KILN_ERR_UNAVAILABLE;
-    if (rc != KILN_OK && unchecked) {
+    const KilnGateFunctionsApi* gf_api = gate::game_functions::table();
+    // At client/InputObserved (the local input writer, after it filled the ClientPlayerInput): frameBase (rbp) = the
+    // client game's input object, playerInput (r14) = the ClientPlayerInput, worldCtx (rbx low32) = its entity.
+    gf::Subscription sub = gf_api
+        ? gf::client::inputWriter::tap_inputObserved::observe(
+              gf_api, 0,
+              [](const gf::client::inputWriter::tap_inputObserved::Event& ev) {
+                  client_input::visit(
+                      reinterpret_cast<uintptr_t>(ev.frameBase),
+                      reinterpret_cast<uintptr_t>(ev.playerInput),
+                      static_cast<KilnEntity>(reinterpret_cast<uintptr_t>(ev.worldCtx) & 0xffffffffu),
+                      g_site);
+              },
+              0, 0, "kiln.client/InputObserved")
+        : gf::Subscription{};
+    const KilnResult rc = sub.status();
+    if (rc == static_cast<KilnResult>(KILN_HOOKS_ERR_UNCHECKED)) {
         // nothing written: kiln.hooks could not check every thread (it names them above); a later request tries again
-        KLOG_W("client: hooking the local input observation point (client/InputObserved) was refused: %u thread(s) "
-               "could not be checked; a later request tries again",
-               static_cast<unsigned>(unchecked));
+        KLOG_W("client: hooking the local input observation point (client/InputObserved) was refused: thread(s) "
+               "could not be checked; a later request tries again");
         if (why) *why = "hooking the local input observation point was refused: threads that could not be checked "
                         "(kiln.log says which)";
         g_link = Link::Again;
         return g_link;
     }
-    if (rc != KILN_OK) {
+    if (!sub) {
         KLOG_E("client: hooking the local input observation point (client/InputObserved) failed (%d); building input and "
                "game input stay off until the game restarts", rc);
         if (why) *why = "hooking the local input observation point failed (kiln.log says why)";
         g_link = Link::Failed;
         return g_link;
     }
+    client_input_sub().input_observed = std::move(sub);
     KLOG_I("client: the local input observation point is hooked (+0x%llx)",
            static_cast<unsigned long long>(g_observation - image().base));
     g_link = Link::Bound;

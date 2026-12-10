@@ -64,6 +64,7 @@
 #include <vector>
 
 #include "ui_values_internal.h"
+#include "game_functions/ui.g.h"
 
 namespace kiln::uivalues {
 namespace entnav {
@@ -132,6 +133,11 @@ std::atomic<uint64_t> g_sel{0};
 static_assert(sizeof(std::atomic<uint64_t>) == sizeof(uint64_t) && std::atomic<uint64_t>::is_always_lock_free);
 using TabsFn = uintptr_t (*)(uint8_t hud, uintptr_t list);
 TabsFn g_next = nullptr;  // the game's provider (kiln.hooks sets it before it links)
+
+struct EntNavGfSubs {
+    gf::Subscription tabs_after;
+};
+EntNavGfSubs* g_gf_subs = new EntNavGfSubs;
 
 void copy_reason(char (&out)[KILN_UI_ENTITY_SCREENS_REASON], std::string_view why) {
     size_t n = std::min(why.size(), sizeof out - 1);
@@ -347,25 +353,57 @@ void install_on_tick() {
     }
     // A first hook goes in on a tick or load thread (kiln_hooks.h): the game's UI frame runs on this (the main) thread,
     // never while this post-frame tick runs. kiln.hooks sets the continuation before it publishes the detour.
-    KilnResult rc = KILN_ERR_UNAVAILABLE;
-    try {
-        if (env().hook_raw)
-            rc = env().hook_raw(g_layout.tabs, kTabsLabel, 0, reinterpret_cast<void*>(&hk_tabs),
-                                reinterpret_cast<void**>(&g_next));
-    } catch (...) {
-        rc = KILN_ERR_INTERNAL;
+    bool installed = false;
+    if (const KilnGateFunctionsApi* api = gf_api()) {
+        try {
+            g_gf_subs->tabs_after = gf::ui::entityNavTabs::after(
+                api, 0,
+                [](gf::ui::entityNavTabs::AfterEvent& ev) {
+                    const uintptr_t own = reinterpret_cast<uintptr_t>(ev.result());
+                    const uintptr_t list = reinterpret_cast<uintptr_t>(ev.list);
+                    if (!own || !list || !g_on.load(std::memory_order_acquire)) return;
+                    try {
+                        const uintptr_t out = steer(ev.hudScreen, list, own);
+                        if (out != own) ev.set_result(reinterpret_cast<void*>(out));
+                    } catch (...) {
+                        off(KILN_UI_ENTITY_NAV_END_FAILED, "Kiln's navigation bar threw an exception");
+                    }
+                },
+                0, 0, kTabsLabel);
+            installed = g_gf_subs->tabs_after.ok();
+        } catch (...) {
+            installed = false;
+        }
+    } else {
+        KilnResult rc = KILN_ERR_UNAVAILABLE;
+        try {
+            if (env().hook_raw)
+                rc = env().hook_raw(g_layout.tabs, kTabsLabel, 0, reinterpret_cast<void*>(&hk_tabs),
+                                    reinterpret_cast<void**>(&g_next));
+        } catch (...) {
+            rc = KILN_ERR_INTERNAL;
+        }
+        installed = (rc == KILN_OK && g_next != nullptr);
     }
-    if (rc != KILN_OK || !g_next) {
+    if (!installed) {
         off(KILN_UI_ENTITY_NAV_END_UNAVAILABLE,
             "kiln.hooks refused the link on the game's navigation bar of an entity screen (kiln.log says why)");
         return;
     }
+    bool aborted = false;
     {
         std::lock_guard lk(g->mu);
-        if (g->ready < 0) return;
-        g->ready = 1;
-        g->reason.clear();
-        g_on.store(true, std::memory_order_release);
+        if (g->ready < 0) {
+            aborted = true;
+        } else {
+            g->ready = 1;
+            g->reason.clear();
+            g_on.store(true, std::memory_order_release);
+        }
+    }
+    if (aborted) {
+        g_gf_subs->tabs_after.reset();
+        return;
     }
     logf(KILN_LOG_INFO, "ui.entity_screens.nav: kiln-core links the game's navigation bar of an NPC's and a station's "
                         "crafting screen (a mod's entries in place of the game's while its session's screen shows)");
@@ -721,6 +759,7 @@ void entity_nav_owner_retired(KilnOwner owner) {
 void entity_nav_reset_for_tests() {
     using namespace entnav;
     std::lock_guard ik(g_install_mu);
+    *g_gf_subs = entnav::EntNavGfSubs{};
     delete g;
     g = new entnav::State;
     g_tick = false;

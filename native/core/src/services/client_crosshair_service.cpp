@@ -17,9 +17,10 @@
 #include "../sigdb.h"
 #include "../tick.h"
 #include "client_crosshair.h"
-#include "hooks_chain.h"
-#include "hooks_internal.h"
+#include "game_functions/client.g.h"
+#include "game_functions_host.h"
 #include "services/kiln_client_crosshair.h"
+#include "services/kiln_hooks.h"
 #include "service.h"
 
 namespace kiln {
@@ -34,9 +35,15 @@ uint32_t g_hit = 0;        // client/crosshair.hit
 bool guarded_read(void*, void* dst, uintptr_t src, size_t n) { return guard::copy(dst, src, n); }
 const crosshair::Memory kMem{&guarded_read, nullptr};
 
-// At client/CrosshairObserved: rbp = client_cursor's frame, the trace's result at [rbp + client/crosshair.hit]. Reads
-// registers and that copy only; whatever else links the instruction sees the registers unchanged.
-void KILN_CALL on_observed(KilnRegisters* r, void*) { crosshair::observe(r->rbp, kMem); }
+namespace gf = gate::functions;
+
+struct CrosshairSub {
+    gf::Subscription observed;
+};
+CrosshairSub& crosshair_sub() {
+    static auto* s = new CrosshairSub();
+    return *s;
+}
 
 uint32_t live_client_session() {
     KilnSessionInfo s{};
@@ -59,27 +66,31 @@ void KILN_CALL on_world(const KilnWorldEvent* ev, void*) {
 // checked to stand outside the replaced bytes (a thread returning from the trace returns to the instruction's start,
 // which is outside them), and refused, nothing written, when a thread could not be checked.
 crosshair::Install install_producer(uint32_t* hit, const char** why) {
-    hooks::chain::Order o;
-    o.label = "kiln.client.crosshair/CrosshairObserved";
-    KilnHandle h = 0;
-    uint32_t unchecked = 0;
-    const KilnResult rc = hooks::ensure_ready()
-        ? hooks::chain::install_mid(0, g_site, o, &on_observed, nullptr, &h, &unchecked)
-        : KILN_ERR_UNAVAILABLE;
-    if (rc != KILN_OK && unchecked) {
-        KLOG_W("client.crosshair: hooking the crosshair trace (client/CrosshairObserved) was refused: %u thread(s) could "
-               "not be checked; a later read tries again",
-               static_cast<unsigned>(unchecked));
+    const KilnGateFunctionsApi* gf_api = gate::game_functions::table();
+    // At client/CrosshairObserved: frameBase (rbp) = client_cursor's frame, result at [rbp + client/crosshair.hit].
+    gf::Subscription sub = gf_api
+        ? gf::client::cursorTrace::tap_crosshairObserved::observe(
+              gf_api, 0,
+              [](const gf::client::cursorTrace::tap_crosshairObserved::Event& ev) {
+                  crosshair::observe(reinterpret_cast<uintptr_t>(ev.frameBase), kMem);
+              },
+              0, 0, "kiln.client.crosshair/CrosshairObserved")
+        : gf::Subscription{};
+    const KilnResult rc = sub.status();
+    if (rc == static_cast<KilnResult>(KILN_HOOKS_ERR_UNCHECKED)) {
+        KLOG_W("client.crosshair: hooking the crosshair trace (client/CrosshairObserved) was refused: thread(s) could "
+               "not be checked; a later read tries again");
         *why = "hooking the crosshair trace was refused on every attempt: threads that could not be checked (kiln.log "
                "says which)";
         return crosshair::Install::Again;
     }
-    if (rc != KILN_OK) {
+    if (!sub) {
         KLOG_E("client.crosshair: hooking the crosshair trace (client/CrosshairObserved) at the first read failed (%d); "
                "the crosshair stays off until the game restarts", rc);
         *why = "hooking the crosshair trace failed at the first read (kiln.log says why)";
         return crosshair::Install::Failed;
     }
+    crosshair_sub().observed = std::move(sub);
     *hit = g_hit;
     KLOG_I("client.crosshair: hooked at the first read (observation +0x%llx, result at rbp+0x%x)",
            static_cast<unsigned long long>(g_site - image().base), g_hit);

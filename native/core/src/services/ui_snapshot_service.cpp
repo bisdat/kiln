@@ -14,13 +14,15 @@
 
 #include "../api.h"
 #include "../common.h"
-#include "../crash.h"
+#include "../guard.h"
 #include "../image.h"
 #include "../log.h"
 #include "../registry.h"
 #include "../sigdb.h"
 #include "../tick.h"
 #include "../worldinfo.h"
+#include "game_functions/world.g.h"
+#include "game_functions_host.h"
 #include "service.h"
 #include "services/kiln_caps.h"
 #include "services/kiln_client.h"
@@ -51,24 +53,13 @@ bool world_now(WorldNow* out) {
     return true;
 }
 
-// Holds no C++ object with a destructor, as __try requires (crash::Capture is plain data).
-using TransformFn = const void* (*)(uintptr_t world, uint32_t entity);
-int call_transform(uintptr_t fn, uintptr_t world, uint32_t entity, uint8_t* out) {
-    crash::Capture cap{};
-    unsigned long code = 0;
-    __try {
-        const void* p = reinterpret_cast<TransformFn>(fn)(world, entity);
-        if (!p) return kReadAbsent;
-        std::memcpy(out, p, kTransformBytes);
-        return kReadOk;
-    } __except (crash::filter(GetExceptionInformation(), &cap, &code)) {
-        crash::report(cap, "kiln.ui.snapshot GetEntityTransform (client world)", reinterpret_cast<const void*>(fn));
-        return kReadFault;
-    }
-}
-
 int read_transform(uintptr_t world, uint32_t entity, uint8_t* out) {
-    return call_transform(g_get_transform, world, entity, out);
+    const KilnGateFunctionsApi* gf_api = gate::game_functions::table();
+    if (!gf_api) return kReadFault;
+    const auto r = gate::functions::world::getEntityTransform::call(gf_api, 0, reinterpret_cast<void*>(world), entity);
+    if (!r) return kReadFault;
+    if (!r.value) return kReadAbsent;
+    return guard::copy(out, reinterpret_cast<uintptr_t>(r.value), kTransformBytes) ? kReadOk : kReadFault;
 }
 
 // kiln.time is a service DLL: published after the core's services started, looked up at first use.

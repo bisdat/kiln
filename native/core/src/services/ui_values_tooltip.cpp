@@ -31,6 +31,7 @@
 #include <mutex>
 #include <string>
 
+#include "game_functions/ui.g.h"
 #include "ui_values_internal.h"
 
 namespace kiln::uivalues {
@@ -200,10 +201,26 @@ void values_off(const char* why) {
 
 // ---- the probe (declared here, defined below) ----
 void probe_fill(DetailCopy& c);
-void probe_site(const char* site, const KilnRegisters* r);
-void probe_after_draw(const DetailCopy& c, const KilnRegisters* r, bool compact_view = false);
+void probe_site(const char* site, bool has_info);
+void probe_after_draw(const DetailCopy& c, uintptr_t rbp, bool compact_view = false);
 float probe_scale();
 void probe_value(float before, float after);
+
+struct TooltipGfSubs {
+    gf::Subscription content_end;
+    gf::Subscription after_stats;
+    gf::Subscription lines_append;
+    gf::Subscription stats_open;
+    gf::Subscription stats_close;
+    gf::Subscription stat_before;
+    gf::Subscription stat_after;
+    gf::Subscription probe_model;
+    gf::Subscription probe_header;
+};
+TooltipGfSubs& tt_gf_subs() {
+    static auto* s = new TooltipGfSubs();
+    return *s;
+}
 
 // ---- drawing ----
 uintptr_t bundle() {
@@ -242,7 +259,7 @@ bool compact_inline_body(const DetailCopy& c) {
     return true;
 }
 
-void draw(DetailCopy& c, const KilnRegisters* r, bool at_after_stats, bool from_append = false) {
+void draw(DetailCopy& c, bool has_info_reg, bool at_after_stats, bool from_append = false) {
     if (!g_lines_on.load(std::memory_order_acquire) || !c.native_count) return;
     const uintptr_t cfg = bundle();
     if (!cfg) {
@@ -250,7 +267,7 @@ void draw(DetailCopy& c, const KilnRegisters* r, bool at_after_stats, bool from_
         return;
     }
     // ItemDetail zeroes r15 right before DetailLinesAppend; fall back to item presence in c.raw on that path.
-    const bool has_info = from_append ? detail_has_item(c) : (r && r->r15);
+    const bool has_info = from_append ? detail_has_item(c) : has_info_reg;
     const uint16_t align = has_info ? 0x101 : 0x102;
     for (uint32_t i = 0; i < c.native_count; ++i) {
         const NativeLine& l = c.native[i];
@@ -283,34 +300,44 @@ void draw(DetailCopy& c, const KilnRegisters* r, bool at_after_stats, bool from_
     }
 }
 
-void KILN_CALL on_after_stats(KilnRegisters* r, void*) {
+void on_after_stats_impl(bool has_info) {
     DetailCopy* c = current_detail();
     if (!c || !c->ok) return;
-    if (g_probe_on.load(std::memory_order_relaxed)) probe_site("H2", r);
+    if (g_probe_on.load(std::memory_order_relaxed)) probe_site("H2", has_info);
     prepare(*c);
-    draw(*c, r, true);
+    draw(*c, has_info, true);
 }
 
-void KILN_CALL on_content_end(KilnRegisters* r, void*) {
+void on_content_end_impl(bool has_info, uintptr_t rbp) {
     DetailCopy* c = current_detail();
     if (!c || !c->ok) return;
     c->content_end_seen = true;
-    if (g_probe_on.load(std::memory_order_relaxed)) probe_site("H1", r);
+    if (g_probe_on.load(std::memory_order_relaxed)) probe_site("H1", has_info);
     prepare(*c);
-    draw(*c, r, false);
-    if (g_probe_on.load(std::memory_order_relaxed)) probe_after_draw(*c, r);
+    draw(*c, has_info, false);
+    if (g_probe_on.load(std::memory_order_relaxed)) probe_after_draw(*c, rbp);
+}
+
+void on_lines_append_impl(bool has_info, uintptr_t rbp) {
+    DetailCopy* c = current_detail();
+    if (!c || !c->ok || !compact_inline_body(*c)) return;
+    if (g_probe_on.load(std::memory_order_relaxed)) probe_site("append", has_info);
+    prepare(*c);
+    draw(*c, has_info, true, true);
+    draw(*c, has_info, false, true);
+    if (g_probe_on.load(std::memory_order_relaxed)) probe_after_draw(*c, rbp, true);
+}
+
+void KILN_CALL on_after_stats(KilnRegisters* r, void*) { on_after_stats_impl(r && r->r15 != 0); }
+
+void KILN_CALL on_content_end(KilnRegisters* r, void*) {
+    on_content_end_impl(r && r->r15 != 0, r ? r->rbp : 0);
 }
 
 // Compact hover popups (e.g. Character/Chest itemViewerWindow, compact != 0) branch past H2 and H1 cleanly into
 // DetailLinesAppend while mainContentArea is still open with auto-height size mode {1.0, 0.0}.
 void KILN_CALL on_lines_append(KilnRegisters* r, void*) {
-    DetailCopy* c = current_detail();
-    if (!c || !c->ok || !compact_inline_body(*c)) return;
-    if (g_probe_on.load(std::memory_order_relaxed)) probe_site("append", r);
-    prepare(*c);
-    draw(*c, r, true, true);
-    draw(*c, r, false, true);
-    if (g_probe_on.load(std::memory_order_relaxed)) probe_after_draw(*c, r, true);
+    on_lines_append_impl(r && r->r15 != 0, r ? r->rbp : 0);
 }
 
 // ---- values ----
@@ -392,14 +419,56 @@ float occurrence_scale(DetailCopy& c) {
     return c.scale;
 }
 
-void KILN_CALL on_stats_open(KilnRegisters* r, void*) {
+void on_stats_open_impl(bool has_info) {
     DetailCopy* c = current_detail();
-    if (g_probe_on.load(std::memory_order_relaxed)) probe_site("gate", r);
+    if (g_probe_on.load(std::memory_order_relaxed)) probe_site("gate", has_info);
     t_gate = c && c->ok && (g_values_on.load(std::memory_order_acquire) || item_detail_on()) ? c : nullptr;
     if (t_gate && g_values_on.load(std::memory_order_acquire)) occurrence_scale(*t_gate);
 }
 
+void KILN_CALL on_stats_open(KilnRegisters* r, void*) { on_stats_open_impl(r && r->r15 != 0); }
+
 void KILN_CALL on_stats_close(KilnRegisters*, void*) { t_gate = nullptr; }
+
+struct StatCall {
+    DetailCopy* c = nullptr;
+    bool capture = false;
+};
+struct StatCallStack {
+    static constexpr size_t kMax = 16;
+    StatCall items[kMax]{};
+    size_t depth = 0;
+    uint32_t overflow = 0;
+};
+thread_local StatCallStack t_stat_calls{};
+
+void stat_before_impl(float* value) {
+    DetailCopy* c = t_gate;
+    const bool match = c && c == current_detail();
+    if (match && c->scale != 1.0f && std::isfinite(*value)) {
+        const float after = *value * c->scale;
+        if (g_probe_on.load(std::memory_order_relaxed)) probe_value(*value, after);
+        g_scaled.fetch_add(1, std::memory_order_relaxed);
+        *value = after;
+    }
+    const bool cap = match && item_detail_on();
+    if (t_stat_calls.depth >= StatCallStack::kMax) {
+        ++t_stat_calls.overflow;
+        return;
+    }
+    t_stat_calls.items[t_stat_calls.depth++] = StatCall{c, cap};
+    if (cap) item_detail_stat_begin(*c, *value);
+}
+
+void stat_after_impl() {
+    if (t_stat_calls.overflow > 0) {
+        --t_stat_calls.overflow;
+        return;
+    }
+    if (t_stat_calls.depth == 0) return;
+    const StatCall sc = t_stat_calls.items[--t_stat_calls.depth];
+    if (sc.capture && sc.c) item_detail_stat_end(*sc.c);
+}
 
 void hk_stat_value(const void* label, float value) {
     DetailCopy* c = t_gate;
@@ -424,8 +493,44 @@ bool install_lines_natives(Allowed allowed) {
     else if (!allowed(kLinesRow)) why = "the capability is off or held";
     else if (!load_lines_layout(&why)) {
     } else if (!detail_hook_install()) why = "the item detail view could not be hooked";
-    else {
-        KilnResult rc = env().hook_mid(g_l.h1, "ui.tooltip/DetailContentEnd", &on_content_end);
+    else if (const KilnGateFunctionsApi* api = gf_api()) {
+        auto h1 = gf::ui::itemDetail::tap_contentEnd::observe(
+            api, 0, [](const gf::ui::itemDetail::tap_contentEnd::Event& ev) {
+                on_content_end_impl(ev.itemInfo != nullptr, reinterpret_cast<uintptr_t>(ev.frameBase));
+            },
+            0, 0, "ui.tooltip/DetailContentEnd");
+        gf::Subscription h2, app;
+        bool ok = static_cast<bool>(h1);
+        if (ok && g_l.h2) {
+            h2 = gf::ui::itemDetail::tap_afterStats::observe(
+                api, 0, [](const gf::ui::itemDetail::tap_afterStats::Event& ev) {
+                    on_after_stats_impl(ev.itemInfo != nullptr);
+                },
+                0, 0, "ui.tooltip/DetailAfterStats");
+            ok = static_cast<bool>(h2);
+        }
+        if (ok && g_l.append) {
+            app = gf::ui::itemDetail::tap_linesAppend::observe(
+                api, 0, [](const gf::ui::itemDetail::tap_linesAppend::Event& ev) {
+                    on_lines_append_impl(ev.itemInfo != nullptr, reinterpret_cast<uintptr_t>(ev.frameBase));
+                },
+                0, 0, "ui.tooltip/DetailLinesAppend");
+            ok = static_cast<bool>(app);
+        }
+        if (!ok) {
+            app.reset();
+            h2.reset();
+            h1.reset();
+            why = "hooking the detail view's content end failed";
+        } else {
+            auto& subs = tt_gf_subs();
+            subs.content_end = std::move(h1);
+            subs.after_stats = std::move(h2);
+            subs.lines_append = std::move(app);
+        }
+    } else {
+        KilnResult rc =
+            env().hook_mid ? env().hook_mid(g_l.h1, "ui.tooltip/DetailContentEnd", &on_content_end) : KILN_ERR_UNAVAILABLE;
         if (rc == KILN_OK && g_l.h2) rc = env().hook_mid(g_l.h2, "ui.tooltip/DetailAfterStats", &on_after_stats);
         if (rc == KILN_OK && g_l.append) rc = env().hook_mid(g_l.append, "ui.tooltip/DetailLinesAppend", &on_lines_append);
         if (rc != KILN_OK) why = "hooking the detail view's content end failed";
@@ -451,11 +556,47 @@ bool install_stats_hooks() { // g_mu held
     if (!load_view_layout(&g_l.view) || !sig_symbol("ui/DetailStatsBlockCall", &gate) ||
         !sig_symbol("ui/DetailAfterStats", &h2) || !sig_symbol("ui/StatValueDraw", &h4) ||
         !detail_hook_install()) return false;
-    KilnResult rc = env().hook_mid(gate, "ui.tooltip/DetailStatsBlockCall", &on_stats_open);
-    if (rc == KILN_OK) rc = env().hook_mid(h2, "ui.tooltip/DetailStatsBlockEnd", &on_stats_close);
-    if (rc == KILN_OK) rc = env().hook_raw(h4, "ui.tooltip/StatValueDraw", 0,
-        reinterpret_cast<void*>(&hk_stat_value), reinterpret_cast<void**>(&g_stat_next));
-    if (rc != KILN_OK || !g_stat_next) return false;
+    if (const KilnGateFunctionsApi* api = gf_api()) {
+        auto open_sub = gf::ui::itemDetail::tap_statsBlockCall::observe(
+            api, 0, [](const gf::ui::itemDetail::tap_statsBlockCall::Event& ev) {
+                on_stats_open_impl(ev.itemInfo != nullptr);
+            },
+            0, 0, "ui.tooltip/DetailStatsBlockCall");
+        auto close_sub = open_sub ? gf::ui::itemDetail::tap_afterStats::observe(
+                                        api, 0, [](const gf::ui::itemDetail::tap_afterStats::Event&) { t_gate = nullptr; },
+                                        0, 0, "ui.tooltip/DetailStatsBlockEnd")
+                                  : gf::Subscription{};
+        // Subscribe after first, then before, for StatValueDraw.
+        auto stat_after = close_sub ? gf::ui::statValueDraw::after(
+                                          api, 0, [](const gf::ui::statValueDraw::AfterEvent&) { stat_after_impl(); },
+                                          0, 0, "ui.tooltip/StatValueDraw")
+                                    : gf::Subscription{};
+        auto stat_before = stat_after ? gf::ui::statValueDraw::before(
+                                            api, 0, [](gf::ui::statValueDraw::BeforeEvent& ev) {
+                                                stat_before_impl(&ev.value);
+                                            },
+                                            0, 0, "ui.tooltip/StatValueDraw")
+                                      : gf::Subscription{};
+        if (!open_sub || !close_sub || !stat_after || !stat_before) {
+            stat_before.reset();
+            stat_after.reset();
+            close_sub.reset();
+            open_sub.reset();
+            return false;
+        }
+        auto& subs = tt_gf_subs();
+        subs.stats_open = std::move(open_sub);
+        subs.stats_close = std::move(close_sub);
+        subs.stat_after = std::move(stat_after);
+        subs.stat_before = std::move(stat_before);
+    } else {
+        if (!env().hook_mid || !env().hook_raw) return false;
+        KilnResult rc = env().hook_mid(gate, "ui.tooltip/DetailStatsBlockCall", &on_stats_open);
+        if (rc == KILN_OK) rc = env().hook_mid(h2, "ui.tooltip/DetailStatsBlockEnd", &on_stats_close);
+        if (rc == KILN_OK) rc = env().hook_raw(h4, "ui.tooltip/StatValueDraw", 0,
+            reinterpret_cast<void*>(&hk_stat_value), reinterpret_cast<void**>(&g_stat_next));
+        if (rc != KILN_OK || !g_stat_next) return false;
+    }
     g_l.gate = gate; g_l.h4 = h4;
     if (!g_l.h2) g_l.h2 = h2;
     g_stats_hooks_state = 1;
@@ -624,22 +765,21 @@ int site_index(const char* s) {
                                      : 5;
 }
 
-void probe_site(const char* site, const KilnRegisters* r) {
+void probe_site(const char* site, bool has_info) {
     const std::string key = g_probe.detail + " " + kPhaseNames[g_probe.phase];
     std::string& last = g_probe.site[site_index(site)];
     if (last == key) return;
     last = key;
-    logf(KILN_LOG_INFO, "tooltip-probe: SITE %s tid=%u r15=%s %s", site, tid(), r && r->r15 ? "info" : "0",
+    logf(KILN_LOG_INFO, "tooltip-probe: SITE %s tid=%u r15=%s %s", site, tid(), has_info ? "info" : "0",
          g_probe.detail.c_str());
 }
 
-void KILN_CALL on_probe_model(KilnRegisters* r, void*) {
+void on_probe_model_impl(bool has_info, uintptr_t m) {
     DetailCopy* c = current_detail();
     if (!c || !c->ok) return;
-    probe_site("H3", r);
+    probe_site("H3", has_info);
     if (g_probe.model == g_probe.detail || g_l.model_rows < 0 || g_l.model_stride <= 0) return;
     g_probe.model = g_probe.detail;
-    const uintptr_t m = r->rax;
     char s[700];
     int n = std::snprintf(s, sizeof s, "tooltip-probe: MODEL available=%u unlocked=%u base=%u",
                           g_l.model_available >= 0 ? rd<uint8_t>(m + g_l.model_available) : 0,
@@ -657,16 +797,20 @@ void KILN_CALL on_probe_model(KilnRegisters* r, void*) {
     logf(KILN_LOG_INFO, "%s", s);
 }
 
-void KILN_CALL on_probe_header(KilnRegisters* r, void*) {
+void on_probe_header_impl(bool has_info, uintptr_t rbp) {
     DetailCopy* c = current_detail();
     if (!c || !c->ok) return;
-    probe_site("H5", r);
+    probe_site("H5", has_info);
     if (g_probe.header == g_probe.detail || g_l.header_model < 0 || g_l.header_color < 0) return;
     g_probe.header = g_probe.detail;
-    const uint64_t color = rd<uint64_t>(r->rbp + static_cast<uintptr_t>(g_l.header_model + g_l.header_color));
+    const uint64_t color = rd<uint64_t>(rbp + static_cast<uintptr_t>(g_l.header_model + g_l.header_color));
     logf(KILN_LOG_INFO, "tooltip-probe: HEADER colour=%016llx %s", static_cast<unsigned long long>(color),
          g_probe.detail.c_str());
 }
+
+void KILN_CALL on_probe_model(KilnRegisters* r, void*) { on_probe_model_impl(r && r->r15 != 0, r ? r->rax : 0); }
+
+void KILN_CALL on_probe_header(KilnRegisters* r, void*) { on_probe_header_impl(r && r->r15 != 0, r ? r->rbp : 0); }
 
 void rect_text(char* out, size_t cap, uintptr_t node) {
     float q[4] = {NAN, NAN, NAN, NAN};
@@ -681,7 +825,7 @@ uintptr_t scope_node(uintptr_t rbp, int64_t scope) {
     return scope < 0 ? 0 : rd<uintptr_t>(rbp + static_cast<uintptr_t>(scope) + 8);  // the UiNode at scope object +8
 }
 
-void probe_after_draw(const DetailCopy& c, const KilnRegisters* r, bool compact_view) {
+void probe_after_draw(const DetailCopy& c, uintptr_t rbp, bool compact_view) {
     uint32_t n = 0;
     for (uint32_t i = 0; i < c.native_count; ++i) n += c.drawn[i];
     char d[96];
@@ -693,8 +837,8 @@ void probe_after_draw(const DetailCopy& c, const KilnRegisters* r, bool compact_
     // the layout settles over a few frames: one RECT line per item and phase, 30 occurrences after it changed
     if (++g_probe.stable != 30) return;
     char a[64], b[64];
-    rect_text(a, sizeof a, compact_view ? 0 : scope_node(r->rbp, g_l.content_scope));
-    rect_text(b, sizeof b, compact_view ? 0 : scope_node(r->rbp, g_l.scroll_scope));
+    rect_text(a, sizeof a, compact_view ? 0 : scope_node(rbp, g_l.content_scope));
+    rect_text(b, sizeof b, compact_view ? 0 : scope_node(rbp, g_l.scroll_scope));
     std::string s = std::string("tooltip-probe: RECT list=") + a + " scroll=" + b;
     for (uint32_t i = 0; i < c.native_count; ++i) {
         char l[80];
@@ -793,8 +937,26 @@ bool probe_start(KilnOwner, const char* spec) {
         logf(KILN_LOG_WARN, "tooltip-probe: the item detail view could not be hooked; the probe stays off");
         return false;
     }
-    if (g_l.h3) env().hook_mid(g_l.h3, "ui.tooltip/probe.DetailStatsModel", &on_probe_model);
-    if (g_l.h5) env().hook_mid(g_l.h5, "ui.tooltip/probe.DetailHeaderModel", &on_probe_header);
+    if (const KilnGateFunctionsApi* api = gf_api()) {
+        auto& subs = tt_gf_subs();
+        if (g_l.h3) {
+            subs.probe_model = gf::ui::itemDetail::tap_statsModel::observe(
+                api, 0, [](const gf::ui::itemDetail::tap_statsModel::Event& ev) {
+                    on_probe_model_impl(ev.itemInfo != nullptr, reinterpret_cast<uintptr_t>(ev.statsModel));
+                },
+                0, 0, "ui.tooltip/probe.DetailStatsModel");
+        }
+        if (g_l.h5) {
+            subs.probe_header = gf::ui::itemDetail::tap_headerModel::observe(
+                api, 0, [](const gf::ui::itemDetail::tap_headerModel::Event& ev) {
+                    on_probe_header_impl(ev.itemInfo != nullptr, reinterpret_cast<uintptr_t>(ev.frameBase));
+                },
+                0, 0, "ui.tooltip/probe.DetailHeaderModel");
+        }
+    } else if (env().hook_mid) {
+        if (g_l.h3) env().hook_mid(g_l.h3, "ui.tooltip/probe.DetailStatsModel", &on_probe_model);
+        if (g_l.h5) env().hook_mid(g_l.h5, "ui.tooltip/probe.DetailHeaderModel", &on_probe_header);
+    }
     logf(KILN_LOG_INFO, "tooltip-probe: on (key %s steps the phases: %s); native lines %s, values %s, AfterStats %s, "
                         "rectangles %s",
          spec && *spec ? spec : "F3",
@@ -806,6 +968,19 @@ bool probe_start(KilnOwner, const char* spec) {
 
 void tooltip_reset_for_tests() {
     using namespace tt;
+    auto& subs = tt_gf_subs();
+    subs.probe_header.reset();
+    subs.probe_model.reset();
+    subs.stat_before.reset();
+    subs.stat_after.reset();
+    subs.stats_close.reset();
+    subs.stats_open.reset();
+    subs.lines_append.reset();
+    subs.after_stats.reset();
+    subs.content_end.reset();
+    t_stat_calls.depth = 0;
+    t_stat_calls.overflow = 0;
+    t_gate = nullptr;
     std::lock_guard lk(g_mu);
     g_l = TtLayout{};
     g_lines_state = g_values_state = 0;

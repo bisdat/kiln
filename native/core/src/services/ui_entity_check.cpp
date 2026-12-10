@@ -38,6 +38,10 @@
 // done() runs on the server tick thread, never inside the game's step; a fault of the game's code Kiln calls turns it
 // off for the session (open checks end NOT_CONFIRMED).
 #include "ui_entity_check.h"
+#include "game_functions/ui.g.h"
+#if defined(_WIN32)
+#include "game_functions_host.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -175,6 +179,27 @@ std::atomic<bool> g_on{false};      // all three hooks are in
 std::atomic<bool> g_waiting{false};  // a check waits for its player's query (the query hook's early out)
 thread_local bool t_kiln = false, t_passed = false, t_crafting = false;  // Kiln's own candidate call on this thread
 
+namespace gf = gate::functions;
+
+const KilnGateFunctionsApi* entitycheck_gf_api() noexcept {
+    if (const KilnGateFunctionsApi* a = gf::bound()) return a;
+#if defined(_WIN32)
+    return gate::game_functions::table();
+#else
+    return nullptr;
+#endif
+}
+
+struct EntityCheckGfSubs {
+    gf::Subscription geometry;
+    gf::Subscription offered;
+    gf::Subscription query;
+};
+EntityCheckGfSubs& entitycheck_gf_subs() {
+    static auto* s = new EntityCheckGfSubs();
+    return *s;
+}
+
 void logf(int level, const char* fmt, ...) {
     if (!env().log) return;
     char buf[512];
@@ -244,28 +269,22 @@ static_assert(KILN_UI_ENTITY_SCREEN_ALTAR_ITEM_PICKUP == 10 && kKinds == 0x7FEu)
 
 // ---- the game's query update (the server world's step; any of its threads) ----
 
-}  // namespace
-
-void KILN_CALL on_geometry(KilnRegisters* r, void*) {
+void on_geometry_impl(uint64_t* next_ip) {
     if (!t_kiln) return;  // the game's own candidates go on into their geometry
     t_passed = true;      // every rule before this instruction passed
-    r->rip = g_l.refusal;  // resume at the rules' refusal exit: the test returns through its own epilogue
+    *next_ip = g_l.refusal;  // resume at the rules' refusal exit: the test returns through its own epilogue
 }
 
-// kiln#181: isOffered is the interaction prompt's state (its writer is scheduled only with PlayerInRange, and a
-// pause/disabled prompt can clear it too), not a crafting-menu prerequisite. This hook is the candidate's JE just
-// after its isOffered compare, after the separate null-offer check. Only a crafting request skips that one branch:
-// clear the CPU's ZF, leaving the game's component, every other flag and all remaining candidate rules untouched.
-void KILN_CALL on_offered(KilnRegisters* r, void*) {
-    if (t_kiln && t_crafting) r->rflags &= ~uintptr_t{0x40};
+void on_offered_impl(uint64_t* flags) {
+    if (t_kiln && t_crafting) *flags &= ~uint64_t{0x40};
 }
 
-void KILN_CALL on_query(KilnRegisters* r, void*) {
+void on_query_impl(uintptr_t rbp) {
     if (!g_on.load(std::memory_order_acquire) || !g_waiting.load(std::memory_order_acquire) || t_kiln) return;
     uint32_t player = 0;
     uint8_t perm = 0;
-    if (!rd(r->rbp + static_cast<uintptr_t>(g_l.player()), &player) ||
-        !rd(r->rbp + static_cast<uintptr_t>(g_l.perm()), &perm) || !player)
+    if (!rd(rbp + static_cast<uintptr_t>(g_l.player()), &player) ||
+        !rd(rbp + static_cast<uintptr_t>(g_l.perm()), &perm) || !player)
         return;
     std::vector<Check> todo;  // this player's checks, including the kind for the offer-branch hook
     {
@@ -283,7 +302,7 @@ void KILN_CALL on_query(KilnRegisters* r, void*) {
         bool ok = false;
         try {
             ok = env().call_candidate &&
-                 env().call_candidate(g_l.candidate, out, r->rbp + static_cast<uintptr_t>(g_l.block()), pending.target, perm);
+                 env().call_candidate(g_l.candidate, out, rbp + static_cast<uintptr_t>(g_l.block()), pending.target, perm);
         } catch (...) {
             ok = false;
         }
@@ -304,6 +323,26 @@ void KILN_CALL on_query(KilnRegisters* r, void*) {
         refresh_waiting_locked();
     }
 }
+
+}  // namespace
+
+void KILN_CALL on_geometry(KilnRegisters* r, void*) {
+    uint64_t ip = r->rip;
+    on_geometry_impl(&ip);
+    r->rip = static_cast<uintptr_t>(ip);
+}
+
+// kiln#181: isOffered is the interaction prompt's state (its writer is scheduled only with PlayerInRange, and a
+// pause/disabled prompt can clear it too), not a crafting-menu prerequisite. This hook is the candidate's JE just
+// after its isOffered compare, after the separate null-offer check. Only a crafting request skips that one branch:
+// clear the CPU's ZF, leaving the game's component, every other flag and all remaining candidate rules untouched.
+void KILN_CALL on_offered(KilnRegisters* r, void*) {
+    uint64_t fl = r->rflags;
+    on_offered_impl(&fl);
+    r->rflags = static_cast<uintptr_t>(fl);
+}
+
+void KILN_CALL on_query(KilnRegisters* r, void*) { on_query_impl(r->rbp); }
 
 namespace {
 
@@ -593,9 +632,38 @@ void install_on_tick() {
     }
     // Both candidate hooks first: once the query hook asks, Kiln's call must skip only crafting's offer byte and
     // stop before the geometry. Without a Kiln call both hooks leave the game's own query alone.
-    if (!env().hook_mid || env().hook_mid(g_l.geometry, kGeometryLabel, &on_geometry) != KILN_OK ||
-        env().hook_mid(g_l.offered_hook, kOfferedLabel, &on_offered) != KILN_OK ||
-        env().hook_mid(g_l.hook, kQueryLabel, &on_query) != KILN_OK) {
+    bool hooked = false;
+    if (const KilnGateFunctionsApi* gf_api = entitycheck_gf_api()) {
+        auto g_sub = gf::ui::entityCheckCandidate::tap_geometry::modify(
+            gf_api, 0, [](gf::ui::entityCheckCandidate::tap_geometry::ModifyEvent& ev) {
+                on_geometry_impl(&ev.nextIp);
+            },
+            0, 0, kGeometryLabel);
+        auto o_sub = g_sub ? gf::ui::entityCheckCandidate::tap_offered::modify(
+                                 gf_api, 0, [](gf::ui::entityCheckCandidate::tap_offered::ModifyEvent& ev) {
+                                     on_offered_impl(&ev.flags);
+                                 },
+                                 0, 0, kOfferedLabel)
+                           : gf::Subscription{};
+        auto q_sub = o_sub ? gf::ui::entityCheckQuery::tap_queryHook::observe(
+                                 gf_api, 0, [](const gf::ui::entityCheckQuery::tap_queryHook::Event& ev) {
+                                     on_query_impl(reinterpret_cast<uintptr_t>(ev.frameBase));
+                                 },
+                                 0, 0, kQueryLabel)
+                           : gf::Subscription{};
+        if (g_sub && o_sub && q_sub) {
+            auto& subs = entitycheck_gf_subs();
+            subs.geometry = std::move(g_sub);
+            subs.offered = std::move(o_sub);
+            subs.query = std::move(q_sub);
+            hooked = true;
+        }
+    } else if (env().hook_mid && env().hook_mid(g_l.geometry, kGeometryLabel, &on_geometry) == KILN_OK &&
+               env().hook_mid(g_l.offered_hook, kOfferedLabel, &on_offered) == KILN_OK &&
+               env().hook_mid(g_l.hook, kQueryLabel, &on_query) == KILN_OK) {
+        hooked = true;
+    }
+    if (!hooked) {
         off("kiln.hooks refused a hook in the game's interaction query (kiln.log says why)");
         return;
     }
@@ -687,6 +755,10 @@ void owner_retired(KilnOwner owner) {
 
 void reset_for_tests() {
     std::lock_guard ik(g_install_mu);
+    auto& subs = entitycheck_gf_subs();
+    subs.query.reset();
+    subs.offered.reset();
+    subs.geometry.reset();
     delete g;
     g = new State;
     g_tick = g_install_requested = false;

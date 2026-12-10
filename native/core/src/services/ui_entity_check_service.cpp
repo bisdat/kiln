@@ -20,8 +20,10 @@
 #include "../registry.h"
 #include "../sigdb.h"
 #include "../crash.h"
-#include "hooks_chain.h"
-#include "hooks_internal.h"
+#include "game_functions/items.g.h"
+#include "game_functions/ui.g.h"
+#include "game_functions/world.g.h"
+#include "game_functions_host.h"
 #include "service.h"
 #include "ui_entity_check.h"
 #include "services/kiln_gameplay_protect.h"
@@ -34,84 +36,80 @@
 namespace kiln::entitycheck {
 namespace {
 
+namespace gf = gate::functions;
+
 KilnOwner g_owner = 0;
-uintptr_t g_get_component = 0, g_get_template = 0;
-
-// ---- the game's code, guarded (no C++ object with a destructor in these functions: __try) ----
-
-using GetComponentFn = void (*)(void* out, uintptr_t world, uint32_t hash, uint32_t entity);
-using GetTemplateFn = void* (*)(uintptr_t world, uint32_t hash, uint32_t entity);
-using CandidateFn = void* (*)(uint8_t* out, uintptr_t block, uintptr_t r8, uint32_t target, void* a5, void* a6,
-                              uint8_t perm, float a8);
-using BoolFn = bool (*)(uintptr_t a, uintptr_t b);
-using PermissionsFn = uint8_t* (*)(uint8_t* out, uint32_t id, uintptr_t infos);
-using GuidToSeqFn = uint32_t (*)(uintptr_t guid);
-using SequenceFn = void* (*)(uint32_t id, uintptr_t registry);
 
 uintptr_t component(uintptr_t world, uint32_t hash, uint32_t entity) {
+    const KilnGateFunctionsApi* gf_api = gate::game_functions::table();
+    if (!gf_api || !world || !entity) return 0;
     struct Slice {
         void* ptr;
         uint64_t size;
     } s = {nullptr, 0};
-    if (!g_get_component || !world || !entity) return 0;
-    __try {
-        reinterpret_cast<GetComponentFn>(g_get_component)(&s, world, hash, entity);
-        return reinterpret_cast<uintptr_t>(s.ptr);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
+    if (!gf::world::getComponent::call(gf_api, 0, &s, reinterpret_cast<void*>(world), hash, entity)) return 0;
+    return reinterpret_cast<uintptr_t>(s.ptr);
 }
 uintptr_t template_component(uintptr_t world, uint32_t hash, uint32_t entity) {
-    if (!g_get_template || !world || !entity) return 0;
-    __try {
-        return reinterpret_cast<uintptr_t>(reinterpret_cast<GetTemplateFn>(g_get_template)(world, hash, entity));
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
+    const KilnGateFunctionsApi* gf_api = gate::game_functions::table();
+    if (!gf_api || !world || !entity) return 0;
+    const auto r = gf::world::getTemplateComponent::call(gf_api, 0, reinterpret_cast<void*>(world), hash, entity);
+    return r ? reinterpret_cast<uintptr_t>(r.value) : 0;
 }
-bool call_candidate(uintptr_t fn, uint8_t* out, uintptr_t block, uint32_t target, uint8_t perm) {
-    crash::Capture cap{};
-    unsigned long code = 0;
+bool call_candidate(uintptr_t, uint8_t* out, uintptr_t block, uint32_t target, uint8_t perm) {
+    const KilnGateFunctionsApi* gf_api = gate::game_functions::table();
+    if (!gf_api) return false;
     // r8, a5, a6 and the float are read only by the geometry, which Kiln's geometry hook never lets run
-    __try {
-        reinterpret_cast<CandidateFn>(fn)(out, block, 0, target, nullptr, nullptr, perm, 0.0f);
-        return true;
-    } __except (crash::filter(GetExceptionInformation(), &cap, &code)) {
-        crash::report(cap, "kiln.ui.entitycheck: the game's interaction test", reinterpret_cast<const void*>(fn));
-        return false;
-    }
+    return static_cast<bool>(gf::ui::entityCheckCandidate::call(
+        gf_api, 0, out, reinterpret_cast<void*>(block), nullptr, target, nullptr, nullptr, perm, 0.0f));
 }
 bool call_bool(uintptr_t fn, uintptr_t a, uintptr_t b, bool* out) {
-    __try {
-        *out = reinterpret_cast<BoolFn>(fn)(a, b);
+    const KilnGateFunctionsApi* gf_api = gate::game_functions::table();
+    if (!gf_api || !fn) return false;
+    if (fn == gf::ui::entityCheckBuffLock::address(gf_api)) {
+        const auto r = gf::ui::entityCheckBuffLock::call(gf_api, 0, reinterpret_cast<const void*>(a),
+                                                         reinterpret_cast<const void*>(b));
+        if (!r) return false;
+        *out = r.value;
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
     }
+    if (fn == gf::ui::entityCheckDaytimeLock::address(gf_api)) {
+        const auto r = gf::ui::entityCheckDaytimeLock::call(gf_api, 0, reinterpret_cast<const void*>(a),
+                                                            reinterpret_cast<const void*>(b));
+        if (!r) return false;
+        *out = r.value;
+        return true;
+    }
+    if (fn == gf::ui::entityCheckToggleLock::address(gf_api)) {
+        const auto r = gf::ui::entityCheckToggleLock::call(gf_api, 0, reinterpret_cast<const void*>(a),
+                                                           static_cast<uint64_t>(b));
+        if (!r) return false;
+        *out = r.value;
+        return true;
+    }
+    return false;
 }
-bool call_permissions(uintptr_t fn, uint32_t id, uintptr_t infos, uint8_t* out) {
-    __try {
-        reinterpret_cast<PermissionsFn>(fn)(out, id, infos);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+bool call_permissions(uintptr_t, uint32_t id, uintptr_t infos, uint8_t* out) {
+    const KilnGateFunctionsApi* gf_api = gate::game_functions::table();
+    if (!gf_api) return false;
+    return static_cast<bool>(
+        gf::ui::entityCheckPermissions::call(gf_api, 0, out, id, reinterpret_cast<const void*>(infos)));
 }
-bool call_guid_to_seq(uintptr_t fn, uintptr_t guid, uint32_t* out) {
-    __try {
-        *out = reinterpret_cast<GuidToSeqFn>(fn)(guid);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+bool call_guid_to_seq(uintptr_t, uintptr_t guid, uint32_t* out) {
+    const KilnGateFunctionsApi* gf_api = gate::game_functions::table();
+    if (!gf_api) return false;
+    const auto r = gf::items::guidToItemId::call(gf_api, 0, reinterpret_cast<const void*>(guid));
+    if (!r) return false;
+    *out = r.value;
+    return true;
 }
-bool call_sequence(uintptr_t fn, uint32_t id, uintptr_t registry, uintptr_t* out) {
-    __try {
-        *out = reinterpret_cast<uintptr_t>(reinterpret_cast<SequenceFn>(fn)(id, registry));
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+bool call_sequence(uintptr_t, uint32_t id, uintptr_t registry, uintptr_t* out) {
+    const KilnGateFunctionsApi* gf_api = gate::game_functions::table();
+    if (!gf_api) return false;
+    const auto r = gf::ui::entityCheckSequence::call(gf_api, 0, id, reinterpret_cast<const void*>(registry));
+    if (!r) return false;
+    *out = reinterpret_cast<uintptr_t>(r.value);
+    return true;
 }
 bool call_done(KilnUiEntityCheckDoneFn fn, uint64_t id, uint32_t why, const char* reason, void* user) {
     crash::Capture cap{};
@@ -123,14 +121,6 @@ bool call_done(KilnUiEntityCheckDoneFn fn, uint64_t id, uint32_t why, const char
         crash::report(cap, "kiln.ui.entitycheck done callback", reinterpret_cast<const void*>(fn));
         return false;
     }
-}
-
-KilnResult hook_mid(uintptr_t target, const char* label, KilnMidFn fn) {
-    if (!target || !hooks::ensure_ready()) return KILN_ERR_UNAVAILABLE;
-    hooks::chain::Order o;
-    o.label = label;
-    KilnHandle h = 0;
-    return hooks::chain::install_mid(0, target, o, fn, nullptr, &h);
 }
 
 // kiln.gameplay.protect (kiln-gameplay, which may load after the core): looked up until found, then kept; tick thread
@@ -162,7 +152,7 @@ void wire() {
     e.feature_open = [](const char* n) { return sigdb::feature(n) && !gates::is_held(n); };
     e.symbol = [](const char* n, uintptr_t* out) { return sigdb::symbol(n, out) && *out != 0; };
     e.constant = [](const char* n, int64_t* out) { return sigdb::constant(n, out); };
-    e.hook_mid = &hook_mid;
+    e.hook_mid = nullptr;
     e.subscribe_tick = [](void (*fn)(void*), void* user) {
         g_tick_fn = fn;
         g_tick_user = user;
@@ -192,10 +182,10 @@ bool init() {
     g_owner = reg::owner_create("kiln.ui.entitycheck");
     if (reg::add_owner_retiring(g_owner, [](KilnOwner owner, void*) { owner_retired(owner); }, nullptr, nullptr) != KILN_OK)
         return false;
-    if (!sigdb::symbol("GetComponent", &g_get_component) || !g_get_component ||
-        !sigdb::symbol("GetTemplateComponent", &g_get_template) || !g_get_template) {
+    uintptr_t gc = 0, gt = 0;
+    if (!sigdb::symbol("GetComponent", &gc) || !gc ||
+        !sigdb::symbol("GetTemplateComponent", &gt) || !gt) {
         KLOG_W("ui.entity_check: GetComponent or GetTemplateComponent did not resolve: the server's check is off");
-        g_get_component = g_get_template = 0;
         env().component = nullptr;  // ensure() refuses without them
         env().template_component = nullptr;
     }

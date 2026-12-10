@@ -31,10 +31,12 @@
 #include "client_game_input.h"
 #include "client_gate_build.h"
 #include "client_input.h"
-#include "hooks_chain.h"
-#include "hooks_internal.h"
+#include "game_functions/client.g.h"
+#include "game_functions/world.g.h"
+#include "game_functions_host.h"
 #include "kiln_game_enum.hpp"
 #include "services/kiln_client_game_input.h"
+#include "services/kiln_hooks.h"
 #include "services/kiln_items.h"
 #include "services/kiln_ui.h"
 #include "service.h"
@@ -51,13 +53,21 @@ bool copy(void* dst, const void* src, size_t n);  // hooks_seh.cpp: a write that
 namespace kiln::game_input_seh {
 bool call(KilnGameInputFn fn, KilnGameInputSample* sample, void* user, unsigned long* code);
 bool call_cond(KilnGameInputCondFn fn, const KilnGameInputSample* sample, void* user, bool* out, unsigned long* code);
-bool get_component(void* fn, uintptr_t world, uint32_t hash, uint32_t entity, uintptr_t* out);
 }  // namespace kiln::game_input_seh
 
 namespace kiln {
 namespace {
 
 namespace gi = game_input;
+namespace gf = gate::functions;
+
+struct GameInputSub {
+    gf::Subscription message_copy;
+};
+GameInputSub& game_input_sub() {
+    static auto* s = new GameInputSub();
+    return *s;
+}
 
 constexpr const char* kCap = "client.game_input";
 constexpr const char* kFeature = "client.game_input_sites";
@@ -66,7 +76,6 @@ constexpr const char* kActionbarFeature = "client.actionbar_input";
 
 uintptr_t g_message = 0;   // client/InputMessageCopy
 uint32_t g_step_reg = 0;   // the message's step register there (client/msg.step_modrm; gi::step_register)
-void* g_get_component = nullptr;
 gi::Layout g_layout_ready{};
 // keen::ecs::NetworkRangedWeapon (sigdb client.game_input_sites constants)
 struct RangedLayout {
@@ -81,10 +90,15 @@ bool read(void* dst, uintptr_t src, size_t n) { return src && guard::copy(dst, s
 bool write(uintptr_t dst, const void* src, size_t n) { return dst && hooks::seh::copy(reinterpret_cast<void*>(dst), src, n); }
 
 bool ranged(uintptr_t world, KilnEntity entity, gi::Ranged* out) {
-    uintptr_t c = 0;
-    if (!g_get_component || !world || !entity ||
-        !game_input_seh::get_component(g_get_component, world, g_rw.hash, entity, &c) || !c)
+    const KilnGateFunctionsApi* gf_api = gate::game_functions::table();
+    if (!gf_api || !world || !entity) return false;
+    struct Slice {
+        const void* ptr;
+        uint64_t size;
+    } s = {nullptr, 0};
+    if (!gf::world::getComponent::call(gf_api, 0, &s, reinterpret_cast<void*>(world), g_rw.hash, entity) || !s.ptr)
         return false;
+    const uintptr_t c = reinterpret_cast<uintptr_t>(s.ptr);
     uint8_t raw[0x70] = {};
     if (g_rw.size > sizeof raw || !guard::copy(raw, c, g_rw.size)) return false;
     gi::Ranged r{};
@@ -144,12 +158,21 @@ void on_visit(uintptr_t record, uintptr_t input, uintptr_t world, KilnEntity ent
     gi::observe({record, input, world, entity, session, version}, kGame);
 }
 
-// At client/InputMessageCopy: r13 = the record the message copies next, edi = its entity, the message's step in the
-// build's step register (read_layout). Reads registers only; may clear Kiln's own bits in the record
+// At client/InputMessageCopy: messageObj (r13) = the record the message copies next, inputSrc (rdi low32) = its entity,
+// step in the build's register (read_layout). Reads registers only; may clear Kiln's own bits in the record
 // (client_game_input.cpp, message()).
-void KILN_CALL on_message(KilnRegisters* r, void*) {
-    gi::message(r->r13, static_cast<KilnEntity>(r->rdi & 0xffffffffu), gi::step_of(*r, g_step_reg), live_client_session(),
-                kGame);
+uint32_t step_from_event(const gf::client::inputMessage::tap_copy::Event& ev, uint32_t reg) {
+    switch (reg) {
+        case 8: return ev.stepR8;
+        case 9: return ev.stepR9;
+        case 10: return ev.stepR10;
+        case 11: return ev.stepR11;
+        case 12: return ev.stepR12;
+        case 13: return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(ev.messageObj) & 0xffffffffu);
+        case 14: return ev.stepR14;
+        case 15: return ev.stepR15;
+        default: return 0;
+    }
 }
 
 // ---- the gates: kiln.ui's screen and status, and the foreground window, at each client world Pre ----
@@ -223,30 +246,34 @@ gi::Install install_producer(gi::Layout* layout, const char** why) {
         }
         have_names = true;
     }
-    hooks::chain::Order o;
-    o.label = "kiln.client.game_input/InputMessageCopy";
-    static KilnHandle guard_link = 0;  // under the install mutex
-    if (!guard_link) {
-        uint32_t unchecked = 0;
-        const KilnResult rc = hooks::ensure_ready()
-            ? hooks::chain::install_mid(0, g_message, o, &on_message, nullptr, &guard_link, &unchecked)
-            : KILN_ERR_UNAVAILABLE;
-        if (rc != KILN_OK && unchecked) {
-            guard_link = 0;
-            KLOG_W("client.game_input: hooking the input message (client/InputMessageCopy) was refused: %u thread(s) "
-                   "could not be checked; a later use tries again",
-                   static_cast<unsigned>(unchecked));
+    auto& subs = game_input_sub();
+    if (!subs.message_copy) {
+        const KilnGateFunctionsApi* gf_api = gate::game_functions::table();
+        gf::Subscription sub = gf_api
+            ? gf::client::inputMessage::tap_copy::observe(
+                  gf_api, 0,
+                  [](const gf::client::inputMessage::tap_copy::Event& ev) {
+                      gi::message(reinterpret_cast<uintptr_t>(ev.messageObj),
+                                  static_cast<KilnEntity>(reinterpret_cast<uintptr_t>(ev.inputSrc) & 0xffffffffu),
+                                  step_from_event(ev, g_step_reg), live_client_session(), kGame);
+                  },
+                  0, 0, "kiln.client.game_input/InputMessageCopy")
+            : gf::Subscription{};
+        const KilnResult rc = sub.status();
+        if (rc == static_cast<KilnResult>(KILN_HOOKS_ERR_UNCHECKED)) {
+            KLOG_W("client.game_input: hooking the input message (client/InputMessageCopy) was refused: thread(s) "
+                   "could not be checked; a later use tries again");
             *why = "hooking the input message was refused on every attempt: threads that could not be checked (kiln.log "
                    "says which)";
             return gi::Install::Again;
         }
-        if (rc != KILN_OK) {
-            guard_link = 0;
+        if (!sub) {
             KLOG_E("client.game_input: hooking the input message (client/InputMessageCopy) failed (%d); game input stays "
                    "off until the game restarts", rc);
             *why = "hooking the input message failed at the first use (kiln.log says why)";
             return gi::Install::Failed;
         }
+        subs.message_copy = std::move(sub);
     }
     switch (client_input::ensure_link(why)) {
         case client_input::Link::Again:
@@ -390,7 +417,6 @@ void ready_producer() {
         KLOG_W("client.game_input: not available: %s", why);
         return;
     }
-    g_get_component = reinterpret_cast<void*>(gc);
     ready_actionbar();
     gi::set_installer(&install_producer);
     KLOG_I("client.game_input: ready on this build (input message +0x%llx); hooked at the first use",

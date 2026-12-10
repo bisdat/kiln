@@ -30,6 +30,7 @@
 #include <memory>
 #include <mutex>
 
+#include "game_functions/ui.g.h"
 #include "ui_values_internal.h"
 
 namespace kiln::uivalues {
@@ -64,6 +65,29 @@ struct Capture {
     bool held_fuel = false;  // the held stack had a NetworkFuel
 };
 thread_local Capture t_capture;
+
+struct UpdateFrame {
+    Capture outer{};
+    ClientNow client{};
+};
+struct UpdateStack {
+    static constexpr size_t kMax = 8;
+    UpdateFrame items[kMax]{};
+    size_t depth = 0;
+    uint32_t overflow = 0;
+};
+thread_local UpdateStack t_update_stack{};
+
+struct UpdateGfSubs {
+    gf::Subscription play_capture;
+    gf::Subscription update_before;
+    gf::Subscription update_after;
+    gf::Subscription held_capture;
+};
+UpdateGfSubs& update_gf_subs() {
+    static auto* s = new UpdateGfSubs();
+    return *s;
+}
 
 // ---- stage observers ----
 struct StageSub {
@@ -301,6 +325,31 @@ void after_update(const Capture& cap, const ClientNow& c) {
             if (max[k] != 0 && any(k)) run_pair(k, play, base, cur[k], max[k], st);
 }
 
+void update_before_impl() {
+    ClientNow c{};
+    if (!env().client || !env().client(&c)) c = ClientNow{};
+    if (t_update_stack.depth >= UpdateStack::kMax) {
+        ++t_update_stack.overflow;
+        return;
+    }
+    t_update_stack.items[t_update_stack.depth++] = UpdateFrame{t_capture, c};
+    t_capture = Capture{};
+    t_capture.active = true;
+    t_capture.local = c.local_player;
+}
+
+void update_after_impl() {
+    if (t_update_stack.overflow > 0) {
+        --t_update_stack.overflow;
+        return;
+    }
+    if (t_update_stack.depth == 0) return;
+    const UpdateFrame frame = t_update_stack.items[--t_update_stack.depth];
+    const Capture mine = t_capture;
+    t_capture = frame.outer;
+    after_update(mine, frame.client);
+}
+
 void hk_update(void* iterator) {
     ClientNow c{};
     if (!env().client || !env().client(&c)) c = ClientNow{};
@@ -314,28 +363,32 @@ void hk_update(void* iterator) {
     after_update(mine, c);
 }
 
-void KILN_CALL on_play_capture(KilnRegisters* r, void*) {
+void on_play_capture_impl(uintptr_t play) {
     Capture& cap = t_capture;
     if (!cap.active || !cap.local) return;
     uint32_t entity = 0;
-    if (!game_read(r->rsi + g_upd.local, &entity) || entity != cap.local) return;
+    if (!game_read(play + g_upd.local, &entity) || entity != cap.local) return;
     if (!cap.play)
-        cap.play = r->rsi;
-    else if (cap.play != r->rsi)
+        cap.play = play;
+    else if (cap.play != play)
         cap.ambiguous = true;
 }
 
-void KILN_CALL on_held_capture(KilnRegisters* r, void*) {
+void on_held_capture_impl(uintptr_t play, uintptr_t fuel, uintptr_t rsp) {
     Capture& cap = t_capture;
     if (!cap.active || !cap.local) return;
     uint32_t entity = 0;
-    if (!game_read(r->rsi + g_upd.local, &entity) || entity != cap.local) return;
+    if (!game_read(play + g_upd.local, &entity) || entity != cap.local) return;
     uint32_t pide = 0;
-    if (!game_read(r->rsp + static_cast<uintptr_t>(g_upd.pide_stack), &pide)) return;
-    cap.held_play = r->rsi;
+    if (!game_read(rsp + static_cast<uintptr_t>(g_upd.pide_stack), &pide)) return;
+    cap.held_play = play;
     cap.held_pide = pide;
-    cap.held_fuel = r->rbx != 0;
+    cap.held_fuel = fuel != 0;
 }
+
+void KILN_CALL on_play_capture(KilnRegisters* r, void*) { on_play_capture_impl(r->rsi); }
+
+void KILN_CALL on_held_capture(KilnRegisters* r, void*) { on_held_capture_impl(r->rsi, r->rbx, r->rsp); }
 
 bool install_base() {
     if (g_base.load(std::memory_order_acquire)) return true;
@@ -347,8 +400,42 @@ bool install_base() {
              "resolve");
         return false;
     }
+    if (const KilnGateFunctionsApi* api = gf_api()) {
+        // the capture first, then after-before-before for PlayerUiUpdate
+        auto cap_sub = gf::ui::playerUiUpdate::tap_playCapture::observe(
+            api, 0, [](const gf::ui::playerUiUpdate::tap_playCapture::Event& ev) {
+                on_play_capture_impl(reinterpret_cast<uintptr_t>(ev.playData));
+            },
+            0, 0, "ui.values/PlayerUiPlayCapture");
+        auto after_sub = cap_sub ? gf::ui::playerUiUpdate::after(
+                                       api, 0, [](const gf::ui::playerUiUpdate::AfterEvent&) { update_after_impl(); },
+                                       0, 0, "ui.values/PlayerUiUpdate")
+                                 : gf::Subscription{};
+        auto before_sub = after_sub ? gf::ui::playerUiUpdate::before(
+                                          api, 0, [](const gf::ui::playerUiUpdate::BeforeEvent&) { update_before_impl(); },
+                                          0, 0, "ui.values/PlayerUiUpdate")
+                                    : gf::Subscription{};
+        if (!cap_sub || !after_sub || !before_sub) {
+            const KilnResult err = !cap_sub     ? cap_sub.status()
+                                   : !after_sub ? after_sub.status()
+                                                : before_sub.status();
+            before_sub.reset();
+            after_sub.reset();
+            cap_sub.reset();
+            logf(KILN_LOG_ERROR, "ui.values: hooking the player-UI update failed (%d)", err);
+            return false;
+        }
+        auto& subs = update_gf_subs();
+        subs.play_capture = std::move(cap_sub);
+        subs.update_after = std::move(after_sub);
+        subs.update_before = std::move(before_sub);
+        g_base.store(true, std::memory_order_release);
+        return true;
+    }
     // the capture first: the raw link is what makes it record anything
-    KilnResult rc = env().hook_mid(capture, "ui.values/PlayerUiPlayCapture", &on_play_capture);
+    KilnResult rc = (env().hook_mid && env().hook_raw)
+                        ? env().hook_mid(capture, "ui.values/PlayerUiPlayCapture", &on_play_capture)
+                        : KILN_ERR_UNAVAILABLE;
     if (rc == KILN_OK)
         rc = env().hook_raw(update, "ui.values/PlayerUiUpdate", 0, reinterpret_cast<void*>(&hk_update),
                             reinterpret_cast<void**>(&g_update_next));
@@ -380,7 +467,24 @@ bool install_update(uint32_t list) {
         }
         load_charge_layout();
         if (!install_base()) return false;
-        const KilnResult rc = env().hook_mid(at, "ui.values/HeldItemCapture", &on_held_capture);
+        if (const KilnGateFunctionsApi* api = gf_api()) {
+            auto sub = gf::ui::playerUiUpdate::tap_heldItemCapture::observe(
+                api, 0, [](const gf::ui::playerUiUpdate::tap_heldItemCapture::Event& ev) {
+                    on_held_capture_impl(reinterpret_cast<uintptr_t>(ev.playData),
+                                         reinterpret_cast<uintptr_t>(ev.networkFuel),
+                                         reinterpret_cast<uintptr_t>(ev.stackPtr));
+                },
+                0, 0, "ui.values/HeldItemCapture");
+            if (!sub) {
+                logf(KILN_LOG_ERROR, "ui.values: hooking ui/HeldItemCapture failed (%d)", sub.status());
+                return false;
+            }
+            update_gf_subs().held_capture = std::move(sub);
+            g_held.store(true, std::memory_order_release);
+            return true;
+        }
+        const KilnResult rc =
+            env().hook_mid ? env().hook_mid(at, "ui.values/HeldItemCapture", &on_held_capture) : KILN_ERR_UNAVAILABLE;
         if (rc != KILN_OK) {
             logf(KILN_LOG_ERROR, "ui.values: hooking ui/HeldItemCapture failed (%d)", rc);
             return false;
@@ -443,6 +547,17 @@ KilnResult stage_unsubscribe(KilnHandle h) {
 void stage_owner_retired(KilnOwner owner) {
     std::lock_guard lk(g_stage.mu);
     if (std::erase_if(g_stage.list, [&](const StageSub& s) { return s.owner == owner; })) g_stage.publish();
+}
+
+void update_reset_for_tests() {
+    auto& subs = update_gf_subs();
+    subs.held_capture.reset();
+    subs.update_before.reset();
+    subs.update_after.reset();
+    subs.play_capture.reset();
+    t_update_stack.depth = 0;
+    t_update_stack.overflow = 0;
+    t_capture = {};
 }
 
 }  // namespace kiln::uivalues

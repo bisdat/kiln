@@ -29,6 +29,10 @@
 #include <string_view>
 #include <vector>
 
+#include "game_functions/common.g.h"
+#if defined(_WIN32)
+#include "game_functions_host.h"
+#endif
 #include "services/kiln_hooks.h"
 #include "services/kiln_ui_inventory.h"
 #include "services/kiln_ui_item_detail.h"
@@ -47,6 +51,26 @@
 #include "services/kiln_ui_values.h"
 
 namespace kiln::uivalues {
+
+namespace gf = gate::functions;
+
+inline const KilnGateFunctionsApi* gf_api() noexcept {
+    if (const KilnGateFunctionsApi* a = gf::bound()) return a;
+#if defined(_WIN32)
+    return gate::game_functions::table();
+#else
+    return nullptr;
+#endif
+}
+
+// On production Windows (api == gate::game_functions::table()), never fall back to legacy env().hook_raw/hook_mid
+// when a symbol is unresolved or held; only host tests binding a partial fake gf_api() may fall back.
+inline bool gf_use_or_prod(const KilnGateFunctionsApi* api, bool resolved) noexcept {
+#if defined(_WIN32)
+    if (api && api == gate::game_functions::table()) return true;
+#endif
+    return api != nullptr && resolved;
+}
 
 // ---- limits (chapter 05a §5.1, §5.2) ----
 inline constexpr uint32_t kValueKinds = 6;             // KUI_DETAIL .. KUI_MANA
@@ -642,6 +666,8 @@ void item_detail_begin(DetailCopy& c);
 void item_detail_end(DetailCopy& c);
 void item_detail_text(DetailCopy& c, const char* text, size_t bytes, bool value, float number);
 void item_detail_stat(DetailCopy& c, float value, void (*draw)(const void*, float), const void* label);
+void item_detail_stat_begin(DetailCopy& c, float value);
+void item_detail_stat_end(DetailCopy& c);
 KilnResult KILN_CALL item_detail_copy(KilnOwner owner, const KilnUiItemDetailQuery* query, KilnUiItemDetailSnapshot* out, KilnUiItemDetailLine* lines, uint32_t capacity);
 const KilnUiItemDetailApi* item_detail_table();
 const KilnUiSlotsApi* slots_table();
@@ -743,6 +769,10 @@ void tooltip_detail_enter(DetailCopy& c);  // ItemDetail entry (the probe's DETA
 void tooltip_reset_for_tests();
 
 const KilnUiValuesApi* table();
+void bars_reset_for_tests();
+void update_reset_for_tests();
+void tints_reset_for_tests();
+void chest_reset_for_tests();
 void reset_for_tests();  // registry, installers' state and text (host tests only)
 
 }  // namespace kiln::uivalues

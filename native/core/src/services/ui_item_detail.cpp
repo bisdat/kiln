@@ -8,6 +8,7 @@
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include "game_functions/ui.g.h"
 #include "ui_values_internal.h"
 
 namespace kiln::uivalues {
@@ -26,6 +27,27 @@ int installed = 0;
 thread_local bool has_value = false;
 thread_local DetailCopy* value_owner = nullptr;
 thread_local float stat_value = 0;
+
+struct StatFrame {
+    bool old_has = false;
+    DetailCopy* old_owner = nullptr;
+    float old_value = 0;
+    DetailCopy* cur = nullptr;
+    float value = 0;
+    size_t before_lines = 0;
+};
+constexpr size_t kStatStackMax = 16;
+thread_local StatFrame t_stat_stack[kStatStackMax]{};
+thread_local size_t t_stat_depth = 0;
+thread_local uint32_t t_stat_overflow = 0;
+
+struct ItemDetailGfSubs {
+    gf::Subscription text_body;
+};
+ItemDetailGfSubs& item_detail_gf_subs() {
+    static auto* s = new ItemDetailGfSubs();
+    return *s;
+}
 
 // ui/NativeTextLineBody: NativeTextLine(object, text, style, mode)'s first instruction after its prologue (entry + 0x1c),
 // where rbx holds the text. A mid hook there, not a detour on the entry: Building Tools (0.34.0) finds the function by its
@@ -53,7 +75,23 @@ bool install() {
     const bool ready = env().layout_supported && env().layout_supported() && sig_symbol("ui/NativeTextLine", &fn) &&
         sig_symbol("ui/NativeTextLineBody", &at) && at > fn && at - fn < 0x40 && detail_hook_install() &&
         item_detail_stats_install();
-    if (!ready || !env().hook_mid || env().hook_mid(at, "ui.item_detail/NativeTextLine", &text_mid) != KILN_OK) {
+    bool hooked = false;
+    if (ready) {
+        if (const KilnGateFunctionsApi* api = gf_api()) {
+            auto sub = gf::ui::nativeTextLine::tap_body::observe(
+                api, 0, [](const gf::ui::nativeTextLine::tap_body::Event& ev) {
+                    capture_line(reinterpret_cast<const text::GameText*>(ev.textView));
+                },
+                0, 0, "ui.item_detail/NativeTextLine");
+            if (sub) {
+                item_detail_gf_subs().text_body = std::move(sub);
+                hooked = true;
+            }
+        } else if (env().hook_mid && env().hook_mid(at, "ui.item_detail/NativeTextLine", &text_mid) == KILN_OK) {
+            hooked = true;
+        }
+    }
+    if (!hooked) {
         installed = -1;
         if (env().row_off) env().row_off(row, "item detail capture hooks could not be installed");
         return false;
@@ -102,15 +140,41 @@ void item_detail_text(DetailCopy& c, const char* text, size_t bytes, bool value,
 }
 
 // The stat label is opaque. Capture its *constructed text*, never reinterpret it as a GameText.
+void item_detail_stat_begin(DetailCopy& c, float value) {
+    if (itemdetail::t_stat_depth >= itemdetail::kStatStackMax) {
+        ++itemdetail::t_stat_overflow;
+        return;
+    }
+    auto& sf = itemdetail::t_stat_stack[itemdetail::t_stat_depth++];
+    sf.old_has = itemdetail::has_value;
+    sf.old_owner = itemdetail::value_owner;
+    sf.old_value = itemdetail::stat_value;
+    sf.cur = &c;
+    sf.value = value;
+    sf.before_lines = c.capture ? c.capture->lines.size() : 0;
+    itemdetail::has_value = true;
+    itemdetail::value_owner = &c;
+    itemdetail::stat_value = value;
+}
+
+void item_detail_stat_end(DetailCopy& c) {
+    if (itemdetail::t_stat_overflow > 0) {
+        --itemdetail::t_stat_overflow;
+        return;
+    }
+    if (itemdetail::t_stat_depth == 0) return;
+    const auto sf = itemdetail::t_stat_stack[--itemdetail::t_stat_depth];
+    if (sf.cur == &c && c.capture && c.capture->lines.size() == sf.before_lines)
+        item_detail_text(c, "", 0, true, sf.value);
+    itemdetail::has_value = sf.old_has;
+    itemdetail::value_owner = sf.old_owner;
+    itemdetail::stat_value = sf.old_value;
+}
+
 void item_detail_stat(DetailCopy& c, float value, void (*draw)(const void*, float), const void* label) {
-    const bool old_has = itemdetail::has_value;
-    DetailCopy* old_owner = itemdetail::value_owner;
-    const float old_value = itemdetail::stat_value;
-    itemdetail::has_value = true; itemdetail::value_owner = &c; itemdetail::stat_value = value;
-    const auto before = c.capture ? c.capture->lines.size() : 0;
+    item_detail_stat_begin(c, value);
     draw(label, value);
-    if (c.capture && c.capture->lines.size() == before) item_detail_text(c, "", 0, true, value);
-    itemdetail::has_value = old_has; itemdetail::value_owner = old_owner; itemdetail::stat_value = old_value;
+    item_detail_stat_end(c);
 }
 
 void item_detail_end(DetailCopy& c) {
@@ -179,6 +243,12 @@ const KilnUiItemDetailApi* item_detail_table() {
     return &t;
 }
 void item_detail_reset_for_tests() {
+    itemdetail::item_detail_gf_subs().text_body.reset();
+    itemdetail::t_stat_depth = 0;
+    itemdetail::t_stat_overflow = 0;
+    itemdetail::has_value = false;
+    itemdetail::value_owner = nullptr;
+    itemdetail::stat_value = 0;
     std::lock_guard lk(itemdetail::mu);
     itemdetail::cache.clear(); itemdetail::installed = 0; itemdetail::on = false;
 }

@@ -9,6 +9,7 @@
 // 0x50 / 0x94 on 27054636 (its descriptor has a field more). docs/re/game-ui.md "Native slot backgrounds".
 #include <array>
 #include <cstring>
+#include "game_functions/ui.g.h"
 #include "ui_values_internal.h"
 
 namespace kiln::uivalues {
@@ -22,21 +23,30 @@ struct TintLayout {
     size_t bytes = 0;   // what SlotAppearance reads of the descriptor: its furthest u32 + 4
 } g_tint;
 thread_local bool t_tint = false;
+constexpr uint32_t kTintCopySlots = 8;  // power of two: ring of private copies safe across nested SlotAppearance calls
+alignas(16) thread_local std::array<uint8_t, kTintCopyMax> t_tint_copies[kTintCopySlots]{};
+thread_local uint32_t t_tint_ring = 0;
+
+struct TintsGfSubs {
+    gf::Subscription slot_appearance;
+};
+TintsGfSubs& tints_gf_subs() {
+    static auto* s = new TintsGfSubs();
+    return *s;
+}
 
 uint32_t tint_swap(uint32_t n) {
     return (n >> 24) | ((n >> 8) & 0xff00) | ((n << 8) & 0xff0000) | (n << 24);
 }
 
-void hk_tint_options(void* out, void* descriptor, void* state, void* context) {
-    alignas(16) std::array<uint8_t, kTintCopyMax> copy{};
+bool build_tinted_copy(uintptr_t descriptor, std::array<uint8_t, kTintCopyMax>& copy) {
     uint8_t raw[kViewBytes]{};
     uintptr_t view = 0;
     const TintLayout l = g_tint;
     if (t_tint || !any(kListTints) || !env().call_tint || !l.bytes ||
-        !env().read(copy.data(), reinterpret_cast<uintptr_t>(descriptor), l.bytes) ||
-        !game_read(reinterpret_cast<uintptr_t>(descriptor), &view) || !env().read(raw, view, sizeof raw)) {
-        g_tint_next(out, descriptor, state, context);
-        return;
+        !env().read(copy.data(), descriptor, l.bytes) ||
+        !game_read(descriptor, &view) || !env().read(raw, view, sizeof raw)) {
+        return false;
     }
     struct Recursion { Recursion() { t_tint = true; } ~Recursion() { t_tint = false; } } recursion;
     try {
@@ -62,10 +72,15 @@ void hk_tint_options(void* out, void* descriptor, void* state, void* context) {
         game = tint_swap(rgba);
         std::memcpy(copy.data() + l.colour, &game, 4);
     } catch (...) {
-        g_tint_next(out, descriptor, state, context);
-        return;
+        return false;
     }
-    g_tint_next(out, copy.data(), state, context);
+    return true;
+}
+
+void hk_tint_options(void* out, void* descriptor, void* state, void* context) {
+    alignas(16) std::array<uint8_t, kTintCopyMax> copy{};
+    void* use = build_tinted_copy(reinterpret_cast<uintptr_t>(descriptor), copy) ? copy.data() : descriptor;
+    g_tint_next(out, use, state, context);
 }
 
 // The descriptor starts with the view pointer; the colour pair (8 bytes) lies after it and inside what SlotAppearance
@@ -91,8 +106,23 @@ bool install_tints(uint32_t) {
     }
     g_tint = l;
     load_charge_layout();
-    return env().hook_raw(site, "ui.native/SlotAppearance", 0, reinterpret_cast<void*>(&hk_tint_options),
-                          reinterpret_cast<void**>(&g_tint_next)) == KILN_OK && g_tint_next;
+    if (const KilnGateFunctionsApi* api = gf_api()) {
+        auto sub = gf::ui::slotAppearance::before(
+            api, 0,
+            [](gf::ui::slotAppearance::BeforeEvent& ev) {
+                auto& copy = t_tint_copies[t_tint_ring++ & (kTintCopySlots - 1)];
+                if (build_tinted_copy(reinterpret_cast<uintptr_t>(ev.descriptor), copy))
+                    ev.descriptor = copy.data();
+            },
+            0, 0, "ui.native/SlotAppearance");
+        if (!sub) return false;
+        tints_gf_subs().slot_appearance = std::move(sub);
+        return true;
+    }
+    return env().hook_raw &&
+           env().hook_raw(site, "ui.native/SlotAppearance", 0, reinterpret_cast<void*>(&hk_tint_options),
+                          reinterpret_cast<void**>(&g_tint_next)) == KILN_OK &&
+           g_tint_next;
 }
 struct TintInstaller { TintInstaller() { set_installer(kListTints, &install_tints); } } g_tint_installer;
 
@@ -109,4 +139,10 @@ KilnResult KILN_CALL tint_unsubscribe(KilnHandle h) {
 const KilnUiTintsApi g_tints_api = {{sizeof(KilnUiTintsApi), KILN_UI_TINTS_VERSION}, &tint_subscribe, &tint_unsubscribe};
 } // namespace
 const KilnUiTintsApi* tints_table() { return &g_tints_api; }
+
+void tints_reset_for_tests() {
+    tints_gf_subs().slot_appearance.reset();
+    t_tint = false;
+    t_tint_ring = 0;
+}
 } // namespace kiln::uivalues

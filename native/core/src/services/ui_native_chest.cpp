@@ -4,6 +4,7 @@
 // it reaches another player); DESIGN 8.1 G15)
 // Storage chest -> footer -> action row. Draw a native entry before the row closes, not a vanilla input action.
 #include <array>
+#include "game_functions/ui.g.h"
 #include "ui_values_internal.h"
 
 namespace kiln::uivalues {
@@ -27,6 +28,36 @@ struct ChestScope {
 };
 thread_local ChestScope* t_chest = nullptr;
 
+struct ChestWindowStack {
+    static constexpr size_t kMax = 8;
+    ChestScope items[kMax];
+    ChestScope* prev[kMax]{};
+    bool pushed[kMax]{};
+    size_t depth = 0;
+    uint32_t overflow = 0;
+};
+thread_local ChestWindowStack* t_chest_win_stack = nullptr;  // never freed: no TLS destructor in kiln-core
+
+struct ChestFooterStack {
+    static constexpr size_t kMax = 16;
+    ChestScope* scopes[kMax]{};
+    size_t depth = 0;
+    uint32_t overflow = 0;
+};
+thread_local ChestFooterStack t_chest_foot_stack{};
+
+struct ChestGfSubs {
+    gf::Subscription win_before;
+    gf::Subscription win_after;
+    gf::Subscription foot_before;
+    gf::Subscription foot_after;
+    gf::Subscription row_end;
+};
+ChestGfSubs& chest_gf_subs() {
+    static auto* s = new ChestGfSubs();
+    return *s;
+}
+
 bool read_chest(KilnUiChestPress* p) {
     ClientNow now{};
     uintptr_t app = 0, data = 0, state = 0, play = 0;
@@ -43,16 +74,7 @@ bool read_chest(KilnUiChestPress* p) {
     return true;
 }
 
-void hk_chest_window(uint8_t mode) {
-    if (!g_chest_active.load(std::memory_order_acquire) || !any(kListChest)) {
-        g_chest_window_next(mode); return;
-    }
-    ChestScope scope;
-    auto* previous = t_chest;
-    t_chest = mode == 0 && read_chest(&scope.press) ? &scope : nullptr;
-    struct Restore { ChestScope* previous; ~Restore() { t_chest = previous; } } restore{previous};
-    g_chest_window_next(mode);
-    t_chest = previous; // callbacks run after the native chest builder, outside its layout/input scopes
+void dispatch_chest_presses(ChestScope& scope) {
     for (size_t i = 0; i < scope.count; ++i) {
         auto& p = scope.pressed[i];
         ClientNow now{};
@@ -66,6 +88,78 @@ void hk_chest_window(uint8_t mode) {
     }
 }
 
+void chest_window_before_impl(uint8_t mode) {
+    if (!t_chest_win_stack) {
+        try {
+            t_chest_win_stack = new ChestWindowStack();
+        } catch (...) {
+            return;
+        }
+    }
+    if (t_chest_win_stack->depth >= ChestWindowStack::kMax) {
+        ++t_chest_win_stack->overflow;
+        return;
+    }
+    const size_t idx = t_chest_win_stack->depth++;
+    t_chest_win_stack->prev[idx] = t_chest;
+    if (!g_chest_active.load(std::memory_order_acquire) || !any(kListChest)) {
+        t_chest_win_stack->pushed[idx] = false;
+        return;
+    }
+    ChestScope& scope = t_chest_win_stack->items[idx];
+    scope = ChestScope{};
+    t_chest_win_stack->pushed[idx] = true;
+    t_chest = mode == 0 && read_chest(&scope.press) ? &scope : nullptr;
+}
+
+void chest_window_after_impl() {
+    if (!t_chest_win_stack) return;
+    if (t_chest_win_stack->overflow > 0) {
+        --t_chest_win_stack->overflow;
+        return;
+    }
+    if (t_chest_win_stack->depth == 0) return;
+    const size_t idx = --t_chest_win_stack->depth;
+    if (!t_chest_win_stack->pushed[idx]) return;
+    t_chest = t_chest_win_stack->prev[idx];
+    ChestScope scope = std::move(t_chest_win_stack->items[idx]);
+    t_chest_win_stack->items[idx] = ChestScope{};
+    dispatch_chest_presses(scope);
+}
+
+void chest_footer_before_impl() {
+    if (t_chest_foot_stack.depth >= ChestFooterStack::kMax) {
+        ++t_chest_foot_stack.overflow;
+        return;
+    }
+    ChestScope* scope = t_chest;
+    t_chest_foot_stack.scopes[t_chest_foot_stack.depth++] = scope;
+    if (scope) ++scope->footer_depth;
+}
+
+void chest_footer_after_impl() {
+    if (t_chest_foot_stack.overflow > 0) {
+        --t_chest_foot_stack.overflow;
+        return;
+    }
+    if (t_chest_foot_stack.depth == 0) return;
+    ChestScope* scope = t_chest_foot_stack.scopes[--t_chest_foot_stack.depth];
+    if (scope) --scope->footer_depth;
+}
+
+void hk_chest_window(uint8_t mode) {
+    if (!g_chest_active.load(std::memory_order_acquire) || !any(kListChest)) {
+        g_chest_window_next(mode); return;
+    }
+    ChestScope scope;
+    auto* previous = t_chest;
+    t_chest = mode == 0 && read_chest(&scope.press) ? &scope : nullptr;
+    struct Restore { ChestScope* previous; ~Restore() { t_chest = previous; } } restore{previous};
+    g_chest_window_next(mode);
+    t_chest = previous; // callbacks run after the native chest builder, outside its layout/input scopes
+    dispatch_chest_presses(scope);
+}
+
 void hk_chest_footer(void* span, uint16_t alignment, void* padding, uint8_t background, uint8_t stretch) {
     ChestScope* scope = t_chest;
     if (scope) ++scope->footer_depth;
@@ -73,7 +167,7 @@ void hk_chest_footer(void* span, uint16_t alignment, void* padding, uint8_t back
     g_chest_footer_next(span, alignment, padding, background, stretch);
 }
 
-void KILN_CALL on_chest_row_end(KilnRegisters*, void*) {
+void on_chest_row_end_impl() {
     auto* scope = t_chest;
     if (!g_chest_active.load(std::memory_order_acquire) || !any(kListChest) || !scope ||
         scope->footer_depth != 1 || scope->drawn) return;
@@ -93,6 +187,8 @@ void KILN_CALL on_chest_row_end(KilnRegisters*, void*) {
     } catch (...) { disable_kind(kListChest, "native chest row failed"); }
 }
 
+void KILN_CALL on_chest_row_end(KilnRegisters*, void*) { on_chest_row_end_impl(); }
+
 bool install_chest(uint32_t) {
     uintptr_t window = 0, footer = 0, row = 0, end = 0;
     ChestLayout l;
@@ -104,12 +200,56 @@ bool install_chest(uint32_t) {
         !sig_constant("ui/play.target", &l.target) || l.data < 0 || l.play < 0 || l.ui_state < 0 || l.hud < 0 || l.target < 0)
         return false;
     g_chest_layout = l;
-    auto rc = env().hook_raw(window, "ui.native/ChestWindow", 0, reinterpret_cast<void*>(&hk_chest_window),
-                             reinterpret_cast<void**>(&g_chest_window_next));
-    if (rc == KILN_OK) rc = env().hook_raw(footer, "ui.native/ChestFooter", 0, reinterpret_cast<void*>(&hk_chest_footer),
-                                          reinterpret_cast<void**>(&g_chest_footer_next));
-    if (rc == KILN_OK) rc = env().hook_mid(end, "ui.native/ChestRowEnd", &on_chest_row_end);
-    const bool ok = rc == KILN_OK && g_chest_window_next && g_chest_footer_next;
+    bool ok = false;
+    if (const KilnGateFunctionsApi* api = gf_api()) {
+        // Subscribe after first, then before, for each paired hook.
+        auto win_after = gf::ui::chestWindow::after(
+            api, 0, [](const gf::ui::chestWindow::AfterEvent&) { chest_window_after_impl(); },
+            0, 0, "ui.native/ChestWindow");
+        gf::Subscription win_before, foot_after, foot_before, row_end;
+        if (win_after) {
+            win_before = gf::ui::chestWindow::before(
+                api, 0, [](const gf::ui::chestWindow::BeforeEvent& ev) { chest_window_before_impl(ev.mode); },
+                0, 0, "ui.native/ChestWindow");
+        }
+        if (win_before) {
+            foot_after = gf::ui::chestFooter::after(
+                api, 0, [](const gf::ui::chestFooter::AfterEvent&) { chest_footer_after_impl(); },
+                0, 0, "ui.native/ChestFooter");
+        }
+        if (foot_after) {
+            foot_before = gf::ui::chestFooter::before(
+                api, 0, [](const gf::ui::chestFooter::BeforeEvent&) { chest_footer_before_impl(); },
+                0, 0, "ui.native/ChestFooter");
+        }
+        if (foot_before) {
+            row_end = gf::ui::actionHints::tap_actionRowEnd::observe(
+                api, 0, [](const gf::ui::actionHints::tap_actionRowEnd::Event&) { on_chest_row_end_impl(); },
+                0, 0, "ui.native/ChestRowEnd");
+        }
+        if (win_after && win_before && foot_after && foot_before && row_end) {
+            auto& subs = chest_gf_subs();
+            subs.win_after = std::move(win_after);
+            subs.win_before = std::move(win_before);
+            subs.foot_after = std::move(foot_after);
+            subs.foot_before = std::move(foot_before);
+            subs.row_end = std::move(row_end);
+            ok = true;
+        } else {
+            row_end.reset();
+            foot_before.reset();
+            foot_after.reset();
+            win_before.reset();
+            win_after.reset();
+        }
+    } else if (env().hook_raw && env().hook_mid) {
+        auto rc = env().hook_raw(window, "ui.native/ChestWindow", 0, reinterpret_cast<void*>(&hk_chest_window),
+                                 reinterpret_cast<void**>(&g_chest_window_next));
+        if (rc == KILN_OK) rc = env().hook_raw(footer, "ui.native/ChestFooter", 0, reinterpret_cast<void*>(&hk_chest_footer),
+                                              reinterpret_cast<void**>(&g_chest_footer_next));
+        if (rc == KILN_OK) rc = env().hook_mid(end, "ui.native/ChestRowEnd", &on_chest_row_end);
+        ok = rc == KILN_OK && g_chest_window_next && g_chest_footer_next;
+    }
     g_chest_active.store(ok, std::memory_order_release);
     return ok;
 }
@@ -134,4 +274,21 @@ KilnResult KILN_CALL chest_unsubscribe(KilnHandle h) {
 const KilnUiChestApi g_chest_api = {{sizeof(KilnUiChestApi), KILN_UI_CHEST_VERSION}, &chest_subscribe, &chest_unsubscribe};
 } // namespace
 const KilnUiChestApi* chest_table() { return &g_chest_api; }
+
+void chest_reset_for_tests() {
+    auto& subs = chest_gf_subs();
+    subs.row_end.reset();
+    subs.foot_before.reset();
+    subs.foot_after.reset();
+    subs.win_before.reset();
+    subs.win_after.reset();
+    if (t_chest_win_stack) {
+        for (auto& s : t_chest_win_stack->items) s = ChestScope{};
+        t_chest_win_stack->depth = 0;
+        t_chest_win_stack->overflow = 0;
+    }
+    t_chest_foot_stack.depth = 0;
+    t_chest_foot_stack.overflow = 0;
+    t_chest = nullptr;
+}
 } // namespace kiln::uivalues

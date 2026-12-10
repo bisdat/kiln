@@ -238,7 +238,8 @@ struct OrigScope {
         ctx.prev = t_orig_top;
         t_orig_top = &ctx;
     }
-    ~OrigScope() {
+    ~OrigScope() noexcept {
+        if (ctx.expected_call && ctx.expected_call->reserved == &ctx) ctx.expected_call->reserved = nullptr;
         t_orig_top = ctx.prev;
         ctx.magic = 0;
     }
@@ -1206,69 +1207,109 @@ KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnC
         }
     }
 
-    // 2. ORIGINAL / OVERRIDE (when not cancelled)
-    KilnResult orig_rc = KILN_OK;
-    if ((call.flags & KILN_GF_CALL_CANCELLED) == 0) {
-        std::shared_ptr<SubRecord> winner;
-        for (auto it = plan->overrides.rbegin(); it != plan->overrides.rend(); ++it) {
-            if ((*it)->active.load(std::memory_order_acquire)) {
-                winner = *it;
-                break;
-            }
-        }
-        if (winner) {
-            call.flags |= KILN_GF_CALL_OVERRIDDEN;
-            call.handle = winner->handle;
-            OrigContext orig_ctx{};
-            orig_ctx.core = owner_core;
-            orig_ctx.expected_call = &call;
-            orig_ctx.frame = frame;
-            orig_ctx.fake = fake;
-            orig_ctx.from_live_hook = from_live_hook;
+    bool after_ran = false;
+    auto run_after = [&]() {
+        if (after_ran) return;
+        after_ran = true;
+        // 3. AFTER: priority ASC, seq DESC (LIFO nesting).
+        // Isolate every subscriber individually (both SEH faults via invoke_sub and C++ exceptions on non-SEH hosts)
+        // so one failing AFTER subscriber cannot skip remaining outer AFTER subscribers or trigger std::terminate
+        // when ~AfterGuard runs during stack unwinding.
+        for (const auto& sub : plan->after) {
+            if (!sub->active.load(std::memory_order_acquire)) continue;
+            call.handle = sub->handle;
+            call.reserved = nullptr;
+            const uint64_t saved_rax = frame->rax;
+            uint8_t saved_xmm0r[16];
+            std::memcpy(saved_xmm0r, frame->xmm0r, sizeof(saved_xmm0r));
             bool ok = false;
-            {
-                OrigScope scope(orig_ctx);
-                call.reserved = &orig_ctx;
-                ok = invoke_sub(winner->fn, &call, winner->user, &orig_ctx.in_original);
-                call.reserved = nullptr;
+            try {
+                ok = invoke_sub(sub->fn, &call, sub->user);
+            } catch (...) {
+                ok = false;
             }
             if (!ok) {
-                winner->faulted.store(true, std::memory_order_release);
-                winner->active.store(false, std::memory_order_release);
+                frame->rax = saved_rax;
+                std::memcpy(frame->xmm0r, saved_xmm0r, sizeof(frame->xmm0r));
+                sub->faulted.store(true, std::memory_order_release);
+                sub->active.store(false, std::memory_order_release);
                 fs.fault_count.fetch_add(1, std::memory_order_relaxed);
-                remove_faulted_sub(func_idx, winner->handle);
-                if (orig_ctx.called) {
-                    frame->rax = orig_ctx.saved_rax;
-                    std::memcpy(frame->xmm0r, orig_ctx.saved_xmm0r, sizeof(frame->xmm0r));
-                } else {
-                    call.flags |= KILN_GF_CALL_ORIG_CALLED;
-                    orig_rc = run_original(fake, frame, from_live_hook);
+                try {
+                    remove_faulted_sub(func_idx, sub->handle);
+                } catch (...) {
                 }
             }
-        } else {
-            orig_rc = run_original(fake, frame, from_live_hook);
         }
+    };
+
+    struct AfterGuard {
+        decltype(run_after)& fn;
+        bool& ran;
+        AfterGuard(decltype(run_after)& f, bool& r) noexcept : fn(f), ran(r) {}
+        ~AfterGuard() noexcept {
+            if (!ran) {
+                try {
+                    fn();
+                } catch (...) {
+                }
+            }
+        }
+        AfterGuard(const AfterGuard&) = delete;
+        AfterGuard& operator=(const AfterGuard&) = delete;
+    };
+
+    // 2. ORIGINAL / OVERRIDE (when not cancelled), followed by 3. AFTER.
+    // Guarded by AfterGuard so paired before/after services still get post-call cleanup if
+    // run_original (or an active override's call_original) unwinds via a C++ or Win64 /EHa SEH exception.
+    KilnResult orig_rc = KILN_OK;
+    {
+        AfterGuard after_guard(run_after, after_ran);
+        if ((call.flags & KILN_GF_CALL_CANCELLED) == 0) {
+            std::shared_ptr<SubRecord> winner;
+            for (auto it = plan->overrides.rbegin(); it != plan->overrides.rend(); ++it) {
+                if ((*it)->active.load(std::memory_order_acquire)) {
+                    winner = *it;
+                    break;
+                }
+            }
+            if (winner) {
+                call.flags |= KILN_GF_CALL_OVERRIDDEN;
+                call.handle = winner->handle;
+                OrigContext orig_ctx{};
+                orig_ctx.core = owner_core;
+                orig_ctx.expected_call = &call;
+                orig_ctx.frame = frame;
+                orig_ctx.fake = fake;
+                orig_ctx.from_live_hook = from_live_hook;
+                bool ok = false;
+                {
+                    OrigScope scope(orig_ctx);
+                    call.reserved = &orig_ctx;
+                    ok = invoke_sub(winner->fn, &call, winner->user, &orig_ctx.in_original);
+                    call.reserved = nullptr;
+                }
+                if (!ok) {
+                    winner->faulted.store(true, std::memory_order_release);
+                    winner->active.store(false, std::memory_order_release);
+                    fs.fault_count.fetch_add(1, std::memory_order_relaxed);
+                    remove_faulted_sub(func_idx, winner->handle);
+                    if (orig_ctx.called) {
+                        frame->rax = orig_ctx.saved_rax;
+                        std::memcpy(frame->xmm0r, orig_ctx.saved_xmm0r, sizeof(frame->xmm0r));
+                    } else {
+                        call.flags |= KILN_GF_CALL_ORIG_CALLED;
+                        orig_rc = run_original(fake, frame, from_live_hook);
+                    }
+                }
+            } else {
+                orig_rc = run_original(fake, frame, from_live_hook);
+            }
+        }
+        run_after();
     }
 
-    // 3. AFTER: priority ASC, seq DESC (LIFO nesting)
-    for (const auto& sub : plan->after) {
-        if (!sub->active.load(std::memory_order_acquire)) continue;
-        call.handle = sub->handle;
-        call.reserved = nullptr;
-        const uint64_t saved_rax = frame->rax;
-        uint8_t saved_xmm0r[16];
-        std::memcpy(saved_xmm0r, frame->xmm0r, sizeof(saved_xmm0r));
-        if (!invoke_sub(sub->fn, &call, sub->user)) {
-            frame->rax = saved_rax;
-            std::memcpy(frame->xmm0r, saved_xmm0r, sizeof(frame->xmm0r));
-            sub->faulted.store(true, std::memory_order_release);
-            sub->active.store(false, std::memory_order_release);
-            fs.fault_count.fetch_add(1, std::memory_order_relaxed);
-            remove_faulted_sub(func_idx, sub->handle);
-        }
-    }
-
-    // 4. OBSERVE: priority DESC, seq ASC on a read-only snapshot copy of *frame
+    // 4. OBSERVE: priority DESC, seq ASC on a read-only snapshot copy of *frame.
+    // Intentionally runs only on normal return (skipped on exception unwind because no return value was produced).
     if (!plan->observe.empty()) {
         uint64_t saved_stack[KILN_SIG_MAX_ARGS]{};
         const uint32_t nstack =

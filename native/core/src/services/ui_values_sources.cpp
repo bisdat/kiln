@@ -35,6 +35,7 @@
 #include <mutex>
 #include <vector>
 
+#include "game_functions/ui.g.h"
 #include "ui_values_internal.h"
 
 namespace kiln::uivalues {
@@ -80,6 +81,35 @@ std::atomic<uint64_t> g_injected{0}, g_resolved{0}, g_priced{0};
 std::atomic<uint32_t> g_src_unknown{0};  // rows dropped: an item the client's catalog does not know as a gem
 SrcGridFn g_src_grid_next = nullptr;
 thread_local std::vector<uint8_t> t_src_buf;
+alignas(16) thread_local uint64_t t_src_mine[8] = {};
+
+struct SourcesGfSubs {
+    gf::Subscription grid_before;
+    gf::Subscription select_resolve;
+    gf::Subscription afford_slot;
+    gf::Subscription afford_upgrade;
+};
+SourcesGfSubs& sources_gf_subs() {
+    static auto* s = new SourcesGfSubs();
+    return *s;
+}
+
+// Subscribe a modify tap directly through api->subscribe_tap so only the active register of the running build shape
+// is mutated (avoids 32-bit write_gpr truncation on rsi when counted == true, where rsi holds a 64-bit pointer, or on
+// rcx/rax on non-matching paths).
+gf::Subscription subscribe_src_tap(const KilnGateFunctionsApi* api, uint32_t stable_id, uint32_t tap_index,
+                                   const char* label, KilnGameTapFn fn) {
+    if (!api || !api->subscribe_tap) return {};
+    KilnGameFuncTapDesc desc{};
+    desc.size = sizeof desc;
+    desc.func_id = stable_id;
+    desc.tap_index = tap_index;
+    desc.mode = KILN_GF_TAP_MODIFY;
+    desc.label = KilnStr{label, std::strlen(label)};
+    KilnHandle h = 0;
+    const KilnResult rc = api->subscribe_tap(0, &desc, fn, nullptr, &h);
+    return gf::Subscription(api, rc == KILN_OK ? h : 0, rc);
+}
 // Set before the hooks are published (g_src_active's release), read by them: the selected view's frame slot (rbp-
 // relative, sigdb ui/gemforge.selectedView), the selected key's place in the forge's state (ui/gemforge.selected) and
 // the view's fields Kiln reads and writes (ui/view.*). Since 0.2.0-dev.32.16 every offset is the build's: sigdb's
@@ -314,6 +344,10 @@ void KILN_CALL on_price_counted(KilnRegisters* r, void*) {
     if (src_price(r->r13, c.material, static_cast<uint32_t>(r->rax), true, &have)) r->rax = have;
 }
 
+void KILN_CALL on_resolve_gf(KilnRegisters* r, uintptr_t, void*) { on_resolve(r, nullptr); }
+void KILN_CALL on_price_gf(KilnRegisters* r, uintptr_t, void*) { on_price(r, nullptr); }
+void KILN_CALL on_price_counted_gf(KilnRegisters* r, uintptr_t, void*) { on_price_counted(r, nullptr); }
+
 // The instructions each mid hook relies on are pinned by its sigdb pattern in the exe file (since 0.2.0-dev.32.16 no
 // byte of them is compiled into Kiln): the resolve's meeting point (mov rax, [rip+UiApp]) with the view copy's last
 // movsd before it, and on client 26430625's shape the price tests (cmp esi, r15d; setae / cmp r12d, [r14+8]; jae;
@@ -406,7 +440,7 @@ bool src_check_price_locked(uintptr_t* out_slot, uintptr_t* out_upgrade, bool* o
         *out_why = "a Gem Forge price test's count call or test is not the exe file's (another hook or a redirect)";
         return false;
     }
-    if (!env().hook_mid) {
+    if ((!gf_api() || counted) && !env().hook_mid) {
         *out_why = "kiln.hooks is not here";
         return false;
     }
@@ -417,6 +451,54 @@ bool src_check_price_locked(uintptr_t* out_slot, uintptr_t* out_upgrade, bool* o
 }
 
 bool src_install_price_hooks_locked(SrcBook& s, uintptr_t slot, uintptr_t upgrade, bool counted, const char** out_why) {
+    if (const KilnGateFunctionsApi* api = gf_api()) {
+        if (!counted) {
+            auto s_sub = subscribe_src_tap(api, gf::ui::gemForgeActions::kStableId,
+                                           gf::ui::gemForgeActions::tap_affordSlot::kTapIndex,
+                                           "ui.values/GemForgeAffordSlot", &on_price_gf);
+            auto u_sub = s_sub ? subscribe_src_tap(api, gf::ui::gemForgeActions::kStableId,
+                                                   gf::ui::gemForgeActions::tap_affordUpgrade::kTapIndex,
+                                                   "ui.values/GemForgeAffordUpgrade", &on_price_gf)
+                               : gf::Subscription{};
+            if (!s_sub || !u_sub) {
+                u_sub.reset();
+                s_sub.reset();
+                *out_why = "kiln.hooks refused a Gem Forge hook";
+                return false;
+            }
+            auto& subs = sources_gf_subs();
+            subs.afford_slot = std::move(s_sub);
+            subs.afford_upgrade = std::move(u_sub);
+        } else {
+            // Preserve the dual-shape site - 5 mid-hook on the UiAvailableCount call before each price test.
+            KilnResult rc = env().hook_mid ? env().hook_mid(slot - kCallLen, "ui.values/GemForgeAffordSlotCount", &on_price_call)
+                                           : KILN_ERR_UNAVAILABLE;
+            auto s_sub = rc == KILN_OK ? subscribe_src_tap(api, gf::ui::gemForgeActions::kStableId,
+                                                           gf::ui::gemForgeActions::tap_affordSlot::kTapIndex,
+                                                           "ui.values/GemForgeAffordSlot", &on_price_counted_gf)
+                                       : gf::Subscription{};
+            if (rc == KILN_OK && s_sub)
+                rc = env().hook_mid(upgrade - kCallLen, "ui.values/GemForgeAffordUpgradeCount", &on_price_call);
+            auto u_sub = (rc == KILN_OK && s_sub)
+                             ? subscribe_src_tap(api, gf::ui::gemForgeActions::kStableId,
+                                                 gf::ui::gemForgeActions::tap_affordUpgrade::kTapIndex,
+                                                 "ui.values/GemForgeAffordUpgrade", &on_price_counted_gf)
+                             : gf::Subscription{};
+            if (rc != KILN_OK || !s_sub || !u_sub) {
+                u_sub.reset();
+                s_sub.reset();
+                *out_why = "kiln.hooks refused a Gem Forge hook";
+                return false;
+            }
+            auto& subs = sources_gf_subs();
+            subs.afford_slot = std::move(s_sub);
+            subs.afford_upgrade = std::move(u_sub);
+        }
+        s.price_state = 1;
+        s.price_counted = counted;
+        g_price_active.store(true, std::memory_order_release);
+        return true;
+    }
     KilnResult rc = KILN_OK;
     if (!counted) {
         rc = env().hook_mid(slot, "ui.values/GemForgeAffordSlot", &on_price);
@@ -505,14 +587,44 @@ bool src_install_locked(SrcBook& s) {
     // The grid's entry: untouched by anyone (sigdb's fingerprint, file bytes), or already Kiln's own (the GEMS snapshot).
     if (!gemforge_grid_hooked() && (!env().gemforge_abi || !env().gemforge_abi()))
         return src_off_locked(s, "the GEMS grid's entry is not the measured function (another build or another hook)"), false;
-    if (!env().hook_raw || !env().hook_mid) return src_off_locked(s, "kiln.hooks is not here"), false;
-    KilnResult rc = env().hook_raw(grid, "ui.values/GemForgeSources", kSrcGridPriority, reinterpret_cast<void*>(&hk_src_grid),
-                                   reinterpret_cast<void**>(&g_src_grid_next));
-    if (rc == KILN_OK && !g_src_grid_next) rc = KILN_ERR_INTERNAL;
-    if (rc == KILN_OK) rc = env().hook_mid(resolve, "ui.values/GemForgeSelectResolve", &on_resolve);
-    if (rc == KILN_OK && s.price_state == 0 && !src_install_price_hooks_locked(s, slot, upgrade, counted, &price_why))
-        rc = KILN_ERR_INTERNAL;
-    if (rc != KILN_OK) return src_off_locked(s, "kiln.hooks refused a Gem Forge hook"), false;  // what went in stays inert
+    if (const KilnGateFunctionsApi* api = gf_api()) {
+        auto grid_sub = gf::ui::gemForgeGrid::before(
+            api, 0,
+            [](gf::ui::gemForgeGrid::BeforeEvent& ev) {
+                if (ev.weapons || !g_src_active.load(std::memory_order_acquire) ||
+                    !g_src_live.load(std::memory_order_acquire))
+                    return;
+                std::memset(t_src_mine, 0, sizeof t_src_mine);
+                try {
+                    ev.header = src_grid_array(ev.header, t_src_mine);
+                } catch (...) {
+                }
+            },
+            kSrcGridPriority, 0, "ui.values/GemForgeSources");
+        auto res_sub = grid_sub ? subscribe_src_tap(api, gf::ui::gemForgeMenu::kStableId,
+                                                    gf::ui::gemForgeMenu::tap_selectResolve::kTapIndex,
+                                                    "ui.values/GemForgeSelectResolve", &on_resolve_gf)
+                                : gf::Subscription{};
+        bool price_ok = grid_sub && res_sub &&
+                        (s.price_state != 0 || src_install_price_hooks_locked(s, slot, upgrade, counted, &price_why));
+        if (!price_ok) {
+            res_sub.reset();
+            grid_sub.reset();
+            return src_off_locked(s, "kiln.hooks refused a Gem Forge hook"), false;
+        }
+        auto& subs = sources_gf_subs();
+        subs.grid_before = std::move(grid_sub);
+        subs.select_resolve = std::move(res_sub);
+    } else {
+        if (!env().hook_raw || !env().hook_mid) return src_off_locked(s, "kiln.hooks is not here"), false;
+        KilnResult rc = env().hook_raw(grid, "ui.values/GemForgeSources", kSrcGridPriority, reinterpret_cast<void*>(&hk_src_grid),
+                                       reinterpret_cast<void**>(&g_src_grid_next));
+        if (rc == KILN_OK && !g_src_grid_next) rc = KILN_ERR_INTERNAL;
+        if (rc == KILN_OK) rc = env().hook_mid(resolve, "ui.values/GemForgeSelectResolve", &on_resolve);
+        if (rc == KILN_OK && s.price_state == 0 && !src_install_price_hooks_locked(s, slot, upgrade, counted, &price_why))
+            rc = KILN_ERR_INTERNAL;
+        if (rc != KILN_OK) return src_off_locked(s, "kiln.hooks refused a Gem Forge hook"), false;  // what went in stays inert
+    }
     s.state = 1;
     g_src_active.store(true, std::memory_order_release);
     logf(KILN_LOG_INFO, "ui.values: ui.gemforge.sources hooks installed (GEMS grid, selected-row resolve, two price tests%s): "
@@ -635,6 +747,12 @@ void sources_owner_retired(KilnOwner owner) {
 }
 
 void sources_reset_for_tests() {
+    auto& subs = sources_gf_subs();
+    subs.afford_upgrade.reset();
+    subs.afford_slot.reset();
+    subs.select_resolve.reset();
+    subs.grid_before.reset();
+    std::memset(t_src_mine, 0, sizeof t_src_mine);
     SrcBook& s = src_book();
     std::lock_guard lk(s.mu);
     s.rows.clear();

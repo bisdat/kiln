@@ -27,6 +27,10 @@
 #include "../registry.h"
 #include "../sigdb.h"
 #include "../tick.h"
+#include "game_functions/rules.g.h"
+#include "game_functions/ui.g.h"
+#include "game_functions/world.g.h"
+#include "game_functions_host.h"
 #include "hooks_internal.h"
 #include "kiln_game_enum.hpp"
 #include "service.h"
@@ -177,15 +181,13 @@ bool call_slots(KilnUiSlotsFn fn, const KilnUiSlotsFrame* f, const KilnUiVisible
         return false;
     }
 }
-bool draw_chest(uintptr_t entry, const text::GameText* caption, bool* pressed) {
-    crash::Capture cap{}; unsigned long code = 0;
-    __try {
-        using Fn = bool (*)(const text::GameText*, uint8_t, uint8_t);
-        *pressed = reinterpret_cast<Fn>(entry)(caption, 1, 0);
-        return true;
-    } __except (crash::filter(GetExceptionInformation(), &cap, &code)) {
-        crash::report(cap, "native chest entry renderer", reinterpret_cast<const void*>(entry)); return false;
-    }
+bool draw_chest(uintptr_t, const text::GameText* caption, bool* pressed) {
+    const KilnGateFunctionsApi* api = gate::game_functions::table();
+    if (!api) return false;
+    const auto r = gf::ui::systemMenuEntry::call(api, 0, caption, 1, 0);
+    if (!r) return false;
+    *pressed = r.value;
+    return true;
 }
 bool call_chest(KilnUiChestFn fn, const KilnUiChestPress* press, void* user, KilnResult* rc) {
     crash::Capture cap{}; unsigned long code = 0;
@@ -244,59 +246,50 @@ bool call_damage_handler(KilnUiDamageNumberFn fn, const KilnUiDamageNumberEvent*
 }
 
 // One native tooltip line, built as the game builds the detail's description (TextDraw, ui_values_internal.h), inside
-// the item detail view on the UI thread. No C++ objects with destructors here (__try).
+// the item detail view on the UI thread.
 struct Float2 {
     float x, y;
 };
-using TextLineFn = void*(__fastcall*)(void* out, const void* text, const void* style, uint32_t mode);
-using TextDrawFn = void(__fastcall*)(void* text);
-using NodeAlignFn = void(__fastcall*)(void* node, const uint16_t* align);
-using NodeSizeFn = void(__fastcall*)(void* node, Float2 size);
-using NodeRectFn = const float*(__fastcall*)(void* node);
 bool draw_text(const TextDraw* d, uintptr_t* node_out) {
-    if (!d->layout.fits()) return false;
-    crash::Capture cap{};
-    unsigned long code = 0;
-    __try {
-        alignas(16) uint8_t obj[kTextCopyBytes];  // capacity checked against the build's constructor extent
-        std::memset(obj, 0, sizeof obj);
-        const text::GameText t{d->text, d->text_len, d->text_fnv};
-        reinterpret_cast<TextLineFn>(d->line_fn)(obj, &t, reinterpret_cast<const void*>(d->style), 1);
-        void* node = *reinterpret_cast<void**>(obj + d->node);
-        *node_out = reinterpret_cast<uintptr_t>(node);
-        obj[d->shown] = 1;
-        const uint16_t align = d->align;
-        reinterpret_cast<NodeAlignFn>(d->align_fn)(node, &align);
-        std::memcpy(obj + d->align_field, &align, 2);
-        obj[d->wrap] = 1;
-        reinterpret_cast<NodeSizeFn>(d->size_fn)(node, Float2{1.0f, 0.0f});  // fill the width, fit the height
-        uint16_t flags = 0;
-        std::memcpy(&flags, obj + d->flags, 2);
-        if (d->colored) {
-            obj[d->bits] |= 1;
-            flags |= 0x40;
-            std::memcpy(obj + d->color, &d->color_value, 8);
-            const uint16_t zero = 0;
-            std::memcpy(obj + d->flags2, &zero, 2);
-        }
-        if (d->small) {
-            flags |= 8;
-            std::memcpy(obj + d->size_field, &d->small_size, 4);
-        }
-        std::memcpy(obj + d->flags, &flags, 2);
-        reinterpret_cast<TextDrawFn>(d->draw_fn)(obj);
-        return true;
-    } __except (crash::filter(GetExceptionInformation(), &cap, &code)) {
-        crash::report(cap, "kiln.ui.values native tooltip line", reinterpret_cast<const void*>(d->line_fn));
-        return false;
+    const KilnGateFunctionsApi* api = gate::game_functions::table();
+    if (!api || !d->layout.fits()) return false;
+    alignas(16) uint8_t obj[kTextCopyBytes];  // capacity checked against the build's constructor extent
+    std::memset(obj, 0, sizeof obj);
+    const text::GameText t{d->text, d->text_len, d->text_fnv};
+    if (!gf::ui::nativeTextLine::call(api, 0, obj, &t, reinterpret_cast<const void*>(d->style), 1u)) return false;
+    void* node = nullptr;
+    std::memcpy(&node, obj + d->node, sizeof node);
+    *node_out = reinterpret_cast<uintptr_t>(node);
+    obj[d->shown] = 1;
+    const uint16_t align = d->align;
+    if (!gf::ui::nodeAlign::call(api, 0, node, &align)) return false;
+    std::memcpy(obj + d->align_field, &align, 2);
+    obj[d->wrap] = 1;
+    const Float2 sz{1.0f, 0.0f};  // fill the width, fit the height
+    uint64_t sz_packed = 0;
+    std::memcpy(&sz_packed, &sz, sizeof sz_packed);
+    if (!gf::ui::nodeSize::call(api, 0, node, sz_packed)) return false;
+    uint16_t flags = 0;
+    std::memcpy(&flags, obj + d->flags, 2);
+    if (d->colored) {
+        obj[d->bits] |= 1;
+        flags |= 0x40;
+        std::memcpy(obj + d->color, &d->color_value, 8);
+        const uint16_t zero = 0;
+        std::memcpy(obj + d->flags2, &zero, 2);
     }
+    if (d->small) {
+        flags |= 8;
+        std::memcpy(obj + d->size_field, &d->small_size, 4);
+    }
+    std::memcpy(obj + d->flags, &flags, 2);
+    return static_cast<bool>(gf::ui::nativeTextDraw::call(api, 0, obj));
 }
 
 // kiln.ui.hudline: a call of the game's code from a mid hook on the UI thread (XpLineUpdate, XpLineDraw,
-// CenterMessagePush), and one of Kiln's rows drawn as XpLineDraw draws its label (HudLineDraw, ui_values_internal.h).
-// No C++ objects with destructors here (__try).
+// CenterMessagePush, or a redirected foreign call target), and one of Kiln's rows drawn as XpLineDraw draws its label.
 using Game2Fn = uint64_t(__fastcall*)(uintptr_t a, uintptr_t b);
-bool call_game(uintptr_t fn, uintptr_t a, uintptr_t b, uint64_t* rax) {
+bool call_game_raw(uintptr_t fn, uintptr_t a, uintptr_t b, uint64_t* rax) {
     crash::Capture cap{};
     unsigned long code = 0;
     __try {
@@ -307,13 +300,40 @@ bool call_game(uintptr_t fn, uintptr_t a, uintptr_t b, uint64_t* rax) {
         return false;
     }
 }
+bool call_game(uintptr_t fn, uintptr_t a, uintptr_t b, uint64_t* rax) {
+    if (const KilnGateFunctionsApi* api = gate::game_functions::table(); api && fn != 0) {
+        if (b == 0 && fn == gf::ui::xpLineUpdate::address(api)) {
+            const auto r = gf::ui::xpLineUpdate::call(api, 0, reinterpret_cast<void*>(a));
+            if (!r) return false;
+            *rax = r.value ? 1u : 0u;
+            return true;
+        }
+        if (b == 0 && fn == gf::ui::xpLineDraw::address(api)) {
+            if (!gf::ui::xpLineDraw::call(api, 0, reinterpret_cast<void*>(a))) return false;
+            *rax = 0;
+            return true;
+        }
+        if (b == 0 && fn == gf::ui::centerMessagePush::address(api)) {
+            if (!gf::ui::centerMessagePush::call(api, 0, reinterpret_cast<const void*>(a))) return false;
+            *rax = 0;
+            return true;
+        }
+    }
+    return call_game_raw(fn, a, b, rax);
+}
 
+using TextLineFn = void*(__fastcall*)(void* out, const void* text, const void* style, uint32_t mode);
 using ChildFrameFn = void*(__fastcall*)(void* frame, uint64_t id);
 using FrameFn = void(__fastcall*)(void* frame);
-using MarginsFn = void(__fastcall*)(void* node, const void* margins);
-// A row's child frame ended after a fault inside the row (its own guard; best effort): a child frame left open would be
-// the game's fatal layout assert at the column's end, an end that faults too changes nothing.
+using WidthFn = void(__fastcall*)(void* node, float width);
+using StatRowFn = void(__fastcall*)(const text::GameText* label, const text::GameText* value, const text::GameText* next);
+// A row's child frame ended after a fault inside the row (best effort): a child frame left open would be the game's
+// fatal layout assert at the column's end.
 bool end_hud_frame(uintptr_t fn, void* frame) {
+    if (const KilnGateFunctionsApi* api = gate::game_functions::table();
+        api && fn != 0 && fn == gf::ui::frameEnd::address(api)) {
+        return static_cast<bool>(gf::ui::frameEnd::call(api, 0, frame));
+    }
     crash::Capture cap{};
     unsigned long code = 0;
     __try {
@@ -324,43 +344,47 @@ bool end_hud_frame(uintptr_t fn, void* frame) {
         return false;
     }
 }
-bool draw_hud_line(const HudLineDraw* d) {
-    if (!d->layout.fits()) return false;
+// Keeps __try around NativeTextLine so a fault captures the faulting stack for end_faulted_hud_row's inner-frame check.
+bool call_hud_textline(const HudLineDraw* d, uint8_t* frame, uint8_t* obj) {
     crash::Capture cap{};
     unsigned long code = 0;
-    alignas(16) uint8_t frame[kFrameCopyBytes];  // capacities, not assumed game object sizes
-    alignas(16) uint8_t obj[kTextCopyBytes];
-    volatile bool open = false;       // the child frame is begun and not ended
     __try {
-        std::memset(frame, 0, sizeof frame);
-        std::memset(obj, 0, sizeof obj);
-        reinterpret_cast<ChildFrameFn>(d->child_fn)(frame, 0);
-        open = true;
         reinterpret_cast<TextLineFn>(d->line_fn)(obj, &d->text, reinterpret_cast<const void*>(d->style), 0);
-        obj[d->shown] = 1;
-        uint16_t flags = 0;
-        std::memcpy(&flags, obj + d->flags, 2);
-        flags |= 8;
-        std::memcpy(obj + d->flags, &flags, 2);
-        std::memcpy(obj + d->size_field, &d->small_size, 4);
-        reinterpret_cast<MarginsFn>(d->margins_fn)(*reinterpret_cast<void**>(obj + d->node), d->margins);
-        reinterpret_cast<FrameFn>(d->plate_fn)(frame);
-        reinterpret_cast<TextDrawFn>(d->draw_fn)(obj);
-        open = false;  // a fault inside the end itself is not ended twice
-        reinterpret_cast<FrameFn>(d->end_fn)(frame);
         return true;
     } __except (crash::filter(GetExceptionInformation(), &cap, &code)) {
         crash::report(cap, "kiln.ui.hudline line in the +XP column", reinterpret_cast<const void*>(d->line_fn));
-        if (open) end_faulted_hud_row(*d, frame, obj, cap.stack, cap.frames, &end_hud_frame);
+        end_faulted_hud_row(*d, frame, obj, cap.stack, cap.frames, &end_hud_frame);
         return false;
     }
 }
+bool draw_hud_line(const HudLineDraw* d) {
+    const KilnGateFunctionsApi* api = gate::game_functions::table();
+    if (!api || !d->layout.fits()) return false;
+    alignas(16) uint8_t frame[kFrameCopyBytes];  // capacities, not assumed game object sizes
+    alignas(16) uint8_t obj[kTextCopyBytes];
+    std::memset(frame, 0, sizeof frame);
+    std::memset(obj, 0, sizeof obj);
+    if (!gf::ui::childFrame::call(api, 0, frame, 0ull)) return false;
+    if (!call_hud_textline(d, frame, obj)) return false;
+    obj[d->shown] = 1;
+    uint16_t flags = 0;
+    std::memcpy(&flags, obj + d->flags, 2);
+    flags |= 8;
+    std::memcpy(obj + d->flags, &flags, 2);
+    std::memcpy(obj + d->size_field, &d->small_size, 4);
+    void* node = nullptr;
+    std::memcpy(&node, obj + d->node, sizeof node);
+    if (!gf::ui::nodeMargins::call(api, 0, node, d->margins) || !gf::ui::plate::call(api, 0, frame) ||
+        !gf::ui::nativeTextDraw::call(api, 0, obj)) {
+        end_faulted_hud_row(*d, frame, obj, nullptr, 0, &end_hud_frame);
+        return false;
+    }
+    return static_cast<bool>(gf::ui::frameEnd::call(api, 0, frame));
+}
 
 // kiln.ui.screenrows (ui_native_screenrows.cpp): one of Kiln's rows on a game screen, drawn with the screen's own widgets
-// (ScreenValueDraw, ui_values_internal.h; the game's menu entry). No C++ objects with destructors here (__try).
-using WidthFn = void(__fastcall*)(void* node, float width);
-using StatRowFn = void(__fastcall*)(const text::GameText* label, const text::GameText* value, const text::GameText* next);
-bool draw_screen_value(const ScreenValueDraw* d) {
+// (ScreenValueDraw, ui_values_internal.h; the game's menu entry).
+bool draw_screen_value_raw(const ScreenValueDraw* d) {
     crash::Capture cap{};
     unsigned long code = 0;
     alignas(16) uint8_t frame[kFrameCopyBytes];  // a capacity, not an assumed game object size
@@ -384,7 +408,35 @@ bool draw_screen_value(const ScreenValueDraw* d) {
         return false;
     }
 }
+bool draw_screen_value(const ScreenValueDraw* d) {
+    const KilnGateFunctionsApi* api = gate::game_functions::table();
+    if (api && d->frame_fn && d->width_fn && d->row_fn && d->end_fn &&
+        d->frame_fn == gf::ui::childFrame::address(api) &&
+        d->width_fn == gf::ui::nodeFixedWidth::address(api) &&
+        d->row_fn == gf::ui::screenValueRow::address(api) &&
+        d->end_fn == gf::ui::frameEnd::address(api)) {
+        alignas(16) uint8_t frame[kFrameCopyBytes];
+        std::memset(frame, 0, sizeof frame);
+        if (!gf::ui::childFrame::call(api, 0, frame, 0ull)) return false;
+        void* node = nullptr;
+        std::memcpy(&node, frame + d->node, sizeof node);
+        if (!gf::ui::nodeFixedWidth::call(api, 0, node, d->width)) {
+            gf::ui::frameEnd::call(api, 0, frame);
+            return false;
+        }
+        if (!gf::ui::screenValueRow::call(api, 0, &d->label, &d->value, &d->next)) return false;
+        return static_cast<bool>(gf::ui::frameEnd::call(api, 0, frame));
+    }
+    return draw_screen_value_raw(d);
+}
 bool draw_screen_action(uintptr_t entry, const text::GameText* label, bool* pressed) {
+    const KilnGateFunctionsApi* api = gate::game_functions::table();
+    if (api && entry != 0 && entry == gf::ui::systemMenuEntry::address(api)) {
+        const auto r = gf::ui::systemMenuEntry::call(api, 0, label, 1, 0);
+        if (!r) return false;
+        *pressed = r.value;
+        return true;
+    }
     crash::Capture cap{};
     unsigned long code = 0;
     __try {
@@ -397,15 +449,12 @@ bool draw_screen_action(uintptr_t entry, const text::GameText* label, bool* pres
     }
 }
 
-bool node_rect(uintptr_t fn, uintptr_t node, float out[4]) {
-    __try {
-        const float* r = reinterpret_cast<NodeRectFn>(fn)(reinterpret_cast<void*>(node));
-        if (!r) return false;
-        for (int i = 0; i < 4; ++i) out[i] = r[i];
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+bool node_rect(uintptr_t, uintptr_t node, float out[4]) {
+    const KilnGateFunctionsApi* api = gate::game_functions::table();
+    if (!api || !node) return false;
+    const auto r = gf::ui::nodeRect::call(api, 0, reinterpret_cast<void*>(node));
+    if (!r || !r.value) return false;
+    return guard::copy(out, reinterpret_cast<uintptr_t>(r.value), 4 * sizeof(float));
 }
 
 // The tooltip probe's switch: KILN_TOOLTIP_PROBE (1/true or a key name) or kiln.json "tooltipProbe". nullptr = off.
@@ -472,20 +521,15 @@ bool subscribe_ui_tick(void (*fn)(uint64_t, void*), void* user) {
 }
 
 // kiln.ui.confirm: the game's confirmation renderer bool(answer*, title, body, yes, no), called from the mid hook inside
-// the game's UI frame; and a mod's done callback after the frame. No C++ objects with destructors here (__try).
-using ConfirmFn = bool (*)(uint8_t*, const text::GameText*, const text::GameText*, const text::GameText*,
-                           const text::GameText*);
-bool call_confirm(uintptr_t fn, uint8_t* answer, const text::GameText* title, const text::GameText* body,
+// the game's UI frame; and a mod's done callback after the frame.
+bool call_confirm(uintptr_t, uint8_t* answer, const text::GameText* title, const text::GameText* body,
                   const text::GameText* yes, const text::GameText* no, bool* keep) {
-    crash::Capture cap{};
-    unsigned long code = 0;
-    __try {
-        *keep = reinterpret_cast<ConfirmFn>(fn)(answer, title, body, yes, no);
-        return true;
-    } __except (crash::filter(GetExceptionInformation(), &cap, &code)) {
-        crash::report(cap, "kiln.ui.confirm: the game's confirmation dialog", reinterpret_cast<const void*>(fn));
-        return false;
-    }
+    const KilnGateFunctionsApi* api = gate::game_functions::table();
+    if (!api) return false;
+    const auto r = gf::ui::confirmRenderer::call(api, 0, answer, title, body, yes, no);
+    if (!r) return false;
+    *keep = r.value;
+    return true;
 }
 bool call_confirm_done(KilnUiConfirmDoneFn fn, const KilnUiConfirmResult* r, void* user) {
     crash::Capture cap{};
@@ -500,91 +544,38 @@ bool call_confirm_done(KilnUiConfirmDoneFn fn, const KilnUiConfirmResult* r, voi
 }
 
 // kiln.ui.entityscreens (0.2.0-dev.32.2): the game's HUD screen setter void(play, HudScreenType), called from the mid hook
-// at the player-UI update's merge point; and a request's done callback after the UI frame. No C++ objects with
-// destructors here (__try).
-using ScreenSetterFn = void(__fastcall*)(uintptr_t play, uint8_t screen);
-bool call_screen_setter(uintptr_t fn, uintptr_t play, uint8_t screen) {
-    crash::Capture cap{};
-    unsigned long code = 0;
-    __try {
-        reinterpret_cast<ScreenSetterFn>(fn)(play, screen);
-        return true;
-    } __except (crash::filter(GetExceptionInformation(), &cap, &code)) {
-        crash::report(cap, "kiln.ui.entityscreens: the game's HUD screen setter", reinterpret_cast<const void*>(fn));
-        return false;
-    }
+// at the player-UI update's merge point; and a request's done callback after the UI frame.
+bool call_screen_setter(uintptr_t, uintptr_t play, uint8_t screen) {
+    const KilnGateFunctionsApi* api = gate::game_functions::table();
+    return api && static_cast<bool>(gf::ui::entityScreenSetter::call(api, 0, reinterpret_cast<void*>(play), screen));
 }
-// kiln.map v2 (ui_map.cpp, GitHub issue 178): the game's toggleHudScreen(UiApp, type) from GameUiFrame's insertion point,
-// and a map request's done callback. No C++ objects with destructors here (__try).
-using MapToggleFn = uint64_t(__fastcall*)(uintptr_t ctx, uint8_t type);
-bool call_map_toggle(uintptr_t fn, uintptr_t ctx, uint8_t type) {
-    crash::Capture cap{};
-    unsigned long code = 0;
-    __try {
-        reinterpret_cast<MapToggleFn>(fn)(ctx, type);
-        return true;
-    } __except (crash::filter(GetExceptionInformation(), &cap, &code)) {
-        crash::report(cap, "kiln.map: the game's toggleHudScreen", reinterpret_cast<const void*>(fn));
-        return false;
-    }
+// kiln.map v2 (ui_map.cpp, GitHub issue 178): the game's toggleHudScreen(UiApp, type) from GameUiFrame's insertion point.
+bool call_map_toggle(uintptr_t, uintptr_t ctx, uint8_t type) {
+    const KilnGateFunctionsApi* api = gate::game_functions::table();
+    return api && static_cast<bool>(gf::ui::entityScreenToggle::call(api, 0, reinterpret_cast<void*>(ctx), type));
 }
 // map-178-center: the map's own focus (ui/MapViewFocus) from kiln.map's MapCanvasDraw link, inside the map's frame.
-using MapFocusFn = void(__fastcall*)(uintptr_t view, const float* point, bool cursor);
-bool call_map_focus(uintptr_t fn, uintptr_t view, const float* point, bool cursor) {
-    crash::Capture cap{};
-    unsigned long code = 0;
-    __try {
-        reinterpret_cast<MapFocusFn>(fn)(view, point, cursor);
-        return true;
-    } __except (crash::filter(GetExceptionInformation(), &cap, &code)) {
-        crash::report(cap, "kiln.map: the game's map focus", reinterpret_cast<const void*>(fn));
-        return false;
-    }
+bool call_map_focus(uintptr_t, uintptr_t view, const float* point, bool cursor) {
+    const KilnGateFunctionsApi* api = gate::game_functions::table();
+    return api && static_cast<bool>(gf::ui::mapViewFocus::call(api, 0, reinterpret_cast<void*>(view), point, cursor));
 }
-// kiln.map v3: the game's discover (the next of kiln.map's innermost link on it) for a reveal, from that link.
-using FogDiscoverFn = void (*)(void* fow, const float* xz, float range);
-bool call_fog(uintptr_t fn, uintptr_t fow, const float* xz, float range) {
-    crash::Capture cap{};
-    unsigned long code = 0;
-    __try {
-        reinterpret_cast<FogDiscoverFn>(fn)(reinterpret_cast<void*>(fow), xz, range);
-        return true;
-    } __except (crash::filter(GetExceptionInformation(), &cap, &code)) {
-        crash::report(cap, "kiln.map: the game's discover", reinterpret_cast<const void*>(fn));
-        return false;
-    }
+// kiln.map v3: the game's discover for a queued reveal.
+bool call_fog(uintptr_t, uintptr_t fow, const float* xz, float range) {
+    const KilnGateFunctionsApi* api = gate::game_functions::table();
+    return api && static_cast<bool>(gf::rules::fogDiscover::call(api, 0, reinterpret_cast<void*>(fow), xz, range));
 }
 // kiln.map v4 (ui_map_layers.cpp, kiln#184): from kiln.map's MapCanvasDraw link, after the game drew the map, inside
-// MapCanvas: the game's sub-layer push SubLayerScope(scratch, sub) and its pop (a tail jump that ignores its argument),
-// its DrawImageSubUv(widget, rect, id, uv0, uv1, colour), and a layer's draw and release callbacks.
-using SubLayerPushFn = void*(__fastcall*)(void* scratch, uint8_t sub);
-using SubLayerPopFn = void(__fastcall*)(void* scratch);
-bool call_map_sublayer(uintptr_t fn, void* scratch, uint8_t sub, bool push) {
-    crash::Capture cap{};
-    unsigned long code = 0;
-    __try {
-        if (push) reinterpret_cast<SubLayerPushFn>(fn)(scratch, sub);
-        else reinterpret_cast<SubLayerPopFn>(fn)(scratch);
-        return true;
-    } __except (crash::filter(GetExceptionInformation(), &cap, &code)) {
-        crash::report(cap, push ? "kiln.map: the game's map sub-layer push" : "kiln.map: the game's map sub-layer pop",
-                      reinterpret_cast<const void*>(fn));
-        return false;
-    }
+// MapCanvas: the game's sub-layer push SubLayerScope(scratch, sub) and its pop, and DrawImageSubUv.
+bool call_map_sublayer(uintptr_t, void* scratch, uint8_t sub, bool push) {
+    const KilnGateFunctionsApi* api = gate::game_functions::table();
+    if (!api) return false;
+    return push ? static_cast<bool>(gf::ui::subLayerPush::call(api, 0, scratch, sub))
+                : static_cast<bool>(gf::ui::subLayerPop::call(api, 0, scratch));
 }
-using DrawImageSubUvFn = void(__fastcall*)(const void* widget, const float* rect, uint32_t id, uint64_t uv0, uint64_t uv1,
-                                           uint64_t colour);
-bool call_map_image(uintptr_t fn, const void* widget, const float* rect, uint32_t id, uint64_t uv0, uint64_t uv1,
+bool call_map_image(uintptr_t, const void* widget, const float* rect, uint32_t id, uint64_t uv0, uint64_t uv1,
                     uint64_t colour) {
-    crash::Capture cap{};
-    unsigned long code = 0;
-    __try {
-        reinterpret_cast<DrawImageSubUvFn>(fn)(widget, rect, id, uv0, uv1, colour);
-        return true;
-    } __except (crash::filter(GetExceptionInformation(), &cap, &code)) {
-        crash::report(cap, "kiln.map: the game's map image draw (a map layer's tile)", reinterpret_cast<const void*>(fn));
-        return false;
-    }
+    const KilnGateFunctionsApi* api = gate::game_functions::table();
+    return api && static_cast<bool>(gf::ui::drawImageSubUv::call(api, 0, widget, rect, id, uv0, uv1, colour));
 }
 bool call_map_layer(KilnMapLayerDrawFn fn, const KilnMapLayerFrame* f, void* user) {
     crash::Capture cap{};
@@ -652,18 +643,14 @@ bool call_entity_screen_ask(KilnUiEntityScreenAskFn fn, uint64_t id, uint32_t ta
 
 // kiln.ui.entityscreens v3 (ui_native_entity_nav.cpp, 0.2.0-dev.32.16, kiln#181): the game's navigation list push
 // entry* push(list, entry) from Kiln's link on the bar's provider, inside the game's UI frame; and a session's event
-// callback after the UI frame. No C++ objects with destructors here (__try).
-using EntityNavPushFn = uint64_t(__fastcall*)(uintptr_t list, const void* entry);
-bool call_entity_nav_push(uintptr_t fn, uintptr_t list, const void* entry, uint64_t* rax) {
-    crash::Capture cap{};
-    unsigned long code = 0;
-    __try {
-        *rax = reinterpret_cast<EntityNavPushFn>(fn)(list, entry);
-        return true;
-    } __except (crash::filter(GetExceptionInformation(), &cap, &code)) {
-        crash::report(cap, "kiln.ui.entityscreens: the game's navigation list push", reinterpret_cast<const void*>(fn));
-        return false;
-    }
+// callback after the UI frame.
+bool call_entity_nav_push(uintptr_t, uintptr_t list, const void* entry, uint64_t* rax) {
+    const KilnGateFunctionsApi* api = gate::game_functions::table();
+    if (!api) return false;
+    const auto r = gf::ui::entityNavPush::call(api, 0, reinterpret_cast<void*>(list), entry);
+    if (!r) return false;
+    *rax = r.value;
+    return true;
 }
 bool call_entity_nav_event(KilnUiEntityNavEventFn fn, const KilnUiEntityNavEvent* event, void* user) {
     crash::Capture cap{};
@@ -678,43 +665,27 @@ bool call_entity_nav_event(KilnUiEntityNavEventFn fn, const KilnUiEntityNavEvent
 }
 
 // kiln.ui.entityscreens v2's client view (review-es2): the client world's components and singletons, and the game's
-// PlayerPermissions, read inside the player-UI update for the local player. GetComponent and GetTemplateComponent are
-// the core's sigdb names (as kiln.ui.entitycheck uses them on the server world). No C++ objects with destructors (__try).
-uintptr_t g_get_component = 0, g_get_template = 0;
-using GetComponentFn = void (*)(void* out, uintptr_t world, uint32_t hash, uint32_t entity);
-using GetTemplateFn = void* (*)(uintptr_t world, uint32_t hash, uint32_t entity);
-using PermissionsFn = uint8_t* (*)(uint8_t* out, uint32_t id, uintptr_t infos);
+// PlayerPermissions, read inside the player-UI update for the local player.
 uintptr_t client_component(uintptr_t world, uint32_t hash, uint32_t entity) {
+    const KilnGateFunctionsApi* api = gate::game_functions::table();
+    if (!api || !world || !entity) return 0;
     struct Slice {
         void* ptr;
         uint64_t size;
     } s = {nullptr, 0};
-    if (!g_get_component || !world || !entity) return 0;
-    __try {
-        reinterpret_cast<GetComponentFn>(g_get_component)(&s, world, hash, entity);
-        return reinterpret_cast<uintptr_t>(s.ptr);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
+    if (!gf::world::getComponent::call(api, 0, &s, reinterpret_cast<void*>(world), hash, entity)) return 0;
+    return reinterpret_cast<uintptr_t>(s.ptr);
 }
 uintptr_t client_template(uintptr_t world, uint32_t hash, uint32_t entity) {
-    if (!g_get_template || !world || !entity) return 0;
-    __try {
-        return reinterpret_cast<uintptr_t>(reinterpret_cast<GetTemplateFn>(g_get_template)(world, hash, entity));
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
+    const KilnGateFunctionsApi* api = gate::game_functions::table();
+    if (!api || !world || !entity) return 0;
+    const auto r = gf::world::getTemplateComponent::call(api, 0, reinterpret_cast<void*>(world), hash, entity);
+    return r ? reinterpret_cast<uintptr_t>(r.value) : 0;
 }
-bool call_permissions(uintptr_t fn, uint32_t id, uintptr_t infos, uint8_t* out) {
-    crash::Capture cap{};
-    unsigned long code = 0;
-    __try {
-        reinterpret_cast<PermissionsFn>(fn)(out, id, infos);
-        return true;
-    } __except (crash::filter(GetExceptionInformation(), &cap, &code)) {
-        crash::report(cap, "kiln.ui.entityscreens: the game's PlayerPermissions", reinterpret_cast<const void*>(fn));
-        return false;
-    }
+bool call_permissions(uintptr_t, uint32_t id, uintptr_t infos, uint8_t* out) {
+    const KilnGateFunctionsApi* api = gate::game_functions::table();
+    return api && static_cast<bool>(
+                      gf::ui::entityCheckPermissions::call(api, 0, out, id, reinterpret_cast<const void*>(infos)));
 }
 
 // kiln.ui.inventory: kiln.ui's presses (subscribe_pointer_press, 0.2.0-dev.30), with the service's owner.
@@ -893,8 +864,9 @@ void wire() {
     e.call_entity_screen_ask = &call_entity_screen_ask;
     e.call_entity_nav_push = &call_entity_nav_push;
     e.call_entity_nav_event = &call_entity_nav_event;
-    if (sigdb::symbol("GetComponent", &g_get_component) && g_get_component &&
-        sigdb::symbol("GetTemplateComponent", &g_get_template) && g_get_template) {
+    uintptr_t gc = 0, gt = 0;
+    if (sigdb::symbol("GetComponent", &gc) && gc &&
+        sigdb::symbol("GetTemplateComponent", &gt) && gt) {
         // else the v2 kinds stay off (ui_native_entity_screens.cpp: no client view)
         e.client_world = []() -> uintptr_t { return api()->world(KILN_WORLD_CLIENT); };
         e.component = &client_component;

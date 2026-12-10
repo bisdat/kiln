@@ -1376,6 +1376,221 @@ void test_reentrancy_fault_recovery_and_edge_cases() {
           "dtor-reenter: destroy_user called subscribe+unsubscribe with zero deadlock");
 }
 
+// ---- Test 11: Unwind-safe AFTER dispatch when original or override::call_original throws ----------------------------
+void test_after_unwind_safety() {
+    static const FuncDesc kUnwindFuncs[] = {
+        {"test.unwindable", "Unwindable Fn", "test/Unwindable", "", 0x00990020u,
+         KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_ADVANCED,
+         KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER |
+             KILN_GF_MODE_CANCEL | KILN_GF_MODE_OVERRIDE,
+         1u, 0u, KILN_SIG_U64, 8u, false, nullptr, 0u},
+    };
+    struct UnwindEx {
+        int code = 0;
+    };
+
+    MockHost host;
+    host.side = KILN_SIDE_CLIENT;
+    host.symbols["test/Unwindable"] = host.image_base + 0x48000;
+    GameFunctionsCore core(host.make_env(false), kUnwindFuncs, 1);
+    const KilnGateFunctionsApi* api = core.table();
+    if (!api) return;
+
+    std::vector<std::string> log;
+    struct TagCtx {
+        std::vector<std::string>* log;
+        const char* tag;
+    };
+    auto log_cb = [](KilnGameFuncCall*, void* u) {
+        auto* t = static_cast<TagCtx*>(u);
+        t->log->push_back(t->tag);
+    };
+
+    TagCtx b110{&log, "B110"}, b50a{&log, "B50a"}, b50b{&log, "B50b"}, b10{&log, "B10"};
+    TagCtx a110{&log, "A110"}, a50a{&log, "A50a"}, a50b{&log, "A50b"}, a10{&log, "A10"};
+    TagCtx o1{&log, "O1"};
+
+    auto sub = [&](uint32_t phase, int32_t prio, TagCtx* ctx) {
+        KilnGameFuncSubDesc d{};
+        d.size = sizeof(d);
+        d.func_id = 0x00990020u;
+        d.phase = phase;
+        d.priority = prio;
+        KilnHandle h = 0;
+        check(api->subscribe(1, &d, log_cb, ctx, &h) == KILN_OK && h != 0,
+              std::string("unwind: sub ") + ctx->tag);
+        return h;
+    };
+
+    sub(KILN_GF_PHASE_BEFORE, 110, &b110);
+    sub(KILN_GF_PHASE_BEFORE, 50, &b50a);
+    sub(KILN_GF_PHASE_BEFORE, 50, &b50b);
+    sub(KILN_GF_PHASE_BEFORE, 10, &b10);
+    // Subscribe AFTER out of priority order, with A50a before A50b to test LIFO (A10 -> A50b -> A50a -> A110).
+    sub(KILN_GF_PHASE_AFTER, 110, &a110);
+    sub(KILN_GF_PHASE_AFTER, 50, &a50a);
+    sub(KILN_GF_PHASE_AFTER, 50, &a50b);
+    sub(KILN_GF_PHASE_AFTER, 10, &a10);
+    sub(KILN_GF_PHASE_OBSERVE, 0, &o1);
+
+    // 11a) Direct run_original throws -> all AFTER subscribers run in LIFO order before exception propagates.
+    struct FakeState {
+        std::vector<std::string>* log;
+        bool should_throw;
+    } fstate{&log, true};
+    KilnHandle fh = 0;
+    check(api->set_fake(0x00990020u, [](KilnCallFrame* f, void* u) -> KilnResult {
+        auto* s = static_cast<FakeState*>(u);
+        if (s->should_throw) {
+            s->log->push_back("ORIG_THROW");
+            throw UnwindEx{42};
+        }
+        s->log->push_back("ORIG_OK");
+        f->rax = 777;
+        return KILN_OK;
+    }, &fstate, &fh) == KILN_OK, "unwind: set_fake");
+
+    KilnCallFrame frame{};
+    int caught = 0;
+    try {
+        (void)api->invoke_hook_for_test(0x00990020u, &frame, 0);
+    } catch (const UnwindEx& ex) {
+        caught = ex.code;
+    }
+    const std::vector<std::string> want_direct = {
+        "B110", "B50a", "B50b", "B10", "ORIG_THROW", "A10", "A50b", "A50a", "A110"};
+    check(caught == 42, "unwind: direct original exception propagated to caller");
+    check(log == want_direct, "unwind: direct throw ran ALL AFTER in exact LIFO (priority ASC, seq DESC) and skipped OBSERVE");
+
+    // 11b) Active override's call_original throws -> OrigScope unwinds AND all AFTER run in LIFO before propagation.
+    log.clear();
+    struct OvUnwind {
+        const KilnGateFunctionsApi* api;
+        std::vector<std::string>* log;
+    } ov_ctx{api, &log};
+    KilnGameFuncSubDesc ovd{};
+    ovd.size = sizeof(ovd);
+    ovd.func_id = 0x00990020u;
+    ovd.phase = KILN_GF_PHASE_OVERRIDE;
+    KilnHandle hov = 0;
+    check(api->subscribe(2, &ovd, [](KilnGameFuncCall* c, void* u) {
+        auto* o = static_cast<OvUnwind*>(u);
+        o->log->push_back("OV_ENTER");
+        (void)o->api->call_original(c);
+        o->log->push_back("OV_EXIT");
+    }, &ov_ctx, &hov) == KILN_OK, "unwind: subscribe override");
+
+    caught = 0;
+    try {
+        (void)api->invoke_hook_for_test(0x00990020u, &frame, 0);
+    } catch (const UnwindEx& ex) {
+        caught = ex.code;
+    }
+    const std::vector<std::string> want_ov = {
+        "B110", "B50a", "B50b", "B10", "OV_ENTER", "ORIG_THROW", "A10", "A50b", "A50a", "A110"};
+    check(caught == 42, "unwind: override call_original exception propagated to caller");
+    check(log == want_ov, "unwind: override throw ran ALL AFTER in exact LIFO and skipped OV_EXIT/OBSERVE");
+
+    // 11c) Subsequent normal call still runs cleanly once (OrigScope unwound cleanly, AFTER runs exactly once before OBSERVE).
+    log.clear();
+    fstate.should_throw = false;
+    check(api->invoke_hook_for_test(0x00990020u, &frame, 0) == KILN_OK && frame.rax == 777,
+          "unwind: subsequent normal call succeeds");
+    const std::vector<std::string> want_ok = {
+        "B110", "B50a", "B50b", "B10", "OV_ENTER", "ORIG_OK", "OV_EXIT", "A10", "A50b", "A50a", "A110", "O1"};
+    check(log == want_ok, "unwind: subsequent normal call runs AFTER exactly once then OBSERVE");
+
+    // 11d) Inner AFTER subscriber throws a C++ exception during ~AfterGuard() unwind: must be isolated and faulted
+    // without calling std::terminate or skipping outer AFTER subscribers.
+    log.clear();
+    fstate.should_throw = true;
+    struct AfterThrowCtx {
+        std::vector<std::string>* log;
+        const char* tag;
+    } bad_after_unwind{&log, "A25_THROW"};
+    KilnGameFuncSubDesc bad_d{};
+    bad_d.size = sizeof(bad_d);
+    bad_d.func_id = 0x00990020u;
+    bad_d.phase = KILN_GF_PHASE_AFTER;
+    bad_d.priority = 25;
+    KilnHandle h_bad_unwind = 0;
+    check(api->subscribe(3, &bad_d, [](KilnGameFuncCall* c, void* u) {
+        auto* t = static_cast<AfterThrowCtx*>(u);
+        t->log->push_back(t->tag);
+        c->frame->rax = 0xBADCAFEull;
+        throw UnwindEx{99};
+    }, &bad_after_unwind, &h_bad_unwind) == KILN_OK && h_bad_unwind != 0, "unwind: sub throwing AFTER");
+
+    caught = 0;
+    try {
+        (void)api->invoke_hook_for_test(0x00990020u, &frame, 0);
+    } catch (const UnwindEx& ex) {
+        caught = ex.code;
+    }
+    const std::vector<std::string> want_after_throw_unwind = {
+        "B110", "B50a", "B50b", "B10", "OV_ENTER", "ORIG_THROW", "A10", "A25_THROW", "A50b", "A50a", "A110"};
+    check(caught == 42, "unwind: throwing AFTER inside ~AfterGuard still propagates original exception (no std::terminate)");
+    check(log == want_after_throw_unwind,
+          "unwind: throwing AFTER was isolated so outer AFTER subscribers (A50b, A50a, A110) all ran in LIFO order");
+
+    // 11e) Inner AFTER subscriber throws a C++ exception on normal return: faulted, rax restored, outer AFTER + OBSERVE run.
+    log.clear();
+    fstate.should_throw = false;
+    AfterThrowCtx bad_after_normal{&log, "A25_NORM_THROW"};
+    KilnHandle h_bad_norm = 0;
+    check(api->subscribe(3, &bad_d, [](KilnGameFuncCall* c, void* u) {
+        auto* t = static_cast<AfterThrowCtx*>(u);
+        t->log->push_back(t->tag);
+        c->frame->rax = 0xDEADC0DEull;
+        throw UnwindEx{88};
+    }, &bad_after_normal, &h_bad_norm) == KILN_OK && h_bad_norm != 0, "unwind: sub normal-path throwing AFTER");
+
+    frame = {};
+    check(api->invoke_hook_for_test(0x00990020u, &frame, 0) == KILN_OK && frame.rax == 777,
+          "unwind: normal-path throwing AFTER isolated and rax restored to 777");
+    const std::vector<std::string> want_after_throw_norm = {
+        "B110", "B50a", "B50b", "B10", "OV_ENTER", "ORIG_OK", "OV_EXIT", "A10", "A25_NORM_THROW", "A50b", "A50a",
+        "A110", "O1"};
+    check(log == want_after_throw_norm,
+          "unwind: normal-path throwing AFTER did not skip outer AFTER subscribers or OBSERVE");
+
+    // 11f) BEFORE cancels call: AFTER runs exactly once with KILN_GF_CALL_CANCELLED set, original/override skipped.
+    log.clear();
+    struct CancelCheck {
+        std::vector<std::string>* log;
+        int after_cancelled_hits = 0;
+    } cancel_ctx{&log, 0};
+    KilnGameFuncSubDesc cd{};
+    cd.size = sizeof(cd);
+    cd.func_id = 0x00990020u;
+    cd.phase = KILN_GF_PHASE_BEFORE;
+    cd.priority = 200;
+    KilnHandle h_cancel = 0;
+    check(api->subscribe(4, &cd, [](KilnGameFuncCall* c, void* u) {
+        static_cast<CancelCheck*>(u)->log->push_back("B200_CANCEL");
+        c->flags |= KILN_GF_CALL_CANCELLED;
+        c->frame->rax = 555;
+    }, &cancel_ctx, &h_cancel) == KILN_OK, "unwind: sub cancel before");
+    KilnGameFuncSubDesc acd{};
+    acd.size = sizeof(acd);
+    acd.func_id = 0x00990020u;
+    acd.phase = KILN_GF_PHASE_AFTER;
+    acd.priority = 200;
+    KilnHandle h_ac = 0;
+    check(api->subscribe(4, &acd, [](KilnGameFuncCall* c, void* u) {
+        auto* cc = static_cast<CancelCheck*>(u);
+        if ((c->flags & KILN_GF_CALL_CANCELLED) != 0) ++cc->after_cancelled_hits;
+        cc->log->push_back("A200");
+    }, &cancel_ctx, &h_ac) == KILN_OK, "unwind: sub cancel after");
+
+    frame = {};
+    check(api->invoke_hook_for_test(0x00990020u, &frame, 0) == KILN_OK && frame.rax == 555,
+          "unwind: cancelled call returns cancel rax 555");
+    const std::vector<std::string> want_cancel = {"B200_CANCEL", "A10", "A50b", "A50a", "A110", "A200", "O1"};
+    check(cancel_ctx.after_cancelled_hits == 1 && log == want_cancel,
+          "unwind: cancelled call runs AFTER exactly once with KILN_GF_CALL_CANCELLED set");
+}
+
 }  // namespace
 
 int main() {
@@ -1389,6 +1604,7 @@ int main() {
     test_compat_overlaps_game_function();
     test_generated_bindings_e2e();
     test_reentrancy_fault_recovery_and_edge_cases();
+    test_after_unwind_safety();
 
     const int passed = g_pass.load();
     const int failed = g_fail.load();

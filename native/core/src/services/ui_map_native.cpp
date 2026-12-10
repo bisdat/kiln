@@ -30,6 +30,8 @@
 #include <unordered_set>
 #include <vector>
 
+#include "game_functions/rules.g.h"
+#include "game_functions/ui.g.h"
 #include "services/kiln_map.h"
 #include "ui_map_native.h"
 #include "ui_values_internal.h"
@@ -114,8 +116,19 @@ std::atomic<uint64_t> g_marker_revision{0};
 uint64_t g_marker_applied = 0; // UI thread only
 struct MarkerFrame { uint64_t revision = 0; bool active = false, pending = false, seen = false; };
 thread_local MarkerFrame t_marker_frame;
+thread_local bool t_in_reveal = false;
 
-void hk_marker_rebuild(void* state) {
+struct MapNativeGfSubs {
+    gf::Subscription marker_rebuild;
+    gf::Subscription fog_before;
+    gf::Subscription fog_after;
+};
+MapNativeGfSubs& map_native_gf_subs() {
+    static auto* s = new MapNativeGfSubs();
+    return *s;
+}
+
+void marker_rebuild_before_impl(void* state) {
     if (t_marker_frame.active && t_marker_frame.pending && g_marker_refresh_on.load()) {
         int64_t offset = 0;
         uint8_t value = 0;
@@ -135,6 +148,10 @@ void hk_marker_rebuild(void* state) {
             logf(KILN_LOG_ERROR, "kiln.map: %s; marker rule changes are refused", why);
         }
     }
+}
+
+void hk_marker_rebuild(void* state) {
+    marker_rebuild_before_impl(state);
     g_marker_rebuild_next(state);
 }
 
@@ -219,16 +236,21 @@ void read_off(const char* why) {
 
 // ---- the discover link (the game's thread of the fog_of_war system) ----
 
-void hk_discover(void* fow, const float* xz, float range) {
+void fog_before_impl(float* range) {
+    if (t_in_reveal) return;
     const float scale = g_reveal_on.load() ? g_range.load(std::memory_order_relaxed) : 1.0f;
-    const float r = scale != 1.0f && std::isfinite(range) && range > 0 ? range * scale : range;
-    g_discover_next(fow, xz, r);
+    if (scale != 1.0f && std::isfinite(*range) && *range > 0) *range = *range * scale;
+}
+
+void fog_after_impl(void* fow) {
+    if (t_in_reveal) return;
     if (env().tick_ms) g_discover_ms.store(env().tick_ms(), std::memory_order_relaxed);
     if (!g_reveal_on.load()) return;
     // A new world's first simulation step can precede its first UI tick: never use that tick's old session here.
     const uint64_t session = client_session_now();
     if (!session) return;
     Reveal q;
+    uintptr_t discover_addr = 0;
     {
         std::lock_guard lk(nmu());
         // the first reveal of this session; a stale one waits for the tick to end it
@@ -237,11 +259,17 @@ void hk_discover(void* fow, const float* xz, float range) {
         if (it == g_reveals.end()) return;
         q = *it;
         g_reveals.erase(it);
+        discover_addr = g_plan.discover;
     }
     const float point[2] = {static_cast<float>(q.x), static_cast<float>(q.z)};
-    const bool ok = env().call_fog && env().call_fog(reinterpret_cast<uintptr_t>(g_discover_next),
-                                                    reinterpret_cast<uintptr_t>(fow), point,
-                                                    static_cast<float>(q.radius * 2.0));
+    struct RevealGuard {
+        bool prev = t_in_reveal;
+        RevealGuard() { t_in_reveal = true; }
+        ~RevealGuard() { t_in_reveal = prev; }
+    } reveal_guard;
+    const uintptr_t fn_addr = g_discover_next ? reinterpret_cast<uintptr_t>(g_discover_next) : discover_addr;
+    const bool ok = env().call_fog && env().call_fog(fn_addr, reinterpret_cast<uintptr_t>(fow), point,
+                                                     static_cast<float>(q.radius * 2.0));
     char text[KILN_MAP_REASON];
     std::lock_guard lk(nmu());
     if (ok) {
@@ -255,6 +283,13 @@ void hk_discover(void* fow, const float* xz, float range) {
         reveal_end_locked(q, KILN_MAP_REFUSED, KILN_MAP_WHY_UNAVAILABLE,
                    "the game's discover faulted: reveals are off for this session, nothing more is painted");
     }
+}
+
+void hk_discover(void* fow, const float* xz, float range) {
+    float r = range;
+    fog_before_impl(&r);
+    g_discover_next(fow, xz, r);
+    fog_after_impl(fow);
 }
 
 // ---- the zoom steps (ui_map.cpp's MapCanvasDraw link, the UI thread) ----
@@ -322,7 +357,7 @@ void map_native_plan() {
     if (feature(kRevealRow, &p.why_reveal)) {
         if (!sig_symbol("rules/client.FogDiscover", &p.discover))
             p.why_reveal = "map.fog.reveal: the game's discover did not resolve";
-        else if (!env().call_fog || !env().hook_raw)
+        else if (!env().call_fog || (!gf_api() && !env().hook_raw))
             p.why_reveal = "map.fog.reveal: this kiln-core cannot link or call the game's discover";
         else
             p.reveal = true;
@@ -333,7 +368,7 @@ void map_native_plan() {
             !sig_constant("map/cache.dirty", &p.cache_dirty) || p.cache_dirty < 0 || p.cache_dirty > 0x100000 ||
             !sig_constant("map/cache.dirty_value", &p.cache_dirty_value) || p.cache_dirty_value <= 0 || p.cache_dirty_value > 255)
             p.why_refresh = "map.markers.refresh: the live map's dirty field/value did not resolve on this build";
-        else if (!env().write || !env().hook_raw)
+        else if (!env().write || (!gf_api() && !env().hook_raw))
             p.why_refresh = "map.markers.refresh: this core cannot guard the dirty-byte write or link the rebuild";
         else
             p.marker_refresh = true;
@@ -353,10 +388,26 @@ void map_native_hook() {
         std::lock_guard lk(nmu());
         p = g_plan;
     }
+    const KilnGateFunctionsApi* api = gf_api();
     if (p.marker_refresh) {
-        const KilnResult refresh_rc = env().hook_raw(p.marker_rebuild, "map.markers.refresh/MapRebuildMarkers", 0,
-            reinterpret_cast<void*>(&hk_marker_rebuild), reinterpret_cast<void**>(&g_marker_rebuild_next));
-        if (refresh_rc == KILN_OK && g_marker_rebuild_next) {
+        bool refresh_ok = false;
+        if (gf_use_or_prod(api, api && gf::ui::mapRebuildMarkers::is_resolved(api))) {
+            auto sub = gf::ui::mapRebuildMarkers::before(
+                api, 0, [](const gf::ui::mapRebuildMarkers::BeforeEvent& ev) { marker_rebuild_before_impl(ev.state); },
+                0, 0, "map.markers.refresh/MapRebuildMarkers");
+            if (sub) {
+                map_native_gf_subs().marker_rebuild = std::move(sub);
+                refresh_ok = true;
+            }
+        } else {
+            const KilnResult refresh_rc =
+                env().hook_raw ? env().hook_raw(p.marker_rebuild, "map.markers.refresh/MapRebuildMarkers", 0,
+                                                reinterpret_cast<void*>(&hk_marker_rebuild),
+                                                reinterpret_cast<void**>(&g_marker_rebuild_next))
+                               : KILN_ERR_UNAVAILABLE;
+            refresh_ok = refresh_rc == KILN_OK && g_marker_rebuild_next != nullptr;
+        }
+        if (refresh_ok) {
             g_marker_refresh_on = true;
         } else {
             const char* why = "map.markers.refresh: linking the map's marker-layer rebuild failed";
@@ -366,9 +417,37 @@ void map_native_hook() {
         }
     }
     if (!p.reveal) return;
-    const KilnResult rc = env().hook_raw(p.discover, "map.fog/FogDiscover", kDiscoverPriority,
-                                         reinterpret_cast<void*>(&hk_discover), reinterpret_cast<void**>(&g_discover_next));
-    if (rc == KILN_OK && g_discover_next) {
+    KilnResult rc = KILN_OK;
+    bool reveal_ok = false;
+    if (gf_use_or_prod(api, api && gf::rules::fogDiscover::is_resolved(api))) {
+        // Subscribe after first, then before, for FogDiscover.
+        auto after = gf::rules::fogDiscover::after(
+            api, 0, [](const gf::rules::fogDiscover::AfterEvent& ev) { fog_after_impl(ev.fow); },
+            kDiscoverPriority, 0, "map.fog/FogDiscover");
+        gf::Subscription before;
+        if (after) {
+            before = gf::rules::fogDiscover::before(
+                api, 0, [](gf::rules::fogDiscover::BeforeEvent& ev) { fog_before_impl(&ev.range); },
+                kDiscoverPriority, 0, "map.fog/FogDiscover");
+        }
+        if (after && before) {
+            auto& subs = map_native_gf_subs();
+            subs.fog_after = std::move(after);
+            subs.fog_before = std::move(before);
+            reveal_ok = true;
+        } else {
+            rc = !after ? after.status() : before.status();
+            before.reset();
+            after.reset();
+        }
+    } else {
+        rc = env().hook_raw ? env().hook_raw(p.discover, "map.fog/FogDiscover", kDiscoverPriority,
+                                             reinterpret_cast<void*>(&hk_discover),
+                                             reinterpret_cast<void**>(&g_discover_next))
+                            : KILN_ERR_UNAVAILABLE;
+        reveal_ok = rc == KILN_OK && g_discover_next != nullptr;
+    }
+    if (reveal_ok) {
         g_reveal_on = true;
         logf(KILN_LOG_INFO, "kiln.map: the explored map can be revealed and its discovery range scaled (map.fog.reveal)");
         return;
@@ -546,6 +625,11 @@ void map_native_owner_retired(KilnOwner owner) {
 }
 
 void map_native_reset_for_tests() {
+    auto& subs = map_native_gf_subs();
+    subs.fog_before.reset();
+    subs.fog_after.reset();
+    subs.marker_rebuild.reset();
+    t_in_reveal = false;
     std::lock_guard lk(nmu());
     g_plan = FogPlan{};
     g_read_on = false;

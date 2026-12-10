@@ -39,9 +39,6 @@
 #include <vector>
 
 #include "game_functions/ui.g.h"
-#if defined(_WIN32)
-#include "game_functions_host.h"
-#endif
 #include "ui_values_internal.h"
 
 namespace kiln::uivalues {
@@ -98,17 +95,13 @@ std::atomic<uint32_t> g_vanilla{0};
 bool g_vanilla_before = false;
 thread_local bool t_kiln_call = false;  // Kiln's own call of the renderer is running on this thread
 
-kiln::gate::functions::Subscription& confirm_insert_sub() {
-    static auto* s = new kiln::gate::functions::Subscription;  // never destroyed: UI thread may draw at process exit
+struct ConfirmGfSubs {
+    gf::Subscription renderer_before;
+    gf::Subscription insert;
+};
+ConfirmGfSubs& confirm_gf_subs() {
+    static auto* s = new ConfirmGfSubs;  // never destroyed: UI thread may draw at process exit
     return *s;
-}
-const KilnGateFunctionsApi* confirm_gf_api() noexcept {
-    if (const KilnGateFunctionsApi* t = kiln::gate::functions::bound()) return t;
-#if defined(_WIN32)
-    return kiln::gate::game_functions::table();
-#else
-    return nullptr;
-#endif
 }
 
 void copy_reason(char (&out)[KILN_UI_CONFIRM_REASON], std::string_view why) {
@@ -296,26 +289,47 @@ void install_on_tick() {
     // Here GameUiFrame has returned, so no UI call can still return into those overwritten bytes.
     // The engine writes the continuation before publishing the detour; give it the handler's actual storage.
     try {
-        if (!env().hook_raw ||
-            env().hook_raw(g_renderer, kRendererLabel, 0, reinterpret_cast<void*>(&hk_renderer),
-                           reinterpret_cast<void**>(&g_next)) != KILN_OK || !g_next) {
-            off(KILN_UI_CONFIRM_UNAVAILABLE, "kiln.hooks refused the hook on the game's confirmation renderer (kiln.log says why)");
-            return;
+        const KilnGateFunctionsApi* api = gf_api();
+        gf::Subscription r_sub;
+        if (gf_use_or_prod(api, api && gf::ui::confirmRenderer::is_resolved(api))) {
+            r_sub = gf::ui::confirmRenderer::before(
+                api, 0,
+                [](const gf::ui::confirmRenderer::BeforeEvent&) {
+                    if (!t_kiln_call) g_vanilla.fetch_add(1, std::memory_order_relaxed);
+                },
+                0, 0, kRendererLabel);
+            if (!r_sub) {
+                off(KILN_UI_CONFIRM_UNAVAILABLE, "kiln.gate.functions refused the hook on the game's confirmation renderer (kiln.log says why)");
+                return;
+            }
+        } else {
+            if (!env().hook_raw ||
+                env().hook_raw(g_renderer, kRendererLabel, 0, reinterpret_cast<void*>(&hk_renderer),
+                               reinterpret_cast<void**>(&g_next)) != KILN_OK || !g_next) {
+                off(KILN_UI_CONFIRM_UNAVAILABLE, "kiln.hooks refused the hook on the game's confirmation renderer (kiln.log says why)");
+                return;
+            }
         }
-        // The counting detour is in (and harmless) before anything draws. Set g_vanilla_before before the insert hook
+        // The counting hook is in (and harmless) before anything draws. Set g_vanilla_before before the insert hook
         // goes live so the just-ended frame's vanilla calls yield the first observed frame.
         g_vanilla_before = true;
-        if (const KilnGateFunctionsApi* gf_api = confirm_gf_api()) {
-            auto& sub = confirm_insert_sub();
-            sub = kiln::gate::functions::ui::gameUiFrame::tap_confirmInsert::observe(
-                gf_api, 0, [](const auto&) { on_insert_body(); });
-            if (!sub) {
+        if (api) {
+            auto i_sub = gf::ui::gameUiFrame::tap_confirmInsert::observe(
+                api, 0, [](const gf::ui::gameUiFrame::tap_confirmInsert::Event&) { on_insert_body(); },
+                0, 0, kInsertLabel);
+            if (!i_sub) {
+                r_sub.reset();
                 off(KILN_UI_CONFIRM_UNAVAILABLE, "kiln.gate.functions refused the hook inside the game's UI frame (kiln.log says why)");
                 return;
             }
-        } else if (!env().hook_mid || env().hook_mid(g_insert, kInsertLabel, &on_insert) != KILN_OK) {
-            off(KILN_UI_CONFIRM_UNAVAILABLE, "kiln.hooks refused the hook inside the game's UI frame (kiln.log says why)");
-            return;
+            auto& subs = confirm_gf_subs();
+            subs.renderer_before = std::move(r_sub);
+            subs.insert = std::move(i_sub);
+        } else {
+            if (!env().hook_mid || env().hook_mid(g_insert, kInsertLabel, &on_insert) != KILN_OK) {
+                off(KILN_UI_CONFIRM_UNAVAILABLE, "kiln.hooks refused the hook inside the game's UI frame (kiln.log says why)");
+                return;
+            }
         }
     } catch (...) {
         off(KILN_UI_CONFIRM_UNAVAILABLE, "installing the game's confirmation hooks threw an exception");
@@ -333,7 +347,9 @@ void install_on_tick() {
         }
     }
     if (aborted) {
-        confirm_insert_sub().reset();
+        auto& subs = confirm_gf_subs();
+        subs.insert.reset();
+        subs.renderer_before.reset();
         return;
     }
     logf(KILN_LOG_INFO, "ui.confirm: kiln-core hooks the game's confirmation renderer (its entry: counts the game's own "
@@ -450,7 +466,9 @@ void confirm_owner_retired(KilnOwner owner) {
 
 void confirm_reset_for_tests() {
     std::lock_guard ik(confirm::g_install_mu);
-    confirm::confirm_insert_sub().reset();
+    auto& subs = confirm::confirm_gf_subs();
+    subs.insert.reset();
+    subs.renderer_before.reset();
     delete confirm::g;
     confirm::g = new confirm::State;
     confirm::g_tick = false;

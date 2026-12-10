@@ -16,9 +16,6 @@
 #include <intrin.h>
 #endif
 #include "game_functions/ui.g.h"
-#if defined(_WIN32)
-#include "game_functions_host.h"
-#endif
 #include "ui_values_internal.h"
 
 namespace kiln::uivalues {
@@ -115,21 +112,16 @@ thread_local GemCapture* t_gem = nullptr;
 thread_local GemCapture* t_gem_slot = nullptr;  // allocated once per UI thread: no TLS destructor in kiln-core
 thread_local GemFrameDepth t_gem_frames{};
 
-struct GemFrameSubs {
-    kiln::gate::functions::Subscription before;
-    kiln::gate::functions::Subscription after;
+struct GemGfSubs {
+    gf::Subscription grid_before;
+    gf::Subscription grid_after;
+    gf::Subscription end_tap;
+    gf::Subscription before;
+    gf::Subscription after;
 };
-GemFrameSubs& gem_frame_subs() {
-    static auto* s = new GemFrameSubs;  // never destroyed: UI thread may publish while process exits
+GemGfSubs& gem_frame_subs() {
+    static auto* s = new GemGfSubs;  // never destroyed: UI thread may publish while process exits
     return *s;
-}
-const KilnGateFunctionsApi* gem_gf_api() noexcept {
-    if (const KilnGateFunctionsApi* t = kiln::gate::functions::bound()) return t;
-#if defined(_WIN32)
-    return kiln::gate::game_functions::table();
-#else
-    return nullptr;
-#endif
 }
 
 bool gem_on() {
@@ -301,53 +293,106 @@ void gem_capture_before(GemCapture& cap, uintptr_t state, uintptr_t header, GemR
         }
     }
 }
-void hk_gem_grid(void* state, void* header, void* rect, void* actions, float lower, uint8_t weapons) {
-    GemCapture* cap = t_gem;
-    GemReader rd; GemSelection before; GemContext context; GemArray array;
-    const bool capture = cap && !weapons && gem_on();
-    if (capture) {
-        try { gem_capture_before(*cap, reinterpret_cast<uintptr_t>(state), reinterpret_cast<uintptr_t>(header), rd, before, context, array); }
-        catch (...) { gem_fail("Gem Forge copy could not be allocated"); }
+struct GemGridCall {
+    bool capture = false;
+    uintptr_t state = 0;
+    uintptr_t header = 0;
+    GemReader rd{};
+    GemSelection before{};
+    GemContext context{};
+    GemArray array{};
+};
+static_assert(std::is_trivially_destructible_v<GemGridCall>);
+struct GemGridStack {
+    static constexpr size_t kMax = 8;
+    GemGridCall items[kMax]{};
+    size_t depth = 0;
+    uint32_t overflow = 0;
+};
+static_assert(std::is_trivially_destructible_v<GemGridStack>);
+thread_local GemGridStack t_gem_grid_stack{};
+
+void gem_grid_before_impl(uintptr_t state, uintptr_t header, uint8_t weapons) {
+    if (t_gem_grid_stack.depth >= GemGridStack::kMax) {
+        ++t_gem_grid_stack.overflow;
+        return;
     }
-    g_gem_grid_next(state, header, rect, actions, lower, weapons); // exactly once, including every refusal
-    if (capture && cap->frame.meta.ok && gem_on()) {
-        GemSelection after; GemArray after_array; GemContext after_context; ClientNow now{};
-        if (!gem_selection(rd, reinterpret_cast<uintptr_t>(state), after) ||
-            !gem_array(rd, reinterpret_cast<uintptr_t>(header), after_array)) {
+    GemGridCall& gc = t_gem_grid_stack.items[t_gem_grid_stack.depth++];
+    gc = GemGridCall{};
+    gc.state = state;
+    gc.header = header;
+    GemCapture* cap = t_gem;
+    gc.capture = cap && !weapons && gem_on();
+    if (gc.capture) {
+        try {
+            gem_capture_before(*cap, state, header, gc.rd, gc.before, gc.context, gc.array);
+        } catch (...) {
+            gem_fail("Gem Forge copy could not be allocated");
+        }
+    }
+}
+
+void gem_grid_after_impl() {
+    if (t_gem_grid_stack.overflow > 0) {
+        --t_gem_grid_stack.overflow;
+        return;
+    }
+    if (t_gem_grid_stack.depth == 0) return;
+    GemGridCall& gc = t_gem_grid_stack.items[--t_gem_grid_stack.depth];
+    GemCapture* cap = t_gem;
+    if (gc.capture && cap && cap->frame.meta.ok && gem_on()) {
+        GemSelection after;
+        GemArray after_array;
+        GemContext after_context;
+        ClientNow now{};
+        if (!gem_selection(gc.rd, gc.state, after) || !gem_array(gc.rd, gc.header, after_array)) {
             gem_fail("Gem Forge context became unreadable");
-        } else if (!(after == before)) {
+        } else if (!(after == gc.before)) {
             gem_note("the selection or mode changed during the GEMS grid");
-            cap->frame.meta.ok = 0; cap->frame.meta.reason = KUI_STALE_FRAME;
-        } else if (!(after_array == array)) {
+            cap->frame.meta.ok = 0;
+            cap->frame.meta.reason = KUI_STALE_FRAME;
+        } else if (!(after_array == gc.array)) {
             gem_fail("Gem Forge input array changed during its grid call");
-        } else if (!env().client(&now) || now.session != cap->client.session || now.local_player != cap->client.local_player) {
+        } else if (!env().client(&now) || now.session != cap->client.session ||
+                   now.local_player != cap->client.local_player) {
             gem_note("the session or local player changed during the GEMS grid");
-            cap->frame.meta.ok = 0; cap->frame.meta.reason = KUI_STALE_FRAME;
+            cap->frame.meta.ok = 0;
+            cap->frame.meta.reason = KUI_STALE_FRAME;
         } else {
-            const int valid = gem_context(rd, now, after_context);
+            const int valid = gem_context(gc.rd, now, after_context);
             if (valid < 0) gem_fail("Gem Forge local model became unreadable");
-            if (valid != 1 || context.play != after_context.play || context.model != after_context.model) {
+            if (valid != 1 || gc.context.play != after_context.play || gc.context.model != after_context.model) {
                 gem_note("the forge's play state or local model changed during the GEMS grid");
-                cap->frame.meta.ok = 0; cap->frame.meta.reason = KUI_STALE_FRAME;
+                cap->frame.meta.ok = 0;
+                cap->frame.meta.reason = KUI_STALE_FRAME;
             }
         }
     }
 }
+
+void hk_gem_grid(void* state, void* header, void* rect, void* actions, float lower, uint8_t weapons) {
+    gem_grid_before_impl(reinterpret_cast<uintptr_t>(state), reinterpret_cast<uintptr_t>(header), weapons);
+    g_gem_grid_next(state, header, rect, actions, lower, weapons);  // exactly once, including every refusal
+    gem_grid_after_impl();
+}
 // RDI still names the selector before the menu restores its saved registers. Later grids and menu actions can
 // change the selection after GEMS returns. Copy and compare here; never retain the selector pointer.
-void KILN_CALL on_gem_end(KilnRegisters* r, void*) {
+void on_gem_end_impl(uintptr_t selector) {
     GemCapture* cap = t_gem;
     if (!cap || !cap->frame.meta.ok || !gem_on()) return;
-    GemReader rd; GemSelection after;
-    if (!gem_selection(rd, r->rdi, after)) {
+    GemReader rd;
+    GemSelection after;
+    if (!gem_selection(rd, selector, after)) {
         gem_fail("Gem Forge final selection became unreadable");
     } else if (!(after == cap->selection)) {
         gem_note("the selection or mode changed after the GEMS grid, before the menu ended");
-        cap->frame.meta.ok = 0; cap->frame.meta.reason = KUI_STALE_FRAME;
+        cap->frame.meta.ok = 0;
+        cap->frame.meta.reason = KUI_STALE_FRAME;
     } else {
         cap->menu_checked = true;
     }
 }
+void KILN_CALL on_gem_end(KilnRegisters* r, void*) { on_gem_end_impl(r->rdi); }
 bool gem_screen(const KilnUiScreen& s) { return s.available && s.ui_state == KILN_UI_STATE_PLAY && s.hud_screen == 45; }
 bool gem_same(const GemFrame& a, const GemFrame& b) {
     // Frame stamps and C struct padding are not list identity.
@@ -528,29 +573,71 @@ bool install_gemforge(uint32_t list) {
         if (!sig_symbol(name, &unused)) return false;
     if (!sig_symbol("ui/UiApp", &g_gem_app) || !sig_symbol("ui/GemForgeGrid", &grid) ||
         !sig_symbol("ui/GemForgeEnd", &end) || !sig_symbol("ui/GameUiFrame", &frame)) return false;
-    auto rc = env().hook_raw(grid, "ui.values/GemForgeGrid", 0, reinterpret_cast<void*>(&hk_gem_grid), reinterpret_cast<void**>(&g_gem_grid_next));
-    if (rc == KILN_OK) rc = env().hook_mid(end, "ui.values/GemForgeEnd", &on_gem_end);
-    if (rc != KILN_OK || !g_gem_grid_next) return false;
-    if (const KilnGateFunctionsApi* gf_api = gem_gf_api()) {
-        // Subscribe after first, then before, so a concurrent UI frame can never run before without after.
-        auto after = kiln::gate::functions::ui::gameUiFrame::after(
-            gf_api, 0, [](const auto&) { gem_frame_end(); }, /*priority=*/110);
-        kiln::gate::functions::Subscription before;
-        if (after) {
-            before = kiln::gate::functions::ui::gameUiFrame::before(
-                gf_api, 0, [](const auto&) { gem_frame_begin(); }, /*priority=*/110);
+    const KilnGateFunctionsApi* api = gf_api();
+    gf::Subscription grid_after, grid_before, end_tap;
+    if (gf_use_or_prod(api, api && gf::ui::gemForgeGrid::is_resolved(api) &&
+                                gf::ui::gemForgeMenu::tap_end::is_resolved(api))) {
+        // Subscribe after first, then before, for each paired hook.
+        grid_after = gf::ui::gemForgeGrid::after(
+            api, 0, [](const gf::ui::gemForgeGrid::AfterEvent&) { gem_grid_after_impl(); },
+            0, 0, "ui.values/GemForgeGrid");
+        if (grid_after) {
+            grid_before = gf::ui::gemForgeGrid::before(
+                api, 0, [](const gf::ui::gemForgeGrid::BeforeEvent& ev) {
+                    gem_grid_before_impl(reinterpret_cast<uintptr_t>(ev.state),
+                                         reinterpret_cast<uintptr_t>(ev.header), ev.weapons);
+                },
+                0, 0, "ui.values/GemForgeGrid");
         }
-        if (!after || !before) {
-            before.reset();
-            after.reset();
+        if (grid_before) {
+            end_tap = gf::ui::gemForgeMenu::tap_end::observe(
+                api, 0, [](const gf::ui::gemForgeMenu::tap_end::Event& ev) {
+                    on_gem_end_impl(reinterpret_cast<uintptr_t>(ev.forgeState));
+                },
+                0, 0, "ui.values/GemForgeEnd");
+        }
+        if (!grid_after || !grid_before || !end_tap) {
+            end_tap.reset();
+            grid_before.reset();
+            grid_after.reset();
+            return false;
+        }
+    } else {
+        if (!env().hook_raw || !env().hook_mid) return false;
+        auto rc = env().hook_raw(grid, "ui.values/GemForgeGrid", 0, reinterpret_cast<void*>(&hk_gem_grid),
+                                 reinterpret_cast<void**>(&g_gem_grid_next));
+        if (rc == KILN_OK) rc = env().hook_mid(end, "ui.values/GemForgeEnd", &on_gem_end);
+        if (rc != KILN_OK || !g_gem_grid_next) return false;
+    }
+    if (api) {
+        auto frame_after = gf::ui::gameUiFrame::after(
+            api, 0, [](const gf::ui::gameUiFrame::AfterEvent&) { gem_frame_end(); }, /*priority=*/110, 0,
+            "ui.values/GemForgeFrame");
+        gf::Subscription frame_before;
+        if (frame_after) {
+            frame_before = gf::ui::gameUiFrame::before(
+                api, 0, [](const gf::ui::gameUiFrame::BeforeEvent&) { gem_frame_begin(); }, /*priority=*/110, 0,
+                "ui.values/GemForgeFrame");
+        }
+        if (!frame_after || !frame_before) {
+            frame_before.reset();
+            frame_after.reset();
+            end_tap.reset();
+            grid_before.reset();
+            grid_after.reset();
             return false;
         }
         auto& subs = gem_frame_subs();
-        subs.after = std::move(after);
-        subs.before = std::move(before);
+        subs.grid_after = std::move(grid_after);
+        subs.grid_before = std::move(grid_before);
+        subs.end_tap = std::move(end_tap);
+        subs.after = std::move(frame_after);
+        subs.before = std::move(frame_before);
         return true;
     }
-    rc = env().hook_raw(frame, "ui.values/GemForgeFrame", 110, reinterpret_cast<void*>(&hk_gem_frame), reinterpret_cast<void**>(&g_gem_frame_next));
+    if (!env().hook_raw) return false;
+    auto rc = env().hook_raw(frame, "ui.values/GemForgeFrame", 110, reinterpret_cast<void*>(&hk_gem_frame),
+                             reinterpret_cast<void**>(&g_gem_frame_next));
     return rc == KILN_OK && g_gem_frame_next;
 }
 struct GemInstaller { GemInstaller() { set_installer(kListGemForge, &install_gemforge); } } g_gem_installer;
@@ -594,11 +681,17 @@ KilnResult gemforge_copy(KilnOwner owner, uint64_t session, uint64_t frame, Kiln
     for (size_t i = 0; i < out->count; ++i) std::memcpy(reinterpret_cast<uint8_t*>(rows) + i * stride, &pick->rows[i], sizeof(*rows));
     return KILN_OK;
 }
-bool gemforge_grid_hooked() { return g_gem_grid_next != nullptr; }
+bool gemforge_grid_hooked() { return g_gem_grid_next != nullptr || static_cast<bool>(gem_frame_subs().grid_before); }
 
 void gemforge_reset_for_tests() {
-    gem_frame_subs().before.reset();
-    gem_frame_subs().after.reset();
+    auto& subs = gem_frame_subs();
+    subs.before.reset();
+    subs.after.reset();
+    subs.end_tap.reset();
+    subs.grid_before.reset();
+    subs.grid_after.reset();
+    t_gem_grid_stack.depth = 0;
+    t_gem_grid_stack.overflow = 0;
     t_gem = nullptr;
     t_gem_frames.reset();
     auto& r = gem_ring(); std::lock_guard lk(r.mu);

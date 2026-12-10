@@ -31,27 +31,37 @@
 #include "client_gate_build.h"
 #include "client_input.h"
 #include "client_skill_input.h"
+#include "game_functions/world.g.h"
+#include "game_functions_host.h"
 #include "kiln_game_enum.hpp"
 #include "services/kiln_client_skill_input.h"
 #include "services/kiln_ui.h"
 #include "service.h"
 
-namespace kiln::game_input_seh {
-bool get_component(void* fn, uintptr_t world, uint32_t hash, uint32_t entity, uintptr_t* out);  // client_game_input_seh.cpp
-}  // namespace kiln::game_input_seh
-
 namespace kiln {
 namespace {
 
 namespace si = skill_input;
+namespace gf = gate::functions;
 
 constexpr const char* kCap = "client.skill_input";
 constexpr const char* kFeature = "client.skill_input_sites";
 
 si::Sites g_sites{};
-void* g_get_component = nullptr;
 si::Layout g_layout{};  // the bound layout (the installer fills it; read by the producer's game reads and the server Pre)
 std::atomic<bool> g_live{false};
+
+bool get_component(uintptr_t world, uint32_t hash, uint32_t entity, uintptr_t* out) {
+    const KilnGateFunctionsApi* gf_api = gate::game_functions::table();
+    if (!gf_api || !world || !entity) return false;
+    struct Slice {
+        const void* ptr;
+        uint64_t size;
+    } s = {nullptr, 0};
+    if (!gf::world::getComponent::call(gf_api, 0, &s, reinterpret_cast<void*>(world), hash, entity)) return false;
+    *out = reinterpret_cast<uintptr_t>(s.ptr);
+    return true;
+}
 
 bool is_remote() {
     KilnSessionInfo s{};
@@ -75,8 +85,8 @@ bool write(void*, uintptr_t dst, const void* src, size_t n) {
 // The local player's PlayerSkillsUi in the client world (main thread, inside the client frame).
 bool skills(void*, uintptr_t world, KilnEntity entity, void* dst, size_t n) {
     uintptr_t c = 0;
-    if (!g_get_component || !world || !entity || !g_layout.skills_hash || n != g_layout.skills_size ||
-        !game_input_seh::get_component(g_get_component, world, g_layout.skills_hash, entity, &c) || !c)
+    if (!world || !entity || !g_layout.skills_hash || n != g_layout.skills_size ||
+        !get_component(world, g_layout.skills_hash, entity, &c) || !c)
         return false;
     return guard::copy(dst, c, n);
 }
@@ -90,10 +100,10 @@ bool ready(void*, uintptr_t world, KilnEntity entity) {
         return false;
     uintptr_t actor = 0, teleport = 0;
     uint64_t state = 0;
-    if (!game_input_seh::get_component(g_get_component, world, g_layout.actor_hash, entity, &actor) || !actor ||
+    if (!get_component(world, g_layout.actor_hash, entity, &actor) || !actor ||
         !guard::copy(&state, actor + g_layout.actor_state, sizeof state) || (state & g_layout.blocked_states) ||
         !(state & g_layout.ready_state) ||
-        !game_input_seh::get_component(g_get_component, world, g_layout.teleport_hash, entity, &teleport) || teleport)
+        !get_component(world, g_layout.teleport_hash, entity, &teleport) || teleport)
         return false;
     return true;
 }
@@ -122,7 +132,7 @@ void KILN_CALL on_server_pre(const KilnTickInfo*, void*) {
     const uintptr_t world = worldinfo::world(KILN_WORLD_SERVER);
     uintptr_t c = 0;
     uint32_t version = 0;
-    if (!world || !game_input_seh::get_component(g_get_component, world, g_layout.consumed_hash, entity, &c) || !c ||
+    if (!world || !get_component(world, g_layout.consumed_hash, entity, &c) || !c ||
         !guard::copy(&version, c + g_layout.consumed_at, sizeof version)) {
         si::consumed_gone();
         if (!g_consumed_logged) {
@@ -263,7 +273,6 @@ void ready_producer() {
     }
     g_sites = {static_cast<uint32_t>(skill), static_cast<uint32_t>(unlearn), static_cast<uint32_t>(reset),
                static_cast<uint32_t>(version), stamp, step_of};
-    g_get_component = reinterpret_cast<void*>(gc);
     si::set_installer(&install_producer);
     KLOG_I("client.skill_input: ready on this build (the game's skill action stores +0x%x..+0x%x, stamped by the client "
            "world step); hooked at the first request",

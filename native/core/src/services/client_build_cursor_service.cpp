@@ -18,9 +18,10 @@
 #include "../sigdb.h"
 #include "../tick.h"
 #include "client_build_cursor.h"
-#include "hooks_chain.h"
-#include "hooks_internal.h"
+#include "game_functions/client.g.h"
+#include "game_functions_host.h"
 #include "services/kiln_client_build_cursor.h"
+#include "services/kiln_hooks.h"
 #include "service.h"
 
 namespace kiln {
@@ -39,9 +40,15 @@ bool guarded_write(void*, uintptr_t dst, const void* src, size_t n) {
 }
 const bc::Memory kMem{&guarded_write, nullptr};
 
-// At client/CursorQueryObserved: rbp = client_cursor's frame, the query's result at [rbp + client/cursorq.result].
-// Writes that result only (while a session has a target); the registers stay as they are.
-void KILN_CALL on_query(KilnRegisters* r, void*) { bc::apply(r->rbp, kMem); }
+namespace gf = gate::functions;
+
+struct BuildCursorSub {
+    gf::Subscription cursor_query;
+};
+BuildCursorSub& build_cursor_sub() {
+    static auto* s = new BuildCursorSub();
+    return *s;
+}
 
 uint32_t live_client_session() {
     KilnSessionInfo s{};
@@ -64,28 +71,32 @@ void KILN_CALL on_owner_retiring(KilnOwner owner, void*) { bc::owner_gone(owner)
 // every other thread stopped and checked to stand outside the replaced bytes, and refused, nothing written, when a thread
 // could not be checked.
 bc::Install install_producer(bc::Layout* layout, const char** why) {
-    hooks::chain::Order o;
-    o.label = "kiln.client.build_cursor/CursorQueryObserved";
-    KilnHandle h = 0;
-    uint32_t unchecked = 0;
-    const KilnResult rc = hooks::ensure_ready()
-        ? hooks::chain::install_mid(0, g_site, o, &on_query, nullptr, &h, &unchecked)
-        : KILN_ERR_UNAVAILABLE;
-    if (rc != KILN_OK && unchecked) {
-        KLOG_W("client.build_cursor: hooking the cursor query (client/CursorQueryObserved) was refused: %u thread(s) "
-               "could not be checked; a later begin tries again",
-               static_cast<unsigned>(unchecked));
+    const KilnGateFunctionsApi* gf_api = gate::game_functions::table();
+    // At client/CursorQueryObserved: frameBase (rbp) = client_cursor's frame, result at [rbp + client/cursorq.result].
+    gf::Subscription sub = gf_api
+        ? gf::client::cursorTrace::tap_cursorQueryObserved::observe(
+              gf_api, 0,
+              [](const gf::client::cursorTrace::tap_cursorQueryObserved::Event& ev) {
+                  bc::apply(reinterpret_cast<uintptr_t>(ev.frameBase), kMem);
+              },
+              0, 0, "kiln.client.build_cursor/CursorQueryObserved")
+        : gf::Subscription{};
+    const KilnResult rc = sub.status();
+    if (rc == static_cast<KilnResult>(KILN_HOOKS_ERR_UNCHECKED)) {
+        KLOG_W("client.build_cursor: hooking the cursor query (client/CursorQueryObserved) was refused: thread(s) "
+               "could not be checked; a later begin tries again");
         *why = "hooking the building cursor's query was refused on every attempt: threads that could not be checked "
                "(kiln.log says which)";
         return bc::Install::Again;
     }
-    if (rc != KILN_OK) {
+    if (!sub) {
         KLOG_E("client.build_cursor: hooking the cursor query (client/CursorQueryObserved) at the first begin failed "
                "(%d); building targets stay off until the game restarts",
                rc);
         *why = "hooking the building cursor's query failed at the first begin (kiln.log says why)";
         return bc::Install::Failed;
     }
+    build_cursor_sub().cursor_query = std::move(sub);
     *layout = g_layout;
     KLOG_I("client.build_cursor: hooked at the first begin (query +0x%llx, result at rbp+0x%x)",
            static_cast<unsigned long long>(g_site - image().base), g_layout.result);
