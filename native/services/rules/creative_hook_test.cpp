@@ -35,6 +35,14 @@ KilnResult fog_fault(void*, const void*, float range) {
     if (range > 120) return KILN_GF_ERR_FAULTED;
     return KILN_OK;
 }
+// A widened discover that fails without a fault (the function went unavailable between the check and the call).
+KilnResult fog_unavailable(void*, const void*, float range) {
+    ++fog_calls;
+    last_fog_range = range;
+    max_fog_range = std::max(max_fog_range, range);
+    if (range > 120) return KILN_ERR_UNAVAILABLE;
+    return KILN_OK;
+}
 void fog_record(void*, const void*, float range) {
     ++fog_calls;
     last_fog_range = range;
@@ -239,6 +247,16 @@ int main() {
         check(c::S.faults == faults_radius + 1 && fog_calls == calls_radius + 2 && max_fog_range == 400.0f &&
                   last_fog_range == 120.0f,
               "a widened discovery fault does not cancel and falls back to the game's original range");
+        // Cancel only on success: any other failure (here KILN_ERR_UNAVAILABLE, no fault) is counted the same way and
+        // leaves the game's own call to run with its range untouched.
+        g_fake_fog = gf::rules::fogDiscover::set_fake(&fog_unavailable);
+        const auto faults_unavail = c::S.faults.load();
+        const auto calls_unavail = fog_calls;
+        last_fog_range = max_fog_range = 0.0f;
+        call_fog_hook(nullptr, nullptr, 120);
+        check(c::S.faults == faults_unavail + 1 && fog_calls == calls_unavail + 2 && max_fog_range == 400.0f &&
+                  last_fog_range == 120.0f,
+              "a widened discovery that fails without a fault does not cancel either: the game's range still runs");
         g_fake_fog = gf::rules::fogDiscover::set_fake(&fog_record);
         // At or under the game's range nothing is added: one call, the game's.
         c::g_map_radius = 50;

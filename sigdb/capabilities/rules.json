@@ -1225,7 +1225,7 @@
       ],
       "writes": [
         {
-          "what": "the fog of war's discover call run with a wider range, plus extra sweep calls over the whole map",
+          "what": "the fog of war's discover call run once with a wider range in place of the game's narrower call (cancelled only when the wider one succeeds), plus extra sweep calls over the whole map",
           "via": [
             "rules/client.FogDiscover"
           ],

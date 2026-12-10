@@ -150,8 +150,11 @@ public:
     uint32_t tap_state(uint32_t stable_id, uint32_t tap_index) const noexcept;
     uintptr_t address(uint32_t stable_id) const noexcept;
     uintptr_t tap_address(uint32_t stable_id, uint32_t tap_index) const noexcept;
+    // Not noexcept: the generated direct call path reaches Kiln through this instead of call_ex, so a throw from the
+    // host callbacks it runs (owner, thread and capability checks, the chain lookup) must reach the service's GF_GUARD
+    // (KILN_ERR_INTERNAL, as call_ex), not std::terminate.
     KilnResult prepare_call(KilnOwner owner, uint32_t stable_id, int32_t below_priority, uint32_t flags,
-                            uintptr_t* out_target) noexcept;
+                            uintptr_t* out_target);
     void note_call_fault(uint32_t stable_id, uintptr_t target, unsigned long code) noexcept;
 
     KilnResult set_fake(uint32_t stable_id, KilnGameFuncFakeFn fn, void* user, KilnHandle* out);

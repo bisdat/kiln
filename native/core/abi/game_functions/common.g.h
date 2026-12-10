@@ -361,8 +361,10 @@ inline Subscription subscribe_impl(const KilnGateFunctionsApi* api, KilnOwner ow
     desc.priority = priority;
     desc.flags = flags;
     desc.label = label;
-    if constexpr (std::is_empty_v<DecayFn> && std::is_default_constructible_v<DecayFn> && !PassApi &&
-                  std::is_null_pointer_v<DecayDis>) {
+    // Stateless fast path (no box, user == nullptr): the thunk makes a fresh DecayFn{} per call, which only matches
+    // the boxed path (one instance, destroyed on unsubscribe) when making and dropping one has no effect: trivial.
+    if constexpr (std::is_empty_v<DecayFn> && std::is_trivially_default_constructible_v<DecayFn> &&
+                  std::is_trivially_destructible_v<DecayFn> && !PassApi && std::is_null_pointer_v<DecayDis>) {
         (void)cb;
         (void)on_disabled;
         auto thunk = [](KilnGameFuncCall* c, void*) {
@@ -478,12 +480,17 @@ inline Subscription subscribe_tap_impl(const KilnGateFunctionsApi* api, KilnOwne
     desc.mode = mode;
     desc.priority = priority;
     desc.flags = flags | (checked ? KILN_GF_SUB_CHECKED : 0u);
+    // TYPED_ISOLATED: flush_ writes only the tap's declared fields, so the core may hand this handler the live
+    // registers. It is a request: the core honours it only for Kiln's service and trusted-plugin owners; a mod's
+    // handler (an advanced mod, or an owner from the public owner_create) still gets the shadow copy, masked to the
+    // write_mask. Tables older than 208 bytes do not know the flag.
     if (api->header.size >= offsetof(KilnGateFunctionsApi, note_call_fault) + sizeof(api->note_call_fault)) {
         desc.flags |= KILN_GF_SUB_TYPED_ISOLATED;
     }
     desc.label = label;
-    if constexpr (std::is_empty_v<DecayFn> && std::is_default_constructible_v<DecayFn> &&
-                  std::is_null_pointer_v<DecayDis>) {
+    // Stateless fast path, as subscribe_impl: only for a trivial empty callable (a fresh DecayFn{} per call).
+    if constexpr (std::is_empty_v<DecayFn> && std::is_trivially_default_constructible_v<DecayFn> &&
+                  std::is_trivially_destructible_v<DecayFn> && std::is_null_pointer_v<DecayDis>) {
         (void)cb;
         (void)on_disabled;
         auto thunk = [](KilnRegisters* regs, uintptr_t caller, void*) {
@@ -535,6 +542,10 @@ inline Subscription subscribe_tap_nttp_impl(const KilnGateFunctionsApi* api, Kil
     desc.mode = mode;
     desc.priority = priority;
     desc.flags = flags | (checked ? KILN_GF_SUB_CHECKED : 0u);
+    // TYPED_ISOLATED: flush_ writes only the tap's declared fields, so the core may hand this handler the live
+    // registers. It is a request: the core honours it only for Kiln's service and trusted-plugin owners; a mod's
+    // handler (an advanced mod, or an owner from the public owner_create) still gets the shadow copy, masked to the
+    // write_mask. Tables older than 208 bytes do not know the flag.
     if (api->header.size >= offsetof(KilnGateFunctionsApi, note_call_fault) + sizeof(api->note_call_fault)) {
         desc.flags |= KILN_GF_SUB_TYPED_ISOLATED;
     }

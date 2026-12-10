@@ -15,9 +15,11 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "compat.h"
@@ -3721,6 +3723,46 @@ void test_tap_typed_isolated_and_before_only_fast_path() {
     api->unsubscribe(ha);
 }
 
+// ---- Test 25b: prepare_call lets a host throw reach the service guard (never std::terminate) ------------------------
+// The generated direct path calls prepare_call instead of call_ex, so it must keep call_ex's guard semantics: the
+// service's GF_GUARD turns a throw from Kiln's own checks into KILN_ERR_INTERNAL. That only works if the core's
+// prepare_call is not noexcept (a throw through a noexcept frame is std::terminate before any guard sees it).
+void test_prepare_call_guard_contract() {
+    static_assert(!noexcept(std::declval<GameFunctionsCore&>().prepare_call(KilnOwner{}, 0u, 0, 0u,
+                                                                             static_cast<uintptr_t*>(nullptr))),
+                  "prepare_call must stay throwing so t_prepare_call's GF_GUARD can catch (no std::terminate)");
+    static const FuncDesc kGuardFuncs[] = {
+        {"guard.ok", "Guard Ok", "guard/Ok", "", 0x00990700u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_SERVER_TICK,
+         KILN_GF_STABILITY_ADVANCED, KILN_GF_MODE_CALL, 1u, 0u, KILN_SIG_U64, 8u, false, nullptr, 0u},
+    };
+    static std::atomic<bool> throw_thread{false};
+    throw_thread = false;
+    MockHost host;
+    host.symbols["guard/Ok"] = host.image_base + 0x150000;
+    GameFunctionsEnv env = host.make_env(true);
+    env.on_thread = [](void*, uint32_t) -> bool {
+        if (throw_thread.load()) throw std::runtime_error("on_thread");
+        return true;
+    };
+    GameFunctionsCore core(env, kGuardFuncs, 1);
+
+    uintptr_t tgt = 123;
+    check(core.prepare_call(0, 0x00990700u, 0, 0, &tgt) == KILN_OK && tgt == host.image_base + 0x150000,
+          "prepare-guard: ok before the host throws");
+    throw_thread = true;
+    tgt = 123;
+    bool threw = false;
+    try {
+        (void)core.prepare_call(0, 0x00990700u, 0, 0, &tgt);
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    check(threw && tgt == 0, "prepare-guard: a host throw leaves prepare_call (out cleared), for GF_GUARD to catch");
+    throw_thread = false;
+    check(core.prepare_call(0, 0x00990700u, 0, 0, &tgt) == KILN_OK && tgt == host.image_base + 0x150000,
+          "prepare-guard: ok again once the host stops throwing");
+}
+
 // ---- Test 27: Asymmetric EBR multi-thread hammer test (8 readers vs 2 writers, ASan + TSan clean) ------------------
 void test_asymmetric_ebr_mt_hammer() {
     static const TapDesc kHammerTaps[] = {
@@ -3986,6 +4028,7 @@ int main() {
     test_override_and_conflicts();
     test_taps_and_write_mask();
     test_call_and_validation();
+    test_prepare_call_guard_contract();
     test_destroy_user_and_tsan();
     test_resolve_address();
     test_compat_overlaps_game_function();
