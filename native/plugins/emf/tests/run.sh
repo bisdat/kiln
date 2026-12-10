@@ -85,6 +85,11 @@ conf test_api_sender "$here/../src/commands.cpp" "$out/conformance_util_text.o"
 # the v23 change_component cases: api_components.cpp and the request queue of v26_model.cpp through fill_components()
 # over a fake kiln.world
 conf test_api_components "$here/../src/api_components.cpp" "$here/../src/v26_model.cpp" "$out/conformance_util_text.o"
+# the v38 door cases: api_doors.cpp through fill_doors() over a fake kiln.queries door service
+conf test_doors "$here/../src/api_doors.cpp"
+# the v39/v40 move-order cases: api_orders.cpp and orders_model.cpp through fill_orders() over fakes of kiln.creatures,
+# kiln.creature_control, kiln.spawn, kiln.world, kiln.types and kiln.build (the hit rules are stubs)
+conf test_move_orders "$here/../src/api_orders.cpp" "$here/../src/orders_model.cpp"
 # on_chat's waiting lines through the production commands.cpp: the overflow warning is logged once per burst.
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -pthread \
     -I"$here/host" -I"$here/../include" -I"$here/../src" -I"$here/../../../core/abi" -I"$here/../../../services/players" \
