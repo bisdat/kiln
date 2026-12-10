@@ -13,8 +13,9 @@ use kiln_manage::{Error, ErrorCode};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+/// A destructive tool: `confirm` joins its arguments; `run` runs after the player's Yes to `question`'s question.
 fn destructive(name: &'static str, title: &'static str, description: &'static str, mut props: Value, required: &[&str], gate: &'static str,
-               run: super::tools::Run, question: Ask) -> ToolDef {
+               (run, question): (super::tools::Run, Ask)) -> ToolDef {
     props["confirm"] = confirm_prop();
     let mut req = required.to_vec();
     req.push("confirm");
@@ -27,26 +28,26 @@ pub fn tools() -> Vec<ToolDef> {
             "Removes a server on this PC from the launcher, as its Remove: delete_files also deletes its folder with the world in it. \
              Needs confirm: true and the player's Yes in the launcher.",
             json!({"server_id": st("The server (servers_list)."), "delete_files": boolean("Also delete its folder (the world in it too).")}),
-            &["server_id"], "server_remove", |c, a| Box::pin(server_remove(c, a)), |a| Box::pin(ask_server_remove(a))),
+            &["server_id"], "server_remove", (|c, a| Box::pin(server_remove(c, a)), |a| Box::pin(ask_server_remove(a)))),
         destructive("server_backup_restore", "Restore a server backup",
             "Puts a backup's world back on a server on this PC, as its Backups page's Restore (a tarball backup: the server stopped first). \
              Needs confirm: true and the player's Yes in the launcher. A task (task_get).",
             json!({"server_id": st("The server (servers_list)."), "name": st("The backup's name (server_backups).")}),
-            &["server_id", "name"], "server_backup_restore", |c, a| Box::pin(server_backup_restore(c, a)), |a| Box::pin(ask_server_backup_restore(a))),
+            &["server_id", "name"], "server_backup_restore", (|c, a| Box::pin(server_backup_restore(c, a)), |a| Box::pin(ask_server_backup_restore(a)))),
         destructive("saves_restore", "Restore a save backup",
             "Puts a save backup's files back for a game, as the Saves page's Restore: the saves there now are replaced. Refused while the \
              game runs. Needs confirm: true and the player's Yes in the launcher.",
             json!({"game_id": st("The game (status)."), "backup_id": st("The backup's id (saves_backups).")}),
-            &["game_id", "backup_id"], "saves_restore", |c, a| Box::pin(saves_restore(c, a)), |a| Box::pin(ask_saves(a, "saves_restore"))),
+            &["game_id", "backup_id"], "saves_restore", (|c, a| Box::pin(saves_restore(c, a)), |a| Box::pin(ask_saves(a, "saves_restore")))),
         destructive("saves_delete", "Delete a save backup",
             "Deletes one of a game's save backups, as the Saves page's Delete. Needs confirm: true and the player's Yes in the launcher.",
             json!({"game_id": st("The game (status)."), "backup_id": st("The backup's id (saves_backups).")}),
-            &["game_id", "backup_id"], "saves_delete", |c, a| Box::pin(saves_delete(c, a)), |a| Box::pin(ask_saves(a, "saves_delete"))),
+            &["game_id", "backup_id"], "saves_delete", (|c, a| Box::pin(saves_delete(c, a)), |a| Box::pin(ask_saves(a, "saves_delete")))),
         destructive("profile_delete", "Delete a profile",
             "Deletes a mod profile, as its page's Delete (the mods stay in the Library). Refused for a profile a game has active. Needs \
              confirm: true and the player's Yes in the launcher.",
             json!({"profile_id": st("The profile (profiles_list).")}),
-            &["profile_id"], "profile_delete", |c, a| Box::pin(profile_delete(c, a)), |a| Box::pin(ask_profile_delete(a))),
+            &["profile_id"], "profile_delete", (|c, a| Box::pin(profile_delete(c, a)), |a| Box::pin(ask_profile_delete(a)))),
         destructive("library_remove", "Remove a mod from the Library",
             "Removes a mod version from the Library, as the Library's Remove: past the profiles the launcher's question names (they lose \
              it). settings: also its settings, when this was its last version. Refused while a game runs. Needs confirm: true and the \
@@ -57,12 +58,12 @@ pub fn tools() -> Vec<ToolDef> {
                 "version": st("The version (needed when the Library has more than one)."),
                 "settings": boolean("Also remove its settings (a copy goes into the launcher's backups)."),
             }),
-            &["id"], "library_remove", |c, a| Box::pin(library_remove(c, a)), |a| Box::pin(ask_library_remove(a))),
+            &["id"], "library_remove", (|c, a| Box::pin(library_remove(c, a)), |a| Box::pin(ask_library_remove(a)))),
         destructive("pack_uninstall", "Uninstall a pack",
             "Uninstalls a Crucible pack's profile, as its Uninstall (the Library keeps the mods; the answer lists those nothing uses now). \
              Needs confirm: true and the player's Yes in the launcher.",
             json!({"profile_id": st("The pack's profile (profiles_list).")}),
-            &["profile_id"], "pack_uninstall", |c, a| Box::pin(pack_uninstall(c, a)), |a| Box::pin(ask_pack_uninstall(a))),
+            &["profile_id"], "pack_uninstall", (|c, a| Box::pin(pack_uninstall(c, a)), |a| Box::pin(ask_pack_uninstall(a)))),
         destructive("server_mods_remove", "Remove mods from a server",
             "Takes mods off a server on this PC, as its Mods page's Remove: they go into the launcher's backups (Undo there puts them back). \
              by_hand and skill_costs: the player's consent the list needs (the launcher's question names it). Needs confirm: true and the \
@@ -74,7 +75,7 @@ pub fn tools() -> Vec<ToolDef> {
                 "by_hand": boolean("Also mods someone put there by hand."),
                 "skill_costs": boolean("Also mods that change skill costs (players' talent trees may be reset)."),
             }),
-            &["server_id", "mods"], "server_mods_remove", |c, a| Box::pin(server_mods_remove(c, a)), |a| Box::pin(ask_server_mods_remove(a))),
+            &["server_id", "mods"], "server_mods_remove", (|c, a| Box::pin(server_mods_remove(c, a)), |a| Box::pin(ask_server_mods_remove(a)))),
     ]
 }
 

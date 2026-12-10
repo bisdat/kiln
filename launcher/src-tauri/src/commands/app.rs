@@ -267,8 +267,11 @@ fn emit(sink: &Sink, task: &Task) {
 #[derive(Clone)]
 pub enum Sink {
     App(AppHandle),
-    Fn(Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>),
+    Fn(EventFn),
 }
+
+/// What a [`Sink::Fn`] calls with each event and its payload.
+pub type EventFn = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
 
 impl Sink {
     pub fn emit<S: Serialize + Clone>(&self, event: &str, payload: S) {
