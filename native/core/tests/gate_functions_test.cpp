@@ -2850,8 +2850,12 @@ void test_state_and_tap_state() {
     check(api->header.size >= offsetof(KilnGateFunctionsApi, tap_state) + sizeof(api->tap_state) && api->state &&
               api->tap_state,
           "state: table carries state and tap_state");
-    check(sizeof(KilnGateFunctionsApi) == 176 && offsetof(KilnGateFunctionsApi, state) == 160,
-          "state: appended after call_ex (160 -> 176 bytes)");
+    check(sizeof(KilnGateFunctionsApi) == 208 && offsetof(KilnGateFunctionsApi, state) == 160 &&
+              offsetof(KilnGateFunctionsApi, tap_state) == 168 && offsetof(KilnGateFunctionsApi, address) == 176 &&
+              offsetof(KilnGateFunctionsApi, tap_address) == 184 &&
+              offsetof(KilnGateFunctionsApi, prepare_call) == 192 &&
+              offsetof(KilnGateFunctionsApi, note_call_fault) == 200,
+          "state: appended after call_ex (160 -> 176 -> 208 bytes)");
 
     auto agree = [&](uint32_t id, const char* what) {
         KilnGameFuncInfo fi{};
@@ -3220,6 +3224,762 @@ void test_link_order_and_aliases() {
     }
 }
 
+// ---- Test 22: Epoch-cached capability check (cached hit, invalidation on bump, uncached fallback, TSan) -------------
+void test_epoch_cached_capabilities() {
+    static const TapDesc kCapTaps[] = {
+        {"capTap", "cap/Tap", "cap.tap", KILN_GF_TAP_OBSERVE, false, KILN_GF_REG_RAX, 0ull},
+    };
+    static const FuncDesc kCapFuncs[] = {
+        {"test.capFn", "Cap Fn", "cap/Fn", "cap.main", 0x00990100u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_BEFORE, 1u, 0u, KILN_SIG_U64, 8u, false, kCapTaps, 1u},
+    };
+    struct CapCtx {
+        MockHost host;
+        std::atomic<uint64_t> epoch{1};
+        std::atomic<bool> main_on{true};
+        std::atomic<bool> tap_on{true};
+        std::atomic<int> main_queries{0};
+        std::atomic<int> tap_queries{0};
+    } c;
+    c.host.symbols["cap/Fn"] = c.host.image_base + 0x110000;
+    c.host.symbols["cap/Tap"] = c.host.image_base + 0x110040;
+
+    GameFunctionsEnv env = c.host.make_env(true);
+    env.ctx = &c;
+    env.resolve_symbol = [](void* p, std::string_view name, uintptr_t* out) -> bool {
+        auto* x = static_cast<CapCtx*>(p);
+        auto it = x->host.symbols.find(std::string(name));
+        if (it == x->host.symbols.end()) return false;
+        *out = it->second;
+        return true;
+    };
+    env.feature_version = [](void* p) -> uint64_t {
+        return static_cast<CapCtx*>(p)->epoch.load(std::memory_order_acquire);
+    };
+    env.feature_on = [](void* p, std::string_view cap) -> bool {
+        auto* x = static_cast<CapCtx*>(p);
+        if (cap == "cap.main") {
+            x->main_queries.fetch_add(1, std::memory_order_relaxed);
+            return x->main_on.load(std::memory_order_acquire);
+        }
+        if (cap == "cap.tap") {
+            x->tap_queries.fetch_add(1, std::memory_order_relaxed);
+            return x->tap_on.load(std::memory_order_acquire);
+        }
+        return true;
+    };
+    env.call_with_frame = [](void*, uintptr_t, KilnCallFrame* f, uint32_t) -> bool {
+        f->rax = 77;
+        return true;
+    };
+
+    GameFunctionsCore core(env, kCapFuncs, 1);
+    const KilnGateFunctionsApi* api = core.table();
+    KilnCallFrame frame{};
+    uintptr_t tgt = 0;
+    for (int i = 0; i < 100; ++i) {
+        check(api->state(0x00990100u) == KILN_GF_STATE_RESOLVED, "cap-cache: state resolved");
+        check(api->address(0x00990100u) == c.host.image_base + 0x110000, "cap-cache: address resolved");
+        check(api->call(0, 0x00990100u, &frame) == KILN_OK, "cap-cache: call ok");
+        check(api->prepare_call(0, 0x00990100u, 0, 0, &tgt) == KILN_OK && tgt == c.host.image_base + 0x110000,
+              "cap-cache: prepare_call ok");
+        check(api->tap_state(0x00990100u, 0) == KILN_GF_STATE_RESOLVED, "cap-cache: tap_state resolved");
+        check(api->tap_address(0x00990100u, 0) == c.host.image_base + 0x110040, "cap-cache: tap_address resolved");
+    }
+    check(c.main_queries.load() == 1 && c.tap_queries.load() == 1,
+          "cap-cache: 100 calls queried feature_on exactly ONCE per func/tap");
+
+    // Flip backing state and bump epoch: invalidates cache cleanly.
+    c.main_on.store(false, std::memory_order_release);
+    c.tap_on.store(false, std::memory_order_release);
+    c.epoch.fetch_add(1, std::memory_order_release);
+    check(api->state(0x00990100u) == KILN_GF_STATE_UNAVAILABLE && api->address(0x00990100u) == 0 &&
+              api->call(0, 0x00990100u, &frame) == KILN_ERR_UNAVAILABLE &&
+              api->prepare_call(0, 0x00990100u, 0, 0, &tgt) == KILN_ERR_UNAVAILABLE,
+          "cap-cache: epoch bump invalidates func cache -> UNAVAILABLE");
+    check(api->tap_state(0x00990100u, 0) == KILN_GF_STATE_UNAVAILABLE && api->tap_address(0x00990100u, 0) == 0,
+          "cap-cache: epoch bump invalidates tap cache -> UNAVAILABLE");
+    check(c.main_queries.load() == 2 && c.tap_queries.load() == 2, "cap-cache: queried once more after epoch bump");
+
+    // Concurrent multi-thread epoch bumps and reads (TSan check).
+    std::atomic<bool> stop{false};
+    std::thread writer([&] {
+        for (int i = 0; i < 200; ++i) {
+            c.main_on.store((i & 1) == 0, std::memory_order_release);
+            c.epoch.fetch_add(1, std::memory_order_release);
+        }
+        stop.store(true, std::memory_order_release);
+    });
+    std::vector<std::thread> readers;
+    for (int t = 0; t < 4; ++t) {
+        readers.emplace_back([&] {
+            while (!stop.load(std::memory_order_acquire)) {
+                (void)api->state(0x00990100u);
+                (void)api->address(0x00990100u);
+            }
+        });
+    }
+    writer.join();
+    for (auto& r : readers) r.join();
+
+    // Uncached fallback when feature_version == nullptr: immediate flip without any epoch bump.
+    c.main_queries.store(0);
+    c.main_on.store(true);
+    GameFunctionsEnv uncached_env = env;
+    uncached_env.feature_version = nullptr;
+    GameFunctionsCore ucore(uncached_env, kCapFuncs, 1);
+    const KilnGateFunctionsApi* uapi = ucore.table();
+    check(uapi->state(0x00990100u) == KILN_GF_STATE_RESOLVED, "cap-uncached: initially resolved");
+    c.main_on.store(false);
+    check(uapi->state(0x00990100u) == KILN_GF_STATE_UNAVAILABLE, "cap-uncached: sees flip immediately with feature_version==null");
+    check(c.main_queries.load() >= 2, "cap-uncached: bypasses cache");
+}
+
+// ---- Test 23: Flat LUT + sparse test IDs ----------------------------------------------------------------------------
+void test_flat_lut_and_sparse_ids() {
+    static const FuncDesc kSparseFuncs[] = {
+        {"sp.dense1", "Dense 1", "sp/D1", "", 0x00360001u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL, 1u, 0u, KILN_SIG_U64, 8u, false, nullptr, 0u},
+        {"sp.dense2", "Dense 2", "sp/D2", "", 0x00360005u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL, 1u, 0u, KILN_SIG_U64, 8u, false, nullptr, 0u},
+        {"sp.low", "Low", "sp/Low", "", 0x00000001u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL, 1u, 0u, KILN_SIG_U64, 8u, false, nullptr, 0u},
+        {"sp.high", "High", "sp/High", "", 0x7FFFFFFEu, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL, 1u, 0u, KILN_SIG_U64, 8u, false, nullptr, 0u},
+    };
+    MockHost host;
+    host.symbols["sp/D1"] = host.image_base + 0x120000;
+    host.symbols["sp/D2"] = host.image_base + 0x120100;
+    host.symbols["sp/Low"] = host.image_base + 0x120200;
+    host.symbols["sp/High"] = host.image_base + 0x120300;
+    GameFunctionsCore core(host.make_env(true), kSparseFuncs, 4);
+    const KilnGateFunctionsApi* api = core.table();
+    check(api->address(0x00360001u) == host.image_base + 0x120000 &&
+              api->address(0x00360005u) == host.image_base + 0x120100 &&
+              api->address(0x00000001u) == host.image_base + 0x120200 &&
+              api->address(0x7FFFFFFEu) == host.image_base + 0x120300,
+          "lut: dense and wide-gap sparse stable_ids all resolve cleanly");
+    check(api->address(0u) == 0 && api->address(0x00360002u) == 0 && api->address(0xFFFFFFFFu) == 0,
+          "lut: unknown / gap / zero stable_ids return 0");
+}
+
+// ---- Test 24: Asymmetric EBR unwind safety + reached_by_cancel skipped-inactive-BEFORE fix --------------------------
+void test_ebr_unwind_safety_and_reached_by_cancel_fix() {
+    static const FuncDesc kFixFuncs[] = {
+        {"fix.cancel", "Fix Cancel", "fix/Cancel", "", 0x00990200u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE,
+         KILN_GF_MODE_CALL | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL, 1u, 0u, KILN_SIG_U64, 8u,
+         false, nullptr, 0u},
+        {"fix.other", "Fix Other", "fix/Other", "", 0x00990201u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_BEFORE, 1u, 0u, KILN_SIG_U64, 8u, false, nullptr, 0u},
+    };
+    MockHost host;
+    host.symbols["fix/Cancel"] = host.image_base + 0x130000;
+    host.symbols["fix/Other"] = host.image_base + 0x130100;
+    GameFunctionsCore core(host.make_env(true), kFixFuncs, 2);
+    const KilnGateFunctionsApi* api = core.table();
+
+    // 24a) EBR unwind safety: destroy_user must NOT execute inside ~ReadGuard while unwinding an exception!
+    struct UnwindProbe {
+        int destroyed = 0;
+        int destroyed_while_unwinding = 0;
+    } probe;
+    KilnGameFuncSubDesc du{};
+    du.size = sizeof(du);
+    du.func_id = 0x00990201u;
+    du.phase = KILN_GF_PHASE_BEFORE;
+    du.destroy_user = [](void* u) {
+        auto* p = static_cast<UnwindProbe*>(u);
+        ++p->destroyed;
+        if (std::uncaught_exceptions() > 0) ++p->destroyed_while_unwinding;
+    };
+    KilnHandle h_other = 0;
+    check(api->subscribe(1, &du, [](KilnGameFuncCall*, void*) {}, &probe, &h_other) == KILN_OK, "ebr-unwind: sub other");
+
+    struct UnsubInBefore {
+        const KilnGateFunctionsApi* api;
+        KilnHandle target;
+    } uib{api, h_other};
+    KilnGameFuncSubDesc db{};
+    db.size = sizeof(db);
+    db.func_id = 0x00990200u;
+    db.phase = KILN_GF_PHASE_BEFORE;
+    KilnHandle h_uib = 0;
+    check(api->subscribe(2, &db, [](KilnGameFuncCall*, void* u) {
+        auto* x = static_cast<UnsubInBefore*>(u);
+        (void)x->api->unsubscribe(x->target);  // retires plan while outer ReadGuard is active
+    }, &uib, &h_uib) == KILN_OK, "ebr-unwind: sub unsub-in-before");
+
+    struct EbrUnwindEx {
+        int code;
+    };
+    KilnHandle fh = 0;
+    check(api->set_fake(0x00990200u, [](KilnCallFrame*, void*) -> KilnResult { throw EbrUnwindEx{99}; }, nullptr, &fh) == KILN_OK,
+          "ebr-unwind: set throwing fake");
+    KilnCallFrame f{};
+    int caught = 0;
+    try {
+        (void)api->invoke_hook_for_test(0x00990200u, &f, 0);
+    } catch (const EbrUnwindEx& ex) {
+        caught = ex.code;
+    }
+    check(caught == 99 && probe.destroyed_while_unwinding == 0,
+          "ebr-unwind: destroy_user never ran during exception stack unwind");
+    api->clear_fake(fh);
+    api->unsubscribe(h_uib);
+    check(probe.destroyed == 1, "ebr-unwind: retired object cleanly reclaimed after unwind");
+
+    // 24b) reached_by_cancel skipped-inactive-BEFORE fix:
+    // Owner 5 has BEFORE@300 (will be unsubscribed mid-call BEFORE it runs!), BEFORE@50 (active, below cancel),
+    // AFTER@10 and AFTER@400. Owner 6 cancels at prio 100.
+    // Owner 7 has ONLY BEFORE@300 (unsubscribed mid-call!) + AFTER@10 + AFTER@400 -> becomes positional!
+    std::vector<std::string> log;
+    struct Ctx {
+        const KilnGateFunctionsApi* api;
+        std::vector<std::string>* log;
+        const char* tag;
+        bool cancel = false;
+        KilnHandle unsub1 = 0;
+        KilnHandle unsub2 = 0;
+    };
+    std::vector<std::unique_ptr<Ctx>> ctxs;
+    auto add = [&](KilnOwner owner, uint32_t phase, int32_t prio, const char* tag, bool do_cancel = false) -> KilnHandle {
+        ctxs.push_back(std::make_unique<Ctx>(Ctx{api, &log, tag, do_cancel}));
+        KilnGameFuncSubDesc d{};
+        d.size = sizeof(d);
+        d.func_id = 0x00990200u;
+        d.phase = phase;
+        d.priority = prio;
+        KilnHandle h = 0;
+        check(api->subscribe(owner, &d, [](KilnGameFuncCall* c, void* u) {
+            auto* x = static_cast<Ctx*>(u);
+            x->log->push_back(x->tag);
+            if (x->unsub1) (void)x->api->unsubscribe(x->unsub1);
+            if (x->unsub2) (void)x->api->unsubscribe(x->unsub2);
+            if (x->cancel) c->flags |= KILN_GF_CALL_CANCELLED;
+        }, ctxs.back().get(), &h) == KILN_OK, std::string("cancel-fix: sub ") + tag);
+        return h;
+    };
+    const KilnHandle h_outer = add(4, KILN_GF_PHASE_BEFORE, 500, "B4");
+    Ctx* outer_ctx = ctxs.back().get();
+    const KilnHandle hb5_hi = add(5, KILN_GF_PHASE_BEFORE, 300, "B5hi");
+    const KilnHandle hb7_hi = add(7, KILN_GF_PHASE_BEFORE, 300, "B7hi");
+    add(6, KILN_GF_PHASE_BEFORE, 100, "B6", true);
+    add(5, KILN_GF_PHASE_BEFORE, 50, "B5lo");
+    add(5, KILN_GF_PHASE_AFTER, 10, "A5lo");
+    add(5, KILN_GF_PHASE_AFTER, 400, "A5hi");
+    add(7, KILN_GF_PHASE_AFTER, 10, "A7lo");
+    add(7, KILN_GF_PHASE_AFTER, 400, "A7hi");
+    outer_ctx->unsub1 = hb5_hi;
+    outer_ctx->unsub2 = hb7_hi;
+    (void)h_outer;
+
+    KilnCallFrame cf{};
+    check(api->invoke_hook_for_test(0x00990200u, &cf, 0) == KILN_OK, "cancel-fix: invoke");
+    // Expected: B4 runs & unsubscribes B5hi + B7hi -> both skipped -> B6 cancels ->
+    // Owner 5 had NO BEFORE run and still has active B5lo below cancel -> NEITHER A5lo nor A5hi runs!
+    // Owner 7 had NO active BEFORE left -> positional: A7hi (400 > 100) runs, A7lo (10 < 100) skipped!
+    const std::vector<std::string> want = {"B4", "B6", "A7hi"};
+    check(log == want, "cancel-fix: skipped-inactive BEFORE never falsely marks owner as reached");
+    for (KilnOwner o : {4u, 5u, 6u, 7u}) api->revoke_owner(o);
+}
+
+// ---- Test 25: address(), tap_address(), prepare_call(), note_call_fault() -------------------------------------------
+void test_address_prepare_call_and_note_fault() {
+    static const TapDesc kPrepTaps[] = {
+        {"pTap", "prep/Tap", "prep.cap", KILN_GF_TAP_OBSERVE, false, KILN_GF_REG_RAX, 0ull},
+        {"pMiss", "prep/MissTap", "", KILN_GF_TAP_OBSERVE, false, KILN_GF_REG_RAX, 0ull},
+    };
+    static const FuncDesc kPrepFuncs[] = {
+        {"prep.ok", "Prep Ok", "prep/Ok", "prep.cap", 0x00990300u, KILN_GF_SIDE_SERVER, KILN_GF_THREAD_SERVER_TICK,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER, 2u, 0u,
+         KILN_SIG_U64, 8u, false, kPrepTaps, 2u},
+        {"prep.noCall", "Prep NoCall", "prep/NoCall", "", 0x00990301u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_ADVANCED, KILN_GF_MODE_BEFORE, 1u, 0u, KILN_SIG_U64, 8u, false, nullptr, 0u},
+        {"prep.client", "Prep Client", "prep/Client", "", 0x00990302u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_ADVANCED, KILN_GF_MODE_CALL, 1u, 0u, KILN_SIG_U64, 8u, false, nullptr, 0u},
+        {"prep.unres", "Prep Unres", "prep/Unres", "", 0x00990303u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_ADVANCED, KILN_GF_MODE_CALL, 1u, 0u, KILN_SIG_U64, 8u, false, nullptr, 0u},
+    };
+    MockHost host;
+    host.side = KILN_SIDE_SERVER;
+    const uintptr_t kOkAddr = host.image_base + 0x140000;
+    const uintptr_t kTapAddr = host.image_base + 0x140040;
+    host.symbols["prep/Ok"] = kOkAddr;
+    host.symbols["prep/Tap"] = kTapAddr;
+    host.symbols["prep/NoCall"] = host.image_base + 0x140100;
+    host.symbols["prep/Client"] = host.image_base + 0x140200;
+    host.revoked_owners.insert(99);
+    host.advanced_mod_owners.insert(50);
+
+    struct FaultLog {
+        int calls = 0;
+        uintptr_t last_target = 0;
+        unsigned long last_code = 0;
+    };
+    static FaultLog fl;
+    fl = {};
+    GameFunctionsEnv env = host.make_env(true);
+    env.log_call_fault = [](void*, uintptr_t target, unsigned long code) {
+        ++fl.calls;
+        fl.last_target = target;
+        fl.last_code = code;
+    };
+
+    GameFunctionsCore core(env, kPrepFuncs, 4);
+    const KilnGateFunctionsApi* api = core.table();
+
+    // address() / tap_address()
+    check(api->address(0x00990300u) == kOkAddr && api->tap_address(0x00990300u, 0) == kTapAddr,
+          "address: resolved function and tap return live addresses");
+    check(api->tap_address(0x00990300u, 1) == 0 && api->tap_address(0x00990300u, 9) == 0,
+          "tap_address: unresolved and out-of-range taps return 0");
+    check(api->address(0x00990302u) == 0 && api->address(0x00990303u) == 0 && api->address(0xDEADu) == 0,
+          "address: wrong side, unresolved, and unknown return 0");
+    host.features["prep.cap"] = false;
+    check(api->address(0x00990300u) == 0 && api->tap_address(0x00990300u, 0) == 0,
+          "address: disabled capability returns 0");
+    host.features["prep.cap"] = true;
+
+    // prepare_call() validations
+    uintptr_t tgt = 123;
+    check(api->prepare_call(0, 0x00990300u, 0, 0, nullptr) == KILN_ERR_INVALID_ARGUMENT, "prepare_call: null out");
+    check(api->prepare_call(0, 0x00990300u, 0, 0x80u, &tgt) == KILN_ERR_INVALID_ARGUMENT, "prepare_call: bad flags");
+    check(api->prepare_call(0, 0x00990300u, 0, KILN_GF_CALL_EX_BYPASS_ALL | KILN_GF_CALL_EX_DOWNSTREAM, &tgt) ==
+              KILN_ERR_INVALID_ARGUMENT,
+          "prepare_call: conflicting flags");
+    check(api->prepare_call(99, 0x00990300u, 0, 0, &tgt) == KILN_ERR_REVOKED, "prepare_call: revoked owner");
+    check(api->prepare_call(0, 0xDEADu, 0, 0, &tgt) == KILN_ERR_NOT_FOUND, "prepare_call: unknown id");
+    check(api->prepare_call(0, 0x00990301u, 0, 0, &tgt) == KILN_GF_ERR_MODE_DENIED, "prepare_call: no CALL mode");
+    check(api->prepare_call(0, 0x00990302u, 0, 0, &tgt) == KILN_GF_ERR_WRONG_SIDE, "prepare_call: wrong side");
+    check(api->prepare_call(50, 0x00990300u, 0, 0, &tgt) == KILN_GF_ERR_STABILITY_DENIED,
+          "prepare_call: advanced mod denied on service func");
+    host.threads[KILN_GF_THREAD_SERVER_TICK] = false;
+    check(api->prepare_call(0, 0x00990300u, 0, 0, &tgt) == KILN_ERR_WRONG_THREAD, "prepare_call: wrong thread");
+    host.threads[KILN_GF_THREAD_SERVER_TICK] = true;
+    check(api->prepare_call(0, 0x00990303u, 0, 0, &tgt) == KILN_ERR_UNAVAILABLE, "prepare_call: unresolved");
+    host.features["prep.cap"] = false;
+    check(api->prepare_call(0, 0x00990300u, 0, 0, &tgt) == KILN_ERR_UNAVAILABLE, "prepare_call: cap disabled");
+    host.features["prep.cap"] = true;
+
+    // Normal call, BYPASS_ALL unhooked, DOWNSTREAM unhooked
+    check(api->prepare_call(0, 0x00990300u, 0, 0, &tgt) == KILN_OK && tgt == kOkAddr, "prepare_call: normal ok");
+    check(api->prepare_call(0, 0x00990300u, 0, KILN_GF_CALL_EX_BYPASS_ALL, &tgt) == KILN_OK && tgt == kOkAddr,
+          "prepare_call: unhooked BYPASS_ALL returns target");
+    check(api->prepare_call(0, 0x00990300u, 0, KILN_GF_CALL_EX_DOWNSTREAM, &tgt) == KILN_OK && tgt == kOkAddr,
+          "prepare_call: unhooked DOWNSTREAM returns target");
+
+    // Fake active -> KILN_GF_ERR_USE_SLOW_CALL (204)
+    KilnHandle fh = 0;
+    check(api->set_fake(0x00990300u, [](KilnCallFrame*, void*) -> KilnResult { return KILN_OK; }, nullptr, &fh) == KILN_OK,
+          "prepare_call: set_fake");
+    check(api->prepare_call(0, 0x00990300u, 0, 0, &tgt) == KILN_GF_ERR_USE_SLOW_CALL && tgt == 0,
+          "prepare_call: active fake returns KILN_GF_ERR_USE_SLOW_CALL");
+    check(api->clear_fake(fh) == KILN_OK, "prepare_call: clear_fake");
+
+    // Hooked with subscriber at priority 10
+    KilnGameFuncSubDesc d{};
+    d.size = sizeof(d);
+    d.func_id = 0x00990300u;
+    d.phase = KILN_GF_PHASE_BEFORE;
+    d.priority = 10;
+    KilnHandle hsub = 0;
+    check(api->subscribe(1, &d, [](KilnGameFuncCall*, void*) {}, nullptr, &hsub) == KILN_OK, "prepare_call: sub");
+    const uintptr_t kCont = kOkAddr + 0x10000000ull;  // MockHost entry_continuation formula
+    check(api->prepare_call(0, 0x00990300u, 0, KILN_GF_CALL_EX_BYPASS_ALL, &tgt) == KILN_OK && tgt == kCont,
+          "prepare_call: hooked BYPASS_ALL returns continuation");
+    check(api->prepare_call(0, 0x00990300u, 20, KILN_GF_CALL_EX_DOWNSTREAM, &tgt) == KILN_GF_ERR_USE_SLOW_CALL &&
+              tgt == 0,
+          "prepare_call: DOWNSTREAM with live downstream sub (10 < 20) returns KILN_GF_ERR_USE_SLOW_CALL");
+    check(api->prepare_call(0, 0x00990300u, 10, KILN_GF_CALL_EX_DOWNSTREAM, &tgt) == KILN_OK && tgt == kCont,
+          "prepare_call: DOWNSTREAM with 0 downstream subs (10 is not < 10) returns continuation");
+
+    // note_call_fault() increments fault_count and invokes log_call_fault
+    api->note_call_fault(0x00990300u, kOkAddr, 0xC0000005ul);
+    check(fl.calls == 1 && fl.last_target == kOkAddr && fl.last_code == 0xC0000005ul,
+          "note_call_fault: invokes env.log_call_fault with target and code");
+    const auto rep = nlohmann::json::parse(core.report_json_string());
+    check(rep["counts"]["calls"].get<uint64_t>() == 5 && rep["counts"]["faults"].get<uint64_t>() == 1,
+          "prepare_call + note_call_fault: report_json reflects 5 calls and 1 fault");
+    api->unsubscribe(hsub);
+}
+
+// ---- Test 26: KILN_GF_SUB_TYPED_ISOLATED + BeforeOnly CONTINUE fast path --------------------------------------------
+void test_tap_typed_isolated_and_before_only_fast_path() {
+    static const TapDesc kIsoTaps[] = {
+        {"isoTap", "iso/Tap", "", KILN_GF_TAP_MODIFY, false, KILN_GF_REG_RAX | KILN_GF_REG_RBX, KILN_GF_REG_RAX},
+    };
+    static const FuncDesc kIsoFuncs[] = {
+        {"iso.fn", "Iso Fn", "iso/Fn", "", 0x00990400u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_ADVANCED,
+         KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL,
+         2u, 0u, KILN_SIG_U64, 8u, false, kIsoTaps, 1u},
+    };
+    MockHost host;
+    host.symbols["iso/Fn"] = host.image_base + 0x150000;
+    host.symbols["iso/Tap"] = host.image_base + 0x150040;
+    host.advanced_mod_owners.insert(30);
+    static std::set<KilnOwner> ext_owners;
+    ext_owners = {40};  // external owner pretending to be non-adv-mod
+
+    GameFunctionsEnv env = host.make_env(true);
+    env.owner_may_alias = [](void*, KilnOwner o) { return ext_owners.count(o) == 0; };
+    GameFunctionsCore core(env, kIsoFuncs, 1);
+    const KilnGateFunctionsApi* api = core.table();
+
+    // Entry subscribe rejects KILN_GF_SUB_TYPED_ISOLATED (tap-only flag)
+    KilnGameFuncSubDesc bad_sd{};
+    bad_sd.size = sizeof(bad_sd);
+    bad_sd.func_id = 0x00990400u;
+    bad_sd.phase = KILN_GF_PHASE_BEFORE;
+    bad_sd.flags = KILN_GF_SUB_TYPED_ISOLATED;
+    KilnHandle hbad = 0;
+    check(api->subscribe(1, &bad_sd, [](KilnGameFuncCall*, void*) {}, nullptr, &hbad) == KILN_ERR_INVALID_ARGUMENT,
+          "typed-isolated: rejected on entry subscribe()");
+
+    // Tap subscribe with KILN_GF_SUB_TYPED_ISOLATED:
+    //  - trusted internal owner 1 -> receives &regs directly (same pointer!)
+    //  - external advanced mod 30 -> silently ignored, receives shadow copy & write_mask enforced
+    //  - untrusted external owner 40 (owner_may_alias == false) -> silently ignored, shadow copy & write_mask enforced
+    struct TapProbe {
+        const KilnRegisters* expected_ptr = nullptr;
+        bool saw_direct_ptr = false;
+        bool try_write_rbx = false;
+    } p_trusted, p_adv, p_ext;
+
+    auto tap_cb = [](KilnRegisters* r, uintptr_t, void* u) {
+        auto* p = static_cast<TapProbe*>(u);
+        p->saw_direct_ptr = (r == p->expected_ptr);
+        if (p->try_write_rbx) {
+            r->rax += 1;
+            r->rbx = 0xBADBAD;  // NOT in write_mask!
+        }
+    };
+    KilnGameFuncTapDesc td{};
+    td.size = sizeof(td);
+    td.func_id = 0x00990400u;
+    td.tap_index = 0;
+    td.mode = KILN_GF_TAP_MODIFY;
+    td.flags = KILN_GF_SUB_TYPED_ISOLATED;
+    KilnGameFuncTapDesc td_adv = td;
+    td_adv.flags = KILN_GF_SUB_TYPED_ISOLATED | KILN_GF_SUB_ADVANCED_MOD;
+    KilnHandle ht1 = 0, ht30 = 0, ht40 = 0;
+    p_adv.try_write_rbx = true;
+    p_ext.try_write_rbx = true;
+    check(api->subscribe_tap(1, &td, tap_cb, &p_trusted, &ht1) == KILN_OK &&
+              api->subscribe_tap(30, &td_adv, tap_cb, &p_adv, &ht30) == KILN_OK &&
+              api->subscribe_tap(40, &td, tap_cb, &p_ext, &ht40) == KILN_OK,
+          "typed-isolated: all three tap subscriptions accepted");
+
+    KilnRegisters regs{};
+    regs.rax = 10;
+    regs.rbx = 0x1234;
+    p_trusted.expected_ptr = p_adv.expected_ptr = p_ext.expected_ptr = &regs;
+    check(api->trigger_tap_for_test(0x00990400u, 0, &regs, 0) == KILN_OK, "typed-isolated: trigger tap");
+    check(p_trusted.saw_direct_ptr, "typed-isolated: trusted internal owner receives direct regs pointer (no 408B copy)");
+    check(!p_adv.saw_direct_ptr && !p_ext.saw_direct_ptr,
+          "typed-isolated: advanced mod and non-aliasable owner silently fall back to shadow copy");
+    check(regs.rax == 12 && regs.rbx == 0x1234,
+          "typed-isolated: write_mask still discards forbidden rbx writes from untrusted subscribers");
+    for (KilnHandle h : {ht1, ht30, ht40}) api->unsubscribe(h);
+
+    // BeforeOnly fast path: entry_trampoline returns KILN_TYPED_CONTINUE without calling call_original_frame!
+    bool do_cancel = false;
+    KilnGameFuncSubDesc sd{};
+    sd.size = sizeof(sd);
+    sd.func_id = 0x00990400u;
+    sd.phase = KILN_GF_PHASE_BEFORE;
+    KilnHandle hb = 0;
+    check(api->subscribe(1, &sd, [](KilnGameFuncCall* c, void* u) {
+        c->frame->gpr[0] += 5;
+        if (*static_cast<bool*>(u)) c->flags |= KILN_GF_CALL_CANCELLED;
+    }, &do_cancel, &hb) == KILN_OK, "before-only: sub BEFORE");
+
+    auto [tramp, tuser] = host.installed_entry_trampolines[0];
+    const int orig_before = host.orig_frame_calls;
+    KilnCallFrame f{};
+    f.gpr[0] = 10;
+    check(tramp(&f, tuser) == KILN_TYPED_CONTINUE && f.gpr[0] == 15 && host.orig_frame_calls == orig_before,
+          "before-only: uncancelled entry_trampoline mutates args and returns KILN_TYPED_CONTINUE (no call_original_frame)");
+
+    do_cancel = true;
+    f.gpr[0] = 10;
+    check(tramp(&f, tuser) == KILN_TYPED_SKIP && host.orig_frame_calls == orig_before,
+          "before-only: cancelled entry_trampoline returns KILN_TYPED_SKIP");
+
+    // Adding an AFTER switches to BeforeAfterOnly -> dispatches original and returns KILN_TYPED_SKIP
+    do_cancel = false;
+    sd.phase = KILN_GF_PHASE_AFTER;
+    KilnHandle ha = 0;
+    check(api->subscribe(1, &sd, [](KilnGameFuncCall* c, void*) { c->frame->rax += 1; }, nullptr, &ha) == KILN_OK,
+          "before-only: add AFTER");
+    host.orig_frame_ret = 100;
+    f.gpr[0] = 10;
+    check(tramp(&f, tuser) == KILN_TYPED_SKIP && host.orig_frame_calls == orig_before + 1 && f.rax == 101,
+          "before-after: entry_trampoline runs original + AFTER and returns KILN_TYPED_SKIP");
+    api->unsubscribe(hb);
+    api->unsubscribe(ha);
+}
+
+// ---- Test 27: Asymmetric EBR multi-thread hammer test (8 readers vs 2 writers, ASan + TSan clean) ------------------
+void test_asymmetric_ebr_mt_hammer() {
+    static const TapDesc kHammerTaps[] = {
+        {"hTap", "hammer/Tap", "", KILN_GF_TAP_MODIFY, false, KILN_GF_REG_RAX, KILN_GF_REG_RAX},
+    };
+    static const FuncDesc kHammerFuncs[] = {
+        {"hammer.fn", "Hammer Fn", "hammer/Fn", "", 0x00990500u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE,
+         KILN_GF_MODE_CALL | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_CANCEL,
+         2u, 0u, KILN_SIG_U64, 8u, false, kHammerTaps, 1u},
+    };
+    MockHost host;
+    host.symbols["hammer/Fn"] = host.image_base + 0x160000;
+    host.symbols["hammer/Tap"] = host.image_base + 0x160040;
+    GameFunctionsEnv env = host.make_env(true);
+    env.call_original_frame = [](void*, KilnCallFrame* f) -> KilnResult {
+        f->rax = f->gpr[0] + f->gpr[1];
+        return KILN_OK;
+    };
+    env.call_with_frame = [](void*, uintptr_t, KilnCallFrame* f, uint32_t) -> bool {
+        f->rax = f->gpr[0] + f->gpr[1];
+        return true;
+    };
+    GameFunctionsCore core(env, kHammerFuncs, 1);
+    const KilnGateFunctionsApi* api = core.table();
+
+    // Install entry and tap links up front so trampolines are live before threads spawn.
+    KilnGameFuncSubDesc init_sd{};
+    init_sd.size = sizeof(init_sd);
+    init_sd.func_id = 0x00990500u;
+    init_sd.phase = KILN_GF_PHASE_BEFORE;
+    KilnHandle h_init_e = 0;
+    check(api->subscribe(1, &init_sd, [](KilnGameFuncCall*, void*) {}, nullptr, &h_init_e) == KILN_OK,
+          "ebr-hammer: prime entry hook");
+    KilnGameFuncTapDesc init_td{};
+    init_td.size = sizeof(init_td);
+    init_td.func_id = 0x00990500u;
+    init_td.tap_index = 0;
+    init_td.mode = KILN_GF_TAP_OBSERVE;
+    KilnHandle h_init_t = 0;
+    check(api->subscribe_tap(1, &init_td, [](KilnRegisters*, uintptr_t, void*) {}, nullptr, &h_init_t) == KILN_OK,
+          "ebr-hammer: prime tap hook");
+    api->unsubscribe(h_init_e);
+    api->unsubscribe(h_init_t);
+
+    auto [e_tramp, e_user] = host.installed_entry_trampolines[0];
+    auto [t_tramp, t_user] = host.installed_tap_trampolines[{0u, 0u}];
+
+    constexpr uint64_t kAliveMagic = 0x5A5A1234DEADBEEFull;
+    constexpr uint64_t kDeadMagic = 0xDEAD0000DEAD0000ull;
+    struct UserBox {
+        std::atomic<uint64_t> magic{kAliveMagic};
+        std::atomic<int>* destroyed = nullptr;
+        std::atomic<int>* bad_magic = nullptr;
+    };
+
+    std::atomic<int> allocated{0};
+    std::atomic<int> destroyed{0};
+    std::atomic<int> bad_magic{0};
+    std::atomic<bool> stop{false};
+
+    auto destroy_box = [](void* u) {
+        auto* b = static_cast<UserBox*>(u);
+        b->magic.store(kDeadMagic, std::memory_order_relaxed);
+        b->destroyed->fetch_add(1, std::memory_order_relaxed);
+        delete b;
+    };
+    auto sub_cb = [](KilnGameFuncCall* c, void* u) {
+        auto* b = static_cast<UserBox*>(u);
+        if (b->magic.load(std::memory_order_relaxed) != kAliveMagic) {
+            b->bad_magic->fetch_add(1, std::memory_order_relaxed);
+        }
+        c->frame->gpr[0] += 1;
+    };
+    auto tap_cb = [](KilnRegisters* r, uintptr_t, void* u) {
+        auto* b = static_cast<UserBox*>(u);
+        if (b->magic.load(std::memory_order_relaxed) != kAliveMagic) {
+            b->bad_magic->fetch_add(1, std::memory_order_relaxed);
+        }
+        r->rax += 1;
+    };
+
+    std::vector<std::thread> readers;
+    for (int t = 0; t < 8; ++t) {
+        readers.emplace_back([&, t]() {
+            KilnCallFrame cf{};
+            KilnRegisters regs{};
+            uintptr_t tgt = 0;
+            uint64_t iters = 0;
+            while (!stop.load(std::memory_order_relaxed) || iters < 2000) {
+                cf.gpr[0] = static_cast<uint64_t>(t);
+                cf.gpr[1] = iters;
+                (void)e_tramp(&cf, e_user);
+                regs.rax = iters;
+                t_tramp(&regs, t_user);
+                if ((iters & 7u) == 0) {
+                    (void)api->call(0, 0x00990500u, &cf);
+                    (void)api->prepare_call(0, 0x00990500u, 0, 0, &tgt);
+                    (void)api->state(0x00990500u);
+                }
+                ++iters;
+            }
+        });
+    }
+
+    std::vector<std::thread> writers;
+    for (int w = 0; w < 2; ++w) {
+        writers.emplace_back([&, w]() {
+            const KilnOwner own = static_cast<KilnOwner>(10 + w);
+            for (int iter = 0; iter < 400; ++iter) {
+                auto* b1 = new UserBox{};
+                b1->destroyed = &destroyed;
+                b1->bad_magic = &bad_magic;
+                allocated.fetch_add(1, std::memory_order_relaxed);
+                KilnGameFuncSubDesc sd{};
+                sd.size = sizeof(sd);
+                sd.func_id = 0x00990500u;
+                sd.phase = (iter % 3 == 0) ? KILN_GF_PHASE_BEFORE
+                           : (iter % 3 == 1) ? KILN_GF_PHASE_AFTER
+                                             : KILN_GF_PHASE_OBSERVE;
+                sd.priority = (iter % 5) * 10;
+                sd.destroy_user = destroy_box;
+                KilnHandle hs = 0;
+                if (api->subscribe(own, &sd, sub_cb, b1, &hs) != KILN_OK) delete b1;
+
+                auto* b2 = new UserBox{};
+                b2->destroyed = &destroyed;
+                b2->bad_magic = &bad_magic;
+                allocated.fetch_add(1, std::memory_order_relaxed);
+                KilnGameFuncTapDesc td{};
+                td.size = sizeof(td);
+                td.func_id = 0x00990500u;
+                td.tap_index = 0;
+                td.mode = (iter & 1) ? KILN_GF_TAP_MODIFY : KILN_GF_TAP_OBSERVE;
+                td.flags = (iter & 2) ? KILN_GF_SUB_TYPED_ISOLATED : 0u;
+                td.destroy_user = destroy_box;
+                KilnHandle ht = 0;
+                if (api->subscribe_tap(own, &td, tap_cb, b2, &ht) != KILN_OK) delete b2;
+
+                KilnHandle hf = 0;
+                if (w == 0 && (iter % 7 == 0)) {
+                    (void)api->set_fake(
+                        0x00990500u,
+                        [](KilnCallFrame* f, void*) -> KilnResult {
+                            f->rax = 42;
+                            return KILN_OK;
+                        },
+                        nullptr, &hf);
+                }
+                if (hs) (void)api->unsubscribe(hs);
+                if (ht) (void)api->unsubscribe(ht);
+                if (hf) (void)api->clear_fake(hf);
+            }
+        });
+    }
+
+    for (auto& w : writers) w.join();
+    stop.store(true, std::memory_order_relaxed);
+    for (auto& r : readers) r.join();
+
+    // One final quiet subscribe/unsubscribe drains any tail EBR objects now that all readers exited.
+    KilnHandle h_drain = 0;
+    if (api->subscribe(1, &init_sd, [](KilnGameFuncCall*, void*) {}, nullptr, &h_drain) == KILN_OK) {
+        api->unsubscribe(h_drain);
+    }
+    check(bad_magic.load() == 0 && destroyed.load() == allocated.load() && allocated.load() == 1600,
+          "ebr-hammer: 8 readers + 2 writers completed with zero UAF and exact destroy_user reclamation");
+}
+
+// ---- Test 28: Additive tail ABI prefix compatibility (152/160/176/208B) + 48/56B descriptors ------------------------
+void test_old_table_prefixes_and_descriptor_sizes() {
+    static const TapDesc kAbiTaps[] = {
+        {"aTap", "abi/Tap", "", KILN_GF_TAP_OBSERVE, false, KILN_GF_REG_RAX, 0ull},
+    };
+    static const FuncDesc kAbiFuncs[] = {
+        {"abi.fn", "Abi Fn", "abi/Fn", "", 0x00990600u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER, 1u, 0u,
+         KILN_SIG_U64, 8u, false, kAbiTaps, 1u},
+    };
+    MockHost host;
+    host.symbols["abi/Fn"] = host.image_base + 0x170000;
+    host.symbols["abi/Tap"] = host.image_base + 0x170040;
+    GameFunctionsCore core(host.make_env(true), kAbiFuncs, 1);
+    const KilnGateFunctionsApi* full = core.table();
+
+    check(sizeof(KilnGateFunctionsApi) == 208 && full->header.size == 208 &&
+              offsetof(KilnGateFunctionsApi, call_ex) == 152 && offsetof(KilnGateFunctionsApi, state) == 160 &&
+              offsetof(KilnGateFunctionsApi, address) == 176 && offsetof(KilnGateFunctionsApi, tap_address) == 184 &&
+              offsetof(KilnGateFunctionsApi, prepare_call) == 192 &&
+              offsetof(KilnGateFunctionsApi, note_call_fault) == 200,
+          "abi-prefix: exact additive v1 tail layout (152/160/176/208 bytes)");
+
+    // Simulate older 152-byte (pre-call_ex), 160-byte (pre-state), and 176-byte (pre-address/prepare_call) table views.
+    for (uint32_t prefix_sz : {152u, 160u, 176u}) {
+        KilnGateFunctionsApi view{};
+        std::memcpy(&view, full, prefix_sz);
+        view.header.size = prefix_sz;
+        KilnGameFuncInfo info{};
+        info.size = sizeof(info);
+        check(view.info(0x00990600u, &info) == KILN_OK && info.state == KILN_GF_STATE_RESOLVED,
+              "abi-prefix: info() works on truncated prefix view");
+        const bool has_call_ex = view.header.size >= offsetof(KilnGateFunctionsApi, call_ex) + sizeof(view.call_ex);
+        const bool has_state = view.header.size >= offsetof(KilnGateFunctionsApi, tap_state) + sizeof(view.tap_state);
+        const bool has_prep = view.header.size >= offsetof(KilnGateFunctionsApi, note_call_fault) + sizeof(view.note_call_fault);
+        check(has_call_ex == (prefix_sz >= 160u) && has_state == (prefix_sz >= 176u) && !has_prep,
+              "abi-prefix: header.size gates call_ex / state / prepare_call cleanly");
+        if (has_call_ex) {
+            KilnCallFrame cf{};
+            check(view.call_ex(0, 0x00990600u, &cf, 0, KILN_GF_CALL_EX_BYPASS_ALL) == KILN_OK,
+                  "abi-prefix: call_ex works on >=160B prefix");
+        }
+        if (has_state) {
+            check(view.state(0x00990600u) == KILN_GF_STATE_RESOLVED &&
+                      view.tap_state(0x00990600u, 0) == KILN_GF_STATE_RESOLVED,
+                  "abi-prefix: state/tap_state work on 176B prefix");
+        }
+    }
+
+    // Old 48-byte vs new 56-byte SubDesc and TapDesc both accepted cleanly (and 40-byte rejected).
+    check(offsetof(KilnGameFuncSubDesc, on_disabled) == 48 && sizeof(KilnGameFuncSubDesc) == 56 &&
+              offsetof(KilnGameFuncTapDesc, on_disabled) == 48 && sizeof(KilnGameFuncTapDesc) == 56,
+          "abi-desc: SubDesc and TapDesc are 48B old / 56B current");
+    KilnGameFuncSubDesc sd{};
+    sd.func_id = 0x00990600u;
+    sd.phase = KILN_GF_PHASE_BEFORE;
+    sd.on_disabled = [](KilnHandle, void*) {};
+    KilnHandle h48 = 0, h56 = 0, hbad = 0;
+    sd.size = 40;
+    check(full->subscribe(1, &sd, [](KilnGameFuncCall*, void*) {}, nullptr, &hbad) == KILN_ERR_INVALID_ARGUMENT,
+          "abi-desc: 40B SubDesc rejected");
+    sd.size = 48;
+    check(full->subscribe(1, &sd, [](KilnGameFuncCall*, void*) {}, nullptr, &h48) == KILN_OK,
+          "abi-desc: 48B SubDesc accepted");
+    sd.size = 56;
+    check(full->subscribe(1, &sd, [](KilnGameFuncCall*, void*) {}, nullptr, &h56) == KILN_OK,
+          "abi-desc: 56B SubDesc accepted");
+    full->unsubscribe(h48);
+    full->unsubscribe(h56);
+
+    KilnGameFuncTapDesc td{};
+    td.func_id = 0x00990600u;
+    td.tap_index = 0;
+    td.mode = KILN_GF_TAP_OBSERVE;
+    td.on_disabled = [](KilnHandle, void*) {};
+    KilnHandle ht48 = 0, ht56 = 0, htbad = 0;
+    td.size = 40;
+    check(full->subscribe_tap(1, &td, [](KilnRegisters*, uintptr_t, void*) {}, nullptr, &htbad) ==
+              KILN_ERR_INVALID_ARGUMENT,
+          "abi-desc: 40B TapDesc rejected");
+    td.size = 48;
+    check(full->subscribe_tap(1, &td, [](KilnRegisters*, uintptr_t, void*) {}, nullptr, &ht48) == KILN_OK,
+          "abi-desc: 48B TapDesc accepted");
+    td.size = 56;
+    check(full->subscribe_tap(1, &td, [](KilnRegisters*, uintptr_t, void*) {}, nullptr, &ht56) == KILN_OK,
+          "abi-desc: 56B TapDesc accepted");
+    full->unsubscribe(ht48);
+    full->unsubscribe(ht56);
+}
+
 int main() {
     test_single_hook_multiplexing_and_order();
     test_cancel_semantics();
@@ -3243,6 +4003,13 @@ int main() {
     test_continuation_caller_and_patch_len();
     test_generated_on_disabled();
     test_subscriber_timing_accounts();
+    test_epoch_cached_capabilities();
+    test_flat_lut_and_sparse_ids();
+    test_ebr_unwind_safety_and_reached_by_cancel_fix();
+    test_address_prepare_call_and_note_fault();
+    test_tap_typed_isolated_and_before_only_fast_path();
+    test_asymmetric_ebr_mt_hammer();
+    test_old_table_prefixes_and_descriptor_sizes();
 
     const int passed = g_pass.load();
     const int failed = g_fail.load();

@@ -460,6 +460,8 @@ public static unsafe partial class GameFunctions
 
     private static readonly ConcurrentDictionary<long, EntryReg> EntrySubs = new();
     private static readonly ConcurrentDictionary<long, TapReg> TapSubs = new();
+    internal static int EntrySubCount => EntrySubs.Count;
+    internal static int TapSubCount => TapSubs.Count;
     private static long _nextCookie;
     private static long _nextInstall;
 
@@ -1247,11 +1249,13 @@ public static unsafe partial class GameFunctions
             if (EntrySubs.TryGetValue(key, out var e) && (e.Native == 0 || e.Native == handle))
             {
                 reg = e;
+                EntrySubs.TryRemove(KeyValuePair.Create(key, e));
                 cb = Interlocked.Exchange(ref e.OnDisabled, null);
             }
             else if (TapSubs.TryGetValue(key, out var tp) && (tp.Native == 0 || tp.Native == handle))
             {
                 reg = tp;
+                TapSubs.TryRemove(KeyValuePair.Create(key, tp));
                 cb = Interlocked.Exchange(ref tp.OnDisabled, null);
             }
             if (reg is null || cb is null || !reg.Mod.Alive || reg.Mod.Unloading) return;

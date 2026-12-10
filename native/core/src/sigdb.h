@@ -42,6 +42,7 @@ bool check_overlay(const std::filesystem::path& definitions, const std::filesyst
 bool symbol(std::string_view name, uintptr_t* out);  // absolute address (core definitions only)
 bool constant(std::string_view name, int64_t* out);
 bool feature(std::string_view name);
+uint64_t feature_version();  // monotonic version bumped on resolve, set_holds, set_qualifications, hold_at, fragments
 std::vector<std::string> features();       // all defined features
 std::vector<std::string> failed_features();
 // Why a core feature is off (kiln.caps' feature rows): the first symbol of its list that did not resolve, in the list's

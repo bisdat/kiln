@@ -13,6 +13,7 @@
 #include "services/kiln_hooks.h"
 
 extern "C" void kiln_hk_call_frame(void* fn, KilnCallFrame* frame, uint64_t nstack);
+extern "C" void kiln_hk_call_frame0(void* fn, KilnCallFrame* frame);
 
 namespace kiln::hooks::seh {
 
@@ -106,7 +107,8 @@ bool call_gf_tap(KilnGameTapFn fn, KilnRegisters* regs, uintptr_t caller, void* 
 
 bool call_gf_frame(void* fn, KilnCallFrame* frame, uint64_t nstack) {
     __try {
-        kiln_hk_call_frame(fn, frame, nstack);
+        if (nstack == 0) kiln_hk_call_frame0(fn, frame);
+        else kiln_hk_call_frame(fn, frame, nstack);
         return true;
     } __except (t_gf_fault_code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
         return false;

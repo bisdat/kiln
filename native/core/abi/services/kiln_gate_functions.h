@@ -115,6 +115,7 @@ extern "C" {
 #define KILN_GF_ERR_MODE_DENIED 201
 #define KILN_GF_ERR_WRONG_SIDE 202
 #define KILN_GF_ERR_STABILITY_DENIED 203
+#define KILN_GF_ERR_USE_SLOW_CALL 204 /* prepare_call: fake active or live downstream subs; fall back to call/call_ex */
 
 /* Register bitmask covering KilnRegisters (read_mask / write_mask enforcement). */
 #define KILN_GF_REG_XMM0 ((uint64_t)1u << 0)
@@ -166,6 +167,7 @@ extern "C" {
 /* KilnGameFuncSubDesc.flags and KilnGameFuncTapDesc.flags */
 #define KILN_GF_SUB_CHECKED (1u << 0)      /* require checked hook installation */
 #define KILN_GF_SUB_ADVANCED_MOD (1u << 1) /* caller is an external advanced mod (requires stability == ADVANCED) */
+#define KILN_GF_SUB_TYPED_ISOLATED (1u << 2) /* tap only, trusted Kiln owner: direct regs without 408B shadow copy */
 
 /* Optional user-data destructor invoked once the subscription is removed and no invocations remain in flight. */
 typedef void(KILN_CALL* KilnGameFuncDestroyFn)(void* user);
@@ -307,6 +309,19 @@ typedef struct KilnGateFunctionsApi {
      * Any thread, lock-free (no record copy, no lock): RESOLVED or HOOKED means the address is known. */
     uint32_t(KILN_CALL* state)(uint32_t stable_id);
     uint32_t(KILN_CALL* tap_state)(uint32_t stable_id, uint32_t tap_index);
+
+    /* Fast address and direct-call preparation (v1 tail append; check header.size >= offsetof(member) + sizeof(member)):
+     *  - address / tap_address: lock-free live address lookup; returns 0 if unresolved, capability-disabled, or wrong side.
+     *  - prepare_call: validates owner, stable_id, KILN_GF_MODE_CALL, side, stability, thread, and capability. Returns
+     *    KILN_GF_ERR_USE_SLOW_CALL when a fake is active or KILN_GF_CALL_EX_DOWNSTREAM has live downstream subscribers.
+     *    Otherwise writes the direct target (or entry continuation for BYPASS_ALL / empty DOWNSTREAM) to *out_target,
+     *    increments the function's call count, and returns KILN_OK.
+     *  - note_call_fault: records a direct-call fault against stable_id and logs once per target address like call(). */
+    uintptr_t(KILN_CALL* address)(uint32_t stable_id);
+    uintptr_t(KILN_CALL* tap_address)(uint32_t stable_id, uint32_t tap_index);
+    KilnResult(KILN_CALL* prepare_call)(KilnOwner owner, uint32_t stable_id, int32_t below_priority, uint32_t flags,
+                                        uintptr_t* out_target);
+    void(KILN_CALL* note_call_fault)(uint32_t stable_id, uintptr_t target, unsigned long code);
 } KilnGateFunctionsApi;
 
 #ifdef __cplusplus
@@ -357,7 +372,7 @@ KILN_GF_ASSERT(sizeof(KilnGameFuncTapDesc) == 56 && offsetof(KilnGameFuncTapDesc
                offsetof(KilnGameFuncTapDesc, on_disabled) == 48,
                "KilnGameFuncTapDesc v1 (+ on_disabled tail)");
 
-KILN_GF_ASSERT(sizeof(KilnGateFunctionsApi) == 176 && offsetof(KilnGateFunctionsApi, find) == 8 &&
+KILN_GF_ASSERT(sizeof(KilnGateFunctionsApi) == 208 && offsetof(KilnGateFunctionsApi, find) == 8 &&
                offsetof(KilnGateFunctionsApi, find_by_symbol) == 16 && offsetof(KilnGateFunctionsApi, info) == 24 &&
                offsetof(KilnGateFunctionsApi, count) == 32 && offsetof(KilnGateFunctionsApi, at) == 40 &&
                offsetof(KilnGateFunctionsApi, tap_info) == 48 && offsetof(KilnGateFunctionsApi, subscribe) == 56 &&
@@ -370,7 +385,10 @@ KILN_GF_ASSERT(sizeof(KilnGateFunctionsApi) == 176 && offsetof(KilnGateFunctions
                offsetof(KilnGateFunctionsApi, resolve_address) == 136 &&
                offsetof(KilnGateFunctionsApi, report_json) == 144 &&
                offsetof(KilnGateFunctionsApi, call_ex) == 152 && offsetof(KilnGateFunctionsApi, state) == 160 &&
-               offsetof(KilnGateFunctionsApi, tap_state) == 168,
+               offsetof(KilnGateFunctionsApi, tap_state) == 168 && offsetof(KilnGateFunctionsApi, address) == 176 &&
+               offsetof(KilnGateFunctionsApi, tap_address) == 184 &&
+               offsetof(KilnGateFunctionsApi, prepare_call) == 192 &&
+               offsetof(KilnGateFunctionsApi, note_call_fault) == 200,
                "KilnGateFunctionsApi v1");
 
 #undef KILN_GF_ASSERT

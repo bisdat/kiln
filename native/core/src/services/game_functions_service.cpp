@@ -77,6 +77,16 @@ bool env_feature_on(void*, std::string_view capability) {
     return sigdb::feature(capability) && !gates::is_held(capability);
 }
 
+uint64_t env_feature_version(void*) noexcept {
+    return sigdb::feature_version() + gates::version();
+}
+
+DWORD current_tid() noexcept {
+    thread_local DWORD tid = 0;
+    if (tid == 0) tid = GetCurrentThreadId();
+    return tid;
+}
+
 bool env_on_thread(void*, uint32_t thread_kind) {
     switch (thread_kind) {
         case KILN_GF_THREAD_ANY: return true;
@@ -87,7 +97,7 @@ bool env_on_thread(void*, uint32_t thread_kind) {
                    (worldinfo::world(KILN_WORLD_SERVER) == 0 && tick::on_world_thread(KILN_WORLD_CLIENT));
         case KILN_GF_THREAD_CLIENT_MAIN:
             return tick::on_world_thread(KILN_WORLD_CLIENT) || tick::on_world_thread(KILN_WORLD_PREDICTION) ||
-                   (g_main_tid != 0 && GetCurrentThreadId() == g_main_tid);
+                   (g_main_tid != 0 && current_tid() == g_main_tid);
         case KILN_GF_THREAD_RENDER: return true;
         case KILN_GF_THREAD_JOB_WORKER: return true;
         default: return true;
@@ -98,44 +108,90 @@ std::string env_owner_name(void*, KilnOwner owner) {
     return reg::owner_name(owner);
 }
 
-// call() asks both of these on every call with a non-zero owner (service DLLs pass their own), from any thread: each
-// thread keeps its last answer instead of taking the registry's and the loader's global locks per call.
+// call(), call_ex(), and prepare_call() check owner_alive and owner_is_advanced_mod on every call with a non-zero
+// owner from any thread: keep an 8-entry per-thread MRU cache keyed by reg::version() so multi-service worker threads
+// never thrash or take the registry/loader mutexes on the hot path.
 // Alive: a "yes" stays valid while reg::version() is unchanged. owner_revoke bumps it after the owner is gone and before
-// its owner-retiring observers run (on_retiring -> revoke_owner takes the core's mutex), so the check subscribe repeats
-// under that mutex still either sees the revoke or commits before revoke_owner removes the owner's subscriptions.
-// A "no" is never kept: owner_create does not bump the version.
-bool env_owner_alive(void*, KilnOwner owner) {
-    if (owner == 0) return true;
-    struct Last {
-        KilnOwner owner = 0;
-        uint64_t version = 0;
-    };
-    thread_local Last last;
-    const uint64_t version = reg::version();  // read before the lookup: a revoke in between bumps it again
-    if (last.owner == owner && last.version == version) return true;
-    if (!reg::owner_alive(owner)) return false;
-    last = Last{owner, version};
-    return true;
+// its owner-retiring observers run (on_retiring -> revoke_owner takes the core's mutex). A "no" is never cached because
+// owner_create does not bump reg::version().
+// Advanced-mod status is fixed for an owner's lifetime (owner numbers are never reused).
+struct OwnerCacheEntry {
+    KilnOwner owner = 0;
+    uint64_t version = 0;
+    bool advanced = false;
+};
+
+struct OwnerCache {
+    static constexpr size_t kCap = 8;
+    OwnerCacheEntry entries[kCap]{};
+    uint32_t next_evict = 0;
+};
+
+__declspec(noinline) OwnerAccess env_owner_access_miss(OwnerCache& cache, KilnOwner owner, uint64_t version) noexcept {
+    if (!reg::owner_alive(owner)) return {false, false};
+    // If this owner was already seen at an older reg::version(), its advanced_mod flag is still valid.
+    for (size_t i = 0; i < OwnerCache::kCap; ++i) {
+        if (cache.entries[i].owner == owner) {
+            cache.entries[i].version = version;
+            const bool adv = cache.entries[i].advanced;
+            if (i != 0) std::swap(cache.entries[0], cache.entries[i]);
+            return {true, adv};
+        }
+    }
+    bool advanced = true;
+    try {
+        if (kiln::service_owner(owner) || kiln::trusted_plugin_owner(owner)) {
+            advanced = false;
+        } else if (reg::owner_name(owner).starts_with("kiln.")) {
+            advanced = false;
+        }
+    } catch (...) {
+        advanced = true;
+    }
+    size_t slot = cache.next_evict % OwnerCache::kCap;
+    for (size_t i = 0; i < OwnerCache::kCap; ++i) {
+        if (cache.entries[i].owner == 0) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot == cache.next_evict % OwnerCache::kCap) ++cache.next_evict;
+    cache.entries[slot] = OwnerCacheEntry{owner, version, advanced};
+    if (slot != 0) std::swap(cache.entries[0], cache.entries[slot]);
+    return {true, advanced};
 }
 
-// Fixed for an owner's life (owner numbers are never reused): a kiln/services DLL owner and a trusted kiln/plugins
-// owner are marked by the loader before their kiln_plugin_main runs (and so before the DLL can pass its owner), and an
-// owner's name never changes.
-bool env_owner_is_advanced_mod(void*, KilnOwner owner) {
+OwnerAccess env_owner_access(void*, KilnOwner owner) noexcept {
+    if (owner == 0) return {true, false};
+    thread_local OwnerCache cache{};
+    const uint64_t version = reg::version();  // read before lookup: a revoke in between bumps it again
+    if (cache.entries[0].owner == owner && cache.entries[0].version == version) {
+        return {true, cache.entries[0].advanced};
+    }
+    for (size_t i = 1; i < OwnerCache::kCap; ++i) {
+        if (cache.entries[i].owner == owner && cache.entries[i].version == version) {
+            const bool adv = cache.entries[i].advanced;
+            std::swap(cache.entries[0], cache.entries[i]);
+            return {true, adv};
+        }
+    }
+    return env_owner_access_miss(cache, owner, version);
+}
+
+bool env_owner_alive(void* ctx, KilnOwner owner) {
+    return env_owner_access(ctx, owner).alive;
+}
+
+bool env_owner_is_advanced_mod(void* ctx, KilnOwner owner) {
     if (owner == 0) return false;
-    struct Last {
-        KilnOwner owner = 0;
-        bool advanced = false;
-    };
-    thread_local Last last;
-    if (last.owner == owner) return last.advanced;
+    const OwnerAccess acc = env_owner_access(ctx, owner);
+    if (acc.alive) return acc.advanced_mod;
     bool advanced = true;
     if (kiln::service_owner(owner) || kiln::trusted_plugin_owner(owner)) {
         advanced = false;
     } else if (reg::owner_name(owner).starts_with("kiln.")) {
         advanced = false;
     }
-    if (reg::owner_alive(owner)) last = Last{owner, advanced};  // a revoked owner is refused before this matters
     return advanced;
 }
 
@@ -148,24 +204,35 @@ KilnResult env_install_entry_hook(void*, uint32_t func_idx, uintptr_t target, ui
     if (checked) {
         uint32_t unchecked = 0;
         const KilnResult rc = hooks::chain::install_typed(0, target, order, nstack, trampoline, trampoline_user, out,
-                                                          sret_size, &unchecked);
+                                                          sret_size, &unchecked, /*multiplexed=*/true);
         return hooks::chain::checked_install_result(rc, unchecked);
     }
-    return hooks::chain::install_typed(0, target, order, nstack, trampoline, trampoline_user, out, sret_size, nullptr);
+    return hooks::chain::install_typed(0, target, order, nstack, trampoline, trampoline_user, out, sret_size, nullptr,
+                                       /*multiplexed=*/true);
 }
 
 KilnResult env_install_tap_hook(void*, uint32_t func_idx, uint32_t tap_idx, uintptr_t target, bool checked,
                                 KilnMidFn trampoline, void* trampoline_user, KilnHandle* out) {
     if (!hooks::ensure_ready()) return KILN_ERR_UNAVAILABLE;
     hooks::chain::Order order;
-    if (func_idx < functions_schema::kFunctionCount) order = tap_link_order(functions_schema::kFunctions[func_idx], tap_idx);
+    bool gpr_only = false;
+    if (func_idx < functions_schema::kFunctionCount) {
+        const auto& fd = functions_schema::kFunctions[func_idx];
+        order = tap_link_order(fd, tap_idx);
+        if (tap_idx < fd.tap_count) {
+            const auto& td = fd.taps[tap_idx];
+            // Callee-saved XMM registers are xmm6..xmm15 (bits 6..15 of KILN_GF_REG_*).
+            gpr_only = ((td.read_mask | td.write_mask) & 0xFFC0ull) == 0;
+        }
+    }
     if (checked) {
         uint32_t unchecked = 0;
-        const KilnResult rc =
-            hooks::chain::install_mid(0, target, order, trampoline, trampoline_user, out, &unchecked);
+        const KilnResult rc = hooks::chain::install_mid(0, target, order, trampoline, trampoline_user, out, &unchecked,
+                                                        /*multiplexed=*/true, gpr_only);
         return hooks::chain::checked_install_result(rc, unchecked);
     }
-    return hooks::chain::install_mid(0, target, order, trampoline, trampoline_user, out, nullptr);
+    return hooks::chain::install_mid(0, target, order, trampoline, trampoline_user, out, nullptr,
+                                     /*multiplexed=*/true, gpr_only);
 }
 
 // A Kiln service subscribed through `link` (the function's or tap's multiplexer link): the link answers to its name in
@@ -177,7 +244,7 @@ void env_add_link_alias(void*, KilnHandle link, std::string_view owner_name) {
 // Review-Z F1: a "kiln."-named owner counts as Kiln-side (env_owner_is_advanced_mod) but claims an alias only when Kiln
 // made it: an owner from the public KilnApi's owner_create (a plugin's or native mod's, reg::owner_external) never does.
 // Service and trusted plugin owners are the loader's (reg::owner_create), never external.
-bool env_owner_may_alias(void*, KilnOwner owner) { return !reg::owner_external(owner); }
+bool env_owner_may_alias(void*, KilnOwner owner) { return owner == 0 || !reg::owner_external(owner); }
 
 KilnResult env_call_original_frame(void*, KilnCallFrame* frame) {
     return hooks::chain::call_original_frame(frame);
@@ -185,6 +252,14 @@ KilnResult env_call_original_frame(void*, KilnCallFrame* frame) {
 
 uintptr_t env_caller_of(void*, KilnHandle link) {
     return hooks::chain::caller_of(link);
+}
+
+uint32_t env_link_slot(void*, KilnHandle link) {
+    return hooks::chain::target_slot_of(link);
+}
+
+uintptr_t env_caller_at_slot(void*, uint32_t slot) {
+    return hooks::chain::caller_at_slot(slot);
 }
 
 uintptr_t env_exchange_caller(void*, KilnHandle link, uintptr_t caller) {
@@ -203,21 +278,31 @@ size_t env_patch_len(void*, uintptr_t addr) {
 
 // A direct call into the game that faulted comes back as KILN_GF_ERR_FAULTED, which carries no code: the first fault per
 // function address is logged here with it (a caller's own diagnostic line points at this one).
+void log_call_fault_once(uintptr_t target, unsigned long code) noexcept {
+    try {
+        static std::mutex mu;
+        static std::vector<uintptr_t> logged;
+        {
+            std::lock_guard lock(mu);
+            if (std::find(logged.begin(), logged.end(), target) != logged.end() || logged.size() >= 256) return;
+            logged.push_back(target);
+        }
+        const ImageInfo& img = image();
+        const bool in_game = target >= img.base && target - img.base < img.size;
+        KLOG_W("game_functions: a call into the game at %s0x%llx faulted (0x%08lx); the caller got KILN_GF_ERR_FAULTED "
+               "(logged once per function)",
+               in_game ? "rva " : "", static_cast<unsigned long long>(in_game ? rva_of(target) : target), code);
+    } catch (...) {
+    }
+}
+
+void env_log_call_fault(void*, uintptr_t target, unsigned long code) {
+    log_call_fault_once(target, code);
+}
+
 bool env_call_with_frame(void*, uintptr_t target, KilnCallFrame* frame, uint32_t nstack) {
     if (hooks::seh::call_gf_frame(reinterpret_cast<void*>(target), frame, nstack)) return true;
-    const unsigned long code = hooks::seh::last_gf_fault_code();
-    static std::mutex mu;
-    static std::vector<uintptr_t> logged;
-    {
-        std::lock_guard lock(mu);
-        if (std::find(logged.begin(), logged.end(), target) != logged.end() || logged.size() >= 256) return false;
-        logged.push_back(target);
-    }
-    const ImageInfo& img = image();
-    const bool in_game = target >= img.base && target - img.base < img.size;
-    KLOG_W("game_functions: a call into the game at %s0x%llx faulted (0x%08lx); the caller got KILN_GF_ERR_FAULTED "
-           "(logged once per function)", in_game ? "rva " : "", static_cast<unsigned long long>(in_game ? rva_of(target) : target),
-           code);
+    log_call_fault_once(target, hooks::seh::last_gf_fault_code());
     return false;
 }
 
@@ -367,9 +452,10 @@ uint32_t KILN_CALL t_revoke_owner(KilnOwner o) {
     if (!g_core) return 0u;
     GF_GUARD("revoke_owner", uint32_t{0}, return g_core->revoke_owner(o););
 }
+// Hot noexcept entry point: avoids /EHa try/catch frame setup per call.
 KilnResult KILN_CALL t_call(KilnOwner o, uint32_t sid, KilnCallFrame* f) {
     if (!g_core) return KILN_ERR_UNAVAILABLE;
-    GF_GUARD("call", static_cast<KilnResult>(KILN_ERR_INTERNAL), return g_core->call(o, sid, f););
+    return g_core->call(o, sid, f);
 }
 // Not GF_GUARD: under /EHa its catch (...) also catches structured exceptions, and a fault inside the rest of the chain
 // or the real function (the override called its original) is not the override's: it must travel on to the game's own
@@ -408,8 +494,7 @@ KilnResult KILN_CALL t_report_json(char* buf, size_t cap, size_t* out_len) {
 }
 KilnResult KILN_CALL t_call_ex(KilnOwner o, uint32_t sid, KilnCallFrame* f, int32_t below_priority, uint32_t flags) {
     if (!g_core) return KILN_ERR_UNAVAILABLE;
-    GF_GUARD("call_ex", static_cast<KilnResult>(KILN_ERR_INTERNAL),
-             return g_core->call_ex(o, sid, f, below_priority, flags););
+    return g_core->call_ex(o, sid, f, below_priority, flags);
 }
 // Lock-free and noexcept (the generated is_resolved() asks on every call): no GF_GUARD needed.
 uint32_t KILN_CALL t_state(uint32_t sid) {
@@ -417,6 +502,20 @@ uint32_t KILN_CALL t_state(uint32_t sid) {
 }
 uint32_t KILN_CALL t_tap_state(uint32_t sid, uint32_t ti) {
     return g_core ? g_core->tap_state(sid, ti) : KILN_GF_STATE_UNRESOLVED;
+}
+uintptr_t KILN_CALL t_address(uint32_t sid) {
+    return g_core ? g_core->address(sid) : 0u;
+}
+uintptr_t KILN_CALL t_tap_address(uint32_t sid, uint32_t ti) {
+    return g_core ? g_core->tap_address(sid, ti) : 0u;
+}
+KilnResult KILN_CALL t_prepare_call(KilnOwner o, uint32_t sid, int32_t below_priority, uint32_t flags,
+                                    uintptr_t* out_target) {
+    if (!g_core) return KILN_ERR_UNAVAILABLE;
+    return g_core->prepare_call(o, sid, below_priority, flags, out_target);
+}
+void KILN_CALL t_note_call_fault(uint32_t sid, uintptr_t target, unsigned long code) {
+    if (g_core) g_core->note_call_fault(sid, target, code);
 }
 
 const KilnGateFunctionsApi kTable = {
@@ -442,6 +541,10 @@ const KilnGateFunctionsApi kTable = {
     &t_call_ex,
     &t_state,
     &t_tap_state,
+    &t_address,
+    &t_tap_address,
+    &t_prepare_call,
+    &t_note_call_fault,
 };
 
 bool init() {
@@ -453,20 +556,26 @@ bool init() {
     env.image_size = image().size;
     env.resolve_symbol = &env_resolve_symbol;
     env.feature_on = &env_feature_on;
+    env.feature_version = &env_feature_version;
     env.on_thread = &env_on_thread;
+    env.checked_thread_mask = (1u << KILN_GF_THREAD_SERVER_TICK) | (1u << KILN_GF_THREAD_CLIENT_MAIN);
     env.owner_name = &env_owner_name;
     env.owner_alive = &env_owner_alive;
     env.owner_is_advanced_mod = &env_owner_is_advanced_mod;
+    env.owner_access = &env_owner_access;
     env.install_entry_hook = &env_install_entry_hook;
     env.install_tap_hook = &env_install_tap_hook;
     env.add_link_alias = &env_add_link_alias;
     env.owner_may_alias = &env_owner_may_alias;
     env.call_original_frame = &env_call_original_frame;
     env.caller_of = &env_caller_of;
+    env.link_slot = &env_link_slot;
+    env.caller_at_slot = &env_caller_at_slot;
     env.exchange_caller = &env_exchange_caller;
     env.entry_continuation = &env_entry_continuation;
     env.patch_len = &env_patch_len;
     env.call_with_frame = &env_call_with_frame;
+    env.log_call_fault = &env_log_call_fault;
     env.guarded_invoke_sub = &env_guarded_invoke_sub;
     env.guarded_invoke_tap = &env_guarded_invoke_tap;
     env.subscriber_account = &env_subscriber_account;

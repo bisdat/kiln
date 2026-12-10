@@ -934,12 +934,22 @@ bool lifecycle() { return g_lifecycle && !g_faulted.load(); }
 
 bool typed_install_pre() { return !g_faulted.load() && g_typed_pre != 0; }
 
-bool on_tick_thread() { return !g_faulted.load() && g_thread.load(std::memory_order_relaxed) == GetCurrentThreadId(); }
+namespace {
+inline DWORD current_tid() noexcept {
+    static thread_local DWORD tid = 0;
+    if (tid == 0) tid = GetCurrentThreadId();
+    return tid;
+}
+}  // namespace
+
+bool on_tick_thread() {
+    return g_thread.load(std::memory_order_relaxed) == current_tid() && !g_faulted.load(std::memory_order_relaxed);
+}
 
 bool on_world_thread(uint32_t kind) {
-    if (g_faulted.load()) return false;
     if (kind == KILN_WORLD_SERVER) return on_tick_thread();
-    return kind < KILN_WORLD_KINDS && g_kind_thread[kind].load(std::memory_order_relaxed) == GetCurrentThreadId();
+    return kind < KILN_WORLD_KINDS && g_kind_thread[kind].load(std::memory_order_relaxed) == current_tid() &&
+           !g_faulted.load(std::memory_order_relaxed);
 }
 
 KilnResult last(KilnTickInfo* out) {

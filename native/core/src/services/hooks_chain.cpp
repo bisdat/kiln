@@ -75,6 +75,7 @@ using json = nlohmann::ordered_json;
 
 constexpr uint32_t kFrameMagic = 0x4B484B31;  // "KHK1"
 constexpr uint32_t kTypedMagic = 0x4B485431;  // "KHT1"
+constexpr uint32_t kTypedLiteMagic = 0x4B485432;  // "KHT2"
 constexpr size_t kCodeCap = 4u << 20, kDataCap = 2u << 20, kCommitStep = 64u << 10;
 constexpr size_t kFootprint = 16;  // bytes of the target compared/recorded for foreign detection
 
@@ -110,6 +111,8 @@ struct Link {
     void* user = nullptr;
     uint32_t sret_size = 0;                  // immutable across this link incarnation
     uint32_t arg_count = 0;                  // typed: the stack arguments forwarded (positions beyond the fourth)
+    bool multiplexed = false;                // gameFunctions mux link: subscribers time themselves (handler_time == null)
+    bool gpr_only = false;                   // mid link with zero xmm6..xmm15 read/write mask: uses kiln_hk_mid_gpr
     uint8_t* entry = nullptr;                // what the previous link / head cell jumps to
     uint8_t* cont = nullptr;                 // continuation stub (raw, structured, v1); null for mid
     std::atomic<uintptr_t>* next = nullptr;  // cell: entry of the following live link, or the trampoline
@@ -179,6 +182,7 @@ struct State {
     std::atomic<uintptr_t>* cell_slow = nullptr;
     std::atomic<uintptr_t>* cell_structured = nullptr;
     std::atomic<uintptr_t>* cell_mid = nullptr;
+    std::atomic<uintptr_t>* cell_mid_gpr = nullptr;
     std::atomic<uintptr_t>* cell_typed = nullptr;
 
     std::mutex mutex;
@@ -1289,7 +1293,7 @@ bool entry_allowed(Kind kind, KilnOwner owner, uintptr_t addr, const Order& orde
 
 KilnResult install(Kind kind, KilnOwner owner, uintptr_t addr, const Order& order, void* fn, void* user,
                    uint32_t arg_count, void** original, KilnHandle* out, uint32_t* unchecked = nullptr,
-                   uint32_t sret_size = 0) {
+                   uint32_t sret_size = 0, bool multiplexed = false, bool gpr_only = false) {
     State& s = S();
     entry_refusal_text().clear();
     if (!fn || !addr) return KILN_ERR_INVALID_ARGUMENT;
@@ -1317,8 +1321,8 @@ KilnResult install(Kind kind, KilnOwner owner, uintptr_t addr, const Order& orde
         label = sym.empty() ? owner_name + "@" + t->where.short_text : sym;
     }
     auto same = [&](const Link* x) {
-        return x->kind == kind && x->fn == fn && x->user == user && x->arg_count == arg_count && x->sret_size == sret_size && x->owner == owner &&
-               x->label == label;
+        return x->kind == kind && x->fn == fn && x->user == user && x->arg_count == arg_count && x->sret_size == sret_size &&
+               x->multiplexed == multiplexed && x->gpr_only == gpr_only && x->owner == owner && x->label == label;
     };
     Link* replaced = nullptr;
     if (kind == Kind::Raw)
@@ -1363,7 +1367,9 @@ KilnResult install(Kind kind, KilnOwner owner, uintptr_t addr, const Order& orde
         made->user = user;
         made->arg_count = arg_count;
         made->sret_size = sret_size;
-        if (kind != Kind::Raw) {
+        made->multiplexed = multiplexed;
+        made->gpr_only = gpr_only;
+        if (kind != Kind::Raw && !multiplexed) {
             auto& account = t->handler_accounts[owner];
             if (!account) {
                 auto next = std::make_unique<HandlerAccount>();
@@ -1403,7 +1409,7 @@ KilnResult install(Kind kind, KilnOwner owner, uintptr_t addr, const Order& orde
             made->entry = stub;
             e.push_cell(made->next);  // ctx.rip: the continuation
             e.push_cell(&cells[1]);   // the Link* (kiln_hk_mid moves it out; the slot becomes ctx.trampoline_rsp)
-            e.jmp_cell(s.cell_mid);
+            e.jmp_cell(gpr_only ? s.cell_mid_gpr : s.cell_mid);
         } else {  // structured, v1, typed
             made->entry = stub;  // adapter
             e.b(0x49), e.b(0xBB), e.q(reinterpret_cast<uint64_t>(made.get()));  // mov r11, Link
@@ -1524,8 +1530,9 @@ bool init(const Env& env) {
     s.cell_slow = alloc_cells(1, reinterpret_cast<uintptr_t>(&kiln_hk_slow));
     s.cell_structured = alloc_cells(1, reinterpret_cast<uintptr_t>(&kiln_hk_structured));
     s.cell_mid = alloc_cells(1, reinterpret_cast<uintptr_t>(&kiln_hk_mid));
+    s.cell_mid_gpr = alloc_cells(1, reinterpret_cast<uintptr_t>(&kiln_hk_mid_gpr));
     s.cell_typed = alloc_cells(1, reinterpret_cast<uintptr_t>(&kiln_hk_typed));
-    if (!s.cell_slow || !s.cell_structured || !s.cell_mid || !s.cell_typed) return false;
+    if (!s.cell_slow || !s.cell_structured || !s.cell_mid || !s.cell_mid_gpr || !s.cell_typed) return false;
     s.handler_ms_per_tick = calibrate_handler_ticks();
     s.ready = true;
     return true;
@@ -1545,6 +1552,9 @@ timing::Counter* subscriber_account(KilnHandle link, std::string_view owner_name
     if (l->h() != link || !l->target) return nullptr;
     Target* t = l->target;
     const std::string key(owner_name);
+    if (key == "kiln") {
+        if (const auto hit = t->handler_accounts.find(0); hit != t->handler_accounts.end()) return &hit->second->counter;
+    }
     if (const auto it = t->subscriber_accounts.find(key); it != t->subscriber_accounts.end()) return &it->second->counter;
     // Full (an owner name per subscription, never freed): the subscriber's time stays with the link. Its own cap, so the
     // links' accounts (install's fresh links) always have their room in the table.
@@ -1630,17 +1640,18 @@ KilnResult install_v1(KilnOwner owner, uintptr_t target, int32_t priority, KilnD
     return install(Kind::V1, owner, target, o, reinterpret_cast<void*>(fn), user, 4, nullptr, out);
 }
 KilnResult install_mid(KilnOwner owner, uintptr_t target, const Order& order, KilnMidFn fn, void* user,
-                       KilnHandle* out, uint32_t* unchecked) {
+                       KilnHandle* out, uint32_t* unchecked, bool multiplexed, bool gpr_only) {
     if (unchecked) *unchecked = 0;
-    return install(Kind::Mid, owner, target, order, reinterpret_cast<void*>(fn), user, 0, nullptr, out, unchecked);
+    return install(Kind::Mid, owner, target, order, reinterpret_cast<void*>(fn), user, 0, nullptr, out, unchecked, 0,
+                   multiplexed, gpr_only);
 }
 
 KilnResult install_typed(KilnOwner owner, uintptr_t target, const Order& order, uint32_t nstack, KilnTypedFn fn,
-                         void* user, KilnHandle* out, uint32_t sret_size, uint32_t* unchecked) {
+                         void* user, KilnHandle* out, uint32_t sret_size, uint32_t* unchecked, bool multiplexed) {
     if (unchecked) *unchecked = 0;
     if (nstack + 4 > KILN_SIG_MAX_ARGS) return KILN_ERR_INVALID_ARGUMENT;
     return install(Kind::Typed, owner, target, order, reinterpret_cast<void*>(fn), user, nstack, nullptr, out, unchecked,
-                   sret_size);
+                   sret_size, multiplexed);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1709,7 +1720,7 @@ extern "C" uintptr_t kiln_hk_structured_dispatch(const uintptr_t* regs, const ui
         c.hook = link->h();
         for (int i = 0; i < 4; ++i) c.args[i] = f.args[i];
         c.reserved = &f;
-        HandlerTimer timer(*link->handler_time);
+        HandlerTimer timer(link->handler_time);
         ok = kiln::hooks::seh::call_detour(reinterpret_cast<KilnDetourFn>(link->fn), &c, link->user, &ret, &code,
                                            &f.in_original);
     } else {
@@ -1720,7 +1731,7 @@ extern "C" uintptr_t kiln_hk_structured_dispatch(const uintptr_t* regs, const ui
         for (int i = 0; i < 12; ++i) c.args[i] = f.args[i];
         c.caller = f.caller;
         c.reserved = &f;
-        HandlerTimer timer(*link->handler_time);
+        HandlerTimer timer(link->handler_time);
         ok = kiln::hooks::seh::call_detour2(reinterpret_cast<KilnDetourFn2>(link->fn), &c, link->user, &ret, &code,
                                             &f.in_original);
     }
@@ -1741,29 +1752,108 @@ extern "C" uintptr_t kiln_hk_structured_dispatch(const uintptr_t* regs, const ui
 namespace kiln::hooks::chain {
 namespace {
 
-struct TypedState : TypedResult {
-    uint32_t magic = kTypedMagic;
+struct TypedHeader {
+    uint32_t magic = 0;
+};
+
+// Zero-sret fast state: trivially destructible (no std::vector, no 64B inline sret buffer, no EH unwind pad).
+struct TypedStateLite : TypedHeader {
+    bool called = false;
+    volatile bool in_original = false;
+    Link* link = nullptr;
+    uint64_t rax = 0;
+    uint8_t xmm0[16]{};
+    TypedStateLite() noexcept { magic = kTypedLiteMagic; }
+};
+static_assert(std::is_trivially_destructible_v<TypedStateLite>);
+
+struct TypedState : TypedHeader, TypedResult {
     Link* link = nullptr;
     volatile bool in_original = false;
-
+    TypedState() { magic = kTypedMagic; }
 };
+
+void call_typed_cont(const Link* link, KilnCallFrame* frame) {
+    if (link->arg_count == 0) kiln_hk_call_frame0(link->cont, frame);
+    else kiln_hk_call_frame(link->cont, frame, link->arg_count);
+}
 
 void typed_rest(KilnCallFrame* frame, TypedState* st) {
     HandlerPause pause;
     st->original(*frame, [&] {
         InOrigGuard orig(st->in_original);
-        kiln_hk_call_frame(st->link->cont, frame, st->link->arg_count);
+        call_typed_cont(st->link, frame);
     });
+}
+
+void typed_rest_lite(KilnCallFrame* frame, TypedStateLite* st) {
+    HandlerPause pause;
+    st->called = true;
+    {
+        InOrigGuard orig(st->in_original);
+        call_typed_cont(st->link, frame);
+    }
+    st->rax = frame->rax;
+    std::memcpy(st->xmm0, frame->xmm0r, 16);
+}
+
+__declspec(noinline) void typed_dispatch_lite(KilnCallFrame* frame, Link* link) {
+    if (!link->live.load(std::memory_order_acquire)) {  // revoked or disabled: just forward
+        HandlerPause pause;
+        call_typed_cont(link, frame);
+        return;
+    }
+    if (Block* b = current_block())
+        b->detour_calls.store(b->detour_calls.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+    TypedStateLite st;
+    st.link = link;
+    frame->slot = link->h();
+    frame->reserved = reinterpret_cast<uint64_t>(&st);
+    uintptr_t verdict = KILN_TYPED_CONTINUE;
+    unsigned long code = 0;
+    bool ok;
+    {
+        HandlerTimer timer(link->handler_time);
+        ok = kiln::hooks::seh::call_typed(reinterpret_cast<KilnTypedFn>(link->fn), frame, link->user, &verdict,
+                                         &code, &st.in_original);
+    }
+    frame->reserved = 0;
+    if (!ok) {
+        link->live.store(false, std::memory_order_release);
+        link->target->dirty.store(true, std::memory_order_release);
+        kiln::hooks::code::registry().note_chain_fault();
+        KLOG_E("hooks: typed link \"%s\" (handle %llu, owner %s) faulted (0x%08lx) and was disabled",
+               link->label.c_str(), static_cast<unsigned long long>(link->h()), link->owner_name.c_str(), code);
+        if (S().env.changed) S().env.changed();
+        if (st.called) {
+            frame->rax = st.rax;
+            std::memcpy(frame->xmm0r, st.xmm0, 16);
+            return;
+        }
+        verdict = KILN_TYPED_CONTINUE;
+    }
+    if (!st.called && verdict != KILN_TYPED_SKIP) {
+        HandlerPause pause;
+        call_typed_cont(link, frame);
+    }
 }
 
 }  // namespace
 
 KilnResult call_original_frame(KilnCallFrame* frame) {
     if (!frame || !frame->reserved) return KILN_ERR_INVALID_ARGUMENT;
-    auto* st = reinterpret_cast<TypedState*>(frame->reserved);
-    if (st->magic != kTypedMagic) return KILN_ERR_INVALID_ARGUMENT;
-    if (!st->called) typed_rest(frame, st);
-    return KILN_OK;
+    auto* hdr = reinterpret_cast<TypedHeader*>(frame->reserved);
+    if (hdr->magic == kTypedLiteMagic) {
+        auto* st = static_cast<TypedStateLite*>(hdr);
+        if (!st->called) typed_rest_lite(frame, st);
+        return KILN_OK;
+    }
+    if (hdr->magic == kTypedMagic) {
+        auto* st = static_cast<TypedState*>(hdr);
+        if (!st->called) typed_rest(frame, st);
+        return KILN_OK;
+    }
+    return KILN_ERR_INVALID_ARGUMENT;
 }
 
 }  // namespace kiln::hooks::chain
@@ -1771,6 +1861,10 @@ KilnResult call_original_frame(KilnCallFrame* frame) {
 extern "C" void kiln_hk_typed_dispatch(KilnCallFrame* frame, void* lp) {
     using namespace kiln::hooks::chain;
     auto* link = static_cast<Link*>(lp);
+    if (link->sret_size == 0) {
+        typed_dispatch_lite(frame, link);
+        return;
+    }
     TypedState st;
     st.link = link;
     try {
@@ -1792,7 +1886,7 @@ extern "C" void kiln_hk_typed_dispatch(KilnCallFrame* frame, void* lp) {
     unsigned long code = 0;
     bool ok;
     {
-        HandlerTimer timer(*link->handler_time);
+        HandlerTimer timer(link->handler_time);
         ok = kiln::hooks::seh::call_typed(reinterpret_cast<KilnTypedFn>(link->fn), frame, link->user, &verdict,
                                          &code, &st.in_original);
     }
@@ -1823,7 +1917,7 @@ extern "C" void kiln_hk_mid_dispatch(void* ctx, void* lp) {
     unsigned long code = 0;
     bool ok;
     {
-        HandlerTimer timer(*link->handler_time);
+        HandlerTimer timer(link->handler_time);
         ok = kiln::hooks::seh::call_mid(reinterpret_cast<KilnMidFn>(link->fn), regs, link->user, &code);
     }
     if (!ok) {
@@ -1859,6 +1953,17 @@ uintptr_t caller_of(KilnHandle h) {
     if (!l) return 0;
     Block* b = current_block();
     return b ? b->caller[l->slot] : 0;
+}
+
+uint32_t target_slot_of(KilnHandle link) {
+    Link* l = lookup(link);
+    return l ? l->slot : UINT32_MAX;
+}
+
+uintptr_t caller_at_slot(uint32_t slot) {
+    if (slot >= kMaxTargets) return 0;
+    Block* b = current_block();
+    return b ? b->caller[slot] : 0;
 }
 
 uintptr_t exchange_caller(KilnHandle h, uintptr_t caller) {

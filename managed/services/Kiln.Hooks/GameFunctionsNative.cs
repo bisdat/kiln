@@ -26,6 +26,7 @@ internal static unsafe class GameFunctionsNative
     public const int ErrModeDenied = 201;
     public const int ErrWrongSide = 202;
     public const int ErrStabilityDenied = 203;
+    public const int ErrUseSlowCall = 204;
 
     // KilnGameFuncCall.flags
     public const uint CallCancelled = 1u << 0;
@@ -40,6 +41,7 @@ internal static unsafe class GameFunctionsNative
     // KilnGameFuncSubDesc.flags and KilnGameFuncTapDesc.flags
     public const uint SubChecked = 1u << 0;
     public const uint SubAdvancedMod = 1u << 1;
+    public const uint SubTypedIsolated = 1u << 2;
 
     /// <summary>UTF-8 string slice matching KilnStr (16 bytes on x64).</summary>
     [StructLayout(LayoutKind.Sequential)]
@@ -151,8 +153,10 @@ internal static unsafe class GameFunctionsNative
 
     /// <summary>The table's size up to call_ex: the least this binding uses (state/tap_state are read only beyond it).</summary>
     public const uint TableV1Size = 160;
+    /// <summary>The table's size up to tap_state (before address/prepare_call).</summary>
+    public const uint TableV1StateSize = 176;
 
-    /// <summary>The kiln.gate.functions v1 service table; mirrors KilnGateFunctionsApi (176 bytes; 160 before state).</summary>
+    /// <summary>The kiln.gate.functions v1 service table; mirrors KilnGateFunctionsApi (208 bytes; 176 before address, 160 before state).</summary>
     [StructLayout(LayoutKind.Sequential)]
     public struct Table
     {
@@ -178,6 +182,10 @@ internal static unsafe class GameFunctionsNative
         public delegate* unmanaged[Cdecl]<ulong, uint, HooksNative.CallFrame*, int, uint, int> CallEx;
         public delegate* unmanaged[Cdecl]<uint, uint> State;
         public delegate* unmanaged[Cdecl]<uint, uint, uint> TapState;
+        public delegate* unmanaged[Cdecl]<uint, nuint> Address;
+        public delegate* unmanaged[Cdecl]<uint, uint, nuint> TapAddress;
+        public delegate* unmanaged[Cdecl]<ulong, uint, int, uint, nuint*, int> PrepareCall;
+        public delegate* unmanaged[Cdecl]<uint, nuint, uint, void> NoteCallFault;
     }
 
     private static nint _table;
@@ -202,7 +210,7 @@ internal static unsafe class GameFunctionsNative
     public static bool Available => T != null;
 
     /// <summary>The table carries the lock-free <c>state</c> / <c>tap_state</c> (a core from before them does not).</summary>
-    public static bool HasState(Table* t) => t != null && t->Header.Size >= (uint)sizeof(Table) && t->State != null;
+    public static bool HasState(Table* t) => t != null && t->Header.Size >= TableV1StateSize && t->State != null;
 
     /// <summary>KILN_GF_STATE_* of a function: lock-free <c>state</c> when the core has it, else from <c>info</c>.
     /// 0 (unresolved) for an unknown id or no service.</summary>
@@ -358,6 +366,7 @@ internal static unsafe class GameFunctionsNative
         ErrModeDenied => "mode denied by function declaration",
         ErrWrongSide => "function is not available on this process side",
         ErrStabilityDenied => "stability denied (only advanced functions can be hooked by mods)",
+        ErrUseSlowCall => "use slow call path",
         _ => $"error {rc}",
     };
 }

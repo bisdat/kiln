@@ -30,11 +30,13 @@ KILN_GF_TEST_ASSERT(KILN_GF_STATE_UNRESOLVED == 0u && KILN_GF_STATE_RESOLVED == 
                     KILN_GF_STATE_HOOKED == 2u && KILN_GF_STATE_FAULTED == 3u &&
                     KILN_GF_STATE_UNAVAILABLE == 4u, "state");
 KILN_GF_TEST_ASSERT(KILN_GF_ERR_FAULTED == 200 && KILN_GF_ERR_MODE_DENIED == 201 &&
-                    KILN_GF_ERR_WRONG_SIDE == 202 && KILN_GF_ERR_STABILITY_DENIED == 203, "errors");
+                    KILN_GF_ERR_WRONG_SIDE == 202 && KILN_GF_ERR_STABILITY_DENIED == 203 &&
+                    KILN_GF_ERR_USE_SLOW_CALL == 204, "errors");
 KILN_GF_TEST_ASSERT(KILN_GF_CALL_CANCELLED == 1u && KILN_GF_CALL_OVERRIDDEN == 2u &&
                     KILN_GF_CALL_ORIG_CALLED == 4u && KILN_GF_CALL_UNWINDING == 8u, "call flags");
 KILN_GF_TEST_ASSERT(KILN_GF_CALL_EX_BYPASS_ALL == 1u && KILN_GF_CALL_EX_DOWNSTREAM == 2u, "call_ex flags");
-KILN_GF_TEST_ASSERT(KILN_GF_SUB_CHECKED == 1u && KILN_GF_SUB_ADVANCED_MOD == 2u, "sub flags");
+KILN_GF_TEST_ASSERT(KILN_GF_SUB_CHECKED == 1u && KILN_GF_SUB_ADVANCED_MOD == 2u &&
+                    KILN_GF_SUB_TYPED_ISOLATED == 4u, "sub flags");
 
 /* Register bitmasks */
 KILN_GF_TEST_ASSERT(KILN_GF_REG_XMM0 == ((uint64_t)1u << 0) && KILN_GF_REG_XMM15 == ((uint64_t)1u << 15), "xmm masks");
@@ -104,7 +106,7 @@ KILN_GF_TEST_ASSERT(offsetof(KilnGameFuncTapDesc, size) == 0 && offsetof(KilnGam
                     "KilnGameFuncTapDesc offsets");
 
 /* KilnGateFunctionsApi */
-KILN_GF_TEST_ASSERT(sizeof(KilnGateFunctionsApi) == 176 && KILN_GF_TEST_ALIGNOF(KilnGateFunctionsApi) == 8,
+KILN_GF_TEST_ASSERT(sizeof(KilnGateFunctionsApi) == 208 && KILN_GF_TEST_ALIGNOF(KilnGateFunctionsApi) == 8,
                     "KilnGateFunctionsApi");
 KILN_GF_TEST_ASSERT(offsetof(KilnGateFunctionsApi, header) == 0 &&
                     offsetof(KilnGateFunctionsApi, find) == 8 &&
@@ -127,5 +129,9 @@ KILN_GF_TEST_ASSERT(offsetof(KilnGateFunctionsApi, header) == 0 &&
                     offsetof(KilnGateFunctionsApi, report_json) == 144 &&
                     offsetof(KilnGateFunctionsApi, call_ex) == 152 &&
                     offsetof(KilnGateFunctionsApi, state) == 160 &&
-                    offsetof(KilnGateFunctionsApi, tap_state) == 168,
+                    offsetof(KilnGateFunctionsApi, tap_state) == 168 &&
+                    offsetof(KilnGateFunctionsApi, address) == 176 &&
+                    offsetof(KilnGateFunctionsApi, tap_address) == 184 &&
+                    offsetof(KilnGateFunctionsApi, prepare_call) == 192 &&
+                    offsetof(KilnGateFunctionsApi, note_call_fault) == 200,
                     "KilnGateFunctionsApi offsets");

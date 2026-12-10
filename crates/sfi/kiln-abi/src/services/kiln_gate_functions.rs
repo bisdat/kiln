@@ -19,6 +19,7 @@ pub const KILN_GF_CALL_UNWINDING: u32 = 8;
 pub const KILN_GF_ERR_FAULTED: i32 = 200;
 pub const KILN_GF_ERR_MODE_DENIED: i32 = 201;
 pub const KILN_GF_ERR_STABILITY_DENIED: i32 = 203;
+pub const KILN_GF_ERR_USE_SLOW_CALL: i32 = 204;
 pub const KILN_GF_ERR_WRONG_SIDE: i32 = 202;
 pub const KILN_GF_MODE_AFTER: u32 = 8;
 pub const KILN_GF_MODE_BEFORE: u32 = 4;
@@ -78,6 +79,7 @@ pub const KILN_GF_STATE_UNAVAILABLE: u32 = 4;
 pub const KILN_GF_STATE_UNRESOLVED: u32 = 0;
 pub const KILN_GF_SUB_ADVANCED_MOD: u32 = 2;
 pub const KILN_GF_SUB_CHECKED: u32 = 1;
+pub const KILN_GF_SUB_TYPED_ISOLATED: u32 = 4;
 pub const KILN_GF_TAP_MODIFY: u32 = 2;
 pub const KILN_GF_TAP_OBSERVE: u32 = 1;
 pub const KILN_GF_THREAD_ANY: u32 = 0;
@@ -195,4 +197,8 @@ pub struct KilnGateFunctionsApi {
     pub call_ex: Option<unsafe extern "C" fn(KilnOwner, u32, *mut KilnCallFrame, i32, u32) -> KilnResult>,
     pub state: Option<unsafe extern "C" fn(u32) -> u32>,
     pub tap_state: Option<unsafe extern "C" fn(u32, u32) -> u32>,
+    pub address: Option<unsafe extern "C" fn(u32) -> usize>,
+    pub tap_address: Option<unsafe extern "C" fn(u32, u32) -> usize>,
+    pub prepare_call: Option<unsafe extern "C" fn(KilnOwner, u32, i32, u32, *mut usize) -> KilnResult>,
+    pub note_call_fault: Option<unsafe extern "C" fn(u32, usize, u32)>,
 }

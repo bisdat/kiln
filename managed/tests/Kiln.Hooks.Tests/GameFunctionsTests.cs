@@ -776,12 +776,18 @@ public sealed unsafe class GameFunctionsTests : IDisposable
         Assert.Equal(24, (int)Marshal.OffsetOf<GameFunctionsNative.TapDescRaw>(nameof(GameFunctionsNative.TapDescRaw.Label)));
         Assert.Equal(40, (int)Marshal.OffsetOf<GameFunctionsNative.TapDescRaw>(nameof(GameFunctionsNative.TapDescRaw.DestroyUser)));
 
-        Assert.Equal(176, sizeof(GameFunctionsNative.Table));
+        Assert.Equal(208, sizeof(GameFunctionsNative.Table));
         Assert.Equal(8, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.Find)));
         Assert.Equal(56, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.Subscribe)));
         Assert.Equal(88, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.Call)));
         Assert.Equal(144, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.ReportJson)));
         Assert.Equal(152, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.CallEx)));
+        Assert.Equal(176, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.Address)));
+        Assert.Equal(184, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.TapAddress)));
+        Assert.Equal(192, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.PrepareCall)));
+        Assert.Equal(200, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.NoteCallFault)));
+        Assert.Equal(204, GameFunctionsNative.ErrUseSlowCall);
+        Assert.Equal(4u, GameFunctionsNative.SubTypedIsolated);
     }
 
     [Fact]
@@ -1738,10 +1744,15 @@ public sealed unsafe class GameFunctionsTests : IDisposable
 
             // A native fault in the Before switches off the mod's whole group on the function (Before, After, tap, the
             // plain Observe); each that gave a callback gets it once, as the mod; a throwing one is caught.
+            // DisabledDispatch must also drop every disabled cookie from EntrySubs/TapSubs so delegates do not leak.
+            var entryBefore = GameFunctions.EntrySubCount;
+            var tapBefore = GameFunctions.TapSubCount;
             Assert.Equal(4, FakeGameFunctions.DisableFaulted(rB.Handle!.Native));
             Assert.Equal(["before", "after"], calls);
             Assert.Same(mod, seen);
             Assert.Equal(0, FakeGameFunctions.ActiveSubCount("combat.disHit"));
+            Assert.Equal(entryBefore - 3, GameFunctions.EntrySubCount);
+            Assert.Equal(tapBefore - 1, GameFunctions.TapSubCount);
             rB.Handle.Remove();
             rA.Handle!.Remove();
             rT.Handle!.Remove();
@@ -1783,8 +1794,24 @@ public sealed unsafe class GameFunctionsTests : IDisposable
         Assert.False(GameFunctions.IsResolved("combat.offHit"));
         Assert.False(GameFunctions.IsResolved("combat.noSuchHit"));
 
-        // A core from before state(): a 160-byte table answers the same through info().
+        // A 176-byte table (pre-address tail) still reports HasState == true.
         var t = GameFunctionsNative.T;
+        var mid = *t;
+        mid.Header.Size = GameFunctionsNative.TableV1StateSize;
+        try
+        {
+            GameFunctionsNative.UseForTests(&mid);
+            Assert.True(GameFunctionsNative.HasState(GameFunctionsNative.T));
+            FakeGameFunctions.StateCalls = 0;
+            Assert.True(GameFunctions.IsResolved(res));
+            Assert.True(FakeGameFunctions.StateCalls > 0);
+        }
+        finally
+        {
+            GameFunctionsNative.UseForTests(t);
+        }
+
+        // A core from before state(): a 160-byte table answers the same through info().
         var old = *t;
         old.Header.Size = GameFunctionsNative.TableV1Size;
         try
@@ -1820,8 +1847,12 @@ public sealed unsafe class GameFunctionsTests : IDisposable
         Assert.Equal(56, sizeof(GameFunctionsNative.TapDescRaw));
         Assert.Equal(48, (int)Marshal.OffsetOf<GameFunctionsNative.SubDescRaw>(nameof(GameFunctionsNative.SubDescRaw.OnDisabled)));
         Assert.Equal(48, (int)Marshal.OffsetOf<GameFunctionsNative.TapDescRaw>(nameof(GameFunctionsNative.TapDescRaw.OnDisabled)));
-        Assert.Equal(176, sizeof(GameFunctionsNative.Table));
+        Assert.Equal(208, sizeof(GameFunctionsNative.Table));
         Assert.Equal(160, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.State)));
         Assert.Equal(168, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.TapState)));
+        Assert.Equal(176, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.Address)));
+        Assert.Equal(184, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.TapAddress)));
+        Assert.Equal(192, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.PrepareCall)));
+        Assert.Equal(200, (int)Marshal.OffsetOf<GameFunctionsNative.Table>(nameof(GameFunctionsNative.Table.NoteCallFault)));
     }
 }

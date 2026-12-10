@@ -94,7 +94,8 @@ KilnResult install_structured(KilnOwner owner, uintptr_t target, const Order& or
 KilnResult install_v1(KilnOwner owner, uintptr_t target, int32_t priority, KilnDetourFn fn, void* user,
                       KilnHandle* out);
 KilnResult install_mid(KilnOwner owner, uintptr_t target, const Order& order, KilnMidFn fn, void* user,
-                       KilnHandle* out, uint32_t* unchecked = nullptr);
+                       KilnHandle* out, uint32_t* unchecked = nullptr, bool multiplexed = false,
+                       bool gpr_only = false);
 
 // A typed link (dev.28): `fn` gets the call as a KilnCallFrame; `nstack` stack arguments are forwarded to the rest of
 // the chain (the caller derived it from the KilnSig and checked the fingerprint).
@@ -102,13 +103,17 @@ KilnResult install_mid(KilnOwner owner, uintptr_t target, const Order& order, Ki
 // and none stands in the bytes, as for install_mid's; *unchecked counts those that could not (0: refused for another
 // reason, or installed).
 KilnResult install_typed(KilnOwner owner, uintptr_t target, const Order& order, uint32_t nstack, KilnTypedFn fn,
-                         void* user, KilnHandle* out, uint32_t sret_size = 0, uint32_t* unchecked = nullptr);
+                         void* user, KilnHandle* out, uint32_t sret_size = 0, uint32_t* unchecked = nullptr,
+                         bool multiplexed = false);
 // Inside a typed handler: runs the rest of the chain once. KILN_ERR_INVALID_ARGUMENT when `frame` is not a handler's.
 KilnResult call_original_frame(KilnCallFrame* frame);
 
 uintptr_t call_original2(KilnHookCall2* call);
 uintptr_t call_original_v1(KilnHookCall* call);
 uintptr_t caller_of(KilnHandle h);
+// Fast caller lookup using a pre-resolved target slot (UINT32_MAX if unknown link): avoids per-call handle lookup.
+uint32_t target_slot_of(KilnHandle link);
+uintptr_t caller_at_slot(uint32_t slot);
 // Sets what caller_of reads for `h`'s target on this thread and returns the value it replaced (0 when `h` is no link or
 // this thread has no caller table yet: nothing to change then). For a call made straight into a link's continuation,
 // past the entry stub that records it (kiln.gate.functions' call_ex); the caller puts the old value back after.
@@ -248,7 +253,9 @@ void kiln_hk_typed_dispatch(KilnCallFrame* frame, void* link);
 void kiln_hk_slow(void);
 void kiln_hk_structured(void);
 void kiln_hk_mid(void);
+void kiln_hk_mid_gpr(void);
 void kiln_hk_typed(void);
 // Calls fn with the frame's argument registers and nstack stack arguments; stores rax and xmm0 in the frame.
 void kiln_hk_call_frame(void* fn, KilnCallFrame* frame, uint64_t nstack);
+void kiln_hk_call_frame0(void* fn, KilnCallFrame* frame);
 }

@@ -73,6 +73,7 @@ std::vector<Held> all_of(const Gate* list, int side_code) {
 // workers too): an immutable copy of g_held, replaced whole by merge_locked. Replaced copies stay allocated (and
 // reachable through g_old_snapshots): a reader may still be searching one, and they change a few times per process.
 std::atomic<const std::vector<Held>*> g_snapshot{nullptr};
+std::atomic<uint64_t> g_version{1};
 using Snapshots = std::vector<std::unique_ptr<const std::vector<Held>>>;
 Snapshots& g_old_snapshots = *new Snapshots();  // under g_mutex; never destroyed (readers may run during exit)
 
@@ -81,6 +82,7 @@ void publish_locked(std::unique_ptr<const std::vector<Held>> next) {
     g_old_snapshots.reserve(g_old_snapshots.size() + 1);
     if (const std::vector<Held>* old = g_snapshot.exchange(next.release(), std::memory_order_acq_rel))
         g_old_snapshots.emplace_back(old);
+    g_version.fetch_add(1, std::memory_order_release);
 }
 
 // g_mutex held: g_held from g_base and g_build, published for is_held(). Nothing changes when it throws.
@@ -194,5 +196,7 @@ bool is_held(std::string_view name) {
     std::lock_guard lock(g_mutex);  // not configured yet: held_locked() sets the defaults (and publishes them)
     return find(held_locked());
 }
+
+uint64_t version() { return g_version.load(std::memory_order_acquire); }
 
 }  // namespace kiln::gates

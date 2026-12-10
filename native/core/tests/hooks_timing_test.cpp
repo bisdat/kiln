@@ -20,7 +20,11 @@ void check(bool ok, const char* what) {
 }
 struct Clock {
     static inline thread_local uint64_t ticks = 0;
-    static uint64_t now() { return ticks; }
+    static inline thread_local uint64_t reads = 0;
+    static uint64_t now() {
+        ++reads;
+        return ticks;
+    }
 };
 using namespace kiln::hooks::timing;
 using Handler = Scope<Clock>;
@@ -140,6 +144,102 @@ int main(int argc, char** argv) {
     const uint64_t n = Counter::kShards + 4;
     check(concurrent.read().ticks == n * 30000 && concurrent.read().calls == n * 10000,
           "relaxed counters retain concurrent handler totals (sharded by thread)");
+
+    // Adaptive 1-in-32 sampling, exact cold/slow timing, spike revert, null-counter no-op, and Pause skip.
+    {
+        // Null counter: zero clock reads, Pause also skipped.
+        Clock::reads = 0;
+        {
+            Handler no_counter(nullptr);
+            Clock::ticks += 50;
+            Original p;
+            Clock::ticks += 50;
+        }
+        check(Clock::reads == 0, "null counter scope and nested pause read clock 0 times");
+
+        // Exact for first 64 calls, then adaptive 1-in-32 for fast (< 2000 ticks) micro-handlers.
+        Counter fast;
+        Clock::reads = 0;
+        for (int i = 0; i < 64; ++i) dispatch(fast, 100);
+        check(Clock::reads == 128 && fast.read().calls == 64 && fast.read().ticks == 6400 && fast.max_ticks() == 100,
+              "first 64 calls are 100% exact (2 clock reads per call)");
+
+        Clock::reads = 0;
+        for (int i = 0; i < 320; ++i) {
+            Handler h(fast);
+            Clock::ticks += 40;
+            {
+                Original p;  // unsampled calls skip Pause clock reads too
+                Clock::ticks += 1000;
+            }
+            Clock::ticks += 60;
+        }
+        // 320 calls = 10 sampled calls (4 clock reads each: Scope start/end + Pause start/end) + 310 unsampled (0 reads)
+        check(Clock::reads == 40, "adaptive 1-in-32 sampling skips clock reads on 31 of 32 calls (including Pause)");
+        check(fast.read().calls == 384 && fast.read().ticks == 38400 && fast.max_ticks() == 100,
+              "adaptive 1-in-32 preserves exact calls, accurate ticks, and accurate max_ticks");
+
+        // Spike > 200,000 ticks on next sampled call (call #384, 384 & 31 == 0): immediately reverts to 1-in-1 exact!
+        Clock::reads = 0;
+        dispatch(fast, 250000);
+        check(Clock::reads == 2 && fast.read().calls == 385 && fast.read().ticks == 38400 + 250000 &&
+                  fast.max_ticks() == 250000,
+              "spike > 200,000 ticks is counted exact (not multiplied) and updates max_ticks");
+        Clock::reads = 0;
+        for (int i = 0; i < 10; ++i) dispatch(fast, 500);
+        check(Clock::reads == 20 && fast.read().calls == 395 && fast.read().ticks == 38400 + 250000 + 5000,
+              "spike immediately drops back to 1-in-1 exact timing");
+
+        // Slow handler (>= 2000 ticks) stays 1-in-1 exact forever.
+        Counter slow;
+        Clock::reads = 0;
+        for (int i = 0; i < 128; ++i) dispatch(slow, 3000);
+        check(Clock::reads == 256 && slow.read().calls == 128 && slow.read().ticks == 128 * 3000 &&
+                  slow.max_ticks() == 3000,
+              "slow handler (>= 2000 ticks) stays 100% exact");
+
+        // Varying non-constant durations in [50, 250] ticks: adaptive 1-in-32 stays unbiased within 3% of exact total.
+        Counter varied;
+        Clock::reads = 0;
+        uint64_t exact_sum = 0;
+        uint64_t rng = 0x9E3779B97F4A7C15ull;
+        constexpr uint64_t kVariedCalls = 64 + 32000;
+        for (uint64_t i = 0; i < kVariedCalls; ++i) {
+            rng ^= rng >> 12;
+            rng ^= rng << 25;
+            rng ^= rng >> 27;
+            const uint64_t dur = 50 + ((rng * 0x2545F4914F6CDD1Dull) % 201);
+            exact_sum += dur;
+            dispatch(varied, dur);
+        }
+        const Counts vr = varied.read();
+        const double rel_err = std::fabs(static_cast<double>(vr.ticks) - static_cast<double>(exact_sum)) /
+                               static_cast<double>(exact_sum);
+        check(vr.calls == kVariedCalls && Clock::reads == (64 + 1000) * 2 && rel_err < 0.03,
+              "varying durations under 1-in-32 sampling yield unbiased scaled totals (<3% error) and exact calls");
+
+        // 16-thread concurrent adaptive sampling stress (single-writer slots + reader polling concurrently).
+        Counter mt;
+        std::atomic<bool> stop_reader{false};
+        uint64_t reader_max_calls = 0;
+        std::thread reader([&] {
+            while (!stop_reader.load(std::memory_order_acquire)) {
+                const Counts c = mt.read();
+                if (c.calls > reader_max_calls) reader_max_calls = c.calls;
+            }
+        });
+        std::vector<std::thread> mt_workers;
+        for (int t = 0; t < 16; ++t) {
+            mt_workers.emplace_back([&] {
+                for (int i = 0; i < 4096; ++i) dispatch(mt, 12);
+            });
+        }
+        for (auto& w : mt_workers) w.join();
+        stop_reader.store(true, std::memory_order_release);
+        reader.join();
+        check(mt.read().calls == 16ull * 4096ull && mt.read().ticks == 16ull * 4096ull * 12ull && mt.max_ticks() == 12,
+              "16-thread concurrent adaptive timing is exact and race-free");
+    }
 
     Counter counters[9];
     auto load = [&](size_t i) { return counters[i].read(); };
@@ -298,12 +398,17 @@ int main(int argc, char** argv) {
     if (argc != 3) return 2;
     const auto chain = read(argv[1]), tick = read(argv[2]);
     for (const char* fn : {"extern \"C\" uintptr_t kiln_hk_structured_dispatch(",
+                          "void typed_dispatch_lite(",
                           "extern \"C\" void kiln_hk_typed_dispatch(", "extern \"C\" void kiln_hk_mid_dispatch("}) {
         const auto f = body(chain, fn);
-        check(f.find("HandlerTimer timer(*link->handler_time)") != std::string::npos, "each dispatcher times its handler");
+        check(f.find("HandlerTimer timer(link->handler_time)") != std::string::npos, "each dispatcher times its handler (skipping null multiplexed link timers)");
     }
     check(body(chain, "uintptr_t run_rest(").find("HandlerPause") != std::string::npos &&
-          body(chain, "void typed_rest(").find("HandlerPause") != std::string::npos, "both continuation paths pause handler time");
+          body(chain, "void typed_rest(").find("HandlerPause") != std::string::npos &&
+          body(chain, "void typed_rest_lite(").find("HandlerPause") != std::string::npos,
+          "all continuation paths pause handler time");
+    check(chain.find("if (kind != Kind::Raw && !multiplexed)") != std::string::npos,
+          "multiplexed links leave handler_time null to avoid outer double-timing and owner-0 inflation");
     for (const char* fn : {"uintptr_t server_step(", "uintptr_t other_step("}) {
         const auto f = body(tick, fn);
         check(f.find("chain::timing_snapshot(") != std::string::npos, "each world snapshots counters at step start");

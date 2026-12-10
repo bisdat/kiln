@@ -36,6 +36,8 @@ void configure(uint32_t side, bool preview_all, const std::vector<std::string>& 
 std::vector<Held> held();
 // `name` is held. Any thread, including before or during boot configuration.
 bool is_held(std::string_view name);
+// Monotonic version bumped whenever the published hold snapshot changes (any thread).
+uint64_t version();
 
 // The running exe's build record holds (config.h build_holds, docs/kiln/sigport.md "Holds", since 0.2.0-dev.32.6): they
 // join what is held on this side as rows like the list's, with the text kBuildHoldText + reason + kBuildHoldTail, so

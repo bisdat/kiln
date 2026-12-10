@@ -1232,7 +1232,7 @@ public:
     }
 
     bool sig(std::string_view name, SigInfo* out) const {
-        auto it = sigs_.find(std::string(name));
+        auto it = sigs_.find(name);
         if (it == sigs_.end()) return false;
         if (out) {
             out->descriptor = it->second.sig;
@@ -1248,7 +1248,7 @@ public:
         return true;
     }
     bool sig_status(std::string_view name, uintptr_t* address, SigStatus* status, std::string* text) const {
-        auto it = sigs_.find(std::string(name));
+        auto it = sigs_.find(name);
         if (it == sigs_.end()) return false;
         *status = it->second.status;
         *text = *status == SigStatus::Match ? std::string{} : it->second.note;
@@ -1353,7 +1353,7 @@ public:
     // descriptor fits the function's code.
     const SigDef* sig_feature(std::string_view name) const {
         if (name.substr(0, kSigFeature.size()) != kSigFeature) return nullptr;
-        auto it = sigs_.find(std::string(name.substr(kSigFeature.size())));
+        auto it = sigs_.find(name.substr(kSigFeature.size()));
         return it == sigs_.end() ? nullptr : &it->second;
     }
     bool feature(std::string_view name) const {
@@ -1382,7 +1382,7 @@ public:
             return it != record_qualified_.end() &&
                    std::find(it->second.with.begin(), it->second.with.end(), value) != it->second.with.end();
         }
-        auto it = feature_ok_.find(std::string(name));
+        auto it = feature_ok_.find(name);
         return it != feature_ok_.end() && it->second;
     }
     // A feature of these definitions: one of their features, or "sig/<symbol>" of a described symbol.
@@ -1687,7 +1687,7 @@ private:
     static constexpr std::string_view kSigFeature = "sig/";
     static constexpr std::string_view kQualifiedFeature = "qualified/";
     const Resolver* parent_;
-    std::map<std::string, SigDef> sigs_;
+    std::map<std::string, SigDef, std::less<>> sigs_;
     std::map<std::string, SiteDef> sites_;
     std::set<std::string> inline_sigs_;  // sigs_ names whose descriptor came in the symbol's own entry
     std::set<std::string> inline_sites_;  // sites_ names whose contract came in the symbol's own entry
@@ -1698,7 +1698,7 @@ private:
     std::vector<FeatureDef> features_;
     std::map<std::string, Resolved> symbols_;
     std::map<std::string, Resolved> constants_;
-    std::map<std::string, bool> feature_ok_;
+    std::map<std::string, bool, std::less<>> feature_ok_;
     std::map<std::string, std::string, std::less<>> held_;  // the build record's holds: feature -> reason (set_holds)
     // The session's holds (hold_at): feature -> reason. Added on any thread at any time, so guarded, unlike held_ (set
     // once at boot, before any reader). Moves with the resolver.
@@ -2041,6 +2041,7 @@ private:
 
 // ---- global state ----
 std::atomic<uint64_t> g_sig_revision{1};
+std::atomic<uint64_t> g_feature_version{1};
 Resolver g_core;
 bool g_core_loaded = false;
 double g_ms = 0;
@@ -2121,6 +2122,7 @@ bool load_and_resolve(const std::filesystem::path& definitions, const std::files
 
     g_core.resolve();
     ++g_sig_revision;
+    g_feature_version.fetch_add(1, std::memory_order_release);
     g_core_loaded = true;
     auto overrides = read_mod_overrides(definitions, image().sha256);
     {
@@ -2142,12 +2144,17 @@ bool load_and_resolve(const std::filesystem::path& definitions, const std::files
 bool symbol(std::string_view name, uintptr_t* out) { return g_core.symbol(name, out); }
 bool constant(std::string_view name, int64_t* out) { return g_core.constant(name, out); }
 bool feature(std::string_view name) { return g_core.feature(name); }
+uint64_t feature_version() { return g_feature_version.load(std::memory_order_acquire); }
 std::vector<std::string> features() { return g_core.feature_names(); }
 std::vector<std::string> failed_features() { return g_core.failed_features(); }
 bool feature_problem(std::string_view feature, std::string* name, std::string* text, bool* is_constant) {
     return g_core.feature_problem(feature, name, text, is_constant);
 }
-std::vector<BuildHold> set_holds(const std::vector<BuildHold>& holds) { return g_core.set_holds(holds); }
+std::vector<BuildHold> set_holds(const std::vector<BuildHold>& holds) {
+    auto out = g_core.set_holds(holds);
+    g_feature_version.fetch_add(1, std::memory_order_release);
+    return out;
+}
 bool held(std::string_view feature, std::string* reason) { return g_core.held(feature, reason); }
 bool function_start(uintptr_t live_addr, std::string* why) { return function_start_in(fp_pdata(), code(), live_addr, why); }
 SessionHolds hold_at(uintptr_t live_addr, const std::string& reason, bool kiln, KilnOwner owner) {
@@ -2158,7 +2165,8 @@ SessionHolds hold_at(uintptr_t live_addr, const std::string& reason, bool kiln, 
     };
     if (kiln) {  // Kiln's own link: the core definitions only
         const std::vector<std::string> symbols = g_core.names_at(live_addr);
-        if (!symbols.empty()) logged(out.features = g_core.hold_symbols(symbols, reason));
+        if (!symbols.empty() && logged(out.features = g_core.hold_symbols(symbols, reason)))
+            g_feature_version.fetch_add(1, std::memory_order_release);
         return out;
     }
     if (!owner) return out;
@@ -2170,10 +2178,14 @@ SessionHolds hold_at(uintptr_t live_addr, const std::string& reason, bool kiln, 
         const std::vector<std::string> symbols = res->names_at(live_addr);
         if (!symbols.empty() && logged(res->hold_symbols(symbols, reason))) out.fragments.push_back(id);
     }
+    if (!out.fragments.empty()) g_feature_version.fetch_add(1, std::memory_order_release);
     return out;
 }
 bool qualified(std::string_view feature, std::string* why) { return g_core.qualified(feature, why); }
-void set_qualifications(const std::vector<BuildQualification>& qualifications) { g_core.set_qualifications(qualifications); }
+void set_qualifications(const std::vector<BuildQualification>& qualifications) {
+    g_core.set_qualifications(qualifications);
+    g_feature_version.fetch_add(1, std::memory_order_release);
+}
 double resolve_ms() { return g_ms; }
 void write_report(const std::filesystem::path& file) { g_core.write_report(file); }
 
@@ -2202,6 +2214,7 @@ bool load_fragment(std::string_view id, const std::filesystem::path& file, const
     g_fragments[std::string(id)] = std::move(res);
     g_fragment_owners[std::string(id)] = owner;
     ++g_sig_revision;
+    g_feature_version.fetch_add(1, std::memory_order_release);
     return true;
 }
 
@@ -2209,7 +2222,10 @@ bool unload_fragment(std::string_view id) {
     std::lock_guard lock(g_frag_mutex);
     const bool removed = g_fragments.erase(std::string(id)) != 0;
     g_fragment_owners.erase(std::string(id));
-    if (removed) ++g_sig_revision;
+    if (removed) {
+        ++g_sig_revision;
+        g_feature_version.fetch_add(1, std::memory_order_release);
+    }
     return removed;
 }
 

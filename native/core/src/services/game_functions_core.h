@@ -36,16 +36,31 @@ struct GameFunctionFault {
     uint32_t also_disabled = 0;  // the owner's other subscriptions on this function, switched off with it
 };
 
+// Combined owner access result returned by Env::owner_access (single lookup per call).
+struct OwnerAccess {
+    bool alive = true;
+    bool advanced_mod = false;
+};
+
 struct GameFunctionsEnv {
     uint32_t side = KILN_SIDE_SERVER;  // KILN_SIDE_SERVER | KILN_SIDE_CLIENT
     uintptr_t image_base = 0;
     size_t image_size = 0;
     bool (*resolve_symbol)(void* ctx, std::string_view name, uintptr_t* out) = nullptr;
     bool (*feature_on)(void* ctx, std::string_view capability) = nullptr;
+    // Optional monotonic non-zero epoch bumped whenever feature_on() answers can change (sigdb + gates).
+    // When non-null and returning non-zero, HotFunc / HotTap cache capability_enabled() per epoch.
+    // When null (or returning 0), capability_enabled() calls feature_on() directly without caching.
+    uint64_t (*feature_version)(void* ctx) = nullptr;
     bool (*on_thread)(void* ctx, uint32_t thread_kind) = nullptr;
+    // Bitmask of KILN_GF_THREAD_* kinds (1u << kind) that require invoking on_thread().
+    // Default ~1u checks every non-ANY kind; hosts where RENDER/JOB_WORKER always pass clear those bits.
+    uint32_t checked_thread_mask = ~1u;
     std::string (*owner_name)(void* ctx, KilnOwner owner) = nullptr;
     bool (*owner_alive)(void* ctx, KilnOwner owner) = nullptr;
     bool (*owner_is_advanced_mod)(void* ctx, KilnOwner owner) = nullptr;
+    // Optional combined owner_alive + owner_is_advanced_mod in one call (falls back to the pair above when null).
+    OwnerAccess (*owner_access)(void* ctx, KilnOwner owner) = nullptr;
     KilnResult (*install_entry_hook)(void* ctx, uint32_t func_idx, uintptr_t target, uint32_t nstack,
                                      uint32_t sret_size, bool checked, KilnTypedFn trampoline, void* trampoline_user,
                                      KilnHandle* out) = nullptr;
@@ -62,6 +77,10 @@ struct GameFunctionsEnv {
     bool (*owner_may_alias)(void* ctx, KilnOwner owner) = nullptr;
     KilnResult (*call_original_frame)(void* ctx, KilnCallFrame* frame) = nullptr;
     uintptr_t (*caller_of)(void* ctx, KilnHandle link) = nullptr;
+    // Optional fast target-slot caller path: link_slot resolves a physical link handle once at install time
+    // (UINT32_MAX if unknown), and caller_at_slot reads the current thread's caller directly without handle lookup.
+    uint32_t (*link_slot)(void* ctx, KilnHandle link) = nullptr;
+    uintptr_t (*caller_at_slot)(void* ctx, uint32_t slot) = nullptr;
     // Sets the game caller the links on `link`'s target read on this thread (caller_of) and returns the one it replaced.
     // Kiln calls the entry continuation directly (call_ex, DOWNSTREAM's original) without the entry stub that records it,
     // so it sets 0 ("unknown", what its own subscribers get for such a call) around that call and puts the old one back.
@@ -71,6 +90,8 @@ struct GameFunctionsEnv {
     // installed; a new one counts as kMinPatchBytes until it is written.
     size_t (*patch_len)(void* ctx, uintptr_t addr) = nullptr;
     bool (*call_with_frame)(void* ctx, uintptr_t target, KilnCallFrame* frame, uint32_t nstack) = nullptr;
+    // Optional once-per-address fault logger for note_call_fault() (matches call_with_frame's fault log).
+    void (*log_call_fault)(void* ctx, uintptr_t target, unsigned long code) = nullptr;
     bool (*guarded_invoke_sub)(void* ctx, KilnGameFuncFn fn, KilnGameFuncCall* call, void* user,
                                volatile const bool* in_original) = nullptr;
     bool (*guarded_invoke_tap)(void* ctx, KilnGameTapFn fn, KilnRegisters* regs, uintptr_t caller,
@@ -127,6 +148,11 @@ public:
     KilnResult call_original(KilnGameFuncCall* call);
     uint32_t state(uint32_t stable_id) const noexcept;
     uint32_t tap_state(uint32_t stable_id, uint32_t tap_index) const noexcept;
+    uintptr_t address(uint32_t stable_id) const noexcept;
+    uintptr_t tap_address(uint32_t stable_id, uint32_t tap_index) const noexcept;
+    KilnResult prepare_call(KilnOwner owner, uint32_t stable_id, int32_t below_priority, uint32_t flags,
+                            uintptr_t* out_target) noexcept;
+    void note_call_fault(uint32_t stable_id, uintptr_t target, unsigned long code) noexcept;
 
     KilnResult set_fake(uint32_t stable_id, KilnGameFuncFakeFn fn, void* user, KilnHandle* out);
     KilnResult clear_fake(KilnHandle h);

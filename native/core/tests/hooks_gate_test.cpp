@@ -1117,6 +1117,7 @@ void test_cost(const Mod& mod, const Mod& own, const Mod& plug, bool after_unloa
 // ---- Live kiln.gate.functions end-to-end test under Wine (real safetyhook, kiln_hk_typed, kiln_hk_mid, SEH) ---------
 
 extern "C" int64_t gf_asm_tap_target(int64_t x);
+extern "C" int64_t gf_asm_tap_check_xmm6(int64_t x, void* out_xmm6);
 extern "C" unsigned char gf_asm_tap_site[];
 __asm__(
     ".intel_syntax noprefix\n"
@@ -1132,6 +1133,23 @@ __asm__(
     "  add rax, 10\n"
     "  add rax, r10\n"
     "  nop\n  nop\n  nop\n  nop\n  nop\n  nop\n  nop\n  nop\n  nop\n  nop\n  nop\n  nop\n"
+    "  ret\n"
+    "  .balign 32, 0xCC\n"
+    ".globl gf_asm_tap_check_xmm6\n.def gf_asm_tap_check_xmm6; .scl 2; .type 32; .endef\n"
+    "gf_asm_tap_check_xmm6:\n"
+    "  sub rsp, 0x38\n"
+    "  movdqu [rsp+0x20], xmm6\n"
+    "  mov rax, 0x1122334455667788\n"
+    "  mov qword ptr [rsp+0x10], rax\n"
+    "  mov rax, 0x99AABBCCDDEEFF00\n"
+    "  mov qword ptr [rsp+0x18], rax\n"
+    "  movdqu xmm6, [rsp+0x10]\n"
+    "  mov [rsp+0x08], rdx\n"
+    "  call gf_asm_tap_target\n"
+    "  mov rdx, [rsp+0x08]\n"
+    "  movdqu [rdx], xmm6\n"
+    "  movdqu xmm6, [rsp+0x20]\n"
+    "  add rsp, 0x38\n"
     "  ret\n"
     "  .balign 32, 0xCC\n"
 );
@@ -1190,14 +1208,20 @@ void test_game_functions_live() {
     };
 
     const KilnOwner gf_owner = kiln::reg::owner_create("kiln.gate.functions");
+    const KilnOwner adv_mod = kiln::reg::owner_create("mod:liveAdv");
     struct LiveEnvCtx {
         KilnOwner hook_owner;
+        KilnOwner adv_owner;
         uintptr_t entry_addr;
         uintptr_t tap_fn_addr;
         uintptr_t tap_site_addr;
         uintptr_t callex_addr;
+        int fault_log_calls = 0;
+        uintptr_t fault_log_target = 0;
+        unsigned long fault_log_code = 0;
     } lctx{
         gf_owner,
+        adv_mod,
         reinterpret_cast<uintptr_t>(&gf_live_entry_target),
         reinterpret_cast<uintptr_t>(&gf_asm_tap_target),
         reinterpret_cast<uintptr_t>(&gf_asm_tap_site[0]),
@@ -1219,29 +1243,43 @@ void test_game_functions_live() {
     };
     env.owner_name = [](void*, KilnOwner o) { return kiln::reg::owner_name(o); };
     env.owner_alive = [](void*, KilnOwner o) { return o == 0 || kiln::reg::owner_alive(o); };
+    env.owner_is_advanced_mod = [](void* c, KilnOwner o) {
+        return o == static_cast<LiveEnvCtx*>(c)->adv_owner;
+    };
     env.install_entry_hook = [](void* c, uint32_t func_idx, uintptr_t target, uint32_t nstack, uint32_t sret_size, bool,
                                 KilnTypedFn tramp, void* user, KilnHandle* out) -> KilnResult {
         auto* l = static_cast<LiveEnvCtx*>(c);
         kiln::hooks::chain::Order order;
         order.label = func_idx == 2 ? "live.callExTarget" : "live.entryTarget";
-        return kiln::hooks::chain::install_typed(l->hook_owner, target, order, nstack, tramp, user, out, sret_size, nullptr);
+        return kiln::hooks::chain::install_typed(l->hook_owner, target, order, nstack, tramp, user, out, sret_size,
+                                                 nullptr, /*multiplexed=*/true);
     };
     env.install_tap_hook = [](void* c, uint32_t, uint32_t, uintptr_t target, bool, KilnMidFn tramp, void* user,
                               KilnHandle* out) -> KilnResult {
         auto* l = static_cast<LiveEnvCtx*>(c);
         kiln::hooks::chain::Order order;
         order.label = "live.tapTarget#midEdit";
-        return kiln::hooks::chain::install_mid(l->hook_owner, target, order, tramp, user, out, nullptr);
+        // kLiveTaps[0] only touches RAX and R10 (no xmm6..xmm15) -> exercises live kiln_hk_mid_gpr!
+        return kiln::hooks::chain::install_mid(l->hook_owner, target, order, tramp, user, out, nullptr,
+                                               /*multiplexed=*/true, /*gpr_only=*/true);
     };
     env.call_original_frame = [](void*, KilnCallFrame* f) -> KilnResult {
         return kiln::hooks::chain::call_original_frame(f);
     };
     env.caller_of = [](void*, KilnHandle link) -> uintptr_t { return kiln::hooks::chain::caller_of(link); };
+    env.link_slot = [](void*, KilnHandle link) -> uint32_t { return kiln::hooks::chain::target_slot_of(link); };
+    env.caller_at_slot = [](void*, uint32_t slot) -> uintptr_t { return kiln::hooks::chain::caller_at_slot(slot); };
     env.entry_continuation = [](void*, KilnHandle link) -> uintptr_t {
         return kiln::hooks::chain::continuation_of(link);
     };
     env.call_with_frame = [](void*, uintptr_t target, KilnCallFrame* f, uint32_t nstack) -> bool {
         return kiln::hooks::seh::call_gf_frame(reinterpret_cast<void*>(target), f, nstack);
+    };
+    env.log_call_fault = [](void* c, uintptr_t target, unsigned long code) {
+        auto* l = static_cast<LiveEnvCtx*>(c);
+        ++l->fault_log_calls;
+        l->fault_log_target = target;
+        l->fault_log_code = code;
     };
     env.guarded_invoke_sub = [](void*, KilnGameFuncFn fn, KilnGameFuncCall* call, void* user,
                                 volatile const bool* in_orig) -> bool {
@@ -1550,6 +1588,138 @@ void test_game_functions_live() {
     api->revoke_owner(mod_a);
     api->revoke_owner(mod_b);
     check(gf_asm_tap_target(5) == 271, "gf-live: after revoke_owner, dormant tap forwards original cleanly (271)");
+
+    // 6. Live Wine x64 verification of perf fast paths: BeforeOnly CONTINUE + kiln_hk_call_frame0,
+    //    kiln_hk_mid_gpr XMM6 preservation, KILN_GF_SUB_TYPED_ISOLATED, address/prepare_call/note_call_fault,
+    //    and multi-thread Win32 Asymmetric EBR (FlushProcessWriteBuffers) hammer!
+    {
+        // 6a. BeforeOnly fast path (KILN_TYPED_CONTINUE -> typed_dispatch_lite -> kiln_hk_call_frame0) + cancel SKIP
+        bool do_cancel = false;
+        KilnGameFuncSubDesc bsd{};
+        bsd.size = sizeof(bsd);
+        bsd.func_id = 0x00880003u;
+        bsd.phase = KILN_GF_PHASE_BEFORE;
+        bsd.priority = 0;
+        KilnHandle h_bo = 0;
+        check(api->subscribe(mod_a, &bsd, [](KilnGameFuncCall* c, void* u) {
+            if (*static_cast<bool*>(u)) {
+                c->flags |= KILN_GF_CALL_CANCELLED;
+                c->frame->rax = 777;
+                return;
+            }
+            c->frame->gpr[0] += 2;
+        }, &do_cancel, &h_bo) == KILN_OK, "gf-live: BeforeOnly sub on 0-stack-arg target");
+        // (10 + 2) * 10 + 5 = 125 through KILN_TYPED_CONTINUE -> kiln_hk_call_frame0
+        check(gf_live_callex_target(10, 5) == 125,
+              "gf-live: BeforeOnly CONTINUE fast path + kiln_hk_call_frame0 returned 125");
+        do_cancel = true;
+        check(gf_live_callex_target(10, 5) == 777,
+              "gf-live: BeforeOnly cancelled returns KILN_TYPED_SKIP (777)");
+        do_cancel = false;
+
+        // 6b. address(), tap_address(), prepare_call(), note_call_fault()
+        check(api->address(0x00880003u) == lctx.callex_addr && api->tap_address(0x00880002u, 0) == lctx.tap_site_addr,
+              "gf-live: address() and tap_address() return live x64 targets");
+        uintptr_t prep_tgt = 0;
+        using Fn2 = int64_t (*)(int64_t, int64_t);
+        check(api->prepare_call(0, 0x00880003u, 0, 0, &prep_tgt) == KILN_OK && prep_tgt == lctx.callex_addr &&
+                  reinterpret_cast<Fn2>(prep_tgt)(3, 4) == 54,
+              "gf-live: prepare_call(normal) invokes live hooked target ((3+2)*10+4=54)");
+        check(api->prepare_call(0, 0x00880003u, 0, KILN_GF_CALL_EX_BYPASS_ALL, &prep_tgt) == KILN_OK &&
+                  prep_tgt != 0 && prep_tgt != lctx.callex_addr && reinterpret_cast<Fn2>(prep_tgt)(3, 4) == 34,
+              "gf-live: prepare_call(BYPASS_ALL) returns live continuation bypassing BEFORE (3*10+4=34)");
+        check(api->prepare_call(0, 0x00880003u, 10, KILN_GF_CALL_EX_DOWNSTREAM, &prep_tgt) == KILN_GF_ERR_USE_SLOW_CALL,
+              "gf-live: prepare_call(DOWNSTREAM) with live downstream sub returns KILN_GF_ERR_USE_SLOW_CALL");
+        api->note_call_fault(0x00880003u, lctx.callex_addr, 0xC0000005ul);
+        check(lctx.fault_log_calls == 1 && lctx.fault_log_target == lctx.callex_addr &&
+                  lctx.fault_log_code == 0xC0000005ul,
+              "gf-live: note_call_fault logs fault code via host env");
+        api->unsubscribe(h_bo);
+
+        // 6c. kiln_hk_mid_gpr preserves callee-saved XMM6 + KILN_GF_SUB_TYPED_ISOLATED trusted vs untrusted live tap
+        KilnGameFuncTapDesc itd{};
+        itd.size = sizeof(itd);
+        itd.func_id = 0x00880002u;
+        itd.tap_index = 0;
+        itd.mode = KILN_GF_TAP_MODIFY;
+        itd.flags = KILN_GF_SUB_TYPED_ISOLATED;
+        KilnHandle h_iso_t = 0;
+        check(api->subscribe_tap(mod_a, &itd, [](KilnRegisters* r, uintptr_t, void*) {
+            r->rax += 100;
+            // Even if handler scribbles regs->xmm6 on stack, kiln_hk_mid_gpr never restores xmm6..xmm15!
+            std::memset(&r->xmm6, 0xAB, sizeof(r->xmm6));
+        }, nullptr, &h_iso_t) == KILN_OK, "gf-live: subscribe trusted TYPED_ISOLATED tap on gpr_only mid-hook");
+        KilnGameFuncTapDesc itd_adv = itd;
+        itd_adv.flags = KILN_GF_SUB_TYPED_ISOLATED | KILN_GF_SUB_ADVANCED_MOD;
+        KilnHandle h_iso_adv = 0;
+        // live.tapTarget is SERVICE stability so adv_mod is denied; test direct call with trusted tap + xmm6 check!
+        check(api->subscribe_tap(adv_mod, &itd_adv, [](KilnRegisters*, uintptr_t, void*) {}, nullptr, &h_iso_adv) ==
+                  KILN_GF_ERR_STABILITY_DENIED,
+              "gf-live: advanced mod denied on SERVICE tap even with TYPED_ISOLATED");
+        uint64_t xmm6_out[2] = {0, 0};
+        const int64_t r_xmm = gf_asm_tap_check_xmm6(5, xmm6_out);
+        check(r_xmm == 371 && xmm6_out[0] == 0x1122334455667788ull && xmm6_out[1] == 0x99AABBCCDDEEFF00ull,
+              "gf-live: kiln_hk_mid_gpr preserved hardware XMM6 sentinel across TYPED_ISOLATED tap (5+100+10+256=371)");
+        api->unsubscribe(h_iso_t);
+
+        // 6d. Live Wine multi-thread Asymmetric EBR (FlushProcessWriteBuffers) hammer!
+        constexpr uint64_t kLiveMagic = 0xCAFEBABE12345678ull;
+        struct LiveBox {
+            std::atomic<uint64_t> magic{kLiveMagic};
+            std::atomic<int>* destroyed = nullptr;
+            std::atomic<int>* bad = nullptr;
+        };
+        std::atomic<int> allocs{0}, destroys{0}, bad_reads{0};
+        std::atomic<bool> stop_ebr{false};
+        auto destroy_live = [](void* u) {
+            auto* b = static_cast<LiveBox*>(u);
+            b->magic.store(0, std::memory_order_relaxed);
+            b->destroyed->fetch_add(1, std::memory_order_relaxed);
+            delete b;
+        };
+        auto live_before = [](KilnGameFuncCall* c, void* u) {
+            auto* b = static_cast<LiveBox*>(u);
+            if (b->magic.load(std::memory_order_relaxed) != kLiveMagic) {
+                b->bad->fetch_add(1, std::memory_order_relaxed);
+            }
+            c->frame->gpr[0] += 1;
+        };
+        std::vector<std::thread> readers;
+        for (int t = 0; t < 4; ++t) {
+            readers.emplace_back([&, t]() {
+                int64_t acc = 0;
+                for (int i = 0; !stop_ebr.load(std::memory_order_relaxed) || i < 500; ++i) {
+                    acc += gf_live_callex_target(t + 1, i & 7);
+                }
+                (void)acc;
+            });
+        }
+        for (int iter = 0; iter < 150; ++iter) {
+            auto* b = new LiveBox{};
+            b->destroyed = &destroys;
+            b->bad = &bad_reads;
+            allocs.fetch_add(1, std::memory_order_relaxed);
+            KilnGameFuncSubDesc hs{};
+            hs.size = sizeof(hs);
+            hs.func_id = 0x00880003u;
+            hs.phase = (iter & 1) ? KILN_GF_PHASE_BEFORE : KILN_GF_PHASE_AFTER;
+            hs.destroy_user = destroy_live;
+            KilnHandle h = 0;
+            if (api->subscribe(mod_a, &hs, live_before, b, &h) == KILN_OK) {
+                api->unsubscribe(h);
+            } else {
+                delete b;
+            }
+        }
+        stop_ebr.store(true, std::memory_order_relaxed);
+        for (auto& th : readers) th.join();
+        KilnHandle h_drain = 0;
+        if (api->subscribe(mod_a, &bsd, [](KilnGameFuncCall*, void*) {}, nullptr, &h_drain) == KILN_OK) {
+            api->unsubscribe(h_drain);
+        }
+        check(bad_reads.load() == 0 && destroys.load() == allocs.load() && allocs.load() == 150,
+              "gf-live: Wine multi-thread Asymmetric EBR (FlushProcessWriteBuffers) hammer cleanly reclaimed all 150 subs");
+    }
 }
 
 }  // namespace
