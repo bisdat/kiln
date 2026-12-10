@@ -21,7 +21,7 @@ namespace {
 kiln_rules_test::GfHost g_gf;
 kiln::gate::functions::ScopedFake g_fake_entity, g_fake_actor, g_fake_resolve;
 int failures = 0, entities = 0, steps = 0;
-bool entity_faults = false;
+bool entity_faults = false, step_faults = false;
 uint8_t seen_enabled = 0xff;  // MovementCollider.isEnabled as the game's step saw it
 void* seen_args[9]{};
 void check(bool ok, const char* why) { std::printf("%s %s\n", ok ? "PASS" : "FAIL", why); failures += !ok; }
@@ -43,6 +43,7 @@ void game_step(void* ctx, void* iter, void* frame, void* platform, void* a5, voi
     std::memcpy(seen_args, args, sizeof args);
     auto* collider = *reinterpret_cast<uint8_t**>(slots + kCollider);
     seen_enabled = collider ? collider[kEnabled] : 0xfe;
+    if (step_faults) throw 1;  // the host tests stand C++ exceptions in for SEH (tests/stubs/windows.h)
 }
 void run_state(KilnRegisters& c) {
     auto ev = kiln_rules_flight::StateTap::ModifyEvent::from_regs_(&c, 0);
@@ -244,6 +245,42 @@ int main() {
     // after normal steps, the switch is always restored so removing the rule collides again
     step();
     check(seen_enabled == 0 && collider[kEnabled] == 1 && n::t_resolve_depth == 0, "normal NoClip step restores the switch on return");
+    {
+        // the game's own step faults with the switch held off: the fault goes on, the switch does not stay off (the
+        // after link runs as the fault unwinds through the gate, as the RawHook's __finally did)
+        auto faulting_step = [&] {
+            uint64_t stack[5] = {reinterpret_cast<uint64_t>(&a5), reinterpret_cast<uint64_t>(slots),
+                                 reinterpret_cast<uint64_t>(&a7), reinterpret_cast<uint64_t>(&a8),
+                                 reinterpret_cast<uint64_t>(&a9)};
+            KilnCallFrame f{};
+            f.gpr[0] = reinterpret_cast<uint64_t>(&e);
+            f.gpr[1] = reinterpret_cast<uint64_t>(&iter);
+            f.gpr[2] = reinterpret_cast<uint64_t>(&frame);
+            f.gpr[3] = reinterpret_cast<uint64_t>(&platform);
+            f.stack = stack;
+            step_faults = true;
+            bool passed_on = false;
+            try {
+                g_gf.core->invoke_hook_for_test(n::ResolveFn::kStableId, &f, 0);
+            } catch (int) {
+                passed_on = true;
+            }
+            step_faults = false;
+            return passed_on;
+        };
+        const bool passed_on = faulting_step();
+        check(passed_on && seen_enabled == 0 && collider[kEnabled] == 1 && n::t_resolve_depth == 0,
+              "a fault in the game's step passes through, and the switch is back on behind it");
+        set_rule(3, nullptr);
+        step();
+        check(seen_enabled == 1, "so with the rule gone the next step collides, also after such a fault");
+        set_rule(3, &rule);
+        collider[kEnabled] = 0;
+        faulting_step();
+        check(collider[kEnabled] == 0 && n::t_resolve_depth == 0,
+              "a collider the game had switched off itself is still off after a fault");
+        collider[kEnabled] = 1;
+    }
     set_rule(3, nullptr);
     step();
     check(seen_enabled == 1, "with the rule gone the next step collides");

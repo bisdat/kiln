@@ -69,11 +69,13 @@ bool mover_sneak = false, mover_strafe = false;
 float mover_row[4]{};
 uint8_t* mover_slot = nullptr;
 int mover_calls = 0;
+bool mover_throws = false;
 void game_mover(void* it_raw) {
     auto* it = static_cast<uint8_t*>(it_raw);
     ++mover_calls;
     mover_slot = *reinterpret_cast<uint8_t**>(it + 24);
     std::memcpy(mover_row, mover_slot + 4 + 16 * (int(mover_sneak) + 2 * int(mover_strafe)), sizeof mover_row);
+    if (mover_throws) throw 1;  // the host tests stand C++ exceptions in for SEH (tests/stubs/windows.h)
 }
 void run_state(KilnRegisters& c) {
     auto ev = kiln_rules_flight::StateTap::ModifyEvent::from_regs_(&c, 0);
@@ -197,6 +199,21 @@ int main() {
     }
     check(mover_slot != reinterpret_cast<uint8_t*>(&spring) && it[3] == &spring && spring.rows[1][2] == -1,
           "the mover saw Kiln's copy; the iterator's slot and the game's own rows are as they were");
+    {
+        // the after link puts the slot back as a fault unwinds through the gate (the RawHook's __finally did)
+        mover_throws = true;
+        bool threw = false;
+        KilnCallFrame frame{};
+        frame.gpr[0] = reinterpret_cast<uint64_t>(iter);
+        try {
+            g_gf.core->invoke_hook_for_test(f::MoverFn::kStableId, &frame, 0);
+        } catch (int) {
+            threw = true;
+        }
+        mover_throws = false;
+        check(threw && mover_slot != reinterpret_cast<uint8_t*>(&spring) && it[3] == &spring && f::t_mover_depth == 0,
+              "a fault in the mover passes on, and the slot is put back");
+    }
     mover_sneak = true;
     entity_faults = true;
     const uint64_t faults_before = f::S.faults.load();
