@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 import hashlib
 import os
 import re
@@ -114,12 +115,25 @@ def _extract_kiln_from_release_zip(zip_path: Path) -> tuple[str, bytes]:
 def _configure_settings(data_dir: Path, query_port: int, env: dict[str, str]) -> None:
     settings_path = data_dir / "settings.json"
     existing = read_json_optional(settings_path)
-    settings: dict[str, Any] = existing if isinstance(existing, dict) else {"format": 1}
+    settings: dict[str, Any] = copy.deepcopy(existing) if isinstance(existing, dict) else {"format": 1}
     settings.setdefault("format", 1)
 
-    bind = env_str("KILNWARDEN_BIND", "0.0.0.0", env).strip() or "0.0.0.0"
-    default_port = 8080
-    port = env_int("KILNWARDEN_PORT", default_port, env, minimum=1, maximum=65535)
+    # Env vars override only when set; otherwise keep a hand-edited settings.json value.
+    bind_env = env_str("KILNWARDEN_BIND", "", env).strip()
+    cur_bind = settings.get("bind")
+    if bind_env:
+        bind = bind_env
+    elif isinstance(cur_bind, str) and cur_bind.strip():
+        bind = cur_bind.strip()
+    else:
+        bind = "0.0.0.0"
+    cur_port = settings.get("port")
+    if env_str("KILNWARDEN_PORT", "", env).strip():
+        port = env_int("KILNWARDEN_PORT", 8080, env, minimum=1, maximum=65535)
+    elif isinstance(cur_port, int) and not isinstance(cur_port, bool) and 1 <= cur_port <= 65535:
+        port = cur_port
+    else:
+        port = 8080
     if port == query_port:
         log_warn(f"KILNWARDEN_PORT ({port}) matches QUERY_PORT; choose a separate TCP port")
 

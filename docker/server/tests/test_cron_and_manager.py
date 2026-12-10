@@ -188,6 +188,63 @@ class CronAndManagerTests(unittest.TestCase):
             self.assertEqual(rc, 2)
             self.assertEqual(launch_count, 1)
 
+    def test_manager_external_orchestrator_mode_auto_restart_and_restart_on_exit_false(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "server").mkdir(parents=True, exist_ok=True)
+            (root / "server" / "enshrouded_server.exe").write_bytes(b"MZ-stub")
+
+            # Clean exit 0 exits container cleanly with 0 (and exit 75 still restarts in-container)
+            env_zero = make_env_for_root(
+                root,
+                UPDATE_ON_START="false",
+                BACKUP_ON_STOP="false",
+                BACKUP_CRON="off",
+                REQUIRE_NTSYNC="false",
+                AUTO_RESTART="false",
+                RESTART_ON_EXIT="false",
+            )
+            exit_seq = [75, 0]
+            launches_zero = 0
+
+            def fake_popen_zero(_cmd: list[str], env: dict[str, str] | None = None) -> _FakePopenProc:
+                nonlocal launches_zero
+                _ = env
+                rc_val = exit_seq[launches_zero]
+                launches_zero += 1
+                return _FakePopenProc(exit_after_rc=rc_val)
+
+            mgr_zero = manager.ServerManager(
+                environ=env_zero,
+                popen_fn=fake_popen_zero,
+                run_fn=lambda cmd, **_: subprocess.CompletedProcess(cmd, 0, "", ""),
+                ensure_prefix_fn=lambda *_: None,
+                preflight_fn=lambda *_: None,
+                enable_socket=False,
+            )
+            self.assertEqual(mgr_zero.run_forever(), 0)
+            self.assertEqual(launches_zero, 2)
+
+            # Unexpected crash (rc=42) exits immediately with 42 when AUTO_RESTART=false
+            launches_crash = 0
+
+            def fake_popen_crash(_cmd: list[str], env: dict[str, str] | None = None) -> _FakePopenProc:
+                nonlocal launches_crash
+                _ = env
+                launches_crash += 1
+                return _FakePopenProc(exit_after_rc=42)
+
+            mgr_crash = manager.ServerManager(
+                environ=env_zero,
+                popen_fn=fake_popen_crash,
+                run_fn=lambda cmd, **_: subprocess.CompletedProcess(cmd, 0, "", ""),
+                ensure_prefix_fn=lambda *_: None,
+                preflight_fn=lambda *_: None,
+                enable_socket=False,
+            )
+            self.assertEqual(mgr_crash.run_forever(), 42)
+            self.assertEqual(launches_crash, 1)
+
     def test_bootstrap_writes_instance_toml_before_update_runs(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
