@@ -33,7 +33,7 @@ How to read it: **Stages** are the ways a mod may use a function (call it; obser
 | `items.guidToItemId` | Entity Check GUID To Sequence | both | any | service | call | `-` | - |
 | `ui.mapCanvasDraw` | Map Canvas Draw | client | clientMain | service | before, after | `-` | - |
 | `ui.mapViewFocus` | Map View Focus | client | clientMain | service | call | `-` | - |
-| `rules.fogDiscover` | Map Fog Discover | client | clientMain | service | call, observe, before, after | `-` | - |
+| `rules.fogDiscover` | Map Fog Discover | client | jobWorker | service | call, observe, before, after | `-` | - |
 | `ui.confirmRenderer` | Confirm Dialog Renderer | client | clientMain | service | call, before | `ui.confirm` | - |
 | `ui.doAllDamagePoints` | Draw All Damage Numbers | client | clientMain | service | before, after | `ui.damage_numbers` | - |
 | `ui.centerMessagePush` | Center Banner Message Push | client | clientMain | service | call | `ui.hud.banner` | - |
@@ -532,7 +532,7 @@ Centers the map viewport onto a world XZ point.
 Reveals circular fog-of-war around a world XZ coordinate; Kiln captures the FogOfWar pointer and exposes mod fog reveal calls.
 
 - Stable id: `0x00360053`
-- Side and thread: client, clientMain
+- Side and thread: client, jobWorker
 - Tier: service; capability: `-`
 - Stages: call, observe, before, after
 - Arguments: 0 `fow`: pointer (ArgInt), 1 `xz`: read-only pointer (ArgInt), 2 `range`: f32 (ArgF32)

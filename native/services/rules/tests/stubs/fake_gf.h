@@ -25,6 +25,8 @@ struct GfHost {
     std::function<void(uintptr_t)> on_install;
     std::function<uintptr_t(KilnHandle)> custom_entry_continuation;
     std::function<bool(uintptr_t, KilnCallFrame*, uint32_t)> custom_call_with_frame;
+    std::function<KilnResult(KilnCallFrame*)> custom_call_original_frame;  // a live entry hook's original
+    std::function<bool(uint32_t)> custom_on_thread;  // the calling thread's kind (unset: every kind matches)
 
     std::atomic<bool> fail_all{false};
     std::atomic<uintptr_t> fail_target{0};
@@ -71,6 +73,16 @@ struct GfHost {
         return self->custom_call_with_frame ? self->custom_call_with_frame(target, frame, nstack) : false;
     }
 
+    static KilnResult call_original_frame_cb(void* ctx, KilnCallFrame* frame) {
+        auto* self = static_cast<GfHost*>(ctx);
+        return self->custom_call_original_frame ? self->custom_call_original_frame(frame) : KILN_OK;
+    }
+
+    static bool on_thread_cb(void* ctx, uint32_t kind) {
+        auto* self = static_cast<GfHost*>(ctx);
+        return !self->custom_on_thread || self->custom_on_thread(kind);
+    }
+
     KilnResult record_install(uintptr_t target, KilnHandle* out) {
         attempts.fetch_add(1, std::memory_order_relaxed);
         const uintptr_t ft = fail_target.load(std::memory_order_relaxed);
@@ -95,6 +107,8 @@ struct GfHost {
         env.install_tap_hook = &install_tap_cb;
         env.entry_continuation = &entry_continuation_cb;
         env.call_with_frame = &call_with_frame_cb;
+        env.call_original_frame = &call_original_frame_cb;
+        env.on_thread = &on_thread_cb;
         env.ctx = this;
         core = std::make_unique<kiln::gate::GameFunctionsCore>(env);
         kiln::gate::functions::bind(core->table());

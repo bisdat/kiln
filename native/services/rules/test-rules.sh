@@ -12,8 +12,11 @@ cxx=${CXX:-$(command -v clang++ || command -v g++)}
 "$out/rules_test"
 "$cxx" -std=c++20 -O2 -Wall -Wextra -I"$here/../../core/abi" -o "$out/tool_tuning_test" "$here/tool_tuning_test.cpp"
 "$out/tool_tuning_test"
+# rules.cpp's terrain damage link (Windows-only part): from struct DamageCall up to the client guards' banner
+awk '/^struct DamageCall \{/{on=1} /client guards ===$/{on=0} on' "$here/rules.cpp" > "$out/rules_terrain_damage.inc"
+grep -q "void hk_damage_after" "$out/rules_terrain_damage.inc"
 "$cxx" -std=c++20 -O2 -Wall -Wextra -Wno-unused-function -pthread -I"$here/tests/stubs" -I"$here/../../core/abi" -I"$here/../../core/src" \
-    -o "$out/tuning_hook_test" "$here/tuning_hook_test.cpp" "$out/game_functions_core.o"
+    -I"$out" -o "$out/tuning_hook_test" "$here/tuning_hook_test.cpp" "$out/game_functions_core.o"
 "$out/tuning_hook_test"
 "$cxx" -std=c++20 -O2 -Wall -Wextra -o "$out/creative_math_test" "$here/creative_math_test.cpp"
 "$out/creative_math_test"
