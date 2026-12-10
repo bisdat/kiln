@@ -483,6 +483,12 @@ public static partial class KeyBindings
         return b != null || id == MenuId;
     }
 
+    private sealed record CachedFilePath(string Config, string File);
+
+    private static CachedFilePath? _cachedFilePath;
+    private static string? _menuKeySaved;
+    private static KeyChord _menuKeyParsed = MenuDefault;
+
     internal static readonly KeyChord MenuDefault = new(0x2D, KeyMods.None);  // Insert
 
     internal static KeyChord MenuKey
@@ -491,8 +497,15 @@ public static partial class KeyBindings
         {
             Load();
             lock (Lock)
-                return _saved.TryGetValue(MenuId, out var s) && KeyChord.TryParse(s, out var c) && !c.IsNone &&
-                       !MouseKeys.IsWheel(c.VirtualKey) && !c.IsPad ? c : MenuDefault;
+            {
+                if (!_saved.TryGetValue(MenuId, out var s)) return MenuDefault;
+                if (string.Equals(s, _menuKeySaved, StringComparison.Ordinal)) return _menuKeyParsed;
+                var parsed = KeyChord.TryParse(s, out var c) && !c.IsNone &&
+                             !MouseKeys.IsWheel(c.VirtualKey) && !c.IsPad ? c : MenuDefault;
+                _menuKeySaved = s;
+                _menuKeyParsed = parsed;
+                return parsed;
+            }
         }
     }
 
@@ -518,7 +531,12 @@ public static partial class KeyBindings
             try
             {
                 // the profile's configDir (KILN_PATH_CONFIG) when one is active, else kiln/config
-                return Path.Combine(KilnPaths.Config, "keybinds.json");
+                var cfg = KilnPaths.Config;
+                var cached = Volatile.Read(ref _cachedFilePath);
+                if (cached is not null && ReferenceEquals(cached.Config, cfg)) return cached.File;
+                var file = Path.Combine(cfg, "keybinds.json");
+                Volatile.Write(ref _cachedFilePath, new CachedFilePath(cfg, file));
+                return file;
             }
             catch
             {

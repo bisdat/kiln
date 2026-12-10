@@ -174,7 +174,7 @@ mod tests {
             "modId": "310", "name": "Lantern Glow", "fileId": "90310", "fileName": "Main file", "versionId": "8010012", "versionGsid": "1001",
             "version": "1.2.0", "refs": [lref], "installed": "2026-11-07T10:00:00Z", "source": "nxm"}]})).unwrap()).unwrap();
         let spec = UpdatesSpec::Nexus { game_id: 5811, mod_id: 310, file_chain_id: "90310".into() };
-        let target = Target { library_ref: lref, name: "Lantern Glow".into(), mod_id: "lantern-glow".into(), side: None, authored: None };
+        let target = Target { library_ref: lref, name: "Lantern Glow".into(), mod_id: "lantern-glow".into(), side: None, authored: None, package_sha256: None };
         Env { root, dirs, mock: Arc::new(Mock::default()), item: CheckItem { target, spec, origin: SourceOrigin::Receipt, receipt: None } }
     }
 

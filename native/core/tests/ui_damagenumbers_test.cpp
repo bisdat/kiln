@@ -52,6 +52,12 @@ static dn::Layout sample_layout() {
     l.sys_canvas_h = 0x58;
     l.norm_duration_ns = 1100000000LL;
     l.imm_duration_ns = 650000000LL;
+    l.target_labels = 0x228;
+    l.inst_healthbar = 0x54;
+    l.inst_labels_stride = 8;
+    l.lbl_text_obj = 0x10;
+    l.lbl_view = 0x70;
+    l.lbl_fnv = -0x80;
     l.hit_size = 0xf8;
     l.hit_position = 108;
     l.hit_root_source = 144;
@@ -87,6 +93,21 @@ int main() {
         bad = l;
         bad.obj_color2 = l.obj_color + 2;
         CHECK(!dn::layout_fits(bad), "layout rejects partially overlapping obj_color2");
+        bad = l;
+        bad.inst_labels_stride = 4;
+        CHECK(!dn::layout_fits(bad), "layout rejects inst_labels_stride != 8");
+        bad = l;
+        bad.target_labels = 0;
+        CHECK(!dn::layout_fits(bad), "layout rejects non-positive target_labels");
+        bad = l;
+        bad.lbl_view = 0x400;
+        CHECK(!dn::layout_fits(bad), "layout rejects out-of-range lbl_view");
+        bad = l;
+        bad.sys_canvas_w = dn::kMaxSysSpan - 2;
+        CHECK(!dn::layout_fits(bad), "layout rejects sys_canvas_w overflowing kMaxSysSpan");
+        bad = l;
+        bad.sys_canvas_h = dn::kMaxSysSpan - 2;
+        CHECK(!dn::layout_fits(bad), "layout rejects sys_canvas_h overflowing kMaxSysSpan");
     }
 
     {
@@ -143,7 +164,21 @@ int main() {
         CHECK((fl & l.color_flag) == l.color_flag, "color_flag set");
         CHECK(fl2 == 0, "flags2 cleared");
         CHECK(c1 == 0x80332211u && near(s1, 1.0f), "color updated without clobbering float 1.0f multiplier");
-        CHECK(c2 == 0x80000000u && near(s2, 1.0f), "outline color2 alpha scaled without clobbering float 1.0f");
+        CHECK(c2 == 0x80000000u && near(s2, 1.0f), "outline color2 alpha scaled from 0xFF without clobbering float 1.0f");
+
+        // Partially faded outline (e.g. animated label glow) scales proportionally rather than overwriting alpha
+        const uint32_t semi_outline = 0x80112233u;
+        std::memcpy(text_obj + l.obj_color2, &semi_outline, 4);
+        dn::apply_text_color_to_object(text_obj, l, abgr);
+        std::memcpy(&c2, text_obj + l.obj_color2, 4);
+        CHECK(c2 == 0x40112233u, "semi-transparent outline alpha (0x80 * 0x80 / 255 -> 0x40) scales proportionally");
+
+        // Fully faded outline (alpha 0x00) stays transparent rather than being resurrected by semi-transparent fill
+        const uint32_t faded_outline = 0x00112233u;
+        std::memcpy(text_obj + l.obj_color2, &faded_outline, 4);
+        dn::apply_text_color_to_object(text_obj, l, abgr);
+        std::memcpy(&c2, text_obj + l.obj_color2, 4);
+        CHECK(c2 == 0x00112233u, "faded-out outline (alpha 0x00) stays transparent when fill alpha < 255");
     }
 
     {
@@ -166,6 +201,63 @@ int main() {
         dn::sanitize_edit(e, &bad);
         CHECK((bad.edit_flags & KILN_UI_DMG_EDIT_TEXT) == 0, "invalid UTF-8 drops EDIT_TEXT flag safely");
         CHECK((bad.edit_flags & KILN_UI_DMG_EDIT_COLOR) != 0, "color flag preserved when text invalid");
+
+        // v1 edit size ignores v2 label fields; v2 edit size validates label text/color/hide
+        KilnUiDamageNumberEdit v1{};
+        v1.size = KILN_UI_DAMAGENUMBER_EDIT_V1_SIZE;
+        v1.edit_flags = KILN_UI_DMG_EDIT_HIDE | KILN_UI_DMG_EDIT_HIDE_LABELS;
+        v1.label_hide_mask = 0x1Fu;
+        dn::Decision d1{};
+        dn::sanitize_edit(v1, &d1);
+        CHECK(d1.hide && !d1.hide_labels && d1.label_hide_mask == 0,
+              "v1 edit ignores HIDE_LABELS and label masks");
+
+        KilnUiDamageNumberEdit v2{};
+        v2.size = sizeof v2;
+        v2.edit_flags = KILN_UI_DMG_EDIT_HIDE_LABELS;
+        v2.label_hide_mask = 1u << KILN_UI_DMG_LABEL_EFFECTIVE;
+        v2.label_text_mask = (1u << KILN_UI_DMG_LABEL_CRITICAL) | (1u << KILN_UI_DMG_LABEL_BACKSTAB);
+        v2.label_color_mask = 1u << KILN_UI_DMG_LABEL_CRITICAL;
+        v2.label_rgba[KILN_UI_DMG_LABEL_CRITICAL] = 0x11223380u;
+        v2.label_text_len[KILN_UI_DMG_LABEL_CRITICAL] = 4;
+        std::memcpy(v2.label_text[KILN_UI_DMG_LABEL_CRITICAL], "MEGA", 4);
+        v2.label_text_len[KILN_UI_DMG_LABEL_BACKSTAB] = 2;
+        v2.label_text[KILN_UI_DMG_LABEL_BACKSTAB][0] = static_cast<char>(0xFF);
+        v2.label_text[KILN_UI_DMG_LABEL_BACKSTAB][1] = 'x';
+        dn::Decision d2{};
+        dn::sanitize_edit(v2, &d2);
+        CHECK(d2.hide_labels && (d2.label_hide_mask & (1u << KILN_UI_DMG_LABEL_EFFECTIVE)) != 0,
+              "v2 edit preserves HIDE_LABELS and label_hide_mask");
+        CHECK(d2.labels[KILN_UI_DMG_LABEL_CRITICAL].has_text &&
+                  std::strcmp(d2.labels[KILN_UI_DMG_LABEL_CRITICAL].text, "MEGA") == 0 &&
+                  d2.labels[KILN_UI_DMG_LABEL_CRITICAL].abgr == 0x80332211u,
+              "v2 valid label text and ABGR color accepted");
+        CHECK(!d2.labels[KILN_UI_DMG_LABEL_BACKSTAB].has_text &&
+                  (d2.label_text_mask & (1u << KILN_UI_DMG_LABEL_BACKSTAB)) == 0,
+              "v2 invalid label UTF-8 drops only that slot");
+    }
+
+    {
+        // LabelOverrideMap timestamp matching, clear_slot, bounding and epoch
+        dn::LabelOverrideMap lmap;
+        dn::LabelOverride lo{};
+        lo.has_text = true;
+        lo.text_len = 3;
+        std::memcpy(lo.text, "WOW", 4);
+        lo.text_fnv = dn::fnv64("WOW", 3);
+        lmap.upsert(0x5000, 0, 1111, 10, 1, lo);
+        CHECK(lmap.find(0x5000, 0, 1111, 12, 1) != nullptr, "label override found on matching timestamp");
+        CHECK(lmap.find(0x5000, 0, 2222, 12, 1) == nullptr, "label override rejects mismatched timestamp");
+        lmap.clear_slot(0x5000, 0, 1);
+        CHECK(lmap.find(0x5000, 0, 1111, 12, 1) == nullptr, "clear_slot removes override");
+        for (uint64_t i = 0; i < 600; ++i) {
+            lmap.upsert(0x6000 + i * 8, 0, 100, i + 1, 1, lo);
+        }
+        CHECK(lmap.size() <= dn::kMaxCachedDecisions, "label override map stays bounded");
+        lmap.prune(1000, 1);
+        CHECK(lmap.size() == 0, "stale label overrides pruned");
+        lmap.upsert(0x7000, 1, 555, 1001, 1, lo);
+        CHECK(lmap.find(0x7000, 1, 555, 1001, 2) == nullptr && lmap.size() == 0, "epoch bump clears label overrides");
     }
 
     {

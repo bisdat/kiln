@@ -58,6 +58,7 @@ void entity_screens_owner_retired(KilnOwner) {}
 void entity_nav_owner_retired(KilnOwner) {}
 void screenrows_owner_retired(KilnOwner) {}
 void damagenumbers_owner_retired(KilnOwner) {}
+void enemybars_owner_retired(KilnOwner) {}
 }  // namespace kiln::uivalues
 
 // Trace log for observing exact execution order across all 4 real consumers.

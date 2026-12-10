@@ -251,6 +251,19 @@ Kiln.TestKit.FakeDamageNumber.WeaponCategory.get -> uint
 Kiln.TestKit.FakeDamageNumber.WeaponCategory.init -> void
 Kiln.TestKit.FakeDamageNumber.WorldPosition.get -> Kiln.WorldPosition
 Kiln.TestKit.FakeDamageNumber.WorldPosition.init -> void
+Kiln.TestKit.FakeDrawnDamageLabel
+Kiln.TestKit.FakeDrawnDamageLabel.<Clone>$() -> Kiln.TestKit.FakeDrawnDamageLabel!
+Kiln.TestKit.FakeDrawnDamageLabel.Color.get -> Kiln.Color?
+Kiln.TestKit.FakeDrawnDamageLabel.Color.init -> void
+Kiln.TestKit.FakeDrawnDamageLabel.Deconstruct(out Kiln.DamageLabel Label, out bool Visible, out string! Text, out Kiln.Color? Color) -> void
+Kiln.TestKit.FakeDrawnDamageLabel.Equals(Kiln.TestKit.FakeDrawnDamageLabel? other) -> bool
+Kiln.TestKit.FakeDrawnDamageLabel.FakeDrawnDamageLabel(Kiln.DamageLabel Label, bool Visible, string! Text, Kiln.Color? Color) -> void
+Kiln.TestKit.FakeDrawnDamageLabel.Label.get -> Kiln.DamageLabel
+Kiln.TestKit.FakeDrawnDamageLabel.Label.init -> void
+Kiln.TestKit.FakeDrawnDamageLabel.Text.get -> string!
+Kiln.TestKit.FakeDrawnDamageLabel.Text.init -> void
+Kiln.TestKit.FakeDrawnDamageLabel.Visible.get -> bool
+Kiln.TestKit.FakeDrawnDamageLabel.Visible.init -> void
 Kiln.TestKit.FakeDrawnDamageNumber
 Kiln.TestKit.FakeDrawnDamageNumber.<Clone>$() -> Kiln.TestKit.FakeDrawnDamageNumber!
 Kiln.TestKit.FakeDrawnDamageNumber.AgeSeconds.get -> float
@@ -270,12 +283,49 @@ Kiln.TestKit.FakeDrawnDamageNumber.Id.get -> ulong
 Kiln.TestKit.FakeDrawnDamageNumber.Id.init -> void
 Kiln.TestKit.FakeDrawnDamageNumber.IsImmune.get -> bool
 Kiln.TestKit.FakeDrawnDamageNumber.IsImmune.init -> void
+Kiln.TestKit.FakeDrawnDamageNumber.Labels.get -> System.Collections.Generic.IReadOnlyDictionary<Kiln.DamageLabel, Kiln.TestKit.FakeDrawnDamageLabel!>!
+Kiln.TestKit.FakeDrawnDamageNumber.Labels.init -> void
+Kiln.TestKit.FakeDrawnDamageNumber.LabelsHidden.get -> bool
+Kiln.TestKit.FakeDrawnDamageNumber.LabelsHidden.init -> void
 Kiln.TestKit.FakeDrawnDamageNumber.Scale.get -> float
 Kiln.TestKit.FakeDrawnDamageNumber.Scale.init -> void
 Kiln.TestKit.FakeDrawnDamageNumber.ScreenPosition.get -> System.Numerics.Vector2
 Kiln.TestKit.FakeDrawnDamageNumber.ScreenPosition.init -> void
 Kiln.TestKit.FakeDrawnDamageNumber.Text.get -> string!
 Kiln.TestKit.FakeDrawnDamageNumber.Text.init -> void
+Kiln.TestKit.FakeDrawnEnemyBar
+Kiln.TestKit.FakeDrawnEnemyBar.<Clone>$() -> Kiln.TestKit.FakeDrawnEnemyBar!
+Kiln.TestKit.FakeDrawnEnemyBar.Alpha.get -> float
+Kiln.TestKit.FakeDrawnEnemyBar.Alpha.init -> void
+Kiln.TestKit.FakeDrawnEnemyBar.CanvasPosition.get -> System.Numerics.Vector2
+Kiln.TestKit.FakeDrawnEnemyBar.CanvasPosition.init -> void
+Kiln.TestKit.FakeDrawnEnemyBar.Deconstruct(out Kiln.EntityId Entity, out Kiln.EnemyBarKind Kind, out int Health, out int MaxHealth, out int Level, out System.Numerics.Vector2 ScreenPosition, out System.Numerics.Vector2 CanvasPosition, out float Alpha, out float Scale, out bool Hidden, out bool HiddenByMod, out bool HiddenByGame, out bool IsHostile, out bool IsClamped) -> void
+Kiln.TestKit.FakeDrawnEnemyBar.Entity.get -> Kiln.EntityId
+Kiln.TestKit.FakeDrawnEnemyBar.Entity.init -> void
+Kiln.TestKit.FakeDrawnEnemyBar.Equals(Kiln.TestKit.FakeDrawnEnemyBar? other) -> bool
+Kiln.TestKit.FakeDrawnEnemyBar.FakeDrawnEnemyBar(Kiln.EntityId Entity, Kiln.EnemyBarKind Kind, int Health, int MaxHealth, int Level, System.Numerics.Vector2 ScreenPosition, System.Numerics.Vector2 CanvasPosition, float Alpha, float Scale, bool Hidden, bool HiddenByMod, bool HiddenByGame, bool IsHostile, bool IsClamped) -> void
+Kiln.TestKit.FakeDrawnEnemyBar.Health.get -> int
+Kiln.TestKit.FakeDrawnEnemyBar.Health.init -> void
+Kiln.TestKit.FakeDrawnEnemyBar.Hidden.get -> bool
+Kiln.TestKit.FakeDrawnEnemyBar.Hidden.init -> void
+Kiln.TestKit.FakeDrawnEnemyBar.HiddenByGame.get -> bool
+Kiln.TestKit.FakeDrawnEnemyBar.HiddenByGame.init -> void
+Kiln.TestKit.FakeDrawnEnemyBar.HiddenByMod.get -> bool
+Kiln.TestKit.FakeDrawnEnemyBar.HiddenByMod.init -> void
+Kiln.TestKit.FakeDrawnEnemyBar.IsClamped.get -> bool
+Kiln.TestKit.FakeDrawnEnemyBar.IsClamped.init -> void
+Kiln.TestKit.FakeDrawnEnemyBar.IsHostile.get -> bool
+Kiln.TestKit.FakeDrawnEnemyBar.IsHostile.init -> void
+Kiln.TestKit.FakeDrawnEnemyBar.Kind.get -> Kiln.EnemyBarKind
+Kiln.TestKit.FakeDrawnEnemyBar.Kind.init -> void
+Kiln.TestKit.FakeDrawnEnemyBar.Level.get -> int
+Kiln.TestKit.FakeDrawnEnemyBar.Level.init -> void
+Kiln.TestKit.FakeDrawnEnemyBar.MaxHealth.get -> int
+Kiln.TestKit.FakeDrawnEnemyBar.MaxHealth.init -> void
+Kiln.TestKit.FakeDrawnEnemyBar.Scale.get -> float
+Kiln.TestKit.FakeDrawnEnemyBar.Scale.init -> void
+Kiln.TestKit.FakeDrawnEnemyBar.ScreenPosition.get -> System.Numerics.Vector2
+Kiln.TestKit.FakeDrawnEnemyBar.ScreenPosition.init -> void
 Kiln.TestKit.FakeEcall
 Kiln.TestKit.FakeEcall.Deconstruct(out string! Native, out uint Site) -> void
 Kiln.TestKit.FakeEcall.Equals(Kiln.TestKit.FakeEcall other) -> bool
@@ -285,6 +335,32 @@ Kiln.TestKit.FakeEcall.Native.get -> string!
 Kiln.TestKit.FakeEcall.Native.init -> void
 Kiln.TestKit.FakeEcall.Site.get -> uint
 Kiln.TestKit.FakeEcall.Site.init -> void
+Kiln.TestKit.FakeEnemyBar
+Kiln.TestKit.FakeEnemyBar.<Clone>$() -> Kiln.TestKit.FakeEnemyBar!
+Kiln.TestKit.FakeEnemyBar.Alpha.get -> float
+Kiln.TestKit.FakeEnemyBar.Alpha.init -> void
+Kiln.TestKit.FakeEnemyBar.CanvasPosition.get -> System.Numerics.Vector2
+Kiln.TestKit.FakeEnemyBar.CanvasPosition.init -> void
+Kiln.TestKit.FakeEnemyBar.Entity.get -> Kiln.EntityId
+Kiln.TestKit.FakeEnemyBar.Entity.init -> void
+Kiln.TestKit.FakeEnemyBar.Equals(Kiln.TestKit.FakeEnemyBar? other) -> bool
+Kiln.TestKit.FakeEnemyBar.FakeEnemyBar() -> void
+Kiln.TestKit.FakeEnemyBar.Health.get -> int
+Kiln.TestKit.FakeEnemyBar.Health.init -> void
+Kiln.TestKit.FakeEnemyBar.IsClamped.get -> bool
+Kiln.TestKit.FakeEnemyBar.IsClamped.init -> void
+Kiln.TestKit.FakeEnemyBar.IsHiddenByGame.get -> bool
+Kiln.TestKit.FakeEnemyBar.IsHiddenByGame.init -> void
+Kiln.TestKit.FakeEnemyBar.Kind.get -> Kiln.EnemyBarKind
+Kiln.TestKit.FakeEnemyBar.Kind.init -> void
+Kiln.TestKit.FakeEnemyBar.Level.get -> int
+Kiln.TestKit.FakeEnemyBar.Level.init -> void
+Kiln.TestKit.FakeEnemyBar.MaxHealth.get -> int
+Kiln.TestKit.FakeEnemyBar.MaxHealth.init -> void
+Kiln.TestKit.FakeEnemyBar.Scale.get -> float
+Kiln.TestKit.FakeEnemyBar.Scale.init -> void
+Kiln.TestKit.FakeEnemyBar.ScreenPosition.get -> System.Numerics.Vector2
+Kiln.TestKit.FakeEnemyBar.ScreenPosition.init -> void
 Kiln.TestKit.FakeGameNativeCall
 Kiln.TestKit.FakeGameNativeCall.ArgCount.get -> int
 Kiln.TestKit.FakeGameNativeCall.Bytes(int index) -> System.Span<byte>
@@ -890,6 +966,17 @@ Kiln.TestKit.HarnessCapabilities.Why(string! name) -> string!
 Kiln.TestKit.HarnessChat
 Kiln.TestKit.HarnessChat.Sent.get -> System.Collections.Generic.IReadOnlyList<Kiln.TestKit.FakeChatLine!>!
 Kiln.TestKit.HarnessChat.Typed.get -> System.Collections.Generic.IReadOnlyList<Kiln.TestKit.FakeChatMessage!>!
+Kiln.TestKit.HarnessClientItems
+Kiln.TestKit.HarnessClientItems.Clear() -> void
+Kiln.TestKit.HarnessClientItems.FinishQueued(Kiln.ClientMoveState state = Kiln.ClientMoveState.Dropped) -> int
+Kiln.TestKit.HarnessClientItems.FlushSent(ulong step = 1) -> int
+Kiln.TestKit.HarnessClientItems.LocalPlayer.get -> Kiln.EntityId
+Kiln.TestKit.HarnessClientItems.LocalPlayer.set -> void
+Kiln.TestKit.HarnessClientItems.RecordedEquips.get -> System.Collections.Generic.IReadOnlyList<Kiln.TestKit.RecordedClientEquip>!
+Kiln.TestKit.HarnessClientItems.RecordedMoves.get -> System.Collections.Generic.IReadOnlyList<Kiln.TestKit.RecordedClientMove>!
+Kiln.TestKit.HarnessClientItems.SetInventory(Kiln.EntityId entity, Kiln.InventoryKinds kinds = Kiln.InventoryKinds.Containers, params (int SlotIndex, Kiln.ItemId Item, int Count)[]! slots) -> void
+Kiln.TestKit.HarnessClientItems.SetName(Kiln.EntityId entity, string? name) -> void
+Kiln.TestKit.HarnessClientItems.SetPosition(Kiln.EntityId entity, Kiln.WorldPosition? position) -> void
 Kiln.TestKit.HarnessClientSkills
 Kiln.TestKit.HarnessClientSkills.AddNode(uint id, Kiln.SkillNodeType type = Kiln.SkillNodeType.PassiveSkill, int cost = 1, int maxLevel = 0, float uiX = 0, float uiY = 0, int classAlignment = 3, bool shadow = false) -> Kiln.TestKit.FakeClientSkillNode!
 Kiln.TestKit.HarnessClientSkills.Clear() -> void
@@ -1195,6 +1282,11 @@ Kiln.TestKit.HarnessUiDamageNumbers
 Kiln.TestKit.HarnessUiDamageNumbers.Clear() -> void
 Kiln.TestKit.HarnessUiDamageNumbers.Frame(params Kiln.TestKit.FakeDamageNumber![]! numbers) -> System.Collections.Generic.IReadOnlyList<Kiln.TestKit.FakeDrawnDamageNumber!>!
 Kiln.TestKit.HarnessUiDamageNumbers.HarnessUiDamageNumbers(Kiln.TestKit.KilnHarness! harness) -> void
+Kiln.TestKit.HarnessUiEnemyBars
+Kiln.TestKit.HarnessUiEnemyBars.Clear() -> void
+Kiln.TestKit.HarnessUiEnemyBars.Frame(params Kiln.TestKit.FakeEnemyBar![]! bars) -> System.Collections.Generic.IReadOnlyList<Kiln.TestKit.FakeDrawnEnemyBar!>!
+Kiln.TestKit.HarnessUiEnemyBars.HarnessUiEnemyBars(Kiln.TestKit.KilnHarness! harness) -> void
+Kiln.TestKit.HarnessUiEnemyBars.ResetWorld() -> void
 Kiln.TestKit.HarnessUiInventory
 Kiln.TestKit.HarnessUiInventory.Click(int index, Kiln.SlotButton button = Kiln.SlotButton.Left, Kiln.SlotModifiers modifiers = Kiln.SlotModifiers.None) -> Kiln.TestKit.FakeSlotClickResult
 Kiln.TestKit.HarnessUiInventory.ClickSubscriptions.get -> int
@@ -1302,6 +1394,7 @@ Kiln.TestKit.KilnHarness.BootPhase.get -> Kiln.TestKit.HarnessBootPhase!
 Kiln.TestKit.KilnHarness.Camera.get -> Kiln.TestKit.HarnessCamera!
 Kiln.TestKit.KilnHarness.Capabilities.get -> Kiln.TestKit.HarnessCapabilities!
 Kiln.TestKit.KilnHarness.Chat.get -> Kiln.TestKit.HarnessChat!
+Kiln.TestKit.KilnHarness.ClientItems.get -> Kiln.TestKit.HarnessClientItems!
 Kiln.TestKit.KilnHarness.ClientSkills.get -> Kiln.TestKit.HarnessClientSkills!
 Kiln.TestKit.KilnHarness.ClientStations.get -> Kiln.TestKit.HarnessClientStations!
 Kiln.TestKit.KilnHarness.Combat.get -> Kiln.TestKit.HarnessCombat!
@@ -1377,6 +1470,7 @@ Kiln.TestKit.KilnHarness.Terrain.get -> Kiln.TestKit.HarnessTerrain!
 Kiln.TestKit.KilnHarness.Time.get -> Kiln.TestKit.HarnessTime!
 Kiln.TestKit.KilnHarness.UiChest.get -> Kiln.TestKit.HarnessUiChest!
 Kiln.TestKit.KilnHarness.UiDamageNumbers.get -> Kiln.TestKit.HarnessUiDamageNumbers!
+Kiln.TestKit.KilnHarness.UiEnemyBars.get -> Kiln.TestKit.HarnessUiEnemyBars!
 Kiln.TestKit.KilnHarness.UiInventory.get -> Kiln.TestKit.HarnessUiInventory!
 Kiln.TestKit.KilnHarness.UiItemDetail.get -> Kiln.TestKit.HarnessUiItemDetail!
 Kiln.TestKit.KilnHarness.UiNativeTints.get -> Kiln.TestKit.HarnessUiNativeTints!
@@ -1530,6 +1624,26 @@ Kiln.TestKit.PhysicsCookResult.Ok.init -> void
 Kiln.TestKit.PhysicsCookResult.PhysicsCookResult(bool Ok, string? Reason, System.Collections.Generic.IReadOnlyList<string!>! Files) -> void
 Kiln.TestKit.PhysicsCookResult.Reason.get -> string?
 Kiln.TestKit.PhysicsCookResult.Reason.init -> void
+Kiln.TestKit.RecordedClientEquip
+Kiln.TestKit.RecordedClientEquip.Deconstruct(out Kiln.SlotId From, out Kiln.EquipmentSlot Slot, out Kiln.ClientMoveState State) -> void
+Kiln.TestKit.RecordedClientEquip.Equals(Kiln.TestKit.RecordedClientEquip other) -> bool
+Kiln.TestKit.RecordedClientEquip.From.get -> Kiln.SlotId
+Kiln.TestKit.RecordedClientEquip.From.init -> void
+Kiln.TestKit.RecordedClientEquip.RecordedClientEquip() -> void
+Kiln.TestKit.RecordedClientEquip.RecordedClientEquip(Kiln.SlotId From, Kiln.EquipmentSlot Slot, Kiln.ClientMoveState State) -> void
+Kiln.TestKit.RecordedClientEquip.Slot.get -> Kiln.EquipmentSlot
+Kiln.TestKit.RecordedClientEquip.Slot.init -> void
+Kiln.TestKit.RecordedClientEquip.State.get -> Kiln.ClientMoveState
+Kiln.TestKit.RecordedClientEquip.State.init -> void
+Kiln.TestKit.RecordedClientMove
+Kiln.TestKit.RecordedClientMove.Deconstruct(out Kiln.ClientTransfer Transfer, out Kiln.ClientMoveState State) -> void
+Kiln.TestKit.RecordedClientMove.Equals(Kiln.TestKit.RecordedClientMove other) -> bool
+Kiln.TestKit.RecordedClientMove.RecordedClientMove() -> void
+Kiln.TestKit.RecordedClientMove.RecordedClientMove(Kiln.ClientTransfer Transfer, Kiln.ClientMoveState State) -> void
+Kiln.TestKit.RecordedClientMove.State.get -> Kiln.ClientMoveState
+Kiln.TestKit.RecordedClientMove.State.init -> void
+Kiln.TestKit.RecordedClientMove.Transfer.get -> Kiln.ClientTransfer
+Kiln.TestKit.RecordedClientMove.Transfer.init -> void
 Kiln.TestKit.Xunit.KilnSuiteLifetime
 Kiln.TestKit.Xunit.KilnSuiteLifetime.Dispose() -> void
 Kiln.TestKit.Xunit.KilnSuiteLifetime.KilnSuiteLifetime() -> void
@@ -1594,10 +1708,19 @@ override Kiln.TestKit.FakeCraftSourceRegistration.ToString() -> string!
 override Kiln.TestKit.FakeDamageNumber.Equals(object? obj) -> bool
 override Kiln.TestKit.FakeDamageNumber.GetHashCode() -> int
 override Kiln.TestKit.FakeDamageNumber.ToString() -> string!
+override Kiln.TestKit.FakeDrawnDamageLabel.Equals(object? obj) -> bool
+override Kiln.TestKit.FakeDrawnDamageLabel.GetHashCode() -> int
+override Kiln.TestKit.FakeDrawnDamageLabel.ToString() -> string!
 override Kiln.TestKit.FakeDrawnDamageNumber.Equals(object? obj) -> bool
 override Kiln.TestKit.FakeDrawnDamageNumber.GetHashCode() -> int
 override Kiln.TestKit.FakeDrawnDamageNumber.ToString() -> string!
+override Kiln.TestKit.FakeDrawnEnemyBar.Equals(object? obj) -> bool
+override Kiln.TestKit.FakeDrawnEnemyBar.GetHashCode() -> int
+override Kiln.TestKit.FakeDrawnEnemyBar.ToString() -> string!
 override Kiln.TestKit.FakeEcall.GetHashCode() -> int
+override Kiln.TestKit.FakeEnemyBar.Equals(object? obj) -> bool
+override Kiln.TestKit.FakeEnemyBar.GetHashCode() -> int
+override Kiln.TestKit.FakeEnemyBar.ToString() -> string!
 override Kiln.TestKit.FakeHealth.ToString() -> string!
 override Kiln.TestKit.FakeHit.ToString() -> string!
 override Kiln.TestKit.FakeImpactCallRecord.Equals(object? obj) -> bool
@@ -1661,6 +1784,8 @@ override Kiln.TestKit.ModHandle.ToString() -> string!
 override Kiln.TestKit.PhysicsCookResult.Equals(object? obj) -> bool
 override Kiln.TestKit.PhysicsCookResult.GetHashCode() -> int
 override Kiln.TestKit.PhysicsCookResult.ToString() -> string!
+override Kiln.TestKit.RecordedClientEquip.GetHashCode() -> int
+override Kiln.TestKit.RecordedClientMove.GetHashCode() -> int
 static Kiln.TestKit.BootRun.operator !=(Kiln.TestKit.BootRun? left, Kiln.TestKit.BootRun? right) -> bool
 static Kiln.TestKit.BootRun.operator ==(Kiln.TestKit.BootRun? left, Kiln.TestKit.BootRun? right) -> bool
 static Kiln.TestKit.BootRunDefinition.operator !=(Kiln.TestKit.BootRunDefinition? left, Kiln.TestKit.BootRunDefinition? right) -> bool
@@ -1680,10 +1805,16 @@ static Kiln.TestKit.FakeCraftSourceRegistration.operator !=(Kiln.TestKit.FakeCra
 static Kiln.TestKit.FakeCraftSourceRegistration.operator ==(Kiln.TestKit.FakeCraftSourceRegistration? left, Kiln.TestKit.FakeCraftSourceRegistration? right) -> bool
 static Kiln.TestKit.FakeDamageNumber.operator !=(Kiln.TestKit.FakeDamageNumber? left, Kiln.TestKit.FakeDamageNumber? right) -> bool
 static Kiln.TestKit.FakeDamageNumber.operator ==(Kiln.TestKit.FakeDamageNumber? left, Kiln.TestKit.FakeDamageNumber? right) -> bool
+static Kiln.TestKit.FakeDrawnDamageLabel.operator !=(Kiln.TestKit.FakeDrawnDamageLabel? left, Kiln.TestKit.FakeDrawnDamageLabel? right) -> bool
+static Kiln.TestKit.FakeDrawnDamageLabel.operator ==(Kiln.TestKit.FakeDrawnDamageLabel? left, Kiln.TestKit.FakeDrawnDamageLabel? right) -> bool
 static Kiln.TestKit.FakeDrawnDamageNumber.operator !=(Kiln.TestKit.FakeDrawnDamageNumber? left, Kiln.TestKit.FakeDrawnDamageNumber? right) -> bool
 static Kiln.TestKit.FakeDrawnDamageNumber.operator ==(Kiln.TestKit.FakeDrawnDamageNumber? left, Kiln.TestKit.FakeDrawnDamageNumber? right) -> bool
+static Kiln.TestKit.FakeDrawnEnemyBar.operator !=(Kiln.TestKit.FakeDrawnEnemyBar? left, Kiln.TestKit.FakeDrawnEnemyBar? right) -> bool
+static Kiln.TestKit.FakeDrawnEnemyBar.operator ==(Kiln.TestKit.FakeDrawnEnemyBar? left, Kiln.TestKit.FakeDrawnEnemyBar? right) -> bool
 static Kiln.TestKit.FakeEcall.operator !=(Kiln.TestKit.FakeEcall left, Kiln.TestKit.FakeEcall right) -> bool
 static Kiln.TestKit.FakeEcall.operator ==(Kiln.TestKit.FakeEcall left, Kiln.TestKit.FakeEcall right) -> bool
+static Kiln.TestKit.FakeEnemyBar.operator !=(Kiln.TestKit.FakeEnemyBar? left, Kiln.TestKit.FakeEnemyBar? right) -> bool
+static Kiln.TestKit.FakeEnemyBar.operator ==(Kiln.TestKit.FakeEnemyBar? left, Kiln.TestKit.FakeEnemyBar? right) -> bool
 static Kiln.TestKit.FakeImpactArg.Bool(bool value) -> Kiln.TestKit.FakeImpactArg!
 static Kiln.TestKit.FakeImpactArg.Entity(Kiln.EntityId value) -> Kiln.TestKit.FakeImpactArg!
 static Kiln.TestKit.FakeImpactArg.Float(float value) -> Kiln.TestKit.FakeImpactArg!
@@ -1766,6 +1897,10 @@ static Kiln.TestKit.LogLine.operator !=(Kiln.TestKit.LogLine? left, Kiln.TestKit
 static Kiln.TestKit.LogLine.operator ==(Kiln.TestKit.LogLine? left, Kiln.TestKit.LogLine? right) -> bool
 static Kiln.TestKit.PhysicsCookResult.operator !=(Kiln.TestKit.PhysicsCookResult? left, Kiln.TestKit.PhysicsCookResult? right) -> bool
 static Kiln.TestKit.PhysicsCookResult.operator ==(Kiln.TestKit.PhysicsCookResult? left, Kiln.TestKit.PhysicsCookResult? right) -> bool
+static Kiln.TestKit.RecordedClientEquip.operator !=(Kiln.TestKit.RecordedClientEquip left, Kiln.TestKit.RecordedClientEquip right) -> bool
+static Kiln.TestKit.RecordedClientEquip.operator ==(Kiln.TestKit.RecordedClientEquip left, Kiln.TestKit.RecordedClientEquip right) -> bool
+static Kiln.TestKit.RecordedClientMove.operator !=(Kiln.TestKit.RecordedClientMove left, Kiln.TestKit.RecordedClientMove right) -> bool
+static Kiln.TestKit.RecordedClientMove.operator ==(Kiln.TestKit.RecordedClientMove left, Kiln.TestKit.RecordedClientMove right) -> bool
 static Kiln.TestKit.Xunit.KilnTestSuite<TMod>.KilnTests.get -> System.Collections.Generic.IEnumerable<Xunit.TheoryDataRow<string!>!>!
 virtual Kiln.TestKit.FakeGameNativeHandler.Invoke(Kiln.TestKit.FakeGameNativeCall call) -> byte
 virtual Kiln.TestKit.FakeGameWriter<T>.Invoke(Kiln.EntityId entity, ref T value) -> void
@@ -1810,3 +1945,7 @@ virtual Kiln.TestKit.Xunit.KilnTestSuite<TMod>.WatchdogGrace.get -> System.TimeS
 ~override Kiln.TestKit.FakeWorldSlot.ToString() -> string
 ~override Kiln.TestKit.HarnessStorageRecord.Equals(object obj) -> bool
 ~override Kiln.TestKit.HarnessStorageRecord.ToString() -> string
+~override Kiln.TestKit.RecordedClientEquip.Equals(object obj) -> bool
+~override Kiln.TestKit.RecordedClientEquip.ToString() -> string
+~override Kiln.TestKit.RecordedClientMove.Equals(object obj) -> bool
+~override Kiln.TestKit.RecordedClientMove.ToString() -> string

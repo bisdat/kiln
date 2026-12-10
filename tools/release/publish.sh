@@ -42,7 +42,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo_dir=$(cd "$here/../.." && pwd)
-dir="" gh_repo=frostdev-ops/kiln host=${KILN_RELEASE_HOST:-} yes=0 dev_channel=1 beta_channel=1 nexus=0 sdk_site=0 dry=0 force_beta=0
+dir="" gh_repo=frostdev-ops/kiln host=${KILN_RELEASE_HOST:-} yes=0 dev_channel=1 beta_channel=1 nexus=0 sdk_site=0 docker_img=0 docker_ghcr=0 dry=0 force_beta=0
 while (($#)); do
   case $1 in
     --repo) gh_repo=$2; shift 2 ;;
@@ -54,11 +54,13 @@ while (($#)); do
     --dry-run) dry=1; yes=1; shift ;;
     --nexus) nexus=1; shift ;;
     --sdk-site) sdk_site=1; shift ;;
+    --docker) docker_img=1; shift ;;
+    --docker-ghcr) docker_img=1; docker_ghcr=1; shift ;;
     -*) echo "unknown option $1" >&2; exit 2 ;;
     *) dir=$(realpath "$1"); shift ;;
   esac
 done
-[[ -d $dir && -n $host ]] || { echo "usage: $0 RELEASE_DIR --host SSH_HOST [--repo OWNER/NAME] [--no-dev-channel] [--sdk-site] [--yes]" >&2; exit 2; }
+[[ -d $dir && -n $host ]] || { echo "usage: $0 RELEASE_DIR --host SSH_HOST [--repo OWNER/NAME] [--no-dev-channel] [--sdk-site] [--docker] [--docker-ghcr] [--yes]" >&2; exit 2; }
 # a test build of a working tree (release.sh --worktree) never goes up: README.txt names the commit, as github-draft.sh
 # reads it, or nothing is done
 grep -Eq 'from commit [0-9a-f]{7,40}' "$dir/README.txt" 2>/dev/null ||
@@ -338,6 +340,24 @@ if ((nexus)); then
   python3 -I "$here/nexus.py" "$dir"
   if ask "Upload these files to Nexus Mods and post the changelog?"; then
     python3 -I "$here/nexus.py" "$dir" --publish
+  fi
+fi
+
+if ((docker_img)); then
+  echo "== Docker server image"
+  docker_channel=dev
+  if [[ $channel == beta ]] || (( ! dev_channel && beta_channel )); then
+    docker_channel=beta
+  fi
+  docker_build_args=(--release-dir "$dir" --channel "$docker_channel")
+  ((docker_ghcr)) && docker_build_args+=(--ghcr)
+  ((dry)) && docker_build_args+=(--dry-run)
+  "$repo_dir/docker/server/build.sh" "${docker_build_args[@]}"
+  if ask "Push the Docker server image tags?"; then
+    docker_push_args=(--release-dir "$dir" --channel "$docker_channel" --yes)
+    ((docker_ghcr)) && docker_push_args+=(--ghcr)
+    ((dry)) && docker_push_args+=(--dry-run)
+    "$repo_dir/docker/server/push.sh" "${docker_push_args[@]}"
   fi
 fi
 

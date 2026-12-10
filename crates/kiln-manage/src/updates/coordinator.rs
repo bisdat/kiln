@@ -26,6 +26,8 @@ pub struct Target {
     pub side: Option<Side>,
     /// The `updates` of its manifest, when it has a readable one (kiln.mod.json and native.json).
     pub authored: Option<UpdatesSpec>,
+    /// Verified SHA-256 of `<id>.kiln` inside the Library entry, when the entry is a packaged `.kiln` mod.
+    pub package_sha256: Option<String>,
 }
 
 /// One mod with the source it is checked against: what a provider gets.
@@ -110,6 +112,26 @@ fn authored(kind: ModKind, folder: &std::path::Path) -> Option<UpdatesSpec> {
     crate::manifest::parse_updates(&root).0
 }
 
+fn package_sha256(dirs: &DataDirs, r: &LibraryRef, folder: &std::path::Path) -> Option<String> {
+    if r.kind != ModKind::Kiln {
+        return None;
+    }
+    let canonical = crate::library::path_of(dirs, r).ok()?;
+    if folder != canonical {
+        return None;
+    }
+    let meta = std::fs::symlink_metadata(&canonical).ok()?;
+    if !meta.is_dir() || meta.file_type().is_symlink() || crate::hash::is_reparse_point(&meta) {
+        return None;
+    }
+    let rec = crate::library::record(dirs, r).ok()?;
+    let name = crate::mod_package::payload(&rec)?;
+    let records = crate::hash::dir_records(&canonical).ok()?;
+    let sha = records.iter().find(|x| x.path == name)?.sha256.clone();
+    crate::hash::mod_identity_records(records).ok().filter(|h| h == &rec.hash)?;
+    Some(sha)
+}
+
 /// The installed mods: the newest version of every library entry. Also when that is an earlier version's newer one kept
 /// for a roll back (crate::kept, listed after the others): the version a player rolled back from is not offered as an
 /// update again.
@@ -119,13 +141,17 @@ pub fn targets(dirs: &DataDirs) -> Result<Vec<Target>> {
         let newest = e.versions.iter().enumerate().max_by(|(i, a), (j, b)| crate::bundle::compare_versions(&a.version, &b.version)
             .then_with(|| a.imported.cmp(&b.imported)).then_with(|| j.cmp(i)));
         let Some((_, v)) = newest else { continue };
+        let replaced = crate::library::replacement_base(v.source.as_ref());
+        let library_ref = replaced.clone()
+            .unwrap_or_else(|| LibraryRef { kind: e.kind, id: e.id.clone(), version: v.version.clone(), hash: v.hash.clone() });
+        let package_sha256 = if replaced.is_none() { package_sha256(dirs, &library_ref, &v.folder) } else { None };
         out.push(Target {
-            library_ref: crate::library::replacement_base(v.source.as_ref())
-                .unwrap_or_else(|| LibraryRef { kind: e.kind, id: e.id.clone(), version: v.version.clone(), hash: v.hash.clone() }),
+            library_ref,
             name: e.name.clone(),
             mod_id: v.manifest_id.clone().unwrap_or_else(|| e.id.clone()),
             side: v.side,
             authored: authored(e.kind, &v.folder),
+            package_sha256,
         });
     }
     Ok(out)
@@ -267,7 +293,7 @@ mod tests {
     }
 
     fn target(kind: ModKind, id: &str, version: &str, authored: Option<UpdatesSpec>) -> Target {
-        Target { library_ref: LibraryRef { kind, id: id.into(), version: version.into(), hash: format!("kdh1:{id}-{version}") }, name: id.to_uppercase(), mod_id: id.into(), side: None, authored }
+        Target { library_ref: LibraryRef { kind, id: id.into(), version: version.into(), hash: format!("kdh1:{id}-{version}") }, name: id.to_uppercase(), mod_id: id.into(), side: None, authored, package_sha256: None }
     }
 
     fn opts() -> CheckOptions {

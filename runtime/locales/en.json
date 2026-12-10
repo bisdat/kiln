@@ -1036,7 +1036,11 @@
       "keyboard": "Keyboard",
       "controller": "Controller"
     },
-    "shared": "Shared binding",
+    "shared_with": "Shared with {owner}: {action}",
+    "shared_more": {
+      "one": "Shared with {owner}: {action} (+{count} more)",
+      "other": "Shared with {owner}: {action} (+{count} more)"
+    },
     "unbound": "Unbound",
     "listening": "Listening…",
     "pause_menu": "Pause menu",

@@ -20,11 +20,21 @@ extern "C" {
 #endif
 
 #define KILN_UI_DAMAGENUMBERS_SERVICE "kiln.ui.damagenumbers"
-#define KILN_UI_DAMAGENUMBERS_VERSION 1u
+#define KILN_UI_DAMAGENUMBERS_VERSION 2u
+#define KILN_UI_DAMAGENUMBERS_API_V1_SIZE 56u
 
 #define KILN_UI_DAMAGENUMBERS_TEXT_MAX 128u   /* maximum UTF-8 bytes for original or replacement text */
 #define KILN_UI_DAMAGENUMBERS_REASON_MAX 160u /* capacity of KilnUiDamageNumbersStatus.reason with NUL */
 #define KILN_UI_DAMAGENUMBERS_LIVE_MAX 128u   /* maximum live damage numbers copied per frame */
+#define KILN_UI_DMG_LABEL_COUNT 5u           /* hit-modifier label slots in DrawDamageLabels */
+#define KILN_UI_DMG_LABEL_TEXT_MAX 128u      /* maximum UTF-8 bytes for custom label text */
+
+/* Hit-modifier label slot indices matching DrawDamageLabels(timestamps[5], align) */
+#define KILN_UI_DMG_LABEL_CRITICAL 0u  /* "Critical" (HitFlags.Crit) */
+#define KILN_UI_DMG_LABEL_EFFECTIVE 1u /* "Effective" (HitFlags.Weakspot) */
+#define KILN_UI_DMG_LABEL_BACKSTAB 2u  /* "Backstab Damage" (HitFlags.Backstab) */
+#define KILN_UI_DMG_LABEL_SKILLSHOT 3u /* "Skillshot" (HitFlags.SkillShot) */
+#define KILN_UI_DMG_LABEL_RESISTED 4u  /* "Resisted" (HitFlags.Resistance) */
 
 /* KilnUiDamageNumberEvent.event_flags */
 #define KILN_UI_DMG_EVENT_IMMUNE_PATH 1u     /* drew on the game's Immune / Ineffective text path */
@@ -32,9 +42,13 @@ extern "C" {
 #define KILN_UI_DMG_EVENT_HAS_TEXT 4u        /* original_text holds the game's formatted UTF-8 text */
 
 /* KilnUiDamageNumberEdit.edit_flags */
-#define KILN_UI_DMG_EDIT_TEXT 1u  /* replace displayed text with edit->text[0..text_len) */
-#define KILN_UI_DMG_EDIT_COLOR 2u /* override text colour with edit->rgba (0xRRGGBBAA) */
-#define KILN_UI_DMG_EDIT_HIDE 4u  /* suppress the game's drawing for this damage number */
+#define KILN_UI_DMG_EDIT_TEXT 1u        /* replace displayed text with edit->text[0..text_len) */
+#define KILN_UI_DMG_EDIT_COLOR 2u       /* override text colour with edit->rgba (0xRRGGBBAA) */
+#define KILN_UI_DMG_EDIT_HIDE 4u        /* suppress the game's drawing for this damage number */
+#define KILN_UI_DMG_EDIT_HIDE_LABELS 8u /* suppress all hit-modifier labels for this hit */
+
+#define KILN_UI_DAMAGENUMBER_EDIT_V1_SIZE 144u /* callers without v2 per-label fields */
+#define KILN_UI_DAMAGENUMBER_EDIT_V2_SIZE 840u /* full v2 edit with label_* arrays */
 
 /* KilnUiDamageNumberSnapshot.snapshot_flags */
 #define KILN_UI_DMG_SNAP_HIDDEN 1u       /* hidden (globally or by a handler) */
@@ -67,11 +81,19 @@ typedef struct KilnUiDamageNumberEvent {
 } KilnUiDamageNumberEvent;
 
 typedef struct KilnUiDamageNumberEdit {
-    uint32_t size;        /* sizeof(KilnUiDamageNumberEdit) */
+    uint32_t size;        /* sizeof(KilnUiDamageNumberEdit); KILN_UI_DAMAGENUMBER_EDIT_V1_SIZE (144) accepted */
     uint32_t edit_flags;  /* KILN_UI_DMG_EDIT_*; zeroed before the first handler runs */
     uint32_t rgba;        /* 0xRRGGBBAA when KILN_UI_DMG_EDIT_COLOR is set */
     uint32_t text_len;    /* UTF-8 byte count (0..TEXT_MAX) when KILN_UI_DMG_EDIT_TEXT is set */
     char text[KILN_UI_DAMAGENUMBERS_TEXT_MAX];
+    /* ---- v2 (KILN_UI_DAMAGENUMBER_EDIT_V2_SIZE = 840): ignored when edit->size < sizeof(KilnUiDamageNumberEdit) ---- */
+    uint32_t label_hide_mask;  /* bit (1u << slot) suppresses label slot (0..4) for this hit */
+    uint32_t label_text_mask;  /* bit (1u << slot) replaces label slot text with label_text[slot][0..label_text_len[slot]) */
+    uint32_t label_color_mask; /* bit (1u << slot) overrides label slot colour with label_rgba[slot] (0xRRGGBBAA) */
+    uint32_t reserved0;
+    uint32_t label_rgba[KILN_UI_DMG_LABEL_COUNT];
+    uint32_t label_text_len[KILN_UI_DMG_LABEL_COUNT];
+    char label_text[KILN_UI_DMG_LABEL_COUNT][KILN_UI_DMG_LABEL_TEXT_MAX];
 } KilnUiDamageNumberEdit;
 
 typedef struct KilnUiDamageNumberSnapshot {
@@ -115,7 +137,7 @@ typedef struct KilnUiDamageNumbersStatus {
     uint32_t hidden;           /* 1 = global hide is enabled */
     uint32_t subscriber_count; /* active handler subscriptions */
     uint32_t live_count;       /* live damage numbers captured in the last frame */
-    uint32_t reserved;
+    uint32_t labels_hidden;    /* 1 = global hit-modifier label hide is enabled */
     uint64_t frame;            /* doAllDamagePoints frames observed since startup */
     char reason[KILN_UI_DAMAGENUMBERS_REASON_MAX];
 } KilnUiDamageNumbersStatus;
@@ -146,6 +168,12 @@ typedef struct KilnUiDamageNumbersApi {
      * writes total live count to *count and frame counter to *frame (nullable). `out` may be NULL with capacity 0. */
     KilnResult(KILN_CALL* copy_live)(KilnUiDamageNumberSnapshot* out, uint32_t capacity, uint32_t* count,
                                      uint64_t* frame);
+    /* ---- v2 (KILN_UI_DAMAGENUMBERS_VERSION 2): check header.size >= sizeof(KilnUiDamageNumbersApi) (72) ---- */
+    /* Enables (hidden != 0) or disables (hidden == 0) global hiding of floating hit-modifier labels (Critical,
+     * Effective, Backstab Damage, Skillshot, Resisted). Retiring `owner` clears a hide set by `owner`. */
+    KilnResult(KILN_CALL* set_labels_hidden)(KilnOwner owner, uint32_t hidden);
+    /* Reads the current global hit-label-hide state (1 = hidden, 0 = shown) into *hidden. */
+    KilnResult(KILN_CALL* get_labels_hidden)(uint32_t* hidden);
 } KilnUiDamageNumbersApi;
 
 #ifdef __cplusplus
@@ -155,23 +183,30 @@ static_assert(offsetof(KilnUiDamageNumberEvent, id) == 8);
 static_assert(offsetof(KilnUiDamageNumberEvent, target) == 24);
 static_assert(offsetof(KilnUiDamageNumberEvent, world_pos) == 72);
 static_assert(offsetof(KilnUiDamageNumberEvent, original_text) == 96);
-static_assert(sizeof(KilnUiDamageNumberEdit) == 144);
+static_assert(sizeof(KilnUiDamageNumberEdit) == KILN_UI_DAMAGENUMBER_EDIT_V2_SIZE);
 static_assert(offsetof(KilnUiDamageNumberEdit, text) == 16);
+static_assert(offsetof(KilnUiDamageNumberEdit, label_hide_mask) == KILN_UI_DAMAGENUMBER_EDIT_V1_SIZE);
+static_assert(offsetof(KilnUiDamageNumberEdit, label_rgba) == 160);
+static_assert(offsetof(KilnUiDamageNumberEdit, label_text_len) == 180);
+static_assert(offsetof(KilnUiDamageNumberEdit, label_text) == 200);
 static_assert(sizeof(KilnUiDamageNumberSnapshot) == 264);
 static_assert(offsetof(KilnUiDamageNumberSnapshot, rgba) == 68);
 static_assert(offsetof(KilnUiDamageNumberSnapshot, world_pos) == 72);
 static_assert(offsetof(KilnUiDamageNumberSnapshot, screen_x) == 96);
 static_assert(offsetof(KilnUiDamageNumberSnapshot, text) == 136);
 static_assert(sizeof(KilnUiDamageNumbersStatus) == 192);
+static_assert(offsetof(KilnUiDamageNumbersStatus, labels_hidden) == 20);
 static_assert(offsetof(KilnUiDamageNumbersStatus, frame) == 24);
 static_assert(offsetof(KilnUiDamageNumbersStatus, reason) == 32);
-static_assert(sizeof(KilnUiDamageNumbersApi) == 56);
+static_assert(sizeof(KilnUiDamageNumbersApi) == 72);
 static_assert(offsetof(KilnUiDamageNumbersApi, prepare) == 8);
 static_assert(offsetof(KilnUiDamageNumbersApi, set_hidden) == 16);
 static_assert(offsetof(KilnUiDamageNumbersApi, get_hidden) == 24);
 static_assert(offsetof(KilnUiDamageNumbersApi, subscribe) == 32);
 static_assert(offsetof(KilnUiDamageNumbersApi, unsubscribe) == 40);
 static_assert(offsetof(KilnUiDamageNumbersApi, copy_live) == 48);
+static_assert(offsetof(KilnUiDamageNumbersApi, set_labels_hidden) == 56);
+static_assert(offsetof(KilnUiDamageNumbersApi, get_labels_hidden) == 64);
 #endif
 
 #endif

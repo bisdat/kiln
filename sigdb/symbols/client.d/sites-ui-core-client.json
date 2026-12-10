@@ -57,6 +57,16 @@
         ]
       }
     },
+    "ui/DmgBeforeLabelStamps": {
+      "reads": {
+        "rbp": [
+          "lea rbp, [rsp-?]"
+        ],
+        "r15": [
+          "mov r15, rdx"
+        ]
+      }
+    },
     "ui/DmgImmuneDrawCall": {
       "reads": {
         "rbp": [
@@ -71,6 +81,32 @@
         ]
       }
     },
+    "ui/DmgLabelDrawCall": {
+      "reads": {
+        "rbp": [
+          "lea rbp, [rax-?]"
+        ],
+        "rsi": [
+          "mov esi, r12d"
+        ]
+      }
+    },
+    "ui/DmgLabelTextCall": {
+      "reads": {
+        "rbp": [
+          "lea rbp, [rax-?]"
+        ],
+        "rsi": [
+          "mov esi, r12d"
+        ],
+        "[rbp+{ui/dmg.lbl_fnv:s8}]": [
+          "movsd qword [rbp+{ui/dmg.lbl_fnv}], xmm0"
+        ],
+        "[rsp+{ui/dmg.lbl_view}]": [
+          "movaps xmmword [rsp+{ui/dmg.lbl_view}], xmm1"
+        ]
+      }
+    },
     "ui/DmgNumberAfterAnim": {
       "reads": {
         "rax": [
@@ -79,8 +115,14 @@
         "rbp": [
           "lea rbp, [rsp-?]"
         ],
+        "rbx": [
+          "mov rbx, rax"
+        ],
         "r14": [
           "mov r14, rcx"
+        ],
+        "r15": [
+          "mov r15, rdx"
         ],
         "xmm7": [
           "xorps xmm7, xmm7",
@@ -115,6 +157,24 @@
       "reads": {
         "rbp": [
           "lea rbp, [rax-?]"
+        ]
+      }
+    },
+    "ui/EnemyBarGate": {
+      "comment": "Inside doCachedEntityHealthWidgets right at `cmp byte [rax], r12b; sete al` before `test al, al; je out`. The callback reads rbx (entry + draw_bias) and rax (the game setting byte), and when hiding writes ctx->rax to point at a static nonzero byte so sete sets al = 0 without modifying the game's setting.",
+      "reads": {
+        "rax": [
+          "cmovz rax, rbp",
+          "cmovz rax, r13"
+        ],
+        "rbx": [
+          "lea rbx, [r15+?]",
+          "add rbx, ?"
+        ]
+      },
+      "writes": {
+        "rax": [
+          "use: cmp byte [rax], r12b"
         ]
       }
     },

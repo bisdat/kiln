@@ -8,7 +8,12 @@ use kiln_manage::saves::archive::{
     self, ArchiveSlotResult, LogicalSaveSlot, RestoreArchiveResult, SaveArchive, SlotOccupancy,
 };
 use kiln_manage::saves::profile_saves::{self, ProfileSavesStatus, SeedMode, SetIsolationResult};
+use kiln_manage::saves::transfer::{
+    self, TransferExportResult, TransferImportResult, TransferInspectResult, TransferScope,
+    TransferSummary,
+};
 use kiln_manage::saves::{self, BackupReason, SaveBackup, SaveSlot};
+use std::path::PathBuf;
 use tauri::AppHandle;
 
 #[tauri::command]
@@ -154,4 +159,92 @@ pub async fn saves_profile_set_isolation(
         crate::commands::profile::emit_status_later(app, gid);
     }
     Ok(res)
+}
+
+#[tauri::command]
+pub async fn saves_transfer_summary(game_id: String) -> Result<TransferSummary, Error> {
+    blocking(move || {
+        let d = dirs()?;
+        let g = crate::state::game(&game_id)?;
+        let roots = crate::state::steam_roots();
+        transfer::transfer_summary_with_roots(&d, &g, &roots)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn saves_export_transfer(
+    game_id: String,
+    path: String,
+    scope: TransferScope,
+) -> Result<TransferExportResult, Error> {
+    if path.trim().is_empty() {
+        return Err(Error::invalid("Choose where to export the save transfer zip."));
+    }
+    let mut out = PathBuf::from(&path);
+    if !out.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
+        out.as_mut_os_string().push(".zip");
+    }
+    blocking(move || {
+        let d = dirs()?;
+        let g = crate::state::game(&game_id)?;
+        crate::state::refuse_running(&g)?;
+        let roots = crate::state::steam_roots();
+        let res = transfer::export_transfer_with_roots(&d, &g, &roots, &out, scope)?;
+        crate::commands::app::launcher_log(
+            "saves",
+            &format!(
+                "exported {:?} transfer for {} to {} ({} files, {} bytes)",
+                res.scope, g.id, res.path, res.files, res.bytes
+            ),
+        );
+        Ok(res)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn saves_inspect_transfer(game_id: String, path: String) -> Result<TransferInspectResult, Error> {
+    if path.trim().is_empty() {
+        return Err(Error::invalid("Choose a save transfer .zip file to inspect."));
+    }
+    blocking(move || {
+        let g = crate::state::game(&game_id)?;
+        let roots = crate::state::steam_roots();
+        transfer::inspect_transfer_with_roots(&g, &roots, std::path::Path::new(&path))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn saves_import_transfer(
+    game_id: String,
+    path: String,
+    allow_overwrite: bool,
+) -> Result<TransferImportResult, Error> {
+    if path.trim().is_empty() {
+        return Err(Error::invalid("Choose a save transfer .zip file to import."));
+    }
+    blocking(move || {
+        let d = dirs()?;
+        let g = crate::state::game(&game_id)?;
+        crate::state::refuse_running(&g)?;
+        let roots = crate::state::steam_roots();
+        let res = transfer::import_transfer_with_roots(
+            &d,
+            &g,
+            &roots,
+            std::path::Path::new(&path),
+            allow_overwrite,
+        )?;
+        crate::commands::app::launcher_log(
+            "saves",
+            &format!(
+                "imported {:?} transfer for {} ({} files; overwritten {}; backup={:?})",
+                res.scope, g.id, res.imported_files, res.overwritten_files, res.backup_id
+            ),
+        );
+        Ok(res)
+    })
+    .await
 }

@@ -1,6 +1,115 @@
 {
   "released": [
     {
+      "version": "0.2.0-dev.32.34",
+      "date": "2026-12-09",
+      "title": "Docker server image, save export/import, Windows start fix, scrolling fix and enemy bar controls",
+      "summary": "Adds a Kiln-ready Docker image for dedicated servers, save export and import between machines (#242), fixes Kiln not starting under Windows PreferSystem32 (#241) and backpack/chest scrolling (#206), and adds Mod API 0.2.53 (Ui.EnemyBars and damage number hit labels, #243) plus a joined-client ClientItems fix.",
+      "patch": true,
+      "features": [
+        {
+          "title": "Kiln-ready Docker image for dedicated servers",
+          "text": "registry.frostdev.io/kiln/server runs Enshrouded with Kiln and kilnctl: coordinated SteamCMD and Kiln updates with a hold for unverified builds, mod/config/modpack sync, atomic backups of savegame and kiln/data, and opt-in Kilnwarden.",
+          "area": "servers",
+          "kind": "new"
+        },
+        {
+          "title": "Save export and import between machines (#242)",
+          "text": "The launcher's Saves page packs characters and worlds with their Kiln data into one file and restores them on another PC, backing up anything it would overwrite first.",
+          "area": "launcher",
+          "kind": "new"
+        },
+        {
+          "title": "Kiln not starting under Windows PreferSystem32 fixed (#241)",
+          "text": "The launcher detects the PreferSystem32Images mitigation that stops Kiln's loader, starts the game through Steam around it, shows a banner and adds it to support reports.",
+          "area": "launcher",
+          "kind": "fix"
+        },
+        {
+          "title": "Backpack and chest scrolling fixed (#206)",
+          "text": "Large modded backpacks scroll inside their grid on Inventory and chest screens, the wheel scrolls the pane under the cursor, and the vanilla 56-slot Large Backpack stays unwrapped.",
+          "area": "core",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "Mouse 4 goes back, key clashes highlighted, double-click for mod settings",
+          "text": "Mouse 4 closes the open page in game and Kiln menus, the Keys page names clashing bindings, and double-clicking a mod opens its settings.",
+          "area": "core",
+          "kind": "improved",
+          "gamePending": true
+        },
+        {
+          "title": "Launcher mod details and .kiln update checks",
+          "text": "A details panel for each mod, update checks for mods installed from .kiln files, and GitHub releases without files no longer break the check.",
+          "area": "launcher",
+          "kind": "improved"
+        },
+        {
+          "title": "Ui.EnemyBars and damage number hit labels (Mod API 0.2.53, #243)",
+          "text": "Mods can hide enemy health bars globally or per enemy and read their live positions, hide, retext or recolor damage hit labels per hit or globally, and DamageNumberSnapshot.ScreenPosition/AgeSeconds no longer stay 0.",
+          "area": "api",
+          "kind": "new",
+          "gamePending": true
+        },
+        {
+          "title": "ClientItems.Move and Equip fixed on joined clients",
+          "text": "Kiln read the client input object instead of the client world and switched client moves and equips off on first use; both now check the right world and drop cleanly during world changes.",
+          "area": "api",
+          "kind": "fix",
+          "gamePending": true
+        }
+      ]
+    },
+    {
+      "version": "0.2.0-dev.32.33",
+      "date": "2026-12-09",
+      "title": "RTSS High Vulkan fix, character preview fix, live launcher notices, window position and ClientItems.Equip",
+      "summary": "Fixes the RTSS High Vulkan hook crash, fixes ui.character_preview staying Waiting (#167), adds live frostdev.io launcher update/announcement banners (1-3 min conditional ETag polling), persists desktop window position across restarts, fixes Remove replaced versions with install sidecars, and adds Mod API 0.2.52 (ClientItems.Equip + TestKit fake).",
+      "patch": true,
+      "features": [
+        {
+          "title": "RTSS High detection Vulkan hook crash fixed",
+          "text": "Wraps all 14 Vulkan hook entry points in kiln-ui.dll behind 16-byte-aligned Win64 shadow-space stubs with clean 5-, 10-, and 15-byte boundaries so RTSS High inline hooking no longer splits clang-cl prologues in half, and enforces strict vkGetDeviceProcAddr / vkGetInstanceProcAddr separation.",
+          "area": "core",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "Character preview Waiting bug fixed (#167)",
+          "text": "Captures Enshrouded's persistent GameUiData slot directly via preview/UiSlotHook because GameUiFrame clears global preview/UiContext before RecordFrame runs, and adds non-spammy waiting-gate diagnostics in kiln.log.",
+          "area": "core",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "Live launcher update notifications and frostdev.io announcement banners",
+          "text": "Polls static frostdev.io/kiln/status/feed.json on startup, focus/wake, and a 1-3 minute jittered interval with conditional ETag (304 Not Modified), adds the Hearth v2 notice dock (1 update + 1 announcement cap and +N more notices popover), keeps Nexus builds free of self-update code, and wakes build-pack sync immediately on patch day.",
+          "area": "launcher",
+          "kind": "new"
+        },
+        {
+          "title": "Launcher remembers window position across restarts",
+          "text": "Persists desktop window x/y coordinates alongside width, height, and maximized state in window.json with multi-monitor work-area clamping, mixed-DPI Windows handling, and native Wayland protection.",
+          "area": "launcher",
+          "kind": "improved"
+        },
+        {
+          "title": "Remove replaced versions and Library Clean up fixed after playing",
+          "text": "Classifies Kiln's five install sidecar JSON files cleanly inside Unused::checked so Remove replaced versions and Clean up work after launching the game while still validating install and activation records.",
+          "area": "launcher",
+          "kind": "fix"
+        },
+        {
+          "title": "Client-side ClientItems.Equip (Mod API 0.2.52)",
+          "text": "Adds ClientItems.Equip(SlotId, EquipmentSlot) (capability items.client_equip, kiln.items.client v2) to queue the game's own changeEquipmentAction for spells, arrows, and gear on any server, plus ClientItemsFake and HarnessClientItems in Kiln.TestKit.",
+          "area": "api",
+          "kind": "new",
+          "gamePending": true
+        }
+      ]
+    },
+    {
       "version": "0.2.0-dev.32.32",
       "date": "2026-12-09",
       "title": "Windowed cursor alignment and mouse feel fix",
@@ -6067,56 +6176,8 @@
   ],
   "upcoming": [
     {
-      "version": "0.2.0-dev.32.33",
-      "status": "next",
-      "title": "RTSS High Vulkan fix, character preview fix, live launcher notices, window position and ClientItems.Equip",
-      "summary": "Fixes the RTSS High Vulkan hook crash, fixes ui.character_preview staying Waiting (#167), adds live frostdev.io launcher update/announcement banners (1-3 min conditional ETag polling), persists desktop window position across restarts, fixes Remove replaced versions with install sidecars, and adds Mod API 0.2.52 (ClientItems.Equip + TestKit fake).",
-      "patch": true,
-      "features": [
-        {
-          "title": "RTSS High detection Vulkan hook crash fixed",
-          "text": "Wraps all 14 Vulkan hook entry points in kiln-ui.dll behind 16-byte-aligned Win64 shadow-space stubs with clean 5-, 10-, and 15-byte boundaries so RTSS High inline hooking no longer splits clang-cl prologues in half, and enforces strict vkGetDeviceProcAddr / vkGetInstanceProcAddr separation.",
-          "area": "core",
-          "kind": "fix",
-          "gamePending": true
-        },
-        {
-          "title": "Character preview Waiting bug fixed (#167)",
-          "text": "Captures Enshrouded's persistent GameUiData slot directly via preview/UiSlotHook because GameUiFrame clears global preview/UiContext before RecordFrame runs, and adds non-spammy waiting-gate diagnostics in kiln.log.",
-          "area": "core",
-          "kind": "fix",
-          "gamePending": true
-        },
-        {
-          "title": "Live launcher update notifications and frostdev.io announcement banners",
-          "text": "Polls static frostdev.io/kiln/status/feed.json on startup, focus/wake, and a 1-3 minute jittered interval with conditional ETag (304 Not Modified), adds the Hearth v2 notice dock (1 update + 1 announcement cap and +N more notices popover), keeps Nexus builds free of self-update code, and wakes build-pack sync immediately on patch day.",
-          "area": "launcher",
-          "kind": "new"
-        },
-        {
-          "title": "Launcher remembers window position across restarts",
-          "text": "Persists desktop window x/y coordinates alongside width, height, and maximized state in window.json with multi-monitor work-area clamping, mixed-DPI Windows handling, and native Wayland protection.",
-          "area": "launcher",
-          "kind": "improved"
-        },
-        {
-          "title": "Remove replaced versions and Library Clean up fixed after playing",
-          "text": "Classifies Kiln's five install sidecar JSON files cleanly inside Unused::checked so Remove replaced versions and Clean up work after launching the game while still validating install and activation records.",
-          "area": "launcher",
-          "kind": "fix"
-        },
-        {
-          "title": "Client-side ClientItems.Equip (Mod API 0.2.52)",
-          "text": "Adds ClientItems.Equip(SlotId, EquipmentSlot) (capability items.client_equip, kiln.items.client v2) to queue the game's own changeEquipmentAction for spells, arrows, and gear on any server, plus ClientItemsFake and HarnessClientItems in Kiln.TestKit.",
-          "area": "api",
-          "kind": "new",
-          "gamePending": true
-        }
-      ]
-    },
-    {
       "version": "0.2.0-dev.33",
-      "status": "planned",
+      "status": "next",
       "title": "Attach, drive and move anything",
       "summary": "The engine pieces that make mounts and vehicles possible: attachments, player-driven creatures, movement modes with flight, animations from code, bodies of any shape and cameras per entity. Mods decide how their mounts behave.",
       "features": [

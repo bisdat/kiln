@@ -120,18 +120,20 @@ internal static class ShellKeys
     /// keys last frame (<paramref name="pageHeld"/>: the text field Escape left, the capture Escape or B cancelled on the window
     /// thread; kiln.ui puts every Escape into ImGui's keys) or holds them now (<paramref name="pageHolds"/>), and not the game's
     /// error popup over its main-menu page last frame (<paramref name="gameDialogWas"/>: the press closed it).</summary>
-    public static bool Back(bool hintClicked, bool claimed, bool pageHeld, bool pageHolds, bool gameDialogWas, bool escape, bool padB) =>
-        hintClicked || (claimed && !pageHeld && !pageHolds && !gameDialogWas && (escape || padB));
+    public static bool Back(bool hintClicked, bool claimed, bool pageHeld, bool pageHolds, bool gameDialogWas, bool escape, bool padB,
+        bool mouseBack = false) =>
+        hintClicked || (claimed && !pageHeld && !pageHolds && !gameDialogWas && (escape || padB || mouseBack));
 
     /// <summary>The frame's Back and section steps (KilnShell.Input, after the page and the confirmation drew): the page holds
     /// the keys (<see cref="ShellPageContext.HoldKeys"/>), or a game-look widget of the page or the confirmation had this
     /// press (<see cref="UiWidgets.HeldBack"/>: a drop-down open, a field or a slider's number being typed in, which Esc / B
     /// closed or cancelled), so one press has one effect and the next press is the shell's.</summary>
     public static (bool Back, int Steps) Press(ulong frame, bool pageHolds, bool pageHeld, bool modal, bool claimed, bool gameDialogWas,
-        bool escape, bool padB, bool backClicked, int queued, bool lb, bool rb, bool stepClicked)
+        bool escape, bool padB, bool backClicked, int queued, bool lb, bool rb, bool stepClicked, bool mouseBack = false)
     {
         var holds = pageHolds || UiWidgets.HeldBack(frame);
-        return (Back(backClicked, claimed, pageHeld, holds, gameDialogWas, escape, padB), Steps(queued, lb, rb, stepClicked, modal, holds));
+        return (Back(backClicked, claimed, pageHeld, holds, gameDialogWas, escape, padB, mouseBack),
+            Steps(queued, lb, rb, stepClicked, modal, holds));
     }
 }
 
@@ -469,7 +471,8 @@ internal static partial class KilnShell
             // kiln.ui closed the menu: its key, code, the game page left; or, on a kiln-ui.dll without the Back claim (or
             // after a hitch longer than its lease), Escape / B. A press that only unwound a level (a modal, the page's own
             // layer, a route), or that a game-look widget had (a drop-down it closed), opens it again there.
-            if (!_closeAsked && !_claimed && _lastHost == MenuHost.Standalone && (ui.KeyPressed(UiKey.Escape) || padBack) &&
+            if (!_closeAsked && !_claimed && _lastHost == MenuHost.Standalone &&
+                (ui.KeyPressed(UiKey.Escape) || padBack || ui.MouseBackPressed()) &&
                 (UiWidgets.HeldBack(ui.FrameNumber) || ShellNav.Unwound(DoBack(now))))
             {
                 Ui.MenuOpen = true;
@@ -840,8 +843,9 @@ internal static partial class KilnShell
         var lb = ui.KeyPressed(UiKey.GamepadLB, claim: true);
         var rb = ui.KeyPressed(UiKey.GamepadRB, claim: true);
         var escape = ui.KeyPressed(UiKey.Escape);
+        var mouseBack = ui.MouseBackPressed();
         var (back, steps) = ShellKeys.Press(ui.FrameNumber, Ctx.HoldsKeys, _heldKeysBefore, modal, _claimed, _backMuted, escape, _padBack,
-            backClicked, queued, lb, rb, stepClicked);
+            backClicked, queued, lb, rb, stepClicked, mouseBack);
         if (steps != 0 && Nav.Step(steps)) SectionChanged(now);
         if (back && DoBack(now) == ShellBackStep.Close) CloseNow(now, asked: true);
         if (Ctx.Requested is { } go) Navigate(go.Section, go.Target, now);
@@ -1369,6 +1373,12 @@ internal static partial class KilnShell
         var page = PageFor(sec);
         try { badge = page.Badge; }
         catch (Exception e) { PageFault(sec, page, "Badge", e); }
+        var attention = false;
+        if (badge <= 0)
+        {
+            try { attention = page.AttentionDot; }
+            catch (Exception e) { PageFault(sec, page, "AttentionDot", e); }
+        }
         var badgeW = 0f;
         if (badge > 0)
         {
@@ -1377,8 +1387,17 @@ internal static partial class KilnShell
             badgeW = bw + 8 * s;
             Text(ui, x + w - 24 * s, cy - bh / 2, t, GameTextStyle.UiSecondary, 18, UiToken.Warn, TextAlign.Right);
         }
-        // a mod's title is the mod's words: cut with "…" where it would run into the badge or the rail's edge
-        var name = mod is null ? SectionName(sec) : RailTitle(ui, mod, x + w - 24 * s - badgeW - (x + 67 * s));
+        else if (attention)
+        {
+            var pulse = PageKeys.EmberPulse(now, _t.ReducedMotion);
+            var dotSize = 9 * s;
+            var dx = x + w - 24 * s - dotSize / 2;
+            AttentionDot(ui, dx, cy, dotSize, pulse);
+            badgeW = dotSize + 8 * s;
+        }
+        // a mod's title or a section's name is cut with "…" if it would run into the badge, attention dot, or rail's edge
+        var nameRoom = x + w - 24 * s - badgeW - (x + 67 * s);
+        var name = mod is null ? FitRailLabel(ui, SectionName(sec), nameRoom) : RailTitle(ui, mod, nameRoom);
         var (_, th) = ui.MeasureStyledText(name, GameTextStyle.UiBody, 26);
         Text(ui, x + 67 * s, cy - th / 2, name, GameTextStyle.UiBody, 26, ink);
         if (clicked && interactive)
@@ -1395,6 +1414,37 @@ internal static partial class KilnShell
 
     private static readonly int[] BadgeShown = new int[ShellNav.Capacity];
     private static readonly string?[] BadgeTexts = new string?[ShellNav.Capacity];
+
+    // An orange ember attention dot at the rail row's right end, with a soft pulsing halo.
+    private static void AttentionDot(UiDraw ui, float cx, float cy, float size, float pulse)
+    {
+        var glowSize = size * (2.2f + 0.5f * pulse);
+        var glowColor = C(UiToken.Ember, 0.24f + 0.24f * pulse);
+        var glow = UiGameLook.Art(UiArt.SoftGlow);
+        if (!(glow is { State: UiArtState.Ready } &&
+              ui.NineSlice(glow, cx - glowSize / 2, cy - glowSize / 2, cx + glowSize / 2, cy + glowSize / 2, glowColor, UiLayer.Window, Stretched)))
+            ui.DrawRect(UiLayer.Window, cx - glowSize / 2, cy - glowSize / 2, cx + glowSize / 2, cy + glowSize / 2, glowColor, glowSize / 2);
+
+        var dotColor = C(UiToken.Ember, 0.78f + 0.22f * pulse);
+        var circle = UiGameLook.Art(UiArt.Circle);
+        if (!(circle is { State: UiArtState.Ready } &&
+              ui.NineSlice(circle, cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2, dotColor, UiLayer.Window, Stretched)))
+            ui.DrawRect(UiLayer.Window, cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2, dotColor, size / 2);
+    }
+
+    private static string FitRailLabel(UiDraw ui, string title, float width)
+    {
+        if (!(width > 0) || ui.MeasureStyledText(title, GameTextStyle.UiBody, 26).Width <= width) return title;
+        return TextFit.Ellipsize(title, width, t => ui.MeasureStyledText(t, GameTextStyle.UiBody, 26).Width);
+    }
+
+    /// <summary>Tests: draws one rail row with the current look tokens at <paramref name="now"/> ms.</summary>
+    internal static void RailRowForTests(UiDraw ui, ShellSection sec, float x, float y, float w, float h, float s, double now)
+    {
+        _t = UiGameLook.Tokens;
+        _alpha = 1;
+        RailRow(ui, sec, x, y, w, h, s, interactive: true, now);
+    }
 
     // A rail entry's number as text, made again only when it changes (not a string a frame).
     private static string BadgeText(ShellSection sec, int n)

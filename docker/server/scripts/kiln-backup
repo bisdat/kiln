@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source /opt/kiln/docker/_cli_env.sh
+exec_as_kiln python3 -m kiln_docker.manager backup "$@"

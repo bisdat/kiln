@@ -2661,7 +2661,25 @@
       "removed": "Removed {name}"
     },
     "allMods": "All mods",
-    "foldersAndNotes": "Folders and notes"
+    "foldersAndNotes": "Folders and notes",
+    "details": {
+      "menuItem": "Details",
+      "label": "{name} details",
+      "noDescription": "No description provided by this mod.",
+      "foundEmpty": "This mod sits directly in the game folder. Add it to your mods to read its manifest details.",
+      "homepage": "Homepage",
+      "releasesGithub": "Download / Releases (GitHub)",
+      "releasesNexus": "Download / Files (Nexus Mods)",
+      "author": "Author",
+      "id": "ID",
+      "side": "Side",
+      "sideClient": "Client",
+      "sideServer": "Server",
+      "sideBoth": "Client & server",
+      "license": "License",
+      "source": "Location",
+      "changelog": "Changelog ({version})"
+    }
   },
   "profiles": {
     "gameFolder": {
@@ -3972,7 +3990,8 @@
         "one": "Running with Kiln {version} and {count} mod.",
         "other": "Running with Kiln {version} and {count} mods."
       },
-      "kilnMissingDirect": "Running without Kiln: the game did not load Kiln's proxy this start."
+      "kilnMissingDirect": "Running without Kiln: the game did not load Kiln's proxy this start.",
+      "kilnMissingPreferSystem32": "Running without Kiln: Windows blocked dinput8.dll (Prefer System32)."
     },
     "stage": {
       "game": "Game",
@@ -4068,6 +4087,12 @@
       "advice": "Steam, Enshrouded, Properties, Launch options: {option}",
       "supportReport": "Support report",
       "noKiln": "The game started without Kiln. Close it, then save a support report on the Logs page and send us that zip: it explains most causes itself.",
+      "preferSystem32Title": "Windows blocked Kiln's dinput8.dll (Prefer System32)",
+      "preferSystem32Lead": "Windows started Enshrouded with \"Prefer System32\" image loading, so Windows loaded its own dinput8.dll instead of Kiln's.",
+      "preferSystem32Steam": "Steam itself is running with this flag and passed it on to the game. Close Enshrouded, quit Steam completely via Steam > Exit (or the system tray), start Steam fresh from the Start menu, and press Play again.",
+      "preferSystem32Game": "Steam does not have the flag, so Windows applied Prefer System32 directly to Enshrouded. Close Enshrouded, quit Steam completely via Steam > Exit, start Steam fresh from the Start menu, and press Play again. If this repeats, check Windows Security > App & browser control > Exploit protection > Program settings for enshrouded.exe.",
+      "preferSystem32Unknown": "Close Enshrouded, quit Steam completely via Steam > Exit (or the system tray), start Steam fresh from the Start menu, and press Play again.",
+      "preferSystem32Launcher": "Kiln Launcher also inherited this flag (common right after running the installer). Close and reopen Kiln Launcher from the Start menu before pressing Play again.",
       "safeIdle": "Safe idle",
       "noModsLoaded": "No mods loaded",
       "profileInvalid": "profile.json is invalid: no mods loaded."
@@ -5524,6 +5549,7 @@
       "noKiln": "No Kiln",
       "noKilnDetail": "The game runs without Kiln: Steam did not load it",
       "noKilnDetailDirect": "The game runs without Kiln: it did not load Kiln's proxy this start",
+      "noKilnDetailPreferSystem32": "Windows blocked Kiln's DLL (Prefer System32)",
       "checking": "Checking",
       "noGame": "No game",
       "updating": "Updating",
@@ -8959,5 +8985,59 @@
     "close": "Close",
     "installFailed": "Could not start the launcher update.",
     "restartFailed": "Could not restart into the update."
+  },
+  "saveTransfer": {
+    "title": "Portable export & import",
+    "sub": "Move Kiln mod data or full saves between Windows, Linux, and Steam Deck.",
+    "exportAction": "Export...",
+    "importAction": "Import...",
+    "summaryLine": "{chars} character data · {worlds} world data · {saves} vanilla saves",
+    "activeProfileBadge": "Profile: {name}",
+    "cloudHint": "Kiln mod data only is the default when Steam Cloud already syncs your vanilla saves across machines.",
+    "exportTitle": "Export portable save bundle",
+    "exportDialogTitle": "Export Kiln save transfer bundle",
+    "exportSubmit": "Choose file & export...",
+    "scopeLabel": "Export scope",
+    "scopeKiln": "Kiln mod data only",
+    "scopeFull": "Full saves + Kiln mod data",
+    "scopeKilnHint": "Exports Kiln character and world mod data (kiln/data/characters, worlds, terrain, and build regions). Ideal when Steam Cloud syncs your vanilla saves.",
+    "scopeFullHint": "Exports vanilla Enshrouded character and world saves alongside Kiln mod data. Ideal for wipe recovery or moving without Steam Cloud.",
+    "charDataLabel": "Character mod data",
+    "worldDataLabel": "World mod data",
+    "vanillaSavesLabel": "Vanilla saves",
+    "profileLabel": "Profile",
+    "totalLabel": "Total",
+    "nothingToExport": "No files were found for the selected export scope.",
+    "exportedToast": {
+      "one": "Exported {count} file",
+      "other": "Exported {count} files"
+    },
+    "importTitle": "Import portable save bundle",
+    "importDialogTitle": "Select Kiln save transfer bundle",
+    "importSubmit": "Import",
+    "chooseAnother": "Choose another...",
+    "dropTitle": "Drop a transfer .zip here",
+    "dropHint": "Kiln inspects and verifies every path and checksum before changing any files.",
+    "archivePathLabel": "Archive file",
+    "inspectAction": "Inspect",
+    "inspectRefusedTitle": "Transfer archive refused",
+    "crossPlatformHint": "Exported on {os}. Paths are normalized automatically for this system.",
+    "formatLabel": "Format",
+    "sourceOsLabel": "Source system",
+    "exportedAtLabel": "Exported",
+    "contentsLabel": "Contents",
+    "previewContents": "{chars} character data · {worlds} world data · {saves} vanilla saves ({total} total, {size})",
+    "overwriteTitle": {
+      "one": "{count} existing file will be overwritten",
+      "other": "{count} existing files will be overwritten"
+    },
+    "overwriteHint": "Kiln creates an automatic safety backup before replacing any existing files.",
+    "overwriteConfirm": "Back up existing files and overwrite them during import",
+    "cleanImportHint": "No existing files on this machine will be overwritten.",
+    "importedToast": {
+      "one": "Imported {count} file",
+      "other": "Imported {count} files"
+    },
+    "importedBackupDetail": "Pre-import safety backup: {backupId}"
   }
 }

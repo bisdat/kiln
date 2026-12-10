@@ -121,6 +121,7 @@ internal static class ServiceNames
         "kiln.ui.chrome",
         "kiln.ui.confirm",
         "kiln.ui.damagenumbers",
+        "kiln.ui.enemybars",
         "kiln.ui.entitycheck",
         "kiln.ui.entityscreens",
         "kiln.ui.gamehud",

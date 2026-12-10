@@ -3,17 +3,28 @@
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals, unused_imports)]
 use crate::*;
 pub type KilnUiDamageNumberFn = Option<unsafe extern "C" fn(*const KilnUiDamageNumberEvent, *mut KilnUiDamageNumberEdit, *mut core::ffi::c_void)>;
+pub const KILN_UI_DAMAGENUMBERS_API_V1_SIZE: u32 = 56;
 pub const KILN_UI_DAMAGENUMBERS_LIVE_MAX: u32 = 128;
 pub const KILN_UI_DAMAGENUMBERS_REASON_MAX: u32 = 160;
 pub const KILN_UI_DAMAGENUMBERS_SERVICE: &[u8] = b"kiln.ui.damagenumbers\0";
 pub const KILN_UI_DAMAGENUMBERS_TEXT_MAX: u32 = 128;
-pub const KILN_UI_DAMAGENUMBERS_VERSION: u32 = 1;
+pub const KILN_UI_DAMAGENUMBERS_VERSION: u32 = 2;
+pub const KILN_UI_DAMAGENUMBER_EDIT_V1_SIZE: u32 = 144;
+pub const KILN_UI_DAMAGENUMBER_EDIT_V2_SIZE: u32 = 840;
 pub const KILN_UI_DMG_EDIT_COLOR: u32 = 2;
 pub const KILN_UI_DMG_EDIT_HIDE: u32 = 4;
+pub const KILN_UI_DMG_EDIT_HIDE_LABELS: u32 = 8;
 pub const KILN_UI_DMG_EDIT_TEXT: u32 = 1;
 pub const KILN_UI_DMG_EVENT_HAS_TEXT: u32 = 4;
 pub const KILN_UI_DMG_EVENT_IMMUNE_PATH: u32 = 1;
 pub const KILN_UI_DMG_EVENT_RESOURCE_CHANGE: u32 = 2;
+pub const KILN_UI_DMG_LABEL_BACKSTAB: u32 = 2;
+pub const KILN_UI_DMG_LABEL_COUNT: u32 = 5;
+pub const KILN_UI_DMG_LABEL_CRITICAL: u32 = 0;
+pub const KILN_UI_DMG_LABEL_EFFECTIVE: u32 = 1;
+pub const KILN_UI_DMG_LABEL_RESISTED: u32 = 4;
+pub const KILN_UI_DMG_LABEL_SKILLSHOT: u32 = 3;
+pub const KILN_UI_DMG_LABEL_TEXT_MAX: u32 = 128;
 pub const KILN_UI_DMG_SNAP_CUSTOM_COLOR: u32 = 4;
 pub const KILN_UI_DMG_SNAP_CUSTOM_TEXT: u32 = 2;
 pub const KILN_UI_DMG_SNAP_HIDDEN: u32 = 1;
@@ -53,6 +64,13 @@ pub struct KilnUiDamageNumberEdit {
     pub rgba: u32,
     pub text_len: u32,
     pub text: [core::ffi::c_char; 128],
+    pub label_hide_mask: u32,
+    pub label_text_mask: u32,
+    pub label_color_mask: u32,
+    pub reserved0: u32,
+    pub label_rgba: [u32; 5],
+    pub label_text_len: [u32; 5],
+    pub label_text: [[core::ffi::c_char; 128]; 5],
 }
 
 #[repr(C)]
@@ -100,7 +118,7 @@ pub struct KilnUiDamageNumbersStatus {
     pub hidden: u32,
     pub subscriber_count: u32,
     pub live_count: u32,
-    pub reserved: u32,
+    pub labels_hidden: u32,
     pub frame: u64,
     pub reason: [core::ffi::c_char; 160],
 }
@@ -115,4 +133,6 @@ pub struct KilnUiDamageNumbersApi {
     pub subscribe: Option<unsafe extern "C" fn(KilnOwner, i32, KilnUiDamageNumberFn, *mut core::ffi::c_void, *mut KilnHandle) -> KilnResult>,
     pub unsubscribe: Option<unsafe extern "C" fn(KilnHandle) -> KilnResult>,
     pub copy_live: Option<unsafe extern "C" fn(*mut KilnUiDamageNumberSnapshot, u32, *mut u32, *mut u64) -> KilnResult>,
+    pub set_labels_hidden: Option<unsafe extern "C" fn(KilnOwner, u32) -> KilnResult>,
+    pub get_labels_hidden: Option<unsafe extern "C" fn(*mut u32) -> KilnResult>,
 }

@@ -141,6 +141,17 @@ internal static partial class KeysModel
     public static IReadOnlyList<KeyAction> SharedWith(KeyAction a, IReadOnlyDictionary<KeyChord, IReadOnlyList<KeyAction>> clashes) =>
         !a.Key.IsNone && a.Enabled && clashes.TryGetValue(a.Key, out var list) ? list.Where(x => x.Id != a.Id).ToArray() : [];
 
+    /// <summary>What a clashing row's second line says ("Shared with &lt;mod&gt;: &lt;action&gt;", or with "(+N more)" when
+    /// several other actions share the key); empty when the action does not clash.</summary>
+    public static string SharedLine(IReadOnlyList<KeyAction> shared)
+    {
+        if (shared.Count == 0) return "";
+        var first = shared[0];
+        return shared.Count == 1
+            ? KilnText.T("keyspage.shared_with", ("owner", first.Group), ("action", first.Name))
+            : KilnText.Plural("keyspage.shared_more", shared.Count - 1, ("owner", first.Group), ("action", first.Name));
+    }
+
     /// <summary>The controller button a pad chord shows as a glyph ("Pad:Y" -> Y), or null for a chord drawn as words (a
     /// combination, a stick, the d-pad).</summary>
     public static UiHintAction? Glyph(KeyChord k)

@@ -5,14 +5,14 @@
 // docs/kiln/ui.md, docs/re/game-ui.md). Plain logic: no Windows, no game memory, so tests/backpack_scroll_test.cpp runs
 // it under ASan/UBSan on Linux.
 //
-// Two separate limits stop an expanded backpack (>128 slots) in the game's native Backpack tab:
-//  1. Inline vectors of 128 items (the local inventory model's generic slot indices and item views, and the Backpack
-//     tab's filtered views vector) have no allocator. Supplying a bounded tagged allocator through the game's allocator
-//     vtable lets the game's own resize and teardown paths grow and free them; vanilla inventories (<=128) stay inline
-//     and never allocate.
-//  2. The Backpack builder draws its slot grid in one call before separately drawing the two action bars. Wrapping that
-//     call in the game's own scroll view with a fixed viewport height keeps both action bars visible while preserving
-//     native mouse wheel, scrollbar thumb, controller focus-follow and slot drag-and-drop. Grids that fit stay unwrapped.
+// Two separate limits stop an expanded backpack (>128 slots) in the Backpack tab and chest-style transfer windows:
+//  1. Inline vectors of 128 items (the local inventory model's generic slot indices and item views, and the filtered
+//     views vectors in BackpackTab, ChestBackpackPane, and EntityChestWindow) have no allocator. Supplying a bounded
+//     tagged allocator through the game's allocator vtable lets the game's own resize and teardown paths grow and free
+//     them; vanilla inventories (<=128) stay inline and never allocate.
+//  2. Both BackpackTab and ChestBackpackPane draw their slot grid in one call before drawing action bars and hints.
+//     Wrapping that call in the game's own scroll view bounds the grid height with BackpackNodeFixedHeight while
+//     keeping action bars visible and isolating dual-pane wheel/Right-Stick targets per pane. Grids that fit stay unwrapped.
 #pragma once
 
 #include <algorithm>
@@ -36,10 +36,16 @@ inline constexpr size_t kMaxAllocAlign = 64;
 inline constexpr size_t kAllocTableSlots = 32;
 
 // Kiln's own layout margins (UI units / ratios): cap viewport height to leave room for header, both action bars and footer.
-inline constexpr float kMaxViewportFraction = 0.7f;    // kiln-game-value: not a game value: Kiln's own viewport cap ratio
+inline constexpr float kMaxViewportFraction = 0.8f;    // kiln-game-value: not a game value: Kiln's own viewport cap ratio
 inline constexpr float kActionBarReserveRows = 2.5f;   // kiln-game-value: not a game value: Kiln's own action-bar reserve in rows
 inline constexpr float kMinRowPitch = 12.0f;           // kiln-game-value: not a game value: Kiln's own minimum plausible row pitch
+inline constexpr float kMaxCellPitch = 300.0f;         // kiln-game-value: not a game value: Kiln's own maximum plausible cell pitch
 inline constexpr float kMinViewportRows = 2.0f;        // kiln-game-value: not a game value: Kiln's own minimum scrollable viewport height
+inline constexpr float kChestOutsideRows = 2.0f;       // kiln-game-value: not a game value: DualInventory top/hint margin in rows
+inline constexpr float kChestPlayerReserveRows = 4.75f;// kiln-game-value: not a game value: ChestBackpackPane title/actionbars/footer reserve
+inline constexpr float kChestStorageReserveRows = 3.0f;// kiln-game-value: not a game value: ChestRightPane header/buttons/footer reserve
+inline constexpr uint64_t kVanillaPlayerRows = 7;      // kiln-game-value: not a game value: 4 Large Backpack rows + 3 base rows (56 slots)
+inline constexpr uint64_t kVanillaChestPlayerRows = kVanillaPlayerRows;  // kiln-game-value: not a game value: alias for chest player grid
 
 // Kiln's own state-block key on the grid container's node: FNV-1a 64 of "kiln.ui.backpack_scroll".
 inline constexpr uint64_t kStateHash = 0x30ca60efd8ea40d6ull;
@@ -63,15 +69,22 @@ struct Layout {
     size_t free_slot = 0;
     uintptr_t alloc_tag = 0;
     size_t alloc_align = 0;
-    // Backpack tab builder stack frame slots (rbp-relative) and group descriptor fields
+    // Backpack tab and ChestBackpackPane builder stack frame slots and group descriptor fields
     size_t root_node = 0;
     size_t grid_node = 0;
+    size_t chest_root_node = 0;
+    size_t chest_grid_frame = 0;
+    size_t chest_grid_node = 0;
     size_t group_kind = 0;
     uint8_t actionbar_a = 0;
     uint8_t actionbar_b = 0;
     size_t group_slots = 0;
     size_t group_columns = 0;
+    size_t group_cell_size = 0;
     uint8_t expected_columns = 0;
+    // Storage pane scroll layout + group descriptor offsets (ChestRightPane)
+    size_t storage_layout = 0;
+    size_t storage_group = 0;
     // Scroll parameter flags derived from ScrollLayoutBegin + ScrollLayoutEnd, cross-checked against ParamsLayout
     size_t enable_content_drag = 0;
     size_t consume_input = 0;
@@ -80,23 +93,26 @@ struct Layout {
 // Resolves and cross-checks every backpack-scroll capture against the build's ParamsLayout.
 // All or nothing: writes `*out` only when every capture resolves and every structural invariant holds.
 template <class Constant>
-bool resolve_layout(Constant constant, const menu_scroll::ParamsLayout& params_layout, Layout* out) {
-    if (!out) return false;
+bool resolve_layout(Constant constant, const menu_scroll::ParamsLayout& params_layout, size_t frame_node_off,
+                    Layout* out) {
+    if (!out || frame_node_off > 0x100) return false;
     const char* const names[] = {
         "ui/bp.model_indices", "ui/bp.model_indices_count", "ui/bp.model_indices_cap", "ui/bp.model_indices_grow",
         "ui/bp.model_indices_alloc", "ui/bp.model_indices_inline", "ui/bp.model_views", "ui/bp.model_views_count",
         "ui/bp.model_views_cap", "ui/bp.model_views_grow", "ui/bp.model_views_alloc", "ui/bp.model_views_inline",
         "ui/bp.vec_count", "ui/bp.vec_cap", "ui/bp.vec_alloc", "ui/bp.vec_inline", "ui/bp.inline_cap",
         "ui/bp.item_view_bytes", "ui/bp.alloc_slot", "ui/bp.free_slot", "ui/bp.alloc_tag", "ui/bp.alloc_align",
-        "ui/bp.root_node", "ui/bp.grid_node", "ui/bp.group_kind", "ui/bp.actionbar_a", "ui/bp.actionbar_b",
-        "ui/bp.group_slots", "ui/bp.group_columns", "ui/bp.expected_columns", "ui/bp.layout_params",
-        "ui/bp.layout_global_focus", "ui/bp.layout_consume_input", "ui/bp.layout_content_drag"};
+        "ui/bp.root_node", "ui/bp.grid_node", "ui/bp.chest_root_node", "ui/bp.chest_grid_frame", "ui/bp.group_kind",
+        "ui/bp.actionbar_a", "ui/bp.actionbar_b", "ui/bp.group_slots", "ui/bp.group_columns", "ui/bp.group_cell_size",
+        "ui/bp.expected_columns", "ui/bp.storage_layout", "ui/bp.storage_group",
+        "ui/bp.layout_params", "ui/bp.layout_global_focus", "ui/bp.layout_consume_input", "ui/bp.layout_content_drag"};
     enum {
         m_idx, m_idx_cnt, m_idx_cap, m_idx_grow, m_idx_alloc, m_idx_inl,
         m_vw, m_vw_cnt, m_vw_cap, m_vw_grow, m_vw_alloc, m_vw_inl,
         v_cnt, v_cap, v_alloc, v_inl, inl_cap, item_bytes,
         a_slot, f_slot, a_tag, a_align,
-        root_nd, grid_nd, grp_kind, ab_a, ab_b, grp_slots, grp_cols, exp_cols,
+        root_nd, grid_nd, ch_root_nd, ch_grid_frm, grp_kind, ab_a, ab_b, grp_slots, grp_cols, grp_cell,
+        exp_cols, st_layout, st_group,
         lay_params, lay_gf, lay_ci, lay_cd, kCount
     };
     static_assert(sizeof names / sizeof *names == kCount);
@@ -138,14 +154,20 @@ bool resolve_layout(Constant constant, const menu_scroll::ParamsLayout& params_l
     if (v[a_align] < 8 || v[a_align] > static_cast<int64_t>(kMaxAllocAlign) || (v[a_align] & (v[a_align] - 1)) != 0)
         return false;
 
-    // Backpack builder frame slots and group struct fields.
+    // Backpack builder and ChestBackpackPane frame slots and group struct fields.
     if (v[root_nd] <= 0 || v[root_nd] >= 0x10000 || v[root_nd] % 8) return false;
     if (v[grid_nd] <= 0 || v[grid_nd] >= 0x10000 || v[grid_nd] % 8 || v[root_nd] == v[grid_nd]) return false;
+    if (v[ch_root_nd] <= 0 || v[ch_root_nd] >= 0x10000 || v[ch_root_nd] % 8) return false;
+    if (v[ch_grid_frm] < 0 || v[ch_grid_frm] >= 0x10000 || v[ch_grid_frm] % 8) return false;
+    const size_t chest_grid_nd = static_cast<size_t>(v[ch_grid_frm]) + frame_node_off;
+    if (chest_grid_nd >= 0x10000) return false;
     if (v[grp_kind] < 0 || v[grp_kind] >= 0x1000 || v[grp_slots] < 0 || v[grp_slots] >= 0x1000 || v[grp_slots] % 8 ||
-        v[grp_cols] < 0 || v[grp_cols] >= 0x1000)
+        v[grp_cols] < 0 || v[grp_cols] >= 0x1000 || v[grp_cell] <= 0 || v[grp_cell] >= 0x1000 || v[grp_cell] % 4)
         return false;
     if (v[ab_a] < 0 || v[ab_a] > 0xff || v[ab_b] < 0 || v[ab_b] > 0xff || v[ab_a] == v[ab_b]) return false;
     if (v[exp_cols] <= 0 || v[exp_cols] > 32) return false;
+    if (v[st_layout] <= 0 || v[st_layout] >= 0x10000 || v[st_layout] % 8) return false;
+    if (v[st_group] <= 0 || v[st_group] >= 0x10000 || v[st_group] % 8 || v[st_layout] == v[st_group]) return false;
 
     // ScrollLayoutBegin + ScrollLayoutEnd parameter offsets cross-checked against ParamsLayout.global_focus.
     if (v[lay_params] <= 0 || v[lay_params] >= 0x400) return false;
@@ -174,12 +196,18 @@ bool resolve_layout(Constant constant, const menu_scroll::ParamsLayout& params_l
     L.alloc_align = static_cast<size_t>(v[a_align]);
     L.root_node = static_cast<size_t>(v[root_nd]);
     L.grid_node = static_cast<size_t>(v[grid_nd]);
+    L.chest_root_node = static_cast<size_t>(v[ch_root_nd]);
+    L.chest_grid_frame = static_cast<size_t>(v[ch_grid_frm]);
+    L.chest_grid_node = chest_grid_nd;
     L.group_kind = static_cast<size_t>(v[grp_kind]);
     L.actionbar_a = static_cast<uint8_t>(v[ab_a]);
     L.actionbar_b = static_cast<uint8_t>(v[ab_b]);
     L.group_slots = static_cast<size_t>(v[grp_slots]);
     L.group_columns = static_cast<size_t>(v[grp_cols]);
+    L.group_cell_size = static_cast<size_t>(v[grp_cell]);
     L.expected_columns = static_cast<uint8_t>(v[exp_cols]);
+    L.storage_layout = static_cast<size_t>(v[st_layout]);
+    L.storage_group = static_cast<size_t>(v[st_group]);
     L.enable_content_drag = static_cast<size_t>(cd_off);
     L.consume_input = static_cast<size_t>(ci_off);
     *out = L;
@@ -406,33 +434,59 @@ constexpr bool wants_collection_growth(uint64_t indices_count, const Layout& l) 
 }
 
 // ---- reflected HUD screen check (keen::HudScreenType via kiln.types, no hardcoded enum numbers) ----
-inline constexpr std::string_view kScreenNames[] = {"Backpack", "InGameMenu"};
-inline constexpr int kScreenCount = sizeof kScreenNames / sizeof *kScreenNames;
+inline constexpr std::string_view kTabScreenNames[] = {"Backpack", "InGameMenu", "NpcCrafting", "StationBasedCrafting"};
+inline constexpr std::string_view kChestScreenNames[] = {"StorageChest", "CommerceProductChest", "FactoryCrafting"};
+inline constexpr int kTabScreenCount = sizeof kTabScreenNames / sizeof *kTabScreenNames;
+inline constexpr int kChestScreenCount = sizeof kChestScreenNames / sizeof *kChestScreenNames;
 
 struct BackpackScreens {
-    int64_t value[kScreenCount] = {-1, -1};
+    int64_t tab[kTabScreenCount] = {-1, -1, -1, -1};
+    int64_t chest[kChestScreenCount] = {-1, -1, -1};
 };
 
 template <class Value>
 BackpackScreens resolve_screens(Value value) {
     BackpackScreens s;
-    for (int i = 0; i < kScreenCount; ++i) {
-        const int64_t v = value(hud_screens::kType, kScreenNames[i]);
-        s.value[i] = v >= 0 && v <= 0xff ? v : -1;
+    for (int i = 0; i < kTabScreenCount; ++i) {
+        const int64_t v = value(hud_screens::kType, kTabScreenNames[i]);
+        s.tab[i] = v >= 0 && v <= 0xff ? v : -1;
+    }
+    for (int i = 0; i < kChestScreenCount; ++i) {
+        const int64_t v = value(hud_screens::kType, kChestScreenNames[i]);
+        s.chest[i] = v >= 0 && v <= 0xff ? v : -1;
     }
     return s;
 }
 
 inline bool screens_ready(const BackpackScreens& s) {
-    for (int64_t v : s.value)
+    for (int64_t v : s.tab)
+        if (v >= 0) return true;
+    for (int64_t v : s.chest)
         if (v >= 0) return true;
     return false;
 }
 
-inline bool is_backpack_screen(const BackpackScreens& s, uint8_t hud) {
-    for (int64_t v : s.value)
+inline bool is_tab_screen(const BackpackScreens& s, uint8_t hud) {
+    for (int64_t v : s.tab)
         if (v >= 0 && v == hud) return true;
     return false;
+}
+
+inline bool is_chest_screen(const BackpackScreens& s, uint8_t hud) {
+    for (int64_t v : s.chest)
+        if (v >= 0 && v == hud) return true;
+    return false;
+}
+
+inline bool is_backpack_screen(const BackpackScreens& s, uint8_t hud) {
+    return is_tab_screen(s, hud) || is_chest_screen(s, hud);
+}
+
+// On dual-pane transfer screens with an active wrapped Backpack scroll view, ScrollLayoutEnd's mouse-wheel target
+// must use each pane's own outer ScrollLayout node instead of the full-window layer root so each pane scrolls
+// independently under its hovered region.
+inline bool should_isolate_wheel(const BackpackScreens& s, uint8_t hud, bool chest_wrapped) {
+    return chest_wrapped && is_chest_screen(s, hud);
 }
 
 // ---- scroll viewport calculation & action-bar preservation ----
@@ -451,6 +505,7 @@ inline Viewport compute_viewport(const Layout& l, uint8_t group_kind, uint64_t s
     Viewport v{};
     if (group_kind == l.actionbar_a || group_kind == l.actionbar_b) return v;
     if (slots == 0 || slots > kMaxUiItems || columns == 0 || columns != l.expected_columns) return v;
+    if (slots <= static_cast<uint64_t>(l.expected_columns) * kVanillaPlayerRows) return v;
     if (!menu_scroll::sane_rect(root_rect) || !menu_scroll::sane_rect(grid_rect)) return v;
 
     const float row = grid_rect[2] / static_cast<float>(columns);
@@ -464,6 +519,30 @@ inline Viewport compute_viewport(const Layout& l, uint8_t group_kind, uint64_t s
     v.wrap = true;
     v.height = height;
     v.row_pitch = row;
+    v.rows = rows;
+    return v;
+}
+
+// Frame-1 whole-row viewport sizing for DualInventory (StorageChest / CommerceProductChest / FactoryCrafting) using the
+// UI canvas height and the group's laid-out cell pitch. Prevents Frame-1 unwrapped bloat of the flex parent container
+// and keeps normal vanilla storage chests and <=56-slot backpacks untouched.
+inline Viewport compute_chest_viewport(const Layout& l, uint8_t group_kind, uint64_t slots, uint8_t columns,
+                                       float cell_size, float canvas_height, bool player_pane) {
+    Viewport v{};
+    if (group_kind == l.actionbar_a || group_kind == l.actionbar_b) return v;
+    if (slots == 0 || slots > kMaxUiItems || columns == 0 || columns != l.expected_columns) return v;
+    if (player_pane && slots <= static_cast<uint64_t>(l.expected_columns) * kVanillaChestPlayerRows) return v;
+    if (!std::isfinite(cell_size) || cell_size < kMinRowPitch || cell_size > kMaxCellPitch) return v;
+    if (!std::isfinite(canvas_height) || canvas_height <= 0.0f) return v;
+
+    const float rows = static_cast<float>((slots + columns - 1) / columns);
+    const float reserved = kChestOutsideRows + (player_pane ? kChestPlayerReserveRows : kChestStorageReserveRows);
+    const float visible_rows = std::max(1.0f, std::floor(canvas_height / cell_size - reserved));
+    if (rows <= visible_rows) return v;
+
+    v.wrap = true;
+    v.height = cell_size * visible_rows;
+    v.row_pitch = cell_size;
     v.rows = rows;
     return v;
 }

@@ -42,7 +42,8 @@ void confirm_owner_retired(KilnOwner) {}
 void entity_screens_owner_retired(KilnOwner) {}
 void screenrows_owner_retired(KilnOwner) {}  // kiln.ui.screenrows (0.2.0-dev.32.15): built by ui_values_test
 void entity_nav_owner_retired(KilnOwner) {}  // kiln.ui.entityscreens v3 (0.2.0-dev.32.16)
-void damagenumbers_owner_retired(KilnOwner) {}  // kiln.ui.damagenumbers: built by ui_values_test
+void damagenumbers_owner_retired(KilnOwner) {}  // kiln.ui.damagenumbers (0.2.0-dev.32.30): built by ui_values_test
+void enemybars_owner_retired(KilnOwner) {}   // kiln.ui.enemybars (0.2.0-dev.32.34): built by ui_values_test
 }  // namespace kiln::uivalues
 
 static int g_fail = 0, g_pass = 0;

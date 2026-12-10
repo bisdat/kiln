@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-// Client floating damage numbers (kiln#217): per-number text/colour/hide interception, global hide toggle, and
-// per-frame live snapshot tracking (screen position, age, alpha, scale, metadata). Backed by kiln-core's
-// kiln.ui.damagenumbers v1 (native/core/abi/services/kiln_ui_damagenumbers.h).
+// Client floating damage numbers (kiln#217, kiln#243): per-number and hit-label text/colour/hide interception,
+// global hide toggles, and per-frame live snapshot tracking (screen position, age, alpha, scale, metadata). Backed by
+// kiln-core's kiln.ui.damagenumbers v2 (native/core/abi/services/kiln_ui_damagenumbers.h).
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Numerics;
@@ -11,17 +11,47 @@ using System.Text;
 
 namespace Kiln;
 
+/// <summary>Floating hit-modifier label drawn alongside a damage number or above a target's health bar.</summary>
+public enum DamageLabel
+{
+    /// <summary>"Critical" label (shown when <see cref="HitFlags.Crit"/> is set).</summary>
+    Critical = 0,
+
+    /// <summary>"Effective" label (shown when <see cref="HitFlags.Weakspot"/> is set).</summary>
+    Effective = 1,
+
+    /// <summary>"Backstab Damage" label (shown when <see cref="HitFlags.Backstab"/> is set).</summary>
+    Backstab = 2,
+
+    /// <summary>"Skillshot" label (shown when <see cref="HitFlags.SkillShot"/> is set).</summary>
+    SkillShot = 3,
+
+    /// <summary>"Resisted" label (shown when <see cref="HitFlags.Resistance"/> is set).</summary>
+    Resisted = 4,
+}
+
 /// <summary>One floating damage number (or health resource-change number) about to be laid out and drawn on this
-/// client (<see cref="Ui.DamageNumbers.Subscribe"/>). Edit <see cref="Text"/>, <see cref="Color"/> or <see cref="Hide"/>
-/// inside the handler before it returns. Since 0.2.0-dev.32.29.</summary>
+/// client (<see cref="Ui.DamageNumbers.Subscribe"/>). Edit <see cref="Text"/>, <see cref="Color"/>, <see cref="Hide"/>,
+/// <see cref="HideLabels"/>, or individual labels via <see cref="HideLabel"/>, <see cref="SetLabelText"/> and
+/// <see cref="SetLabelColor"/> inside the handler before it returns. Since 0.2.0-dev.32.29.</summary>
 public sealed class DamageNumberEvent
 {
     private string _text;
     internal bool TextEdited { get; private set; }
     internal bool ColorEdited { get; private set; }
     internal bool HideEdited { get; private set; }
+    internal bool HideLabelsEdited { get; private set; }
+    internal uint LabelHideEditedMask { get; private set; }
+    internal uint LabelHideMask { get; private set; }
+    internal uint LabelTextEditedMask { get; private set; }
+    internal uint LabelTextMask { get; private set; }
+    internal uint LabelColorEditedMask { get; private set; }
+    internal uint LabelColorMask { get; private set; }
     private Color? _color;
     private bool _hide;
+    private bool _hideLabels;
+    private readonly string?[] _labelTexts = new string?[DamageNumbersNative.LabelCount];
+    private readonly Color?[] _labelColors = new Color?[DamageNumbersNative.LabelCount];
 
     internal DamageNumberEvent(
         ulong id,
@@ -130,6 +160,34 @@ public sealed class DamageNumberEvent
     /// <summary>Whether <see cref="Flags"/> includes <see cref="HitFlags.Backstab"/>.</summary>
     public bool IsBackstab => (Flags & HitFlags.Backstab) != 0;
 
+    /// <summary>Whether <see cref="Flags"/> includes <see cref="HitFlags.SkillShot"/>.</summary>
+    public bool IsSkillShot => (Flags & HitFlags.SkillShot) != 0;
+
+    /// <summary>Whether <see cref="Flags"/> includes <see cref="HitFlags.Resistance"/>.</summary>
+    public bool IsResisted => (Flags & HitFlags.Resistance) != 0;
+
+    /// <summary>Whether <see cref="Flags"/> enables the given hit-modifier <paramref name="label"/>.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="label"/> is not a valid <see cref="DamageLabel"/>.</exception>
+    public bool HasLabel(DamageLabel label) => (Flags & FlagFor(label)) != 0;
+
+    private static int ValidateLabel(DamageLabel label)
+    {
+        var idx = (int)label;
+        if ((uint)idx >= DamageNumbersNative.LabelCount)
+            throw new ArgumentOutOfRangeException(nameof(label), label, "Unknown DamageLabel");
+        return idx;
+    }
+
+    private static HitFlags FlagFor(DamageLabel label) => label switch
+    {
+        DamageLabel.Critical => HitFlags.Crit,
+        DamageLabel.Effective => HitFlags.Weakspot,
+        DamageLabel.Backstab => HitFlags.Backstab,
+        DamageLabel.SkillShot => HitFlags.SkillShot,
+        DamageLabel.Resisted => HitFlags.Resistance,
+        _ => throw new ArgumentOutOfRangeException(nameof(label), label, "Unknown DamageLabel"),
+    };
+
     /// <summary>Whether <see cref="Flags"/> includes <see cref="HitFlags.Blocked"/>.</summary>
     public bool IsBlocked => (Flags & HitFlags.Blocked) != 0;
 
@@ -179,7 +237,8 @@ public sealed class DamageNumberEvent
         ColorEdited = true;
     }
 
-    /// <summary>Set to <c>true</c> to suppress drawing the game's damage number (and Crit!/Weakspot tags) for this hit.</summary>
+    /// <summary>Set to <c>true</c> to suppress drawing the game's floating damage number itself; use
+    /// <see cref="HideLabels"/> or <see cref="HideLabel"/> to suppress hit-modifier labels.</summary>
     public bool Hide
     {
         get => _hide;
@@ -195,6 +254,96 @@ public sealed class DamageNumberEvent
         _hide = hide;
         HideEdited = true;
     }
+
+    /// <summary>Set to <c>true</c> to suppress all floating hit-modifier labels (<see cref="DamageLabel"/>) for this hit
+    /// without altering the damage number itself (unless <see cref="Hide"/> is also set).</summary>
+    public bool HideLabels
+    {
+        get => _hideLabels;
+        set
+        {
+            _hideLabels = value;
+            HideLabelsEdited = true;
+        }
+    }
+
+    internal void SetNativeInitialHideLabels(bool hide)
+    {
+        _hideLabels = hide;
+        HideLabelsEdited = true;
+    }
+
+    /// <summary>Hides or shows a specific hit-modifier <paramref name="label"/> for this hit.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="label"/> is not a valid <see cref="DamageLabel"/>.</exception>
+    public void HideLabel(DamageLabel label, bool hide = true)
+    {
+        var bit = 1u << ValidateLabel(label);
+        if (hide) LabelHideMask |= bit;
+        else LabelHideMask &= ~bit;
+        LabelHideEditedMask |= bit;
+    }
+
+    internal void SetNativeInitialLabelHide(int idx, bool hide)
+    {
+        var bit = 1u << idx;
+        if (hide) LabelHideMask |= bit;
+        else LabelHideMask &= ~bit;
+        LabelHideEditedMask |= bit;
+    }
+
+    /// <summary>Whether a handler has hidden <paramref name="label"/> on this hit.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="label"/> is not a valid <see cref="DamageLabel"/>.</exception>
+    public bool IsLabelHidden(DamageLabel label) => (LabelHideMask & (1u << ValidateLabel(label))) != 0;
+
+    /// <summary>Replaces the text of <paramref name="label"/> for this hit (at most 128 UTF-8 bytes, no NUL). Passing
+    /// <c>null</c> reverts to the game's default label text.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="label"/> is not a valid <see cref="DamageLabel"/>.</exception>
+    public void SetLabelText(DamageLabel label, string? text)
+    {
+        var idx = ValidateLabel(label);
+        var bit = 1u << idx;
+        _labelTexts[idx] = text;
+        if (text != null) LabelTextMask |= bit;
+        else LabelTextMask &= ~bit;
+        LabelTextEditedMask |= bit;
+    }
+
+    internal void SetNativeInitialLabelText(int idx, string text)
+    {
+        var bit = 1u << idx;
+        _labelTexts[idx] = text;
+        LabelTextMask |= bit;
+        LabelTextEditedMask |= bit;
+    }
+
+    /// <summary>Gets the replacement text set for <paramref name="label"/> on this hit, or <c>null</c> if the game's
+    /// default text is used.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="label"/> is not a valid <see cref="DamageLabel"/>.</exception>
+    public string? GetLabelText(DamageLabel label) => _labelTexts[ValidateLabel(label)];
+
+    /// <summary>Overrides the RGBA colour of <paramref name="label"/> for this hit (<c>null</c> keeps the game's colour).</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="label"/> is not a valid <see cref="DamageLabel"/>.</exception>
+    public void SetLabelColor(DamageLabel label, Color? color)
+    {
+        var idx = ValidateLabel(label);
+        var bit = 1u << idx;
+        _labelColors[idx] = color;
+        if (color.HasValue) LabelColorMask |= bit;
+        else LabelColorMask &= ~bit;
+        LabelColorEditedMask |= bit;
+    }
+
+    internal void SetNativeInitialLabelColor(int idx, Color color)
+    {
+        var bit = 1u << idx;
+        _labelColors[idx] = color;
+        LabelColorMask |= bit;
+        LabelColorEditedMask |= bit;
+    }
+
+    /// <summary>Gets the custom colour set for <paramref name="label"/> on this hit, or <c>null</c> if unchanged.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="label"/> is not a valid <see cref="DamageLabel"/>.</exception>
+    public Color? GetLabelColor(DamageLabel label) => _labelColors[ValidateLabel(label)];
 
     /// <summary>The current text (or formatted <see cref="Amount"/> if empty); never null.</summary>
     public string DisplayName => _text.Length > 0 ? _text : Amount.ToString(CultureInfo.InvariantCulture);
@@ -358,10 +507,20 @@ public static partial class Ui
         /// <summary>Maximum UTF-8 bytes of a damage number's text.</summary>
         public const int MaxTextBytes = DamageNumbersNative.TextMax;
 
+        /// <summary>Maximum UTF-8 bytes of a custom hit-modifier label's text.</summary>
+        public const int MaxLabelTextBytes = DamageNumbersNative.LabelTextMax;
+
         /// <summary>True when this client build supports intercepting and reading floating damage numbers.
         /// <see cref="UnavailableReason"/> explains when false. Any thread.</summary>
         [AnyThread, CapabilityGuard(Capability)]
         public static bool Available => DamageNumbersRuntime.Available(out _);
+
+        /// <summary>True when this runtime supports hiding and editing floating hit-modifier labels
+        /// (<see cref="LabelsHidden"/>, <see cref="DamageNumberEvent.HideLabels"/>,
+        /// <see cref="DamageNumberEvent.HideLabel"/>, <see cref="DamageNumberEvent.SetLabelText"/>,
+        /// <see cref="DamageNumberEvent.SetLabelColor"/>). Any thread.</summary>
+        [AnyThread, CapabilityGuard(Capability)]
+        public static bool LabelsAvailable => DamageNumbersRuntime.LabelsAvailable();
 
         /// <summary>Why <see cref="Available"/> is false, or empty string when true. Any thread.</summary>
         [AnyThread]
@@ -376,6 +535,17 @@ public static partial class Ui
         {
             get => DamageNumbersRuntime.GetHidden();
             set => DamageNumbersRuntime.SetHidden(UiModCalls.Caller, value);
+        }
+
+        /// <summary>Gets or sets whether the game's floating hit-modifier labels (<see cref="DamageLabel"/>: Critical,
+        /// Effective, Backstab Damage, Skillshot, Resisted) are hidden globally. Setting throws
+        /// <see cref="KilnUnavailableException"/> when <see cref="LabelsAvailable"/> is false. Unloading the mod that
+        /// enabled hiding reverts it. Any thread.</summary>
+        [ClientOnly, AnyThread]
+        public static bool LabelsHidden
+        {
+            get => DamageNumbersRuntime.GetLabelsHidden();
+            set => DamageNumbersRuntime.SetLabelsHidden(UiModCalls.Caller, value);
         }
 
         /// <summary>Registers a per-number handler invoked once on the UI thread when each floating damage number
@@ -410,6 +580,8 @@ internal static unsafe class DamageNumbersNative
     internal const int TextMax = 128;
     internal const int ReasonMax = 160;
     internal const int LiveMax = 128;
+    internal const int LabelCount = 5;
+    internal const int LabelTextMax = 128;
 
     internal const uint EventImmunePath = 1;
     internal const uint EventResourceChange = 2;
@@ -418,6 +590,10 @@ internal static unsafe class DamageNumbersNative
     internal const uint EditText = 1;
     internal const uint EditColor = 2;
     internal const uint EditHide = 4;
+    internal const uint EditHideLabels = 8;
+
+    internal const int EditV1Size = 144;
+    internal const int EditV2Size = 840;
 
     internal const uint SnapHidden = 1;
     internal const uint SnapCustomText = 2;
@@ -470,6 +646,13 @@ internal static unsafe class DamageNumbersNative
         public uint Rgba;
         public uint TextLen;
         public fixed byte Text[TextMax];
+        public uint LabelHideMask;
+        public uint LabelTextMask;
+        public uint LabelColorMask;
+        public uint Reserved0;
+        public fixed uint LabelRgba[LabelCount];
+        public fixed uint LabelTextLen[LabelCount];
+        public fixed byte LabelText[LabelCount * LabelTextMax];
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -517,7 +700,7 @@ internal static unsafe class DamageNumbersNative
         public uint Hidden;
         public uint SubscriberCount;
         public uint LiveCount;
-        public uint Reserved;
+        public uint LabelsHidden;
         public ulong Frame;
         public fixed byte Reason[ReasonMax];
     }
@@ -534,6 +717,14 @@ internal static unsafe class DamageNumbersNative
         public delegate* unmanaged[Cdecl]<NativeSnapshot*, uint, uint*, ulong*, int> CopyLive;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct TableV2
+    {
+        public Table V1;
+        public delegate* unmanaged[Cdecl]<ulong, uint, int> SetLabelsHidden;
+        public delegate* unmanaged[Cdecl]<uint*, int> GetLabelsHidden;
+    }
+
     internal static Table* T
     {
         get
@@ -543,6 +734,17 @@ internal static unsafe class DamageNumbersNative
                    t->GetHidden != null && t->Subscribe != null && t->Unsubscribe != null && t->CopyLive != null
                 ? t
                 : null;
+        }
+    }
+
+    internal static TableV2* T2
+    {
+        get
+        {
+            var t = T;
+            if (t == null || t->Header.Size < (uint)sizeof(TableV2)) return null;
+            var t2 = (TableV2*)t;
+            return t2->SetLabelsHidden != null && t2->GetLabelsHidden != null ? t2 : null;
         }
     }
 
@@ -667,6 +869,8 @@ internal static unsafe class DamageNumbersRuntime
         }
     }
 
+    internal static bool LabelsAvailable() => Available(out _) && DamageNumbersNative.T2 != null;
+
     internal static bool GetHidden()
     {
         var t = DamageNumbersNative.T;
@@ -692,6 +896,35 @@ internal static unsafe class DamageNumbersRuntime
         }
         if (rc == DamageNumbersNative.Revoked) throw new InvalidOperationException("mod is unloading");
         throw new InvalidOperationException($"Ui.DamageNumbers.Hidden refused ({rc})");
+    }
+
+    internal static bool GetLabelsHidden()
+    {
+        var t2 = DamageNumbersNative.T2;
+        if (t2 == null || !Capabilities.Is(Ui.DamageNumbers.Capability)) return false;
+        uint h = 0;
+        return t2->GetLabelsHidden(&h) == DamageNumbersNative.Ok && h != 0;
+    }
+
+    internal static void SetLabelsHidden(ModContext? mod, bool hidden)
+    {
+        UiModCalls.RequireAlive(mod);
+        if (!Available(out var why)) throw new KilnUnavailableException(Ui.DamageNumbers.Capability, why);
+        var t2 = DamageNumbersNative.T2;
+        if (t2 == null)
+            throw new KilnUnavailableException(Ui.DamageNumbers.Capability,
+                "kiln.ui.damagenumbers does not support LabelsHidden on this Kiln runtime (update Kiln)");
+        if (mod != null) UiModCalls.Watch(mod);
+        var rc = t2->SetLabelsHidden(UiValueBridge.OwnerOf(mod), hidden ? 1u : 0u);
+        if (rc == DamageNumbersNative.Ok) return;
+        if (rc == DamageNumbersNative.Unavailable)
+        {
+            EnsurePrepared(&t2->V1, out var detail);
+            throw new KilnUnavailableException(Ui.DamageNumbers.Capability,
+                detail.Length > 0 ? detail : Capabilities.Why(Ui.DamageNumbers.Capability));
+        }
+        if (rc == DamageNumbersNative.Revoked) throw new InvalidOperationException("mod is unloading");
+        throw new InvalidOperationException($"Ui.DamageNumbers.LabelsHidden refused ({rc})");
     }
 
     internal static IDisposable Subscribe(ModContext? mod, Action<DamageNumberEvent> handler, int order)
@@ -805,7 +1038,7 @@ internal static unsafe class DamageNumbersRuntime
         try
         {
             if (ev == null || edit == null) return;
-            if (ev->Size < sizeof(DamageNumbersNative.NativeEvent) || edit->Size < sizeof(DamageNumbersNative.NativeEdit))
+            if (ev->Size < sizeof(DamageNumbersNative.NativeEvent) || edit->Size < DamageNumbersNative.EditV1Size)
                 return;
             if (!Entries.TryGetValue((long)user, out var entry) || entry.Faults >= 5 || entry.Mod is { Alive: false })
                 return;
@@ -826,6 +1059,25 @@ internal static unsafe class DamageNumbersRuntime
                 managed.SetNativeInitialColor(Color.FromRgba(edit->Rgba));
             if ((edit->EditFlags & DamageNumbersNative.EditHide) != 0)
                 managed.SetNativeInitialHide(true);
+
+            var hasV2 = edit->Size >= (uint)sizeof(DamageNumbersNative.NativeEdit);
+            if (hasV2)
+            {
+                if ((edit->EditFlags & DamageNumbersNative.EditHideLabels) != 0)
+                    managed.SetNativeInitialHideLabels(true);
+                for (var i = 0; i < DamageNumbersNative.LabelCount; i++)
+                {
+                    var bit = 1u << i;
+                    if ((edit->LabelHideMask & bit) != 0)
+                        managed.SetNativeInitialLabelHide(i, true);
+                    if ((edit->LabelTextMask & bit) != 0)
+                        managed.SetNativeInitialLabelText(i,
+                            DamageNumbersNative.ReadUtf8(edit->LabelText + i * DamageNumbersNative.LabelTextMax,
+                                edit->LabelTextLen[i]));
+                    if ((edit->LabelColorMask & bit) != 0)
+                        managed.SetNativeInitialLabelColor(i, Color.FromRgba(edit->LabelRgba[i]));
+                }
+            }
 
             if (!UiModCalls.Invoke(entry.Mod, e => entry.Handler(e), managed, "Ui.DamageNumbers.Subscribe"))
             {
@@ -863,6 +1115,54 @@ internal static unsafe class DamageNumbersRuntime
             {
                 if (managed.Hide) edit->EditFlags |= DamageNumbersNative.EditHide;
                 else edit->EditFlags &= ~DamageNumbersNative.EditHide;
+            }
+
+            if (hasV2)
+            {
+                if (managed.HideLabelsEdited)
+                {
+                    if (managed.HideLabels) edit->EditFlags |= DamageNumbersNative.EditHideLabels;
+                    else edit->EditFlags &= ~DamageNumbersNative.EditHideLabels;
+                }
+                for (var i = 0; i < DamageNumbersNative.LabelCount; i++)
+                {
+                    var bit = 1u << i;
+                    if ((managed.LabelHideEditedMask & bit) != 0)
+                    {
+                        if ((managed.LabelHideMask & bit) != 0) edit->LabelHideMask |= bit;
+                        else edit->LabelHideMask &= ~bit;
+                    }
+                    if ((managed.LabelTextEditedMask & bit) != 0)
+                    {
+                        var txt = managed.GetLabelText((DamageLabel)i);
+                        if (txt != null)
+                        {
+                            edit->LabelTextMask |= bit;
+                            edit->LabelTextLen[i] = DamageNumbersNative.WriteUtf8(txt,
+                                new Span<byte>(edit->LabelText + i * DamageNumbersNative.LabelTextMax,
+                                    DamageNumbersNative.LabelTextMax));
+                        }
+                        else
+                        {
+                            edit->LabelTextMask &= ~bit;
+                            edit->LabelTextLen[i] = 0;
+                        }
+                    }
+                    if ((managed.LabelColorEditedMask & bit) != 0)
+                    {
+                        var lc = managed.GetLabelColor((DamageLabel)i);
+                        if (lc is { } col)
+                        {
+                            edit->LabelColorMask |= bit;
+                            edit->LabelRgba[i] = col.Rgba;
+                        }
+                        else
+                        {
+                            edit->LabelColorMask &= ~bit;
+                            edit->LabelRgba[i] = 0;
+                        }
+                    }
+                }
             }
         }
         catch { /* isolated */ }

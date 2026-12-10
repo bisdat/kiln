@@ -555,29 +555,80 @@
       },
       "writes": [
         {
-          "what": "custom text, RGBA colour and hide overrides on the client's floating damage numbers (ui.damage_numbers), plus per-frame live snapshots",
-          "at": "native/core/abi/services/kiln_ui_damagenumbers.h:129"
+          "what": "custom text, RGBA colour and hide overrides on the client's floating damage numbers and hit-modifier labels (ui.damage_numbers), plus per-frame live snapshots",
+          "at": "native/core/abi/services/kiln_ui_damagenumbers.h:151"
         }
       ],
       "api": [
         "Ui.DamageNumbers.Subscribe",
         "Ui.DamageNumbers.Hidden",
+        "Ui.DamageNumbers.LabelsAvailable",
+        "Ui.DamageNumbers.LabelsHidden",
         "Ui.DamageNumbers.Live",
         "Ui.DamageNumbers.CopyLive",
+        "DamageLabel",
+        "DamageNumberEvent",
+        "DamageNumberSnapshot",
         "KilnUiDamageNumbersApi.prepare",
         "KilnUiDamageNumbersApi.set_hidden",
         "KilnUiDamageNumbersApi.get_hidden",
         "KilnUiDamageNumbersApi.subscribe",
         "KilnUiDamageNumbersApi.unsubscribe",
-        "KilnUiDamageNumbersApi.copy_live"
+        "KilnUiDamageNumbersApi.copy_live",
+        "KilnUiDamageNumbersApi.set_labels_hidden",
+        "KilnUiDamageNumbersApi.get_labels_hidden"
       ],
       "evidence": [
         "native/core/abi/services/kiln_ui_damagenumbers.h:22",
-        "native/core/abi/services/kiln_ui_damagenumbers.h:129-149",
+        "native/core/abi/services/kiln_ui_damagenumbers.h:151-177",
         "native/core/src/services/ui_values_service.cpp:1049"
       ],
       "confidence": "checked",
       "note": "Kiln.Ui's Ui.DamageNumbers calls it; native plugins may call it with their own owner. Client only; hooks install lazily at prepare/set_hidden/subscribe and report ui.damage_numbers."
+    },
+    "kiln.ui.enemybars": {
+      "kind": "service",
+      "sides": [
+        "client"
+      ],
+      "producer": "kiln.ui.enemybars",
+      "class": 3,
+      "inputs": {
+        "capabilities": [
+          "ui.enemy_bars"
+        ]
+      },
+      "writes": [
+        {
+          "what": "global and per-entity hide suppression on the client's cached overhead health widgets (ui.enemy_bars), plus per-frame live screen/canvas anchor snapshots",
+          "at": "native/core/abi/services/kiln_ui_enemybars.h:74"
+        }
+      ],
+      "api": [
+        "Ui.EnemyBars.Hidden",
+        "Ui.EnemyBars.Hide",
+        "Ui.EnemyBars.Show",
+        "Ui.EnemyBars.ClearHidden",
+        "Ui.EnemyBars.IsHidden",
+        "Ui.EnemyBars.Live",
+        "Ui.EnemyBars.CopyLive",
+        "Ui.EnemyBars.TryGetAnchor",
+        "KilnUiEnemyBarsApi.prepare",
+        "KilnUiEnemyBarsApi.set_hidden",
+        "KilnUiEnemyBarsApi.get_hidden",
+        "KilnUiEnemyBarsApi.hide_entity",
+        "KilnUiEnemyBarsApi.show_entity",
+        "KilnUiEnemyBarsApi.clear_hidden",
+        "KilnUiEnemyBarsApi.is_entity_hidden",
+        "KilnUiEnemyBarsApi.copy_live"
+      ],
+      "evidence": [
+        "native/core/abi/services/kiln_ui_enemybars.h:27",
+        "native/core/abi/services/kiln_ui_enemybars.h:74-85",
+        "native/core/src/services/ui_values_service.cpp:1075"
+      ],
+      "confidence": "checked",
+      "note": "Kiln.Ui's Ui.EnemyBars calls it; native plugins may call it with their own owner. Client only; hooks install lazily at prepare/set_hidden/hide_entity and report ui.enemy_bars."
     },
     "kiln.ui.entitycheck": {
       "kind": "service",
@@ -806,7 +857,7 @@
       ],
       "evidence": [
         "native/core/abi/services/kiln_ui_screenrows.h:85-105",
-        "native/core/src/services/ui_values_service.cpp:1040"
+        "native/core/src/services/ui_values_service.cpp:1062"
       ],
       "confidence": "checked",
       "note": "Kiln.Ui's Ui.GameScreenRows calls it; a native plugin may call it with its own owner. The table itself only keeps rows; every screen's own row decides whether anything is drawn."
@@ -1007,7 +1058,7 @@
         "native/services/ui/gpu_frames_core.h:122-156",
         "native/services/ui/gpu_frames.cpp:158-175",
         "native/services/ui/character_preview.cpp:909-910",
-        "managed/services/Kiln.Ui/UiCapabilities.cs:108-128"
+        "managed/services/Kiln.Ui/UiCapabilities.cs:109-129"
       ],
       "confidence": "checked",
       "note": "the game's GPU frame clock (kiln.render v8, 0.2.0-dev.32.17): aligned reads of the graphics device's next/submitted/completed frame and frames in flight at sigdb's captured offsets, through the application the character preview's RecordFrame entry link sees (no link of its own; off without that link); never written, hooked or called. kiln-ui lowers it when the layout check, the link or a sample fails; Kiln.Ui without kiln.render v8, and reports it wrong-side in a dedicated server (no sigdb row there)"
@@ -1119,61 +1170,142 @@
         ],
         "enums": [
           "keen::HudScreenType.Backpack",
-          "keen::HudScreenType.InGameMenu"
+          "keen::HudScreenType.InGameMenu",
+          "keen::HudScreenType.NpcCrafting",
+          "keen::HudScreenType.StationBasedCrafting",
+          "keen::HudScreenType.StorageChest",
+          "keen::HudScreenType.CommerceProductChest",
+          "keen::HudScreenType.FactoryCrafting"
         ]
       },
       "hooks": [
         {
           "symbol": "ui/BackpackGridAfterDraw",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:720"
+          "at": "native/services/ui/backpack_scroll.cpp:926"
         },
         {
           "symbol": "ui/BackpackGridDrawCall",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:721"
+          "at": "native/services/ui/backpack_scroll.cpp:927"
+        },
+        {
+          "symbol": "ui/BackpackChestGridAfterDraw",
+          "mode": "steer",
+          "at": "native/services/ui/backpack_scroll.cpp:928"
+        },
+        {
+          "symbol": "ui/BackpackChestGridDrawCall",
+          "mode": "steer",
+          "at": "native/services/ui/backpack_scroll.cpp:930"
+        },
+        {
+          "symbol": "ui/BackpackChestContainerReturn",
+          "mode": "steer",
+          "at": "native/services/ui/backpack_scroll.cpp:932"
+        },
+        {
+          "symbol": "ui/BackpackChestContainerCall",
+          "mode": "steer",
+          "at": "native/services/ui/backpack_scroll.cpp:934"
+        },
+        {
+          "symbol": "ui/ScrollLayoutWheelTarget",
+          "mode": "steer",
+          "at": "native/services/ui/backpack_scroll.cpp:936"
+        },
+        {
+          "symbol": "ui/ScrollLayoutInputTarget",
+          "mode": "steer",
+          "at": "native/services/ui/backpack_scroll.cpp:938"
         },
         {
           "symbol": "ui/BackpackCollectSlots",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:722"
+          "at": "native/services/ui/backpack_scroll.cpp:940"
+        },
+        {
+          "symbol": "ui/BackpackChestCollectSlots",
+          "mode": "steer",
+          "at": "native/services/ui/backpack_scroll.cpp:941"
+        },
+        {
+          "symbol": "ui/EntityChestFactoryCollectSlots",
+          "mode": "steer",
+          "at": "native/services/ui/backpack_scroll.cpp:943"
+        },
+        {
+          "symbol": "ui/EntityChestStorageCollectSlots",
+          "mode": "steer",
+          "at": "native/services/ui/backpack_scroll.cpp:945"
+        },
+        {
+          "symbol": "ui/ChestStorageScrollSize",
+          "mode": "steer",
+          "at": "native/services/ui/backpack_scroll.cpp:947"
         },
         {
           "symbol": "ui/BackpackLocalModelFill",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:723"
+          "at": "native/services/ui/backpack_scroll.cpp:949"
         }
       ],
       "writes": [
         {
-          "what": "bounded tagged allocator installed on fresh 128-item inventory model and Backpack collection vectors so the game's resize and teardown paths can grow and free them past 128 items",
+          "what": "bounded tagged allocator installed on fresh 128-item inventory model and Backpack/Chest/EntityChest collection vectors so the game's resize and teardown paths can grow and free them past 128 items",
           "via": [
             "ui/BackpackLocalModelFill",
-            "ui/BackpackCollectSlots"
+            "ui/BackpackCollectSlots",
+            "ui/BackpackChestCollectSlots",
+            "ui/EntityChestFactoryCollectSlots",
+            "ui/EntityChestStorageCollectSlots"
           ],
-          "at": "native/services/ui/backpack_scroll.cpp:284-297"
+          "at": "native/services/ui/backpack_scroll.cpp:303-317"
         },
         {
-          "what": "native scroll view wrapped around BackpackGridDraw with fixed viewport height when the grid exceeds available space above the action bars",
+          "what": "native scroll view wrapped around BackpackGridDraw in BackpackTab and ChestBackpackPane with fixed viewport height when the grid exceeds available space above action bars and hints, preserving ChestRightPane",
           "via": [
             "ui/BackpackGridDrawCall",
             "ui/BackpackGridAfterDraw",
+            "ui/BackpackChestContainerCall",
+            "ui/BackpackChestContainerReturn",
+            "ui/BackpackChestGridDrawCall",
+            "ui/BackpackChestGridAfterDraw",
             "ui/BackpackNodeFixedHeight",
             "ui/ScrollLayoutBegin",
             "ui/ScrollLayoutEnd"
           ],
-          "at": "native/services/ui/backpack_scroll.cpp:510"
+          "at": "native/services/ui/backpack_scroll.cpp:584"
+        },
+        {
+          "what": "overflowing StorageChest right pane viewport capped to whole visible rows without altering normal <=11-row chests",
+          "via": [
+            "ui/ChestStorageScrollSize",
+            "ui/BackpackNodeFixedHeight"
+          ],
+          "at": "native/services/ui/backpack_scroll.cpp:689-710"
+        },
+        {
+          "what": "dual-pane mouse-wheel hit-test node narrowed to each pane outer ScrollLayout node and Backpack Right-Stick target narrowed to the Backpack outer ScrollLayout node",
+          "via": [
+            "ui/ScrollLayoutInputTarget",
+            "ui/ScrollLayoutWheelTarget"
+          ],
+          "at": "native/services/ui/backpack_scroll.cpp:666-685"
         }
       ],
       "evidence": [
-        "native/services/ui/backpack_scroll.cpp:187-192",
-        "native/services/ui/backpack_scroll.cpp:284-297",
-        "native/services/ui/backpack_scroll.cpp:510",
-        "native/services/ui/backpack_scroll.cpp:720-723",
+        "native/services/ui/backpack_scroll.cpp:206-211",
+        "native/services/ui/backpack_scroll.cpp:303-317",
+        "native/services/ui/backpack_scroll.cpp:584",
+        "native/services/ui/backpack_scroll.cpp:639-656",
+        "native/services/ui/backpack_scroll.cpp:666-685",
+        "native/services/ui/backpack_scroll.cpp:689-710",
+        "native/services/ui/backpack_scroll.cpp:926-950",
         "sigdb/symbols/client.d/backpack-scroll.json:1"
       ],
       "confidence": "checked",
-      "note": "native Backpack grid scrolling and >128 slot vector growth (kiln#206, contributed by sdfox945): vanilla backpacks (<=128, fitting in viewport) stay inline and unwrapped; crash-guarded via kiln/state/backpack-scroll.trying/.off; off via kiln.json ui.backpackScroll=false or KILN_BACKPACK_SCROLL=0"
+      "note": "native Backpack grid scrolling and >128 slot vector growth across BackpackTab and EntityChestWindow transfer screens (kiln#206, contributed by sdfox945): vanilla backpacks (<=128, fitting in viewport) stay inline and unwrapped; crash-guarded via kiln/state/backpack-scroll.trying/.off; off via kiln.json ui.backpackScroll=false or KILN_BACKPACK_SCROLL=0"
     },
     "ui.character_preview": {
       "kind": "managed-row",
@@ -1285,6 +1417,7 @@
       "inputs": {
         "constants": [
           "ui/dmg.setting_show",
+          "ui/dmg.setting_labels",
           "ui/dmg.entry_id",
           "ui/dmg.parent_pos",
           "ui/dmg.anim_state",
@@ -1300,6 +1433,12 @@
           "ui/dmgval.text_obj",
           "ui/dmg.imm_view",
           "ui/dmg.imm_text_obj",
+          "ui/dmg.target_labels",
+          "ui/dmg.inst_healthbar",
+          "ui/dmg.inst_labels_slot1",
+          "ui/dmg.lbl_text_obj",
+          "ui/dmg.lbl_view",
+          "ui/dmg.lbl_fnv",
           "ui/dmg.imm_p1_ns",
           "ui/dmg.imm_p2_ns",
           "ui/dmg.norm_p1_ns",
@@ -1320,73 +1459,112 @@
           "ui/sys.canvas_h"
         ],
         "literals": [
-          "native/core/src/services/ui_native_damagenumbers.cpp:235 0x400 (HitEvent size bound for queued DamagePoint entry)",
-          "native/core/src/services/ui_native_damagenumbers.cpp:260 8 (Sys10 frame header nanosecond clock offset read inside DoAllDamagePoints)"
+          "native/core/src/services/ui_native_damagenumbers.cpp:299 0x400 (HitEvent size bound for queued DamagePoint entry)",
+          "native/core/src/services/ui_native_damagenumbers.cpp:345 8 (Sys10 frame header nanosecond clock offset read inside DoAllDamagePoints)"
         ]
       },
       "hooks": [
         {
+          "symbol": "ui/GameUiFrame",
+          "mode": "observe",
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:947"
+        },
+        {
           "symbol": "ui/DoAllDamagePoints",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:662"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:956"
+        },
+        {
+          "symbol": "ui/DrawDamageNumberValue",
+          "mode": "steer",
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:964"
+        },
+        {
+          "symbol": "ui/DrawDamageLabels",
+          "mode": "steer",
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:973"
+        },
+        {
+          "symbol": "ui/DmgBeforeLabelStamps",
+          "mode": "observe",
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:982"
         },
         {
           "symbol": "ui/DmgNumberAfterAnim",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:670"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:984"
         },
         {
           "symbol": "ui/DmgValAfterFormat",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:671"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:985"
         },
         {
           "symbol": "ui/DmgValAfterTextLine",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:672"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:986"
         },
         {
           "symbol": "ui/DmgImmuneTextCall",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:674"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:988"
         },
         {
           "symbol": "ui/DmgImmuneDrawCall",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:675"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:989"
+        },
+        {
+          "symbol": "ui/DmgLabelTextCall",
+          "mode": "steer",
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:990"
+        },
+        {
+          "symbol": "ui/DmgLabelDrawCall",
+          "mode": "steer",
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:991"
         }
       ],
       "writes": [
         {
-          "what": "clears AL after DmgAnimEval when hidden globally or per hit so DrawDamageNumber branches cleanly over ChildFrame, NativeTextLine/Draw and Crit!/Weakspot tags while keeping live snapshot tracking",
+          "what": "clears AL after DmgAnimEval when hidden globally or per hit (or skips DrawDamageNumberValue when hiding only the number while non-healthbar inline labels remain visible) so DrawDamageNumber skips drawing cleanly while keeping live snapshot tracking and independent label visibility",
           "via": [
-            "ui/DmgNumberAfterAnim"
+            "ui/DmgNumberAfterAnim",
+            "ui/DrawDamageNumberValue"
           ],
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:555"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:757"
         },
         {
-          "what": "writes custom GameText view (UTF-8 ptr, len, FNV) to the formatted number buffer or Immune text view, and overrides NativeTextLine colour bits, flags, ABGR fill colour, and outline alpha",
+          "what": "writes custom GameText view (UTF-8 ptr, len, FNV) to the formatted number buffer, Immune text view, or hit-label text view, and overrides NativeTextLine colour bits, flags, ABGR fill colour, and scaled outline alpha",
           "via": [
             "ui/DmgValAfterFormat",
             "ui/DmgValAfterTextLine",
             "ui/DmgImmuneTextCall",
-            "ui/DmgImmuneDrawCall"
+            "ui/DmgImmuneDrawCall",
+            "ui/DmgLabelTextCall",
+            "ui/DmgLabelDrawCall"
           ],
           "constants": [
             "ui/dmgval.text_buf",
             "ui/dmgval.text_obj",
             "ui/dmg.imm_view",
-            "ui/dmg.imm_text_obj"
+            "ui/dmg.imm_text_obj",
+            "ui/dmg.lbl_view",
+            "ui/dmg.lbl_fnv",
+            "ui/dmg.lbl_text_obj"
           ],
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:574"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:790"
         }
       ],
       "api": [
         "Ui.DamageNumbers.Available",
+        "Ui.DamageNumbers.LabelsAvailable",
         "Ui.DamageNumbers.Subscribe",
         "Ui.DamageNumbers.Hidden",
+        "Ui.DamageNumbers.LabelsHidden",
         "Ui.DamageNumbers.Live",
         "Ui.DamageNumbers.CopyLive",
+        "DamageLabel",
         "DamageNumberEvent",
         "DamageNumberSnapshot",
         "KilnUiDamageNumbersApi"
@@ -1394,14 +1572,110 @@
       "evidence": [
         "sigdb/symbols/client.d/ui-damage-numbers.json:1",
         "sigdb/symbols/client.d/sites-ui-core-client.json:1",
-        "native/core/src/services/ui_native_damagenumbers.cpp:154-244",
-        "native/core/src/services/ui_native_damagenumbers.cpp:253-311",
-        "native/core/src/services/ui_native_damagenumbers.cpp:436-647",
-        "native/core/src/services/ui_native_damagenumbers.cpp:662-679",
-        "native/services/ui/tests/ui_damagenumbers_sigdb_test.py:1-190"
+        "native/core/src/services/ui_native_damagenumbers.cpp:210-307",
+        "native/core/src/services/ui_native_damagenumbers.cpp:338-364",
+        "native/core/src/services/ui_native_damagenumbers.cpp:553-926",
+        "native/core/src/services/ui_native_damagenumbers.cpp:947-994",
+        "native/services/ui/tests/ui_damagenumbers_sigdb_test.py:1-233"
       ],
       "confidence": "guess",
-      "note": "Read from client 27093864 (static RE; all 5 mid-hook sites verified by ui_damagenumbers_sigdb_test.py and kiln-fptool). Not yet seen in a running game."
+      "note": "Read from clients 27054636, 27063612, 27093864, and 27234833 (static RE; all 8 mid-hook sites and raw hooks verified by ui_damagenumbers_sigdb_test.py and kiln-fptool). Not yet seen in a running game."
+    },
+    "ui.enemy_bars": {
+      "kind": "sigdb-feature",
+      "sides": [
+        "client"
+      ],
+      "producer": "kiln.ui.enemybars",
+      "class": 3,
+      "inputs": {
+        "constants": [
+          "ui/eb.cache_count",
+          "ui/eb.setting_friendly",
+          "ui/eb.setting_hostile",
+          "ui/eb.draw_bias",
+          "ui/eb.w_entity",
+          "ui/eb.w_kind",
+          "ui/eb.w_health",
+          "ui/eb.w_max_health",
+          "ui/eb.w_smooth_hp",
+          "ui/eb.w_level",
+          "ui/eb.w_vis_mode",
+          "ui/eb.w_has_status",
+          "ui/eb.w_fade_ts",
+          "ui/eb.w_fade",
+          "ui/eb.w_scale",
+          "ui/eb.w_canvas_primary",
+          "ui/eb.w_canvas_clamped",
+          "ui/eb.w_use_clamped",
+          "ui/eb.w_keep_vis",
+          "ui/eb.w_expired",
+          "ui/eb.w_keep_alive",
+          "ui/eb.ui_game_data",
+          "ui/eb.hud_valid",
+          "ui/eb.hud_settings",
+          "ui/eb.hud_scale",
+          "ui/sys.frame_arg",
+          "ui/sys.viewport",
+          "ui/sys.px_per_unit",
+          "ui/sys.canvas_w",
+          "ui/sys.canvas_h"
+        ],
+        "literals": [
+          "native/core/src/services/ui_native_enemybars.cpp:169 8 (Sys10 frame header nanosecond clock offset read from GameUiFrame arg1)"
+        ]
+      },
+      "hooks": [
+        {
+          "symbol": "ui/GameUiFrame",
+          "mode": "steer",
+          "at": "native/core/src/services/ui_native_enemybars.cpp:406"
+        },
+        {
+          "symbol": "ui/DoCachedHealthWidgets",
+          "mode": "steer",
+          "at": "native/core/src/services/ui_native_enemybars.cpp:409"
+        },
+        {
+          "symbol": "ui/EnemyBarGate",
+          "mode": "steer",
+          "at": "native/core/src/services/ui_native_enemybars.cpp:412"
+        }
+      ],
+      "writes": [
+        {
+          "what": "redirects RAX at ui/EnemyBarGate (cmp byte [rax], r12b; sete al) to a constant 1 byte when globally hidden (kinds 1, 3, 7) or hidden per entity so DrawCachedHealthWidget is skipped without mutating the player's saved GameUiData HUD settings while still recording projected anchor coordinates beforehand",
+          "via": [
+            "ui/EnemyBarGate"
+          ],
+          "at": "native/core/src/services/ui_native_enemybars.cpp:313"
+        }
+      ],
+      "api": [
+        "Ui.EnemyBars.Available",
+        "Ui.EnemyBars.Hidden",
+        "Ui.EnemyBars.Hide",
+        "Ui.EnemyBars.Show",
+        "Ui.EnemyBars.ClearHidden",
+        "Ui.EnemyBars.IsHidden",
+        "Ui.EnemyBars.Live",
+        "Ui.EnemyBars.CopyLive",
+        "Ui.EnemyBars.TryGetAnchor",
+        "EnemyBarKind",
+        "EnemyBarSnapshot",
+        "KilnUiEnemyBarsApi"
+      ],
+      "evidence": [
+        "sigdb/symbols/client.d/ui-enemy-bars.json:1",
+        "sigdb/symbols/client.d/sites-ui-core-client.json:187",
+        "native/core/src/services/ui_native_enemybars.cpp:92-159",
+        "native/core/src/services/ui_native_enemybars.cpp:161-188",
+        "native/core/src/services/ui_native_enemybars.cpp:264-374",
+        "native/core/src/services/ui_native_enemybars.cpp:406-416",
+        "native/services/ui/tests/ui_enemybars_sigdb_test.py:1-258"
+      ],
+      "confidence": "guess",
+      "note": "Read across all 6 pinned client builds (26404966..27234833); ui/EnemyBarGate site contract verified by ui_enemybars_sigdb_test.py and kiln-fptool across all 6 EXEs. Not yet seen in a running game."
     },
     "ui.draw": {
       "kind": "service-row",
@@ -1792,7 +2066,7 @@
             "ui/screen_rows.AltarUpgrade.value_frame",
             "ui/screen_rows.AltarUpgrade.value_node"
           ],
-          "at": "native/core/src/services/ui_values_service.cpp:363"
+          "at": "native/core/src/services/ui_values_service.cpp:379"
         },
         {
           "what": "Kiln's action rows drawn among the screen's menu entries by the game's menu entry ui/SystemMenuEntry(label, 1, 0); its activation is queued as a press for the row's owner",
@@ -1800,7 +2074,7 @@
             "ui/SystemMenuEntry",
             "ui/screen_rows.AltarUpgrade.actions.after"
           ],
-          "at": "native/core/src/services/ui_values_service.cpp:387"
+          "at": "native/core/src/services/ui_values_service.cpp:403"
         }
       ],
       "api": [
@@ -1815,7 +2089,7 @@
         "native/core/src/services/ui_native_screenrows.cpp:216-231",
         "native/core/src/services/ui_native_screenrows.cpp:241-252",
         "native/core/src/services/ui_native_screenrows.cpp:278-365",
-        "native/core/src/services/ui_values_service.cpp:358-398",
+        "native/core/src/services/ui_values_service.cpp:374-414",
         "native/services/ui/tests/ui_screen_rows_sigdb_test.py:133-175"
       ],
       "confidence": "guess",
@@ -1873,7 +2147,7 @@
             "ui/screen_rows.FlameAltar.value_frame",
             "ui/screen_rows.FlameAltar.value_node"
           ],
-          "at": "native/core/src/services/ui_values_service.cpp:363"
+          "at": "native/core/src/services/ui_values_service.cpp:379"
         },
         {
           "what": "Kiln's action rows drawn among the screen's menu entries by the game's menu entry ui/SystemMenuEntry(label, 1, 0); its activation is queued as a press for the row's owner",
@@ -1882,7 +2156,7 @@
             "ui/screen_rows.FlameAltar.actions.before",
             "ui/screen_rows.FlameAltar.actions.after"
           ],
-          "at": "native/core/src/services/ui_values_service.cpp:387"
+          "at": "native/core/src/services/ui_values_service.cpp:403"
         }
       ],
       "api": [
@@ -1897,7 +2171,7 @@
         "native/core/src/services/ui_native_screenrows.cpp:216-231",
         "native/core/src/services/ui_native_screenrows.cpp:241-252",
         "native/core/src/services/ui_native_screenrows.cpp:278-365",
-        "native/core/src/services/ui_values_service.cpp:358-398",
+        "native/core/src/services/ui_values_service.cpp:374-414",
         "native/services/ui/tests/ui_screen_rows_sigdb_test.py:133-175"
       ],
       "confidence": "guess",
@@ -1924,7 +2198,7 @@
       ],
       "evidence": [
         "native/services/ui/render_texture.cpp:298",
-        "managed/services/Kiln.Ui/UiCapabilities.cs:236"
+        "managed/services/Kiln.Ui/UiCapabilities.cs:237"
       ],
       "confidence": "checked",
       "note": "render textures and frame capture (0.2.0-dev.32.14): a Vulkan blit of the swapchain image the game presents into a Kiln-owned image, in Kiln's own overlay command buffer from its present hook; nothing of the game's memory, functions or hooks. Unavailable on a server, with the overlay off, or when the swapchain has no TRANSFER_SRC usage or its format cannot be blitted"
@@ -1938,7 +2212,7 @@
       "class": 1,
       "game": false,
       "evidence": [
-        "managed/services/Kiln.Ui/UiCapabilities.cs:130-132"
+        "managed/services/Kiln.Ui/UiCapabilities.cs:131-133"
       ],
       "confidence": "guess",
       "note": "Kiln's text styles (Kiln data)"
@@ -1970,7 +2244,7 @@
       ],
       "evidence": [
         "managed/services/Kiln.Ui/ToolInput.cs:462-471",
-        "managed/services/Kiln.Ui/UiCapabilities.cs:167-171"
+        "managed/services/Kiln.Ui/UiCapabilities.cs:168-172"
       ],
       "confidence": "checked",
       "note": "Kiln.ToolInput's sessions (since 0.2.0-dev.32.16): owning key and button listeners, a non-owning wheel listener, the game's screens to end a session; no game memory of its own"
@@ -2014,7 +2288,7 @@
         "kiln_render.h image_quad"
       ],
       "evidence": [
-        "managed/services/Kiln.Ui/UiCapabilities.cs:239",
+        "managed/services/Kiln.Ui/UiCapabilities.cs:240",
         "native/services/ui/render.cpp:353"
       ],
       "confidence": "checked",
@@ -2078,7 +2352,7 @@
       },
       "evidence": [
         "native/services/ui/outline.cpp:695",
-        "managed/services/Kiln.Ui/UiCapabilities.cs:187"
+        "managed/services/Kiln.Ui/UiCapabilities.cs:188"
       ],
       "confidence": "guess",
       "note": "a through-walls outline's silhouette in the model's shape (reads the instance's pose and model only; kiln.render v5)"
@@ -2138,7 +2412,7 @@
       ],
       "evidence": [
         "native/services/ui/faces.cpp:97",
-        "managed/services/Kiln.Ui/UiCapabilities.cs:261"
+        "managed/services/Kiln.Ui/UiCapabilities.cs:262"
       ],
       "confidence": "checked",
       "note": "world faces (0.2.0-dev.32.16): translucent faces drawn by Kiln's overlay with Vulkan in its own render pass and command buffer (present hook); nothing of the game's memory, functions or hooks. Tested against the scene depth only through ui.world_faces.depth, without which they draw untested or not at all as each batch's depth mode says. Unavailable on a server or with the overlay off"
@@ -2213,7 +2487,7 @@
         "sigdb/symbols/client.d/world-faces.json:154",
         "native/services/ui/faces_depth.cpp:180-190",
         "native/services/ui/faces.cpp:100",
-        "managed/services/Kiln.Ui/UiCapabilities.cs:263",
+        "managed/services/Kiln.Ui/UiCapabilities.cs:264",
         "tools/sigport/tests/test_world_faces_depth.py:151-181"
       ],
       "confidence": "checked",

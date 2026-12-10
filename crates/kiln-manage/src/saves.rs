@@ -26,6 +26,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub mod archive;
 pub mod editor_storage;
 pub mod profile_saves;
+pub mod transfer;
 
 pub const KEEP: usize = 10;
 pub const BACKUP_JSON: &str = "backup.json";
@@ -210,7 +211,7 @@ fn windows_saved_games() -> Option<PathBuf> {
     }
 }
 
-fn local_settings_dirs(install: &GameInstall) -> Vec<PathBuf> {
+pub(super) fn local_settings_dirs(install: &GameInstall) -> Vec<PathBuf> {
     let mut v = Vec::new();
     if cfg!(windows) || install.platform == crate::game::Platform::Windows {
         if let Some(base) = windows_saved_games() {

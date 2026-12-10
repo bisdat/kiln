@@ -2052,7 +2052,25 @@
       "removed": "{name} retiré"
     },
     "allMods": "Tous les mods",
-    "foldersAndNotes": "Dossiers et remarques"
+    "foldersAndNotes": "Dossiers et remarques",
+    "details": {
+      "menuItem": "Détails",
+      "label": "Détails de {name}",
+      "noDescription": "Ce mod ne fournit aucune description.",
+      "foundEmpty": "Ce mod se trouve directement dans le dossier du jeu. Ajoutez-le à vos mods pour afficher les détails de son manifeste.",
+      "homepage": "Site officiel",
+      "releasesGithub": "Téléchargement / Versions (GitHub)",
+      "releasesNexus": "Téléchargement / Fichiers (Nexus Mods)",
+      "author": "Auteur",
+      "id": "Identifiant",
+      "side": "Côté",
+      "sideClient": "Client",
+      "sideServer": "Serveur",
+      "sideBoth": "Client et serveur",
+      "license": "Licence",
+      "source": "Emplacement",
+      "changelog": "Notes de version ({version})"
+    }
   },
   "profiles": {
     "gameFolder": {
@@ -3029,7 +3047,8 @@
         "one": "En cours avec Kiln {version} et {count} mod.",
         "other": "En cours avec Kiln {version} et {count} mods."
       },
-      "kilnMissingDirect": "En cours sans Kiln : le jeu n'a pas chargé le proxy de Kiln à ce lancement."
+      "kilnMissingDirect": "En cours sans Kiln : le jeu n'a pas chargé le proxy de Kiln à ce lancement.",
+      "kilnMissingPreferSystem32": "En cours sans Kiln : Windows a bloqué dinput8.dll (Prefer System32)."
     },
     "stage": {
       "game": "Jeu",
@@ -3118,6 +3137,12 @@
       "advice": "Steam, Enshrouded, Propriétés, Options de lancement : {option}",
       "supportReport": "Rapport d'assistance",
       "noKiln": "Le jeu a démarré sans Kiln. Fermez-le, puis enregistrez un rapport d'assistance sur la page Journaux et envoyez-nous ce zip : il explique lui-même la plupart des causes.",
+      "preferSystem32Title": "Windows a bloqué dinput8.dll de Kiln (Prefer System32)",
+      "preferSystem32Lead": "Windows a lancé Enshrouded avec l'option de chargement \"Prefer System32\", et a donc chargé sa propre dinput8.dll à la place de celle de Kiln.",
+      "preferSystem32Steam": "Steam lui-même tourne avec cet indicateur et l'a transmis au jeu. Fermez Enshrouded, quittez complètement Steam via Steam > Quitter (ou la zone de notification), relancez Steam depuis le menu Démarrer, puis cliquez à nouveau sur Jouer.",
+      "preferSystem32Game": "Steam n'a pas cet indicateur, Windows a donc appliqué Prefer System32 directement à Enshrouded. Fermez Enshrouded, quittez complètement Steam via Steam > Quitter, relancez Steam depuis le menu Démarrer, puis cliquez à nouveau sur Jouer. Si cela se reproduit, vérifiez Sécurité Windows > Contrôle des applications et du navigateur > Protection contre les exploits > Paramètres du programme pour enshrouded.exe.",
+      "preferSystem32Unknown": "Fermez Enshrouded, quittez complètement Steam via Steam > Quitter (ou la zone de notification), relancez Steam depuis le menu Démarrer, puis cliquez à nouveau sur Jouer.",
+      "preferSystem32Launcher": "Kiln Launcher a également hérité de cet indicateur (souvent juste après l'installation). Fermez et rouvrez Kiln Launcher depuis le menu Démarrer avant de cliquer à nouveau sur Jouer.",
       "safeIdle": "Veille de sécurité",
       "noModsLoaded": "Aucun mod chargé",
       "profileInvalid": "profile.json n'est pas valide : aucun mod chargé."
@@ -4335,6 +4360,7 @@
       "noKiln": "Sans Kiln",
       "noKilnDetail": "Le jeu tourne sans Kiln : Steam ne l'a pas chargé",
       "noKilnDetailDirect": "Le jeu tourne sans Kiln : il n'a pas chargé le proxy de Kiln à ce lancement",
+      "noKilnDetailPreferSystem32": "Windows a bloqué la DLL de Kiln (Prefer System32)",
       "checking": "Vérification",
       "noGame": "Aucun jeu",
       "updating": "Mise à jour",
@@ -7582,5 +7608,59 @@
     "saveAction": "Appliquer le réglage",
     "enabledToast": "{name} utilise maintenant ses propres mondes et personnages",
     "disabledToast": "{name} utilise maintenant les mondes et personnages partagés"
+  },
+  "saveTransfer": {
+    "title": "Export et import portables",
+    "sub": "Transférez vos données de mods Kiln ou vos sauvegardes complètes entre Windows, Linux et Steam Deck.",
+    "exportAction": "Exporter...",
+    "importAction": "Importer...",
+    "summaryLine": "{chars} données personnage · {worlds} données monde · {saves} sauvegardes de base",
+    "activeProfileBadge": "Profil : {name}",
+    "cloudHint": "Données Kiln uniquement est le choix par défaut lorsque Steam Cloud synchronise déjà vos sauvegardes.",
+    "exportTitle": "Exporter un paquet portable",
+    "exportDialogTitle": "Exporter le paquet de transfert Kiln",
+    "exportSubmit": "Choisir le fichier et exporter...",
+    "scopeLabel": "Contenu à exporter",
+    "scopeKiln": "Données de mods Kiln uniquement",
+    "scopeFull": "Sauvegardes complètes + données Kiln",
+    "scopeKilnHint": "Exporte les données de mods Kiln des personnages et mondes (kiln/data/characters, worlds, terrain et build regions). Idéal avec Steam Cloud.",
+    "scopeFullHint": "Exporte les sauvegardes de personnages et mondes Enshrouded avec les données Kiln. Idéal après réinitialisation ou sans Steam Cloud.",
+    "charDataLabel": "Données mods personnage",
+    "worldDataLabel": "Données mods monde",
+    "vanillaSavesLabel": "Sauvegardes de base",
+    "profileLabel": "Profil",
+    "totalLabel": "Total",
+    "nothingToExport": "Aucun fichier trouvé pour le périmètre sélectionné.",
+    "exportedToast": {
+      "one": "{count} fichier exporté",
+      "other": "{count} fichiers exportés"
+    },
+    "importTitle": "Importer un paquet portable",
+    "importDialogTitle": "Sélectionner le paquet de transfert Kiln",
+    "importSubmit": "Importer",
+    "chooseAnother": "Choisir un autre...",
+    "dropTitle": "Déposez un .zip de transfert ici",
+    "dropHint": "Kiln inspecte et vérifie chaque chemin et somme de contrôle avant de modifier quoi que ce soit.",
+    "archivePathLabel": "Fichier archive",
+    "inspectAction": "Inspecter",
+    "inspectRefusedTitle": "Archive de transfert refusée",
+    "crossPlatformHint": "Exporté depuis {os}. Les chemins sont normalisés automatiquement pour ce système.",
+    "formatLabel": "Format",
+    "sourceOsLabel": "Système source",
+    "exportedAtLabel": "Exporté le",
+    "contentsLabel": "Contenu",
+    "previewContents": "{chars} données personnage · {worlds} données monde · {saves} sauvegardes ({total} au total, {size})",
+    "overwriteTitle": {
+      "one": "{count} fichier existant sera remplacé",
+      "other": "{count} fichiers existants seront remplacés"
+    },
+    "overwriteHint": "Kiln crée automatiquement une sauvegarde de sécurité avant de remplacer des fichiers existants.",
+    "overwriteConfirm": "Sauvegarder les fichiers existants et les remplacer à l'import",
+    "cleanImportHint": "Aucun fichier existant sur cet appareil ne sera écrasé.",
+    "importedToast": {
+      "one": "{count} fichier importé",
+      "other": "{count} fichiers importés"
+    },
+    "importedBackupDetail": "Sauvegarde avant import : {backupId}"
   }
 }

@@ -641,7 +641,12 @@
   },
   "keyspage": {
     "search": "Rechercher par nom de mod",
-    "no_match": "Aucun mod ne correspond à la recherche."
+    "no_match": "Aucun mod ne correspond à la recherche.",
+    "shared_with": "Partagée avec {owner} : {action}",
+    "shared_more": {
+      "one": "Partagée avec {owner} : {action} (+{count} de plus)",
+      "other": "Partagée avec {owner} : {action} (+{count} de plus)"
+    }
   },
   "network": {
     "on": "Le réseau de Kiln est actif : les mods peuvent communiquer entre ce jeu et un serveur Kiln.",

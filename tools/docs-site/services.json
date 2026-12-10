@@ -905,6 +905,10 @@
       ],
       "capabilities": [
         {
+          "name": "items.client_equip",
+          "members": 1
+        },
+        {
           "name": "items.client_moves",
           "members": 4
         },
@@ -1918,6 +1922,10 @@
         },
         {
           "name": "ui.damage_numbers",
+          "members": 1
+        },
+        {
+          "name": "ui.enemy_bars",
           "members": 1
         },
         {

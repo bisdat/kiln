@@ -10,6 +10,7 @@ import type {
   LaunchResult, LauncherSettings, RenderInfo, SandboxInfo, DesktopInfo, LibraryEntry, LibraryRef, LibraryVersion, RollbackReport, VersionRef, TakenOver, LogFile, LogTarget, ModKind, ModpackInstallRequest, ModpackInstallResult, ModsJson,
   NativeJson, NativePlanEntry, NativeUserState, PreStart, Profile, ProfileChange, ProfileMod, ProfileSummary, ProxyClass, Rejection, RemoveReport, ResolvePreview, SettingsRemoval, RuntimeBundle, SaveBackup, SaveSlot,
   LogicalSaveSlot, SaveArchive, ArchiveSlotResult, SlotOccupancy, RestoreArchiveResult, SaveOwner, SeedMode, ProfileSavesStatus, SetIsolationResult, StashedProfileInfo,
+  TransferScope, TransferProfileMeta, TransferSummary, TransferExportResult, TransferInspectResult, TransferImportResult,
   SchemaSnapshot, ServerInstance, ServerSpec, ServerStatus, Task, TaskState, StartMode, StartSettings, StartSetup, RunnerInfo, BuildCheck,
 } from "./commands";
 import type { SfBackend, SfBackendCard, SfBackendPreview, SfResolution, SfSetting } from "./commands";
@@ -427,6 +428,52 @@ const liveSaveOwner: Record<string, SaveOwner> = {};
 const stashedSaveSets: Record<string, Record<string, { files: SaveSlot[]; updated: string }>> = {};
 const mockArchivesByGame: Record<string, { archive: SaveArchive; files: SaveSlot[] }[]> = {};
 let mockArchiveSeq = 1;
+type MockKilnDataFile = {
+  category: "kiln-characters" | "kiln-worlds" | "kiln-worldtables" | "kiln-build-regions" | "kiln-terrain";
+  path: string;
+  size: number;
+};
+const mockKilnDataByGame: Record<string, MockKilnDataFile[]> = {};
+type MockTransferBundle =
+  | { error: { code: KilnError["code"]; message: string } }
+  | {
+      format: number;
+      scope: TransferScope;
+      created: string;
+      sourceOs: string;
+      sourcePlatform: GameInstall["platform"];
+      sourceGameId: string;
+      kilnVersion: string | null;
+      profile: TransferProfileMeta | null;
+      kilnFiles: MockKilnDataFile[];
+      saveFiles: SaveSlot[];
+    };
+const mockTransferBundles = new Map<string, MockTransferBundle>([
+  ["bad-zipslip.zip", { error: { code: "refused", message: 'unsafe path "../../outside.json" in save transfer: empty, \'.\' or \'..\' segment' } }],
+  ["bad-dll.zip", { error: { code: "refused", message: 'disallowed file type in save transfer archive: "kiln/data/worlds/3ad85aea/evil.dll"' } }],
+  ["corrupt.zip", { error: { code: "schema", message: "not a Kiln save transfer archive (missing kiln-transfer.json)" } }],
+  ["cross-win-kiln.zip", {
+    format: 1,
+    scope: "kiln-only",
+    created: "2026-12-08T18:30:00Z",
+    sourceOs: "windows",
+    sourcePlatform: "windows",
+    sourceGameId: "win-desktop",
+    kilnVersion: "0.2.0-dev",
+    profile: { id: "ember-run", name: "Ember run", isolatedSaves: false, dataDir: "shared" },
+    kilnFiles: [
+      { category: "kiln-characters", path: "kiln/data/characters/ffeeddccbbaa99887766554433221100.json", size: 1_512 },
+      { category: "kiln-worlds", path: "kiln/data/worlds/3ad85aea/manifests/7.json", size: 4_390 },
+    ],
+    saveFiles: [],
+  }],
+]);
+let queuedTransferPickPath: string | null = null;
+export function mockConsumeTransferPick(): string | null {
+  const p = queuedTransferPickPath;
+  queuedTransferPickPath = null;
+  return p;
+}
 
 function activate(pid: string, gameId: string): Activation {
   const p = profiles.get(pid) ?? reject("not_found", `No profile '${pid}'.`);
@@ -977,6 +1024,68 @@ const defaultSaveSlots = (): SaveSlot[] => [
 
 function gameSaveFiles(gameId: string): SaveSlot[] {
   return (liveSaveFiles[gameId] ??= defaultSaveSlots());
+}
+function gameKilnData(gameId: string): MockKilnDataFile[] {
+  return (mockKilnDataByGame[gameId] ??= FRESH
+    ? []
+    : [
+        { category: "kiln-characters", path: "kiln/data/characters/00112233445566778899aabbccddeeff.json", size: 1_420 },
+        { category: "kiln-worlds", path: "kiln/data/worlds/3ad85aea/manifests/7.json", size: 4_280 },
+        { category: "kiln-worlds", path: "kiln/data/worlds/3ad85aea/blobs/ab/deadbeef.json", size: 18_940 },
+        { category: "kiln-worldtables", path: "kiln/data/worldtables/worlds/3ad85aea.json", size: 2_048 },
+        { category: "kiln-build-regions", path: "kiln/data/kiln.build/regions/3ad85aea.json", size: 6_144 },
+        { category: "kiln-terrain", path: "kiln/data/kiln.terrain/3ad85aea/witness.bin", size: 512 },
+      ]);
+}
+function mockTransferProfile(gameId: string): TransferProfileMeta | null {
+  const pid = activations[gameId]?.profileId ?? null;
+  const prof = pid ? profiles.get(pid) ?? null : null;
+  return prof ? { id: prof.id, name: prof.name, isolatedSaves: !!prof.isolatedSaves, dataDir: prof.dataDir } : null;
+}
+function mockTransferInspect(gameId: string, rawPath: string): { result: TransferInspectResult; bundle: Exclude<MockTransferBundle, { error: unknown }> } {
+  gameOf(gameId);
+  const path = rawPath.trim();
+  const bundle = mockTransferBundles.get(path);
+  if (!bundle) reject("not_found", `No save transfer archive at ${path}.`);
+  if ("error" in bundle) reject(bundle.error.code, bundle.error.message);
+  const liveKiln = new Set(gameKilnData(gameId).map((f) => f.path));
+  const liveSaves = new Set(gameSaveFiles(gameId).map((s) => s.file.toLowerCase()));
+  const overwriteFiles: string[] = [];
+  for (const f of bundle.kilnFiles) {
+    if (liveKiln.has(f.path)) overwriteFiles.push(f.path);
+  }
+  for (const s of bundle.saveFiles) {
+    if (liveSaves.has(s.file.toLowerCase())) overwriteFiles.push(`saves/${s.steamId ? `steam-${s.steamId}` : "local"}/${s.file}`);
+  }
+  overwriteFiles.sort();
+  const charCount = bundle.kilnFiles.filter((f) => f.category === "kiln-characters").length;
+  const worldCount = bundle.kilnFiles.length - charCount;
+  const saveCount = bundle.saveFiles.length;
+  const totalBytes = bundle.kilnFiles.reduce((a, f) => a + f.size, 0) + bundle.saveFiles.reduce((a, s) => a + s.size, 0);
+  const g = gameOf(gameId);
+  const steamCloudWarning = bundle.scope === "full" && bundle.saveFiles.some((s) => !!s.steamId);
+  return {
+    bundle,
+    result: {
+      format: bundle.format,
+      scope: bundle.scope,
+      created: bundle.created,
+      sourceOs: bundle.sourceOs,
+      sourcePlatform: bundle.sourcePlatform,
+      sourceGameId: bundle.sourceGameId,
+      kilnVersion: bundle.kilnVersion,
+      profile: bundle.profile ? clone(bundle.profile) : null,
+      totalFiles: bundle.kilnFiles.length + saveCount,
+      totalBytes,
+      characterDataFiles: charCount,
+      worldDataFiles: worldCount,
+      vanillaSaveFiles: saveCount,
+      overwriteCount: overwriteFiles.length,
+      overwriteFiles,
+      steamCloudWarning,
+      crossPlatform: bundle.sourceOs !== "linux" || bundle.sourcePlatform !== g.platform,
+    },
+  };
 }
 function ownerKey(o: SaveOwner): string {
   return o.kind === "shared" ? "shared" : `profile:${o.profileId}`;
@@ -2519,6 +2628,101 @@ const handlers: Record<string, Handler> = {
       steamCloudWarning: liveModified && hasSteamCloud,
     } satisfies SetIsolationResult;
   },
+  saves_transfer_summary: (a) => {
+    const gid = S(a.gameId);
+    gameOf(gid);
+    const kiln = gameKilnData(gid);
+    const chars = kiln.filter((f) => f.category === "kiln-characters");
+    const worlds = kiln.filter((f) => f.category !== "kiln-characters");
+    const saves = gameSaveFiles(gid).filter((s) => s.kind !== "other");
+    return {
+      characterDataFiles: chars.length,
+      characterDataBytes: chars.reduce((acc, f) => acc + f.size, 0),
+      worldDataFiles: worlds.length,
+      worldDataBytes: worlds.reduce((acc, f) => acc + f.size, 0),
+      vanillaSaveFiles: saves.length,
+      vanillaSaveBytes: saves.reduce((acc, s) => acc + s.size, 0),
+      steamCloud: saves.some((s) => !!s.steamId),
+      profile: mockTransferProfile(gid),
+    } satisfies TransferSummary;
+  },
+  saves_export_transfer: (a) => {
+    const gid = S(a.gameId);
+    const g = gameOf(gid);
+    if (running[gid]) reject("game_running", "Quit Enshrouded before exporting save data.");
+    const rawPath = S(a.path).trim();
+    if (!rawPath) reject("invalid_argument", "Choose where to export the save transfer zip.");
+    const path = /\.zip$/i.test(rawPath) ? rawPath : `${rawPath}.zip`;
+    const scope = (a.scope as TransferScope) ?? "kiln-only";
+    const kilnFiles = clone(gameKilnData(gid));
+    const saveFiles = scope === "full" ? clone(gameSaveFiles(gid).filter((s) => s.kind !== "other")) : [];
+    const totalFiles = kilnFiles.length + saveFiles.length;
+    if (totalFiles === 0) {
+      reject("not_found", scope === "kiln-only" ? "No Kiln character or world mod data found to export." : "No Enshrouded saves or Kiln mod data found to export.");
+    }
+    const charCount = kilnFiles.filter((f) => f.category === "kiln-characters").length;
+    const worldCount = kilnFiles.length - charCount;
+    const totalBytes = kilnFiles.reduce((acc, f) => acc + f.size, 0) + saveFiles.reduce((acc, s) => acc + s.size, 0);
+    mockTransferBundles.set(path, {
+      format: 1,
+      scope,
+      created: now(),
+      sourceOs: "linux",
+      sourcePlatform: g.platform,
+      sourceGameId: gid,
+      kilnVersion: "0.2.0-dev",
+      profile: mockTransferProfile(gid),
+      kilnFiles,
+      saveFiles,
+    });
+    return {
+      path,
+      scope,
+      files: totalFiles,
+      bytes: totalBytes,
+      archiveBytes: Math.max(512, Math.round(totalBytes * 0.6)),
+      characterDataFiles: charCount,
+      worldDataFiles: worldCount,
+      vanillaSaveFiles: saveFiles.length,
+    } satisfies TransferExportResult;
+  },
+  saves_inspect_transfer: (a) => mockTransferInspect(S(a.gameId), S(a.path)).result,
+  saves_import_transfer: (a) => {
+    const gid = S(a.gameId);
+    gameOf(gid);
+    if (running[gid]) reject("game_running", "Quit Enshrouded before importing save data.");
+    const allowOverwrite = Boolean(a.allowOverwrite);
+    const { result, bundle } = mockTransferInspect(gid, S(a.path));
+    if (result.overwriteCount > 0 && !allowOverwrite) {
+      reject("conflict", `Importing this bundle would overwrite ${result.overwriteCount} existing file(s). Confirm overwriting to create a safety backup and proceed.`);
+    }
+    let backupId: string | null = null;
+    if (result.overwriteCount > 0) {
+      const label = bundle.scope === "kiln-only" ? "Kiln mod data" : "full save bundle";
+      backupId = makeBackup(gid, "restore", `before importing save transfer (${label})`).id;
+    }
+    const kiln = gameKilnData(gid);
+    const kilnMap = new Map(kiln.map((f) => [f.path, f]));
+    for (const f of bundle.kilnFiles) kilnMap.set(f.path, clone(f));
+    mockKilnDataByGame[gid] = [...kilnMap.values()];
+    if (bundle.scope === "full") {
+      const live = gameSaveFiles(gid);
+      const saveMap = new Map(live.map((s) => [s.file.toLowerCase(), s]));
+      for (const s of bundle.saveFiles) saveMap.set(s.file.toLowerCase(), { ...clone(s), modified: now() });
+      liveSaveFiles[gid] = [...saveMap.values()];
+    }
+    return {
+      scope: bundle.scope,
+      importedFiles: result.totalFiles,
+      importedBytes: result.totalBytes,
+      characterDataFiles: result.characterDataFiles,
+      worldDataFiles: result.worldDataFiles,
+      vanillaSaveFiles: result.vanillaSaveFiles,
+      overwrittenFiles: result.overwriteCount,
+      backupId,
+      steamCloudWarning: result.steamCloudWarning,
+    } satisfies TransferImportResult;
+  },
 
   // modpack (the refusal banner on Play); servers: the server mock handlers below override these
   modpack_pending: () => pendingLastServer(),
@@ -3551,7 +3755,11 @@ if (typeof window !== "undefined") (window as unknown as { __kilnMock?: unknown 
     emitGame(gameId, "status");
   },
   /** The runtime versions runtime_install put in, in order. */
-  installs: () => [...runtimeInstalls] };
+  installs: () => [...runtimeInstalls],
+  pickTransfer: (path: string | null) => { queuedTransferPickPath = path; },
+  seedTransferBundle: (path: string, bundle: MockTransferBundle) => { mockTransferBundles.set(path, bundle); },
+  kilnDataFiles: (gameId = "client-steam") => clone(gameKilnData(gameId)),
+};
 
 // Deterministic browser fixture for the missing Shroudlink client addon.
 const slNotice = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("slNotice");

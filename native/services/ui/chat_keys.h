@@ -159,7 +159,8 @@ public:
     // swallow key releases; native game input needs those to avoid stuck keys.
     // `scan`: the press's scan code (0: none), for a log panel binding on a punctuation key's place (key_names.h).
     bool key(uint32_t vk, uint32_t mods, bool down, uint32_t scan = 0) {
-        constexpr uint32_t kUp = 0x26, kDown = 0x28, kTab = 0x09, kEscape = 0x1b;
+        // kiln-game-value: not a game value: Win32 virtual-key codes (VK_XBUTTON1, VK_UP, ...)
+        constexpr uint32_t kXButton1 = 0x05, kUp = 0x26, kDown = 0x28, kTab = 0x09, kEscape = 0x1b;
         constexpr uint32_t kReturn = 0x0d, kBack = 0x08, kCtrl = 1, kShift = 2, kAlt = 4;
         const auto binding = log_binding_.load(std::memory_order_acquire);
         if (!down) {
@@ -222,10 +223,11 @@ public:
             // Alt-only shortcuts belong to Windows. AltGr is Ctrl+Alt on
             // Windows/Proton, so its printable characters must stay in the
             // private search query instead of leaking into the game editor.
+            if (vk == kXButton1 && mods != 0) return false;
             if ((mods & kAlt) && !(mods & kCtrl)) return false;
             Action action{};
             if (mods == 0 && (vk == kReturn || vk == kTab)) action = Action::SearchAccept;
-            else if (mods == 0 && vk == kEscape) action = Action::SearchCancel;
+            else if (mods == 0 && (vk == kEscape || vk == kXButton1)) action = Action::SearchCancel;
             else if (mods == 0 && vk == kBack) action = Action::SearchBackspace;
             else if (mods == 0 && vk == kUp) action = Action::SearchNewer;
             else if (mods == 0 && vk == kDown) action = Action::SearchOlder;
@@ -271,7 +273,7 @@ public:
             // A chat line's choices list (Kiln.Ui ChatActionPopup) owns these keys while it is open; typing still edits.
             Action pick{};
             if (mods == 0 && vk == kReturn) pick = Action::Choose;
-            else if (mods == 0 && vk == kEscape) pick = Action::Dismiss;
+            else if (mods == 0 && (vk == kEscape || vk == kXButton1)) pick = Action::Dismiss;
             else if (mods == 0 && vk == kUp) pick = Action::SelectOlder;
             else if (mods == 0 && vk == kDown) pick = Action::SelectNewer;
             else if (vk == kTab && (mods == 0 || mods == kShift))
@@ -310,7 +312,7 @@ public:
 
         if (vk == kTab && (mods == 0 || mods == kShift) && (has_candidates || list_open)) {
             action = mods == kShift ? Action::CompletePrevious : Action::CompleteNext;
-        } else if (vk == kEscape && mods == 0 && list_open) {
+        } else if ((vk == kEscape || vk == kXButton1) && mods == 0 && list_open) {
             action = Action::Dismiss;
         } else if (vk == kUp || vk == kDown) {
             if (list_open && mods == 0) {
@@ -503,7 +505,8 @@ private:
     // A key press while the panel is open, or the press of its binding: always taken (but Alt's system shortcuts), each
     // once per press (raw and legacy keydowns, auto-repeat), Enter's and Esc's WM_CHAR with it.
     bool log_press(uint32_t vk, uint32_t mods, uint32_t scan, LogBinding binding) {
-        constexpr uint32_t kUp = 0x26, kDown = 0x28, kTab = 0x09, kEscape = 0x1b, kReturn = 0x0d, kBack = 0x08,
+        // kiln-game-value: not a game value: Win32 virtual-key codes (VK_XBUTTON1, VK_UP, ...)
+        constexpr uint32_t kXButton1 = 0x05, kUp = 0x26, kDown = 0x28, kTab = 0x09, kEscape = 0x1b, kReturn = 0x0d, kBack = 0x08,
                            kPageUp = 0x21, kPageDown = 0x22, kCtrl = 1, kShift = 2, kAlt = 4;
         const bool open = log_open();
         const bool chord = log_matches(vk, scan, binding) && mods == binding.mods;
@@ -514,7 +517,7 @@ private:
             else if (vk == kPageUp) action = Action::LogPageOlder;
             else if (vk == kPageDown) action = Action::LogPageNewer;
             else if (vk == kReturn) action = Action::LogAccept;
-            else if (vk == kEscape) action = Action::LogBack;
+            else if (vk == kEscape || vk == kXButton1) action = Action::LogBack;
             else if (vk == kBack) action = Action::LogBackspace;
             else if (vk == kTab) action = Action::LogFilterNext;
         } else if (open && mods == kShift && vk == kTab) action = Action::LogFilterPrevious;
@@ -528,7 +531,10 @@ private:
             if (first) log_push(open ? Action::LogClose : Action::LogOpen, 0);
             return true;
         }
-        if (action == Action{}) return !((mods & kAlt) && !(mods & kCtrl));  // the rest stays out of the hidden field
+        if (action == Action{}) {
+            if (vk == kXButton1) return false;  // modifier+Mouse4 never types or gets swallowed behind the log
+            return !((mods & kAlt) && !(mods & kCtrl));  // the rest stays out of the hidden field
+        }
         if (vk == kReturn) {
             enter_char_pending_.store(true, std::memory_order_release);
             choice_enter_held_.store(true, std::memory_order_release);  // its auto-repeat after a close: not the game's

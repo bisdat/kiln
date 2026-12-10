@@ -2130,7 +2130,25 @@
       "removed": "Убрано: {name}"
     },
     "allMods": "Все моды",
-    "foldersAndNotes": "Папки и заметки"
+    "foldersAndNotes": "Папки и заметки",
+    "details": {
+      "menuItem": "Подробнее",
+      "label": "Сведения о {name}",
+      "noDescription": "Для этого мода не указано описание.",
+      "foundEmpty": "Этот мод находится прямо в папке игры. Добавьте его в список модов, чтобы увидеть данные манифеста.",
+      "homepage": "Домашняя страница",
+      "releasesGithub": "Скачать / Релизы (GitHub)",
+      "releasesNexus": "Скачать / Файлы (Nexus Mods)",
+      "author": "Автор",
+      "id": "ID",
+      "side": "Сторона",
+      "sideClient": "Клиент",
+      "sideServer": "Сервер",
+      "sideBoth": "Клиент и сервер",
+      "license": "Лицензия",
+      "source": "Расположение",
+      "changelog": "Список изменений ({version})"
+    }
   },
   "profiles": {
     "gameFolder": {
@@ -3123,7 +3141,8 @@
         "many": "Работает с Kiln {version} и {count} модами.",
         "other": "Работает с Kiln {version} и {count} мода."
       },
-      "kilnMissingDirect": "Работает без Kiln: в этот раз игра не загрузила прокси Kiln."
+      "kilnMissingDirect": "Работает без Kiln: в этот раз игра не загрузила прокси Kiln.",
+      "kilnMissingPreferSystem32": "Работает без Kiln: Windows заблокировала dinput8.dll (Prefer System32)."
     },
     "stage": {
       "game": "Игра",
@@ -3214,6 +3233,12 @@
       "advice": "Steam, Enshrouded, «Свойства», «Параметры запуска»: {option}",
       "supportReport": "Отчёт для поддержки",
       "noKiln": "Игра запустилась без Kiln. Закройте её, затем сохраните отчёт для поддержки на странице «Журналы» и пришлите нам этот zip: большинство причин он объясняет сам.",
+      "preferSystem32Title": "Windows заблокировала dinput8.dll от Kiln (Prefer System32)",
+      "preferSystem32Lead": "Windows запустила Enshrouded с флагом загрузки «Prefer System32», поэтому загрузила собственную dinput8.dll вместо библиотеки Kiln.",
+      "preferSystem32Steam": "Сам Steam запущен с этим флагом и передал его игре. Закройте Enshrouded, полностью выйдите из Steam через Steam > Выход (или через значок в трее), запустите Steam заново из меню «Пуск» и снова нажмите «Играть».",
+      "preferSystem32Game": "У Steam этого флага нет, поэтому Windows применила Prefer System32 напрямую к Enshrouded. Закройте Enshrouded, полностью выйдите из Steam через Steam > Выход, запустите Steam заново из меню «Пуск» и снова нажмите «Играть». Если это повторится, проверьте Безопасность Windows > Управление приложениями и браузером > Защита от эксплойтов > Настройки программ для enshrouded.exe.",
+      "preferSystem32Unknown": "Закройте Enshrouded, полностью выйдите из Steam через Steam > Выход (или через значок в трее), запустите Steam заново из меню «Пуск» и снова нажмите «Играть».",
+      "preferSystem32Launcher": "Kiln Launcher также унаследовал этот флаг (обычно сразу после установки). Закройте и заново откройте Kiln Launcher из меню «Пуск» перед тем, как нажать «Играть».",
       "safeIdle": "Безопасный простой",
       "noModsLoaded": "Моды не загружены",
       "profileInvalid": "profile.json неверен: моды не загружены."
@@ -4499,6 +4524,7 @@
       "noKiln": "Нет Kiln",
       "noKilnDetail": "Игра работает без Kiln: Steam его не загрузил",
       "noKilnDetailDirect": "Игра работает без Kiln: в этот раз она не загрузила прокси Kiln",
+      "noKilnDetailPreferSystem32": "Windows заблокировала DLL от Kiln (Prefer System32)",
       "checking": "Проверка",
       "noGame": "Нет игры",
       "updating": "Обновление",
@@ -7932,5 +7958,65 @@
     "saveAction": "Применить настройку сохранений",
     "enabledToast": "{name} теперь использует свои миры и персонажей",
     "disabledToast": "{name} теперь использует общие миры и персонажей"
+  },
+  "saveTransfer": {
+    "title": "Переносимый экспорт и импорт",
+    "sub": "Перенос данных модов Kiln или полных сохранений между Windows, Linux и Steam Deck.",
+    "exportAction": "Экспорт...",
+    "importAction": "Импорт...",
+    "summaryLine": "Персонажи: {chars} · миры: {worlds} · сохранения игры: {saves}",
+    "activeProfileBadge": "Профиль: {name}",
+    "cloudHint": "Только данные модов Kiln выбрано по умолчанию, когда обычные сохранения уже синхронизируются через Steam Cloud.",
+    "exportTitle": "Экспорт переносимого архива",
+    "exportDialogTitle": "Экспорт архива переноса Kiln",
+    "exportSubmit": "Выбрать файл и экспортировать...",
+    "scopeLabel": "Состав экспорта",
+    "scopeKiln": "Только данные модов Kiln",
+    "scopeFull": "Полные сохранения + данные модов Kiln",
+    "scopeKilnHint": "Экспортирует данные модов Kiln для персонажей и миров (kiln/data/characters, worlds, terrain и build regions). Удобно со Steam Cloud.",
+    "scopeFullHint": "Экспортирует обычные сохранения персонажей и миров Enshrouded вместе с данными Kiln. Удобно при восстановлении или без Steam Cloud.",
+    "charDataLabel": "Данные модов персонажей",
+    "worldDataLabel": "Данные модов миров",
+    "vanillaSavesLabel": "Обычные сохранения",
+    "profileLabel": "Профиль",
+    "totalLabel": "Всего",
+    "nothingToExport": "Для выбранного состава файлы не найдены.",
+    "exportedToast": {
+      "one": "Экспортирован {count} файл",
+      "few": "Экспортировано {count} файла",
+      "many": "Экспортировано {count} файлов",
+      "other": "Экспортировано {count} файла"
+    },
+    "importTitle": "Импорт переносимого архива",
+    "importDialogTitle": "Выберите архив переноса Kiln",
+    "importSubmit": "Импортировать",
+    "chooseAnother": "Выбрать другой...",
+    "dropTitle": "Перетащите .zip-архив переноса сюда",
+    "dropHint": "Перед изменением файлов Kiln проверяет каждый путь и контрольную сумму.",
+    "archivePathLabel": "Файл архива",
+    "inspectAction": "Проверить",
+    "inspectRefusedTitle": "Архив переноса отклонён",
+    "crossPlatformHint": "Экспортировано на {os}. Пути будут автоматически адаптированы для этой системы.",
+    "formatLabel": "Формат",
+    "sourceOsLabel": "Исходная система",
+    "exportedAtLabel": "Экспортировано",
+    "contentsLabel": "Содержимое",
+    "previewContents": "Персонажи: {chars} · миры: {worlds} · сохранения игры: {saves} (всего {total}, {size})",
+    "overwriteTitle": {
+      "one": "{count} существующий файл будет перезаписан",
+      "few": "{count} существующих файла будут перезаписаны",
+      "many": "{count} существующих файлов будут перезаписаны",
+      "other": "{count} существующего файла будет перезаписано"
+    },
+    "overwriteHint": "Перед заменой существующих файлов Kiln автоматически создаст страховочную резервную копию.",
+    "overwriteConfirm": "Создать резервную копию и перезаписать существующие файлы при импорте",
+    "cleanImportHint": "Ни один существующий файл на этом устройстве не будет перезаписан.",
+    "importedToast": {
+      "one": "Импортирован {count} файл",
+      "few": "Импортировано {count} файла",
+      "many": "Импортировано {count} файлов",
+      "other": "Импортировано {count} файла"
+    },
+    "importedBackupDetail": "Резервная копия перед импортом: {backupId}"
   }
 }

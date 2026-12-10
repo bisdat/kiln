@@ -164,14 +164,6 @@ pub(crate) fn report_input_from_snap(snap: ReportAppSnap, target: Option<LogTarg
     };
     // Windows: the launcher's own exe or uninstaller gone from its folder (an antivirus; crate::own_files)
     input.findings.extend(crate::own_files::finding());
-    // (0.2.0-dev.32.17) Windows: the launcher's image-load rule, which the servers it starts inherit (run::spawn_windowless)
-    if let Some(on) = kiln_manage::server::run::launcher_prefers_system32() {
-        input.facts.push(("Prefer system images".into(), if on {
-            "yes: inherited from what started the launcher (often its installer); its servers start from the desktop without it".into()
-        } else {
-            "no".into()
-        }));
-    }
     // (0.2.0-dev.32.17) a local server that runs without the Kiln in its folder (`server-kiln-silent`)
     input.findings.extend(silent_servers());
     match target {

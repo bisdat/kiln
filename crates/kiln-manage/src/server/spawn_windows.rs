@@ -558,6 +558,11 @@ mod tests {
         assert_eq!(line(r"C:\s\a.exe", &["plain", "two words", "", r#"say "hi""#, r"ends\", r"ends space\ "]),
                    r#"C:\s\a.exe plain "two words" "" "say \"hi\"" ends\ "ends space\ ""#);
         assert_eq!(line(r"C:\s\a.exe", &[r#"back\"quote"#, r"a b\\"]), r#"C:\s\a.exe "back\\\"quote" "a b\\\\""#);
+        assert_eq!(line(r"C:\Windows\explorer.exe", &["steam://rungameid/1203620"]), r"C:\Windows\explorer.exe steam://rungameid/1203620");
+        assert_eq!(
+            line(r"C:\Program Files\Win\explorer.exe", &["steam://run/1203620//--kiln-unverified-start=0123abcd/"]),
+            r#""C:\Program Files\Win\explorer.exe" steam://run/1203620//--kiln-unverified-start=0123abcd/"#
+        );
     }
 
     #[test]

@@ -35,6 +35,7 @@ export const qk = {
   saveArchives: (g: GameId) => ["saves_archives", g] as const,
   saveArchiveSlots: (g: GameId, a: string) => ["saves_archive_slots", g, a] as const,
   profileSaves: (g: GameId) => ["saves_profile_status", g] as const,
+  saveTransferSummary: (g: GameId) => ["saves_transfer_summary", g] as const,
   backups: (g: GameId) => ["saves_backups", g] as const,
   pending: (g: GameId) => ["modpack_pending", g] as const,
   dataFolder: ["data_folder_get"] as const,
@@ -205,7 +206,7 @@ export const useRuntimeChanges = create<RuntimeChanges>((set, get) => ({
 export function invalidateGame(qc: QueryClient, g: GameId) {
   // the game list too: an install's id changes once Kiln is installed (path hash -> receipt id)
   // (cook_plan: which mods need a cook follows the profile in the game and the game's build)
-  for (const k of [qk.games, qk.gameStatus(g), qk.launchState(g), qk.runtimeStatus(g), qk.active(g), qk.pending(g), qk.profiles, qk.saves(g), qk.saveSlots(g), qk.saveArchives(g), qk.profileSaves(g), qk.backups(g), ["cook_plan", g], ["launch_progress", g]])
+  for (const k of [qk.games, qk.gameStatus(g), qk.launchState(g), qk.runtimeStatus(g), qk.active(g), qk.pending(g), qk.profiles, qk.saves(g), qk.saveSlots(g), qk.saveArchives(g), qk.profileSaves(g), qk.saveTransferSummary(g), qk.backups(g), ["cook_plan", g], ["launch_progress", g]])
     qc.invalidateQueries({ queryKey: k });
   // Drop cached archive slot occupancy immediately on activation/save changes so RestoreArchiveModal
   // never shows or confirms against another profile's slots while refetching.
@@ -229,6 +230,13 @@ export function useBackendEvents() {
       if (e.kind === "progress") {
         void qc.fetchQuery({ queryKey: ["launch_progress", e.gameId], queryFn: () => api.launchProgress(e.gameId), staleTime: 0 }).catch(() => {});
         return;
+      }
+      if (e.kind === "stopped") {
+        qc.setQueryData(["launch_progress", e.gameId], null);
+        qc.setQueryData<api.BootState | undefined>(qk.launchState(e.gameId), (old) => (old ? { ...old, preferSystem32: null } : old));
+      } else if (e.kind === "started") {
+        qc.setQueryData<api.StartTimeline | null | undefined>(["launch_progress", e.gameId], (old) => (old?.preferSystem32 ? null : old));
+        qc.setQueryData<api.BootState | undefined>(qk.launchState(e.gameId), (old) => (old?.preferSystem32 ? { ...old, preferSystem32: null } : old));
       }
       if (e.status) qc.setQueryData(qk.gameStatus(e.gameId), e.status);
       invalidateGame(qc, e.gameId);

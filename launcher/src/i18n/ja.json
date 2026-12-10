@@ -2013,7 +2013,25 @@
       "removed": "{name} を削除しました"
     },
     "allMods": "すべてのモッド",
-    "foldersAndNotes": "フォルダーと注意"
+    "foldersAndNotes": "フォルダーと注意",
+    "details": {
+      "menuItem": "詳細",
+      "label": "{name} の詳細",
+      "noDescription": "この Mod には説明がありません。",
+      "foundEmpty": "この Mod はゲームフォルダーに直接配置されています。Mod リストに追加するとマニフェストの詳細を確認できます。",
+      "homepage": "ホームページ",
+      "releasesGithub": "ダウンロード / リリース (GitHub)",
+      "releasesNexus": "ダウンロード / ファイル (Nexus Mods)",
+      "author": "作者",
+      "id": "ID",
+      "side": "動作環境",
+      "sideClient": "クライアント",
+      "sideServer": "サーバー",
+      "sideBoth": "クライアント・サーバー両用",
+      "license": "ライセンス",
+      "source": "場所",
+      "changelog": "更新履歴 ({version})"
+    }
   },
   "profiles": {
     "gameFolder": {
@@ -2982,7 +3000,8 @@
       "withMods": {
         "other": "Kiln {version} と {count} 個のモッドで実行中。"
       },
-      "kilnMissingDirect": "Kiln なしで実行中: 今回の起動でゲームが Kiln のプロキシを読み込みませんでした。"
+      "kilnMissingDirect": "Kiln なしで実行中: 今回の起動でゲームが Kiln のプロキシを読み込みませんでした。",
+      "kilnMissingPreferSystem32": "Kiln なしで実行中: Windows が dinput8.dll をブロックしました (Prefer System32)。"
     },
     "stage": {
       "game": "ゲーム",
@@ -3070,6 +3089,12 @@
       "advice": "Steam の Enshrouded の「プロパティ」、「起動オプション」: {option}",
       "supportReport": "サポートレポート",
       "noKiln": "ゲームが Kiln なしで起動しました。ゲームを終了してから、「ログ」ページでサポートレポートを保存し、その zip を送ってください。ほとんどの原因はレポート自体で分かります。",
+      "preferSystem32Title": "Windows が Kiln の dinput8.dll をブロックしました (Prefer System32)",
+      "preferSystem32Lead": "Windows が \"Prefer System32\" のイメージ読み込み設定付きで Enshrouded を起動したため、Kiln のものではなく Windows 側の dinput8.dll が読み込まれました。",
+      "preferSystem32Steam": "Steam 自体がこのフラグ付きで動作しており、ゲームにも引き継がれています。Enshrouded を終了し、Steam > 終了（またはタスクトレイ）から Steam を完全に終了してから、スタートメニューから Steam を新しく起動し、もう一度プレイを押してください。",
+      "preferSystem32Game": "Steam にはこのフラグがないため、Windows が Enshrouded に直接 Prefer System32 を適用しています。Enshrouded を終了し、Steam > 終了 から Steam を完全に終了してから、スタートメニューから Steam を新しく起動し、もう一度プレイを押してください。再発する場合は、Windows セキュリティ > アプリとブラウザー コントロール > Exploit protection > プログラム設定 で enshrouded.exe を確認してください。",
+      "preferSystem32Unknown": "Enshrouded を終了し、Steam > 終了（またはタスクトレイ）から Steam を完全に終了してから、スタートメニューから Steam を新しく起動し、もう一度プレイを押してください。",
+      "preferSystem32Launcher": "Kiln Launcher もこのフラグを引き継いでいます（インストーラー直後によく起きます）。もう一度プレイを押す前に、Kiln Launcher を閉じてスタートメニューから開き直してください。",
       "safeIdle": "安全待機",
       "noModsLoaded": "モッドは読み込まれていません",
       "profileInvalid": "profile.json が正しくありません: モッドは読み込まれていません。"
@@ -4253,6 +4278,7 @@
       "noKiln": "Kiln なし",
       "noKilnDetail": "ゲームは Kiln なしで実行中です: Steam が Kiln を読み込みませんでした",
       "noKilnDetailDirect": "ゲームは Kiln なしで実行中です: 今回の起動で Kiln のプロキシが読み込まれませんでした",
+      "noKilnDetailPreferSystem32": "Windows が Kiln の DLL をブロックしました (Prefer System32)",
       "checking": "確認中",
       "noGame": "ゲームなし",
       "updating": "アップデート中",
@@ -7407,5 +7433,56 @@
     "saveAction": "セーブ設定を適用",
     "enabledToast": "{name} で専用ワールドとキャラクターを使うようにしました",
     "disabledToast": "{name} で共有ワールドとキャラクターを使うようにしました"
+  },
+  "saveTransfer": {
+    "title": "ポータブルエクスポート / インポート",
+    "sub": "Kiln の Mod データや完全なセーブデータを Windows、Linux、Steam Deck 間で移行します。",
+    "exportAction": "エクスポート...",
+    "importAction": "インポート...",
+    "summaryLine": "キャラクターデータ {chars} 件 · ワールドデータ {worlds} 件 · バニラセーブ {saves} 件",
+    "activeProfileBadge": "プロファイル: {name}",
+    "cloudHint": "Steam クラウドで通常セーブを同期している場合、既定では Kiln の Mod データのみを移行します。",
+    "exportTitle": "ポータブルセーブバンドルをエクスポート",
+    "exportDialogTitle": "Kiln セーブ移行バンドルをエクスポート",
+    "exportSubmit": "保存先を選んでエクスポート...",
+    "scopeLabel": "エクスポート範囲",
+    "scopeKiln": "Kiln Mod データのみ",
+    "scopeFull": "完全セーブ + Kiln Mod データ",
+    "scopeKilnHint": "Kiln のキャラクターとワールドの Mod データ (kiln/data/characters, worlds, terrain, build regions) を出力します。Steam クラウド利用時に最適です。",
+    "scopeFullHint": "Enshrouded 本体のキャラクターとワールドセーブも Kiln データと一緒に出力します。初期化復旧や Steam クラウド未使用時に最適です。",
+    "charDataLabel": "キャラクター Mod データ",
+    "worldDataLabel": "ワールド Mod データ",
+    "vanillaSavesLabel": "バニラセーブ",
+    "profileLabel": "プロファイル",
+    "totalLabel": "合計",
+    "nothingToExport": "選択したエクスポート範囲にファイルが見つかりませんでした。",
+    "exportedToast": {
+      "other": "{count} 個のファイルをエクスポートしました"
+    },
+    "importTitle": "ポータブルセーブバンドルをインポート",
+    "importDialogTitle": "Kiln セーブ移行バンドルを選択",
+    "importSubmit": "インポート",
+    "chooseAnother": "別のファイルを選択...",
+    "dropTitle": "移行用 .zip をここにドロップ",
+    "dropHint": "ファイルを変更する前に、Kiln がすべてのパスとチェックサムを検査して検証します。",
+    "archivePathLabel": "アーカイブファイル",
+    "inspectAction": "検査",
+    "inspectRefusedTitle": "移行アーカイブが拒否されました",
+    "crossPlatformHint": "{os} でエクスポートされました。このシステム向けにパスが自動正規化されます。",
+    "formatLabel": "形式",
+    "sourceOsLabel": "出力元 OS",
+    "exportedAtLabel": "エクスポート日時",
+    "contentsLabel": "内容",
+    "previewContents": "キャラクター {chars} · ワールド {worlds} · バニラセーブ {saves} (合計 {total} 件、{size})",
+    "overwriteTitle": {
+      "other": "{count} 個の既存ファイルが上書きされます"
+    },
+    "overwriteHint": "既存ファイルを置き換える前に、Kiln が自動で安全バックアップを作成します。",
+    "overwriteConfirm": "既存ファイルをバックアップしてから上書きインポートする",
+    "cleanImportHint": "この環境上の既存ファイルは上書きされません。",
+    "importedToast": {
+      "other": "{count} 個のファイルをインポートしました"
+    },
+    "importedBackupDetail": "インポート前の安全バックアップ: {backupId}"
   }
 }

@@ -643,7 +643,12 @@
   },
   "keyspage": {
     "search": "Buscar por nombre de mod",
-    "no_match": "Ningún mod coincide con la búsqueda."
+    "no_match": "Ningún mod coincide con la búsqueda.",
+    "shared_with": "Compartida con {owner}: {action}",
+    "shared_more": {
+      "one": "Compartida con {owner}: {action} (+{count} más)",
+      "other": "Compartida con {owner}: {action} (+{count} más)"
+    }
   },
   "network": {
     "on": "La red de Kiln está activa: los mods pueden comunicarse entre este juego y un servidor de Kiln.",

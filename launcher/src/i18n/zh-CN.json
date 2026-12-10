@@ -2014,7 +2014,25 @@
       "removed": "已移除 {name}"
     },
     "allMods": "所有模组",
-    "foldersAndNotes": "文件夹与备注"
+    "foldersAndNotes": "文件夹与备注",
+    "details": {
+      "menuItem": "详情",
+      "label": "{name} 详情",
+      "noDescription": "该模组未提供简介。",
+      "foundEmpty": "该模组直接位于游戏目录中。将其添加到你的模组列表即可查看完整清单详情。",
+      "homepage": "主页",
+      "releasesGithub": "下载 / 发布页 (GitHub)",
+      "releasesNexus": "下载 / 文件页 (Nexus Mods)",
+      "author": "作者",
+      "id": "ID",
+      "side": "运行端",
+      "sideClient": "客户端",
+      "sideServer": "服务端",
+      "sideBoth": "客户端与服务端",
+      "license": "许可证",
+      "source": "位置",
+      "changelog": "更新日志 ({version})"
+    }
   },
   "profiles": {
     "gameFolder": {
@@ -3267,7 +3285,8 @@
       "withMods": {
         "other": "Kiln {version} 运行中，当前启用了 {count} 个模组。"
       },
-      "kilnMissingDirect": "游戏已启动，但本次未加载 Kiln 的代理 DLL，Kiln 未运行。"
+      "kilnMissingDirect": "游戏已启动，但本次未加载 Kiln 的代理 DLL，Kiln 未运行。",
+      "kilnMissingPreferSystem32": "游戏已启动，但 Windows 拦截了 dinput8.dll（Prefer System32），Kiln 未运行。"
     },
     "stage": {
       "game": "游戏",
@@ -3355,6 +3374,12 @@
       "advice": "Steam → Enshrouded → 属性 → 启动选项：{option}",
       "supportReport": "诊断报告",
       "noKiln": "游戏已启动，但 Kiln 没有加载。请退出游戏，在「日志」页保存诊断报告，然后把生成的 ZIP 文件发给我们。报告通常会说明原因。",
+      "preferSystem32Title": "Windows 拦截了 Kiln 的 dinput8.dll（Prefer System32）",
+      "preferSystem32Lead": "Windows 使用了 \"Prefer System32\" 映像加载标记启动 Enshrouded，导致系统加载了自带的 dinput8.dll，而不是 Kiln 的。",
+      "preferSystem32Steam": "Steam 本身正带着该标记运行，并将其继承给了游戏。请先关闭 Enshrouded，通过 Steam > 退出（或系统托盘）完全退出 Steam，再从「开始」菜单重新打开 Steam，然后再次点击「游玩」。",
+      "preferSystem32Game": "Steam 未带该标记，因此是 Windows 直接对 Enshrouded 应用了 Prefer System32。请先关闭 Enshrouded，通过 Steam > 退出 完全退出 Steam，再从「开始」菜单重新打开 Steam，然后再次点击「游玩」。如仍出现，请检查 Windows 安全中心 > 应用和浏览器控制 > 漏洞利用保护 > 程序设置中的 enshrouded.exe。",
+      "preferSystem32Unknown": "请先关闭 Enshrouded，通过 Steam > 退出（或系统托盘）完全退出 Steam，再从「开始」菜单重新打开 Steam，然后再次点击「游玩」。",
+      "preferSystem32Launcher": "Kiln Launcher 也继承了这个标记（常见于刚安装完直接启动）。再次点击「游玩」前，请先关闭 Kiln Launcher 并从「开始」菜单重新打开。",
       "safeIdle": "安全待机",
       "noModsLoaded": "未加载模组",
       "profileInvalid": "profile.json 无效，未加载任何模组。"
@@ -4706,6 +4731,7 @@
       "noKiln": "无 Kiln",
       "noKilnDetail": "游戏正在运行，但 Steam 未加载 Kiln。",
       "noKilnDetailDirect": "游戏已启动，但本次未加载 Kiln 的代理 DLL，Kiln 未运行。",
+      "noKilnDetailPreferSystem32": "Windows 拦截了 Kiln 的 DLL（Prefer System32）",
       "checking": "正在检查",
       "noGame": "未找到游戏",
       "updating": "正在更新",
@@ -7934,5 +7960,56 @@
     "saveAction": "应用存档设置",
     "enabledToast": "{name} 现已使用独立世界与角色",
     "disabledToast": "{name} 现已使用共享世界与角色"
+  },
+  "saveTransfer": {
+    "title": "便携导出与导入",
+    "sub": "在 Windows、Linux 与 Steam Deck 之间迁移 Kiln 模组数据或完整存档。",
+    "exportAction": "导出...",
+    "importAction": "导入...",
+    "summaryLine": "{chars} 个角色数据 · {worlds} 个世界数据 · {saves} 个原版存档",
+    "activeProfileBadge": "配置: {name}",
+    "cloudHint": "当 Steam 云存档已自动同步原版存档时，默认仅迁移 Kiln 模组数据。",
+    "exportTitle": "导出便携存档包",
+    "exportDialogTitle": "导出 Kiln 存档迁移包",
+    "exportSubmit": "选择文件并导出...",
+    "scopeLabel": "导出范围",
+    "scopeKiln": "仅 Kiln 模组数据",
+    "scopeFull": "完整存档 + Kiln 模组数据",
+    "scopeKilnHint": "导出 Kiln 角色与世界模组数据 (kiln/data/characters, worlds, terrain 与 build regions)。适合已开启 Steam 云存档的环境。",
+    "scopeFullHint": "将 Enshrouded 原版角色与世界存档连同 Kiln 模组数据一并导出。适合重装恢复或未启用 Steam 云存档的环境。",
+    "charDataLabel": "角色模组数据",
+    "worldDataLabel": "世界模组数据",
+    "vanillaSavesLabel": "原版存档",
+    "profileLabel": "配置",
+    "totalLabel": "总计",
+    "nothingToExport": "所选导出范围内未找到任何文件。",
+    "exportedToast": {
+      "other": "已导出 {count} 个文件"
+    },
+    "importTitle": "导入便携存档包",
+    "importDialogTitle": "选择 Kiln 存档迁移包",
+    "importSubmit": "导入",
+    "chooseAnother": "选择其他文件...",
+    "dropTitle": "将迁移 .zip 拖放至此",
+    "dropHint": "在修改任何文件前，Kiln 会逐一检查并校验所有路径与校验和。",
+    "archivePathLabel": "压缩包文件",
+    "inspectAction": "检查",
+    "inspectRefusedTitle": "迁移压缩包被拒绝",
+    "crossPlatformHint": "导出自 {os}。路径将自动规范化以适配当前系统。",
+    "formatLabel": "格式",
+    "sourceOsLabel": "来源系统",
+    "exportedAtLabel": "导出时间",
+    "contentsLabel": "内容",
+    "previewContents": "{chars} 个角色数据 · {worlds} 个世界数据 · {saves} 个原版存档 (共 {total} 个，{size})",
+    "overwriteTitle": {
+      "other": "将覆盖 {count} 个现有文件"
+    },
+    "overwriteHint": "替换任何现有文件前，Kiln 都会自动创建安全备份。",
+    "overwriteConfirm": "先备份现有文件，并在导入时覆盖它们",
+    "cleanImportHint": "不会覆盖此设备上的任何现有文件。",
+    "importedToast": {
+      "other": "已导入 {count} 个文件"
+    },
+    "importedBackupDetail": "导入前安全备份: {backupId}"
   }
 }

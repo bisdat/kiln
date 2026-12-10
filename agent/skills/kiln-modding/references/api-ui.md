@@ -219,6 +219,18 @@ Kiln.Ui (dev.32.30+), client only; not yet seen in a running game. Page: `docs/k
   `DamageNumberSnapshot` entries (`ScreenPosition`, `CanvasPosition`, `AgeSeconds`, `DurationSeconds`, `Alpha`, `Scale`,
   `Text`, `Color`, `Hidden`, `WorldPosition`, and hit metadata). Native: `kiln.ui.damagenumbers` v1.
 
+## Enemy health bars
+Kiln.Ui (dev.32.34+), client only; not yet seen in a running game. Page: `docs/kiln/services/enemy-bars.md`.
+- **Hide hostile bars & level badges globally.** Check `Ui.EnemyBars.Available` (capability `ui.enemy_bars`), then set
+  `Ui.EnemyBars.Hidden = true`. Owned per mod without changing saved HUD settings; leaves friendly/tamed widgets and the
+  separate top-of-screen boss banner untouched, and reverts on mod unload.
+- **Hide per enemy.** `Ui.EnemyBars.Hide(entity)` / `Show(entity)` / `ClearHidden()` / `IsHidden(entity)` hide any named
+  entity refcounted across mods; reverts on mod unload or world stop/disconnect.
+- **Read live anchors while hidden.** `Ui.EnemyBars.Live`, `Ui.EnemyBars.CopyLive(dest)`, and
+  `Ui.EnemyBars.TryGetAnchor(entity, out snapshot)` return `EnemyBarSnapshot` (`ScreenPosition`, `CanvasPosition`,
+  `Alpha`, `Scale`, `Health`, `MaxHealth`, `Level`, `Kind`, `IsHiddenByMod`, `IsHiddenByGame`, `IsVisible`, `IsHostile`,
+  `IsClamped`, `DisplayName`), recorded before suppression skips drawing. Native: `kiln.ui.enemybars` v1.
+
 ## The game's inventory slots, item detail and outlines (dev.30+)
 Kiln.Ui, client only. Everything here happens in one player's game: the server and other players see nothing unless your mod
 sends a message (`Network`). A click is a wish, never authority: send the item's id to your server half and check there. Page

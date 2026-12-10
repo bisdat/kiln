@@ -426,14 +426,25 @@ pub(crate) fn import(dirs: &crate::paths::DataDirs, path: &Path, source: &crate:
     let tmp = stage(path, &dirs.library())?;
     let m = crate::manifest::read_kiln(tmp.path())?;
     let file = filename(&m.id);
+    let pkg = tmp.path().join(&file);
+    let sha256 = crate::hash::sha256_file(&pkg).ok().map(|x| x.0);
     let rec = crate::library::ImportRecord {
-        content_hash: Some(logical_hash(&tmp.path().join(&file))?),
+        content_hash: Some(logical_hash(&pkg)?),
         format: 1, kind: crate::manifest::ModKind::Kiln, id: m.id, name: Some(m.name), version: m.version,
         hash: crate::hash::mod_identity(tmp.path())?, imported: crate::util::now_rfc3339(), source: Some(source.clone()),
-        size: std::fs::metadata(tmp.path().join(&file))?.len(), side: Some(m.side), clients: Some(m.clients),
+        size: std::fs::metadata(&pkg)?.len(), side: Some(m.side), clients: Some(m.clients),
         file: Some(file), manifest_id: None, game_folder: None, loader_part: None,
     };
-    crate::library::commit_folder(dirs, tmp.path(), rec, report)
+    let before = report.order.len();
+    crate::library::commit_folder(dirs, tmp.path(), rec, report)?;
+    // Update checks: bind every imported/re-imported package to its .kiln SHA-256 (an enclosing release
+    // .zip imported via library::import_inner overwrites this with the outer archive's digest).
+    // Modpack installs (`import_exact`) do not write per-mod release receipts, matching folder imports.
+    if !crate::library::importing_exact() && let Some(sha256) = sha256 {
+        let refs = &report.order[before..];
+        let _ = crate::updates::receipt::capture_archive(dirs, refs, &sha256);
+    }
+    Ok(())
 }
 
 /// Only a canonical wrapper may pair a storage hash with the ZIP's logical identity. In particular the

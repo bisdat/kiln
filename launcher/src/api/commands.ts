@@ -1158,6 +1158,12 @@ export interface CapabilityRow {
   reasonText: string;
   source: string;
 }
+export interface PreferSystem32 {
+  pid: number;
+  steamPrefersSystem32?: boolean | null;
+  launcherPrefersSystem32?: boolean | null;
+}
+
 export interface BootState {
   capabilities?: CapabilitiesJson | null;
   stoppedStart?: StoppedStart | null;
@@ -1170,6 +1176,7 @@ export interface BootState {
   /** The mods and DLLs that failed in the run that wrote boot.json (kiln_manage::start_failures; the support report's
    *  "failed at the last start" finding reads the same files). */
   failed?: StartFailure[];
+  preferSystem32?: PreferSystem32 | null;
 }
 /** One mod or DLL that did not start (`launch_state.failed`). */
 export interface StartFailure {
@@ -1249,6 +1256,7 @@ export interface StartTimeline {
   atMs: number;
   /** Milliseconds since progress.json was written (null: none of this start). */
   quietMs?: number | null;
+  preferSystem32?: PreferSystem32 | null;
   steps: StartStep[];
   running?: number | null;
   estimate: StartEstimate;
@@ -1422,6 +1430,63 @@ export interface ProfileSavesStatus {
 export interface SetIsolationResult {
   profile: Profile;
   status?: ProfileSavesStatus | null;
+  backupId?: string | null;
+  steamCloudWarning: boolean;
+}
+export type TransferScope = "kiln-only" | "full";
+export interface TransferProfileMeta {
+  id: ProfileId;
+  name: string;
+  isolatedSaves: boolean;
+  dataDir: "shared" | "profile";
+}
+export interface TransferSummary {
+  characterDataFiles: number;
+  characterDataBytes: number;
+  worldDataFiles: number;
+  worldDataBytes: number;
+  vanillaSaveFiles: number;
+  vanillaSaveBytes: number;
+  steamCloud: boolean;
+  profile?: TransferProfileMeta | null;
+}
+export interface TransferExportResult {
+  path: string;
+  scope: TransferScope;
+  files: number;
+  bytes: number;
+  archiveBytes: number;
+  characterDataFiles: number;
+  worldDataFiles: number;
+  vanillaSaveFiles: number;
+}
+export interface TransferInspectResult {
+  format: number;
+  scope: TransferScope;
+  created: string;
+  sourceOs: string;
+  sourcePlatform: Platform;
+  sourceGameId: string;
+  kilnVersion?: string | null;
+  profile?: TransferProfileMeta | null;
+  totalFiles: number;
+  totalBytes: number;
+  characterDataFiles: number;
+  worldDataFiles: number;
+  vanillaSaveFiles: number;
+  overwriteCount: number;
+  overwriteFiles: string[];
+  steamCloudWarning: boolean;
+  crossPlatform: boolean;
+}
+export interface TransferImportResult {
+  scope: TransferScope;
+  importedFiles: number;
+  importedBytes: number;
+  characterDataFiles: number;
+  worldDataFiles: number;
+  vanillaSaveFiles: number;
+  overwrittenFiles: number;
   backupId?: string | null;
   steamCloudWarning: boolean;
 }
@@ -2931,6 +2996,14 @@ export const savesProfileSetIsolation = (
   isolated: boolean,
   seedMode: SeedMode | null = null,
 ) => call<SetIsolationResult>("saves_profile_set_isolation", { profileId, gameId, isolated, seedMode });
+export const savesTransferSummary = (gameId: GameId) =>
+  call<TransferSummary>("saves_transfer_summary", { gameId });
+export const savesExportTransfer = (gameId: GameId, path: string, scope: TransferScope) =>
+  call<TransferExportResult>("saves_export_transfer", { gameId, path, scope });
+export const savesInspectTransfer = (gameId: GameId, path: string) =>
+  call<TransferInspectResult>("saves_inspect_transfer", { gameId, path });
+export const savesImportTransfer = (gameId: GameId, path: string, allowOverwrite: boolean) =>
+  call<TransferImportResult>("saves_import_transfer", { gameId, path, allowOverwrite });
 
 // editor.rs (the vendored Save Editor's commands)
 const bytes = (data: Uint8Array | number[]) => (data instanceof Uint8Array ? Array.from(data) : data);
@@ -3260,6 +3333,7 @@ export const COMMANDS = [
   "saves_list", "saves_backups", "saves_backup", "saves_restore", "saves_delete",
   "saves_slots", "saves_archives", "saves_archive", "saves_archive_slots", "saves_archive_restore", "saves_archive_delete",
   "saves_profile_status", "saves_profile_set_isolation",
+  "saves_transfer_summary", "saves_export_transfer", "saves_inspect_transfer", "saves_import_transfer",
   "editor_list_saves", "editor_file_info", "editor_read_file", "editor_zstd_decompress", "editor_zstd_compress",
   "editor_game_running", "editor_backup_file", "editor_write_save", "editor_list_backups", "editor_restore_backup", "editor_open_backups",
   "editor_storage_read", "editor_return_storage",

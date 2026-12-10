@@ -484,6 +484,7 @@ void owner_retired(KilnOwner owner) {
     map_owner_retired(owner);             // kiln.map v2: its requests go without a call
     screenrows_owner_retired(owner);      // kiln.ui.screenrows: its rows and presses go
     damagenumbers_owner_retired(owner);   // kiln.ui.damagenumbers: its handlers and hide clear
+    enemybars_owner_retired(owner);       // kiln.ui.enemybars: its global/per-entity bar hides clear
 }
 
 size_t active(std::string_view mod) {

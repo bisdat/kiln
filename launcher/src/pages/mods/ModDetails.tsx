@@ -1,0 +1,185 @@
+import { useEffect, useState } from "react";
+import { X } from "lucide-react";
+import * as api from "../../api/commands";
+import { KIND_NAME, KIND_SHORT, KIND_TONE } from "../../api/kinds";
+import type { ModUpdateStatus } from "../../api/updates";
+import { useT } from "../../i18n";
+import { ModIcon, iconRef } from "../../shell/modIcons";
+import type { ModRow } from "../../shell/mods";
+import { UpdateBadge } from "../../shell/modUpdates";
+import { Badge, Button, IconButton, toast } from "../../ui";
+import { extractModDetails, hostOfUrl, safeExternalUrl } from "./details";
+
+export interface ModDetailsProps {
+  row: ModRow;
+  updateStatus: ModUpdateStatus | undefined;
+  nexusEnabled: boolean;
+  onClose: () => void;
+  onOpenUrl?: (url: string) => Promise<unknown>;
+}
+
+function sideLabel(t: ReturnType<typeof useT>, side: string | null): string | null {
+  if (side === "client") return t("mods.details.sideClient");
+  if (side === "server") return t("mods.details.sideServer");
+  if (side === "both") return t("mods.details.sideBoth");
+  return null;
+}
+
+export function ModDetails({
+  row,
+  updateStatus,
+  nexusEnabled,
+  onClose,
+  onOpenUrl = api.appOpenUrl,
+}: ModDetailsProps) {
+  const t = useT();
+  const [changelogOpen, setChangelogOpen] = useState(false);
+
+  useEffect(() => {
+    setChangelogOpen(false);
+  }, [row.key]);
+
+  const info = extractModDetails(row, updateStatus, nexusEnabled);
+  const sideText = sideLabel(t, info.side);
+
+  const openSafe = (rawUrl: string) => {
+    const valid = safeExternalUrl(rawUrl);
+    if (!valid) return;
+    void onOpenUrl(valid).catch((e) => toast.error(e));
+  };
+
+  return (
+    <aside
+      className="k-mod-detail"
+      aria-label={t("mods.details.label", { name: info.title })}
+      data-testid="mod-details"
+      data-mod-key={row.key}>
+      <IconButton
+        className="k-mod-detail-close"
+        size="s"
+        variant="ghost"
+        icon={<X />}
+        label={t("common.close")}
+        data-testid="mod-details-close"
+        onClick={onClose}
+      />
+      <div className="k-mod-detail-head">
+        <ModIcon kind={info.kind} entry={iconRef(row.kind, row.lib, row.entry)} />
+        <div className="k-mod-detail-titlewrap">
+          <h3 className="k-mod-detail-title">{info.title}</h3>
+          <div className="k-mod-detail-sub">
+            {info.kind && (
+              <Badge tone={KIND_TONE[info.kind]} title={KIND_NAME[info.kind]}>
+                {KIND_SHORT[info.kind]}
+              </Badge>
+            )}
+            {info.version && <span className="k-mono k-mod-detail-ver">{info.version}</span>}
+            {info.found && <Badge tone="idle">{t("mods.order.gameFolder")}</Badge>}
+            <UpdateBadge status={updateStatus} installed={row.entry?.version} />
+          </div>
+        </div>
+      </div>
+
+      {info.description ? (
+        <p className="k-mod-detail-desc" data-testid="mod-details-description">{info.description}</p>
+      ) : (
+        <p className="k-mod-detail-empty" data-testid="mod-details-empty">
+          {info.found ? t("mods.details.foundEmpty") : t("mods.details.noDescription")}
+        </p>
+      )}
+
+      {(info.homepage || info.releases) && (
+        <div className="k-mod-detail-links" data-testid="mod-details-links">
+          {info.homepage && (
+            <span className="k-mod-detail-link">
+              <Button
+                size="s"
+                variant="secondary"
+                data-testid="mod-details-homepage"
+                title={info.homepage}
+                onClick={() => openSafe(info.homepage!)}>
+                {t("mods.details.homepage")}
+              </Button>
+              <span className="k-mono k-mod-detail-host">{hostOfUrl(info.homepage)}</span>
+            </span>
+          )}
+          {info.releases && (
+            <span className="k-mod-detail-link">
+              <Button
+                size="s"
+                variant="secondary"
+                data-testid="mod-details-releases"
+                title={info.releases.url}
+                onClick={() => openSafe(info.releases!.url)}>
+                {info.releases.provider === "nexus"
+                  ? t("mods.details.releasesNexus")
+                  : t("mods.details.releasesGithub")}
+              </Button>
+            </span>
+          )}
+        </div>
+      )}
+
+      <dl className="k-mod-detail-meta">
+        {info.authors.length > 0 && (
+          <div className="k-mod-detail-row">
+            <dt>{t("mods.details.author")}</dt>
+            <dd data-testid="mod-details-authors">{info.authors.join(", ")}</dd>
+          </div>
+        )}
+        <div className="k-mod-detail-row">
+          <dt>{t("mods.details.id")}</dt>
+          <dd className="k-mono" data-testid="mod-details-id">{info.id}</dd>
+        </div>
+        {sideText && (
+          <div className="k-mod-detail-row">
+            <dt>{t("mods.details.side")}</dt>
+            <dd>{sideText}</dd>
+          </div>
+        )}
+        {info.license && (
+          <div className="k-mod-detail-row">
+            <dt>{t("mods.details.license")}</dt>
+            <dd>{info.license}</dd>
+          </div>
+        )}
+        {info.found && (info.folder || info.foundReason) && (
+          <div className="k-mod-detail-row">
+            <dt>{t("mods.details.source")}</dt>
+            <dd>
+              {info.folder && <span className="k-mono" data-testid="mod-details-location">{info.folder}</span>}
+              {info.folder && info.foundReason && <br />}
+              {info.foundReason && <span>{info.foundReason}</span>}
+            </dd>
+          </div>
+        )}
+      </dl>
+
+      {info.changelog.length > 0 && (
+        <details
+          key={row.key}
+          className="k-mod-detail-changelog"
+          data-testid="mod-details-changelog"
+          open={changelogOpen}
+          onToggle={(e) => setChangelogOpen(e.currentTarget.open)}>
+          <summary>{t("mods.details.changelog", { version: info.changelog[0].version })}</summary>
+          <div className="k-mod-detail-notes">
+            {info.changelog.map((entry, entryIdx) => (
+              <div key={`${entry.version}-${entry.date ?? ""}-${entryIdx}`} className="k-mod-detail-entry">
+                <div className="k-mod-detail-entry-head">
+                  <span className="k-mono">{entry.version}</span>
+                  {entry.date && <span className="k-mod-detail-entry-date">{entry.date}</span>}
+                </div>
+                <ul>
+                  {entry.notes.map((note, idx) => (
+                    <li key={idx}>{note}</li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+    </aside>
+  );
+}

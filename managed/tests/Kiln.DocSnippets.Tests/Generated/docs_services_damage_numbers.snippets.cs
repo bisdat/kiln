@@ -8,7 +8,7 @@ namespace DocSnippets.docs_services_damage_numbers_1
     {
         public override void OnLoad()
         {
-#line 22 "docs/kiln/services/damage-numbers.md"
+#line 23 "docs/kiln/services/damage-numbers.md"
 if (!Ui.DamageNumbers.Available)
 {
     Log.Info($"DamageNumbers unavailable: {Ui.DamageNumbers.UnavailableReason}");
@@ -26,10 +26,16 @@ else
         {
             ev.Text = $"{ev.OriginalText}!";
             ev.Color = Color.Yellow;
+            ev.SetLabelText(DamageLabel.Critical, "CRIT!");
+            ev.SetLabelColor(DamageLabel.Critical, Color.Yellow);
         }
         else if (ev.HasDamageType(DamageType.Fire))
         {
             ev.Color = new Color(255, 140, 40, 255);
+        }
+        if (ev.HasLabel(DamageLabel.Effective))
+        {
+            ev.HideLabel(DamageLabel.Effective);
         }
     });
 }
@@ -44,10 +50,14 @@ namespace DocSnippets.docs_services_damage_numbers_2
     {
         public async Task Run()
         {
-#line 66 "docs/kiln/services/damage-numbers.md"
+#line 80 "docs/kiln/services/damage-numbers.md"
 if (Ui.DamageNumbers.Available)
 {
     Ui.DamageNumbers.Hidden = true;
+}
+if (Ui.DamageNumbers.LabelsAvailable)
+{
+    Ui.DamageNumbers.LabelsHidden = true;
 }
 #line default
         }
@@ -60,7 +70,7 @@ namespace DocSnippets.docs_services_damage_numbers_3
     {
         public async Task Run()
         {
-#line 80 "docs/kiln/services/damage-numbers.md"
+#line 98 "docs/kiln/services/damage-numbers.md"
 foreach (var n in Ui.DamageNumbers.Live)
 {
     // Draw custom overlay UI near n.ScreenPosition using n.AgeSeconds, n.Alpha, n.Scale, n.Text
@@ -80,7 +90,7 @@ namespace DocSnippets.docs_services_damage_numbers_4
         public void Run()
         {
 #pragma warning disable KILN121
-#line 93 "docs/kiln/services/damage-numbers.md"
+#line 111 "docs/kiln/services/damage-numbers.md"
 using var h = new KilnHarness();
 h.Step();
 
@@ -90,6 +100,7 @@ using var sub = h.Run(() => Ui.DamageNumbers.Subscribe(ev =>
     {
         ev.Text = $"{ev.OriginalText}!";
         ev.Color = Color.Yellow;
+        ev.SetLabelText(DamageLabel.Critical, "CRIT!");
     }
 }));
 

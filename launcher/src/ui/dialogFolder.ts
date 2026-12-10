@@ -9,6 +9,7 @@ import * as api from "../api/commands";
 /** Each kind keeps its own last folder. */
 export type DialogKind =
   | "supportReport" | "addMods" | "replaceDll" | "packSave" | "studioMods" | "studioPackSave" | "editorSave"
+  | "saveExport" | "saveImport"
   | "dataFolder" | "runtimeBundle" | "files" | "folder" | "file";
 
 /** The `defaultPath` for a dialog of `kind`: the backend's folder (with `fileName`: "<folder>/<fileName>", a Save

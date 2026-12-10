@@ -25,14 +25,49 @@ pub fn list() -> Result<Vec<ProcessInfo>> {
     Ok(list_with_extra()?.into_iter().map(|(p, _)| p).collect())
 }
 
+/// Running processes whose image name matches `exe`, case-insensitively.
+pub fn find_named(exe: &str) -> Result<Vec<ProcessInfo>> {
+    #[cfg(windows)]
+    {
+        Ok(imp::list_named(exe)?.into_iter().map(|(p, _)| p).collect())
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(list()?.into_iter().filter(|p| name_matches(p, exe)).collect())
+    }
+}
+
+/// Parent PID of `pid`, when Windows' process snapshot has one (None elsewhere or when absent/0).
+pub fn parent_pid(pid: u32) -> Option<u32> {
+    #[cfg(windows)]
+    {
+        imp::parent_pid(pid)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
 /// The running process of this install's exe, if any (matched by full path, not by name alone).
 pub fn find_game(install: &crate::game::GameInstall) -> Result<Option<ProcessInfo>> {
     find_exe(&install.path, &install.exe)
 }
 
+/// Every running process of this install's exe (matched by full path, sorted by PID).
+pub fn find_game_all(install: &crate::game::GameInstall) -> Result<Vec<ProcessInfo>> {
+    find_exe_all(&install.path, &install.exe)
+}
+
 /// The running process of `<dir>/<exe>` (`exe` is a file name such as `enshrouded.exe`).
 pub fn find_exe(dir: &Path, exe: &str) -> Result<Option<ProcessInfo>> {
     Finder::default().find(dir, exe)
+}
+
+/// Every running process of `<dir>/<exe>` (sorted by PID).
+pub fn find_exe_all(dir: &Path, exe: &str) -> Result<Vec<ProcessInfo>> {
+    Finder::default().find_all(dir, exe)
 }
 
 /// `pid` when it still is the running process of `<dir>/<exe>` (as [`find_exe`] matches it), without listing every
@@ -69,25 +104,30 @@ pub struct Finder {
 
 impl Finder {
     pub fn find(&mut self, dir: &Path, exe: &str) -> Result<Option<ProcessInfo>> {
-        #[cfg(not(windows))]
-        {
-            return self.find_light(dir, exe);
-        }
-        #[cfg(windows)]
-        self.find_listed(dir, exe)
+        Ok(self.find_all(dir, exe)?.into_iter().min_by_key(|p| p.pid))
     }
 
-    /// Linux: what `find_listed` answers, from fewer reads: a process can only match by its name (comm) or argv[0], so
-    /// its state, exe and cwd are read only for those (the watcher looks every second; /proc has hundreds of
+    pub fn find_all(&mut self, dir: &Path, exe: &str) -> Result<Vec<ProcessInfo>> {
+        #[cfg(not(windows))]
+        {
+            return self.find_light_all(dir, exe);
+        }
+        #[cfg(windows)]
+        self.find_listed_all(dir, exe)
+    }
+
+    /// Linux: what `find_listed_all` answers, from fewer reads: a process can only match by its name (comm) or argv[0],
+    /// so its state, exe and cwd are read only for those (the watcher looks every second; /proc has hundreds of
     /// processes, and five reads each was most of a status poll).
     #[cfg(not(windows))]
-    fn find_light(&mut self, dir: &Path, exe: &str) -> Result<Option<ProcessInfo>> {
+    fn find_light_all(&mut self, dir: &Path, exe: &str) -> Result<Vec<ProcessInfo>> {
         let light = match &mut self.light {
             Some(l) => l,
             None => self.light.insert(imp::list_light()),
         };
         let want_dir = canon(dir);
         let want_exe = want_dir.join(exe);
+        let mut out = Vec::new();
         for l in light.iter() {
             let probe = ProcessInfo { pid: l.pid, name: l.name.clone(), exe: None, cmdline: l.cmdline.clone() };
             if !name_matches(&probe, exe) {
@@ -95,14 +135,14 @@ impl Finder {
             }
             let Some((p, extra)) = imp::full(l) else { continue };
             if matches_exe(&p, &extra, &want_dir, &want_exe, exe) {
-                return Ok(Some(p));
+                out.push(p);
             }
         }
-        Ok(None)
+        Ok(out)
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
-    fn find_listed(&mut self, dir: &Path, exe: &str) -> Result<Option<ProcessInfo>> {
+    fn find_listed_all(&mut self, dir: &Path, exe: &str) -> Result<Vec<ProcessInfo>> {
         // Windows: only processes with the exe's image name get their full image path looked up (the launcher's
         // watcher calls find_exe every second; opening and canonicalizing every process each time is wasteful)
         let candidates: &[(ProcessInfo, Extra)] = if cfg!(windows) {
@@ -120,10 +160,12 @@ impl Finder {
         require_image_paths(candidates)?;
         let want_dir = canon(dir);
         let want_exe = want_dir.join(exe);
-        Ok(candidates.iter()
+        let mut out: Vec<ProcessInfo> = candidates.iter()
             .filter(|(p, extra)| matches_exe(p, extra, &want_dir, &want_exe, exe))
-            .min_by_key(|(p, _)| p.pid)
-            .map(|(p, _)| p.clone()))
+            .map(|(p, _)| p.clone())
+            .collect();
+        out.sort_by_key(|p| p.pid);
+        Ok(out)
     }
 }
 
@@ -581,6 +623,32 @@ mod imp {
         snapshot(Some(exe))
     }
 
+    pub fn parent_pid(pid: u32) -> Option<u32> {
+        if pid == 0 {
+            return None;
+        }
+        // SAFETY: Toolhelp snapshot walk; dwSize set as required; snapshot handle is closed.
+        unsafe {
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snap == INVALID_HANDLE_VALUE {
+                return None;
+            }
+            let mut e: PROCESSENTRY32W = std::mem::zeroed();
+            e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut more = Process32FirstW(snap, &mut e) != 0;
+            let mut found = None;
+            while more {
+                if e.th32ProcessID == pid && e.th32ParentProcessID != 0 {
+                    found = Some(e.th32ParentProcessID);
+                    break;
+                }
+                more = Process32NextW(snap, &mut e) != 0;
+            }
+            CloseHandle(snap);
+            found
+        }
+    }
+
     fn snapshot(only: Option<&str>) -> Result<Vec<(ProcessInfo, Extra)>> {
         let mut out = Vec::new();
         // SAFETY: Toolhelp snapshot walk; dwSize set as required; the snapshot handle is closed.
@@ -625,7 +693,7 @@ mod tests {
         {
             let mut finder = Finder::default();
             finder.named.insert(candidate.name.clone(), vec![(candidate.clone(), Extra::default())]);
-            assert!(finder.find_listed(Path::new(r"C:\game"), &candidate.name).is_err());
+            assert!(finder.find_listed_all(Path::new(r"C:\game"), &candidate.name).is_err());
         }
         candidate.exe = Some(PathBuf::from(r"C:\game\enshrouded.exe"));
         assert!(require_image_paths(&[(candidate, Extra::default())]).is_ok());
@@ -779,6 +847,10 @@ mod tests {
 
         let p = find_exe(&fixture.dir, &name).unwrap().expect("helper found by image path");
         assert_eq!(p.pid, pid);
+        assert_eq!(parent_pid(pid), Some(std::process::id()));
+        assert_eq!(parent_pid(0), None);
+        assert!(find_named(&name.to_ascii_uppercase()).unwrap().iter().any(|q| q.pid == pid));
+        assert_eq!(find_exe_all(&fixture.dir, &name.to_ascii_uppercase()).unwrap().into_iter().map(|q| q.pid).collect::<Vec<_>>(), vec![pid]);
         // the same name in another folder is not this process
         assert!(find_exe(fixture.dir.parent().unwrap(), &name).unwrap().is_none_or(|p| p.pid != pid));
         // case-insensitive file name, as Windows treats it

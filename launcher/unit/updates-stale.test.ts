@@ -3,8 +3,8 @@
 // is worked out again (offline, no request) as soon as the Library changes, whichever way it changed.
 import { describe, expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
-import { compareVersions, hasUpdate, type ModUpdateStatus } from "../src/api/updates";
-import { noticeable, watchLibrary } from "../src/shell/modUpdates";
+import { compareVersions, hasUpdate, type CheckReport, type ModUpdateStatus } from "../src/api/updates";
+import { noticeable, uncheckedCount, watchLibrary } from "../src/shell/modUpdates";
 
 const status = (patch: Partial<ModUpdateStatus>): ModUpdateStatus => ({
   libraryRef: { kind: "kiln", id: "kiln-auto-loot", version: "0.2.9", hash: "kdh1:9" }, name: "Kiln Auto Loot",
@@ -62,6 +62,18 @@ describe("an offer", () => {
     expect(noticeable(nexus, "1.4.2")).toBe(true);
     // what could not be told is still said
     expect(noticeable(status({ state: "unknown", reason: "network", candidateVersion: null }), "0.2.10")).toBe(true);
+    // fresh same_version_unbound stays quiet in the mod row and is excluded from "could not be checked",
+    // while stale same_version_unbound or real check failures remain noticeable and counted
+    const unbound = status({ state: "unknown", reason: "same_version_unbound", installedVersion: "1.0.1", candidateVersion: "1.0.1", stale: false });
+    expect(noticeable(unbound, "1.0.1")).toBe(false);
+    expect(noticeable({ ...unbound, stale: true }, "1.0.1")).toBe(true);
+    expect(noticeable(status({ state: "unknown", reason: "not_checked", candidateVersion: null }), "1.0.1")).toBe(false);
+    for (const r of ["rate_limited", "not_found", "invalid_metadata", "missing_asset", "ambiguous_asset", "ambiguous_release", "non_semver", "source_conflict", "incomplete_list", "release_removed"] as const) {
+      expect(noticeable(status({ state: "unknown", reason: r, candidateVersion: null }), "1.0.1")).toBe(true);
+    }
+    const report = (mods: ModUpdateStatus[]): CheckReport => ({ format: 1, checkedAt: "2026-12-09T00:00:00Z", offline: false, mods });
+    expect(uncheckedCount(report([unbound, status({ state: "current", reason: null }), status({ state: "unsupported", source: null, reason: null })]))).toBe(0);
+    expect(uncheckedCount(report([unbound, { ...unbound, stale: true }, status({ state: "unknown", reason: "network" }), status({ state: "unknown", reason: "rate_limited" }), status({ state: "unknown", reason: "not_found" })]))).toBe(4);
   });
 });
 
