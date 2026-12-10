@@ -92,6 +92,10 @@ pub const FILE_MAX: u64 = 1 << 20;
 pub const LIST_MAX: usize = 2000;
 /// All files together, before compression (the zip is a fraction of this).
 pub const TOTAL_MAX: usize = 6 << 20;
+/// One file, after redaction: the relay refuses a whole report when a file in its zip is larger, uncompressed ("2 MiB an
+/// entry", kilnbot docs/relay-api.md). Redaction can lengthen a text (`<player>` for a short name, three bytes for a byte
+/// that is not UTF-8), so a file read within its own cap can still reach it ([`Ctx::add_redacted`]).
+pub const ENTRY_MAX: usize = 2 << 20;
 /// chain.ini as quoted in summary.txt.
 const CHAIN_IN_SUMMARY: usize = 4096;
 /// The short summary ("Copy summary"), in characters.
@@ -753,7 +757,17 @@ fn ends_with_ci(out: &[char], s: &str) -> bool {
     out.len() >= s.len() && out[out.len() - s.len()..].iter().zip(&s).all(|(&a, &b)| lower(a) == b)
 }
 
-/// SteamID64s (`7656119` + 10 digits), the account number in `userdata/<n>` and in `[U:1:<n>]`.
+/// A Steam game server's SteamID64 (public universe, account type GameServer or AnonGameServer): a dedicated server's log
+/// names its own at every start (`Server SteamId: 9029...`), a client's the one it joined (`Added peer 0(1) (9029...)`),
+/// and Steam's Web API (IGameServersService/GetServerIPsBySteamID) answers that server's address for it.
+fn game_server_id64(run: &str) -> bool {
+    const FIRST: u64 = 0x0130_0000_0000_0000; // universe 1, type 3 (GameServer)
+    const LAST: u64 = 0x014F_FFFF_FFFF_FFFF; // universe 1, type 4 (AnonGameServer)
+    run.parse::<u64>().is_ok_and(|v| (FIRST..=LAST).contains(&v))
+}
+
+/// SteamID64s (`7656119` + 10 digits, and a game server's: [`game_server_id64`]), the account number in `userdata/<n>`
+/// and in `[U:1:<n>]`.
 fn redact_steam_ids(text: &[char]) -> Vec<char> {
     let mut out: Vec<char> = Vec::with_capacity(text.len());
     let mut i = 0;
@@ -775,7 +789,7 @@ fn redact_steam_ids(text: &[char]) -> Vec<char> {
             }
             k < out.len() && ends_with_ci(&out[..k], "userdata")
         };
-        let id64 = run.len() == 17 && run.starts_with("7656119");
+        let id64 = run.len() == 17 && (run.starts_with("7656119") || game_server_id64(&run));
         if id64 || after_userdata || ends_with_ci(&out, "[u:1:") {
             out.extend("<steamid>".chars());
         } else {
@@ -1488,6 +1502,44 @@ fn game_log_text(bytes: &[u8], cut: bool) -> String {
     String::from_utf8_lossy(&bytes[from..to]).replace('\r', "")
 }
 
+/// The game log's file within [`ENTRY_MAX`] once redacted, which can make it longer than the bytes read ([`Ctx::add_game_log`]):
+/// `head` whole when it fits and no `tail` was read apart, else its first lines within [`GAME_LOG_CAP_HEAD`], `marker`,
+/// and as many of the last lines of `tail` (without one: the rest of `head`) as fit. Both are whole redacted lines.
+fn fit_game_log(mut head: String, tail: Option<String>, marker: &str) -> String {
+    let mut tail = match tail {
+        Some(t) => t,
+        None if head.len() <= ENTRY_MAX => return head,
+        None => {
+            let cut = line_end_within(&head, GAME_LOG_CAP_HEAD as usize);
+            head.split_off(cut)
+        }
+    };
+    head.truncate(line_end_within(&head, GAME_LOG_CAP_HEAD as usize));
+    let room = ENTRY_MAX.saturating_sub(head.len() + marker.len());
+    if tail.len() > room {
+        // from the first line that starts in the last `room` bytes
+        let from = tail.len() - room;
+        let start = if tail.as_bytes()[from - 1] == b'\n' {
+            from
+        } else {
+            tail.as_bytes()[from..].iter().position(|&b| b == b'\n').map_or(tail.len(), |i| from + i + 1)
+        };
+        tail.drain(..start);
+    }
+    head.reserve(marker.len() + tail.len());
+    head.push_str(marker);
+    head.push_str(&tail);
+    head
+}
+
+/// The end of the last whole line within the first `max` bytes of `text` (all of it when it is not longer).
+fn line_end_within(text: &str, max: usize) -> usize {
+    if text.len() <= max {
+        return text.len();
+    }
+    text.as_bytes()[..max].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1)
+}
+
 /// One bounded snapshot, reused for name collection, both findings and the attachment. Read no bytes appended after
 /// the handle's length was sampled. A shrink is harmless: read_to_end returns the available bytes, still within the cap.
 fn read_game_log(game: &Path, name: &str) -> std::result::Result<Option<GameLogContent>, String> {
@@ -2073,6 +2125,11 @@ impl Ctx<'_> {
 
     fn add_text_with(&mut self, name: &str, text: &str, note: Option<&str>, keep_tail: bool) {
         let body = redact(text, self.red);
+        self.add_redacted(name, body, note, keep_tail);
+    }
+
+    /// Adds a text [`redact`] already went through; cut to what is left of [`TOTAL_MAX`] and to [`ENTRY_MAX`].
+    fn add_redacted(&mut self, name: &str, body: String, note: Option<&str>, keep_tail: bool) {
         let mut t = match note {
             Some(n) => format!("{n}\n{body}"),
             None => body.clone(),
@@ -2082,7 +2139,8 @@ impl Ctx<'_> {
             self.left_out.push((name.to_string(), t.into_bytes()));
             return;
         }
-        let left = TOTAL_MAX.saturating_sub(self.total);
+        let room = TOTAL_MAX.saturating_sub(self.total);
+        let left = room.min(ENTRY_MAX);
         if t.len() > left {
             if keep_tail {
                 t = tail_truncate(&body, left);
@@ -2097,7 +2155,11 @@ impl Ctx<'_> {
                     t.push_str(NOTE);
                 }
             }
-            self.errors.push(format!("{name}: cut, the report reached its size limit"));
+            self.errors.push(if left < room {
+                format!("{name}: cut to {}, the largest file a report holds", crate::util::human_size(ENTRY_MAX as u64))
+            } else {
+                format!("{name}: cut, the report reached its size limit")
+            });
         }
         self.total += t.len();
         self.files.push((name.to_string(), t.into_bytes()));
@@ -2133,26 +2195,30 @@ impl Ctx<'_> {
     }
 
     /// The game's own log ([`GAME_LOGS`]): included whole up to [`GAME_LOG_MAX`], else first [`GAME_LOG_CAP_HEAD`] and
-    /// last [`GAME_LOG_CAP_TAIL`] bytes with a middle omission marker, redacted as every file.
+    /// last [`GAME_LOG_CAP_TAIL`] bytes with a middle omission marker, redacted as every file, and then within
+    /// [`ENTRY_MAX`] still with its first lines and its end ([`fit_game_log`]).
     fn add_game_log(&mut self, log: &GameLog) {
         match &log.content {
             Ok(Some(t)) => {
                 let path = format!("game/{}", log.name);
-                if !t.truncated {
+                if self.red.players_overflow {
+                    // every text is withheld alike
                     self.add_log_text(&path, &t.text, None);
-                } else {
-                    let marker = format!(
-                        "... (middle lines left out: log exceeded {}; first {} and last {} kept)\n",
-                        crate::util::human_size(GAME_LOG_MAX),
-                        crate::util::human_size(GAME_LOG_CAP_HEAD),
-                        crate::util::human_size(GAME_LOG_CAP_TAIL),
-                    );
-                    let mut combined = String::with_capacity(t.report_head.len() + marker.len() + t.report_tail.len());
-                    combined.push_str(&t.report_head);
-                    combined.push_str(&marker);
-                    combined.push_str(&t.report_tail);
-                    self.add_log_text(&path, &combined, None);
+                    return;
                 }
+                let marker = format!(
+                    "... (middle lines left out: log exceeded {}; first {} and last {} kept)\n",
+                    crate::util::human_size(GAME_LOG_MAX),
+                    crate::util::human_size(GAME_LOG_CAP_HEAD),
+                    crate::util::human_size(GAME_LOG_CAP_TAIL),
+                );
+                // head and tail are redacted apart (both whole lines): the marker between them is no part of the log
+                let body = if t.truncated {
+                    fit_game_log(redact(&t.report_head, self.red), Some(redact(&t.report_tail, self.red)), &marker)
+                } else {
+                    fit_game_log(redact(&t.text, self.red), None, &marker)
+                };
+                self.add_redacted(&path, body, None, true);
             }
             Ok(None) => {}
             Err(e) => self.err(&format!("game/{}", log.name), format!("could not read: {e}")),

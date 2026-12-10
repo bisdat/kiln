@@ -3233,6 +3233,85 @@ fn the_game_logs_tail_is_bounded_and_redacted() {
     assert_eq!(file(&build(&f.input()), "game/enshrouded.log"), Some("[I 00:00:00,001] [app] hello\n"));
 }
 
+/// The relay refuses the whole report when one of its files is over 2 MiB uncompressed (kilnbot docs/relay-api.md:
+/// "2 MiB an entry"). Redaction can make the game's log longer than the bytes read (a short player name becomes
+/// `<player>`), so a log read whole under GAME_LOG_MAX, or cut to head + tail, must still fit after redaction, keeping
+/// its first lines and its end.
+#[test]
+fn review_gaps_the_game_log_fits_the_relays_file_limit_after_redaction() {
+    const RELAY_ENTRY_MAX: usize = 2 << 20;
+    assert_eq!(ENTRY_MAX, RELAY_ENTRY_MAX);
+    let f = Fx::healthy("review-gaps-entry-max");
+    let busy = "[I 00:00:05,000] [app] Al Al Al Al Al Al Al Al Al Al\n";
+    let log_of = |lines: usize| {
+        let mut log = String::new();
+        log.push_str("[I 00:00:00,000] [app] Enshrouded version 0.8.0.0 build 27063612\n");
+        log.push_str("[I 00:00:01,000] [server] Player 'Al' logged in with Permissions:\n");
+        log.push_str("[I 00:00:01,500] [zone] Receive building zones (16 zones)\n");
+        log.push_str(&busy.repeat(lines));
+        log.push_str("[X 00:09:00,000] No allocator set in BaseDynamicArray\n");
+        log
+    };
+    // read whole (under GAME_LOG_MAX), more than twice as long once every `Al` is `<player>`
+    let whole = log_of((GAME_LOG_MAX as usize - 4096) / busy.len());
+    assert!((whole.len() as u64) < GAME_LOG_MAX);
+    // cut to head + tail when read (over GAME_LOG_MAX, inside the 4 MiB scan)
+    let runaway = log_of(3 * (GAME_LOG_MAX as usize) / 2 / busy.len());
+    assert!(runaway.len() as u64 > GAME_LOG_MAX);
+    for log in [whole, runaway] {
+        f.w("enshrouded.log", &log);
+        let r = build(&f.input());
+        let text = file(&r, "game/enshrouded.log").unwrap();
+        assert!(text.len() <= RELAY_ENTRY_MAX, "over the relay's file limit: {}", text.len());
+        assert!(text.starts_with("[I 00:00:00,000] [app] Enshrouded version 0.8.0.0 build 27063612\n"), "line 1 kept");
+        assert!(text.contains("Receive building zones (16 zones)\n"), "startup lines kept");
+        assert!(text.contains("... (middle lines left out:"), "says what was left out");
+        assert!(text.ends_with("No allocator set in BaseDynamicArray\n"), "the end of the log stays");
+        assert!(!text.contains(" Al") && text.contains("Player '<player>'"), "the name is redacted everywhere");
+        assert!(text.lines().all(|l| l.is_empty() || l.starts_with('[') || l.starts_with("... (middle")), "whole lines only");
+        if let Some((n, b)) = r.files.iter().find(|(_, b)| b.len() > RELAY_ENTRY_MAX) {
+            panic!("{n} is over the relay's file limit: {}", b.len());
+        }
+    }
+}
+
+/// Every file, not only the game's log: a log in another encoding grows by half again or more as text (each byte that is
+/// not UTF-8 becomes U+FFFD, three bytes), and the relay refuses a report with a file over 2 MiB.
+#[test]
+fn review_gaps_no_report_file_is_over_the_relays_file_limit() {
+    let f = Fx::healthy("review-gaps-entry-max-any");
+    let mut bytes = Vec::new();
+    while bytes.len() < KILN_LOG_MAX as usize {
+        bytes.extend_from_slice(b"[I 00:00:00.000] [kiln] path ");
+        bytes.extend_from_slice(&[0xe9; 40]);
+        bytes.push(b'\n');
+    }
+    f.w("kiln/logs/kiln.log", bytes);
+    let r = build(&f.input());
+    let kiln = file(&r, "game/kiln/logs/kiln.log").unwrap();
+    assert!(kiln.len() <= 2 << 20, "kiln.log is over the relay's file limit: {}", kiln.len());
+    assert!(kiln.ends_with('\n') && kiln.contains('\u{fffd}'), "its newest lines stay");
+    assert!(r.files.iter().all(|(_, b)| b.len() <= 2 << 20));
+}
+
+/// A dedicated server's log names its own Steam game server id at every start, and a client's log the id of the server
+/// it joined; Steam's Web API (IGameServersService/GetServerIPsBySteamID) answers the address for it, so it is replaced
+/// like the address itself. Players' own ids stay `<steamid>` as before; other long numbers are kept.
+#[test]
+fn review_gaps_game_server_steam_ids_are_redacted() {
+    let r = Redactor::new(Some(HOME), Some("frostling"), Some("frost-desk"));
+    assert_eq!(redact("[I 00:00:03,887] [online] Server SteamId: 90298273860831234", &r),
+        "[I 00:00:03,887] [online] Server SteamId: <steamid>");
+    assert_eq!(redact("[I 00:00:34,612] [online] Added peer 0(1) (90299055520140290)", &r),
+        "[I 00:00:34,612] [online] Added peer 0(1) (<steamid>)");
+    // GameServer (type 3) and AnonGameServer (type 4) ids of the public universe, at both ends of the range
+    assert_eq!(redact("85568392920039424 94575592174780415", &r), "<steamid> <steamid>");
+    assert_eq!(redact("player 76561198000000001 joined", &r), "player <steamid> joined");
+    for keep in ["85568392920039423", "94575592174780416", "12345678901234567", "902982738608312340", "size 90298273860831"] {
+        assert_eq!(redact(keep, &r), keep);
+    }
+}
+
 /// A dedicated server's log is `logs/enshrouded_server.log`; its player lines are the game's own.
 #[test]
 fn a_servers_game_log_comes_from_its_logs_folder() {
