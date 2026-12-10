@@ -158,6 +158,14 @@ internal sealed class ShellNav
         AskFocus();
     }
 
+    /// <summary>Tests: every section back at its root, no focus remembered.</summary>
+    internal void ForgetRoutesForTests()
+    {
+        foreach (var st in _stacks) st.Clear();
+        _focus.Clear();
+        _focusWant = null;
+    }
+
     /// <summary>Closes the shell. Sections, routes and the focus memory stay for the next open.</summary>
     public void Close()
     {
