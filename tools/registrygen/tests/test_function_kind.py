@@ -9,6 +9,7 @@ validation against sigdb/symbols/ and sigdb/types/, Win64 register & mode/tap ru
 """
 import copy
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -546,8 +547,11 @@ class FunctionKindTests(unittest.TestCase):
             self.assertIn("items.equipItem", doc_md)
             self.assertIn("combat.applyDamage", doc_md)
             self.assertIn("observe (mutates memory)", doc_md)
-            self.assertIn("native/core/abi/game_functions/<area>.g.h", doc_md)
+            self.assertIn("`game_functions/<area>.g.h`", doc_md)
             self.assertNotIn("\u2014", doc_md)
+            internal_md = out[rg.GATE_FUNCTIONS_INTERNAL_DOC]
+            self.assertIn("native/core/abi/game_functions/<area>.g.h", internal_md)
+            self.assertNotIn("\u2014", internal_md)
 
             # Per-area headers + common + umbrella + stale check!
             expected_headers = {
@@ -1022,8 +1026,8 @@ class FunctionKindTests(unittest.TestCase):
 
     def test_docs_page_prose_names_no_game_internals(self):
         # docs/kiln/modding/registries/*.md is published (tools/docs-site/docfx.json): an entry's doc prose gets the C#
-        # summary's scrub (no source paths, hex addresses or offsets, keen:: names); the page keeps the entry's own
-        # symbol, which its tables name anyway, and the C# summary drops it
+        # summary's scrub (no source paths, hex addresses or offsets, keen:: names), and a sentence that still names
+        # something of the game's is left out; the internal page (docs/re/) keeps the doc as written
         s = copy.deepcopy(SAMPLE)
         s["entries"].append({
             "id": "combat.calcHit",
@@ -1035,7 +1039,8 @@ class FunctionKindTests(unittest.TestCase):
             "stability": "advanced",
             "modes": ["call", "override"],
             "doc": "Computes hit result via server/OnlyFunc at 0x14001234 into a keen::HitResult at +0x30 "
-                   "(native/services/combat/hit.cpp), clearing its 0x30-byte scratch at state + 0x90b80.",
+                   "(native/services/combat/hit.cpp), clearing its 0x30-byte scratch at state + 0x90b80. "
+                   "Entry-hooked via RawHook in combat.cpp. Returns the hit count in rax; reads server/OtherSym first.",
             "params": [],
             "returns": "void",
         })
@@ -1045,21 +1050,59 @@ class FunctionKindTests(unittest.TestCase):
             out = rg.render(rg.load(t.root), lock)
             doc_md = out[f"{rg.DOCS}/gameFunctions.md"]
             section = doc_md[doc_md.index("### `combat.calcHit`"):]
-            prose = section.splitlines()[2]
-            self.assertEqual("Computes hit result via server/OnlyFunc into a hit result, clearing its 48-byte scratch at "
-                             "state.", prose)
-            for line in doc_md.splitlines():
-                if line.startswith(("|", "- ", "#", "<!--")) or not line.strip():
-                    continue
-                for word in ("native/services/", "0x14001234", "+0x", "keen::"):
-                    self.assertNotIn(word, line)
-            self.assertIn("| `server/OnlyFunc` |", doc_md)
-            self.assertIn("- Symbol: `server/OnlyFunc`", section)
+            self.assertEqual("Computes hit result into a hit result, clearing its 48-byte scratch at state.",
+                             section.splitlines()[2])
+            self.assertNotIn("server/OnlyFunc", doc_md)
+            self.assertNotIn("RawHook", doc_md)
+            self.assertNotIn("server/OtherSym", doc_md)
+            internal = out[rg.GATE_FUNCTIONS_INTERNAL_DOC]
+            self.assertIn("| `server/OnlyFunc` |", internal)
+            self.assertIn("Entry-hooked via RawHook in combat.cpp.", internal)
             cs = out[f"{rg.HOOKS_CS_DIR}/GameFunctions.gen.cs"]
             self.assertIn("/// <summary>Calculate Hit (combat.calcHit). Computes hit result into a hit result, clearing its "
-                          "48-byte scratch at state. Side: server;", cs)
+                          "48-byte scratch at state.", cs)
         finally:
             t.close()
+
+    # What the public page must never show (the registry principle; coordinator 2026-12-10): registers, keen:: names,
+    # the calling convention, or any catalog symbol. Kept apart from the generator's own word list on purpose.
+    PUBLIC_REGS = re.compile(r"(?i)\b(?:[re]?[abcd]x|[re]?[sd]i|[re]?[sb]p|r(?:8|9|1[0-5])[dwb]?|xmm\d+)\b")
+
+    def assert_public_page_clean(self, page, catalog):
+        self.assertIsNone(self.PUBLIC_REGS.search(page), self.PUBLIC_REGS.search(page) and self.PUBLIC_REGS.search(page).group(0))
+        self.assertNotIn("keen::", page)
+        self.assertNotRegex(page, r"(?i)\bwin64\b")
+        self.assertNotIn("native/", page)
+        for e in catalog["entries"]:
+            for sym in [e["symbol"]] + [t["symbol"] for t in (e.get("taps") or [])]:
+                self.assertNotRegex(page, r"(?<![\w/])" + re.escape(sym) + r"(?![\w/])", f"{e['id']} names {sym}")
+
+    def test_public_page_names_no_symbol_register_or_game_type(self):
+        t = make_tree(copy.deepcopy(SAMPLE))
+        try:
+            lock = rg.update_lock(t.root)
+            out = rg.render(rg.load(t.root), lock)
+            page = out[f"{rg.DOCS}/gameFunctions.md"]
+            internal = out[rg.GATE_FUNCTIONS_INTERNAL_DOC]
+            self.assert_public_page_clean(page, SAMPLE)
+            # service and advanced tiers only; kinds, accessors and write masks instead of types and registers
+            self.assertIn("### `items.equipItem`", page)
+            self.assertNotIn("ui.recordFrame", page)
+            self.assertIn("- Arguments: 0 `resultOut`: return buffer (ArgInt), 1 `tx`: pointer (ArgInt), 2 `fromSlot`: "
+                          "slot id (ArgInt), 3 `equipSlot`: enum (ArgInt)", page)
+            self.assertIn("| `damageMod` | modify | yes | `combat.damage_calc` | damage, scale | damage, scale | `0x10002` |",
+                          page)
+            self.assertIn("- Side and thread: both, jobWorker", page)
+            # the internal page keeps all of it
+            for word in ("`combat/DamageMod`", "(rcx)", "keen::EquipmentSlot", "win64", "ui.recordFrame"):
+                self.assertIn(word, internal)
+        finally:
+            t.close()
+
+    def test_shipped_public_page_names_no_game_internals(self):
+        catalog = json.loads((REPO / "schema/registry/gameFunctions.json").read_text(encoding="utf-8"))
+        self.assert_public_page_clean((REPO / rg.DOCS / "gameFunctions.md").read_text(encoding="utf-8"), catalog)
+        self.assertTrue((REPO / rg.GATE_FUNCTIONS_INTERNAL_DOC).is_file())
 
     def test_shipped_game_functions_schema(self):
         m = rg.load(REPO)

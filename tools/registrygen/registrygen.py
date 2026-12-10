@@ -51,6 +51,9 @@ GATE_FUNCTIONS_ABI = "native/core/abi/game_functions.g.h"
 GATE_FUNCTIONS_ABI_DIR = "native/core/abi/game_functions"
 GATE_FUNCTIONS_ABI_COMMON = f"{GATE_FUNCTIONS_ABI_DIR}/common.g.h"
 HOOKS_CS_DIR = "managed/services/Kiln.Hooks/Generated"
+# The function registry's full page (game symbols, registers, types): docs/re/ is not staged by tools/docs-site (only
+# docs/kiln/modding is), so it stays off the published site; DOCS/<name>.md is the public page (Kiln names only)
+GATE_FUNCTIONS_INTERNAL_DOC = "docs/re/game-functions.md"
 HAND_PAGES = ("README.md", "views.md", "declared.md")  # pages of the registries' folder that no schema makes (declared.md: G13)
 # A registry page ends with the hand-written part of schema/registry/<registry>.guide.md. Every guide has these sections, in this
 # order, and no other "##" section: every registry page then has the same shape (what it holds, ids and fields from the schema,
@@ -2462,7 +2465,8 @@ def render(model, lock):
         out.update(render_gate_functions_abi_files(funcs, lock, model.root))
         for reg in funcs:
             out[f"{HOOKS_CS_DIR}/{reg.type_name}.gen.cs"] = render_hooks_game_functions_cs(reg, lock)
-            out[f"{DOCS}/{reg.name}.md"] = render_gate_functions_doc(reg, lock)
+            out[f"{DOCS}/{reg.name}.md"] = render_gate_functions_doc(reg, lock, public=True)
+            out[GATE_FUNCTIONS_INTERNAL_DOC] = render_gate_functions_doc(reg, lock, public=False)
     return out
 
 
@@ -4798,12 +4802,15 @@ def render_hooks_game_functions_cs(reg, lock):
     return "\n".join(lines) + "\n"
 
 
-def render_gate_functions_doc(reg, lock):
+def _render_gate_functions_internal_doc(reg, lock):
     q = "\x60"
     lines = [
-        f"# {reg.name} (function registry)",
+        f"# {reg.name} (function registry, internal)",
         "",
         f"<!-- Generated from schema/registry/{reg.src} by tools/registrygen/registrygen.py. Do not edit. -->",
+        "",
+        "Internal: the game's symbols, registers and types behind every entry, for Kiln's maintainers. This page is not "
+        f"published; mods use the public page, {q}docs/kiln/modding/registries/{reg.name}.md{q}, which names none of them.",
         "",
         reg.doc.get("doc", ""),
         "",
@@ -4837,8 +4844,8 @@ def render_gate_functions_doc(reg, lock):
         ) or "none"
         lines.append(f"### {q}{e['id']}{q}")
         lines.append("")
-        if _gf_public_doc(e, keep_symbol=True):
-            lines.append(_gf_public_doc(e, keep_symbol=True))
+        if e.get("doc"):
+            lines.append(e["doc"])
             lines.append("")
         lines.append(f"- Stable id: {q}0x{sid:08x}{q}")
         lines.append(f"- Symbol: {q}{e['symbol']}{q} ({e['side']}, {e['thread']}, {e['callingConvention']})")
@@ -4857,6 +4864,144 @@ def render_gate_functions_doc(reg, lock):
                     f"| {q}{t['name']}{q} | {q}{t['symbol']}{q} | {mode_txt} | "
                     f"{'yes' if t.get('checked') else 'no'} | {q}{tcap}{q} | {reads_txt} | {writes_txt} |"
                 )
+        lines.append("")
+    return "\n".join(lines) + "\n"
+
+
+
+# What the public gameFunctions page must never carry (the registry principle: mods never know game internals): a doc
+# sentence that matches any of these, or names a catalog symbol, is left out of the entry's meaning.
+GF_PUBLIC_LEAK_WORDS = (
+    r"(?i:\b(?:[re]?[abcd]x|[re]?[sd]i|[re]?[sb]p|[sd]il|[sb]pl|r(?:8|9|1[0-5])[dwb]?|xmm\d+|rip|rflags)\b)",  # registers
+    r"keen::", r"\b\w+::\w+",                                    # the game's (and any C++) qualified names
+    r"(?i:\bwin64\b)", r"(?i:\bsret)", r"(?i:\b0x[0-9a-f]+)", r"\boffset\b", r"\bRVA\b",
+    r"native/", r"\.(?:cpp|hpp|h|json|md)\b", r"(?i:\bsigdb\b)", r"\b(?:server|client)\.d\b",  # sources and sigdb
+    r"\b[a-z][a-z0-9_]*(?:\.[a-z]+)?/(?:[A-Z]\w*|[a-z_]\w*\.\w+)",  # a sigdb name's shape: area/Name, area/x.y
+    r"\b[a-z]+(?:_[a-z0-9]+){2,}\b",                              # the game's (or Kiln's C++) snake_case function names
+)
+GF_PUBLIC_TIERS = ("service", "advanced")  # the internal tier is Kiln's own (Registries.GameFunctions hides it too)
+
+
+def _gf_public_leak_re(reg):
+    syms = {e["symbol"] for e in reg.doc.get("entries") or []}
+    syms |= {t["symbol"] for e in reg.doc.get("entries") or [] for t in (e.get("taps") or [])}
+    words = list(GF_PUBLIC_LEAK_WORDS)
+    words += [r"(?<![\w/])" + re.escape(x) + r"(?![\w/])" for x in sorted(syms, key=len, reverse=True) if x]
+    return re.compile("|".join(words))
+
+
+def _gf_public_meaning(entry, leak):
+    """The entry's doc for the public page: the C# summary's scrub, then only the sentences that name nothing of the
+    game's (see GF_PUBLIC_LEAK_WORDS). Empty when no sentence is left (the display name says what it is)."""
+    kept = [x for x in re.split(r"(?<=[.;])\s+", _gf_public_doc(entry)) if x and not leak.search(x)]
+    text = " ".join(kept).strip()
+    if text.endswith(";"):
+        text = text[:-1] + "."
+    if text and not text.endswith("."):
+        text += "."
+    return text
+
+
+GF_PUBLIC_KIND = {"void": "nothing", "bool": "bool", "s8": "s8", "u8": "u8", "s16": "s16", "u16": "u16", "s32": "s32",
+                  "u32": "u32", "s64": "s64", "u64": "u64", "f32": "f32", "f64": "f64", "xmm128": "128-bit vector",
+                  "opaquePtr": "pointer", "constOpaquePtr": "read-only pointer", "sretPtr": "return buffer",
+                  "entityId": "entity id", "slotId": "slot id"}
+GF_PUBLIC_KIND_PREFIX = {"enum": "enum", "struct": "struct", "ptr": "pointer", "constPtr": "read-only pointer",
+                         "byval": "struct (by value)"}
+
+
+def _gf_public_kind(tref):
+    """A catalog type as a Kiln argument kind: primitives by name, every game type by its kind only (no keen:: name)."""
+    tag, payload = _gf_parse_type(tref)
+    if tag == "primitive":
+        return GF_PUBLIC_KIND[payload]
+    return GF_PUBLIC_KIND_PREFIX.get(tag, "value")
+
+
+def _gf_public_accessor(tref):
+    return {"f32": "ArgF32", "f64": "ArgF64"}.get(tref, "ArgInt")
+
+
+def _gf_write_mask(tap):
+    """The tap's writable registers as the bit set GameFunctionTapInfo.WriteMask and kWriteMask report."""
+    mask = 0
+    for b in tap.get("writes") or []:
+        if b.get("reg") in GF_REGS:
+            mask |= 1 << GF_REGS[b["reg"]][2]
+    return mask
+
+
+def render_gate_functions_doc(reg, lock, public=True):
+    """The function registry's page. public=False: the full internal page (GATE_FUNCTIONS_INTERNAL_DOC). public=True: the
+    published page, which names only Kiln's catalog (ids, tiers, stages, threads, argument kinds, tap write masks and
+    what each function means), never a game symbol, register, game type, calling convention, offset or source path."""
+    if not public:
+        return _render_gate_functions_internal_doc(reg, lock)
+    q = "\x60"
+    leak = _gf_public_leak_re(reg)
+    rows = [r for r in reg.rows if r.spec.get("stability") in GF_PUBLIC_TIERS]
+    lines = [
+        f"# {reg.name} (function registry)",
+        "",
+        f"<!-- Generated from schema/registry/{reg.src} by tools/registrygen/registrygen.py. Do not edit. -->",
+        "",
+        "Kiln's catalog of the game functions a mod may call or hook, and of the points inside them (taps) it may observe "
+        "or change. Each has a stable Kiln id; Kiln finds the function on every game build, so a mod never names the "
+        "game's own functions, addresses or types.",
+        "",
+        f"- Version: {reg.version}"
+        + (f", experimental ({reg.doc.get('experimentalId')})" if reg.doc.get("stability") == "experimental" else ", stable"),
+        f"- C ABI service: {q}kiln.gate.functions{q} ({q}kiln_gate_functions.h{q})",
+        f"- C++20 typed bindings: {q}game_functions/<area>.g.h{q} or {q}game_functions.g.h{q} ({q}namespace kiln::gate::functions{q})",
+        f"- C#: {q}Kiln.GameFunctions{q} (Kiln.Hooks) and {q}Registries.GameFunctions{q} (Kiln.Registry)",
+        f"- Listed: the service and advanced tiers ({len(rows)} functions). Internal-tier functions are Kiln's own and are not listed.",
+        "",
+        "How to read it: **Stages** are the ways a mod may use a function (call it; observe, before, after, cancel or "
+        "override its entry). **Thread** is the game thread it runs on. **Arguments** give each argument's zero-based "
+        f"position, the accessor that reads it from a hooked call ({q}ArgInt{q}, {q}ArgF32{q}, {q}ArgF64{q}) and its kind. "
+        f"A tap's **write_mask** is the set it may change, as {q}GameFunctionTapInfo.WriteMask{q} reports it; 0 means "
+        "observe only.",
+        "",
+        "## Functions",
+        "",
+        "| Id | Display name | Side | Thread | Tier | Stages | Capability | Taps |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for r in rows:
+        e = r.spec
+        modes = ", ".join(e.get("modes") or []) or "taps only"
+        taps = ", ".join(t["name"] for t in (e.get("taps") or [])) or "-"
+        cap = e.get("capability") or "-"
+        dname = e.get("displayName") or e["id"]
+        lines.append(f"| {q}{e['id']}{q} | {dname} | {e['side']} | {e['thread']} | {e['stability']} | {modes} | "
+                     f"{q}{cap}{q} | {taps} |")
+    lines += ["", "## Functions in detail", ""]
+    for r in rows:
+        e = r.spec
+        sid = field_id(lock, r)
+        args = ", ".join(f"{i} {q}{p['name']}{q}: {_gf_public_kind(p['type'])} ({_gf_public_accessor(p['type'])})"
+                         for i, p in enumerate(e.get("params") or [])) or "none"
+        lines.append(f"### {q}{e['id']}{q}")
+        lines.append("")
+        meaning = _gf_public_meaning(e, leak)
+        if meaning:
+            lines += [meaning, ""]
+        lines.append(f"- Stable id: {q}0x{sid:08x}{q}")
+        lines.append(f"- Side and thread: {e['side']}, {e['thread']}")
+        lines.append(f"- Tier: {e['stability']}; capability: {q}{e.get('capability') or '-'}{q}")
+        lines.append(f"- Stages: {', '.join(e.get('modes') or []) or 'taps only'}")
+        lines.append(f"- Arguments: {args}")
+        lines.append(f"- Returns: {_gf_public_kind(e['returns'])}")
+        taps = e.get("taps") or []
+        if taps:
+            lines += ["", "| Tap | Mode | Checked | Capability | Reads | Writes | write_mask |", "|---|---|---|---|---|---|---|"]
+            for t in taps:
+                tcap = t.get("capability") or e.get("capability") or "-"
+                reads_txt = ", ".join(b["name"] for b in (t.get("reads") or [])) or "-"
+                writes_txt = ", ".join(b["name"] for b in (t.get("writes") or [])) or "-"
+                mode_txt = f"{t['mode']} (mutates memory)" if t.get("mutatesMemory") else t["mode"]
+                lines.append(f"| {q}{t['name']}{q} | {mode_txt} | {'yes' if t.get('checked') else 'no'} | {q}{tcap}{q} | "
+                             f"{reads_txt} | {writes_txt} | {q}0x{_gf_write_mask(t):x}{q} |")
         lines.append("")
     return "\n".join(lines) + "\n"
 
