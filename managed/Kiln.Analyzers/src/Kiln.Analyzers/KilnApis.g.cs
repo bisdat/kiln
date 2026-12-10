@@ -491,6 +491,7 @@ internal static partial class KilnApis
         "M:Kiln.InstanceData.All``1(Kiln.InstanceKey{``0})", // InstanceData.All<T>(InstanceKey<T>): via InstanceData.Use<T>(string, InstanceKey<T>)
         "M:Kiln.InstanceData.Claim``1(Kiln.ParkedInstance{``0},Kiln.ItemInstanceRef)", // InstanceData.Claim<T>(ParkedInstance<T>, ItemInstanceRef): via InstanceData.Resolve<T>(ParkedInstance<T>, string)
         "M:Kiln.InstanceData.Discard``1(Kiln.ParkedInstance{``0})", // InstanceData.Discard<T>(ParkedInstance<T>): via InstanceData.Use(string, InstanceKeyInfo)
+        "M:Kiln.InstanceData.FindUid(Kiln.ItemUid)", // InstanceData.FindUid(ItemUid): via InstanceData.UseUids(string)
         "M:Kiln.InstanceData.Key``1(System.String,Kiln.InstanceKeyOptions)", // InstanceData.Key<T>(string, InstanceKeyOptions?): Services.RequireTickThread
         "M:Kiln.InstanceData.Parked``1(Kiln.InstanceKey{``0})", // InstanceData.Parked<T>(InstanceKey<T>): via InstanceData.Use<T>(string, InstanceKey<T>)
         "M:Kiln.ItemCosts.Check(Kiln.ItemSelection,System.Int32,System.Boolean)", // ItemCosts.Check(ItemSelection, int, bool): Services.RequireTickThread
@@ -499,10 +500,12 @@ internal static partial class KilnApis
         "M:Kiln.ItemCosts.Refund(Kiln.CostReceipt,System.Guid,Kiln.EntityRef)", // ItemCosts.Refund(CostReceipt, Guid, EntityRef): via ItemCosts.RefundCore(CostReceipt, Guid, EntityRef?, string)
         "M:Kiln.ItemCosts.Take(Kiln.ItemSelection,System.Int32,System.Guid)", // ItemCosts.Take(ItemSelection, int, Guid): via ItemCosts.Validate(ItemSelection, Guid)
         "M:Kiln.ItemCosts.Wear(Kiln.ItemSelection,System.Int32,System.Guid,System.Boolean)", // ItemCosts.Wear(ItemSelection, int, Guid, bool): via ItemCosts.Validate(ItemSelection, Guid)
+        "M:Kiln.ItemInstanceDataExtensions.GetUid(Kiln.ItemInstanceRef)", // ItemInstanceDataExtensions.GetUid(ItemInstanceRef): via InstanceData.UseUids(string)
         "M:Kiln.ItemInstanceDataExtensions.Get``1(Kiln.ItemInstanceRef,Kiln.InstanceKey{``0})", // ItemInstanceDataExtensions.Get<T>(ItemInstanceRef, InstanceKey<T>): via InstanceData.Use<T>(string, InstanceKey<T>)
         "M:Kiln.ItemInstanceDataExtensions.Has``1(Kiln.ItemInstanceRef,Kiln.InstanceKey{``0})", // ItemInstanceDataExtensions.Has<T>(ItemInstanceRef, InstanceKey<T>): via InstanceData.Use<T>(string, InstanceKey<T>)
         "M:Kiln.ItemInstanceDataExtensions.Remove``1(Kiln.ItemInstanceRef,Kiln.InstanceKey{``0})", // ItemInstanceDataExtensions.Remove<T>(ItemInstanceRef, InstanceKey<T>): via InstanceData.Use<T>(string, InstanceKey<T>)
         "M:Kiln.ItemInstanceDataExtensions.Set``1(Kiln.ItemInstanceRef,Kiln.InstanceKey{``0},``0)", // ItemInstanceDataExtensions.Set<T>(ItemInstanceRef, InstanceKey<T>, T): via InstanceData.Use<T>(string, InstanceKey<T>)
+        "M:Kiln.ItemInstanceDataExtensions.TryGetUid(Kiln.ItemInstanceRef,Kiln.ItemUid@)", // ItemInstanceDataExtensions.TryGetUid(ItemInstanceRef, out ItemUid): via InstanceData.UseUids(string)
         "M:Kiln.ItemInstanceDataExtensions.TryGet``1(Kiln.ItemInstanceRef,Kiln.InstanceKey{``0},``0@)", // ItemInstanceDataExtensions.TryGet<T>(ItemInstanceRef, InstanceKey<T>, out T?): via InstanceData.Use<T>(string, InstanceKey<T>)
         "M:Kiln.ItemInstanceExtensions.Location(Kiln.ItemInstanceRef)", // ItemInstanceExtensions.Location(ItemInstanceRef): Services.RequireTickThread
         "M:Kiln.ItemInstanceRef.get_IsAlive", // ItemInstanceRef.IsAlive.get: via EntityRef.IsAlive.get

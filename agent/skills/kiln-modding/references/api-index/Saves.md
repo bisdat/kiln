@@ -165,6 +165,7 @@ enum: None, Exact, Staged, Older
 - `static All<T>(InstanceKey<T> key) -> IReadOnlyList<(ItemInstanceRef Item, T Value)>` — Every item in this session that carries a value of `key`, with the value (the live object).
 - `static Claim<T>(ParkedInstance<T> parked, ItemInstanceRef item) -> InstanceClaimResult` `0.2.2` — Puts a parked record of the key's mod on `item`: every value the mod has in that record (all its keys, not only this...
 - `static Discard<T>(ParkedInstance<T> parked) -> bool` `0.2.2` — Drops a parked record of the key's mod: every value the mod has in that record goes (other mods' values stay parked).
+- `static FindUid(ItemUid uid) -> ItemInstanceRef?` `upcoming` — The item that carries `uid` now, in this session; null when no item does: its item was destroyed, waits for its...
 - `static Key<T>(string name, InstanceKeyOptions? options = null) -> InstanceKey<T>` — Declares a key of the calling mod.
 - `static Parked<T>(InstanceKey<T> key) -> IReadOnlyList<ParkedInstance<T>>` — The saved values of `key` that are not on an item now: records waiting for their holder or their item...
 - `static Synced() -> IReadOnlyList<SyncedItem>` `0.2.2` — Client: every item this game has copies for, as the server sent them: the items of this player's own inventory that...
@@ -237,10 +238,42 @@ enum: Set, Removed, Moved, Gone
 
 ## ItemInstanceDataExtensions — The calls on one item (`InstanceData`).
 - `static Get<T>(this ItemInstanceRef item, InstanceKey<T> key) -> T` — The item's value of `key`, created with `new T()` if it has none: a live object, change it in place and Kiln saves...
+- `static GetUid(this ItemInstanceRef item) -> ItemUid` `upcoming` — The item's own id (`ItemUid`), drawn by Kiln now when it has none: a random one, never another item's, never made...
 - `static Has<T>(this ItemInstanceRef item, InstanceKey<T> key) -> bool` — Whether the item has a value of `key`.
 - `static Remove<T>(this ItemInstanceRef item, InstanceKey<T> key) -> bool` — Removes the item's value of `key` (from the next save on).
 - `static Set<T>(this ItemInstanceRef item, InstanceKey<T> key, T value) -> void` — Gives the item `value` for `key` (replacing what it had).
 - `static TryGet<T>(this ItemInstanceRef item, InstanceKey<T> key, out T? value) -> bool` — The item's value of `key` if it has one.
+- `static TryGetUid(this ItemInstanceRef item, out ItemUid uid) -> bool` `upcoming` — The item's own id when it has one; nothing is drawn.
+
+## ItemUid `upcoming` — Kiln's id of one particular item: a random 128-bit value (a version 4 `Guid`) Kiln draws on the server the first time a mod asks for the item's id...
+- `ItemUid()`
+- `ItemUid(Guid Value)`
+- `IsNone { get; } -> bool` — True for `ItemUid.None`.
+- `static None { get; } -> ItemUid` — No id (the default value).
+- `static TryParse(string? text, out ItemUid uid) -> bool` — Reads `ItemUid.ToString` back: a GUID in any of the forms `Guid.TryParse` reads (`ItemUid.None` for `"none"` or the...
+- `Value { get; init; } -> Guid` — The id; `Guid.Empty` is `ItemUid.None`.
+
+## ItemUidLostEvent `upcoming` — An item id no longer goes with an item: the item was destroyed (`InstanceLossReason.Destroyed`), its record was not found in 3 sessions...
+- `Detail { get; } -> string` — What happened, in words.
+- `Item { get; } -> ItemId` — The item type.
+- `LastRef { get; } -> ItemInstanceRef` — The item as it was in this session (a destroyed item), `ItemInstanceRef.None` for a saved record.
+- `Reason { get; } -> InstanceLossReason` — Why it no longer goes with an item.
+- `Uid { get; } -> ItemUid` — The id.
+
+## ItemUidParkedEvent `upcoming` — An item id waits for its item, not on any item now: its holder was not found or left the game with it, its player left with it, or no item of its holder fits its record.
+- `Character { get; } -> CharacterKey` — The character for a player's record; `CharacterKey.None` otherwise.
+- `Detail { get; } -> string` — Why, in words.
+- `FlatSlot { get; } -> int` — The flat slot it was saved at (link x 8 + index).
+- `Holder { get; } -> string` — The holder, in words (a template and position, or a character).
+- `Item { get; } -> ItemId` — The item type.
+- `Reason { get; } -> InstanceParkReason` — Why it waits.
+- `Uid { get; } -> ItemUid` — The id.
+
+## ItemUidRestoredEvent `upcoming` — An item id is on an item again: its record found its item after a load or a player's join (`InstanceMatch.Exact`, `InstanceMatch.Moved`), or a claim or Build's undo...
+- `Detail { get; } -> string` — Why this item, in words.
+- `Item { get; } -> ItemInstanceRef` — The item that carries it now.
+- `Match { get; } -> InstanceMatch` — How its record found this item.
+- `Uid { get; } -> ItemUid` — The id.
 
 ## `ParkedInstance<T>` — A saved value that is not on an item now (`InstanceData.Parked`).
 - `Character { get; } -> CharacterKey` — The character, for a record of a player's inventory; `CharacterKey.None` otherwise.
