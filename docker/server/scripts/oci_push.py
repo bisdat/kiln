@@ -880,6 +880,7 @@ class RegistryClient:
         if self.base_url.startswith("https://"):
             handlers.append(urllib.request.HTTPSHandler(context=ssl.create_default_context()))
         self._opener = urllib.request.build_opener(*handlers)
+        self._opener.addheaders = [("User-Agent", "kiln-oci-push/1.0")]
 
     def _log(self, msg: str) -> None:
         if not self.quiet:
