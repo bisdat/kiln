@@ -576,12 +576,19 @@ internal sealed class SidecarServerCore(ISidecarHost host, bool settled)
     /// made again.</summary>
     private void SafetyNet(ReplicatedExtension[] exts)
     {
+        // one world search per component name in this pass, however many providers of however many extensions test it
+        var found = new Dictionary<string, IReadOnlyCollection<uint>?>(StringComparer.Ordinal);
         foreach (var ext in exts)
         {
             var providers = ext.Providers;
             if (providers.Count == 0) continue;
             var sets = new IReadOnlyCollection<uint>?[providers.Count];
-            for (var i = 0; i < providers.Count; i++) sets[i] = host.Find(providers[i].ComponentName);
+            for (var i = 0; i < providers.Count; i++)
+            {
+                var name = providers[i].ComponentName;
+                if (!found.TryGetValue(name, out var set)) found[name] = set = host.Find(name);
+                sets[i] = set;
+            }
             if (Array.Exists(sets, s => s is null)) continue;
             var wrong = 0;
             foreach (var ((id, entity), pick) in _match.ToList())
