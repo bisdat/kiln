@@ -8055,7 +8055,7 @@
     {
       "id": "items.cmdDestroyEntity",
       "displayName": "Command Destroy Entity",
-      "side": "server",
+      "side": "both",
       "thread": "jobWorker",
       "symbol": "items/CmdDestroyEntity",
       "callingConvention": "win64",
@@ -8064,7 +8064,7 @@
         "call"
       ],
       "capability": "visuals.equipment",
-      "doc": "Queues a destroy command for one entity in a program's command buffer; visuals removes the held visual entities it spawned for non-player characters.",
+      "doc": "Queues a destroy command for one entity in a program's command buffer; visuals removes the held visual entities it spawned for non-player characters (in a dedicated server, or in a hosting client's server world).",
       "params": [
         {
           "name": "queue",

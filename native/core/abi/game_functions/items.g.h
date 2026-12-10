@@ -3948,7 +3948,7 @@ namespace items::cmdDestroyEntity {
 inline constexpr const char* kId = "items.cmdDestroyEntity";
 inline constexpr uint32_t kStableId = 0x00360238u;
 inline constexpr const char* kSymbol = "items/CmdDestroyEntity";
-inline constexpr uint32_t kSide = KILN_GF_SIDE_SERVER;
+inline constexpr uint32_t kSide = KILN_GF_SIDE_BOTH;
 inline constexpr uint32_t kThread = KILN_GF_THREAD_JOB_WORKER;
 inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_INTERNAL;

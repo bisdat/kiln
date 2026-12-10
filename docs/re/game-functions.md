@@ -230,7 +230,7 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `world.queuePush` | Command Buffer Queue Push | both | jobWorker | service | call, observe, before, after, cancel, override | `-` | `world/QueuePush` | - |
 | `world.markWritten` | Mark Component Written | both | jobWorker | service | call, observe, before, after, cancel | `-` | `world/MarkWritten` | - |
 | `items.commandCreateEntity` | Command Create Entity | both | jobWorker | internal | call, observe, after | `-` | `items/CommandCreateEntity` | - |
-| `items.cmdDestroyEntity` | Command Destroy Entity | server | jobWorker | internal | call | `visuals.equipment` | `items/CmdDestroyEntity` | - |
+| `items.cmdDestroyEntity` | Command Destroy Entity | both | jobWorker | internal | call | `visuals.equipment` | `items/CmdDestroyEntity` | - |
 | `gameplay.emitEvent` | Emit ECS Game Event | both | jobWorker | service | call | `-` | `gameplay/EmitEvent` | - |
 | `gameplay.jobProgramId` | Get Job Program ID | both | jobWorker | service | call | `-` | `gameplay/JobProgramId` | - |
 | `gameplay.jobEventBuffer` | Get Job Event Buffer | both | jobWorker | service | call | `-` | `gameplay/JobEventBuffer` | - |
@@ -2835,10 +2835,10 @@ Queues an entity creation command with initial component specs (native/services/
 
 ### `items.cmdDestroyEntity`
 
-Queues a destroy command for one entity in a program's command buffer; visuals removes the held visual entities it spawned for non-player characters.
+Queues a destroy command for one entity in a program's command buffer; visuals removes the held visual entities it spawned for non-player characters (in a dedicated server, or in a hosting client's server world).
 
 - Stable id: `0x00360238`
-- Symbol: `items/CmdDestroyEntity` (server, jobWorker, win64)
+- Symbol: `items/CmdDestroyEntity` (both, jobWorker, win64)
 - Stability: internal; capability: `visuals.equipment`
 - Parameters: queue: opaquePtr (rcx), sourceEntity: entityId (edx), targetEntity: entityId (r8d)
 - Returns: `u8`

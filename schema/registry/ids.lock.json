@@ -23833,7 +23833,7 @@
           "id": 568,
           "since": "0.1.8",
           "kind": "function",
-          "side": "server",
+          "side": "both",
           "stability": "internal",
           "symbol": "items/CmdDestroyEntity",
           "modes": [
