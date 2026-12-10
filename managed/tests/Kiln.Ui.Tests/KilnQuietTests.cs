@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // The player's switch "Show Kiln in the game's menus and notices" makes Kiln quiet about being there (its Mods entry, its
 // footer line, its What's new window) and never about a problem the player has to act on (KilnQuiet.cs). The line between
-// the two is a table (KilnNotice), the footer and What's new ask it, and the notices that stay never do. No game.
+// the two is a table (KilnNotice), the footer and What's new ask it, and the notices that stay never do (a scan of Kiln's
+// managed and native code holds every reader of the switch to a short list). No game.
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Kiln;
@@ -110,17 +111,32 @@ public sealed unsafe class KilnQuietTests : KilnMenuEntryFixture
     }
 
     [Fact]
-    public void Only_the_quiet_surfaces_ask_the_switch()
+    public void Nothing_but_the_switch_and_the_quiet_surfaces_reads_it_in_Kiln_s_code()
     {
-        // the notices that stay must not consult KilnQuiet: a new reader of the switch is a decision (KilnNotice), so this list is
-        // the one place a change to it shows
-        var dir = Path.Combine(RepoRoot(), "managed", "services", "Kiln.Ui");
-        var readers = Directory.GetFiles(dir, "*.cs")
-            .Where(f => Path.GetFileName(f) != "KilnQuiet.cs" && File.ReadAllText(f).Contains("KilnQuiet.", StringComparison.Ordinal))
-            .Select(Path.GetFileName).Order().ToArray();
-        Assert.Equal(["MainMenuFooter.cs", "ModChangelog.cs"], readers);
-        foreach (var stays in new[] { "ModStartNotice.cs", "RefusalNotice.cs", "SfiNotice.cs", "ShroudForgeJoinedNotice.cs" })
-            Assert.DoesNotContain("KilnQuiet", File.ReadAllText(Path.Combine(dir, stays)));
+        // the whole of Kiln's own code, managed and native, not only Kiln.Ui's top folder, and the setting itself as well as
+        // KilnQuiet: a notice that stays reading PlayerLook.Current.KilnMenusAndNotices, or a native part reading the kiln.json key,
+        // is a new reader too. Allowed: the switch (its setting and kiln.json key, the Settings > Kiln row, the Mods entry's player
+        // flag), the table, and the two surfaces that ask it.
+        var root = RepoRoot();
+        string[] allowed =
+        [
+            "managed/services/Kiln.Ui/GameUi.cs", "managed/services/Kiln.Ui/KilnQuiet.cs", "managed/services/Kiln.Ui/KilnSettingsPage.cs",
+            "managed/services/Kiln.Ui/MainMenuFooter.cs", "managed/services/Kiln.Ui/ModChangelog.cs", "managed/services/Kiln.Ui/UiPlayerLook.cs",
+        ];
+        string[] skip = ["bin", "obj", "target", "node_modules", "tests"];
+        string[] kinds = [".cs", ".c", ".cc", ".cpp", ".h", ".hpp", ".inl", ".rs"];
+        IEnumerable<string> Sources(string dir) =>
+            !Directory.Exists(dir) ? [] :
+            Directory.EnumerateFiles(dir).Where(f => kinds.Contains(Path.GetExtension(f)))
+                .Concat(Directory.EnumerateDirectories(dir).Where(d => !skip.Contains(Path.GetFileName(d))).SelectMany(Sources));
+        var readers = new[] { "managed", "native", "crates" }.SelectMany(d => Sources(Path.Combine(root, d)))
+            .Where(f =>
+            {
+                var text = File.ReadAllText(f);
+                return text.Contains("KilnQuiet", StringComparison.Ordinal) || text.Contains("kilnMenusAndNotices", StringComparison.OrdinalIgnoreCase);
+            })
+            .Select(f => Path.GetRelativePath(root, f).Replace('\\', '/')).Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(allowed, readers);
     }
 
     private static string RepoRoot([CallerFilePath] string source = "")
