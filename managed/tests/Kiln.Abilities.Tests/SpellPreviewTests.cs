@@ -1177,6 +1177,21 @@ public sealed class SpellPreviewTests
     }
 
     [Fact]
+    public void AnUnreadableOwnedSpellIsAGapThatNamesItNotAFailure()
+    {
+        // kiln#253: when a place the caster's spells may lie in could not be read and no copy was found, PreviewSpell still
+        // answers (Ok); the numbers the spell's perks change are gaps naming the unread place
+        var d = Game();
+        d.Items[FireballItem] = d.Items[FireballItem] with { Perks = [MagicCritPerk, Guid.Empty, Guid.Empty, Guid.Empty, Guid.Empty] };
+        var r = CombatPreview.Evaluate(Input(d, StaffA, 1, Caster(Live(), false, spellEquipped: false))
+            with { SpellUnlocked = null, SpellUnlockedWhy = PreviewCasterReader.OwnedSpellUnreadable });
+        Assert.Equal(SpellPreviewStatus.Ok, r.Status);
+        Assert.Null(r.CritProbability.Value);
+        Assert.Contains("could not be read", r.CritProbability.Why);
+        Assert.Contains(r.Effects, e => e.Id == "game:perk_magiccrit" && !e.Included && e.Detail.Contains("could not be read"));
+    }
+
+    [Fact]
     public void StaleSpellRefusalResultHasStaleSpellStatus()
     {
         var stale = SpellCombatPreview.Refused(SpellPreviewStatus.StaleSpell, "spell gone", new EntityId(1), 0xBEEFul, StaffA, new ItemId(FireballItem));
