@@ -227,8 +227,8 @@ bool ensure_exec_subscribed() {
     if (depth_subs().exec.ok()) return true;
     namespace gf = kiln::gate::functions;
     const KilnGateFunctionsApi* gf_api = depth_gf_api(kui::g_api);
-    auto exec_sub = gf::render::cmdExecute::before(
-        gf_api, kui::g_owner, &on_exec_before, /*priority=*/0, /*flags=*/0, "kiln.render/world faces (CmdExecute)");
+    auto exec_sub = gf::render::cmdExecute::before<&on_exec_before>(
+        gf_api, kui::g_owner, /*priority=*/0, /*flags=*/0, "kiln.render/world faces (CmdExecute)");
     if (!exec_sub) return false;
     depth_subs().exec = std::move(exec_sub);
     return true;
@@ -326,8 +326,8 @@ void want() {
     namespace gf = kiln::gate::functions;
     const KilnGateFunctionsApi* gf_api = depth_gf_api(g_api);
     // the executor first (it must know Kiln's command before one is written), the record side last
-    auto exec_sub = gf::render::cmdExecute::before(
-        gf_api, g_owner, &on_exec_before, /*priority=*/0, /*flags=*/0, "kiln.render/world faces (CmdExecute)");
+    auto exec_sub = gf::render::cmdExecute::before<&on_exec_before>(
+        gf_api, g_owner, /*priority=*/0, /*flags=*/0, "kiln.render/world faces (CmdExecute)");
     if (!exec_sub) {
         std::lock_guard lk(g_mu);
         g_state.hook_failed = true;
@@ -335,8 +335,8 @@ void want() {
                       static_cast<int>(exec_sub.status()));
     } else {
         depth_subs().exec = std::move(exec_sub);
-        auto record_sub = gf::render::passRecord::after(
-            gf_api, g_owner, &on_record_after, /*priority=*/0, /*flags=*/0, "kiln.render/world faces (PassRecord)");
+        auto record_sub = gf::render::passRecord::after<&on_record_after>(
+            gf_api, g_owner, /*priority=*/0, /*flags=*/0, "kiln.render/world faces (PassRecord)");
         if (!record_sub) {
             depth_subs().exec.reset();
             std::lock_guard lk(g_mu);

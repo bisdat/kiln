@@ -16,6 +16,9 @@
 #include <cstring>
 #include <type_traits>
 #include <utility>
+#if defined(_WIN32) && defined(_MSC_VER) && (defined(_M_X64) || defined(__x86_64__))
+#include <excpt.h>
+#endif
 
 #include "kiln_api.h"
 #include "services/kiln_gate_functions.h"
@@ -142,9 +145,10 @@ private:
 
 namespace detail {
 
+inline constinit std::atomic<const KilnGateFunctionsApi*> g_api{nullptr};
+
 inline std::atomic<const KilnGateFunctionsApi*>& global_api() noexcept {
-    static std::atomic<const KilnGateFunctionsApi*> api{nullptr};
-    return api;
+    return g_api;
 }
 
 template <typename... Ts>
@@ -198,12 +202,16 @@ template <size_t Pos, typename T>
 inline void write_arg(KilnCallFrame* f, T v) noexcept {
     if constexpr (std::is_floating_point_v<T>) {
         if constexpr (Pos < 4) {
-            std::memset(f->xmm[Pos], 0, 16);
             std::memcpy(f->xmm[Pos], &v, sizeof(T));
+            if constexpr (sizeof(T) < 16) std::memset(f->xmm[Pos] + sizeof(T), 0, 16 - sizeof(T));
         } else if (f->stack) {
-            uint64_t raw = 0;
-            std::memcpy(&raw, &v, sizeof(T));
-            f->stack[Pos - 4] = raw;
+            if constexpr (sizeof(T) == sizeof(uint64_t)) {
+                std::memcpy(&f->stack[Pos - 4], &v, sizeof(uint64_t));
+            } else {
+                uint64_t raw = 0;
+                std::memcpy(&raw, &v, sizeof(T));
+                f->stack[Pos - 4] = raw;
+            }
         }
     } else {
         const uint64_t raw = encode_u64(v);
@@ -229,8 +237,8 @@ inline T read_ret(const KilnCallFrame* f) noexcept {
 template <typename T>
 inline void write_ret(KilnCallFrame* f, T v) noexcept {
     if constexpr (std::is_floating_point_v<T>) {
-        std::memset(f->xmm0r, 0, 16);
         std::memcpy(f->xmm0r, &v, sizeof(T));
+        if constexpr (sizeof(T) < 16) std::memset(f->xmm0r + sizeof(T), 0, 16 - sizeof(T));
     } else {
         f->rax = encode_u64(v);
     }
@@ -300,10 +308,22 @@ template <typename D>
 concept disabled_callback = std::is_null_pointer_v<std::remove_cvref_t<D>> ||
                             std::invocable<std::remove_cvref_t<D>&, KilnHandle>;
 
+template <typename P>
+concept api_ptr = std::is_null_pointer_v<std::remove_cvref_t<P>> ||
+                  (std::is_pointer_v<std::remove_cvref_t<P>> &&
+                   std::is_same_v<std::remove_cv_t<std::remove_pointer_t<std::remove_cvref_t<P>>>,
+                                  KilnGateFunctionsApi>);
+
 template <typename Fn, typename OnDisabled = std::nullptr_t>
 struct CallbackBox {
     const KilnGateFunctionsApi* api;
     Fn fn;
+    OnDisabled on_disabled{};
+};
+
+template <typename OnDisabled>
+struct DisabledBox {
+    const KilnGateFunctionsApi* api;
     OnDisabled on_disabled{};
 };
 
@@ -334,20 +354,6 @@ inline Subscription subscribe_impl(const KilnGateFunctionsApi* api, KilnOwner ow
     if (!api || !api->subscribe) return Subscription{nullptr, 0, KILN_ERR_UNAVAILABLE};
     using DecayFn = std::decay_t<Fn>;
     using DecayDis = std::decay_t<OnDisabled>;
-    using Box = CallbackBox<DecayFn, DecayDis>;
-    auto* box = new Box{api, std::forward<Fn>(cb), std::forward<OnDisabled>(on_disabled)};
-    auto thunk = [](KilnGameFuncCall* c, void* u) {
-        auto* b = static_cast<Box*>(u);
-        if constexpr (PassApi) {
-            EventT ev(b->api, c);
-            b->fn(ev);
-            if constexpr (FlushAfter) ev.flush_();
-        } else {
-            EventT ev(c);
-            b->fn(ev);
-            if constexpr (FlushAfter) ev.flush_();
-        }
-    };
     KilnGameFuncSubDesc desc{};
     desc.size = sizeof(desc);
     desc.func_id = stable_id;
@@ -355,15 +361,107 @@ inline Subscription subscribe_impl(const KilnGateFunctionsApi* api, KilnOwner ow
     desc.priority = priority;
     desc.flags = flags;
     desc.label = label;
-    desc.destroy_user = &destroy_box<Box>;
-    if constexpr (!std::is_null_pointer_v<DecayDis>) desc.on_disabled = &disabled_box<Box>;
-    KilnHandle h = 0;
-    const KilnResult rc = api->subscribe(owner, &desc, +thunk, box, &h);
-    if (rc != KILN_OK) {
-        delete box;
-        return Subscription{nullptr, 0, rc};
+    if constexpr (std::is_empty_v<DecayFn> && std::is_default_constructible_v<DecayFn> && !PassApi &&
+                  std::is_null_pointer_v<DecayDis>) {
+        (void)cb;
+        (void)on_disabled;
+        auto thunk = [](KilnGameFuncCall* c, void*) {
+            EventT ev(c);
+            DecayFn fn{};
+            fn(ev);
+            if constexpr (FlushAfter) ev.flush_();
+        };
+        KilnHandle h = 0;
+        const KilnResult rc = api->subscribe(owner, &desc, +thunk, nullptr, &h);
+        if (rc != KILN_OK) return Subscription{nullptr, 0, rc};
+        return Subscription{api, h, KILN_OK};
+    } else {
+        using Box = CallbackBox<DecayFn, DecayDis>;
+        auto* box = new Box{api, std::forward<Fn>(cb), std::forward<OnDisabled>(on_disabled)};
+        auto thunk = [](KilnGameFuncCall* c, void* u) {
+            auto* b = static_cast<Box*>(u);
+            if constexpr (PassApi) {
+                EventT ev(b->api, c);
+                b->fn(ev);
+                if constexpr (FlushAfter) ev.flush_();
+            } else {
+                EventT ev(c);
+                b->fn(ev);
+                if constexpr (FlushAfter) ev.flush_();
+            }
+        };
+        desc.destroy_user = &destroy_box<Box>;
+        if constexpr (!std::is_null_pointer_v<DecayDis>) desc.on_disabled = &disabled_box<Box>;
+        KilnHandle h = 0;
+        const KilnResult rc = api->subscribe(owner, &desc, +thunk, box, &h);
+        if (rc != KILN_OK) {
+            delete box;
+            return Subscription{nullptr, 0, rc};
+        }
+        return Subscription{api, h, KILN_OK};
     }
-    return Subscription{api, h, KILN_OK};
+}
+
+template <typename EventT, bool PassApi, bool FlushAfter, auto Fn, typename OnDisabled = std::nullptr_t>
+inline Subscription subscribe_nttp_impl(const KilnGateFunctionsApi* api, KilnOwner owner, uint32_t stable_id,
+                                        uint32_t phase, int32_t priority, uint32_t flags, KilnStr label,
+                                        OnDisabled&& on_disabled = nullptr) {
+    if constexpr (std::is_pointer_v<decltype(Fn)>) {
+        static_assert(Fn != nullptr, "callback function pointer must not be null");
+    }
+    if (!api || !api->subscribe) return Subscription{nullptr, 0, KILN_ERR_UNAVAILABLE};
+    using DecayDis = std::decay_t<OnDisabled>;
+    KilnGameFuncSubDesc desc{};
+    desc.size = sizeof(desc);
+    desc.func_id = stable_id;
+    desc.phase = phase;
+    desc.priority = priority;
+    desc.flags = flags;
+    desc.label = label;
+    if constexpr (std::is_null_pointer_v<DecayDis>) {
+        (void)on_disabled;
+        auto thunk = [](KilnGameFuncCall* c, void* u) {
+            if constexpr (PassApi) {
+                EventT ev(static_cast<const KilnGateFunctionsApi*>(u), c);
+                Fn(ev);
+                if constexpr (FlushAfter) ev.flush_();
+            } else {
+                (void)u;
+                EventT ev(c);
+                Fn(ev);
+                if constexpr (FlushAfter) ev.flush_();
+            }
+        };
+        void* const user = PassApi ? const_cast<KilnGateFunctionsApi*>(api) : nullptr;
+        KilnHandle h = 0;
+        const KilnResult rc = api->subscribe(owner, &desc, +thunk, user, &h);
+        if (rc != KILN_OK) return Subscription{nullptr, 0, rc};
+        return Subscription{api, h, KILN_OK};
+    } else {
+        using Box = DisabledBox<DecayDis>;
+        auto* box = new Box{api, std::forward<OnDisabled>(on_disabled)};
+        auto thunk = [](KilnGameFuncCall* c, void* u) {
+            if constexpr (PassApi) {
+                EventT ev(static_cast<Box*>(u)->api, c);
+                Fn(ev);
+                if constexpr (FlushAfter) ev.flush_();
+            } else {
+                (void)u;
+                EventT ev(c);
+                Fn(ev);
+                if constexpr (FlushAfter) ev.flush_();
+            }
+        };
+        desc.destroy_user = &destroy_box<Box>;
+        desc.on_disabled = &disabled_box<Box>;
+        KilnHandle h = 0;
+        const KilnResult rc = api->subscribe(owner, &desc, +thunk, box, &h);
+        if (rc != KILN_OK) {
+            delete box;
+            return Subscription{nullptr, 0, rc};
+        }
+        return Subscription{api, h, KILN_OK};
+    }
 }
 
 template <typename EventT, bool FlushAfter, typename Fn, typename OnDisabled = std::nullptr_t>
@@ -373,15 +471,6 @@ inline Subscription subscribe_tap_impl(const KilnGateFunctionsApi* api, KilnOwne
     if (!api || !api->subscribe_tap) return Subscription{nullptr, 0, KILN_ERR_UNAVAILABLE};
     using DecayFn = std::decay_t<Fn>;
     using DecayDis = std::decay_t<OnDisabled>;
-    using Box = CallbackBox<DecayFn, DecayDis>;
-    auto* box = new Box{api, std::forward<Fn>(cb), std::forward<OnDisabled>(on_disabled)};
-    auto thunk = [](KilnRegisters* regs, uintptr_t caller, void* u) {
-        auto* b = static_cast<Box*>(u);
-        using RawEv = std::remove_const_t<EventT>;
-        EventT ev = RawEv::from_regs_(regs, caller);
-        b->fn(ev);
-        if constexpr (FlushAfter) ev.flush_(regs);
-    };
     KilnGameFuncTapDesc desc{};
     desc.size = sizeof(desc);
     desc.func_id = stable_id;
@@ -389,21 +478,140 @@ inline Subscription subscribe_tap_impl(const KilnGateFunctionsApi* api, KilnOwne
     desc.mode = mode;
     desc.priority = priority;
     desc.flags = flags | (checked ? KILN_GF_SUB_CHECKED : 0u);
-    desc.label = label;
-    desc.destroy_user = &destroy_box<Box>;
-    if constexpr (!std::is_null_pointer_v<DecayDis>) desc.on_disabled = &disabled_box<Box>;
-    KilnHandle h = 0;
-    const KilnResult rc = api->subscribe_tap(owner, &desc, +thunk, box, &h);
-    if (rc != KILN_OK) {
-        delete box;
-        return Subscription{nullptr, 0, rc};
+    if (api->header.size >= offsetof(KilnGateFunctionsApi, note_call_fault) + sizeof(api->note_call_fault)) {
+        desc.flags |= KILN_GF_SUB_TYPED_ISOLATED;
     }
-    return Subscription{api, h, KILN_OK};
+    desc.label = label;
+    if constexpr (std::is_empty_v<DecayFn> && std::is_default_constructible_v<DecayFn> &&
+                  std::is_null_pointer_v<DecayDis>) {
+        (void)cb;
+        (void)on_disabled;
+        auto thunk = [](KilnRegisters* regs, uintptr_t caller, void*) {
+            using RawEv = std::remove_const_t<EventT>;
+            EventT ev = RawEv::from_regs_(regs, caller);
+            DecayFn fn{};
+            fn(ev);
+            if constexpr (FlushAfter) ev.flush_(regs);
+        };
+        KilnHandle h = 0;
+        const KilnResult rc = api->subscribe_tap(owner, &desc, +thunk, nullptr, &h);
+        if (rc != KILN_OK) return Subscription{nullptr, 0, rc};
+        return Subscription{api, h, KILN_OK};
+    } else {
+        using Box = CallbackBox<DecayFn, DecayDis>;
+        auto* box = new Box{api, std::forward<Fn>(cb), std::forward<OnDisabled>(on_disabled)};
+        auto thunk = [](KilnRegisters* regs, uintptr_t caller, void* u) {
+            auto* b = static_cast<Box*>(u);
+            using RawEv = std::remove_const_t<EventT>;
+            EventT ev = RawEv::from_regs_(regs, caller);
+            b->fn(ev);
+            if constexpr (FlushAfter) ev.flush_(regs);
+        };
+        desc.destroy_user = &destroy_box<Box>;
+        if constexpr (!std::is_null_pointer_v<DecayDis>) desc.on_disabled = &disabled_box<Box>;
+        KilnHandle h = 0;
+        const KilnResult rc = api->subscribe_tap(owner, &desc, +thunk, box, &h);
+        if (rc != KILN_OK) {
+            delete box;
+            return Subscription{nullptr, 0, rc};
+        }
+        return Subscription{api, h, KILN_OK};
+    }
 }
 
+template <typename EventT, bool FlushAfter, auto Fn, typename OnDisabled = std::nullptr_t>
+inline Subscription subscribe_tap_nttp_impl(const KilnGateFunctionsApi* api, KilnOwner owner, uint32_t stable_id,
+                                            uint32_t tap_index, uint32_t mode, bool checked, int32_t priority,
+                                            uint32_t flags, KilnStr label, OnDisabled&& on_disabled = nullptr) {
+    if constexpr (std::is_pointer_v<decltype(Fn)>) {
+        static_assert(Fn != nullptr, "callback function pointer must not be null");
+    }
+    if (!api || !api->subscribe_tap) return Subscription{nullptr, 0, KILN_ERR_UNAVAILABLE};
+    using DecayDis = std::decay_t<OnDisabled>;
+    KilnGameFuncTapDesc desc{};
+    desc.size = sizeof(desc);
+    desc.func_id = stable_id;
+    desc.tap_index = tap_index;
+    desc.mode = mode;
+    desc.priority = priority;
+    desc.flags = flags | (checked ? KILN_GF_SUB_CHECKED : 0u);
+    if (api->header.size >= offsetof(KilnGateFunctionsApi, note_call_fault) + sizeof(api->note_call_fault)) {
+        desc.flags |= KILN_GF_SUB_TYPED_ISOLATED;
+    }
+    desc.label = label;
+    auto thunk = [](KilnRegisters* regs, uintptr_t caller, void*) {
+        using RawEv = std::remove_const_t<EventT>;
+        EventT ev = RawEv::from_regs_(regs, caller);
+        Fn(ev);
+        if constexpr (FlushAfter) ev.flush_(regs);
+    };
+    if constexpr (std::is_null_pointer_v<DecayDis>) {
+        (void)on_disabled;
+        KilnHandle h = 0;
+        const KilnResult rc = api->subscribe_tap(owner, &desc, +thunk, nullptr, &h);
+        if (rc != KILN_OK) return Subscription{nullptr, 0, rc};
+        return Subscription{api, h, KILN_OK};
+    } else {
+        using Box = DisabledBox<DecayDis>;
+        auto* box = new Box{api, std::forward<OnDisabled>(on_disabled)};
+        desc.destroy_user = &destroy_box<Box>;
+        desc.on_disabled = &disabled_box<Box>;
+        KilnHandle h = 0;
+        const KilnResult rc = api->subscribe_tap(owner, &desc, +thunk, box, &h);
+        if (rc != KILN_OK) {
+            delete box;
+            return Subscription{nullptr, 0, rc};
+        }
+        return Subscription{api, h, KILN_OK};
+    }
+}
+
+#if defined(_WIN32) && defined(_MSC_VER) && (defined(_M_X64) || defined(__x86_64__))
+template <typename T>
+using Win64Arg = std::conditional_t<std::is_floating_point_v<T>, T, uint64_t>;
+
+template <typename Ret>
+using Win64Ret = std::conditional_t<std::is_void_v<Ret> || std::is_floating_point_v<Ret>, Ret, uint64_t>;
+
+template <typename T>
+inline Win64Arg<T> to_win64_arg(T v) noexcept {
+    if constexpr (std::is_floating_point_v<T>) return v;
+    else return encode_u64(v);
+}
+
+template <typename Ret>
+inline Ret from_win64_ret(Win64Ret<Ret> raw) noexcept {
+    if constexpr (std::is_floating_point_v<Ret>) return raw;
+    else return decode_u64<Ret>(raw);
+}
+
+// Leaf SEH helper (no C++ objects with destructors): mirrors hooks_seh.cpp call_gf_frame filter.
+template <typename WRet, typename... WArgs>
+inline bool direct_call_seh(uintptr_t target, unsigned long* out_code,
+                            std::conditional_t<std::is_void_v<WRet>, char, WRet>* out_ret,
+                            WArgs... args) noexcept {
+    using FnPtr = WRet(KILN_CALL*)(WArgs...);
+    const auto fn = reinterpret_cast<FnPtr>(target);
+    __try {
+        if constexpr (std::is_void_v<WRet>) {
+            (void)out_ret;
+            fn(args...);
+        } else {
+            *out_ret = fn(args...);
+        }
+        return true;
+    } __except (*out_code = _exception_code(), EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+#endif
+
 template <typename Ret, size_t NStack, size_t... Pos, typename... Args>
-inline CallResult<Ret> call_impl(const KilnGateFunctionsApi* api, KilnOwner owner, uint32_t stable_id,
-                                 std::index_sequence<Pos...>, Args... args) noexcept {
+#if defined(_WIN32) && defined(_MSC_VER) && (defined(_M_X64) || defined(__x86_64__))
+__declspec(noinline)
+#endif
+inline CallResult<Ret> call_slow_impl(const KilnGateFunctionsApi* api, KilnOwner owner, uint32_t stable_id,
+                                      std::index_sequence<Pos...>, Args... args) noexcept {
     CallResult<Ret> res{};
     if (!api || !api->call) {
         res.status = KILN_ERR_UNAVAILABLE;
@@ -420,10 +628,53 @@ inline CallResult<Ret> call_impl(const KilnGateFunctionsApi* api, KilnOwner owne
     return res;
 }
 
+template <typename Ret, size_t NStack, bool DirectWin64 = false, size_t... Pos, typename... Args>
+inline CallResult<Ret> call_impl(const KilnGateFunctionsApi* api, KilnOwner owner, uint32_t stable_id,
+                                 std::index_sequence<Pos...> seq, Args... args) noexcept {
+    if (!api) {
+        CallResult<Ret> res{};
+        res.status = KILN_ERR_UNAVAILABLE;
+        return res;
+    }
+#if defined(_WIN32) && defined(_MSC_VER) && (defined(_M_X64) || defined(__x86_64__))
+    if constexpr (DirectWin64) {
+        if (api->header.size >= offsetof(KilnGateFunctionsApi, note_call_fault) + sizeof(api->note_call_fault) &&
+            api->prepare_call && api->note_call_fault) {
+            uintptr_t target = 0;
+            const KilnResult pr = api->prepare_call(owner, stable_id, 0, 0, &target);
+            if (pr == KILN_OK) {
+                using WRet = Win64Ret<Ret>;
+                std::conditional_t<std::is_void_v<WRet>, char, WRet> raw_ret{};
+                unsigned long fault_code = 0;
+                if (!direct_call_seh<WRet>(target, &fault_code, &raw_ret, to_win64_arg(args)...)) [[unlikely]] {
+                    api->note_call_fault(stable_id, target, fault_code);
+                    CallResult<Ret> res{};
+                    res.status = KILN_GF_ERR_FAULTED;
+                    return res;
+                }
+                CallResult<Ret> res{};
+                res.status = KILN_OK;
+                if constexpr (!std::is_void_v<Ret>) res.value = from_win64_ret<Ret>(raw_ret);
+                return res;
+            }
+            if (pr != KILN_GF_ERR_USE_SLOW_CALL) {
+                CallResult<Ret> res{};
+                res.status = pr;
+                return res;
+            }
+        }
+    }
+#endif
+    return call_slow_impl<Ret, NStack>(api, owner, stable_id, seq, args...);
+}
+
 template <typename Ret, size_t NStack, size_t... Pos, typename... Args>
-inline CallResult<Ret> call_ex_impl(const KilnGateFunctionsApi* api, KilnOwner owner, uint32_t stable_id,
-                                    int32_t below_priority, uint32_t flags, std::index_sequence<Pos...>,
-                                    Args... args) noexcept {
+#if defined(_WIN32) && defined(_MSC_VER) && (defined(_M_X64) || defined(__x86_64__))
+__declspec(noinline)
+#endif
+inline CallResult<Ret> call_ex_slow_impl(const KilnGateFunctionsApi* api, KilnOwner owner, uint32_t stable_id,
+                                         int32_t below_priority, uint32_t flags, std::index_sequence<Pos...>,
+                                         Args... args) noexcept {
     CallResult<Ret> res{};
     if (!api) {
         res.status = KILN_ERR_UNAVAILABLE;
@@ -450,6 +701,47 @@ inline CallResult<Ret> call_ex_impl(const KilnGateFunctionsApi* api, KilnOwner o
         if (res.status == KILN_OK) res.value = read_ret<Ret>(&frame);
     }
     return res;
+}
+
+template <typename Ret, size_t NStack, bool DirectWin64 = false, size_t... Pos, typename... Args>
+inline CallResult<Ret> call_ex_impl(const KilnGateFunctionsApi* api, KilnOwner owner, uint32_t stable_id,
+                                    int32_t below_priority, uint32_t flags, std::index_sequence<Pos...> seq,
+                                    Args... args) noexcept {
+    if (!api) {
+        CallResult<Ret> res{};
+        res.status = KILN_ERR_UNAVAILABLE;
+        return res;
+    }
+#if defined(_WIN32) && defined(_MSC_VER) && (defined(_M_X64) || defined(__x86_64__))
+    if constexpr (DirectWin64) {
+        if (api->header.size >= offsetof(KilnGateFunctionsApi, note_call_fault) + sizeof(api->note_call_fault) &&
+            api->prepare_call && api->note_call_fault) {
+            uintptr_t target = 0;
+            const KilnResult pr = api->prepare_call(owner, stable_id, below_priority, flags, &target);
+            if (pr == KILN_OK) {
+                using WRet = Win64Ret<Ret>;
+                std::conditional_t<std::is_void_v<WRet>, char, WRet> raw_ret{};
+                unsigned long fault_code = 0;
+                if (!direct_call_seh<WRet>(target, &fault_code, &raw_ret, to_win64_arg(args)...)) [[unlikely]] {
+                    api->note_call_fault(stable_id, target, fault_code);
+                    CallResult<Ret> res{};
+                    res.status = KILN_GF_ERR_FAULTED;
+                    return res;
+                }
+                CallResult<Ret> res{};
+                res.status = KILN_OK;
+                if constexpr (!std::is_void_v<Ret>) res.value = from_win64_ret<Ret>(raw_ret);
+                return res;
+            }
+            if (pr != KILN_GF_ERR_USE_SLOW_CALL) {
+                CallResult<Ret> res{};
+                res.status = pr;
+                return res;
+            }
+        }
+    }
+#endif
+    return call_ex_slow_impl<Ret, NStack>(api, owner, stable_id, below_priority, flags, seq, args...);
 }
 
 template <typename Ret, size_t NStack, size_t... Pos, typename... Args>
@@ -517,11 +809,11 @@ inline KilnResult trigger_tap_test_impl(const KilnGateFunctionsApi* api, uint32_
 }  // namespace detail
 
 inline void bind(const KilnGateFunctionsApi* table) noexcept {
-    detail::global_api().store(table, std::memory_order_release);
+    detail::g_api.store(table, std::memory_order_release);
 }
 
 inline const KilnGateFunctionsApi* bound() noexcept {
-    return detail::global_api().load(std::memory_order_acquire);
+    return detail::g_api.load(std::memory_order_acquire);
 }
 
 inline const KilnGateFunctionsApi* bind_from(const KilnApi* api) noexcept {
@@ -570,7 +862,11 @@ inline bool is_tap_resolved(uint32_t stable_id, uint32_t tap_index,
 }
 
 inline uintptr_t address_of(uint32_t stable_id, const KilnGateFunctionsApi* api = bound()) noexcept {
-    if (!api || !api->info) return 0;
+    if (!api) return 0;
+    if (api->header.size >= offsetof(KilnGateFunctionsApi, address) + sizeof(api->address) && api->address) {
+        return api->address(stable_id);
+    }
+    if (!api->info) return 0;
     KilnGameFuncInfo info{};
     info.size = sizeof(info);
     if (api->info(stable_id, &info) != KILN_OK) return 0;
@@ -580,7 +876,12 @@ inline uintptr_t address_of(uint32_t stable_id, const KilnGateFunctionsApi* api 
 
 inline uintptr_t tap_address_of(uint32_t stable_id, uint32_t tap_index,
                                 const KilnGateFunctionsApi* api = bound()) noexcept {
-    if (!api || !api->tap_info) return 0;
+    if (!api) return 0;
+    if (api->header.size >= offsetof(KilnGateFunctionsApi, tap_address) + sizeof(api->tap_address) &&
+        api->tap_address) {
+        return api->tap_address(stable_id, tap_index);
+    }
+    if (!api->tap_info) return 0;
     KilnGameFuncTapInfo info{};
     info.size = sizeof(info);
     if (api->tap_info(stable_id, tap_index, &info) != KILN_OK) return 0;

@@ -726,25 +726,25 @@ void sync_resource_hooks() {
     const bool want_data = (mask & (kResHookHandles | kResHookEverNew)) != 0;
     const bool want_key_of = (mask & kResHookEverNew) != 0;
     if (want_new && !s.by_key_before) {
-        s.by_key_before = gf::assets::resourceByKey::before(g_self, &on_by_key_before, 0, 0, "assets/ResourceByKey");
+        s.by_key_before = gf::assets::resourceByKey::before<&on_by_key_before>(g_self, 0, 0, "assets/ResourceByKey");
         if (!s.by_key_before) LOGW("assets: lazy hook ResourceByKey failed to install");
     } else if (!want_new && s.by_key_before) {
         s.by_key_before.reset();
     }
     if (want_data && !s.data_before) {
-        s.data_before = gf::assets::resourceData::before(g_self, &on_data_before, 0, 0, "assets/ResourceData");
+        s.data_before = gf::assets::resourceData::before<&on_data_before>(g_self, 0, 0, "assets/ResourceData");
         if (!s.data_before) LOGW("assets: lazy hook ResourceData failed to install");
     } else if (!want_data && s.data_before) {
         s.data_before.reset();
     }
     if (want_key_of && !s.key_of_before) {
-        s.key_of_before = gf::assets::resourceKeyOf::before(g_self, &on_key_of_before, 0, 0, "assets/ResourceKeyOf");
+        s.key_of_before = gf::assets::resourceKeyOf::before<&on_key_of_before>(g_self, 0, 0, "assets/ResourceKeyOf");
         if (!s.key_of_before) LOGW("assets: lazy hook ResourceKeyOf failed to install");
     } else if (!want_key_of && s.key_of_before) {
         s.key_of_before.reset();
     }
     if (want_new && !s.by_type_after) {
-        s.by_type_after = gf::assets::resourcesByType::after(g_self, &on_by_type_after, 0, 0, "assets/ResourcesByType");
+        s.by_type_after = gf::assets::resourcesByType::after<&on_by_type_after>(g_self, 0, 0, "assets/ResourcesByType");
         if (!s.by_type_after) LOGW("assets: lazy hook ResourcesByType failed to install");
     } else if (!want_new && s.by_type_after) {
         s.by_type_after.reset();
@@ -927,7 +927,7 @@ bool install_resource_hooks(std::string* why) {
         auto& s = subs();
         // Only ResourceInit is armed at boot; ResourceByKey / ResourceData / ResourceKeyOf / ResourcesByType
         // are lazily subscribed by sync_resource_hooks() once at least one mod asset override/addition is served.
-        ok = sub_install(s.init_after, gf::assets::resourceInit::after(g_self, &on_init_after, 0, 0, "assets/ResourceInit"), "ResourceInit", &w);
+        ok = sub_install(s.init_after, gf::assets::resourceInit::after<&on_init_after>(g_self, 0, 0, "assets/ResourceInit"), "ResourceInit", &w);
         if (!ok) {
             s.init_after.reset();
         }
@@ -1009,8 +1009,8 @@ bool install_content_hooks(std::string* why) {
     }
     if (ok) {
         auto& s = subs();
-        ok = sub_install(s.cmap_after, gf::assets::kfcContentMap::after(g_self, &on_cmap_after, 0, 0, "assets/KfcContentMap"), "KfcContentMap", &w) &&
-             sub_install(s.io_create_override, gf::assets::asyncIoCreate::override_fn(g_self, &on_io_create_override, 0, 0, "assets/AsyncIoCreate"), "AsyncIoCreate", &w);
+        ok = sub_install(s.cmap_after, gf::assets::kfcContentMap::after<&on_cmap_after>(g_self, 0, 0, "assets/KfcContentMap"), "KfcContentMap", &w) &&
+             sub_install(s.io_create_override, gf::assets::asyncIoCreate::override_fn<&on_io_create_override>(g_self, 0, 0, "assets/AsyncIoCreate"), "AsyncIoCreate", &w);
         if (!ok) {
             s.io_create_override.reset();
             s.cmap_after.reset();
@@ -1066,8 +1066,8 @@ bool install_ui_hooks(std::string* why) {
               cst("assets/uitex.free_count", &Y.free_count, &w) & cst("assets/uitex.map", &Y.uitex_map, &w);
     if (ok) {
         auto& s = subs();
-        ok = sub_install(s.populate_after, gf::assets::uiTexturePopulate::after(g_self, &on_populate_after, 0, 0, "assets/UiTexturePopulate.after"), "UiTexturePopulate", &w) &&
-             sub_install(s.populate_before, gf::assets::uiTexturePopulate::before(g_self, &on_populate_before, 0, 0, "assets/UiTexturePopulate.before"), "UiTexturePopulate", &w);
+        ok = sub_install(s.populate_after, gf::assets::uiTexturePopulate::after<&on_populate_after>(g_self, 0, 0, "assets/UiTexturePopulate.after"), "UiTexturePopulate", &w) &&
+             sub_install(s.populate_before, gf::assets::uiTexturePopulate::before<&on_populate_before>(g_self, 0, 0, "assets/UiTexturePopulate.before"), "UiTexturePopulate", &w);
         if (!ok) {
             s.populate_before.reset();
             s.populate_after.reset();

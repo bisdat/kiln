@@ -243,10 +243,10 @@ bool stats_apply_hooks() {
     auto& subs = stats_subs();
     if (want_send != g_send_hooked) {
         if (want_send) {
-            subs.cb = gf::repl::sendCallback::after(g_owner, &on_cb_after, 0, 0, "repl/stats SendCallback");
-            subs.wr_after = subs.cb.ok() ? gf::repl::entityWriter::after(g_owner, &on_wr_after, 0, 0, "repl/stats EntityWriter after")
+            subs.cb = gf::repl::sendCallback::after<&on_cb_after>(g_owner, 0, 0, "repl/stats SendCallback");
+            subs.wr_after = subs.cb.ok() ? gf::repl::entityWriter::after<&on_wr_after>(g_owner, 0, 0, "repl/stats EntityWriter after")
                                          : gf::Subscription{};
-            subs.wr_before = subs.wr_after.ok() ? gf::repl::entityWriter::before(g_owner, &on_wr_before, 0, 0, "repl/stats EntityWriter")
+            subs.wr_before = subs.wr_after.ok() ? gf::repl::entityWriter::before<&on_wr_before>(g_owner, 0, 0, "repl/stats EntityWriter")
                                                 : gf::Subscription{};
             g_send_hooked = subs.cb.ok() && subs.wr_before.ok() && subs.wr_after.ok();
             if (!g_send_hooked) {
@@ -269,8 +269,8 @@ bool stats_apply_hooks() {
     }
     if (want_tick != g_tick_hooked) {
         if (want_tick) {
-            subs.ack = gf::repl::ackReceive::before(g_owner, &on_ack_before, 0, 0, "repl/stats AckReceive");
-            subs.reset = subs.ack.ok() ? gf::repl::ecsReset::before(g_owner, &on_reset_before, 0, 0, "repl/stats EcsReset")
+            subs.ack = gf::repl::ackReceive::before<&on_ack_before>(g_owner, 0, 0, "repl/stats AckReceive");
+            subs.reset = subs.ack.ok() ? gf::repl::ecsReset::before<&on_reset_before>(g_owner, 0, 0, "repl/stats EcsReset")
                                        : gf::Subscription{};
             g_tick_hooked = subs.ack.ok() && subs.reset.ok();
             if (!g_tick_hooked) {

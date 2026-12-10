@@ -3,7 +3,7 @@
   "registrySchema": 1,
   "registry": "gameFunctions",
   "typeName": "GameFunctions",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "stability": "experimental",
   "experimentalId": "KILNX035",
   "kind": "function",
@@ -2836,7 +2836,8 @@
         "call",
         "observe",
         "before",
-        "after"
+        "after",
+        "cancel"
       ],
       "doc": "Reveals circular fog-of-war around a world XZ coordinate; Kiln captures the FogOfWar pointer and exposes mod fog reveal calls.",
       "params": [

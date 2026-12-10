@@ -393,7 +393,7 @@ function Banners({ game, ctl, pending, onOffer, boot, state, nameOf }: { game: G
         <SendToSupport from="banner" target={{ game: game.id }} kind="noload" />
         <button type="button" className="k-link" onClick={() => useRuntimeChanges.getState().clear(game.id)}>{t("common.dismiss")}</button>
       </>}>
-        <RuntimeFailure error={change.error} platform={game.platform} fallback={t("play.banner.noReason")}>
+        <RuntimeFailure error={change.error} platform={game.platform} fallback={t("play.banner.noReason")} game={game} version={change.version}>
           {has ? rich("play.banner.stillHas", { version: <span className="k-mono">{has}</span> }) : t("play.banner.notInGame")}
         </RuntimeFailure>
       </Banner>,
@@ -518,7 +518,7 @@ function GameBehindBanner({ game, behind }: { game: GameInstall; behind: GameBeh
       {failed && (
         <div data-testid="game-behind-failed">
           {t("play.banner.behindFailed")}{" "}
-          <RuntimeFailure error={change?.error} platform={game.platform} fallback={t("play.banner.noReason")} />
+          <RuntimeFailure error={change?.error} platform={game.platform} fallback={t("play.banner.noReason")} game={game} version={change?.version} />
         </div>
       )}
     </Banner>

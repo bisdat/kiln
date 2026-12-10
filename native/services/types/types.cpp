@@ -445,13 +445,13 @@ bool sync_runner_subs() {
                            g_off_count.load(std::memory_order_acquire), g_profile.active);
     bool added_after = false;
     if (want.after && !g_runner_after) {
-        auto sub = gf::types::programRunner::after(g_owner, &runner_after, 0, 0, "types/ProgramRunner");
+        auto sub = gf::types::programRunner::after<&runner_after>(g_owner, 0, 0, "types/ProgramRunner");
         if (!sub) return false;
         g_runner_after = sub.release();
         added_after = true;
     }
     if (want.before && !g_runner_before) {
-        auto sub = gf::types::programRunner::before(g_owner, &runner_before, 0, 0, "types/ProgramRunner");
+        auto sub = gf::types::programRunner::before<&runner_before>(g_owner, 0, 0, "types/ProgramRunner");
         if (!sub) {
             if (added_after) {
                 if (const auto* api = gf::bound()) api->unsubscribe(g_runner_after);
@@ -1072,9 +1072,9 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
         // Prove and park the physical hook at boot (subscribe once, then unsubscribe immediately) so
         // types.programRunner is hooked with live_subs == 0 while idle (no runtime CHECKED risk later,
         // and entry_trampoline returns immediately when nothing is disabled or profiling).
-        auto sub_after = gf::types::programRunner::after(g_owner, &runner_after, 0, 0, "types/ProgramRunner");
+        auto sub_after = gf::types::programRunner::after<&runner_after>(g_owner, 0, 0, "types/ProgramRunner");
         auto sub_before =
-            sub_after ? gf::types::programRunner::before(g_owner, &runner_before, 0, 0, "types/ProgramRunner")
+            sub_after ? gf::types::programRunner::before<&runner_before>(g_owner, 0, 0, "types/ProgramRunner")
                       : gf::Subscription{};
         if (sub_after && sub_before) {
             sub_before.reset();

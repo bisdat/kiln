@@ -598,8 +598,8 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
         logf(KILN_LOG_INFO, "repl: observe off (%s)", row_text("repl.observe", "feature repl.observe is off on this build").c_str());
     } else {
         auto& subs = send_step_subs();
-        subs.after = gf::repl::sendStep::after(owner, &on_send_step_after, 0, 0, "repl/SendStep after");
-        subs.before = subs.after.ok() ? gf::repl::sendStep::before(owner, &on_send_step_before, 0, 0, "repl/SendStep")
+        subs.after = gf::repl::sendStep::after<&on_send_step_after>(owner, 0, 0, "repl/SendStep after");
+        subs.before = subs.after.ok() ? gf::repl::sendStep::before<&on_send_step_before>(owner, 0, 0, "repl/SendStep")
                                       : gf::Subscription{};
         if (!subs.before.ok() || !subs.after.ok()) {
             const KilnResult rc = !subs.after.ok() ? subs.after.status() : subs.before.status();

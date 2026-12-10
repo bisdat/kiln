@@ -1005,12 +1005,12 @@ void record_install() {
         // Bump generation before subscribing so any worker entering on_runner_before sees the new generation.
         g_record_gen.fetch_add(1, std::memory_order_release);
         // Priority 1000: outermost in BEFORE (runs before lower-priority links) and outermost-exit in AFTER (LIFO).
-        auto after_sub = gf::types::programRunner::after(g_owner, &on_runner_after, 1000, KILN_GF_SUB_CHECKED, "world/slice-record");
+        auto after_sub = gf::types::programRunner::after<&on_runner_after>(g_owner, 1000, KILN_GF_SUB_CHECKED, "world/slice-record");
         KilnResult rc = after_sub.status();
         gf::Subscription before_sub;
         if (after_sub) {
             before_sub =
-                gf::types::programRunner::before(g_owner, &on_runner_before, 1000, KILN_GF_SUB_CHECKED, "world/slice-record");
+                gf::types::programRunner::before<&on_runner_before>(g_owner, 1000, KILN_GF_SUB_CHECKED, "world/slice-record");
             rc = before_sub.status();
         }
         if (rc == KILN_OK && after_sub && before_sub) {

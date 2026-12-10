@@ -5866,6 +5866,18 @@ pub fn xhl_host(game_dir: &Path) -> HostPrerequisite {
     }.into() }
 }
 
+/// The Greeneye row's prerequisite while GreenEye support is turned off in Runtime ([`crate::install::greeneye_off`]):
+/// its mods do not run, which is a note and no error (nothing else of Kiln needs the part). None while it is there.
+pub fn greeneye_part(game_dir: &Path) -> Option<HostPrerequisite> {
+    crate::install::greeneye_off(game_dir).then(|| HostPrerequisite { available: false, text: greeneye_off_text() })
+}
+
+/// The sentence for a game whose GreenEye support is turned off: [`crate::install::GREENEYE_OFF`], and what to do.
+pub fn greeneye_off_text() -> String {
+    format!("{}: Kiln does not run Greeneye mods without it. Everything else works; turn the greeneye part on in Runtime to use them",
+            crate::install::GREENEYE_OFF)
+}
+
 /// One engine plugin's state file, or an external host's prerequisite report.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -5978,7 +5990,7 @@ pub fn status(game_dir: &Path) -> Vec<EngineStatus> {
                 file: f.display().to_string(),
                 own_loader: notes.iter().find(|n| n.loader.kind == k).cloned(),
                 effects,
-                prerequisite: None,
+                prerequisite: (k == ModKind::Greeneye).then(|| greeneye_part(game_dir)).flatten(),
                 startup_failed: sf_startup.of(k),
                 startup_skipped: sf_startup.skip_of(k),
             })

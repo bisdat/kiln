@@ -357,14 +357,14 @@ bool activate() {
     const auto owner = g_owner;
     // The observing detour first: were a later hook to fail, a WearDelta detour that only looks changes nothing.
     // Local subscriptions auto-unsubscribe if any subsequent subscription fails.
-    auto s_delta_after = gf::items::wearDelta::after(owner, &on_wear_delta_after, 0, 0, "items/toolwear-delta-after");
-    auto s_delta_before = s_delta_after.ok() ? gf::items::wearDelta::before(owner, &on_wear_delta_before, 0, 0, "items/toolwear-delta-before")
+    auto s_delta_after = gf::items::wearDelta::after<&on_wear_delta_after>(owner, 0, 0, "items/toolwear-delta-after");
+    auto s_delta_before = s_delta_after.ok() ? gf::items::wearDelta::before<&on_wear_delta_before>(owner, 0, 0, "items/toolwear-delta-before")
                                              : gf::Subscription{};
-    auto s_item_after = s_delta_before.ok() ? gf::items::wearItem::after(owner, &on_wear_item_after, 0, 0, "items/toolwear-item-after")
+    auto s_item_after = s_delta_before.ok() ? gf::items::wearItem::after<&on_wear_item_after>(owner, 0, 0, "items/toolwear-item-after")
                                             : gf::Subscription{};
-    auto s_item_before = s_item_after.ok() ? gf::items::wearItem::before(owner, &on_wear_item_before, 0, 0, "items/toolwear-item-before")
+    auto s_item_before = s_item_after.ok() ? gf::items::wearItem::before<&on_wear_item_before>(owner, 0, 0, "items/toolwear-item-before")
                                            : gf::Subscription{};
-    auto s_spawn = s_item_before.ok() ? gf::items::actorSpawnUpdate::tap_spawnWearCall::modify(owner, &on_spawn_call, 0, 0, "items/toolwear-spawn")
+    auto s_spawn = s_item_before.ok() ? gf::items::actorSpawnUpdate::tap_spawnWearCall::modify<&on_spawn_call>(owner, 0, 0, "items/toolwear-spawn")
                                       : gf::Subscription{};
     if (!s_spawn.ok()) {
         off(KILN_CAP_REASON_FAULTED, "a hook of the durability debit could not be placed (kiln.log has the hook registry's reason)");

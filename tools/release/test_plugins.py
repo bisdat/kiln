@@ -41,6 +41,7 @@ COMPONENTS = {
     "eml": {"sides": BOTH, "default": True, "requires": ["core"]},
     "shroudforge": {"sides": BOTH, "default": True, "requires": ["core"]},
     "enshwick": {"sides": BOTH, "default": True, "requires": ["core"]},
+    "greeneye": {"sides": BOTH, "default": True, "requires": ["core"]},
     "samples": {"sides": ["server"], "default": False, "requires": ["core"]},
     # Kiln's interpreter (component sfi)
     "sfi": {"sides": BOTH, "default": True, "requires": ["core", "eml"]},
@@ -70,9 +71,11 @@ class ExpectedTests(unittest.TestCase):
 
     def test_every_compatibility_plugin_is_expected(self):
         exp = dict(pl.expected(str(ROOT)))
-        for p in ("greeneye", "flame", "shroudtopia", "set", "enshwick", "shroudlink", "ember", "shroudforge"):
+        for p in ("flame", "shroudtopia", "set", "enshwick", "shroudlink", "ember", "shroudforge"):
             self.assertEqual(exp.get(f"kiln/plugins/kiln-{p}.dll"), "core", p)
         self.assertEqual(exp["kiln/plugins/kiln-emf.dll"], "emf")
+        # GreenEye support is a default part of its own: players may leave it out (antivirus tools flag the DLL)
+        self.assertEqual(exp["kiln/plugins/kiln-greeneye.dll"], "greeneye")
         for name in ("lua.dll", "mod.json", "EMF-LICENSE.txt", "Lua-LICENSE.txt", "SOURCE.txt"):
             self.assertEqual(exp[f"kiln/plugins/emf-lua/{name}"], "emf")
         self.assertEqual(exp["kiln/plugins/kiln-eml.dll"], "eml")
@@ -147,7 +150,7 @@ class CheckTests(unittest.TestCase):
             f.write_bytes(b"MZ..")
         (stage / "kiln-runtime.json").write_text(json.dumps({"format": 1, "components": COMPONENTS}))
         self.assertEqual(self.check(str(stage)), 0)
-        (stage / "core" / "kiln/plugins/kiln-greeneye.dll").unlink()
+        (stage / "greeneye" / "kiln/plugins/kiln-greeneye.dll").unlink()
         self.assertEqual(self.check(str(stage)), 1)
 
 
@@ -396,6 +399,8 @@ class WiringTests(unittest.TestCase):
         self.assertIn("tools/release/lib/plugins.py\" check", s)
         self.assertRegex(s, r'"emf": \{"sides": \["server", "client"\], "default": True')
         self.assertRegex(s, r'"enshwick": \{"sides": \["server", "client"\], "default": True')
+        self.assertRegex(s, r'"greeneye": \{"sides": \["server", "client"\], "default": True, "requires": \["core"\]')
+        self.assertIn("kiln-greeneye.*) comp=greeneye ;;", s)
         self.assertRegex(s, r'"sfi": \{"sides": \["server", "client"\], "default": True, "requires": \["core", "eml"\]')
         self.assertIn("build-runtime.sh", s)
 

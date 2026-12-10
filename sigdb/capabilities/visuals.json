@@ -23,13 +23,13 @@
             "visuals/ResolveEquipmentVisuals",
             "visuals/ResolveSpawnEntityMid"
           ],
-          "at": "native/services/visuals/visuals.cpp:826"
+          "at": "native/services/visuals/visuals.cpp:653"
         }
       ],
       "evidence": [
-        "native/services/visuals/visuals.cpp:996",
+        "native/services/visuals/visuals.cpp:1103",
         "native/core/abi/services/kiln_visuals.h:27",
-        "native/services/visuals/visuals.cpp:978",
+        "native/services/visuals/visuals.cpp:1085",
         "managed/services/Kiln.Visuals/VisualsNative.cs:10"
       ],
       "confidence": "checked",
@@ -52,7 +52,7 @@
         {
           "symbol": "visuals/ResolveEquipmentVisuals",
           "mode": "steer",
-          "at": "native/services/visuals/visuals.cpp:826"
+          "at": "native/services/visuals/visuals.cpp:653"
         }
       ],
       "writes": [
@@ -90,9 +90,9 @@
         "Visuals.ClearAllLocalPreview"
       ],
       "evidence": [
-        "native/services/visuals/visuals.cpp:562",
+        "native/services/visuals/visuals.cpp:593",
         "native/services/visuals/visuals_core.cpp:777",
-        "native/services/visuals/visuals.cpp:477",
+        "native/services/visuals/visuals.cpp:498",
         "native/services/visuals/visuals_core.cpp:777",
         "native/services/visuals/visuals_core.cpp:964",
         "managed/services/Kiln.Visuals/Visuals.cs:38"
@@ -117,7 +117,7 @@
         {
           "symbol": "visuals/ResolveSpawnEntityMid",
           "mode": "steer",
-          "at": "native/services/visuals/visuals.cpp:916"
+          "at": "native/services/visuals/visuals.cpp:682"
         }
       ],
       "writes": [
@@ -134,7 +134,7 @@
         "Visuals.Set"
       ],
       "evidence": [
-        "native/services/visuals/visuals.cpp:583",
+        "native/services/visuals/visuals.cpp:618",
         "native/services/visuals/visuals_core.cpp:838",
         "native/services/visuals/visuals_core.cpp:838",
         "managed/services/Kiln.Visuals/Visuals.cs:41"
@@ -193,7 +193,7 @@
         {
           "symbol": "preview/AppearancePrefix",
           "mode": "steer",
-          "at": "native/services/visuals/visuals.cpp:813"
+          "at": "native/services/visuals/visuals.cpp:642"
         }
       ],
       "writes": [
@@ -229,8 +229,8 @@
         "Visuals.SetItemColors"
       ],
       "evidence": [
-        "native/services/visuals/visuals.cpp:190",
-        "native/services/visuals/visuals.cpp:573",
+        "native/services/visuals/visuals.cpp:211",
+        "native/services/visuals/visuals.cpp:605",
         "native/services/visuals/visuals_core.cpp:150",
         "native/services/visuals/visuals_core.cpp:792"
       ],
