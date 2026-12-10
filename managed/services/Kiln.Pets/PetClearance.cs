@@ -216,32 +216,33 @@ internal static class PetClearance
 
     private sealed class Source
     {
-        public DateTime Stamp;
+        public WatchedFiles.Text? Text;  // what Entries were parsed from
         public double CheckedAt = double.NegativeInfinity;
         public List<PetClearanceEntry> Entries = [];
     }
 
+    // The file as the off-tick look last found it (WatchedFiles: after its first read no disk on the server tick; HTR,
+    // 2026-12-10, stats on the tick held the hosted world on a slow disk), parsed again when it changed, at most every
+    // RecheckSeconds. A file that could not be read is read again by the look, so a file held open while it is written, or
+    // one whose permissions are fixed, brings its profiles back.
     private static List<PetClearanceEntry> Read(string path, string label)
     {
-        if (!Files.TryGetValue(path, out var s)) Files[path] = s = new Source { Stamp = DateTime.MinValue };
+        if (!Files.TryGetValue(path, out var s)) Files[path] = s = new Source();
         var now = Clock();
         if (now - s.CheckedAt < RecheckSeconds) return s.Entries;
         s.CheckedAt = now;
-        DateTime stamp;
-        try { stamp = File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { stamp = DateTime.MinValue; }
-        if (stamp == s.Stamp) return s.Entries;
-        s.Stamp = stamp;
+        var text = WatchedFiles.Get(path);
+        if (ReferenceEquals(text, s.Text)) return s.Entries;
+        s.Text = text;
         s.Entries = [];
-        if (stamp == DateTime.MinValue) return s.Entries;
-        try { s.Entries = Parse(File.ReadAllText(path), label, out var problems).ToList(); Warn(path, problems); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        if (!text.Exists) return s.Entries;
+        if (text.Content is null)
         {
-            // read again at the next recheck: a file held open while it is written, or one whose permissions are fixed,
-            // keeps its last write time, so its stamp alone would never bring its profiles back
-            s.Stamp = DateTime.MinValue;
-            Warn(path, [$"not read: {e.Message}"]);
+            Warn(path, [$"not read: {text.Error}"]);
+            return s.Entries;
         }
+        s.Entries = Parse(text.Content, label, out var problems).ToList();
+        Warn(path, problems);
         return s.Entries;
     }
 

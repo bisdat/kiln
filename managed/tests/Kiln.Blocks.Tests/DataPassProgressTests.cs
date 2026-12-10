@@ -16,12 +16,14 @@ public sealed unsafe class DataPassProgressTests : IDisposable
     private static readonly List<(string Id, string Label, string Detail, ulong Done, ulong Total)> Calls = [];
     private StartProgress.Table* _table;
     private static readonly Func<ModEntry, ulong> Real = BlocksStartup.Counter;
+    private static readonly Func<string, bool> RealFolders = ModFolders.DirectoryExists;
 
     private const string Keen = """{ "name": "Keen", "stat": "crit-chance", "stacks": false, "group": "edge", "tiers": [ { "min": 0.02, "max": 0.05 } ] }""";
 
     public void Dispose()
     {
         BlocksStartup.Counter = Real;
+        ModFolders.DirectoryExists = RealFolders;
         BlocksStartup.ResetStartForTests();
         ModsBackend.Current = _previous;
         StartProgress.Use(0);
@@ -119,6 +121,53 @@ public sealed unsafe class DataPassProgressTests : IDisposable
         Pass();
         Assert.NotNull(Blocks.Find("edge", id));
         Assert.Null(Blocks.Find("keen", id));
+        foreach (var c in contexts) c.Retire();
+    }
+
+    /// <summary>HTR, 2026-12-10: "kiln blocks data took 366 ms in Pre". A loaded mod without a blocks/ folder is never done,
+    /// so every data pass (every 10th step, in the server's Pre) asked the disk about it again. It is asked once per load.</summary>
+    [Fact]
+    public void A_mod_without_a_blocks_folder_is_looked_up_once_per_load_not_at_every_pass()
+    {
+        var id = Uid("plain");
+        var dir = Path.Combine(Path.GetTempPath(), $"kiln-data-pass-{Guid.NewGuid():N}");
+        _dirs.Add(dir);
+        Directory.CreateDirectory(dir);
+        var asked = 0;
+        ModFolders.DirectoryExists = d =>
+        {
+            if (Path.GetFileName(d) == "blocks") asked++;
+            return RealFolders(d);
+        };
+        var contexts = new List<ModContext>();
+        ModEntry Loaded()
+        {
+            var info = new ModInfo(id, id, "1", dir);
+            contexts.Add(HostAccess.CreateContext(info, (ulong)(900 + contexts.Count), "."));
+            return new ModEntry(id, id, "1", dir, ModSide.Server, ModState.Loaded, null, [], 0, info);
+        }
+        var first = Loaded();
+        ModsBackend.Current = new ListedMods(first);
+        for (var i = 0; i < 600; i++)  // 6000 steps of a 60 Hz world: 100 s
+        {
+            Pass();
+            Assert.False(BlocksStartup.PassDue);
+        }
+        Assert.Equal(1, asked);
+
+        // a new load of the mod (unload and load, a reload) looks again, and finds the folder it brought
+        Directory.CreateDirectory(Path.Combine(dir, "blocks"));
+        File.WriteAllText(Path.Combine(dir, "blocks", "a.json"), $$"""{ "format": 1, "affixes": { "keen": {{Keen}} } }""");
+        Pass();
+        Assert.Null(Blocks.Find("keen", id));  // a folder added while the mod stays loaded counts from its next load (a reload)
+        Assert.Equal(1, asked);
+        var second = Loaded();
+        ModsBackend.Current = new ListedMods(second);
+        Pass();
+        Assert.Equal(2, asked);
+        Assert.NotNull(Blocks.Find("keen", id));
+        for (var i = 0; i < 100; i++) Pass();
+        Assert.Equal(2, asked);  // done: not asked again
         foreach (var c in contexts) c.Retire();
     }
 

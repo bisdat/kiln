@@ -175,7 +175,7 @@ internal static class ModValuesAuthoring
             if (!m.IsLoaded || m.Directory.Length == 0) continue;
             var owner = m.Id.ToLowerInvariant();
             if (!ModValueRules.IsOwner(owner)) continue;
-            if (!Directory.Exists(Path.Combine(ModFiles.ContentDirectory(m.Directory), Folder))) continue;
+            if (!ModFolders.Has(m, Folder)) continue;  // once per load of the mod, not every 25 steps (ModFolders: a slow disk held the world)
             seen.Add(owner);
             var generation = m.Info is { } info ? ModContext.FindLive(info) : null;
             if (!Mods_.TryGetValue(owner, out var l) || !ReferenceEquals(l.Generation, generation) || l.Directory != m.Directory)

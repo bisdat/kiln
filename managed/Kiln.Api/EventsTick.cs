@@ -256,6 +256,7 @@ internal static class ServiceTick
             foreach (var e in Volatile.Read(ref _entries))
             {
                 if (!e.Active) continue;
+                PreTiming.Enter(e.Label);  // named while it runs (Kiln.Host's hosted-world line: a held step is no pause menu)
                 try
                 {
                     e.Handler(in tick);
@@ -265,6 +266,10 @@ internal static class ServiceTick
                     e.Faults++;
                     if (e.Faults <= 5 || e.Faults % 1000 == 0)
                         Backend.Current.Log(0, LogLevel.Error, $"kiln service tick '{e.Name}' threw ({e.Faults}x): {ex}");
+                }
+                finally
+                {
+                    PreTiming.Leave();
                 }
                 t = PreTiming.Lap(e.Label, t);
             }

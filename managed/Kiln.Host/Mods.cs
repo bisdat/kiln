@@ -1429,6 +1429,7 @@ internal sealed partial class ModManager : IModsBackend, IDisposable
         {
             if (mod.Disabled) continue;
             var start = PreTiming.Now();
+            PreTiming.Enter(mod.PreLabel);  // named while it runs (the hosted-world line: a held step is no pause menu)
             var previous = SynchronizationContext.Current;
             SynchronizationContext.SetSynchronizationContext(mod.ModContext.Scheduler.SynchronizationContext);
             HostAccess.Current = mod.ModContext;
@@ -1466,6 +1467,7 @@ internal sealed partial class ModManager : IModsBackend, IDisposable
             {
                 SynchronizationContext.SetSynchronizationContext(previous);
                 HostAccess.Current = null;
+                PreTiming.Leave();
             }
             var ticks = PreTiming.Now() - start;
             Account(mod, ticks, pre: true);
@@ -1485,6 +1487,7 @@ internal sealed partial class ModManager : IModsBackend, IDisposable
         {
             if (mod.Disabled || !mod.ModContext.Tick.HasPost) continue;
             var start = Stopwatch.GetTimestamp();
+            PreTiming.Enter(mod.PreLabel);  // named while it runs (the hosted-world line: a held step is no pause menu)
             var previous = SynchronizationContext.Current;
             SynchronizationContext.SetSynchronizationContext(mod.ModContext.Scheduler.SynchronizationContext);
             HostAccess.Current = mod.ModContext;
@@ -1500,6 +1503,7 @@ internal sealed partial class ModManager : IModsBackend, IDisposable
             {
                 SynchronizationContext.SetSynchronizationContext(previous);
                 HostAccess.Current = null;
+                PreTiming.Leave();
             }
             Account(mod, Stopwatch.GetTimestamp() - start, pre: false);
         }

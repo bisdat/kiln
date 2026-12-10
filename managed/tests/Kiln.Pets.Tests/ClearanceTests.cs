@@ -21,6 +21,7 @@ public sealed class ClearanceTests : IDisposable
     public ClearanceTests()
     {
         Directory.CreateDirectory(_dir);
+        OffTickPoller.InlineForTests = true;  // the files are looked at when the recheck is due, on this thread (in a game: off the tick)
         PetClearance.ResetForTests();
         PetFollower.ResetForTests();
         PetClearance.SourcesOn = true;

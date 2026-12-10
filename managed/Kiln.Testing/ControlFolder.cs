@@ -27,13 +27,20 @@ internal sealed class ControlFolder
     private readonly IRunnerEnv _env;
     private readonly List<Waiter> _waiting = new();
     private long _next;
+    // In a game the folder is looked at off the tick thread (HTR, 2026-12-10: Kiln's file polls in the server's Pre held
+    // the hosted world on a slow disk): the look reads and deletes the .cmd files, the tick runs them.
+    private readonly OffTickPoller? _poller;
+    private readonly System.Collections.Concurrent.ConcurrentQueue<(string Text, string Result)> _incoming = new();
 
-    public ControlFolder(CheckRunner runner, string directory, IRunnerEnv env)
+    /// <param name="lookOffTick">A pool timer looks at the folder (Kiln's checks service); without it only
+    /// <c>Poll(now: true)</c> looks, on the caller's thread (tests).</param>
+    public ControlFolder(CheckRunner runner, string directory, IRunnerEnv env, bool lookOffTick = false)
     {
         _runner = runner;
         _env = env;
         Directory = directory;
         runner.Events += OnEvent;
+        if (lookOffTick) _poller = new OffTickPoller("checks control folder", EveryMs, Look);
     }
 
     public string Directory { get; }
@@ -53,13 +60,31 @@ internal sealed class ControlFolder
                 _waiting.RemoveAt(i);
                 Write(w.File, w.Command, false, $"no outcome within {ResultTimeout.TotalMinutes:0} min");
             }
+        if (now || _poller is null) Look();
+        else _poller.TickLook();  // tests that step the world; in a game the timer looked
+        while (_incoming.TryDequeue(out var c))
+        {
+            try
+            {
+                Execute(c.Text, c.Result);
+            }
+            catch (Exception e)
+            {
+                Write(c.Result, c.Text, false, e.Message);
+            }
+        }
+    }
+
+    /// <summary>The waiting .cmd files read and deleted, their commands queued for the tick (off the tick in a game).</summary>
+    private void Look()
+    {
         if (!System.IO.Directory.Exists(Directory)) return;
         IEnumerable<string> files;
         try
         {
             files = System.IO.Directory.EnumerateFiles(Directory, "*.cmd").Order(StringComparer.Ordinal).Take(8).ToList();
         }
-        catch (IOException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return;
         }
@@ -71,19 +96,11 @@ internal sealed class ControlFolder
                 text = File.ReadAllText(file).Trim();
                 File.Delete(file);
             }
-            catch (IOException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 continue;  // still being written
             }
-            var result = Path.ChangeExtension(file, ".result.json");
-            try
-            {
-                Execute(text, result);
-            }
-            catch (Exception e)
-            {
-                Write(result, text, false, e.Message);
-            }
+            _incoming.Enqueue((text, Path.ChangeExtension(file, ".result.json")));
         }
     }
 

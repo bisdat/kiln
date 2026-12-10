@@ -14,8 +14,8 @@ namespace Kiln;
 /// </summary>
 internal static class DefinitionsExport
 {
-    private static string? _last;
-    private static bool _warned;
+    private static volatile string? _last;
+    private static int _warned;
 
     public static string FilePath => Path.Combine(KilnPaths.State, "content-definitions.json");
 
@@ -27,19 +27,27 @@ internal static class DefinitionsExport
             var json = NewContent.DefinitionsJson();
             if (json == _last) return;
             var file = FilePath;
-            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             var text = new StringBuilder(json.Length + 96)
                 .Append("{\"format\": 1, \"written\": \"").Append(DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"))
                 .Append("\", \"definitions\": ").Append(json).Append("}\n").ToString();
-            File.WriteAllText(file + ".tmp", text, new UTF8Encoding(false));
-            File.Move(file + ".tmp", file, overwrite: true);
+            // written off the tick (HTR, 2026-12-10: a write on the server tick waits for the disk); a write that fails is
+            // tried again at a later check, off the tick too
             _last = json;
+            OffTickWriter.Write(file, text, e =>
+            {
+                _last = null;
+                Warn(e);
+            });
         }
         catch (Exception e)
         {
-            if (_warned) return;
-            _warned = true;
-            try { Backend.Current.Log(0, LogLevel.Warn, $"Kiln.Content: could not write {FilePath}: {e.Message}"); } catch { }
+            Warn(e);
         }
+    }
+
+    private static void Warn(Exception e)
+    {
+        if (Interlocked.Exchange(ref _warned, 1) != 0) return;
+        try { Backend.Current.Log(0, LogLevel.Warn, $"Kiln.Content: could not write {FilePath}: {e.Message}"); } catch { }
     }
 }

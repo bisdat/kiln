@@ -181,8 +181,13 @@ internal sealed record HostConfig(int FaultLimit, double FaultWindowSeconds, int
 /// the mod manager, the lifecycle events, the control folder and the GC pacer.</summary>
 internal sealed unsafe class HostRuntime : IHostServices, IKilnBackend
 {
-    private const long ControlEveryMs = 1000;   // by the clock: a 60 Hz world listed the folder 2.4x a second at 25 steps
-    private long _nextControl;
+    // The control folder is looked at by the clock (a 60 Hz world listed it 2.4x a second at 25 steps) and off the tick
+    // thread (HTR, 2026-12-10: Kiln's file polls in the server's Pre held the hosted world for seconds on a slow disk): a
+    // pool timer reads and deletes the .cmd files while a world steps, the step runs them.
+    private const int ControlEveryMs = 1000;
+    private OffTickPoller? _controlPoller;
+    private readonly ConcurrentQueue<(string Text, string Result)> _controlIn = new();
+    private long _lastStepAt;  // Environment.TickCount64 of the last StepMods: the folder is looked at only while a world steps
     private const int StatsEverySteps = 1470;   // ~60 s
     private const int StartedFallbackSteps = 2450;  // ~100 s without "LoadEcsScene to Run": start anyway
     private const int MaxQueuedGameLines = 4096;
@@ -227,6 +232,8 @@ internal sealed unsafe class HostRuntime : IHostServices, IKilnBackend
     // Client hosting its world: a line when the hosted world stops stepping (the pause menu of a world hosted offline) and
     // one when it steps again (HostedPause)
     private readonly HostedPause _hostedPause = new();
+    // made once: the server's step passes one every step (no delegate allocated per step)
+    private static readonly Func<string?> LastWorstWords = PreTiming.LastWorst, HoldingWords = PreTiming.Holding;
     private Action<string>? _infoLine;
     private Action<string> InfoLine => _infoLine ??= text => Log(LogLevel.Info, text);
     private readonly DateTime _startedAt = DateTime.UtcNow;
@@ -261,6 +268,7 @@ internal sealed unsafe class HostRuntime : IHostServices, IKilnBackend
         _version = api->Version().ToString();
         _owner = OwnerCreate("host");
         _control = NativeCalls.Path(api, KilnAbi.PathControl);
+        _controlPoller = new OffTickPoller("kiln control folder", ControlEveryMs, LookControl);
         var kiln = NativeCalls.Path(api, KilnAbi.PathKiln);
         var logs = NativeCalls.Path(api, KilnAbi.PathLogs);
         // The profile (kiln.profile): which folders load, where configs and per-mod data go. Configs follow the
@@ -596,7 +604,7 @@ internal sealed unsafe class HostRuntime : IHostServices, IKilnBackend
             return;
         }
         var tick = HostAccess.Tick(t->Step, t->Clock, t->ClockDelta, t->ClockPeriod, t->WallDeltaMs);
-        _mods.Post(in tick);
+        PostMods(in tick);
         PaceGc();
     }
 
@@ -652,7 +660,7 @@ internal sealed unsafe class HostRuntime : IHostServices, IKilnBackend
         try
         {
             var tick = HostAccess.Tick(t->Step, t->Clock, t->ClockDelta, t->ClockPeriod, t->WallDeltaMs);
-            _mods.Post(in tick);
+            PostMods(in tick);
         }
         finally
         {
@@ -687,7 +695,7 @@ internal sealed unsafe class HostRuntime : IHostServices, IKilnBackend
                 _hostedStartPending = false;
                 HostedStarted(tick.Step);
             }
-            if (server) _hostedPause.Stepped(tick.Step, Environment.TickCount64, InfoLine);
+            if (server) _hostedPause.Stepped(tick.Step, Environment.TickCount64, InfoLine, LastWorstWords);
             StepMods(in tick);
             if (_postHandle == 0 && _clientPostHandle == 0) TimedPaceGc();
             NoteSlowest();
@@ -705,6 +713,19 @@ internal sealed unsafe class HostRuntime : IHostServices, IKilnBackend
     private void StepMods(in TickInfo tick)
     {
         PreTiming.BeginStep();
+        PreTiming.BeginWork();
+        try
+        {
+            StepModsParts(in tick);
+        }
+        finally
+        {
+            PreTiming.EndWork();
+        }
+    }
+
+    private void StepModsParts(in TickInfo tick)
+    {
         var t = PreTiming.Now();
         _mods.ProcessRequests();
         PreTiming.Lap(RequestsLabel, t);
@@ -717,12 +738,26 @@ internal sealed unsafe class HostRuntime : IHostServices, IKilnBackend
         SyncSubscriptions();
         if (_reloadTest is not null) StepReloadTest();
         t = PreTiming.Lap(SubscriptionsLabel, t);
-        if (Environment.TickCount64 >= _nextControl) PollControl();
+        RunControl();
         t = PreTiming.Lap(ControlLabel, t);
         StepReloadReplies(Environment.TickCount64);
         t = PreTiming.Lap(ReloadLabel, t);
         if (tick.Step % StatsEverySteps == 0) WriteStats();
         PreTiming.Lap(StatsLabel, t);
+    }
+
+    /// <summary>The mods' Post, marked as Kiln's part of the step (PreTiming.Holding names it while it runs).</summary>
+    private void PostMods(in TickInfo tick)
+    {
+        PreTiming.BeginWork();
+        try
+        {
+            _mods.Post(in tick);
+        }
+        finally
+        {
+            PreTiming.EndWork();
+        }
     }
 
     private void TimedPaceGc()
@@ -883,7 +918,7 @@ internal sealed unsafe class HostRuntime : IHostServices, IKilnBackend
         var now = Environment.TickCount64;
         if (_api->World(KilnAbi.WorldServer) != 0)
         {
-            _hostedPause.Frame(now, InfoLine);  // a hosted world: the UI frame still runs while the pause menu stops it
+            _hostedPause.Frame(now, InfoLine, HoldingWords);  // a hosted world: the UI frame still runs while the pause menu stops it
             return;
         }
         if (_api->World(KilnAbi.WorldClient) != 0) return;
@@ -1137,9 +1172,12 @@ internal sealed unsafe class HostRuntime : IHostServices, IKilnBackend
     }
 
     // ---- control folder: kiln/control/<name>.cmd -> <name>.result.json ----
-    private void PollControl()
+
+    /// <summary>The pool timer, about once a second: while a world steps, the waiting .cmd files are read and deleted and
+    /// their commands queued for the step. Never on the tick thread (in a game).</summary>
+    private void LookControl()
     {
-        _nextControl = Environment.TickCount64 + ControlEveryMs;
+        if (Environment.TickCount64 - Volatile.Read(ref _lastStepAt) > 2 * ControlEveryMs) return;  // no world steps: the files wait
         if (!Directory.Exists(_control)) return;
         foreach (var file in Directory.EnumerateFiles(_control, "*.cmd").Order(StringComparer.Ordinal).Take(8))
         {
@@ -1149,18 +1187,28 @@ internal sealed unsafe class HostRuntime : IHostServices, IKilnBackend
                 text = File.ReadAllText(file).Trim();
                 File.Delete(file);
             }
-            catch (IOException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 continue;  // still being written
             }
-            var result = Path.ChangeExtension(file, ".result.json");
+            _controlIn.Enqueue((text, Path.ChangeExtension(file, ".result.json")));
+        }
+    }
+
+    /// <summary>The step: runs the commands the look queued (their result files are written off the tick).</summary>
+    private void RunControl()
+    {
+        Volatile.Write(ref _lastStepAt, Environment.TickCount64);
+        _controlPoller?.TickLook();  // tests only
+        while (_controlIn.TryDequeue(out var c))
+        {
             try
             {
-                Execute(text, result);
+                Execute(c.Text, c.Result);
             }
             catch (Exception e)
             {
-                WriteResult(result, text, false, e.Message);
+                WriteResult(c.Result, c.Text, false, e.Message);
             }
         }
     }
@@ -1309,7 +1357,6 @@ internal sealed unsafe class HostRuntime : IHostServices, IKilnBackend
     private static void WriteResult(string file, string command, bool ok, string message, object? data = null)
     {
         var json = JsonSerializer.Serialize(new { command, ok, message, data, time = DateTime.UtcNow }, ResultJson);
-        File.WriteAllText(file + ".tmp", json);
-        File.Move(file + ".tmp", file, overwrite: true);
+        OffTickWriter.Write(file, json);  // off the tick: a slow disk does not hold the step (a failure is logged)
     }
 }
