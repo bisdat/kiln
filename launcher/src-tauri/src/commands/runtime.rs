@@ -259,7 +259,7 @@ pub async fn runtime_rollback(app: AppHandle, game_id: String, version: String) 
         let b = bundle::find(&d, &version)?;
         // the player's parts carry over by install::resolve_components (an older bundle without some of them leaves
         // them out instead of failing; their opt-outs stay recorded)
-        let options = InstallOptions { components: None, switch_from_shroudforge: false, installer: installer(&version) };
+        let options = InstallOptions { installer: installer(&version), ..Default::default() };
         let r = install::install_report(&d, &g, &b.file, &options, p);
         after_change(&a, &game_id);
         let (r, report) = r?;

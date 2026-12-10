@@ -1273,6 +1273,14 @@ The error itself stays under it (Details). The support report says it too (`inst
 was closed. Add the exclusion below, restore what the antivirus took, then install Kiln again. If the antivirus also
 took the launcher itself, or its uninstaller, restore those from the quarantine too, or install the launcher again.
 
+**GreenEye support is optional.** Some antivirus programs (Kaspersky among them) flag `kiln\plugins\kiln-greeneye.dll`,
+the part that runs Greeneye Loader mods, and delete it after every update. Kiln works without it; only Greeneye mods
+need it. When an antivirus blocks or removes that file, the Runtime page and Play say "Your antivirus blocked GreenEye
+support (kiln-greeneye.dll). Kiln works without it; you only need it for Greeneye mods." and offer **Install without
+GreenEye support**. You can also turn the `greeneye` part off yourself: Runtime, Install (or Update), switch off "Keep
+my parts" and untick `greeneye`. Updates keep it off until you turn it on again the same way. While it is off, Greeneye
+mods in your profile say "GreenEye support is turned off in Runtime" and do not run; everything else starts as usual.
+
 **What Kiln puts in the game folder.** The receipt, `kiln\.install.json`, lists every file Kiln installed with its
 SHA-256 checksum. On the game client these are:
 - `dinput8.dll`, next to `enshrouded.exe`. This is Kiln's proxy: the game loads it when it starts, and it loads the
