@@ -1468,6 +1468,15 @@ extension); notifications need `notify-send` or `gdbus`, not a tray.
   forward by itself), `bun x playwright test tests/tray-settings.spec.ts` (the switches, a desktop without a tray,
   Game Mode, search, one notification out of sight and its click).
 
+## AI assistants (MCP)
+
+Settings > Advanced > AI assistants, "Let AI assistants manage Kiln" (`mcpEnabled`, **off by default**, 0.2.0-dev.32.35):
+one switch starts an MCP server inside the launcher on `127.0.0.1` for the player's own AI assistant (Claude Code,
+Claude Desktop), with a token on every request, the port and token in a user-only `state/mcp-endpoint.json`, Rotate,
+and "Copy for Claude Code / Claude Desktop" (the setup starts this launcher with `--mcp`, a stdio relay to the open
+launcher that holds no token). Its tools call the functions the pages call and answer redacted. Everything else
+(connecting, the tools, what it never does, the safety rules): [mcp.md](mcp.md).
+
 ## `--selftest`
 `kiln-launcher --selftest [--out report.json] [--keep]` runs before `tauri::Builder` (no window), in a temp folder:
 data dirs + settings round trip; Steam discovery on a fake tree (schema/fixtures/vdf) + `game::add`; PE proxy
