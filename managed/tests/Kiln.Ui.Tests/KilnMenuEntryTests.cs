@@ -7,6 +7,7 @@
 // KilnMenuEntrySettingsTests. No game.
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using Kiln;
 using Kiln.FakeUi;
 using Xunit;
@@ -215,5 +216,24 @@ public sealed class KilnMenuEntryTests : KilnMenuEntryFixture
         PlayerLook.Change(PlayerLook.Current with { KilnEntry = true });
         PlayerLook.FlushSave();
         Assert.True(PlayerLook.Read(PlayerLook.KilnJson).KilnEntry);
+    }
+
+    [Fact]
+    public void The_launcher_s_schema_says_the_same_as_Kiln_Ui_reads()
+    {
+        // launcher/src/data/kiln-json.snapshot.json holds the switch the launcher shows: same key, on by default, no restart
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepoRoot(), "launcher", "src", "data", "kiln-json.snapshot.json")));
+        var e = doc.RootElement.GetProperty("entries").EnumerateArray().Single(x => x.GetProperty("path").GetString() == "ui.kilnMenuEntry");
+        Assert.Equal("bool", e.GetProperty("type").GetString());
+        Assert.Equal(LookSettings.Default.KilnEntry, e.GetProperty("default").GetBoolean());
+        Assert.True(LookSettings.Default.KilnEntry);
+        Assert.False(e.GetProperty("requiresRestart").GetBoolean());  // Kiln.Ui reads kiln.json again while the game runs
+    }
+
+    private static string RepoRoot([CallerFilePath] string source = "")
+    {
+        var d = Path.GetDirectoryName(source);
+        while (d is not null && !File.Exists(Path.Combine(d, "VERSION"))) d = Path.GetDirectoryName(d);
+        return d ?? throw new InvalidOperationException("no repository above " + source);
     }
 }
