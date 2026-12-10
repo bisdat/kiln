@@ -20,7 +20,7 @@ public sealed unsafe class PaidChangesTests : IDisposable
     private readonly List<KilnEvent> _events = [];
     private readonly List<IDisposable> _subs = [];
     private Table _table = new();
-    private EntityId _player;
+    private EntityId _player, _away;
 
     /// <summary>kiln.item_costs as the native table keeps it: held receipts, closed ids with their fingerprint, export, import.</summary>
     private sealed class Table : ItemCosts.ITable
@@ -157,7 +157,7 @@ public sealed unsafe class PaidChangesTests : IDisposable
         ItemCosts.Runtime.StacksOn = () => true;
         ItemCosts.Runtime.WearOn = () => true;
         ItemCosts.Runtime.Sink = _costEvents.Add;
-        ItemCosts.Runtime.SessionOf = e => e == _player ? (true, true, 0x99ul) : (false, false, 0ul);
+        ItemCosts.Runtime.SessionOf = e => e == _player ? (true, true, 0x99ul) : e == _away ? (true, false, 0ul) : (false, false, 0ul);
         ItemCosts.Runtime.Alive = _ => true;
         ItemCosts.Runtime.AddTick = (_, _) => new NoTick();
         PaidChanges.Wire();
@@ -410,6 +410,24 @@ public sealed unsafe class PaidChangesTests : IDisposable
         var conflict = Apply(Stack(Stock), plain, sword, Paid(7)).Result;
         Assert.Equal((PaidChangeState.Refused, PaidChangeRefusal.RequestConflict), (conflict.State, conflict.Refusal));
         Assert.Equal(2, _table.Submitted.Count);
+    }
+
+    [Fact]
+    public void A_cost_refused_at_once_is_not_remembered_and_the_same_id_may_be_asked_again()
+    {
+        var sword = World();
+        _away = _h.World.Join(Hero);  // a player who is not in game right now
+        var id = Guid.NewGuid();
+        var first = Apply(Stack(_away), id, sword, Paid(7)).Result;
+        Assert.Equal((PaidChangeState.Refused, PaidChangeRefusal.Cost, CostRefusal.StaleSession), (first.State, first.Refusal, first.Cost!.Refusal));
+        Assert.Null(PaidChanges.Find(id));
+        Assert.Null(Store.Instances.LiveOf(sword));  // no intent left
+        (_player, _away) = (_away, default);  // in game now
+        var task = Apply(Stack(_player), id, sword, Paid(7));
+        _table.Settle(id, ItemCostsNative.Committed, taken: 2);
+        ItemCosts.Runtime.Pump();
+        Assert.Equal(PaidChangeState.Applied, task.Result.State);
+        Assert.Equal(7, _h.Count(sword));
     }
 
     [Fact]

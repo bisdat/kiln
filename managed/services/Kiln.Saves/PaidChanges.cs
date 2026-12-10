@@ -315,7 +315,9 @@ public static class PaidChanges
             store.DropIfEmpty(live);
             throw;
         }
-        if (paid.IsCompletedSuccessfully && Ops.ContainsKey(requestId)) Settle(op, paid.Result);  // refused at once
+        // refused at once (a closed id, a player not in game, the world's data not read yet): not remembered, as ItemCosts
+        // does not remember it either, so the same id may be asked again
+        if (paid.IsCompletedSuccessfully && Ops.ContainsKey(requestId)) Settle(op, paid.Result, remember: false);
         return op.Tcs.Task;
     }
 
@@ -348,7 +350,7 @@ public static class PaidChanges
         if (Ops.TryGetValue(receipt.RequestId, out var op)) Settle(op, receipt);
     }
 
-    private static void Settle(Op op, CostReceipt receipt)
+    private static void Settle(Op op, CostReceipt receipt, bool remember = true)
     {
         if (CrashBeforeApply && receipt is { Committed: true, Uncertain: false }) return;
         Ops.Remove(op.Id);
@@ -395,7 +397,7 @@ public static class PaidChanges
                     Reason = $"the cost was refused ({receipt.Refusal}): {receipt.Reason}",
                 };
         }
-        Remember(op.Id, r, op.Fingerprint, op.World, restored: false);
+        if (remember) Remember(op.Id, r, op.Fingerprint, op.World, restored: false);
         if (!_staging) Flush();
         if (!op.Retired) op.Tcs.TrySetResult(r);
     }
