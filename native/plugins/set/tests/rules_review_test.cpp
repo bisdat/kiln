@@ -98,8 +98,10 @@ bool t_write(uintptr_t at, const void* src, size_t n) {
     return true;
 }
 bool t_on_stack(uintptr_t at, size_t n) { return inside(stacks, at, n); }
-KilnResult KILN_CALL h_mid(KilnOwner, uintptr_t at, int32_t, KilnMidFn fn, void* user, KilnHandle* out) {
+std::map<uintptr_t, int32_t> midPriority;  // the kiln.hooks priority of each entry hook
+KilnResult KILN_CALL h_mid(KilnOwner, uintptr_t at, int32_t priority, KilnMidFn fn, void* user, KilnHandle* out) {
     mids[at] = {fn, user};
+    midPriority[at] = priority;
     *out = mids.size();
     return KILN_OK;
 }
@@ -806,23 +808,30 @@ void checkHookAfter() {
     const int id = hk::addRule(fn, d, err, c);
     const uint32_t xpId = kiln::gate::functions::set::combatXp::kStableId;
     CHECK(id >= 0 && afterLinks.count(xpId) == 1 && afterLinks[xpId].priority < 0);
-    const Original xp = [](const uint64_t* a) -> uint64_t { return uint32_t(a[0] * 100 + a[3]); };
+    // The entry hook keeps kiln.hooks' default priority 0 (docs/kiln/set.md): another engine's mod link (EMF,
+    // Shroudtopia, Greeneye: priority 1) still runs before kiln-set's rules and sees the game's arguments and blocked
+    // calls, as before gameFunctions. The return-change link is in kiln.gate.functions' after phase, which runs after
+    // the original returns whatever the two links' order is, so it needs no higher priority for the entry hook.
+    CHECK(midPriority.count(fn) == 1 && midPriority[fn] == 0);
+    // The original leaves bits in rax above the u32 result: a call the return change leaves alone returns rax as the
+    // original left it; a changed one carries the changed u32 (kiln.gate.functions writes the typed u32 result).
+    const Original xp = [](const uint64_t* a) -> uint64_t { return 0xAB00000000ull | (a[0] * 100 + a[3]); };
     const float mod = 0.8f;
     Call lo = call(fn, xp, {10, 0x1234, std::bit_cast<uint32_t>(mod), 2, 0x55, 6, 7, 8}, 0b0100);
-    CHECK(lo.ret == 2004);  // (10 * 100 + 2) * 2
+    CHECK(uint32_t(lo.ret) == 2004);  // (10 * 100 + 2) * 2: the u32 result
     CHECK(lo.seen[0] == 10 && lo.seen[1] == 0x1234 && uint32_t(lo.seen[2]) == std::bit_cast<uint32_t>(mod) && lo.seen[3] == 2 &&
           lo.seen[4] == 0x55 && lo.seen[5] == 6 && lo.seen[6] == 7 && lo.seen[7] == 8);  // every position reaches the original
-    CHECK(call(fn, xp, {29, 0, 0, 0}, 0b0100).ret == 5000);  // 5800 capped
-    CHECK(call(fn, xp, {30, 0, 0, 0}, 0b0100).ret == 3000);  // the condition didn't hold at the entry
+    CHECK(uint32_t(call(fn, xp, {29, 0, 0, 0}, 0b0100).ret) == 5000);  // 5800 capped
+    CHECK(call(fn, xp, {30, 0, 0, 0}, 0b0100).ret == (0xAB00000000ull | 3000));  // the condition didn't hold: rax untouched
     // An argument rule of another mod and the return change compose: the original sees the changed argument.
     addRule(fn, "other/levels", args, {}, {change(loc(hk::U32, 0), rules::Add, 5)}, 1);
-    CHECK(call(fn, xp, {10, 0, 0, 0}, 0b0100).ret == 3000);  // (10 + 5) * 100 * 2
+    CHECK(uint32_t(call(fn, xp, {10, 0, 0, 0}, 0b0100).ret) == 3000);  // (10 + 5) * 100 * 2
     // When another subscriber cancels combatXp before original runs, after must skip finish_after and clear t_pending.
     nextAfterCancelled = true;
-    CHECK(call(fn, xp, {10, 0, 0, 0}, 0b0100).ret == 1500);
-    CHECK(call(fn, xp, {30, 0, 0, 0}, 0b0100).ret == 3500);  // cleared t_pending did not leak to non-matching call
+    CHECK(call(fn, xp, {10, 0, 0, 0}, 0b0100).ret == (0xAB00000000ull | 1500));
+    CHECK(call(fn, xp, {30, 0, 0, 0}, 0b0100).ret == (0xAB00000000ull | 3500));  // cleared t_pending did not leak
     hk::removeRule(id);
-    CHECK(call(fn, xp, {10, 0, 0, 0}, 0b0100).ret == 1500);  // the link stays, and changes nothing
+    CHECK(call(fn, xp, {10, 0, 0, 0}, 0b0100).ret == (0xAB00000000ull | 1500));  // the link stays, and changes nothing
     // A blocking rule and a return change in one rule, or an after on a target without the capability, are refused.
     hk::RuleDecl both = decl("mod/both");
     both.block = true;

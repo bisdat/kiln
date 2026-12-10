@@ -486,7 +486,10 @@ Target* target_for(uintptr_t fn, const std::string& key, std::string& err) {
     nt->fn = fn;
     nt->index = int(g_target_list.size());
     Target* t = nt.get();
-    if (H->mid(g_owner, fn, 10, &on_mid, t, &t->hook) != KILN_OK) {
+    // kiln.hooks' default priority 0, as before gameFunctions: other engines' mod links (priority 1) still run first and
+    // see the game's arguments (docs/kiln/set.md). The return-change link needs no earlier entry hook: it is a
+    // kiln.gate.functions after subscriber, which runs once the original returned, whatever the order of the links.
+    if (H->mid(g_owner, fn, 0, &on_mid, t, &t->hook) != KILN_OK) {
         fail(key, err, "kiln.hooks could not hook the target");
         return nullptr;
     }
