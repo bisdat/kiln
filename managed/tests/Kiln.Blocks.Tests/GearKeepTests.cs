@@ -91,6 +91,20 @@ public sealed class GearKeepTests : IDisposable
         Assert.Null(GearKeepRuntime.ToData(new GearKept(1, 1, 60, null), 1).Shown);  // a factor of 1 is not sent
     }
 
+    private static UiItemView DetailView(uint flags, uint client, uint server) =>
+        new(flags, new EntityId(77), new EntityId(client), new EntityId(server), new ItemId(0x1234), new EntityId(0x5000), 0, 0, 0, 1, 0, 0, 1, 1,
+            ItemRarity.Rare, GameScreen.None);
+
+    [Fact]
+    public void ATooltipWithoutAProvenServerEntityChangesNothing()
+    {
+        var context = new UiValueContext(UiValueKind.Detail, 1, 1, 1);
+        // an item the UI could not prove (another holder, a plain stack, a synthetic detail): no factor, never a guess by id.
+        // (A proven one reads the client's synced copies, which starts the process-wide sync runtime: not in a unit test.)
+        Assert.Equal(UiTooltipScale.None, GearKeepRuntime.Provide(context, DetailView(8 | 4 | 1, 960, 0)));
+        Assert.Equal(UiTooltipScale.None, GearKeepRuntime.Provide(context, DetailView(8 | 16, 0, 0)));
+    }
+
     [Fact]
     public void AClientsTooltipFactorIsTheSyncedShownMultiplier()
     {

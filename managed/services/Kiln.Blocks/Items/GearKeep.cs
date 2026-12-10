@@ -303,6 +303,7 @@ internal static class GearKeepRuntime
             {
                 _tooltip = r;
                 _clientRegistered = true;
+                OpenSyncChannel();
             }
         }
         catch (KilnUnavailableException)
@@ -312,6 +313,21 @@ internal static class GearKeepRuntime
         finally
         {
             ModContext.CurrentMod = outer;
+        }
+    }
+
+    /// <summary>The channel the synced values arrive on opens at the first read of the client's copies, and a server sends
+    /// only to games that have it open: open it with the provider, not at the first tooltip (a detail view now carries its
+    /// item's server entity, so <see cref="Provide"/> reads the copies).</summary>
+    private static void OpenSyncChannel()
+    {
+        try
+        {
+            _ = InstanceData.Synced();
+        }
+        catch (KilnUnavailableException)
+        {
+            // no kiln.net here: the tooltip shows the type's number
         }
     }
 

@@ -1031,15 +1031,15 @@ public sealed unsafe class UiValuesTests : IDisposable
         return 0;
     }
 
-    private static (int Rc, List<string> Lines) CallLines(uint capacity = 16)
+    private static (int Rc, List<string> Lines) CallLines(uint capacity = 16, UiValuesNative.ItemView? view = null)
     {
         var fn = (delegate* unmanaged[Cdecl]<UiValuesNative.ProviderContext*, UiValuesNative.ItemView*, UiValuesNative.LineWriter*, void*, int>)FakeUiValues.LinesFn;
         UiValuesNative.ProviderContext c = default;
         c.Size = (uint)sizeof(UiValuesNative.ProviderContext);
         c.Text = FakeUiValues.Ops;
-        UiValuesNative.ItemView v = default;
+        UiValuesNative.ItemView v = view ?? default;
         v.Size = (uint)sizeof(UiValuesNative.ItemView);
-        v.Item = 0xAA;
+        if (v.Item == 0) v.Item = 0xAA;
         UiValuesNative.LineWriter w = default;
         w.Size = (uint)sizeof(UiValuesNative.LineWriter);
         w.Capacity = capacity;
@@ -1064,6 +1064,29 @@ public sealed unsafe class UiValuesTests : IDisposable
         answer = UiTooltipDecision.With(Enumerable.Range(1, 5).Select(i => (UiText)$"line {i}").ToArray());
         Assert.Equal(UiValuesNative.Unavailable, CallLines(capacity: 4).Rc);  // the 5th does not fit: all of them go
         Assert.Throws<ArgumentNullException>(() => Ui.Values.TooltipLines(default, null!));
+    }
+
+    [Fact]
+    public void A_tooltip_provider_is_told_the_server_entity_native_proved_and_nothing_else()
+    {
+        // kiln#249: native sets ServerEntity and flag 2 for a detail view of an item in the local player's or the open
+        // container's inventory (kiln.ui.values' slot table); the provider gets exactly that.
+        var seen = new List<UiItemView>();
+        Ui.Values.TooltipLines(new ItemId(0xAA), (in UiValueContext c, in UiItemView v) =>
+        {
+            seen.Add(v);
+            return UiTooltipDecision.With("line");
+        });
+        const uint Detail = 8, Slot = 4, Client = 1, Server = 2, Synthetic = 16;
+        Assert.Equal(0, CallLines(view: new UiValuesNative.ItemView
+            { Flags = Detail | Slot | Client | Server, ClientEntity = 900, ServerEntity = 900, InventoryPage = 0x5000, Item = 0xAA }).Rc);
+        Assert.Equal(0, CallLines(view: new UiValuesNative.ItemView
+            { Flags = Detail | Slot | Client, ClientEntity = 960, InventoryPage = 0x7000, Item = 0xAA }).Rc);
+        Assert.Equal(0, CallLines(view: new UiValuesNative.ItemView { Flags = Detail | Synthetic, Item = 0xAA }).Rc);
+        Assert.Equal(3, seen.Count);
+        Assert.Equal((new EntityId(900), new EntityId(900), Detail | Slot | Client | Server), (seen[0].ClientEntity, seen[0].ServerEntity, seen[0].Flags));
+        Assert.Equal((new EntityId(960), EntityId.None, Detail | Slot | Client), (seen[1].ClientEntity, seen[1].ServerEntity, seen[1].Flags));
+        Assert.Equal((EntityId.None, EntityId.None, Detail | Synthetic), (seen[2].ClientEntity, seen[2].ServerEntity, seen[2].Flags));
     }
 
     [Fact]
