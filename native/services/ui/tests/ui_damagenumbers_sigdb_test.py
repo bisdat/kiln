@@ -157,6 +157,8 @@ def client_case(path):
             self.assert_hook_window("ui/DoAllDamagePoints", do_all, do_all, do_all + 5376, min_bytes=14, allow_rel_call_or_jcc=False)
             game_frame = self.rva("ui/GameUiFrame")
             self.assert_hook_window("ui/GameUiFrame", game_frame, game_frame, game_frame + 128, min_bytes=14, allow_rel_call_or_jcc=False)
+            draw_value = self.rva("ui/DrawDamageNumberValue")
+            self.assert_hook_window("ui/DrawDamageNumberValue", draw_value, draw_value, draw_value + 1024, min_bytes=14, allow_rel_call_or_jcc=False)
             draw_labels = self.rva("ui/DrawDamageLabels")
             self.assert_hook_window("ui/DrawDamageLabels", draw_labels, draw_labels, draw_labels + 1152, min_bytes=14, allow_rel_call_or_jcc=False)
             for name in SITES:

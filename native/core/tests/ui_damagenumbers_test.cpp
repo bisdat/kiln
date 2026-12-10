@@ -164,7 +164,21 @@ int main() {
         CHECK((fl & l.color_flag) == l.color_flag, "color_flag set");
         CHECK(fl2 == 0, "flags2 cleared");
         CHECK(c1 == 0x80332211u && near(s1, 1.0f), "color updated without clobbering float 1.0f multiplier");
-        CHECK(c2 == 0x80000000u && near(s2, 1.0f), "outline color2 alpha scaled without clobbering float 1.0f");
+        CHECK(c2 == 0x80000000u && near(s2, 1.0f), "outline color2 alpha scaled from 0xFF without clobbering float 1.0f");
+
+        // Partially faded outline (e.g. animated label glow) scales proportionally rather than overwriting alpha
+        const uint32_t semi_outline = 0x80112233u;
+        std::memcpy(text_obj + l.obj_color2, &semi_outline, 4);
+        dn::apply_text_color_to_object(text_obj, l, abgr);
+        std::memcpy(&c2, text_obj + l.obj_color2, 4);
+        CHECK(c2 == 0x40112233u, "semi-transparent outline alpha (0x80 * 0x80 / 255 -> 0x40) scales proportionally");
+
+        // Fully faded outline (alpha 0x00) stays transparent rather than being resurrected by semi-transparent fill
+        const uint32_t faded_outline = 0x00112233u;
+        std::memcpy(text_obj + l.obj_color2, &faded_outline, 4);
+        dn::apply_text_color_to_object(text_obj, l, abgr);
+        std::memcpy(&c2, text_obj + l.obj_color2, 4);
+        CHECK(c2 == 0x00112233u, "faded-out outline (alpha 0x00) stays transparent when fill alpha < 255");
     }
 
     {

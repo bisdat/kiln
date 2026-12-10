@@ -241,7 +241,9 @@ inline void apply_text_color_to_object(uint8_t* obj, const Layout& l, uint32_t a
     if (alpha < 255u) {
         uint32_t c2 = 0;
         std::memcpy(&c2, obj + l.obj_color2, 4);
-        c2 = (c2 & 0x00FFFFFFu) | (abgr & 0xFF000000u);
+        const uint32_t c2_a = (c2 >> 24) & 0xFFu;
+        const uint32_t scaled_a = (c2_a * alpha + 127u) / 255u;
+        c2 = (c2 & 0x00FFFFFFu) | (scaled_a << 24);
         std::memcpy(obj + l.obj_color2, &c2, 4);
         obj[l.obj_bits] |= 2u;
     }

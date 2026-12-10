@@ -1334,77 +1334,83 @@
           "ui/sys.canvas_h"
         ],
         "literals": [
-          "native/core/src/services/ui_native_damagenumbers.cpp:291 0x400 (HitEvent size bound for queued DamagePoint entry)",
-          "native/core/src/services/ui_native_damagenumbers.cpp:337 8 (Sys10 frame header nanosecond clock offset read inside DoAllDamagePoints)"
+          "native/core/src/services/ui_native_damagenumbers.cpp:299 0x400 (HitEvent size bound for queued DamagePoint entry)",
+          "native/core/src/services/ui_native_damagenumbers.cpp:345 8 (Sys10 frame header nanosecond clock offset read inside DoAllDamagePoints)"
         ]
       },
       "hooks": [
         {
           "symbol": "ui/GameUiFrame",
           "mode": "observe",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:917"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:947"
         },
         {
           "symbol": "ui/DoAllDamagePoints",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:926"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:956"
+        },
+        {
+          "symbol": "ui/DrawDamageNumberValue",
+          "mode": "steer",
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:964"
         },
         {
           "symbol": "ui/DrawDamageLabels",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:934"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:973"
         },
         {
           "symbol": "ui/DmgBeforeLabelStamps",
           "mode": "observe",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:943"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:982"
         },
         {
           "symbol": "ui/DmgNumberAfterAnim",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:945"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:984"
         },
         {
           "symbol": "ui/DmgValAfterFormat",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:946"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:985"
         },
         {
           "symbol": "ui/DmgValAfterTextLine",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:947"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:986"
         },
         {
           "symbol": "ui/DmgImmuneTextCall",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:949"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:988"
         },
         {
           "symbol": "ui/DmgImmuneDrawCall",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:950"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:989"
         },
         {
           "symbol": "ui/DmgLabelTextCall",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:951"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:990"
         },
         {
           "symbol": "ui/DmgLabelDrawCall",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:952"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:991"
         }
       ],
       "writes": [
         {
-          "what": "clears AL after DmgAnimEval when hidden globally or per hit so DrawDamageNumber branches cleanly over ChildFrame, NativeTextLine/Draw and Crit!/Weakspot tags while keeping live snapshot tracking",
+          "what": "clears AL after DmgAnimEval when hidden globally or per hit (or skips DrawDamageNumberValue when hiding only the number while non-healthbar inline labels remain visible) so DrawDamageNumber skips drawing cleanly while keeping live snapshot tracking and independent label visibility",
           "via": [
-            "ui/DmgNumberAfterAnim"
+            "ui/DmgNumberAfterAnim",
+            "ui/DrawDamageNumberValue"
           ],
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:738"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:757"
         },
         {
-          "what": "writes custom GameText view (UTF-8 ptr, len, FNV) to the formatted number buffer, Immune text view, or hit-label text view, and overrides NativeTextLine colour bits, flags, ABGR fill colour, and outline alpha",
+          "what": "writes custom GameText view (UTF-8 ptr, len, FNV) to the formatted number buffer, Immune text view, or hit-label text view, and overrides NativeTextLine colour bits, flags, ABGR fill colour, and scaled outline alpha",
           "via": [
             "ui/DmgValAfterFormat",
             "ui/DmgValAfterTextLine",
@@ -1422,7 +1428,7 @@
             "ui/dmg.lbl_fnv",
             "ui/dmg.lbl_text_obj"
           ],
-          "at": "native/core/src/services/ui_native_damagenumbers.cpp:760"
+          "at": "native/core/src/services/ui_native_damagenumbers.cpp:790"
         }
       ],
       "api": [
@@ -1441,11 +1447,11 @@
       "evidence": [
         "sigdb/symbols/client.d/ui-damage-numbers.json:1",
         "sigdb/symbols/client.d/sites-ui-core-client.json:1",
-        "native/core/src/services/ui_native_damagenumbers.cpp:203-293",
-        "native/core/src/services/ui_native_damagenumbers.cpp:330-356",
-        "native/core/src/services/ui_native_damagenumbers.cpp:540-897",
-        "native/core/src/services/ui_native_damagenumbers.cpp:917-955",
-        "native/services/ui/tests/ui_damagenumbers_sigdb_test.py:1-231"
+        "native/core/src/services/ui_native_damagenumbers.cpp:210-307",
+        "native/core/src/services/ui_native_damagenumbers.cpp:338-364",
+        "native/core/src/services/ui_native_damagenumbers.cpp:553-926",
+        "native/core/src/services/ui_native_damagenumbers.cpp:947-994",
+        "native/services/ui/tests/ui_damagenumbers_sigdb_test.py:1-233"
       ],
       "confidence": "guess",
       "note": "Read from clients 27054636, 27063612, 27093864, and 27234833 (static RE; all 8 mid-hook sites and raw hooks verified by ui_damagenumbers_sigdb_test.py and kiln-fptool). Not yet seen in a running game."

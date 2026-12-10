@@ -3,18 +3,20 @@
 // kiln.ui.values and its siblings, under the client-owned kind localUi: read-only game hit metadata, animation state,
 // and UI metrics; per-number text, colour and hide edits on the UI thread).
 //
-// kiln.ui.damagenumbers v1 (abi/services/kiln_ui_damagenumbers.h):
+// kiln.ui.damagenumbers v2 (abi/services/kiln_ui_damagenumbers.h):
 //  1. Option 1 (Text + Color): intercepts each damage number on its first draw at ui/DmgNumberAfterAnim (carrying full
 //     keen::ecs::HitEvent metadata + OriginalText formatted via '%u' or read from Immune/Ineffective xmm7), runs
 //     registered handlers once under SEH, caches Decision per instance key, and applies custom GameText + colour at
 //     ui/DmgValAfterFormat + ui/DmgValAfterTextLine (normal path) or ui/DmgImmuneTextCall + ui/DmgImmuneDrawCall
-//     (Immune/Ineffective path). Alpha < 255 scales AnimState.alpha / PushOpacity before DrawDamageNumberValue /
-//     PushOpacity consumes it.
-//  2. Option 2 (Hide): globally via Ui.DamageNumbers.Hidden (set_hidden) or per hit via KILN_UI_DMG_EDIT_HIDE. Hiding
-//     clears AL at ui/DmgNumberAfterAnim (test al, al; je out), skipping ChildFrame, NativeTextLine/Draw, icons and
-//     Crit!/Weakspot text cleanly with zero UI node allocations while still publishing Live snapshots.
-//  3. Option 3 (Live read): snapshots canvas & swapchain pixel positions, age, duration, alpha, scale, text, hidden
-//     flag, and hit metadata each doAllDamagePoints frame and commits double-buffered snapshots in hk_do_all.
+//     (Immune/Ineffective path). Alpha < 255 scales the NativeTextLine outline alpha (obj_color2) alongside fill alpha.
+//  2. Option 2 (Hide & Hit Labels): globally via Ui.DamageNumbers.Hidden / LabelsHidden or per hit via
+//     KILN_UI_DMG_EDIT_HIDE / KILN_UI_DMG_EDIT_HIDE_LABELS / per-slot label masks. When hiding a number on a target
+//     without a healthbar that still has visible inline labels, hk_draw_value skips ui/DrawDamageNumberValue so
+//     DrawDamageLabels still renders the labels independently; otherwise clearing AL at ui/DmgNumberAfterAnim skips
+//     the entire ChildFrame cleanly while still publishing Live snapshots.
+//  3. Option 3 (Live read): snapshots canvas & swapchain pixel positions (using ui/GameUiFrame's sys10 header), age,
+//     duration, alpha, scale, text, hidden flag, and hit metadata each DoAllDamagePoints frame and commits
+//     double-buffered snapshots in hk_do_all.
 #include "ui_values_internal.h"
 #include "ui_damagenumbers_core.h"
 
@@ -53,6 +55,7 @@ using HandlerList = std::vector<std::shared_ptr<Handler>>;
 
 struct CurrentDraw {
     bool active = false;
+    bool hide_value_only = false;
     uint32_t edit_flags = 0;
     uint32_t abgr = 0xFFFFFFFFu;
     uint32_t text_len = 0;
@@ -68,6 +71,7 @@ struct FrameMetrics {
 struct HookSites {
     uintptr_t game_ui_frame = 0;
     uintptr_t do_all = 0;
+    uintptr_t draw_value = 0;
     uintptr_t after_anim = 0;
     uintptr_t val_after_fmt = 0;
     uintptr_t val_after_line = 0;
@@ -109,14 +113,17 @@ HookSites g_sites;
 #if defined(_WIN32)
 using FrameFn = void(__fastcall*)(void* sys10, void* p2);
 using DoAllFn = void(__fastcall*)(void* ui_state);
+using DrawValueFn = void(__fastcall*)(void* anim_ctx, void* style_params);
 using DrawLabelsFn = void(__fastcall*)(const int64_t* timestamps, uint16_t align);
 #else
 using FrameFn = void (*)(void* sys10, void* p2);
 using DoAllFn = void (*)(void* ui_state);
+using DrawValueFn = void (*)(void* anim_ctx, void* style_params);
 using DrawLabelsFn = void (*)(const int64_t* timestamps, uint16_t align);
 #endif
 FrameFn g_orig_game_ui_frame = nullptr;
 DoAllFn g_orig_do_all = nullptr;
+DrawValueFn g_orig_draw_value = nullptr;
 DrawLabelsFn g_orig_draw_labels = nullptr;
 
 std::atomic<bool> g_global_hidden{false};
@@ -174,7 +181,7 @@ void publish_handlers_locked() {
 void on_ui_tick(uint64_t, void*) {
     if (g_ready.load(std::memory_order_acquire) != 1) return;
     if (g_do_all_ran_this_tick.exchange(false, std::memory_order_acq_rel)) return;
-    t_cur.active = false;
+    t_cur = CurrentDraw{};
     const bool has_live = g_live.committed_count() > 0;
     bool has_labels = false;
     {
@@ -210,6 +217,7 @@ bool read_sigdb_and_types(damagenumbers::Layout* out, HookSites* sites, std::str
 
     auto sym = [&](const char* name, uintptr_t* p) { return env().symbol(name, p) && *p != 0; };
     if (!sym("ui/GameUiFrame", &sites->game_ui_frame) || !sym("ui/DoAllDamagePoints", &sites->do_all) ||
+        !sym("ui/DrawDamageNumberValue", &sites->draw_value) ||
         !sym("ui/DmgNumberAfterAnim", &sites->after_anim) || !sym("ui/DmgValAfterFormat", &sites->val_after_fmt) ||
         !sym("ui/DmgValAfterTextLine", &sites->val_after_line) ||
         !sym("ui/DmgImmuneTextCall", &sites->imm_text_call) ||
@@ -389,14 +397,14 @@ void KILN_CALL hk_do_all(void* ui_state) {
     struct DoAllGuard {
         ~DoAllGuard() {
             t_in_do_all = false;
-            t_cur.active = false;
+            t_cur = CurrentDraw{};
             t_saved_target = SavedTargetLabels{};
         }
     };
 
     read_frame_context();
     t_in_do_all = true;
-    t_cur.active = false;
+    t_cur = CurrentDraw{};
     t_saved_target = SavedTargetLabels{};
     g_live.begin_frame(frame);
 
@@ -467,16 +475,16 @@ void KILN_CALL on_before_label_stamps(KilnRegisters* r, void*) {
     }
 }
 
-void apply_label_decisions(uintptr_t rbx, uintptr_t r15, const SavedTargetLabels& saved, bool first_frame,
+bool apply_label_decisions(uintptr_t rbx, uintptr_t r15, const SavedTargetLabels& saved, bool first_frame,
                            const damagenumbers::Decision* dec, uint64_t frame, uint64_t epoch) {
-    if (!dec || !rbx || !env().read || !env().write) return;
+    if (!dec || !rbx || !env().read || !env().write) return false;
 
     uint8_t hb_byte = 0;
     const bool has_hb = env().read(&hb_byte, rbx + static_cast<uintptr_t>(g_l.inst_healthbar), 1) && hb_byte != 0;
 
     int64_t inst_ts[KILN_UI_DMG_LABEL_COUNT]{};
     const bool have_inst = env().read(inst_ts, rbx, sizeof inst_ts);
-    if (!have_inst) return;
+    if (!have_inst) return false;
 
     const uintptr_t target_ptr = (has_hb && r15) ? (r15 + static_cast<uintptr_t>(g_l.target_labels)) : 0;
     const bool saved_valid = has_hb && saved.active && saved.target_ptr == target_ptr && target_ptr != 0;
@@ -485,6 +493,7 @@ void apply_label_decisions(uintptr_t rbx, uintptr_t r15, const SavedTargetLabels
 
     bool inst_dirty = false;
     bool target_dirty = false;
+    bool has_visible_inline_label = false;
 
     for (uint32_t s = 0; s < KILN_UI_DMG_LABEL_COUNT; ++s) {
         const bool hide_slot = dec->hide_labels || ((dec->label_hide_mask & (1u << s)) != 0);
@@ -498,12 +507,15 @@ void apply_label_decisions(uintptr_t rbx, uintptr_t r15, const SavedTargetLabels
                 inst_dirty = true;
                 std::lock_guard<std::mutex> lk(g_label_mu);
                 g_label_overrides.clear_slot(rbx, s, epoch);
-            } else if (has_override) {
-                std::lock_guard<std::mutex> lk(g_label_mu);
-                g_label_overrides.upsert(rbx, s, inst_ts[s], frame, epoch, lo);
-            } else if (first_frame) {
-                std::lock_guard<std::mutex> lk(g_label_mu);
-                g_label_overrides.clear_slot(rbx, s, epoch);
+            } else {
+                has_visible_inline_label = true;
+                if (has_override) {
+                    std::lock_guard<std::mutex> lk(g_label_mu);
+                    g_label_overrides.upsert(rbx, s, inst_ts[s], frame, epoch, lo);
+                } else if (first_frame) {
+                    std::lock_guard<std::mutex> lk(g_label_mu);
+                    g_label_overrides.clear_slot(rbx, s, epoch);
+                }
             }
             continue;
         }
@@ -535,10 +547,11 @@ void apply_label_decisions(uintptr_t rbx, uintptr_t r15, const SavedTargetLabels
     if (target_dirty && target_ptr) {
         env().write(target_ptr, target_ts, sizeof target_ts);
     }
+    return has_visible_inline_label;
 }
 
 void KILN_CALL on_after_anim(KilnRegisters* r, void*) {
-    t_cur.active = false;
+    t_cur = CurrentDraw{};
     SavedTargetLabels saved = t_saved_target;
     t_saved_target = SavedTargetLabels{};
     if (!t_in_do_all || !r || (r->rax & 0xFFu) == 0) return;
@@ -732,16 +745,23 @@ void KILN_CALL on_after_anim(KilnRegisters* r, void*) {
     }
     g_live.push_staged(snap);
 
-    apply_label_decisions(r->rbx, r->r15, saved, first_frame, found, t_frame, epoch);
+    const bool has_visible_inline_label =
+        apply_label_decisions(r->rbx, r->r15, saved, first_frame, found, t_frame, epoch);
 
     if (effective_hide) {
+        if (!is_immune && has_visible_inline_label && !g_global_labels_hidden.load(std::memory_order_acquire)) {
+            t_cur.active = true;
+            t_cur.hide_value_only = true;
+            return;
+        }
         r->rax = 0;  // makes `test al, al; je out` skip ChildFrame, text & Crit!/Weakspot cleanly
-        t_cur.active = false;
+        t_cur = CurrentDraw{};
         return;
     }
 
     if (found->edit_flags & (KILN_UI_DMG_EDIT_TEXT | KILN_UI_DMG_EDIT_COLOR)) {
         t_cur.active = true;
+        t_cur.hide_value_only = false;
         t_cur.edit_flags = found->edit_flags;
         t_cur.abgr = found->abgr;
         t_cur.text_len = found->text_len;
@@ -749,6 +769,16 @@ void KILN_CALL on_after_anim(KilnRegisters* r, void*) {
         if (found->text_len > 0) std::memcpy(t_cur.text, found->text, found->text_len);
         t_cur.text[found->text_len] = '\0';
     }
+}
+
+void KILN_CALL hk_draw_value(void* anim_ctx, void* style_params) {
+    DrawValueFn orig = g_orig_draw_value;
+    if (!orig) return;
+    if (g_ready.load(std::memory_order_acquire) == 1 && t_in_do_all && t_cur.active && t_cur.hide_value_only) {
+        t_cur = CurrentDraw{};
+        return;
+    }
+    orig(anim_ctx, style_params);
 }
 
 void write_game_text_fields(uintptr_t ptr_len_addr, uintptr_t fnv_addr, const char* text, uint32_t len, uint64_t fnv) {
@@ -804,13 +834,13 @@ void KILN_CALL on_val_after_format(KilnRegisters* r, void*) {
 
 void KILN_CALL on_val_after_textline(KilnRegisters* r, void*) {
     if (!t_in_do_all || !t_cur.active || !r) {
-        t_cur.active = false;
+        t_cur = CurrentDraw{};
         return;
     }
     if (t_cur.edit_flags & KILN_UI_DMG_EDIT_COLOR) {
         write_text_color(r->rbp + static_cast<uintptr_t>(g_l.text_obj), t_cur.abgr);
     }
-    t_cur.active = false;
+    t_cur = CurrentDraw{};
 }
 
 void KILN_CALL on_immune_text_call(KilnRegisters* r, void*) {
@@ -821,13 +851,13 @@ void KILN_CALL on_immune_text_call(KilnRegisters* r, void*) {
 
 void KILN_CALL on_immune_draw_call(KilnRegisters* r, void*) {
     if (!t_in_do_all || !t_cur.active || !r) {
-        t_cur.active = false;
+        t_cur = CurrentDraw{};
         return;
     }
     if (t_cur.edit_flags & KILN_UI_DMG_EDIT_COLOR) {
         write_text_color(r->rbp + static_cast<uintptr_t>(g_l.imm_text_obj), t_cur.abgr);
     }
-    t_cur.active = false;
+    t_cur = CurrentDraw{};
 }
 
 void KILN_CALL hk_draw_labels(const int64_t* timestamps, uint16_t align) {
@@ -928,6 +958,15 @@ bool ensure_prepared_locked() {
         !g_orig_do_all) {
         g_orig_do_all = nullptr;
         set_refused("could not hook ui/DoAllDamagePoints");
+        return false;
+    }
+
+    if (env().hook_raw(sites.draw_value, "ui.damage_numbers/DrawDamageNumberValue", 0,
+                       reinterpret_cast<void*>(&hk_draw_value),
+                       reinterpret_cast<void**>(&g_orig_draw_value)) != KILN_OK ||
+        !g_orig_draw_value) {
+        g_orig_draw_value = nullptr;
+        set_refused("could not hook ui/DrawDamageNumberValue");
         return false;
     }
 
@@ -1146,6 +1185,7 @@ void damagenumbers_reset_for_tests() {
     dn::g_sites = dn::HookSites{};
     dn::g_orig_game_ui_frame = nullptr;
     dn::g_orig_do_all = nullptr;
+    dn::g_orig_draw_value = nullptr;
     dn::g_orig_draw_labels = nullptr;
     dn::g_global_hidden.store(false, std::memory_order_release);
     dn::g_hidden_owners.clear();

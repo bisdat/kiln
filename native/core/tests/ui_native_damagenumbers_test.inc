@@ -5,6 +5,7 @@ namespace dntest {
 
 constexpr uintptr_t kSymGameUiFrame = 0x90f0;
 constexpr uintptr_t kSymDoAll = 0x9100;
+constexpr uintptr_t kSymDrawValue = 0x9108;
 constexpr uintptr_t kSymAfterAnim = 0x9110;
 constexpr uintptr_t kSymValAfterFmt = 0x9120;
 constexpr uintptr_t kSymValAfterLine = 0x9130;
@@ -41,6 +42,7 @@ void install_sigdb() {
 
     fake::symbols["ui/GameUiFrame"] = kSymGameUiFrame;
     fake::symbols["ui/DoAllDamagePoints"] = kSymDoAll;
+    fake::symbols["ui/DrawDamageNumberValue"] = kSymDrawValue;
     fake::symbols["ui/DmgNumberAfterAnim"] = kSymAfterAnim;
     fake::symbols["ui/DmgValAfterFormat"] = kSymValAfterFmt;
     fake::symbols["ui/DmgValAfterTextLine"] = kSymValAfterLine;
@@ -140,6 +142,7 @@ KilnMidFn find_mid(uintptr_t site) {
 
 using FrameHook = void (*)(void*, void*);
 using DoAllHook = void (*)(void*);
+using DrawValueHook = void (*)(void*, void*);
 using DrawLabelsHook = void (*)(const int64_t*, uint16_t);
 FrameHook find_frame_hook() {
     for (const auto& r : fake::raws)
@@ -149,6 +152,11 @@ FrameHook find_frame_hook() {
 DoAllHook find_do_all_hook() {
     for (const auto& r : fake::raws)
         if (r.target == kSymDoAll) return reinterpret_cast<DoAllHook>(r.fn);
+    return nullptr;
+}
+DrawValueHook find_draw_value_hook() {
+    for (const auto& r : fake::raws)
+        if (r.target == kSymDrawValue) return reinterpret_cast<DrawValueHook>(r.fn);
     return nullptr;
 }
 DrawLabelsHook find_draw_labels_hook() {
@@ -234,6 +242,67 @@ struct FrameRunResult {
 
 static std::vector<DrawSpec> g_frame_draws;
 static std::vector<FrameRunResult> g_frame_results;
+static uint32_t g_fake_label_init_color2 = 0xFF000000u;
+
+struct FakeDrawValueArgs {
+    FakeEnv* env = nullptr;
+    FrameRunResult* res = nullptr;
+};
+
+void KILN_CALL fake_game_draw_value(void* a, void*) {
+    auto* args = static_cast<FakeDrawValueArgs*>(a);
+    if (!args || !args->env || !args->res) return;
+    FakeEnv& env = *args->env;
+    FrameRunResult& res = *args->res;
+    const auto val_fmt = find_mid(kSymValAfterFmt);
+    const auto val_line = find_mid(kSymValAfterLine);
+
+    res.drew = true;
+    uint8_t* vrsp = env.val_stack + 0x80;
+    uint8_t* vrbp = vrsp + 0x100;
+    const char* default_txt = "142";
+    struct {
+        uintptr_t p;
+        uint64_t n;
+        uint64_t f;
+    } gt{reinterpret_cast<uintptr_t>(default_txt), 3, 0};
+    std::memcpy(vrbp - 0x70, &gt, sizeof gt);
+
+    KilnRegisters vregs{};
+    vregs.rbp = reinterpret_cast<uintptr_t>(vrbp);
+    vregs.rsp = reinterpret_cast<uintptr_t>(vrsp);
+    if (val_fmt) val_fmt(&vregs, nullptr);
+    std::memcpy(&gt, vrbp - 0x70, sizeof gt);
+    if (gt.p && gt.n) res.text_drawn.assign(reinterpret_cast<const char*>(gt.p), gt.n);
+    res.text_len = gt.n;
+    res.text_fnv = gt.f;
+
+    uint8_t* tobj = vrbp + 0x80;
+    const uint16_t init_fl2 = 0x7;
+    const uint32_t init_c1 = 0xFFFFFFFFu, init_c2 = 0xFF000000u;
+    const float init_one = 1.0f;
+    std::memcpy(tobj + 0x92, &init_fl2, 2);
+    std::memcpy(tobj + 0xb0, &init_c1, 4);
+    std::memcpy(tobj + 0xb4, &init_one, 4);
+    std::memcpy(tobj + 0xb8, &init_c2, 4);
+    std::memcpy(tobj + 0xbc, &init_one, 4);
+    if (val_line) val_line(&vregs, nullptr);
+    std::memcpy(&res.obj_color, tobj + 0xb0, 4);
+    std::memcpy(&res.obj_color_scale, tobj + 0xb4, 4);
+    std::memcpy(&res.obj_color2, tobj + 0xb8, 4);
+    std::memcpy(&res.obj_color2_scale, tobj + 0xbc, 4);
+    std::memcpy(&res.obj_flags, tobj + 0x90, 2);
+    std::memcpy(&res.obj_flags2, tobj + 0x92, 2);
+    res.obj_bits = tobj[0xd4];
+}
+
+void run_draw_value_hooked(FakeDrawValueArgs* args) {
+    auto hk = find_draw_value_hook();
+    for (auto& r : fake::raws)
+        if (r.target == kSymDrawValue && r.original) *r.original = reinterpret_cast<void*>(&fake_game_draw_value);
+    if (hk) hk(args, nullptr);
+    else fake_game_draw_value(args, nullptr);
+}
 
 void KILN_CALL fake_game_draw_labels(const int64_t* timestamps, uint16_t) {
     static const char* kDefaultLabelTexts[5] = {"Critical", "Effective", "Backstab Damage", "Skillshot", "Resisted"};
@@ -264,7 +333,7 @@ void KILN_CALL fake_game_draw_labels(const int64_t* timestamps, uint16_t) {
 
             uint8_t* tobj = rbp + 0x10;
             const uint16_t init_fl2 = 0x3;
-            const uint32_t init_c1 = 0xFF22AA44u, init_c2 = 0xFF000000u;
+            const uint32_t init_c1 = 0xFF22AA44u, init_c2 = g_fake_label_init_color2;
             const float init_one = 1.0f;
             std::memcpy(tobj + 0x92, &init_fl2, 2);
             std::memcpy(tobj + 0xb0, &init_c1, 4);
@@ -299,8 +368,6 @@ void KILN_CALL fake_game_do_all(void*) {
     g_frame_results.clear();
     const auto before_stamps = find_mid(kSymBeforeLabelStamps);
     const auto after_anim = find_mid(kSymAfterAnim);
-    const auto val_fmt = find_mid(kSymValAfterFmt);
-    const auto val_line = find_mid(kSymValAfterLine);
     const auto imm_txt = find_mid(kSymImmTextCall);
     const auto imm_draw = find_mid(kSymImmDrawCall);
 
@@ -377,46 +444,13 @@ void KILN_CALL fake_game_do_all(void*) {
         FrameRunResult res{};
         std::memcpy(&res.anim_alpha_after, anim + 0x0c, 4);
         std::memcpy(&res.imm_alpha_after, rbp - 0x40, 4);
-        if ((regs.rax & 0xFFu) != 0) {
-            res.drew = true;
+        const bool entered_frame = (regs.rax & 0xFFu) != 0;
+        if (entered_frame) {
             if (!d.is_immune) {
-                uint8_t* vrsp = env.val_stack + 0x80;
-                uint8_t* vrbp = vrsp + 0x100;
-                const char* default_txt = "142";
-                struct {
-                    uintptr_t p;
-                    uint64_t n;
-                    uint64_t f;
-                } gt{reinterpret_cast<uintptr_t>(default_txt), 3, 0};
-                std::memcpy(vrbp - 0x70, &gt, sizeof gt);
-
-                KilnRegisters vregs{};
-                vregs.rbp = reinterpret_cast<uintptr_t>(vrbp);
-                vregs.rsp = reinterpret_cast<uintptr_t>(vrsp);
-                if (val_fmt) val_fmt(&vregs, nullptr);
-                std::memcpy(&gt, vrbp - 0x70, sizeof gt);
-                if (gt.p && gt.n) res.text_drawn.assign(reinterpret_cast<const char*>(gt.p), gt.n);
-                res.text_len = gt.n;
-                res.text_fnv = gt.f;
-
-                uint8_t* tobj = vrbp + 0x80;
-                const uint16_t init_fl2 = 0x7;
-                const uint32_t init_c1 = 0xFFFFFFFFu, init_c2 = 0xFF000000u;
-                const float init_one = 1.0f;
-                std::memcpy(tobj + 0x92, &init_fl2, 2);
-                std::memcpy(tobj + 0xb0, &init_c1, 4);
-                std::memcpy(tobj + 0xb4, &init_one, 4);
-                std::memcpy(tobj + 0xb8, &init_c2, 4);
-                std::memcpy(tobj + 0xbc, &init_one, 4);
-                if (val_line) val_line(&vregs, nullptr);
-                std::memcpy(&res.obj_color, tobj + 0xb0, 4);
-                std::memcpy(&res.obj_color_scale, tobj + 0xb4, 4);
-                std::memcpy(&res.obj_color2, tobj + 0xb8, 4);
-                std::memcpy(&res.obj_color2_scale, tobj + 0xbc, 4);
-                std::memcpy(&res.obj_flags, tobj + 0x90, 2);
-                std::memcpy(&res.obj_flags2, tobj + 0x92, 2);
-                res.obj_bits = tobj[0xd4];
+                FakeDrawValueArgs vargs{&env, &res};
+                run_draw_value_hooked(&vargs);
             } else {
+                res.drew = true;
                 struct {
                     uintptr_t p;
                     uint64_t n;
@@ -447,7 +481,7 @@ void KILN_CALL fake_game_do_all(void*) {
             }
         }
         g_frame_results.push_back(res);
-        if (res.drew && !d.has_healthbar) {
+        if (entered_frame && !d.is_immune && !d.has_healthbar) {
             run_draw_labels_hooked(reinterpret_cast<const int64_t*>(env.inst), 0x202);
         }
     }
@@ -503,7 +537,7 @@ void native_damagenumbers_tests() {
     reset_dn();
     install_sigdb();
     CHECK(T->prepare(&st) == KILN_OK && st.ready == 1, "verified prepare installs all hooks\n");
-    CHECK(fake::raws.size() == 3 && fake::mids.size() == 8, "3 raw + 8 mid hooks installed\n");
+    CHECK(fake::raws.size() == 4 && fake::mids.size() == 8, "4 raw + 8 mid hooks installed\n");
 
     struct CaptureLog {
         int calls = 0;
@@ -1018,13 +1052,17 @@ void native_damagenumbers_tests() {
     CHECK(T->subscribe(
               o1, 0,
               [](const KilnUiDamageNumberEvent* ev, KilnUiDamageNumberEdit* ed, void*) {
-                  if (ev->game_instance_id != 807) return;
-                  ed->edit_flags |= KILN_UI_DMG_EDIT_HIDE;
-                  ed->label_text_mask |= (1u << KILN_UI_DMG_LABEL_CRITICAL);
-                  ed->label_color_mask |= (1u << KILN_UI_DMG_LABEL_CRITICAL);
-                  ed->label_text_len[KILN_UI_DMG_LABEL_CRITICAL] = 6;
-                  std::memcpy(ed->label_text[KILN_UI_DMG_LABEL_CRITICAL], "HIDDEN", 6);
-                  ed->label_rgba[KILN_UI_DMG_LABEL_CRITICAL] = 0x332211FFu;
+                  if (ev->game_instance_id == 807 || ev->game_instance_id == 808) {
+                      ed->edit_flags |= KILN_UI_DMG_EDIT_HIDE;
+                      ed->label_text_mask |= (1u << KILN_UI_DMG_LABEL_CRITICAL);
+                      ed->label_color_mask |= (1u << KILN_UI_DMG_LABEL_CRITICAL);
+                      ed->label_text_len[KILN_UI_DMG_LABEL_CRITICAL] = 6;
+                      std::memcpy(ed->label_text[KILN_UI_DMG_LABEL_CRITICAL], "HIDDEN", 6);
+                      ed->label_rgba[KILN_UI_DMG_LABEL_CRITICAL] =
+                          (ev->game_instance_id == 808) ? 0x33221180u : 0x332211FFu;
+                  } else if (ev->game_instance_id == 809) {
+                      ed->edit_flags |= KILN_UI_DMG_EDIT_HIDE | KILN_UI_DMG_EDIT_HIDE_LABELS;
+                  }
               },
               nullptr, &h_combo) == KILN_OK,
           "subscribe hide + retext/recolor label combo\n");
@@ -1041,6 +1079,50 @@ void native_damagenumbers_tests() {
               g_frame_results[0].labels[0].text == "HIDDEN" &&
               g_frame_results[0].labels[0].obj_color == 0xFF112233u,
           "number Hide = true does not suppress healthbar custom label text/color\n");
+
+    // Non-healthbar target (!has_healthbar): Hide = true suppresses DrawDamageNumberValue while keeping inline label!
+    // Also verify faded-out label outline (alpha 0x00) stays transparent when custom label color has alpha < 255.
+    g_fake_label_init_color2 = 0x00AABBCCu;
+    DrawSpec d808{};
+    d808.game_instance_id = 808;
+    d808.hit_flags = 0x8u;
+    d808.has_healthbar = false;
+    g_frame_draws = {d808};
+    run_one_frame();
+    CHECK(!g_frame_results[0].drew && g_frame_results[0].labels[0].drawn &&
+              g_frame_results[0].labels[0].text == "HIDDEN" &&
+              g_frame_results[0].labels[0].obj_color == 0x80112233u &&
+              g_frame_results[0].labels[0].obj_color2 == 0x00AABBCCu,
+          "no-healthbar Hide = true keeps inline custom label drawn and preserves faded outline alpha\n");
+    g_fake_label_init_color2 = 0xFF000000u;
+
+    // Non-healthbar target: Hide = true AND HideLabels = true suppresses both number and label
+    DrawSpec d809{};
+    d809.game_instance_id = 809;
+    d809.hit_flags = 0x8u;
+    d809.has_healthbar = false;
+    g_frame_draws = {d809};
+    run_one_frame();
+    CHECK(!g_frame_results[0].drew && !g_frame_results[0].labels[0].drawn,
+          "no-healthbar Hide + HideLabels suppresses both number and inline label\n");
+
+    // Non-healthbar target: global Hidden = true with LabelsHidden = false keeps inline label visible
+    CHECK(T->set_hidden(o1, 1) == KILN_OK, "set global hidden for no-healthbar label independence\n");
+    DrawSpec d810{};
+    d810.game_instance_id = 810;
+    d810.hit_flags = 0x8u;
+    d810.has_healthbar = false;
+    g_frame_draws = {d810};
+    run_one_frame();
+    CHECK(!g_frame_results[0].drew && g_frame_results[0].labels[0].drawn &&
+              g_frame_results[0].labels[0].text == "Critical",
+          "global Hidden = true with LabelsHidden = false keeps no-healthbar inline label visible\n");
+    CHECK(T->set_labels_hidden(o1, 1) == KILN_OK, "set global labels hidden alongside global hidden\n");
+    run_one_frame();
+    CHECK(!g_frame_results[0].drew && !g_frame_results[0].labels[0].drawn,
+          "global Hidden + LabelsHidden suppresses both number and no-healthbar inline label\n");
+    CHECK(T->set_labels_hidden(o1, 0) == KILN_OK && T->set_hidden(o1, 0) == KILN_OK,
+          "clear global hidden flags\n");
     T->unsubscribe(h_combo);
 }
 

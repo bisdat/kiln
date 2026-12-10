@@ -59,7 +59,7 @@ else
   `IsSkillShot`, `IsResisted`, `IsBlocked`, `IsParried`, `IsIneffective`, `IsHealing`, `IsKillingBlow`, `HasLabel`).
 - **Editing numbers:** assign `Text` (1..128 UTF-8 bytes without NUL; longer values truncate at a whole UTF-8 character),
   `Color` (`null` keeps the game's colour; alpha < 255 scales the game's fade alpha), or `Hide = true` (suppresses the
-  floating number itself while still passing to subsequent handlers, leaving target health-bar hit labels intact, and
+  floating number itself while still passing to subsequent handlers, leaving hit-modifier labels intact, and
   recording `Live` snapshots).
 - **Editing hit labels (`DamageLabel`):** assign `HideLabels = true` to suppress all hit-modifier labels for that hit
   (`Critical`, `Effective`, `Backstab Damage`, `Skillshot`, `Resisted`), or control individual labels with
