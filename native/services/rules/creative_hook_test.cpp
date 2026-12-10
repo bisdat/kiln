@@ -210,13 +210,27 @@ int main() {
     last_fog_range = max_fog_range = 0.0f;
     const auto map_before = c::S.map.load();
     const auto fog_before_radius = fog_calls;
-    call_fog_hook(nullptr, nullptr, 120);
-    check(max_fog_range == 400.0f && c::S.map.load() == map_before + 1, "radius mode widens the fog discovery range");
-    check(fog_calls == fog_before_radius + 2 && last_fog_range == 120.0f,
-          "the wider discover is its own call; the game's call then runs with its own range");
     {
-        // Review gf-d finding 4 (restored without an override): a wider discover that faults is counted, and the
-        // game's call with the game's range still runs, as the old link's fallback re-ran it.
+        int peer_before_radius = 0, peer_after_radius = 0;
+        float peer_seen_range = 0.0f;
+        auto peer_after_sub = gf::rules::fogDiscover::after(
+            0, [&](const gf::rules::fogDiscover::AfterEvent&) { ++peer_after_radius; }, -1000, 0, "map.fog/FogDiscover");
+        auto peer_before_sub = gf::rules::fogDiscover::before(
+            0,
+            [&](gf::rules::fogDiscover::BeforeEvent& ev) {
+                ++peer_before_radius;
+                peer_seen_range = ev.range;
+            },
+            -1000, 0, "map.fog/FogDiscover");
+        call_fog_hook(nullptr, nullptr, 120);
+        check(max_fog_range == 400.0f && c::S.map.load() == map_before + 1, "radius mode widens the fog discovery range");
+        check(fog_calls == fog_before_radius + 1 && last_fog_range == 400.0f && peer_before_radius == 1 &&
+                  peer_after_radius == 1 && peer_seen_range == 400.0f,
+              "successful widened discover cancels the game's original narrow call so discover and downstream peers run once");
+    }
+    {
+        // Review gf-d finding 4 (preserved with cancel): a wider discover that faults is counted and does NOT cancel,
+        // so the game's call with its original narrow range still runs as fallback.
         g_fake_fog = gf::rules::fogDiscover::set_fake(&fog_fault);
         const auto faults_radius = c::S.faults.load();
         const auto calls_radius = fog_calls;
@@ -224,7 +238,7 @@ int main() {
         call_fog_hook(nullptr, nullptr, 120);
         check(c::S.faults == faults_radius + 1 && fog_calls == calls_radius + 2 && max_fog_range == 400.0f &&
                   last_fog_range == 120.0f,
-              "a widened discovery fault falls back to the game's original range");
+              "a widened discovery fault does not cancel and falls back to the game's original range");
         g_fake_fog = gf::rules::fogDiscover::set_fake(&fog_record);
         // At or under the game's range nothing is added: one call, the game's.
         c::g_map_radius = 50;
