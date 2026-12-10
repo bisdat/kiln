@@ -337,6 +337,10 @@ Blocks.Define("staff-made", new KnowledgeBlock { Trigger = KnowledgeTrigger.Craf
 - Since 0.2.0-dev.32.3 Kiln gives every registered recipe of a mod this player object by itself, from the next start (so its crafting menu "new"
   mark clears: [../services/content.md](../services/content.md) "New marks"). A `Craft` block is no longer needed for that. It still decides the
   first start when the mod is built with Kiln.Sdk, and Kiln's own object never replaces it.
+- Since 0.2.0-dev.32.36 a tracked item (`Pickup`, scope `Both` or `Player`) also gets the row the game's own items have in its item knowledge
+  table, so its backpack "new" mark (the yellow diamond) clears once the player looks at it and stays cleared, as for the game's items. Kiln adds the
+  row by itself in the same boot build: nothing more to write. An item that is not tracked keeps the mark, as before. The game holds 5,000 rows;
+  past that the rest keep the mark, with one warning in kiln.log ([../services/content.md](../services/content.md) "New marks").
 - The table is built at start, before any mod runs: what a block adds is there from the next start, or from the first one when the mod is built
   with Kiln.Sdk (its build bakes it into `quests/generated/<mod>.json`). Until then the mod's report says so.
 - Players need the mod (`clients` `mod`): every player's game builds its own table. Refused when it is built: an id the game's table already has,

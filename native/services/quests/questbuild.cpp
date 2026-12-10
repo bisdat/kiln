@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // gate: exempt offline cook (resource builders over byte copies: knowledge maps, journal, roster, template edits; no game memory)
-// Resource builders (questbuild.h): knowledge maps, journal, NPC roster, template edits. Evidence: docs/re/quests.md
-// sections 1 and 2, docs/re/creatures.md section 7. Since 0.2.0-dev.32.15 every offset, size and enum number comes from
+// Resource builders (questbuild.h): knowledge maps, item knowledge rows, journal, NPC roster, template edits. Evidence:
+// docs/re/quests.md sections 1 and 2, docs/re/creatures.md section 7, docs/re/content.md 8.4b. Since 0.2.0-dev.32.15 every offset, size and enum number comes from
 // the build (the layout below: kiln.types by name and sigdb quests/blob.count), none from svn 1287369's reflection.
 #include "questbuild.h"
 
@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <tuple>
 
 namespace kiln::qb {
@@ -210,9 +211,10 @@ Guid uuid5(const Guid& ns, const std::string& name) {
 // ---- the layout (questbuild.h) -------------------------------------------------------------------------------------
 namespace {
 constexpr uint32_t kQueryUsers = kPartJournal | kPartNpcs | kPartTemplates | kPartLines;
-constexpr uint32_t kAllParts = kPartKnowledge | kPartJournal | kPartNpcs | kPartTemplates | kPartLines | kPartQueries | kPartEvents;
-constexpr const char* kPartNames[] = {"knowledge", "journal", "NPC roster", "template", "dialogue line", "knowledge query",
-                                      "dialogue event"};
+constexpr uint32_t kAllParts =
+    kPartKnowledge | kPartJournal | kPartNpcs | kPartTemplates | kPartLines | kPartQueries | kPartEvents | kPartItems;
+constexpr const char* kPartNames[kLayoutParts] = {"knowledge", "journal", "NPC roster", "template", "dialogue line", "knowledge query",
+                                                  "dialogue event", "item knowledge"};
 
 // What Kiln reads or writes at a field, checked against the size the build gives it: a byte (the low byte of a
 // little-endian field; the objects Kiln writes are zero-filled), a u32 or f32, a BlobArray / BlobString header, a
@@ -232,7 +234,7 @@ const ConstRow kConstRows[] = {
 const SizeRow kSizeRows[] = {
     {kQueryUsers, "keen::KnowledgeQueryData", &Layout::query_size},
     {kPartKnowledge, "keen::GameKnowledgeResource", &Layout::know_size},
-    {kPartKnowledge, "keen::StaticHashMapEntry", &Layout::bucket_size},
+    {kPartKnowledge | kPartItems, "keen::StaticHashMapEntry", &Layout::bucket_size},
     {kPartKnowledge, "keen::KnowledgeId", &Layout::key_size},
     {kPartKnowledge, "keen::WorldKnowledgeObjectResource", &Layout::world_obj},
     {kPartKnowledge, "keen::PlayerKnowledgeObjectResource", &Layout::player_obj},
@@ -252,6 +254,9 @@ const SizeRow kSizeRows[] = {
     {kPartLines, "keen::ObjectReference<keen::VoiceoverResource>", &Layout::voiceover_size},
     {kPartQueries, "keen::GameKnowledgeQueryResource", &Layout::qres_size},
     {kPartEvents, "keen::ecs::ServerSelectDialogOptionEvent", &Layout::ev_size},
+    {kPartItems, "keen::ItemKnowledgeResource", &Layout::items_size},
+    {kPartItems, "keen::ItemId", &Layout::item_key_size},
+    {kPartItems, "keen::ItemKnowledge", &Layout::item_row},
 };
 const FieldRow kFieldRows[] = {
     {kQueryUsers, "keen::KnowledgeQueryData", "knowledgeOrQueryId", kWord, &Layout::q_id},
@@ -267,8 +272,8 @@ const FieldRow kFieldRows[] = {
     {kPartKnowledge, "keen::PlayerKnowledgeMap", "entries", kBlob, &Layout::pmap_entries},
     {kPartKnowledge, "keen::PlayerKnowledgeMap", "keys", kBlob, &Layout::pmap_keys},
     {kPartKnowledge, "keen::PlayerKnowledgeMap", "values", kBlob, &Layout::pmap_values},
-    {kPartKnowledge, "keen::StaticHashMapEntry", "start", kWord, &Layout::bucket_start},
-    {kPartKnowledge, "keen::StaticHashMapEntry", "count", kWord, &Layout::bucket_count},
+    {kPartKnowledge | kPartItems, "keen::StaticHashMapEntry", "start", kWord, &Layout::bucket_start},
+    {kPartKnowledge | kPartItems, "keen::StaticHashMapEntry", "count", kWord, &Layout::bucket_count},
     {kPartKnowledge, "keen::KnowledgeObjectResource", "id", kWord, &Layout::obj_id},
     {kPartKnowledge, "keen::KnowledgeObjectResource", "sendToAnalytics", kByte, &Layout::obj_analytics},
     {kPartKnowledge, "keen::KnowledgeObjectResource", "hasOptionalPlayerProgression", kByte, &Layout::obj_twin},
@@ -356,6 +361,11 @@ const FieldRow kFieldRows[] = {
     {kPartEvents, "keen::ecs::ServerSelectDialogOptionEvent", "playerEntity", kWord, &Layout::ev_player},
     {kPartEvents, "keen::ecs::ServerSelectDialogOptionEvent", "selectedOptionId", kWord, &Layout::ev_option},
     {kPartEvents, "keen::ecs::ServerSelectDialogOptionEvent", "type", kByte, &Layout::ev_type},
+    {kPartItems, "keen::ItemKnowledgeResource", "entries", kBlob, &Layout::items_entries},
+    {kPartItems, "keen::ItemKnowledgeResource", "keys", kBlob, &Layout::items_keys},
+    {kPartItems, "keen::ItemKnowledgeResource", "values", kBlob, &Layout::items_values},
+    {kPartItems, "keen::ItemKnowledge", "itemId", kWord, &Layout::item_id},
+    {kPartItems, "keen::ItemKnowledge", "lockedKnowledgeMask", kByte, &Layout::item_locked},
 };
 // The derived types whose base fields Kiln reads by the base's name: the base must still be theirs.
 const BaseRow kBaseRows[] = {
@@ -379,10 +389,11 @@ const EnumRow kEnumRows[] = {
     {kQueryUsers, "keen::CompareOperator", "GreaterThan", &Layout::cmp_greater},
     {kQueryUsers, "keen::CompareOperator", "LessThan", &Layout::cmp_less},
     {kQueryUsers, "keen::CompareOperator", "Equals", &Layout::cmp_equals},
+    {kPartItems, "keen::ItemKnowledgeFlag", "Inspected", &Layout::item_inspected},
 };
 
 void miss(Layout* l, uint32_t parts, const std::string& why) {
-    for (int i = 0; i < 7; ++i)
+    for (int i = 0; i < kLayoutParts; ++i)
         if ((parts & (1u << i)) && (l->ok & (1u << i))) {
             l->ok &= ~(1u << i);
             l->why[i] = why;
@@ -405,7 +416,7 @@ std::atomic<const Layout*> g_layout{nullptr};
 }  // namespace
 
 std::string Layout::refusal(uint32_t parts) const {
-    for (int i = 0; i < 7; ++i)
+    for (int i = 0; i < kLayoutParts; ++i)
         if ((parts & (1u << i)) && !(ok & (1u << i)))
             return std::string("the game's ") + kPartNames[i] + " layout does not read on this build (" + why[i] + ")";
     return {};
@@ -458,6 +469,11 @@ bool resolve_layout(const LayoutSource& src, Layout* out) {
     if (l.key_size != sizeof(uint32_t)) miss(&l, kPartKnowledge, "keen::KnowledgeId is not a u32");
     if (l.body_size != sizeof(uint32_t)) miss(&l, kPartLines, "keen::LocaTagId is not a u32");
     if (l.voiceover_size != sizeof(Guid)) miss(&l, kPartLines, "a voice-over reference is not a 16-byte GUID");
+    // the item knowledge rows Kiln writes: a u32 key, the id and the lock mask inside the row, Inspected a bit of that byte
+    if (l.item_key_size != sizeof(uint32_t)) miss(&l, kPartItems, "keen::ItemId is not a u32");
+    if (l.item_id + sizeof(uint32_t) > l.item_row || l.item_locked >= l.item_row)
+        miss(&l, kPartItems, "keen::ItemKnowledge does not hold its itemId and lockedKnowledgeMask");
+    if (l.item_inspected >= 8) miss(&l, kPartItems, "keen::ItemKnowledgeFlag::Inspected is not a bit of an 8-bit mask");
     *out = l;
     return l.ok == kAllParts;
 }
@@ -516,13 +532,26 @@ struct MapView {
     size_t buckets = 0, keys = 0, values = 0;
     uint32_t nb = 0, nk = 0, nv = 0;
 };
-bool map_view(const Layout& L, const uint8_t* b, size_t len, size_t base, size_t stride, MapView* m) {
-    if (!arr(L, b, len, base + L.map_entries, &m->buckets, &m->nb) || !arr(L, b, len, base + L.map_keys, &m->keys, &m->nk) ||
-        !arr(L, b, len, base + L.map_values, &m->values, &m->nv))
+// One StaticHashMap of the game's (buckets keen::StaticHashMapEntry, u32 keys, values of `stride` bytes that hold their
+// key at `key_at`): its three BlobArray fields from the map's base. The knowledge maps and the item knowledge map.
+struct Shape {
+    uint32_t entries = 0, keys = 0, values = 0, key_size = 0, key_at = 0;
+    size_t stride = 0;
+    const char* name = "a knowledge map";  // for messages
+};
+Shape knowledge_shape(const Layout& L, size_t stride) {
+    return {L.map_entries, L.map_keys, L.map_values, L.key_size, L.obj_id, stride, "a knowledge map"};
+}
+Shape items_shape(const Layout& L) {
+    return {L.items_entries, L.items_keys, L.items_values, L.item_key_size, L.item_id, L.item_row, "the item knowledge map"};
+}
+bool map_view(const Layout& L, const uint8_t* b, size_t len, size_t base, const Shape& s, MapView* m) {
+    if (!arr(L, b, len, base + s.entries, &m->buckets, &m->nb) || !arr(L, b, len, base + s.keys, &m->keys, &m->nk) ||
+        !arr(L, b, len, base + s.values, &m->values, &m->nv))
         return false;
     if (m->nk != m->nv || !m->nb || (m->nb & (m->nb - 1))) return false;
-    return m->buckets + uint64_t{m->nb} * L.bucket_size <= len && m->keys + uint64_t{m->nk} * L.key_size <= len &&
-           m->values + uint64_t{m->nv} * stride <= len;
+    return m->buckets + uint64_t{m->nb} * L.bucket_size <= len && m->keys + uint64_t{m->nk} * s.key_size <= len &&
+           m->values + uint64_t{m->nv} * s.stride <= len;
 }
 uint32_t bucket_first(const Layout& L, const uint8_t* b, const MapView& m, uint32_t i) {
     return rd32(b + m.buckets + uint64_t{i} * L.bucket_size + L.bucket_start);
@@ -532,10 +561,11 @@ uint32_t bucket_size(const Layout& L, const uint8_t* b, const MapView& m, uint32
 }
 
 // Rebuilds one map: the objects in the game's order per bucket, the new ones behind them in their buckets.
-bool rebuild_map(const Layout& L, Bytes& b, size_t base, size_t stride, const std::vector<std::vector<uint8_t>>& add, std::string* err) {
+bool rebuild_map(const Layout& L, Bytes& b, size_t base, const Shape& s, const std::vector<std::vector<uint8_t>>& add, std::string* err) {
+    const size_t stride = s.stride;
     MapView m;
-    if (!map_view(L, b.data(), b.size(), base, stride, &m)) {
-        *err = "a knowledge map does not read";
+    if (!map_view(L, b.data(), b.size(), base, s, &m)) {
+        *err = std::string(s.name) + " does not read";
         return false;
     }
     uint32_t nb = m.nb;
@@ -550,48 +580,48 @@ bool rebuild_map(const Layout& L, Bytes& b, size_t base, size_t stride, const st
     for (uint32_t i = 0; i < m.nb; ++i) {
         const uint32_t first = bucket_first(L, b.data(), m, i), count = bucket_size(L, b.data(), m, i);
         if (uint64_t{first} + count > m.nk) {
-            *err = "a knowledge bucket points outside its map";
+            *err = std::string("a bucket of ") + s.name + " points outside it";
             return false;
         }
         for (uint32_t k = first; k < first + count; ++k) {
-            const uint32_t key = rd32(b.data() + m.keys + uint64_t{k} * L.key_size);
+            const uint32_t key = rd32(b.data() + m.keys + uint64_t{k} * s.key_size);
             buckets[key & (nb - 1)].push_back(Obj{key, b.data() + m.values + uint64_t{k} * stride});
         }
     }
     for (const auto& a : add) {
-        const uint32_t key = rd32(a.data() + L.obj_id);
+        const uint32_t key = rd32(a.data() + s.key_at);
         buckets[key & (nb - 1)].push_back(Obj{key, a.data()});
     }
-    Bytes e(uint64_t{nb} * L.bucket_size), k(total * L.key_size), v(total * stride);
+    Bytes e(uint64_t{nb} * L.bucket_size), k(total * s.key_size), v(total * stride);
     uint32_t pos = 0;
     for (uint32_t i = 0; i < nb; ++i) {
         wr32(e.data() + uint64_t{i} * L.bucket_size + L.bucket_start, buckets[i].empty() ? 0u : pos);
         wr32(e.data() + uint64_t{i} * L.bucket_size + L.bucket_count, static_cast<uint32_t>(buckets[i].size()));
         for (const Obj& o : buckets[i]) {
-            wr32(k.data() + uint64_t{pos} * L.key_size, o.key);
+            wr32(k.data() + uint64_t{pos} * s.key_size, o.key);
             std::memcpy(v.data() + uint64_t{pos} * stride, o.value, stride);
             ++pos;
         }
     }
     const size_t at_e = reserve(b, e.size(), 4);
     std::memcpy(b.data() + at_e, e.data(), e.size());
-    set_arr(L, b, base + L.map_entries, at_e, nb);
+    set_arr(L, b, base + s.entries, at_e, nb);
     const size_t at_k = reserve(b, k.size(), 4);
     std::memcpy(b.data() + at_k, k.data(), k.size());
-    set_arr(L, b, base + L.map_keys, at_k, static_cast<uint32_t>(total));
+    set_arr(L, b, base + s.keys, at_k, static_cast<uint32_t>(total));
     const size_t at_v = reserve(b, v.size(), 4);
     std::memcpy(b.data() + at_v, v.data(), v.size());
-    set_arr(L, b, base + L.map_values, at_v, static_cast<uint32_t>(total));
+    set_arr(L, b, base + s.values, at_v, static_cast<uint32_t>(total));
     return true;
 }
 
-const uint8_t* map_find(const Layout& L, const uint8_t* b, size_t len, size_t base, size_t stride, uint32_t id) {
+const uint8_t* map_find(const Layout& L, const uint8_t* b, size_t len, size_t base, const Shape& s, uint32_t id) {
     MapView m;
-    if (!map_view(L, b, len, base, stride, &m)) return nullptr;
+    if (!map_view(L, b, len, base, s, &m)) return nullptr;
     const uint32_t i = id & (m.nb - 1);
     const uint32_t first = bucket_first(L, b, m, i), count = bucket_size(L, b, m, i);
     for (uint32_t k = first; k < first + count && k < m.nk; ++k)
-        if (rd32(b + m.keys + uint64_t{k} * L.key_size) == id) return b + m.values + uint64_t{k} * stride;
+        if (rd32(b + m.keys + uint64_t{k} * s.key_size) == id) return b + m.values + uint64_t{k} * s.stride;
     return nullptr;
 }
 }  // namespace
@@ -600,7 +630,9 @@ bool knowledge_counts(const uint8_t* res, size_t len, uint32_t* world, uint32_t*
     const Layout& L = layout();
     if (!L.has(kPartKnowledge)) return false;
     MapView w, p;
-    if (!map_view(L, res, len, L.know_world, L.world_obj, &w) || !map_view(L, res, len, L.know_player, L.player_obj, &p)) return false;
+    if (!map_view(L, res, len, L.know_world, knowledge_shape(L, L.world_obj), &w) ||
+        !map_view(L, res, len, L.know_player, knowledge_shape(L, L.player_obj), &p))
+        return false;
     *world = w.nk;
     *player = p.nk;
     return true;
@@ -609,7 +641,7 @@ bool knowledge_counts(const uint8_t* res, size_t len, uint32_t* world, uint32_t*
 const uint8_t* knowledge_find(const uint8_t* res, size_t len, bool player, uint32_t id) {
     const Layout& L = layout();
     if (!L.has(kPartKnowledge)) return nullptr;
-    return map_find(L, res, len, player ? L.know_player : L.know_world, player ? L.player_obj : L.world_obj, id);
+    return map_find(L, res, len, player ? L.know_player : L.know_world, knowledge_shape(L, player ? L.player_obj : L.world_obj), id);
 }
 
 bool rebuild_knowledge(const uint8_t* res, size_t len, const std::vector<KnowledgeDef>& defs, Bytes* out, std::string* err) {
@@ -666,7 +698,8 @@ bool rebuild_knowledge(const uint8_t* res, size_t len, const std::vector<Knowled
         }
     }
     out->assign(res, res + len);
-    return rebuild_map(L, *out, L.know_world, L.world_obj, world, err) && rebuild_map(L, *out, L.know_player, L.player_obj, player, err);
+    return rebuild_map(L, *out, L.know_world, knowledge_shape(L, L.world_obj), world, err) &&
+           rebuild_map(L, *out, L.know_player, knowledge_shape(L, L.player_obj), player, err);
 }
 
 bool compact_knowledge(Bytes* resource, size_t prefix, std::string* err) {
@@ -684,7 +717,7 @@ bool compact_knowledge(Bytes* resource, size_t prefix, std::string* err) {
     std::vector<Part> parts;
     for (const auto& [base, stride] : {std::pair<size_t, size_t>{L.know_world, L.world_obj}, std::pair<size_t, size_t>{L.know_player, L.player_obj}}) {
         MapView m;
-        if (!map_view(L, b.data(), b.size(), base, stride, &m)) {
+        if (!map_view(L, b.data(), b.size(), base, knowledge_shape(L, stride), &m)) {
             *err = "a knowledge map does not read for compaction";
             return false;
         }
@@ -702,6 +735,54 @@ bool compact_knowledge(Bytes* resource, size_t prefix, std::string* err) {
         if (!part.bytes.empty()) std::memcpy(b.data() + at, part.bytes.data(), part.bytes.size());
         set_arr(L, b, part.field, at, part.count);
     }
+    return true;
+}
+
+// ---- item knowledge ------------------------------------------------------------------------------------------------
+bool item_knowledge_count(const uint8_t* res, size_t len, uint32_t* rows) {
+    const Layout& L = layout();
+    MapView m;
+    if (!L.has(kPartItems) || len < L.items_size || !map_view(L, res, len, 0, items_shape(L), &m)) return false;
+    *rows = m.nk;
+    return true;
+}
+
+const uint8_t* item_knowledge_find(const uint8_t* res, size_t len, uint32_t id) {
+    const Layout& L = layout();
+    if (!L.has(kPartItems) || len < L.items_size) return nullptr;
+    return map_find(L, res, len, 0, items_shape(L), id);
+}
+
+bool rebuild_item_knowledge(const uint8_t* res, size_t len, const std::vector<uint32_t>& ids, Bytes* out, size_t* added,
+                            std::string* err) {
+    const Layout& L = layout();
+    out->clear();
+    if (added) *added = 0;
+    if (!L.has(kPartItems)) {
+        *err = L.refusal(kPartItems);
+        return false;
+    }
+    MapView m;
+    if (len < L.items_size || !map_view(L, res, len, 0, items_shape(L), &m)) {
+        *err = "ItemKnowledgeResource does not read";
+        return false;
+    }
+    std::set<uint32_t> seen;
+    std::vector<std::vector<uint8_t>> rows;
+    for (const uint32_t id : ids) {
+        if (!id || !seen.insert(id).second || item_knowledge_find(res, len, id)) continue;
+        // the game's most common row: Inspected locked (the backpack's "new" mark until the player looks at the item), no
+        // other lock, no texts behind a lock
+        std::vector<uint8_t> row(L.item_row);
+        wr32(row.data() + L.item_id, id);
+        row[L.item_locked] = static_cast<uint8_t>(1u << L.item_inspected);
+        rows.push_back(std::move(row));
+    }
+    if (rows.empty()) return true;
+    Bytes b(res, res + len);
+    if (!rebuild_map(L, b, 0, items_shape(L), rows, err)) return false;
+    *out = std::move(b);
+    if (added) *added = rows.size();
     return true;
 }
 

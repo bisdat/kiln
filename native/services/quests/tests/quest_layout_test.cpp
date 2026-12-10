@@ -4,6 +4,7 @@
 // game's enum numbers are written by name. Synthetic resources only.
 #include "quest_layout_fixture.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -15,7 +16,7 @@ namespace {
 using namespace kiln::qb;
 int checks = 0, failures = 0;
 #define CHECK(value) do { ++checks; if (!(value)) { ++failures; std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #value); } } while (0)
-constexpr uint32_t kAll = kPartKnowledge | kPartJournal | kPartNpcs | kPartTemplates | kPartLines | kPartQueries | kPartEvents;
+constexpr uint32_t kAll = kPartKnowledge | kPartJournal | kPartNpcs | kPartTemplates | kPartLines | kPartQueries | kPartEvents | kPartItems;
 constexpr uint32_t kQueryUsers = kPartJournal | kPartNpcs | kPartTemplates | kPartLines;
 
 void put32(Bytes& b, size_t at, uint32_t value) { std::memcpy(b.data() + at, &value, 4); }
@@ -33,6 +34,18 @@ Bytes knowledge() {
         array(b, field + 8, 4, 1); put32(b, b.size() - 4, id);
         array(b, field + 16, stride, 1); put32(b, b.size() - stride, id);
     }
+    return b;
+}
+// An ItemKnowledgeResource with two buckets and the rows of items 4 (bucket 0) and 3 (bucket 1): 3 locks Recipes and
+// Inspected and has a name lock, as some of the game's rows do.
+Bytes items() {
+    Bytes b(24);
+    array(b, 0, 16, 2); put32(b, b.size() - 16, 0); put32(b, b.size() - 12, 1); put32(b, b.size() - 8, 1); put32(b, b.size() - 4, 1);
+    array(b, 8, 8, 2); put32(b, b.size() - 8, 4); put32(b, b.size() - 4, 3);
+    array(b, 16, 112, 2);
+    const size_t rows = b.size() - 112;
+    put32(b, rows, 4); b[rows + 4] = 0x10;
+    put32(b, rows + 56, 3); b[rows + 56 + 4] = 0x18; put32(b, rows + 56 + 8, 0xabcd1234);
     return b;
 }
 KnowledgeDef flags_def(uint32_t id) {
@@ -59,6 +72,10 @@ void one_name_off() {
         {"keen::ecs::MapMarker.markerId", kPartTemplates, "keen::ecs::MapMarker.markerId is missing"},
         {"keen::JournalEntryResource.voiceover", kPartJournal, "keen::JournalEntryResource.voiceover is missing"},
         {"keen::PlayerKnowledgeMap.keys", kPartKnowledge, "keen::PlayerKnowledgeMap.keys is missing"},
+        {"keen::StaticHashMapEntry", kPartKnowledge | kPartItems, "keen::StaticHashMapEntry is missing"},
+        {"keen::ItemKnowledge.lockedKnowledgeMask", kPartItems, "keen::ItemKnowledge.lockedKnowledgeMask is missing"},
+        {"keen::ItemKnowledgeResource.values", kPartItems, "keen::ItemKnowledgeResource.values is missing"},
+        {"keen::ItemKnowledgeFlag::Inspected", kPartItems, "keen::ItemKnowledgeFlag::Inspected is missing"},
     };
     for (const Case& c : cases) {
         Layout l;
@@ -117,6 +134,67 @@ void fixture_values() {
     CHECK(l.dialog_size == 120 && l.dialog_resource == 0x14 && l.dlg_options == 0x4c && l.init_size == 68 && l.option_text == 0x40);
     CHECK(l.qres_size == 48 && l.qdb_queries == 0x10 && l.qres_knowledge == 0x20 && l.ev_size == 24 && l.ev_type == 0x14);
     CHECK(l.kt_flags == 2 && l.qt_flag == 3 && l.cmp_equals == 2 && l.cmp_greater == 0);
+    CHECK(l.items_size == 24 && l.items_entries == 0 && l.items_keys == 8 && l.items_values == 16 && l.item_key_size == 4);
+    CHECK(l.item_row == 56 && l.item_id == 0 && l.item_locked == 4 && l.item_inspected == 4);
+}
+
+// The item knowledge rows (since 0.2.0-dev.32.36, kiln#254): a tracked item gets the game's common row, Inspected locked
+// and nothing else; the game's rows and their bytes stay; an id with a row, 0 and repeats add nothing; a build that
+// renumbered keen::ItemKnowledgeFlag gets its own bit; a part that does not read refuses.
+void item_rows() {
+    quest_fixture::use();
+    const Bytes res = items();
+    uint32_t rows = 0;
+    CHECK(item_knowledge_count(res.data(), res.size(), &rows) && rows == 2);
+    CHECK(item_knowledge_find(res.data(), res.size(), 3) && item_knowledge_find(res.data(), res.size(), 4));
+    CHECK(!item_knowledge_find(res.data(), res.size(), 5));
+    Bytes out;
+    size_t added = 9;
+    std::string err;
+    CHECK(rebuild_item_knowledge(res.data(), res.size(), {0, 3, 4, 3}, &out, &added, &err));
+    CHECK(added == 0 && out.empty());  // nothing new: nothing built
+    CHECK(rebuild_item_knowledge(res.data(), res.size(), {0x00be1700, 7, 0x00be1700, 3, 0}, &out, &added, &err));
+    CHECK(added == 2);
+    CHECK(item_knowledge_count(out.data(), out.size(), &rows) && rows == 4);
+    CHECK(std::equal(res.begin() + 24, res.end(), out.begin() + 24));  // the game's arrays stay where they were
+    for (const uint32_t id : {0x00be1700u, 7u}) {
+        const uint8_t* row = item_knowledge_find(out.data(), out.size(), id);
+        CHECK(row != nullptr);
+        if (!row) continue;
+        uint32_t key = 0;
+        std::memcpy(&key, row, 4);
+        CHECK(key == id && row[4] == 0x10);
+        CHECK(std::all_of(row + 5, row + 56, [](uint8_t c) { return c == 0; }));  // no lock, no texts
+    }
+    const uint8_t* game = item_knowledge_find(out.data(), out.size(), 3);
+    uint32_t lock = 0;
+    if (game) std::memcpy(&lock, game + 8, 4);
+    CHECK(game && game[4] == 0x18 && lock == 0xabcd1234);  // the game's row as it was
+    CHECK(item_knowledge_find(out.data(), out.size(), 4) != nullptr);
+    // a renumbered flag: the build's bit
+    LayoutSource renumbered = quest_fixture::source();
+    auto value = renumbered.value;
+    renumbered.value = [value](std::string_view t, std::string_view n) -> int64_t {
+        return t == "keen::ItemKnowledgeFlag" && n == "Inspected" ? 6 : value(t, n);
+    };
+    Layout l;
+    CHECK(resolve_layout(renumbered, &l));
+    set_layout(l);
+    CHECK(rebuild_item_knowledge(res.data(), res.size(), {9}, &out, &added, &err) && added == 1);
+    const uint8_t* row = item_knowledge_find(out.data(), out.size(), 9);
+    CHECK(row && row[4] == 0x40);
+    // off: refused with the reason, nothing read
+    resolve_layout(quest_fixture::source("keen::ItemKnowledge.lockedKnowledgeMask"), &l);
+    set_layout(l);
+    CHECK(!rebuild_item_knowledge(res.data(), res.size(), {9}, &out, &added, &err) && out.empty() && added == 0);
+    CHECK(err == l.refusal(kPartItems) && has(err, "item knowledge layout does not read"));
+    CHECK(!item_knowledge_count(res.data(), res.size(), &rows));
+    CHECK(item_knowledge_find(res.data(), res.size(), 3) == nullptr);
+    // a damaged resource does not read
+    quest_fixture::use();
+    Bytes broken = res;
+    put32(broken, 4, 3);  // three buckets: not a power of two
+    CHECK(!rebuild_item_knowledge(broken.data(), broken.size(), {9}, &out, &added, &err) && has(err, "does not read"));
 }
 
 // Before the layout is read, and with a part off: the builders and readers refuse with the reason.
@@ -253,6 +331,7 @@ int main() {
     queries_by_name();
     game_resource_of_type();
     npc_unlock_names();
+    item_rows();
     std::printf("quest_layout_test: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

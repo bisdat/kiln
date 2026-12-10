@@ -37,7 +37,9 @@ enum LayoutPart : uint32_t {
     kPartLines = 1u << 4,      // the dialogue lines (NpcDialogOptionResourceBase and its four kinds)
     kPartQueries = 1u << 5,    // GameKnowledgeQueryResourceDb: the named queries
     kPartEvents = 1u << 6,     // ecs::ServerSelectDialogOptionEvent: the dialogue events kiln.knowledge reads
+    kPartItems = 1u << 7,      // ItemKnowledgeResource: the item knowledge map and its rows (since 0.2.0-dev.32.36)
 };
+constexpr int kLayoutParts = 8;
 // What the build answers. native_pack.cpp: kiln.types and api->constant; tests: a fixture of the builds' reflection.
 struct LayoutSource {
     // An own field of the struct `type`: its offset and its type's size.
@@ -49,7 +51,7 @@ struct LayoutSource {
 };
 struct Layout {
     uint32_t ok = 0;          // the LayoutPart bits that resolved
-    std::string why[7];       // by part bit index: what is missing
+    std::string why[kLayoutParts];  // by part bit index: what is missing
     bool has(uint32_t parts) const { return (ok & parts) == parts; }
     // keen::KnowledgeQueryData and its two enums read (every part that holds one is off when they do not)
     bool query_ok() const { return (ok & (kPartJournal | kPartNpcs | kPartTemplates | kPartLines)) != 0; }
@@ -96,6 +98,11 @@ struct Layout {
              qres_knowledge = 0;
     // keen::ecs::ServerSelectDialogOptionEvent
     uint32_t ev_size = 0, ev_npc = 0, ev_player = 0, ev_option = 0, ev_type = 0;
+    // keen::ItemKnowledgeResource (a StaticHashMap ItemId -> ItemKnowledge, buckets as keen::StaticHashMapEntry above),
+    // keen::ItemKnowledge, and keen::ItemKnowledgeFlag::Inspected (a bit number of ItemKnowledge.lockedKnowledgeMask)
+    uint32_t items_size = 0, items_entries = 0, items_keys = 0, items_values = 0, item_key_size = 0;
+    uint32_t item_row = 0, item_id = 0, item_locked = 0;
+    uint8_t item_inspected = 0;
 };
 // Reads every part from `src`. Returns true when all of them resolved; a part that did not is off, with its reason.
 bool resolve_layout(const LayoutSource& src, Layout* out);
@@ -123,6 +130,7 @@ constexpr uint32_t kTypeKnowledge = 0xbc47511cu;   // keen::GameKnowledgeResourc
 constexpr uint32_t kTypeJournal = 0x60b5ed8au;     // keen::JournalRegistryResource
 constexpr uint32_t kTypeNpcs = 0x43ae2af5u;        // keen::NpcCollection
 constexpr uint32_t kTypeTemplate = 0x39768775u;    // keen::ecs::TemplateResource
+constexpr uint32_t kTypeItemKnowledge = 0xca6d44a7u;  // keen::ItemKnowledgeResource
 constexpr uint32_t kCompNpcDialog = 0xa9ad90e6u;   // keen::ecs::NpcDialog
 constexpr uint32_t kCompActiveNpc = 0x1a8b5909u;   // keen::ecs::ActiveNpcState
 constexpr uint32_t kCompLocaTag = 0x59dc15fdu;     // keen::ecs::LocaTagComponent
@@ -170,6 +178,7 @@ struct KnowledgeDef {
     bool separate = false;
     uint32_t player_flags = 0;
     uint8_t per_flag = 0;  // isAdditionalPlayerKnowledgePerFlag
+    bool item = false;     // a tracked item ("track": "pickup"): with a player object it also gets an ItemKnowledge row (below)
 };
 // A copy of `res` with `defs` added to the world and player static maps (bucket count kept, or doubled when the map
 // would hold more than the bucket count). An id the game already has in that map is an error: nothing is built.
@@ -183,6 +192,19 @@ constexpr uint32_t kReservedWorld = 6050, kReservedPlayer = 11000;
 bool knowledge_counts(const uint8_t* res, size_t len, uint32_t* world, uint32_t* player);
 // What the game's lookups do (0x99fee0 / 0x99fdb0): the object, or nullptr. For tests and self-checks.
 const uint8_t* knowledge_find(const uint8_t* res, size_t len, bool player, uint32_t id);
+
+// ---- ItemKnowledgeResource (since 0.2.0-dev.32.36; docs/re/content.md 8.4b) ---------------------------------------------
+// The game's item knowledge rows, a StaticHashMap ItemId -> ItemKnowledge like the knowledge maps above. The client builds
+// its ItemKnowledgeDatabase from these rows only, and the backpack's "new" mark reads the item's Inspected state there: an
+// item without a row keeps the mark. Every row of the game locks Inspected; 3,809 of its 4,607 (27234833) lock nothing
+// else, and that is the row a tracked item of a mod gets: {itemId, lockedKnowledgeMask = Inspected, no locks}.
+bool item_knowledge_count(const uint8_t* res, size_t len, uint32_t* rows);
+// The row of `id`, or nullptr (the game's lookup: bucket id & (buckets - 1)).
+const uint8_t* item_knowledge_find(const uint8_t* res, size_t len, uint32_t id);
+// A copy of `res` with that row added for each of `ids` it does not have yet (an id it has is skipped: the game's row, or
+// an earlier layer's; 0 and repeats too). `added` (optional): how many rows were added; none: `out` is left empty.
+bool rebuild_item_knowledge(const uint8_t* res, size_t len, const std::vector<uint32_t>& ids, Bytes* out, size_t* added,
+                            std::string* err);
 
 // ---- JournalRegistryResource ---------------------------------------------------------------------------------------
 struct JournalStepDef {
