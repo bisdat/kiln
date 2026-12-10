@@ -284,6 +284,19 @@ public enum UiKey : uint
     /// <summary>The letter Z, as <see cref="A"/>. Experimental (KILNX033).</summary>
     [System.Diagnostics.CodeAnalysis.Experimental("KILNX033", UrlFormat = "https://github.com/frostdev-ops/kiln/blob/main/docs/kiln/modding/analyzers.md#kilnx033")]
     Z = 48,
+    // 49 is Kiln's own Mouse4 slot (KeyMouseBack), not a mod's key.
+    /// <summary>The gamepad's D-pad up. Since the next release; a kiln-ui.dll older than that answers false. Claim it (<c>claim: true</c>) to keep it from moving the focus. Experimental (KILNX033).</summary>
+    [System.Diagnostics.CodeAnalysis.Experimental("KILNX033", UrlFormat = "https://github.com/frostdev-ops/kiln/blob/main/docs/kiln/modding/analyzers.md#kilnx033")]
+    GamepadDpadUp = 50,
+    /// <summary>The gamepad's D-pad down, as <see cref="GamepadDpadUp"/>. Experimental (KILNX033).</summary>
+    [System.Diagnostics.CodeAnalysis.Experimental("KILNX033", UrlFormat = "https://github.com/frostdev-ops/kiln/blob/main/docs/kiln/modding/analyzers.md#kilnx033")]
+    GamepadDpadDown = 51,
+    /// <summary>The gamepad's D-pad left, as <see cref="GamepadDpadUp"/>. Experimental (KILNX033).</summary>
+    [System.Diagnostics.CodeAnalysis.Experimental("KILNX033", UrlFormat = "https://github.com/frostdev-ops/kiln/blob/main/docs/kiln/modding/analyzers.md#kilnx033")]
+    GamepadDpadLeft = 52,
+    /// <summary>The gamepad's D-pad right, as <see cref="GamepadDpadUp"/>. Experimental (KILNX033).</summary>
+    [System.Diagnostics.CodeAnalysis.Experimental("KILNX033", UrlFormat = "https://github.com/frostdev-ops/kiln/blob/main/docs/kiln/modding/analyzers.md#kilnx033")]
+    GamepadDpadRight = 53,
 }
 
 /// <summary>Where the next widget goes (<see cref="UiDraw.Cursor"/>). X/Y are window-local (for

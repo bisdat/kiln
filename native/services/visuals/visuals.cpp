@@ -39,6 +39,7 @@ kvis::seh::CommandCreateEntityFn g_fn_cmd_create = nullptr;
 kvis::seh::CmdDestroyEntityFn    g_fn_cmd_destroy = nullptr;
 
 kiln::RawHook  g_hk_equipment;
+kiln::RawHook  g_hk_prefix;   // AppearancePrefix: the preview's appearance records (visuals.colors_preview)
 kiln::MidHook2 g_hk_glider;
 
 struct ProgSlots {
@@ -176,6 +177,52 @@ bool resolve_color_layout(const KilnTypesApi* types, kvis::VisualLayout* out) {
     for (int i = 0; i < 3; ++i) out->color_off[i] = color_off[i];
     out->color_is_set_off = is_set_off;
     out->colors_valid = true;
+    return true;
+}
+
+// visuals.colors_preview: the geometry of the stock preview's appearance record, from sigdb (docs/re/building.md 3.2.2).
+// The displacements are signed bytes relative to the producer's record cursor (preview/prefix.base): the GUID, colours 0 and
+// 1 and the 'has colours' byte at base + disp, colour 2 at the cursor itself. The producer reads the item's own colours from
+// ItemInfo fields sigdb pins; they must be the fields kiln.types names (the colour copies write those), else the preview and
+// the world would not be drawing from the same data. Needs the colour layout and slot_count first. False leaves `out` as it was.
+bool resolve_preview_layout(kvis::VisualLayout* out) {
+    uint32_t stride = 0, count = 0, sel_stride = 0, base = 0, guid_d = 0, c0_d = 0, c1_d = 0, flag_d = 0;
+    uint32_t i0 = 0, i1 = 0, i2 = 0, iset = 0;
+    if (!out || !out->colors_valid || out->slot_count == 0) return false;
+    if (!cst("preview/prefix.stride", &stride) || !cst("preview/selection.count", &count) ||
+        !cst("preview/selection.stride", &sel_stride) || !cst("preview/prefix.base", &base) ||
+        !cst("preview/prefix.guid_disp", &guid_d) || !cst("preview/prefix.color0_disp", &c0_d) ||
+        !cst("preview/prefix.color1_disp", &c1_d) || !cst("preview/prefix.flag_disp", &flag_d) ||
+        !cst("preview/item.color0", &i0) || !cst("preview/item.color1", &i1) || !cst("preview/item.color2", &i2) ||
+        !cst("preview/item.color_set", &iset)) {
+        return false;
+    }
+    // One record per resolved slot, read from the array the resolve filled.
+    if (sel_stride != sizeof(kvis::GameVisualSlot) || count != out->slot_count) return false;
+    if (stride == 0 || stride > kvis::kMaxPreviewRecordBytes || base >= stride) return false;
+    if (guid_d > 0xff || c0_d > 0xff || c1_d > 0xff || flag_d > 0xff) return false;
+    if (i0 != out->color_off[0] || i1 != out->color_off[1] || i2 != out->color_off[2] || iset != out->color_is_set_off) {
+        return false;
+    }
+    auto at = [&](uint32_t disp, uint32_t* o) {
+        const int64_t v = static_cast<int64_t>(base) + static_cast<int8_t>(static_cast<uint8_t>(disp));
+        if (v < 0 || v >= static_cast<int64_t>(stride)) return false;
+        *o = static_cast<uint32_t>(v);
+        return true;
+    };
+    uint32_t guid = 0, c0 = 0, c1 = 0, flag = 0;
+    if (!at(guid_d, &guid) || !at(c0_d, &c0) || !at(c1_d, &c1) || !at(flag_d, &flag)) return false;
+    const uint32_t c2 = base;
+    if (guid + sizeof(kvis::VisualGuid) > stride || c0 + 4 > stride || c1 + 4 > stride || c2 + 4 > stride || flag + 1 > stride) {
+        return false;
+    }
+    out->preview_record_stride = stride;
+    out->preview_record_count = count;
+    out->preview_guid_off = guid;
+    out->preview_color_off[0] = c0;
+    out->preview_color_off[1] = c1;
+    out->preview_color_off[2] = c2;
+    out->preview_flag_off = flag;
     return true;
 }
 
@@ -465,10 +512,33 @@ void call_orig_equipment_visuals(void* out_slots, uint32_t* in_out_hide_mask, ui
     g_hk_equipment.call<void>(out_slots, in_out_hide_mask, opt_out_blend_mask, params);
 }
 
+// A recolour that shows its dye because Kiln's colour copies are all in use says so in the log (once, then at most once a
+// minute): without it an author sees only "my colours do not draw". One atomic load when nothing was refused.
+void log_color_cap_refusals() {
+    uint64_t refused = 0;
+    if (!g_store.color_copies().poll_cap_refusals(&refused)) return;
+    logf(KILN_LOG_WARN,
+         "visuals: %llu colour set(s) were not drawn: %zu colour copies are in use (the limit; a copy is freed %llu s after its "
+         "last use). Those slots show their dye or the item's own colours. Fewer distinct colours at once avoids it.",
+         static_cast<unsigned long long>(refused), kvis::kMaxColorCopies,
+         static_cast<unsigned long long>(kvis::kColorCopyGraceMs / 1000));
+}
+
 void __fastcall hook_resolve_equipment_visuals(void* out_slots, uint32_t* in_out_hide_mask,
                                                uint32_t* opt_out_blend_mask, const void* params) {
     g_store.apply_equipment_visuals(g_layout, kLiveMemOps, out_slots, in_out_hide_mask, opt_out_blend_mask,
                                     params, &call_orig_equipment_visuals, nullptr);
+    log_color_cap_refusals();
+}
+
+// AppearancePrefix(out records, out blend mask, CharacterSetup, selections, item registry, preset registry): the stock
+// preview's producer. After the real function wrote the records, the colours the world drew for the same array go in.
+// Patching does not depend on the returned bool (it says whether every lookup succeeded; each record stands alone).
+bool __fastcall hook_appearance_prefix(void* out, void* out_mask, const void* setup, const void* selections,
+                                       const void* item_registry, const void* preset_registry) {
+    const bool produced = g_hk_prefix.call<bool>(out, out_mask, setup, selections, item_registry, preset_registry);
+    (void)kvis::apply_preview_colors(g_layout, kLiveMemOps, reinterpret_cast<uintptr_t>(out), selections);
+    return produced;
 }
 
 void hook_resolve_spawn_entity_mid(safetyhook::Context& regs) {
@@ -667,6 +737,37 @@ void KILN_CALL on_ready(void*) {
         logf(KILN_LOG_WARN, "visuals: ItemInfo.itemColorCombinationSetup reflection incomplete; custom colours inactive");
     }
 
+    // visuals.colors_preview: the AppearancePrefix detour goes in BEFORE the equipment hook, so the stash the equipment hook
+    // leaves always has its consumer (and a failed install here never changes the layout under a running hook).
+    bool        preview_installed = false;
+    const char* preview_why = nullptr;
+    uint32_t    preview_reason = KILN_CAP_REASON_SYMBOL_MISSING;
+    const bool  preview_wanted = feat("visuals.colors_preview") && !kiln_caps_held(g_caps, ks("visuals.colors_preview"));
+    if (preview_wanted) {
+        uintptr_t ap_addr = 0;
+        if (!colors_layout_ok) {
+            preview_why = "keen::ItemInfo.itemColorCombinationSetup is missing from kiln.types";
+        } else if (!sym("preview/AppearancePrefix", &ap_addr)) {
+            preview_why = "preview/AppearancePrefix did not resolve";
+        } else if (!resolve_preview_layout(&g_layout)) {
+            preview_why = "the preview's appearance record does not match the item colour layout or the resolved slots";
+        } else {
+            g_layout.preview_valid = true;
+            g_hk_prefix = kiln::RawHook::create(g_api, g_owner, ap_addr, reinterpret_cast<void*>(&hook_appearance_prefix),
+                                                "visuals/AppearancePrefix");
+            if (g_hk_prefix) {
+                preview_installed = true;
+                logf(KILN_LOG_INFO, "visuals: hooked AppearancePrefix at 0x%llx (preview colours)",
+                     static_cast<unsigned long long>(ap_addr));
+            } else {
+                g_layout.preview_valid = false;  // no hook, so nothing reads the layout yet
+                preview_why = g_hk_prefix.error() ? g_hk_prefix.error() : "hook failed";
+                preview_reason = KILN_CAP_REASON_FAULTED;
+                logf(KILN_LOG_WARN, "visuals: AppearancePrefix hook failed (%s); the preview shows the dye", preview_why);
+            }
+        }
+    }
+
     bool eq_installed = false;
     bool glider_installed = false;
     std::string detail;
@@ -800,6 +901,21 @@ void KILN_CALL on_ready(void*) {
         report_cap("visuals.colors", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_SYMBOL_MISSING,
                    "keen::ItemInfo.itemColorCombinationSetup is missing from kiln.types");
         detail += "colors:reflection missing; ";
+    }
+
+    // visuals.colors_preview: the preview draws custom colours when both ends are in. Without the equipment hook nothing is
+    // stashed for the detour to use, so it goes out again.
+    if (preview_installed && !eq_installed) {
+        g_hk_prefix.revoke();
+        preview_installed = false;
+        preview_why = "the ResolveEquipmentVisuals hook is not active";
+        preview_reason = KILN_CAP_REASON_FAULTED;
+    }
+    if (preview_installed) {
+        report_cap("visuals.colors_preview", KILN_CAP_AVAILABLE, KILN_CAP_REASON_NONE, "");
+    } else if (preview_wanted) {
+        report_cap("visuals.colors_preview", KILN_CAP_UNAVAILABLE, preview_reason, preview_why ? preview_why : "");
+        detail += "colors_preview:off; ";
     }
 
     if (eq_installed && glider_installed) {

@@ -130,6 +130,81 @@ static void open_list() {
     CHECK(kui::back::popups_open() == 1);
 }
 
+
+// The d-pad keys (the next release): UiDraw.KeyPressed(UiKey.GamepadDpad*) reads the pad; with a claim ImGui's own navigation
+// does not see the press, so a widget that adjusts with the d-pad (the colour picker) does not also move the focus.
+struct PadFrame {
+    bool     down = false;   // the reader saw the d-pad's Down go down this frame
+    ImGuiID  nav = 0;        // ImGui's navigation focus after the frame
+};
+
+static PadFrame pad_frame(bool claim, bool focus_one = false) {
+    PadFrame p;
+    ImGui::GetIO().DeltaTime = 1.0f / 60;
+    ImGui::NewFrame();
+    kui::drawing = true;
+    p.down = kui_draw::t_key_pressed(KILN_UI_KEY_GAMEPAD_DPAD_DOWN, claim ? uint32_t(KILN_UI_KEYQ_CLAIM) : 0u);
+    ImGui::SetNextWindowPos(ImVec2(0, 0));
+    ImGui::SetNextWindowSize(ImVec2(300, 200));
+    ImGui::Begin("Pad###kiln.pad", nullptr, ImGuiWindowFlags_NoSavedSettings);
+    if (focus_one) ImGui::SetKeyboardFocusHere();
+    ImGui::Button("one");
+    ImGui::Button("two");
+    ImGui::End();
+    kui::drawing = false;
+    ImGui::Render();
+    p.nav = GImGui->NavId;
+    return p;
+}
+
+static void test_dpad_keys() {
+    // the four ids read the four d-pad keys (the same ImGui key the pad feed sets) and nothing else
+    const uint32_t ids[4] = {KILN_UI_KEY_GAMEPAD_DPAD_UP, KILN_UI_KEY_GAMEPAD_DPAD_DOWN, KILN_UI_KEY_GAMEPAD_DPAD_LEFT,
+                             KILN_UI_KEY_GAMEPAD_DPAD_RIGHT};
+    const ImGuiKey keys[4] = {ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight};
+    for (int i = 0; i < 4; ++i) {
+        ImGui::GetIO().AddKeyEvent(keys[i], true);
+        ImGui::GetIO().DeltaTime = 1.0f / 60;
+        ImGui::NewFrame();
+        kui::drawing = true;
+        for (int j = 0; j < 4; ++j) CHECK(kui_draw::t_key_pressed(ids[j], 0) == (i == j));
+        CHECK(!kui_draw::t_key_pressed(KILN_UI_KEY_LEFT, 0));  // the arrow keys are another key
+        kui::drawing = false;
+        ImGui::Begin("x");
+        ImGui::End();
+        ImGui::Render();
+        ImGui::GetIO().AddKeyEvent(keys[i], false);
+        frame();
+    }
+
+    // focus on "one": a d-pad Down nobody claims moves ImGui's focus to "two"; a claimed one (claimed every frame, as a
+    // widget does) reaches the reader and leaves the focus where it is
+    pad_frame(false, true);
+    pad_frame(false);
+    pad_frame(false);
+    const ImGuiID one = GImGui->NavId;
+    CHECK(one != 0);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_GamepadDpadDown, true);
+    PadFrame p = pad_frame(false);
+    CHECK(p.down);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_GamepadDpadDown, false);
+    pad_frame(false);
+    p = pad_frame(false);
+    CHECK(p.nav != one);
+
+    pad_frame(false, true);
+    pad_frame(true);
+    pad_frame(true);
+    CHECK(GImGui->NavId == one);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_GamepadDpadDown, true);
+    p = pad_frame(true);
+    CHECK(p.down);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_GamepadDpadDown, false);
+    pad_frame(true);
+    p = pad_frame(true);
+    CHECK(p.nav == one);
+}
+
 int main() {
     // outside any context: nothing open, nothing locked
     CHECK(kui::back::popups_open() == 0);
@@ -299,6 +374,8 @@ int main() {
     io.AddMouseButtonEvent(3, false);
     frame(Open::none, false, false);
     CHECK(!s.kept && s.x1);
+
+    test_dpad_keys();
 
     ImGui::DestroyContext();
     std::printf("popup_back: %d checks, %d failed\n", g_checks, g_fail);

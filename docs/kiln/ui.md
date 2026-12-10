@@ -1099,8 +1099,15 @@ public override void OnLoad() => Ui.Window("Cloak colour", ui =>
   its window and nothing of it is shown (draw your own `Text` above). `size` is the square's side in pixels; 0 is about
   ten text lines, fit to the space left.
 - Press and drag in the square or the bar. A drag past their edges holds the edge. The swatches pick with one click, and
-  are ordinary selectable widgets, so they work with a gamepad and the keyboard too; the square and the bar need the
-  pointer (`Pointer`).
+  are ordinary selectable widgets, so they work with a gamepad and the keyboard too.
+- **Keyboard and gamepad (since the next release).** Move the focus to the square or the bar as to any widget (Tab, or the
+  D-pad until it lands there; a gold ring shows where it is). On the square the arrow keys or the D-pad move the pick one
+  step (a 32nd of the way, repeating while held): left and right for saturation, up and down for brightness. On the bar
+  up and down move the hue. Left and right on the bar, and a press that cannot move the pick (it is at that edge), are
+  not taken: the focus moves on, so the pad is never stuck in the square, and Tab leaves at any time. A, Enter or Space
+  on the square or the bar do not move the pick (only a mouse press picks under the pointer). A mouse drag in
+  progress wins over the keys. The D-pad needs the next release's kiln-ui.dll (`UiKey.GamepadDpadUp`, `Down`, `Left`,
+  `Right`, experimental `KILNX033`); on an older one only the keyboard moves the pick, and the swatches work as before.
 - The picker never changes the alpha (`Color.A`); a swatch gives its red, green and blue.
 - Drawn with the same `id` every frame, it keeps the hue of a pick that ends on grey or black, which the colour alone no
   longer holds.

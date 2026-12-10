@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // UiDraw.ColorPicker (since 0.2.0-dev.32.35): a visual colour picker, a saturation/value square beside a hue bar with an
 // optional row of swatches, drawn from the kiln.ui v3 layout calls (SelectableEx, GetItem, DrawRectIn) and the pointer. No
-// text or hex field: the player picks by pointing (docs/kiln/ui.md "A colour picker"). UiColorMath holds the colour maths
-// (Kiln.Ui.Tests UiColorPickerTests).
+// text or hex field: the player picks by pointing, or with the arrow keys and the D-pad on the focused square or bar
+// (docs/kiln/ui.md "A colour picker"). UiColorMath holds the colour maths (Kiln.Ui.Tests UiColorPickerTests).
 namespace Kiln;
 
 /// <summary>HSV and RGB for <see cref="UiDraw.ColorPicker"/>: hue, saturation and value each 0 to 1 (hue wraps: 1 is 0).</summary>
@@ -66,6 +66,23 @@ internal static class UiColorMath
         float w = maxX - minX, h = maxY - minY;
         if (!(w > 0) || !(h > 0)) return (0, 1);
         return (Clamp01((px - minX) / w), 1 - Clamp01((py - minY) / h));
+    }
+
+    /// <summary>One arrow-key or D-pad press moves saturation, value or hue by this much: 32 presses from edge to edge.</summary>
+    public const float NavStep = 1f / 32;
+
+    /// <summary>The highest hue: just under 1 (the bar's bottom end), as the pointer reaches it.</summary>
+    public static readonly float HueMax = MathF.BitDecrement(1f);
+
+    /// <summary><paramref name="x"/> moved one <see cref="NavStep"/> in <paramref name="dir"/> (-1 or +1) and held within 0 to 1.</summary>
+    public static float Step(float x, int dir) => Clamp01(x + dir * NavStep);
+
+    /// <summary><paramref name="h"/> moved one <see cref="NavStep"/> in <paramref name="dir"/> and held within 0 to <see cref="HueMax"/>
+    /// (the bar has two ends; the hue does not wrap there).</summary>
+    public static float StepHue(float h, int dir)
+    {
+        var n = h + dir * NavStep;
+        return !(n > 0) ? 0 : n >= 1 ? HueMax : n;
     }
 
     /// <summary>The hue under the pointer on the bar from <paramref name="minY"/> (0, red) to <paramref name="maxY"/> (just
@@ -143,12 +160,17 @@ public sealed partial class UiDraw
 {
     private static readonly Color PickerEdge = new(0, 0, 0, 200);
     private static readonly Color PickerMark = new(255, 255, 255, 255);
+    private static readonly Color PickerFocus = new(255, 214, 90, 255);   // the keyboard / gamepad focus, over the square's own art
 
     /// <summary>
     /// A colour picker: a square to pick saturation (left to right) and brightness (top to bottom), a bar beside it to pick
     /// the hue, and under them a row of <paramref name="swatches"/> to pick with one click (also with a gamepad or the
     /// keyboard: they are ordinary selectable widgets). Press and drag in the square or the bar; a drag past their edges
-    /// holds the edge. There is no text or hex field: players pick by pointing. Draw it every frame with the same
+    /// holds the edge. With the keyboard or gamepad focus on the square the arrow keys or the D-pad move the pick one step
+    /// (a 32nd of the way) per press, repeating while held; on the bar up and down move the hue. A press that could not
+    /// move the pick (at an edge) is left to the game's navigation, so the focus moves on to the next widget there; Tab
+    /// leaves any time; A, Enter or Space on the square or the bar do not move the pick. There is no text or hex field: players
+    /// pick by pointing or with those keys. Draw it every frame with the same
     /// <paramref name="id"/>; it keeps the hue of a grey or black pick between frames. Returns true in the frames
     /// <paramref name="color"/> changed. The picker never changes <see cref="Color.A"/>: a swatch gives its red, green and
     /// blue. Since 0.2.0-dev.32.35.
@@ -195,19 +217,23 @@ public sealed partial class UiDraw
         {
             Selectable("##sv", false, side, side);
             var square = LastItem;
-            if (square.Active && Pointer is { } p)
+            // a mouse press picks under the pointer; A or Enter / Space also make the item active (while held), with the
+            // pointer wherever the mouse was left, so they pick nothing (the keys move the pick)
+            if (square.Active && ButtonHeld() && Pointer is { } p)
             {
                 (state.S, state.V) = UiColorMath.PickSv(p.X, p.Y, square.MinX, square.MinY, square.MaxX, square.MaxY);
                 picked = true;
             }
+            else if (square.Focused) picked = NudgeSquare(state);
             SameLine(0, gap);
             Selectable("##hue", false, barWidth, side);
             var bar = LastItem;
-            if (bar.Active && Pointer is { } q)
+            if (bar.Active && ButtonHeld() && Pointer is { } q)
             {
                 state.H = UiColorMath.PickHue(q.Y, bar.MinY, bar.MaxY);
                 picked = true;
             }
+            else if (bar.Focused) picked |= NudgeBar(state);
             if (picked) color = state.Current(color.A);
 
             DrawPickerSquare(square, state);
@@ -226,6 +252,7 @@ public sealed partial class UiDraw
                     var it = LastItem;
                     DrawRect(UiLayer.Window, it.MinX, it.MinY, it.MaxX, it.MaxY, sw with { A = 255 }, 3);
                     DrawRect(UiLayer.Window, it.MinX, it.MinY, it.MaxX, it.MaxY, on ? PickerMark : PickerEdge, 3, on ? 2 : 1);
+                    if (it.Focused) DrawRect(UiLayer.Window, it.MinX - 2, it.MinY - 2, it.MaxX + 2, it.MaxY + 2, PickerFocus, 4, 2);
                     if (clicked)
                     {
                         color = sw with { A = color.A };
@@ -235,6 +262,41 @@ public sealed partial class UiDraw
             }
         }
         return color != before;
+    }
+
+    /// <summary>One direction of the picker's keys: the arrow key or the D-pad (repeating while held). It is claimed from the
+    /// game's navigation only while the pick can still move that way, so a press at an edge moves the focus on instead
+    /// (a claimed press reaches no one else: with the square focused and no way out, the pad would be stuck there).</summary>
+    private bool NavPressed(UiKey arrow, UiKey pad, bool canMove)
+    {
+        var a = KeyPressed(arrow, repeat: true, claim: canMove);
+        var b = KeyPressed(pad, repeat: true, claim: canMove);
+        return canMove && (a | b);
+    }
+
+    /// <summary>The square has the focus: the arrow keys and the D-pad move saturation (left, right) and value (up, down).</summary>
+    private bool NudgeSquare(UiColorMath.PickerState st)
+    {
+        int ds = 0, dv = 0;
+        if (NavPressed(UiKey.Left, UiKey.GamepadDpadLeft, st.S > 0)) ds--;
+        if (NavPressed(UiKey.Right, UiKey.GamepadDpadRight, st.S < 1)) ds++;
+        if (NavPressed(UiKey.Up, UiKey.GamepadDpadUp, st.V < 1)) dv++;
+        if (NavPressed(UiKey.Down, UiKey.GamepadDpadDown, st.V > 0)) dv--;
+        if (ds == 0 && dv == 0) return false;
+        st.S = UiColorMath.Step(st.S, ds);
+        st.V = UiColorMath.Step(st.V, dv);
+        return true;
+    }
+
+    /// <summary>The bar has the focus: up and down move the hue (left and right are left to the navigation).</summary>
+    private bool NudgeBar(UiColorMath.PickerState st)
+    {
+        var dh = 0;
+        if (NavPressed(UiKey.Up, UiKey.GamepadDpadUp, st.H > 0)) dh--;
+        if (NavPressed(UiKey.Down, UiKey.GamepadDpadDown, st.H < UiColorMath.HueMax)) dh++;
+        if (dh == 0) return false;
+        st.H = UiColorMath.StepHue(st.H, dh);
+        return true;
     }
 
     private void DrawPickerSquare(UiItem sq, UiColorMath.PickerState state)
@@ -255,6 +317,7 @@ public sealed partial class UiDraw
             }
         }
         DrawRect(UiLayer.Window, sq.MinX, sq.MinY, sq.MaxX, sq.MaxY, PickerEdge, 0, 1);
+        if (sq.Focused) DrawRect(UiLayer.Window, sq.MinX - 2, sq.MinY - 2, sq.MaxX + 2, sq.MaxY + 2, PickerFocus, 0, 2);
         var mx = sq.MinX + state.S * sq.Width;
         var my = sq.MinY + (1 - state.V) * sq.Height;
         DrawRect(UiLayer.Window, mx - 6, my - 6, mx + 6, my + 6, PickerEdge, 3, 3);
@@ -272,6 +335,7 @@ public sealed partial class UiDraw
             DrawRect(UiLayer.Window, bar.MinX, y0, bar.MaxX, y1, UiColorMath.FromHsv((k + 0.5f) / m, 1, 1));
         }
         DrawRect(UiLayer.Window, bar.MinX, bar.MinY, bar.MaxX, bar.MaxY, PickerEdge, 0, 1);
+        if (bar.Focused) DrawRect(UiLayer.Window, bar.MinX - 2, bar.MinY - 2, bar.MaxX + 2, bar.MaxY + 2, PickerFocus, 0, 2);
         var y = bar.MinY + hue * bar.Height;
         DrawRect(UiLayer.Window, bar.MinX - 2, y - 3, bar.MaxX + 2, y + 3, PickerEdge, 2, 2);
         DrawRect(UiLayer.Window, bar.MinX - 1, y - 2, bar.MaxX + 1, y + 2, PickerMark, 2, 1);

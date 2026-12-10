@@ -728,12 +728,86 @@ So:
   `ItemInfo.itemColorCombinationSetup` from `kiln.types` (no game offsets in Kiln's code), keeps one copy per colour set
   and item registry, and frees a copy no resolve has used for a few seconds.
 - The game's own equipment-screen paper doll and Kiln's `UiCharacterPreview` (which copies `G38UiPlayData`'s per-slot
-  description, `native/services/ui/character_preview_inputs.h`) re-resolve the dye by id, so they show the slot's dye
-  id (the worn dye, or the override's `dye_item_id`), not custom colours. Showing custom colours there would need
-  `UiCharacterPreview` to patch the copied per-slot colours (24 entries of 0x58 bytes from `G38UiPlayData + 0x8c8`,
-  colours at entry +0x48/+0x4c/+0x50 and a set byte at +0x54 on 27234833): not done.
+  description, `native/services/ui/character_preview_inputs.h`) re-resolve the dye by id, so a dye copy never reaches
+  them: they would show the slot's dye id (the worn dye, or the override's `dye_item_id`), not custom colours. Section
+  3.2.2 shows where their colours are made and read, and how kiln.visuals puts the override's colours there.
 - `keen::Color` is `0xAABBGGRR` (red in the low byte, `client-render.md`). Vanilla dyes store 8-bit values; Kiln passes
   the three values through unchanged.
+
+### 3.2.2 Where the preview's colours are made and read (kiln.visuals `visuals.colors_preview`) **[dis]**
+The equipment screen's paper doll and kiln.preview's own instances are the same engine preview, and both are fed from
+`G38UiPlayData`. Static disassembly of all five measured clients (26430625, 27054636, 27063612, 27093864, 27234833;
+the sites below are 27234833's, the instructions and displacements are byte-identical on the others):
+
+1. **Producer.** `LocalProducer` (sigdb `preview/LocalProducer`, `0x38d8d0`) calls `ResolveEquipmentVisuals` (+0x2c9) with
+   a `Span<ResolvedVisualSlot>` of 24 entries at `rbp+0x10`, so kiln.visuals' hook sees this call as any other. It then
+   calls `AppearancePrefix` (+0x2fe, sigdb `preview/AppearancePrefix`, `0x1250520`) with `rcx = G38UiPlayData +
+   preview/play.prefix` (the out buffer, 0x840 bytes), `rdx` the out blend mask, `r8` the `CharacterSetup`, **`r9` the
+   same 24-entry array** the resolve filled, and the item and preset registries on the stack. It returns a bool in `al`.
+2. **Records.** `AppearancePrefix` writes 24 records of 0x58 bytes (`preview/prefix.stride`), one per
+   `VisualEquippedItems` index, in the order of the 24 resolved slots: `+0x00` the model's GUID (16 bytes, zero for a
+   hidden or empty slot), `+0x10` a second 16-byte value, `+0x20..+0x47` lookups' output, **`+0x48`, `+0x4c`, `+0x50` the
+   three colours (`keen::Color`) and `+0x54` a byte, 1 when the record has colours**. Its loop keeps a cursor at
+   `record + 0x50` (`preview/prefix.base`) and stores the colours at `[cursor-8]`, `[cursor-4]`, `[cursor]` and the byte
+   at `[cursor+4]`. Slots 0..14 (`BodyPart_*`) take the colours from the character's presets (`CharacterSetup +0x1c`,
+   `+0x20`, `+0x24`). Slots 15..23 (armour, rings, shield, main hand) look the item (`+0x08` of the resolved slot) and the dye
+   (`+0x14`) up **again by id** in the item registry (`ItemRegistryFind`), use the dye when its `category` (`+0xcc`) is
+   0x10 (the colour-palette category), else the item, and copy that `ItemInfo`'s `isSet` (`+0x748`) and `color2`, `color0`, `color1`
+   (`+0x744`, `+0x73c`, `+0x740`); with `isSet` clear the record keeps no colours (byte 0). So the resolved slot's dye
+   *pointer* (what 3.2.1's colour copies replace) is never read here: only the dye's id is.
+3. **Hand-off.** `Description` (sigdb `preview/Description`, one caller) copies exactly 0x840 bytes from `play.prefix`
+   into the start of the preview's options payload (`preview/description.bytes` = 0x8d0 bytes in all); kiln.preview's backend copies the same
+   0x840 bytes from the same place into its own options (`character_preview_backend.h`, `Options::prefix`).
+4. **Consumer.** `Update` (sigdb `preview/Update`, `0x2464a0`) copies the options to a local (`rbp+0x160`, 0x8d0 bytes) and
+   walks its 24 records each call (`lea r15, [rbp+0x1b4]` = record 0's `+0x54`, then `add r15, 0x58`): `cmp byte [r15], 0`,
+   and with it set the three colours (`[r15-0xc]` as one 8-byte load for colours 0 and 1, `[r15-4]` for colour 2)
+   become shader parameters 0, 1 and 2 of the slot's model instance and of its second instance. Nothing in `Update`
+   looks an item or a dye up: **what the record holds is drawn**, every call.
+
+The other four `AppearancePrefix` callers (`0x463860`, `0x84ef05`, `0xbfbf8f`, `0xc198e5`) fill their own buffers for
+other previews (their destination is not `G38UiPlayData`). None of them calls `ResolveEquipmentVisuals` first: each
+zeroes its own 24-entry array on its stack and fills it from item ids, so no array of theirs can hold a Kiln dye copy and
+the detour's pointer test (below) leaves them alone. `ResolveEquipmentVisuals` has three callers (`0x38d383`, `0x38db99`
+= the producer above, `0x38e619`), all with the array on their own stack; only the producer passes it to
+`AppearancePrefix`, with no call in between.
+
+Two more facts the detour relies on (27234833 sites):
+- `AppearancePrefix` first resets all 24 records to one empty record (its call at +0x7c copies a stack template with a
+  zero GUID and the byte 0 into each), then fills them. A record it gives up on (an empty slot, an item id the registry
+  does not find, a slot another piece hides, no model) keeps that zero GUID, so "the GUID is not zero" means "written by
+  this call". A failed item lookup is also what makes it return false (`[rsp+0x118]`, the home slot of `rdx`, is the
+  result); the loop goes on with the next record.
+- `LocalProducer` does not test the returned bool: the next instructions copy the blend masks and the `CharacterSetup`
+  into `G38UiPlayData`, and the records are used either way. So the patch does not depend on the bool either.
+
+**What kiln.visuals does** (`native/services/visuals`, cap `visuals.colors_preview`): a detour on `AppearancePrefix`
+(an already pinned symbol: no new function). Its `ResolveEquipmentVisuals` hook leaves, per thread, the colours it drew
+into slots (one entry per slot: the three colours, the item pointer and the copy it handed the renderer) and the address
+of the resolved array; every resolve on the thread starts by emptying it. After the original `AppearancePrefix` returns
+(whatever it returned: each record stands alone), the detour takes the stash once and patches a slot only when (a) the
+array in `r9` is the array that resolve filled, (b) the slot's item and dye pointers in it are still the ones the resolve
+left, and (c) the record draws a model (its GUID is not zero; the stock producer sets the byte only for such a record).
+It then writes the three colours and sets the byte, through guarded copies, colours first. A call whose array is not
+ours, an unreadable record or a layout that does not fit the record writes nothing: the preview shows the dye as before.
+The stash is thread-local plain data (no lock, no allocation), so the patch costs a thread-local read when nothing was
+coloured, and the stock equipment screen and kiln.preview (which copies the same `play.prefix` buffer) both draw the
+colours the world draws, under the same precedence (try-on, mod override, item colours, dye), because it is the same
+resolve. The detour is installed before the equipment hook, and goes out again when that hook cannot be installed.
+
+The geometry is not compiled in: `preview/prefix.stride`, `preview/selection.count`, `preview/prefix.base` and the
+displacements of the GUID, the colours and the byte come from the build's sigdb record, guarded by
+`@preview/AppearancePrefix.colors` (the producer's stores) and `@preview/Update.colors` (the consumer's reads). The
+selection stride must equal the resolved slot's size and the record count the slot count, and the `ItemInfo` colour
+offsets the producer reads (`preview/item.color0..2`, `preview/item.color_set`) must equal kiln.types'
+`itemColorCombinationSetup` fields, else the feature is off. `native/services/visuals/tests/visuals_preview_sigdb_test.py`
+decodes both ends on every measured build and checks they name the same places; `visuals_core_test.cpp` covers the patch
+(not stock layout on purpose, so only the layout can place the bytes).
+
+Not checked in a real client: that the equipment screen opens with the same record layout at run time (this is static
+proof only), and how a recoloured held weapon or shield draws in the preview (its record is patched like any other slot's).
+`Update` writes the three shader parameters only for a record whose byte is set and keeps the model instance while the
+GUID is the same, so a recolour removed from a piece whose item and dye have no colours of their own (`isSet` clear: the
+byte goes back to 0) may keep showing the old colours in the preview until that piece's model changes; also not checked.
 
 ### 3.3 Bodies **[data]**
 - One skeleton, `87b29df6…`, 102 joints, for both genders.
