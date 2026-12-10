@@ -245,6 +245,7 @@ int main() {
     read();
     writer.join();
     other.join();
+    store(slot, nullptr);
     check(!mixed, "concurrent readers always see a whole published rule set");
     {
         std::lock_guard lock(g_extra_mu);
@@ -301,6 +302,86 @@ int main() {
           "corrupt endpoints and player still produce a finite zero-length ray");
     from[0] = std::numeric_limits<float>::max(); to[0] = -from[0];
     check(guard_ray(from, to, bad_player) && from[0] == 0 && finite3(from), "huge finite endpoints never become replacement positions");
+
+    {
+        // Active rule bitmask tracks every lazy hook kind accurately across multi-player overlap and clears to 0.
+        store(g_local, nullptr);
+        store(g_players[1], nullptr);
+        store(g_players[2], nullptr);
+        store(g_players[6], nullptr);
+        {
+            std::lock_guard lock(g_extra_mu);
+            store(g_extra[0], nullptr);
+            g_extra_ids[0] = 0;
+        }
+        check(g_active_rule_kinds.load() == 0u, "idle world has zero active rule kinds");
+        auto r1 = kDefault, r2 = kDefault;
+        r1.flags = KILN_RULES_FLY_ANYWHERE | KILN_RULES_BUILD_OUTSIDE_BASES | KILN_RULES_GLIDE_UNLIMITED |
+                   KILN_RULES_GLIDE_BOOST | KILN_RULES_SHROUD_FREEZE | KILN_RULES_MINE_ANY;
+        r1.glide_sink = 0.5f;
+        r1.build_cost = 0.5f;
+        r1.fall_speed = 0.5f;
+        const uint32_t all_kinds = kRuleFly | kRuleZone | kRuleGlideSink | kRuleGlideStam | kRuleGlideStep |
+                                   kRuleShroud | kRuleCosts | kRuleDig | kRuleFallSpeed;
+        store(g_players[1], &r1);
+        check(g_active_rule_kinds.load() == all_kinds, "setting all rule kinds activates every corresponding bit");
+        r2.flags = KILN_RULES_FLY_ANYWHERE;
+        r2.shroud_floor = 0.25f;
+        r2.dig_damage = 2.0f;
+        r2.build_refund = 0.5f;
+        r2.glide_sink = 0.0f;
+        store(g_players[2], &r2);
+        store(g_players[1], nullptr);
+        check(g_active_rule_kinds.load() == (kRuleFly | kRuleShroud | kRuleDig | kRuleCosts | kRuleGlideSink | kRuleGlideStep),
+              "clearing player 1 keeps only kinds still held by player 2");
+        store(g_players[2], nullptr);
+        check(g_active_rule_kinds.load() == 0u, "clearing final player returns active rule kinds to zero");
+    }
+
+    {
+        // Lock-free seqlock PlayerSample: 50ms raycast throttle, immediate server updates, reset, and multi-thread coherence.
+        PlayerSample ps;
+        double got[3] = {};
+        int src = 0;
+        uint64_t age = 0;
+        check(!ps.read(got, &src, &age, 100), "empty PlayerSample reports no position");
+        const double p1[3] = {100.0, 200.0, 300.0}, p2[3] = {400.0, 500.0, 600.0}, p3[3] = {700.0, 800.0, 900.0};
+        ps.note(p1, 1, 1000);
+        check(ps.read(got, &src, &age, 1010) && got[0] == 100.0 && src == 1 && age == 10,
+              "first raycast sample is recorded immediately");
+        ps.note(p2, 1, 1049);
+        check(ps.read(got, &src, &age, 1049) && got[0] == 100.0 && age == 49,
+              "raycast samples within 50ms window are throttled without overwriting");
+        ps.note(p2, 1, 1050);
+        check(ps.read(got, &src, &age, 1055) && got[0] == 400.0 && age == 5,
+              "raycast sample at >= 50ms updates the snapshot");
+        ps.note(p3, 2, 1055);
+        check(ps.read(got, &src, &age, 1060) && got[0] == 700.0 && src == 2 && age == 5,
+              "server-world sample bypasses raycast throttle");
+        ps.reset();
+        check(!ps.read(got, &src, &age, 1065), "reset clears PlayerSample");
+
+        std::atomic<bool> stop{false}, coherent{true};
+        std::thread writer([&] {
+            for (uint64_t i = 1; i <= 2000; ++i) {
+                const double v = static_cast<double>(i % 5000);
+                const double pos[3] = {v, v + 1.0, v + 2.0};
+                ps.note(pos, 2, 2000 + i);
+            }
+            stop.store(true, std::memory_order_release);
+        });
+        while (!stop.load(std::memory_order_acquire)) {
+            double r[3] = {};
+            int s = 0;
+            uint64_t a = 0;
+            if (ps.read(r, &s, &a, 5000)) {
+                if (r[1] != r[0] + 1.0 || r[2] != r[0] + 2.0) coherent.store(false, std::memory_order_relaxed);
+            }
+        }
+        writer.join();
+        check(coherent.load(), "concurrent seqlock reads always observe coherent XYZ triples");
+    }
+
     std::printf("rules guards: %d failure(s)\n", failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

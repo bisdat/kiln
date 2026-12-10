@@ -63,6 +63,8 @@ struct Subs {
     gf::Subscription remove;
 };
 Subs& g_subs = *new Subs();
+std::mutex g_fog_sub_mu;
+bool g_fog_managed = false;
 
 void logf(int level, const char* fmt, ...) {
     char b[512];
@@ -187,6 +189,31 @@ void hk_fog_before(gf::rules::fogDiscover::BeforeEvent& ev) {
 void hk_fog_after(gf::rules::fogDiscover::AfterEvent& ev) {
     if (idle() || t_in_sweep || ev.unwinding()) return;  // unwinding: no more discovers inside the game's fault
     if (g_map_mode.load(std::memory_order_relaxed) == KILN_RULES_MAP_WHOLE && ev.fow) sweep_step(ev.fow);
+}
+
+bool sync_fog_subs() {
+    std::lock_guard lock(g_fog_sub_mu);
+    if (!g_fog_managed) return true;
+    const uint32_t mode = g_map_mode.load(std::memory_order_acquire);
+    const bool want_before = !idle() && mode == KILN_RULES_MAP_RADIUS;
+    const bool want_after = !idle() && mode == KILN_RULES_MAP_WHOLE;
+    if (want_after && !g_subs.fog_after) {
+        g_subs.fog_after = gf::rules::fogDiscover::after(g_owner, &hk_fog_after, kFogPriority, 0, "rules/client.FogDiscover");
+        if (!g_subs.fog_after) {
+            logf(KILN_LOG_ERROR, "hooking the fog of war's discover call (after) failed");
+            return false;
+        }
+    }
+    if (want_before && !g_subs.fog_before) {
+        g_subs.fog_before = gf::rules::fogDiscover::before(g_owner, &hk_fog_before, kFogPriority, 0, "rules/client.FogDiscover");
+        if (!g_subs.fog_before) {
+            logf(KILN_LOG_ERROR, "hooking the fog of war's discover call (before) failed");
+            return false;
+        }
+    }
+    if (!want_before && g_subs.fog_before) g_subs.fog_before.reset();
+    if (!want_after && g_subs.fog_after) g_subs.fog_after.reset();
+    return true;
 }
 
 // ============================================================================================ free crafting ======
@@ -329,8 +356,12 @@ uint32_t install(const KilnApi* api, KilnOwner owner, std::string& off) {
     g_api = api;
     g_owner = owner;
     if (!gf::bound() && api) gf::bind_from(api);
-    g_subs.fog_before.reset();
-    g_subs.fog_after.reset();
+    {
+        std::lock_guard lock(g_fog_sub_mu);
+        g_fog_managed = false;
+        g_subs.fog_before.reset();
+        g_subs.fog_after.reset();
+    }
     g_subs.alt.reset();
     g_subs.remove.reset();
     auto note = [&off](const char* s) { off += off.empty() ? s : std::string(", ") + s; };
@@ -396,16 +427,17 @@ uint32_t install(const KilnApi* api, KilnOwner owner, std::string& off) {
 
     if (client) {
         if (feat("rules.map_reveal") && gf::rules::fogDiscover::is_resolved()) {
-            g_subs.fog_after = gf::rules::fogDiscover::after(owner, &hk_fog_after, kFogPriority, 0, "rules/client.FogDiscover");
-            if (g_subs.fog_after)
-                g_subs.fog_before =
-                    gf::rules::fogDiscover::before(owner, &hk_fog_before, kFogPriority, 0, "rules/client.FogDiscover");
-            if (g_subs.fog_before && g_subs.fog_after) {
+            {
+                std::lock_guard lock(g_fog_sub_mu);
+                g_fog_managed = true;
+            }
+            if (sync_fog_subs()) {
                 hooks |= KILN_RULES_HOOK_MAP;
             } else {
+                std::lock_guard lock(g_fog_sub_mu);
+                g_fog_managed = false;
                 g_subs.fog_before.reset();
                 g_subs.fog_after.reset();
-                logf(KILN_LOG_ERROR, "hooking the fog of war's discover call failed");
             }
         }
         if (!(hooks & KILN_RULES_HOOK_MAP)) note("map reveal (rules.map_reveal)");
@@ -434,14 +466,24 @@ KilnResult KILN_CALL map_reveal(uint32_t mode, float radius) {
         g_done_fow = g_sweep_fow = nullptr;  // asked again: sweep again (the game keeps what is already uncovered)
     }
     if (was != mode) logf(KILN_LOG_INFO, "map reveal: %s", mode == KILN_RULES_MAP_WHOLE ? "the whole map" : mode == KILN_RULES_MAP_RADIUS ? "a wider circle" : "the game's range");
+    if (!sync_fog_subs()) {
+        uint32_t expected = mode;
+        if (g_map_mode.compare_exchange_strong(expected, KILN_RULES_MAP_DEFAULT, std::memory_order_acq_rel,
+                                               std::memory_order_acquire))
+            (void)sync_fog_subs();
+        return KILN_ERR_UNAVAILABLE;
+    }
     return KILN_OK;
 }
 
 void reset_map() {
-    std::lock_guard lock(g_sweep_mu);
-    g_map_mode = KILN_RULES_MAP_DEFAULT;
-    g_done_fow = g_sweep_fow = nullptr;
-    g_sweep_next = 0;
+    {
+        std::lock_guard lock(g_sweep_mu);
+        g_map_mode = KILN_RULES_MAP_DEFAULT;
+        g_done_fow = g_sweep_fow = nullptr;
+        g_sweep_next = 0;
+    }
+    (void)sync_fog_subs();
 }
 
 KilnResult KILN_CALL creative_status(KilnRulesCreative* out) {

@@ -2,9 +2,11 @@
 // gate: binder visuals (kiln.visuals v1 plugin entry, sigdb + kiln.types resolution, kiln.gate.functions subscriptions, and owner cleanup)
 #include <windows.h>
 
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <string>
 
 #include "kiln_api.h"
@@ -44,10 +46,29 @@ struct EquipmentFrame {
     void*                  out_slots = nullptr;
     void*                  params = nullptr;
     uintptr_t              caller = 0;
+    uint64_t               epoch = 0;
     kvis::EquipmentPending pending{};
 };
 thread_local EquipmentFrame t_eq_stack[kEqStackCap]{};
 thread_local size_t         t_eq_depth = 0;
+thread_local uint64_t       t_preview_epoch = 0;
+
+struct VisualHookSubs {
+    std::mutex mu;
+    bool ready = false;
+    bool can_eq = false;
+    bool can_preview = false;
+    bool can_glider = false;
+    bool colors_layout_ok = false;
+    bool armed = false;
+    gf::Subscription preview_after;
+    gf::Subscription eq_after;
+    gf::Subscription eq_before;
+    gf::Subscription glider_mid;
+};
+// Heap-allocated so static destruction never calls into kiln.gate.functions during DLL unload.
+VisualHookSubs&       g_subs = *new VisualHookSubs();
+std::atomic<uint64_t> g_eq_arm_epoch{0};
 
 struct ProgSlots {
     uint64_t session = 0;
@@ -528,13 +549,16 @@ void KILN_CALL visual_entities_program(KilnProgramCtx* ctx, uint64_t* iter, Kiln
 }
 
 void on_equipment_before(gf::visuals::resolveEquipmentVisuals::BeforeEvent& ev) {
+    const uint64_t ep = g_eq_arm_epoch.load(std::memory_order_acquire);
+    t_preview_epoch = 0;
+    if (t_eq_depth > 0 && t_eq_stack[t_eq_depth - 1].epoch != ep) t_eq_depth = 0;
     if (t_eq_depth >= kEqStackCap) return;
     kvis::EquipmentPending pending{};
     if (g_store.prepare_equipment_visuals(
             g_layout, kLiveMemOps, ev.outSlots, static_cast<uint32_t*>(ev.inOutHideMask),
             static_cast<uint32_t*>(ev.optOutBlendMask), ev.params, &pending) &&
         pending.active) {
-        t_eq_stack[t_eq_depth++] = EquipmentFrame{ev.outSlots, ev.params, ev.caller(), pending};
+        t_eq_stack[t_eq_depth++] = EquipmentFrame{ev.outSlots, ev.params, ev.caller(), ep, pending};
     }
 }
 
@@ -552,7 +576,14 @@ void log_color_cap_refusals() {
 
 void on_equipment_after(gf::visuals::resolveEquipmentVisuals::AfterEvent& ev) {
     if (t_eq_depth == 0) return;
+    const uint64_t ep = g_eq_arm_epoch.load(std::memory_order_acquire);
     const EquipmentFrame& top = t_eq_stack[t_eq_depth - 1];
+    if (top.epoch != ep) {
+        t_eq_depth = 0;
+        t_preview_epoch = 0;
+        kvis::discard_preview_colors();
+        return;
+    }
     if (top.out_slots != ev.outSlots || top.params != ev.params || top.caller != ev.caller()) return;
     const kvis::EquipmentPending pending = top.pending;
     t_eq_stack[--t_eq_depth] = EquipmentFrame{};
@@ -562,6 +593,7 @@ void on_equipment_after(gf::visuals::resolveEquipmentVisuals::AfterEvent& ev) {
     g_store.finish_equipment_visuals(
         g_layout, kLiveMemOps, ev.outSlots, static_cast<uint32_t*>(ev.inOutHideMask),
         static_cast<uint32_t*>(ev.optOutBlendMask), ev.params, pending);
+    t_preview_epoch = ep;
     log_color_cap_refusals();
 }
 
@@ -571,10 +603,13 @@ void on_equipment_after(gf::visuals::resolveEquipmentVisuals::AfterEvent& ev) {
 // Unwinding (it threw or faulted) or cancelled (the original never ran): the records hold no result of this call, so
 // nothing is patched; this thread's stash is dropped (plain thread-local stores, no game memory).
 void on_appearance_prefix_after(gf::preview::appearancePrefix::AfterEvent& ev) {
-    if (ev.unwinding() || ev.cancelled()) {
+    const uint64_t ep = g_eq_arm_epoch.load(std::memory_order_acquire);
+    if (ev.unwinding() || ev.cancelled() || t_preview_epoch != ep) {
+        t_preview_epoch = 0;
         kvis::discard_preview_colors();
         return;
     }
+    t_preview_epoch = 0;
     (void)kvis::apply_preview_colors(g_layout, kLiveMemOps, reinterpret_cast<uintptr_t>(ev.out), ev.selections);
 }
 
@@ -584,31 +619,131 @@ void on_resolve_spawn_entity_mid(gf::visuals::resolveSpawnEntity::tap_resolveMid
     ev.itemInfo = reinterpret_cast<void*>(item_info);
 }
 
+void sync_visual_hooks(bool force_disarm = false) {
+    std::lock_guard lk(g_subs.mu);
+    const bool want = !force_disarm && g_subs.ready && g_store.active_count() > 0;
+    if (want == g_subs.armed) return;
+    if (!want) {
+        // Disarm before before after so an in-flight call can finish matching its after, then preview and glider.
+        g_subs.eq_before.reset();
+        g_subs.eq_after.reset();
+        g_subs.preview_after.reset();
+        g_subs.glider_mid.reset();
+        g_subs.armed = false;
+        return;
+    }
+
+    bool status_changed = false;
+    if (g_subs.can_eq) {
+        // Bump epoch with release BEFORE subscribing preview_after / eq_after / eq_before so stale
+        // frames in t_eq_stack and stale colors in t_preview_stash from an earlier arm are discarded.
+        g_eq_arm_epoch.fetch_add(1, std::memory_order_release);
+        if (g_subs.can_preview) {
+            g_subs.preview_after = gf::preview::appearancePrefix::after(
+                g_owner, &on_appearance_prefix_after, 0, 0, "visuals/AppearancePrefix");
+            if (!g_subs.preview_after) {
+                const std::string why = "hook failed (rc=" + std::to_string(g_subs.preview_after.status()) + ")";
+                g_layout.preview_valid = false;
+                g_subs.can_preview = false;
+                report_cap("visuals.colors_preview", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, why.c_str());
+                logf(KILN_LOG_WARN, "visuals: AppearancePrefix hook failed (%s); the preview shows the dye", why.c_str());
+            }
+        }
+        // Subscribe after before before so an in-flight call can never leave t_eq_stack unmatched.
+        g_subs.eq_after = gf::visuals::resolveEquipmentVisuals::after(
+            g_owner, &on_equipment_after, 0, 0, "visuals/ResolveEquipmentVisuals");
+        if (g_subs.eq_after) {
+            g_subs.eq_before = gf::visuals::resolveEquipmentVisuals::before(
+                g_owner, &on_equipment_before, 0, 0, "visuals/ResolveEquipmentVisuals");
+        }
+        if (!g_subs.eq_after || !g_subs.eq_before) {
+            const KilnResult rc = !g_subs.eq_after ? g_subs.eq_after.status() : g_subs.eq_before.status();
+            g_subs.eq_before.reset();
+            g_subs.eq_after.reset();
+            g_subs.preview_after.reset();
+            g_layout.equipment_valid = false;
+            g_layout.preview_valid = false;
+            g_subs.can_eq = false;
+            if (g_subs.can_preview) {
+                g_subs.can_preview = false;
+                report_cap("visuals.colors_preview", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED,
+                           "the ResolveEquipmentVisuals hook is not active");
+            }
+            const std::string err = "hook failed (rc=" + std::to_string(rc) + ")";
+            report_cap("visuals.equipment", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, err.c_str());
+            report_cap("visuals.colors", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED,
+                       "the ResolveEquipmentVisuals hook is not active");
+            logf(KILN_LOG_WARN, "visuals: ResolveEquipmentVisuals hook failed (%s)", err.c_str());
+            status_changed = true;
+        }
+    }
+
+    if (g_subs.can_glider) {
+        g_subs.glider_mid = gf::visuals::resolveSpawnEntity::tap_resolveMid::modify(
+            g_owner, &on_resolve_spawn_entity_mid, 0, 0, "visuals/ResolveSpawnEntityMid");
+        if (!g_subs.glider_mid) {
+            const std::string err = "hook failed (rc=" + std::to_string(g_subs.glider_mid.status()) + ")";
+            g_layout.glider_valid = false;
+            g_subs.can_glider = false;
+            report_cap("visuals.glider", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, err.c_str());
+            logf(KILN_LOG_WARN, "visuals: ResolveSpawnEntityMid hook failed (%s)", err.c_str());
+            status_changed = true;
+        }
+    }
+
+    if (status_changed) {
+        std::string detail;
+        if (g_subs.can_eq && g_subs.can_glider) {
+            detail = g_subs.colors_layout_ok ? "equipment (with colours) and glider hooks active"
+                                             : "equipment and glider hooks active; colors:reflection missing";
+        } else if (g_subs.can_eq) {
+            detail = "equipment hook active; glider:hook failed";
+        } else if (g_subs.can_glider) {
+            detail = "eq:hook failed; glider hook active";
+        } else {
+            detail = "eq:hook failed; glider:hook failed";
+        }
+        g_store.set_hook_status(g_subs.can_eq, g_subs.can_glider, detail.c_str());
+    }
+    g_subs.armed = true;
+}
+
 void KILN_CALL owner_retiring(KilnOwner owner, void*) {
     kiln::retire::mark(owner);
     g_store.retire_owner(owner);
+    sync_visual_hooks();
 }
 
 // ---- KilnVisualsApi table implementation ----
 
 KilnResult KILN_CALL api_set(KilnOwner owner, const KilnVisualOverride* entry) {
-    return g_store.set(owner, entry);
+    const KilnResult rc = g_store.set(owner, entry);
+    if (rc == KILN_OK) sync_visual_hooks();
+    return rc;
 }
 
 KilnResult KILN_CALL api_set_batch(KilnOwner owner, const KilnVisualOverride* entries, uint32_t count) {
-    return g_store.set_batch(owner, entries, count);
+    const KilnResult rc = g_store.set_batch(owner, entries, count);
+    if (rc == KILN_OK) sync_visual_hooks();
+    return rc;
 }
 
 KilnResult KILN_CALL api_clear_slot(KilnOwner owner, uint32_t entity_id, uint32_t slot, uint32_t flags) {
-    return g_store.clear_slot(owner, entity_id, slot, flags);
+    const KilnResult rc = g_store.clear_slot(owner, entity_id, slot, flags);
+    if (rc == KILN_OK) sync_visual_hooks();
+    return rc;
 }
 
 KilnResult KILN_CALL api_clear_entity(KilnOwner owner, uint32_t entity_id, uint32_t flags) {
-    return g_store.clear_entity(owner, entity_id, flags);
+    const KilnResult rc = g_store.clear_entity(owner, entity_id, flags);
+    if (rc == KILN_OK) sync_visual_hooks();
+    return rc;
 }
 
 KilnResult KILN_CALL api_clear_owner(KilnOwner owner) {
-    return g_store.clear_owner(owner);
+    const KilnResult rc = g_store.clear_owner(owner);
+    if (rc == KILN_OK) sync_visual_hooks();
+    return rc;
 }
 
 KilnResult KILN_CALL api_get_effective(uint32_t entity_id, uint32_t slot, KilnVisualOverride* out) {
@@ -620,12 +755,16 @@ KilnResult KILN_CALL api_status(KilnVisualsStatus* out) {
 }
 
 KilnResult KILN_CALL api_set_ex(KilnOwner owner, const KilnVisualOverride* entry, const KilnVisualColors* colors) {
-    return g_store.set_ex(owner, entry, colors);
+    const KilnResult rc = g_store.set_ex(owner, entry, colors);
+    if (rc == KILN_OK) sync_visual_hooks();
+    return rc;
 }
 
 KilnResult KILN_CALL api_set_batch_ex(KilnOwner owner, const KilnVisualOverride* entries, const KilnVisualColors* colors,
                                       uint32_t count) {
-    return g_store.set_batch_ex(owner, entries, colors, count);
+    const KilnResult rc = g_store.set_batch_ex(owner, entries, colors, count);
+    if (rc == KILN_OK) sync_visual_hooks();
+    return rc;
 }
 
 KilnResult KILN_CALL api_get_effective_ex(uint32_t entity_id, uint32_t slot, KilnVisualOverride* out,
@@ -648,6 +787,11 @@ const KilnVisualsApi kVisualsTable = {
 };
 
 void KILN_CALL on_unload(void*) {
+    {
+        std::lock_guard lk(g_subs.mu);
+        g_subs.ready = false;
+    }
+    sync_visual_hooks(true);
     if (g_entity_prog && g_world &&
         g_world->header.size >= offsetof(KilnWorldApi, unregister_program) + sizeof(void*) &&
         g_world->unregister_program) {
@@ -796,7 +940,7 @@ void KILN_CALL on_ready(void*) {
     bool glider_installed = false;
     std::string detail;
 
-    // 1. visuals.equipment
+    // 1. visuals.equipment (lazily subscribed while g_store.active_count() > 0)
     if (feat("visuals.equipment") && !kiln_caps_held(g_caps, ks("visuals.equipment"))) {
         if (!have_common_syms || !eq_item_offsets_ok || !slot_layout_ok || !eq_enums_ok ||
             !gf::visuals::resolveEquipmentVisuals::is_resolved()) {
@@ -805,49 +949,14 @@ void KILN_CALL on_ready(void*) {
             detail += "eq:layout/sym missing; ";
         } else {
             g_layout.equipment_valid = true;
-            // visuals.colors_preview first: preview_valid is set while nothing reads it yet (the equipment AFTER stashes only
-            // with it set), and a failed preview subscribe clears it before the equipment subscriber goes in.
-            gf::Subscription sub_prefix;
+            eq_installed = true;
+            logf(KILN_LOG_INFO, "visuals: ResolveEquipmentVisuals ready at 0x%llx (lazy subscribe)",
+                 static_cast<unsigned long long>(gf::visuals::resolveEquipmentVisuals::address()));
             if (preview_ready) {
                 g_layout.preview_valid = true;
-                sub_prefix = gf::preview::appearancePrefix::after(
-                    g_owner, &on_appearance_prefix_after, 0, 0, "visuals/AppearancePrefix");
-                if (!sub_prefix) {
-                    g_layout.preview_valid = false;
-                    preview_why = "hook failed (rc=" + std::to_string(sub_prefix.status()) + ")";
-                    preview_reason = KILN_CAP_REASON_FAULTED;
-                    logf(KILN_LOG_WARN, "visuals: AppearancePrefix hook failed (%s); the preview shows the dye",
-                         preview_why.c_str());
-                }
-            }
-            // Subscribe after before before so an in-flight call can never leave t_eq_stack unmatched
-            // (and partial-failure rollback unsubscribes before before after, then the preview's AFTER: the locals
-            // go out of scope in reverse order).
-            auto sub_after = gf::visuals::resolveEquipmentVisuals::after(
-                g_owner, &on_equipment_after, 0, 0, "visuals/ResolveEquipmentVisuals");
-            auto sub_before =
-                sub_after ? gf::visuals::resolveEquipmentVisuals::before(
-                                g_owner, &on_equipment_before, 0, 0, "visuals/ResolveEquipmentVisuals")
-                          : gf::Subscription{};
-            if (sub_after && sub_before) {
-                sub_after.detach();
-                sub_before.detach();
-                eq_installed = true;
-                logf(KILN_LOG_INFO, "visuals: hooked ResolveEquipmentVisuals at 0x%llx",
-                     static_cast<unsigned long long>(gf::visuals::resolveEquipmentVisuals::address()));
-                if (sub_prefix) {
-                    sub_prefix.detach();
-                    preview_installed = true;
-                    logf(KILN_LOG_INFO, "visuals: hooked AppearancePrefix at 0x%llx (preview colours)",
-                         static_cast<unsigned long long>(gf::preview::appearancePrefix::address()));
-                }
-            } else {
-                g_layout.equipment_valid = false;
-                const KilnResult rc = !sub_after ? sub_after.status() : sub_before.status();
-                const std::string err = "hook failed (rc=" + std::to_string(rc) + ")";
-                report_cap("visuals.equipment", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, err.c_str());
-                logf(KILN_LOG_WARN, "visuals: ResolveEquipmentVisuals hook failed (%s)", err.c_str());
-                detail += "eq:hook failed; ";
+                preview_installed = true;
+                logf(KILN_LOG_INFO, "visuals: AppearancePrefix ready at 0x%llx (preview colours, lazy subscribe)",
+                     static_cast<unsigned long long>(gf::preview::appearancePrefix::address()));
             }
         }
     } else {
@@ -904,7 +1013,7 @@ void KILN_CALL on_ready(void*) {
         }
     }
 
-    // 2. visuals.glider (runs on dedicated server and hosted SP/co-op server sim)
+    // 2. visuals.glider (runs on dedicated server and hosted SP/co-op server sim; lazily subscribed while active_count > 0)
     if (feat("visuals.glider") && !kiln_caps_held(g_caps, ks("visuals.glider"))) {
         if (!have_common_syms || !glider_item_offsets_ok || !glider_enum_ok ||
             !gf::visuals::resolveSpawnEntity::tap_resolveMid::is_resolved()) {
@@ -913,20 +1022,9 @@ void KILN_CALL on_ready(void*) {
             detail += "glider:layout/sym missing";
         } else {
             g_layout.glider_valid = true;
-            auto sub_glider = gf::visuals::resolveSpawnEntity::tap_resolveMid::modify(
-                g_owner, &on_resolve_spawn_entity_mid, 0, 0, "visuals/ResolveSpawnEntityMid");
-            if (sub_glider) {
-                sub_glider.detach();
-                glider_installed = true;
-                logf(KILN_LOG_INFO, "visuals: hooked ResolveSpawnEntityMid at 0x%llx",
-                     static_cast<unsigned long long>(gf::visuals::resolveSpawnEntity::tap_resolveMid::address()));
-            } else {
-                g_layout.glider_valid = false;
-                const std::string err = "hook failed (rc=" + std::to_string(sub_glider.status()) + ")";
-                report_cap("visuals.glider", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED, err.c_str());
-                logf(KILN_LOG_WARN, "visuals: ResolveSpawnEntityMid hook failed (%s)", err.c_str());
-                detail += "glider:hook failed";
-            }
+            glider_installed = true;
+            logf(KILN_LOG_INFO, "visuals: ResolveSpawnEntityMid ready at 0x%llx (lazy subscribe)",
+                 static_cast<unsigned long long>(gf::visuals::resolveSpawnEntity::tap_resolveMid::address()));
         }
     } else {
         detail += "glider:feature off";
@@ -967,6 +1065,15 @@ void KILN_CALL on_ready(void*) {
         detail += "; glider hook active";
     }
     g_store.set_hook_status(eq_installed, glider_installed, detail.c_str());
+    {
+        std::lock_guard lk(g_subs.mu);
+        g_subs.can_eq = eq_installed;
+        g_subs.can_preview = preview_installed;
+        g_subs.can_glider = glider_installed;
+        g_subs.colors_layout_ok = colors_layout_ok;
+        g_subs.ready = true;
+    }
+    sync_visual_hooks();
 }
 
 } // namespace

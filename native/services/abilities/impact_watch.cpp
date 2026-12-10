@@ -380,15 +380,11 @@ void look_at_new(World& w) {
     }
 }
 
-// impact/ScheduleEnd(system, id) under SEH; true when the instance is then on the game's end list (its flag says so).
+// impact/ScheduleEnd(system, id) via gameFunctions; true when the instance is then on the game's end list (its flag says so).
 bool schedule_end(uintptr_t system, uint32_t id, uint8_t* inst) {
     if (!g_has_schedule_end) return false;
-    __try {
-        if (!kiln::gate::functions::abilities::scheduleEnd::call(g_owner, reinterpret_cast<void*>(system), id).ok())
-            return false;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    if (!kiln::gate::functions::abilities::scheduleEnd::call(g_owner, reinterpret_cast<void*>(system), id).ok())
         return false;
-    }
     uint8_t flags = 0;
     return read_bytes(inst + E.inst_flags, &flags, 1) && (flags & kShutdownScheduled);
 }

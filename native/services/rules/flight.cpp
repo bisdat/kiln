@@ -419,7 +419,7 @@ void hk_mover_after(MoverFn::AfterEvent& ev) {
 // noclip.cpp: is `dyn` (an entity's DynamicLocomotion) in a flight Kiln started, and do `ctx`'s rules carry NoClip now.
 bool noclip_flight(void* ctx, const uint8_t* dyn, uint32_t* entity, bool* faulted) {
     if (kiln_rules_creative::idle() || !(kiln_rules_bridge::flags_seen() & KILN_RULES_NOCLIP)) return false;
-    if (!gf::world::currentEntityId::is_resolved() || dyn[L.loco_state] != flight_math::kBuildingFlying) return false;
+    if (dyn[L.loco_state] != flight_math::kBuildingFlying) return false;
     KilnRulesPlayer r{};
     return rules_for(ctx, entity, &r, faulted) && noclip(r) && owned(*entity, dyn, true);
 }

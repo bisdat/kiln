@@ -131,7 +131,55 @@ bool g_health_ok = false, g_hits_ok = false, g_deaths_ok = false;
 // The HitCandidate's two transforms a damage request writes (reflected_hit.h), by name from the build's reflection at
 // on_ready (resolve_reflected). ok false: damage() refuses alone.
 DamageLayout DL;
-bool g_falls_ok = false, g_regen_ok = false, g_attr_ok = false;
+std::atomic<bool> g_falls_ok{false}, g_regen_ok{false}, g_attr_ok{false};
+// High 32 bits = world generation, low 32 bits = pending tl_fall_restore count for that generation.
+std::atomic<uint64_t> g_fall_restore_pending{0};
+uint32_t fall_restore_count() {
+    return static_cast<uint32_t>(g_fall_restore_pending.load(std::memory_order_acquire) & 0xFFFFFFFFull);
+}
+uint32_t fall_restore_acquire_gen() {
+    uint64_t cur = g_fall_restore_pending.load(std::memory_order_acquire);
+    for (;;) {
+        const uint32_t gen = static_cast<uint32_t>(cur >> 32);
+        const uint32_t cnt = static_cast<uint32_t>(cur & 0xFFFFFFFFull);
+        const uint64_t next = (static_cast<uint64_t>(gen) << 32) | static_cast<uint32_t>(cnt + 1u);
+        if (g_fall_restore_pending.compare_exchange_weak(cur, next, std::memory_order_acq_rel, std::memory_order_acquire))
+            return gen;
+    }
+}
+void fall_restore_release_gen(uint32_t expected_gen) {
+    uint64_t cur = g_fall_restore_pending.load(std::memory_order_acquire);
+    for (;;) {
+        const uint32_t gen = static_cast<uint32_t>(cur >> 32);
+        const uint32_t cnt = static_cast<uint32_t>(cur & 0xFFFFFFFFull);
+        if (gen != expected_gen || cnt == 0) return;
+        const uint64_t next = (static_cast<uint64_t>(gen) << 32) | static_cast<uint32_t>(cnt - 1u);
+        if (g_fall_restore_pending.compare_exchange_weak(cur, next, std::memory_order_acq_rel, std::memory_order_acquire))
+            return;
+    }
+}
+void fall_restore_bump_gen() {
+    uint64_t cur = g_fall_restore_pending.load(std::memory_order_acquire);
+    for (;;) {
+        const uint32_t next_gen = static_cast<uint32_t>((cur >> 32) + 1u);
+        const uint64_t next = static_cast<uint64_t>(next_gen) << 32;  // zeros count
+        if (g_fall_restore_pending.compare_exchange_weak(cur, next, std::memory_order_acq_rel, std::memory_order_acquire))
+            return;
+    }
+}
+struct CombatTapSubs {
+    std::mutex mu;
+    std::atomic<bool> unloading{false};
+    std::atomic<bool> fall_armed{false};
+    std::atomic<bool> fall_store_armed{false};
+    std::atomic<bool> heal_armed{false};
+    gf::Subscription fall_store;
+    gf::Subscription fall_check;
+    gf::Subscription regen_add;
+    gf::Subscription attr_record;
+};
+CombatTapSubs& g_tap_subs = *new CombatTapSubs();
+void sync_mid_hooks(bool force_disarm = false, bool fast_path = false);
 const KilnWorldApi* g_world_api = nullptr;
 const KilnSpawnApi* g_spawn_api = nullptr;
 KilnHandle g_died_program = 0;
@@ -900,12 +948,12 @@ void on_apply_hit_before(gf::combat::applyHit::BeforeEvent& ev) {
 void on_apply_hit_after(gf::combat::applyHit::AfterEvent& ev) {
     auto* prop = static_cast<uint8_t*>(ev.outPropagate);
     auto* hit = static_cast<uint8_t*>(ev.hit);
-    t_inline_once.note(prop && *prop != 0);
+    if (!ev.unwinding()) t_inline_once.note(prop && *prop != 0);
     if (t_apply_depth == 0) return;
     const ApplyHitFrame& top = t_apply_frames[t_apply_depth - 1];
     if (top.hit != hit || top.prop != prop) return;
     const ApplyHitFrame frame = t_apply_frames[--t_apply_depth];
-    if (ev.cancelled()) return;
+    if (ev.cancelled() || ev.unwinding()) return;
     if (frame.verdict == vguard::Verdict::Clamp) {
         int32_t now = -1, m = 0;
         read_health(world(), registry(), frame.target, &now, &m);
@@ -994,6 +1042,7 @@ float* seh_fall_pct(uintptr_t rbp) {
 struct FallRestore {
     uintptr_t dfd = 0;
     float value = 0;
+    uint32_t gen = 0;
 };
 thread_local FallRestore tl_fall_restore;
 
@@ -1012,13 +1061,16 @@ void hk_fall_check(const gf::combat::fallDamageInfliction::tap_fallCheck::Event&
     if (auto d = g_fall_decided.find(e); d != g_fall_decided.end()) {
         const FallDecision f = d->second;
         g_fall_decided.erase(d);
-        g_fall_pending.fetch_sub(1, std::memory_order_relaxed);
         if (f.canceled) {
             *pct = -f.orig_pct;  // what the game leaves after applying it: the next calculation yields 0
         } else {
             *pct = f.pct;        // applied by the original code below; its sign flip is replaced by -orig_pct
-            tl_fall_restore = FallRestore{reinterpret_cast<uintptr_t>(pct) - static_cast<uintptr_t>(E.fall_pct), -f.orig_pct};
+            const uint32_t cur_gen = static_cast<uint32_t>(g_fall_restore_pending.load(std::memory_order_acquire) >> 32);
+            uint32_t gen = tl_fall_restore.gen;
+            if (!tl_fall_restore.dfd || tl_fall_restore.gen != cur_gen) gen = fall_restore_acquire_gen();
+            tl_fall_restore = FallRestore{reinterpret_cast<uintptr_t>(pct) - static_cast<uintptr_t>(E.fall_pct), -f.orig_pct, gen};
         }
+        g_fall_pending.fetch_sub(1, std::memory_order_acq_rel);
         return;
     }
     if (v <= 0 || !want) return;
@@ -1038,8 +1090,11 @@ void hk_fall_check(const gf::combat::fallDamageInfliction::tap_fallCheck::Event&
 void hk_fall_store(gf::combat::fallDamageInfliction::tap_fallStore::ModifyEvent& ev) {
     FallRestore& r = tl_fall_restore;
     if (!r.dfd) return;
-    if (reinterpret_cast<uintptr_t>(ev.dynamicFallDamage) == r.dfd) ev.flippedPct = r.value;
+    const uint32_t expected_gen = r.gen;
+    const uint32_t cur_gen = static_cast<uint32_t>(g_fall_restore_pending.load(std::memory_order_acquire) >> 32);
+    if (cur_gen == expected_gen && reinterpret_cast<uintptr_t>(ev.dynamicFallDamage) == r.dfd) ev.flippedPct = r.value;
     r.dfd = 0;
+    fall_restore_release_gen(expected_gen);
 }
 
 // health_recharge, before `Health[current] += points`: the points are withheld and re-added in Pre after the listener.
@@ -1124,9 +1179,11 @@ void reset_world(const char* why) {
         g_fall_held.clear();
         g_fall_decided.clear();
         g_fall_pending.store(0);
+        fall_restore_bump_gen();
         g_regen.clear();
         g_attr.clear();
     }
+    sync_mid_hooks();
     g_vg.clear();
     g_vg_bodies.clear();
     {
@@ -1829,6 +1886,7 @@ void on_pre_impl(const KilnTickInfo* tick) {
         LOGI("%s entity hits for the listener (interest 0x%x)", hold ? "holding" : "no longer holding", next);
     else if (old != next)
         LOGI("listener interest 0x%x", next);
+    sync_mid_hooks(false, true);
 }
 
 void KILN_CALL on_pre(const KilnTickInfo* tick, void*) { on_pre_impl(tick); }
@@ -2711,6 +2769,7 @@ KilnResult t_set_listener(KilnCombatListenerFn fn, void* user) {
     g_listener_user.store(user);
     g_listener.store(fn);
     if (!fn) g_interest.store(0);
+    sync_mid_hooks();
     LOGI("listener %s", fn ? "set" : "removed");
     return KILN_OK;
 }
@@ -2779,6 +2838,7 @@ void widen_interest(uint32_t mask) {
         if (hold) began = !g_holding.exchange(true);
     }
     if (on_tick() && kc::damaged::wants_damage_capture(next)) kc::damage::capture_events(true);
+    sync_mid_hooks();
     if (next == old) return;
     if (began) LOGI("holding entity hits for the listener (interest 0x%x, a handler was added)", next);
     else LOGI("listener interest 0x%x (a handler was added)", next);
@@ -3062,27 +3122,82 @@ bool log_mid(const gf::Subscription& sub, const char* what) {
     return false;
 }
 
+void sync_mid_hooks(bool force_disarm, bool fast_path) {
+    if (force_disarm) g_tap_subs.unloading.store(true, std::memory_order_release);
+    auto want_states = [&](bool& want_fall_check, bool& want_fall_store, bool& want_heal) {
+        if (force_disarm || g_tap_subs.unloading.load(std::memory_order_acquire)) {
+            want_fall_check = want_fall_store = want_heal = false;
+            return;
+        }
+        const bool has_listener = g_listener.load(std::memory_order_acquire) != nullptr;
+        const uint32_t interest = has_listener ? g_interest.load(std::memory_order_acquire) : 0u;
+        const bool falls_ok = g_falls_ok.load(std::memory_order_relaxed);
+        const bool pending_restore = fall_restore_count() != 0;
+        want_fall_check =
+            falls_ok && ((has_listener && (interest & KILN_COMBAT_MASK(KILN_COMBAT_FALL)) != 0) ||
+                         g_fall_pending.load(std::memory_order_acquire) != 0);
+        want_fall_store = (falls_ok && (want_fall_check || pending_restore)) ||
+                          (g_tap_subs.fall_store_armed.load(std::memory_order_acquire) && pending_restore);
+        want_heal = (g_regen_ok.load(std::memory_order_relaxed) || g_attr_ok.load(std::memory_order_relaxed)) &&
+                    has_listener && (interest & KILN_COMBAT_MASK(KILN_COMBAT_HEAL)) != 0;
+    };
+    if (fast_path && !force_disarm) {
+        bool want_fc = false, want_fs = false, want_h = false;
+        want_states(want_fc, want_fs, want_h);
+        if (want_fc == g_tap_subs.fall_armed.load(std::memory_order_acquire) &&
+            want_fs == g_tap_subs.fall_store_armed.load(std::memory_order_acquire) &&
+            want_h == g_tap_subs.heal_armed.load(std::memory_order_acquire))
+            return;
+    }
+    std::lock_guard lock(g_tap_subs.mu);
+    if (force_disarm) g_tap_subs.unloading.store(true, std::memory_order_release);
+    bool want_fall_check = false, want_fall_store = false, want_heal = false;
+    want_states(want_fall_check, want_fall_store, want_heal);
+
+    // Fall taps: subscribe fallStore before fallCheck, unsubscribe fallCheck before fallStore, and keep fallStore
+    // armed while any tl_fall_restore is still pending.
+    if (want_fall_store && g_falls_ok.load(std::memory_order_relaxed) && !g_tap_subs.fall_store) {
+        g_tap_subs.fall_store =
+            gf::combat::fallDamageInfliction::tap_fallStore::modify(g_owner, &hk_fall_store, 0, 0, "combat/FallStore");
+        if (!log_mid(g_tap_subs.fall_store, "fall store")) g_falls_ok.store(false, std::memory_order_relaxed);
+    }
+    if (want_fall_check && g_falls_ok.load(std::memory_order_relaxed) && g_tap_subs.fall_store && !g_tap_subs.fall_check) {
+        g_tap_subs.fall_check =
+            gf::combat::fallDamageInfliction::tap_fallCheck::observe(g_owner, &hk_fall_check, 0, 0, "combat/FallCheck");
+        if (!log_mid(g_tap_subs.fall_check, "fall check")) {
+            if (fall_restore_count() == 0) g_tap_subs.fall_store.reset();
+            g_falls_ok.store(false, std::memory_order_relaxed);
+        }
+    }
+    if (!want_fall_check && g_tap_subs.fall_check) g_tap_subs.fall_check.reset();
+    if (!want_fall_store && g_tap_subs.fall_store) g_tap_subs.fall_store.reset();
+
+    // Heal taps: only armed while KILN_COMBAT_HEAL has subscribers.
+    if (want_heal && g_regen_ok.load(std::memory_order_relaxed) && !g_tap_subs.regen_add) {
+        g_tap_subs.regen_add = gf::combat::regenProgram::tap_regenAdd::modify(g_owner, &hk_regen, 0, 0, "combat/RegenAdd");
+        if (!log_mid(g_tap_subs.regen_add, "regeneration add")) g_regen_ok.store(false, std::memory_order_relaxed);
+    } else if (!want_heal && g_tap_subs.regen_add) {
+        g_tap_subs.regen_add.reset();
+    }
+    if (want_heal && g_attr_ok.load(std::memory_order_relaxed) && !g_tap_subs.attr_record) {
+        g_tap_subs.attr_record =
+            gf::combat::changeAttributeValue::tap_attrChangeRecord::observe(g_owner, &hk_attr, 0, 0, "combat/AttrChangeRecord");
+        if (!log_mid(g_tap_subs.attr_record, "attribute change record")) g_attr_ok.store(false, std::memory_order_relaxed);
+    } else if (!want_heal && g_tap_subs.attr_record) {
+        g_tap_subs.attr_record.reset();
+    }
+
+    g_tap_subs.fall_armed.store(static_cast<bool>(g_tap_subs.fall_check), std::memory_order_release);
+    g_tap_subs.fall_store_armed.store(static_cast<bool>(g_tap_subs.fall_store), std::memory_order_release);
+    g_tap_subs.heal_armed.store(static_cast<bool>(g_tap_subs.regen_add) || static_cast<bool>(g_tap_subs.attr_record),
+                                std::memory_order_release);
+}
+
 void install_mid_hooks() {
-    if (g_falls_ok) {
-        auto store_sub = gf::combat::fallDamageInfliction::tap_fallStore::modify(g_owner, &hk_fall_store, 0, 0, "combat/FallStore");
-        auto check_sub = store_sub
-                             ? gf::combat::fallDamageInfliction::tap_fallCheck::observe(g_owner, &hk_fall_check, 0, 0, "combat/FallCheck")
-                             : gf::Subscription{};
-        g_falls_ok = log_mid(store_sub, "fall store") && log_mid(check_sub, "fall check");
-        if (g_falls_ok) store_sub.detach(), check_sub.detach();
-    }
-    if (g_regen_ok) {
-        auto regen_sub = gf::combat::regenProgram::tap_regenAdd::modify(g_owner, &hk_regen, 0, 0, "combat/RegenAdd");
-        g_regen_ok = log_mid(regen_sub, "regeneration add");
-        if (g_regen_ok) regen_sub.detach();
-    }
-    if (g_attr_ok) {
-        auto attr_sub = gf::combat::changeAttributeValue::tap_attrChangeRecord::observe(g_owner, &hk_attr, 0, 0, "combat/AttrChangeRecord");
-        g_attr_ok = log_mid(attr_sub, "attribute change record");
-        if (g_attr_ok) attr_sub.detach();
-    }
-    LOGI("mid hooks: fall_damage_infliction %s, health_recharge %s, changeAttributeValue %s", g_falls_ok ? "on" : "off",
-         g_regen_ok ? "on" : "off", g_attr_ok ? "on" : "off");
+    LOGI("mid hooks: lazy (fall_damage_infliction %s, health_recharge %s, changeAttributeValue %s)",
+         g_falls_ok.load(std::memory_order_relaxed) ? "ready" : "off",
+         g_regen_ok.load(std::memory_order_relaxed) ? "ready" : "off",
+         g_attr_ok.load(std::memory_order_relaxed) ? "ready" : "off");
 }
 
 bool install_hooks() {
@@ -3284,6 +3399,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     info->on_ready = &on_ready;
     info->on_unload = [](void*) {
         kiln::retire::shut_down();  // bugs-1206: no owner-retiring task runs after this
+        sync_mid_hooks(true);
         g_inline_on = false; g_inline_callbacks.close(); kc::environment::shutdown();
     };
     resolve();

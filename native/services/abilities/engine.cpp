@@ -36,33 +36,21 @@ bool write_bytes(void* dst, const void* src, size_t n) {
 
 const uint8_t* get_program(uintptr_t program_registry, uint32_t id) {
     if (!program_registry || !E.has_get_program || !id) return nullptr;
-    __try {
-        auto r = gf::abilities::getProgram::call(E.owner, reinterpret_cast<void*>(program_registry), id);
-        return r.ok() ? static_cast<const uint8_t*>(r.value) : nullptr;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return nullptr;
-    }
+    auto r = gf::abilities::getProgram::call(E.owner, reinterpret_cast<void*>(program_registry), id);
+    return r.ok() ? static_cast<const uint8_t*>(r.value) : nullptr;
 }
 
 uint8_t* instance(uintptr_t system, uint32_t impact_id) {
     if (!system || !E.has_instance_lookup || !impact_id) return nullptr;
-    __try {
-        auto r = gf::abilities::instanceLookup::call(E.owner, reinterpret_cast<void*>(system), impact_id);
-        return r.ok() ? static_cast<uint8_t*>(r.value) : nullptr;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return nullptr;
-    }
+    auto r = gf::abilities::instanceLookup::call(E.owner, reinterpret_cast<void*>(system), impact_id);
+    return r.ok() ? static_cast<uint8_t*>(r.value) : nullptr;
 }
 
 void* component(uintptr_t world, uint32_t hash, uint32_t entity, uint64_t* size) {
     if (!world || !E.has_get_component || !entity) return nullptr;
     Engine::Slice s{};
-    __try {
-        if (!gf::world::getComponent::call(E.owner, &s, reinterpret_cast<void*>(world), hash, entity).ok())
-            return nullptr;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    if (!gf::world::getComponent::call(E.owner, &s, reinterpret_cast<void*>(world), hash, entity).ok())
         return nullptr;
-    }
     if (size) *size = s.size;
     return s.ptr;
 }
@@ -90,24 +78,16 @@ bool attr_slot(const void* registry, uint8_t* comp, uint32_t attr, int32_t** slo
 
 bool attr_add(const void* registry, void* comp, uint32_t attr, int32_t delta) {
     if (!registry || !comp || !E.has_attr_add) return false;
-    __try {
-        return gf::combat::attrAdd::call(E.owner, comp, registry, delta, attr).ok();
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return gf::combat::attrAdd::call(E.owner, comp, registry, delta, attr).ok();
 }
 
 bool trigger_sequence(void* actor_input, uint32_t entity, uint32_t sequence, int64_t now, uint16_t trigger) {
     if (!E.has_trigger_sequence || !actor_input || E.input_none < 0) return false;
     alignas(8) uint8_t out[0x18] = {};
     Engine::EntityTime who{entity, 0, now};
-    __try {
-        return gf::abilities::triggerSequence::call(E.owner, out, actor_input, &who, sequence, trigger,
-                                                    static_cast<uint8_t>(E.input_none))
-            .ok();
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return gf::abilities::triggerSequence::call(E.owner, out, actor_input, &who, sequence, trigger,
+                                                static_cast<uint8_t>(E.input_none))
+        .ok();
 }
 
 int64_t ecs_now(uintptr_t world) {  // tick period x 60 Hz tick, as the game's own ECS time (kiln.spawn's rule)
@@ -135,15 +115,11 @@ bool register_native(uintptr_t registry, uint32_t hash, NativeFn fn, const char*
     NameSlice s{name, name_len};
     void* fn_ptr = nullptr;
     std::memcpy(&fn_ptr, &fn, sizeof(fn_ptr));
-    __try {
-        // Past Kiln's capture (priority 0) and every link outside it, as the old link's trampoline: Kiln's own natives
-        // are not captured as the game's, and another mod's RegisterNative hook sees the game's registrations only.
-        auto r = gf::abilities::registerNative::call_downstream(E.owner, 0, reinterpret_cast<void*>(registry), hash,
-                                                                fn_ptr, &s, argc);
-        return r.ok() && (r.value & 0xff) != 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    // Past Kiln's capture (priority 0) and every link outside it, as the old link's trampoline: Kiln's own natives
+    // are not captured as the game's, and another mod's RegisterNative hook sees the game's registrations only.
+    auto r = gf::abilities::registerNative::call_downstream(E.owner, 0, reinterpret_cast<void*>(registry), hash,
+                                                            fn_ptr, &s, argc);
+    return r.ok() && (r.value & 0xff) != 0;
 }
 
 bool program_map(uintptr_t reg, MapView* out) {

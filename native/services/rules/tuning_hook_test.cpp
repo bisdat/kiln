@@ -12,7 +12,10 @@
 // it out into rules_terrain_damage.inc, compiled here with the digging player as rules.cpp keeps it.
 namespace {
 namespace gf = kiln::gate::functions;
+std::atomic<uint64_t> g_digger_arm_epoch{0};
 thread_local uint32_t t_digger = 0;
+thread_local int t_digger_depth = 0;
+thread_local uint64_t t_digger_epoch = 0;
 #include "rules_terrain_damage.inc"
 }  // namespace
 
@@ -547,6 +550,18 @@ int main() {
               "MINE_ANY's answer is the hardest softer category the tool damages");
         check(entry_calls == 0 && cont_calls == 3 && outer_after == 1 && inner_after == 4,
               "MINE_ANY re-asks the chain below kiln.rules only: the hooked entry and the links above it run once");
+        // Epoch mismatch in hk_damage_after resets stale t_digger/t_digger_depth and skips MINE_ANY/dig_damage.
+        t_digger = 7;
+        t_digger_depth = 1;
+        t_digger_epoch = 1;
+        g_digger_arm_epoch.store(2, std::memory_order_release);
+        f.rax = 0;
+        f.gpr[3] = 5;
+        asked.clear();
+        check(g_gf.core->dispatch_entry(damage_idx, &f, 0) == KILN_OK && asked == std::vector<int>({5}) &&
+                  t_digger == 0 && t_digger_depth == 0 && t_digger_epoch == 0,
+              "epoch mismatch in hk_damage_after discards stale t_digger without applying MINE_ANY");
+        g_digger_arm_epoch.store(0, std::memory_order_release);
         t_digger = 0;
         store(g_players[7], nullptr);
         inner.reset();

@@ -33,6 +33,7 @@ bool any_fall_speed();
 bool any_tool_radius();  // some snapshot carries a tool radius other than 1 now (tuning.cpp's fast path)
 // The local player's entity id in this game (kiln.client's state), 0 when there is none (a dedicated server, no world).
 uint32_t local_entity();
+void set_local_rules_hook(void (*fn)());
 }  // namespace kiln_rules_bridge
 
 struct KilnTypesApi;
@@ -120,6 +121,7 @@ namespace kiln_rules_view_ranges {
 // Client HUD only: local viewer's compass, nameplate and two near-flag thresholds. Each site is optional independently;
 // returns its KILN_RULES_HOOK_PLAYER_* bits, with missing sites in `off`. A dedicated server installs nothing.
 uint32_t install(const KilnApi* api, KilnOwner owner, std::string& off);
+void sync();
 }  // namespace kiln_rules_view_ranges
 
 namespace kiln_rules_steer {

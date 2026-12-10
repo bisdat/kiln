@@ -128,6 +128,51 @@ std::atomic<uint32_t> g_noglider_slots{0};  // NO_GLIDER's and a fall_speed othe
 std::atomic<uint32_t> g_fall_slots{0};
 std::atomic<uint32_t> g_altar_slots{0};  // any live snapshot requesting scoped placement or removal
 std::atomic<uint32_t> g_tune_slots{0};   // live snapshots with a tool radius other than 1 (tool tuning's fast path)
+// Exact live counts + lock-free active bitmask for lazy hook subscription and line-1 callback gating.
+constexpr uint32_t kRuleFly = 1u << 0;
+constexpr uint32_t kRuleZone = 1u << 1;
+constexpr uint32_t kRuleGlideSink = 1u << 2;
+constexpr uint32_t kRuleGlideStam = 1u << 3;
+constexpr uint32_t kRuleGlideStep = 1u << 4;
+constexpr uint32_t kRuleShroud = 1u << 5;
+constexpr uint32_t kRuleCosts = 1u << 6;
+constexpr uint32_t kRuleDig = 1u << 7;
+constexpr uint32_t kRuleFallSpeed = 1u << 8;
+std::atomic<uint32_t> g_active_rule_kinds{0};
+std::atomic<uint32_t> g_fly_slots{0}, g_zone_slots{0}, g_glide_sink_slots{0}, g_glide_stam_slots{0},
+    g_glide_step_slots{0}, g_shroud_slots{0}, g_costs_slots{0}, g_dig_slots{0};
+std::mutex g_rule_sync_mu;
+std::atomic<void (*)()> g_on_local_rules_changed{nullptr};
+
+uint32_t rule_kinds_of(const KilnRulesPlayer& p) {
+    uint32_t k = 0;
+    if (p.flags & KILN_RULES_FLY_ANYWHERE) k |= kRuleFly;
+    if (p.flags & KILN_RULES_BUILD_OUTSIDE_BASES) k |= kRuleZone;
+    if (p.glide_sink != 1.0f) k |= kRuleGlideSink;
+    if (p.flags & KILN_RULES_GLIDE_UNLIMITED) k |= kRuleGlideStam;
+    if ((p.flags & KILN_RULES_GLIDE_BOOST) || p.glide_sink == 0.0f) k |= kRuleGlideStep;
+    if ((p.flags & KILN_RULES_SHROUD_FREEZE) || p.shroud_floor > 0.0f) k |= kRuleShroud;
+    if (p.build_cost != 1.0f || p.build_refund != 1.0f) k |= kRuleCosts;
+    if ((p.flags & KILN_RULES_MINE_ANY) || p.dig_damage != 1.0f) k |= kRuleDig;
+    if (p.fall_speed != 1.0f) k |= kRuleFallSpeed;
+    return k;
+}
+
+uint32_t recompute_active_rule_kinds() {
+    uint32_t k = 0;
+    if (g_fly_slots.load(std::memory_order_acquire) != 0) k |= kRuleFly;
+    if (g_zone_slots.load(std::memory_order_acquire) != 0) k |= kRuleZone;
+    if (g_glide_sink_slots.load(std::memory_order_acquire) != 0) k |= kRuleGlideSink;
+    if (g_glide_stam_slots.load(std::memory_order_acquire) != 0) k |= kRuleGlideStam;
+    if (g_glide_step_slots.load(std::memory_order_acquire) != 0) k |= kRuleGlideStep;
+    if (g_shroud_slots.load(std::memory_order_acquire) != 0) k |= kRuleShroud;
+    if (g_costs_slots.load(std::memory_order_acquire) != 0) k |= kRuleCosts;
+    if (g_dig_slots.load(std::memory_order_acquire) != 0) k |= kRuleDig;
+    if (g_fall_slots.load(std::memory_order_acquire) != 0) k |= kRuleFallSpeed;
+    return k;
+}
+
+void sync_rule_hooks();
 
 constexpr float kMaxGlideSink = 10.0f;
 constexpr float kMaxGlideAccel = 100.0f;
@@ -199,32 +244,70 @@ void store(Slot& s, const KilnRulesPlayer* r) {
     d.overgrowth_radius = kiln_tool_tuning::clean(d.overgrowth_radius);
     d.decay_radius = kiln_tool_tuning::clean(d.decay_radius);
     g_flags_seen.fetch_or(d.flags, std::memory_order_relaxed);
-    std::lock_guard lock(s.mu);
-    const bool was_flight = (s.value.flags & KILN_RULES_CHARACTER_FLIGHT) != 0;
-    const bool now_flight = (d.flags & KILN_RULES_CHARACTER_FLIGHT) != 0;
-    const bool was_noclip = (s.value.flags & KILN_RULES_NOCLIP) != 0;
-    const bool now_noclip = (d.flags & KILN_RULES_NOCLIP) != 0;
-    const bool was_noglider = (s.value.flags & KILN_RULES_NO_GLIDER) != 0;
-    const bool now_noglider = (d.flags & KILN_RULES_NO_GLIDER) != 0;
-    const auto scoped = [](const KilnRulesPlayer& p) {
-        return p.active_altar_placement || (p.flags & KILN_RULES_IGNORE_ACTIVE_ALTAR_REMOVAL);
-    };
-    const bool was_altar = scoped(s.value), now_altar = scoped(d);
-    const bool was_fall = s.value.fall_speed != 1.0f, now_fall = d.fall_speed != 1.0f;
-    const bool was_tune = kiln_tool_tuning::any_radius(s.value), now_tune = kiln_tool_tuning::any_radius(d);
-    if (now_flight && !was_flight) g_flight_slots.fetch_add(1, std::memory_order_relaxed);
-    if (now_noclip && !was_noclip) g_noclip_slots.fetch_add(1, std::memory_order_relaxed);
-    if (now_noglider && !was_noglider) g_noglider_slots.fetch_add(1, std::memory_order_relaxed);
-    if (now_fall && !was_fall) g_fall_slots.fetch_add(1, std::memory_order_relaxed);
-    if (now_altar && !was_altar) g_altar_slots.fetch_add(1, std::memory_order_relaxed);
-    if (now_tune && !was_tune) g_tune_slots.fetch_add(1, std::memory_order_relaxed);
-    s.value = d;
-    if (was_altar && !now_altar) g_altar_slots.fetch_sub(1, std::memory_order_relaxed);
-    if (was_flight && !now_flight) g_flight_slots.fetch_sub(1, std::memory_order_relaxed);
-    if (was_noclip && !now_noclip) g_noclip_slots.fetch_sub(1, std::memory_order_relaxed);
-    if (was_noglider && !now_noglider) g_noglider_slots.fetch_sub(1, std::memory_order_relaxed);
-    if (was_fall && !now_fall) g_fall_slots.fetch_sub(1, std::memory_order_relaxed);
-    if (was_tune && !now_tune) g_tune_slots.fetch_sub(1, std::memory_order_relaxed);
+    bool need_sync = false;
+    bool local_vr_changed = false;
+    {
+        std::lock_guard lock(s.mu);
+        const bool was_flight = (s.value.flags & KILN_RULES_CHARACTER_FLIGHT) != 0;
+        const bool now_flight = (d.flags & KILN_RULES_CHARACTER_FLIGHT) != 0;
+        const bool was_noclip = (s.value.flags & KILN_RULES_NOCLIP) != 0;
+        const bool now_noclip = (d.flags & KILN_RULES_NOCLIP) != 0;
+        const bool was_noglider = (s.value.flags & KILN_RULES_NO_GLIDER) != 0;
+        const bool now_noglider = (d.flags & KILN_RULES_NO_GLIDER) != 0;
+        const auto scoped = [](const KilnRulesPlayer& p) {
+            return p.active_altar_placement || (p.flags & KILN_RULES_IGNORE_ACTIVE_ALTAR_REMOVAL);
+        };
+        const bool was_altar = scoped(s.value), now_altar = scoped(d);
+        const bool was_tune = kiln_tool_tuning::any_radius(s.value), now_tune = kiln_tool_tuning::any_radius(d);
+        const uint32_t was_k = rule_kinds_of(s.value);
+        const uint32_t now_k = rule_kinds_of(d);
+        const uint32_t added_k = now_k & ~was_k;
+        const uint32_t removed_k = was_k & ~now_k;
+        local_vr_changed = (&s == &g_local) &&
+                           (s.value.player_compass_distance != d.player_compass_distance ||
+                            s.value.player_nameplate_distance != d.player_nameplate_distance ||
+                            s.value.player_near_distance != d.player_near_distance);
+        auto inc_kind = [&](uint32_t bit, std::atomic<uint32_t>& ctr) {
+            if ((added_k & bit) && ctr.fetch_add(1, std::memory_order_acq_rel) == 0) need_sync = true;
+        };
+        auto dec_kind = [&](uint32_t bit, std::atomic<uint32_t>& ctr) {
+            if ((removed_k & bit) && ctr.fetch_sub(1, std::memory_order_acq_rel) == 1) need_sync = true;
+        };
+        if (now_flight && !was_flight) g_flight_slots.fetch_add(1, std::memory_order_relaxed);
+        if (now_noclip && !was_noclip) g_noclip_slots.fetch_add(1, std::memory_order_relaxed);
+        if (now_noglider && !was_noglider) g_noglider_slots.fetch_add(1, std::memory_order_relaxed);
+        if (now_altar && !was_altar) g_altar_slots.fetch_add(1, std::memory_order_relaxed);
+        if (now_tune && !was_tune) g_tune_slots.fetch_add(1, std::memory_order_relaxed);
+        inc_kind(kRuleFly, g_fly_slots);
+        inc_kind(kRuleZone, g_zone_slots);
+        inc_kind(kRuleGlideSink, g_glide_sink_slots);
+        inc_kind(kRuleGlideStam, g_glide_stam_slots);
+        inc_kind(kRuleGlideStep, g_glide_step_slots);
+        inc_kind(kRuleShroud, g_shroud_slots);
+        inc_kind(kRuleCosts, g_costs_slots);
+        inc_kind(kRuleDig, g_dig_slots);
+        inc_kind(kRuleFallSpeed, g_fall_slots);
+        if (added_k) g_active_rule_kinds.fetch_or(added_k, std::memory_order_release);
+        s.value = d;
+        if (was_altar && !now_altar) g_altar_slots.fetch_sub(1, std::memory_order_relaxed);
+        if (was_flight && !now_flight) g_flight_slots.fetch_sub(1, std::memory_order_relaxed);
+        if (was_noclip && !now_noclip) g_noclip_slots.fetch_sub(1, std::memory_order_relaxed);
+        if (was_noglider && !now_noglider) g_noglider_slots.fetch_sub(1, std::memory_order_relaxed);
+        if (was_tune && !now_tune) g_tune_slots.fetch_sub(1, std::memory_order_relaxed);
+        dec_kind(kRuleFly, g_fly_slots);
+        dec_kind(kRuleZone, g_zone_slots);
+        dec_kind(kRuleGlideSink, g_glide_sink_slots);
+        dec_kind(kRuleGlideStam, g_glide_stam_slots);
+        dec_kind(kRuleGlideStep, g_glide_step_slots);
+        dec_kind(kRuleShroud, g_shroud_slots);
+        dec_kind(kRuleCosts, g_costs_slots);
+        dec_kind(kRuleDig, g_dig_slots);
+        dec_kind(kRuleFallSpeed, g_fall_slots);
+    }
+    if (need_sync) sync_rule_hooks();
+    if (local_vr_changed) {
+        if (auto fn = g_on_local_rules_changed.load(std::memory_order_acquire)) fn();
+    }
 }
 
 bool load(const Slot& s, KilnRulesPlayer* out) {
@@ -253,6 +336,90 @@ bool in_world(const double* p) {
            p[0] <= kWorldSize + kWorldMargin && p[2] >= -kWorldMargin && p[2] <= kWorldSize + kWorldMargin &&
            p[1] >= -kWorldMargin && p[1] <= kWorldHeight + kWorldMargin;
 }
+
+// Lock-free seqlock snapshot for the local player's position shared between client health-bar raycasts (job workers),
+// hosted server ticks, and the client render thread's camera check. Raycasts (source == 1) throttle updates to once per
+// kPlayerNoteIntervalMs so >99% of raycasts return after one relaxed load with zero locks or atomic RMWs.
+constexpr uint64_t kPlayerNoteIntervalMs = 50;
+struct PlayerSample {
+    std::atomic<uint64_t> seq{0};  // even = stable, odd = writer active
+    std::atomic<uint64_t> bits[3]{{0}, {0}, {0}};
+    std::atomic<uint64_t> ms{0};
+    std::atomic<int> src{0};
+
+    static void pause() noexcept {
+#if defined(_WIN32)
+        YieldProcessor();
+#elif defined(__x86_64__) || defined(_M_X64)
+        __builtin_ia32_pause();
+#endif
+    }
+
+    void note(const double* p, int source, uint64_t now) {
+        if (!in_world(p)) return;
+        const uint64_t stamp = now ? now : 1u;
+        const uint64_t prev = ms.load(std::memory_order_relaxed);
+        if (source == 1 && prev != 0 && stamp >= prev && stamp - prev < kPlayerNoteIntervalMs) return;
+        uint64_t s = seq.load(std::memory_order_relaxed);
+        for (;;) {
+            if (s & 1u) {
+                if (source == 1) return;
+                pause();
+                s = seq.load(std::memory_order_relaxed);
+                continue;
+            }
+            if (seq.compare_exchange_weak(s, s + 1u, std::memory_order_acquire, std::memory_order_relaxed)) break;
+            if (source == 1) return;
+        }
+        std::atomic_thread_fence(std::memory_order_release);
+        for (int i = 0; i < 3; ++i) bits[i].store(std::bit_cast<uint64_t>(p[i]), std::memory_order_relaxed);
+        src.store(source, std::memory_order_relaxed);
+        ms.store(stamp, std::memory_order_relaxed);
+        seq.store(s + 2u, std::memory_order_release);
+    }
+
+    bool read(double* p, int* source, uint64_t* age_ms, uint64_t now) const {
+        for (int tries = 0; tries < 8; ++tries) {
+            const uint64_t s1 = seq.load(std::memory_order_acquire);
+            if (s1 & 1u) {
+                pause();
+                continue;
+            }
+            const uint64_t at = ms.load(std::memory_order_relaxed);
+            if (!at) {
+                std::atomic_thread_fence(std::memory_order_acquire);
+                if (seq.load(std::memory_order_relaxed) == s1) return false;
+                continue;
+            }
+            double tmp[3];
+            for (int i = 0; i < 3; ++i) tmp[i] = std::bit_cast<double>(bits[i].load(std::memory_order_relaxed));
+            const int sr = src.load(std::memory_order_relaxed);
+            std::atomic_thread_fence(std::memory_order_acquire);
+            if (seq.load(std::memory_order_relaxed) == s1) {
+                for (int i = 0; i < 3; ++i) p[i] = tmp[i];
+                *source = sr;
+                *age_ms = now >= at ? now - at : 0;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void reset() {
+        uint64_t s = seq.load(std::memory_order_relaxed);
+        for (;;) {
+            if (s & 1u) {
+                pause();
+                s = seq.load(std::memory_order_relaxed);
+                continue;
+            }
+            if (seq.compare_exchange_weak(s, s + 1u, std::memory_order_acquire, std::memory_order_relaxed)) break;
+        }
+        std::atomic_thread_fence(std::memory_order_release);
+        ms.store(0, std::memory_order_relaxed);
+        seq.store(s + 2u, std::memory_order_release);
+    }
+};
 
 // Only a non-finite or overlong ray changes. Even if both endpoints and the player are corrupt, the replacement is a
 // finite point in the world; copying a NaN player position would leave the original DDA failure intact.
@@ -351,6 +518,14 @@ struct Subs {
     gf::Subscription pay_after;
 };
 Subs& g_subs = *new Subs();
+constexpr uint32_t kCapFly = 1u << 0;
+constexpr uint32_t kCapZone = 1u << 1;
+constexpr uint32_t kCapCosts = 1u << 2;
+constexpr uint32_t kCapDig = 1u << 3;
+constexpr uint32_t kCapShroud = 1u << 4;
+constexpr uint32_t kCapGlide = 1u << 5;
+uint32_t g_capable_rules = 0;  // protected by g_rule_sync_mu
+std::atomic<uint64_t> g_apply_arm_epoch{0}, g_digger_arm_epoch{0}, g_glide_arm_epoch{0};
 const KilnHooksApi* g_hooks_v2 = nullptr;
 uintptr_t g_upgrade_ret = 0;
 const KilnClientApi* g_client = nullptr;
@@ -422,6 +597,7 @@ void fly_guarded(FlyTap::ModifyEvent& ev, unsigned long* code) {
 }
 
 void hk_fly(FlyTap::ModifyEvent& ev) {
+    if ((g_active_rule_kinds.load(std::memory_order_relaxed) & kRuleFly) == 0) return;
     unsigned long code = 0;
     fly_guarded(ev, &code);
 }
@@ -452,6 +628,7 @@ void zone_guarded(ZoneTap::ModifyEvent& ev, unsigned long* code) {
 }
 
 void hk_zone(ZoneTap::ModifyEvent& ev) {
+    if ((g_active_rule_kinds.load(std::memory_order_relaxed) & kRuleZone) == 0) return;
     unsigned long code = 0;
     zone_guarded(ev, &code);
 }
@@ -641,6 +818,7 @@ void glide_post_guarded(uint8_t* it, const GlidePre& g, unsigned long* code) {
 
 struct GlideFrame {
     void* iterator = nullptr;
+    uint64_t epoch = 0;
     GlidePre g;
 };
 constexpr int kGlideDepth = 8;
@@ -648,6 +826,9 @@ thread_local GlideFrame t_glide_stack[kGlideDepth];
 thread_local int t_glide_depth = 0;
 
 void hk_glide_before(gf::rules::glideStep::BeforeEvent& ev) {
+    if ((g_active_rule_kinds.load(std::memory_order_relaxed) & kRuleGlideStep) == 0) return;
+    const uint64_t ep = g_glide_arm_epoch.load(std::memory_order_acquire);
+    if (t_glide_depth > 0 && t_glide_stack[t_glide_depth - 1].epoch != ep) t_glide_depth = 0;
     if (t_glide_depth >= kGlideDepth) return;
     auto* it = static_cast<uint8_t*>(ev.iterator);
     if (!it) return;
@@ -659,30 +840,39 @@ void hk_glide_before(gf::rules::glideStep::BeforeEvent& ev) {
         return;
     }
     f.iterator = ev.iterator;
+    f.epoch = ep;
     ++t_glide_depth;
 }
 
 void hk_glide_after(gf::rules::glideStep::AfterEvent& ev) {
     if (t_glide_depth <= 0) return;
+    const uint64_t ep = g_glide_arm_epoch.load(std::memory_order_acquire);
     GlideFrame& f = t_glide_stack[t_glide_depth - 1];
+    if (f.epoch != ep) {
+        t_glide_depth = 0;
+        return;
+    }
     if (f.iterator != ev.iterator) return;
     --t_glide_depth;
+    f.iterator = nullptr;
+    if (ev.unwinding()) return;
     unsigned long code = 0;
     glide_post_guarded(static_cast<uint8_t*>(ev.iterator), f.g, &code);
     if (code) S.faults.fetch_add(1, std::memory_order_relaxed);
-    f.iterator = nullptr;
 }
 
 // gravity_apply_velocity_actor, before it reads the step's time: xmm6 = the gravity strength for this actor, rdi the
 // ProgramContext, [rbp + (int8)grav.actor] the Actor. Under the game's quadratic drag the steady sink goes with the root
 // of gravity, so "x sink" is x sink^2 gravity.
 void grav_body(GlideGravTap::ModifyEvent& ev) {
+    const uint32_t active = g_active_rule_kinds.load(std::memory_order_relaxed);
     void* actor = *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(ev.frameBase) + static_cast<int8_t>(L.grav_actor));
     if (!actor) return;
     if (!actor_state_of(actor, kHangGliding)) {  // not gliding: FallSpeed's falling gravity (falls.cpp; off until asked)
-        kiln_rules_falls::gravity(ev);
+        if (active & kRuleFallSpeed) kiln_rules_falls::gravity(ev);
         return;
     }
+    if ((active & kRuleGlideSink) == 0) return;
     KilnRulesPlayer s;
     if (!glide_rules(ev.programCtx, &s)) return;
     const float m = s.glide_sink;
@@ -703,6 +893,7 @@ void stam_body(GlideStamTap::ModifyEvent& ev) {
 }
 
 void hk_grav(GlideGravTap::ModifyEvent& ev) {
+    if ((g_active_rule_kinds.load(std::memory_order_relaxed) & (kRuleGlideSink | kRuleFallSpeed)) == 0) return;
     __try {
         grav_body(ev);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -711,6 +902,7 @@ void hk_grav(GlideGravTap::ModifyEvent& ev) {
 }
 
 void hk_stam(GlideStamTap::ModifyEvent& ev) {
+    if ((g_active_rule_kinds.load(std::memory_order_relaxed) & kRuleGlideStam) == 0) return;
     __try {
         stam_body(ev);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -780,6 +972,7 @@ void shroud_guarded(ShroudTap::ModifyEvent& ev, unsigned long* code) {
 }
 
 void hk_shroud(ShroudTap::ModifyEvent& ev) {
+    if ((g_active_rule_kinds.load(std::memory_order_relaxed) & kRuleShroud) == 0) return;
     unsigned long code = 0;
     shroud_guarded(ev, &code);
 }
@@ -863,10 +1056,24 @@ void note_foreign_payment(uintptr_t ret, uintptr_t site) {
         LOGW("costs: a materials payment from %s could not be traced to the game's call behind it: if it is a building action, "
              "Kiln's building cost rules (BuildCost, BuildRefund) do not apply to it", name);
 }
+std::atomic<const KilnGateFunctionsApi*> g_apply_addr_api{nullptr};
+std::atomic<uintptr_t> g_apply_addr{0};
+uintptr_t cached_apply_materials_addr() {
+    const KilnGateFunctionsApi* api = gf::bound();
+    if (!api) return 0;
+    if (g_apply_addr_api.load(std::memory_order_acquire) == api)
+        return g_apply_addr.load(std::memory_order_relaxed);
+    std::lock_guard lock(g_site_mu);
+    if (g_apply_addr_api.load(std::memory_order_relaxed) != api) {
+        g_apply_addr.store(gf::rules::applyMaterials::address(api), std::memory_order_relaxed);
+        g_apply_addr_api.store(api, std::memory_order_release);
+    }
+    return g_apply_addr.load(std::memory_order_relaxed);
+}
 uintptr_t payment_site(uintptr_t ret) {
     const auto* h = g_hooks_v2;
     const bool readable = h && h->header.size >= offsetof(KilnHooksApi, read_original) + sizeof(h->read_original) && h->read_original;
-    const uintptr_t site = kiln::game_call_of(ret, gf::rules::applyMaterials::address(), [&](uintptr_t at, void* out, size_t n) {
+    const uintptr_t site = kiln::game_call_of(ret, cached_apply_materials_addr(), [&](uintptr_t at, void* out, size_t n) {
         return readable && h->read_original(at, out, n) == KILN_OK;
     });
     if (site != ret) note_foreign_payment(ret, site);
@@ -925,12 +1132,16 @@ struct ApplyFrame {
     int64_t scaled[2];
     void* ctx = nullptr;
     void* orig_list = nullptr;
+    uint64_t epoch = 0;
 };
 constexpr int kApplyDepth = 8;
 thread_local ApplyFrame t_apply_stack[kApplyDepth];
 thread_local int t_apply_depth = 0;
 
 void hk_apply_before(gf::rules::applyMaterials::BeforeEvent& ev) {
+    if ((g_active_rule_kinds.load(std::memory_order_relaxed) & kRuleCosts) == 0) return;
+    const uint64_t ep = g_apply_arm_epoch.load(std::memory_order_acquire);
+    if (t_apply_depth > 0 && t_apply_stack[t_apply_depth - 1].epoch != ep) t_apply_depth = 0;
     if (t_apply_depth >= kApplyDepth) return;
     ApplyFrame& f = t_apply_stack[t_apply_depth];
     f.scaled[0] = 0;
@@ -948,13 +1159,19 @@ void hk_apply_before(gf::rules::applyMaterials::BeforeEvent& ev) {
     }
     f.ctx = ev.ctx;
     f.orig_list = ev.list;
+    f.epoch = ep;
     ++t_apply_depth;
     ev.list = f.scaled;
 }
 
 void hk_apply_after(gf::rules::applyMaterials::AfterEvent& ev) {
     if (t_apply_depth <= 0) return;
+    const uint64_t ep = g_apply_arm_epoch.load(std::memory_order_acquire);
     ApplyFrame& top = t_apply_stack[t_apply_depth - 1];
+    if (top.epoch != ep) {
+        t_apply_depth = 0;
+        return;
+    }
     if (ev.list != top.scaled && !(ev.ctx == top.ctx && ev.list != top.orig_list)) return;
     --t_apply_depth;
     top.ctx = nullptr;
@@ -1033,11 +1250,13 @@ struct DiggerFrame {
     uint32_t prev = 0;
     void* out = nullptr;
     void* args = nullptr;
+    uint64_t epoch = 0;
 };
 constexpr int kDiggerDepth = 8;
 thread_local uint32_t t_digger = 0;  // the player whose terraforming runs on this thread
 thread_local DiggerFrame t_digger_stack[kDiggerDepth];
 thread_local int t_digger_depth = 0;
+thread_local uint64_t t_digger_epoch = 0;
 
 uint32_t terraform_player(void** args, int64_t* ctx) {
     const uint32_t* handles = *reinterpret_cast<uint32_t* const*>(args);
@@ -1061,22 +1280,39 @@ uint32_t terraform_player_guarded(void** args, int64_t* ctx, unsigned long* code
 }
 
 void hk_terraform_before(gf::gameplay::terraformImpact::BeforeEvent& ev) {
+    if ((g_active_rule_kinds.load(std::memory_order_relaxed) & kRuleDig) == 0) return;
+    const uint64_t ep = g_digger_arm_epoch.load(std::memory_order_acquire);
+    if ((t_digger_depth > 0 && t_digger_stack[t_digger_depth - 1].epoch != ep) ||
+        (t_digger != 0 && t_digger_epoch != ep)) {
+        t_digger_depth = 0;
+        t_digger = 0;
+        t_digger_epoch = 0;
+    }
     unsigned long code = 0;
     const uint32_t p = ev.args && ev.ctx
         ? terraform_player_guarded(static_cast<void**>(ev.args), static_cast<int64_t*>(ev.ctx), &code)
         : 0;
     if (code) S.faults.fetch_add(1, std::memory_order_relaxed);
     if (t_digger_depth >= kDiggerDepth) return;
-    t_digger_stack[t_digger_depth++] = DiggerFrame{t_digger, ev.resultOut, ev.args};
+    t_digger_stack[t_digger_depth++] = DiggerFrame{t_digger, ev.resultOut, ev.args, ep};
     t_digger = p;
+    t_digger_epoch = ep;
 }
 
 void hk_terraform_after(gf::gameplay::terraformImpact::AfterEvent& ev) {
     if (t_digger_depth <= 0) return;
+    const uint64_t ep = g_digger_arm_epoch.load(std::memory_order_acquire);
     const DiggerFrame& top = t_digger_stack[t_digger_depth - 1];
+    if (top.epoch != ep) {
+        t_digger_depth = 0;
+        t_digger = 0;
+        t_digger_epoch = 0;
+        return;
+    }
     if (top.out != ev.resultOut || top.args != ev.args) return;
     --t_digger_depth;
     t_digger = top.prev;
+    if (t_digger_depth == 0) t_digger_epoch = 0;
 }
 
 struct DamageCall {
@@ -1094,7 +1330,16 @@ uint8_t* ask_damage(void* c, uint8_t hardness) {  // the chain below this link, 
 }
 
 void hk_damage_after(gf::rules::terrainDamage::AfterEvent& ev) {
-    if (t_in_mine_any) return;
+    if (t_in_mine_any || ev.unwinding() || ev.cancelled() ||
+        (g_active_rule_kinds.load(std::memory_order_relaxed) & kRuleDig) == 0)
+        return;
+    const uint64_t ep = g_digger_arm_epoch.load(std::memory_order_acquire);
+    if (t_digger_epoch != ep) {
+        t_digger_depth = 0;
+        t_digger = 0;
+        t_digger_epoch = 0;
+        return;
+    }
     auto* r = static_cast<uint8_t*>(ev.result());
     const uint32_t p = t_digger;
     if (!p || !r) return;
@@ -1142,10 +1387,7 @@ constexpr double kFixed = 1.0 / 4294967296.0;  // 32.32 fixed point -> m
 const KilnWorldApi* g_world_api = nullptr;
 
 // The local player's position as last seen: fill_ui_healthbar's own copy (client side) or the server world's (a host).
-std::mutex g_player_mu;  // one coherent sample across the render and hosted-server threads
-std::atomic<uint64_t> g_player_bits[3];
-std::atomic<uint64_t> g_player_ms{0};
-std::atomic<int> g_player_src{0};  // 1 the health-bar program, 2 the server world
+PlayerSample g_player_sample;
 constexpr const char* kPlayerSrc[] = {"unknown", "the health-bar program", "the server world"};
 
 // Which client guards are installed (not in KilnRulesStatus.hooks: the rules ABI is unchanged).
@@ -1160,23 +1402,11 @@ std::atomic<bool> g_ray_long_told{false};
 std::atomic<bool> g_ray_told{false}, g_cam_told{false}, g_cam_far_told{false};
 std::atomic<uint32_t> g_client_gen{0};  // client sessions: the camera check resets its own state when this changes
 
-void note_player(const double* p, int src) {
-    if (!in_world(p)) return;
-    std::lock_guard lock(g_player_mu);
-    for (int i = 0; i < 3; ++i) g_player_bits[i].store(std::bit_cast<uint64_t>(p[i]), std::memory_order_relaxed);
-    g_player_src.store(src, std::memory_order_relaxed);
-    g_player_ms.store(GetTickCount64(), std::memory_order_release);
-}
+void note_player(const double* p, int src) { g_player_sample.note(p, src, GetTickCount64()); }
 
 // The last player position, its source and age; false when there is none.
 bool last_player(double* p, int* src, uint64_t* age_ms) {
-    std::lock_guard lock(g_player_mu);
-    const uint64_t at = g_player_ms.load(std::memory_order_acquire);
-    if (!at) return false;
-    for (int i = 0; i < 3; ++i) p[i] = std::bit_cast<double>(g_player_bits[i].load(std::memory_order_relaxed));
-    *src = g_player_src.load(std::memory_order_relaxed);
-    *age_ms = GetTickCount64() - at;
-    return true;
+    return g_player_sample.read(p, src, age_ms, GetTickCount64());
 }
 
 double dist3(const double* a, const double* b) {
@@ -1194,10 +1424,7 @@ void client_session_reset() {
     g_ray_told.store(false);
     g_cam_told.store(false);
     g_cam_far_told.store(false);
-    {
-        std::lock_guard lock(g_player_mu);
-        g_player_ms.store(0);
-    }
+    g_player_sample.reset();
     g_client_gen.fetch_add(1);
 }
 
@@ -1685,6 +1912,140 @@ void install_client_guards() {
          (g_client_guards & kGuardCamera) ? "on" : "OFF (rules.camera_check)");
 }
 
+void sync_rule_hooks() {
+    std::lock_guard lock(g_rule_sync_mu);
+    const uint32_t mask = recompute_active_rule_kinds();
+    g_active_rule_kinds.store(mask, std::memory_order_release);
+    if (!g_api) return;
+
+    // 1. flight gate
+    const bool want_fly = (g_capable_rules & kCapFly) && (mask & kRuleFly);
+    if (want_fly && !g_subs.fly) {
+        g_subs.fly = FlyTap::modify(g_owner, &hk_fly, 0, 0, "rules/FlyGate");
+        if (!g_subs.fly) {
+            LOGE("hooking the fly-mode gate failed");
+            g_capable_rules &= ~kCapFly;
+            g_hooks.fetch_and(~KILN_RULES_HOOK_FLY, std::memory_order_relaxed);
+        }
+    } else if (!want_fly && g_subs.fly) {
+        g_subs.fly.reset();
+    }
+
+    // 2. building zone
+    const bool want_zone = (g_capable_rules & kCapZone) && (mask & kRuleZone);
+    if (want_zone && !g_subs.zone) {
+        g_subs.zone = ZoneTap::modify(g_owner, &hk_zone, 0, 0, "rules/ZoneFlag");
+        if (!g_subs.zone) {
+            LOGE("hooking the building-zone test failed");
+            g_capable_rules &= ~kCapZone;
+            g_hooks.fetch_and(~KILN_RULES_HOOK_ZONE, std::memory_order_relaxed);
+        }
+    } else if (!want_zone && g_subs.zone) {
+        g_subs.zone.reset();
+    }
+
+    // 3. costs (ApplyMaterials: after before before when arming, before before after when disarming)
+    const bool want_costs = (g_capable_rules & kCapCosts) && (mask & kRuleCosts);
+    if (want_costs && !g_subs.apply_before) {
+        g_apply_arm_epoch.fetch_add(1, std::memory_order_release);
+        g_subs.apply_after = gf::rules::applyMaterials::after(g_owner, &hk_apply_after, 0, 0, "rules/ApplyMaterials");
+        if (g_subs.apply_after)
+            g_subs.apply_before = gf::rules::applyMaterials::before(g_owner, &hk_apply_before, 0, 0, "rules/ApplyMaterials");
+        if (!g_subs.apply_before || !g_subs.apply_after) {
+            g_subs.apply_before.reset();
+            g_subs.apply_after.reset();
+            LOGE("hooking ApplyMaterials failed");
+            g_capable_rules &= ~kCapCosts;
+            g_hooks.fetch_and(~KILN_RULES_HOOK_COSTS, std::memory_order_relaxed);
+        }
+    } else if (!want_costs && (g_subs.apply_before || g_subs.apply_after)) {
+        g_subs.apply_before.reset();
+        g_subs.apply_after.reset();
+    }
+
+    // 4. mining (TerrainDamage + TerraformImpact)
+    const bool want_dig = (g_capable_rules & kCapDig) && (mask & kRuleDig);
+    if (want_dig && !g_subs.terraform_before) {
+        g_digger_arm_epoch.fetch_add(1, std::memory_order_release);
+        g_subs.damage_after = gf::rules::terrainDamage::after(g_owner, &hk_damage_after, 0, 0, "rules/TerrainDamage");
+        if (g_subs.damage_after)
+            g_subs.terraform_after = gf::gameplay::terraformImpact::after(g_owner, &hk_terraform_after, kTerraformPriority, 0,
+                                                                          "gameplay/TerraformImpact");
+        if (g_subs.terraform_after)
+            g_subs.terraform_before = gf::gameplay::terraformImpact::before(g_owner, &hk_terraform_before, kTerraformPriority, 0,
+                                                                            "gameplay/TerraformImpact");
+        if (!g_subs.damage_after || !g_subs.terraform_before || !g_subs.terraform_after) {
+            g_subs.terraform_before.reset();
+            g_subs.damage_after.reset();
+            g_subs.terraform_after.reset();
+            LOGE("hooking mining (TerrainDamage / TerraformImpact) failed");
+            g_capable_rules &= ~kCapDig;
+            g_hooks.fetch_and(~(KILN_RULES_HOOK_DIG | KILN_RULES_HOOK_MINE_ANY), std::memory_order_relaxed);
+        }
+    } else if (!want_dig && (g_subs.terraform_before || g_subs.terraform_after || g_subs.damage_after)) {
+        g_subs.terraform_before.reset();
+        g_subs.damage_after.reset();
+        g_subs.terraform_after.reset();
+    }
+
+    // 5. Shroud timer
+    const bool want_shroud = (g_capable_rules & kCapShroud) && (mask & kRuleShroud);
+    if (want_shroud && !g_subs.shroud) {
+        g_subs.shroud = ShroudTap::modify(g_owner, &hk_shroud, 0, 0, "rules/ShroudDrain");
+        if (!g_subs.shroud) {
+            LOGE("hooking the Shroud timer failed");
+            g_capable_rules &= ~kCapShroud;
+            g_hooks.fetch_and(~KILN_RULES_HOOK_SHROUD, std::memory_order_relaxed);
+        }
+    } else if (!want_shroud && g_subs.shroud) {
+        g_subs.shroud.reset();
+    }
+
+    // 6. gliding (gravity, stamina, glide step: each armed only while its rule kind is active; gravity also serves FallSpeed)
+    auto drop_glide = [&] {
+        g_subs.glide_before.reset();
+        g_subs.glide_after.reset();
+        g_subs.stam.reset();
+        g_subs.grav.reset();
+        g_capable_rules &= ~kCapGlide;
+        g_hooks.fetch_and(~KILN_RULES_HOOK_GLIDE, std::memory_order_relaxed);
+    };
+    const bool want_grav = (g_capable_rules & kCapGlide) && (mask & (kRuleGlideSink | kRuleFallSpeed));
+    if (want_grav && !g_subs.grav) {
+        g_subs.grav = GlideGravTap::modify(g_owner, &hk_grav, 0, 0, "rules/GlideGravity");
+        if (!g_subs.grav) {
+            LOGE("hooking the glider gravity failed: gliding stays the game's");
+            drop_glide();
+        }
+    } else if (!want_grav && g_subs.grav) {
+        g_subs.grav.reset();
+    }
+    const bool want_stam = (g_capable_rules & kCapGlide) && (mask & kRuleGlideStam);
+    if (want_stam && !g_subs.stam) {
+        g_subs.stam = GlideStamTap::modify(g_owner, &hk_stam, 0, 0, "rules/GlideStamina");
+        if (!g_subs.stam) {
+            LOGE("hooking the glider stamina failed: gliding stays the game's");
+            drop_glide();
+        }
+    } else if (!want_stam && g_subs.stam) {
+        g_subs.stam.reset();
+    }
+    const bool want_glide = (g_capable_rules & kCapGlide) && (mask & kRuleGlideStep);
+    if (want_glide && !g_subs.glide_before) {
+        g_glide_arm_epoch.fetch_add(1, std::memory_order_release);
+        g_subs.glide_after = gf::rules::glideStep::after(g_owner, &hk_glide_after, 0, 0, "rules/GlideStep");
+        if (g_subs.glide_after)
+            g_subs.glide_before = gf::rules::glideStep::before(g_owner, &hk_glide_before, 0, 0, "rules/GlideStep");
+        if (!g_subs.glide_before || !g_subs.glide_after) {
+            LOGE("hooking the glider step failed: gliding stays the game's");
+            drop_glide();
+        }
+    } else if (!want_glide && (g_subs.glide_before || g_subs.glide_after)) {
+        g_subs.glide_before.reset();
+        g_subs.glide_after.reset();
+    }
+}
+
 void install() {
     std::string off;
     auto note = [&off](const char* s) { off += off.empty() ? s : std::string(", ") + s; };
@@ -1692,20 +2053,19 @@ void install() {
         g_api->service(KilnStr{KILN_HOOKS_SERVICE, sizeof(KILN_HOOKS_SERVICE) - 1}, 2));
     const bool common = gf::world::currentEntityId::is_resolved() && gf::items::jobStorage::is_resolved() &&
                         cst("storage.kind", &L.storage_kind);
-    // flight
+    uint32_t capable = 0;
+    // flight (lazily subscribed while KILN_RULES_FLY_ANYWHERE is active)
     if (common && feat("rules.fly") && FlyTap::is_resolved() && gf::combat::actorStateTest::is_resolved() &&
         cst("rules/fly.entity", &L.fly_entity) && cst("rules/fly.actor", &L.fly_actor)) {
-        g_subs.fly = FlyTap::modify(g_owner, &hk_fly, 0, 0, "rules/FlyGate");
-        if (g_subs.fly) g_hooks |= KILN_RULES_HOOK_FLY;
-        else LOGE("hooking the fly-mode gate failed");
+        capable |= kCapFly;
+        g_hooks |= KILN_RULES_HOOK_FLY;
     } else {
         note("flight (rules.fly)");
     }
-    // building zone (server cursor)
+    // building zone (server cursor; lazily subscribed while KILN_RULES_BUILD_OUTSIDE_BASES is active)
     if (common && feat("rules.zone") && ZoneTap::is_resolved()) {
-        g_subs.zone = ZoneTap::modify(g_owner, &hk_zone, 0, 0, "rules/ZoneFlag");
-        if (g_subs.zone) g_hooks |= KILN_RULES_HOOK_ZONE;
-        else LOGE("hooking the building-zone test failed");
+        capable |= kCapZone;
+        g_hooks |= KILN_RULES_HOOK_ZONE;
     } else {
         note("building zone (rules.zone)");
     }
@@ -1718,60 +2078,36 @@ void install() {
                                                    common && feat("rules.cursor_reported"), late_off);
         if (!late_off.empty()) note(late_off.c_str());
     }
-    // costs: server worlds only (a dedicated server, or a client hosting one)
+    // costs: server worlds only (lazily subscribed while build_cost != 1 or build_refund != 1)
     if (feat("rules.costs") && gf::rules::applyMaterials::is_resolved() && cst("items/tx.operator", &L.tx_operator) &&
         cst("world/programs.table", &L.programs_table) && cst("world/programs.stride", &L.programs_stride) &&
         cst("world/programs.count", &L.programs_count)) {
-        g_subs.apply_after = gf::rules::applyMaterials::after(g_owner, &hk_apply_after, 0, 0, "rules/ApplyMaterials");
-        if (g_subs.apply_after)
-            g_subs.apply_before = gf::rules::applyMaterials::before(g_owner, &hk_apply_before, 0, 0, "rules/ApplyMaterials");
-        if (g_subs.apply_before && g_subs.apply_after) {
-            g_hooks |= KILN_RULES_HOOK_COSTS;
-        } else {
-            g_subs.apply_before.reset();
-            g_subs.apply_after.reset();
-            LOGE("hooking ApplyMaterials failed");
-            note("costs (rules.costs)");
-        }
+        capable |= kCapCosts;
+        g_hooks |= KILN_RULES_HOOK_COSTS;
     } else {
         note("costs (rules.costs)");
     }
     // creative mode's hooks and the inventory payment (free crafting, kept consumables, the storage upgrade, map reveal,
     // craft buttons) are installed at the first world (arm_payments): only then can kiln.flame tell whether Creative Mode
     // runs, which hooks the same functions
-    // mining
+    // mining (lazily subscribed while MINE_ANY or dig_damage != 1)
     if (feat("rules.dig") && gf::rules::terrainDamage::is_resolved() && gf::gameplay::terraformImpact::is_resolved() &&
         cst("gameplay/impact.arg_offset", &L.arg_offset) && cst("gameplay/impact.arg_base", &L.arg_base) &&
         cst("gameplay/impact.arg_stride", &L.arg_stride)) {
-        g_subs.damage_after = gf::rules::terrainDamage::after(g_owner, &hk_damage_after, 0, 0, "rules/TerrainDamage");
-        if (g_subs.damage_after)
-            g_subs.terraform_after = gf::gameplay::terraformImpact::after(g_owner, &hk_terraform_after, kTerraformPriority, 0,
-                                                                          "gameplay/TerraformImpact");
-        if (g_subs.terraform_after)
-            g_subs.terraform_before = gf::gameplay::terraformImpact::before(g_owner, &hk_terraform_before, kTerraformPriority, 0,
-                                                                            "gameplay/TerraformImpact");
-        if (g_subs.damage_after && g_subs.terraform_before && g_subs.terraform_after) {
-            g_hooks |= KILN_RULES_HOOK_DIG;
-        } else {
-            g_subs.terraform_before.reset();
-            g_subs.terraform_after.reset();
-            g_subs.damage_after.reset();
-            LOGE("hooking mining (TerrainDamage / TerraformImpact) failed");
-            note("mining (rules.dig)");
-        }
+        capable |= kCapDig;
+        g_hooks |= KILN_RULES_HOOK_DIG;
     } else {
         note("mining (rules.dig)");
     }
-    // Shroud timer
+    // Shroud timer (lazily subscribed while SHROUD_FREEZE or shroud_floor > 0)
     if (common && feat("rules.shroud") && ShroudTap::is_resolved() && gf::rules::stepDelta::is_resolved() &&
         cst("rules/fog.attr", &L.fog_attr) && cst("rules/fog.actor", &L.fog_actor) && cst("rules/fog.state", &L.fog_state)) {
-        g_subs.shroud = ShroudTap::modify(g_owner, &hk_shroud, 0, 0, "rules/ShroudDrain");
-        if (g_subs.shroud) g_hooks |= KILN_RULES_HOOK_SHROUD;
-        else LOGE("hooking the Shroud timer failed");
+        capable |= kCapShroud;
+        g_hooks |= KILN_RULES_HOOK_SHROUD;
     } else {
         note("Shroud timer (rules.shroud)");
     }
-    // gliding (the step, its gravity, its stamina): all three or none, so the server and the client agree
+    // gliding (the step, its gravity, its stamina; each lazily subscribed while its rule kind is active)
     g_client = static_cast<const KilnClientApi*>(
         g_api->service(KilnStr{KILN_CLIENT_SERVICE, sizeof(KILN_CLIENT_SERVICE) - 1}, KILN_CLIENT_VERSION));
     if (common && feat("rules.glide") && gf::rules::glideStep::is_resolved() && gf::rules::quatRotate::is_resolved() &&
@@ -1794,26 +2130,16 @@ void install() {
             L.input_stick = -1;
             LOGW("gliding: the movement stick is not found on this build: a boosted glider takes its pitch from the camera");
         }
-        g_subs.grav = GlideGravTap::modify(g_owner, &hk_grav, 0, 0, "rules/GlideGravity");
-        g_subs.stam = GlideStamTap::modify(g_owner, &hk_stam, 0, 0, "rules/GlideStamina");
-        g_subs.glide_after = gf::rules::glideStep::after(g_owner, &hk_glide_after, 0, 0, "rules/GlideStep");
-        if (g_subs.glide_after)
-            g_subs.glide_before = gf::rules::glideStep::before(g_owner, &hk_glide_before, 0, 0, "rules/GlideStep");
-        const bool step = static_cast<bool>(g_subs.glide_before) && static_cast<bool>(g_subs.glide_after);
-        if (g_subs.grav && g_subs.stam && step) {
-            g_hooks |= KILN_RULES_HOOK_GLIDE;
-        } else {
-            LOGE("hooking the glider failed (gravity %d, stamina %d, step %d): gliding stays the game's", bool(g_subs.grav),
-                 bool(g_subs.stam), step);
-            g_subs.grav.reset();
-            g_subs.stam.reset();
-            g_subs.glide_before.reset();
-            g_subs.glide_after.reset();
-            note("gliding (hook failed)");
-        }
+        capable |= kCapGlide;
+        g_hooks |= KILN_RULES_HOOK_GLIDE;
     } else {
         note("gliding (rules.glide)");
     }
+    {
+        std::lock_guard lock(g_rule_sync_mu);
+        g_capable_rules = capable;
+    }
+    sync_rule_hooks();
     // glider steering (actor_rotation's pitch step): optional, on its own; without it GLIDE_STEER does nothing and
     // Kiln.Rules denies GlideSteer (the boost then flies as before)
     {
@@ -1907,6 +2233,11 @@ void arm_payments() {
     g_detail = g_detail == "every hook installed" ? "off on this build: " + off : g_detail + ", " + off;
 }
 
+#else
+void sync_rule_hooks() {
+    std::lock_guard lock(g_rule_sync_mu);
+    g_active_rule_kinds.store(recompute_active_rule_kinds(), std::memory_order_release);
+}
 #endif  // !KILN_RULES_HOST_TEST
 
 }  // namespace
@@ -2001,6 +2332,7 @@ int extra_slot(uint32_t entity) {
 bool any_no_glider() { return g_noglider_slots.load(std::memory_order_relaxed) != 0; }
 bool any_fall_speed() { return g_fall_slots.load(std::memory_order_relaxed) != 0; }
 bool any_tool_radius() { return g_tune_slots.load(std::memory_order_relaxed) != 0; }
+void set_local_rules_hook(void (*fn)()) { g_on_local_rules_changed.store(fn, std::memory_order_release); }
 #ifndef KILN_RULES_HOST_TEST
 bool any_altar_rules() { return g_altar_slots.load(std::memory_order_relaxed) != 0; }
 bool cursor_rules(void* cursor_ctx, KilnRulesPlayer* out) { return cursor_rules_of(cursor_ctx, out); }

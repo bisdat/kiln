@@ -432,6 +432,64 @@ int main() {
     const int old_fog = fog_calls;
     call_fog_hook(map, nullptr, 120);
     check(fog_calls == old_fog + 1, "late Creative Mode disables installed map widening and sweeps");
+    {
+        // Lazy fogDiscover subscription: idle mode leaves both fog subscriptions off, radius arms before only,
+        // whole arms after only, and default/reset_map disarms both.
+        c::g_flame = false;
+        flame_on = false;
+        flame_published = false;
+        features_on = ",rules.map_reveal,";
+        c::g_map_mode = KILN_RULES_MAP_DEFAULT;
+        off.clear();
+        const uint32_t h = c::install(&api, 0, off);
+        check((h & KILN_RULES_HOOK_MAP) != 0 && !c::g_subs.fog_before && !c::g_subs.fog_after,
+              "map_reveal installs lazily with neither fog subscription armed while default");
+        check(c::map_reveal(KILN_RULES_MAP_RADIUS, 200.0f) == KILN_OK && c::g_subs.fog_before && !c::g_subs.fog_after,
+              "MAP_RADIUS arms only fog_before");
+        check(c::map_reveal(KILN_RULES_MAP_WHOLE, 0.0f) == KILN_OK && !c::g_subs.fog_before && c::g_subs.fog_after,
+              "MAP_WHOLE arms only fog_after");
+        check(c::map_reveal(KILN_RULES_MAP_DEFAULT, 0.0f) == KILN_OK && !c::g_subs.fog_before && !c::g_subs.fog_after,
+              "MAP_DEFAULT disarms both fog subscriptions");
+        check(c::map_reveal(KILN_RULES_MAP_RADIUS, 200.0f) == KILN_OK && c::g_subs.fog_before,
+              "re-arming MAP_RADIUS subscribes fog_before again");
+        c::reset_map();
+        check(!c::g_subs.fog_before && !c::g_subs.fog_after, "reset_map disarms managed fog subscriptions");
+
+        // Failed sync_fog_subs rolls back to DEFAULT only when no concurrent map_reveal changed g_map_mode.
+        c::g_subs.alt.reset();
+        c::g_subs.remove.reset();
+        g_fake_alt.reset();
+        g_fake_remove.reset();
+        g_fake_fog.reset();
+        g_gf.rebuild();
+        off.clear();
+        check((c::install(&api, 0, off) & KILN_RULES_HOOK_MAP) != 0,
+              "fresh core installs lazy map_reveal before failing subscribe test");
+        g_gf.fail_all = true;
+        check(c::map_reveal(KILN_RULES_MAP_RADIUS, 200.0f) == KILN_ERR_UNAVAILABLE &&
+                  c::g_map_mode.load() == KILN_RULES_MAP_DEFAULT && !c::g_subs.fog_before && !c::g_subs.fog_after,
+              "failed map_reveal subscription rolls mode back to DEFAULT when uncontested");
+        static bool simulated_race = false;
+        simulated_race = false;
+        api.log = [](KilnOwner, int32_t, KilnStr text) {
+            if (!simulated_race && text.ptr &&
+                std::string_view(text.ptr, text.len).find("discover call (before) failed") != std::string_view::npos) {
+                simulated_race = true;
+                kiln_rules_creative::g_map_mode.store(KILN_RULES_MAP_WHOLE, std::memory_order_release);
+            }
+        };
+        g_api = &api;
+        check(c::map_reveal(KILN_RULES_MAP_RADIUS, 200.0f) == KILN_ERR_UNAVAILABLE && simulated_race &&
+                  c::g_map_mode.load() == KILN_RULES_MAP_WHOLE,
+              "failed map_reveal rollback does not clobber a concurrent map_reveal mode change");
+        g_api = nullptr;
+        api.log = nullptr;
+        g_gf.fail_all = false;
+        c::reset_map();
+
+        features_on.clear();
+        c::g_fog_managed = false;
+    }
     struct { uint64_t prefix; uint64_t canary; } short_status{8, 0x12345678};
     check(c::creative_status(reinterpret_cast<KilnRulesCreative*>(&short_status)) == KILN_OK && short_status.canary == 0x12345678,
           "the new creative status fields never overrun an older caller's prefix");

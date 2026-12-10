@@ -184,11 +184,17 @@ int main() {
     check(kiln_rules_view_ranges::install(&api, 1, off) == all_hooks && off.empty() && installed.size() == 4,
           "client installs all four distinct sites");
     check(installed == std::vector<uintptr_t>{0x1000, 0x1100, 0x1200, 0x1300}, "only the four client sites are installed");
+    check(!kiln_rules_view_ranges::g_subs.compass && !kiln_rules_view_ranges::g_subs.nameplate &&
+              !kiln_rules_view_ranges::g_subs.near_dist && !kiln_rules_view_ranges::g_subs.near_extra,
+          "idle local rules park all four view-range subscriptions after install");
     {
         // Also verify full dispatch through GameFunctionsCore write-masking on an installed tap.
         auto r2 = kDefault;
         r2.player_compass_distance = 120.0f;
         store(g_local, &r2);
+        check(kiln_rules_view_ranges::g_subs.compass && !kiln_rules_view_ranges::g_subs.nameplate &&
+                  !kiln_rules_view_ranges::g_subs.near_dist && !kiln_rules_view_ranges::g_subs.near_extra,
+              "setting only compass distance arms only the compass subscription");
         KilnRegisters c;
         std::memset(&c, 0x5a, sizeof c);
         auto expected = c;
@@ -197,7 +203,34 @@ int main() {
         kiln_rules_view_ranges::CompassTap::trigger_for_test(c);
         check(std::memcmp(&expected, &c, sizeof c) == 0,
               "installed tap dispatched via GameFunctionsCore changes only scalar xmm7");
+        r2 = kDefault;
+        r2.player_nameplate_distance = 90.0f;
+        store(g_local, &r2);
+        check(!kiln_rules_view_ranges::g_subs.compass && kiln_rules_view_ranges::g_subs.nameplate &&
+                  !kiln_rules_view_ranges::g_subs.near_dist && !kiln_rules_view_ranges::g_subs.near_extra,
+              "switching to nameplate distance disarms compass and arms only nameplate");
+        r2 = kDefault;
+        r2.player_near_distance = 80.0f;
+        store(g_local, &r2);
+        check(!kiln_rules_view_ranges::g_subs.compass && !kiln_rules_view_ranges::g_subs.nameplate &&
+                  kiln_rules_view_ranges::g_subs.near_dist && kiln_rules_view_ranges::g_subs.near_extra,
+              "switching to near distance arms both near subscriptions only");
         store(g_local, nullptr);
+        check(!kiln_rules_view_ranges::g_subs.compass && !kiln_rules_view_ranges::g_subs.nameplate &&
+                  !kiln_rules_view_ranges::g_subs.near_dist && !kiln_rules_view_ranges::g_subs.near_extra,
+              "clearing local rules unsubscribes all view-range hooks again");
+        g_gf.rebuild();
+        g_gf.fail_target = 0x1000;
+        logs.clear();
+        r2 = kDefault;
+        r2.player_compass_distance = 120.0f;
+        store(g_local, &r2);
+        check(!kiln_rules_view_ranges::g_subs.compass && logs.size() == 1 &&
+                  logs[0].find("rules/client.PlayerCompassDistance") != std::string::npos,
+              "re-arm failure in sync logs a diagnostic naming the site");
+        g_gf.fail_target = 0;
+        store(g_local, nullptr);
+        logs.clear();
     }
     side = KILN_SIDE_SERVER;
     installed.clear();

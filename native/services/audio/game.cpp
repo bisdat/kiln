@@ -43,6 +43,16 @@ struct HaveFns {
     bool lore_push = false;
 } F;
 
+std::atomic<KilnHandle> g_probe_sub{0};
+bool g_probe_keep = false;
+
+void unsub_probe() {
+    const KilnHandle h = g_probe_sub.exchange(0, std::memory_order_acq_rel);
+    if (h) {
+        if (const auto* a = gf::bound(); a && a->unsubscribe) a->unsubscribe(h);
+    }
+}
+
 struct BoolGuard {
     bool& flag;
     bool prev;
@@ -64,56 +74,42 @@ thread_local VoOuter t_vo_outer{};
 bool cst(const char* n, int64_t* out) { return g_api->constant(KilnStr{n, std::strlen(n)}, out) == KILN_OK; }
 bool feat(const char* n) { return g_api->feature(KilnStr{n, std::strlen(n)}); }
 
-// ---- SEH helpers (no C++ objects with destructors in these frames) ----
+// ---- guarded game calls & SEH helpers (no C++ objects with destructors in __try frames) ----
 bool seh_start(void* sys, uint32_t scene, const uint8_t* guid, const PlayParams* p, uint32_t* out) {
+    // Past Kiln's probe (priority 0) and every link outside it, as the old probe link's continuation: Kiln's own
+    // sounds are not counted as the game's, and another mod's SoundStart hook sees the game's calls only.
+    auto r = gf::audio::soundStart::call_downstream(g_owner, 0, sys, 0, scene, const_cast<uint8_t*>(guid),
+                                                    const_cast<PlayParams*>(p));
     __try {
-        // Past Kiln's probe (priority 0) and every link outside it, as the old probe link's continuation: Kiln's own
-        // sounds are not counted as the game's, and another mod's SoundStart hook sees the game's calls only.
-        auto r = gf::audio::soundStart::call_downstream(g_owner, 0, sys, 0, scene, const_cast<uint8_t*>(guid),
-                                                        const_cast<PlayParams*>(p));
         *out = r.ok() ? r.value : 0;
         return r.ok();
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        *out = 0;
         return false;
     }
 }
 bool seh_stop(void* sys, uint32_t inst, int64_t fade) {
-    __try {
-        return gf::audio::soundStop::call(g_owner, sys, inst, fade).ok();
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return gf::audio::soundStop::call(g_owner, sys, inst, fade).ok();
 }
 bool seh_volume(void* sys, uint32_t inst, float v, int64_t fade) {
-    __try {
-        return gf::audio::soundSetVolume::call(g_owner, sys, inst, v, fade).ok();
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return gf::audio::soundSetVolume::call(g_owner, sys, inst, v, fade).ok();
 }
 bool seh_position(void* sys, uint32_t inst, const int64_t* pos) {
-    __try {
-        return gf::audio::soundSetPosition::call(g_owner, sys, inst, const_cast<int64_t*>(pos)).ok();
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return gf::audio::soundSetPosition::call(g_owner, sys, inst, const_cast<int64_t*>(pos)).ok();
 }
 bool seh_playing(void* sys, uint32_t inst, bool* out) {
+    auto r = gf::audio::soundIsPlaying::call(g_owner, sys, inst);
     __try {
-        auto r = gf::audio::soundIsPlaying::call(g_owner, sys, inst);
         *out = r.ok() && r.value;
         return r.ok();
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        *out = false;
         return false;
     }
 }
 bool seh_transform(uintptr_t world, uint32_t e, int64_t out[3]) {
+    auto r = gf::world::getEntityTransform::call(g_owner, reinterpret_cast<void*>(world), e);
+    const auto* t = r.ok() ? static_cast<const int64_t*>(r.value) : nullptr;
+    if (!t) return false;
     __try {
-        auto r = gf::world::getEntityTransform::call(g_owner, reinterpret_cast<void*>(world), e);
-        const auto* t = r.ok() ? static_cast<const int64_t*>(r.value) : nullptr;
-        if (!t) return false;
         out[0] = t[0];
         out[1] = t[1];
         out[2] = t[2];
@@ -123,30 +119,18 @@ bool seh_transform(uintptr_t world, uint32_t e, int64_t out[3]) {
     }
 }
 bool seh_vo_request(uintptr_t mgr, const uint8_t* guid, uint32_t speaker) {
-    __try {
-        return gf::audio::voiceoverRequest::call(g_owner, reinterpret_cast<void*>(mgr), const_cast<uint8_t*>(guid),
-                                                 speaker, 0)
-            .ok();
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return gf::audio::voiceoverRequest::call(g_owner, reinterpret_cast<void*>(mgr), const_cast<uint8_t*>(guid),
+                                             speaker, 0)
+        .ok();
 }
 bool seh_vo_position(uintptr_t mgr, const int64_t* pos) {
-    __try {
-        return gf::audio::voiceoverSetPosition::call(g_owner, reinterpret_cast<void*>(mgr), const_cast<int64_t*>(pos))
-            .ok();
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return gf::audio::voiceoverSetPosition::call(g_owner, reinterpret_cast<void*>(mgr), const_cast<int64_t*>(pos))
+        .ok();
 }
 bool seh_lore(uintptr_t mgr, const uint8_t* guid, uint32_t name, uint32_t desc) {
-    __try {
-        return gf::audio::voiceoverLorePush::call(g_owner, reinterpret_cast<void*>(mgr), const_cast<uint8_t*>(guid),
-                                                  name, desc, 0)
-            .ok();
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    return gf::audio::voiceoverLorePush::call(g_owner, reinterpret_cast<void*>(mgr), const_cast<uint8_t*>(guid),
+                                              name, desc, 0)
+        .ok();
 }
 bool seh_read(uintptr_t a, void* out, size_t n) {
     __try {
@@ -166,6 +150,7 @@ void on_scenes_init_after(const gf::audio::soundScenesInit::AfterEvent& ev) {
         return;
     }
     g_sys.store(reinterpret_cast<uintptr_t>(ev.soundSystem), std::memory_order_release);
+    if (ev.soundSystem && !g_probe_keep) unsub_probe();
     for (int i = 0; i < KILN_AUDIO_SCENES; ++i) {
         g_scenes[i].store(t[i], std::memory_order_relaxed);
         g_listeners[i].store(t[KILN_AUDIO_SCENES + i], std::memory_order_relaxed);
@@ -179,8 +164,10 @@ void on_sound_start_before(gf::audio::soundStart::BeforeEvent& ev) {
     if (t_kiln_sound_start) return;  // Kiln's own calls are not counted as the game's
     const DWORD tid = GetCurrentThreadId();
     g_probe_calls.fetch_add(1, std::memory_order_relaxed);
-    uint64_t zero = 0;
-    g_probe_first_ms.compare_exchange_strong(zero, now_ms(), std::memory_order_relaxed);
+    if (g_probe_first_ms.load(std::memory_order_relaxed) == 0) {
+        uint64_t zero = 0;
+        g_probe_first_ms.compare_exchange_strong(zero, now_ms(), std::memory_order_relaxed);
+    }
     const uint32_t main = g_main_thread.load(std::memory_order_relaxed);
     if (main && tid != main) g_probe_off_main.fetch_add(1, std::memory_order_relaxed);
     for (auto& slot : g_probe_threads) {
@@ -207,6 +194,7 @@ void on_sound_start_before(gf::audio::soundStart::BeforeEvent& ev) {
             KA_W("audio: sound system 0x%llx learned from a SoundStart call (the boot hook did not run)",
                  static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(ev.soundSystem)));
     }
+    if (!g_probe_keep && g_sys.load(std::memory_order_acquire) != 0) unsub_probe();
 }
 
 void on_vo_update_before(gf::audio::voiceoverUpdate::BeforeEvent& ev) {
@@ -257,11 +245,13 @@ bool game_init() {
     H.play = true;
 
     const char* probe_env = std::getenv("KILN_AUDIO_PROBE");
-    if (!(probe_env && probe_env[0] == '0')) {
+    g_probe_keep = probe_env && std::strcmp(probe_env, "1") == 0;
+    if (!(probe_env && probe_env[0] == '0') && (g_probe_keep || g_sys.load(std::memory_order_acquire) == 0)) {
         auto probe_sub = gf::audio::soundStart::before(g_owner, &on_sound_start_before, 0, 0, "audio/SoundStart");
         if (probe_sub) {
-            probe_sub.detach();
+            g_probe_sub.store(probe_sub.release(), std::memory_order_release);
             H.probe = true;
+            if (!g_probe_keep && g_sys.load(std::memory_order_acquire) != 0) unsub_probe();
         } else {
             KA_W("audio: SoundStart probe not installed (the game's thread statistics stay empty)");
         }
