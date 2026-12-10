@@ -47,9 +47,34 @@ pub fn new_token() -> Result<String, Error> {
     Ok(format!("kiln-mcp-{}", kiln_manage::hash::hex(&kiln_manage::util::random_bytes::<32>()?)))
 }
 
-/// The file's endpoint; None when there is none (or it is not one: a file someone changed by hand is not trusted).
+/// The file's endpoint; None when there is none, or it is not one this launcher wrote: a file someone changed by hand,
+/// a token that is not a plain `kiln-mcp-<hex>` word (it goes into an HTTP header), or a file that is not the user's
+/// alone ([`private`]). A launcher start then makes a new token, and `--mcp` sends none.
 pub fn read(path: &Path) -> Option<Endpoint> {
-    kiln_manage::util::read_json::<Endpoint>(path).ok().flatten().filter(|e| e.format == 1 && e.port != 0 && e.token.len() >= 32)
+    if !private(path) {
+        return None;
+    }
+    kiln_manage::util::read_json::<Endpoint>(path).ok().flatten().filter(|e| {
+        e.format == 1 && e.port != 0 && (32..=256).contains(&e.token.len()) && e.token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
+}
+
+/// The endpoint file is a regular file (not a link), and on Unix this user's, which no one else may read or write: a
+/// file another user of the computer put into a data folder they can write into (a shared drive) is never trusted, its
+/// token never taken nor sent. On Windows the access list [`write`] set is not read back (a link is still refused).
+pub fn private(path: &Path) -> bool {
+    let Ok(m) = std::fs::symlink_metadata(path) else { return false };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: getuid cannot fail.
+        let me = unsafe { libc::getuid() };
+        m.is_file() && m.uid() == me && m.mode() & 0o077 == 0
+    }
+    #[cfg(not(unix))]
+    {
+        m.is_file()
+    }
 }
 
 /// Writes it, readable by the user alone.

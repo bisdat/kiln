@@ -4,6 +4,10 @@
 //! message, so a Rotate or a launcher restart needs nothing from the client), and each message of the answer (a JSON body,
 //! or an SSE stream's events) goes to stdout as one line. While the launcher is closed or the switch is off, every request
 //! gets a JSON-RPC error that says so. stdout is the protocol's; anything else goes to stderr.
+//!
+//! The token is sent only to the port of a launcher that runs: the file names the process that wrote it, and a file
+//! whose launcher has ended (it stays for the next start) is answered as "not running" without a connection; a file that
+//! is not the user's alone is never read (mcp/endpoint.rs `read`).
 
 use super::endpoint::{self, Endpoint};
 use serde_json::{Value, json};
@@ -78,6 +82,12 @@ pub fn relay(file: &Path, line: &str, proto: &Mutex<Option<String>>) -> Vec<Stri
     let mut retried = false;
     loop {
         let Some(ep) = endpoint::read(file) else { return fail(NOT_RUNNING) };
+        // the token goes only to the launcher that wrote the file, while it runs: the file stays when the launcher quits
+        // (the next start takes the same port and token), and whatever listens on that port meanwhile (another user's
+        // program on a shared PC) must not get the token from an assistant that starts before the launcher
+        if !kiln_manage::proc::alive(ep.pid) {
+            return fail(NOT_RUNNING);
+        }
         let version = proto.lock().unwrap_or_else(|e| e.into_inner()).clone();
         match post(&ep, line.as_bytes(), version.as_deref()) {
             Ok(Reply::Messages(msgs)) => {
