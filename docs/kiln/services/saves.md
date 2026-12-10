@@ -548,9 +548,14 @@ public sealed class Swords : Mod   // kiln.mod.json: "side": "both"
   updates a second, after 17 years).
 - **The client's copies** are read-only. `SyncedItem.Entity` is the item entity's id **on the server**, `Holder` the
   holder's, `FlatSlot` the slot as Kiln.Items numbers it there (0 to 255: backpack and action bar, 8 per page; 256 and
-  up: worn gear and the other links), `Item` the item type, `Own` whether this game's player holds it. Whether the
-  game's client uses the same id for the item entity is not proven (the design's open point O3: a crash dump showed
-  equal ids), so find "the item in my slot" by `Own` and `FlatSlot`, not by an entity id read on the client.
+  up: worn gear and the other links), `Item` the item type, `Own` whether this game's player holds it. That the game's
+  client uses the same id for the item entity is proven for the items of the local player and of the open container (a
+  storage chest, the chest-style transfer screen, a factory station) and for nothing else: a joined client keeps every
+  replicated id (`docs/re/network.md`, GitHub issue 121). For those items Kiln's UI gives the id as
+  `VisibleSlot.ServerEntity` and, in a tooltip or item detail view, `UiItemView.ServerEntity`
+  (`InstanceData.Synced(item.ServerEntity)`). For anything else (another player's gear, a vendor, loot, an item the UI did
+  not draw) the design's open point O3 stays (a crash dump showed equal ids): find "the item in my slot" by `Own` and
+  `FlatSlot`, never by an entity id read on the client and compared by number.
 - **In a hosted game** the host's own game is a connection like any other: its copies arrive over the game's
   transport, and `InstanceDataSyncedEvent` is posted on the server thread (the tick thread there) a step later.
 - **`Persist.Session` keys sync too**; they are still never saved.

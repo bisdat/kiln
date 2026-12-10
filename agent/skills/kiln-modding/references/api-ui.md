@@ -273,7 +273,11 @@ Ui.Tooltip.AddValues(myItem, (in UiValueContext c, in UiItemView v) => UiTooltip
   this client only). Since 0.2.0-dev.32.30, compact hover popups also draw `TooltipPlace.AfterStats` lines before
   `TooltipPlace.End` lines (same order as the full item detail panel). Lines also list in Kiln's Item details window, which is
   the fallback where the game's view cannot take them. 16 lines per view for all providers. Rows `ui.values.tooltip_lines`,
-  `ui.tooltip.lines`, `ui.tooltip.values`.
+  `ui.tooltip.lines`, `ui.tooltip.values`. Which item a provider is shown: `UiItemView.ServerEntity` (flag 2) is the server's
+  id of an item in the local player's or the open container's inventory that the last UI frame drew (read its synced values
+  with `InstanceData.Synced(v.ServerEntity)`); it is `EntityId.None` for another holder's item, a plain stack and a synthetic
+  detail (flag 16, a recipe), and slot, held and HUD values never have it: a provider needing the instance passes then. It
+  needs the `ui.slots.inspect` row, which a detail-view provider brings in.
 - **`Ui.Values.ItemDetail(entity | item, level?, rarity?)`** (30.5, row `ui.item_detail`) reads the text and numbers the game
   built for an item panel the player **has inspected**: `UiItemDetailResult` (`Ok`, `Reason`, `Snapshot` with `Lines`). It
   computes nothing: an uninspected item answers `Ok = false`. Any thread; presentation data, never gameplay authority.

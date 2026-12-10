@@ -472,10 +472,20 @@ slot's 16 state bytes (byte 0 is only a candidate hover flag until `05a-c5`), an
 serial of it. Pixel rectangles stay null until `05a-c5` verified the mapping. A slot rectangle is never inventory
 authority: a server decides what a slot key may do.
 
-**Identity.** `UiItemView.ClientEntity` is the stack's client-world entity; `ServerEntity` is always `EntityId.None` in
-this version: Kiln does not prove that a client entity is the server's, and a client-local id must never be matched to
-server data by its number. A synthetic detail (the game builds one for an item id alone, e.g. a recipe) has flag 16 and
-no slot, count or entity: a provider for one item's instance passes there.
+**Identity.** `UiItemView.ClientEntity` is the stack's client-world entity. `ServerEntity` (flag 2) is that same id, proven
+to be the server's, for the **detail view** of an item: what a `Ui.Tooltip.AddLines` / `AddValues` or `Ui.Values.TooltipLines`
+provider, a detail-bar provider and Kiln's Item details window are given. It is set when the item sits in a slot of the
+**local player** or of the **open container** (a storage chest, the chest-style transfer screen, a factory station) and the
+UI frame completed just before the detail was built drew it there: the same proof as `VisibleSlot.ServerEntity` (a joined
+client keeps every replicated id, see [Inventory](modding/inventory.md)), looked up by the item's entity, id and page in that
+frame's slot table. A provider reads the item's synced values with `InstanceData.Synced(item.ServerEntity)` and passes
+when `ServerEntity.IsNone`: never guess an instance by its `ItemId` or compare a client id by number. It stays
+`EntityId.None` (flag 2 off, the client entity still there) for: any other holder's item (another player's gear, a vendor's
+or loot screen's stock); an item the last completed frame did not draw (the first frame of a new screen, an item hovered on
+a screen that draws no slots); a plain stack (no entity, flag 1 off); a synthetic detail (the game builds one for an item id
+alone, e.g. a recipe: flag 16, no slot, count or entity); and for slot, held and HUD values, which are not detail views.
+Registering a detail-view provider also brings in the slot capture (the `ui.slots.inspect` row): with that row off, or its
+game hooks not installable on this build, `ServerEntity` stays `EntityId.None` and the provider works as before.
 
 Limits: 128 registrations per mod (values, lines, slots and change subscriptions together; one more comes back with
 `Ok` false), 16 tooltip lines per detail view (all providers together). Bad arguments throw `ArgumentException`, a row
