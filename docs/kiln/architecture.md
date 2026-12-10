@@ -107,7 +107,9 @@ most **time in hook handlers (mods' and Kiln's code), not the game's own functio
 `"slowHooks":[{"hook":"SomeGameFunction","handlerMs":12.300,"calls":4012,"mods":[{"id":"some-mod","ms":12.300}]}]`.
 `hook` is the sigdb symbol or installed hook name; `handlerMs` sums the target's handlers, `calls` counts their
 invocations, and `mods` splits that time by owning mod id (Kiln services are owners too). Structured/v1, typed and
-mid handlers are measured; raw hooks are not. Explicit calls to the continuation/original and nested handler time
+mid handlers are measured; raw hooks are not. A function hooked through kiln.gate.functions has one link owned by
+`kiln`; since 0.2.0-dev.32.36 each of its subscribers (a Kiln service or a mod) is measured on its own, under its owner
+id, and `kiln` keeps only the dispatch around them. Explicit calls to the continuation/original and nested handler time
 are excluded, so a chain's links do not count one another's handler time twice. Each world snapshots the global
 counters at its step's start; `slowHooks` is resolved only when a step both exceeds 25 ms and beats the minute's
 current worst step, so sustained heavy minutes do not lock or sort on every step. Concurrent handlers on worker or

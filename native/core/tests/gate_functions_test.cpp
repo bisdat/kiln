@@ -2545,6 +2545,107 @@ void test_cancel_reach_and_unwinding() {
 }
 
 // ---- Test 17: on_disabled (grouped fault switch-off), never on unsubscribe/revoke, 48-byte descriptors -------------
+// ---- Z item 5: each subscription's handler time goes to its own account, not to the owner-0 link -------------------
+namespace timing_case {
+struct Account {
+    KilnHandle link = 0;
+    std::string owner, label;
+    int timed = 0;  // timed_invoke_* calls that carried this account
+};
+std::mutex mu;
+std::vector<std::unique_ptr<Account>> accounts;
+int untimed = 0;  // guarded_invoke_* calls (no account)
+}  // namespace timing_case
+
+void test_subscriber_timing_accounts() {
+    using namespace timing_case;
+    static const TapDesc kTimTaps[] = {
+        {"timTap", "tim/Tap", "", KILN_GF_TAP_OBSERVE, false, KILN_GF_REG_RAX, 0ull},
+    };
+    static const FuncDesc kTimFuncs[] = {
+        {"test.timFn", "Tim Fn", "tim/Fn", "", 0x00990080u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,
+         KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER, 1u, 0u,
+         KILN_SIG_U64, 8u, false, kTimTaps, 1u},
+    };
+    MockHost host;
+    host.symbols["tim/Fn"] = host.image_base + 0xE8000;
+    host.symbols["tim/Tap"] = host.image_base + 0xE8040;
+    host.owner_names[5] = "kiln.five";
+    host.owner_names[6] = "some.mod";
+    GameFunctionsEnv env = host.make_env(true);
+    env.subscriber_account = [](void*, KilnHandle link, std::string_view owner, std::string_view label) -> void* {
+        std::lock_guard l(mu);
+        for (auto& a : accounts)
+            if (a->link == link && a->owner == owner) return a.get();
+        accounts.push_back(std::make_unique<Account>(Account{link, std::string(owner), std::string(label)}));
+        return accounts.back().get();
+    };
+    env.timed_invoke_sub = [](void*, void* account, KilnGameFuncFn fn, KilnGameFuncCall* call, void* user,
+                              volatile const bool*) -> bool {
+        ++static_cast<Account*>(account)->timed;
+        fn(call, user);
+        return true;
+    };
+    env.timed_invoke_tap = [](void*, void* account, KilnGameTapFn fn, KilnRegisters* regs, uintptr_t caller,
+                              void* user) -> bool {
+        ++static_cast<Account*>(account)->timed;
+        fn(regs, caller, user);
+        return true;
+    };
+    env.guarded_invoke_sub = [](void*, KilnGameFuncFn fn, KilnGameFuncCall* call, void* user, volatile const bool*) {
+        ++untimed;
+        fn(call, user);
+        return true;
+    };
+    GameFunctionsCore core(env, kTimFuncs, 1);
+    const KilnGateFunctionsApi* api = core.table();
+    if (!api) return;
+    int runs = 0;
+    auto sub = [&](KilnOwner owner, uint32_t phase) {
+        KilnGameFuncSubDesc d{};
+        d.size = sizeof(d);
+        d.func_id = 0x00990080u;
+        d.phase = phase;
+        KilnHandle h = 0;
+        check(api->subscribe(owner, &d, [](KilnGameFuncCall*, void* u) { ++*static_cast<int*>(u); }, &runs, &h) ==
+                  KILN_OK,
+              "timing: subscribe");
+    };
+    sub(5, KILN_GF_PHASE_BEFORE);
+    sub(5, KILN_GF_PHASE_AFTER);
+    sub(6, KILN_GF_PHASE_BEFORE);
+    KilnGameFuncTapDesc td{};
+    td.size = sizeof(td);
+    td.func_id = 0x00990080u;
+    td.tap_index = 0;
+    td.mode = KILN_GF_TAP_OBSERVE;
+    KilnHandle ht = 0;
+    check(api->subscribe_tap(5, &td, [](KilnRegisters*, uintptr_t, void* u) { ++*static_cast<int*>(u); }, &runs, &ht) ==
+              KILN_OK,
+          "timing: subscribe tap");
+    KilnCallFrame f{};
+    check(api->invoke_hook_for_test(0x00990080u, &f, 0) == KILN_OK, "timing: invoke");
+    KilnRegisters regs{};
+    check(api->trigger_tap_for_test(0x00990080u, 0, &regs, 0) == KILN_OK, "timing: tap");
+    check(runs == 4, "timing: every subscriber ran");
+    std::lock_guard l(mu);
+    check(accounts.size() == 3, "timing: one account per (physical link, owner): kiln.five's entry pair shares one");
+    const Account* five = nullptr;
+    const Account* mod = nullptr;
+    const Account* tap = nullptr;
+    for (auto& a : accounts) {
+        if (a->owner == "kiln.five" && a->label == "test.timFn") five = a.get();
+        if (a->owner == "some.mod") mod = a.get();
+        if (a->owner == "kiln.five" && a->label == "test.timFn#timTap") tap = a.get();
+    }
+    check(five && mod && tap, "timing: accounts named by owner and function (tap: function#tap)");
+    check(five && five->timed == 2 && mod && mod->timed == 1 && tap && tap->timed == 1,
+          "timing: each subscriber call is timed on its own owner's account");
+    check(five && tap && five->link != 0 && tap->link != 0 && five->link != tap->link,
+          "timing: accounts sit on the entry link and the tap link");
+    check(untimed == 0, "timing: no subscriber call went untimed");
+}
+
 void test_on_disabled() {
     static const TapDesc kDisTaps[] = {
         {"disTap", "dis/Tap", "", KILN_GF_TAP_OBSERVE, false, KILN_GF_REG_RAX, 0ull},
@@ -3107,6 +3208,7 @@ int main() {
     test_state_and_tap_state();
     test_continuation_caller_and_patch_len();
     test_generated_on_disabled();
+    test_subscriber_timing_accounts();
 
     const int passed = g_pass.load();
     const int failed = g_fail.load();

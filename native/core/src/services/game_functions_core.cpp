@@ -178,6 +178,7 @@ struct SubRecord {
     void* user = nullptr;
     KilnGameFuncDestroyFn destroy_user = nullptr;
     KilnGameFuncDisabledFn on_disabled = nullptr;  // called by disable_faulted only
+    void* account = nullptr;  // env.subscriber_account: this subscription's handler time (null: on the link)
     std::atomic<bool> active{true};
     std::atomic<bool> faulted{false};
 
@@ -198,6 +199,7 @@ struct TapSubRecord {
     void* user = nullptr;
     KilnGameFuncDestroyFn destroy_user = nullptr;
     KilnGameFuncDisabledFn on_disabled = nullptr;  // called by disable_faulted only
+    void* account = nullptr;  // env.subscriber_account: this subscription's handler time (null: on the link)
     std::atomic<bool> active{true};
     std::atomic<bool> faulted{false};
 
@@ -906,13 +908,15 @@ struct GameFunctionsCore::Impl {
     }
 
     bool invoke_sub(KilnGameFuncFn fn, KilnGameFuncCall* call, void* user,
-                    volatile const bool* in_original = nullptr) const {
+                    volatile const bool* in_original = nullptr, void* account = nullptr) const {
+        if (account && env.timed_invoke_sub) return env.timed_invoke_sub(env.ctx, account, fn, call, user, in_original);
         if (env.guarded_invoke_sub) return env.guarded_invoke_sub(env.ctx, fn, call, user, in_original);
         fn(call, user);
         return true;
     }
 
-    bool invoke_tap(KilnGameTapFn fn, KilnRegisters* regs, uintptr_t caller, void* user) const {
+    bool invoke_tap(KilnGameTapFn fn, KilnRegisters* regs, uintptr_t caller, void* user, void* account = nullptr) const {
+        if (account && env.timed_invoke_tap) return env.timed_invoke_tap(env.ctx, account, fn, regs, caller, user);
         if (env.guarded_invoke_tap) return env.guarded_invoke_tap(env.ctx, fn, regs, caller, user);
         fn(regs, caller, user);
         return true;
@@ -1270,8 +1274,13 @@ KilnResult GameFunctionsCore::subscribe(KilnOwner owner, const KilnGameFuncSubDe
             fs.patch_len = plen;
         }
 
+        void* const account = impl_->env.subscriber_account
+                                  ? impl_->env.subscriber_account(impl_->env.ctx, fs.hook_handle.load(std::memory_order_acquire),
+                                                                  owner_label, fs.id)
+                                  : nullptr;
         // Build subscriber record; assign destroy_user only at final commit so errors never invoke destroy_user.
         auto rec = std::make_shared<SubRecord>();
+        rec->account = account;
         rec->owner = owner;
         rec->phase = desc->phase;
         rec->priority = desc->priority;
@@ -1376,7 +1385,13 @@ KilnResult GameFunctionsCore::subscribe_tap(KilnOwner owner, const KilnGameFuncT
             tap.patch_len = plen;
         }
 
+        void* const account =
+            impl_->env.subscriber_account
+                ? impl_->env.subscriber_account(impl_->env.ctx, tap.hook_handle.load(std::memory_order_acquire), owner_label,
+                                                fs.id + "#" + tap.name)
+                : nullptr;
         auto rec = std::make_shared<TapSubRecord>();
+        rec->account = account;
         rec->owner = owner;
         rec->mode = desc->mode;
         rec->priority = desc->priority;
@@ -1725,7 +1740,7 @@ KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnC
         call.reserved = nullptr;
         const uint32_t prev_flags = call.flags;
         const KilnCallFrame saved_frame = *frame;
-        if (!invoke_sub(sub->fn, &call, sub->user)) {
+        if (!invoke_sub(sub->fn, &call, sub->user, nullptr, sub->account)) {
             call.flags = prev_flags;
             std::memcpy(frame->gpr, saved_frame.gpr, sizeof(frame->gpr));
             std::memcpy(frame->xmm, saved_frame.xmm, sizeof(frame->xmm));
@@ -1781,7 +1796,7 @@ KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnC
             std::memcpy(saved_xmm0r, frame->xmm0r, sizeof(saved_xmm0r));
             bool ok = false;
             try {
-                ok = invoke_sub(sub->fn, &call, sub->user);
+                ok = invoke_sub(sub->fn, &call, sub->user, nullptr, sub->account);
             } catch (...) {
                 ok = false;
             }
@@ -1845,7 +1860,7 @@ KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnC
                 {
                     OrigScope scope(orig_ctx);
                     call.reserved = &orig_ctx;
-                    ok = invoke_sub(winner->fn, &call, winner->user, &orig_ctx.in_original);
+                    ok = invoke_sub(winner->fn, &call, winner->user, &orig_ctx.in_original, winner->account);
                     call.reserved = nullptr;
                 }
                 if (!ok) {
@@ -1900,7 +1915,7 @@ KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnC
             obs_call.frame = &snap;
             obs_call.handle = sub->handle;
             obs_call.reserved = nullptr;
-            if (!invoke_sub(sub->fn, &obs_call, sub->user)) {
+            if (!invoke_sub(sub->fn, &obs_call, sub->user, nullptr, sub->account)) {
                 sub->faulted.store(true, std::memory_order_release);
                 sub->active.store(false, std::memory_order_release);
                 fs.fault_count.fetch_add(1, std::memory_order_relaxed);
@@ -1933,7 +1948,7 @@ void GameFunctionsCore::dispatch_tap(uint32_t func_idx, uint32_t tap_idx, KilnRe
         if (!sub->active.load(std::memory_order_acquire)) continue;
         if (sub->mode == KILN_GF_TAP_OBSERVE) {
             KilnRegisters snap = *regs;
-            if (!impl_->invoke_tap(sub->fn, &snap, caller, sub->user)) {
+            if (!impl_->invoke_tap(sub->fn, &snap, caller, sub->user, sub->account)) {
                 sub->faulted.store(true, std::memory_order_release);
                 sub->active.store(false, std::memory_order_release);
                 tap.fault_count.fetch_add(1, std::memory_order_relaxed);
@@ -1941,7 +1956,7 @@ void GameFunctionsCore::dispatch_tap(uint32_t func_idx, uint32_t tap_idx, KilnRe
             }
         } else {
             KilnRegisters work = *regs;
-            if (!impl_->invoke_tap(sub->fn, &work, caller, sub->user)) {
+            if (!impl_->invoke_tap(sub->fn, &work, caller, sub->user, sub->account)) {
                 sub->faulted.store(true, std::memory_order_release);
                 sub->active.store(false, std::memory_order_release);
                 tap.fault_count.fetch_add(1, std::memory_order_relaxed);

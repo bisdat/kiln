@@ -38,6 +38,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <new>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -140,6 +141,7 @@ struct Target {
     std::vector<Link*> order;                // the live links in chain order (what the map, stats and lookups walk)
     std::vector<Link*> dead;                 // revoked links: never freed, their cells still forward (rebuild only)
     std::map<KilnOwner, std::unique_ptr<HandlerAccount>> handler_accounts;
+    std::map<std::string, std::unique_ptr<HandlerAccount>> subscriber_accounts;  // gameFunctions subscribers, by owner name
     std::string label_cache;
     std::string symbol;                      // sigdb name of addr, cached (refreshed when symbol_gen changes)
     uint64_t symbol_gen = ~uint64_t{0};
@@ -1531,6 +1533,36 @@ bool ready() { return S().ready; }
 void set_entry_check(EntryCheck check) { g_entry_check.store(check, std::memory_order_release); }
 void set_site_check(EntryCheck check) { g_site_check.store(check, std::memory_order_release); }
 const std::string& entry_refusal() { return entry_refusal_text(); }
+
+timing::Counter* subscriber_account(KilnHandle link, std::string_view owner_name, std::string_view label) {
+    State& s = S();
+    Link* l = lookup(link);
+    if (!l || owner_name.empty()) return nullptr;
+    std::lock_guard lock(s.mutex);
+    if (l->h() != link || !l->target) return nullptr;
+    Target* t = l->target;
+    const std::string key(owner_name);
+    if (const auto it = t->subscriber_accounts.find(key); it != t->subscriber_accounts.end()) return &it->second->counter;
+    const size_t n = s.timing_count.load(std::memory_order_relaxed);
+    if (n >= kMaxLinks) return nullptr;  // shares the links' table: full, the subscriber's time stays with the link
+    auto next = std::make_unique<HandlerAccount>();
+    next->target = t;
+    next->mod = key;
+    next->hook = std::string(label);
+    timing::Counter* const c = &next->counter;
+    t->subscriber_accounts.emplace(key, std::move(next));
+    s.timing_accounts[n] = t->subscriber_accounts[key].get();
+    s.timing_count.store(n + 1, std::memory_order_release);
+    return c;
+}
+
+static_assert(sizeof(HandlerTimer) <= sizeof(SubscriberTimer::Storage) && alignof(HandlerTimer) <= alignof(SubscriberTimer::Storage));
+SubscriberTimer::SubscriberTimer(timing::Counter* c) {
+    if (c) scope_ = new (&storage_) HandlerTimer(*c);
+}
+SubscriberTimer::~SubscriberTimer() {
+    if (scope_) static_cast<HandlerTimer*>(scope_)->~HandlerTimer();
+}
 
 void timing_snapshot(timing::Snapshot& out) {
     State& s = S();

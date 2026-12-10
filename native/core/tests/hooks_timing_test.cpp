@@ -310,6 +310,15 @@ int main(int argc, char** argv) {
     check(collector.find("symbol.empty() ? a.hook : symbol, a.mod") != std::string::npos &&
           chain.find("t->handler_accounts[owner]") != std::string::npos,
           "target/owner accounts share link time and retain installed names after revocation");
+    // gameFunctions subscribers (Z item 5): their own accounts in the same table, timed by a nested handler scope.
+    const auto sub_account = body(chain, "timing::Counter* subscriber_account(");
+    check(sub_account.find("t->subscriber_accounts") != std::string::npos &&
+              sub_account.find("s.timing_accounts[n]") != std::string::npos &&
+              sub_account.find("s.timing_count.store(n + 1, std::memory_order_release)") != std::string::npos &&
+              sub_account.find("next->mod = key") != std::string::npos,
+          "a gameFunctions subscriber's account is published in the links' table under its owner's name");
+    check(chain.find("new (&storage_) HandlerTimer(*c)") != std::string::npos,
+          "SubscriberTimer is a handler scope: nested under the link's, paused by call_original's continuation");
     const auto win_collector = body(chain, "timing::WindowHooks window_handlers(");
     check(win_collector.find("timing_snapshot(end)") < win_collector.find("std::lock_guard lock") &&
               win_collector.find("before = std::move(end)") != std::string::npos,

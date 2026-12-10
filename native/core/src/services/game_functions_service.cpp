@@ -225,6 +225,23 @@ bool env_guarded_invoke_tap(void*, KilnGameTapFn fn, KilnRegisters* regs, uintpt
     return hooks::seh::call_gf_tap(fn, regs, caller, user);
 }
 
+// Each subscription's handler time on its own account (kiln.hooks' per-minute totals and slowHooks name the owner):
+// the timer nests under the multiplexer link's, pauses it meanwhile, and is paused itself while call_original runs.
+void* env_subscriber_account(void*, KilnHandle link, std::string_view owner_name, std::string_view label) {
+    return hooks::chain::subscriber_account(link, owner_name, label);
+}
+
+bool env_timed_invoke_sub(void*, void* account, KilnGameFuncFn fn, KilnGameFuncCall* call, void* user,
+                          volatile const bool* in_original) {
+    hooks::chain::SubscriberTimer timer(static_cast<hooks::timing::Counter*>(account));
+    return hooks::seh::call_gf_sub(fn, call, user, in_original);
+}
+
+bool env_timed_invoke_tap(void*, void* account, KilnGameTapFn fn, KilnRegisters* regs, uintptr_t caller, void* user) {
+    hooks::chain::SubscriberTimer timer(static_cast<hooks::timing::Counter*>(account));
+    return hooks::seh::call_gf_tap(fn, regs, caller, user);
+}
+
 void env_notify_changed(void*) {
     hooks::mark_map_dirty();
 }
@@ -446,6 +463,9 @@ bool init() {
     env.call_with_frame = &env_call_with_frame;
     env.guarded_invoke_sub = &env_guarded_invoke_sub;
     env.guarded_invoke_tap = &env_guarded_invoke_tap;
+    env.subscriber_account = &env_subscriber_account;
+    env.timed_invoke_sub = &env_timed_invoke_sub;
+    env.timed_invoke_tap = &env_timed_invoke_tap;
     env.notify_changed = &env_notify_changed;
     env.report_fault = &env_report_fault;
     env.ctx = nullptr;

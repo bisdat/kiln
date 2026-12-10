@@ -146,6 +146,26 @@ Stats stats();
 void timing_snapshot(timing::Snapshot& out);
 std::vector<timing::SlowHook> slow_handlers(const timing::Snapshot& before, float step_ms);
 timing::WindowHooks window_handlers(timing::Snapshot& before);
+// A gameFunctions subscriber's own account on the target of `link` (the multiplexer's entry or tap link). That link is
+// owner 0 ("kiln"), so without these the per-minute totals and slowHooks blamed every subscriber's time on Kiln. Keyed
+// by (target, owner name) as a link's account is by (target, owner), named by the target's symbol (else `label`) and
+// the owner, kept for the process. Null for an unknown link or a full account table: that time stays on the link.
+timing::Counter* subscriber_account(KilnHandle link, std::string_view owner_name, std::string_view label);
+// Times one subscriber call on `account` (null: not timed). Nested under the multiplexer link's timer, which is paused
+// meanwhile; paused in turn while the subscriber's call_original runs the rest of the chain and the game's function.
+class SubscriberTimer {
+public:
+    struct alignas(8) Storage {
+        unsigned char bytes[64];
+    };
+    explicit SubscriberTimer(timing::Counter* account);
+    ~SubscriberTimer();
+    SubscriberTimer(const SubscriberTimer&) = delete;
+    SubscriberTimer& operator=(const SubscriberTimer&) = delete;
+private:
+    Storage storage_;
+    void* scope_ = nullptr;
+};
 
 // ---- foreign hooks ----
 // Follows a jump written over `at`: `bytes` are the 16 bytes found there. Pure analysis; reads memory it follows

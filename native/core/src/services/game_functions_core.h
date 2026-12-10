@@ -71,6 +71,15 @@ struct GameFunctionsEnv {
                                volatile const bool* in_original) = nullptr;
     bool (*guarded_invoke_tap)(void* ctx, KilnGameTapFn fn, KilnRegisters* regs, uintptr_t caller,
                                void* user) = nullptr;
+    // Per-subscription handler time for kiln.hooks' per-minute totals and slowHooks (the physical link is owner 0, so it
+    // would carry every subscriber's time). subscriber_account: the account of `owner_name`'s subscriptions on the target
+    // of `link` (null: none), asked once per subscription under install_mu, outside mu. timed_invoke_*: guarded_invoke_*
+    // timed on that account, nested under the link's timer. All optional: without them the time stays on the link.
+    void* (*subscriber_account)(void* ctx, KilnHandle link, std::string_view owner_name, std::string_view label) = nullptr;
+    bool (*timed_invoke_sub)(void* ctx, void* account, KilnGameFuncFn fn, KilnGameFuncCall* call, void* user,
+                             volatile const bool* in_original) = nullptr;
+    bool (*timed_invoke_tap)(void* ctx, void* account, KilnGameTapFn fn, KilnRegisters* regs, uintptr_t caller,
+                             void* user) = nullptr;
     void (*notify_changed)(void* ctx) = nullptr;
     // Called once per fault, after the subscriptions were removed, outside every lock, on the faulting thread (so a
     // host can still read the fault code its guarded_invoke_* recorded).
