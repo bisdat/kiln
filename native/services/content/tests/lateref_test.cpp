@@ -752,21 +752,31 @@ void case_shown_root() {
 
     // the tooltip (content/ItemShownTooltip: shown rsi, item r14) and the presentation constructor
     // (content/ItemShownPresentation: shown rdi, item rsi) looked the root base up for the copy: they go on with the copy's own
+    auto run_shown_tooltip = [](KilnRegisters& r) {
+        auto ev = kiln::gate::functions::content::itemTooltip::tap_shownTool::ModifyEvent::from_regs_(&r, 0);
+        kc::on_shown_tooltip(ev);
+        ev.flush_(&r);
+    };
+    auto run_shown_presentation = [](KilnRegisters& r) {
+        auto ev = kiln::gate::functions::content::itemPresentation::tap_shownTool::ModifyEvent::from_regs_(&r, 0);
+        kc::on_shown_presentation(ev);
+        ev.flush_(&r);
+    };
     KilnRegisters r{};
     r.rsi = client_base, r.r14 = copy;
-    kc::hk_shown_tooltip(r);
+    run_shown_tooltip(r);
     check(r.rsi == copy && r.r14 == copy, "the tooltip goes on with the copy's own ItemInfo");
     r = KilnRegisters{};
     r.rdi = client_base, r.rsi = copy2;
-    kc::hk_shown_presentation(r);
+    run_shown_presentation(r);
     check(r.rdi == copy2, "the presentation constructor goes on with the copy of the copy's own ItemInfo");
     r = KilnRegisters{};
     r.rdi = 0, r.rsi = copy;
-    kc::hk_shown_presentation(r);
+    run_shown_presentation(r);
     check(r.rdi == 0, "a tool the registry lacks stays the game's null");
     r = KilnRegisters{};
     r.rsi = client_base, r.r14 = client_base;
-    kc::hk_shown_tooltip(r);
+    run_shown_tooltip(r);
     check(r.rsi == client_base, "the game item's own tooltip is unchanged");
 }
 

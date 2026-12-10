@@ -386,6 +386,8 @@ bool registry_live_prepare_entry_identities(const registry::json&, std::string*)
 bool registry_live_initialize_entry(uint32_t, const Entry&, const std::string&, const registry::json&, std::string*, const Schema*) {
     return true;
 }
+void Registry::add(Entry) {}
+const Entry* Registry::get(uint32_t) const { return nullptr; }
 }  // namespace kc
 
 // ============================================================================================= the cases =========

@@ -489,8 +489,8 @@ fn registry_clients_knows_every_shipped_registry() {
         }
         let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let name = doc["registry"].as_str().expect("a registry schema names its registry");
-        // the Gate's registries (instance, assets) take no data-pack registry sections: KL213 has nothing to say about them
-        if matches!(doc["kind"].as_str(), Some("instance" | "assets")) {
+        // the Gate's registries (instance, assets, function) take no data-pack registry sections: KL213 has nothing to say about them
+        if matches!(doc["kind"].as_str(), Some("instance" | "assets" | "function")) {
             continue;
         }
         assert!(known.contains(name), "schema/registry/{name}.json is not in lint/registry.rs's field table: {known:?}");

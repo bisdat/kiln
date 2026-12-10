@@ -399,6 +399,8 @@ KilnResult KILN_CALL fake_constant(KilnStr name, int64_t* out) {
         {"clientitems/app.client_host", 0x10},
         {"clientitems/host.client", 0x18},
         {"clientitems/client.world", 0x20},
+        {"clientitems/client.input", 0x28},
+        {"clientitems/input.world", 0x10},
         {"clientitems/command.last", 3},
         {"clientitems/command.index_table", kPeIndexRva},
         {"clientitems/command.case_table", kPeCasesRva},
@@ -488,15 +490,19 @@ void test_client_items_through_game_functions() {
     check(g_client_items_api->status2(&st2) == KILN_OK && st2.equips == 1 && st2.equip_command == kExpectedEquipCmdId,
           "client_items: equips resolved via gameFunctions");
 
-    // Synthetic app -> host -> client -> world chain.
+    // Synthetic app -> host -> client -> (world, input -> world) chain.
     alignas(16) uint8_t fake_app[0x40] = {};
     alignas(16) uint8_t fake_host[0x40] = {};
     alignas(16) uint8_t fake_client[0x40] = {};
+    alignas(16) uint8_t fake_input[0x40] = {};
     const uintptr_t host_ptr = reinterpret_cast<uintptr_t>(fake_host);
     const uintptr_t client_ptr = reinterpret_cast<uintptr_t>(fake_client);
+    const uintptr_t input_ptr = reinterpret_cast<uintptr_t>(fake_input);
     std::memcpy(fake_app + 0x10, &host_ptr, sizeof(host_ptr));
     std::memcpy(fake_host + 0x18, &client_ptr, sizeof(client_ptr));
     std::memcpy(fake_client + 0x20, &g_client_world_addr, sizeof(g_client_world_addr));
+    std::memcpy(fake_client + 0x28, &input_ptr, sizeof(input_ptr));
+    std::memcpy(fake_input + 0x10, &g_client_world_addr, sizeof(g_client_world_addr));
 
     // Install ScopedFake on ui.dispatchCommand!
     struct CapturedDispatch {
