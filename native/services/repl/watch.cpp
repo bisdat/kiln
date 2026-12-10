@@ -695,7 +695,7 @@ void watch_apply() {
             n = 0;
         } else {
             auto& sub = watch_delta_sub();
-            sub = gf::repl::deltaWriter::before(g_owner, &on_delta_before, 0, 0, "repl/watch DeltaWriter");
+            sub = gf::repl::deltaWriter::before<&on_delta_before>(g_owner, 0, 0, "repl/watch DeltaWriter");
             if (!sub.ok()) {
                 logf(KILN_LOG_WARN, "repl: the watch hook could not be installed (rc %d): no events",
                      static_cast<int>(sub.status()));

@@ -96,13 +96,14 @@ class FixtureTests(Base):
         extra = {}
         for comp, path in (("eml", "kiln/plugins/kiln-eml.dll"),
                            ("shroudforge", "kiln/plugins/shroudforge/shroudforge-runtime.dll"),
-                           ("enshwick", "kiln/plugins/enshwick/enshwick.dll")):
+                           ("enshwick", "kiln/plugins/enshwick/enshwick.dll"),
+                           ("greeneye", "kiln/plugins/kiln-greeneye.dll")):
             comps[comp] = {"sides": ["server", "client"], "default": True, "requires": ["core"]}
             extra[path] = (comp, b"MZ compatibility runtime")
         runtime_fixture(rt, {**FILES, **extra}, components=comps)
         out, result = self.build(rt)
         again, _ = self.build(rt, name="again.zip")
-        self.assertEqual(result["components"], ["admin", "core", "emf", "eml", "enshwick", "shroudforge", "sigdb-server"])
+        self.assertEqual(result["components"], ["admin", "core", "emf", "eml", "enshwick", "greeneye", "shroudforge", "sigdb-server"])
         self.assertEqual(out.read_bytes(), again.read_bytes())
         with zipfile.ZipFile(out) as z:
             for path in extra:

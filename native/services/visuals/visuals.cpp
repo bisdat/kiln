@@ -639,8 +639,8 @@ void sync_visual_hooks(bool force_disarm = false) {
         // frames in t_eq_stack and stale colors in t_preview_stash from an earlier arm are discarded.
         g_eq_arm_epoch.fetch_add(1, std::memory_order_release);
         if (g_subs.can_preview) {
-            g_subs.preview_after = gf::preview::appearancePrefix::after(
-                g_owner, &on_appearance_prefix_after, 0, 0, "visuals/AppearancePrefix");
+            g_subs.preview_after = gf::preview::appearancePrefix::after<&on_appearance_prefix_after>(
+                g_owner, 0, 0, "visuals/AppearancePrefix");
             if (!g_subs.preview_after) {
                 // g_layout stays as install left it (in-flight hook bodies read it without a lock): can_preview off
                 // never arms the preview again; eq_before's stash is cleared on every call and nothing applies it
@@ -651,11 +651,11 @@ void sync_visual_hooks(bool force_disarm = false) {
             }
         }
         // Subscribe after before before so an in-flight call can never leave t_eq_stack unmatched.
-        g_subs.eq_after = gf::visuals::resolveEquipmentVisuals::after(
-            g_owner, &on_equipment_after, 0, 0, "visuals/ResolveEquipmentVisuals");
+        g_subs.eq_after = gf::visuals::resolveEquipmentVisuals::after<&on_equipment_after>(
+            g_owner, 0, 0, "visuals/ResolveEquipmentVisuals");
         if (g_subs.eq_after) {
-            g_subs.eq_before = gf::visuals::resolveEquipmentVisuals::before(
-                g_owner, &on_equipment_before, 0, 0, "visuals/ResolveEquipmentVisuals");
+            g_subs.eq_before = gf::visuals::resolveEquipmentVisuals::before<&on_equipment_before>(
+                g_owner, 0, 0, "visuals/ResolveEquipmentVisuals");
         }
         if (!g_subs.eq_after || !g_subs.eq_before) {
             const KilnResult rc = !g_subs.eq_after ? g_subs.eq_after.status() : g_subs.eq_before.status();
@@ -678,8 +678,8 @@ void sync_visual_hooks(bool force_disarm = false) {
     }
 
     if (g_subs.can_glider) {
-        g_subs.glider_mid = gf::visuals::resolveSpawnEntity::tap_resolveMid::modify(
-            g_owner, &on_resolve_spawn_entity_mid, 0, 0, "visuals/ResolveSpawnEntityMid");
+        g_subs.glider_mid = gf::visuals::resolveSpawnEntity::tap_resolveMid::modify<&on_resolve_spawn_entity_mid>(
+            g_owner, 0, 0, "visuals/ResolveSpawnEntityMid");
         if (!g_subs.glider_mid) {
             const std::string err = "hook failed (rc=" + std::to_string(g_subs.glider_mid.status()) + ")";
             g_subs.can_glider = false;  // g_layout untouched (read by in-flight bodies): never armed again

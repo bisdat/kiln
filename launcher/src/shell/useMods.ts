@@ -75,8 +75,11 @@ export function useMods(game: GameInstall | null) {
   const hasXhl = (lib.data ?? []).some((e) => e.kind === "xhl");
   // EMF mods: kiln/state/emf.json says what kiln-emf decided at the last start (a mod it rejected)
   const hasEmf = (lib.data ?? []).some((e) => e.kind === "emf") || !!profile?.mods.emf?.length;
-  const engines = useQuery({ queryKey: engineStatusKey(gameId ?? ""), queryFn: () => api.engineStatus(gameId!), enabled: !!gameId && installed && (hasXhl || hasEmf) });
+  // Greeneye mods switched on: the greeneye row says whether GreenEye support is turned off in Runtime
+  const hasGreeneye = !!profile?.mods.greeneye?.some((m) => m.enabled);
+  const engines = useQuery({ queryKey: engineStatusKey(gameId ?? ""), queryFn: () => api.engineStatus(gameId!), enabled: !!gameId && installed && (hasXhl || hasEmf || hasGreeneye) });
   const xhl = engines.data?.find((s) => s.kind === "xhl")?.prerequisite;
+  const greeneyeOff = engines.data?.find((s) => s.kind === "greeneye")?.prerequisite?.available === false;
   const emfState = engines.data?.find((s) => s.kind === "emf")?.state ?? null;
   // a new start wrote boot.json: read the engines' state files again (kiln-emf writes emf.json in the same run)
   const bootWritten = launch.data?.boot?.written;
@@ -94,8 +97,8 @@ export function useMods(game: GameInstall | null) {
   // an unreadable Library is said as such: never rows that call every mod gone (the profile's entries without it)
   const rows = useMemo(() => lib.error ? [] : buildRows({
     library: lib.data ?? [], profile, preview: preview.data ?? null, found: found.data?.mods ?? [], launch: launch.data ?? null,
-    retained: retained ?? [], xhlHost: xhl ? xhl.available : null, emfState, age: age.data ?? null,
-  }), [lib.error, lib.data, profile, preview.data, found.data, launch.data, retained, xhl, emfState, age.data]);
+    retained: retained ?? [], xhlHost: xhl ? xhl.available : null, greeneyeOff, emfState, age: age.data ?? null,
+  }), [lib.error, lib.data, profile, preview.data, found.data, launch.data, retained, xhl, greeneyeOff, emfState, age.data]);
   const count = useMemo(() => countLine(rows), [rows]);
   const summary = profiles.data?.find((p) => p.id === pid) ?? null;
 

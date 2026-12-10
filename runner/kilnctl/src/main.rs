@@ -641,6 +641,12 @@ enum BundleCmd {
         /// that were not turned off]
         #[arg(long, value_delimiter = ',')]
         components: Option<Vec<String>>,
+        /// Components to leave out on purpose, comma separated (they stay off on later upgrades): with --components the
+        /// ones it leaves out that should count as turned off; without it, the upgrade's own choice less these. GreenEye
+        /// support (greeneye) counts as off only when named here: a --components list from before it was a part of its
+        /// own (core brought it) keeps it
+        #[arg(long, value_delimiter = ',')]
+        without: Vec<String>,
         /// Move ShroudForge's proxies to the backup instead of refusing (never chained)
         #[arg(long)]
         switch_from_shroudforge: bool,
@@ -676,6 +682,9 @@ enum ClientCmd {
         /// upgrade keeps the installed set and adds new or newly default components that were not turned off]
         #[arg(long, value_delimiter = ',')]
         components: Option<Vec<String>>,
+        /// Components to leave out on purpose, as for `bundle install` (`--without greeneye`: no GreenEye support)
+        #[arg(long, value_delimiter = ',')]
+        without: Vec<String>,
         #[arg(long)]
         switch_from_shroudforge: bool,
         /// Allow the real Steam client folder
@@ -771,8 +780,8 @@ fn dispatch(cmd: Cmd) -> anyhow::Result<i32> {
             return match cmd {
                 BundleCmd::Create { stage, out, git, epoch } => bundle::create(&stage, &out, git, epoch),
                 BundleCmd::Verify { bundle } => bundle::verify(&bundle),
-                BundleCmd::Install { bundle, dir, components, switch_from_shroudforge, real } => {
-                    bundle::install_cmd(bundle::InstallArgs { bundle, dir, components, switch_from_shroudforge, real })
+                BundleCmd::Install { bundle, dir, components, without, switch_from_shroudforge, real } => {
+                    bundle::install_cmd(bundle::InstallArgs { bundle, dir, components, without, switch_from_shroudforge, real })
                 }
                 BundleCmd::Uninstall { dir, real } => bundle::uninstall_cmd(&dir, real),
             };
@@ -806,8 +815,8 @@ fn dispatch(cmd: Cmd) -> anyhow::Result<i32> {
         Cmd::Client { cmd } => {
             return match cmd {
                 ClientCmd::Status { dir } => client::status(dir),
-                ClientCmd::Install { bundle, dir, components, switch_from_shroudforge, real } => {
-                    client::install(&bundle, dir, components, switch_from_shroudforge, real)
+                ClientCmd::Install { bundle, dir, components, without, switch_from_shroudforge, real } => {
+                    client::install(&bundle, dir, components, without, switch_from_shroudforge, real)
                 }
                 ClientCmd::Uninstall { dir, real } => client::uninstall(dir, real),
                 ClientCmd::Activate { profile, deactivate, dir, real } => client::activate(profile, deactivate, dir, real),

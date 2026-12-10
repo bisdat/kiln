@@ -115,7 +115,7 @@ export function EngineRow({ s, gameId }: { s: EngineStatus; gameId?: GameId }) {
       <Badge tone={KIND_TONE[s.kind]} title={KIND_NAME[s.kind]}>{KIND_SHORT[s.kind]}</Badge>
       <span className="k-mono k-muted">{s.plugin}</span>
       <span className="k-spacer" />
-      {s.prerequisite ? <span className={`k-word-sm k-tone-${s.prerequisite.available ? "info" : "warn"}`}>{s.prerequisite.available ? t("engineStatus.hostRecognized") : t("engineStatus.requiresXhl")}</span> : s.error ? <span className="k-word-sm k-tone-err">{t("engineStatus.unreadableShort")}</span> : s.state === null && !selfFile ? <span className="k-hint">{current ? t("engineStatus.reportAvailable") : t("engineStatus.notRun")}</span> : (
+      {s.prerequisite ? <span className={`k-word-sm k-tone-${s.prerequisite.available ? "info" : s.kind === "greeneye" ? "idle" : "warn"}`}>{s.prerequisite.available ? t("engineStatus.hostRecognized") : s.kind === "greeneye" ? t("engineStatus.partOff") : t("engineStatus.requiresXhl")}</span> : s.error ? <span className="k-word-sm k-tone-err">{t("engineStatus.unreadableShort")}</span> : s.state === null && !selfFile ? <span className="k-hint">{current ? t("engineStatus.reportAvailable") : t("engineStatus.notRun")}</span> : (
         <>
           {word && <span className={`k-word-sm k-tone-${tone}`}>{word}</span>}
           {mods.length > 0 && <span className="k-hint">{t("engineStatus.mods", { count: mods.length })}</span>}

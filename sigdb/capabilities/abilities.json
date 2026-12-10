@@ -599,17 +599,17 @@
             "impact/comp.instance"
           ],
           "literals": [
-            "native/services/abilities/impact_watch.cpp:852 comp.instance must be 0x14 (keen::ecs::Impact.impactId)"
+            "native/services/abilities/impact_watch.cpp:848 comp.instance must be 0x14 (keen::ecs::Impact.impactId)"
           ],
-          "at": "native/services/abilities/impact_watch.cpp:387"
+          "at": "native/services/abilities/impact_watch.cpp:386"
         }
       ],
       "api": [
         "Abilities.ImpactPool"
       ],
       "evidence": [
-        "native/services/abilities/impact_watch.cpp:850-863",
-        "native/services/abilities/impact_watch.cpp:387"
+        "native/services/abilities/impact_watch.cpp:846-859",
+        "native/services/abilities/impact_watch.cpp:386"
       ],
       "confidence": "checked"
     },
@@ -635,7 +635,7 @@
         "Abilities.ImpactPool"
       ],
       "evidence": [
-        "native/services/abilities/impact_watch.cpp:830-849",
+        "native/services/abilities/impact_watch.cpp:826-845",
         "native/core/src/tick.cpp:233-235"
       ],
       "confidence": "checked",

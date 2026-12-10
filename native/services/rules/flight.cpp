@@ -533,10 +533,10 @@ uint32_t install(const KilnApi* api, KilnOwner owner, std::string& off) {
         return 0;
     }
     // all three or none: a state without its gravity or input would leave a player stuck in the air
-    g_subs.state = StateTap::modify(owner, &hk_state, 0, 0, "rules/LocoStateWrite");
-    g_subs.grav = FlightGravTap::modify(owner, &hk_grav, 0, 0, "rules/FlightGravity");
-    g_subs.mover_after = MoverFn::after(owner, &hk_mover_after, 0, 0, "rules/FlightMover");
-    if (g_subs.mover_after) g_subs.mover_before = MoverFn::before(owner, &hk_mover_before, 0, 0, "rules/FlightMover");
+    g_subs.state = StateTap::modify<&hk_state>(owner, 0, 0, "rules/LocoStateWrite");
+    g_subs.grav = FlightGravTap::modify<&hk_grav>(owner, 0, 0, "rules/FlightGravity");
+    g_subs.mover_after = MoverFn::after<&hk_mover_after>(owner, 0, 0, "rules/FlightMover");
+    if (g_subs.mover_after) g_subs.mover_before = MoverFn::before<&hk_mover_before>(owner, 0, 0, "rules/FlightMover");
     if (!g_subs.state || !g_subs.grav || !g_subs.mover_before || !g_subs.mover_after) {
         logf(KILN_LOG_ERROR, "character flight: hooking failed (state %d, gravity %d, mover %d); it stays off",
              bool(g_subs.state), bool(g_subs.grav), bool(g_subs.mover_before && g_subs.mover_after));

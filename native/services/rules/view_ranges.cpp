@@ -77,27 +77,27 @@ void sync() {
     const uint32_t cap = g_subs.capable;
     KilnRulesPlayer r{};
     const bool have = cap != 0 && kiln_rules_bridge::local_rules(&r);
-    auto set_sub = [&]<typename Tap, typename Handler>(gf::Subscription& sub, uint32_t bit, bool active,
-                                                       Handler&& handler, const char* site) {
+    auto set_sub = [&]<typename Tap, auto Handler>(gf::Subscription& sub, uint32_t bit, bool active,
+                                                   const char* site) {
         const bool want = (cap & bit) && active;
         if (want && !sub) {
-            sub = Tap::modify(g_subs.owner, std::forward<Handler>(handler), 0, 0, site);
+            sub = Tap::template modify<Handler>(g_subs.owner, 0, 0, site);
             if (!sub) kiln_rules_bridge::log(KILN_LOG_WARN, (std::string("hooking ") + site + " failed").c_str());
         } else if (!want && sub) {
             sub.reset();
         }
     };
     const bool near_on = have && range_active(r.player_near_distance, 50.0f);
-    set_sub.template operator()<CompassTap>(g_subs.compass, KILN_RULES_HOOK_PLAYER_COMPASS,
-                                            have && range_active(r.player_compass_distance, 200.0f), &hk_compass,
+    set_sub.template operator()<CompassTap, &hk_compass>(g_subs.compass, KILN_RULES_HOOK_PLAYER_COMPASS,
+                                            have && range_active(r.player_compass_distance, 200.0f),
                                             "rules/client.PlayerCompassDistance");
-    set_sub.template operator()<NameplateTap>(g_subs.nameplate, KILN_RULES_HOOK_PLAYER_NAMEPLATE,
-                                              have && range_active(r.player_nameplate_distance, 70.0f), &hk_nameplate,
+    set_sub.template operator()<NameplateTap, &hk_nameplate>(g_subs.nameplate, KILN_RULES_HOOK_PLAYER_NAMEPLATE,
+                                              have && range_active(r.player_nameplate_distance, 70.0f),
                                               "rules/client.PlayerNameplateDistance");
-    set_sub.template operator()<NearTap>(g_subs.near_dist, KILN_RULES_HOOK_PLAYER_NEAR, near_on, &hk_near,
+    set_sub.template operator()<NearTap, &hk_near>(g_subs.near_dist, KILN_RULES_HOOK_PLAYER_NEAR, near_on,
                                          "rules/client.PlayerNearDistance");
-    set_sub.template operator()<NearExtraTap>(g_subs.near_extra, KILN_RULES_HOOK_PLAYER_NEAR_EXTRA, near_on,
-                                              &hk_near_extra, "rules/client.PlayerNearDistanceExtra");
+    set_sub.template operator()<NearExtraTap, &hk_near_extra>(g_subs.near_extra, KILN_RULES_HOOK_PLAYER_NEAR_EXTRA, near_on,
+                                              "rules/client.PlayerNearDistanceExtra");
 }
 
 uint32_t install(const KilnApi* api, KilnOwner owner, std::string& off) {
@@ -122,29 +122,29 @@ uint32_t install(const KilnApi* api, KilnOwner owner, std::string& off) {
     uint32_t bits = 0;
     {
         std::lock_guard lock(g_subs.mu);
-        auto one = [&]<typename Tap, typename Handler>(gf::Subscription& sub, const char* feature, const char* site,
-                                                       uint32_t bit, Handler&& handler, const char* value, float expected,
-                                                       const char* extra = nullptr, float extra_expected = 0.0f) {
+        auto one = [&]<typename Tap, auto Handler>(gf::Subscription& sub, const char* feature, const char* site,
+                                                   uint32_t bit, const char* value, float expected,
+                                                   const char* extra = nullptr, float extra_expected = 0.0f) {
             if (api->feature(KilnStr{feature, std::strlen(feature)}) && Tap::is_resolved() && literal(value, expected) &&
                 (!extra || literal(extra, extra_expected))) {
-                sub = Tap::modify(owner, std::forward<Handler>(handler), 0, 0, site);
+                sub = Tap::template modify<Handler>(owner, 0, 0, site);
                 if (sub) bits |= bit;
                 else kiln_rules_bridge::log(KILN_LOG_ERROR, (std::string("hooking ") + site + " failed").c_str());
             }
             if (!(bits & bit)) off += (off.empty() ? std::string() : ", ") + feature;
         };
-        one.template operator()<CompassTap>(g_subs.compass, "rules.player_compass", "rules/client.PlayerCompassDistance",
-                                            KILN_RULES_HOOK_PLAYER_COMPASS, &hk_compass, "rules/client.CompassLiteral",
+        one.template operator()<CompassTap, &hk_compass>(g_subs.compass, "rules.player_compass", "rules/client.PlayerCompassDistance",
+                                            KILN_RULES_HOOK_PLAYER_COMPASS, "rules/client.CompassLiteral",
                                             40000.0f);
-        one.template operator()<NameplateTap>(g_subs.nameplate, "rules.player_nameplate",
+        one.template operator()<NameplateTap, &hk_nameplate>(g_subs.nameplate, "rules.player_nameplate",
                                               "rules/client.PlayerNameplateDistance", KILN_RULES_HOOK_PLAYER_NAMEPLATE,
-                                              &hk_nameplate, "rules/client.NameplateBaseLiteral", 50.0f,
+                                              "rules/client.NameplateBaseLiteral", 50.0f,
                                               "rules/client.NameplateExtraLiteral", 20.0f);
-        one.template operator()<NearTap>(g_subs.near_dist, "rules.player_near", "rules/client.PlayerNearDistance",
-                                         KILN_RULES_HOOK_PLAYER_NEAR, &hk_near, "rules/client.NearLiteral", 2500.0f);
-        one.template operator()<NearExtraTap>(g_subs.near_extra, "rules.player_near_extra",
+        one.template operator()<NearTap, &hk_near>(g_subs.near_dist, "rules.player_near", "rules/client.PlayerNearDistance",
+                                         KILN_RULES_HOOK_PLAYER_NEAR, "rules/client.NearLiteral", 2500.0f);
+        one.template operator()<NearExtraTap, &hk_near_extra>(g_subs.near_extra, "rules.player_near_extra",
                                               "rules/client.PlayerNearDistanceExtra", KILN_RULES_HOOK_PLAYER_NEAR_EXTRA,
-                                              &hk_near_extra, "rules/client.NearExtraLiteral", 2500.0f);
+                                              "rules/client.NearExtraLiteral", 2500.0f);
         g_subs.capable = bits;
     }
     kiln_rules_bridge::set_local_rules_hook(&sync);

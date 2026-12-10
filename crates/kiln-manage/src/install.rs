@@ -135,6 +135,13 @@ pub struct InstallOptions {
     /// it leaves out are recorded as turned off (`runtime.deselected`).
     #[serde(default)]
     pub components: Option<Vec<String>>,
+    /// Parts this install leaves out on purpose, recorded as turned off (`runtime.deselected`) like the defaults an
+    /// explicit `components` leaves out ([`resolve_choice`]). With `components`: the offered parts the player unticked;
+    /// GreenEye support counts as off only when named here (or turned off before), since a list naming `core` from
+    /// before the part existed meant it. Without: the automatic choice less these and the parts that need them
+    /// (`kilnctl --without greeneye`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub without: Vec<String>,
     /// Move ShroudForge's dinput8.dll to the backup (never chained) instead of refusing. Its dbghelp.dll, winmm.dll
     /// and `shroudforge/` stay in place (Kiln's ShroudForge plugin drives the installed runtime).
     #[serde(default)]
@@ -410,7 +417,8 @@ pub struct ComponentChoice {
 
 /// The components an install of `manifest` puts into a `side` folder whose receipt is `old`:
 /// - `requested` (an explicit choice): exactly those, plus what they require; the bundle's defaults it leaves out are
-///   recorded as turned off, as are earlier opt-outs not selected (even if now optional or absent);
+///   recorded as turned off, as are earlier opt-outs not selected (even if now optional or absent). GreenEye support
+///   is the exception: a list naming `core` keeps it unless the player turned it off ([`resolve_choice`]);
 /// - none and no receipt: the side's defaults;
 /// - none and a receipt (update, reinstall, rollback): the installed components the bundle still has for the side,
 ///   plus every default of the bundle the player did not turn off (new components, components that became
@@ -418,12 +426,58 @@ pub struct ComponentChoice {
 ///   `deselected` (written before it existed) turned nothing off.
 pub fn resolve_components(manifest: &RuntimeManifest, side: RunSide, old: Option<&InstallReceipt>, requested: Option<&[String]>)
                           -> Result<ComponentChoice> {
+    resolve_choice(manifest, side, old, requested, &[])
+}
+
+/// [`resolve_components`] with `without` ([`InstallOptions::without`]): the parts the chooser left out on purpose.
+/// - An explicit list leaves GreenEye support out only when `without` names it or the player turned it off before
+///   (`runtime.deselected`): until the part existed `core` brought kiln-greeneye.dll, so a list naming `core` but not
+///   `greeneye` (a kilnctl script, a saved command line) may predate it and never chose to drop it.
+/// - No list: the automatic choice less `without` and every part that requires one of them, as an explicit choice
+///   (so the defaults it leaves out are recorded as turned off).
+pub fn resolve_choice(manifest: &RuntimeManifest, side: RunSide, old: Option<&InstallReceipt>, requested: Option<&[String]>,
+                      without: &[String]) -> Result<ComponentChoice> {
+    for c in without {
+        let comp = manifest.components.get(c).ok_or_else(|| Error::invalid(format!("the bundle has no component {c}")))?;
+        if !comp.sides.contains(&side) {
+            return Err(Error::invalid(format!("component {c} is not for the {} side", side_name(side))));
+        }
+    }
+    let auto: Vec<String>;
+    let requested = match requested {
+        None if !without.is_empty() => {
+            let list = resolve_choice(manifest, side, old, None, &[])?.components;
+            let mut drop: Vec<String> = without.to_vec();
+            loop {
+                let n = drop.len();
+                for c in &list {
+                    if !drop.contains(c) && manifest.components[c].requires.iter().any(|r| drop.contains(r)) {
+                        drop.push(c.clone());
+                    }
+                }
+                if drop.len() == n { break; }
+            }
+            auto = list.into_iter().filter(|c| !drop.contains(c)).collect();
+            Some(&auto[..])
+        }
+        r => r,
+    };
     let defaults: Vec<&String> =
         manifest.components.iter().filter(|(_, c)| c.default && c.sides.contains(&side)).map(|(n, _)| n).collect();
     let old = old.filter(|o| o.side == side);
     let before: Vec<String> = old.and_then(|o| o.runtime.deselected.clone()).unwrap_or_default();
     let components = match (requested, old) {
-        (Some(list), _) => select_components(manifest, side, Some(list))?,
+        (Some(list), _) => {
+            let mut chosen = select_components(manifest, side, Some(list))?;
+            let named = |c: &str| list.iter().chain(without).chain(&before).any(|x| x == c);
+            if manifest.components.get(GREENEYE_PART).is_some_and(|c| c.sides.contains(&side))
+                && chosen.iter().any(|c| c == "core") && !named(GREENEYE_PART)
+            {
+                chosen.push(GREENEYE_PART.into());
+                chosen = select_components(manifest, side, Some(&chosen))?;
+            }
+            chosen
+        }
         (None, None) => select_components(manifest, side, None)?,
         (None, Some(o)) => {
             let mut want: Vec<String> = o
@@ -450,6 +504,56 @@ pub fn resolve_components(manifest: &RuntimeManifest, side: RunSide, old: Option
     deselected.sort();
     deselected.dedup();
     Ok(ComponentChoice { components, deselected })
+}
+
+/// GreenEye support, a runtime part of its own (tools/package/stage.sh): kiln-greeneye.dll, which runs Greeneye Loader
+/// mods. It was in `core` before, so it could not be left out; some antivirus tools (Kaspersky, Nexus reports
+/// 2026-12-05 and 12-10) flag it and delete it after every update. Default on: an update of an install whose `core`
+/// brought it puts it into this part (a default that was never turned off, [`resolve_components`]), and a player who
+/// turns it off keeps it off (`runtime.deselected`); the file then goes with the update like any file a part no
+/// longer brings. Kiln starts without it: the core loads the plugins that are there.
+pub const GREENEYE_PART: &str = "greeneye";
+/// The file of [`GREENEYE_PART`].
+pub const GREENEYE_DLL: &str = "kiln/plugins/kiln-greeneye.dll";
+/// What the launcher and the checks say of a Greeneye mod while [`greeneye_off`]: a note, never a refused start.
+pub const GREENEYE_OFF: &str = "GreenEye support is turned off in Runtime";
+
+/// GreenEye support is not in the game folder because Kiln's install left it out ([`GREENEYE_PART`] turned off): the
+/// receipt lists no kiln-greeneye.dll and there is none. False without a receipt (no Kiln, a deploy without one) and
+/// while the receipt lists it (a file an antivirus took is a missing file, which Runtime's Repair puts back).
+pub fn greeneye_off(game_dir: &Path) -> bool {
+    matches!(read_receipt(game_dir), Ok(Some(r)) if !r.files.iter().any(|f| f.path.eq_ignore_ascii_case(GREENEYE_DLL)))
+        && !game_dir.join(GREENEYE_DLL).is_file()
+}
+
+/// The parts an install offers to leave out when Windows or an antivirus refuses one of their files: only GreenEye
+/// support (its one DLL is what antivirus tools flag; Kiln works without it).
+pub const OFFER_WITHOUT: &[&str] = &[GREENEYE_PART];
+
+/// The part of [`OFFER_WITHOUT`] that every one of `paths` (game-relative, as `files` names them) belongs to, if any.
+pub fn without_part(paths: &[String], files: &[crate::bundle::RuntimeFile]) -> Option<&'static str> {
+    let part_of = |p: &str| files.iter().find(|f| f.path.eq_ignore_ascii_case(p)).map(|f| f.component.as_str());
+    let first = part_of(paths.first()?)?;
+    let part = OFFER_WITHOUT.iter().copied().find(|c| *c == first)?;
+    paths.iter().all(|p| part_of(p) == Some(part)).then_some(part)
+}
+
+/// A failed install whose refused files ([`crate::blocked`]: Windows or an antivirus would not let Kiln write one) or
+/// files that were not there when read back ([`verify_tree`]: an antivirus deleted one at once) all belong to a part
+/// of [`OFFER_WITHOUT`]: the error's detail gains `withoutPart`, and the launcher offers to install without it.
+pub fn offer_without(mut e: Error, files: &[crate::bundle::RuntimeFile]) -> Error {
+    let paths: Vec<String> = match crate::blocked::of(&e) {
+        Some(b) => vec![b.path],
+        None if e.code == crate::ErrorCode::HashMismatch => e.detail.as_ref().and_then(|d| d.get("files"))
+            .and_then(|f| serde_json::from_value(f.clone()).ok()).unwrap_or_default(),
+        None => return e,
+    };
+    if let Some(part) = without_part(&paths, files)
+        && let Some(serde_json::Value::Object(d)) = e.detail.as_mut()
+    {
+        d.insert("withoutPart".into(), part.into());
+    }
+    e
 }
 
 fn side_name(s: RunSide) -> &'static str {
@@ -1025,7 +1129,7 @@ fn install_report_adding(dirs: &DataDirs, install: &GameInstall, bundle: &Path, 
     {
         return Err(Error::new(ErrorCode::Conflict, format!("the receipt says {} side, this is a {} install", side_name(o.side), side_name(side))));
     }
-    let mut choice = resolve_components(&manifest, side, old.as_ref(), options.components.as_deref())?;
+    let mut choice = resolve_choice(&manifest, side, old.as_ref(), options.components.as_deref(), &options.without)?;
     if !additions.is_empty() {
         choice.components.extend_from_slice(additions);
         choice.components = select_components(&manifest, side, Some(&choice.components))?;
@@ -1060,7 +1164,7 @@ fn install_report_adding(dirs: &DataDirs, install: &GameInstall, bundle: &Path, 
     if let (Ok(Some(r)), Ok(sha)) = (read_receipt(game_dir), crate::filecache::sha256(&exe)) {
         for l in crate::buildpacks::land(game_dir, side_name(side), &sha.to_ascii_lowercase(), &r.runtime.version) { progress.report(None, &l); }
     }
-    result.map_err(|e| started_meanwhile(install, e))
+    result.map_err(|e| offer_without(started_meanwhile(install, e), &files))
 }
 
 /// A file Windows refused ([`crate::blocked`]) while the game runs: the game started during the install and may be
@@ -1822,6 +1926,6 @@ pub fn uninstall_report(dirs: &DataDirs, install: &GameInstall, progress: &mut d
 /// the installed ones the bundle has, its defaults unless turned off; components it lacks are simply left out).
 pub fn rollback(dirs: &DataDirs, install: &GameInstall, version: &str, progress: &mut dyn Progress) -> Result<InstallReceipt> {
     let b = crate::bundle::find(dirs, version)?;
-    let options = InstallOptions { components: None, switch_from_shroudforge: false, installer: None };
+    let options = InstallOptions::default();
     self::install(dirs, install, &b.file, &options, progress)
 }

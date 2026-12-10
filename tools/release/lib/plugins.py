@@ -5,7 +5,8 @@
 Kiln is the universal loader: every compatibility plugin ships in every release, installed by default on both sides.
 The expected list comes from the source tree, so a new plugin is expected as soon as it exists:
 
-  - kiln/plugins/kiln-<p>.dll for each native/plugins/<p>/CMakeLists.txt (component core; kiln-emf: emf), unless
+  - kiln/plugins/kiln-<p>.dll for each native/plugins/<p>/CMakeLists.txt (component core; kiln-emf: emf; kiln-greeneye:
+    greeneye, a default part players may leave out because some antivirus tools flag it), unless
     that CMakeLists.txt says "Builds no plugin" (native/plugins/compat: the plugins' shared code and host tests);
   - EMF's Lua host, manifest, source pointer and licenses (component emf, kiln/plugins/emf-lua/);
   - kiln/plugins/<name>.dll for each GPL plugin gpl/<name>/Cargo.toml (component eml for kiln-eml);
@@ -31,6 +32,8 @@ MANIFEST = "kiln-runtime.json"
 SIDES = ("server", "client")
 # the opt-out a native/plugins/<p>/CMakeLists.txt carries when the folder is no plugin (compat: shared code + tests)
 NO_PLUGIN = "Builds no plugin"
+# Kiln's own plugins that are a component of their own instead of core's (tools/package/stage.sh)
+OWN_PART = {"emf": "emf", "greeneye": "greeneye"}
 
 
 def expected(src):
@@ -40,7 +43,7 @@ def expected(src):
         p = os.path.basename(os.path.dirname(cm))
         if NO_PLUGIN in open(cm, encoding="utf-8").read():
             continue  # shared code and host tests (native/plugins/compat)
-        out.append((f"kiln/plugins/kiln-{p}.dll", "emf" if p == "emf" else "core"))
+        out.append((f"kiln/plugins/kiln-{p}.dll", OWN_PART.get(p, "core")))
     if ("kiln/plugins/kiln-emf.dll", "emf") in out:
         out += [(f"kiln/plugins/emf-lua/{name}", "emf") for name in
                 ("lua.dll", "mod.json", "EMF-LICENSE.txt", "Lua-LICENSE.txt", "SOURCE.txt")]

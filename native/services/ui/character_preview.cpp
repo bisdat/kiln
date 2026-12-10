@@ -226,7 +226,7 @@ bool preview_inputs_install(const KilnApi* api, const KilnGateFunctionsApi* gf_a
     g_cap_sites = true;  // so far: the backend's own names come next (preview_backend_resolve)
     auto& pred = preview_gf_subs().predicate;
     if (!pred) {
-        pred = gf::preview::localProducer::tap_predicateResult::modify(gf_api, owner, &on_preview_predicate, 0, 0, label);
+        pred = gf::preview::localProducer::tap_predicateResult::modify<&on_preview_predicate>(gf_api, owner, 0, 0, label);
         if (!pred) {
             if (api->log) {
                 char msg[160];
@@ -1087,23 +1087,23 @@ bool preview_backend_install(const KilnApi* api, const KilnGateFunctionsApi* gf_
         api->log(owner, KILN_LOG_WARN, KilnStr{msg, std::strlen(msg)});
     };
     namespace gf = kiln::gate::functions;
-    auto teardown = gf::preview::clientTeardown::tap_teardownHook::observe(gf_api, owner, &on_teardown, 0, 0, "preview/TeardownHook");
+    auto teardown = gf::preview::clientTeardown::tap_teardownHook::observe<&on_teardown>(gf_api, owner, 0, 0, "preview/TeardownHook");
     if (!teardown) {
         log_sub_error("preview.clientTeardown#teardownHook", teardown.status());
         return false;
     }
     // Subscribe record_hook before record_entry so an in-flight RecordFrame never sets t_record_app without clearing it.
-    auto record_hook = gf::ui::recordFrame::tap_recordHook::observe(gf_api, owner, &on_record_hook);
+    auto record_hook = gf::ui::recordFrame::tap_recordHook::observe<&on_record_hook>(gf_api, owner);
     if (!record_hook) {
         log_sub_error("ui.recordFrame#recordHook", record_hook.status());
         return false;
     }
-    auto record_entry = gf::ui::recordFrame::tap_entry::observe(gf_api, owner, &on_record_entry);
+    auto record_entry = gf::ui::recordFrame::tap_entry::observe<&on_record_entry>(gf_api, owner);
     if (!record_entry) {
         log_sub_error("ui.recordFrame#entry", record_entry.status());
         return false;
     }
-    auto ui_slot = gf::ui::gameUiFrame::tap_slotLoaded::observe(gf_api, owner, &on_ui_slot);
+    auto ui_slot = gf::ui::gameUiFrame::tap_slotLoaded::observe<&on_ui_slot>(gf_api, owner);
     if (!ui_slot) {
         log_sub_error("ui.gameUiFrame#slotLoaded", ui_slot.status());
         return false;

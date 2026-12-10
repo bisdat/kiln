@@ -1289,6 +1289,277 @@ class FunctionKindTests(unittest.TestCase):
                          "items.equipItem", "combat.applyDamage"):
             self.assertIn(expected, ids)
 
+    def test_p8_p9_p10_p11_p12_codegen_and_behavior(self):
+        # P8: direct Win64 eligibility checks
+        s = copy.deepcopy(SAMPLE)
+        t = make_tree(s)
+        try:
+            lock = rg.update_lock(t.root)
+            m = rg.load(t.root)
+            reflected = rg._load_reflected_types(t.root)
+            entries = {r.path: r.spec for r in m.registries["gameFunctions"].rows}
+            self.assertTrue(rg._gf_can_direct_win64(entries["items.equipItem"], reflected))
+            self.assertFalse(rg._gf_can_direct_win64(entries["items.sretCall"], reflected))
+
+            bad_cc = copy.deepcopy(entries["items.equipItem"])
+            bad_cc["callingConvention"] = "custom"
+            self.assertFalse(rg._gf_can_direct_win64(bad_cc, reflected))
+
+            bad_reg = copy.deepcopy(entries["items.equipItem"])
+            bad_reg["params"][0]["reg"] = "r10"
+            self.assertFalse(rg._gf_can_direct_win64(bad_reg, reflected))
+
+            bad_flt_reg = copy.deepcopy(entries["items.equipItem"])
+            bad_flt_reg["params"][1] = {"name": "f", "type": "f32", "reg": "rdx"}
+            self.assertFalse(rg._gf_can_direct_win64(bad_flt_reg, reflected))
+
+            extra_stack = copy.deepcopy(entries["items.equipItem"])
+            extra_stack["stackArgs"] = 2
+            self.assertFalse(rg._gf_can_direct_win64(extra_stack, reflected))
+
+            out = rg.render(m, lock)
+            common_h = out[rg.GATE_FUNCTIONS_ABI_COMMON]
+            items_h = out[f"{rg.GATE_FUNCTIONS_ABI_DIR}/items.g.h"]
+            combat_h = out[f"{rg.GATE_FUNCTIONS_ABI_DIR}/combat.g.h"]
+
+            # P8: common.g.h Win64 direct-call fast path + leaf SEH + header.size fallback
+            self.assertIn("#include <excpt.h>", common_h)
+            self.assertIn("api->prepare_call", common_h)
+            self.assertIn("api->note_call_fault", common_h)
+            self.assertIn("KILN_GF_ERR_USE_SLOW_CALL", common_h)
+            self.assertIn("KILN_GF_ERR_FAULTED", common_h)
+            self.assertIn("_exception_code()", common_h)
+            self.assertIn("EXCEPTION_EXECUTE_HANDLER", common_h)
+            self.assertIn("offsetof(KilnGateFunctionsApi, note_call_fault)", common_h)
+            # items.equipItem uses DirectWin64=true, items.sretCall uses DirectWin64=false
+            eq_section = items_h[items_h.index("namespace items::equipItem {"):items_h.index("namespace items::sretCall {")]
+            sret_section = items_h[items_h.index("namespace items::sretCall {"):]
+            self.assertIn("detail::call_impl<void*, 0, true>", eq_section)
+            self.assertIn("detail::call_ex_impl<void*, 0, true>", eq_section)
+            self.assertIn("detail::call_impl<void*, 1, false>", sret_section)
+            self.assertIn("detail::call_ex_impl<void*, 1, false>", sret_section)
+
+            # P9: lock-free address / tap_address with header.size fallback
+            self.assertIn("offsetof(KilnGateFunctionsApi, address) + sizeof(api->address)", common_h)
+            self.assertIn("api->address(stable_id)", common_h)
+            self.assertIn("offsetof(KilnGateFunctionsApi, tap_address) + sizeof(api->tap_address)", common_h)
+            self.assertIn("api->tap_address(stable_id, tap_index)", common_h)
+
+            # P10: generated taps pass KILN_GF_SUB_TYPED_ISOLATED
+            self.assertIn("KILN_GF_SUB_TYPED_ISOLATED", common_h)
+
+            # P11: namespace-scope inline constinit g_api, no function-local static atomic
+            self.assertIn("inline constinit std::atomic<const KilnGateFunctionsApi*> g_api{nullptr};", common_h)
+            self.assertNotIn("static std::atomic<const KilnGateFunctionsApi*>", common_h)
+
+            # P12: dead orig_*_ = store removed from BeforeEvent::flush_(), kept in OverrideEvent::flush_()
+            be_block = eq_section[eq_section.index("struct BeforeEvent {"):eq_section.index("struct AfterEvent {")]
+            ov_block = eq_section[eq_section.index("struct OverrideEvent {"):eq_section.index("inline CallResult<void*> call(")]
+            self.assertNotRegex(be_block, r"orig_[A-Za-z0-9_]+_\s*=")
+            self.assertIn("orig_equipSlot_ = equipSlot;", ov_block)
+            self.assertIn("std::is_empty_v<DecayFn>", common_h)
+            self.assertIn("subscribe_nttp_impl", common_h)
+            self.assertIn("subscribe_tap_nttp_impl", common_h)
+
+            # Compile and execute a C++20/C++23 host harness testing P9, P10, P11, P12 end-to-end
+            cxx = shutil.which("clang++") or shutil.which("g++")
+            if cxx:
+                with tempfile.TemporaryDirectory(prefix="gf-p8-12-") as td:
+                    td = Path(td)
+                    (td / "game_functions").mkdir()
+                    (td / "game_functions.g.h").write_text(out[rg.GATE_FUNCTIONS_ABI], encoding="utf-8")
+                    for rel in (rg.GATE_FUNCTIONS_ABI_COMMON,
+                                f"{rg.GATE_FUNCTIONS_ABI_DIR}/combat.g.h",
+                                f"{rg.GATE_FUNCTIONS_ABI_DIR}/items.g.h",
+                                f"{rg.GATE_FUNCTIONS_ABI_DIR}/ui.g.h"):
+                        (td / "game_functions" / Path(rel).name).write_text(out[rel], encoding="utf-8")
+                    harness = td / "p12_harness.cpp"
+                    harness.write_text(
+                        '#include <cassert>\n'
+                        '#include <cmath>\n'
+                        '#include <cstdint>\n'
+                        '#include <cstring>\n'
+                        '#include <string>\n'
+                        '#include "game_functions.g.h"\n'
+                        'namespace gf = kiln::gate::functions;\n'
+                        'struct M {\n'
+                        '    int addr_calls = 0, tap_addr_calls = 0, info_calls = 0, tap_info_calls = 0;\n'
+                        '    KilnGameFuncFn sub_fn = nullptr; void* sub_user = nullptr;\n'
+                        '    KilnGameFuncDestroyFn sub_dtor = nullptr; KilnGameFuncDisabledFn sub_dis = nullptr;\n'
+                        '    uint32_t sub_flags = 0; int32_t sub_prio = 0; std::string sub_label;\n'
+                        '    KilnGameTapFn tap_fn = nullptr; void* tap_user = nullptr;\n'
+                        '    KilnGameFuncDestroyFn tap_dtor = nullptr; KilnGameFuncDisabledFn tap_dis = nullptr;\n'
+                        '    uint32_t tap_flags = 0; int32_t tap_prio = 0; std::string tap_label;\n'
+                        '    int orig_calls = 0;\n'
+                        '    int dtor_calls = 0;\n'
+                        '};\n'
+                        'static M g;\n'
+                        'static uintptr_t KILN_CALL m_addr(uint32_t) { ++g.addr_calls; return 0x1400AAA0ull; }\n'
+                        'static uintptr_t KILN_CALL m_tap_addr(uint32_t, uint32_t) { ++g.tap_addr_calls; return 0x1400BBB0ull; }\n'
+                        'static KilnResult KILN_CALL m_info(uint32_t sid, KilnGameFuncInfo* out) {\n'
+                        '    ++g.info_calls; std::memset(out, 0, sizeof(*out)); out->size = sizeof(*out);\n'
+                        '    out->stable_id = sid; out->state = KILN_GF_STATE_RESOLVED; out->address = 0x14001110ull; return KILN_OK;\n'
+                        '}\n'
+                        'static KilnResult KILN_CALL m_tap_info(uint32_t sid, uint32_t ti, KilnGameFuncTapInfo* out) {\n'
+                        '    ++g.tap_info_calls; std::memset(out, 0, sizeof(*out)); out->size = sizeof(*out);\n'
+                        '    out->func_id = sid; out->tap_index = ti; out->state = KILN_GF_STATE_HOOKED; out->address = 0x14002220ull; return KILN_OK;\n'
+                        '}\n'
+                        'static KilnResult KILN_CALL m_sub(KilnOwner, const KilnGameFuncSubDesc* d, KilnGameFuncFn fn, void* u, KilnHandle* out) {\n'
+                        '    g.sub_fn = fn; g.sub_user = u; g.sub_dtor = d->destroy_user; g.sub_dis = d->on_disabled;\n'
+                        '    g.sub_flags = d->flags; g.sub_prio = d->priority;\n'
+                        '    g.sub_label = d->label.ptr ? std::string(d->label.ptr, d->label.len) : std::string();\n'
+                        '    *out = 11; return KILN_OK;\n'
+                        '}\n'
+                        'static KilnResult KILN_CALL m_sub_tap(KilnOwner, const KilnGameFuncTapDesc* d, KilnGameTapFn fn, void* u, KilnHandle* out) {\n'
+                        '    g.tap_fn = fn; g.tap_user = u; g.tap_dtor = d->destroy_user; g.tap_dis = d->on_disabled;\n'
+                        '    g.tap_flags = d->flags; g.tap_prio = d->priority;\n'
+                        '    g.tap_label = d->label.ptr ? std::string(d->label.ptr, d->label.len) : std::string();\n'
+                        '    *out = 22; return KILN_OK;\n'
+                        '}\n'
+                        'static KilnResult KILN_CALL m_unsub(KilnHandle h) {\n'
+                        '    if (h == 11 && g.sub_dtor) { g.sub_dtor(g.sub_user); g.sub_dtor = nullptr; ++g.dtor_calls; }\n'
+                        '    if (h == 22 && g.tap_dtor) { g.tap_dtor(g.tap_user); g.tap_dtor = nullptr; ++g.dtor_calls; }\n'
+                        '    return KILN_OK;\n'
+                        '}\n'
+                        'static KilnResult KILN_CALL m_call_orig(KilnGameFuncCall* c) {\n'
+                        '    ++g.orig_calls; c->flags |= KILN_GF_CALL_ORIG_CALLED; c->frame->rax = c->frame->gpr[0]; return KILN_OK;\n'
+                        '}\n'
+                        'static int g_fn_hits = 0;\n'
+                        'namespace {\n'
+                        'void nttp_observe(const gf::items::equipItem::Event& ev) { if (ev.equipSlot == 4) ++g_fn_hits; }\n'
+                        'void nttp_before(gf::items::equipItem::BeforeEvent& ev) { ++g_fn_hits; ev.equipSlot = 9; }\n'
+                        'void nttp_after(gf::items::equipItem::AfterEvent& ev) { if (!ev.unwinding()) ++g_fn_hits; }\n'
+                        'void nttp_override(gf::items::equipItem::OverrideEvent& ev) {\n'
+                        '    ++g_fn_hits; ev.equipSlot = 8; ev.call_original(); ev.equipSlot = 4;\n'
+                        '}\n'
+                        'void nttp_tap_obs(const gf::combat::applyDamage::tap_damageRaw::Event& ev) { if (ev.rawSum == 77) ++g_fn_hits; }\n'
+                        'void nttp_tap_mod(gf::combat::applyDamage::tap_damageMod::ModifyEvent& ev) { ++g_fn_hits; ev.damage = 333; }\n'
+                        '}\n'
+                        'int main() {\n'
+                        '    KilnGateFunctionsApi api{};\n'
+                        '    api.header = {sizeof(api), KILN_GATE_FUNCTIONS_VERSION};\n'
+                        '    api.info = &m_info; api.tap_info = &m_tap_info;\n'
+                        '    api.address = &m_addr; api.tap_address = &m_tap_addr;\n'
+                        '    api.subscribe = &m_sub; api.subscribe_tap = &m_sub_tap; api.unsubscribe = &m_unsub;\n'
+                        '    api.call_original = &m_call_orig;\n'
+                        '    gf::bind(&api);\n'
+                        '    // P9: lock-free address() / tap_address() bypass info() / tap_info()\n'
+                        '    assert(gf::items::equipItem::address() == 0x1400AAA0ull);\n'
+                        '    assert(g.addr_calls == 1 && g.info_calls == 0);\n'
+                        '    assert(gf::combat::applyDamage::tap_damageRaw::address() == 0x1400BBB0ull);\n'
+                        '    assert(g.tap_addr_calls == 1 && g.tap_info_calls == 0);\n'
+                        '    // P9 fallback: older 176B table falls back to info() / tap_info()\n'
+                        '    KilnGateFunctionsApi old_api = api;\n'
+                        '    old_api.header.size = offsetof(KilnGateFunctionsApi, tap_state) + sizeof(old_api.tap_state);\n'
+                        '    assert(gf::items::equipItem::address(&old_api) == 0x14001110ull && g.info_calls == 1 && g.addr_calls == 1);\n'
+                        '    assert(gf::combat::applyDamage::tap_damageRaw::address(&old_api) == 0x14002220ull && g.tap_info_calls == 1 && g.tap_addr_calls == 1);\n'
+                        '    // P10: generated taps pass KILN_GF_SUB_TYPED_ISOLATED on 208B table, omitted on legacy 176B table\n'
+                        '    {\n'
+                        '        auto s1 = gf::combat::applyDamage::tap_damageRaw::observe(1, [](const auto&) {});\n'
+                        '        assert((g.tap_flags & KILN_GF_SUB_TYPED_ISOLATED) != 0);\n'
+                        '        assert(g.tap_user == nullptr && g.tap_dtor == nullptr);\n'
+                        '        auto s2 = gf::combat::applyDamage::tap_damageMod::modify(1, [](auto& ev) { ev.damage = 55; });\n'
+                        '        assert((g.tap_flags & KILN_GF_SUB_TYPED_ISOLATED) != 0);\n'
+                        '        assert(g.tap_user == nullptr && g.tap_dtor == nullptr);\n'
+                        '        KilnRegisters regs{}; regs.rax = 10; regs.rbx = 0xDEADBEEFull; regs.rcx = 0x12345678ull;\n'
+                        '        g.tap_fn(&regs, 0, g.tap_user);\n'
+                        '        assert(regs.rax == 55 && regs.rbx == 0xDEADBEEFull && regs.rcx == 0x12345678ull);\n'
+                        '        auto s_old = gf::combat::applyDamage::tap_damageRaw::observe(&old_api, 1, [](const auto&) {});\n'
+                        '        assert((g.tap_flags & KILN_GF_SUB_TYPED_ISOLATED) == 0);\n'
+                        '    }\n'
+                        '    // P12: stateless lambdas on entry hooks do zero heap allocation\n'
+                        '    {\n'
+                        '        auto s_obs = gf::items::equipItem::observe(1, [](const auto&) { ++g_fn_hits; });\n'
+                        '        assert(g.sub_user == nullptr && g.sub_dtor == nullptr);\n'
+                        '        auto s_bef = gf::items::equipItem::before(1, [](auto& ev) { ev.equipSlot = 6; });\n'
+                        '        assert(g.sub_user == nullptr && g.sub_dtor == nullptr);\n'
+                        '        KilnCallFrame f{}; f.gpr[3] = 2;\n'
+                        '        KilnGameFuncCall c{sizeof(c), 0, gf::items::equipItem::kStableId, 0, &f, 0, 11, nullptr};\n'
+                        '        g.sub_fn(&c, g.sub_user);\n'
+                        '        assert(f.gpr[3] == 6);\n'
+                        '        auto s_aft = gf::items::equipItem::after(1, [](auto&) { ++g_fn_hits; });\n'
+                        '        assert(g.sub_user == nullptr && g.sub_dtor == nullptr);\n'
+                        '        // Capturing lambda allocates box and invokes dtor on reset\n'
+                        '        int cap = 0;\n'
+                        '        const int prev_dtors = g.dtor_calls;\n'
+                        '        {\n'
+                        '            auto s_cap = gf::items::equipItem::before(1, [&](auto&) { ++cap; });\n'
+                        '            assert(g.sub_user != nullptr && g.sub_dtor != nullptr);\n'
+                        '            g.sub_fn(&c, g.sub_user);\n'
+                        '            assert(cap == 1);\n'
+                        '        }\n'
+                        '        assert(g.dtor_calls == prev_dtors + 1);\n'
+                        '    }\n'
+                        '    // P12: NTTP <&fn> overloads for observe, before, after, override_fn, tap observe, tap modify\n'
+                        '    {\n'
+                        '        g_fn_hits = 0;\n'
+                        '        KilnCallFrame f{}; int out_buf = 0; f.gpr[0] = reinterpret_cast<uintptr_t>(&out_buf); f.gpr[3] = 4;\n'
+                        '        KilnGameFuncCall c{sizeof(c), 0, gf::items::equipItem::kStableId, 0, &f, 0, 11, nullptr};\n'
+                        '        // Bound form including literal 0 owner with 1..4 args (no ambiguity with api_ptr!)\n'
+                        '        auto n0 = gf::items::equipItem::observe<&nttp_observe>(0);\n'
+                        '        assert(g.sub_user == nullptr && g.sub_dtor == nullptr && g.sub_label == "items.equipItem");\n'
+                        '        g.sub_fn(&c, g.sub_user); assert(g_fn_hits == 1);\n'
+                        '        auto n1 = gf::items::equipItem::before<&nttp_before>(0, 10, 0, "nttp/before");\n'
+                        '        assert(g.sub_user == nullptr && g.sub_dtor == nullptr && g.sub_prio == 10 && g.sub_label == "nttp/before");\n'
+                        '        g.sub_fn(&c, g.sub_user); assert(g_fn_hits == 2 && f.gpr[3] == 9);\n'
+                        '        auto n2 = gf::items::equipItem::before<&nttp_before>(0, 5, 0);\n'
+                        '        assert(g.sub_prio == 5);\n'
+                        '        auto n3 = gf::items::equipItem::after<&nttp_after>(&api, 1, -2, 0, "nttp/after");\n'
+                        '        assert(g.sub_user == nullptr && g.sub_dtor == nullptr && g.sub_prio == -2 && g.sub_label == "nttp/after");\n'
+                        '        g.sub_fn(&c, g.sub_user); assert(g_fn_hits == 3);\n'
+                        '        // override_fn<&fn> with explicit api even when bound() == nullptr\n'
+                        '        gf::bind(nullptr);\n'
+                        '        auto n4 = gf::items::equipItem::override_fn<&nttp_override>(&api, 1, 0, 0, "nttp/ov");\n'
+                        '        assert(g.sub_dtor == nullptr);\n'
+                        '        f.gpr[3] = 4;\n'
+                        '        g.sub_fn(&c, g.sub_user);\n'
+                        '        assert(g_fn_hits == 4 && g.orig_calls == 1 && f.gpr[3] == 4 && f.rax == reinterpret_cast<uintptr_t>(&out_buf));\n'
+                        '        gf::bind(&api);\n'
+                        '        // NTTP with on_disabled\n'
+                        '        KilnHandle disabled_h = 0;\n'
+                        '        {\n'
+                        '            auto n5 = gf::items::equipItem::before<&nttp_before>(1, 0, 0, nullptr, [&](KilnHandle h) { disabled_h = h; });\n'
+                        '            assert(g.sub_user != nullptr && g.sub_dtor != nullptr && g.sub_dis != nullptr);\n'
+                        '            g.sub_dis(11, g.sub_user);\n'
+                        '            assert(disabled_h == 11);\n'
+                        '        }\n'
+                        '        // Tap NTTP observe & modify (bound + explicit api + literal 0 owner + KILN_GF_SUB_TYPED_ISOLATED)\n'
+                        '        auto t1 = gf::combat::applyDamage::tap_damageRaw::observe<&nttp_tap_obs>(0, 3, 0, "nttp/tap_obs");\n'
+                        '        assert(g.tap_user == nullptr && g.tap_dtor == nullptr && (g.tap_flags & KILN_GF_SUB_TYPED_ISOLATED) != 0 && g.tap_prio == 3);\n'
+                        '        KilnRegisters regs{}; regs.rax = 77;\n'
+                        '        g.tap_fn(&regs, 0, g.tap_user); assert(g_fn_hits == 5);\n'
+                        '        auto t2 = gf::combat::applyDamage::tap_damageMod::modify<&nttp_tap_mod>(&api, 1, 7, 0, "nttp/tap_mod");\n'
+                        '        assert(g.tap_user == nullptr && g.tap_dtor == nullptr && (g.tap_flags & KILN_GF_SUB_TYPED_ISOLATED) != 0 && g.tap_prio == 7);\n'
+                        '        g.tap_fn(&regs, 0, g.tap_user); assert(g_fn_hits == 6 && regs.rax == 333);\n'
+                        '        KilnHandle tap_dis_h = 0;\n'
+                        '        {\n'
+                        '            auto t3 = gf::combat::applyDamage::tap_damageMod::modify<&nttp_tap_mod>(1, 0, 0, nullptr, [&](KilnHandle h) { tap_dis_h = h; });\n'
+                        '            assert(g.tap_user != nullptr && g.tap_dtor != nullptr && g.tap_dis != nullptr);\n'
+                        '            g.tap_dis(22, g.tap_user);\n'
+                        '            assert(tap_dis_h == 22);\n'
+                        '        }\n'
+                        '    }\n'
+                        '    gf::bind(nullptr);\n'
+                        '    return 0;\n'
+                        '}\n',
+                        encoding="utf-8",
+                    )
+                    exe = td / "p12_harness"
+                    compilers = [c for c in (shutil.which("clang++"), shutil.which("g++")) if c]
+                    for comp in compilers:
+                        for std in ("-std=c++20", "-std=c++23"):
+                            res = subprocess.run(
+                                [comp, std, "-Wall", "-Wextra", "-Werror", "-Wfloat-equal",
+                                 f"-I{REPO / 'native' / 'core' / 'abi'}", f"-I{td}",
+                                 str(harness), "-o", str(exe)],
+                                capture_output=True, text=True,
+                            )
+                            self.assertEqual(res.returncode, 0, f"{comp} {std} compile failed:\n{res.stderr}")
+                        run_res = subprocess.run([str(exe)], capture_output=True, text=True)
+                        self.assertEqual(run_res.returncode, 0, f"{comp} p12_harness failed:\n{run_res.stderr}")
+        finally:
+            t.close()
+
 
 if __name__ == "__main__":
     unittest.main()

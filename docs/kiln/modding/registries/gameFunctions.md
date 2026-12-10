@@ -4,7 +4,7 @@
 
 Kiln's catalog of the game functions a mod may call or hook, and of the points inside them (taps) it may observe or change. Each has a stable Kiln id; Kiln finds the function on every game build, so a mod never names the game's own functions, addresses or types.
 
-- Version: 0.1.8, experimental (KILNX035)
+- Version: 0.1.9, experimental (KILNX035)
 - C ABI service: `kiln.gate.functions` (`kiln_gate_functions.h`)
 - C++20 typed bindings: `game_functions/<area>.g.h` or `game_functions.g.h` (`namespace kiln::gate::functions`)
 - C#: `Kiln.GameFunctions` (Kiln.Hooks) and `Registries.GameFunctions` (Kiln.Registry)
@@ -35,7 +35,7 @@ How a hooked call runs: the before handlers (highest priority first, then in sub
 | `items.guidToItemId` | GUID To Sequence Id | both | any | service | call | `-` | - |
 | `ui.mapCanvasDraw` | Map Canvas Draw | client | clientMain | service | before, after | `-` | - |
 | `ui.mapViewFocus` | Map View Focus | client | clientMain | service | call | `-` | - |
-| `rules.fogDiscover` | Map Fog Discover | client | jobWorker | service | call, observe, before, after | `-` | - |
+| `rules.fogDiscover` | Map Fog Discover | client | jobWorker | service | call, observe, before, after, cancel | `-` | - |
 | `ui.confirmRenderer` | Confirm Dialog Renderer | client | clientMain | service | call, before | `ui.confirm` | - |
 | `ui.doAllDamagePoints` | Draw All Damage Numbers | client | clientMain | service | before, after | `ui.damage_numbers` | - |
 | `ui.centerMessagePush` | Center Banner Message Push | client | clientMain | service | call | `ui.hud.banner` | - |
@@ -543,7 +543,7 @@ Reveals circular fog-of-war around a world XZ coordinate; Kiln captures the FogO
 - Stable id: `0x00360053`
 - Side and thread: client, jobWorker
 - Tier: service; capability: `-`
-- Stages: call, observe, before, after
+- Stages: call, observe, before, after, cancel
 - Arguments: 0 `fow`: pointer (ArgInt), 1 `xz`: read-only pointer (ArgInt), 2 `range`: f32 (ArgF32)
 - Returns: nothing
 
