@@ -3986,15 +3986,29 @@ def render_gate_functions_abi_common():
         "    }",
         "}",
         "",
-        "template <typename Fn>",
+        "// The optional on_disabled argument of the generated subscription functions: nullptr (none), or a callable taking",
+        "// the subscription's KilnHandle. Kiln calls it once when it switches the subscription off after a fault (its own",
+        "// or another subscription of the same owner on the same function; kiln_gate_functions.h, \"Faults\"), on the",
+        "// faulting thread, outside Kiln's locks. A core whose table predates state() never calls it.",
+        "template <typename D>",
+        "concept disabled_callback = std::is_null_pointer_v<std::remove_cvref_t<D>> ||",
+        "                            std::invocable<std::remove_cvref_t<D>&, KilnHandle>;",
+        "",
+        "template <typename Fn, typename OnDisabled = std::nullptr_t>",
         "struct CallbackBox {",
         "    const KilnGateFunctionsApi* api;",
         "    Fn fn;",
+        "    OnDisabled on_disabled{};",
         "};",
         "",
-        "template <typename Fn>",
+        "template <typename Box>",
         "inline void KILN_CALL destroy_box(void* p) {",
-        "    delete static_cast<CallbackBox<Fn>*>(p);",
+        "    delete static_cast<Box*>(p);",
+        "}",
+        "",
+        "template <typename Box>",
+        "inline void KILN_CALL disabled_box(KilnHandle h, void* p) {",
+        "    static_cast<Box*>(p)->on_disabled(h);",
         "}",
         "",
         "template <typename Fn>",
@@ -4007,13 +4021,15 @@ def render_gate_functions_abi_common():
         "    return KilnStr{fallback, fallback_len};",
         "}",
         "",
-        "template <typename EventT, bool PassApi, bool FlushAfter, typename Fn>",
+        "template <typename EventT, bool PassApi, bool FlushAfter, typename Fn, typename OnDisabled = std::nullptr_t>",
         "inline Subscription subscribe_impl(const KilnGateFunctionsApi* api, KilnOwner owner, uint32_t stable_id,",
-        "                                   uint32_t phase, int32_t priority, uint32_t flags, KilnStr label, Fn&& cb) {",
+        "                                   uint32_t phase, int32_t priority, uint32_t flags, KilnStr label, Fn&& cb,",
+        "                                   OnDisabled&& on_disabled = nullptr) {",
         "    if (!api || !api->subscribe) return Subscription{nullptr, 0, KILN_ERR_UNAVAILABLE};",
         "    using DecayFn = std::decay_t<Fn>;",
-        "    using Box = CallbackBox<DecayFn>;",
-        "    auto* box = new Box{api, std::forward<Fn>(cb)};",
+        "    using DecayDis = std::decay_t<OnDisabled>;",
+        "    using Box = CallbackBox<DecayFn, DecayDis>;",
+        "    auto* box = new Box{api, std::forward<Fn>(cb), std::forward<OnDisabled>(on_disabled)};",
         "    auto thunk = [](KilnGameFuncCall* c, void* u) {",
         "        auto* b = static_cast<Box*>(u);",
         "        if constexpr (PassApi) {",
@@ -4033,7 +4049,8 @@ def render_gate_functions_abi_common():
         "    desc.priority = priority;",
         "    desc.flags = flags;",
         "    desc.label = label;",
-        "    desc.destroy_user = &destroy_box<DecayFn>;",
+        "    desc.destroy_user = &destroy_box<Box>;",
+        "    if constexpr (!std::is_null_pointer_v<DecayDis>) desc.on_disabled = &disabled_box<Box>;",
         "    KilnHandle h = 0;",
         "    const KilnResult rc = api->subscribe(owner, &desc, +thunk, box, &h);",
         "    if (rc != KILN_OK) {",
@@ -4043,14 +4060,15 @@ def render_gate_functions_abi_common():
         "    return Subscription{api, h, KILN_OK};",
         "}",
         "",
-        "template <typename EventT, bool FlushAfter, typename Fn>",
+        "template <typename EventT, bool FlushAfter, typename Fn, typename OnDisabled = std::nullptr_t>",
         "inline Subscription subscribe_tap_impl(const KilnGateFunctionsApi* api, KilnOwner owner, uint32_t stable_id,",
         "                                       uint32_t tap_index, uint32_t mode, bool checked, int32_t priority,",
-        "                                       uint32_t flags, KilnStr label, Fn&& cb) {",
+        "                                       uint32_t flags, KilnStr label, Fn&& cb, OnDisabled&& on_disabled = nullptr) {",
         "    if (!api || !api->subscribe_tap) return Subscription{nullptr, 0, KILN_ERR_UNAVAILABLE};",
         "    using DecayFn = std::decay_t<Fn>;",
-        "    using Box = CallbackBox<DecayFn>;",
-        "    auto* box = new Box{api, std::forward<Fn>(cb)};",
+        "    using DecayDis = std::decay_t<OnDisabled>;",
+        "    using Box = CallbackBox<DecayFn, DecayDis>;",
+        "    auto* box = new Box{api, std::forward<Fn>(cb), std::forward<OnDisabled>(on_disabled)};",
         "    auto thunk = [](KilnRegisters* regs, uintptr_t caller, void* u) {",
         "        auto* b = static_cast<Box*>(u);",
         "        using RawEv = std::remove_const_t<EventT>;",
@@ -4066,7 +4084,8 @@ def render_gate_functions_abi_common():
         "    desc.priority = priority;",
         "    desc.flags = flags | (checked ? KILN_GF_SUB_CHECKED : 0u);",
         "    desc.label = label;",
-        "    desc.destroy_user = &destroy_box<DecayFn>;",
+        "    desc.destroy_user = &destroy_box<Box>;",
+        "    if constexpr (!std::is_null_pointer_v<DecayDis>) desc.on_disabled = &disabled_box<Box>;",
         "    KilnHandle h = 0;",
         "    const KilnResult rc = api->subscribe_tap(owner, &desc, +thunk, box, &h);",
         "    if (rc != KILN_OK) {",
@@ -4216,8 +4235,14 @@ def render_gate_functions_abi_common():
         "    return t;",
         "}",
         "",
+        "// One lock-free read through state() / tap_state() when the core has them, else a copy of the info record.",
         "inline bool is_resolved(uint32_t stable_id, const KilnGateFunctionsApi* api = bound()) noexcept {",
-        "    if (!api || !api->info) return false;",
+        "    if (!api) return false;",
+        "    if (api->header.size >= offsetof(KilnGateFunctionsApi, state) + sizeof(api->state) && api->state) {",
+        "        const uint32_t s = api->state(stable_id);",
+        "        return s == KILN_GF_STATE_RESOLVED || s == KILN_GF_STATE_HOOKED;",
+        "    }",
+        "    if (!api->info) return false;",
         "    KilnGameFuncInfo info{};",
         "    info.size = sizeof(info);",
         "    if (api->info(stable_id, &info) != KILN_OK) return false;",
@@ -4226,7 +4251,12 @@ def render_gate_functions_abi_common():
         "",
         "inline bool is_tap_resolved(uint32_t stable_id, uint32_t tap_index,",
         "                            const KilnGateFunctionsApi* api = bound()) noexcept {",
-        "    if (!api || !api->tap_info) return false;",
+        "    if (!api) return false;",
+        "    if (api->header.size >= offsetof(KilnGateFunctionsApi, tap_state) + sizeof(api->tap_state) && api->tap_state) {",
+        "        const uint32_t s = api->tap_state(stable_id, tap_index);",
+        "        return s == KILN_GF_STATE_RESOLVED || s == KILN_GF_STATE_HOOKED;",
+        "    }",
+        "    if (!api->tap_info) return false;",
         "    KilnGameFuncTapInfo info{};",
         "    info.size = sizeof(info);",
         "    if (api->tap_info(stable_id, tap_index, &info) != KILN_OK) return false;",
@@ -4404,6 +4434,8 @@ def _render_gate_functions_area_abi(area, items, reflected):
             out += [
                 "    uintptr_t caller() const noexcept { return call_->caller; }",
                 "    bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }",
+                "    // The call is unwinding (it threw or faulted): there is no result; only undo what a BEFORE set up.",
+                "    bool unwinding() const noexcept { return (call_->flags & KILN_GF_CALL_UNWINDING) != 0; }",
             ]
             if sret:
                 out.append("    void* sret_out() const noexcept { return detail::read_arg<void*, 0>(call_->frame); }")
@@ -4485,13 +4517,14 @@ def _render_gate_functions_area_abi(area, items, reflected):
         def emit_sub(fn_method, phase_macro, ev_type, ev_arg_type, flush_after, pass_api):
             pa = "true" if pass_api else "false"
             fa = "true" if flush_after else "false"
-            out.append(f"template <typename Fn> requires std::invocable<Fn&, {ev_arg_type}>")
-            out.append(f"inline Subscription {fn_method}(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {{")
-            out.append(f"    return detail::subscribe_impl<{ev_type}, {pa}, {fa}>(api, owner, kStableId, {phase_macro}, priority, flags, detail::resolve_label(label, kId, {eid_len}u), std::forward<Fn>(cb));")
+            req = f"requires std::invocable<Fn&, {ev_arg_type}> && detail::disabled_callback<OnDisabled>"
+            out.append(f"template <typename Fn, typename OnDisabled = std::nullptr_t> {req}")
+            out.append(f"inline Subscription {fn_method}(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr, OnDisabled&& on_disabled = nullptr) {{")
+            out.append(f"    return detail::subscribe_impl<{ev_type}, {pa}, {fa}>(api, owner, kStableId, {phase_macro}, priority, flags, detail::resolve_label(label, kId, {eid_len}u), std::forward<Fn>(cb), std::forward<OnDisabled>(on_disabled));")
             out.append("}")
-            out.append(f"template <typename Fn> requires std::invocable<Fn&, {ev_arg_type}>")
-            out.append(f"inline Subscription {fn_method}(KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {{")
-            out.append(f"    return {fn_method}(bound(), owner, std::forward<Fn>(cb), priority, flags, label);")
+            out.append(f"template <typename Fn, typename OnDisabled = std::nullptr_t> {req}")
+            out.append(f"inline Subscription {fn_method}(KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr, OnDisabled&& on_disabled = nullptr) {{")
+            out.append(f"    return {fn_method}(bound(), owner, std::forward<Fn>(cb), priority, flags, label, std::forward<OnDisabled>(on_disabled));")
             out.append("}")
             out.append("")
 
@@ -4579,13 +4612,13 @@ def _render_gate_functions_area_abi(area, items, reflected):
                 "        }",
                 "    };",
                 "",
-                "    template <typename Fn> requires std::invocable<Fn&, const Event&>",
-                "    static Subscription observe(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {",
-                f"        return detail::subscribe_tap_impl<const Event, false>(api, owner, kStableId, kTapIndex, KILN_GF_TAP_OBSERVE, kChecked, priority, flags, detail::resolve_label(label, {cstr(tlabel)}, {tlabel_len}u), std::forward<Fn>(cb));",
+                "    template <typename Fn, typename OnDisabled = std::nullptr_t> requires std::invocable<Fn&, const Event&> && detail::disabled_callback<OnDisabled>",
+                "    static Subscription observe(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr, OnDisabled&& on_disabled = nullptr) {",
+                f"        return detail::subscribe_tap_impl<const Event, false>(api, owner, kStableId, kTapIndex, KILN_GF_TAP_OBSERVE, kChecked, priority, flags, detail::resolve_label(label, {cstr(tlabel)}, {tlabel_len}u), std::forward<Fn>(cb), std::forward<OnDisabled>(on_disabled));",
                 "    }",
-                "    template <typename Fn> requires std::invocable<Fn&, const Event&>",
-                "    static Subscription observe(KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {",
-                "        return observe(bound(), owner, std::forward<Fn>(cb), priority, flags, label);",
+                "    template <typename Fn, typename OnDisabled = std::nullptr_t> requires std::invocable<Fn&, const Event&> && detail::disabled_callback<OnDisabled>",
+                "    static Subscription observe(KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr, OnDisabled&& on_disabled = nullptr) {",
+                "        return observe(bound(), owner, std::forward<Fn>(cb), priority, flags, label, std::forward<OnDisabled>(on_disabled));",
                 "    }",
             ]
 
@@ -4633,13 +4666,13 @@ def _render_gate_functions_area_abi(area, items, reflected):
                 out += [
                     "    };",
                     "",
-                    "    template <typename Fn> requires std::invocable<Fn&, ModifyEvent&>",
-                    "    static Subscription modify(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {",
-                    f"        return detail::subscribe_tap_impl<ModifyEvent, true>(api, owner, kStableId, kTapIndex, KILN_GF_TAP_MODIFY, kChecked, priority, flags, detail::resolve_label(label, {cstr(tlabel)}, {tlabel_len}u), std::forward<Fn>(cb));",
+                    "    template <typename Fn, typename OnDisabled = std::nullptr_t> requires std::invocable<Fn&, ModifyEvent&> && detail::disabled_callback<OnDisabled>",
+                    "    static Subscription modify(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr, OnDisabled&& on_disabled = nullptr) {",
+                    f"        return detail::subscribe_tap_impl<ModifyEvent, true>(api, owner, kStableId, kTapIndex, KILN_GF_TAP_MODIFY, kChecked, priority, flags, detail::resolve_label(label, {cstr(tlabel)}, {tlabel_len}u), std::forward<Fn>(cb), std::forward<OnDisabled>(on_disabled));",
                     "    }",
-                    "    template <typename Fn> requires std::invocable<Fn&, ModifyEvent&>",
-                    "    static Subscription modify(KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {",
-                    "        return modify(bound(), owner, std::forward<Fn>(cb), priority, flags, label);",
+                    "    template <typename Fn, typename OnDisabled = std::nullptr_t> requires std::invocable<Fn&, ModifyEvent&> && detail::disabled_callback<OnDisabled>",
+                    "    static Subscription modify(KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr, OnDisabled&& on_disabled = nullptr) {",
+                    "        return modify(bound(), owner, std::forward<Fn>(cb), priority, flags, label, std::forward<OnDisabled>(on_disabled));",
                     "    }",
                 ]
 
@@ -4973,6 +5006,16 @@ def render_gate_functions_doc(reg, lock, public=True):
         f"position, the accessor that reads it from a hooked call ({q}ArgInt{q}, {q}ArgF32{q}, {q}ArgF64{q}) and its kind. "
         f"A tap's **write_mask** is the set it may change, as {q}GameFunctionTapInfo.WriteMask{q} reports it; 0 means "
         "observe only.",
+        "",
+        "How a hooked call runs: the before handlers (highest priority first, then in subscription order), the latest "
+        "override or the game's function, the after handlers in exactly the reverse order, then observe. A before that "
+        "cancels (where the function allows it) skips the rest of the befores, every override and the game's function; "
+        "only the after handlers the call reached still run, with the call marked cancelled: all of a mod's afters when "
+        "one of its befores on that function ran, and otherwise those above the cancelling before. If the game's "
+        f"function or an override throws, the after handlers still run, marked unwinding ({q}GameFunctionCall.Unwinding{q}, "
+        f"{q}AfterEvent::unwinding(){q}), so a before/after pair can undo its state. A native fault in a handler switches "
+        "off that mod's other subscriptions on the same function too, so a pair never runs half; the optional "
+        f"on-disabled callback ({q}onDisabled{q} in C#, {q}on_disabled{q} in C/C++) says so.",
         "",
         "## Functions",
         "",
