@@ -705,6 +705,36 @@ So a modder's "fuel" is a recipe input, which the data already supports. Anythin
 
 Items and models are found by GUID each frame, and a miss leaves the slot empty: `ItemRegistryFind` is tested here. **[dec]**
 
+### 3.2.1 Who reads a resolved slot's dye (kiln.visuals colours, 0.2.0-dev.32.35) **[dis]**
+`ResolveEquipmentVisuals` (sigdb `visuals/ResolveEquipmentVisuals`) fills 24 slots of 48 bytes: `ItemInstanceInfo` (+0x00,
+20 bytes), the dye's item id (`ColorPaletteItem.paletteItemId`, +0x14), the item's `ItemInfo*` (+0x18) and the dye's
+`ItemInfo*` (+0x20). kiln.visuals' colour override points +0x20 at a Kiln-owned copy of an `ItemInfo` with
+`itemColorCombinationSetup` replaced, so the question was who reads that pointer and what they read through it.
+Static disassembly of every caller, client 27234833 (`598f0973…`), with the render caller re-checked on 26430625 and
+27093864 (same instructions, same offsets) and the server's only caller on server 27235125:
+
+| Caller (client 27234833) | Program | Reads of the slot | Through the dye pointer (+0x20) |
+|---|---|---|---|
+| `0x38e520` (calls at `0x38e619`) | `render_equipment_models_ag2` | +0x18, +0x20 per slot, in the same frame | only `color0..2` (`+0x73c`, `+0x740`, `+0x744` on these builds), copied by value into `RenderEquipment.colors[slot]`; no `isSet` or category test on the dye; the pointer's stack copy is overwritten in the same loop iteration (`0x38e917`) |
+| `0x38d070` (calls at `0x38d383`) | `equipment_visuals` (held `visualEntity` spawns) | +0x00..+0x13 and +0x18 (helper `0x38b710`) | never read |
+| `0x38d910` (calls at `0x38db99`) | `local_player_ui_render_setup` | ids only: +0x08 and +0x14, through helper `0x1250520` | never read: the helper looks both ids up again with `ItemRegistryFind`, takes the dye only when its `category` (`+0xcc`) is `ColorPalette` (16) and its `isSet` (`+0x748`) is set, else the item's own colours |
+| server `0x14a025` (calls at `0x14a2f3`) | `equipment_visuals` | +0x00..+0x13 and +0x18 (helper `0x148950`) | never read |
+
+So:
+- In the world the colours come from the pointer alone and are read within the frame that resolved them; a copy only
+  has to hold the three colours at the reflected offsets and stay alive a little longer than one frame. kiln.visuals
+  copies a real `ItemInfo` (the slot's dye, else the worn item) of the size `kiln.types` gives for `keen::ItemInfo`, so
+  any other field a later build might read is real data, writes `color0..2` and `isSet` at the offsets of
+  `ItemInfo.itemColorCombinationSetup` from `kiln.types` (no game offsets in Kiln's code), keeps one copy per colour set
+  and item registry, and frees a copy no resolve has used for a few seconds.
+- The game's own equipment-screen paper doll and Kiln's `UiCharacterPreview` (which copies `G38UiPlayData`'s per-slot
+  description, `native/services/ui/character_preview_inputs.h`) re-resolve the dye by id, so they show the slot's dye
+  id (the worn dye, or the override's `dye_item_id`), not custom colours. Showing custom colours there would need
+  `UiCharacterPreview` to patch the copied per-slot colours (24 entries of 0x58 bytes from `G38UiPlayData + 0x8c8`,
+  colours at entry +0x48/+0x4c/+0x50 and a set byte at +0x54 on 27234833): not done.
+- `keen::Color` is `0xAABBGGRR` (red in the low byte, `client-render.md`). Vanilla dyes store 8-bit values; Kiln passes
+  the three values through unchanged.
+
 ### 3.3 Bodies **[data]**
 - One skeleton, `87b29df6…`, 102 joints, for both genders.
 - Body parts are items with `BodyPart_*` slots, category `Customization`, `VC_*`, 133. Male and female are separate models: `VC_Body_Chest_01`: `visualModel` male, `visualModels[{Female}]` female. Heads per gender.

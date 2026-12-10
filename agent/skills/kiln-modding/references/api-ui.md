@@ -311,6 +311,15 @@ glides with visually on players and NPCs without modifying inventory or stats.
   `Visuals.ClearLocalPreview`, and `Visuals.ClearAllLocalPreview`; local previews always win locally over synced server overrides
   regardless of `Priority`, do not replicate over the network, clear automatically on disconnect/world change, and are reflected
   inside `UiCharacterPreview`. All overrides owned by a mod are cleared automatically when that mod unloads.
+- **Colours (dev.32.35+).** Guard with `Visuals.ColorsAvailable` (`visuals.colors`). `VisualColors(c0, c1, c2)` (three `Color`s,
+  `VisualColors.All(c)`) are the piece's three tint colours. Per slot: `VisualOverride.Recolor(slot, colors, priority)` keeps the
+  worn piece and changes its colours, `Show(...) with { Colors = colors }` swaps and colours; works in `Set` and
+  `SetLocalPreview`; not on `Hide` or `Glider` (`ArgumentException`). Per item (server tick thread, needs
+  `saves.instance_data`): `Visuals.SetItemColors(item, colors)` / `ClearItemColors(item)` / `ItemColors(item)`; the colours follow
+  the item between players and chests, through saves, and go when it is destroyed. Precedence: local try-on > any mod's override
+  (any priority) > item colours > the worn dye. Kiln clients only (`kiln:visuals2`); trim without a tint channel keeps its
+  colour; the equipment screen and `UiCharacterPreview` show the dye, not the colours. No cost or limit policy: mods add their own.
+  Pick colours with `ui.ColorPicker(id, ref color, swatches)` (a square and a hue bar, no text field; `docs/kiln/ui.md`).
 
 ## Native backpack scrolling (dev.32.30+)
 Client capability `ui.backpack_scroll` automatically adds native vertical scrolling to the backpack grid above the action bars when

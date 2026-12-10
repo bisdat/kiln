@@ -15,25 +15,43 @@
 #include "services/kiln_caps.h"
 #include "services/kiln_types.h"
 #include "services/kiln_visuals.h"
+#include "services/kiln_world.h"
 
 #include "seh.h"
 #include "visuals_core.h"
 
 namespace {
 
-const KilnApi*     g_api = nullptr;
-KilnOwner          g_owner = 0;
-const KilnCapsApi* g_caps = nullptr;
+const KilnApi*      g_api = nullptr;
+KilnOwner           g_owner = 0;
+const KilnCapsApi*  g_caps = nullptr;
+const KilnWorldApi* g_world = nullptr;
+KilnHandle          g_entity_prog = 0;
 
-// Keep Store alive for process lifetime so static destruction never races hooked game worker threads.
-kvis::Store&        g_store = *new kvis::Store();
-kvis::VisualLayout  g_layout;
+// Keep Store and EntityVisualTracker alive for process lifetime so static destruction never races hooked game worker threads.
+kvis::Store&               g_store = *new kvis::Store();
+kvis::EntityVisualTracker& g_entity_tracker = *new kvis::EntityVisualTracker();
+kvis::VisualLayout         g_layout;
 
-kvis::seh::CurrentEntityIdFn  g_fn_current_entity_id = nullptr;
-kvis::seh::ItemRegistryFindFn g_fn_item_registry_find = nullptr;
+kvis::seh::CurrentEntityIdFn     g_fn_current_entity_id = nullptr;
+kvis::seh::ItemRegistryFindFn    g_fn_item_registry_find = nullptr;
+kvis::seh::CommandCreateEntityFn g_fn_cmd_create = nullptr;
+kvis::seh::CmdDestroyEntityFn    g_fn_cmd_destroy = nullptr;
 
 kiln::RawHook  g_hk_equipment;
 kiln::MidHook2 g_hk_glider;
+
+struct ProgSlots {
+    uint64_t session = 0;
+    int32_t  s_item_registry = -1;
+    int32_t  o_equipment = -1;
+    int32_t  o_player_state = -1;
+    int32_t  o_ag_slots = -1;
+    int32_t  o_despawn_link = -1;
+    int32_t  o_hide = -1;
+    int32_t  o_slot_sel = -1;
+    int32_t  o_inventory = -1;
+} g_prog_slots;
 
 KilnStr ks(const char* s) { return KilnStr{s, s ? std::strlen(s) : 0}; }
 
@@ -118,6 +136,177 @@ bool resolve_item_info_offsets(const KilnTypesApi* types, uint32_t* out_slot, ui
     return true;
 }
 
+uint32_t reflected_size(const KilnTypesApi* types, const KilnType* type) {
+    if (!types || !types->type_info || !type) return 0;
+    KilnTypeInfo info{};
+    info.size = sizeof(info);
+    return types->type_info(type, &info) == KILN_OK ? info.type_size : 0u;
+}
+
+// keen::ItemInfo's size and ItemInfo.itemColorCombinationSetup.{color0,color1,color2,isSet}, for the colour copies (v2).
+// All from kiln.types: no game offsets in code. False (and `out` untouched) when any is missing or does not fit.
+bool resolve_color_layout(const KilnTypesApi* types, kvis::VisualLayout* out) {
+    if (!types || !types->type_by_name || !out) return false;
+    const KilnType* item_type = types->type_by_name(ks("keen::ItemInfo"));
+    if (!item_type) return false;
+    const uint32_t item_size = reflected_size(types, item_type);
+    if (item_size == 0 || item_size > kvis::kMaxItemInfoBytes) return false;
+
+    uint32_t setup_off = 0;
+    const KilnType* setup_type = nullptr;
+    if (!find_struct_field(types, item_type, "itemColorCombinationSetup", &setup_off, &setup_type) || !setup_type) {
+        return false;
+    }
+    static const char* const kColorFields[3] = {"color0", "color1", "color2"};
+    uint32_t color_off[3]{};
+    for (int i = 0; i < 3; ++i) {
+        uint32_t off = 0;
+        const KilnType* color_type = nullptr;
+        if (!find_struct_field(types, setup_type, kColorFields[i], &off, &color_type) || !color_type) return false;
+        if (reflected_size(types, color_type) != sizeof(uint32_t)) return false;
+        color_off[i] = setup_off + off;
+        if (static_cast<uint64_t>(color_off[i]) + sizeof(uint32_t) > item_size) return false;
+    }
+    uint32_t is_set_off = 0;
+    if (!find_struct_field(types, setup_type, "isSet", &is_set_off, nullptr)) return false;
+    is_set_off += setup_off;
+    if (is_set_off >= item_size) return false;
+
+    out->item_info_size = item_size;
+    for (int i = 0; i < 3; ++i) out->color_off[i] = color_off[i];
+    out->color_is_set_off = is_set_off;
+    out->colors_valid = true;
+    return true;
+}
+
+bool resolve_entity_visual_layout(const KilnTypesApi* types, const KilnWorldApi* world, kvis::VisualLayout* out) {
+    if (!types || !types->type_by_name || !world || !world->component_hash || !out) return false;
+
+    const KilnType* item_type = types->type_by_name(ks("keen::ItemInfo"));
+    if (!item_type) return false;
+    uint32_t eq_base = 0;
+    const KilnType* eq_type = nullptr;
+    if (!find_struct_field(types, item_type, "equipment", &eq_base, &eq_type) || !eq_type) return false;
+
+    uint32_t off_slot = 0;
+    uint32_t off_ve = 0;
+    const KilnType* ve_type = nullptr;
+    if (!find_struct_field(types, eq_type, "slot", &off_slot, nullptr)) return false;
+    if (!find_struct_field(types, eq_type, "visualEntity", &off_ve, &ve_type) || !ve_type) return false;
+    if (reflected_size(types, ve_type) != sizeof(kvis::VisualGuid)) return false;
+
+    const int64_t invalid_slot = kiln::game_enum::value(types, "keen::EquipmentSlotType", "Invalid");
+    if (invalid_slot < 0 || invalid_slot > 255) return false;
+
+    const KilnType* dl_type = types->type_by_name(ks("keen::ecs::DespawnLink"));
+    const uint32_t dl_sz = reflected_size(types, dl_type);
+    uint32_t dl_parent_off = 0, dl_death_off = 0;
+    if (!dl_type || dl_sz < sizeof(uint32_t) + sizeof(uint8_t) || dl_sz > 64 ||
+        !find_struct_field(types, dl_type, "parentEntityId", &dl_parent_off, nullptr) ||
+        !find_struct_field(types, dl_type, "despawnOnDeath", &dl_death_off, nullptr) ||
+        dl_parent_off + sizeof(uint32_t) > dl_sz || dl_death_off + sizeof(uint8_t) > dl_sz) {
+        return false;
+    }
+
+    const KilnType* pir_type = types->type_by_name(ks("keen::ecs::PlayerInRange"));
+    const uint32_t pir_sz = reflected_size(types, pir_type);
+    if (!pir_type || pir_sz == 0 || pir_sz > 16) return false;
+
+    const uint32_t dl_hash = world->component_hash(ks("DespawnLink"));
+    const uint32_t pir_hash = world->component_hash(ks("PlayerInRange"));
+    if (dl_hash == 0 || pir_hash == 0) return false;
+
+    out->item_equip_slot_off = eq_base + off_slot;
+    out->item_visual_entity_off = eq_base + off_ve;
+    out->invalid_equip_slot = static_cast<uint8_t>(invalid_slot);
+    out->despawn_link_hash = dl_hash;
+    out->despawn_link_size = dl_sz;
+    out->despawn_link_parent_off = dl_parent_off;
+    out->despawn_link_on_death_off = dl_death_off;
+    out->player_in_range_hash = pir_hash;
+    out->player_in_range_size = pir_sz;
+
+    // Optional Hide layout (respect Hide.isHidden when present on non-player holders).
+    const KilnType* hide_type = types->type_by_name(ks("keen::ecs::Hide"));
+    const uint32_t hide_sz = reflected_size(types, hide_type);
+    uint32_t hide_off = 0;
+    if (hide_type && hide_sz > 0 && find_struct_field(types, hide_type, "isHidden", &hide_off, nullptr) &&
+        hide_off + sizeof(uint8_t) <= hide_sz) {
+        out->hide_valid = true;
+        out->hide_size = hide_sz;
+        out->hide_is_hidden_off = hide_off;
+    }
+
+    // Optional SlotSelection + Inventory layout (for non-ApplyWhenEmpty real-item checks on NPCs with SlotSelection).
+    const KilnType* sel_type = types->type_by_name(ks("keen::ecs::SlotSelection"));
+    const KilnType* inv_type = types->type_by_name(ks("keen::ecs::Inventory"));
+    const KilnType* stack_type = types->type_by_name(ks("keen::ItemStack"));
+    const KilnType* slot_id_type = types->type_by_name(ks("keen::InventorySlotId"));
+    const uint32_t sel_sz = reflected_size(types, sel_type);
+    const uint32_t inv_sz = reflected_size(types, inv_type);
+    const uint32_t stack_sz = reflected_size(types, stack_type);
+    const uint32_t slot_id_sz = reflected_size(types, slot_id_type);
+    if (sel_type && inv_type && stack_type && slot_id_type && sel_sz > 0 && inv_sz > 0 && stack_sz > 0 && slot_id_sz > 0) {
+        uint32_t action_off = 0, action_id_off = 0, eq_data_off = 0, shield_off = 0;
+        uint32_t sid_ent_off = 0, sid_idx_off = 0, inv_slots_off = 0, stack_id_off = 0;
+        const KilnType* action_type = nullptr;
+        const KilnType* eq_data_type = nullptr;
+        const KilnType* slots_arr_type = nullptr;
+        uint32_t vanity_offs[KILN_VISUAL_FEET + 1]{};
+        uint32_t armour_offs[KILN_VISUAL_FEET + 1]{};
+        static constexpr const char* kVanityFields[KILN_VISUAL_FEET + 1] = {
+            "vanityHead", "vanityUpperBody", "vanityArms", "vanityLowerBody", "vanityFeet",
+        };
+        static constexpr const char* kArmourFields[KILN_VISUAL_FEET + 1] = {
+            "armourHead", "armourUpperBody", "armourArms", "armourLowerBody", "armourFeet",
+        };
+        bool ok =
+            find_struct_field(types, sel_type, "actionItem", &action_off, &action_type) && action_type &&
+            find_struct_field(types, action_type, "itemId", &action_id_off, nullptr) &&
+            find_struct_field(types, sel_type, "equipment", &eq_data_off, &eq_data_type) && eq_data_type &&
+            find_struct_field(types, eq_data_type, "shield", &shield_off, nullptr) &&
+            find_struct_field(types, slot_id_type, "entityId", &sid_ent_off, nullptr) &&
+            find_struct_field(types, slot_id_type, "slotIndex", &sid_idx_off, nullptr) &&
+            find_struct_field(types, inv_type, "slots", &inv_slots_off, &slots_arr_type) && slots_arr_type &&
+            find_struct_field(types, stack_type, "id", &stack_id_off, nullptr);
+        for (uint32_t i = 0; ok && i <= KILN_VISUAL_FEET; ++i) {
+            uint32_t vo = 0, ao = 0;
+            ok = find_struct_field(types, eq_data_type, kVanityFields[i], &vo, nullptr) &&
+                 find_struct_field(types, eq_data_type, kArmourFields[i], &ao, nullptr);
+            if (ok) {
+                vanity_offs[i] = eq_data_off + vo;
+                armour_offs[i] = eq_data_off + ao;
+            }
+        }
+        const uint32_t slots_arr_sz = ok ? reflected_size(types, slots_arr_type) : 0u;
+        const uint32_t slot_count = (ok && slots_arr_sz >= stack_sz && (slots_arr_sz % stack_sz) == 0)
+                                        ? (slots_arr_sz / stack_sz)
+                                        : 0u;
+        if (ok && slot_count > 0 && action_off + action_id_off + sizeof(uint32_t) <= sel_sz &&
+            eq_data_off + shield_off + slot_id_sz <= sel_sz && inv_slots_off + slots_arr_sz <= inv_sz &&
+            sid_ent_off + sizeof(uint32_t) <= slot_id_sz && sid_idx_off + sizeof(uint8_t) <= slot_id_sz &&
+            stack_id_off + sizeof(uint32_t) <= stack_sz) {
+            out->slot_selection_valid = true;
+            out->slot_sel_size = sel_sz;
+            out->slot_sel_action_item_id_off = action_off + action_id_off;
+            for (uint32_t i = 0; i <= KILN_VISUAL_FEET; ++i) {
+                out->slot_sel_vanity_off[i] = vanity_offs[i];
+                out->slot_sel_armour_off[i] = armour_offs[i];
+            }
+            out->slot_sel_shield_off = eq_data_off + shield_off;
+            out->slot_id_entity_off = sid_ent_off;
+            out->slot_id_index_off = sid_idx_off;
+            out->inv_size = inv_sz;
+            out->inv_slots_off = inv_slots_off;
+            out->inv_slot_stride = stack_sz;
+            out->inv_slot_count = slot_count;
+            out->inv_slot_id_off = stack_id_off;
+        }
+    }
+
+    return true;
+}
+
 bool mem_copy_in(uintptr_t addr, void* dst, size_t n, void*) {
     return kvis::seh::copy_in(addr, dst, n);
 }
@@ -141,6 +330,135 @@ const kvis::VisualMemOps kLiveMemOps{
     &mem_item_registry_find,
     nullptr,
 };
+
+struct ProgCallCtx {
+    KilnProgramCtx* ctx = nullptr;
+    uint64_t*       iter = nullptr;
+    void*           cmdbuf = nullptr;
+};
+
+const void* prog_read_other(int32_t slot, uint32_t entity_id, uint32_t* out_size, void* user) {
+    if (slot < 0 || !g_world || !g_world->read_other) return nullptr;
+    const auto* c = static_cast<const ProgCallCtx*>(user);
+    return g_world->read_other(c->ctx, c->iter[slot], entity_id, out_size);
+}
+
+const void* prog_read_equipment(uint32_t entity_id, uint32_t* out_size, void* user) {
+    return prog_read_other(g_prog_slots.o_equipment, entity_id, out_size, user);
+}
+
+const void* prog_read_player_state(uint32_t entity_id, uint32_t* out_size, void* user) {
+    return prog_read_other(g_prog_slots.o_player_state, entity_id, out_size, user);
+}
+
+const void* prog_read_ag_slots(uint32_t entity_id, uint32_t* out_size, void* user) {
+    return prog_read_other(g_prog_slots.o_ag_slots, entity_id, out_size, user);
+}
+
+const void* prog_read_despawn_link(uint32_t entity_id, uint32_t* out_size, void* user) {
+    return prog_read_other(g_prog_slots.o_despawn_link, entity_id, out_size, user);
+}
+
+const void* prog_read_hide(uint32_t entity_id, uint32_t* out_size, void* user) {
+    return prog_read_other(g_prog_slots.o_hide, entity_id, out_size, user);
+}
+
+const void* prog_read_slot_selection(uint32_t entity_id, uint32_t* out_size, void* user) {
+    return prog_read_other(g_prog_slots.o_slot_sel, entity_id, out_size, user);
+}
+
+const void* prog_read_inventory(uint32_t entity_id, uint32_t* out_size, void* user) {
+    return prog_read_other(g_prog_slots.o_inventory, entity_id, out_size, user);
+}
+
+uint32_t prog_create_visual_entity(uint32_t holder_id, const kvis::VisualGuid& guid, void* user) {
+    const auto* c = static_cast<const ProgCallCtx*>(user);
+    if (!c || !c->cmdbuf || !g_fn_cmd_create || holder_id == 0) return 0;
+
+    uint8_t dl_buf[64]{};
+    uint8_t pir_buf[16]{};
+    std::memcpy(dl_buf + g_layout.despawn_link_parent_off, &holder_id, sizeof(holder_id));
+    dl_buf[g_layout.despawn_link_on_death_off] = 0;
+
+    kvis::seh::CreateEntityComp comps[2]{};
+    comps[0].hash = g_layout.despawn_link_hash;
+    comps[0].flags = 0;
+    comps[0].data = dl_buf;
+    comps[0].size = g_layout.despawn_link_size;
+    comps[1].hash = g_layout.player_in_range_hash;
+    comps[1].flags = 0;
+    comps[1].data = pir_buf;
+    comps[1].size = g_layout.player_in_range_size;
+
+    kvis::seh::CreateEntitySpec spec{};
+    spec.parent_entity_id = holder_id;
+    std::memcpy(spec.template_guid, guid.b, sizeof(spec.template_guid));
+    spec.comps = comps;
+    spec.comp_count = 2;
+    spec.flags_2a = 0;
+    spec.flag_2c = 0;
+
+    return kvis::seh::command_create_entity(g_fn_cmd_create, c->cmdbuf, holder_id, &spec);
+}
+
+bool prog_destroy_visual_entity(uint32_t holder_id, uint32_t visual_entity_id, void* user) {
+    const auto* c = static_cast<const ProgCallCtx*>(user);
+    if (!c || !c->cmdbuf || !g_fn_cmd_destroy || visual_entity_id == 0) return false;
+    return kvis::seh::cmd_destroy_entity(g_fn_cmd_destroy, c->cmdbuf, holder_id, visual_entity_id);
+}
+
+void KILN_CALL visual_entities_program(KilnProgramCtx* ctx, uint64_t* iter, KilnEntity, void*) {
+    if (!ctx || !iter || !g_world || !g_entity_prog || !g_layout.entity_visuals_valid) return;
+    if (g_store.active_count() == 0 && g_entity_tracker.tracked_count() == 0) return;
+
+    uint64_t session = 1;
+    if (g_world->header.size >= offsetof(KilnWorldApi, game_world_session) + sizeof(void*) &&
+        g_world->game_world_session) {
+        session = g_world->game_world_session(KILN_WORLD_SERVER);
+    } else if (g_world->server_world) {
+        session = static_cast<uint64_t>(g_world->server_world());
+    }
+    if (session == 0) session = 1;
+
+    if (g_prog_slots.session != session) {
+        g_prog_slots.session = session;
+        g_prog_slots.s_item_registry = g_world->program_slot(g_entity_prog, KILN_SLOT_SINGLETON, ks("g38_items::ItemRegistry"));
+        g_prog_slots.o_equipment = g_world->program_slot(g_entity_prog, KILN_SLOT_OTHER_READ, ks("Equipment"));
+        g_prog_slots.o_player_state = g_world->program_slot(g_entity_prog, KILN_SLOT_OTHER_READ, ks("PlayerState"));
+        g_prog_slots.o_ag_slots = g_world->program_slot(g_entity_prog, KILN_SLOT_OTHER_READ, ks("ServerAnimationGraphSlotComponent"));
+        g_prog_slots.o_despawn_link = g_world->program_slot(g_entity_prog, KILN_SLOT_OTHER_READ, ks("DespawnLink"));
+        g_prog_slots.o_hide = g_world->program_slot(g_entity_prog, KILN_SLOT_OTHER_READ, ks("Hide"));
+        g_prog_slots.o_slot_sel = g_world->program_slot(g_entity_prog, KILN_SLOT_OTHER_READ, ks("SlotSelection"));
+        g_prog_slots.o_inventory = g_world->program_slot(g_entity_prog, KILN_SLOT_OTHER_READ, ks("Inventory"));
+    }
+
+    if (g_prog_slots.s_item_registry < 0 || g_prog_slots.o_equipment < 0 || g_prog_slots.o_player_state < 0 ||
+        g_prog_slots.o_ag_slots < 0 || g_prog_slots.o_despawn_link < 0) {
+        return;
+    }
+
+    const void* item_registry = reinterpret_cast<const void*>(iter[g_prog_slots.s_item_registry]);
+    void* cmdbuf = g_world->command_buffer ? g_world->command_buffer(ctx) : nullptr;
+    if (!item_registry || !cmdbuf) return;
+
+    ProgCallCtx call_ctx{ctx, iter, cmdbuf};
+    const kvis::EntityVisualOps ops{
+        &mem_copy_in,
+        &mem_item_registry_find,
+        &prog_read_equipment,
+        &prog_read_player_state,
+        &prog_read_ag_slots,
+        &prog_read_despawn_link,
+        &prog_read_hide,
+        &prog_read_slot_selection,
+        &prog_read_inventory,
+        &prog_create_visual_entity,
+        &prog_destroy_visual_entity,
+        &call_ctx,
+    };
+
+    g_entity_tracker.reconcile(g_store, g_layout, ops, item_registry, session);
+}
 
 void call_orig_equipment_visuals(void* out_slots, uint32_t* in_out_hide_mask, uint32_t* opt_out_blend_mask,
                                  const void* params, void*) {
@@ -193,6 +511,20 @@ KilnResult KILN_CALL api_status(KilnVisualsStatus* out) {
     return g_store.status(out);
 }
 
+KilnResult KILN_CALL api_set_ex(KilnOwner owner, const KilnVisualOverride* entry, const KilnVisualColors* colors) {
+    return g_store.set_ex(owner, entry, colors);
+}
+
+KilnResult KILN_CALL api_set_batch_ex(KilnOwner owner, const KilnVisualOverride* entries, const KilnVisualColors* colors,
+                                      uint32_t count) {
+    return g_store.set_batch_ex(owner, entries, colors, count);
+}
+
+KilnResult KILN_CALL api_get_effective_ex(uint32_t entity_id, uint32_t slot, KilnVisualOverride* out,
+                                          KilnVisualColors* out_colors) {
+    return g_store.get_effective_ex(entity_id, slot, out, out_colors);
+}
+
 const KilnVisualsApi kVisualsTable = {
     {sizeof(KilnVisualsApi), KILN_VISUALS_VERSION},
     &api_set,
@@ -202,10 +534,27 @@ const KilnVisualsApi kVisualsTable = {
     &api_clear_owner,
     &api_get_effective,
     &api_status,
+    &api_set_ex,
+    &api_set_batch_ex,
+    &api_get_effective_ex,
 };
+
+void KILN_CALL on_unload(void*) {
+    if (g_entity_prog && g_world &&
+        g_world->header.size >= offsetof(KilnWorldApi, unregister_program) + sizeof(void*) &&
+        g_world->unregister_program) {
+        (void)g_world->unregister_program(g_entity_prog);
+        g_entity_prog = 0;
+    }
+    g_layout.entity_visuals_valid = false;
+    g_prog_slots = ProgSlots{};
+    g_entity_tracker.reset();
+    kiln::retire::shut_down();
+}
 
 void KILN_CALL on_ready(void*) {
     g_caps = static_cast<const KilnCapsApi*>(g_api->service(ks(KILN_CAPS_SERVICE), KILN_CAPS_VERSION));
+    g_world = static_cast<const KilnWorldApi*>(g_api->service(ks(KILN_WORLD_SERVICE), KILN_WORLD_VERSION));
     const KilnTypesApi* types = kiln::game_enum::types(g_api);
 
     uintptr_t cur_ent_addr = 0;
@@ -312,6 +661,12 @@ void KILN_CALL on_ready(void*) {
         }
     }
 
+    // Colour copies (v2): set before the equipment hook goes in.
+    const bool colors_layout_ok = resolve_color_layout(types, &g_layout);
+    if (!colors_layout_ok) {
+        logf(KILN_LOG_WARN, "visuals: ItemInfo.itemColorCombinationSetup reflection incomplete; custom colours inactive");
+    }
+
     bool eq_installed = false;
     bool glider_installed = false;
     std::string detail;
@@ -343,6 +698,61 @@ void KILN_CALL on_ready(void*) {
         }
     } else {
         detail += "eq:feature off; ";
+    }
+
+    // 1b. Non-player server-side held visual entities (villagers / NPCs without Equipment + PlayerState).
+    if (eq_installed) {
+        uintptr_t cmd_create_addr = 0;
+        uintptr_t cmd_destroy_addr = 0;
+        const bool have_cmd_syms =
+            sym("items/CommandCreateEntity", &cmd_create_addr) &&
+            sym("items/CmdDestroyEntity", &cmd_destroy_addr);
+        g_fn_cmd_create = reinterpret_cast<kvis::seh::CommandCreateEntityFn>(cmd_create_addr);
+        g_fn_cmd_destroy = reinterpret_cast<kvis::seh::CmdDestroyEntityFn>(cmd_destroy_addr);
+
+        if (!g_world || !g_world->register_program || !g_world->program_slot || !g_world->read_other ||
+            !g_world->command_buffer) {
+            logf(KILN_LOG_WARN, "visuals: kiln.world unavailable; non-player held visual entities inactive");
+        } else if (!have_cmd_syms) {
+            logf(KILN_LOG_WARN,
+                 "visuals: CommandCreateEntity/CmdDestroyEntity missing; non-player held visual entities inactive");
+        } else if (!resolve_entity_visual_layout(types, g_world, &g_layout) ||
+                   g_layout.item_equip_slot_off != ref_slot) {
+            logf(KILN_LOG_WARN,
+                 "visuals: non-player entity visual reflection incomplete; non-player held visual entities inactive");
+        } else {
+            const KilnStr singletons_read[] = {ks("g38_items::ItemRegistry")};
+            const KilnStr other_read[] = {
+                ks("Equipment"),
+                ks("PlayerState"),
+                ks("ServerAnimationGraphSlotComponent"),
+                ks("DespawnLink"),
+                ks("Hide"),
+                ks("SlotSelection"),
+                ks("Inventory"),
+            };
+            KilnProgramDesc desc{};
+            desc.size = sizeof(desc);
+            desc.flags = KILN_PROGRAM_SYSTEM | KILN_PROGRAM_HOST_ONLY;
+            desc.name = ks("kiln_visuals_entities");
+            desc.each = &visual_entities_program;
+            desc.singletons_read = KilnNames{singletons_read, 1u, 0u};
+            desc.other_read = KilnNames{other_read, static_cast<uint32_t>(sizeof(other_read) / sizeof(other_read[0])), 0u};
+
+            g_layout.entity_visuals_valid = true;
+            const KilnResult rc = g_world->register_program(g_owner, &desc, &g_entity_prog);
+            if (rc == KILN_OK && g_entity_prog != 0) {
+                logf(KILN_LOG_INFO,
+                     "visuals: registered kiln_visuals_entities (hide=%d slot_sel=%d)",
+                     g_layout.hide_valid ? 1 : 0, g_layout.slot_selection_valid ? 1 : 0);
+            } else {
+                g_layout.entity_visuals_valid = false;
+                g_entity_prog = 0;
+                logf(KILN_LOG_WARN,
+                     "visuals: register_program(kiln_visuals_entities) failed (%d); non-player held visuals inactive",
+                     static_cast<int>(rc));
+            }
+        }
     }
 
     // 2. visuals.glider (runs on dedicated server and hosted SP/co-op server sim)
@@ -379,8 +789,22 @@ void KILN_CALL on_ready(void*) {
         detail += "glider:feature off";
     }
 
+    // visuals.colors: colour overrides draw here (the equipment hook is in and the colour layout resolved). The store takes
+    // colour entries either way (a server keeps and syncs them).
+    if (eq_installed && colors_layout_ok) {
+        report_cap("visuals.colors", KILN_CAP_AVAILABLE, KILN_CAP_REASON_NONE, "");
+    } else if (!eq_installed) {
+        report_cap("visuals.colors", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_FAULTED,
+                   "the ResolveEquipmentVisuals hook is not active");
+    } else {
+        report_cap("visuals.colors", KILN_CAP_UNAVAILABLE, KILN_CAP_REASON_SYMBOL_MISSING,
+                   "keen::ItemInfo.itemColorCombinationSetup is missing from kiln.types");
+        detail += "colors:reflection missing; ";
+    }
+
     if (eq_installed && glider_installed) {
-        detail = "equipment and glider hooks active";
+        detail = colors_layout_ok ? "equipment (with colours) and glider hooks active"
+                                  : "equipment and glider hooks active; colors:reflection missing";
     } else if (eq_installed) {
         detail = "equipment hook active; " + detail;
     } else if (glider_installed) {
@@ -402,10 +826,10 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     g_api = api;
     g_owner = owner;
     info->id = ks(KILN_VISUALS_SERVICE);
-    info->version = ks("1");
+    info->version = ks("2");
     info->on_ready = &on_ready;
     if (info->size >= offsetof(KilnPluginInfo, on_unload) + sizeof(info->on_unload)) {
-        info->on_unload = [](void*) { kiln::retire::shut_down(); };
+        info->on_unload = &on_unload;
     }
 
     if (!kiln::retire::attach(api, owner, &owner_retiring)) {

@@ -465,7 +465,7 @@ public static class ItemInstanceDataExtensions
         slot.Type = typeof(T);
         slot.Json = json;
         slot.TooBig = 0;
-        if (Events.HasSubscribers<InstanceDataChangedEvent>())
+        if (InstanceStore.Told(key.Mod) && Events.HasSubscribers<InstanceDataChangedEvent>())
             Events.Post(new InstanceDataChangedEvent(live.Ref, key.Mod, key.Name, removed: false));
     }
 
@@ -482,7 +482,7 @@ public static class ItemInstanceDataExtensions
     {
         var store = InstanceData.Use("ItemInstanceRef.Remove", key);
         if (store.Lookup(item, key.Info, create: false) is not { } live || !store.Remove(live, key.Info)) return false;
-        if (Events.HasSubscribers<InstanceDataChangedEvent>())
+        if (InstanceStore.Told(key.Mod) && Events.HasSubscribers<InstanceDataChangedEvent>())
             Events.Post(new InstanceDataChangedEvent(live.Ref, key.Mod, key.Name, removed: true));
         return true;
     }

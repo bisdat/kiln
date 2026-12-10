@@ -367,6 +367,11 @@ def main() -> int:
             for contract in ("@visuals/ResolveEquipmentVisuals.contract", "@visuals/ResolveSpawnEntity.contract"):
                 assert report["symbols"].get(contract, {}).get("ok"), f"{exp['name']}: {contract} failed"
 
+            # Non-player held visual entity program (kiln_visuals_entities) depends on these command-buffer helpers.
+            for cmd_sym in ("items/CommandCreateEntity", "items/CmdDestroyEntity"):
+                got = report["symbols"].get(cmd_sym, {})
+                assert got.get("ok") and got.get("rva"), f"{exp['name']} ({exe}): {cmd_sym} failed: {got}"
+
             want_consts = {
                 "visuals/eq_params.item_registry": 64,
                 "visuals/item.equip_slot": 260,

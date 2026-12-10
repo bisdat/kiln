@@ -979,8 +979,11 @@ internal static partial class KilnApis
         "M:Kiln.Villagers.remove_AppearedOrPresent(System.Action{Kiln.Villager})", // Villagers.AppearedOrPresent.remove: Services.RequireTickThread
         "M:Kiln.Visuals.Clear(Kiln.EntityId,Kiln.VisualSlot)", // Visuals.Clear(EntityId, VisualSlot): via VisualsRuntime.Clear(EntityId, VisualSlot)
         "M:Kiln.Visuals.ClearAll(Kiln.EntityId)", // Visuals.ClearAll(EntityId): via VisualsRuntime.ClearAll(EntityId)
+        "M:Kiln.Visuals.ClearItemColors(Kiln.ItemInstanceRef)", // Visuals.ClearItemColors(ItemInstanceRef): via VisualsItemColors.Clear(ItemInstanceRef)
+        "M:Kiln.Visuals.ItemColors(Kiln.ItemInstanceRef)", // Visuals.ItemColors(ItemInstanceRef): via VisualsItemColors.Get(ItemInstanceRef)
         "M:Kiln.Visuals.Set(Kiln.EntityId,Kiln.VisualOverride)", // Visuals.Set(EntityId, VisualOverride): via VisualsRuntime.Set(EntityId, VisualOverride)
         "M:Kiln.Visuals.Set(Kiln.EntityId,System.ReadOnlySpan{Kiln.VisualOverride})", // Visuals.Set(EntityId, ReadOnlySpan<VisualOverride>): via VisualsRuntime.SetBatch(EntityId, ReadOnlySpan<VisualOverride>)
+        "M:Kiln.Visuals.SetItemColors(Kiln.ItemInstanceRef,Kiln.VisualColors)", // Visuals.SetItemColors(ItemInstanceRef, VisualColors): via VisualsItemColors.Set(ItemInstanceRef, VisualColors)
         "M:Kiln.Voiceover.Narrate(Kiln.VoiceoverId,Kiln.UiText,System.UInt32,System.UInt32)", // Voiceover.Narrate(VoiceoverId, UiText?, uint, uint): via AudioRelay.Voice(byte, VoiceoverId, EntityId, WorldPosition?, EntityId, float)
         "M:Kiln.Voiceover.NarrateFor(Kiln.EntityId,Kiln.VoiceoverId)", // Voiceover.NarrateFor(EntityId, VoiceoverId): via Voiceover.Narrate(VoiceoverId, UiText?, uint, uint)
         "M:Kiln.Voiceover.Play(Kiln.VoiceoverId,Kiln.EntityId,Kiln.UiText)", // Voiceover.Play(VoiceoverId, EntityId, UiText?): Services.RequireTickThread
@@ -1249,6 +1252,7 @@ internal static partial class KilnApis
         "P:Kiln.UpgradeStation.Available=blocks.upgrade_station", // Is("blocks.upgrade_station")
         "P:Kiln.Villagers.Available=kiln.creatures", // t != null: Services.Get("kiln.creatures")
         "P:Kiln.Visuals.Available=visuals.equipment", // [CapabilityGuard("visuals.equipment")]
+        "P:Kiln.Visuals.ColorsAvailable=visuals.colors", // [CapabilityGuard("visuals.colors")]
         "P:Kiln.Visuals.GliderAvailable=visuals.glider", // [CapabilityGuard("visuals.glider")]
         "P:Kiln.Water.Available=build.read,build.water,kiln.build,kiln.queries,queries.water", // [CapabilityGuard("build.water")]; via Kiln.Water.RawAvailable; via Kiln.Build.Available; via Kiln.Queries.WaterAvailable
         "P:Kiln.World.Available=kiln.world", // WorldNative.T != null: Services.Get("kiln.world")

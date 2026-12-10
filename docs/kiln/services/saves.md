@@ -26,7 +26,9 @@ Forge equivalents: `LevelEvent.Save` â†’ `WorldSavingEvent`, `LevelEvent.Load` â
 | `InstanceDataLostEvent` | a record no longer goes with an item: destroyed, not found in 3 sessions, over the cap, or set aside because it was not certain (one per mod) | tick thread | no | `Item`, `LastRef`, `Mod`, `Keys`, `Reason` (`Destroyed`, `Unmatched`, `Ambiguous`, `Capped`, `Discarded` since dev.27), `Detail` |
 | `InstanceDataSyncedEvent` (dev.27) | **client:** a copy this game holds of an item's value changed: the server sent it, removed it, moved the item, or the item left this game's view (one per key) | tick thread: the main thread in a joined game; the server thread, a step later, for the host of a world | no | `Item` (`SyncedItem`), `Mod`, `Key`, `Change` (`Set`, `Removed`, `Moved`, `Gone`) |
 
-All fields are read-only. Data written to `WorldData`/`PlayerData`/`EntityData` in a `WorldSavingEvent` handler is part
+All fields are read-only. The `InstanceData*` events name mods' values only: never Kiln's own owners, whose names have a
+`:` that no mod id has (the Gate's `kiln:gate` marks; since 0.2.0-dev.32.35 also Kiln.Visuals' item colours,
+`kiln:visuals`). Data written to `WorldData`/`PlayerData`/`EntityData` in a `WorldSavingEvent` handler is part
 of that save's generation. Kiln.Saves starts by itself when a mod subscribes to one of these events or touches any of
 its classes (module initializer).
 

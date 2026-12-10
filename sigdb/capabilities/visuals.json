@@ -23,12 +23,12 @@
             "visuals/ResolveEquipmentVisuals",
             "visuals/ResolveSpawnEntityMid"
           ],
-          "at": "native/services/visuals/visuals.cpp:329"
+          "at": "native/services/visuals/visuals.cpp:625"
         }
       ],
       "evidence": [
         "native/core/abi/services/kiln_visuals.h:25",
-        "native/services/visuals/visuals.cpp:415",
+        "native/services/visuals/visuals.cpp:749",
         "managed/services/Kiln.Visuals/VisualsNative.cs:9"
       ],
       "confidence": "checked",
@@ -51,7 +51,7 @@
         {
           "symbol": "visuals/ResolveEquipmentVisuals",
           "mode": "steer",
-          "at": "native/services/visuals/visuals.cpp:329"
+          "at": "native/services/visuals/visuals.cpp:625"
         }
       ],
       "writes": [
@@ -61,6 +61,14 @@
             "visuals/ResolveEquipmentVisuals"
           ],
           "at": "native/services/visuals/visuals_core.cpp:419"
+        },
+        {
+          "what": "Server-side held visual entities (MainHand, Shield, rigid headgear) for non-player NPCs lacking Equipment + PlayerState via kiln_visuals_entities command buffer",
+          "via": [
+            "items/CommandCreateEntity",
+            "items/CmdDestroyEntity"
+          ],
+          "at": "native/services/visuals/visuals_core.cpp:667"
         }
       ],
       "api": [
@@ -74,12 +82,14 @@
         "Visuals.ClearAllLocalPreview"
       ],
       "evidence": [
-        "native/services/visuals/visuals.cpp:152",
+        "native/services/visuals/visuals.cpp:432",
+        "native/services/visuals/visuals.cpp:374",
         "native/services/visuals/visuals_core.cpp:419",
-        "managed/services/Kiln.Visuals/Visuals.cs:32"
+        "native/services/visuals/visuals_core.cpp:667",
+        "managed/services/Kiln.Visuals/Visuals.cs:33"
       ],
       "confidence": "checked",
-      "note": "Detour on ResolveEquipmentVisuals saving original masks, applying overrides/dyes, setting hide bits 22/23 without clearing itemInfo on weapon/shield hide, and recomputing masks across all 24 slots"
+      "note": "Detour on ResolveEquipmentVisuals saving original masks, applying overrides/dyes, setting hide bits 22/23 without clearing itemInfo on weapon/shield hide, and recomputing masks across all 24 slots; plus server-only kiln_visuals_entities program spawning/destroying DoNotSave visualEntity attachments (DespawnLink + PlayerInRange) for villagers/NPCs lacking Equipment + PlayerState"
     },
     "visuals.glider": {
       "kind": "sigdb-feature",
@@ -98,7 +108,7 @@
         {
           "symbol": "visuals/ResolveSpawnEntityMid",
           "mode": "steer",
-          "at": "native/services/visuals/visuals.cpp:362"
+          "at": "native/services/visuals/visuals.cpp:713"
         }
       ],
       "writes": [
@@ -115,9 +125,9 @@
         "Visuals.Set"
       ],
       "evidence": [
-        "native/services/visuals/visuals.cpp:157",
+        "native/services/visuals/visuals.cpp:438",
         "native/services/visuals/visuals_core.cpp:541",
-        "managed/services/Kiln.Visuals/Visuals.cs:35"
+        "managed/services/Kiln.Visuals/Visuals.cs:36"
       ],
       "confidence": "checked",
       "note": "Mid-hook inside ResolveSpawnEntityRequest substituting override glider ItemInfo* when usedItem is EquipmentSlotType::Glider and override placedEntity GUID is non-zero"

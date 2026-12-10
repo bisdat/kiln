@@ -3,20 +3,22 @@
   "area": "visuals",
   "comment": "Written by tools/capdeps/capdeps.py --anchor. Each citation of sigdb/capabilities/visuals.json -> a snippet of the code it cites (on its first line; with an offset: that many lines below it). sigdb/capabilities/README.md, Anchors.",
   "anchors": {
-    "managed/services/Kiln.Visuals/Visuals.cs:32": "public const string EquipmentCapability",
-    "managed/services/Kiln.Visuals/Visuals.cs:35": "public const string GliderCapability",
+    "managed/services/Kiln.Visuals/Visuals.cs:33": "public const string EquipmentCapability",
+    "managed/services/Kiln.Visuals/Visuals.cs:36": "public const string GliderCapability",
     "managed/services/Kiln.Visuals/VisualsCapabilities.cs:10": "public const string Sync",
     "managed/services/Kiln.Visuals/VisualsNative.cs:9": "{\npublic const string Service = \"kiln.visuals\";",
     "managed/services/Kiln.Visuals/VisualsRuntime.cs:286": "\nif (Network.Available)",
     "managed/services/Kiln.Visuals/VisualsRuntime.cs:1012": "_host.NativeSetBatch(syncOwner, CollectionsMarshal.AsSpan(snapEntries));",
     "managed/services/Kiln.Visuals/VisualsWire.cs:17": "public const string ChannelName",
     "native/core/abi/services/kiln_visuals.h:25": "#define KILN_VISUALS_SERVICE",
-    "native/services/visuals/visuals.cpp:152": "g_store.apply_equipment_visuals",
-    "native/services/visuals/visuals.cpp:157": "g_store.apply_glider_spawn",
-    "native/services/visuals/visuals.cpp:329": "g_hk_equipment = kiln",
-    "native/services/visuals/visuals.cpp:362": "? g_hk_glider.install_checked(",
-    "native/services/visuals/visuals.cpp:415": "return api->register_service",
+    "native/services/visuals/visuals.cpp:374": "void KILN_CALL visual_entities_program",
+    "native/services/visuals/visuals.cpp:432": "void __fastcall hook_resolve_equipment_visuals",
+    "native/services/visuals/visuals.cpp:438": "void hook_resolve_spawn_entity_mid",
+    "native/services/visuals/visuals.cpp:625": "g_hk_equipment = kiln",
+    "native/services/visuals/visuals.cpp:713": "? g_hk_glider.install_checked",
+    "native/services/visuals/visuals.cpp:749": "extern \"C\" KILN_EXPORT KilnResult",
     "native/services/visuals/visuals_core.cpp:419": "void Store::apply_equipment_visuals",
-    "native/services/visuals/visuals_core.cpp:541": "void Store::apply_glider_spawn"
+    "native/services/visuals/visuals_core.cpp:541": "void Store::apply_glider_spawn",
+    "native/services/visuals/visuals_core.cpp:667": "void EntityVisualTracker::reconcile"
   }
 }

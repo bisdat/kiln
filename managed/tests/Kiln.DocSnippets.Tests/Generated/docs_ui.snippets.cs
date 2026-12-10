@@ -2,9 +2,31 @@
 // tools/docs-site/snippets.json and run python3 -I tools/docs-site/snippets.py
 #pragma warning disable CS1591
 
-namespace DocSnippets.docs_ui_27
+namespace DocSnippets.docs_ui_15
 {
-    using static DocSnippets.docs_ui_27.Stubs;
+    using static DocSnippets.docs_ui_15.Stubs;
+    internal static class Stubs
+    {
+        public static void Preview(Color c) { }
+    }
+    public sealed partial class Snippet : Mod
+    {
+#line 1035 "docs/kiln/ui.md"
+private Color _cloak = new(176, 32, 32);
+private static readonly Color[] Dyes = [new(176, 32, 32), new(32, 96, 176), new(212, 175, 55), new(40, 40, 40)];
+
+public override void OnLoad() => Ui.Window("Cloak colour", ui =>
+{
+    ui.Text("Cloak");
+    if (ui.ColorPicker("cloak", ref _cloak, Dyes)) Client.Post(() => Preview(_cloak));   // true in the frames it changed
+});
+#line default
+    }
+}
+
+namespace DocSnippets.docs_ui_28
+{
+    using static DocSnippets.docs_ui_28.Stubs;
     internal static class Stubs
     {
         public static void OnWandKey(KeyPress p) { }
@@ -16,7 +38,7 @@ namespace DocSnippets.docs_ui_27
     {
         public async Task Run()
         {
-#line 1665 "docs/kiln/ui.md"
+#line 1694 "docs/kiln/ui.md"
 if (!ToolInput.Available) return;
 var session = ToolInput.Begin(new ToolInputOptions
 {
@@ -37,9 +59,9 @@ if (!session.Ok) Warn(session.Reason);
     }
 }
 
-namespace DocSnippets.docs_ui_31
+namespace DocSnippets.docs_ui_32
 {
-    using static DocSnippets.docs_ui_31.Stubs;
+    using static DocSnippets.docs_ui_32.Stubs;
     internal static class Stubs
     {
         public static void BurnLetter() { }
@@ -49,7 +71,7 @@ namespace DocSnippets.docs_ui_31
     {
         public async Task Run()
         {
-#line 2633 "docs/kiln/ui.md"
+#line 2662 "docs/kiln/ui.md"
 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 try
 {
@@ -69,9 +91,9 @@ catch (KilnUnavailableException e)
     }
 }
 
-namespace DocSnippets.docs_ui_32
+namespace DocSnippets.docs_ui_33
 {
-    using static DocSnippets.docs_ui_32.Stubs;
+    using static DocSnippets.docs_ui_33.Stubs;
     internal static class Stubs
     {
         public static EntityId villager => default!;
@@ -81,7 +103,7 @@ namespace DocSnippets.docs_ui_32
     {
         public async Task Run()
         {
-#line 2706 "docs/kiln/ui.md"
+#line 2735 "docs/kiln/ui.md"
 try
 {
     var result = await Ui.OpenEntityScreen(villager, EntityScreenKind.NpcCrafting);
@@ -97,9 +119,9 @@ catch (KilnUnavailableException e)
     }
 }
 
-namespace DocSnippets.docs_ui_33
+namespace DocSnippets.docs_ui_34
 {
-    using static DocSnippets.docs_ui_33.Stubs;
+    using static DocSnippets.docs_ui_34.Stubs;
     internal static class Stubs
     {
         public static EntityId[] CraftingSurvivors() => System.Array.Empty<EntityId>();
@@ -110,7 +132,7 @@ namespace DocSnippets.docs_ui_33
     {
         public async Task Run()
         {
-#line 2942 "docs/kiln/ui.md"
+#line 2971 "docs/kiln/ui.md"
 // One entry per survivor; picking one shows that survivor's crafting screen, in the same session.
 EntityId[] survivors = CraftingSurvivors();   // the mod's own list: 1 to 10
 var entries = survivors.Select(s => new EntityScreenNavEntry(SurvivorName(s))).ToArray();  // a string or a UiText.Of(...)

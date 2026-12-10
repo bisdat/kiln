@@ -29,6 +29,19 @@ public sealed class BlockLoweringTests
         Assert.Equal(1200, (int)j["itemDataRules"]!["uiValues[1].value"]!);
     }
 
+    // keen::Color is 0xAABBGGRR, red in the low byte (docs/re/client-render.md): "#rrggbb" goes in as the game reads it
+    [Theory]
+    [InlineData("#ff0000", 0xff0000ffu)]
+    [InlineData("#0000ff", 0xffff0000u)]
+    [InlineData("#ff8800", 0xff0088ffu)]
+    public void A_tint_is_packed_as_the_games_colour_red_in_the_low_byte(string tint, uint packed)
+    {
+        var item = Lower(new ItemBlock { Name = "Gem", Visual = new VisualBlock { Like = "Material_T1_Metal_Scraps", Tint = tint } });
+        Assert.Equal(packed, (uint)(double)item["items"]![0]!["fields"]!["itemColorCombinationSetup.color0"]!);
+        var prop = Lower(new PropBlock { Name = "Prop", Visual = new VisualBlock { Model = Guid.Empty.ToString(), Tint = tint } });
+        Assert.Equal(packed, (uint)(double)prop["items"]![0]!["fields"]!["itemColorCombinationSetup.color0"]!);
+    }
+
     private static JsonObject Prop(float size, float center = 0) => Lower(new PropBlock
     {
         Name = "Prop", Visual = new VisualBlock { Model = Guid.Empty.ToString() },
