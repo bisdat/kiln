@@ -592,7 +592,9 @@ Something that holds items. Starts from the game's small chest; visual.like name
 
 | Key | Type | Required | Notes |
 |---|---|---|---|
+| `areaDeposit` | boolean |  | True: takes quick-stack area deposits into base storage (enables craftingStock when craftingStock is left out; refused when craftingStock is false). False: turns area deposits off while keeping crafting stock. Default: the starter's (or false when craftingStock is added to a non-Magic starter). |
 | `comfort` | [ref](#ref) or [comfort](#comfort) |  |  |
+| `craftingStock` | boolean |  | True: counts as its base's crafting stock (linked storage, as Magic chests do). False: takes crafting stock off even on a Magic chest starter. Default: the starter's. |
 | `defaultLoot` | [ref](#ref) or [lootTable](#loottable) |  | What it holds when it is placed: a lootTables block by name, or a table written here. Kiln rolls it on the server and gives the stacks into the container once for each container it finds (after a restart, or placed again on the same spot, it is not filled again). A container a player can make is filled at each new spot. |
 | `description` | string |  |  |
 | `lid` | object |  | How its lid moves: the game's toggle animation. A client sight. A field left out is the starter's. |
@@ -608,6 +610,7 @@ Something that holds items. Starts from the game's small chest; visual.like name
 | `tweakPlaced` | [tweak](#tweak) |  | The same, set on the template it places (templates section paths). |
 | `visual` | [visualRef](#visualref) |  | Its look: like (a game item that places something: model, collision and how it places), or model (item:<name>, or the GUID of a model your assets/assets.json serves). |
 | `was` | [name](#name) |  |  |
+| `windowTitle` | string |  | Default title shown at the top of the chest's screen when opened, in place of "Storage Chest" (at most 48 characters and 64 UTF-8 bytes, no control characters other than tab). Omitted: defaults from name. Empty string (""): leave unnamed so the game shows "Storage Chest". Applied on the server to unnamed placed containers only; player renames and Items.SetContainerName are never overwritten. max length 48 |
 
 ## cosmetic
 

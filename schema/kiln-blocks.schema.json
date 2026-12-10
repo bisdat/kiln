@@ -2576,6 +2576,19 @@
           "minimum": 1,
           "maximum": 120,
           "description": "Inventory slots. Default: the starter's."
+        },
+        "craftingStock": {
+          "type": "boolean",
+          "description": "True: counts as its base's crafting stock (linked storage, as Magic chests do). False: takes crafting stock off even on a Magic chest starter. Default: the starter's."
+        },
+        "areaDeposit": {
+          "type": "boolean",
+          "description": "True: takes quick-stack area deposits into base storage (enables craftingStock when craftingStock is left out; refused when craftingStock is false). False: turns area deposits off while keeping crafting stock. Default: the starter's (or false when craftingStock is added to a non-Magic starter)."
+        },
+        "windowTitle": {
+          "type": "string",
+          "maxLength": 48,
+          "description": "Default title shown at the top of the chest's screen when opened, in place of \"Storage Chest\" (at most 48 characters and 64 UTF-8 bytes, no control characters other than tab). Omitted: defaults from name. Empty string (\"\"): leave unnamed so the game shows \"Storage Chest\". Applied on the server to unnamed placed containers only; player renames and Items.SetContainerName are never overwritten."
         }
       },
       "additionalProperties": false
