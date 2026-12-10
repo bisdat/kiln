@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
+// gate: binder worldState (kiln.spawn's entity-map walk, moved out of game.cpp: same map, record and template reads)
 // Pure entity-map bitset scanners for kiln.spawn (host-tested in tests/entity_scan_test.cpp, called inside SEH
 // wrappers in game.cpp). No destructors or heap allocations here so clang-cl / MSVC __try blocks can call them.
+// Every layout value (record offsets, map arrays, capacity) comes from the caller (game.cpp's g_o); the only size here
+// is a template GUID's 16 bytes. Tick thread only (kiln.spawn's i_find checks on_tick before it walks the map).
 #pragma once
 
 #include <bit>
@@ -67,9 +70,8 @@ inline size_t scan_by_template(const uint64_t* bits, const uint32_t* keys, const
         *bad = 1;
         return 0;
     }
-    uint64_t want0 = 0, want1 = 0;
-    std::memcpy(&want0, want, 8);
-    std::memcpy(&want1, want + 8, 8);
+    uint64_t wanted[2] = {};
+    std::memcpy(wanted, want, sizeof wanted);
     const uint64_t words = (cap + 63) >> 6;
     size_t n = 0;
     for (uint64_t w = 0; w < words; ++w) {
@@ -88,10 +90,9 @@ inline size_t scan_by_template(const uint64_t* bits, const uint32_t* keys, const
             }
             const uintptr_t ti = *reinterpret_cast<const uintptr_t*>(rec + static_cast<uintptr_t>(rec_template_off));
             if (!ti) continue;
-            uint64_t g0 = 0, g1 = 0;
-            std::memcpy(&g0, reinterpret_cast<const void*>(ti), 8);
-            std::memcpy(&g1, reinterpret_cast<const void*>(ti + 8), 8);
-            if (g0 != want0 || g1 != want1) continue;
+            uint64_t guid[2];  // all 16 bytes of the template GUID, read once
+            std::memcpy(guid, reinterpret_cast<const void*>(ti), sizeof guid);
+            if (guid[0] != wanted[0] || guid[1] != wanted[1]) continue;
             ++*matched;
             if (n < cap_out) out[n] = id;
             if (n < cap_out) ++n;

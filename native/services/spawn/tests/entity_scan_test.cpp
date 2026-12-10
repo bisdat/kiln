@@ -107,6 +107,15 @@ void test_sparse_and_dense_parity() {
     const size_t n_none = kspawn::scan::scan_by_template(bits.data(), keys.data(), recs.data(), kCap, kIdOff, kTmplOff,
                                                          gMissing.guid, filtered.data(), filtered.size(), &matched, &bad);
     check(bad == 0 && matched == 0 && n_none == 0, "unmatched template returns 0");
+
+    // All 16 bytes count: a GUID one bit off in its first or its last byte matches nothing.
+    for (const int byte : {0, 7, 8, 15}) {
+        FakeTmpl near = gA;
+        near.guid[byte] ^= 1;
+        const size_t n_near = kspawn::scan::scan_by_template(bits.data(), keys.data(), recs.data(), kCap, kIdOff, kTmplOff,
+                                                             near.guid, filtered.data(), filtered.size(), &matched, &bad);
+        check(bad == 0 && matched == 0 && n_near == 0, "a GUID differing in one byte matches nothing");
+    }
 }
 
 void test_bad_record_and_invalid_cap() {
