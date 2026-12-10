@@ -23,7 +23,9 @@ public sealed class VisualsColorsTests : IDisposable
         public ItemInstanceRef Rendered(EntityId player, VisualSlot slot) =>
             Worn.TryGetValue((player.Value, slot), out var r) ? r : ItemInstanceRef.None;
         public bool AnyColored() => Store.Count > 0;
-        public bool TryGet(ItemInstanceRef item, out VisualColors colors) => Store.TryGetValue(item, out colors);
+        // As InstanceData: a none ref is refused (ArgumentException), never read as "no colours".
+        public bool TryGet(ItemInstanceRef item, out VisualColors colors) =>
+            item.IsNone ? throw new ArgumentException("no item", nameof(item)) : Store.TryGetValue(item, out colors);
         public void Set(ItemInstanceRef item, VisualColors colors) => Store[item] = colors;
         public bool Remove(ItemInstanceRef item) => Store.Remove(item);
         public ulong CreateOwner() => 7000;
@@ -222,6 +224,32 @@ public sealed class VisualsColorsTests : IDisposable
         Assert.Equal(p2.Value, only.EntityId);
         Assert.Equal(VisualsNative.ModeItem, only.Mode);
         Assert.Null(oldColors);
+    }
+
+    private static NetPeer Peer(uint id) =>
+        (NetPeer)Activator.CreateInstance(typeof(NetPeer), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance,
+            null, [id], null)!;
+
+    [Fact]
+    public void A_kiln_visuals2_peer_gets_its_join_snapshot_from_that_channel_only()
+    {
+        Visuals.Set(new EntityId(10), VisualOverride.Recolor(VisualSlot.UpperBody, Teal));
+        var newPeer = Peer(5);
+        var oldPeer = Peer(6);
+        _host.PeerVersions[newPeer] = VisualsWire.FormatVersionV2;
+
+        // A new client's handshake readies both channels, in either order. Only kiln:visuals2's Ready sends: a format 1 reset
+        // snapshot arriving after the format 2 one would take the colours away again until the next change.
+        VisualsRuntime.OnChannelReady(newPeer);
+        Assert.Empty(_host.PeerMessages);
+        VisualsRuntime.OnChannelReadyV2(newPeer);
+        Assert.Equal(VisualsWire.FormatVersionV2, Assert.Single(_host.PeerMessageVersions));
+
+        // An older Kiln client has only kiln:visuals: its Ready sends the format 1 snapshot.
+        _host.PeerMessages.Clear();
+        _host.PeerMessageVersions.Clear();
+        VisualsRuntime.OnChannelReady(oldPeer);
+        Assert.Equal(VisualsWire.FormatVersion, Assert.Single(_host.PeerMessageVersions));
     }
 
     [Fact]
