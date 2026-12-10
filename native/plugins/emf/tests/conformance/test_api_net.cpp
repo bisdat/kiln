@@ -29,12 +29,16 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "emf_internal.h"
+#include "game_functions/net.g.h"
 #include "net_bridge.h"
 #include "net/net_service.h"
+#include "services/game_functions_core.h"
 
 namespace kemf {
 const KilnApi* g_api = nullptr;
@@ -90,7 +94,6 @@ namespace {
 
 // ---------------------------------------------------------------------------------------------- the fakes ------
 KilnChatPlayer g_person{};
-KilnDetourFn g_observe = nullptr;
 KilnChatReceiveFn g_receive = nullptr;
 std::array<uint8_t, 0xA0 * 7> g_infos{};
 std::array<uint8_t, 0x40> g_game_server{};
@@ -106,16 +109,6 @@ KilnResult f_constant(KilnStr name, int64_t* p) {
     return KILN_OK;
 }
 uintptr_t f_singleton(uintptr_t, KilnStr) { return reinterpret_cast<uintptr_t>(g_infos.data()); }
-KilnResult f_detour(KilnOwner, uintptr_t, int32_t, KilnDetourFn cb, void*, KilnHandle* h) {
-    g_observe = cb;
-    *h = 2;
-    return KILN_OK;
-}
-KilnResult f_revoke(KilnHandle) {
-    g_observe = nullptr;
-    return KILN_OK;
-}
-uintptr_t f_original(KilnHookCall*) { return 0; }
 KilnResult f_client_state(KilnClientState* c) {
     c->local_player = 7;
     c->session = KILN_SESSION_HOST;
@@ -148,6 +141,30 @@ KilnResult f_unsubscribe(KilnHandle) {
 KilnResult f_say(uint32_t, KilnStr, uint32_t) { return KILN_OK; }
 KilnApi g_kapi{};
 KilnHooksApi g_hooks{};
+// kiln.gate.functions: the real multiplexer core over a fake env that resolves net/ServerReceive (api_net.cpp subscribes
+// its reader capture as net.serverReceive's BEFORE), as tests/net_test.cpp sets it up. One core for every case.
+void bind_game_functions() {
+    static std::unique_ptr<kiln::gate::GameFunctionsCore> core;
+    if (!core) {
+        kiln::gate::GameFunctionsEnv env{};
+        env.side = KILN_SIDE_CLIENT;
+        env.resolve_symbol = [](void*, std::string_view sym, uintptr_t* out) -> bool {
+            if (sym != "net/ServerReceive") return false;
+            *out = 0x1000;
+            return true;
+        };
+        env.feature_on = [](void*, std::string_view) -> bool { return true; };
+        env.on_thread = [](void*, uint32_t) -> bool { return true; };
+        env.owner_alive = [](void*, KilnOwner) -> bool { return true; };
+        env.install_entry_hook = [](void*, uint32_t, uintptr_t, uint32_t, uint32_t, bool, KilnTypedFn, void*,
+                                    KilnHandle* out) -> KilnResult {
+            *out = 2;
+            return KILN_OK;
+        };
+        core = std::make_unique<kiln::gate::GameFunctionsCore>(env);
+    }
+    kiln::gate::functions::bind(core->table());
+}
 KilnClientApi g_client{};
 KilnChatApi g_chat{};
 
@@ -205,10 +222,7 @@ struct Fixture {
         g_game_server.fill(0);
         auto* sys = g_chat_system.data();
         std::memcpy(g_game_server.data() + 0x20, &sys, sizeof sys);
-        g_hooks = {};
-        g_hooks.detour = f_detour;
-        g_hooks.revoke = f_revoke;
-        g_hooks.call_original = f_original;
+        g_hooks = {};  // kiln.hooks is not used: the reader capture is a kiln.gate.functions subscription
         S.hooks = &g_hooks;
         g_client = {};
         g_client.header.size = sizeof g_client;
@@ -232,12 +246,11 @@ struct Fixture {
         REQUIRE(table.net_to_player);
         REQUIRE(table.net_to_players);
         REQUIRE(table.net_peer);
+        bind_game_functions();
         net_on_ready();
-        KilnHookCall call{};
-        call.arg_count = 1;
-        call.args[0] = reinterpret_cast<uintptr_t>(g_game_server.data());
-        REQUIRE(g_observe != nullptr);
-        g_observe(&call, nullptr);  // the game's chat receive ran once: the server's reader is known
+        // the game's chat receive ran once (net.serverReceive's BEFORE, through kiln.gate.functions as tests/net_test.cpp
+        // drives it): the server's reader is known
+        REQUIRE(kiln::gate::functions::net::serverReceive::invoke_for_test(g_game_server.data()).ok());
     }
     ~Fixture() {
         net_shutdown();

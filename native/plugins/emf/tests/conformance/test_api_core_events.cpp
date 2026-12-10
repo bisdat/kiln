@@ -35,11 +35,15 @@
 #include <cstdarg>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "emf/emf.hpp"
 #include "emf_internal.h"
+#include "game_functions/gameplay.g.h"
+#include "services/game_functions_core.h"
 #include "fork_child.h"
 
 namespace kemf {
@@ -240,6 +244,28 @@ KilnResult KILN_CALL k_constant(KilnStr name, int64_t* out) {
 const void* KILN_CALL k_service(KilnStr, uint32_t) { return nullptr; }
 KilnApi g_kapi{};
 
+// kiln.gate.functions: api_events.cpp calls gameplay.emitEvent / jobProgramId / jobEventBuffer / programTime through the
+// generated gf:: calls. The real multiplexer core over a fake env that resolves the names g_symbols holds (so
+// is_resolved() answers as kiln.gate.functions would), with the fake game functions above installed as the calls' fakes.
+void bind_game_functions() {
+    static std::unique_ptr<kiln::gate::GameFunctionsCore> core;
+    if (!core) {
+        kiln::gate::GameFunctionsEnv env{};
+        env.side = KILN_SIDE_SERVER;
+        env.resolve_symbol = [](void*, std::string_view sym, uintptr_t* out) -> bool {
+            const auto it = g_symbols.find(std::string(sym));
+            if (it == g_symbols.end()) return false;
+            *out = it->second;
+            return true;
+        };
+        env.feature_on = [](void*, std::string_view) -> bool { return true; };
+        env.on_thread = [](void*, uint32_t) -> bool { return true; };
+        env.owner_alive = [](void*, KilnOwner) -> bool { return true; };
+        core = std::make_unique<kiln::gate::GameFunctionsCore>(env);
+    }
+    kiln::gate::functions::bind(core->table());
+}
+
 bool logged(const std::string& needle) {
     for (const auto& l : g_lines)
         if (l.find(needle) != std::string::npos) return true;
@@ -251,6 +277,7 @@ KilnProgramCtx* ctx_ptr() { return reinterpret_cast<KilnProgramCtx*>(&g_dummy_ct
 
 struct Fixture {
     EmfApi table{};
+    std::vector<kiln::gate::functions::ScopedFake> fakes;  // the fake game functions, removed with the fixture
     Fixture() {
         g_lines.clear();
         g_registered.clear();
@@ -263,6 +290,16 @@ struct Fixture {
         g_symbols["gameplay/JobProgramId"] = reinterpret_cast<uintptr_t>(&fake_job_program_id);
         g_symbols["gameplay/JobEventBuffer"] = reinterpret_cast<uintptr_t>(&fake_job_buffer);
         g_symbols["gameplay/ProgramTime"] = reinterpret_cast<uintptr_t>(&fake_program_time);
+        bind_game_functions();
+        namespace gp = kiln::gate::functions::gameplay;
+        fakes.push_back(gp::emitEvent::set_fake(
+            [](void* b, uint32_t hash, uint32_t size, uint16_t id) -> void* { return fake_emit(b, hash, size, id); }));
+        fakes.push_back(gp::jobProgramId::set_fake([](void* job) -> uint16_t { return fake_job_program_id(job); }));
+        fakes.push_back(gp::jobEventBuffer::set_fake([](void* job) -> void* { return fake_job_buffer(job); }));
+        fakes.push_back(gp::programTime::set_fake([](void* ctx, void* out) -> void* {
+            return fake_program_time(ctx, static_cast<int64_t*>(out));
+        }));
+        for (const auto& f : fakes) REQUIRE(f.ok());
         g_kworld = {};
         g_kworld.header = {sizeof g_kworld, KILN_WORLD_VERSION};
         g_kworld.register_program = &w_register_program;
