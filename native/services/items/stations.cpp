@@ -5190,7 +5190,7 @@ void lock_eval_impl(const gf::locks::evalLock::tap_lockCountRet::Event& ev) {
     const auto* lock = static_cast<const uint8_t*>(ev.interactionLock);
     const uint32_t item = rd<uint32_t>(lock, 0x10), need = rd<uint16_t>(lock, 0x16), bag = rd<uint32_t>(out, 8);
     if (bag >= need) return;
-    void* const ctx = rd<void*>(ev.stackPtr, 0x58);
+    void* const ctx = rd<void*>(ev.stackPtr, 0x58);  // kiln-game-value: kept: [rsp+0x58] pinned by the locks/LockCountRet pattern (base read r.rsp)
     const uint8_t world = ctx_world(ctx);
     if (world == 0xff) return;
     const uint32_t player = world == 0 ? ctx_entity(ctx) : 0;
