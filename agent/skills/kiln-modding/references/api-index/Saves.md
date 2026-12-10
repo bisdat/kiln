@@ -296,7 +296,7 @@ enum: Set, Removed, Moved, Gone
 - `State { get; } -> ParkedState` — Whether it waits for its item or was set aside (`ParkedState`).
 - `Value { get; } -> T?` — A copy of the value; null when it does not read as `T`.
 
-## ParkedItemUid `upcoming` — An item id that is on no item now (`InstanceData.ParkedUids`): its record waits for its holder or its item, or was set aside.
+## ParkedItemUid `upcoming` — An item id that is on no item now (`InstanceData.ParkedUids`): its record waits for its holder or its item, or was set aside (after a damaged save, maybe a copy of an...
 - `Character { get; } -> CharacterKey` — The character, for a record of a player's inventory; `CharacterKey.None` otherwise.
 - `FlatSlot { get; } -> int` — The flat slot it was saved at (link x 8 + index).
 - `Holder { get; } -> string` — The holder it was saved in, in words (a template and position, or a character).

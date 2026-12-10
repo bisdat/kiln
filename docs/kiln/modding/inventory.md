@@ -485,7 +485,7 @@ private void OnIdLost(ItemUidLostEvent e)
 void PutBack(ItemInstanceRef item, ItemUid uid)                  // on the server, tick thread
 {
     if (!Capabilities.Is("saves.instance_data") || !Capabilities.Is("kiln.saves")) return;
-    var parked = InstanceData.ParkedUids().FirstOrDefault(p => p.Uid == uid);   // none: the id is on an item
+    var parked = InstanceData.ParkedUids().FirstOrDefault(p => p.Uid == uid && p.State == ParkedState.SetAside);
     if (parked is not null && !InstanceData.ClaimUid(parked, item).Ok)
         Log.Info($"{uid} stays parked");                         // the item has an id already, or another item waits with it
 }
@@ -518,7 +518,9 @@ void PutBack(ItemInstanceRef item, ItemUid uid)                  // on the serve
   `FlatSlot`, `Reason`, `SessionsMissed` and `RecordId`; the shape of `ParkedInstance<T>` without a value);
   `InstanceData.ClaimUid(parked, item)` puts one on the item you name (the example above does it for an item the mod knows
   is the right one) and answers an `ItemUidClaimResult` (`Ok`, `Reason`); `InstanceData.DiscardUid(parked)` drops it for
-  good. A claim raises `ItemUidRestoredEvent` (`Claimed`), a discard `ItemUidLostEvent` (`Discarded`). `ClaimUid` is
+  good. After a damaged or edited save one id can have two records: the set-aside copy is listed too, while the other item
+  carries the id (`FindUid` finds it) or its record waits; `ClaimUid` refuses that copy, and `DiscardUid` drops it with no
+  `ItemUidLostEvent`, because the id is not lost. A claim raises `ItemUidRestoredEvent` (`Claimed`), a discard `ItemUidLostEvent` (`Discarded`). `ClaimUid` is
   refused (`Ok` false, nothing moves, the id stays parked, `Reason` says why) when the item has an id of its own already,
   when a live item carries the id (only a damaged or edited save gives one id two records: the first item keeps it), or when
   another record, or an item whose player is leaving and is not decided yet, waits with the id for its own item. Only the id

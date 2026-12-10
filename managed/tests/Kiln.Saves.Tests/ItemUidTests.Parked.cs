@@ -310,6 +310,54 @@ public sealed partial class ItemUidTests
     }
 
     [Fact]
+    public void DiscardUid_of_a_damaged_saves_copy_drops_the_copy_but_reports_no_loss_while_a_live_item_carries_the_id()
+    {
+        var (_, _, copy, shared) = DuplicatedId();
+        var carrier = Find(shared)!.Value;
+        Assert.True(InstanceData.DiscardUid(copy));               // the set-aside copy goes ...
+        Assert.Empty(Of<ItemUidLostEvent>());                     // ... but the id is not lost: a mod must not drop its data
+        Assert.Equal(carrier, Find(shared));
+        Assert.Equal(shared, TryUid(carrier));
+        Assert.Empty(ParkedIds());
+    }
+
+    [Fact]
+    public void DiscardUid_of_a_damaged_saves_copy_reports_no_loss_while_the_certain_record_waits_with_the_id()
+    {
+        var (carrierChest, _, copy, shared) = DuplicatedId();
+        var w = _h.World;
+        var area = w.Unload(carrierChest);                        // the carrier leaves with its chest: its record waits with the id
+        Assert.Null(Find(shared));
+        _uids.Clear();
+        Assert.True(InstanceData.DiscardUid(copy));
+        Assert.Empty(Of<ItemUidLostEvent>());
+        Assert.Single(ParkedIds(), p => p.Uid == shared && p.State == ParkedState.Waiting);
+        var back = w.Reload(area);                                // it comes back with the id
+        _h.Tick();
+        Assert.Equal(w.At(back, 3), Find(shared));
+    }
+
+    [Fact]
+    public void A_snapshot_from_before_a_restart_touches_nothing_in_the_next_session()
+    {
+        var (_, at6, _, three) = SetAside(tag: false);
+        var old = ParkedId(three);
+        _h.Save(3);
+        _h.Restart(3, FakeInstanceWorld.Load(_h.World.SaveGame()));
+        var now = ParkedId(three);                                // the same record, read again from the save
+        Assert.Equal(old.RecordId, now.RecordId);
+        var at6Now = _h.World.At(_h.World.HolderAt(ChestTemplate, A), 6);
+        _uids.Clear();
+        Assert.Throws<ArgumentException>(() => InstanceData.ClaimUid(old, at6Now));
+        Assert.False(InstanceData.DiscardUid(old));
+        Assert.Empty(_uids);
+        Assert.Null(TryUid(at6Now));
+        Assert.Equal(now.RecordId, ParkedId(three).RecordId);     // the new session's record is untouched
+        Assert.True(InstanceData.ClaimUid(now, at6Now).Ok);
+        _ = at6;
+    }
+
+    [Fact]
     public void DiscardUid_of_a_record_that_holds_only_an_id_removes_the_record()
     {
         var (_, _, two, three) = SetAside(tag: false);

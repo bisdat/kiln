@@ -104,7 +104,7 @@ private void OnIdLost(ItemUidLostEvent e)
 void PutBack(ItemInstanceRef item, ItemUid uid)                  // on the server, tick thread
 {
     if (!Capabilities.Is("saves.instance_data") || !Capabilities.Is("kiln.saves")) return;
-    var parked = InstanceData.ParkedUids().FirstOrDefault(p => p.Uid == uid);   // none: the id is on an item
+    var parked = InstanceData.ParkedUids().FirstOrDefault(p => p.Uid == uid && p.State == ParkedState.SetAside);
     if (parked is not null && !InstanceData.ClaimUid(parked, item).Ok)
         Log.Info($"{uid} stays parked");                         // the item has an id already, or another item waits with it
 }

@@ -631,8 +631,16 @@ internal sealed partial class InstanceStore
             r.Values.ByMod.Remove(m);
         }
         if (r.Values.IsEmpty) h.Records.Remove(r);
-        Lost(gone, r.Fields.Item, ItemInstanceRef.None, InstanceLossReason.Discarded,
-            $"discarded by {by}: record {r.Id} of {h.Describe} slot {r.Slot} ({(r.Aside ? "set aside" : "waiting")})");
+        var detail = $"discarded by {by}: record {r.Id} of {h.Describe} slot {r.Slot} ({(r.Aside ? "set aside" : "waiting")})";
+        var told = gone;
+        if (UidIn(gone) is { } id && UidKeptBy(id) is { } keeper)
+        {
+            // a damaged save's copy of an id: the id itself is not lost, so no ItemUidLostEvent (a mod would drop its data)
+            SavesRuntime.Log(LogLevel.Info, $"Kiln.Saves: item id {id:D} {detail}: a copy only, the id stays with {keeper}");
+            told = new InstanceValues();
+            foreach (var (m, keys) in gone.ByMod.Where(kv => kv.Key != UidOwner)) told.ByMod[m] = keys;
+        }
+        if (!told.IsEmpty) Lost(told, r.Fields.Item, ItemInstanceRef.None, InstanceLossReason.Discarded, detail);
         return gone.Parts.ToList();
     }
 

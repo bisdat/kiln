@@ -171,6 +171,20 @@ internal sealed partial class InstanceStore
         return null;
     }
 
+    /// <summary>What still holds <paramref name="id"/> once a record's copy of it is dropped (a discard): a live item, an item
+    /// being decided, or another record, waiting or set aside; null when nothing does, so the id is gone for good. Only a
+    /// damaged or edited save gives one id two records.</summary>
+    private string? UidKeptBy(Guid id)
+    {
+        if (LiveWithUid(id) is { } live) return live.Ref.ToString();
+        foreach (var p in _pending)
+            if (UidIn(p.Item.Values) == id) return $"{p.Item.Ref}, not decided yet";
+        foreach (var h in _holders)
+            foreach (var o in h.Records)
+                if (UidIn(o.Values) == id) return $"record {o.Id} in {h.Describe} slot {o.Slot}";
+        return null;
+    }
+
     /// <summary>A claim moved values of a parked record onto a live item: the record's id goes along when the item has no
     /// id of its own, no other live item carries it and no other record waits with it for its item. Otherwise the id stays
     /// in the record (never two ids on one item, never one id on two items).</summary>

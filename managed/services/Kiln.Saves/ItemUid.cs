@@ -97,8 +97,9 @@ public static partial class InstanceData
     /// that keys its own data only by <see cref="ItemUid"/> declares no <see cref="InstanceKey{T}"/>, so <c>Parked</c> has
     /// nothing to list for it: this is its list, and <see cref="ClaimUid"/> and <see cref="DiscardUid"/> act on its entries.
     /// Every record that holds an id is listed, whichever other mods' values it holds too (those are not touched by the calls
-    /// below). An id listed here is on no item: <see cref="FindUid"/> answers null for it. A snapshot: claim it before the
-    /// next tick or ask again. Since 0.2.0-dev.32.35.</summary>
+    /// below). An id listed here is on no item (<see cref="FindUid"/> answers null for it), except after a damaged or edited
+    /// save that gave one id two records: the copy set aside then is listed while the other item carries the id, and the
+    /// id can be listed twice. A snapshot: claim it before the next tick or ask again. Since 0.2.0-dev.32.35.</summary>
     /// <exception cref="KilnUnavailableException"><c>saves.instance_data</c> is off, or a game client that runs no world of its
     /// own (item ids are the server's).</exception>
     /// <exception cref="InvalidOperationException">Not on the tick thread.</exception>
@@ -157,7 +158,8 @@ public static partial class InstanceData
 
     /// <summary>Drops a parked item id (<see cref="ParkedUids"/>) for good: it never goes on an item. Posts
     /// <see cref="ItemUidLostEvent"/> (<see cref="InstanceLossReason.Discarded"/>). Other mods' values in the same record stay
-    /// parked. Ids are shared by every mod that asks for them: a discard drops the id for all of them. Since
+    /// parked. Ids are shared by every mod that asks for them: a discard drops the id for all of them. A damaged save's copy
+    /// of an id that an item still carries, or another record still holds, goes without an event: the id is not lost. Since
     /// 0.2.0-dev.32.35.</summary>
     /// <param name="parked">An entry of <see cref="ParkedUids"/>.</param>
     /// <returns>False when the record no longer holds the id (claimed, discarded, matched or dropped since
@@ -322,9 +324,10 @@ public sealed class ItemUidParkedEvent : KilnEvent
 
 /// <summary>An item id no longer goes with an item: the item was destroyed (<see cref="InstanceLossReason.Destroyed"/>),
 /// its record was not found in 3 sessions (<see cref="InstanceLossReason.Unmatched"/>), dropped over the cap
-/// (<see cref="InstanceLossReason.Capped"/>) or by an admin (<see cref="InstanceLossReason.Discarded"/>): gone for good,
-/// never on another item. Or it was set aside because it was not certain which item it belongs to
-/// (<see cref="InstanceLossReason.Ambiguous"/>): kept, never put on an item by itself; a claim (<see cref="InstanceData.Claim{T}"/>,
+/// (<see cref="InstanceLossReason.Capped"/>) or by an admin or a mod (<see cref="InstanceLossReason.Discarded"/>:
+/// <c>/instances discard</c>, <see cref="InstanceData.DiscardUid"/>): gone for good, never on another item. Or it was set
+/// aside because it was not certain which item it belongs to (<see cref="InstanceLossReason.Ambiguous"/>): kept, never put on
+/// an item by itself; a claim (<see cref="InstanceData.Claim{T}"/>, <see cref="InstanceData.ClaimUid"/>,
 /// <c>/instances claim</c>) can put it back (<see cref="ItemUidRestoredEvent"/>, <see cref="InstanceMatch.Claimed"/>). Tick
 /// thread. Since 0.2.0-dev.32.35.</summary>
 [ServerOnly]
@@ -359,7 +362,7 @@ public sealed class ItemUidLostEvent : KilnEvent
 }
 
 /// <summary>An item id that is on no item now (<see cref="InstanceData.ParkedUids"/>): its record waits for its holder or its
-/// item, or was set aside. Like <see cref="ParkedInstance{T}"/> it names an item by its type (<see cref="Item"/>), not by a
+/// item, or was set aside (after a damaged save, maybe a copy of an id another item carries). Like <see cref="ParkedInstance{T}"/> it names an item by its type (<see cref="Item"/>), not by a
 /// name of its own: the item's name is the item's (<c>Items.Get(item.Item).DisplayName</c>). Since 0.2.0-dev.32.35.</summary>
 [ServerOnly]
 public sealed class ParkedItemUid

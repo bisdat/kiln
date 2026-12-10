@@ -297,7 +297,9 @@ decided is listed, not claimable), `InstanceData.ClaimUid` claims one onto an it
 `InstanceData.DiscardUid` drops one. They are the admin's `/instances claim` and `discard` of the same record: one code
 (`ClaimRecord` and `DiscardRecord` of the store, for the owner `kiln:uid` alone), so the same refusals (the item has an id,
 a live item carries it, another record or an item being decided waits with it) and the same events (`ItemUidRestoredEvent`
-`Claimed`, `ItemUidLostEvent` `Discarded`). Only the record's id moves or goes; other owners' values stay parked.
+`Claimed`, `ItemUidLostEvent` `Discarded`). Only the record's id moves or goes; other owners' values stay parked. A discard
+of a damaged save's copy of an id that a live item, an item being decided or another record still holds posts no
+`ItemUidLostEvent` (logged only): the id is not lost.
 InstanceData's events never name `kiln:uid`; its own are `ItemUidRestoredEvent`,
 `ItemUidParkedEvent` and `ItemUidLostEvent`, posted at the same moments as InstanceData's (after the pass that raised them).
 `/instances` lists the ids (`id=<guid>`). Nothing goes to players' games (no sync; a game client in another's world gets
