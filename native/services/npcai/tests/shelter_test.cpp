@@ -34,7 +34,7 @@ bool game_friend_val(uint8_t a, uint8_t b) { return a == b || (side(a) && side(b
 bool call_hostile(uint8_t* a, uint8_t* b) { return gf::npcai::factionHostile::invoke_for_test(a, b).value; }
 bool call_friend(uint8_t* a, uint8_t* b) { return gf::npcai::factionFriend::invoke_for_test(a, b).value; }
 bool call_friend_opt(uint8_t* a, uint8_t* b, void* o) { return gf::npcai::factionFriendOpt::invoke_for_test(a, b, o).value; }
-bool call_hostile_val(uint8_t a, uint8_t b) { return gf::combat::isEnemyFaction::invoke_for_test(a, b).value; }
+bool call_hostile_val(uint8_t a, uint8_t b) { return gf::npcai::factionHostileValue::invoke_for_test(a, b).value; }
 void tick() { on_pre(nullptr, nullptr); }
 uint8_t* F(int e) { return &factions[e]; }
 }  // namespace
@@ -81,17 +81,17 @@ int main() {
     kiln_npcai_test::GfHost gf_host;
     gf_host.symbols["spawn/DestroyEntity"] = reinterpret_cast<uintptr_t>(destroy_site);
     gf_host.symbols["npcai/FactionHostile"] = 0x2001000;
-    gf_host.symbols["combat/pvp.IsEnemyFaction"] = 0x2002000;
+    gf_host.symbols["npcai/FactionHostileValue"] = 0x2002000;
     gf_host.symbols["npcai/FactionFriend"] = 0x2003000;
     gf_host.symbols["npcai/FactionFriendOpt"] = 0x2004000;
-    gf_host.symbols["combat/pvp.IsFriendFaction"] = 0x2005000;
+    gf_host.symbols["npcai/FactionFriendValue"] = 0x2005000;
     gf_host.rebuild();
     auto fake_destroy = gf::spawn::destroyEntity::set_fake([](void*, uint32_t, uint8_t, uint8_t) -> uint8_t { return 1; });
     auto fake_h = gf::npcai::factionHostile::set_fake(&game_hostile);
-    auto fake_hv = gf::combat::isEnemyFaction::set_fake(&game_val);
+    auto fake_hv = gf::npcai::factionHostileValue::set_fake(&game_val);
     auto fake_f = gf::npcai::factionFriend::set_fake(&game_friend);
     auto fake_fo = gf::npcai::factionFriendOpt::set_fake(&game_opt);
-    auto fake_fv = gf::combat::isFriendFaction::set_fake(&game_friend_val);
+    auto fake_fv = gf::npcai::factionFriendValue::set_fake(&game_friend_val);
     g_destroy_at = gf::spawn::destroyEntity::address();
     resolve();
     assert(prepare());

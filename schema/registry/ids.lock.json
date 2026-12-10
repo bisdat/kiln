@@ -8646,7 +8646,7 @@
     },
     "gameFunctions": {
       "id": 54,
-      "version": "0.1.7",
+      "version": "0.1.8",
       "since": "0.1.0",
       "history": [
         {
@@ -8672,6 +8672,9 @@
         },
         {
           "version": "0.1.7"
+        },
+        {
+          "version": "0.1.8"
         }
       ],
       "fields": {
@@ -16242,6 +16245,38 @@
           "taps": [
             "storageScrollSize"
           ]
+        },
+        "npcai.factionHostileValue": {
+          "id": 565,
+          "since": "0.1.8",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "npcai/FactionHostileValue",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "override"
+          ],
+          "taps": []
+        },
+        "npcai.factionFriendValue": {
+          "id": 566,
+          "since": "0.1.8",
+          "kind": "function",
+          "side": "both",
+          "stability": "service",
+          "symbol": "npcai/FactionFriendValue",
+          "modes": [
+            "call",
+            "observe",
+            "before",
+            "after",
+            "override"
+          ],
+          "taps": []
         }
       },
       "retired": {},

@@ -2263,6 +2263,16 @@ inline constexpr KilnSigArg kParams_Npcai_FactionFriendOpt[] = {
     {{"options", 7}, KILN_SIG_PTR, 8u},
 };
 
+inline constexpr KilnSigArg kParams_Npcai_FactionHostileValue[] = {
+    {{"factionA", 8}, KILN_SIG_U8, 1u},
+    {{"factionB", 8}, KILN_SIG_U8, 1u},
+};
+
+inline constexpr KilnSigArg kParams_Npcai_FactionFriendValue[] = {
+    {{"factionA", 8}, KILN_SIG_U8, 1u},
+    {{"factionB", 8}, KILN_SIG_U8, 1u},
+};
+
 inline constexpr KilnSigArg kParams_Npcspeech_NpcBubble[] = {
     {{"npcLayerEntry", 13}, KILN_SIG_PTR, 8u},
     {{"layer", 5}, KILN_SIG_PTR, 8u},
@@ -3749,6 +3759,8 @@ inline constexpr FuncDesc kFunctions[] = {
     {"npcai.factionHostile", "Npcai: Faction Hostile", "npcai/FactionHostile", "", 0x00360162u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL | KILN_GF_MODE_OVERRIDE, 2u, 0u, KILN_SIG_BOOL, 1u, false, nullptr, 0u},
     {"npcai.factionFriend", "Npcai: Faction Friend", "npcai/FactionFriend", "", 0x00360163u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL | KILN_GF_MODE_OVERRIDE, 2u, 0u, KILN_SIG_BOOL, 1u, false, nullptr, 0u},
     {"npcai.factionFriendOpt", "Npcai: Faction Friend Opt", "npcai/FactionFriendOpt", "", 0x00360164u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL | KILN_GF_MODE_OVERRIDE, 3u, 0u, KILN_SIG_BOOL, 1u, false, nullptr, 0u},
+    {"npcai.factionHostileValue", "Npcai: Faction Hostile Value", "npcai/FactionHostileValue", "", 0x00360235u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_OVERRIDE, 2u, 0u, KILN_SIG_BOOL, 1u, false, nullptr, 0u},
+    {"npcai.factionFriendValue", "Npcai: Faction Friend Value", "npcai/FactionFriendValue", "", 0x00360236u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_OVERRIDE, 2u, 0u, KILN_SIG_BOOL, 1u, false, nullptr, 0u},
     {"npcspeech.npcBubble", "Npcspeech: Npc Bubble", "npcspeech/NpcBubble", "", 0x00360165u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL, 4u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
     {"npcspeech.bubbleDraw", "Npcspeech: Bubble Draw", "npcspeech/BubbleDraw", "", 0x00360166u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER, 1u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
     {"npcdialog.dialogUpdate", "Npcdialog: Dialog Update", "npcdialog/DialogUpdate", "", 0x00360167u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER, 1u, 0u, KILN_SIG_U8, 1u, false, nullptr, 0u},
@@ -4318,6 +4330,8 @@ inline constexpr KilnSig kSigs[] = {
     {sizeof(KilnSig), 2u, kParams_Npcai_FactionHostile, KILN_SIG_BOOL, 1u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 2u, kParams_Npcai_FactionFriend, KILN_SIG_BOOL, 1u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 3u, kParams_Npcai_FactionFriendOpt, KILN_SIG_BOOL, 1u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 2u, kParams_Npcai_FactionHostileValue, KILN_SIG_BOOL, 1u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 2u, kParams_Npcai_FactionFriendValue, KILN_SIG_BOOL, 1u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 4u, kParams_Npcspeech_NpcBubble, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 1u, kParams_Npcspeech_BubbleDraw, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 1u, kParams_Npcdialog_DialogUpdate, KILN_SIG_U8, 1u, 0u, {0, 0, 0, 0, 0, 0, 0}},

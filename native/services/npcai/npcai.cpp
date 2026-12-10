@@ -38,7 +38,6 @@
 #include <unordered_set>
 #include <vector>
 
-#include "game_functions/combat.g.h"
 #include "game_functions/npcai.g.h"
 #include "game_functions/spawn.g.h"
 #include "kiln_api.h"
@@ -320,7 +319,7 @@ void on_friend_opt_before(gf::npcai::factionFriendOpt::BeforeEvent& ev) {
     }
 }
 
-void on_hostile_value_after(gf::combat::isEnemyFaction::AfterEvent& ev) {
+void on_hostile_value_after(gf::npcai::factionHostileValue::AfterEvent& ev) {
     if (ev.cancelled() || t_bypass_faction || !g_answering.load(std::memory_order_acquire)) return;
     g_calls.fetch_add(1, std::memory_order_relaxed);
     if (int v = hostile_of(relation_val(ev.factionA, ev.factionB)); v >= 0) {
@@ -329,7 +328,7 @@ void on_hostile_value_after(gf::combat::isEnemyFaction::AfterEvent& ev) {
     }
 }
 
-void on_friend_value_after(gf::combat::isFriendFaction::AfterEvent& ev) {
+void on_friend_value_after(gf::npcai::factionFriendValue::AfterEvent& ev) {
     if (ev.cancelled() || t_bypass_faction || !g_answering.load(std::memory_order_acquire)) return;
     g_calls.fetch_add(1, std::memory_order_relaxed);
     if (int v = friend_of(relation_val(ev.factionA, ev.factionB)); v >= 0) {
@@ -338,8 +337,8 @@ void on_friend_value_after(gf::combat::isFriendFaction::AfterEvent& ev) {
     }
 }
 
-const char* const kNames[5] = {gf::npcai::factionHostile::kId, gf::combat::isEnemyFaction::kId, gf::npcai::factionFriend::kId,
-                               gf::npcai::factionFriendOpt::kId, gf::combat::isFriendFaction::kId};
+const char* const kNames[5] = {gf::npcai::factionHostile::kId, gf::npcai::factionHostileValue::kId, gf::npcai::factionFriend::kId,
+                               gf::npcai::factionFriendOpt::kId, gf::npcai::factionFriendValue::kId};
 
 void unsub(KilnHandle& h) {
     if (!h) return;
@@ -350,10 +349,10 @@ void unsub(KilnHandle& h) {
 void resolve() {
     g_resolved = 0;
     if (gf::npcai::factionHostile::is_resolved()) g_resolved |= kHostile;
-    if (gf::combat::isEnemyFaction::is_resolved()) g_resolved |= kHostileValue;
+    if (gf::npcai::factionHostileValue::is_resolved()) g_resolved |= kHostileValue;
     if (gf::npcai::factionFriend::is_resolved()) g_resolved |= kFriend;
     if (gf::npcai::factionFriendOpt::is_resolved()) g_resolved |= kFriendOpt;
-    if (gf::combat::isFriendFaction::is_resolved()) g_resolved |= kFriendValue;
+    if (gf::npcai::factionFriendValue::is_resolved()) g_resolved |= kFriendValue;
 }
 
 // Require the whole family: a partial override can make the same pair both hostile and friendly.
@@ -385,10 +384,10 @@ void idle() {
 gf::Subscription subscribe_faction(int i) {
     switch (i) {
         case 0: return gf::npcai::factionHostile::before(g_owner, &on_hostile_before, 0, 0, "npcai.factionHostile");
-        case 1: return gf::combat::isEnemyFaction::after(g_owner, &on_hostile_value_after, 0, 0, "npcai.factionHostileValue");
+        case 1: return gf::npcai::factionHostileValue::after(g_owner, &on_hostile_value_after, 0, 0, "npcai.factionHostileValue");
         case 2: return gf::npcai::factionFriend::before(g_owner, &on_friend_before, 0, 0, "npcai.factionFriend");
         case 3: return gf::npcai::factionFriendOpt::before(g_owner, &on_friend_opt_before, 0, 0, "npcai.factionFriendOpt");
-        case 4: return gf::combat::isFriendFaction::after(g_owner, &on_friend_value_after, 0, 0, "npcai.factionFriendValue");
+        case 4: return gf::npcai::factionFriendValue::after(g_owner, &on_friend_value_after, 0, 0, "npcai.factionFriendValue");
         default: return {};
     }
 }
@@ -771,7 +770,7 @@ KilnResult KILN_CALL query_factions(uint8_t a, uint8_t b, uint32_t* hostile, uin
             *hostile = static_cast<uint32_t>(hostile_of(r));
         } else {
             BypassGuard bypass;
-            const auto res = gf::combat::isEnemyFaction::call_downstream(g_owner, 0, a, b);
+            const auto res = gf::npcai::factionHostileValue::call_downstream(g_owner, 0, a, b);
             *hostile = (res && res.value) ? 1u : 0u;
         }
     }
@@ -780,7 +779,7 @@ KilnResult KILN_CALL query_factions(uint8_t a, uint8_t b, uint32_t* hostile, uin
             *friendly = static_cast<uint32_t>(friend_of(r));
         } else {
             BypassGuard bypass;
-            const auto res = gf::combat::isFriendFaction::call_downstream(g_owner, 0, a, b);
+            const auto res = gf::npcai::factionFriendValue::call_downstream(g_owner, 0, a, b);
             *friendly = (res && res.value) ? 1u : 0u;
         }
     }

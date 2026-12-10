@@ -4,7 +4,7 @@
 
 Canonical registry of game functions and mid-function taps exposed through kiln.gate.functions. Every cataloged function carries its sigdb symbol, process side, thread expectation, stability tier, allowed entry modes, Win64 parameter signature, and declared mid-function register taps.
 
-- Version: 0.1.7, experimental (KILNX035)
+- Version: 0.1.8, experimental (KILNX035)
 - C ABI service: `kiln.gate.functions` (`native/core/abi/services/kiln_gate_functions.h`)
 - C++20 typed bindings: per-area headers `native/core/abi/game_functions/<area>.g.h` or umbrella `native/core/abi/game_functions.g.h` (`namespace kiln::gate::functions`)
 
@@ -368,6 +368,8 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `npcai.factionHostile` | Npcai: Faction Hostile | both | jobWorker | service | call, observe, before, after, cancel, override | `-` | `npcai/FactionHostile` | - |
 | `npcai.factionFriend` | Npcai: Faction Friend | both | jobWorker | service | observe, before, after, cancel, override | `-` | `npcai/FactionFriend` | - |
 | `npcai.factionFriendOpt` | Npcai: Faction Friend Opt | both | jobWorker | service | call, observe, before, after, cancel, override | `-` | `npcai/FactionFriendOpt` | - |
+| `npcai.factionHostileValue` | Npcai: Faction Hostile Value | both | any | service | call, observe, before, after, override | `-` | `npcai/FactionHostileValue` | - |
+| `npcai.factionFriendValue` | Npcai: Faction Friend Value | both | any | service | call, observe, before, after, override | `-` | `npcai/FactionFriendValue` | - |
 | `npcspeech.npcBubble` | Npcspeech: Npc Bubble | client | clientMain | service | observe, before, after, cancel | `-` | `npcspeech/NpcBubble` | - |
 | `npcspeech.bubbleDraw` | Npcspeech: Bubble Draw | client | clientMain | service | observe, before, after | `-` | `npcspeech/BubbleDraw` | - |
 | `npcdialog.dialogUpdate` | Npcdialog: Dialog Update | client | clientMain | service | observe, before, after | `-` | `npcdialog/DialogUpdate` | - |
@@ -4267,6 +4269,26 @@ Game function npcai/FactionFriendOpt.
 - Symbol: `npcai/FactionFriendOpt` (both, jobWorker, win64)
 - Stability: service; capability: `-`
 - Parameters: factionA: opaquePtr (rcx), factionB: opaquePtr (rdx), options: opaquePtr (r8)
+- Returns: `bool`
+
+### `npcai.factionHostileValue`
+
+Pure faction-table predicate by faction value (true when factionA treats factionB as hostile). kiln.npcai's own entry, not gated by combat.pvp: the same function as combat.isEnemyFaction.
+
+- Stable id: `0x00360235`
+- Symbol: `npcai/FactionHostileValue` (both, any, win64)
+- Stability: service; capability: `-`
+- Parameters: factionA: u8 (cl), factionB: u8 (dl)
+- Returns: `bool`
+
+### `npcai.factionFriendValue`
+
+Pure faction-table predicate by faction value (true when factionA treats factionB as friendly). kiln.npcai's own entry, not gated by combat.pvp: the same function as combat.isFriendFaction.
+
+- Stable id: `0x00360236`
+- Symbol: `npcai/FactionFriendValue` (both, any, win64)
+- Stability: service; capability: `-`
+- Parameters: factionA: u8 (cl), factionB: u8 (dl)
 - Returns: `bool`
 
 ### `npcspeech.npcBubble`
