@@ -21888,8 +21888,7 @@
       "modes": [
         "call"
       ],
-      "capability": "players.progression",
-      "doc": "Re-runs u32 attribute formulas and clamps on a component (Level), for kiln.progression and the flame (quests.flame). The same game function as items.attrChangedU32, under players' own symbol and feature: holding or losing items.gear leaves the level path and the flame on, as on the base.",
+      "doc": "Re-runs u32 attribute formulas and clamps on a component (Level), for kiln.progression and the flame (quests.flame). The same game function as items.attrChangedU32, under players' own symbol. No capability: two services share it (progression gates on players.progression, the flame on quests.flame and players.progression, each at install), so a hold on one service's capability never turns the other off, as on the base.",
       "params": [
         {
           "name": "component",

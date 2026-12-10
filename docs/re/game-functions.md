@@ -583,7 +583,7 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `ui.chestBackpackPane` | Chest Backpack Pane Builder | client | clientMain | internal | taps only | `ui.backpack_scroll` | `ui/BackpackChestCollectSlots` | collectSlots, containerCall, containerReturn |
 | `ui.gridContainerDraw` | Grid Container Draw | client | clientMain | internal | taps only | `ui.backpack_scroll` | `ui/BackpackChestGridDrawCall` | gridDrawCall, gridAfterDraw |
 | `ui.chestRightPane` | Chest Right Pane Builder | client | clientMain | internal | taps only | `ui.backpack_scroll` | `ui/ChestStorageScrollSize` | storageScrollSize |
-| `players.attrRecompute` | Players: Attribute Recompute | both | any | service | call | `players.progression` | `players/AttrRecompute` | - |
+| `players.attrRecompute` | Players: Attribute Recompute | both | any | service | call | `-` | `players/AttrRecompute` | - |
 | `players.skillUiRebuild` | Players: Skill Tree UI Rebuild | both | any | service | call | `players.skills` | `players/SkillUiRebuild` | - |
 | `players.skillTreeConnected` | Players: Skill Tree Connected Check | both | any | service | call | `players.skills` | `players/SkillTreeConnected` | - |
 | `tools.rootIdentity` | Tools: Root Identity | client | clientMain | service | before, after, cancel | `tools.identity` | `tools/RootIdentity` | - |
@@ -6846,11 +6846,11 @@ ChestRightPane UI builder for the right-hand storage chest pane (no parent funct
 
 ### `players.attrRecompute`
 
-Re-runs u32 attribute formulas and clamps on a component (Level), for kiln.progression and the flame (quests.flame). The same game function as items.attrChangedU32, under players' own symbol and feature: holding or losing items.gear leaves the level path and the flame on, as on the base.
+Re-runs u32 attribute formulas and clamps on a component (Level), for kiln.progression and the flame (quests.flame). The same game function as items.attrChangedU32, under players' own symbol. No capability: two services share it (progression gates on players.progression, the flame on quests.flame and players.progression, each at install), so a hold on one service's capability never turns the other off, as on the base.
 
 - Stable id: `0x0036023a`
 - Symbol: `players/AttrRecompute` (both, any, win64)
-- Stability: service; capability: `players.progression`
+- Stability: service; capability: `-`
 - Parameters: component: opaquePtr (rcx), registry: opaquePtr (rdx)
 - Returns: `void`
 

@@ -321,7 +321,7 @@ How to read it: **Stages** are the ways a mod may use a function (call it; obser
 | `content.lootContainerGenerate` | Content: Loot Container Generate | both | jobWorker | service | taps only | `-` | contextBuilt |
 | `items.getItemVolume` | Get Item Volume | both | any | advanced | call, observe, before, after, cancel, override | `items.volume` | - |
 | `weather.sampleAt` | Weather Sample At | both | serverTick | advanced | call, observe, before, after, cancel, override | `weather.sample` | - |
-| `players.attrRecompute` | Players: Attribute Recompute | both | any | service | call | `players.progression` | - |
+| `players.attrRecompute` | Players: Attribute Recompute | both | any | service | call | `-` | - |
 | `players.skillUiRebuild` | Players: Skill Tree UI Rebuild | both | any | service | call | `players.skills` | - |
 | `players.skillTreeConnected` | Players: Skill Tree Connected Check | both | any | service | call | `players.skills` | - |
 | `tools.rootIdentity` | Tools: Root Identity | client | clientMain | service | before, after, cancel | `tools.identity` | - |
@@ -3781,11 +3781,11 @@ Samples weather state (WeatherSample, four floats) at a world transform and time
 
 ### `players.attrRecompute`
 
-Re-runs u32 attribute formulas and clamps on a component (Level), for kiln.progression and the flame (quests.flame). The same game function as items.attrChangedU32, under players' own symbol and feature: holding or losing items.gear leaves the level path and the flame on, as on the base.
+Re-runs u32 attribute formulas and clamps on a component (Level), for kiln.progression and the flame (quests.flame). The same game function as items.attrChangedU32, under players' own symbol. No capability: two services share it (progression gates on players.progression, the flame on quests.flame and players.progression, each at install), so a hold on one service's capability never turns the other off, as on the base.
 
 - Stable id: `0x0036023a`
 - Side and thread: both, any
-- Tier: service; capability: `players.progression`
+- Tier: service; capability: `-`
 - Stages: call
 - Arguments: 0 `component`: pointer (ArgInt), 1 `registry`: pointer (ArgInt)
 - Returns: nothing
