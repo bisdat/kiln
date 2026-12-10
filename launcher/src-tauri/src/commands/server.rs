@@ -9,7 +9,7 @@
 //! log) and a subscription; new lines arrive as `kiln://console` until `server_console_close`. Commands typed in the
 //! Console go to Kiln.Admin over the existing admin session (`admin_call` op `command_run`).
 
-use super::app::{spawn_task, to_value};
+use super::app::{Sink, spawn_task, spawn_task_to, to_value};
 use super::TaskId;
 use crate::events::{ServerEvent, SERVER};
 use crate::state::{blocking, dirs};
@@ -31,6 +31,10 @@ fn emit_status(app: &AppHandle, s: &ServerStatus) {
     let _ = app.emit(SERVER, ServerEvent { server_id: s.id.clone(), status: s.clone() });
 }
 
+fn emit_status_to(sink: &Sink, s: &ServerStatus) {
+    sink.emit(SERVER, ServerEvent { server_id: s.id.clone(), status: s.clone() });
+}
+
 #[tauri::command]
 pub async fn server_list() -> Result<Vec<ServerInstance>, Error> {
     blocking(instance::list).await
@@ -43,7 +47,12 @@ pub async fn server_get(server_id: String) -> Result<ServerInstance, Error> {
 
 #[tauri::command]
 pub async fn server_create(app: AppHandle, spec: ServerSpec) -> Result<TaskId, Error> {
-    Ok(spawn_task(&app, "server_create", format!("Creating server {}", spec.name), move |p| to_value(instance::create(&spec, p)?)))
+    Ok(server_create_to(&Sink::from(&app), spec))
+}
+
+/// [`server_create`] whose events go to `sink` (the AI assistants' `server_create` runs it too).
+pub fn server_create_to(sink: &Sink, spec: ServerSpec) -> TaskId {
+    spawn_task_to(sink, "server_create", format!("Creating server {}", spec.name), move |p| to_value(instance::create(&spec, p)?))
 }
 
 #[tauri::command]
@@ -70,26 +79,44 @@ pub async fn server_status(server_id: String) -> Result<ServerStatus, Error> {
     blocking(move || kiln_manage::server::run::status(&instance::get(&server_id)?)).await
 }
 
-fn run_task(app: &AppHandle, kind: &str, verb: &str, server_id: String, f: fn(&ServerInstance, &mut dyn kiln_manage::task::Progress) -> Result<ServerStatus, Error>) -> TaskId {
-    let a = app.clone();
-    spawn_task(app, kind, format!("{verb} {server_id}"), move |p| {
+fn run_task(sink: &Sink, kind: &str, verb: &str, server_id: String, f: fn(&ServerInstance, &mut dyn kiln_manage::task::Progress) -> Result<ServerStatus, Error>) -> TaskId {
+    let a = sink.clone();
+    spawn_task_to(sink, kind, format!("{verb} {server_id}"), move |p| {
         let inst = instance::get(&server_id)?;
         let r = f(&inst, p);
         if let Ok(s) = kiln_manage::server::run::status(&inst) {
-            emit_status(&a, &s);
+            emit_status_to(&a, &s);
         }
         to_value(r?)
     })
 }
 
+/// A server's Start, Stop or Restart (`server_start`, `server_stop`, `server_restart`; the AI assistants' tools of the
+/// same names run it too): a task through crate::supervise.
+pub fn server_run_to(sink: &Sink, what: ServerRun, server_id: String) -> TaskId {
+    match what {
+        ServerRun::Start => run_task(sink, "server_start", "Starting", server_id, crate::supervise::start),
+        ServerRun::Stop => run_task(sink, "server_stop", "Stopping", server_id, crate::supervise::stop),
+        ServerRun::Restart => run_task(sink, "server_restart", "Restarting", server_id, crate::supervise::restart),
+    }
+}
+
+/// What [`server_run_to`] does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerRun {
+    Start,
+    Stop,
+    Restart,
+}
+
 #[tauri::command]
 pub async fn server_start(app: AppHandle, server_id: String) -> Result<TaskId, Error> {
-    Ok(run_task(&app, "server_start", "Starting", server_id, crate::supervise::start))
+    Ok(server_run_to(&Sink::from(&app), ServerRun::Start, server_id))
 }
 
 #[tauri::command]
 pub async fn server_stop(app: AppHandle, server_id: String) -> Result<TaskId, Error> {
-    Ok(run_task(&app, "server_stop", "Stopping", server_id, crate::supervise::stop))
+    Ok(server_run_to(&Sink::from(&app), ServerRun::Stop, server_id))
 }
 
 /// (0.2.0-dev.32.14) Keep running, on the notice of a server process this launcher cannot call its own run
@@ -109,12 +136,17 @@ pub async fn server_keep_running(app: AppHandle, server_id: String, pid: u32) ->
 
 #[tauri::command]
 pub async fn server_restart(app: AppHandle, server_id: String) -> Result<TaskId, Error> {
-    Ok(run_task(&app, "server_restart", "Restarting", server_id, crate::supervise::restart))
+    Ok(server_run_to(&Sink::from(&app), ServerRun::Restart, server_id))
 }
 
 #[tauri::command]
 pub async fn server_update(app: AppHandle, server_id: String) -> Result<TaskId, Error> {
-    Ok(spawn_task(&app, "server_update", format!("Updating {server_id} (SteamCMD)"), move |p| {
+    Ok(server_update_to(&Sink::from(&app), server_id))
+}
+
+/// [`server_update`] whose events go to `sink` (the AI assistants' `server_update` runs it too).
+pub fn server_update_to(sink: &Sink, server_id: String) -> TaskId {
+    spawn_task_to(sink, "server_update", format!("Updating {server_id} (SteamCMD)"), move |p| {
         let inst = instance::get(&server_id)?;
         if inst.runner == instance::ServerRunner::Steam {
             return Err(Error::new(ErrorCode::Unsupported, "Steam updates this server itself."));
@@ -123,7 +155,7 @@ pub async fn server_update(app: AppHandle, server_id: String) -> Result<TaskId, 
             return Err(Error::new(ErrorCode::Conflict, "Stop the server before updating it."));
         }
         to_value(kiln_manage::server::steamcmd::update(inst.local_dir()?, p)?)
-    }))
+    })
 }
 
 #[tauri::command]
@@ -173,10 +205,15 @@ pub async fn server_mods(server_id: String) -> Result<Vec<ServerMod>, Error> {
 #[tauri::command]
 pub async fn server_mods_sync(app: AppHandle, server_id: String, mods: Vec<LibraryRef>,
                               answers: Option<kiln_manage::server::manage::ExactOptions>) -> Result<TaskId, Error> {
-    Ok(spawn_task(&app, "server_mods_sync", format!("Syncing mods to {server_id}"), move |p| {
+    Ok(server_mods_sync_to(&Sink::from(&app), server_id, mods, answers))
+}
+
+/// [`server_mods_sync`] whose events go to `sink` (the AI assistants' `server_mods_sync` runs it too).
+pub fn server_mods_sync_to(sink: &Sink, server_id: String, mods: Vec<LibraryRef>, answers: Option<kiln_manage::server::manage::ExactOptions>) -> TaskId {
+    spawn_task_to(sink, "server_mods_sync", format!("Syncing mods to {server_id}"), move |p| {
         let inst = instance::get(&server_id)?;
         to_value(kiln_manage::server::manage::exact(&dirs()?, &inst, &mods, &answers.clone().unwrap_or_default(), p)?)
-    }))
+    })
 }
 
 /// A drop on the server's Mods page, step 1 (kiln_manage::server::add::plan_paths): imports the dropped files into the
@@ -204,10 +241,15 @@ pub async fn server_mods_plan(app: AppHandle, server_id: String, paths: Vec<Stri
 #[tauri::command]
 pub async fn server_mods_add(app: AppHandle, server_id: String, entries: Vec<LibraryRef>,
                              options: Option<kiln_manage::server::add::AddOptions>) -> Result<TaskId, Error> {
-    Ok(spawn_task(&app, "server_mods_add", format!("Adding mods to {server_id}"), move |p| {
+    Ok(server_mods_add_to(&Sink::from(&app), server_id, entries, options))
+}
+
+/// [`server_mods_add`] whose events go to `sink` (the AI assistants' `server_mods_add` runs it too).
+pub fn server_mods_add_to(sink: &Sink, server_id: String, entries: Vec<LibraryRef>, options: Option<kiln_manage::server::add::AddOptions>) -> TaskId {
+    spawn_task_to(sink, "server_mods_add", format!("Adding mods to {server_id}"), move |p| {
         let inst = instance::get(&server_id)?;
         to_value(kiln_manage::server::add::add_with(&dirs()?, &inst, &entries, options.unwrap_or_default(), p)?)
-    }))
+    })
 }
 
 /// (0.2.0-dev.32.25) The server whose mods the Mods page reads: a local server's folder, a rented server's mirror
@@ -239,14 +281,20 @@ pub async fn server_mods_check(server_id: String, entries: Vec<LibraryRef>) -> R
 #[tauri::command]
 pub async fn server_mods_remove(app: AppHandle, server_id: String, mods: Vec<kiln_manage::server::manage::ModTarget>,
                                 options: Option<kiln_manage::server::manage::RemoveOptions>) -> Result<TaskId, Error> {
+    Ok(server_mods_remove_to(&Sink::from(&app), server_id, mods, options))
+}
+
+/// [`server_mods_remove`] whose events go to `sink` (the AI assistants' `server_mods_remove` runs it too).
+pub fn server_mods_remove_to(sink: &Sink, server_id: String, mods: Vec<kiln_manage::server::manage::ModTarget>,
+                             options: Option<kiln_manage::server::manage::RemoveOptions>) -> TaskId {
     let title = match mods.as_slice() {
         [one] => format!("Removing {} from {server_id}", one.folder),
         many => format!("Removing {} mods from {server_id}", many.len()),
     };
-    Ok(spawn_task(&app, "server_mods_remove", title, move |p| {
+    spawn_task_to(sink, "server_mods_remove", title, move |p| {
         let inst = instance::get(&server_id)?;
         to_value(kiln_manage::server::manage::remove(&dirs()?, &inst, &mods, options.unwrap_or_default(), p)?)
-    }))
+    })
 }
 
 /// (0.2.0-dev.32.25) Undo of a removal: backup `backup` put back (kiln_manage::server::manage::undo).
@@ -287,17 +335,27 @@ pub async fn server_backups(server_id: String) -> Result<Vec<ServerBackup>, Erro
 
 #[tauri::command]
 pub async fn server_backup_create(app: AppHandle, server_id: String) -> Result<TaskId, Error> {
-    Ok(spawn_task(&app, "server_backup_create", format!("Backing up {server_id}"), move |p| {
+    Ok(server_backup_create_to(&Sink::from(&app), server_id))
+}
+
+/// [`server_backup_create`] whose events go to `sink` (the AI assistants' `server_backup_create` runs it too).
+pub fn server_backup_create_to(sink: &Sink, server_id: String) -> TaskId {
+    spawn_task_to(sink, "server_backup_create", format!("Backing up {server_id}"), move |p| {
         to_value(kiln_manage::server::backup::create(&instance::get(&server_id)?, p)?)
-    }))
+    })
 }
 
 #[tauri::command]
 pub async fn server_backup_restore(app: AppHandle, server_id: String, name: String) -> Result<TaskId, Error> {
-    Ok(spawn_task(&app, "server_backup_restore", format!("Restoring {name} on {server_id}"), move |p| {
+    Ok(server_backup_restore_to(&Sink::from(&app), server_id, name))
+}
+
+/// [`server_backup_restore`] whose events go to `sink` (the AI assistants' `server_backup_restore` runs it too).
+pub fn server_backup_restore_to(sink: &Sink, server_id: String, name: String) -> TaskId {
+    spawn_task_to(sink, "server_backup_restore", format!("Restoring {name} on {server_id}"), move |p| {
         kiln_manage::server::backup::restore(&instance::get(&server_id)?, &name, p)?;
         Ok(serde_json::Value::Null)
-    }))
+    })
 }
 
 #[tauri::command]

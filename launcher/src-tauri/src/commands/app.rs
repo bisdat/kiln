@@ -256,15 +256,49 @@ fn store(task: &Task) {
     }
 }
 
-fn emit(app: &AppHandle, task: &Task) {
+fn emit(sink: &Sink, task: &Task) {
     store(task);
-    let _ = app.emit(events::TASK, task);
+    sink.emit(events::TASK, task);
+}
+
+/// Where a command's events go (`kiln://task`, `kiln://server`, `kiln://game` ...): the launcher's window, or a function
+/// (the AI assistants' server, crate::mcp, whose tests run without a window). A command a button and an MCP tool both
+/// run takes one, so both run the same code ([`spawn_task_to`]).
+#[derive(Clone)]
+pub enum Sink {
+    App(AppHandle),
+    Fn(Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>),
+}
+
+impl Sink {
+    pub fn emit<S: Serialize + Clone>(&self, event: &str, payload: S) {
+        match self {
+            Sink::App(app) => {
+                let _ = app.emit(event, payload);
+            }
+            Sink::Fn(f) => f(event, serde_json::to_value(payload).unwrap_or_default()),
+        }
+    }
+
+    /// The window's app, when the events go there.
+    pub fn app(&self) -> Option<&AppHandle> {
+        match self {
+            Sink::App(app) => Some(app),
+            Sink::Fn(_) => None,
+        }
+    }
+}
+
+impl From<&AppHandle> for Sink {
+    fn from(app: &AppHandle) -> Sink {
+        Sink::App(app.clone())
+    }
 }
 
 /// The `Progress` a task's work receives: reports become `kiln://task` events (at most ~12 per second, plus every
 /// message or stage change), `canceled()` turns true after `task_cancel`.
 struct TaskProgress {
-    app: AppHandle,
+    sink: Sink,
     task: Task,
     cancel: Arc<AtomicBool>,
     last: Instant,
@@ -281,13 +315,13 @@ impl Progress for TaskProgress {
         self.task.progress = fraction;
         self.task.message = Some(message.to_string());
         self.last = Instant::now();
-        emit(&self.app, &self.task);
+        emit(&self.sink, &self.task);
     }
 
     fn stage(&mut self, id: &str) {
         if self.task.stage.as_deref() != Some(id) {
             self.task.stage = Some(id.to_owned());
-            emit(&self.app, &self.task);
+            emit(&self.sink, &self.task);
         }
     }
 
@@ -301,6 +335,16 @@ impl Progress for TaskProgress {
 /// returns `ErrorCode::Canceled`). `task_cancel` makes `progress.canceled()` true.
 pub fn spawn_task(
     app: &AppHandle,
+    kind: &str,
+    title: String,
+    work: impl FnOnce(&mut dyn Progress) -> Result<serde_json::Value, Error> + Send + 'static,
+) -> super::TaskId {
+    spawn_task_to(&Sink::from(app), kind, title, work)
+}
+
+/// [`spawn_task`] whose events go to `sink`.
+pub fn spawn_task_to(
+    sink: &Sink,
     kind: &str,
     title: String,
     work: impl FnOnce(&mut dyn Progress) -> Result<serde_json::Value, Error> + Send + 'static,
@@ -331,17 +375,17 @@ pub fn spawn_task(
             let t = Task { state: TaskState::Failed, finished: Some(kiln_manage::util::now_rfc3339()), message: Some(e.message.clone()), error: Some(e), ..task };
             map.insert(id.clone(), Entry { task: t.clone(), cancel });
             drop(map);
-            emit(app, &t);
+            emit(sink, &t);
             return id;
         }
         map.insert(id.clone(), Entry { task: task.clone(), cancel: cancel.clone() });
     }
-    emit(app, &task);
+    emit(sink, &task);
     // every task's start and outcome go to launcher.log: the task list lives in memory and ends with the process
     launcher_log("task", &format!("{id} started: {}", task.title));
-    let app = app.clone();
+    let sink = sink.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut p = TaskProgress { app: app.clone(), task, cancel, last: Instant::now() - Duration::from_secs(1) };
+        let mut p = TaskProgress { sink: sink.clone(), task, cancel, last: Instant::now() - Duration::from_secs(1) };
         let alone = ALONE_KINDS.contains(&p.task.kind.as_str());
         let _writing = (!alone).then(crate::state::writing);
         let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -374,7 +418,7 @@ pub fn spawn_task(
                 t.error = Some(e);
             }
         }
-        emit(&app, &t);
+        emit(&sink, &t);
     });
     id
 }
