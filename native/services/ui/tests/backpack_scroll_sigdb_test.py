@@ -44,6 +44,8 @@ EXPECTED_RVAS_27093864 = {
     'ui/BackpackChestGridAfterDraw': 0xc052be,
     'ui/ScrollLayoutInputTarget': 0xa46f7c,
     'ui/ScrollLayoutWheelTarget': 0xa46f97,
+    'ui/ScrollInputEval': 0xd66b90,
+    'ui/ScrollGamepadActive': 0xa54780,
     'ui/ChestStorageScrollSize': 0xce8465,
 }
 
@@ -87,6 +89,8 @@ EXPECTED_CONSTANTS_27093864 = {
     'ui/bp.layout_global_focus': 0x8a,
     'ui/bp.layout_consume_input': 0x8c,
     'ui/bp.layout_content_drag': 0x88,
+    'ui/bp.eval_global_focus': 0x32,
+    'ui/bp.eval_hot_key_mask': 0x40,
 }
 
 
@@ -152,7 +156,15 @@ def main():
         assert 14 <= scroll_wh - scroll_in <= 64, (
             f'{label}: ScrollLayout target span {scroll_wh - scroll_in} out of [14, 64]'
         )
-        checks += 4
+        assert symbols.get('ui/ScrollInputEval', {}).get('ok'), f'{label}: ui/ScrollInputEval missing'
+        assert symbols.get('ui/ScrollGamepadActive', {}).get('ok'), f'{label}: ui/ScrollGamepadActive missing'
+        eval_gf = constants['ui/bp.eval_global_focus']['value']
+        eval_hk = constants['ui/bp.eval_hot_key_mask']['value']
+        list_gf = constants['ui/list.global_focus']['value'] - constants['ui/list.params']['value']
+        list_hk = constants['ui/list.hot_key_mask']['value'] - constants['ui/list.params']['value']
+        assert eval_gf == list_gf, f'{label}: eval_global_focus ({eval_gf:#x}) != list.global_focus ({list_gf:#x})'
+        assert eval_hk == list_hk, f'{label}: eval_hot_key_mask ({eval_hk:#x}) != list.hot_key_mask ({list_hk:#x})'
+        checks += 8
 
         if sha == BUILD_27093864:
             for sym_name, want_rva in EXPECTED_RVAS_27093864.items():

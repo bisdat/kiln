@@ -73,6 +73,24 @@ bool g_state_is_new = true;
 int g_begin_calls = 0, g_end_calls = 0;
 uint8_t g_last_params[0x200]{};
 
+// Fake ScrollInputEval / ScrollGamepadActive input state
+bool g_gamepad_active = false;
+float g_cursor_x = 0.0f, g_cursor_y = 0.0f;
+float g_wheel_axis = 0.0f;
+float g_gamepad_stick_axis = 0.0f;
+float g_keyboard_nav_axis = 0.0f;
+bool g_occluded = false;
+bool g_use_eval_in_speed = false;
+struct EvalCall {
+    void* outer_node = nullptr;
+    uint8_t global_focus = 0;
+    uint8_t hot_key_mask = 0;
+    uint8_t is_vertical = 0;
+    bool multi_scroller_registered = false;
+    float returned = 0.0f;
+};
+std::vector<EvalCall> g_eval_calls;
+
 // Fake capability reporting
 uint32_t g_last_cap_state = 999, g_last_cap_reason = 999;
 std::string g_last_cap_text;
@@ -126,12 +144,58 @@ void __fastcall fake_end(void* layout) {
     CHECK(!g_frames.empty() && g_frames.back() == layout);
     if (!g_frames.empty()) g_frames.pop_back();
 }
-float __fastcall fake_speed(void*) { return 1.0f; }
+float __fastcall fake_speed(void* layout) {
+    if (!g_use_eval_in_speed) return 1.0f;
+    void* outer = nullptr;
+    std::memcpy(&outer, static_cast<const uint8_t*>(layout) + g_bp.frame.node, sizeof outer);
+    return hk_scroll_input_eval(outer, g_last_params, 1);
+}
 void __fastcall fake_set_speed(void*, float) {}
+uint8_t __fastcall fake_gamepad_active(void* app) {
+    CHECK(app != nullptr);
+    return g_gamepad_active ? 1 : 0;
+}
+float __fastcall fake_scroll_input_eval(void* outer_node, uint8_t* params, uint8_t is_vertical) {
+    // Mirrors ScrollInputEval (0xd66b90 on 27093864 / 0xd66e10 on 27234833):
+    //  - global_focus != 0 -> flags 0x10 on shared layer_root_node (skips hover check in Block 1)
+    //  - global_focus == 0 -> flags 0x1c on outer_node (native rect + clip + occlusion hover check)
+    //  - Block 1 (!gamepad && mask & 1): mouse wheel
+    //  - Block 2 (mask & 0x26): navigation keys
+    //  - Block 3 (mask & 0x18): registers target in 4-slot multi-scroller array; gamepad stick or non-wheel keys
+    EvalCall call{};
+    call.outer_node = outer_node;
+    call.global_focus = params ? params[0x32] : 0;
+    call.hot_key_mask = params ? params[0x40] : 0;
+    call.is_vertical = is_vertical;
+    float axis = 0.0f;
+    if (!g_gamepad_active && (call.hot_key_mask & 1u) != 0) {
+        bool hit = true;
+        if (call.global_focus == 0 && outer_node) {
+            const auto* n = static_cast<const FakeNode*>(outer_node);
+            hit = !g_occluded && g_cursor_x >= n->rect[0] && g_cursor_x <= n->rect[0] + n->rect[2] &&
+                  g_cursor_y >= n->rect[1] && g_cursor_y <= n->rect[1] + n->rect[3];
+        }
+        if (hit && g_wheel_axis != 0.0f) axis = g_wheel_axis;
+    }
+    if (axis == 0.0f && (call.hot_key_mask & 0x26u) != 0 && g_keyboard_nav_axis != 0.0f)
+        axis = g_keyboard_nav_axis;
+    if (axis == 0.0f && (call.hot_key_mask & 0x18u) != 0) {
+        call.multi_scroller_registered = true;
+        if (g_gamepad_active) {
+            if (g_gamepad_stick_axis != 0.0f) axis = g_gamepad_stick_axis;
+        } else if ((call.hot_key_mask & 1u) == 0 && g_keyboard_nav_axis != 0.0f) {
+            axis = g_keyboard_nav_axis;
+        }
+    }
+    call.returned = axis;
+    g_eval_calls.push_back(call);
+    return axis;
+}
 void* __fastcall fake_params_init(void* p) {
     auto* b = static_cast<uint8_t*>(p);
-    b[0x30] = 1;  // enableContentDrag default 1
-    b[0x34] = 1;  // consumeInput default 1
+    b[0x30] = 1;  // enableContentDrag default 1 (ScrollParamsInit 0xa45a80)
+    b[0x34] = 1;  // consumeInput default 1 (ScrollParamsInit 0xa45a8b)
+    b[0x40] = 1;  // hotKeyMask default 1 (mouse wheel bit 0; ScrollParamsInit 0xa45aa1)
     return p;
 }
 void* __fastcall fake_bar_init(void* p) { return p; }
@@ -234,6 +298,8 @@ void init_symbols_and_constants() {
         {"ui/BackpackChestGridAfterDraw", 0x800e},  // +14
         {"ui/ScrollLayoutInputTarget", 0x9000},
         {"ui/ScrollLayoutWheelTarget", 0x901b},  // +27
+        {"ui/ScrollInputEval", reinterpret_cast<uintptr_t>(&fake_scroll_input_eval)},
+        {"ui/ScrollGamepadActive", reinterpret_cast<uintptr_t>(&fake_gamepad_active)},
         {"ui/ChestStorageScrollSize", 0xa000},
         {"ui/BackpackNodeFixedHeight", reinterpret_cast<uintptr_t>(&fake_fixed_height)},
         {"ui/ScrollLayoutBegin", reinterpret_cast<uintptr_t>(&fake_begin)},
@@ -322,6 +388,8 @@ void init_symbols_and_constants() {
         {"ui/bp.layout_global_focus", 0x8a},
         {"ui/bp.layout_consume_input", 0x8c},
         {"ui/bp.layout_content_drag", 0x88},
+        {"ui/bp.eval_global_focus", 0x32},
+        {"ui/bp.eval_hot_key_mask", 0x40},
     };
 }
 
@@ -343,6 +411,13 @@ void reset_all() {
     g_frames.clear();
     g_begin_calls = g_end_calls = 0;
     g_on_fake_end = nullptr;
+    g_gamepad_active = false;
+    g_cursor_x = g_cursor_y = 0.0f;
+    g_wheel_axis = g_gamepad_stick_axis = g_keyboard_nav_axis = 0.0f;
+    g_occluded = false;
+    g_use_eval_in_speed = false;
+    g_eval_calls.clear();
+    g_fake_app_ptr = g_fake_app;
     g_fail_fixed_height = g_fail_align = g_stop_in_fixed_height = false;
     g_null_outer_node = g_null_inner_node = g_null_state = g_fail_state_path = false;
     g_scroll_offset = 0.0f;
@@ -508,7 +583,7 @@ int main() {
     g_test_json_opt = false;
     g_test_env_switch = 1;
     CHECK(backpack_scroll_install());
-    CHECK(kiln::test::installs == 14);
+    CHECK(kiln::test::installs == 15);
     CHECK(g_last_cap_state == KILN_CAP_AVAILABLE);
 
     // Feature missing / layout check / overlapping hook distance / missing state dir refuse cleanly.
@@ -548,26 +623,46 @@ int main() {
     CHECK(kiln::test::installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
 
     reset_all();
+    g_syms.erase("ui/ScrollInputEval");
+    CHECK(!backpack_scroll_install());
+    CHECK(kiln::test::installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
+
+    reset_all();
+    g_syms.erase("ui/ScrollGamepadActive");
+    CHECK(!backpack_scroll_install());
+    CHECK(kiln::test::installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
+
+    reset_all();
+    g_consts.erase("ui/bp.eval_global_focus");
+    CHECK(!backpack_scroll_install());
+    CHECK(kiln::test::installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
+
+    reset_all();
+    g_consts.erase("ui/bp.eval_hot_key_mask");
+    CHECK(!backpack_scroll_install());
+    CHECK(kiln::test::installs == 0 && g_last_cap_reason == KILN_CAP_REASON_SYMBOL_MISSING);
+
+    reset_all();
     g_fail_state_path = true;
     CHECK(!backpack_scroll_install());
     CHECK(kiln::test::installs == 0 && g_last_cap_reason == KILN_CAP_REASON_FAULTED);
 
     // 2. Partial hook failure revokes already-installed hooks cleanly and leaves trying empty.
     reset_all();
-    kiln::test::fail_target = 0x1000;  // 14th/last hook fails
+    kiln::test::fail_target = 0x1000;  // 15th/last hook fails
     CHECK(!backpack_scroll_install());
-    CHECK(kiln::test::installs == 13 && kiln::test::revokes == 13);
+    CHECK(kiln::test::installs == 14 && kiln::test::revokes == 14);
     CHECK(g_bp.trying.empty());
     CHECK(g_last_cap_state == KILN_CAP_UNAVAILABLE && g_last_cap_reason == KILN_CAP_REASON_FAULTED);
 
-    // 3. Normal install installs every close/downstream hook BEFORE its open/upstream hook, all 14 hooks in.
+    // 3. Normal install installs every close/downstream hook BEFORE its open/upstream hook, all 15 hooks in.
     reset_all();
     std::vector<uintptr_t> order;
     static std::vector<uintptr_t>* g_order = &order;
     kiln::test::on_install = [](uintptr_t target) { g_order->push_back(target); };
     CHECK(backpack_scroll_install());
-    CHECK(kiln::test::installs == 14);
-    CHECK(order.size() == 14 && order[0] == 0x300e && order[1] == 0x3000 && order[2] == 0x800e &&
+    CHECK(kiln::test::installs == 15);
+    CHECK(order.size() == 15 && order[0] == 0x300e && order[1] == 0x3000 && order[2] == 0x800e &&
           order[3] == 0x8000 && order[4] == 0x701b && order[5] == 0x7000 && order[6] == 0x901b &&
           order[7] == 0x9000);
     CHECK(g_last_cap_state == KILN_CAP_AVAILABLE);
@@ -863,7 +958,7 @@ int main() {
     CHECK(!backpack_scroll_install());
     g_build_sha = "build-2";
     CHECK(backpack_scroll_install());
-    CHECK(!off_exists() && kiln::test::installs == 14);
+    CHECK(!off_exists() && kiln::test::installs == 15);
 
     // 12. Failed deletion at trial end is cleared cleanly by backpack_scroll_exit() on orderly unload.
     reset_all();
@@ -1077,6 +1172,216 @@ int main() {
         g_state_is_new = true;
         run_wrapped_frame(fg, 152, 0);
         CHECK(g_scroll_offset == 0.0f && g_bp.last_offset == 0.0f);
+    }
+
+    // 16. Dual-pane ScrollLayoutSpeed -> ScrollInputEval -> ScrollLayoutSetSpeed -> ScrollLayoutEnd velocity path:
+    // Mirrors sdfox945's kiln#206 evidence (backpack 394,104,536,640 -> -3200; chest 1010,104,536,704 -> -3520):
+    //  - Hover backpack: ONLY backpack receives -3200 velocity; chest stays 0.
+    //  - Hover chest: ONLY chest receives -3520 velocity; backpack stays 0.
+    //  - Hover neutral gap or occluded: NEITHER pane receives velocity.
+    //  - Normal velocity decay/integration and scrollbar thumb drag stay intact.
+    //  - Gamepad active (Right-Stick/D-pad) and keyboard-only scrollers are NOT suppressed when mouse is elsewhere.
+    //  - Single-pane screens (Backpack, InGameMenu, NpcCrafting, StationBasedCrafting) and vanilla 56-slot chest
+    //    pass straight through untouched.
+    {
+        auto step_scroll_end = [](FakeNode& pane, uint8_t* params, float& vel, float& off, bool thumb_drag,
+                                  float drag_pos) {
+            const float axis = hk_scroll_input_eval(&pane, params, 1);
+            // Mirrors ScrollLayoutEnd 0xa47444..0xa47482: overwrite [rsi+0xc] only when |axis| > 1e-20.
+            if (std::fabs(axis) > 1e-20f) vel = pane.rect[3] * 5.0f * (-axis);
+            // Mirrors ScrollLayoutEnd decay & integration (0xa475f3..0xa47631).
+            constexpr float dt = 1.0f / 60.0f;
+            off += vel * dt;
+            vel *= 0.85f;
+            // Mirrors ScrollLayoutEnd scrollbar thumb drag (0xa47f33..0xa47f7d).
+            if (thumb_drag) {
+                off = drag_pos;
+                vel = 0.0f;
+            }
+        };
+
+        for (uint8_t transfer_hud : {uint8_t{22}, uint8_t{41}, uint8_t{28}}) {
+            reset_all();
+            CHECK(backpack_scroll_install());
+            g_test_screen.hud_screen = transfer_hud;
+            g_test_canvas_h = 1080.0f;
+            g_use_eval_in_speed = true;
+            g_view_node = {{394.0f, 104.0f, 536.0f, 640.0f}, -1.0f, 0, 0};
+            FakeNode chest_node = {{1010.0f, 104.0f, 536.0f, 704.0f}, -1.0f, 0, 0};
+
+            alignas(16) uint8_t bp_params[0x200]{}, chest_params[0x200]{};
+            bp_params[0x32] = 1;
+            bp_params[0x40] = 0x19;  // wheel bit 0 + gamepad/right-stick 0x18
+            chest_params[0x32] = 1;
+            chest_params[0x40] = 0x19;
+
+            // Open wrapped backpack on transfer screen so chest_wrapped_frame is active (just as ChestBackpackPane runs first).
+            FakeFrameAndGroup fg;
+            fg.init(152, 1, 8, 128, 64.0f);
+            KilnRegisters rc{}, rg{};
+            rc.rbp = reinterpret_cast<uintptr_t>(fg.chest_bp_frame);
+            before_chest_container(rc);
+            rg.rsp = reinterpret_cast<uintptr_t>(fg.chest_grid_frame);
+            rg.rdi = reinterpret_cast<uintptr_t>(fg.group);
+            on_chest_backpack_grid(rg);
+            after_backpack_grid(rg);
+            after_chest_container(rc);
+            CHECK(g_bp.chest_wrapped_frame);
+            // During seh_style_outer -> fake_speed -> hk_scroll_input_eval, backpack already evaluated isolated!
+            CHECK(!g_eval_calls.empty() && g_eval_calls.back().global_focus == 0 &&
+                  g_eval_calls.back().hot_key_mask == 0x01 && !g_eval_calls.back().multi_scroller_registered);
+            g_eval_calls.clear();
+
+            // 16a-1: Hover backpack (500, 300), single wheel tick down -> ONLY backpack scrolls (-3200), chest stays 0!
+            g_gamepad_active = false;
+            g_occluded = false;
+            g_cursor_x = 500.0f;
+            g_cursor_y = 300.0f;
+            g_wheel_axis = 1.0f;
+            float bp_vel = 0.0f, bp_off = 0.0f, ch_vel = 0.0f, ch_off = 0.0f;
+            step_scroll_end(g_view_node, bp_params, bp_vel, bp_off, false, 0.0f);
+            step_scroll_end(chest_node, chest_params, ch_vel, ch_off, false, 0.0f);
+            CHECK(std::fabs(bp_vel - (-3200.0f * 0.85f)) < 0.01f && bp_off < 0.0f);
+            CHECK(ch_vel == 0.0f && ch_off == 0.0f);
+            // Original caller param buffers were NEVER mutated and multi-scroller array was NEVER touched.
+            CHECK(bp_params[0x32] == 1 && bp_params[0x40] == 0x19);
+            CHECK(chest_params[0x32] == 1 && chest_params[0x40] == 0x19);
+            CHECK(g_eval_calls.size() == 2 && !g_eval_calls[0].multi_scroller_registered &&
+                  !g_eval_calls[1].multi_scroller_registered);
+
+            // 16a-2: Hover chest (1200, 350), single wheel tick down -> ONLY chest scrolls (-3520), backpack decays normally!
+            g_eval_calls.clear();
+            g_cursor_x = 1200.0f;
+            g_cursor_y = 350.0f;
+            g_wheel_axis = 1.0f;
+            const float prev_bp_vel = bp_vel;
+            const float prev_bp_off = bp_off;
+            step_scroll_end(g_view_node, bp_params, bp_vel, bp_off, false, 0.0f);
+            step_scroll_end(chest_node, chest_params, ch_vel, ch_off, false, 0.0f);
+            CHECK(std::fabs(bp_vel - prev_bp_vel * 0.85f) < 0.01f && bp_off < prev_bp_off);  // smooth decay intact!
+            CHECK(std::fabs(ch_vel - (-3520.0f * 0.85f)) < 0.01f && ch_off < 0.0f);
+
+            // 16a-3: Hover neutral gap (970, 350), wheel tick -> NEITHER pane gets new velocity!
+            g_cursor_x = 970.0f;
+            g_cursor_y = 350.0f;
+            g_wheel_axis = 1.0f;
+            bp_vel = ch_vel = bp_off = ch_off = 0.0f;
+            step_scroll_end(g_view_node, bp_params, bp_vel, bp_off, false, 0.0f);
+            step_scroll_end(chest_node, chest_params, ch_vel, ch_off, false, 0.0f);
+            CHECK(bp_vel == 0.0f && bp_off == 0.0f && ch_vel == 0.0f && ch_off == 0.0f);
+
+            // 16a-4: Occluded by modal popup over backpack -> NEITHER pane scrolls!
+            g_cursor_x = 500.0f;
+            g_cursor_y = 300.0f;
+            g_occluded = true;
+            step_scroll_end(g_view_node, bp_params, bp_vel, bp_off, false, 0.0f);
+            step_scroll_end(chest_node, chest_params, ch_vel, ch_off, false, 0.0f);
+            CHECK(bp_vel == 0.0f && ch_vel == 0.0f);
+            g_occluded = false;
+
+            // 16b: Scrollbar thumb drag works independently while mouse is anywhere.
+            g_wheel_axis = 0.0f;
+            step_scroll_end(chest_node, chest_params, ch_vel, ch_off, true, 412.5f);
+            CHECK(ch_off == 412.5f && ch_vel == 0.0f);
+
+            // 16c-1: Gamepad active -> NOT suppressed even when mouse cursor is in neutral gap!
+            g_eval_calls.clear();
+            g_cursor_x = 970.0f;
+            g_cursor_y = 350.0f;
+            g_gamepad_active = true;
+            g_gamepad_stick_axis = 0.75f;
+            ch_vel = ch_off = 0.0f;
+            step_scroll_end(chest_node, chest_params, ch_vel, ch_off, false, 0.0f);
+            CHECK(g_eval_calls.size() == 1 && g_eval_calls[0].global_focus == 1 && g_eval_calls[0].hot_key_mask == 0x19 &&
+                  g_eval_calls[0].multi_scroller_registered);
+            CHECK(std::fabs(ch_vel - (-704.0f * 5.0f * 0.75f * 0.85f)) < 0.01f);
+
+            // 16c-2: Keyboard-only scroller (no wheel bit 0) -> NOT suppressed even when mouse is in neutral gap!
+            g_eval_calls.clear();
+            g_gamepad_active = false;
+            g_gamepad_stick_axis = 0.0f;
+            g_keyboard_nav_axis = 1.0f;
+            alignas(16) uint8_t kb_params[0x200]{};
+            kb_params[0x32] = 1;
+            kb_params[0x40] = 0x18;  // no bit 0
+            float kb_vel = 0.0f, kb_off = 0.0f;
+            step_scroll_end(chest_node, kb_params, kb_vel, kb_off, false, 0.0f);
+            CHECK(g_eval_calls.size() == 1 && g_eval_calls[0].global_focus == 1 && g_eval_calls[0].hot_key_mask == 0x18);
+            CHECK(std::fabs(kb_vel - (-3520.0f * 0.85f)) < 0.01f);
+
+            // 16e: Null / low pointers and unreadable UiApp fail closed without mutating or crashing.
+            g_eval_calls.clear();
+            g_keyboard_nav_axis = 0.0f;
+            g_wheel_axis = 1.0f;
+            g_cursor_x = 970.0f;
+            g_cursor_y = 350.0f;
+            CHECK(hk_scroll_input_eval(nullptr, chest_params, 1) == 1.0f);
+            CHECK(g_eval_calls.back().global_focus == 1);
+            void* saved_app = g_fake_app_ptr;
+            g_fake_app_ptr = nullptr;
+            CHECK(hk_scroll_input_eval(&chest_node, chest_params, 1) == 1.0f);
+            CHECK(g_eval_calls.back().global_focus == 1);
+            g_fake_app_ptr = saved_app;
+
+            backpack_scroll_after_frame();
+        }
+
+        // 16d-1: Single-pane screens (Backpack=9, InGameMenu=4, NpcCrafting=27, StationBasedCrafting=25) keep global wheel!
+        for (uint8_t tab_hud : {uint8_t{9}, uint8_t{4}, uint8_t{27}, uint8_t{25}}) {
+            reset_all();
+            CHECK(backpack_scroll_install());
+            g_test_screen.hud_screen = tab_hud;
+            g_view_node = {{394.0f, 104.0f, 536.0f, 640.0f}, -1.0f, 0, 0};
+            g_cursor_x = 50.0f;  // outside pane rect
+            g_cursor_y = 50.0f;
+            g_wheel_axis = 1.0f;
+            alignas(16) uint8_t tab_params[0x200]{};
+            tab_params[0x32] = 1;
+            tab_params[0x40] = 0x19;
+            const float axis = hk_scroll_input_eval(&g_view_node, tab_params, 1);
+            CHECK(axis == 1.0f && g_eval_calls.size() == 1 && g_eval_calls[0].global_focus == 1 &&
+                  g_eval_calls[0].hot_key_mask == 0x19);
+        }
+
+        // 16d-2: Vanilla 56-slot backpack + standard 64-slot chest on StorageChest stays unwrapped & unisolated!
+        reset_all();
+        CHECK(backpack_scroll_install());
+        g_test_screen.hud_screen = 22;
+        g_test_canvas_h = 1080.0f;
+        FakeFrameAndGroup fg;
+        run_chest_frame(fg, 56, 1, true);
+        CHECK(g_begin_calls == 0 && !g_bp.chest_wrapped_frame && !g_bp.storage_capped_frame);
+        FakeNode std_chest = {{1010.0f, 104.0f, 536.0f, 512.0f}, -1.0f, 0, 0};
+        g_cursor_x = 50.0f;  // outside chest rect
+        g_cursor_y = 50.0f;
+        g_wheel_axis = 1.0f;
+        alignas(16) uint8_t std_params[0x200]{};
+        std_params[0x32] = 1;
+        std_params[0x40] = 0x19;
+        CHECK(hk_scroll_input_eval(&std_chest, std_params, 1) == 1.0f);
+        CHECK(g_eval_calls.size() == 1 && g_eval_calls[0].global_focus == 1);
+
+        // 16d-3: Vanilla 56-slot backpack + 128-slot Enormous Magic Chest (storage_capped_frame only) STILL isolates wheel!
+        reset_all();
+        CHECK(backpack_scroll_install());
+        g_test_screen.hud_screen = 22;
+        g_test_canvas_h = 1080.0f;
+        FakeNode storage_outer{{1010.0f, 104.0f, 536.0f, 704.0f}, -1.0f, 0, 0};
+        fg.init(56, 1, 8, 128, 64.0f);
+        void* sn = &storage_outer;
+        std::memcpy(fg.storage_frame + 0x820 + 0x08, &sn, sizeof sn);
+        KilnRegisters rs{};
+        rs.rbp = reinterpret_cast<uintptr_t>(fg.storage_frame);
+        on_storage_scroll_size(rs);
+        CHECK(!g_bp.chest_wrapped_frame && g_bp.storage_capped_frame);
+        g_wheel_axis = 1.0f;
+        g_cursor_x = 500.0f;  // over vanilla backpack (not storage)
+        g_cursor_y = 300.0f;
+        CHECK(hk_scroll_input_eval(&storage_outer, std_params, 1) == 0.0f);
+        g_cursor_x = 1200.0f;  // over storage chest
+        g_cursor_y = 350.0f;
+        CHECK(hk_scroll_input_eval(&storage_outer, std_params, 1) == 1.0f);
+        backpack_scroll_after_frame();
     }
 
     std::printf("backpack_scroll_host_test: %d checks, %d failures\n", checks, failures);
