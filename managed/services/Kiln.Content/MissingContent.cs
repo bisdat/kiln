@@ -39,7 +39,7 @@ internal static unsafe class MissingContent
     private static int _lastCount = -1;
     private static string? _world;
     private static readonly List<string> _placed = new();
-    private static EventSubscription? _saving;
+    private static EventSubscription? _saving, _loaded;
 
     /// <summary>Placeholders registered at the last world load ("mod:item (0x...)").</summary>
     public static IReadOnlyList<string> Placed => _placed;
@@ -65,7 +65,18 @@ internal static unsafe class MissingContent
             Log(LogLevel.Warn, $"no owner for placeholders: {e.Message}");
         }
         AsKiln(() => _saving ??= Events.On<WorldSavingEvent>(_ => Snapshot(), EventPriority.Lowest));
+        AsKiln(() => _loaded ??= Events.On<WorldLoadedEvent>(_ => OnWorldLoaded(), EventPriority.Highest));
         return true;
+    }
+
+    private static void OnWorldLoaded()
+    {
+        try
+        {
+            if (_ctx is null || !HasServerWorld || !Content.Ready || !Saves.WorldDataReady) return;
+            if (Saves.WorldId is not null && Saves.WorldId != _world) OnReady(false);
+        }
+        catch (Exception e) { Log(LogLevel.Warn, $"world load placeholder check failed: {e.Message}"); }
     }
 
     private static void Snapshot()
@@ -131,10 +142,12 @@ internal static unsafe class MissingContent
         }
     }
 
-    /// <summary>Every ~4 s: items registered since (a hot-loaded mod, a pack) join the record.</summary>
+    /// <summary>Every ~4 s: items registered since (a hot-loaded mod, a pack) join the record. While a hosted world
+    /// still waits for its world id, checks every step so placeholders register before the local character joins.</summary>
     internal static void Tick(ulong step)
     {
-        if (step % 100 != 0 || _ctx == null || !HasServerWorld) return;
+        if (_ctx == null || !HasServerWorld) return;
+        if (_world != null && step % 100 != 0) return;
         try
         {
             if (!Content.Ready) return;
@@ -144,7 +157,7 @@ internal static unsafe class MissingContent
                 if (Saves.WorldDataReady && Saves.WorldId is not null) OnReady(false);
                 return;
             }
-            if (_world == null) return;
+            if (_world == null || step % 100 != 0) return;
             var defs = NewContent.Definitions();
             var n = defs.Count(d => d.Kind == ContentKind.Items && d.Worlds.Contains("server") && !d.IsPlaceholder);
             if (n == _lastCount) return;
