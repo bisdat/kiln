@@ -1441,8 +1441,9 @@ extension); notifications need `notify-send` or `gdbus`, not a tray.
   the last start (the Play page's strip, its rules); a game version Kiln has not verified, only after the exe's build
   changed from the one the page first saw (the watcher follows the game's exe and sends the status once the exe has
   stayed as it is for 10 s and Steam's app manifest says it is done; a Steam verify of the same exe, or Kiln's own
-  install, is the same build and says nothing). A click (or the button) brings the window forward on Play,
-  with the update's notice open for a Kiln update. Shown with what the system has, as the support replies are: Linux
+  install, is the same build and says nothing); (0.2.0-dev.32.35) a question from the player's AI assistant ([mcp.md](mcp.md):
+  the question itself, once each; a click brings the window forward where it was, the popup is on every page). A click
+  (or the button) brings the window forward on Play, with the update's notice open for a Kiln update. Shown with what the system has, as the support replies are: Linux
   `notify-send` with actions (`--wait`; `default` is a click on the notification, `open` its button), without actions where
   notify-send is older, else `gdbus` and no click; Windows a toast through Windows' own PowerShell (full path,
   `-EncodedCommand`, no console window) under the launcher's AppUserModelID when its Start menu shortcut is there (else
@@ -1467,6 +1468,15 @@ extension); notifications need `notify-send` or `gdbus`, not a tray.
   after the exe changed, the close guard leaving a hidden window, a launcher of the same version in the tray coming
   forward by itself), `bun x playwright test tests/tray-settings.spec.ts` (the switches, a desktop without a tray,
   Game Mode, search, one notification out of sight and its click).
+
+## AI assistants (MCP)
+
+Settings > Advanced > AI assistants, "Let AI assistants manage Kiln" (`mcpEnabled`, **off by default**, 0.2.0-dev.32.35):
+one switch starts an MCP server inside the launcher on `127.0.0.1` for the player's own AI assistant (Claude Code,
+Claude Desktop), with a token on every request, the port and token in a user-only `state/mcp-endpoint.json`, Rotate,
+and "Copy for Claude Code / Claude Desktop" (the setup starts this launcher with `--mcp`, a stdio relay to the open
+launcher that holds no token). Its tools call the functions the pages call and answer redacted. Everything else
+(connecting, the tools, what it never does, the safety rules): [mcp.md](mcp.md).
 
 ## `--selftest`
 `kiln-launcher --selftest [--out report.json] [--keep]` runs before `tauri::Builder` (no window), in a temp folder:

@@ -8,12 +8,14 @@
 //   version once (a later check that finds one more names that one, never the ones before);
 // - mods that did not start at the last start: the Play page's strip, its own data and rules (shell/startFailures.ts)
 //   never while the game runs (32.11: its own toast at the main menu says it; startEvent's `quiet`);
-// - a game version Kiln has not verified (Steam updated the game; the Play page's banner).
+// - a game version Kiln has not verified (Steam updated the game; the Play page's banner);
+// - (0.2.0-dev.32.35) a question from the player's AI assistant (mcpAskEvent; it waits 2 minutes for the player's Yes).
 // A click brings the launcher forward on the page that says it (routeOf; shell/TrayHost.tsx).
-import type { BuildCheck, FeedAnnouncement, NotifyTarget, StartFailure, TrayNote, UpdateStatus } from "../api/commands";
+import type { BuildCheck, FeedAnnouncement, McpAsk, NotifyTarget, StartFailure, TrayNote, UpdateStatus } from "../api/commands";
 import { buildLabel } from "../api/channel";
 import { hasUpdate, type CheckReport } from "../api/updates";
 import { currentLocale, t } from "../i18n";
+import { askText } from "./mcpConfirm";
 
 /** The tray_status query. */
 export const trayKey = ["tray_status"] as const;
@@ -103,6 +105,13 @@ export function buildEvent(gameId: string | null | undefined, status: { build?: 
   return { key: `game-build:${gameId}:${b.sha256}`, target: "build", title: t("shell.tray.notify.buildTitle"), body: t("shell.tray.notify.buildBody") };
 }
 
+/** (0.2.0-dev.32.35) A question from the player's AI assistant (shell/mcpConfirm.ts), one notification each: asked while
+ *  the launcher is in the tray, minimised or behind the game, the player learns of it before its time is up (no answer
+ *  is No). The question itself in the player's language; a click brings the launcher forward, where the popup is. */
+export function mcpAskEvent(a: McpAsk): NotifyEvent {
+  return { key: `mcp-ask:${a.id}`, target: "ask", title: t("mcpConfirm.heading"), body: askText(a).title };
+}
+
 /** What this page sent: each event once (the backend decides each key once per run as well: a page loaded again sends
  *  again and nothing shows twice), and the mod updates told, so a later check names only new ones. */
 export class NotifyMemory {
@@ -153,9 +162,12 @@ export function announcementEvent(announcements: readonly FeedAnnouncement[]): N
 }
 
 /** The page a notification opens: Play says every kind (the update's notice opens over it, the main list has the mods'
- *  update links, the strip of mods that did not start, the banner of an unverified game version, and live feed notices). */
-export function routeOf(target: NotifyTarget | undefined): string {
+ *  update links, the strip of mods that did not start, the banner of an unverified game version, and live feed notices).
+ *  null: the page as it is (an AI assistant's question: its popup shows on every page). */
+export function routeOf(target: NotifyTarget | undefined): string | null {
   switch (target) {
+    case "ask":
+      return null;
     case "notice":
     case "update":
     case "mods":

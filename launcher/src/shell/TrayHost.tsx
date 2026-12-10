@@ -20,7 +20,8 @@ import { checkNow, useModUpdates } from "./modUpdates";
 import { usePageHidden } from "./pageHidden";
 import type { PlayControl } from "./play";
 import { noticeFailures, startKey, useDismissedStart } from "./startFailures";
-import { NotifyMemory, announcementEvents, buildEvent, kilnUpdateEvent, modUpdateItems, modUpdatesEvent, routeOf, startEvent, toNote } from "./trayNotify";
+import { useMcpAsks } from "./mcpConfirm";
+import { NotifyMemory, announcementEvents, buildEvent, kilnUpdateEvent, mcpAskEvent, modUpdateItems, modUpdatesEvent, routeOf, startEvent, toNote } from "./trayNotify";
 
 /** Play from the tray: only where the Play button would start the game (Kiln installed, nothing under way). */
 export const trayCanPlay = (ctl: Pick<PlayControl, "canPlay" | "installed">) => ctl.canPlay && ctl.installed;
@@ -82,7 +83,8 @@ export function TrayHost({ ctl }: { ctl: PlayControl }) {
     api.onKilnEvent("kiln://tray", (e) => {
       if (e.kind === "open") {
         if (!e.target) return;
-        nav(routeOf(e.target));
+        const route = routeOf(e.target);
+        if (route) nav(route);
         if (e.target === "update") useUpdateStore.getState().setOpen(true);
       } else if (e.kind === "play") {
         nav("/");
@@ -133,5 +135,11 @@ export function TrayHost({ ctl }: { ctl: PlayControl }) {
     // the words are the language's at the moment the event comes; `t` is not a reason to send again
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [direct, dist, update, report, game, status, launch, dismissed, starting, running, statusFeed, info.data?.version, settings.data?.updateChannel, dismissedNoticeIds, noticeTick]);
+  // an AI assistant's questions: each one once (the backend shows it only while the launcher is out of sight)
+  const asks = useMcpAsks((s) => s.asks);
+  useEffect(() => {
+    for (const e of memory.current.take(asks.map(mcpAskEvent))) void api.trayNotify(toNote(e, { pageVisible: !hidden, gameRunning: running })).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asks]);
   return null;
 }

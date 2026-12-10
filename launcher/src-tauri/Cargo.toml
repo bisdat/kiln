@@ -57,6 +57,16 @@ zip = { version = "9", default-features = false }
 # commands/crucible.rs crucible_clipboard: "Got a code?" reads the clipboard here, not through navigator.clipboard
 # (WebView2 asks the player for clipboard access on every read); text only (no image-data)
 arboard = { version = "3.7", default-features = false }
+# src/mcp (0.2.0-dev.32.35): "Let AI assistants manage Kiln", the launcher's MCP server on 127.0.0.1: the same rmcp crate
+# and version as `kiln mcp` (crates/kiln-cli), its Streamable HTTP service behind hyper (no web framework), on the
+# tokio runtime Tauri already runs. Every crate here is in the workspace already (kiln-cli).
+rmcp = { version = "3.12", default-features = false, features = ["server", "transport-streamable-http-server"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
+tokio-util = "0.7"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio", "server", "service", "http1"] }
+http-body-util = "0.1"
+bytes = "1"
 
 # Deck UI (src/deck/gamepad.rs): the native gamepad reader (pure Rust evdev; no libudev)
 [target.'cfg(target_os = "linux")'.dependencies]

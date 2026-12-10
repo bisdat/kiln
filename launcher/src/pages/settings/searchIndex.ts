@@ -220,6 +220,14 @@ export function buildIndex(c: SettingsCtx): SearchItem[] {
   }
   if (info?.sandbox) add("advanced", "protection", "sandbox", t("settings.sandbox.label"), t("settings.rows.sandbox"), sandboxHint(info.sandbox), ["WebKit", "sandbox", "security"]);
   add("advanced", "protection", "httpModpacks", t("settings.launcher.httpModpacks"), t("settings.launcher.httpModpacksHint"), undefined, ["http", "https", "modpack"]);
+  // (0.2.0-dev.32.35) AI assistants: the launcher's MCP server (src-tauri/src/mcp), the desktop app (and the mock)
+  if (c.tauri || info?.mock) {
+    const ai = ["AI", "assistant", "MCP", "Claude", "agent", "automation"];
+    add("advanced", "assistants", "mcpEnabled", t("settings.mcp.enable"), t("settings.rows.mcp"), t("settings.rows.mcpMore"), ai);
+    add("advanced", "assistants", "mcpToken", t("settings.mcp.token"), t("settings.rows.mcpToken"), undefined, [...ai, "token", "Rotate", "password"]);
+    add("advanced", "assistants", "mcpConnect", t("settings.mcp.connect"), t("settings.rows.mcpConnect"), undefined,
+      [...ai, "Claude Code", "Claude Desktop", "setup", "connect"]);
+  }
   add("advanced", "steam", "steamRoots", t("settings.launcher.steamRoots"), t("settings.launcher.steamRootsHint"), undefined, ["Steam", "library", "folder"]);
   add("advanced", "art", "art", t("settings.art.title"), t("settings.art.sub"), join(t("settings.art.editor"), t("settings.art.admin")), ["icons", "map"]);
   if (c.tauri) add("advanced", "developer", "devMock", t("settings.dev.mock"), t("settings.dev.mockHint"), undefined, ["developer", "mock"]);

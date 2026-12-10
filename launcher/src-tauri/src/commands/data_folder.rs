@@ -754,6 +754,8 @@ pub(crate) fn move_with(f: &Folder, l: &Located, picked: &Path, opts: &dfm::Move
         Ok(m) => {
             after_commit(f);
             eprintln!("data folder moved from {} to {}", m.from.display(), m.to.display());
+            // the AI assistants' endpoint file goes with it (crate::mcp)
+            crate::mcp::moved(&m.to);
             Ok(MovedOut {
                 from: text(&m.from),
                 to: text(&m.to),
@@ -792,6 +794,7 @@ fn use_with(f: &Folder, picked: &Path) -> Result<DataFolderOut, Error> {
         Ok(now) => {
             after_commit(f);
             launcher_log("data folder", &format!("switched to {}", now.dirs.root.display()));
+            crate::mcp::moved(&now.dirs.root);
             Ok(located_out(&now, f))
         }
         Err(e) => {

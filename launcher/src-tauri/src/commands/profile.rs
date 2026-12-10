@@ -6,6 +6,7 @@ use kiln_manage::Error;
 use kiln_manage::manifest::RunSide;
 use kiln_manage::profile::{self, Activation, Profile, ProfileSummary, ResolvePreview};
 use kiln_manage::quick::ProfileChange;
+use super::app::Sink;
 use tauri::AppHandle;
 
 #[tauri::command]
@@ -31,6 +32,11 @@ pub async fn profile_create(name: String, copy_from: Option<String>) -> Result<P
 /// from the library) still saves; Play says why.
 #[tauri::command]
 pub async fn profile_save(app: AppHandle, profile: Profile) -> Result<Profile, Error> {
+    profile_save_to(&Sink::from(&app), profile).await
+}
+
+/// [`profile_save`] whose events go to `sink` (the AI assistants' `profile_set_mods` saves through it too).
+pub async fn profile_save_to(sink: &Sink, profile: Profile) -> Result<Profile, Error> {
     let (saved, applied) = blocking(move || {
         let d = dirs()?;
         // another version of a mod ("Use <version>"): the one it replaced is kept for a roll back (kiln_manage::kept),
@@ -49,7 +55,7 @@ pub async fn profile_save(app: AppHandle, profile: Profile) -> Result<Profile, E
         Ok((saved.clone(), reapply_where_active(&d, &saved.id)))
     })
     .await?;
-    announce_applied(&app, applied);
+    announce_applied_to(sink, applied);
     Ok(saved)
 }
 
@@ -70,9 +76,14 @@ pub(crate) fn reapply_where_active(d: &kiln_manage::paths::DataDirs, profile_id:
 /// A profile written again without profile_activate: its notices wait for the launcher ([`queue_notices`]), then the
 /// game's fresh status goes out.
 pub(crate) fn announce_applied(app: &AppHandle, applied: Vec<Activation>) {
+    announce_applied_to(&Sink::from(app), applied);
+}
+
+/// [`announce_applied`] to a [`Sink`].
+pub(crate) fn announce_applied_to(sink: &Sink, applied: Vec<Activation>) {
     for a in applied {
-        queue_notices(app, &a);
-        emit_status_later(app.clone(), a.game_id);
+        queue_notices_to(sink, &a);
+        emit_status_later_to(sink.clone(), a.game_id);
     }
 }
 
@@ -84,9 +95,13 @@ static NOTICES: std::sync::Mutex<Vec<Activation>> = std::sync::Mutex::new(Vec::n
 /// Keeps `a` for the window when it has something to show (kept copies, kept files, notes) and says so with
 /// `kiln://activation {gameId}`. Undelivered recovery paths stay until a window takes them.
 pub(crate) fn queue_notices(app: &AppHandle, a: &Activation) {
-    use tauri::Emitter;
+    queue_notices_to(&Sink::from(app), a);
+}
+
+/// [`queue_notices`] to a [`Sink`].
+pub(crate) fn queue_notices_to(sink: &Sink, a: &Activation) {
     if push_notice(a) {
-        let _ = app.emit(crate::events::ACTIVATION, serde_json::json!({ "gameId": a.game_id }));
+        sink.emit(crate::events::ACTIVATION, serde_json::json!({ "gameId": a.game_id }));
     }
 }
 
@@ -240,7 +255,12 @@ fn resolve_for_game(
 /// The game's fresh status, from its own thread: the activation answers as soon as profile.json is written (the
 /// status hashes files and lists processes, which used to hold the answer, and Play's header with it, for seconds).
 pub(crate) fn emit_status_later(app: AppHandle, game_id: String) {
-    std::thread::spawn(move || crate::watch::emit_status(&app, &game_id));
+    emit_status_later_to(Sink::App(app), game_id);
+}
+
+/// [`emit_status_later`] to a [`Sink`].
+pub(crate) fn emit_status_later_to(sink: Sink, game_id: String) {
+    std::thread::spawn(move || crate::watch::emit_status_to(&sink, &game_id));
 }
 
 /// What an activation kept in the game folder and its notes (Activation.warnings: among them what the compat rules
@@ -257,6 +277,12 @@ pub(crate) fn log_notes(a: &Activation) {
 
 #[tauri::command]
 pub async fn profile_activate(app: AppHandle, profile_id: String, game_id: String) -> Result<Activation, Error> {
+    profile_activate_to(&Sink::from(&app), profile_id, game_id).await
+}
+
+/// [`profile_activate`] whose events go to `sink` (the AI assistants' `profile_activate` runs it too): refused while
+/// the game runs.
+pub async fn profile_activate_to(sink: &Sink, profile_id: String, game_id: String) -> Result<Activation, Error> {
     let id = game_id.clone();
     let r = blocking(move || {
         let g = crate::state::game(&id)?;
@@ -268,7 +294,7 @@ pub async fn profile_activate(app: AppHandle, profile_id: String, game_id: Strin
         Ok(a)
     })
     .await?;
-    emit_status_later(app, game_id);
+    emit_status_later_to(sink.clone(), game_id);
     Ok(r)
 }
 

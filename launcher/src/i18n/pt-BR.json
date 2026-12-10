@@ -3734,10 +3734,15 @@
       "trayKeep": "Fechar a janela esconde o Kiln na bandeja. Saia pelo ícone.",
       "trayKeepMore": "O Kiln continua procurando atualizações e cuidando dos seus servidores. Abrir o Kiln de novo traz a janela de volta.",
       "trayNotify": "Só enquanto o Kiln está escondido, minimizado ou atrás do jogo.",
-      "trayNotifyMore": "Para uma atualização do Kiln, atualizações de mods, mods que não iniciaram e uma versão do jogo que o Kiln não verificou. Cada uma só uma vez. Clique em uma para abrir o Kiln ali."
+      "trayNotifyMore": "Para uma atualização do Kiln, atualizações de mods, mods que não iniciaram e uma versão do jogo que o Kiln não verificou. Cada uma só uma vez. Clique em uma para abrir o Kiln ali.",
+      "mcp": "Um assistente de IA neste computador, como o Claude Code ou o Claude Desktop, pode usar as ferramentas do Kiln enquanto o launcher está aberto.",
+      "mcpMore": "Desligado por padrão. Só programas deste computador que têm o token de acesso podem se conectar; sites não. O que ele lê dos logs chega sem seu nome, suas pastas e endereços. Tudo que remove algo, e mods ou pacotes que não foram criados neste PC, perguntam a você aqui antes. Ele nunca recebe sua conta do Nexus Mods, senhas de servidor ou logins de admin, e nunca inicia o jogo.",
+      "mcpToken": "Guardado em um arquivo que só você pode ler. Renovar: o token antigo para de funcionar na hora.",
+      "mcpConnect": "Copia a configuração para colar. O assistente inicia o Kiln Launcher com --mcp, que chega a este launcher aberto."
     },
     "groups": {
-      "tray": "Bandeja e notificações"
+      "tray": "Bandeja e notificações",
+      "assistants": "Assistentes de IA"
     },
     "tray": {
       "keep": "Continuar na bandeja ao fechar",
@@ -3749,6 +3754,22 @@
         "platform": "Não neste sistema."
       },
       "noNotify": "Este sistema não tem notificações da área de trabalho."
+    },
+    "mcp": {
+      "enable": "Deixar assistentes de IA gerenciarem o Kiln",
+      "token": "Token de acesso",
+      "connect": "Conectar um assistente",
+      "show": "Mostrar",
+      "hide": "Ocultar",
+      "copy": "Copiar",
+      "rotate": "Renovar",
+      "rotated": "Novo token em uso. Assistentes configurados com os botões abaixo o pegam sozinhos.",
+      "tokenCopied": "Token de acesso copiado",
+      "claudeCode": "Copiar para o Claude Code",
+      "claudeDesktop": "Copiar para o Claude Desktop",
+      "copiedCode": "Comando copiado. Execute-o em um terminal.",
+      "copiedDesktop": "Configuração copiada. Adicione-a ao claude_desktop_config.json do Claude Desktop e reinicie o Claude Desktop.",
+      "notListening": "Sem escutar: {error}"
     }
   },
   "configEditor": {
@@ -7657,5 +7678,58 @@
       "other": "{count} arquivos importados"
     },
     "importedBackupDetail": "Backup de segurança antes da importação: {backupId}"
+  },
+  "mcpConfirm": {
+    "heading": "Seu assistente de IA pergunta",
+    "lead": "Seu assistente de IA quer fazer isto. Só acontece se você disser Sim.",
+    "tool": "Ferramenta: {tool}",
+    "countdown": "Faltam {seconds} s. Sem resposta é Não.",
+    "waiting": {
+      "one": "Mais {count} pergunta está esperando.",
+      "other": "Mais {count} perguntas estão esperando."
+    },
+    "yes": "Sim, fazer",
+    "no": "Não",
+    "listAria": "O que isso afeta",
+    "title": {
+      "generic": "Deixar seu assistente de IA executar {tool}?",
+      "library_add": "Adicionar o que seu assistente de IA escolheu à Biblioteca e ao perfil do jogo?",
+      "package_install_mod": "Instalar o pacote de mod {file}?",
+      "package_install_pack": "Instalar o pacote {name} {version}?",
+      "server_mods_consent": "Mudar os mods do servidor {server}?",
+      "server_remove": "Remover o servidor {server} do launcher?",
+      "server_remove_files": "Remover o servidor {server} e apagar a pasta dele?",
+      "server_backup_restore": "Restaurar o backup {backup} no servidor {server}?",
+      "saves_restore": "Restaurar o backup de saves de {when}?",
+      "saves_delete": "Apagar o backup de saves de {when}?",
+      "profile_delete": "Apagar o perfil {profile}?",
+      "library_remove": "Remover {name} {version} da Biblioteca?",
+      "pack_uninstall": "Desinstalar o pacote {profile}?",
+      "server_mods_remove": "Remover mods do servidor {server}?"
+    },
+    "line": {
+      "game": "Jogo: {path}",
+      "from": "De: {path}",
+      "folder": "Pasta: {path}",
+      "notBuiltHere": "Não foi criado neste PC: pode executar código de outras pessoas.",
+      "code": "Tem código: {names}",
+      "mods": "Mods: {names}",
+      "keepsFiles": "A pasta dele e o mundo dentro dela ficam no disco.",
+      "deletesFiles": "A pasta dele é apagada, com o mundo e tudo o mais que estiver dentro.",
+      "serverWorld": "O mundo atual do servidor é substituído pelo do backup.",
+      "saves": "Os saves atuais do jogo são substituídos pelos do backup.",
+      "note": "Nota: {note}",
+      "gone": "Não dá para desfazer.",
+      "profileMods": "A lista de mods dele some; os mods ficam na Biblioteca.",
+      "usedBy": "Usado por: {users}",
+      "settings": "As configurações dele também saem (uma cópia fica nos backups do launcher).",
+      "packProfile": "O perfil do pacote e os arquivos próprios dele somem; mods que outros perfis usam ficam na Biblioteca.",
+      "serverMods": "Removidos: {names}",
+      "backedUp": "Eles vão para os backups do launcher: Desfazer na página Mods do servidor os devolve.",
+      "byHand": "Também mods que alguém colocou no servidor à mão.",
+      "skillCosts": "Jogadores cujas árvores de talentos dependem das habilidades mais baratas de um mod removido terão a árvore inteira redefinida pelo jogo na próxima vez que entrarem.",
+      "changesCharacters": "Adiciona mods que mudam personagens quando os jogadores entram.",
+      "replaceByHand": "Substitui mods que alguém colocou no servidor à mão (eles vão para os backups do launcher)."
+    }
   }
 }

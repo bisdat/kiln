@@ -28,6 +28,7 @@ import { mockReportContents } from "./mockReport";
 import { updatesMockHandlers } from "./mockUpdates";
 import { MOCK_PREVIEW, vendorMockHandlers } from "./mockVendor";
 import { trayMockHandlers, trayMockHooks } from "./mockTray";
+import { mcpMockHandlers } from "./mockMcp";
 import { statusFeedMockHandlers, statusFeedMockHooks } from "./mockStatusFeed";
 import { chainMockHandlers } from "./mockChain";
 import { crucibleMockHandlers } from "./mockCrucible";
@@ -1547,7 +1548,8 @@ const assets = { root: "/home/player/.local/share/kiln", editor: { present: true
 /** runtime_install's versions (tests: `__kilnMock.installs()`). */
 const runtimeInstalls: string[] = [];
 let settings: LauncherSettings = { steamRoots: [], defaultGameId: FRESH ? null : "client-steam", allowHttpModpacks: false, savesKeep: 10, updateCheck: true, animatedFire: true,
-  addToActiveProfile: true, modFolderNotes: true, keepVersions: 1, removeReplacedVersions: false, trayOnClose: false, desktopNotifications: true };
+  addToActiveProfile: true, modFolderNotes: true, keepVersions: 1, removeReplacedVersions: false, trayOnClose: false, desktopNotifications: true,
+  mcpEnabled: false };
 // how the (Linux) launcher draws its window
 // `?render=software`: the fallback's restart; `?render=marker`: a later start, from the marker the fallback wrote
 /** `?ownFiles=uninstall.exe`: the launcher's own files an antivirus took (app_info.ownFilesMissing, inbox 92). */
@@ -3199,6 +3201,8 @@ Object.assign(handlers, updatesMockHandlers(handlers, mockEmit));
 Object.assign(handlers, vendorMockHandlers(startTask, (id) => gameOf(id).kind));
 // the tray icon and desktop notifications (./mockTray.ts, `?tray=` and `?notify=` flags)
 Object.assign(handlers, trayMockHandlers(() => settings));
+// AI assistants: the launcher's MCP server (./mockMcp.ts)
+Object.assign(handlers, mcpMockHandlers(() => settings, reject));
 Object.assign(handlers, statusFeedMockHandlers(mockEmit, () => settings, MOCK_DISTRIBUTION, "0.2.0-dev"));
 Object.assign(handlers, chainMockHandlers({ profiles, library, reject }));
 Object.assign(handlers, dataFolderMockHandlers(startTask, (id) => tasks.get(id)));

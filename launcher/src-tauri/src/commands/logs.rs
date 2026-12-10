@@ -124,6 +124,11 @@ pub(crate) struct ReportAppSnap {
 
 /// Fast, in-memory launcher state for a support report (`blocking` collects the disk/process/network parts).
 pub(crate) fn report_app_snap(app: &tauri::AppHandle) -> ReportAppSnap {
+    report_app_snap_of(app.package_info().version.to_string())
+}
+
+/// [`report_app_snap`] for the launcher of this release version (the MCP server's `diagnose`: crate::mcp::read).
+pub(crate) fn report_app_snap_of(version: String) -> ReportAppSnap {
     let mut facts = Vec::new();
     let mut findings = Vec::new();
     // Linux: how the launcher draws its window (crate::render), one line in summary.txt
@@ -137,7 +142,7 @@ pub(crate) fn report_app_snap(app: &tauri::AppHandle) -> ReportAppSnap {
         facts.push(("WebKit sandbox".into(), s.says()));
         findings.extend(crate::sandbox::finding(s));
     }
-    ReportAppSnap { version: app.package_info().version.to_string(), facts, findings }
+    ReportAppSnap { version, facts, findings }
 }
 
 /// What a report covers: a game, a local server, or (None) the system and the launcher only. Reads every time, keeps
@@ -358,11 +363,14 @@ pub async fn report_save(app: tauri::AppHandle, target: Option<LogTarget>, path:
 #[tauri::command]
 pub async fn report_summary(app: tauri::AppHandle, target: Option<LogTarget>) -> Result<String, Error> {
     let snap = report_app_snap(&app);
-    blocking(move || {
-        let input = report_input_from_snap(snap, target)?;
-        Ok(kiln_manage::report::build(&input).short)
-    })
-    .await
+    blocking(move || Ok(build_report(snap, target)?.short)).await
+}
+
+/// The support report as `report_save` builds it, nothing written: `report_summary`'s, and the MCP server's `diagnose`
+/// (its summary and findings; crate::mcp::read). Run it on the blocking pool.
+pub(crate) fn build_report(snap: ReportAppSnap, target: Option<LogTarget>) -> Result<kiln_manage::report::Report, Error> {
+    let input = report_input_from_snap(snap, target)?;
+    Ok(kiln_manage::report::build(&input))
 }
 
 #[cfg(test)]

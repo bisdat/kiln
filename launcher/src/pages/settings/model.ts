@@ -61,6 +61,8 @@ export const GROUPS: GroupDef[] = [
   { id: "sends", section: "online", title: () => t("settings.groups.sends"), when: (c) => c.crucible },
   { id: "drawing", section: "advanced", title: () => t("settings.groups.drawing"), when: (c) => !!c.info?.render },
   { id: "protection", section: "advanced", title: () => t("settings.groups.protection") },
+  // (0.2.0-dev.32.35) the launcher's MCP server (src-tauri/src/mcp): the desktop app (and the mock)
+  { id: "assistants", section: "advanced", title: () => t("settings.groups.assistants"), when: (c) => c.tauri || !!c.info?.mock },
   { id: "steam", section: "advanced", title: () => t("settings.groups.steam") },
   { id: "kilnjson", section: "advanced", title: () => t("settings.groups.kilnjson") },
   { id: "art", section: "advanced", title: () => t("settings.art.title") },

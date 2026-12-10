@@ -4023,7 +4023,8 @@
       "protection": "安全",
       "steam": "Steam 文件夹",
       "kilnjson": "Kiln 配置文件",
-      "developer": "开发者选项"
+      "developer": "开发者选项",
+      "assistants": "AI 助手"
     },
     "rows": {
       "removeReplaced": "更新替换模组时，从模组库中移除旧版本。",
@@ -4057,7 +4058,11 @@
       "trayKeep": "关闭窗口会把 Kiln 隐藏到托盘。从托盘图标退出。",
       "trayKeepMore": "Kiln 会继续检查更新并照看你的服务器。再次启动 Kiln 会让窗口回来。",
       "trayNotify": "仅在 Kiln 被隐藏、最小化或位于游戏后面时。",
-      "trayNotifyMore": "用于 Kiln 更新、模组更新、未能启动的模组，以及 Kiln 尚未验证的游戏版本。每项只提醒一次。点击即可在对应页面打开 Kiln。"
+      "trayNotifyMore": "用于 Kiln 更新、模组更新、未能启动的模组，以及 Kiln 尚未验证的游戏版本。每项只提醒一次。点击即可在对应页面打开 Kiln。",
+      "mcp": "启动器打开时，这台电脑上的 AI 助手（如 Claude Code 或 Claude Desktop）可以使用 Kiln 的工具。",
+      "mcpMore": "默认关闭。只有这台电脑上持有访问令牌的程序可以连接，网站不行。它从日志读到的内容会隐去你的名字、文件夹和地址。任何删除操作，以及不是在这台电脑上制作的模组或整合包，都会先在这里询问你。它永远拿不到你的 Nexus Mods 账号、服务器密码或管理员登录，也不会启动游戏。",
+      "mcpToken": "保存在只有你能读取的文件中。轮换后旧令牌立即失效。",
+      "mcpConnect": "复制要粘贴的设置。助手会用 --mcp 启动 Kiln Launcher，连接到这个已打开的启动器。"
     },
     "tag": {
       "nextStart": "下次启动生效",
@@ -4137,6 +4142,22 @@
         "platform": "在此系统上不可用。"
       },
       "noNotify": "此系统没有桌面通知。"
+    },
+    "mcp": {
+      "enable": "允许 AI 助手管理 Kiln",
+      "token": "访问令牌",
+      "connect": "连接助手",
+      "show": "显示",
+      "hide": "隐藏",
+      "copy": "复制",
+      "rotate": "轮换",
+      "rotated": "已启用新令牌。用下方按钮设置的助手会自动接上。",
+      "tokenCopied": "已复制访问令牌",
+      "claudeCode": "复制到 Claude Code",
+      "claudeDesktop": "复制到 Claude Desktop",
+      "copiedCode": "已复制命令。请在终端中运行。",
+      "copiedDesktop": "已复制设置。把它加入 Claude Desktop 的 claude_desktop_config.json，然后重启 Claude Desktop。",
+      "notListening": "未在监听：{error}"
     }
   },
   "configEditor": {
@@ -8007,5 +8028,58 @@
       "other": "已导入 {count} 个文件"
     },
     "importedBackupDetail": "导入前安全备份: {backupId}"
+  },
+  "mcpConfirm": {
+    "heading": "AI 助手请求确认",
+    "lead": "AI 助手想执行这项操作。只有你选择“是”才会执行。",
+    "tool": "工具：{tool}",
+    "countdown": "还剩 {seconds} 秒。不回答即视为“否”。",
+    "waiting": {
+      "one": "还有 {count} 个问题在等待。",
+      "other": "还有 {count} 个问题在等待。"
+    },
+    "yes": "是，执行",
+    "no": "否",
+    "listAria": "涉及内容",
+    "title": {
+      "generic": "允许 AI 助手运行 {tool} 吗？",
+      "library_add": "把 AI 助手选中的内容添加到库和游戏的配置方案吗？",
+      "package_install_mod": "安装模组包 {file} 吗？",
+      "package_install_pack": "安装整合包 {name} {version} 吗？",
+      "server_mods_consent": "更改服务器 {server} 上的模组吗？",
+      "server_remove": "从启动器移除服务器 {server} 吗？",
+      "server_remove_files": "移除服务器 {server} 并删除它的文件夹吗？",
+      "server_backup_restore": "在服务器 {server} 上恢复备份 {backup} 吗？",
+      "saves_restore": "恢复 {when} 的存档备份吗？",
+      "saves_delete": "删除 {when} 的存档备份吗？",
+      "profile_delete": "删除配置方案 {profile} 吗？",
+      "library_remove": "从库中移除 {name} {version} 吗？",
+      "pack_uninstall": "卸载整合包 {profile} 吗？",
+      "server_mods_remove": "从服务器 {server} 移除模组吗？"
+    },
+    "line": {
+      "game": "游戏：{path}",
+      "from": "来源：{path}",
+      "folder": "文件夹：{path}",
+      "notBuiltHere": "它不是在这台电脑上制作的：可能会运行其他人的代码。",
+      "code": "含有代码：{names}",
+      "mods": "模组：{names}",
+      "keepsFiles": "它的文件夹和其中的世界会留在磁盘上。",
+      "deletesFiles": "它的文件夹会被删除，连同其中的世界和其他所有内容。",
+      "serverWorld": "服务器当前的世界会被备份中的世界替换。",
+      "saves": "游戏当前的存档会被备份中的存档替换。",
+      "note": "备注：{note}",
+      "gone": "此操作无法撤销。",
+      "profileMods": "它的模组列表会消失；模组会留在库中。",
+      "usedBy": "使用者：{users}",
+      "settings": "它的设置也会被移除（副本会保留在启动器的备份中）。",
+      "packProfile": "整合包的配置方案和它自己的文件会被移除；其他配置方案使用的模组会留在库中。",
+      "serverMods": "移除：{names}",
+      "backedUp": "它们会移到启动器的备份中：在服务器的模组页面点撤销即可放回。",
+      "byHand": "也包括有人手动放到服务器上的模组。",
+      "skillCosts": "如果玩家的天赋树依赖被移除模组中更便宜的技能，游戏会在他们下次加入时重置整棵天赋树。",
+      "changesCharacters": "它会添加在玩家加入时更改角色的模组。",
+      "replaceByHand": "它会替换有人手动放到服务器上的模组（它们会移到启动器的备份中）。"
+    }
   }
 }
