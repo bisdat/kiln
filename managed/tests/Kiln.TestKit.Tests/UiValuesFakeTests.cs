@@ -120,6 +120,78 @@ public sealed unsafe class UiValuesFakeTests
     }
 
     [Fact]
+    public void AnInstanceTooltipProviderIsGivenTheServerEntityOfTheItemAndATypeOnlyOneIsNot()
+    {
+        // kiln#249: FakeUiItem.ServerEntity is what the game proves for an item of the player's or the open container's;
+        // only a provider added with Ui.Tooltip.AddInstanceLines is given it (with flag 2), as in the game
+        using var kiln = new KilnHarness();
+        kiln.Boot();
+        var seen = new Dictionary<string, UiItemView>();
+        kiln.Run(() =>
+        {
+            Ui.Tooltip.AddInstanceLines(new ItemId(0xAA), (in UiValueContext c, in UiItemView v) =>
+            {
+                seen["instance"] = v;
+                return UiTooltipLines.With(new TooltipLine($"kept {v.ServerEntity.Value}"));
+            });
+            Ui.Tooltip.AddLines(new ItemId(0xAA), (in UiValueContext c, in UiItemView v) =>
+            {
+                seen["type"] = v;
+                return UiTooltipLines.With(new TooltipLine("type"));
+            });
+            Ui.Values.TooltipLines(new ItemId(0xAA), (in UiValueContext c, in UiItemView v) =>
+            {
+                seen["values"] = v;
+                return UiTooltipDecision.With("direct");
+            });
+            return 0;
+        });
+        var held = new FakeUiItem(0xAA, ClientEntity: 900, Flags: 1 | 4 | 8) { ServerEntity = 900 };
+        Assert.Equal(["kept 900", "type", "direct"], kiln.UiValues.DetailLines(held));
+        Assert.Equal((new EntityId(900), 1u | 2 | 4 | 8), (seen["instance"].ServerEntity, seen["instance"].Flags));
+        Assert.Equal((EntityId.None, 1u | 4 | 8), (seen["type"].ServerEntity, seen["type"].Flags));
+        Assert.Equal((EntityId.None, 1u | 4 | 8), (seen["values"].ServerEntity, seen["values"].Flags));
+        Assert.Equal(new EntityId(900), seen["type"].ClientEntity);  // the client entity is still told
+
+        // an item the game would not prove (none set): the instance provider passes as it does there
+        Assert.Equal(["kept 0", "type", "direct"], kiln.UiValues.DetailLines(held with { ServerEntity = 0 }));
+        Assert.Equal((EntityId.None, 1u | 4 | 8), (seen["instance"].ServerEntity, seen["instance"].Flags));
+    }
+
+    [Fact]
+    public void ABarProviderIsNeverGivenTheServerEntity()
+    {
+        using var kiln = new KilnHarness();
+        kiln.Boot();
+        UiItemView seen = default;
+        kiln.Run(() =>
+        {
+            Ui.Values.ItemBar(new ItemId(0xAA), (in UiValueContext c, in UiItemView v, UiBarValue a) =>
+            {
+                seen = v;
+                return UiProviderDecision.Pass;
+            });
+            return 0;
+        });
+        kiln.UiValues.Draw(0, new FakeUiItem(0xAA, Flags: 1 | 2 | 4 | 8) { ServerEntity = 900 }, new FakeUiBar(1, 10, 100));
+        Assert.Equal((EntityId.None, 1u | 4 | 8), (seen.ServerEntity, seen.Flags));
+    }
+
+    [Fact]
+    public void AddInstanceValuesNeedsTheTooltipValuesRowWhichTheOfflineFakeLeavesOff()
+    {
+        // what HarnessUiValues documents: instance lines work offline (the details-window route), instance values do not
+        using var kiln = new KilnHarness();
+        kiln.Boot();
+        kiln.Run(() =>
+        {
+            Assert.Throws<KilnUnavailableException>(() => Ui.Tooltip.AddInstanceValues((in UiValueContext c, in UiItemView v) => UiTooltipScale.None));
+            Assert.True(Ui.Tooltip.AddInstanceLines((in UiValueContext c, in UiItemView v) => UiTooltipLines.None).Ok);
+            return 0;
+        });
+    }
+
+    [Fact]
     public void ARowSwitchedOffRefusesRegistration()
     {
         using var kiln = new KilnHarness();
