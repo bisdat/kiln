@@ -2,9 +2,11 @@
 // Portable bounds/policy helpers shared by the service and hostile-memory regression tests.
 #pragma once
 #include "scan.h"
+#include <atomic>
 #include <cmath>
 #include <set>
 #include <map>
+#include <thread>
 
 namespace ktypes {
 inline bool add_address(uint64_t a, uint64_t b, uint64_t& out) {
@@ -36,6 +38,63 @@ struct ProfileSession {
     bool accepts(uint64_t slice_generation) const { return active && slice_generation == generation; }
     double seconds(int64_t now, int64_t frequency) const {
         return start && frequency > 0 ? double(std::max<int64_t>(0, (active ? now : stop) - start)) / double(frequency) : 0;
+    }
+};
+
+// Lock-free profiling state word: (generation << 1) | (active ? 1 : 0). Published under g_sys_mu so
+// runner_before/runner_after on job workers read generation and liveness without taking g_sys_mu.
+inline uint64_t profile_state_word(uint64_t generation, bool active) noexcept {
+    return (generation << 1) | (active ? 1ull : 0ull);
+}
+inline bool profile_state_active(uint64_t state) noexcept { return (state & 1ull) != 0; }
+inline uint64_t profile_state_generation(uint64_t state) noexcept { return state >> 1; }
+inline bool profile_state_accepts(uint64_t state, uint64_t slice_generation) noexcept {
+    return state == ((slice_generation << 1) | 1ull);
+}
+
+struct RunnerSubsWanted {
+    bool before = false;
+    bool after = false;
+};
+// Subscribe runner_before only while at least one system is disabled or profiling runs; runner_after only while profiling runs.
+inline RunnerSubsWanted runner_subs_wanted(bool systems_ok, uint32_t off_count, bool profiling) noexcept {
+    if (!systems_ok) return {false, false};
+    return {off_count > 0 || profiling, profiling};
+}
+
+// Lock-free striped writer counter for runner_after counter updates vs profile() zeroing and SET displacement.
+// Writers increment their cache-line-aligned stripe with seq_cst before re-checking g_prof_state with seq_cst,
+// and decrement with release on exit. Stop/reset publishes inactive g_prof_state with seq_cst and calls drain()
+// to wait until every stripe reads 0 with seq_cst before zeroing or freezing counters.
+struct ProfileWriterGate {
+    static constexpr size_t kStripes = 64;
+    struct alignas(64) Stripe {
+        std::atomic<uint32_t> active{0};
+    };
+    Stripe stripes[kStripes]{};
+
+    static size_t thread_stripe() noexcept {
+        static std::atomic<uint32_t> s_next{0};
+        thread_local const size_t idx = s_next.fetch_add(1, std::memory_order_relaxed) & (kStripes - 1);
+        return idx;
+    }
+
+    struct Guard {
+        Stripe& stripe;
+        explicit Guard(ProfileWriterGate& gate) noexcept : stripe(gate.stripes[thread_stripe()]) {
+            stripe.active.fetch_add(1, std::memory_order_seq_cst);
+        }
+        ~Guard() noexcept { stripe.active.fetch_sub(1, std::memory_order_release); }
+        Guard(const Guard&) = delete;
+        Guard& operator=(const Guard&) = delete;
+    };
+
+    void drain() const noexcept {
+        for (const auto& s : stripes) {
+            while (s.active.load(std::memory_order_seq_cst) != 0) {
+                std::this_thread::yield();
+            }
+        }
     }
 };
 

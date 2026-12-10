@@ -113,8 +113,7 @@ static uint32_t reflected_size(uint32_t hash) {
 const void* template_component(KilnEntity entity, uint32_t hash, uint32_t* out_size) {
     if (out_size) *out_size = 0;
     const uintptr_t world = g_world.load(std::memory_order_acquire);
-    if (!F.entities || !gf::world::getTemplateComponent::is_resolved() || !world || !entity || !hash || !may_touch_world())
-        return nullptr;
+    if (!F.entities || !world || !entity || !hash || !may_touch_world()) return nullptr;
     const uint32_t size = reflected_size(hash);
     if (!size) return nullptr;
     const auto res = gf::world::getTemplateComponent::call(g_owner, reinterpret_cast<void*>(world), hash, entity);

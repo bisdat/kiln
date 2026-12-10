@@ -64,7 +64,8 @@ std::unique_ptr<std::atomic<bool>[]> g_off;
 std::unique_ptr<std::atomic<uint64_t>[]> g_calls, g_ticks;
 std::unique_ptr<std::atomic<uint8_t>[]> g_kinds;
 std::atomic<uint32_t> g_off_count{0};
-std::atomic<bool> g_prof{false};
+std::atomic<uint64_t> g_prof_state{0};
+ProfileWriterGate g_prof_writers;
 int64_t g_qpf = 1;
 std::mutex g_sys_mu;
 ProfileSession g_profile;
@@ -337,7 +338,7 @@ KilnResult KILN_CALL type_impact_name(const KilnType* type, char* out, size_t ca
 }
 
 // ---- systems ----
-void publish_system_switches();
+bool publish_system_switches();
 void KILN_CALL noop(void*);
 // The core API has no direct owner-liveness query (a post to a revoked owner fails, and a post to a live one queues a
 // task), so revoked owners are probed from the tick thread at most once per second (on_pre), never per job or per tick.
@@ -396,9 +397,12 @@ void runner_before(gf::types::programRunner::BeforeEvent& ev) {
             return;
         }
     }
-    if (!g_prof.load(std::memory_order_acquire) || t_runner_depth >= kRunnerStackCap) return;
-    uint64_t generation;
-    { std::lock_guard lock(g_sys_mu); generation = g_profile.generation; }
+    const uint64_t state = g_prof_state.load(std::memory_order_acquire);
+    if (!profile_state_active(state)) return;
+    const uint64_t generation = profile_state_generation(state);
+    // Discard stale frames from an earlier profile session whose runner_after was unsubscribed while in flight.
+    while (t_runner_depth > 0 && t_runner_stack[t_runner_depth - 1].generation != generation) --t_runner_depth;
+    if (t_runner_depth >= kRunnerStackCap) return;
     LARGE_INTEGER a{};
     QueryPerformanceCounter(&a);
     t_runner_stack[t_runner_depth++] =
@@ -414,19 +418,63 @@ void runner_after(gf::types::programRunner::AfterEvent& ev) {
     }
     const RunnerProfFrame frame = top;
     --t_runner_depth;
-    if (ev.cancelled()) return;
+    if (ev.cancelled() || ev.unwinding()) return;
+    if (!profile_state_accepts(g_prof_state.load(std::memory_order_acquire), frame.generation)) return;
     LARGE_INTEGER b{};
     QueryPerformanceCounter(&b);
     const int64_t i = sys_index_of_job(ev.slice);
     if (i < 0) return;
     uint8_t kind = 255;
     read_at(g_memory, reinterpret_cast<uintptr_t>(ev.storage), 8, kind);
-    std::lock_guard lock(g_sys_mu);
-    // A reset/start during this call must not charge an old slice to a new profile session.
-    if (!g_profile.accepts(frame.generation)) return;
+    // Guard counter updates with a lock-free striped writer count so profile() zeroing and SET displacement
+    // never race with in-flight counter writes (Dekker seq_cst order against inactive g_prof_state publish).
+    const ProfileWriterGate::Guard writer(g_prof_writers);
+    if (!profile_state_accepts(g_prof_state.load(std::memory_order_seq_cst), frame.generation)) return;
     g_calls[size_t(i)].fetch_add(1, std::memory_order_relaxed);
     g_ticks[size_t(i)].fetch_add(uint64_t(std::max<int64_t>(0, b.QuadPart - frame.start_qpc)), std::memory_order_relaxed);
     if (kind < 8) g_kinds[size_t(i)].fetch_or(uint8_t(1u << kind), std::memory_order_relaxed);
+}
+
+// g_sys_mu held. Keeps types.programRunner subscriptions armed only while needed:
+//  - runner_before: while g_off_count > 0 or profiling is active.
+//  - runner_after:  only while profiling is active.
+// Always subscribes after before before when enabling both, and unsubscribes before before after when disabling.
+bool sync_runner_subs() {
+    const RunnerSubsWanted want =
+        runner_subs_wanted(g_systems_ok.load(std::memory_order_acquire),
+                           g_off_count.load(std::memory_order_acquire), g_profile.active);
+    bool added_after = false;
+    if (want.after && !g_runner_after) {
+        auto sub = gf::types::programRunner::after(g_owner, &runner_after, 0, 0, "types/ProgramRunner");
+        if (!sub) return false;
+        g_runner_after = sub.release();
+        added_after = true;
+    }
+    if (want.before && !g_runner_before) {
+        auto sub = gf::types::programRunner::before(g_owner, &runner_before, 0, 0, "types/ProgramRunner");
+        if (!sub) {
+            if (added_after) {
+                if (const auto* api = gf::bound()) api->unsubscribe(g_runner_after);
+                g_runner_after = 0;
+            }
+            return false;
+        }
+        g_runner_before = sub.release();
+    }
+    if (const auto* api = gf::bound()) {
+        if (!want.before && g_runner_before) {
+            api->unsubscribe(g_runner_before);
+            g_runner_before = 0;
+        }
+        if (!want.after && g_runner_after) {
+            api->unsubscribe(g_runner_after);
+            g_runner_after = 0;
+        }
+    } else {
+        if (!want.before) g_runner_before = 0;
+        if (!want.after) g_runner_after = 0;
+    }
+    return true;
 }
 
 // Only the callback frame holds SEH: no C++ destructors can be skipped by a structured exception.
@@ -536,7 +584,7 @@ int32_t KILN_CALL system_find(KilnStr name) {
     if (it == g_sys.end() || it->name != n || (std::next(it) != g_sys.end() && std::next(it)->name == n)) return -1;
     return int32_t(it - g_sys.begin());
 }
-void publish_system_switches() { // g_sys_mu held
+bool publish_system_switches() { // g_sys_mu held
     uint32_t count = 0;
     for (size_t i = 0; i < g_sys.size(); ++i) {
         const bool off = g_system_owners.disabled.count(static_cast<uint32_t>(i)) != 0;
@@ -544,6 +592,7 @@ void publish_system_switches() { // g_sys_mu held
         count += off;
     }
     g_off_count.store(count, std::memory_order_release);
+    return sync_runner_subs();
 }
 void KILN_CALL noop(void*) {}
 KilnResult KILN_CALL system_set_enabled(KilnOwner owner, uint32_t i, bool enabled) {
@@ -554,8 +603,16 @@ KilnResult KILN_CALL system_set_enabled(KilnOwner owner, uint32_t i, bool enable
     if (!enabled && !can_disable(g_sys, i)) return KILN_ERR_UNAVAILABLE;
     if (g_api->post(owner, &noop, nullptr) == KILN_ERR_REVOKED) return KILN_ERR_REVOKED;
     std::lock_guard lock(g_sys_mu);
+    const bool had_owner =
+        g_system_owners.disabled.count(i) != 0 && g_system_owners.disabled[i].count(owner) != 0;
     g_system_owners.set(owner, i, enabled);
-    publish_system_switches();
+    if (!publish_system_switches()) {
+        if (!enabled && !had_owner) {
+            g_system_owners.set(owner, i, true);
+            (void)publish_system_switches();
+        }
+        return KILN_ERR_UNAVAILABLE;
+    }
     logf(enabled ? KILN_LOG_INFO : KILN_LOG_WARN, "system %.*s %s request (owner %llu); %u off", int(g_sys[i].name.size()),
          g_sys[i].name.data(), enabled ? "on" : "off", static_cast<unsigned long long>(owner), g_off_count.load());
     return KILN_OK;
@@ -565,7 +622,7 @@ KilnResult KILN_CALL system_release_owner(KilnOwner owner) {
     release_system_hooks(owner);
     std::lock_guard lock(g_sys_mu);
     g_system_owners.release(owner);
-    publish_system_switches();
+    (void)publish_system_switches();
     return KILN_OK;
 }
 void KILN_CALL on_pre(const KilnTickInfo*, void*) {
@@ -620,8 +677,9 @@ void KILN_CALL on_pre(const KilnTickInfo*, void*) {
         g_runner_unsure = unsure;
         publish_external();
         g_systems_ok = false;
-        g_prof = false;
-        publish_system_switches();
+        g_prof_state.store(profile_state_word(g_profile.generation, false), std::memory_order_seq_cst);
+        g_prof_writers.drain();
+        (void)publish_system_switches();
         }
         release_system_hooks(0,true);
         // A later MinHook can retain our trampoline. Keep this now-passive adapter mapped until process exit;
@@ -653,12 +711,28 @@ KilnResult KILN_CALL profile(bool on) {
     if (!g_systems_ok) return KILN_ERR_UNAVAILABLE;
     LARGE_INTEGER n{};
     QueryPerformanceCounter(&n);
-    g_prof.store(false, std::memory_order_release);
-    g_profile.set(on, n.QuadPart);
+    g_prof_state.store(profile_state_word(g_profile.generation, false), std::memory_order_seq_cst);
+    g_prof_writers.drain();
     if (on) {
-        for (size_t i = 0; i < g_sys.size(); ++i) g_calls[i] = 0, g_ticks[i] = 0, g_kinds[i] = 0;
+        const ProfileSession saved = g_profile;
+        g_profile.set(true, n.QuadPart);
+        if (!sync_runner_subs()) {
+            g_profile = saved;
+            (void)sync_runner_subs();
+            g_prof_state.store(profile_state_word(g_profile.generation, saved.active), std::memory_order_seq_cst);
+            return KILN_ERR_UNAVAILABLE;
+        }
+        for (size_t i = 0; i < g_sys.size(); ++i) {
+            g_calls[i].store(0, std::memory_order_relaxed);
+            g_ticks[i].store(0, std::memory_order_relaxed);
+            g_kinds[i].store(0, std::memory_order_relaxed);
+        }
+        g_prof_state.store(profile_state_word(g_profile.generation, true), std::memory_order_seq_cst);
+    } else {
+        g_profile.set(false, n.QuadPart);
+        g_prof_state.store(profile_state_word(g_profile.generation, false), std::memory_order_seq_cst);
+        (void)sync_runner_subs();
     }
-    g_prof.store(on, std::memory_order_release);
     return KILN_OK;
 }
 void KILN_CALL on_unload(void*) {
@@ -669,9 +743,9 @@ void KILN_CALL on_unload(void*) {
     {
         std::lock_guard lock(g_sys_mu);
         g_system_owners.disabled.clear();
-        publish_system_switches();
+        (void)publish_system_switches();
+        if (!g_external_runner && !g_retained_updates) revoke_runner();
     }
-    if (!g_external_runner && !g_retained_updates) revoke_runner();
 }
 
 // ---- events: registered inline types, bounded maps/pages/posters, copied callback data ----
@@ -995,17 +1069,20 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (!conflict.empty()) g_external_state.store(g_conflicts.cannot_tell() ? 2u : 1u, std::memory_order_release);
     const uintptr_t runner = gf::types::programRunner::address();
     if (conflict.empty() && n && feat("types.systems") && runner && g_im.text.has(runner, 40)) {
-        // Subscribe after before before so an in-flight call can never leave a QPC frame unmatched
-        // (and partial-failure rollback unsubscribes before before after).
+        // Prove and park the physical hook at boot (subscribe once, then unsubscribe immediately) so
+        // types.programRunner is hooked with live_subs == 0 while idle (no runtime CHECKED risk later,
+        // and entry_trampoline returns immediately when nothing is disabled or profiling).
         auto sub_after = gf::types::programRunner::after(g_owner, &runner_after, 0, 0, "types/ProgramRunner");
         auto sub_before =
             sub_after ? gf::types::programRunner::before(g_owner, &runner_before, 0, 0, "types/ProgramRunner")
                       : gf::Subscription{};
         if (sub_after && sub_before) {
-            g_runner_after = sub_after.release();
-            g_runner_before = sub_before.release();
+            sub_before.reset();
+            sub_after.reset();
             g_systems_ok = true;
         } else {
+            sub_before.reset();
+            sub_after.reset();
             add_detail("hooking the program runner failed");
         }
     } else {

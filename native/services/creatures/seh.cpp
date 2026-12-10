@@ -17,7 +17,7 @@ namespace gf = kiln::gate::functions;
 bool seh_component(uintptr_t w, uint32_t hash, uint32_t entity, void** out, uint32_t* size) {
     *out = nullptr;
     if (size) *size = 0;
-    if (!w || !entity || !gf::world::getComponent::is_resolved()) return false;
+    if (!w || !entity) return false;
     Slice s{};
     const auto res = gf::world::getComponent::call(g_owner, &s, reinterpret_cast<void*>(w), hash, entity);
     if (!res.ok()) return false;
@@ -28,7 +28,7 @@ bool seh_component(uintptr_t w, uint32_t hash, uint32_t entity, void** out, uint
 
 bool seh_template_component(uintptr_t w, uint32_t hash, uint32_t entity, void** out) {
     *out = nullptr;
-    if (!w || !entity || !gf::world::getTemplateComponent::is_resolved()) return false;
+    if (!w || !entity) return false;
     const auto res = gf::world::getTemplateComponent::call(g_owner, reinterpret_cast<void*>(w), hash, entity);
     if (!res.ok()) return false;
     *out = res.value;
@@ -37,7 +37,7 @@ bool seh_template_component(uintptr_t w, uint32_t hash, uint32_t entity, void** 
 
 bool seh_transform(uintptr_t w, uint32_t entity, int64_t** out) {
     *out = nullptr;
-    if (!w || !entity || !gf::world::getEntityTransform::is_resolved()) return false;
+    if (!w || !entity) return false;
     const auto res = gf::world::getEntityTransform::call(g_owner, reinterpret_cast<void*>(w), entity);
     if (!res.ok()) return false;
     *out = const_cast<int64_t*>(static_cast<const int64_t*>(res.value));
@@ -96,7 +96,7 @@ bool seh_template_slot(uintptr_t w, uint32_t hash, uint32_t entity, void*** out)
 
 bool seh_component_index(void* map, uint32_t hash, uint16_t* out) {
     *out = 0;
-    if (!map || !gf::items::componentMapFind::is_resolved()) return false;
+    if (!map) return false;
     const uint32_t h = hash;
     const auto res = gf::items::componentMapFind::call(g_owner, map, &h);
     if (!res.ok() || !res.value) return false;
@@ -105,7 +105,7 @@ bool seh_component_index(void* map, uint32_t hash, uint16_t* out) {
 
 bool seh_record_template(uintptr_t w, uint32_t entity, uintptr_t* out) {
     *out = 0;
-    if (!w || !entity || !gf::creatures::entityMapFind::is_resolved()) return false;
+    if (!w || !entity) return false;
     uint8_t* rec = nullptr;
     if (!record_of(w, entity, &rec)) return false;
     return seh_read(rec + L.rec_template, out, sizeof *out);
@@ -133,7 +133,7 @@ bool seh_write(void* p, const void* in, size_t n) {
 
 bool seh_current_entity(void* program_ctx, uint32_t* out) {
     *out = 0;
-    if (!program_ctx || !gf::world::currentEntityId::is_resolved()) return false;
+    if (!program_ctx) return false;
     uint32_t v = 0;
     const auto res = gf::world::currentEntityId::call(g_owner, program_ctx, &v);
     if (!res.ok()) return false;
@@ -144,7 +144,6 @@ bool seh_current_entity(void* program_ctx, uint32_t* out) {
 
 bool seh_type_by_hash(uint32_t hash, uintptr_t* out) {
     *out = 0;
-    if (!gf::content::typeByHash::is_resolved()) return false;
     const auto res = gf::content::typeByHash::call(g_owner, hash);
     if (!res.ok() || !res.value) return false;
     *out = reinterpret_cast<uintptr_t>(res.value);
@@ -153,7 +152,7 @@ bool seh_type_by_hash(uint32_t hash, uintptr_t* out) {
 
 bool seh_arsenal_find(void* registry, const uint8_t* guid, void** out) {
     *out = nullptr;
-    if (!registry || !gf::creatures::arsenalFind::is_resolved()) return false;
+    if (!registry) return false;
     const auto res = gf::creatures::arsenalFind::call(g_owner, registry, guid);
     if (!res.ok()) return false;
     *out = res.value;

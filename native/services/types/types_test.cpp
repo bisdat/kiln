@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <thread>
 #include <unordered_map>
 
 #include "scan.h"
@@ -292,11 +293,31 @@ static void regressions() {
     ProfileSession profile;
     profile.set(true, 100); const uint64_t first = profile.generation;
     CHECK(profile.accepts(first) && profile.seconds(150, 10) == 5, "active profile generation and duration");
+    const uint64_t first_word = profile_state_word(profile.generation, profile.active);
+    CHECK(profile_state_active(first_word) && profile_state_generation(first_word) == first &&
+          profile_state_accepts(first_word, first) && !profile_state_accepts(first_word, first + 1),
+          "lock-free profile state word encodes generation and active bit");
     profile.set(false, 170); profile.set(false, 200);
+    const uint64_t stopped_word = profile_state_word(profile.generation, profile.active);
+    CHECK(!profile_state_active(stopped_word) && !profile_state_accepts(stopped_word, first) &&
+          !profile_state_accepts(stopped_word, profile.generation),
+          "stopped lock-free profile state word rejects all slices");
     CHECK(!profile.accepts(first) && profile.seconds(999, 10) == 7, "stop invalidates slices and preserves duration");
     profile.set(true, 300);
+    const uint64_t second_word = profile_state_word(profile.generation, profile.active);
+    CHECK(!profile_state_accepts(second_word, first) && profile_state_accepts(second_word, profile.generation),
+          "restarted lock-free profile state word rejects earlier generation and accepts current");
     CHECK(!profile.accepts(first) && profile.accepts(profile.generation) && profile.seconds(330, 10) == 3,
           "restart rejects slices from an earlier profile");
+    const auto idle_subs = runner_subs_wanted(true, 0, false);
+    const auto off_only_subs = runner_subs_wanted(true, 1, false);
+    const auto prof_only_subs = runner_subs_wanted(true, 0, true);
+    const auto both_subs = runner_subs_wanted(true, 2, true);
+    const auto down_subs = runner_subs_wanted(false, 2, true);
+    CHECK(!idle_subs.before && !idle_subs.after && off_only_subs.before && !off_only_subs.after &&
+          prof_only_subs.before && prof_only_subs.after && both_subs.before && both_subs.after &&
+          !down_subs.before && !down_subs.after,
+          "runner subscription policy arms before only while off_count>0||prof and after only while prof");
     bool displaced = false;
     owners.set(5, 0, false);
     CHECK(!displace_runner(false, displaced, owners, profile, 350) && !owners.disabled.empty() && profile.active,
@@ -305,6 +326,52 @@ static void regressions() {
           "late native SET restores every owner and stops the runner profile");
     CHECK(profile.seconds(999, 10) == 5 && !displace_runner(true, displaced, owners, profile, 999),
           "native SET displacement is idempotent and preserves profile stop time");
+
+    // Lock-free striped ProfileWriterGate: Dekker seq_cst writer guard + drain prevents late counter writes
+    // from racing with profile() counter zeroing across generation switches.
+    {
+        ProfileWriterGate gate;
+        std::atomic<uint64_t> state{0};
+        std::atomic<uint64_t> calls{0}, ticks{0};
+        std::atomic<uint8_t> kinds{0};
+        std::atomic<bool> stop{false};
+        std::atomic<bool> leaked{false};
+        std::vector<std::thread> workers;
+        for (int t = 0; t < 4; ++t) {
+            workers.emplace_back([&] {
+                while (!stop.load(std::memory_order_relaxed)) {
+                    const uint64_t s = state.load(std::memory_order_acquire);
+                    if (!profile_state_active(s)) {
+                        std::this_thread::yield();
+                        continue;
+                    }
+                    const uint64_t gen = profile_state_generation(s);
+                    const ProfileWriterGate::Guard g(gate);
+                    if (!profile_state_accepts(state.load(std::memory_order_seq_cst), gen)) continue;
+                    calls.fetch_add(1, std::memory_order_relaxed);
+                    ticks.fetch_add(10, std::memory_order_relaxed);
+                    kinds.fetch_or(1u, std::memory_order_relaxed);
+                }
+            });
+        }
+        for (uint64_t gen = 1; gen <= 200; ++gen) {
+            state.store(profile_state_word(gen, true), std::memory_order_seq_cst);
+            std::this_thread::yield();
+            state.store(profile_state_word(gen, false), std::memory_order_seq_cst);
+            gate.drain();
+            calls.store(0, std::memory_order_relaxed);
+            ticks.store(0, std::memory_order_relaxed);
+            kinds.store(0, std::memory_order_relaxed);
+            std::this_thread::yield();
+            if (calls.load(std::memory_order_relaxed) != 0 || ticks.load(std::memory_order_relaxed) != 0 ||
+                kinds.load(std::memory_order_relaxed) != 0) {
+                leaked.store(true, std::memory_order_relaxed);
+            }
+        }
+        stop.store(true, std::memory_order_release);
+        for (auto& w : workers) w.join();
+        CHECK(!leaked.load(), "ProfileWriterGate drain prevents late runner_after writes after inactive state + zero");
+    }
 
     Mapped mapped;
     std::vector<uint8_t> pe(0x400);

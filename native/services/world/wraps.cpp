@@ -96,6 +96,7 @@ struct Stage {
     std::atomic<uint32_t> calls_in{0};             // calls past the gate and not yet returned
     std::atomic<uint32_t> fault_code{0};
     std::atomic<int32_t> index{-1};
+    std::atomic<bool> uses_archetype{false};       // true once this stage calls game_slice_archetype
     // g_mu
     bool remove = false;          // unwrap queued
     uint32_t remove_reason = KILN_WRAP_UNWRAPPED;
@@ -162,6 +163,7 @@ uint64_t g_seq = 0;
 bool g_client_ready = false;         // lifecycle and both client subscriptions succeeded
 bool g_ok = false;                    // the layout wraps need resolved
 bool g_counts_ok = false;             // the job's group counts resolved (per-entity iteration and slots)
+bool g_iter_ok = false;               // iterBegin, iterNext and currentEntityId resolved at init
 std::atomic<uint32_t> g_external{0};  // kiln.types' external runner, as last seen
 uint32_t g_external_pre = 0;          // as the last Pre saw it (g_mu): what the capability row says
 const KilnCapsApi* g_wrap_caps = nullptr;
@@ -178,6 +180,21 @@ std::atomic<uint32_t> g_tick_closed{0};               // pools whose admission a
 constexpr uint32_t kRecordAttempts = 8;   // checked installs tried, kRecordSpacing Pres apart
 constexpr uint32_t kRecordSpacing = 16;
 constexpr size_t kRunnerStackMax = 16;
+struct RunnerSubs {
+    gf::Subscription after;
+    gf::Subscription before;
+};
+// Process-lifetime heap singleton: never calls kiln-core during DLL_PROCESS_DETACH,
+// and stays reachable from a static pointer so LSan reports zero leaks in host tests.
+RunnerSubs& runner_subs() {
+    static auto* s = new RunnerSubs();
+    return *s;
+}
+std::mutex g_record_mu;
+std::atomic<uint32_t> g_archetype_wrap_count{0};
+std::atomic<uint64_t> g_record_gen{0};
+std::atomic<bool> g_record_logged{false};
+thread_local uint64_t t_runner_gen = 0;
 thread_local uintptr_t t_runner_record = 0;
 thread_local uintptr_t t_runner_saved[kRunnerStackMax]{};
 thread_local uintptr_t t_runner_pushed[kRunnerStackMax]{};
@@ -187,6 +204,12 @@ bool g_record_ok = false;                    // the feature, its constants, and 
 std::atomic<uint32_t> g_record_attempts{0}, g_record_wait{0};
 std::atomic<uint64_t> g_arch_record[kWrapPools]{}, g_arch_map[kWrapPools]{}, g_arch_mismatch[kWrapPools]{};
 void on_runner_before(gf::types::programRunner::BeforeEvent& ev) {
+    const uint64_t gen = g_record_gen.load(std::memory_order_acquire);
+    if (t_runner_gen != gen) {
+        t_runner_gen = gen;
+        t_runner_depth = 0;
+        t_runner_record = 0;
+    }
     const uintptr_t slice = reinterpret_cast<uintptr_t>(ev.slice);
     if (t_runner_depth < kRunnerStackMax) {
         t_runner_saved[t_runner_depth] = t_runner_record;
@@ -196,7 +219,10 @@ void on_runner_before(gf::types::programRunner::BeforeEvent& ev) {
     t_runner_record = slice;
 }
 void on_runner_after(gf::types::programRunner::AfterEvent& ev) {
-    if (t_runner_depth == 0) {
+    const uint64_t gen = g_record_gen.load(std::memory_order_acquire);
+    if (t_runner_gen != gen || t_runner_depth == 0) {
+        t_runner_gen = gen;
+        t_runner_depth = 0;
         t_runner_record = 0;
         return;
     }
@@ -256,6 +282,7 @@ struct Frame {
     uint64_t marked;       // write slots marked for `entity` (bit = position in the WRITE group)
     uintptr_t entry;       // the program-table entry the trampoline stands in
     uintptr_t record;      // the engine's slice record the runner link recorded (0: none)
+    Stage* active_stage = nullptr;
 };
 thread_local Frame* t_frame = nullptr;
 
@@ -284,6 +311,8 @@ CallResult call(Slot& s, Stage& st, KilnGameSlice& slice, Frame& f, int32_t stag
     }
     slice.stage = stage;
     f.stage = stage;
+    Stage* const outer_stage = f.active_stage;
+    f.active_stage = &st;
     Frame* const outer_frame = t_frame;
     const bool outer = t_in_slice;
     t_frame = &f;
@@ -296,6 +325,7 @@ CallResult call(Slot& s, Stage& st, KilnGameSlice& slice, Frame& f, int32_t stag
     const uint64_t dt = total > original ? total - original : 0;  // the stage's own time
     t_frame = outer_frame;
     t_in_slice = outer;
+    f.active_stage = outer_stage;
     st.calls_in.fetch_sub(1, std::memory_order_release);
     st.calls.fetch_add(1, std::memory_order_relaxed);
     st.entities.fetch_add(slice.count, std::memory_order_relaxed);
@@ -417,7 +447,11 @@ void dispatch(int pool, int slot, void* raw) {
     const UpdateFn orig = s.orig.load(std::memory_order_acquire);
     const Chain* c = s.chain.load(std::memory_order_seq_cst);
     auto* ctx = static_cast<ProgramCtx*>(raw);
-    const uintptr_t record = g_record_live.load(std::memory_order_relaxed) ? std::exchange(t_runner_record, 0) : 0;
+    const uintptr_t record =
+        (g_record_live.load(std::memory_order_acquire) &&
+         t_runner_gen == g_record_gen.load(std::memory_order_acquire))
+            ? std::exchange(t_runner_record, 0)
+            : 0;
     // The slice's own kind: the pool's world, or (client pool) the prediction storage, which runs the client world's
     // table; a slice runs the stages of its kind only (Chain::kinds), the prediction storage's only when a prediction
     // wrap is on the program (since 0.2.0-dev.29.18).
@@ -499,14 +533,19 @@ void report_client_rows(uint32_t state, uint32_t reason, const char* text) {
 }
 
 void count_states() {
-    uint32_t active = 0, pending = 0;
+    uint32_t active = 0, pending = 0, arch_active = 0;
     for (const auto& [h, st] : g_stages) {
         const uint32_t s = st->state.load();
-        active += s == KILN_WRAP_ACTIVE;
+        const bool is_active = s == KILN_WRAP_ACTIVE;
+        active += is_active;
         pending += s == KILN_WRAP_PENDING;
+        if (is_active && !st->remove && !st->disabled.load(std::memory_order_acquire) &&
+            st->uses_archetype.load(std::memory_order_acquire))
+            ++arch_active;
     }
     g_active.store(active);
     g_pending.store(pending);
+    g_archetype_wrap_count.store(arch_active, std::memory_order_release);
 }
 
 void finish(Stage& st, uint32_t state, uint32_t reason) {
@@ -773,13 +812,21 @@ void retire_stage(Stage& st, uint32_t reason) {
 // the next Pre of their world.
 void KILN_CALL on_owner_retiring(KilnOwner retiring, void*) {
     std::lock_guard lock(g_mu);
+    bool removed_arch = false;
     for (auto& [h, st] : g_stages) {
         if (st->owner != retiring) continue;
         const uint32_t s = st->state.load();
-        if (s == KILN_WRAP_PENDING) finish(*st, KILN_WRAP_REMOVED, KILN_WRAP_OWNER_GONE);
-        else if (s == KILN_WRAP_ACTIVE) retire_stage(*st, KILN_WRAP_OWNER_GONE);
+        if (s == KILN_WRAP_PENDING) {
+            if (st->uses_archetype.load(std::memory_order_acquire)) removed_arch = true;
+            finish(*st, KILN_WRAP_REMOVED, KILN_WRAP_OWNER_GONE);
+        } else if (s == KILN_WRAP_ACTIVE) {
+            if (st->uses_archetype.load(std::memory_order_acquire)) removed_arch = true;
+            retire_stage(*st, KILN_WRAP_OWNER_GONE);
+        }
     }
     count_states();
+    if (removed_arch && g_archetype_wrap_count.load(std::memory_order_acquire) == 0)
+        g_record_wanted.store(false, std::memory_order_release);
 }
 
 // Every stage of a pool back to PENDING (re-applied by name in the next world) or finished; slots restored (the world
@@ -818,6 +865,7 @@ uint32_t KILN_CALL in_program() {
     return in_callback && in_callback() ? 1u : 0u;
 }
 
+void record_teardown(bool force = false);
 void wraps_init() {
     g_client_ready = false;
     g_by_address.clear();
@@ -827,6 +875,8 @@ void wraps_init() {
     g_counts_ok = L.job_tpl_count >= 0 && L.job_read_count >= 0 && L.job_write_count >= 0 && L.job_singletons >= 0 &&
                   L.singletons_count >= 0 && L.job_other_tpl_count >= 0 && L.job_other_count >= 0 &&
                   L.job_events_in_count >= 0 && L.job_events_out_count >= 0;
+    g_iter_ok = gf::world::iterBegin::is_resolved() && gf::world::iterNext::is_resolved() &&
+                gf::world::currentEntityId::is_resolved();
     g_pools[0].kind = KILN_WORLD_SERVER;
     g_pools[1].kind = KILN_WORLD_CLIENT;
     g_ok = L.programs_table >= 0 && L.programs_count >= 0 && L.programs_stride > 0 && L.storage_kind >= 0 &&
@@ -837,7 +887,10 @@ void wraps_init() {
     const auto* hooks = static_cast<const KilnHooksApi*>(g_api->service(kstr(KILN_HOOKS_SERVICE), KILN_HOOKS_VERSION));
     g_record_ok = L.slice_entry >= 0 && L.slice_layout >= 0 && L.slice_first >= 0 && L.slice_end >= 0 &&
                   g_api->feature(kstr("world.slice_record")) && gf::types::programRunner::is_resolved();
-    g_record_live = g_record_wanted = g_record_gaveup = g_record_busy = false;
+    g_archetype_wrap_count.store(0, std::memory_order_release);
+    record_teardown(true);
+    g_record_gaveup = g_record_busy = false;
+    g_record_logged = false;
     g_record_attempts = 0;
     g_record_wait = 0;
     if (!g_record_ok)
@@ -929,50 +982,90 @@ StopDrain world_stop_drain(uint32_t kind, uint32_t wait_ms) {
 // The runner link, once a stage asked for an archetype: tried in a Pre (the checked typed install checks the
 // other threads), kRecordSpacing Pres apart, kRecordAttempts times at most; one Pre thread at a time.
 void record_install() {
-    if (!g_record_ok || !g_record_wanted.load(std::memory_order_relaxed) || g_record_live.load() || g_record_gaveup.load())
+    if (!g_record_ok || !g_record_wanted.load(std::memory_order_acquire) || g_record_live.load(std::memory_order_acquire) ||
+        g_record_gaveup.load(std::memory_order_relaxed))
         return;
     if (g_record_busy.exchange(true)) return;
-    // Server and client Pres can overlap. Serialize the spacing decrement too: two readers of 1 must not
-    // fetch_sub it to UINT_MAX, and a Pre that passed the first test before another installed must recheck.
-    if (g_record_live.load() || g_record_gaveup.load()) { g_record_busy.store(false); return; }
-    if (g_record_wait.load() > 0) {
-        g_record_wait.fetch_sub(1);
-        g_record_busy.store(false);
-        return;
-    }
-    const uint32_t attempt = g_record_attempts.fetch_add(1) + 1;
-    // Priority 1000: outermost in BEFORE (runs before lower-priority links) and outermost-exit in AFTER (LIFO).
-    auto after_sub = gf::types::programRunner::after(g_owner, &on_runner_after, 1000, KILN_GF_SUB_CHECKED, "world/slice-record");
-    KilnResult rc = after_sub.status();
-    if (after_sub) {
-        auto before_sub =
-            gf::types::programRunner::before(g_owner, &on_runner_before, 1000, KILN_GF_SUB_CHECKED, "world/slice-record");
-        rc = before_sub.status();
-        if (before_sub) {
-            after_sub.detach();
-            before_sub.detach();
+    {
+        std::lock_guard lock(g_record_mu);
+        struct BusyGuard {
+            ~BusyGuard() { g_record_busy.store(false, std::memory_order_release); }
+        } busy_guard;
+        // Server and client Pres can overlap. Serialize the spacing decrement too: two readers of 1 must not
+        // fetch_sub it to UINT_MAX, and a Pre that passed the first test before another installed must recheck.
+        if (!g_record_wanted.load(std::memory_order_acquire) || g_record_live.load(std::memory_order_acquire) ||
+            g_record_gaveup.load(std::memory_order_relaxed)) {
+            return;
+        }
+        if (g_record_wait.load() > 0) {
+            g_record_wait.fetch_sub(1);
+            return;
+        }
+        const uint32_t attempt = g_record_attempts.fetch_add(1) + 1;
+        // Bump generation before subscribing so any worker entering on_runner_before sees the new generation.
+        g_record_gen.fetch_add(1, std::memory_order_release);
+        // Priority 1000: outermost in BEFORE (runs before lower-priority links) and outermost-exit in AFTER (LIFO).
+        auto after_sub = gf::types::programRunner::after(g_owner, &on_runner_after, 1000, KILN_GF_SUB_CHECKED, "world/slice-record");
+        KilnResult rc = after_sub.status();
+        gf::Subscription before_sub;
+        if (after_sub) {
+            before_sub =
+                gf::types::programRunner::before(g_owner, &on_runner_before, 1000, KILN_GF_SUB_CHECKED, "world/slice-record");
+            rc = before_sub.status();
+        }
+        if (rc == KILN_OK && after_sub && before_sub) {
+            RunnerSubs& rs = runner_subs();
+            rs.after = std::move(after_sub);
+            rs.before = std::move(before_sub);
+            g_record_attempts.store(0, std::memory_order_relaxed);
+            g_record_wait.store(0, std::memory_order_relaxed);
+            g_record_live.store(true, std::memory_order_release);
+            if (!g_record_logged.exchange(true, std::memory_order_relaxed))
+                KW_I("wraps: WhenArchetype reads each slice's archetype from the engine's slice record (a scoped checked link on "
+                     "types/ProgramRunner, attempt %u); only server slices retain the entity-map fallback", attempt);
+        } else {
+            before_sub.reset();
+            after_sub.reset();
+            if (attempt >= kRecordAttempts) {
+                g_record_gaveup.store(true);
+                KW_W("wraps: the slice-record link on types/ProgramRunner was refused %u times (last %d); "
+                     "WhenArchetype keeps the server entity-map fallback (narrowed, not proven); client filters are unavailable", attempt, rc);
+            } else {
+                g_record_wait.store(kRecordSpacing);
+                KW_I("wraps: the slice-record link on types/ProgramRunner was refused (%d); tried again "
+                     "in %u Pres", rc, kRecordSpacing);
+            }
         }
     }
-    if (rc == KILN_OK) {
-        g_record_live.store(true);
-        KW_I("wraps: WhenArchetype reads each slice's archetype from the engine's slice record (a scoped checked link on "
-             "types/ProgramRunner, attempt %u); only server slices retain the entity-map fallback", attempt);
-    } else if (attempt >= kRecordAttempts) {
-        g_record_gaveup.store(true);
-        KW_W("wraps: the slice-record link on types/ProgramRunner was refused %u times (last %d); "
-             "WhenArchetype keeps the server entity-map fallback (narrowed, not proven); client filters are unavailable", attempt, rc);
-    } else {
-        g_record_wait.store(kRecordSpacing);
-        KW_I("wraps: the slice-record link on types/ProgramRunner was refused (%d); tried again "
-             "in %u Pres", rc, kRecordSpacing);
+}
+
+void record_teardown(bool force) {
+    std::lock_guard lock(g_record_mu);
+    if (!force && g_archetype_wrap_count.load(std::memory_order_acquire) != 0) return;
+    g_record_live.store(false, std::memory_order_release);
+    g_record_wanted.store(false, std::memory_order_release);
+    g_record_attempts.store(0, std::memory_order_relaxed);
+    g_record_wait.store(0, std::memory_order_relaxed);
+    RunnerSubs& rs = runner_subs();
+    // Reset before BEFORE after so an in-flight call's after still pairs cleanly.
+    rs.before.reset();
+    rs.after.reset();
+    g_record_gen.fetch_add(1, std::memory_order_release);
+}
+
+void record_sync() {
+    if (g_record_live.load(std::memory_order_acquire)) {
+        if (g_archetype_wrap_count.load(std::memory_order_acquire) == 0) record_teardown();
+        return;
     }
-    g_record_busy.store(false);
+    if (g_archetype_wrap_count.load(std::memory_order_acquire) > 0)
+        g_record_wanted.store(true, std::memory_order_relaxed);
+    record_install();
 }
 
 void wraps_pre(uint32_t kind, uintptr_t) {
     const int pool = wrap_pool(kind);
     if (pool < 0 || !g_ok || g_pools[pool].stopping.load()) return;
-    record_install();
     const uint32_t ext = external_runner();
     // Revoked owners (at most once a second): probed outside g_mu (post() is the core's), retired under it.
     std::vector<KilnOwner> owners, revoked;
@@ -1006,10 +1099,13 @@ void wraps_pre(uint32_t kind, uintptr_t) {
         KW_I("wraps: native SET is not loaded after all; new wraps are taken again (removed ones are not restored)");
         row = {true, KILN_CAP_AVAILABLE, KILN_CAP_REASON_NONE, "Before, After and Replace on the game's programs"};
     }
+    bool removed_arch = false;
     for (KilnOwner o : revoked)
         for (auto& [h, st] : g_stages)
-            if (st->owner == o && (st->state.load() == KILN_WRAP_PENDING || st->state.load() == KILN_WRAP_ACTIVE))
+            if (st->owner == o && (st->state.load() == KILN_WRAP_PENDING || st->state.load() == KILN_WRAP_ACTIVE)) {
+                if (st->uses_archetype.load(std::memory_order_acquire)) removed_arch = true;
                 retire_stage(*st, KILN_WRAP_OWNER_GONE);
+            }
     std::vector<const std::string*> touched;
     auto touch = [&](const std::string* n) {
         if (std::find(touched.begin(), touched.end(), n) == touched.end()) touched.push_back(n);
@@ -1024,15 +1120,20 @@ void wraps_pre(uint32_t kind, uintptr_t) {
         if (ext && !st->remove) retire_stage(*st, KILN_WRAP_NATIVE_SET);
         if (state == KILN_WRAP_PENDING) {
             if (st->remove) {
+                if (st->uses_archetype.load(std::memory_order_acquire)) removed_arch = true;
                 finish(*st, KILN_WRAP_REMOVED, st->remove_reason);
                 continue;
             }
             ProgramRef ref;
             if (!game_program_lookup(kind, *st->program, &ref)) {
-                if (game_programs_has_directory(kind)) refuse(*st, KILN_WRAP_NO_PROGRAM, "no such program in this world");
+                if (game_programs_has_directory(kind)) {
+                    if (st->uses_archetype.load(std::memory_order_acquire)) removed_arch = true;
+                    refuse(*st, KILN_WRAP_NO_PROGRAM, "no such program in this world");
+                }
                 continue;  // no directory yet: it waits for the world
             }
             if (ref.no_update) {
+                if (st->uses_archetype.load(std::memory_order_acquire)) removed_arch = true;
                 refuse(*st, KILN_WRAP_NO_UPDATE, "the program has no update in this world");
                 continue;
             }
@@ -1041,9 +1142,11 @@ void wraps_pre(uint32_t kind, uintptr_t) {
             st->stop[0] = 0;
             touch(st->program);
         } else if (st->remove) {
+            if (st->uses_archetype.load(std::memory_order_acquire)) removed_arch = true;
             touch(st->program);
             finish(*st, KILN_WRAP_REMOVED, st->remove_reason);  // out of the chain settle() publishes below
         } else if (st->disabled.load() && !st->logged) {
+            if (st->uses_archetype.load(std::memory_order_acquire)) removed_arch = true;
             log_disabled(*st);
             touch(st->program);
         }
@@ -1065,7 +1168,10 @@ void wraps_pre(uint32_t kind, uintptr_t) {
     }
     trim_finished();
     count_states();
+    if (removed_arch && g_archetype_wrap_count.load(std::memory_order_acquire) == 0)
+        g_record_wanted.store(false, std::memory_order_release);
     }
+    record_sync();
     if (row.set) {  // g_mu released: drain_row asks kiln.caps
         const bool on = row.state == KILN_CAP_AVAILABLE;
         const std::string server = on ? wraps_text(row.text, KILN_WORLD_SERVER) : row.text;
@@ -1131,12 +1237,23 @@ void wraps_world_event(const KilnWorldEvent* event) {
                               first, remaining, static_cast<long long>(waited),
                               drain.engine ? "drained by the engine" : "bounded wait only");
         drop_pool(pool, true); // retired chains retain their views until their last in-flight call exits, even on timeout
+        const bool teardown_runner =
+            g_archetype_wrap_count.load(std::memory_order_acquire) == 0 &&
+            (g_record_live.load(std::memory_order_acquire) || g_record_wanted.load(std::memory_order_acquire));
+        lock.unlock();
+        if (teardown_runner) record_teardown();
     } else if (event->event == KILN_WORLD_STARTED) {
+        bool teardown_runner = false;
         if (live_slots) {
             KW_W("world %u: a new world without a stop of the last; its trampolines are kept, the wraps re-applied", event->kind);
             drop_pool(pool, false);
+            teardown_runner =
+                g_archetype_wrap_count.load(std::memory_order_acquire) == 0 &&
+                (g_record_live.load(std::memory_order_acquire) || g_record_wanted.load(std::memory_order_acquire));
         }
         g_pools[pool].stopping.store(false, std::memory_order_seq_cst);
+        lock.unlock();
+        if (teardown_runner) record_teardown();
     }
 }
 
@@ -1265,12 +1382,18 @@ KilnResult KILN_CALL game_program_unwrap(KilnHandle h) {
     if (it == g_stages.end()) return KILN_ERR_NOT_FOUND;
     Stage& st = *it->second;
     const uint32_t s = st.state.load();
+    bool removed_arch = false;
     if (s == KILN_WRAP_PENDING) {
+        removed_arch = st.uses_archetype.load(std::memory_order_acquire);
         finish(st, KILN_WRAP_REMOVED, KILN_WRAP_UNWRAPPED);
         count_states();
     } else if (s == KILN_WRAP_ACTIVE) {
+        removed_arch = st.uses_archetype.load(std::memory_order_acquire);
         retire_stage(st, KILN_WRAP_UNWRAPPED);  // no call starts from here on
+        count_states();
     }
+    if (removed_arch && g_archetype_wrap_count.load(std::memory_order_acquire) == 0)
+        g_record_wanted.store(false, std::memory_order_release);
     return KILN_OK;
 }
 
@@ -1320,12 +1443,18 @@ KilnResult KILN_CALL game_wraps_release(KilnOwner owner, uint32_t* out_pending) 
     if (t_in_slice) return KILN_ERR_WRONG_THREAD;
     std::lock_guard lock(g_mu);
     std::vector<Stage*> mine;
+    bool removed_arch = false;
     for (auto& [h, up] : g_stages) {
         Stage& st = *up;
         if (st.owner != owner) continue;
         const uint32_t s = st.state.load();
-        if (s == KILN_WRAP_PENDING) finish(st, KILN_WRAP_REMOVED, KILN_WRAP_UNWRAPPED);
-        else if (s == KILN_WRAP_ACTIVE) retire_stage(st, KILN_WRAP_UNWRAPPED);
+        if (s == KILN_WRAP_PENDING) {
+            if (st.uses_archetype.load(std::memory_order_acquire)) removed_arch = true;
+            finish(st, KILN_WRAP_REMOVED, KILN_WRAP_UNWRAPPED);
+        } else if (s == KILN_WRAP_ACTIVE) {
+            if (st.uses_archetype.load(std::memory_order_acquire)) removed_arch = true;
+            retire_stage(st, KILN_WRAP_UNWRAPPED);
+        }
         mine.push_back(&st);
     }
     // After every `gone` is set: a call past a gate before that is still counted in calls_in, any later one is not
@@ -1336,6 +1465,8 @@ KilnResult KILN_CALL game_wraps_release(KilnOwner owner, uint32_t* out_pending) 
     uint32_t pending = 0;
     for (bool r : running) pending += r;
     count_states();
+    if (removed_arch && g_archetype_wrap_count.load(std::memory_order_acquire) == 0)
+        g_record_wanted.store(false, std::memory_order_release);
     if (out_pending) *out_pending = pending;
     return KILN_OK;
 }
@@ -1442,17 +1573,16 @@ KilnResult KILN_CALL game_slice_iterate(KilnGameSlice* slice, KilnSliceEntityFn 
     if (!f) return KILN_ERR_WRONG_THREAD;
     if (!each) return KILN_ERR_INVALID_ARGUMENT;
     if (f->iter) return KILN_ERR_WRONG_THREAD;  // already inside an iteration of this slice
-    if (!g_counts_ok || !gf::world::iterBegin::is_resolved() || !gf::world::iterNext::is_resolved() ||
-        !gf::world::currentEntityId::is_resolved())
-        return KILN_ERR_UNAVAILABLE;
+    if (!g_counts_ok || !g_iter_ok) return KILN_ERR_UNAVAILABLE;
     const uint32_t size = job_counts(f->ctx->job).iter_size();
     if (size > kMaxIter) return KILN_ERR_BUFFER_TOO_SMALL;
     alignas(16) uint64_t it[kMaxIter / 8 + 2];
     const uint32_t saved = f->ctx->index;
     f->ctx->index = 0;
-    if (!gf::world::iterBegin::call(g_owner, f->ctx, it, size).ok()) {
+    const auto begin = gf::world::iterBegin::call(g_owner, f->ctx, it, size);
+    if (!begin.ok()) {
         f->ctx->index = saved;
-        return KILN_ERR_INTERNAL;
+        return begin.status == KILN_GF_ERR_FAULTED ? KILN_ERR_INTERNAL : KILN_ERR_UNAVAILABLE;
     }
     f->iter = it;
     for (uint32_t row = 0;; ++row) {
@@ -1493,16 +1623,15 @@ KilnResult KILN_CALL game_slice_mark(KilnGameSlice* slice, const uint64_t* iter,
     const int32_t slot = view_slot(*f, list, i, &v);
     if (slot < 0) return KILN_ERR_INVALID_ARGUMENT;
     const uint64_t* rec = iter + slot;
-    if (!F.write || !gf::world::markWritten::is_resolved() || !rec[5]) return KILN_ERR_UNAVAILABLE;
+    if (!F.write || !rec[5]) return KILN_ERR_UNAVAILABLE;
     const uint32_t bit = (static_cast<uint32_t>(slot) - (1 + v->layout.T + v->layout.R)) / 6;
-    if (bit < 64) {
-        if (f->marked >> bit & 1) return KILN_OK;  // once per entity and component
-        f->marked |= uint64_t{1} << bit;
-    }
+    if (bit < 64 && (f->marked >> bit & 1)) return KILN_OK;  // once per entity and component
     if (!rec[0]) return KILN_ERR_INVALID_ARGUMENT;  // an optional component the entity lacks
-    (void)gf::world::markWritten::call(g_owner, reinterpret_cast<void*>(rec[5]), reinterpret_cast<void*>(rec[1]),
-                                       reinterpret_cast<void*>(rec[2]), reinterpret_cast<void*>(rec[3]),
-                                       static_cast<uint16_t>(rec[4]), static_cast<uint8_t>(rec[4] >> 16));
+    const auto res = gf::world::markWritten::call(g_owner, reinterpret_cast<void*>(rec[5]), reinterpret_cast<void*>(rec[1]),
+                                                  reinterpret_cast<void*>(rec[2]), reinterpret_cast<void*>(rec[3]),
+                                                  static_cast<uint16_t>(rec[4]), static_cast<uint8_t>(rec[4] >> 16));
+    if (!res.ok() && res.status != KILN_GF_ERR_FAULTED) return KILN_ERR_UNAVAILABLE;
+    if (bit < 64) f->marked |= uint64_t{1} << bit;
     return KILN_OK;
 }
 
@@ -1513,6 +1642,8 @@ KilnResult KILN_CALL game_slice_archetype(KilnGameSlice* slice, uintptr_t* out_l
     if (!out_layout) return KILN_ERR_INVALID_ARGUMENT;
     const int pool = stage_pool(slice->world_kind);  // a prediction slice counts with the client pool's
     if (pool < 0) return KILN_ERR_INVALID_ARGUMENT;
+    if (f->active_stage && !f->active_stage->uses_archetype.load(std::memory_order_relaxed))
+        f->active_stage->uses_archetype.store(true, std::memory_order_release);
     // Client network/replication mutation is not excluded by the map's count/id checks. Only the server's
     // quiescent-step fallback is retained; a client without a current runner capture skips or refuses the filter.
     const bool map_ok = slice->world_kind == KILN_WORLD_SERVER &&
@@ -1535,7 +1666,8 @@ KilnResult KILN_CALL game_slice_archetype(KilnGameSlice* slice, uintptr_t* out_l
         }
         g_arch_mismatch[pool].fetch_add(1, std::memory_order_relaxed);
     } else if (g_record_ok && !g_record_live.load(std::memory_order_relaxed)) {
-        g_record_wanted.store(true, std::memory_order_relaxed);  // the next Pre installs the runner link
+        if (!f->active_stage || !f->active_stage->gone.load(std::memory_order_acquire))
+            g_record_wanted.store(true, std::memory_order_release);  // the next Pre installs the runner link
     }
     // The link is coming (or was refused): without a readable map, a slice is left to the game until it is there.
     if (!map_ok) return g_record_gaveup.load() ? KILN_ERR_UNAVAILABLE : KILN_WORLD_ERR_CHANGED;
@@ -1605,7 +1737,6 @@ KilnResult KILN_CALL game_slice_attr_changed(KilnGameSlice* slice, const uint64_
     if (list != L_WRITE && list != L_WRITE_OPT) return KILN_ERR_INVALID_ARGUMENT;
     const auto valid = game_slice_attr_validate(slice, iter, list, i);
     if (valid != KILN_OK) return valid;
-    if (!gf::items::attrChanged::is_resolved()) return KILN_ERR_UNAVAILABLE;
     const View* v = nullptr;
     const int32_t slot = view_slot(*f, list, i, &v);
     if (slot < 0) return KILN_ERR_INVALID_ARGUMENT;
@@ -1620,7 +1751,9 @@ KilnResult KILN_CALL game_slice_attr_changed(KilnGameSlice* slice, const uint64_
     }
     uint8_t flags = 0;
     if (!registry || !seh_copy(&flags, component + 6, 1) || !(flags & 1)) return KILN_ERR_INVALID_ARGUMENT;
-    return gf::items::attrChanged::call(g_owner, component, registry).ok() ? KILN_OK : KILN_ERR_INTERNAL;
+    const auto res = gf::items::attrChanged::call(g_owner, component, registry);
+    if (res.ok()) return KILN_OK;
+    return res.status == KILN_GF_ERR_FAULTED ? KILN_ERR_INTERNAL : KILN_ERR_UNAVAILABLE;
 }
 
 // ---- platform ----

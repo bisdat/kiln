@@ -2248,6 +2248,147 @@ void per_entity() {
     g_wdesc[0].tpl = g_wdesc[0].read_opt = g_wdesc[0].write = g_wdesc[4].other_write_unser = g_wdesc[4].all_write = NameListE{};
 }
 
+void archetype_runner_subs_lifecycle() {
+    auto runner_sub_count = []() -> uint32_t {
+        KilnGameFuncInfo fi{};
+        fi.size = sizeof fi;
+        return g_gf && g_gf->info(kiln::gate::functions::types::programRunner::kStableId, &fi) == KILN_OK
+                   ? fi.subscriber_count
+                   : 999u;
+    };
+    check(!g_record_live.load() && runner_sub_count() == 0,
+          "slice record lifecycle: after all archetype wraps are removed, types.programRunner returns to 0 subscribers");
+
+    static uintptr_t s_seen_layout = 0;
+    KilnWrapStageFn st_arch = [](KilnGameSlice* s, void*) {
+        uintptr_t lay = 0;
+        if (game_slice_archetype(s, &lay) == KILN_OK) s_seen_layout = lay;
+    };
+    alignas(16) static uint8_t storage[0x200]{};
+    storage[8] = KILN_WORLD_SERVER;
+    uint8_t* st = storage;
+    Job j(2);
+    std::memcpy(j.bytes, &st, 8);
+
+    const KilnHandle a = wrap(91, "fuel_setup", KILN_WRAP_BEFORE, 0, st_arch, nullptr);
+    wpre();
+    run_slice(wentry(0), j);
+    wpre();
+    check(g_record_live.load() && runner_sub_count() == 2,
+          "slice record lifecycle: first archetype wrap arms before+after on types.programRunner (2 subscribers)");
+
+    const KilnHandle b = wrap(92, "fuel_setup", KILN_WRAP_AFTER, 0, st_arch, nullptr);
+    wpre();
+    run_slice(wentry(0), j);
+    wpre();
+    check(g_record_live.load() && runner_sub_count() == 2,
+          "slice record lifecycle: second archetype wrap keeps single before+after pair (2 subscribers)");
+
+    game_program_unwrap(a);
+    wpre();
+    check(g_record_live.load() && runner_sub_count() == 2,
+          "slice record lifecycle: removing first archetype wrap keeps subscriptions armed while second remains");
+
+    game_program_unwrap(b);
+    wpre();
+    check(!g_record_live.load() && runner_sub_count() == 0,
+          "slice record lifecycle: removing last archetype wrap returns types.programRunner to 0 subscribers");
+
+    // Re-arming after returning to 0 works cleanly and captures the slice record again.
+    const KilnHandle c = wrap(93, "fuel_setup", KILN_WRAP_BEFORE, 0, st_arch, nullptr);
+    wpre();
+    run_slice(wentry(0), j);
+    wpre();
+    check(g_record_live.load() && runner_sub_count() == 2,
+          "slice record lifecycle: re-adding an archetype wrap re-arms types.programRunner (2 subscribers)");
+
+    alignas(16) static uint64_t rec_layout[2] = {1ull << 7, 0};
+    alignas(16) static uint8_t srec[0x38]{};
+    const auto entry0 = wentry(0);
+    const auto lp = reinterpret_cast<uintptr_t>(rec_layout);
+    const uint32_t first = 0, end = 2;
+    std::memcpy(srec + 0x10, &entry0, 8);
+    std::memcpy(srec + 0x18, &lp, 8);
+    std::memcpy(srec + 0x28, &first, 4);
+    std::memcpy(srec + 0x2C, &end, 4);
+    s_seen_layout = 0;
+    auto runner_fake = kiln::gate::functions::types::programRunner::set_fake(
+        [](void*, void*, uint64_t, uint64_t) {
+            if (g_runner_body) (*g_runner_body)();
+        });
+    const std::function<void()> body = [&] { run_slice(wentry(0), j); };
+    const auto outer = g_runner_body;
+    g_runner_body = &body;
+    (void)kiln::gate::functions::types::programRunner::invoke_for_test(nullptr, srec, 0, 0);
+    g_runner_body = outer;
+    check(s_seen_layout == lp, "slice record lifecycle: re-armed subscriptions deliver slice record layout");
+
+    const uint64_t gen_live = g_record_gen.load();
+    game_program_unwrap(c);
+    wpre();
+    check(!g_record_live.load() && runner_sub_count() == 0 && g_record_gen.load() > gen_live,
+          "slice record lifecycle: unwrapping re-armed wrap tears down subs and bumps g_record_gen");
+
+    // Leaked g_record_wanted = true when g_record_live == false:
+    // 1. Unwrap ACTIVE archetype wrap before next Pre: clears g_archetype_wrap_count and g_record_wanted immediately.
+    const KilnHandle d1 = wrap(94, "fuel_setup", KILN_WRAP_BEFORE, 0, st_arch, nullptr);
+    wpre();
+    run_slice(wentry(0), j);
+    check(!g_record_live.load() && g_record_wanted.load(),
+          "slice record lifecycle: first archetype slice requests runner link before next Pre");
+    game_program_unwrap(d1);
+    check(!g_record_wanted.load() && g_archetype_wrap_count.load() == 0,
+          "slice record lifecycle: unwrapping last ACTIVE archetype wrap clears g_record_wanted while !g_record_live");
+    wpre();
+    check(!g_record_live.load() && runner_sub_count() == 0,
+          "slice record lifecycle: Pre after unwrapping last archetype wrap does not arm runner subs");
+
+    // 2. World stop while g_record_wanted == true && !g_record_live clears g_record_wanted; unwrapping while PENDING keeps it clear.
+    const KilnHandle d2 = wrap(95, "fuel_setup", KILN_WRAP_BEFORE, 0, st_arch, nullptr);
+    wpre();
+    run_slice(wentry(0), j);
+    check(!g_record_live.load() && g_record_wanted.load(),
+          "slice record lifecycle: archetype slice before world stop sets g_record_wanted");
+    world_event(KILN_WORLD_STOPPING, KILN_WORLD_SERVER);
+    check(!g_record_wanted.load() && !g_record_live.load() && g_archetype_wrap_count.load() == 0,
+          "slice record lifecycle: world stop clears g_record_wanted even while !g_record_live");
+    g_record_wanted.store(true, std::memory_order_release);
+    game_program_unwrap(d2);
+    check(!g_record_wanted.load(),
+          "slice record lifecycle: unwrapping last PENDING archetype wrap clears g_record_wanted");
+    world_event(KILN_WORLD_STARTED, KILN_WORLD_SERVER);
+    wpre();
+    check(!g_record_live.load() && runner_sub_count() == 0,
+          "slice record lifecycle: next world Pre does not leak runner subs after stop+unwrap");
+
+    // 3. Owner retiring while !g_record_live && g_record_wanted clears g_record_wanted.
+    const KilnHandle d3 = wrap(96, "fuel_setup", KILN_WRAP_BEFORE, 0, st_arch, nullptr);
+    wpre();
+    run_slice(wentry(0), j);
+    check(d3 != 0 && !g_record_live.load() && g_record_wanted.load(),
+          "slice record lifecycle: archetype slice before owner retire sets g_record_wanted");
+    on_owner_retiring(96, nullptr);
+    check(!g_record_wanted.load() && g_archetype_wrap_count.load() == 0,
+          "slice record lifecycle: on_owner_retiring clears g_record_wanted while !g_record_live");
+    wpre();
+    check(!g_record_live.load() && runner_sub_count() == 0,
+          "slice record lifecycle: Pre after owner retire does not arm runner subs");
+
+    // 4. game_wraps_release while !g_record_live && g_record_wanted clears g_record_wanted.
+    const KilnHandle d4 = wrap(97, "fuel_setup", KILN_WRAP_BEFORE, 0, st_arch, nullptr);
+    wpre();
+    run_slice(wentry(0), j);
+    check(d4 != 0 && !g_record_live.load() && g_record_wanted.load(),
+          "slice record lifecycle: archetype slice before release sets g_record_wanted");
+    uint32_t rel_pending = 0;
+    game_wraps_release(97, &rel_pending);
+    check(!g_record_wanted.load() && g_archetype_wrap_count.load() == 0,
+          "slice record lifecycle: game_wraps_release clears g_record_wanted while !g_record_live");
+    wpre();
+    check(!g_record_live.load() && runner_sub_count() == 0,
+          "slice record lifecycle: Pre after release does not arm runner subs");
+}
+
 // Since 0.2.0-dev.32.3 (Living Legends #52; docs/re/world.md "other_write_unser, all_read and all_write"): the game's
 // iteration builder (server 0x628e70, client 0x98cfe0) appends a program's other_read, then its other_write, then its
 // other_write_unser types, each by type index, to the job's "other" array (the O group, one qword each); all_read and
@@ -2752,6 +2893,11 @@ void foreign_views() {
     g_attr_fake_fn = +[](void*, void*) { ++g_attr_calls; };
     check(attribute && foreign_attr_changed(&l, iter, attribute) == KILN_OK && g_attr_calls == attr_calls + 1,
           "foreign: formulas accept the last declared attribute write on this thread");
+    check(attribute_view->attr_changed_ok.ok.load(), "foreign: attr_changed_ok latch sets on resolved call");
+    g_attr_fake_fn = nullptr;
+    check(foreign_attr_changed(&l, iter, attribute) == KILN_ERR_UNAVAILABLE && !attribute_view->attr_changed_ok.ok.load(),
+          "foreign: non-fault attrChanged failure clears attr_changed_ok latch so resolution is re-checked");
+    g_attr_fake_fn = +[](void*, void*) { ++g_attr_calls; };
     check(foreign_attr_changed(&l, iter, job_storage) == KILN_ERR_INVALID_ARGUMENT && g_attr_calls == attr_calls + 1,
           "foreign: formulas refuse a pointer not returned by the last write");
     NameRef non_attr[] = {{"CurrentTransform", 16}};
@@ -3280,6 +3426,7 @@ int main(int argc, char** argv) {
     retirement_under_load();
     record_link_refused();
     per_entity();
+    archetype_runner_subs_lifecycle();
     unserialized_and_whole_world_lists();
     brain_gate_on_enemy01();
     foreign_views();

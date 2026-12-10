@@ -1257,7 +1257,6 @@ KilnResult iter_begin(KilnProgramCtx* c, uint64_t* iter, uint32_t size) {
     // The engine ignores the size: the buffer must hold the whole iterator.
     if (t_prog && size < t_prog->iter_size) return KILN_ERR_BUFFER_TOO_SMALL;
     if (ctx != t_context) return KILN_ERR_INVALID_ARGUMENT;
-    if (!gf::world::iterBegin::is_resolved()) return KILN_ERR_UNAVAILABLE;
     const auto res = gf::world::iterBegin::call(g_owner, ctx, iter, size);
     if (!res.ok()) return res.status == KILN_GF_ERR_FAULTED ? KILN_ERR_INTERNAL : KILN_ERR_UNAVAILABLE;
     t_iterator = iter;
@@ -1267,14 +1266,14 @@ KilnResult iter_begin(KilnProgramCtx* c, uint64_t* iter, uint32_t size) {
 bool iter_next(KilnProgramCtx* c, uint64_t* iter, uint32_t size) {
     auto* ctx = reinterpret_cast<ProgramCtx*>(c);
     if (!ctx || ctx != t_context || !t_in_program || !t_prog || iter != t_iterator ||
-        !iter || size < t_prog->iter_size || !gf::world::iterNext::is_resolved() || call_gone()) return false;
+        !iter || size < t_prog->iter_size || call_gone()) return false;
     const auto res = gf::world::iterNext::call(g_owner, ctx, iter, size);
     return res.ok() && res.value;
 }
 
 KilnEntity current_entity(KilnProgramCtx* c) {
     auto* ctx = reinterpret_cast<ProgramCtx*>(c);
-    if (!ctx || ctx != t_context || !t_in_program || !gf::world::currentEntityId::is_resolved() || call_gone()) return 0;
+    if (!ctx || ctx != t_context || !t_in_program || call_gone()) return 0;
     uint32_t e = 0;
     unsigned long code = 0;
     return guarded_entity(ctx, &e, &code) ? e : 0;
@@ -1334,23 +1333,24 @@ void mark_written(KilnProgramCtx* c, const uint64_t* w) {
     // program writes is saved or sent. A no-op there.
     if (t_side_kind != 0) return;
     if (!c || reinterpret_cast<ProgramCtx*>(c) != t_context || !w || !t_in_program || !t_prog ||
-        !t_iterator || !F.write || !gf::world::markWritten::is_resolved()) return;
+        !t_iterator || !F.write) return;
     bool declared = false;
     for (int id : {L_WRITE, L_WRITE_OPT})
         for (int32_t slot : t_prog->lists[id].slot)
             if (slot >= 0 && w == t_iterator + slot) { declared = true; break; }
     if (!declared || !w[5]) return;
-    program_slot_write();
-    (void)gf::world::markWritten::call(g_owner, reinterpret_cast<void*>(w[5]), reinterpret_cast<void*>(w[1]),
-                                       reinterpret_cast<void*>(w[2]), reinterpret_cast<void*>(w[3]),
-                                       static_cast<uint16_t>(w[4]), static_cast<uint8_t>(w[4] >> 16));
+    if (gf::world::markWritten::call(g_owner, reinterpret_cast<void*>(w[5]), reinterpret_cast<void*>(w[1]),
+                                     reinterpret_cast<void*>(w[2]), reinterpret_cast<void*>(w[3]),
+                                     static_cast<uint16_t>(w[4]), static_cast<uint8_t>(w[4] >> 16))
+            .ok())
+        program_slot_write();
 }
 
 const void* read_other(KilnProgramCtx* c, uint64_t accessor, KilnEntity entity, uint32_t* out_size) {
     if (out_size) *out_size = 0;
     auto* ctx = reinterpret_cast<ProgramCtx*>(c);
     if (!ctx || ctx != t_context || !t_in_program || !t_prog || !t_iterator || !F.read_other ||
-        !gf::world::readOther::is_resolved() || L.job_storage < 0 || !accessor || !entity || call_gone()) return nullptr;
+        L.job_storage < 0 || !accessor || !entity || call_gone()) return nullptr;
     bool declared = false;
     for (int32_t slot : t_prog->lists[L_OREAD].slot)
         if (slot >= 0 && t_iterator[slot] == accessor) { declared = true; break; }
@@ -1570,29 +1570,32 @@ KilnResult KILN_CALL program_emit(KilnProgramCtx* c, KilnStr name, const void* d
     if (slot < 0) return KILN_ERR_INVALID_ARGUMENT;
     const auto* types = program_types();
     KilnTypeInfo info{};
-    if (!event_info(types, name, info) || !gf::gameplay::emitEvent::is_resolved() ||
-        !gf::gameplay::jobEventBuffer::is_resolved() || !gf::gameplay::jobProgramId::is_resolved())
-        return KILN_ERR_UNAVAILABLE;
+    if (!event_info(types, name, info)) return KILN_ERR_UNAVAILABLE;
     if (size != info.type_size) return KILN_ERR_INVALID_ARGUMENT;
-    uint8_t copy[256];
+    alignas(8) uint8_t copy[256];
     if (!seh_copy(copy,data,size)) return KILN_ERR_INVALID_ARGUMENT;
     bool stamp = false;
     for (unsigned depth = 0; depth < 16; ++depth) {
         if (sv(info.name) == "GameEvent") { stamp = true; break; }
         if (!info.inner || types->type_info(info.inner,&info) != KILN_OK) break;
     }
-    if (stamp && (!gf::gameplay::programTime::is_resolved() || size < 8)) return KILN_ERR_UNAVAILABLE;
+    if (stamp && size < 8) return KILN_ERR_UNAVAILABLE;
     auto* ctx = reinterpret_cast<ProgramCtx*>(c);
+    // Stamp into the local copy before EmitEvent allocates in the event buffer so an unavailable
+    // programTime fails cleanly without leaving an unstamped record.
+    if (stamp) {
+        const auto pt = gf::gameplay::programTime::call(g_owner, ctx, copy);
+        if (!pt.ok()) return pt.status == KILN_GF_ERR_FAULTED ? KILN_ERR_INTERNAL : KILN_ERR_UNAVAILABLE;
+    }
     const auto buf = gf::gameplay::jobEventBuffer::call(g_owner, ctx->job);
-    if (!buf.ok()) return KILN_ERR_INTERNAL;
+    if (!buf.ok()) return buf.status == KILN_GF_ERR_FAULTED ? KILN_ERR_INTERNAL : KILN_ERR_UNAVAILABLE;
     if (!buf.value) return KILN_ERR_BUFFER_TOO_SMALL;
     const auto pid = gf::gameplay::jobProgramId::call(g_owner, ctx->job);
-    if (!pid.ok()) return KILN_ERR_INTERNAL;
+    if (!pid.ok()) return pid.status == KILN_GF_ERR_FAULTED ? KILN_ERR_INTERNAL : KILN_ERR_UNAVAILABLE;
     const auto out = gf::gameplay::emitEvent::call(g_owner, buf.value, component_hash(sv(name)), size, pid.value);
-    if (!out.ok()) return KILN_ERR_INTERNAL;
+    if (!out.ok()) return out.status == KILN_GF_ERR_FAULTED ? KILN_ERR_INTERNAL : KILN_ERR_UNAVAILABLE;
     if (!out.value) return KILN_ERR_BUFFER_TOO_SMALL;
     if (!seh_copy(out.value, copy, size)) return KILN_ERR_INTERNAL;
-    if (stamp && !gf::gameplay::programTime::call(g_owner, ctx, out.value).ok()) return KILN_ERR_INTERNAL;
     return KILN_OK;
 }
 

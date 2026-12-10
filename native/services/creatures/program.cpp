@@ -82,7 +82,7 @@ bool emit(KilnProgramCtx* ctx, const uint64_t* iter, int which, uint8_t** out) {
     if (!res.ok() || !res.value) return false;
     auto* e = static_cast<uint8_t*>(res.value);
     int64_t now = 0;
-    if (gf::gameplay::programTime::is_resolved()) (void)gf::gameplay::programTime::call(g_owner, ctx, &now);
+    (void)gf::gameplay::programTime::call(g_owner, ctx, &now);
     std::memcpy(e, &now, 8);  // GameEvent.timeStamp
     *out = e;
     return true;

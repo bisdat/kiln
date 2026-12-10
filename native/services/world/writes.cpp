@@ -140,11 +140,14 @@ struct EngineStore final : WriteStore {
     bool formulas(uint8_t* component, const WriteType&) override {
         // The game checks the block's "has values" flag before it uses an attribute (actor_interaction).
         void* registry = g_registry_slot >= 0 ? reinterpret_cast<void*>(iter[g_registry_slot]) : nullptr;
-        if (!gf::items::attrChanged::is_resolved() || !registry || !(component[6] & 1)) return true;
+        if (!registry || !(component[6] & 1)) return true;
         const auto res = gf::items::attrChanged::call(g_owner, component, registry);
         if (!res.ok()) {
-            broken("the game's attribute formulas (AttrChanged) faulted", static_cast<unsigned long>(res.status));
-            return false;
+            if (res.status == KILN_GF_ERR_FAULTED) {
+                broken("the game's attribute formulas (AttrChanged) faulted", static_cast<unsigned long>(res.status));
+                return false;
+            }
+            return true;
         }
         return true;
     }

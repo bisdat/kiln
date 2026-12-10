@@ -239,7 +239,6 @@ int64_t g_ctx_arsenal = -1;
 thread_local bool t_bypass_select = false;
 
 inline uint32_t current_target_of(uint8_t* ctx) {
-    if (!gf::creatures::currentTarget::is_resolved()) return 0;
     const auto res = gf::creatures::currentTarget::call(g_owner, ctx);
     return res.ok() ? res.value : 0;
 }
@@ -572,9 +571,8 @@ void run_attack(uint8_t* ctx, const uint8_t guid[16]) {
             break;
         }
     }
-    if (index < 0 || !g_attack_hooks.load(std::memory_order_acquire) || !gf::creatures::selectAttack::is_resolved() ||
-        !gf::creatures::beginAttack::is_resolved())
-        return;  // attack hooks absent or idle
+    if (index < 0 || !g_attack_hooks.load(std::memory_order_acquire))
+        return;  // attack hooks absent or idle (g_attack_hooks requires selectAttack + beginAttack resolved)
     uint8_t out[32] = {};
     force_select(out, ctx, 0, index);
     if (out[0]) return;

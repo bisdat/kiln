@@ -48,21 +48,28 @@ bool seh_read_config(const void* config,int64_t hardness_offset,int64_t health_o
         *hardness=h;*health=hp;return true;
     }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
 }
+bool base_brick_resolved() {
+    const auto* api = gf::bound();
+    return api &&
+           gf::build::baseColumnAcquire::is_resolved(api) &&
+           gf::build::baseColumnSeekBrick::is_resolved(api) &&
+           gf::build::baseBrickDecode::is_resolved(api) &&
+           gf::build::baseColumnRelease::is_resolved(api);
+}
 }
 int block_base_brick(uintptr_t editor,const int32_t brick[3],KilnVoxel out[512],KilnOwner owner) {
     if(!editor || !brick || !out || brick[0]<0 || brick[2]<0)return 0;
-    if(!gf::build::baseColumnAcquire::is_resolved() || !gf::build::baseColumnSeekBrick::is_resolved() ||
-       !gf::build::baseBrickDecode::is_resolved() || !gf::build::baseColumnRelease::is_resolved())return 0;
+    if(!base_brick_resolved())return 0;
     if(brick[1]<0){for(size_t i=0;i<512;++i)out[i]=0xff01;return 1;}
     alignas(16) uint8_t h[0xa0]{};
     const uint64_t packed_xz=static_cast<uint32_t>(brick[0]) | (static_cast<uint64_t>(static_cast<uint32_t>(brick[2]))<<32);
     const auto acq=gf::build::baseColumnAcquire::call(owner,h,reinterpret_cast<void*>(editor),6u,packed_xz);
-    if(!acq.ok())return -1;  // Fault inside acquire has no proven loader unwind: do not release.
+    if(!acq.ok())return acq.status==KILN_GF_ERR_FAULTED?-1:0;  // Fault inside acquire has no proven loader unwind: do not release.
     int result=0;
     if(h[0x90] && field<uintptr_t>(h,0x20)) {
         const auto seek=gf::build::baseColumnSeekBrick::call(owner,h+0x30,static_cast<uint32_t>(brick[1]));
         if(!seek.ok()) {
-            result=-1;
+            result=seek.status==KILN_GF_ERR_FAULTED?-1:0;
         }else if(!seek.value) {
             std::memset(out,0,512*sizeof *out);result=1;
         }else if(h[0x80]) {
@@ -75,7 +82,7 @@ int block_base_brick(uintptr_t editor,const int32_t brick[3],KilnVoxel out[512],
             if(begin && size && size<=end && address<=UINTPTR_MAX-end) {
                 BaseSpan dst{out,512},src{reinterpret_cast<void*>(address+end-size),size};uint8_t decoded[8]{};
                 const auto dec=gf::build::baseBrickDecode::call(owner,decoded,&dst,&src);
-                result=!dec.ok()?-1:(decoded[0]==0?1:0);
+                result=!dec.ok()?(dec.status==KILN_GF_ERR_FAULTED?-1:0):(decoded[0]==0?1:0);
             }
         }
     }
