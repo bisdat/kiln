@@ -144,7 +144,7 @@ public sealed class EmfSettingsTests : IDisposable
     {
         // a byte order mark, CRLF, comments, keys in any case, a value past its range (clamped), one that is no choice or number
         // (the default), another mod's section (not read)
-        WriteIni("﻿; mine\r\n[other]\r\nscale=2\r\n[Kill_Counter]\r\nEnabled=0\r\nSHOW = yes\r\nscale=9\r\ncount=abc\r\nmode=2\r\n" +
+        WriteIni("\uFEFF; mine\r\n[other]\r\nscale=2\r\n[Kill_Counter]\r\nEnabled=0\r\nSHOW = yes\r\nscale=9\r\ncount=abc\r\nmode=2\r\n" +
                  "theme=Light\r\ntint=#AABBCC\r\ntitle=Big kills\r\nradius=45\r\n# end\r\nscale=1.5\r\nunknown=1\r\n");
         Assert.Equal(true, Field("show").Value);
         Assert.Equal(1.5, Field("scale").Value);  // the last scale; 9 would have been clamped to 2
@@ -271,7 +271,7 @@ public sealed class EmfSettingsTests : IDisposable
     [Fact]
     public void The_ini_reader_takes_the_first_section_of_the_name_and_the_last_value()
     {
-        var v = EmfIni.Values(Encoding.UTF8.GetBytes("﻿x=0\n[a]\n; c\nk = 1 \r\nK=2\n# c\nname = a b=c\nempty=\nnoeq\n[b]\nk=3\n[a]\nk=4\n"), "A");
+        var v = EmfIni.Values(Encoding.UTF8.GetBytes("\uFEFFx=0\n[a]\n; c\nk = 1 \r\nK=2\n# c\nname = a b=c\nempty=\nnoeq\n[b]\nk=3\n[a]\nk=4\n"), "A");
         Assert.Equal(3, v.Count);
         Assert.Equal(("2", "a b=c", ""), (v["k"], v["name"], v["empty"]));
         Assert.False(v.ContainsKey("x"));
@@ -303,7 +303,7 @@ public sealed class EmfSettingsTests : IDisposable
         Assert.True(s.Set("scale", 1.6));  // a slider snaps to its step as kiln-emf does
         Assert.EndsWith("set kill_counter scale 1.5\n", Sent());
         Assert.Equal(Sent().Length, Sent().Replace("\r", "").Length);  // LF only
-        Assert.False(Sent().StartsWith('﻿'));  // UTF-8 without a byte order mark
+        Assert.False(Sent().StartsWith('\uFEFF'));  // UTF-8 without a byte order mark
     }
 
     [Fact]

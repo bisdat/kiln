@@ -196,7 +196,7 @@ internal static class EmfIni
     public static Dictionary<string, string> Values(ReadOnlySpan<byte> b, string id)
     {
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var at = b.StartsWith("﻿"u8) ? 3 : 0;
+        var at = b.StartsWith("\uFEFF"u8) ? 3 : 0;
         var inside = false;
         while (at < b.Length)
         {
