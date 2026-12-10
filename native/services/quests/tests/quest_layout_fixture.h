@@ -46,6 +46,9 @@ inline constexpr Size kSizes[] = {
     {"keen::ObjectReference<keen::VoiceoverResource>", 16},
     {"keen::GameKnowledgeQueryResource", 48},
     {"keen::ecs::ServerSelectDialogOptionEvent", 24},
+    {"keen::ItemKnowledgeResource", 24},
+    {"keen::ItemId", 4},
+    {"keen::ItemKnowledge", 56},
 };
 inline constexpr Field kFields[] = {
     {"keen::KnowledgeQueryData", "knowledgeOrQueryId", 0, 4},
@@ -150,6 +153,11 @@ inline constexpr Field kFields[] = {
     {"keen::ecs::ServerSelectDialogOptionEvent", "playerEntity", 12, 4},
     {"keen::ecs::ServerSelectDialogOptionEvent", "selectedOptionId", 16, 4},
     {"keen::ecs::ServerSelectDialogOptionEvent", "type", 20, 1},
+    {"keen::ItemKnowledgeResource", "entries", 0, 8},
+    {"keen::ItemKnowledgeResource", "keys", 8, 8},
+    {"keen::ItemKnowledgeResource", "values", 16, 8},
+    {"keen::ItemKnowledge", "itemId", 0, 4},
+    {"keen::ItemKnowledge", "lockedKnowledgeMask", 4, 1},
 };
 inline constexpr Base kBases[] = {
     {"keen::WorldKnowledgeObjectResource", "keen::KnowledgeObjectResource"},
@@ -172,6 +180,7 @@ inline constexpr Value kValues[] = {
     {"keen::CompareOperator", "GreaterThan", 0},
     {"keen::CompareOperator", "LessThan", 1},
     {"keen::CompareOperator", "Equals", 2},
+    {"keen::ItemKnowledgeFlag", "Inspected", 4},
 };
 
 // The fixture as a layout source; `drop` names one row to leave out ("type", "type.field", "type::name" or a constant).

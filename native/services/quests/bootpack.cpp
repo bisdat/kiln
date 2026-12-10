@@ -43,7 +43,8 @@ std::vector<Resource> resources(const PackOut& pack) {
     for (const auto& [guid, type, bytes, name] : {
              std::tuple{kGuidKnowledge, kTypeKnowledge, &pack.res_knowledge, "GameKnowledgeResource"},
              std::tuple{kGuidJournal, kTypeJournal, &pack.res_journal, "JournalRegistryResource"},
-             std::tuple{kGuidNpcs, kTypeNpcs, &pack.res_npcs, "NpcCollection"}}) {
+             std::tuple{kGuidNpcs, kTypeNpcs, &pack.res_npcs, "NpcCollection"},
+             std::tuple{kGuidItemKnowledge, kTypeItemKnowledge, &pack.res_items, "ItemKnowledgeResource"}}) {
         if (bytes->empty()) continue;
         Guid key{};
         if (!parse_guid(guid, &key)) throw std::logic_error("invalid shared-table key");
@@ -165,10 +166,11 @@ Result build(const std::vector<ModInput>& mods, const Backend& backend) {
     // One mod's layer, or the last layer (the mods' recipes' knowledge, auto_layer): compiled against the effective resources,
     // published under its own owner, withdrawn whole when any part is refused.
     const auto layer = [&](const ModInput& mod) {
-        // the recipes' layer is no mod's content: what would refuse or stop a mod is a warning (the recipes keep their "new"
-        // mark), but for a rollback that did not restore the resources, which stops as for any mod
+        // the recipes' layer is no mod's content: what would refuse or stop a mod is a warning (the recipes and the tracked
+        // items keep their "new" marks), but for a rollback that did not restore the resources, which stops as for any mod
         const auto refuse_layer = [&](const std::string& id, const std::string& why) {
-            if (mod.auto_layer) out.warnings.push_back("bootpack:" + id + ": " + why + " (the mods' recipes keep the crafting menu's \"new\" mark)");
+            if (mod.auto_layer)
+                out.warnings.push_back("bootpack:" + id + ": " + why + " (the mods' recipes and tracked items keep their \"new\" marks)");
             else refuse(id, why);
         };
         const auto stop_layer = [&](const std::string& id, const std::string& why, bool roster = false) {
@@ -322,7 +324,9 @@ Result build(const std::vector<ModInput>& mods, const Backend& backend) {
                 if (mod.authored_body) admitted_inputs[mod.id] = *input;
                 if (mod.auto_layer) {
                     out.manifest["autoKnowledge"] = pack.manifest.value("autoKnowledge", ojson::object());
+                    if (pack.manifest.contains("autoItemKnowledge")) out.manifest["autoItemKnowledge"] = pack.manifest["autoItemKnowledge"];
                     out.knowledge += pack.knowledge.size();
+                    out.item_rows += pack.manifest.value("autoItemKnowledge", ojson::object()).value("rows", size_t{0});
                     break;
                 }
                 out.manifest = pack.manifest;
@@ -344,10 +348,11 @@ Result build(const std::vector<ModInput>& mods, const Backend& backend) {
         else layer(mods[index]);
         if (out.stopped) break;
     }
-    // the last layer: the mods' recipes, on the table every mod's own knowledge is in (since 0.2.0-dev.32.3)
+    // the last layer: the mods' recipes (since 0.2.0-dev.32.3) and their tracked items' rows (since 0.2.0-dev.32.36), on the
+    // table every mod's own knowledge is in
     if (!out.stopped) {
-        const ModInput recipes = auto_layer_input(mods);
-        if (!recipes.auto_sets.empty()) layer(recipes);
+        const ModInput last = auto_layer_input(mods);
+        if (!last.auto_sets.empty() || !last.auto_items.empty()) layer(last);
     }
     unique_ids(&out.roster_kiln_ids);
     // 16f S5: the status of every authored body this build saw, for NpcBodies.Status and the join handshake

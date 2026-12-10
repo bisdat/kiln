@@ -33,6 +33,7 @@ OUT = Path(os.environ.get("KILN_OUT", ROOT / ".out/models")) / "questbuild"
 GUID_KNOWLEDGE = "cb1eeb8b-f58a-4785-bf0f-6dd5437e9a5b"
 GUID_JOURNAL = "33701b26-ec1d-423f-8e06-49f023b91b7f"
 GUID_NPCS = "377f61dc-c7b8-4e4f-830f-7d2c3e8b7fd8"
+GUID_ITEMS = "3064d35d-7342-40ca-bdc9-aad58f83bf45"  # keen::ItemKnowledgeResource
 BALTHAZAR = "7456862b-53fe-4b94-8a75-d3079afc9323"
 MODS = [ROOT / "mods/tests/quest-native-test", ROOT / "mods/samples/NpcSample", ROOT / "mods/samples/quests-sample"]
 
@@ -222,6 +223,7 @@ class RoundTrip(unittest.TestCase):
         dump(GUID_KNOWLEDGE, "keen::GameKnowledgeResource")
         dump(GUID_JOURNAL, "keen::JournalRegistryResource")
         dump(GUID_NPCS, "keen::NpcCollection")
+        dump(GUID_ITEMS, "keen::ItemKnowledgeResource")
         # every template by name (the same name -> GUID the service builds at boot)
         tt = cls.types.get("keen::ecs::TemplateResource")
         names = {}
@@ -618,6 +620,27 @@ class RoundTrip(unittest.TestCase):
         # the game's own bucket recipe, for comparison: what a tracked recipe copies
         v = bucket_find(self.vanilla[GUID_KNOWLEDGE], 0x18, 24, 659625826)
         self.assertEqual((v[7], struct.unpack_from("<I", v, 8)[0], v[0xc]), (2, 3, 0))
+        # since 0.2.0-dev.32.36 (kiln#254): the tracked item's ItemKnowledge row, the game's common one (Inspected locked, nothing
+        # else), so the backpack's "new" mark clears; a recipe gets none. Decoded with the game's reflection, every row of the
+        # game still where its bucket says, with its bytes
+        self.assertEqual(s["manifest"]["autoItemKnowledge"], {"rows": 1, "mods": {"tracker": 1}})
+        items = (out / "items.bin").read_bytes()
+        vi = self.vanilla[GUID_ITEMS]
+        row = bucket_find(items, 0, 56, tool)
+        self.assertEqual((struct.unpack_from("<I", row, 0)[0], row[4]), (tool, 0x10))
+        self.assertEqual(row[5:], bytes(51))
+        self.assertIsNone(bucket_find(items, 0, 56, recipe))
+        d = self.dec.decode("keen::ItemKnowledgeResource", items)
+        self.assertEqual(len(d["values"]), len(self.dec.decode("keen::ItemKnowledgeResource", vi)["values"]) + 1)
+        mine = [x for x in d["values"] if x["itemId"]["value"] == tool]
+        self.assertEqual(len(mine), 1)
+        self.assertEqual(mine[0]["lockedKnowledgeMask"], ["Inspected"])
+        for key in all_keys(vi, 0)[:: 97]:
+            self.assertEqual(bucket_find(items, 0, 56, key), bucket_find(vi, 0, 56, key), key)
+        # the shape copied: the game's most common row
+        common = sum(1 for x in self.dec.decode("keen::ItemKnowledgeResource", vi)["values"]
+                     if x["lockedKnowledgeMask"] == ["Inspected"] and bucket_find(vi, 0, 56, x["itemId"]["value"])[5:] == bytes(51))
+        self.assertGreater(common, 3000)
 
     def test_tracked_refusals_are_the_mods_own(self):
         for knowledge, word in (({"a": {"id": "0x27511762", "track": "craft"}}, "game's knowledge"),    # the bucket recipe: the game's

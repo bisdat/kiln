@@ -122,6 +122,13 @@ std::string str(const ojson& j, const char* k, const std::string& d = "") {
     auto it = j.find(k);
     return it != j.end() && it->is_string() ? it->get<std::string>() : d;
 }
+// A tracked entry's id, "0x<item or recipe id>" (not 0): 0 when it is not one.
+uint32_t tracked_id(const std::string& text) {
+    if (text.size() < 3 || text.size() > 10 || text[0] != '0' || (text[1] != 'x' && text[1] != 'X') ||
+        text.find_first_not_of("0123456789abcdefABCDEF", 2) != std::string::npos)
+        return 0;
+    return static_cast<uint32_t>(std::stoul(text.substr(2), nullptr, 16));
+}
 bool truthy(const ojson& j, const char* k, bool d = false) {
     auto it = j.find(k);
     return it != j.end() && it->is_boolean() ? it->get<bool>() : d;
@@ -887,10 +894,8 @@ void tracked_knowledge(Ctx& c, const std::string& k, const ojson& v, std::pair<c
                        std::map<uint32_t, std::string>& claimed) {
     const std::string track = str(v, "track"), text = str(v, "id");
     if (track != "pickup" && track != "craft") return c.err("knowledge " + k + ": track must be pickup or craft (with an id)");
-    uint32_t id = 0;
-    if (text.size() < 3 || text.size() > 10 || text[0] != '0' || (text[1] != 'x' && text[1] != 'X') ||
-        text.find_first_not_of("0123456789abcdefABCDEF", 2) != std::string::npos || !(id = static_cast<uint32_t>(std::stoul(text.substr(2), nullptr, 16))))
-        return c.err("knowledge " + k + ": id must be the tracked item's or recipe's id, \"0x...\" (not 0)");
+    const uint32_t id = tracked_id(text);
+    if (!id) return c.err("knowledge " + k + ": id must be the tracked item's or recipe's id, \"0x...\" (not 0)");
     const bool pickup = track == "pickup";
     const std::string scope = str(v, "scope", pickup ? "both" : "player");
     if (scope != "world" && scope != "player" && scope != "both") return c.err("knowledge " + k + ": scope must be world, player or both");
@@ -900,6 +905,7 @@ void tracked_knowledge(Ctx& c, const std::string& k, const ojson& v, std::pair<c
     d.world = scope != "player", d.player = scope != "world";
     d.expected_flags = 1;                                // the world object: found
     d.player_flags = pickup ? 0xFFFFu : 3u, d.per_flag = pickup ? 1 : 0;
+    d.item = pickup;  // with its player object, its ItemKnowledge row too (auto_item_rows)
     if (game.first && ((d.world && knowledge_find(game.first, game.second, false, id)) || (d.player && knowledge_find(game.first, game.second, true, id))))
         return c.err("knowledge " + k + ": " + hex32(id) + " is in the game's knowledge already (one of its items or recipes?)");
     if (auto it = claimed.find(id); it != claimed.end() && it->second != d.name)
@@ -957,9 +963,80 @@ ModInput auto_layer_input(const std::vector<ModInput>& mods) {
     ModInput layer;
     layer.id = kAutoLayer;
     layer.auto_layer = true;
-    for (const ModInput& m : mods)
-        if (!m.auto_layer && !m.recipes.empty()) layer.auto_sets.emplace_back(m.id, m.recipes);
+    for (const ModInput& m : mods) {
+        if (m.auto_layer) continue;
+        if (!m.recipes.empty()) layer.auto_sets.emplace_back(m.id, m.recipes);
+        if (std::vector<uint32_t> items = tracked_items(m); !items.empty()) layer.auto_items.emplace_back(m.id, std::move(items));
+    }
     return layer;
+}
+
+std::vector<uint32_t> tracked_items(const ModInput& mod) {
+    std::vector<uint32_t> ids;
+    for (const ojson& doc : mod.documents)
+        for (const auto& [k, v] : section(doc, "knowledge").items()) {
+            (void)k;
+            // tracked_knowledge's defaults: an item is tracked in both scopes unless it says otherwise
+            if (!v.is_object() || str(v, "track") != "pickup" || str(v, "scope", "both") == "world") continue;
+            if (const uint32_t id = tracked_id(str(v, "id"))) ids.push_back(id);
+        }
+    return ids;
+}
+
+void auto_item_rows(const GameData& game, const uint8_t* knowledge, size_t klen,
+                    const std::vector<std::pair<std::string, std::vector<uint32_t>>>& sets, PackOut* out) {
+    if (sets.empty()) return;
+    const std::string keep = ": the mods' tracked items keep the backpack's \"new\" mark";
+    const uint8_t* p = nullptr;
+    size_t n = 0;
+    std::string err;
+    if (!read_required(game, kGuidItemKnowledge, kTypeItemKnowledge, &p, &n, &err)) {
+        out->warnings.push_back("auto item knowledge: " + err + keep);
+        return;
+    }
+    uint32_t rows = 0;
+    if (!item_knowledge_count(p, n, &rows)) {
+        std::string why = layout().refusal(kPartItems);
+        out->warnings.push_back("auto item knowledge: " + (why.empty() ? std::string("ItemKnowledgeResource does not read") : why) + keep);
+        return;
+    }
+    std::vector<uint32_t> ids;
+    std::set<uint32_t> seen;
+    std::map<std::string, size_t> per;
+    std::vector<std::pair<std::string, size_t>> left;  // mod, items the cap left out (load order)
+    size_t left_total = 0;
+    for (const auto& [mod, list] : sets)
+        for (const uint32_t id : list) {
+            // no player object (its mod was refused, or another mod's id): the state a selection writes is not kept, so no row
+            if (!id || !seen.insert(id).second || !knowledge || !knowledge_find(knowledge, klen, true, id)) continue;
+            if (item_knowledge_find(p, n, id)) continue;  // a row already (the game's, or another writer's): as it is
+            if (uint64_t{rows} + ids.size() >= kItemRowCap) {
+                if (left.empty() || left.back().first != mod) left.emplace_back(mod, 0);
+                ++left.back().second;
+                ++left_total;
+                continue;
+            }
+            ids.push_back(id);
+            ++per[mod];
+        }
+    if (left_total) {
+        std::string who;
+        for (const auto& [mod, count] : left) who += (who.empty() ? "" : ", ") + mod + " (" + std::to_string(count) + ")";
+        out->warnings.push_back("auto item knowledge: " + std::to_string(left_total) + " tracked item(s) keep the backpack's \"new\" mark: the "
+                                "game's item knowledge holds " + std::to_string(kItemRowCap) + " items at most (the table's own " +
+                                std::to_string(rows) + " and " + std::to_string(ids.size()) + " of the mods'); left out: " + who);
+    }
+    if (ids.empty()) return;
+    size_t added = 0;
+    if (!rebuild_item_knowledge(p, n, ids, &out->res_items, &added, &err) || !added) {
+        out->res_items.clear();
+        if (!err.empty()) out->warnings.push_back("auto item knowledge: " + err + keep);
+        return;
+    }
+    ojson mods = ojson::object();
+    for (const auto& [mod, count] : per) mods[mod] = count;
+    out->any = true;
+    out->manifest["autoItemKnowledge"] = {{"rows", added}, {"mods", mods}};
 }
 
 namespace {
@@ -975,26 +1052,30 @@ ojson auto_manifest(size_t objects, const std::map<std::string, size_t>& added) 
 PackOut compile_auto(const ModInput& layer, const GameData& game) {
     PackOut out;
     out.manifest = {{"mods", ojson::array()}, {"errors", ojson::array()}};
-    if (layer.auto_sets.empty()) return out;
+    if (layer.auto_sets.empty() && layer.auto_items.empty()) return out;
     const uint8_t* p = nullptr;
     size_t n = 0;
     std::string err;
     if (!read_required(game, kGuidKnowledge, kTypeKnowledge, &p, &n, &err)) {
-        out.warnings.push_back("auto knowledge: " + err + ": the mods' recipes keep the crafting menu's \"new\" mark");
+        if (!layer.auto_sets.empty()) out.warnings.push_back("auto knowledge: " + err + ": the mods' recipes keep the crafting menu's \"new\" mark");
+        if (!layer.auto_items.empty()) out.warnings.push_back("auto item knowledge: " + err + ": the mods' tracked items keep the backpack's \"new\" mark");
         return out;
     }
-    std::map<std::string, size_t> added;
-    out.knowledge = auto_recipe_knowledge(p, n, layer.auto_sets, {}, &out.warnings, &added);
-    if (out.knowledge.empty()) return out;
-    if (!rebuild_knowledge(p, n, out.knowledge, &out.res_knowledge, &err)) {
-        out.warnings.push_back("auto knowledge: " + err + ": the mods' recipes keep the crafting menu's \"new\" mark");
-        out.knowledge.clear();
-        out.res_knowledge.clear();
-        return out;
+    if (!layer.auto_sets.empty()) {
+        std::map<std::string, size_t> added;
+        out.knowledge = auto_recipe_knowledge(p, n, layer.auto_sets, {}, &out.warnings, &added);
+        if (!out.knowledge.empty() && !rebuild_knowledge(p, n, out.knowledge, &out.res_knowledge, &err)) {
+            out.warnings.push_back("auto knowledge: " + err + ": the mods' recipes keep the crafting menu's \"new\" mark");
+            out.knowledge.clear();
+            out.res_knowledge.clear();
+        } else if (!out.knowledge.empty()) {
+            out.knowledge_source_size = n;
+            out.any = true;
+            out.manifest["autoKnowledge"] = auto_manifest(out.knowledge.size(), added);
+        }
     }
-    out.knowledge_source_size = n;
-    out.any = true;
-    out.manifest["autoKnowledge"] = auto_manifest(out.knowledge.size(), added);
+    // the tracked items' rows, against the table every mod's own knowledge is in (the recipes' objects are no item's)
+    auto_item_rows(game, p, n, layer.auto_items, &out);
     return out;
 }
 }  // namespace
@@ -1189,6 +1270,8 @@ PackOut compile_pack(const std::vector<ModInput>& mods, const GameData& game, bo
         }
         if (!rebuild_knowledge(p, n, out.knowledge, &out.res_knowledge, &err)) return fail(err);
     }
+    // the tracked items' rows (never an error), against the table just built: only the mods built here have objects in it
+    if (with_auto) auto_item_rows(game, out.res_knowledge.data(), out.res_knowledge.size(), auto_layer_input(mods).auto_items, &out);
     uint32_t cw = 0, cp = 0;
     // the recipes' objects hold a state only for the recipes a player looked at: not counted against the game's reservation
     if (knowledge_counts(out.res_knowledge.data(), out.res_knowledge.size(), &cw, &cp) && (cw > kReservedWorld || cp - auto_objects > kReservedPlayer))

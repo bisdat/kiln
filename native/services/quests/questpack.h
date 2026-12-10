@@ -41,6 +41,8 @@ struct ModInput {
     // The boot build's last layer (bootpack.cpp): no documents, the recipes of every mod (mod id, ids) in load order.
     bool auto_layer = false;
     std::vector<std::pair<std::string, std::vector<uint32_t>>> auto_sets;
+    // and the items every mod tracks with a player object (tracked_items; since 0.2.0-dev.32.36): their ItemKnowledge rows
+    std::vector<std::pair<std::string, std::vector<uint32_t>>> auto_items;
 };
 // The one verified roster-body chassis (chapter 16f section 5.1): Bodies.Fisher and Bodies.Villager both lower to it.
 constexpr const char* kBodyChassis = "NPC_Workshop_Fisher_Trader";
@@ -84,6 +86,7 @@ struct PackOut {
     std::vector<JournalQuestDef> quests;
     std::vector<NpcDef> npcs;
     Bytes res_knowledge, res_journal, res_npcs;
+    Bytes res_items;  // ItemKnowledgeResource with the tracked items' rows (auto_item_rows; empty: not changed)
     size_t knowledge_source_size = 0;  // input length before this compile appended tables; private compaction provenance
     std::vector<TemplateOut> templates;
     std::vector<ResourceOut> resources;  // new keys only, published with the templates
@@ -105,6 +108,7 @@ struct PackOut {
 constexpr const char* kGuidKnowledge = "cb1eeb8b-f58a-4785-bf0f-6dd5437e9a5b";
 constexpr const char* kGuidJournal = "33701b26-ec1d-423f-8e06-49f023b91b7f";
 constexpr const char* kGuidNpcs = "377f61dc-c7b8-4e4f-830f-7d2c3e8b7fd8";
+constexpr const char* kGuidItemKnowledge = "3064d35d-7342-40ca-bdc9-aad58f83bf45";  // keen::ItemKnowledgeResource
 
 // The deterministic id of a mod's named thing (knowledge object, line, tag, ...).
 Guid derive_guid(const std::string& mod, const std::string& kind, const std::string& name);
@@ -134,7 +138,27 @@ std::vector<KnowledgeDef> auto_recipe_knowledge(const uint8_t* res, size_t len,
                                                 const std::vector<std::pair<std::string, std::vector<uint32_t>>>& sets,
                                                 const std::set<uint32_t>& taken, std::vector<std::string>* warnings,
                                                 std::map<std::string, size_t>* added = nullptr, size_t more_player = 0);
-// The layer input for `mods`' recipes (auto_layer; empty auto_sets when no mod has any).
+// The layer input for `mods`' recipes and tracked items (auto_layer; empty auto_sets / auto_items when no mod has any).
 ModInput auto_layer_input(const std::vector<ModInput>& mods);
+
+// ---- tracked items' ItemKnowledge rows (since 0.2.0-dev.32.36, kiln#254; docs/re/content.md 8.4b) ---------------------
+// The backpack's yellow "new" mark on an item reads the item's Inspected state in the client's ItemKnowledgeDatabase, which
+// the game builds from ItemKnowledgeResource's rows only: an item without a row keeps the mark. Every item the game tracks
+// has a row; a mod's tracked item (a KnowledgeBlock Pickup, "track": "pickup") gets the game's common one from the boot
+// build's last layer, after every mod's own knowledge.
+// The client's ItemKnowledgeDatabase keeps at most 5,000 items and never grows (client 27234833: the map made at 0xe9f362):
+// it takes the rows in the resource's order, and a row past the last free entry gets none (no crash; the item reads as not
+// inspected and, with a Recipes lock, not known). A mod's row could then push one of the game's out, so the rows stay at
+// or under this (the game has 4,607): the tracked items over it keep the mark, with one warning. Too low only means fewer
+// rows, never a wrong one.
+constexpr uint32_t kItemRowCap = 5000;  // docs/re/content.md 8.4b
+// The items `mod`'s documents track with a player object ("track": "pickup", scope player or both), in their order.
+std::vector<uint32_t> tracked_items(const ModInput& mod);
+// The rows for `sets` (mod id, item ids; load order): each id with a player object in `knowledge` (the effective
+// GameKnowledgeResource: the Inspected state a selection writes is kept only for ids in its player map, docs/re/quests.md
+// 2.5) and no row yet. Sets out->res_items, out->any and the manifest's "autoItemKnowledge" {rows, mods} when it adds any.
+// Never an error: without the resource, or when it does not rebuild, the items keep the mark, with a warning.
+void auto_item_rows(const GameData& game, const uint8_t* knowledge, size_t klen,
+                    const std::vector<std::pair<std::string, std::vector<uint32_t>>>& sets, PackOut* out);
 
 }  // namespace kiln::qb

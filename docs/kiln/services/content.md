@@ -837,6 +837,22 @@ flag 1 crafted, no XP, no world object. Nothing to do in the mod:
   and is written again when the mod's recipes next register. Recipes that a Kiln.Blocks kind plan generates for a mod
   are recorded under that mod.
 
+**A mod's tracked items clear their backpack mark too (since 0.2.0-dev.32.36, kiln#254).** The backpack puts a yellow
+diamond on an item until the player looks at it. The game reads that from its item knowledge table
+(`ItemKnowledgeResource`), which has a row for every game item, and an item with no row shows the diamond for ever
+(docs/re/content.md 8.4b). Kiln's boot build now adds the game's common row (only "inspected" locked, no texts or recipes
+behind it) for each item a mod tracks with a `KnowledgeBlock` (`Pickup`, scope `Both` or `Player`, or `"track": "pickup"` in
+quests JSON), in the same last layer as the recipes' objects:
+- **Needs the tracking.** The row reads the player's knowledge of the item, which the game keeps only for ids with a player
+  object, so an item that is not tracked gets no row and keeps the mark. An item that has a row already (the game's, or
+  another writer's) is left as it is.
+- **Names, descriptions and recipes as before.** The row locks nothing else, so the item stays known (docs/re/content.md
+  8.4b "Known").
+- **At most 5,000 rows.** The game's item knowledge holds 5,000 items (it has 4,607); Kiln stays under that, and the items
+  over it keep their mark, with one warning in kiln.log. Like the recipes' objects it never stops a start: a table that does
+  not read, or kiln.assets refusing it, is a warning (`auto item knowledge`, `bootpack:kiln-auto-knowledge`). kiln.log at
+  start: `native: ... tracked item row(s)`; the manifest's `autoItemKnowledge` says how many per mod.
+
 ### Rarity, level and perks of new gear
 **A new item is what its recipe tooltip shows.** The game does not guarantee that by itself: the tooltip reads `rarity` and
 `itemLevelRange.minLevel`, while a craft (and `Items.Give` without `Gear`) passes no level or rarity, so the game takes the
@@ -1582,7 +1598,8 @@ if (materials?.PlacedBy(heldItem) is { } placed) Log.Info($"{placed.Name}: 1 {It
   trader `0xc4acc104`, the Chinese-new-year trader `0x8554479a`). A trade offer is a new recipe with
   `"station": "0xc4acc104"`; the server's craft handler checks no workshop (docs/re/content.md 8.4), so the server side
   works like any recipe; whether the trader's screen lists it is a client check.
-- **Knowledge**: names and descriptions show at once; a new item needs no `ItemKnowledge` record for them.
+- **Knowledge**: names and descriptions show at once; a new item needs no `ItemKnowledge` record for them. Its backpack
+  "new" mark does (docs/re/content.md 8.4b): Kiln adds the record for an item a mod tracks (`KnowledgeBlock` Pickup, "New marks").
   Requirement-less recipes whose ingredients are only new items are listed once the character has picked up one
   ingredient in that world (`Unlock = Always`). There is no item codex; collection shelves sort by `collectionInfo`,
   which the clone has (and `model` brings).

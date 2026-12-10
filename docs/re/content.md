@@ -485,7 +485,63 @@ Lane research-loot-rolls (12-07), the disassembly of `0x1ab520`, `0x16ccb0`, `0x
   `InventorySetup.availableSlotCount` (read-only; a creature template has none, so it reads null there). Kiln refuses nothing about a
   minimum above the cap (mechanism, not policy); `kiln lint` KL409 points at an absolute minimum or floor above 8.
 
-## 9. A client world's first steps, and item ids the client does not know (client 26430625) **[dump] [dis] [rt]**
+### 8.4b The backpack's "new" mark and `ItemKnowledgeResource` **[dec] [dis] [refl] [data]** (client 27234833 `598f0973…`; layout also server 27235125, 27054986, 27094742)
+Lane fix-254 (kiln#254, 12-10): a mod item's yellow diamond never cleared. Ghidra headless decompiles and capstone over the
+client exe, kfc over the game's archive, the reflection by name (`tools/kfc/tests/quest_layout_types_test.py`).
+- **The resource** (GUID `3064d35d-7342-40ca-bdc9-aad58f83bf45`, type `0xca6d44a7` on client and server, 24 B):
+  `keen::ItemKnowledgeResource` is a StaticHashMap: `entries` +0 (BlobArray of `StaticHashMapEntry {u32 start, u32 count}`,
+  8192 buckets, bucket = `itemId & 8191`, each bucket's rows contiguous), `keys` +8 (`ItemId` u32), `values` +16
+  (`keen::ItemKnowledge`, 56 B): `itemId` +0, `lockedKnowledgeMask` +4 (`Bitmask8<ItemKnowledgeFlag>`: Name 0, Description 1,
+  Lore 2, Recipes 3, Inspected 4) and four locks of 12 B `{unlockedLocaId, keyLocaId, unlockTrigger}` (`nameLock` +8,
+  `descriptionLock` +0x14, `loreLock` +0x20, `recipeLock` +0x2c; `ItemKnowledgeTrigger` Pickup 0, Use 1, Inspect 2). One
+  shape on all four builds (768 checks by name).
+- **The game's rows** (kfc, 4,607 rows, 341,980 B): **every row locks Inspected**. 3,809 are exactly `{id, 0x10}` with every
+  lock zero; 770 are `0x18` with `recipeLock.unlockTrigger` Pickup (the recipes listed once the item is found); the rest lock
+  texts too. Every row's item is also a world object (Flags, `expectedFlags` 1) and a player object (Flags,
+  `isAdditionalPlayerKnowledgePerFlag` 1) in `GameKnowledgeResource` (quests.md 2.4).
+- **The database** (`ItemKnowledgeDatabase`, 0xa0 B): made once by the client world setup `0x3aac10` (`0xe9f280` at
+  `0x3aaf08`, a singleton at `0x3ac836`, freed by `0x3aeca0`): +0x20 the resource, +0x38 the knowledge version it last saw (u16),
+  +0x40 a `HashMap<ItemId, u8>` (an `ItemKnowledgeFlag` mask per item), +0x98 the ItemRegistry. The map is made at `0xe9f362`
+  with **5,000 entries, a constant, not growable** (`0xe9d0a0`: 16,384 slots, `maxCount` 5000, no grow allocator): the insert
+  `0xecabe0` at a full map calls the grow `0xedcec0`, which fails at once, and find-or-insert `0xea9700` returns null; its
+  callers (`0xec0e50`, `0xee3f70`, `0xedf9d0`) check it, so a row past 5,000 gets no entry (no crash): its item reads as not
+  inspected and, with a Recipes lock, not known. The rows are inserted in the values array's order, so the ones past the
+  5,000th get none, whichever they are (after a rebuild by bucket, game rows too): the game's 4,607 leave room for 393 more.
+- **The rebuild** (program `update_item_knowledge_database`, update `0x3209a0`): per local player, when the player's knowledge
+  block version (+0x88) differs from db+0x38. `0xeb5350` visits **only the resource's rows** (stride 0x38). Per row: trig =
+  the four locks' triggers | 4, state = the player's knowledge of the item id (`0xf29cc0` on G38Knowledge, 0 when missing),
+  unlocked = the bits k (0..2) set in both trig and state (`ItemKnowledgeTrigger` k = the knowledge Flags bit k);
+  `0xec0e50` finds or inserts the entry for **every** row, and sets Inspected (0x10) iff unlocked bit 2 (Inspect), clears it
+  otherwise; `0xee3f70` unlocks the locks per trigger (Pickup and Use push `ItemKnowledgeGained`).
+- **The mark**: the backpack's item view (`0x2b2ee0`, from the player UI's update `0x2bb410`) sets `isNewMarker` (view +0x39)
+  to `!isInspected(itemId)` (`0xee8e90`: the entry's bit 4; **no entry reads 0**) for an item with no `pidEntity`; a PID item
+  uses a flag of its instance instead. The slot widget `0xc10d20` draws it (`0xd92be0` at `0xc11352`). So an item with no row
+  shows the mark for ever: nothing can set an entry that the rebuild never makes.
+- **What clears it**: while a hovered or focused view has the mark, the UI queues UI command 0x5b `{InventorySlotId}`
+  (`0xd89bb0`; callers `0xbb74f4`, `0xc1c3da`, `0xcc801e`); the dispatcher `0x8630f0` makes it `InspectItemEvent` (`0x153572a6`)
+  and the input translator (`0x3b4f59..0x3b5037`) writes `ClientPlayerInputData.itemAction = {slot, Inspect, version}`, only
+  when the slot differs from the last one sent. The server's `inventory_actions` (server 27235125 `0x1a8d60`) calls `0x1a3bc0`,
+  which queues `{itemId, Flags, bit 2}` (and `{0x2950da8d, Flags, bit 2}` for an IsBlueprint item) on the KnowledgeTriggerQueue.
+  The player-side apply `0x9b6830` (via `0x9b25e0`, `0x9b2420`) needs only the id in the static **player** map, a player index
+  and a valid block (`expectedFlags` and `isAdditionalPlayerKnowledgePerFlag` are not read); the merge `0x9afa40` only ORs bits
+  in. The world side keeps only bits in `expectedFlags` (1 for an item: bit 2 dropped there, which the mark never reads). A
+  pickup queues bit 0 (`pickup_loot` `0x1038bd`, the inventory-add commit `0x1bba50`), a use bit 1: nothing but the inspect
+  writes bit 2, and nothing clears it, so the mark stays cleared when the item is picked up again. Note: the player state bit
+  is `ItemKnowledgeTrigger` Inspect (2), not `ItemKnowledgeFlag` Inspected (4).
+- **Known** (recipes listed, texts): `0xe97e70` is 1 for an item with no row, or a row without Recipes (bit 3) locked; else the
+  entry's bit 3. The name, description and lore getters (`0xeb5560`, `0xeb44e4`, `0xeb4599`, `0xeb53c0`) read the row's lock
+  only with mask bit 0, 1 or 2; without them they use the `ItemInfo`'s own texts, as with no row. A `{id, 0x10}` row changes
+  nothing there (corrects 8.4's "new items have no record": that is true of the known check only).
+- **The server has no database**: its `update_item_knowledge_database` (`0x13a8c50`) has no update function, and its copies of
+  the constructor (`0x936ca0`) and the known check (`0x92f740`, 8.4's `0x91e050`) have no callers. It keeps the player's bit;
+  each client's own resource decides the mark.
+- **When**: the database caches the resource pointer once (`0xee3ee0`, while db+0x20 is 0) and keeps its entries until the
+  world goes, re-walking the rows at each knowledge version change: **a row must be in the resource before the client world
+  loads** (Kiln's boot build is). Not re-checked on this build: that the client stores replicated knowledge without a
+  static-map check (quests.md 4, an older build).
+- **Kiln's side** (0.2.0-dev.32.36, `questpack.cpp` `auto_item_rows`): the boot build's last layer adds the game's common row,
+  `{id, Inspected}`, for each item a mod tracks with a player object (`"track": "pickup"`, scope player or both) that has no row
+  yet, the layout by name (questbuild `kPartItems`), the total at most 5,000 (the rest keep the mark, one warning)., and item ids the client does not know (client 26430625) **[dump] [dis] [rt]**
 Evidence: minidumps, kiln.log and the game's log of the crashes.
 
 ### The crash: `enshrouded.exe+0x3834a4` on a join
