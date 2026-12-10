@@ -7321,6 +7321,7 @@
       "gameFunctionsSummary": "登録済み: {registered} · フック済み: {hooked} · サブスクライバー: {subscribers} · 競合: {conflicts}",
       "gameFunctionsNoConflicts": "ゲーム関数の上書き競合はありません。",
       "gameFunctionsConflictLine": "{winner} が {losers} を上書きします",
+      "gameFunctionsKindOverride": "上書き",
       "unreadable": "このレポートのGate部分を読み取れませんでした。上の定義には影響しません。"
     }
   },

@@ -7581,6 +7581,7 @@
       "gameFunctionsSummary": "등록됨: {registered} · 후킹됨: {hooked} · 구독자: {subscribers} · 충돌: {conflicts}",
       "gameFunctionsNoConflicts": "게임 함수 재정의 충돌이 없습니다.",
       "gameFunctionsConflictLine": "{winner}이(가) {losers}을(를) 재정의합니다",
+      "gameFunctionsKindOverride": "재정의",
       "unreadable": "이 보고서의 Gate 부분을 읽지 못했습니다. 위의 정의에는 영향이 없습니다."
     }
   },

@@ -7843,6 +7843,7 @@
       "gameFunctionsSummary": "Зарегистрировано: {registered} · перехвачено: {hooked} · подписчиков: {subscribers} · конфликтов: {conflicts}",
       "gameFunctionsNoConflicts": "Конфликтов переопределения функций игры нет.",
       "gameFunctionsConflictLine": "{winner} переопределяет {losers}",
+      "gameFunctionsKindOverride": "переопределение",
       "unreadable": "Часть Gate в этом отчёте прочитать не удалось; определения выше это не затрагивает."
     }
   },
