@@ -109,18 +109,33 @@ internal static class UiColorMath
         }
     }
 
-    private static readonly Dictionary<string, PickerState> States = new(StringComparer.Ordinal);
+    // keyed by (mod id, picker id) without building a string: the picker is drawn every frame and allocates nothing
+    private static readonly Dictionary<(string Mod, string Id), PickerState> States = new();
     private const int MaxStates = 512;
 
-    /// <summary>The state of the picker <paramref name="key"/> (UI thread). Past <see cref="MaxStates"/> pickers it starts
-    /// over: a forgotten state only loses the hue of a grey pick.</summary>
-    internal static PickerState StateOf(string key)
+    /// <summary>The state of the picker <paramref name="id"/> of <paramref name="mod"/> (UI thread). Past
+    /// <see cref="MaxStates"/> pickers it starts over: a forgotten state only loses the hue of a grey pick.</summary>
+    internal static PickerState StateOf(string mod, string id)
     {
-        if (States.TryGetValue(key, out var s)) return s;
+        if (States.TryGetValue((mod, id), out var s)) return s;
         if (States.Count >= MaxStates) States.Clear();
         s = new PickerState();
-        States[key] = s;
+        States[(mod, id)] = s;
         return s;
+    }
+
+    private static string[] _swatchIds = [];
+
+    /// <summary>"##swatch" + <paramref name="k"/>, made once per index (UI thread).</summary>
+    internal static string SwatchId(int k)
+    {
+        if (k >= _swatchIds.Length)
+        {
+            var grown = new string[Math.Max(k + 1, Math.Max(16, _swatchIds.Length * 2))];
+            _swatchIds.CopyTo(grown, 0);
+            _swatchIds = grown;
+        }
+        return _swatchIds[k] ??= "##swatch" + k.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 }
 
@@ -171,7 +186,7 @@ public sealed partial class UiDraw
             ? size
             : MathF.Round(MathF.Max(font * 4, MathF.Min(font * 10, cur.AvailWidth - barWidth - gap)));
 
-        var state = UiColorMath.StateOf((ModContext.CurrentMod?.Info.Id ?? "") + "\n" + id);
+        var state = UiColorMath.StateOf(ModContext.CurrentMod?.Info.Id ?? "", id);
         state.Sync(color);
         var picked = false;
         var before = color;
@@ -207,7 +222,7 @@ public sealed partial class UiDraw
                     var sw = swatches[k];
                     var on = sw.R == color.R && sw.G == color.G && sw.B == color.B;
                     if (k % perRow != 0) SameLine(0, gap);
-                    var clicked = Selectable("##swatch" + k.ToString(System.Globalization.CultureInfo.InvariantCulture), on, chip, chip);
+                    var clicked = Selectable(UiColorMath.SwatchId(k), on, chip, chip);
                     var it = LastItem;
                     DrawRect(UiLayer.Window, it.MinX, it.MinY, it.MaxX, it.MaxY, sw with { A = 255 }, 3);
                     DrawRect(UiLayer.Window, it.MinX, it.MinY, it.MaxX, it.MaxY, on ? PickerMark : PickerEdge, 3, on ? 2 : 1);

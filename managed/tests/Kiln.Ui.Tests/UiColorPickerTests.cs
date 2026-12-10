@@ -134,6 +134,7 @@ public sealed unsafe class UiColorPickerWidgetTests : IDisposable
     private static string _click = "";
     private static float _px, _py;
     private static int _rects;
+    private static bool _quiet;   // the fake records no labels (its own allocations would hide the widget's)
     private static readonly List<string> Labels = [];
 
     public UiColorPickerWidgetTests()
@@ -153,6 +154,7 @@ public sealed unsafe class UiColorPickerWidgetTests : IDisposable
         UiNative.DragOverride = _drag;
         _label = _active = _click = "";
         _rects = 0;
+        _quiet = false;
         Labels.Clear();
     }
 
@@ -172,6 +174,7 @@ public sealed unsafe class UiColorPickerWidgetTests : IDisposable
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static byte SelectableEx(NativeStr label, byte selected, uint flags, float w, float h)
     {
+        if (_quiet) return 0;
         _label = label.ToString();
         Labels.Add(_label);
         return _label == _click ? (byte)1 : (byte)0;
@@ -192,6 +195,9 @@ public sealed unsafe class UiColorPickerWidgetTests : IDisposable
         it->Active = _label == _active ? (byte)1 : (byte)0;
         it->Visible = 1;
     }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void PushIdQuiet(NativeStr id) { }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void DrawRectIn(uint layer, float x0, float y0, float x1, float y1, uint c, float r, float t) => _rects++;
@@ -246,6 +252,21 @@ public sealed unsafe class UiColorPickerWidgetTests : IDisposable
         Assert.True(_ui.ColorPicker("sw", ref c, swatches, 160));
         Assert.Equal(new Color(32, 96, 176, 77), c);
         Assert.False(_ui.ColorPicker("sw", ref c, swatches, 160));  // already that colour
+    }
+
+    [Fact]
+    public void Drawing_a_picker_every_frame_allocates_nothing()
+    {
+        var c = new Color(30, 60, 90);
+        Color[] swatches = [new(176, 32, 32), new(32, 96, 176), new(212, 175, 55)];
+        for (var i = 0; i < 3; i++) _ui.ColorPicker("frames", ref c, swatches, 160);   // the first frames make the picker's state
+        _quiet = true;
+        FakeUi.FakeUiTable.Table->Base.Base.Base.PushId = &PushIdQuiet;   // the fake table records pushed ids as strings
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 20; i++) _ui.ColorPicker("frames", ref c, swatches, 160);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        _quiet = false;
+        Assert.Equal(0, allocated);
     }
 
     [Fact]
