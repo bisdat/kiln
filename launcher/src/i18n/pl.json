@@ -5541,7 +5541,7 @@
       "crash": "Najnowszy raport o awarii zapisany przez Kiln",
       "launcher-log": "Własny log launchera",
       "game-start": "Co wypisała gra, gdy launcher ją uruchomił",
-      "game-log": "Koniec własnego logu gry z ostatniego uruchomienia",
+      "game-log": "Własny log gry z ostatniego uruchomienia",
       "game-graphics": "Linie o grafice z początku własnego logu gry",
       "kiln-other": "Jeden z logów Kiln",
       "state": "Co Kiln zobaczył przy ostatnim uruchomieniu",
@@ -5593,7 +5593,7 @@
     "copiedDetail": "Wklej je do swojego posta. Szczegóły są w pliku zip.",
     "copyFailed": "Nie udało się skopiować podsumowania",
     "title": "Raport dla wsparcia",
-    "hint": "Mody się nie wczytują? Zapisz jeden plik zip z logami Kiln, jego plikami stanu, końcówką własnego logu gry, profilem i listą plików folderu gry. Twoja nazwa, ścieżki i adresy serwerów są zastępowane; zapisy i ustawienia modów nie trafiają do raportu.",
+    "hint": "Mody się nie wczytują? Zapisz jeden plik zip z logami Kiln, jego plikami stanu, własnym logiem gry, profilem i listą plików folderu gry. Twoja nazwa, ścieżki i adresy serwerów są zastępowane; zapisy i ustawienia modów nie trafiają do raportu.",
     "save": "Zapisz raport...",
     "copy": "Kopiuj podsumowanie"
   },
@@ -7177,7 +7177,7 @@
           "info": "Uwaga"
         },
         "zip": "Plik zip raportu",
-        "zipHint": "{size}, pliki: {count}: logi i pliki stanu Kiln, koniec własnego logu gry, profil, log launchera i listy plików folderu gry.",
+        "zipHint": "{size}, pliki: {count}: logi i pliki stanu Kiln, własny log gry, profil, log launchera i listy plików folderu gry.",
         "showFiles": "Pokaż pliki",
         "hideFiles": "Ukryj pliki",
         "who": "Kto widzi plik zip raportu?",

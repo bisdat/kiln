@@ -163,27 +163,61 @@ int main(int argc, char** argv) {
         return Identity{static_cast<uint32_t>(i < 3 ? 0 : i - 2), i < 3 ? "hook\"zero" : "hook" + std::to_string(i - 2),
                         i < 2 ? "mod-a" : "mod\\b"};
     };
-    check(slow_hooks(49, start, 9, load, describe, 0.01).empty(), "49 ms step has no slowHooks");
-    check(slow_hooks(50, start, 9, load, describe, 0.01).empty(), "exactly 50 ms step has no slowHooks");
+    check(slow_hooks(16, start, 9, load, describe, 0.01).empty(), "16 ms normal 60 fps step has no slowHooks");
+    check(slow_hooks(24.9f, start, 9, load, describe, 0.01).empty(), "24.9 ms step has no slowHooks");
+    check(slow_hooks(25, start, 9, load, describe, 0.01).empty(), "exactly 25 ms step has no slowHooks");
     check(descriptions == 0, "fast steps do not look up names or sort hooks");
-    auto hooks = slow_hooks(51, start, 9, load, describe, 0.01);
-    check(hooks.size() == 5, "slow step retains only five targets");
+    // Real-world case: HTR's 16-base minute peaked at 49.0 ms (and 35 ms hitches) now produce slowHooks.
+    auto hooks = slow_hooks(49.0f, start, 9, load, describe, 0.01);
+    check(hooks.size() == 5, "49.0 ms slow step retains top five targets");
     check(hooks[0].hook == "hook\"zero" && hooks[1].hook == "hook1" && hooks[4].hook == "hook4",
           "targets ranked by total exclusive handler time, not per-link rank");
     check(hooks[0].handler_ms == 11 && hooks[0].calls == 5, "target milliseconds and calls sum across links");
     check(hooks[0].mods.size() == 2 && hooks[0].mods[0].id == "mod-a" && hooks[0].mods[0].ms == 7 &&
           hooks[0].mods[1].id == "mod\\b" && hooks[0].mods[1].ms == 4, "mod split merges links with the same mod id");
-    auto client_hooks = slow_hooks(51, client, 9, load, describe, 0.01);
+    auto hitch35 = slow_hooks(35.0f, start, 9, load, describe, 0.01);
+    check(hitch35.size() == 5 && hitch35[0].hook == "hook\"zero", "35 ms hitch is captured by lowered threshold");
+    auto client_hooks = slow_hooks(35.0f, client, 9, load, describe, 0.01);
     check(client_hooks[0].handler_ms == 10 && client_hooks[0].calls == 4, "world snapshots have independent step baselines");
     dispatch(counters[8], 2000);
-    auto added = slow_hooks(50.01f, start, 9, load, describe, 0.01);
+    auto added = slow_hooks(25.01f, start, 9, load, describe, 0.01);
     check(added[0].hook == "hook6" && std::fabs(added[0].handler_ms - 20.1) < 1e-9 && added[0].calls == 2,
           "new links start at zero, including calls made in their install step");
+    // Per-minute window_hooks: accumulates totals across ALL targets (even beyond kWindowTopHooks) and keeps top 8.
+    {
+        Counter minute_counters[12];
+        auto mload = [&](size_t i) { return minute_counters[i].read(); };
+        Snapshot mstart;
+        snapshot(mstart, 11, mload);
+        // 10 distinct targets (counters[0] and counters[1] share target 0 across two mods), plus target 10 installed mid-minute.
+        dispatch(minute_counters[0], 1200);
+        dispatch(minute_counters[1], 800);
+        for (size_t i = 2; i < 11; ++i) dispatch(minute_counters[i], static_cast<uint64_t>((12 - i) * 100));
+        dispatch(minute_counters[11], 50);  // smallest target, installed mid-minute
+        auto mdesc = [](size_t i) {
+            if (i < 2) return Identity{0, "hot\"hook", i == 0 ? "mod-a" : "mod-b"};
+            return Identity{static_cast<uint32_t>(i - 1), "min-hook-" + std::to_string(i - 1), "mod-c"};
+        };
+        const auto wh = window_hooks(mstart, 12, mload, mdesc, 0.01);
+        check(!wh.empty() && wh.top.size() == kWindowTopHooks, "per-minute window_hooks retains top 8 targets");
+        // Sum of all ticks: 1200+800 + (1000+900+800+700+600+500+400+300+200) + 50 = 2000 + 5400 + 50 = 7450 -> 74.50 ms, 12 calls.
+        check(std::fabs(wh.total_ms - 74.5) < 1e-9 && wh.calls == 12,
+              "per-minute window_hooks totalMs and calls sum ALL targets including those outside top 8");
+        check(wh.top[0].hook == "hot\"hook" && std::fabs(wh.top[0].handler_ms - 20.0) < 1e-9 && wh.top[0].calls == 2 &&
+                  wh.top[0].mods.size() == 2 && wh.top[0].mods[0].id == "mod-a" && wh.top[0].mods[1].id == "mod-b",
+              "per-minute top[0] merges target links and mod splits");
+        check(wh.top[7].hook == "min-hook-7" && std::fabs(wh.top[7].handler_ms - 4.0) < 1e-9,
+              "per-minute top[7] is the 8th heaviest target");
+        Snapshot after;
+        snapshot(after, 12, mload);
+        check(window_hooks(after, 12, mload, mdesc, 0.01).empty(), "no traffic in a minute produces empty window_hooks");
+        check(window_hooks(mstart, 12, mload, mdesc, 0).empty(), "unavailable clock calibration produces empty window_hooks");
+    }
     snapshot(start, 9, load);
-    check(slow_hooks(51, start, 9, load, describe, 0.01).empty(), "no traffic since step start does not repeat old totals");
-    auto unavailable = slow_hooks(51, client, 9, load, describe, 0);
+    check(slow_hooks(49, start, 9, load, describe, 0.01).empty(), "no traffic since step start does not repeat old totals");
+    auto unavailable = slow_hooks(49, client, 9, load, describe, 0);
     check(unavailable.empty(), "unavailable clock calibration never reports bogus milliseconds");
-    const auto tied = slow_hooks(51, Snapshot{}, 2, [](size_t) { return Counts{10, 1}; },
+    const auto tied = slow_hooks(49, Snapshot{}, 2, [](size_t) { return Counts{10, 1}; },
         [](size_t i) { return Identity{static_cast<uint32_t>(i), "same-symbol", "kiln"}; }, 1);
     check(tied.size() == 2 && tied[0].calls == 1 && tied[1].calls == 1,
           "two distinct sites sharing a symbol remain separate targets");
@@ -219,8 +253,35 @@ int main(int argc, char** argv) {
     check(close > key && stripped[close] == '}', "slowHooks is nested in the worst-step object");
     if (close > key) stripped.erase(key, close - key);
     check(stripped == old, "removing the new key leaves every old JSON field byte-identical");
-    l.slow_hooks = slow_hooks(49, start, 9, load, describe, 0.01);
+    l.slow_hooks = slow_hooks(16, start, 9, load, describe, 0.01);
     check(format(l) == old, "fast-step JSON is byte-identical with the optional key absent");
+    // Per-minute hooks JSON: additive after total_ms, before service sections; absent when empty.
+    {
+        Line ml;
+        ml.has_worst = true;
+        ml.worst_step = 49.0f;
+        ml.has_total = true;
+        ml.total = {8.0f, 32.0f, 49.0f};
+        ml.total_mean = 11.25;
+        ml.sections.push_back({"net", "{\"ok\":1}"});
+        const auto without_hooks = format(ml);
+        ml.window_hooks.total_ms = 142.5;
+        ml.window_hooks.calls = 540;
+        ml.window_hooks.top = {hooks[0]};
+        const auto with_hooks = format(ml);
+        const std::string want =
+            ",\"hooks\":{\"totalMs\":142.500,\"calls\":540,\"top\":[{\"hook\":\"hook\\\"zero\",\"handlerMs\":11.000,"
+            "\"calls\":5,\"mods\":[{\"id\":\"mod-a\",\"ms\":7.000},{\"id\":\"mod\\\\b\",\"ms\":4.000}]}]}";
+        const auto pos = with_hooks.find(want);
+        const auto total_pos = with_hooks.find("\"total_ms\":");
+        const auto net_pos = with_hooks.find(",\"net\":");
+        check(pos != std::string::npos && total_pos < pos && pos < net_pos,
+              "per-minute hooks JSON sits after total_ms and before service sections");
+        auto removed = with_hooks;
+        if (pos != std::string::npos) removed.erase(pos, want.size());
+        check(removed == without_hooks, "removing per-minute hooks leaves every other JSON field byte-identical");
+        check(!section_key_ok("hooks"), "hooks is a reserved key that no service section may take");
+    }
     Worst worst;
     worst.slow_hooks = hooks;
     reset(worst);
@@ -249,10 +310,17 @@ int main(int argc, char** argv) {
     check(collector.find("symbol.empty() ? a.hook : symbol, a.mod") != std::string::npos &&
           chain.find("t->handler_accounts[owner]") != std::string::npos,
           "target/owner accounts share link time and retain installed names after revocation");
-    check(body(tick, "void account_worst(").find("chain::slow_handlers(") != std::string::npos,
-          "step completion attaches handler deltas to the worst record");
-    check(body(tick, "void write_line(").find("l.slow_hooks = w.worst.slow_hooks") != std::string::npos,
-          "the minute line carries the worst step's hooks");
+    const auto win_collector = body(chain, "timing::WindowHooks window_handlers(");
+    check(win_collector.find("timing_snapshot(end)") < win_collector.find("std::lock_guard lock") &&
+              win_collector.find("before = std::move(end)") != std::string::npos,
+          "window_handlers closes its snapshot before the registry lock and advances the baseline");
+    const auto acc = body(tick, "void account_worst(");
+    check(acc.find("stats::beat(") < acc.find("chain::slow_handlers("),
+          "account_worst checks stats::beat before resolving slow_handlers (no work on non-worst slow steps)");
+    const auto wl = body(tick, "void write_line(");
+    check(wl.find("l.slow_hooks = w.worst.slow_hooks") != std::string::npos &&
+              wl.find("hooks::chain::window_handlers(w.window_hook_start)") != std::string::npos,
+          "the minute line carries both the worst step's hooks and the per-minute hook totals");
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

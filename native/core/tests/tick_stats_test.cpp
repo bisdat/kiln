@@ -327,7 +327,7 @@ int main(int argc, char** argv) {
               "a broken section is left out, the line keeps its older fields");
         check(b.find(",\"s\":{\"a\":\"}\"}}\n") != std::string::npos, "a brace inside a string does not close the object");
         check(section_key_ok("net") && section_key_ok("a_1") && !section_key_ok("") && !section_key_ok("total_ms") &&
-                  !section_key_ok(std::string(33, 'a')) && !section_key_ok("a-b"),
+                  !section_key_ok("hooks") && !section_key_ok(std::string(33, 'a')) && !section_key_ok("a-b"),
               "section keys: [a-z0-9_], 1 to 32, none of the line's own");
     }
 

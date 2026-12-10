@@ -3172,51 +3172,360 @@ fn mods_made_before_the_game_update_are_named() {
 
 // ---------------------------------------------------------------- the game's own log (bugs-1206 K1, K3)
 
-/// Report somamint-1206 (part 2): the game's own enshrouded.log held the fatal that decided the case, but the report only
-/// scanned it. Its tail is in the zip now: the last 400 lines within 64 KiB, redacted as Kiln's logs (the home folder,
-/// Steam ids, addresses, and the players the game's own log lines name).
+/// The game's own enshrouded.log is included whole up to GAME_LOG_MAX (2 MiB), preserving startup headers,
+/// 'Receive building zones', and the end of the run, with full redaction. A runaway log larger than GAME_LOG_MAX
+/// keeps both the head (GAME_LOG_CAP_HEAD) and tail (GAME_LOG_CAP_TAIL) with a middle omission marker.
 #[test]
 fn the_game_logs_tail_is_bounded_and_redacted() {
     let f = Fx::healthy("game-log-tail");
-    // short lines: the line bound decides
+    // A realistic ~200 KiB log with 2000+ lines: must go into the zip whole from line 1 to EOF without truncation.
     let mut log = String::new();
+    log.push_str("[I 00:00:00,000] [app] Enshrouded version 0.8.0.0 build 27063612\n");
     log.push_str("[I 00:00:00,001] [server] Player 'Brambleheart' logged in with Permissions:\n");
-    for n in 0..1000 {
-        log.push_str(&format!("[I 00:00:{:02},{:03}] [graphics] step {n}\n", n / 1000, n % 1000));
+    log.push_str("[I 00:00:01,500] [zone] Receive building zones (16 zones)\n");
+    for n in 0..2500 {
+        log.push_str(&format!("[I 00:00:{:02},{:03}] [graphics] step {n:04} {}\n", (n / 1000) % 60, n % 1000, "a".repeat(45)));
     }
-    log.push_str("[I 00:00:09,264] [app] CommandLineParameters: /var/home/frostling/Games/Enshrouded/enshrouded.exe\n");
+    log.push_str("[I 00:00:09,264] [app] CommandLineParameters: /var/home/frostling/Games/Enshrouded/enshrouded.exe password=hunter2\n");
     log.push_str("[I 00:00:09,265] [online] Added peer 0(1) (steamid:76561198000000001) from 203.0.113.7:15636\n");
     log.push_str("[I 00:00:09,266] [server] Remove Entity for Player 'Brambleheart'\n");
     log.push_str("[X 00:00:09,625] No allocator set in BaseDynamicArray\n");
+    assert!(log.len() > 150 * 1024 && (log.len() as u64) < GAME_LOG_MAX, "realistic ~200 KiB log: {}", log.len());
     f.w("enshrouded.log", &log);
     let r = build(&f.input());
     let text = file(&r, "game/enshrouded.log").expect("the game's log is in the zip");
-    let mut lines = text.lines();
-    assert!(lines.next().unwrap().starts_with("... (older lines left out"), "{text}");
-    assert_eq!(lines.count(), GAME_LOG_LINES, "{text}");
+    assert!(!text.contains("left out"), "normal ~200 KiB log must not be truncated");
+    assert!(text.starts_with("[I 00:00:00,000] [app] Enshrouded version 0.8.0.0 build 27063612\n"), "line 1 preserved");
+    assert!(text.contains("Receive building zones (16 zones)\n"), "startup zone line preserved");
+    assert!(text.contains("step 0000 ") && text.contains("step 2499 "), "all middle lines preserved");
     assert!(text.ends_with("No allocator set in BaseDynamicArray\n"), "the end of the log stays");
-    assert!(!text.contains("step 0\n") && text.contains("step 999\n"), "the oldest lines go");
-    for gone in ["frostling", "76561198000000001", "203.0.113.7", "Brambleheart"] {
-        assert!(!text.contains(gone), "{gone}: {text}");
+    for gone in ["frostling", "76561198000000001", "203.0.113.7", "Brambleheart", "hunter2"] {
+        assert!(!text.contains(gone), "{gone} leaked");
     }
-    assert!(text.contains("<home>/Games") && text.contains("<steamid>") && text.contains("<ip>") && text.contains("Player '<player>'"), "{text}");
+    assert!(text.contains("<home>/Games") && text.contains("<steamid>") && text.contains("<ip>")
+        && text.contains("Player '<player>'") && text.contains("password=<redacted>"));
     // Kiln's group (support needs it, as the game-start log): not one the player leaves out
     assert_eq!(file_kind("game/enshrouded.log"), (FileGroup::Kiln, "game-log"));
     assert!(!excludable("game/enshrouded.log"));
     let c = contents(&r);
     let g = c.files.iter().find(|x| x.path == "game/enshrouded.log").unwrap();
     assert_eq!((g.group, g.about.as_str(), g.excludable), (FileGroup::Kiln, "game-log", false));
-    // long lines: the byte bound decides
-    let long: String = (0..2000).map(|n| format!("[I 00:00:00,000] [vulkan] {n:05} {}\n", "x".repeat(200))).collect();
-    f.w("enshrouded.log", &long);
+    // Runaway log exceeding GAME_LOG_MAX (2 MiB): capped with head + middle marker + tail preserved
+    let mut runaway = String::new();
+    runaway.push_str("[I 00:00:00,000] [app] Runaway header line 1\n");
+    runaway.push_str("[I 00:00:01,000] [zone] Receive building zones\n");
+    let pad = "x".repeat(200);
+    for n in 0..12_000 {
+        runaway.push_str(&format!("[I 00:00:00,000] [vulkan] {n:05} {pad}\n"));
+    }
+    assert!(runaway.len() as u64 > GAME_LOG_MAX + 256 * 1024, "must exceed GAME_LOG_MAX: {}", runaway.len());
+    f.w("enshrouded.log", &runaway);
     let r = build(&f.input());
     let text = file(&r, "game/enshrouded.log").unwrap();
-    assert!(text.len() as u64 <= GAME_LOG_MAX + 200, "{}", text.len());
-    assert!(text.lines().count() < GAME_LOG_LINES, "{}", text.lines().count());
-    assert!(text.ends_with(&format!("01999 {}\n", "x".repeat(200))));
+    assert!(text.len() as u64 <= GAME_LOG_MAX + 256, "{}", text.len());
+    assert!(text.starts_with("[I 00:00:00,000] [app] Runaway header line 1\n"), "head preserved");
+    assert!(text.contains("Receive building zones\n"), "startup line in head preserved");
+    assert!(text.contains("... (middle lines left out:"), "middle omission marker present");
+    assert!(!text.contains("05000 "), "middle lines omitted");
+    assert!(text.ends_with(&format!("11999 {pad}\n")), "tail preserved");
     // a short log goes whole, without a note
     f.w("enshrouded.log", "[I 00:00:00,001] [app] hello\n");
     assert_eq!(file(&build(&f.input()), "game/enshrouded.log"), Some("[I 00:00:00,001] [app] hello\n"));
+}
+
+/// The relay refuses the whole report when one of its files is over 2 MiB uncompressed (kilnbot docs/relay-api.md:
+/// "2 MiB an entry"). Redaction can make the game's log longer than the bytes read (a short player name becomes
+/// `<player>`), so a log read whole under GAME_LOG_MAX, or cut to head + tail, must still fit after redaction, keeping
+/// its first lines and its end.
+#[test]
+fn review_gaps_the_game_log_fits_the_relays_file_limit_after_redaction() {
+    assert_eq!(ENTRY_MAX, RELAY_ENTRY_MAX);
+    let f = Fx::healthy("review-gaps-entry-max");
+    let busy = "[I 00:00:05,000] [app] Al Al Al Al Al Al Al Al Al Al\n";
+    let log_of = |lines: usize| {
+        let mut log = String::new();
+        log.push_str("[I 00:00:00,000] [app] Enshrouded version 0.8.0.0 build 27063612\n");
+        log.push_str("[I 00:00:01,000] [server] Player 'Al' logged in with Permissions:\n");
+        log.push_str("[I 00:00:01,500] [zone] Receive building zones (16 zones)\n");
+        log.push_str(&busy.repeat(lines));
+        log.push_str("[X 00:09:00,000] No allocator set in BaseDynamicArray\n");
+        log
+    };
+    // read whole (under GAME_LOG_MAX), more than twice as long once every `Al` is `<player>`
+    let whole = log_of((GAME_LOG_MAX as usize - 4096) / busy.len());
+    assert!((whole.len() as u64) < GAME_LOG_MAX);
+    // cut to head + tail when read (over GAME_LOG_MAX, inside the 4 MiB scan)
+    let runaway = log_of(3 * (GAME_LOG_MAX as usize) / 2 / busy.len());
+    assert!(runaway.len() as u64 > GAME_LOG_MAX);
+    for log in [whole, runaway] {
+        f.w("enshrouded.log", &log);
+        let r = build(&f.input());
+        let text = file(&r, "game/enshrouded.log").unwrap();
+        assert!(text.len() <= RELAY_ENTRY_MAX, "over the relay's file limit: {}", text.len());
+        assert!(text.starts_with("[I 00:00:00,000] [app] Enshrouded version 0.8.0.0 build 27063612\n"), "line 1 kept");
+        assert!(text.contains("Receive building zones (16 zones)\n"), "startup lines kept");
+        assert!(text.contains("... (middle lines left out:"), "says what was left out");
+        assert!(text.ends_with("No allocator set in BaseDynamicArray\n"), "the end of the log stays");
+        assert!(!text.contains(" Al") && text.contains("Player '<player>'"), "the name is redacted everywhere");
+        assert!(text.lines().all(|l| l.is_empty() || l.starts_with('[') || l.starts_with("... (middle")), "whole lines only");
+        if let Some((n, b)) = r.files.iter().find(|(_, b)| b.len() > RELAY_ENTRY_MAX) {
+            panic!("{n} is over the relay's file limit: {}", b.len());
+        }
+    }
+}
+
+/// Every file, not only the game's log: a log in another encoding grows by half again or more as text (each byte that is
+/// not UTF-8 becomes U+FFFD, three bytes), and the relay refuses a report with a file over 2 MiB.
+#[test]
+fn review_gaps_no_report_file_is_over_the_relays_file_limit() {
+    let f = Fx::healthy("review-gaps-entry-max-any");
+    let mut bytes = Vec::new();
+    while bytes.len() < KILN_LOG_MAX as usize {
+        bytes.extend_from_slice(b"[I 00:00:00.000] [kiln] path ");
+        bytes.extend_from_slice(&[0xe9; 40]);
+        bytes.push(b'\n');
+    }
+    f.w("kiln/logs/kiln.log", bytes);
+    let r = build(&f.input());
+    let kiln = file(&r, "game/kiln/logs/kiln.log").unwrap();
+    assert!(kiln.len() <= 2 << 20, "kiln.log is over the relay's file limit: {}", kiln.len());
+    assert!(kiln.ends_with('\n') && kiln.contains('\u{fffd}'), "its newest lines stay");
+    assert!(r.files.iter().all(|(_, b)| b.len() <= 2 << 20));
+}
+
+/// A dedicated server's log names its own Steam game server id at every start, and a client's log the id of the server
+/// it joined; Steam's Web API (IGameServersService/GetServerIPsBySteamID) answers the address for it, so it is replaced
+/// like the address itself. Players' own ids stay `<steamid>` as before; other long numbers are kept.
+#[test]
+fn review_gaps_game_server_steam_ids_are_redacted() {
+    let r = Redactor::new(Some(HOME), Some("frostling"), Some("frost-desk"));
+    assert_eq!(redact("[I 00:00:03,887] [online] Server SteamId: 90298273860831234", &r),
+        "[I 00:00:03,887] [online] Server SteamId: <steamid>");
+    assert_eq!(redact("[I 00:00:34,612] [online] Added peer 0(1) (90299055520140290)", &r),
+        "[I 00:00:34,612] [online] Added peer 0(1) (<steamid>)");
+    // GameServer (type 3) and AnonGameServer (type 4) ids of the public universe, at both ends of the range
+    assert_eq!(redact("85568392920039424 94575592174780415", &r), "<steamid> <steamid>");
+    assert_eq!(redact("player 76561198000000001 joined", &r), "player <steamid> joined");
+    for keep in ["85568392920039423", "94575592174780416", "12345678901234567", "902982738608312340", "size 90298273860831"] {
+        assert_eq!(redact(keep, &r), keep);
+    }
+}
+
+// ---------------------------------------------------------------- the budget (owner 12-10: "Both")
+
+/// The relay's limits (kilnbot relay/zipcheck.mjs and app.mjs, read 12-10): the zip at most 8 MiB as sent, its entries at
+/// most 8 MiB in all uncompressed (summary.txt and report.json too) and 2 MiB each, at most 300 entries, report.json at
+/// most 512 KiB, the request at most 9 MiB.
+const RELAY_ZIP_MAX: usize = 8 << 20;
+const RELAY_TOTAL_MAX: usize = 8 << 20;
+const RELAY_ENTRY_MAX: usize = 2 << 20;
+const RELAY_ENTRIES_MAX: usize = 300;
+const RELAY_REPORT_JSON_MAX: usize = 512 << 10;
+/// What the zip's own bytes may need on top of its entries, kept free under RELAY_TOTAL_MAX (headers, central
+/// directory, deflate's stored blocks for bytes that do not compress).
+const ZIP_ROOM: usize = 256 << 10;
+
+/// `bytes` of log lines tagged `tag`, all different.
+fn log_lines(tag: &str, bytes: usize) -> String {
+    use std::fmt::Write;
+    let mut s = String::with_capacity(bytes + 128);
+    let mut n = 0u32;
+    while s.len() < bytes {
+        let _ = writeln!(s, "[I 12:{:02}:{:02}.000] [{tag}] step {n:07}: nothing to report, all is well", (n / 60) % 60, n % 60);
+        n += 1;
+    }
+    s
+}
+
+/// HTR's stuck report (12-08) at full size: Kiln's own logs past their limits, a 4 MiB game log, other mods' logs, a
+/// .install.json as large as his (172 KB), and more large state files ahead of mods.json in name order than the whole
+/// budget holds (mod-files-<pid>.json: one per game start). `registry` is registry.json's size on disk.
+fn htr_sized(name: &str, registry: usize) -> Fx {
+    let f = Fx::healthy(name);
+    f.w("kiln/logs/kiln.log", log_lines("kiln", 3 << 19));
+    f.w("kiln/logs/tick-stats.jsonl", log_lines("tick", 3 << 19));
+    f.w("shroudlink_client.log", log_lines("link", 250 << 10));
+    let mut game = String::from("[I 00:00:00,000] [app] Enshrouded version 0.8.0.0 build 27063612\n");
+    game.push_str("[I 00:00:01,002] [graphics] - vendor id     : 0x00001002\n");
+    game.push_str(&log_lines("zone", 4 << 20));
+    game.push_str("[I 23:59:59,999] [app] game log ends here\n");
+    f.w("enshrouded.log", game);
+    for n in OTHER_MOD_LOGS {
+        f.w(n, log_lines("mod", 250 << 10));
+    }
+    std::fs::create_dir_all(f.root.join("data/logs")).unwrap();
+    std::fs::write(f.root.join("data/logs/launcher.log"), log_lines("launcher", 250 << 10)).unwrap();
+    let filler = |bytes: usize| format!("{{\"entries\":\"{}\"}}", "x".repeat(bytes));
+    for (n, kib) in [("capabilities", 300), ("hooks", 200), ("last-server", 100), ("library-placements", 900), ("placement-journal", 900)] {
+        f.w(&format!("kiln/state/{n}.json"), filler(kib << 10));
+    }
+    for i in 0..20 {
+        f.w(&format!("kiln/state/mod-files-{}.json", 10000 + i), filler(300 << 10));
+    }
+    f.w("kiln/state/registry.json", filler(registry));
+    f.w("kiln/state/native.json", r#"{"format":1,"marker":"native-kept"}"#);
+    f.w("kiln/state/progress.json", r#"{"format":1,"marker":"progress-kept"}"#);
+    f.w("kiln/chain.ini", "[chain]\n; chain-ini-kept\n");
+    f.w("kiln/kiln.json", r#"{"format":1,"marker":"kiln-json-kept"}"#);
+    let mut receipt: serde_json::Value = serde_json::from_slice(&std::fs::read(f.game.join("kiln/.install.json")).unwrap()).unwrap();
+    receipt["marker"] = "install-json-kept".into();
+    receipt["padding"] = "r".repeat(170 << 10).into();
+    f.w("kiln/.install.json", serde_json::to_vec(&receipt).unwrap());
+    f
+}
+
+fn at(r: &Report, name: &str) -> usize {
+    r.files.iter().position(|(n, _)| n == name).unwrap_or_else(|| panic!("{name} is not in the report"))
+}
+
+/// Owner 12-10 ("Both"): the small Kiln files go in before the game's log, and the budget is about 7.5 MiB. With
+/// HTR's report and a 2 MiB game log, mods.json, the profile, the chain, kiln.json, the receipt and the listings are
+/// all there whole; the game's log keeps its first and last lines; large state files take what is left.
+#[test]
+fn budget_an_htr_sized_report_keeps_the_small_kiln_files_with_a_2_mib_game_log() {
+    let f = htr_sized("budget-htr", 900 << 10);
+    let r = build(&f.input());
+    let game_log = at(&r, "game/enshrouded.log");
+    for (name, mark) in [
+        ("game/kiln/state/mods.json", "chat-plus"),
+        ("game/kiln/state/boot.json", "verified-only"),
+        ("game/kiln/state/native.json", "native-kept"),
+        ("game/kiln/state/progress.json", "progress-kept"),
+        ("game/kiln/profile.json", "my-mods"),
+        ("game/kiln/chain.ini", "chain-ini-kept"),
+        ("game/kiln/kiln.json", "kiln-json-kept"),
+        ("game/kiln/.install.json", "install-json-kept"),
+        ("listings/game-folder.txt", "enshrouded.exe"),
+        ("listings/kiln-folder.txt", "kiln/state"),
+        ("listings/mod-folders.txt", "Each engine's mods folder"),
+        (STARTUP_GRAPHICS_FILE, "vendor id"),
+    ] {
+        let text = file(&r, name).unwrap_or_else(|| panic!("{name} is not in the report"));
+        assert!(text.contains(mark) && !text.contains("size limit"), "{name} was cut: {}", &text[..text.len().min(300)]);
+        assert!(at(&r, name) < game_log, "{name} goes in before the game's log");
+        assert!(!r.errors.iter().any(|e| e.starts_with(name)), "{name}: {:?}", r.errors);
+    }
+    assert!(file(&r, "game/kiln/.install.json").unwrap().len() > 170 << 10, "the receipt whole");
+    // the game's log got its full share, with its first and last lines
+    let log = file(&r, "game/enshrouded.log").unwrap();
+    assert!(log.len() > 3 << 19 && log.len() <= ENTRY_MAX, "{}", log.len());
+    assert!(log.starts_with("[I 00:00:00,000] [app] Enshrouded version") && log.ends_with("game log ends here\n"), "{}", &log[..300]);
+    // registry.json is not small here (HTR's: 925 KB): it waits with the other state files
+    assert!(at(&r, "game/kiln/state/registry.json") > game_log);
+    let files: usize = r.files.iter().filter(|(n, _)| n != "summary.txt" && n != "report.json").map(|(_, b)| b.len()).sum();
+    assert!(files <= TOTAL_MAX, "{files} > {TOTAL_MAX}");
+    assert!(files > 7 << 20, "about 7.5 MiB, and this report fills it: {files}");
+}
+
+/// Two builds of one folder give the same files in the same order (Save builds the preview and the zip apart), and
+/// the preview lists what Send uploads: the same names, sizes and order as the zip's entries. A small registry.json
+/// goes in with the other small Kiln files.
+#[test]
+fn budget_the_order_is_deterministic_and_the_preview_is_the_upload() {
+    let f = htr_sized("budget-order", 20 << 10);
+    let a = build(&f.input());
+    let b = build(&f.input());
+    let names = |r: &Report| r.files.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&a), names(&b));
+    for ((n, x), (_, y)) in a.files.iter().zip(&b.files) {
+        // summary.txt and report.json say when they were written
+        if n != "summary.txt" && n != "report.json" {
+            assert!(x == y, "{n} differs between two builds");
+        }
+    }
+    assert!(at(&a, "game/kiln/state/registry.json") < at(&a, "game/enshrouded.log"));
+    let c = contents(&a);
+    let shown: Vec<(String, u64)> = c.files.iter().filter(|x| !x.excluded).map(|x| (x.path.clone(), x.size)).collect();
+    let sent: Vec<(String, u64)> = a.files.iter().map(|(n, b)| (n.clone(), b.len() as u64)).collect();
+    assert_eq!(shown, sent);
+    assert_eq!(c.size, sent.iter().map(|(_, s)| s).sum::<u64>());
+    #[cfg(feature = "zip")]
+    {
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes(&a).unwrap())).unwrap();
+        assert_eq!(z.len(), a.files.len());
+        for (i, (name, data)) in a.files.iter().enumerate() {
+            let mut e = z.by_index(i).unwrap();
+            assert_eq!(e.name().unwrap(), name.as_str());
+            let mut got = Vec::new();
+            std::io::Read::read_to_end(&mut e, &mut got).unwrap();
+            assert!(&got == data, "{name}");
+        }
+    }
+}
+
+/// The budget and the limits of summary.txt, report.json and the number of files leave room under every relay limit,
+/// and a full report from a player who started the game 400 times (400 more mod-files-<pid>.json) is one the relay takes.
+#[test]
+fn budget_a_full_report_stays_under_every_relay_limit() {
+    assert_eq!(TOTAL_MAX, 7 * (1 << 20) + (1 << 19), "about 7.5 MiB (owner 12-10)");
+    assert!(TOTAL_MAX + SUMMARY_MAX + REPORT_JSON_MAX + ZIP_ROOM <= RELAY_TOTAL_MAX);
+    assert!(TOTAL_MAX + SUMMARY_MAX + REPORT_JSON_MAX + ZIP_ROOM <= RELAY_ZIP_MAX);
+    assert!(FILES_MAX < RELAY_ENTRIES_MAX && REPORT_JSON_MAX <= RELAY_REPORT_JSON_MAX && SUMMARY_MAX <= RELAY_ENTRY_MAX);
+    let f = htr_sized("budget-relay", 900 << 10);
+    for i in 0..400 {
+        f.w(&format!("kiln/state/mod-files-{}.json", 20000 + i), r#"{"format":1,"mods":[]}"#);
+    }
+    let r = build(&f.input());
+    let total: usize = r.files.iter().map(|(_, b)| b.len()).sum();
+    assert!(total <= RELAY_TOTAL_MAX - ZIP_ROOM, "{total}");
+    assert!(r.files.len() <= FILES_MAX, "{} files", r.files.len());
+    if let Some((n, b)) = r.files.iter().find(|(_, b)| b.len() > RELAY_ENTRY_MAX) {
+        panic!("{n}: {} bytes", b.len());
+    }
+    assert!(file(&r, "report.json").unwrap().len() <= REPORT_JSON_MAX);
+    assert!(r.errors.iter().any(|e| e.contains("a report holds at most")), "{:?}", &r.errors[..r.errors.len().min(5)]);
+    #[cfg(feature = "zip")]
+    assert!(zip_bytes(&r).unwrap().len() <= RELAY_ZIP_MAX);
+}
+
+/// summary.txt and report.json stay within their own limits however many findings and unread files there are:
+/// summary.txt keeps its first whole lines, report.json its shape (the relay checks format, tool and the findings
+/// list), the unread files halved first, then the findings.
+#[test]
+fn budget_summary_and_report_json_stay_within_their_limits() {
+    let long: String = (0..20000).map(|i| format!("- [warning] finding number {i}, with words enough to make it long\n")).collect();
+    let s = cap_summary(long);
+    assert!(s.len() <= SUMMARY_MAX, "{}", s.len());
+    assert!(s.starts_with("- [warning] finding number 0,") && s.ends_with("size limit)\n"), "{}", &s[s.len() - 200..]);
+    assert!(s.lines().rev().nth(1).unwrap().ends_with("make it long"), "whole lines");
+    assert_eq!(cap_summary("short\n".into()), "short\n");
+    let findings: Vec<Finding> = (0..3000).map(|i| Finding { id: format!("f{i}"), level: Level::Warning, text: "w".repeat(100) }).collect();
+    let errors: Vec<String> = (0..3000).map(|i| format!("game/kiln/state/mod-files-{i}.json: left out, a report holds at most 250 files")).collect();
+    let doc = |f: &[Finding], e: &[String]| serde_json::json!({"format": 1, "tool": "kiln-launcher test", "findings": f, "errors": e});
+    let json = report_json(&findings, &errors, doc);
+    assert!(json.len() <= REPORT_JSON_MAX, "{}", json.len());
+    let v: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(v["format"], 1);
+    assert!(!v["findings"].as_array().unwrap().is_empty());
+    let small = report_json(&findings[..2], &errors[..2], doc);
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&small).unwrap()["errors"].as_array().unwrap().len(), 2);
+}
+
+/// A game log that meets the end of the budget is cut in its middle, as one over GAME_LOG_MAX: its first lines (a
+/// quarter of the room), a line that says why, and its last lines, all whole; summary.txt names it.
+#[test]
+fn budget_a_game_log_that_meets_the_end_of_the_budget_keeps_its_first_and_last_lines() {
+    let f = Fx::healthy("budget-game-log-room");
+    let red = red(&f.root);
+    for size in [3 << 20, 1 << 20] {
+        let mut game = String::from("[I 00:00:00,000] [app] Enshrouded version 0.8.0.0 build 27063612\n");
+        game.push_str(&log_lines("zone", size));
+        game.push_str("[I 23:59:59,999] [app] game log ends here\n");
+        f.w("enshrouded.log", &game);
+        let room = 600 << 10;
+        let mut cx = Ctx { game: Some(&f.game), red: &red, exclude: &[], files: Vec::new(), left_out: Vec::new(),
+            total: TOTAL_MAX - room, errors: Vec::new(), findings: Vec::new() };
+        let log = GameLog { name: GAME_LOGS[0], content: read_game_log(&f.game, GAME_LOGS[0]) };
+        cx.add_game_log(&log);
+        let text = std::str::from_utf8(&cx.files[0].1).unwrap();
+        assert!(cx.total <= TOTAL_MAX && text.len() > room - 1024, "{size}: {}", text.len());
+        assert!(text.starts_with("[I 00:00:00,000] [app] Enshrouded version") && text.ends_with("game log ends here\n"), "{size}");
+        assert!(text.contains("the report's size limit"), "{size}");
+        assert!(text.lines().all(|l| l.starts_with("[I ") || l.starts_with("... (middle lines left out")), "{size}: whole lines");
+        let head = text.find("... (middle lines left out").unwrap();
+        assert!(head <= room / 4 && head > room / 4 - 1024, "{size}: the first quarter: {head}");
+        assert!(cx.errors.iter().any(|e| e.starts_with("game/enshrouded.log") && e.contains("size limit")), "{size}: {:?}", cx.errors);
+    }
 }
 
 /// A dedicated server's log is `logs/enshrouded_server.log`; its player lines are the game's own.
@@ -3339,7 +3648,7 @@ fn review_k1k3_game_log_drops_a_cut_line_without_a_newline() {
     let r = build(&f.input());
     let text = file(&r, "game/enshrouded.log").unwrap();
     assert!(!text.contains("PrivateSuffix"), "cut player name escaped: {text}");
-    assert!(text.starts_with("... (older lines left out"));
+    assert!(text.starts_with("... (middle lines left out:"), "{text}");
 }
 
 #[test]
@@ -3499,15 +3808,14 @@ fn startup_log(session_lines: usize) -> String {
     l
 }
 
-/// The game's startup graphics lines are in the zip even when the session after them is long: the verdicts of the
-/// log's first seconds (the GPU's vendor id, "Skipping DLSS on non-Nvidia GPU") that the last 400 lines never hold.
+/// The game's startup graphics lines stay in their own summary file beside the full game log.
 #[test]
 fn the_game_logs_startup_graphics_lines_are_kept_beside_its_tail() {
     let f = Fx::healthy("gfx-startup");
     f.w("enshrouded.log", startup_log(3000));
     let r = build(&f.input());
-    let tail = file(&r, "game/enshrouded.log").expect("the tail is there as before");
-    assert!(!tail.contains("Skipping DLSS"), "the tail is the last 400 lines: {tail}");
+    let full = file(&r, "game/enshrouded.log").expect("the full game log is in the zip");
+    assert!(full.contains("Skipping DLSS") && full.contains("play 2999"), "normal ~120 KiB log stays whole");
     let text = file(&r, "game/enshrouded-startup-graphics.txt").expect("the startup lines are in the zip");
     assert!(text.starts_with("The game's startup graphics lines"), "labelled on the first line: {text}");
     for kept in ["Starting device enumeration", "Vulkan device 0 (AMD Custom GPU 0932 (RADV VANGOGH)):", "- vendor id     : 0x00001002",
@@ -3538,19 +3846,35 @@ fn the_game_logs_startup_graphics_lines_are_kept_beside_its_tail() {
     assert!(file(&build(&input), "game/enshrouded-startup-graphics.txt").is_some());
 }
 
-/// The scan of the log's end is 4 MiB: the start of a larger log is out of that window, and still read from its start.
+/// A runaway log larger than the 4 MiB scan window keeps both head and tail in game/enshrouded.log,
+/// redacts player names that only appeared in the startup head (outside the 4 MiB tail scan), and still
+/// populates game/enshrouded-startup-graphics.txt from the start of the file.
 #[test]
 fn the_startup_graphics_lines_of_a_log_larger_than_the_scan_window_are_read_from_its_start() {
     let f = Fx::healthy("gfx-startup-big");
     let mut log = startup_log(0);
+    log.push_str("[I 00:00:02,100] [zone] Receive building zones (early startup)\n");
+    log.push_str("[I 00:00:02,200] [server] Player 'EarlyHeadGuest' logged in with Permissions:\n");
+    log.push_str("[I 00:00:02,300] [app] greeting EarlyHeadGuest from /var/home/frostling/saves\n");
     let filler = format!("[I 00:01:00,000] [app] {}\n", "x".repeat(100));
     log.push_str(&filler.repeat(GAME_LOG_SCAN_MAX as usize / filler.len() + 1000));
     assert!(log.len() as u64 > GAME_LOG_SCAN_MAX + 64 * 1024, "the start is out of the scan window: {}", log.len());
+    log.push_str("[I 00:08:59,000] [server] Player 'LateTailGuest' logged in with Permissions:\n");
+    log.push_str("[I 00:08:59,500] [app] goodbye LateTailGuest from 203.0.113.9\n");
     log.push_str("[I 00:09:00,000] [graphics] a line at the very end\n");
     f.w("enshrouded.log", &log);
     let r = build(&f.input());
-    let tail = file(&r, "game/enshrouded.log").unwrap();
-    assert!(tail.contains("a line at the very end") && !tail.contains("Skipping DLSS"), "{}", tail.len());
+    let capped = file(&r, "game/enshrouded.log").unwrap();
+    assert!(capped.len() as u64 <= GAME_LOG_MAX + 256, "{}", capped.len());
+    assert!(capped.contains("Skipping DLSS on non-Nvidia GPU") && capped.contains("Receive building zones (early startup)"),
+        "head preserved in capped runaway log");
+    assert!(capped.contains("... (middle lines left out:"), "middle omission marker present");
+    assert!(capped.contains("a line at the very end"), "tail preserved in capped runaway log");
+    for gone in ["EarlyHeadGuest", "LateTailGuest", "frostling", "203.0.113.9"] {
+        assert!(!capped.contains(gone), "{gone} leaked in capped runaway log");
+    }
+    assert!(capped.contains("greeting <player> from <home>/saves"), "head player name redacted outside login line too");
+    assert!(capped.contains("goodbye <player> from <ip>"), "tail player name and IP redacted");
     let text = file(&r, "game/enshrouded-startup-graphics.txt").expect("read from the start of the file");
     assert!(text.contains("Skipping DLSS on non-Nvidia GPU") && text.contains("- vendor id     : 0x00001002"), "{text}");
     assert!(!text.contains("a line at the very end"), "only the start of the log: {text}");

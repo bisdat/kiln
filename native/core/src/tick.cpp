@@ -134,10 +134,12 @@ struct Window {
     std::vector<float> wait;
     stats::Part wait_part, windows;
     stats::Worst worst;
-    hooks::timing::Snapshot hook_start;  // this world's per-step baseline; numeric only on fast steps
+    hooks::timing::Snapshot hook_start;         // this world's per-step baseline; numeric only on fast steps
+    hooks::timing::Snapshot window_hook_start;  // this world's per-minute baseline; updated once a minute
+    bool has_window_hook_start = false;
 };
 // A new window. The vectors keep their capacity: after the first minute a step allocates nothing for its numbers.
-void reset(Window& w) {
+void reset(Window& w, bool reset_window_hooks = true) {
     w.start = 0;
     w.steps = 0;
     w.clock = 0;
@@ -146,6 +148,7 @@ void reset(Window& w) {
     w.wait_part = stats::Part{};
     w.windows = stats::Part{};
     stats::reset(w.worst);
+    if (reset_window_hooks) w.has_window_hook_start = false;
 }
 Window g_win;
 stats::Subs g_slots;  // the server world's subscribers' times (tick thread), parallel to g_pre / g_post
@@ -407,6 +410,8 @@ void write_line(Window& w, const stats::Subs& slots, const char* world, double s
         stats::top(l.worst_pre_subs, stats::kPreTop);
     }
     if (tasks != TasksPart::None) l.has_tasks = tasks_svc::tasks_window(kind, tasks == TasksPart::ApplyOnly, &l.tasks);
+    if (tasks == TasksPart::Whole && w.has_window_hook_start)
+        l.window_hooks = hooks::chain::window_handlers(w.window_hook_start);
     l.has_impact = read_impact_pool(kind, &l.impact);
     if (kind == KILN_WORLD_SERVER) collect_sections(l.sections);  // kiln.internal.tickstats: the server world's line only
     const std::string line = stats::format(l);
@@ -429,11 +434,13 @@ void write_window(Window& w, stats::Subs& slots, const char* world, size_t pre_s
     if (w.start == 0) w.start = now;
     const double span = now - w.start;
     if (span < 60000.0) return;
+    bool keep_hook_baseline = false;
     try {  // a line that cannot be built (out of memory) is skipped; it never stops the tick
         write_line(w, slots, world, span, pre_subs, post_subs, waits, tasks, kind);
+        keep_hook_baseline = (tasks == TasksPart::Whole && w.has_window_hook_start);
     } catch (...) {
     }
-    reset(w);
+    reset(w, !keep_hook_baseline);
     stats::clear(slots);
     w.start = now;
 }
@@ -441,9 +448,8 @@ void write_window(Window& w, stats::Subs& slots, const char* world, size_t pre_s
 // The step's numbers into its window: the worst step keeps its breakdown and the local time it ended.
 void account_worst(Window& w, const stats::Subs& slots, float pre, float step, float post, float wait, float windows,
                    bool post_ran) {
-    auto slow_hooks = hooks::chain::slow_handlers(w.hook_start, pre + step + post);
     if (!stats::beat(w.worst, pre, step, post, wait, windows, slots, post_ran)) return;
-    w.worst.slow_hooks = std::move(slow_hooks);
+    w.worst.slow_hooks = hooks::chain::slow_handlers(w.hook_start, pre + step + post);
     w.worst.host_slow = t_host_slow;  // a fixed-size copy: Kiln.Host's slowest handler of this step, if it named one
     SYSTEMTIME t;
     GetLocalTime(&t);
@@ -568,6 +574,10 @@ uintptr_t server_step(uintptr_t storage, uintptr_t ticked, uintptr_t r8, uintptr
             g_server_world_seen = world;
             begin_world(KILN_WORLD_SERVER, world);
             fresh = true;
+        }
+        if (!g_win.has_window_hook_start) {
+            g_win.window_hook_start = g_win.hook_start;
+            g_win.has_window_hook_start = true;
         }
         const uint64_t v = reg::version();
         if (v != g_version) {
@@ -742,6 +752,10 @@ uintptr_t other_step(uint32_t kind, uintptr_t storage, uintptr_t ticked, uintptr
             K.world = world;
             begin_world(kind, world);
             fresh = true;
+        }
+        if (kind == KILN_WORLD_CLIENT && !K.win.has_window_hook_start) {
+            K.win.window_hook_start = K.win.hook_start;
+            K.win.has_window_hook_start = true;
         }
         refresh(kind, K);
         drain_tasks(kind);
