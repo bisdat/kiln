@@ -3822,7 +3822,7 @@
         "chatClicks": "클릭 가능한 채팅 줄",
         "chatLog": "채팅 로그",
         "outlines": "모드 윤곽선",
-        "kilnMenuEntry": "게임 메뉴에 Kiln 표시"
+        "kilnMenusAndNotices": "게임 메뉴와 알림에 Kiln 표시"
       }
     },
     "kilnFile": {

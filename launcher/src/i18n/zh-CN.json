@@ -4108,7 +4108,7 @@
         "chatHistory": "聊天记录",
         "chatCompletion": "聊天自动补全",
         "outlines": "模组绘制的轮廓",
-        "kilnMenuEntry": "在游戏菜单中显示 Kiln"
+        "kilnMenusAndNotices": "在游戏菜单和通知中显示 Kiln"
       }
     },
     "kilnFile": {

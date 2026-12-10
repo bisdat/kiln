@@ -4860,7 +4860,7 @@
         "chatClicks": "Clickable chat lines",
         "chatLog": "Chat log",
         "outlines": "Mods' outlines",
-        "kilnMenuEntry": "Show Kiln in the game's menus"
+        "kilnMenusAndNotices": "Show Kiln in the game's menus and notices"
       }
     },
     "kilnFile": {
