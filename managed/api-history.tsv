@@ -37194,6 +37194,19 @@ managed	Kiln.TestKit	Kiln.TestKit.FakeDamageNumber.WeaponCategory.get -> uint	0.
 managed	Kiln.TestKit	Kiln.TestKit.FakeDamageNumber.WeaponCategory.init -> void	0.2.0-dev.32.30	0.2.51
 managed	Kiln.TestKit	Kiln.TestKit.FakeDamageNumber.WorldPosition.get -> Kiln.WorldPosition	0.2.0-dev.32.30	0.2.51
 managed	Kiln.TestKit	Kiln.TestKit.FakeDamageNumber.WorldPosition.init -> void	0.2.0-dev.32.30	0.2.51
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageLabel	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageLabel.<Clone>$() -> Kiln.TestKit.FakeDrawnDamageLabel!	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageLabel.Color.get -> Kiln.Color?	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageLabel.Color.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageLabel.Deconstruct(out Kiln.DamageLabel Label, out bool Visible, out string! Text, out Kiln.Color? Color) -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageLabel.Equals(Kiln.TestKit.FakeDrawnDamageLabel? other) -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageLabel.FakeDrawnDamageLabel(Kiln.DamageLabel Label, bool Visible, string! Text, Kiln.Color? Color) -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageLabel.Label.get -> Kiln.DamageLabel	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageLabel.Label.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageLabel.Text.get -> string!	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageLabel.Text.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageLabel.Visible.get -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageLabel.Visible.init -> void	0.2.0-dev.32.34	0.2.53
 managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageNumber	0.2.0-dev.32.30	0.2.51
 managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageNumber.<Clone>$() -> Kiln.TestKit.FakeDrawnDamageNumber!	0.2.0-dev.32.30	0.2.51
 managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageNumber.AgeSeconds.get -> float	0.2.0-dev.32.30	0.2.51
@@ -37213,12 +37226,49 @@ managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageNumber.Id.get -> ulong	0.2.0-de
 managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageNumber.Id.init -> void	0.2.0-dev.32.30	0.2.51
 managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageNumber.IsImmune.get -> bool	0.2.0-dev.32.30	0.2.51
 managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageNumber.IsImmune.init -> void	0.2.0-dev.32.30	0.2.51
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageNumber.Labels.get -> System.Collections.Generic.IReadOnlyDictionary<Kiln.DamageLabel, Kiln.TestKit.FakeDrawnDamageLabel!>!	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageNumber.Labels.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageNumber.LabelsHidden.get -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageNumber.LabelsHidden.init -> void	0.2.0-dev.32.34	0.2.53
 managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageNumber.Scale.get -> float	0.2.0-dev.32.30	0.2.51
 managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageNumber.Scale.init -> void	0.2.0-dev.32.30	0.2.51
 managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageNumber.ScreenPosition.get -> System.Numerics.Vector2	0.2.0-dev.32.30	0.2.51
 managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageNumber.ScreenPosition.init -> void	0.2.0-dev.32.30	0.2.51
 managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageNumber.Text.get -> string!	0.2.0-dev.32.30	0.2.51
 managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnDamageNumber.Text.init -> void	0.2.0-dev.32.30	0.2.51
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.<Clone>$() -> Kiln.TestKit.FakeDrawnEnemyBar!	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.Alpha.get -> float	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.Alpha.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.CanvasPosition.get -> System.Numerics.Vector2	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.CanvasPosition.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.Deconstruct(out Kiln.EntityId Entity, out Kiln.EnemyBarKind Kind, out int Health, out int MaxHealth, out int Level, out System.Numerics.Vector2 ScreenPosition, out System.Numerics.Vector2 CanvasPosition, out float Alpha, out float Scale, out bool Hidden, out bool HiddenByMod, out bool HiddenByGame, out bool IsHostile, out bool IsClamped) -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.Entity.get -> Kiln.EntityId	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.Entity.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.Equals(Kiln.TestKit.FakeDrawnEnemyBar? other) -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.FakeDrawnEnemyBar(Kiln.EntityId Entity, Kiln.EnemyBarKind Kind, int Health, int MaxHealth, int Level, System.Numerics.Vector2 ScreenPosition, System.Numerics.Vector2 CanvasPosition, float Alpha, float Scale, bool Hidden, bool HiddenByMod, bool HiddenByGame, bool IsHostile, bool IsClamped) -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.Health.get -> int	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.Health.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.Hidden.get -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.Hidden.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.HiddenByGame.get -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.HiddenByGame.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.HiddenByMod.get -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.HiddenByMod.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.IsClamped.get -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.IsClamped.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.IsHostile.get -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.IsHostile.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.Kind.get -> Kiln.EnemyBarKind	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.Kind.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.Level.get -> int	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.Level.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.MaxHealth.get -> int	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.MaxHealth.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.Scale.get -> float	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.Scale.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.ScreenPosition.get -> System.Numerics.Vector2	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeDrawnEnemyBar.ScreenPosition.init -> void	0.2.0-dev.32.34	0.2.53
 managed	Kiln.TestKit	Kiln.TestKit.FakeEcall	0.2.0-dev.29	0.2.4
 managed	Kiln.TestKit	Kiln.TestKit.FakeEcall.Deconstruct(out string! Native, out uint Site) -> void	0.2.0-dev.29	0.2.4
 managed	Kiln.TestKit	Kiln.TestKit.FakeEcall.Equals(Kiln.TestKit.FakeEcall other) -> bool	0.2.0-dev.29	0.2.4
@@ -37228,6 +37278,32 @@ managed	Kiln.TestKit	Kiln.TestKit.FakeEcall.Native.get -> string!	0.2.0-dev.29	0
 managed	Kiln.TestKit	Kiln.TestKit.FakeEcall.Native.init -> void	0.2.0-dev.29	0.2.4
 managed	Kiln.TestKit	Kiln.TestKit.FakeEcall.Site.get -> uint	0.2.0-dev.29	0.2.4
 managed	Kiln.TestKit	Kiln.TestKit.FakeEcall.Site.init -> void	0.2.0-dev.29	0.2.4
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.<Clone>$() -> Kiln.TestKit.FakeEnemyBar!	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.Alpha.get -> float	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.Alpha.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.CanvasPosition.get -> System.Numerics.Vector2	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.CanvasPosition.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.Entity.get -> Kiln.EntityId	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.Entity.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.Equals(Kiln.TestKit.FakeEnemyBar? other) -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.FakeEnemyBar() -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.Health.get -> int	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.Health.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.IsClamped.get -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.IsClamped.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.IsHiddenByGame.get -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.IsHiddenByGame.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.Kind.get -> Kiln.EnemyBarKind	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.Kind.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.Level.get -> int	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.Level.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.MaxHealth.get -> int	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.MaxHealth.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.Scale.get -> float	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.Scale.init -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.ScreenPosition.get -> System.Numerics.Vector2	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.FakeEnemyBar.ScreenPosition.init -> void	0.2.0-dev.32.34	0.2.53
 managed	Kiln.TestKit	Kiln.TestKit.FakeGameNativeCall	0.2.0-dev.29	0.2.4
 managed	Kiln.TestKit	Kiln.TestKit.FakeGameNativeCall.ArgCount.get -> int	0.2.0-dev.29	0.2.4
 managed	Kiln.TestKit	Kiln.TestKit.FakeGameNativeCall.Bytes(int index) -> System.Span<byte>	0.2.0-dev.29	0.2.4
@@ -38149,6 +38225,11 @@ managed	Kiln.TestKit	Kiln.TestKit.HarnessUiDamageNumbers	0.2.0-dev.32.30	0.2.51
 managed	Kiln.TestKit	Kiln.TestKit.HarnessUiDamageNumbers.Clear() -> void	0.2.0-dev.32.30	0.2.51
 managed	Kiln.TestKit	Kiln.TestKit.HarnessUiDamageNumbers.Frame(params Kiln.TestKit.FakeDamageNumber![]! numbers) -> System.Collections.Generic.IReadOnlyList<Kiln.TestKit.FakeDrawnDamageNumber!>!	0.2.0-dev.32.30	0.2.51
 managed	Kiln.TestKit	Kiln.TestKit.HarnessUiDamageNumbers.HarnessUiDamageNumbers(Kiln.TestKit.KilnHarness! harness) -> void	0.2.0-dev.32.30	0.2.51
+managed	Kiln.TestKit	Kiln.TestKit.HarnessUiEnemyBars	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.HarnessUiEnemyBars.Clear() -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.HarnessUiEnemyBars.Frame(params Kiln.TestKit.FakeEnemyBar![]! bars) -> System.Collections.Generic.IReadOnlyList<Kiln.TestKit.FakeDrawnEnemyBar!>!	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.HarnessUiEnemyBars.HarnessUiEnemyBars(Kiln.TestKit.KilnHarness! harness) -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	Kiln.TestKit.HarnessUiEnemyBars.ResetWorld() -> void	0.2.0-dev.32.34	0.2.53
 managed	Kiln.TestKit	Kiln.TestKit.HarnessUiInventory	0.2.0-dev.30	0.2.12
 managed	Kiln.TestKit	Kiln.TestKit.HarnessUiInventory.Click(int index, Kiln.SlotButton button = Kiln.SlotButton.Left, Kiln.SlotModifiers modifiers = Kiln.SlotModifiers.None) -> Kiln.TestKit.FakeSlotClickResult	0.2.0-dev.30	0.2.12
 managed	Kiln.TestKit	Kiln.TestKit.HarnessUiInventory.ClickSubscriptions.get -> int	0.2.0-dev.30	0.2.12
@@ -38332,6 +38413,7 @@ managed	Kiln.TestKit	Kiln.TestKit.KilnHarness.Terrain.get -> Kiln.TestKit.Harnes
 managed	Kiln.TestKit	Kiln.TestKit.KilnHarness.Time.get -> Kiln.TestKit.HarnessTime!	0.2.0-dev.27	0.2.2
 managed	Kiln.TestKit	Kiln.TestKit.KilnHarness.UiChest.get -> Kiln.TestKit.HarnessUiChest!	0.2.0-dev.31	0.2.17
 managed	Kiln.TestKit	Kiln.TestKit.KilnHarness.UiDamageNumbers.get -> Kiln.TestKit.HarnessUiDamageNumbers!	0.2.0-dev.32.30	0.2.51
+managed	Kiln.TestKit	Kiln.TestKit.KilnHarness.UiEnemyBars.get -> Kiln.TestKit.HarnessUiEnemyBars!	0.2.0-dev.32.34	0.2.53
 managed	Kiln.TestKit	Kiln.TestKit.KilnHarness.UiInventory.get -> Kiln.TestKit.HarnessUiInventory!	0.2.0-dev.30	0.2.12
 managed	Kiln.TestKit	Kiln.TestKit.KilnHarness.UiItemDetail.get -> Kiln.TestKit.HarnessUiItemDetail!	0.2.0-dev.30.5	0.2.14
 managed	Kiln.TestKit	Kiln.TestKit.KilnHarness.UiNativeTints.get -> Kiln.TestKit.HarnessUiNativeTints!	0.2.0-dev.31	0.2.17
@@ -38573,10 +38655,19 @@ managed	Kiln.TestKit	override Kiln.TestKit.FakeCraftSourceRegistration.ToString(
 managed	Kiln.TestKit	override Kiln.TestKit.FakeDamageNumber.Equals(object? obj) -> bool	0.2.0-dev.32.30	0.2.51
 managed	Kiln.TestKit	override Kiln.TestKit.FakeDamageNumber.GetHashCode() -> int	0.2.0-dev.32.30	0.2.51
 managed	Kiln.TestKit	override Kiln.TestKit.FakeDamageNumber.ToString() -> string!	0.2.0-dev.32.30	0.2.51
+managed	Kiln.TestKit	override Kiln.TestKit.FakeDrawnDamageLabel.Equals(object? obj) -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	override Kiln.TestKit.FakeDrawnDamageLabel.GetHashCode() -> int	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	override Kiln.TestKit.FakeDrawnDamageLabel.ToString() -> string!	0.2.0-dev.32.34	0.2.53
 managed	Kiln.TestKit	override Kiln.TestKit.FakeDrawnDamageNumber.Equals(object? obj) -> bool	0.2.0-dev.32.30	0.2.51
 managed	Kiln.TestKit	override Kiln.TestKit.FakeDrawnDamageNumber.GetHashCode() -> int	0.2.0-dev.32.30	0.2.51
 managed	Kiln.TestKit	override Kiln.TestKit.FakeDrawnDamageNumber.ToString() -> string!	0.2.0-dev.32.30	0.2.51
+managed	Kiln.TestKit	override Kiln.TestKit.FakeDrawnEnemyBar.Equals(object? obj) -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	override Kiln.TestKit.FakeDrawnEnemyBar.GetHashCode() -> int	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	override Kiln.TestKit.FakeDrawnEnemyBar.ToString() -> string!	0.2.0-dev.32.34	0.2.53
 managed	Kiln.TestKit	override Kiln.TestKit.FakeEcall.GetHashCode() -> int	0.2.0-dev.29	0.2.4
+managed	Kiln.TestKit	override Kiln.TestKit.FakeEnemyBar.Equals(object? obj) -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	override Kiln.TestKit.FakeEnemyBar.GetHashCode() -> int	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	override Kiln.TestKit.FakeEnemyBar.ToString() -> string!	0.2.0-dev.32.34	0.2.53
 managed	Kiln.TestKit	override Kiln.TestKit.FakeHealth.ToString() -> string!	0.2.0-dev.27	0.2.2
 managed	Kiln.TestKit	override Kiln.TestKit.FakeHit.ToString() -> string!	0.2.0-dev.27	0.2.2
 managed	Kiln.TestKit	override Kiln.TestKit.FakeImpactCallRecord.Equals(object? obj) -> bool	0.2.0-dev.29	0.2.4
@@ -38661,10 +38752,16 @@ managed	Kiln.TestKit	static Kiln.TestKit.FakeCraftSourceRegistration.operator !=
 managed	Kiln.TestKit	static Kiln.TestKit.FakeCraftSourceRegistration.operator ==(Kiln.TestKit.FakeCraftSourceRegistration? left, Kiln.TestKit.FakeCraftSourceRegistration? right) -> bool	0.2.0-dev.30.6	0.2.15
 managed	Kiln.TestKit	static Kiln.TestKit.FakeDamageNumber.operator !=(Kiln.TestKit.FakeDamageNumber? left, Kiln.TestKit.FakeDamageNumber? right) -> bool	0.2.0-dev.32.30	0.2.51
 managed	Kiln.TestKit	static Kiln.TestKit.FakeDamageNumber.operator ==(Kiln.TestKit.FakeDamageNumber? left, Kiln.TestKit.FakeDamageNumber? right) -> bool	0.2.0-dev.32.30	0.2.51
+managed	Kiln.TestKit	static Kiln.TestKit.FakeDrawnDamageLabel.operator !=(Kiln.TestKit.FakeDrawnDamageLabel? left, Kiln.TestKit.FakeDrawnDamageLabel? right) -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	static Kiln.TestKit.FakeDrawnDamageLabel.operator ==(Kiln.TestKit.FakeDrawnDamageLabel? left, Kiln.TestKit.FakeDrawnDamageLabel? right) -> bool	0.2.0-dev.32.34	0.2.53
 managed	Kiln.TestKit	static Kiln.TestKit.FakeDrawnDamageNumber.operator !=(Kiln.TestKit.FakeDrawnDamageNumber? left, Kiln.TestKit.FakeDrawnDamageNumber? right) -> bool	0.2.0-dev.32.30	0.2.51
 managed	Kiln.TestKit	static Kiln.TestKit.FakeDrawnDamageNumber.operator ==(Kiln.TestKit.FakeDrawnDamageNumber? left, Kiln.TestKit.FakeDrawnDamageNumber? right) -> bool	0.2.0-dev.32.30	0.2.51
+managed	Kiln.TestKit	static Kiln.TestKit.FakeDrawnEnemyBar.operator !=(Kiln.TestKit.FakeDrawnEnemyBar? left, Kiln.TestKit.FakeDrawnEnemyBar? right) -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	static Kiln.TestKit.FakeDrawnEnemyBar.operator ==(Kiln.TestKit.FakeDrawnEnemyBar? left, Kiln.TestKit.FakeDrawnEnemyBar? right) -> bool	0.2.0-dev.32.34	0.2.53
 managed	Kiln.TestKit	static Kiln.TestKit.FakeEcall.operator !=(Kiln.TestKit.FakeEcall left, Kiln.TestKit.FakeEcall right) -> bool	0.2.0-dev.29	0.2.4
 managed	Kiln.TestKit	static Kiln.TestKit.FakeEcall.operator ==(Kiln.TestKit.FakeEcall left, Kiln.TestKit.FakeEcall right) -> bool	0.2.0-dev.29	0.2.4
+managed	Kiln.TestKit	static Kiln.TestKit.FakeEnemyBar.operator !=(Kiln.TestKit.FakeEnemyBar? left, Kiln.TestKit.FakeEnemyBar? right) -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.TestKit	static Kiln.TestKit.FakeEnemyBar.operator ==(Kiln.TestKit.FakeEnemyBar? left, Kiln.TestKit.FakeEnemyBar? right) -> bool	0.2.0-dev.32.34	0.2.53
 managed	Kiln.TestKit	static Kiln.TestKit.FakeImpactArg.Bool(bool value) -> Kiln.TestKit.FakeImpactArg!	0.2.0-dev.29	0.2.4
 managed	Kiln.TestKit	static Kiln.TestKit.FakeImpactArg.Entity(Kiln.EntityId value) -> Kiln.TestKit.FakeImpactArg!	0.2.0-dev.29	0.2.4
 managed	Kiln.TestKit	static Kiln.TestKit.FakeImpactArg.Float(float value) -> Kiln.TestKit.FakeImpactArg!	0.2.0-dev.29	0.2.4
@@ -39341,6 +39438,12 @@ managed	Kiln.Ui	Kiln.CraftingScreen.Station.get -> Kiln.EntityId	0.2.0-dev.29.15
 managed	Kiln.Ui	Kiln.CraftingScreen.Station.init -> void	0.2.0-dev.29.15	0.2.7
 managed	Kiln.Ui	Kiln.CraftingScreen.Workshop.get -> uint	<=0.2.0-dev.26	<=0.2.1
 managed	Kiln.Ui	Kiln.CraftingScreen.Workshop.init -> void	<=0.2.0-dev.26	<=0.2.1
+managed	Kiln.Ui	Kiln.DamageLabel	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.DamageLabel.Backstab = 2 -> Kiln.DamageLabel	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.DamageLabel.Critical = 0 -> Kiln.DamageLabel	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.DamageLabel.Effective = 1 -> Kiln.DamageLabel	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.DamageLabel.Resisted = 4 -> Kiln.DamageLabel	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.DamageLabel.SkillShot = 3 -> Kiln.DamageLabel	0.2.0-dev.32.34	0.2.53
 managed	Kiln.Ui	Kiln.DamageNumberEvent	0.2.0-dev.32.30	0.2.51
 managed	Kiln.Ui	Kiln.DamageNumberEvent.Amount.get -> uint	0.2.0-dev.32.30	0.2.51
 managed	Kiln.Ui	Kiln.DamageNumberEvent.AttackCategory.get -> byte	0.2.0-dev.32.30	0.2.51
@@ -39351,10 +39454,16 @@ managed	Kiln.Ui	Kiln.DamageNumberEvent.DamageTypes.get -> ushort	0.2.0-dev.32.30
 managed	Kiln.Ui	Kiln.DamageNumberEvent.DisplayName.get -> string!	0.2.0-dev.32.30	0.2.51
 managed	Kiln.Ui	Kiln.DamageNumberEvent.Flags.get -> Kiln.HitFlags	0.2.0-dev.32.30	0.2.51
 managed	Kiln.Ui	Kiln.DamageNumberEvent.GameInstanceId.get -> ulong	0.2.0-dev.32.30	0.2.51
+managed	Kiln.Ui	Kiln.DamageNumberEvent.GetLabelColor(Kiln.DamageLabel label) -> Kiln.Color?	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.DamageNumberEvent.GetLabelText(Kiln.DamageLabel label) -> string?	0.2.0-dev.32.34	0.2.53
 managed	Kiln.Ui	Kiln.DamageNumberEvent.HasDamageType(Kiln.DamageType type) -> bool	0.2.0-dev.32.30	0.2.51
+managed	Kiln.Ui	Kiln.DamageNumberEvent.HasLabel(Kiln.DamageLabel label) -> bool	0.2.0-dev.32.34	0.2.53
 managed	Kiln.Ui	Kiln.DamageNumberEvent.HealthChange.get -> int	0.2.0-dev.32.30	0.2.51
 managed	Kiln.Ui	Kiln.DamageNumberEvent.Hide.get -> bool	0.2.0-dev.32.30	0.2.51
 managed	Kiln.Ui	Kiln.DamageNumberEvent.Hide.set -> void	0.2.0-dev.32.30	0.2.51
+managed	Kiln.Ui	Kiln.DamageNumberEvent.HideLabel(Kiln.DamageLabel label, bool hide = true) -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.DamageNumberEvent.HideLabels.get -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.DamageNumberEvent.HideLabels.set -> void	0.2.0-dev.32.34	0.2.53
 managed	Kiln.Ui	Kiln.DamageNumberEvent.Id.get -> ulong	0.2.0-dev.32.30	0.2.51
 managed	Kiln.Ui	Kiln.DamageNumberEvent.ImpactId.get -> uint	0.2.0-dev.32.30	0.2.51
 managed	Kiln.Ui	Kiln.DamageNumberEvent.IsBackstab.get -> bool	0.2.0-dev.32.30	0.2.51
@@ -39364,12 +39473,17 @@ managed	Kiln.Ui	Kiln.DamageNumberEvent.IsHealing.get -> bool	0.2.0-dev.32.30	0.2
 managed	Kiln.Ui	Kiln.DamageNumberEvent.IsImmune.get -> bool	0.2.0-dev.32.30	0.2.51
 managed	Kiln.Ui	Kiln.DamageNumberEvent.IsIneffective.get -> bool	0.2.0-dev.32.30	0.2.51
 managed	Kiln.Ui	Kiln.DamageNumberEvent.IsKillingBlow.get -> bool	0.2.0-dev.32.30	0.2.51
+managed	Kiln.Ui	Kiln.DamageNumberEvent.IsLabelHidden(Kiln.DamageLabel label) -> bool	0.2.0-dev.32.34	0.2.53
 managed	Kiln.Ui	Kiln.DamageNumberEvent.IsParried.get -> bool	0.2.0-dev.32.30	0.2.51
+managed	Kiln.Ui	Kiln.DamageNumberEvent.IsResisted.get -> bool	0.2.0-dev.32.34	0.2.53
 managed	Kiln.Ui	Kiln.DamageNumberEvent.IsResourceChange.get -> bool	0.2.0-dev.32.30	0.2.51
+managed	Kiln.Ui	Kiln.DamageNumberEvent.IsSkillShot.get -> bool	0.2.0-dev.32.34	0.2.53
 managed	Kiln.Ui	Kiln.DamageNumberEvent.IsWeakspot.get -> bool	0.2.0-dev.32.30	0.2.51
 managed	Kiln.Ui	Kiln.DamageNumberEvent.OriginalText.get -> string!	0.2.0-dev.32.30	0.2.51
 managed	Kiln.Ui	Kiln.DamageNumberEvent.Part.get -> Kiln.EntityId	0.2.0-dev.32.30	0.2.51
 managed	Kiln.Ui	Kiln.DamageNumberEvent.Reaction.get -> Kiln.HitReaction	0.2.0-dev.32.30	0.2.51
+managed	Kiln.Ui	Kiln.DamageNumberEvent.SetLabelColor(Kiln.DamageLabel label, Kiln.Color? color) -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.DamageNumberEvent.SetLabelText(Kiln.DamageLabel label, string? text) -> void	0.2.0-dev.32.34	0.2.53
 managed	Kiln.Ui	Kiln.DamageNumberEvent.Source.get -> Kiln.EntityId	0.2.0-dev.32.30	0.2.51
 managed	Kiln.Ui	Kiln.DamageNumberEvent.Target.get -> Kiln.EntityId	0.2.0-dev.32.30	0.2.51
 managed	Kiln.Ui	Kiln.DamageNumberEvent.Text.get -> string!	0.2.0-dev.32.30	0.2.51
@@ -39410,6 +39524,30 @@ managed	Kiln.Ui	Kiln.DockSide.Bottom = 3 -> Kiln.DockSide	0.2.0-dev.31.16	0.2.23
 managed	Kiln.Ui	Kiln.DockSide.Left = 0 -> Kiln.DockSide	0.2.0-dev.31.16	0.2.23
 managed	Kiln.Ui	Kiln.DockSide.Right = 1 -> Kiln.DockSide	0.2.0-dev.31.16	0.2.23
 managed	Kiln.Ui	Kiln.DockSide.Top = 2 -> Kiln.DockSide	0.2.0-dev.31.16	0.2.23
+managed	Kiln.Ui	Kiln.EnemyBarKind	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.EnemyBarKind.Boss = 2 -> Kiln.EnemyBarKind	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.EnemyBarKind.Friendly = 0 -> Kiln.EnemyBarKind	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.EnemyBarKind.Hostile = 1 -> Kiln.EnemyBarKind	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.EnemyBarKind.Neutral = 3 -> Kiln.EnemyBarKind	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.EnemyBarKind.Pacified = 4 -> Kiln.EnemyBarKind	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.EnemyBarKind.Tamed = 6 -> Kiln.EnemyBarKind	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.EnemyBarKind.Wildlife = 7 -> Kiln.EnemyBarKind	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.EnemyBarSnapshot	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.EnemyBarSnapshot.Alpha.get -> float	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.EnemyBarSnapshot.CanvasPosition.get -> System.Numerics.Vector2	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.EnemyBarSnapshot.DisplayName.get -> string!	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.EnemyBarSnapshot.Entity.get -> Kiln.EntityId	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.EnemyBarSnapshot.Health.get -> int	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.EnemyBarSnapshot.IsClamped.get -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.EnemyBarSnapshot.IsHiddenByGame.get -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.EnemyBarSnapshot.IsHiddenByMod.get -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.EnemyBarSnapshot.IsHostile.get -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.EnemyBarSnapshot.IsVisible.get -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.EnemyBarSnapshot.Kind.get -> Kiln.EnemyBarKind	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.EnemyBarSnapshot.Level.get -> int	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.EnemyBarSnapshot.MaxHealth.get -> int	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.EnemyBarSnapshot.Scale.get -> float	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	Kiln.EnemyBarSnapshot.ScreenPosition.get -> System.Numerics.Vector2	0.2.0-dev.32.34	0.2.53
 managed	Kiln.Ui	Kiln.EntityScreenKind	0.2.0-dev.32.2	0.2.35
 managed	Kiln.Ui	Kiln.EntityScreenKind.AltarDeactivate = 8 -> Kiln.EntityScreenKind	0.2.0-dev.32.17	0.2.45
 managed	Kiln.Ui	Kiln.EntityScreenKind.AltarItemPickup = 10 -> Kiln.EntityScreenKind	0.2.0-dev.32.17	0.2.45
@@ -40399,6 +40537,7 @@ managed	Kiln.Ui	Kiln.Ui	<=0.2.0-dev.26	<=0.2.1
 managed	Kiln.Ui	Kiln.Ui.AmmoList	0.2.0-dev.30.6	0.2.15
 managed	Kiln.Ui	Kiln.Ui.Crafting	<=0.2.0-dev.26	<=0.2.1
 managed	Kiln.Ui	Kiln.Ui.DamageNumbers	0.2.0-dev.32.30	0.2.51
+managed	Kiln.Ui	Kiln.Ui.EnemyBars	0.2.0-dev.32.34	0.2.53
 managed	Kiln.Ui	Kiln.Ui.GameCompass	0.2.0-dev.32.13	0.2.41
 managed	Kiln.Ui	Kiln.Ui.GameHints	0.2.0-dev.32.13	0.2.41
 managed	Kiln.Ui	Kiln.Ui.GameScreenRows	0.2.0-dev.32.15	0.2.43
@@ -42364,7 +42503,9 @@ managed	Kiln.Ui	const Kiln.Ui.AmmoList.PickCapability = "ui.ammo.pick" -> string
 managed	Kiln.Ui	const Kiln.Ui.CharacterPreviewCapability = "ui.character_preview" -> string!	0.2.0-dev.32.2	0.2.35
 managed	Kiln.Ui	const Kiln.Ui.ConfirmCapability = "ui.confirm" -> string!	0.2.0-dev.32.2	0.2.35
 managed	Kiln.Ui	const Kiln.Ui.DamageNumbers.Capability = "ui.damage_numbers" -> string!	0.2.0-dev.32.30	0.2.51
+managed	Kiln.Ui	const Kiln.Ui.DamageNumbers.MaxLabelTextBytes = 128 -> int	0.2.0-dev.32.34	0.2.53
 managed	Kiln.Ui	const Kiln.Ui.DamageNumbers.MaxTextBytes = 128 -> int	0.2.0-dev.32.30	0.2.51
+managed	Kiln.Ui	const Kiln.Ui.EnemyBars.Capability = "ui.enemy_bars" -> string!	0.2.0-dev.32.34	0.2.53
 managed	Kiln.Ui	const Kiln.Ui.EntityScreenNavCapability = "ui.entity_screens.nav" -> string!	0.2.0-dev.32.16	0.2.44
 managed	Kiln.Ui	const Kiln.Ui.EntityScreensCapability = "ui.entity_screens" -> string!	0.2.0-dev.32.2	0.2.35
 managed	Kiln.Ui	const Kiln.Ui.GameCompass.Capability = "ui.game_compass" -> string!	0.2.0-dev.32.13	0.2.41
@@ -42664,9 +42805,23 @@ managed	Kiln.Ui	static Kiln.Ui.DamageNumbers.Available.get -> bool	0.2.0-dev.32.
 managed	Kiln.Ui	static Kiln.Ui.DamageNumbers.CopyLive(System.Collections.Generic.List<Kiln.DamageNumberSnapshot!>! destination) -> ulong	0.2.0-dev.32.30	0.2.51
 managed	Kiln.Ui	static Kiln.Ui.DamageNumbers.Hidden.get -> bool	0.2.0-dev.32.30	0.2.51
 managed	Kiln.Ui	static Kiln.Ui.DamageNumbers.Hidden.set -> void	0.2.0-dev.32.30	0.2.51
+managed	Kiln.Ui	static Kiln.Ui.DamageNumbers.LabelsAvailable.get -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	static Kiln.Ui.DamageNumbers.LabelsHidden.get -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	static Kiln.Ui.DamageNumbers.LabelsHidden.set -> void	0.2.0-dev.32.34	0.2.53
 managed	Kiln.Ui	static Kiln.Ui.DamageNumbers.Live.get -> System.Collections.Generic.IReadOnlyList<Kiln.DamageNumberSnapshot!>!	0.2.0-dev.32.30	0.2.51
 managed	Kiln.Ui	static Kiln.Ui.DamageNumbers.Subscribe(System.Action<Kiln.DamageNumberEvent!>! handler, int order = 0) -> System.IDisposable!	0.2.0-dev.32.30	0.2.51
 managed	Kiln.Ui	static Kiln.Ui.DamageNumbers.UnavailableReason.get -> string!	0.2.0-dev.32.30	0.2.51
+managed	Kiln.Ui	static Kiln.Ui.EnemyBars.Available.get -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	static Kiln.Ui.EnemyBars.ClearHidden() -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	static Kiln.Ui.EnemyBars.CopyLive(System.Collections.Generic.List<Kiln.EnemyBarSnapshot!>! destination) -> ulong	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	static Kiln.Ui.EnemyBars.Hidden.get -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	static Kiln.Ui.EnemyBars.Hidden.set -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	static Kiln.Ui.EnemyBars.Hide(Kiln.EntityId entity) -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	static Kiln.Ui.EnemyBars.IsHidden(Kiln.EntityId entity) -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	static Kiln.Ui.EnemyBars.Live.get -> System.Collections.Generic.IReadOnlyList<Kiln.EnemyBarSnapshot!>!	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	static Kiln.Ui.EnemyBars.Show(Kiln.EntityId entity) -> void	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	static Kiln.Ui.EnemyBars.TryGetAnchor(Kiln.EntityId entity, out Kiln.EnemyBarSnapshot? snapshot) -> bool	0.2.0-dev.32.34	0.2.53
+managed	Kiln.Ui	static Kiln.Ui.EnemyBars.UnavailableReason.get -> string!	0.2.0-dev.32.34	0.2.53
 managed	Kiln.Ui	static Kiln.Ui.EntityScreenNavAvailable.get -> bool	0.2.0-dev.32.16	0.2.44
 managed	Kiln.Ui	static Kiln.Ui.EntityScreenNavUnavailableReason.get -> string!	0.2.0-dev.32.16	0.2.44
 managed	Kiln.Ui	static Kiln.Ui.EntityScreenUnavailableReason(Kiln.EntityScreenKind screen) -> string!	0.2.0-dev.32.2	0.2.35
@@ -45659,10 +45814,20 @@ native	services/kiln_ui_confirm.h	services/kiln_ui_confirm.h:KilnUiConfirmApi:re
 native	services/kiln_ui_confirm.h	services/kiln_ui_confirm.h:KilnUiConfirmApi:status	0.2.0-dev.32.2	0.2.35
 native	services/kiln_ui_damagenumbers.h	services/kiln_ui_damagenumbers.h:KilnUiDamageNumbersApi:copy_live	0.2.0-dev.32.30	0.2.51
 native	services/kiln_ui_damagenumbers.h	services/kiln_ui_damagenumbers.h:KilnUiDamageNumbersApi:get_hidden	0.2.0-dev.32.30	0.2.51
+native	services/kiln_ui_damagenumbers.h	services/kiln_ui_damagenumbers.h:KilnUiDamageNumbersApi:get_labels_hidden	0.2.0-dev.32.34	0.2.53
 native	services/kiln_ui_damagenumbers.h	services/kiln_ui_damagenumbers.h:KilnUiDamageNumbersApi:prepare	0.2.0-dev.32.30	0.2.51
 native	services/kiln_ui_damagenumbers.h	services/kiln_ui_damagenumbers.h:KilnUiDamageNumbersApi:set_hidden	0.2.0-dev.32.30	0.2.51
+native	services/kiln_ui_damagenumbers.h	services/kiln_ui_damagenumbers.h:KilnUiDamageNumbersApi:set_labels_hidden	0.2.0-dev.32.34	0.2.53
 native	services/kiln_ui_damagenumbers.h	services/kiln_ui_damagenumbers.h:KilnUiDamageNumbersApi:subscribe	0.2.0-dev.32.30	0.2.51
 native	services/kiln_ui_damagenumbers.h	services/kiln_ui_damagenumbers.h:KilnUiDamageNumbersApi:unsubscribe	0.2.0-dev.32.30	0.2.51
+native	services/kiln_ui_enemybars.h	services/kiln_ui_enemybars.h:KilnUiEnemyBarsApi:clear_hidden	0.2.0-dev.32.34	0.2.53
+native	services/kiln_ui_enemybars.h	services/kiln_ui_enemybars.h:KilnUiEnemyBarsApi:copy_live	0.2.0-dev.32.34	0.2.53
+native	services/kiln_ui_enemybars.h	services/kiln_ui_enemybars.h:KilnUiEnemyBarsApi:get_hidden	0.2.0-dev.32.34	0.2.53
+native	services/kiln_ui_enemybars.h	services/kiln_ui_enemybars.h:KilnUiEnemyBarsApi:hide_entity	0.2.0-dev.32.34	0.2.53
+native	services/kiln_ui_enemybars.h	services/kiln_ui_enemybars.h:KilnUiEnemyBarsApi:is_entity_hidden	0.2.0-dev.32.34	0.2.53
+native	services/kiln_ui_enemybars.h	services/kiln_ui_enemybars.h:KilnUiEnemyBarsApi:prepare	0.2.0-dev.32.34	0.2.53
+native	services/kiln_ui_enemybars.h	services/kiln_ui_enemybars.h:KilnUiEnemyBarsApi:set_hidden	0.2.0-dev.32.34	0.2.53
+native	services/kiln_ui_enemybars.h	services/kiln_ui_enemybars.h:KilnUiEnemyBarsApi:show_entity	0.2.0-dev.32.34	0.2.53
 native	services/kiln_ui_entity_check.h	services/kiln_ui_entity_check.h:KilnUiEntityCheckApi:check	0.2.0-dev.32.3	0.2.36
 native	services/kiln_ui_entity_check.h	services/kiln_ui_entity_check.h:KilnUiEntityCheckApi:status	0.2.0-dev.32.3	0.2.36
 native	services/kiln_ui_entity_screens.h	services/kiln_ui_entity_screens.h:KilnUiEntityScreensApi:answer	0.2.0-dev.32.3	0.2.36
