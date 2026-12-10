@@ -5311,6 +5311,10 @@ std::string str_of(const json& j, const char* k) { return j.contains(k) && j[k].
 
 // "mod newitems" / "pack newitems" -> "newitems"
 std::string mod_of_label(const std::string& label) {
+    if (label.rfind("blocks:", 0) == 0) {
+        static constexpr size_t kFrom = sizeof "blocks:" - 1;
+        return label.substr(kFrom, label.find(':', kFrom) - kFrom);
+    }
     for (const char* p : {"mod ", "pack ", "boot:", "bootpack:"})  // process owners retain native definitions until restart
         if (label.rfind(p, 0) == 0) return label.substr(std::strlen(p));
     return {};

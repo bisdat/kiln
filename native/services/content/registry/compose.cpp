@@ -248,7 +248,8 @@ struct EntryState {
     std::string removed_by, removed_in;
     bool added = false;  // a mod's entry: its raw members are its like entry's
     // G6: an older front-end's definition adopted as an entry (registry_entries.h, its batch's source "front-end:..."): reached by
-    // its exact id only, never by a glob, so an older mod's wildcard edit keeps the numbers it gave before the entry was adopted
+    // exact id or targeted glob with literal text, never by a bare catch-all wildcard ("*"), so an older mod's catch-all edit keeps
+    // the numbers it gave before the entry was adopted
     bool adopted = false;
     std::string like;
     bool retired = false;  // the ids ledger retired this id: never added again, never edited
@@ -525,10 +526,12 @@ bool select(const View& v, const Schema& schema, const State& s, const std::stri
             if (k.find('[') != std::string::npos) return *why = "where: \"" + k + "\" is a field of a list's elements; where takes the entry's own fields", false;
             if (!schema.registry(reg)->field(k)) return *why = "where: " + reg + " has no field \"" + k + "\"", false;
         }
-    // D3: the old debug-name forms keep working: "Material_T1_Wood_Logs" names "game:material_t1_wood_logs"
-    // Kiln ids are lower case: an exact id selects without case, as a glob does
+    // D3: the old debug-name forms keep working: "Material_T1_Wood_Logs" names "game:material_t1_wood_logs".
+    // Leading wildcards ("*", "*icebox*") match across namespaces, so they do not prepend "game:".
+    // Kiln ids are lower case: an exact id selects without case, as a glob does.
     const bool upper = std::any_of(sel.id.begin(), sel.id.end(), [](char ch) { return ch >= 'A' && ch <= 'Z'; });
-    const std::string id = sel.id.find(':') == std::string::npos && sel.id != "*" ? "game:" + lower(sel.id) : upper ? lower(sel.id) : sel.id;
+    const bool leading_wild = !sel.id.empty() && (sel.id[0] == '*' || sel.id[0] == '?');
+    const std::string id = sel.id.find(':') == std::string::npos && !leading_wild ? "game:" + lower(sel.id) : upper ? lower(sel.id) : sel.id;
     auto keep = [&](const std::string& e) {
         if (sel.except.count(e)) return false;
         if (sel.where.is_object())
@@ -553,13 +556,17 @@ bool select(const View& v, const Schema& schema, const State& s, const std::stri
         if (keep(id)) ids->push_back(id);
         return true;
     }
-    // a glob: only the entries whose id starts with its literal part (ids are lower case), then in the registry's order
+    // a glob: only the entries whose id starts with its literal part (ids are lower case), then in the registry's order.
+    // A bare catch-all wildcard ("*") keeps older mods' numbers on the game's entries and skips adopted front-end clones;
+    // a targeted glob with literal text (e.g. "*icebox*", "living-larder:*") reaches adopted entries too.
     const std::string prefix = id.substr(0, id.find_first_of("*?"));
+    const bool catch_all = id.find_first_not_of("*?") == std::string::npos;
     const State* root = s.root();
     std::vector<std::pair<size_t, const std::string*>> hits;
     for (auto it = root->at.lower_bound(EntryKey{reg, prefix}); it != root->at.end() && it->first.registry == reg && it->first.id.compare(0, prefix.size(), prefix) == 0; ++it)
         if (v.exists(reg, it->first.id) && glob_ci(id, it->first.id) && keep(it->first.id)) {
-            if (const EntryState* e = s.entry(reg, it->first.id); e && e->adopted) continue;  // G6: by its exact id only
+            if (catch_all)
+                if (const EntryState* e = s.entry(reg, it->first.id); e && e->adopted) continue;
             hits.emplace_back(it->second, &it->first.id);
         }
     std::sort(hits.begin(), hits.end());

@@ -307,6 +307,57 @@ void conflicts() {
     check(!c.empty() && c[0].winner_value == "2000", "the stack layer wins over code, and says so");
 }
 
+// GitHub #245: a blocks:<mod> (or blocks:<mod>:kind:<plan>) clone's initial "none" definition layer overridden by
+// the same mod's late VFX rule is not a self-conflict, while cross-mod writes and same-mod pack-vs-code still conflict.
+void blocks_self_conflict_suppression() {
+    fresh();
+    constexpr KilnOwner DEFS = 70, BLOCKS = 71, KIND = 72, OTHER = 73, PACK_LL = 74, MOD_LL = 75;
+    set_owner_label(DEFS, "gamedata definitions");
+    set_owner_label(BLOCKS, "blocks:living-larder");
+    set_owner_label(KIND, "blocks:living-larder:kind:icebox");
+    set_owner_label(OTHER, "blocks:other-mod");
+    set_owner_label(PACK_LL, "pack living-larder");
+    set_owner_label(MOD_LL, "mod living-larder");
+
+    // 1. Initial clone definition ("none" -> 0, mod="living-larder") + same mod's blocks:<mod> late rule -> 0 conflicts.
+    uint8_t zero[4] = {}, vfx1[4] = {}, vfx2[4] = {};
+    const uint32_t v1 = 0x11223344u, v2 = 0x55667788u;
+    std::memcpy(vfx1, &v1, 4);
+    std::memcpy(vfx2, &v2, 4);
+    {
+        LayerModScope scope("living-larder");
+        check(store_put(DEFS, next_code_seq(), 1, 1, 0, -1, LOGS, 4, zero, "blocks/icebox.json"), "put def");
+    }
+    check(store_put(BLOCKS, next_code_seq(), 1, 1, 0, -1, LOGS, 4, vfx1, "blocks of living-larder"), "put late rule");
+    flush();
+    check(at(LOGS) == v1, "late rule wins on slot");
+    check(store_conflicts().empty(), "blocks:<mod> late rule over its own clone definition emits zero self-conflict");
+
+    // 2. Kind plan owner (blocks:<mod>:kind:<plan>) over same mod's clone definition -> 0 conflicts.
+    {
+        LayerModScope scope("living-larder");
+        check(store_put(DEFS, next_code_seq(), 1, 1, 0, -1, F2, 4, zero, "blocks/kind.json"), "put kind def");
+    }
+    check(store_put(KIND, next_code_seq(), 1, 1, 0, -1, F2, 4, vfx1, "blocks of living-larder"), "put kind late rule");
+    flush();
+    check(store_conflicts().empty(), "blocks:<mod>:kind:<plan> late rule over its own clone definition emits zero self-conflict");
+
+    // 3. Different mod writing on the same slot STILL reports a real cross-mod conflict.
+    check(store_put(OTHER, next_code_seq(), 1, 1, 0, -1, LOGS, 4, vfx2, "blocks of other-mod"), "put other mod");
+    flush();
+    const auto cross = store_conflicts();
+    check(!cross.empty(), "cross-mod write over living-larder's clone STILL reports a conflict");
+
+    // 4. Same mod's pack vs code (neither carrying a clone definition l.mod) STILL reports a conflict.
+    fresh();
+    set_owner_label(PACK_LL, "pack living-larder");
+    set_owner_label(MOD_LL, "mod living-larder");
+    check(store_put(PACK_LL, kPackSeq, 1, 1, 0, -1, LOGS, 4, vfx1, "content/a.json"), "put pack");
+    check(store_put(MOD_LL, next_code_seq(), 1, 1, 0, -1, LOGS, 4, vfx2, "code"), "put code");
+    flush();
+    check(!store_conflicts().empty(), "same-mod pack vs code disagreement is STILL reported");
+}
+
 // a prepared turn (store_put_prepared_many) puts each layer in its band, the registry's two layers of a slot side by side
 void prepared_turn_both_bands() {
     fresh();
@@ -400,6 +451,7 @@ int main(int argc, char** argv) {
         {"stack_revert_is_compared", stack_revert_is_compared},
         {"reader_without_its_rows", reader_without_its_rows},
         {"conflicts", conflicts},
+        {"blocks_self_conflict_suppression", blocks_self_conflict_suppression},
         {"prepared_turn_both_bands", prepared_turn_both_bands},
         {"signature_has_the_band", signature_has_the_band},
         {"one_band_dropped", one_band_dropped},

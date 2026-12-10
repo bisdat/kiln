@@ -78,6 +78,15 @@ std::shared_ptr<const registry::Schema> g6_schema() {
     rstation.read_only = true, rstation.ops = FieldOps::None;
     recipes.fields["station"] = rstation;
     reg("arsenals").add = false;
+    auto& storage = reg("storage");
+    storage.add = false;
+    storage.fields["craftingStock"] = field("craftingStock", FieldType::Bool);
+    storage.fields["craftingStock"].ops = FieldOps::Set;
+    storage.fields["areaDeposit"] = field("areaDeposit", FieldType::Bool);
+    storage.fields["areaDeposit"].ops = FieldOps::Set;
+    FieldSpec water = field("water", FieldType::Bool, Applies::Restart);
+    water.read_only = true, water.ops = FieldOps::None;
+    storage.fields["water"] = water;
     return std::make_shared<const registry::Schema>(std::move(s));
 }
 constexpr const char* G6_WOLF = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -87,6 +96,8 @@ constexpr const char* G6_SEQ = "aaaaaaaa-0000-4000-8000-000000000004";
 constexpr const char* G6_WOOD = "aaaaaaaa-0000-4000-8000-000000000005";
 constexpr const char* G6_PLANK = "aaaaaaaa-0000-4000-8000-000000000006";
 constexpr const char* G6_BENCH = "aaaaaaaa-0000-4000-8000-000000000007";
+constexpr const char* G6_CHEST = "aaaaaaaa-0000-4000-8000-000000000008";
+constexpr const char* G6_MAGIC = "aaaaaaaa-0000-4000-8000-000000000009";
 std::string fake_guid(const std::string& registry, const std::string& id) {
     // a stable, distinct GUID per (registry, id), as model::added_guid's UUIDv5 is
     const uint32_t h = fnv1a(registry + ":" + id);
@@ -114,6 +125,9 @@ registry::BaseModel g6_base() {
     add("loot", "game:wood", {{"stack.min", registry::Value::integer(1)}, {"stack.max", registry::Value::integer(3)}});
     add("stations", "game:craftingstation_workbench", {{"item", registry::Value::text("game:bench_item")}});
     add("recipes", "game:plank_recipe", {{"station", registry::Value::text("game:craftingstation_workbench")}});
+    add("storage", "game:prop_decoration_t1_storage_24", {{"craftingStock", registry::Value::boolean(false)}, {"water", registry::Value::boolean(false)}}, {"container"});
+    add("storage", "game:prop_decoration_t1_storage_24_magic", {{"craftingStock", registry::Value::boolean(true)}, {"areaDeposit", registry::Value::boolean(true)}, {"water", registry::Value::boolean(false)}}, {"container"});
+    add("storage", "game:prop_well", {{"craftingStock", registry::Value::boolean(false)}, {"water", registry::Value::boolean(true)}}, {});
     return b;
 }
 RegistryLive g6_live() {
@@ -123,7 +137,9 @@ RegistryLive g6_live() {
     in.base = g6_base();
     in.ids = {{"creatures|game:wolf", G6_WOLF}, {"impacts|game:bolt", G6_BOLT}, {"perks|game:perk_poison", G6_PERK},
               {"abilities|game:attack_throwstone", G6_SEQ}, {"items|game:wood", G6_WOOD}, {"items|game:bench_item", G6_BENCH},
-              {"recipes|game:plank_recipe", G6_PLANK}, {"loot|game:wood", G6_WOOD}};
+              {"recipes|game:plank_recipe", G6_PLANK}, {"loot|game:wood", G6_WOOD},
+              {"storage|game:prop_decoration_t1_storage_24", G6_CHEST},
+              {"storage|game:prop_decoration_t1_storage_24_magic", G6_MAGIC}};
     in.nums = {{"buffs|game:buff_5f5d2f5c", 0x5f5d2f5cu}, {"skills|game:skill_4475e8dd", 0x4475e8ddu}, {"skills|game:skill_00000001", 1u},
                {"stations|game:craftingstation_workbench", 0xbeef0001u}, {"stations|game:forge", 0xbeef0002u}, {"items|game:wood", 0x10u}, {"loot|game:wood", 0x10u}};
     in.added_guid = &fake_guid;
@@ -359,6 +375,109 @@ void adopting() {
     const size_t again = registry_entries_adopt(&in, defs, &notes);
     g6(again == 0, "a GUID that is already an entry is not adopted again (" + std::to_string(again) + ")");
     g6(front_end_id("blocks", "Blocks.Frost Wolf!") == "blocks:frost_wolf_" && front_end_id("a", "").empty(), "front-end ids are Kiln ids");
+}
+
+// GitHub #245: storage template clones (ContainerBlock / kiln.gamedata) adopt into the "storage" registry,
+// are matched by targeted globs ("*icebox*", "living-larder:*") with "has": ["container"] (while bare "*"
+// keeps older mods' catch-all edits on game entries only), support partial_base + late front_end_gen adoption
+// in registry_live_publish(), and strip prior front-end batches on install_live_base without duplicate adds.
+void storage_adoption() {
+    RegistryLive in = g6_live();
+    in.mods = {g6_mod(in, "packmod", {
+        {{"registry", "storage"}, {"select", {{"id", "*icebox*"}, {"has", json::array({"container"})}}}, {"field", "craftingStock"}, {"op", true}},
+        {{"registry", "storage"}, {"select", {{"id", "*icebox*"}, {"has", json::array({"container"})}}}, {"field", "areaDeposit"}, {"op", true}},
+        {{"registry", "storage"}, {"select", {{"id", "living-larder:*"}, {"has", json::array({"container"})}}}, {"field", "craftingStock"}, {"op", true}},
+        {{"registry", "storage"}, {"select", "*"}, {"field", "craftingStock"}, {"op", false}},
+    }, "alter")};
+    compose_into(in);
+    g6(!in.result.fields.count({"storage", "living-larder:icebox.prop", "craftingStock"}), "before adoption the icebox is not in storage");
+
+    std::vector<FrontEndEntry> defs = {
+        {true, KILN_GD_TEMPLATES, "cccccccc-0000-4000-8000-000000000001", "living-larder.icebox.prop", G6_CHEST, "living-larder", "a block"},
+        {true, KILN_GD_TEMPLATES, "cccccccc-0000-4000-8000-000000000002", "living-larder.crate.prop", G6_CHEST, "living-larder", "a block"},
+    };
+    std::vector<std::string> notes;
+    const size_t n = registry_entries_adopt(&in, defs, &notes);
+    g6(n == 2, "two container templates adopted into storage (" + std::to_string(n) + ")");
+
+    const auto icebox = in.result.definitions.find({"storage", "living-larder:icebox.prop"});
+    g6(icebox != in.result.definitions.end() && icebox->second.like == "game:prop_decoration_t1_storage_24" &&
+           icebox->second.traits.count("container") != 0 && icebox->second.mod == "living-larder",
+       "adopted container block gets storage entry with base traits (container)");
+    g6(idof(in.ids, "storage|living-larder:icebox.prop") == "cccccccc-0000-4000-8000-000000000001",
+       "adopted storage entry carries the clone GUID");
+
+    const auto ice_stock = in.result.fields.find({"storage", "living-larder:icebox.prop", "craftingStock"});
+    const auto ice_dep = in.result.fields.find({"storage", "living-larder:icebox.prop", "areaDeposit"});
+    const auto crate_stock = in.result.fields.find({"storage", "living-larder:crate.prop", "craftingStock"});
+    const auto crate_dep = in.result.fields.find({"storage", "living-larder:crate.prop", "areaDeposit"});
+    const auto magic_stock = in.result.fields.find({"storage", "game:prop_decoration_t1_storage_24_magic", "craftingStock"});
+    g6(ice_stock != in.result.fields.end() && ice_stock->second.result.kind == registry::Value::Bool && ice_stock->second.result.b,
+       "select { id: \"*icebox*\", has: [\"container\"] } sets craftingStock=true on adopted container");
+    g6(ice_dep != in.result.fields.end() && ice_dep->second.result.kind == registry::Value::Bool && ice_dep->second.result.b,
+       "select { id: \"*icebox*\", has: [\"container\"] } sets areaDeposit=true on adopted container");
+    g6(crate_stock != in.result.fields.end() && crate_stock->second.result.kind == registry::Value::Bool && crate_stock->second.result.b,
+       "select { id: \"living-larder:*\", has: [\"container\"] } matches adopted container");
+    g6(crate_dep == in.result.fields.end(),
+       "\"*icebox*\" does not match living-larder:crate.prop");
+    g6(magic_stock != in.result.fields.end() && magic_stock->second.result.kind == registry::Value::Bool && !magic_stock->second.result.b,
+       "bare \"*\" still hits game entries (prop_decoration_t1_storage_24_magic -> false) without sweeping adopted clones");
+
+    // Live back-end: partial_base adoption + late front_end_gen adoption in registry_live_publish + install_live_base re-adopt.
+    world();
+    uint64_t fe_gen = 1;
+    std::vector<FrontEndEntry> live_defs = {
+        {true, KILN_GD_TEMPLATES, "cccccccc-0000-4000-8000-000000000010", "living-larder.early.prop", G6_CHEST, "living-larder", "a block"},
+    };
+    RegistryLive live = g6_live();
+    live.partial_base = true;
+    live.decoded = {"storage.craftingStock", "storage.areaDeposit"};
+    live.mods = {g6_mod(live, "packmod", {
+        {{"registry", "storage"}, {"select", {{"id", "*icebox*"}, {"has", json::array({"container"})}}}, {"field", "craftingStock"}, {"op", true}},
+    }, "alter")};
+    live.on_world_thread = [](uint32_t) { return true; };
+    live.adopt = [&](RegistryLive* target) {
+        std::vector<std::string> ln;
+        return registry_entries_adopt(target, live_defs, &ln);
+    };
+    live.front_end_gen = [&]() { return fe_gen; };
+    live.prepare = [](registry::stage::LiveData* out, std::string*) {
+        RegistryLive full = g6_live();
+        out->base = full.base;
+        out->ids = full.ids;
+        out->nums = full.nums;
+        out->decoded = {"storage.craftingStock", "storage.areaDeposit"};
+        out->result = registry::compose(*full.schema, full.base, {}, {});
+        return true;
+    };
+    compose_into(live);
+    registry_live_install(std::move(live));
+    registry_live_world_begin();
+    g6(g.in->result.definitions.count({"storage", "living-larder:early.prop"}) != 0,
+       "partial_base start still adopts front-end definitions at world_begin");
+    g6(base_stock_container({"storage", "living-larder:early.prop", "craftingStock"}),
+       "base_stock_container recognizes adopted storage entry's container trait");
+
+    // Mark applied (as apply_packs does), then simulate BlocksStartup compiling blocks/icebox.json on step 3.
+    registry_live_apply({}, g.in->schema.get());
+    live_defs.push_back({true, KILN_GD_TEMPLATES, "cccccccc-0000-4000-8000-000000000011", "living-larder.icebox.prop", G6_CHEST, "living-larder", "a block"});
+    ++fe_gen;
+    registry_live_publish();
+    const auto late_def = g.in->result.definitions.find({"storage", "living-larder:icebox.prop"});
+    const auto late_stock = g.in->result.fields.find({"storage", "living-larder:icebox.prop", "craftingStock"});
+    g6(late_def != g.in->result.definitions.end() && late_def->second.traits.count("container") != 0,
+       "late front_end_gen mutation triggers adoption in registry_live_publish");
+    g6(late_stock != g.in->result.fields.end() && late_stock->second.result.kind == registry::Value::Bool && late_stock->second.result.b,
+       "late adopted container receives the start pack's storage.craftingStock=true edit");
+    g6(base_stock_container({"storage", "living-larder:icebox.prop", "craftingStock"}),
+       "base_stock_container returns true for late adopted container");
+
+    // Upgrading partial_base -> full base strips prior front-end batches before re-adopting (zero duplicate-id refusals).
+    g6(prepare_live_base(), "install_live_base upgrades partial_base cleanly");
+    g6(!g.in->partial_base && g.in->result.definitions.count({"storage", "living-larder:early.prop"}) &&
+           g.in->result.definitions.count({"storage", "living-larder:icebox.prop"}),
+       "install_live_base retains both adopted storage entries on full base");
+    g6(!refused_with(g.in->result, "is taken"), "install_live_base re-adoption creates zero duplicate-id refusals");
 }
 // J3c's open points: a copy the game reads in a slot's place (an item clone, a drop-table copy) carries the slot's stand-in as a
 // layer of the same owner and band, so the replayed value follows the copy and its withdrawal takes it off the copy too
@@ -873,6 +992,7 @@ int main() {
     guarding();
     preparing();
     adopting();
+    storage_adoption();
     following();
     world_adoption();
     stations_placed();

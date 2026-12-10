@@ -834,7 +834,16 @@ bool registry_entry_registered_native(const registry::EntryRef& ref, std::string
         return *why = "kiln.skills has no definition of it", false;
     }
     case EntryBackend::DropTable: return drop_table_served(assets_api(), known.guid, why);
-    default: return true;  // loot, stations: their item's and recipes' registration is theirs
+    default:
+        if (known.adopted && ref.registry == "storage") {
+            uint8_t g[16]{};
+            if (!guid_parse(known.guid, g)) return *why = "the entry has no definition GUID", false;
+            std::string problem;
+            const std::string state = clones_state(g, &problem);
+            if (state == "registered" || state == "restored") return true;
+            return *why = state.empty() ? "kiln.gamedata has no definition of it" : "kiln.gamedata: " + state + (problem.empty() ? "" : ": " + problem), false;
+        }
+        return true;  // loot, stations: their item's and recipes' registration is theirs
     }
 }
 void registry_entry_record_native(const registry::EntryRef& ref, const registry::json& fields) {
@@ -907,7 +916,7 @@ size_t registry_entries_adopt(RegistryLive* target, const std::vector<FrontEndEn
     for (const FrontEndEntry& def : defs) {
         std::vector<std::string> registries;
         if (!def.gamedata) registries = {def.section == KILN_CONTENT_ITEMS ? "items" : "recipes"};
-        else if (def.section == KILN_GD_TEMPLATES) registries = {"creatures", "impacts"};
+        else if (def.section == KILN_GD_TEMPLATES) registries = {"creatures", "impacts", "storage"};
         else if (def.section == KILN_GD_BUFFS) registries = {"buffs"};
         else if (def.section == KILN_GD_PERKS) registries = {"perks"};
         else if (def.section == KILN_GD_SEQUENCES) registries = {"abilities"};
@@ -1008,7 +1017,7 @@ size_t registry_entries_adopt_native(RegistryLive* in) {
         if (guid == in->ids.end()) continue;
         remember(ref, guid->second, true);
         uint8_t g[16]{};
-        if (registry_entry_backend(ref.registry) == EntryBackend::GameData && guid_parse(guid->second, g)) clones_registry_mark(g);
+        if ((registry_entry_backend(ref.registry) == EntryBackend::GameData || ref.registry == "storage") && guid_parse(guid->second, g)) clones_registry_mark(g);
     }
     for (const std::string& note : notes) LOGI("registry: %s", note.c_str());
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();

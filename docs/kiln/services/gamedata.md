@@ -214,9 +214,9 @@ made here too, under the entry's stable GUID ([registries](../modding/registries
 - **Components the base lacks**: `"addComponents": ["ComfortProvider"]` gives the clone those components of the game's
   types, zeroed, for its `fields` to fill in. The component list is kept sorted by type name, as the game's are.
 - **Components the base has and the clone doesn't**: `"removeComponents": ["SubEntities", "HookShotAnchorSubEntity"]` leaves them out of the
-  clone's list (the base's gear, on a creature with a body of its own). A name the base doesn't have is refused, and so are `CurrentTransform`
-  and, on an actor, what a puppet needs to live (`Actor`, `ActorInput`, `NetworkActor`, `Velocity`, `LastTransform`, `Faction` and the four
-  animation graph components).
+  clone's list (the base's gear, on a creature with a body of its own). A valid component the base doesn't have is skipped; unknown names,
+  `CurrentTransform` and, on an actor, what a puppet needs to live (`Actor`, `ActorInput`, `NetworkActor`, `Velocity`, `LastTransform`,
+  `Faction` and the four animation graph components) are refused.
 - **Components deep-copied from another template**: `"copyComponents": {"Destructible": "Prop_Door_Large_Iron_02", "LogicGraphNodeComponent": "Prop_Door_Large_Iron_02"}`
   deep-copies each named component whole — with all its nested structs, lists, strings, optionals, variants and
   references — from the donor template (named by template name, GUID, `0x` id, or `item:<name>`, reading the donor's

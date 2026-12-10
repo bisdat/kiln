@@ -166,6 +166,7 @@ struct LiveState {
     std::map<uint64_t, Change> changes;
     std::set<KilnOwner> dead;
     uint64_t world = 0, next_order = 0;
+    uint64_t front_end_gen = 0;  // last front-end mutation counter checked for late adoption
     uint32_t world_kind = KILN_WORLD_KINDS;
     // shared, never changed in place: a turn prepared off the world thread composes over the one it took (dev.32)
     std::shared_ptr<const registry::Result> stage_result = std::make_shared<const registry::Result>();
@@ -2694,12 +2695,18 @@ bool base_stock_game(const registry::FieldRef& fr) {
                 const auto f = e.fields.find(fr.field);
                 return f != e.fields.end() && f->second.kind == Value::Bool && f->second.b;
             }
+    if (const auto def = g.in->result.definitions.find({fr.registry, fr.id}); def != g.in->result.definitions.end()) {
+        const auto f = def->second.constructor_values.find(fr.field);
+        return f != def->second.constructor_values.end() && f->second.kind == Value::Bool && f->second.b;
+    }
     return false;
 }
 bool base_stock_container(const registry::FieldRef& fr) {
     if (const auto reg_it = g.in->base.registries.find(fr.registry); reg_it != g.in->base.registries.end())
         for (const auto& e : reg_it->second)
             if (e.id == fr.id) return e.traits.count("container") != 0;
+    if (const auto def = g.in->result.definitions.find({fr.registry, fr.id}); def != g.in->result.definitions.end())
+        return def->second.traits.count("container") != 0;
     return false;
 }
 // Whether this world's template holds the crafting stock component: its area deposit switch (the component's one member, the
@@ -3116,7 +3123,11 @@ bool absolute_row(const ChainRow& r) {
 std::string layer_mod_of(const Layer& l) {
     if (!l.mod.empty()) return l.mod;
     const std::string label = owner_label(l.owner);
-    for (const char* p : {"pack ", "mod "})
+    if (label.rfind("blocks:", 0) == 0) {
+        static constexpr size_t kFrom = sizeof "blocks:" - 1;
+        return label.substr(kFrom, label.find(':', kFrom) - kFrom);
+    }
+    for (const char* p : {"pack ", "mod ", "boot:", "bootpack:"})
         if (label.rfind(p, 0) == 0) return label.substr(std::strlen(p));
     return {};
 }
@@ -4238,7 +4249,14 @@ void install_live_base(registry::stage::LiveData&& data) {
     g.in->partial_base = false;  // the whole base now
     g.prepared.reset();  // built at its first need (prepared_base)
     g.in->prepare = {};
+    // Strip any front-end adoption batches added against a partial base before re-adopting against the full base.
+    for (auto it = g.in->mods.begin(); it != g.in->mods.end();) {
+        std::erase_if(it->batches, [](const registry::Batch& b) { return b.source.rfind("front-end:", 0) == 0; });
+        if (it->batches.empty() && !it->code) it = g.in->mods.erase(it);
+        else ++it;
+    }
     // G6: the older front-ends' definitions, now that the whole base is here; live changes compose over the result with them
+    if (g.in->front_end_gen) g.front_end_gen = g.in->front_end_gen();
     if (g.in->adopt && g.in->adopt(g.in.get())) g.stage_result = std::make_shared<const registry::Result>(g.in->result);
     index_base();
     ++g.epoch, ++g.bind_epoch;
@@ -4381,7 +4399,7 @@ void registry_live_install(RegistryLive in) {
     g.fields.clear(); g.pending_tables.clear(); g.table_fields.clear(); g.table_addrs.clear();
     g.standin_fields.clear(); g.standin_tables.clear(); g.standin_out.clear();
     g.standin_partial.clear(); g.standin_kept_out.clear();
-    g.changes.clear(); g.dead.clear(); g.world = 0; g.world_kind = KILN_WORLD_KINDS;
+    g.changes.clear(); g.dead.clear(); g.world = 0; g.world_kind = KILN_WORLD_KINDS; g.front_end_gen = 0;
     { std::lock_guard retiring(g_retiring_mu); g_retiring.clear(); }
 
     if (!g.in->schema) g.in->schema = std::make_shared<const registry::Schema>(registry_schema());
@@ -4489,6 +4507,20 @@ void registry_live_publish() {
                 if (!cleanup.error.empty()) LOGW("registry (live): owner cleanup: %s", cleanup.error.c_str());
             }
             else compose_changes();
+        }
+        if (g.world && g.applied && g.in && (!g.in->prepare || g.in->partial_base) && g.in->adopt && g.in->front_end_gen) {
+            const uint64_t fg = g.in->front_end_gen();
+            if (fg != g.front_end_gen) {
+                g.front_end_gen = fg;
+                if (g.in->adopt(g.in.get())) {
+                    g.stage_result = std::make_shared<const registry::Result>(g.in->result);
+                    g.prepared.reset();
+                    index_base();
+                    ++g.epoch, ++g.bind_epoch;
+                    const ApplyOutcome adopted = apply_changes(0, false, false, false);
+                    if (!adopted.error.empty()) LOGW("registry (live): late front-end adoption: %s", adopted.error.c_str());
+                }
+            }
         }
         if (g.in) refresh_drop_appends();  // G6b: before the report below, which then lists the appended stacks
         application = g.pending_set && g.pending_application;
@@ -5840,11 +5872,15 @@ void registry_live_world_begin(uint32_t kind) {
     std::lock_guard lock(store_mutex()); g.world = ++g_next_world; g.world_kind = kind; ++g.epoch, ++g.bind_epoch;
     if (ask) g.suspects = std::move(named);
     // G6: the older front-ends' definitions as registry entries, before this world binds anything: those of the boot and of
-    // the mods' OnLoad (on a dedicated server it runs after the stage's hand-over), registered by the world's ready just now
-    if (g.in && !g.in->prepare && g.in->adopt && g.in->adopt(g.in.get())) {
-        g.stage_result = std::make_shared<const registry::Result>(g.in->result);
-        g.prepared.reset();
-        index_base();
+    // the mods' OnLoad (on a dedicated server it runs after the stage's hand-over), registered by the world's ready just now.
+    // A data-only start's partial base already holds the registries its packs edit (e.g. storage), so adopt into it too.
+    if (g.in && (!g.in->prepare || g.in->partial_base) && g.in->adopt) {
+        if (g.in->front_end_gen) g.front_end_gen = g.in->front_end_gen();
+        if (g.in->adopt(g.in.get())) {
+            g.stage_result = std::make_shared<const registry::Result>(g.in->result);
+            g.prepared.reset();
+            index_base();
+        }
     }
     put_stand_ins();  // J3c: a replayed package's values below every pack, before this world's packs apply
     if (g.in && (!g.entry_failures.empty() || !g.removal_failures.empty())) {
