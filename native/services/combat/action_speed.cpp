@@ -139,7 +139,7 @@ bool sampler_cast(uintptr_t system, uint32_t impact, uint32_t source, uint32_t t
                   const ks::CastPair* poses) {
     const auto r = gf::combat::castShape::call(g_owner, reinterpret_cast<void*>(system), impact, source, type, shape, poses);
     if (r.ok()) return true;
-    g_cast_fault.store(1, std::memory_order_relaxed);
+    g_cast_fault.store(1, std::memory_order_relaxed);  // the code itself: kiln.log's "game_functions: a call ... faulted" line
     return false;
 }
 bool sampler_jolt() {
@@ -461,8 +461,9 @@ void log_sampler(uint32_t step) {
          (unsigned long long)c.contacts.load(), (unsigned long long)c.merged.load(), (unsigned long long)c.out_of_step.load(),
          (unsigned long long)c.far_from_hand.load(), (unsigned long long)c.budget.load(), (unsigned long long)c.full.load(),
          (unsigned long long)c.faults.load(), g_sampler.off.load() ? " (switched off)" : "");
-    if (const unsigned long code = g_cast_fault.exchange(0))
-        LOGW("melee sampling: the game's shape cast faulted (0x%08lx): the sampler is off until the game restarts", code);
+    if (g_cast_fault.exchange(0))
+        LOGW("melee sampling: the game's shape cast faulted (its code is on kiln.log's game_functions line): the sampler is "
+             "off until the game restarts");
 }
 
 // What the clock did, about once a minute while it changes (a player's report starts here): the steps scaled per kind,

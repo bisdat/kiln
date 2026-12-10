@@ -3,11 +3,14 @@
 // In-core service publishing kiln.gate.functions v1 (abi/services/kiln_gate_functions.h): wires the portable
 // GameFunctionsCore engine (game_functions_core.cpp) to live sigdb, tick thread checks, owner registry,
 // kiln.hooks v2 typed/mid chains, SEH wrappers (hooks_seh.cpp), and state/hooks.json map extensions.
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "../api.h"
 #include "../common.h"
@@ -17,6 +20,7 @@
 #include "../registry.h"
 #include "../sigdb.h"
 #include "../tick.h"
+#include "../worldinfo.h"
 #include "game_functions_core.h"
 #include "game_functions_host.h"
 #include "hooks_chain.h"
@@ -74,7 +78,11 @@ bool env_feature_on(void*, std::string_view capability) {
 bool env_on_thread(void*, uint32_t thread_kind) {
     switch (thread_kind) {
         case KILN_GF_THREAD_ANY: return true;
-        case KILN_GF_THREAD_SERVER_TICK: return tick::on_tick_thread();
+        // The thread mods tick on: the server world's; in a process with no server world (a joined client), the
+        // client world's, as kiln.hooks' typed "tick" Invoke allows. A "both" entry stays callable on a joined client.
+        case KILN_GF_THREAD_SERVER_TICK:
+            return tick::on_tick_thread() ||
+                   (worldinfo::world(KILN_WORLD_SERVER) == 0 && tick::on_world_thread(KILN_WORLD_CLIENT));
         case KILN_GF_THREAD_CLIENT_MAIN:
             return tick::on_world_thread(KILN_WORLD_CLIENT) || tick::on_world_thread(KILN_WORLD_PREDICTION) ||
                    (g_main_tid != 0 && GetCurrentThreadId() == g_main_tid);
@@ -176,8 +184,24 @@ uintptr_t env_entry_continuation(void*, KilnHandle entry_hook) {
     return hooks::chain::continuation_of(entry_hook);
 }
 
+// A direct call into the game that faulted comes back as KILN_GF_ERR_FAULTED, which carries no code: the first fault per
+// function address is logged here with it (a caller's own diagnostic line points at this one).
 bool env_call_with_frame(void*, uintptr_t target, KilnCallFrame* frame, uint32_t nstack) {
-    return hooks::seh::call_gf_frame(reinterpret_cast<void*>(target), frame, nstack);
+    if (hooks::seh::call_gf_frame(reinterpret_cast<void*>(target), frame, nstack)) return true;
+    const unsigned long code = hooks::seh::last_gf_fault_code();
+    static std::mutex mu;
+    static std::vector<uintptr_t> logged;
+    {
+        std::lock_guard lock(mu);
+        if (std::find(logged.begin(), logged.end(), target) != logged.end() || logged.size() >= 256) return false;
+        logged.push_back(target);
+    }
+    const ImageInfo& img = image();
+    const bool in_game = target >= img.base && target - img.base < img.size;
+    KLOG_W("game_functions: a call into the game at %s0x%llx faulted (0x%08lx); the caller got KILN_GF_ERR_FAULTED "
+           "(logged once per function)", in_game ? "rva " : "", static_cast<unsigned long long>(in_game ? rva_of(target) : target),
+           code);
+    return false;
 }
 
 bool env_guarded_invoke_sub(void*, KilnGameFuncFn fn, KilnGameFuncCall* call, void* user,

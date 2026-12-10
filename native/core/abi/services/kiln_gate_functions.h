@@ -51,7 +51,7 @@ extern "C" {
 
 /* Expected execution thread (KilnGameFuncInfo.thread). */
 #define KILN_GF_THREAD_ANY 0u
-#define KILN_GF_THREAD_SERVER_TICK 1u
+#define KILN_GF_THREAD_SERVER_TICK 1u /* the server world's thread; with no server world (joined client), the client world's */
 #define KILN_GF_THREAD_CLIENT_MAIN 2u
 #define KILN_GF_THREAD_RENDER 3u
 #define KILN_GF_THREAD_JOB_WORKER 4u

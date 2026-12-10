@@ -82,7 +82,7 @@ bool copy(void* dst, const void* src, size_t n) {
     }
 }
 
-// The code of the last fault call_gf_sub / call_gf_tap caught on this thread, for the fault's log line.
+// The code of the last fault call_gf_sub / call_gf_tap / call_gf_frame caught on this thread, for the fault's log line.
 static thread_local unsigned long t_gf_fault_code = 0;
 unsigned long last_gf_fault_code() { return t_gf_fault_code; }
 
@@ -108,7 +108,7 @@ bool call_gf_frame(void* fn, KilnCallFrame* frame, uint64_t nstack) {
     __try {
         kiln_hk_call_frame(fn, frame, nstack);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } __except (t_gf_fault_code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }

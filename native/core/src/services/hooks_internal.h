@@ -122,7 +122,7 @@ void native_own_module(uintptr_t module_base);
 namespace seh {
 bool call_gf_sub(KilnGameFuncFn fn, KilnGameFuncCall* call, void* user, volatile const bool* in_original = nullptr);
 bool call_gf_tap(KilnGameTapFn fn, KilnRegisters* regs, uintptr_t caller, void* user);
-unsigned long last_gf_fault_code();  // of the last fault call_gf_sub / call_gf_tap caught on this thread
+unsigned long last_gf_fault_code();  // of the last fault call_gf_sub / call_gf_tap / call_gf_frame caught on this thread
 bool call_gf_frame(void* fn, KilnCallFrame* frame, uint64_t nstack);
 }  // namespace seh
 
