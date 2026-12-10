@@ -29,7 +29,8 @@ public enum GameFunctionThread : uint
 {
     /// <summary>May run on any thread.</summary>
     Any = 0,
-    /// <summary>Server world simulation tick thread.</summary>
+    /// <summary>Server world simulation tick thread; in a process with no server world (a joined client), the client
+    /// world's thread, the tick thread mods run on there.</summary>
     ServerTick = 1,
     /// <summary>Client main / world thread.</summary>
     ClientMain = 2,
