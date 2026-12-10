@@ -75,38 +75,38 @@ queries and `EMF_BREAK_WORLD` are translated onto `kiln.build` since 0.2.0-dev.3
 |---|---|---|---|---|
 | `log` (1) | `kiln.log` under `[emf:<mod>]` | `Logger` | full | probe |
 | `server_world`, `client_world`, `world_kind` (1) | core worlds | `Kiln.World`, `Kiln.Client` | full | probe |
-| `world_tick`, `ecs_time_ns` (1) | core tick info | `TickEvents` | full | probe |
+| `world_tick`, `ecs_time_ns` (1) | core tick info | `TickEvents` | full; by design a tick constant the core could not find gives 0 with no note of its own: the one `layout:` line at startup already says it (EMF notes it once per core) | probe |
 | `singleton` (1) | core singleton map | `Kiln.Api` game types (singletons) | full | probe |
 | `local_player` (1) | `kiln.client` | `Kiln.Client` | full | probe |
 | `get_component` (1) | `kiln.world` component / the game's GetComponent | `World.TryRead<T>` | full | probe |
 | `for_each_entity` (1) | the storage's entity map | `World.Find` | full | probe |
-| `on_tick`, `run_on_world` (1) | Post of each world's step | `TickEvents` / `Scheduler` | full | probe |
+| `on_tick`, `run_on_world` (1) | Post of each world's step | `TickEvents` / `Scheduler` | full; by design `run_on_world` refuses a world kind above `EMF_WORLD_CLIENT` at the call and logs it, where EMF queues work that can never run | probe |
 | `resolve`, `hook` (1) | EMF signature name → Kiln sigdb (`sigdb/symbols/*.d/emf.json`) | `Kiln.Hooks` | full | probe |
 | `hook_program` (1) | `kiln.types` runner pre/post callbacks | `GameSystems.Hook(name, before, after)` | full | host; server probe |
-| `register_program`, `register_program_def` (2/16) | `kiln.world` programs: server world; `EMF_WORLD_CLIENT` through `register_program_world` (since 0.2.0-dev.29, host tests only) | `Kiln.Api` ECS programs | partial: the client world is built and not yet run in a real game (guided check `programs.client-emf`); refused at the call on a dedicated server, as before | probe |
-| `spawn`, `destroy` (2) | `kiln.spawn` | `Kiln.Spawn` | full | probe |
+| `register_program`, `register_program_def` (2/16) | `kiln.world` programs: server world; `EMF_WORLD_CLIENT` through `register_program_world` (since 0.2.0-dev.29, host tests only) | `Kiln.Api` ECS programs | partial: the client world is built and not yet run in a real game (guided check `programs.client-emf`); refused at the call on a dedicated server, as before; by design `register_program_def` does not check event or component names at the call: `kiln.world` checks them when the world starts, so types that arrive late or from data packs work (EMF refuses a bad name at the call) | probe |
+| `spawn`, `destroy` (2) | `kiln.spawn` | `Kiln.Spawn` | full; by design `destroy` refuses entity ids 1..1023 by their number (they are the engine's player slots, including slots that are connecting or leaving), where EMF looks for a `PlayerState` | probe |
 | `spawn_ex` (12) | `kiln.spawn` components copied into the spawn request | `SpawnOptions.Components`, `SpawnComponent.Of` | full | host; server probe |
 | `on_save`, `on_load` (2) | `kiln.saves` events | `Kiln.Saves` events | full | probe |
 | `emit_event` (3) | the game's emitter (as `kiln.gameplay`) | `Kiln.Gameplay` | full | probe |
-| `read_events` (3) | `kiln.world` programs v2, multiple event inputs | `Kiln.Api` ECS programs with multiple event inputs | full | host; server probe |
+| `read_events` (3) | `kiln.world` programs v2, multiple event inputs | `Kiln.Api` ECS programs with multiple event inputs | full; by design a fixed list of seven event names is read without a timestamp (every other type is stamped) and events of any size under 2048 bytes are read, 12-byte ones included; EMF asks the game's reflection and refuses sizes that are not a multiple of 8 | host; server probe |
 | `on_event` (4) | one `kiln.world` program per event type and world kind (`emf_ev_<Event>`, client world `emf_evc_<Event>`, delivered after that world's step on its thread) | `Events.On<T>` (service events) | partial: the client world is built and not yet run in a real game (guided check `programs.client-emf`) | probe |
-| `for_each_item`, `find_item`, `item_info` (5) | `kiln.items` catalog | `Kiln.Items` | full | probe |
+| `for_each_item`, `find_item`, `item_info` (5) | `kiln.items` catalog | `Kiln.Items` | full; by design the item catalog is global to the process, so `find_item` ignores the world it is given (EMF answers 0 for a world with no registry) | probe |
 | `give_item` (5) | `kiln.spawn` pickup | `Kiln.Items` | full | probe |
-| `register_command`, `command_reply` (6) | players' chat (`kiln.chat`) + `emf/commands.txt` | `Kiln.Chat` commands | full | probe, lab-mod |
+| `register_command`, `command_reply` (6) | players' chat (`kiln.chat`) + `emf/commands.txt` | `Kiln.Chat` commands | full; by design registering the same name again with the same function and user returns true and updates its help and flags (EMF refuses), while a different function still collides and is refused | probe, lab-mod |
 | `get_template_component` (7) | the game's GetTemplateComponent | `Kiln.World` | full | probe |
-| `item_data`, `set_item_max_stack` (7) | `kiln.content` | `Kiln.Content` | full | probe, lab-mod (big_stacks) |
+| `item_data`, `set_item_max_stack` (7) | `kiln.content` | `Kiln.Content` | full; by design both are refused off the world's tick thread, so nothing races game memory or `kiln.content` (EMF accepts them from any thread while a world is live) | probe, lab-mod (big_stacks) |
 | `write_memory` (7) | private data pages only | `Kiln.Hooks` | full | probe |
-| `program_singleton`, `program_read_other` (8) | `kiln.world` iterator slots | `Kiln.Api` ECS programs | full | probe |
-| `put_items` (8), `put_items_ex`, `take_items` (11) | `kiln.items` transactions | `Kiln.Items` | full | probe |
+| `program_singleton`, `program_read_other` (8) | `kiln.world` iterator slots | `Kiln.Api` ECS programs | full; by design no cross-check of an accessor or singleton against `getComponent`: both go straight to `kiln.world` and `kiln.types`, which own the layout (EMF cross-checks once per world and refuses a mismatch for good) | probe |
+| `put_items` (8), `put_items_ex`, `take_items` (11) | `kiln.items` transactions | `Kiln.Items` | full; by design an unknown item id is checked in `kiln.items`' transaction, not at the call: the call returns true and the callback gets `done` 0 (EMF returns false at the call); a repeated refusal is logged once per process, not again every 10 s or in a new hosted session, so ticks and rejoins do not flood the log | probe |
 | `server_session` (9) | core session | `Kiln.World` | full | probe |
-| `wheel_open` (10) | `kiln.ui` radial wheel; server refusal as EMF | `Ui.OpenWheel`, `UiWheel` | full | host; client drawing, mouse/keyboard/gamepad selection pending |
+| `wheel_open` (10) | `kiln.ui` radial wheel; server refusal as EMF | `Ui.OpenWheel`, `UiWheel` | full; by design there is one global wheel, owned by the plugin and not by the calling mod (`kiln.ui` allows one wheel whatever the owner, and the plugin closes it on world stop and shutdown); a NULL label in `items` is accepted as an empty label (EMF refuses it) | host; client drawing, mouse/keyboard/gamepad selection pending |
 | `notify` (10), `hud_set` (12) | `kiln.ui` overlay | `HudLine` (`Kiln.Ui`) | partial: a server keeps HUD lines and logs notes | client |
 | `setting_declare/_int/_float/_text/_set`, `on_setting_changed` (13) | kiln-emf (`<configDir>/emf/<id>.ini`) | `ModConfig` | full | probe |
 | `mod_info`, `mod_info_at` (13) | kiln-emf | `ModEntry` | full | probe |
 | `find_pattern`, `hook_pattern`, `hook_address` (14) | on-disk scan; the detour is a kiln.hooks v2 raw link owned by `emf:<id>` (newest first, also against Shroudtopia's detours, and before Kiln's own links; outside the exe, or when kiln.hooks has no free target slot: plain safetyhook) | `Kiln.Hooks` | full | probe, lab-mod (loot_scale) |
 | `game_build` (14) | Kiln's verified build records | `Diagnostics` | full | probe |
 | `command_sender` (15), `register_command_ex` (17) | `kiln.chat` | `Kiln.Chat` | full | probe |
-| `program_write_other` (16) | `kiln.world` programs v2, declared other-entity writes | `EcsProgramContext.TryWriteOther<T>` | full | host; server probe |
+| `program_write_other` (16) | `kiln.world` programs v2, declared other-entity writes | `EcsProgramContext.TryWriteOther<T>` | full; by design a write goes straight to `kiln.world`'s `write_other`, also with accessor 0, with no `readOther` check first: it validates the write against its Gate record and rolls back itself (EMF checks first and makes no call without an accessor) | host; server probe |
 | `attribute_get`, `attribute_add` (18) | `kiln.combat` health, stamina and mana; v22 ids through `kiln.progression` | `Attributes.Get/Set/Add`, `PlayerProgression` | partial: health/stamina/mana supported; XP/level timing and limits below | probe; host |
 | `damage` (18) | `kiln.combat` hit | `Kiln.Combat` | full | probe |
 | `chat_tell`, `chat_broadcast` (19) | `kiln.chat.say_by` (legacy `say` fallback): each recipient is the speaker of their own private copy, as on EMF (`Ember: Welcome!`), never one player's name broadcast to everyone. Local host: `kiln.ui` notification, as EMF's host path. Calls made off the tick thread retain their package owner and world/session until delivery. Native send errors return false synchronously (queued calls are accepted, later failures logged). | `Chat.Tell`, `Chat.Broadcast` | partial: plain broadcasts skip connections with no spawned entity (native `say` needs one). By design there is no line budget: EMF allows a mod 30 lines per 10 s (the Lua host 120), Kiln sets no such limit (kiln#215). Host notification drawing uses Kiln's overlay, as `notify`; no in-game check. | host `tests/chat_test.cpp` (plain tell/broadcast, queued delivery, legacy services, local host, line rules, no budget); earlier probe/lab-mod evidence is for nameless notices, not this change |

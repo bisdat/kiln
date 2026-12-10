@@ -1,0 +1,490 @@
+// SPDX-License-Identifier: MIT
+// EMF's main API file, the command, wheel, note and HUD cases, as conformance checks of kiln-emf (kiln#215).
+//
+// The cases and their names are EMF's (matenm and the EMF contributors, MIT; EMF 0.6.24 tests/test_api.cpp; the list of all
+// its cases and where each went is in the header of test_api_core.cpp). There they run through EMF's core state, its
+// command center, an overlay hook and its HUD list. Here the production commands.cpp (register_command, command_reply),
+// api_wheel.cpp (wheel_open, with v26_model.cpp's copy of the definition) and api_game.cpp (notify, hud_set) are linked and the
+// calls go through the slots fill_commands(), fill_wheel() and fill_game() wire. What stands in for EMF's console line is a
+// line of <game>/emf/commands.txt under a temporary folder, taken by commands_poll_files() and run by
+// commands_after_step(), the server world's next step; what stands in for EMF's overlay hook is a fake kiln.ui whose
+// wheel_open records the wheel and answers (or refuses) as the case says, whose subscribe_frame keeps the frame callback
+// (a case calls it, as kiln.ui does each frame) and whose draw_text records what a note or a HUD line draws.
+//
+// Holds these cases of EMF's test_api.cpp (names as in EMF), by their number in the list in test_api_core.cpp: 30, 47, 48,
+// 49, 52 (the wheel_open half; the put_items_ex / take_items half is in test_api_core_items.cpp), 55 (6 of the 63), and 1
+// case of this file's own (marked in its name). Nothing left out in this area.
+//
+// Every case runs in a child process (fork_child.h): commands.cpp, api_wheel.cpp and the HUD of api_game.cpp keep their
+// registrations, the open wheel and the lines in module statics that have no reset. A check in a child is CK().
+//
+// A case tagged [differs] asserts what kiln-emf does where that is not what EMF does; the tag's text names the row in
+// docs/kiln/emf-parity.md.
+// `conformance_test_api_core_ui --test-case="*[differs*" --list-test-cases` lists them.
+// Where only the log wording differs, the case asserts Kiln's wording.
+#include <doctest.h>
+
+#include <cstdarg>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "emf/emf.hpp"
+#include "emf_internal.h"
+#include "fork_child.h"
+#include "slow_parts.h"
+
+namespace kemf {
+const KilnApi* g_api = nullptr;
+KilnOwner g_owner = 7;
+uint32_t g_side = KILN_SIDE_CLIENT;
+Services S;
+Paths P;
+thread_local Context t_ctx;
+std::vector<std::unique_ptr<Mod>> g_mods;
+std::mutex g_mods_mutex;
+static Mod mod;
+static std::vector<std::string> g_lines;
+Mod* caller_mod(const void*) { return &mod; }
+Mod* mod_of_address(const void*) { return &mod; }
+Mod* find_mod(std::string_view) { return nullptr; }
+const char* mod_name(const Mod*) { return "mod"; }
+bool valid_mod_id(std::string_view) { return true; }
+void unsupported(const Mod*, const char* fn, const char* why) { g_lines.push_back(std::string(fn) + " unsupported: " + (why ? why : "")); }
+void refuse(const Mod*, const char* fn, const char* why, bool) { g_lines.push_back(std::string(fn) + " refused: " + why); }
+void note_call(const char*) {}
+void logf(int, const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    g_lines.push_back(vformat(fmt, ap));
+    va_end(ap);
+}
+void mod_logf(const Mod*, int, const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    g_lines.push_back(vformat(fmt, ap));
+    va_end(ap);
+}
+uint64_t now_ms() { return 1000; }
+uint64_t qpc_ns() { return 0; }
+uint32_t server_session() { return 1; }
+bool windows_want_frame() { return false; }
+EmfWorld* world_of_kind(uint32_t kind) { return reinterpret_cast<EmfWorld*>(g_api->world(kind)); }
+bool on_thread_of(EmfWorld* w) { return g_api->on_tick_thread() && w == world_of_kind(KILN_WORLD_SERVER); }
+bool guarded(Mod*, const char*, ThunkFn fn, void* ctx) { return fn(ctx), true; }
+uint32_t type_size(uint32_t) { return 0; }
+std::wstring to_wide(std::string_view s) { return std::wstring(s.begin(), s.end()); }
+std::string path_utf8(const std::filesystem::path& p) { return p.string(); }
+void io_post(const char*, std::function<void()>) {}
+bool write_file_atomic(const std::filesystem::path&, std::string_view) { return false; }
+void players_world_loaded() {}
+uint32_t spawn_pickup_for(Mod*, uint32_t, uint32_t, KilnVec3) { return 0; }
+std::string settings_summary(const Mod*) { return {}; }
+bool settings_set_text(const char*, const char*, const char*, std::string*) { return false; }
+void fill_spawn(EmfApi*) {}
+}  // namespace kemf
+using namespace kemf;
+
+namespace {
+
+constexpr uint32_t kVkShift = 0x10, kVkLShift = 0xA0, kVkLButton = 0x01;
+constexpr uint32_t kWheelV10Size = offsetof(EmfWheel, user) + sizeof(EmfWheel::user);  // 56
+
+uint8_t g_server_obj[16], g_client_obj[16];
+EmfWorld* ws() { return reinterpret_cast<EmfWorld*>(g_server_obj); }
+EmfWorld* wc() { return reinterpret_cast<EmfWorld*>(g_client_obj); }
+bool g_on_tick = true;
+uintptr_t KILN_CALL k_world(uint32_t kind) {
+    return kind == KILN_WORLD_SERVER ? reinterpret_cast<uintptr_t>(g_server_obj) : kind == KILN_WORLD_CLIENT ? reinterpret_cast<uintptr_t>(g_client_obj) : 0;
+}
+bool KILN_CALL k_on_tick_thread() { return g_on_tick; }
+KilnApi g_kapi{};
+
+// ------------------------------------------------------------------------------------------------- kiln.ui --------
+struct UiWheel {
+    bool open = false, accept = true;
+    int opens = 0;
+    KilnOwner owner = 0;
+    std::string title;
+    std::vector<std::string> items;
+    uint32_t hold_key = 0;
+    KilnUiWheelFn fn = nullptr;
+    void* user = nullptr;
+} g_wheel;
+KilnResult KILN_CALL u_wheel_open(KilnOwner owner, const KilnUiWheel* w, KilnUiWheelFn fn, void* user, KilnHandle* out) {
+    if (!g_wheel.accept || g_wheel.open) return KILN_ERR_UNAVAILABLE;  // the overlay cannot draw it, or one is open
+    g_wheel.open = true;
+    ++g_wheel.opens;
+    g_wheel.owner = owner;
+    g_wheel.title.assign(w->title.ptr, w->title.len);  // kiln.ui copies every string
+    g_wheel.items.clear();
+    for (uint32_t i = 0; i < w->count; ++i) g_wheel.items.emplace_back(w->items[i].ptr, w->items[i].len);
+    g_wheel.hold_key = w->hold_key;
+    g_wheel.fn = fn;
+    g_wheel.user = user;
+    *out = 1;
+    return KILN_OK;
+}
+KilnResult KILN_CALL u_wheel_close(KilnHandle) {
+    g_wheel.open = false;
+    return KILN_OK;
+}
+bool KILN_CALL u_wheel_active() { return g_wheel.open; }
+// the player picks (or cancels): kiln.ui closes the wheel and calls the function once, on the render thread
+void wheel_ends(int32_t choice) {
+    g_wheel.open = false;
+    g_wheel.fn(choice, g_wheel.user);
+}
+
+KilnUiFrameFn g_frame_fn = nullptr;
+uint32_t g_demand = 99;
+struct Drawn {
+    float x, y;
+    std::string text;
+};
+std::vector<Drawn> g_drawn;
+KilnResult KILN_CALL u_subscribe_frame(KilnOwner, KilnUiFrameFn fn, void*, KilnHandle* out) {
+    g_frame_fn = fn;
+    *out = 2;
+    return KILN_OK;
+}
+void KILN_CALL u_set_demand(uint32_t layers) { g_demand = layers; }
+void KILN_CALL u_draw_text(float x, float y, uint32_t, float, KilnStr text) { g_drawn.push_back({x, y, std::string(text.ptr, text.len)}); }
+void KILN_CALL u_text_size(KilnStr text, float, float* w, float* h) {
+    *w = 8.0f * static_cast<float>(text.len);
+    *h = 16.0f;
+}
+KilnUiApi g_kui{};
+// one overlay frame of a 1280 x 720 screen
+void draw_frame() {
+    g_drawn.clear();
+    KilnUiFrame f{};
+    f.size = sizeof f;
+    f.width = 1280;
+    f.height = 720;
+    f.dpi_scale = 1;
+    if (g_frame_fn) g_frame_fn(&f, nullptr);
+}
+bool drew(const std::string& text) {
+    for (const auto& d : g_drawn)
+        if (d.text == text) return true;
+    return false;
+}
+
+bool logged(const std::string& needle) {
+    for (const auto& l : g_lines)
+        if (l.find(needle) != std::string::npos) return true;
+    return false;
+}
+
+// ------------------------------------------------------------------------------------------------- commands ------
+KilnChatReceiveFn g_receive = nullptr;
+KilnResult KILN_CALL c_subscribe(KilnOwner, KilnChatReceiveFn fn, void*, KilnHandle* out) {
+    g_receive = fn;
+    *out = 1;
+    return KILN_OK;
+}
+KilnResult KILN_CALL c_status(KilnChatStatus* out) {
+    out->receive_hooked = 1;
+    return KILN_OK;
+}
+KilnChatApi g_kchat{};
+std::filesystem::path g_root;
+
+struct Fixture {
+    EmfApi table{};
+    Fixture() {
+        g_lines.clear();
+        g_drawn.clear();
+        g_wheel = {};
+        g_frame_fn = nullptr;
+        g_demand = 99;
+        g_on_tick = true;
+        g_side = KILN_SIDE_CLIENT;
+        g_kapi = {};
+        g_kapi.size = sizeof g_kapi;
+        g_kapi.world = &k_world;
+        g_kapi.on_tick_thread = &k_on_tick_thread;
+        g_api = &g_kapi;
+        g_kui = {};
+        g_kui.header = {sizeof g_kui, KILN_UI_VERSION};
+        g_kui.wheel_open = &u_wheel_open;
+        g_kui.wheel_close = &u_wheel_close;
+        g_kui.wheel_active = &u_wheel_active;
+        g_kui.subscribe_frame = &u_subscribe_frame;
+        g_kui.set_demand = &u_set_demand;
+        g_kui.draw_text = &u_draw_text;
+        g_kui.text_size = &u_text_size;
+        S.ui = &g_kui;
+        mod.id = "emf_tests";
+        mod.owner = 42;
+        table.size = sizeof table;
+        table.version = EMF_API_VERSION;
+        fill_game(&table);
+        fill_wheel(&table);
+        fill_commands(&table);
+    }
+    ~Fixture() {
+        S.ui = nullptr;
+        S.chat = nullptr;
+        g_api = nullptr;
+        emf::api_ref() = nullptr;
+    }
+};
+
+std::vector<std::string> g_cmd_out;
+void v6_cmd(EmfWorld*, int argc, const char* const* argv, void*) { emf::api()->command_reply("%s got %d args", argv[0], argc - 1); }
+
+void wheel_cb(EmfWorld*, int, void*) {}
+struct WheelResult {
+    EmfWorld* world = nullptr;
+    int choice = -99;
+    void* user = nullptr;
+    int calls = 0;
+} g_wheel_cb;
+void wheel_result_cb(EmfWorld* w, int choice, void* user) {
+    g_wheel_cb.world = w;
+    g_wheel_cb.choice = choice;
+    g_wheel_cb.user = user;
+    ++g_wheel_cb.calls;
+}
+
+}  // namespace
+
+// ---- v6: commands ----
+TEST_CASE("api v6: register_command adds a command that replies through command_reply [differs] (register_command (6): by design)") {
+    // EMF refuses a second register_command of a name, even for the same function. kiln-emf takes the same function with the
+    // same user value again as an update of the first (the help and flags are replaced) and answers true (commands.cpp, add).
+    in_child("register_command", [](ChildChecks& ck) {
+        Fixture f;
+        g_root = std::filesystem::temp_directory_path() / ("kiln-emf-conformance-core-ui-" + std::to_string(getpid()));
+        std::filesystem::remove_all(g_root);
+        std::filesystem::create_directories(g_root);
+        P.config = P.emf = g_root;
+        g_kchat = {};
+        g_kchat.header = {sizeof g_kchat, KILN_CHAT_VERSION};
+        g_kchat.subscribe = &c_subscribe;
+        g_kchat.status = &c_status;
+        S.chat = &g_kchat;
+        emf::api_ref() = &f.table;
+        commands_on_ready();
+        const EmfApi* api = &f.table;
+        CK(api->version >= 6);
+        if (!api->register_command || !api->command_reply) {
+            CK(false);
+            return;
+        }
+        CK(api->register_command("mymod.hello", ": say hello", v6_cmd, nullptr));
+        g_lines.clear();
+        CK(api->register_command("MyMod.Hello", "", v6_cmd, nullptr));  // EMF: false, a duplicate
+        CK(!api->register_command("MyMod.Hello", "", [](EmfWorld*, int, const char* const*, void*) {}, nullptr));  // another function: refused
+        CK(logged("register_command refused: the command MyMod.Hello exists already"));
+        CK(!api->register_command(nullptr, "", v6_cmd, nullptr));
+        CK(!api->register_command("mymod.nocb", "", nullptr, nullptr));
+        CK(!api->register_command("help", "", v6_cmd, nullptr));  // a built-in
+        // a console line: emf/commands.txt, taken while the server world steps, run in the next step
+        std::ofstream(P.emf / "commands.txt") << "mymod.hello a b\n";
+        commands_server_pre();
+        commands_poll_files();
+        commands_after_step(ws(), EMF_WORLD_SERVER);
+        CK(logged("[cmd] mymod.hello got 2 args"));
+        const size_t before = g_lines.size();
+        api->command_reply("outside %d", 1);  // no command running: dropped, no crash
+        CK(g_lines.size() == before);
+        std::error_code ec;
+        std::filesystem::remove_all(g_root, ec);
+    });
+}
+
+// ---- v10: radial wheel and notify ----
+TEST_CASE("api v10: wheel_open validates, copies the entries and asks the overlay [differs] (wheel_open (10): by design)") {
+    // EMF refuses a definition whose items array has a NULL label ("ok", NULL). kiln-emf takes a NULL label as an empty one
+    // (v26_model.cpp, copy_wheel_def: "a NULL label is empty") and opens the wheel. Another difference that is kiln-emf's
+    // own: it refuses a wheel while one is open (its own record of the one wheel kiln.ui allows), where EMF's overlay hook
+    // decides; the cases end each wheel before the next.
+    in_child("wheel_open", [](ChildChecks& ck) {
+        Fixture f;
+        const EmfApi* api = &f.table;
+        CK(api->version >= 10);
+        if (!api->wheel_open) {
+            CK(false);
+            return;
+        }
+        std::string a = "Mace", b = "Shield";
+        const char* items[] = {a.c_str(), b.c_str()};
+        int user = 0;
+        EmfWheel w{};
+        w.size = sizeof(EmfWheel);
+        w.title = "Villager 1025";
+        w.items = items;
+        w.count = 2;
+        w.hold_key = 0x4A;
+        w.world_kind = EMF_WORLD_SERVER;
+        w.cb = wheel_cb;
+        w.user = &user;
+        CK(api->wheel_open(&w));
+        a = "changed after the call";  // the core keeps its own copy
+        CK(g_wheel.opens == 1);
+        CK(g_wheel.title == "Villager 1025");
+        CK((g_wheel.items == std::vector<std::string>{"Mace", "Shield"}));
+        CK(g_wheel.hold_key == 0x4A);
+        CK(g_wheel.owner == 7);  // kiln-emf's own owner, by design: kiln.ui has one global wheel, owned by the plugin
+        // a wheel is open: another one is refused (kiln.ui allows one)
+        CK(!api->wheel_open(&w));
+        CK(logged("wheel_open refused: another wheel is open"));
+        wheel_ends(-1);  // the player cancels
+        g_wheel.accept = false;  // the overlay refuses (the console or another wheel is open)
+        CK(!api->wheel_open(&w));
+        g_wheel.accept = true;
+        g_lines.clear();
+        EmfWheel bad = w;
+        bad.count = 0;
+        CK(!api->wheel_open(&bad));
+        bad = w;
+        bad.count = 65;
+        CK(!api->wheel_open(&bad));
+        bad = w;
+        bad.cb = nullptr;
+        CK(!api->wheel_open(&bad));
+        bad = w;
+        bad.world_kind = EMF_WORLD_PREDICTION;
+        CK(!api->wheel_open(&bad));
+        bad = w;
+        bad.size = 8;
+        CK(!api->wheel_open(&bad));
+        CK(!api->wheel_open(nullptr));
+        CK(logged("wheel_open refused"));
+        CK(g_wheel.opens == 1);  // none of the bad ones reached the overlay
+        bad = w;
+        bad.hold_key = kVkLButton;  // a mouse button's release never reaches the wheel as a key
+        CK(!api->wheel_open(&bad));
+        bad.hold_key = kVkLShift;  // raw input reports the generic VK_SHIFT, never VK_LSHIFT
+        CK(!api->wheel_open(&bad));
+        CK(logged("a keyboard key's generic virtual-key code"));
+        bad.hold_key = kVkShift;
+        CK(api->wheel_open(&bad));
+        CK(g_wheel.opens == 2);
+        wheel_ends(0);
+        // a NULL label
+        const char* holes[] = {"ok", nullptr};
+        bad = w;
+        bad.items = holes;
+        CK(api->wheel_open(&bad));  // EMF: false
+        CK((g_wheel.items == std::vector<std::string>{"ok", ""}));
+        wheel_ends(-1);
+        S.ui = nullptr;  // no overlay
+        CK(!api->wheel_open(&w));
+        CK(logged("wheel_open refused: the in-game overlay is off"));
+    });
+}
+
+TEST_CASE("api v10: wheel_open is refused on a dedicated server (this file's own case)") {
+    in_child("wheel server", [](ChildChecks& ck) {
+        Fixture f;
+        g_side = KILN_SIDE_SERVER;
+        const char* items[] = {"a"};
+        EmfWheel w{};
+        w.size = sizeof(EmfWheel);
+        w.items = items;
+        w.count = 1;
+        w.world_kind = EMF_WORLD_SERVER;
+        w.cb = wheel_cb;
+        CK(!f.table.wheel_open(&w));
+        CK(logged("wheel_open refused: a dedicated server has no overlay"));
+        CK(g_wheel.opens == 0);
+    });
+}
+
+TEST_CASE("api v10: the wheel's choice reaches the mod after the next step of the world kind it asked for") {
+    in_child("wheel choice", [](ChildChecks& ck) {
+        Fixture f;
+        const char* items[] = {"a", "b", "c", "d"};
+        int user = 0;
+        EmfWheel w{};
+        w.size = sizeof(EmfWheel);
+        w.items = items;
+        w.count = 4;
+        w.world_kind = EMF_WORLD_SERVER;
+        w.cb = wheel_result_cb;
+        w.user = &user;
+        g_wheel_cb = {};
+        CK(f.table.wheel_open(&w));
+        wheel_ends(3);  // the player picks the fourth; kiln.ui calls on the render thread
+        CK(g_wheel_cb.calls == 0);  // not before the step
+        wheel_after_step(wc(), EMF_WORLD_CLIENT);  // another world kind's step: not its callback
+        CK(g_wheel_cb.calls == 0);
+        wheel_after_step(ws(), EMF_WORLD_SERVER);
+        CK(g_wheel_cb.calls == 1);
+        CK(g_wheel_cb.choice == 3);
+        CK(g_wheel_cb.world == ws());
+        CK(g_wheel_cb.user == &user);
+        wheel_after_step(ws(), EMF_WORLD_SERVER);
+        CK(g_wheel_cb.calls == 1);  // once
+    });
+}
+
+TEST_CASE("api v10: notify formats the line and hands it to the overlay (and the log)") {
+    in_child("notify", [](ChildChecks& ck) {
+        Fixture f;
+        f.table.notify("villager %u is waiting for %s", 1025u, "wood");
+        CK(logged("[note] villager 1025 is waiting for wood"));
+        draw_frame();  // the overlay draws the note
+        CK(drew("villager 1025 is waiting for wood"));
+        CK(g_demand == 1);  // kiln.ui is asked for frames while a note is up
+        S.ui = nullptr;
+        g_lines.clear();
+        f.table.notify("no overlay: %d", 7);
+        CK(logged("no overlay: 7"));
+    });
+}
+
+TEST_CASE("api sizes: wheel_open (v10) and put_items_ex / take_items (v11) take their version's size; less is refused") {
+    // this binary holds the wheel_open half; the put_items_ex and take_items half is in test_api_core_items.cpp
+    in_child("wheel sizes", [](ChildChecks& ck) {
+        Fixture f;
+        const char* items[] = {"a"};
+        EmfWheel w{};
+        w.size = kWheelV10Size;
+        w.items = items;
+        w.count = 1;
+        w.world_kind = EMF_WORLD_SERVER;
+        w.cb = wheel_cb;
+        CK(f.table.wheel_open(&w));
+        wheel_ends(-1);
+        w.size = kWheelV10Size - 1;
+        CK(!f.table.wheel_open(&w));
+        CK(g_wheel.opens == 1);
+    });
+}
+
+TEST_CASE("api v12: hud_set keeps a line on screen by id; bad input is refused") {
+    in_child("hud_set", [](ChildChecks& ck) {
+        Fixture f;
+        const EmfApi* api = &f.table;
+        CK(api->version >= 12);
+        if (!api->hud_set) {
+            CK(false);
+            return;
+        }
+        CK(api->hud_set("clock.time", "14:05", EMF_HUD_TOP_RIGHT, 0));
+        draw_frame();
+        CK(drew("14:05"));
+        CK(g_drawn.size() == 1);
+        CK(api->hud_set("clock.time", "14:06", EMF_HUD_TOP_RIGHT, 0));  // the same id: the line is replaced
+        draw_frame();
+        CK(!drew("14:05") && drew("14:06"));
+        CK(api->hud_set("clock.time", nullptr, EMF_HUD_TOP_RIGHT, 0));  // null text removes it
+        draw_frame();
+        CK(g_drawn.empty());
+        CK(g_demand == 0);  // no line, no note: no frames needed
+        g_lines.clear();
+        CK(!api->hud_set("bad id", "x", EMF_HUD_TOP_RIGHT, 0));
+        CK(!api->hud_set("ok.id", "x", 7, 0));
+        CK(!api->hud_set(nullptr, "x", 0, 0));
+        CK(logged("hud_set refused"));
+    });
+}

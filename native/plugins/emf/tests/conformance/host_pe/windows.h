@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 // api_hooks.cpp opens the exe with std::ifstream(wchar_t[]) (the MSVC overload). libstdc++ has none, so the name
 // becomes a stream that takes a wide path too (after <fstream>, so only the sources after this header see it).
@@ -106,9 +107,26 @@ struct MEMORY_BASIC_INFORMATION {
     SIZE_T RegionSize;
     DWORD State, Protect, Type;
 };
+// private pages a case makes up (kiln#215, the v7 write_memory case): a heap block the case says is committed private
+// memory with a protection; VirtualProtect changes the protection. Empty for the cases that have none.
+struct KemfTestPage {
+    uintptr_t base;
+    size_t size;
+    DWORD protect;
+};
+inline std::vector<KemfTestPage> kemf_test_pages;
 inline SIZE_T VirtualQuery(const void *address, MEMORY_BASIC_INFORMATION *mbi, SIZE_T) {
     const uintptr_t a = reinterpret_cast<uintptr_t>(address);
     *mbi = {};
+    for (const KemfTestPage &pg : kemf_test_pages)
+        if (a >= pg.base && a < pg.base + pg.size) {
+            mbi->BaseAddress = reinterpret_cast<void *>(pg.base);
+            mbi->RegionSize = pg.size;
+            mbi->State = MEM_COMMIT;
+            mbi->Type = MEM_PRIVATE;
+            mbi->Protect = pg.protect;
+            return sizeof *mbi;
+        }
     if (a >= kemf_test_image_base && a < kemf_test_image_base + kemf_test_image_size) {
         mbi->BaseAddress = reinterpret_cast<void *>(kemf_test_image_base);
         mbi->RegionSize = kemf_test_image_size;
@@ -119,7 +137,12 @@ inline SIZE_T VirtualQuery(const void *address, MEMORY_BASIC_INFORMATION *mbi, S
     }
     return 0;  // not mapped
 }
-inline BOOL VirtualProtect(void *, SIZE_T, DWORD, DWORD *old) {
+inline BOOL VirtualProtect(void *address, SIZE_T, DWORD protect, DWORD *old) {
     *old = PAGE_READWRITE;
+    for (KemfTestPage &pg : kemf_test_pages)
+        if (reinterpret_cast<uintptr_t>(address) >= pg.base && reinterpret_cast<uintptr_t>(address) < pg.base + pg.size) {
+            *old = pg.protect;
+            pg.protect = protect;
+        }
     return 1;
 }
