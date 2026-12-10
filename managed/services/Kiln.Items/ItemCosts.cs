@@ -123,7 +123,9 @@ public enum CostRefusal
     /// <summary>The owner is a player who is not in game with the session the selection was read in.</summary>
     StaleSession = 15,
     /// <summary>A refund of a receipt that took nothing, was refused, or is uncertain; or of a receipt Kiln did not issue in
-    /// this process (a changed copy, one made by hand, one too old to remember).</summary>
+    /// this process or this world's save (a changed copy, one made by hand, one too old to remember); or, since
+    /// 0.2.0-dev.32.35, of one from before a restart whose debit the world that came back does not prove (paid from a
+    /// player's inventory, or restored from older data).</summary>
     NothingToRefund = 16,
     /// <summary>A refund of a receipt that was given back already, or whose refund runs or is uncertain: one paid receipt is
     /// given back at most once, whatever request id asks.</summary>
@@ -208,8 +210,12 @@ public sealed class ItemCostSettledEvent : KilnEvent
 /// caller's request id; it runs inside kiln.items' program in the next sim step and the task completes on the tick thread
 /// in the step after, with the receipt. The same request id with the same cost returns the same task (while it runs) or
 /// the same receipt (after); another cost under it is refused (<see cref="CostRefusal.RequestConflict"/>). A network
-/// retry sends the same id; a new intended payment takes a new one. Nothing here is atomic with anything else (a pet
-/// record, a save): a committed receipt says the inventory changed in the running world. Since 0.2.0-dev.32.</summary>
+/// retry sends the same id; a new intended payment takes a new one. Since 0.2.0-dev.32.35 receipts and request ids are
+/// part of the world's save (Kiln.Saves): the same id after a restart gets the same receipt and never pays again, and a
+/// receipt paid from a world holder before a restart refunds once on an exact load (one paid from a player's inventory is
+/// never refunded by Kiln). A cost and instance data changes on one item as one operation: <c>PaidChanges.Apply</c>
+/// (Kiln.Saves). Nothing else is atomic with a cost (a pet record, a mod's own save): a committed receipt says the
+/// inventory changed in the running world. Since 0.2.0-dev.32.</summary>
 /// <remarks>Server only, tick thread. Pick the slot first (<see cref="Choose"/>, or the one a player selected from
 /// <see cref="Items.Read"/> through <see cref="ItemSelection.Of"/>), optionally ask <see cref="Check"/>, then pay with
 /// <see cref="Take"/> or <see cref="Wear"/> and read the <see cref="CostReceipt"/>. A refusal is a receipt, not an exception: check
@@ -424,7 +430,7 @@ public static unsafe partial class ItemCosts
         {
             // what Kiln itself took under that request id, never what a receipt handed in says
             if (!Ledger.TryGetValue(receipt.RequestId, out var paid))
-                return Nothing(CostRefusal.NothingToRefund, "not a cost kiln.item_costs took in this process (or one too old to remember)", receipt.Taken);
+                return Nothing(CostRefusal.NothingToRefund, "not a cost kiln.item_costs took in this process or this world's save (or one too old to remember)", receipt.Taken);
             if (paid.Receipt != receipt)
                 return Nothing(CostRefusal.NothingToRefund, "the receipt is not the one kiln.item_costs issued for its request id", receipt.Taken);
             if (paid.Closed) return Nothing(CostRefusal.AlreadyRefunded, "an earlier refund of it is uncertain: it is never given back again", receipt.Taken);

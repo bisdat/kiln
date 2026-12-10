@@ -37,10 +37,41 @@ Every call carries the caller's request id (a `Guid`, never empty):
 
 - the same id with the same cost while it runs: the same task (nothing is queued again);
 - after it settled: the same receipt (Kiln.Items keeps the last 4,096; the native table keeps every request id it let go,
-  the last 65,536, and refuses them `RequestClosed`);
+  the last 65,536, and refuses them `RequestClosed`, or `RequestConflict` when the cost is not the one it closed with:
+  since 0.2.0-dev.32.35 it keeps each closed id's fingerprint, below);
 - another cost under the same id: `RequestConflict`, nothing submitted.
 
 So a network retry sends the **same** id and can never pay twice; a new intended payment takes a new id.
+
+**Across a restart** (since 0.2.0-dev.32.35, kiln#248). Receipts and request ids are part of the world's save generation:
+Kiln.Saves stages them at every staging of a save, in the Kiln-owned bundle `service/kiln.item_costs/world`
+([saves.md "Kiln's own bundles"](saves.md#kilns-own-bundles)), beside every mod's data, and gives them back when it loads
+a generation. Each staging first takes in the receipts that settled in the last simulation step (their events wait for the
+tick: no mod handler runs inside a staging), so the snapshot staging's receipts match the inventories of the same world
+file. After a restart:
+
+- the same request id with the same cost gets the receipt of before the restart and is never submitted. "The same cost"
+  is compared in words that mean the same in any session: kind, item, amount and `allowBreak` (the holder, slot, item
+  entity and stamp are the new session's); anything else is `RequestConflict`;
+- the native table gets the world's request ids back too (`import_settled`), so a submit that skips Kiln.Items' memory
+  (an id older than its 4,096) is refused natively, `RequestClosed` or `RequestConflict` by the fingerprint;
+- a cost that waited at the save: `Refused`, `WorldEnded` ("the world was saved before the cost ran") when the save was the
+  game's snapshot staging or a shutdown save and its generation is the world file's own; `Uncertain` when the save was read
+  one simulation step before the snapshot (a build without snapshot staging), or the world's data is older than its file;
+- a paid take or wear refunds once, by the rules above, when it was paid from a holder that is no player (a chest, a
+  station: the world's own generation proves the debit) and the load is the world file's own (`Exact` or `Staged`). One paid
+  from a player's inventory, or restored from older data, is `NothingToRefund` with the reason: whether the character or the
+  world that came back carries the debit is not known. A refund's own receipt and what it gave back are kept too;
+- a world's receipts never go into another world's save, and a world that closes lets its restored ones go (here and
+  natively).
+
+The bundle holds the newest 4,096 whole receipts of the world (restored ones go first) and every request id the native
+table keeps for it. While the world's data is not read yet (Kiln.Saves' writer still busy with the folder), a cost is
+refused `Busy` rather than looked up without the save's ids.
+
+**A cost and instance data changes as one** (since 0.2.0-dev.32.35): `PaidChanges.Apply` in Kiln.Saves pays one cost and
+makes instance data changes on one item in the tick the cost is committed, and recovers the pair after a restart:
+[modding/item-costs.md "Pay for a change to one item"](../modding/item-costs.md#pay-for-a-change-to-one-item).
 
 **One refund per paid receipt.** `Refund` gives back what kiln.item_costs itself took under the receipt's request id (it
 keeps the last 65,536 paid takes and wears of the process), never what a receipt handed in says: a changed copy, one made
@@ -83,9 +114,10 @@ out when read and is no part of the receipt's identity.
 there); `ModifiedByOtherMod` (another hook changed the wear, negative for a repair; the use happened once);
 `Partial` (less moved than asked).
 
-Not promised: atomicity with anything else. A committed receipt says the inventory changed in the running world; a pet
-record, a sidecar and the character's own save are other stores, saved on their own, and a crash between them can lose
-either side. Kiln exposes the receipt, never an unverified success.
+Not promised: atomicity with anything but instance data changes made through `PaidChanges` (above). A committed receipt
+says the inventory changed in the running world, and the world's save keeps the receipt with that world (since
+0.2.0-dev.32.35); a pet record, a sidecar and the character's own save are other stores, saved on their own, and a crash
+between them can lose either side. Kiln exposes the receipt, never an unverified success.
 
 ## Errors
 
@@ -112,7 +144,18 @@ KilnResult submit(KilnOwner, const KilnSelectedCost*, uint64_t* ticket);   /* ti
 KilnResult peek(KilnOwner, uint64_t ticket, KilnCostResult* out);          /* QUEUED until it ran */
 KilnResult acknowledge(KilnOwner, uint64_t ticket);                        /* a QUEUED ticket refuses */
 KilnResult status(KilnItemCostsStatus* out);                               /* any thread */
+/* since 0.2.0-dev.32.35 (the table's tail: check header.size); tick thread */
+KilnResult export_settled(KilnOwner, uint64_t world_epoch, KilnCostSettled* out, uint32_t capacity, uint32_t* count);
+KilnResult import_settled(KilnOwner, const KilnCostSettled* entries, uint32_t count);
 ```
+
+`KilnCostSettled` (48 bytes): `state`, `kind`, `flags` (`HELD`: a receipt still held, `RESTORED`: imported), the request id,
+the cost's fingerprint (FNV-1a 64 over kind, item, amount and allow_break, 4 bytes each, little-endian) and the world.
+`export_settled` lists the owner's closed ids of that world and its restored ones (oldest first), then its held receipts of
+that world by ticket (a cost not run yet is `QUEUED`); `*count` is all of them, the first `capacity` are written. `import_settled`
+replaces the owner's restored ids with the list (0: none), checked whole first (no `QUEUED`, no empty id, `size` at least 48:
+`INVALID_ARGUMENT`, nothing changes); an id this process holds or closed itself keeps its own entry, and the 65,536 bound counts
+restored ids first in line to go. A table of 0.2.0-dev.32.34 or before has no tail: Kiln.Items then keeps the ids it knows itself.
 
 `KilnSelectedCost` (80 bytes) names the world (`world_epoch`, `KilnItemCostsStatus.world_epoch`), the holder and, for a
 player holder, its session (`(handle << 32) ^ joined_step` from kiln.players; a chest passes 0), the slot, the item, the
@@ -121,5 +164,7 @@ bytes) is the receipt. A receipt is kept until its owner acknowledges it, or 10 
 most (`KILN_ITEM_COSTS_BUSY`). A world that closes refuses what did not run (`WORLD_ENDED`); a program that did not run
 for 10 s refuses it (`NOT_RUN`).
 
-Host test: `native/services/items/tests/costs_test.cpp` (the shape checks, the wear arithmetic, the receipt table).
-Managed: `managed/tests/Kiln.Items.Tests/ItemCostsTests.cs`. Lab: `mods/tests/item-costs-test`.
+Host test: `native/services/items/tests/costs_test.cpp` (the shape checks, the wear arithmetic, the receipt table, the
+fingerprints, export and import). Managed: `managed/tests/Kiln.Items.Tests/ItemCostsTests.cs`, `ItemCostsDurableTests.cs`
+(receipts across a restart), `managed/tests/Kiln.Saves.Tests/PaidChangesTests.cs` (the bundle in real generations, paid
+changes). Lab: `mods/tests/item-costs-test` (receipts across a restart are not in the lab yet).
