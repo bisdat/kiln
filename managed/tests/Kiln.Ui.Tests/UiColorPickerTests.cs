@@ -141,6 +141,7 @@ public sealed unsafe class UiColorPickerWidgetTests : IDisposable
     private static string _focus = "";                               // the item with the navigation focus
     private static readonly HashSet<UiKey> Down = [];                // keys that went down this frame
     private static readonly List<(UiKey Key, uint Flags)> KeyCalls = [];   // every key read: flags 1 repeat, 2 claim
+    private static bool _navActive;   // the active item was activated by the gamepad's A or Enter/Space: no mouse button is down
 
     public UiColorPickerWidgetTests()
     {
@@ -161,6 +162,7 @@ public sealed unsafe class UiColorPickerWidgetTests : IDisposable
         _label = _active = _click = _focus = "";
         _rects = 0;
         _quiet = false;
+        _navActive = false;
         Labels.Clear();
         Down.Clear();
         KeyCalls.Clear();
@@ -224,7 +226,7 @@ public sealed unsafe class UiColorPickerWidgetTests : IDisposable
         p->Flags = UiNative.PointerValid;
         p->X = _px;
         p->Y = _py;
-        p->Held = _active.Length > 0 ? 1u : 0u;
+        p->Held = _active.Length > 0 && !_navActive ? 1u : 0u;
         return 1;
     }
 
@@ -477,6 +479,37 @@ public sealed unsafe class UiColorPickerWidgetTests : IDisposable
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         _quiet = false;
         Assert.Equal(0, allocated);
+    }
+
+    [Fact]
+    public void Activating_the_square_or_the_bar_with_the_gamepad_or_the_keyboard_does_not_jump_to_the_pointer()
+    {
+        // A (or Enter / Space) on the focused square or bar makes it ImGui's active item while held, with no mouse button
+        // down; the pointer is wherever the mouse was left, so a pick from it would throw the colour to an edge
+        var c = Picker("activate", At(0.25f, 0.5f, 0.5f));
+        var (h, s, v) = UiColorMath.ToHsv(c);
+        var before = c;
+        _navActive = true;
+        (_px, _py) = (-400, 9000);
+        _focus = _active = "##sv";
+        Assert.False(_ui.ColorPicker("activate", ref c, size: 160));
+        Assert.Equal(before, c);
+        _focus = _active = "##hue";
+        Assert.False(_ui.ColorPicker("activate", ref c, size: 160));
+        Assert.Equal(before, c);
+
+        // the keys still move the pick while it is held
+        Down.Add(UiKey.GamepadDpadDown);
+        Assert.True(_ui.ColorPicker("activate", ref c, size: 160));
+        Assert.Equal(At(UiColorMath.StepHue(h, 1), s, v), c);
+
+        // a mouse press (the left button down) still picks under the pointer
+        Down.Clear();
+        _navActive = false;
+        _focus = _active = "##sv";
+        (_px, _py) = (260, 50);
+        Assert.True(_ui.ColorPicker("activate", ref c, size: 160));
+        Assert.Equal(At(UiColorMath.StepHue(h, 1), 1, 1), c);
     }
 
     [Fact]

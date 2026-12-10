@@ -169,7 +169,8 @@ public sealed partial class UiDraw
     /// holds the edge. With the keyboard or gamepad focus on the square the arrow keys or the D-pad move the pick one step
     /// (a 32nd of the way) per press, repeating while held; on the bar up and down move the hue. A press that could not
     /// move the pick (at an edge) is left to the game's navigation, so the focus moves on to the next widget there; Tab
-    /// leaves any time. There is no text or hex field: players pick by pointing or with those keys. Draw it every frame with the same
+    /// leaves any time; A, Enter or Space on the square or the bar do not move the pick. There is no text or hex field: players
+    /// pick by pointing or with those keys. Draw it every frame with the same
     /// <paramref name="id"/>; it keeps the hue of a grey or black pick between frames. Returns true in the frames
     /// <paramref name="color"/> changed. The picker never changes <see cref="Color.A"/>: a swatch gives its red, green and
     /// blue. Since 0.2.0-dev.32.35.
@@ -216,7 +217,9 @@ public sealed partial class UiDraw
         {
             Selectable("##sv", false, side, side);
             var square = LastItem;
-            if (square.Active && Pointer is { } p)
+            // a mouse press picks under the pointer; A or Enter / Space also make the item active (while held), with the
+            // pointer wherever the mouse was left, so they pick nothing (the keys move the pick)
+            if (square.Active && ButtonHeld() && Pointer is { } p)
             {
                 (state.S, state.V) = UiColorMath.PickSv(p.X, p.Y, square.MinX, square.MinY, square.MaxX, square.MaxY);
                 picked = true;
@@ -225,7 +228,7 @@ public sealed partial class UiDraw
             SameLine(0, gap);
             Selectable("##hue", false, barWidth, side);
             var bar = LastItem;
-            if (bar.Active && Pointer is { } q)
+            if (bar.Active && ButtonHeld() && Pointer is { } q)
             {
                 state.H = UiColorMath.PickHue(q.Y, bar.MinY, bar.MaxY);
                 picked = true;
