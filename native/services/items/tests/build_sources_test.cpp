@@ -280,6 +280,7 @@ int main() {
     gf::ScopedFake fk_base_at;
     gf_test_shim::set_addr(gf::items::jobStorage::kStableId, 0x1001);
     gf_test_shim::set_addr(gf::world::currentEntityId::kStableId, 0x1002);
+    gf_test_shim::set_addr(gf::world::getComponent::kStableId, 0x1003);  // E.get_component=&component before the port
     auto sync_build_gf = [&] {
         auto get = [&](const char* k) -> uintptr_t { auto it = symbols.find(k); return it == symbols.end() ? 0 : it->second; };
         gf_test_shim::set_tap_addr(gf::build::cursorCheck::kStableId, gf::build::cursorCheck::tap_cursorStockRet::kTapIndex, get("build/CursorStockRet"));
@@ -381,6 +382,7 @@ int main() {
     {
         KilnWorldApi world{}; world.position = &world_position; g_w = &world;
         fk_base_at = gf::stations::baseAtPosition::set_fake([](void* o, void* b, const void* p) -> void* { return base_at(static_cast<BaseHit*>(o), b, static_cast<const float*>(p)); });
+        gf_test_shim::set_addr(gf::stations::baseAtPosition::kStableId, 0x1004);  // G.base_at=&base_at before the port
         G.bases_count = 0x100; G.stride = 0x80; G.stock_items = 0x108; G.stock_items_count = 0x110;
         G.stock_water = 0x118; G.stock_water_count = 0x120; G.aabb_y = 0x134; G.zone_mask_rel = 0x20;
         uint32_t chests[1] = {BUILD};  // the base's stock list names the linked chest BUILD (30 stone, 4 wood)
@@ -436,7 +438,7 @@ int main() {
             in_base = true; player_placed = false;
             t_remove_source(10, f1); t_remove_source(10, f2);
         }
-        g_w = nullptr; fk_base_at.reset(); G.bases_count = G.stride = G.stock_items = G.stock_items_count = 0;
+        g_w = nullptr; fk_base_at.reset(); gf_test_shim::set_addr(gf::stations::baseAtPosition::kStableId, 0); G.bases_count = G.stride = G.stock_items = G.stock_items_count = 0;
         G.stock_water = G.stock_water_count = G.aabb_y = G.zone_mask_rel = 0; std::memset(bases + 0x100, 0, 0x100);
         g_build_dirty.store(true); build_cache_refresh(8);
     }

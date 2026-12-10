@@ -181,6 +181,7 @@ int main(){
  auto grid_after=gf::dyes::clientPaletteGrid::after(1,&on_grid_after,0,0,"palette-after");
  auto grid_before=gf::dyes::clientPaletteGrid::before(1,&on_grid_before,0,0,"palette-before");
  check(grid_before.ok()&&grid_after.ok(),"palette hook continuation installs");
+ grid_installed=grid_before.ok()&&grid_after.ok();  // the service's own grid hook, as grid_hook.install was before the port
  auto hk_grid=[](void* st){gf::dyes::clientPaletteGrid::invoke_for_test(st);};
  hk_grid(state.data());check(drawn==1,"without a supported server announcement the palette hook adds no row");
  dyes_set_stock(1,rows,1);hk_grid(state.data());check(drawn==2&&dyes::id(ui_rows[0])==123&&dyes::key(ui_rows[0])==dyes::token(123)&&dyes::count(ui_rows[0])==2&&dyes::id(ui_rows[1])==999,"palette hook injects a reserved-key source dye, sorts it with the dyes the player has by count (#132), and the live row mid supplies its count");
@@ -202,6 +203,10 @@ int main(){
   });
   hk_grid(state.data());
  }
+ // the nested block's fake replaced the palette draw's and took it with it: the game's palette draw again
+ const auto f_grid_again=gf::dyes::clientPaletteGrid::set_fake([](void* st){draw_palette(st);});
+ // the inner palettes were the last ones modified: the game draws its palette again (the offer still live) before it closes
+ hk_grid(state.data());check(drawn==2&&dyes::id(ui_rows[0])==123,"the outer palette keeps its source row after nested grids");
  dyes_set_stock(0,nullptr,0);hk_grid(state.data());check(drawn==1,"closing or losing the server offer rebuilds the unmodified game palette list");
  std::vector<dyes::Stock> outer_drawing{{999,3}};drawing=&outer_drawing;ui_ok.store(false);modified_state=nullptr;
  hk_grid(state.data());check(dyes::count(ui_rows[0])==0,"an ordinary nested grid cannot inherit an outer source-count offer");

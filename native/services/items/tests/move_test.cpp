@@ -1204,12 +1204,67 @@ void review_tests() {
     xfer_end_owner(96);
 }
 
+// items.move and items.transfer off: the game's slot transfer, quick stack and move all, counted.
+int g_off_game_calls = 0;
+Result12* __fastcall off_transfer(Result12* out, void* tx, uint64_t dst, uint64_t src, int32_t mode) {
+    ++g_off_game_calls;
+    return fake_transfer(out, tx, dst, src, mode);
+}
+Result12* __fastcall off_quick_stack(Result12* out, void* tx, uint32_t to, uint32_t from, void* feedback) {
+    ++g_off_game_calls;
+    return fake_quick_stack(out, tx, to, from, feedback);
+}
+Result12* __fastcall off_move_all(Result12* out, void* tx, uint32_t from, uint32_t to, uint32_t mode, uint8_t flag) {
+    ++g_off_game_calls;
+    return fake_move_all(out, tx, from, to, mode, flag);
+}
+
 // items.move off, items.transfer on (dev.20 review): the transfer hooks still work, mods' moves are refused cleanly.
 void move_off_test() {
+    // Both off: no function pointer is blanked any more (kiln.gate.functions owns the game's functions), so the
+    // engine's own gates must keep every one of them uncalled: a mod's stack move, quick stack and move all are refused.
+    setup_engine();
     E.move_ok = false;
     E.transfer_ok = false;
     gate_features();
-    check(!E.move_ok && !E.transfer_ok, "move off, transfer off: both feature gates stay off");
+    set_slot_transfer(&off_transfer);
+    set_quick_stack(&off_quick_stack);
+    set_move_all(&off_move_all);
+    // a working transaction, so nothing but the engine's gate stands between the request and the game's functions
+    set_tx_ctor(&fake_tx_ctor);
+    set_tx_init(&fake_tx_init);
+    set_commit(&fake_tx_noop);
+    set_rollback(&fake_tx_rollback);
+    set_free_arrays(&fake_tx_noop);
+    g_off_game_calls = 0;
+    {
+        FakeTx tx;
+        Access a;
+        check(access_from_tx(&tx, &a), "move off, transfer off: the transaction accessors check out");
+        fill_for_transfer();
+        MoveOutcome mo;
+        const bool stack_refused = move_stack_in(a, &tx, A, KILN_SLOT_ID(A, 0), B, 0, 0, false, false, &mo) == 0 &&
+                                   mo.status == KILN_ITEMS_UNAVAILABLE;
+        bool whole_refused = true;
+        for (const auto kind : {KILN_MOVE_QUICK_STACK, KILN_MOVE_ALL}) {
+            MoveJob job;
+            job.r.size = sizeof(KilnItemsMoveRequest);
+            job.r.kind = kind;
+            job.r.from = A;
+            job.r.to = B;
+            KilnItemsMoveResult res{};
+            unsigned long code = 0;
+            run_move(a, job, reinterpret_cast<uint8_t*>(&tx), &res, &code);
+            whole_refused = whole_refused && res.status == KILN_ITEMS_UNAVAILABLE;
+        }
+        check(stack_refused && whole_refused && g_off_game_calls == 0 && total(WOOD, {A, A2}) == 13,
+              "move off, transfer off: a mod's stack move, quick stack and move all are refused and no game function is called");
+    }
+    set_tx_ctor(nullptr);
+    set_tx_init(nullptr);
+    set_commit(nullptr);
+    set_rollback(nullptr);
+    set_free_arrays(nullptr);
     setup_engine();
     E.move_ok = false;
     E.transfer_ok = true;

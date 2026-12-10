@@ -227,6 +227,11 @@ int main() {
     auto fk_pay_lines = gf::gems::payLines::set_fake([](void* o, void* a, void* b, uint32_t c, uint32_t d) -> void* {
         return fake_pay_lines_orig(o, a, b, c, d);
     });
+    // G.pay, G.base_stock, G.base_at and E.get_component were set before the port: the faked functions are resolved
+    gf_test_shim::set_addr(gf::world::getComponent::kStableId, 0x1003);
+    gf_test_shim::set_addr(gf::stations::baseAtPosition::kStableId, 0x1004);
+    gf_test_shim::set_addr(gf::stations::baseStockForPlayer::kStableId, 0x1005);
+    gf_test_shim::set_addr(gf::gems::payMaterial::kStableId, 0x1006);
     auto sync_gems_gf = [&] {
         auto get = [&](const char* k) -> uintptr_t { auto it = symbols.find(k); return it == symbols.end() ? 0 : it->second; };
         gf_test_shim::set_addr(gf::gems::payLines::kStableId, get("gems/PayLines"));

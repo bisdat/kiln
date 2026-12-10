@@ -758,10 +758,17 @@ void guard_client_inputs(uintptr_t storage) {
         }
     }
 }
+// A fault never leaves the subscriber: kiln.gate.functions drops a subscriber that faults, and a dropped guard would stop
+// refusing client actions on storage pages while storage stayed on. The fault turns storage off (guard_fault) instead and
+// the guard stays subscribed (/EHa: catch (...) also takes hardware faults).
 void on_deliver_events_after(gf::gameplay::deliverEvents::AfterEvent& ev) {
     if (ev.cancelled())
         return;
-    guard_client_inputs(reinterpret_cast<uintptr_t>(ev.storage));
+    try {
+        guard_client_inputs(reinterpret_cast<uintptr_t>(ev.storage));
+    } catch (...) {
+        guard_fault("items.storage: the client input guard faulted");
+    }
 }
 KilnResult public_state(KilnOwner owner, uint32_t handle, uint32_t entity, KilnStorageState* out) {
     if (!out || out->size < sizeof *out)

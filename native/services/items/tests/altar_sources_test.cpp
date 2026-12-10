@@ -214,6 +214,13 @@ int main() {
     auto fk_fixed = gf::stations::clientUiFixedSlotsCount::set_fake([](uint32_t it, const void* v) -> uint32_t {
         return fake_fixed_orig(it, v);
     });
+    // G.pay, G.base_stock, G.base_at, E.get_component and g_avail_fixed were set before the port: the faked functions
+    // are resolved
+    gf_test_shim::set_addr(gf::world::getComponent::kStableId, 0x1003);
+    gf_test_shim::set_addr(gf::stations::baseAtPosition::kStableId, 0x1004);
+    gf_test_shim::set_addr(gf::stations::baseStockForPlayer::kStableId, 0x1005);
+    gf_test_shim::set_addr(gf::gems::payMaterial::kStableId, 0x1006);
+    gf_test_shim::set_addr(gf::stations::clientUiFixedSlotsCount::kStableId, 0x1007);
     auto sync_altar_gf = [&] {
         auto get = [&](const char* k) -> uintptr_t { auto it = symbols.find(k); return it == symbols.end() ? 0 : it->second; };
         gf_test_shim::set_addr(gf::items::recipeApply::kStableId, get("items/RecipeApply"));
