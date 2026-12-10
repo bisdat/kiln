@@ -1915,6 +1915,39 @@ fn overlay_guard_summary_rejects_an_oversized_file_even_with_a_valid_prefix() {
     assert!(file(&r, "game/kiln/logs/kiln.log").is_some(), "a bad record never stops the rest of the report");
 }
 
+/// (0.2.0-dev.32.36) `Redactor::off` (the launcher's MCP server, on this PC) replaces nothing, and the report it builds
+/// can never be saved, zipped for an upload or posted; the same input with the usual redactor is redacted as before.
+#[cfg(feature = "zip")]
+#[test]
+fn an_unredacted_report_is_never_written_or_sent() {
+    let f = Fx::healthy("unredacted");
+    f.w("kiln/logs/kiln.log", format!("I kiln: started from {HOME}/Games on frost-desk 192.168.1.20 steam 76561198012345678\n"));
+    assert_eq!(redact("/var/home/frostling 192.168.1.20 password=hunter2", &Redactor::off()), "/var/home/frostling 192.168.1.20 password=hunter2");
+    assert!(Redactor::off().is_off() && !Redactor::default().is_off() && !red(&f.root).is_off());
+    let mut input = f.input();
+    input.redactor = Some(Redactor::off());
+    let open = build(&input);
+    assert!(open.unredacted);
+    let log = file(&open, "game/kiln/logs/kiln.log").unwrap();
+    assert!(log.contains(HOME) && log.contains("192.168.1.20") && log.contains("76561198012345678"), "{log}");
+    // its summary says so, and never that anything was replaced
+    assert!(open.summary.contains(UNREDACTED_NOTE) && !open.summary.contains("are replaced") && !open.summary.contains("Replaced in every file"), "{}", open.summary);
+    assert!(open.summary.contains("Never collected:"));
+    assert!(zip_bytes(&open).is_err(), "an unredacted report is never zipped for an upload");
+    let out = f.root.join("unredacted.zip");
+    assert!(write_zip(&open, &out).is_err() && !out.exists(), "an unredacted report is never saved");
+    assert!(public_json(&open).is_empty(), "nothing of it is posted");
+    // the support report itself (the usual redactor): redacted, and saved and sent as before
+    let r = build(&f.input());
+    assert!(!r.unredacted);
+    let log = file(&r, "game/kiln/logs/kiln.log").unwrap();
+    for private in [HOME, "frost-desk", "192.168.1.20", "76561198012345678"] {
+        assert!(!log.contains(private) && !r.summary.contains(private), "{private}: {log}");
+    }
+    assert!(r.summary.contains("are replaced") && r.summary.contains("Replaced in every file") && !r.summary.contains(UNREDACTED_NOTE));
+    assert!(zip_bytes(&r).is_ok() && !public_json(&r).is_empty());
+}
+
 #[test]
 fn overlay_guard_collection_is_bounded_redacted_and_listed_as_kiln_state() {
     let f = Fx::healthy("overlay-guard-collection");

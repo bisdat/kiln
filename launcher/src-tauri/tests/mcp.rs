@@ -117,6 +117,8 @@ fn fx() -> &'static Fx {
         put(&client.join("kiln/logs/kiln.log"), "client\n");
         let save = root.join("steam/userdata/12345678/1203620/remote/character0.ksd");
         put(&save, "save-1");
+        // the game's own rotating copy of it (saves_list counts it, include_backups lists it)
+        put(&save.with_file_name("character0.ksd.backup-1"), "save-0");
         let c = kiln_manage::game::add_with(&data, &client, &[]).unwrap();
         // local servers (the Windows runner's records): lab, bare (no enshrouded_server.exe: a start stops there), doomed
         // (server_remove deletes it); steamy (Steam updates it itself); and a rented one
@@ -378,13 +380,26 @@ fn connects(port: u16) -> bool {
     TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_millis(500)).is_ok()
 }
 
-/// Nothing a tool answers may hold these.
-fn assert_redacted(what: &str, text: &str, f: &Fx, token: &str) {
+/// No answer holds the server's own token, and none is redacted (0.2.0-dev.32.36: the player's own assistant sees the
+/// launcher's data as it is).
+fn assert_plain(what: &str, text: &str, token: &str) {
+    assert!(!text.contains(token), "{what} hands out the server's token:\n{text}");
+    for mark in ["<redacted>", "<home>", "<user>", "<steamid>", "<ip>", "<email>", "<host>", "<player>"] {
+        assert!(!text.contains(mark), "{what} is redacted ({mark}):\n{text}");
+    }
+}
+
+/// The home folder as a JSON string holds it (Windows' backslashes escaped).
+fn home_json(f: &Fx) -> String {
+    serde_json::to_string(&f.home.display().to_string()).unwrap().trim_matches('"').to_string()
+}
+
+/// Nothing the support report holds (what Save report, Copy summary and Send to Kiln support save, upload or post)
+/// names this PC's user, home, Steam id, address, mail or a secret value.
+fn assert_report_redacted(what: &str, text: &str, f: &Fx) {
     let home = f.home.display().to_string();
-    // the home folder as text, and as a JSON string holds it (Windows' backslashes escaped)
-    let escaped = serde_json::to_string(&home).unwrap().trim_matches('"').to_string();
-    for bad in [home, escaped, USER.to_string(), STEAM_ID.into(), IP.into(), MAIL.into(), SECRET.into(), token.into()] {
-        assert!(!text.contains(&bad), "{what} hands out {bad:?}:\n{text}");
+    for bad in [home.clone(), home_json(f), USER.to_string(), STEAM_ID.into(), IP.into(), MAIL.into(), SECRET.into()] {
+        assert!(!text.contains(&bad), "the support report's {what} holds {bad:?}:\n{text}");
     }
 }
 
@@ -529,21 +544,22 @@ fn every_request_needs_the_token_the_host_and_no_browser() {
 }
 
 #[test]
-fn every_read_tool_answers_redacted() {
+fn every_read_tool_answers_with_the_real_data() {
     let f = fx();
     let _s = serial();
     let (host, port, token) = on(f);
     let g = f.game_id.as_str();
+    let home = home_json(f);
     let ok = |name: &str, args: Value| -> String {
         let (text, err) = call(port, &token, name, args.clone());
         assert!(!err, "{name} {args}: {text}");
-        assert_redacted(name, &text, f, &token);
+        assert_plain(name, &text, &token);
         text
     };
     let status = ok("status", json!({}));
     let sv: Value = serde_json::from_str(&status).unwrap();
     assert!(sv["games"].as_array().unwrap().iter().any(|x| x["id"] == g), "{status}");
-    assert!(status.contains("<home>"), "the paths say <home>: {status}");
+    assert!(status.contains(&home) && status.contains(USER), "the paths are the real ones: {status}");
     assert_eq!(sv["launcher"]["version"], "0.2.0-dev.32.35");
     assert!(sv["servers"].as_array().unwrap().iter().any(|s| s["id"] == "lab" && s["thisPc"] == true), "{status}");
     assert!(sv["servers"].as_array().unwrap().iter().any(|s| s["id"] == "rented" && s["thisPc"] == false), "{status}");
@@ -552,54 +568,64 @@ fn every_read_tool_answers_redacted() {
     let pv: Value = serde_json::from_str(&profiles).unwrap();
     let pid = pv[0]["id"].as_str().unwrap_or_else(|| panic!("{profiles}")).to_string();
     assert!(ok("profile_get", json!({"profile_id": pid})).contains("Main"));
+    // the library in short (no manifests), and whole with full
     let mods = ok("mods_list", json!({}));
     assert!(mods.contains("lantern-glow") && mods.contains("local-tweaks"), "{mods}");
+    let mv: Value = serde_json::from_str(&mods).unwrap();
+    let glow = mv.as_array().unwrap().iter().find(|m| m["id"] == "lantern-glow").unwrap_or_else(|| panic!("{mods}"));
+    assert_eq!((glow["kind"].as_str(), glow["version"].as_str()), (Some("kiln"), Some("1.9.0")), "{glow}");
+    assert!(glow["folder"].as_str().is_some_and(|p| p.contains(USER)), "the Library folder as it is: {glow}");
+    assert!(glow.get("manifest").is_none() && glow.get("versions").is_none() && glow["authors"].is_array() && glow.get("enabled").is_some(), "{glow}");
+    assert!(!mods.contains("apiVersion"), "the short list carries no manifest: {mods}");
+    let full = ok("mods_list", json!({"kind": "kiln", "full": true}));
+    let fv: Value = serde_json::from_str(&full).unwrap();
+    let whole = fv.as_array().unwrap().iter().find(|m| m["id"] == "lantern-glow").unwrap();
+    assert_eq!(whole["versions"][0]["manifest"]["updates"]["repository"], "example-org/lantern-glow", "{whole}");
     assert!(!ok("mods_list", json!({"kind": "native"})).contains("lantern-glow"));
     let logs = ok("logs_list", json!({"game_id": g}));
     assert!(logs.contains("kiln/logs/kiln.log") && logs.contains("kiln/crash-reports/"), "{logs}");
-    // a log: the tail, redacted (home, user, Steam id, address, mail, secret)
+    // a log: the tail as it is on disk (home, user, Steam id, address, mail)
     let log = ok("logs_read", json!({"game_id": g, "file": "kiln/logs/kiln.log"}));
-    for token in ["<home>", "<user>", "<steamid>", "<ip>"] {
-        assert!(log.contains(token), "{token} missing: {log}");
+    for real in [USER, STEAM_ID, IP, MAIL] {
+        assert!(log.contains(real), "{real} missing: {log}");
     }
-    assert!(log.contains("NullReferenceException"));
+    assert!(log.contains(&home) && log.contains("NullReferenceException"), "{log}");
     let last = ok("logs_read", json!({"game_id": g, "file": "kiln/logs/kiln.log", "lines": 1}));
     let lv: Value = serde_json::from_str(&last).unwrap();
     assert_eq!(lv["text"].as_str().unwrap().lines().count(), 1, "{last}");
     let only = ok("logs_read", json!({"game_id": g, "file": "kiln/logs/kiln.log", "contains": "nullreference"}));
     assert!(serde_json::from_str::<Value>(&only).unwrap()["text"].as_str().unwrap().starts_with("2026-12-09T10:00:04Z E"), "{only}");
-    // `contains` looks at the redacted text: a guessed name, Steam id, address or mail finds nothing (else each guess would
-    // tell whether the log holds it); what the redaction put there finds its line
-    for guess in [USER, STEAM_ID, IP, MAIL, "76561198"] {
-        let found = ok("logs_read", json!({"game_id": g, "file": "kiln/logs/kiln.log", "contains": guess}));
-        assert_eq!(serde_json::from_str::<Value>(&found).unwrap()["text"], "", "contains {guess:?} tells that the log holds it: {found}");
-    }
-    let steam = ok("logs_read", json!({"game_id": g, "file": "kiln/logs/kiln.log", "contains": "<steamid>"}));
+    // `contains` looks at the text as it is
+    let steam = ok("logs_read", json!({"game_id": g, "file": "kiln/logs/kiln.log", "contains": STEAM_ID}));
     assert!(serde_json::from_str::<Value>(&steam).unwrap()["text"].as_str().unwrap().starts_with("2026-12-09T10:00:01Z I"), "{steam}");
     let small = ok("logs_read", json!({"game_id": g, "file": "logs/enshrouded_server.log", "max_bytes": 100}));
     assert!(serde_json::from_str::<Value>(&small).unwrap()["text"].as_str().unwrap().len() <= 120, "{small}");
     // the launcher's own log, which holds the server's lines
     assert!(ok("logs_read", json!({"file": "launcher.log"})).contains("mcp: AI assistants"));
+    // a path out of the game folder is refused, in a sentence that reads as one
     let (e, err) = call(port, &token, "logs_read", json!({"game_id": g, "file": "../../../etc/passwd"}));
     assert!(err, "{e}");
+    assert_eq!(e, "[invalid_argument] \"../../../etc/passwd\" is not a log file name: use a name from the list of logs.");
     let crashes = ok("crash_reports", json!({"game_id": g}));
     assert!(crashes.contains("crash-2026-12-09_10-00-05.txt"), "{crashes}");
     let crash = ok("logs_read", json!({"game_id": g, "file": "kiln/crash-reports/crash-2026-12-09_10-00-05.txt"}));
-    assert!(crash.contains("<steamid>"), "{crash}");
+    assert!(crash.contains(STEAM_ID), "{crash}");
+    // what the support report finds, with the real paths (this answer only)
     let d = ok("diagnose", json!({"game_id": g}));
     let dv: Value = serde_json::from_str(&d).unwrap();
     assert!(dv["summary"].as_str().is_some_and(|s| !s.is_empty()), "{d}");
     assert!(dv["findings"].is_array(), "{d}");
     let full = ok("diagnose", json!({"game_id": g, "full": true}));
     assert!(full.contains("summary.txt"), "{}", &full[..full.len().min(2000)]);
+    assert!(full.contains(&home), "diagnose names the real folders: {}", &full[..full.len().min(4000)]);
     ok("diagnose", json!({}));
     let servers = ok("servers_list", json!({}));
-    assert!(servers.contains("\"lab\"") && servers.contains("<home>"), "{servers}");
+    assert!(servers.contains("\"lab\"") && servers.contains(&home), "{servers}");
     ok("server_status", json!({"server_id": "lab"}));
     ok("server_mods", json!({"server_id": "lab"}));
     ok("server_backups", json!({"server_id": "lab"}));
     let slog = ok("logs_read", json!({"server_id": "lab", "file": "kiln/logs/kiln.log"}));
-    assert!(slog.contains("<steamid>"), "{slog}");
+    assert!(slog.contains(STEAM_ID) && slog.contains(IP), "{slog}");
     // a rented server stays in the launcher's own pages
     for (tool, args) in [("server_status", json!({"server_id": "rented"})), ("logs_list", json!({"server_id": "rented"})), ("server_mods", json!({"server_id": "rented"}))] {
         let (text, err) = call(port, &token, tool, args);
@@ -607,9 +633,18 @@ fn every_read_tool_answers_redacted() {
     }
     // saves: a server folder has none of the client's slots, but the call answers through the command all the same
     let (saves, _) = call(port, &token, "saves_list", json!({"game_id": g}));
-    assert_redacted("saves_list", &saves, f, &token);
-    // the client's slots and its save backups (what saves_restore and saves_delete take)
-    assert!(ok("saves_list", json!({"game_id": f.client_id})).contains("character0"));
+    assert_plain("saves_list", &saves, &token);
+    // the client's slots by where they are, the game's rotating copies only counted unless asked for
+    let slots: Value = serde_json::from_str(&ok("saves_list", json!({"game_id": f.client_id}))).unwrap();
+    let steam = slots.as_array().unwrap().iter().find(|l| l["location"] == "steam-12345678").unwrap_or_else(|| panic!("{slots}"));
+    assert_eq!(steam["steamId"], "12345678");
+    let files: Vec<&str> = steam["slots"].as_array().unwrap().iter().map(|s| s["file"].as_str().unwrap()).collect();
+    assert!(files.contains(&"character0.ksd") && !files.iter().any(|n| n.contains(".backup-")), "{steam}");
+    assert_eq!((steam["rotatingBackups"].as_u64(), steam.get("rotatingBackupFiles")), (Some(1), None), "{steam}");
+    assert!(steam["slots"][0]["path"].as_str().is_some_and(|p| p.contains("userdata")), "{steam}");
+    let all: Value = serde_json::from_str(&ok("saves_list", json!({"game_id": f.client_id, "include_backups": true}))).unwrap();
+    let steam = all.as_array().unwrap().iter().find(|l| l["location"] == "steam-12345678").unwrap();
+    assert_eq!(steam["rotatingBackupFiles"][0]["file"], "character0.ksd.backup-1", "{steam}");
     assert!(ok("saves_backups", json!({"game_id": f.client_id})).starts_with('['));
     // the mod update check, offline: what is remembered, and the launcher's pages hear it
     let u = ok("updates_check", json!({"offline": true}));
@@ -622,6 +657,62 @@ fn every_read_tool_answers_redacted() {
     assert!(err && t.contains("profile_id"), "{t}");
     let (t, err) = call(port, &token, "logs_list", json!({"game_id": g, "server_id": "lab"}));
     assert!(err && t.contains("not both"), "{t}");
+    mcp::stop(None, false);
+
+    // the support report itself (Save report, Copy summary, Send to Kiln support): still redacted, and still saved and sent
+    let r = kiln_launcher_lib::commands::logs::support_report("0.2.0-dev.32.35", Some(kiln_launcher_lib::commands::logs::LogTarget::Game(g.into())))
+        .unwrap();
+    assert!(!r.unredacted);
+    assert_report_redacted("summary.txt", &r.summary, f);
+    assert_report_redacted("short summary", &r.short, f);
+    assert!(r.summary.contains("<home>"), "{}", r.summary);
+    for fd in &r.findings {
+        assert_report_redacted("findings", &fd.text, f);
+    }
+    for (name, bytes) in &r.files {
+        assert_report_redacted(name, &String::from_utf8_lossy(bytes), f);
+    }
+    let kiln_log = r.files.iter().find(|(n, _)| n == "game/kiln/logs/kiln.log").map(|(_, b)| String::from_utf8_lossy(b).to_string()).unwrap();
+    assert!(kiln_log.contains("<steamid>") && kiln_log.contains("<ip>") && kiln_log.contains("<home>"), "{kiln_log}");
+    assert!(kiln_manage::report::zip_bytes(&r).is_ok() && !kiln_manage::report::public_json(&r).is_empty());
+}
+
+/// Answers carry links, addresses and paths as they are (updates_check's pageUrl of a public GitHub page, kiln#32.35
+/// owner test); only the values of credential fields are left out, in answers and in error details alike.
+#[test]
+fn answers_carry_links_and_paths_and_leave_out_only_credentials() {
+    use kiln_launcher_lib::mcp::tools::{Kind, ToolDef, obj};
+    let f = fx();
+    let _s = serial();
+    mcp::stop(None, false);
+    let report = |_: Arc<mcp::tools::Ctx>, _: Value| -> mcp::tools::Answer {
+        Box::pin(async move { Ok(json!({"mods": [
+            {"name": "kiln-storage-terminal", "pageUrl": "https://github.com/example-org/kiln-storage-terminal/releases/tag/v1.2.0"},
+            {"name": "more-flame-altars", "pageUrl": "https://github.com/example-org/more-flame-altars/releases/tag/v0.4.1"},
+        ], "dataFolder": "/home/kilntester/.local/share/kiln", "host": "lab-pc", "address": "203.0.113.7:15636",
+           "steamId": STEAM_ID, "admin": {"token": "admin-token-value", "password": "hunter2"}})) })
+    };
+    let fails = |_: Arc<mcp::tools::Ctx>, _: Value| -> mcp::tools::Answer {
+        Box::pin(async move { Err(kiln_manage::Error::invalid("/home/kilntester/x: passwd: not here").with_detail(json!({"url": "https://example.org/a", "apiKey": "k-1"}))) })
+    };
+    let tool = |name: &'static str, run: mcp::tools::Run| ToolDef {
+        name, title: name, description: "A read tool for this test.", schema: obj(json!({}), &[]), kind: Kind::Read, open_world: false,
+        gate: "updates_check", run, question: None,
+    };
+    let port = mcp::start_with(Arc::new(TestHost::default()), &f.data, vec![tool("test_report", report), tool("test_fails", fails)]).unwrap();
+    let token = mcp::endpoint::read(&mcp::endpoint::path(&f.data)).unwrap().token;
+    let (text, err) = call(port, &token, "test_report", json!({}));
+    assert!(!err, "{text}");
+    let v: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["mods"][0]["pageUrl"], "https://github.com/example-org/kiln-storage-terminal/releases/tag/v1.2.0", "{text}");
+    assert_eq!(v["mods"][1]["pageUrl"], "https://github.com/example-org/more-flame-altars/releases/tag/v0.4.1", "{text}");
+    assert_eq!((v["dataFolder"].as_str(), v["host"].as_str(), v["address"].as_str(), v["steamId"].as_str()),
+        (Some("/home/kilntester/.local/share/kiln"), Some("lab-pc"), Some("203.0.113.7:15636"), Some(STEAM_ID)), "{text}");
+    assert_eq!((v["admin"]["token"].as_str(), v["admin"]["password"].as_str()), (Some("<secret>"), Some("<secret>")), "{text}");
+    let (text, err) = call(port, &token, "test_fails", json!({}));
+    assert!(err, "{text}");
+    assert!(text.starts_with("[invalid_argument] /home/kilntester/x: passwd: not here\n"), "the message as it is: {text}");
+    assert!(text.contains("https://example.org/a") && text.contains("<secret>") && !text.contains("k-1"), "{text}");
     mcp::stop(None, false);
 }
 
@@ -947,7 +1038,7 @@ fn every_change_tool_runs_the_buttons_code_and_is_logged() {
     let ok = |name: &str, args: Value| -> String {
         let (text, err) = call(port, &token, name, args.clone());
         assert!(!err, "{name} {args}: {text}");
-        assert_redacted(name, &text, f, &token);
+        assert_plain(name, &text, &token);
         text
     };
     let done = |name: &str, args: Value| -> Value {

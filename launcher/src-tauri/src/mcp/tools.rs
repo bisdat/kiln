@@ -1,6 +1,7 @@
 //! The tool registry and the one way a tool runs ([`call`]): the data folder's gate (as for the Tauri command the tool
 //! wraps), the confirm rules for destructive tools (`confirm: true` from the agent AND the player's Yes in the launcher),
-//! a time limit, the redaction of every answer, a size cap, and launcher.log for every state-changing call. Each tool
+//! a time limit, credential fields blanked in every answer (nothing else: [`super::redact::secrets`]), a size cap, and
+//! launcher.log for every state-changing call. Each tool
 //! calls the same function its Tauri command calls (mcp/read.rs, mcp/change.rs, mcp/destructive.rs, mcp/package.rs).
 
 use super::confirm::Question;
@@ -164,14 +165,15 @@ pub async fn call(ctx: Arc<Ctx>, defs: &[ToolDef], name: &str, args: Value) -> O
         };
         super::audit::change(def.name, &args, &outcome);
     }
-    let r = super::redact::redactor();
+    // the launcher's data as it is (paths, names, Steam ids, addresses, URLs): the player's own assistant on this PC
+    // sees what the launcher's pages show; only credential fields are blanked (0.2.0-dev.32.36)
     Some(match out {
-        Ok(v) => (cap(serde_json::to_string_pretty(&super::redact::value(v, &r)).unwrap_or_default()), false),
+        Ok(v) => (cap(serde_json::to_string_pretty(&super::redact::secrets(v)).unwrap_or_default()), false),
         Err(e) => {
-            let mut t = format!("[{}] {}", e.code.as_str(), super::redact::text(&e.message, &r));
+            let mut t = format!("[{}] {}", e.code.as_str(), e.message);
             if let Some(d) = e.detail {
                 t.push('\n');
-                t.push_str(&super::redact::value(d, &r).to_string());
+                t.push_str(&super::redact::secrets(d).to_string());
             }
             (cap(t), true)
         }

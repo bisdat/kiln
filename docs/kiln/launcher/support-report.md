@@ -198,7 +198,11 @@ a native-only package with no explicit ShroudForge manifest metadata is ambiguou
 
 ## Privacy
 
-Every text goes through one function, `report::redact`:
+Every text goes through one function, `report::redact`. (0.2.0-dev.32.36) The one exception is the launcher's MCP
+server's `diagnose` ([mcp.md](mcp.md)), which builds its copy with `Redactor::off` for the player's own AI assistant on
+this PC: that `Report` is marked `unredacted`, `write_zip` and `zip_bytes` refuse it and `public_json` gives nothing, so
+it is never saved, uploaded or posted. Save report, Copy summary and Send to Kiln support always build with the
+redaction below (`launcher/src-tauri/tests/mcp.rs` and `report_tests.rs` hold both sides).
 
 - the home folder becomes `<home>`, in Linux form (`/home/me`), Wine form (`Z:\home\me`), Windows form
   (`C:\Users\Me`), with `/` or `\` (also doubled inside JSON), case ignored;

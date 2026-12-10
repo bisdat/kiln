@@ -855,7 +855,11 @@ fn start(dirs: &DataDirs, install: &GameInstall, request: &LaunchRequest, saves:
             None => crate::saves::backup_dirs(install).unwrap_or_default(),
         };
         if !dirs_list.is_empty() {
-            match crate::saves::backup_before_start(dirs, install, &dirs_list, Some(&fingerprint), without) {
+            // the backup's `fingerprint` names the Kiln mod set the start loads (kms1): none when it loads no Kiln mod
+            // (Vanilla, without mods, Kiln idle on an unverified build), whose kms1 would be the empty set's
+            // (`kms1:e3b0c442...`, sha256 of nothing) and read as a hash of no files; `withoutMods` says why
+            let loaded = without.is_none_or(|w| !w.loads_no_mods()).then_some(fingerprint.as_str());
+            match crate::saves::backup_before_start(dirs, install, &dirs_list, loaded, without) {
                 Ok(b) => backup = Some(b),
                 Err(e) => {
                     let _ = crate::playonce::clear(&install.path);
