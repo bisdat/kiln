@@ -512,10 +512,23 @@ void call_orig_equipment_visuals(void* out_slots, uint32_t* in_out_hide_mask, ui
     g_hk_equipment.call<void>(out_slots, in_out_hide_mask, opt_out_blend_mask, params);
 }
 
+// A recolour that shows its dye because Kiln's colour copies are all in use says so in the log (once, then at most once a
+// minute): without it an author sees only "my colours do not draw". One atomic load when nothing was refused.
+void log_color_cap_refusals() {
+    uint64_t refused = 0;
+    if (!g_store.color_copies().poll_cap_refusals(&refused)) return;
+    logf(KILN_LOG_WARN,
+         "visuals: %llu colour set(s) were not drawn: %zu colour copies are in use (the limit; a copy is freed %llu s after its "
+         "last use). Those slots show their dye or the item's own colours. Fewer distinct colours at once avoids it.",
+         static_cast<unsigned long long>(refused), kvis::kMaxColorCopies,
+         static_cast<unsigned long long>(kvis::kColorCopyGraceMs / 1000));
+}
+
 void __fastcall hook_resolve_equipment_visuals(void* out_slots, uint32_t* in_out_hide_mask,
                                                uint32_t* opt_out_blend_mask, const void* params) {
     g_store.apply_equipment_visuals(g_layout, kLiveMemOps, out_slots, in_out_hide_mask, opt_out_blend_mask,
                                     params, &call_orig_equipment_visuals, nullptr);
+    log_color_cap_refusals();
 }
 
 // AppearancePrefix(out records, out blend mask, CharacterSetup, selections, item registry, preset registry): the stock

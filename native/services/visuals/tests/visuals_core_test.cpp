@@ -1507,6 +1507,7 @@ void test_color_copy_cap() {
     const kvis::VisualLayout layout = make_color_layout();
     kvis::ColorCopies copies;
     copies.set_clock(&test_clock);
+    g_test_now_ms = 1000;
     FakeWorld world;
     kvis::VisualMemOps mem{host_copy_in, host_copy_out, host_current_entity_id, host_item_registry_find, &world};
     FakeColorItem src{};
@@ -1523,6 +1524,33 @@ void test_color_copy_cap() {
     CHECK(copies.hit_cap());
     // An existing colour set still resolves at the cap.
     CHECK(copies.acquire(layout, mem, make_colors(5, 0, 0), &reg, &src) != nullptr);
+
+    // The refusals are reported, so an author can tell why a recolour shows the dye: the first poll after one reports at once
+    // with how many there were; then at most once per kColorCopyCapLogEveryMs, with the count since the last report; never
+    // for a colour set that resolved. (g_test_now_ms is the clock; polling takes no allocation.)
+    g_test_now_ms = 1000;
+    uint64_t refused = 0;
+    CHECK(copies.poll_cap_refusals(&refused));  // the one refusal above
+    CHECK_EQ(refused, 1u);
+    CHECK(!copies.poll_cap_refusals(&refused));  // nothing new
+    CHECK(copies.acquire(layout, mem, make_colors(6, 0, 0), &reg, &src) != nullptr);  // resolved: no refusal
+    CHECK(!copies.poll_cap_refusals(&refused));
+    for (int i = 0; i < 3; ++i) CHECK(copies.acquire(layout, mem, make_colors(0xf0000000u + i, 9, 9), &reg, &src) == nullptr);
+    g_test_now_ms = 1000 + kvis::kColorCopyCapLogEveryMs - 1;
+    CHECK(!copies.poll_cap_refusals(&refused));  // inside the window: held back, not lost
+    g_test_now_ms = 1000 + kvis::kColorCopyCapLogEveryMs;
+    CHECK(copies.poll_cap_refusals(&refused));
+    CHECK_EQ(refused, 3u);
+    CHECK(!copies.poll_cap_refusals(&refused));
+    g_test_now_ms = 1000 - 1;  // a clock read that is older than the last report (two threads): still inside the window
+    CHECK(copies.acquire(layout, mem, make_colors(0xf0000009u, 9, 9), &reg, &src) == nullptr);
+    CHECK(!copies.poll_cap_refusals(&refused));
+    g_test_now_ms = 1000;
+    g_alloc_count.store(0);
+    g_count_allocs.store(true);
+    for (int i = 0; i < 100; ++i) (void)copies.poll_cap_refusals(&refused);
+    g_count_allocs.store(false);
+    CHECK_EQ(g_alloc_count.load(), 0u);
     // A source that cannot be read makes nothing.
     copies.reset();
     world.fail_mem = true;

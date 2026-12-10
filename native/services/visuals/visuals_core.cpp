@@ -229,6 +229,7 @@ const void* ColorCopies::acquire(const VisualLayout& layout, const VisualMemOps&
     }
     if (copies_.size() >= kMaxColorCopies) {
         hit_cap_ = true;
+        refused_.fetch_add(1, std::memory_order_relaxed);
         return nullptr;
     }
     auto* bytes = new (std::nothrow) uint8_t[layout.item_info_size];
@@ -267,6 +268,23 @@ void ColorCopies::reset() {
     for (auto& [k, c] : copies_) delete[] c.bytes;
     copies_.clear();
     hit_cap_ = false;
+    refused_.store(0, std::memory_order_relaxed);
+    cap_reported_ = false;
+    last_cap_report_ms_ = 0;
+}
+
+bool ColorCopies::poll_cap_refusals(uint64_t* out_refused) {
+    if (refused_.load(std::memory_order_relaxed) == 0) return false;
+    std::lock_guard<std::mutex> lk(mu_);
+    const uint64_t now = clock_.load(std::memory_order_acquire)();
+    // Inside the window (a clock read older than the last report counts as inside): hold the refusals back, they stay counted.
+    if (cap_reported_ && (now < last_cap_report_ms_ || now - last_cap_report_ms_ < kColorCopyCapLogEveryMs)) return false;
+    const uint64_t refused = refused_.exchange(0, std::memory_order_relaxed);
+    if (refused == 0) return false;
+    cap_reported_ = true;
+    last_cap_report_ms_ = now;
+    if (out_refused) *out_refused = refused;
+    return true;
 }
 
 size_t ColorCopies::count() const {

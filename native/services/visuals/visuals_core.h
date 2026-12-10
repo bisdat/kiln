@@ -25,6 +25,8 @@ constexpr uint32_t kAllVisualFlags =
 constexpr uint64_t kColorCopyGraceMs = 5000;
 constexpr uint64_t kColorCopyReclaimEveryMs = 1000;
 constexpr size_t   kMaxColorCopies = 4096;
+// A colour set refused at that limit shows its dye (or item colours); the refusals are reported, at most this often.
+constexpr uint64_t kColorCopyCapLogEveryMs = 60000;
 constexpr uint32_t kMaxItemInfoBytes = 64u * 1024u;               // defensive cap on the reflected keen::ItemInfo size
 constexpr uint32_t kMaxPreviewRecordBytes = 256;                  // defensive cap on the preview's appearance record size
 
@@ -223,6 +225,10 @@ public:
     void        reset();            // frees every copy (tests and shutdown only: no resolve may be running)
     size_t      count() const;
     bool        hit_cap() const;
+    // Refusals at the cap since the last report: true (with their number) the first time after one, then at most once per
+    // kColorCopyCapLogEveryMs (what is refused in between is counted, not lost). A load of one atomic when there is
+    // nothing to report; never allocates. The caller logs (this class does not know the log).
+    bool        poll_cap_refusals(uint64_t* out_refused);
     void        set_clock(ClockFn fn);
 
 private:
@@ -247,6 +253,9 @@ private:
     std::unordered_map<Key, Copy, KeyHash> copies_;
     uint64_t                               last_reclaim_ms_ = 0;
     bool                                   hit_cap_ = false;
+    std::atomic<uint64_t>                  refused_{0};         // acquire() calls refused at the cap since the last report
+    uint64_t                               last_cap_report_ms_ = 0;
+    bool                                   cap_reported_ = false;
     std::atomic<ClockFn>                   clock_;
 };
 
