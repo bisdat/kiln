@@ -7,10 +7,10 @@ import { useSearchParams } from "react-router-dom";
 import * as api from "../api/commands";
 import type { BootJson, InstallReceipt, InstallState, RunSide, RuntimeBundle } from "../api/commands";
 import { qk, useGame, useGameStatus, useLaunchState, useRuntimeChanges, type RuntimeChange } from "../api/hooks";
-import { partRows, partsFor, resolveParts, selectParts, type PartState } from "../shell/parts";
+import { GREENEYE_DLL, GREENEYE_PART, partRows, partsFor, resolveParts, selectParts, type PartState } from "../shell/parts";
 import { installBundle, isOlder, runRuntimeChange } from "../shell/runtimeChange";
 import { ANTIVIRUS_DOCS, fewPaths, fileProblems } from "../shell/runtimeFiles";
-import { RuntimeFailure } from "../shell/RuntimeFailure";
+import { RuntimeFailure, WithoutPart } from "../shell/RuntimeFailure";
 import { buildLine, currentBuild, type CurrentBuild } from "../shell/gameBuild";
 import { rich, t, useT } from "../i18n";
 import {
@@ -136,13 +136,15 @@ export default function RuntimePage() {
             {st?.repairBlocked ? null : installedBundle ? t("runtime.filesMissingRepair", { count: files.missing.length }) : t("runtime.filesMissingNoBundle", { count: files.missing.length, version: current ?? "" })}
             {files.dll && <> <button type="button" className="k-link" onClick={() => void api.appOpenUrl(ANTIVIRUS_DOCS).catch((e) => toast.error(e))}>{t("runtime.antivirusHelp")}</button></>}
           </div>
+          {/* an antivirus that deletes GreenEye support after every update (Kaspersky): leave the part out instead */}
+          {files.missing.includes(GREENEYE_DLL) && !st?.repairBlocked && <WithoutPart part={GREENEYE_PART} game={game} version={current} missing />}
         </Banner>
       )}
       {files.changed.length > 0 && <Banner tone="warn" title={t("runtime.changed")} actions={!st?.repairBlocked && installedBundle && (
         <Button ref={repairButton} size="s" autoFocus={focusRepair} disabled={running || busy || !!status.data?.steamUpdating} onClick={() => (sf ? setSwitchSf(installedBundle) : setPick(installedBundle))}>{t("runtime.repair")}</Button>
       )}>{rich("runtime.changedText", { count: files.changed.length, files: <span className="k-mono">{fewPaths(files.changed, game.platform)}</span> })}{!installedBundle && bundles.isSuccess && !files.missing.length && <div>{t("runtime.filesMissingNoBundle", { count: files.changed.length, version: current ?? "" })}</div>}</Banner>}
       {st?.repairBlocked && <Banner tone="warn" title={t("runtime.repair")}>{st.repairBlocked}</Banner>}
-      {change && <ChangeOutcome change={change} installed={current} platform={game.platform} onDismiss={() => clear(game.id)} />}
+      {change && <ChangeOutcome change={change} installed={current} game={game} onDismiss={() => clear(game.id)} />}
       {missing.length > 0 && change?.state !== "running" && (
         <Banner tone="warn" title={t("runtime.partsMissing")} actions={!st?.repairBlocked && installedBundle && (
           <Button size="s" disabled={running || busy || !!status.data?.steamUpdating} onClick={() => setPick(installedBundle)}>{t("runtime.reinstall")}</Button>
@@ -196,6 +198,7 @@ function partHint(name: string): string | undefined {
     case "eml": return t("runtime.part.eml");
     case "shroudforge": return t("runtime.part.shroudforge");
     case "enshwick": return t("runtime.part.enshwick");
+    case "greeneye": return t("runtime.part.greeneye");
     case "samples": return t("runtime.part.samples");
     default: return undefined;
   }
@@ -291,7 +294,7 @@ function InstallModal({ bundle, side, receipt, onClose, onInstall }: {
 
 /** The last change on this page and how it ended: the task while it runs and when done (its last line says what is
  *  in the game folder now), a plain failure otherwise. Stays until dismissed. */
-function ChangeOutcome({ change, installed, platform, onDismiss }: { change: RuntimeChange; installed: string | null; platform: api.Platform | undefined; onDismiss: () => void }) {
+function ChangeOutcome({ change, installed, game, onDismiss }: { change: RuntimeChange; installed: string | null; game: api.GameInstall; onDismiss: () => void }) {
   const t = useT();
   const task = useTasks((s) => (change.taskId ? s.tasks[change.taskId] : undefined));
   const dismiss = <button type="button" className="k-link" onClick={onDismiss}>{t("common.dismiss")}</button>;
@@ -299,7 +302,7 @@ function ChangeOutcome({ change, installed, platform, onDismiss }: { change: Run
     return (
       <Banner tone="err" title={t("runtime.changeFailed", { what: change.what })} actions={dismiss}>
         {/* a file Windows refused (an antivirus, inbox 92) is said in plain words, with the raw error under them */}
-        <RuntimeFailure error={change.error} platform={platform} fallback={t("runtime.noReason")}>
+        <RuntimeFailure error={change.error} platform={game.platform} fallback={t("runtime.noReason")} game={game} version={change.version}>
           {installed ? rich("runtime.keeps", { version: <span className="k-mono">{installed}</span> }) : t("runtime.notInGame")}
         </RuntimeFailure>
       </Banner>

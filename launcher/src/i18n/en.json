@@ -4318,7 +4318,8 @@
       "eml": "runs EML mods (kiln-eml, GPL-3.0)",
       "shroudforge": "runs ShroudForge mods (its runtime, GPL-3.0)",
       "enshwick": "runs Enshwick mods (Enshwick's loader)",
-      "samples": "sample mods"
+      "samples": "sample mods",
+      "greeneye": "runs Greeneye mods (kiln-greeneye); Kiln works without it"
     },
     "state": {
       "missing": "Missing",
@@ -5023,6 +5024,7 @@
     "selfHostedGone": "Last start: self-hosted (loader no longer detected)",
     "hostRecognized": "Host recognized (not verified)",
     "requiresXhl": "Requires XHL-Core",
+    "partOff": "Turned off in Runtime",
     "unreadableShort": "Unreadable",
     "reportAvailable": "Runtime report available",
     "notRun": "Not run yet",
@@ -5885,6 +5887,9 @@
       "notYetTip": "{why}. It stays in your list.",
       "xhlWhy": "it runs only with XHL-Core, installed separately",
       "needsXhl": "Needs XHL-Core",
+      "greeneyeOff": "GreenEye support is turned off in Runtime",
+      "greeneyeOffWhy": "GreenEye support is turned off in Runtime",
+      "greeneyeOffTip": "Kiln does not run Greeneye mods without GreenEye support. Everything else works; turn the greeneye part on in Runtime to use them.",
       "xhlTip": "XHL companions run only through XHL-Core. Kiln never loads their DLLs.",
       "withWorld": "Starts with your world",
       "offHere": "Off in this game",
@@ -6068,6 +6073,13 @@
       "why": "An antivirus or another program may be blocking it.",
       "fix": "Add an exclusion for the game folder in your antivirus, then try again.",
       "raw": "Details: {error}"
+    },
+    "runtimeWithout": {
+      "greeneye": "Your antivirus blocked GreenEye support (kiln-greeneye.dll). Kiln works without it; you only need it for GreenEye mods.",
+      "greeneyeMissing": "Your antivirus may have removed GreenEye support (kiln-greeneye.dll). Kiln works without it; you only need it for GreenEye mods.",
+      "greeneyeAction": "Install without GreenEye support",
+      "text": "Your antivirus blocked a file of the {part} part. Kiln works without it.",
+      "action": "Install without {part}"
     },
     "runtimeChange": {
       "alreadyRunning": "A runtime change is already running",

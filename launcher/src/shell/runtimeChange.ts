@@ -3,11 +3,12 @@
 // install puts its receipt into the cached status at once (re-hashing for a fresh status takes a while).
 import type { QueryClient } from "@tanstack/react-query";
 import * as api from "../api/commands";
-import type { GameInstall, InstallState, RuntimeBundle } from "../api/commands";
+import type { GameInstall, InstallReceipt, InstallState, RuntimeBundle } from "../api/commands";
 import { invalidateGame, qk, useRuntimeChanges, type RuntimeChange } from "../api/hooks";
 import { installNote, runTask, toast, useToasts } from "../ui";
 import { notifyInstall } from "./notices";
 import { blockedLine } from "./RuntimeFailure";
+import { partsWithout } from "./parts";
 import { t } from "../i18n";
 
 /** `a` is older than `b`. runtime_list sorts newest first (the version, its build date, then when the bundle was
@@ -86,4 +87,11 @@ export function installBundle(qc: QueryClient, game: GameInstall, b: RuntimeBund
 export function updateGame(qc: QueryClient, game: GameInstall, version: string, lead?: string) {
   return runRuntimeChange(qc, game, t("shell.runtimeChange.updateTo", { version }), version, t("shell.play.kilnInstalled", { version }),
     () => api.runtimeInstall(game.id, version, {}), lead);
+}
+
+/** "Install without <part>" (GreenEye support, when an antivirus blocks or removes kiln-greeneye.dll): `b` again with the
+ *  parts the game would get less that one, as an explicit choice the backend keeps (runtime.deselected), so later
+ *  updates leave it out too. */
+export function installWithout(qc: QueryClient, game: GameInstall, b: RuntimeBundle, bundles: RuntimeBundle[], receipt: InstallReceipt | null, part: string) {
+  return installBundle(qc, game, b, bundles, receipt?.runtime.version ?? null, { components: partsWithout(b, game.kind, receipt, part) });
 }

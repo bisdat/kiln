@@ -627,6 +627,12 @@ pub const WORLD_FAILS: &str = "Will not start with your world: ";
 pub const GAME_HOSTED_WAITING: &str = "side 'server': loads while this client hosts a world";
 pub const GAME_HOSTED_OFF: &str = "side 'server': not loaded on a client (kiln.json mods.hosted is false)";
 
+/// The preview's note for `count` switched-on Greeneye mods in a game whose GreenEye support is turned off in Runtime.
+pub fn greeneye_off_warning(count: usize) -> String {
+    format!("{}: {count} Greeneye mod{} in this profile will not run. Everything else starts as usual; turn the greeneye part on in Runtime to use {}.",
+            crate::install::GREENEYE_OFF, if count == 1 { "" } else { "s" }, if count == 1 { "it" } else { "them" })
+}
+
 /// kiln.json `"mods": {"hosted": false}` keeps a client's server mods off; anything else, a missing or unreadable file
 /// too, leaves them on (Kiln.Host HostConfig.Read).
 pub fn hosted_server_mods(game: &Path) -> bool {
@@ -1295,6 +1301,14 @@ fn preview_with(dirs: &DataDirs, profile: &Profile, side: RunSide, hosted: bool,
                 warnings.push(format!("native mod {}: {}", m.id, e.message));
                 native.push(NativePlanEntry { id: m.id.clone(), version: m.version.clone(), phase, enabled: false, reason: Some(e.message) });
             }
+        }
+    }
+    // GreenEye support turned off in Runtime (install::greeneye_off): the switched-on Greeneye mods do not run. A note,
+    // never a refused start
+    if let Some(game) = game {
+        let on = profile.mods.greeneye.iter().filter(|m| m.enabled).count();
+        if on > 0 && crate::install::greeneye_off(game) {
+            warnings.push(greeneye_off_warning(on));
         }
     }
     let mut native_env = environment(side);

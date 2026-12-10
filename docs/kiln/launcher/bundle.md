@@ -33,7 +33,7 @@ another path): every reader of a manifest refuses them (`bundle::validate`).
 ### Components (what stage.sh writes)
 | Component | Sides | Default | Files |
 |---|---|---|---|
-| `core` | server, client | yes | `dinput8.dll`, `kiln/kiln-core.{dll,pdb}`, `kiln/services/*.{dll,pdb}`, `kiln/host/Kiln.*`, `kiln/dotnet/**` (pinned .NET 10.0.14 win-x64), `kiln/kiln.json` (config), `kiln/compat-rules.json` (Kiln's shipped compat rules, `native/core/compat-rules.json`; not config: every update replaces it, the player's own rules live in `<configDir>`), Kiln's plugins other than kiln-emf |
+| `core` | server, client | yes | `dinput8.dll`, `kiln/kiln-core.{dll,pdb}`, `kiln/services/*.{dll,pdb}`, `kiln/host/Kiln.*`, `kiln/dotnet/**` (pinned .NET 10.0.14 win-x64), `kiln/kiln.json` (config), `kiln/compat-rules.json` (Kiln's shipped compat rules, `native/core/compat-rules.json`; not config: every update replaces it, the player's own rules live in `<configDir>`), Kiln's plugins other than kiln-emf and kiln-greeneye |
 | `sigdb-server` | server | yes | `kiln/sigdb/server.json`, `server.d/*.json`, `builds/server/*.json`, `mods/server/*.json`, `engine/server/*.json` (kiln.engine's exact-build profiles, read at start; no compiled fallback since 0.2.0-dev.32.15) |
 | `sigdb-client` | client | yes | `kiln/sigdb/client.json`, `client.d/*.json` (`tools/sigport/sides.py compose client`), `builds/client/*.json`, `mods/client/*.json`, `engine/client/*.json` (as on the server) |
 | `admin` | server | yes | `kiln/mods/kiln-admin/{Kiln.Admin.dll,.pdb,kiln.mod.json}` |
@@ -41,10 +41,11 @@ another path): every reader of a manifest refuses them (`bundle::validate`).
 | `eml` | server, client | yes | `kiln/plugins/kiln-eml.dll` (GPL-3.0, `gpl/kiln-eml`) + `kiln-eml.LICENSE.txt`, `kiln-eml.NOTICE.txt` |
 | `shroudforge` | server, client | yes | `kiln/plugins/shroudforge/**`: ShroudForge's runtime (GPL-3.0, `third_party/shroudforge`), its notice, source pointer and licences; `profiles/enshrouded/<side>/` also gets `sigdb/engine/<side>/*.json` of both sides over the fork's catalog (one profile per exe, stage.sh checks) |
 | `enshwick` | server, client | yes | `kiln/plugins/enshwick/{enshwick.dll,enshwick.tag,LICENSE.txt}`: Enshwick's own loader (MIT), built from the pinned tag and commit by `native/plugins/enshwick/tools/build-runtime.sh` (`enshwick.tag`: that tag, then the commit); kiln-enshwick runs it when the game has no `mods/enshwick/enshwick.dll` |
+| `greeneye` | server, client | yes | `kiln/plugins/kiln-greeneye.{dll,pdb}`: runs Greeneye Loader mods. Its own part so players can leave it out (some antivirus tools flag the DLL; Kiln works without it). Bundles before it had the DLL in `core`: an update moves it into this part (a new default), turning the part off removes the file, and updates keep it off (`runtime.deselected`) |
 | `samples` | server | no | `kiln/mods/hello/`, `kiln/plugins/kiln-native-hello.dll` |
 
 Kiln runs every engine's mods, so every compatibility plugin is installed by default on both sides: the
-`native/plugins/*` plugins (in `core`, kiln-emf in `emf`), kiln-eml, the ShroudForge runtime and Enshwick's loader.
+`native/plugins/*` plugins (in `core`, kiln-emf in `emf`, kiln-greeneye in `greeneye`), kiln-eml, the ShroudForge runtime and Enshwick's loader.
 stage.sh stops, naming the part, when any of them (or a service, Kiln.Admin, Kiln.Game, the samples) fails to build;
 `--allow-missing` (local dev staging only, refused when `KILN_RELEASE_BUILD=1`) warns and leaves it out instead.
 `tools/release/lib/plugins.py check` checks that a stage or a runtime zip holds every plugin file in a default

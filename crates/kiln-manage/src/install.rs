@@ -452,6 +452,56 @@ pub fn resolve_components(manifest: &RuntimeManifest, side: RunSide, old: Option
     Ok(ComponentChoice { components, deselected })
 }
 
+/// GreenEye support, a runtime part of its own (tools/package/stage.sh): kiln-greeneye.dll, which runs Greeneye Loader
+/// mods. It was in `core` before, so it could not be left out; some antivirus tools (Kaspersky, Nexus reports
+/// 2026-12-05 and 12-10) flag it and delete it after every update. Default on: an update of an install whose `core`
+/// brought it puts it into this part (a default that was never turned off, [`resolve_components`]), and a player who
+/// turns it off keeps it off (`runtime.deselected`); the file then goes with the update like any file a part no
+/// longer brings. Kiln starts without it: the core loads the plugins that are there.
+pub const GREENEYE_PART: &str = "greeneye";
+/// The file of [`GREENEYE_PART`].
+pub const GREENEYE_DLL: &str = "kiln/plugins/kiln-greeneye.dll";
+/// What the launcher and the checks say of a Greeneye mod while [`greeneye_off`]: a note, never a refused start.
+pub const GREENEYE_OFF: &str = "GreenEye support is turned off in Runtime";
+
+/// GreenEye support is not in the game folder because Kiln's install left it out ([`GREENEYE_PART`] turned off): the
+/// receipt lists no kiln-greeneye.dll and there is none. False without a receipt (no Kiln, a deploy without one) and
+/// while the receipt lists it (a file an antivirus took is a missing file, which Runtime's Repair puts back).
+pub fn greeneye_off(game_dir: &Path) -> bool {
+    matches!(read_receipt(game_dir), Ok(Some(r)) if !r.files.iter().any(|f| f.path.eq_ignore_ascii_case(GREENEYE_DLL)))
+        && !game_dir.join(GREENEYE_DLL).is_file()
+}
+
+/// The parts an install offers to leave out when Windows or an antivirus refuses one of their files: only GreenEye
+/// support (its one DLL is what antivirus tools flag; Kiln works without it).
+pub const OFFER_WITHOUT: &[&str] = &[GREENEYE_PART];
+
+/// The part of [`OFFER_WITHOUT`] that every one of `paths` (game-relative, as `files` names them) belongs to, if any.
+pub fn without_part(paths: &[String], files: &[crate::bundle::RuntimeFile]) -> Option<&'static str> {
+    let part_of = |p: &str| files.iter().find(|f| f.path.eq_ignore_ascii_case(p)).map(|f| f.component.as_str());
+    let first = part_of(paths.first()?)?;
+    let part = OFFER_WITHOUT.iter().copied().find(|c| *c == first)?;
+    paths.iter().all(|p| part_of(p) == Some(part)).then_some(part)
+}
+
+/// A failed install whose refused files ([`crate::blocked`]: Windows or an antivirus would not let Kiln write one) or
+/// files that were not there when read back ([`verify_tree`]: an antivirus deleted one at once) all belong to a part
+/// of [`OFFER_WITHOUT`]: the error's detail gains `withoutPart`, and the launcher offers to install without it.
+pub fn offer_without(mut e: Error, files: &[crate::bundle::RuntimeFile]) -> Error {
+    let paths: Vec<String> = match crate::blocked::of(&e) {
+        Some(b) => vec![b.path],
+        None if e.code == crate::ErrorCode::HashMismatch => e.detail.as_ref().and_then(|d| d.get("files"))
+            .and_then(|f| serde_json::from_value(f.clone()).ok()).unwrap_or_default(),
+        None => return e,
+    };
+    if let Some(part) = without_part(&paths, files)
+        && let Some(serde_json::Value::Object(d)) = e.detail.as_mut()
+    {
+        d.insert("withoutPart".into(), part.into());
+    }
+    e
+}
+
 fn side_name(s: RunSide) -> &'static str {
     match s {
         RunSide::Server => "server",
@@ -1060,7 +1110,7 @@ fn install_report_adding(dirs: &DataDirs, install: &GameInstall, bundle: &Path, 
     if let (Ok(Some(r)), Ok(sha)) = (read_receipt(game_dir), crate::filecache::sha256(&exe)) {
         for l in crate::buildpacks::land(game_dir, side_name(side), &sha.to_ascii_lowercase(), &r.runtime.version) { progress.report(None, &l); }
     }
-    result.map_err(|e| started_meanwhile(install, e))
+    result.map_err(|e| offer_without(started_meanwhile(install, e), &files))
 }
 
 /// A file Windows refused ([`crate::blocked`]) while the game runs: the game started during the install and may be
