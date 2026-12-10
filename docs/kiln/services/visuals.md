@@ -71,7 +71,7 @@ if (Visuals.Available)
 - Local preview overrides carry `KILN_VISUAL_FLAG_LOCAL_PREVIEW` and always win locally over synced server overrides on this client, regardless of priority.
 - Local preview entries are never sent to the server and never visible to remote players.
 - Local preview entries are cleared automatically when the mod unloads, when disconnecting from the server, or when changing client worlds.
-- Because `local_player_ui_render_setup` calls `ResolveEquipmentVisuals`, `UiCharacterPreview` automatically reflects both synced armour overrides and local try-on previews. Tint colours are the exception: the preview shows the slot's dye, not the colours ([Colours](#what-is-not-coloured)).
+- Because `local_player_ui_render_setup` calls `ResolveEquipmentVisuals`, `UiCharacterPreview` automatically reflects both synced armour overrides and local try-on previews. Tint colours reach it too when `visuals.colors_preview` is on (since the next release; [Colours](#what-is-not-coloured)); off, the preview shows the slot's dye.
 - A try-on can carry colours: `Visuals.SetLocalPreview(VisualOverride.Recolor(VisualSlot.UpperBody, colors))` (needs `Visuals.ColorsAvailable`).
 
 ## Colours (since 0.2.0-dev.32.35)
@@ -158,9 +158,12 @@ Clearing a layer shows the next. Kiln's item-colour entries use the native base 
   combination, so only the parts of its texture that take tint colours change. Gold trim or metal that the artists did
   not put in a tint channel keeps its own colour, whatever the colours are; which parts take which colour depends on the
   piece.
-- **The game's previews show the dye.** The equipment screen's character and `UiCharacterPreview` look the slot's dye
-  up again by its id, so they show the dye, not Kiln's colours (docs/re/building.md 3.2.1). The character in the world is
-  coloured, try-ons included.
+- **The game's previews show the colours when `visuals.colors_preview` is on** (since the next release). The equipment
+  screen's character and `UiCharacterPreview` look the slot's dye up again by its id, so a dye copy never reaches them
+  (docs/re/building.md 3.2.1); kiln.visuals puts the same colours into the preview's own appearance records instead
+  (3.2.2), under the same precedence (try-on, mod override, item colours, dye). Where that capability is off (an unmeasured
+  game build, the equipment hook not active) they show the dye, as before. The character in the world is coloured, try-ons
+  included.
 - Gliders have no colours.
 - **The held weapon and the shield: not confirmed.** The game draws them as their own entities, spawned from the item's
   `visualEntity`; that spawn never reads the slot's dye pointer (docs/re/building.md 3.2.1), and whether their colours
@@ -176,8 +179,11 @@ colours kiln.visuals hands it a Kiln-owned copy of the dye's `ItemInfo` (of the 
 colours and `isSet` written at the offsets the game's type data gives (`ItemInfo.itemColorCombinationSetup`). The dye id
 stays, so everything that looks the dye up by id still finds the real dye. Copies are shared by every slot with the same
 colours, freed 5 seconds after their last use, and at most 4096 live at once; past that a slot keeps its dye's colours
-until copies free up. With the colour fields missing from the type data `visuals.colors` is off and colour entries
-draw as their plain override.
+until copies free up, and kiln.log says so once (a warning with the number of colour sets refused, repeated at most once a
+minute while it goes on): a recolour that shows the dye with that line in the log hit the limit. With the colour fields missing from the type data `visuals.colors` is off and colour entries
+draw as their plain override. The preview is a second place the colours go (`visuals.colors_preview`): an `AppearancePrefix` detour
+that, after the game wrote the preview's 24 appearance records, writes the colours the same thread's resolve drew into the records of
+those slots (docs/re/building.md 3.2.2); nothing else of the record changes.
 
 ### Example: a window with three pickers recolouring the chest piece
 

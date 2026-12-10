@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // UiDraw.ColorPicker's colour maths (UiColorMath): RGB to HSV and back for every channel step, hue wrapping and clamping,
 // the pointer-to-colour mapping of the saturation/value square and the hue bar (clamped at and beyond their edges), and the
-// remembered hue and saturation of a grey or black pick.
+// remembered hue and saturation of a grey or black pick; and the widget's keyboard and gamepad navigation (arrow keys and the
+// D-pad on the focused square and bar, claimed only while the pick can move, a focus ring, nothing allocated per frame).
+#pragma warning disable KILNX033 // the experimental D-pad keys under test
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Xunit;
@@ -136,6 +138,9 @@ public sealed unsafe class UiColorPickerWidgetTests : IDisposable
     private static int _rects;
     private static bool _quiet;   // the fake records no labels (its own allocations would hide the widget's)
     private static readonly List<string> Labels = [];
+    private static string _focus = "";                               // the item with the navigation focus
+    private static readonly HashSet<UiKey> Down = [];                // keys that went down this frame
+    private static readonly List<(UiKey Key, uint Flags)> KeyCalls = [];   // every key read: flags 1 repeat, 2 claim
 
     public UiColorPickerWidgetTests()
     {
@@ -149,13 +154,16 @@ public sealed unsafe class UiColorPickerWidgetTests : IDisposable
         t3.SelectableEx = &SelectableEx;
         t3.GetItem = &GetItem;
         t3.DrawRectIn = &DrawRectIn;
+        t3.KeyPressed = &KeyPressedFn;
         _drag = (UiNative.TableDrag*)NativeMemory.AllocZeroed((nuint)sizeof(UiNative.TableDrag));
         _drag->PointerFn = &PointerFn;
         UiNative.DragOverride = _drag;
-        _label = _active = _click = "";
+        _label = _active = _click = _focus = "";
         _rects = 0;
         _quiet = false;
         Labels.Clear();
+        Down.Clear();
+        KeyCalls.Clear();
     }
 
     public void Dispose()
@@ -193,7 +201,15 @@ public sealed unsafe class UiColorPickerWidgetTests : IDisposable
             _ => (100f, 220f, 120f, 240f),
         };
         it->Active = _label == _active ? (byte)1 : (byte)0;
+        it->Focused = _label == _focus ? (byte)1 : (byte)0;
         it->Visible = 1;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static byte KeyPressedFn(uint key, uint flags)
+    {
+        if (!_quiet) KeyCalls.Add(((UiKey)key, flags));
+        return Down.Contains((UiKey)key) ? (byte)1 : (byte)0;
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -267,6 +283,217 @@ public sealed unsafe class UiColorPickerWidgetTests : IDisposable
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         _quiet = false;
         Assert.Equal(0, allocated);
+    }
+
+
+    // A picker on this colour, drawn once with no focus and no key down, so its remembered state starts at the colour's own
+    // hue, saturation and value (as the 8-bit colour holds them: expected colours are made from those, not from the inputs).
+    private Color Picker(string id, Color start)
+    {
+        _focus = "";
+        Down.Clear();
+        KeyCalls.Clear();
+        var c = start;
+        _ui.ColorPicker(id, ref c, size: 160);
+        return c;
+    }
+
+    private static Color At(float h, float s, float v) => UiColorMath.FromHsv(h, s, v, 200);
+
+    private static bool Claimed(UiKey key) => KeyCalls.Any(k => k.Key == key && (k.Flags & 2) != 0);
+    private static bool Read(UiKey key) => KeyCalls.Any(k => k.Key == key);
+
+    [Fact]
+    public void The_arrow_keys_move_the_pick_in_the_focused_square_one_step_each_and_claim_the_keys()
+    {
+        var c = Picker("keys", At(0.25f, 0.5f, 0.5f));
+        var (h, s, v) = UiColorMath.ToHsv(c);
+        _focus = "##sv";
+        Down.Add(UiKey.Right);
+        Assert.True(_ui.ColorPicker("keys", ref c, size: 160));
+        s = UiColorMath.Step(s, 1);
+        Assert.Equal(At(h, s, v), c);
+        Assert.True(Claimed(UiKey.Right) && Claimed(UiKey.Left) && Claimed(UiKey.Up) && Claimed(UiKey.Down));   // all four can move
+        Assert.True(KeyCalls.All(k => (k.Flags & 1) != 0));                                                     // repeating while held
+
+        Down.Clear();
+        Down.Add(UiKey.Down);
+        Assert.True(_ui.ColorPicker("keys", ref c, size: 160));
+        v = UiColorMath.Step(v, -1);
+        Assert.Equal(At(h, s, v), c);
+
+        Down.Clear();
+        Down.Add(UiKey.Left);
+        Down.Add(UiKey.Up);        // two at once: one step each way
+        Assert.True(_ui.ColorPicker("keys", ref c, size: 160));
+        s = UiColorMath.Step(s, -1);
+        v = UiColorMath.Step(v, 1);
+        Assert.Equal(At(h, s, v), c);
+
+        Down.Clear();
+        Assert.False(_ui.ColorPicker("keys", ref c, size: 160));   // nothing pressed: nothing changes
+        Down.Add(UiKey.Left);
+        Down.Add(UiKey.Right);
+        Assert.False(_ui.ColorPicker("keys", ref c, size: 160));   // opposite keys cancel
+        Assert.Equal(At(h, s, v), c);
+    }
+
+    [Fact]
+    public void The_dpad_does_the_same_in_the_square_and_the_hue_bar()
+    {
+        var c = Picker("pad", At(0.25f, 0.5f, 0.5f));
+        var (h, s, v) = UiColorMath.ToHsv(c);
+        _focus = "##sv";
+        Down.Add(UiKey.GamepadDpadLeft);
+        Assert.True(_ui.ColorPicker("pad", ref c, size: 160));
+        s = UiColorMath.Step(s, -1);
+        Assert.Equal(At(h, s, v), c);
+        Assert.True(Claimed(UiKey.GamepadDpadLeft) && Claimed(UiKey.GamepadDpadUp) && Claimed(UiKey.GamepadDpadRight));
+        Down.Clear();
+        Down.Add(UiKey.GamepadDpadUp);
+        Assert.True(_ui.ColorPicker("pad", ref c, size: 160));
+        v = UiColorMath.Step(v, 1);
+        Assert.Equal(At(h, s, v), c);
+
+        // the hue bar: up and down move the hue; left and right are not read at all (they keep moving the focus)
+        _focus = "##hue";
+        KeyCalls.Clear();
+        Down.Clear();
+        Down.Add(UiKey.GamepadDpadDown);
+        Assert.True(_ui.ColorPicker("pad", ref c, size: 160));
+        h = UiColorMath.StepHue(h, 1);
+        Assert.Equal(At(h, s, v), c);
+        Assert.False(Read(UiKey.Left) || Read(UiKey.Right) || Read(UiKey.GamepadDpadLeft) || Read(UiKey.GamepadDpadRight));
+        Down.Clear();
+        Down.Add(UiKey.Up);
+        Assert.True(_ui.ColorPicker("pad", ref c, size: 160));
+        h = UiColorMath.StepHue(h, -1);
+        Assert.Equal(At(h, s, v), c);
+    }
+
+    [Fact]
+    public void A_press_that_cannot_move_the_pick_is_not_claimed_so_the_focus_moves_on()
+    {
+        // the square's right edge (saturation 1): Right is read but not claimed (the game's navigation takes it), the other
+        // three are claimed
+        var c = Picker("edge", At(0.25f, 1f, 0.5f));
+        var before = c;
+        _focus = "##sv";
+        Down.Add(UiKey.Right);
+        Down.Add(UiKey.GamepadDpadRight);
+        Assert.False(_ui.ColorPicker("edge", ref c, size: 160));
+        Assert.Equal(before, c);
+        Assert.True(Read(UiKey.Right) && !Claimed(UiKey.Right));
+        Assert.True(Read(UiKey.GamepadDpadRight) && !Claimed(UiKey.GamepadDpadRight));
+        Assert.True(Claimed(UiKey.Left) && Claimed(UiKey.Up) && Claimed(UiKey.Down));
+
+        // a white pick sits in the top left corner (saturation 0, value 1): Up and Left leave, Right and Down are claimed
+        c = Picker("corner", new Color(255, 255, 255, 200));
+        _focus = "##sv";
+        Down.Add(UiKey.Up);
+        Assert.False(_ui.ColorPicker("corner", ref c, size: 160));
+        Assert.True(Read(UiKey.Up) && !Claimed(UiKey.Up) && !Claimed(UiKey.Left) && Claimed(UiKey.Right) && Claimed(UiKey.Down));
+
+        // the bar's top end (hue 0): Up leaves, Down is claimed; stepped to the bottom end the other way round
+        c = Picker("ends", At(0f, 1f, 1f));
+        _focus = "##hue";
+        Assert.False(_ui.ColorPicker("ends", ref c, size: 160));
+        Assert.True(!Claimed(UiKey.Up) && Claimed(UiKey.Down));
+        Down.Add(UiKey.Down);
+        for (var i = 0; i < 40; i++) _ui.ColorPicker("ends", ref c, size: 160);
+        KeyCalls.Clear();
+        _ui.ColorPicker("ends", ref c, size: 160);
+        Assert.True(Claimed(UiKey.Up) && Read(UiKey.Down) && !Claimed(UiKey.Down));
+    }
+
+    [Fact]
+    public void Nothing_is_read_or_claimed_without_the_focus_and_a_drag_wins_over_the_keys()
+    {
+        var c = Picker("nofocus", At(0.25f, 0.5f, 0.5f));
+        var (h, _, _) = UiColorMath.ToHsv(c);
+        var before = c;
+        Down.Add(UiKey.Right);
+        Down.Add(UiKey.GamepadDpadDown);
+        Assert.False(_ui.ColorPicker("nofocus", ref c, size: 160));      // the arrows and the D-pad stay the game's
+        Assert.Empty(KeyCalls);
+        Assert.Equal(before, c);
+
+        _focus = "##sv";
+        _active = "##sv";
+        (_px, _py) = (260, 50);                                          // dragging: the pointer's pick, not a key's step
+        Assert.True(_ui.ColorPicker("nofocus", ref c, size: 160));
+        Assert.Equal(At(h, 1, 1), c);
+        Assert.Empty(KeyCalls);
+    }
+
+    [Fact]
+    public void Keys_on_a_black_pick_keep_the_hue_and_the_alpha_and_the_focus_is_drawn()
+    {
+        // value 0 is black: a hue step moves the remembered hue, not the (still black) colour; the square then brings it back
+        var c = Picker("black", At(0.25f, 1f, 1f));
+        var (h, s, _) = UiColorMath.ToHsv(c);
+        c = new Color(0, 0, 0, 200);
+        _focus = "##hue";
+        Down.Add(UiKey.Down);
+        Assert.False(_ui.ColorPicker("black", ref c, size: 160));
+        Assert.Equal(new Color(0, 0, 0, 200), c);
+        h = UiColorMath.StepHue(h, 1);
+        _focus = "##sv";
+        Down.Clear();
+        Down.Add(UiKey.Up);
+        Assert.True(_ui.ColorPicker("black", ref c, size: 160));
+        Assert.Equal(At(h, s, UiColorMath.Step(0, 1)), c);
+
+        // the focused square and the focused bar each get a ring around them
+        Down.Clear();
+        _focus = "";
+        _rects = 0;
+        _ui.ColorPicker("black", ref c, size: 160);
+        var plain = _rects;
+        _focus = "##sv";
+        _rects = 0;
+        _ui.ColorPicker("black", ref c, size: 160);
+        Assert.Equal(plain + 1, _rects);
+        _focus = "##hue";
+        _rects = 0;
+        _ui.ColorPicker("black", ref c, size: 160);
+        Assert.Equal(plain + 1, _rects);
+    }
+
+    [Fact]
+    public void Navigating_with_the_keys_every_frame_allocates_nothing()
+    {
+        var c = new Color(30, 60, 90);
+        Color[] swatches = [new(176, 32, 32), new(32, 96, 176)];
+        for (var i = 0; i < 3; i++) _ui.ColorPicker("navframes", ref c, swatches, 160);
+        _focus = "##sv";
+        _quiet = true;
+        FakeUi.FakeUiTable.Table->Base.Base.Base.PushId = &PushIdQuiet;
+        Down.Add(UiKey.Right);
+        Down.Add(UiKey.GamepadDpadDown);
+        for (var i = 0; i < 3; i++) _ui.ColorPicker("navframes", ref c, swatches, 160);   // warm-up of anything lazily made
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 20; i++) _ui.ColorPicker("navframes", ref c, swatches, 160);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        _quiet = false;
+        Assert.Equal(0, allocated);
+    }
+
+    [Fact]
+    public void The_nav_step_moves_each_value_to_its_ends_and_holds_there()
+    {
+        Assert.Equal(0.5f + 1f / 32, UiColorMath.Step(0.5f, 1));
+        Assert.Equal(1f, UiColorMath.Step(0.99f, 1));
+        Assert.Equal(0f, UiColorMath.Step(0.01f, -1));
+        Assert.Equal(UiColorMath.HueMax, UiColorMath.StepHue(0.99f, 1));
+        Assert.True(UiColorMath.HueMax < 1f);
+        Assert.Equal(0f, UiColorMath.StepHue(0.01f, -1));
+        Assert.Equal(0f, UiColorMath.StepHue(float.NaN, 1));   // never NaN out of a step
+        var h = 0f;
+        for (var i = 0; i < 40; i++) h = UiColorMath.StepHue(h, 1);
+        Assert.Equal(UiColorMath.HueMax, h);
+        for (var i = 0; i < 40; i++) h = UiColorMath.StepHue(h, -1);
+        Assert.Equal(0f, h);
     }
 
     [Fact]

@@ -392,11 +392,11 @@
       "writes": [
         {
           "what": "kiln.ui's crafting-menu extension point (tabs, subcategories): content.recipe_menu's hook",
-          "at": "native/core/abi/services/kiln_ui.h:1660"
+          "at": "native/core/abi/services/kiln_ui.h:1666"
         }
       ],
       "evidence": [
-        "native/core/abi/services/kiln_ui.h:1660"
+        "native/core/abi/services/kiln_ui.h:1666"
       ],
       "confidence": "guess",
       "note": "kiln.ui's crafting-menu extension point (tabs, subcategories): content.recipe_menu's hook"
@@ -932,7 +932,7 @@
         ]
       },
       "evidence": [
-        "native/core/abi/services/kiln_ui.h:1629"
+        "native/core/abi/services/kiln_ui.h:1635"
       ],
       "confidence": "guess",
       "note": "kiln.ui's UI tick after the game's UI frame (a callback point, no game writes of its own)"
