@@ -59,7 +59,7 @@
             "keen::ranged_weapon::WeaponType.Bow"
           ],
           "literals": [
-            "native/services/combat/action_speed.cpp:988-989 seq.time must be 0x180; seq.modrm a [reg+disp32] form of rsi/rdi"
+            "native/services/combat/action_speed.cpp:989-990 seq.time must be 0x180; seq.modrm a [reg+disp32] form of rsi/rdi"
           ],
           "at": "native/services/combat/action_speed.cpp:368-378"
         }
@@ -68,7 +68,7 @@
         "ActionSpeed"
       ],
       "evidence": [
-        "native/services/combat/action_speed.cpp:979-993",
+        "native/services/combat/action_speed.cpp:980-994",
         "native/services/combat/action_speed.cpp:361-381"
       ],
       "confidence": "checked",
@@ -95,14 +95,14 @@
           "constants": [
             "speed/graph.client_actor"
           ],
-          "at": "native/services/combat/action_speed.cpp:996-1001"
+          "at": "native/services/combat/action_speed.cpp:997-1002"
         }
       ],
       "api": [
         "ActionSpeed"
       ],
       "evidence": [
-        "native/services/combat/action_speed.cpp:996-1004"
+        "native/services/combat/action_speed.cpp:997-1005"
       ],
       "confidence": "guess",
       "note": "the presentation part reuses the graph links with the client actor's slot; the hook body's client branch was not read"
@@ -251,7 +251,7 @@
         "ActionSpeed"
       ],
       "evidence": [
-        "native/services/combat/action_speed.cpp:1005-1011",
+        "native/services/combat/action_speed.cpp:1006-1012",
         "native/services/combat/action_speed.cpp:420"
       ],
       "confidence": "checked",
@@ -538,7 +538,7 @@
       ],
       "evidence": [
         "native/services/combat/action_speed.cpp:394-424",
-        "native/services/combat/action_speed.cpp:945-959",
+        "native/services/combat/action_speed.cpp:946-960",
         "native/services/combat/sampler_bind.h:71-79"
       ],
       "confidence": "guess",
@@ -966,7 +966,7 @@
             "speed/graph.server_actor"
           ],
           "literals": [
-            "native/services/combat/action_speed.cpp:988-989 seq.time must be 0x180; seq.modrm a [reg+disp32] form of rsi/rdi"
+            "native/services/combat/action_speed.cpp:989-990 seq.time must be 0x180; seq.modrm a [reg+disp32] form of rsi/rdi"
           ],
           "at": "native/services/combat/action_speed.cpp:368-378"
         }

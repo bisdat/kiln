@@ -23,13 +23,13 @@
             "visuals/ResolveEquipmentVisuals",
             "visuals/ResolveSpawnEntityMid"
           ],
-          "at": "native/services/visuals/visuals.cpp:714"
+          "at": "native/services/visuals/visuals.cpp:715"
         }
       ],
       "evidence": [
-        "native/services/visuals/visuals.cpp:865",
+        "native/services/visuals/visuals.cpp:866",
         "native/core/abi/services/kiln_visuals.h:27",
-        "native/services/visuals/visuals.cpp:847",
+        "native/services/visuals/visuals.cpp:848",
         "managed/services/Kiln.Visuals/VisualsNative.cs:10"
       ],
       "confidence": "checked",
@@ -52,7 +52,7 @@
         {
           "symbol": "visuals/ResolveEquipmentVisuals",
           "mode": "steer",
-          "at": "native/services/visuals/visuals.cpp:714"
+          "at": "native/services/visuals/visuals.cpp:715"
         }
       ],
       "writes": [
@@ -90,9 +90,9 @@
         "Visuals.ClearAllLocalPreview"
       ],
       "evidence": [
-        "native/services/visuals/visuals.cpp:500",
+        "native/services/visuals/visuals.cpp:501",
         "native/services/visuals/visuals_core.cpp:713",
-        "native/services/visuals/visuals.cpp:429",
+        "native/services/visuals/visuals.cpp:430",
         "native/services/visuals/visuals_core.cpp:713",
         "native/services/visuals/visuals_core.cpp:854",
         "managed/services/Kiln.Visuals/Visuals.cs:38"
@@ -117,7 +117,7 @@
         {
           "symbol": "visuals/ResolveSpawnEntityMid",
           "mode": "steer",
-          "at": "native/services/visuals/visuals.cpp:798"
+          "at": "native/services/visuals/visuals.cpp:799"
         }
       ],
       "writes": [
@@ -134,7 +134,7 @@
         "Visuals.Set"
       ],
       "evidence": [
-        "native/services/visuals/visuals.cpp:507",
+        "native/services/visuals/visuals.cpp:508",
         "native/services/visuals/visuals_core.cpp:728",
         "native/services/visuals/visuals_core.cpp:728",
         "managed/services/Kiln.Visuals/Visuals.cs:41"

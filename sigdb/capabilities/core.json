@@ -1679,13 +1679,13 @@
         {
           "site": "cataloged gameFunctions entries and mid-function taps (schema/registry/gameFunctions.json) via kiln.hooks typed and mid chains",
           "mode": "steer",
-          "at": "native/core/src/services/game_functions_service.cpp:132-165"
+          "at": "native/core/src/services/game_functions_service.cpp:142-175"
         }
       ],
       "writes": [
         {
           "what": "invokes cataloged game functions via SEH frame dispatch and allows subscribers to modify call arguments, return values, or tap registers within declared write_mask",
-          "at": "native/core/src/services/game_functions_service.cpp:179-190"
+          "at": "native/core/src/services/game_functions_service.cpp:201-212"
         }
       ],
       "api": [
@@ -1694,10 +1694,10 @@
         "Kiln.GameFunctionTapDescriptor"
       ],
       "evidence": [
-        "native/core/abi/services/kiln_gate_functions.h:44",
-        "native/core/src/services/game_functions_service.cpp:132-190",
-        "native/core/src/services/game_functions_service.cpp:380-412",
-        "native/core/src/services/game_functions_service.cpp:452"
+        "native/core/abi/services/kiln_gate_functions.h:68",
+        "native/core/src/services/game_functions_service.cpp:142-200",
+        "native/core/src/services/game_functions_service.cpp:442-474",
+        "native/core/src/services/game_functions_service.cpp:520"
       ],
       "confidence": "checked",
       "note": "canonical single-hook multiplexer and SEH call gateway for cataloged game functions (schema/registry/gameFunctions.json); each function and tap checks its own sigdb symbol and capability row before resolving or subscribing"
