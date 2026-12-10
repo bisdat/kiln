@@ -88,6 +88,44 @@ public sealed class HostedPauseTests
     }
 
     [Fact]
+    public void A_step_held_by_a_Kiln_tick_handler_is_named_not_blamed_on_the_pause_menu()
+    {
+        // HTR, 2026-12-10: "kiln permissions" waited 2618 ms for the disk in the server's Pre and the line said "pause menu"
+        PreTiming.ResetForTests();
+        long now = 1_000_000;
+        PreTiming.Clock = () => now;
+        try
+        {
+            var lines = new List<string>();
+            var p = new HostedPause();
+            p.Stepped(7, 10_000, lines.Add, PreTiming.LastWorst);
+            var label = new PreTiming.Label("kiln permissions");
+            PreTiming.BeginStep();
+            PreTiming.BeginWork();
+            now += PreTiming.TicksOf(5);
+            PreTiming.Enter(label);
+            now += PreTiming.TicksOf(1200);  // the handler waits for the disk
+            p.Frame(11_205, lines.Add, PreTiming.Holding);
+            Assert.Equal([Paused + "7 (no step for 1205 ms; held by Kiln's tick, not the pause menu: \"kiln permissions\" has run for 1200 ms (Kiln's part of the step: 1205 ms))"], lines);
+            now += PreTiming.TicksOf(1418);
+            PreTiming.Leave();
+            PreTiming.Account(label, PreTiming.TicksOf(2618));
+            PreTiming.EndWork();
+            Assert.Null(PreTiming.Holding());  // the step left Kiln's part: nothing of Kiln holds it
+            p.Stepped(8, 12_630, lines.Add, PreTiming.LastWorst);
+            Assert.Equal("lifecycle: hosted world resumed at step 8 after 2.6 s (Kiln's slowest in the held step: \"kiln permissions\" took 2618 ms)", lines[1]);
+
+            // the game holds the step (or the pause menu): Kiln is not in its part, the line says what it said before
+            p.Frame(14_000, lines.Add, PreTiming.Holding);
+            Assert.Equal(Paused + "8 (no step for 1370 ms; the pause menu of a world hosted offline stops it)", lines[2]);
+        }
+        finally
+        {
+            PreTiming.ResetForTests();
+        }
+    }
+
+    [Fact]
     public void A_new_world_starts_without_a_resume_line()
     {
         var lines = new List<string>();

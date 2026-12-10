@@ -6,13 +6,15 @@ using System.Text.Json;
 namespace Kiln;
 
 /// <summary>permissions.json on disk: created with defaults, read (JSONC), written after edits, re-read when it or
-/// enshrouded_server.json changes (polled once a second off the tick thread; the service tick reloads only after a
-/// change was seen).</summary>
+/// enshrouded_server.json changes (looked at once a second off the tick thread, and reloaded there).</summary>
 /// <remarks>The poll used to look at both files on the service tick, in the server's Pre: on a disk that answers
 /// slowly (HTR, 2026-12-10, client 27234833: "kiln permissions took 2618 ms in Pre" and again 1848 ms, each one a
-/// server step held for seconds and a pair of client pauses) one look held the hosted world. The look now runs on a
-/// pool timer (<see cref="PollStamps"/>), never under <see cref="Lock"/> while it waits for the disk; the tick only
-/// reads a flag.</remarks>
+/// server step held for seconds and a pair of client pauses) one look held the hosted world. The look and the reload
+/// after a change now run on a pool timer (<see cref="OffTickPoller"/>, <see cref="PollStamps"/>): a change (a revoked
+/// node too) is in force within about a second of the file's save, also while the world does not step, and the
+/// tick never waits for the disk to notice it. The model is published whole (<see cref="_model"/> is replaced, never
+/// changed), so a reader sees the rules before or after a reload, never a mix. <see cref="Edit"/> still writes the
+/// file on the tick thread (an edit is an explicit call, not a poll).</remarks>
 internal static class PermissionStore
 {
     private static readonly object Lock = new();
@@ -20,17 +22,18 @@ internal static class PermissionStore
     private static (long, long) _stamp, _serverStamp;
     private static string? _lastText, _badText;
     private static IDisposable? _tick;
-    private static Timer? _poller;
-    private static bool _loaded;
+    private static OffTickPoller? _poller;
+    private static bool _loaded, _readFailing, _serverReadFailing;
     private const int PollEveryMs = 1000;  // by the clock, not the step count (a 60 Hz world stat'ed 2.4x a second)
-    private static int _changed;  // 1: the poller saw a file differ from what Load last read; the tick reloads
-    private static int _polling;  // 1: a look is running (a slow disk never stacks them up)
 
     /// <summary>Tests: the pool timer's looks are skipped (a test calls <see cref="PollStamps"/> itself).</summary>
     internal static volatile bool PollerOffForTests;
 
-    /// <summary>Tests: how the poller looks at a file (the real one stats it).</summary>
+    /// <summary>Tests: how a file is looked at (the real one stats it).</summary>
     internal static Func<string, (long, long)> StampOf = Stamp;
+
+    /// <summary>Tests: how permissions.json is read (the real one reads the file).</summary>
+    internal static Func<string, string> ReadTextOf = File.ReadAllText;
 
     private static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -50,11 +53,9 @@ internal static class PermissionStore
     {
         lock (Lock)
         {
+            // the tick's part looks only in tests that step the world (OffTickPoller.InlineForTests); in a game it is the timer's
             _tick ??= ServiceTick.Add("kiln permissions", OnTick);
-            _poller ??= new Timer(static _ =>
-            {
-                if (!PollerOffForTests) PollStamps();
-            }, null, PollEveryMs, PollEveryMs);
+            _poller ??= new OffTickPoller("permissions", PollEveryMs, Look);
         }
         try
         {
@@ -66,44 +67,33 @@ internal static class PermissionStore
         }
     }
 
-    /// <summary>The service tick: no file is looked at here. A change the poller saw is loaded (Load reads the changed
-    /// file, which happens after an edit, not once a second).</summary>
-    private static void OnTick(in TickInfo tick)
+    /// <summary>The service tick: no file is looked at here in a game (see <see cref="OffTickPoller.TickLook"/>).</summary>
+    private static void OnTick(in TickInfo tick) => _poller?.TickLook();
+
+    private static void Look()
     {
-        if (Volatile.Read(ref _changed) == 0) return;
-        Interlocked.Exchange(ref _changed, 0);
-        Load("file");
+        if (!PollerOffForTests) PollStamps();
     }
 
-    /// <summary>One look at both files, off the tick thread (a pool timer, once a second): their stamps are taken without
-    /// <see cref="Lock"/>, so a disk that takes seconds to answer holds nobody but this timer; then, under the lock, they
-    /// are compared with what <see cref="Load"/> read last. Returns whether a change was flagged.</summary>
+    /// <summary>One look at both files, off the tick thread (the pool timer, once a second): their stamps are taken without
+    /// <see cref="Lock"/>, so a disk that takes seconds to answer holds nobody but this look; then, under the lock, they are
+    /// compared with what <see cref="Load"/> read last, and a change is loaded right here (its event goes to the next
+    /// tick, <see cref="PostChanged"/>). Returns whether a change was seen. The timer never runs two looks at once.</summary>
     internal static bool PollStamps()
     {
-        if (Interlocked.Exchange(ref _polling, 1) == 1) return false;  // the last look still waits for the disk
-        try
-        {
-            var file = StampOf(FilePath);
-            var server = StampOf(ServerConfigPath);
-            bool changed;
-            lock (Lock) changed = _loaded && (file != _stamp || server != _serverStamp);
-            if (changed) Interlocked.Exchange(ref _changed, 1);
-            return changed;
-        }
-        catch (Exception e)
-        {
-            // a timer callback never throws into the pool; the next look tries again
-            try { Backend.Current.Log(0, LogLevel.Debug, $"permissions: looking at the files failed: {e.Message}"); } catch { }
-            return false;
-        }
-        finally
-        {
-            Volatile.Write(ref _polling, 0);
-        }
+        var file = StampOf(FilePath);
+        var server = StampOf(ServerConfigPath);
+        bool changed;
+        lock (Lock) changed = _loaded && (file != _stamp || server != _serverStamp);
+        if (changed) Load("file");
+        return changed;
     }
 
     /// <summary>Tests: runs the tick handler once, as the service tick would.</summary>
     internal static void TickForTests() => OnTick(default);
+
+    /// <summary>Tests: the poller's looks so far.</summary>
+    internal static int PollerLooks => _poller?.Looks ?? 0;
 
     /// <summary>Test hook: start over (the next read loads the file again).</summary>
     internal static void Reset()
@@ -114,8 +104,9 @@ internal static class PermissionStore
             _loaded = false;
             _stamp = _serverStamp = default;
             _lastText = _badText = null;
-            _changed = 0;
+            _readFailing = _serverReadFailing = false;
             StampOf = Stamp;
+            ReadTextOf = File.ReadAllText;
             PollerOffForTests = false;
         }
     }
@@ -147,11 +138,15 @@ internal static class PermissionStore
                 string text;
                 try
                 {
-                    text = File.ReadAllText(FilePath);
+                    text = ReadTextOf(FilePath);
+                    _readFailing = false;
                 }
-                catch (IOException e)
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {
-                    Backend.Current.Log(0, LogLevel.Warn, $"permissions: cannot read {FilePath}: {e.Message}");
+                    // the stamp is cleared so that the next look reads it again (an editor or a scanner may hold it); a
+                    // failure that lasts is logged once, not every second
+                    if (!_readFailing) Backend.Current.Log(0, LogLevel.Warn, $"permissions: cannot read {FilePath}: {e.Message} (retrying)");
+                    _readFailing = true;
                     _stamp = default;
                     return;
                 }
@@ -229,8 +224,14 @@ internal static class PermissionStore
         if (!changed) return _model.ServerGroups;
         try
         {
-            if (!File.Exists(ServerConfigPath)) return [];
-            using var doc = JsonDocument.Parse(File.ReadAllText(ServerConfigPath), new JsonDocumentOptions
+            if (!File.Exists(ServerConfigPath))
+            {
+                _serverReadFailing = false;
+                return [];
+            }
+            var text = File.ReadAllText(ServerConfigPath);
+            _serverReadFailing = false;
+            using var doc = JsonDocument.Parse(text, new JsonDocumentOptions
             {
                 CommentHandling = JsonCommentHandling.Skip,
                 AllowTrailingCommas = true,
@@ -251,7 +252,17 @@ internal static class PermissionStore
             }
             return list;
         }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // a file the game or the launcher is writing right now: read it again at the next look, not only after its next
+            // change (the stamp already says "read"); the groups stay as they were meanwhile
+            if (!_serverReadFailing) Backend.Current.Log(0, LogLevel.Warn, $"permissions: cannot read the user groups from {ServerConfigPath}: {e.Message} (retrying)");
+            _serverReadFailing = true;
+            _serverStamp = default;
+            changed = false;
+            return _model.ServerGroups;
+        }
+        catch (JsonException e)
         {
             Backend.Current.Log(0, LogLevel.Warn, $"permissions: cannot read the user groups from {ServerConfigPath}: {e.Message}");
             return _model.ServerGroups;

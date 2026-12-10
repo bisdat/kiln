@@ -10,8 +10,7 @@ namespace Kiln;
 internal static class ChatConfig
 {
     private static readonly object Lock = new();
-    private static string? _path;
-    private static DateTime _stamp;
+    private static WatchedFiles.Text? _text;  // what the values below were parsed from
     private static UnknownCommandPolicy? _unknownCommands;
     private static bool? _rich, _plainClickHints;
     private static IReadOnlyDictionary<string, ChatText>? _prefixes;
@@ -85,28 +84,22 @@ internal static class ChatConfig
         }
     }
 
+    // The file as the last off-tick look found it (WatchedFiles: no disk here after the first read; HTR, 2026-12-10, a stat
+    // at every use on the server tick held the hosted world on a slow disk), parsed again when it changed.
     private static void Refresh()
     {
         var path = FilePath;
-        var stamp = default(DateTime);
-        try
-        {
-            if (path is not null && File.Exists(path)) stamp = File.GetLastWriteTimeUtc(path);
-        }
-        catch
-        {
-            // unreadable: as if missing
-        }
-        if (path == _path && stamp == _stamp) return;
-        _path = path;
-        _stamp = stamp;
+        var text = path is null ? null : WatchedFiles.Get(path);
+        if (ReferenceEquals(text, _text)) return;
+        _text = text;
         _unknownCommands = null;
         _rich = _plainClickHints = null;
         _prefixes = null;
-        if (stamp == default) return;
+        if (text is null || !text.Exists) return;
         try
         {
-            using var doc = JsonDocument.Parse(File.ReadAllText(path!), new JsonDocumentOptions
+            if (text.Content is null) throw new IOException(text.Error ?? "not read");
+            using var doc = JsonDocument.Parse(text.Content, new JsonDocumentOptions
             {
                 CommentHandling = JsonCommentHandling.Skip,
                 AllowTrailingCommas = true,
@@ -191,8 +184,7 @@ internal static class ChatConfig
     {
         lock (Lock)
         {
-            _path = null;
-            _stamp = default;
+            _text = null;
             _unknownCommands = null;
             _rich = _plainClickHints = null;
             _prefixes = null;

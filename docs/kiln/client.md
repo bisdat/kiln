@@ -461,7 +461,11 @@ Manifests say `"side": "server" | "client" | "both"`.
   ms; the pause menu of a world hosted offline stops it)` when it has not stepped for a second, then `lifecycle: hosted
   world resumed at step S after N s` at its next step. This is a no-step heuristic, not the game's pause flag: a save
   or stall lasting a second can also produce this pair, even in a hosted co-op world that does not pause at Esc.
-  It observes only; it never drives services or changes world state.
+  Since 0.2.0-dev.32 a step held by Kiln's own part of it (a service tick handler, a mod's Pre or Post) is named
+  instead of the pause menu: `lifecycle: hosted world paused at step S (no step for N ms; held by Kiln's tick, not the
+  pause menu: "kiln permissions" has run for M ms (Kiln's part of the step: T ms))`, and the resume line ends with
+  `(Kiln's slowest in the held step: "kiln permissions" took M ms)`. It observes only; it never drives services or
+  changes world state.
 - Stop: the game destroys the server world when the player leaves to the menu, joins another server or quits.
   `KILN_WORLD_STOPPING` arrives on the server thread with the world intact: `ServerStoppingEvent` (`Reason`
   `world-stopping`) to every mod, then each `server` mod unloads (dependents first, `OnUnload`, its owner revoked: its

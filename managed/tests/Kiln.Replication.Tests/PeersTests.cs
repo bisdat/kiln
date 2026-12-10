@@ -232,9 +232,11 @@ public sealed class PeersTests
     {
         var dir = Directory.CreateTempSubdirectory("kiln-valve").FullName;
         var saved = KilnPaths.Config;
+        var inline = OffTickPoller.InlineForTests;
         try
         {
             KilnPaths.Config = dir;
+            OffTickPoller.InlineForTests = true;  // replication.json is looked at by each call here (in a game: off the tick)
             if (file is not null)
             {
                 var path = Path.Combine(dir, "replication.json");
@@ -246,6 +248,7 @@ public sealed class PeersTests
         finally
         {
             KilnPaths.Config = saved;
+            OffTickPoller.InlineForTests = inline;
             Directory.Delete(dir, true);
         }
     }

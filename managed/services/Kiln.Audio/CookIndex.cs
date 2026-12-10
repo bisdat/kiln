@@ -82,7 +82,10 @@ internal sealed class CookIndex
     {
         dir = ModFiles.ContentDirectory(dir);
         var file = AudioJson(dir);
-        var stamp = File.Exists(file) ? File.GetLastWriteTimeUtc(file) : DateTime.MinValue;
+        // the file as the off-tick look last found it (WatchedFiles: Sound.Named and friends ask at every call, often on the
+        // server tick, and a stat there waited for a slow disk; HTR, 2026-12-10)
+        var seen = WatchedFiles.Get(file, read: false);
+        var stamp = seen.Exists ? new DateTime(seen.Stamp.Ticks, DateTimeKind.Utc) : DateTime.MinValue;
         if (ByDir.TryGetValue(dir, out var have) && have.Stamp == stamp) return have;
         var idx = Load(modId, dir, file, stamp);
         ByDir[dir] = idx;

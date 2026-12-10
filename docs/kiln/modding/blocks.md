@@ -4,6 +4,11 @@
 
 `blocks/*.json` and the assets they reference have the same paths in a folder or a `.kiln` package. Pack build-time baked blocks into the archive; Kiln reads them before mod code runs.
 
+Whether a mod has a `blocks/` folder is asked once per load of the mod (since 0.2.0-dev.32; before, every data pass asked
+the disk, which held the server's step on a slow disk). A `blocks/` folder added to a mod that stays loaded is compiled
+at the mod's next load: run `kiln reload <mod>` after adding it. The same holds for a mod's `quests/` and `mod-values/`
+folders. Files edited inside a folder the mod already had follow their own reload rules.
+
 For your own file reads, use [`Context.Files`](mod-files.md) (`Open`, `ReadAllBytes`, `Exists`, `Enumerate`). Use `Context.DataDirectory` (`kiln/data/<id>/`) for writable state; settings stay under `kiln/config/`. Kiln’s `.kiln-content/<sha256>/` subtree is host-owned and replaced on package updates, not a place for mod writes.
 
 Say what you mean: a spell, a status, what happens when something is hit. Kiln chooses which game resources to start from, derives the ids, writes the

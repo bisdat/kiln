@@ -190,7 +190,7 @@ internal static class StationMenuSync
             if (_blocksDeclared) return true;
             // no Kiln.Blocks in this process and no blocks/ folder that would start it: nothing can define a menu at start
             return !AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "Kiln.Blocks") &&
-                   !Mods.All.Any(m => m.IsLoaded && m.Directory.Length > 0 && Directory.Exists(Path.Combine(ModFiles.ContentDirectory(m.Directory), "blocks")));
+                   !Mods.All.Any(m => m.IsLoaded && ModFolders.Has(m, "blocks"));  // asked of the disk once per load (ModFolders)
         }
     }
 

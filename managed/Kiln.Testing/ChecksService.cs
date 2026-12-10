@@ -28,7 +28,7 @@ internal static class ChecksService
             var env = new LiveEnv();
             var runner = new CheckRunner(env, new Ledger(Path.Combine(KilnPaths.State, "client-checks.json")), Scrubber.ForThisMachine());
             _runner = runner;
-            _control = new ControlFolder(runner, Path.Combine(KilnPaths.Control, "checks"), env);
+            _control = new ControlFolder(runner, Path.Combine(KilnPaths.Control, "checks"), env, lookOffTick: true);
             CheckRegistry.Changed += runner.CatalogueChanged;
             AsKiln(() =>
             {

@@ -318,7 +318,7 @@ internal static class StationMenuRuntime
         if (mods.Any(m => m.State == ModState.Pending)) return false;
         foreach (var m in mods)
         {
-            if (!m.IsLoaded || m.Directory.Length == 0 || !Directory.Exists(Path.Combine(ModFiles.ContentDirectory(m.Directory), "blocks"))) continue;
+            if (!m.IsLoaded || !ModFolders.Has(m, "blocks")) continue;  // asked of the disk once per load (ModFolders)
             if (!Blocks.AllMods.Any(b => b.Id == m.Id && b.DataLoaded)) return false;
         }
         return true;

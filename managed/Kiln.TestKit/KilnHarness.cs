@@ -359,6 +359,7 @@ public sealed partial class KilnHarness : IDisposable
         Lifecycle.StartedAtStep = 0;
         GameLanguageSource.ResetForTests();
         ServiceTick.HostDriven = true;  // the harness runs Kiln's service tick itself, before the mods' Pre
+        OffTickPoller.InlineForTests = true;  // Kiln's file polls (config, console, permissions) run in the harness's steps, not on a timer
         ReloadPermissionsIfLoaded();
     }
 

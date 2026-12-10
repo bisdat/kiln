@@ -429,8 +429,10 @@ internal static class BlockRuntime
                 }
                 var doc = new JsonObject { ["format"] = 1, ["mod"] = mod.Id, ["blocks"] = blocks, ["programs"] = programs, ["errors"] = Texts(mod.Errors), ["warnings"] = Texts(mod.Warnings) };
                 var file = BlocksBridge.BlockReportFile(mod.Id);
-                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-                File.WriteAllText(file, doc.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+                var id = mod.Id;
+                // off the tick (HTR, 2026-12-10: a write on the server tick waits for the disk); a report that waits is replaced
+                OffTickWriter.Write(file, doc.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
+                    e => BlocksBridge.Log(LogLevel.Warn, $"blocks: {id}: the report for `kiln blocks` was not written: {e.Message}"));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
             {

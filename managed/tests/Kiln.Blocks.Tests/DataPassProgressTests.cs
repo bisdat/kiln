@@ -16,15 +16,14 @@ public sealed unsafe class DataPassProgressTests : IDisposable
     private static readonly List<(string Id, string Label, string Detail, ulong Done, ulong Total)> Calls = [];
     private StartProgress.Table* _table;
     private static readonly Func<ModEntry, ulong> Real = BlocksStartup.Counter;
-    private static readonly Func<string, bool> RealFolders = BlocksStartup.BlocksFolderExists;
+    private static readonly Func<string, bool> RealFolders = ModFolders.DirectoryExists;
 
     private const string Keen = """{ "name": "Keen", "stat": "crit-chance", "stacks": false, "group": "edge", "tiers": [ { "min": 0.02, "max": 0.05 } ] }""";
 
     public void Dispose()
     {
         BlocksStartup.Counter = Real;
-        BlocksStartup.BlocksFolderExists = RealFolders;
-        BlocksStartup.ForgetFoldersForTests();
+        ModFolders.DirectoryExists = RealFolders;
         BlocksStartup.ResetStartForTests();
         ModsBackend.Current = _previous;
         StartProgress.Use(0);
@@ -135,9 +134,9 @@ public sealed unsafe class DataPassProgressTests : IDisposable
         _dirs.Add(dir);
         Directory.CreateDirectory(dir);
         var asked = 0;
-        BlocksStartup.BlocksFolderExists = d =>
+        ModFolders.DirectoryExists = d =>
         {
-            asked++;
+            if (Path.GetFileName(d) == "blocks") asked++;
             return RealFolders(d);
         };
         var contexts = new List<ModContext>();
@@ -159,6 +158,9 @@ public sealed unsafe class DataPassProgressTests : IDisposable
         // a new load of the mod (unload and load, a reload) looks again, and finds the folder it brought
         Directory.CreateDirectory(Path.Combine(dir, "blocks"));
         File.WriteAllText(Path.Combine(dir, "blocks", "a.json"), $$"""{ "format": 1, "affixes": { "keen": {{Keen}} } }""");
+        Pass();
+        Assert.Null(Blocks.Find("keen", id));  // a folder added while the mod stays loaded counts from its next load (a reload)
+        Assert.Equal(1, asked);
         var second = Loaded();
         ModsBackend.Current = new ListedMods(second);
         Pass();
