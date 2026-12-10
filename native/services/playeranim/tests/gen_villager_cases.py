@@ -62,6 +62,7 @@ def main():
     vraw, praw = v.raw(), p.raw()
     o.case("synthetic", vraw, praw)
     o.case("native sprint", TV.Villager(with_sprint=True).raw(), praw)
+    o.case("game sprint on Run's entry", TV.Villager(run_takes_sprint=True).raw(), praw)
     o.case("one global transition left", TV.Villager(fill=TV.A.MAX_GLOBAL - 5).raw(), praw)
     o.case("Main full", TV.Villager(fill=TV.A.MAX_GLOBAL - 4).raw(), praw)
     w = TV.Villager()

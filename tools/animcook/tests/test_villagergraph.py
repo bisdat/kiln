@@ -59,9 +59,10 @@ def decode(raw):
 class Villager:
     """A villager-like graph: Main (no parent) with Idle, Walk, Run and a nested emote machine entered on a BoolOrMultiple, every pose a
     SelectPoseByBool over a male and a female clip on a negated bool; the root an additive layer of a lean blend space over Main.
-    `fill`: how many more plain states Main has."""
+    `fill`: how many more plain states Main has; `with_sprint`: a Sprint state of its own; `run_takes_sprint`: Run entered on a list of
+    Run and Sprint (the game's own Sprint compare on Run's entry)."""
 
-    def __init__(self, fill=0, extra_ids=(), skeleton=SKELETON, with_sprint=False):
+    def __init__(self, fill=0, extra_ids=(), skeleton=SKELETON, with_sprint=False, run_takes_sprint=False):
         n = self.n = A.Nodes("villager")
         self.female = n._add("BoolParameter", "b.female", parameterHash={"value": FEMALE})
         self.male = n._add("BoolNegate", "b.male", input={"value": self.female})
@@ -76,7 +77,11 @@ class Villager:
         s_em = n.state("s.emotes", "Emotes_Greed", n.pose("p.emotes", emotes), "main", restart=False)
         any_emote = n._add("BoolOrMultiple", "c.any.emote", entries=[{"value": n.id_equals("c.any.e1", SI, sid("Emote_Greet_01"))},
                                                                      {"value": n.id_equals("c.any.e2", SI, sid("Emote_Greet_02"))}])
-        gts = [(states[nm], 0.3, n.id_equals(f"c.{nm}", SI, VG.SPRINT_INPUT if nm == "Sprint" else sid(nm))) for nm in names] + [(s_em, 0.3, any_emote)]
+        def entry(nm):
+            if nm == "Run" and run_takes_sprint:
+                return n.id_equals_any("c.Run", SI, [sid("Run"), VG.SPRINT_INPUT])
+            return n.id_equals(f"c.{nm}", SI, VG.SPRINT_INPUT if nm == "Sprint" else sid(nm))
+        gts = [(states[nm], 0.3, entry(nm)) for nm in names] + [(s_em, 0.3, any_emote)]
         self.main = n.machine("main", "Main", [states["Idle"]] + list(states.values()) + [s_em], states["Idle"], global_transitions=gts)
         lean = n.blend("lean", LEAN, [(-90.0, cg("lean.l"), 0.15, False), (90.0, cg("lean.r"), 0.15, False)])
         root = n.pose("root", n.layer("layer", self.main, lean))
@@ -327,6 +332,18 @@ class Rules(Base):
         self.assertEqual(reps["nodesAdded"], reps["copies"] + len(VG.ROLES) - 2)
         run_gt = next(e for e in bs[vs.main]["globalTransitions"] if e["toState"]["value"] == vs.n.nid("s.Run"))
         self.assertEqual(run_gt["conditionNode"], {"value": vs.n.nid("c.Run")})
+
+    def test_game_sprint_on_run_entry(self):
+        # The game's own Sprint compare on Run's entry (a list, not one compare): Run's entry stays as it is, Walk still blends.
+        v = Villager(run_takes_sprint=True)
+        m, rep, out = self.merged(vraw=v.raw())
+        b = self.by_id(m)
+        self.assertNotIn(VG.node_id("run.list"), b)
+        self.assertIn(VG.node_id("walkrun.a"), b)
+        self.assertEqual(rep["nodesAdded"], rep["copies"] + len(VG.ROLES) - 2)
+        run_gt = next(e for e in b[v.main]["globalTransitions"] if e["toState"]["value"] == v.n.nid("s.Run"))
+        self.assertEqual(run_gt["conditionNode"], {"value": v.n.nid("c.Run")})
+        self.assertTrue({sid("Run"), VG.SPRINT_INPUT}.issubset(set(VG.entry_ids(out, TYPES))))
 
     def test_copies_keep_ids_and_fields_and_come_before_main(self):
         m, rep, _ = self.merged()

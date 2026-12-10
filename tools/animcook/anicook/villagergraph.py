@@ -247,14 +247,17 @@ def _find(gv, gp, types):
     for v in gv.nodes:
         if v["id"]["value"] != wpid and wsid in _refs(v):
             raise MergeOff(f"the villager's {VILLAGER_MAIN}/{VILLAGER_WALK} pose selector {_h(wsid)} is shared")
-    rsid = run_state["id"]["value"]
-    run_gts = [(i, e) for i, e in enumerate(main["globalTransitions"][:main["numGlobalTransitions"]]) if e["toState"]["value"] == rsid]
-    run_gt_idx, run_gt = _one(run_gts, f"the villager's global transition to {VILLAGER_MAIN}/{VILLAGER_RUN}")
-    run_cond = gv.by_id.get(run_gt["conditionNode"]["value"])
-    if run_cond is None or run_cond["type"] != "IdParameterEqualsConstant" or run_cond["parameterHash"]["value"] != STATE_INPUT:
-        raise MergeOff(f"the villager's {VILLAGER_MAIN}/{VILLAGER_RUN}: its entry is not a compare of the state input")
+    run_gt_idx = run_entry_id = None
+    if SPRINT_INPUT not in gv.compared:  # Run's entry is read only when it gets Sprint: the game's own Sprint compare leaves it as it is
+        rsid = run_state["id"]["value"]
+        run_gts = [(i, e) for i, e in enumerate(main["globalTransitions"][:main["numGlobalTransitions"]]) if e["toState"]["value"] == rsid]
+        run_gt_idx, run_gt = _one(run_gts, f"the villager's global transition to {VILLAGER_MAIN}/{VILLAGER_RUN}")
+        run_cond = gv.by_id.get(run_gt["conditionNode"]["value"])
+        if run_cond is None or run_cond["type"] != "IdParameterEqualsConstant" or run_cond["parameterHash"]["value"] != STATE_INPUT:
+            raise MergeOff(f"the villager's {VILLAGER_MAIN}/{VILLAGER_RUN}: its entry is not a compare of the state input")
+        run_entry_id = run_cond["value"]["value"]
     loco = {"proto_bs": gv.first["BlendSpace_1D"]["value"], "walk_sel": walk_sel, "walk_a": walk_a, "walk_b": walk_b,
-            "run_a": run_a, "run_b": run_b, "run_gt_idx": run_gt_idx, "run_entry_id": run_cond["value"]["value"]}
+            "run_a": run_a, "run_b": run_b, "run_gt_idx": run_gt_idx, "run_entry_id": run_entry_id}
     return main, picked, overlay, layer, loco
 
 

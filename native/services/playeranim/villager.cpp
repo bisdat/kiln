@@ -188,8 +188,8 @@ struct Loco {
     const Value* walk_b;
     const Value* run_a;
     const Value* run_b;
-    size_t run_gt_idx;
-    uint64_t run_entry_id;
+    size_t run_gt_idx;     // Main's global transition into Run, when it gets Sprint (else 0, unused)
+    uint64_t run_entry_id;  // the id it enters on, when it gets Sprint (else 0, unused)
 };
 struct Found {
     Value* main;
@@ -296,17 +296,23 @@ Found find(Graph& gv, Graph& gp) {
         if (std::find(rs.begin(), rs.end(), wsid) != rs.end())
             off(std::string("the villager's ") + kMain + "/" + kWalk + " pose selector " + h(wsid) + " is shared");
     }
-    const Id rsid = id_of(*run.state);
-    const Value& mgl = list_of(f.main->at("globalTransitions"));
-    const size_t mn = static_cast<size_t>(std::max<int64_t>(0, sint_of(f.main->at("numGlobalTransitions"))));
-    std::vector<std::pair<size_t, const Value*>> run_gts;
-    for (size_t i = 0; i < mn && i < mgl.items.size(); ++i)
-        if (mgl.items[i].at("toState").id() == rsid) run_gts.emplace_back(i, &mgl.items[i]);
-    const auto [run_gt_idx, run_gt] = one(run_gts, std::string("the villager's global transition to ") + kMain + "/" + kRun);
-    const Value* run_cond = gv.node(run_gt->at("conditionNode").id());
-    if (!run_cond || !type_is(*run_cond, "IdParameterEqualsConstant") || run_cond->at("parameterHash").id() != kStateInput)
-        off(std::string("the villager's ") + kMain + "/" + kRun + ": its entry is not a compare of the state input");
-    f.loco = {&wrapped_value(*bs_it->second), walk.sel, walk.ca, walk.cb, run.ca, run.cb, run_gt_idx, run_cond->at("value").id()};
+    size_t run_gt_idx = 0;
+    uint64_t run_entry_id = 0;
+    if (!gv.compared.count(kSprintInput)) {  // Run's entry is read only when it gets Sprint: the game's own Sprint compare leaves it as it is
+        const Id rsid = id_of(*run.state);
+        const Value& mgl = list_of(f.main->at("globalTransitions"));
+        const size_t mn = static_cast<size_t>(std::max<int64_t>(0, sint_of(f.main->at("numGlobalTransitions"))));
+        std::vector<std::pair<size_t, const Value*>> run_gts;
+        for (size_t i = 0; i < mn && i < mgl.items.size(); ++i)
+            if (mgl.items[i].at("toState").id() == rsid) run_gts.emplace_back(i, &mgl.items[i]);
+        const auto [gt_idx, run_gt] = one(run_gts, std::string("the villager's global transition to ") + kMain + "/" + kRun);
+        const Value* run_cond = gv.node(run_gt->at("conditionNode").id());
+        if (!run_cond || !type_is(*run_cond, "IdParameterEqualsConstant") || run_cond->at("parameterHash").id() != kStateInput)
+            off(std::string("the villager's ") + kMain + "/" + kRun + ": its entry is not a compare of the state input");
+        run_gt_idx = gt_idx;
+        run_entry_id = run_cond->at("value").id();
+    }
+    f.loco = {&wrapped_value(*bs_it->second), walk.sel, walk.ca, walk.cb, run.ca, run.cb, run_gt_idx, run_entry_id};
     return f;
 }
 
