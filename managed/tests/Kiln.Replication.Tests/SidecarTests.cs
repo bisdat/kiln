@@ -56,7 +56,12 @@ public sealed class SidecarTests : IDisposable
             return component == FakeFuel.Name && WithFuel.Contains(entity);
         }
         public (uint Entity, uint CreateTick)[]? PeerEntities(uint peer) => Maps.TryGetValue(peer, out var m) ? m : null;
-        public IReadOnlyCollection<uint>? Find(string component) => WithFuel;
+        public readonly List<string> Finds = [];
+        public IReadOnlyCollection<uint>? Find(string component)
+        {
+            Finds.Add(component);
+            return WithFuel;
+        }
         public bool Send(SidecarPeer peer, ushort message, byte[] body)
         {
             Sent.Add((peer.Id, message, body));
@@ -402,6 +407,28 @@ public sealed class SidecarTests : IDisposable
         core.Step(2, 2);
         Assert.Equal([(90u, 21u), (91u, 22u)], Updates(h, p, _ => 8).OrderBy(v => v.Entity).Select(v => (v.Entity, v.CreateTick)).ToList());
         Assert.Empty(Clears(h, p));  // the client dropped the old generations when it destroyed or created them
+    }
+
+    [Fact]
+    public void The_safety_net_searches_the_world_once_per_component_however_many_providers_test_it()
+    {
+        Register(e => new Water { Charges = e, Max = 1 });
+        var other = Replication.Extension<Water>(_name + ".b", 1);
+        _dispose.Add(other);
+        _dispose.Add(other.On<FakeFuel>((EntityId e, ref Water v) =>
+        {
+            v = new Water { Charges = e.Value, Max = 2 };
+            return true;
+        }));
+        var h = new Host();
+        h.WithFuel.Add(80);
+        var core = new SidecarServerCore(h);
+        core.Step(1, 1);  // the first step runs the safety net
+        Assert.Equal(1, h.Finds.Count(f => f == FakeFuel.Name));  // was one per provider (2)
+        core.Step(2, 2);
+        Assert.Equal(1, h.Finds.Count(f => f == FakeFuel.Name));  // not again before SafetyNetSeconds
+        core.Step(1 + SidecarServerCore.SafetyNetSeconds, 3);
+        Assert.Equal(2, h.Finds.Count(f => f == FakeFuel.Name));
     }
 
     [Fact]

@@ -737,12 +737,12 @@ public sealed class InstanceHardeningTests : IDisposable
         var loaded = FakeInstanceWorld.Load(w.SaveGame());
         _h.Restart(1, loaded, tick: false);
         _h.Tick();
-        Assert.Equal(InstanceStore.ResolvePerTick, loaded.FindCalls);
+        Assert.Equal(1, loaded.FindCalls);                       // one capture of the template answers the 16 searches
         Assert.Equal(40 - InstanceStore.ResolvePerTick, Store.Instances.Holders.Count(h => !h.IsBound));
         _h.Tick();
         _h.Tick();
         Assert.Equal(0, Store.Instances.Holders.Count(h => !h.IsBound));
-        Assert.Equal(40, loaded.FindCalls);
+        Assert.Equal(3, loaded.FindCalls);
     }
 
     // ---- H2: rule 1 needs the items as the loader made them ----

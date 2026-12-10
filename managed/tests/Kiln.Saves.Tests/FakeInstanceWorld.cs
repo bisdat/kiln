@@ -145,17 +145,33 @@ internal sealed class FakeInstanceWorld : IInstanceWorld
             : h.Identity;
     }
 
+    /// <summary>As kiln.spawn's i_find with a radius (native/services/spawn/spawn.cpp): squared distance against radius
+    /// squared, inclusive; sorted by (squared distance, entity id); InstanceGame takes the first FindLimit.</summary>
     public IReadOnlyList<EntityId> FindHolders(Guid template, WorldPosition near, double radius)
     {
         FindCalls++;
         if (FindOff || SpawnOff) throw new KilnUnavailableException("kiln.spawn", "find unavailable in the test");
-        return Holders.Values.Where(h => h.Identity.Kind == HolderKind.World && h.Identity.Template == template && h.Identity.Position.DistanceTo(near) <= radius)
-            .OrderBy(h => h.Identity.Position.DistanceTo(near)).Select(h => h.Entity).ToList();
+        static double D2(WorldPosition p, WorldPosition c)
+        {
+            double dx = p.X - c.X, dy = p.Y - c.Y, dz = p.Z - c.Z;
+            return dx * dx + dy * dy + dz * dz;
+        }
+        return Holders.Values.Where(h => h.Identity.Kind == HolderKind.World && h.Identity.Template == template)
+            .Select(h => (D2: D2(h.Identity.Position, near), h.Entity)).Where(x => !(x.D2 > radius * radius))
+            .OrderBy(x => x.D2).ThenBy(x => x.Entity.Value).Take(InstanceGame.FindLimit).Select(x => x.Entity).ToList();
     }
 
-    public IReadOnlyList<(EntityId Entity, WorldPosition Position)> CaptureHolders(Guid template)
+    /// <summary>Whole-world searches answered by CaptureHolders (also counted in FindCalls).</summary>
+    public int CaptureCalls { get; set; }
+
+    /// <summary>No bulk capture (as an adapter without one): every holder search is a FindHolders, as before batching.</summary>
+    public bool CaptureOff { get; set; }
+
+    public IReadOnlyList<(EntityId Entity, WorldPosition Position)>? CaptureHolders(Guid template)
     {
+        if (CaptureOff) return null;
         FindCalls++;
+        CaptureCalls++;
         if (FindOff || SpawnOff) throw new KilnUnavailableException("kiln.spawn", "find unavailable in the test");
         return Holders.Values.Where(h => h.Identity.Kind == HolderKind.World && h.Identity.Template == template)
             .Select(h => (h.Entity, h.Identity.Position)).ToArray();
