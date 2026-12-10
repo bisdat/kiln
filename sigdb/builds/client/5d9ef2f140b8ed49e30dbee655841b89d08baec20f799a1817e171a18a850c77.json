@@ -62,9 +62,9 @@
     }
   },
   "declared": {
-    "symbols": 2047,
-    "constants": 2142,
-    "features": 442
+    "symbols": 2049,
+    "constants": 2151,
+    "features": 443
   },
   "features": {
     "abilities.attributes": true,
@@ -487,6 +487,7 @@
     "vfx.guard": true,
     "vfx.move": true,
     "vfx.play": true,
+    "visuals.colors_preview": true,
     "visuals.equipment": true,
     "visuals.glider": true,
     "weather.sample": true,
@@ -2690,6 +2691,10 @@
     "preview/instance.align": "0x8",
     "preview/instance.bytes": "0x510",
     "preview/instance.recorded": "0x508",
+    "preview/item.color0": "0x73c",
+    "preview/item.color1": "0x740",
+    "preview/item.color2": "0x744",
+    "preview/item.color_set": "0x748",
     "preview/options.snapshot_bytes": "0x8d4",
     "preview/options.valid": "0x8d0",
     "preview/owner.device": "0x8",
@@ -2701,6 +2706,11 @@
     "preview/play.prefix_mask": "0x112c",
     "preview/play.selection_mask": "0x1130",
     "preview/play.setup": "0x1100",
+    "preview/prefix.base": "0x50",
+    "preview/prefix.color0_disp": "0xf8",
+    "preview/prefix.color1_disp": "0xfc",
+    "preview/prefix.flag_disp": "0x4",
+    "preview/prefix.guid_disp": "0xb0",
     "preview/prefix.stride": "0x58",
     "preview/producer.hud_screen": "0x1cd8",
     "preview/render.final_use": "0x400",
@@ -10127,6 +10137,29 @@
       "features": {
         "visuals.equipment": "static",
         "visuals.glider": "static"
+      }
+    },
+    "visuals-preview-colors": {
+      "level": "static",
+      "date": "2026-12-10",
+      "evidence": "resolved offline (tools/sigport/build_record.py)",
+      "symbols": {
+        "@preview/AppearancePrefix.colors": "static",
+        "@preview/Update.colors": "static"
+      },
+      "constants": {
+        "preview/item.color0": "static",
+        "preview/item.color1": "static",
+        "preview/item.color2": "static",
+        "preview/item.color_set": "static",
+        "preview/prefix.base": "static",
+        "preview/prefix.color0_disp": "static",
+        "preview/prefix.color1_disp": "static",
+        "preview/prefix.flag_disp": "static",
+        "preview/prefix.guid_disp": "static"
+      },
+      "features": {
+        "visuals.colors_preview": "static"
       }
     },
     "water-write": {
