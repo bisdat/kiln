@@ -1980,7 +1980,7 @@ export interface TrayStatus {
 /** The tray menu's words (en.json shell.tray.menu). */
 export interface TrayTexts { open: string; play: string; check: string; quit: string }
 /** What a notification is about, and so the page it opens (shell/trayNotify.ts routeOf). */
-export type NotifyTarget = "update" | "mods" | "start" | "build" | "notice";
+export type NotifyTarget = "update" | "mods" | "start" | "build" | "notice" | "ask";
 /** One event that needs the player (`tray_notify`); `key` is the event's own: it is decided once. */
 export interface TrayNote {
   key: string;

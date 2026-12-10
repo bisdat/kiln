@@ -11,6 +11,7 @@ import { t } from "../src/i18n";
 import en from "../src/i18n/en.json";
 import { flatten } from "../src/i18n/format";
 import { addAsk, answerAsk, askText, mountMcpConfirmHost, onConfirmEvent, resetMcpAsksForTests, secondsLeft, useMcpAsks } from "../src/shell/mcpConfirm";
+import { NotifyMemory, mcpAskEvent, routeOf } from "../src/shell/trayNotify";
 import { fmtTime } from "../src/ui/format";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -156,4 +157,16 @@ test("the dialog is mounted in the desktop shell and on the Deck", () => {
   expect(shell).toContain("<McpConfirmHost />");
   const deck = readFileSync(join(import.meta.dirname, "..", "src", "deck", "DeckApp.tsx"), "utf8");
   expect(deck).toContain("<DeckMcpConfirmHost />");
+});
+
+test("a question while the launcher is out of sight is a desktop notification: once, the question itself, no page change", () => {
+  const e = mcpAskEvent(ask("n1"));
+  expect(e).toEqual({ key: "mcp-ask:n1", target: "ask", title: t("mcpConfirm.heading"), body: "Remove the server Lab from the launcher?" });
+  // each question once (a page that sends again sends nothing new), a newer one its own
+  const m = new NotifyMemory();
+  expect(m.take([e]).length).toBe(1);
+  expect(m.take([mcpAskEvent(ask("n1")), mcpAskEvent(ask("n2"))]).map((x) => x.key)).toEqual(["mcp-ask:n2"]);
+  // a click brings the launcher forward where it was: the popup shows on every page
+  expect(routeOf("ask")).toBeNull();
+  expect(routeOf("notice")).toBe("/");
 });
