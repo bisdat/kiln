@@ -27,6 +27,9 @@ PYCODE
 g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined -D__fastcall= \
     -I"$here/../../../core/abi" -I"$out" "$here/inline_hit_test.cpp" -o "$out/inline-hit-test"
 "$out/inline-hit-test"
+# the lazy fall taps' arm decision (fall_taps.h): fallStore never dropped under a worker's restore
+g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined "$here/fall_taps_test.cpp" -o "$out/fall-taps-test"
+"$out/fall-taps-test"
 if [[ -z ${KILN_ATTR_RESOURCE:-} && -n ${KILN_GAME_DIR:-} && -n ${KILN_SERVER_EXE:-} ]]; then
   # AttributeContainerResource, the game's only one (listed by type; the GUID is not baked into the test)
   guid=$(cd "$out" && KILN_OUT="$out" python3 "$repo/tools/kfc/kfc.py" --game "$KILN_GAME_DIR" --exe "$KILN_SERVER_EXE" \

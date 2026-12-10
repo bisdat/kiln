@@ -139,6 +139,9 @@ constexpr uint32_t kRuleCosts = 1u << 6;
 constexpr uint32_t kRuleDig = 1u << 7;
 constexpr uint32_t kRuleFallSpeed = 1u << 8;
 std::atomic<uint32_t> g_active_rule_kinds{0};
+// The glider's gravity tap is subscribed (sync_rule_hooks): FallSpeed's top speed (falls.cpp FallLimit) applies only with
+// it, its falling-gravity half (falls.cpp:187); set after the subscription, cleared before it goes.
+std::atomic<bool> g_grav_armed{false};
 std::atomic<uint32_t> g_fly_slots{0}, g_zone_slots{0}, g_glide_sink_slots{0}, g_glide_stam_slots{0},
     g_glide_step_slots{0}, g_shroud_slots{0}, g_costs_slots{0}, g_dig_slots{0};
 std::mutex g_rule_sync_mu;
@@ -337,15 +340,17 @@ bool in_world(const double* p) {
            p[1] >= -kWorldMargin && p[1] <= kWorldHeight + kWorldMargin;
 }
 
-// Lock-free seqlock snapshot for the local player's position shared between client health-bar raycasts (job workers),
-// hosted server ticks, and the client render thread's camera check. Raycasts (source == 1) throttle updates to once per
-// kPlayerNoteIntervalMs so >99% of raycasts return after one relaxed load with zero locks or atomic RMWs.
+// Lock-free seqlock snapshot for the local player's position shared between client health-bar raycasts (fill_ui_healthbar,
+// the client main thread), hosted server ticks, and the camera check. Raycasts (source == 1) throttle their own updates to
+// once per kPlayerNoteIntervalMs (against the last raycast sample, never the server's) so >99% of raycasts return after
+// one relaxed load with zero locks or atomic RMWs; the server world's (source == 2) always write.
 constexpr uint64_t kPlayerNoteIntervalMs = 50;
 struct PlayerSample {
     std::atomic<uint64_t> seq{0};  // even = stable, odd = writer active
     std::atomic<uint64_t> bits[3]{{0}, {0}, {0}};
     std::atomic<uint64_t> ms{0};
     std::atomic<int> src{0};
+    std::atomic<uint64_t> ray_ms{0};  // the last raycast sample's stamp: source 1's throttle (racy by design)
 
     static void pause() noexcept {
 #if defined(_WIN32)
@@ -358,8 +363,10 @@ struct PlayerSample {
     void note(const double* p, int source, uint64_t now) {
         if (!in_world(p)) return;
         const uint64_t stamp = now ? now : 1u;
-        const uint64_t prev = ms.load(std::memory_order_relaxed);
-        if (source == 1 && prev != 0 && stamp >= prev && stamp - prev < kPlayerNoteIntervalMs) return;
+        if (source == 1) {
+            const uint64_t prev = ray_ms.load(std::memory_order_relaxed);
+            if (prev != 0 && stamp >= prev && stamp - prev < kPlayerNoteIntervalMs) return;
+        }
         uint64_t s = seq.load(std::memory_order_relaxed);
         for (;;) {
             if (s & 1u) {
@@ -375,10 +382,13 @@ struct PlayerSample {
         for (int i = 0; i < 3; ++i) bits[i].store(std::bit_cast<uint64_t>(p[i]), std::memory_order_relaxed);
         src.store(source, std::memory_order_relaxed);
         ms.store(stamp, std::memory_order_relaxed);
+        if (source == 1) ray_ms.store(stamp, std::memory_order_relaxed);
         seq.store(s + 2u, std::memory_order_release);
     }
 
-    bool read(double* p, int* source, uint64_t* age_ms, uint64_t now) const {
+    // false: no sample, or (`*busy` set) a writer held it for every try: no evidence either way
+    bool read(double* p, int* source, uint64_t* age_ms, uint64_t now, bool* busy = nullptr) const {
+        if (busy) *busy = false;
         for (int tries = 0; tries < 8; ++tries) {
             const uint64_t s1 = seq.load(std::memory_order_acquire);
             if (s1 & 1u) {
@@ -402,6 +412,7 @@ struct PlayerSample {
                 return true;
             }
         }
+        if (busy) *busy = true;
         return false;
     }
 
@@ -417,6 +428,7 @@ struct PlayerSample {
         }
         std::atomic_thread_fence(std::memory_order_release);
         ms.store(0, std::memory_order_relaxed);
+        ray_ms.store(0, std::memory_order_relaxed);
         seq.store(s + 2u, std::memory_order_release);
     }
 };
@@ -1065,7 +1077,9 @@ uintptr_t cached_apply_materials_addr() {
         return g_apply_addr.load(std::memory_order_relaxed);
     std::lock_guard lock(g_site_mu);
     if (g_apply_addr_api.load(std::memory_order_relaxed) != api) {
-        g_apply_addr.store(gf::rules::applyMaterials::address(api), std::memory_order_relaxed);
+        const uintptr_t at = gf::rules::applyMaterials::address(api);
+        if (!at) return 0;  // not resolved (yet): asked again next time, never cached as 0
+        g_apply_addr.store(at, std::memory_order_relaxed);
         g_apply_addr_api.store(api, std::memory_order_release);
     }
     return g_apply_addr.load(std::memory_order_relaxed);
@@ -1330,8 +1344,8 @@ uint8_t* ask_damage(void* c, uint8_t hardness) {  // the chain below this link, 
 }
 
 void hk_damage_after(gf::rules::terrainDamage::AfterEvent& ev) {
-    if (t_in_mine_any || ev.unwinding() || ev.cancelled() ||
-        (g_active_rule_kinds.load(std::memory_order_relaxed) & kRuleDig) == 0)
+    // rules.terrainDamage has no cancel mode; an OVERRIDE's result is scaled as the raw hook's was
+    if (t_in_mine_any || ev.unwinding() || (g_active_rule_kinds.load(std::memory_order_relaxed) & kRuleDig) == 0)
         return;
     const uint64_t ep = g_digger_arm_epoch.load(std::memory_order_acquire);
     if (t_digger_epoch != ep) {
@@ -1404,9 +1418,9 @@ std::atomic<uint32_t> g_client_gen{0};  // client sessions: the camera check res
 
 void note_player(const double* p, int src) { g_player_sample.note(p, src, GetTickCount64()); }
 
-// The last player position, its source and age; false when there is none.
-bool last_player(double* p, int* src, uint64_t* age_ms) {
-    return g_player_sample.read(p, src, age_ms, GetTickCount64());
+// The last player position, its source and age; false when there is none (`*busy`: a writer held it, see read).
+bool last_player(double* p, int* src, uint64_t* age_ms, bool* busy = nullptr) {
+    return g_player_sample.read(p, src, age_ms, GetTickCount64(), busy);
 }
 
 double dist3(const double* a, const double* b) {
@@ -1536,7 +1550,8 @@ void camera_body(const CamTap::Event& ev) {
     double player[3] = {};
     int src = 0;
     uint64_t age = 0;
-    const bool have_player = last_player(player, &src, &age) && age <= kPlayerFreshMs;
+    bool busy = false;  // the sample was being written for every try: this frame says nothing about the distance
+    const bool have_player = last_player(player, &src, &age, &busy) && age <= kPlayerFreshMs;
     const double away = have_player ? dist3(pos, player) : 0.0;  // ("far" is a windows.h macro)
     const char* why = nullptr;
     char because[96];
@@ -1550,7 +1565,7 @@ void camera_body(const CamTap::Event& ev) {
         std::snprintf(because, sizeof because, "%.0f m from the player for %d frames", away, g_far_frames);
         why = because;
     } else {
-        g_far_frames = 0;
+        if (!busy) g_far_frames = 0;
         return;
     }
     // recent frame times, newest first
@@ -2003,21 +2018,26 @@ void sync_rule_hooks() {
 
     // 6. gliding (gravity, stamina, glide step: each armed only while its rule kind is active; gravity also serves FallSpeed)
     auto drop_glide = [&] {
+        g_grav_armed.store(false, std::memory_order_release);
         g_subs.glide_before.reset();
         g_subs.glide_after.reset();
         g_subs.stam.reset();
         g_subs.grav.reset();
         g_capable_rules &= ~kCapGlide;
-        g_hooks.fetch_and(~KILN_RULES_HOOK_GLIDE, std::memory_order_relaxed);
+        // FallSpeed's falling gravity rides on the glider's gravity tap (falls.cpp): without it, it is off too
+        g_hooks.fetch_and(~(KILN_RULES_HOOK_GLIDE | KILN_RULES_HOOK_FALL_SPEED), std::memory_order_relaxed);
     };
     const bool want_grav = (g_capable_rules & kCapGlide) && (mask & (kRuleGlideSink | kRuleFallSpeed));
     if (want_grav && !g_subs.grav) {
         g_subs.grav = GlideGravTap::modify<&hk_grav>(g_owner, 0, 0, "rules/GlideGravity");
         if (!g_subs.grav) {
-            LOGE("hooking the glider gravity failed: gliding stays the game's");
+            LOGE("hooking the glider gravity failed: gliding and fall speed stay the game's");
             drop_glide();
+        } else {
+            g_grav_armed.store(true, std::memory_order_release);
         }
     } else if (!want_grav && g_subs.grav) {
+        g_grav_armed.store(false, std::memory_order_release);
         g_subs.grav.reset();
     }
     const bool want_stam = (g_capable_rules & kCapGlide) && (mask & kRuleGlideStam);
@@ -2236,7 +2256,9 @@ void arm_payments() {
 #else
 void sync_rule_hooks() {
     std::lock_guard lock(g_rule_sync_mu);
-    g_active_rule_kinds.store(recompute_active_rule_kinds(), std::memory_order_release);
+    const uint32_t mask = recompute_active_rule_kinds();
+    g_active_rule_kinds.store(mask, std::memory_order_release);
+    g_grav_armed.store((mask & (kRuleGlideSink | kRuleFallSpeed)) != 0, std::memory_order_release);  // as if it hooked
 }
 #endif  // !KILN_RULES_HOST_TEST
 
@@ -2331,6 +2353,7 @@ int extra_slot(uint32_t entity) {
 }
 bool any_no_glider() { return g_noglider_slots.load(std::memory_order_relaxed) != 0; }
 bool any_fall_speed() { return g_fall_slots.load(std::memory_order_relaxed) != 0; }
+bool fall_gravity_armed() { return g_grav_armed.load(std::memory_order_acquire); }
 bool any_tool_radius() { return g_tune_slots.load(std::memory_order_relaxed) != 0; }
 void set_local_rules_hook(void (*fn)()) { g_on_local_rules_changed.store(fn, std::memory_order_release); }
 #ifndef KILN_RULES_HOST_TEST

@@ -46,6 +46,7 @@
 #include "hold_filter.h"
 #include "reflected_hit.h"
 #include "inline_hit.h"
+#include "fall_taps.h"
 #include "../owner_retire.h"
 #include "inline_hit_layout.h"
 #include "environment_damage.h"
@@ -948,7 +949,8 @@ void on_apply_hit_before(gf::combat::applyHit::BeforeEvent& ev) {
 void on_apply_hit_after(gf::combat::applyHit::AfterEvent& ev) {
     auto* prop = static_cast<uint8_t*>(ev.outPropagate);
     auto* hit = static_cast<uint8_t*>(ev.hit);
-    if (!ev.unwinding()) t_inline_once.note(prop && *prop != 0);
+    // unwinding: *prop holds no result, and a propagate left by the previous hit must not carry over either
+    t_inline_once.note(!ev.unwinding() && prop && *prop != 0);
     if (t_apply_depth == 0) return;
     const ApplyHitFrame& top = t_apply_frames[t_apply_depth - 1];
     if (top.hit != hit || top.prop != prop) return;
@@ -3131,13 +3133,15 @@ void sync_mid_hooks(bool force_disarm, bool fast_path) {
         }
         const bool has_listener = g_listener.load(std::memory_order_acquire) != nullptr;
         const uint32_t interest = has_listener ? g_interest.load(std::memory_order_acquire) : 0u;
-        const bool falls_ok = g_falls_ok.load(std::memory_order_relaxed);
-        const bool pending_restore = fall_restore_count() != 0;
-        want_fall_check =
-            falls_ok && ((has_listener && (interest & KILN_COMBAT_MASK(KILN_COMBAT_FALL)) != 0) ||
-                         g_fall_pending.load(std::memory_order_acquire) != 0);
-        want_fall_store = (falls_ok && (want_fall_check || pending_restore)) ||
-                          (g_tap_subs.fall_store_armed.load(std::memory_order_acquire) && pending_restore);
+        // pending decisions before the restore count (fall_taps.h): never disarm fallStore under a worker's restore
+        const kc::FallTapWant w = kc::want_fall_taps(
+            g_falls_ok.load(std::memory_order_relaxed),
+            has_listener && (interest & KILN_COMBAT_MASK(KILN_COMBAT_FALL)) != 0,
+            g_tap_subs.fall_store_armed.load(std::memory_order_acquire),
+            [] { return g_fall_pending.load(std::memory_order_acquire) != 0; },
+            [] { return fall_restore_count() != 0; });
+        want_fall_check = w.check;
+        want_fall_store = w.store;
         want_heal = (g_regen_ok.load(std::memory_order_relaxed) || g_attr_ok.load(std::memory_order_relaxed)) &&
                     has_listener && (interest & KILN_COMBAT_MASK(KILN_COMBAT_HEAL)) != 0;
     };

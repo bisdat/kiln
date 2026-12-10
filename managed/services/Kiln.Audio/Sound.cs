@@ -181,7 +181,7 @@ public sealed record SoundInfo(
 /// <param name="Live">The number of sounds that are pending or playing.</param>
 /// <param name="Played">The number of Kiln sound starts that worked since boot.</param>
 /// <param name="Failed">The number of Kiln sound starts that failed since boot.</param>
-/// <param name="GameStarts">The number of start calls the game made itself (counted only when the start probe is on; diagnostics).</param>
+/// <param name="GameStarts">The number of start calls the game made itself (counted by the start probe: the first 30 seconds after the game's first sound, or all session with KILN_AUDIO_PROBE set; diagnostics).</param>
 /// <param name="GameStartsOffMainThread">Of <paramref name="GameStarts"/>, the calls that were not on the main thread (diagnostics).</param>
 /// <param name="GameThreads">The number of distinct threads the game's own start calls came from (diagnostics).</param>
 /// <param name="Scenes">The game's scene ids, indexed by <see cref="SoundScene"/> (seven entries); 0 means a scene that was not captured.</param>

@@ -101,7 +101,9 @@ void glider_body(GliderTap::ModifyEvent& ev) {
 
 // gravity_apply_velocity_actor at its top falling speed: xmm6 = that speed (positive), rdi = the ProgramContext.
 void limit_body(FallLimitTap::ModifyEvent& ev) {
-    if (!kiln_rules_bridge::any_fall_speed()) return;
+    // the top speed only with its falling gravity (the glider's gravity tap, armed lazily and dropped should it fail):
+    // the top speed alone would change the fall's shape
+    if (!kiln_rules_bridge::any_fall_speed() || !kiln_rules_bridge::fall_gravity_armed()) return;
     void* actor = slot(ev.frameBase, L.actor);
     if (!actor || kiln_rules_bridge::actor_gliding(actor)) return;  // a glider's sink is GlideSink's
     KilnRulesPlayer r;
@@ -205,7 +207,9 @@ uint32_t tick() {
     uint32_t failed = 0;
     if (place<GliderTap>(g_glider, g_subs.glider, kiln_rules_bridge::any_no_glider(), &hk_glider) < 0)
         failed |= KILN_RULES_HOOK_NO_GLIDER;
-    if (place<FallLimitTap>(g_fall, g_subs.fall, kiln_rules_bridge::any_fall_speed(), &hk_limit) < 0)
+    // FallLimit once its falling gravity is armed too (rules.cpp arms it when the rule set lands; never after it failed)
+    if (place<FallLimitTap>(g_fall, g_subs.fall,
+                            kiln_rules_bridge::any_fall_speed() && kiln_rules_bridge::fall_gravity_armed(), &hk_limit) < 0)
         failed |= KILN_RULES_HOOK_FALL_SPEED;
     return failed;
 }
