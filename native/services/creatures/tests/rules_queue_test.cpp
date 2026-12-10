@@ -275,6 +275,16 @@ int main() {
         uint8_t sel_ctx[16]{};
         assert(call_orig_select(sel_out, sel_ctx, 0) == sel_out);
         check(saw_bypass && !t_bypass_select, "call_orig_select scopes t_bypass_select via RAII BypassGuard");
+        // The old hook's original was the continuation below Kiln's link: a subscriber above Kiln's override (priority 0)
+        // saw the game's SelectAttack once, never Kiln's own re-asks; one below it sees them, as the game's own calls.
+        int above = 0, below = 0;
+        auto hi = gf::creatures::selectAttack::before(KilnOwner{77}, [&](gf::creatures::selectAttack::BeforeEvent&) { ++above; }, 10);
+        auto lo = gf::creatures::selectAttack::before(KilnOwner{77}, [&](gf::creatures::selectAttack::BeforeEvent&) { ++below; }, -10);
+        assert(hi && lo);
+        assert(call_orig_select(sel_out, sel_ctx, 0) == sel_out);
+        check(above == 0 && below == 1, "call_orig_select runs downstream of Kiln's override (subscribers above it see no re-ask)");
+        hi.reset();
+        lo.reset();
         sel_fake.reset();
     }
     if (retire_failures) {

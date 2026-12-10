@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Tests the production on_io_create_override from hooks.cpp (io_create.inc, cut out by run.sh) over the real
 // GameFunctionsCore: appending Kiln's container, restoring cfg->paths/cfg->count, I/O ring warning, and
-// unhooked fallback retry when the game's AsyncIoCreate refuses Kiln's container.
+// downstream fallback retry when the game's AsyncIoCreate refuses Kiln's container.
 #include <atomic>
 #include <cstdarg>
 #include <cstdint>
@@ -194,7 +194,9 @@ int main() {
               "io_create.kfc_no_port: logs I/O ring warning when container did not join IOCP");
     }
 
-    // 4. Fallback retry when AsyncIoCreate refuses Kiln's container: restores cfg, resets index, retries via call_unhooked.
+    // 4. Fallback retry when AsyncIoCreate refuses Kiln's container: restores cfg, resets index, retries downstream of
+    // Kiln's override (call_downstream below 0, as the old hook's continuation): a subscriber below Kiln's sees the retry,
+    // one above it does not.
     {
         g_logs.clear();
         game.orig_calls = game.cont_calls = game.reentries = 0;
@@ -203,12 +205,20 @@ int main() {
         ka::g_container_index = 0xFFFF;
         ka::IoPath p[1] = {{"enshrouded_000.dat", 18}};
         ka::IoCfg cfg{p, 1};
+        int above = 0, below = 0;
+        auto hi = gf::assets::asyncIoCreate::before(KilnOwner{2}, [&](gf::assets::asyncIoCreate::BeforeEvent&) { ++above; }, 10);
+        auto lo = gf::assets::asyncIoCreate::before(KilnOwner{2}, [&](gf::assets::asyncIoCreate::BeforeEvent&) { ++below; }, -10);
+        check(hi && lo, "io_create.fallback_retry: two other subscribers installed");
         void* q = invoke_live(reinterpret_cast<void*>(1), &cfg);
+        check(above == 1 && below == 2,
+              "io_create.fallback_retry: the retry runs downstream of Kiln's override (below: 2 calls, above: 1)");
+        hi.reset();
+        lo.reset();
         check(q == game.fallback_queue && game.orig_calls == 2 && game.cont_calls == 1 && game.reentries == 0 &&
                   cfg.paths == p && cfg.count == 1 && ka::g_container_index == 0xFFFF &&
                   game.seen_paths.size() == 2 && game.seen_paths[0].size() == 2 && game.seen_paths[1].size() == 1 &&
                   log_has('E', "refused Kiln's container"),
-              "io_create.fallback_retry: restores cfg, resets index, retries unhooked without re-entry, returns queue");
+              "io_create.fallback_retry: restores cfg, resets index, retries downstream without re-entry, returns queue");
         game.fail_with_kiln_container = false;
     }
 
@@ -228,7 +238,7 @@ int main() {
     }
 
     // 6. Non-OK status from call_original with stale non-null rax: ignores stale rax, restores cfg, resets index,
-    //    retries unhooked, and sets frame->rax cleanly (matching live entry_trampoline which returns frame->rax).
+    //    retries downstream, and sets frame->rax cleanly (matching live entry_trampoline which returns frame->rax).
     {
         g_logs.clear();
         game.orig_calls = game.cont_calls = game.reentries = 0;
@@ -248,7 +258,7 @@ int main() {
         check(q == game.fallback_queue && game.orig_calls == 2 && game.cont_calls == 1 && game.reentries == 0 &&
                   cfg.paths == p && cfg.count == 1 && ka::g_container_index == 0xFFFF &&
                   game.seen_paths.size() == 1 && game.seen_paths[0].size() == 1,
-              "io_create.orig_fault_retry: ignores stale rax, restores cfg, retries unhooked, returns fallback queue");
+              "io_create.orig_fault_retry: ignores stale rax, restores cfg, retries downstream, returns fallback queue");
     }
 
     // 7. Malformed null path entry passes through safely without UB.

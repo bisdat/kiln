@@ -94,8 +94,9 @@ bool login_failure(uintptr_t gs, uint32_t peer, uint8_t reason);
 // machine its kick message and ends the connection about a second later. False on fault or without the function.
 bool session_kick(uintptr_t gs, uint32_t machine);
 
-// Calls the game's machine login with a login message of `type`. False on fault.
-bool machine_login(uintptr_t gs, uint32_t peer, uint8_t type);
+// Calls the game's machine login with a login message of `type`, downstream of the subscribers at `below_priority` and
+// above (they saw this login already): only lower-priority subscribers and the game run. False on fault.
+bool machine_login(uintptr_t gs, uint32_t peer, uint8_t type, int32_t below_priority);
 
 // The template GUID and parent id of an entity of the ECS storage `storage`. False: no such entity, or a fault.
 bool entity_template(uintptr_t storage, uint32_t id, uint8_t guid[16], uint32_t* parent);

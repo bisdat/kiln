@@ -3917,7 +3917,8 @@ uintptr_t call_itemfind_orig(uint32_t id, uintptr_t reg) {
         Bypass() : prev(t_itemfind_bypass) { t_itemfind_bypass = true; }
         ~Bypass() { t_itemfind_bypass = prev; }
     } b;
-    const auto r = gf::content::itemRegistryFind::call(g_owner, id, reinterpret_cast<void*>(reg));
+    // Downstream of Kiln's own After (priority 0), as the old hook's original: subscribers above it never see Kiln's probes.
+    const auto r = gf::content::itemRegistryFind::call_downstream(g_owner, 0, id, reinterpret_cast<void*>(reg));
     return r.ok() ? reinterpret_cast<uintptr_t>(r.value) : 0u;
 }
 
@@ -4734,14 +4735,15 @@ uint32_t pool_language(const void* pool) {
     return lang;
 }
 
-// The game's lookup, guarded through kiln.gate.functions with bypass of Kiln's own before hook.
+// The game's lookup, guarded through kiln.gate.functions downstream of Kiln's own Before (priority 0), as the old
+// hook's original: only lower-priority subscribers and the game answer.
 bool call_lookup(void* pool, uint32_t id, LocaResult* r) {
     struct Bypass {
         bool prev;
         Bypass() : prev(t_loca_bypass) { t_loca_bypass = true; }
         ~Bypass() { t_loca_bypass = prev; }
     } b;
-    return gf::content::locaLookup::call(g_owner, r, pool, id).ok();
+    return gf::content::locaLookup::call_downstream(g_owner, 0, r, pool, id).ok();
 }
 
 // Boot (kiln_plugin_main, after nc_boot): the row, before any mod loads.

@@ -40,7 +40,7 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-r
   "$here/test_ioring_gate.cpp" -o "$out/test_ioring_gate"
 "$out/test_ioring_gate"
 
-# AsyncIoCreate override: appends Kiln's container, restores cfg->paths/count, and retries unhooked if refused.
+# AsyncIoCreate override: appends Kiln's container, restores cfg->paths/count, and retries downstream of it if refused.
 sed -n '/^struct IoPath {/,/^\/\/ IAT hooks:/p' "$here/../hooks.cpp" | sed '$d' > "$out/io_create.inc"
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined \
   -I"$here/../../../core/abi" -I"$here/../../../core/src" -I"$here/../../../third_party" -I"$out" \

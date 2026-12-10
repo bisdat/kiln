@@ -114,6 +114,10 @@ struct BoolGuard {
 };
 thread_local bool tl_bypass_machine_login = false;
 thread_local bool tl_bypass_enqueue = false;
+// Kiln's gate and withholding subscribe at these priorities. Their replays (the held Gameplay Ready, what a job kept
+// back) go downstream of them, as the old hooks' original did: subscribers above Kiln's already saw the call once.
+constexpr int32_t kGatePriority = 0;
+constexpr int32_t kWithholdPriority = 0;
 std::atomic<uint64_t> g_taken_client{0}, g_taken_server{0};  // frames Kiln read at the game's read (the game freed them before)
 
 constexpr uint32_t kDefaultMaxFrame = 8000;  // channel 12 carries up to 8192 bytes per message
@@ -584,7 +588,7 @@ void gate_pump(uintptr_t gs) {
             logf(KILN_LOG_INFO, "net: lab peer 0x%x passed the gate", peer);
         } else {
             BoolGuard bypass(tl_bypass_machine_login);
-            if (!subs().machine_login || !knet::machine_login(gs, peer, kLoginGameplayReady)) {
+            if (!subs().machine_login || !knet::machine_login(gs, peer, kLoginGameplayReady, kGatePriority)) {
                 logf(KILN_LOG_ERROR, "net: processing the held Gameplay Ready of peer 0x%x faulted", peer);
             }
         }
@@ -648,8 +652,9 @@ void resend_kept_back(uintptr_t storage, uintptr_t player, uint8_t slot) {
         if (!state || (flags & kStateInHeap) != 0 || keep(storage, slot, id)) continue;
         {
             BoolGuard bypass(tl_bypass_enqueue);
-            (void)gf::net::replicationEnqueue::call(g_owner, reinterpret_cast<void*>(storage), reinterpret_cast<void*>(player),
-                                                    reinterpret_cast<void*>(state), id, options);
+            (void)gf::net::replicationEnqueue::call_downstream(g_owner, kWithholdPriority, reinterpret_cast<void*>(storage),
+                                                              reinterpret_cast<void*>(player), reinterpret_cast<void*>(state),
+                                                              id, options);
         }
         g_hold_sent.fetch_add(1, std::memory_order_relaxed);
     }
@@ -2291,7 +2296,7 @@ void init_create_guard() {
 void init_vanilla_gate() {
     auto& s = subs();
     if (feat("net.gate") && gf::net::machineLogin::is_resolved()) {
-        s.machine_login = gf::net::machineLogin::before(g_owner, &on_machine_login_before, 0, 0, "net/MachineLogin");
+        s.machine_login = gf::net::machineLogin::before(g_owner, &on_machine_login_before, kGatePriority, 0, "net/MachineLogin");
         g_can_hold = static_cast<bool>(s.machine_login);
     }
     cst("world.storage", &g_world_storage);
@@ -2299,7 +2304,7 @@ void init_vanilla_gate() {
         cst("spawn/storage.entity_map_cap", &L.entity_map_cap) && cst("spawn/storage.entity_records", &L.entity_records) &&
         cst("spawn/record.parent", &L.rec_parent) && cst("spawn/record.template", &L.rec_template) && cst("spawn/record.id", &L.rec_id) &&
         cst("net/player.state_map", &L.player_state_map)) {
-        s.enqueue = gf::net::replicationEnqueue::before(g_owner, &on_enqueue_before, 0, 0, "net/ReplicationEnqueue");
+        s.enqueue = gf::net::replicationEnqueue::before(g_owner, &on_enqueue_before, kWithholdPriority, 0, "net/ReplicationEnqueue");
         g_can_withhold = static_cast<bool>(s.enqueue);
     }
     logf(g_can_hold && g_can_withhold ? KILN_LOG_INFO : KILN_LOG_WARN, "net: clients without Kiln: gate %s, withholding %s",

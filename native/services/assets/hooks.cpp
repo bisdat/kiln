@@ -476,7 +476,7 @@ void on_io_create_override(gf::assets::asyncIoCreate::OverrideEvent& ev) {
         // again without it so the game still starts.
         g_container_index = 0xFFFF;
         LOGE("assets: the async IO queue refused Kiln's container; content blobs are off");
-        const auto retry = gf::assets::asyncIoCreate::call_unhooked(g_self, ev.platform, ev.cfg);
+        const auto retry = gf::assets::asyncIoCreate::call_downstream(g_self, 0, ev.platform, ev.cfg);
         ev.set_result(retry.ok() ? retry.value : nullptr);
         return;
     }
@@ -722,14 +722,14 @@ uint32_t game_handle(uintptr_t S, const Key& k) {
     std::memcpy(key32, &k, sizeof k);
     uint32_t out = 0;
     BoolGuard bypass(tl_bypass_by_key);
-    if (!gf::assets::resourceByKey::call(g_self, &out, reinterpret_cast<void*>(S), key32).ok()) return 0;
+    if (!gf::assets::resourceByKey::call_downstream(g_self, 0, &out, reinterpret_cast<void*>(S), key32).ok()) return 0;
     return out;
 }
 
 bool game_data(uintptr_t S, uint32_t handle, DataSpan* out) {
     if (!g_res_on || !S || !handle) return false;
     BoolGuard bypass(tl_bypass_data);
-    if (!gf::assets::resourceData::call(g_self, out, reinterpret_cast<void*>(S), handle).ok()) return false;
+    if (!gf::assets::resourceData::call_downstream(g_self, 0, out, reinterpret_cast<void*>(S), handle).ok()) return false;
     return out->data != nullptr;
 }
 
@@ -737,7 +737,7 @@ bool game_type_list(uintptr_t S, uint32_t type, const uint8_t** keys, uint64_t* 
     if (!g_res_on || !S) return false;
     TypeList r{};
     BoolGuard bypass(tl_bypass_by_type);
-    if (!gf::assets::resourcesByType::call(g_self, &r, reinterpret_cast<void*>(S), type, nullptr).ok()) return false;
+    if (!gf::assets::resourcesByType::call_downstream(g_self, 0, &r, reinterpret_cast<void*>(S), type, nullptr).ok()) return false;
     *keys = r.keys;
     *count = r.keys ? r.count : 0;
     return r.error == 0;
@@ -753,7 +753,7 @@ bool game_key_of(uintptr_t S, uint32_t handle, Key* out) {
     if (!g_res_on || !S || !handle) return false;
     KeyOfResult r{};
     BoolGuard bypass(tl_bypass_key_of);
-    if (!gf::assets::resourceKeyOf::call(g_self, &r, reinterpret_cast<void*>(S), handle).ok()) return false;
+    if (!gf::assets::resourceKeyOf::call_downstream(g_self, 0, &r, reinterpret_cast<void*>(S), handle).ok()) return false;
     if (r.error) return false;
     std::memcpy(out, r.key, sizeof(Key));
     return true;
@@ -770,7 +770,7 @@ bool game_blob_find(const HashK& h, GameBlob* out, bool lazy) {
         uintptr_t reader = 0;
         if (S && g_kfc_reader > 0 && rd(S + static_cast<uintptr_t>(g_kfc_reader), &reader, sizeof reader) && reader) {
             BoolGuard bypass(tl_bypass_cmap);
-            const auto res = gf::assets::kfcContentMap::call(g_self, reinterpret_cast<void*>(reader));
+            const auto res = gf::assets::kfcContentMap::call_downstream(g_self, 0, reinterpret_cast<void*>(reader));
             m = res.ok() ? res.value : nullptr;
             note_game_map(m, 0);
             m = g_game_map.load();
