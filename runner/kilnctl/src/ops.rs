@@ -221,7 +221,7 @@ pub fn deploy_bundle(inst: &Instance, bundle: &Path, samples: bool) -> Result<()
             .map_err(|e| anyhow::anyhow!(e.message))?;
         crate::bundle::print_receipt(&r, &g.path);
     } else {
-        crate::bundle::install_into(&g, bundle, None, false)?;
+        crate::bundle::install_into(&g, bundle, None, Vec::new(), false)?;
     }
     // the bundle's kiln.json is installed only when missing; the instance's policy goes in either way (in place)
     let kiln_json = kiln::kiln_dir(inst).join("kiln.json");

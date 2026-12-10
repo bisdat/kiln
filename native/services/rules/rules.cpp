@@ -1882,8 +1882,8 @@ bool pay_installed() { return static_cast<bool>(g_subs.pay_before) && static_cas
 
 bool install_pay() {
     if (pay_installed()) return true;
-    g_subs.pay_after = gf::rules::inventoryPay::after(g_owner, &hk_pay_after, 0, 0, "rules/InventoryPay");
-    if (g_subs.pay_after) g_subs.pay_before = gf::rules::inventoryPay::before(g_owner, &hk_pay_before, 0, 0, "rules/InventoryPay");
+    g_subs.pay_after = gf::rules::inventoryPay::after<&hk_pay_after>(g_owner, 0, 0, "rules/InventoryPay");
+    if (g_subs.pay_after) g_subs.pay_before = gf::rules::inventoryPay::before<&hk_pay_before>(g_owner, 0, 0, "rules/InventoryPay");
     if (!pay_installed()) {
         g_subs.pay_before.reset();
         g_subs.pay_after.reset();
@@ -1897,13 +1897,13 @@ bool install_pay() {
 // constants as found on 26430625, so a game update turns it off instead of hooking the wrong place.
 void install_client_guards() {
     if (feat("rules.healthbar_guard") && RayTap::is_resolved() && cst("rules/client.hb.player_z", &L.hb_player_z)) {
-        g_subs.ray = RayTap::observe(g_owner, &hk_ray, 0, 0, "rules/client.HealthbarRay");
+        g_subs.ray = RayTap::observe<&hk_ray>(g_owner, 0, 0, "rules/client.HealthbarRay");
         if (g_subs.ray) g_client_guards |= kGuardRays;
         else LOGE("client guard: hooking the health bars' line of sight failed");
     }
     if (feat("rules.camera_check") && CamTap::is_resolved() && cst("rules/client.cam.obj", &L.cam_obj) &&
         cst("rules/client.cpi.camera", &L.cpi_camera) && cst("rules/client.cam.pivot", &L.cam_pivot)) {
-        g_subs.cam = CamTap::observe(g_owner, &hk_cam, 0, 0, "rules/client.CameraInput");
+        g_subs.cam = CamTap::observe<&hk_cam>(g_owner, 0, 0, "rules/client.CameraInput");
         if (g_subs.cam) g_client_guards |= kGuardCamera;
         else LOGE("client guard: hooking the camera check failed");
     }
@@ -1921,7 +1921,7 @@ void sync_rule_hooks() {
     // 1. flight gate
     const bool want_fly = (g_capable_rules & kCapFly) && (mask & kRuleFly);
     if (want_fly && !g_subs.fly) {
-        g_subs.fly = FlyTap::modify(g_owner, &hk_fly, 0, 0, "rules/FlyGate");
+        g_subs.fly = FlyTap::modify<&hk_fly>(g_owner, 0, 0, "rules/FlyGate");
         if (!g_subs.fly) {
             LOGE("hooking the fly-mode gate failed");
             g_capable_rules &= ~kCapFly;
@@ -1934,7 +1934,7 @@ void sync_rule_hooks() {
     // 2. building zone
     const bool want_zone = (g_capable_rules & kCapZone) && (mask & kRuleZone);
     if (want_zone && !g_subs.zone) {
-        g_subs.zone = ZoneTap::modify(g_owner, &hk_zone, 0, 0, "rules/ZoneFlag");
+        g_subs.zone = ZoneTap::modify<&hk_zone>(g_owner, 0, 0, "rules/ZoneFlag");
         if (!g_subs.zone) {
             LOGE("hooking the building-zone test failed");
             g_capable_rules &= ~kCapZone;
@@ -1948,9 +1948,9 @@ void sync_rule_hooks() {
     const bool want_costs = (g_capable_rules & kCapCosts) && (mask & kRuleCosts);
     if (want_costs && !g_subs.apply_before) {
         g_apply_arm_epoch.fetch_add(1, std::memory_order_release);
-        g_subs.apply_after = gf::rules::applyMaterials::after(g_owner, &hk_apply_after, 0, 0, "rules/ApplyMaterials");
+        g_subs.apply_after = gf::rules::applyMaterials::after<&hk_apply_after>(g_owner, 0, 0, "rules/ApplyMaterials");
         if (g_subs.apply_after)
-            g_subs.apply_before = gf::rules::applyMaterials::before(g_owner, &hk_apply_before, 0, 0, "rules/ApplyMaterials");
+            g_subs.apply_before = gf::rules::applyMaterials::before<&hk_apply_before>(g_owner, 0, 0, "rules/ApplyMaterials");
         if (!g_subs.apply_before || !g_subs.apply_after) {
             g_subs.apply_before.reset();
             g_subs.apply_after.reset();
@@ -1967,12 +1967,12 @@ void sync_rule_hooks() {
     const bool want_dig = (g_capable_rules & kCapDig) && (mask & kRuleDig);
     if (want_dig && !g_subs.terraform_before) {
         g_digger_arm_epoch.fetch_add(1, std::memory_order_release);
-        g_subs.damage_after = gf::rules::terrainDamage::after(g_owner, &hk_damage_after, 0, 0, "rules/TerrainDamage");
+        g_subs.damage_after = gf::rules::terrainDamage::after<&hk_damage_after>(g_owner, 0, 0, "rules/TerrainDamage");
         if (g_subs.damage_after)
-            g_subs.terraform_after = gf::gameplay::terraformImpact::after(g_owner, &hk_terraform_after, kTerraformPriority, 0,
+            g_subs.terraform_after = gf::gameplay::terraformImpact::after<&hk_terraform_after>(g_owner, kTerraformPriority, 0,
                                                                           "gameplay/TerraformImpact");
         if (g_subs.terraform_after)
-            g_subs.terraform_before = gf::gameplay::terraformImpact::before(g_owner, &hk_terraform_before, kTerraformPriority, 0,
+            g_subs.terraform_before = gf::gameplay::terraformImpact::before<&hk_terraform_before>(g_owner, kTerraformPriority, 0,
                                                                             "gameplay/TerraformImpact");
         if (!g_subs.damage_after || !g_subs.terraform_before || !g_subs.terraform_after) {
             g_subs.terraform_before.reset();
@@ -1991,7 +1991,7 @@ void sync_rule_hooks() {
     // 5. Shroud timer
     const bool want_shroud = (g_capable_rules & kCapShroud) && (mask & kRuleShroud);
     if (want_shroud && !g_subs.shroud) {
-        g_subs.shroud = ShroudTap::modify(g_owner, &hk_shroud, 0, 0, "rules/ShroudDrain");
+        g_subs.shroud = ShroudTap::modify<&hk_shroud>(g_owner, 0, 0, "rules/ShroudDrain");
         if (!g_subs.shroud) {
             LOGE("hooking the Shroud timer failed");
             g_capable_rules &= ~kCapShroud;
@@ -2012,7 +2012,7 @@ void sync_rule_hooks() {
     };
     const bool want_grav = (g_capable_rules & kCapGlide) && (mask & (kRuleGlideSink | kRuleFallSpeed));
     if (want_grav && !g_subs.grav) {
-        g_subs.grav = GlideGravTap::modify(g_owner, &hk_grav, 0, 0, "rules/GlideGravity");
+        g_subs.grav = GlideGravTap::modify<&hk_grav>(g_owner, 0, 0, "rules/GlideGravity");
         if (!g_subs.grav) {
             LOGE("hooking the glider gravity failed: gliding stays the game's");
             drop_glide();
@@ -2022,7 +2022,7 @@ void sync_rule_hooks() {
     }
     const bool want_stam = (g_capable_rules & kCapGlide) && (mask & kRuleGlideStam);
     if (want_stam && !g_subs.stam) {
-        g_subs.stam = GlideStamTap::modify(g_owner, &hk_stam, 0, 0, "rules/GlideStamina");
+        g_subs.stam = GlideStamTap::modify<&hk_stam>(g_owner, 0, 0, "rules/GlideStamina");
         if (!g_subs.stam) {
             LOGE("hooking the glider stamina failed: gliding stays the game's");
             drop_glide();
@@ -2033,9 +2033,9 @@ void sync_rule_hooks() {
     const bool want_glide = (g_capable_rules & kCapGlide) && (mask & kRuleGlideStep);
     if (want_glide && !g_subs.glide_before) {
         g_glide_arm_epoch.fetch_add(1, std::memory_order_release);
-        g_subs.glide_after = gf::rules::glideStep::after(g_owner, &hk_glide_after, 0, 0, "rules/GlideStep");
+        g_subs.glide_after = gf::rules::glideStep::after<&hk_glide_after>(g_owner, 0, 0, "rules/GlideStep");
         if (g_subs.glide_after)
-            g_subs.glide_before = gf::rules::glideStep::before(g_owner, &hk_glide_before, 0, 0, "rules/GlideStep");
+            g_subs.glide_before = gf::rules::glideStep::before<&hk_glide_before>(g_owner, 0, 0, "rules/GlideStep");
         if (!g_subs.glide_before || !g_subs.glide_after) {
             LOGE("hooking the glider step failed: gliding stays the game's");
             drop_glide();

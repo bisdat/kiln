@@ -336,9 +336,9 @@ void apply() {
     const bool want_store = n || counting || track_client_active(), want_decode = n != 0;  // + kiln.repl.net's receive tracks
     auto& subs = client_subs();
     if (want_store && !g_hooked) {
-        subs.store_after = gf::repl::clientStore::after(g_owner, &on_store_after, 0, 0, "repl/client ClientStore after");
+        subs.store_after = gf::repl::clientStore::after<&on_store_after>(g_owner, 0, 0, "repl/client ClientStore after");
         subs.store_before = subs.store_after.ok()
-                                ? gf::repl::clientStore::before(g_owner, &on_store_before, 0, 0, "repl/client ClientStore")
+                                ? gf::repl::clientStore::before<&on_store_before>(g_owner, 0, 0, "repl/client ClientStore")
                                 : gf::Subscription{};
         g_hooked = subs.store_before.ok() && subs.store_after.ok();
         if (g_hooked) {
@@ -357,7 +357,7 @@ void apply() {
         logf(KILN_LOG_INFO, "repl: receive hook removed (no receive watch, no counters)");
     }
     if (want_decode && g_hooked && !g_decode_hooked) {
-        subs.decode = gf::repl::decode::after(g_owner, &on_decode_after, 0, 0, "repl/client Decode");
+        subs.decode = gf::repl::decode::after<&on_decode_after>(g_owner, 0, 0, "repl/client Decode");
         g_decode_hooked = subs.decode.ok();
         if (g_decode_hooked) logf(KILN_LOG_INFO, "repl: receive hook installed (decode) for the receive watches");
         else logf(KILN_LOG_WARN, "repl: receive hook not installed (rc %d)", static_cast<int>(subs.decode.status()));

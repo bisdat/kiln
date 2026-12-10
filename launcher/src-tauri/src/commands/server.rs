@@ -171,7 +171,7 @@ pub async fn server_deploy(app: AppHandle, server_id: String, version: String) -
             .find(|b| b.version == version)
             .ok_or_else(|| Error::not_found(format!("No runtime bundle {version}: import it on the Runtime page.")))?;
         let game = kiln_manage::game::inspect(inst.local_dir()?)?;
-        let opts = kiln_manage::install::InstallOptions { components: None, switch_from_shroudforge: false, installer: Some(format!("kiln-launcher {}", env!("CARGO_PKG_VERSION"))) };
+        let opts = kiln_manage::install::InstallOptions { installer: Some(format!("kiln-launcher {}", env!("CARGO_PKG_VERSION"))), ..Default::default() };
         let (receipt, report) = kiln_manage::install::install_report(&d, &game, &bundle.file, &opts, p)?;
         // (0.2.0-dev.32.17) as runtime_install: "done" only when the folder says so afterwards (its receipt and every
         // file of it); a player's server said "done" over a folder that then started without Kiln (lane win-deploy)

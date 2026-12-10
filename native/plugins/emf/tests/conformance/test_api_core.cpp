@@ -106,13 +106,16 @@
 #include <cstdarg>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "emf/emf.hpp"
 #include "emf_internal.h"
 #include "game_functions/content.g.h"
 #include "game_functions/world.g.h"
+#include "services/game_functions_core.h"
 #include "fork_child.h"
 
 // what conformance/host_pe/windows.h and safetyhook.hpp read (this binary has no exe image of its own)
@@ -295,7 +298,6 @@ const void* KILN_CALL k_service(KilnStr name, uint32_t) {
 KilnResult KILN_CALL k_build_info(KilnBuildInfo*) { return KILN_ERR_UNAVAILABLE; }
 
 KilnApi g_kapi{};
-KilnGateFunctionsApi g_gf_api{};
 
 // the game's reflection record of a keen type: its size at the "settings/type.size" offset
 alignas(16) uint8_t g_type_record[0x100];
@@ -303,49 +305,70 @@ uintptr_t type_by_hash(uint32_t hash) { return hash == kHashTemplate ? reinterpr
 uint8_t g_tpl_data[32] = {9};
 void* fake_get_template(uintptr_t, uint32_t hash, uint32_t entity) { return hash == kHashTemplate && entity == 42 ? g_tpl_data : nullptr; }
 
-uint32_t KILN_CALL f_gf_state(uint32_t id) {
-    namespace gf = kiln::gate::functions;
-    const char* sym = nullptr;
-    if (id == gf::world::getComponent::kStableId) sym = "GetComponent";
-    else if (id == gf::world::getTemplateComponent::kStableId) sym = "GetTemplateComponent";
-    else if (id == gf::content::typeByHash::kStableId) sym = "settings/TypeByHash";
-    return (sym && g_symbols.count(sym)) ? KILN_GF_STATE_RESOLVED : KILN_GF_STATE_UNRESOLVED;
-}
-KilnResult KILN_CALL f_gf_call(KilnOwner, uint32_t id, KilnCallFrame* f) {
-    namespace gf = kiln::gate::functions;
-    if (f_gf_state(id) != KILN_GF_STATE_RESOLVED) return KILN_ERR_UNAVAILABLE;
-    if (id == gf::world::getComponent::kStableId) {
-        auto* out = reinterpret_cast<Slice*>(static_cast<uintptr_t>(f->gpr[0]));
-        fake_get_component(out, static_cast<uintptr_t>(f->gpr[1]),
-                           static_cast<uint32_t>(f->gpr[2]), static_cast<uint32_t>(f->gpr[3]));
-        f->rax = f->gpr[0];
-        return KILN_OK;
-    }
-    if (id == gf::world::getTemplateComponent::kStableId) {
-        void* r = fake_get_template(static_cast<uintptr_t>(f->gpr[0]),
-                                    static_cast<uint32_t>(f->gpr[1]), static_cast<uint32_t>(f->gpr[2]));
-        f->rax = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(r));
-        return KILN_OK;
-    }
-    if (id == gf::content::typeByHash::kStableId) {
-        f->rax = static_cast<uint64_t>(type_by_hash(static_cast<uint32_t>(f->gpr[0])));
-        return KILN_OK;
-    }
-    return KILN_ERR_UNAVAILABLE;
-}
-
 bool logged(const std::string& needle) {
     for (const auto& l : g_lines)
         if (l.find(needle) != std::string::npos) return true;
     return false;
 }
 
+// kiln.gate.functions: api_core.cpp calls world.getComponent, world.getTemplateComponent and content.typeByHash through
+// the generated gf:: calls. The real multiplexer core over a fake env that resolves the names g_symbols holds; a case
+// that puts a function there calls resolved() (what Kiln does after its sigdb is read: refresh_resolution), and each
+// call's fake runs the function the case put under that name. Each case runs in its own child.
+template <typename F>
+F sym_fn(const char* name) {
+    const auto it = g_symbols.find(name);
+    return it == g_symbols.end() ? nullptr : reinterpret_cast<F>(it->second);
+}
+std::unique_ptr<kiln::gate::GameFunctionsCore> g_gf_core;
+void bind_game_functions() {
+    auto& core = g_gf_core;
+    if (!core) {
+        kiln::gate::GameFunctionsEnv env{};
+        env.side = KILN_SIDE_SERVER;
+        env.resolve_symbol = [](void*, std::string_view sym, uintptr_t* out) -> bool {
+            const auto it = g_symbols.find(std::string(sym));
+            if (it == g_symbols.end()) return false;
+            *out = it->second;
+            return true;
+        };
+        env.feature_on = [](void*, std::string_view) -> bool { return true; };
+        env.on_thread = [](void*, uint32_t) -> bool { return true; };
+        env.owner_alive = [](void*, KilnOwner) -> bool { return true; };
+        core = std::make_unique<kiln::gate::GameFunctionsCore>(env);
+    }
+    kiln::gate::functions::bind(core->table());
+}
+std::vector<kiln::gate::functions::ScopedFake> fake_game_functions() {
+    namespace gf = kiln::gate::functions;
+    std::vector<gf::ScopedFake> v;
+    v.push_back(gf::world::getComponent::set_fake([](void* out, void* w, uint32_t hash, uint32_t entity) -> void* {
+        auto* f = sym_fn<void (*)(Slice*, uintptr_t, uint32_t, uint32_t)>("GetComponent");
+        if (f) f(static_cast<Slice*>(out), reinterpret_cast<uintptr_t>(w), hash, entity);
+        return out;
+    }));
+    v.push_back(gf::world::getTemplateComponent::set_fake([](void* w, uint32_t hash, uint32_t entity) -> void* {
+        auto* f = sym_fn<void* (*)(uintptr_t, uint32_t, uint32_t)>("GetTemplateComponent");
+        return f ? f(reinterpret_cast<uintptr_t>(w), hash, entity) : nullptr;
+    }));
+    v.push_back(gf::content::typeByHash::set_fake([](uint32_t hash) -> void* {
+        auto* f = sym_fn<uintptr_t (*)(uint32_t)>("content/TypeByHash");
+        return f ? reinterpret_cast<void*>(f(hash)) : nullptr;
+    }));
+    return v;
+}
+
 struct Fixture {
     EmfApi table{};
+    std::vector<kiln::gate::functions::ScopedFake> fakes;  // the fake game functions, removed with the fixture
+    static void resolved() { g_gf_core->refresh_resolution(); }  // after a case put game functions in g_symbols
     Fixture() {
         g_lines.clear();
         g_layout = {};
         g_symbols.clear();
+        bind_game_functions();
+        fakes = fake_game_functions();
+        for (const auto& fk : fakes) REQUIRE(fk.ok());
         g_singletons.clear();
         g_has_server = true;
         g_has_client = false;
@@ -378,11 +401,6 @@ struct Fixture {
         g_kapi.service = &k_service;
         g_kapi.build_info = &k_build_info;
         g_api = &g_kapi;
-        g_gf_api = {};
-        g_gf_api.header = {sizeof g_gf_api, KILN_GATE_FUNCTIONS_VERSION};
-        g_gf_api.state = &f_gf_state;
-        g_gf_api.call = &f_gf_call;
-        kiln::gate::functions::bind(&g_gf_api);
         mod.id = "emf_tests";
         mod.owner = 42;
         sample_mod.id = "sample";
@@ -392,10 +410,7 @@ struct Fixture {
         fill_core(&table);
         fill_hooks(&table);
     }
-    ~Fixture() {
-        kiln::gate::functions::bind(nullptr);
-        g_api = nullptr;
-    }
+    ~Fixture() { g_api = nullptr; }
     // a world's storage as the constants say: kind, tick, tick period
     static void plant_clock(uint8_t* world, uint8_t kind, uint32_t tick, int64_t period) {
         put<uint8_t>(world, g_layout.storage + g_layout.kind, kind);
@@ -473,6 +488,7 @@ TEST_CASE("api: local_player reads LocalPlayerData+4 from the client world; get_
         Fixture f;
         g_has_client = true;
         g_symbols["GetComponent"] = reinterpret_cast<uintptr_t>(&fake_get_component);
+        Fixture::resolved();
         Fixture::plant_clock(g_client, 2, 1, 1);
         static uint8_t lpd[8] = {0, 0, 0, 0, 42, 0, 0, 0};
         g_singletons["LocalPlayerData"] = lpd;
@@ -624,6 +640,7 @@ TEST_CASE("api v7: get_template_component forwards to the game's function; null 
     in_child("get_template_component resolved", [](ChildChecks& ck) {
         Fixture f;
         g_symbols["GetTemplateComponent"] = reinterpret_cast<uintptr_t>(&fake_get_template);
+        Fixture::resolved();
         const EmfApi* api = &f.table;
         CK(api->get_template_component(ws(), kHashTemplate, 42, nullptr) == g_tpl_data);
         CK(api->get_template_component(ws(), kHashTemplate, 43, nullptr) == nullptr);
@@ -635,6 +652,7 @@ TEST_CASE("api v7: get_template_component reports the game's own size for the co
     in_child("template size", [](ChildChecks& ck) {
         Fixture f;
         g_symbols["GetTemplateComponent"] = reinterpret_cast<uintptr_t>(&fake_get_template);
+        Fixture::resolved();
         const EmfApi* api = &f.table;
         uint64_t size = 99;
         // no reflection (the type lookup is not resolved): the size is unknown
@@ -645,7 +663,8 @@ TEST_CASE("api v7: get_template_component reports the game's own size for the co
         Fixture f;
         g_symbols["GetTemplateComponent"] = reinterpret_cast<uintptr_t>(&fake_get_template);
         static auto tbh = +[](uint32_t hash) { return type_by_hash(hash); };
-        g_symbols["settings/TypeByHash"] = reinterpret_cast<uintptr_t>(tbh);
+        g_symbols["content/TypeByHash"] = reinterpret_cast<uintptr_t>(tbh);
+        Fixture::resolved();
         const uint32_t reflected = 456;
         std::memcpy(g_type_record + g_layout.type_size, &reflected, 4);
         const EmfApi* api = &f.table;

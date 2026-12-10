@@ -695,13 +695,13 @@ bool game_install() {
     }
     gf::Subscription main_before, sys_before, sys_after, craft_before, craft_after;
     if (L.main_menu) {
-        main_before = gf::ui::mainMenuEntry::before(gf_api, g_owner, &on_main_entry_before, 0, 0, "ui/MainMenuEntry");
+        main_before = gf::ui::mainMenuEntry::before<&on_main_entry_before>(gf_api, g_owner, 0, 0, "ui/MainMenuEntry");
         L.main_menu = static_cast<bool>(main_before);
     }
     if (L.system_menu) {
-        sys_after = gf::ui::systemMenuEntry::after(gf_api, g_owner, &on_sys_entry_after, 0, 0, "ui/SystemMenuEntry");
+        sys_after = gf::ui::systemMenuEntry::after<&on_sys_entry_after>(gf_api, g_owner, 0, 0, "ui/SystemMenuEntry");
         if (sys_after)
-            sys_before = gf::ui::systemMenuEntry::before(gf_api, g_owner, &on_sys_entry_before, 0, 0, "ui/SystemMenuEntry");
+            sys_before = gf::ui::systemMenuEntry::before<&on_sys_entry_before>(gf_api, g_owner, 0, 0, "ui/SystemMenuEntry");
         if (!sys_after || !sys_before) {
             sys_before.reset();
             sys_after.reset();
@@ -709,9 +709,9 @@ bool game_install() {
         }
     }
     if (L.crafting) {
-        craft_after = gf::ui::craftingMenu::after(gf_api, g_owner, &on_craft_after, 0, 0, "ui/CraftingMenu");
+        craft_after = gf::ui::craftingMenu::after<&on_craft_after>(gf_api, g_owner, 0, 0, "ui/CraftingMenu");
         if (craft_after)
-            craft_before = gf::ui::craftingMenu::before(gf_api, g_owner, &on_craft_before, 0, 0, "ui/CraftingMenu");
+            craft_before = gf::ui::craftingMenu::before<&on_craft_before>(gf_api, g_owner, 0, 0, "ui/CraftingMenu");
         if (!craft_after || !craft_before) {
             craft_before.reset();
             craft_after.reset();

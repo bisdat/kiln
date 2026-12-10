@@ -1182,16 +1182,16 @@ void upscale_start(const gfx::Settings& s, uint32_t aside, const std::string& as
         set_detail(std::string("hooking ") + sym_name + " failed");
         g_backend.reset();
     };
-    exec_sub = gf::render::cmdExecute::before(gf_api, g_owner, &on_exec_before, /*priority=*/0, 0, "upscale/client.CmdExecute");
+    exec_sub = gf::render::cmdExecute::before<&on_exec_before>(gf_api, g_owner, /*priority=*/0, 0, "upscale/client.CmdExecute");
     if (!exec_sub) return fail_hook("upscale/client.CmdExecute", exec_sub.status());
-    create_sub = gf::render::fsr3Create::after(gf_api, g_owner, &on_create_after, /*priority=*/0, 0, "upscale/client.Fsr3Create");
+    create_sub = gf::render::fsr3Create::after<&on_create_after>(gf_api, g_owner, /*priority=*/0, 0, "upscale/client.Fsr3Create");
     if (!create_sub) return fail_hook("upscale/client.Fsr3Create", create_sub.status());
-    fsr_sub = gf::render::fsr3Dispatch::override_fn(gf_api, g_owner, &on_fsr_override, /*priority=*/0, 0, "upscale/client.Fsr3Dispatch");
+    fsr_sub = gf::render::fsr3Dispatch::override_fn<&on_fsr_override>(gf_api, g_owner, /*priority=*/0, 0, "upscale/client.Fsr3Dispatch");
     if (!fsr_sub) return fail_hook("upscale/client.Fsr3Dispatch", fsr_sub.status());
     // Subscribe PassRecord after before before so an in-flight call never runs before without after.
-    rec_after = gf::render::passRecord::after(gf_api, g_owner, &on_record_after, /*priority=*/10, 0, "upscale/client.PassRecord");
+    rec_after = gf::render::passRecord::after<&on_record_after>(gf_api, g_owner, /*priority=*/10, 0, "upscale/client.PassRecord");
     if (!rec_after) return fail_hook("upscale/client.PassRecord", rec_after.status());
-    rec_before = gf::render::passRecord::before(gf_api, g_owner, &on_record_before, /*priority=*/10, 0, "upscale/client.PassRecord");
+    rec_before = gf::render::passRecord::before<&on_record_before>(gf_api, g_owner, /*priority=*/10, 0, "upscale/client.PassRecord");
     if (!rec_before) return fail_hook("upscale/client.PassRecord", rec_before.status());
     auto& subs = upscale_subs();
     subs.exec = std::move(exec_sub);

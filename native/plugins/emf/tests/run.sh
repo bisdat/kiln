@@ -98,7 +98,7 @@ conf test_api_windows "$here/../src/api_windows.cpp" "$here/../src/v26_model.cpp
 conf test_api_world_settings "$here/../src/api_game.cpp" "$here/../src/v26_model.cpp" "$out/conformance_util_text.o"
 # the v27 mod message cases: api_net.cpp and EMF's own net/ service through fill_net() over a fake kiln.client, kiln.chat and
 # kiln.hooks (loopback; the client link's test build, as net_test)
-conf test_api_net -DKEMF_NET_CLIENT_TEST "$here/../src/api_net.cpp" "$here/../src/api_net_client.cpp" "$here/../src/net/net_service.cpp"     "$here/../src/net/net_link.cpp" "$here/../src/net/net_line.cpp" "$here/../src/net/net_peers.cpp" "$out/conformance_util_text.o"
+conf test_api_net -DKEMF_NET_CLIENT_TEST -I"$here/../../../core/src" -I"$here/../../../third_party" "$here/../../../core/src/services/game_functions_core.cpp" "$here/../src/api_net.cpp" "$here/../src/api_net_client.cpp" "$here/../src/net/net_service.cpp"     "$here/../src/net/net_link.cpp" "$here/../src/net/net_line.cpp" "$here/../src/net/net_peers.cpp" "$out/conformance_util_text.o"
 # the v14 pattern, hook and game_build cases: api_hooks.cpp and api_core.cpp (game_build) through fill_hooks() / fill_core() over a
 # PE file under a temporary folder and a fake kiln.hooks. The Win32 calls they make about the exe and safetyhook are host
 # stand-ins (conformance/host_pe, found before tests/host), so this binary has its own include order and is not made by conf()
@@ -109,11 +109,11 @@ g++ "${conf_flags[@]}" -D__fastcall= -I"$here/conformance/host_pe" "${conf_inc[@
 # kiln.content), spawn, destroy and saves (api_spawn.cpp and api_game.cpp), the commands, wheel, notes and HUD (commands.cpp,
 # api_wheel.cpp and api_game.cpp over a fake kiln.ui); the worlds, components, ticks and signatures (api_core.cpp and
 # api_hooks.cpp) have their own g++ line like test_api_patterns: the Win32 stand-ins of conformance/host_pe come first
-conf test_api_core_events "$here/../src/api_events.cpp" "$out/conformance_util_text.o"
+conf test_api_core_events -I"$here/../../../core/src" -I"$here/../../../third_party" "$here/../../../core/src/services/game_functions_core.cpp" "$here/../src/api_events.cpp" "$out/conformance_util_text.o"
 conf test_api_core_items "$here/../src/api_game.cpp" "$here/../src/api_text.cpp" "$here/../src/v26_model.cpp" "$out/conformance_util_text.o"
 conf test_api_core_spawn "$here/../src/api_game.cpp" "$here/../src/api_spawn.cpp" "$here/../src/v26_model.cpp" "$out/conformance_util_text.o"
 conf test_api_core_ui "$here/../src/api_game.cpp" "$here/../src/api_wheel.cpp" "$here/../src/commands.cpp" "$here/../src/v26_model.cpp" "$out/conformance_util_text.o"
-g++ "${conf_flags[@]}" -D__fastcall= -I"$here/conformance/host_pe" "${conf_inc[@]}" -I"$here/../../../third_party"     "$here/conformance/test_api_core.cpp" "$here/../src/api_hooks.cpp" "$here/../src/api_core.cpp" "$out/conformance_util_text.o"     "$out/conformance_doctest_main.o" -Wl,--gc-sections -o "$out/conformance_test_api_core"
+g++ "${conf_flags[@]}" -D__fastcall= -I"$here/conformance/host_pe" "${conf_inc[@]}" -I"$here/../../../third_party"     -I"$here/../../../core/src" "$here/conformance/test_api_core.cpp" "$here/../src/api_hooks.cpp" "$here/../src/api_core.cpp" "$here/../../../core/src/services/game_functions_core.cpp" "$out/conformance_util_text.o"     "$out/conformance_doctest_main.o" -Wl,--gc-sections -o "$out/conformance_test_api_core"
 "$out/conformance_test_api_core"
 # on_chat's waiting lines through the production commands.cpp: the overflow warning is logged once per burst.
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -pthread \

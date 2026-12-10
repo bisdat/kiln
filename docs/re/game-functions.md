@@ -6,7 +6,7 @@ Internal: the game's symbols, registers and types behind every entry, for Kiln's
 
 Canonical registry of game functions and mid-function taps exposed through kiln.gate.functions. Every cataloged function carries its sigdb symbol, process side, thread expectation, stability tier, allowed entry modes, Win64 parameter signature, and declared mid-function register taps.
 
-- Version: 0.1.8, experimental (KILNX035)
+- Version: 0.1.9, experimental (KILNX035)
 - C ABI service: `kiln.gate.functions` (`native/core/abi/services/kiln_gate_functions.h`)
 - C++20 typed bindings: per-area headers `native/core/abi/game_functions/<area>.g.h` or umbrella `native/core/abi/game_functions.g.h` (`namespace kiln::gate::functions`)
 
@@ -99,7 +99,7 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `ui.subLayerPush` | UI Sub-Layer Push | client | clientMain | internal | call | `map.layers` | `ui/SubLayerPush` | - |
 | `ui.subLayerPop` | UI Sub-Layer Pop | client | clientMain | internal | call | `map.layers` | `ui/SubLayerPop` | - |
 | `ui.drawImageSubUv` | UI Draw Image Sub-UV | client | clientMain | internal | call | `map.layers` | `ui/DrawImageSubUv` | - |
-| `rules.fogDiscover` | Map Fog Discover | client | jobWorker | service | call, observe, before, after | `-` | `rules/client.FogDiscover` | - |
+| `rules.fogDiscover` | Map Fog Discover | client | jobWorker | service | call, observe, before, after, cancel | `-` | `rules/client.FogDiscover` | - |
 | `ui.mapRebuildMarkers` | Map Rebuild Markers | client | clientMain | internal | before | `map.markers.refresh` | `ui/MapRebuildMarkers` | - |
 | `ui.chestWindow` | Chest Window Draw | client | clientMain | internal | before, after | `ui.chest.buttons` | `ui/ChestWindow` | factoryCollectSlots, storageCollectSlots |
 | `ui.chestFooter` | Chest Footer Draw | client | clientMain | internal | before, after | `ui.chest.buttons` | `ui/ChestFooter` | - |
