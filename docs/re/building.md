@@ -767,11 +767,11 @@ the sites below are 27234833's, the instructions and displacements are byte-iden
 The other four `AppearancePrefix` callers (`0x463860`, `0x84ef05`, `0xbfbf8f`, `0xc198e5`) fill their own buffers for
 other previews (their destination is not `G38UiPlayData`). None of them calls `ResolveEquipmentVisuals` first: each
 zeroes its own 24-entry array on its stack and fills it from item ids, so no array of theirs can hold a Kiln dye copy and
-the detour's pointer test (below) leaves them alone. `ResolveEquipmentVisuals` has three callers (`0x38d383`, `0x38db99`
+the AFTER's pointer test (below) leaves them alone. `ResolveEquipmentVisuals` has three callers (`0x38d383`, `0x38db99`
 = the producer above, `0x38e619`), all with the array on their own stack; only the producer passes it to
 `AppearancePrefix`, with no call in between.
 
-Two more facts the detour relies on (27234833 sites):
+Two more facts the AFTER relies on (27234833 sites):
 - `AppearancePrefix` first resets all 24 records to one empty record (its call at +0x7c copies a stack template with a
   zero GUID and the byte 0 into each), then fills them. A record it gives up on (an empty slot, an item id the registry
   does not find, a slot another piece hides, no model) keeps that zero GUID, so "the GUID is not zero" means "written by
@@ -780,11 +780,11 @@ Two more facts the detour relies on (27234833 sites):
 - `LocalProducer` does not test the returned bool: the next instructions copy the blend masks and the `CharacterSetup`
   into `G38UiPlayData`, and the records are used either way. So the patch does not depend on the bool either.
 
-**What kiln.visuals does** (`native/services/visuals`, cap `visuals.colors_preview`): a detour on `AppearancePrefix`
-(an already pinned symbol: no new function). Its `ResolveEquipmentVisuals` hook leaves, per thread, the colours it drew
+**What kiln.visuals does** (`native/services/visuals`, cap `visuals.colors_preview`): an AFTER subscription on the
+gameFunctions entry `preview.appearancePrefix` (symbol `preview/AppearancePrefix`, already pinned: no new function). Its `ResolveEquipmentVisuals` AFTER leaves, per thread, the colours it drew
 into slots (one entry per slot: the three colours, the item pointer and the copy it handed the renderer) and the address
 of the resolved array; every resolve on the thread starts by emptying it. After the original `AppearancePrefix` returns
-(whatever it returned: each record stands alone), the detour takes the stash once and patches a slot only when (a) the
+(whatever it returned: each record stands alone), the AFTER takes the stash once and patches a slot only when (a) the
 array in `r9` is the array that resolve filled, (b) the slot's item and dye pointers in it are still the ones the resolve
 left, and (c) the record draws a model (its GUID is not zero; the stock producer sets the byte only for such a record).
 It then writes the three colours and sets the byte, through guarded copies, colours first. A call whose array is not
@@ -792,7 +792,8 @@ ours, an unreadable record or a layout that does not fit the record writes nothi
 The stash is thread-local plain data (no lock, no allocation), so the patch costs a thread-local read when nothing was
 coloured, and the stock equipment screen and kiln.preview (which copies the same `play.prefix` buffer) both draw the
 colours the world draws, under the same precedence (try-on, mod override, item colours, dye), because it is the same
-resolve. The detour is installed before the equipment hook, and goes out again when that hook cannot be installed.
+resolve. It is subscribed together with the equipment subscriber (just before it) and goes out with it when that
+subscription fails; on unwind or cancel it patches nothing.
 
 The geometry is not compiled in: `preview/prefix.stride`, `preview/selection.count`, `preview/prefix.base` and the
 displacements of the GUID, the colours and the byte come from the build's sigdb record, guarded by

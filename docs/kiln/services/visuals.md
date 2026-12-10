@@ -181,8 +181,8 @@ stays, so everything that looks the dye up by id still finds the real dye. Copie
 colours, freed 5 seconds after their last use, and at most 4096 live at once; past that a slot keeps its dye's colours
 until copies free up, and kiln.log says so once (a warning with the number of colour sets refused, repeated at most once a
 minute while it goes on): a recolour that shows the dye with that line in the log hit the limit. With the colour fields missing from the type data `visuals.colors` is off and colour entries
-draw as their plain override. The preview is a second place the colours go (`visuals.colors_preview`): an `AppearancePrefix` detour
-that, after the game wrote the preview's 24 appearance records, writes the colours the same thread's resolve drew into the records of
+draw as their plain override. The preview is a second place the colours go (`visuals.colors_preview`): an AFTER subscription on
+the gameFunctions entry `preview.appearancePrefix` that, after the game wrote the preview's 24 appearance records, writes the colours the same thread's resolve drew into the records of
 those slots (docs/re/building.md 3.2.2); nothing else of the record changes.
 
 ### Example: a window with three pickers recolouring the chest piece
