@@ -118,22 +118,25 @@ pub struct InstallArgs {
     pub bundle: PathBuf,
     pub dir: PathBuf,
     pub components: Option<Vec<String>>,
+    /// Components left out on purpose (InstallOptions::without).
+    pub without: Vec<String>,
     pub switch_from_shroudforge: bool,
     pub real: bool,
 }
 
 pub fn install_cmd(a: InstallArgs) -> Result<i32> {
     let g = game_at(&a.dir, a.real)?;
-    install_into(&g, &a.bundle, a.components, a.switch_from_shroudforge)?;
+    install_into(&g, &a.bundle, a.components, a.without, a.switch_from_shroudforge)?;
     Ok(0)
 }
 
 /// Installs a bundle (its zip or the folder it was unpacked to) into `g`.
-pub fn install_into(g: &GameInstall, bundle: &Path, components: Option<Vec<String>>, sf: bool) -> Result<install::InstallReceipt> {
+pub fn install_into(g: &GameInstall, bundle: &Path, components: Option<Vec<String>>, without: Vec<String>, sf: bool) -> Result<install::InstallReceipt> {
     let dirs = data_dirs()?;
     println!("installing {} into {} ({})", bundle.display(), g.path.display(), if g.kind == GameKind::Server { "server" } else { "client" });
     let r = install::install(&dirs, g, bundle, &InstallOptions {
         components,
+        without,
         switch_from_shroudforge: sf,
         installer: Some(format!("kilnctl {}", env!("CARGO_PKG_VERSION"))),
     }, &mut Printer::new())

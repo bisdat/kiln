@@ -28,7 +28,8 @@ Game client
   Windows:         kilnctl.exe bundle install kiln-runtime-@VERSION@ --dir "C:\Program Files (x86)\Steam\steamapps\common\Enshrouded" --real
 
   --real confirms a folder inside a Steam library. The client parts are installed by default (core, sigdb-client, emf, eml,
-  shroudforge, enshwick).
+  shroudforge, enshwick, sfi, greeneye). Your antivirus flags kiln-greeneye.dll? Add  --without greeneye  to leave
+  GreenEye support out; updates keep it out (Kiln works without it; only Greeneye mods need it).
   On Linux, Proton may need the launch option  WINEDLLOVERRIDES="dinput8=n,b" %command%  (Steam > Enshrouded >
   Properties > Launch options) so the game loads Kiln's dinput8.dll.
   Remove it again:  kilnctl bundle uninstall --dir "<the same folder>" --real
@@ -45,7 +46,7 @@ Dedicated server
     kilnctl bundle install kiln-runtime-@VERSION@ --dir "<server folder>"
 
   The server parts, installed by default: core, sigdb-server, admin (Kiln.Admin, for the launcher's server pages), and
-  emf, eml, shroudforge, enshwick (EMF, EML, ShroudForge and Enshwick mods). Add samples for the hello sample
+  emf, eml, shroudforge, enshwick, sfi, greeneye (EMF, EML, ShroudForge, Enshwick and Greeneye mods). Add samples for the hello sample
   (--components with the full list). A folder inside a Steam library also needs --real.
   To keep a kilnctl server running and start it at boot: the systemd user units next to kilnctl (kiln@.service,
   kiln-backup@.service, kiln-backup@.timer; see docs/kiln/kilnctl.md, "systemd").
