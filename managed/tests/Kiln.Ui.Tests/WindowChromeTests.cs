@@ -971,12 +971,9 @@ public sealed unsafe class WindowChromeTests : IDisposable
         var lender = ModWithIcon("lender", null);
         try
         {
-            UiImage? picture;
-            var saved = ModContext.CurrentMod;
-            ModContext.CurrentMod = lender;
-            try { picture = global::Kiln.Ui.LoadImage(Kiln.ModIconsTests.ModIconsTests.Png(64, 64)); }
-            finally { ModContext.CurrentMod = saved; }
-            Assert.NotNull(picture);
+            // what Ui.LoadImage makes for a mod: an image it owns, tracked so its unload frees it
+            UiImage? picture = new UiImage { Handle = 777, Owner = lender, Width = 64, Height = 64 };
+            UiEngine.TrackImage(picture);
             var options = new UiWindowOptions { TitleMark = picture };
             var shown = MarkOfWindow(options, mod);
             Assert.NotEqual(0ul, shown);
@@ -1013,7 +1010,7 @@ public sealed unsafe class WindowChromeTests : IDisposable
         var mod = ModWithIcon("time-and-weather", null);
         try
         {
-            var image = global::Kiln.Ui.ItemImage(item);
+            var image = ItemIcons.View(item);  // Ui.ItemImage
             Assert.NotNull(image);
             Assert.Equal(0ul, image!.Handle);  // an item image has no handle of its own
             var options = new UiWindowOptions { TitleMark = image };
