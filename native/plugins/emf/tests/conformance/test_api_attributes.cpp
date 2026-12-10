@@ -45,6 +45,7 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -71,7 +72,12 @@ Mod* find_mod(std::string_view) { return nullptr; }
 const char* mod_name(const Mod*) { return "mod"; }
 bool valid_mod_id(std::string_view) { return true; }
 void unsupported(const Mod*, const char* fn, const char* why) { g_lines.push_back(std::string(fn) + " unsupported: " + (why ? why : "")); }
-void refuse(const Mod*, const char* fn, const char* why, bool) { g_lines.push_back(std::string(fn) + " refused: " + why); }
+static std::set<std::string> g_once_seen;
+void refuse(const Mod*, const char* fn, const char* why, bool once) {  // a "once" line is logged once, as util.cpp's
+    const std::string line = std::string(fn) + " refused: " + why;
+    if (once && !g_once_seen.insert(line).second) return;
+    g_lines.push_back(line);
+}
 void note_call(const char*) {}
 void logf(int, const char* fmt, ...) {
     va_list ap;
@@ -240,6 +246,7 @@ void run_requests() {
 std::vector<std::function<void()>> g_posted;
 bool g_on_tick = false;
 uintptr_t g_server = 0x1000;
+int g_world_reads = 0, g_swap_at = -1;  // from the g_swap_at'th server world read on, the world is 0x3000
 constexpr uintptr_t kClient = 0x2000;
 
 void set_player(uint32_t entity, int32_t pending, int32_t xp, int32_t required, int32_t level) {
@@ -274,8 +281,13 @@ struct Fixture {
         g_curve_known = true, g_cap_zero = false;
         g_on_tick = false;
         g_server = 0x1000;
+        g_world_reads = 0, g_swap_at = -1;
+        g_once_seen.clear();
         ++g_session;  // a new world: the cached curve of the earlier case is not this one's
-        api.world = [](uint32_t kind) { return kind == KILN_WORLD_SERVER ? g_server : kind == KILN_WORLD_CLIENT ? kClient : uintptr_t{0}; };
+        api.world = [](uint32_t kind) {
+            if (kind == KILN_WORLD_SERVER) return g_swap_at >= 0 && g_world_reads++ >= g_swap_at ? uintptr_t{0x3000} : g_server;
+            return kind == KILN_WORLD_CLIENT ? kClient : uintptr_t{0};
+        };
         api.on_tick_thread = [] { return g_on_tick; };
         api.post = [](KilnOwner, KilnTaskFn fn, void* user) -> KilnResult {
             g_posted.push_back([fn, user] { fn(user); });
@@ -697,22 +709,61 @@ TEST_CASE("attribute_add: a stamina heal stops at max stamina; without a readabl
     CHECK(logged("maximum"));
 }
 
-TEST_CASE("defer_to_server: a call made outside callbacks runs only on the world and session it was meant for [differs?]") {
+TEST_CASE("defer_to_server: a call made outside callbacks runs only on the world and session it was meant for") {
     // EMF drops a call that was queued for a world that is gone ("gone") or for a session a reload replaced
-    // ("session"). kiln-emf posts the call to the tick thread and runs it there at the next step, whichever world
-    // that is by then
+    // ("session"); kiln-emf drops it too and logs one line (its own words) for either
     Fixture f;
     put_pair(500, kHealthKind, 700, 1498);
     CHECK(f.table.attribute_add(f.w(), 500, EMF_ATTR_HEALTH, -100));  // queued for f's world
     g_server = 0x3000;  // another server world steps first (the session's world object changed)
     f.step();
-    CHECK(health_of(500) == 600);
+    CHECK(health_of(500) == 700);
+    CHECK(logged("attribute_add refused: not applied: the world it was meant for is gone"));
     g_lines.clear();
+    g_once_seen.clear();
     CHECK(f.table.attribute_add(reinterpret_cast<EmfWorld*>(g_server), 500, EMF_ATTR_HEALTH, -100));
     ++g_session;  // a reload that reused the world's address
     f.step();
-    CHECK(health_of(500) == 500);
-    CHECK_FALSE(logged("session"));
+    CHECK(health_of(500) == 700);
+    CHECK(logged("not applied: the world it was meant for is gone"));
+}
+
+TEST_CASE("defer_to_server: a dropped attribute_add and damage are each logged once, not once per call") {
+    Fixture f;
+    g_hittable = {6808};
+    put_pair(500, kHealthKind, 700, 1498);
+    for (int i = 0; i < 3; ++i) {
+        CHECK(f.table.attribute_add(f.w(), 500, EMF_ATTR_HEALTH, -1));
+        CHECK(f.table.damage(f.w(), 0, 6808, 10));
+    }
+    ++g_session;
+    f.step();
+    CHECK(health_of(500) == 700);
+    CHECK(g_damage.empty());
+    int adds = 0, hits = 0;
+    for (const auto& l : g_lines) {
+        if (l == "attribute_add refused: not applied: the world it was meant for is gone") ++adds;
+        if (l == "damage refused: not applied: the world it was meant for is gone") ++hits;
+    }
+    CHECK(adds == 1);
+    CHECK(hits == 1);
+}
+
+TEST_CASE("defer_to_server: a call is queued for the world and session read at its entry, not for ones that come after") {
+    // the world read again after the entry checks (the same pointer reused by the next world, or another one) must not
+    // become the call's world: from the second world read on the fake host reports another world
+    Fixture f;
+    g_hittable = {6808};
+    put_pair(500, kHealthKind, 700, 1498);
+    g_swap_at = 1;
+    CHECK(f.table.attribute_add(f.w(), 500, EMF_ATTR_HEALTH, -100));
+    g_world_reads = 0;  // the swap counts the reads of each call
+    CHECK(f.table.damage(f.w(), 0, 6808, 10));
+    f.step();
+    CHECK(health_of(500) == 700);
+    CHECK(g_damage.empty());
+    CHECK(logged("attribute_add refused: not applied"));
+    CHECK(logged("damage refused: not applied"));
 }
 
 TEST_CASE("attribute_get: off the server world's thread it is refused (logged once) [differs?] (extra case)") {
