@@ -408,17 +408,23 @@ internal sealed class VillagerFights
     // An order Kiln had taken is refused afterwards (Living Legends #39): undone as Undo, and his mod hears it (a Refused
     // change back to civilian, the order gone). Undo alone is for a first order, whose refusal the Fight's result says.
     // recovered: the villager stood up first (GetUp or a timed recovery): he is up all the same, so the Recovered comes
-    // first (after Undo/Civilian finishes the state change), then the Refused change.
+    // first (after Undo/Civilian finishes the state change), then the Refused change, unless a handler of the Recovered
+    // gave him a new order (its own change says where he is now; a late Refused would say civilian).
     private VillagerCombatResult Dropped(Entry f, VillagerCombatMode from, string why,
         (VillagerDownedOutcome Outcome, int Health)? recovered = null)
     {
         var r = Undo(f, why);
         if (recovered is { } up)
             _game.Post(new VillagerRecoveredEvent(f.V, up.Outcome, up.Health, f.Mod?.Info));
-        _game.Post(new VillagerCombatChangedEvent(f.V, from, VillagerCombatMode.Civilian, null, VillagerCombatChange.Refused,
-            f.Mod?.Info, r.Refusal, r.Reason));
+        if (!_all.ContainsKey(f.V.Entity))
+            _game.Post(new VillagerCombatChangedEvent(f.V, from, VillagerCombatMode.Civilian, null, VillagerCombatChange.Refused,
+                f.Mod?.Info, r.Refusal, r.Reason));
         return r;
     }
+
+    // f is still his entry as it was (no handler of an event posted just before ended or replaced his order)
+    private bool Current(Entry f, VillagerCombatMode mode) =>
+        _all.TryGetValue(f.V.Entity, out var cur) && ReferenceEquals(cur, f) && f.Mode == mode;
 
     // Fight's GetUp ran for a villager who was down (it leaves him out of the Downed mode; a GetUp that threw does not)
     private (VillagerDownedOutcome Outcome, int Health)? StoodUpRecovery(Entry f, VillagerCombatMode from) =>
@@ -441,8 +447,9 @@ internal sealed class VillagerFights
         Civilian(f);
         if (recovered is { } up)
             _game.Post(new VillagerRecoveredEvent(f.V, up.Outcome, up.Health, f.Mod?.Info));
-        _game.Post(new VillagerCombatChangedEvent(f.V, from, VillagerCombatMode.Civilian, f.Order, VillagerCombatChange.Refused,
-            f.Mod?.Info, VillagerCombatRefusal.Unavailable, why));
+        if (recovered is null || Current(f, VillagerCombatMode.Civilian))
+            _game.Post(new VillagerCombatChangedEvent(f.V, from, VillagerCombatMode.Civilian, f.Order, VillagerCombatChange.Refused,
+                f.Mod?.Info, VillagerCombatRefusal.Unavailable, why));
     }
 
     // His order ends: a civilian of his own again, his body's values back.
@@ -563,15 +570,16 @@ internal sealed class VillagerFights
                 return;
             }
             _game.Post(new VillagerRecoveredEvent(f.V, outcome, health, f.Mod?.Info));
-            if (_all.TryGetValue(f.V.Entity, out var cur) && ReferenceEquals(cur, f))
+            if (Current(f, VillagerCombatMode.Fighting))  // a handler's Stand or new order posted its own change
                 Changed(f, VillagerCombatMode.Downed, VillagerCombatChange.Recovered);
         }
         else
         {
             Forget(f);
             _game.Post(new VillagerRecoveredEvent(f.V, outcome, health, f.Mod?.Info));
-            _game.Post(new VillagerCombatChangedEvent(f.V, VillagerCombatMode.Downed, VillagerCombatMode.Civilian, null,
-                VillagerCombatChange.Recovered, f.Mod?.Info));
+            if (!_all.ContainsKey(f.V.Entity))  // a handler that ordered him again posted its own change
+                _game.Post(new VillagerCombatChangedEvent(f.V, VillagerCombatMode.Downed, VillagerCombatMode.Civilian, null,
+                    VillagerCombatChange.Recovered, f.Mod?.Info));
         }
     }
 

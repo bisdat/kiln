@@ -144,7 +144,10 @@ Posted on the tick thread after the change:
 - `VillagerDowningEvent`: a lethal hit downed him. `Attacker`, his `Policy`, and `Then`, which a handler may set for him
   alone (`GoHome`, `Recover`, `StayDown`); the policy's time and recover health stay.
 - `VillagerRecoveredEvent`: he is up again (`Outcome`: `GoHome` a civilian, `Recover` fighting on, `StayDown` when his
-  mod stood him up or ordered him again; `Health`).
+  mod stood him up or ordered him again; `Health`). It is posted once his mode, brains and order are set (since
+  0.2.0-dev.32.36), so a handler may call `Stand`, `Fight` or `Order` for him; when that call ends his order or changes
+  his mode (a `Stand` after `Recover`, a `Fight` after `GoHome`), the `Recovered` (or `Refused`) change that would follow
+  is left out, as the call posts its own change.
 
 Hits and kills by and on him are kiln.combat's damage and death events, with him as the attacker or the victim.
 

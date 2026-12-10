@@ -902,6 +902,7 @@ public sealed class VillagerFightTests
 
         // 5. GoHome completes Forget before VillagerRecoveredEvent, so re-enlisting inside the handler succeeds.
         f.OnDowned(Gunther, Vukah);
+        eventsBefore = g.Events.Count;
         VillagerCombatResult? reEnlist = null;
         g.OnPost = ev =>
         {
@@ -914,6 +915,10 @@ public sealed class VillagerFightTests
         f.OnUp(Gunther, VillagerDownedOutcome.GoHome);
         Assert.True(reEnlist?.Ok, reEnlist?.Reason);
         Assert.Equal(VillagerCombatMode.Fighting, f.Get(Gunther)!.Mode);
+        // no stale Downed -> Civilian change after the handler's new order: the last change says he is fighting
+        var changes = g.Events.Skip(eventsBefore).OfType<VillagerCombatChangedEvent>().ToList();
+        Assert.DoesNotContain(changes, c => c.Reason == VillagerCombatChange.Recovered);
+        Assert.Equal((VillagerCombatMode.Fighting, VillagerCombatChange.Order), (changes[^1].To, changes[^1].Reason));
     }
 }
 
