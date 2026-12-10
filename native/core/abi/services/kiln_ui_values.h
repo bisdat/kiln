@@ -77,7 +77,10 @@ enum KilnUiValueKind { KUI_DETAIL = 0, KUI_SLOT = 1, KUI_HELD = 2, KUI_HEALTH = 
 /* KilnUiItemView.flags: which identity fields are valid. Missing identity fields are 0 with their flag clear. */
 enum KilnUiViewFlags {
     KUI_CLIENT_ENTITY = 1,  /* client_entity is the stack's client-world entity (its pide) */
-    KUI_SERVER_ENTITY = 2,  /* server_entity is proven (never a numeric guess) */
+    KUI_SERVER_ENTITY = 2,  /* server_entity is proven (never a numeric guess): the item entity of a slot of a proven holder
+                             * (KUI_HOLDER_SERVER_PROVEN), and for a detail view (KUI_DETAIL_COPY) the same entity when the last
+                             * completed frame drew it in such a slot (kiln#249); a slot value, the held item, a synthetic
+                             * detail and any other holder's item never have it */
     KUI_INVENTORY_SLOT = 4, /* inventory_page / slot_index name a real slot (a stack without a pide can have it) */
     KUI_DETAIL_COPY = 8,    /* the item detail view's own copied record, read-only, identity optional */
     KUI_SYNTHETIC = 16,     /* a detail record the game built for an item id alone: no slot, count or entity */
@@ -98,7 +101,10 @@ enum KilnUiValueReason {
 };
 typedef uint64_t KilnUiTextId; /* 0 = canonical empty text; never a pointer */
 
-/* What the game drew the value for; a copy, valid for the callback. */
+/* What the game drew the value for; a copy, valid for the callback. server_entity is 0 unless flags has KUI_SERVER_ENTITY; for
+ * a detail view that is the item's client entity again, when the item sits in a slot of the local player or of the open
+ * container that the last completed UI frame drew (the #121 proof of KUI_HOLDER_SERVER_PROVEN, looked up by the entity and
+ * the view's page; kiln#249), so a provider may read the item's synced InstanceData under it. */
 typedef struct KilnUiItemView {
     uint32_t size, flags, local_player, client_entity, server_entity, item;
     uint32_t inventory_page, slot_index, count, durability, durability_max;
