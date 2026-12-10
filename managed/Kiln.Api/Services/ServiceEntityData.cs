@@ -82,8 +82,10 @@ internal static class ServiceEntityData
         if (!IsScope(scope)) throw new ArgumentException("a service scope is kiln:<service>", nameof(scope));
         Consumers[scope] = consumer;
         if (Store is not { } s || consumer.Loaded is not { } loaded) return;
-        foreach (var e in s.Entities(scope))
-            Run(scope, "loaded", () => loaded(e, s.Values(e, scope)));
+        // one pass: a consumer that checks Holds per value (Kiln.World's transform scale) searches each template once
+        using (s.BeginHoldBatch(scope))
+            foreach (var e in s.Entities(scope))
+                Run(scope, "loaded", () => loaded(e, s.Values(e, scope)));
     }
 
     /// <summary>The store, starting Kiln.Saves once if nothing has (a service whose values must be found again at the next

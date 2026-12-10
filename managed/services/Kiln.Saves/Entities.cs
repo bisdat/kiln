@@ -32,9 +32,11 @@ internal sealed class EntityTable(bool strict = false, EntityTable? parent = nul
 
     /// <summary>Within one synchronous tick-thread pass (matching, handover, staging, or periodic holds checks),
     /// remembers live positions per template so N records of the same template scan the world once instead of N times.
-    /// Never spans mutations that add, move, or destroy entities.</summary>
+    /// Never spans mutations that add, move, or destroy entities. Confined to the thread that opened it (the tick
+    /// thread): any other thread searches the world itself, as without a batch.</summary>
     private sealed class LookupBatch(Dictionary<Guid, int>? plannedCounts)
     {
+        public readonly int Thread = Environment.CurrentManagedThreadId;
         private readonly Dictionary<Guid, IReadOnlyList<(EntityId Entity, WorldPosition Position)>?> _captured = new();
         private readonly HashSet<Guid> _seenOnce = [];
         private Dictionary<Guid, int>? _plannedCounts = plannedCounts is { Count: > 0 } ? new Dictionary<Guid, int>(plannedCounts) : null;
@@ -47,6 +49,9 @@ internal sealed class EntityTable(bool strict = false, EntityTable? parent = nul
 
         public IReadOnlyList<EntityId> Find(Guid template, WorldPosition near, double radius, int max, bool required)
         {
+            // kiln.spawn's own answer where the copied positions could not give the same one: no radius (every entity of
+            // the template) or a centre it refuses (KILN_ERR_INVALID_ARGUMENT: not finite, or 1e6 m out)
+            if (!(radius > 0) || !Searchable(near)) return SpawnLink.Find(template, near, radius, max, required);
             if (_captured.TryGetValue(template, out var snapshot))
                 return snapshot is null
                     ? SpawnLink.Find(template, near, radius, max, required)
@@ -68,6 +73,9 @@ internal sealed class EntityTable(bool strict = false, EntityTable? parent = nul
                 ? SpawnLink.Find(template, near, radius, max, required)
                 : FilterNearest(snapshot, near, radius, max);
         }
+
+        private static bool Searchable(WorldPosition p) =>
+            double.IsFinite(p.X) && double.IsFinite(p.Y) && double.IsFinite(p.Z) && Math.Abs(p.X) < 1e6 && Math.Abs(p.Y) < 1e6 && Math.Abs(p.Z) < 1e6;
 
         private static IReadOnlyList<EntityId> FilterNearest(
             IReadOnlyList<(EntityId Entity, WorldPosition Position)> snapshot,
@@ -109,16 +117,27 @@ internal sealed class EntityTable(bool strict = false, EntityTable? parent = nul
         }
     }
 
+    private sealed class NoBatch : IDisposable
+    {
+        public static readonly NoBatch Instance = new();
+        public void Dispose() { }
+    }
+
+    /// <summary>Opens (or joins) the pass's lookup batch; dispose it (using) when the pass ends. Tick thread: on another
+    /// thread while the tick thread holds one, nothing is shared or counted.</summary>
     internal IDisposable BeginLookupBatch(Dictionary<Guid, int>? plannedCounts = null)
     {
         var root = Root;
+        if (root._batch is { } open && open.Thread != Environment.CurrentManagedThreadId) return NoBatch.Instance;
         if (root._batchDepth++ == 0) root._batch = new LookupBatch(plannedCounts);
         else if (plannedCounts is { Count: > 0 }) root._batch!.AddPlanned(plannedCounts);
         return new BatchScope(root);
     }
 
     private IReadOnlyList<EntityId> FindBatch(Guid template, WorldPosition near, double radius, int max, bool required = false) =>
-        Root._batch is { } batch ? batch.Find(template, near, radius, max, required) : SpawnLink.Find(template, near, radius, max, required);
+        Root._batch is { } batch && batch.Thread == Environment.CurrentManagedThreadId
+            ? batch.Find(template, near, radius, max, required)
+            : SpawnLink.Find(template, near, radius, max, required);
 
     /// <summary>Opt in one scope without changing other attachments. Late claims are checked at their original saved place.</summary>
     internal EntityTable Strict(string scope)
@@ -605,13 +624,20 @@ internal sealed class EntityTable(bool strict = false, EntityTable? parent = nul
                 if (u.Template is not { } g || !CanPersist(g)) continue;
                 if (strict)
                 {
-                    var candidates = FindBatch(g, SavedAt(u), RadiusFor(g), 2, required: false);
-                    if (candidates.Count > 1)
+                    // As Unique: the nearest entity at the saved place, alone of its template within reach of the original
+                    // place (MatchPosition; the same place unless a lenient claim was opted in late). One lookup when
+                    // the two places are one.
+                    var saved = SavedAt(u);
+                    var at = u.MatchPosition ?? saved;
+                    var candidates = FindBatch(g, saved, RadiusFor(g), 2, required: false);
+                    if (candidates.Count == 0) continue;
+                    var unique = at == saved ? candidates : FindBatch(g, at, RadiusFor(g), 2, required: false);
+                    if (unique.Count > 1)
                     {
                         u.WaitingReason = AmbiguousReason;
                         continue;
                     }
-                    if (candidates.Count == 1)
+                    if (unique.Count == 1 && unique[0] == candidates[0])
                     {
                         var cand = candidates[0];
                         if (!_live.ContainsKey(cand.Value) && SpawnLink.Inspect(cand) is { } info && info.Template == g)

@@ -336,4 +336,86 @@ public sealed class StrictEntityIdentityTests
         }
     }
 
+    // Review of the KR-PMSU hotfix: the timed pass keeps Unique's rule for a lenient claim opted in late (its original
+    // saved place decides), so it does not claim what the use-time check (HoldsStrict) would then refuse.
+    [Fact]
+    public void Timed_pass_checks_a_late_opt_in_record_at_its_original_place()
+    {
+        const string scope = "kiln:late-moved";
+        var parent = new EntityTable();
+        parent.Absorb(scope, JsonNode.Parse("""{"entities":[{"template":"CHEST","pos":[42,0,0],"keys":{"scale":1}}]}""".Replace("CHEST", Chest.ToString()))!.AsObject());
+        var e = Place(2001, 42.3);
+        parent.StartMatching(); parent.Tick(); Assert.NotNull(parent.Find(e));
+        // the chest is moved out of reach of its saved place (0.6 m): the lenient record follows it
+        TestWorld.World[e.Value] = TestWorld.World[e.Value] with { Position = new WorldPosition(42.6, 0, 0) };
+        _ = parent.Stage(new Dictionary<string, JsonSerializerOptions>()).ToList();
+        var strict = parent.Strict(scope);
+        Assert.Equal((0, 1), (strict.LiveCount, strict.UnresolvedCount));
+        strict.Tick();
+        Assert.Equal((0, 1), (strict.LiveCount, strict.UnresolvedCount));
+        Assert.Null(strict.FindOrMatch(e));
+    }
+
+    [Fact]
+    public void Late_registration_hands_existing_values_over_with_one_search_per_template()
+    {
+        const string scope = "kiln:strict-register-batch";
+        ServiceEntityData.UseStrict(scope);
+        var parent = new EntityTable();
+        var store = new ServiceEntities(parent);
+        var entities = new List<EntityId>();
+        for (var i = 0; i < 10; i++)
+        {
+            var e = Place((uint)(3200 + i), 10.0 + i * 5.0);
+            Assert.True(store.Set(e, scope, "scale", "2"));
+            entities.Add(e);
+        }
+        var previous = ServiceEntityData.Store;
+        var held = new List<EntityId>();
+        try
+        {
+            ServiceEntityData.Store = store;
+            TestWorld.FindCalls = 0;
+            ServiceEntityData.Register(scope, new ServiceEntityData.Consumer { Loaded = (id, _) => { if (store.Holds(id, scope, "scale")) held.Add(id); } });
+            Assert.Equal(entities, held.OrderBy(e => e.Value));
+            Assert.Equal(1, TestWorld.FindCalls);  // one capture of the template, not a world search per value
+            TestWorld.FindCalls = 0;
+            Assert.True(store.Holds(entities[0], scope, "scale"));
+            Assert.Equal(1, TestWorld.FindCalls);  // the batch ended with the hand-over
+        }
+        finally { ServiceEntityData.Store = previous; }
+    }
+
+    [Fact]
+    public void Lookup_batch_is_confined_to_the_thread_that_opened_it()
+    {
+        const string scope = "kiln:strict-batch-thread";
+        ServiceEntityData.UseStrict(scope);
+        var parent = new EntityTable();
+        var store = new ServiceEntities(parent);
+        var a = Place(3300, 10.0);
+        var b = Place(3301, 20.0);
+        Assert.True(store.Set(a, scope, "scale", "2"));
+        Assert.True(store.Set(b, scope, "scale", "2"));
+        using (store.BeginHoldBatch(scope))
+        {
+            Assert.True(store.Holds(a, scope, "scale"));
+            TestWorld.FindCalls = 0;
+            var other = false;
+            var thread = new Thread(() =>
+            {
+                using (store.BeginHoldBatch(scope)) other = store.Holds(b, scope, "scale");
+            });
+            thread.Start();
+            thread.Join();
+            Assert.True(other);
+            Assert.Equal(1, TestWorld.FindCalls);  // its own search, not the opening thread's copy
+            Assert.True(store.Holds(b, scope, "scale"));
+            Assert.Equal(1, TestWorld.FindCalls);  // the opening thread still reads its batch
+        }
+        TestWorld.FindCalls = 0;
+        Assert.True(store.Holds(a, scope, "scale"));
+        Assert.Equal(1, TestWorld.FindCalls);  // closed: the other thread's scope neither kept nor ended it early
+    }
+
 }

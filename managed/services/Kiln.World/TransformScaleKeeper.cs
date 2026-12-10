@@ -138,11 +138,9 @@ internal static class TransformScaleKeeper
         }
         var waiting = new Waiting { Saved = saved };
         ToApply[entity.Value] = waiting;
-        if (!_recording)
-        {
-            ApplyOne(entity.Value, waiting);
-            ReportRefused();
-        }
+        // this entity only (its caller's lookup batch covers the hand-over); a refusal is reported by the next
+        // ApplyWaiting (25 steps), not once per handed-over record (each report lists every record)
+        if (!_recording) ApplyOne(entity.Value, waiting);
     }
 
     internal static void Queue(EntityId entity, Saved saved) => ToApply[entity.Value] = new Waiting { Saved = saved };

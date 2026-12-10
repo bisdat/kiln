@@ -38,6 +38,7 @@ internal static unsafe class MissingContent
     private static ulong _owner;
     private static int _lastCount = -1;
     private static string? _world;
+    private static bool _stalled;  // the tick's last check for this world failed (logged): retried every ~4 s, not every step
     private static readonly List<string> _placed = new();
     private static EventSubscription? _saving, _loaded;
 
@@ -119,6 +120,7 @@ internal static unsafe class MissingContent
             if (!reload || world != _world)
             {
                 _world = world;
+                _stalled = false;
                 _placed.Clear();
                 var defined = new HashSet<Guid>(defs.Where(d => d.Kind == ContentKind.Items && d.State != "orphaned" && !d.IsPlaceholder).Select(d => d.Guid));
                 var have = new HashSet<Guid>(defs.Where(d => d.Kind == ContentKind.Items).Select(d => d.Guid));
@@ -143,21 +145,27 @@ internal static unsafe class MissingContent
     }
 
     /// <summary>Every ~4 s: items registered since (a hot-loaded mod, a pack) join the record. While a hosted world
-    /// still waits for its world id, checks every step so placeholders register before the local character joins.</summary>
+    /// still waits for its world id, checks every step once its data reads (one status read a step before that) so
+    /// placeholders register before the local character joins; a check that threw goes back to the ~4 s pace.</summary>
     internal static void Tick(ulong step)
     {
         if (_ctx == null || !HasServerWorld) return;
-        if (_world != null && step % 100 != 0) return;
+        var due = step % 100 == 0;
         try
         {
+            if (!due && (_world != null || _stalled || !Saves.WorldDataReady)) return;
             if (!Content.Ready) return;
             if (Saves.WorldId != _world)
             {
                 // a hosted world's registries come up before the game loads it: now its own record is there
-                if (Saves.WorldDataReady && Saves.WorldId is not null) OnReady(false);
+                if (Saves.WorldDataReady && Saves.WorldId is { } id)
+                {
+                    OnReady(false);
+                    _stalled = _world != id;  // it failed (logged): tried again at the ~4 s pace, not every step
+                }
                 return;
             }
-            if (_world == null || step % 100 != 0) return;
+            if (_world == null || !due) return;
             var defs = NewContent.Definitions();
             var n = defs.Count(d => d.Kind == ContentKind.Items && d.Worlds.Contains("server") && !d.IsPlaceholder);
             if (n == _lastCount) return;
