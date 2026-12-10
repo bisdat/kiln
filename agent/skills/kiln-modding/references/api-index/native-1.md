@@ -458,9 +458,9 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_creatures.h `KilnCreaturesApi.npc_go_to_drop` @368 `0.2.47` — Tick thread.
 - kiln_creatures.h `KilnCreaturesApi.calm` @376 `0.2.47` — Synchronous, tick thread between steps: clear player-only/all fights through attributed synchronous Gate...
 - kiln_creatures.h `KilnCreaturesApi.calm_ready` @384 `0.2.47` — Tick thread: readiness of calm, with a process-lifetime reason.
-- kiln_creatures.h `KilnCreaturesApi.anim_state_set` @392 `upcoming` — Tick thread.
-- kiln_creatures.h `KilnCreaturesApi.anim_state_get` @400 `upcoming` — Tick thread.
-- kiln_creatures.h `KilnCreaturesApi.anim_state_status` @408 `upcoming` — Any thread.
+- kiln_creatures.h `KilnCreaturesApi.anim_state_set` @392 `0.2.54` — Tick thread.
+- kiln_creatures.h `KilnCreaturesApi.anim_state_get` @400 `0.2.54` — Tick thread.
+- kiln_creatures.h `KilnCreaturesApi.anim_state_status` @408 `0.2.54` — Any thread.
 
 ## services/kiln_decisions.h — service `kiln.decisions`
 ### KilnDecisionsApiV1 — 192 bytes

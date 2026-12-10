@@ -14,7 +14,7 @@
 - `Checkbox(string label, ref bool value) -> bool` — A check box; true on the frame `value` was toggled.
 - `CloseScreen() -> void` — Closes the `UiScreen` being drawn (inside its draw callback).
 - `CollapsingHeader(string label, bool defaultOpen = false) -> bool` — A header that folds what follows it; true while it is open.
-- `ColorPicker(string id, ref Color color, ReadOnlySpan<Color> swatches = default(ReadOnlySpan<Color>), float size = 0) -> bool` `upcoming` — A colour picker: a square to pick saturation (left to right) and brightness (top to bottom), a bar beside it to pick...
+- `ColorPicker(string id, ref Color color, ReadOnlySpan<Color> swatches = default(ReadOnlySpan<Color>), float size = 0) -> bool` `0.2.54` — A colour picker: a square to pick saturation (left to right) and brightness (top to bottom), a bar beside it to pick...
 - `Combo(string label, ref int index, IReadOnlyList<string> items) -> bool` — A drop-down list; true when `index` changed.
 - `CurrentScreen { get; } -> UiScreen?` — The `UiScreen` being drawn, if any.
 - `Cursor { get; } -> UiCursor` — Where the next widget goes and the space left.

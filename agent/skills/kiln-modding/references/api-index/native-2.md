@@ -208,8 +208,8 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_item_costs.h `KilnItemCostsApi.peek` @16 `0.2.33` — The receipt now (QUEUED until it ran).
 - kiln_item_costs.h `KilnItemCostsApi.acknowledge` @24 `0.2.33` — The owner has the receipt: it is let go (its request id stays closed).
 - kiln_item_costs.h `KilnItemCostsApi.status` @32 `0.2.33` — What can be submitted now, and the counters.
-- kiln_item_costs.h `KilnItemCostsApi.export_settled` @40 `upcoming` — durable receipts: appended since 0.2.0-dev.32.35 (version stays 1).
-- kiln_item_costs.h `KilnItemCostsApi.import_settled` @48 `upcoming` — A world's saved list comes back: it replaces every entry this owner restored before (count 0: none is kept).
+- kiln_item_costs.h `KilnItemCostsApi.export_settled` @40 `0.2.54` — durable receipts: appended since 0.2.0-dev.32.35 (version stays 1).
+- kiln_item_costs.h `KilnItemCostsApi.import_settled` @48 `0.2.54` — A world's saved list comes back: it replaces every entry this owner restored before (count 0: none is kept).
 
 ## services/kiln_items.h — service `kiln.items`
 ### KilnItemsApi — 408 bytes

@@ -324,8 +324,8 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_ui_values.h `KilnUiValuesApi.tooltip_values` @136 `0.2.12`
 - kiln_ui_values.h `KilnUiValuesApi.tooltip_native_state` @144 `0.2.12`
 - kiln_ui_values.h `KilnUiValuesApi.gemforge_linked_stock` @152 `0.2.51` — Extra counts of items held in the player's Gems-opted linked sources (excluding bag and base Magic chests...
-- kiln_ui_values.h `KilnUiValuesApi.tooltip_values_flags` @160 `upcoming` — tooltip_values_flags: tooltip_values with flags (KilnUiNativeValuesFlags).
-- kiln_ui_values.h `KilnUiValuesApi.subscribe_flags` @168 `upcoming` — subscribe_flags: subscribe with flags (KilnUiNativeBarFlags; check header.size).
+- kiln_ui_values.h `KilnUiValuesApi.tooltip_values_flags` @160 `0.2.54` — tooltip_values_flags: tooltip_values with flags (KilnUiNativeValuesFlags).
+- kiln_ui_values.h `KilnUiValuesApi.subscribe_flags` @168 `0.2.54` — subscribe_flags: subscribe with flags (KilnUiNativeBarFlags; check header.size).
 
 ## services/kiln_ui_widgets.h — service `kiln.ui.widgets`
 ### KilnUiWidgetsApi — 256 bytes
@@ -397,9 +397,9 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_visuals.h `KilnVisualsApi.clear_owner` @40 `0.2.51`
 - kiln_visuals.h `KilnVisualsApi.get_effective` @48 `0.2.51`
 - kiln_visuals.h `KilnVisualsApi.status` @56 `0.2.51`
-- kiln_visuals.h `KilnVisualsApi.set_ex` @64 `upcoming` — v2, since 0.2.0-dev.32.35 (check header.size >= offsetof(KilnVisualsApi, get_effective_ex) +...
-- kiln_visuals.h `KilnVisualsApi.set_batch_ex` @72 `upcoming`
-- kiln_visuals.h `KilnVisualsApi.get_effective_ex` @80 `upcoming`
+- kiln_visuals.h `KilnVisualsApi.set_ex` @64 `0.2.54` — v2, since 0.2.0-dev.32.35 (check header.size >= offsetof(KilnVisualsApi, get_effective_ex) +...
+- kiln_visuals.h `KilnVisualsApi.set_batch_ex` @72 `0.2.54`
+- kiln_visuals.h `KilnVisualsApi.get_effective_ex` @80 `0.2.54`
 
 ## services/kiln_window_clock.h — service `kiln.window_clock`
 ### KilnWindowClockApiV1 — 16 bytes
