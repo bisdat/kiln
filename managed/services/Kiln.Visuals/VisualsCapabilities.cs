@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Capability registry wiring for Kiln.Visuals: visuals.equipment, visuals.glider, and visuals.sync.
+// Capability registry wiring for Kiln.Visuals: visuals.equipment, visuals.glider, visuals.sync and visuals.colors (native
+// kiln.visuals reports visuals.colors itself; this side lowers it when the service is missing or older than v2).
 namespace Kiln;
 
 internal static unsafe class VisualsCaps
@@ -8,6 +9,7 @@ internal static unsafe class VisualsCaps
     public const string Equipment = Visuals.EquipmentCapability;
     public const string Glider = Visuals.GliderCapability;
     public const string Sync = Visuals.SyncCapability;
+    public const string Colors = Visuals.ColorsCapability;
 
     internal static readonly ServiceCapRows Rows = new(Service, Report, everySteps: 300);
 
@@ -20,6 +22,7 @@ internal static unsafe class VisualsCaps
         if (capability == Equipment && EquipmentOn) return;
         if (capability == Glider && GliderOn) return;
         if (capability == Sync && VisualsRuntime.IsSyncAvailable()) return;
+        if (capability == Colors && VisualsRuntime.IsColorsAvailable()) return;
         throw ServiceCaps.Unavailable(capability);
     }
 
@@ -35,9 +38,13 @@ internal static unsafe class VisualsCaps
         var here = VisualsNative.T != null;
         if (!here)
         {
-            ServiceCaps.LowerFeatures(Service, Equipment, Glider);
+            ServiceCaps.LowerFeatures(Service, Equipment, Glider, Colors);
         }
-        else if (VisualsNative.TryStatus(out var st))
+        else if (VisualsNative.T2 == null)
+        {
+            ServiceCaps.LowerOff(Colors, CapabilityReason.ServiceOlder, "kiln.visuals is older than v2: no colour overrides");
+        }
+        if (here && VisualsNative.TryStatus(out var st))
         {
             var detail = VisualsNative.DetailText(in st);
             if (st.EquipmentHookInstalled != 0)

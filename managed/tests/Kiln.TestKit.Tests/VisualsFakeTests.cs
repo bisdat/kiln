@@ -13,19 +13,70 @@ public sealed unsafe class VisualsFakeTests
     private static VisualsNative.Table* T => (VisualsNative.Table*)KitBackend.Instance.Service(VisualsNative.Service, 1);
 
     [Fact]
-    public void Table_matches_v1_abi_and_coverage_reports_recording_fake()
+    public void Table_matches_v2_abi_and_coverage_reports_recording_fake()
     {
         Assert.Equal(32, sizeof(VisualsNative.OverrideEntry));
         Assert.Equal(148, sizeof(VisualsNative.StatusData));
         Assert.Equal(64, sizeof(VisualsNative.Table));
+        Assert.Equal(88, sizeof(VisualsNative.TableV2));
         Assert.True(T != null);
-        Assert.Equal((uint)sizeof(VisualsNative.Table), ((uint*)T)[0]);
-        Assert.Equal(1u, ((uint*)T)[1]);
+        Assert.Equal((uint)sizeof(VisualsNative.TableV2), ((uint*)T)[0]);
+        Assert.Equal(2u, ((uint*)T)[1]);
         Assert.Contains(Coverage.All, r => r.Area == "Visuals" &&
             r.Kind == CoverageKind.RecordingFake &&
             r.Capabilities.Contains(VisualsNative.Service) &&
             r.Capabilities.Contains(Visuals.EquipmentCapability) &&
-            r.Capabilities.Contains(Visuals.GliderCapability));
+            r.Capabilities.Contains(Visuals.GliderCapability) &&
+            r.Capabilities.Contains(Visuals.ColorsCapability));
+    }
+
+    [Fact]
+    public void Colours_compose_offline_and_need_the_colours_capability()
+    {
+        using var kiln = new KilnHarness();
+        var modA = kiln.Load<VisualsFakeModA>(new ModManifest("vis-col-a"));
+        var modB = kiln.Load<VisualsFakeModB>(new ModManifest("vis-col-b"));
+        kiln.Boot();
+        var player = kiln.Players.Join("Tester");
+        kiln.Step();
+        Assert.True(Visuals.ColorsAvailable);
+
+        var teal = new VisualColors(new Color(0x10, 0x80, 0x90), new Color(0x20, 0x30, 0x40), new Color(0xff, 0xee, 0xdd));
+        var gold = VisualColors.All(new Color(0xd4, 0xaf, 0x37));
+
+        kiln.As(modA, () => Visuals.Set(player.Entity, VisualOverride.Recolor(VisualSlot.UpperBody, teal)));
+        var eff = kiln.Visuals.Effective(player.Entity, VisualSlot.UpperBody)!.Value;
+        Assert.Null(eff.Item);
+        Assert.False(eff.Hidden);
+        Assert.Equal(teal, eff.Colors);
+        Assert.Equal(teal, Visuals.Effective(player.Entity, VisualSlot.UpperBody)!.Value.Colors);
+        Assert.Equal(teal, kiln.Visuals.Calls[^1].Override!.Value.Colors);
+
+        // A higher-priority swap with its own colours wins; clearing it brings the recolour back.
+        kiln.As(modB, () => Visuals.Set(player.Entity, VisualOverride.Show(VisualSlot.UpperBody, new ItemId(42), priority: 5) with { Colors = gold }));
+        eff = Visuals.Effective(player.Entity, VisualSlot.UpperBody)!.Value;
+        Assert.Equal(new ItemId(42), eff.Item);
+        Assert.Equal(gold, eff.Colors);
+        kiln.As(modB, () => Visuals.Clear(player.Entity, VisualSlot.UpperBody));
+        Assert.Equal(teal, kiln.Visuals.EffectiveOf(player.Entity)[VisualSlot.UpperBody].Colors);
+
+        // Local try-on with colours wins on this client.
+        kiln.Visuals.SetLocalPlayer(player.Entity);
+        kiln.As(modB, () => Visuals.SetLocalPreview(VisualOverride.Recolor(VisualSlot.UpperBody, gold)));
+        Assert.Equal(gold, Visuals.Effective(player.Entity, VisualSlot.UpperBody)!.Value.Colors);
+        kiln.As(modB, () => Visuals.ClearAllLocalPreview());
+        Assert.Equal(teal, Visuals.Effective(player.Entity, VisualSlot.UpperBody)!.Value.Colors);
+
+        Assert.Throws<ArgumentException>(() =>
+            kiln.As(modA, () => Visuals.Set(player.Entity, VisualOverride.Recolor(VisualSlot.Glider, gold))));
+
+        kiln.Capabilities.Override(Visuals.ColorsCapability, false);
+        Assert.False(Visuals.ColorsAvailable);
+        Assert.True(Visuals.Available);
+        var ex = Assert.Throws<KilnUnavailableException>(() =>
+            kiln.As(modA, () => Visuals.Set(player.Entity, VisualOverride.Recolor(VisualSlot.Head, gold))));
+        Assert.Equal(Visuals.ColorsCapability, ex.Capability);
+        kiln.As(modA, () => Visuals.Set(player.Entity, VisualOverride.Hide(VisualSlot.Head)));
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-// Managed runtime for Kiln.Visuals: server priority layering, EffectiveChanged dispatch, kiln:visuals v1 replication,
-// client local preview tracking, player leave / entity despawn cleanup, and mod unload cleanup.
+// Managed runtime for Kiln.Visuals: server priority layering, EffectiveChanged dispatch, kiln:visuals v1 and kiln:visuals2
+// replication (v2 frames carry colours and KEEP entries to Kiln clients that have the channel; v1-only clients get v1
+// frames without them), client local preview tracking, player leave / entity despawn cleanup, and mod unload cleanup.
 using System.Reflection;
 using System.Runtime.InteropServices;
 
@@ -19,13 +20,19 @@ internal interface IVisualsHost
     bool EquipmentAvailable { get; }
     bool GliderAvailable { get; }
     bool SyncAvailable { get; }
+    /// <summary>kiln.visuals takes colour entries (its v2 table) and reports <c>visuals.colors</c>.</summary>
+    bool ColorsAvailable { get; }
+    /// <summary>kiln.visuals has its v2 table (set_ex and friends), whatever the capability row says.</summary>
+    bool NativeColors { get; }
 
-    int NativeSet(ulong owner, in VisualsNative.OverrideEntry entry);
-    int NativeSetBatch(ulong owner, ReadOnlySpan<VisualsNative.OverrideEntry> entries);
+    /// <summary>Sets one entry; <paramref name="colors"/> is read when the entry has <see cref="VisualsNative.FlagColors"/>.</summary>
+    int NativeSet(ulong owner, in VisualsNative.OverrideEntry entry, in VisualsNative.ColorsData colors);
+    /// <summary>Sets a batch; <paramref name="colors"/> is empty or parallel to <paramref name="entries"/>.</summary>
+    int NativeSetBatch(ulong owner, ReadOnlySpan<VisualsNative.OverrideEntry> entries, ReadOnlySpan<VisualsNative.ColorsData> colors);
     int NativeClearSlot(ulong owner, uint entityId, uint slot, uint flags);
     int NativeClearEntity(ulong owner, uint entityId, uint flags);
     int NativeClearOwner(ulong owner);
-    int NativeGetEffective(uint entityId, uint slot, out VisualsNative.OverrideEntry entry);
+    int NativeGetEffective(uint entityId, uint slot, out VisualsNative.OverrideEntry entry, out VisualsNative.ColorsData colors);
 
     bool IsHosting { get; }
     bool IsClient { get; }
@@ -39,14 +46,21 @@ internal interface IVisualsHost
 
     int MaxWireMessageBytes { get; }
     ulong CreateSyncOwner();
-    void SendToPeer(object peer, ushort messageId, ReadOnlySpan<byte> body);
-    void BroadcastToReadyNonHostPeers(ushort messageId, ReadOnlySpan<byte> body);
+    /// <summary>The frame version a peer reads: 2 when it has kiln:visuals2, else 1.</summary>
+    byte PeerWireVersion(object peer);
+    /// <summary>Whether any ready non-host peer reads <paramref name="wireVersion"/> frames (encoding is skipped when not).</summary>
+    bool HasReadyPeers(byte wireVersion);
+    /// <summary>Sends a frame of <paramref name="wireVersion"/> on that version's channel.</summary>
+    void SendToPeer(object peer, byte wireVersion, ushort messageId, ReadOnlySpan<byte> body);
+    /// <summary>Sends a frame of <paramref name="wireVersion"/> to every ready non-host peer that reads that version.</summary>
+    void BroadcastToReadyNonHostPeers(byte wireVersion, ushort messageId, ReadOnlySpan<byte> body);
     void Log(LogLevel level, string text);
 }
 
 internal static unsafe class VisualsRuntime
 {
-    private readonly record struct ServerEntryVal(byte Mode, byte SyncFlags, uint ItemId, uint DyeItemId, int Priority);
+    private readonly record struct ServerEntryVal(byte Mode, byte SyncFlags, uint ItemId, uint DyeItemId, int Priority,
+        bool BaseLayer = false, VisualsNative.ColorsData Colors = default);
 
     private readonly record struct EffectiveSlot(
         bool Active,
@@ -55,7 +69,8 @@ internal static unsafe class VisualsRuntime
         uint ItemId,
         uint DyeItemId,
         int Priority,
-        ulong Owner)
+        ulong Owner,
+        VisualsNative.ColorsData Colors = default)
     {
         public bool SameEffective(in EffectiveSlot other) =>
             Active == other.Active &&
@@ -63,14 +78,16 @@ internal static unsafe class VisualsRuntime
             SyncFlags == other.SyncFlags &&
             ItemId == other.ItemId &&
             DyeItemId == other.DyeItemId &&
-            Priority == other.Priority;
+            Priority == other.Priority &&
+            Colors == other.Colors;
 
         public bool SameWire(in EffectiveSlot other) =>
             Active == other.Active &&
             Mode == other.Mode &&
             SyncFlags == other.SyncFlags &&
             ItemId == other.ItemId &&
-            DyeItemId == other.DyeItemId;
+            DyeItemId == other.DyeItemId &&
+            Colors == other.Colors;
     }
 
     private sealed class EntitySlots
@@ -94,20 +111,38 @@ internal static unsafe class VisualsRuntime
         public bool EquipmentAvailable => VisualsNative.T != null && Capabilities.Is(VisualsCaps.Equipment);
         public bool GliderAvailable => VisualsNative.T != null && Capabilities.Is(VisualsCaps.Glider);
         public bool SyncAvailable => VisualsNative.T != null && Network.Available && Capabilities.Is(VisualsCaps.Sync);
+        public bool ColorsAvailable => VisualsNative.T2 != null && Capabilities.Is(VisualsCaps.Colors);
+        public bool NativeColors => VisualsNative.T2 != null;
 
-        public int NativeSet(ulong owner, in VisualsNative.OverrideEntry entry)
+        public int NativeSet(ulong owner, in VisualsNative.OverrideEntry entry, in VisualsNative.ColorsData colors)
         {
+            var copy = entry;
+            if ((entry.Flags & VisualsNative.FlagColors) != 0 || entry.Mode == VisualsNative.ModeKeep)
+            {
+                var t2 = VisualsNative.T2;
+                if (t2 == null || t2->SetEx == null) return VisualsNative.ErrUnavailable;
+                var c = colors;
+                return t2->SetEx(owner, &copy, &c);
+            }
             var t = VisualsNative.T;
             if (t == null || t->Set == null) return VisualsNative.ErrUnavailable;
-            var copy = entry;
             return t->Set(owner, &copy);
         }
 
-        public int NativeSetBatch(ulong owner, ReadOnlySpan<VisualsNative.OverrideEntry> entries)
+        public int NativeSetBatch(ulong owner, ReadOnlySpan<VisualsNative.OverrideEntry> entries, ReadOnlySpan<VisualsNative.ColorsData> colors)
         {
+            if (entries.IsEmpty) return VisualsNative.Ok;
+            if (!colors.IsEmpty)
+            {
+                if (colors.Length != entries.Length) return VisualsNative.ErrInvalidArgument;
+                var t2 = VisualsNative.T2;
+                if (t2 == null || t2->SetBatchEx == null) return VisualsNative.ErrUnavailable;
+                fixed (VisualsNative.OverrideEntry* p = entries)
+                fixed (VisualsNative.ColorsData* c = colors)
+                    return t2->SetBatchEx(owner, p, c, (uint)entries.Length);
+            }
             var t = VisualsNative.T;
             if (t == null || t->SetBatch == null) return VisualsNative.ErrUnavailable;
-            if (entries.IsEmpty) return VisualsNative.Ok;
             fixed (VisualsNative.OverrideEntry* p = entries)
                 return t->SetBatch(owner, p, (uint)entries.Length);
         }
@@ -133,9 +168,17 @@ internal static unsafe class VisualsRuntime
             return t->ClearOwner(owner);
         }
 
-        public int NativeGetEffective(uint entityId, uint slot, out VisualsNative.OverrideEntry entry)
+        public int NativeGetEffective(uint entityId, uint slot, out VisualsNative.OverrideEntry entry, out VisualsNative.ColorsData colors)
         {
             entry = new VisualsNative.OverrideEntry { Size = (uint)sizeof(VisualsNative.OverrideEntry) };
+            colors = default;
+            var t2 = VisualsNative.T2;
+            if (t2 != null && t2->GetEffectiveEx != null)
+            {
+                fixed (VisualsNative.OverrideEntry* p = &entry)
+                fixed (VisualsNative.ColorsData* c = &colors)
+                    return t2->GetEffectiveEx(entityId, slot, p, c);
+            }
             var t = VisualsNative.T;
             if (t == null || t->GetEffective == null) return VisualsNative.ErrUnavailable;
             fixed (VisualsNative.OverrideEntry* p = &entry)
@@ -156,21 +199,46 @@ internal static unsafe class VisualsRuntime
 
         public ulong CreateSyncOwner() => Backend.Current.OwnerCreate("kiln.visuals.sync");
 
-        public void SendToPeer(object peer, ushort messageId, ReadOnlySpan<byte> body)
+        public byte PeerWireVersion(object peer) =>
+            peer is NetPeer p && p.HasChannel(VisualsWire.ChannelNameV2) ? VisualsWire.FormatVersionV2 : VisualsWire.FormatVersion;
+
+        private static NetChannel? ChannelOf(byte wireVersion) => wireVersion == VisualsWire.FormatVersionV2 ? _channelV2 : _channel;
+
+        public bool HasReadyPeers(byte wireVersion)
         {
-            if (_channel is { } ch && peer is NetPeer p)
+            if (ChannelOf(wireVersion) is null) return false;
+            var hosting = IsHosting;
+            var localPlayer = hosting ? LocalPlayer : EntityId.None;
+            foreach (var p in Network.Peers)
+            {
+                if (ReadsVersion(p, wireVersion) && !IsLocalHostPeer(p, hosting, localPlayer)) return true;
+            }
+            return false;
+        }
+
+        private bool ReadsVersion(NetPeer p, byte wireVersion)
+        {
+            if (p.State != NetPeerState.Ready || p.IsServer) return false;
+            return wireVersion == VisualsWire.FormatVersionV2
+                ? p.HasChannel(VisualsWire.ChannelNameV2)
+                : p.HasChannel(VisualsWire.ChannelName) && !p.HasChannel(VisualsWire.ChannelNameV2);
+        }
+
+        public void SendToPeer(object peer, byte wireVersion, ushort messageId, ReadOnlySpan<byte> body)
+        {
+            if (ChannelOf(wireVersion) is { } ch && peer is NetPeer p)
                 ch.SendRaw(p, messageId, body);
         }
 
-        public void BroadcastToReadyNonHostPeers(ushort messageId, ReadOnlySpan<byte> body)
+        public void BroadcastToReadyNonHostPeers(byte wireVersion, ushort messageId, ReadOnlySpan<byte> body)
         {
-            var ch = _channel;
+            var ch = ChannelOf(wireVersion);
             if (ch is null) return;
             var hosting = IsHosting;
             var localPlayer = hosting ? LocalPlayer : EntityId.None;
             foreach (var p in Network.Peers)
             {
-                if (p.State != NetPeerState.Ready || p.IsServer || !p.HasChannel(VisualsWire.ChannelName)) continue;
+                if (!ReadsVersion(p, wireVersion)) continue;
                 if (IsLocalHostPeer(p, hosting, localPlayer)) continue;
                 ch.SendRaw(p, messageId, body);
             }
@@ -185,6 +253,7 @@ internal static unsafe class VisualsRuntime
     private static bool _started;
     private static int _startGeneration = -1;
     private static NetChannel? _channel;
+    private static NetChannel? _channelV2;
     private static IDisposable? _serverTickSub;
     private static IDisposable? _playerLeftSub;
     private static IDisposable? _peerLeftSub;
@@ -211,7 +280,7 @@ internal static unsafe class VisualsRuntime
     // Client local preview layer: owner -> active slot bitmask on _previewEntityId, plus pending entries queued while
     // in-game before the local player spawns.
     private static readonly Dictionary<ulong, byte> PreviewOwnerMasks = new();
-    private static readonly Dictionary<(ulong Owner, int Slot), VisualsNative.OverrideEntry> PendingPreviews = new();
+    private static readonly Dictionary<(ulong Owner, int Slot), (VisualsNative.OverrideEntry Entry, VisualsNative.ColorsData Colors)> PendingPreviews = new();
     private static uint _previewEntityId;
     private static uint _previewClientSession;
 
@@ -229,6 +298,7 @@ internal static unsafe class VisualsRuntime
     internal static bool IsEquipmentAvailable() => _host.EquipmentAvailable;
     internal static bool IsGliderAvailable() => _host.GliderAvailable;
     internal static bool IsSyncAvailable() => _host.SyncAvailable;
+    internal static bool IsColorsAvailable() => _host.ColorsAvailable;
 
     internal static bool IsLocalHostPeer(NetPeer peer, bool hosting, EntityId localPlayer) =>
         IsLocalHostPeerId(peer.Id, peer.IsServer, peer.IsLab, peer.Player, hosting, localPlayer);
@@ -239,6 +309,11 @@ internal static unsafe class VisualsRuntime
 
     internal static bool WinsOver(ulong ownerA, int priorityA, ulong ownerB, int priorityB) =>
         priorityA != priorityB ? priorityA > priorityB : ownerA > ownerB;
+
+    /// <summary>The server layer's order, as native kiln.visuals: an entry without <see cref="VisualsNative.FlagBaseLayer"/>
+    /// beats every base entry; then priority, then owner.</summary>
+    internal static bool WinsOver(ulong ownerA, int priorityA, bool baseA, ulong ownerB, int priorityB, bool baseB) =>
+        baseA != baseB ? baseB : WinsOver(ownerA, priorityA, ownerB, priorityB);
 
     internal static void EnsureStarted()
     {
@@ -294,6 +369,14 @@ internal static unsafe class VisualsRuntime
                     ch.Ready += OnChannelReady;
                     _channel = ch;
                 }
+                if (_channelV2 is null)
+                {
+                    var ch = Network.Channel(VisualsWire.ChannelNameV2, VisualsWire.ChannelVersion, required: false,
+                        maxMessageBytes: VisualsWire.MaxMessageBytes);
+                    ch.OnRaw(OnRawNetworkMessage);
+                    ch.Ready += OnChannelReadyV2;
+                    _channelV2 = ch;
+                }
                 _peerLeftSub?.Dispose();
                 _peerLeftSub = Events.On<NetPeerLeftEvent>(OnNetPeerLeft, EventPriority.Monitor);
                 if (!_netDisconnectedHooked && Client.Available && Client.IsClient)
@@ -326,6 +409,8 @@ internal static unsafe class VisualsRuntime
             _serverStoppingSub = null;
             try { _channel?.Dispose(); } catch { /* closing on reset */ }
             _channel = null;
+            try { _channelV2?.Dispose(); } catch { /* closing on reset */ }
+            _channelV2 = null;
 
             SlotOwners.Clear();
             OwnerSlots.Clear();
@@ -351,6 +436,7 @@ internal static unsafe class VisualsRuntime
             CallerOwnerOverride = null;
             _host = host ?? LiveVisualsHost.Instance;
         }
+        VisualsItemColors.Reset();
     }
 
     // ---- EffectiveChanged subscription ----
@@ -392,17 +478,39 @@ internal static unsafe class VisualsRuntime
         RequireServerTick(api);
         EnsureStarted();
         var owner = RequireOwner(api, null, out var mod);
-        var nativeEntry = VisualsNative.ToNative(entity, entry, localPreview: false, api);
+        SetCore(owner, mod, entity, entry, api, extraFlags: 0);
+    }
+
+    /// <summary>Kiln's own server entry (per-item colours): <paramref name="owner"/> is a Kiln owner, not a mod's;
+    /// <paramref name="extraFlags"/> adds <see cref="VisualsNative.FlagBaseLayer"/>.</summary>
+    internal static void SetOwned(ulong owner, EntityId entity, VisualOverride entry, uint extraFlags, string api)
+    {
+        EnsureStarted();
+        SetCore(owner, null, entity, entry, api, extraFlags);
+    }
+
+    /// <summary>Clears Kiln's own server entry (see <see cref="SetOwned"/>).</summary>
+    internal static void ClearOwned(ulong owner, EntityId entity, VisualSlot slot, string api)
+    {
+        EnsureStarted();
+        ClearSlotCore(owner, null, entity, slot, api);
+    }
+
+    private static void SetCore(ulong owner, ModContext? mod, EntityId entity, VisualOverride entry, string api, uint extraFlags)
+    {
+        var nativeEntry = VisualsNative.ToNative(entity, entry, localPreview: false, api, out var colors);
 
         if (nativeEntry.Mode == VisualsNative.ModeNone)
         {
             ClearSlotCore(owner, mod, entity, entry.Slot, api);
             return;
         }
+        nativeEntry.Flags |= extraFlags;
 
         RequireSlotCapability(entry.Slot);
+        if (NeedsColors(in nativeEntry)) RequireColors();
 
-        var rc = _host.NativeSet(owner, in nativeEntry);
+        var rc = _host.NativeSet(owner, in nativeEntry, in colors);
         CheckNativeResult(rc, entry.Slot, api);
 
         WatchMod(mod);
@@ -412,7 +520,7 @@ internal static unsafe class VisualsRuntime
 
         lock (StateLock)
         {
-            ApplyServerEntryLocked(owner, in nativeEntry, out var before, out var after, out entityEmptied);
+            ApplyServerEntryLocked(owner, in nativeEntry, in colors, out var before, out var after, out entityEmptied);
             if (!before.SameEffective(in after))
                 changedEvents = [(entity, entry.Slot)];
             if (!before.SameWire(in after) && !entityEmptied)
@@ -438,27 +546,31 @@ internal static unsafe class VisualsRuntime
         if (entries.IsEmpty) return;
 
         var nativeBatch = new VisualsNative.OverrideEntry[entries.Length];
+        var batchColors = new VisualsNative.ColorsData[entries.Length];
         var needsEquipment = false;
         var needsGlider = false;
+        var needsColors = false;
         var hasAnyNonClear = false;
         for (var i = 0; i < entries.Length; i++)
         {
-            var ne = VisualsNative.ToNative(entity, entries[i], localPreview: false, api);
+            var ne = VisualsNative.ToNative(entity, entries[i], localPreview: false, api, out batchColors[i]);
             nativeBatch[i] = ne;
             if (ne.Mode != VisualsNative.ModeNone)
             {
                 hasAnyNonClear = true;
                 if (entries[i].Slot == VisualSlot.Glider) needsGlider = true;
                 else needsEquipment = true;
+                needsColors |= NeedsColors(in ne);
             }
         }
 
         if (needsEquipment) RequireSlotCapability(VisualSlot.Head);
         if (needsGlider) RequireSlotCapability(VisualSlot.Glider);
+        if (needsColors) RequireColors();
 
         if (hasAnyNonClear || _host.NativeAvailable)
         {
-            var rc = _host.NativeSetBatch(owner, nativeBatch);
+            var rc = _host.NativeSetBatch(owner, nativeBatch, needsColors ? batchColors : default);
             if (hasAnyNonClear)
                 CheckNativeResult(rc, needsGlider && !needsEquipment ? VisualSlot.Glider : VisualSlot.Head, api);
             else if (rc == VisualsNative.ErrRevoked)
@@ -486,7 +598,7 @@ internal static unsafe class VisualsRuntime
                     touchedMask |= 1 << s;
                     beforeSlots[s] = existing is not null ? existing.Slots[s] : default;
                 }
-                StoreRawServerEntryLocked(owner, in nativeBatch[i]);
+                StoreRawServerEntryLocked(owner, in nativeBatch[i], in batchColors[i]);
             }
 
             for (var s = 0; s < VisualsNative.SlotCount; s++)
@@ -634,8 +746,8 @@ internal static unsafe class VisualsRuntime
             throw new ArgumentException($"Visuals.Effective: slot {(int)slot} is not a valid VisualSlot", nameof(slot));
         if (entity.IsNone) return null;
         if (!_host.NativeAvailable) return null;
-        var rc = _host.NativeGetEffective(entity.Value, (uint)slot, out var raw);
-        return rc == VisualsNative.Ok ? VisualsNative.FromNative(in raw) : null;
+        var rc = _host.NativeGetEffective(entity.Value, (uint)slot, out var raw, out var colors);
+        return rc == VisualsNative.Ok ? VisualsNative.FromNative(in raw, in colors) : null;
     }
 
     // ---- Client Local Preview API ----
@@ -649,7 +761,7 @@ internal static unsafe class VisualsRuntime
         if (!Enum.IsDefined(entry.Slot))
             throw new ArgumentException($"{api}: slot {(int)entry.Slot} is not a valid VisualSlot", nameof(entry));
 
-        if (!entry.Hidden && entry.Item is null)
+        if (!entry.Hidden && entry.Item is null && entry.Colors is null)
         {
             // Validate flags even on Clear so invalid flag bits fail consistently.
             if (((uint)entry.Flags & ~VisualsNative.PublicFlagsMask) != 0)
@@ -659,8 +771,9 @@ internal static unsafe class VisualsRuntime
         }
 
         // Validate entry against a placeholder non-zero entity id first so invalid entries always throw ArgumentException.
-        var placeholder = VisualsNative.ToNative(new EntityId(1), entry, localPreview: true, api);
+        var placeholder = VisualsNative.ToNative(new EntityId(1), entry, localPreview: true, api, out var placeholderColors);
         RequireSlotCapability(entry.Slot);
+        if (NeedsColors(in placeholder)) RequireColors();
 
         WatchMod(mod);
         lock (StateLock)
@@ -673,12 +786,12 @@ internal static unsafe class VisualsRuntime
                 if (mod is { Alive: false })
                     throw new InvalidOperationException("the mod is unloading");
                 _previewClientSession = session;
-                PendingPreviews[(owner, (int)entry.Slot)] = placeholder;
+                PendingPreviews[(owner, (int)entry.Slot)] = (placeholder, placeholderColors);
                 return;
             }
 
-            var nativeEntry = VisualsNative.ToNative(local, entry, localPreview: true, api);
-            var rc = _host.NativeSet(owner, in nativeEntry);
+            var nativeEntry = VisualsNative.ToNative(local, entry, localPreview: true, api, out var colors);
+            var rc = _host.NativeSet(owner, in nativeEntry, in colors);
             CheckNativeResult(rc, entry.Slot, api);
 
             _previewEntityId = local.Value;
@@ -698,21 +811,25 @@ internal static unsafe class VisualsRuntime
 
         var needsEquipment = false;
         var needsGlider = false;
+        var needsColors = false;
         var validated = new VisualsNative.OverrideEntry[entries.Length];
+        var validatedColors = new VisualsNative.ColorsData[entries.Length];
         for (var i = 0; i < entries.Length; i++)
         {
             var e = entries[i];
-            var ne = VisualsNative.ToNative(new EntityId(1), e, localPreview: true, api);
+            var ne = VisualsNative.ToNative(new EntityId(1), e, localPreview: true, api, out validatedColors[i]);
             validated[i] = ne;
             if (ne.Mode != VisualsNative.ModeNone)
             {
                 if (e.Slot == VisualSlot.Glider) needsGlider = true;
                 else needsEquipment = true;
+                needsColors |= NeedsColors(in ne);
             }
         }
 
         if (needsEquipment) RequireSlotCapability(VisualSlot.Head);
         if (needsGlider) RequireSlotCapability(VisualSlot.Glider);
+        if (needsColors) RequireColors();
 
         WatchMod(mod);
         lock (StateLock)
@@ -728,7 +845,7 @@ internal static unsafe class VisualsRuntime
                 {
                     var key = (owner, (int)validated[i].Slot);
                     if (validated[i].Mode == VisualsNative.ModeNone) PendingPreviews.Remove(key);
-                    else PendingPreviews[key] = validated[i];
+                    else PendingPreviews[key] = (validated[i], validatedColors[i]);
                 }
                 if (PendingPreviews.Count > 0 || PreviewOwnerMasks.Count > 0)
                     _previewClientSession = session;
@@ -739,9 +856,9 @@ internal static unsafe class VisualsRuntime
 
             var nativeBatch = new VisualsNative.OverrideEntry[entries.Length];
             for (var i = 0; i < entries.Length; i++)
-                nativeBatch[i] = VisualsNative.ToNative(local, entries[i], localPreview: true, api);
+                nativeBatch[i] = VisualsNative.ToNative(local, entries[i], localPreview: true, api, out validatedColors[i]);
 
-            var rc = _host.NativeSetBatch(owner, nativeBatch);
+            var rc = _host.NativeSetBatch(owner, nativeBatch, needsColors ? validatedColors : default);
             if (needsEquipment || needsGlider)
                 CheckNativeResult(rc, needsGlider && !needsEquipment ? VisualSlot.Glider : VisualSlot.Head, api);
             else if (rc == VisualsNative.ErrRevoked)
@@ -873,15 +990,16 @@ internal static unsafe class VisualsRuntime
         if (PendingPreviews.Count == 0 || local.IsNone) return;
 
         // Group pending entries per owner so each owner gets one atomic NativeSetBatch call.
-        Dictionary<ulong, List<VisualsNative.OverrideEntry>>? byOwner = null;
+        Dictionary<ulong, (List<VisualsNative.OverrideEntry> Entries, List<VisualsNative.ColorsData> Colors)>? byOwner = null;
         foreach (var ((owner, _), template) in PendingPreviews)
         {
-            var entry = template;
+            var entry = template.Entry;
             entry.EntityId = local.Value;
-            byOwner ??= new Dictionary<ulong, List<VisualsNative.OverrideEntry>>();
-            if (!byOwner.TryGetValue(owner, out var list))
-                byOwner[owner] = list = new List<VisualsNative.OverrideEntry>(4);
-            list.Add(entry);
+            byOwner ??= new Dictionary<ulong, (List<VisualsNative.OverrideEntry>, List<VisualsNative.ColorsData>)>();
+            if (!byOwner.TryGetValue(owner, out var lists))
+                byOwner[owner] = lists = (new List<VisualsNative.OverrideEntry>(4), new List<VisualsNative.ColorsData>(4));
+            lists.Entries.Add(entry);
+            lists.Colors.Add(template.Colors);
         }
         PendingPreviews.Clear();
 
@@ -891,9 +1009,12 @@ internal static unsafe class VisualsRuntime
             return;
         }
 
-        foreach (var (owner, list) in byOwner)
+        foreach (var (owner, (list, colorList)) in byOwner)
         {
-            var rc = _host.NativeSetBatch(owner, CollectionsMarshal.AsSpan(list));
+            var anyColors = false;
+            for (var i = 0; i < list.Count; i++) anyColors |= NeedsColors(list[i]);
+            var rc = _host.NativeSetBatch(owner, CollectionsMarshal.AsSpan(list),
+                anyColors ? CollectionsMarshal.AsSpan(colorList) : default);
             if (rc != VisualsNative.Ok) continue;
             PreviewOwnerMasks.TryGetValue(owner, out var mask);
             for (var i = 0; i < list.Count; i++)
@@ -929,9 +1050,17 @@ internal static unsafe class VisualsRuntime
         }
     }
 
-    // ---- Internal Sync Channel Handlers (kiln:visuals v1) ----
+    // ---- Internal Sync Channel Handlers (kiln:visuals v1, kiln:visuals2) ----
 
     internal static void OnChannelReady(NetPeer peer)
+    {
+        if (peer.IsServer) return;
+        if (IsLocalHostPeer(peer, _host.IsHosting, _host.LocalPlayer)) return;
+        if (_host.PeerWireVersion(peer) != VisualsWire.FormatVersion) return;  // it reads kiln:visuals2: that Ready sends
+        SendSnapshotToPeer(peer);
+    }
+
+    internal static void OnChannelReadyV2(NetPeer peer)
     {
         if (peer.IsServer) return;
         if (IsLocalHostPeer(peer, _host.IsHosting, _host.LocalPlayer)) return;
@@ -960,7 +1089,7 @@ internal static unsafe class VisualsRuntime
                     {
                         if ((es.Mask & (1 << s)) == 0) continue;
                         var eff = es.Slots[s];
-                        slots[idx++] = new VisualsWireSlot((byte)s, eff.Mode, eff.SyncFlags, eff.ItemId, eff.DyeItemId);
+                        slots[idx++] = new VisualsWireSlot((byte)s, eff.Mode, eff.SyncFlags, eff.ItemId, eff.DyeItemId, eff.Colors);
                     }
                     snapshot.Add(new VisualsWireEntity(entityId, es.Mask, slots));
                 }
@@ -968,9 +1097,10 @@ internal static unsafe class VisualsRuntime
             }
         }
 
-        var chunks = VisualsWire.EncodeSnapshotChunks(snapshot, _host.MaxWireMessageBytes);
+        var version = _host.PeerWireVersion(peer);
+        var chunks = VisualsWire.EncodeSnapshotChunks(snapshot, _host.MaxWireMessageBytes, version);
         for (var i = 0; i < chunks.Count; i++)
-            _host.SendToPeer(peer, VisualsWire.MsgSnapshot, chunks[i]);
+            _host.SendToPeer(peer, version, VisualsWire.MsgSnapshot, chunks[i]);
     }
 
     private static void OnRawNetworkMessage(NetContext ctx, ushort messageId, ReadOnlySpan<byte> body) =>
@@ -978,7 +1108,8 @@ internal static unsafe class VisualsRuntime
 
     internal static bool OnWireMessage(bool toServer, ushort messageId, ReadOnlySpan<byte> body)
     {
-        // kiln:visuals v1 is strictly server -> client; drop any client -> server message cleanly.
+        // kiln:visuals (v1 frames) and kiln:visuals2 (v2 frames) are strictly server -> client; drop any client -> server
+        // message cleanly. The decoders take either frame version, each by its own rules.
         if (toServer) return false;
         // Local host client shares the server's native kiln.visuals table: never duplicate sync entries.
         if (_host.IsHosting) return true;
@@ -993,7 +1124,7 @@ internal static unsafe class VisualsRuntime
             switch (messageId)
             {
                 case VisualsWire.MsgSnapshot:
-                    if (!VisualsWire.TryDecodeSnapshot(body, limit, out var reset, out var snapEntries))
+                    if (!VisualsWire.TryDecodeSnapshot(body, limit, out var reset, out var snapEntries, out var snapColors))
                     {
                         LogBadPacket("rejected malformed snapshot");
                         return false;
@@ -1009,7 +1140,7 @@ internal static unsafe class VisualsRuntime
                     }
                     if (snapEntries is { Count: > 0 })
                     {
-                        _host.NativeSetBatch(syncOwner, CollectionsMarshal.AsSpan(snapEntries));
+                        ApplySyncedBatch(syncOwner, snapEntries, snapColors);
                         lock (StateLock)
                         {
                             if (_host.InGame && _syncClientSession == 0) _syncClientSession = _host.ClientWorldSession;
@@ -1020,14 +1151,14 @@ internal static unsafe class VisualsRuntime
                     return true;
 
                 case VisualsWire.MsgDelta:
-                    if (!VisualsWire.TryDecodeDelta(body, limit, out var deltaEntries))
+                    if (!VisualsWire.TryDecodeDelta(body, limit, out var deltaEntries, out var deltaColors))
                     {
                         LogBadPacket("rejected malformed delta");
                         return false;
                     }
                     if (deltaEntries is { Count: > 0 })
                     {
-                        _host.NativeSetBatch(syncOwner, CollectionsMarshal.AsSpan(deltaEntries));
+                        ApplySyncedBatch(syncOwner, deltaEntries, deltaColors);
                         lock (StateLock)
                         {
                             if (_host.InGame && _syncClientSession == 0) _syncClientSession = _host.ClientWorldSession;
@@ -1068,6 +1199,36 @@ internal static unsafe class VisualsRuntime
             LogBadPacket($"failed to process message {messageId}: {e.Message}");
             return false;
         }
+    }
+
+    /// <summary>A decoded frame into the sync owner's native entries. Without kiln.visuals v2 here (an older native core
+    /// beside this managed one) colours are dropped: a KEEP entry clears the slot, an ITEM entry keeps its item.</summary>
+    private static void ApplySyncedBatch(ulong syncOwner, List<VisualsNative.OverrideEntry> entries, List<VisualsNative.ColorsData>? colors)
+    {
+        if (colors is null)
+        {
+            _host.NativeSetBatch(syncOwner, CollectionsMarshal.AsSpan(entries), default);
+            return;
+        }
+        if (_host.NativeColors)
+        {
+            _host.NativeSetBatch(syncOwner, CollectionsMarshal.AsSpan(entries), CollectionsMarshal.AsSpan(colors));
+            return;
+        }
+        var plain = new VisualsNative.OverrideEntry[entries.Count];
+        for (var i = 0; i < plain.Length; i++)
+        {
+            var e = entries[i];
+            e.Flags &= ~VisualsNative.FlagColors;
+            if (e.Mode == VisualsNative.ModeKeep)
+            {
+                e.Mode = VisualsNative.ModeNone;
+                e.DyeItemId = 0;
+                e.Flags = 0;
+            }
+            plain[i] = e;
+        }
+        _host.NativeSetBatch(syncOwner, plain, default);
     }
 
     private static ulong EnsureSyncOwner()
@@ -1155,6 +1316,8 @@ internal static unsafe class VisualsRuntime
             foreach (var (owner, entityId) in nativeClears)
                 _host.NativeClearEntity(owner, entityId, VisualsNative.FlagNone);
         }
+        if (actuallyPurged is { Count: > 0 })
+            VisualsItemColors.Forget(actuallyPurged);
 
         if (broadcast && actuallyPurged is { Count: > 0 })
             BroadcastClearEntities(CollectionsMarshal.AsSpan(actuallyPurged));
@@ -1167,6 +1330,8 @@ internal static unsafe class VisualsRuntime
     private static void OnServiceTick(in TickInfo _)
     {
         ServerPump();
+        if (!_host.IsClient || _host.IsHosting)
+            VisualsItemColors.Pump(_host.ServerWorldSession);
         if (_host.IsClient || HasClientTrackingState())
             ClientPump();
     }
@@ -1433,16 +1598,16 @@ internal static unsafe class VisualsRuntime
 
     // ---- Helpers ----
 
-    private static void ApplyServerEntryLocked(ulong owner, in VisualsNative.OverrideEntry ne,
+    private static void ApplyServerEntryLocked(ulong owner, in VisualsNative.OverrideEntry ne, in VisualsNative.ColorsData colors,
         out EffectiveSlot before, out EffectiveSlot after, out bool entityEmptied)
     {
         var slot = (int)ne.Slot;
         before = ServerEntities.TryGetValue(ne.EntityId, out var existing) ? existing.Slots[slot] : default;
-        StoreRawServerEntryLocked(owner, in ne);
+        StoreRawServerEntryLocked(owner, in ne, in colors);
         after = RecomputeSlotWinnerLocked(ne.EntityId, slot, out entityEmptied);
     }
 
-    private static void StoreRawServerEntryLocked(ulong owner, in VisualsNative.OverrideEntry ne)
+    private static void StoreRawServerEntryLocked(ulong owner, in VisualsNative.OverrideEntry ne, in VisualsNative.ColorsData colors)
     {
         var key = (ne.EntityId, (int)ne.Slot);
         if (ne.Mode == VisualsNative.ModeNone)
@@ -1451,8 +1616,10 @@ internal static unsafe class VisualsRuntime
             return;
         }
 
-        var syncFlags = (byte)(ne.Flags & VisualsNative.SyncFlagsMask);
-        var val = new ServerEntryVal((byte)ne.Mode, syncFlags, ne.ItemId, ne.DyeItemId, ne.Priority);
+        var syncFlags = (byte)(ne.Flags & VisualsNative.SyncFlagsMaskV2);
+        var hasColors = (ne.Flags & VisualsNative.FlagColors) != 0;
+        var val = new ServerEntryVal((byte)ne.Mode, syncFlags, ne.ItemId, ne.DyeItemId, ne.Priority,
+            (ne.Flags & VisualsNative.FlagBaseLayer) != 0, hasColors ? colors with { Reserved = 0 } : default);
         if (!SlotOwners.TryGetValue(key, out var byOwner))
             SlotOwners[key] = byOwner = new Dictionary<ulong, ServerEntryVal>(2);
         byOwner[owner] = val;
@@ -1492,7 +1659,7 @@ internal static unsafe class VisualsRuntime
             ServerEntryVal bestVal = default;
             foreach (var (owner, val) in byOwner)
             {
-                if (!hasBest || WinsOver(owner, val.Priority, bestOwner, bestVal.Priority))
+                if (!hasBest || WinsOver(owner, val.Priority, val.BaseLayer, bestOwner, bestVal.Priority, bestVal.BaseLayer))
                 {
                     hasBest = true;
                     bestOwner = owner;
@@ -1502,7 +1669,7 @@ internal static unsafe class VisualsRuntime
             if (hasBest)
             {
                 winner = new EffectiveSlot(true, bestVal.Mode, bestVal.SyncFlags, bestVal.ItemId, bestVal.DyeItemId,
-                    bestVal.Priority, bestOwner);
+                    bestVal.Priority, bestOwner, bestVal.Colors);
             }
         }
 
@@ -1535,24 +1702,39 @@ internal static unsafe class VisualsRuntime
 
     private static VisualsWireChange ToWireChange(uint entityId, byte slot, in EffectiveSlot eff) =>
         eff.Active
-            ? new VisualsWireChange(entityId, slot, eff.Mode, eff.SyncFlags, eff.ItemId, eff.DyeItemId)
+            ? new VisualsWireChange(entityId, slot, eff.Mode, eff.SyncFlags, eff.ItemId, eff.DyeItemId, eff.Colors)
             : new VisualsWireChange(entityId, slot, (byte)VisualsNative.ModeNone, 0, 0, 0);
+
+    private static readonly byte[] WireVersions = [VisualsWire.FormatVersion, VisualsWire.FormatVersionV2];
 
     private static void BroadcastDeltas(IReadOnlyList<VisualsWireChange> deltas)
     {
         if (deltas.Count == 0) return;
-        var chunks = VisualsWire.EncodeDeltaChunks(deltas, _host.MaxWireMessageBytes);
-        for (var i = 0; i < chunks.Count; i++)
-            _host.BroadcastToReadyNonHostPeers(VisualsWire.MsgDelta, chunks[i]);
+        foreach (var version in WireVersions)
+        {
+            if (!_host.HasReadyPeers(version)) continue;
+            var chunks = VisualsWire.EncodeDeltaChunks(deltas, _host.MaxWireMessageBytes, version);
+            for (var i = 0; i < chunks.Count; i++)
+                _host.BroadcastToReadyNonHostPeers(version, VisualsWire.MsgDelta, chunks[i]);
+        }
     }
 
     private static void BroadcastClearEntities(ReadOnlySpan<uint> entityIds)
     {
         if (entityIds.IsEmpty) return;
-        var chunks = VisualsWire.EncodeClearEntityChunks(entityIds, _host.MaxWireMessageBytes);
-        for (var i = 0; i < chunks.Count; i++)
-            _host.BroadcastToReadyNonHostPeers(VisualsWire.MsgClearEntity, chunks[i]);
+        foreach (var version in WireVersions)
+        {
+            if (!_host.HasReadyPeers(version)) continue;
+            var chunks = VisualsWire.EncodeClearEntityChunks(entityIds, _host.MaxWireMessageBytes, version);
+            for (var i = 0; i < chunks.Count; i++)
+                _host.BroadcastToReadyNonHostPeers(version, VisualsWire.MsgClearEntity, chunks[i]);
+        }
     }
+
+    private static bool NeedsColors(in VisualsNative.OverrideEntry e) =>
+        (e.Flags & VisualsNative.FlagColors) != 0 || e.Mode == VisualsNative.ModeKeep;
+
+    private static void RequireColors() => VisualsCaps.Require(VisualsCaps.Colors);
 
     private static void RaiseEffectiveChanged(List<(EntityId Entity, VisualSlot Slot)>? changes)
     {
@@ -1599,7 +1781,7 @@ internal static unsafe class VisualsRuntime
         }
     }
 
-    private static void RequireServerTick(string api)
+    internal static void RequireServerTick(string api)
     {
         if (TickThreadCheckOverride is { } check)
         {

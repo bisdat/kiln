@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// TestKit harness facade for the fake kiln.visuals v1 service (KilnHarness.Visuals).
+// TestKit harness facade for the fake kiln.visuals v2 service (KilnHarness.Visuals).
 namespace Kiln.TestKit;
 
 public sealed partial class KilnHarness
@@ -108,8 +108,8 @@ public sealed class HarnessVisuals
         lock (State.Gate)
         {
             VisualsFake.PruneRevokedLocked(_harness, State);
-            return VisualsFake.TryFindEffectiveLocked(State, entity.Value, (uint)slot, out var winner)
-                ? VisualsNative.FromNative(in winner)
+            return VisualsFake.TryFindEffectiveLocked(State, entity.Value, (uint)slot, out var winner, out var colors)
+                ? VisualsNative.FromNative(in winner, in colors)
                 : null;
         }
     }
@@ -126,8 +126,8 @@ public sealed class HarnessVisuals
             VisualsFake.PruneRevokedLocked(_harness, State);
             for (var s = 0; s < VisualsNative.SlotCount; s++)
             {
-                if (VisualsFake.TryFindEffectiveLocked(State, entity.Value, (uint)s, out var winner) &&
-                    VisualsNative.FromNative(in winner) is { } ov)
+                if (VisualsFake.TryFindEffectiveLocked(State, entity.Value, (uint)s, out var winner, out var colors) &&
+                    VisualsNative.FromNative(in winner, in colors) is { } ov)
                 {
                     result[(VisualSlot)s] = ov;
                 }
