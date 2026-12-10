@@ -81,9 +81,11 @@ class ClientItemEquipDefinitions(unittest.TestCase):
         for name in self.doc["constants"]:
             self.assertIn(name, feature["constants"])
         for req in ("clientitems/UiCommandLoop", "clientitems/UiHostCommand", "clientitems/UiDispatch",
+                    "@clientitems/UiDispatch.world", "clientitems/GetInputWorld", "@clientitems/GetInputWorld.body",
                     "clientitems/AllocChangeEquipEvent", "clientitems/ChangeEquipEventHash"):
             self.assertIn(req, feature["symbols"])
         for req in ("clientitems/app.client_host", "clientitems/host.client", "clientitems/client.world",
+                    "clientitems/client.input", "clientitems/input.world",
                     "clientitems/command.last", "clientitems/command.index_table", "clientitems/command.case_table"):
             self.assertIn(req, feature["constants"])
         # Independent degradation: equip feature does not require UiTransferCase or transfer event/cmd constants
@@ -151,6 +153,9 @@ class ClientItemEquipSignatures(unittest.TestCase):
             sha, *_ = BUILDS[build]
             self.assertTrue(features[FEATURE], build)
             self.assertTrue(features["items.client_moves"], build)
+            self.assertEqual(0x1D0, consts["clientitems/client.world"]["value"], build)
+            self.assertEqual(0x47D4E0 if build == 26430625 else 0x480AF0, consts["clientitems/client.input"]["value"], build)
+            self.assertEqual(8, consts["clientitems/input.world"]["value"], build)
             for name, expected in COMMAND.items():
                 self.assertEqual(expected, consts[name]["value"], (build, name))
             ref = reflection(sha)

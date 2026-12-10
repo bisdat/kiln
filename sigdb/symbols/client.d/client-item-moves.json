@@ -46,15 +46,39 @@
         }
       ]
     },
+    "@clientitems/UiDispatch.world": {
+      "comment": "UiDispatch's world-check case (rdi = the client, rdx = the command): skips when [client + client.input] is null, checks IsSimReady([client + client.world]), and gets [client + client.input] -> [input + input.world]",
+      "find": [
+        {
+          "scope": {
+            "symbol": "clientitems/UiDispatch",
+            "size": 256
+          },
+          "pattern": "48 83 BF {clientitems/client.input:d32} 00 0F B6 72 01 74 ?? 48 8B 8F {clientitems/client.world:d32} 48 85 C9 74 09 E8 ?? ?? ?? ?? 84 C0 75 ?? 48 8B 8F {clientitems/client.input:d32} E8 {clientitems/GetInputWorld:rel32}"
+        }
+      ]
+    },
+    "@clientitems/GetInputWorld.body": {
+      "comment": "reads keen::ecs::World* from the client input object ([rcx + input.world])",
+      "find": [
+        {
+          "scope": {
+            "symbol": "clientitems/GetInputWorld",
+            "size": 8
+          },
+          "pattern": "48 8B 41 {clientitems/input.world:d8} C3"
+        }
+      ]
+    },
     "clientitems/UiTransferCase": {
-      "comment": "the transfer case of UiDispatch (rdi = the client, rsi = the command): the event writer of [client + client.world], alloc(writer, TransferItemToInventoryEvent's type id, event.size); [event] = the client's clock; event.player = the local player; then the copies (qword target slot, dword target inventory, qword source slot, dword source inventory, byte type, word amount); flags = 0, and 1 << cmd[flag_index] when cmd[flag_on] != 0",
+      "comment": "the transfer case of UiDispatch (rdi = the client, rsi = the command): the event writer of GetInputWorld([client + client.input]), alloc(writer, TransferItemToInventoryEvent's type id, event.size); [event] = the client's clock; event.player = the local player; then the copies (qword target slot, dword target inventory, qword source slot, dword source inventory, byte type, word amount); flags = 0, and 1 << cmd[flag_index] when cmd[flag_on] != 0",
       "find": [
         {
           "scope": {
             "symbol": "clientitems/UiDispatch",
             "size": 8192
           },
-          "pattern": "48 8B 8F {clientitems/client.world:d32} E8 ?? ?? ?? ?? 44 0F B7 0D ?? ?? ?? ?? 41 B8 {clientitems/event.size:d32} 8B 15 ?? ?? ?? ?? 48 8B C8 E8 ?? ?? ?? ?? 4C 8B F0 48 85 C0 0F 84 ?? ?? ?? ?? 48 8B 8F ?? ?? ?? 00 48 89 08 48 8D 8F ?? ?? ?? 00 E8 ?? ?? ?? ?? 41 89 46 {clientitems/event.player:d8} 48 8B 4E {clientitems/cmd.target_slot:d8} 49 89 4E {clientitems/event.target_slot:d8} 8B 4E {clientitems/cmd.target:d8} 41 89 4E {clientitems/event.target:d8} 48 8B 4E {clientitems/cmd.source_slot:d8} 49 89 4E {clientitems/event.source_slot:d8} 8B 46 {clientitems/cmd.source:d8} 41 89 46 {clientitems/event.source:d8} 0F B6 46 {clientitems/cmd.type:d8} 41 88 46 {clientitems/event.type:d8} 0F B7 46 {clientitems/cmd.amount:d8} 66 41 89 46 {clientitems/event.amount:d8} 41 C6 46 {clientitems/event.flags:d8} 00 80 7E {clientitems/cmd.flag_on:d8} 00 0F 84 ?? ?? ?? ?? 0F B6 46 {clientitems/cmd.flag_index:d8} 33 DB 0F AB C3 41 88 5E {clientitems/event.flags:d8}"
+          "pattern": "48 8B 8F {clientitems/client.input:d32} E8 {clientitems/GetInputWorld:rel32} 44 0F B7 0D ?? ?? ?? ?? 41 B8 {clientitems/event.size:d32} 8B 15 ?? ?? ?? ?? 48 8B C8 E8 ?? ?? ?? ?? 4C 8B F0 48 85 C0 0F 84 ?? ?? ?? ?? 48 8B 8F ?? ?? ?? 00 48 89 08 48 8D 8F ?? ?? ?? 00 E8 ?? ?? ?? ?? 41 89 46 {clientitems/event.player:d8} 48 8B 4E {clientitems/cmd.target_slot:d8} 49 89 4E {clientitems/event.target_slot:d8} 8B 4E {clientitems/cmd.target:d8} 41 89 4E {clientitems/event.target:d8} 48 8B 4E {clientitems/cmd.source_slot:d8} 49 89 4E {clientitems/event.source_slot:d8} 8B 46 {clientitems/cmd.source:d8} 41 89 46 {clientitems/event.source:d8} 0F B6 46 {clientitems/cmd.type:d8} 41 88 46 {clientitems/event.type:d8} 0F B7 46 {clientitems/cmd.amount:d8} 66 41 89 46 {clientitems/event.amount:d8} 41 C6 46 {clientitems/event.flags:d8} 00 80 7E {clientitems/cmd.flag_on:d8} 00 0F 84 ?? ?? ?? ?? 0F B6 46 {clientitems/cmd.flag_index:d8} 33 DB 0F AB C3 41 88 5E {clientitems/event.flags:d8}"
         }
       ]
     }
@@ -69,7 +93,15 @@
       "min_votes": 1
     },
     "clientitems/client.world": {
-      "comment": "game client + this = its client world; 0 outside a game (0x47d4e0 on 26430625; Greeneye's kClientWorld)",
+      "comment": "game client + this = keen::ecs::World* (0x1d0 across builds; matches client.md)",
+      "min_votes": 1
+    },
+    "clientitems/client.input": {
+      "comment": "game client + this = the client input object; 0 outside a game (0x47d4e0 on 26430625, 0x480af0 on 27054636+; Greeneye mislabeled this kClientWorld)",
+      "min_votes": 2
+    },
+    "clientitems/input.world": {
+      "comment": "client input object + this = keen::ecs::World* (8, matching client/input.world)",
       "min_votes": 1
     },
     "clientitems/command.last": {
@@ -113,12 +145,17 @@
         "clientitems/UiHostCommand",
         "@clientitems/UiHostCommand.forward",
         "clientitems/UiDispatch",
+        "@clientitems/UiDispatch.world",
+        "clientitems/GetInputWorld",
+        "@clientitems/GetInputWorld.body",
         "clientitems/UiTransferCase"
       ],
       "constants": [
         "clientitems/app.client_host",
         "clientitems/host.client",
         "clientitems/client.world",
+        "clientitems/client.input",
+        "clientitems/input.world",
         "clientitems/command.last",
         "clientitems/command.index_table",
         "clientitems/command.case_table",

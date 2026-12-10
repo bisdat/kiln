@@ -33,7 +33,7 @@ FRAGMENT = ROOT / "sigdb/symbols/client.d/client-item-moves.json"
 SERVICE = ROOT / "native/services/items/client_items.cpp"
 FEATURE = "items.client_moves"
 EVENT = "keen::ecs::TransferItemToInventoryEvent"
-# build -> (sha256, the transfer command id, the client host and client world offsets). Static reads of each exe.
+# build -> (sha256, the transfer command id, the client host and client input offsets). Static reads of each exe.
 BUILDS = {
     26430625: ("5d9ef2f140b8ed49e30dbee655841b89d08baec20f799a1817e171a18a850c77", 0x2C, 0x352A0, 0x47D4E0),
     27054636: ("9dc2f50dbc4e1734e75bdfc1f76cba141e5013529fa2b6b3f1af04398470253c", 0x30, 0x358E0, 0x480AF0),
@@ -81,6 +81,7 @@ class ClientItemMovesDefinitions(unittest.TestCase):
         for name, c in self.doc["constants"].items():
             self.assertNotIn("value", c, name)
         self.assertEqual(2, self.doc["constants"]["clientitems/event.flags"]["min_votes"])
+        self.assertEqual(2, self.doc["constants"]["clientitems/client.input"]["min_votes"])
 
     def test_the_three_builds_reflect_the_event_the_case_fills(self):
         for build, (sha, *_rest) in BUILDS.items():
@@ -125,13 +126,16 @@ class ClientItemMovesSignatures(unittest.TestCase):
 
     def test_the_feature_resolves_with_the_offsets_and_the_reflection(self):
         for build, image, resolver, (syms, consts, features) in self.each():
-            sha, _command, host, world = BUILDS[build]
+            sha, _command, host, client_input = BUILDS[build]
             self.assertTrue(features[FEATURE], build)
             got = {name: consts[name]["value"] for name in COMMAND}
             self.assertEqual(COMMAND, got, build)
             self.assertEqual(host, consts["clientitems/app.client_host"]["value"], build)
             self.assertEqual(0x1B8, consts["clientitems/host.client"]["value"], build)
-            self.assertEqual(world, consts["clientitems/client.world"]["value"], build)
+            self.assertEqual(0x1D0, consts["clientitems/client.world"]["value"], build)
+            self.assertEqual(client_input, consts["clientitems/client.input"]["value"], build)
+            self.assertEqual(8, consts["clientitems/input.world"]["value"], build)
+            self.assertEqual(consts["client/input.world"]["value"], consts["clientitems/input.world"]["value"], build)
             fields = {f["name"]: f["offset"] for f in reflection(sha)[EVENT]["fields"]}
             for capture, name in EVENT_FIELDS.items():
                 self.assertEqual(fields[name], consts[capture]["value"], (build, capture))
@@ -141,6 +145,12 @@ class ClientItemMovesSignatures(unittest.TestCase):
             for name in ("clientitems/UiDispatch",):
                 pattern = doc["symbols"][name]["find"][0]["pattern"]
                 self.assertEqual(1, len(resolver.scan(parse(pattern)[0], resolver.text_lo, resolver.text_hi, 3)), name)
+            dispatch_rva = syms["clientitems/UiDispatch"]["rva"]
+            world_pat = doc["symbols"]["@clientitems/UiDispatch.world"]["find"][0]["pattern"]
+            self.assertEqual(1, len(resolver.scan(parse(world_pat)[0], dispatch_rva, dispatch_rva + 256, 3)), build)
+            get_in_rva = syms["clientitems/GetInputWorld"]["rva"]
+            body_pat = doc["symbols"]["@clientitems/GetInputWorld.body"]["find"][0]["pattern"]
+            self.assertEqual(1, len(resolver.scan(parse(body_pat)[0], get_in_rva, get_in_rva + 8, 3)), build)
             loops = [len(resolver.scan(parse(s["pattern"])[0], resolver.text_lo, resolver.text_hi, 3))
                      for s in doc["symbols"]["clientitems/UiCommandLoop"]["find"]]
             self.assertEqual(1, sum(loops), build)  # one strategy per build line, never both

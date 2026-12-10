@@ -99,6 +99,7 @@ std::atomic<int> g_moves{0};        // 0 off (not resolved), 1 resolved (checked
 std::atomic<bool> g_moves_off{false};  // latched off until restart: a failed check or a fault
 std::atomic<int> g_equips{0};       // 0 off (not resolved), 1 resolved (checked at first equip), 2 checked and hooked
 std::atomic<bool> g_equips_off{false};
+std::atomic<bool> g_world_verified{false};
 std::atomic<bool> g_hooked{false};
 std::atomic<uint32_t> g_pending{0};  // queued + in flight: the UI loop reads it without the lock
 std::atomic<uint64_t> g_sent{0};
@@ -116,7 +117,8 @@ cm::GameValues g_values;
 cm::EquipCommandLayout g_equip_cmd;
 cm::EquipGameValues g_equip_values;
 bool g_shared_ok = false;
-int64_t g_client_host = 0, g_host_client = 0, g_client_world = 0, g_last = -1, g_index_at = 0, g_cases_at = 0;
+int64_t g_client_host = 0, g_host_client = 0, g_client_world = 0, g_client_input = 0, g_input_world = 0;
+int64_t g_last = -1, g_index_at = 0, g_cases_at = 0;
 int64_t g_event_size = 0, g_equip_event_size = 0;
 int64_t g_event_at[kEventFieldCount] = {};
 int64_t g_equip_event_at[kEquipEventFieldCount] = {};
@@ -242,15 +244,20 @@ uint32_t find_command(uintptr_t dispatch_case, const char* case_name, int64_t la
     return id;
 }
 
-// [[app + app.client_host] + host.client] = the game client; [client + client.world] = its world. -1: a fault.
-int client_of(uintptr_t app, uintptr_t* client, uintptr_t* world) {
+// [[app + app.client_host] + host.client] = the game client; [client + client.world] and
+// [[client + client.input] + input.world] = its worlds. -1: a fault.
+int client_of(uintptr_t app, cm::ClientWorldPtrs* out) {
+    *out = cm::ClientWorldPtrs{};
     __try {
-        *client = *world = 0;
         const uintptr_t host = *reinterpret_cast<const uintptr_t*>(app + static_cast<uintptr_t>(g_client_host));
         if (!host) return 0;
-        *client = *reinterpret_cast<const uintptr_t*>(host + static_cast<uintptr_t>(g_host_client));
-        if (!*client) return 0;
-        *world = *reinterpret_cast<const uintptr_t*>(*client + static_cast<uintptr_t>(g_client_world));
+        const uintptr_t client = *reinterpret_cast<const uintptr_t*>(host + static_cast<uintptr_t>(g_host_client));
+        if (!client) return 0;
+        out->client = client;
+        out->world = *reinterpret_cast<const uintptr_t*>(client + static_cast<uintptr_t>(g_client_world));
+        const uintptr_t input = *reinterpret_cast<const uintptr_t*>(client + static_cast<uintptr_t>(g_client_input));
+        out->input = input;
+        if (input) out->input_world = *reinterpret_cast<const uintptr_t*>(input + static_cast<uintptr_t>(g_input_world));
         return 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return -1;
@@ -449,30 +456,38 @@ void pump(uintptr_t app) {
         why = is_equip ? "an equip was dropped: no client world or local player when it was due"
                        : "a move was dropped: no client world or local player when it was due";
     } else {
-        uintptr_t client = 0, client_world = 0;
-        if (client_of(app, &client, &client_world) < 0) {
+        cm::ClientWorldPtrs ptrs;
+        if (client_of(app, &ptrs) < 0) {
             const char* msg = "reading the game client from the UI command loop faulted";
             if (moves_ready) latch_moves_off(KILN_CAP_REASON_FAULTED, msg, false);
             if (equips_ready) latch_equips_off(KILN_CAP_REASON_FAULTED, msg, false);
-        } else if (!client || !client_world) {
-            why = is_equip ? "an equip was dropped: the game client had no world when it was due"
-                           : "a move was dropped: the game client had no world when it was due";
-        } else if (client_world != world) {
-            const char* msg = "the game client's world (clientitems/app.client_host, host.client, client.world) is not Kiln's client world";
-            if (moves_ready) latch_moves_off(KILN_CAP_REASON_SYMBOL_MISSING, msg, false);
-            if (equips_ready) latch_equips_off(KILN_CAP_REASON_SYMBOL_MISSING, msg, false);
         } else {
-            alignas(16) uint8_t cmd[cm::kBuffer];
-            const bool encoded = is_equip ? cm::encode(g_equip_cmd, g_equip_command, g_equip_values, e.equip, cmd)
-                                          : cm::encode(g_cmd, g_command, g_values, e.move, cmd);
-            if (!encoded) {
-                why = is_equip ? "an equip was dropped: a value it needs is not on this build"
-                               : "a move was dropped: a value it needs is not on this build";
-            } else if (!dispatch(client, cmd)) {
-                if (is_equip) latch_equips_off(KILN_CAP_REASON_FAULTED, "the game's UI dispatcher faulted on an equip", false);
-                else latch_moves_off(KILN_CAP_REASON_FAULTED, "the game's UI dispatcher faulted on a move", false);
+            const cm::WorldValidation wv =
+                cm::validate_client_world(ptrs, world, g_world_verified.load(std::memory_order_acquire), is_equip);
+            if (wv.result == cm::WorldCheck::NoClientWorld || wv.result == cm::WorldCheck::NoInputWorld) {
+                why = wv.detail;
+            } else if (wv.result == cm::WorldCheck::Mismatch) {
+                if (wv.should_latch) {
+                    if (moves_ready) latch_moves_off(KILN_CAP_REASON_SYMBOL_MISSING, wv.detail, false);
+                    if (equips_ready) latch_equips_off(KILN_CAP_REASON_SYMBOL_MISSING, wv.detail, false);
+                } else {
+                    CILOGW("client items: transient world mismatch dropped queued command: %s", wv.detail);
+                    why = wv.detail;
+                }
             } else {
-                state = KILN_ITEMS_CLIENT_MOVE_SENT;
+                g_world_verified.store(true, std::memory_order_release);
+                alignas(16) uint8_t cmd[cm::kBuffer];
+                const bool encoded = is_equip ? cm::encode(g_equip_cmd, g_equip_command, g_equip_values, e.equip, cmd)
+                                              : cm::encode(g_cmd, g_command, g_values, e.move, cmd);
+                if (!encoded) {
+                    why = is_equip ? "an equip was dropped: a value it needs is not on this build"
+                                   : "a move was dropped: a value it needs is not on this build";
+                } else if (!dispatch(ptrs.client, cmd)) {
+                    if (is_equip) latch_equips_off(KILN_CAP_REASON_FAULTED, "the game's UI dispatcher faulted on an equip", false);
+                    else latch_moves_off(KILN_CAP_REASON_FAULTED, "the game's UI dispatcher faulted on a move", false);
+                } else {
+                    state = KILN_ITEMS_CLIENT_MOVE_SENT;
+                }
             }
         }
     }
@@ -727,7 +742,8 @@ const KilnItemsClientApi kTable = {{sizeof(KilnItemsClientApi), KILN_ITEMS_CLIEN
 bool resolve_shared_dispatch(char* why, size_t cap) {
     if (g_shared_ok) return true;
     const bool consts = cst("clientitems/app.client_host", &g_client_host) && cst("clientitems/host.client", &g_host_client) &&
-                        cst("clientitems/client.world", &g_client_world) && cst("clientitems/command.last", &g_last) &&
+                        cst("clientitems/client.world", &g_client_world) && cst("clientitems/client.input", &g_client_input) &&
+                        cst("clientitems/input.world", &g_input_world) && cst("clientitems/command.last", &g_last) &&
                         cst("clientitems/command.index_table", &g_index_at) && cst("clientitems/command.case_table", &g_cases_at);
     uintptr_t loop = 0, dispatch_at = 0;
     const bool fns = sym("clientitems/UiCommandLoop", &loop) && sym("clientitems/UiDispatch", &dispatch_at);
