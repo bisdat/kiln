@@ -293,9 +293,11 @@ internal static class GearKeepRuntime
     // ---- the tooltip (Kiln clients) ----
 
     /// <summary>Registers the tooltip values provider once ui.tooltip.values is on and this game holds a kept value the
-    /// server synced (tried at screen changes: no work in other frames). A detail-view provider brings in kiln.ui.values'
-    /// slot capture, which works in every UI frame from then on (kiln#249: it proves the item's server entity), so a game
-    /// whose server keeps no gear values registers none and pays nothing for it.</summary>
+    /// server synced (tried at screen changes: no work in other frames). The provider reads the hovered item's own synced
+    /// value, so it is added as an instance provider (<see cref="Ui.Tooltip.AddInstanceValues(UiTooltipValuesProvider)"/>),
+    /// which brings in kiln.ui.values' slot capture: a little work in every UI frame from then on (kiln#249: it proves the
+    /// item's server entity). A game whose server keeps no gear values registers none and pays nothing for it, and a
+    /// type-only tooltip mod never brings the capture in.</summary>
     internal static void RegisterTooltip()
     {
         if (_clientRegistered || !Capabilities.Is(Ui.Tooltip.ValuesCapability)) return;
@@ -324,9 +326,13 @@ internal static class GearKeepRuntime
         return true;
     }
 
-    private static bool AddTooltip()
+    private static bool AddTooltip() => AddTooltip(Ui.Tooltip.AddInstanceValues);
+
+    /// <summary>Adds <see cref="Provide"/> through <paramref name="register"/> (the instance opt-in of the tooltip: the
+    /// provider reads <see cref="UiItemView.ServerEntity"/>, which a type-only registration never has).</summary>
+    internal static bool AddTooltip(Func<UiTooltipValuesProvider, UiValueRegistration> register)
     {
-        var r = Ui.Tooltip.AddValues(Provide);
+        var r = register(Provide);
         if (!r.Ok) return false;
         _tooltip = r;
         return true;

@@ -161,6 +161,8 @@ internal static unsafe class UiValuesNative
 
     // KilnUiLineFlags (bits 0..3: KilnUiLineColor = TooltipColor) and KilnUiNativeLinesFlags
     public const uint LineSmall = 0x10, LineAfterStats = 0x100, LinesInGameTooltip = 1;
+    // kiln#249: the tooltip providers that read the hovered item's instance (KilnUiNativeLinesFlags / KilnUiNativeValuesFlags)
+    public const uint LinesServerEntity = 2, ValuesServerEntity = 1;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct TooltipOpen
@@ -317,6 +319,29 @@ internal static unsafe class UiValuesNative
             if (t == null || t->Header.Size < sizeof(TooltipTable)) return null;
             var s = (TooltipTable*)t;
             return s->TooltipLinesNative != null && s->TooltipValues != null && s->TooltipNativeState != null ? s : null;
+        }
+    }
+
+    // ---- appended (kiln#249): tooltip_values_flags, after gemforge_linked_stock (kiln.stations calls that one, not managed code) ----
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TooltipFlagsTable
+    {
+        public TooltipTable Base;
+        public void* GemForgeLinkedStock;
+        public delegate* unmanaged[Cdecl]<ulong, uint, uint,
+            delegate* unmanaged[Cdecl]<ProviderContext*, ItemView*, float*, void*, int>, void*, Registration*, int> TooltipValuesFlags;
+    }
+
+    /// <summary>The table with tooltip_values_flags (a tooltip provider that asks for the item's server entity), or null
+    /// (a server, an older native service: a provider that asks then works and is given none).</summary>
+    public static TooltipFlagsTable* TooltipFlagsT
+    {
+        get
+        {
+            var t = T;
+            if (t == null || t->Header.Size < sizeof(TooltipFlagsTable) || TooltipT == null) return null;
+            var s = (TooltipFlagsTable*)t;
+            return s->TooltipValuesFlags != null ? s : null;
         }
     }
 

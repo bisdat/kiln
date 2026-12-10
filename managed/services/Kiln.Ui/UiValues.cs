@@ -122,17 +122,21 @@ public sealed record UiProviderDecision(bool Ok, string? Reason, UiBarEdit Edit)
 /// <summary>What the game drew the value for, copied for the callback. Flags: 1 a client entity, 2 a proven server entity,
 /// 4 a real inventory slot, 8 the item detail view's own copy, 16 a synthetic detail (an item id with no slot, count or
 /// entity: type-only providers may answer it, instance providers pass). <see cref="ServerEntity"/> is the item entity again,
-/// proven to be the server's (flag 2), for the detail view of an item (tooltip lines and values, the detail bar, the Item
-/// details window) that sits in a slot of the local player or of the open container (a chest, the chest-style transfer
-/// screen, a factory station) which the last completed UI frame drew; read that item's synced values with
-/// <c>InstanceData.Synced</c>. It is <see cref="EntityId.None"/> (flag 2 off) for any other holder's item, an item that frame
-/// did not draw, a plain stack, a synthetic detail, and for slot, held and HUD values: a client id is never matched to server
-/// data by number. Fuel/FuelMax are always raw fuel units;
+/// proven to be the server's (flag 2), for the detail view of an item that sits in a slot of the local player or of the open
+/// container (a chest, the chest-style transfer screen, a factory station) which the last completed UI frame drew; read that
+/// item's synced values with <c>InstanceData.Synced</c>. Only a tooltip provider that asked for it is given it: one added with
+/// <see cref="Ui.Tooltip.AddInstanceLines(ItemId, UiTooltipLinesProvider, TooltipPlace)"/> or
+/// <see cref="Ui.Tooltip.AddInstanceValues(ItemId, UiTooltipValuesProvider)"/> (it brings in the slot capture, a little work in
+/// every UI frame, which a type-only provider does not need). Every other provider (<c>Ui.Tooltip.AddLines</c> and
+/// <c>AddValues</c>, <see cref="Ui.Values.TooltipLines"/>, the bar providers) sees <see cref="EntityId.None"/> and flag 2 off.
+/// It is <see cref="EntityId.None"/> (flag 2 off) too for any other holder's item, an item that frame did not draw, a plain
+/// stack, a synthetic detail, and for slot, held and HUD values: a client id is never matched to server data by number.
+/// Fuel/FuelMax are always raw fuel units;
 /// <see cref="UnitsPerCharge"/> is the detail view's divisor (at least 1). Durability fields are the raw values.</summary>
 /// <param name="Flags">What the game drew the value for, as bit flags: 1 a client entity, 2 a proven server entity, 4 a real inventory slot, 8 the item detail view's own copy, 16 a synthetic detail.</param>
 /// <param name="LocalPlayer">The local player's entity.</param>
 /// <param name="ClientEntity">The item's entity in the client's world (flag 1); none for a plain stack and a synthetic detail.</param>
-/// <param name="ServerEntity">The item's server entity (flag 2) in a detail view of the local player's or the open container's items. <see cref="EntityId.None"/> otherwise.</param>
+/// <param name="ServerEntity">The item's server entity (flag 2) in a detail view of the local player's or the open container's items, for a provider added with <c>Ui.Tooltip.AddInstanceLines</c> or <c>AddInstanceValues</c>. <see cref="EntityId.None"/> otherwise.</param>
 /// <param name="Item">The item's id.</param>
 /// <param name="InventoryPage">The inventory page entity of the slot (flag 4: a real slot).</param>
 /// <param name="SlotIndex">The slot's index on its page (flag 4: a real slot).</param>
@@ -252,6 +256,7 @@ internal static unsafe class UiValueBridge
         public UiTooltipLinesProvider? NativeLines;  // Ui.Tooltip.AddLines
         public TooltipPlace Place;
         public UiTooltipValuesProvider? Values;  // Ui.Tooltip.AddValues
+        public bool Instance;  // Ui.Tooltip.AddInstanceLines / AddInstanceValues: told the item's server entity (kiln#249)
         public ModContext? Mod;
         public string ModName = "kiln";
         public ulong Handle;
@@ -466,6 +471,13 @@ internal static unsafe class UiValueBridge
         reg.LastRefusal = null;
         return UiValuesNative.Ok;
     }
+
+    /// <summary>The view as a provider that did not ask for the item's server entity sees it: the entity and flag 2 cleared.
+    /// Native withholds them from such a provider already; this holds for a core or a test table that fills them for all.</summary>
+    internal static UiItemView WithoutServerEntity(in UiItemView v) =>
+        v.ServerEntity.IsNone && (v.Flags & UiValuesNative.ViewServerEntity) == 0
+            ? v
+            : v with { ServerEntity = EntityId.None, Flags = v.Flags & ~UiValuesNative.ViewServerEntity };
 
     internal static UiItemView ViewOf(UiValuesNative.ItemView* v) => new(v->Flags, new EntityId(v->LocalPlayer),
         new EntityId(v->ClientEntity), new EntityId(v->ServerEntity), new ItemId(v->Item), new EntityId(v->InventoryPage),

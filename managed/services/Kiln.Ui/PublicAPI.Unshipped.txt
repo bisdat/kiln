@@ -1,1 +1,5 @@
 #nullable enable
+static Kiln.Ui.Tooltip.AddInstanceLines(Kiln.ItemId item, Kiln.UiTooltipLinesProvider! provider, Kiln.TooltipPlace place = Kiln.TooltipPlace.End) -> Kiln.UiValueRegistration!
+static Kiln.Ui.Tooltip.AddInstanceLines(Kiln.UiTooltipLinesProvider! provider, Kiln.TooltipPlace place = Kiln.TooltipPlace.End) -> Kiln.UiValueRegistration!
+static Kiln.Ui.Tooltip.AddInstanceValues(Kiln.ItemId item, Kiln.UiTooltipValuesProvider! provider) -> Kiln.UiValueRegistration!
+static Kiln.Ui.Tooltip.AddInstanceValues(Kiln.UiTooltipValuesProvider! provider) -> Kiln.UiValueRegistration!

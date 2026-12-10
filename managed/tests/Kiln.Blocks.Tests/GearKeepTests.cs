@@ -129,6 +129,28 @@ public sealed class GearKeepTests : IDisposable
     }
 
     [Fact]
+    public void TheTooltipProviderIsAddedThroughTheInstanceOptIn()
+    {
+        // kiln#249: Provide reads the hovered item's own synced value (UiItemView.ServerEntity), which only an instance
+        // registration (Ui.Tooltip.AddInstanceValues) is given; a type-only one would leave it None and the tooltip would
+        // show the type's number. The provider added is Provide itself, and a refused registration is not kept.
+        UiTooltipValuesProvider? added = null;
+        UiValueRegistration Refuse(UiTooltipValuesProvider p)
+        {
+            added = p;
+            return new UiValueRegistration(false, "refused", 0, null);
+        }
+        UiValueRegistration Accept(UiTooltipValuesProvider p)
+        {
+            added = p;
+            return new UiValueRegistration(true, null, 9, null);
+        }
+        Assert.False(GearKeepRuntime.AddTooltip(Refuse));
+        Assert.True(GearKeepRuntime.AddTooltip(Accept));
+        Assert.Equal<Delegate>(new UiTooltipValuesProvider(GearKeepRuntime.Provide), added);
+    }
+
+    [Fact]
     public void AClientsTooltipFactorIsTheSyncedShownMultiplier()
     {
         Assert.Equal(1.5f, GearKeepRuntime.FactorOf("{\"Power\":1.5,\"Shown\":1.5}"));
