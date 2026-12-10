@@ -117,7 +117,10 @@ int main(int argc, char** argv) {
               off.report["reason"].dump());
         const VillagerMergeResult a = merge_villager(synth_v, synth_p, *bundled), b = merge_villager(synth_v, synth_p, *bundled);
         check("villager merge twice: the same bytes", a.graph && b.graph && *a.graph == *b.graph);
-        check("villager node ids", villager_node_id("machine") == fnv1a(std::string_view("kiln.villager.machine")));
+        check("villager node ids", villager_node_id("machine") == fnv1a(std::string_view("kiln.villager.machine")) &&
+                                       villager_node_id("walkrun.a") == fnv1a(std::string_view("kiln.villager.walkrun.a")) &&
+                                       villager_node_id("walkrun.b") == fnv1a(std::string_view("kiln.villager.walkrun.b")) &&
+                                       villager_node_id("run.list") == fnv1a(std::string_view("kiln.villager.run.list")));
     } else {
         check("villager cases: the synthetic case is there", false);
     }

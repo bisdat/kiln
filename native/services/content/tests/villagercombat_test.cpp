@@ -111,6 +111,7 @@ void patching() {
     check(set["Enemy01BehaviorState.guardSetup.canGuardPlayer"] == false, "no \"guard me\"");
     check(set["Enemy01BehaviorState.dodgingSetup.isEnabled"] == false && set["Enemy01BehaviorState.flankingSetup.isEnabled"] == false,
           "no dodges or flanks (their sequences are the skeleton's)");
+    check(set["ClientLocomotion.runSpeed"] == 4.5, "runSpeed matches combat enemies (above 2.3 m/s villager walk, below 7.5 m/s run)");
     check(!set.contains("Enemy01BehaviorState.homeZoneSetup.radius"), "the companion keeps its leash");
     // heavy: the Vukah's brain with a 40 m leash
     b = parsed({{"villagers", {kGunther}}, {"brain", "heavy"}});
