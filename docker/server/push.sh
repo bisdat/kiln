@@ -104,8 +104,13 @@ if (( ! registry_explicit )) && [[ -n ${REGISTRY_HOST:-} && -n ${REGISTRY_REPO:-
   host_clean=${REGISTRY_HOST#https://}
   host_clean=${host_clean#http://}
   host_clean=${host_clean%/}
-  repo_clean=${REGISTRY_REPO#/}
+  repo_clean=${REGISTRY_REPO#https://}
+  repo_clean=${repo_clean#http://}
+  repo_clean=${repo_clean#/}
   repo_clean=${repo_clean%/}
+  if [[ -n $host_clean && $repo_clean == "${host_clean}/"* ]]; then
+    repo_clean=${repo_clean#"${host_clean}/"}
+  fi
   if [[ -n $host_clean && -n $repo_clean ]]; then
     registry="${host_clean}/${repo_clean}"
   fi
