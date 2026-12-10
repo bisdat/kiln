@@ -193,10 +193,11 @@ internal static unsafe class UiWindowChrome
         return i >= 0 ? key[i..] : "###" + key;
     }
 
-    /// <summary>Begins a framed window (after its look was pushed and its placement applied). <paramref name="closed"/>: the close
-    /// button was pressed.</summary>
+    /// <summary>Begins a framed window (after its look was pushed and its placement applied). <paramref name="mark"/>: the kiln.ui
+    /// image in the title row's mark (0: Kiln's own; <see cref="UiTitleMark"/>). <paramref name="closed"/>: the close button was
+    /// pressed.</summary>
     internal static bool Begin(string key, string caption, uint imguiFlags, bool titleRow, bool closeButton, float panelAlpha,
-        out bool closed)
+        out bool closed, ulong mark = 0)
     {
         closed = false;
         var t = ChromeNative.T;
@@ -206,6 +207,7 @@ internal static unsafe class UiWindowChrome
             Size = (uint)sizeof(ChromeNative.Window),
             Flags = (titleRow ? ChromeNative.TitleRow : 0) | (titleRow && closeButton ? ChromeNative.Close : 0),
             Caption = Utf8.Of(caption),
+            Mark = mark,
             WindowFlags = imguiFlags,
             PanelAlpha = panelAlpha,
         };
@@ -215,6 +217,13 @@ internal static unsafe class UiWindowChrome
         closed = (r & ChromeNative.Closed) != 0;
         return (r & ChromeNative.Visible) != 0;
     }
+
+    /// <summary>The image handle of a framed window's title-row mark this frame (<see cref="UiWindowOptions.TitleMark"/>; null:
+    /// Kiln's mark): 0 is Kiln's own. Render thread.</summary>
+    internal static ulong MarkOf(UiWindow w) => (w.Options.TitleMark ?? UiTitleMark.KilnMark).Handle(w.Owner, ref w.MarkIcon);
+
+    /// <summary><see cref="MarkOf(UiWindow)"/> of a screen (<see cref="UiScreenOptions.TitleMark"/>).</summary>
+    internal static ulong MarkOf(UiScreen s) => (s.Options.TitleMark ?? UiTitleMark.KilnMark).Handle(s.Owner, ref s.MarkIcon);
 
     /// <summary>Ends a window <see cref="Begin"/> began (always, as ImGui's End).</summary>
     internal static void End()

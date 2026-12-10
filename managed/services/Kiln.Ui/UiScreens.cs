@@ -78,6 +78,17 @@ public sealed record UiScreenOptions
     /// <remarks>Since 0.2.0-dev.32.2. Experimental (KILNX033).</remarks>
     [System.Diagnostics.CodeAnalysis.Experimental("KILNX033", UrlFormat = "https://github.com/frostdev-ops/kiln/blob/main/docs/kiln/modding/analyzers.md#kilnx033")]
     public bool ClassicLook { get; init; }
+
+    /// <summary>The picture at the start of the title row when the window wears the game look's frame: <see cref="UiTitleMark.OwnerIcon"/>
+    /// (the default: your mod's own icon, its manifest's <c>icon</c> or <see cref="ModIcons.Convention"/>, else Kiln's mark),
+    /// <see cref="UiTitleMark.KilnMark"/> (Kiln's mark), or any image of yours (<see cref="UiTitleMark.Of(UiImage)"/>,
+    /// <see cref="UiTitleMark.Of(ModIcon)"/>; a <see cref="UiImage"/> converts on its own, a null one is Kiln's mark). Kiln
+    /// keeps a reference to the image, it does not own it: the mark shows while the image lives and falls back to Kiln's mark
+    /// once it is disposed. No effect where the window has no frame or no title row (<see cref="TitleBar"/> false, a theme of
+    /// your own, <see cref="UiStyle.Kiln"/>, <see cref="ClassicLook"/>, <see cref="FullScreen"/>). A null value is Kiln's mark.</summary>
+    /// <remarks>Since 0.2.0-dev.32.37 (GitHub issue 256). Experimental (KILNX033).</remarks>
+    [System.Diagnostics.CodeAnalysis.Experimental("KILNX033", UrlFormat = "https://github.com/frostdev-ops/kiln/blob/main/docs/kiln/modding/analyzers.md#kilnx033")]
+    public UiTitleMark TitleMark { get; init; } = UiTitleMark.OwnerIcon;
 }
 
 /// <summary>A full screen of a mod: a menu with lists, buttons, sliders, text fields and images. Open it from a
@@ -114,6 +125,8 @@ public sealed class UiScreen : IDisposable
     internal long OpenedAt;
     internal bool FocusNext;
     internal UiPlacer Placer { get; }
+    /// <summary>The owner's icon for the title row's mark (UiTitleMark.OwnerIcon), read once (render thread).</summary>
+    internal UiTitleMark.OwnerIconCache MarkIcon;
 
     /// <summary>The screen is open now.</summary>
     public bool IsOpen => _open;

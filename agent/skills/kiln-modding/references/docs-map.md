@@ -280,6 +280,7 @@ dev.32 and its patches (pages in the repository's `docs/kiln/`; mod API 0.2.33 i
 | Running-world state through the Gate | `services/worldstate.md` |
 | dev.32.2+: personal map pins, saved with the character | `services/pins.md` |
 | dev.32.2+: mod windows in the game's look, tokens, UI scale, text styles, game art, controller glyphs, the widget set (`ActionButton`, `ValueSlider`, `UiScrollList`, ...), settings forms and action buttons in the Kiln menu (KILNX033) | `modding/game-look-ui.md`; mod icons `modding/mod-icons.md`; the player's menu `kiln-menu.md` |
+| dev.32.37+: your mod's icon (or Kiln's mark, or any image) in a game-look window's title row: `UiWindowOptions.TitleMark`, `UiScreenOptions.TitleMark`, `UiTitleMark` (KILNX033) | `modding/game-look-ui.md` |
 | dev.32.9+: a mod window that looks exactly like Kiln's pages: `UiKit` (book and inspector split, `BookHead`, `InspectorTop`, `Divider`, `Pair`, `Hit`, `Tile`, `EmptyState`), `ModIcons.Image`, `UiGameArt.Image` (KILNX033) | `modding/ui-kit.md` |
 | dev.32.9+: change a hit's damage (`Combat.OnDamageCalculated`, `DamageCalculation`, `DamageByType`) | `services/combat.md` "Damage calculation"; sample CritMultiplies |
 | dev.32.9+: attack speed per weapon category and the game's combo hand-overs (`GameComboSpeed`) | `modding/action-speed.md`, `services/combat.md`; sample WeaponSpeeds |

@@ -983,7 +983,8 @@ scale `UiGameLook.Scale`, the game's UI art, menu sounds and controller glyphs; 
 `UiDraw.MeasureStyledText`, the type styles `GameTextStyle.UiScreenTitle` to `GameTextStyle.UiPlaceholder`,
 `UiFont.GameItalic` / `GameBoldItalic`), the widget set on `UiDraw` (`ActionButton`, `Toggle`, `ValueSlider`, `ListRow`
 and the rest, with `UiWidgetOptions`, `UiScrollList`, `UiHint` and `UiWidgets`), `UiLetterBoard` and the controller keys
-`UiKey.GamepadB`, `GamepadLT`, `GamepadRT` (and `GamepadDpadUp`, `Down`, `Left`, `Right`, since the next release), a window's `UiWindowOptions.Backdrop`, mod icons (`ModIcons`, `ModIcon`,
+`UiKey.GamepadB`, `GamepadLT`, `GamepadRT` (and `GamepadDpadUp`, `Down`, `Left`, `Right`, since the next release), a window's `UiWindowOptions.Backdrop`, the title row's mark (`UiWindowOptions.TitleMark`,
+`UiScreenOptions.TitleMark`, `UiTitleMark`; since the next release), mod icons (`ModIcons`, `ModIcon`,
 `ModInfo.Icon`), a mod's action buttons in Kiln's Settings (`Ui.AddSettingsActions`, `UiSettingsActions`), a mod's own
 sections in the Kiln menu's rail (`Ui.AddMenuSection`, `Ui.OpenMenuSection`, `UiMenuSection`, `UiMenuPageContext`,
 `UiMenuSectionHandle`; since 0.2.0-dev.32.3: [game-look-ui.md](game-look-ui.md#your-own-menu-section-since-020-dev323)), the
