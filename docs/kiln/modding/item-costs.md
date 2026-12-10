@@ -82,16 +82,24 @@ the item changed and the cost unpaid, without Kiln saying so.
 public sealed class Runes { public string Name { get; set; } = ""; }
 static readonly InstanceKey<Runes> Rune = InstanceData.Key<Runes>("rune");
 
-// a player pays 5 shards from a chest stack (chest: an EntityId) to engrave a rune on the item they hold
-var cost = ItemCosts.Choose(EntityRef.Of(chest), shards, 5) ?? throw new CommandException("the chest needs 5 shards in one stack");
-var sword = Items.Held(player);                               // a stamped ItemInstanceRef
-var r = await PaidChanges.Apply(cost, 5, requestId, sword,    // requestId: one Guid per engraving, the same for a retry
-    new InstanceChanges().Set(Rune, new Runes { Name = "Ember" }));
-switch (r.State)
+// the player pays 5 shards from a chest's stack to engrave a rune on the item they hold
+[Command("engrave", Description = "pay 5 shards from the chest for a rune")]
+private async Task Engrave(CommandContext c)
 {
-    case PaidChangeState.Applied: c.Reply($"{r.DisplayName}: engraved."); break;
-    case PaidChangeState.Refused: c.Reply($"not paid: {r.Reason}"); break;            // nothing taken, nothing changed
-    default: c.Reply($"{r.State}: {r.Reason}"); break;                                 // Uncertain, PaidNotApplied
+    if (!ItemCosts.StacksAvailable) throw new CommandException($"exact costs are off: {Capabilities.Why(ItemCosts.StacksCapability)}");
+    if (!Capabilities.Is("saves.instance_data")) throw new CommandException($"instance data is off: {Capabilities.Why("saves.instance_data")}");
+    if (!Capabilities.Is("items.instances")) throw new CommandException($"item instances are off: {Capabilities.Why("items.instances")}");
+    var cost = ItemCosts.Choose(EntityRef.Of(ShardChest), Shards, 5)          // ShardChest, Shards: your chest and item
+               ?? throw new CommandException("the chest needs 5 shards in one stack");
+    var held = Items.Held(c.Source.Player);                                   // a stamped ItemInstanceRef
+    var r = await PaidChanges.Apply(cost, 5, Guid.NewGuid(), held,           // a retry of this engraving sends the same id
+        new InstanceChanges().Set(Rune, new Runes { Name = "Ember" }));
+    c.Reply(r.State switch
+    {
+        PaidChangeState.Applied => $"{r.DisplayName}: engraved.",
+        PaidChangeState.Refused => $"not paid: {r.Reason}",                     // nothing taken, nothing changed
+        _ => $"{r.State}: {r.Reason}",                                          // Uncertain or PaidNotApplied: say so
+    });
 }
 ```
 
