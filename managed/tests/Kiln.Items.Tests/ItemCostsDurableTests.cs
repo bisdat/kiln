@@ -334,6 +334,23 @@ public sealed unsafe class ItemCostsDurableTests : IDisposable
     }
 
     [Fact]
+    public void A_receipt_an_older_load_could_not_prove_stays_unrefundable_after_a_later_save_and_an_exact_load()
+    {
+        var id = Guid.NewGuid();
+        Pay(FromChest(Chest, Slot), 3, id);
+        // the world file was newer than the data: a refund in between may be in the world and not in the data
+        Restart(ItemCosts.Durable.Stage(settled: true), exact: false);
+        // the next save of that world pairs with its own world file, and a restart loads it exactly
+        Restart(ItemCosts.Durable.Stage(settled: true));
+        var c = ItemCosts.Take(FromChest(ChestLater, SlotLater), 3, id).Result;
+        Assert.True(c.Committed);
+        var o = ItemCosts.Refund(c, Guid.NewGuid(), ChestLater).Result;
+        Assert.Equal(CostRefusal.NothingToRefund, o.Refusal);
+        Assert.Contains("older", o.Reason);
+        Assert.Empty(_table.Submitted);
+    }
+
+    [Fact]
     public void A_receipt_the_table_settled_before_the_staging_is_saved_whole_and_its_events_wait_for_the_tick()
     {
         var id = Guid.NewGuid();

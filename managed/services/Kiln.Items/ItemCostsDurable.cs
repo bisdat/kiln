@@ -223,7 +223,13 @@ public static unsafe partial class ItemCosts
                 if (!s.Instance.IsNone) sel["instance"] = new JsonArray(s.Instance.Entity.Id.Value, s.Instance.Entity.Serial, s.Instance.Item.Value);
                 o["selection"] = sel;
             }
-            if (paid != null) o["paid"] = new JsonObject { ["returned"] = paid.Returned, ["closed"] = paid.Closed };
+            if (paid != null)
+            {
+                var p = new JsonObject { ["returned"] = paid.Returned, ["closed"] = paid.Closed };
+                // a receipt a load could not prove stays unprovable in every later save (its `returned` may be stale)
+                if (paid.NoRefund is { } why) p["noRefund"] = why;
+                o["paid"] = p;
+            }
             return o;
         }
 
@@ -300,7 +306,8 @@ public static unsafe partial class ItemCosts
                         Restored = true,
                         NoRefund = player
                             ? "the cost was paid from a player's inventory before the restart: whether the character that came back carries the debit is not known"
-                            : !exact ? "the world's data is older than its world file: whether the cost is still paid in the world that came back is not known" : null,
+                            : !exact ? "the world's data is older than its world file: whether the cost is still paid in the world that came back is not known"
+                            : paid["noRefund"]?.GetValue<string>(),  // an earlier load could not prove it, and nothing since does
                     };
                     freshPaid.Add(id);
                 }

@@ -61,7 +61,9 @@ file. After a restart:
 - a paid take or wear refunds once, by the rules above, when it was paid from a holder that is no player (a chest, a
   station: the world's own generation proves the debit) and the load is the world file's own (`Exact` or `Staged`). One paid
   from a player's inventory, or restored from older data, is `NothingToRefund` with the reason: whether the character or the
-  world that came back carries the debit is not known. A refund's own receipt and what it gave back are kept too;
+  world that came back carries the debit is not known; it stays so in every later save of the world (what an older load
+  restored is never proven by a later one). Refund it to the holder of now (`Refund(receipt, requestId, holder)`): the
+  receipt's selection names the entity of before the restart. A refund's own receipt and what it gave back are kept too;
 - a world's receipts never go into another world's save, and a world that closes lets its restored ones go (here and
   natively).
 

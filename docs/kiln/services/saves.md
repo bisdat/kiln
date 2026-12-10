@@ -715,7 +715,7 @@ Two keys:
                                   "step": 42, "cost": { "kind": 1, "holder": 2501, "slot": 0, "item": 43981, "expected": 30,
                                   "itemEntity": 0, "itemStamp": 0, "amount": 2, "allowBreak": 0, "session": 0, "world": 5 },
                                   "selection": { "owner": 2501, "ownerSerial": 0, "slot": 0, "item": 43981, "count": 30 },
-                                  "paid": { "returned": 0, "closed": false } } ] },
+                                  "paid": { "returned": 0, "closed": false, "noRefund": "<why, when a load could not prove it>" } } ] },
     "paid": { "format": 1, "results": [ { "request": "<guid>", "state": 1, "refusal": 0, "reason": null,
                                           "mod": "my-mod", "item": 1510801409, "keys": [ "my-mod:rune" ], "fp": "<hex>" } ] } } }
 ```
@@ -723,7 +723,8 @@ Two keys:
 - `receipts`: ItemCosts' receipts of this world (the newest 4,096, restored ones included; a cost still waiting is
   `"state": "queued"`) and every request id kiln.item_costs keeps for the world. `settled`: the staging was the game's
   snapshot staging or a shutdown save's, after the simulation step: a cost still waiting there never ran in that world
-  file. `paid` on a paid take or wear says what refunds gave back.
+  file. `paid` on a paid take or wear says what refunds gave back, and `noRefund` (written once a load could not prove
+  the debit: a player paid it, or the data was older than its world file) keeps it from ever being refunded by Kiln.
 - `paid`: the outcomes of `PaidChanges` (the newest 4,096): `state` is `PaidChangeState`, `refusal` `PaidChangeRefusal`.
 - At a load whose data is the world file's own (`Exact`, `Staged`), a committed receipt paid from a holder that is no player
   proves its debit; a paid change left `pending` in an item's record is then rolled forward. Anything else is `Uncertain` or
