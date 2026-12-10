@@ -562,6 +562,54 @@ pub struct TickStat {
     /// pool does not exist, and None here when the section does not read; the rest of the line still does.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub tasks: Option<TasksSection>,
+    /// Per-minute hook handler totals (totalMs, calls, top 8 targets) over the 60 s window. Absent when no measured
+    /// hooks ran; None here when the field does not read.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub hooks: Option<WindowHooks>,
+}
+
+/// One mod's share of a hook target's exclusive handler time (`slowHooks[*].mods` and `hooks.top[*].mods`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct HookModMs {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub ms: f64,
+}
+
+/// One hook target's exclusive handler timing (`worst.slowHooks` and `hooks.top`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HookTiming {
+    #[serde(default)]
+    pub hook: String,
+    #[serde(default)]
+    pub handler_ms: f64,
+    #[serde(default)]
+    pub calls: u64,
+    #[serde(default)]
+    pub mods: Vec<HookModMs>,
+}
+
+/// Per-minute aggregate hook handler totals (`hooks`: total handler ms, total calls, top targets).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowHooks {
+    #[serde(default)]
+    pub total_ms: f64,
+    #[serde(default)]
+    pub calls: u64,
+    #[serde(default)]
+    pub top: Vec<HookTiming>,
+}
+
+/// Slowest managed-host or kiln.content Pre handler in the worst step (`worst.hostSlow`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct HostSlow {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub ms: f64,
 }
 
 /// `tasks.window` (T4): which diagnostics window a line carries, so a reader can avoid counting one window twice
@@ -751,6 +799,10 @@ pub struct WorstStep {
     pub post_subs: Vec<OwnerMs>,
     #[serde(default, rename = "pre_subs")]
     pub pre_subs: Vec<OwnerMs>,
+    #[serde(default, rename = "slowHooks", deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub slow_hooks: Option<Vec<HookTiming>>,
+    #[serde(default, rename = "hostSlow", deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub host_slow: Option<HostSlow>,
 }
 
 /// A newer field that does not read is None; it never costs the line its other fields.
@@ -978,6 +1030,28 @@ mod tests {
         assert_eq!(&again, with_tasks);
         // a hosting client's client-world line (#82): only that world's hop account, still a tasks section
         let client = &tick_stats(r#"{"time":"t","world":"client","steps":3,"tasks":{"apply":{"applied":5,"deferred":1,"cancelled":0,"ms":0.4,"owner_budget_stops":0,"step_budget_stops":1,"owners_served":1,"backlog":1},"hops":{"refused":2}}}"#)[0];
+        assert!(client.hooks.is_none());
+
+        // per-minute hooks totals and worst.slowHooks / worst.hostSlow
+        let with_hooks = &tick_stats(
+            r#"{"time":"2026-12-10T01:00:00","world":"server","steps":1800,"rate":30.00,"clock_rate":60.00,"step_ms":{"p50":12.000,"p99":38.000,"max":49.000},"worst":{"at":"00:59:41.100","pre":0.500,"step":48.000,"post":0.500,"post_subs":[],"pre_subs":[],"slowHooks":[{"hook":"UpdateZones","handlerMs":14.250,"calls":320,"mods":[{"id":"mod-a","ms":10.000},{"id":"mod-b","ms":4.250}]}],"hostSlow":{"name":"kiln config","ms":52.000}},"hooks":{"totalMs":1840.500,"calls":95000,"top":[{"hook":"UpdateZones","handlerMs":1200.000,"calls":60000,"mods":[{"id":"mod-a","ms":1200.000}]}]}}"#,
+        )[0];
+        let wh = with_hooks.hooks.as_ref().expect("hooks");
+        assert_eq!((wh.total_ms, wh.calls, wh.top.len()), (1840.5, 95000, 1));
+        assert_eq!((wh.top[0].hook.as_str(), wh.top[0].handler_ms, wh.top[0].calls), ("UpdateZones", 1200.0, 60000));
+        assert_eq!((wh.top[0].mods[0].id.as_str(), wh.top[0].mods[0].ms), ("mod-a", 1200.0));
+        let worst = with_hooks.worst.as_ref().expect("worst");
+        let sh = worst.slow_hooks.as_ref().expect("slowHooks");
+        assert_eq!((sh.len(), sh[0].hook.as_str(), sh[0].handler_ms, sh[0].calls, sh[0].mods.len()), (1, "UpdateZones", 14.25, 320, 2));
+        let hs = worst.host_slow.as_ref().expect("hostSlow");
+        assert_eq!((hs.name.as_str(), hs.ms), ("kiln config", 52.0));
+        let again: TickStat = serde_json::from_str(&serde_json::to_string(with_hooks).unwrap()).unwrap();
+        assert_eq!(&again, with_hooks);
+        // malformed hooks field costs only itself
+        let bad_hooks = &tick_stats(r#"{"time":"t","steps":4,"hooks":"unexpected","worst":{"at":"00:00:01.000","pre":0,"step":35,"post":0,"slowHooks":"bad"}}"#)[0];
+        assert_eq!(bad_hooks.steps, 4);
+        assert!(bad_hooks.hooks.is_none());
+        assert!(bad_hooks.worst.as_ref().unwrap().slow_hooks.is_none());
         let ct = client.tasks.as_ref().expect("an apply-only tasks section reads");
         assert!(ct.window.is_none() && ct.pool.is_none() && ct.owners.is_empty());
         assert_eq!((ct.apply.as_ref().map(|a| a.applied), ct.hops.as_ref().map(|h| h.refused)), (Some(5), Some(2)));

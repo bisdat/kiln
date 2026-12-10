@@ -1924,7 +1924,7 @@
       "evidence": [
         "native/core/src/tickstats_internal.h:18-24",
         "native/core/src/tickstats_internal.h:47",
-        "native/core/src/tick.cpp:322-327",
+        "native/core/src/tick.cpp:325-330",
         "native/core/src/api.cpp:280",
         "native/core/src/api.cpp:381"
       ],
@@ -2637,14 +2637,14 @@
       "class": 3,
       "inputs": {
         "literals": [
-          "native/core/src/tick.cpp:803 storage.kind byte compared with 0 server, 1 prediction, 2 client (KILN_WORLD_*, kiln_api.h:77-80)"
+          "native/core/src/tick.cpp:817 storage.kind byte compared with 0 server, 1 prediction, 2 client (KILN_WORLD_*, kiln_api.h:77-80)"
         ]
       },
       "hooks": [
         {
           "symbol": "SimStep",
           "mode": "steer",
-          "at": "native/core/src/tick.cpp:888"
+          "at": "native/core/src/tick.cpp:902"
         }
       ],
       "writes": [
@@ -2658,15 +2658,15 @@
             "storage.kind",
             "storage.clock"
           ],
-          "at": "native/core/src/tick.cpp:602"
+          "at": "native/core/src/tick.cpp:612"
         }
       ],
       "evidence": [
-        "native/core/src/tick.cpp:867-892",
-        "native/core/src/tick.cpp:801-807",
-        "native/core/src/tick.cpp:730-764",
-        "native/core/src/tick.cpp:602",
-        "native/core/src/tick.cpp:610"
+        "native/core/src/tick.cpp:881-906",
+        "native/core/src/tick.cpp:815-821",
+        "native/core/src/tick.cpp:740-774",
+        "native/core/src/tick.cpp:612",
+        "native/core/src/tick.cpp:620"
       ],
       "confidence": "checked",
       "note": "the detour passes SimStep its own arguments and returns its result, but it inserts every Pre/Post subscriber and the Gate's writes into the step: steer (the subscribers' own writes are their rows). storage.clock is read unguarded; storage.clock_period optional"
@@ -4497,7 +4497,7 @@
       "evidence": [
         "native/core/src/services/caps.cpp:438-447",
         "native/services/world/wraps.cpp:894-900",
-        "native/core/src/tick.cpp:916-918",
+        "native/core/src/tick.cpp:930-932",
         "native/core/src/tick_drain.h:32-41"
       ],
       "confidence": "checked",
@@ -4521,7 +4521,7 @@
       "evidence": [
         "native/core/src/services/caps.cpp:438-447",
         "native/services/world/wraps.cpp:894-900",
-        "native/core/src/tick.cpp:916-918",
+        "native/core/src/tick.cpp:930-932",
         "native/core/src/tick_drain.h:32-41"
       ],
       "confidence": "checked",
@@ -4545,7 +4545,7 @@
       "evidence": [
         "native/core/src/services/caps.cpp:438-447",
         "native/services/world/wraps.cpp:894-900",
-        "native/core/src/tick.cpp:916-918",
+        "native/core/src/tick.cpp:930-932",
         "native/core/src/tick_drain.h:32-41"
       ],
       "confidence": "checked",

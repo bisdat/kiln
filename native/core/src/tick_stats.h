@@ -5,10 +5,13 @@
 //               (kiln.window_clock phase 4; server world only) and each Post subscriber by owner name;
 //   pre_parts   the Pre subscribers, the 8 with the longest call;
 //   worst       the window's worst step (Pre + step + Post) broken down the same way, with the local time it ended.
-// Since dev.32.2, worst.slowHooks is optional, only for a step > 50 ms with measured handlers: the top five targets,
-// [{hook, handlerMs, calls, mods:[{id, ms}]}]. This is time in hook handlers (mods' and Kiln's code), not the game's own
-// function: structured/typed continuations and nested handlers are excluded. Raw hooks are not measured. Old keys
-// and their formatting are unchanged. Normal steps only snapshot counters; names and sorting are slow-step work.
+// Since dev.32.2, worst.slowHooks is optional, only for a step > 25 ms (kSlowStepMs; lowered from 50 ms so 25-49 ms
+// hitches are captured) with measured handlers: the top five targets, [{hook, handlerMs, calls, mods:[{id, ms}]}].
+// Since support-report-gaps, top-level hooks is optional on the primary world line: per-minute aggregate hook handler
+// totals, {"totalMs":N,"calls":N,"top":[...]} (top 8 targets over the 60 s window), absent when no measured hooks ran.
+// Both report time in hook handlers (mods' and Kiln's code), not the game's own function: structured/typed continuations
+// and nested handlers are excluded. Raw hooks are not measured. Old keys and their formatting are unchanged. Normal steps
+// only snapshot counters; names and sorting run only on a new slow worst step or once a minute.
 // Since 0.2.0-dev.32.17, worst.hostSlow is optional, after slowHooks: {"name":"<handler>","ms":N}, the managed host's
 // slowest handler in that step (a Kiln service tick handler, a queued event, a part of Kiln.Host's own step or
 // "mod <id>"'s Pre) when it took at least 50 ms; the host names it through kiln.internal.tickstats.host
@@ -251,6 +254,9 @@ struct Line {
     bool has_total = false;
     Pcts total;
     double total_mean = 0;
+    // Per-minute hook handler totals (totalMs, calls, top 8 targets) over the 60 s window; absent when empty so lines
+    // without measured hook activity keep their older shape byte for byte.
+    kiln::hooks::timing::WindowHooks window_hooks;
     // since 0.2.0-dev.32.9 (server-stall), the server world's sections from Kiln's own services (kiln.internal.tickstats,
     // tickstats_internal.h), last, in the order they were added: `,"<key>":<object>` each. Only those section_ok passes;
     // absent when none, so an older reader's line keeps its shape
@@ -261,7 +267,7 @@ struct Line {
 inline bool reserved_key(const std::string& k) {
     static const char* const kOwn[] = {"time",  "world",      "steps",     "rate",   "clock_rate", "step_ms",
                                        "pre_ms", "post_ms",   "interval_ms", "subs", "post_parts", "pre_parts",
-                                       "worst", "tasks",      "paused_ms", "impact", "total_ms"};
+                                       "worst", "tasks",      "paused_ms", "impact", "total_ms",   "hooks"};
     for (const char* o : kOwn)
         if (k == o) return true;
     return false;
@@ -439,6 +445,24 @@ inline void named_ms(std::string& out, const std::vector<NamedMs>& v) {
     out += ']';
 }
 
+inline void hook_array(std::string& out, const std::vector<kiln::hooks::timing::SlowHook>& hooks) {
+    out += '[';
+    for (size_t i = 0; i < hooks.size(); ++i) {
+        const auto& hook = hooks[i];
+        out += i ? ",{\"hook\":\"" : "{\"hook\":\"";
+        escape(out, hook.hook);
+        appendf(out, "\",\"handlerMs\":%.3f,\"calls\":%llu,\"mods\":[", fin(hook.handler_ms),
+                static_cast<unsigned long long>(hook.calls));
+        for (size_t m = 0; m < hook.mods.size(); ++m) {
+            out += m ? ",{\"id\":\"" : "{\"id\":\"";
+            escape(out, hook.mods[m].id);
+            appendf(out, "\",\"ms\":%.3f}", fin(hook.mods[m].ms));
+        }
+        out += "]}";
+    }
+    out += ']';
+}
+
 }  // namespace detail
 
 // The whole line, newline included. Everything up to "subs" is byte for byte the line before 0.2.0-dev.29.
@@ -481,21 +505,8 @@ inline std::string format(const Line& l) {
         out += ",\"pre_subs\":";
         detail::named_ms(out, l.worst_pre_subs);
         if (!l.slow_hooks.empty()) {
-            out += ",\"slowHooks\":[";
-            for (size_t i = 0; i < l.slow_hooks.size(); ++i) {
-                const auto& hook = l.slow_hooks[i];
-                out += i ? ",{\"hook\":\"" : "{\"hook\":\"";
-                detail::escape(out, hook.hook);
-                appendf(out, "\",\"handlerMs\":%.3f,\"calls\":%llu,\"mods\":[", fin(hook.handler_ms),
-                        static_cast<unsigned long long>(hook.calls));
-                for (size_t m = 0; m < hook.mods.size(); ++m) {
-                    out += m ? ",{\"id\":\"" : "{\"id\":\"";
-                    detail::escape(out, hook.mods[m].id);
-                    appendf(out, "\",\"ms\":%.3f}", fin(hook.mods[m].ms));
-                }
-                out += "]}";
-            }
-            out += ']';
+            out += ",\"slowHooks\":";
+            detail::hook_array(out, l.slow_hooks);
         }
         if (l.worst_host_slow.ms > 0) {
             out += ",\"hostSlow\":{\"name\":\"";
@@ -521,6 +532,12 @@ inline std::string format(const Line& l) {
     if (l.has_total)
         appendf(out, ",\"total_ms\":{\"p50\":%.3f,\"p99\":%.3f,\"max\":%.3f,\"mean\":%.4f}", fin(l.total.p50), fin(l.total.p99),
                 fin(l.total.max), fin(l.total_mean));
+    if (!l.window_hooks.empty()) {
+        appendf(out, ",\"hooks\":{\"totalMs\":%.3f,\"calls\":%llu,\"top\":", fin(l.window_hooks.total_ms),
+                static_cast<unsigned long long>(l.window_hooks.calls));
+        detail::hook_array(out, l.window_hooks.top);
+        out += '}';
+    }
     for (const auto& [key, json] : l.sections) {
         if (!section_ok(key, json)) continue;
         out += ",\"";

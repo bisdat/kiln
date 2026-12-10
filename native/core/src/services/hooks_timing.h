@@ -90,19 +90,28 @@ struct SlowHook {
     uint64_t calls = 0;
     std::vector<ModMs> mods;
 };
+struct WindowHooks {
+    double total_ms = 0;
+    uint64_t calls = 0;
+    std::vector<SlowHook> top;
+    bool empty() const { return top.empty(); }
+};
 struct Identity {
     uint32_t target = 0;  // stable target slot, not a link or a symbol that two different sites might share
     std::string hook, mod;
 };
-inline constexpr float kSlowStepMs = 50;
+inline constexpr float kSlowStepMs = 25;
 inline constexpr size_t kTopHooks = 5;
+inline constexpr size_t kWindowTopHooks = 8;
 
-// Only slow steps read deltas, resolve names and sort. The reader may include accounts published since the start:
-// their baseline is zero. Accounts/identities must outlive revoked links, to retain a mod's time on its last step.
+// Aggregates counter deltas since `before` into per-target totals and mod splits, returning total handler time,
+// total calls, and the top `limit` targets sorted by handler_ms descending. Accounts/identities must outlive
+// revoked links, to retain a mod's time on its last step/window.
 template <class Read, class Describe>
-std::vector<SlowHook> slow_hooks(float step_ms, const Snapshot& before, size_t count, Read&& read,
-                                 Describe&& describe, double ms_per_tick) {
-    if (!(step_ms > kSlowStepMs) || !(ms_per_tick > 0)) return {};
+WindowHooks window_hooks(const Snapshot& before, size_t count, Read&& read, Describe&& describe,
+                         double ms_per_tick, size_t limit = kWindowTopHooks) {
+    WindowHooks out;
+    if (!(ms_per_tick > 0) || limit == 0) return out;
     struct Target {
         uint32_t slot;
         SlowHook hook;
@@ -114,6 +123,8 @@ std::vector<SlowHook> slow_hooks(float step_ms, const Snapshot& before, size_t c
         if (!delta.ticks && !delta.calls) continue;
         const Identity id = describe(i);
         const double ms = static_cast<double>(delta.ticks) * ms_per_tick;
+        out.total_ms += ms;
+        out.calls += delta.calls;
         auto target = std::find_if(targets.begin(), targets.end(), [&](const Target& x) { return x.slot == id.target; });
         if (target == targets.end()) {
             targets.push_back({id.target, SlowHook{id.hook, 0, 0, {}}});
@@ -129,10 +140,20 @@ std::vector<SlowHook> slow_hooks(float step_ms, const Snapshot& before, size_t c
     std::stable_sort(targets.begin(), targets.end(), [](const Target& a, const Target& b) {
         return a.hook.handler_ms > b.hook.handler_ms;
     });
-    std::vector<SlowHook> out;
-    out.reserve(std::min(targets.size(), kTopHooks));
-    for (size_t i = 0; i < std::min(targets.size(), kTopHooks); ++i) out.push_back(std::move(targets[i].hook));
+    out.top.reserve(std::min(targets.size(), limit));
+    for (size_t i = 0; i < std::min(targets.size(), limit); ++i) out.top.push_back(std::move(targets[i].hook));
     return out;
+}
+
+// Only slow steps (> kSlowStepMs) read deltas, resolve names and sort. The reader may include accounts published
+// since the start: their baseline is zero.
+template <class Read, class Describe>
+std::vector<SlowHook> slow_hooks(float step_ms, const Snapshot& before, size_t count, Read&& read,
+                                 Describe&& describe, double ms_per_tick) {
+    if (!(step_ms > kSlowStepMs)) return {};
+    return window_hooks(before, count, std::forward<Read>(read), std::forward<Describe>(describe), ms_per_tick,
+                        kTopHooks)
+        .top;
 }
 
 }  // namespace kiln::hooks::timing
