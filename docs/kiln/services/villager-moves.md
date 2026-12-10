@@ -34,7 +34,8 @@ the game reads the graph:
   spaces (`kiln.villager.walkrun.a`, `.b`) on the game's smoothed ground speed (float input `0x251ea4f4`), blending his own walk
   at 2.625 m/s (1.0x speed, so vanilla 2.3 m/s walking stays 100% Walk) to his own run at 4.5 m/s (1.125x speed, 0.593 s cycle)
   to the player's forward unarmed Sprint clip from `SM_Locomotion_Sprint_FullBody/Sprint_F_FullBody` at 6.75 m/s (1.0x speed,
-  0.517 s cycle, matching the villager's 7.5 m/s chase speed); `Main/Run`'s male and female clips become two 2-item blend spaces
+  0.517 s cycle, matching the villager's 7.5 m/s chase speed; its male or female animation goes to the side the gender
+  selector takes for that gender); `Main/Run`'s male and female clips become two 2-item blend spaces
   (`kiln.villager.run.a`, `.b`) from his own run at 4.5 m/s (1.125x) to the same player Sprint clip at 6.75 m/s (1.0x), paired
   with `walkrun.a`/`.b` in `syncNodes` so `Main/Walk` <-> `Main/Run` transitions stay foot-phase locked; and `Main/Run` is also
   entered on Sprint (`0x25369c6d`, the game's state above his sprint threshold, which his graph has no state for) through one

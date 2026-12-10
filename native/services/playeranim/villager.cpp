@@ -199,6 +199,7 @@ struct Loco {
     const Value* run_a;
     const Value* run_b;
     const Value* sprint;
+    bool a_female;          // inputA is taken while selectA holds: a plain gender bool (the female flag) puts the female clip on A
     size_t run_gt_idx;     // Main's global transition into Run, when it gets Sprint (else 0, unused)
     uint64_t run_entry_id;  // the id it enters on, when it gets Sprint (else 0, unused)
 };
@@ -369,7 +370,7 @@ Found find(Graph& gv, Graph& gp) {
         run_gt_idx = gt_idx;
         run_entry_id = run_cond->at("value").id();
     }
-    f.loco = {&wrapped_value(*bs_it->second), walk.sel, walk.ca, walk.cb, run.sel, run.ca, run.cb, sprint, run_gt_idx, run_entry_id};
+    f.loco = {&wrapped_value(*bs_it->second), walk.sel, walk.ca, walk.cb, run.sel, run.ca, run.cb, sprint, !walk.key.negated, run_gt_idx, run_entry_id};
     return f;
 }
 
@@ -823,19 +824,19 @@ private:
         Value walkrun_a = make_loco_blend(
             *f.loco.proto_bs, ids["walkrun.a"], f.loco.walk_a->at("speedController"),
             items_of({clip_item(proto_item, kWalkSpeed, false, *f.loco.walk_a), clip_item(proto_item, kRunSpeed, true, *f.loco.run_a),
-                      sprint_item(proto_item, kSprintSpeed, *f.loco.sprint, false)}));
+                      sprint_item(proto_item, kSprintSpeed, *f.loco.sprint, f.loco.a_female)}));
         Value walkrun_b = make_loco_blend(
             *f.loco.proto_bs, ids["walkrun.b"], f.loco.walk_b->at("speedController"),
             items_of({clip_item(proto_item, kWalkSpeed, false, *f.loco.walk_b), clip_item(proto_item, kRunSpeed, true, *f.loco.run_b),
-                      sprint_item(proto_item, kSprintSpeed, *f.loco.sprint, true)}));
+                      sprint_item(proto_item, kSprintSpeed, *f.loco.sprint, !f.loco.a_female)}));
         f.loco.walk_sel->set("inputA", Value::hk(ids["walkrun.a"]));
         f.loco.walk_sel->set("inputB", Value::hk(ids["walkrun.b"]));
         Value run_a = make_loco_blend(
             *f.loco.proto_bs, ids["run.a"], f.loco.run_a->at("speedController"),
-            items_of({clip_item(proto_item, kRunSpeed, true, *f.loco.run_a), sprint_item(proto_item, kSprintSpeed, *f.loco.sprint, false)}));
+            items_of({clip_item(proto_item, kRunSpeed, true, *f.loco.run_a), sprint_item(proto_item, kSprintSpeed, *f.loco.sprint, f.loco.a_female)}));
         Value run_b = make_loco_blend(
             *f.loco.proto_bs, ids["run.b"], f.loco.run_b->at("speedController"),
-            items_of({clip_item(proto_item, kRunSpeed, true, *f.loco.run_b), sprint_item(proto_item, kSprintSpeed, *f.loco.sprint, true)}));
+            items_of({clip_item(proto_item, kRunSpeed, true, *f.loco.run_b), sprint_item(proto_item, kSprintSpeed, *f.loco.sprint, !f.loco.a_female)}));
         f.loco.run_sel->set("inputA", Value::hk(ids["run.a"]));
         f.loco.run_sel->set("inputB", Value::hk(ids["run.b"]));
         run_gt_idx->reset();

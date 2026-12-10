@@ -398,6 +398,17 @@ class Rules(Base):
         self.assertEqual(run_gt["conditionNode"], {"value": v.n.nid("c.Run")})
         self.assertTrue({sid("Run"), VG.SPRINT_INPUT}.issubset(set(VG.entry_ids(out, TYPES))))
 
+    def test_sprint_gender_follows_selector_polarity(self):
+        # Walk and Run select on the plain female bool: inputA is the female side, so the A blends get the female Sprint clip.
+        v = Villager()
+        for nm in ("Walk", "Run"):
+            v.value_of(v.n.nid(f"sel.{nm}"))["selectA"] = {"value": v.female}
+        m, _, _ = self.merged(vraw=v.raw())
+        b = self.by_id(m)
+        for a_role, b_role in (("walkrun.a", "walkrun.b"), ("run.a", "run.b")):
+            self.assertEqual(b[VG.node_id(a_role)]["items"][-1]["animation"], cg("sprint.female"))
+            self.assertEqual(b[VG.node_id(b_role)]["items"][-1]["animation"], cg("sprint.unarmed"))
+
     def test_copies_keep_ids_and_fields_and_come_before_main(self):
         m, rep, _ = self.merged()
         theirs = self.by_id(self.ppristine)

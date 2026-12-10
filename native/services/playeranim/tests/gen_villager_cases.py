@@ -77,6 +77,10 @@ def main():
     w = TV.Villager()
     w.value_of(w.n.nid("p.Idle"))["input"] = {"value": w.n.nid("sel.Run")}
     o.case("Run selector shared", w.raw(), praw)
+    w = TV.Villager()
+    for nm in ("Walk", "Run"):
+        w.value_of(w.n.nid(f"sel.{nm}"))["selectA"] = {"value": w.female}
+    o.case("gender selector on the plain female bool", w.raw(), praw)
     q = TV.Player()
     q.value_of(q.n.nid("s.sprint"))["debugName"] = "Sprint_Gone"
     o.case("Sprint state missing", vraw, q.raw())

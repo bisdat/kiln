@@ -307,8 +307,10 @@ def _find(gv, gp, types):
         if run_cond is None or run_cond["type"] != "IdParameterEqualsConstant" or run_cond["parameterHash"]["value"] != STATE_INPUT:
             raise MergeOff(f"the villager's {VILLAGER_MAIN}/{VILLAGER_RUN}: its entry is not a compare of the state input")
         run_entry_id = run_cond["value"]["value"]
+    # inputA is taken while selectA holds: a plain gender bool (the game's female flag) puts the female clip on A, a negated one the male
     loco = {"proto_bs": gv.first["BlendSpace_1D"]["value"], "walk_sel": walk_sel, "walk_a": walk_a, "walk_b": walk_b,
-            "run_sel": run_sel, "run_a": run_a, "run_b": run_b, "sprint": sprint, "run_gt_idx": run_gt_idx, "run_entry_id": run_entry_id}
+            "run_sel": run_sel, "run_a": run_a, "run_b": run_b, "sprint": sprint, "a_female": not walk_key[0], "run_gt_idx": run_gt_idx,
+            "run_entry_id": run_entry_id}
     return main, picked, overlay, layer, loco
 
 
@@ -613,20 +615,20 @@ def _build(gv, gp, types, main, picked, overlay, layer, loco, report):
     walkrun_a = _make_loco_blend(loco["proto_bs"], ids["walkrun.a"], loco["walk_a"]["speedController"],
                                  [_clip_item(proto_item, WALK_SPEED, False, loco["walk_a"]),
                                   _clip_item(proto_item, RUN_SPEED, True, loco["run_a"]),
-                                  _sprint_item(proto_item, SPRINT_SPEED, loco["sprint"], False)])
+                                  _sprint_item(proto_item, SPRINT_SPEED, loco["sprint"], loco["a_female"])])
     walkrun_b = _make_loco_blend(loco["proto_bs"], ids["walkrun.b"], loco["walk_b"]["speedController"],
                                  [_clip_item(proto_item, WALK_SPEED, False, loco["walk_b"]),
                                   _clip_item(proto_item, RUN_SPEED, True, loco["run_b"]),
-                                  _sprint_item(proto_item, SPRINT_SPEED, loco["sprint"], True)])
+                                  _sprint_item(proto_item, SPRINT_SPEED, loco["sprint"], not loco["a_female"])])
     walk_sel = loco["walk_sel"]
     walk_sel["inputA"] = {"value": ids["walkrun.a"]}
     walk_sel["inputB"] = {"value": ids["walkrun.b"]}
     run_a = _make_loco_blend(loco["proto_bs"], ids["run.a"], loco["run_a"]["speedController"],
                              [_clip_item(proto_item, RUN_SPEED, True, loco["run_a"]),
-                              _sprint_item(proto_item, SPRINT_SPEED, loco["sprint"], False)])
+                              _sprint_item(proto_item, SPRINT_SPEED, loco["sprint"], loco["a_female"])])
     run_b = _make_loco_blend(loco["proto_bs"], ids["run.b"], loco["run_b"]["speedController"],
                              [_clip_item(proto_item, RUN_SPEED, True, loco["run_b"]),
-                              _sprint_item(proto_item, SPRINT_SPEED, loco["sprint"], True)])
+                              _sprint_item(proto_item, SPRINT_SPEED, loco["sprint"], not loco["a_female"])])
     run_sel = loco["run_sel"]
     run_sel["inputA"] = {"value": ids["run.a"]}
     run_sel["inputB"] = {"value": ids["run.b"]}
