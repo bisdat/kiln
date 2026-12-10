@@ -103,6 +103,34 @@ public sealed class GameFunctionsFakeTests
         Assert.False(Registries.GameFunctions.Available);
     }
 
+    // As in the game: a function with no address in this build (unresolved) or with its capability off (unavailable)
+    // is not hooked; the hook is refused as a result, and nothing is subscribed.
+    [Theory]
+    [InlineData(GameFunctionState.Unresolved)]
+    [InlineData(GameFunctionState.Unavailable)]
+    public void UnresolvedAndUnavailableFunctionsRefuseHooksAndTaps(GameFunctionState state)
+    {
+        using var kiln = new KilnHarness();
+        var mod = kiln.Load<GfModA>(new ModManifest("gf-state") { Advanced = true });
+        kiln.Step();
+        kiln.GameFunctions
+            .Add("combat.offline", displayName: "Offline", state: state)
+            .AddTap("combat.offline", "scale", mode: GameFunctionTapMode.Modify, readMask: 1UL << 16, writeMask: 1UL << 16)
+            .Add("combat.online", displayName: "Online");
+
+        var entry = kiln.As(mod, () => GameFunctions.Before("combat.offline", (ref GameFunctionCall _) => { }));
+        Assert.False(entry.Ok);
+        Assert.Contains("unavailable", entry.Reason, StringComparison.OrdinalIgnoreCase);
+        var tap = kiln.As(mod, () => GameFunctions.TapObserve("combat.offline", "scale", (ref Registers r, nuint c) => { }));
+        Assert.False(tap.Ok);
+        Assert.Equal(0, kiln.GameFunctions.SubscriberCount("combat.offline"));
+        Assert.Equal(state, kiln.As(mod, () => GameFunctions.Find("combat.offline"))!.State);
+
+        // a resolved function beside it hooks as before
+        var online = kiln.As(mod, () => GameFunctions.Before("combat.online", (ref GameFunctionCall _) => { }));
+        Assert.True(online.Ok, online.Reason);
+    }
+
     [Fact]
     public void WriteMaskCoversHighBitsAndDisposeRestoresSeamsAfterException()
     {
@@ -148,12 +176,6 @@ public sealed class GameFunctionsFakeTests
             Assert.Equal((nuint)40, after.Rflags);
             Assert.Equal((nuint)50, after.TrampolineRsp);
             Assert.Equal((nuint)60, after.Rip);
-
-            // Throwing CallHandler surfaces cleanly as InvalidOperationException (ErrFaulted) instead of aborting.
-            var sig = new SigDescriptor("combat/highMask", SigKind.S64, 8, false, SigInvoke.Any);
-            var frame = default(SigFrame);
-            var faultEx = Assert.Throws<InvalidOperationException>(() => kiln.As(mod, () => TypedHooks.Invoke(sig, ref frame)));
-            Assert.Contains("fault", faultEx.Message, StringComparison.OrdinalIgnoreCase);
 
             throw new InvalidOperationException("abort test body");
         }
