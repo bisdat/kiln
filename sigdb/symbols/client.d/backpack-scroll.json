@@ -1,7 +1,7 @@
 {
   "format": 1,
   "side": "client",
-  "comment": "Native Backpack grid scrolling and >128 slot vector growth (kiln#206, contributed by sdfox945; docs/kiln/ui.md, docs/re/game-ui.md). The local inventory model holds inline vectors of 128 generic slot indices (+bp.model_indices) and 128 item views (+bp.model_views) with no allocator, and both the Backpack tab (BackpackCollectSlots) and EntityChestWindow / ChestBackpackPane (BackpackChestCollectSlots, EntityChestFactoryCollectSlots, EntityChestStorageCollectSlots) collect filtered views into 128-item stack vectors. Supplying a bounded tagged allocator through the game's allocator vtable lets the game's own resize and teardown paths grow and free them. The Backpack builder draws its grid slots in one call to ui/BackpackGridDraw between BackpackGridDrawCall and BackpackGridAfterDraw (+14 bytes), and ChestBackpackPane draws its grid through GridContainerDraw (BackpackChestContainerCall..BackpackChestContainerReturn) between BackpackChestGridDrawCall and BackpackChestGridAfterDraw (+14 bytes); wrapping each in the game's own scroll view bounds the grid height with BackpackNodeFixedHeight while keeping action bars and hints visible. On dual-pane transfer windows, ScrollLayoutInputTarget and ScrollLayoutWheelTarget bound wheel and gamepad focus-pane input to each scroll view's outer node.",
+  "comment": "Native Backpack grid scrolling and >128 slot vector growth (kiln#206, contributed by sdfox945; docs/kiln/ui.md, docs/re/game-ui.md). The local inventory model holds inline vectors of 128 generic slot indices (+bp.model_indices) and 128 item views (+bp.model_views) with no allocator, and both the Backpack tab (BackpackCollectSlots) and EntityChestWindow / ChestBackpackPane (BackpackChestCollectSlots, EntityChestFactoryCollectSlots, EntityChestStorageCollectSlots) collect filtered views into 128-item stack vectors. Supplying a bounded tagged allocator through the game's allocator vtable lets the game's own resize and teardown paths grow and free them. The Backpack builder draws its grid slots in one call to ui/BackpackGridDraw between BackpackGridDrawCall and BackpackGridAfterDraw (+14 bytes), and ChestBackpackPane draws its grid through GridContainerDraw (BackpackChestContainerCall..BackpackChestContainerReturn) between BackpackChestGridDrawCall and BackpackChestGridAfterDraw (+14 bytes); wrapping each in the game's own scroll view bounds the grid height with BackpackNodeFixedHeight while keeping action bars and hints visible. On dual-pane transfer windows, ScrollInputEval isolates the ScrollLayoutSpeed -> ScrollLayoutSetSpeed mouse-wheel path per hovered outer node (while keeping gamepad, keyboard, focus-follow, and scrollbar drag intact), and ScrollLayoutInputTarget / ScrollLayoutWheelTarget bound the fallback ScrollLayoutEnd path.",
   "symbols": {
     "ui/BackpackLocalModelFill": {
       "find": [
@@ -316,6 +316,35 @@
           "offset": 26
         }
       ]
+    },
+    "@ui/ScrollInputEval.call": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/ScrollLayoutSpeed",
+            "size": 320
+          },
+          "pattern": "48 8B 4F 08 44 0F B6 C3 48 8B D0 E8 {ui/ScrollInputEval:rel32} 48 8B 9C 24 ?? ?? 00 00"
+        }
+      ]
+    },
+    "@ui/ScrollInputEval.params": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/ScrollInputEval",
+            "size": 256
+          },
+          "pattern": "80 7A {ui/bp.eval_global_focus:d8} 00 BE 10 00 00 00 89 74 24 ?? 45 0F B6 F8 4C 8B F2 48 8B C1 74 16 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B C8 E8 ?? ?? ?? ?? EB 09 BE 1C 00 00 00"
+        },
+        {
+          "scope": {
+            "symbol": "ui/ScrollInputEval",
+            "size": 256
+          },
+          "pattern": "48 8B 0D ?? ?? ?? ?? 41 0F B6 5E {ui/bp.eval_hot_key_mask:d8} E8 {ui/ScrollGamepadActive:rel32} 33 FF 84 C0 0F 85 ?? ?? 00 00 F6 C3 01 0F 84 ?? ?? 00 00 66 81 CE 80 03"
+        }
+      ]
     }
   },
   "constants": {
@@ -357,7 +386,9 @@
     "ui/bp.chest_grid_frame": { "min_votes": 4 },
     "ui/bp.group_cell_size": { "min_votes": 1 },
     "ui/bp.storage_layout": { "min_votes": 3 },
-    "ui/bp.storage_group": { "min_votes": 1 }
+    "ui/bp.storage_group": { "min_votes": 1 },
+    "ui/bp.eval_global_focus": { "min_votes": 1 },
+    "ui/bp.eval_hot_key_mask": { "min_votes": 1 }
   },
   "features": {
     "ui.backpack_scroll": {
@@ -383,6 +414,8 @@
         "ui/BackpackChestGridAfterDraw",
         "ui/ScrollLayoutInputTarget",
         "ui/ScrollLayoutWheelTarget",
+        "ui/ScrollInputEval",
+        "ui/ScrollGamepadActive",
         "ui/ChestStorageScrollSize",
         "@ui/BackpackViewsGrow.resize",
         "@ui/BackpackViewsResize.layout",
@@ -396,6 +429,8 @@
         "@ui/BackpackGridDraw.cell",
         "@ui/BackpackScrollParams.begin",
         "@ui/BackpackScrollParams.end",
+        "@ui/ScrollInputEval.call",
+        "@ui/ScrollInputEval.params",
         "ui/UiVStack",
         "ui/UiFrameEnd",
         "ui/UiNodeAlign",
@@ -452,7 +487,9 @@
         "ui/bp.chest_grid_frame",
         "ui/bp.group_cell_size",
         "ui/bp.storage_layout",
-        "ui/bp.storage_group"
+        "ui/bp.storage_group",
+        "ui/bp.eval_global_focus",
+        "ui/bp.eval_hot_key_mask"
       ]
     }
   }

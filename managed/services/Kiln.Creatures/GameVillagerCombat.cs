@@ -126,11 +126,14 @@ internal sealed unsafe class GameVillagerCombat : IVillagerCombatGame
         }
     }
 
-    // Health: the game's enemy_scaling (server 0x12fa80, svn 1287369) passes his EnemyScaling's
-    // enemyLevelScaling.healthScaleFactor (+0x1c, times the player-count factor) to 0x9363b0, which multiplies the level's
-    // health by it last; enemy_scaling writes that result into his health attributes. It reads
-    // EnemyScaling through his template slot (the program's template list), so his private copy is his alone. The level
-    // write forces that update in the next step (DynamicEnemyScaling.nextUpdateTime = 0). Static (capstone); not seen in a lab.
+    // Health: the game's enemy_scaling (server 27235125 0x131a10 / client 27234833 0x3743e0) passes his EnemyScaling's
+    // enemyLevelScaling.healthScaleFactor (+0x1c, times the player-count factor) to MaxHealth, which multiplies the level's
+    // health by it last; enemy_scaling writes Health_Max_Base and scales Health proportionally when prevLastLevel != 0. It
+    // reads EnemyScaling through his template slot (the program's template list), so his private copy is his alone, and
+    // skips when neither lastTargets nor lastLevel changed. kiln.creatures invalidates DynamicEnemyScaling.lastLevel (with a
+    // non-zero sentinel) when an EnemyScaling edit changes what he reads, so same-level HealthFactor changes, resets to 1.0,
+    // and Stand -> Fight rescale on the next step without healing to full; the reset and set of an unchanged factor here
+    // re-scale nothing (a re-run at the same base would undo a Combat.RaiseMaxHealth raise).
     public void Values(EntityId v, int level, double healthFactor, double damageFactor, VillagerFightStyle style, Guid arsenal)
     {
         var c = Ref(v);
@@ -142,7 +145,7 @@ internal sealed unsafe class GameVillagerCombat : IVillagerCombatGame
             var own = c.Ai.GetNumber(HealthScale);
             c.Ai.Set(HealthScale, own * healthFactor);
         }
-        c.Level = level;  // last: forces enemy_scaling's update, which re-scales his health from the level and the factor
+        c.Level = level;  // last: a changed level re-scales his health on the next enemy_scaling step
     }
 
     public void Combat(EntityId v, bool on)
@@ -178,6 +181,22 @@ internal sealed unsafe class GameVillagerCombat : IVillagerCombatGame
         c.ReleaseTarget();
         c.ResetField(CreaturesNative.Home, 0);
         foreach (var path in new[] { GuardTarget, GuardStart, HomeRadius, Aggro }) c.Ai.Reset(path);
+    }
+
+    public void DownedPose(EntityId v, VillagerDownedPose pose)
+    {
+        if (pose == VillagerDownedPose.None)
+        {
+            VillagerAnimStateNative.Clear(Owner.Native, v);
+            return;
+        }
+        var (fall, idle) = VillagerDownedPoses.Resolve();
+        var stateId = pose == VillagerDownedPose.Fall
+            ? (fall != 0 ? fall : idle)
+            : (idle != 0 ? idle : fall);
+        if (stateId == 0) return;
+        var retrigger = pose == VillagerDownedPose.Fall && fall != 0;
+        VillagerAnimStateNative.Set(Owner.Native, v, stateId, retrigger);
     }
 
     public void Clear(EntityId v)
@@ -256,6 +275,112 @@ internal static unsafe class VillagerBrainsNative
         var s = new Status { Size = (uint)sizeof(Status) };
         if (t->GetStatus(&s) != CreaturesNative.Ok) return null;
         return (s.State, CreaturesNative.Text(s.Detail, 160));
+    }
+}
+
+/// <summary>Resolves the downed animation state ids from kiln.playeranim's live graph (no hardcoded hashes) and
+/// verifies that the served merged villager graph enters each id.</summary>
+internal static class VillagerDownedPoses
+{
+    private static readonly object Gate = new();
+    private static bool _cached;
+    private static uint _fall, _idle;
+
+    // Seams for tests (mirror VillagerMoves).
+    internal static Func<PlayerAnimGraphState> Graph = () => PlayerAnimStates.VillagerGraph;
+    internal static Func<string, IReadOnlyList<PlayerAnimGameState>> Find = PlayerAnimStates.FindGameStates;
+    internal static Func<uint, bool> Enters = PlayerAnimStates.VillagerEnters;
+
+    internal static (uint Fall, uint Idle) Resolve()
+    {
+        if (Graph() != PlayerAnimGraphState.Merged) return (0, 0);
+        lock (Gate)
+        {
+            if (_cached) return (_fall, _idle);
+            var fall = FirstEntered("SM_Main/Die_FullBody");
+            var idle = FirstEntered("SM_Die_Idle_Fullbody/Death_Loop");
+            if (idle == 0) idle = FirstEntered("SM_Main/Die_Idle_Fullbody");
+            if (fall != 0 || idle != 0)
+            {
+                _fall = fall;
+                _idle = idle;
+                _cached = true;
+            }
+            return (fall, idle);
+        }
+    }
+
+    private static uint FirstEntered(string name)
+    {
+        foreach (var s in Find(name))
+            foreach (var id in s.Ids)
+                if (id != 0 && Enters(id)) return id;
+        return 0;
+    }
+
+    internal static void Reset()
+    {
+        lock (Gate)
+        {
+            _cached = false;
+            _fall = 0;
+            _idle = 0;
+        }
+    }
+}
+
+/// <summary>kiln.creatures' animation state hold members (kiln_creatures.h, appended after calm_ready).</summary>
+internal static unsafe class VillagerAnimStateNative
+{
+    public const uint Retrigger = 1u << 0;  // KILN_ANIM_STATE_RETRIGGER
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Status
+    {
+        public uint Size, State, Held, Reserved;
+        public ulong Slices, Writes, Retriggers;
+        public fixed byte Detail[160];
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Table
+    {
+        public CreaturesNative.Table Base;  // 0..319
+        public void* VillagerBrain;         // 320
+        public void* VillagerBrainsStatus;  // 328
+        public void* GateSet;               // 336
+        public void* GateBelow;             // 344
+        public void* NpcMotion;             // 352
+        public void* NpcGoTo;               // 360
+        public void* NpcGoToDrop;           // 368
+        public void* Calm;                  // 376
+        public void* CalmReady;             // 384
+        public delegate* unmanaged[Cdecl]<ulong, uint, uint, uint, int> AnimStateSet;   // 392
+        public delegate* unmanaged[Cdecl]<uint, uint*, int> AnimStateGet;               // 400
+        public delegate* unmanaged[Cdecl]<Status*, int> AnimStateStatus;                // 408
+    }
+
+    private static Table* T
+    {
+        get
+        {
+            var t = (Table*)CreaturesNative.T;
+            return t != null && t->Base.Header.Size >= (uint)sizeof(Table) && t->AnimStateSet != null ? t : null;
+        }
+    }
+
+    public static bool Here => T != null;
+
+    public static bool Set(ulong owner, EntityId entity, uint stateId, bool retrigger)
+    {
+        var t = T;
+        return t != null && t->AnimStateSet(owner, entity.Value, stateId, retrigger ? Retrigger : 0u) == CreaturesNative.Ok;
+    }
+
+    public static bool Clear(ulong owner, EntityId entity)
+    {
+        var t = T;
+        return t != null && t->AnimStateSet(owner, entity.Value, 0u, 0u) == CreaturesNative.Ok;
     }
 }
 

@@ -2570,7 +2570,7 @@ Game function.
 
 Pure faction-table predicate by faction value (true when factionA treats factionB as hostile). kiln.npcai's own entry, not gated by combat.pvp: the same function as combat.isEnemyFaction.
 
-- Stable id: `0x00360235`
+- Stable id: `0x00360238`
 - Side and thread: both, any
 - Tier: service; capability: `-`
 - Stages: call, observe, before, after, override
@@ -2581,7 +2581,7 @@ Pure faction-table predicate by faction value (true when factionA treats faction
 
 Pure faction-table predicate by faction value (true when factionA treats factionB as friendly). kiln.npcai's own entry, not gated by combat.pvp: the same function as combat.isFriendFaction.
 
-- Stable id: `0x00360236`
+- Stable id: `0x00360239`
 - Side and thread: both, any
 - Tier: service; capability: `-`
 - Stages: call, observe, before, after, override
@@ -3783,7 +3783,7 @@ Samples weather state (WeatherSample, four floats) at a world transform and time
 
 Re-runs u32 attribute formulas and clamps on a component (Level), for kiln.progression and the flame (quests.flame). The same game function as items.attrChangedU32, under players' own symbol and feature: holding or losing items.gear leaves the level path and the flame on, as on the base.
 
-- Stable id: `0x00360237`
+- Stable id: `0x0036023a`
 - Side and thread: both, any
 - Tier: service; capability: `players.progression`
 - Stages: call
@@ -3794,7 +3794,7 @@ Re-runs u32 attribute formulas and clamps on a component (Level), for kiln.progr
 
 Rebuilds a skill-tree UI state from the unlocked nodes, for kiln.progression's skill path. The same game function as skills.uiRebuild, under players' own symbol and feature: holding or losing skills.functions leaves the skill path on, as on the base.
 
-- Stable id: `0x00360238`
+- Stable id: `0x0036023b`
 - Side and thread: both, any
 - Tier: service; capability: `players.skills`
 - Stages: call
@@ -3805,7 +3805,7 @@ Rebuilds a skill-tree UI state from the unlocked nodes, for kiln.progression's s
 
 Checks that a skill-tree UI state's unlocked nodes are connected, for kiln.progression's skill path. The same game function as skills.treeConnected, under players' own symbol and feature: holding or losing skills.functions leaves the skill path on, as on the base.
 
-- Stable id: `0x00360239`
+- Stable id: `0x0036023c`
 - Side and thread: both, any
 - Tier: service; capability: `players.skills`
 - Stages: call
@@ -3816,7 +3816,7 @@ Checks that a skill-tree UI state's unlocked nodes are connected, for kiln.progr
 
 Resolves the display identity of an item in client UI, for kiln.tools' family roots. The same game function as content.itemShown, under tools' own symbol and feature: holding or losing content.shown_self leaves tools' identity on, as on the base.
 
-- Stable id: `0x0036023a`
+- Stable id: `0x0036023d`
 - Side and thread: client, clientMain
 - Tier: service; capability: `tools.identity`
 - Stages: before, after, cancel

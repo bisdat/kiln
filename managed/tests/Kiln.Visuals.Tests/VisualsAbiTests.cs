@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Pins Kiln.Visuals managed ABI structs and constants to native/core/abi/services/kiln_visuals.h.
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Kiln;
 using Xunit;
@@ -20,27 +21,36 @@ public sealed unsafe class VisualsAbiTests
     }
 
     [Fact]
-    public void Struct_sizes_match_c_abi_header_v1()
+    public void Struct_sizes_match_c_abi_header_v2()
     {
         var header = HeaderText();
         Assert.Contains("sizeof(KilnVisualOverride) == 32", header);
         Assert.Contains("sizeof(KilnVisualsStatus) == 148", header);
-        Assert.Contains("sizeof(KilnVisualsApi) == 64", header);
+        Assert.Contains("sizeof(KilnVisualColors) == 16", header);
+        Assert.Contains("offsetof(KilnVisualsApi, status) == 56", header);
+        Assert.Contains("offsetof(KilnVisualsApi, set_ex) == 64", header);
+        Assert.Contains("sizeof(KilnVisualsApi) == 88", header);
 
         Assert.Equal(32, sizeof(VisualsNative.OverrideEntry));
         Assert.Equal(148, sizeof(VisualsNative.StatusData));
+        Assert.Equal(16, sizeof(VisualsNative.ColorsData));
+        // The v1 table is the head of the v2 table: a v1 core's table (64 bytes) still reads as Table; T2 needs 88.
         Assert.Equal(64, sizeof(VisualsNative.Table));
+        Assert.Equal(88, sizeof(VisualsNative.TableV2));
+        Assert.Equal(64, (int)Marshal.OffsetOf<VisualsNative.TableV2>(nameof(VisualsNative.TableV2.SetEx)));
+        Assert.Equal(72, (int)Marshal.OffsetOf<VisualsNative.TableV2>(nameof(VisualsNative.TableV2.SetBatchEx)));
+        Assert.Equal(80, (int)Marshal.OffsetOf<VisualsNative.TableV2>(nameof(VisualsNative.TableV2.GetEffectiveEx)));
     }
 
     [Fact]
-    public void Enums_and_constants_match_c_abi_header_v1()
+    public void Enums_and_constants_match_c_abi_header_v2()
     {
         var header = HeaderText();
         Assert.Contains("#define KILN_VISUALS_SERVICE \"kiln.visuals\"", header);
-        Assert.Contains("#define KILN_VISUALS_VERSION 1u", header);
+        Assert.Contains("#define KILN_VISUALS_VERSION 2u", header);
 
         Assert.Equal("kiln.visuals", VisualsNative.Service);
-        Assert.Equal(1u, VisualsNative.Version);
+        Assert.Equal(1u, VisualsNative.Version);  // the minimum managed asks for: v1 cores still serve everything but colours
         Assert.Equal(8, VisualsNative.SlotCount);
 
         static int EnumVal(string text, string name)
@@ -63,6 +73,7 @@ public sealed unsafe class VisualsAbiTests
         Assert.Equal((int)VisualsNative.ModeNone, EnumVal(header, "KILN_VISUAL_NONE"));
         Assert.Equal((int)VisualsNative.ModeItem, EnumVal(header, "KILN_VISUAL_ITEM"));
         Assert.Equal((int)VisualsNative.ModeHide, EnumVal(header, "KILN_VISUAL_HIDE"));
+        Assert.Equal((int)VisualsNative.ModeKeep, EnumVal(header, "KILN_VISUAL_KEEP"));
 
         Assert.Equal((int)VisualOverrideFlags.None, EnumVal(header, "KILN_VISUAL_FLAG_NONE"));
         Assert.Equal((int)VisualOverrideFlags.ApplyWhenEmpty, EnumVal(header, "KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY"));
@@ -70,5 +81,7 @@ public sealed unsafe class VisualsAbiTests
         Assert.Equal((int)VisualOverrideFlags.ClearDye, EnumVal(header, "KILN_VISUAL_FLAG_CLEAR_DYE"));
         Assert.Equal((int)VisualOverrideFlags.PreserveAnimationSets, EnumVal(header, "KILN_VISUAL_FLAG_PRESERVE_ANIM_SETS"));
         Assert.Equal((int)VisualsNative.FlagLocalPreview, EnumVal(header, "KILN_VISUAL_FLAG_LOCAL_PREVIEW"));
+        Assert.Equal((int)VisualsNative.FlagColors, EnumVal(header, "KILN_VISUAL_FLAG_COLORS"));
+        Assert.Equal((int)VisualsNative.FlagBaseLayer, EnumVal(header, "KILN_VISUAL_FLAG_BASE_LAYER"));
     }
 }

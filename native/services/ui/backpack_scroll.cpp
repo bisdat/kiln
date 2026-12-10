@@ -21,8 +21,12 @@
 //  - ui/BackpackChestContainerCall / ui/BackpackChestContainerReturn and ui/BackpackChestGridDrawCall /
 //    ui/BackpackChestGridAfterDraw: track ChestBackpackPane's backpack container root node around GridContainerDraw so
 //    StorageChest, CommerceProductChest, and FactoryCrafting wrap ONLY the left Backpack grid, never ChestRightPane.
-//  - ui/ScrollLayoutInputTarget / ui/ScrollLayoutWheelTarget: isolate dual-pane mouse-wheel hit-testing per pane outer
-//    node when ChestBackpackPane is wrapped and isolate Backpack Right-Stick input to the Backpack outer node.
+//  - ui/ScrollInputEval: on dual-pane transfer screens when mouse input is active, passes a local stack copy of
+//    ScrollParams with useGlobalFocus cleared (and gamepad/right-stick hotkey bits cleared) so ScrollLayoutSpeed runs
+//    the game's own hover + clip + z-order occlusion check on each pane's outer node instead of the shared fullscreen
+//    layer root. Gamepad mode, keyboard-only scrollers, focus-follow, and scrollbar dragging pass through untouched.
+//  - ui/ScrollLayoutInputTarget / ui/ScrollLayoutWheelTarget: isolate the fallback ScrollLayoutEnd direct-wheel and
+//    Backpack Right-Stick targets when a scroll layout does not use external ScrollLayoutSetSpeed input.
 //  When the slot grid exceeds the available height (leaving room for action bars/hints), Kiln wraps it in the game's
 //  own scroll view with a fixed viewport height, native scrollbar styling, global focus-follow (controller/keyboard)
 //  and wheel/thumb scrolling, with content-drag and consumeInput off so native slot drag-and-drop stays with the game.
@@ -93,11 +97,13 @@ struct BackpackSubs {
     kiln::gate::functions::Subscription factory_collect;
     kiln::gate::functions::Subscription storage_collect;
     kiln::gate::functions::Subscription storage_size;
+    kiln::gate::functions::Subscription scroll_input_eval;
     kiln::gate::functions::Subscription model;
 
     // Tear down in exact reverse install order (upstream/open hooks first, close/downstream hooks last).
     void reset() noexcept {
         model.reset();
+        scroll_input_eval.reset();
         storage_size.reset();
         storage_collect.reset();
         factory_collect.reset();
@@ -510,6 +516,36 @@ __declspec(noinline) bool seh_read_float(const float* p, float* out) {
     }
 }
 
+__declspec(noinline) bool seh_read_ui_app(void** out) {
+    if (g_bp.ui_app < kMinUserAddr) return false;
+    __try {
+        *out = *reinterpret_cast<void* const*>(g_bp.ui_app);
+        return reinterpret_cast<uintptr_t>(*out) >= kMinUserAddr;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool seh_gamepad_active(bool* out) {
+    void* app = nullptr;
+    if (!seh_read_ui_app(&app)) return false;
+    const auto res = kiln::gate::functions::ui::scrollGamepadActive::call(bp_gf_api(), g_owner, app);
+    if (!res.ok()) return false;
+    *out = res.value != 0;
+    return true;
+}
+
+__declspec(noinline) bool seh_prepare_isolated_scroll_params(const uint8_t* params, uint8_t* local_params,
+                                                             size_t local_cap) {
+    if (reinterpret_cast<uintptr_t>(params) < kMinUserAddr) return false;
+    __try {
+        return backpack_scroll::prepare_isolated_scroll_params(params, local_params, local_cap, g_bp.params_layout,
+                                                               true, false);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 bool unwind() {
     namespace gf = kiln::gate::functions;
     const KilnGateFunctionsApi* gf_api = bp_gf_api();
@@ -711,6 +747,33 @@ void on_scroll_wheel_target(kiln::gate::functions::ui::scrollLayoutEnd::tap_whee
         ev.wheelNode = outer;
 }
 
+void on_scroll_input_eval(kiln::gate::functions::ui::scrollInputEval::OverrideEvent& ev) {
+    if (!g_bp.on.load(std::memory_order_acquire) || g_bp.broken || !g_bp.screens_read.load(std::memory_order_acquire) ||
+        reinterpret_cast<uintptr_t>(ev.outerNode) < kMinUserAddr || reinterpret_cast<uintptr_t>(ev.params) < kMinUserAddr) {
+        ev.call_original();
+        return;
+    }
+    KilnUiScreen screen{};
+    screen.size = sizeof screen;
+    if (game_screen(&screen) != KILN_OK || screen.ui_state != KILN_UI_STATE_PLAY ||
+        !backpack_scroll::should_isolate_wheel(g_bp.screens, screen.hud_screen,
+                                                g_bp.chest_wrapped_frame || g_bp.storage_capped_frame)) {
+        ev.call_original();
+        return;
+    }
+    bool gamepad = false;
+    alignas(16) uint8_t local_params[kParamsRoom];
+    if (!seh_gamepad_active(&gamepad) || gamepad ||
+        !seh_prepare_isolated_scroll_params(static_cast<const uint8_t*>(ev.params), local_params, sizeof local_params)) {
+        ev.call_original();
+        return;
+    }
+    void* const game_params = ev.params;
+    ev.params = local_params;
+    ev.call_original();
+    ev.params = game_params;  // the frame gets the game's pointer back: no pointer to this stack copy stays behind
+}
+
 void on_storage_scroll_size(const kiln::gate::functions::ui::chestRightPane::tap_storageScrollSize::Event& ev) {
     if (!g_bp.on.load(std::memory_order_acquire) || g_bp.broken || !g_bp.screens_read.load(std::memory_order_acquire))
         return;
@@ -852,6 +915,7 @@ bool backpack_scroll_install() {
                          scroll_input != 0 && scroll_wheel != 0 &&
                          scroll_wheel >= scroll_input + 14 && scroll_wheel - scroll_input <= 64 &&
                          gf::ui::chestRightPane::tap_storageScrollSize::is_resolved(gf_api) &&
+                         gf::ui::scrollInputEval::is_resolved(gf_api) && gf::ui::scrollGamepadActive::is_resolved(gf_api) &&
                          gf::ui::nodeFixedHeight::is_resolved(gf_api) &&
                          gf::ui::scrollLayoutBegin::is_resolved(gf_api) && gf::ui::scrollLayoutEnd::is_resolved(gf_api) &&
                          gf::ui::scrollLayoutSpeed::is_resolved(gf_api) && gf::ui::scrollLayoutSetSpeed::is_resolved(gf_api) &&
@@ -1017,6 +1081,11 @@ bool backpack_scroll_install() {
         hooks_ok = static_cast<bool>(staged.storage_size);
     }
     if (hooks_ok) {
+        staged.scroll_input_eval = gf::ui::scrollInputEval::override_fn(gf_api, g_owner, &on_scroll_input_eval, 0, 0,
+                                                                         "ui/ScrollInputEval");
+        hooks_ok = static_cast<bool>(staged.scroll_input_eval);
+    }
+    if (hooks_ok) {
         staged.model = gf::ui::playerUiUpdate::tap_backpackLocalModelFill::observe(
             gf_api, g_owner, &before_local_inventory_model, 0, KILN_GF_SUB_CHECKED, "ui/BackpackLocalModelFill");
         hooks_ok = static_cast<bool>(staged.model);
@@ -1042,6 +1111,7 @@ bool backpack_scroll_install() {
     subs.factory_collect = std::move(staged.factory_collect);
     subs.storage_collect = std::move(staged.storage_collect);
     subs.storage_size = std::move(staged.storage_size);
+    subs.scroll_input_eval = std::move(staged.scroll_input_eval);
     subs.model = std::move(staged.model);
 
     KilnHandle world_sub = 0;

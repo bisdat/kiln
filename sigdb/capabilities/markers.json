@@ -345,7 +345,7 @@
         {
           "symbol": "markers/MapDeleteRead",
           "mode": "steer",
-          "at": "native/services/markers/surfaces.cpp:1096"
+          "at": "native/services/markers/surfaces.cpp:1098"
         }
       ],
       "api": [
@@ -355,7 +355,7 @@
       ],
       "evidence": [
         "sigdb/symbols/client.d/markers-map-delete.json:1-5",
-        "native/services/markers/surfaces.cpp:1054-1069",
+        "native/services/markers/surfaces.cpp:1056-1071",
         "native/services/markers/link.cpp:108-117",
         "native/services/markers/tests/map_delete_sigdb_test.py:1-20"
       ],
@@ -650,8 +650,8 @@
         "MapGameMarkers.Current"
       ],
       "evidence": [
-        "native/services/markers/surfaces.cpp:606-663",
-        "native/services/markers/surfaces.cpp:712-748",
+        "native/services/markers/surfaces.cpp:608-665",
+        "native/services/markers/surfaces.cpp:714-750",
         "native/core/abi/services/kiln_markers_map.h:15-31"
       ],
       "confidence": "checked",
@@ -679,7 +679,7 @@
         {
           "symbol": "markers/ReplicateHiddenTest",
           "mode": "steer",
-          "at": "native/services/markers/surfaces.cpp:576-579"
+          "at": "native/services/markers/surfaces.cpp:578-581"
         }
       ],
       "api": [

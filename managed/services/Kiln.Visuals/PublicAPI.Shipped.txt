@@ -1,5 +1,18 @@
 #nullable enable
+Kiln.VisualColors
+Kiln.VisualColors.Color0.get -> Kiln.Color
+Kiln.VisualColors.Color0.init -> void
+Kiln.VisualColors.Color1.get -> Kiln.Color
+Kiln.VisualColors.Color1.init -> void
+Kiln.VisualColors.Color2.get -> Kiln.Color
+Kiln.VisualColors.Color2.init -> void
+Kiln.VisualColors.Deconstruct(out Kiln.Color Color0, out Kiln.Color Color1, out Kiln.Color Color2) -> void
+Kiln.VisualColors.Equals(Kiln.VisualColors other) -> bool
+Kiln.VisualColors.VisualColors() -> void
+Kiln.VisualColors.VisualColors(Kiln.Color Color0, Kiln.Color Color1, Kiln.Color Color2) -> void
 Kiln.VisualOverride
+Kiln.VisualOverride.Colors.get -> Kiln.VisualColors?
+Kiln.VisualOverride.Colors.init -> void
 Kiln.VisualOverride.Deconstruct(out Kiln.VisualSlot Slot, out Kiln.ItemId? Item, out bool Hidden, out Kiln.ItemId? Dye, out Kiln.VisualOverrideFlags Flags, out int Priority) -> void
 Kiln.VisualOverride.Dye.get -> Kiln.ItemId?
 Kiln.VisualOverride.Dye.init -> void
@@ -31,12 +44,18 @@ Kiln.VisualSlot.MainHand = 6 -> Kiln.VisualSlot
 Kiln.VisualSlot.Shield = 5 -> Kiln.VisualSlot
 Kiln.VisualSlot.UpperBody = 1 -> Kiln.VisualSlot
 Kiln.Visuals
+const Kiln.Visuals.ColorsCapability = "visuals.colors" -> string!
 const Kiln.Visuals.EquipmentCapability = "visuals.equipment" -> string!
 const Kiln.Visuals.GliderCapability = "visuals.glider" -> string!
 const Kiln.Visuals.SyncCapability = "visuals.sync" -> string!
+override Kiln.VisualColors.GetHashCode() -> int
 override Kiln.VisualOverride.GetHashCode() -> int
+static Kiln.VisualColors.All(Kiln.Color color) -> Kiln.VisualColors
+static Kiln.VisualColors.operator !=(Kiln.VisualColors left, Kiln.VisualColors right) -> bool
+static Kiln.VisualColors.operator ==(Kiln.VisualColors left, Kiln.VisualColors right) -> bool
 static Kiln.VisualOverride.Clear(Kiln.VisualSlot slot) -> Kiln.VisualOverride
 static Kiln.VisualOverride.Hide(Kiln.VisualSlot slot, int priority = 0) -> Kiln.VisualOverride
+static Kiln.VisualOverride.Recolor(Kiln.VisualSlot slot, Kiln.VisualColors colors, int priority = 0) -> Kiln.VisualOverride
 static Kiln.VisualOverride.Show(Kiln.VisualSlot slot, Kiln.ItemId item, Kiln.ItemId? dye = null, Kiln.VisualOverrideFlags flags = Kiln.VisualOverrideFlags.None, int priority = 0) -> Kiln.VisualOverride
 static Kiln.VisualOverride.operator !=(Kiln.VisualOverride left, Kiln.VisualOverride right) -> bool
 static Kiln.VisualOverride.operator ==(Kiln.VisualOverride left, Kiln.VisualOverride right) -> bool
@@ -44,13 +63,19 @@ static Kiln.Visuals.Available.get -> bool
 static Kiln.Visuals.Clear(Kiln.EntityId entity, Kiln.VisualSlot slot) -> void
 static Kiln.Visuals.ClearAll(Kiln.EntityId entity) -> void
 static Kiln.Visuals.ClearAllLocalPreview() -> void
+static Kiln.Visuals.ClearItemColors(Kiln.ItemInstanceRef item) -> bool
 static Kiln.Visuals.ClearLocalPreview(Kiln.VisualSlot slot) -> void
+static Kiln.Visuals.ColorsAvailable.get -> bool
 static Kiln.Visuals.Effective(Kiln.EntityId entity, Kiln.VisualSlot slot) -> Kiln.VisualOverride?
 static Kiln.Visuals.EffectiveChanged -> System.Action<Kiln.EntityId, Kiln.VisualSlot>?
 static Kiln.Visuals.GliderAvailable.get -> bool
+static Kiln.Visuals.ItemColors(Kiln.ItemInstanceRef item) -> Kiln.VisualColors?
 static Kiln.Visuals.Set(Kiln.EntityId entity, Kiln.VisualOverride entry) -> void
 static Kiln.Visuals.Set(Kiln.EntityId entity, System.ReadOnlySpan<Kiln.VisualOverride> entries) -> void
+static Kiln.Visuals.SetItemColors(Kiln.ItemInstanceRef item, Kiln.VisualColors colors) -> void
 static Kiln.Visuals.SetLocalPreview(Kiln.VisualOverride entry) -> void
 static Kiln.Visuals.SetLocalPreview(System.ReadOnlySpan<Kiln.VisualOverride> entries) -> void
+~override Kiln.VisualColors.Equals(object obj) -> bool
+~override Kiln.VisualColors.ToString() -> string
 ~override Kiln.VisualOverride.Equals(object obj) -> bool
 ~override Kiln.VisualOverride.ToString() -> string

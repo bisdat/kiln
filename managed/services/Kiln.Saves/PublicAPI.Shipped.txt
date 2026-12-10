@@ -188,6 +188,11 @@ Kiln.DataMatch.None = 0 -> Kiln.DataMatch
 Kiln.DataMatch.Older = 3 -> Kiln.DataMatch
 Kiln.DataMatch.Staged = 2 -> Kiln.DataMatch
 Kiln.EntityData
+Kiln.InstanceChanges
+Kiln.InstanceChanges.Count.get -> int
+Kiln.InstanceChanges.InstanceChanges() -> void
+Kiln.InstanceChanges.Remove<T>(Kiln.InstanceKey<T!>! key) -> Kiln.InstanceChanges!
+Kiln.InstanceChanges.Set<T>(Kiln.InstanceKey<T!>! key, T! value) -> Kiln.InstanceChanges!
 Kiln.InstanceClaimResult
 Kiln.InstanceClaimResult.<Clone>$() -> Kiln.InstanceClaimResult!
 Kiln.InstanceClaimResult.Equals(Kiln.InstanceClaimResult? other) -> bool
@@ -271,6 +276,71 @@ Kiln.InstanceSyncChange.Moved = 2 -> Kiln.InstanceSyncChange
 Kiln.InstanceSyncChange.Removed = 1 -> Kiln.InstanceSyncChange
 Kiln.InstanceSyncChange.Set = 0 -> Kiln.InstanceSyncChange
 Kiln.ItemInstanceDataExtensions
+Kiln.ItemUid
+Kiln.ItemUid.Deconstruct(out System.Guid Value) -> void
+Kiln.ItemUid.Equals(Kiln.ItemUid other) -> bool
+Kiln.ItemUid.IsNone.get -> bool
+Kiln.ItemUid.ItemUid() -> void
+Kiln.ItemUid.ItemUid(System.Guid Value) -> void
+Kiln.ItemUid.Value.get -> System.Guid
+Kiln.ItemUid.Value.init -> void
+Kiln.ItemUidClaimResult
+Kiln.ItemUidClaimResult.<Clone>$() -> Kiln.ItemUidClaimResult!
+Kiln.ItemUidClaimResult.Equals(Kiln.ItemUidClaimResult? other) -> bool
+Kiln.ItemUidClaimResult.Item.get -> Kiln.ItemInstanceRef
+Kiln.ItemUidClaimResult.Ok.get -> bool
+Kiln.ItemUidClaimResult.Reason.get -> string?
+Kiln.ItemUidClaimResult.RecordId.get -> string!
+Kiln.ItemUidClaimResult.Uid.get -> Kiln.ItemUid
+Kiln.ItemUidLostEvent
+Kiln.ItemUidLostEvent.Detail.get -> string!
+Kiln.ItemUidLostEvent.Item.get -> Kiln.ItemId
+Kiln.ItemUidLostEvent.LastRef.get -> Kiln.ItemInstanceRef
+Kiln.ItemUidLostEvent.Reason.get -> Kiln.InstanceLossReason
+Kiln.ItemUidLostEvent.Uid.get -> Kiln.ItemUid
+Kiln.ItemUidParkedEvent
+Kiln.ItemUidParkedEvent.Character.get -> Kiln.CharacterKey
+Kiln.ItemUidParkedEvent.Detail.get -> string!
+Kiln.ItemUidParkedEvent.FlatSlot.get -> int
+Kiln.ItemUidParkedEvent.Holder.get -> string!
+Kiln.ItemUidParkedEvent.Item.get -> Kiln.ItemId
+Kiln.ItemUidParkedEvent.Reason.get -> Kiln.InstanceParkReason
+Kiln.ItemUidParkedEvent.Uid.get -> Kiln.ItemUid
+Kiln.ItemUidRestoredEvent
+Kiln.ItemUidRestoredEvent.Detail.get -> string!
+Kiln.ItemUidRestoredEvent.Item.get -> Kiln.ItemInstanceRef
+Kiln.ItemUidRestoredEvent.Match.get -> Kiln.InstanceMatch
+Kiln.ItemUidRestoredEvent.Uid.get -> Kiln.ItemUid
+Kiln.PaidChangeRecoveredEvent
+Kiln.PaidChangeRecoveredEvent.Result.get -> Kiln.PaidChangeResult!
+Kiln.PaidChangeRefusal
+Kiln.PaidChangeRefusal.Cost = 1 -> Kiln.PaidChangeRefusal
+Kiln.PaidChangeRefusal.None = 0 -> Kiln.PaidChangeRefusal
+Kiln.PaidChangeRefusal.NotKept = 3 -> Kiln.PaidChangeRefusal
+Kiln.PaidChangeRefusal.RequestConflict = 2 -> Kiln.PaidChangeRefusal
+Kiln.PaidChangeResult
+Kiln.PaidChangeResult.<Clone>$() -> Kiln.PaidChangeResult!
+Kiln.PaidChangeResult.Cost.get -> Kiln.CostReceipt?
+Kiln.PaidChangeResult.DisplayName.get -> string!
+Kiln.PaidChangeResult.DisplayNameSource.get -> Kiln.DisplayNameSource
+Kiln.PaidChangeResult.Equals(Kiln.PaidChangeResult? other) -> bool
+Kiln.PaidChangeResult.Item.get -> Kiln.ItemId
+Kiln.PaidChangeResult.Keys.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Kiln.PaidChangeResult.Mod.get -> string!
+Kiln.PaidChangeResult.Ok.get -> bool
+Kiln.PaidChangeResult.Reason.get -> string?
+Kiln.PaidChangeResult.Refusal.get -> Kiln.PaidChangeRefusal
+Kiln.PaidChangeResult.RequestId.get -> System.Guid
+Kiln.PaidChangeResult.State.get -> Kiln.PaidChangeState
+Kiln.PaidChangeResult.Target.get -> Kiln.ItemInstanceRef
+Kiln.PaidChangeState
+Kiln.PaidChangeState.Applied = 1 -> Kiln.PaidChangeState
+Kiln.PaidChangeState.PaidNotApplied = 5 -> Kiln.PaidChangeState
+Kiln.PaidChangeState.Pending = 0 -> Kiln.PaidChangeState
+Kiln.PaidChangeState.Recovered = 4 -> Kiln.PaidChangeState
+Kiln.PaidChangeState.Refused = 2 -> Kiln.PaidChangeState
+Kiln.PaidChangeState.Uncertain = 3 -> Kiln.PaidChangeState
+Kiln.PaidChanges
 Kiln.ParkedInstance<T>
 Kiln.ParkedInstance<T>.Character.get -> Kiln.CharacterKey
 Kiln.ParkedInstance<T>.FlatSlot.get -> int
@@ -281,6 +351,16 @@ Kiln.ParkedInstance<T>.RecordId.get -> string!
 Kiln.ParkedInstance<T>.SessionsMissed.get -> int
 Kiln.ParkedInstance<T>.State.get -> Kiln.ParkedState
 Kiln.ParkedInstance<T>.Value.get -> T?
+Kiln.ParkedItemUid
+Kiln.ParkedItemUid.Character.get -> Kiln.CharacterKey
+Kiln.ParkedItemUid.FlatSlot.get -> int
+Kiln.ParkedItemUid.Holder.get -> string!
+Kiln.ParkedItemUid.Item.get -> Kiln.ItemId
+Kiln.ParkedItemUid.Reason.get -> string!
+Kiln.ParkedItemUid.RecordId.get -> string!
+Kiln.ParkedItemUid.SessionsMissed.get -> int
+Kiln.ParkedItemUid.State.get -> Kiln.ParkedState
+Kiln.ParkedItemUid.Uid.get -> Kiln.ItemUid
 Kiln.ParkedState
 Kiln.ParkedState.SetAside = 1 -> Kiln.ParkedState
 Kiln.ParkedState.Waiting = 0 -> Kiln.ParkedState
@@ -391,6 +471,7 @@ Kiln.WorldSavingEvent.WorldFile.get -> string?
 Kiln.WorldSavingEvent.WorldId.get -> string?
 [KILNX001]static Kiln.Saves.LabCloseWorld() -> void
 [KILNX001]static Kiln.Saves.LabWorldLoaded(string? worldId, uint revision, uint worldUnix = 0, bool newWorld = false) -> void
+const Kiln.InstanceChanges.MaxChanges = 16 -> int
 override Kiln.BackupInfo.Equals(object? obj) -> bool
 override Kiln.BackupInfo.GetHashCode() -> int
 override Kiln.BackupInfo.ToString() -> string!
@@ -434,7 +515,19 @@ override Kiln.InstanceKey<T>.ToString() -> string!
 override Kiln.InstanceKeyOptions.Equals(object? obj) -> bool
 override Kiln.InstanceKeyOptions.GetHashCode() -> int
 override Kiln.InstanceKeyOptions.ToString() -> string!
+override Kiln.ItemUid.GetHashCode() -> int
+override Kiln.ItemUid.ToString() -> string!
+override Kiln.ItemUidClaimResult.Equals(object? obj) -> bool
+override Kiln.ItemUidClaimResult.GetHashCode() -> int
+override Kiln.ItemUidClaimResult.ToString() -> string!
+override Kiln.ItemUidLostEvent.ToString() -> string!
+override Kiln.ItemUidParkedEvent.ToString() -> string!
+override Kiln.ItemUidRestoredEvent.ToString() -> string!
+override Kiln.PaidChangeResult.Equals(object? obj) -> bool
+override Kiln.PaidChangeResult.GetHashCode() -> int
+override Kiln.PaidChangeResult.ToString() -> string!
 override Kiln.ParkedInstance<T>.ToString() -> string!
+override Kiln.ParkedItemUid.ToString() -> string!
 override Kiln.SaveResult.Equals(object? obj) -> bool
 override Kiln.SaveResult.GetHashCode() -> int
 override Kiln.SaveResult.ToString() -> string!
@@ -508,19 +601,36 @@ static Kiln.InstanceClaimResult.operator !=(Kiln.InstanceClaimResult? left, Kiln
 static Kiln.InstanceClaimResult.operator ==(Kiln.InstanceClaimResult? left, Kiln.InstanceClaimResult? right) -> bool
 static Kiln.InstanceData.All<T>(Kiln.InstanceKey<T!>! key) -> System.Collections.Generic.IReadOnlyList<(Kiln.ItemInstanceRef Item, T! Value)>!
 static Kiln.InstanceData.Claim<T>(Kiln.ParkedInstance<T!>! parked, Kiln.ItemInstanceRef item) -> Kiln.InstanceClaimResult!
+static Kiln.InstanceData.ClaimUid(Kiln.ParkedItemUid! parked, Kiln.ItemInstanceRef item) -> Kiln.ItemUidClaimResult!
 static Kiln.InstanceData.Discard<T>(Kiln.ParkedInstance<T!>! parked) -> bool
+static Kiln.InstanceData.DiscardUid(Kiln.ParkedItemUid! parked) -> bool
+static Kiln.InstanceData.FindUid(Kiln.ItemUid uid) -> Kiln.ItemInstanceRef?
 static Kiln.InstanceData.Key<T>(string! name, Kiln.InstanceKeyOptions? options = null) -> Kiln.InstanceKey<T!>!
 static Kiln.InstanceData.Parked<T>(Kiln.InstanceKey<T!>! key) -> System.Collections.Generic.IReadOnlyList<Kiln.ParkedInstance<T!>!>!
+static Kiln.InstanceData.ParkedUids() -> System.Collections.Generic.IReadOnlyList<Kiln.ParkedItemUid!>!
 static Kiln.InstanceData.Synced() -> System.Collections.Generic.IReadOnlyList<Kiln.SyncedItem!>!
 static Kiln.InstanceData.Synced(Kiln.EntityId item) -> Kiln.SyncedItem?
 static Kiln.InstanceData.Synced<T>(Kiln.EntityId item, Kiln.InstanceKey<T!>! key) -> T?
 static Kiln.InstanceKeyOptions.operator !=(Kiln.InstanceKeyOptions? left, Kiln.InstanceKeyOptions? right) -> bool
 static Kiln.InstanceKeyOptions.operator ==(Kiln.InstanceKeyOptions? left, Kiln.InstanceKeyOptions? right) -> bool
 static Kiln.ItemInstanceDataExtensions.Get<T>(this Kiln.ItemInstanceRef item, Kiln.InstanceKey<T!>! key) -> T!
+static Kiln.ItemInstanceDataExtensions.GetUid(this Kiln.ItemInstanceRef item) -> Kiln.ItemUid
 static Kiln.ItemInstanceDataExtensions.Has<T>(this Kiln.ItemInstanceRef item, Kiln.InstanceKey<T!>! key) -> bool
 static Kiln.ItemInstanceDataExtensions.Remove<T>(this Kiln.ItemInstanceRef item, Kiln.InstanceKey<T!>! key) -> bool
 static Kiln.ItemInstanceDataExtensions.Set<T>(this Kiln.ItemInstanceRef item, Kiln.InstanceKey<T!>! key, T! value) -> void
 static Kiln.ItemInstanceDataExtensions.TryGet<T>(this Kiln.ItemInstanceRef item, Kiln.InstanceKey<T!>! key, out T? value) -> bool
+static Kiln.ItemInstanceDataExtensions.TryGetUid(this Kiln.ItemInstanceRef item, out Kiln.ItemUid uid) -> bool
+static Kiln.ItemUid.None.get -> Kiln.ItemUid
+static Kiln.ItemUid.TryParse(string? text, out Kiln.ItemUid uid) -> bool
+static Kiln.ItemUid.operator !=(Kiln.ItemUid left, Kiln.ItemUid right) -> bool
+static Kiln.ItemUid.operator ==(Kiln.ItemUid left, Kiln.ItemUid right) -> bool
+static Kiln.ItemUidClaimResult.operator !=(Kiln.ItemUidClaimResult? left, Kiln.ItemUidClaimResult? right) -> bool
+static Kiln.ItemUidClaimResult.operator ==(Kiln.ItemUidClaimResult? left, Kiln.ItemUidClaimResult? right) -> bool
+static Kiln.PaidChangeResult.operator !=(Kiln.PaidChangeResult? left, Kiln.PaidChangeResult? right) -> bool
+static Kiln.PaidChangeResult.operator ==(Kiln.PaidChangeResult? left, Kiln.PaidChangeResult? right) -> bool
+static Kiln.PaidChanges.Apply(Kiln.ItemSelection! cost, int amount, System.Guid requestId, Kiln.ItemInstanceRef target, Kiln.InstanceChanges! changes, bool allowBreak = false) -> System.Threading.Tasks.Task<Kiln.PaidChangeResult!>!
+static Kiln.PaidChanges.Find(System.Guid requestId) -> Kiln.PaidChangeResult?
+static Kiln.PaidChanges.Recovered() -> System.Collections.Generic.IReadOnlyList<Kiln.PaidChangeResult!>!
 static Kiln.PlayerData.Contains(ulong steamId, string! key) -> bool
 static Kiln.PlayerData.Get<T>(ulong steamId, string! key) -> T!
 static Kiln.PlayerData.Keys(ulong steamId) -> System.Collections.Generic.IReadOnlyList<string!>!
@@ -557,3 +667,4 @@ static Kiln.WorldData.Set<T>(string! key, T! value) -> void
 static Kiln.WorldData.TryGet<T>(string! key, out T? value) -> bool
 static Kiln.WorldData.WorldId.get -> string?
 ~override Kiln.CharacterKey.Equals(object obj) -> bool
+~override Kiln.ItemUid.Equals(object obj) -> bool

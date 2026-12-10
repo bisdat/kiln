@@ -45,6 +45,30 @@ e.Visible = false;       // hide for now; e.Text = "…" relabels; e.Dispose() r
 - The entries are drawn **by the game's own menu-entry renderer**, right above the game's Settings entry: the game's
   look, sounds, hover, and its mouse, keyboard and gamepad navigation. Lower `order` first; Kiln's own **Mods** entry
   (opens the Kiln menu) has order 1000 (`Ui.Menus.KilnEntryVisible = false` hides it).
+- **Kiln's own entry, footer line and notices are the player's too.** A player can make Kiln quiet for good (accessibility:
+  fewer things in the game's menus and on screen once Kiln is set up): **Show Kiln in the game's menus and notices**, in the
+  game under **Settings > Kiln** and in the Kiln launcher under **Settings > Game & Kiln > Kiln in the game**; both write
+  `"ui": {"kilnMenusAndNotices": false}` in `kiln/kiln.json` (on by default; read again while the game runs; anything but a JSON
+  `false`, or no key, means on). The key is named for all it covers, not for the entry alone. With it off:
+  - **Quiet** (what only tells the player Kiln is there): Kiln's **Mods** entry in the main menu and the pause menu; Kiln's line
+    in the main menu's footer ("Kiln <version> - N Mods Loaded"; it needs Kiln's own `mainMenuFooter` setting on too); the
+    **What's new** window after mod updates (hidden, not read: unlike `modChangelogs` off, the updates stay unseen while the switch
+    is off and their notes show at the first start with it back on; they are on each mod's page in the Kiln menu meanwhile).
+    `KilnQuiet` and `KilnNotice` in Kiln.Ui decide this in one place: a notice that only
+    tells the player something asks `KilnQuiet.Shown`; one that asks something of them, or says what is broken or off, never does.
+  - **Always shows** (the player must act, or it says what is wrong): the toast for mods that did not start (and a package's
+    refusal); a server's refusal of this client; the do-not-save warning of a kiln-sfi start (the banner, and the line at the
+    bottom of the main menu); the toast that the pause menu's scrolling was turned off after a crash; a ShroudForge mod's refused
+    change in a joined world. The notices of kiln.ui, the native core and the launcher do not read the switch at all: a broken
+    install, the prompt for a game build Kiln has not checked, the crash guard's and the overlay's reasons.
+  - **The entry's precedence.** It shows only while the player's setting is on **and** no mod hid it: the player's off always
+    hides it, and `KilnEntryVisible = true` never shows an entry the player hid (it only takes back your own hide, never another
+    mod's; your mod's unload takes its hide back too). Kiln's attention marker (pause menu) is a flag of its own: it is kept
+    while the entry is hidden and shows again with it, and the do-not-save warning it stands for has its banner and its line at
+    the bottom of the main menu, which always show. Mods' own entries (`Ui.Menus.Add`) are not touched by the switch.
+  - **The way back.** The Kiln menu's key (Insert unless the player changed it) opens the menu with the entry hidden, and the
+    switch is on its **Settings > Kiln** page. There is no controller button for the menu, so a player on a controller alone
+    turns it back on in the launcher (no new binding: the launcher toggle is enough).
 - `onClick` runs on the game's UI thread (the main thread) after the frame in which the player chose the entry, as
   the owning mod. Keep it short; open a screen, toggle something, or `Client.Post` work to the client world.
 - Labels follow the game's text language (`UiText`; `GameLanguage.Current` = "de-de", ...): exact key, primary
@@ -424,6 +448,7 @@ see the game unchanged. Native: in-core `kiln.ui.values` (`native/core/abi/servi
 | Member | Draws | Current / Max | Edit | Row (guided check) |
 |---|---|---|---|---|
 | `ItemBar(item, provider)` | detail view number and bar, its label | what the game prints (water: **charges**; at most 2,147,483,647) | fraction, numbers, label | `ui.values.detail` (`05a-c1`) |
+| `InstanceItemBar(item, provider)` | as `ItemBar`, for a provider that reads the exact item: it is given `UiItemView.ServerEntity` (see Identity below) and brings in the slot capture | as `ItemBar` | as `ItemBar` | `ui.values.detail`, and `ui.slots.inspect` for the entity |
 | `SlotBar(item, provider)` | the slot bar (only its fraction shows) | raw fuel units | fraction, numbers | `ui.values.slot` (`05a-c1`) |
 | `HeldBar(provider)` | the held item's indicator | raw fuel units | numbers, Max above 0 | `ui.values.held` (`05a-c3`) |
 | `Hud(HudValue, provider)` | health / stamina / mana pair | the vital's units | numbers, Max above 0 | `ui.values.hud` (`05a-c2`) |
@@ -472,10 +497,32 @@ slot's 16 state bytes (byte 0 is only a candidate hover flag until `05a-c5`), an
 serial of it. Pixel rectangles stay null until `05a-c5` verified the mapping. A slot rectangle is never inventory
 authority: a server decides what a slot key may do.
 
-**Identity.** `UiItemView.ClientEntity` is the stack's client-world entity; `ServerEntity` is always `EntityId.None` in
-this version: Kiln does not prove that a client entity is the server's, and a client-local id must never be matched to
-server data by its number. A synthetic detail (the game builds one for an item id alone, e.g. a recipe) has flag 16 and
-no slot, count or entity: a provider for one item's instance passes there.
+**Identity.** `UiItemView.ClientEntity` is the stack's client-world entity. `ServerEntity` (flag 2) is that same id, proven
+to be the server's, for the **detail view** of an item, **to a provider that asked for it**: one added with
+`Ui.Tooltip.AddInstanceLines`, `Ui.Tooltip.AddInstanceValues` or, for the detail view's number and bar,
+`Ui.Values.InstanceItemBar` (new in the next release, GitHub issue 249). A provider added with `Ui.Tooltip.AddLines` /
+`AddValues`, with `Ui.Values.TooltipLines` or as a bar (`Ui.Values.ItemBar`, `SlotBar`, `HeldBar`, `Hud`) knows the item's
+type and nothing more: for it `ServerEntity` is `EntityId.None` with flag 2 off (the client entity is still there). It is set when the item sits in a slot of the **local player** or of the **open container**
+(a storage chest, the chest-style transfer screen, a factory station) and the UI frame completed just before the detail was
+built drew it there: the same proof as `VisibleSlot.ServerEntity` (a joined client keeps every replicated id, see
+[Inventory](modding/inventory.md)), looked up by the item's entity, id and page in that frame's slot table. A provider
+reads the item's synced values with `InstanceData.Synced(item.ServerEntity)` and passes when `ServerEntity.IsNone`: never
+guess an instance by its `ItemId` or compare a client id by number. It stays `EntityId.None` (flag 2 off, the client entity
+still there) for: any other holder's item (another player's gear, a vendor's or loot screen's stock); an item the last
+completed frame did not draw (the first frame of a new screen, an item hovered on a screen that draws no slots); a plain
+stack (no entity, flag 1 off); a synthetic detail (the game builds one for an item id alone, e.g. a recipe: flag 16, no slot,
+count or entity); and for slot, held and HUD values, which are not detail views.
+**What it costs.** The proof reads Kiln's slot capture (row `ui.slots.inspect`: three hooks that run in every UI frame, hovered
+item or not). Kiln installs them when the first instance provider is registered, and they stay for the rest of the
+process like every hook of this service (unregistering the last one does not take them out); a type-only provider, the
+hotbar's slot bars included, never installs them, so a mod that only needs the item's type (`AddLines`, `AddValues`,
+`ItemBar`, `SlotBar`) adds no per-frame work of its own. Register an instance
+provider when the data it reads exists (Kiln's gear tooltip waits for a synced kept value; a game whose server keeps none
+registers nothing). With that row off, its hooks not installable on this build, or a Kiln core older than the opt-in,
+`ServerEntity` stays None and the provider works (it is registered as a plain one, never refused). `AddInstanceLines`,
+`AddInstanceValues` and `InstanceItemBar` are additive: the existing providers are unchanged and see `ServerEntity` as None.
+A slot bar is never told which item it draws: a value keyed by the item (the BigCan sample's water) shows in the detail
+view only.
 
 Limits: 128 registrations per mod (values, lines, slots and change subscriptions together; one more comes back with
 `Ok` false), 16 tooltip lines per detail view (all providers together). Bad arguments throw `ArgumentException`, a row
@@ -495,12 +542,19 @@ Ui.Tooltip.AddLines(myItem, (in UiValueContext c, in UiItemView v) =>
 Ui.Tooltip.AddLines((in UiValueContext c, in UiItemView v) => UiTooltipLines.With(new TooltipLine("Affix: sharp")),
     TooltipPlace.AfterStats);
 Ui.Tooltip.AddValues(myItem, (in UiValueContext c, in UiItemView v) => UiTooltipScale.By(1.25f));
+// a provider that reads the hovered item's own synced value asks for its server entity (and so for the slot capture)
+Ui.Tooltip.AddInstanceLines((in UiValueContext c, in UiItemView v) =>
+    v.ServerEntity.IsNone || InstanceData.Synced(v.ServerEntity)?.Json("my-mod", "rolls") is not { } json
+        ? UiTooltipLines.None
+        : UiTooltipLines.With(new TooltipLine($"Rolls: {json}", TooltipColor.Muted)));
 ```
 
 | Member | What it does | Row (guided check) |
 |---|---|---|
 | `AddLines(item, provider, place)`, `AddLines(provider, place)` | lines after the last vanilla line (`TooltipPlace.End`) or between the stats and the description (`AfterStats`), wrapped at the panel's width as the game wraps its description, in a `TooltipColor` (the game's rarity colours, `Positive`, `Negative`, `Muted`), optionally in the smaller detail size; also listed in Kiln's Item details window | needs `ui.values.tooltip_lines`; drawn in the game's view while `ui.tooltip.lines` is on (`equip.c5` to `equip.c8`) |
 | `AddValues(item, provider)`, `AddValues(provider)` | the stats block's numbers (the main damage, armour or block number and its other values) multiplied by the providers' factors (finite, 0 to 1000 in all) | `ui.tooltip.values` (`equip.c9`) |
+| `AddInstanceLines(item, provider, place)`, `AddInstanceLines(provider, place)` | `AddLines`, for a provider that reads the exact item: it is given `UiItemView.ServerEntity` (see Identity above) and brings in the slot capture | the rows of `AddLines`, and `ui.slots.inspect` for the entity |
+| `AddInstanceValues(item, provider)`, `AddInstanceValues(provider)` | `AddValues`, for a provider that reads the exact item (Kiln's own gear tooltip is one) | `ui.tooltip.values` (`equip.c9`), and `ui.slots.inspect` for the entity |
 | `InGame` | true while lines are drawn into the game's view | – |
 
 How it behaves:
@@ -519,7 +573,7 @@ How it behaves:
   numbers. The enhancement rows of the stats block are not scaled in this version.
 - **Budgets and threads** are `Ui.Values`' (above): 16 lines per detail view for all line providers together, text
   kept for the process, providers on the client's main thread inside the game's UI frame, five faults in a row remove
-  a provider. A `Ui.Values.TooltipLines` provider stays in Kiln's window only.
+  a provider. A `Ui.Values.TooltipLines` provider stays in Kiln's window only (and is never given `ServerEntity`).
 - **On for every player** (0.2.0-dev.30: nothing is held; `equip.c5` to `equip.c9` are the guided checks a real game
   confirms). When a row is down (its sigdb feature missing on a game build, or lowered after a fault), `AddLines`
   still works (Item details window) and `AddValues` throws `KilnUnavailableException`.
@@ -905,6 +959,8 @@ w.Toggle();   // Show / Hide / Open = true; the X button closes it too
     not drawn for a frame; the `ref string` is yours to drop. On a Kiln whose kiln-ui.dll cannot mask (an older one) the
     field is not drawn at all, never in clear (it shows a greyed note and returns false);
   - free drawing: `DrawText`, `DrawRect`, `MeasureText`;
+  - a colour picker (since 0.2.0-dev.32.35): `ColorPicker(id, ref color, swatches, size)`, a square and a hue bar to
+    point at, no text field (see [A colour picker](#a-colour-picker-since-020-dev3235) below);
   - the mouse (since 0.2.0-dev.30.3): `Pointer`, `ButtonHeld(UiMouseButton)`, `DragSource(kind, payload)` /
     `DropTarget(kind)` (see "The pointer, held buttons and drag and drop" below);
   - frame info: `Width`/`Height`/`Scale`/`DeltaSeconds`/`MenuOpen`/`Capturing`.
@@ -1025,6 +1081,33 @@ if (ui.DropTarget("stack") is { } slot) Client.Post(() => MoveToChest(int.Parse(
 - On a kiln.ui older than 0.2.0-dev.30.3: `Pointer` null, `ButtonHeld` false, `DragSource` false, `DropTarget` null.
 - C: kiln.ui's `pointer`, `drag_source` and `drop_target` (a size-guarded tail at byte 1056, after `chat_search`;
   [services/ui.md](services/ui.md#the-pointer-and-drag-and-drop-020-dev303)).
+
+### A colour picker (since 0.2.0-dev.32.35)
+A picker the player points at: a square for saturation (left to right) and brightness (top to bottom), a bar beside it for
+the hue, and an optional row of swatches under them. There is no text or hex field.
+```csharp
+private Color _cloak = new(176, 32, 32);
+private static readonly Color[] Dyes = [new(176, 32, 32), new(32, 96, 176), new(212, 175, 55), new(40, 40, 40)];
+
+public override void OnLoad() => Ui.Window("Cloak colour", ui =>
+{
+    ui.Text("Cloak");
+    if (ui.ColorPicker("cloak", ref _cloak, Dyes)) Client.Post(() => Preview(_cloak));   // true in the frames it changed
+});
+```
+- `ColorPicker(id, ref color, swatches = default, size = 0)` returns true in the frames `color` changed. `id` is unique in
+  its window and nothing of it is shown (draw your own `Text` above). `size` is the square's side in pixels; 0 is about
+  ten text lines, fit to the space left.
+- Press and drag in the square or the bar. A drag past their edges holds the edge. The swatches pick with one click, and
+  are ordinary selectable widgets, so they work with a gamepad and the keyboard too; the square and the bar need the
+  pointer (`Pointer`).
+- The picker never changes the alpha (`Color.A`); a swatch gives its red, green and blue.
+- Drawn with the same `id` every frame, it keeps the hue of a pick that ends on grey or black, which the colour alone no
+  longer holds.
+- On a kiln.ui without the layout calls (`HasLayout` false, an older Kiln) it draws a short greyed note and returns false.
+- Drawing it costs a few hundred rectangles a frame (the square's cells and the bar's stripes): fine for a few pickers in
+  a window.
+- Recolouring equipment with it: [services/visuals.md](services/visuals.md#colours-since-020-dev3235).
 
 ## Looks and themes (0.2.0-dev.29.16)
 Kiln's own UI (the Kiln menu with its Mods, Network, Keys and Overlay sections, the creative menu, the developer windows

@@ -667,6 +667,29 @@ std::shared_ptr<const SlotsSnapshot> slots_latest() {
     return r.latest;
 }
 
+void prove_detail_server_entity(KilnUiItemView* v) {
+    constexpr uint32_t kNeed = KUI_DETAIL_COPY | KUI_CLIENT_ENTITY;
+    if ((v->flags & (kNeed | KUI_SYNTHETIC | KUI_SERVER_ENTITY)) != kNeed || !v->client_entity || !v->item) return;
+    // the table is the frame kiln.ui last completed, of this session: the frame this detail is built in follows it
+    if (!v->session || !v->screen.size) return;
+    const auto frame = slots_latest();
+    if (!frame || !frame->meta.ok || frame->meta.session != v->session || frame->meta.frame != v->screen.frame) return;
+    bool proven = false;
+    for (const KilnUiVisibleSlotV2& s : frame->slots) {
+        if (!(s.view_flags & KUI_CLIENT_ENTITY) || s.client_entity != v->client_entity || s.item != v->item) continue;
+        if ((v->flags & KUI_INVENTORY_SLOT) && s.inventory_page != v->inventory_page) continue;  // drawn elsewhere
+        // publish() gave the slot its server entity under the #121 rule; a slot of the entity that did not get one
+        // (a holder that is not proven) leaves the entity unproven, whatever else draws it
+        if (!(s.holder_flags & KUI_HOLDER_SERVER_PROVEN) || !(s.view_flags & KUI_SERVER_ENTITY) ||
+            s.server_entity != v->client_entity)
+            return;
+        proven = true;
+    }
+    if (!proven) return;
+    v->server_entity = v->client_entity;
+    v->flags |= KUI_SERVER_ENTITY;
+}
+
 void slots_reset_for_tests() {
     auto& subs = slots_frame_subs();
     subs.before.reset();

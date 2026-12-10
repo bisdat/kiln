@@ -74,7 +74,8 @@ images. Crafting panels show at production stations only with `CraftingPanelOpti
 
 **Values in the game's own UI (dev.28+, client; not confirmed in a real game).** `Ui.Values` replaces the numbers and bars
 the game draws for an item (`ItemBar`, `SlotBar`, `HeldBar`) and the local player's health, stamina and mana (`Hud`):
-the picture only, never the values. `Ui.Values.Slots()` / `SubscribeSlots` read the slots drawn each frame;
+the picture only, never the values. `InstanceItemBar` (next release) is `ItemBar` for a provider that reads the exact item
+(`UiItemView.ServerEntity`, see the tooltip entry below). `Ui.Values.Slots()` / `SubscribeSlots` read the slots drawn each frame;
 dev.29.11+ `GemForgeCandidates()` the forge's GEMS list. Rows `ui.values.*`, `ui.slots.inspect`.
 
 **Graphics (dev.29.18+, client).** `kiln/state/graphics.json` (schema `schema/state-graphics.schema.json`) says what
@@ -273,7 +274,17 @@ Ui.Tooltip.AddValues(myItem, (in UiValueContext c, in UiItemView v) => UiTooltip
   this client only). Since 0.2.0-dev.32.30, compact hover popups also draw `TooltipPlace.AfterStats` lines before
   `TooltipPlace.End` lines (same order as the full item detail panel). Lines also list in Kiln's Item details window, which is
   the fallback where the game's view cannot take them. 16 lines per view for all providers. Rows `ui.values.tooltip_lines`,
-  `ui.tooltip.lines`, `ui.tooltip.values`.
+  `ui.tooltip.lines`, `ui.tooltip.values`. Which item a provider is shown: `AddLines` / `AddValues` (and `Ui.Values.TooltipLines`, `ItemBar` and the other bars) know
+  the item's type only. `AddInstanceLines` / `AddInstanceValues` and `Ui.Values.InstanceItemBar(item, provider)` (the
+  detail view's number and bar; same arguments as `ItemBar`) (new in the next release) also get
+  `UiItemView.ServerEntity` (flag 2): the server's id of an item in the local player's or the open container's inventory
+  that the last UI frame drew (read its synced values with `InstanceData.Synced(v.ServerEntity)`); it is `EntityId.None` for
+  another holder's item, a plain stack and a synthetic detail (flag 16, a recipe): a provider needing the instance passes
+  then. It needs the `ui.slots.inspect` row; registering an instance provider brings its capture in (a little work in every
+  UI frame), so use it only when the provider reads the item's own data, and register it when that data exists. On an older
+  Kiln it registers as a plain provider and ServerEntity stays None. A slot bar is never given it. TestKit:
+  `FakeUiItem.ServerEntity { get; init; }` with `KilnHarness.UiValues.DetailLines` (instance lines only) and
+  `Draw(0, ...)` (`InstanceItemBar` only).
 - **`Ui.Values.ItemDetail(entity | item, level?, rarity?)`** (30.5, row `ui.item_detail`) reads the text and numbers the game
   built for an item panel the player **has inspected**: `UiItemDetailResult` (`Ok`, `Reason`, `Snapshot` with `Lines`). It
   computes nothing: an uninspected item answers `Ok = false`. Any thread; presentation data, never gameplay authority.
@@ -311,6 +322,15 @@ glides with visually on players and NPCs without modifying inventory or stats.
   `Visuals.ClearLocalPreview`, and `Visuals.ClearAllLocalPreview`; local previews always win locally over synced server overrides
   regardless of `Priority`, do not replicate over the network, clear automatically on disconnect/world change, and are reflected
   inside `UiCharacterPreview`. All overrides owned by a mod are cleared automatically when that mod unloads.
+- **Colours (dev.32.35+).** Guard with `Visuals.ColorsAvailable` (`visuals.colors`). `VisualColors(c0, c1, c2)` (three `Color`s,
+  `VisualColors.All(c)`) are the piece's three tint colours. Per slot: `VisualOverride.Recolor(slot, colors, priority)` keeps the
+  worn piece and changes its colours, `Show(...) with { Colors = colors }` swaps and colours; works in `Set` and
+  `SetLocalPreview`; not on `Hide` or `Glider` (`ArgumentException`). Per item (server tick thread, needs
+  `saves.instance_data`): `Visuals.SetItemColors(item, colors)` / `ClearItemColors(item)` / `ItemColors(item)`; the colours follow
+  the item between players and chests, through saves, and go when it is destroyed. Precedence: local try-on > any mod's override
+  (any priority) > item colours > the worn dye. Kiln clients only (`kiln:visuals2`); trim without a tint channel keeps its
+  colour; the equipment screen and `UiCharacterPreview` show the dye, not the colours. No cost or limit policy: mods add their own.
+  Pick colours with `ui.ColorPicker(id, ref color, swatches)` (a square and a hue bar, no text field; `docs/kiln/ui.md`).
 
 ## Native backpack scrolling (dev.32.30+)
 Client capability `ui.backpack_scroll` automatically adds native vertical scrolling to the backpack grid above the action bars when

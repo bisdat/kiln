@@ -820,7 +820,7 @@
       ],
       "evidence": [
         "native/services/combat/combat.cpp:3307-3314",
-        "native/services/content/villagercombat.hpp:38"
+        "native/services/content/villagercombat.hpp:39"
       ],
       "confidence": "checked",
       "note": "since 0.2.0-dev.32.16 the players' side factions come from kiln.types by name (combat.cpp on_ready): without one the guard is off and its row is reported again before kiln.content's boot prepare reads it"
@@ -1026,12 +1026,12 @@
       "writes": [
         {
           "what": "villager combat bodies (collider and hit reactions patched from the player template) published this start",
-          "at": "native/services/content/villagercombat.hpp:38-41"
+          "at": "native/services/content/villagercombat.hpp:39-42"
         }
       ],
       "evidence": [
         "native/services/combat/combat.cpp:1243-1246",
-        "native/services/content/villagercombat.hpp:38-41"
+        "native/services/content/villagercombat.hpp:39-42"
       ],
       "confidence": "guess",
       "note": "reported by kiln.content's patches collector; kiln.combat reads the row"

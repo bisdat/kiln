@@ -146,6 +146,11 @@ KilnResult register_in(KilnOwner owner, uint32_t list, uint32_t item, void* fn, 
     if (list == kListLines && (!env().row_available || !env().row_available("kiln.ui")))
         return KILN_ERR_UNAVAILABLE;  // a missing window backend can appear later; do not latch an install failure
     if (!ensure_installed(list)) return KILN_ERR_UNAVAILABLE;
+    // kiln#249: a detail view's server entity is looked up in the slot capture's last frame, which works in every UI frame
+    // from then on, so only a detail-view provider that asked for the entity brings the capture in (the others work as before
+    // and pay nothing). Best effort: without it (the slot row off or its hooks not installable) the provider works and the
+    // entity stays clear.
+    if (wants_server_entity(list, flags)) ensure_installed(kListSlots);
     return add(owner, list, item, fn, user, out, flags);
 }
 
@@ -158,6 +163,18 @@ KilnResult KILN_CALL t_subscribe(KilnOwner owner, uint32_t kind, uint32_t item_f
     if (kind >= KUI_HEALTH && item_filter != 0) return KILN_ERR_INVALID_ARGUMENT;  // HUD kinds: no item
     return guarded("subscribe",
                    [&] { return register_in(owner, kind, item_filter, reinterpret_cast<void*>(fn), user, out); });
+}
+
+KilnResult KILN_CALL t_subscribe_flags(KilnOwner owner, uint32_t kind, uint32_t item_filter, uint32_t flags, KilnUiValueFn fn,
+                                       void* user, KilnUiRegistration* out) {
+    if (!out || out->size < sizeof(KilnUiRegistration)) return KILN_ERR_INVALID_ARGUMENT;
+    clear_registration(out);
+    if (owner == 0 || !fn || kind >= kValueKinds) return KILN_ERR_INVALID_ARGUMENT;
+    if (kind >= KUI_HEALTH && item_filter != 0) return KILN_ERR_INVALID_ARGUMENT;  // HUD kinds: no item
+    // kiln#249: only the detail view's bar can ask for the item's server entity (slot, held and HUD values never have it)
+    if ((flags & ~static_cast<uint32_t>(KUI_BAR_SERVER_ENTITY)) || (flags && kind != KUI_DETAIL)) return KILN_ERR_INVALID_ARGUMENT;
+    return guarded("subscribe_flags",
+                   [&] { return register_in(owner, kind, item_filter, reinterpret_cast<void*>(fn), user, out, flags); });
 }
 
 KilnResult KILN_CALL t_tooltip_lines(KilnOwner owner, uint32_t item_filter, KilnUiLinesFn fn, void* user,
@@ -258,7 +275,8 @@ KilnResult KILN_CALL t_tooltip_lines_native(KilnOwner owner, uint32_t item_filte
                                             void* user, KilnUiRegistration* out) {
     if (!out || out->size < sizeof(KilnUiRegistration)) return KILN_ERR_INVALID_ARGUMENT;
     clear_registration(out);
-    if (owner == 0 || !fn || (flags & ~static_cast<uint32_t>(KUI_LINES_IN_GAME_TOOLTIP))) return KILN_ERR_INVALID_ARGUMENT;
+    if (owner == 0 || !fn || (flags & ~static_cast<uint32_t>(KUI_LINES_IN_GAME_TOOLTIP | KUI_LINES_SERVER_ENTITY)))
+        return KILN_ERR_INVALID_ARGUMENT;
     return guarded("tooltip_lines_native", [&] {
         const KilnResult rc = register_in(owner, kListLines, item_filter, reinterpret_cast<void*>(fn), user, out, flags);
         // the game's tooltip is a bonus: without ui.tooltip.lines the lines stay in the details window
@@ -274,6 +292,16 @@ KilnResult KILN_CALL t_tooltip_values(KilnOwner owner, uint32_t item_filter, Kil
     if (owner == 0 || !fn) return KILN_ERR_INVALID_ARGUMENT;
     return guarded("tooltip_values",
                    [&] { return register_in(owner, kListValues, item_filter, reinterpret_cast<void*>(fn), user, out); });
+}
+
+KilnResult KILN_CALL t_tooltip_values_flags(KilnOwner owner, uint32_t item_filter, uint32_t flags, KilnUiScaleFn fn, void* user,
+                                            KilnUiRegistration* out) {
+    if (!out || out->size < sizeof(KilnUiRegistration)) return KILN_ERR_INVALID_ARGUMENT;
+    clear_registration(out);
+    if (owner == 0 || !fn || (flags & ~static_cast<uint32_t>(KUI_VALUES_SERVER_ENTITY))) return KILN_ERR_INVALID_ARGUMENT;
+    return guarded("tooltip_values_flags", [&] {
+        return register_in(owner, kListValues, item_filter, reinterpret_cast<void*>(fn), user, out, flags);
+    });
 }
 
 KilnResult KILN_CALL t_tooltip_native_state(KilnUiTooltipNativeState* out) {
@@ -306,6 +334,8 @@ const KilnUiValuesApi kTable = {
     &t_tooltip_values,
     &t_tooltip_native_state,
     &t_gemforge_linked_stock,
+    &t_tooltip_values_flags,
+    &t_subscribe_flags,
 };
 
 // ---- text ops for providers ----
@@ -464,6 +494,24 @@ uint64_t providers_revision(uint32_t list) { return g_revision[list].load(std::m
 bool provider_live(const Provider& p) {
     return !g_disabled[p.list].load(std::memory_order_acquire) && p.live.load(std::memory_order_acquire) &&
            env().owner_alive(p.owner);
+}
+
+bool wants_server_entity(uint32_t list, uint32_t flags) {
+    return (list == kListLines && (flags & KUI_LINES_SERVER_ENTITY)) || (list == kListValues && (flags & KUI_VALUES_SERVER_ENTITY)) ||
+           (list == KUI_DETAIL && (flags & KUI_BAR_SERVER_ENTITY));
+}
+
+bool provider_wants_server_entity(const Provider& p) { return wants_server_entity(p.list, p.flags); }
+
+bool any_wants_server_entity(const ProviderList& list) {
+    for (const auto& p : list)
+        if (provider_wants_server_entity(*p)) return true;
+    return false;
+}
+
+void withhold_server_entity(KilnUiItemView* v) {
+    v->server_entity = 0;
+    v->flags &= ~static_cast<uint32_t>(KUI_SERVER_ENTITY);
 }
 
 void owner_retired(KilnOwner owner) {
@@ -631,6 +679,7 @@ KilnUiBarValue run_chain(uint32_t kind, const KilnUiItemView& view, const KilnUi
         ctx.text = &kTextOps;
         ctx.reserved = &cs;
         KilnUiItemView v = view;  // the provider's own copies: a write through a cast-away const reaches nothing
+        if ((v.flags & KUI_SERVER_ENTITY) && !provider_wants_server_entity(p)) withhold_server_entity(&v);  // kiln#249
         KilnUiBarValue in = acc;
         KilnUiBarEdit e{};
         e.size = sizeof e;

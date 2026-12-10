@@ -133,6 +133,16 @@ inline constexpr KilnSigArg kParams_Ui_ScrollLayoutSetSpeed[] = {
     {{"speed", 5}, KILN_SIG_F32, 4u},
 };
 
+inline constexpr KilnSigArg kParams_Ui_ScrollInputEval[] = {
+    {{"outerNode", 9}, KILN_SIG_PTR, 8u},
+    {{"params", 6}, KILN_SIG_PTR, 8u},
+    {{"isVertical", 10}, KILN_SIG_U8, 1u},
+};
+
+inline constexpr KilnSigArg kParams_Ui_ScrollGamepadActive[] = {
+    {{"uiApp", 5}, KILN_SIG_PTR, 8u},
+};
+
 inline constexpr KilnSigArg kParams_Ui_ScrollParamsInit[] = {
     {{"params", 6}, KILN_SIG_PTR, 8u},
 };
@@ -1385,6 +1395,12 @@ inline constexpr KilnSigArg kParams_Items_CommandCreateEntity[] = {
     {{"meta", 4}, KILN_SIG_U32, 4u},
     {{"idOverride", 10}, KILN_SIG_U32, 4u},
     {{"spec", 4}, KILN_SIG_PTR, 8u},
+};
+
+inline constexpr KilnSigArg kParams_Items_CmdDestroyEntity[] = {
+    {{"queue", 5}, KILN_SIG_PTR, 8u},
+    {{"sourceEntity", 12}, KILN_SIG_U32, 4u},
+    {{"targetEntity", 12}, KILN_SIG_U32, 4u},
 };
 
 inline constexpr KilnSigArg kParams_Gameplay_EmitEvent[] = {
@@ -3437,6 +3453,8 @@ inline constexpr FuncDesc kFunctions[] = {
     {"ui.scrollLayoutEnd", "Scroll Layout End", "ui/ScrollLayoutEnd", "", 0x0036000bu, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 1u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_ScrollLayoutEnd, 2u},
     {"ui.scrollLayoutSpeed", "Scroll Layout Speed", "ui/ScrollLayoutSpeed", "", 0x0036000cu, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 1u, 0u, KILN_SIG_F32, 4u, false, nullptr, 0u},
     {"ui.scrollLayoutSetSpeed", "Scroll Layout Set Speed", "ui/ScrollLayoutSetSpeed", "", 0x0036000du, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 2u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
+    {"ui.scrollInputEval", "Scroll Input Evaluate", "ui/ScrollInputEval", "ui.backpack_scroll", 0x00360235u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_OVERRIDE, 3u, 0u, KILN_SIG_F32, 4u, false, nullptr, 0u},
+    {"ui.scrollGamepadActive", "Scroll Gamepad Active", "ui/ScrollGamepadActive", "ui.backpack_scroll", 0x00360236u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 1u, 0u, KILN_SIG_U8, 1u, false, nullptr, 0u},
     {"ui.scrollParamsInit", "Scroll Params Init", "ui/ScrollParamsInit", "", 0x0036000eu, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 1u, 0u, KILN_SIG_PTR, 8u, false, nullptr, 0u},
     {"ui.scrollbarParamsInit", "Scrollbar Params Init", "ui/ScrollbarParamsInit", "", 0x0036000fu, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 1u, 0u, KILN_SIG_PTR, 8u, false, nullptr, 0u},
     {"ui.frameState", "UI Frame State", "ui/UiFrameState", "", 0x00360010u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 5u, 1u, KILN_SIG_PTR, 8u, false, nullptr, 0u},
@@ -3636,7 +3654,8 @@ inline constexpr FuncDesc kFunctions[] = {
     {"world.iterNext", "ECS Iterator Next", "world/IterNext", "", 0x003600d2u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL | KILN_GF_MODE_OVERRIDE, 3u, 0u, KILN_SIG_BOOL, 1u, false, nullptr, 0u},
     {"world.queuePush", "Command Buffer Queue Push", "world/QueuePush", "", 0x003600d3u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL | KILN_GF_MODE_OVERRIDE, 5u, 1u, KILN_SIG_PTR, 8u, false, nullptr, 0u},
     {"world.markWritten", "Mark Component Written", "world/MarkWritten", "", 0x003600d4u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL, 6u, 2u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
-    {"items.commandCreateEntity", "Command Create Entity", "items/CommandCreateEntity", "", 0x003600d5u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_OBSERVE | KILN_GF_MODE_AFTER, 5u, 1u, KILN_SIG_PTR, 8u, false, nullptr, 0u},
+    {"items.commandCreateEntity", "Command Create Entity", "items/CommandCreateEntity", "", 0x003600d5u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_AFTER, 5u, 1u, KILN_SIG_PTR, 8u, false, nullptr, 0u},
+    {"items.cmdDestroyEntity", "Command Destroy Entity", "items/CmdDestroyEntity", "visuals.equipment", 0x00360237u, KILN_GF_SIDE_SERVER, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 3u, 0u, KILN_SIG_U8, 1u, false, nullptr, 0u},
     {"gameplay.emitEvent", "Emit ECS Game Event", "gameplay/EmitEvent", "", 0x003600d6u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL, 4u, 0u, KILN_SIG_PTR, 8u, false, nullptr, 0u},
     {"gameplay.jobProgramId", "Get Job Program ID", "gameplay/JobProgramId", "", 0x003600d7u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL, 1u, 0u, KILN_SIG_U16, 2u, false, nullptr, 0u},
     {"gameplay.jobEventBuffer", "Get Job Event Buffer", "gameplay/JobEventBuffer", "", 0x003600d8u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL, 1u, 0u, KILN_SIG_PTR, 8u, false, nullptr, 0u},
@@ -3780,8 +3799,8 @@ inline constexpr FuncDesc kFunctions[] = {
     {"npcai.factionHostile", "Npcai: Faction Hostile", "npcai/FactionHostile", "", 0x00360162u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL | KILN_GF_MODE_OVERRIDE, 2u, 0u, KILN_SIG_BOOL, 1u, false, nullptr, 0u},
     {"npcai.factionFriend", "Npcai: Faction Friend", "npcai/FactionFriend", "", 0x00360163u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL | KILN_GF_MODE_OVERRIDE, 2u, 0u, KILN_SIG_BOOL, 1u, false, nullptr, 0u},
     {"npcai.factionFriendOpt", "Npcai: Faction Friend Opt", "npcai/FactionFriendOpt", "", 0x00360164u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL | KILN_GF_MODE_OVERRIDE, 3u, 0u, KILN_SIG_BOOL, 1u, false, nullptr, 0u},
-    {"npcai.factionHostileValue", "Npcai: Faction Hostile Value", "npcai/FactionHostileValue", "", 0x00360235u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_OVERRIDE, 2u, 0u, KILN_SIG_BOOL, 1u, false, nullptr, 0u},
-    {"npcai.factionFriendValue", "Npcai: Faction Friend Value", "npcai/FactionFriendValue", "", 0x00360236u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_OVERRIDE, 2u, 0u, KILN_SIG_BOOL, 1u, false, nullptr, 0u},
+    {"npcai.factionHostileValue", "Npcai: Faction Hostile Value", "npcai/FactionHostileValue", "", 0x00360238u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_OVERRIDE, 2u, 0u, KILN_SIG_BOOL, 1u, false, nullptr, 0u},
+    {"npcai.factionFriendValue", "Npcai: Faction Friend Value", "npcai/FactionFriendValue", "", 0x00360239u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_OVERRIDE, 2u, 0u, KILN_SIG_BOOL, 1u, false, nullptr, 0u},
     {"npcspeech.npcBubble", "Npcspeech: Npc Bubble", "npcspeech/NpcBubble", "", 0x00360165u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL, 4u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
     {"npcspeech.bubbleDraw", "Npcspeech: Bubble Draw", "npcspeech/BubbleDraw", "", 0x00360166u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER, 1u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
     {"npcdialog.dialogUpdate", "Npcdialog: Dialog Update", "npcdialog/DialogUpdate", "", 0x00360167u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER, 1u, 0u, KILN_SIG_U8, 1u, false, nullptr, 0u},
@@ -3990,10 +4009,10 @@ inline constexpr FuncDesc kFunctions[] = {
     {"ui.chestBackpackPane", "Chest Backpack Pane Builder", "ui/BackpackChestCollectSlots", "ui.backpack_scroll", 0x00360232u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_ChestBackpackPane, 3u},
     {"ui.gridContainerDraw", "Grid Container Draw", "ui/BackpackChestGridDrawCall", "ui.backpack_scroll", 0x00360233u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_GridContainerDraw, 2u},
     {"ui.chestRightPane", "Chest Right Pane Builder", "ui/ChestStorageScrollSize", "ui.backpack_scroll", 0x00360234u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_ChestRightPane, 1u},
-    {"players.attrRecompute", "Players: Attribute Recompute", "players/AttrRecompute", "players.progression", 0x00360237u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL, 2u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
-    {"players.skillUiRebuild", "Players: Skill Tree UI Rebuild", "players/SkillUiRebuild", "players.skills", 0x00360238u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL, 3u, 0u, KILN_SIG_BOOL, 1u, false, nullptr, 0u},
-    {"players.skillTreeConnected", "Players: Skill Tree Connected Check", "players/SkillTreeConnected", "players.skills", 0x00360239u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL, 2u, 0u, KILN_SIG_BOOL, 1u, false, nullptr, 0u},
-    {"tools.rootIdentity", "Tools: Root Identity", "tools/RootIdentity", "tools.identity", 0x0036023au, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL, 2u, 0u, KILN_SIG_PTR, 8u, false, nullptr, 0u},
+    {"players.attrRecompute", "Players: Attribute Recompute", "players/AttrRecompute", "players.progression", 0x0036023au, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL, 2u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
+    {"players.skillUiRebuild", "Players: Skill Tree UI Rebuild", "players/SkillUiRebuild", "players.skills", 0x0036023bu, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL, 3u, 0u, KILN_SIG_BOOL, 1u, false, nullptr, 0u},
+    {"players.skillTreeConnected", "Players: Skill Tree Connected Check", "players/SkillTreeConnected", "players.skills", 0x0036023cu, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL, 2u, 0u, KILN_SIG_BOOL, 1u, false, nullptr, 0u},
+    {"tools.rootIdentity", "Tools: Root Identity", "tools/RootIdentity", "tools.identity", 0x0036023du, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL, 2u, 0u, KILN_SIG_PTR, 8u, false, nullptr, 0u},
 };
 
 inline constexpr uint32_t kFunctionCount = static_cast<uint32_t>(sizeof(kFunctions) / sizeof(kFunctions[0]));
@@ -4012,6 +4031,8 @@ inline constexpr KilnSig kSigs[] = {
     {sizeof(KilnSig), 1u, kParams_Ui_ScrollLayoutEnd, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 1u, kParams_Ui_ScrollLayoutSpeed, KILN_SIG_F32, 4u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 2u, kParams_Ui_ScrollLayoutSetSpeed, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 3u, kParams_Ui_ScrollInputEval, KILN_SIG_F32, 4u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 1u, kParams_Ui_ScrollGamepadActive, KILN_SIG_U8, 1u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 1u, kParams_Ui_ScrollParamsInit, KILN_SIG_PTR, 8u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 1u, kParams_Ui_ScrollbarParamsInit, KILN_SIG_PTR, 8u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 5u, kParams_Ui_FrameState, KILN_SIG_PTR, 8u, 0u, {0, 0, 0, 0, 0, 0, 0}},
@@ -4212,6 +4233,7 @@ inline constexpr KilnSig kSigs[] = {
     {sizeof(KilnSig), 5u, kParams_World_QueuePush, KILN_SIG_PTR, 8u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 6u, kParams_World_MarkWritten, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 5u, kParams_Items_CommandCreateEntity, KILN_SIG_PTR, 8u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 3u, kParams_Items_CmdDestroyEntity, KILN_SIG_U8, 1u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 4u, kParams_Gameplay_EmitEvent, KILN_SIG_PTR, 8u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 1u, kParams_Gameplay_JobProgramId, KILN_SIG_U16, 2u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 1u, kParams_Gameplay_JobEventBuffer, KILN_SIG_PTR, 8u, 0u, {0, 0, 0, 0, 0, 0, 0}},

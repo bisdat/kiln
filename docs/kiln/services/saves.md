@@ -26,7 +26,9 @@ Forge equivalents: `LevelEvent.Save` â†’ `WorldSavingEvent`, `LevelEvent.Load` â
 | `InstanceDataLostEvent` | a record no longer goes with an item: destroyed, not found in 3 sessions, over the cap, or set aside because it was not certain (one per mod) | tick thread | no | `Item`, `LastRef`, `Mod`, `Keys`, `Reason` (`Destroyed`, `Unmatched`, `Ambiguous`, `Capped`, `Discarded` since dev.27), `Detail` |
 | `InstanceDataSyncedEvent` (dev.27) | **client:** a copy this game holds of an item's value changed: the server sent it, removed it, moved the item, or the item left this game's view (one per key) | tick thread: the main thread in a joined game; the server thread, a step later, for the host of a world | no | `Item` (`SyncedItem`), `Mod`, `Key`, `Change` (`Set`, `Removed`, `Moved`, `Gone`) |
 
-All fields are read-only. Data written to `WorldData`/`PlayerData`/`EntityData` in a `WorldSavingEvent` handler is part
+All fields are read-only. The `InstanceData*` events name mods' values only: never Kiln's own owners, whose names have a
+`:` that no mod id has (the Gate's `kiln:gate` marks; since 0.2.0-dev.32.35 also Kiln.Visuals' item colours,
+`kiln:visuals`). Data written to `WorldData`/`PlayerData`/`EntityData` in a `WorldSavingEvent` handler is part
 of that save's generation. Kiln.Saves starts by itself when a mod subscribes to one of these events or touches any of
 its classes (module initializer).
 
@@ -277,6 +279,42 @@ record is written as `instances/kiln:gate` or `character-instances/<character ke
 never inside them, and is matched by the same rules. A mark goes at the first save after no Gate record names its item
 (not staged now, not named by the load's `gate/` bundles, in whatever format they are). InstanceData's events never name `kiln:gate`; `/instances` lists it. A build
 without the Gate (beta 2) reads it as one more owner's data: kept with its item and written back.
+
+**Kiln's item ids (0.2.0-dev.32.35, kiln#247).** An item a mod asked the id of (`ItemUid`: `GetUid`, `TryGetUid`,
+`InstanceData.FindUid`; [modding/inventory.md](../modding/inventory.md#an-items-own-id-itemuid-since-020-dev3235)) carries
+one value of Kiln's own owner `kiln:uid`, key `id`: `{"id":"<guid>"}`, a random version 4 GUID drawn on the server at the
+first request (never eagerly, never from a slot, an entity id or a fingerprint). Its record is written as
+`instances/kiln:uid` or `character-instances/<character key>/kiln:uid`, beside the Gate's marks and the mods' bundles, in
+the same generation (the crash rule above holds unchanged), and is kept, matched, set aside and dropped by the same rules.
+Records are never copied, and the store keeps a session index from id to live item (`FindUid`). If a load (two records with
+one id: an edited or damaged save), a claim or Build's undo would put an id a live item carries on a second item, the id
+stays on the first: at a load the second copy is split off as a set-aside record of its own in that holder
+(`ItemUidLostEvent`, `Ambiguous`; the record's other values still go on their item), a claim leaves it in its record, and an
+undo is refused ("the item's id is already on another item"). A claim (a mod's `InstanceData.Claim` or `/instances claim`)
+moves a record's id along when the item has none, no other live item carries it and no other record (or item being
+decided) waits with it for its own item; an admin's claim of a record that holds only an id does just that. A mod that keys
+its data only by the id has no `InstanceKey`, so `InstanceData.Parked` and `Claim` do not reach the id's records: for it
+`InstanceData.ParkedUids()` lists every record that holds an id (`ParkedItemUid`, waiting or set aside; an item still being
+decided is listed, not claimable), `InstanceData.ClaimUid` claims one onto an item (`ItemUidClaimResult`) and
+`InstanceData.DiscardUid` drops one. They are the admin's `/instances claim` and `discard` of the same record: one code
+(`ClaimRecord` and `DiscardRecord` of the store, for the owner `kiln:uid` alone), so the same refusals (the item has an id,
+a live item carries it, another record or an item being decided waits with it) and the same events (`ItemUidRestoredEvent`
+`Claimed`, `ItemUidLostEvent` `Discarded`). Only the record's id moves or goes; other owners' values stay parked. A discard
+of a damaged save's copy of an id that a live item, an item being decided or another record still holds posts no
+`ItemUidLostEvent` (logged only): the id is not lost.
+InstanceData's events never name `kiln:uid`; its own are `ItemUidRestoredEvent`,
+`ItemUidParkedEvent` and `ItemUidLostEvent`, posted at the same moments as InstanceData's (after the pass that raised them).
+`/instances` lists the ids (`id=<guid>`). Nothing goes to players' games (no sync; a game client in another's world gets
+`KilnUnavailableException` from the calls). A Kiln before 0.2.0-dev.32.35 reads the bundles as one more owner's data: kept
+with the item and written back. Tested in `managed/tests/Kiln.Saves.Tests/ItemUidTests.cs`; not shown in a real game yet.
+
+**Paid changes' intents (0.2.0-dev.32.35, kiln#248).** While a paid change's cost runs (`PaidChanges.Apply`:
+[modding/item-costs.md](../modding/item-costs.md#pay-for-a-change-to-one-item)), its item carries one value of Kiln's own
+owner `kiln:paid`, key = the request id (32 hex digits), JSON = what the change will do (`state` `pending`, the mod, the
+cost's kind, item, amount and allowBreak, the changes as mod, key and JSON or null for a removal, a fingerprint). It is
+written as `instances/kiln:paid` or `character-instances/<character key>/kiln:paid` and matched with the item's record. The
+change closes it in the tick the cost settles; a load that rolls one forward ([Kiln's own bundles](#kilns-own-bundles))
+leaves `state` `recovered` on the record until it attaches to its item. InstanceData's events never name `kiln:paid`.
 
 **Slot numbers.** A record's `slot` is kiln.items' flat slot, kept as an opaque number unique in its holder. 0 to 255
 are the numbers the game's own world and character saves use (Generic links only: 8 per Generic link before this one,
@@ -548,9 +586,14 @@ public sealed class Swords : Mod   // kiln.mod.json: "side": "both"
   updates a second, after 17 years).
 - **The client's copies** are read-only. `SyncedItem.Entity` is the item entity's id **on the server**, `Holder` the
   holder's, `FlatSlot` the slot as Kiln.Items numbers it there (0 to 255: backpack and action bar, 8 per page; 256 and
-  up: worn gear and the other links), `Item` the item type, `Own` whether this game's player holds it. Whether the
-  game's client uses the same id for the item entity is not proven (the design's open point O3: a crash dump showed
-  equal ids), so find "the item in my slot" by `Own` and `FlatSlot`, not by an entity id read on the client.
+  up: worn gear and the other links), `Item` the item type, `Own` whether this game's player holds it. That the game's
+  client uses the same id for the item entity is proven for the items of the local player and of the open container (a
+  storage chest, the chest-style transfer screen, a factory station) and for nothing else: a joined client keeps every
+  replicated id (`docs/re/network.md`, GitHub issue 121). For those items Kiln's UI gives the id as
+  `VisibleSlot.ServerEntity` and, to a provider added with `Ui.Tooltip.AddInstanceLines`, `AddInstanceValues` or
+  `Ui.Values.InstanceItemBar`, `UiItemView.ServerEntity` (`InstanceData.Synced(item.ServerEntity)`). For anything else (another player's gear, a vendor, loot, an item the UI did
+  not draw) the design's open point O3 stays (a crash dump showed equal ids): find "the item in my slot" by `Own` and
+  `FlatSlot`, never by an entity id read on the client and compared by number.
 - **In a hosted game** the host's own game is a connection like any other: its copies arrive over the game's
   transport, and `InstanceDataSyncedEvent` is posted on the server thread (the tick thread there) a step later.
 - **`Persist.Session` keys sync too**; they are still never saved.
@@ -687,6 +730,43 @@ recipes, ...) are not saved; mods author them again at every start.
   `native/core/tests/test-gate-save.sh` (format, migration, the load rules over a fake core, the table, the adapter on
   the core's frozen seams) and `managed/tests/Kiln.Saves.Tests/GateRecordsTests.cs` (the bundles in the real store's
   generations, a restart, keys after a restart, mod states). Not shown in a real game yet.
+
+## Kiln's own bundles
+
+Kiln services keep a few documents of their own in the world's generations, under scopes no mod can name
+(`service/<service>/...`), staged, committed and loaded with every mod's data, so a world file of revision R pairs with
+them as it does with the mods' bundles.
+
+**Item cost receipts: `service/kiln.item_costs/world`** (0.2.0-dev.32.35, kiln#248; [item-costs.md](item-costs.md#one-request-id-one-debit)).
+Two keys:
+
+```json
+{ "format": 1, "scope": "service/kiln.item_costs/world",
+  "keys": {
+    "receipts": { "format": 1, "kiln": "0.2.0-dev.32.35", "settled": true,
+                  "ids": "<base64: 32 bytes per request id: id lo, id hi, fingerprint (8 each), state, kind (4 each), little-endian>",
+                  "receipts": [ { "request": "<guid>", "state": "committed", "kind": 1, "item": 43981, "requested": 2,
+                                  "taken": 2, "disposition": 0, "refusal": 0, "reason": "", "ticket": 100, "world": 5,
+                                  "step": 42, "cost": { "kind": 1, "holder": 2501, "slot": 0, "item": 43981, "expected": 30,
+                                  "itemEntity": 0, "itemStamp": 0, "amount": 2, "allowBreak": 0, "session": 0, "world": 5 },
+                                  "selection": { "owner": 2501, "ownerSerial": 0, "slot": 0, "item": 43981, "count": 30 },
+                                  "paid": { "returned": 0, "closed": false, "noRefund": "<why, when a load could not prove it>" } } ] },
+    "paid": { "format": 1, "results": [ { "request": "<guid>", "state": 1, "refusal": 0, "reason": null,
+                                          "mod": "my-mod", "item": 1510801409, "keys": [ "my-mod:rune" ], "fp": "<hex>" } ] } } }
+```
+
+- `receipts`: ItemCosts' receipts of this world (the newest 4,096, restored ones included; a cost still waiting is
+  `"state": "queued"`) and every request id kiln.item_costs keeps for the world. `settled`: the staging was the game's
+  snapshot staging or a shutdown save's, after the simulation step: a cost still waiting there never ran in that world
+  file. `paid` on a paid take or wear says what refunds gave back, and `noRefund` (written once a load could not prove
+  the debit: a player paid it, or the data was older than its world file) keeps it from ever being refunded by Kiln.
+- `paid`: the outcomes of `PaidChanges` (the newest 4,096): `state` is `PaidChangeState`, `refusal` `PaidChangeRefusal`.
+- At a load whose data is the world file's own (`Exact`, `Staged`), a committed receipt paid from a holder that is no player
+  proves its debit; a paid change left `pending` in an item's record is then rolled forward. Anything else is `Uncertain` or
+  `Refused` ([modding/item-costs.md "Across a restart"](../modding/item-costs.md#across-a-restart)). An `Uncertain` one is
+  the asking mod's to settle: Kiln neither makes its change nor refunds it, and lists it in `PaidChanges.Recovered()` and a
+  `PaidChangeRecoveredEvent` ([An uncertain paid change](../modding/item-costs.md#an-uncertain-paid-change-your-mod-decides)).
+  An unreadable document is logged and skipped (nothing restored from it); a newer `format` is not read.
 
 ## Saves
 

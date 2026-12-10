@@ -315,6 +315,12 @@
         "body": "{mod} will be removed from this profile. You can add it again in the Kiln Launcher.",
         "safe": "Keep mod",
         "act": "Remove mod"
+      },
+      "hide_kiln": {
+        "title": "Hide Kiln from the game's menus and notices?",
+        "body": "Kiln will go quiet: its Mods entry leaves the main menu and the pause menu, and so do its line in the main menu footer and the What's new window. Your mods keep working, and anything you need to act on still shows (a mod that did not start, a broken install, a game build Kiln has not checked, a crash or overlay warning). {key} still opens Kiln's menu. To bring it all back, turn on \"Show Kiln in the game's menus and notices\" in Kiln's menu (Settings > Kiln) or in the Kiln launcher (Settings > Game & Kiln). With a controller only, use the launcher.",
+        "safe": "Keep it shown",
+        "act": "Hide it"
       }
     }
   },
@@ -873,6 +879,8 @@
       "language_caption": "Language",
       "language": "Language",
       "overlay_caption": "Kiln's menus",
+      "shown": "Show Kiln in the game's menus and notices",
+      "shown_about": "Turn off to make Kiln quiet: its Mods entry leaves the game's main menu and pause menu, and so do its line in the main menu footer and the What's new window. Your mods keep working, and anything you need to act on still shows (a mod that did not start, a broken install, a game build Kiln has not checked, a crash or overlay warning). {key} still opens Kiln's menu. To bring it all back, turn this on again here or in the Kiln launcher (Settings > Game & Kiln).",
       "memory_check": "Graphics memory check for Kiln's menus",
       "memory_check_about": "Kiln checks there is graphics memory left before its menus use more, and turns its menus off for the session when there isn't. Off: no check, so a card that is truly out of memory can make the game stutter or crash. Applies at the next game start. The KILN_UI_MEMORY_CHECK variable, where it is set, wins over this setting.",
       "memory_check_forced_on": "KILN_UI_MEMORY_CHECK=1 is set on this PC, and it wins over this setting: the check stays on.",

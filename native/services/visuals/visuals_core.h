@@ -17,7 +17,15 @@ namespace kvis {
 constexpr uint32_t kAllVisualFlags =
     KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY | KILN_VISUAL_FLAG_OVERRIDE_DYE |
     KILN_VISUAL_FLAG_CLEAR_DYE | KILN_VISUAL_FLAG_PRESERVE_ANIM_SETS |
-    KILN_VISUAL_FLAG_LOCAL_PREVIEW;
+    KILN_VISUAL_FLAG_LOCAL_PREVIEW | KILN_VISUAL_FLAG_COLORS | KILN_VISUAL_FLAG_BASE_LAYER;
+
+// Colour copies: a copy no resolve used for this long is freed (a resolved slot's dye pointer is read in the same frame,
+// docs/re/building.md 3.2.1). At most this many live at once (memory bound only: one per colour set and item registry
+// drawn in the last few seconds); past it a slot keeps its dye's colours.
+constexpr uint64_t kColorCopyGraceMs = 5000;
+constexpr uint64_t kColorCopyReclaimEveryMs = 1000;
+constexpr size_t   kMaxColorCopies = 4096;
+constexpr uint32_t kMaxItemInfoBytes = 64u * 1024u;               // defensive cap on the reflected keen::ItemInfo size
 
 constexpr uint32_t kVisualEqSlotCount = KILN_VISUAL_MAIN_HAND + 1; // 0..6 (Head..MainHand)
 constexpr uint32_t kMaxEngineVisualSlots = 32;                    // defensive cap over engine Count (24)
@@ -26,6 +34,7 @@ constexpr uint32_t kMaxEngineVisualSlots = 32;                    // defensive c
 struct VisualLayout {
     bool     equipment_valid = false;
     bool     glider_valid = false;
+    bool     entity_visuals_valid = false;
     uint32_t item_registry_param_off = 0;                   // ResolveParams.itemRegistry
     uint32_t spawn_item_registry_off = 0;                   // ResolveSpawnEntity Iter -> ItemRegistry*
     uint32_t slot_count = 0;                                // keen::VisualEquippedItems::Count (24)
@@ -34,7 +43,73 @@ struct VisualLayout {
     uint32_t item_hide_mask_off = 0;                        // keen::ItemInfo.equipment.hideMask
     uint32_t item_blend_shape_mask_off = 0;                 // keen::ItemInfo.equipment.blendShapeMask
     uint32_t item_placed_entity_off = 0;                    // keen::ItemInfo.equipment.placedEntity
+    uint32_t item_visual_entity_off = 0;                    // keen::ItemInfo.equipment.visualEntity
     uint8_t  glider_equip_slot = 0;                         // keen::EquipmentSlotType::Glider
+    uint8_t  invalid_equip_slot = 0;                        // keen::EquipmentSlotType::Invalid
+
+    // Reflected component layout for server-side non-player visual entity management (villagers / NPCs).
+    uint32_t despawn_link_hash = 0;                         // keen::ecs::DespawnLink
+    uint32_t despawn_link_size = 0;                         // sizeof(DespawnLink) (8)
+    uint32_t despawn_link_parent_off = 0;                   // DespawnLink.parentEntityId (0)
+    uint32_t despawn_link_on_death_off = 0;                 // DespawnLink.despawnOnDeath (4)
+    uint32_t player_in_range_hash = 0;                      // keen::ecs::PlayerInRange
+    uint32_t player_in_range_size = 0;                      // sizeof(PlayerInRange) (1)
+
+    bool     hide_valid = false;
+    uint32_t hide_size = 0;                                 // sizeof(Hide) (2)
+    uint32_t hide_is_hidden_off = 0;                        // Hide.isHidden (0)
+
+    bool     slot_selection_valid = false;
+    uint32_t slot_sel_size = 0;                             // sizeof(SlotSelection)
+    uint32_t slot_sel_action_item_id_off = 0;               // SlotSelection.actionItem.itemId
+    uint32_t slot_sel_vanity_off[KILN_VISUAL_FEET + 1]{};   // SlotSelection.equipment.vanity{Head..Feet}
+    uint32_t slot_sel_armour_off[KILN_VISUAL_FEET + 1]{};   // SlotSelection.equipment.armour{Head..Feet}
+    uint32_t slot_sel_shield_off = 0;                       // SlotSelection.equipment.shield
+    uint32_t slot_id_entity_off = 0;                        // InventorySlotId.entityId
+    uint32_t slot_id_index_off = 0;                         // InventorySlotId.slotIndex
+    uint32_t inv_size = 0;                                  // sizeof(Inventory)
+    uint32_t inv_slots_off = 0;                             // Inventory.slots
+    uint32_t inv_slot_stride = 0;                           // sizeof(ItemStack)
+    uint32_t inv_slot_count = 0;                            // 8
+    uint32_t inv_slot_id_off = 0;                           // ItemStack.id
+
+    // Colour copies (v2): keen::ItemInfo's size and itemColorCombinationSetup's fields, from kiln.types.
+    bool     colors_valid = false;
+    uint32_t item_info_size = 0;                            // sizeof(keen::ItemInfo)
+    uint32_t color_off[3]{};                                // ItemInfo.itemColorCombinationSetup.color0..2
+    uint32_t color_is_set_off = 0;                          // ItemInfo.itemColorCombinationSetup.isSet
+};
+
+// 16-byte template GUID in engine byte order.
+struct VisualGuid {
+    uint8_t b[16]{};
+
+    bool is_zero() const {
+        for (uint8_t v : b) {
+            if (v != 0) return false;
+        }
+        return true;
+    }
+    bool operator==(const VisualGuid& o) const;
+    bool operator!=(const VisualGuid& o) const { return !(*this == o); }
+};
+
+// Host-testable ECS operations for non-player server-side visual entity synchronization.
+struct EntityVisualOps {
+    bool (*copy_in)(uintptr_t addr, void* dst, size_t n, void* user) = nullptr;
+    bool (*item_registry_find)(uint32_t item_id, const void* registry, const void** out_info, void* user) = nullptr;
+
+    const void* (*read_equipment)(uint32_t entity_id, uint32_t* out_size, void* user) = nullptr;
+    const void* (*read_player_state)(uint32_t entity_id, uint32_t* out_size, void* user) = nullptr;
+    const void* (*read_ag_slots)(uint32_t entity_id, uint32_t* out_size, void* user) = nullptr;
+    const void* (*read_despawn_link)(uint32_t entity_id, uint32_t* out_size, void* user) = nullptr;
+    const void* (*read_hide)(uint32_t entity_id, uint32_t* out_size, void* user) = nullptr;
+    const void* (*read_slot_selection)(uint32_t entity_id, uint32_t* out_size, void* user) = nullptr;
+    const void* (*read_inventory)(uint32_t entity_id, uint32_t* out_size, void* user) = nullptr;
+
+    uint32_t (*create_visual_entity)(uint32_t holder_id, const VisualGuid& guid, void* user) = nullptr;
+    bool (*destroy_visual_entity)(uint32_t holder_id, uint32_t visual_entity_id, void* user) = nullptr;
+    void* user = nullptr;
 };
 
 // Engine ResolvedVisualSlot (48 bytes; flat fields avoid ItemInstanceInfo 8-byte tail padding).
@@ -83,6 +158,7 @@ struct EntityEffective {
     uint8_t            has_slot[KILN_VISUAL_SLOT_COUNT]{};
     bool               has_any_equipment = false;
     KilnVisualOverride slots[KILN_VISUAL_SLOT_COUNT]{};
+    KilnVisualColors   colors[KILN_VISUAL_SLOT_COUNT]{};    // the winner's colours (zero without KILN_VISUAL_FLAG_COLORS)
 };
 
 struct Snapshot {
@@ -110,10 +186,11 @@ struct RawEntryKeyHash {
 
 struct RawEntryValue {
     KilnVisualOverride data{};
+    KilnVisualColors   colors{};
 };
 
 // Compares candidate winning override A against current best B.
-// Precedence: LOCAL_PREVIEW layer > higher priority > higher owner (deterministic tiebreak).
+// Precedence: LOCAL_PREVIEW layer > not BASE_LAYER > higher priority > higher owner (deterministic tiebreak).
 bool wins_over(KilnOwner owner_a, const KilnVisualOverride& a, KilnOwner owner_b, const KilnVisualOverride& b);
 
 struct EquipmentPending {
@@ -121,6 +198,53 @@ struct EquipmentPending {
     EntityEffective ov{};
     uint32_t        orig_hide_mask = 0;
     uint32_t        orig_blend_mask = 0;
+};
+
+// Kiln-owned copies of a real keen::ItemInfo with itemColorCombinationSetup replaced, one per (colour set, item registry),
+// handed to the renderer as a resolved slot's dye pointer. Any thread (one mutex); a copy unused for kColorCopyGraceMs
+// is freed. The clock is injectable for host tests.
+class ColorCopies {
+public:
+    using ClockFn = uint64_t (*)();
+
+    ColorCopies();
+    ~ColorCopies();
+    ColorCopies(const ColorCopies&) = delete;
+    ColorCopies& operator=(const ColorCopies&) = delete;
+
+    // The copy for `colors` under `registry`, made from `source` (a real ItemInfo) when there is none yet; nullptr when the
+    // layout has no colour fields, the source cannot be read, or kMaxColorCopies copies are live.
+    const void* acquire(const VisualLayout& layout, const VisualMemOps& mem, const KilnVisualColors& colors,
+                        const void* registry, const void* source);
+    void        reclaim();          // frees copies unused for kColorCopyGraceMs
+    void        reset();            // frees every copy (tests and shutdown only: no resolve may be running)
+    size_t      count() const;
+    bool        hit_cap() const;
+    void        set_clock(ClockFn fn);
+
+private:
+    struct Key {
+        uint32_t    c0 = 0, c1 = 0, c2 = 0;
+        const void* registry = nullptr;
+        bool operator==(const Key& o) const {
+            return c0 == o.c0 && c1 == o.c1 && c2 == o.c2 && registry == o.registry;
+        }
+    };
+    struct KeyHash {
+        size_t operator()(const Key& k) const noexcept;
+    };
+    struct Copy {
+        uint8_t* bytes = nullptr;
+        uint64_t last_used_ms = 0;
+    };
+
+    void reclaim_locked(uint64_t now);
+
+    mutable std::mutex                     mu_;
+    std::unordered_map<Key, Copy, KeyHash> copies_;
+    uint64_t                               last_reclaim_ms_ = 0;
+    bool                                   hit_cap_ = false;
+    std::atomic<ClockFn>                   clock_;
 };
 
 class Store {
@@ -132,6 +256,9 @@ public:
 
     KilnResult set(KilnOwner owner, const KilnVisualOverride* entry);
     KilnResult set_batch(KilnOwner owner, const KilnVisualOverride* entries, uint32_t count);
+    KilnResult set_ex(KilnOwner owner, const KilnVisualOverride* entry, const KilnVisualColors* colors);
+    KilnResult set_batch_ex(KilnOwner owner, const KilnVisualOverride* entries, const KilnVisualColors* colors,
+                            uint32_t count);
     KilnResult clear_slot(KilnOwner owner, uint32_t entity_id, uint32_t slot, uint32_t flags);
     KilnResult clear_entity(KilnOwner owner, uint32_t entity_id, uint32_t flags);
     KilnResult clear_owner(KilnOwner owner);
@@ -139,6 +266,7 @@ public:
     void       reset_all();
 
     KilnResult get_effective(uint32_t entity_id, uint32_t slot, KilnVisualOverride* out) const;
+    KilnResult get_effective_ex(uint32_t entity_id, uint32_t slot, KilnVisualOverride* out, KilnVisualColors* out_colors) const;
     void       get_counts(uint32_t* out_entities, uint32_t* out_entries) const;
     uint32_t   active_count() const { return active_count_.load(std::memory_order_acquire); }
 
@@ -163,6 +291,12 @@ public:
     void apply_glider_spawn(const VisualLayout& layout, const VisualMemOps& mem,
                             uintptr_t rsi_iter, uintptr_t* in_out_rax_item_info) const;
 
+    // Copies all entities with at least one equipment-slot override from the current RCU snapshot.
+    void copy_equipment_entities(std::vector<EntityEffective>* out) const;
+
+    // The colour copies handed to the renderer (host tests: count, clock, reclaim).
+    ColorCopies&       color_copies() const { return colors_; }
+
 private:
     static constexpr uint32_t kHazardSlots = 256;
 
@@ -179,10 +313,14 @@ private:
         uint32_t        slot_ = 0;
     };
 
+    KilnResult set_one(KilnOwner owner, const KilnVisualOverride* entry, const KilnVisualColors* colors, bool ex);
+    KilnResult set_many(KilnOwner owner, const KilnVisualOverride* entries, const KilnVisualColors* colors, uint32_t count,
+                        bool ex);
+    void store_entry_locked(KilnOwner owner, const KilnVisualOverride& e, const KilnVisualColors* colors, bool* changed);
     void rebuild_and_publish_locked();
     void reclaim_retired_locked();
     bool copy_entity_effective(uint32_t entity_id, EntityEffective* out) const;
-    bool copy_effective_slot(uint32_t entity_id, uint32_t slot, KilnVisualOverride* out) const;
+    bool copy_effective_slot(uint32_t entity_id, uint32_t slot, KilnVisualOverride* out, KilnVisualColors* out_colors) const;
 
     mutable std::mutex                                              mu_;
     std::unordered_map<RawEntryKey, RawEntryValue, RawEntryKeyHash> entries_;
@@ -194,10 +332,64 @@ private:
     mutable std::atomic<uintptr_t>    hazards_[kHazardSlots]{};
     mutable std::atomic<uint32_t>     hazard_cursor_{0};
 
+    mutable ColorCopies colors_;
+
     mutable std::mutex status_mu_;
     bool               equipment_hook_installed_ = false;
     bool               glider_hook_installed_ = false;
     char               detail_[128]{};
+};
+
+// Reconciles server-side visual entities (e.g., MainHand weapons, Shield, rigid headgear) for non-player
+// characters that lack Equipment + PlayerState (such as villagers and NPCs) so vanilla and Kiln clients
+// render held items attached to AnimationGraphSlotComponent via SlotAttachment.
+// Single-threaded: called only from the server world's kiln_visuals_entities SYSTEM program.
+class EntityVisualTracker {
+public:
+    static constexpr uint32_t kMaxSpawnAttempts = 3;
+
+    void reconcile(const Store& store, const VisualLayout& layout, const EntityVisualOps& ops,
+                   const void* item_registry, uint64_t world_session);
+    void reset();
+
+    size_t   tracked_count() const { return tracked_.size(); }
+    uint32_t spawned_entity_for(uint32_t holder_id, uint32_t slot) const;
+
+private:
+    struct TrackedKey {
+        uint32_t holder_id = 0;
+        uint32_t slot = 0;
+
+        bool operator==(const TrackedKey& o) const {
+            return holder_id == o.holder_id && slot == o.slot;
+        }
+    };
+
+    struct TrackedKeyHash {
+        size_t operator()(const TrackedKey& k) const noexcept {
+            return (static_cast<size_t>(k.holder_id) << 4) ^ static_cast<size_t>(k.slot);
+        }
+    };
+
+    struct TrackedVisual {
+        uint32_t   spawned_id = 0;
+        uint32_t   item_id = 0;
+        VisualGuid guid{};
+        uint64_t   created_step = 0;
+        bool       seen_alive = false;
+        bool       failed = false;
+        uint32_t   attempts = 0;
+    };
+
+    struct DesiredVisual {
+        uint32_t   item_id = 0;
+        VisualGuid guid{};
+    };
+
+    std::unordered_map<TrackedKey, TrackedVisual, TrackedKeyHash> tracked_;
+    std::vector<EntityEffective>                                  scratch_entities_;
+    uint64_t                                                      last_session_ = 0;
+    uint64_t                                                      step_ = 0;
 };
 
 } // namespace kvis

@@ -1248,9 +1248,9 @@
         "ItemCosts.StacksAvailable"
       ],
       "evidence": [
-        "managed/services/Kiln.Items/ItemCosts.cs:794-809",
         "native/services/items/gear.cpp:1889-1898",
-        "native/services/items/costs.cpp:80"
+        "native/services/items/costs.cpp:80",
+        "managed/services/Kiln.Items/ItemCosts.cs:897-912"
       ],
       "confidence": "guess",
       "note": "row follows kiln.item_costs' status (stacks); the write path is gear.cpp's cost_stack (tx_begin shares the equip setup block); exact take/refund lines in cost_stack not each opened."
@@ -1293,9 +1293,9 @@
         "ItemCosts.Restore"
       ],
       "evidence": [
-        "managed/services/Kiln.Items/ItemCosts.cs:794-809",
         "native/services/items/gear.cpp:1900-1907",
-        "native/services/items/gear.cpp:921-942"
+        "native/services/items/gear.cpp:921-942",
+        "managed/services/Kiln.Items/ItemCosts.cs:897-912"
       ],
       "confidence": "checked"
     },
@@ -3360,8 +3360,8 @@
       ],
       "evidence": [
         "native/services/items/costs.cpp:70-110",
-        "native/services/items/costs.cpp:134-137",
-        "native/services/items/gear.cpp:1889-1907"
+        "native/services/items/gear.cpp:1889-1907",
+        "native/services/items/costs.cpp:154-157"
       ],
       "confidence": "checked"
     },
@@ -3717,7 +3717,7 @@
         {
           "symbol": "SimStep",
           "mode": "steer",
-          "at": "native/services/markers/surfaces.cpp:516"
+          "at": "native/services/markers/surfaces.cpp:518"
         }
       ],
       "writes": [
@@ -3750,7 +3750,7 @@
       "evidence": [
         "native/services/markers/surfaces.cpp:432-437",
         "native/services/markers/surfaces.cpp:474-505",
-        "native/services/markers/surfaces.cpp:505-524",
+        "native/services/markers/surfaces.cpp:507-526",
         "native/services/markers/surfaces.cpp:124-136"
       ],
       "confidence": "checked",
@@ -4652,15 +4652,15 @@
         {
           "symbol": "WorldDestroy",
           "mode": "observe",
-          "at": "native/core/src/tick.cpp:900"
+          "at": "native/core/src/tick.cpp:914"
         }
       ],
       "api": [
         "World lifecycle events"
       ],
       "evidence": [
-        "native/core/src/tick.cpp:811-822",
-        "native/core/src/tick.cpp:898-902"
+        "native/core/src/tick.cpp:825-836",
+        "native/core/src/tick.cpp:912-916"
       ],
       "confidence": "checked",
       "note": "the WorldDestroy detour waits for the world's jobs, then calls on with the same argument (it reads the world's kind byte only)"

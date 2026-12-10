@@ -27,6 +27,8 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `ui.scrollLayoutEnd` | Scroll Layout End | client | clientMain | internal | call | `-` | `ui/ScrollLayoutEnd` | inputTarget, wheelTarget |
 | `ui.scrollLayoutSpeed` | Scroll Layout Speed | client | clientMain | internal | call | `-` | `ui/ScrollLayoutSpeed` | - |
 | `ui.scrollLayoutSetSpeed` | Scroll Layout Set Speed | client | clientMain | internal | call | `-` | `ui/ScrollLayoutSetSpeed` | - |
+| `ui.scrollInputEval` | Scroll Input Evaluate | client | clientMain | internal | override | `ui.backpack_scroll` | `ui/ScrollInputEval` | - |
+| `ui.scrollGamepadActive` | Scroll Gamepad Active | client | clientMain | internal | call | `ui.backpack_scroll` | `ui/ScrollGamepadActive` | - |
 | `ui.scrollParamsInit` | Scroll Params Init | client | clientMain | internal | call | `-` | `ui/ScrollParamsInit` | - |
 | `ui.scrollbarParamsInit` | Scrollbar Params Init | client | clientMain | internal | call | `-` | `ui/ScrollbarParamsInit` | - |
 | `ui.frameState` | UI Frame State | client | clientMain | internal | call | `-` | `ui/UiFrameState` | - |
@@ -226,7 +228,8 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `world.iterNext` | ECS Iterator Next | both | jobWorker | service | call, observe, before, after, cancel, override | `-` | `world/IterNext` | - |
 | `world.queuePush` | Command Buffer Queue Push | both | jobWorker | service | call, observe, before, after, cancel, override | `-` | `world/QueuePush` | - |
 | `world.markWritten` | Mark Component Written | both | jobWorker | service | call, observe, before, after, cancel | `-` | `world/MarkWritten` | - |
-| `items.commandCreateEntity` | Command Create Entity | both | jobWorker | internal | observe, after | `-` | `items/CommandCreateEntity` | - |
+| `items.commandCreateEntity` | Command Create Entity | both | jobWorker | internal | call, observe, after | `-` | `items/CommandCreateEntity` | - |
+| `items.cmdDestroyEntity` | Command Destroy Entity | server | jobWorker | internal | call | `visuals.equipment` | `items/CmdDestroyEntity` | - |
 | `gameplay.emitEvent` | Emit ECS Game Event | both | jobWorker | service | call | `-` | `gameplay/EmitEvent` | - |
 | `gameplay.jobProgramId` | Get Job Program ID | both | jobWorker | service | call | `-` | `gameplay/JobProgramId` | - |
 | `gameplay.jobEventBuffer` | Get Job Event Buffer | both | jobWorker | service | call | `-` | `gameplay/JobEventBuffer` | - |
@@ -740,6 +743,26 @@ Sets the wheel scroll speed of an active native UI scroll layout.
 - Stability: internal; capability: `-`
 - Parameters: layout: opaquePtr (rcx), speed: f32 (xmm1)
 - Returns: `void`
+
+### `ui.scrollInputEval`
+
+Evaluates mouse-wheel and right-stick scroll input for one scroll layout's outer node from its ScrollParams; Kiln's backpack scroll passes a local copy of the params with global focus cleared on dual-pane transfer windows so each pane scrolls only under the cursor.
+
+- Stable id: `0x00360235`
+- Symbol: `ui/ScrollInputEval` (client, clientMain, win64)
+- Stability: internal; capability: `ui.backpack_scroll`
+- Parameters: outerNode: opaquePtr (rcx), params: opaquePtr (rdx), isVertical: u8 (r8b)
+- Returns: `f32`
+
+### `ui.scrollGamepadActive`
+
+Reports whether the game's UI app is in gamepad input mode (non-zero) rather than mouse and keyboard.
+
+- Stable id: `0x00360236`
+- Symbol: `ui/ScrollGamepadActive` (client, clientMain, win64)
+- Stability: internal; capability: `ui.backpack_scroll`
+- Parameters: uiApp: opaquePtr (rcx)
+- Returns: `u8`
 
 ### `ui.scrollParamsInit`
 
@@ -2791,13 +2814,23 @@ Marks a declared write-slot component dirty in the server world's change tracker
 
 ### `items.commandCreateEntity`
 
-Queues an entity creation command with initial component specs (native/services/spawn/game.cpp). Post-hook records entity ownership graph entries using thread-local hints and spec components.
+Queues an entity creation command with initial component specs (native/services/spawn/game.cpp; visuals calls it to spawn non-player held visual entities). Post-hook records entity ownership graph entries using thread-local hints and spec components.
 
 - Stable id: `0x003600d5`
 - Symbol: `items/CommandCreateEntity` (both, jobWorker, win64)
 - Stability: internal; capability: `-`
 - Parameters: queue: opaquePtr (rcx), outId: opaquePtr (rdx), meta: u32 (r8d), idOverride: entityId (r9d), spec: constOpaquePtr (stack0)
 - Returns: `opaquePtr`
+
+### `items.cmdDestroyEntity`
+
+Queues a destroy command for one entity in a program's command buffer; visuals removes the held visual entities it spawned for non-player characters.
+
+- Stable id: `0x00360237`
+- Symbol: `items/CmdDestroyEntity` (server, jobWorker, win64)
+- Stability: internal; capability: `visuals.equipment`
+- Parameters: queue: opaquePtr (rcx), sourceEntity: entityId (edx), targetEntity: entityId (r8d)
+- Returns: `u8`
 
 ### `gameplay.emitEvent`
 
@@ -4281,7 +4314,7 @@ Game function npcai/FactionFriendOpt.
 
 Pure faction-table predicate by faction value (true when factionA treats factionB as hostile). kiln.npcai's own entry, not gated by combat.pvp: the same function as combat.isEnemyFaction.
 
-- Stable id: `0x00360235`
+- Stable id: `0x00360238`
 - Symbol: `npcai/FactionHostileValue` (both, any, win64)
 - Stability: service; capability: `-`
 - Parameters: factionA: u8 (cl), factionB: u8 (dl)
@@ -4291,7 +4324,7 @@ Pure faction-table predicate by faction value (true when factionA treats faction
 
 Pure faction-table predicate by faction value (true when factionA treats factionB as friendly). kiln.npcai's own entry, not gated by combat.pvp: the same function as combat.isFriendFaction.
 
-- Stable id: `0x00360236`
+- Stable id: `0x00360239`
 - Symbol: `npcai/FactionFriendValue` (both, any, win64)
 - Stability: service; capability: `-`
 - Parameters: factionA: u8 (cl), factionB: u8 (dl)
@@ -6815,7 +6848,7 @@ ChestRightPane UI builder for the right-hand storage chest pane (no parent funct
 
 Re-runs u32 attribute formulas and clamps on a component (Level), for kiln.progression and the flame (quests.flame). The same game function as items.attrChangedU32, under players' own symbol and feature: holding or losing items.gear leaves the level path and the flame on, as on the base.
 
-- Stable id: `0x00360237`
+- Stable id: `0x0036023a`
 - Symbol: `players/AttrRecompute` (both, any, win64)
 - Stability: service; capability: `players.progression`
 - Parameters: component: opaquePtr (rcx), registry: opaquePtr (rdx)
@@ -6825,7 +6858,7 @@ Re-runs u32 attribute formulas and clamps on a component (Level), for kiln.progr
 
 Rebuilds a skill-tree UI state from the unlocked nodes, for kiln.progression's skill path. The same game function as skills.uiRebuild, under players' own symbol and feature: holding or losing skills.functions leaves the skill path on, as on the base.
 
-- Stable id: `0x00360238`
+- Stable id: `0x0036023b`
 - Symbol: `players/SkillUiRebuild` (both, any, win64)
 - Stability: service; capability: `players.skills`
 - Parameters: ui: opaquePtr (rcx), unlocked: opaquePtr (rdx), tree: opaquePtr (r8)
@@ -6835,7 +6868,7 @@ Rebuilds a skill-tree UI state from the unlocked nodes, for kiln.progression's s
 
 Checks that a skill-tree UI state's unlocked nodes are connected, for kiln.progression's skill path. The same game function as skills.treeConnected, under players' own symbol and feature: holding or losing skills.functions leaves the skill path on, as on the base.
 
-- Stable id: `0x00360239`
+- Stable id: `0x0036023c`
 - Symbol: `players/SkillTreeConnected` (both, any, win64)
 - Stability: service; capability: `players.skills`
 - Parameters: ui: opaquePtr (rcx), tree: opaquePtr (rdx)
@@ -6845,7 +6878,7 @@ Checks that a skill-tree UI state's unlocked nodes are connected, for kiln.progr
 
 Resolves the display identity of an item in client UI, for kiln.tools' family roots (native/services/tools/hooks/presentation.cpp). The same game function as content.itemShown, under tools' own symbol and feature: holding or losing content.shown_self leaves tools' identity on, as on the base.
 
-- Stable id: `0x0036023a`
+- Stable id: `0x0036023d`
 - Symbol: `tools/RootIdentity` (client, clientMain, win64)
 - Stability: service; capability: `tools.identity`
 - Parameters: out: sretPtr (rcx), item: constOpaquePtr (rdx)

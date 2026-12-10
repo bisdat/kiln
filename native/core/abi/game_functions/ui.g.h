@@ -968,6 +968,163 @@ inline CallResult<void> invoke_for_test(void* layout, float speed, uintptr_t kil
 
 }  // namespace ui::scrollLayoutSetSpeed
 
+namespace ui::scrollInputEval {
+
+inline constexpr const char* kId = "ui.scrollInputEval";
+inline constexpr uint32_t kStableId = 0x00360235u;
+inline constexpr const char* kSymbol = "ui/ScrollInputEval";
+inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
+inline constexpr uint32_t kModes = KILN_GF_MODE_OVERRIDE;
+inline constexpr uint32_t kStability = KILN_GF_STABILITY_INTERNAL;
+
+inline bool is_resolved(const KilnGateFunctionsApi* api = bound()) noexcept {
+    return kiln::gate::functions::is_resolved(kStableId, api);
+}
+inline uintptr_t address(const KilnGateFunctionsApi* api = bound()) noexcept {
+    return kiln::gate::functions::address_of(kStableId, api);
+}
+
+struct Event {
+    void* const outerNode;
+    void* const params;
+    uint8_t const isVertical;
+    uintptr_t caller() const noexcept { return caller_; }
+    bool cancelled() const noexcept { return (flags_ & KILN_GF_CALL_CANCELLED) != 0; }
+    float result() const noexcept { return result_; }
+    explicit Event(const KilnGameFuncCall* kiln_call_) noexcept
+        : outerNode(detail::read_arg<void*, 0>(kiln_call_->frame)), params(detail::read_arg<void*, 1>(kiln_call_->frame)), isVertical(detail::read_arg<uint8_t, 2>(kiln_call_->frame)), caller_(kiln_call_->caller), flags_(kiln_call_->flags), result_(detail::read_ret<float>(kiln_call_->frame)) {}
+
+private:
+    uintptr_t caller_;
+    uint32_t flags_;
+    float result_;
+};
+
+struct OverrideEvent {
+    void* outerNode;
+    void* params;
+    uint8_t isVertical;
+    uintptr_t caller() const noexcept { return call_->caller; }
+    bool original_called() const noexcept { return (call_->flags & KILN_GF_CALL_ORIG_CALLED) != 0; }
+    KilnResult call_original() noexcept {
+        flush_();
+        if (!api_ || !api_->call_original) return KILN_ERR_UNAVAILABLE;
+        return api_->call_original(call_);
+    }
+    float result() const noexcept { return detail::read_ret<float>(call_->frame); }
+    void set_result(float value) noexcept { detail::write_ret(call_->frame, value); }
+    OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept
+        : outerNode(detail::read_arg<void*, 0>(kiln_call_->frame)), params(detail::read_arg<void*, 1>(kiln_call_->frame)), isVertical(detail::read_arg<uint8_t, 2>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_), orig_outerNode_(outerNode), orig_params_(params), orig_isVertical_(isVertical) {}
+    void flush_() const noexcept {
+        if (detail::value_changed(outerNode, orig_outerNode_)) { detail::write_arg<0>(call_->frame, outerNode); orig_outerNode_ = outerNode; }
+        if (detail::value_changed(params, orig_params_)) { detail::write_arg<1>(call_->frame, params); orig_params_ = params; }
+        if (detail::value_changed(isVertical, orig_isVertical_)) { detail::write_arg<2>(call_->frame, isVertical); orig_isVertical_ = isVertical; }
+    }
+
+private:
+    const KilnGateFunctionsApi* api_;
+    KilnGameFuncCall* call_;
+    mutable void* orig_outerNode_;
+    mutable void* orig_params_;
+    mutable uint8_t orig_isVertical_;
+};
+
+template <typename Fn> requires std::invocable<Fn&, OverrideEvent&>
+inline Subscription override_fn(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {
+    return detail::subscribe_impl<OverrideEvent, true, true>(api, owner, kStableId, KILN_GF_PHASE_OVERRIDE, priority, flags, detail::resolve_label(label, kId, 18u), std::forward<Fn>(cb));
+}
+template <typename Fn> requires std::invocable<Fn&, OverrideEvent&>
+inline Subscription override_fn(KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {
+    return override_fn(bound(), owner, std::forward<Fn>(cb), priority, flags, label);
+}
+
+template <typename Fn> requires std::invocable<Fn&, void*, void*, uint8_t>
+inline ScopedFake set_fake(const KilnGateFunctionsApi* api, Fn&& fn) {
+    return detail::set_fake_impl<float>(api, kStableId, detail::TypeList<void*, void*, uint8_t>{}, std::index_sequence<0, 1, 2>{}, std::forward<Fn>(fn));
+}
+template <typename Fn> requires std::invocable<Fn&, void*, void*, uint8_t>
+inline ScopedFake set_fake(Fn&& fn) {
+    return set_fake(bound(), std::forward<Fn>(fn));
+}
+
+inline CallResult<float> invoke_for_test(const KilnGateFunctionsApi* kiln_api_, void* outerNode, void* params, uint8_t isVertical, uintptr_t kiln_caller_ = 0) noexcept {
+    return detail::invoke_test_impl<float, 0>(kiln_api_, kStableId, kiln_caller_, std::index_sequence<0, 1, 2>{}, outerNode, params, isVertical);
+}
+inline CallResult<float> invoke_for_test(void* outerNode, void* params, uint8_t isVertical, uintptr_t kiln_caller_ = 0) noexcept {
+    return invoke_for_test(bound(), outerNode, params, isVertical, kiln_caller_);
+}
+
+}  // namespace ui::scrollInputEval
+
+namespace ui::scrollGamepadActive {
+
+inline constexpr const char* kId = "ui.scrollGamepadActive";
+inline constexpr uint32_t kStableId = 0x00360236u;
+inline constexpr const char* kSymbol = "ui/ScrollGamepadActive";
+inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
+inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
+inline constexpr uint32_t kStability = KILN_GF_STABILITY_INTERNAL;
+
+inline bool is_resolved(const KilnGateFunctionsApi* api = bound()) noexcept {
+    return kiln::gate::functions::is_resolved(kStableId, api);
+}
+inline uintptr_t address(const KilnGateFunctionsApi* api = bound()) noexcept {
+    return kiln::gate::functions::address_of(kStableId, api);
+}
+
+struct Event {
+    void* const uiApp;
+    uintptr_t caller() const noexcept { return caller_; }
+    bool cancelled() const noexcept { return (flags_ & KILN_GF_CALL_CANCELLED) != 0; }
+    uint8_t result() const noexcept { return result_; }
+    explicit Event(const KilnGameFuncCall* kiln_call_) noexcept
+        : uiApp(detail::read_arg<void*, 0>(kiln_call_->frame)), caller_(kiln_call_->caller), flags_(kiln_call_->flags), result_(detail::read_ret<uint8_t>(kiln_call_->frame)) {}
+
+private:
+    uintptr_t caller_;
+    uint32_t flags_;
+    uint8_t result_;
+};
+
+inline CallResult<uint8_t> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* uiApp) noexcept {
+    return detail::call_impl<uint8_t, 0>(kiln_api_, kiln_owner_, kStableId, std::index_sequence<0>{}, uiApp);
+}
+inline CallResult<uint8_t> call(KilnOwner kiln_owner_, void* uiApp) noexcept {
+    return call(bound(), kiln_owner_, uiApp);
+}
+inline CallResult<uint8_t> call_unhooked(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* uiApp) noexcept {
+    return detail::call_ex_impl<uint8_t, 0>(kiln_api_, kiln_owner_, kStableId, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0>{}, uiApp);
+}
+inline CallResult<uint8_t> call_unhooked(KilnOwner kiln_owner_, void* uiApp) noexcept {
+    return call_unhooked(bound(), kiln_owner_, uiApp);
+}
+inline CallResult<uint8_t> call_downstream(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* uiApp) noexcept {
+    return detail::call_ex_impl<uint8_t, 0>(kiln_api_, kiln_owner_, kStableId, kiln_below_priority_, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0>{}, uiApp);
+}
+inline CallResult<uint8_t> call_downstream(KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* uiApp) noexcept {
+    return call_downstream(bound(), kiln_owner_, kiln_below_priority_, uiApp);
+}
+
+template <typename Fn> requires std::invocable<Fn&, void*>
+inline ScopedFake set_fake(const KilnGateFunctionsApi* api, Fn&& fn) {
+    return detail::set_fake_impl<uint8_t>(api, kStableId, detail::TypeList<void*>{}, std::index_sequence<0>{}, std::forward<Fn>(fn));
+}
+template <typename Fn> requires std::invocable<Fn&, void*>
+inline ScopedFake set_fake(Fn&& fn) {
+    return set_fake(bound(), std::forward<Fn>(fn));
+}
+
+inline CallResult<uint8_t> invoke_for_test(const KilnGateFunctionsApi* kiln_api_, void* uiApp, uintptr_t kiln_caller_ = 0) noexcept {
+    return detail::invoke_test_impl<uint8_t, 0>(kiln_api_, kStableId, kiln_caller_, std::index_sequence<0>{}, uiApp);
+}
+inline CallResult<uint8_t> invoke_for_test(void* uiApp, uintptr_t kiln_caller_ = 0) noexcept {
+    return invoke_for_test(bound(), uiApp, kiln_caller_);
+}
+
+}  // namespace ui::scrollGamepadActive
+
 namespace ui::scrollParamsInit {
 
 inline constexpr const char* kId = "ui.scrollParamsInit";

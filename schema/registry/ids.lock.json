@@ -11505,6 +11505,7 @@
           "stability": "internal",
           "symbol": "items/CommandCreateEntity",
           "modes": [
+            "call",
             "observe",
             "after"
           ],
@@ -16246,8 +16247,44 @@
             "storageScrollSize"
           ]
         },
-        "npcai.factionHostileValue": {
+        "ui.scrollInputEval": {
           "id": 565,
+          "since": "0.1.8",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/ScrollInputEval",
+          "modes": [
+            "override"
+          ],
+          "taps": []
+        },
+        "ui.scrollGamepadActive": {
+          "id": 566,
+          "since": "0.1.8",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "ui/ScrollGamepadActive",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "items.cmdDestroyEntity": {
+          "id": 567,
+          "since": "0.1.8",
+          "kind": "function",
+          "side": "server",
+          "stability": "internal",
+          "symbol": "items/CmdDestroyEntity",
+          "modes": [
+            "call"
+          ],
+          "taps": []
+        },
+        "npcai.factionHostileValue": {
+          "id": 568,
           "since": "0.1.8",
           "kind": "function",
           "side": "both",
@@ -16263,7 +16300,7 @@
           "taps": []
         },
         "npcai.factionFriendValue": {
-          "id": 566,
+          "id": 569,
           "since": "0.1.8",
           "kind": "function",
           "side": "both",
@@ -16279,7 +16316,7 @@
           "taps": []
         },
         "players.attrRecompute": {
-          "id": 567,
+          "id": 570,
           "since": "0.1.8",
           "kind": "function",
           "side": "both",
@@ -16291,7 +16328,7 @@
           "taps": []
         },
         "players.skillUiRebuild": {
-          "id": 568,
+          "id": 571,
           "since": "0.1.8",
           "kind": "function",
           "side": "both",
@@ -16303,7 +16340,7 @@
           "taps": []
         },
         "players.skillTreeConnected": {
-          "id": 569,
+          "id": 572,
           "since": "0.1.8",
           "kind": "function",
           "side": "both",
@@ -16315,7 +16352,7 @@
           "taps": []
         },
         "tools.rootIdentity": {
-          "id": 570,
+          "id": 573,
           "since": "0.1.8",
           "kind": "function",
           "side": "client",

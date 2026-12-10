@@ -13,11 +13,12 @@ public sealed class VisualsRuntimeCollection;
 public sealed class VisualsRuntimeTests : IDisposable
 {
     /// <summary>In-memory faithful mirror of native kiln.visuals Store + captured network frames.</summary>
-    private sealed class MockVisualsHost : IVisualsHost
+    internal sealed class MockVisualsHost : IVisualsHost
     {
         private readonly record struct RawKey(ulong Owner, uint EntityId, uint Slot, bool LocalPreview);
 
         private readonly Dictionary<RawKey, VisualsNative.OverrideEntry> _entries = new();
+        private readonly Dictionary<RawKey, VisualsNative.ColorsData> _colors = new();
         private readonly HashSet<ulong> _revoked = [];
         private ulong _nextSyncOwner = 9000;
 
@@ -25,6 +26,8 @@ public sealed class VisualsRuntimeTests : IDisposable
         public bool EquipmentAvailable { get; set; } = true;
         public bool GliderAvailable { get; set; } = true;
         public bool SyncAvailable { get; set; } = true;
+        public bool ColorsAvailable { get; set; } = true;
+        public bool NativeColors { get; set; } = true;
 
         public bool IsHosting { get; set; }
         public bool IsClient { get; set; }
@@ -38,16 +41,28 @@ public sealed class VisualsRuntimeTests : IDisposable
         public int MaxWireMessageBytes { get; set; } = VisualsWire.MaxMessageBytes;
 
         public List<(object Peer, ushort MessageId, byte[] Body)> PeerMessages { get; } = [];
+        public List<byte> PeerMessageVersions { get; } = [];
+        /// <summary>Format 1 frames (kiln:visuals peers).</summary>
         public List<(ushort MessageId, byte[] Body)> BroadcastMessages { get; } = [];
+        /// <summary>Format 2 frames (kiln:visuals2 peers).</summary>
+        public List<(ushort MessageId, byte[] Body)> BroadcastMessagesV2 { get; } = [];
+        public Dictionary<object, byte> PeerVersions { get; } = new();
+        public bool V1Peers { get; set; } = true;
+        public bool V2Peers { get; set; } = true;
         public List<string> Logs { get; } = [];
 
         public int EntryCount => _entries.Count;
         public bool WorldExists(EntityId entity) => AliveEntities.Contains(entity.Value);
         public ulong CreateSyncOwner() => _nextSyncOwner++;
-        public void SendToPeer(object peer, ushort messageId, ReadOnlySpan<byte> body) =>
+        public byte PeerWireVersion(object peer) => PeerVersions.TryGetValue(peer, out var v) ? v : VisualsWire.FormatVersion;
+        public bool HasReadyPeers(byte wireVersion) => wireVersion == VisualsWire.FormatVersionV2 ? V2Peers : V1Peers;
+        public void SendToPeer(object peer, byte wireVersion, ushort messageId, ReadOnlySpan<byte> body)
+        {
             PeerMessages.Add((peer, messageId, body.ToArray()));
-        public void BroadcastToReadyNonHostPeers(ushort messageId, ReadOnlySpan<byte> body) =>
-            BroadcastMessages.Add((messageId, body.ToArray()));
+            PeerMessageVersions.Add(wireVersion);
+        }
+        public void BroadcastToReadyNonHostPeers(byte wireVersion, ushort messageId, ReadOnlySpan<byte> body) =>
+            (wireVersion == VisualsWire.FormatVersionV2 ? BroadcastMessagesV2 : BroadcastMessages).Add((messageId, body.ToArray()));
         public void Log(LogLevel level, string text) => Logs.Add($"{level}: {text}");
 
         private static bool WinsOver(ulong ownerA, in VisualsNative.OverrideEntry a, ulong ownerB, in VisualsNative.OverrideEntry b)
@@ -55,35 +70,67 @@ public sealed class VisualsRuntimeTests : IDisposable
             var ap = (a.Flags & VisualsNative.FlagLocalPreview) != 0;
             var bp = (b.Flags & VisualsNative.FlagLocalPreview) != 0;
             if (ap != bp) return ap;
+            var abase = (a.Flags & VisualsNative.FlagBaseLayer) != 0;
+            var bbase = (b.Flags & VisualsNative.FlagBaseLayer) != 0;
+            if (abase != bbase) return bbase;
             if (a.Priority != b.Priority) return a.Priority > b.Priority;
             return ownerA > ownerB;
         }
 
-        public int NativeSet(ulong owner, in VisualsNative.OverrideEntry entry)
+        /// <summary>Calls that carried colours (set_ex / set_batch_ex).</summary>
+        public int ExCalls { get; private set; }
+
+        public int NativeSet(ulong owner, in VisualsNative.OverrideEntry entry, in VisualsNative.ColorsData colors)
         {
             if (!NativeAvailable) return VisualsNative.ErrUnavailable;
             if (_revoked.Contains(owner)) return VisualsNative.ErrRevoked;
+            var needsEx = (entry.Flags & VisualsNative.FlagColors) != 0 || entry.Mode == VisualsNative.ModeKeep;
+            if (needsEx && !NativeColors) return VisualsNative.ErrUnavailable;
+            if (needsEx) ExCalls++;
             var local = (entry.Flags & VisualsNative.FlagLocalPreview) != 0;
             var key = new RawKey(owner, entry.EntityId, entry.Slot, local);
-            if (entry.Mode == VisualsNative.ModeNone) _entries.Remove(key);
-            else _entries[key] = entry;
+            if (entry.Mode == VisualsNative.ModeNone)
+            {
+                _entries.Remove(key);
+                _colors.Remove(key);
+            }
+            else
+            {
+                _entries[key] = entry;
+                if ((entry.Flags & VisualsNative.FlagColors) != 0) _colors[key] = colors;
+                else _colors.Remove(key);
+            }
             return VisualsNative.Ok;
         }
 
-        public int NativeSetBatch(ulong owner, ReadOnlySpan<VisualsNative.OverrideEntry> entries)
+        public int NativeSetBatch(ulong owner, ReadOnlySpan<VisualsNative.OverrideEntry> entries, ReadOnlySpan<VisualsNative.ColorsData> colors)
         {
             if (!NativeAvailable) return VisualsNative.ErrUnavailable;
             if (_revoked.Contains(owner)) return VisualsNative.ErrRevoked;
+            if (!colors.IsEmpty && colors.Length != entries.Length) return VisualsNative.ErrInvalidArgument;
             for (var i = 0; i < entries.Length; i++)
-                NativeSet(owner, in entries[i]);
+            {
+                var needsEx = (entries[i].Flags & VisualsNative.FlagColors) != 0 || entries[i].Mode == VisualsNative.ModeKeep;
+                if (needsEx && (colors.IsEmpty && (entries[i].Flags & VisualsNative.FlagColors) != 0 || !NativeColors))
+                    return VisualsNative.ErrInvalidArgument;
+            }
+            for (var i = 0; i < entries.Length; i++)
+                NativeSet(owner, in entries[i], colors.IsEmpty ? default : colors[i]);
             return VisualsNative.Ok;
         }
+
+        public VisualsNative.ColorsData? ColorsOf(ulong owner, uint entityId, VisualSlot slot, bool localPreview = false) =>
+            _colors.TryGetValue(new RawKey(owner, entityId, (uint)slot, localPreview), out var c) ? c : null;
+
+        public VisualsNative.OverrideEntry? EntryOf(ulong owner, uint entityId, VisualSlot slot, bool localPreview = false) =>
+            _entries.TryGetValue(new RawKey(owner, entityId, (uint)slot, localPreview), out var e) ? e : null;
 
         public int NativeClearSlot(ulong owner, uint entityId, uint slot, uint flags)
         {
             if (!NativeAvailable) return VisualsNative.ErrUnavailable;
             var local = (flags & VisualsNative.FlagLocalPreview) != 0;
             _entries.Remove(new RawKey(owner, entityId, slot, local));
+            _colors.Remove(new RawKey(owner, entityId, slot, local));
             return VisualsNative.Ok;
         }
 
@@ -92,7 +139,10 @@ public sealed class VisualsRuntimeTests : IDisposable
             if (!NativeAvailable) return VisualsNative.ErrUnavailable;
             var local = (flags & VisualsNative.FlagLocalPreview) != 0;
             foreach (var k in _entries.Keys.Where(k => k.Owner == owner && k.EntityId == entityId && k.LocalPreview == local).ToList())
+            {
                 _entries.Remove(k);
+                _colors.Remove(k);
+            }
             return VisualsNative.Ok;
         }
 
@@ -100,16 +150,21 @@ public sealed class VisualsRuntimeTests : IDisposable
         {
             if (!NativeAvailable) return VisualsNative.ErrUnavailable;
             foreach (var k in _entries.Keys.Where(k => k.Owner == owner).ToList())
+            {
                 _entries.Remove(k);
+                _colors.Remove(k);
+            }
             return VisualsNative.Ok;
         }
 
-        public int NativeGetEffective(uint entityId, uint slot, out VisualsNative.OverrideEntry entry)
+        public int NativeGetEffective(uint entityId, uint slot, out VisualsNative.OverrideEntry entry, out VisualsNative.ColorsData colors)
         {
             entry = default;
+            colors = default;
             if (!NativeAvailable) return VisualsNative.ErrUnavailable;
             var found = false;
             ulong bestOwner = 0;
+            RawKey bestKey = default;
             foreach (var (k, v) in _entries)
             {
                 if (k.EntityId != entityId || k.Slot != slot) continue;
@@ -117,9 +172,11 @@ public sealed class VisualsRuntimeTests : IDisposable
                 {
                     found = true;
                     bestOwner = k.Owner;
+                    bestKey = k;
                     entry = v;
                 }
             }
+            if (found && NativeColors) colors = _colors.GetValueOrDefault(bestKey);
             return found ? VisualsNative.Ok : VisualsNative.ErrNotFound;
         }
     }
@@ -825,5 +882,74 @@ public sealed class VisualsRuntimeTests : IDisposable
         VisualsRuntime.ClientPump();
         Assert.Null(Visuals.Effective(p, VisualSlot.Head));
         Assert.Equal(0, clientHost.EntryCount);
+    }
+
+    [Fact]
+    public void Villager_main_hand_and_shield_overrides_apply_layer_and_cleanup_on_unload_and_despawn()
+    {
+        var villager = new EntityId(2022);
+        var dragonSword = new ItemId(3101);
+        var axe = new ItemId(3102);
+        var buckler = new ItemId(3201);
+        _host.AliveEntities.Add(villager.Value);
+
+        var events = new List<(EntityId Entity, VisualSlot Slot)>();
+        Action<EntityId, VisualSlot> handler = (e, s) => events.Add((e, s));
+        Visuals.EffectiveChanged += handler;
+        try
+        {
+            // Mod 1 equips a villager with MainHand + Shield using ApplyWhenEmpty (villagers have empty slots).
+            _currentOwner = 100;
+            Visuals.Set(villager, [
+                VisualOverride.Show(VisualSlot.MainHand, dragonSword, flags: VisualOverrideFlags.ApplyWhenEmpty),
+                VisualOverride.Show(VisualSlot.Shield, buckler, flags: VisualOverrideFlags.ApplyWhenEmpty),
+            ]);
+
+            var effMain = Visuals.Effective(villager, VisualSlot.MainHand);
+            var effShield = Visuals.Effective(villager, VisualSlot.Shield);
+            Assert.NotNull(effMain);
+            Assert.Equal(dragonSword, effMain!.Value.Item);
+            Assert.Equal(VisualOverrideFlags.ApplyWhenEmpty, effMain.Value.Flags);
+            Assert.NotNull(effShield);
+            Assert.Equal(buckler, effShield!.Value.Item);
+            Assert.Equal(VisualOverrideFlags.ApplyWhenEmpty, effShield.Value.Flags);
+            Assert.Equal(2, events.Count);
+            Assert.Single(_host.BroadcastMessages);
+            Assert.Equal(VisualsWire.MsgDelta, _host.BroadcastMessages[0].MessageId);
+
+            // Higher-priority Mod 2 swaps the villager's weapon; unloading Mod 2 falls back to Mod 1's sword.
+            _currentOwner = 200;
+            Visuals.Set(villager, VisualOverride.Show(VisualSlot.MainHand, axe,
+                flags: VisualOverrideFlags.ApplyWhenEmpty, priority: 10));
+            Assert.Equal(axe, Visuals.Effective(villager, VisualSlot.MainHand)!.Value.Item);
+
+            VisualsRuntime.OnOwnerUnloaded(200);
+            Assert.Equal(dragonSword, Visuals.Effective(villager, VisualSlot.MainHand)!.Value.Item);
+            Assert.Equal(buckler, Visuals.Effective(villager, VisualSlot.Shield)!.Value.Item);
+
+            // Clearing MainHand leaves Shield intact.
+            _currentOwner = 100;
+            Visuals.Clear(villager, VisualSlot.MainHand);
+            Assert.Null(Visuals.Effective(villager, VisualSlot.MainHand));
+            Assert.Equal(buckler, Visuals.Effective(villager, VisualSlot.Shield)!.Value.Item);
+
+            // Despawning the villager cleans up remaining overrides on the despawn poll interval.
+            _host.BroadcastMessages.Clear();
+            events.Clear();
+            VisualsRuntime.ServerPump(); // marks villager SeenAlive
+            _host.AliveEntities.Remove(villager.Value);
+            for (var i = 0; i < 20; i++)
+                VisualsRuntime.ServerPump();
+
+            Assert.Null(Visuals.Effective(villager, VisualSlot.Shield));
+            Assert.Equal(0, _host.EntryCount);
+            Assert.Single(events);
+            Assert.Equal((villager, VisualSlot.Shield), events[0]);
+            Assert.Contains(_host.BroadcastMessages, m => m.MessageId == VisualsWire.MsgClearEntity);
+        }
+        finally
+        {
+            Visuals.EffectiveChanged -= handler;
+        }
     }
 }

@@ -120,6 +120,17 @@ No faction change is needed for him to fight. kiln.npcai can give him relations 
   swing's, with `FloatImpactConfig` `0xa1946b32` = 17.5 and `addWeaponReference false`. Player-ability events
   (`Enable/DisableAbilityEvent`, `ActivateCombatStanceEvent`, `SetActionOportunity`) are in them too; on an NPC they
   are expected to do nothing [hyp].
+- **Walk and run (dev.32 lane gaby-villager-run) [data] [static]:** all 39 templates have `ClientLocomotion` with
+  `runSpeed` 6.5 and `sprintSpeed` 10.0, in both the client's data (Steam 27234833) and the server's (27235125); their real
+  speeds are `Movement`'s (walk 2.3, run 7.5 m/s). The brains' templates: `Enemy_Vukah_Melee` 4.5, the necromancy
+  companion skeleton and `Enemy_Scavenger_Melee01` 6.0 (sprint 0). `locomotion_animation`'s state table (client RVA
+  `0x155f674`: Walk `0x1a8dbbbb`, Run `0x28689701`, Sprint `0x25369c6d`) gives Run from about `runSpeed` (6.435 m/s for
+  6.5, the lane's reading of the code), and none of it while the brain's `currentWalkAnimation` is set: a chasing fighter
+  stays in Walk. Graph
+  `402df515` enters Run on one compare of Run's id and has no Sprint state; its Walk and Run are a gender
+  `SelectPoseByBool` over two clips each (Villager_Walk_M/F 0.9 s, Villager_Run_M/F 0.67 s, no root motion), and it
+  declares no ground-speed input, which the player's graph has (`0x251ea4f4`, its WalkRunBlendCurve's input, 0 to 5 m/s).
+  So the body sets `runSpeed` 4.5 and the merge blends Walk into Run on `0x251ea4f4` (docs/kiln/services/villager-moves.md).
 
 ## 2. The lab proof (server only, no player, readiness forced)
 

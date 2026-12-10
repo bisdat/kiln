@@ -201,14 +201,16 @@ private void OnSynced(InstanceDataSyncedEvent e)
 `Affixes`); `Affixes.Synced(item)` reads one. Both work on any thread, so a window's draw code may call them. The text
 needs no definitions in the game: a roll carries its affix's name and stat.
 
-**The game's own item tooltip cannot show them yet.** A mod cannot draw into the detail view of an item: the client's
-hook points are mapped (the detail view's bar at client
-`0xc1401a`, the slot bar at `0xc05895`, both from static analysis only) but not built, and the layout below the bar,
-where a line of text would go, is not mapped at all. What it would take: one day of reverse engineering of the detail
-view's layout with one client session to confirm it, sigdb patterns for the client, a native mid hook in kiln.ui and a
-`Ui` call that adds lines to the open detail view: about a week, and every game update can move the hook. Until then a
-mod shows affixes in a window, HUD line or notice of its own; the stat changes themselves need no client code at all and
-show in the game's own bars and numbers.
+**In the game's own item tooltip.** A `Ui.Tooltip.AddInstanceLines` provider
+([../ui.md](../ui.md#lines-and-numbers-inside-the-games-item-detail-view-uitooltip-equipment-wave)) draws lines into the
+game's item detail view (and Kiln's Item details window). Added that way (not with `AddLines`, which is told the item's
+type only) it is told which item it draws (GitHub issue 249): for an item in the player's own inventory or in the open
+container (a chest, the chest-style transfer screen, a factory station), `UiItemView.ServerEntity` is the item's server
+entity, so `Affixes.Synced(item.ServerEntity)` gives its rolls and their
+`Text` are the lines. For any other item (another player's gear, a vendor's or loot screen's stock, a recipe) it is
+`EntityId.None`: return `UiTooltipLines.None` there, never guess from the item type
+([Identity](../ui.md#values-in-the-games-own-ui-dev28)). The provider runs while the game draws: it reads the synced
+copies only. The stat changes themselves need no client code at all and show in the game's own bars and numbers.
 
 ## Limits
 

@@ -199,6 +199,9 @@ void marks_clear();  // server world starts/stops: entity IDs must not carry to 
 bool marks_pending();
 // Private Enemy01BehaviorState copies (for the diagnostic copy-read counter in the behaviour hook).
 bool is_private_copy(const void* p);
+// When DynamicEnemy01BehaviorState.enabled is 0, enemy01 skips HandleGuardEvents and never processes StopGuardingEvent.
+// Clears guardEntityId directly (matching target, or any when target == 0) and requests MK_AI. False when AI is on.
+bool layer_clear_guard_if_ai_off(KilnEntity e, KilnEntity target);
 
 // ---------------------------------------------------------------------------------------------- ai.cpp ----
 void ai_install();
@@ -217,6 +220,7 @@ bool ai_hooks_on();
 // ---------------------------------------------------------------------------------------------- program.cpp ----
 void program_register(const void* world_api);
 KilnResult program_command(const KilnCreatureCommand* c);
+void program_drop_pending_guard(KilnEntity e, KilnEntity target);
 KilnResult KILN_CALL program_npc_command(const KilnNpcCommand* c);
 bool program_commands_active();
 bool program_marks_active();
@@ -330,6 +334,16 @@ bool brains_switch_for(KilnEntity e);
 KilnResult KILN_CALL villager_brain_api(KilnOwner owner, KilnEntity e, uint32_t on);
 KilnResult KILN_CALL villager_brains_status_api(KilnVillagerBrainsStatus* out);
 
+// ---------------------------------------------------------------------------------------------- anim_state.cpp ----
+// Per-owner animation state holds applied in an After stage on locomotion_animation (ServerAnimationGraphInput).
+void anim_state_init(const KilnApi* api);
+void anim_state_pre();
+void anim_state_release_owner(KilnOwner owner);
+void anim_state_world_event(const KilnWorldEvent* ev);
+KilnResult KILN_CALL anim_state_set_api(KilnOwner owner, KilnEntity e, uint32_t state_id, uint32_t flags);
+KilnResult KILN_CALL anim_state_get_api(KilnEntity e, uint32_t* out_state_id);
+KilnResult KILN_CALL anim_state_status_api(KilnAnimStateStatus* out);
+
 // 0.2.47 typed movement facts and owner-scoped GoTo queue (motion.cpp).
 KilnResult KILN_CALL npc_motion_api(KilnEntity, KilnNpcMotionSnapshot*);
 KilnResult KILN_CALL npc_go_to_api(KilnOwner, KilnEntity, KilnVec3);
@@ -355,7 +369,9 @@ constexpr uint32_t Faction = ecs_hash("Faction"), Level = ecs_hash("Level"), Sca
                    Movement = ecs_hash("Movement"), Dyn = ecs_hash("DynamicEnemy01BehaviorState"),
                    Tpl = ecs_hash("Enemy01BehaviorState"), NetEnemy = ecs_hash("NetworkEnemy"),
                    Targets = ecs_hash("SelectedTargets"), Actor = ecs_hash("Actor"), Health = ecs_hash("Health"),
-                   Arsenal = ecs_hash("EnemyArsenalReference"), Scaling = ecs_hash("DynamicEnemyScaling");
+                   Arsenal = ecs_hash("EnemyArsenalReference"), EnemyScaling = ecs_hash("EnemyScaling"),
+                   Scaling = ecs_hash("DynamicEnemyScaling"), PathWalker = ecs_hash("DynamicPathWalker"),
+                   ServerAnimInput = ecs_hash("ServerAnimationGraphInput");
 }  // namespace H
 
 }  // namespace kcr

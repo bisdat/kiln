@@ -861,9 +861,10 @@ struct Def {
 };
 using DefPtr = std::shared_ptr<Def>;
 
-// The mod a definition is of: its owner's ("mod <id>", "pack <id>", a boot pack's: mod_of_label), or, for a definition Kiln.Blocks
-// made under its own owner for a mod's data files ("blocks:<id>", Kiln.Blocks BlockJson.cs / BootLowering.cs), that mod. Its
-// `mod` stays as it is (the registry's front-end list reads it); this is for what follows the mod's own folder: a model its
+// The mod a definition is of: its owner's ("mod <id>", "pack <id>", a boot pack's, and, for a definition Kiln.Blocks made under
+// its own owner for a mod's data files, "blocks:<id>": Kiln.Blocks BlockJson.cs / BootLowering.cs). mod_of_label already gives
+// `mod` all of these (#245: so the registry's front-end list adopts a blocks/*.json definition as that mod's entry, "<id>:<name>");
+// the "blocks:" fallback below only covers a `mod` left empty. This is for what follows the mod's own folder: a model its
 // assets.json declares (a dedicated server that did not cook) and the record of its recipes. Empty: no mod (a placeholder's
 // and an orphan's are left out by their callers). A kind plan's owner is "blocks:<id>:kind:<plan>" (Kinds/KindApply.cs): what
 // the plan generated for that mod is the mod's too.
@@ -5340,8 +5341,12 @@ bool parse_stack(const json& j, StackSpec* s, std::string* err) {
 
 std::string str_of(const json& j, const char* k) { return j.contains(k) && j[k].is_string() ? j[k].get<std::string>() : std::string(); }
 
-// "mod newitems" / "pack newitems" -> "newitems"
+// "mod newitems" / "pack newitems" / "blocks:newitems" / "blocks:newitems:kind:<plan>" -> "newitems"
 std::string mod_of_label(const std::string& label) {
+    if (label.rfind("blocks:", 0) == 0) {
+        static constexpr size_t kFrom = sizeof "blocks:" - 1;
+        return label.substr(kFrom, label.find(':', kFrom) - kFrom);
+    }
     for (const char* p : {"mod ", "pack ", "boot:", "bootpack:"})  // process owners retain native definitions until restart
         if (label.rfind(p, 0) == 0) return label.substr(std::strlen(p));
     return {};

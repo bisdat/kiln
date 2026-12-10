@@ -1376,6 +1376,7 @@ Kiln.UiDraw.CharacterPreview(Kiln.UiCharacterPreview! preview, float width = 0, 
 Kiln.UiDraw.Checkbox(string! label, ref bool value) -> bool
 Kiln.UiDraw.CloseScreen() -> void
 Kiln.UiDraw.CollapsingHeader(string! label, bool defaultOpen = false) -> bool
+Kiln.UiDraw.ColorPicker(string! id, ref Kiln.Color color, System.ReadOnlySpan<Kiln.Color> swatches = default(System.ReadOnlySpan<Kiln.Color>), float size = 0) -> bool
 Kiln.UiDraw.Combo(string! label, ref int index, System.Collections.Generic.IReadOnlyList<string!>! items) -> bool
 Kiln.UiDraw.CurrentScreen.get -> Kiln.UiScreen?
 Kiln.UiDraw.Cursor.get -> Kiln.UiCursor
@@ -3579,6 +3580,10 @@ static Kiln.Ui.Status.get -> Kiln.UiStatus
 static Kiln.Ui.Themes.Define(string! name, Kiln.UiThemeSpec! spec) -> Kiln.UiTheme!
 static Kiln.Ui.Themes.Offered.get -> System.Collections.Generic.IReadOnlyList<Kiln.UiTheme!>!
 static Kiln.Ui.Themes.Player.get -> Kiln.UiPlayerLook
+static Kiln.Ui.Tooltip.AddInstanceLines(Kiln.ItemId item, Kiln.UiTooltipLinesProvider! provider, Kiln.TooltipPlace place = Kiln.TooltipPlace.End) -> Kiln.UiValueRegistration!
+static Kiln.Ui.Tooltip.AddInstanceLines(Kiln.UiTooltipLinesProvider! provider, Kiln.TooltipPlace place = Kiln.TooltipPlace.End) -> Kiln.UiValueRegistration!
+static Kiln.Ui.Tooltip.AddInstanceValues(Kiln.ItemId item, Kiln.UiTooltipValuesProvider! provider) -> Kiln.UiValueRegistration!
+static Kiln.Ui.Tooltip.AddInstanceValues(Kiln.UiTooltipValuesProvider! provider) -> Kiln.UiValueRegistration!
 static Kiln.Ui.Tooltip.AddLines(Kiln.ItemId item, Kiln.UiTooltipLinesProvider! provider, Kiln.TooltipPlace place = Kiln.TooltipPlace.End) -> Kiln.UiValueRegistration!
 static Kiln.Ui.Tooltip.AddLines(Kiln.UiTooltipLinesProvider! provider, Kiln.TooltipPlace place = Kiln.TooltipPlace.End) -> Kiln.UiValueRegistration!
 static Kiln.Ui.Tooltip.AddValues(Kiln.ItemId item, Kiln.UiTooltipValuesProvider! provider) -> Kiln.UiValueRegistration!
@@ -3588,6 +3593,7 @@ static Kiln.Ui.Values.CloseTooltipDetails() -> void
 static Kiln.Ui.Values.GemForgeCandidates() -> Kiln.GemForgeCandidatesResult!
 static Kiln.Ui.Values.HeldBar(Kiln.UiBarProvider! provider) -> Kiln.UiValueRegistration!
 static Kiln.Ui.Values.Hud(Kiln.HudValue vital, Kiln.UiBarProvider! provider) -> Kiln.UiValueRegistration!
+static Kiln.Ui.Values.InstanceItemBar(Kiln.ItemId item, Kiln.UiBarProvider! provider) -> Kiln.UiValueRegistration!
 static Kiln.Ui.Values.ItemBar(Kiln.ItemId item, Kiln.UiBarProvider! provider) -> Kiln.UiValueRegistration!
 static Kiln.Ui.Values.ItemDetail(Kiln.EntityId entity, Kiln.ItemId item = default(Kiln.ItemId), int? level = null, Kiln.ItemRarity? rarity = null) -> Kiln.UiItemDetailResult!
 static Kiln.Ui.Values.ItemDetail(Kiln.ItemId item, int? level = null, Kiln.ItemRarity? rarity = null) -> Kiln.UiItemDetailResult!

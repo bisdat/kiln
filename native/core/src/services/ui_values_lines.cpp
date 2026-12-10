@@ -156,13 +156,17 @@ void collect(DetailCopy& c) {
     }
     v.session = st.session;
     v.frame = st.frame;
+    const uint64_t revision = providers_revision(kListLines);  // before the list: a change in between only makes the snapshot stale
+    const auto list = providers(kListLines);
+    // kiln#249: the item's server entity when its holder is one #121 proves, for the providers that asked (a game with none
+    // does not even look it up)
+    if (any_wants_server_entity(*list)) prove_detail_server_entity(&v);
     auto snap = std::make_shared<Snapshot>();
     snap->view = v;
     snap->session = st.session;
     snap->frame = st.frame;
     snap->capture_ms = env().tick_ms ? env().tick_ms() : 0;
-    snap->revision = providers_revision(kListLines);
-    const auto list = providers(kListLines);
+    snap->revision = revision;
     for (const auto& sp : *list) {
         Provider& p = *sp;
         if (!provider_live(p)) continue;
@@ -192,6 +196,7 @@ void collect(DetailCopy& c) {
         ctx.text = text_ops();
         ctx.reserved = &cs;
         KilnUiItemView view = v;
+        if (!provider_wants_server_entity(p)) withhold_server_entity(&view);  // kiln#249: it did not ask
         KilnResult rc = KILN_ERR_INTERNAL;
         bool called;
         {

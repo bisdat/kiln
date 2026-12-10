@@ -116,8 +116,28 @@ KilnResult KILN_CALL t_status(KilnItemCostsStatus* out) {
     return KILN_OK;
 }
 
+// Durable receipts (since 0.2.0-dev.32.35, kiln#248): Kiln.Saves reads the world's request ids at each staging and puts a
+// saved list back after a load.
+KilnResult KILN_CALL t_export_settled(KilnOwner owner, uint64_t world_epoch, KilnCostSettled* out, uint32_t capacity, uint32_t* count) {
+    if (!g_api->on_tick_thread()) return KILN_ERR_WRONG_THREAD;
+    std::lock_guard lock(g_mu);
+    return g_table.export_settled(owner, world_epoch, out, capacity, count);
+}
+
+KilnResult KILN_CALL t_import_settled(KilnOwner owner, const KilnCostSettled* entries, uint32_t count) {
+    if (!g_api->on_tick_thread()) return KILN_ERR_WRONG_THREAD;
+    KilnResult rc;
+    {
+        std::lock_guard lock(g_mu);
+        rc = g_table.import_settled(owner, entries, count);
+    }
+    if (rc == KILN_OK) items_log(KILN_LOG_INFO, "item costs: %u settled request id(s) of the world's save restored", count);
+    else items_log(KILN_LOG_WARN, "item costs: a world's saved request ids were refused (%d): nothing restored", rc);
+    return rc;
+}
+
 const KilnItemCostsApi kTable = {
-    {sizeof(KilnItemCostsApi), KILN_ITEM_COSTS_VERSION}, &t_submit, &t_peek, &t_acknowledge, &t_status,
+    {sizeof(KilnItemCostsApi), KILN_ITEM_COSTS_VERSION}, &t_submit, &t_peek, &t_acknowledge, &t_status, &t_export_settled, &t_import_settled,
 };
 
 const char* state_name(uint32_t s) {

@@ -125,10 +125,12 @@ struct Stats {
 };
 Stats stats();
 
-// Per-step numeric snapshot (no registry lock); only a slow step resolves target/mod names under the registry mutex.
-// Global counters include concurrent handlers on worker/world threads during the step's wall-time interval.
+// Per-step numeric snapshot (no registry lock); only a slow worst step (> 25 ms) or the once-a-minute window line
+// resolves target/mod names under the registry mutex. Global counters include concurrent handlers on worker/world
+// threads during the wall-time interval.
 void timing_snapshot(timing::Snapshot& out);
 std::vector<timing::SlowHook> slow_handlers(const timing::Snapshot& before, float step_ms);
+timing::WindowHooks window_handlers(timing::Snapshot& before);
 
 // ---- foreign hooks ----
 // Follows a jump written over `at`: `bytes` are the 16 bytes found there. Pure analysis; reads memory it follows

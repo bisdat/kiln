@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Kiln.Visuals: entity equipment and glider visual overrides with priority layering, client local preview, and internal kiln:visuals replication. Wraps kiln.visuals v1 (native/core/abi/services/kiln_visuals.h). Deployed to kiln/host/ on both sides and shared by every mod. -->
+  <!-- Kiln.Visuals: entity equipment and glider visual overrides with priority layering, tint colours (per slot and per item), client local preview, and internal kiln:visuals replication. Wraps kiln.visuals v2 (native/core/abi/services/kiln_visuals.h). Deployed to kiln/host/ on both sides and shared by every mod. -->
   <PropertyGroup>
     <RootNamespace>Kiln</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -11,8 +11,14 @@
     <ProjectReference Include="../Kiln.Client/Kiln.Client.csproj" Private="false" />
     <ProjectReference Include="../Kiln.Players/Kiln.Players.csproj" Private="false" />
     <ProjectReference Include="../Kiln.World/Kiln.World.csproj" Private="false" />
+    <!-- since 0.2.0-dev.32.35: VisualColors uses Kiln.Color; per-item colours read worn items and keep their values with
+         InstanceData. -->
+    <ProjectReference Include="../Kiln.Ui/Kiln.Ui.csproj" Private="false" />
+    <ProjectReference Include="../Kiln.Items/Kiln.Items.csproj" Private="false" />
+    <ProjectReference Include="../Kiln.Saves/Kiln.Saves.csproj" Private="false" />
     <InternalsVisibleTo Include="Kiln.Visuals.Tests" />
     <InternalsVisibleTo Include="Kiln.TestKit" />
     <InternalsVisibleTo Include="Kiln.TestKit.Tests" />
+    <InternalsVisibleTo Include="Kiln.Saves.Tests" />
   </ItemGroup>
 </Project>

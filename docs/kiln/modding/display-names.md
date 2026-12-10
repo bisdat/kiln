@@ -172,6 +172,7 @@ other `DisplayName`:
 | `PlacedProp`, `SchematicProp` | the name of the item it gives back, its template's `DisplayName`, derived from the template name |
 | `PetSnapshot`, `PetViewEntry` (since 0.2.0-dev.32) | a pet is a mod's thing: its definition's `Name` (Mod), else its creature's name (a game creature's `CreatureTemplate.DisplayName`: Kiln's catalog, else derived from the template name; a creature block's `Name`, else derived from its block name), else derived from the definition id (`my-mod:hound` is "Hound"). `Label` is the same name. The owner's game gets the server's name and source on `kiln:pets` |
 | `TamingItemChoice`, `TamingCostView`, `CostReceipt` (since 0.2.0-dev.32) | as `ItemInfo.DisplayName` ("Nothing" for no item); `TamingItemChoice.Label` leads with it ("Cat Food Bait x4") |
+| `PaidChangeResult` (since 0.2.0-dev.32.35) | the changed item's type (`Item`) as `ItemInfo.DisplayName` ("Nothing" for no item) |
 | `SpellCombatPreview` (`StaffDisplayName`, `SpellDisplayName`), `PreviewEffect` (since 0.2.0-dev.32.1) | the staff, the spell and the gem as `ItemInfo.DisplayName`; a perk as its `GameDataEntry` (the game's text, a clone's mod name); the inputs that are not game things (the caster's attributes, talents and effects, the neutral target) are words, always `Derived` |
 | `SpellAppliedEffect` (since 0.2.0-dev.32.25, KILNX034) | as `EntityBuff`: the game's text of the buff's name tag, "Buff 1a2b3c4d" |
 | `TamingAttemptView` (since 0.2.0-dev.32 final) | the target's name on the server when the attempt began (`CreatureInfo.DisplayName`: Kiln's catalog, else derived from the template name), sent on `kiln:taming` v2; from a server that sends v1, derived from the target's entity id |
@@ -185,7 +186,8 @@ the definition types a mod fills in (`ItemDefinition`, `AbilityDefinition`, `Rec
 and `TamingBlock` too), `CreatureVariant.Name`, `TalentTree` and `TalentNode`
 (`UiText` names), the authoring blocks (`ItemBlock.Name`...). Types that only refer to a thing by id (`ItemId`,
 `KnowledgeInfo`, `GameplayRecipe`; dev.32's `ItemSelection`, `TamingProgress` and the native taming events, which name a
-creature by its entity) are named through the thing: `Items.Get(id).DisplayName`, `Spawn.Inspect(entity)?.DisplayName`,
+creature by its entity; dev.32.35's `ItemUid`, its `ItemUid*Event`s, `ParkedItemUid` and `ItemUidClaimResult`, which name an
+item by its `ItemInstanceRef` or `ItemId`) are named through the thing: `Items.Get(id).DisplayName`, `Spawn.Inspect(entity)?.DisplayName`,
 or `Items.DisplayName(id)` (a method of 0.2.0-dev.29.15 that still answers null for an id Kiln knows no name of).
 
 ## Registry entries and views

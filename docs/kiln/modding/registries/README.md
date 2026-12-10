@@ -447,8 +447,10 @@ if (context.EntryPoint == RegistryEntryPoint.GameStart)
 kiln.gamedata's clones, kiln.skills' nodes), and what those APIs, data packs' add lists and blocks define is a registry entry
 too: `<mod>:<its name without "<mod>.">` in each registry its base is an entry of, listed in registry.json's `added` with its
 `source` (`front-end:kiln.gamedata define`, `front-end:NewContent.Register`, `front-end:a block (boot generation)`, ...), reachable by
-other mods' edits through the live back-end (`Registry.Change`) and at GameStart; it is adopted when the world begins, so one
-defined after that is an entry from the next world. Such an entry keeps its own definition and
+other mods' edits through the live back-end (`Registry.Change`) and at GameStart; it is adopted when the world begins, and one
+defined while the world runs (a mod's data files compiled after the world began) when it is defined. An edit reaches it by its
+exact id or by a glob that names its mod (`living-larder:*`), never by a glob without a namespace (`*icebox*` is `game:*icebox*`)
+or the bare `*`, so an older mod's wildcard edit keeps the numbers it gave. Such an entry keeps its own definition and
 timing (its GUID, bytes and values are what its API made); an edit of one of its restart fields is refused RestartRequired for the
 start, as it is defined after the start's restart fields were written.
 

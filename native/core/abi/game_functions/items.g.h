@@ -3809,7 +3809,7 @@ inline constexpr uint32_t kStableId = 0x003600d5u;
 inline constexpr const char* kSymbol = "items/CommandCreateEntity";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_BOTH;
 inline constexpr uint32_t kThread = KILN_GF_THREAD_JOB_WORKER;
-inline constexpr uint32_t kModes = KILN_GF_MODE_OBSERVE | KILN_GF_MODE_AFTER;
+inline constexpr uint32_t kModes = KILN_GF_MODE_CALL | KILN_GF_MODE_OBSERVE | KILN_GF_MODE_AFTER;
 inline constexpr uint32_t kStability = KILN_GF_STABILITY_INTERNAL;
 
 inline bool is_resolved(const KilnGateFunctionsApi* api = bound()) noexcept {
@@ -3854,6 +3854,25 @@ private:
     KilnGameFuncCall* call_;
 };
 
+inline CallResult<void*> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* queue, void* outId, uint32_t meta, uint32_t idOverride, const void* spec) noexcept {
+    return detail::call_impl<void*, 1>(kiln_api_, kiln_owner_, kStableId, std::index_sequence<0, 1, 2, 3, 4>{}, queue, outId, meta, idOverride, spec);
+}
+inline CallResult<void*> call(KilnOwner kiln_owner_, void* queue, void* outId, uint32_t meta, uint32_t idOverride, const void* spec) noexcept {
+    return call(bound(), kiln_owner_, queue, outId, meta, idOverride, spec);
+}
+inline CallResult<void*> call_unhooked(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* queue, void* outId, uint32_t meta, uint32_t idOverride, const void* spec) noexcept {
+    return detail::call_ex_impl<void*, 1>(kiln_api_, kiln_owner_, kStableId, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0, 1, 2, 3, 4>{}, queue, outId, meta, idOverride, spec);
+}
+inline CallResult<void*> call_unhooked(KilnOwner kiln_owner_, void* queue, void* outId, uint32_t meta, uint32_t idOverride, const void* spec) noexcept {
+    return call_unhooked(bound(), kiln_owner_, queue, outId, meta, idOverride, spec);
+}
+inline CallResult<void*> call_downstream(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* queue, void* outId, uint32_t meta, uint32_t idOverride, const void* spec) noexcept {
+    return detail::call_ex_impl<void*, 1>(kiln_api_, kiln_owner_, kStableId, kiln_below_priority_, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0, 1, 2, 3, 4>{}, queue, outId, meta, idOverride, spec);
+}
+inline CallResult<void*> call_downstream(KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* queue, void* outId, uint32_t meta, uint32_t idOverride, const void* spec) noexcept {
+    return call_downstream(bound(), kiln_owner_, kiln_below_priority_, queue, outId, meta, idOverride, spec);
+}
+
 template <typename Fn> requires std::invocable<Fn&, const Event&>
 inline Subscription observe(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr) {
     return detail::subscribe_impl<const Event, false, false>(api, owner, kStableId, KILN_GF_PHASE_OBSERVE, priority, flags, detail::resolve_label(label, kId, 25u), std::forward<Fn>(cb));
@@ -3889,6 +3908,76 @@ inline CallResult<void*> invoke_for_test(void* queue, void* outId, uint32_t meta
 }
 
 }  // namespace items::commandCreateEntity
+
+namespace items::cmdDestroyEntity {
+
+inline constexpr const char* kId = "items.cmdDestroyEntity";
+inline constexpr uint32_t kStableId = 0x00360237u;
+inline constexpr const char* kSymbol = "items/CmdDestroyEntity";
+inline constexpr uint32_t kSide = KILN_GF_SIDE_SERVER;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_JOB_WORKER;
+inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
+inline constexpr uint32_t kStability = KILN_GF_STABILITY_INTERNAL;
+
+inline bool is_resolved(const KilnGateFunctionsApi* api = bound()) noexcept {
+    return kiln::gate::functions::is_resolved(kStableId, api);
+}
+inline uintptr_t address(const KilnGateFunctionsApi* api = bound()) noexcept {
+    return kiln::gate::functions::address_of(kStableId, api);
+}
+
+struct Event {
+    void* const queue;
+    uint32_t const sourceEntity;
+    uint32_t const targetEntity;
+    uintptr_t caller() const noexcept { return caller_; }
+    bool cancelled() const noexcept { return (flags_ & KILN_GF_CALL_CANCELLED) != 0; }
+    uint8_t result() const noexcept { return result_; }
+    explicit Event(const KilnGameFuncCall* kiln_call_) noexcept
+        : queue(detail::read_arg<void*, 0>(kiln_call_->frame)), sourceEntity(detail::read_arg<uint32_t, 1>(kiln_call_->frame)), targetEntity(detail::read_arg<uint32_t, 2>(kiln_call_->frame)), caller_(kiln_call_->caller), flags_(kiln_call_->flags), result_(detail::read_ret<uint8_t>(kiln_call_->frame)) {}
+
+private:
+    uintptr_t caller_;
+    uint32_t flags_;
+    uint8_t result_;
+};
+
+inline CallResult<uint8_t> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* queue, uint32_t sourceEntity, uint32_t targetEntity) noexcept {
+    return detail::call_impl<uint8_t, 0>(kiln_api_, kiln_owner_, kStableId, std::index_sequence<0, 1, 2>{}, queue, sourceEntity, targetEntity);
+}
+inline CallResult<uint8_t> call(KilnOwner kiln_owner_, void* queue, uint32_t sourceEntity, uint32_t targetEntity) noexcept {
+    return call(bound(), kiln_owner_, queue, sourceEntity, targetEntity);
+}
+inline CallResult<uint8_t> call_unhooked(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* queue, uint32_t sourceEntity, uint32_t targetEntity) noexcept {
+    return detail::call_ex_impl<uint8_t, 0>(kiln_api_, kiln_owner_, kStableId, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0, 1, 2>{}, queue, sourceEntity, targetEntity);
+}
+inline CallResult<uint8_t> call_unhooked(KilnOwner kiln_owner_, void* queue, uint32_t sourceEntity, uint32_t targetEntity) noexcept {
+    return call_unhooked(bound(), kiln_owner_, queue, sourceEntity, targetEntity);
+}
+inline CallResult<uint8_t> call_downstream(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* queue, uint32_t sourceEntity, uint32_t targetEntity) noexcept {
+    return detail::call_ex_impl<uint8_t, 0>(kiln_api_, kiln_owner_, kStableId, kiln_below_priority_, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0, 1, 2>{}, queue, sourceEntity, targetEntity);
+}
+inline CallResult<uint8_t> call_downstream(KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* queue, uint32_t sourceEntity, uint32_t targetEntity) noexcept {
+    return call_downstream(bound(), kiln_owner_, kiln_below_priority_, queue, sourceEntity, targetEntity);
+}
+
+template <typename Fn> requires std::invocable<Fn&, void*, uint32_t, uint32_t>
+inline ScopedFake set_fake(const KilnGateFunctionsApi* api, Fn&& fn) {
+    return detail::set_fake_impl<uint8_t>(api, kStableId, detail::TypeList<void*, uint32_t, uint32_t>{}, std::index_sequence<0, 1, 2>{}, std::forward<Fn>(fn));
+}
+template <typename Fn> requires std::invocable<Fn&, void*, uint32_t, uint32_t>
+inline ScopedFake set_fake(Fn&& fn) {
+    return set_fake(bound(), std::forward<Fn>(fn));
+}
+
+inline CallResult<uint8_t> invoke_for_test(const KilnGateFunctionsApi* kiln_api_, void* queue, uint32_t sourceEntity, uint32_t targetEntity, uintptr_t kiln_caller_ = 0) noexcept {
+    return detail::invoke_test_impl<uint8_t, 0>(kiln_api_, kStableId, kiln_caller_, std::index_sequence<0, 1, 2>{}, queue, sourceEntity, targetEntity);
+}
+inline CallResult<uint8_t> invoke_for_test(void* queue, uint32_t sourceEntity, uint32_t targetEntity, uintptr_t kiln_caller_ = 0) noexcept {
+    return invoke_for_test(bound(), queue, sourceEntity, targetEntity, kiln_caller_);
+}
+
+}  // namespace items::cmdDestroyEntity
 
 namespace items::createPide {
 

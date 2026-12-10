@@ -3734,10 +3734,15 @@
       "trayKeep": "Cerrar la ventana oculta Kiln en la bandeja. Sal desde su icono.",
       "trayKeepMore": "Kiln sigue buscando actualizaciones y vigilando tus servidores. Al abrir Kiln de nuevo vuelve la ventana.",
       "trayNotify": "Solo mientras Kiln está oculto, minimizado o detrás del juego.",
-      "trayNotifyMore": "Para una actualización de Kiln, actualizaciones de mods, mods que no se iniciaron y una versión del juego que Kiln no ha verificado. Cada una una sola vez. Haz clic en una para abrir Kiln ahí."
+      "trayNotifyMore": "Para una actualización de Kiln, actualizaciones de mods, mods que no se iniciaron y una versión del juego que Kiln no ha verificado. Cada una una sola vez. Haz clic en una para abrir Kiln ahí.",
+      "mcp": "Un asistente de IA en este equipo, como Claude Code o Claude Desktop, puede usar las herramientas de Kiln mientras el launcher está abierto.",
+      "mcpMore": "Desactivado por defecto. Solo los programas de este equipo que tienen el token de acceso pueden conectarse; las webs no. Lo que lee de los registros llega sin tu nombre, tus carpetas ni direcciones. Todo lo que quite algo, y los mods o packs que no se crearon en este PC, te preguntan aquí antes. Nunca obtiene tu cuenta de Nexus Mods, contraseñas de servidor ni accesos de administrador, y nunca inicia el juego.",
+      "mcpToken": "Guardado en un archivo que solo tú puedes leer. Renovar: el token anterior deja de funcionar al instante.",
+      "mcpConnect": "Copia la configuración para pegarla. El asistente inicia Kiln Launcher con --mcp, que llega a este launcher abierto."
     },
     "groups": {
-      "tray": "Bandeja y notificaciones"
+      "tray": "Bandeja y notificaciones",
+      "assistants": "Asistentes de IA"
     },
     "tray": {
       "keep": "Seguir en la bandeja al cerrar",
@@ -3749,6 +3754,22 @@
         "platform": "No en este sistema."
       },
       "noNotify": "Este sistema no tiene notificaciones de escritorio."
+    },
+    "mcp": {
+      "enable": "Dejar que asistentes de IA gestionen Kiln",
+      "token": "Token de acceso",
+      "connect": "Conectar un asistente",
+      "show": "Mostrar",
+      "hide": "Ocultar",
+      "copy": "Copiar",
+      "rotate": "Renovar",
+      "rotated": "Nuevo token en uso. Los asistentes configurados con los botones de abajo lo toman solos.",
+      "tokenCopied": "Token de acceso copiado",
+      "claudeCode": "Copiar para Claude Code",
+      "claudeDesktop": "Copiar para Claude Desktop",
+      "copiedCode": "Comando copiado. Ejecútalo en una terminal.",
+      "copiedDesktop": "Configuración copiada. Añádela a claude_desktop_config.json de Claude Desktop y reinicia Claude Desktop.",
+      "notListening": "No está escuchando: {error}"
     }
   },
   "configEditor": {
@@ -4143,7 +4164,7 @@
       "crash": "El informe de fallo más reciente de Kiln",
       "launcher-log": "El registro del propio launcher",
       "game-start": "Lo que mostró el juego cuando el launcher lo inició",
-      "game-log": "El final del registro propio del juego del último inicio",
+      "game-log": "El registro propio del juego del último inicio",
       "game-graphics": "Las líneas de gráficos del principio del registro propio del juego",
       "kiln-other": "Uno de los registros de Kiln",
       "state": "Lo que vio Kiln en el último inicio",
@@ -4189,7 +4210,7 @@
     "copiedDetail": "Pégalo en tu publicación. El zip tiene los detalles.",
     "copyFailed": "No se pudo copiar el resumen",
     "title": "Informe de soporte",
-    "hint": "¿Los mods no cargan? Guarda un zip con los registros de Kiln, sus archivos de estado, el final del registro del propio juego, el perfil y una lista de la carpeta del juego. Tu nombre, las rutas y las direcciones de servidores se reemplazan; las partidas guardadas y la configuración de los mods quedan fuera.",
+    "hint": "¿Los mods no cargan? Guarda un zip con los registros de Kiln, sus archivos de estado, el registro del propio juego, el perfil y una lista de la carpeta del juego. Tu nombre, las rutas y las direcciones de servidores se reemplazan; las partidas guardadas y la configuración de los mods quedan fuera.",
     "save": "Guardar informe...",
     "copy": "Copiar resumen"
   },
@@ -5605,7 +5626,7 @@
           "info": "Nota"
         },
         "zip": "El zip del informe",
-        "zipHint": "{size}, {count} archivos: los registros y archivos de estado de Kiln, el final del registro del propio juego, el perfil, el registro del launcher y listas de la carpeta del juego.",
+        "zipHint": "{size}, {count} archivos: los registros y archivos de estado de Kiln, el registro del propio juego, el perfil, el registro del launcher y listas de la carpeta del juego.",
         "showFiles": "Mostrar los archivos",
         "hideFiles": "Ocultar los archivos",
         "who": "¿Quién ve el zip del informe?",
@@ -7663,5 +7684,58 @@
       "other": "Se importaron {count} archivos"
     },
     "importedBackupDetail": "Copia de seguridad previa: {backupId}"
+  },
+  "mcpConfirm": {
+    "heading": "Tu asistente de IA pregunta",
+    "lead": "Tu asistente de IA quiere hacer esto. Solo ocurre si dices Sí.",
+    "tool": "Herramienta: {tool}",
+    "countdown": "Quedan {seconds} s. Sin respuesta es No.",
+    "waiting": {
+      "one": "Hay {count} pregunta más esperando.",
+      "other": "Hay {count} preguntas más esperando."
+    },
+    "yes": "Sí, hazlo",
+    "no": "No",
+    "listAria": "Lo que afecta",
+    "title": {
+      "generic": "¿Dejar que tu asistente de IA ejecute {tool}?",
+      "library_add": "¿Añadir lo que eligió tu asistente de IA a la Biblioteca y al perfil del juego?",
+      "package_install_mod": "¿Instalar el paquete de mod {file}?",
+      "package_install_pack": "¿Instalar el pack {name} {version}?",
+      "server_mods_consent": "¿Cambiar los mods del servidor {server}?",
+      "server_remove": "¿Quitar el servidor {server} del launcher?",
+      "server_remove_files": "¿Quitar el servidor {server} y borrar su carpeta?",
+      "server_backup_restore": "¿Restaurar la copia de seguridad {backup} en el servidor {server}?",
+      "saves_restore": "¿Restaurar la copia de seguridad de partidas del {when}?",
+      "saves_delete": "¿Borrar la copia de seguridad de partidas del {when}?",
+      "profile_delete": "¿Borrar el perfil {profile}?",
+      "library_remove": "¿Quitar {name} {version} de la Biblioteca?",
+      "pack_uninstall": "¿Desinstalar el pack {profile}?",
+      "server_mods_remove": "¿Quitar mods del servidor {server}?"
+    },
+    "line": {
+      "game": "Juego: {path}",
+      "from": "Desde: {path}",
+      "folder": "Carpeta: {path}",
+      "notBuiltHere": "No se creó en este PC: puede ejecutar código de otras personas.",
+      "code": "Tiene código: {names}",
+      "mods": "Mods: {names}",
+      "keepsFiles": "Su carpeta y el mundo que contiene se quedan en el disco.",
+      "deletesFiles": "Su carpeta se borra, con el mundo y todo lo demás que contiene.",
+      "serverWorld": "El mundo actual del servidor se reemplaza por el de la copia.",
+      "saves": "Las partidas actuales del juego se reemplazan por las de la copia.",
+      "note": "Nota: {note}",
+      "gone": "No se puede deshacer.",
+      "profileMods": "Su lista de mods desaparece; los mods se quedan en la Biblioteca.",
+      "usedBy": "Lo usa: {users}",
+      "settings": "Sus ajustes también se quitan (queda una copia en las copias de seguridad del launcher).",
+      "packProfile": "El perfil del pack y sus propios archivos desaparecen; los mods que usan otros perfiles se quedan en la Biblioteca.",
+      "serverMods": "Se quitan: {names}",
+      "backedUp": "Van a las copias de seguridad del launcher: Deshacer en la página Mods del servidor los devuelve.",
+      "byHand": "También los mods que alguien puso a mano en el servidor.",
+      "skillCosts": "A los jugadores cuyos árboles de talentos dependan de las habilidades más baratas de un mod quitado, el juego les reiniciará el árbol entero al volver a entrar.",
+      "changesCharacters": "Añade mods que cambian los personajes cuando los jugadores entran.",
+      "replaceByHand": "Reemplaza mods que alguien puso a mano en el servidor (van a las copias de seguridad del launcher)."
+    }
   }
 }

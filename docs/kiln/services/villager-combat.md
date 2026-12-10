@@ -94,15 +94,26 @@ not get the player's combat moves: `anim.villager_states`) is `NotCombatReady` w
 fighter keeps his fight). The villager graph holds every style whenever a body was made, so this build does not check a
 style against the `Styles` of the villager's own block.
 
+`VillagerCombat` styles supply attack moves only and do not spawn a weapon mesh of their own. To draw a held weapon or
+shield in a fighting (or civilian) villager's hand, set a visual override via [`Kiln.Visuals`](visuals.md#villagers-and-npcs)
+with `VisualOverrideFlags.ApplyWhenEmpty` (for example
+`Visuals.Set(villager.Entity, VisualOverride.Show(VisualSlot.MainHand, weaponItem, flags: VisualOverrideFlags.ApplyWhenEmpty))`).
+Held visual entities replicate to both vanilla and Kiln clients and follow the villager's hand bones during swings.
+
 ### Health
 
-`HealthFactor` scales his maximum health at his level. Static evidence (capstone, server 26430253, svn 1287369): the game's
-`enemy_scaling` (`0x12fa80`) reads `EnemyScaling.enemyLevelScaling.healthScaleFactor` (`+0x1c`; times the player-count
-factor when `playerCountScaling.scaleHealth`) and passes it to `0x9363b0`, which multiplies the level's health by it last;
-enemy_scaling writes that result into his health attributes (their names were not decoded; in the level labs of
-[docs/re/creatures.md](../../re/creatures.md#15-stats-and-scaling) a creature at full health stayed at full health: 119/119, then 417/417). It reads
-`EnemyScaling` through his template slot (the program's template list), so Kiln's private copy is his alone; the order's
-level write forces that update in the next step. Not seen in a lab with a factor yet.
+`HealthFactor` scales his maximum health at his level. Static evidence (capstone, server 27235125 `0x131a10` and client
+27234833 `0x3743e0`): the game's `enemy_scaling` reads `EnemyScaling.enemyLevelScaling.healthScaleFactor` (`+0x1c`; times
+the player-count factor when `playerCountScaling.scaleHealth`) and passes it to MaxHealth, which multiplies the level's
+health by it last; `enemy_scaling` writes `Health_Max_Base` and scales `Health` proportionally when `prevLastLevel != 0`.
+It reads `EnemyScaling` through his template slot (the program's template list), so Kiln's private copy is his alone, and
+skips when neither `DynamicEnemyScaling.lastTargets` nor `lastLevel` changed. When an `EnemyScaling` copy change, reset
+or refresh changes what he reads, `kiln.creatures` clears `DynamicEnemyScaling.nextUpdateTime` and sets `lastLevel` to a
+non-zero sentinel (so injured villagers keep proportional health), so changing `HealthFactor` at the same level, returning
+it to `1`, or calling `Stand` followed by `Fight` rescales on the next step. An order that leaves the factor and the level
+as they were (`Order`, or `Fight` with the same options) re-scales nothing: a re-run at the same base would set his health
+to its share of the base and undo a `Combat.RaiseMaxHealth` raise. A `Level` write clears `nextUpdateTime` only (the game
+re-scales a changed level by itself).
 
 ### Refusals
 
@@ -147,7 +158,7 @@ Kiln lets exactly one move him on a step:
 |---|---|---|---|
 | Civilian (no order, or a calm Watch) | runs | off (from his first step) | `Civilian`: no hit lands, no one targets him |
 | Fighting | skipped altogether | on, with the `Combat` feature, his order applied | `Fighting` (targetable or not) |
-| Downed | skipped (he lies where he fell) | off | `Downed` |
+| Downed | skipped (he lies where he fell, playing `SM_Main/Die_FullBody` then looping `SM_Die_Idle_Fullbody/Death_Loop` when kiln.playeranim serves the merged villager graph; without it he stays on his feet) | off (active path walker stopped) | `Downed` |
 
 - **The enemy brain gate (kiln.creatures).** A villager's enemy brain is off unless an order turned it on, from his first
   enemy01 update: kiln.creatures puts a Before stage on the game's `enemy01` program in the server world (kiln.world's
@@ -232,9 +243,9 @@ While it is off, `Fight` and `Order` answer `Unavailable` and every villager wit
   villager again sets the hold's flags; `hold_flags()` (any thread) says which flags this kiln.routines takes. Counter
   `skipped workers` in its `counters` log line.
 - **kiln.creatures** (since 0.2.0-dev.31.33): `villager_brain(owner, entity, on)` (tick; a layer of `owner`, released with
-  it; an on counts from the next Pre, an off at once; `UNAVAILABLE` for an entity without `DynamicActiveNpcState` and `DynamicEnemy01BehaviorState`, or a start without
+  it; an on counts from the next Pre, an off at once and stops any active `DynamicPathWalker` walk; `UNAVAILABLE` for an entity without `DynamicActiveNpcState` and `DynamicEnemy01BehaviorState`, or a start without
   bodies), `villager_brains_status(&status)` (any thread; `KilnVillagerBrainsStatus`, 216 bytes: `state` `OFF`, `WAITING`,
-  `PENDING`, `ACTIVE`, `FAILED`, the villagers found, the brains on, the slices seen and the switches written).
+  `PENDING`, `ACTIVE`, `FAILED`, the villagers found, the brains on, the slices seen and the switches written), and `anim_state_set(owner, entity, state_id, flags)` / `anim_state_get` / `anim_state_status` (`After` stage on `locomotion_animation` overriding `ServerAnimationGraphInput.animationStateId` and one-shot `retriggerCount` for downed villager poses).
 - kiln.log (since 0.2.0-dev.32.3): every line starts `villagers.combat:`, so `grep "villagers.combat:" kiln.log` says why
   villagers do not fight. Each line comes once when its state or reason changes, never again while it stays:
   - `villagers.combat: on (<side>): ...` or `villagers.combat: off (<side>; <reason> at the <check>): <why>`: the row

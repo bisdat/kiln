@@ -82,7 +82,7 @@
     "native/services/combat/shelter_core.h:268-269": "constexpr uint32_t kBuffArgTarget",
     "native/services/combat/tests/environment_damage_test.cpp:1": "// SPDX-License-Identifier",
     "native/services/combat/tests/inline_hit_test.cpp:1": "// SPDX-License-Identifier",
-    "native/services/content/villagercombat.hpp:38": "constexpr char kGuardRow",
-    "native/services/content/villagercombat.hpp:38-41": "constexpr char kGuardRow"
+    "native/services/content/villagercombat.hpp:39": "constexpr char kGuardRow",
+    "native/services/content/villagercombat.hpp:39-42": "constexpr char kGuardRow"
   }
 }

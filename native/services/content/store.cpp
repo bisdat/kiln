@@ -1182,12 +1182,16 @@ std::string layer_value(const Slot& s, const Field* f, const uint8_t* bytes) {
 }  // namespace
 
 // The mod a layer belongs to: the one a shared owner put it for, else its owner's ("mod <id>" code, "pack <id>" data
-// packs). Empty: Kiln's own, or not known. Under g_mu.
+// packs, "blocks:<id>" / "blocks:<id>:kind:<plan>" Kiln.Blocks, "boot:<id>"). Empty: Kiln's own, or not known. Under g_mu.
 static std::string layer_mod(const Layer& l) {
     if (!l.mod.empty()) return l.mod;
     const auto it = g_labels.find(l.owner);
     if (it == g_labels.end()) return {};
-    for (const char* p : {"mod ", "pack "})
+    if (it->second.rfind("blocks:", 0) == 0) {
+        static constexpr size_t kFrom = sizeof "blocks:" - 1;
+        return it->second.substr(kFrom, it->second.find(':', kFrom) - kFrom);
+    }
+    for (const char* p : {"mod ", "pack ", "boot:", "bootpack:", "pending "})
         if (it->second.rfind(p, 0) == 0) return it->second.substr(std::strlen(p));
     return {};
 }

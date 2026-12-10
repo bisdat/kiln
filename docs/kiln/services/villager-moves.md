@@ -29,20 +29,28 @@ the game reads the graph:
 - as one nested machine, `kiln.villager.Combat`, in a state of the villager's `Main` entered on one list of every id those
   states are entered on (60 on Steam 26430253), the flinch overlay layered over it;
 - the graph's inputs the player's graph declares and the villager's does not (12 floats, 9 bools, 2 ids), `usedInputIds` by the
-  game's own rule, the player's sync pairs between two copied nodes.
+  game's own rule, the player's sync pairs between two copied nodes;
+- his walk follows his speed: `Main/Walk`'s male and female clips become two blend spaces
+  (`kiln.villager.walkrun.a`, `.b`) from his own walk at 2.75 m/s to his own run at 5 m/s, on the game's smoothed ground speed
+  (float input `0x251ea4f4`), so a fighter whose brain keeps him in Walk while he chases at run speed runs; and `Main/Run`
+  is also entered on Sprint (`0x25369c6d`, the game's state above his sprint threshold, which his graph has no state for) through
+  one list (`kiln.villager.run.list`). A game graph that already enters a state on Sprint keeps its own Run entry.
 
 The copies keep the player's node ids and every field, the transplanted states and the overlay machine get their new parent.
 The villager's own nodes stay byte for byte, but `Main`, whose states and global transitions only grow (28 of 34 global
-transitions become 29). It is read from the game's own two graphs, never from a merged player graph, so a mod's player states
-do not reach villagers. kiln.log:
+transitions become 29) and whose Run entry becomes the Run-or-Sprint list, and `Walk`'s gender selector, whose two inputs
+become the blend spaces (his own walk clips and Run's compare stay in the graph, unused). It is read from the game's own two
+graphs, never from a merged player graph, so a mod's player states do not reach villagers. kiln.log:
 
 ```
-playeranim: villager graph: 437 node(s) of the player's combat machines nested under Main (60 entry ids), 25656 -> 87564 bytes, ... hash 879f3c947c7cb635
+playeranim: villager graph: 440 node(s) of the player's combat machines nested under Main (60 entry ids), 25656 -> 88204 bytes, ... hash 94aeda98557ceaa4
 playeranim: villager graph: no villager combat bodies in this start: the game's villager graph is untouched
 playeranim: villager graph: off: <reason>: the game's villager graph is untouched, villagers fight with no moves of their own
 ```
 
-**It fails closed.** A state, machine or style the merge names that the game no longer has (or has twice), another skeleton, an id
+**It fails closed.** A state, machine or style the merge names that the game no longer has (or has twice; also `Main/Walk` and
+`Main/Run` as one gender selector over two clips each, on the same gender input, Walk's selector used by Walk alone, and, while the
+graph does not enter a state on Sprint, Run entered by one global transition on one compare of the state input), another skeleton, an id
 of the copies the villager graph already uses, an entry id the villager graph already compares, no room left in `Main`, a field the
 merge writes that the reflection lacks, a graph that does not encode back to its own bytes, a merged graph that fails its checks, or
 kiln.assets refusing the put (another owner already overrides the villager graph): no merged graph, the game's is served,

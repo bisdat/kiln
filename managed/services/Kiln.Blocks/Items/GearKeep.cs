@@ -8,7 +8,9 @@
 // them again wherever the item differs (after a load, after a world restart, after a rarity change that made the game
 // compute max durability again). Server-authoritative: the pass runs on the server only.
 // The item data is synced to players near the item (Sync Nearby): a Kiln client's tooltip values provider (ui.tooltip.values)
-// shows the item's main stat number times its multiplier; a vanilla client shows the type's number.
+// shows the item's main stat number times its multiplier for an item of the player or of the open container (the items
+// whose server entity a detail view proves, kiln#249); it registers only once such a value reached the player's game. A
+// vanilla client shows the type's number.
 using System.Text.Json;
 
 namespace Kiln;
@@ -255,6 +257,7 @@ internal static class GearKeepRuntime
         Asked.Clear();
         Game = new RealGame();
         _used = null;
+        _clientRegistered = false;
     }
 
     private sealed class RealGame : IGame
@@ -289,8 +292,12 @@ internal static class GearKeepRuntime
 
     // ---- the tooltip (Kiln clients) ----
 
-    /// <summary>Registers the tooltip values provider once ui.tooltip.values is on (tried at screen changes: no work in
-    /// other frames).</summary>
+    /// <summary>Registers the tooltip values provider once ui.tooltip.values is on and this game holds a kept value the
+    /// server synced (tried at screen changes: no work in other frames). The provider reads the hovered item's own synced
+    /// value, so it is added as an instance provider (<see cref="Ui.Tooltip.AddInstanceValues(UiTooltipValuesProvider)"/>),
+    /// which brings in kiln.ui.values' slot capture: a little work in every UI frame from then on (kiln#249: it proves the
+    /// item's server entity). A game whose server keeps no gear values registers none and pays nothing for it, and a
+    /// type-only tooltip mod never brings the capture in.</summary>
     internal static void RegisterTooltip()
     {
         if (_clientRegistered || !Capabilities.Is(Ui.Tooltip.ValuesCapability)) return;
@@ -298,12 +305,7 @@ internal static class GearKeepRuntime
         ModContext.CurrentMod = null;
         try
         {
-            var r = Ui.Tooltip.AddValues(Provide);
-            if (r.Ok)
-            {
-                _tooltip = r;
-                _clientRegistered = true;
-            }
+            TryRegisterTooltip(HoldsKeptValues, AddTooltip);
         }
         catch (KilnUnavailableException)
         {
@@ -313,6 +315,44 @@ internal static class GearKeepRuntime
         {
             ModContext.CurrentMod = outer;
         }
+    }
+
+    /// <summary>Registers once, when <paramref name="holdsKept"/> says this game holds a kept value and
+    /// <paramref name="add"/> registered the provider. True when it registered now.</summary>
+    internal static bool TryRegisterTooltip(Func<bool> holdsKept, Func<bool> add)
+    {
+        if (_clientRegistered || !holdsKept() || !add()) return false;
+        _clientRegistered = true;
+        return true;
+    }
+
+    private static bool AddTooltip() => AddTooltip(Ui.Tooltip.AddInstanceValues);
+
+    /// <summary>Adds <see cref="Provide"/> through <paramref name="register"/> (the instance opt-in of the tooltip: the
+    /// provider reads <see cref="UiItemView.ServerEntity"/>, which a type-only registration never has).</summary>
+    internal static bool AddTooltip(Func<UiTooltipValuesProvider, UiValueRegistration> register)
+    {
+        var r = register(Provide);
+        if (!r.Ok) return false;
+        _tooltip = r;
+        return true;
+    }
+
+    /// <summary>Whether this game holds a copy of a kept value (owner <see cref="DataMod"/>). The first call opens the
+    /// channel the copies arrive on (a server sends only to games that have it open), so it is open from the first screen
+    /// change on. False without kiln.net: the tooltip shows the type's number.</summary>
+    private static bool HoldsKeptValues()
+    {
+        try
+        {
+            foreach (var item in InstanceData.Synced())
+                if (item.Json(DataMod, DataKey) is not null) return true;
+        }
+        catch (KilnUnavailableException)
+        {
+            // no kiln.net here: nothing can arrive
+        }
+        return false;
     }
 
     private static string? _lastJson;

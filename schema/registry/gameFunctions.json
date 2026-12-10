@@ -651,6 +651,60 @@
       "returns": "void"
     },
     {
+      "id": "ui.scrollInputEval",
+      "displayName": "Scroll Input Evaluate",
+      "side": "client",
+      "thread": "clientMain",
+      "symbol": "ui/ScrollInputEval",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [
+        "override"
+      ],
+      "capability": "ui.backpack_scroll",
+      "doc": "Evaluates mouse-wheel and right-stick scroll input for one scroll layout's outer node from its ScrollParams; Kiln's backpack scroll passes a local copy of the params with global focus cleared on dual-pane transfer windows so each pane scrolls only under the cursor.",
+      "params": [
+        {
+          "name": "outerNode",
+          "type": "opaquePtr",
+          "reg": "rcx"
+        },
+        {
+          "name": "params",
+          "type": "opaquePtr",
+          "reg": "rdx"
+        },
+        {
+          "name": "isVertical",
+          "type": "u8",
+          "reg": "r8b"
+        }
+      ],
+      "returns": "f32"
+    },
+    {
+      "id": "ui.scrollGamepadActive",
+      "displayName": "Scroll Gamepad Active",
+      "side": "client",
+      "thread": "clientMain",
+      "symbol": "ui/ScrollGamepadActive",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [
+        "call"
+      ],
+      "capability": "ui.backpack_scroll",
+      "doc": "Reports whether the game's UI app is in gamepad input mode (non-zero) rather than mouse and keyboard.",
+      "params": [
+        {
+          "name": "uiApp",
+          "type": "opaquePtr",
+          "reg": "rcx"
+        }
+      ],
+      "returns": "u8"
+    },
+    {
       "id": "ui.scrollParamsInit",
       "displayName": "Scroll Params Init",
       "side": "client",
@@ -7929,10 +7983,11 @@
       "callingConvention": "win64",
       "stability": "internal",
       "modes": [
+        "call",
         "observe",
         "after"
       ],
-      "doc": "Queues an entity creation command with initial component specs (native/services/spawn/game.cpp). Post-hook records entity ownership graph entries using thread-local hints and spec components.",
+      "doc": "Queues an entity creation command with initial component specs (native/services/spawn/game.cpp; visuals calls it to spawn non-player held visual entities). Post-hook records entity ownership graph entries using thread-local hints and spec components.",
       "stackArgs": 1,
       "params": [
         {
@@ -7963,6 +8018,39 @@
       ],
       "returns": "opaquePtr",
       "notes": "Returns outId (u32*). 5th parameter spec at rsp+0x28 verified against mov r14, [rsp+0x90] in prologue."
+    },
+    {
+      "id": "items.cmdDestroyEntity",
+      "displayName": "Command Destroy Entity",
+      "side": "server",
+      "thread": "jobWorker",
+      "symbol": "items/CmdDestroyEntity",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [
+        "call"
+      ],
+      "capability": "visuals.equipment",
+      "doc": "Queues a destroy command for one entity in a program's command buffer; visuals removes the held visual entities it spawned for non-player characters.",
+      "params": [
+        {
+          "name": "queue",
+          "type": "opaquePtr",
+          "reg": "rcx"
+        },
+        {
+          "name": "sourceEntity",
+          "type": "entityId",
+          "reg": "edx"
+        },
+        {
+          "name": "targetEntity",
+          "type": "entityId",
+          "reg": "r8d"
+        }
+      ],
+      "returns": "u8",
+      "notes": "Returns non-zero when the command was queued."
     },
     {
       "id": "gameplay.emitEvent",

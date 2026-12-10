@@ -213,6 +213,12 @@ Blocks.Define("camp-bed", new BedBlock
 Blocks.Define("scrap-pile", new LootTableBlock { Entries = [new LootEntry { Item = GameItems.Material_T1_Metal_Scraps, CountMin = 3 }, new LootEntry { Item = GameItems.Material_T1_Twigs, CountMin = 2 }] });
 Blocks.Define("supply-cache", new ContainerBlock { Name = "Supply Cache", DefaultLoot = "scrap-pile" });
 
+// a custom magic chest with its own slot count, base crafting stock, area deposits and open-window title
+Blocks.Define("icebox", new ContainerBlock
+{
+    Name = "Icebox", Slots = 56, CraftingStock = true, AreaDeposit = true, WindowTitle = "Cold Storage",
+});
+
 // a barrel has no lid to lift; a door that swings one way and is used from one side
 Blocks.Define("barrel", new ContainerBlock { Name = "Barrel", Lid = new LidBlock { Moves = false } });
 Blocks.Define("one-way-door", new DoorBlock { Name = "One Way Door", Opens = DoorSide.Front, Sides = DoorSide.Front });
@@ -226,6 +232,7 @@ Blocks.Define("prayer-bench", new SeatBlock { Name = "Prayer Bench", Visual = ne
   "containers": {
     "lockbox": { "name": "Lockbox", "slots": 8, "onInteract": { "requires": { "item": "Material_T1_Metal_Scraps" } } },
     "supply-cache": { "name": "Supply Cache", "defaultLoot": "scrap-pile" },
+    "icebox": { "name": "Icebox", "slots": 56, "craftingStock": true, "areaDeposit": true, "windowTitle": "Cold Storage" },
     "barrel": { "name": "Barrel", "lid": { "moves": false } }
   },
   "beds": { "camp-bed": { "name": "Camp Bed", "visual": { "like": "Prop_Decoration_Comfort1_T0_Bed_Cot" }, "spawnPoint": true, "skipsNight": true } },
@@ -238,7 +245,7 @@ JSON sections: `containers`, `doors`, `beds`, `seats`, and `interactions` for pa
 
 | Block | Starts from | Fields of its own |
 |---|---|---|
-| `ContainerBlock` | the game's small chest: its lid, sounds, upgrades | `Slots` (1..120), `DefaultLoot`, `Lid` (`LidBlock`: `Moves`, `Graph`, `OpenState`, `ShutState`) |
+| `ContainerBlock` | the game's small chest: its lid, sounds, upgrades | `Slots` (1..120), `CraftingStock`, `AreaDeposit`, `WindowTitle`, `DefaultLoot`, `Lid` (`LidBlock`: `Moves`, `Graph`, `OpenState`, `ShutState`) |
 | `DoorBlock` | the game's wooden door: opens both ways, paths and water follow it | `Opens`, `Sides` (`DoorSide.Both`, `Front`, `Back`) |
 | `BedBlock` | the game's wooden bed: its sleep, comfort of the bed category | `Lies`, `SpawnPoint`, `SkipsNight` |
 | `SeatBlock` | the game's wooden chair: its sitting, comfort of the chair category | `Sits` |
@@ -253,6 +260,7 @@ All four take a prop's fields (`Visual`, `Placement`, `Comfort`, `Light`, `Recip
 - **Effects** run on the player once the game has accepted the use: a seat sat on, a bed lain in, a door used. Villagers that use furniture get nothing.
 - **Beds.** The game's sleep gives the game's rest by the comfort around the player. The game's beds are no spawn point and skip no night: `SpawnPoint` makes the last such bed a player slept in the place they come back after dying (kept per player in `kiln/data/blocks/`, and dropped when the bed is gone), and `SkipsNight` brings the morning, as the admin menu's clock does, when every player in the world sleeps in a bed that says so. Both are Kiln's, on the server.
 - **Hard-coded cases.** A prop whose look has no interaction of its own has nothing to start: say `Plays`, or start from a game item that has one. Kiln says so by name when the game's templates are there.
+- **Container crafting stock, area deposits and open-window title.** `CraftingStock = true` gives the container `InventoryCraftingStock` so stations and crafting from base storage draw from it (like Magic chests); `CraftingStock = false` takes it off even on a Magic chest starter (`Visual.Like`). `AreaDeposit = true` turns on quick-stack area deposits into base storage (and enables `CraftingStock` when `CraftingStock` is left out; refused when `CraftingStock` is `false`); `AreaDeposit = false` turns area deposits off while keeping crafting stock. `WindowTitle` is opt-in: set it and the chest screen shows that title in place of `"Storage Chest"` (any text within the game's Rename limits of 48 characters and 64 UTF-8 bytes; for the block's own name, set it to the same text as `Name`). Left out (or `""`), the block has no title: nothing is renamed and Kiln does not look for its containers. Kiln gives the title as the container's name, on the server, once for each container (by template and spot, recorded in the world's data as `DefaultLoot`'s fills are), within a few seconds of it being placed or loaded, and only to one that has no name: a player's Rename or a mod's `Items.SetContainerName` is never overwritten, and a name cleared later stays cleared. A container taken away and placed again on the same spot is not titled again.
 - **What a container holds when it is placed.** `DefaultLoot` is a loot table (a `lootTables` block by name, or one written in the block: [item-blocks.md](item-blocks.md)). Kiln rolls it on the server and gives the stacks into the container, once for each container: it looks through the world every second for containers of the block, and records each it fills, by template and spot (to 1/16 m), in the world's data (`WorldData`, a bundle of Kiln.Blocks'; it reaches the disk with the world save that holds the container). A restart, a mod reload, or taking the container away and placing it again on the same spot fills nothing again, and what a player took out stays out. A new spot is a new fill, so for a container players can make, each placement is a fill: give a loot container no `Recipe`, or place it from code (`Build.PlaceProp`). The game's own `DefaultInventory` isn't used: it puts its stacks in twice at placement and sets the inventory back to them at every load. What does not fit is lost; the world's Loot Amount setting does not scale the table. The log says `blocks: <mod>: container <block> ... default loot scrap x3, twigs x2`.
 - **Its lid.** The game's lid is a toggle animation (`ToggleAnimation`: two states of the container's animation graph) that using the container flips. `Lid = new LidBlock { Moves = false }` takes it off: the container still opens its screen and nothing moves. `Graph`, `OpenState` and `ShutState` (GUIDs: `kiln catalog graphs` lists the game's graphs with their states) name another graph and its two states; a state left out is the game's (every game lid and door uses the same two). The graph has to be one the container's model is skinned for, which is what a game graph of another container is for: a model of your own has none yet, so a lid of its own waits for an animation of its own. The lid is a client sight.
 - **A door's swing and sides.** The game's door has a front way and a back way to swing (`DirectionalInteraction`: the state it plays when used from the front, and from the back). `Opens = DoorSide.Front` makes both ways the front swing, as the game's doors that swing one way only have it; `Back` the back swing; `Both` (the wooden door's) swings away from whoever uses it. The angle is in the animation: the game's data has no angle to set. `Sides` is Kiln's: `Front` or `Back` declines a player on the other side of the door, the way Kiln's other checks decline (`OnRefused` runs), so a door that is a wall from one side. The front is the door's own +z side, turned with it (a door placed at yaw 0 has its front towards +z). The swing is a client sight.

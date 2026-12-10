@@ -377,9 +377,11 @@ internal static partial class KilnShell
         Interlocked.Exchange(ref _letters, 0);
     }
 
-    /// <summary>Tests: the shell closed, on and back on Mods.</summary>
+    /// <summary>Tests: the shell closed, on and back on Mods, every section at its root (an earlier test's routes do not
+    /// leak into the next one's <c>Nav.Go</c>).</summary>
     internal static void ResetForTests()
     {
+        Nav.ForgetRoutesForTests();
         _disabled = _leaving = _gameDialog = _backMuted = false;
         _shown = null;
         MenuSections.ResetForTests();

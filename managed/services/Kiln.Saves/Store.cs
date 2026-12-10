@@ -256,6 +256,7 @@ internal sealed unsafe class WorldStore
         Storage.Clear();
         GateRecords.Clear();
         ServiceEntityData.RaiseWorldChanged();  // services drop what they keep per entity id (Kiln.World's waiting scales)
+        if (ReferenceEquals(this, SavesRuntime.Store)) PaidChanges.Detached();  // the world's receipts and paid changes (kiln#248)
     }
 
     /// <summary>Test kit (SavesRuntime.EndSession): after <see cref="CloseWorld"/>, the next world opens as in a fresh process.</summary>
@@ -330,6 +331,7 @@ internal sealed unsafe class WorldStore
             Generation = chosen.Revision;
             Match = found.Match;
             Instances.OnLoaded(chosen.Revision, found.Match, found.Newer);
+            if (ReferenceEquals(this, SavesRuntime.Store)) PaidChanges.Loaded(this);  // receipts back, intents decided (kiln#248)
             var level = found.Match == DataMatch.Older ? LogLevel.Warn : LogLevel.Info;
             SavesRuntime.Log(level, $"Kiln.Saves: world {WorldId} file revision {revision}: mod data generation {chosen.Revision} " +
                                     $"({found.Match}{(found.Match == DataMatch.Older ? ": the world file is newer than Kiln's data" : "")}, " +
@@ -340,6 +342,7 @@ internal sealed unsafe class WorldStore
         Match = DataMatch.None;
         GateRecords.Read(0);
         Instances.OnLoaded(0, DataMatch.None, found.Newer);
+        if (ReferenceEquals(this, SavesRuntime.Store)) PaidChanges.Loaded(this);
         SavesRuntime.Log(LogLevel.Info, $"Kiln.Saves: world {WorldId} file revision {revision}: no mod data yet ({found.Count} manifests, none usable)");
     }
 
@@ -576,6 +579,9 @@ internal sealed unsafe class WorldStore
             return;
         }
         var t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        // Paid changes (kiln#248): receipts that settled are taken in and their changes made, then the receipts and outcomes
+        // go in their bundle, before any bundle or item record is captured (PaidChanges.cs)
+        if (ReferenceEquals(this, SavesRuntime.Store)) PaidChanges.Stage(this, settled: !late && (snapshot || reason == SaveReason.Shutdown));
         Storage.Stage(gen);
         // Kiln's services write their per-character records now (19d §4.7: the final snapshot staging re-reads live state first)
         ServiceCharacters.RaiseStaging(gen, snapshot, late, _epoch);

@@ -231,6 +231,161 @@ void table() {
     check(closed.submit(1, take(1, 5, 10 + kMaxClosed + 1), 1, &tk) == KILN_ITEM_COSTS_REQUEST_CLOSED, "a recent closed id still refuses");
 }
 
+// ---- durable receipts (kiln#248, 0.2.0-dev.32.35): export_settled / import_settled ----------------------------------
+// One owner's request ids leave with a world's save and come back after a restart: the same id never debits again.
+
+std::vector<KilnCostSettled> exported(const Table& t, KilnOwner owner, uint64_t world) {
+    uint32_t n = 0;
+    t.export_settled(owner, world, nullptr, 0, &n);
+    std::vector<KilnCostSettled> out(n);
+    uint32_t again = 0;
+    t.export_settled(owner, world, out.data(), n, &again);
+    out.resize(again < n ? again : n);
+    return out;
+}
+
+// A table where owner 7 paid one take (committed, acknowledged), had one refused and holds one queued, in world 3.
+Table paid_world(uint64_t* queued_ticket) {
+    Table t;
+    uint64_t a = 0, b = 0;
+    t.submit(7, take(2, 5, 101), 1, &a);
+    t.submit(7, take(1, 5, 102), 1, &b);
+    std::vector<Job> jobs = t.take(16);
+    t.settle(committed(jobs[0], 2), 2);
+    KilnCostResult no = refused(jobs[1], KILN_COST_STALE_SELECTION, "moved");
+    t.settle(no, 2);
+    t.acknowledge(7, a);
+    t.submit(7, take(3, 5, 103), 3, queued_ticket);
+    return t;
+}
+
+void durable() {
+    // the fingerprint: what a cost asked, whatever session it was asked in
+    KilnSelectedCost c = take(2, 5, 101);
+    KilnSelectedCost later = c;
+    later.holder = 99;
+    later.slot = 5555ull | (1ull << 32);
+    later.expected_count = 9;
+    later.character_session = 12345;
+    later.world_epoch = 8;
+    check(fingerprint(c) == fingerprint(later), "the fingerprint leaves out holder, slot, count, session and world (a later session asks the same)");
+    later.amount = 3;
+    check(fingerprint(c) != fingerprint(later), "another amount is another fingerprint");
+    later = c;
+    later.item = 0xbeef;
+    check(fingerprint(c) != fingerprint(later), "another item is another fingerprint");
+    later = c;
+    later.kind = KILN_COST_STACK_REFUND;
+    check(fingerprint(c) != fingerprint(later), "another kind is another fingerprint");
+    {
+        // FNV-1a 64 over kind, item, amount, allow_break as 4-byte little-endian words (the header's formula)
+        const uint32_t words[4] = {c.kind, c.item, c.amount, c.allow_break};
+        uint64_t h = 0xcbf29ce484222325ull;
+        for (uint32_t w : words)
+            for (int i = 0; i < 4; ++i) h = (h ^ ((w >> (8 * i)) & 0xFFu)) * 0x100000001b3ull;
+        check(fingerprint(c) == h, "the fingerprint is the header's FNV-1a 64 formula");
+    }
+
+    uint64_t q = 0;
+    Table t = paid_world(&q);
+    std::vector<KilnCostSettled> e = exported(t, 7, 3);
+    check(e.size() == 3, "export: the committed id (closed), the refused receipt (held) and the queued cost (held)");
+    check(e.size() == 3 && e[0].request_lo == 101 && e[0].state == KILN_COST_COMMITTED && e[0].flags == 0 &&
+              e[0].fingerprint == fingerprint(take(2, 5, 101)) && e[0].world_epoch == 3 && e[0].kind == KILN_COST_STACK_TAKE &&
+              e[0].size == sizeof(KilnCostSettled),
+          "export: a closed id carries its state, kind, fingerprint and world");
+    check(e.size() == 3 && e[1].request_lo == 102 && e[1].state == KILN_COST_REFUSED && e[1].flags == KILN_COST_SETTLED_HELD,
+          "export: a settled receipt nobody acknowledged yet is HELD with its state");
+    check(e.size() == 3 && e[2].request_lo == 103 && e[2].state == KILN_COST_QUEUED && e[2].flags == KILN_COST_SETTLED_HELD,
+          "export: a cost that has not run is QUEUED");
+    check(exported(t, 7, 4).empty(), "export of another world: nothing (a world's save carries its own ids)");
+    check(exported(t, 8, 3).empty(), "export of another owner: nothing");
+    uint32_t n = 99;
+    KilnCostSettled one[1];
+    check(t.export_settled(7, 3, one, 1, &n) == KILN_OK && n == 3 && one[0].request_lo == 101, "export: count is the whole, capacity bounds what is written");
+
+    // a restart: the saved list comes back into a fresh table (the queued cost became what the save says it is)
+    Table r;
+    std::vector<KilnCostSettled> saved = e;
+    saved[2].state = KILN_COST_REFUSED;  // queued at a settled save: it never ran in that world
+    KilnCostSettled bad = saved[0];
+    bad.state = KILN_COST_QUEUED;
+    std::vector<KilnCostSettled> with_bad = saved;
+    with_bad.push_back(bad);
+    check(r.import_settled(7, with_bad.data(), static_cast<uint32_t>(with_bad.size())) == KILN_ERR_INVALID_ARGUMENT,
+          "import: a QUEUED entry refuses (the importer decides what a cost waiting at the save became)");
+    check(r.closed_count() == 0, "a refused import changes nothing");
+    KilnCostSettled zero = saved[0];
+    zero.request_lo = zero.request_hi = 0;
+    check(r.import_settled(7, &zero, 1) == KILN_ERR_INVALID_ARGUMENT, "import: request id 0 refuses");
+    KilnCostSettled small = saved[0];
+    small.size = 16;
+    check(r.import_settled(7, &small, 1) == KILN_ERR_INVALID_ARGUMENT, "import: an entry smaller than KilnCostSettled refuses");
+    check(r.import_settled(7, saved.data(), static_cast<uint32_t>(saved.size())) == KILN_OK && r.closed_count() == 3, "import: three ids restored");
+    uint64_t tk = 0;
+    KilnSelectedCost retry = take(2, 5, 101);
+    retry.holder = 44;  // the chest's entity of the new session
+    retry.slot = 7001ull | (2ull << 32);
+    retry.expected_count = 3;
+    retry.world_epoch = 9;
+    check(r.submit(7, retry, 1, &tk) == KILN_ITEM_COSTS_REQUEST_CLOSED && tk == 0,
+          "a restored committed id with the same cost (read again in the new session) never runs: REQUEST_CLOSED, no second debit");
+    check(r.take(16).empty(), "nothing is queued");
+    KilnSelectedCost other = take(5, 9, 101);
+    check(r.submit(7, other, 1, &tk) == KILN_ITEM_COSTS_REQUEST_CONFLICT, "a restored id with another cost: REQUEST_CONFLICT");
+    check(r.submit(7, take(3, 5, 103), 1, &tk) == KILN_ITEM_COSTS_REQUEST_CLOSED, "a cost queued at the save and restored as refused stays closed");
+    check(r.submit(8, take(2, 5, 101), 1, &tk) == KILN_OK && tk != 0, "another owner's same request id is its own");
+    std::vector<KilnCostSettled> again = exported(r, 7, 9);
+    check(again.size() == 3 && again[0].flags == KILN_COST_SETTLED_RESTORED && again[0].world_epoch == 0 && again[0].state == KILN_COST_COMMITTED &&
+              again[0].fingerprint == e[0].fingerprint,
+          "restored entries are exported again with the next save, whatever world runs (they are this world's)");
+    check(r.submit(7, take(1, 5, 104), 2, &tk) == KILN_OK, "a new request id runs");
+    for (const Job& j : r.take(16))  // owner 8's queued cost runs too
+        r.settle(committed(j, 1), 3);
+    check(r.acknowledge(7, tk) == KILN_OK, "the new id settled and was acknowledged");
+    again = exported(r, 7, 3);
+    check(again.size() == 4 && again[3].request_lo == 104 && again[3].flags == 0, "this process's ids of the world follow the restored ones");
+
+    // a second load replaces what the first one restored; count 0 keeps none
+    KilnCostSettled only = saved[1];
+    check(r.import_settled(7, &only, 1) == KILN_OK, "a load of another generation");
+    again = exported(r, 7, 3);
+    check(again.size() == 2 && again[0].request_lo == 102 && again[1].request_lo == 104,
+          "import replaces the owner's restored entries; this process's own closed ids stay");
+    check(r.submit(7, take(2, 5, 101), 1, &tk) == KILN_OK, "an id that only the replaced load had is free again (that world never saw it)");
+    check(r.import_settled(7, nullptr, 0) == KILN_OK && exported(r, 7, 3).size() == 2 && exported(r, 7, 3)[0].request_lo == 104,
+          "count 0: the world closed, no restored entry is kept");
+
+    // an id this process holds or closed keeps its own entry
+    Table own;
+    uint64_t held = 0;
+    own.submit(7, take(2, 5, 101), 1, &held);
+    check(own.import_settled(7, saved.data(), static_cast<uint32_t>(saved.size())) == KILN_OK, "import over a held id");
+    check(own.submit(7, take(2, 5, 101), 1, &tk) == KILN_OK && tk == held, "the held receipt answers, not the restored entry");
+    check(exported(own, 7, 3).size() == 3, "and it is exported once");
+
+    // bounds: restored entries count towards the closed ids, oldest forgotten first
+    Table full;
+    std::vector<KilnCostSettled> many(kMaxClosed + 5);
+    for (size_t i = 0; i < many.size(); ++i) {
+        many[i] = saved[0];
+        many[i].request_lo = 100000 + i;
+    }
+    check(full.import_settled(7, many.data(), static_cast<uint32_t>(many.size())) == KILN_OK && full.closed_count() == kMaxClosed,
+          "65,536 closed ids at most: the oldest restored ones are forgotten first");
+    check(full.submit(7, take(2, 5, 100000), 1, &tk) == KILN_OK, "the oldest one is forgotten");
+    check(full.submit(7, take(2, 5, 100000 + kMaxClosed + 4), 1, &tk) == KILN_ITEM_COSTS_REQUEST_CLOSED, "the newest one is kept");
+
+    // since 0.2.0-dev.32.35 an id closed in this process also tells another cost apart
+    Table here;
+    here.submit(1, take(2, 5, 7), 1, &tk);
+    std::vector<Job> hj = here.take(1);
+    here.settle(committed(hj[0], 2), 1);
+    here.acknowledge(1, tk);
+    check(here.submit(1, take(2, 5, 7), 1, &tk) == KILN_ITEM_COSTS_REQUEST_CLOSED, "a closed id with the same cost: REQUEST_CLOSED");
+    check(here.submit(1, take(4, 5, 7), 1, &tk) == KILN_ITEM_COSTS_REQUEST_CONFLICT, "a closed id with another cost: REQUEST_CONFLICT");
+}
+
 }  // namespace
 
 // TAME-2: a stack refund gives into the cost's slot while that slot is one of the holder's; otherwise (a later session's
@@ -246,6 +401,7 @@ int main() {
     shapes();
     wear_math();
     table();
+    durable();
     std::printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;
 }

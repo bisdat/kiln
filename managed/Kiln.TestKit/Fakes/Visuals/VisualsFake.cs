@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-// Offline TestKit fake of kiln.visuals v1 (native/core/abi/services/kiln_visuals.h) mirroring
-// native/services/visuals/visuals_core.cpp priority, layer, owner-retire, and status semantics.
+// Offline TestKit fake of kiln.visuals v2 (native/core/abi/services/kiln_visuals.h) mirroring
+// native/services/visuals/visuals_core.cpp priority, layer (local preview, base layer), owner-retire, colour (KEEP mode,
+// COLORS flag) and status semantics.
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -12,7 +13,7 @@ internal sealed class VisualsFakeState
     public readonly record struct RawKey(ulong Owner, uint EntityId, uint Slot, bool LocalPreview);
 
     public readonly object Gate = new();
-    public readonly Dictionary<RawKey, VisualsNative.OverrideEntry> Entries = new();
+    public readonly Dictionary<RawKey, (VisualsNative.OverrideEntry Entry, VisualsNative.ColorsData Colors)> Entries = new();
     public readonly List<FakeVisualsCall> Calls = [];
     public bool EquipmentHookInstalled = true;
     public bool GliderHookInstalled = true;
@@ -22,25 +23,28 @@ internal sealed class VisualsFakeState
 internal sealed unsafe class VisualsFake : IKitFake
 {
     public string Service => VisualsNative.Service;
-    private static VisualsNative.Table* _table;
+    private static VisualsNative.TableV2* _table;
 
     public void Register()
     {
         if (_table == null)
         {
-            var t = (VisualsNative.Table*)NativeMemory.AllocZeroed((nuint)sizeof(VisualsNative.Table));
-            t->Header = new ServiceHeader { Size = (uint)sizeof(VisualsNative.Table), Version = VisualsNative.Version };
-            t->Set = &Set;
-            t->SetBatch = &SetBatch;
-            t->ClearSlot = &ClearSlot;
-            t->ClearEntity = &ClearEntity;
-            t->ClearOwner = &ClearOwner;
-            t->GetEffective = &GetEffective;
-            t->Status = &Status;
+            var t = (VisualsNative.TableV2*)NativeMemory.AllocZeroed((nuint)sizeof(VisualsNative.TableV2));
+            t->V1.Header = new ServiceHeader { Size = (uint)sizeof(VisualsNative.TableV2), Version = 2 };
+            t->V1.Set = &Set;
+            t->V1.SetBatch = &SetBatch;
+            t->V1.ClearSlot = &ClearSlot;
+            t->V1.ClearEntity = &ClearEntity;
+            t->V1.ClearOwner = &ClearOwner;
+            t->V1.GetEffective = &GetEffective;
+            t->V1.Status = &Status;
+            t->SetEx = &SetEx;
+            t->SetBatchEx = &SetBatchEx;
+            t->GetEffectiveEx = &GetEffectiveEx;
             _table = t;
         }
         KitBackend.Instance.RegisterTable(Service, (nint)_table);
-        FakeTables.Features([Visuals.EquipmentCapability, Visuals.GliderCapability]);
+        FakeTables.Features([Visuals.EquipmentCapability, Visuals.GliderCapability, Visuals.ColorsCapability]);
     }
 
     public void Start(KilnHarness harness)
@@ -71,13 +75,14 @@ internal sealed unsafe class VisualsFake : IKitFake
     public void AddCoverage(List<CoverageRow> rows) => rows.Add(new CoverageRow(
         "Visuals",
         CoverageKind.RecordingFake,
-        [VisualsNative.Service, Visuals.EquipmentCapability, Visuals.GliderCapability, Visuals.SyncCapability],
-        "Kiln.Visuals' own code on the kit's kiln.visuals v1 table. Models per-owner priority layering, deterministic " +
-        "owner tie-breaking, client local preview precedence over normal overrides, Show/Hide/Clear/ClearAll, dye and " +
-        "behaviour flags, Effective queries, EffectiveChanged events, and automatic mod-unload cleanup. Capabilities " +
-        "visuals.equipment and visuals.glider can be toggled off per test. Not modelled: game binary hooks " +
-        "(ResolveEquipmentVisuals, ResolveSpawnEntityRequest), rendered 3D meshes, hide/blend masks, or remote client " +
-        "transport frames."));
+        [VisualsNative.Service, Visuals.EquipmentCapability, Visuals.GliderCapability, Visuals.SyncCapability, Visuals.ColorsCapability],
+        "Kiln.Visuals' own code on the kit's kiln.visuals v2 table. Models per-owner priority layering, deterministic " +
+        "owner tie-breaking, client local preview precedence over normal overrides, the base layer under every other " +
+        "entry, Show/Hide/Recolor/Clear/ClearAll, dye, colour and behaviour flags, Effective queries, EffectiveChanged " +
+        "events, and automatic mod-unload cleanup. Capabilities visuals.equipment, visuals.glider and visuals.colors can " +
+        "be toggled off per test. Not modelled: game binary hooks (ResolveEquipmentVisuals, ResolveSpawnEntityRequest), " +
+        "the ItemInfo colour copies, rendered 3D meshes, hide/blend masks, per-item colours (they need kiln.saves' instance " +
+        "data and kiln.items' worn items), or remote client transport frames."));
 
     internal static void PruneRevokedLocked(KilnHarness harness, VisualsFakeState state)
     {
@@ -110,13 +115,22 @@ internal sealed unsafe class VisualsFake : IKitFake
         return false;
     }
 
-    private static bool ValidateEntry(VisualsNative.OverrideEntry* entry)
+    /// <summary>visuals_core.cpp validate_override: <paramref name="ex"/> for set_ex / set_batch_ex (the only calls that
+    /// carry colours).</summary>
+    private static bool ValidateEntry(VisualsNative.OverrideEntry* entry, VisualsNative.ColorsData* colors, bool ex)
     {
         if (entry == null || entry->Size < (uint)sizeof(VisualsNative.OverrideEntry)) return false;
         if (entry->EntityId == 0 || entry->Slot >= VisualsNative.SlotCount) return false;
-        if (entry->Mode > VisualsNative.ModeHide) return false;
+        if (entry->Mode > VisualsNative.ModeKeep) return false;
         if ((entry->Flags & ~VisualsNative.AllFlagsMask) != 0) return false;
         if (entry->Mode == VisualsNative.ModeItem && entry->ItemId == 0) return false;
+        if (entry->Mode == VisualsNative.ModeKeep && (entry->ItemId != 0 || entry->Slot == (uint)VisualSlot.Glider)) return false;
+        if ((entry->Flags & VisualsNative.FlagColors) != 0)
+        {
+            if (!ex || colors == null || colors->Reserved != 0) return false;
+            if (entry->Slot == (uint)VisualSlot.Glider) return false;
+            if (entry->Mode is not (VisualsNative.ModeItem or VisualsNative.ModeKeep)) return false;
+        }
         return true;
     }
 
@@ -127,43 +141,63 @@ internal sealed unsafe class VisualsFake : IKitFake
             EntityId = entry.EntityId,
             Slot = entry.Slot,
             Mode = entry.Mode,
-            ItemId = entry.Mode == VisualsNative.ModeHide ? 0u : entry.ItemId,
-            DyeItemId = entry.Mode == VisualsNative.ModeItem && (entry.Flags & VisualsNative.FlagOverrideDye) != 0 ? entry.DyeItemId : 0u,
+            ItemId = entry.Mode == VisualsNative.ModeItem ? entry.ItemId : 0u,
+            DyeItemId = entry.Mode is VisualsNative.ModeItem or VisualsNative.ModeKeep && (entry.Flags & VisualsNative.FlagOverrideDye) != 0
+                ? entry.DyeItemId
+                : 0u,
             Flags = entry.Flags,
             Priority = entry.Priority,
         };
+
+    private static (VisualsNative.OverrideEntry, VisualsNative.ColorsData) Stored(in VisualsNative.OverrideEntry entry, VisualsNative.ColorsData* colors) =>
+        (Normalize(in entry), (entry.Flags & VisualsNative.FlagColors) != 0 && colors != null ? *colors with { Reserved = 0 } : default);
 
     private static bool WinsOver(ulong ownerA, in VisualsNative.OverrideEntry a, ulong ownerB, in VisualsNative.OverrideEntry b)
     {
         var aPreview = (a.Flags & VisualsNative.FlagLocalPreview) != 0;
         var bPreview = (b.Flags & VisualsNative.FlagLocalPreview) != 0;
         if (aPreview != bPreview) return aPreview;
+        var aBase = (a.Flags & VisualsNative.FlagBaseLayer) != 0;
+        var bBase = (b.Flags & VisualsNative.FlagBaseLayer) != 0;
+        if (aBase != bBase) return bBase;
         if (a.Priority != b.Priority) return a.Priority > b.Priority;
         return ownerA > ownerB;
     }
 
-    internal static bool TryFindEffectiveLocked(VisualsFakeState state, uint entityId, uint slot, out VisualsNative.OverrideEntry winner)
+    internal static bool TryFindEffectiveLocked(VisualsFakeState state, uint entityId, uint slot, out VisualsNative.OverrideEntry winner) =>
+        TryFindEffectiveLocked(state, entityId, slot, out winner, out _);
+
+    internal static bool TryFindEffectiveLocked(VisualsFakeState state, uint entityId, uint slot, out VisualsNative.OverrideEntry winner,
+        out VisualsNative.ColorsData colors)
     {
         winner = default;
+        colors = default;
         var hasBest = false;
         ulong bestOwner = 0;
         foreach (var (k, v) in state.Entries)
         {
             if (k.EntityId != entityId || k.Slot != slot) continue;
-            if (!hasBest || WinsOver(k.Owner, in v, bestOwner, in winner))
+            if (!hasBest || WinsOver(k.Owner, in v.Entry, bestOwner, in winner))
             {
                 hasBest = true;
                 bestOwner = k.Owner;
-                winner = v;
+                winner = v.Entry;
+                colors = v.Colors;
             }
         }
         return hasBest;
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static int Set(ulong owner, VisualsNative.OverrideEntry* entry)
+    private static int Set(ulong owner, VisualsNative.OverrideEntry* entry) => SetCore(owner, entry, null, ex: false);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int SetEx(ulong owner, VisualsNative.OverrideEntry* entry, VisualsNative.ColorsData* colors) =>
+        SetCore(owner, entry, colors, ex: true);
+
+    private static int SetCore(ulong owner, VisualsNative.OverrideEntry* entry, VisualsNative.ColorsData* colors, bool ex)
     {
-        if (owner == 0 || !ValidateEntry(entry)) return VisualsNative.ErrInvalidArgument;
+        if (owner == 0 || !ValidateEntry(entry, colors, ex)) return VisualsNative.ErrInvalidArgument;
         if (!TryState(out var harness, out var state)) return VisualsNative.ErrUnavailable;
 
         lock (state.Gate)
@@ -179,7 +213,7 @@ internal sealed unsafe class VisualsFake : IKitFake
             }
             else
             {
-                state.Entries[key] = Normalize(in *entry);
+                state.Entries[key] = Stored(in *entry, colors);
             }
             state.Calls.Add(new FakeVisualsCall(
                 harness.CurrentStep,
@@ -187,19 +221,28 @@ internal sealed unsafe class VisualsFake : IKitFake
                 owner,
                 new EntityId(entry->EntityId),
                 (VisualSlot)entry->Slot,
-                entry->Mode == VisualsNative.ModeNone ? VisualOverride.Clear((VisualSlot)entry->Slot) : VisualsNative.FromNative(in *entry),
+                entry->Mode == VisualsNative.ModeNone
+                    ? VisualOverride.Clear((VisualSlot)entry->Slot)
+                    : VisualsNative.FromNative(in *entry, colors != null ? *colors : default),
                 localPreview));
             return VisualsNative.Ok;
         }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static int SetBatch(ulong owner, VisualsNative.OverrideEntry* entries, uint count)
+    private static int SetBatch(ulong owner, VisualsNative.OverrideEntry* entries, uint count) =>
+        SetBatchCore(owner, entries, null, count, ex: false);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int SetBatchEx(ulong owner, VisualsNative.OverrideEntry* entries, VisualsNative.ColorsData* colors, uint count) =>
+        SetBatchCore(owner, entries, colors, count, ex: true);
+
+    private static int SetBatchCore(ulong owner, VisualsNative.OverrideEntry* entries, VisualsNative.ColorsData* colors, uint count, bool ex)
     {
         if (owner == 0 || (count > 0 && entries == null)) return VisualsNative.ErrInvalidArgument;
         for (uint i = 0; i < count; i++)
         {
-            if (!ValidateEntry(&entries[i])) return VisualsNative.ErrInvalidArgument;
+            if (!ValidateEntry(&entries[i], colors != null ? &colors[i] : null, ex)) return VisualsNative.ErrInvalidArgument;
         }
         if (!TryState(out var harness, out var state)) return VisualsNative.ErrUnavailable;
 
@@ -213,8 +256,9 @@ internal sealed unsafe class VisualsFake : IKitFake
                 var e = entries[i];
                 var localPreview = (e.Flags & VisualsNative.FlagLocalPreview) != 0;
                 var key = new VisualsFakeState.RawKey(owner, e.EntityId, e.Slot, localPreview);
+                var c = colors != null ? &colors[i] : null;
                 if (e.Mode == VisualsNative.ModeNone) state.Entries.Remove(key);
-                else state.Entries[key] = Normalize(in e);
+                else state.Entries[key] = Stored(in e, c);
 
                 state.Calls.Add(new FakeVisualsCall(
                     harness.CurrentStep,
@@ -222,7 +266,9 @@ internal sealed unsafe class VisualsFake : IKitFake
                     owner,
                     new EntityId(e.EntityId),
                     (VisualSlot)e.Slot,
-                    e.Mode == VisualsNative.ModeNone ? VisualOverride.Clear((VisualSlot)e.Slot) : VisualsNative.FromNative(in e),
+                    e.Mode == VisualsNative.ModeNone
+                        ? VisualOverride.Clear((VisualSlot)e.Slot)
+                        : VisualsNative.FromNative(in e, c != null ? *c : default),
                     localPreview));
             }
             return VisualsNative.Ok;
@@ -330,8 +376,16 @@ internal sealed unsafe class VisualsFake : IKitFake
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static int GetEffective(uint entityId, uint slot, VisualsNative.OverrideEntry* outEntry)
+    private static int GetEffective(uint entityId, uint slot, VisualsNative.OverrideEntry* outEntry) =>
+        GetEffectiveCore(entityId, slot, outEntry, null);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int GetEffectiveEx(uint entityId, uint slot, VisualsNative.OverrideEntry* outEntry, VisualsNative.ColorsData* outColors) =>
+        GetEffectiveCore(entityId, slot, outEntry, outColors);
+
+    private static int GetEffectiveCore(uint entityId, uint slot, VisualsNative.OverrideEntry* outEntry, VisualsNative.ColorsData* outColors)
     {
+        if (outColors != null) *outColors = default;
         if (outEntry == null || outEntry->Size < (uint)sizeof(VisualsNative.OverrideEntry) || entityId == 0 || slot >= VisualsNative.SlotCount)
             return VisualsNative.ErrInvalidArgument;
         var callerSize = outEntry->Size;
@@ -342,10 +396,11 @@ internal sealed unsafe class VisualsFake : IKitFake
         lock (state.Gate)
         {
             PruneRevokedLocked(harness, state);
-            if (!TryFindEffectiveLocked(state, entityId, slot, out var winner))
+            if (!TryFindEffectiveLocked(state, entityId, slot, out var winner, out var winnerColors))
                 return VisualsNative.ErrNotFound;
             winner.Size = callerSize;
             *outEntry = winner;
+            if (outColors != null) *outColors = winnerColors;
             return VisualsNative.Ok;
         }
     }

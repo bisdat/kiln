@@ -164,6 +164,8 @@ void* component(KilnEntity e, uint32_t hash, uint32_t* size) {
 bool entity_exists(KilnEntity e) { return g_gate_dyn.count(e) != 0; }
 int64_t rules_ai_switch_offset() { return 0x498; }  // DynamicEnemy01BehaviorState.enabled
 bool rules_ai_off(KilnEntity) { return false; }
+bool type_info(std::string_view, TypeInfo*, std::string*) { return false; }
+bool field_layout(const TypeInfo&, std::string_view, uint32_t*, uint32_t*) { return false; }
 }  // namespace kcr
 
 using namespace kw;

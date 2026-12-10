@@ -316,7 +316,7 @@ void sources_counted_tests() {
 // GitHub #210: linked crafting sources on the Gem Forge's Insert and Upgrade price tests (gemforge_linked_stock), alone
 // and composed with ui.gemforge.sources in either install order.
 void sources_linked_stock_tests() {
-    static_assert(offsetof(KilnUiValuesApi, gemforge_linked_stock) == 152 && sizeof(KilnUiValuesApi) == 160);
+    static_assert(offsetof(KilnUiValuesApi, gemforge_linked_stock) == 152 && sizeof(KilnUiValuesApi) >= 160);  // tooltip_values_flags follows (kiln#249)
     // 1. Linked stock alone (no OfferChestGems, call shape): raises both Insert and Upgrade price tests for player's own gems.
     {
         SourcesFixture f(false, true);  // ui.gemforge.sources row OFF: linked stock must not depend on chest-gem offers

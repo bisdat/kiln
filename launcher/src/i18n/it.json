@@ -4789,7 +4789,8 @@
       "protection": "Protezione",
       "steam": "Cartelle di Steam",
       "kilnjson": "Il file di Kiln",
-      "developer": "Sviluppatore"
+      "developer": "Sviluppatore",
+      "assistants": "Assistenti IA"
     },
     "rows": {
       "removeReplaced": "Quando un aggiornamento sostituisce una mod, rimuovi la versione vecchia dalla Libreria.",
@@ -4824,7 +4825,11 @@
       "trayKeep": "Chiudere la finestra nasconde Kiln nell'area di notifica. Esci dalla sua icona.",
       "trayKeepMore": "Kiln continua a cercare aggiornamenti e a sorvegliare i tuoi server. Riaprendo Kiln torna la finestra.",
       "trayNotify": "Solo mentre Kiln è nascosto, ridotto a icona o dietro il gioco.",
-      "trayNotifyMore": "Per un aggiornamento di Kiln, aggiornamenti delle mod, mod che non si sono avviate e una versione del gioco che Kiln non ha verificato. Ognuna una volta sola. Fai clic su una per aprire Kiln in quel punto."
+      "trayNotifyMore": "Per un aggiornamento di Kiln, aggiornamenti delle mod, mod che non si sono avviate e una versione del gioco che Kiln non ha verificato. Ognuna una volta sola. Fai clic su una per aprire Kiln in quel punto.",
+      "mcp": "Un assistente IA su questo computer, come Claude Code o Claude Desktop, può usare gli strumenti di Kiln mentre il launcher è aperto.",
+      "mcpMore": "Disattivato per impostazione predefinita. Solo i programmi di questo computer che hanno il token di accesso possono connettersi; i siti web no. Ciò che legge dai log arriva senza il tuo nome, le tue cartelle e gli indirizzi. Tutto ciò che rimuove qualcosa, e le mod o i pack non creati su questo PC, te lo chiedono prima qui. Non ottiene mai il tuo account Nexus Mods, le password dei server o gli accessi admin, e non avvia mai il gioco.",
+      "mcpToken": "Tenuto in un file che solo tu puoi leggere. Rinnova: il vecchio token smette subito di funzionare.",
+      "mcpConnect": "Copia la configurazione da incollare. L'assistente avvia Kiln Launcher con --mcp, che raggiunge questo launcher aperto."
     },
     "tag": {
       "nextStart": "prossimo avvio",
@@ -4881,7 +4886,8 @@
         "chatLinks": "Link nella chat",
         "chatClicks": "Righe della chat cliccabili",
         "chatLog": "Log della chat",
-        "outlines": "Contorni delle mod"
+        "outlines": "Contorni delle mod",
+        "kilnMenusAndNotices": "Mostra Kiln nei menu e negli avvisi del gioco"
       }
     },
     "kilnFile": {
@@ -4910,6 +4916,22 @@
         "platform": "Non su questo sistema."
       },
       "noNotify": "Questo sistema non ha notifiche desktop."
+    },
+    "mcp": {
+      "enable": "Lascia che gli assistenti IA gestiscano Kiln",
+      "token": "Token di accesso",
+      "connect": "Collega un assistente",
+      "show": "Mostra",
+      "hide": "Nascondi",
+      "copy": "Copia",
+      "rotate": "Rinnova",
+      "rotated": "Nuovo token in uso. Gli assistenti configurati con i pulsanti qui sotto lo prendono da soli.",
+      "tokenCopied": "Token di accesso copiato",
+      "claudeCode": "Copia per Claude Code",
+      "claudeDesktop": "Copia per Claude Desktop",
+      "copiedCode": "Comando copiato. Eseguilo in un terminale.",
+      "copiedDesktop": "Configurazione copiata. Aggiungila a claude_desktop_config.json di Claude Desktop, poi riavvia Claude Desktop.",
+      "notListening": "Non in ascolto: {error}"
     }
   },
   "configEditor": {
@@ -5348,7 +5370,7 @@
       "crash": "L'ultimo report di crash scritto da Kiln",
       "launcher-log": "Il log del launcher stesso",
       "game-start": "Cosa ha scritto il gioco quando il launcher l'ha avviato",
-      "game-log": "La parte finale del log del gioco dall'ultimo avvio",
+      "game-log": "Il log del gioco dall'ultimo avvio",
       "game-graphics": "Le righe sulla grafica dall'inizio del log del gioco",
       "kiln-other": "Uno dei log di Kiln",
       "state": "Cosa ha visto Kiln all'ultimo avvio",
@@ -5398,7 +5420,7 @@
     "copiedDetail": "Incollalo nel tuo post. Lo zip ha i dettagli.",
     "copyFailed": "Impossibile copiare il riepilogo",
     "title": "Report di supporto",
-    "hint": "Le mod non si caricano? Salva un unico zip con i log di Kiln, i suoi file di stato, la parte finale del log del gioco, il profilo e un elenco della cartella del gioco. Il tuo nome, i percorsi e gli indirizzi dei server vengono sostituiti; salvataggi e impostazioni delle mod restano fuori.",
+    "hint": "Le mod non si caricano? Salva un unico zip con i log di Kiln, i suoi file di stato, il log del gioco, il profilo e un elenco della cartella del gioco. Il tuo nome, i percorsi e gli indirizzi dei server vengono sostituiti; salvataggi e impostazioni delle mod restano fuori.",
     "save": "Salva report...",
     "copy": "Copia riepilogo"
   },
@@ -6910,7 +6932,7 @@
           "info": "Nota"
         },
         "zip": "Lo zip del report",
-        "zipHint": "{size}, {count} file. Dentro: log e file di stato di Kiln, la parte finale del log del gioco, il profilo, il log del launcher ed elenchi della cartella del gioco.",
+        "zipHint": "{size}, {count} file. Dentro: log e file di stato di Kiln, il log del gioco, il profilo, il log del launcher ed elenchi della cartella del gioco.",
         "showFiles": "Mostra i file",
         "hideFiles": "Nascondi i file",
         "who": "Chi vede lo zip del report?",
@@ -9026,5 +9048,58 @@
       "other": "Importati {count} file"
     },
     "importedBackupDetail": "Backup di sicurezza pre-importazione: {backupId}"
+  },
+  "mcpConfirm": {
+    "heading": "Il tuo assistente IA chiede",
+    "lead": "Il tuo assistente IA vuole fare questo. Succede solo se dici Sì.",
+    "tool": "Strumento: {tool}",
+    "countdown": "Mancano {seconds} s. Nessuna risposta vale No.",
+    "waiting": {
+      "one": "C'è ancora {count} domanda in attesa.",
+      "other": "Ci sono ancora {count} domande in attesa."
+    },
+    "yes": "Sì, procedi",
+    "no": "No",
+    "listAria": "Cosa riguarda",
+    "title": {
+      "generic": "Lasciare che il tuo assistente IA esegua {tool}?",
+      "library_add": "Aggiungere ciò che ha scelto il tuo assistente IA alla Libreria e al profilo del gioco?",
+      "package_install_mod": "Installare il pacchetto mod {file}?",
+      "package_install_pack": "Installare il pack {name} {version}?",
+      "server_mods_consent": "Cambiare le mod sul server {server}?",
+      "server_remove": "Rimuovere il server {server} dal launcher?",
+      "server_remove_files": "Rimuovere il server {server} ed eliminare la sua cartella?",
+      "server_backup_restore": "Ripristinare il backup {backup} sul server {server}?",
+      "saves_restore": "Ripristinare il backup dei salvataggi del {when}?",
+      "saves_delete": "Eliminare il backup dei salvataggi del {when}?",
+      "profile_delete": "Eliminare il profilo {profile}?",
+      "library_remove": "Rimuovere {name} {version} dalla Libreria?",
+      "pack_uninstall": "Disinstallare il pack {profile}?",
+      "server_mods_remove": "Rimuovere mod dal server {server}?"
+    },
+    "line": {
+      "game": "Gioco: {path}",
+      "from": "Da: {path}",
+      "folder": "Cartella: {path}",
+      "notBuiltHere": "Non è stato creato su questo PC: può eseguire codice di altre persone.",
+      "code": "Contiene codice: {names}",
+      "mods": "Mod: {names}",
+      "keepsFiles": "La sua cartella e il mondo al suo interno restano sul disco.",
+      "deletesFiles": "La sua cartella viene eliminata, con il mondo e tutto il resto al suo interno.",
+      "serverWorld": "Il mondo attuale del server viene sostituito da quello del backup.",
+      "saves": "I salvataggi attuali del gioco vengono sostituiti da quelli del backup.",
+      "note": "Nota: {note}",
+      "gone": "Non si può annullare.",
+      "profileMods": "La sua lista di mod sparisce; le mod restano nella Libreria.",
+      "usedBy": "Usato da: {users}",
+      "settings": "Anche le sue impostazioni vengono rimosse (una copia resta nei backup del launcher).",
+      "packProfile": "Il profilo del pack e i suoi file spariscono; le mod usate da altri profili restano nella Libreria.",
+      "serverMods": "Rimosse: {names}",
+      "backedUp": "Finiscono nei backup del launcher: Annulla nella pagina Mod del server le rimette.",
+      "byHand": "Anche le mod che qualcuno ha messo a mano sul server.",
+      "skillCosts": "Ai giocatori i cui alberi dei talenti dipendono dalle abilità più economiche di una mod rimossa, il gioco azzererà l'intero albero al prossimo accesso.",
+      "changesCharacters": "Aggiunge mod che cambiano i personaggi quando i giocatori entrano.",
+      "replaceByHand": "Sostituisce mod che qualcuno ha messo a mano sul server (finiscono nei backup del launcher)."
+    }
   }
 }

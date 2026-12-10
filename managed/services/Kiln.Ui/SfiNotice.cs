@@ -6,7 +6,8 @@
 //  - a banner at the earliest main-menu frame (or in the world, when the warning comes later), again on entering a world,
 //    on a new warning revision and at each kiln.saves SAVING event; hiding it hides only the banner;
 //  - a badge on the package's row on Kiln's Mods page, the whole text in its details (and the Hide button);
-//  - the game's attention marker on Kiln's own Mods entry in the pause menu (always drawn, whatever modEntries says);
+//  - the game's attention marker on Kiln's own Mods entry in the pause menu (whatever modEntries says; not while the entry
+//    is hidden by the player's "Show Kiln in the game's menus and notices" or a mod, when the banner and the line below carry it);
 //  - "N mods off: do not save" (or "N mods off this start" when no package can lose data) at the bottom of the main
 //    menu, whatever the footer setting says.
 // Only a start of this process with the kiln backend counts: hosted, installed, aside, another process or no file

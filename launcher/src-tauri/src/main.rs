@@ -44,6 +44,11 @@ fn link_argument(args: &[String]) -> Result<Option<&str>, ()> {
     }
 }
 
+/// `--mcp` and nothing else (a link or a file with it is not this start).
+fn mcp_argument(args: &[String]) -> bool {
+    matches!(args, [_, flag] if flag == kiln_launcher_lib::mcp::bridge::ARG)
+}
+
 fn main() {
     // `<launcher> --kiln-ctrl-c <pid>`: the short-lived helper that sends a Windows server its Ctrl-C (Stop), so the
     // launcher itself never attaches to the server's console (kiln_manage::server::run::set_ctrl_c_helper)
@@ -59,6 +64,12 @@ fn main() {
     if args.len() == 3 && args[1] == kiln_manage::server::run::CTRL_C_HELPER_ARG {
         let pid = args[2].parse::<u32>().unwrap_or(0);
         std::process::exit(if pid == 0 { 1 } else { kiln_manage::server::run::ctrl_c_helper_main(pid) });
+    }
+    // `<launcher> --mcp` (alone): the stdio MCP server an AI assistant's client starts, a relay to the running launcher's
+    // server (Settings > Advanced > AI assistants; crate::mcp::bridge). No window, no data folder lock, nothing written.
+    // On Windows the release exe is a GUI program: the client's pipes are its stdin and stdout all the same.
+    if mcp_argument(&args) {
+        std::process::exit(kiln_launcher_lib::mcp::bridge::main());
     }
     if let Ok(exe) = std::env::current_exe() {
         kiln_manage::server::run::set_ctrl_c_helper(exe);
@@ -128,6 +139,17 @@ mod tests {
             vec!["--nxm", url, "--no-dmabuf"], vec!["--dmabuf", url], vec![url, "--no-dmabuf"]] {
             assert!(nxm_argument(&args(&tail)).is_err());
         }
+    }
+
+    #[test]
+    fn mcp_is_the_only_argument() {
+        assert!(mcp_argument(&args(&["--mcp"])));
+        for tail in [vec![], vec!["--mcp", "--selftest"], vec!["--selftest", "--mcp"], vec!["--mcp", "nxm://enshrouded/mods/1/files/2"],
+            vec!["--link", "kiln://crucible/H7QK-3MZP", "--mcp"], vec!["--MCP"]] {
+            assert!(!mcp_argument(&args(&tail)), "{tail:?}");
+        }
+        // a link start with --mcp beside it stays a refused link start, never the bridge
+        assert!(nxm_argument(&args(&["--nxm", "nxm://enshrouded/mods/1/files/2", "--mcp"])).is_err());
     }
 
     #[test]

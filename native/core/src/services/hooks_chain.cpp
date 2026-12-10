@@ -1541,6 +1541,29 @@ std::vector<timing::SlowHook> slow_handlers(const timing::Snapshot& before, floa
         }, s.handler_ms_per_tick);
 }
 
+timing::WindowHooks window_handlers(timing::Snapshot& before) {
+    timing::Snapshot end;
+    timing_snapshot(end);  // close the window before any metadata lookup, lock wait or sorting
+    bool changed = end.size() != before.size();
+    for (size_t i = 0; !changed && i < end.size(); ++i)
+        changed = end[i].ticks != before[i].ticks || end[i].calls != before[i].calls;
+    if (!changed) return {};
+    timing::WindowHooks out;
+    {
+        State& s = S();
+        std::lock_guard lock(s.mutex);  // target_symbol can refresh the registry's string caches
+        out = timing::window_hooks(before, end.size(),
+            [&](size_t i) { return end[i]; },
+            [&](size_t i) {
+                const auto& a = *s.timing_accounts[i];
+                const std::string& symbol = target_symbol(*a.target);
+                return timing::Identity{a.target->slot, symbol.empty() ? a.hook : symbol, a.mod};
+            }, s.handler_ms_per_tick);
+    }
+    before = std::move(end);
+    return out;
+}
+
 KilnResult install_raw(KilnOwner owner, uintptr_t target, const Order& order, void* fn, void** original,
                        KilnHandle* out) {
     return install(Kind::Raw, owner, target, order, fn, nullptr, 0, original, out);

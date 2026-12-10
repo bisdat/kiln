@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// ABI v1 mirror of native/core/abi/services/kiln_visuals.h and conversion helpers between managed and native overrides.
+// ABI mirror of native/core/abi/services/kiln_visuals.h (v1 table, v2 tail: colours) and conversion helpers between managed
+// and native overrides.
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -15,6 +16,7 @@ internal static unsafe class VisualsNative
     public const uint ModeNone = 0;
     public const uint ModeItem = 1;
     public const uint ModeHide = 2;
+    public const uint ModeKeep = 3;                   // v2: keep the worn item, change only its dye or colours
 
     public const uint FlagNone = 0;
     public const uint FlagApplyWhenEmpty = 1u << 0;
@@ -22,10 +24,13 @@ internal static unsafe class VisualsNative
     public const uint FlagClearDye = 1u << 2;
     public const uint FlagPreserveAnimSets = 1u << 3;
     public const uint FlagLocalPreview = 1u << 4;
+    public const uint FlagColors = 1u << 5;           // v2: the entry's ColorsData replace its dye's colours
+    public const uint FlagBaseLayer = 1u << 6;        // v2: below every entry without it (Kiln's per-item colours)
 
     public const uint PublicFlagsMask = FlagApplyWhenEmpty | FlagClearDye | FlagPreserveAnimSets;
     public const uint SyncFlagsMask = FlagApplyWhenEmpty | FlagOverrideDye | FlagClearDye | FlagPreserveAnimSets;
-    public const uint AllFlagsMask = SyncFlagsMask | FlagLocalPreview;
+    public const uint SyncFlagsMaskV2 = SyncFlagsMask | FlagColors;
+    public const uint AllFlagsMask = SyncFlagsMaskV2 | FlagLocalPreview | FlagBaseLayer;
 
     public const int Ok = 0;
     public const int ErrInvalidArgument = 1;
@@ -47,6 +52,20 @@ internal static unsafe class VisualsNative
         public uint DyeItemId;
         public uint Flags;
         public int Priority;
+    }
+
+    /// <summary>KilnVisualColors (v2): three keen::Color values (0xAABBGGRR, red in the low byte) and a reserved 0.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public readonly record struct ColorsData(uint Color0, uint Color1, uint Color2, uint Reserved = 0)
+    {
+        public static ColorsData From(in VisualColors c) => new(Keen(c.Color0), Keen(c.Color1), Keen(c.Color2));
+
+        public VisualColors ToPublic() => new(FromKeen(Color0), FromKeen(Color1), FromKeen(Color2));
+
+        /// <summary>Kiln.Color as keen::Color: 0xAABBGGRR.</summary>
+        public static uint Keen(Color c) => c.R | ((uint)c.G << 8) | ((uint)c.B << 16) | ((uint)c.A << 24);
+
+        public static Color FromKeen(uint v) => new((byte)v, (byte)(v >> 8), (byte)(v >> 16), (byte)(v >> 24));
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -73,6 +92,17 @@ internal static unsafe class VisualsNative
         public delegate* unmanaged[Cdecl]<StatusData*, int> Status;
     }
 
+    /// <summary>The v2 table: the v1 table and its tail (since 0.2.0-dev.32.35). Read through <see cref="T2"/>, which checks
+    /// the header's size: <see cref="Services.Get{T}"/> keeps asking for the v1 size so an older core still serves v1.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TableV2
+    {
+        public Table V1;
+        public delegate* unmanaged[Cdecl]<ulong, OverrideEntry*, ColorsData*, int> SetEx;
+        public delegate* unmanaged[Cdecl]<ulong, OverrideEntry*, ColorsData*, uint, int> SetBatchEx;
+        public delegate* unmanaged[Cdecl]<uint, uint, OverrideEntry*, ColorsData*, int> GetEffectiveEx;
+    }
+
     private static Table* _table;
     private static bool _looked;
 
@@ -88,6 +118,16 @@ internal static unsafe class VisualsNative
                 _looked = true;
             }
             return _table;
+        }
+    }
+
+    /// <summary>The v2 table, or null when kiln.visuals is missing or older than v2 (no colours).</summary>
+    public static TableV2* T2
+    {
+        get
+        {
+            var t = T;
+            return t != null && t->Header.Size >= (uint)sizeof(TableV2) ? (TableV2*)t : null;
         }
     }
 
@@ -116,8 +156,14 @@ internal static unsafe class VisualsNative
         }
     }
 
-    public static OverrideEntry ToNative(EntityId entity, VisualOverride entry, bool localPreview, string api)
+    public static OverrideEntry ToNative(EntityId entity, VisualOverride entry, bool localPreview, string api) =>
+        ToNative(entity, entry, localPreview, api, out _);
+
+    /// <summary>The native entry of <paramref name="entry"/> and its colours (<see cref="FlagColors"/> set when it has
+    /// <see cref="VisualOverride.Colors"/>; <paramref name="colors"/> default otherwise).</summary>
+    public static OverrideEntry ToNative(EntityId entity, VisualOverride entry, bool localPreview, string api, out ColorsData colors)
     {
+        colors = default;
         if (entity.IsNone)
             throw new ArgumentException($"{api}: entity must not be EntityId.None", nameof(entity));
         if (!Enum.IsDefined(entry.Slot))
@@ -125,6 +171,13 @@ internal static unsafe class VisualsNative
         var rawPublicFlags = (uint)entry.Flags;
         if ((rawPublicFlags & ~PublicFlagsMask) != 0)
             throw new ArgumentException($"{api}: flags 0x{rawPublicFlags:x} contain unsupported VisualOverrideFlags bits", nameof(entry));
+        if (entry.Colors is not null)
+        {
+            if (entry.Slot == VisualSlot.Glider)
+                throw new ArgumentException($"{api}: a glider override cannot carry Colors (gliders have no tint colours)", nameof(entry));
+            if (entry.Hidden)
+                throw new ArgumentException($"{api}: a hidden override cannot also carry Colors", nameof(entry));
+        }
 
         if (entry.Hidden)
         {
@@ -144,7 +197,7 @@ internal static unsafe class VisualsNative
             };
         }
 
-        if (entry.Item is null)
+        if (entry.Item is null && entry.Colors is null)
         {
             return new OverrideEntry
             {
@@ -159,8 +212,7 @@ internal static unsafe class VisualsNative
             };
         }
 
-        var item = entry.Item.Value;
-        if (item.IsNone)
+        if (entry.Item is { IsNone: true })
             throw new ArgumentException($"{api}: item must not be ItemId.None (use VisualOverride.Clear to remove an override)", nameof(entry));
 
         uint dyeId = 0;
@@ -175,35 +227,45 @@ internal static unsafe class VisualsNative
                 nativeFlags |= FlagOverrideDye;
             }
         }
+        if (entry.Colors is { } c)
+        {
+            colors = ColorsData.From(in c);
+            nativeFlags |= FlagColors;
+        }
 
         return new OverrideEntry
         {
             Size = (uint)sizeof(OverrideEntry),
             EntityId = entity.Value,
             Slot = (uint)entry.Slot,
-            Mode = ModeItem,
-            ItemId = item.Value,
+            Mode = entry.Item is not null ? ModeItem : ModeKeep,
+            ItemId = entry.Item?.Value ?? 0u,
             DyeItemId = dyeId,
             Flags = nativeFlags,
             Priority = entry.Priority,
         };
     }
 
-    public static VisualOverride? FromNative(in OverrideEntry raw)
+    public static VisualOverride? FromNative(in OverrideEntry raw) => FromNative(in raw, default);
+
+    public static VisualOverride? FromNative(in OverrideEntry raw, in ColorsData colors)
     {
         if (raw.Slot >= SlotCount) return null;
         var slot = (VisualSlot)raw.Slot;
         var publicFlags = (VisualOverrideFlags)(raw.Flags & PublicFlagsMask);
+        var dye = (raw.Flags & FlagOverrideDye) != 0 && raw.DyeItemId != 0 ? new ItemId(raw.DyeItemId) : (ItemId?)null;
+        VisualColors? publicColors = (raw.Flags & FlagColors) != 0 ? colors.ToPublic() : null;
         return raw.Mode switch
         {
             ModeHide => new VisualOverride(slot, null, true, null, publicFlags, raw.Priority),
-            ModeItem when raw.ItemId != 0 => new VisualOverride(
-                slot,
-                new ItemId(raw.ItemId),
-                false,
-                (raw.Flags & FlagOverrideDye) != 0 && raw.DyeItemId != 0 ? new ItemId(raw.DyeItemId) : null,
-                publicFlags,
-                raw.Priority),
+            ModeItem when raw.ItemId != 0 => new VisualOverride(slot, new ItemId(raw.ItemId), false, dye, publicFlags, raw.Priority)
+            {
+                Colors = publicColors,
+            },
+            ModeKeep when publicColors is not null => new VisualOverride(slot, null, false, dye, publicFlags, raw.Priority)
+            {
+                Colors = publicColors,
+            },
             _ => null,
         };
     }

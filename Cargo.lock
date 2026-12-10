@@ -2587,11 +2587,16 @@ name = "kiln-launcher"
 version = "0.2.0-dev"
 dependencies = [
  "arboard",
+ "bytes",
  "embed-resource",
  "evdev",
  "gtk",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "kiln-manage",
  "libc",
+ "rmcp",
  "semver",
  "serde",
  "serde_json",
@@ -2600,6 +2605,8 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-updater",
+ "tokio",
+ "tokio-util",
  "webkit2gtk",
  "zip",
 ]

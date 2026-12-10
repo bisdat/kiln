@@ -213,6 +213,13 @@ void wire_entries(RegistryLive& in) {
     in.entry_registered = &registry_entry_registered_native;
     in.record_entry = &registry_entry_record_native;
     in.adopt = &registry_entries_adopt_native;
+    in.front_end_gen = []() -> uint64_t {
+        uint64_t gen = nc_export_changes();
+#if KC_GAMEDATA
+        gen += gd::clones_export_changes();
+#endif
+        return gen;
+    };
     in.define_links = &registry_skill_links_native;  // G6b: links added between game nodes, into the tree kiln.skills builds
 }
 

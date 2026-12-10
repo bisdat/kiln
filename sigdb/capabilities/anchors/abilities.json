@@ -21,7 +21,6 @@
     "managed/services/Kiln.Abilities/Harvest/HarvestTargets.cs:226-246": "internal static (CapabilityState",
     "managed/services/Kiln.Abilities/Harvest/Harvesting.cs:133": "public const string Capability",
     "native/core/abi/services/kiln_abilities.h:28": "#define KILN_ABILITIES_SERVICE",
-    "native/core/src/tick.cpp:230-232": "if (!sigdb::feature(\"impact",
     "native/services/abilities/abilities.cpp:769-786": "void on_register_after",
     "native/services/abilities/abilities.cpp:799-818": "void on_create_after",
     "native/services/abilities/abilities.cpp:884-910": "void on_run_before(gf",
@@ -35,7 +34,10 @@
     "native/services/abilities/abilities.cpp:3058-3062": "if (!ai || size < static_cast",
     "native/services/abilities/abilities.cpp:3238": "void buff_item_caps() {",
     "native/services/abilities/abilities.cpp:3508-3513": "E.input_none = input_none",
-    "native/services/abilities/abilities.cpp:3566-3641": {"text": "{ // the ECS bridge'", "offset": 1},
+    "native/services/abilities/abilities.cpp:3566-3641": {
+      "text": "{ // the ECS bridge'",
+      "offset": 1
+    },
     "native/services/abilities/abilities.cpp:3567-3573": "{ // the ECS bridge'",
     "native/services/abilities/abilities.cpp:3585-3590": "E.prog_count = cst(\"",
     "native/services/abilities/abilities.cpp:3595-3605": "std::string off;",
@@ -56,6 +58,7 @@
     "sigdb/symbols/server.d/combat-preview.json:113": "\"combat.preview_hit\":",
     "sigdb/symbols/server.d/combat-preview.json:129": "\"combat.preview_cast",
     "sigdb/symbols/server.d/emf.json:39": "\"emf.attributes\": {\"",
-    "tools/impact/data/natives.json:5298": "\"ItemId\"\n],\n\"dir\": \"in\",\n\"evidence\": {\n\"own\": {},\n\"from\": {"
+    "tools/impact/data/natives.json:5298": "\"ItemId\"\n],\n\"dir\": \"in\",\n\"evidence\": {\n\"own\": {},\n\"from\": {",
+    "native/core/src/tick.cpp:233-235": "if (!sigdb::feature(\"impact"
   }
 }

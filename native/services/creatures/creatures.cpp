@@ -171,6 +171,7 @@ void KILN_CALL on_pre(const KilnTickInfo* t, void*) {
     rules_pre_work();
     ai_pre();
     brains_pre();
+    anim_state_pre();
     rules_publish();
     rules_unhook_if_idle();
 }
@@ -182,6 +183,7 @@ void KILN_CALL on_ready(void*) {
     catalog_init(g_spawn);
     program_register(g_api->service(kstr(KILN_WORLD_SERVICE), 1));
     brains_init(g_api);
+    anim_state_init(g_api);
     motion_ready();
 }
 
@@ -443,6 +445,10 @@ void KILN_CALL owner_retiring(KilnOwner owner, void*) {
 KilnResult KILN_CALL t_set_listener(KilnCreatureListenerFn f, void* user) { return ai_set_listener(f, user); }
 KilnResult KILN_CALL t_command(const KilnCreatureCommand* c) {
     TICK_ONLY();
+    if (c && c->size >= sizeof(KilnCreatureCommand) && c->kind == KILN_CREATURE_CMD_STOP_GUARD && c->entity) {
+        program_drop_pending_guard(c->entity, c->target);
+        if (layer_clear_guard_if_ai_off(c->entity, c->target)) return KILN_OK;
+    }
     return program_command(c);
 }
 KilnResult KILN_CALL t_set_ready(KilnOwner owner, KilnEntity e, uint32_t mode) {
@@ -471,6 +477,7 @@ const KilnCreaturesApi kTable = {
     &villager_brain_api, &villager_brains_status_api,
     &t_gate_set, &t_gate_below,
     &npc_motion_api, &npc_go_to_api, &npc_go_to_drop_api, &calm_api, &calm_ready_api,
+    &anim_state_set_api, &anim_state_get_api, &anim_state_status_api,
 };
 
 }  // namespace

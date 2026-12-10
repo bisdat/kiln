@@ -269,7 +269,7 @@ public sealed class BlocksItemsTestMod : Mod
         var gem = I("ember-gem");
         var scraps = Content.Items.Get("Material_T1_Metal_Scraps")!;
         Check(gem.GetRef("iconModel") == scraps.GetRef("iconModel"), $"the look's Dropped: the model lying on the ground: {gem.GetRef("iconModel")}");
-        Check((uint)gem.Get("itemColorCombinationSetup.color0").Integer == 0xffff6600 && gem.Get("itemColorCombinationSetup.isSet").Integer != 0, $"the look's Tint: 0x{(uint)gem.Get("itemColorCombinationSetup.color0").Integer:x8}");
+        Check((uint)gem.Get("itemColorCombinationSetup.color0").Integer == 0xff0066ff && gem.Get("itemColorCombinationSetup.isSet").Integer != 0, $"the look's Tint: 0x{(uint)gem.Get("itemColorCombinationSetup.color0").Integer:x8}");
         var def = NewContent.Definitions().First(d => d.Name == G("ember-gem"));
         Check(def.DefinitionJson is { } j && j.Contains("Glutstein", StringComparison.Ordinal), "Texts per language reach the definition");
 

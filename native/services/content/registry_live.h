@@ -75,8 +75,11 @@ struct RegistryLive {
     std::function<void(const std::map<std::string, registry::json>&)> define_links;
     // G6 (registry_entries.h): the older front-ends' definitions as registry entries; each world's begin calls it (after the mods'
     // OnLoad and the world's ready have defined and registered them), install_live_base when a deferred base is installed (it
-    // composes again where it adopts one). Unset: none are adopted.
+    // composes again where it adopts one), and registry_live_publish when front_end_gen moves (e.g. blocks/*.json compiling after
+    // world begin). Unset: none are adopted.
     std::function<size_t(RegistryLive*)> adopt;
+    // Monotonic mutation counter for front-end definitions (newcontent + gamedata clones), called under store_mutex().
+    std::function<uint64_t()> front_end_gen;
     std::map<registry::EntryRef, registry::json> entry_bodies;
     // registry.json (S11 writes it): a world load or pack reload passes true for a new application.
     // A refresh for late drop tables passes false so it does not send another WORLDLOAD event.

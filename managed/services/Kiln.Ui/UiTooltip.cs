@@ -5,7 +5,9 @@
 // description), wrapped at the panel's width as the game wraps its description, in the game's own rarity colours. They
 // are also in Kiln's "Item details" window, which is where they stay wherever the game's view cannot take them (another
 // detail screen, a game build Kiln has not measured, a fault while drawing): a tooltip is never left half drawn. Client
-// checks equip.c5..equip.c9 remain unplayed.
+// checks equip.c5..equip.c9 remain unplayed. AddInstanceLines / AddInstanceValues (kiln#249) are the same providers told
+// which exact item the view shows (UiItemView.ServerEntity) at the cost of the slot capture; AddLines / AddValues are
+// told none and pay nothing.
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
@@ -75,7 +77,9 @@ public sealed record UiTooltipLines(bool Ok, string? Reason, IReadOnlyList<Toolt
 
 /// <summary>A provider of lines for the game's item detail view. Runs on the game client's main thread while the game
 /// draws an item's detail view: read values cached on a tick (synced item data, affixes), never wait, never call
-/// server-world APIs, never keep the arguments. Five exceptions in a row remove it.</summary>
+/// server-world APIs, never keep the arguments. Five exceptions in a row remove it. <see cref="UiItemView.ServerEntity"/>
+/// is <see cref="EntityId.None"/> unless the provider was added with
+/// <see cref="Ui.Tooltip.AddInstanceLines(ItemId, UiTooltipLinesProvider, TooltipPlace)"/> (or its any-item shape).</summary>
 [ClientMainThread]
 public delegate UiTooltipLines UiTooltipLinesProvider(in UiValueContext context, in UiItemView item);
 
@@ -98,7 +102,8 @@ public sealed record UiTooltipScale(bool Ok, string? Reason, float Factor) : IKi
 
 /// <summary>A provider of a factor for the stat numbers of the game's item detail view (the main damage, armour or block
 /// number and the other values its stats block draws), on this client only. Same rules as
-/// <see cref="UiTooltipLinesProvider"/>.</summary>
+/// <see cref="UiTooltipLinesProvider"/>, including <see cref="UiItemView.ServerEntity"/>: only a provider added with
+/// <see cref="Ui.Tooltip.AddInstanceValues(ItemId, UiTooltipValuesProvider)"/> is given it.</summary>
 [ClientMainThread]
 public delegate UiTooltipScale UiTooltipValuesProvider(in UiValueContext context, in UiItemView item);
 
@@ -118,7 +123,10 @@ public static partial class Ui
         /// <summary>Adds lines for <paramref name="item"/> (default: every item) to the game's item detail view, at
         /// <paramref name="place"/>, and to Kiln's "Item details" window. Where the game's view cannot take them (row
         /// <see cref="LinesCapability"/> off, another detail screen, a fault) they are in that window only. Needs
-        /// <see cref="Ui.Values.TooltipCapability"/>.</summary>
+        /// <see cref="Ui.Values.TooltipCapability"/>. The provider knows the item's type, not which exact item it is:
+        /// <see cref="UiItemView.ServerEntity"/> is always <see cref="EntityId.None"/> here. A provider that reads the
+        /// item's own synced values (<c>InstanceData.Synced</c>, <c>Affixes.Synced</c>) is added with
+        /// <see cref="AddInstanceLines(ItemId, UiTooltipLinesProvider, TooltipPlace)"/>.</summary>
         [ClientOnly, AnyThread, RequiresCapability(Ui.Values.TooltipCapability)]
         public static UiValueRegistration AddLines(ItemId item, UiTooltipLinesProvider provider, TooltipPlace place = TooltipPlace.End) =>
             UiTooltipNative.RegisterLines(item, provider, place);
@@ -130,7 +138,9 @@ public static partial class Ui
 
         /// <summary>Multiplies the stat numbers the game's item detail view draws for <paramref name="item"/> (default: every
         /// item) by the provider's factor, on this client only (a picture: the server's values are not changed). The
-        /// numbers of the enhancement rows are not scaled in this version.</summary>
+        /// numbers of the enhancement rows are not scaled in this version. The provider knows the item's type, not which
+        /// exact item it is: <see cref="UiItemView.ServerEntity"/> is always <see cref="EntityId.None"/> here (see
+        /// <see cref="AddInstanceValues(ItemId, UiTooltipValuesProvider)"/>).</summary>
         [ClientOnly, AnyThread, RequiresCapability(ValuesCapability)]
         public static UiValueRegistration AddValues(ItemId item, UiTooltipValuesProvider provider) =>
             UiTooltipNative.RegisterValues(item, provider);
@@ -138,6 +148,44 @@ public static partial class Ui
         /// <summary>Multiplies the stat numbers of every item. See <see cref="AddValues(ItemId, UiTooltipValuesProvider)"/>.</summary>
         [ClientOnly, AnyThread, RequiresCapability(ValuesCapability)]
         public static UiValueRegistration AddValues(UiTooltipValuesProvider provider) => UiTooltipNative.RegisterValues(default, provider);
+
+        /// <summary>Adds lines as <see cref="AddLines(ItemId, UiTooltipLinesProvider, TooltipPlace)"/> does, to a provider that
+        /// reads the exact item it is drawn for: <see cref="UiItemView.ServerEntity"/> is that item's server entity
+        /// (flag 2 of <see cref="UiItemView.Flags"/>) when the item sits in the local player's inventory or in the open
+        /// container (a chest, the chest-style transfer screen, a factory station) and the last UI frame drew it there, so
+        /// <c>InstanceData.Synced(item.ServerEntity)</c> or <c>Affixes.Synced(item.ServerEntity)</c> is that item's copy. It
+        /// is <see cref="EntityId.None"/> for any other item (another player's gear, a vendor's or loot screen's stock,
+        /// a recipe, the first frame of a new screen): pass then, and never guess an instance from the item's type. The
+        /// price: registering it brings in Kiln's slot capture (row <c>ui.slots.inspect</c>: a little work in every UI
+        /// frame from then on, whether or not an item is hovered), which a type-only provider
+        /// (<see cref="AddLines(ItemId, UiTooltipLinesProvider, TooltipPlace)"/>) does not need. Register it when the item
+        /// data exists (a mod whose server keeps no such data can wait), not at every start. Without the row, or on a Kiln
+        /// older than this call, the provider works and <c>ServerEntity</c> stays None. Needs
+        /// <see cref="Ui.Values.TooltipCapability"/>.</summary>
+        [ClientOnly, AnyThread, RequiresCapability(Ui.Values.TooltipCapability)]
+        public static UiValueRegistration AddInstanceLines(ItemId item, UiTooltipLinesProvider provider, TooltipPlace place = TooltipPlace.End) =>
+            UiTooltipNative.RegisterLines(item, provider, place, instance: true);
+
+        /// <summary>Adds lines for every item to a provider that reads the exact item. See
+        /// <see cref="AddInstanceLines(ItemId, UiTooltipLinesProvider, TooltipPlace)"/>.</summary>
+        [ClientOnly, AnyThread, RequiresCapability(Ui.Values.TooltipCapability)]
+        public static UiValueRegistration AddInstanceLines(UiTooltipLinesProvider provider, TooltipPlace place = TooltipPlace.End) =>
+            UiTooltipNative.RegisterLines(default, provider, place, instance: true);
+
+        /// <summary>Multiplies the stat numbers as <see cref="AddValues(ItemId, UiTooltipValuesProvider)"/> does, for a provider
+        /// that reads the exact item it is drawn for: <see cref="UiItemView.ServerEntity"/> is that item's server entity
+        /// where <see cref="AddInstanceLines(ItemId, UiTooltipLinesProvider, TooltipPlace)"/> describes (the local player's
+        /// and the open container's items), else <see cref="EntityId.None"/>, and the registration brings in the same slot
+        /// capture. Needs <see cref="ValuesCapability"/>.</summary>
+        [ClientOnly, AnyThread, RequiresCapability(ValuesCapability)]
+        public static UiValueRegistration AddInstanceValues(ItemId item, UiTooltipValuesProvider provider) =>
+            UiTooltipNative.RegisterValues(item, provider, instance: true);
+
+        /// <summary>Multiplies the stat numbers of every item for a provider that reads the exact item. See
+        /// <see cref="AddInstanceValues(ItemId, UiTooltipValuesProvider)"/>.</summary>
+        [ClientOnly, AnyThread, RequiresCapability(ValuesCapability)]
+        public static UiValueRegistration AddInstanceValues(UiTooltipValuesProvider provider) =>
+            UiTooltipNative.RegisterValues(default, provider, instance: true);
 
         /// <summary>True while lines are drawn into the game's item detail view (false: they show in Kiln's "Item details"
         /// window only, or no provider asked yet).</summary>
@@ -164,7 +212,7 @@ internal static unsafe class UiTooltipNative
         return t->TooltipNativeState(&s) == UiValuesNative.Ok && s.LinesOn != 0;
     }
 
-    internal static UiValueRegistration RegisterLines(ItemId item, UiTooltipLinesProvider provider, TooltipPlace place)
+    internal static UiValueRegistration RegisterLines(ItemId item, UiTooltipLinesProvider provider, TooltipPlace place, bool instance = false)
     {
         ArgumentNullException.ThrowIfNull(provider);
         if (place is not (TooltipPlace.End or TooltipPlace.AfterStats)) throw new ArgumentOutOfRangeException(nameof(place));
@@ -175,30 +223,40 @@ internal static unsafe class UiTooltipNative
         {
             // an older native service: the lines go to the details window through tooltip_lines, without their styles
             if (UiValuesNative.T == null) throw new KilnUnavailableException(row, Capabilities.Why(UiValuesNative.Service));
-            return Ui.Values.TooltipLines(item, (in UiValueContext c, in UiItemView v) =>
+            return UiTooltipBridge.Register(item, (in UiValueContext c, in UiItemView v) =>
             {
                 var d = provider(in c, in v);
                 if (d is null || d.Lines is null) return null!;
                 return d.Ok ? new UiTooltipDecision(true, null, d.Lines.Select(l => l.Text).ToArray()) : UiTooltipDecision.Refuse(d.Reason ?? "refused");
-            });
+            }, instance);
         }
+        // a core without tooltip_values_flags (an older one) takes no such flag: the provider works and is given no entity
+        var flags = UiValuesNative.LinesInGameTooltip | (instance && UiValuesNative.TooltipFlagsT != null ? UiValuesNative.LinesServerEntity : 0);
         return Register(row, item, (reg, r) => t->TooltipLinesNative(UiValueBridge.OwnerOf(reg.Mod), item.Value,
-            UiValuesNative.LinesInGameTooltip, &OnLines, (void*)reg.Id, r), reg =>
+            flags, &OnLines, (void*)reg.Id, r), reg =>
         {
             reg.NativeLines = provider;
             reg.Place = place;
+            reg.Instance = instance;
         }, provider);
     }
 
-    internal static UiValueRegistration RegisterValues(ItemId item, UiTooltipValuesProvider provider)
+    internal static UiValueRegistration RegisterValues(ItemId item, UiTooltipValuesProvider provider, bool instance = false)
     {
         ArgumentNullException.ThrowIfNull(provider);
         var row = Ui.Tooltip.ValuesCapability;
         UiValueBridge.RequireCapability(row);
         var t = UiValuesNative.TooltipT;
         if (t == null) throw new KilnUnavailableException(row, "kiln.ui.values has no tooltip_values (an older Kiln core)");
-        return Register(row, item, (reg, r) => t->TooltipValues(UiValueBridge.OwnerOf(reg.Mod), item.Value, &OnScale,
-            (void*)reg.Id, r), reg => reg.Values = provider, provider);
+        // a core without tooltip_values_flags (an older one): the provider works through tooltip_values and is given no entity
+        var flagged = instance ? UiValuesNative.TooltipFlagsT : null;
+        return Register(row, item, (reg, r) => flagged != null
+            ? flagged->TooltipValuesFlags(UiValueBridge.OwnerOf(reg.Mod), item.Value, UiValuesNative.ValuesServerEntity, &OnScale, (void*)reg.Id, r)
+            : t->TooltipValues(UiValueBridge.OwnerOf(reg.Mod), item.Value, &OnScale, (void*)reg.Id, r), reg =>
+        {
+            reg.Values = provider;
+            reg.Instance = instance;
+        }, provider);
     }
 
     private delegate int Native(UiValueBridge.Reg reg, UiValuesNative.Registration* r);
@@ -269,6 +327,7 @@ internal static unsafe class UiTooltipNative
         if (!Regs.TryGetValue(id, out var reg) || reg.Mod is { Alive: false } || reg.NativeLines is null) return UiValuesNative.Ok;
         var ctx = new UiValueContext(UiValueKind.Detail, c->Session, c->Frame, c->ClientStep);
         var view = UiValueBridge.ViewOf(v);
+        if (!reg.Instance) view = UiValueBridge.WithoutServerEntity(in view);  // kiln#249: only AddInstance* providers are given it
         UiTooltipLines? d;
         var prevMod = ModContext.CurrentMod;
         if (reg.Mod is not null) ModContext.CurrentMod = reg.Mod;
@@ -345,6 +404,7 @@ internal static unsafe class UiTooltipNative
         if (!Regs.TryGetValue(id, out var reg) || reg.Mod is { Alive: false } || reg.Values is null) return UiValuesNative.Ok;
         var ctx = new UiValueContext(UiValueKind.Detail, c->Session, c->Frame, c->ClientStep);
         var view = UiValueBridge.ViewOf(v);
+        if (!reg.Instance) view = UiValueBridge.WithoutServerEntity(in view);  // kiln#249: only AddInstance* providers are given it
         UiTooltipScale? d;
         var prevMod = ModContext.CurrentMod;
         if (reg.Mod is not null) ModContext.CurrentMod = reg.Mod;

@@ -411,7 +411,8 @@ struct Provider {
     std::string mod;  // stable mod id at registration (quotas and text are charged to it)
     uint32_t list = 0;
     uint32_t item = 0;  // 0 = any nonempty item
-    uint32_t flags = 0;  // lines: KilnUiNativeLinesFlags (tooltip_lines_native)
+    uint32_t flags = 0;  // lines: KilnUiNativeLinesFlags (tooltip_lines_native); values: KilnUiNativeValuesFlags (tooltip_values_flags);
+                         // KUI_DETAIL: KilnUiNativeBarFlags (subscribe_flags); slots: the record size (subscribe_slots_v2)
     void* fn = nullptr;
     void* user = nullptr;
     KilnUiTextId label = 0; // permanent native chest caption, set before publication
@@ -435,6 +436,14 @@ uint64_t providers_revision(uint32_t list);  // changes even when a remove/add l
 size_t active(std::string_view mod);  // registrations the mod holds (tests)
 void owner_retired(KilnOwner owner);  // core owner-retiring notification: flags old dispatch snapshots dead
 bool provider_live(const Provider& p);
+// kiln#249: whether a registration of `list` with `flags` asks for a detail view's server entity (tooltip_lines_native
+// KUI_LINES_SERVER_ENTITY, tooltip_values_flags KUI_VALUES_SERVER_ENTITY, a KUI_DETAIL subscribe_flags KUI_BAR_SERVER_ENTITY),
+// whether `p` did, and whether any provider of the snapshot did. Every other provider of a detail view is given the view with
+// `withhold_server_entity`: the field and flag 2 clear.
+bool wants_server_entity(uint32_t list, uint32_t flags);
+bool provider_wants_server_entity(const Provider& p);
+bool any_wants_server_entity(const ProviderList& list);
+void withhold_server_entity(KilnUiItemView* v);
 
 // A fault of `p` (SEH, invalid edit, KILN_ERR_INTERNAL): the fifth in a row removes it.
 void fault(Provider& p, const char* what);
@@ -485,6 +494,14 @@ struct SlotsSnapshot {
     std::vector<KilnUiVisibleSlotV2> slots;
 };
 std::shared_ptr<const SlotsSnapshot> slots_latest();
+// kiln#249: a detail view carries its item's client entity but not its holder, so the proof #121 gives a slot (publish() in
+// ui_values_slots.cpp: the local player's and the open container's items are the server's entities) is looked up in the
+// last completed frame's slot table. For a KUI_DETAIL_COPY view with KUI_CLIENT_ENTITY (never a synthetic one), already
+// stamped with its session and screen (v->session, v->screen), sets server_entity = client_entity and KUI_SERVER_ENTITY
+// when every slot of that entity (and item, and page when the view has one) in a table of this session and of the last
+// completed frame is proven; leaves the view alone in every other case (no table, an older one, no screen, an entity
+// that frame did not draw, any slot of it unproven). UI thread.
+void prove_detail_server_entity(KilnUiItemView* v);
 
 // ---- kiln.ui.inventory (ui_values_inventory.cpp) ----
 // Registration of any list after the caller checked its arguments (ui_values.cpp's register_in).
