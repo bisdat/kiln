@@ -7,6 +7,7 @@
 //!   is ever sent, else 403;
 //! - `Authorization: Bearer <token>` must carry the endpoint file's token (compared in constant time), else 401;
 //! - only `/mcp`, else 404; at most 16 requests at once, else 503; bodies up to 1 MiB (rmcp), else 413.
+//!
 //! As `kiln mcp --http` (crates/kiln-cli/src/mcp/http.rs), whose Host check rmcp also does, without its CORS: that server
 //! is public and read-only, this one is the player's own launcher.
 
