@@ -1260,7 +1260,7 @@ fn walk_source(root: &Path, entries: &[String], style: PathStyle, out: &mut Vec<
             ));
         }
         if m.is_file() {
-            let lock = names.len() == 2 && style.same_name(&names[0], "nexus") && names[1].to_lowercase().ends_with(".lock");
+            let lock = df::is_subdir_lock(names, style);
             let cache = names.len() == 2 && style.same_name(&names[0], df::HASH_CACHE[0]) && style.same_name(&names[1], df::HASH_CACHE[1]);
             if !(lock || cache) {
                 out.push(Item { names: names.clone(), dir: false });
@@ -2488,7 +2488,7 @@ pub fn remove_old_copy(env: &DataEnv, progress: &mut dyn Progress) -> Result<Cle
     let recorded: BTreeSet<PathBuf> = record.files.iter().filter_map(|f| below(&from, &f.path)).collect();
     for e in journal.entries.iter().filter(|e| e.known) {
         let p = from.join(&e.name);
-        if is(&e.name, "nexus") && no_link_on_the_way(&from, &p) {
+        if (is(&e.name, "nexus") || is(&e.name, "updates")) && no_link_on_the_way(&from, &p) {
             for l in std::fs::read_dir(&p).into_iter().flatten().flatten() {
                 if l.file_name().to_string_lossy().to_lowercase().ends_with(".lock") && file(&l.path()) {
                     remove(&l.path(), &mut c);
@@ -3006,7 +3006,7 @@ impl Recovery<'_> {
     /// old folder's file (a file the interrupted copy cut off; never a server record, which is written whole).
     fn plan(&self, names: &[String], t: &Path, tm: &std::fs::Metadata, src_dir: bool) -> ProofPlan {
         let stays = |why: &str| ProofPlan::Stays(why.into());
-        let never = (names.len() == 2 && self.style.same_name(&names[0], "nexus") && names[1].to_lowercase().ends_with(".lock"))
+        let never = df::is_subdir_lock(names, self.style)
             || (names.len() == 2 && self.style.same_name(&names[0], df::HASH_CACHE[0]) && self.style.same_name(&names[1], df::HASH_CACHE[1]));
         if never {
             return stays(partial_reason::NEVER_COPIED);

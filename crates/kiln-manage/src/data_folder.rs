@@ -40,7 +40,7 @@ pub const LOCK: &str = "data-folder.lock";
 /// The top-level entries a launcher data folder has (contracts.md section 3, and the launcher's and the `kiln` CLI's
 /// own folders), with whether each is a folder. Lock files (with the save backups' lock folder, [`SAVE_LOCKS`]) and the
 /// files of the default root ([`POINTER`], [`JOURNAL`]) are not in it: they are not data.
-pub const KNOWN_ENTRIES: [(&str, bool); 19] = [
+pub const KNOWN_ENTRIES: [(&str, bool); 20] = [
     ("settings.json", false),
     ("library", true),
     ("profiles", true),
@@ -50,6 +50,7 @@ pub const KNOWN_ENTRIES: [(&str, bool); 19] = [
     ("backups", true),
     ("logs", true),
     ("update.json", false),
+    ("updates", true),
     ("servers", true),
     ("modpacks", true),
     ("nexus", true),
@@ -749,6 +750,11 @@ fn is_lock_name(name: &str) -> bool {
     name.to_lowercase().ends_with(".lock")
 }
 
+/// Lock files inside Kiln's own subfolders (`nexus/*.lock`, `updates/*.lock`): never copied as data.
+pub(crate) fn is_subdir_lock(names: &[String], style: PathStyle) -> bool {
+    names.len() == 2 && (style.same_name(&names[0], "nexus") || style.same_name(&names[0], "updates")) && is_lock_name(&names[1])
+}
+
 /// The lock files at the top of a data folder: `quick.lock`, `library-usage.lock` and [`LOCK`], by exact name. Any other `*.lock`
 /// there is an entry the launcher does not know (copied, kept). Inside `nexus/` every `*.lock` is a lock file, and so is
 /// every file of the save backups' lock folder ([`is_lock_folder`]).
@@ -957,8 +963,8 @@ fn walk(path: &Path, names: &mut Vec<String>, style: PathStyle, w: &mut Walk) ->
         }
     };
     if m.is_file() {
-        // nexus/*.lock: the catalog's state locks and instance.lock
-        if names.len() == 2 && style.same_name(&names[0], "nexus") && is_lock_name(&names[1]) {
+        // nexus/*.lock and updates/*.lock: state and instance locks
+        if is_subdir_lock(names, style) {
             w.locks.push(rel);
             return Ok((0, 0));
         }

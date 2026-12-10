@@ -208,3 +208,135 @@ fn the_coordinator_reads_each_mods_source_from_its_library_folder() {
     assert_eq!(file.sources.len(), 3);
     assert_eq!(file.source(ModKind::Kiln, "twice").unwrap().identity.destination, "example-org/twice");
 }
+
+#[test]
+fn launcher_update_policy_bump_preserves_manual_and_manifest_github_sources() {
+    use kiln_manage::manifest::{UpdateChannel, UpdatesSpec};
+    use kiln_manage::net::fake::{FakeTransport, Reply};
+    use kiln_manage::net::Method;
+    use kiln_manage::updates::github::{self, GithubProvider};
+    use kiln_manage::updates::UnknownReason;
+
+    let t = tmp("policy-upgrade");
+    let dirs = DataDirs::at(t.0.join("data"));
+    let now = 1_800_000_000;
+
+    // 1. A packaged .kiln mod with a manifest GitHub source.
+    let pkg_v1 = t.0.join("ledger-0.8.4.kiln");
+    zip_of(&pkg_v1, &[
+        ("kiln.mod.json", &kiln_manifest("flamebound-ledger", "0.8.4", r#", "updates": {"provider": "github", "repository": "frostdev-ops/kiln-ledger"}"#)),
+        ("Ledger.dll", "v1"),
+    ]);
+    // 2. A folder Kiln mod with no manifest updates (will get a manual GitHub source).
+    let manual_dir = t.0.join("src/custom-tweaks");
+    std::fs::create_dir_all(&manual_dir).unwrap();
+    std::fs::write(manual_dir.join("kiln.mod.json"), kiln_manifest("custom-tweaks", "1.0.0", "")).unwrap();
+    // 3. A manifest GitHub mod overridden by a manual GitHub fork.
+    let override_dir = t.0.join("src/forked-mod");
+    std::fs::create_dir_all(&override_dir).unwrap();
+    std::fs::write(override_dir.join("kiln.mod.json"), kiln_manifest("forked-mod", "1.0.0", r#", "updates": {"provider": "github", "repository": "upstream/forked-mod"}"#)).unwrap();
+
+    let report = library::import(&dirs, &[pkg_v1.clone(), manual_dir, override_dir], &mut NoProgress).unwrap();
+    assert_eq!(report.imported.len(), 3);
+
+    let manual_spec = UpdatesSpec::Github {
+        repository: "Player-Org/Custom-Tweaks".into(),
+        tag_pattern: "rel-{version}".into(),
+        asset: Some("custom-tweaks-{version}.zip".into()),
+        channel: UpdateChannel::Prerelease,
+    };
+    let fork_spec = UpdatesSpec::Github {
+        repository: "Player-Org/Forked-Mod".into(),
+        tag_pattern: "v{version}".into(),
+        asset: None,
+        channel: UpdateChannel::Stable,
+    };
+    receipt::set_manual_source(&dirs, ModKind::Kiln, "custom-tweaks", &manual_spec, false, now).unwrap();
+    receipt::set_manual_source(&dirs, ModKind::Kiln, "forked-mod", &fork_spec, true, now).unwrap();
+    // Accept the manifest source as pre-32.34 did.
+    receipt::update(&dirs, |f| {
+        f.accept(
+            ModKind::Kiln,
+            "flamebound-ledger",
+            &UpdatesSpec::Github { repository: "frostdev-ops/kiln-ledger".into(), tag_pattern: "v{version}".into(), asset: None, channel: UpdateChannel::Stable },
+            SourceOrigin::Manifest,
+            now,
+        );
+        (true, ())
+    }).unwrap();
+
+    // Simulate pre-32.34 on-disk files with policyVersion: 2 in both receipts.json and cache.json.
+    let mut receipts_json: serde_json::Value = serde_json::from_slice(&std::fs::read(receipt::path_of(&dirs)).unwrap()).unwrap();
+    receipts_json["policyVersion"] = serde_json::json!(2);
+    for rec in receipts_json["receipts"].as_array_mut().unwrap() {
+        rec["policyVersion"] = serde_json::json!(2);
+    }
+    std::fs::write(receipt::path_of(&dirs), serde_json::to_vec_pretty(&receipts_json).unwrap()).unwrap();
+    let old_cache = serde_json::json!({
+        "format": 1,
+        "entries": {
+            "github|player-org/custom-tweaks|rel-{version}|custom-tweaks-{version}.zip|custom-tweaks|prerelease|p2": {
+                "provider": "github", "destination": "player-org/custom-tweaks",
+                "tagPattern": "rel-{version}", "asset": "custom-tweaks-{version}.zip",
+                "modId": "custom-tweaks", "channel": "prerelease", "policyVersion": 2,
+                "lastSuccess": now - 60, "lastAttempt": now - 60, "etag": null, "lastModified": null,
+                "responseDigest": null, "selectionCoverage": "complete", "nextAllowedAt": null,
+                "status": "ok", "reason": null, "failures": 0,
+                "receipt": {"version": "1.0.0", "hash": "kdh1:old", "artifactSha256": null, "releaseId": null},
+                "selection": null
+            }
+        },
+        "limits": {}
+    });
+    std::fs::write(kiln_manage::updates::cache::path_of(&dirs), serde_json::to_vec_pretty(&old_cache).unwrap()).unwrap();
+
+    // Startup offline check after upgrading launcher to current POLICY_VERSION (3):
+    // cache entries from policyVersion 2 are dropped (state = unknown/not_checked),
+    // but EVERY manual and manifest GitHub source + pageUrl MUST remain intact.
+    let fake = FakeTransport::new();
+    let gh = GithubProvider::new(&dirs, &fake, &github::user_agent());
+    let offline = CheckOptions { offline: true, refresh: false, automatic: false, now: now + 300, api_version: "0.2.54".into() };
+    let r = coordinator::check(&dirs, &[&gh], &offline, &mut NoProgress).unwrap();
+    let of = |r: &coordinator::CheckReport, id: &str| r.mods.iter().find(|m| m.library_ref.id == id).unwrap().clone();
+
+    let s_ledger = of(&r, "flamebound-ledger");
+    assert_eq!((s_ledger.state, s_ledger.reason), (UpdateState::Unknown, Some(UnknownReason::NotChecked)));
+    let src_ledger = s_ledger.source.as_ref().expect("manifest GitHub source kept after upgrade");
+    assert_eq!((src_ledger.provider, src_ledger.destination.as_str(), src_ledger.origin), (Provider::Github, "frostdev-ops/kiln-ledger", SourceOrigin::Manifest));
+    assert_eq!(s_ledger.page_url.as_deref(), Some("https://github.com/frostdev-ops/kiln-ledger/releases"));
+
+    let s_manual = of(&r, "custom-tweaks");
+    assert_eq!((s_manual.state, s_manual.reason), (UpdateState::Unknown, Some(UnknownReason::NotChecked)));
+    let src_manual = s_manual.source.as_ref().expect("manual GitHub source kept after upgrade");
+    assert_eq!((src_manual.provider, src_manual.destination.as_str(), src_manual.origin), (Provider::Github, "Player-Org/Custom-Tweaks", SourceOrigin::Manual));
+    assert_eq!(src_manual.spec.as_ref(), Some(&manual_spec));
+    assert_eq!(s_manual.page_url.as_deref(), Some("https://github.com/Player-Org/Custom-Tweaks/releases"));
+
+    let s_fork = of(&r, "forked-mod");
+    let src_fork = s_fork.source.as_ref().expect("manual override kept over manifest after upgrade");
+    assert_eq!((src_fork.destination.as_str(), src_fork.origin), ("Player-Org/Forked-Mod", SourceOrigin::Manual));
+    assert_eq!(s_fork.page_url.as_deref(), Some("https://github.com/Player-Org/Forked-Mod/releases"));
+
+    // Updating the .kiln mod to v0.8.5 and re-checking still preserves all manual and manifest sources.
+    let pkg_v2 = t.0.join("ledger-0.8.5.kiln");
+    zip_of(&pkg_v2, &[
+        ("kiln.mod.json", &kiln_manifest("flamebound-ledger", "0.8.5", r#", "updates": {"provider": "github", "repository": "frostdev-ops/kiln-ledger"}"#)),
+        ("Ledger.dll", "v2"),
+    ]);
+    library::import(&dirs, std::slice::from_ref(&pkg_v2), &mut NoProgress).unwrap();
+    let v2_sha = kiln_manage::hash::sha256_file(&pkg_v2).unwrap().0;
+    fake.reply(Method::Get, "https://api.github.com/repos/frostdev-ops/kiln-ledger/releases?per_page=100&page=1",
+        Reply::json(200, &serde_json::json!([{"id": 10, "tag_name": "v0.8.5", "draft": false, "prerelease": false,
+            "assets": [{"id": 100, "name": "ledger-0.8.5.kiln", "size": 100, "digest": format!("sha256:{v2_sha}")}]}]).to_string()));
+    fake.reply(Method::Get, "https://api.github.com/repos/Player-Org/Custom-Tweaks/releases?per_page=100&page=1",
+        Reply::json(200, &serde_json::json!([{"id": 20, "tag_name": "rel-1.1.0", "draft": false, "prerelease": true,
+            "assets": [{"id": 200, "name": "custom-tweaks-1.1.0.zip", "size": 100}]}]).to_string()));
+    fake.reply(Method::Get, "https://api.github.com/repos/Player-Org/Forked-Mod/releases?per_page=100&page=1",
+        Reply::json(200, &serde_json::json!([{"id": 30, "tag_name": "v1.2.0", "draft": false, "prerelease": false, "assets": []}]).to_string()));
+
+    let online = CheckOptions { offline: false, refresh: false, automatic: false, now: now + 600, api_version: "0.2.54".into() };
+    let r = coordinator::check(&dirs, &[&gh], &online, &mut NoProgress).unwrap();
+    assert_eq!(of(&r, "flamebound-ledger").state, UpdateState::Current);
+    assert_eq!((of(&r, "custom-tweaks").state, of(&r, "custom-tweaks").candidate_version.as_deref()), (UpdateState::Available, Some("1.1.0")));
+    assert_eq!((of(&r, "forked-mod").state, of(&r, "forked-mod").candidate_version.as_deref()), (UpdateState::Available, Some("1.2.0")));
+}
