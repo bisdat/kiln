@@ -196,13 +196,12 @@ KilnResult KILN_CALL tint_unsubscribe(KilnHandle h) {
     try {
         const KilnResult rc = remove(h);
         if (rc == KILN_OK) {
-            gf::Subscription drop;
-            {
-                std::lock_guard lk(tints_sub_mu());
-                auto& subs = tints_gf_subs();
-                if (subs.gf_ready && !any(kListTints)) drop = std::move(subs.slot_appearance);
-            }
-            drop.reset();
+            // The old link goes inside the lock: a tint_subscribe that sees it gone must not add its new link while this
+            // one still runs (both would tint one SlotAppearance call, so every rule ran twice). gf's unsubscribe never
+            // blocks (EBR), and tints_sub_mu -> gf's own lock is already tint_subscribe's order.
+            std::lock_guard lk(tints_sub_mu());
+            auto& subs = tints_gf_subs();
+            if (subs.gf_ready && !any(kListTints)) subs.slot_appearance.reset();
         }
         return rc;
     } catch (...) {
@@ -214,14 +213,12 @@ const KilnUiTintsApi g_tints_api = {{sizeof(KilnUiTintsApi), KILN_UI_TINTS_VERSI
 const KilnUiTintsApi* tints_table() { return &g_tints_api; }
 
 void tints_reset_for_tests() {
-    gf::Subscription drop;
     {
         std::lock_guard lk(tints_sub_mu());
         auto& subs = tints_gf_subs();
-        drop = std::move(subs.slot_appearance);
+        subs.slot_appearance.reset();  // inside the lock, as tint_unsubscribe
         subs.gf_ready = false;
     }
-    drop.reset();
     g_tint = {};
     g_tint_next = nullptr;
     t_tint = false;

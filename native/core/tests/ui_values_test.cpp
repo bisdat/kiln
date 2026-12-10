@@ -3339,6 +3339,348 @@ void perf_regression_tests() {
               "perf tints: empty provider list fast-exits with 0 SEH reads");
     }
 }
+
+// ---- 1B review, tests to add 1-3: each coalesced read falls back to the reads it replaced, with the same result ----
+// A read refused at exactly a block's length (every other read served) is a fault inside the block. The lengths are
+// the service's own (read after prepare), and they are checked to be apart from every single read they replaced.
+namespace fallback {
+size_t g_lens[6] = {};
+size_t g_len_count = 0;
+uintptr_t g_lo = 0, g_hi = 0;  // the refused block's source lies in [lo, hi) (hi 0: anywhere)
+uint32_t g_refused = 0;
+uintptr_t g_far = 0;  // a byte whose reads are counted
+uint32_t g_far_reads = 0;
+// damagenumbers: the stack block's source, and draw_params' single read refused too
+size_t g_rbp_len = 0;
+uintptr_t g_rbp_src = 0;
+int64_t g_dp_rel = 0;
+bool g_fault_dp = false;
+uint32_t g_dp_refused = 0;
+decltype(env().read) g_prev = nullptr;
+
+bool refusing_read(void* dst, uintptr_t src, size_t n) {
+    if (g_far && g_far >= src && g_far < src + n) ++g_far_reads;
+    if (g_rbp_len && n == g_rbp_len) g_rbp_src = src;
+    for (size_t i = 0; i < g_len_count; ++i) {
+        if (g_lens[i] == n && (g_hi == 0 || (src >= g_lo && src < g_hi))) {
+            ++g_refused;
+            return false;
+        }
+    }
+    if (g_fault_dp && g_rbp_src && n == sizeof(uint32_t) && src == g_rbp_src + static_cast<uintptr_t>(g_dp_rel)) {
+        ++g_dp_refused;
+        return false;
+    }
+    return g_prev(dst, src, n);
+}
+void arm(std::initializer_list<size_t> lens, uintptr_t lo = 0, uintptr_t hi = 0) {
+    g_len_count = 0;
+    for (size_t l : lens) g_lens[g_len_count++] = l;
+    g_lo = lo;
+    g_hi = hi;
+    g_refused = g_far_reads = g_dp_refused = 0;
+    g_rbp_src = 0;
+    g_prev = env().read;
+    env().read = &refusing_read;
+}
+void disarm() {
+    env().read = g_prev;
+    g_len_count = 0;
+    g_far = 0;
+    g_rbp_len = 0;
+    g_fault_dp = false;
+}
+}  // namespace fallback
+
+bool same_bar(const KilnUiEnemyBarSnapshot& a, const KilnUiEnemyBarSnapshot& b) {
+    return a.size == b.size && a.snapshot_flags == b.snapshot_flags && a.entity == b.entity && a.kind == b.kind &&
+           a.health == b.health && a.max_health == b.max_health && a.level == b.level && a.screen_x == b.screen_x &&
+           a.screen_y == b.screen_y && a.canvas_x == b.canvas_x && a.canvas_y == b.canvas_y && a.alpha == b.alpha &&
+           a.scale == b.scale;
+}
+bool same_dn_event(const KilnUiDamageNumberEvent& a, const KilnUiDamageNumberEvent& b) {
+    return a.size == b.size && a.event_flags == b.event_flags && a.id == b.id && a.game_instance_id == b.game_instance_id &&
+           a.target == b.target && a.part == b.part && a.attacker == b.attacker && a.source == b.source &&
+           a.impact_id == b.impact_id && a.health_change == b.health_change && a.hit_flags == b.hit_flags &&
+           a.weapon_category == b.weapon_category && a.damage_types == b.damage_types && a.hit_reaction == b.hit_reaction &&
+           a.attack_category == b.attack_category && a.is_immune == b.is_immune &&
+           a.is_resource_change == b.is_resource_change && a.original_text_len == b.original_text_len &&
+           std::memcmp(a.original_text, b.original_text, a.original_text_len) == 0 &&
+           std::memcmp(&a.world_pos, &b.world_pos, sizeof a.world_pos) == 0;
+}
+bool same_dn_snapshot(const KilnUiDamageNumberSnapshot& a, const KilnUiDamageNumberSnapshot& b) {
+    return a.size == b.size && a.snapshot_flags == b.snapshot_flags && a.id == b.id &&
+           a.game_instance_id == b.game_instance_id && a.target == b.target && a.part == b.part &&
+           a.attacker == b.attacker && a.source == b.source && a.impact_id == b.impact_id &&
+           a.health_change == b.health_change && a.hit_flags == b.hit_flags && a.weapon_category == b.weapon_category &&
+           a.damage_types == b.damage_types && a.hit_reaction == b.hit_reaction && a.attack_category == b.attack_category &&
+           a.is_immune == b.is_immune && a.is_resource_change == b.is_resource_change && a.rgba == b.rgba &&
+           std::memcmp(&a.world_pos, &b.world_pos, sizeof a.world_pos) == 0 && a.screen_x == b.screen_x &&
+           a.screen_y == b.screen_y && a.canvas_x == b.canvas_x && a.canvas_y == b.canvas_y &&
+           a.age_seconds == b.age_seconds && a.duration_seconds == b.duration_seconds && a.alpha == b.alpha &&
+           a.scale == b.scale && a.text_len == b.text_len && std::memcmp(a.text, b.text, a.text_len) == 0;
+}
+bool same_drawn(const dntest::FrameRunResult& a, const dntest::FrameRunResult& b) {
+    bool labels = true;
+    for (int s = 0; s < 5; ++s)
+        labels = labels && a.labels[s].drawn == b.labels[s].drawn && a.labels[s].text == b.labels[s].text &&
+                 a.labels[s].obj_color == b.labels[s].obj_color && a.labels[s].obj_color2 == b.labels[s].obj_color2 &&
+                 a.labels[s].obj_flags == b.labels[s].obj_flags && a.labels[s].obj_bits == b.labels[s].obj_bits;
+    return labels && a.drew == b.drew && a.text_drawn == b.text_drawn && a.obj_color == b.obj_color &&
+           a.obj_color_scale == b.obj_color_scale && a.obj_color2 == b.obj_color2 &&
+           a.obj_color2_scale == b.obj_color2_scale && a.obj_flags == b.obj_flags && a.obj_flags2 == b.obj_flags2 &&
+           a.obj_bits == b.obj_bits && a.anim_alpha_after == b.anim_alpha_after && a.imm_alpha_after == b.imm_alpha_after;
+}
+bool same_slot(const KilnUiVisibleSlotV2& a, const KilnUiVisibleSlotV2& b) {
+    return a.available == b.available && std::memcmp(&a.outer_ui, &b.outer_ui, sizeof a.outer_ui) == 0 &&
+           std::memcmp(&a.inner_ui, &b.inner_ui, sizeof a.inner_ui) == 0 &&
+           std::memcmp(a.native_state, b.native_state, sizeof a.native_state) == 0 &&
+           a.inventory_page == b.inventory_page && a.slot_index == b.slot_index && a.item == b.item &&
+           a.count == b.count && a.holder == b.holder && a.holder_flags == b.holder_flags &&
+           a.page_ordinal == b.page_ordinal;
+}
+
+// The game's ItemSlot result buffer at a fixed address (game_frame's own is on its stack), so a test can refuse exactly
+// the result block's read.
+uint8_t g_slot_result[0x20];
+void game_frame_fixed_out(void*, void*) {
+    for (FakeSlotDesc* d : g_frame_script) g_slot_hook(g_slot_result, d, nullptr, nullptr);
+}
+void KILN_CALL v1_slots_into(const KilnUiSlotsFrame*, const KilnUiVisibleSlot* records, uint32_t count, void* user) {
+    auto* out = static_cast<std::vector<ReleasedVisibleSlot013>*>(user);
+    out->resize(count);
+    std::memcpy(out->data(), records, count * sizeof(ReleasedVisibleSlot013));
+}
+
+void perf_fallback_tests() {
+    // ---- 1. EnemyBars ----
+    {
+        fake::reset();
+        enemybars_reset_for_tests();
+        ebtest::install_sigdb();
+        ebtest::g_open_features.insert("ui.enemy_bars");
+        env().feature_open = [](const char* n) { return n && ebtest::g_open_features.count(n) != 0; };
+        const auto* T_eb = enemybars_table();
+        KilnUiEnemyBarsStatus st{};
+        st.size = sizeof(st);
+        CHECK(T_eb->prepare(&st) == KILN_OK && st.ready == 1, "fallback enemybars: prepared");
+        static ebtest::RawFrameFn s_frame = nullptr;
+        static ebtest::RawDoCachedFn s_widgets = nullptr;
+        s_frame = ebtest::installed_frame_hook();
+        s_widgets = ebtest::installed_widgets_hook();
+        static ebtest::FakeWidgetBlock w;
+        // a clamped bar with its own fade and scale, so every field the block carries is in the snapshot
+        ebtest::setup_widget(w, 702, KILN_UI_ENEMYBAR_KIND_HOSTILE, 55, 120, 22, 0, 400.0f, 250.0f, true, 0.9f, 1.25f);
+        ebtest::g_frame_widgets = {&w};
+        ebtest::g_game_hostile_hide = 0;
+        auto frame = [T_eb](KilnUiEnemyBarSnapshot* out, uint32_t* count) {
+            s_frame(reinterpret_cast<void*>(ebtest::g_ui_sys + 0x10), nullptr);
+            s_widgets(nullptr);
+            uint64_t frame_num = 0;
+            *count = 0;
+            return T_eb->copy_live(out, 4, count, &frame_num) == KILN_OK;
+        };
+        const auto& span = kiln::uivalues::eb_impl::g_entry_span;
+        KilnUiEnemyBarSnapshot a[4]{}, b[4]{};
+        uint32_t na = 0, nb = 0;
+        const bool ok_a = frame(a, &na);
+        CHECK(ok_a && na == 1 && span.ok && span.len > sizeof(int64_t),
+              "fallback enemybars: the block path draws the bar (and the span is longer than any field)");
+        fallback::arm({span.len}, w.entry(), w.entry() + sizeof w.mem);
+        const bool ok_b = frame(b, &nb);
+        fallback::disarm();
+        CHECK(ok_b && fallback::g_refused == 1 && nb == 1 && same_bar(a[0], b[0]),
+              "fallback enemybars: the entry block refused, the single reads give the same bar field by field");
+
+        // entity 0 with the block's far end unmapped: the fallback reads the entity first and stops there (no bar; the
+        // far end touched only by the refused block), as before the block.
+        ebtest::setup_widget(w, 0, KILN_UI_ENEMYBAR_KIND_HOSTILE, 55, 120, 22, 0, 400.0f, 250.0f, true, 0.9f, 1.25f);
+        const uintptr_t far_end = w.entry() + span.start + span.len - 1;
+        fake::unreadable.insert(far_end);
+        fallback::g_far = far_end;
+        fallback::arm({});
+        const bool ok_c = frame(b, &nb);
+        const uint32_t far_reads = fallback::g_far_reads;
+        fallback::disarm();
+        fake::unreadable.erase(far_end);
+        CHECK(ok_c && nb == 0 && far_reads == 1,
+              "fallback enemybars: entity 0 behind an unmapped far end: no bar, only the block touched it");
+        enemybars_reset_for_tests();
+    }
+
+    // ---- 2. DamageNumbers: hit+id, the stack, the UI system, the instance and the text object blocks ----
+    {
+        struct Capture {
+            int calls = 0;
+            KilnUiDamageNumberEvent ev{};
+        };
+        static Capture cap;
+        struct Out {
+            bool ok = false;
+            KilnUiDamageNumberEvent ev{};
+            KilnUiDamageNumberSnapshot snap{};
+            uint32_t snaps = 0;
+            dntest::FrameRunResult drawn{};
+            uint32_t refused = 0, dp_refused = 0;
+        };
+        // mode 0: every read served; 1: every block refused; 2: every block and draw_params' own read refused
+        auto run = [](int mode) {
+            Out o;
+            dntest::reset_dn();
+            dntest::install_sigdb();
+            const auto* T_dn = damagenumbers_table();
+            KilnUiDamageNumbersStatus st{};
+            st.size = sizeof st;
+            if (T_dn->prepare(&st) != KILN_OK || st.ready != 1) return o;
+            cap = Capture{};
+            KilnHandle h = 0;
+            T_dn->subscribe(
+                fake::owner("mod:dn-fallback"), 0,
+                [](const KilnUiDamageNumberEvent* ev, KilnUiDamageNumberEdit* ed, void* u) {
+                    auto* c = static_cast<Capture*>(u);
+                    ++c->calls;
+                    c->ev = *ev;
+                    ed->edit_flags |= KILN_UI_DMG_EDIT_COLOR;  // the text object's colour write (its block)
+                    ed->rgba = 0x10203080u;
+                },
+                &cap, &h);
+            dntest::DrawSpec hit{};
+            hit.game_instance_id = 4243;
+            hit.health_change = -250;
+            hit.draw_amount = 251;  // the game's display amount on the stack, apart from |health_change|
+            dntest::g_frame_draws = {hit};
+            dntest::set_now_ns(2000000000LL);
+            if (mode) {
+                namespace dn = kiln::uivalues::dn;
+                fallback::arm({dn::g_l.hit_size + sizeof(uint64_t), dn::g_rbp_span.len, dn::g_sys_span.len,
+                               dn::g_inst_span.len, dn::g_obj_span.len});
+                fallback::g_rbp_len = dn::g_rbp_span.len;
+                fallback::g_dp_rel = dn::g_l.draw_params - dn::g_rbp_span.start;
+                fallback::g_fault_dp = mode == 2;
+            }
+            dntest::run_one_frame();
+            if (mode) {
+                o.refused = fallback::g_refused;
+                o.dp_refused = fallback::g_dp_refused;
+                fallback::disarm();
+            }
+            o.ok = cap.calls == 1 && dntest::g_frame_results.size() == 1;
+            o.ev = cap.ev;
+            if (!dntest::g_frame_results.empty()) o.drawn = dntest::g_frame_results[0];
+            KilnUiDamageNumberSnapshot snaps[4]{};
+            uint64_t frame_num = 0;
+            T_dn->copy_live(snaps, 4, &o.snaps, &frame_num);
+            o.snap = snaps[0];
+            return o;
+        };
+        const Out n = run(0);
+        {
+            namespace dn = kiln::uivalues::dn;
+            const size_t lens[] = {dn::g_l.hit_size + sizeof(uint64_t), dn::g_rbp_span.len, dn::g_sys_span.len,
+                                   dn::g_inst_span.len, dn::g_obj_span.len};
+            bool apart = dn::g_rbp_span.ok && dn::g_sys_span.ok && dn::g_inst_span.ok && dn::g_obj_span.ok;
+            // the single reads they replaced: 1, 2, 4, 8 and 16 bytes, the 5 label stamps (40) and the hit alone
+            for (size_t l : lens)
+                apart = apart && l > 16 && l != sizeof(int64_t) * KILN_UI_DMG_LABEL_COUNT && l != dn::g_l.hit_size;
+            CHECK(n.ok && n.snaps == 1 && n.ev.amount == 251 && apart,
+                  "fallback damagenumbers: the block path's event (the stack's display amount), and every block length is apart from the single reads");
+        }
+        const Out b = run(1);
+        CHECK(b.ok && b.refused >= 3 && b.snaps == 1 && same_dn_event(n.ev, b.ev) && b.ev.amount == 251 &&
+                  same_dn_snapshot(n.snap, b.snap) && b.snap.amount == 251 && same_drawn(n.drawn, b.drawn),
+              "fallback damagenumbers: every block refused, the single reads give the same event, snapshot and drawing");
+        const Out d = run(2);
+        CHECK(d.ok && d.dp_refused == 1 && same_dn_event(n.ev, d.ev) && d.ev.amount == 250 && d.snap.amount == 250 &&
+                  same_dn_snapshot(n.snap, d.snap) && same_drawn(n.drawn, d.drawn),
+              "fallback damagenumbers: draw_params unreadable as well: the amount is |health_change|, the rest the same");
+        damagenumbers_reset_for_tests();
+    }
+
+    // ---- 3. Slots ----
+    {
+        prime_slots();
+        const KilnOwner o = fake::owner("mod:slots-fallback");
+        uint32_t req = 0;
+        KilnUiSlotsFrame fr{};
+        fr.size = sizeof(fr);
+        CHECK(T()->copy_slots(o, 0, 0, &fr, nullptr, 0, &req) == KILN_OK && arm_slots(), "fallback slots: installed");
+        for (const auto& r : fake::raws)
+            if (r.label == "ui.values/GameUiFrame") *r.original = reinterpret_cast<void*>(&game_frame_fixed_out);
+
+        // a. The ItemSlot result block refused, its two single reads served: the same rect and state bits per slot.
+        FakeSlot good, flat;
+        flat.outer[2] = 0.0f;  // no width: never an outer rect, still a native state
+        flat.state[0] = 7;
+        flat.state[15] = 9;
+        g_frame_script = {desc(&good, 0x5000, 0, 0xAA, 900), desc(&flat, 0x5001, 3, 0, 0)};
+        ui_frame(901);
+        const auto a = copy(o, 8);
+        fallback::arm({static_cast<size_t>(kiln::uivalues::g_sl.result_bytes)}, addr(g_slot_result), addr(g_slot_result) + 1);
+        ui_frame(902);
+        const uint32_t refused = fallback::g_refused;
+        fallback::disarm();
+        const auto b = copy(o, 8);
+        CHECK(a.rc == KILN_OK && a.frame.count == 2 && (a.slots[0].available & KUI_OUTER_RECT) &&
+                  !(a.slots[1].available & KUI_OUTER_RECT) && (a.slots[1].available & KUI_NATIVE_STATE) &&
+                  a.slots[1].native_state[0] == 7 && a.slots[1].native_state[15] == 9,
+              "fallback slots: the block path: a rect where there is one, the native state always");
+        CHECK(b.rc == KILN_OK && b.frame.count == 2 && refused == 2 && same_slot(a.slots[0], b.slots[0]) &&
+                  same_slot(a.slots[1], b.slots[1]),
+              "fallback slots: the result block refused, the rect and state reads give the same slots");
+
+        // b. A fault in the middle of read_holders' second 64-view chunk: no holder for any slot that frame (the first
+        //    chunk's pages are not kept), and the next frame has them again.
+        std::vector<FakePlay::V> many;
+        for (uint32_t i = 0; i < 150; ++i) many.push_back(FakePlay::V{0x7000 + (i / 10), static_cast<uint8_t>(i % 10), 0xAA, 1, 900 + i});
+        g_slots_play.set_models({{77, many}});
+        FakeSlot s0, s1;
+        g_frame_script = {desc(&s0, 0x7000, 0, 0xAA, 900), desc(&s1, 0x700E, 0, 0xAA, 1040)};
+        ui_frame(903);
+        const auto c = copy(o, 8);
+        const uintptr_t bad = addr(g_slots_play.views[0].data()) + 100 * 0x48 + 8;  // view 100: the second chunk
+        fake::unreadable.insert(bad);
+        ui_frame(904);
+        fake::unreadable.erase(bad);
+        const auto d = copy(o, 8);
+        ui_frame(905);
+        const auto e = copy(o, 8);
+        CHECK(c.rc == KILN_OK && c.slots[0].holder == 77 && c.slots[0].page_ordinal == 0 && c.slots[1].holder == 77 &&
+                  c.slots[1].page_ordinal == 14,
+              "fallback slots: holders and ordinals across three view chunks");
+        CHECK(d.rc == KILN_OK && d.frame.ok == 1 && d.frame.count == 2 && d.slots[0].holder == 0 &&
+                  d.slots[0].holder_flags == 0 && d.slots[1].holder == 0 && d.slots[1].holder_flags == 0,
+              "fallback slots: a fault inside the second chunk: no holder at all that frame (no partial map)");
+        CHECK(e.rc == KILN_OK && e.slots[0].holder == 77 && e.slots[1].page_ordinal == 14,
+              "fallback slots: the next frame's holders are back");
+
+        // c. A model with no views next to one with views: the second model's pages map to its own holder.
+        g_slots_play.set_models({{77, {}}, {99, {{0x6000, 0, 0xBB, 1, 0}, {0x6001, 0, 0, 0, 0}}}});
+        g_frame_script = {desc(&s0, 0x6001, 0, 0, 0)};
+        ui_frame(906);
+        const auto f = copy(o, 8);
+        CHECK(f.rc == KILN_OK && f.frame.count == 1 && f.slots[0].holder == 99 && f.slots[0].page_ordinal == 1,
+              "fallback slots: a model with no views leaves the next model's holders and ordinals right");
+
+        // d. Two released (0.2.13) providers in one frame: the legacy array is built once and both get it, right.
+        g_slots_play.set_models({{77, {{0x5000, 0, 0xAA, 1, 900}, {0x5001, 0, 0, 0, 0}}}, {99, {{0x6000, 0, 0xBB, 1, 0}}}});
+        g_frame_script = {desc(&s0, 0x5000, 0, 0xAA, 900), desc(&s1, 0x6000, 0, 0xBB, 950)};
+        static std::vector<ReleasedVisibleSlot013> seen_a, seen_b;
+        seen_a.clear();
+        seen_b.clear();
+        auto ra = reg_record(), rb = reg_record();
+        CHECK(T()->subscribe_slots(fake::owner("mod:v1-a"), &v1_slots_into, &seen_a, &ra) == KILN_OK && ra.ok &&
+                  T()->subscribe_slots(fake::owner("mod:v1-b"), &v1_slots_into, &seen_b, &rb) == KILN_OK && rb.ok,
+              "fallback slots: two released providers subscribed");
+        ui_frame(907);
+        CHECK(seen_a.size() == 2 && seen_b.size() == 2 &&
+                  std::memcmp(seen_a.data(), seen_b.data(), 2 * sizeof(ReleasedVisibleSlot013)) == 0 &&
+                  seen_a[0].item == 0xAA && seen_a[1].item == 0xBB && seen_a[0].size == 112 && seen_a[1].size == 112 &&
+                  seen_a[1].holder == 99,
+              "fallback slots: both released providers get the same, correct 112-byte records");
+        T()->unsubscribe(ra.handle);
+        T()->unsubscribe(rb.handle);
+    }
+}
 }  // namespace
 
 int main() {
@@ -3409,6 +3751,7 @@ int main() {
     slot_subscription_compat_tests();
     gate_noted_tests();
     perf_regression_tests();
+    perf_fallback_tests();
     std::printf(g_fail ? "%d FAILED\n" : "all passed\n", g_fail);
     return g_fail ? 1 : 0;
 }

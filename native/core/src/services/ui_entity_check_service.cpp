@@ -46,7 +46,11 @@ uintptr_t cached_gf_addr(const KilnGateFunctionsApi* api) noexcept {
     static std::atomic<const KilnGateFunctionsApi*> s_api{nullptr};
     static std::atomic<uintptr_t> s_addr{0};
     if (s_api.load(std::memory_order_acquire) == api) {
-        if (const uintptr_t addr = s_addr.load(std::memory_order_relaxed); addr != 0) return addr;
+        // A cached address holds only while the function is usable now: as address_of, 0 once its capability is off
+        // (state UNAVAILABLE), so the caller takes its raw path and gf::call is never refused. One lock-free state() read.
+        // (Wave 2 replaces this cache with gf::address().)
+        if (const uintptr_t addr = s_addr.load(std::memory_order_relaxed); addr != 0)
+            return gf::is_resolved(StableId, api) ? addr : 0;
     }
     const uintptr_t resolved = gf::address_of(StableId, api);
     if (resolved != 0) {

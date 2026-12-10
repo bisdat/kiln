@@ -21,6 +21,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include "game_functions/ui.g.h"
@@ -2275,6 +2276,152 @@ void test_tints_lazy_sub_and_noop_skip_gf() {
     gf::bind(nullptr);
 }
 
+// N2 (1B review): tint_unsubscribe dropped the last ui.slotAppearance link outside tints_sub_mu. A tint_subscribe on
+// another thread could then add its new link while the old one was still in: one SlotAppearance call ran both links,
+// so every rule ran twice. Here two threads add and remove rules (each removal may be the last) while a third draws
+// slots. No draw may run any one rule more than once (two rules may both be in), and at the end no rule means no link,
+// one rule one link.
+thread_local int t_tint_rule_calls[4] = {};  // per rule: its user pointer is its index
+void clear_tint_rule_calls() {
+    for (int& c : t_tint_rule_calls) c = 0;
+}
+int most_tint_rule_calls() {
+    int most = 0;
+    for (int c : t_tint_rule_calls) most = c > most ? c : most;
+    return most;
+}
+void test_tints_add_remove_threads_gf() {
+    using namespace kiln::uivalues;
+    auto fn_subs = [](const KilnGateFunctionsApi* api, uint32_t stable_id) -> uint32_t {
+        KilnGameFuncInfo info{};
+        info.size = sizeof(info);
+        return api->info(stable_id, &info) == KILN_OK ? info.subscriber_count : 999u;
+    };
+    constexpr uintptr_t kSlotApp = 0x140f01000ull;
+    static std::map<std::string, uintptr_t> s_syms = {{"ui/SlotAppearance", kSlotApp}};
+    static std::map<std::string, int64_t> s_csts = {
+        {"ui/view.stride", 0x48}, {"ui/view.inventoryPage", 0x00}, {"ui/view.slotIndex", 0x04},
+        {"ui/view.item", 0x08},   {"ui/view.count", 0x0c},         {"ui/view.pide", 0x10},
+        {"ui/view.durability", 0x18}, {"ui/view.durabilityMax", 0x1c}, {"ui/view.fuel", 0x20},
+        {"ui/view.fuelMax", 0x22}, {"ui/view.level", 0x24},        {"ui/view.rarity", 0x28},
+        {"ui/slot.tint", 0x48},   {"ui/slot.appearanceEnd", 0x8c},
+    };
+    HookInstallLog log;
+    log.symbols = s_syms;
+    log.features.insert("ui.slots.tint");
+    kiln::gate::GameFunctionsCore core(make_gf_env(&log));
+    const KilnGateFunctionsApi* api = core.table();
+    gf::bind(api);
+
+    reset_for_tests();
+    env() = Env{};
+    env().client_side = [] { return true; };
+    env().layout_supported = [] { return true; };
+    env().owner_alive = [](KilnOwner) { return true; };
+    env().owner_name = [](KilnOwner o) { return std::string("mod:") + std::to_string(o); };
+    env().row_available = [](const char* n) { return n && std::strcmp(n, "ui.slots.tint") == 0; };
+    env().symbol = [](const char* n, uintptr_t* out) {
+        auto it = s_syms.find(n);
+        if (it == s_syms.end()) return false;
+        *out = it->second;
+        return true;
+    };
+    env().constant = [](const char* n, int64_t* out) {
+        auto it = s_csts.find(n);
+        if (it == s_csts.end()) return false;
+        *out = it->second;
+        return true;
+    };
+    env().read = [](void* dst, uintptr_t src, size_t n) {
+        if (!src) return false;
+        std::memcpy(dst, reinterpret_cast<const void*>(src), n);
+        return true;
+    };
+    env().call_tint = [](KilnUiTintFn fn, const KilnUiItemView* v, uint32_t* rgba, void* u, KilnResult* rc) {
+        *rc = fn(v, rgba, u);
+        return true;
+    };
+    set_installer(kListTints, &install_tints);
+
+    const auto* T = tints_table();
+    auto counting = [](const KilnUiItemView*, uint32_t* rgba, void* u) -> KilnResult {
+        ++t_tint_rule_calls[reinterpret_cast<uintptr_t>(u) & 3u];
+        *rgba = 0x12345678u;
+        return KILN_OK;
+    };
+    auto rule = [](uintptr_t index) { return reinterpret_cast<void*>(index); };
+    // the first rule installs the link (and the one entry hook, which stays): capture it before the threads start
+    KilnUiRegistration first{};
+    first.size = sizeof first;
+    CHECK(T->subscribe(801, 0, +counting, rule(0), &first) == KILN_OK && first.ok, "tints threads: first rule subscribes");
+    const auto* entry = log.entry_for(kSlotApp);
+    CHECK(entry && entry->trampoline, "tints threads: entry hook installed");
+    const KilnTypedFn trampoline = entry ? entry->trampoline : nullptr;
+    void* const tramp_user = entry ? entry->user : nullptr;
+    CHECK(T->unsubscribe(first.handle) == KILN_OK && fn_subs(api, gf::ui::slotAppearance::kStableId) == 0,
+          "tints threads: the last rule's removal drops the link");
+
+    std::atomic<bool> churning{true};
+    std::atomic<int> doubles{0}, draws{0}, tinted{0};
+    std::thread drawer([&] {
+        uint8_t view[0x48]{};
+        const uint32_t item_id = 0xAA;
+        std::memcpy(view + 0x08, &item_id, 4);
+        uint8_t descriptor[0x90]{};
+        const uintptr_t view_addr = reinterpret_cast<uintptr_t>(view);
+        std::memcpy(descriptor, &view_addr, sizeof view_addr);
+        const uint32_t orig_abgr = 0xff112233u;
+        std::memcpy(descriptor + 0x48, &orig_abgr, 4);
+        while (churning.load(std::memory_order_acquire)) {
+            KilnCallFrame frame{};
+            frame.gpr[1] = reinterpret_cast<uintptr_t>(descriptor);
+            clear_tint_rule_calls();
+            if (trampoline) trampoline(&frame, tramp_user);
+            const int most = most_tint_rule_calls();
+            if (most > 1) doubles.fetch_add(1);
+            if (most == 1) tinted.fetch_add(1);
+            draws.fetch_add(1);
+        }
+    });
+    auto churn = [&](KilnOwner owner, uintptr_t index) {
+        for (int i = 0; i < 1500; ++i) {
+            KilnUiRegistration r{};
+            r.size = sizeof r;
+            if (T->subscribe(owner, 0, +counting, rule(index), &r) == KILN_OK && r.ok) T->unsubscribe(r.handle);
+        }
+    };
+    std::thread a([&] { churn(802, 1); });
+    std::thread b([&] { churn(803, 2); });
+    a.join();
+    b.join();
+    churning.store(false, std::memory_order_release);
+    drawer.join();
+    CHECK(draws.load() > 0 && doubles.load() == 0,
+          "tints threads: no SlotAppearance draw ran any rule twice while rules came and went (N2)");
+    CHECK(fn_subs(api, gf::ui::slotAppearance::kStableId) == 0, "tints threads: every rule gone, no link left");
+
+    KilnUiRegistration last{};
+    last.size = sizeof last;
+    CHECK(T->subscribe(804, 0, +counting, rule(3), &last) == KILN_OK && last.ok &&
+              fn_subs(api, gf::ui::slotAppearance::kStableId) == 1,
+          "tints threads: one rule afterwards, one link");
+    {
+        uint8_t view[0x48]{};
+        const uint32_t item_id = 0xAA;
+        std::memcpy(view + 0x08, &item_id, 4);
+        uint8_t descriptor[0x90]{};
+        const uintptr_t view_addr = reinterpret_cast<uintptr_t>(view);
+        std::memcpy(descriptor, &view_addr, sizeof view_addr);
+        KilnCallFrame frame{};
+        frame.gpr[1] = reinterpret_cast<uintptr_t>(descriptor);
+        clear_tint_rule_calls();
+        if (trampoline) trampoline(&frame, tramp_user);
+        CHECK(t_tint_rule_calls[3] == 1 && most_tint_rule_calls() == 1, "tints threads: and one draw runs the rule once");
+    }
+    reset_for_tests();
+    gf::bind(nullptr);
+}
+
 }  // namespace
 
 int main() {
@@ -2283,6 +2430,7 @@ int main() {
     test_preview_taps_and_isolation();
     test_enemybars_and_damagenumbers_gf();
     test_tints_lazy_sub_and_noop_skip_gf();
+    test_tints_add_remove_threads_gf();
     std::printf("game_functions_pilot_test: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

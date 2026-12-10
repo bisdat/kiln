@@ -116,7 +116,6 @@ void KILN_CALL world_event(const KilnWorldEvent* e, void*) {
     std::lock_guard lk(g_mu);
     g_core.world(e->session, e->event == KILN_WORLD_STARTED);
     sync_locked();
-    if (e->event == KILN_WORLD_STOPPING) kui::faces_depth::reset_pending();
 }
 
 // ---- the GPU side (present thread, g_gpu_mu; copy_depth on the game's render thread, g_ring_mu) ---------------------
@@ -997,7 +996,6 @@ void device_gone(VkDevice device) {
     });
     if (g_broken == device) g_broken = VK_NULL_HANDLE;
     g_has_retired.store(false, std::memory_order_relaxed);
-    if (gone) kui::faces_depth::reset_pending();
 }
 
 // ---- the game's render thread, inside its command executor (faces_depth.cpp) ----

@@ -210,6 +210,7 @@ struct DrawSpec {
     bool has_healthbar = false;
     uint8_t* target_ui = nullptr;  // if non-null, targetUiInfo buffer (>= 0x260 bytes)
     bool stamp_labels = true;      // simulates game setting & UiStateIsNew label stamp
+    uint32_t draw_amount = 0;      // the display amount the game keeps on the stack (draw_params); 0: |health_change|
 };
 
 struct DrawnLabelResult {
@@ -401,7 +402,8 @@ void KILN_CALL fake_game_do_all(void*) {
         std::memcpy(rbp - 0x38, &d.anim_x, 4);
         std::memcpy(rbp - 0x34, &d.anim_y, 4);
         *(rbp - 0x30) = d.is_immune ? 1 : 0;
-        const uint32_t abs_amt = static_cast<uint32_t>(d.health_change < 0 ? -d.health_change : d.health_change);
+        const uint32_t abs_amt = d.draw_amount ? d.draw_amount
+                                               : static_cast<uint32_t>(d.health_change < 0 ? -d.health_change : d.health_change);
         std::memcpy(rbp - 0x70, &abs_amt, 4);
 
         KilnRegisters regs{};
