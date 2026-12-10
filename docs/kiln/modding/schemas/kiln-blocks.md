@@ -610,7 +610,7 @@ Something that holds items. Starts from the game's small chest; visual.like name
 | `tweakPlaced` | [tweak](#tweak) |  | The same, set on the template it places (templates section paths). |
 | `visual` | [visualRef](#visualref) |  | Its look: like (a game item that places something: model, collision and how it places), or model (item:<name>, or the GUID of a model your assets/assets.json serves). |
 | `was` | [name](#name) |  |  |
-| `windowTitle` | string |  | Default title shown at the top of the chest's screen when opened, in place of "Storage Chest" (at most 48 characters and 64 UTF-8 bytes, no control characters other than tab). Omitted: defaults from name. Empty string (""): leave unnamed so the game shows "Storage Chest". Applied on the server to unnamed placed containers only; player renames and Items.SetContainerName are never overwritten. max length 48 |
+| `windowTitle` | string |  | Opt-in title for the chest's screen, given as the container's name in place of "Storage Chest" (at most 48 characters and 64 UTF-8 bytes, no control characters other than tab); the block's own name is fine. Omitted or empty: no title, nothing renamed. Given on the server once per placed container (template and spot, kept in the world's data) and only to one without a name: player renames, Items.SetContainerName and a cleared name are never overwritten. max length 48 |
 
 ## cosmetic
 

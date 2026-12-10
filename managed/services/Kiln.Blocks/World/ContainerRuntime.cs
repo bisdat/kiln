@@ -21,7 +21,7 @@ public sealed class FilledContainers : IJsonOnSerializing
     /// <summary>A roll in progress. Completed stacks are recorded with the inventory in each world save, so a restart gives only the remaining stacks.</summary>
     [JsonInclude] public Dictionary<string, FillProgress> Pending { get; set; } = new();
 
-    // "template/x/y/z" -> the step counter's time: containers Kiln gave their block's default window title (ContainerBlock.WindowTitle),
+    // "template/x/y/z" -> the step counter's time: containers Kiln gave their block's window title (ContainerBlock.WindowTitle, opt-in),
     // or found already named. Never titled again, so a name a player or a mod clears later stays cleared (ContainerRuntime.StepTitles).
     [JsonInclude] internal Dictionary<string, long> Titled { get; set; } = new();
 
@@ -120,7 +120,7 @@ internal static class ContainerRuntime
         }
     }
 
-    /// <summary>A container block with a default open-window title: unnamed placed containers of this template receive the title once; existing player or mod names are never overwritten.</summary>
+    /// <summary>A container block that opted into a window title (ContainerBlock.WindowTitle): unnamed placed containers of this template receive the title once; existing player or mod names are never overwritten. A block without one registers nothing, so it costs no search.</summary>
     internal static void RegisterTitle(ModBlocks mod, Guid template, string block, string title)
     {
         lock (Gate)

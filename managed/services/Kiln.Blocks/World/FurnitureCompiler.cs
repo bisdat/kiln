@@ -65,16 +65,12 @@ internal static partial class Compiler
                     kind["slots"] = slots;
                 }
                 ApplyContainerStock(p, low, ctx, c, kind);
-                var windowTitle = ResolveWindowTitle(ctx, c.WindowTitle, c.Name);
-                if (windowTitle != null)
+                // Opt-in: only a block that sets a title has one (and only those cost a search, ContainerRuntime.StepTitles).
+                if (ResolveWindowTitle(ctx, c.WindowTitle) is { } windowTitle)
                 {
                     kind["windowTitle"] = windowTitle;
                     var (template, block, mod2) = (p.Guid, ctx.Block, ctx.Mod);
                     low.AfterCommit(() => ContainerRuntime.RegisterTitle(mod2, template, block, windowTitle));
-                }
-                else if (c.WindowTitle != null)
-                {
-                    kind["windowTitle"] = "";
                 }
                 if (c.DefaultLoot is { } defaultLoot)
                 {
@@ -146,50 +142,27 @@ internal static partial class Compiler
     }
 
     // Matches kiln.items rename_logic.h check_text: at most 48 Unicode code points, 64 UTF-8 bytes, no lone surrogates,
-    // and no ASCII control character other than TAB (0x09) or DEL (0x7F).
-    internal static string? ResolveWindowTitle(BlockContext ctx, string? windowTitle, string blockName)
+    // and no ASCII control character other than TAB (0x09) or DEL (0x7F). Null or "": no title.
+    internal static string? ResolveWindowTitle(BlockContext ctx, string? windowTitle)
     {
-        if (windowTitle != null)
+        if (string.IsNullOrEmpty(windowTitle)) return null;
+        int chars = 0, bytes = 0;
+        for (var i = 0; i < windowTitle.Length;)
         {
-            if (windowTitle.Length == 0) return null;
-            int chars = 0, bytes = 0;
-            for (var i = 0; i < windowTitle.Length;)
-            {
-                if (Rune.DecodeFromUtf16(windowTitle.AsSpan(i), out var rune, out var consumed) != System.Buffers.OperationStatus.Done)
-                    throw new BlockError(ctx.Block, "windowTitle", "the title is not valid text (a lone UTF-16 surrogate)");
-                var cp = rune.Value;
-                if ((cp < 0x20 && cp != 0x09) || cp == 0x7F)
-                    throw new BlockError(ctx.Block, "windowTitle", $"the title holds a control character (U+{cp:X4}); the game's Rename field drops it");
-                chars++;
-                bytes += rune.Utf8SequenceLength;
-                if (chars > Items.ContainerNameMaxChars)
-                    throw new BlockError(ctx.Block, "windowTitle", $"the title is longer than {Items.ContainerNameMaxChars} characters (the game's Rename field limit)");
-                if (bytes > Items.ContainerNameMaxBytes)
-                    throw new BlockError(ctx.Block, "windowTitle", $"the title is more than {Items.ContainerNameMaxBytes} bytes of UTF-8 (the game's Rename field limit)");
-                i += consumed;
-            }
-            return windowTitle;
-        }
-        // Default from PropBlock.Name: strip disallowed control characters and truncate at a rune boundary so long item names still compile cleanly.
-        var sb = new StringBuilder(Math.Min(blockName.Length, Items.ContainerNameMaxBytes));
-        int outChars = 0, outBytes = 0;
-        for (var i = 0; i < blockName.Length;)
-        {
-            if (Rune.DecodeFromUtf16(blockName.AsSpan(i), out var rune, out var consumed) != System.Buffers.OperationStatus.Done)
-            {
-                i += Math.Max(1, consumed);
-                continue;
-            }
-            i += consumed;
+            if (Rune.DecodeFromUtf16(windowTitle.AsSpan(i), out var rune, out var consumed) != System.Buffers.OperationStatus.Done)
+                throw new BlockError(ctx.Block, "windowTitle", "the title is not valid text (a lone UTF-16 surrogate)");
             var cp = rune.Value;
-            if ((cp < 0x20 && cp != 0x09) || cp == 0x7F) continue;
-            var len = rune.Utf8SequenceLength;
-            if (outChars + 1 > Items.ContainerNameMaxChars || outBytes + len > Items.ContainerNameMaxBytes) break;
-            sb.Append(rune.ToString());
-            outChars++;
-            outBytes += len;
+            if ((cp < 0x20 && cp != 0x09) || cp == 0x7F)
+                throw new BlockError(ctx.Block, "windowTitle", $"the title holds a control character (U+{cp:X4}); the game's Rename field drops it");
+            chars++;
+            bytes += rune.Utf8SequenceLength;
+            if (chars > Items.ContainerNameMaxChars)
+                throw new BlockError(ctx.Block, "windowTitle", $"the title is longer than {Items.ContainerNameMaxChars} characters (the game's Rename field limit)");
+            if (bytes > Items.ContainerNameMaxBytes)
+                throw new BlockError(ctx.Block, "windowTitle", $"the title is more than {Items.ContainerNameMaxBytes} bytes of UTF-8 (the game's Rename field limit)");
+            i += consumed;
         }
-        return sb.Length > 0 ? sb.ToString() : null;
+        return windowTitle;
     }
 
     // The lid is the game's toggle animation (ToggleAnimation: two states of the entity's animation graph), which the container's use flips. A client sight; the template says it.

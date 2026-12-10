@@ -911,34 +911,91 @@ public sealed class FurnitureFieldsTests : IDisposable
     }
 
     [Fact]
-    public void Container_window_title_defaults_from_name_validates_explicit_values_and_allows_opt_out()
+    public void Container_window_title_is_opt_in_and_validates_explicit_values()
     {
-        var defaulted = Lower(new ContainerBlock { Name = "Icebox" }, "icebox");
-        Assert.Equal("Icebox", (string?)defaulted["furniture"]!["windowTitle"]);
+        // No WindowTitle, or "": no title (the game's own "Storage Chest"), whatever the block's Name.
+        Assert.False(Lower(new ContainerBlock { Name = "Icebox" }, "icebox")["furniture"]!.AsObject().ContainsKey("windowTitle"));
+        Assert.False(Lower(new ContainerBlock { Name = "Icebox", WindowTitle = "" }, "empty")["furniture"]!.AsObject().ContainsKey("windowTitle"));
+        Assert.False(Lower(new ContainerBlock { Name = new string('A', 60) }, "long-name")["furniture"]!.AsObject().ContainsKey("windowTitle"));
 
         var custom = Lower(new ContainerBlock { Name = "Icebox", WindowTitle = "Cold Storage" }, "custom");
         Assert.Equal("Cold Storage", (string?)custom["furniture"]!["windowTitle"]);
+        // the block's own name, set explicitly
+        var own = Lower(new ContainerBlock { Name = "Icebox", WindowTitle = "Icebox" }, "own");
+        Assert.Equal("Icebox", (string?)own["furniture"]!["windowTitle"]);
 
-        var optOut = Lower(new ContainerBlock { Name = "Icebox", WindowTitle = "" }, "opt-out");
-        Assert.Equal("", (string?)optOut["furniture"]!["windowTitle"]);
-
-        // Long or multibyte block names default safely within the game's 48-char / 64-byte Rename limits without failing compile.
-        var longName = new string('A', 60);
-        var truncated = Lower(new ContainerBlock { Name = longName }, "long-name");
-        Assert.Equal(new string('A', Items.ContainerNameMaxChars), (string?)truncated["furniture"]!["windowTitle"]);
-
+        // Explicit WindowTitle violations are refused by field (the game's Rename limits: 48 characters, 64 UTF-8 bytes).
         var wideName = string.Concat(Enumerable.Repeat("\U0001F9CA", 20)); // 20 x 4 bytes = 80 UTF-8 bytes
-        var truncatedWide = Lower(new ContainerBlock { Name = wideName }, "wide-name");
-        var gotWide = (string)truncatedWide["furniture"]!["windowTitle"]!;
-        Assert.Equal(16, gotWide.EnumerateRunes().Count()); // 16 x 4 = 64 UTF-8 bytes
-        Assert.True(System.Text.Encoding.UTF8.GetByteCount(gotWide) <= Items.ContainerNameMaxBytes);
-
-        // Explicit WindowTitle violations are refused by field.
         Assert.Equal("windowTitle", Assert.Throws<BlockError>(() => Lower(new ContainerBlock { Name = "Box", WindowTitle = new string('B', Items.ContainerNameMaxChars + 1) })).Field);
         Assert.Equal("windowTitle", Assert.Throws<BlockError>(() => Lower(new ContainerBlock { Name = "Box", WindowTitle = wideName })).Field);
         Assert.Equal("windowTitle", Assert.Throws<BlockError>(() => Lower(new ContainerBlock { Name = "Box", WindowTitle = "Line1\nLine2" })).Field);
         Assert.Equal("windowTitle", Assert.Throws<BlockError>(() => Lower(new ContainerBlock { Name = "Box", WindowTitle = "Bad\u007FDel" })).Field);
         Assert.Equal("windowTitle", Assert.Throws<BlockError>(() => Lower(new ContainerBlock { Name = "Box", WindowTitle = "Bad\uD800Surrogate" })).Field);
+    }
+
+    [Fact]
+    public void Container_window_title_default_renames_nothing_and_searches_nothing_opt_in_renames_once()
+    {
+        var mod = Mod("title-opt-in-" + Guid.NewGuid().ToString("N"));
+        var plain = Compiler.Lower(mod, "plain", new ContainerBlock { Name = "Icebox" }).Low;
+        var titled = Compiler.Lower(mod, "titled", new ContainerBlock { Name = "Icebox", WindowTitle = "Icebox" }).Low;
+        var plainTemplate = Guid.Parse((string)Template(plain.Json)["guid"]!);
+        var titledTemplate = Guid.Parse((string)Template(titled.Json)["guid"]!);
+        var ePlain = new EntityId(301);
+        var eTitled = new EntityId(302);
+        var at = new Dictionary<EntityId, WorldPosition> { [ePlain] = new(1, 0, 0), [eTitled] = new(2, 0, 0) };
+        var names = new Dictionary<EntityId, string?>();
+        var finds = new Dictionary<Guid, int>();
+        var setCalls = new List<(EntityId Entity, string Name)>();
+        var book = new FilledContainers();
+
+        ContainerRuntime.ClearTitleSession();
+        ContainerRuntime.TestBook = book;
+        ContainerRuntime.TestFindTitles = (t, _) =>
+        {
+            finds[t] = finds.GetValueOrDefault(t) + 1;
+            return t == plainTemplate ? [ePlain] : t == titledTemplate ? [eTitled] : [];
+        };
+        ContainerRuntime.TestTitlePosition = e => at.TryGetValue(e, out var p) ? p : null;
+        ContainerRuntime.TestReadyForTitle = _ => true;
+        ContainerRuntime.TestReadTitle = e => names.GetValueOrDefault(e);
+        ContainerRuntime.TestSetTitle = (e, name) =>
+        {
+            setCalls.Add((e, name));
+            names[e] = name;
+            return Task.FromResult(true);
+        };
+        try
+        {
+            // The block without a WindowTitle: no title plan, so no search of the world's entities at all and no rename.
+            plain.CommitAfter();
+            for (var i = 0; i < 4; i++) ContainerRuntime.StepTitles(search: true);
+            Assert.Empty(finds);
+            Assert.Empty(setCalls);
+            Assert.Empty(book.Titled);
+
+            // The block that opts in: its unnamed container is titled, once.
+            titled.CommitAfter();
+            for (var i = 0; i < 4; i++) ContainerRuntime.StepTitles(search: true);
+            Assert.False(finds.ContainsKey(plainTemplate));
+            Assert.True(finds.GetValueOrDefault(titledTemplate) > 0);
+            Assert.Equal((eTitled, "Icebox"), Assert.Single(setCalls));
+            Assert.Null(names.GetValueOrDefault(ePlain));
+
+            // A player clears the name; the world is saved and loaded again: it stays cleared.
+            names[eTitled] = null;
+            ContainerRuntime.TestBook = JsonSerializer.Deserialize<FilledContainers>(JsonSerializer.Serialize(book, new JsonSerializerOptions { IncludeFields = true }), new JsonSerializerOptions { IncludeFields = true })!;
+            ContainerRuntime.ClearTitleSession();
+            for (var i = 0; i < 4; i++) ContainerRuntime.StepTitles(search: true);
+            Assert.Single(setCalls);
+            Assert.Null(names[eTitled]);
+        }
+        finally
+        {
+            ContainerRuntime.Forget(mod.Id);
+            ContainerRuntime.ClearTitleSession();
+            ContainerRuntime.TestBook = null;
+        }
     }
 
     [Fact]

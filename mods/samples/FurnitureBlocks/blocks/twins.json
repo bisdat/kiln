@@ -7,7 +7,7 @@
   "containers": {
     "lockbox-json": {
       "name": "Lockbox", "description": "Opens for whoever carries scrap.",
-      "slots": 8,
+      "slots": 8, "windowTitle": "Lockbox",
       "onInteract": { "requires": { "item": "Material_T1_Metal_Scraps" } },
       "recipe": { "needs": { "Material_T1_Wood_Logs": 4, "Material_T1_Metal_Scraps": 1 } }
     },
