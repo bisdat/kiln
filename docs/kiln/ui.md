@@ -905,6 +905,8 @@ w.Toggle();   // Show / Hide / Open = true; the X button closes it too
     not drawn for a frame; the `ref string` is yours to drop. On a Kiln whose kiln-ui.dll cannot mask (an older one) the
     field is not drawn at all, never in clear (it shows a greyed note and returns false);
   - free drawing: `DrawText`, `DrawRect`, `MeasureText`;
+  - a colour picker (since 0.2.0-dev.32.35): `ColorPicker(id, ref color, swatches, size)`, a square and a hue bar to
+    point at, no text field (see [A colour picker](#a-colour-picker-since-020-dev3235) below);
   - the mouse (since 0.2.0-dev.30.3): `Pointer`, `ButtonHeld(UiMouseButton)`, `DragSource(kind, payload)` /
     `DropTarget(kind)` (see "The pointer, held buttons and drag and drop" below);
   - frame info: `Width`/`Height`/`Scale`/`DeltaSeconds`/`MenuOpen`/`Capturing`.
@@ -1025,6 +1027,33 @@ if (ui.DropTarget("stack") is { } slot) Client.Post(() => MoveToChest(int.Parse(
 - On a kiln.ui older than 0.2.0-dev.30.3: `Pointer` null, `ButtonHeld` false, `DragSource` false, `DropTarget` null.
 - C: kiln.ui's `pointer`, `drag_source` and `drop_target` (a size-guarded tail at byte 1056, after `chat_search`;
   [services/ui.md](services/ui.md#the-pointer-and-drag-and-drop-020-dev303)).
+
+### A colour picker (since 0.2.0-dev.32.35)
+A picker the player points at: a square for saturation (left to right) and brightness (top to bottom), a bar beside it for
+the hue, and an optional row of swatches under them. There is no text or hex field.
+```csharp
+private Color _cloak = new(176, 32, 32);
+private static readonly Color[] Dyes = [new(176, 32, 32), new(32, 96, 176), new(212, 175, 55), new(40, 40, 40)];
+
+Ui.Window("Cloak colour", ui =>
+{
+    ui.Text("Cloak");
+    if (ui.ColorPicker("cloak", ref _cloak, Dyes)) Client.Post(() => Preview(_cloak));   // true in the frames it changed
+});
+```
+- `ColorPicker(id, ref color, swatches = default, size = 0)` returns true in the frames `color` changed. `id` is unique in
+  its window and nothing of it is shown (draw your own `Text` above). `size` is the square's side in pixels; 0 is about
+  ten text lines, fit to the space left.
+- Press and drag in the square or the bar. A drag past their edges holds the edge. The swatches pick with one click, and
+  are ordinary selectable widgets, so they work with a gamepad and the keyboard too; the square and the bar need the
+  pointer (`Pointer`).
+- The picker never changes the alpha (`Color.A`); a swatch gives its red, green and blue.
+- Drawn with the same `id` every frame, it keeps the hue of a pick that ends on grey or black, which the colour alone no
+  longer holds.
+- On a kiln.ui without the layout calls (`HasLayout` false, an older Kiln) it draws a short greyed note and returns false.
+- Drawing it costs a few hundred rectangles a frame (the square's cells and the bar's stripes): fine for a few pickers in
+  a window.
+- Recolouring equipment with it: [services/visuals.md](services/visuals.md#colours-since-020-dev3235).
 
 ## Looks and themes (0.2.0-dev.29.16)
 Kiln's own UI (the Kiln menu with its Mods, Network, Keys and Overlay sections, the creative menu, the developer windows
