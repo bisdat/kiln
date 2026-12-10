@@ -746,10 +746,14 @@ void EntityVisualTracker::reconcile(const Store& store, const VisualLayout& layo
         const TrackedKey key = it->first;
         TrackedVisual& rec = it->second;
         auto dit = desired.find(key);
+        // A refused destroy (the job's command buffer is full) keeps the record so the destroy is retried next step,
+        // as the game's own equipment_visuals keeps its cached id; dropping it would orphan the entity on the holder.
         if (dit == desired.end()) {
             if (rec.spawned_id != 0 &&
-                (step_ <= rec.created_step + 1 || is_owned_visual_alive(layout, ops, rec.spawned_id, key.holder_id))) {
-                (void)ops.destroy_visual_entity(key.holder_id, rec.spawned_id, ops.user);
+                (step_ <= rec.created_step + 1 || is_owned_visual_alive(layout, ops, rec.spawned_id, key.holder_id)) &&
+                !ops.destroy_visual_entity(key.holder_id, rec.spawned_id, ops.user)) {
+                ++it;
+                continue;
             }
             it = tracked_.erase(it);
             continue;
@@ -758,8 +762,11 @@ void EntityVisualTracker::reconcile(const Store& store, const VisualLayout& layo
         const DesiredVisual& want = dit->second;
         if (rec.guid != want.guid) {
             if (rec.spawned_id != 0 &&
-                (step_ <= rec.created_step + 1 || is_owned_visual_alive(layout, ops, rec.spawned_id, key.holder_id))) {
-                (void)ops.destroy_visual_entity(key.holder_id, rec.spawned_id, ops.user);
+                (step_ <= rec.created_step + 1 || is_owned_visual_alive(layout, ops, rec.spawned_id, key.holder_id)) &&
+                !ops.destroy_visual_entity(key.holder_id, rec.spawned_id, ops.user)) {
+                // Keep the old entity tracked (pass 2 skips it): no second weapon until its destroy is queued.
+                ++it;
+                continue;
             }
             rec = TrackedVisual{};
             rec.item_id = want.item_id;

@@ -600,6 +600,8 @@ struct FakeEntityWorld {
     uint32_t                  next_id = 5000;
     bool                      materialize_creates = true;
     bool                      fail_creates = false;
+    uint32_t                  fail_destroys = 0; // next N destroys are refused (engine command buffer full)
+    uint32_t                  refused_destroys = 0;
 
     void commit_step() {
         for (const auto& d : pending_destroys) {
@@ -709,6 +711,11 @@ uint32_t ent_create(uint32_t holder_id, const kvis::VisualGuid& guid, void* u) {
 
 bool ent_destroy(uint32_t holder_id, uint32_t visual_id, void* u) {
     auto* w = static_cast<FakeEntityWorld*>(u);
+    if (w->fail_destroys > 0) {
+        --w->fail_destroys;
+        ++w->refused_destroys;
+        return false;
+    }
     w->pending_destroys.push_back({holder_id, visual_id});
     w->destroyed_log.push_back({holder_id, visual_id});
     return true;
@@ -990,6 +997,90 @@ void test_non_player_visual_entities() {
     CHECK(tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND) != s1_id);
 }
 
+// CmdDestroyEntity refuses when the job's command buffer is full (docs/re/impact.md: "fail soft ... try their destroy
+// again in the next step"; the game's equipment_visuals keeps its cached id). A refused destroy must not orphan the
+// visual entity, and a weapon swap must not spawn the new weapon while the old one is still alive.
+void test_non_player_visual_destroy_retry() {
+    const kvis::VisualLayout layout = make_entity_test_layout();
+    kvis::Store store;
+    kvis::EntityVisualTracker tracker;
+    FakeEntityWorld w;
+    const kvis::EntityVisualOps ops = make_ent_ops(&w);
+    const int dummy_reg = 1;
+
+    FakeItemInfo sword_a{}, sword_b{};
+    sword_a.item_id = 1001; sword_a.equip_slot = 1; sword_a.visual_entity = make_guid(0x10);
+    sword_b.item_id = 1002; sword_b.equip_slot = 1; sword_b.visual_entity = make_guid(0x20);
+    w.items[sword_a.item_id] = &sword_a;
+    w.items[sword_b.item_id] = &sword_b;
+
+    const uint32_t villager = 2022;
+    w.ag_slots[villager] = 1;
+    const KilnOwner mod_a = 10;
+
+    auto step = [&]() {
+        tracker.reconcile(store, layout, ops, &dummy_reg, 1);
+        w.commit_step();
+    };
+
+    // 1. Clear while the buffer refuses the destroy: the entity stays tracked and the destroy is retried next step.
+    auto ov = make_ov(villager, KILN_VISUAL_MAIN_HAND, KILN_VISUAL_ITEM, sword_a.item_id, 0, KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY);
+    CHECK_EQ(store.set(mod_a, &ov), KILN_OK);
+    step();
+    step();
+    step();
+    const uint32_t first = tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND);
+    CHECK(first != 0u);
+    CHECK_EQ(w.created_log.size(), 1u);
+
+    w.fail_destroys = 1;
+    CHECK_EQ(store.clear_slot(mod_a, villager, KILN_VISUAL_MAIN_HAND, 0), KILN_OK);
+    step();
+    CHECK_EQ(w.refused_destroys, 1u);
+    CHECK(w.despawn_links.count(first) == 1u); // still alive in the world
+    CHECK_EQ(tracker.tracked_count(), 1u);     // so it must still be tracked
+    step();
+    CHECK_EQ(w.destroyed_log.size(), 1u);
+    if (!w.destroyed_log.empty()) CHECK_EQ(w.destroyed_log.back().visual_id, first);
+    CHECK(w.despawn_links.count(first) == 0u);
+    CHECK_EQ(tracker.tracked_count(), 0u);
+    step();
+    CHECK_EQ(w.destroyed_log.size(), 1u); // no double destroy
+
+    // 2. Weapon swap while the buffer refuses the destroy: no second weapon until the old one is destroyed.
+    w.created_log.clear();
+    w.destroyed_log.clear();
+    w.refused_destroys = 0;
+    ov = make_ov(villager, KILN_VISUAL_MAIN_HAND, KILN_VISUAL_ITEM, sword_a.item_id, 0, KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY);
+    CHECK_EQ(store.set(mod_a, &ov), KILN_OK);
+    step();
+    step();
+    step();
+    const uint32_t old_id = tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND);
+    CHECK(old_id != 0u);
+    CHECK_EQ(w.created_log.size(), 1u);
+
+    w.fail_destroys = 1;
+    ov = make_ov(villager, KILN_VISUAL_MAIN_HAND, KILN_VISUAL_ITEM, sword_b.item_id, 0, KILN_VISUAL_FLAG_APPLY_WHEN_EMPTY);
+    CHECK_EQ(store.set(mod_a, &ov), KILN_OK);
+    step();
+    CHECK_EQ(w.refused_destroys, 1u);
+    CHECK_EQ(w.created_log.size(), 1u); // the new weapon waits for the old one's destroy
+    CHECK_EQ(tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND), old_id);
+    step();
+    CHECK_EQ(w.destroyed_log.size(), 1u);
+    if (!w.destroyed_log.empty()) CHECK_EQ(w.destroyed_log.back().visual_id, old_id);
+    CHECK_EQ(w.created_log.size(), 2u);
+    if (w.created_log.size() == 2u) CHECK(w.created_log.back().guid == sword_b.visual_entity);
+    const uint32_t new_id = tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND);
+    CHECK(new_id != 0u && new_id != old_id);
+    step();
+    step();
+    CHECK_EQ(w.created_log.size(), 2u);
+    CHECK_EQ(w.destroyed_log.size(), 1u);
+    CHECK_EQ(tracker.spawned_entity_for(villager, KILN_VISUAL_MAIN_HAND), new_id);
+}
+
 void test_concurrent_rcu_reads_and_writes() {
     const kvis::VisualLayout layout = make_test_layout();
     kvis::Store store;
@@ -1090,6 +1181,7 @@ int main(int argc, char** argv) {
         test_equipment_visuals_simulation();
         test_glider_spawn_simulation();
         test_non_player_visual_entities();
+        test_non_player_visual_destroy_retry();
     }
     test_concurrent_rcu_reads_and_writes();
     if (g_failures > 0) {
