@@ -1685,7 +1685,7 @@
       "writes": [
         {
           "what": "invokes cataloged game functions via SEH frame dispatch and allows subscribers to modify call arguments, return values, or tap registers within declared write_mask",
-          "at": "native/core/src/services/game_functions_service.cpp:201-212"
+          "at": "native/core/src/services/game_functions_service.cpp:206-217"
         }
       ],
       "api": [
@@ -1696,8 +1696,8 @@
       "evidence": [
         "native/core/abi/services/kiln_gate_functions.h:68",
         "native/core/src/services/game_functions_service.cpp:142-200",
-        "native/core/src/services/game_functions_service.cpp:442-474",
-        "native/core/src/services/game_functions_service.cpp:520"
+        "native/core/src/services/game_functions_service.cpp:447-479",
+        "native/core/src/services/game_functions_service.cpp:526"
       ],
       "confidence": "checked",
       "note": "canonical single-hook multiplexer and SEH call gateway for cataloged game functions (schema/registry/gameFunctions.json); each function and tap checks its own sigdb symbol and capability row before resolving or subscribing"
@@ -1931,7 +1931,7 @@
       "evidence": [
         "native/core/src/tasks_host.h:37-61",
         "native/core/src/services/tasks.cpp:236-264",
-        "native/core/src/api.cpp:368"
+        "native/core/src/api.cpp:371"
       ],
       "confidence": "checked",
       "note": "the managed host's lease/hop table over the same pool (tick hops, menu frame); no game memory of its own"
@@ -1964,8 +1964,8 @@
       "evidence": [
         "native/core/src/tickstats_internal.h:18-24",
         "native/core/src/tickstats_internal.h:47",
-        "native/core/src/api.cpp:283",
-        "native/core/src/api.cpp:384",
+        "native/core/src/api.cpp:286",
+        "native/core/src/api.cpp:387",
         "native/core/src/tick.cpp:325-330"
       ],
       "confidence": "checked",

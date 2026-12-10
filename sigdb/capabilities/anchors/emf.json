@@ -3,16 +3,18 @@
   "area": "emf",
   "comment": "Written by tools/capdeps/capdeps.py --anchor. Each citation of sigdb/capabilities/emf.json -> a snippet of the code it cites (on its first line; with an offset: that many lines below it). sigdb/capabilities/README.md, Anchors.",
   "anchors": {
-    "native/core/src/api.cpp:181-184": "return reg::post(owner",
+    "native/core/src/api.cpp:184-187": "return reg::post(owner",
     "native/core/src/boot.cpp:1050-1054": "if (!tick::install())",
     "native/core/src/log.cpp:220-225": "bool install_game_listener",
+    "native/core/src/tick.cpp:624-641": {"text": "// A window service begun", "offset": 1},
+    "native/core/src/tick.cpp:629-631": "if (!g_post.empty() ||",
+    "native/core/src/tick.cpp:835-850": "// The engine's own wait",
+    "native/core/src/tick.cpp:841-847": "if (waits_before_stop(kind) &&",
+    "native/core/src/tick.cpp:889-893": "if (!sigdb::constant",
     "native/plugins/emf/src/api_net_client.cpp:175-208": "// A matching short signature",
     "native/plugins/emf/src/api_net_client.cpp:182-203": "g_api->constant(kstr(\"emf/chat_add",
     "native/plugins/emf/src/api_net_client.cpp:209": "auto flush_sub = gf::",
-    "native/services/abilities/abilities.cpp:3622-3626": {
-      "text": "if (feat(\"abilities.attributes",
-      "offset": 1
-    },
+    "native/services/abilities/abilities.cpp:3622-3626": {"text": "if (feat(\"abilities.attributes", "offset": 1},
     "native/services/creatures/creatures.cpp:127-133": "if (feat(\"creatures.commands",
     "native/services/decisions/component_changes.cpp:170": "lower(\"events.component_net\", KILN_CAP_REASON_FAULTED",
     "native/services/decisions/component_changes.cpp:391-424": "lower(\"events.component_net\", reason",
@@ -27,14 +29,6 @@
     "sigdb/symbols/client.d/emf-net.json:56": "\"emf.net_client\": {",
     "sigdb/symbols/client.json:243": "\"log.write\": {",
     "sigdb/symbols/server.json:38-47": "\"WaitWorldJobs\": {",
-    "sigdb/symbols/server.json:231": "\"log.write\": {",
-    "native/core/src/tick.cpp:624-641": {
-      "text": "// A window service begun",
-      "offset": 1
-    },
-    "native/core/src/tick.cpp:629-631": "if (!g_post.empty() ||",
-    "native/core/src/tick.cpp:835-850": "// The engine's own wait",
-    "native/core/src/tick.cpp:841-847": "if (waits_before_stop(kind) &&",
-    "native/core/src/tick.cpp:889-893": "if (!sigdb::constant"
+    "sigdb/symbols/server.json:231": "\"log.write\": {"
   }
 }
