@@ -27,11 +27,18 @@ sigdb::symbol, resolve_symbol, preview_symbol, sym("...")), or raw game function
 std::bit_cast, or C-style cast, excluding Win32 GetProcAddress / vkGet*ProcAddr / dlsym) must either:
   - migrate to kiln::gate::functions (game_functions.g.h or game_functions/<area>.g.h, leaving zero raw hits),
   - carry an audited tag   // gate: raw-function <reason>   (at least 8 chars, non-placeholder), or
-  - be listed in tools/gate/functions_legacy.tsv (kind "legacy" pending migration, or "exempt" with an audited reason).
-New un-allowlisted raw function access fails in both default and --strict mode. --strict-functions fails "legacy" rows
-too. Stale functions_legacy.tsv rows are reported so the baseline shrinks monotonically as files migrate.
+  - be listed in tools/gate/functions_legacy.tsv as kind "exempt" with an audited reason (non-game DLLs).
+The migration is finished (0.2.0-dev.32.35): a "legacy" row (pending migration) fails in every mode, so CI's plain run
+(tools/check.sh) keeps the list at zero; --strict-functions is still accepted and changes nothing.
+A tag or an exempt row allows the raw access a file has, not more: tools/gate/functions_raw.tsv holds each allowlisted
+file's ceiling per kind (raw_hook, symbol_lookup, fn_cast). An allowlisted file with no row, or with more access of a
+kind than its row allows, fails (a new raw hook in an already tagged file is new raw access); a file with less is
+listed as a stale ceiling to lower. --write-functions-raw rewrites the ceilings from the tree (review the diff).
+New un-allowlisted raw function access fails in both default and --strict mode. Stale functions_legacy.tsv rows are
+reported so the baseline shrinks monotonically as files migrate.
 
-  python3 -I tools/gate/gate_check.py [--root <repo>] [--strict] [--strict-functions] [--list] [--json <out>]
+  python3 -I tools/gate/gate_check.py [--root <repo>] [--strict] [--strict-functions] [--write-functions-raw] [--list]
+                                      [--json <out>]
 Exit 0: passed; 1: a finding; 2: could not run. The last line is the result.
 """
 import argparse
@@ -522,6 +529,68 @@ def scan_functions(root, path):
     return hits, first, tags
 
 
+FN_KINDS = ('fn_cast', 'raw_hook', 'symbol_lookup')
+FUNCTIONS_RAW = 'tools/gate/functions_raw.tsv'
+FUNCTIONS_RAW_HEAD = (
+    '# SPDX-License-Identifier: MIT\n'
+    '# Ceilings of raw game-function access in the files a "// gate: raw-function <reason>" tag or an exempt\n'
+    '# tools/gate/functions_legacy.tsv row allows (tools/gate/gate_check.py): a file may hold at most this much raw access\n'
+    '# per kind, so a new raw hook, symbol lookup or function-pointer cast in an already allowlisted file fails like one\n'
+    '# in a new file. Migrate the new access to kiln::gate::functions, or raise the ceiling here in the same reviewed\n'
+    '# change; lower a stale ceiling when access goes away. gate_check.py --write-functions-raw rewrites this file.\n'
+    '# path\tceiling (kind count, ...)\n'
+)
+
+
+def parse_fn_counts(text):
+    out = {}
+    for part in (text or '').split(','):
+        part = part.strip()
+        if not part:
+            continue
+        bits = part.split()
+        if len(bits) != 2 or bits[0] not in FN_KINDS or not bits[1].isdigit():
+            raise ValueError(part)
+        out[bits[0]] = int(bits[1])
+    return out
+
+
+def format_fn_counts(counts):
+    return ', '.join('%s %d' % (k, counts[k]) for k in sorted(counts) if counts[k])
+
+
+def functions_raw(root):
+    rows, errors = {}, []
+    p = os.path.join(root, FUNCTIONS_RAW)
+    if not os.path.exists(p):
+        return rows, errors
+    with open(p, encoding='utf-8') as fh:
+        for n, line in enumerate(fh, 1):
+            if line.startswith('#') or not line.strip():
+                continue
+            c = line.rstrip('\n').split('\t')
+            try:
+                if len(c) != 2:
+                    raise ValueError(line.strip())
+                counts = parse_fn_counts(c[1])
+            except ValueError:
+                errors.append('%s:%d: a row is "<path>\\t<kind count>[, <kind count>...]" with kinds %s' % (
+                    FUNCTIONS_RAW, n, ', '.join(FN_KINDS)))
+                continue
+            path = c[0].strip()
+            if path in rows:
+                errors.append('%s: duplicate functions_raw row' % path)
+            rows[path] = counts
+    return rows, errors
+
+
+def write_functions_raw(root, allowed):
+    with open(os.path.join(root, FUNCTIONS_RAW), 'w', encoding='utf-8') as fh:
+        fh.write(FUNCTIONS_RAW_HEAD)
+        for path in sorted(allowed):
+            fh.write('%s\t%s\n' % (path, format_fn_counts(allowed[path])))
+
+
 def functions_legacy(root):
     rows = {}
     dups = []
@@ -596,7 +665,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--root', default=os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
     ap.add_argument('--strict', action='store_true', help='pending inventory rows fail too (TM3/INT3)')
-    ap.add_argument('--strict-functions', action='store_true', help='legacy functions_legacy.tsv rows fail too')
+    ap.add_argument('--strict-functions', action='store_true',
+                    help='accepted for older callers: legacy functions_legacy.tsv rows fail in every mode now')
+    ap.add_argument('--write-functions-raw', action='store_true',
+                    help='rewrite tools/gate/functions_raw.tsv from the tree (the allowlisted files\' raw access)')
     ap.add_argument('--list', action='store_true', help='list every flagged file and its standing')
     ap.add_argument('--json', help='write the findings as JSON here')
     a = ap.parse_args()
@@ -604,6 +676,7 @@ def main():
         names = sigdb_names(a.root)
         inv = inventory(a.root)
         fn_inv, fn_dups = functions_legacy(a.root)
+        fn_raw, fn_raw_errors = functions_raw(a.root)
         files = sources(a.root)
     except (OSError, subprocess.CalledProcessError) as e:
         print('gate-check: could not run: %s' % e)
@@ -654,6 +727,8 @@ def main():
     fn_flagged = set()
     fn_tagged_files = set()
     fn_files = [f for f in files if is_function_gate_source(f)]
+    fn_allowed = {}  # allowlisted file (tag or exempt row) -> its raw access per kind now
+    fn_findings.extend(fn_raw_errors)
     for dup in sorted(set(fn_dups)):
         fn_findings.append('%s: duplicate functions_legacy row' % dup)
     for f, row in sorted(fn_inv.items()):
@@ -678,18 +753,19 @@ def main():
             standing = 'raw-function ' + '; '.join(r for r, _ in valid_fn_tags)
             fn_counts['fn_tagged'] += 1
             fn_tagged_files.add(f)
+            fn_allowed[f] = dict(fn_hits)
         elif row and row['kind'] == 'exempt':
             if valid_raw_fn_reason(row['note']):
                 standing = 'exempt ' + row['subsystem']
                 fn_counts['fn_exempt'] += 1
+                fn_allowed[f] = dict(fn_hits)
             else:
                 standing = 'INVALID EXEMPT NOTE'
         elif row and row['kind'] == 'legacy':
             standing = 'legacy ' + row['subsystem']
             fn_counts['fn_legacy'] += 1
             fn_legacy_sub[row['subsystem']] += 1
-            if a.strict_functions:
-                fn_findings.append('%s:%d: legacy raw game-function access still outside gameFunctions (%s; subsystem %s: %s)' % (f, fn_first, what, row['subsystem'], row['note']))
+            fn_findings.append('%s:%d: legacy raw game-function access still outside gameFunctions (%s; subsystem %s: %s): the migration is finished, migrate it or tag it "// gate: raw-function <reason>"' % (f, fn_first, what, row['subsystem'], row['note']))
         elif row:
             standing = 'INVALID KIND'
         elif fn_tags:
@@ -703,6 +779,26 @@ def main():
             fn_stale.append('%s (%s)' % (f, 'gone' if not os.path.exists(os.path.join(a.root, f)) else 'no raw function access found now'))
         elif f in fn_tagged_files:
             fn_stale.append('%s (redundant: tagged with gate: raw-function in source)' % f)
+    # ceilings: an allowlisted file keeps the raw access it has, a new raw hook in a tagged file fails like a new file
+    fn_ceiling_stale = []
+    if a.write_functions_raw:
+        write_functions_raw(a.root, fn_allowed)
+        fn_raw = {f: dict(c) for f, c in fn_allowed.items()}
+        print('gate-check: wrote %s (%d files)' % (FUNCTIONS_RAW, len(fn_allowed)))
+    for f in sorted(fn_allowed):
+        now = fn_allowed[f]
+        if f not in fn_raw:
+            fn_findings.append('%s: raw game-function access allowed by a tag or an exempt row has no ceiling in %s: add the row "%s\t%s" in this reviewed change (or run gate_check.py --write-functions-raw)' % (f, FUNCTIONS_RAW, f, format_fn_counts(now)))
+            continue
+        cap = fn_raw[f]
+        grew = ['%s %d > %d' % (k, now.get(k, 0), cap.get(k, 0)) for k in FN_KINDS if now.get(k, 0) > cap.get(k, 0)]
+        if grew:
+            fn_findings.append('%s: new raw game-function access in an allowlisted file (%s; ceiling in %s): register it in schema/registry/gameFunctions.json and use kiln::gate::functions, or raise the ceiling in the same reviewed change' % (f, ', '.join(grew), FUNCTIONS_RAW))
+        elif any(now.get(k, 0) < cap.get(k, 0) for k in FN_KINDS):
+            fn_ceiling_stale.append('%s (ceiling %s, now %s: lower it)' % (f, format_fn_counts(cap), format_fn_counts(now)))
+    for f in sorted(fn_raw):
+        if f not in fn_allowed:
+            fn_ceiling_stale.append('%s (%s)' % (f, 'gone' if not os.path.exists(os.path.join(a.root, f)) else 'no allowlisted raw function access found now'))
     findings.extend(fn_findings)
 
     if a.list:
@@ -716,6 +812,8 @@ def main():
         print('gate-check: stale inventory row: ' + s)
     for s in fn_stale:
         print('gate-check: stale functions_legacy row: ' + s)
+    for s in fn_ceiling_stale:
+        print('gate-check: stale functions_raw ceiling: ' + s)
     for x in findings:
         print('gate-check: FAIL ' + x)
     if a.json:
@@ -725,7 +823,8 @@ def main():
                 'findings': findings,
                 'functions': {
                     'files': len(fn_files), 'flagged': len(fn_flagged), 'counts': fn_counts,
-                    'legacy_by_subsystem': fn_legacy_sub, 'stale': fn_stale, 'findings': fn_findings,
+                    'legacy_by_subsystem': fn_legacy_sub, 'stale': fn_stale, 'stale_ceilings': fn_ceiling_stale,
+                    'findings': fn_findings,
                 },
             }, jf, indent=1, sort_keys=True)
     lanes = ', '.join('%s %d' % kv for kv in sorted(pending.items(), key=lambda kv: (len(kv[0]), kv[0])))

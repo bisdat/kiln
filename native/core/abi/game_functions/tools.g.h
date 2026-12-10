@@ -49,14 +49,16 @@ struct BeforeEvent {
     void set_result(const void* value) noexcept { detail::write_ret(call_->frame, value); }
     void cancel(const void* value) noexcept { set_result(value); cancel(); }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : registry(detail::read_arg<void*, 0>(kiln_call_->frame)), materialId(detail::read_arg<uint8_t, 1>(kiln_call_->frame)), call_(kiln_call_) {}
+        : registry(detail::read_arg<void*, 0>(kiln_call_->frame)), materialId(detail::read_arg<uint8_t, 1>(kiln_call_->frame)), call_(kiln_call_), orig_registry_(registry), orig_materialId_(materialId) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, registry);
-        detail::write_arg<1>(call_->frame, materialId);
+        if (detail::value_changed(registry, orig_registry_)) { detail::write_arg<0>(call_->frame, registry); orig_registry_ = registry; }
+        if (detail::value_changed(materialId, orig_materialId_)) { detail::write_arg<1>(call_->frame, materialId); orig_materialId_ = materialId; }
     }
 
 private:
     KilnGameFuncCall* call_;
+    mutable void* orig_registry_;
+    mutable uint8_t orig_materialId_;
 };
 
 struct AfterEvent {
@@ -86,15 +88,17 @@ struct OverrideEvent {
     const void* result() const noexcept { return detail::read_ret<const void*>(call_->frame); }
     void set_result(const void* value) noexcept { detail::write_ret(call_->frame, value); }
     OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept
-        : registry(detail::read_arg<void*, 0>(kiln_call_->frame)), materialId(detail::read_arg<uint8_t, 1>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_) {}
+        : registry(detail::read_arg<void*, 0>(kiln_call_->frame)), materialId(detail::read_arg<uint8_t, 1>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_), orig_registry_(registry), orig_materialId_(materialId) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, registry);
-        detail::write_arg<1>(call_->frame, materialId);
+        if (detail::value_changed(registry, orig_registry_)) { detail::write_arg<0>(call_->frame, registry); orig_registry_ = registry; }
+        if (detail::value_changed(materialId, orig_materialId_)) { detail::write_arg<1>(call_->frame, materialId); orig_materialId_ = materialId; }
     }
 
 private:
     const KilnGateFunctionsApi* api_;
     KilnGameFuncCall* call_;
+    mutable void* orig_registry_;
+    mutable uint8_t orig_materialId_;
 };
 
 inline CallResult<const void*> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* registry, uint8_t materialId) noexcept {
@@ -211,14 +215,16 @@ struct BeforeEvent {
     void set_result(uint64_t value) noexcept { detail::write_ret(call_->frame, value); }
     void cancel(uint64_t value) noexcept { set_result(value); cancel(); }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : allocator(detail::read_arg<uint64_t, 0>(kiln_call_->frame)), storage(detail::read_arg<uint64_t, 1>(kiln_call_->frame)), call_(kiln_call_) {}
+        : allocator(detail::read_arg<uint64_t, 0>(kiln_call_->frame)), storage(detail::read_arg<uint64_t, 1>(kiln_call_->frame)), call_(kiln_call_), orig_allocator_(allocator), orig_storage_(storage) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, allocator);
-        detail::write_arg<1>(call_->frame, storage);
+        if (detail::value_changed(allocator, orig_allocator_)) { detail::write_arg<0>(call_->frame, allocator); orig_allocator_ = allocator; }
+        if (detail::value_changed(storage, orig_storage_)) { detail::write_arg<1>(call_->frame, storage); orig_storage_ = storage; }
     }
 
 private:
     KilnGameFuncCall* call_;
+    mutable uint64_t orig_allocator_;
+    mutable uint64_t orig_storage_;
 };
 
 struct AfterEvent {
@@ -248,15 +254,17 @@ struct OverrideEvent {
     uint64_t result() const noexcept { return detail::read_ret<uint64_t>(call_->frame); }
     void set_result(uint64_t value) noexcept { detail::write_ret(call_->frame, value); }
     OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept
-        : allocator(detail::read_arg<uint64_t, 0>(kiln_call_->frame)), storage(detail::read_arg<uint64_t, 1>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_) {}
+        : allocator(detail::read_arg<uint64_t, 0>(kiln_call_->frame)), storage(detail::read_arg<uint64_t, 1>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_), orig_allocator_(allocator), orig_storage_(storage) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, allocator);
-        detail::write_arg<1>(call_->frame, storage);
+        if (detail::value_changed(allocator, orig_allocator_)) { detail::write_arg<0>(call_->frame, allocator); orig_allocator_ = allocator; }
+        if (detail::value_changed(storage, orig_storage_)) { detail::write_arg<1>(call_->frame, storage); orig_storage_ = storage; }
     }
 
 private:
     const KilnGateFunctionsApi* api_;
     KilnGameFuncCall* call_;
+    mutable uint64_t orig_allocator_;
+    mutable uint64_t orig_storage_;
 };
 
 template <typename Fn> requires std::invocable<Fn&, const Event&>
@@ -596,15 +604,18 @@ struct BeforeEvent {
     uintptr_t caller() const noexcept { return call_->caller; }
     bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : out(detail::read_arg<void*, 0>(kiln_call_->frame)), itemPtr(detail::read_arg<void*, 1>(kiln_call_->frame)), group(detail::read_arg<void*, 2>(kiln_call_->frame)), call_(kiln_call_) {}
+        : out(detail::read_arg<void*, 0>(kiln_call_->frame)), itemPtr(detail::read_arg<void*, 1>(kiln_call_->frame)), group(detail::read_arg<void*, 2>(kiln_call_->frame)), call_(kiln_call_), orig_out_(out), orig_itemPtr_(itemPtr), orig_group_(group) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, out);
-        detail::write_arg<1>(call_->frame, itemPtr);
-        detail::write_arg<2>(call_->frame, group);
+        if (detail::value_changed(out, orig_out_)) { detail::write_arg<0>(call_->frame, out); orig_out_ = out; }
+        if (detail::value_changed(itemPtr, orig_itemPtr_)) { detail::write_arg<1>(call_->frame, itemPtr); orig_itemPtr_ = itemPtr; }
+        if (detail::value_changed(group, orig_group_)) { detail::write_arg<2>(call_->frame, group); orig_group_ = group; }
     }
 
 private:
     KilnGameFuncCall* call_;
+    mutable void* orig_out_;
+    mutable void* orig_itemPtr_;
+    mutable void* orig_group_;
 };
 
 struct AfterEvent {
@@ -714,17 +725,22 @@ struct BeforeEvent {
     void set_result(bool value) noexcept { detail::write_ret(call_->frame, value); }
     void cancel(bool value) noexcept { set_result(value); cancel(); }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : brush(detail::read_arg<void*, 0>(kiln_call_->frame)), cells(detail::read_arg<void*, 1>(kiln_call_->frame)), unknown(detail::read_arg<void*, 2>(kiln_call_->frame)), origin(detail::read_arg<void*, 3>(kiln_call_->frame)), dims(detail::read_arg<void*, 4>(kiln_call_->frame)), call_(kiln_call_) {}
+        : brush(detail::read_arg<void*, 0>(kiln_call_->frame)), cells(detail::read_arg<void*, 1>(kiln_call_->frame)), unknown(detail::read_arg<void*, 2>(kiln_call_->frame)), origin(detail::read_arg<void*, 3>(kiln_call_->frame)), dims(detail::read_arg<void*, 4>(kiln_call_->frame)), call_(kiln_call_), orig_brush_(brush), orig_cells_(cells), orig_unknown_(unknown), orig_origin_(origin), orig_dims_(dims) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, brush);
-        detail::write_arg<1>(call_->frame, cells);
-        detail::write_arg<2>(call_->frame, unknown);
-        detail::write_arg<3>(call_->frame, origin);
-        detail::write_arg<4>(call_->frame, dims);
+        if (detail::value_changed(brush, orig_brush_)) { detail::write_arg<0>(call_->frame, brush); orig_brush_ = brush; }
+        if (detail::value_changed(cells, orig_cells_)) { detail::write_arg<1>(call_->frame, cells); orig_cells_ = cells; }
+        if (detail::value_changed(unknown, orig_unknown_)) { detail::write_arg<2>(call_->frame, unknown); orig_unknown_ = unknown; }
+        if (detail::value_changed(origin, orig_origin_)) { detail::write_arg<3>(call_->frame, origin); orig_origin_ = origin; }
+        if (detail::value_changed(dims, orig_dims_)) { detail::write_arg<4>(call_->frame, dims); orig_dims_ = dims; }
     }
 
 private:
     KilnGameFuncCall* call_;
+    mutable void* orig_brush_;
+    mutable void* orig_cells_;
+    mutable void* orig_unknown_;
+    mutable void* orig_origin_;
+    mutable void* orig_dims_;
 };
 
 struct AfterEvent {
@@ -760,18 +776,23 @@ struct OverrideEvent {
     bool result() const noexcept { return detail::read_ret<bool>(call_->frame); }
     void set_result(bool value) noexcept { detail::write_ret(call_->frame, value); }
     OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept
-        : brush(detail::read_arg<void*, 0>(kiln_call_->frame)), cells(detail::read_arg<void*, 1>(kiln_call_->frame)), unknown(detail::read_arg<void*, 2>(kiln_call_->frame)), origin(detail::read_arg<void*, 3>(kiln_call_->frame)), dims(detail::read_arg<void*, 4>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_) {}
+        : brush(detail::read_arg<void*, 0>(kiln_call_->frame)), cells(detail::read_arg<void*, 1>(kiln_call_->frame)), unknown(detail::read_arg<void*, 2>(kiln_call_->frame)), origin(detail::read_arg<void*, 3>(kiln_call_->frame)), dims(detail::read_arg<void*, 4>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_), orig_brush_(brush), orig_cells_(cells), orig_unknown_(unknown), orig_origin_(origin), orig_dims_(dims) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, brush);
-        detail::write_arg<1>(call_->frame, cells);
-        detail::write_arg<2>(call_->frame, unknown);
-        detail::write_arg<3>(call_->frame, origin);
-        detail::write_arg<4>(call_->frame, dims);
+        if (detail::value_changed(brush, orig_brush_)) { detail::write_arg<0>(call_->frame, brush); orig_brush_ = brush; }
+        if (detail::value_changed(cells, orig_cells_)) { detail::write_arg<1>(call_->frame, cells); orig_cells_ = cells; }
+        if (detail::value_changed(unknown, orig_unknown_)) { detail::write_arg<2>(call_->frame, unknown); orig_unknown_ = unknown; }
+        if (detail::value_changed(origin, orig_origin_)) { detail::write_arg<3>(call_->frame, origin); orig_origin_ = origin; }
+        if (detail::value_changed(dims, orig_dims_)) { detail::write_arg<4>(call_->frame, dims); orig_dims_ = dims; }
     }
 
 private:
     const KilnGateFunctionsApi* api_;
     KilnGameFuncCall* call_;
+    mutable void* orig_brush_;
+    mutable void* orig_cells_;
+    mutable void* orig_unknown_;
+    mutable void* orig_origin_;
+    mutable void* orig_dims_;
 };
 
 template <typename Fn> requires std::invocable<Fn&, const Event&>
@@ -879,19 +900,26 @@ struct BeforeEvent {
     void set_result(bool value) noexcept { detail::write_ret(call_->frame, value); }
     void cancel(bool value) noexcept { set_result(value); cancel(); }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : terrain(detail::read_arg<void*, 0>(kiln_call_->frame)), box(detail::read_arg<void*, 1>(kiln_call_->frame)), buffers(detail::read_arg<void*, 2>(kiln_call_->frame)), begin(detail::read_arg<void*, 3>(kiln_call_->frame)), end(detail::read_arg<void*, 4>(kiln_call_->frame)), flags(detail::read_arg<void*, 5>(kiln_call_->frame)), brush(detail::read_arg<void*, 6>(kiln_call_->frame)), call_(kiln_call_) {}
+        : terrain(detail::read_arg<void*, 0>(kiln_call_->frame)), box(detail::read_arg<void*, 1>(kiln_call_->frame)), buffers(detail::read_arg<void*, 2>(kiln_call_->frame)), begin(detail::read_arg<void*, 3>(kiln_call_->frame)), end(detail::read_arg<void*, 4>(kiln_call_->frame)), flags(detail::read_arg<void*, 5>(kiln_call_->frame)), brush(detail::read_arg<void*, 6>(kiln_call_->frame)), call_(kiln_call_), orig_terrain_(terrain), orig_box_(box), orig_buffers_(buffers), orig_begin_(begin), orig_end_(end), orig_flags_(flags), orig_brush_(brush) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, terrain);
-        detail::write_arg<1>(call_->frame, box);
-        detail::write_arg<2>(call_->frame, buffers);
-        detail::write_arg<3>(call_->frame, begin);
-        detail::write_arg<4>(call_->frame, end);
-        detail::write_arg<5>(call_->frame, flags);
-        detail::write_arg<6>(call_->frame, brush);
+        if (detail::value_changed(terrain, orig_terrain_)) { detail::write_arg<0>(call_->frame, terrain); orig_terrain_ = terrain; }
+        if (detail::value_changed(box, orig_box_)) { detail::write_arg<1>(call_->frame, box); orig_box_ = box; }
+        if (detail::value_changed(buffers, orig_buffers_)) { detail::write_arg<2>(call_->frame, buffers); orig_buffers_ = buffers; }
+        if (detail::value_changed(begin, orig_begin_)) { detail::write_arg<3>(call_->frame, begin); orig_begin_ = begin; }
+        if (detail::value_changed(end, orig_end_)) { detail::write_arg<4>(call_->frame, end); orig_end_ = end; }
+        if (detail::value_changed(flags, orig_flags_)) { detail::write_arg<5>(call_->frame, flags); orig_flags_ = flags; }
+        if (detail::value_changed(brush, orig_brush_)) { detail::write_arg<6>(call_->frame, brush); orig_brush_ = brush; }
     }
 
 private:
     KilnGameFuncCall* call_;
+    mutable void* orig_terrain_;
+    mutable void* orig_box_;
+    mutable void* orig_buffers_;
+    mutable void* orig_begin_;
+    mutable void* orig_end_;
+    mutable void* orig_flags_;
+    mutable void* orig_brush_;
 };
 
 struct AfterEvent {
@@ -931,20 +959,27 @@ struct OverrideEvent {
     bool result() const noexcept { return detail::read_ret<bool>(call_->frame); }
     void set_result(bool value) noexcept { detail::write_ret(call_->frame, value); }
     OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept
-        : terrain(detail::read_arg<void*, 0>(kiln_call_->frame)), box(detail::read_arg<void*, 1>(kiln_call_->frame)), buffers(detail::read_arg<void*, 2>(kiln_call_->frame)), begin(detail::read_arg<void*, 3>(kiln_call_->frame)), end(detail::read_arg<void*, 4>(kiln_call_->frame)), flags(detail::read_arg<void*, 5>(kiln_call_->frame)), brush(detail::read_arg<void*, 6>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_) {}
+        : terrain(detail::read_arg<void*, 0>(kiln_call_->frame)), box(detail::read_arg<void*, 1>(kiln_call_->frame)), buffers(detail::read_arg<void*, 2>(kiln_call_->frame)), begin(detail::read_arg<void*, 3>(kiln_call_->frame)), end(detail::read_arg<void*, 4>(kiln_call_->frame)), flags(detail::read_arg<void*, 5>(kiln_call_->frame)), brush(detail::read_arg<void*, 6>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_), orig_terrain_(terrain), orig_box_(box), orig_buffers_(buffers), orig_begin_(begin), orig_end_(end), orig_flags_(flags), orig_brush_(brush) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, terrain);
-        detail::write_arg<1>(call_->frame, box);
-        detail::write_arg<2>(call_->frame, buffers);
-        detail::write_arg<3>(call_->frame, begin);
-        detail::write_arg<4>(call_->frame, end);
-        detail::write_arg<5>(call_->frame, flags);
-        detail::write_arg<6>(call_->frame, brush);
+        if (detail::value_changed(terrain, orig_terrain_)) { detail::write_arg<0>(call_->frame, terrain); orig_terrain_ = terrain; }
+        if (detail::value_changed(box, orig_box_)) { detail::write_arg<1>(call_->frame, box); orig_box_ = box; }
+        if (detail::value_changed(buffers, orig_buffers_)) { detail::write_arg<2>(call_->frame, buffers); orig_buffers_ = buffers; }
+        if (detail::value_changed(begin, orig_begin_)) { detail::write_arg<3>(call_->frame, begin); orig_begin_ = begin; }
+        if (detail::value_changed(end, orig_end_)) { detail::write_arg<4>(call_->frame, end); orig_end_ = end; }
+        if (detail::value_changed(flags, orig_flags_)) { detail::write_arg<5>(call_->frame, flags); orig_flags_ = flags; }
+        if (detail::value_changed(brush, orig_brush_)) { detail::write_arg<6>(call_->frame, brush); orig_brush_ = brush; }
     }
 
 private:
     const KilnGateFunctionsApi* api_;
     KilnGameFuncCall* call_;
+    mutable void* orig_terrain_;
+    mutable void* orig_box_;
+    mutable void* orig_buffers_;
+    mutable void* orig_begin_;
+    mutable void* orig_end_;
+    mutable void* orig_flags_;
+    mutable void* orig_brush_;
 };
 
 template <typename Fn> requires std::invocable<Fn&, const Event&>
@@ -1044,15 +1079,18 @@ struct BeforeEvent {
     void set_result(uint8_t value) noexcept { detail::write_ret(call_->frame, value); }
     void cancel(uint8_t value) noexcept { set_result(value); cancel(); }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : operation(detail::read_arg<void*, 0>(kiln_call_->frame)), brush(detail::read_arg<void*, 1>(kiln_call_->frame)), item(detail::read_arg<uint32_t, 2>(kiln_call_->frame)), call_(kiln_call_) {}
+        : operation(detail::read_arg<void*, 0>(kiln_call_->frame)), brush(detail::read_arg<void*, 1>(kiln_call_->frame)), item(detail::read_arg<uint32_t, 2>(kiln_call_->frame)), call_(kiln_call_), orig_operation_(operation), orig_brush_(brush), orig_item_(item) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, operation);
-        detail::write_arg<1>(call_->frame, brush);
-        detail::write_arg<2>(call_->frame, item);
+        if (detail::value_changed(operation, orig_operation_)) { detail::write_arg<0>(call_->frame, operation); orig_operation_ = operation; }
+        if (detail::value_changed(brush, orig_brush_)) { detail::write_arg<1>(call_->frame, brush); orig_brush_ = brush; }
+        if (detail::value_changed(item, orig_item_)) { detail::write_arg<2>(call_->frame, item); orig_item_ = item; }
     }
 
 private:
     KilnGameFuncCall* call_;
+    mutable void* orig_operation_;
+    mutable void* orig_brush_;
+    mutable uint32_t orig_item_;
 };
 
 struct AfterEvent {
@@ -1084,16 +1122,19 @@ struct OverrideEvent {
     uint8_t result() const noexcept { return detail::read_ret<uint8_t>(call_->frame); }
     void set_result(uint8_t value) noexcept { detail::write_ret(call_->frame, value); }
     OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept
-        : operation(detail::read_arg<void*, 0>(kiln_call_->frame)), brush(detail::read_arg<void*, 1>(kiln_call_->frame)), item(detail::read_arg<uint32_t, 2>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_) {}
+        : operation(detail::read_arg<void*, 0>(kiln_call_->frame)), brush(detail::read_arg<void*, 1>(kiln_call_->frame)), item(detail::read_arg<uint32_t, 2>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_), orig_operation_(operation), orig_brush_(brush), orig_item_(item) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, operation);
-        detail::write_arg<1>(call_->frame, brush);
-        detail::write_arg<2>(call_->frame, item);
+        if (detail::value_changed(operation, orig_operation_)) { detail::write_arg<0>(call_->frame, operation); orig_operation_ = operation; }
+        if (detail::value_changed(brush, orig_brush_)) { detail::write_arg<1>(call_->frame, brush); orig_brush_ = brush; }
+        if (detail::value_changed(item, orig_item_)) { detail::write_arg<2>(call_->frame, item); orig_item_ = item; }
     }
 
 private:
     const KilnGateFunctionsApi* api_;
     KilnGameFuncCall* call_;
+    mutable void* orig_operation_;
+    mutable void* orig_brush_;
+    mutable uint32_t orig_item_;
 };
 
 template <typename Fn> requires std::invocable<Fn&, const Event&>
@@ -1191,16 +1232,20 @@ struct BeforeEvent {
     bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }
     void cancel() noexcept { call_->flags |= KILN_GF_CALL_CANCELLED; }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : list(detail::read_arg<void*, 0>(kiln_call_->frame)), operation(detail::read_arg<void*, 1>(kiln_call_->frame)), description(detail::read_arg<void*, 2>(kiln_call_->frame)), volume(detail::read_arg<float, 3>(kiln_call_->frame)), call_(kiln_call_) {}
+        : list(detail::read_arg<void*, 0>(kiln_call_->frame)), operation(detail::read_arg<void*, 1>(kiln_call_->frame)), description(detail::read_arg<void*, 2>(kiln_call_->frame)), volume(detail::read_arg<float, 3>(kiln_call_->frame)), call_(kiln_call_), orig_list_(list), orig_operation_(operation), orig_description_(description), orig_volume_(volume) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, list);
-        detail::write_arg<1>(call_->frame, operation);
-        detail::write_arg<2>(call_->frame, description);
-        detail::write_arg<3>(call_->frame, volume);
+        if (detail::value_changed(list, orig_list_)) { detail::write_arg<0>(call_->frame, list); orig_list_ = list; }
+        if (detail::value_changed(operation, orig_operation_)) { detail::write_arg<1>(call_->frame, operation); orig_operation_ = operation; }
+        if (detail::value_changed(description, orig_description_)) { detail::write_arg<2>(call_->frame, description); orig_description_ = description; }
+        if (detail::value_changed(volume, orig_volume_)) { detail::write_arg<3>(call_->frame, volume); orig_volume_ = volume; }
     }
 
 private:
     KilnGameFuncCall* call_;
+    mutable void* orig_list_;
+    mutable void* orig_operation_;
+    mutable void* orig_description_;
+    mutable float orig_volume_;
 };
 
 struct AfterEvent {
@@ -1230,17 +1275,21 @@ struct OverrideEvent {
         return api_->call_original(call_);
     }
     OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept
-        : list(detail::read_arg<void*, 0>(kiln_call_->frame)), operation(detail::read_arg<void*, 1>(kiln_call_->frame)), description(detail::read_arg<void*, 2>(kiln_call_->frame)), volume(detail::read_arg<float, 3>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_) {}
+        : list(detail::read_arg<void*, 0>(kiln_call_->frame)), operation(detail::read_arg<void*, 1>(kiln_call_->frame)), description(detail::read_arg<void*, 2>(kiln_call_->frame)), volume(detail::read_arg<float, 3>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_), orig_list_(list), orig_operation_(operation), orig_description_(description), orig_volume_(volume) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, list);
-        detail::write_arg<1>(call_->frame, operation);
-        detail::write_arg<2>(call_->frame, description);
-        detail::write_arg<3>(call_->frame, volume);
+        if (detail::value_changed(list, orig_list_)) { detail::write_arg<0>(call_->frame, list); orig_list_ = list; }
+        if (detail::value_changed(operation, orig_operation_)) { detail::write_arg<1>(call_->frame, operation); orig_operation_ = operation; }
+        if (detail::value_changed(description, orig_description_)) { detail::write_arg<2>(call_->frame, description); orig_description_ = description; }
+        if (detail::value_changed(volume, orig_volume_)) { detail::write_arg<3>(call_->frame, volume); orig_volume_ = volume; }
     }
 
 private:
     const KilnGateFunctionsApi* api_;
     KilnGameFuncCall* call_;
+    mutable void* orig_list_;
+    mutable void* orig_operation_;
+    mutable void* orig_description_;
+    mutable float orig_volume_;
 };
 
 template <typename Fn> requires std::invocable<Fn&, const Event&>
@@ -1350,20 +1399,28 @@ struct BeforeEvent {
     void set_result(float value) noexcept { detail::write_ret(call_->frame, value); }
     void cancel(float value) noexcept { set_result(value); cancel(); }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : list(detail::read_arg<void*, 0>(kiln_call_->frame)), operation(detail::read_arg<void*, 1>(kiln_call_->frame)), actor(detail::read_arg<void*, 2>(kiln_call_->frame)), inventories(detail::read_arg<void*, 3>(kiln_call_->frame)), items(detail::read_arg<void*, 4>(kiln_call_->frame)), description(detail::read_arg<void*, 5>(kiln_call_->frame)), volume(detail::read_arg<float, 6>(kiln_call_->frame)), sources(detail::read_arg<void*, 7>(kiln_call_->frame)), call_(kiln_call_) {}
+        : list(detail::read_arg<void*, 0>(kiln_call_->frame)), operation(detail::read_arg<void*, 1>(kiln_call_->frame)), actor(detail::read_arg<void*, 2>(kiln_call_->frame)), inventories(detail::read_arg<void*, 3>(kiln_call_->frame)), items(detail::read_arg<void*, 4>(kiln_call_->frame)), description(detail::read_arg<void*, 5>(kiln_call_->frame)), volume(detail::read_arg<float, 6>(kiln_call_->frame)), sources(detail::read_arg<void*, 7>(kiln_call_->frame)), call_(kiln_call_), orig_list_(list), orig_operation_(operation), orig_actor_(actor), orig_inventories_(inventories), orig_items_(items), orig_description_(description), orig_volume_(volume), orig_sources_(sources) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, list);
-        detail::write_arg<1>(call_->frame, operation);
-        detail::write_arg<2>(call_->frame, actor);
-        detail::write_arg<3>(call_->frame, inventories);
-        detail::write_arg<4>(call_->frame, items);
-        detail::write_arg<5>(call_->frame, description);
-        detail::write_arg<6>(call_->frame, volume);
-        detail::write_arg<7>(call_->frame, sources);
+        if (detail::value_changed(list, orig_list_)) { detail::write_arg<0>(call_->frame, list); orig_list_ = list; }
+        if (detail::value_changed(operation, orig_operation_)) { detail::write_arg<1>(call_->frame, operation); orig_operation_ = operation; }
+        if (detail::value_changed(actor, orig_actor_)) { detail::write_arg<2>(call_->frame, actor); orig_actor_ = actor; }
+        if (detail::value_changed(inventories, orig_inventories_)) { detail::write_arg<3>(call_->frame, inventories); orig_inventories_ = inventories; }
+        if (detail::value_changed(items, orig_items_)) { detail::write_arg<4>(call_->frame, items); orig_items_ = items; }
+        if (detail::value_changed(description, orig_description_)) { detail::write_arg<5>(call_->frame, description); orig_description_ = description; }
+        if (detail::value_changed(volume, orig_volume_)) { detail::write_arg<6>(call_->frame, volume); orig_volume_ = volume; }
+        if (detail::value_changed(sources, orig_sources_)) { detail::write_arg<7>(call_->frame, sources); orig_sources_ = sources; }
     }
 
 private:
     KilnGameFuncCall* call_;
+    mutable void* orig_list_;
+    mutable void* orig_operation_;
+    mutable void* orig_actor_;
+    mutable void* orig_inventories_;
+    mutable void* orig_items_;
+    mutable void* orig_description_;
+    mutable float orig_volume_;
+    mutable void* orig_sources_;
 };
 
 struct AfterEvent {
@@ -1405,21 +1462,29 @@ struct OverrideEvent {
     float result() const noexcept { return detail::read_ret<float>(call_->frame); }
     void set_result(float value) noexcept { detail::write_ret(call_->frame, value); }
     OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept
-        : list(detail::read_arg<void*, 0>(kiln_call_->frame)), operation(detail::read_arg<void*, 1>(kiln_call_->frame)), actor(detail::read_arg<void*, 2>(kiln_call_->frame)), inventories(detail::read_arg<void*, 3>(kiln_call_->frame)), items(detail::read_arg<void*, 4>(kiln_call_->frame)), description(detail::read_arg<void*, 5>(kiln_call_->frame)), volume(detail::read_arg<float, 6>(kiln_call_->frame)), sources(detail::read_arg<void*, 7>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_) {}
+        : list(detail::read_arg<void*, 0>(kiln_call_->frame)), operation(detail::read_arg<void*, 1>(kiln_call_->frame)), actor(detail::read_arg<void*, 2>(kiln_call_->frame)), inventories(detail::read_arg<void*, 3>(kiln_call_->frame)), items(detail::read_arg<void*, 4>(kiln_call_->frame)), description(detail::read_arg<void*, 5>(kiln_call_->frame)), volume(detail::read_arg<float, 6>(kiln_call_->frame)), sources(detail::read_arg<void*, 7>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_), orig_list_(list), orig_operation_(operation), orig_actor_(actor), orig_inventories_(inventories), orig_items_(items), orig_description_(description), orig_volume_(volume), orig_sources_(sources) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, list);
-        detail::write_arg<1>(call_->frame, operation);
-        detail::write_arg<2>(call_->frame, actor);
-        detail::write_arg<3>(call_->frame, inventories);
-        detail::write_arg<4>(call_->frame, items);
-        detail::write_arg<5>(call_->frame, description);
-        detail::write_arg<6>(call_->frame, volume);
-        detail::write_arg<7>(call_->frame, sources);
+        if (detail::value_changed(list, orig_list_)) { detail::write_arg<0>(call_->frame, list); orig_list_ = list; }
+        if (detail::value_changed(operation, orig_operation_)) { detail::write_arg<1>(call_->frame, operation); orig_operation_ = operation; }
+        if (detail::value_changed(actor, orig_actor_)) { detail::write_arg<2>(call_->frame, actor); orig_actor_ = actor; }
+        if (detail::value_changed(inventories, orig_inventories_)) { detail::write_arg<3>(call_->frame, inventories); orig_inventories_ = inventories; }
+        if (detail::value_changed(items, orig_items_)) { detail::write_arg<4>(call_->frame, items); orig_items_ = items; }
+        if (detail::value_changed(description, orig_description_)) { detail::write_arg<5>(call_->frame, description); orig_description_ = description; }
+        if (detail::value_changed(volume, orig_volume_)) { detail::write_arg<6>(call_->frame, volume); orig_volume_ = volume; }
+        if (detail::value_changed(sources, orig_sources_)) { detail::write_arg<7>(call_->frame, sources); orig_sources_ = sources; }
     }
 
 private:
     const KilnGateFunctionsApi* api_;
     KilnGameFuncCall* call_;
+    mutable void* orig_list_;
+    mutable void* orig_operation_;
+    mutable void* orig_actor_;
+    mutable void* orig_inventories_;
+    mutable void* orig_items_;
+    mutable void* orig_description_;
+    mutable float orig_volume_;
+    mutable void* orig_sources_;
 };
 
 template <typename Fn> requires std::invocable<Fn&, const Event&>

@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from peimg import Image
 from sides import merged
 from sigdb_check import Resolver, parse
+from game_functions import symbols_bound_in
 
 ROOT = Path(__file__).resolve().parents[3]
 ENV = "KILN_HAMMER_EXE"
@@ -66,7 +67,9 @@ class HammerDefinitions(unittest.TestCase):
         # S5: the link's file reads the feature, its site and its two constants, nothing else of sigdb
         code = SERVICE.read_text()
         self.assertIn(f'kFeature = "{FEATURE}"', code)
-        self.assertEqual(["gameplay/PlaceBlueprintMaterial"], re.findall(r'symbol\(kstr\("([^"]+)"\)', code))
+        # the site comes through kiln.gate.functions (gameplay.placeBlueprint's tap), no raw symbol lookup is left
+        self.assertEqual([], re.findall(r'symbol\(kstr\("([^"]+)"\)', code))
+        self.assertEqual({"gameplay/PlaceBlueprintMaterial"}, symbols_bound_in(code))
         self.assertEqual(["gameplay/op.player", "gameplay/blueprint.material_id"],
                          re.findall(r'constant\(kstr\("([^"]+)"\)', code))
         users = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "native").rglob("*.[ch]pp")

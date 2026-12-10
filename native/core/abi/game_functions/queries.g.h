@@ -549,14 +549,16 @@ struct BeforeEvent {
     uintptr_t caller() const noexcept { return call_->caller; }
     bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : server(detail::read_arg<void*, 0>(kiln_call_->frame)), arg(detail::read_arg<void*, 1>(kiln_call_->frame)), call_(kiln_call_) {}
+        : server(detail::read_arg<void*, 0>(kiln_call_->frame)), arg(detail::read_arg<void*, 1>(kiln_call_->frame)), call_(kiln_call_), orig_server_(server), orig_arg_(arg) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, server);
-        detail::write_arg<1>(call_->frame, arg);
+        if (detail::value_changed(server, orig_server_)) { detail::write_arg<0>(call_->frame, server); orig_server_ = server; }
+        if (detail::value_changed(arg, orig_arg_)) { detail::write_arg<1>(call_->frame, arg); orig_arg_ = arg; }
     }
 
 private:
     KilnGameFuncCall* call_;
+    mutable void* orig_server_;
+    mutable void* orig_arg_;
 };
 
 struct AfterEvent {

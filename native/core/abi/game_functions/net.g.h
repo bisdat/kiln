@@ -187,16 +187,20 @@ struct BeforeEvent {
     uintptr_t caller() const noexcept { return call_->caller; }
     bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : out(detail::read_arg<void*, 0>(kiln_call_->frame)), session(detail::read_arg<void*, 1>(kiln_call_->frame)), socket(detail::read_arg<void*, 2>(kiln_call_->frame)), spec(detail::read_arg<const void*, 3>(kiln_call_->frame)), call_(kiln_call_) {}
+        : out(detail::read_arg<void*, 0>(kiln_call_->frame)), session(detail::read_arg<void*, 1>(kiln_call_->frame)), socket(detail::read_arg<void*, 2>(kiln_call_->frame)), spec(detail::read_arg<const void*, 3>(kiln_call_->frame)), call_(kiln_call_), orig_out_(out), orig_session_(session), orig_socket_(socket), orig_spec_(spec) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, out);
-        detail::write_arg<1>(call_->frame, session);
-        detail::write_arg<2>(call_->frame, socket);
-        detail::write_arg<3>(call_->frame, spec);
+        if (detail::value_changed(out, orig_out_)) { detail::write_arg<0>(call_->frame, out); orig_out_ = out; }
+        if (detail::value_changed(session, orig_session_)) { detail::write_arg<1>(call_->frame, session); orig_session_ = session; }
+        if (detail::value_changed(socket, orig_socket_)) { detail::write_arg<2>(call_->frame, socket); orig_socket_ = socket; }
+        if (detail::value_changed(spec, orig_spec_)) { detail::write_arg<3>(call_->frame, spec); orig_spec_ = spec; }
     }
 
 private:
     KilnGameFuncCall* call_;
+    mutable void* orig_out_;
+    mutable void* orig_session_;
+    mutable void* orig_socket_;
+    mutable const void* orig_spec_;
 };
 
 struct AfterEvent {
@@ -316,14 +320,16 @@ struct BeforeEvent {
     bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }
     void cancel() noexcept { call_->flags |= KILN_GF_CALL_CANCELLED; }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : session(detail::read_arg<void*, 0>(kiln_call_->frame)), handle(detail::read_arg<void*, 1>(kiln_call_->frame)), call_(kiln_call_) {}
+        : session(detail::read_arg<void*, 0>(kiln_call_->frame)), handle(detail::read_arg<void*, 1>(kiln_call_->frame)), call_(kiln_call_), orig_session_(session), orig_handle_(handle) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, session);
-        detail::write_arg<1>(call_->frame, handle);
+        if (detail::value_changed(session, orig_session_)) { detail::write_arg<0>(call_->frame, session); orig_session_ = session; }
+        if (detail::value_changed(handle, orig_handle_)) { detail::write_arg<1>(call_->frame, handle); orig_handle_ = handle; }
     }
 
 private:
     KilnGameFuncCall* call_;
+    mutable void* orig_session_;
+    mutable void* orig_handle_;
 };
 
 struct AfterEvent {
@@ -646,15 +652,18 @@ struct BeforeEvent {
     bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }
     void cancel() noexcept { call_->flags |= KILN_GF_CALL_CANCELLED; }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : gameServer(detail::read_arg<void*, 0>(kiln_call_->frame)), peer(detail::read_arg<uint32_t, 1>(kiln_call_->frame)), message(detail::read_arg<const void*, 2>(kiln_call_->frame)), call_(kiln_call_) {}
+        : gameServer(detail::read_arg<void*, 0>(kiln_call_->frame)), peer(detail::read_arg<uint32_t, 1>(kiln_call_->frame)), message(detail::read_arg<const void*, 2>(kiln_call_->frame)), call_(kiln_call_), orig_gameServer_(gameServer), orig_peer_(peer), orig_message_(message) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, gameServer);
-        detail::write_arg<1>(call_->frame, peer);
-        detail::write_arg<2>(call_->frame, message);
+        if (detail::value_changed(gameServer, orig_gameServer_)) { detail::write_arg<0>(call_->frame, gameServer); orig_gameServer_ = gameServer; }
+        if (detail::value_changed(peer, orig_peer_)) { detail::write_arg<1>(call_->frame, peer); orig_peer_ = peer; }
+        if (detail::value_changed(message, orig_message_)) { detail::write_arg<2>(call_->frame, message); orig_message_ = message; }
     }
 
 private:
     KilnGameFuncCall* call_;
+    mutable void* orig_gameServer_;
+    mutable uint32_t orig_peer_;
+    mutable const void* orig_message_;
 };
 
 struct AfterEvent {
@@ -777,17 +786,22 @@ struct BeforeEvent {
     bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }
     void cancel() noexcept { call_->flags |= KILN_GF_CALL_CANCELLED; }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : storage(detail::read_arg<void*, 0>(kiln_call_->frame)), player(detail::read_arg<void*, 1>(kiln_call_->frame)), state(detail::read_arg<void*, 2>(kiln_call_->frame)), entity(detail::read_arg<uint32_t, 3>(kiln_call_->frame)), options(detail::read_arg<void*, 4>(kiln_call_->frame)), call_(kiln_call_) {}
+        : storage(detail::read_arg<void*, 0>(kiln_call_->frame)), player(detail::read_arg<void*, 1>(kiln_call_->frame)), state(detail::read_arg<void*, 2>(kiln_call_->frame)), entity(detail::read_arg<uint32_t, 3>(kiln_call_->frame)), options(detail::read_arg<void*, 4>(kiln_call_->frame)), call_(kiln_call_), orig_storage_(storage), orig_player_(player), orig_state_(state), orig_entity_(entity), orig_options_(options) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, storage);
-        detail::write_arg<1>(call_->frame, player);
-        detail::write_arg<2>(call_->frame, state);
-        detail::write_arg<3>(call_->frame, entity);
-        detail::write_arg<4>(call_->frame, options);
+        if (detail::value_changed(storage, orig_storage_)) { detail::write_arg<0>(call_->frame, storage); orig_storage_ = storage; }
+        if (detail::value_changed(player, orig_player_)) { detail::write_arg<1>(call_->frame, player); orig_player_ = player; }
+        if (detail::value_changed(state, orig_state_)) { detail::write_arg<2>(call_->frame, state); orig_state_ = state; }
+        if (detail::value_changed(entity, orig_entity_)) { detail::write_arg<3>(call_->frame, entity); orig_entity_ = entity; }
+        if (detail::value_changed(options, orig_options_)) { detail::write_arg<4>(call_->frame, options); orig_options_ = options; }
     }
 
 private:
     KilnGameFuncCall* call_;
+    mutable void* orig_storage_;
+    mutable void* orig_player_;
+    mutable void* orig_state_;
+    mutable uint32_t orig_entity_;
+    mutable void* orig_options_;
 };
 
 struct AfterEvent {
@@ -908,13 +922,14 @@ struct BeforeEvent {
     void set_result(uint64_t value) noexcept { detail::write_ret(call_->frame, value); }
     void cancel(uint64_t value) noexcept { set_result(value); cancel(); }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : gameServer(detail::read_arg<void*, 0>(kiln_call_->frame)), call_(kiln_call_) {}
+        : gameServer(detail::read_arg<void*, 0>(kiln_call_->frame)), call_(kiln_call_), orig_gameServer_(gameServer) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, gameServer);
+        if (detail::value_changed(gameServer, orig_gameServer_)) { detail::write_arg<0>(call_->frame, gameServer); orig_gameServer_ = gameServer; }
     }
 
 private:
     KilnGameFuncCall* call_;
+    mutable void* orig_gameServer_;
 };
 
 struct AfterEvent {
@@ -942,14 +957,15 @@ struct OverrideEvent {
     uint64_t result() const noexcept { return detail::read_ret<uint64_t>(call_->frame); }
     void set_result(uint64_t value) noexcept { detail::write_ret(call_->frame, value); }
     OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept
-        : gameServer(detail::read_arg<void*, 0>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_) {}
+        : gameServer(detail::read_arg<void*, 0>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_), orig_gameServer_(gameServer) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, gameServer);
+        if (detail::value_changed(gameServer, orig_gameServer_)) { detail::write_arg<0>(call_->frame, gameServer); orig_gameServer_ = gameServer; }
     }
 
 private:
     const KilnGateFunctionsApi* api_;
     KilnGameFuncCall* call_;
+    mutable void* orig_gameServer_;
 };
 
 template <typename Fn> requires std::invocable<Fn&, const Event&>
@@ -1323,13 +1339,14 @@ struct BeforeEvent {
     uintptr_t caller() const noexcept { return call_->caller; }
     bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : gameClient(detail::read_arg<void*, 0>(kiln_call_->frame)), call_(kiln_call_) {}
+        : gameClient(detail::read_arg<void*, 0>(kiln_call_->frame)), call_(kiln_call_), orig_gameClient_(gameClient) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, gameClient);
+        if (detail::value_changed(gameClient, orig_gameClient_)) { detail::write_arg<0>(call_->frame, gameClient); orig_gameClient_ = gameClient; }
     }
 
 private:
     KilnGameFuncCall* call_;
+    mutable void* orig_gameClient_;
 };
 
 struct AfterEvent {
@@ -1928,14 +1945,16 @@ struct BeforeEvent {
     uintptr_t caller() const noexcept { return call_->caller; }
     bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : playerCtx(detail::read_arg<void*, 0>(kiln_call_->frame)), world(detail::read_arg<void*, 1>(kiln_call_->frame)), call_(kiln_call_) {}
+        : playerCtx(detail::read_arg<void*, 0>(kiln_call_->frame)), world(detail::read_arg<void*, 1>(kiln_call_->frame)), call_(kiln_call_), orig_playerCtx_(playerCtx), orig_world_(world) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, playerCtx);
-        detail::write_arg<1>(call_->frame, world);
+        if (detail::value_changed(playerCtx, orig_playerCtx_)) { detail::write_arg<0>(call_->frame, playerCtx); orig_playerCtx_ = playerCtx; }
+        if (detail::value_changed(world, orig_world_)) { detail::write_arg<1>(call_->frame, world); orig_world_ = world; }
     }
 
 private:
     KilnGameFuncCall* call_;
+    mutable void* orig_playerCtx_;
+    mutable void* orig_world_;
 };
 
 struct AfterEvent {

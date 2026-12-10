@@ -230,17 +230,22 @@ struct BeforeEvent {
     uintptr_t caller() const noexcept { return call_->caller; }
     bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }
     explicit BeforeEvent(KilnGameFuncCall* kiln_call_) noexcept
-        : resultOut(detail::read_arg<void*, 0>(kiln_call_->frame)), blob(detail::read_arg<void*, 1>(kiln_call_->frame)), server(detail::read_arg<void*, 2>(kiln_call_->frame)), slot(detail::read_arg<uint32_t, 3>(kiln_call_->frame)), setup(detail::read_arg<void*, 4>(kiln_call_->frame)), call_(kiln_call_) {}
+        : resultOut(detail::read_arg<void*, 0>(kiln_call_->frame)), blob(detail::read_arg<void*, 1>(kiln_call_->frame)), server(detail::read_arg<void*, 2>(kiln_call_->frame)), slot(detail::read_arg<uint32_t, 3>(kiln_call_->frame)), setup(detail::read_arg<void*, 4>(kiln_call_->frame)), call_(kiln_call_), orig_resultOut_(resultOut), orig_blob_(blob), orig_server_(server), orig_slot_(slot), orig_setup_(setup) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, resultOut);
-        detail::write_arg<1>(call_->frame, blob);
-        detail::write_arg<2>(call_->frame, server);
-        detail::write_arg<3>(call_->frame, slot);
-        detail::write_arg<4>(call_->frame, setup);
+        if (detail::value_changed(resultOut, orig_resultOut_)) { detail::write_arg<0>(call_->frame, resultOut); orig_resultOut_ = resultOut; }
+        if (detail::value_changed(blob, orig_blob_)) { detail::write_arg<1>(call_->frame, blob); orig_blob_ = blob; }
+        if (detail::value_changed(server, orig_server_)) { detail::write_arg<2>(call_->frame, server); orig_server_ = server; }
+        if (detail::value_changed(slot, orig_slot_)) { detail::write_arg<3>(call_->frame, slot); orig_slot_ = slot; }
+        if (detail::value_changed(setup, orig_setup_)) { detail::write_arg<4>(call_->frame, setup); orig_setup_ = setup; }
     }
 
 private:
     KilnGameFuncCall* call_;
+    mutable void* orig_resultOut_;
+    mutable void* orig_blob_;
+    mutable void* orig_server_;
+    mutable uint32_t orig_slot_;
+    mutable void* orig_setup_;
 };
 
 struct AfterEvent {

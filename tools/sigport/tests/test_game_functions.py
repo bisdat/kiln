@@ -299,7 +299,9 @@ class GameFunctionsSigportTests(unittest.TestCase):
             rc2 = gf.main(["export-map", "--root", str(REPO), "--side", "both"])
         self.assertEqual(rc2, 0)
         doc = json.loads(ebuf.getvalue())
-        self.assertEqual(len(doc["functions"]), 558)
+        # every catalog entry is exported once (the count follows the catalog: 558 at Phase 5, 564 after 32.34's hooks)
+        catalog = json.loads((REPO / "schema/registry/gameFunctions.json").read_text(encoding="utf-8"))["entries"]
+        self.assertEqual(sorted(f["id"] for f in doc["functions"]), sorted(e["id"] for e in catalog))
         by_id = {f["id"]: f for f in doc["functions"]}
         self.assertIn("server", by_id["items.equipItem"]["rva"])
         self.assertIn("client", by_id["items.equipItem"]["rva"])

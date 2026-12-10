@@ -4,7 +4,8 @@
 # casts MUST register entries in schema/registry/gameFunctions.json and use kiln::gate::functions
 # (game_functions.g.h), or carry an audited "// gate: raw-function <reason>" tag.
 #
-# kind: "legacy" (pending Phase 4 migration; fails --strict-functions) or "exempt" (audited permanent exemption).
+# kind: "exempt" (audited permanent exemption, non-game DLLs). "legacy" (pending migration) fails in every mode since the
+# migration finished (0.2.0-dev.32.35). An exempt file's raw access is capped by its row in tools/gate/functions_raw.tsv.
 # Delete a row once its file migrates to gameFunctions; gate_check.py reports stale rows automatically.
 # path	subsystem	kind	note
 native/plugins/emf/include/emf/emf.hpp	plugins/emf	exempt	EMF foreign-mod C++ SDK header casting dynamically resolved foreign symbol addresses

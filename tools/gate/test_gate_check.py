@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: MIT
 """Tests of tools/gate/gate_check.py on a throwaway repository: an untagged new file with game-memory access fails, a
 binder tag or an inventory allowlist row passes, an exempt tag outside the closed classes fails, a pending row passes
-(and fails with --strict), a stale row is listed. python3 -I tools/gate/test_gate_check.py"""
+(and fails with --strict), a stale row is listed; the gameFunctions ratchet: raw function access needs a raw-function
+tag or an exempt row, a legacy row fails, and an allowlisted file may not grow past its functions_raw.tsv ceiling.
+python3 -I tools/gate/test_gate_check.py"""
 import os
 import shutil
 import subprocess
@@ -24,6 +26,7 @@ class GateCheck(unittest.TestCase):
             f.write('{"symbols": {"combat/set_health": {}}}')
         self.inv = ['# header\n']
         self.fn_legacy = None
+        self.fn_raw = None  # None: write ceilings for every allowlisted file (gate_check.py --write-functions-raw first)
         subprocess.run(['git', 'init', '-q', self.root], check=True)
 
     def tearDown(self):
@@ -45,6 +48,16 @@ class GateCheck(unittest.TestCase):
                 f.writelines(self.fn_legacy)
         elif os.path.exists(fn_path):
             os.remove(fn_path)
+        raw_path = os.path.join(self.root, 'tools/gate/functions_raw.tsv')
+        if self.fn_raw is not None:
+            with open(raw_path, 'w') as f:
+                f.writelines(self.fn_raw)
+        else:
+            # the ceilings of the tree as it is: the tests below that are not about ceilings see no ceiling finding
+            if os.path.exists(raw_path):
+                os.remove(raw_path)
+            subprocess.run([sys.executable, '-I', CHECK, '--root', self.root, '--write-functions-raw'],
+                           capture_output=True, text=True)
         r = subprocess.run([sys.executable, '-I', CHECK, '--root', self.root, *args], capture_output=True, text=True)
         return r.returncode, r.stdout
 
@@ -242,19 +255,15 @@ class GateCheck(unittest.TestCase):
             'native/services/x/migrated.cpp\tservices/x\tlegacy\tAlready migrated to gameFunctions\n',
             'native/services/x/deleted.cpp\tservices/x\tlegacy\tRemoved file\n',
         ]
-        rc, out = self.run_check()
-        self.assertEqual(rc, 0, out)
-        self.assertIn('1 exempt, 1 legacy', out)
-        self.assertIn('stale functions_legacy row: native/services/x/migrated.cpp (no raw function access found now)', out)
-        self.assertIn('stale functions_legacy row: native/services/x/deleted.cpp (gone)', out)
-
-        rc_strict, out_strict = self.run_check('--strict')
-        self.assertEqual(rc_strict, 0, out_strict)
-
-        rc_sf, out_sf = self.run_check('--strict-functions')
-        self.assertEqual(rc_sf, 1, out_sf)
-        self.assertIn('native/services/x/old_hook.cpp:2: legacy raw game-function access still outside gameFunctions', out_sf)
-        self.assertNotIn('win32_bridge.cpp', out_sf.split('FAIL', 1)[1])
+        # the migration is finished: a legacy row fails in every mode (tools/check.sh runs the plain mode)
+        for flags in ((), ('--strict',), ('--strict-functions',), ('--strict', '--strict-functions')):
+            rc, out = self.run_check(*flags)
+            self.assertEqual(rc, 1, out)
+            self.assertIn('1 exempt, 1 legacy', out)
+            self.assertIn('stale functions_legacy row: native/services/x/migrated.cpp (no raw function access found now)', out)
+            self.assertIn('stale functions_legacy row: native/services/x/deleted.cpp (gone)', out)
+            self.assertIn('native/services/x/old_hook.cpp:2: legacy raw game-function access still outside gameFunctions', out)
+            self.assertNotIn('win32_bridge.cpp', out.split('FAIL', 1)[1])
 
     def test_functions_legacy_invalid_kind_and_short_exempt_note_fail(self):
         self.put('native/services/x/a.cpp', '// gate: binder hooks\nstatic kiln::RawHook g_a;\n')
@@ -325,12 +334,14 @@ class GateCheck(unittest.TestCase):
         ]
         jp = os.path.join(self.root, 'report.json')
         rc, out = self.run_check('--json', jp)
-        self.assertEqual(rc, 0, out)
+        self.assertEqual(rc, 1, out)  # a legacy row fails in every mode now; the JSON still has the section
         with open(jp, encoding='utf-8') as jf:
             data = json.load(jf)
         self.assertIn('functions', data)
         self.assertEqual(data['functions']['flagged'], 1)
         self.assertEqual(data['functions']['counts']['fn_legacy'], 1)
+        self.assertEqual(data['functions']['stale_ceilings'], [])
+        self.assertTrue(any('legacy raw game-function access' in x for x in data['functions']['findings']))
 
     def test_multiline_casts_and_c_style_function_pointer_casts_caught(self):
         cases = [
@@ -535,6 +546,83 @@ class GateCheck(unittest.TestCase):
         rc2, out2 = self.run_check()
         self.assertEqual(rc2, 1, out2)
         self.assertIn('native/services/x/tagged_and_listed.cpp: duplicate functions_legacy row', out2)
+
+    def test_new_raw_hook_in_tagged_file_fails_against_its_ceiling(self):
+        # a tag allows the raw access the file has (a data anchor here), not a new raw hook beside it
+        self.put('native/services/x/anchors.cpp',
+                 '// gate: binder hooks\n'
+                 '// gate: raw-function non-function data anchor read through api->symbol\n'
+                 'bool a(const KilnApi* api, uintptr_t* v) { return api->symbol(kstr("x/Data"), v) == KILN_OK; }\n')
+        self.fn_raw = ['# path\tceiling\n', 'native/services/x/anchors.cpp\tsymbol_lookup 1\n']
+        for flags in ((), ('--strict', '--strict-functions')):
+            rc, out = self.run_check(*flags)
+            self.assertEqual(rc, 0, out)
+        with open(os.path.join(self.root, 'native/services/x/anchors.cpp'), 'a') as f:
+            f.write('static kiln::RawHook g_new_hook;\n')
+        subprocess.run(['git', '-C', self.root, 'add', 'native/services/x/anchors.cpp'], check=True)
+        for flags in ((), ('--strict', '--strict-functions')):
+            rc, out = self.run_check(*flags)
+            self.assertEqual(rc, 1, out)
+            self.assertIn('native/services/x/anchors.cpp: new raw game-function access in an allowlisted file (raw_hook 1 > 0', out)
+
+    def test_more_of_the_same_kind_in_exempt_file_fails(self):
+        self.put('native/services/x/win32.cpp',
+                 '// gate: exempt process plumbing\n'
+                 'static safetyhook::InlineHook g_loadlib;\n')
+        self.fn_legacy = ['# path\tsubsystem\tkind\tnote\n',
+                          'native/services/x/win32.cpp\tservices/x\texempt\tWin32 LoadLibraryExW process hook\n']
+        self.fn_raw = ['native/services/x/win32.cpp\traw_hook 1\n']
+        rc, out = self.run_check('--strict', '--strict-functions')
+        self.assertEqual(rc, 0, out)
+        self.put('native/services/x/win32.cpp',
+                 '// gate: exempt process plumbing\n'
+                 'static safetyhook::InlineHook g_loadlib;\n'
+                 'static kiln::RawHook g_game_hook;\n')
+        rc, out = self.run_check()
+        self.assertEqual(rc, 1, out)
+        self.assertIn('native/services/x/win32.cpp: new raw game-function access in an allowlisted file (raw_hook 2 > 1', out)
+
+    def test_allowlisted_file_without_ceiling_fails_and_stale_ceilings_listed(self):
+        self.put('native/services/x/tagged.cpp',
+                 '// gate: binder hooks\n'
+                 '// gate: raw-function dynamic loader bridge for foreign DLL\n'
+                 'static kiln::RawHook g_a;\nstatic kiln::RawHook g_b;\n')
+        self.fn_raw = ['native/services/x/gone.cpp\traw_hook 1\n']
+        rc, out = self.run_check()
+        self.assertEqual(rc, 1, out)
+        self.assertIn('native/services/x/tagged.cpp: raw game-function access allowed by a tag or an exempt row has no ceiling', out)
+        self.assertIn('native/services/x/tagged.cpp\traw_hook 2', out)
+        self.assertIn('stale functions_raw ceiling: native/services/x/gone.cpp (gone)', out)
+        self.fn_raw = ['native/services/x/tagged.cpp\traw_hook 3\n']
+        rc, out = self.run_check()
+        self.assertEqual(rc, 0, out)
+        self.assertIn('stale functions_raw ceiling: native/services/x/tagged.cpp (ceiling raw_hook 3, now raw_hook 2: lower it)', out)
+
+    def test_bad_ceiling_rows_fail(self):
+        self.put('native/services/x/clean.cpp', 'int ok() { return 1; }\n')
+        for bad in ('native/services/x/a.cpp\thooks 1\n', 'native/services/x/a.cpp\traw_hook x\n', 'native/services/x/a.cpp\n'):
+            with self.subTest(row=bad.strip()):
+                self.fn_raw = [bad]
+                rc, out = self.run_check()
+                self.assertEqual(rc, 1, out)
+                self.assertIn('functions_raw.tsv:1: a row is', out)
+        self.fn_raw = ['native/services/x/a.cpp\traw_hook 1\n', 'native/services/x/a.cpp\traw_hook 1\n']
+        rc, out = self.run_check()
+        self.assertEqual(rc, 1, out)
+        self.assertIn('native/services/x/a.cpp: duplicate functions_raw row', out)
+
+    def test_write_functions_raw_records_allowlisted_files_only(self):
+        self.put('native/services/x/tagged.cpp',
+                 '// gate: binder hooks\n'
+                 '// gate: raw-function dynamic loader bridge for foreign DLL\n'
+                 'static kiln::RawHook g_a;\nbool s(const KilnApi* api, uintptr_t* v) { return api->symbol(kstr("x/D"), v) == KILN_OK; }\n')
+        self.put('native/services/x/clean.cpp', 'int ok() { return 1; }\n')
+        self.fn_raw = []
+        rc, out = self.run_check('--write-functions-raw')
+        self.assertEqual(rc, 0, out)
+        with open(os.path.join(self.root, 'tools/gate/functions_raw.tsv')) as f:
+            rows = [l for l in f if not l.startswith('#')]
+        self.assertEqual(rows, ['native/services/x/tagged.cpp\traw_hook 1, symbol_lookup 1\n'])
 
     def test_check_sh_summary_line_parsing(self):
         import re as _re

@@ -9,6 +9,7 @@ validation against sigdb/symbols/ and sigdb/types/, Win64 register & mode/tap ru
 """
 import copy
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -438,6 +439,9 @@ class FunctionKindTests(unittest.TestCase):
         # Reserved event member names refused
         bad(lambda s: s["entries"][0]["params"][0].update(name="caller"), "reserved")
         bad(lambda s: s["entries"][0]["taps"][0]["reads"][0].update(name="caller"), "invalid binding name")
+        # orig_<name>_ is the snapshot an event compares against before writing back
+        bad(lambda s: s["entries"][0]["params"][0].update(name="orig_uiSystem_"), "reserved")
+        bad(lambda s: s["entries"][0]["taps"][0]["reads"][0].update(name="orig_uiSlot_"), "invalid binding name")
         # xmm128 refused on GPR and on function params/returns
         bad(lambda s: s["entries"][3]["taps"][2]["reads"][0].update(reg="rax"), "xmm0..xmm15")
         bad(lambda s: s["entries"][3]["taps"][2]["writes"][0].update(reg="rax"), "xmm0..xmm15")
@@ -546,8 +550,11 @@ class FunctionKindTests(unittest.TestCase):
             self.assertIn("items.equipItem", doc_md)
             self.assertIn("combat.applyDamage", doc_md)
             self.assertIn("observe (mutates memory)", doc_md)
-            self.assertIn("native/core/abi/game_functions/<area>.g.h", doc_md)
+            self.assertIn("`game_functions/<area>.g.h`", doc_md)
             self.assertNotIn("\u2014", doc_md)
+            internal_md = out[rg.GATE_FUNCTIONS_INTERNAL_DOC]
+            self.assertIn("native/core/abi/game_functions/<area>.g.h", internal_md)
+            self.assertNotIn("\u2014", internal_md)
 
             # Per-area headers + common + umbrella + stale check!
             expected_headers = {
@@ -651,6 +658,7 @@ class FunctionKindTests(unittest.TestCase):
                         '    uintptr_t tap_addr = 0x140056780ull;\n'
                         '    int destroyed = 0;\n'
                         '    bool orig_called = false;\n'
+                        '    uint64_t orig_seen_gpr3 = 0;\n'
                         '    int call_calls = 0;\n'
                         '    int call_ex_calls = 0;\n'
                         '    int32_t last_call_ex_below = 0;\n'
@@ -691,7 +699,7 @@ class FunctionKindTests(unittest.TestCase):
                         '    return g_mock.fake_fn ? g_mock.fake_fn(f, g_mock.fake_user) : KILN_ERR_UNAVAILABLE;\n'
                         '}\n'
                         'static KilnResult KILN_CALL m_call_orig(KilnGameFuncCall* c) {\n'
-                        '    g_mock.orig_called = true; c->flags |= KILN_GF_CALL_ORIG_CALLED;\n'
+                        '    g_mock.orig_called = true; c->flags |= KILN_GF_CALL_ORIG_CALLED; g_mock.orig_seen_gpr3 = c->frame->gpr[3];\n'
                         '    c->frame->rax = c->frame->gpr[0]; return KILN_OK;\n'
                         '}\n'
                         'static KilnResult KILN_CALL m_set_fake(uint32_t, KilnGameFuncFakeFn fn, void* u, KilnHandle* out) {\n'
@@ -821,6 +829,40 @@ class FunctionKindTests(unittest.TestCase):
                         '        int out_buf = 0;\n'
                         '        auto r = gf::items::equipItem::invoke_for_test(&out_buf, nullptr, 1, 2, 0x5678);\n'
                         '        assert(r.ok() && g_mock.orig_called && r.value == &out_buf);\n'
+                        '    }\n'
+                        '    // BEFORE and OVERRIDE write back only the arguments a subscriber changed: an untouched narrow argument\n'
+                        '    // keeps its register\'s upper bits, an untouched float its xmm lanes (as ModifyEvent does for taps)\n'
+                        '    {\n'
+                        '        auto keep = gf::items::sretCall::before(1, [](gf::items::sretCall::BeforeEvent& ev) { assert(ev.a == 7u); });\n'
+                        '        KilnCallFrame f{}; uint64_t stk[1] = {0xDEAD0000BEEF0001ull}; f.stack = stk;\n'
+                        '        int sret_buf = 0; f.gpr[0] = reinterpret_cast<uintptr_t>(&sret_buf); f.gpr[1] = 0x42;\n'
+                        '        f.gpr[2] = 0xABCD000000000007ull;\n'
+                        '        const float b = 1.5f; std::memcpy(f.xmm[3], &b, sizeof b); std::memset(f.xmm[3] + 4, 0x5A, 12);\n'
+                        '        assert(api.invoke_hook_for_test(gf::items::sretCall::kStableId, &f, 0) == KILN_OK);\n'
+                        '        assert(f.gpr[2] == 0xABCD000000000007ull);\n'
+                        '        for (int i = 4; i < 16; ++i) assert(f.xmm[3][i] == 0x5A);\n'
+                        '        assert(stk[0] == 0xDEAD0000BEEF0001ull);\n'
+                        '        keep.reset();\n'
+                        '        auto change = gf::items::sretCall::before(1, [](gf::items::sretCall::BeforeEvent& ev) { ev.a = 9u; });\n'
+                        '        assert(api.invoke_hook_for_test(gf::items::sretCall::kStableId, &f, 0) == KILN_OK);\n'
+                        '        assert(f.gpr[2] == 9u);\n'
+                        '        for (int i = 4; i < 16; ++i) assert(f.xmm[3][i] == 0x5A);\n'
+                        '        assert(stk[0] == 0xDEAD0000BEEF0001ull);\n'
+                        '        change.reset();\n'
+                        '        auto ov = gf::items::equipItem::override_fn(1, [](gf::items::equipItem::OverrideEvent& ev) { ev.call_original(); });\n'
+                        '        KilnCallFrame g{}; int out_buf = 0; g.gpr[0] = reinterpret_cast<uintptr_t>(&out_buf);\n'
+                        '        g.gpr[2] = 12; g.gpr[3] = 0x7700000000000003ull;\n'
+                        '        assert(api.invoke_hook_for_test(gf::items::equipItem::kStableId, &g, 0) == KILN_OK);\n'
+                        '        assert(g.gpr[3] == 0x7700000000000003ull && g.rax == reinterpret_cast<uintptr_t>(&out_buf));\n'
+                        '        ov.reset();\n'
+                        '        // an OVERRIDE that passes a changed argument to the original and puts it back before it returns\n'
+                        '        // leaves the frame as it came (the snapshot follows what call_original wrote)\n'
+                        '        auto swap = gf::items::equipItem::override_fn(1, [](gf::items::equipItem::OverrideEvent& ev) {\n'
+                        '            const auto keep = ev.equipSlot; ev.equipSlot = 9; ev.call_original(); ev.equipSlot = keep;\n'
+                        '        });\n'
+                        '        KilnCallFrame h{}; h.gpr[0] = reinterpret_cast<uintptr_t>(&out_buf); h.gpr[3] = 0x7700000000000003ull;\n'
+                        '        assert(api.invoke_hook_for_test(gf::items::equipItem::kStableId, &h, 0) == KILN_OK);\n'
+                        '        assert(g_mock.orig_seen_gpr3 == 9 && h.gpr[3] == 3);\n'
                         '    }\n'
                         '    // Test modify tap (scalar + f32) including dirty-bit changed-only writeback\n'
                         '    {\n'
@@ -1019,6 +1061,86 @@ class FunctionKindTests(unittest.TestCase):
                     self.assertNotIn("\u2014", line)
         finally:
             t.close()
+
+    def test_docs_page_prose_names_no_game_internals(self):
+        # docs/kiln/modding/registries/*.md is published (tools/docs-site/docfx.json): an entry's doc prose gets the C#
+        # summary's scrub (no source paths, hex addresses or offsets, keen:: names), and a sentence that still names
+        # something of the game's is left out; the internal page (docs/re/) keeps the doc as written
+        s = copy.deepcopy(SAMPLE)
+        s["entries"].append({
+            "id": "combat.calcHit",
+            "displayName": "Calculate Hit",
+            "side": "server",
+            "thread": "serverTick",
+            "symbol": "server/OnlyFunc",
+            "callingConvention": "win64",
+            "stability": "advanced",
+            "modes": ["call", "override"],
+            "doc": "Computes hit result via server/OnlyFunc at 0x14001234 into a keen::HitResult at +0x30 "
+                   "(native/services/combat/hit.cpp), clearing its 0x30-byte scratch at state + 0x90b80. "
+                   "Entry-hooked via RawHook in combat.cpp. Returns the hit count in rax; reads server/OtherSym first.",
+            "params": [],
+            "returns": "void",
+        })
+        t = make_tree(s)
+        try:
+            lock = rg.update_lock(t.root)
+            out = rg.render(rg.load(t.root), lock)
+            doc_md = out[f"{rg.DOCS}/gameFunctions.md"]
+            section = doc_md[doc_md.index("### `combat.calcHit`"):]
+            self.assertEqual("Computes hit result into a hit result, clearing its 48-byte scratch at state.",
+                             section.splitlines()[2])
+            self.assertNotIn("server/OnlyFunc", doc_md)
+            self.assertNotIn("RawHook", doc_md)
+            self.assertNotIn("server/OtherSym", doc_md)
+            internal = out[rg.GATE_FUNCTIONS_INTERNAL_DOC]
+            self.assertIn("| `server/OnlyFunc` |", internal)
+            self.assertIn("Entry-hooked via RawHook in combat.cpp.", internal)
+            cs = out[f"{rg.HOOKS_CS_DIR}/GameFunctions.gen.cs"]
+            self.assertIn("/// <summary>Calculate Hit (combat.calcHit). Computes hit result into a hit result, clearing its "
+                          "48-byte scratch at state.", cs)
+        finally:
+            t.close()
+
+    # What the public page must never show (the registry principle; coordinator 2026-12-10): registers, keen:: names,
+    # the calling convention, or any catalog symbol. Kept apart from the generator's own word list on purpose.
+    PUBLIC_REGS = re.compile(r"(?i)\b(?:[re]?[abcd]x|[re]?[sd]i|[re]?[sb]p|r(?:8|9|1[0-5])[dwb]?|xmm\d+)\b")
+
+    def assert_public_page_clean(self, page, catalog):
+        self.assertIsNone(self.PUBLIC_REGS.search(page), self.PUBLIC_REGS.search(page) and self.PUBLIC_REGS.search(page).group(0))
+        self.assertNotIn("keen::", page)
+        self.assertNotRegex(page, r"(?i)\bwin64\b")
+        self.assertNotIn("native/", page)
+        for e in catalog["entries"]:
+            for sym in [e["symbol"]] + [t["symbol"] for t in (e.get("taps") or [])]:
+                self.assertNotRegex(page, r"(?<![\w/])" + re.escape(sym) + r"(?![\w/])", f"{e['id']} names {sym}")
+
+    def test_public_page_names_no_symbol_register_or_game_type(self):
+        t = make_tree(copy.deepcopy(SAMPLE))
+        try:
+            lock = rg.update_lock(t.root)
+            out = rg.render(rg.load(t.root), lock)
+            page = out[f"{rg.DOCS}/gameFunctions.md"]
+            internal = out[rg.GATE_FUNCTIONS_INTERNAL_DOC]
+            self.assert_public_page_clean(page, SAMPLE)
+            # service and advanced tiers only; kinds, accessors and write masks instead of types and registers
+            self.assertIn("### `items.equipItem`", page)
+            self.assertNotIn("ui.recordFrame", page)
+            self.assertIn("- Arguments: 0 `resultOut`: return buffer (ArgInt), 1 `tx`: pointer (ArgInt), 2 `fromSlot`: "
+                          "slot id (ArgInt), 3 `equipSlot`: enum (ArgInt)", page)
+            self.assertIn("| `damageMod` | modify | yes | `combat.damage_calc` | damage, scale | damage, scale | `0x10002` |",
+                          page)
+            self.assertIn("- Side and thread: both, jobWorker", page)
+            # the internal page keeps all of it
+            for word in ("`combat/DamageMod`", "(rcx)", "keen::EquipmentSlot", "win64", "ui.recordFrame"):
+                self.assertIn(word, internal)
+        finally:
+            t.close()
+
+    def test_shipped_public_page_names_no_game_internals(self):
+        catalog = json.loads((REPO / "schema/registry/gameFunctions.json").read_text(encoding="utf-8"))
+        self.assert_public_page_clean((REPO / rg.DOCS / "gameFunctions.md").read_text(encoding="utf-8"), catalog)
+        self.assertTrue((REPO / rg.GATE_FUNCTIONS_INTERNAL_DOC).is_file())
 
     def test_shipped_game_functions_schema(self):
         m = rg.load(REPO)

@@ -714,20 +714,27 @@ struct OverrideEvent {
     uint32_t result() const noexcept { return detail::read_ret<uint32_t>(call_->frame); }
     void set_result(uint32_t value) noexcept { detail::write_ret(call_->frame, value); }
     OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept
-        : ui(detail::read_arg<void*, 0>(kiln_call_->frame)), station(detail::read_arg<uint32_t, 1>(kiln_call_->frame)), recipe(detail::read_arg<uint32_t, 2>(kiln_call_->frame)), item(detail::read_arg<uint32_t, 3>(kiln_call_->frame)), amount(detail::read_arg<uint32_t, 4>(kiln_call_->frame)), queryType(detail::read_arg<uint32_t, 5>(kiln_call_->frame)), selections(detail::read_arg<const void*, 6>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_) {}
+        : ui(detail::read_arg<void*, 0>(kiln_call_->frame)), station(detail::read_arg<uint32_t, 1>(kiln_call_->frame)), recipe(detail::read_arg<uint32_t, 2>(kiln_call_->frame)), item(detail::read_arg<uint32_t, 3>(kiln_call_->frame)), amount(detail::read_arg<uint32_t, 4>(kiln_call_->frame)), queryType(detail::read_arg<uint32_t, 5>(kiln_call_->frame)), selections(detail::read_arg<const void*, 6>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_), orig_ui_(ui), orig_station_(station), orig_recipe_(recipe), orig_item_(item), orig_amount_(amount), orig_queryType_(queryType), orig_selections_(selections) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, ui);
-        detail::write_arg<1>(call_->frame, station);
-        detail::write_arg<2>(call_->frame, recipe);
-        detail::write_arg<3>(call_->frame, item);
-        detail::write_arg<4>(call_->frame, amount);
-        detail::write_arg<5>(call_->frame, queryType);
-        detail::write_arg<6>(call_->frame, selections);
+        if (detail::value_changed(ui, orig_ui_)) { detail::write_arg<0>(call_->frame, ui); orig_ui_ = ui; }
+        if (detail::value_changed(station, orig_station_)) { detail::write_arg<1>(call_->frame, station); orig_station_ = station; }
+        if (detail::value_changed(recipe, orig_recipe_)) { detail::write_arg<2>(call_->frame, recipe); orig_recipe_ = recipe; }
+        if (detail::value_changed(item, orig_item_)) { detail::write_arg<3>(call_->frame, item); orig_item_ = item; }
+        if (detail::value_changed(amount, orig_amount_)) { detail::write_arg<4>(call_->frame, amount); orig_amount_ = amount; }
+        if (detail::value_changed(queryType, orig_queryType_)) { detail::write_arg<5>(call_->frame, queryType); orig_queryType_ = queryType; }
+        if (detail::value_changed(selections, orig_selections_)) { detail::write_arg<6>(call_->frame, selections); orig_selections_ = selections; }
     }
 
 private:
     const KilnGateFunctionsApi* api_;
     KilnGameFuncCall* call_;
+    mutable void* orig_ui_;
+    mutable uint32_t orig_station_;
+    mutable uint32_t orig_recipe_;
+    mutable uint32_t orig_item_;
+    mutable uint32_t orig_amount_;
+    mutable uint32_t orig_queryType_;
+    mutable const void* orig_selections_;
 };
 
 template <typename Fn> requires std::invocable<Fn&, AfterEvent&>
@@ -828,16 +835,19 @@ struct OverrideEvent {
     uint32_t result() const noexcept { return detail::read_ret<uint32_t>(call_->frame); }
     void set_result(uint32_t value) noexcept { detail::write_ret(call_->frame, value); }
     OverrideEvent(const KilnGateFunctionsApi* kiln_api_, KilnGameFuncCall* kiln_call_) noexcept
-        : item(detail::read_arg<uint32_t, 0>(kiln_call_->frame)), view(detail::read_arg<const void*, 1>(kiln_call_->frame)), stock(detail::read_arg<const void*, 2>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_) {}
+        : item(detail::read_arg<uint32_t, 0>(kiln_call_->frame)), view(detail::read_arg<const void*, 1>(kiln_call_->frame)), stock(detail::read_arg<const void*, 2>(kiln_call_->frame)), api_(kiln_api_), call_(kiln_call_), orig_item_(item), orig_view_(view), orig_stock_(stock) {}
     void flush_() const noexcept {
-        detail::write_arg<0>(call_->frame, item);
-        detail::write_arg<1>(call_->frame, view);
-        detail::write_arg<2>(call_->frame, stock);
+        if (detail::value_changed(item, orig_item_)) { detail::write_arg<0>(call_->frame, item); orig_item_ = item; }
+        if (detail::value_changed(view, orig_view_)) { detail::write_arg<1>(call_->frame, view); orig_view_ = view; }
+        if (detail::value_changed(stock, orig_stock_)) { detail::write_arg<2>(call_->frame, stock); orig_stock_ = stock; }
     }
 
 private:
     const KilnGateFunctionsApi* api_;
     KilnGameFuncCall* call_;
+    mutable uint32_t orig_item_;
+    mutable const void* orig_view_;
+    mutable const void* orig_stock_;
 };
 
 template <typename Fn> requires std::invocable<Fn&, AfterEvent&>
