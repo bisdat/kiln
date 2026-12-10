@@ -23,6 +23,7 @@
 #include "../worldinfo.h"
 #include "game_functions_core.h"
 #include "game_functions_host.h"
+#include "game_functions_link.h"
 #include "hooks_chain.h"
 #include "hooks_internal.h"
 #include "hooks_patch_policy.h"
@@ -140,10 +141,9 @@ bool env_owner_is_advanced_mod(void*, KilnOwner owner) {
 KilnResult env_install_entry_hook(void*, uint32_t func_idx, uintptr_t target, uint32_t nstack, uint32_t sret_size,
                                   bool checked, KilnTypedFn trampoline, void* trampoline_user, KilnHandle* out) {
     if (!hooks::ensure_ready()) return KILN_ERR_UNAVAILABLE;
+    // the catalog's order (game_functions_link.h): the pins Kiln's services had on their own links before gameFunctions
     hooks::chain::Order order;
-    if (func_idx < functions_schema::kFunctionCount && functions_schema::kFunctions[func_idx].id) {
-        order.label = functions_schema::kFunctions[func_idx].id;
-    }
+    if (func_idx < functions_schema::kFunctionCount) order = entry_link_order(functions_schema::kFunctions[func_idx]);
     if (checked) {
         uint32_t unchecked = 0;
         const KilnResult rc = hooks::chain::install_typed(0, target, order, nstack, trampoline, trampoline_user, out,
@@ -157,12 +157,7 @@ KilnResult env_install_tap_hook(void*, uint32_t func_idx, uint32_t tap_idx, uint
                                 KilnMidFn trampoline, void* trampoline_user, KilnHandle* out) {
     if (!hooks::ensure_ready()) return KILN_ERR_UNAVAILABLE;
     hooks::chain::Order order;
-    if (func_idx < functions_schema::kFunctionCount) {
-        const auto& fd = functions_schema::kFunctions[func_idx];
-        if (fd.id && fd.taps && tap_idx < fd.tap_count && fd.taps[tap_idx].name) {
-            order.label = std::string(fd.id) + "#" + fd.taps[tap_idx].name;
-        }
-    }
+    if (func_idx < functions_schema::kFunctionCount) order = tap_link_order(functions_schema::kFunctions[func_idx], tap_idx);
     if (checked) {
         uint32_t unchecked = 0;
         const KilnResult rc =
@@ -170,6 +165,12 @@ KilnResult env_install_tap_hook(void*, uint32_t func_idx, uint32_t tap_idx, uint
         return hooks::chain::checked_install_result(rc, unchecked);
     }
     return hooks::chain::install_mid(0, target, order, trampoline, trampoline_user, out, nullptr);
+}
+
+// A Kiln service subscribed through `link` (the function's or tap's multiplexer link): the link answers to its name in
+// other links' before/after, as that service's own link did before gameFunctions (game_functions_link.h).
+void env_add_link_alias(void*, KilnHandle link, std::string_view owner_name) {
+    hooks::chain::add_alias(link, owner_name);
 }
 
 KilnResult env_call_original_frame(void*, KilnCallFrame* frame) {
@@ -416,6 +417,7 @@ bool init() {
     env.owner_is_advanced_mod = &env_owner_is_advanced_mod;
     env.install_entry_hook = &env_install_entry_hook;
     env.install_tap_hook = &env_install_tap_hook;
+    env.add_link_alias = &env_add_link_alias;
     env.call_original_frame = &env_call_original_frame;
     env.caller_of = &env_caller_of;
     env.entry_continuation = &env_entry_continuation;

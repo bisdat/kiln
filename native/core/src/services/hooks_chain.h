@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "services/kiln_hooks.h"
@@ -38,6 +39,7 @@ const char* kind_name(Kind k);  // "raw" | "structured" | "v1" | "mid" | "typed"
 
 constexpr size_t kMaxTargets = 512;      // distinct hooked addresses (one caller-table slot each)
 constexpr size_t kMaxLinks = 1u << 16;   // link slots ever taken (stubs are never freed; revivals reuse a slot)
+constexpr size_t kMaxAliases = 32;       // add_alias keys per link
 
 struct Order {
     int32_t priority = 0;
@@ -115,6 +117,15 @@ bool is_link_handle(KilnHandle h);
 KilnResult revoke(KilnHandle h);
 size_t revoke_owner(KilnOwner owner);  // returns the number of links removed
 
+// Another owner name the link answers to in other links' (and its own) before/after, besides its owner's: matched like
+// an owner name (the kind prefix and ".dll" optional, '-' = '.'). kiln.gate.functions gives its multiplexer link (owner
+// 0, one per cataloged function or tap) the names of the Kiln services subscribed there, so a link that orders itself
+// after "kiln.chat" still runs after kiln.chat's handlers. An alias stays for the link's life; the chain is re-sorted
+// (cells rewritten, as an install does) only when the new name changes the order. A link is still never ordered against
+// itself or another link of its owner. KILN_OK (also when it already answers to the name),
+// KILN_ERR_NOT_FOUND (no such live link), KILN_ERR_INVALID_ARGUMENT (empty name), KILN_ERR_UNAVAILABLE (kMaxAliases).
+KilnResult add_alias(KilnHandle link, std::string_view owner_name);
+
 struct Stats {
     uint32_t targets = 0, detour_targets = 0, mid_targets = 0, links = 0, raw_links = 0;
     uint32_t foreign_before = 0, foreign_over = 0;   // another module's hook (not Kiln's own kiln-*.dll)
@@ -158,6 +169,7 @@ struct TargetInfo {
         std::string owner, label;
         Kind kind = Kind::Raw;
         int32_t priority = 0;
+        std::vector<std::string> aliases;  // add_alias (hooks.json "aliases")
     };
     uintptr_t address = 0, rva = 0;   // rva: 0 for a target in another module
     std::string module;               // a target inside another module (open_module): its file name; "" in the exe

@@ -461,6 +461,88 @@ class FunctionKindTests(unittest.TestCase):
         s["entries"][3]["thread"] = "clientMain"
         self.assertEqual(self.errors_of(s), [])
 
+    def test_link_order_validation_and_emission(self):
+        # "order" on an entry or a tap: the multiplexer link's kiln.hooks priority/before/after (gfz-order)
+        def bad(change, needle):
+            s = copy.deepcopy(SAMPLE)
+            change(s)
+            errs = self.errors_of(s)
+            self.assertTrue(any(needle in e for e in errs), f"{needle!r} not in {errs}")
+
+        bad(lambda s: s["entries"][2].update(order={}), "order must be a non-empty object")
+        bad(lambda s: s["entries"][2].update(order="kiln.set"), "order must be a non-empty object")
+        bad(lambda s: s["entries"][2].update(order={"label": "x"}), 'unknown key "label" in order')
+        bad(lambda s: s["entries"][2].update(order={"priority": "high"}), "order.priority")
+        bad(lambda s: s["entries"][2].update(order={"priority": True}), "order.priority")
+        bad(lambda s: s["entries"][2].update(order={"priority": 1 << 31}), "order.priority")
+        bad(lambda s: s["entries"][2].update(order={"before": ""}), "order.before")
+        bad(lambda s: s["entries"][2].update(order={"before": "kiln.set,,kiln.npcai"}), "order.before")
+        bad(lambda s: s["entries"][2].update(order={"after": "kiln set"}), "order.after")
+        bad(lambda s: s["entries"][2].update(order={"after": ["kiln.set"]}), "order.after")
+        bad(lambda s: s["entries"][0]["taps"][0].update(order={"priority": 1.5}), "taps[0]: order.priority")
+        bad(lambda s: s["entries"][0]["taps"][0].update(order={"before": "a b"}), "taps[0]: order.before")
+
+        s = copy.deepcopy(SAMPLE)
+        s["entries"][2]["order"] = {"before": "kiln.set,kiln.shroudforge,kiln.npcai", "after": "kiln.creatures,kiln.build"}
+        s["entries"][0]["taps"][0]["order"] = {"priority": -100}
+        s["entries"][3]["taps"][1]["order"] = {"priority": -2147483648, "after": "service:kiln-chat.dll"}
+        self.assertEqual(self.errors_of(s), [])
+
+        t = make_tree(s)
+        try:
+            lock = rg.update_lock(t.root)
+            m = rg.load(t.root)
+            out = rg.render(m, lock)
+            schema_h = out[rg.GATE_FUNCTIONS_NATIVE]
+            self.assertIn("const char* order_before = nullptr;", schema_h)
+            self.assertIn("int32_t order_priority = 0;", schema_h)
+            rows ={line.split(",")[0].strip(" {\""): line for line in schema_h.splitlines() if line.startswith("    {\"")}
+            self.assertTrue(rows["items.equipItem"].endswith(
+                '0u, "kiln.set,kiln.shroudforge,kiln.npcai", "kiln.creatures,kiln.build", 0},'), rows["items.equipItem"])
+            self.assertTrue(rows["slotLoaded"].endswith(", nullptr, nullptr, -100},"), rows["slotLoaded"])
+            self.assertTrue(rows["damageMod"].endswith(', nullptr, "service:kiln-chat.dll", -2147483648},'), rows["damageMod"])
+            # rows without an order keep their old text: the struct's defaults
+            self.assertTrue(rows["ui.gameUiFrame"].endswith("kTaps_Ui_GameUiFrame, 1u},"), rows["ui.gameUiFrame"])
+            self.assertNotIn("nullptr, nullptr, 0", rows["damageRaw"])
+
+            cxx = shutil.which("clang++") or shutil.which("g++")
+            if cxx:
+                with tempfile.TemporaryDirectory(prefix="gf-order-") as td:
+                    td = Path(td)
+                    (td / "gate_functions_schema.g.h").write_text(schema_h, encoding="utf-8")
+                    (td / "harness.cpp").write_text(
+                        '#include <cstring>\n'
+                        '#include "gate_functions_schema.g.h"\n'
+                        'using namespace kiln::gate::functions_schema;\n'
+                        'static const FuncDesc* by_id(const char* id) {\n'
+                        '    for (const auto& f : kFunctions) if (!std::strcmp(f.id, id)) return &f;\n'
+                        '    return nullptr;\n'
+                        '}\n'
+                        '// a hand-written row without the order fields still builds under -Wextra -Werror\n'
+                        'static const FuncDesc kOld = {"t.x", "X", "t/X", "", 1u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY,\n'
+                        '    KILN_GF_STABILITY_SERVICE, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u};\n'
+                        'int main() {\n'
+                        '    const FuncDesc* e = by_id("items.equipItem");\n'
+                        '    if (!e || std::strcmp(e->order_before, "kiln.set,kiln.shroudforge,kiln.npcai") ||\n'
+                        '        std::strcmp(e->order_after, "kiln.creatures,kiln.build") || e->order_priority != 0) return 1;\n'
+                        '    const FuncDesc* u = by_id("ui.gameUiFrame");\n'
+                        '    if (!u || u->order_before || u->order_after || u->order_priority) return 2;\n'
+                        '    if (u->taps[0].order_priority != -100 || u->taps[0].order_before || u->taps[0].order_after) return 3;\n'
+                        '    const FuncDesc* c = by_id("combat.applyDamage");\n'
+                        '    if (!c || c->taps[0].order_priority || c->taps[0].order_after) return 4;\n'
+                        '    if (c->taps[1].order_priority != -2147483647 - 1 || std::strcmp(c->taps[1].order_after, "service:kiln-chat.dll")) return 5;\n'
+                        '    return kOld.order_before || kOld.order_after || kOld.order_priority ? 6 : 0;\n'
+                        '}\n', encoding="utf-8")
+                    exe = td / "harness"
+                    r = subprocess.run(
+                        [cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", f"-I{REPO / 'native' / 'core' / 'abi'}",
+                         f"-I{td}", str(td / "harness.cpp"), "-o", str(exe)], capture_output=True, text=True)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    r = subprocess.run([str(exe)], capture_output=True, text=True)
+                    self.assertEqual(r.returncode, 0, f"harness exit {r.returncode}")
+        finally:
+            t.close()
+
     def test_ids_lock_and_stable_id_and_evolution(self):
         t = make_tree()
         try:

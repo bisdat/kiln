@@ -2,6 +2,7 @@
 // Real building observers and zone table against kiln.gate.functions; never execute Windows/game code.
 #include "../hooks.cpp"
 #include "../zones.cpp"
+#include "services/game_functions_link.h"
 #include <cstdio>
 #include <map>
 #include <set>
@@ -33,6 +34,18 @@ static uint8_t original_prop(uint8_t*,void*,uint32_t) { ++calls; return 7; }
 constexpr uintptr_t kBody=0x1400a1784, kFalse=0x1400a1a9d, kDone=0x1400a1a76, kDoneFalse=0x1400a1a9f;
 #define CHECK(x) do { ++checks; if(!(x)) { ++failures; std::printf("FAIL %d: %s\n",__LINE__,#x); } } while(0)
 static bool nested=false, retry_failure=false;
+// kiln.gameplay's order pins: before gameFunctions it put them on its own links (demand_hooks.cpp make_order); now the
+// catalog carries them, and the multiplexer link of every function or tap it subscribes to gets them
+// (core/src/services/game_functions_link.h; the service installs that link with exactly this order).
+static const kiln::gate::functions_schema::FuncDesc* desc_of(uint32_t stable_id) {
+    for (uint32_t i = 0; i < kiln::gate::functions_schema::kFunctionCount; ++i)
+        if (kiln::gate::functions_schema::kFunctions[i].stable_id == stable_id) return &kiln::gate::functions_schema::kFunctions[i];
+    return nullptr;
+}
+static bool gameplay_pins(const kiln::hooks::chain::Order& o) {
+    return o.priority == 0 && o.before == "kiln.set,kiln.shroudforge,kiln.npcai" && o.after == "kiln.creatures,kiln.build,kiln.rules";
+}
+static int pinned_entries, pinned_taps;
 
 static void dispatch_entry(uint32_t func_id, KilnCallFrame& f) {
     KilnGameFuncCall call{};
@@ -88,6 +101,10 @@ int main(int argc,char** argv) {
     };
     gfa.subscribe=[](KilnOwner, const KilnGameFuncSubDesc* desc, KilnGameFuncFn fn, void* user, KilnHandle* out)->KilnResult {
         CHECK(desc->func_id != gf::gameplay::placeProp::kStableId);  // never entry-hook PlaceProp
+        const auto* fd = desc_of(desc->func_id);
+        CHECK(fd && gameplay_pins(kiln::gate::game_functions::entry_link_order(*fd)));
+        CHECK(fd && kiln::gate::game_functions::entry_link_order(*fd).label == fd->id);
+        ++pinned_entries;
         if (desc->phase == KILN_GF_PHASE_BEFORE) {
             ++installs;
             if (retry_failure && installs >= fail_at) return KILN_HOOKS_ERR_UNCHECKED;
@@ -101,6 +118,9 @@ int main(int argc,char** argv) {
     gfa.subscribe_tap=[](KilnOwner, const KilnGameFuncTapDesc* desc, KilnGameTapFn fn, void* user, KilnHandle* out)->KilnResult {
         const uintptr_t target = tap_addrs[{desc->func_id, desc->tap_index}];
         CHECK(target != reinterpret_cast<uintptr_t>(&original_prop) && target != kFalse);
+        const auto* fd = desc_of(desc->func_id);
+        CHECK(fd && gameplay_pins(kiln::gate::game_functions::tap_link_order(*fd, desc->tap_index)));
+        ++pinned_taps;
         if (mid_fail_at && static_cast<int>(mids.size()) + 1 == mid_fail_at) return KILN_ERR_UNAVAILABLE;
         mids.push_back({desc->func_id, desc->tap_index, target, fn, user, desc->destroy_user, std::string(kg::sv(desc->label))});
         *out = 1000 + mids.size();
@@ -176,6 +196,7 @@ int main(int argc,char** argv) {
             CHECK(entry_subs[i].phase == KILN_GF_PHASE_AFTER && entry_subs[i + 1].phase == KILN_GF_PHASE_BEFORE);
         }
         CHECK(mids.size()==3);
+        CHECK(pinned_entries==8 && pinned_taps==3);  // every subscription above was checked for kiln.gameplay's pins
         CHECK(mids[0].target==kDoneFalse && mids[1].target==kDone && mids[2].target==kBody);  // the body last
         CHECK(mids[0].label=="gameplay/PlacePropDoneFalse" && mids[1].label=="gameplay/PlacePropDone" && mids[2].label=="gameplay/PlacePropBody");
         uint8_t op[8]{}; op[0]=7; alignas(float) uint8_t arg[64]{};
