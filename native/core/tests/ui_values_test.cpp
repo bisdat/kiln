@@ -3590,9 +3590,19 @@ void perf_fallback_tests() {
                   same_dn_snapshot(n.snap, b.snap) && b.snap.amount == 251 && same_drawn(n.drawn, b.drawn),
               "fallback damagenumbers: every block refused, the single reads give the same event, snapshot and drawing");
         const Out d = run(2);
-        CHECK(d.ok && d.dp_refused == 1 && same_dn_event(n.ev, d.ev) && d.ev.amount == 250 && d.snap.amount == 250 &&
-                  same_dn_snapshot(n.snap, d.snap) && same_drawn(n.drawn, d.drawn),
-              "fallback damagenumbers: draw_params unreadable as well: the amount is |health_change|, the rest the same");
+        // draw_params unreadable too: the amount is |health_change|, and so is the text Kiln reports (it prints the
+        // amount it read); the game draws its own label, so the drawing is the same
+        KilnUiDamageNumberEvent want_ev = n.ev;
+        KilnUiDamageNumberSnapshot want_snap = n.snap;
+        std::memcpy(want_ev.original_text, "250", 4);
+        want_ev.original_text_len = 3;
+        std::memcpy(want_snap.text, "250", 4);
+        want_snap.text_len = 3;
+        CHECK(d.ok && d.dp_refused == 1 && d.ev.amount == 250 && d.snap.amount == 250,
+              "fallback damagenumbers: draw_params unreadable as well: the amount is |health_change|");
+        CHECK(same_dn_event(want_ev, d.ev) && same_dn_snapshot(want_snap, d.snap),
+              "fallback damagenumbers: draw_params unreadable as well: the text is that amount, the rest the same");
+        CHECK(same_drawn(n.drawn, d.drawn), "fallback damagenumbers: draw_params unreadable as well: the same drawing");
         damagenumbers_reset_for_tests();
     }
 
