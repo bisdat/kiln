@@ -57,7 +57,9 @@ public sealed unsafe class HarnessGameFunctions
     /// <param name="side">Process side where the function exists (default <see cref="GameFunctionSide.Both"/>).</param>
     /// <param name="thread">Expected execution thread (default <see cref="GameFunctionThread.Any"/>).</param>
     /// <param name="capability">Optional capability row name.</param>
-    /// <param name="state">Initial runtime state (default <see cref="GameFunctionState.Resolved"/>).</param>
+    /// <param name="state">Initial runtime state (default <see cref="GameFunctionState.Resolved"/>). As in the game,
+    /// <see cref="GameFunctionState.Unresolved"/> (no address in this build) and <see cref="GameFunctionState.Unavailable"/>
+    /// (its capability off) refuse the first hook and every direct call.</param>
     /// <param name="stableId">Optional stable numeric id; auto-assigned when 0.</param>
     /// <returns>This facade for fluent chaining.</returns>
     public HarnessGameFunctions Add(

@@ -182,7 +182,7 @@ function GateCards({ r, ids }: { r: RegistryReport; ids: boolean }) {
       <Rows rows={r.gameFunctions.conflicts} empty={t("registry.gate.gameFunctionsNoConflicts")} render={(x, i) => <article key={i} className="registry-line" data-testid="registry-game-function-conflict">
         <div className="registry-line-head">
           <strong><EntryName id={x.id} name={ids ? "" : x.name} /></strong>
-          <StatusPill tone="warn">{x.kind}</StatusPill>
+          <StatusPill tone="warn">{x.kind === "override" ? t("registry.gate.gameFunctionsKindOverride") : x.kind}</StatusPill>
         </div>
         <p>{t("registry.gate.gameFunctionsConflictLine", { winner: x.winner, losers: x.losers.join(", ") })}</p>
       </article>} />

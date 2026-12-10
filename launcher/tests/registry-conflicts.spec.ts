@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { emptyRegistryFixture, gateRegistryFixture, registryFixture } from "./fixtures/registryReport";
 
-async function report(page: Page, value: unknown, error = false) {
+async function report(page: Page, value: unknown, error = false, heading = "Registry conflicts") {
   await page.route("**/src/registry/mock.ts*", route => route.fulfill({
     contentType: "application/javascript",
     body: `export async function readMockRegistryReport() { ${error ? 'throw new Error("fixture: report unreadable")' : `return ${JSON.stringify(value === null ? null : typeof value === "string" ? value : JSON.stringify(value))}`}; }
@@ -11,7 +11,7 @@ export async function mockRegistryReplayOptIns() { return { ...optIns }; }
 export async function mockRegistryReplayOpt(who, on) { optIns[who] = on; return { ...optIns }; }`,
   }));
   await page.goto("/#/conflicts");
-  await expect(page.getByRole("heading", { name: "Registry conflicts", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
 }
 
 test("missing report is explicit and reachable from launcher navigation", async ({ page }) => {
@@ -250,6 +250,42 @@ test("the Gate's sections: live values and removed mods, events and actions, raw
   await field.locator("summary").click();
   await expect(field.getByTestId("registry-mixed")).toBeVisible();
   await expect(field.getByTestId("registry-stacked")).toContainText("Computed on the game's 250; 2000 had it stacked on the value beneath");
+});
+
+// the gameFunctions registry's card (kiln.gate.functions): its counts and override conflicts by the function's name, never a
+// symbol or an address; the conflict's kind is a translated word, not the report's token
+function gameFunctionsFixture() {
+  return { ...gateRegistryFixture(), gameFunctions: { format: 1,
+    counts: { registered: 564, resolved: 500, hooked: 40, subscribers: 61, overrides: 2, conflicts: 1, calls: 3, faults: 0 },
+    functions: [{ id: "items.getItemVolume", stableId: 3539501, displayName: "Get Item Volume", symbol: "items/GetItemVolume", rva: "0x1234abcd",
+      capability: "items.volume", side: "both", stability: "advanced", state: "hooked", hooked: true, calls: 3, faults: 0,
+      subscribers: [{ owner: "bigcan", phase: "override", priority: 0, label: "items.getItemVolume" },
+        { owner: "smallcan", phase: "override", priority: 0, label: "items.getItemVolume" }] }],
+    conflicts: [{ function: "items.getItemVolume", displayName: "Get Item Volume", symbol: "items/GetItemVolume", kind: "override",
+      winner: "smallcan", winnerLabel: "items.getItemVolume", losers: [{ owner: "bigcan", label: "items.getItemVolume" }] }] } };
+}
+
+test("the game functions card: counts, an override conflict by the function's name, no symbol or address", async ({ page }) => {
+  await report(page, gameFunctionsFixture());
+  const card = page.getByTestId("registry-game-functions");
+  await expect(card.getByRole("heading", { name: "Game functions" })).toBeVisible();
+  await expect(card).toContainText("Registered: 564 · hooked: 40 · subscribers: 61 · conflicts: 1");
+  const row = page.getByTestId("registry-game-function-conflict");
+  await expect(row).toHaveCount(1);
+  await expect(row.getByTestId("registry-name")).toHaveText("Get Item Volume");
+  await expect(row).toContainText("smallcan overrides bigcan");
+  await expect(row).toContainText("override");
+  await expect(card).not.toContainText("items/GetItemVolume");
+  await expect(card).not.toContainText("0x1234abcd");
+});
+
+test("the game functions card in German says the conflict's kind in German", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "languages", { get: () => ["de"] }));
+  await report(page, gameFunctionsFixture(), false, "Registerkonflikte");
+  const row = page.getByTestId("registry-game-function-conflict");
+  await expect(row).toContainText("Überschreibung");
+  await expect(row).toContainText("smallcan überschreibt bigcan");
+  await expect(row).not.toContainText(/\boverride\b/);
 });
 
 test("a report without the Gate shows no Gate sections", async ({ page }) => {

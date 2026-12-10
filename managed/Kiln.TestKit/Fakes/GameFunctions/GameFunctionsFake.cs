@@ -24,7 +24,9 @@ internal sealed class GameFunctionsFake : IKitFake
         ["kiln.gate.functions"],
         "in-memory fake backing both Kiln.Hooks' GameFunctions and Registries.GameFunctions: seeds cataloged functions " +
         "and mid-function taps, enforces stability tiers and tap write masks, dispatches Before/Override/After/Observe " +
-        "and tap chains, reports override conflicts, and revokes subscriptions on mod unload or harness disposal"));
+        "and tap chains (the latest override runs), reports override conflicts, refuses a function seeded unresolved or " +
+        "unavailable as the game does, and revokes subscriptions on mod unload or harness disposal. Offline: the seeded " +
+        "side, thread and capability (reported, not enforced), the physical hook and its checked install"));
 }
 
 internal sealed unsafe class KitGameFunctions : GameFunctionsView.IBackend
@@ -662,6 +664,11 @@ internal sealed unsafe class KitGameFunctions : GameFunctionsView.IBackend
         catch { return GameFunctionsNative.Internal; }
     }
 
+    /// <summary>As native: a function seeded unresolved (no address in this build) or unavailable (its capability off) is
+    /// neither hooked by its first subscriber nor called (KILN_ERR_UNAVAILABLE).</summary>
+    private static bool NotHookable(GameFunctionState state)
+        => state is GameFunctionState.Unresolved or GameFunctionState.Unavailable;
+
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static int NativeSubscribe(ulong owner, GameFunctionsNative.SubDescRaw* desc,
         delegate* unmanaged[Cdecl]<GameFunctionsNative.CallRaw*, void*, void> fn, void* user, ulong* outHandle)
@@ -687,6 +694,7 @@ internal sealed unsafe class KitGameFunctions : GameFunctionsView.IBackend
                     _ => GameFunctionModes.None,
                 };
                 if (req == GameFunctionModes.None || !entry.Modes.HasFlag(req)) return GameFunctionsNative.ErrModeDenied;
+                if (entry.Subs.Count == 0 && NotHookable(entry.State)) return GameFunctionsNative.Unavailable;
                 var h = self._nextHandle++;
                 var label = Text(desc->Label);
                 entry.Subs.Add(new EntrySubRecord
@@ -729,6 +737,7 @@ internal sealed unsafe class KitGameFunctions : GameFunctionsView.IBackend
                 var tap = entry.Taps[(int)desc->TapIndex];
                 if (desc->Mode == (uint)GameFunctionTapMode.Modify && tap.Mode != GameFunctionTapMode.Modify)
                     return GameFunctionsNative.ErrModeDenied;
+                if (tap.Subs.Count == 0 && NotHookable(entry.State)) return GameFunctionsNative.Unavailable;
                 var h = self._nextHandle++;
                 var label = Text(desc->Label);
                 tap.Subs.Add(new TapSubRecord
@@ -805,7 +814,7 @@ internal sealed unsafe class KitGameFunctions : GameFunctionsView.IBackend
             lock (self._lock) fn = self._funcs.FirstOrDefault(f => f.StableId == stableId);
             if (fn is null) return GameFunctionsNative.NotFound;
             if (!fn.Modes.HasFlag(GameFunctionModes.Call)) return GameFunctionsNative.ErrModeDenied;
-            if (fn.CallHandler is null) return GameFunctionsNative.Unavailable;
+            if (NotHookable(fn.State) || fn.CallHandler is null) return GameFunctionsNative.Unavailable;
             var args = ReadArgs(frame, frame->Stack != null ? HooksNative.MaxPositions : 4);
             frame->Rax = unchecked((ulong)fn.CallHandler(args));
             return GameFunctionsNative.Ok;

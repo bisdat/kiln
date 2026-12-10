@@ -7495,6 +7495,7 @@
       "gameFunctionsSummary": "Registradas: {registered} · interceptadas: {hooked} · assinantes: {subscribers} · conflitos: {conflicts}",
       "gameFunctionsNoConflicts": "Nenhum conflito de substituição em funções do jogo.",
       "gameFunctionsConflictLine": "{winner} substitui {losers}",
+      "gameFunctionsKindOverride": "substituição",
       "unreadable": "Não foi possível ler a parte do Gate deste relatório; as definições acima não são afetadas."
     }
   },

@@ -9278,6 +9278,7 @@
       "gameFunctionsSummary": "Zarejestrowane: {registered} · przechwycone: {hooked} · subskrybenci: {subscribers} · konflikty: {conflicts}",
       "gameFunctionsNoConflicts": "Brak konfliktów nadpisywania funkcji gry.",
       "gameFunctionsConflictLine": "{winner} nadpisuje {losers}",
+      "gameFunctionsKindOverride": "nadpisanie",
       "unreadable": "Nie udało się odczytać części Gate tego raportu; definicje powyżej nie są tym objęte."
     }
   },

@@ -7495,6 +7495,7 @@
       "gameFunctionsSummary": "Registriert: {registered} · eingehakt: {hooked} · Abonnenten: {subscribers} · Konflikte: {conflicts}",
       "gameFunctionsNoConflicts": "Keine Überschreibungskonflikte bei Spielfunktionen.",
       "gameFunctionsConflictLine": "{winner} überschreibt {losers}",
+      "gameFunctionsKindOverride": "Überschreibung",
       "unreadable": "Der Gate-Teil dieses Berichts konnte nicht gelesen werden; die Definitionen oben sind davon nicht betroffen."
     }
   },

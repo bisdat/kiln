@@ -8836,6 +8836,7 @@
       "gameFunctionsSummary": "Registered: {registered} · hooked: {hooked} · subscribers: {subscribers} · conflicts: {conflicts}",
       "gameFunctionsNoConflicts": "No game function override conflicts.",
       "gameFunctionsConflictLine": "{winner} overrides {losers}",
+      "gameFunctionsKindOverride": "override",
       "unreadable": "The Gate's part of this report could not be read; the definitions above are not affected."
     }
   },
