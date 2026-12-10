@@ -45,6 +45,15 @@ e.Visible = false;       // hide for now; e.Text = "…" relabels; e.Dispose() r
 - The entries are drawn **by the game's own menu-entry renderer**, right above the game's Settings entry: the game's
   look, sounds, hover, and its mouse, keyboard and gamepad navigation. Lower `order` first; Kiln's own **Mods** entry
   (opens the Kiln menu) has order 1000 (`Ui.Menus.KilnEntryVisible = false` hides it).
+- **Kiln's own entry is the player's too.** A player can hide it for good (accessibility: fewer things in the game's menus
+  once Kiln is set up): **Show Kiln in the game's menus**, in the game under **Settings > Kiln** and in the Kiln launcher
+  under **Settings > Game & Kiln > Kiln in the game**; both write `"ui": {"kilnMenuEntry": false}` in `kiln/kiln.json`
+  (on by default; read again while the game runs). The entry shows only while the player's setting is on **and** no mod
+  hid it: the player's off always hides it, and `KilnEntryVisible = true` never shows an entry the player hid (it only takes
+  back your own hide). Kiln's attention marker (pause menu) is a flag of its own and keeps working. Mods' own entries
+  (`Ui.Menus.Add`) are not touched by it. The Kiln menu's key (Insert unless the player changed it) opens the menu with the
+  entry hidden; there is no controller button for it, so a player on a controller alone gets the entry back in the
+  launcher.
 - `onClick` runs on the game's UI thread (the main thread) after the frame in which the player chose the entry, as
   the owning mod. Keep it short; open a screen, toggle something, or `Client.Post` work to the client world.
 - Labels follow the game's text language (`UiText`; `GameLanguage.Current` = "de-de", ...): exact key, primary
