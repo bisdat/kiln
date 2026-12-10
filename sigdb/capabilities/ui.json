@@ -594,7 +594,7 @@
       "writes": [
         {
           "what": "global and per-entity hide suppression on the client's cached overhead health widgets (ui.enemy_bars), plus per-frame live screen/canvas anchor snapshots",
-          "at": "native/core/abi/services/kiln_ui_enemybars.h:72"
+          "at": "native/core/abi/services/kiln_ui_enemybars.h:74"
         }
       ],
       "api": [
@@ -616,8 +616,8 @@
         "KilnUiEnemyBarsApi.copy_live"
       ],
       "evidence": [
-        "native/core/abi/services/kiln_ui_enemybars.h:25",
-        "native/core/abi/services/kiln_ui_enemybars.h:72-83",
+        "native/core/abi/services/kiln_ui_enemybars.h:27",
+        "native/core/abi/services/kiln_ui_enemybars.h:74-85",
         "native/core/src/services/ui_values_service.cpp:1075"
       ],
       "confidence": "checked",
@@ -1488,24 +1488,24 @@
           "ui/sys.canvas_h"
         ],
         "literals": [
-          "native/core/src/services/ui_native_enemybars.cpp:157 8 (Sys10 frame header nanosecond clock offset read from GameUiFrame arg1)"
+          "native/core/src/services/ui_native_enemybars.cpp:169 8 (Sys10 frame header nanosecond clock offset read from GameUiFrame arg1)"
         ]
       },
       "hooks": [
         {
           "symbol": "ui/GameUiFrame",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_enemybars.cpp:377"
+          "at": "native/core/src/services/ui_native_enemybars.cpp:406"
         },
         {
           "symbol": "ui/DoCachedHealthWidgets",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_enemybars.cpp:380"
+          "at": "native/core/src/services/ui_native_enemybars.cpp:409"
         },
         {
           "symbol": "ui/EnemyBarGate",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_enemybars.cpp:383"
+          "at": "native/core/src/services/ui_native_enemybars.cpp:412"
         }
       ],
       "writes": [
@@ -1514,7 +1514,7 @@
           "via": [
             "ui/EnemyBarGate"
           ],
-          "at": "native/core/src/services/ui_native_enemybars.cpp:284"
+          "at": "native/core/src/services/ui_native_enemybars.cpp:313"
         }
       ],
       "api": [
@@ -1534,10 +1534,10 @@
       "evidence": [
         "sigdb/symbols/client.d/ui-enemy-bars.json:1",
         "sigdb/symbols/client.d/sites-ui-core-client.json:145",
-        "native/core/src/services/ui_native_enemybars.cpp:80-147",
-        "native/core/src/services/ui_native_enemybars.cpp:149-176",
-        "native/core/src/services/ui_native_enemybars.cpp:235-345",
-        "native/core/src/services/ui_native_enemybars.cpp:377-387",
+        "native/core/src/services/ui_native_enemybars.cpp:92-159",
+        "native/core/src/services/ui_native_enemybars.cpp:161-188",
+        "native/core/src/services/ui_native_enemybars.cpp:264-374",
+        "native/core/src/services/ui_native_enemybars.cpp:406-416",
         "native/services/ui/tests/ui_enemybars_sigdb_test.py:1-258"
       ],
       "confidence": "guess",

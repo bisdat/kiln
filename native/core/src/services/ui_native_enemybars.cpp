@@ -72,6 +72,18 @@ thread_local bool t_in_widgets = false;
 thread_local eb::FrameHideFilter t_filter{};
 thread_local std::vector<KilnUiEnemyBarSnapshot> t_staged{};
 
+template <typename Fn>
+struct ScopeGuard {
+    Fn fn;
+    bool active = true;
+    explicit ScopeGuard(Fn f) : fn(f) {}
+    ~ScopeGuard() {
+        if (active) fn();
+    }
+    ScopeGuard(const ScopeGuard&) = delete;
+    ScopeGuard& operator=(const ScopeGuard&) = delete;
+};
+
 template <typename T>
 bool read_game(uintptr_t addr, T* out) {
     return addr != 0 && env().read && env().read(out, addr, sizeof(T));
@@ -194,41 +206,58 @@ float read_hud_scale() {
 void KILN_EB_FASTCALL hk_game_ui_frame(void* sys10, void* p2) {
     GameUiFrameFn orig = g_orig_game_ui_frame;
     if (!orig) return;
-    if (g_ready.load(std::memory_order_acquire) != 1) {
+    if (g_ready.load(std::memory_order_acquire) != 1 || t_sys10 != 0) {
         orig(sys10, p2);
         return;
     }
+    ScopeGuard reset_frame([&]() {
+        t_sys10 = 0;
+        t_now_ns = 0;
+        t_metrics = eb::FrameMetrics{};
+    });
     read_frame_metrics(reinterpret_cast<uintptr_t>(sys10));
     orig(sys10, p2);
-    t_sys10 = 0;
-    t_now_ns = 0;
-    t_metrics = eb::FrameMetrics{};
 }
 
 void KILN_EB_FASTCALL hk_do_cached_widgets(void* cache) {
     DoCachedWidgetsFn orig = g_orig_do_cached;
     if (!orig) return;
-    if (g_ready.load(std::memory_order_acquire) != 1) {
+    if (g_ready.load(std::memory_order_acquire) != 1 || t_in_widgets) {
         orig(cache);
         return;
     }
 
     // Fallback in case UiApp holds FrameCtx and GameUiFrame hook was bypassed in a synthetic test.
+    // FrameCtx+0x10 holds sys10 (verified in ui/GameUiDataGet: mov rax, [rcx+0x10]).
+    // kiln-game-value: sigdb ui/GameUiDataGet (pins FrameCtx+0x10 -> sys10 via 48 8B 41 10)
+    constexpr uintptr_t kFrameCtxSys10Offset = 0x10;
+    bool loaded_fallback_metrics = false;
     if (t_sys10 == 0 && g_sites.ui_app) {
         uintptr_t frame_ctx = 0;
         uintptr_t sys10 = 0;
         if (read_game(g_sites.ui_app, &frame_ctx) && frame_ctx &&
-            read_game(frame_ctx + static_cast<uintptr_t>(g_l.sys_frame_arg), &sys10) && sys10) {
+            read_game(frame_ctx + kFrameCtxSys10Offset, &sys10) && sys10) {
             read_frame_metrics(sys10);
+            loaded_fallback_metrics = true;
         }
     }
+
+    ScopeGuard exit_widgets([&]() {
+        t_in_widgets = false;
+        t_hud_scale = 1.0f;
+        t_staged.clear();
+        if (loaded_fallback_metrics) {
+            t_sys10 = 0;
+            t_now_ns = 0;
+            t_metrics = eb::FrameMetrics{};
+        }
+    });
 
     t_hud_scale = read_hud_scale();
     t_staged.clear();
     g_hides.snapshot_for_frame(&t_filter);
     t_in_widgets = true;
     orig(cache);
-    t_in_widgets = false;
     g_live.commit(t_staged);
 }
 
@@ -407,17 +436,20 @@ KilnResult KILN_CALL api_prepare(KilnUiEnemyBarsStatus* status) {
     status->ready = ok ? 1u : 0u;
     status->hidden = g_hides.is_global_hidden() ? 1u : 0u;
     status->hidden_entity_count = g_hides.hidden_entity_count();
-    status->live_count = g_live.count();
+    g_live.snapshot_stats(&status->live_count, &status->frame);
     status->reserved = 0;
-    status->frame = g_live.frame();
     write_reason(status->reason, KILN_UI_ENEMYBARS_REASON_MAX, why);
     return ok ? KILN_OK : KILN_ERR_UNAVAILABLE;
 }
 
 KilnResult KILN_CALL api_set_hidden(KilnOwner owner, uint32_t hidden) {
     if (owner && env().owner_alive && !env().owner_alive(owner)) return KILN_ERR_REVOKED;
+    if (hidden == 0) {
+        g_hides.set_global(owner, false);
+        return KILN_OK;
+    }
     if (!ensure_ready(nullptr)) return KILN_ERR_UNAVAILABLE;
-    g_hides.set_global(owner, hidden != 0);
+    g_hides.set_global(owner, true);
     return KILN_OK;
 }
 

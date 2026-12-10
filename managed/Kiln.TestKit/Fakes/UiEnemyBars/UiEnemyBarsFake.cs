@@ -144,7 +144,9 @@ internal sealed unsafe class UiEnemyBarsFake : IKitFake
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static int SetHidden(ulong owner, uint hidden)
     {
-        if (!TryState(out var harness, out var st) || FakeTables.Off(Ui.EnemyBars.Capability))
+        if (!TryState(out var harness, out var st))
+            return FakeTables.Unavailable;
+        if (hidden != 0 && FakeTables.Off(Ui.EnemyBars.Capability))
             return FakeTables.Unavailable;
         if (owner != 0 && harness.EnemyBarsOwnerRevoked(owner))
             return EnemyBarsNative.Revoked;
@@ -197,7 +199,7 @@ internal sealed unsafe class UiEnemyBarsFake : IKitFake
     private static int ShowEntity(ulong owner, uint entity)
     {
         if (entity == 0) return FakeTables.InvalidArgument;
-        if (!TryState(out var harness, out var st) || FakeTables.Off(Ui.EnemyBars.Capability))
+        if (!TryState(out var harness, out var st))
             return FakeTables.Unavailable;
         if (owner != 0 && harness.EnemyBarsOwnerRevoked(owner))
             return EnemyBarsNative.Revoked;
@@ -220,7 +222,7 @@ internal sealed unsafe class UiEnemyBarsFake : IKitFake
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static int ClearHidden(ulong owner)
     {
-        if (!TryState(out var harness, out var st) || FakeTables.Off(Ui.EnemyBars.Capability))
+        if (!TryState(out var harness, out var st))
             return FakeTables.Unavailable;
         if (owner != 0 && harness.EnemyBarsOwnerRevoked(owner))
             return EnemyBarsNative.Revoked;
@@ -378,6 +380,10 @@ public sealed class HarnessUiEnemyBars(KilnHarness harness)
     private static bool IsHostileKind(EnemyBarKind kind) =>
         kind is EnemyBarKind.Hostile or EnemyBarKind.Neutral or EnemyBarKind.Wildlife;
 
+    private static bool IsGatedKind(EnemyBarKind kind) =>
+        kind is EnemyBarKind.Friendly or EnemyBarKind.Hostile or EnemyBarKind.Neutral
+            or EnemyBarKind.Pacified or EnemyBarKind.Tamed or EnemyBarKind.Wildlife;
+
     /// <summary>Simulates one UI frame over <paramref name="bars"/>, applying active global and per-entity hides while
     /// updating <see cref="Ui.EnemyBars.Live"/> / <see cref="Ui.EnemyBars.TryGetAnchor"/> even when hidden.</summary>
     public IReadOnlyList<FakeDrawnEnemyBar> Frame(params FakeEnemyBar[] bars)
@@ -398,8 +404,9 @@ public sealed class HarnessUiEnemyBars(KilnHarness harness)
                 foreach (var b in bars)
                 {
                     if (b.Entity == EntityId.None) continue;
+                    bool gated = IsGatedKind(b.Kind);
                     bool hostile = IsHostileKind(b.Kind);
-                    bool explicitHide = !capOff && st.Refcounts.GetValueOrDefault(b.Entity.Value) > 0;
+                    bool explicitHide = !capOff && gated && st.Refcounts.GetValueOrDefault(b.Entity.Value) > 0;
                     bool hiddenByMod = explicitHide || (globalHidden && hostile);
                     bool hiddenByGame = b.IsHiddenByGame;
                     bool visible = !hiddenByMod && !hiddenByGame;
@@ -420,7 +427,7 @@ public sealed class HarnessUiEnemyBars(KilnHarness harness)
                         IsHostile: hostile,
                         IsClamped: b.IsClamped));
 
-                    if (!capOff && (hostile || explicitHide) && b.Alpha > 0f && liveList.Count < EnemyBarsNative.LiveMax)
+                    if (!capOff && gated && (hostile || explicitHide) && b.Alpha > 0f && liveList.Count < EnemyBarsNative.LiveMax)
                     {
                         uint flags = 0;
                         if (hiddenByMod) flags |= EnemyBarsNative.SnapHiddenByMod;

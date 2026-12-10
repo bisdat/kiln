@@ -35,14 +35,15 @@ Ui.EnemyBars.Hidden = true;
 
 Global `Hidden` suppresses Enshrouded's hostile health-bar group (`Hostile`, `Neutral`, `Wildlife`: matching the
 game's `hideHostileHealthBars` HUD option) and leaves friendly player/ally/tamed widgets (`Friendly`, `Pacified`,
-`Tamed`) visible. The top-of-screen boss health banner (`bossRoot`, `hideBossHealthBar`) is separate from the cached
-overhead widget pass and is unaffected by `Hidden`.
+`Tamed`) visible. The top-of-screen boss health banner (`bossRoot`, `hideBossHealthBar`) and `Boss` widgets bypass
+the overhead `ui/EnemyBarGate` check completely and are unaffected by `Hidden` or `Hide(entity)`.
 
 ## Hiding specific entities (`Hide`, `Show`, `ClearHidden`)
 
-Call `Ui.EnemyBars.Hide(entity)` to hide a single entity's overhead bar and badge regardless of kind, `Show(entity)` to
-release your mod's hold on that entity, or `ClearHidden()` to drop all per-entity holds owned by your mod without
-changing `Hidden`.
+Call `Ui.EnemyBars.Hide(entity)` to hide a single entity's overhead bar and badge across any gated overhead widget
+kind (`Hostile`, `Neutral`, `Wildlife`, `Friendly`, `Pacified`, `Tamed`), `Show(entity)` to release your mod's hold on
+that entity, or `ClearHidden()` to drop all per-entity holds owned by your mod without changing `Hidden`. Boss
+(`EnemyBarKind.Boss`) bars are not routed through `ui/EnemyBarGate` and are unaffected.
 
 ```csharp
 if (Ui.EnemyBars.Available)

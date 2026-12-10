@@ -32,7 +32,14 @@ void write_ptr(uint8_t* base, int64_t off, uintptr_t v) { std::memcpy(base + off
 
 bool eb_near(float a, float b) { return std::fabs(a - b) < 1e-3f; }
 
-void fake_orig_game_ui_frame(void*, void*) {}
+void (*g_reenter_frame_fn)(void*, void*) = nullptr;
+void fake_orig_game_ui_frame(void* sys10, void* p2) {
+    if (g_reenter_frame_fn) {
+        auto fn = g_reenter_frame_fn;
+        g_reenter_frame_fn = nullptr;
+        fn(sys10, p2);
+    }
+}
 
 std::vector<FakeWidgetBlock*> g_frame_widgets;
 uint8_t g_game_hostile_hide = 0;
@@ -61,7 +68,17 @@ void fake_orig_do_cached_widgets(void*) {
         uint32_t entity = 0;
         std::memcpy(&entity, w->mem + fake::constants["ui/eb.w_entity"], 4);
 
-        uint8_t* flag_ptr = (kind == 0 || kind == 4 || kind == 6) ? &g_game_friendly_hide : &g_game_hostile_hide;
+        // Mirrors DoCachedHealthWidgets switch: {0,4,6} friendly and {1,3,7} hostile reach ui/EnemyBarGate;
+        // Boss (2), kind 5, and >7 jump directly past the gate to DrawCachedHealthWidget.
+        uint8_t* flag_ptr = nullptr;
+        if (kind == 0 || kind == 4 || kind == 6) {
+            flag_ptr = &g_game_friendly_hide;
+        } else if (kind == 1 || kind == 3 || kind == 7) {
+            flag_ptr = &g_game_hostile_hide;
+        } else {
+            g_gate_traces.push_back(FrameGateTrace{entity, false});
+            continue;
+        }
         KilnRegisters regs{};
         regs.rbx = static_cast<uint64_t>(w->rbx_at_gate());
         regs.rax = reinterpret_cast<uint64_t>(flag_ptr);
@@ -304,21 +321,43 @@ void native_enemybars_tests() {
               eb_near(snaps[0].alpha, 0.8f),
           "ComputeWidgetAlpha fallback computes curve cleanly");
 
-    // 5. Per-entity hide/show refcounting across owners & explicit hide includes friendly in Live
+    // 5. Per-entity hide/show refcounting across owners & explicit hide includes friendly in Live;
+    //    Boss (kind 2) and non-gated kind 5 bypass EnemyBarGate without UB or mis-hiding.
+    FakeWidgetBlock w_unlisted;
+    setup_widget(w_unlisted, 506, 5, 60, 60, 4, 0, 200.0f, 220.0f);
+    g_frame_widgets = {&w_hostile, &w_friendly, &w_boss, &w_wildlife_clamped, &w_offscreen, &w_unlisted};
+
     CHECK(T->set_hidden(o1, 0) == KILN_OK, "o1 clears global Hidden");
     CHECK(T->hide_entity(o1, 502) == KILN_OK, "o1 hides entity 502 (friendly)");
     CHECK(T->hide_entity(o1, 501) == KILN_OK, "o1 hides entity 501");
     CHECK(T->hide_entity(o2, 501) == KILN_OK, "o2 hides entity 501");
+    CHECK(T->hide_entity(o1, 503) == KILN_OK, "o1 registers hide on boss 503 safely");
+    CHECK(T->hide_entity(o1, 506) == KILN_OK, "o1 registers hide on non-gated kind 5 safely");
 
+    // Re-entrant hk_frame test: outer sys10 must survive nested call.
+    g_reenter_frame_fn = hk_frame;
     hk_frame(sys10_arg, nullptr);
     hk_widgets(nullptr);
-    CHECK(g_gate_traces[0].suppressed && g_gate_traces[1].suppressed && !g_gate_traces[2].suppressed &&
-              !g_gate_traces[3].suppressed,
-          "per-entity hide suppresses 501 and friendly 502 only");
+    CHECK(g_gate_traces.size() == 6 && g_gate_traces[0].suppressed && g_gate_traces[1].suppressed &&
+              !g_gate_traces[2].suppressed && !g_gate_traces[3].suppressed && !g_gate_traces[5].suppressed,
+          "per-entity hide suppresses gated 501+502 only; boss (503) & kind 5 bypass gate safely");
     CHECK(T->copy_live(snaps, 8, &snap_count, &frame_num) == KILN_OK && snap_count == 3 &&
               snaps[0].entity == 501 && snaps[1].entity == 502 && snaps[2].entity == 504 &&
               (snaps[2].snapshot_flags & KILN_UI_ENEMYBAR_SNAP_VISIBLE) != 0,
           "explicitly hidden friendly bar 502 appears in Live and unhidden 504 has VISIBLE flag");
+
+    // 5b. Fallback UiApp -> FrameCtx+0x10 -> sys10 metrics work once and clear on exit without leaking stale metrics.
+    hk_widgets(nullptr);
+    CHECK(T->copy_live(snaps, 8, &snap_count, &frame_num) == KILN_OK && snap_count == 3 &&
+              eb_near(snaps[0].screen_x, 20.0f + 400.0f * 1.5f) &&
+              eb_near(snaps[0].screen_y, 10.0f + 300.0f * 1.5f),
+          "fallback FrameCtx+0x10 resolves ScreenPosition when GameUiFrame hook is bypassed");
+    g_frame_ctx_ptr = 0;
+    hk_widgets(nullptr);
+    CHECK(T->copy_live(snaps, 8, &snap_count, &frame_num) == KILN_OK && snap_count == 3 &&
+              eb_near(snaps[0].screen_x, 0.0f) && eb_near(snaps[0].screen_y, 0.0f),
+          "fallback metrics are cleared via RAII guard after hk_widgets returns");
+    g_frame_ctx_ptr = reinterpret_cast<uintptr_t>(g_frame_ctx);
 
     CHECK(T->show_entity(o1, 501) == KILN_OK, "o1 show_entity on 501");
     uint32_t ent_hidden = 0;
@@ -349,6 +388,10 @@ void native_enemybars_tests() {
 
     enemybars_reset_for_tests();
     g_open_features.erase("ui.enemy_bars");
+
+    // Clearing global Hidden succeeds without triggering hook preparation when unavailable.
+    CHECK(T->set_hidden(0, 0) == KILN_OK, "set_hidden(0) succeeds cleanly when unavailable");
+    CHECK(T->set_hidden(0, 1) == KILN_ERR_UNAVAILABLE, "set_hidden(1) fails closed when unavailable");
 }
 
 }  // namespace ebtest

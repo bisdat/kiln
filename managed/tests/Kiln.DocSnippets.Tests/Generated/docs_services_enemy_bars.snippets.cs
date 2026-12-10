@@ -32,7 +32,7 @@ namespace DocSnippets.docs_services_enemy_bars_2
     {
         public async Task Run()
         {
-#line 48 "docs/kiln/services/enemy-bars.md"
+#line 49 "docs/kiln/services/enemy-bars.md"
 if (Ui.EnemyBars.Available)
 {
     Ui.EnemyBars.Hide(target);
@@ -56,7 +56,7 @@ namespace DocSnippets.docs_services_enemy_bars_3
     {
         public async Task Run()
         {
-#line 68 "docs/kiln/services/enemy-bars.md"
+#line 69 "docs/kiln/services/enemy-bars.md"
 var bars = new List<EnemyBarSnapshot>();
 ulong frame = Ui.EnemyBars.CopyLive(bars);
 if (Ui.EnemyBars.TryGetAnchor(target, out var snap))
@@ -78,7 +78,7 @@ namespace DocSnippets.docs_services_enemy_bars_4
         public void Run()
         {
 #pragma warning disable KILN121
-#line 86 "docs/kiln/services/enemy-bars.md"
+#line 87 "docs/kiln/services/enemy-bars.md"
 using var h = new KilnHarness();
 h.Step();
 h.Run(() => Ui.EnemyBars.Hidden = true);

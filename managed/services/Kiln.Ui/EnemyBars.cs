@@ -97,7 +97,7 @@ public sealed class EnemyBarSnapshot
             Kind = (EnemyBarKind)s.Kind,
             Health = s.Health,
             MaxHealth = s.MaxHealth,
-            Level = checked((int)s.Level),
+            Level = (int)Math.Min(s.Level, (uint)int.MaxValue),
             ScreenPosition = new Vector2(s.ScreenX, s.ScreenY),
             CanvasPosition = new Vector2(s.CanvasX, s.CanvasY),
             Alpha = s.Alpha,
@@ -116,9 +116,9 @@ public static partial class Ui
     /// <summary>Suppress Enshrouded's overhead hostile health bars and level badges globally or per enemy, and read
     /// each enemy's live projected screen/canvas anchor coordinates (even while hidden by a mod). Client only; capability
     /// <c>ui.enemy_bars</c>. Since 0.2.0-dev.32.34.</summary>
-    /// <remarks>The top-of-screen boss banner (<c>bossRoot</c>, <c>hideBossHealthBar</c>) is separate from the overhead
-    /// widget cache and is not hidden by <see cref="Hidden"/>; pass a boss entity to <see cref="Hide"/> only if a cached
-    /// overhead entry exists for it.</remarks>
+    /// <remarks>The top-of-screen boss banner (<c>bossRoot</c>, <c>hideBossHealthBar</c>) and
+    /// <see cref="EnemyBarKind.Boss"/> widgets are separate from <c>ui/EnemyBarGate</c> and are not hidden by
+    /// <see cref="Hidden"/> or <see cref="Hide"/>.</remarks>
     [ClientOnly]
     public static class EnemyBars
     {
@@ -147,9 +147,12 @@ public static partial class Ui
             set => EnemyBarsRuntime.SetHidden(UiModCalls.Caller, value);
         }
 
-        /// <summary>Hides the game's overhead bar and level badge for <paramref name="entity"/> on behalf of your mod
-        /// (without changing the player's saved settings). Refcounted across mods and cleared automatically on mod unload
-        /// or world unload/disconnect. Live anchor tracking still captures <paramref name="entity"/> while hidden. Any thread.</summary>
+        /// <summary>Hides the game's overhead bar and level badge for <paramref name="entity"/> across gated overhead widget
+        /// kinds (<see cref="EnemyBarKind.Hostile"/>, <see cref="EnemyBarKind.Neutral"/>, <see cref="EnemyBarKind.Wildlife"/>,
+        /// <see cref="EnemyBarKind.Friendly"/>, <see cref="EnemyBarKind.Pacified"/>, <see cref="EnemyBarKind.Tamed"/>) on
+        /// behalf of your mod without changing the player's saved settings. Refcounted across mods and cleared automatically
+        /// on mod unload or world unload/disconnect; <see cref="EnemyBarKind.Boss"/> widgets bypass the overhead gate and are
+        /// unaffected. Live anchor tracking still captures gated <paramref name="entity"/> bars while hidden. Any thread.</summary>
         /// <param name="entity">Target entity id; must not be <see cref="EntityId.None"/>.</param>
         /// <exception cref="ArgumentException"><paramref name="entity"/> is <see cref="EntityId.None"/>.</exception>
         /// <exception cref="KilnUnavailableException"><see cref="Available"/> is false.</exception>
@@ -328,6 +331,11 @@ internal static unsafe class EnemyBarsRuntime
             why = Capabilities.Why(Ui.EnemyBars.Capability);
             return false;
         }
+        if (EnsurePreparedFast(t))
+        {
+            why = "";
+            return true;
+        }
         return EnsurePrepared(t, out why);
     }
 
@@ -369,7 +377,7 @@ internal static unsafe class EnemyBarsRuntime
     internal static bool GetHidden()
     {
         var t = EnemyBarsNative.T;
-        if (t == null || !EnsurePreparedFast(t)) return false;
+        if (t == null || !Capabilities.Is(Ui.EnemyBars.Capability) || !EnsurePreparedFast(t)) return false;
         uint h = 0;
         return t->GetHidden(&h) == EnemyBarsNative.Ok && h != 0;
     }
@@ -383,12 +391,13 @@ internal static unsafe class EnemyBarsRuntime
             if (hidden) throw new KilnUnavailableException(Ui.EnemyBars.Capability, EnemyBarsNative.NoService);
             return;
         }
-        if (!Available(out var why))
+        if (hidden && !Available(out var why))
+            throw new KilnUnavailableException(Ui.EnemyBars.Capability, why);
+        if (mod != null)
         {
-            if (hidden) throw new KilnUnavailableException(Ui.EnemyBars.Capability, why);
-            return;
+            UiModCalls.Watch(mod);
+            UiModCalls.RequireAlive(mod);
         }
-        if (mod != null) UiModCalls.Watch(mod);
         var rc = t->SetHidden(UiValueBridge.OwnerOf(mod), hidden ? 1u : 0u);
         if (rc == EnemyBarsNative.Ok) return;
         if (rc == EnemyBarsNative.Revoked) throw new InvalidOperationException("mod is unloading");
@@ -407,7 +416,11 @@ internal static unsafe class EnemyBarsRuntime
         if (!Available(out var why)) throw new KilnUnavailableException(Ui.EnemyBars.Capability, why);
         var t = EnemyBarsNative.T;
         if (t == null) throw new KilnUnavailableException(Ui.EnemyBars.Capability, EnemyBarsNative.NoService);
-        if (mod != null) UiModCalls.Watch(mod);
+        if (mod != null)
+        {
+            UiModCalls.Watch(mod);
+            UiModCalls.RequireAlive(mod);
+        }
         var rc = t->HideEntity(UiValueBridge.OwnerOf(mod), entity.Value);
         if (rc == EnemyBarsNative.Ok) return;
         if (rc == EnemyBarsNative.Revoked) throw new InvalidOperationException("mod is unloading");
@@ -439,7 +452,7 @@ internal static unsafe class EnemyBarsRuntime
     {
         if (entity == EntityId.None) return false;
         var t = EnemyBarsNative.T;
-        if (t == null || !EnsurePreparedFast(t)) return false;
+        if (t == null || !Capabilities.Is(Ui.EnemyBars.Capability) || !EnsurePreparedFast(t)) return false;
         uint h = 0;
         return t->IsEntityHidden(entity.Value, &h) == EnemyBarsNative.Ok && h != 0;
     }

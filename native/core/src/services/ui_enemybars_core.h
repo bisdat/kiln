@@ -290,6 +290,12 @@ public:
         return frame_;
     }
 
+    void snapshot_stats(uint32_t* out_count, uint64_t* out_frame) const {
+        std::lock_guard lk(mu_);
+        if (out_count) *out_count = static_cast<uint32_t>(front_.size());
+        if (out_frame) *out_frame = frame_;
+    }
+
     void clear() {
         std::lock_guard lk(mu_);
         front_.clear();

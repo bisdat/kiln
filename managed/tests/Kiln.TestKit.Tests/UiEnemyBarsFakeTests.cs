@@ -97,6 +97,8 @@ public sealed class UiEnemyBarsFakeTests
         var e1 = new EntityId(201);
         var e2 = new EntityId(202);
         var e3 = new EntityId(203);
+        var eBoss = new EntityId(204);
+        var eUnknown = new EntityId(205);
 
         h.As(modA, () =>
         {
@@ -108,18 +110,27 @@ public sealed class UiEnemyBarsFakeTests
         {
             Ui.EnemyBars.Hide(e2);
             Ui.EnemyBars.Hide(e3);
+            Ui.EnemyBars.Hide(eBoss);
+            Ui.EnemyBars.Hide(eUnknown);
         });
 
         Assert.True(h.Run(() => Ui.EnemyBars.IsHidden(e1)));
         Assert.True(h.Run(() => Ui.EnemyBars.IsHidden(e2)));
         Assert.True(h.Run(() => Ui.EnemyBars.IsHidden(e3)));
 
-        // Friendly entity explicitly hidden by Mod B appears in Live and suppresses drawing.
+        // Friendly & Tamed explicitly hidden by Mod B appear in Live and suppress drawing;
+        // Boss and non-gated kinds bypass EnemyBarGate and remain unaffected without UB.
         var drawn = h.UiEnemyBars.Frame(
             new FakeEnemyBar { Entity = e2, Kind = EnemyBarKind.Friendly, CanvasPosition = new Vector2(10, 20), ScreenPosition = new Vector2(15, 30) },
-            new FakeEnemyBar { Entity = e3, Kind = EnemyBarKind.Boss, CanvasPosition = new Vector2(30, 40), ScreenPosition = new Vector2(45, 60) });
+            new FakeEnemyBar { Entity = e3, Kind = EnemyBarKind.Tamed, CanvasPosition = new Vector2(30, 40), ScreenPosition = new Vector2(45, 60) },
+            new FakeEnemyBar { Entity = eBoss, Kind = EnemyBarKind.Boss, CanvasPosition = new Vector2(50, 60), ScreenPosition = new Vector2(75, 90) },
+            new FakeEnemyBar { Entity = eUnknown, Kind = (EnemyBarKind)99, CanvasPosition = new Vector2(70, 80), ScreenPosition = new Vector2(105, 120) });
         Assert.True(drawn[0].Hidden);
         Assert.True(drawn[1].Hidden);
+        Assert.False(drawn[2].Hidden);
+        Assert.False(drawn[2].HiddenByMod);
+        Assert.False(drawn[3].Hidden);
+        Assert.False(drawn[3].HiddenByMod);
 
         var list = new List<EnemyBarSnapshot>();
         var frame = h.Run(() => Ui.EnemyBars.CopyLive(list));
@@ -160,15 +171,38 @@ public sealed class UiEnemyBarsFakeTests
     {
         using var h = new KilnHarness();
         h.Step();
+
+        var e = new EntityId(10);
+        h.Run(() =>
+        {
+            Ui.EnemyBars.Hidden = true;
+            Ui.EnemyBars.Hide(e);
+        });
+        Assert.True(h.Run(() => Ui.EnemyBars.Hidden));
+        Assert.True(h.Run(() => Ui.EnemyBars.IsHidden(e)));
+
         h.Capabilities.Override(Ui.EnemyBars.Capability, false);
 
         Assert.False(h.Run(() => Ui.EnemyBars.Available));
         Assert.False(string.IsNullOrEmpty(h.Run(() => Ui.EnemyBars.UnavailableReason)));
+        Assert.False(h.Run(() => Ui.EnemyBars.Hidden));
+        Assert.False(h.Run(() => Ui.EnemyBars.IsHidden(e)));
         Assert.Throws<KilnUnavailableException>(() => h.Run(() => Ui.EnemyBars.Hidden = true));
-        Assert.Throws<KilnUnavailableException>(() => h.Run(() => Ui.EnemyBars.Hide(new EntityId(10))));
+        Assert.Throws<KilnUnavailableException>(() => h.Run(() => Ui.EnemyBars.Hide(e)));
+
+        // Releasing holds remains safe while unavailable and persists once re-enabled.
+        h.Run(() =>
+        {
+            Ui.EnemyBars.Hidden = false;
+            Ui.EnemyBars.Show(e);
+        });
 
         var dest = new List<EnemyBarSnapshot>();
         Assert.Equal(0ul, h.Run(() => Ui.EnemyBars.CopyLive(dest)));
-        Assert.False(h.Run(() => Ui.EnemyBars.TryGetAnchor(new EntityId(10), out _)));
+        Assert.False(h.Run(() => Ui.EnemyBars.TryGetAnchor(e, out _)));
+
+        h.Capabilities.Override(Ui.EnemyBars.Capability, true);
+        Assert.False(h.Run(() => Ui.EnemyBars.Hidden));
+        Assert.False(h.Run(() => Ui.EnemyBars.IsHidden(e)));
     }
 }

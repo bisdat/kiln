@@ -6,10 +6,12 @@
  * while hidden by a mod so replacement bars can draw at the exact projected anchor).
  *
  * Enshrouded keeps the top-of-screen boss health banner (bossRoot, kind == 2, hideBossHealthBar) separate from the
- * world-projected cached widget list (doCachedEntityHealthWidgets -> DrawCachedHealthWidget). Global hide
- * (set_hidden) applies to the hostile health-bar group (kinds 1, 3, 7, matching hideHostileHealthBars) and leaves
- * friendly player/ally/tamed widgets (kinds 0, 4, 6) untouched; per-entity hide (hide_entity) applies to the named
- * entity regardless of kind. All holds are tracked per mod owner so unloading a mod restores only that mod's holds,
+ * world-projected cached widget list (doCachedEntityHealthWidgets -> DrawCachedHealthWidget). Only gated overhead
+ * widget kinds (hostile group 1, 3, 7; friendly group 0, 4, 6) pass through ui/EnemyBarGate; boss widgets (kind 2)
+ * and uncategorized kinds bypass EnemyBarGate and are unaffected. Global hide (set_hidden) applies to the hostile
+ * health-bar group (kinds 1, 3, 7, matching hideHostileHealthBars) and leaves friendly player/ally/tamed widgets
+ * (kinds 0, 4, 6) untouched; per-entity hide (hide_entity) applies to the named entity when it uses a gated
+ * overhead widget kind. All holds are tracked per mod owner so unloading a mod restores only that mod's holds,
  * and world unload / disconnect clears stale per-entity holds.
  *
  * Thread safety: API functions are safe from any thread; live snapshots update on the game's UI thread.

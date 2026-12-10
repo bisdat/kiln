@@ -85,6 +85,10 @@ public sealed unsafe class EnemyBarsTests
         Assert.False(string.IsNullOrEmpty(snap.DisplayName));
         Assert.Contains("4242", snap.DisplayName);
         Assert.Contains("180/250", snap.DisplayName);
+
+        var highLevel = raw;
+        highLevel.Level = uint.MaxValue;
+        Assert.Equal(int.MaxValue, EnemyBarSnapshot.FromNative(in highLevel).Level);
     }
 
     [Fact]
