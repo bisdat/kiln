@@ -5027,7 +5027,8 @@
         "chatLinks": "Linki w czacie",
         "chatClicks": "Klikalne linie czatu",
         "chatLog": "Log czatu",
-        "outlines": "Obrysy modów"
+        "outlines": "Obrysy modów",
+        "kilnMenusAndNotices": "Pokaż Kiln w menu i powiadomieniach gry"
       }
     },
     "kilnFile": {

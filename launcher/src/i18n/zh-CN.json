@@ -4107,7 +4107,8 @@
         "scale": "界面大小",
         "chatHistory": "聊天记录",
         "chatCompletion": "聊天自动补全",
-        "outlines": "模组绘制的轮廓"
+        "outlines": "模组绘制的轮廓",
+        "kilnMenusAndNotices": "在游戏菜单和通知中显示 Kiln"
       }
     },
     "kilnFile": {

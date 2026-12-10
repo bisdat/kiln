@@ -32,6 +32,13 @@ internal static unsafe class MainMenuFooter
     internal static (int Mods, uint Flags) Native(bool shown, CatalogSnapshot? snapshot) =>
         (snapshot is null ? -1 : Loaded(snapshot), shown ? UiNative.FooterShown : 0u);
 
+    /// <summary>The snapshot the count is read from (a seam for the tests).</summary>
+    internal static Func<CatalogSnapshot?> SnapshotSource = static () => ModCatalog.Loading ? null : ModCatalog.Snapshot(TimeSpan.MaxValue);
+
+    /// <summary>KILN_UI_FOOTER_* for the line: shown when Kiln's setting <c>mainMenuFooter</c> says so and the player has not made Kiln
+    /// quiet (pure: tests).</summary>
+    internal static uint FlagsFor(bool configShown) => configShown && KilnQuiet.Shown(KilnNotice.FooterLine) ? UiNative.FooterShown : 0u;
+
     /// <summary>Starts telling kiln.ui (a game client whose kiln-ui.dll has menu_footer; once).</summary>
     internal static void Start()
     {
@@ -61,9 +68,9 @@ internal static unsafe class MainMenuFooter
     {
         var slot = UiNative.MenuFooterSlot;
         if (slot == null || Volatile.Read(ref _started) == 0) return;
-        var snapshot = ModCatalog.Loading ? null : ModCatalog.Snapshot(TimeSpan.MaxValue);
+        var snapshot = SnapshotSource();
         int mods;
-        uint flags = GameMenuEntries.FooterShown ? UiNative.FooterShown : 0u;
+        uint flags = FlagsFor(GameMenuEntries.FooterShown);
         lock (Lock)
         {
             if (snapshot is not null && snapshot.Version != _seenVersion)
@@ -95,5 +102,6 @@ internal static unsafe class MainMenuFooter
         _sentFlags = uint.MaxValue;
         _seenVersion = -1;
         _count = 0;
+        SnapshotSource = static () => ModCatalog.Loading ? null : ModCatalog.Snapshot(TimeSpan.MaxValue);
     }
 }

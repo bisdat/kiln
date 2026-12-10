@@ -4859,7 +4859,8 @@
         "chatLinks": "Links in chat",
         "chatClicks": "Clickable chat lines",
         "chatLog": "Chat log",
-        "outlines": "Mods' outlines"
+        "outlines": "Mods' outlines",
+        "kilnMenusAndNotices": "Show Kiln in the game's menus and notices"
       }
     },
     "kilnFile": {
