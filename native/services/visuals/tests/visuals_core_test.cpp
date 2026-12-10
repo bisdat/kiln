@@ -1821,6 +1821,23 @@ void test_preview_colors() {
     CHECK(record_untouched(records[22], 22));
     fill_records(records, 18);
 
+    // A colour set that got no copy (all kMaxColorCopies in use) is drawn with the dye in the world, so its preview record
+    // keeps the dye too: only a slot the world draws with a copy is stashed.
+    const KilnVisualColors fresh = make_colors(0xff123456u, 7u, 8u);
+    CHECK_EQ(store.set_ex(owner, &ov_head, &fresh), KILN_OK);
+    for (uint32_t i = 0; store.color_copies().count() < kvis::kMaxColorCopies; ++i) {
+        CHECK(store.color_copies().acquire(layout, mem, make_colors(0xa0000000u + i, 0, 0), &reg, &helm) != nullptr);
+    }
+    resolve(&ctx_a, layout);
+    CHECK(out[15].dye_item_info == nullptr);  // refused: the head keeps its (no) dye
+    CHECK_EQ(kvis::apply_preview_colors(layout, mem, reinterpret_cast<uintptr_t>(records), out), 2u);
+    CHECK(record_untouched(records[15], 15));
+    CHECK(record_has(records[16], pink));
+    CHECK(record_has(records[22], yellow));
+    fill_records(records, 18);
+    store.color_copies().reset();
+    CHECK_EQ(store.set_ex(owner, &ov_head, &green), KILN_OK);
+
     // No allocation per frame: with the copies cached, a resolve and the patch allocate nothing.
     resolve(&ctx_a, layout);
     kvis::discard_preview_colors();
