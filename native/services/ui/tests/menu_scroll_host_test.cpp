@@ -11,6 +11,7 @@
 #include "services/game_functions_core.h"
 #include "services/kiln_hooks.h"
 #include "../menu_scroll.cpp"
+#include "gf_lookup_count.h"
 
 namespace kui {
 const KilnApi* g_api = nullptr;
@@ -32,7 +33,10 @@ static KilnResult KILN_CALL build_info(KilnBuildInfo* b) {
 static std::unique_ptr<kiln::gate::GameFunctionsCore> g_gf_core;
 static std::vector<kiln::gate::functions::ScopedFake> g_gf_fakes;
 static const void* KILN_CALL service(KilnStr n, uint32_t) {
-    if (std::string_view(n.ptr, n.len) == KILN_GATE_FUNCTIONS_SERVICE && g_gf_core) return g_gf_core->table();
+    if (std::string_view(n.ptr, n.len) == KILN_GATE_FUNCTIONS_SERVICE) {
+        kiln_test::note_gf_lookup();
+        if (g_gf_core) return g_gf_core->table();
+    }
     return nullptr;
 }
 static KilnApi api = [] {
@@ -311,6 +315,9 @@ int main() {
     CHECK(marker());
     end_frame();
     CHECK(!marker() && frames.size() == 1);
+
+    // 1B review test 6: after the first bind no *_gf_api() helper looked kiln.gate.functions up again (scroll_gf_api)
+    CHECK(kiln_test::gf_lookups_while_bound() == 0);
 
     g_gf_fakes.clear();
     g_gf_core.reset();

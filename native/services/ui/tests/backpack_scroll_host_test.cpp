@@ -13,6 +13,7 @@
 #include "services/kiln_caps.h"
 #include "services/kiln_hooks.h"
 #include "../backpack_scroll.cpp"
+#include "gf_lookup_count.h"
 
 namespace kui {
 const KilnApi* g_api = nullptr;
@@ -277,7 +278,10 @@ void (*g_gf_on_install)(uintptr_t) = nullptr;
 
 const void* KILN_CALL fake_service(KilnStr name, uint32_t) {
     if (std::string_view(name.ptr, name.len) == KILN_CAPS_SERVICE) return &g_caps_api;
-    if (std::string_view(name.ptr, name.len) == KILN_GATE_FUNCTIONS_SERVICE && g_gf_core) return g_gf_core->table();
+    if (std::string_view(name.ptr, name.len) == KILN_GATE_FUNCTIONS_SERVICE) {
+        kiln_test::note_gf_lookup();
+        if (g_gf_core) return g_gf_core->table();
+    }
     return nullptr;
 }
 
@@ -1620,6 +1624,9 @@ int main() {
         CHECK(hk_scroll_input_eval(&storage_outer, std_params, 1) == 1.0f);
         backpack_scroll_after_frame();
     }
+
+    // 1B review test 6: after the first bind no *_gf_api() helper looked kiln.gate.functions up again (bp_gf_api)
+    CHECK(kiln_test::gf_lookups_while_bound() == 0);
 
     backpack_scroll_test_reset();
     g_gf_fakes.clear();

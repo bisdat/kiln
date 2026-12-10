@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "../popups.cpp"
+#include "gf_lookup_count.h"
 #include "services/game_functions_core.h"
 
 namespace kui {
@@ -89,7 +90,10 @@ static KilnResult KILN_CALL api_constant(KilnStr n, int64_t* out) {
     return KILN_OK;
 }
 static const void* KILN_CALL api_service(KilnStr name, uint32_t) {
-    if (str(name) == KILN_GATE_FUNCTIONS_SERVICE && g_gf_core) return g_gf_core->table();
+    if (str(name) == KILN_GATE_FUNCTIONS_SERVICE) {
+        kiln_test::note_gf_lookup();
+        if (g_gf_core) return g_gf_core->table();
+    }
     return nullptr;
 }
 static void rebuild_gf() {
@@ -261,6 +265,9 @@ int main() {
     KilnUiPopups big[2]{};
     big[0].size = sizeof big;  // a newer caller's bigger struct: our part, size set to ours
     CHECK(kui::popups_state(big) == KILN_OK && big[0].size == sizeof(KilnUiPopups) && big[0].available == 1);
+
+    // 1B review test 6: after the first bind no *_gf_api() helper looked kiln.gate.functions up again (popups_gf_api)
+    CHECK(kiln_test::gf_lookups_while_bound() == 0);
 
     std::printf("popups host test: %d checks, %d failed\n", g_checks, g_fail);
     kui::popups_reset_for_tests();

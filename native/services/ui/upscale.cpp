@@ -37,6 +37,7 @@
 #include <string>
 #include <vector>
 
+#include "cmd_window.h"
 #include "device_merge.h"
 #include "game_functions/render.g.h"
 #include "graphics_aside.h"
@@ -154,20 +155,11 @@ struct Slot {
 constexpr uint32_t kSlots = 8;
 Slot g_slots[kSlots];
 std::atomic<uint32_t> g_seq{0};
-std::atomic<uint32_t> g_pending_cmds{0};  // Kiln upscale KCmds emitted in Fsr3Dispatch and not yet consumed in CmdExecute
-
-void dec_pending() noexcept {
-    uint32_t cur = g_pending_cmds.load(std::memory_order_relaxed);
-    while (cur > 0 && !g_pending_cmds.compare_exchange_weak(cur, cur - 1, std::memory_order_acq_rel,
-                                                            std::memory_order_relaxed)) {
-    }
-}
-
-void KILN_CALL on_upscale_world_event(const KilnWorldEvent* e, void*) {
-    if (e && e->kind == KILN_WORLD_CLIENT && e->event == KILN_WORLD_STOPPING) {
-        g_pending_cmds.store(0, std::memory_order_release);
-    }
-}
+// CmdExecute's gate (cmd_window.h): PassRecord moves its clock, Fsr3Dispatch marks it before writing a KCmd, and the
+// executor's link reads a command's type only while a KCmd marked in the last CmdWindow::kWindow recorded passes may be
+// waiting. Nothing counts it down or resets it (a world stop, a failed write, a device going), so a KCmd in flight
+// always finds it open.
+kui::CmdWindow g_window;
 
 // the blit fallback's functions (the game's device)
 PFN_vkCmdPipelineBarrier p_barrier = nullptr;
@@ -527,7 +519,6 @@ void upscale_device_destroy(VkDevice device) {
     if (!device || g_device.load() != device) return;
     g_device_ready = false;
     if (p_wait_idle) guarded([&]() { p_wait_idle(device); });
-    g_pending_cmds.store(0, std::memory_order_release);
     if (g_backend) {
         // each checked on its own: a fault in destroy means no device_lost after it
         if (g_ctx && may(Call::destroy)) KUI_GUARD("the backend's destroy", g_backend->destroy());
@@ -806,6 +797,7 @@ bool check_output(uint64_t n) {
 // The hooks
 
 void on_record_before(const kiln::gate::functions::render::passRecord::BeforeEvent& ev) {
+    g_window.recorded();
     uint8_t mode = 0;
     copy_guarded(&mode, ev.state, 1);
     if (mode == 1) g_last_fsr_ms.store(now_ms(), std::memory_order_relaxed);
@@ -963,9 +955,8 @@ void on_fsr_override(kiln::gate::functions::render::fsr3Dispatch::OverrideEvent&
         game_fsr(ev);
         return;
     }
-    g_pending_cmds.fetch_add(1, std::memory_order_release);
+    g_window.emitting();  // before the write: the executor that reads the KCmd sees the mark
     if (!write_cmd(ctx, make_cmd(kUpscale, seq, seq % kSlots))) {
-        dec_pending();
         s.seq.store(0, std::memory_order_relaxed);
         static uint32_t said = 0;
         if (said++ < 3) logf(KILN_LOG_WARN, "graphics: upscaler: writing Kiln's render command failed: the game's FSR 3 runs this frame");
@@ -1071,13 +1062,12 @@ void run_cmd(VkCommandBuffer cb, const KCmd& c) {
 }
 
 void on_exec_before(kiln::gate::functions::render::cmdExecute::BeforeEvent& ev) {
-    if (g_pending_cmds.load(std::memory_order_acquire) == 0) return;
+    if (!g_window.open()) return;  // no KCmd can be waiting: skip the type read
     const auto* cmd = static_cast<const uint8_t*>(ev.cmd);
     uint8_t cmd_type = 0;
     if (cmd && copy_guarded(&cmd_type, cmd + 2, 1) && cmd_type == kCmdType) {
         KCmd c;
         if (copy_guarded(&c, cmd, sizeof c) && is_kiln_cmd(reinterpret_cast<const uint8_t*>(&c), sizeof c, &c)) {
-            dec_pending();
             run_cmd(static_cast<VkCommandBuffer>(ev.cmdBuf), c);
             ev.cancel();
             return;
@@ -1199,11 +1189,6 @@ void upscale_start(const gfx::Settings& s, uint32_t aside, const std::string& as
     subs.fsr = std::move(fsr_sub);
     subs.record_after = std::move(rec_after);
     subs.record_before = std::move(rec_before);
-    if (g_api && g_api->size >= offsetof(KilnApi, subscribe_world) + sizeof(g_api->subscribe_world) &&
-        g_api->subscribe_world) {
-        KilnHandle wh = 0;
-        g_api->subscribe_world(g_owner, &on_upscale_world_event, nullptr, &wh);
-    }
     g_hooked = true;
     logf(KILN_LOG_INFO, "graphics: upscaler: %s is chosen: Kiln hooks the game's FSR 3 pass (PassRecord, Fsr3Dispatch, CmdExecute, Fsr3Create) "
          "and checks %s's files when the game makes its Vulkan instance", name, g_backend->component());

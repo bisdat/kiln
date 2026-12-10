@@ -27,6 +27,7 @@
 #include <cstring>
 #include <mutex>
 
+#include "cmd_window.h"
 #include "faces.h"
 #include "game_functions/render.g.h"
 #include "ui.h"
@@ -61,14 +62,15 @@ std::atomic<bool> g_installed{false};  // want() finished setting depth_subs()
 std::atomic<bool> g_tried{false};      // want() tried to install once
 std::atomic<bool> g_wanted{false};     // a drawable batch wants depth now (faces.cpp): without one the links pass through
 std::atomic<uint32_t> g_seq{0};
-std::atomic<uint32_t> g_pending_cmds{0};  // Kiln depth commands emitted in PassRecord and not yet consumed in CmdExecute
-
-void dec_pending() noexcept {
-    uint32_t cur = g_pending_cmds.load(std::memory_order_relaxed);
-    while (cur > 0 && !g_pending_cmds.compare_exchange_weak(cur, cur - 1, std::memory_order_acq_rel,
-                                                            std::memory_order_relaxed)) {
-    }
-}
+// CmdExecute's gate (cmd_window.h): PassRecord moves its clock, tap() marks it before writing a command, and the
+// executor's link reads a command's type only while a depth command marked in the last CmdWindow::kWindow recorded
+// passes may be waiting. Nothing counts it down or resets it (a world stop, a failed write, a device going), so a
+// command in flight always finds it open, and the link is dropped only once the window has closed.
+kui::CmdWindow g_window;
+// depth_subs().exec: want() sets it; PassRecord's link subscribes it again and drops it when idle (ensure_exec,
+// drop_idle_exec). The link is one Subscription, so it is never changed from two threads at once.
+std::mutex g_exec_mu;
+std::atomic<bool> g_exec_live{false};  // depth_subs().exec is in (set under g_exec_mu; a hint for the idle check)
 
 // The frames recorded, for the executor (a small ring keyed by the command's slot; g_rec_mu: the executor may run on
 // another thread than the pass's recording).
@@ -191,6 +193,8 @@ bool read_frame(const uint8_t* in, uint8_t (&handle)[16], VkImageView* view, kfa
     return true;
 }
 
+KilnResult ensure_exec();
+
 void tap(void* ctx, const uint8_t* state, const uint8_t* in) {
     uint8_t mode = 0;
     if (!copy_guarded(&mode, state, 1)) return stop("the upscaler state could not be read");
@@ -201,10 +205,14 @@ void tap(void* ctx, const uint8_t* state, const uint8_t* in) {
     const char* why = "";
     if (!read_frame(in, handle, &view, &df, &why)) return skip(why);
     const uint64_t use = static_cast<uint64_t>(L.input_use);
-    if (!kiln::gate::functions::render::passDeclareUse::call(kui::g_owner, ctx, handle, static_cast<uint8_t>(L.input_kind), &use).ok())
-        return stop("a fault in the game's DeclareUse");
-    if (!kiln::gate::functions::render::passFlushBarriers::call(kui::g_owner, ctx, L.flush_mask).ok())
-        return stop("a fault in the game's FlushBarriers");
+    // KILN_ERR_REVOKED: kiln.ui is going (its owner retired, its links not yet removed): no command, and no fault
+    const auto declared =
+        kiln::gate::functions::render::passDeclareUse::call(kui::g_owner, ctx, handle, static_cast<uint8_t>(L.input_kind), &use);
+    if (declared.status == KILN_ERR_REVOKED) return;
+    if (!declared.ok()) return stop("a fault in the game's DeclareUse");
+    const auto flushed = kiln::gate::functions::render::passFlushBarriers::call(kui::g_owner, ctx, L.flush_mask);
+    if (flushed.status == KILN_ERR_REVOKED) return;
+    if (!flushed.ok()) return stop("a fault in the game's FlushBarriers");
     const uint32_t seq = g_seq.fetch_add(1) + 1;
     const uint32_t slot = seq % kRecords;
     {
@@ -213,39 +221,55 @@ void tap(void* ctx, const uint8_t* state, const uint8_t* in) {
     }
     uint8_t cmd[kfaces::kTapBytes];
     kfaces::make_tap(L, seq, slot, cmd);
-    g_pending_cmds.fetch_add(1, std::memory_order_release);
-    if (!write_guarded(ctx, cmd)) {
-        dec_pending();
-        return stop("Kiln's command could not be written into the game's command chunk");
+    // The window first, then the executor's link, both before the write. An idle drop (drop_idle_exec, under
+    // g_exec_mu) on another thread either sees this mark and keeps the link, or ran before ensure_exec below, which then
+    // subscribes again.
+    g_window.emitting();
+    switch (ensure_exec()) {
+    case KILN_OK:
+        break;
+    case KILN_ERR_REVOKED:
+        return;  // as above: kiln.ui is going
+    default:
+        return stop("re-subscribing upscale/client.CmdExecute failed");
     }
+    if (!write_guarded(ctx, cmd)) return stop("Kiln's command could not be written into the game's command chunk");
     skip("");
 }
 
 void on_exec_before(kiln::gate::functions::render::cmdExecute::BeforeEvent& ev);
 
-bool ensure_exec_subscribed() {
-    if (depth_subs().exec.ok()) return true;
+// The executor's link, subscribed again when it was dropped. KILN_OK: it is in.
+KilnResult ensure_exec() {
+    std::lock_guard lk(g_exec_mu);
+    if (depth_subs().exec.ok()) return KILN_OK;
     namespace gf = kiln::gate::functions;
     const KilnGateFunctionsApi* gf_api = depth_gf_api(kui::g_api);
     auto exec_sub = gf::render::cmdExecute::before<&on_exec_before>(
         gf_api, kui::g_owner, /*priority=*/0, /*flags=*/0, "kiln.render/world faces (CmdExecute)");
-    if (!exec_sub) return false;
+    if (!exec_sub) return exec_sub.status() != KILN_OK ? exec_sub.status() : KILN_ERR_INTERNAL;
     depth_subs().exec = std::move(exec_sub);
-    return true;
+    g_exec_live.store(true, std::memory_order_release);
+    return KILN_OK;
+}
+
+// No batch wants depth and the last command's window has closed: CmdExecute goes back to the game alone.
+void drop_idle_exec() {
+    std::lock_guard lk(g_exec_mu);
+    if (g_window.open()) return;  // a command was marked since the caller looked
+    depth_subs().exec.reset();
+    g_exec_live.store(false, std::memory_order_release);
 }
 
 void on_record_after(const kiln::gate::functions::render::passRecord::AfterEvent& ev) {
     if (!g_installed.load(std::memory_order_acquire)) return;
+    g_window.recorded();
     // only while a batch that draws wants depth: once the last one goes, the game's pass is left as it is (no declare,
-    // flush, command or copy) and CmdExecute is unsubscribed once no Kiln depth commands remain in flight.
+    // flush, command or copy) and CmdExecute is unsubscribed once the last command's window has closed.
     if (g_on.load(std::memory_order_acquire) && g_wanted.load(std::memory_order_acquire) && !kui::vkwork::gate.stopped()) {
-        if (!ensure_exec_subscribed()) {
-            stop("re-subscribing upscale/client.CmdExecute failed");
-            return;
-        }
         tap(ev.ctx, static_cast<const uint8_t*>(ev.state), static_cast<const uint8_t*>(ev.input));
-    } else if (depth_subs().exec.ok() && g_pending_cmds.load(std::memory_order_acquire) == 0) {
-        depth_subs().exec.reset();
+    } else if (g_exec_live.load(std::memory_order_acquire) && !g_window.open()) {
+        drop_idle_exec();
     }
 }
 
@@ -260,13 +284,12 @@ int record_copy_guarded(VkCommandBuffer cb, VkImageView view, const kfaces::Dept
 }
 
 void on_exec_before(kiln::gate::functions::render::cmdExecute::BeforeEvent& ev) {
-    if (g_pending_cmds.load(std::memory_order_acquire) == 0) return;
+    if (!g_window.open()) return;  // no depth command can be waiting: skip the type read
     const auto* cmd = static_cast<const uint8_t*>(ev.cmd);
     uint8_t c[kfaces::kTapBytes];
     kfaces::Tap t;
     if (cmd && copy_guarded(c, cmd, L.type_at + 1) && c[L.type_at] == kfaces::kTapType && copy_guarded(c, cmd, sizeof c) &&
         kfaces::read_tap(L, c, &t)) {
-        dec_pending();
         Recorded r;
         {
             std::lock_guard lk(g_rec_mu);
@@ -334,11 +357,19 @@ void want() {
         std::snprintf(g_state.why, sizeof g_state.why, "hooking upscale/client.CmdExecute failed (%d)",
                       static_cast<int>(exec_sub.status()));
     } else {
-        depth_subs().exec = std::move(exec_sub);
+        {
+            std::lock_guard el(g_exec_mu);
+            depth_subs().exec = std::move(exec_sub);
+            g_exec_live.store(true, std::memory_order_release);
+        }
         auto record_sub = gf::render::passRecord::after<&on_record_after>(
             gf_api, g_owner, /*priority=*/0, /*flags=*/0, "kiln.render/world faces (PassRecord)");
         if (!record_sub) {
-            depth_subs().exec.reset();
+            {
+                std::lock_guard el(g_exec_mu);
+                depth_subs().exec.reset();
+                g_exec_live.store(false, std::memory_order_release);
+            }
             std::lock_guard lk(g_mu);
             g_state.hook_failed = true;
             std::snprintf(g_state.why, sizeof g_state.why, "hooking upscale/client.PassRecord failed (%d)",
@@ -358,8 +389,6 @@ void want() {
 }
 
 void wanted(bool on) { g_wanted.store(on, std::memory_order_release); }
-
-void reset_pending() { g_pending_cmds.store(0, std::memory_order_release); }
 
 kfaces::DepthState state() {
     std::lock_guard lk(g_mu);
