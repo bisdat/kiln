@@ -4185,8 +4185,10 @@ def render_gate_functions_abi_common():
         "    desc.priority = priority;",
         "    desc.flags = flags;",
         "    desc.label = label;",
-        "    if constexpr (std::is_empty_v<DecayFn> && std::is_default_constructible_v<DecayFn> && !PassApi &&",
-        "                  std::is_null_pointer_v<DecayDis>) {",
+        "    // Stateless fast path (no box, user == nullptr): the thunk makes a fresh DecayFn{} per call, which only matches",
+        "    // the boxed path (one instance, destroyed on unsubscribe) when making and dropping one has no effect: trivial.",
+        "    if constexpr (std::is_empty_v<DecayFn> && std::is_trivially_default_constructible_v<DecayFn> &&",
+        "                  std::is_trivially_destructible_v<DecayFn> && !PassApi && std::is_null_pointer_v<DecayDis>) {",
         "        (void)cb;",
         "        (void)on_disabled;",
         "        auto thunk = [](KilnGameFuncCall* c, void*) {",
@@ -4302,12 +4304,17 @@ def render_gate_functions_abi_common():
         "    desc.mode = mode;",
         "    desc.priority = priority;",
         "    desc.flags = flags | (checked ? KILN_GF_SUB_CHECKED : 0u);",
+        "    // TYPED_ISOLATED: flush_ writes only the tap's declared fields, so the core may hand this handler the live",
+        "    // registers. It is a request: the core honours it only for Kiln's service and trusted-plugin owners; a mod's",
+        "    // handler (an advanced mod, or an owner from the public owner_create) still gets the shadow copy, masked to the",
+        "    // write_mask. Tables older than 208 bytes do not know the flag.",
         "    if (api->header.size >= offsetof(KilnGateFunctionsApi, note_call_fault) + sizeof(api->note_call_fault)) {",
         "        desc.flags |= KILN_GF_SUB_TYPED_ISOLATED;",
         "    }",
         "    desc.label = label;",
-        "    if constexpr (std::is_empty_v<DecayFn> && std::is_default_constructible_v<DecayFn> &&",
-        "                  std::is_null_pointer_v<DecayDis>) {",
+        "    // Stateless fast path, as subscribe_impl: only for a trivial empty callable (a fresh DecayFn{} per call).",
+        "    if constexpr (std::is_empty_v<DecayFn> && std::is_trivially_default_constructible_v<DecayFn> &&",
+        "                  std::is_trivially_destructible_v<DecayFn> && std::is_null_pointer_v<DecayDis>) {",
         "        (void)cb;",
         "        (void)on_disabled;",
         "        auto thunk = [](KilnRegisters* regs, uintptr_t caller, void*) {",
@@ -4359,6 +4366,10 @@ def render_gate_functions_abi_common():
         "    desc.mode = mode;",
         "    desc.priority = priority;",
         "    desc.flags = flags | (checked ? KILN_GF_SUB_CHECKED : 0u);",
+        "    // TYPED_ISOLATED: flush_ writes only the tap's declared fields, so the core may hand this handler the live",
+        "    // registers. It is a request: the core honours it only for Kiln's service and trusted-plugin owners; a mod's",
+        "    // handler (an advanced mod, or an owner from the public owner_create) still gets the shadow copy, masked to the",
+        "    // write_mask. Tables older than 208 bytes do not know the flag.",
         "    if (api->header.size >= offsetof(KilnGateFunctionsApi, note_call_fault) + sizeof(api->note_call_fault)) {",
         "        desc.flags |= KILN_GF_SUB_TYPED_ISOLATED;",
         "    }",
@@ -4840,9 +4851,9 @@ def _render_gate_functions_area_abi(area, items, reflected):
                     out.append(f"    void set_result({ret_cpp} value) noexcept {{ detail::write_ret(call_->frame, value); }}")
                     out.append(f"    void cancel({ret_cpp} value) noexcept {{ set_result(value); cancel(); }}")
             # flush_ writes back only what the subscriber changed (as a tap's ModifyEvent): an untouched argument keeps
-            # its slot as the game passed it (a narrow one's upper bits, a float's other xmm lanes). orig_<name>_ is what
-            # the frame holds, so it follows each write (an OVERRIDE that changes an argument for call_original and puts it
-            # back before returning restores the frame).
+            # its slot as the game passed it (a narrow one's upper bits, a float's other xmm lanes). orig_<name>_ is the
+            # entry snapshot; the generated thunk calls flush_ once, after the handler returns, so it never moves (only
+            # OverrideEvent's flush_, which call_original runs before each call, updates its snapshot).
             binit = [f"{n}(detail::read_arg<{t}, {pos}>(kiln_call_->frame))" for n, t, pos, _ in pinfo] + ["call_(kiln_call_)"]
             binit += [f"orig_{n}_({n})" for n, _, _, mut in pinfo if mut]
             out += [
@@ -4904,6 +4915,8 @@ def _render_gate_functions_area_abi(area, items, reflected):
             if not ret_void:
                 out.append(f"    {ret_cpp} result() const noexcept {{ return detail::read_ret<{ret_cpp}>(call_->frame); }}")
                 out.append(f"    void set_result({ret_cpp} value) noexcept {{ detail::write_ret(call_->frame, value); }}")
+            # orig_<name>_ is what the frame holds, so it follows each write: an OVERRIDE that changes an argument for
+            # call_original and puts it back before returning restores the frame.
             oinit = [f"{n}(detail::read_arg<{t}, {pos}>(kiln_call_->frame))" for n, t, pos, _ in pinfo] + ["api_(kiln_api_)", "call_(kiln_call_)"]
             oinit += [f"orig_{n}_({n})" for n, _, _, mut in pinfo if mut]
             out += [

@@ -1199,6 +1199,21 @@ int64_t gf_callex_front_detour(int64_t x, int64_t y) {
     return g_callex_front_orig(x, y);
 }
 
+// 6e post-merge: a raw link behind the gameFunctions link, recording the caller kiln.hooks reports for the target.
+int64_t (*g_callex_back_orig)(int64_t, int64_t) = nullptr;
+KilnHandle g_callex_back_link = 0;
+uintptr_t g_callex_back_caller = 0;
+int g_callex_back_hits = 0;
+int64_t gf_callex_back_detour(int64_t x, int64_t y) {
+    ++g_callex_back_hits;
+    g_callex_back_caller = kiln::hooks::chain::caller_of(g_callex_back_link);
+    return g_callex_back_orig(x, y);
+}
+// 1A (dev32/gf-perf-fix-1a, S4) adds GameFunctionsEnv::continuation_has_links: with it prepare_call sends a BYPASS_ALL /
+// empty-DOWNSTREAM caller with links behind the entry continuation to the slow path (call_ex sets caller 0 around them).
+template <typename E>
+constexpr bool kEnvHasContinuationLinks = requires(E e) { e.continuation_has_links; };
+
 void test_game_functions_live() {
     using namespace kiln::gate;
     using namespace kiln::gate::functions_schema;
@@ -1874,6 +1889,71 @@ void test_game_functions_live() {
             check(rb_two.ok() && rb_two.value && rb_hi.ok() && !rb_hi.value &&
                       rd_mix.ok() && rd_mix.value > 15.24 && rd_mix.value < 15.26,
                   "gf-live: direct Win64 ABI matches KilnCallFrame for bool (al=2/high-bits), float, double, int32, stack0");
+
+            // Generated call_unhooked (call_ex_impl<..., DirectWin64=true> + BYPASS_ALL) with a second link (a raw
+            // detour at -100) behind the gameFunctions link. A direct call of the entry continuation would run that
+            // link past the entry stub, so it would read this thread's stale caller. EXPECTS 1A (S4): prepare_call
+            // answers USE_SLOW_CALL, the generated code takes api->call_ex, and call_ex sets caller 0 around the
+            // continuation (restoring it after). Without 1A only the result and the link's run are checked.
+            {
+                static const KilnGateFunctionsApi* real_api = nullptr;
+                static int slow_calls = 0;
+                real_api = api;
+                slow_calls = 0;
+                KilnGateFunctionsApi spy_api = *api;
+                spy_api.call_ex = [](KilnOwner o, uint32_t sid, KilnCallFrame* f, int32_t below,
+                                     uint32_t flags) -> KilnResult {
+                    ++slow_calls;
+                    return real_api->call_ex(o, sid, f, below, flags);
+                };
+                KilnHandle h_un_bo = 0;
+                check(api->subscribe(mod_a, &bsd, [](KilnGameFuncCall* c, void*) { c->frame->gpr[0] += 2; },
+                                     nullptr, &h_un_bo) == KILN_OK,
+                      "gf-live: sub BEFORE(0) for generated call_unhooked with a link behind");
+                const KilnOwner back_owner = kiln::reg::owner_create("mod:backCaller");
+                KilnHookOrder back_order{};
+                back_order.size = sizeof(back_order);
+                back_order.priority = -100;  // behind game_functions (priority 0)
+                back_order.label = KilnStr{"back/caller", 11};
+                g_callex_back_link = 0;
+                check(H->raw_detour(back_owner, lctx.callex_addr, &back_order,
+                                    reinterpret_cast<void*>(&gf_callex_back_detour),
+                                    reinterpret_cast<void**>(&g_callex_back_orig), &g_callex_back_link) == KILN_OK &&
+                          g_callex_back_link != 0,
+                      "gf-live: installed a raw detour behind game_functions");
+                // A game call through the entry stub: BEFORE +2, then the link behind, which sees a real caller.
+                g_callex_back_hits = 0;
+                g_callex_back_caller = 0;
+                const int64_t via_game = gf_live_callex_target(3, 4);
+                const uintptr_t game_caller = g_callex_back_caller;
+                check(via_game == 54 && g_callex_back_hits == 1 && game_caller != 0,
+                      "gf-live: a game call runs BEFORE and the link behind, which reads the game call's caller");
+                g_callex_back_caller = 0xBAD0BAD0ull;
+                const auto r_un = gf::detail::call_ex_impl<int64_t, 0, true>(
+                    &spy_api, mod_a, 0x00880003u, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0, 1>{},
+                    int64_t{3}, int64_t{4});
+                check(r_un.ok() && r_un.value == 34 && g_callex_back_hits == 2,
+                      "gf-live: generated call_unhooked skips BEFORE (3*10+4=34) and still runs the link behind");
+                if constexpr (kEnvHasContinuationLinks<kiln::gate::GameFunctionsEnv>) {
+                    check(slow_calls == 1 && g_callex_back_caller == 0 &&
+                              kiln::hooks::chain::caller_of(g_callex_back_link) == game_caller,
+                          "gf-live: generated call_unhooked with a link behind takes the slow path (USE_SLOW_CALL), "
+                          "the link reads caller 0, and the caller is restored after");
+                } else {
+                    std::printf("NOTE gf-live: call_unhooked caller-0 check needs 1A S4 (continuation_has_links); "
+                                "this head: slow_calls=%d, link caller=%#llx\n",
+                                slow_calls, static_cast<unsigned long long>(g_callex_back_caller));
+                }
+                H->revoke(g_callex_back_link);
+                const int slow_before = slow_calls;
+                const auto r_un2 = gf::detail::call_ex_impl<int64_t, 0, true>(
+                    &spy_api, mod_a, 0x00880003u, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0, 1>{},
+                    int64_t{3}, int64_t{4});
+                check(r_un2.ok() && r_un2.value == 34 && slow_calls == slow_before && g_callex_back_hits == 2,
+                      "gf-live: with the link behind revoked, generated call_unhooked calls the continuation directly");
+                api->unsubscribe(h_un_bo);
+                g_callex_back_link = 0;
+            }
         }
     }
 }

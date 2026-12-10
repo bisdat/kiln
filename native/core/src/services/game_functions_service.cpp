@@ -516,10 +516,14 @@ uintptr_t KILN_CALL t_address(uint32_t sid) {
 uintptr_t KILN_CALL t_tap_address(uint32_t sid, uint32_t ti) {
     return g_core ? g_core->tap_address(sid, ti) : 0u;
 }
+// GF_GUARD as call / call_ex: the generated typed bindings call prepare_call in place of call_ex, so a throw (or, under
+// /EHa, a structured exception) from Kiln's own checks here is KILN_ERR_INTERNAL and the caller makes no call. The
+// target's own faults are not seen here: the caller's direct_call_seh catches them and reports via note_call_fault.
 KilnResult KILN_CALL t_prepare_call(KilnOwner o, uint32_t sid, int32_t below_priority, uint32_t flags,
                                     uintptr_t* out_target) {
     if (!g_core) return KILN_ERR_UNAVAILABLE;
-    return g_core->prepare_call(o, sid, below_priority, flags, out_target);
+    GF_GUARD("prepare_call", static_cast<KilnResult>(KILN_ERR_INTERNAL),
+             return g_core->prepare_call(o, sid, below_priority, flags, out_target););
 }
 void KILN_CALL t_note_call_fault(uint32_t sid, uintptr_t target, unsigned long code) {
     if (g_core) g_core->note_call_fault(sid, target, code);

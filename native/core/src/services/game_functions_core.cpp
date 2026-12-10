@@ -3078,7 +3078,7 @@ KilnResult GameFunctionsCore::call_ex(KilnOwner owner, uint32_t stable_id, KilnC
 }
 
 KilnResult GameFunctionsCore::prepare_call(KilnOwner owner, uint32_t stable_id, int32_t below_priority, uint32_t flags,
-                                           uintptr_t* out_target) noexcept {
+                                           uintptr_t* out_target) {
     if (!out_target) return KILN_ERR_INVALID_ARGUMENT;
     *out_target = 0;
     if ((flags & ~kKnownCallExFlags) != 0) return KILN_ERR_INVALID_ARGUMENT;

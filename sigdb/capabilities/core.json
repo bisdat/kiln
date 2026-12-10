@@ -1696,8 +1696,8 @@
       "evidence": [
         "native/core/abi/services/kiln_gate_functions.h:68",
         "native/core/src/services/game_functions_service.cpp:198-256",
-        "native/core/src/services/game_functions_service.cpp:550-582",
-        "native/core/src/services/game_functions_service.cpp:635"
+        "native/core/src/services/game_functions_service.cpp:554-586",
+        "native/core/src/services/game_functions_service.cpp:639"
       ],
       "confidence": "checked",
       "note": "canonical single-hook multiplexer and SEH call gateway for cataloged game functions (schema/registry/gameFunctions.json); each function and tap checks its own sigdb symbol and capability row before resolving or subscribing"

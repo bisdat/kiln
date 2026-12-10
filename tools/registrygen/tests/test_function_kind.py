@@ -1358,12 +1358,16 @@ class FunctionKindTests(unittest.TestCase):
             self.assertNotRegex(be_block, r"orig_[A-Za-z0-9_]+_\s*=")
             self.assertIn("orig_equipSlot_ = equipSlot;", ov_block)
             self.assertIn("std::is_empty_v<DecayFn>", common_h)
+            # The stateless path makes a fresh DecayFn{} per call: only for trivial empty callables (both impls).
+            self.assertEqual(common_h.count("std::is_trivially_default_constructible_v<DecayFn>"), 2)
+            self.assertEqual(common_h.count("std::is_trivially_destructible_v<DecayFn>"), 2)
+            self.assertNotIn("std::is_default_constructible_v<DecayFn>", common_h)
             self.assertIn("subscribe_nttp_impl", common_h)
             self.assertIn("subscribe_tap_nttp_impl", common_h)
 
             # Compile and execute a C++20/C++23 host harness testing P9, P10, P11, P12 end-to-end
-            cxx = shutil.which("clang++") or shutil.which("g++")
-            if cxx:
+            compilers = [c for c in (shutil.which("clang++"), shutil.which("g++")) if c]
+            if compilers:
                 with tempfile.TemporaryDirectory(prefix="gf-p8-12-") as td:
                     td = Path(td)
                     (td / "game_functions").mkdir()
@@ -1434,6 +1438,22 @@ class FunctionKindTests(unittest.TestCase):
                         '}\n'
                         'void nttp_tap_obs(const gf::combat::applyDamage::tap_damageRaw::Event& ev) { if (ev.rawSum == 77) ++g_fn_hits; }\n'
                         'void nttp_tap_mod(gf::combat::applyDamage::tap_damageMod::ModifyEvent& ev) { ++g_fn_hits; ev.damage = 333; }\n'
+                        '// Empty but not trivial: its constructor and destructor count, so a fresh one per call would show.\n'
+                        'int g_life_ctor = 0, g_life_dtor = 0, g_life_calls = 0;\n'
+                        'struct LifeBefore {\n'
+                        '    LifeBefore() { ++g_life_ctor; }\n'
+                        '    LifeBefore(const LifeBefore&) { ++g_life_ctor; }\n'
+                        '    LifeBefore(LifeBefore&&) noexcept { ++g_life_ctor; }\n'
+                        '    ~LifeBefore() { ++g_life_dtor; }\n'
+                        '    void operator()(gf::items::equipItem::BeforeEvent&) const { ++g_life_calls; }\n'
+                        '};\n'
+                        'struct LifeTap {\n'
+                        '    LifeTap() { ++g_life_ctor; }\n'
+                        '    LifeTap(const LifeTap&) { ++g_life_ctor; }\n'
+                        '    LifeTap(LifeTap&&) noexcept { ++g_life_ctor; }\n'
+                        '    ~LifeTap() { ++g_life_dtor; }\n'
+                        '    void operator()(const gf::combat::applyDamage::tap_damageRaw::Event&) const { ++g_life_calls; }\n'
+                        '};\n'
                         '}\n'
                         'int main() {\n'
                         '    KilnGateFunctionsApi api{};\n'
@@ -1489,6 +1509,23 @@ class FunctionKindTests(unittest.TestCase):
                         '            assert(cap == 1);\n'
                         '        }\n'
                         '        assert(g.dtor_calls == prev_dtors + 1);\n'
+                        '        // An empty callable with a non-trivial constructor/destructor is boxed like a stateful one: made\n'
+                        '        // once at subscribe, never per call, and destroyed on unsubscribe (entry and tap)\n'
+                        '        {\n'
+                        '            auto s_life = gf::items::equipItem::before(1, LifeBefore{});\n'
+                        '            assert(g.sub_user != nullptr && g.sub_dtor != nullptr);\n'
+                        '            const int ctors = g_life_ctor, dtors = g_life_dtor;\n'
+                        '            g.sub_fn(&c, g.sub_user);\n'
+                        '            g.sub_fn(&c, g.sub_user);\n'
+                        '            assert(g_life_calls == 2 && g_life_ctor == ctors && g_life_dtor == dtors);\n'
+                        '            auto t_life = gf::combat::applyDamage::tap_damageRaw::observe(1, LifeTap{});\n'
+                        '            assert(g.tap_user != nullptr && g.tap_dtor != nullptr);\n'
+                        '            const int tctors = g_life_ctor, tdtors = g_life_dtor;\n'
+                        '            KilnRegisters lregs{};\n'
+                        '            g.tap_fn(&lregs, 0, g.tap_user);\n'
+                        '            assert(g_life_calls == 3 && g_life_ctor == tctors && g_life_dtor == tdtors);\n'
+                        '        }\n'
+                        '        assert(g_life_ctor == g_life_dtor);\n'
                         '    }\n'
                         '    // P12: NTTP <&fn> overloads for observe, before, after, override_fn, tap observe, tap modify\n'
                         '    {\n'
@@ -1544,10 +1581,10 @@ class FunctionKindTests(unittest.TestCase):
                         '}\n',
                         encoding="utf-8",
                     )
-                    exe = td / "p12_harness"
-                    compilers = [c for c in (shutil.which("clang++"), shutil.which("g++")) if c]
-                    for comp in compilers:
+                    for ci, comp in enumerate(compilers):
                         for std in ("-std=c++20", "-std=c++23"):
+                            # One binary per compiler and standard, each run: the C++20 build is tested too.
+                            exe = td / f"p12_harness_{ci}_{std.removeprefix('-std=').replace('+', 'x')}"
                             res = subprocess.run(
                                 [comp, std, "-Wall", "-Wextra", "-Werror", "-Wfloat-equal",
                                  f"-I{REPO / 'native' / 'core' / 'abi'}", f"-I{td}",
@@ -1555,8 +1592,8 @@ class FunctionKindTests(unittest.TestCase):
                                 capture_output=True, text=True,
                             )
                             self.assertEqual(res.returncode, 0, f"{comp} {std} compile failed:\n{res.stderr}")
-                        run_res = subprocess.run([str(exe)], capture_output=True, text=True)
-                        self.assertEqual(run_res.returncode, 0, f"{comp} p12_harness failed:\n{run_res.stderr}")
+                            run_res = subprocess.run([str(exe)], capture_output=True, text=True)
+                            self.assertEqual(run_res.returncode, 0, f"{comp} {std} p12_harness failed:\n{run_res.stderr}")
         finally:
             t.close()
 
