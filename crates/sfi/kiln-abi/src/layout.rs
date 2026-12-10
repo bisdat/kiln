@@ -2856,7 +2856,7 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_gate_functions::KilnGameFuncTapInfo, name) == 64);
     assert!(core::mem::offset_of!(crate::services::kiln_gate_functions::KilnGameFuncTapInfo, symbol) == 128);
     assert!(core::mem::offset_of!(crate::services::kiln_gate_functions::KilnGameFuncTapInfo, capability) == 224);
-    assert!(core::mem::size_of::<crate::services::kiln_gate_functions::KilnGameFuncSubDesc>() == 48);
+    assert!(core::mem::size_of::<crate::services::kiln_gate_functions::KilnGameFuncSubDesc>() == 56);
     assert!(core::mem::align_of::<crate::services::kiln_gate_functions::KilnGameFuncSubDesc>() == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_gate_functions::KilnGameFuncSubDesc, size) == 0);
     assert!(core::mem::offset_of!(crate::services::kiln_gate_functions::KilnGameFuncSubDesc, func_id) == 4);
@@ -2866,7 +2866,8 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_gate_functions::KilnGameFuncSubDesc, pad) == 20);
     assert!(core::mem::offset_of!(crate::services::kiln_gate_functions::KilnGameFuncSubDesc, label) == 24);
     assert!(core::mem::offset_of!(crate::services::kiln_gate_functions::KilnGameFuncSubDesc, destroy_user) == 40);
-    assert!(core::mem::size_of::<crate::services::kiln_gate_functions::KilnGameFuncTapDesc>() == 48);
+    assert!(core::mem::offset_of!(crate::services::kiln_gate_functions::KilnGameFuncSubDesc, on_disabled) == 48);
+    assert!(core::mem::size_of::<crate::services::kiln_gate_functions::KilnGameFuncTapDesc>() == 56);
     assert!(core::mem::align_of::<crate::services::kiln_gate_functions::KilnGameFuncTapDesc>() == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_gate_functions::KilnGameFuncTapDesc, size) == 0);
     assert!(core::mem::offset_of!(crate::services::kiln_gate_functions::KilnGameFuncTapDesc, func_id) == 4);
@@ -2876,7 +2877,8 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_gate_functions::KilnGameFuncTapDesc, flags) == 20);
     assert!(core::mem::offset_of!(crate::services::kiln_gate_functions::KilnGameFuncTapDesc, label) == 24);
     assert!(core::mem::offset_of!(crate::services::kiln_gate_functions::KilnGameFuncTapDesc, destroy_user) == 40);
-    assert!(core::mem::size_of::<crate::services::kiln_gate_functions::KilnGateFunctionsApi>() == 160);
+    assert!(core::mem::offset_of!(crate::services::kiln_gate_functions::KilnGameFuncTapDesc, on_disabled) == 48);
+    assert!(core::mem::size_of::<crate::services::kiln_gate_functions::KilnGateFunctionsApi>() == 176);
     assert!(core::mem::align_of::<crate::services::kiln_gate_functions::KilnGateFunctionsApi>() == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_gate_functions::KilnGateFunctionsApi, header) == 0);
     assert!(core::mem::offset_of!(crate::services::kiln_gate_functions::KilnGateFunctionsApi, find) == 8);
@@ -2898,6 +2900,8 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_gate_functions::KilnGateFunctionsApi, resolve_address) == 136);
     assert!(core::mem::offset_of!(crate::services::kiln_gate_functions::KilnGateFunctionsApi, report_json) == 144);
     assert!(core::mem::offset_of!(crate::services::kiln_gate_functions::KilnGateFunctionsApi, call_ex) == 152);
+    assert!(core::mem::offset_of!(crate::services::kiln_gate_functions::KilnGateFunctionsApi, state) == 160);
+    assert!(core::mem::offset_of!(crate::services::kiln_gate_functions::KilnGateFunctionsApi, tap_state) == 168);
     assert!(core::mem::size_of::<crate::services::kiln_gemcraft::KilnGemRequest>() == 80);
     assert!(core::mem::align_of::<crate::services::kiln_gemcraft::KilnGemRequest>() == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_gemcraft::KilnGemRequest, size) == 0);

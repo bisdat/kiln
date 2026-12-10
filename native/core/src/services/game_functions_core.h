@@ -53,7 +53,14 @@ struct GameFunctionsEnv {
                                    KilnMidFn trampoline, void* trampoline_user, KilnHandle* out) = nullptr;
     KilnResult (*call_original_frame)(void* ctx, KilnCallFrame* frame) = nullptr;
     uintptr_t (*caller_of)(void* ctx, KilnHandle link) = nullptr;
+    // Sets the game caller the links on `link`'s target read on this thread (caller_of) and returns the one it replaced.
+    // Kiln calls the entry continuation directly (call_ex, DOWNSTREAM's original) without the entry stub that records it,
+    // so it sets 0 ("unknown", what its own subscribers get for such a call) around that call and puts the old one back.
+    uintptr_t (*exchange_caller)(void* ctx, KilnHandle link, uintptr_t caller) = nullptr;
     uintptr_t (*entry_continuation)(void* ctx, KilnHandle entry_hook) = nullptr;
+    // Bytes Kiln's physical patch at `addr` overwrites (0: none recorded). The overlap refusal uses it for hooks already
+    // installed; a new one counts as kMinPatchBytes until it is written.
+    size_t (*patch_len)(void* ctx, uintptr_t addr) = nullptr;
     bool (*call_with_frame)(void* ctx, uintptr_t target, KilnCallFrame* frame, uint32_t nstack) = nullptr;
     bool (*guarded_invoke_sub)(void* ctx, KilnGameFuncFn fn, KilnGameFuncCall* call, void* user,
                                volatile const bool* in_original) = nullptr;
@@ -100,6 +107,8 @@ public:
     KilnResult call_ex(KilnOwner owner, uint32_t stable_id, KilnCallFrame* frame, int32_t below_priority,
                        uint32_t flags);
     KilnResult call_original(KilnGameFuncCall* call);
+    uint32_t state(uint32_t stable_id) const noexcept;
+    uint32_t tap_state(uint32_t stable_id, uint32_t tap_index) const noexcept;
 
     KilnResult set_fake(uint32_t stable_id, KilnGameFuncFakeFn fn, void* user, KilnHandle* out);
     KilnResult clear_fake(KilnHandle h);

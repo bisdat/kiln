@@ -4,6 +4,7 @@
 use crate::*;
 pub use super::kiln_hooks::*;
 pub type KilnGameFuncDestroyFn = Option<unsafe extern "C" fn(*mut core::ffi::c_void)>;
+pub type KilnGameFuncDisabledFn = Option<unsafe extern "C" fn(KilnHandle, *mut core::ffi::c_void)>;
 pub type KilnGameFuncFn = Option<unsafe extern "C" fn(*mut KilnGameFuncCall, *mut core::ffi::c_void)>;
 pub type KilnGameTapFn = Option<unsafe extern "C" fn(*mut KilnRegisters, usize, *mut core::ffi::c_void)>;
 pub type KilnGameFuncFakeFn = Option<unsafe extern "C" fn(*mut KilnCallFrame, *mut core::ffi::c_void) -> KilnResult>;
@@ -14,6 +15,7 @@ pub const KILN_GF_CALL_EX_BYPASS_ALL: u32 = 1;
 pub const KILN_GF_CALL_EX_DOWNSTREAM: u32 = 2;
 pub const KILN_GF_CALL_ORIG_CALLED: u32 = 4;
 pub const KILN_GF_CALL_OVERRIDDEN: u32 = 2;
+pub const KILN_GF_CALL_UNWINDING: u32 = 8;
 pub const KILN_GF_ERR_FAULTED: i32 = 200;
 pub const KILN_GF_ERR_MODE_DENIED: i32 = 201;
 pub const KILN_GF_ERR_STABILITY_DENIED: i32 = 203;
@@ -151,6 +153,7 @@ pub struct KilnGameFuncSubDesc {
     pub pad: u32,
     pub label: KilnStr,
     pub destroy_user: KilnGameFuncDestroyFn,
+    pub on_disabled: KilnGameFuncDisabledFn,
 }
 
 #[repr(C)]
@@ -164,6 +167,7 @@ pub struct KilnGameFuncTapDesc {
     pub flags: u32,
     pub label: KilnStr,
     pub destroy_user: KilnGameFuncDestroyFn,
+    pub on_disabled: KilnGameFuncDisabledFn,
 }
 
 #[repr(C)]
@@ -189,4 +193,6 @@ pub struct KilnGateFunctionsApi {
     pub resolve_address: Option<unsafe extern "C" fn(usize, *mut core::ffi::c_char, usize, *mut usize) -> KilnResult>,
     pub report_json: Option<unsafe extern "C" fn(*mut core::ffi::c_char, usize, *mut usize) -> KilnResult>,
     pub call_ex: Option<unsafe extern "C" fn(KilnOwner, u32, *mut KilnCallFrame, i32, u32) -> KilnResult>,
+    pub state: Option<unsafe extern "C" fn(u32) -> u32>,
+    pub tap_state: Option<unsafe extern "C" fn(u32, u32) -> u32>,
 }

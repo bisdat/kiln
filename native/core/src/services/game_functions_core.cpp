@@ -63,7 +63,9 @@ void apply_reg_write_mask(KilnRegisters* dst, const KilnRegisters& src, uint64_t
 
 namespace {
 
-constexpr uintptr_t kTapOverlapBytes = 5u;
+// The shortest physical patch Kiln writes (jmp rel32). A hook already installed counts with its real length
+// (Env::patch_len); a new one is only known once written, so it counts with this lower bound.
+constexpr uintptr_t kMinPatchBytes = 5u;
 constexpr uintptr_t kFuncBodyWindow = 0x4000u;
 constexpr uint32_t kKnownSubFlags = KILN_GF_SUB_CHECKED | KILN_GF_SUB_ADVANCED_MOD;
 constexpr uint32_t kKnownCallExFlags = KILN_GF_CALL_EX_BYPASS_ALL | KILN_GF_CALL_EX_DOWNSTREAM;
@@ -175,6 +177,7 @@ struct SubRecord {
     KilnGameFuncFn fn = nullptr;
     void* user = nullptr;
     KilnGameFuncDestroyFn destroy_user = nullptr;
+    KilnGameFuncDisabledFn on_disabled = nullptr;  // called by disable_faulted only
     std::atomic<bool> active{true};
     std::atomic<bool> faulted{false};
 
@@ -194,6 +197,7 @@ struct TapSubRecord {
     KilnGameTapFn fn = nullptr;
     void* user = nullptr;
     KilnGameFuncDestroyFn destroy_user = nullptr;
+    KilnGameFuncDisabledFn on_disabled = nullptr;  // called by disable_faulted only
     std::atomic<bool> active{true};
     std::atomic<bool> faulted{false};
 
@@ -434,7 +438,9 @@ struct GameFunctionsCore::Impl {
         std::string capability;
         uintptr_t address = 0;
         uintptr_t rva = 0;
+        std::atomic<uintptr_t> address_fast{0};  // mirrors `address` once resolved (tap_state() reads it without mu)
         bool hooked = false;
+        size_t patch_len = 0;  // bytes the installed physical patch overwrites (0: unknown; under mu)
         std::atomic<KilnHandle> hook_handle{0};
         std::atomic<uint64_t> fault_count{0};
         std::vector<std::shared_ptr<TapSubRecord>> subs;
@@ -457,6 +463,7 @@ struct GameFunctionsCore::Impl {
         uintptr_t rva = 0;
         std::atomic<uintptr_t> address_fast{0};  // mirrors `address` once resolved (call() reads it without mu)
         bool hooked = false;
+        size_t patch_len = 0;  // bytes the installed physical patch overwrites (0: unknown; under mu)
         std::atomic<KilnHandle> hook_handle{0};
         std::atomic<uint64_t> fault_count{0};
         std::vector<std::shared_ptr<SubRecord>> subs;
@@ -637,9 +644,23 @@ struct GameFunctionsCore::Impl {
         return KILN_GF_STATE_UNRESOLVED;
     }
 
+    // Lock-free state (info(), state(), the generated is_resolved()): address and hook are set once, never cleared.
+    uint32_t func_state_fast(const FuncState& fn) const {
+        if (!side_matches(env.side, fn.desc.side)) return KILN_GF_STATE_UNAVAILABLE;
+        if (fn.hook_handle.load(std::memory_order_acquire) != 0) return KILN_GF_STATE_HOOKED;
+        if (!capability_enabled(fn.capability)) return KILN_GF_STATE_UNAVAILABLE;
+        return fn.address_fast.load(std::memory_order_acquire) != 0 ? KILN_GF_STATE_RESOLVED : KILN_GF_STATE_UNRESOLVED;
+    }
+
+    uint32_t tap_state_fast(const FuncState& fn, const TapState& tap) const {
+        if (!side_matches(env.side, fn.desc.side)) return KILN_GF_STATE_UNAVAILABLE;
+        if (tap.hook_handle.load(std::memory_order_acquire) != 0) return KILN_GF_STATE_HOOKED;
+        if (!capability_enabled(tap.capability)) return KILN_GF_STATE_UNAVAILABLE;
+        return tap.address_fast.load(std::memory_order_acquire) != 0 ? KILN_GF_STATE_RESOLVED : KILN_GF_STATE_UNRESOLVED;
+    }
+
     void fill_func_info(uint32_t idx, KilnGameFuncInfo* out) {
         const FuncState& fn = funcs[idx];
-        const bool cap_on = capability_enabled(fn.capability);
         std::memset(out, 0, sizeof(KilnGameFuncInfo));
         out->size = sizeof(KilnGameFuncInfo);
         out->stable_id = fn.desc.stable_id;
@@ -648,13 +669,9 @@ struct GameFunctionsCore::Impl {
         out->stability = fn.desc.stability;
         out->modes = fn.desc.modes;
         out->tap_count = static_cast<uint32_t>(fn.taps.size());
-        // Lock-free: the generated is_resolved() asks this on every call (address and hook are set once, never cleared;
-        // the counts are the published plan's).
+        // Lock-free (the counts are the published plan's).
         const uintptr_t addr = fn.address_fast.load(std::memory_order_acquire);
-        if (!side_matches(env.side, fn.desc.side)) out->state = KILN_GF_STATE_UNAVAILABLE;
-        else if (fn.hook_handle.load(std::memory_order_acquire) != 0) out->state = KILN_GF_STATE_HOOKED;
-        else if (!cap_on) out->state = KILN_GF_STATE_UNAVAILABLE;
-        else out->state = addr != 0 ? KILN_GF_STATE_RESOLVED : KILN_GF_STATE_UNRESOLVED;
+        out->state = func_state_fast(fn);
         {
             ebr::ReadGuard guard;
             std::shared_ptr<const EntryPlan> pinned;  // only without a reader slot
@@ -740,6 +757,7 @@ struct GameFunctionsCore::Impl {
         if (tap.address == 0) {
             tap.address = addr;
             tap.rva = compute_rva(addr, env.image_base, env.image_size);
+            tap.address_fast.store(addr, std::memory_order_release);
         }
         return tap.address;
     }
@@ -749,7 +767,8 @@ struct GameFunctionsCore::Impl {
     // entry stages and taps alike (not for owner 0, which Kiln-internal callers without an owner of their own share):
     // halves of a pair (BEFORE/AFTER, tap/AFTER) depend on each other, and one half left running alone keeps redoing
     // or undoing what nothing pairs with any more (a BEFORE that turns collision off with its restoring AFTER gone).
-    // They are switched off at once: later stages of the call in flight skip them too.
+    // They are switched off at once: later stages of the call in flight skip them too. Each one switched off gets its
+    // on_disabled (if it gave one) once, after report_fault, outside every lock, before its destroy_user can run.
     void disable_faulted(uint32_t func_idx, KilnOwner owner, KilnHandle handle, std::string_view where) {
         FuncState& fn = funcs[func_idx];
         auto hit = [owner, handle](KilnHandle h, KilnOwner o) { return h == handle || (owner != 0 && o == owner); };
@@ -767,24 +786,37 @@ struct GameFunctionsCore::Impl {
         std::vector<std::shared_ptr<SubRecord>> old_subs;  // destroyed (destroy_user) outside mu
         std::vector<std::vector<std::shared_ptr<TapSubRecord>>> old_tap_subs;
         std::shared_ptr<const EntryPlan> old_plan;
+        struct Disabled {
+            KilnGameFuncDisabledFn fn = nullptr;
+            KilnHandle handle = 0;
+            void* user = nullptr;
+            std::shared_ptr<const void> record;  // keeps destroy_user(user) from running before fn(handle, user)
+        };
+        std::vector<Disabled> notify;
         std::string label, owner_label;
         uint32_t removed = 0;
         {
             std::lock_guard l(mu);
             bool entry_hit = false;
+            size_t hits = 0;
             for (const auto& s : fn.subs) {
-                entry_hit = entry_hit || hit(s->handle, s->owner);
+                const bool h = hit(s->handle, s->owner);
+                entry_hit = entry_hit || h;
+                if (h && s->on_disabled) ++hits;
                 if (s->handle == handle) {
                     label = s->label;
                     owner_label = s->owner_name;
                 }
             }
             for (const TapState& tap : fn.taps)
-                for (const auto& s : tap.subs)
+                for (const auto& s : tap.subs) {
+                    if (hit(s->handle, s->owner) && s->on_disabled) ++hits;
                     if (s->handle == handle) {
                         label = s->label;
                         owner_label = s->owner_name;
                     }
+                }
+            notify.reserve(hits);
             if (entry_hit) {
                 keep.reserve(fn.subs.size());
                 for (const auto& s : fn.subs)
@@ -810,6 +842,7 @@ struct GameFunctionsCore::Impl {
                 rec->active.store(false, std::memory_order_release);
                 if (rec->handle == handle) rec->faulted.store(true, std::memory_order_release);
                 handles.erase(rec->handle);
+                if (rec->on_disabled) notify.push_back(Disabled{rec->on_disabled, rec->handle, rec->user, rec});
                 ++removed;
             };
             if (entry_hit) {
@@ -851,6 +884,12 @@ struct GameFunctionsCore::Impl {
             f.also_disabled = removed - 1;
             env.report_fault(env.ctx, f);
         }
+        for (const Disabled& d : notify) {
+            try {
+                d.fn(d.handle, d.user);
+            } catch (...) {
+            }
+        }
     }
 
     static std::string tap_where(const TapState& tap, uint32_t mode) {
@@ -879,12 +918,17 @@ struct GameFunctionsCore::Impl {
         }
         if (orig_mode == OrigMode::DirectTarget) {
             uintptr_t call_addr = direct_target;
+            KilnHandle cont_link = 0;  // set when call_addr is the continuation (the entry stub is skipped)
             const KilnHandle entry_hook = funcs[func_idx].hook_handle.load(std::memory_order_acquire);
             if (entry_hook != 0 && env.entry_continuation) {
                 const uintptr_t cont = env.entry_continuation(env.ctx, entry_hook);
-                if (cont != 0) call_addr = cont;
+                if (cont != 0) {
+                    call_addr = cont;
+                    cont_link = entry_hook;
+                }
             }
             if (call_addr == 0 || !env.call_with_frame) return KILN_ERR_UNAVAILABLE;
+            CallerScope caller_scope(env, cont_link);
             if (!env.call_with_frame(env.ctx, call_addr, frame, nstack)) {
                 funcs[func_idx].fault_count.fetch_add(1, std::memory_order_relaxed);
                 return KILN_GF_ERR_FAULTED;
@@ -894,29 +938,55 @@ struct GameFunctionsCore::Impl {
         return KILN_OK;
     }
 
-    // Returns true if `target` sits strictly inside (0, kTapOverlapBytes) of any other active hook (entry or tap).
-    // Exact same address (diff == 0) is explicitly allowed because kiln.hooks chains links at one address cleanly.
+    // Returns true if a new patch at `target` would share bytes with another active hook (entry or tap) without
+    // starting at the same address: `target` lies inside the other hook's patch (its real length when installed, else
+    // kMinPatchBytes), or the other hook starts inside the first kMinPatchBytes of `target` (the new patch's real length
+    // is known only once it is written). Exact same address (diff == 0) is allowed: kiln.hooks chains links at one
+    // address cleanly.
     bool has_overlapping_hook_locked(uintptr_t target, uint32_t skip_func, uint32_t skip_tap,
                                      bool skip_is_tap) const noexcept {
         if (target == 0) return false;
-        auto overlaps = [target](uintptr_t other) noexcept -> bool {
+        auto overlaps = [target](uintptr_t other, size_t other_len) noexcept -> bool {
             if (other == 0 || other == target) return false;
-            const uintptr_t diff = target > other ? (target - other) : (other - target);
-            return diff < kTapOverlapBytes;
+            if (target < other) return other - target < kMinPatchBytes;
+            return target - other < std::max<uintptr_t>(other_len, kMinPatchBytes);
         };
         for (uint32_t fi = 0; fi < funcs.size(); ++fi) {
             const auto& fn = funcs[fi];
             if (!(!skip_is_tap && fi == skip_func)) {
-                if ((fn.hooked || !fn.subs.empty()) && overlaps(fn.address)) return true;
+                if ((fn.hooked || !fn.subs.empty()) && overlaps(fn.address, fn.patch_len)) return true;
             }
             for (uint32_t ti = 0; ti < fn.taps.size(); ++ti) {
                 if (skip_is_tap && fi == skip_func && ti == skip_tap) continue;
                 const auto& other = fn.taps[ti];
-                if ((other.hooked || !other.subs.empty()) && overlaps(other.address)) return true;
+                if ((other.hooked || !other.subs.empty()) && overlaps(other.address, other.patch_len)) return true;
             }
         }
         return false;
     }
+
+    // After a physical install: how many bytes it overwrote (outside mu: the host reads its own patch records).
+    size_t installed_patch_len(uintptr_t target) const {
+        return env.patch_len ? env.patch_len(env.ctx, target) : 0;
+    }
+
+    // F7: Kiln calls an entry continuation directly, past the entry stub that records the game caller for the links
+    // after the multiplexer's (kiln.hooks caller()). Without this they would read whatever the last real call on this
+    // thread left there. There is no game caller for a call Kiln makes, so they read 0 ("unknown"), as the multiplexer's
+    // own subscribers do for call_ex; the old value is put back after (a nested call must not change the outer one's).
+    struct CallerScope {
+        const Env& env;
+        KilnHandle link = 0;
+        uintptr_t prev = 0;
+        CallerScope(const Env& e, KilnHandle l) noexcept : env(e), link(e.exchange_caller ? l : 0) {
+            if (link) prev = env.exchange_caller(env.ctx, link, 0);
+        }
+        ~CallerScope() {
+            if (link) env.exchange_caller(env.ctx, link, prev);
+        }
+        CallerScope(const CallerScope&) = delete;
+        CallerScope& operator=(const CallerScope&) = delete;
+    };
 
     KilnResult dispatch_entry_impl(uint32_t func_idx, KilnCallFrame* frame, uintptr_t caller, OrigMode orig_mode,
                                    uintptr_t direct_target = 0, bool filter_priority = false,
@@ -1043,6 +1113,7 @@ void GameFunctionsCore::refresh_resolution() {
             if (tap.address == 0) {
                 tap.address = addr;
                 tap.rva = rva;
+                tap.address_fast.store(addr, std::memory_order_release);
             }
         }
     }
@@ -1095,12 +1166,38 @@ KilnResult GameFunctionsCore::tap_info(uint32_t stable_id, uint32_t tap_index, K
     return KILN_OK;
 }
 
+uint32_t GameFunctionsCore::state(uint32_t stable_id) const noexcept {
+    const auto it = impl_->by_stable_id.find(stable_id);
+    if (it == impl_->by_stable_id.end()) return KILN_GF_STATE_UNRESOLVED;
+    try {
+        return impl_->func_state_fast(impl_->funcs[it->second]);
+    } catch (...) {  // a host feature_on that throws: report what an unknown id reports
+        return KILN_GF_STATE_UNRESOLVED;
+    }
+}
+
+uint32_t GameFunctionsCore::tap_state(uint32_t stable_id, uint32_t tap_index) const noexcept {
+    const auto it = impl_->by_stable_id.find(stable_id);
+    if (it == impl_->by_stable_id.end()) return KILN_GF_STATE_UNRESOLVED;
+    const auto& fn = impl_->funcs[it->second];
+    if (tap_index >= fn.taps.size()) return KILN_GF_STATE_UNRESOLVED;
+    try {
+        return impl_->tap_state_fast(fn, fn.taps[tap_index]);
+    } catch (...) {
+        return KILN_GF_STATE_UNRESOLVED;
+    }
+}
+
 // ---- Subscriptions & Multiplexing -----------------------------------------------------------------------------------
 
 KilnResult GameFunctionsCore::subscribe(KilnOwner owner, const KilnGameFuncSubDesc* desc, KilnGameFuncFn fn,
                                         void* user, KilnHandle* out) {
-    if (!desc || desc->size < sizeof(KilnGameFuncSubDesc) || !fn || !str_valid(desc->label))
+    // 48: the v1 descriptor; on_disabled is read only when the caller's descriptor has it.
+    if (!desc || desc->size < offsetof(KilnGameFuncSubDesc, on_disabled) || !fn || !str_valid(desc->label))
         return KILN_ERR_INVALID_ARGUMENT;
+    const KilnGameFuncDisabledFn on_disabled =
+        desc->size >= offsetof(KilnGameFuncSubDesc, on_disabled) + sizeof(desc->on_disabled) ? desc->on_disabled
+                                                                                            : nullptr;
     if ((desc->flags & ~kKnownSubFlags) != 0) return KILN_ERR_INVALID_ARGUMENT;
     const uint32_t req_mode = phase_required_mode(desc->phase);
     if (req_mode == 0u) return KILN_ERR_INVALID_ARGUMENT;
@@ -1158,8 +1255,10 @@ KilnResult GameFunctionsCore::subscribe(KilnOwner owner, const KilnGameFuncSubDe
                 &Impl::entry_trampoline, &fs, &link_h);
             if (hrc != KILN_OK) return hrc;
             fs.hook_handle.store(link_h, std::memory_order_release);
+            const size_t plen = impl_->installed_patch_len(target);
             std::lock_guard l(impl_->mu);
             fs.hooked = true;
+            fs.patch_len = plen;
         }
 
         // Build subscriber record; assign destroy_user only at final commit so errors never invoke destroy_user.
@@ -1188,6 +1287,7 @@ KilnResult GameFunctionsCore::subscribe(KilnOwner owner, const KilnGameFuncSubDe
         }
         // Final non-throwing commit point: transfer user destructor ownership now that KILN_OK is guaranteed.
         rec->destroy_user = desc->destroy_user;
+        rec->on_disabled = on_disabled;
     }
     ebr::retire(std::move(old_plan));
     if (out) *out = handle;
@@ -1197,8 +1297,11 @@ KilnResult GameFunctionsCore::subscribe(KilnOwner owner, const KilnGameFuncSubDe
 
 KilnResult GameFunctionsCore::subscribe_tap(KilnOwner owner, const KilnGameFuncTapDesc* desc, KilnGameTapFn fn,
                                             void* user, KilnHandle* out) {
-    if (!desc || desc->size < sizeof(KilnGameFuncTapDesc) || !fn || !str_valid(desc->label))
+    if (!desc || desc->size < offsetof(KilnGameFuncTapDesc, on_disabled) || !fn || !str_valid(desc->label))
         return KILN_ERR_INVALID_ARGUMENT;
+    const KilnGameFuncDisabledFn on_disabled =
+        desc->size >= offsetof(KilnGameFuncTapDesc, on_disabled) + sizeof(desc->on_disabled) ? desc->on_disabled
+                                                                                            : nullptr;
     if ((desc->flags & ~kKnownSubFlags) != 0) return KILN_ERR_INVALID_ARGUMENT;
     if (desc->mode != KILN_GF_TAP_OBSERVE && desc->mode != KILN_GF_TAP_MODIFY) return KILN_ERR_INVALID_ARGUMENT;
 
@@ -1240,7 +1343,7 @@ KilnResult GameFunctionsCore::subscribe_tap(KilnOwner owner, const KilnGameFuncT
             target = impl_->ensure_tap_resolved(func_idx, desc->tap_index);
         }
 
-        // Refuse overlapping patch bytes (0 < abs_diff(target, other) < 5) with any other active tap or hooked entry.
+        // Refuse overlapping patch bytes with any other active tap or hooked entry (has_overlapping_hook_locked).
         // Exact same address (target == other) is explicitly allowed (kiln.hooks chains cleanly on one physical MidHook).
         if (first_on_tap && target != 0) {
             std::lock_guard l(impl_->mu);
@@ -1257,8 +1360,10 @@ KilnResult GameFunctionsCore::subscribe_tap(KilnOwner owner, const KilnGameFuncT
                 &Impl::tap_trampoline, &tap, &link_h);
             if (hrc != KILN_OK) return hrc;
             tap.hook_handle.store(link_h, std::memory_order_release);
+            const size_t plen = impl_->installed_patch_len(target);
             std::lock_guard l(impl_->mu);
             tap.hooked = true;
+            tap.patch_len = plen;
         }
 
         auto rec = std::make_shared<TapSubRecord>();
@@ -1285,6 +1390,7 @@ KilnResult GameFunctionsCore::subscribe_tap(KilnOwner owner, const KilnGameFuncT
             throw;
         }
         rec->destroy_user = desc->destroy_user;
+        rec->on_disabled = on_disabled;
     }
     ebr::retire(std::move(old_plan));
     if (out) *out = handle;
@@ -1480,7 +1586,8 @@ KilnResult GameFunctionsCore::call_ex(KilnOwner owner, uint32_t stable_id, KilnC
         fake = fs.fake;
     }
 
-    auto resolve_continuation_or_target = [&]() -> uintptr_t {
+    // *cont_link: the entry hook whose continuation the address is (0 when it is the target itself).
+    auto resolve_continuation_or_target = [&](KilnHandle* cont_link) -> uintptr_t {
         if (!impl_->capability_enabled(fs.capability)) return 0;
         const uintptr_t target = impl_->ensure_func_resolved(func_idx);
         if (target == 0 || !impl_->env.call_with_frame) return 0;
@@ -1489,6 +1596,7 @@ KilnResult GameFunctionsCore::call_ex(KilnOwner owner, uint32_t stable_id, KilnC
             (entry_hook != 0 && impl_->env.entry_continuation)
                 ? impl_->env.entry_continuation(impl_->env.ctx, entry_hook)
                 : 0;
+        if (cont_link) *cont_link = cont != 0 ? entry_hook : 0;
         return cont != 0 ? cont : target;
     };
 
@@ -1497,10 +1605,12 @@ KilnResult GameFunctionsCore::call_ex(KilnOwner owner, uint32_t stable_id, KilnC
             impl_->count_call(func_idx);
             return fake->fn(frame, fake->user);
         }
-        const uintptr_t fn_addr = resolve_continuation_or_target();
+        KilnHandle cont_link = 0;
+        const uintptr_t fn_addr = resolve_continuation_or_target(&cont_link);
         if (fn_addr == 0) return KILN_ERR_UNAVAILABLE;
 
         impl_->count_call(func_idx);
+        Impl::CallerScope caller_scope(impl_->env, cont_link);
         if (!impl_->env.call_with_frame(impl_->env.ctx, fn_addr, frame, fs.desc.stack_args)) {
             fs.fault_count.fetch_add(1, std::memory_order_relaxed);
             return KILN_GF_ERR_FAULTED;
@@ -1511,7 +1621,7 @@ KilnResult GameFunctionsCore::call_ex(KilnOwner owner, uint32_t stable_id, KilnC
     // KILN_GF_CALL_EX_DOWNSTREAM: run only subscribers with priority < below_priority and invoke fake or continuation.
     uintptr_t fn_addr = 0;
     if (!(fake && fake->fn)) {
-        fn_addr = resolve_continuation_or_target();
+        fn_addr = resolve_continuation_or_target(nullptr);  // run_original sets the caller around the continuation
         if (fn_addr == 0) return KILN_ERR_UNAVAILABLE;
     }
 
@@ -1593,9 +1703,12 @@ KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnC
     call.caller = caller;
 
     const bool cancel_allowed = (fs.desc.modes & KILN_GF_MODE_CANCEL) != 0;
+    const SubRecord* canceller = nullptr;  // the BEFORE that cancelled the call (kept alive by the plan)
+    size_t cancel_idx = 0;                 // its index in plan->before
 
     // 1. BEFORE: priority DESC, seq ASC
-    for (const auto& sub : plan->before) {
+    for (size_t bi = 0; bi < plan->before.size(); ++bi) {
+        const auto& sub = plan->before[bi];
         if (!matches_priority(sub) || !sub->active.load(std::memory_order_acquire)) continue;
         call.handle = sub->handle;
         call.reserved = nullptr;
@@ -1614,22 +1727,42 @@ KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnC
             continue;
         }
         if (cancel_allowed) {
-            if ((call.flags & KILN_GF_CALL_CANCELLED) != 0) break;
+            if ((call.flags & KILN_GF_CALL_CANCELLED) != 0) {
+                canceller = sub.get();
+                cancel_idx = bi;
+                break;
+            }
         } else {
             call.flags &= ~KILN_GF_CALL_CANCELLED;
         }
     }
 
+    // A cancelled call reached only the part of the chain above the cancel (kiln_gate_functions.h, "Cancel"): an owner
+    // (not 0) with a BEFORE here was reached when its first BEFORE in chain order ran, i.e. sits at or above the
+    // cancelling one (all its AFTERs then run, else none); any other AFTER when it sits above the cancelling BEFORE.
+    auto reached_by_cancel = [&](const SubRecord& a) noexcept -> bool {
+        if (a.owner != 0) {
+            for (size_t bi = 0; bi < plan->before.size(); ++bi) {
+                const auto& b = plan->before[bi];
+                if (b->owner == a.owner && matches_priority(b)) return bi <= cancel_idx;
+            }
+        }
+        return a.priority > canceller->priority || (a.priority == canceller->priority && a.seq < canceller->seq);
+    };
+
     bool after_ran = false;
     auto run_after = [&](bool unwinding) {
         if (after_ran) return;
         after_ran = true;
+        // Unwinding (from ~AfterGuard): the call has no result; AFTERs still run so pairs can undo their state.
+        if (unwinding) call.flags |= KILN_GF_CALL_UNWINDING;
         // 3. AFTER: priority ASC, seq DESC (LIFO nesting).
         // Isolate every subscriber individually (both SEH faults via invoke_sub and C++ exceptions on non-SEH hosts)
         // so one failing AFTER subscriber cannot skip remaining outer AFTER subscribers or trigger std::terminate
         // when ~AfterGuard runs during stack unwinding.
         for (const auto& sub : plan->after) {
             if (!matches_priority(sub) || !sub->active.load(std::memory_order_acquire)) continue;
+            if (canceller && !reached_by_cancel(*sub)) continue;
             call.handle = sub->handle;
             call.reserved = nullptr;
             const uint64_t saved_rax = frame->rax;
@@ -2170,6 +2303,14 @@ KilnResult KILN_CALL b_call_ex(KilnOwner o, uint32_t sid, KilnCallFrame* f, int3
     auto* c = active_core();
     return c ? c->call_ex(o, sid, f, below_priority, flags) : KILN_ERR_UNAVAILABLE;
 }
+uint32_t KILN_CALL b_state(uint32_t sid) {
+    auto* c = active_core();
+    return c ? c->state(sid) : KILN_GF_STATE_UNRESOLVED;
+}
+uint32_t KILN_CALL b_tap_state(uint32_t sid, uint32_t ti) {
+    auto* c = active_core();
+    return c ? c->tap_state(sid, ti) : KILN_GF_STATE_UNRESOLVED;
+}
 
 const KilnGateFunctionsApi kBoundTable = {
     {sizeof(KilnGateFunctionsApi), KILN_GATE_FUNCTIONS_VERSION},
@@ -2192,6 +2333,8 @@ const KilnGateFunctionsApi kBoundTable = {
     &b_resolve_address,
     &b_report_json,
     &b_call_ex,
+    &b_state,
+    &b_tap_state,
 };
 
 }  // namespace

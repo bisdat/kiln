@@ -4040,12 +4040,13 @@
             "flags": 16,
             "func_id": 4,
             "label": 24,
+            "on_disabled": 48,
             "pad": 20,
             "phase": 8,
             "priority": 12,
             "size": 0
           },
-          "size": 48
+          "size": 56
         },
         "KilnGameFuncTapDesc": {
           "align": 8,
@@ -4055,11 +4056,12 @@
             "func_id": 4,
             "label": 24,
             "mode": 12,
+            "on_disabled": 48,
             "priority": 16,
             "size": 0,
             "tap_index": 8
           },
-          "size": 48
+          "size": 56
         },
         "KilnGameFuncTapInfo": {
           "align": 8,
@@ -4100,16 +4102,18 @@
             "resolve_address": 136,
             "revoke_owner": 80,
             "set_fake": 104,
+            "state": 160,
             "subscribe": 56,
             "subscribe_tap": 64,
             "tap_info": 48,
+            "tap_state": 168,
             "trigger_tap_for_test": 128,
             "unsubscribe": 72
           },
-          "size": 160
+          "size": 176
         }
       },
-      "sha256": "80473090b93b128815072c8e0a48606b09235a52a0375dec1d3dbed8f376b3c5"
+      "sha256": "42cdb0d443d688b26ac2393f55be54db956dab376176aa9cddbe618f59544bcf"
     },
     "native/core/abi/services/kiln_gemcraft.h": {
       "function_macros": [],
@@ -14540,7 +14544,7 @@
   },
   "outputs": {
     "src/bindings.rs": "2e02272c81ca9711cd2b3e90ce3d23c5f88aa8ec30b7c8adb460fc61b44f316f",
-    "src/layout.rs": "31159728b4088397a9bd2f10a2701617c8dd89ab3d064da13d7d2bea3eb6e614",
+    "src/layout.rs": "a93c466be57514f91402219d27a17036061c8f5288fe2ea1f97d3f166743e4e1",
     "src/services/kiln_abilities.rs": "c3da9af67f24ca6cda6df041b818c75a8f9e4f4f3a09d731ae8901f116cf01db",
     "src/services/kiln_action_speed.rs": "a06289a6762a788439d26ef4beb86f3918103f0db1492a41f3e1441dfef246b2",
     "src/services/kiln_assets.rs": "4bdaf9fca201118cf90cf8b8c93d0db7f7e46e855bf2ee08829c28057e3ea426",
@@ -14580,7 +14584,7 @@
     "src/services/kiln_gameplay_protect.rs": "cf43aa4d732e3bdb496616dc5944bf4132e3b6f09f73bdbdb9c283089a3995c3",
     "src/services/kiln_gate.rs": "1d9360b674cad67f27f6866a2ffeea18ed79e2fa4f48cf52018061991b97e7ad",
     "src/services/kiln_gate_actions.rs": "84d9d285174c4a4f5ca8c18636c1472e7057c882adad72d42422b3005b2b1ce5",
-    "src/services/kiln_gate_functions.rs": "6f9ca14cc68ac2a3649673c25800ac54e1e226f5e5ad7ee1264d0606ade6ec3a",
+    "src/services/kiln_gate_functions.rs": "fc00edd58739101d9e897220adbe38df729ae4ac7718b64c3e7f695d1023df4f",
     "src/services/kiln_gemcraft.rs": "07cb3321ad95f3ec8b694f78a02d561a14002338c8ee536b2df6fe17c8f1a4e6",
     "src/services/kiln_hooks.rs": "e753bb3c895c620ba747dfd33fe44b666ad763d160f356cbc9ea696e2cb3634d",
     "src/services/kiln_item_costs.rs": "03ee279dcc3e9f4d9ac01b84bc12943d37cfa7bdbf2c0a8b03b20e780582e43e",

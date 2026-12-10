@@ -106,6 +106,10 @@ KilnResult call_original_frame(KilnCallFrame* frame);
 uintptr_t call_original2(KilnHookCall2* call);
 uintptr_t call_original_v1(KilnHookCall* call);
 uintptr_t caller_of(KilnHandle h);
+// Sets what caller_of reads for `h`'s target on this thread and returns the value it replaced (0 when `h` is no link or
+// this thread has no caller table yet: nothing to change then). For a call made straight into a link's continuation,
+// past the entry stub that records it (kiln.gate.functions' call_ex); the caller puts the old value back after.
+uintptr_t exchange_caller(KilnHandle h, uintptr_t caller);
 // Returns a live link's continuation trampoline address (jmp [next cell]), or 0 if invalid, not found, revoked, or a mid link.
 // Lock-free and thread-safe (links and stubs are never freed).
 uintptr_t continuation_of(KilnHandle link);
