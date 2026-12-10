@@ -16,7 +16,8 @@ Modders: how a mod shows here is in [modding/game-look-ui.md](modding/game-look-
     entry back). Your mods keep working, and **Insert** (or the key you chose) still opens Kiln's menu. A controller has no
     button for the menu without the entry, so to get it back: turn the switch on in the Kiln launcher, **Settings > Game &
     Kiln > Kiln in the game > Show Kiln in the game's menus**, or here with the keyboard. The switch is `"ui": {"kilnMenuEntry":
-    false}` in `kiln/kiln.json`; a mod that hides the entry too cannot show it again, and mods' own entries stay.
+    false}` in `kiln/kiln.json`. While it is off, no mod can show the entry again; a mod can hide the entry by itself as
+    well, and then it stays hidden with the switch on until that mod shows it or is turned off. Mods' own entries stay.
 - **Esc** or **B** closes one thing per press: an open question, list or text being typed first, then the open page (a
   mod's settings back to the list), then the menu. With nothing open, the first press closes the menu, wherever the
   keyboard or controller focus is (since 0.2.0-dev.32.14; before, the first press only moved the focus to the section
