@@ -448,6 +448,10 @@ void write_window(Window& w, stats::Subs& slots, const char* world, size_t pre_s
 // The step's numbers into its window: the worst step keeps its breakdown and the local time it ended.
 void account_worst(Window& w, const stats::Subs& slots, float pre, float step, float post, float wait, float windows,
                    bool post_ran) {
+    // After a slow step every handler call is timed exactly for a while (1-in-32 sampling books an unsampled stall at
+    // the handler's usual time): a hitch that recurs is attributed by slowHooks from the next slow step on.
+    if (pre + step + post > hooks::timing::kSlowStepMs) hooks::timing::force_exact(hooks::timing::kExactStepsAfterSlow);
+    else hooks::timing::step_done();
     if (!stats::beat(w.worst, pre, step, post, wait, windows, slots, post_ran)) return;
     w.worst.slow_hooks = hooks::chain::slow_handlers(w.hook_start, pre + step + post);
     w.worst.host_slow = t_host_slow;  // a fixed-size copy: Kiln.Host's slowest handler of this step, if it named one

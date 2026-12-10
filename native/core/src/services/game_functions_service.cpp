@@ -270,6 +270,10 @@ uintptr_t env_entry_continuation(void*, KilnHandle entry_hook) {
     return hooks::chain::continuation_of(entry_hook);
 }
 
+bool env_continuation_has_links(void*, KilnHandle entry_hook) {
+    return hooks::chain::continuation_has_links(entry_hook);
+}
+
 size_t env_patch_len(void*, uintptr_t addr) {
     auto& reg = hooks::code::registry();
     const auto lock = reg.lock();
@@ -452,10 +456,12 @@ uint32_t KILN_CALL t_revoke_owner(KilnOwner o) {
     if (!g_core) return 0u;
     GF_GUARD("revoke_owner", uint32_t{0}, return g_core->revoke_owner(o););
 }
-// Hot noexcept entry point: avoids /EHa try/catch frame setup per call.
+// GF_GUARD as before the perf pass: a C++ throw or (under /EHa) a structured exception from Kiln's own code on this
+// path is KILN_ERR_INTERNAL, never an exception crossing the C ABI into a noexcept service or managed caller. On x64
+// the try is table-driven (no per-call frame setup); the target's own faults are caught by call_with_frame.
 KilnResult KILN_CALL t_call(KilnOwner o, uint32_t sid, KilnCallFrame* f) {
     if (!g_core) return KILN_ERR_UNAVAILABLE;
-    return g_core->call(o, sid, f);
+    GF_GUARD("call", static_cast<KilnResult>(KILN_ERR_INTERNAL), return g_core->call(o, sid, f););
 }
 // Not GF_GUARD: under /EHa its catch (...) also catches structured exceptions, and a fault inside the rest of the chain
 // or the real function (the override called its original) is not the override's: it must travel on to the game's own
@@ -494,7 +500,8 @@ KilnResult KILN_CALL t_report_json(char* buf, size_t cap, size_t* out_len) {
 }
 KilnResult KILN_CALL t_call_ex(KilnOwner o, uint32_t sid, KilnCallFrame* f, int32_t below_priority, uint32_t flags) {
     if (!g_core) return KILN_ERR_UNAVAILABLE;
-    return g_core->call_ex(o, sid, f, below_priority, flags);
+    GF_GUARD("call_ex", static_cast<KilnResult>(KILN_ERR_INTERNAL),
+             return g_core->call_ex(o, sid, f, below_priority, flags););
 }
 // Lock-free and noexcept (the generated is_resolved() asks on every call): no GF_GUARD needed.
 uint32_t KILN_CALL t_state(uint32_t sid) {
@@ -573,6 +580,7 @@ bool init() {
     env.caller_at_slot = &env_caller_at_slot;
     env.exchange_caller = &env_exchange_caller;
     env.entry_continuation = &env_entry_continuation;
+    env.continuation_has_links = &env_continuation_has_links;
     env.patch_len = &env_patch_len;
     env.call_with_frame = &env_call_with_frame;
     env.log_call_fault = &env_log_call_fault;

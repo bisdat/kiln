@@ -86,6 +86,11 @@ struct GameFunctionsEnv {
     // so it sets 0 ("unknown", what its own subscribers get for such a call) around that call and puts the old one back.
     uintptr_t (*exchange_caller)(void* ctx, KilnHandle link, uintptr_t caller) = nullptr;
     uintptr_t (*entry_continuation)(void* ctx, KilnHandle entry_hook) = nullptr;
+    // True when `entry_hook`'s continuation runs further links (other owners' kiln.hooks links) before the original.
+    // prepare_call hands its caller the continuation to call directly, where Kiln cannot set caller 0 around the call
+    // (exchange_caller, as call_ex does): with links downstream it answers KILN_GF_ERR_USE_SLOW_CALL instead, so they
+    // never read a stale caller. Null: no links are assumed downstream.
+    bool (*continuation_has_links)(void* ctx, KilnHandle entry_hook) = nullptr;
     // Bytes Kiln's physical patch at `addr` overwrites (0: none recorded). The overlap refusal uses it for hooks already
     // installed; a new one counts as kMinPatchBytes until it is written.
     size_t (*patch_len)(void* ctx, uintptr_t addr) = nullptr;
@@ -173,6 +178,12 @@ public:
 
     // Returns a C ABI table bound to this instance (intended for portable tests and single-instance hosts).
     const KilnGateFunctionsApi* table() noexcept;
+
+    // Dispatch's epoch-based reclamation (process-wide): true when it uses the asymmetric barrier (Windows outside
+    // Wine/Proton, Linux with membarrier), false on the seq_cst path (Wine/Proton, TSan, no membarrier).
+    static bool ebr_asymmetric() noexcept;
+    // Test seam: switches to the seq_cst path for the rest of the process. Only while no dispatch is in flight.
+    static void ebr_force_symmetric_for_test() noexcept;
 
     struct Impl;
 

@@ -2,8 +2,8 @@
 // Handler-exclusive hook accounting. Clock::now() is __rdtsc in production, a deterministic clock in the host test.
 // Counters belong to (target, owner), shared by that owner's links, and live for the process. Each thread claims a
 // dedicated cache-line-padded single-writer slot (zero LOCK instructions on the hot path), with adaptive 1-in-32
-// RDTSC sampling for hot micro-handlers (< 2000 ticks after 64 exact warmup calls, reverting to 1-in-1 on any spike
-// > 200,000 ticks).
+// RDTSC sampling for hot micro-handlers (< 2000 ticks after 64 exact warmup calls, reverting to 1-in-1 on any sampled
+// call >= 2000 ticks), and exact timing for every call for a while after a slow step (force_exact).
 #pragma once
 #include <algorithm>
 #include <atomic>
@@ -81,6 +81,9 @@ inline size_t acquire_thread_slot_cold(size_t& cached_ref) noexcept {
     return idx;
 }
 
+// Steps left in the exact-timing window (force_exact / step_done below); 0: sampling allowed.
+inline std::atomic<uint32_t> g_exact_steps{0};
+
 inline size_t thread_slot() noexcept {
     // Trivially constant-initialized TLS: avoids per-call C++ TLS guard overhead on the hot path.
     static thread_local size_t cached = ~size_t{0};
@@ -92,17 +95,36 @@ inline size_t thread_slot() noexcept {
 
 }  // namespace detail
 
+// After a slow step every timed call is measured for the next `steps` steps (tick.cpp arms it): 1-in-32 sampling books
+// an unsampled call at its handler's usual time, so a stall that recurs is attributed exactly from the next step on.
+// Arming only ever extends the window.
+inline void force_exact(uint32_t steps) noexcept {
+    uint32_t cur = detail::g_exact_steps.load(std::memory_order_relaxed);
+    while (cur < steps &&
+           !detail::g_exact_steps.compare_exchange_weak(cur, steps, std::memory_order_relaxed, std::memory_order_relaxed)) {
+    }
+}
+// One step ended without being slow: the window shrinks by one.
+inline void step_done() noexcept {
+    uint32_t cur = detail::g_exact_steps.load(std::memory_order_relaxed);
+    while (cur != 0 && !detail::g_exact_steps.compare_exchange_weak(cur, cur - 1, std::memory_order_relaxed,
+                                                                    std::memory_order_relaxed)) {
+    }
+}
+inline bool exact_forced() noexcept { return detail::g_exact_steps.load(std::memory_order_relaxed) != 0; }
+inline constexpr uint32_t kExactStepsAfterSlow = 64;
+
 // Per-thread single-writer counter: threads 0..63 own a dedicated cache line each and update ticks/calls with plain
 // relaxed load+add+store (zero LOCK instructions, TSan-clean). Threads beyond 64 concurrent use the atomic overflow
 // slot. Adaptive 1-in-32 sampling engages per (thread, counter) after 64 consecutive fast (< 2000 tick) calls and
-// reverts immediately to 1-in-1 exact timing on any sampled call exceeding 200,000 ticks.
+// reverts immediately to 1-in-1 exact timing on any sampled call of 2000 ticks or more (its time is booked once, never
+// carried forward as the estimate of the next 31 calls). read() walks only the slots this counter has written.
 struct Counter {
     static constexpr size_t kDirectSlots = detail::kDirectSlots;
     static constexpr size_t kShards = kDirectSlots;  // kept for tests that exercise overflow beyond direct slots
     static constexpr uint32_t kWarmupCalls = 64;
     static constexpr uint64_t kSampleMask = 31;  // 1-in-32 sampling
     static constexpr uint64_t kFastTicks = 2000;
-    static constexpr uint64_t kSpikeTicks = 200000;
 
     struct alignas(64) Slot {
         std::atomic<uint64_t> ticks{0};
@@ -120,7 +142,7 @@ struct Counter {
                 max_ticks.store(elapsed, std::memory_order_relaxed);
             }
             if (sampled) {
-                if (elapsed > kSpikeTicks) [[unlikely]] {
+                if (elapsed >= kFastTicks) [[unlikely]] {  // not a micro-handler now (or a stall): exact again
                     sampled = false;
                     est_ticks = 0;
                     fast_streak = 0;
@@ -148,6 +170,18 @@ struct Counter {
 
     Slot slots[kDirectSlots];
     Overflow overflow;
+    // Bit i: slots[i] has been written (set once, on its first call). read() and max_ticks() walk only these: the slot
+    // pool's high water is process-wide, but most counters only ever see one or two threads.
+    alignas(64) std::atomic<uint64_t> touched{0};
+
+    // The measured path for direct slot `tid` (< kDirectSlots).
+    void record(size_t tid, uint64_t elapsed) noexcept {
+        Slot& s = slots[tid];
+        if (s.calls.load(std::memory_order_relaxed) == 0) [[unlikely]] {
+            touched.fetch_or(uint64_t{1} << tid, std::memory_order_release);
+        }
+        s.record_measured(elapsed);
+    }
 
     void add_overflow(uint64_t elapsed) noexcept {
         overflow.ticks.fetch_add(elapsed, std::memory_order_relaxed);
@@ -161,7 +195,7 @@ struct Counter {
     void add(uint64_t elapsed) noexcept {
         const size_t tid = detail::thread_slot();
         if (tid < kDirectSlots) {
-            slots[tid].record_measured(elapsed);
+            record(tid, elapsed);
         } else {
             add_overflow(elapsed);
         }
@@ -169,10 +203,10 @@ struct Counter {
 
     Counts read() const noexcept {
         Counts c;
-        const size_t n = std::min(detail::slot_pool().high_water.load(std::memory_order_acquire), kDirectSlots);
-        for (size_t i = 0; i < n; ++i) {
-            c.ticks += slots[i].ticks.load(std::memory_order_relaxed);
-            c.calls += slots[i].calls.load(std::memory_order_relaxed);
+        for (uint64_t m = touched.load(std::memory_order_acquire); m != 0; m &= m - 1) {
+            const Slot& s = slots[std::countr_zero(m)];
+            c.ticks += s.ticks.load(std::memory_order_relaxed);
+            c.calls += s.calls.load(std::memory_order_relaxed);
         }
         c.ticks += overflow.ticks.load(std::memory_order_relaxed);
         c.calls += overflow.calls.load(std::memory_order_relaxed);
@@ -180,13 +214,12 @@ struct Counter {
     }
 
     uint64_t max_ticks() const noexcept {
-        uint64_t m = overflow.max_ticks.load(std::memory_order_relaxed);
-        const size_t n = std::min(detail::slot_pool().high_water.load(std::memory_order_acquire), kDirectSlots);
-        for (size_t i = 0; i < n; ++i) {
-            const uint64_t v = slots[i].max_ticks.load(std::memory_order_relaxed);
-            if (v > m) m = v;
+        uint64_t mx = overflow.max_ticks.load(std::memory_order_relaxed);
+        for (uint64_t m = touched.load(std::memory_order_acquire); m != 0; m &= m - 1) {
+            const uint64_t v = slots[std::countr_zero(m)].max_ticks.load(std::memory_order_relaxed);
+            if (v > mx) mx = v;
         }
-        return m;
+        return mx;
     }
 };
 
@@ -206,7 +239,7 @@ class Scope {
     static inline thread_local Scope* current_ = nullptr;
     Counter* counter_ = nullptr;  // null on no-op / unsampled fast path; all other members initialized only when measured
     Scope* parent_;
-    Counter::Slot* slot_;
+    size_t tid_;  // direct slot, or Counter::kDirectSlots for the overflow slot
     uint64_t start_;
     uint64_t elapsed_;
     bool running_;
@@ -223,11 +256,10 @@ class Scope {
         running_ = true;
     }
 
-    KILN_TIMING_NOINLINE void enter_measured(Counter* counter, Counter::Slot* slot, Scope* parent,
-                                             bool parent_running) noexcept {
+    KILN_TIMING_NOINLINE void enter_measured(Counter* counter, size_t tid, Scope* parent, bool parent_running) noexcept {
         counter_ = counter;
         parent_ = parent;
-        slot_ = slot;
+        tid_ = tid;
         elapsed_ = 0;
         start_ = Clock::now();
         running_ = true;
@@ -239,8 +271,8 @@ class Scope {
     KILN_TIMING_NOINLINE void exit_measured() noexcept {
         const uint64_t end = Clock::now();
         pause(end);
-        if (slot_) [[likely]] {
-            slot_->record_measured(elapsed_);
+        if (tid_ < Counter::kDirectSlots) [[likely]] {
+            counter_->record(tid_, elapsed_);
         } else {
             counter_->add_overflow(elapsed_);
         }
@@ -259,10 +291,9 @@ public:
         const size_t tid = detail::thread_slot();
         Scope* const parent = current_;
         const bool parent_running = parent != nullptr && parent->running_;
-        Counter::Slot* slot = nullptr;
         if (tid < Counter::kDirectSlots) [[likely]] {
             Counter::Slot& s = counter->slots[tid];
-            if (!parent_running && s.sampled) [[likely]] {
+            if (!parent_running && s.sampled && !exact_forced()) [[likely]] {
                 const uint64_t c = s.calls.load(std::memory_order_relaxed);
                 if ((c & Counter::kSampleMask) != 0) [[likely]] {
                     s.calls.store(c + 1, std::memory_order_relaxed);
@@ -270,9 +301,8 @@ public:
                     return;  // counter_ stays nullptr: ~Scope() is a single branch
                 }
             }
-            slot = &s;
         }
-        enter_measured(counter, slot, parent, parent_running);
+        enter_measured(counter, tid, parent, parent_running);
     }
 
     explicit Scope(Counter& counter) noexcept : Scope(&counter) {}

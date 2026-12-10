@@ -20,9 +20,23 @@
 
 #include "nlohmann/json.hpp"
 
+// TSan (GCC defines __SANITIZE_THREAD__; clang only reports it through __has_feature): the seq_cst EBR fallback.
+#if defined(__SANITIZE_THREAD__)
+#define KILN_GF_TSAN 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define KILN_GF_TSAN 1
+#endif
+#endif
+
 #if defined(_WIN32)
+// Declared as <windows.h> does (HMODULE = HINSTANCE__*, FARPROC = INT_PTR (WINAPI*)()), so the two never conflict.
+struct HINSTANCE__;
 extern "C" __declspec(dllimport) void __stdcall FlushProcessWriteBuffers(void);
-#elif defined(__linux__) && !defined(__SANITIZE_THREAD__)
+using KilnGfFarProc = long long(__stdcall*)();
+extern "C" __declspec(dllimport) HINSTANCE__* __stdcall GetModuleHandleW(const wchar_t* module_name);
+extern "C" __declspec(dllimport) KilnGfFarProc __stdcall GetProcAddress(HINSTANCE__* module, const char* proc_name);
+#elif defined(__linux__) && !defined(KILN_GF_TSAN)
 #include <linux/membarrier.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -429,17 +443,35 @@ inline size_t thread_slot() noexcept {
 }  // namespace count_pool
 
 // ---- Read-side reclamation for dispatch (asymmetric epoch-based reclamation) ----------------------------------------
-// On Windows (_WIN32) and Linux without TSan (when membarrier PRIVATE_EXPEDITED is registered), ReadGuard uses plain
-// relaxed/release stores + atomic_signal_fence(seq_cst) (ZERO LOCK XCHG on hot dispatch), while cold reclaim() issues
-// FlushProcessWriteBuffers() / SYS_membarrier(MEMBARRIER_CMD_PRIVATE_EXPEDITED) before scanning min_active_epoch().
-// Under TSan or if membarrier is unavailable, falls back cleanly to seq_cst on both reader and writer sides.
+// On Windows (not Wine/Proton) and Linux without TSan (when membarrier PRIVATE_EXPEDITED is registered), ReadGuard uses
+// plain relaxed/release stores + atomic_signal_fence(seq_cst) (ZERO LOCK XCHG on hot dispatch), while cold reclaim()
+// issues FlushProcessWriteBuffers() / SYS_membarrier(MEMBARRIER_CMD_PRIVATE_EXPEDITED) before scanning
+// min_active_epoch(). Under Wine/Proton (NtFlushProcessWriteBuffers is a FIXME stub returning success in Wine <= 10.0
+// and Proton 8-10: no store-buffer flush, so a reader's epoch store could still be invisible to the scan while it
+// loads the old plan), under TSan, or if membarrier is unavailable, both sides use seq_cst instead.
 namespace ebr {
 
+// Plan / fake pointer loads inside a ReadGuard. seq_cst (a plain MOV on x64, like acquire) so that on the symmetric
+// path the seq_cst epoch store is ordered before them in the C++ model too (StoreLoad), not only by x86's XCHG.
+inline constexpr std::memory_order kGuardedLoad = std::memory_order_seq_cst;
+
 #if defined(_WIN32)
-inline constexpr void ensure_asymmetric_init() noexcept {}
-KILN_GF_ALWAYS_INLINE constexpr bool use_asymmetric() noexcept { return true; }
+std::atomic<uint8_t> g_asymmetric_state{0};  // 0: uninit, 1: symmetric (Wine/Proton or forced), 2: asymmetric
+KILN_GF_NOINLINE void ensure_asymmetric_init() noexcept {
+    if (g_asymmetric_state.load(std::memory_order_acquire) != 0) return;
+    // ntdll!wine_get_version: Wine/Proton (as clr.cpp, boot.cpp and hooks_gate.cpp detect it). Idempotent: racing
+    // initializers compute the same answer; a forced symmetric mode (1) is never overwritten.
+    HINSTANCE__* const nt = GetModuleHandleW(L"ntdll.dll");
+    const bool wine = nt != nullptr && GetProcAddress(nt, "wine_get_version") != nullptr;
+    uint8_t expected = 0;
+    g_asymmetric_state.compare_exchange_strong(expected, wine ? uint8_t{1} : uint8_t{2}, std::memory_order_acq_rel);
+}
+KILN_GF_ALWAYS_INLINE bool use_asymmetric() noexcept {
+    return g_asymmetric_state.load(std::memory_order_relaxed) == 2u;
+}
 inline void asymmetric_barrier() noexcept { FlushProcessWriteBuffers(); }
-#elif defined(__linux__) && !defined(__SANITIZE_THREAD__)
+inline void force_symmetric() noexcept { g_asymmetric_state.store(1u, std::memory_order_seq_cst); }
+#elif defined(__linux__) && !defined(KILN_GF_TSAN)
 std::atomic<uint8_t> g_asymmetric_state{0};  // 0: uninit, 1: disabled, 2: enabled
 KILN_GF_NOINLINE void ensure_asymmetric_init() noexcept {
     if (g_asymmetric_state.load(std::memory_order_acquire) != 0) return;
@@ -450,7 +482,8 @@ KILN_GF_NOINLINE void ensure_asymmetric_init() noexcept {
         if (cmds >= 0 && (cmds & MEMBARRIER_CMD_PRIVATE_EXPEDITED) != 0) {
             ok = (syscall(SYS_membarrier, MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED, 0) == 0);
         }
-        g_asymmetric_state.store(ok ? 2u : 1u, std::memory_order_release);
+        uint8_t expected = 0;  // a forced symmetric mode (1) is never overwritten
+        g_asymmetric_state.compare_exchange_strong(expected, ok ? uint8_t{2} : uint8_t{1}, std::memory_order_acq_rel);
     });
 }
 KILN_GF_ALWAYS_INLINE bool use_asymmetric() noexcept {
@@ -464,10 +497,12 @@ inline void asymmetric_barrier() noexcept {
         std::atomic_thread_fence(std::memory_order_seq_cst);
     }
 }
+inline void force_symmetric() noexcept { g_asymmetric_state.store(1u, std::memory_order_seq_cst); }
 #else
 inline constexpr void ensure_asymmetric_init() noexcept {}
 KILN_GF_ALWAYS_INLINE constexpr bool use_asymmetric() noexcept { return false; }
 inline void asymmetric_barrier() noexcept { std::atomic_thread_fence(std::memory_order_seq_cst); }
+inline void force_symmetric() noexcept {}
 #endif
 
 struct alignas(64) Slot {
@@ -634,7 +669,11 @@ public:
             }
         }
     }
+    // An exception (C++ or, under /EHa, structured) may be unwinding through the guard: ~ReadGuard must not reclaim
+    // (destroy_user would run inside the unwind). std::uncaught_exceptions() only counts C++ throws reliably, so the
+    // dispatchers mark the stretch that runs foreign code (the original) and clear it once that code has returned.
     void mark_unwinding() noexcept { unwinding_ = true; }
+    void clear_unwinding() noexcept { unwinding_ = false; }
     bool active() const noexcept { return s_ != nullptr; }
     ReadGuard(const ReadGuard&) = delete;
     ReadGuard& operator=(const ReadGuard&) = delete;
@@ -1141,7 +1180,7 @@ struct GameFunctionsCore::Impl {
             std::shared_ptr<const EntryPlan> pinned;
             const EntryPlan* plan = nullptr;
             if (guard.active()) {
-                plan = hf.plan_raw.load(std::memory_order_acquire);
+                plan = hf.plan_raw.load(ebr::kGuardedLoad);
             } else {
                 std::lock_guard l(mu);
                 pinned = cf.plan;
@@ -1576,8 +1615,8 @@ struct GameFunctionsCore::Impl {
         if (!guard.active()) [[unlikely]] {
             return dispatch_entry_live_no_ebr(func_idx, hf, guard, frame, caller);
         }
-        const EntryPlan* plan = hf.plan_raw.load(std::memory_order_acquire);
-        const FakeRecord* fake = hf.fake_raw.load(std::memory_order_acquire);
+        const EntryPlan* plan = hf.plan_raw.load(ebr::kGuardedLoad);
+        const FakeRecord* fake = hf.fake_raw.load(ebr::kGuardedLoad);
 
         if (fake == nullptr) [[likely]] {
             if (plan->kind == PlanKind::Empty) return KILN_TYPED_CONTINUE;
@@ -1630,8 +1669,8 @@ struct GameFunctionsCore::Impl {
         const EntryPlan* plan = nullptr;
         const FakeRecord* fake = pinned_fake_ptr;
         if (guard.active()) [[likely]] {
-            plan = hf.plan_raw.load(std::memory_order_acquire);
-            if (!fake) fake = hf.fake_raw.load(std::memory_order_acquire);
+            plan = hf.plan_raw.load(ebr::kGuardedLoad);
+            if (!fake) fake = hf.fake_raw.load(ebr::kGuardedLoad);
         } else {
             std::lock_guard l(mu);
             pinned_plan = cold_funcs[func_idx].plan;
@@ -1708,7 +1747,10 @@ struct GameFunctionsCore::Impl {
                                         int32_t below_priority) {
         // Specialized ObserveOnly fast path: no BEFORE, no AfterGuard, no AFTER, no OVERRIDE.
         if (plan->kind == PlanKind::ObserveOnly) {
+            // No AfterGuard marks an unwind out of the original here: mark it around the call (cleared on return).
+            guard.mark_unwinding();
             const KilnResult orig_rc = run_original(func_idx, fake, frame, orig_mode, direct_target, hf.stack_args);
+            guard.clear_unwinding();
             KilnGameFuncCall call{};
             call.size = sizeof(call);
             call.flags = 0;
@@ -1721,7 +1763,10 @@ struct GameFunctionsCore::Impl {
 
         // Specialized Empty fast path (e.g. active fake with 0 subs or invoke_hook_for_test with 0 subs).
         if (plan->kind == PlanKind::Empty) {
-            return run_original(func_idx, fake, frame, orig_mode, direct_target, hf.stack_args);
+            guard.mark_unwinding();  // as ObserveOnly: an unwind out of the original must not reclaim in ~ReadGuard
+            const KilnResult orig_rc = run_original(func_idx, fake, frame, orig_mode, direct_target, hf.stack_args);
+            guard.clear_unwinding();
+            return orig_rc;
         }
 
         KilnGameFuncCall call{};
@@ -2150,7 +2195,7 @@ struct GameFunctionsCore::Impl {
             dispatch_tap_hot_no_ebr(ht, flat_tap_idx, regs, caller);
             return;
         }
-        const TapPlan* plan = ht.plan_raw.load(std::memory_order_acquire);
+        const TapPlan* plan = ht.plan_raw.load(ebr::kGuardedLoad);
         const uint32_t n = plan->count;
         const HotTapSub* subs = plan->subs.get();
         const TapSubMeta* meta = plan->meta.get();
@@ -2178,7 +2223,7 @@ struct GameFunctionsCore::Impl {
         std::shared_ptr<FakeRecord> pinned;
         const FakeRecord* fake = nullptr;
         if (guard.active()) {
-            fake = hf.fake_raw.load(std::memory_order_acquire);
+            fake = hf.fake_raw.load(ebr::kGuardedLoad);
         } else {
             std::lock_guard l(mu);
             pinned = cold_funcs[func_idx].fake;
@@ -2198,7 +2243,7 @@ struct GameFunctionsCore::Impl {
         std::shared_ptr<const EntryPlan> pinned;
         const EntryPlan* plan = nullptr;
         if (guard.active()) [[likely]] {
-            plan = hf.plan_raw.load(std::memory_order_acquire);
+            plan = hf.plan_raw.load(ebr::kGuardedLoad);
         } else {
             std::lock_guard l(mu);
             pinned = cold_funcs[func_idx].plan;
@@ -2506,11 +2551,23 @@ uint32_t GameFunctionsCore::tap_state(uint32_t stable_id, uint32_t tap_index) co
     }
 }
 
+bool GameFunctionsCore::ebr_asymmetric() noexcept {
+    ebr::ensure_asymmetric_init();
+    return ebr::use_asymmetric();
+}
+
+void GameFunctionsCore::ebr_force_symmetric_for_test() noexcept {
+    ebr::ensure_asymmetric_init();
+    ebr::force_symmetric();
+}
+
+// The address whenever state() reports RESOLVED or HOOKED (what is_resolved() + address_of() give), else 0.
 uintptr_t GameFunctionsCore::address(uint32_t stable_id) const noexcept {
     const uint32_t idx = impl_->find_func_idx(stable_id);
     if (idx == kNoIndex) return 0;
     const auto& hf = impl_->hot_funcs[idx];
     if (!hf.side_ok) return 0;
+    if (hf.hook_handle.load(std::memory_order_acquire) != 0) return hf.address_fast.load(std::memory_order_acquire);
     try {
         if (!impl_->func_capability_enabled(idx)) return 0;
     } catch (...) {
@@ -2527,6 +2584,7 @@ uintptr_t GameFunctionsCore::tap_address(uint32_t stable_id, uint32_t tap_index)
     const uint32_t flat = cf.tap_offset + tap_index;
     const auto& ht = impl_->hot_taps[flat];
     if (!ht.side_ok) return 0;
+    if (ht.hook_handle.load(std::memory_order_acquire) != 0) return ht.address_fast.load(std::memory_order_acquire);
     try {
         if (!impl_->tap_capability_enabled(flat)) return 0;
     } catch (...) {
@@ -2917,7 +2975,8 @@ KilnResult GameFunctionsCore::call(KilnOwner owner, uint32_t stable_id, KilnCall
     if (!impl_->func_capability_enabled(func_idx)) return KILN_ERR_UNAVAILABLE;
     uintptr_t target = hf.address_fast.load(std::memory_order_acquire);
     if (target == 0) [[unlikely]] {
-        target = impl_->ensure_func_resolved(func_idx);
+        // First call after a (re)resolution: resolve_symbol may allocate or throw; that is "unavailable", never a throw.
+        target = impl_->ensure_func_resolved_noexcept(func_idx);
         if (target == 0) return KILN_ERR_UNAVAILABLE;
     }
     if (hf.stack_args > 0 && !frame->stack) return KILN_ERR_INVALID_ARGUMENT;
@@ -2955,7 +3014,7 @@ KilnResult GameFunctionsCore::call_ex(KilnOwner owner, uint32_t stable_id, KilnC
     auto resolve_continuation_or_target = [&](KilnHandle* cont_link) -> uintptr_t {
         if (!impl_->func_capability_enabled(func_idx)) return 0;
         uintptr_t target = hf.address_fast.load(std::memory_order_acquire);
-        if (target == 0) target = impl_->ensure_func_resolved(func_idx);
+        if (target == 0) target = impl_->ensure_func_resolved_noexcept(func_idx);
         if (target == 0 || !impl_->env.call_with_frame) return 0;
         const KilnHandle entry_hook = hf.hook_handle.load(std::memory_order_acquire);
         const uintptr_t cont = (entry_hook != 0 && impl_->env.entry_continuation)
@@ -2971,7 +3030,7 @@ KilnResult GameFunctionsCore::call_ex(KilnOwner owner, uint32_t stable_id, KilnC
             std::shared_ptr<FakeRecord> pinned;
             const FakeRecord* fake = nullptr;
             if (guard.active()) {
-                fake = hf.fake_raw.load(std::memory_order_acquire);
+                fake = hf.fake_raw.load(ebr::kGuardedLoad);
             } else {
                 std::lock_guard l(impl_->mu);
                 pinned = impl_->cold_funcs[func_idx].fake;
@@ -3001,7 +3060,7 @@ KilnResult GameFunctionsCore::call_ex(KilnOwner owner, uint32_t stable_id, KilnC
     const FakeRecord* fake = nullptr;
     if (hf.fake_raw.load(std::memory_order_acquire) != nullptr) [[unlikely]] {
         if (fake_guard.active()) {
-            fake = hf.fake_raw.load(std::memory_order_acquire);
+            fake = hf.fake_raw.load(ebr::kGuardedLoad);
         } else {
             std::lock_guard l(impl_->mu);
             pinned_fake_sp = impl_->cold_funcs[func_idx].fake;
@@ -3066,7 +3125,15 @@ KilnResult GameFunctionsCore::prepare_call(KilnOwner owner, uint32_t stable_id, 
     const KilnHandle entry_hook = hf.hook_handle.load(std::memory_order_acquire);
     if (entry_hook != 0 && impl_->env.entry_continuation) {
         const uintptr_t cont = impl_->env.entry_continuation(impl_->env.ctx, entry_hook);
-        if (cont != 0) call_addr = cont;
+        if (cont != 0) {
+            // call_ex runs the continuation with caller 0 set for the links behind it (CallerScope); a direct call of
+            // it cannot, so with links downstream (they would read this thread's stale caller) use the slow path.
+            if (impl_->env.exchange_caller && impl_->env.continuation_has_links &&
+                impl_->env.continuation_has_links(impl_->env.ctx, entry_hook)) [[unlikely]] {
+                return KILN_GF_ERR_USE_SLOW_CALL;
+            }
+            call_addr = cont;
+        }
     }
     impl_->count_call(func_idx);
     *out_target = call_addr;
