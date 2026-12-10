@@ -23809,8 +23809,28 @@
           "stackArgs": 0,
           "tapMasks": []
         },
-        "items.cmdDestroyEntity": {
+        "ui.entityCheckGuidToSeq": {
           "id": 567,
+          "since": "0.1.8",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "ui/EntityCheckGuidToSeq",
+          "modes": [
+            "call"
+          ],
+          "taps": [],
+          "thread": "any",
+          "params": [
+            "guid:constOpaquePtr@rcx"
+          ],
+          "returns": "u32",
+          "returnSize": 0,
+          "stackArgs": 0,
+          "tapMasks": []
+        },
+        "items.cmdDestroyEntity": {
+          "id": 568,
           "since": "0.1.8",
           "kind": "function",
           "side": "server",
@@ -23832,7 +23852,7 @@
           "tapMasks": []
         },
         "npcai.factionHostileValue": {
-          "id": 568,
+          "id": 569,
           "since": "0.1.8",
           "kind": "function",
           "side": "both",
@@ -23857,7 +23877,7 @@
           "tapMasks": []
         },
         "npcai.factionFriendValue": {
-          "id": 569,
+          "id": 570,
           "since": "0.1.8",
           "kind": "function",
           "side": "both",
@@ -23882,7 +23902,7 @@
           "tapMasks": []
         },
         "players.attrRecompute": {
-          "id": 570,
+          "id": 571,
           "since": "0.1.8",
           "kind": "function",
           "side": "both",
@@ -23903,7 +23923,7 @@
           "tapMasks": []
         },
         "players.skillUiRebuild": {
-          "id": 571,
+          "id": 572,
           "since": "0.1.8",
           "kind": "function",
           "side": "both",
@@ -23925,7 +23945,7 @@
           "tapMasks": []
         },
         "players.skillTreeConnected": {
-          "id": 572,
+          "id": 573,
           "since": "0.1.8",
           "kind": "function",
           "side": "both",
@@ -23946,7 +23966,7 @@
           "tapMasks": []
         },
         "tools.rootIdentity": {
-          "id": 573,
+          "id": 574,
           "since": "0.1.8",
           "kind": "function",
           "side": "client",

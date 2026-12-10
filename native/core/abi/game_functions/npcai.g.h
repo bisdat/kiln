@@ -498,7 +498,7 @@ inline CallResult<bool> invoke_for_test(void* factionA, void* factionB, void* op
 namespace npcai::factionHostileValue {
 
 inline constexpr const char* kId = "npcai.factionHostileValue";
-inline constexpr uint32_t kStableId = 0x00360238u;
+inline constexpr uint32_t kStableId = 0x00360239u;
 inline constexpr const char* kSymbol = "npcai/FactionHostileValue";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_BOTH;
 inline constexpr uint32_t kThread = KILN_GF_THREAD_ANY;
@@ -661,7 +661,7 @@ inline CallResult<bool> invoke_for_test(uint8_t factionA, uint8_t factionB, uint
 namespace npcai::factionFriendValue {
 
 inline constexpr const char* kId = "npcai.factionFriendValue";
-inline constexpr uint32_t kStableId = 0x00360239u;
+inline constexpr uint32_t kStableId = 0x0036023au;
 inline constexpr const char* kSymbol = "npcai/FactionFriendValue";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_BOTH;
 inline constexpr uint32_t kThread = KILN_GF_THREAD_ANY;

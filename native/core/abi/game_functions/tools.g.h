@@ -1734,7 +1734,7 @@ struct tap_queryFrame {
 namespace tools::rootIdentity {
 
 inline constexpr const char* kId = "tools.rootIdentity";
-inline constexpr uint32_t kStableId = 0x0036023du;
+inline constexpr uint32_t kStableId = 0x0036023eu;
 inline constexpr const char* kSymbol = "tools/RootIdentity";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
 inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;

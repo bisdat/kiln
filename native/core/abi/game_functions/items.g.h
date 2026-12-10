@@ -3912,7 +3912,7 @@ inline CallResult<void*> invoke_for_test(void* queue, void* outId, uint32_t meta
 namespace items::cmdDestroyEntity {
 
 inline constexpr const char* kId = "items.cmdDestroyEntity";
-inline constexpr uint32_t kStableId = 0x00360237u;
+inline constexpr uint32_t kStableId = 0x00360238u;
 inline constexpr const char* kSymbol = "items/CmdDestroyEntity";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_SERVER;
 inline constexpr uint32_t kThread = KILN_GF_THREAD_JOB_WORKER;

@@ -90,7 +90,8 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `ui.entityCheckToggleLock` | Entity Check Toggle Lock | both | any | internal | call | `ui.entity_check` | `ui/EntityCheckToggleLock` | - |
 | `ui.entityCheckDaytimeLock` | Entity Check Daytime Lock | both | any | internal | call | `ui.entity_check` | `ui/EntityCheckDaytimeLock` | - |
 | `ui.entityCheckPermissions` | Entity Check Permissions | both | any | internal | call | `ui.entity_check` | `ui/EntityCheckPermissions` | - |
-| `items.guidToItemId` | Entity Check GUID To Sequence | both | any | service | call | `-` | `items/GuidToItemId` | - |
+| `items.guidToItemId` | GUID To Sequence Id | both | any | service | call | `-` | `items/GuidToItemId` | - |
+| `ui.entityCheckGuidToSeq` | Entity Check GUID To Sequence | both | any | internal | call | `ui.entity_check` | `ui/EntityCheckGuidToSeq` | - |
 | `ui.entityCheckSequence` | Entity Check Sequence Lookup | both | any | internal | call | `ui.entity_check` | `ui/EntityCheckSequence` | - |
 | `ui.mapCanvasDraw` | Map Canvas Draw | client | clientMain | service | before, after | `-` | `ui/MapCanvasDraw` | - |
 | `ui.entityScreenToggle` | Entity Screen Toggle | client | clientMain | internal | call | `-` | `ui/EntityScreenToggle` | - |
@@ -1390,6 +1391,16 @@ Converts a 16-byte interaction sequence GUID to its numeric sequence id.
 - Stable id: `0x0036004b`
 - Symbol: `items/GuidToItemId` (both, any, win64)
 - Stability: service; capability: `-`
+- Parameters: guid: constOpaquePtr (rcx)
+- Returns: `u32`
+
+### `ui.entityCheckGuidToSeq`
+
+Converts a 16-byte interaction sequence GUID to its numeric sequence id: the entity check's own, whole-body verified copy of items.guidToItemId's function.
+
+- Stable id: `0x00360237`
+- Symbol: `ui/EntityCheckGuidToSeq` (both, any, win64)
+- Stability: internal; capability: `ui.entity_check`
 - Parameters: guid: constOpaquePtr (rcx)
 - Returns: `u32`
 
@@ -2826,7 +2837,7 @@ Queues an entity creation command with initial component specs (native/services/
 
 Queues a destroy command for one entity in a program's command buffer; visuals removes the held visual entities it spawned for non-player characters.
 
-- Stable id: `0x00360237`
+- Stable id: `0x00360238`
 - Symbol: `items/CmdDestroyEntity` (server, jobWorker, win64)
 - Stability: internal; capability: `visuals.equipment`
 - Parameters: queue: opaquePtr (rcx), sourceEntity: entityId (edx), targetEntity: entityId (r8d)
@@ -4314,7 +4325,7 @@ Game function npcai/FactionFriendOpt.
 
 Pure faction-table predicate by faction value (true when factionA treats factionB as hostile). kiln.npcai's own entry, not gated by combat.pvp: the same function as combat.isEnemyFaction.
 
-- Stable id: `0x00360238`
+- Stable id: `0x00360239`
 - Symbol: `npcai/FactionHostileValue` (both, any, win64)
 - Stability: service; capability: `-`
 - Parameters: factionA: u8 (cl), factionB: u8 (dl)
@@ -4324,7 +4335,7 @@ Pure faction-table predicate by faction value (true when factionA treats faction
 
 Pure faction-table predicate by faction value (true when factionA treats factionB as friendly). kiln.npcai's own entry, not gated by combat.pvp: the same function as combat.isFriendFaction.
 
-- Stable id: `0x00360239`
+- Stable id: `0x0036023a`
 - Symbol: `npcai/FactionFriendValue` (both, any, win64)
 - Stability: service; capability: `-`
 - Parameters: factionA: u8 (cl), factionB: u8 (dl)
@@ -6848,7 +6859,7 @@ ChestRightPane UI builder for the right-hand storage chest pane (no parent funct
 
 Re-runs u32 attribute formulas and clamps on a component (Level), for kiln.progression and the flame (quests.flame). The same game function as items.attrChangedU32, under players' own symbol. No capability: two services share it (progression gates on players.progression, the flame on quests.flame and players.progression, each at install), so a hold on one service's capability never turns the other off, as on the base.
 
-- Stable id: `0x0036023a`
+- Stable id: `0x0036023b`
 - Symbol: `players/AttrRecompute` (both, any, win64)
 - Stability: service; capability: `-`
 - Parameters: component: opaquePtr (rcx), registry: opaquePtr (rdx)
@@ -6858,7 +6869,7 @@ Re-runs u32 attribute formulas and clamps on a component (Level), for kiln.progr
 
 Rebuilds a skill-tree UI state from the unlocked nodes, for kiln.progression's skill path. The same game function as skills.uiRebuild, under players' own symbol and feature: holding or losing skills.functions leaves the skill path on, as on the base.
 
-- Stable id: `0x0036023b`
+- Stable id: `0x0036023c`
 - Symbol: `players/SkillUiRebuild` (both, any, win64)
 - Stability: service; capability: `players.skills`
 - Parameters: ui: opaquePtr (rcx), unlocked: opaquePtr (rdx), tree: opaquePtr (r8)
@@ -6868,7 +6879,7 @@ Rebuilds a skill-tree UI state from the unlocked nodes, for kiln.progression's s
 
 Checks that a skill-tree UI state's unlocked nodes are connected, for kiln.progression's skill path. The same game function as skills.treeConnected, under players' own symbol and feature: holding or losing skills.functions leaves the skill path on, as on the base.
 
-- Stable id: `0x0036023c`
+- Stable id: `0x0036023d`
 - Symbol: `players/SkillTreeConnected` (both, any, win64)
 - Stability: service; capability: `players.skills`
 - Parameters: ui: opaquePtr (rcx), tree: opaquePtr (rdx)
@@ -6878,7 +6889,7 @@ Checks that a skill-tree UI state's unlocked nodes are connected, for kiln.progr
 
 Resolves the display identity of an item in client UI, for kiln.tools' family roots (native/services/tools/hooks/presentation.cpp). The same game function as content.itemShown, under tools' own symbol and feature: holding or losing content.shown_self leaves tools' identity on, as on the base.
 
-- Stable id: `0x0036023d`
+- Stable id: `0x0036023e`
 - Symbol: `tools/RootIdentity` (client, clientMain, win64)
 - Stability: service; capability: `tools.identity`
 - Parameters: out: sretPtr (rcx), item: constOpaquePtr (rdx)

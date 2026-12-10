@@ -2574,7 +2574,7 @@
     },
     {
       "id": "items.guidToItemId",
-      "displayName": "Entity Check GUID To Sequence",
+      "displayName": "GUID To Sequence Id",
       "side": "both",
       "thread": "any",
       "symbol": "items/GuidToItemId",
@@ -2584,6 +2584,28 @@
         "call"
       ],
       "doc": "Converts a 16-byte interaction sequence GUID to its numeric sequence id.",
+      "params": [
+        {
+          "name": "guid",
+          "type": "constOpaquePtr",
+          "reg": "rcx"
+        }
+      ],
+      "returns": "u32"
+    },
+    {
+      "id": "ui.entityCheckGuidToSeq",
+      "displayName": "Entity Check GUID To Sequence",
+      "side": "both",
+      "thread": "any",
+      "symbol": "ui/EntityCheckGuidToSeq",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [
+        "call"
+      ],
+      "capability": "ui.entity_check",
+      "doc": "Converts a 16-byte interaction sequence GUID to its numeric sequence id: the entity check's own, whole-body verified copy of items.guidToItemId's function.",
       "params": [
         {
           "name": "guid",
