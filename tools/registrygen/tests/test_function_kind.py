@@ -1020,6 +1020,47 @@ class FunctionKindTests(unittest.TestCase):
         finally:
             t.close()
 
+    def test_docs_page_prose_names_no_game_internals(self):
+        # docs/kiln/modding/registries/*.md is published (tools/docs-site/docfx.json): an entry's doc prose gets the C#
+        # summary's scrub (no source paths, hex addresses or offsets, keen:: names); the page keeps the entry's own
+        # symbol, which its tables name anyway, and the C# summary drops it
+        s = copy.deepcopy(SAMPLE)
+        s["entries"].append({
+            "id": "combat.calcHit",
+            "displayName": "Calculate Hit",
+            "side": "server",
+            "thread": "serverTick",
+            "symbol": "server/OnlyFunc",
+            "callingConvention": "win64",
+            "stability": "advanced",
+            "modes": ["call", "override"],
+            "doc": "Computes hit result via server/OnlyFunc at 0x14001234 into a keen::HitResult at +0x30 "
+                   "(native/services/combat/hit.cpp), clearing its 0x30-byte scratch at state + 0x90b80.",
+            "params": [],
+            "returns": "void",
+        })
+        t = make_tree(s)
+        try:
+            lock = rg.update_lock(t.root)
+            out = rg.render(rg.load(t.root), lock)
+            doc_md = out[f"{rg.DOCS}/gameFunctions.md"]
+            section = doc_md[doc_md.index("### `combat.calcHit`"):]
+            prose = section.splitlines()[2]
+            self.assertEqual("Computes hit result via server/OnlyFunc into a hit result, clearing its 48-byte scratch at "
+                             "state.", prose)
+            for line in doc_md.splitlines():
+                if line.startswith(("|", "- ", "#", "<!--")) or not line.strip():
+                    continue
+                for word in ("native/services/", "0x14001234", "+0x", "keen::"):
+                    self.assertNotIn(word, line)
+            self.assertIn("| `server/OnlyFunc` |", doc_md)
+            self.assertIn("- Symbol: `server/OnlyFunc`", section)
+            cs = out[f"{rg.HOOKS_CS_DIR}/GameFunctions.gen.cs"]
+            self.assertIn("/// <summary>Calculate Hit (combat.calcHit). Computes hit result into a hit result, clearing its "
+                          "48-byte scratch at state. Side: server;", cs)
+        finally:
+            t.close()
+
     def test_shipped_game_functions_schema(self):
         m = rg.load(REPO)
         self.assertEqual([e for e in m.errors if e.startswith("gameFunctions")], [])

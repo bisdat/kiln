@@ -581,7 +581,7 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 
 ### `ui.gameUiFrame`
 
-Client per-frame game UI update pass (native/services/ui/game.cpp). Runs on the client main UI thread once per frame.
+Client per-frame game UI update pass. Runs on the client main UI thread once per frame.
 
 - Stable id: `0x00360001`
 - Symbol: `ui/GameUiFrame` (client, clientMain, win64)
@@ -596,7 +596,7 @@ Client per-frame game UI update pass (native/services/ui/game.cpp). Runs on the 
 
 ### `ui.recordFrame`
 
-Client render-frame recording entry (native/services/ui/character_preview.cpp). Mid-hooked via taps at entry and +0x5ef so stack arguments are never disturbed.
+Client render-frame recording entry. Mid-hooked via taps at entry so stack arguments are never disturbed.
 
 - Stable id: `0x00360002`
 - Symbol: `preview/RecordFrame` (client, render, win64)
@@ -611,7 +611,7 @@ Client render-frame recording entry (native/services/ui/character_preview.cpp). 
 
 ### `ui.dispatchCommand`
 
-Dispatches a client UI inventory or equipment command packet to the game client (native/services/items/client_items.cpp).
+Dispatches a client UI inventory or equipment command packet to the game client.
 
 - Stable id: `0x00360003`
 - Symbol: `clientitems/UiDispatch` (client, clientMain, win64)
@@ -621,7 +621,7 @@ Dispatches a client UI inventory or equipment command packet to the game client 
 
 ### `ui.commandLoop`
 
-Per-frame client UI command pump entered on the main thread (native/services/items/client_items.cpp).
+Per-frame client UI command pump entered on the main thread.
 
 - Stable id: `0x00360004`
 - Symbol: `clientitems/UiCommandLoop` (client, clientMain, win64)
@@ -631,7 +631,7 @@ Per-frame client UI command pump entered on the main thread (native/services/ite
 
 ### `items.equipItem`
 
-Equips an item from an inventory slot into a keen::EquipmentSlot inside an inventory transaction (native/services/items/engine.h).
+Equips an item from an inventory slot into an equipment slot inside an inventory transaction.
 
 - Stable id: `0x00360005`
 - Symbol: `items/EquipItem` (both, jobWorker, win64)
@@ -641,7 +641,7 @@ Equips an item from an inventory slot into a keen::EquipmentSlot inside an inven
 
 ### `combat.applyDamage`
 
-Scope anchor for the game's damage computation (native/services/combat/damage.cpp). Observed through six checked read-only mid-function taps.
+Scope anchor for the game's damage computation. Observed through six checked read-only mid-function taps.
 
 - Stable id: `0x00360006`
 - Symbol: `combat/ApplyDamage` (both, jobWorker, win64)
@@ -660,7 +660,7 @@ Scope anchor for the game's damage computation (native/services/combat/damage.cp
 
 ### `world.getComponent`
 
-Reads an ECS component slice (ptr + size via sret in RCX) for an entity by component type hash.
+Reads an ECS component slice for an entity by component type hash.
 
 - Stable id: `0x00360007`
 - Symbol: `GetComponent` (both, any, win64)
@@ -1652,7 +1652,7 @@ Constructs an InventoryTx buffer (E.tx_size bytes, 16-aligned) for inventory ope
 
 ### `items.inventoryTxInit`
 
-Copies the 0xF0-byte transaction setup block (accessors, registries, operator, flags) into tx.
+Copies the 240-byte transaction setup block (accessors, registries, operator, flags) into tx.
 
 - Stable id: `0x00360066`
 - Symbol: `items/InventoryTxInit` (both, jobWorker, win64)
@@ -1662,7 +1662,7 @@ Copies the 0xF0-byte transaction setup block (accessors, registries, operator, f
 
 ### `items.inventoryAddItems`
 
-Stages adding items into an inventory inside a transaction (returns Result12* via sret rcx).
+Stages adding items into an inventory inside a transaction.
 
 - Stable id: `0x00360067`
 - Symbol: `items/InventoryAddItems` (both, jobWorker, win64)
@@ -1672,7 +1672,7 @@ Stages adding items into an inventory inside a transaction (returns Result12* vi
 
 ### `items.inventoryRemoveItems`
 
-Stages removing items from an inventory inside a transaction (returns Result12* via sret rcx).
+Stages removing items from an inventory inside a transaction.
 
 - Stable id: `0x00360068`
 - Symbol: `items/InventoryRemoveItems` (both, jobWorker, win64)
@@ -1722,7 +1722,7 @@ Fetches an inventory page view inside InventoryRemoveItems.
 
 ### `world.readOther`
 
-Reads another entity's component slice (PtrSize* via sret rcx) using a program accessor.
+Reads another entity's component slice using a program accessor.
 
 - Stable id: `0x0036006d`
 - Symbol: `world/ReadOther` (both, jobWorker, win64)
@@ -1732,7 +1732,7 @@ Reads another entity's component slice (PtrSize* via sret rcx) using a program a
 
 ### `items.writeOther`
 
-Returns a writable component slice (PtrSize* via sret rcx) and marks it dirty in the job tracker.
+Returns a writable component slice and marks it dirty in the job tracker.
 
 - Stable id: `0x0036006e`
 - Symbol: `items/WriteOther` (both, jobWorker, win64)
@@ -1772,7 +1772,7 @@ Returns the write tracking flag byte for a ProgramContext.
 
 ### `content.itemRegistryFind`
 
-Looks up a keen::ItemInfo* by item id in ItemRegistry.
+Looks up an item info* by item id in ItemRegistry.
 
 - Stable id: `0x00360072`
 - Symbol: `content/ItemRegistryFind` (both, any, win64)
@@ -1822,7 +1822,7 @@ Populates a program's component/singleton iterator buffer from ProgramContext.
 
 ### `items.attrFind`
 
-Looks up an attribute descriptor by attribute id in AttributeRegistry (returns AttrRef* via sret rcx).
+Looks up an attribute descriptor by attribute id in AttributeRegistry.
 
 - Stable id: `0x00360077`
 - Symbol: `items/AttrFind` (both, any, win64)
@@ -1892,7 +1892,7 @@ Moves all movable stacks from `from` to `to` inside an inventory transaction.
 
 ### `items.unequipItem`
 
-Unequips an item from a keen::EquipmentSlot into an inventory slot inside an inventory transaction.
+Unequips an item from an equipment slot into an inventory slot inside an inventory transaction.
 
 - Stable id: `0x0036007e`
 - Symbol: `items/UnequipItem` (both, jobWorker, win64)
@@ -1992,7 +1992,7 @@ Reads the world's enableDurability setting from BalancingRegistry.
 
 ### `items.recordFromStack`
 
-Converts a live ItemStack and its PIDE components into a 56-byte save record (Result8* via sret rcx).
+Converts a live ItemStack and its PIDE components into a 56-byte save record.
 
 - Stable id: `0x00360088`
 - Symbol: `items/RecordFromStack` (both, serverTick, win64)
@@ -2042,7 +2042,7 @@ World wrapper around spawn/CreateEntity (adds world.storage internally; passing 
 
 ### `characters.capture`
 
-Captures a live player character into its save structure (Result8* via sret rcx).
+Captures a live player character into its save structure.
 
 - Stable id: `0x0036008d`
 - Symbol: `characters/Capture` (both, serverTick, win64)
@@ -2052,7 +2052,7 @@ Captures a live player character into its save structure (Result8* via sret rcx)
 
 ### `characters.read`
 
-Reads a joining character's save payload (Result8* via sret rcx).
+Reads a joining character's save payload.
 
 - Stable id: `0x0036008e`
 - Symbol: `characters/Read` (both, serverTick, win64)
@@ -2062,7 +2062,7 @@ Reads a joining character's save payload (Result8* via sret rcx).
 
 ### `characters.joinApply`
 
-Applies a joining player's character blob to a player slot (Result8* via sret rcx).
+Applies a joining player's character blob to a player slot.
 
 - Stable id: `0x0036008f`
 - Symbol: `characters/JoinApply` (both, serverTick, win64)
@@ -2082,7 +2082,7 @@ Finalizes a save batch after all character captures complete.
 
 ### `stations.baseAtPosition`
 
-Finds which player base contains a world position (BaseHit* via sret rcx).
+Finds which player base contains a world position.
 
 - Stable id: `0x00360091`
 - Symbol: `stations/BaseAtPosition` (both, any, win64)
@@ -2162,7 +2162,7 @@ Rebuilds every base's per-frame crafting stock container lists.
 
 ### `stations.addToBaseStock`
 
-Adds a container record to a base's crafting stock list (returns AddOut* via sret rcx).
+Adds a container record to a base's crafting stock list.
 
 - Stable id: `0x00360099`
 - Symbol: `stations/AddToBaseStock` (both, any, win64)
@@ -2290,7 +2290,7 @@ Moves a gem from a weapon's WeaponGemSlot into an owner's inventory inside a tra
 
 ### `gems.payMaterial`
 
-Removes a single material item without a preferred slot inside a transaction (returns PayOut* via sret rcx).
+Removes a single material item without a preferred slot inside a transaction.
 
 - Stable id: `0x003600a5`
 - Symbol: `gems/PayMaterial` (both, any, win64)
@@ -2345,7 +2345,7 @@ Draws the dye palette selection grid in the client tinting screen.
 
 ### `dyes.clientPaletteBuild`
 
-Rebuilds the client dye screen's palette row array at state + 0x90b80.
+Rebuilds the client dye screen's palette row array at state.
 
 - Stable id: `0x003600aa`
 - Symbol: `dyes/client.PaletteBuild` (client, clientMain, win64)
@@ -2415,7 +2415,7 @@ Applies building material costs/refunds for placement/dismantling.
 
 ### `rules.recipePayAlt`
 
-Alternate recipe payment path used by client dry-run craft preview when tx flags bit 0x40 is set.
+Alternate recipe payment path used by client dry-run craft preview when tx flags bit is set.
 
 - Stable id: `0x003600b1`
 - Symbol: `rules/RecipePayAlt` (both, any, win64)
@@ -2485,7 +2485,7 @@ ECS program update impact_hit_conclusion draining pending hits each step. Entry-
 
 ### `combat.actorStateTest`
 
-Tests one keen::actor::StateFlag bit on an Actor component, applying the override on/off layer when active.
+Tests one state flag bit on an Actor component, applying the override on/off layer when active.
 
 - Stable id: `0x003600b8`
 - Symbol: `combat/ActorStateTest` (both, any, win64)
@@ -2659,7 +2659,7 @@ Per-entity collision sweep step of resolve_actor_collider (server world and clie
 
 ### `rules.quatRotate`
 
-Rotates a float3 vector by a unit quaternion and writes the result to resultOut (also listed in server.d/hooks.json with invoke=any).
+Rotates a float3 vector by a unit quaternion and writes the result to resultOut.
 
 - Stable id: `0x003600c9`
 - Symbol: `rules/QuatRotate` (both, any, win64)
@@ -2679,7 +2679,7 @@ Reads the current simulation step delta time (int64 nanoseconds) from an ECS Pro
 
 ### `decisions.pickupInRange`
 
-Walk-over pickup helper called by loot_pickup_in_range. Hooked at entry via checked MidHook2 (priority 100) because trailing stack argument layout varies across game builds (sigdb events/pickup.receiver_arg, events/pickup.feedback_arg).
+Walk-over pickup helper called by loot_pickup_in_range. Hooked at entry via checked MidHook2 (priority 100) because trailing stack argument layout varies across game builds.
 
 - Stable id: `0x003600cb`
 - Symbol: `events/PickupInRange` (both, jobWorker, win64)
@@ -2703,7 +2703,7 @@ Impact native executing terrain dig/rake/overgrowth/decay edits. Entry-hooked vi
 
 ### `core.simStep`
 
-Steps a game world (server, client, or prediction) for one simulation tick (native/core/src/tick.cpp; fallback storage capture in native/services/spawn/game.cpp).
+Steps a game world (server, client, or prediction) for one simulation tick.
 
 - Stable id: `0x003600cd`
 - Symbol: `SimStep` (both, any, win64)
@@ -2713,7 +2713,7 @@ Steps a game world (server, client, or prediction) for one simulation tick (nati
 
 ### `spawn.spawnWrapper`
 
-Creates an entity in the server world from a 16-byte template GUID and a SpawnSlice of initial component overrides (native/services/spawn/game.cpp, build/build.cpp).
+Creates an entity in the server world from a 16-byte template GUID and a SpawnSlice of initial component overrides.
 
 - Stable id: `0x003600ce`
 - Symbol: `SpawnWrapper` (both, any, win64)
@@ -2723,7 +2723,7 @@ Creates an entity in the server world from a 16-byte template GUID and a SpawnSl
 
 ### `world.observerList`
 
-Builds per-player streaming observer points once per world step (native/services/world/area.cpp). Hooked lazily to write kept-area hot points into server storage before the game reads them.
+Builds per-player streaming observer points once per world step. Hooked lazily to write kept-area hot points into server storage before the game reads them.
 
 - Stable id: `0x003600cf`
 - Symbol: `world/ObserverList` (both, any, win64)
@@ -2733,7 +2733,7 @@ Builds per-player streaming observer points once per world step (native/services
 
 ### `world.despawnGather`
 
-Gathers player positions for conditional creature despawn checks (native/services/world/area.cpp). Hooked lazily; filters caller against world/DespawnGatherReturn and appends kept-area positions to list after original runs.
+Gathers player positions for conditional creature despawn checks. Hooked lazily; filters caller against world/DespawnGatherReturn and appends kept-area positions to list after original runs.
 
 - Stable id: `0x003600d0`
 - Symbol: `world/DespawnGather` (both, jobWorker, win64)
@@ -2743,7 +2743,7 @@ Gathers player positions for conditional creature despawn checks (native/service
 
 ### `world.sceneCellUnload`
 
-Unloads a single far scene cell from world storage (native/services/world/area.cpp). Hooked lazily; cancels unload and returns 0 when the cell is covered by a kept-area lease.
+Unloads a single far scene cell from world storage. Hooked lazily; cancels unload and returns 0 when the cell is covered by a kept-area lease.
 
 - Stable id: `0x003600d1`
 - Symbol: `world/SceneCellUnload` (both, any, win64)
@@ -2753,7 +2753,7 @@ Unloads a single far scene cell from world storage (native/services/world/area.c
 
 ### `world.iterNext`
 
-Advances an ECS program slice iterator to the next entity (native/services/world/programs.cpp).
+Advances an ECS program slice iterator to the next entity.
 
 - Stable id: `0x003600d2`
 - Symbol: `world/IterNext` (both, jobWorker, win64)
@@ -2763,7 +2763,7 @@ Advances an ECS program slice iterator to the next entity (native/services/world
 
 ### `world.queuePush`
 
-Allocates a command-buffer record for a deferred entity mutation inside an ECS program update (native/services/world/programs.cpp).
+Allocates a command-buffer record for a deferred entity mutation inside an ECS program update.
 
 - Stable id: `0x003600d3`
 - Symbol: `world/QueuePush` (both, jobWorker, win64)
@@ -2773,7 +2773,7 @@ Allocates a command-buffer record for a deferred entity mutation inside an ECS p
 
 ### `world.markWritten`
 
-Marks a declared write-slot component dirty in the server world's change tracker for replication and persistence (native/services/world/programs.cpp).
+Marks a declared write-slot component dirty in the server world's change tracker for replication and persistence.
 
 - Stable id: `0x003600d4`
 - Symbol: `world/MarkWritten` (both, jobWorker, win64)
@@ -2783,7 +2783,7 @@ Marks a declared write-slot component dirty in the server world's change tracker
 
 ### `items.commandCreateEntity`
 
-Queues an entity creation command with initial component specs (native/services/spawn/game.cpp). Post-hook records entity ownership graph entries using thread-local hints and spec components.
+Queues an entity creation command with initial component specs. Post-hook records entity ownership graph entries using thread-local hints and spec components.
 
 - Stable id: `0x003600d5`
 - Symbol: `items/CommandCreateEntity` (both, jobWorker, win64)
@@ -2793,7 +2793,7 @@ Queues an entity creation command with initial component specs (native/services/
 
 ### `gameplay.emitEvent`
 
-Allocates a payload slot in a job's event buffer for an outgoing ECS event (native/services/world/programs.cpp, creatures/program.cpp).
+Allocates a payload slot in a job's event buffer for an outgoing ECS event.
 
 - Stable id: `0x003600d6`
 - Symbol: `gameplay/EmitEvent` (both, jobWorker, win64)
@@ -2803,7 +2803,7 @@ Allocates a payload slot in a job's event buffer for an outgoing ECS event (nati
 
 ### `gameplay.jobProgramId`
 
-Returns the u16 program ID of an ECS program job for event emission (native/services/world/programs.cpp, creatures/program.cpp).
+Returns the u16 program ID of an ECS program job for event emission.
 
 - Stable id: `0x003600d7`
 - Symbol: `gameplay/JobProgramId` (both, jobWorker, win64)
@@ -2813,7 +2813,7 @@ Returns the u16 program ID of an ECS program job for event emission (native/serv
 
 ### `gameplay.jobEventBuffer`
 
-Returns the outgoing event buffer pointer of an ECS program job (native/services/world/programs.cpp, creatures/program.cpp).
+Returns the outgoing event buffer pointer of an ECS program job.
 
 - Stable id: `0x003600d8`
 - Symbol: `gameplay/JobEventBuffer` (both, jobWorker, win64)
@@ -2823,7 +2823,7 @@ Returns the outgoing event buffer pointer of an ECS program job (native/services
 
 ### `types.programRunner`
 
-Executes one scheduled ECS program slice (native/services/world/wraps.cpp). Hooked lazily via detour_typed_checked at priority 1000 to record the engine slice pointer in TLS for WhenArchetype filters.
+Executes one scheduled ECS program slice. Hooked lazily via detour_typed_checked at priority 1000 to record the engine slice pointer in TLS for WhenArchetype filters.
 
 - Stable id: `0x003600d9`
 - Symbol: `types/ProgramRunner` (both, jobWorker, win64)
@@ -2833,7 +2833,7 @@ Executes one scheduled ECS program slice (native/services/world/wraps.cpp). Hook
 
 ### `abilities.spawnFromImpact`
 
-Impact VM helper that spawns an entity during ability/impact execution (native/services/spawn/game.cpp). Hooked to push a thread-local ownership hint before CommandCreateEntity runs.
+Impact VM helper that spawns an entity during ability/impact execution. Hooked to push a thread-local ownership hint before CommandCreateEntity runs.
 
 - Stable id: `0x003600da`
 - Symbol: `abilities/SpawnFromImpact` (both, jobWorker, win64)
@@ -2843,7 +2843,7 @@ Impact VM helper that spawns an entity during ability/impact execution (native/s
 
 ### `tools.terrainConfigLookup`
 
-Looks up a terrain material configuration record (material < 128) in TerraformingEfficiencyRegistry (native/services/build/block_runtime.cpp, block_engine_win.cpp).
+Looks up a terrain material configuration record (material < 128) in TerraformingEfficiencyRegistry.
 
 - Stable id: `0x003600db`
 - Symbol: `tools/TerrainConfigLookup` (both, any, win64)
@@ -2853,7 +2853,7 @@ Looks up a terrain material configuration record (material < 128) in Terraformin
 
 ### `creatures.handleCondition`
 
-Evaluates an enemy01 FSM transition condition (native/services/creatures/ai.cpp). Observed at entry via MidHook2 with sites-creatures.json contract.
+Evaluates an enemy01 FSM transition condition. Observed at entry via MidHook2 with sites-creatures.json contract.
 
 - Stable id: `0x003600dc`
 - Symbol: `creatures/HandleCondition` (both, jobWorker, win64)
@@ -2867,7 +2867,7 @@ Evaluates an enemy01 FSM transition condition (native/services/creatures/ai.cpp)
 
 ### `creatures.setState`
 
-Transitions an enemy01 creature to a new FSM state (native/services/creatures/ai.cpp). Observed at entry via MidHook2 with sites-creatures.json contract.
+Transitions an enemy01 creature to a new FSM state. Observed at entry via MidHook2 with sites-creatures.json contract.
 
 - Stable id: `0x003600dd`
 - Symbol: `creatures/SetState` (both, jobWorker, win64)
@@ -2881,7 +2881,7 @@ Transitions an enemy01 creature to a new FSM state (native/services/creatures/ai
 
 ### `creatures.behaviorUpdate`
 
-Per-entity enemy01 behavior update entry (native/services/creatures/ai.cpp, rules.cpp). Hooked lazily at entry via MidHook2 for private-copy diagnostics and out-of-bounds behavior index clamping.
+Per-entity enemy01 behavior update entry. Hooked lazily at entry via MidHook2 for private-copy diagnostics and out-of-bounds behavior index clamping.
 
 - Stable id: `0x003600de`
 - Symbol: `creatures/BehaviorUpdate` (both, jobWorker, win64)
@@ -2895,7 +2895,7 @@ Per-entity enemy01 behavior update entry (native/services/creatures/ai.cpp, rule
 
 ### `creatures.entityMapFind`
 
-Looks up an entity's slot index in the storage entity map by EntityId pointer (native/services/creatures/seh.cpp).
+Looks up an entity's slot index in the storage entity map by EntityId pointer.
 
 - Stable id: `0x003600df`
 - Symbol: `creatures/EntityMapFind` (both, serverTick, win64)
@@ -2905,7 +2905,7 @@ Looks up an entity's slot index in the storage entity map by EntityId pointer (n
 
 ### `creatures.arsenalFind`
 
-Looks up an EnemyArsenal record pointer in EnemyArsenalRegistry by 16-byte GUID (native/services/creatures/seh.cpp).
+Looks up an EnemyArsenal record pointer in EnemyArsenalRegistry by 16-byte GUID.
 
 - Stable id: `0x003600e0`
 - Symbol: `creatures/ArsenalFind` (both, serverTick, win64)
@@ -2915,7 +2915,7 @@ Looks up an EnemyArsenal record pointer in EnemyArsenalRegistry by 16-byte GUID 
 
 ### `content.typeByHash`
 
-Looks up a game runtime reflection type descriptor by FNV-1a-32 qualified type hash (native/services/creatures/seh.cpp).
+Looks up a game runtime reflection type descriptor by FNV-1a-32 qualified type hash.
 
 - Stable id: `0x003600e1`
 - Symbol: `content/TypeByHash` (both, any, win64)
@@ -2925,7 +2925,7 @@ Looks up a game runtime reflection type descriptor by FNV-1a-32 qualified type h
 
 ### `creatures.constraintEval`
 
-Evaluates a single variant constraint in a creature arsenal rule (native/services/creatures/rules.cpp). Hooked lazily to evaluate custom kiln::npc::Constraint variants.
+Evaluates a single variant constraint in a creature arsenal rule. Hooked lazily to evaluate custom kiln::npc::Constraint variants.
 
 - Stable id: `0x003600e2`
 - Symbol: `creatures/ConstraintEval` (both, jobWorker, win64)
@@ -2935,7 +2935,7 @@ Evaluates a single variant constraint in a creature arsenal rule (native/service
 
 ### `creatures.actionExec`
 
-Executes a single variant action in a creature arsenal rule (native/services/creatures/rules.cpp). Hooked lazily to dispatch kiln::npc::Action variants and block refused PlayActionSequence rules.
+Executes a single variant action in a creature arsenal rule. Hooked lazily to dispatch kiln::npc::Action variants and block refused PlayActionSequence rules.
 
 - Stable id: `0x003600e3`
 - Symbol: `creatures/ActionExec` (both, jobWorker, win64)
@@ -2945,7 +2945,7 @@ Executes a single variant action in a creature arsenal rule (native/services/cre
 
 ### `creatures.selectAttack`
 
-Selects the next attack for a creature given an attack style (native/services/creatures/rules.cpp). Hooked lazily to enforce allow-masks, forced picks, and pending pick overrides; also invoked from force_select.
+Selects the next attack for a creature given an attack style. Hooked lazily to enforce allow-masks, forced picks, and pending pick overrides; also invoked from force_select.
 
 - Stable id: `0x003600e4`
 - Symbol: `creatures/SelectAttack` (both, jobWorker, win64)
@@ -2955,7 +2955,7 @@ Selects the next attack for a creature given an attack style (native/services/cr
 
 ### `creatures.attackAvailable`
 
-Checks whether an arsenal attack index is available and returns its target EntityId (native/services/creatures/rules.cpp). Hooked lazily to apply allow-masks and forced attack bypasses.
+Checks whether an arsenal attack index is available and returns its target EntityId. Hooked lazily to apply allow-masks and forced attack bypasses.
 
 - Stable id: `0x003600e5`
 - Symbol: `creatures/AttackAvailable` (both, jobWorker, win64)
@@ -2965,7 +2965,7 @@ Checks whether an arsenal attack index is available and returns its target Entit
 
 ### `creatures.findAttackBySequence`
 
-Resolves a combo follow-up attack record and index by sequence hash inside AttackExecution (native/services/creatures/rules.cpp). Post-hook clears refused follow-ups.
+Resolves a combo follow-up attack record and index by sequence hash inside AttackExecution. Post-hook clears refused follow-ups.
 
 - Stable id: `0x003600e6`
 - Symbol: `creatures/FindAttackBySequence` (both, jobWorker, win64)
@@ -2975,7 +2975,7 @@ Resolves a combo follow-up attack record and index by sequence hash inside Attac
 
 ### `creatures.setCurrentAttack`
 
-Commits the selected attack index as the creature's active attack (native/services/creatures/rules.cpp). Hooked lazily at entry via modifying MidHook2 matching sites-creatures.json.
+Commits the selected attack index as the creature's active attack. Hooked lazily at entry via modifying MidHook2 matching sites-creatures.json.
 
 - Stable id: `0x003600e7`
 - Symbol: `creatures/SetCurrentAttack` (both, jobWorker, win64)
@@ -2989,7 +2989,7 @@ Commits the selected attack index as the creature's active attack (native/servic
 
 ### `creatures.beginAttack`
 
-Starts executing a selected creature attack from an arsenal rule action (native/services/creatures/rules.cpp).
+Starts executing a selected creature attack from an arsenal rule action.
 
 - Stable id: `0x003600e8`
 - Symbol: `creatures/BeginAttack` (both, jobWorker, win64)
@@ -2999,7 +2999,7 @@ Starts executing a selected creature attack from an arsenal rule action (native/
 
 ### `creatures.currentTarget`
 
-Returns the current target EntityId of an enemy01 behavior context (native/services/creatures/rules.cpp).
+Returns the current target EntityId of an enemy01 behavior context.
 
 - Stable id: `0x003600e9`
 - Symbol: `creatures/CurrentTarget` (both, jobWorker, win64)
@@ -3009,7 +3009,7 @@ Returns the current target EntityId of an enemy01 behavior context (native/servi
 
 ### `spawn.actorSpawnEntity`
 
-Builds and dispatches an entity spawn from an actor action sequence (native/services/spawn/game.cpp). Hooked to push a thread-local ownership hint before CommandCreateEntity runs.
+Builds and dispatches an entity spawn from an actor action sequence. Hooked to push a thread-local ownership hint before CommandCreateEntity runs.
 
 - Stable id: `0x003600ea`
 - Symbol: `spawn/ActorSpawnEntity` (both, jobWorker, win64)
@@ -3019,7 +3019,7 @@ Builds and dispatches an entity spawn from an actor action sequence (native/serv
 
 ### `queries.resetBoundsSet`
 
-Sets the scene's out-of-bounds player reset boxes (native/services/queries/ground.cpp). Post-hook copies box 0 from keen::SceneResetPlayersOutOfBounds source.
+Sets the scene's out-of-bounds player reset boxes. Post-hook copies box 0 from scene reset players out of bounds source.
 
 - Stable id: `0x003600eb`
 - Symbol: `queries/ResetBoundsSet` (both, any, win64)
@@ -3029,7 +3029,7 @@ Sets the scene's out-of-bounds player reset boxes (native/services/queries/groun
 
 ### `queries.fogSample`
 
-Samples shroud fog state and 18 fog-level weights at a 32.32 fixed-point world position (native/services/queries/ground.cpp, seh.cpp).
+Samples shroud fog state and 18 fog-level weights at a 32.32 fixed-point world position.
 
 - Stable id: `0x003600ec`
 - Symbol: `queries/FogSample` (both, serverTick, win64)
@@ -3039,7 +3039,7 @@ Samples shroud fog state and 18 fog-level weights at a 32.32 fixed-point world p
 
 ### `queries.pathQueryDefaults`
 
-Fills a 0x110-byte pathfinding query structure with engine defaults (native/services/queries/path.cpp, seh.cpp).
+Fills a 272-byte pathfinding query structure with engine defaults.
 
 - Stable id: `0x003600ed`
 - Symbol: `queries/PathQueryDefaults` (both, jobWorker, win64)
@@ -3049,7 +3049,7 @@ Fills a 0x110-byte pathfinding query structure with engine defaults (native/serv
 
 ### `queries.createPathQuery`
 
-Queues an asynchronous pathfinding query via an ECS program command buffer (native/services/queries/path.cpp, seh.cpp).
+Queues an asynchronous pathfinding query via an ECS program command buffer.
 
 - Stable id: `0x003600ee`
 - Symbol: `queries/CreatePathQuery` (both, jobWorker, win64)
@@ -3059,7 +3059,7 @@ Queues an asynchronous pathfinding query via an ECS program command buffer (nati
 
 ### `queries.getPathQueryResult`
 
-Polls a queued pathfinding query result from inside an ECS program update (native/services/queries/path.cpp, seh.cpp).
+Polls a queued pathfinding query result from inside an ECS program update.
 
 - Stable id: `0x003600ef`
 - Symbol: `queries/GetPathQueryResult` (both, jobWorker, win64)
@@ -3069,7 +3069,7 @@ Polls a queued pathfinding query result from inside an ECS program update (nativ
 
 ### `queries.destroyPathQuery`
 
-Queues destruction of a pathfinding query via an ECS program command buffer (native/services/queries/path.cpp, seh.cpp).
+Queues destruction of a pathfinding query via an ECS program command buffer.
 
 - Stable id: `0x003600f0`
 - Symbol: `queries/DestroyPathQuery` (both, jobWorker, win64)
@@ -3079,7 +3079,7 @@ Queues destruction of a pathfinding query via an ECS program command buffer (nat
 
 ### `queries.voxelRay`
 
-Casts the game's first-voxel-surface ray on ecs::VoxelGrid (native/services/queries/queries.cpp, seh.cpp).
+Casts the game's first-voxel-surface ray on ecs::VoxelGrid.
 
 - Stable id: `0x003600f1`
 - Symbol: `queries/VoxelRay` (both, serverTick, win64)
@@ -3089,7 +3089,7 @@ Casts the game's first-voxel-surface ray on ecs::VoxelGrid (native/services/quer
 
 ### `queries.waterServerUpdate`
 
-GameServer update step that accesses the WaterSimulationServer resource (native/services/queries/water.cpp). Observed to capture GameServer*, verify update thread, and guard reentrancy.
+GameServer update step that accesses the WaterSimulationServer resource. Observed to capture GameServer*, verify update thread, and guard reentrancy.
 
 - Stable id: `0x003600f2`
 - Symbol: `queries/WaterServerUpdate` (both, serverTick, win64)
@@ -3099,7 +3099,7 @@ GameServer update step that accesses the WaterSimulationServer resource (native/
 
 ### `queries.waterInside`
 
-Tests whether a 32.32 fixed-point world position is beneath the water surface (native/services/queries/water.cpp, seh.cpp).
+Tests whether a 32.32 fixed-point world position is beneath the water surface.
 
 - Stable id: `0x003600f3`
 - Symbol: `queries/WaterInside` (both, serverTick, win64)
@@ -3109,7 +3109,7 @@ Tests whether a 32.32 fixed-point world position is beneath the water surface (n
 
 ### `queries.waterInArea`
 
-Tests whether a 32.32 fixed-point world position lies inside the water simulation bounds (native/services/queries/water.cpp, seh.cpp).
+Tests whether a 32.32 fixed-point world position lies inside the water simulation bounds.
 
 - Stable id: `0x003600f4`
 - Symbol: `queries/WaterInArea` (both, serverTick, win64)
@@ -3119,7 +3119,7 @@ Tests whether a 32.32 fixed-point world position lies inside the water simulatio
 
 ### `queries.waterAdd`
 
-Adds water units (1/256 cell) to the server water simulation at a position and radius (native/services/queries/water.cpp, seh.cpp).
+Adds water units (1/256 cell) to the server water simulation at a position and radius.
 
 - Stable id: `0x003600f5`
 - Symbol: `queries/WaterAdd` (both, serverTick, win64)
@@ -3129,7 +3129,7 @@ Adds water units (1/256 cell) to the server water simulation at a position and r
 
 ### `queries.waterRemove`
 
-Removes up to units water (1/256 cell) around a 32.32 fixed-point position and returns units removed (native/services/queries/water.cpp, seh.cpp).
+Removes up to units water (1/256 cell) around a 32.32 fixed-point position and returns units removed.
 
 - Stable id: `0x003600f6`
 - Symbol: `queries/WaterRemove` (both, serverTick, win64)
@@ -3139,7 +3139,7 @@ Removes up to units water (1/256 cell) around a 32.32 fixed-point position and r
 
 ### `queries.waterClearBox`
 
-Clears all water layers inside a 16-byte-aligned world-metre AABB (native/services/queries/water.cpp, seh.cpp).
+Clears all water layers inside a 16-byte-aligned world-metre AABB.
 
 - Stable id: `0x003600f7`
 - Symbol: `queries/WaterClearBox` (both, serverTick, win64)
@@ -3149,7 +3149,7 @@ Clears all water layers inside a 16-byte-aligned world-metre AABB (native/servic
 
 ### `build.buildingConfigFind`
 
-Looks up a building block material config entry (material - 128) in TerraformingEfficiencyRegistry (native/services/build/block_runtime.cpp, block_engine_win.cpp).
+Looks up a building block material config entry (material - 128) in TerraformingEfficiencyRegistry.
 
 - Stable id: `0x003600f8`
 - Symbol: `build/BuildingConfigFind` (both, serverTick, win64)
@@ -3159,7 +3159,7 @@ Looks up a building block material config entry (material - 128) in Terraforming
 
 ### `build.baseColumnAcquire`
 
-Acquires a locked read handle (0xA0 bytes) to a baked world voxel column for provenance checks (native/services/build/block_runtime.cpp, block_engine_win.cpp).
+Acquires a locked read handle to a baked world voxel column for provenance checks.
 
 - Stable id: `0x003600f9`
 - Symbol: `build/BaseColumnAcquire` (both, serverTick, win64)
@@ -3169,7 +3169,7 @@ Acquires a locked read handle (0xA0 bytes) to a baked world voxel column for pro
 
 ### `build.baseColumnSeekBrick`
 
-Seeks to brick Y inside an acquired baked voxel column handle (+0x30) (native/services/build/block_runtime.cpp, block_engine_win.cpp).
+Seeks to brick Y inside an acquired baked voxel column handle.
 
 - Stable id: `0x003600fa`
 - Symbol: `build/BaseColumnSeekBrick` (both, serverTick, win64)
@@ -3179,7 +3179,7 @@ Seeks to brick Y inside an acquired baked voxel column handle (+0x30) (native/se
 
 ### `build.baseBrickDecode`
 
-Decompresses a baked voxel brick into 512 16-bit cells (native/services/build/block_runtime.cpp, block_engine_win.cpp).
+Decompresses a baked voxel brick into 512 16-bit cells.
 
 - Stable id: `0x003600fb`
 - Symbol: `build/BaseBrickDecode` (both, serverTick, win64)
@@ -3189,7 +3189,7 @@ Decompresses a baked voxel brick into 512 16-bit cells (native/services/build/bl
 
 ### `build.baseColumnRelease`
 
-Releases the loader reference held by a BaseColumnAcquire handle (native/services/build/block_runtime.cpp, block_engine_win.cpp).
+Releases the loader reference held by a BaseColumnAcquire handle.
 
 - Stable id: `0x003600fc`
 - Symbol: `build/BaseColumnRelease` (both, serverTick, win64)
@@ -3199,7 +3199,7 @@ Releases the loader reference held by a BaseColumnAcquire handle (native/service
 
 ### `build.voxelDamageGet`
 
-Reads current crack damage (0..255) for a building voxel cell from ServerVoxelDamageSystem (native/services/build/block_runtime.cpp, block_engine_win.cpp).
+Reads current crack damage (0..255) for a building voxel cell from ServerVoxelDamageSystem.
 
 - Stable id: `0x003600fd`
 - Symbol: `build/VoxelDamageGet` (both, serverTick, win64)
@@ -3209,7 +3209,7 @@ Reads current crack damage (0..255) for a building voxel cell from ServerVoxelDa
 
 ### `build.voxelDamageAdd`
 
-Applies crack damage to a building voxel cell in ServerVoxelDamageSystem and returns updated damage (native/services/build/block_runtime.cpp, block_engine_win.cpp).
+Applies crack damage to a building voxel cell in ServerVoxelDamageSystem and returns updated damage.
 
 - Stable id: `0x003600fe`
 - Symbol: `build/VoxelDamageAdd` (both, serverTick, win64)
@@ -3219,7 +3219,7 @@ Applies crack damage to a building voxel cell in ServerVoxelDamageSystem and ret
 
 ### `build.voxelGridRead`
 
-Reads a 3D box of voxel cells from ecs::VoxelGrid (native/services/build/build.cpp, voxel.cpp, seh.cpp).
+Reads a 3D box of voxel cells from ecs::VoxelGrid.
 
 - Stable id: `0x003600ff`
 - Symbol: `build/VoxelGridRead` (both, serverTick, win64)
@@ -3229,7 +3229,7 @@ Reads a 3D box of voxel cells from ecs::VoxelGrid (native/services/build/build.c
 
 ### `build.voxelGridReady`
 
-Checks whether the voxel streaming tile containing a world-space f32[4] point is loaded (native/services/build/build.cpp, voxel.cpp, seh.cpp).
+Checks whether the voxel streaming tile containing a world-space f32[4] point is loaded.
 
 - Stable id: `0x00360100`
 - Symbol: `build/VoxelGridReady` (both, serverTick, win64)
@@ -3239,7 +3239,7 @@ Checks whether the voxel streaming tile containing a world-space f32[4] point is
 
 ### `build.voxelWrite`
 
-Writes exact voxel cells into VoxelWorld and commits modified 8x8x8 blocks through StoreCommit (native/services/build/build.cpp, voxel.cpp, seh.cpp).
+Writes exact voxel cells into VoxelWorld and commits modified 8x8x8 blocks through StoreCommit.
 
 - Stable id: `0x00360101`
 - Symbol: `build/VoxelWrite` (both, serverTick, win64)
@@ -3249,7 +3249,7 @@ Writes exact voxel cells into VoxelWorld and commits modified 8x8x8 blocks throu
 
 ### `build.noBuildZoneQuery`
 
-Tests a world-metre AABB against BuildZoneSystem dynamic and no-build zone lists (native/services/build/build.cpp, placement.cpp, seh.cpp).
+Tests a world-metre AABB against BuildZoneSystem dynamic and no-build zone lists.
 
 - Stable id: `0x00360102`
 - Symbol: `build/NoBuildZoneQuery` (both, serverTick, win64)
@@ -3259,7 +3259,7 @@ Tests a world-metre AABB against BuildZoneSystem dynamic and no-build zone lists
 
 ### `build.playableAreaContains`
 
-Tests whether a 32.32 fixed-point world position lies inside the world's playable-area boxes (native/services/build/build.cpp, placement.cpp, seh.cpp).
+Tests whether a 32.32 fixed-point world position lies inside the world's playable-area boxes.
 
 - Stable id: `0x00360103`
 - Symbol: `build/PlayableAreaContains` (both, serverTick, win64)
@@ -3269,7 +3269,7 @@ Tests whether a 32.32 fixed-point world position lies inside the world's playabl
 
 ### `build.saveRegions`
 
-Builds the list of 0x30-byte regions persisted during a world save or queried by base systems (native/services/build/regions.cpp). Compares caller() against build/RetSaveRegions* and appends Kiln save boxes only for world saves.
+Builds the list of 48-byte regions persisted during a world save or queried by base systems. Compares caller() against build/RetSaveRegions* and appends Kiln save boxes only for world saves.
 
 - Stable id: `0x00360104`
 - Symbol: `build/SaveRegions` (both, any, win64)
@@ -3279,7 +3279,7 @@ Builds the list of 0x30-byte regions persisted during a world save or queried by
 
 ### `build.waterSaveRecord`
 
-Serializes water columns for one save-region record during a world save (native/services/build/regions.cpp). Substitutes a 16-byte-aligned adjusted box pointer (r8) for Kiln boxes and half-cell-rounded base boxes.
+Serializes water columns for one save-region record during a world save. Substitutes a 16-byte-aligned adjusted box pointer for Kiln boxes and half-cell-rounded base boxes.
 
 - Stable id: `0x00360105`
 - Symbol: `build/WaterSaveRecord` (both, any, win64)
@@ -3289,7 +3289,7 @@ Serializes water columns for one save-region record during a world save (native/
 
 ### `core.registerSingleton`
 
-Registers an ECS world singleton (e.g. g38_items::ItemRegistry) on server or client world startup (native/services/content/newcontent.cpp).
+Registers an ECS world singleton (e.g. g38_items::ItemRegistry) on server or client world startup.
 
 - Stable id: `0x00360106`
 - Symbol: `RegisterSingleton` (both, any, win64)
@@ -3299,7 +3299,7 @@ Registers an ECS world singleton (e.g. g38_items::ItemRegistry) on server or cli
 
 ### `core.waitWorldJobs`
 
-Drains in-flight ECS jobs for the server world before synchronous save pumping (native/services/saves/saves.cpp).
+Drains in-flight ECS jobs for the server world before synchronous save pumping.
 
 - Stable id: `0x00360107`
 - Symbol: `WaitWorldJobs` (both, serverTick, win64)
@@ -3309,7 +3309,7 @@ Drains in-flight ECS jobs for the server world before synchronous save pumping (
 
 ### `content.defaultInventoryAcquire`
 
-Acquires a DefaultInventory drop table resource by 16-byte GUID; observed after call to index loaded drop tables (native/services/content/content.cpp).
+Acquires a DefaultInventory drop table resource by 16-byte GUID; observed after call to index loaded drop tables.
 
 - Stable id: `0x00360108`
 - Symbol: `content/DefaultInventoryAcquire` (both, jobWorker, win64)
@@ -3319,7 +3319,7 @@ Acquires a DefaultInventory drop table resource by 16-byte GUID; observed after 
 
 ### `content.itemRegistryUpdate`
 
-Updates an ItemRegistry after item resources load; wrapped to sync Kiln custom items early (native/services/content/newcontent.cpp).
+Updates an ItemRegistry after item resources load; wrapped to sync Kiln custom items early.
 
 - Stable id: `0x00360109`
 - Symbol: `content/ItemRegistryUpdate` (both, any, win64)
@@ -3329,7 +3329,7 @@ Updates an ItemRegistry after item resources load; wrapped to sync Kiln custom i
 
 ### `content.lootItems`
 
-Returns a LootSpan* of candidate loot items from the loot registry; wrapped to append/filter Kiln loot entries (native/services/content/newcontent.cpp).
+Returns a LootSpan* of candidate loot items from the loot registry; wrapped to append/filter Kiln loot entries.
 
 - Stable id: `0x0036010a`
 - Symbol: `content/LootItems` (both, jobWorker, win64)
@@ -3339,7 +3339,7 @@ Returns a LootSpan* of candidate loot items from the loot registry; wrapped to a
 
 ### `content.locaLookup`
 
-Resolves a localized UTF-8 string view from the client LocaPool by 32-bit LocaId (native/services/content/newcontent.cpp).
+Resolves a localized UTF-8 string view from the client LocaPool by 32-bit LocaId.
 
 - Stable id: `0x0036010b`
 - Symbol: `content/LocaLookup` (client, clientMain, win64)
@@ -3349,7 +3349,7 @@ Resolves a localized UTF-8 string view from the client LocaPool by 32-bit LocaId
 
 ### `content.locaRecord`
 
-Resolves a localization record struct from the client LocaPool by 32-bit LocaId (native/services/content/newcontent.cpp).
+Resolves a localization record struct from the client LocaPool by 32-bit LocaId.
 
 - Stable id: `0x0036010c`
 - Symbol: `content/LocaRecord` (client, clientMain, win64)
@@ -3359,7 +3359,7 @@ Resolves a localization record struct from the client LocaPool by 32-bit LocaId 
 
 ### `content.locaSlotFind`
 
-Finds a localization view inside a client LocaPool language slot by 32-bit language tag (native/services/content/newcontent.cpp).
+Finds a localization view inside a client LocaPool language slot by 32-bit language tag.
 
 - Stable id: `0x0036010d`
 - Symbol: `content/LocaSlotFind` (client, clientMain, win64)
@@ -3369,7 +3369,7 @@ Finds a localization view inside a client LocaPool language slot by 32-bit langu
 
 ### `content.uiTextureGet`
 
-Looks up a UI icon/texture entry in the client UI texture cache by key (native/services/content/newcontent.cpp).
+Looks up a UI icon/texture entry in the client UI texture cache by key.
 
 - Stable id: `0x0036010e`
 - Symbol: `content/UiTextureGet` (client, clientMain, win64)
@@ -3379,7 +3379,7 @@ Looks up a UI icon/texture entry in the client UI texture cache by key (native/s
 
 ### `content.recipeAll`
 
-Returns a Span* of all crafting recipes for client recipe UI; wrapped to merge/filter Kiln recipes (native/services/content/newcontent.cpp).
+Returns a Span* of all crafting recipes for client recipe UI; wrapped to merge/filter Kiln recipes.
 
 - Stable id: `0x0036010f`
 - Symbol: `content/RecipeAll` (client, clientMain, win64)
@@ -3389,7 +3389,7 @@ Returns a Span* of all crafting recipes for client recipe UI; wrapped to merge/f
 
 ### `content.craftMenuCategories`
 
-Populates crafting menu categories for a workshop id; hook syncs custom tabs/categories and may remap workshop in R8D before calling original (native/services/content/newcontent.cpp).
+Populates crafting menu categories for a workshop id; hook syncs custom tabs/categories and may remap workshop in R8D before calling original.
 
 - Stable id: `0x00360110`
 - Symbol: `content/CraftMenuCategories` (client, clientMain, win64)
@@ -3399,7 +3399,7 @@ Populates crafting menu categories for a workshop id; hook syncs custom tabs/cat
 
 ### `content.itemShown`
 
-Resolves display identity for a craftable/shown item in client UI (native/services/content/newcontent.cpp).
+Resolves display identity for a craftable/shown item in client UI.
 
 - Stable id: `0x00360111`
 - Symbol: `content/ItemShown` (client, clientMain, win64)
@@ -3409,7 +3409,7 @@ Resolves display identity for a craftable/shown item in client UI (native/servic
 
 ### `gamedata.registerTemplateInfo`
 
-Registers a cloned entity template info in the game's TemplateInfo holder (native/services/content/gamedata_clones.cpp).
+Registers a cloned entity template info in the game's TemplateInfo holder.
 
 - Stable id: `0x00360112`
 - Symbol: `gamedata/RegisterTemplateInfo` (both, any, win64)
@@ -3419,7 +3419,7 @@ Registers a cloned entity template info in the game's TemplateInfo holder (nativ
 
 ### `gamedata.getBuffType`
 
-Looks up a buff definition pointer by 32-bit id in the buff registry; non-this-first parameter order (id in ECX, registry in RDX) (native/services/content/gamedata_clones.cpp).
+Looks up a buff definition pointer by 32-bit id in the buff registry; non-this-first parameter order.
 
 - Stable id: `0x00360113`
 - Symbol: `gamedata/GetBuffType` (both, any, win64)
@@ -3429,7 +3429,7 @@ Looks up a buff definition pointer by 32-bit id in the buff registry; non-this-f
 
 ### `limits.giftRange`
 
-Returns the gifting distance squared as a 32-bit float in XMM0; 9-byte leaf (movss xmm0, [rip+d]; ret) whose original bytes are read before hooking (native/services/content/registry/limits.cpp, stage_service.cpp).
+Returns the gifting distance squared as a 32-bit float in XMM0; 9-byte leaf (movss xmm0, [rip+d]; ret) whose original bytes are read before hooking.
 
 - Stable id: `0x00360114`
 - Symbol: `limits/GiftRange` (both, any, win64)
@@ -3439,7 +3439,7 @@ Returns the gifting distance squared as a 32-bit float in XMM0; 9-byte leaf (mov
 
 ### `assets.resourceInit`
 
-Initializes the game's resource service at boot; hooked to capture resource store pointer and inject Kiln resources (native/services/assets/hooks.cpp).
+Initializes the game's resource service at boot; hooked to capture resource store pointer and inject Kiln resources.
 
 - Stable id: `0x00360115`
 - Symbol: `assets/ResourceInit` (both, any, win64)
@@ -3449,7 +3449,7 @@ Initializes the game's resource service at boot; hooked to capture resource stor
 
 ### `assets.resourceByKey`
 
-Resolves a 32-byte resource key (GUID + type hash) to a 32-bit resource handle in the resource service (native/services/assets/hooks.cpp).
+Resolves a 32-byte resource key (GUID + type hash) to a 32-bit resource handle in the resource service.
 
 - Stable id: `0x00360116`
 - Symbol: `assets/ResourceByKey` (both, any, win64)
@@ -3459,7 +3459,7 @@ Resolves a 32-byte resource key (GUID + type hash) to a 32-bit resource handle i
 
 ### `assets.resourceData`
 
-Returns a DataSpan* pointing to the loaded resource payload for a resource handle (native/services/assets/hooks.cpp).
+Returns a DataSpan* pointing to the loaded resource payload for a resource handle.
 
 - Stable id: `0x00360117`
 - Symbol: `assets/ResourceData` (both, any, win64)
@@ -3469,7 +3469,7 @@ Returns a DataSpan* pointing to the loaded resource payload for a resource handl
 
 ### `assets.resourceKeyOf`
 
-Reverse-maps a resource handle back to its KeyOfResult* (GUID + type hash) (native/services/assets/hooks.cpp).
+Reverse-maps a resource handle back to its KeyOfResult* (GUID + type hash).
 
 - Stable id: `0x00360118`
 - Symbol: `assets/ResourceKeyOf` (both, any, win64)
@@ -3479,7 +3479,7 @@ Reverse-maps a resource handle back to its KeyOfResult* (GUID + type hash) (nati
 
 ### `assets.resourcesByType`
 
-Returns a TypeList* of resource keys matching a 32-bit resource type hash; hooked to append Kiln resources (native/services/assets/hooks.cpp).
+Returns a TypeList* of resource keys matching a 32-bit resource type hash; hooked to append Kiln resources.
 
 - Stable id: `0x00360119`
 - Symbol: `assets/ResourcesByType` (both, any, win64)
@@ -3489,7 +3489,7 @@ Returns a TypeList* of resource keys matching a 32-bit resource type hash; hooke
 
 ### `assets.kfcContentMap`
 
-9-byte leaf accessor returning the KFC content hash map pointer from a reader (mov rax,[rcx+hdr]; add rax,map; ret) (native/services/assets/hooks.cpp).
+9-byte leaf accessor returning the KFC content hash map pointer from a reader.
 
 - Stable id: `0x0036011a`
 - Symbol: `assets/KfcContentMap` (both, any, win64)
@@ -3499,7 +3499,7 @@ Returns a TypeList* of resource keys matching a 32-bit resource type hash; hooke
 
 ### `assets.asyncIoCreate`
 
-Creates the engine's AsyncIo subsystem at boot; wrapped alongside KERNEL32 IAT hooks to serve Kiln virtual files (native/services/assets/hooks.cpp).
+Creates the engine's AsyncIo subsystem at boot; wrapped alongside KERNEL32 IAT hooks to serve Kiln virtual files.
 
 - Stable id: `0x0036011b`
 - Symbol: `assets/AsyncIoCreate` (both, any, win64)
@@ -3509,7 +3509,7 @@ Creates the engine's AsyncIo subsystem at boot; wrapped alongside KERNEL32 IAT h
 
 ### `assets.uiTexturePopulate`
 
-Populates the client UI texture cache key set from UiTextureResource entries; hooked to refill when new Kiln icons arrive (native/services/assets/hooks.cpp).
+Populates the client UI texture cache key set from UiTextureResource entries; hooked to refill when new Kiln icons arrive.
 
 - Stable id: `0x0036011c`
 - Symbol: `assets/UiTexturePopulate` (client, clientMain, win64)
@@ -3519,7 +3519,7 @@ Populates the client UI texture cache key set from UiTextureResource entries; ho
 
 ### `net.sessionRead`
 
-Reads the next queued message frame from a game network session channel socket (native/services/net/game.cpp, net.cpp).
+Reads the next queued message frame from a game network session channel socket.
 
 - Stable id: `0x0036011d`
 - Symbol: `net/SessionRead` (both, any, win64)
@@ -3529,7 +3529,7 @@ Reads the next queued message frame from a game network session channel socket (
 
 ### `net.sessionFree`
 
-Frees a received message frame handle previously returned by net/SessionRead (native/services/net/game.cpp, net.cpp).
+Frees a received message frame handle previously returned by net/SessionRead.
 
 - Stable id: `0x0036011e`
 - Symbol: `net/SessionFree` (both, any, win64)
@@ -3539,7 +3539,7 @@ Frees a received message frame handle previously returned by net/SessionRead (na
 
 ### `net.sessionAlloc`
 
-Allocates an outbound message buffer on a session socket; hooked by kiln.repl to track open allocations for send interception (native/services/net/game.cpp, net.cpp, repl/messages.cpp).
+Allocates an outbound message buffer on a session socket; hooked by kiln.repl to track open allocations for send interception.
 
 - Stable id: `0x0036011f`
 - Symbol: `net/SessionAlloc` (both, any, win64)
@@ -3549,7 +3549,7 @@ Allocates an outbound message buffer on a session socket; hooked by kiln.repl to
 
 ### `net.sessionCommit`
 
-Commits an outbound message allocated by SessionAlloc; hooked by kiln.repl to inspect, rewrite, or drop (diverting to SessionAbort) (native/services/net/game.cpp, net.cpp, repl/messages.cpp).
+Commits an outbound message allocated by SessionAlloc; hooked by kiln.repl to inspect, rewrite, or drop (diverting to SessionAbort).
 
 - Stable id: `0x00360120`
 - Symbol: `net/SessionCommit` (both, any, win64)
@@ -3559,7 +3559,7 @@ Commits an outbound message allocated by SessionAlloc; hooked by kiln.repl to in
 
 ### `net.sessionAbort`
 
-Aborts and releases an uncommitted outbound session buffer handle (native/services/net/game.cpp, net.cpp, repl/messages.cpp).
+Aborts and releases an uncommitted outbound session buffer handle.
 
 - Stable id: `0x00360121`
 - Symbol: `net/SessionAbort` (both, any, win64)
@@ -3569,7 +3569,7 @@ Aborts and releases an uncommitted outbound session buffer handle (native/servic
 
 ### `net.sendLoginResult`
 
-Sends a login result/rejection message to a connecting machine peer (native/services/net/game.cpp, net.cpp).
+Sends a login result/rejection message to a connecting machine peer.
 
 - Stable id: `0x00360122`
 - Symbol: `net/SendLoginResult` (both, serverTick, win64)
@@ -3579,7 +3579,7 @@ Sends a login result/rejection message to a connecting machine peer (native/serv
 
 ### `net.sessionKickMachine`
 
-Disconnects a machine peer at the network session layer on dedicated servers (native/services/net/game.cpp, net.cpp).
+Disconnects a machine peer at the network session layer on dedicated servers.
 
 - Stable id: `0x00360123`
 - Symbol: `net/SessionKickMachine` (server, serverTick, win64)
@@ -3589,7 +3589,7 @@ Disconnects a machine peer at the network session layer on dedicated servers (na
 
 ### `net.machineLogin`
 
-Handles an incoming machine login/Gameplay Ready control message; hooked to hold vanilla or unverified peers at the admission gate (native/services/net/game.cpp, net.cpp).
+Handles an incoming machine login/Gameplay Ready control message; hooked to hold vanilla or unverified peers at the admission gate.
 
 - Stable id: `0x00360124`
 - Symbol: `net/MachineLogin` (both, serverTick, win64)
@@ -3599,7 +3599,7 @@ Handles an incoming machine login/Gameplay Ready control message; hooked to hold
 
 ### `net.replicationEnqueue`
 
-Enqueues an entity into a player's replication stream; 5th arg options on stack (stack0); hooked to withhold Kiln-only entities from vanilla/unacked peers (native/services/net/net.cpp).
+Enqueues an entity into a player's replication stream; 5th arg options on stack (stack0); hooked to withhold Kiln-only entities from vanilla/unacked peers.
 
 - Stable id: `0x00360125`
 - Symbol: `net/ReplicationEnqueue` (both, jobWorker, win64)
@@ -3609,7 +3609,7 @@ Enqueues an entity into a player's replication stream; 5th arg options on stack 
 
 ### `net.serverReceive`
 
-Per-step GameServer receive loop; entry-hooked by kiln.labbot and tapped at 4 mid-sites by kiln.net and kiln.repl (native/services/labbot/labbot.cpp, net/net.cpp, repl/messages.cpp).
+Per-step GameServer receive loop; entry-hooked by kiln.labbot and tapped at 4 mid-sites by kiln.net and kiln.repl.
 
 - Stable id: `0x00360126`
 - Symbol: `net/ServerReceive` (both, serverTick, win64)
@@ -3626,7 +3626,7 @@ Per-step GameServer receive loop; entry-hooked by kiln.labbot and tapped at 4 mi
 
 ### `net.clientReceive`
 
-Per-frame GameClient network receive update; entry-hooked by kiln.net and tapped at 3 mid-sites by kiln.net and kiln.repl (native/services/net/net.cpp, repl/messages.cpp).
+Per-frame GameClient network receive update; entry-hooked by kiln.net and tapped at 3 mid-sites by kiln.net and kiln.repl.
 
 - Stable id: `0x00360127`
 - Symbol: `net/ClientReceive` (client, clientMain, win64)
@@ -3642,7 +3642,7 @@ Per-frame GameClient network receive update; entry-hooked by kiln.net and tapped
 
 ### `net.clientGameplayReady`
 
-Client Gameplay Ready send trigger; observed via an entry MidHook2 tap (modes == []) so Kiln flushes its channel-12 proof packet before Gameplay Ready goes out (native/services/net/net.cpp).
+Client Gameplay Ready send trigger; observed via an entry MidHook2 tap (modes == []) so Kiln flushes its channel-12 proof packet before Gameplay Ready goes out.
 
 - Stable id: `0x00360128`
 - Symbol: `net/ClientGameplayReady` (client, clientMain, win64)
@@ -3656,7 +3656,7 @@ Client Gameplay Ready send trigger; observed via an entry MidHook2 tap (modes ==
 
 ### `net.createEntityReader`
 
-Deserializes an entity-create replication message; 5th arg prediction on stack (stack0). Called in lab selftest and tapped at 2 client-guard sites (native/services/net/net.cpp).
+Deserializes an entity-create replication message; 5th arg prediction on stack (stack0). Called in lab selftest and tapped at 2 client-guard sites.
 
 - Stable id: `0x00360129`
 - Symbol: `net/CreateEntityReader` (both, any, win64)
@@ -3671,7 +3671,7 @@ Deserializes an entity-create replication message; 5th arg prediction on stack (
 
 ### `net.relevanceStep`
 
-Computes newly relevant entities for one player replication context; called in net lab selftest and hooked by repl loopback harness (native/services/net/net.cpp, repl/loopback.cpp).
+Computes newly relevant entities for one player replication context; called in net lab selftest and hooked by repl loopback harness.
 
 - Stable id: `0x0036012a`
 - Symbol: `net/RelevanceStep` (server, jobWorker, win64)
@@ -3681,7 +3681,7 @@ Computes newly relevant entities for one player replication context; called in n
 
 ### `repl.sendStep`
 
-Per-tick replication send coordinator on GameServer (native/services/repl/repl.cpp, stats.cpp).
+Per-tick replication send coordinator on GameServer.
 
 - Stable id: `0x0036012b`
 - Symbol: `repl/SendStep` (both, serverTick, win64)
@@ -3691,7 +3691,7 @@ Per-tick replication send coordinator on GameServer (native/services/repl/repl.c
 
 ### `repl.sendCallback`
 
-Per-job send callback invoked with a CbPair* during replication send (native/services/repl/repl.cpp, stats.cpp, loopback.cpp).
+Per-job send callback invoked with a CbPair* during replication send.
 
 - Stable id: `0x0036012c`
 - Symbol: `repl/SendCallback` (both, jobWorker, win64)
@@ -3701,7 +3701,7 @@ Per-job send callback invoked with a CbPair* during replication send (native/ser
 
 ### `repl.entityWriter`
 
-Writes replicated component payloads for an entity during send jobs; low byte of RAX (result & 0xFF) indicates whether data was written (native/services/repl/repl.cpp, stats.cpp).
+Writes replicated component payloads for an entity during send jobs; low byte of RAX indicates whether data was written.
 
 - Stable id: `0x0036012d`
 - Symbol: `repl/EntityWriter` (both, jobWorker, win64)
@@ -3711,7 +3711,7 @@ Writes replicated component payloads for an entity during send jobs; low byte of
 
 ### `repl.deltaWriter`
 
-Encodes a component delta bitstream between snapshot and baseline; 7 args (3 stack args: stack0..stack2) (native/services/repl/repl.cpp, stats.cpp, watch.cpp).
+Encodes a component delta bitstream between snapshot and baseline; 7 args (3 stack args: stack0..stack2).
 
 - Stable id: `0x0036012e`
 - Symbol: `repl/DeltaWriter` (both, jobWorker, win64)
@@ -3721,7 +3721,7 @@ Encodes a component delta bitstream between snapshot and baseline; 7 args (3 sta
 
 ### `repl.stateIndex`
 
-Builds a component lookup index over a decoded replication StateRef buffer (native/services/repl/repl.cpp, watch.cpp, client.cpp, loopback.cpp).
+Builds a component lookup index over a decoded replication StateRef buffer.
 
 - Stable id: `0x0036012f`
 - Symbol: `repl/StateIndex` (both, any, win64)
@@ -3731,7 +3731,7 @@ Builds a component lookup index over a decoded replication StateRef buffer (nati
 
 ### `repl.ackReceive`
 
-Processes a client's replication acknowledgement packet on the server world (native/services/repl/repl.cpp, stats.cpp, loopback.cpp).
+Processes a client's replication acknowledgement packet on the server world.
 
 - Stable id: `0x00360130`
 - Symbol: `repl/AckReceive` (both, serverTick, win64)
@@ -3741,7 +3741,7 @@ Processes a client's replication acknowledgement packet on the server world (nat
 
 ### `repl.ecsReset`
 
-Resets replication tracking state for a list of entity ids on a machine peer (native/services/repl/repl.cpp, stats.cpp).
+Resets replication tracking state for a list of entity ids on a machine peer.
 
 - Stable id: `0x00360131`
 - Symbol: `repl/EcsReset` (both, serverTick, win64)
@@ -3751,7 +3751,7 @@ Resets replication tracking state for a list of entity ids on a machine peer (na
 
 ### `repl.clientStore`
 
-Applies an incoming replication message slice on the client ECS world (native/services/repl/client.cpp).
+Applies an incoming replication message slice on the client ECS world.
 
 - Stable id: `0x00360132`
 - Symbol: `repl/ClientStore` (client, clientMain, win64)
@@ -3761,7 +3761,7 @@ Applies an incoming replication message slice on the client ECS world (native/se
 
 ### `repl.decode`
 
-Decodes a replication delta bitstream into a StateRef*; 8 args (4 stack args: stack0..stack3, sretPtr in RCX) (native/services/repl/client.cpp, loopback.cpp).
+Decodes a replication delta bitstream into a StateRef*; 8 args.
 
 - Stable id: `0x00360133`
 - Symbol: `repl/Decode` (both, any, win64)
@@ -3771,7 +3771,7 @@ Decodes a replication delta bitstream into a StateRef*; 8 args (4 stack args: st
 
 ### `repl.snapshot`
 
-Builds a replicated entity snapshot StateRef*; hooked by kiln.repl filter pipeline to redact/transform components per peer (native/services/repl/filter.cpp).
+Builds a replicated entity snapshot StateRef*; hooked by kiln.repl filter pipeline to redact/transform components per peer.
 
 - Stable id: `0x00360134`
 - Symbol: `repl/Snapshot` (both, jobWorker, win64)
@@ -3781,7 +3781,7 @@ Builds a replicated entity snapshot StateRef*; hooked by kiln.repl filter pipeli
 
 ### `repl.schemaEncode`
 
-Encodes a reflected replication message struct into a BitCursor using its compiled schema (native/services/repl/schema.cpp).
+Encodes a reflected replication message struct into a BitCursor using its compiled schema.
 
 - Stable id: `0x00360135`
 - Symbol: `repl/SchemaEncode` (both, any, win64)
@@ -3791,7 +3791,7 @@ Encodes a reflected replication message struct into a BitCursor using its compil
 
 ### `repl.schemaDecode`
 
-Decodes a reflected replication message struct from a BitCursor using its compiled schema (native/services/repl/schema.cpp).
+Decodes a reflected replication message struct from a BitCursor using its compiled schema.
 
 - Stable id: `0x00360136`
 - Symbol: `repl/SchemaDecode` (both, any, win64)
@@ -3801,7 +3801,7 @@ Decodes a reflected replication message struct from a BitCursor using its compil
 
 ### `repl.prepare`
 
-Prepares per-step replication contexts on dedicated servers; hooked by lab loopback harness (native/services/repl/loopback.cpp).
+Prepares per-step replication contexts on dedicated servers; hooked by lab loopback harness.
 
 - Stable id: `0x00360137`
 - Symbol: `repl/Prepare` (server, serverTick, win64)
@@ -3811,7 +3811,7 @@ Prepares per-step replication contexts on dedicated servers; hooked by lab loopb
 
 ### `repl.resetMachine`
 
-Resets replication state for a machine slot on the dedicated server; used by lab loopback harness (native/services/repl/loopback.cpp).
+Resets replication state for a machine slot on the dedicated server; used by lab loopback harness.
 
 - Stable id: `0x00360138`
 - Symbol: `repl/ResetMachine` (server, serverTick, win64)
@@ -3821,7 +3821,7 @@ Resets replication state for a machine slot on the dedicated server; used by lab
 
 ### `repl.relevanceDriver`
 
-Drives per-tick relevance evaluation across connected machines; hooked by lab loopback harness (native/services/repl/loopback.cpp).
+Drives per-tick relevance evaluation across connected machines; hooked by lab loopback harness.
 
 - Stable id: `0x00360139`
 - Symbol: `repl/RelevanceDriver` (server, serverTick, win64)
@@ -3831,7 +3831,7 @@ Drives per-tick relevance evaluation across connected machines; hooked by lab lo
 
 ### `repl.ackProcess`
 
-Processes pending replication acks for a machine slot in the lab loopback harness (native/services/repl/loopback.cpp).
+Processes pending replication acks for a machine slot in the lab loopback harness.
 
 - Stable id: `0x0036013a`
 - Symbol: `repl/AckProcess` (server, serverTick, win64)
@@ -3841,7 +3841,7 @@ Processes pending replication acks for a machine slot in the lab loopback harnes
 
 ### `repl.recordSent`
 
-Records a sent replication message entry for a machine slot in the lab loopback harness (native/services/repl/loopback.cpp).
+Records a sent replication message entry for a machine slot in the lab loopback harness.
 
 - Stable id: `0x0036013b`
 - Symbol: `repl/RecordSent` (server, jobWorker, win64)
@@ -3851,7 +3851,7 @@ Records a sent replication message entry for a machine slot in the lab loopback 
 
 ### `repl.templateState`
 
-Builds baseline template StateRef* for a lab loopback entity decode (native/services/repl/loopback.cpp).
+Builds baseline template StateRef* for a lab loopback entity decode.
 
 - Stable id: `0x0036013c`
 - Symbol: `repl/TemplateState` (server, serverTick, win64)
@@ -3861,7 +3861,7 @@ Builds baseline template StateRef* for a lab loopback entity decode (native/serv
 
 ### `saves.requestServerSave`
 
-Requests a world save on the server instance; hook inspects KilnGameFuncCall.caller (return address) against saves/RetAutosave, RetShutdown, RetPlayerLeave (native/services/saves/saves.cpp).
+Requests a world save on the server instance; hook inspects KilnGameFuncCall.caller (return address) against saves/RetAutosave, RetShutdown, RetPlayerLeave.
 
 - Stable id: `0x0036013d`
 - Symbol: `saves/RequestServerSave` (both, serverTick, win64)
@@ -3871,7 +3871,7 @@ Requests a world save on the server instance; hook inspects KilnGameFuncCall.cal
 
 ### `saves.save2WriteWorld`
 
-Writes the world save file on the game's background Save2Thread; hook waits on StageBarrier before calling original so Kiln mod sidecars flush first (native/services/saves/saves.cpp).
+Writes the world save file on the game's background Save2Thread; hook waits on StageBarrier before calling original so Kiln mod sidecars flush first.
 
 - Stable id: `0x0036013e`
 - Symbol: `saves/Save2WriteWorld` (both, any, win64)
@@ -3881,7 +3881,7 @@ Writes the world save file on the game's background Save2Thread; hook waits on S
 
 ### `saves.loadSavegameStep`
 
-Advances server savegame loading state; hook observes completion (status code == 0 in *out) to emit KILN_SAVE_EVENT_LOADED (native/services/saves/saves.cpp).
+Advances server savegame loading state; hook observes completion (status code == 0 in *out) to emit KILN_SAVE_EVENT_LOADED.
 
 - Stable id: `0x0036013f`
 - Symbol: `saves/LoadSavegameStep` (both, serverTick, win64)
@@ -3891,7 +3891,7 @@ Advances server savegame loading state; hook observes completion (status code ==
 
 ### `labbot.sessionPublish`
 
-Publishes inbound network session frames on the game's session thread; hooked by labbot to inject synthetic bot frames (native/services/labbot/labbot.cpp).
+Publishes inbound network session frames on the game's session thread; hooked by labbot to inject synthetic bot frames.
 
 - Stable id: `0x00360140`
 - Symbol: `labbot/SessionPublish` (server, any, win64)
@@ -3901,7 +3901,7 @@ Publishes inbound network session frames on the game's session thread; hooked by
 
 ### `labbot.addPlayer`
 
-Adds a synthetic labbot player record to GameServer on the server tick thread (native/services/labbot/labbot.cpp).
+Adds a synthetic labbot player record to GameServer on the server tick thread.
 
 - Stable id: `0x00360141`
 - Symbol: `labbot/AddPlayer` (server, serverTick, win64)
@@ -3911,7 +3911,7 @@ Adds a synthetic labbot player record to GameServer on the server tick thread (n
 
 ### `labbot.save2Receive`
 
-Delivers a synthetic player save payload into Save2 during labbot join (native/services/labbot/labbot.cpp).
+Delivers a synthetic player save payload into Save2 during labbot join.
 
 - Stable id: `0x00360142`
 - Symbol: `labbot/Save2Receive` (server, serverTick, win64)
@@ -3921,7 +3921,7 @@ Delivers a synthetic player save payload into Save2 during labbot join (native/s
 
 ### `labbot.arrayReserve`
 
-Reserves capacity on the session frame array when injecting synthetic labbot frames on the session thread (native/services/labbot/labbot.cpp).
+Reserves capacity on the session frame array when injecting synthetic labbot frames on the session thread.
 
 - Stable id: `0x00360143`
 - Symbol: `labbot/ArrayReserve` (server, any, win64)
@@ -4021,7 +4021,7 @@ Game function audio/SoundStop.
 
 ### `audio.soundSetVolume`
 
-3rd Win64 arg is float (xmm2); 4th arg is int64 (r9).
+3rd Win64 arg is float (xmm2); 4th arg is int64.
 
 - Stable id: `0x0036014d`
 - Symbol: `audio/SoundSetVolume` (client, clientMain, win64)
@@ -4191,7 +4191,7 @@ On-demand spawn hook (detour_typed_checked). Inspects caller return address agai
 
 ### `pins.create`
 
-Called only on client Pre under SEH guard after verifying all 20 captured pins/* layout constants. Result byte 0 = success, 0x27 = alloc failure; returns outResult.
+Called only on client Pre under SEH guard after verifying all 20 captured pins/* layout constants. Result byte 0 = success, = alloc failure; returns outResult.
 
 - Stable id: `0x0036015d`
 - Symbol: `pins/Create` (client, clientMain, win64)
@@ -4211,7 +4211,7 @@ UNSAFE for unchecked handles: bitmap dereference precedes slot-count check! pins
 
 ### `pins.listHeader`
 
-Tiny getter returning registry+0x80 (head, tail, count). Verified return == registry + 0x80.
+Tiny getter returning registry (head, tail, count). Verified return == registry.
 
 - Stable id: `0x0036015f`
 - Symbol: `pins/ListHeader` (client, clientMain, win64)
@@ -4221,7 +4221,7 @@ Tiny getter returning registry+0x80 (head, tail, count). Verified return == regi
 
 ### `pins.generation`
 
-Tiny getter returning u32 generation at registry+0x38.
+Tiny getter returning u32 generation at registry.
 
 - Stable id: `0x00360160`
 - Symbol: `pins/Generation` (client, clientMain, win64)
@@ -4845,7 +4845,7 @@ Game function skills/UiLayerEnd.
 
 ### `steamguard.reportAchievements`
 
-Process-lifetime guard hook (never revoked). Suppresses Steam achievement unlock reporting (returns 0 without calling original) when mods are active; validates entry bytes, foreign_over, link_present, and steamguard/AchievementUnlockText .rdata anchor.
+Process-lifetime guard hook (never revoked). Suppresses Steam achievement unlock reporting (returns 0 without calling original) when mods are active; validates entry bytes, foreign_over, link_present, and steamguard/AchievementUnlockText.rdata anchor.
 
 - Stable id: `0x0036019e`
 - Symbol: `steamguard/ReportAchievements` (client, any, win64)
@@ -5351,7 +5351,7 @@ Named in server.d/world.json for shared-progression mods (marks component change
 
 ### `core.addLogListener`
 
-Registers a callback listener on the game engine's internal log sink (native/core/src/log.cpp).
+Registers a callback listener on the game engine's internal log sink.
 
 - Stable id: `0x003601d0`
 - Symbol: `AddLogListener` (both, any, win64)
@@ -5667,7 +5667,7 @@ Client shutdown teardown; tapped before GPU/UI resource destruction so character
 
 ### `ui.itemDetailBar`
 
-Thumbnail progress-bar drawer invoked for item detail tooltips (no parent function entry symbol in sigdb; anchored on ui/DetailBarDraw).
+Thumbnail progress-bar drawer invoked for item detail tooltips.
 
 - Stable id: `0x003601e6`
 - Symbol: `ui/DetailBarDraw` (client, clientMain, win64)
@@ -5681,7 +5681,7 @@ Thumbnail progress-bar drawer invoked for item detail tooltips (no parent functi
 
 ### `ui.backpackScreen`
 
-Backpack tab UI builder (no parent function entry symbol in sigdb; anchored on ui/BackpackCollectSlots and hosts all 3 Backpack tab taps).
+Backpack tab UI builder.
 
 - Stable id: `0x003601e7`
 - Symbol: `ui/BackpackCollectSlots` (client, clientMain, win64)
@@ -5697,7 +5697,7 @@ Backpack tab UI builder (no parent function entry symbol in sigdb; anchored on u
 
 ### `ui.systemMenuColumn`
 
-System Menu button column builder (no parent function entry symbol in sigdb; anchored on ui/SystemMenuColumnOpened).
+System Menu button column builder.
 
 - Stable id: `0x003601e8`
 - Symbol: `ui/SystemMenuColumnOpened` (client, clientMain, win64)
@@ -5712,7 +5712,7 @@ System Menu button column builder (no parent function entry symbol in sigdb; anc
 
 ### `ui.hudMenuController`
 
-HUD tabbed menu controller (no parent function entry symbol in sigdb; anchored on ui/HudMenuTabRead).
+HUD tabbed menu controller.
 
 - Stable id: `0x003601e9`
 - Symbol: `ui/HudMenuTabRead` (client, clientMain, win64)
@@ -5727,7 +5727,7 @@ HUD tabbed menu controller (no parent function entry symbol in sigdb; anchored o
 
 ### `ui.mapCentering`
 
-Map centering scope open site (no parent function entry symbol in sigdb; anchored on ui/MapCenteringOpen).
+Map centering scope open site.
 
 - Stable id: `0x003601ea`
 - Symbol: `ui/MapCenteringOpen` (client, clientMain, win64)
@@ -5741,7 +5741,7 @@ Map centering scope open site (no parent function entry symbol in sigdb; anchore
 
 ### `chat.markupParser`
 
-Rich-text markup tag parser (no parent function entry symbol in sigdb; anchored on chatui/MarkupTagMiss and hosts both opening and closing tag miss taps).
+Rich-text markup tag parser.
 
 - Stable id: `0x003601eb`
 - Symbol: `chatui/MarkupTagMiss` (client, clientMain, win64)
@@ -5756,7 +5756,7 @@ Rich-text markup tag parser (no parent function entry symbol in sigdb; anchored 
 
 ### `chat.hudChatGate`
 
-Multiplayer gate hiding the HUD chat box in solo/offline mode (no parent function entry symbol in sigdb).
+Multiplayer gate hiding the HUD chat box in solo/offline mode.
 
 - Stable id: `0x003601ec`
 - Symbol: `chatui/HudChatGate` (client, clientMain, win64)
@@ -5770,7 +5770,7 @@ Multiplayer gate hiding the HUD chat box in solo/offline mode (no parent functio
 
 ### `chat.openGate`
 
-Multiplayer gate blocking the chat open hotkey in solo/offline mode (no parent function entry symbol in sigdb).
+Multiplayer gate blocking the chat open hotkey in solo/offline mode.
 
 - Stable id: `0x003601ed`
 - Symbol: `chatui/ChatOpenGate` (client, clientMain, win64)
@@ -5784,7 +5784,7 @@ Multiplayer gate blocking the chat open hotkey in solo/offline mode (no parent f
 
 ### `client.cursorTrace`
 
-Client cursor raycast and build-cursor query pass (client_cursor; no parent function entry symbol in sigdb, anchored on client/CrosshairObserved).
+Client cursor raycast and build-cursor query pass.
 
 - Stable id: `0x003601ee`
 - Symbol: `client/CrosshairObserved` (client, clientMain, win64)
@@ -5799,7 +5799,7 @@ Client cursor raycast and build-cursor query pass (client_cursor; no parent func
 
 ### `render.outlinePalette0`
 
-First outline palette colour conversion function (no parent function entry symbol in sigdb; anchored on outline/Palette0.Group1).
+First outline palette colour conversion function.
 
 - Stable id: `0x003601ef`
 - Symbol: `outline/Palette0.Group1` (client, render, win64)
@@ -5814,7 +5814,7 @@ First outline palette colour conversion function (no parent function entry symbo
 
 ### `render.outlinePalette1`
 
-Second outline palette colour conversion function (no parent function entry symbol in sigdb; anchored on outline/Palette1.Group1).
+Second outline palette colour conversion function.
 
 - Stable id: `0x003601f0`
 - Symbol: `outline/Palette1.Group1` (client, render, win64)
@@ -5829,7 +5829,7 @@ Second outline palette colour conversion function (no parent function entry symb
 
 ### `items.createPide`
 
-Scope anchor for mid-function tap(s) in items/CreatePide (sigdbScopeOnly).
+Scope anchor for mid-function tap(s) in items/CreatePide.
 
 - Stable id: `0x003601f1`
 - Symbol: `items/CreatePide` (both, jobWorker, win64)
@@ -5844,7 +5844,7 @@ Scope anchor for mid-function tap(s) in items/CreatePide (sigdbScopeOnly).
 
 ### `items.armorSlot`
 
-Scope anchor for mid-function tap(s) in items/ArmorSlot (sigdbScopeOnly).
+Scope anchor for mid-function tap(s) in items/ArmorSlot.
 
 - Stable id: `0x003601f2`
 - Symbol: `items/ArmorSlot` (both, jobWorker, win64)
@@ -5859,7 +5859,7 @@ Scope anchor for mid-function tap(s) in items/ArmorSlot (sigdbScopeOnly).
 
 ### `gameplay.inventorySort`
 
-Scope anchor for mid-function tap(s) in gameplay/InventorySort (sigdbScopeOnly).
+Scope anchor for mid-function tap(s) in gameplay/InventorySort.
 
 - Stable id: `0x003601f3`
 - Symbol: `gameplay/InventorySort` (both, jobWorker, win64)
@@ -6386,7 +6386,7 @@ Scope anchor for DeathProgram mid-function tap(s).
 
 ### `worldtables.previewFill`
 
-Client shape-preview fill function (client 27063612 RVA 0x52350; docs/re/building.md section 1.7). No separate function-entry symbol exists in sigdb; matched directly inside the body at offset +29. To fold into gameFunctions.json, either add a function-entry anchor symbol for previewFill or allow standalone mid-site anchors.
+Client shape-preview fill function. No separate function-entry symbol exists in sigdb; matched directly inside the body at offset +29. To fold into gameFunctions.json, either add a function-entry anchor symbol for previewFill or allow standalone mid-site anchors.
 
 - Stable id: `0x00360218`
 - Symbol: `worldtables/PreviewSizeCheck` (client, clientMain, win64)
@@ -6400,7 +6400,7 @@ Client shape-preview fill function (client 27063612 RVA 0x52350; docs/re/buildin
 
 ### `worldtables.previewRotate`
 
-Client shape-preview rotation function (client 27063612 RVA 0x59b30; docs/re/building.md section 1.7). No separate function-entry symbol exists in sigdb; matched directly inside the body at offset +23 after zeroing the stack array's allocator slot.
+Client shape-preview rotation function. No separate function-entry symbol exists in sigdb; matched directly inside the body at offset +23 after zeroing the stack array's allocator slot.
 
 - Stable id: `0x00360219`
 - Symbol: `worldtables/PreviewRotate` (client, clientMain, win64)
@@ -6414,7 +6414,7 @@ Client shape-preview rotation function (client 27063612 RVA 0x59b30; docs/re/bui
 
 ### `content.lootContainerGenerate`
 
-Container loot generation function (server.d/loot.json scope anchor; not entry-hooked or called)
+Container loot generation function
 
 - Stable id: `0x0036021a`
 - Symbol: `content/LootContainerGenerate` (both, jobWorker, win64)
@@ -6428,7 +6428,7 @@ Container loot generation function (server.d/loot.json scope anchor; not entry-h
 
 ### `content.itemTooltip`
 
-Client item tooltip builder (unnamed in sigdb; client 26430625 0xb21000, 27063612 0xb272d0)
+Client item tooltip builder
 
 - Stable id: `0x0036021b`
 - Symbol: `content/ItemShownTooltip` (client, clientMain, win64)
@@ -6442,7 +6442,7 @@ Client item tooltip builder (unnamed in sigdb; client 26430625 0xb21000, 2706361
 
 ### `content.itemPresentation`
 
-Client item presentation constructor tools/MaterialPreview (unnamed in sigdb; client 26430625 0xb1a230, 27063612 0xb20600)
+Client item presentation constructor tools/MaterialPreview
 
 - Stable id: `0x0036021c`
 - Symbol: `content/ItemShownPresentation` (client, clientMain, win64)
@@ -6456,7 +6456,7 @@ Client item presentation constructor tools/MaterialPreview (unnamed in sigdb; cl
 
 ### `limits.altarUiFill`
 
-Client base-menu per-altar UI list fill loop (unnamed in sigdb; matched directly at limits/AltarUiFill)
+Client base-menu per-altar UI list fill loop
 
 - Stable id: `0x0036021d`
 - Symbol: `limits/AltarUiFill` (client, clientMain, win64)
@@ -6470,7 +6470,7 @@ Client base-menu per-altar UI list fill loop (unnamed in sigdb; matched directly
 
 ### `net.sessionReceiveLoop`
 
-Dedicated-server session thread receive step (server.d/net.json scope anchor; not entry-hooked or called)
+Dedicated-server session thread receive step
 
 - Stable id: `0x0036021e`
 - Symbol: `net/SessionReceiveLoop` (server, any, win64)
@@ -6485,7 +6485,7 @@ Dedicated-server session thread receive step (server.d/net.json scope anchor; no
 
 ### `camera.renderFovSelected`
 
-Client renderer camera selection and visual frame commit (client.d/camera.json, client.d/sites-camera-client.json)
+Client renderer camera selection and visual frame commit
 
 - Stable id: `0x0036021f`
 - Symbol: `camera/RenderFovSelected` (client, render, win64)
@@ -6499,7 +6499,7 @@ Client renderer camera selection and visual frame commit (client.d/camera.json, 
 
 ### `camera.visualFrameReady`
 
-Client renderer camera selection and visual frame commit (client.d/camera.json, client.d/sites-camera-client.json)
+Client renderer camera selection and visual frame commit
 
 - Stable id: `0x00360220`
 - Symbol: `camera/VisualFrameReady` (client, render, win64)
@@ -6513,7 +6513,7 @@ Client renderer camera selection and visual frame commit (client.d/camera.json, 
 
 ### `markers.replicateHiddenTest`
 
-replicate_map_markers_for_ui (client map marker replication job, client.d/map-native.json)
+replicate_map_markers_for_ui
 
 - Stable id: `0x00360221`
 - Symbol: `markers/ReplicateHiddenTest` (client, jobWorker, win64)
@@ -6527,7 +6527,7 @@ replicate_map_markers_for_ui (client map marker replication job, client.d/map-na
 
 ### `markers.mapDeleteRead`
 
-Map screen input handler Remove action (client 26430625 0xc2fb40, client.d/markers-map-delete.json)
+Map screen input handler Remove action
 
 - Stable id: `0x00360222`
 - Symbol: `markers/MapDeleteRead` (client, clientMain, win64)
@@ -6541,7 +6541,7 @@ Map screen input handler Remove action (client 26430625 0xc2fb40, client.d/marke
 
 ### `pacing.loopWait`
 
-Main loop, client message wait, server loop wait, and task worker pool setup (server.d/pacing.json, client.d/pacing.json)
+Main loop, client message wait, server loop wait, and task worker pool setup
 
 - Stable id: `0x00360223`
 - Symbol: `pacing/LoopWait` (both, any, win64)
@@ -6555,7 +6555,7 @@ Main loop, client message wait, server loop wait, and task worker pool setup (se
 
 ### `pacing.messageWait`
 
-Main loop, client message wait, server loop wait, and task worker pool setup (server.d/pacing.json, client.d/pacing.json)
+Main loop, client message wait, server loop wait, and task worker pool setup
 
 - Stable id: `0x00360224`
 - Symbol: `pacing/MessageWait` (client, clientMain, win64)
@@ -6569,7 +6569,7 @@ Main loop, client message wait, server loop wait, and task worker pool setup (se
 
 ### `pacing.serverWait`
 
-Main loop, client message wait, server loop wait, and task worker pool setup (server.d/pacing.json, client.d/pacing.json)
+Main loop, client message wait, server loop wait, and task worker pool setup
 
 - Stable id: `0x00360225`
 - Symbol: `pacing/ServerWait` (both, serverTick, win64)
@@ -6583,7 +6583,7 @@ Main loop, client message wait, server loop wait, and task worker pool setup (se
 
 ### `pacing.defaultWorkers`
 
-Main loop, client message wait, server loop wait, and task worker pool setup (server.d/pacing.json, client.d/pacing.json)
+Main loop, client message wait, server loop wait, and task worker pool setup
 
 - Stable id: `0x00360226`
 - Symbol: `pacing/DefaultWorkers` (both, any, win64)
@@ -6597,7 +6597,7 @@ Main loop, client message wait, server loop wait, and task worker pool setup (se
 
 ### `pacing.backgroundWorkers`
 
-Main loop, client message wait, server loop wait, and task worker pool setup (server.d/pacing.json, client.d/pacing.json)
+Main loop, client message wait, server loop wait, and task worker pool setup
 
 - Stable id: `0x00360227`
 - Symbol: `pacing/BackgroundWorkers` (both, any, win64)
@@ -6611,7 +6611,7 @@ Main loop, client message wait, server loop wait, and task worker pool setup (se
 
 ### `players.jumpTypeChooser`
 
-Player jump type selection function (server.d/player-jump.json, server.d/sites-players.json)
+Player jump type selection function
 
 - Stable id: `0x00360228`
 - Symbol: `players/JumpTypeChooser` (both, jobWorker, win64)
@@ -6625,7 +6625,7 @@ Player jump type selection function (server.d/player-jump.json, server.d/sites-p
 
 ### `quests.knowledgeInputPush`
 
-handle_knowledge_trigger_input (server.d/quests.json, server.d/sites-quests.json)
+handle_knowledge_trigger_input
 
 - Stable id: `0x00360229`
 - Symbol: `quests/KnowledgeInputPush` (both, jobWorker, win64)
@@ -6639,7 +6639,7 @@ handle_knowledge_trigger_input (server.d/quests.json, server.d/sites-quests.json
 
 ### `quests.dialogLineFound`
 
-unlock_knowledge_from_dialog_option_input (server.d/quests.json, server.d/sites-quests.json; scoped after quests/FindDialogLine)
+unlock_knowledge_from_dialog_option_input
 
 - Stable id: `0x0036022a`
 - Symbol: `quests/DialogLineFound` (both, jobWorker, win64)
@@ -6653,7 +6653,7 @@ unlock_knowledge_from_dialog_option_input (server.d/quests.json, server.d/sites-
 
 ### `tools.brushQueryFrame`
 
-Client terrain brush picker frame around call to tools/BrushQuery (client.d/tools-presentation.json, client.d/sites-tools-client.json)
+Client terrain brush picker frame around call to tools/BrushQuery
 
 - Stable id: `0x0036022b`
 - Symbol: `tools/BrushQueryFrame` (client, clientMain, win64)
@@ -6667,7 +6667,7 @@ Client terrain brush picker frame around call to tools/BrushQuery (client.d/tool
 
 ### `visuals.resolveSpawnEntity`
 
-ResolveSpawnEntityRequest glider spawn visual resolution (server.d/visuals.json, server.d/sites-visuals.json)
+ResolveSpawnEntityRequest glider spawn visual resolution
 
 - Stable id: `0x0036022c`
 - Symbol: `visuals/ResolveSpawnEntity` (both, jobWorker, win64)
@@ -6681,7 +6681,7 @@ ResolveSpawnEntityRequest glider spawn visual resolution (server.d/visuals.json,
 
 ### `items.getItemVolume`
 
-Computes the Volume impact value (OptS32) of an item (migrated from server.d/hooks.json sigs).
+Computes the Volume impact value (OptS32) of an item.
 
 - Stable id: `0x0036022d`
 - Symbol: `items/GetItemVolume` (both, any, win64)
@@ -6691,7 +6691,7 @@ Computes the Volume impact value (OptS32) of an item (migrated from server.d/hoo
 
 ### `weather.sampleAt`
 
-Samples weather state (WeatherSample, four floats) at a world transform and timestamp (migrated from server.d/hooks.json sigs).
+Samples weather state (WeatherSample, four floats) at a world transform and timestamp.
 
 - Stable id: `0x0036022e`
 - Symbol: `weather/SampleAt` (both, serverTick, win64)
@@ -6740,7 +6740,7 @@ Draws floating hit-label text lines (Crit!, Weakspot, etc.) from a 5-slot timest
 
 ### `ui.chestBackpackPane`
 
-ChestBackpackPane UI builder for the left player-backpack pane in chest and factory transfer screens (no parent function entry symbol in sigdb; anchored on ui/BackpackChestCollectSlots).
+ChestBackpackPane UI builder for the left player-backpack pane in chest and factory transfer screens.
 
 - Stable id: `0x00360232`
 - Symbol: `ui/BackpackChestCollectSlots` (client, clientMain, win64)
@@ -6756,7 +6756,7 @@ ChestBackpackPane UI builder for the left player-backpack pane in chest and fact
 
 ### `ui.gridContainerDraw`
 
-GridContainerDraw UI helper called by ChestBackpackPane to render its backpack slot grid (no parent function entry symbol in sigdb; anchored on ui/BackpackChestGridDrawCall).
+GridContainerDraw UI helper called by ChestBackpackPane to render its backpack slot grid.
 
 - Stable id: `0x00360233`
 - Symbol: `ui/BackpackChestGridDrawCall` (client, clientMain, win64)
@@ -6771,7 +6771,7 @@ GridContainerDraw UI helper called by ChestBackpackPane to render its backpack s
 
 ### `ui.chestRightPane`
 
-ChestRightPane UI builder for the right-hand storage chest pane (no parent function entry symbol in sigdb; anchored on ui/ChestStorageScrollSize).
+ChestRightPane UI builder for the right-hand storage chest pane.
 
 - Stable id: `0x00360234`
 - Symbol: `ui/ChestStorageScrollSize` (client, clientMain, win64)

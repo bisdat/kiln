@@ -4709,23 +4709,35 @@ def _gf_humanize_type(m):
     return words
 
 
+def _gf_public_doc(entry, keep_symbol=False):
+    """An entry's doc in plain words for the published outputs (the C# descriptors' summaries and the gameFunctions page):
+    no hex address or +0x offset, C++ source path, keen:: name or em dash, and (unless keep_symbol: the page's tables
+    name it anyway) not the entry's own sigdb symbol. A hex size reads in decimal ("0xF0-byte" -> "240-byte"); a
+    "via"/"at"/"in"/"from"/"and" that only led into a removed word goes with it."""
+    doc = (entry.get("doc") or "").replace("\u2014", " - ")
+    sym = entry.get("symbol") or ""
+    if not doc:
+        return ""
+    lead = r"(?:\b(?:via|at|in|from|and)\s+)?"
+    doc = GF_CS_INTERNAL_PAREN.sub("", doc)
+    if sym and "/" in sym and not keep_symbol:
+        doc = re.sub(lead + re.escape(sym) + r"(?![\w/])", "", doc)
+    doc = re.sub(r"\ba\s+keen::([A-Za-z0-9_:<>,]*)", lambda m: ("an " if _gf_humanize_type(m)[:1] in "aeiou" else "a ") + _gf_humanize_type(m), doc)
+    doc = re.sub(r"\bkeen::([A-Za-z0-9_:<>,]*)", _gf_humanize_type, doc)
+    doc = re.sub(r"\b0x([0-9a-fA-F]+)-byte\b", lambda m: f"{int(m.group(1), 16)}-byte", doc)
+    doc = re.sub(lead + r"\s*\+\s*0x[0-9a-fA-F]+\b", "", doc)
+    doc = re.sub(lead + r"(?<!\w)0x[0-9a-fA-F]+\b", "", doc)
+    doc = re.sub(lead + r"\bnative/[A-Za-z0-9_./-]+", "", doc)
+    doc = re.sub(r"\b(?:via|at)\s+(?=[.,;:]|\s*$)", "", doc)
+    doc = re.sub(r"\s{2,}", " ", doc).strip()
+    return re.sub(r"\s+([.,;:])", r"\1", doc)
+
+
 def _gf_cs_summary(entry):
     """Build a plain-English XML doc summary for an advanced C# GameFunctionDescriptor.
     Never leaks raw sigdb symbols, hex RVAs, C++ source paths, keen:: types, or em dashes."""
     dname = (entry.get("displayName") or entry["id"]).replace("\u2014", " - ").strip()
-    doc = (entry.get("doc") or "").replace("\u2014", " - ")
-    sym = entry.get("symbol") or ""
-    if doc:
-        doc = GF_CS_INTERNAL_PAREN.sub("", doc)
-        if sym and "/" in sym:
-            doc = doc.replace(sym, "")
-        doc = re.sub(r"\ba\s+keen::([A-Za-z0-9_:<>,]*)", lambda m: ("an " if _gf_humanize_type(m)[:1] in "aeiou" else "a ") + _gf_humanize_type(m), doc)
-        doc = re.sub(r"\bkeen::([A-Za-z0-9_:<>,]*)", _gf_humanize_type, doc)
-        doc = re.sub(r"\b0x[0-9a-fA-F]+\b", "", doc)
-        doc = re.sub(r"\bnative/[A-Za-z0-9_./-]+", "", doc)
-        doc = re.sub(r"\b(?:via|at)\s+(?=[.,;:]|\s*$)", "", doc)
-        doc = re.sub(r"\s{2,}", " ", doc).strip()
-        doc = re.sub(r"\s+([.,;:])", r"\1", doc)
+    doc = _gf_public_doc(entry)
     modes = ", ".join(entry.get("modes") or []) or "none"
     base = f"{dname} ({entry['id']})."
     if doc:
@@ -4825,8 +4837,8 @@ def render_gate_functions_doc(reg, lock):
         ) or "none"
         lines.append(f"### {q}{e['id']}{q}")
         lines.append("")
-        if e.get("doc"):
-            lines.append(e["doc"])
+        if _gf_public_doc(e, keep_symbol=True):
+            lines.append(_gf_public_doc(e, keep_symbol=True))
             lines.append("")
         lines.append(f"- Stable id: {q}0x{sid:08x}{q}")
         lines.append(f"- Symbol: {q}{e['symbol']}{q} ({e['side']}, {e['thread']}, {e['callingConvention']})")
