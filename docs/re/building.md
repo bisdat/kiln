@@ -765,8 +765,20 @@ the sites below are 27234833's, the instructions and displacements are byte-iden
    looks an item or a dye up: **what the record holds is drawn**, every call.
 
 The other four `AppearancePrefix` callers (`0x463860`, `0x84ef05`, `0xbfbf8f`, `0xc198e5`) fill their own buffers for
-other previews (their destination is not `G38UiPlayData`); they are not the equipment screen and kiln.visuals leaves
-them alone.
+other previews (their destination is not `G38UiPlayData`). None of them calls `ResolveEquipmentVisuals` first: each
+zeroes its own 24-entry array on its stack and fills it from item ids, so no array of theirs can hold a Kiln dye copy and
+the detour's pointer test (below) leaves them alone. `ResolveEquipmentVisuals` has three callers (`0x38d383`, `0x38db99`
+= the producer above, `0x38e619`), all with the array on their own stack; only the producer passes it to
+`AppearancePrefix`, with no call in between.
+
+Two more facts the detour relies on (27234833 sites):
+- `AppearancePrefix` first resets all 24 records to one empty record (its call at +0x7c copies a stack template with a
+  zero GUID and the byte 0 into each), then fills them. A record it gives up on (an empty slot, an item id the registry
+  does not find, a slot another piece hides, no model) keeps that zero GUID, so "the GUID is not zero" means "written by
+  this call". A failed item lookup is also what makes it return false (`[rsp+0x118]`, the home slot of `rdx`, is the
+  result); the loop goes on with the next record.
+- `LocalProducer` does not test the returned bool: the next instructions copy the blend masks and the `CharacterSetup`
+  into `G38UiPlayData`, and the records are used either way. So the patch does not depend on the bool either.
 
 **What kiln.visuals does** (`native/services/visuals`, cap `visuals.colors_preview`): a detour on `AppearancePrefix`
 (an already pinned symbol: no new function). Its `ResolveEquipmentVisuals` hook leaves, per thread, the colours it drew
@@ -793,6 +805,9 @@ decodes both ends on every measured build and checks they name the same places; 
 
 Not checked in a real client: that the equipment screen opens with the same record layout at run time (this is static
 proof only), and how a recoloured held weapon or shield draws in the preview (its record is patched like any other slot's).
+`Update` writes the three shader parameters only for a record whose byte is set and keeps the model instance while the
+GUID is the same, so a recolour removed from a piece whose item and dye have no colours of their own (`isSet` clear: the
+byte goes back to 0) may keep showing the old colours in the preview until that piece's model changes; also not checked.
 
 ### 3.3 Bodies **[data]**
 - One skeleton, `87b29df6…`, 102 joints, for both genders.
