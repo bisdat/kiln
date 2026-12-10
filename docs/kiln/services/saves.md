@@ -728,8 +728,10 @@ Two keys:
 - `paid`: the outcomes of `PaidChanges` (the newest 4,096): `state` is `PaidChangeState`, `refusal` `PaidChangeRefusal`.
 - At a load whose data is the world file's own (`Exact`, `Staged`), a committed receipt paid from a holder that is no player
   proves its debit; a paid change left `pending` in an item's record is then rolled forward. Anything else is `Uncertain` or
-  `Refused` ([modding/item-costs.md "Across a restart"](../modding/item-costs.md#across-a-restart)). An unreadable document
-  is logged and skipped (nothing restored from it); a newer `format` is not read.
+  `Refused` ([modding/item-costs.md "Across a restart"](../modding/item-costs.md#across-a-restart)). An `Uncertain` one is
+  the asking mod's to settle: Kiln neither makes its change nor refunds it, and lists it in `PaidChanges.Recovered()` and a
+  `PaidChangeRecoveredEvent` ([An uncertain paid change](../modding/item-costs.md#an-uncertain-paid-change-your-mod-decides)).
+  An unreadable document is logged and skipped (nothing restored from it); a newer `format` is not read.
 
 ## Saves
 

@@ -73,7 +73,10 @@ refused `Busy` rather than looked up without the save's ids.
 
 **A cost and instance data changes as one** (since 0.2.0-dev.32.35): `PaidChanges.Apply` in Kiln.Saves pays one cost and
 makes instance data changes on one item in the tick the cost is committed, and recovers the pair after a restart:
-[modding/item-costs.md "Pay for a change to one item"](../modding/item-costs.md#pay-for-a-change-to-one-item).
+[modding/item-costs.md "Pay for a change to one item"](../modding/item-costs.md#pay-for-a-change-to-one-item). One a load
+cannot prove (a cost from a player's inventory, data older than its world file) is `Uncertain`: Kiln neither makes its
+change nor refunds its cost, and the mod that asked decides what the player is owed, from `PaidChangeRecoveredEvent` or
+`PaidChanges.Recovered()` ([An uncertain paid change](../modding/item-costs.md#an-uncertain-paid-change-your-mod-decides)).
 
 **One refund per paid receipt.** `Refund` gives back what kiln.item_costs itself took under the receipt's request id (it
 keeps the last 65,536 paid takes and wears of the process), never what a receipt handed in says: a changed copy, one made

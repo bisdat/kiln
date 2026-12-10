@@ -72,3 +72,35 @@ private async Task Engrave(CommandContext c)
 #line default
     }
 }
+
+namespace DocSnippets.docs_modding_item_costs_3
+{
+    using static DocSnippets.docs_modding_item_costs_3.Stubs;
+    internal static class Stubs
+    {
+        public static ItemId Shards => default!;
+    }
+    public sealed partial class Snippet : Mod
+    {
+#line 171 "docs/kiln/modding/item-costs.md"
+readonly List<PaidChangeResult> _undecided = [];
+
+[Subscribe]
+private void OnPaidChangeRecovered(PaidChangeRecoveredEvent e)
+{
+    var r = e.Result;
+    if (r.Mod != Context.Info.Id || r.State != PaidChangeState.Uncertain) return;  // another mod's, or one Kiln settled
+    Log.Warn(r.ToString());   // the request id, the item, the keys and why
+    _undecided.Add(r);        // decide when the player who paid is back
+}
+
+// the player is back and the 5 shards are gone: give them back
+private async Task GiveBack(EntityId player, PaidChangeResult r)
+{
+    if (!Items.Available) return;   // kiln.items is off: nothing can be given now
+    var given = await Items.Give(player, Shards, 5, options: GiveOptions.Notify);
+    if (given.Status == ItemsStatus.Done) _undecided.Remove(r);
+}
+#line default
+    }
+}

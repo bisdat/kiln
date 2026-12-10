@@ -117,7 +117,7 @@ private async Task Engrave(CommandContext c)
 |---|---|
 | `Applied` | the cost was taken and every change is on the item |
 | `Refused` | nothing taken, nothing changed: `Refusal` is `Cost` (the receipt's `Refusal` says why), `RequestConflict` (the id is another paid change's, or a plain cost's), or `NotKept` (the item is in no holder a save keeps: refused before anything is paid) |
-| `Uncertain` | whether the cost was taken is not known; nothing changed. Kiln never refunds it: decide in your mod what the player is owed |
+| `Uncertain` | whether the cost was taken is not known; nothing changed. Kiln never refunds it: decide in your mod what the player is owed ([how](#an-uncertain-paid-change-your-mod-decides)) |
 | `Recovered` | taken before a restart, proven by the save that came back, and the changes made after the load (on the item's record: they are on the item when it is back) |
 | `PaidNotApplied` | taken, but the item's data was gone first (the item was destroyed, or its record lost or set aside): `Cost` is the receipt, refund it with `ItemCosts.Refund` if you want (after a restart, to the holder of now: `Refund(receipt, requestId, holder)`) |
 | `Pending` | (`Find` only) the cost has not settled yet |
@@ -136,7 +136,7 @@ What a load decides about a paid change that was still running when the world wa
 | The save shows | Paid from | The world's data | Then |
 |---|---|---|---|
 | the cost committed | a chest or another world holder | as saved (the world file's own generation) | `Recovered`: the changes are made after the load |
-| the cost committed | a player's inventory | any | `Uncertain`: the character file that comes back may be older than the world and not carry the debit; nothing changed, no refund |
+| the cost committed | a player's inventory | any | `Uncertain`: the character file that comes back may be older than the world and not carry the debit; nothing changed, no refund: [your mod decides](#an-uncertain-paid-change-your-mod-decides) |
 | the cost committed | any | older than the world file | `Uncertain`: whether the debit is in the world that came back is not known |
 | the cost committed after the save, in this process | any | a world loaded again without a restart (a hosted game's reload) | `Uncertain`: the debit was in the world that ran on, not in the save that came back; a change still running then settles `PaidNotApplied` and never touches the loaded item |
 | an intent this Kiln cannot read | any | any | `Uncertain`, logged; the load goes on |
@@ -148,6 +148,45 @@ Each one raises `PaidChangeRecoveredEvent` after the load and is listed by `Paid
 item's data is then lost (the item is gone, or its record set aside) raises it again as `PaidNotApplied`. A plain `ItemCosts` cost
 follows the same rules for its receipt: the same id gets it back, and only a world holder's committed receipt on an exact load can
 be refunded.
+
+### An uncertain paid change: your mod decides
+
+`Uncertain` means Kiln cannot tell whether the price was taken. The usual case: a player paid from their own inventory and the
+game stopped between the cost and the change, so the character file that comes back may or may not carry the debit. Nothing on
+the item changed, and Kiln does nothing more about it: it never makes the change and never gives the price back. What the player
+is owed is your mod's call. You can:
+
+- **ask the player** (or leave it to an admin) whether the price is gone, and act on the answer;
+- **give the price back** yourself, with `Items.Give` to the player while they are in game. `ItemCosts.Refund` answers
+  `NothingToRefund` for it: Kiln only refunds what it can prove was taken;
+- **make the change** yourself, with `item.Set(key, value)` once you have the item again. The result's `Target` is
+  `ItemInstanceRef.None` after a load: it does not point at the item.
+
+**The list after a load.** Each paid change the load decided raises `PaidChangeRecoveredEvent` (on the tick thread, after the
+load), and `PaidChanges.Recovered()` returns them all until the world closes. Both carry every mod's, so check `Mod`.
+`RequestId` is the id you passed to `Apply`; `Item`, `Keys`, `Cost` and `Reason` say what it was. Who asked is not in it: if
+you need to know, keep your own note of request id and player.
+
+```csharp
+readonly List<PaidChangeResult> _undecided = [];
+
+[Subscribe]
+private void OnPaidChangeRecovered(PaidChangeRecoveredEvent e)
+{
+    var r = e.Result;
+    if (r.Mod != Context.Info.Id || r.State != PaidChangeState.Uncertain) return;  // another mod's, or one Kiln settled
+    Log.Warn(r.ToString());   // the request id, the item, the keys and why
+    _undecided.Add(r);        // decide when the player who paid is back
+}
+
+// the player is back and the 5 shards are gone: give them back
+private async Task GiveBack(EntityId player, PaidChangeResult r)
+{
+    if (!Items.Available) return;   // kiln.items is off: nothing can be given now
+    var given = await Items.Give(player, Shards, 5, options: GiveOptions.Notify);
+    if (given.Status == ItemsStatus.Done) _undecided.Remove(r);
+}
+```
 
 ## Errors
 
