@@ -142,6 +142,10 @@ pub struct LauncherSettings {
     /// of sight, once each (crate::notify). On by default: they only come when the window cannot show them.
     #[serde(default = "yes")]
     pub desktop_notifications: bool,
+    /// (0.2.0-dev.32.35) "Let AI assistants manage Kiln" (Settings > Advanced > AI assistants): the launcher's MCP server
+    /// on 127.0.0.1 while the launcher runs (crate::mcp, docs/kiln/launcher/mcp.md). Off by default: the player turns it on.
+    #[serde(default)]
+    pub mcp_enabled: bool,
 }
 
 impl Default for LauncherSettings {
@@ -167,6 +171,7 @@ impl Default for LauncherSettings {
             steamcmd_path: None,
             tray_on_close: false,
             desktop_notifications: true,
+            mcp_enabled: false,
         }
     }
 }
@@ -536,6 +541,13 @@ pub fn check_steamcmd_setting(settings: &mut LauncherSettings) -> Result<(), Err
 #[tauri::command]
 pub async fn app_settings_set(app: AppHandle, settings: LauncherSettings) -> Result<LauncherSettings, Error> {
     let saved = save_settings(settings).await?;
+    // "Let AI assistants manage Kiln": the MCP server starts or stops at once (crate::mcp; off forgets its token)
+    let (on, host) = (saved.mcp_enabled, std::sync::Arc::new(crate::mcp::AppHost(app.clone())));
+    crate::state::blocking(move || {
+        crate::mcp::apply(host, &crate::state::dirs()?, on);
+        Ok(())
+    })
+    .await?;
     // "Keep running in the tray when closed": the tray icon goes up or away at once (crate::tray; it waits for the main
     // thread, so not on the async runtime)
     let keep = saved.tray_on_close;

@@ -231,6 +231,9 @@ export interface LauncherSettings {
    *  and an unverified game build, as desktop notifications while the launcher is out of sight (src-tauri/src/notify.rs).
    *  Default on; absent: on. */
   desktopNotifications?: boolean;
+  /** (0.2.0-dev.32.35) "Let AI assistants manage Kiln" (Settings > Advanced > AI assistants): the launcher's MCP server on
+   *  127.0.0.1 while the launcher runs (src-tauri/src/mcp). Default off; absent: off. */
+  mcpEnabled?: boolean;
 }
 /** The most `keepVersions` may be (kiln_manage::kept::KEEP_MAX). */
 export const KEEP_MAX = 5;
@@ -2195,6 +2198,48 @@ export interface StatusFeedSnapshot {
   distribution: Distribution;
   checking: boolean;
 }
+// ---------------------------------------------------------------- AI assistants (0.2.0-dev.32.35; src-tauri/src/mcp)
+
+/** A question a destructive MCP tool asks the player (`kiln://mcp-confirm` with state "ask"; src-tauri/src/mcp/confirm.rs). */
+export interface McpAsk {
+  id: string;
+  /** The tool that asks. */
+  tool: string;
+  /** What will happen, in one sentence. */
+  title: string;
+  /** What it touches, one line each. */
+  details: string[];
+  /** Seconds it waits for an answer; none is No. */
+  timeoutS: number;
+}
+/** `mcp_status`: Settings > Advanced > AI assistants. */
+export interface McpStatus {
+  /** The switch as saved (settings.mcpEnabled). */
+  enabled: boolean;
+  /** The server listens now. */
+  listening: boolean;
+  /** `http://127.0.0.1:<port>/mcp` while it listens. */
+  url: string | null;
+  port: number | null;
+  /** The token every request needs (while it listens). */
+  token: string | null;
+  /** Where the port and token are kept (only the user can read it). */
+  endpointFile: string;
+  /** What an MCP client starts: this launcher with `args` (`--mcp`, the stdio bridge). */
+  command: string;
+  args: string[];
+  /** Why it does not listen although the switch is on. */
+  error: string | null;
+  tools: string[];
+  /** Questions waiting for the player. */
+  pending: McpAsk[];
+}
+export const mcpStatus = () => call<McpStatus>("mcp_status");
+/** A new token: the old one is refused from now on. */
+export const mcpRotate = () => call<McpStatus>("mcp_rotate");
+/** The player's answer to a `kiln://mcp-confirm` question. */
+export const mcpConfirmAnswer = (id: string, yes: boolean) => call<null>("mcp_confirm_answer", { id, yes });
+
 export const statusFeedGet = () => call<StatusFeedSnapshot>("status_feed_get");
 export const statusFeedRefresh = () => call<StatusFeedSnapshot>("status_feed_refresh");
 export const statusFeedWake = () => call<null>("status_feed_wake");
@@ -3379,6 +3424,8 @@ export const COMMANDS = [
   "tray_status", "tray_menu", "tray_hidden", "tray_notify",
   // the live status feed
   "status_feed_get", "status_feed_refresh", "status_feed_wake",
+  // AI assistants (the launcher's MCP server)
+  "mcp_status", "mcp_rotate", "mcp_confirm_answer",
 ] as const;
 export type CommandName = (typeof COMMANDS)[number];
 
@@ -3415,6 +3462,8 @@ export interface KilnEvents {
   "kiln://datapack-link": { count: number };
   /** Live status feed updates (status_feed.rs): new release metadata, pack index updates, or announcements. */
   "kiln://status-feed": StatusFeedSnapshot;
+  /** (0.2.0-dev.32.35) A destructive MCP tool asks the player ("ask"), or its question is no longer open ("gone"). */
+  "kiln://mcp-confirm": (McpAsk & { state: "ask" }) | { state: "gone"; id: string };
 }
 export type KilnEventName = keyof KilnEvents;
 

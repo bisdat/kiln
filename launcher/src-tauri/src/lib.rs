@@ -61,6 +61,8 @@ pub mod watch;
 pub mod webproc;
 /// Remembers the desktop window size, position, and maximized state across restarts (`<data>/state/window.json`).
 pub mod window;
+/// (0.2.0-dev.32.35) "Let AI assistants manage Kiln": the launcher's MCP server on 127.0.0.1 and `--mcp`'s stdio bridge.
+pub mod mcp;
 
 /// `--selftest [--out <file>] [--keep]`: runs the Rust side headless and returns the exit code (see selftest.rs).
 pub fn selftest() -> i32 {
@@ -502,7 +504,11 @@ pub fn run() {
             commands::tray::tray_notify,
             commands::status_feed::status_feed_get,
             commands::status_feed::status_feed_refresh,
-            commands::status_feed::status_feed_wake
+            commands::status_feed::status_feed_wake,
+            // Settings > Advanced > AI assistants (crate::mcp)
+            commands::mcp::mcp_status,
+            commands::mcp::mcp_rotate,
+            commands::mcp::mcp_confirm_answer
         ]))
         .build(tauri::generate_context!())
         .expect("error while building the Kiln Launcher")
@@ -523,6 +529,8 @@ pub fn run() {
                 watch::leaving();
                 // the servers it started keep running: their run records for the next launcher (adopt.rs)
                 supervise::leaving();
+                // the AI assistants' server closes its port; its endpoint file stays for the next start (crate::mcp)
+                mcp::stop(None, false);
                 // the notifications still waiting for a click: their PowerShell / notify-send end with the launcher
                 notify::leaving();
                 commands::admin::close_web_panel_tunnels();
@@ -605,6 +613,10 @@ pub(crate) fn after_snapshot(app: &tauri::AppHandle) {
     tray::start(app);
     // live status feed: after 5 s, then every 60-180 s (jittered, conditional ETag) and on focus/wake (status_feed.rs)
     status_feed::start(app.clone());
+    // "Let AI assistants manage Kiln" on: the MCP server listens while the launcher runs (crate::mcp)
+    if state::read_settings().is_ok_and(|s| s.mcp_enabled) && let Ok(d) = state::dirs() {
+        mcp::apply(std::sync::Arc::new(mcp::AppHost(app.clone())), &d, true);
+    }
 
     // self-update: the state for this start, then a check after 8 s and every 6 hours (crate::selfupdate)
     #[cfg(feature = "self-update")]
