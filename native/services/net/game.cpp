@@ -220,11 +220,11 @@ bool session_kick(uintptr_t gs, uint32_t machine) {
     return gf::net::sessionKickMachine::call(g_game_owner, reinterpret_cast<void*>(session), machine, 0).ok();
 }
 
-bool machine_login(uintptr_t gs, uint32_t peer, uint8_t type) {
+bool machine_login(uintptr_t gs, uint32_t peer, uint8_t type, int32_t below_priority) {
     if (!valid_ptr(gs) || peer == 0) return false;
     // The game reads the message's first byte only (0x7af4e0: "movzx ecx, byte ptr [r8]"; r8 is then overwritten).
     uint8_t message[16] = {type};
-    return gf::net::machineLogin::call(g_game_owner, reinterpret_cast<void*>(gs), peer, message).ok();
+    return gf::net::machineLogin::call_downstream(g_game_owner, below_priority, reinterpret_cast<void*>(gs), peer, message).ok();
 }
 
 namespace {

@@ -252,7 +252,9 @@ uint8_t* call_orig_select(uint8_t* out, uint8_t* ctx, uint64_t style) {
         BypassGuard(const BypassGuard&) = delete;
         BypassGuard& operator=(const BypassGuard&) = delete;
     } guard;
-    const auto res = gf::creatures::selectAttack::call(g_owner, out, ctx, style);
+    // Downstream of Kiln's override (priority 0), as the old hook's original: a later override never replaces the game's
+    // answer Kiln asks for, and higher-priority subscribers see the game's call once.
+    const auto res = gf::creatures::selectAttack::call_downstream(g_owner, 0, out, ctx, style);
     return res.ok() ? static_cast<uint8_t*>(res.value) : out;
 }
 

@@ -2021,6 +2021,24 @@ void per_entity() {
         runner_call(reinterpret_cast<uintptr_t>(srec), [] {});
         check(archetype_of(ids[2], &rc) == reinterpret_cast<uintptr_t>(lay[2]) && rc == KILN_OK,
               "slice record: a runner skipped by a downstream hook leaves no stale same-program/count capture");
+        {
+            // The game's runner unwinding (an exception out of the slice) must clear the capture as a normal return does.
+            // invoke_for_test is noexcept, so this drives the entry dispatch directly: the throw crosses the dispatch.
+            const std::function<void()> thrower = [] { throw 17; };
+            const auto outer = g_runner_body;
+            g_runner_body = &thrower;
+            KilnCallFrame frame{};
+            frame.gpr[1] = reinterpret_cast<uint64_t>(srec);
+            bool unwound = false;
+            try {
+                (void)g_gf->invoke_hook_for_test(kiln::gate::functions::types::programRunner::kStableId, &frame, 0);
+            } catch (int) {
+                unwound = true;
+            }
+            g_runner_body = outer;
+            check(unwound && archetype_of(ids[2], &rc) == reinterpret_cast<uintptr_t>(lay[2]) && rc == KILN_OK,
+                  "slice record: unwinding a runner clears its capture before an unrelated trampoline");
+        }
         alignas(16) uint8_t inner[0x38];
         std::memcpy(inner, srec, sizeof inner);
         const auto other_layout = reinterpret_cast<uintptr_t>(lay[2]);

@@ -158,12 +158,23 @@ KilnResult KILN_CALL gf_unsubscribe(KilnHandle h) {
     return KILN_OK;
 }
 
+int full_calls = 0, downstream_calls = 0;  // the lookup through its whole chain / below a priority (call_ex)
 KilnResult KILN_CALL gf_call(KilnOwner, uint32_t sid, KilnCallFrame* f) {
     if (sid == kiln::gate::functions::content::itemRegistryFind::kStableId) {
+        ++full_calls;
         f->rax = static_cast<uint64_t>(entry(static_cast<uint32_t>(f->gpr[0]), static_cast<uintptr_t>(f->gpr[1])));
         return KILN_OK;
     }
     return KILN_ERR_NOT_FOUND;
+}
+// Downstream of priority 0 (Kiln's own After): the game's lookup without Kiln's link, as the old hook's original.
+KilnResult KILN_CALL gf_call_ex(KilnOwner owner, uint32_t sid, KilnCallFrame* f, int32_t below, uint32_t flags) {
+    if (flags == 0) return gf_call(owner, sid, f);
+    if (sid != kiln::gate::functions::content::itemRegistryFind::kStableId) return KILN_ERR_NOT_FOUND;
+    if (flags != KILN_GF_CALL_EX_DOWNSTREAM || below != 0) return KILN_ERR_INVALID_ARGUMENT;
+    ++downstream_calls;
+    f->rax = static_cast<uint64_t>(real_find(static_cast<uint32_t>(f->gpr[0]), static_cast<uintptr_t>(f->gpr[1])));
+    return KILN_OK;
 }
 
 KilnGateFunctionsApi gf_api = [] {
@@ -174,6 +185,7 @@ KilnGateFunctionsApi gf_api = [] {
     a.subscribe = &gf_subscribe;
     a.unsubscribe = &gf_unsubscribe;
     a.call = &gf_call;
+    a.call_ex = &gf_call_ex;
     return a;
 }();
 
@@ -1052,6 +1064,20 @@ void case_cancelled_after_ignored() {
     kc::on_itemfind_after(ev);
     check(frame.rax == 0, "itemRegistryFind after ignores cancelled calls");
 }
+
+// Kiln's own probes of the game's lookup (call_itemfind_orig: a copy's base, the lacking set, the self-check's sample)
+// go downstream of its hook, as the old hook's original did: a subscriber above Kiln's never sees them.
+void case_own_probes_downstream() {
+    boot();
+    fake::server_world = 0;
+    registry_loaded(fake::kReg, 1);
+    const int full = fake::full_calls, down = fake::downstream_calls;
+    check(kc::call_itemfind_orig(fake::kKnown, fake::kReg) == reinterpret_cast<uintptr_t>(fake::known_item),
+          "Kiln's probe answers the game's item");
+    check(kc::call_itemfind_orig(0x0badf00d, fake::kReg) == 0, "Kiln's probe of an unknown id is the game's NULL");
+    check(fake::full_calls == full && fake::downstream_calls == down + 2,
+          "Kiln's probes run downstream of its own link (call_downstream below 0), not through the whole chain");
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1084,6 +1110,7 @@ int main(int argc, char** argv) {
         {"answering off (hook refused)", &case_answering_refused},
         {"uiTextureGet key restore and 32B alignment", &case_uitex_key_restore},
         {"cancelled itemRegistryFind after ignored", &case_cancelled_after_ignored},
+        {"Kiln's own probes go downstream", &case_own_probes_downstream},
     };
     std::string failed;
     for (const auto& [name, fn] : cases) {

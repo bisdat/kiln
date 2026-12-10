@@ -195,8 +195,10 @@ KilnResult KILN_CALL gf_unsubscribe(KilnHandle) {
     loca_before_destroy = nullptr;
     return KILN_OK;
 }
+int full_calls = 0, downstream_calls = 0;  // the lookup through its whole chain / below a priority (call_ex)
 KilnResult KILN_CALL gf_call(KilnOwner, uint32_t sid, KilnCallFrame* f) {
     if (sid == kiln::gate::functions::content::locaLookup::kStableId) {
+        ++full_calls;
         auto* r = entry(reinterpret_cast<kc::LocaResult*>(static_cast<uintptr_t>(f->gpr[0])),
                         reinterpret_cast<void*>(static_cast<uintptr_t>(f->gpr[1])),
                         static_cast<uint32_t>(f->gpr[2]));
@@ -212,6 +214,17 @@ KilnResult KILN_CALL gf_call(KilnOwner, uint32_t sid, KilnCallFrame* f) {
     }
     return KILN_ERR_NOT_FOUND;
 }
+// Downstream of priority 0 (Kiln's own Before): the game's lookup without Kiln's link, as the old hook's original.
+KilnResult KILN_CALL gf_call_ex(KilnOwner owner, uint32_t sid, KilnCallFrame* f, int32_t below, uint32_t flags) {
+    if (flags == 0) return gf_call(owner, sid, f);
+    if (sid != kiln::gate::functions::content::locaLookup::kStableId) return KILN_ERR_NOT_FOUND;
+    if (flags != KILN_GF_CALL_EX_DOWNSTREAM || below != 0) return KILN_ERR_INVALID_ARGUMENT;
+    ++downstream_calls;
+    auto* r = game_lookup(reinterpret_cast<kc::LocaResult*>(static_cast<uintptr_t>(f->gpr[0])),
+                          reinterpret_cast<void*>(static_cast<uintptr_t>(f->gpr[1])), static_cast<uint32_t>(f->gpr[2]));
+    f->rax = reinterpret_cast<uint64_t>(r);
+    return KILN_OK;
+}
 KilnGateFunctionsApi gf_api = [] {
     KilnGateFunctionsApi a{};
     a.header.size = sizeof a;
@@ -220,6 +233,7 @@ KilnGateFunctionsApi gf_api = [] {
     a.subscribe = &gf_subscribe;
     a.unsubscribe = &gf_unsubscribe;
     a.call = &gf_call;
+    a.call_ex = &gf_call_ex;
     return a;
 }();
 
@@ -763,6 +777,21 @@ void case_item_names() {
 
 }  // namespace
 
+// Kiln's own text lookups (text, text_info, item names) go downstream of its Before, as the old hook's original did: a
+// subscriber above Kiln's never sees them.
+void case_own_lookups_downstream() {
+    client_boot();
+    fake::set_language(1);
+    fake::ui_draws(fake::kManaCost);
+    host_thread_id = 7;
+    const int full = fake::full_calls, down = fake::downstream_calls;
+    std::string s;
+    const KilnResult rc = text(fake::kManaCost, &s);
+    check(rc == KILN_OK && s == "Mana Cost", "Kiln's lookup answers the game's text: \"" + s + "\"");
+    check(fake::full_calls == full && fake::downstream_calls > down,
+          "Kiln's lookups run downstream of its own link (call_downstream below 0), not through the whole chain");
+}
+
 int main() {
     const std::pair<const char*, void (*)()> cases[] = {
         {"dedicated server", &case_server},
@@ -775,6 +804,7 @@ int main() {
         {"text_language without content.loca_tables", &case_language_no_tables},
         {"text_language", &case_language},
         {"item names", &case_item_names},
+        {"Kiln's own lookups go downstream", &case_own_lookups_downstream},
     };
     std::string failed;
     for (const auto& [name, fn] : cases) {
