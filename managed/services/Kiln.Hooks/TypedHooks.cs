@@ -181,7 +181,6 @@ internal unsafe struct SigState
     public fixed byte Xmm0[16];
     public fixed byte Buffer[SnapshotMax];  // inline snapshot for the core descriptors
     public byte* LargeBuffer;              // larger fragment structs; released when dispatch leaves
-    public GameFunctionsNative.CallRaw* GameFuncCall;  // non-null when dispatched via kiln.gate.functions
 }
 
 /// <summary>A typed call in flight, as the generated <c>Call</c> wraps it. Positions count the hidden return buffer:
@@ -258,18 +257,9 @@ public readonly unsafe ref struct SigCall
         if (_st->Called != 0) return;
         if (_sig.Sret && _sig.RetSize > SigState.SnapshotMax && _st->LargeBuffer == null)
             _st->LargeBuffer = (byte*)NativeMemory.Alloc(_sig.RetSize);
-        if (_st->GameFuncCall != null)
-        {
-            var gf = GameFunctionsNative.T;
-            if (gf == null || gf->CallOriginal == null || gf->CallOriginal(_st->GameFuncCall) != GameFunctionsNative.Ok)
-                throw new InvalidOperationException($"{_sig.Symbol}: kiln.gate.functions refused CallOriginal (the call is no longer in flight)");
-        }
-        else
-        {
-            var t = HooksNative.Typed;
-            if (t == null || t->CallOriginalFrame(_f) != HooksNative.Ok)
-                throw new InvalidOperationException($"{_sig.Symbol}: kiln.hooks refused CallOriginal (the call is no longer in flight)");
-        }
+        var t = HooksNative.Typed;
+        if (t == null || t->CallOriginalFrame(_f) != HooksNative.Ok)
+            throw new InvalidOperationException($"{_sig.Symbol}: kiln.hooks refused CallOriginal (the call is no longer in flight)");
         // Latched only once the native call ran: a refused call leaves OriginalCalled false, so the fault rule runs the
         // original instead of handing the caller a result nobody computed.
         _st->Called = 1;
@@ -351,11 +341,9 @@ public static unsafe class TypedHooks
     /// tick. Then the hook is refused once (<see cref="HookRefusedEvent"/>, <see cref="HookHandle.State"/> Refused).</summary>
     internal const int CheckedInstallAttempts = 3;
 
-    private static readonly Func<string, bool> DefaultSigRowDelegate = DefaultSigRowOn;
-
     // Whether a described symbol's row is on (seam: unit tests replace it). Core symbols have a kiln.caps row
     // "sig/<symbol>"; a mod's own fragment has none, so its status is queried from the current native resolver.
-    internal static Func<string, bool> SigRowOn = DefaultSigRowDelegate;
+    internal static Func<string, bool> SigRowOn = DefaultSigRowOn;
 
     // The tick guard of a "tick" Invoke (seam: unit tests run on no tick thread of a game).
     internal static Action<string> RequireTick = Services.RequireTickThread;
@@ -379,23 +367,6 @@ public static unsafe class TypedHooks
         ArgumentNullException.ThrowIfNull(sig);
         ArgumentNullException.ThrowIfNull(handler);
         var api = sig.Symbol + ".Detour";
-#pragma warning disable KILNX035
-        if (GameFunctionsNative.Available &&
-            GameFunctionsNative.TryFindBySymbol(sig.Symbol, out var gfInfo) &&
-            (GameFunctionStability)gfInfo.Stability == GameFunctionStability.Advanced &&
-            ((GameFunctionModes)gfInfo.Modes).HasFlag(GameFunctionModes.Override))
-        {
-            var gfMod = HooksGate.RequireAdvanced(api);
-            var needsCheckedTiming = HooksNative.CheckedInstall != null &&
-                (GameFunctionState)gfInfo.State != GameFunctionState.Hooked;
-            if (!needsCheckedTiming)
-                return GameFunctions.TryInstallTypedOverride(api, gfMod, sig, in gfInfo, handler, priority, CheckedInstallAttempts)!;
-            if (!CanInstallNow() || !TakeInstallTurn())
-                return PendGameFunction(api, sig, gfInfo, handler, priority, gfMod, 0);
-            return GameFunctions.TryInstallTypedOverride(api, gfMod, sig, in gfInfo, handler, priority, 1)
-                ?? PendGameFunction(api, sig, gfInfo, handler, priority, gfMod, 1);
-        }
-#pragma warning restore KILNX035
         var t = HooksNative.RequireTyped(api);
         var mod = HooksGate.RequireAdvanced(api);
         if (*(uint*)t < 288 || ((HooksNative.CheckedTable*)t)->InstallReady == null)
@@ -444,40 +415,6 @@ public static unsafe class TypedHooks
             return new HookResult(true, null, pending);
         }
     }
-
-#pragma warning disable KILNX035
-    private static HookResult PendGameFunction(string api, SigDescriptor sig, GameFunctionsNative.InfoRaw gfInfo,
-        SigHandler handler, int priority, ModContext mod, int attempts)
-    {
-        lock (HooksGate.Lifecycle)
-        {
-            HooksGate.RequireOpen(api, mod);
-            var pending = HookHandle.NewPending();
-            HooksGate.Track(mod);
-            mod.Retiring += pending.Remove;
-            void InstallPending()
-            {
-                if (!mod.Alive || pending.State == HookRegistrationState.Removed) return;
-                if (!CanInstallNow() || !TakeInstallTurn()) { mod.Scheduler.Post(InstallPending); return; }
-                try
-                {
-                    var result = GameFunctions.TryInstallTypedOverride(api, mod, sig, in gfInfo, handler, priority, ++attempts);
-                    if (result == null) { mod.Scheduler.Post(InstallPending); return; }
-                    pending.Complete(result);
-                }
-                catch (Exception e) { pending.Complete(Refused(mod, sig.Symbol, e.Message)); }
-            }
-            mod.Scheduler.Post(InstallPending);
-            if (!mod.Alive || mod.Unloading)
-            {
-                pending.Remove();
-                HooksGate.Untrack(mod);
-                throw !mod.Alive ? HooksGate.Retired(api, mod) : HooksGate.Unloading(api, mod);
-            }
-            return new HookResult(true, null, pending);
-        }
-    }
-#pragma warning restore KILNX035
 
     private static bool CanInstallNow() => InstallReadiness() != 0;
 
@@ -664,16 +601,6 @@ public static unsafe class TypedHooks
         ArgumentNullException.ThrowIfNull(sig);
         var api = sig.Symbol + ".Invoke";
         if (sig.Invoke == SigInvoke.None) throw new InvalidOperationException($"{api}: the descriptor offers no direct call (invoke: none)");
-#pragma warning disable KILNX035
-        if (GameFunctionsNative.Available &&
-            GameFunctionsNative.TryFindBySymbol(sig.Symbol, out var gfInfo) &&
-            (GameFunctionStability)gfInfo.Stability == GameFunctionStability.Advanced &&
-            ((GameFunctionModes)gfInfo.Modes).HasFlag(GameFunctionModes.Call))
-        {
-            InvokeViaGameFunctions(api, sig, in gfInfo, ref frame);
-            return;
-        }
-#pragma warning restore KILNX035
         var t = HooksNative.RequireTyped(api);
         HooksGate.RequireAdvanced(api, "Calling game functions directly is powerful and build-specific");
         if (sig.Invoke == SigInvoke.Tick) RequireTick(api);
@@ -714,59 +641,6 @@ public static unsafe class TypedHooks
             if (rc != HooksNative.Ok) throw new InvalidOperationException($"{api}: kiln.hooks refused the call: {HooksNative.Describe(rc)}");
         }
     }
-
-#pragma warning disable KILNX035
-    private static void InvokeViaGameFunctions(string api, SigDescriptor sig, in GameFunctionsNative.InfoRaw info, ref SigFrame frame)
-    {
-        var mod = HooksGate.RequireAdvanced(api, "Calling game functions directly is powerful and build-specific");
-        if (sig.Invoke == SigInvoke.Tick) RequireTick(api);
-        string gfId;
-        string gfCap;
-        fixed (GameFunctionsNative.InfoRaw* p = &info)
-        {
-            gfId = GameFunctionsNative.ReadCString(p->Id, 96);
-            gfCap = GameFunctionsNative.ReadCString(p->Capability, 64);
-        }
-        var sigRow = HooksCaps.Sig(sig.Symbol);
-        if (!ReferenceEquals(SigRowOn, DefaultSigRowDelegate))
-        {
-            if (!SigRowOn(sig.Symbol))
-                throw ServiceCaps.Unavailable(sigRow, $"{api}: the function does not fit its descriptor on this game build, or its symbol does not resolve");
-        }
-        else
-        {
-            var capCheck = Capabilities.Get(sigRow);
-            if (capCheck.State == CapabilityState.Unavailable && capCheck.Reason is not (CapabilityReason.Unknown or CapabilityReason.Offline))
-                throw ServiceCaps.Unavailable(sigRow, $"{api}: the function does not fit its descriptor on this game build, or its symbol does not resolve");
-            if (gfCap.Length > 0)
-            {
-                var gfRow = Capabilities.Get(gfCap);
-                if (gfRow.State == CapabilityState.Unavailable && gfRow.Reason is not (CapabilityReason.Unknown or CapabilityReason.Offline))
-                    throw ServiceCaps.Unavailable(gfCap, $"{api}: capability '{gfCap}' is unavailable on this game build");
-            }
-        }
-        var gf = GameFunctionsNative.T;
-        var capRow = gfCap.Length > 0 ? gfCap : sigRow;
-        if (gf == null || gf->Call == null)
-            throw ServiceCaps.Unavailable(capRow, $"{api}: kiln.gate.functions is unavailable on this build");
-        fixed (SigFrame* f = &frame)
-        {
-            f->Frame.Stack = f->StackArgs;
-            f->Frame.Rax = 0;
-            Unsafe.InitBlockUnaligned(f->Frame.Xmm0R, 0, 16);
-            var rc = gf->Call(GameFunctions.OwnerOf(mod), info.StableId, &f->Frame);
-            f->Frame.Stack = null;  // pointed into the pinned frame: never kept
-            if (rc == GameFunctionsNative.Ok) return;
-            if (rc == GameFunctionsNative.ErrFaulted)
-                throw new InvalidOperationException($"{api}: game function '{gfId}' faulted during native invocation");
-            if (rc is GameFunctionsNative.Unavailable or GameFunctionsNative.ErrWrongSide or GameFunctionsNative.NotFound)
-                throw ServiceCaps.Unavailable(capRow, $"{api}: {gfId}: {GameFunctionsNative.Describe(rc)}");
-            if (rc == GameFunctionsNative.WrongThread)
-                throw new InvalidOperationException($"{api}: {gfId} must be called on its expected thread");
-            throw new InvalidOperationException($"{api}: kiln.gate.functions refused the call: {GameFunctionsNative.Describe(rc)}");
-        }
-    }
-#pragma warning restore KILNX035
 
     // ---- the dispatcher of every managed typed link (default load context: a stable function pointer) ----
     // Guarded whole: a managed exception never unwinds into the game's frames. Fail open: a removed registration, a

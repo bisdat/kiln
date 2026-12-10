@@ -1039,92 +1039,7 @@ public sealed unsafe class GameFunctionsTests : IDisposable
     }
 
     [Fact]
-    public void TypedHooksDetourRoutesThroughGameFunctionsWhenRegisteredAndPreservesSemantics()
-    {
-        FakeGameFunctions.Add(new FakeGameFunctions.FuncEntry
-        {
-            StableId = 0x001A0040,
-            Id = "time.getGameTime",
-            Symbol = "test/GetGameTime",
-            DisplayName = "Get Game Time",
-            Stability = (uint)GameFunctionStability.Advanced,
-            Modes = (uint)(GameFunctionModes.Call | GameFunctionModes.Override),
-        });
-        var sig = new SigDescriptor("test/GetGameTime", SigKind.S64, 8, false, SigInvoke.Any,
-            new SigArg("daytime", SigKind.Ptr, 8));
-        var modA = MakeMod("typed-gf-a");
-        var modB = MakeMod("typed-gf-b");
-
-        try
-        {
-            // 1. Registered symbol routes through kiln.gate.functions, NOT kiln.hooks DetourTypedChecked.
-            var r1 = TestMods.As(modA, () => TypedHooks.Detour(sig, c =>
-            {
-                c.CallOriginal();
-                c.SetRetInt(c.RetInt + 10);
-            }));
-            Assert.True(r1.Ok, r1.Reason);
-            Assert.Equal(0, FakeTyped.CheckedCalls);
-            Assert.Equal(1, FakeGameFunctions.SubscribeCalls);
-
-            var f1 = FakeGameFunctions.DispatchEntry("time.getGameTime", f => f->Rax = 50);
-            Assert.Equal(60UL, f1.Rax);
-            Assert.Equal(1, FakeGameFunctions.OriginalCalls);
-
-            // 2. Competing TypedHooks.Detour from a second mod creates a gameFunctions conflict (later wins).
-            var r2 = TestMods.As(modB, () => TypedHooks.Detour(sig, c =>
-            {
-                c.SetRetInt(999);
-                c.Skip();
-            }));
-            Assert.True(r2.Ok, r2.Reason);
-            Assert.Single(GameFunctions.Conflicts());
-
-            FakeGameFunctions.OriginalCalls = 0;
-            var f2 = FakeGameFunctions.DispatchEntry("time.getGameTime", f => f->Rax = 50);
-            Assert.Equal(0, FakeGameFunctions.OriginalCalls);
-            Assert.Equal(999UL, f2.Rax);
-
-            r2.Handle!.Remove();
-            Assert.Empty(GameFunctions.Conflicts());
-
-            // 3. Fall-through (neither CallOriginal nor Skip) still runs original automatically.
-            r1.Handle!.Remove();
-            var r3 = TestMods.As(modA, () => TypedHooks.Detour(sig, c => c.SetInt(0, c.Int(0) + 1)));
-            Assert.True(r3.Ok);
-            ulong seenArg0 = 0;
-            FakeGameFunctions.DispatchEntry("time.getGameTime", f => { seenArg0 = f->Gpr[0]; f->Rax = 77; }, f => f->Gpr[0] = 41);
-            Assert.Equal(42UL, seenArg0);
-            r3.Handle!.Remove();
-
-            // 4. Handler throwing BEFORE CallOriginal fails open and runs original.
-            var r4 = TestMods.As(modA, () => TypedHooks.Detour(sig, _ => throw new InvalidOperationException("boom before")));
-            Assert.True(r4.Ok);
-            var f4 = FakeGameFunctions.DispatchEntry("time.getGameTime", f => f->Rax = 88);
-            Assert.Equal(88UL, f4.Rax);
-            r4.Handle!.Remove();
-
-            // 5. Handler throwing AFTER CallOriginal restores original's result.
-            var r5 = TestMods.As(modA, () => TypedHooks.Detour(sig, c =>
-            {
-                c.CallOriginal();
-                c.SetRetInt(12345);
-                throw new InvalidOperationException("boom after");
-            }));
-            Assert.True(r5.Ok);
-            var f5 = FakeGameFunctions.DispatchEntry("time.getGameTime", f => f->Rax = 321);
-            Assert.Equal(321UL, f5.Rax);
-            r5.Handle!.Remove();
-        }
-        finally
-        {
-            TestMods.Retire(modA);
-            TestMods.Retire(modB);
-        }
-    }
-
-    [Fact]
-    public void TypedHooksDetourFallsBackToKilnHooksForUnregisteredOrNonAdvancedSymbols()
+    public void TypedHooksDetourUsesKilnHooksForUnregisteredOrNonAdvancedSymbols()
     {
         FakeGameFunctions.Add(new FakeGameFunctions.FuncEntry
         {
@@ -1163,56 +1078,101 @@ public sealed unsafe class GameFunctionsTests : IDisposable
         }
     }
 
+    // Kiln.Sigs' typed hooks promise a priority chain: every mod's handler runs, higher priority first, and
+    // CallOriginal runs the rest of the chain (docs/kiln/services/hooks.md, "Typed hooks and calls"). A gameFunctions
+    // override is later-wins (one handler runs), so a typed Detour of a cataloged function (items.getItemVolume and
+    // weather.sampleAt allow overrides) must stay a kiln.hooks typed link.
     [Fact]
-    public void TypedHooksInvokeRoutesThroughGameFunctionsHandlesFaultedAndFallsBack()
+    public void TypedDetoursOfACatalogedOverrideFunctionStayKilnHooksLinksAndAllRun()
+    {
+        // the shipped catalog entry and the shipped Kiln.Sigs descriptor of the same function
+        var cataloged = GameFunctions.Items.GetItemVolume;
+        Assert.True(cataloged.Modes.HasFlag(GameFunctionModes.Override));
+        FakeGameFunctions.Add(new FakeGameFunctions.FuncEntry
+        {
+            StableId = cataloged.StableId,
+            Id = cataloged.Id,
+            Symbol = cataloged.Symbol,
+            DisplayName = cataloged.DisplayName,
+            Stability = (uint)cataloged.Stability,
+            Modes = (uint)cataloged.Modes,
+        });
+        var sig = Kiln.Sigs.Items.GetItemVolume.Descriptor;
+        Assert.Equal(cataloged.Symbol, sig.Symbol);
+        FakeTyped.SymbolTable[sig.Symbol] = unchecked((nuint)0x140005000UL);
+        var modA = MakeMod("typed-chain-a");
+        var modB = MakeMod("typed-chain-b");
+        try
+        {
+            var ran = new List<string>();
+            var hi = TestMods.As(modA, () => TypedHooks.Detour(sig, c => { ran.Add("hi"); c.CallOriginal(); }, priority: 10));
+            Assert.True(hi.Ok, hi.Reason);
+            Assert.Equal(10, FakeTyped.LastSig!.Priority);
+            var lo = TestMods.As(modB, () => TypedHooks.Detour(sig, c => ran.Add("lo"), priority: 0));
+            Assert.True(lo.Ok, lo.Reason);
+            Assert.Equal(0, FakeTyped.LastSig!.Priority);
+
+            // both are kiln.hooks typed links (each with its priority), none a gameFunctions override
+            Assert.Equal(2, FakeTyped.CheckedCalls);
+            Assert.Equal(0, FakeGameFunctions.SubscribeCalls);
+            Assert.Empty(GameFunctions.Conflicts());
+            var links = FakeRegistry.Live.Where(l => l.Kind == HookCookies.Typed).ToList();
+            Assert.Equal(2, links.Count);
+
+            // each link runs its own handler: neither replaces the other
+            foreach (var link in links) FakeTyped.CallTyped(link, f => f->Rax = 5);
+            Assert.Equal(["hi", "lo"], ran);
+            hi.Handle!.Remove();
+            lo.Handle!.Remove();
+        }
+        finally
+        {
+            TestMods.Retire(modA);
+            TestMods.Retire(modB);
+        }
+    }
+
+    // Kiln.Sigs' Invoke never calls a function whose row sig/<symbol> is off and checks the compiled descriptor against
+    // the resolver's: it stays kiln.hooks' checked call, also for a cataloged advanced function (the catalog's own thread,
+    // side and capability rules would refuse calls the typed API allows, e.g. weather.sampleAt on a joined client).
+    [Fact]
+    public void TypedInvokeOfACatalogedCallFunctionStaysAKilnHooksCheckedCall()
     {
         FakeGameFunctions.Add(new FakeGameFunctions.FuncEntry
         {
-            StableId = 0x001A0050,
-            Id = "math.add",
-            Symbol = "test/Add",
-            DisplayName = "Add",
+            StableId = 0x001A0091,
+            Id = "math.triple",
+            Symbol = "test/Triple",
+            DisplayName = "Triple",
+            Thread = (uint)GameFunctionThread.ServerTick,
             Stability = (uint)GameFunctionStability.Advanced,
             Modes = (uint)GameFunctionModes.Call,
             CallTarget = ptr =>
             {
-                var f = (HooksNative.CallFrame*)ptr;
-                f->Rax = f->Gpr[0] + f->Gpr[1];
+                ((HooksNative.CallFrame*)ptr)->Rax = 1000;
                 return GameFunctionsNative.Ok;
             },
         });
-
-        var addSig = new SigDescriptor("test/Add", SigKind.S64, 8, false, SigInvoke.Any,
-            new SigArg("a", SigKind.S64, 8), new SigArg("b", SigKind.S64, 8));
-        var fallbackSig = new SigDescriptor("modfrag/Direct", SigKind.S64, 8, false, SigInvoke.Any,
-            new SigArg("a", SigKind.S64, 8));
-        FakeTyped.SymbolTable[fallbackSig.Symbol] = unchecked((nuint)0x140004000UL);
-        FakeTyped.Functions[unchecked((nuint)0x140004000UL)] = f => f->Rax = f->Gpr[0] * 3;
-        TypedHooks.SigRowOn = _ => true;
-
-        var mod = MakeMod("typed-invoke");
+        var sig = new SigDescriptor("test/Triple", SigKind.S64, 8, false, SigInvoke.Any, new SigArg("a", SigKind.S64, 8));
+        var address = unchecked((nuint)0x140005100UL);
+        FakeTyped.SymbolTable[sig.Symbol] = address;
+        FakeTyped.Functions[address] = f => f->Rax = f->Gpr[0] * 3;
+        var mod = MakeMod("typed-invoke-chain");
         try
         {
-            // Routes through kiln.gate.functions->call
+            TypedHooks.SigRowOn = _ => true;
             var frame = default(SigFrame);
-            frame.SetInt(0, 17);
-            frame.SetInt(1, 25);
-            TestMods.As(mod, () => TypedHooks.Invoke(addSig, ref frame));
-            Assert.Equal(42UL, frame.RetInt);
-            Assert.Equal(1, FakeGameFunctions.CallCalls);
+            frame.SetInt(0, 9);
+            TestMods.As(mod, () => TypedHooks.Invoke(sig, ref frame));
+            Assert.Equal(27UL, frame.RetInt);
+            Assert.Equal(0, FakeGameFunctions.CallCalls);
+            Assert.True(FakeTyped.ValidationCalls > 0);  // the compiled descriptor was checked against the resolver's
 
-            // Clean failure on KILN_GF_ERR_FAULTED (200)
-            FakeGameFunctions.ForceCallResult = GameFunctionsNative.ErrFaulted;
-            var faultEx = Assert.Throws<InvalidOperationException>(() => TestMods.As(mod, () => TypedHooks.Invoke(addSig, ref frame)));
-            Assert.Contains("fault", faultEx.Message, StringComparison.OrdinalIgnoreCase);
-            FakeGameFunctions.ForceCallResult = 0;
-
-            // Unregistered symbol falls back cleanly to kiln.hooks CallWithFrame
-            var fb = default(SigFrame);
-            fb.SetInt(0, 9);
-            TestMods.As(mod, () => TypedHooks.Invoke(fallbackSig, ref fb));
-            Assert.Equal(27UL, fb.RetInt);
-            Assert.Equal(2, FakeGameFunctions.CallCalls); // unchanged from before fallback
+            TypedHooks.SigRowOn = _ => false;
+            var off = default(SigFrame);
+            var e = Assert.Throws<KilnUnavailableException>(() => TestMods.As(mod, () => TypedHooks.Invoke(sig, ref off)));
+            Assert.Equal("sig/test/Triple", e.Capability);
+            Assert.Equal(0, FakeGameFunctions.CallCalls);
         }
         finally
         {
@@ -1458,135 +1418,6 @@ public sealed unsafe class GameFunctionsTests : IDisposable
         {
             TestMods.Retire(modA);
             TestMods.Retire(modB);
-        }
-    }
-
-    [Fact]
-    public void TypedHooksRebaseHandlesSretLargeBufferFloatReturnsStackArgsAndCheckedRetries()
-    {
-        FakeGameFunctions.Add(new FakeGameFunctions.FuncEntry
-        {
-            StableId = 0x001A0070,
-            Id = "math.makeBigStruct",
-            Symbol = "test/MakeBigStruct",
-            DisplayName = "Make Big Struct",
-            Stability = (uint)GameFunctionStability.Advanced,
-            Modes = (uint)(GameFunctionModes.Call | GameFunctionModes.Override),
-            CallTarget = ptr =>
-            {
-                var f = (HooksNative.CallFrame*)ptr;
-                var dst = (byte*)f->Gpr[0];
-                for (var i = 0; i < 80; i++) dst[i] = (byte)(i + (int)f->Gpr[1]);
-                f->Rax = f->Gpr[0];
-                return GameFunctionsNative.Ok;
-            },
-        });
-        FakeGameFunctions.Add(new FakeGameFunctions.FuncEntry
-        {
-            StableId = 0x001A0071,
-            Id = "math.blendFloats",
-            Symbol = "test/BlendFloats",
-            DisplayName = "Blend Floats",
-            Stability = (uint)GameFunctionStability.Advanced,
-            Modes = (uint)(GameFunctionModes.Call | GameFunctionModes.Override),
-            CallTarget = ptr =>
-            {
-                var f = (HooksNative.CallFrame*)ptr;
-                var sum = *(float*)&f->Xmm[0] + (float)*(double*)&f->Xmm[16] + (float)f->Stack[0] + BitConverter.UInt32BitsToSingle((uint)f->Stack[1]);
-                *(double*)f->Xmm0R = sum;
-                return GameFunctionsNative.Ok;
-            },
-        });
-
-        var bigSretSig = new SigDescriptor("test/MakeBigStruct", SigKind.Struct, 80, true, SigInvoke.Any,
-            new SigArg("seed", SigKind.U64, 8));
-        var floatStackSig = new SigDescriptor("test/BlendFloats", SigKind.F64, 8, false, SigInvoke.Any,
-            new SigArg("a", SigKind.F32, 4), new SigArg("b", SigKind.F64, 8),
-            new SigArg("c", SigKind.U64, 8), new SigArg("d", SigKind.U64, 8),
-            new SigArg("e", SigKind.U64, 8), new SigArg("f", SigKind.F32, 4));
-
-        var mod = MakeMod("typed-sret-float");
-        try
-        {
-            // 1. Rebased Invoke works offline with DefaultSigRowDelegate for sret + float + >4 stack args.
-            var sretBuf = stackalloc byte[80];
-            var sf = default(SigFrame);
-            sf.SetInt(0, (ulong)sretBuf);
-            sf.SetInt(1, 7);
-            TestMods.As(mod, () => TypedHooks.Invoke(bigSretSig, ref sf));
-            Assert.Equal((ulong)sretBuf, sf.RetInt);
-            Assert.Equal((byte)7, sretBuf[0]);
-            Assert.Equal((byte)86, sretBuf[79]);
-
-            var ff = default(SigFrame);
-            ff.SetF32(0, 1.5f);
-            ff.SetF64(1, 2.25);
-            ff.SetInt(2, 0);
-            ff.SetInt(3, 0);
-            ff.SetInt(4, 10);
-            ff.SetF32(5, 0.25f);
-            TestMods.As(mod, () => TypedHooks.Invoke(floatStackSig, ref ff));
-            Assert.Equal(14.0, ff.RetF64, precision: 6);
-
-            // 2. Rebased Detour with sret: Skip() sets Rax = Gpr[0] and keeps handler's buffer.
-            var rSkip = TestMods.As(mod, () => TypedHooks.Detour(bigSretSig, c =>
-            {
-                var p = (byte*)c.ReturnBuffer;
-                p[0] = 0xAB;
-                p[79] = 0xCD;
-                c.Skip();
-            }));
-            Assert.True(rSkip.Ok, rSkip.Reason);
-            var outBuf = stackalloc byte[80];
-            var fSkip = FakeGameFunctions.DispatchEntry("math.makeBigStruct", _ => throw new Exception("must not run"),
-                f => f->Gpr[0] = (ulong)outBuf);
-            Assert.Equal((ulong)outBuf, fSkip.Rax);
-            Assert.Equal((byte)0xAB, outBuf[0]);
-            Assert.Equal((byte)0xCD, outBuf[79]);
-            rSkip.Handle!.Remove();
-
-            // 3. Rebased Detour with >64B sret: throw AFTER CallOriginal restores original buffer (LargeBuffer) cleanly.
-            var rThrow = TestMods.As(mod, () => TypedHooks.Detour(bigSretSig, c =>
-            {
-                c.CallOriginal();
-                var p = (byte*)c.ReturnBuffer;
-                p[0] = 0xFF;
-                p[79] = 0xEE;
-                throw new InvalidOperationException("corrupted sret");
-            }));
-            Assert.True(rThrow.Ok, rThrow.Reason);
-            var fThrow = FakeGameFunctions.DispatchEntry("math.makeBigStruct", f =>
-            {
-                var p = (byte*)f->Gpr[0];
-                p[0] = 0x11;
-                p[79] = 0x22;
-                f->Rax = f->Gpr[0];
-            }, f => f->Gpr[0] = (ulong)outBuf);
-            Assert.Equal((ulong)outBuf, fThrow.Rax);
-            Assert.Equal((byte)0x11, outBuf[0]);
-            Assert.Equal((byte)0x22, outBuf[79]);
-            rThrow.Handle!.Remove();
-
-            // 4. Rebased Detour respects CheckedInstallAttempts retry when native returns Unchecked (102).
-            FakeTyped.InstallReady = 1;
-            FakeGameFunctions.ForceUncheckedFor = TypedHooks.CheckedInstallAttempts - 1;
-            var rRetry = TestMods.As(mod, () => TypedHooks.Detour(floatStackSig, _ => { }));
-            Assert.True(rRetry.Ok);
-            Assert.True(rRetry.Pending);
-            for (var i = 0; i < TypedHooks.CheckedInstallAttempts && rRetry.Handle!.State == HookRegistrationState.Pending; i++)
-            {
-                TypedHooks.ResetInstallTurns();
-                TestMods.DrainPending(mod);
-            }
-            Assert.Equal(HookRegistrationState.Installed, rRetry.Handle!.State);
-            rRetry.Handle.Remove();
-            FakeTyped.InstallReady = 2;
-        }
-        finally
-        {
-            FakeTyped.InstallReady = 2;
-            FakeGameFunctions.ForceUncheckedFor = 0;
-            TestMods.Retire(mod);
         }
     }
 

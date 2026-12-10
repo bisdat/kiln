@@ -442,21 +442,8 @@ public static unsafe partial class GameFunctions
         public readonly GameFunctionTapHandler Handler = handler;
     }
 
-    internal sealed class TypedBridgeReg(
-        SigHandler handler,
-        SigDescriptor sig,
-        ModContext mod,
-        StrongBox<long> inFlight,
-        long cookie,
-        long install) : Hooks.Reg(mod, inFlight, cookie, install)
-    {
-        public readonly SigHandler Handler = handler;
-        public readonly SigDescriptor Sig = sig;
-    }
-
     private static readonly ConcurrentDictionary<long, EntryReg> EntrySubs = new();
     private static readonly ConcurrentDictionary<long, TapReg> TapSubs = new();
-    private static readonly ConcurrentDictionary<long, TypedBridgeReg> TypedSubs = new();
     private static long _nextCookie;
     private static long _nextInstall;
 
@@ -710,7 +697,7 @@ public static unsafe partial class GameFunctions
         return SubscribeTap("GameFunctions.TapModify", descriptor.Id, descriptor.StableId, tapName, GameFunctionTapMode.Modify, handler, priority);
     }
 
-    // ---- Internal subscription implementation & TypedHooks bridge ----
+    // ---- Internal subscription implementation ----
 
     private static HookResult SubscribeEntry(string api, string id, uint stableHint, GameFunctionPhase phase,
         GameFunctionHandler handler, int priority)
@@ -848,66 +835,6 @@ public static unsafe partial class GameFunctions
         }
     }
 
-    /// <summary>Routes a <see cref="TypedHooks.Detour"/> for a registered <c>gameFunctions</c> entry through
-    /// <c>kiln.gate.functions</c> as an <see cref="GameFunctionPhase.Override"/> subscription. Returns null when
-    /// <c>kiln.hooks</c> could not check every thread on the first detour and retry attempts remain.</summary>
-    internal static HookResult? TryInstallTypedOverride(string api, ModContext mod, SigDescriptor sig,
-        in GameFunctionsNative.InfoRaw info, SigHandler handler, int priority, int attempt)
-    {
-        var t = GameFunctionsNative.T;
-        if (t == null || t->Subscribe == null)
-            return Refused(mod, sig.Symbol, "gameFunctions: kiln.gate.functions is unavailable on this build");
-
-        var owner = OwnerOf(mod);
-        var labelBytes = Encoding.UTF8.GetBytes(sig.Symbol);
-        lock (HooksGate.Lifecycle)
-        {
-            HooksGate.RequireOpen(api, mod);
-            var inFlight = HooksGate.Current(mod).InFlight;
-            var cookie = Interlocked.Increment(ref _nextCookie);
-            var install = Interlocked.Increment(ref _nextInstall);
-            var reg = new TypedBridgeReg(handler, sig, mod, inFlight, cookie, install);
-            TypedSubs[cookie] = reg;
-
-            ulong native = 0;
-            int rc;
-            fixed (byte* lp = labelBytes)
-            {
-                var desc = new GameFunctionsNative.SubDescRaw
-                {
-                    Size = (uint)sizeof(GameFunctionsNative.SubDescRaw),
-                    FuncId = info.StableId,
-                    Phase = (uint)GameFunctionPhase.Override,
-                    Priority = priority,
-                    Flags = GameFunctionsNative.SubChecked | GameFunctionsNative.SubAdvancedMod,
-                    Label = new GameFunctionsNative.StrRaw { Ptr = lp, Len = (nuint)labelBytes.Length },
-                };
-                rc = t->Subscribe(owner, &desc, &TypedDispatch, (void*)(nint)cookie, &native);
-            }
-            if (rc != GameFunctionsNative.Ok)
-            {
-                TypedSubs.TryRemove(KeyValuePair.Create(cookie, reg));
-                if (rc == HooksNative.Unchecked && attempt < TypedHooks.CheckedInstallAttempts)
-                {
-                    mod.Log.Info($"hooks: typed hook on {sig.Symbol} via gameFunctions: kiln.hooks could not check every thread before writing its " +
-                                 $"first detour (nothing was written); trying again at the next safe tick (attempt {attempt} of {TypedHooks.CheckedInstallAttempts})");
-                    return null;
-                }
-                return Refused(mod, sig.Symbol, FormatRefusal(sig.Symbol, rc));
-            }
-            reg.Native = native;
-            if (!mod.Alive || mod.Unloading)
-            {
-                TypedSubs.TryRemove(KeyValuePair.Create(cookie, reg));
-                if (t->Unsubscribe != null && native != 0) t->Unsubscribe(native);
-                HooksGate.Untrack(mod);
-                throw !mod.Alive ? HooksGate.Retired(api, mod) : HooksGate.Unloading(api, mod);
-            }
-            mod.Log.Info($"hooks: typed hook on {sig.Symbol} via gameFunctions (priority {priority})");
-            return new HookResult(true, null, new HookHandle(cookie, native, install, isGameFunction: true));
-        }
-    }
-
     // ---- Unmanaged reverse P/Invoke trampolines ----
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -1033,81 +960,6 @@ public static unsafe partial class GameFunctions
         }
     }
 
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void TypedDispatch(GameFunctionsNative.CallRaw* call, void* user)
-    {
-        TypedBridgeReg? reg = null;
-        var frame = call != null ? call->Frame : null;
-        SigState st = default;
-        st.GameFuncCall = call;
-        var key = (long)user;
-        try
-        {
-            if (call == null || frame == null || !TypedSubs.TryGetValue(key, out reg))
-            {
-                FailOpenOverride(call);
-                return;
-            }
-            var box = reg.InFlight;
-            var failOpen = false;
-            Interlocked.Increment(ref box.Value);
-            try
-            {
-                if (!TypedSubs.TryGetValue(key, out var again) || !ReferenceEquals(again, reg) ||
-                    !reg.Mod.Alive || reg.Mod.Unloading)
-                {
-                    failOpen = true;
-                }
-                else
-                {
-                    var outer = ModContext.CurrentMod;
-                    ModContext.CurrentMod = reg.Mod;
-                    try { reg.Handler(new SigCall(frame, &st, reg.Sig)); }
-                    finally { ModContext.CurrentMod = outer; }
-                }
-            }
-            finally
-            {
-                Interlocked.Decrement(ref box.Value);
-            }
-            if (failOpen)
-            {
-                FailOpenOverride(call);
-                return;
-            }
-            if (st.Skip != 0 && st.Called == 0)
-            {
-                if (reg.Sig.Sret) frame->Rax = frame->Gpr[0];
-                return;
-            }
-            if (st.Called == 0)
-                FailOpenOverride(call);
-        }
-        catch (Exception e)
-        {
-            Hooks.ReportFault(reg, "typed hook", e);
-            if (st.Called != 0 && frame != null)
-            {
-                frame->Rax = st.Rax;
-                Unsafe.CopyBlockUnaligned(frame->Xmm0R, st.Xmm0, 16);
-                if (reg is { Sig.Sret: true } && frame->Gpr[0] != 0 &&
-                    (reg.Sig.RetSize <= SigState.SnapshotMax || st.LargeBuffer != null))
-                {
-                    Unsafe.CopyBlockUnaligned((void*)frame->Gpr[0],
-                        st.LargeBuffer != null ? st.LargeBuffer : st.Buffer, reg.Sig.RetSize);
-                }
-            }
-            else
-            {
-                FailOpenOverride(call);
-            }
-        }
-        finally
-        {
-            NativeMemory.Free(st.LargeBuffer);
-        }
-    }
-
     private static void FailOpenOverride(GameFunctionsNative.CallRaw* call)
     {
         if (call == null) return;
@@ -1130,8 +982,6 @@ public static unsafe partial class GameFunctions
                 EntrySubs.TryRemove(KeyValuePair.Create(c, e));
             else if (TapSubs.TryGetValue(c, out var tap) && tap.Install == handle.Install)
                 TapSubs.TryRemove(KeyValuePair.Create(c, tap));
-            else if (TypedSubs.TryGetValue(c, out var tb) && tb.Install == handle.Install)
-                TypedSubs.TryRemove(KeyValuePair.Create(c, tb));
         }
         var t = GameFunctionsNative.T;
         if (native != 0 && t != null && t->Unsubscribe != null)
@@ -1150,8 +1000,6 @@ public static unsafe partial class GameFunctions
             if (kv.Value.Mod == mod && EntrySubs.TryRemove(kv) && kv.Value.Native != 0) gone.Add(kv.Value.Native);
         foreach (var kv in TapSubs)
             if (kv.Value.Mod == mod && TapSubs.TryRemove(kv) && kv.Value.Native != 0) gone.Add(kv.Value.Native);
-        foreach (var kv in TypedSubs)
-            if (kv.Value.Mod == mod && TypedSubs.TryRemove(kv) && kv.Value.Native != 0) gone.Add(kv.Value.Native);
         var t = GameFunctionsNative.T;
         if (t != null && t->Unsubscribe != null)
         {
