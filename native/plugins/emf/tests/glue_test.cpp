@@ -73,7 +73,7 @@ void refuse(const Mod *, const char *fn, const char *why, bool) {
     say("refused", fn, why);
 }
 std::vector<std::function<void()>> posted;  // tasks for the next tick (post_tick)
-bool post_tick(std::function<void()> f, std::function<void()>) {
+bool post_tick(std::function<void()> f, uintptr_t, uint32_t, std::function<void()>) {
     posted.push_back(std::move(f));
     return true;
 }
