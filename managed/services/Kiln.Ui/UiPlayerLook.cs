@@ -18,9 +18,11 @@ namespace Kiln;
 /// (<c>text_scale</c>: 0.8, 1, 1.2 or 1.4, every type size), <paramref name="Sounds"/> (<c>sounds</c>: the game's menu sounds in
 /// Kiln's UI), <paramref name="ReducedMotion"/> (<c>reduced_motion</c>: changes show at once) and <paramref name="Glyphs"/>
 /// (<c>glyphs</c>: the controller glyphs hints draw, auto, xbox, playstation or switch), handed to kiln.ui.theme and
-/// kiln.ui.widgets.</summary>
+/// kiln.ui.widgets. <paramref name="KilnEntry"/> (<c>kilnMenuEntry</c>): Kiln's own "Mods" entry shows
+/// in the game's main menu and pause menu (the player's setting "Show Kiln in the game's menus"; off hides it, whatever a mod
+/// sets: Ui.Menus.SetPlayerEntryVisible).</summary>
 internal sealed record LookSettings(string Look, string Theme, float Background, float Opacity, float Scale, string Language = KilnText.Auto,
-    float TextScale = 1f, bool Sounds = true, bool ReducedMotion = false, string Glyphs = "auto")
+    float TextScale = 1f, bool Sounds = true, bool ReducedMotion = false, string Glyphs = "auto", bool KilnEntry = true)
 {
     public static readonly LookSettings Default = new("game", "", 0.55f, 1f, 1f);
     public static readonly string[] Looks = ["game", "translucent", "kiln", "theme"];
@@ -193,7 +195,7 @@ internal static unsafe class PlayerLook
             }
             return new LookSettings(look, Str("theme", "").Trim(), Num("background", d.Background), Num("opacity", d.Opacity), Num("scale", d.Scale),
                 Str("language", KilnText.Auto), Num("text_scale", d.TextScale), Bool("sounds", d.Sounds), Bool("reduced_motion", d.ReducedMotion),
-                Str("glyphs", d.Glyphs)).Clamped();
+                Str("glyphs", d.Glyphs), Bool("kilnMenuEntry", d.KilnEntry)).Clamped();
         }
         catch (JsonException e)
         {
@@ -206,6 +208,7 @@ internal static unsafe class PlayerLook
     /// until it is. Any thread.</summary>
     internal static void Apply()
     {
+        Ui.Menus.SetPlayerEntryVisible(_current.KilnEntry);  // the player's "Show Kiln in the game's menus" (nothing sent while unchanged)
         ApplyGameLook(_current);
         var t = UiNative.Looks;
         if (t == null || t->SetLook == null) return;
@@ -348,6 +351,7 @@ internal static unsafe class PlayerLook
             ("text_scale", Num(s.TextScale), s.TextScale == d.TextScale), ("sounds", s.Sounds ? "true" : "false", s.Sounds == d.Sounds),
             ("reduced_motion", s.ReducedMotion ? "true" : "false", s.ReducedMotion == d.ReducedMotion),
             ("glyphs", ShroudForgePackages.Quote(s.Glyphs), s.Glyphs == d.Glyphs),
+            ("kilnMenuEntry", s.KilnEntry ? "true" : "false", s.KilnEntry == d.KilnEntry),
         };
         values = [.. values, .. extra.Where(x => !x.IsDefault || HasKey(text, x.Key)).Select(x => (x.Key, x.Json))];
         if (text.Trim().Length == 0)
