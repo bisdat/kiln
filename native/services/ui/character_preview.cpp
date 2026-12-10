@@ -116,11 +116,12 @@ PreviewGfSubs& preview_gf_subs() {
     return *s;
 }
 const KilnGateFunctionsApi* preview_gf_api() noexcept {
+    if (const auto* t = kiln::gate::functions::bound()) return t;
     if (g_preview_api && g_preview_api->size >= offsetof(KilnApi, service) + sizeof(g_preview_api->service) &&
         g_preview_api->service) {
-        if (const auto* t = kiln::gate::functions::bind_from(g_preview_api)) return t;
+        return kiln::gate::functions::bind_from(g_preview_api);
     }
-    return kiln::gate::functions::bound();
+    return nullptr;
 }
 
 // Installed ONLY at LocalProducer+0x97, after its local-player match and predicate call, before test al,al. Never

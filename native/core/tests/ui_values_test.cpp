@@ -3132,6 +3132,213 @@ void moved_layout() {
 #include "ui_native_enemybars_test.inc"
 #include "ui_slot_subscription_compat_test.inc"
 #include "ui_values_gate_test.inc"
+
+void perf_regression_tests() {
+    // 1. EnemyBars: coalesce contiguous entry reads into 1 env().read (plus 1 for setting flag) and fall back cleanly.
+    {
+        fake::reset();
+        enemybars_reset_for_tests();
+        ebtest::install_sigdb();
+        ebtest::g_open_features.insert("ui.enemy_bars");
+        env().feature_open = [](const char* n) { return n && ebtest::g_open_features.count(n) != 0; };
+        const auto* T_eb = enemybars_table();
+        KilnUiEnemyBarsStatus st{};
+        st.size = sizeof(st);
+        CHECK(T_eb->prepare(&st) == KILN_OK && st.ready == 1, "perf enemybars: prepared");
+        auto hk_frame = ebtest::installed_frame_hook();
+        auto hk_widgets = ebtest::installed_widgets_hook();
+        ebtest::FakeWidgetBlock w;
+        ebtest::setup_widget(w, 701, KILN_UI_ENEMYBAR_KIND_HOSTILE, 80, 100, 15, 0, 320.0f, 180.0f, false, 1.0f, 1.0f);
+        ebtest::g_frame_widgets = {&w};
+        ebtest::g_game_hostile_hide = 0;
+
+        static uint32_t eb_entry_reads = 0;
+        static uintptr_t eb_entry_lo = 0, eb_entry_hi = 0;
+        static decltype(env().read) eb_prev_read = nullptr;
+        eb_entry_reads = 0;
+        eb_entry_lo = w.entry();
+        eb_entry_hi = w.entry() + sizeof(w.mem);
+        eb_prev_read = env().read;
+        env().read = [](void* dst, uintptr_t src, size_t n) {
+            if (src >= eb_entry_lo && src < eb_entry_hi) ++eb_entry_reads;
+            return eb_prev_read(dst, src, n);
+        };
+        hk_frame(reinterpret_cast<void*>(ebtest::g_ui_sys + 0x10), nullptr);
+        hk_widgets(nullptr);
+        env().read = eb_prev_read;
+
+        KilnUiEnemyBarSnapshot snaps[4]{};
+        uint32_t snap_count = 0;
+        uint64_t frame_num = 0;
+        CHECK(T_eb->copy_live(snaps, 4, &snap_count, &frame_num) == KILN_OK && snap_count == 1 && snaps[0].entity == 701 &&
+                  snaps[0].health == 80 && snaps[0].level == 15 && ebtest::eb_near(snaps[0].canvas_x, 320.0f) &&
+                  ebtest::eb_near(snaps[0].canvas_y, 180.0f),
+              "perf enemybars: coalesced read captures all bar fields accurately");
+        CHECK(eb_entry_reads == 1,
+              "perf enemybars: 14 entry reads coalesced into 1 SEH block copy");
+
+        // Fallback when an unused padding byte inside the entry span is unreadable.
+        fake::unreadable.insert(w.entry() + 0x04);
+        hk_frame(reinterpret_cast<void*>(ebtest::g_ui_sys + 0x10), nullptr);
+        hk_widgets(nullptr);
+        fake::unreadable.erase(w.entry() + 0x04);
+        CHECK(T_eb->copy_live(snaps, 4, &snap_count, &frame_num) == KILN_OK && snap_count == 1 && snaps[0].entity == 701 &&
+                  snaps[0].health == 80 && ebtest::eb_near(snaps[0].canvas_x, 320.0f),
+              "perf enemybars: fallback individual reads work when block copy fails");
+        enemybars_reset_for_tests();
+    }
+
+    // 2. DamageNumbers: coalesce hit_buf + entry_id and rbp-relative reads per damage number with fallback.
+    {
+        dntest::reset_dn();
+        dntest::install_sigdb();
+        const auto* T_dn = damagenumbers_table();
+        KilnUiDamageNumbersStatus st{};
+        st.size = sizeof(st);
+        CHECK(T_dn->prepare(&st) == KILN_OK && st.ready == 1, "perf damagenumbers: prepared");
+        auto hk_frame = dntest::find_frame_hook();
+        auto hk_do_all = dntest::find_do_all_hook();
+        for (auto& r : fake::raws) {
+            if (r.target == dntest::kSymGameUiFrame && r.original) {
+                static auto orig_f = [](void*, void*) {};
+                *r.original = reinterpret_cast<void*>(+orig_f);
+            }
+            if (r.target == dntest::kSymDoAll && r.original) *r.original = reinterpret_cast<void*>(&dntest::fake_game_do_all);
+        }
+        dntest::DrawSpec spec{};
+        spec.game_instance_id = 4242;
+        spec.health_change = -250;
+        dntest::g_frame_draws = {spec};
+
+        static uint32_t dn_reads = 0;
+        static decltype(env().read) dn_prev_read = nullptr;
+        dn_reads = 0;
+        dn_prev_read = env().read;
+        env().read = [](void* dst, uintptr_t src, size_t n) {
+            ++dn_reads;
+            return dn_prev_read(dst, src, n);
+        };
+        hk_frame(reinterpret_cast<void*>(dntest::g_ui_sys + 0x10), nullptr);
+        hk_do_all(nullptr);
+        env().read = dn_prev_read;
+
+        KilnUiDamageNumberSnapshot snaps[4]{};
+        uint32_t snap_count = 0;
+        uint64_t frame_num = 0;
+        CHECK(T_dn->copy_live(snaps, 4, &snap_count, &frame_num) == KILN_OK && snap_count == 1 &&
+                  snaps[0].game_instance_id == 4242 && snaps[0].amount == 250 && snaps[0].health_change == -250,
+              "perf damagenumbers: coalesced reads capture damage number fields accurately");
+        // Expect: read_frame_context (<=2: now_ns + coalesced sys) + handle_after_anim (entry + rbp + parent_pos = 3)
+        // + apply_label_decisions (rbx = 1) => <= 6 total reads per frame with 1 number (was 16).
+        CHECK(dn_reads <= 6, "perf damagenumbers: coalesced reads cut per-number SEH copies to <= 6 total");
+        damagenumbers_reset_for_tests();
+    }
+
+    // 3. Slots holders: batch-read contiguous view arrays in 64-view chunks instead of 1 SEH read per view.
+    {
+        prime_slots();
+        const KilnOwner o = fake::owner("mod:slots-perf");
+        uint32_t req = 0;
+        KilnUiSlotsFrame fr{};
+        fr.size = sizeof(fr);
+        CHECK(T()->copy_slots(o, 0, 0, &fr, nullptr, 0, &req) == KILN_OK && arm_slots(), "perf slots: installed");
+
+        std::vector<FakePlay::V> many;
+        many.reserve(150);
+        for (uint32_t i = 0; i < 150; ++i) many.push_back(FakePlay::V{0x7000 + (i / 10), static_cast<uint8_t>(i % 10), 0xAA, 1, 900 + i});
+        g_slots_play.set_models({{77, many}});
+        FakeSlot s0, s1;
+        g_frame_script = {desc(&s0, 0x7000, 0, 0xAA, 900), desc(&s1, 0x700E, 0, 0xAA, 1040)};
+
+        static uint32_t view_array_reads = 0;
+        static uintptr_t view_lo = 0, view_hi = 0;
+        static decltype(env().read) sl_prev_read = nullptr;
+        view_array_reads = 0;
+        view_lo = addr(g_slots_play.views[0].data());
+        view_hi = view_lo + g_slots_play.views[0].size();
+        sl_prev_read = env().read;
+        env().read = [](void* dst, uintptr_t src, size_t n) {
+            if (src >= view_lo && src < view_hi) ++view_array_reads;
+            return sl_prev_read(dst, src, n);
+        };
+        ui_frame(801);
+        env().read = sl_prev_read;
+
+        auto got = copy(o, 8);
+        CHECK(got.rc == KILN_OK && got.frame.ok == 1 && got.frame.count == 2 &&
+                  got.slots[0].holder == 77 && got.slots[0].page_ordinal == 0 &&
+                  got.slots[1].holder == 77 && got.slots[1].page_ordinal == 14,
+              "perf slots: batched view reads preserve holder and page ordinals across 150 views");
+        CHECK(view_array_reads == 3,
+              "perf slots: 150 views read in 3 batched SEH calls (64+64+22), not 150");
+    }
+
+    // 4. Native tints: skip descriptor swap when rgba is unchanged, avoid redundant view pointer read, fast-exit when empty.
+    {
+        fake::reset();
+        prime_bars();
+        fake::rows.insert("ui.slots.tint");
+        fake::symbols["ui/SlotAppearance"] = 0x140d1a430;
+        fake::constants["ui/slot.tint"] = 0x48;
+        fake::constants["ui/slot.appearanceEnd"] = 0x8c;
+        set_installer(kListTints, &install_tints);
+        env().call_tint = [](KilnUiTintFn fn, const KilnUiItemView* v, uint32_t* rgba, void* u, KilnResult* rc) {
+            try { *rc = fn(v, rgba, u); return true; } catch (...) { return false; }
+        };
+        static void* last_desc = nullptr;
+        auto capture_desc = [](void*, void* d, void*, void*) { last_desc = d; };
+        const auto* t = tints_table();
+        const KilnOwner o = fake::owner("mod:tint-perf");
+        auto r = reg_record();
+        auto noop_tint = [](const KilnUiItemView*, uint32_t*, void*) -> KilnResult { return KILN_OK; };
+        CHECK(t->subscribe(o, 0, +noop_tint, nullptr, &r) == KILN_OK && r.ok, "perf tints: noop rule subscribed");
+        g_tint_next = +capture_desc;
+        uint8_t view[0x48]{};
+        fill_view_bytes(view, 0x5000, 2, 0xAA, 4, 900, 0, 0);
+        uint8_t descriptor[0x90]{};
+        put(descriptor, 0, addr(view));
+        put(descriptor, 0x48, uint32_t{0xff112233});
+        put(descriptor, 0x4c, 0.75f);
+        uint8_t output[0x98]{};
+
+        last_desc = nullptr;
+        hk_tint_options(output, descriptor, nullptr, nullptr);
+        CHECK(last_desc == descriptor,
+              "perf tints: unchanged rgba passes original descriptor (no swap)");
+
+        // Item-filtered provider for a different item skips complete_slot_view and descriptor swap.
+        t->unsubscribe(r.handle);
+        auto r_other = reg_record();
+        CHECK(t->subscribe(o, 0xBB, &tint_rule, reinterpret_cast<void*>(0x12345678), &r_other) == KILN_OK && r_other.ok,
+              "perf tints: filtered rule subscribed");
+        static uint32_t tint_reads = 0;
+        static decltype(env().read) tint_prev_read = nullptr;
+        tint_reads = 0;
+        tint_prev_read = env().read;
+        env().read = [](void* dst, uintptr_t src, size_t n) {
+            ++tint_reads;
+            return tint_prev_read(dst, src, n);
+        };
+        last_desc = nullptr;
+        hk_tint_options(output, descriptor, nullptr, nullptr);
+        env().read = tint_prev_read;
+        CHECK(last_desc == descriptor && tint_reads == 2,
+              "perf tints: non-matching item uses 2 reads (descriptor + view) and keeps original descriptor");
+
+        // Unsubscribing all rules yields 0 env().read calls on idle hook.
+        t->unsubscribe(r_other.handle);
+        tint_reads = 0;
+        env().read = [](void* dst, uintptr_t src, size_t n) {
+            ++tint_reads;
+            return tint_prev_read(dst, src, n);
+        };
+        last_desc = nullptr;
+        hk_tint_options(output, descriptor, nullptr, nullptr);
+        env().read = tint_prev_read;
+        CHECK(last_desc == descriptor && tint_reads == 0,
+              "perf tints: empty provider list fast-exits with 0 SEH reads");
+    }
+}
 }  // namespace
 
 int main() {
@@ -3201,6 +3408,7 @@ int main() {
     ebtest::native_enemybars_tests();
     slot_subscription_compat_tests();
     gate_noted_tests();
+    perf_regression_tests();
     std::printf(g_fail ? "%d FAILED\n" : "all passed\n", g_fail);
     return g_fail ? 1 : 0;
 }

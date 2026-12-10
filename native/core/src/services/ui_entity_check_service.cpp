@@ -40,6 +40,25 @@ namespace gf = gate::functions;
 
 KilnOwner g_owner = 0;
 
+template <uint32_t StableId>
+uintptr_t cached_gf_addr(const KilnGateFunctionsApi* api) noexcept {
+    if (!api) return 0;
+    static std::atomic<const KilnGateFunctionsApi*> s_api{nullptr};
+    static std::atomic<uintptr_t> s_addr{0};
+    if (s_api.load(std::memory_order_acquire) == api) {
+        if (const uintptr_t addr = s_addr.load(std::memory_order_relaxed); addr != 0) return addr;
+    }
+    const uintptr_t resolved = gf::address_of(StableId, api);
+    if (resolved != 0) {
+        s_addr.store(resolved, std::memory_order_relaxed);
+        s_api.store(api, std::memory_order_release);
+    } else if (s_api.load(std::memory_order_acquire) != api) {
+        s_addr.store(0, std::memory_order_relaxed);
+        s_api.store(api, std::memory_order_release);
+    }
+    return resolved;
+}
+
 uintptr_t component(uintptr_t world, uint32_t hash, uint32_t entity) {
     const KilnGateFunctionsApi* gf_api = gate::game_functions::table();
     if (!gf_api || !world || !entity) return 0;
@@ -66,21 +85,21 @@ bool call_candidate(uintptr_t, uint8_t* out, uintptr_t block, uint32_t target, u
 bool call_bool(uintptr_t fn, uintptr_t a, uintptr_t b, bool* out) {
     const KilnGateFunctionsApi* gf_api = gate::game_functions::table();
     if (!gf_api || !fn) return false;
-    if (fn == gf::ui::entityCheckBuffLock::address(gf_api)) {
+    if (fn == cached_gf_addr<gf::ui::entityCheckBuffLock::kStableId>(gf_api)) {
         const auto r = gf::ui::entityCheckBuffLock::call(gf_api, 0, reinterpret_cast<const void*>(a),
                                                          reinterpret_cast<const void*>(b));
         if (!r) return false;
         *out = r.value;
         return true;
     }
-    if (fn == gf::ui::entityCheckDaytimeLock::address(gf_api)) {
+    if (fn == cached_gf_addr<gf::ui::entityCheckDaytimeLock::kStableId>(gf_api)) {
         const auto r = gf::ui::entityCheckDaytimeLock::call(gf_api, 0, reinterpret_cast<const void*>(a),
                                                             reinterpret_cast<const void*>(b));
         if (!r) return false;
         *out = r.value;
         return true;
     }
-    if (fn == gf::ui::entityCheckToggleLock::address(gf_api)) {
+    if (fn == cached_gf_addr<gf::ui::entityCheckToggleLock::kStableId>(gf_api)) {
         const auto r = gf::ui::entityCheckToggleLock::call(gf_api, 0, reinterpret_cast<const void*>(a),
                                                            static_cast<uint64_t>(b));
         if (!r) return false;
@@ -100,7 +119,7 @@ bool call_guid_to_seq(uintptr_t fn, uintptr_t guid, uint32_t* out) {
     if (!gf_api || !fn) return false;
     // `fn` is ui/EntityCheckGuidToSeq (whole-body pattern, checked against the game's own call at install), the symbol
     // of the catalog's ui.entityCheckGuidToSeq; the call goes to the function the check verified.
-    if (gf::ui::entityCheckGuidToSeq::address(gf_api) != fn) return false;
+    if (cached_gf_addr<gf::ui::entityCheckGuidToSeq::kStableId>(gf_api) != fn) return false;
     const auto r = gf::ui::entityCheckGuidToSeq::call(gf_api, 0, reinterpret_cast<const void*>(guid));
     if (!r) return false;
     *out = r.value;

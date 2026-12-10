@@ -12,6 +12,7 @@
 // Client only: on a dedicated server init() says no (there is no game UI to hook). On the client nothing is hooked at
 // boot: each kind installs its links when the first provider of that kind registers and kiln.caps shows the kind's row
 // available. Slot snapshot reads also install the inspection links on first use.
+#include <atomic>
 #include <cstddef>
 #include <cstring>
 #include <string>
@@ -245,12 +246,31 @@ bool call_damage_handler(KilnUiDamageNumberFn fn, const KilnUiDamageNumberEvent*
     }
 }
 
+template <uint32_t StableId>
+uintptr_t cached_gf_addr(const KilnGateFunctionsApi* api) noexcept {
+    if (!api) return 0;
+    static std::atomic<const KilnGateFunctionsApi*> s_api{nullptr};
+    static std::atomic<uintptr_t> s_addr{0};
+    if (s_api.load(std::memory_order_acquire) == api) {
+        if (const uintptr_t addr = s_addr.load(std::memory_order_relaxed); addr != 0) return addr;
+    }
+    const uintptr_t resolved = gf::address_of(StableId, api);
+    if (resolved != 0) {
+        s_addr.store(resolved, std::memory_order_relaxed);
+        s_api.store(api, std::memory_order_release);
+    } else if (s_api.load(std::memory_order_acquire) != api) {
+        s_addr.store(0, std::memory_order_relaxed);
+        s_api.store(api, std::memory_order_release);
+    }
+    return resolved;
+}
+
 using EnemyBarComputeAlphaFn = float(__fastcall*)(const void* entry);
 
 bool call_enemy_bar_alpha(uintptr_t fn, uintptr_t entry, float* out_alpha) {
     if (!fn || !entry || !out_alpha) return false;
     if (const KilnGateFunctionsApi* api = gate::game_functions::table();
-        api && fn == gf::ui::computeWidgetAlpha::address(api)) {
+        api && fn == cached_gf_addr<gf::ui::computeWidgetAlpha::kStableId>(api)) {
         const auto r = gf::ui::computeWidgetAlpha::call(api, 0, reinterpret_cast<const void*>(entry));
         if (!r) return false;
         const float a = r.value;
@@ -326,18 +346,18 @@ bool call_game_raw(uintptr_t fn, uintptr_t a, uintptr_t b, uint64_t* rax) {
 }
 bool call_game(uintptr_t fn, uintptr_t a, uintptr_t b, uint64_t* rax) {
     if (const KilnGateFunctionsApi* api = gate::game_functions::table(); api && fn != 0) {
-        if (b == 0 && fn == gf::ui::xpLineUpdate::address(api)) {
+        if (b == 0 && fn == cached_gf_addr<gf::ui::xpLineUpdate::kStableId>(api)) {
             const auto r = gf::ui::xpLineUpdate::call(api, 0, reinterpret_cast<void*>(a));
             if (!r) return false;
             *rax = r.value ? 1u : 0u;
             return true;
         }
-        if (b == 0 && fn == gf::ui::xpLineDraw::address(api)) {
+        if (b == 0 && fn == cached_gf_addr<gf::ui::xpLineDraw::kStableId>(api)) {
             if (!gf::ui::xpLineDraw::call(api, 0, reinterpret_cast<void*>(a))) return false;
             *rax = 0;
             return true;
         }
-        if (b == 0 && fn == gf::ui::centerMessagePush::address(api)) {
+        if (b == 0 && fn == cached_gf_addr<gf::ui::centerMessagePush::kStableId>(api)) {
             if (!gf::ui::centerMessagePush::call(api, 0, reinterpret_cast<const void*>(a))) return false;
             *rax = 0;
             return true;
@@ -355,7 +375,7 @@ using StatRowFn = void(__fastcall*)(const text::GameText* label, const text::Gam
 // fatal layout assert at the column's end.
 bool end_hud_frame(uintptr_t fn, void* frame) {
     if (const KilnGateFunctionsApi* api = gate::game_functions::table();
-        api && fn != 0 && fn == gf::ui::frameEnd::address(api)) {
+        api && fn != 0 && fn == cached_gf_addr<gf::ui::frameEnd::kStableId>(api)) {
         return static_cast<bool>(gf::ui::frameEnd::call(api, 0, frame));
     }
     crash::Capture cap{};
@@ -435,10 +455,10 @@ bool draw_screen_value_raw(const ScreenValueDraw* d) {
 bool draw_screen_value(const ScreenValueDraw* d) {
     const KilnGateFunctionsApi* api = gate::game_functions::table();
     if (api && d->frame_fn && d->width_fn && d->row_fn && d->end_fn &&
-        d->frame_fn == gf::ui::childFrame::address(api) &&
-        d->width_fn == gf::ui::nodeFixedWidth::address(api) &&
-        d->row_fn == gf::ui::screenValueRow::address(api) &&
-        d->end_fn == gf::ui::frameEnd::address(api)) {
+        d->frame_fn == cached_gf_addr<gf::ui::childFrame::kStableId>(api) &&
+        d->width_fn == cached_gf_addr<gf::ui::nodeFixedWidth::kStableId>(api) &&
+        d->row_fn == cached_gf_addr<gf::ui::screenValueRow::kStableId>(api) &&
+        d->end_fn == cached_gf_addr<gf::ui::frameEnd::kStableId>(api)) {
         alignas(16) uint8_t frame[kFrameCopyBytes];
         std::memset(frame, 0, sizeof frame);
         if (!gf::ui::childFrame::call(api, 0, frame, 0ull)) return false;
@@ -455,7 +475,7 @@ bool draw_screen_value(const ScreenValueDraw* d) {
 }
 bool draw_screen_action(uintptr_t entry, const text::GameText* label, bool* pressed) {
     const KilnGateFunctionsApi* api = gate::game_functions::table();
-    if (api && entry != 0 && entry == gf::ui::systemMenuEntry::address(api)) {
+    if (api && entry != 0 && entry == cached_gf_addr<gf::ui::systemMenuEntry::kStableId>(api)) {
         const auto r = gf::ui::systemMenuEntry::call(api, 0, label, 1, 0);
         if (!r) return false;
         *pressed = r.value;

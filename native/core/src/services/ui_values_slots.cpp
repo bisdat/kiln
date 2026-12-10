@@ -47,7 +47,8 @@ constexpr size_t kRecordMin = offsetof(KilnUiVisibleSlotV2, holder);  // the cha
 
 struct SlotsLayout {
     ViewLayout view;
-    int64_t state = 0;  // the result's state bytes (ui/slot.hoverCandidate)
+    int64_t state = 0;         // the result's state bytes (ui/slot.hoverCandidate)
+    int64_t result_bytes = 0;  // ui/slot.resultBytes
     int64_t frame_arg = 0, canvas_w = 0, canvas_h = 0, viewport = 0, ppu = 0;
     // the holders, through the frame's play data (optional: no holder when one is missing)
     uintptr_t ui_app = 0;
@@ -178,8 +179,14 @@ bool read_holders(std::unordered_map<uint32_t, PageInfo>& pages) {
         !game_read(state + L.play, &play) || !game_read(play + L.models, &models) ||
         !game_read(play + L.models_count, &count) || count > 64 || (count && !models))
         return false;
-    uint8_t view[kViewBytes];
-    std::unordered_map<uint32_t, uint32_t> ordinals;
+    struct OwnerOrdinal {
+        uint32_t owner = 0;
+        uint32_t ordinal = 0;
+    };
+    OwnerOrdinal ordinals[64]{};
+    size_t ordinal_count = 0;
+    constexpr uint64_t kViewBatch = 64;
+    uint8_t batch[kViewBatch * kViewBytes];
     for (uint64_t m = 0; m < count; ++m) {
         const uintptr_t model = models + m * static_cast<uint64_t>(L.stride);
         uint32_t owner = 0;
@@ -188,12 +195,31 @@ bool read_holders(std::unordered_map<uint32_t, PageInfo>& pages) {
         if (!game_read(model + L.owner, &owner) || !game_read(model + L.views, &views) ||
             !game_read(model + L.views_count, &n) || n > 4096 || (n && !views))
             return false;
-        uint32_t& ordinal = ordinals[owner];
-        for (uint64_t i = 0; i < n; ++i) {
-            if (!env().read(view, views + i * kViewBytes, kViewBytes)) return false;
-            uint32_t page;
-            std::memcpy(&page, view + L.view.page, 4);
-            if (owner && page && pages.try_emplace(page, PageInfo{owner, ordinal}).second) ++ordinal;
+        uint32_t* ordinal = nullptr;
+        if (owner != 0) {
+            for (size_t k = 0; k < ordinal_count; ++k) {
+                if (ordinals[k].owner == owner) {
+                    ordinal = &ordinals[k].ordinal;
+                    break;
+                }
+            }
+            if (!ordinal) {
+                ordinals[ordinal_count] = OwnerOrdinal{owner, 0};
+                ordinal = &ordinals[ordinal_count].ordinal;
+                ++ordinal_count;
+            }
+        }
+        for (uint64_t i = 0; i < n;) {
+            const uint64_t chunk = (std::min)(n - i, kViewBatch);
+            if (!env().read(batch, views + i * kViewBytes, static_cast<size_t>(chunk * kViewBytes))) return false;
+            if (ordinal) {
+                for (uint64_t k = 0; k < chunk; ++k) {
+                    uint32_t page = 0;
+                    std::memcpy(&page, batch + k * kViewBytes + L.view.page, 4);
+                    if (page && pages.try_emplace(page, PageInfo{owner, *ordinal}).second) ++(*ordinal);
+                }
+            }
+            i += chunk;
         }
     }
     return true;
@@ -208,15 +234,29 @@ void record(FrameCollector& f, const SlotCollector& c, uintptr_t out) {
     KilnUiVisibleSlotV2 s{};
     s.size = sizeof s;
     s.occurrence = static_cast<uint32_t>(f.slots->size());
-    float outer[4];
-    if (game_read(out, &outer)) {
+    constexpr size_t kOutReadMax = 64;
+    uint8_t out_buf[kOutReadMax];
+    if (out && g_sl.result_bytes > 0 && static_cast<size_t>(g_sl.result_bytes) <= kOutReadMax && env().read &&
+        env().read(out_buf, out, static_cast<size_t>(g_sl.result_bytes))) {
+        float outer[4];
+        std::memcpy(outer, out_buf, sizeof outer);
         if (rect_ok(outer)) {
             s.available |= KUI_OUTER_RECT;
             s.outer_ui = KilnUiRect{outer[0], outer[1], outer[2], outer[3]};
         }
-    }
-    if (env().read(s.native_state, out + static_cast<uintptr_t>(g_sl.state), sizeof s.native_state))
+        std::memcpy(s.native_state, out_buf + static_cast<size_t>(g_sl.state), sizeof s.native_state);
         s.available |= KUI_NATIVE_STATE;
+    } else {
+        float outer[4];
+        if (game_read(out, &outer)) {
+            if (rect_ok(outer)) {
+                s.available |= KUI_OUTER_RECT;
+                s.outer_ui = KilnUiRect{outer[0], outer[1], outer[2], outer[3]};
+            }
+        }
+        if (env().read(s.native_state, out + static_cast<uintptr_t>(g_sl.state), sizeof s.native_state))
+            s.available |= KUI_NATIVE_STATE;
+    }
     if (c.inner_seen && rect_ok(c.inner)) {
         s.available |= KUI_INNER_RECT;
         s.inner_ui = KilnUiRect{c.inner[0], c.inner[1], c.inner[2], c.inner[3]};
@@ -338,7 +378,7 @@ void publish(FrameCollector& f, uintptr_t sys10) {
         m.reason = KUI_FRAME_BUDGET;
     } else {
         m.ok = 1;
-        frame->slots = *f.slots;
+        if (!f.slots->empty()) frame->slots = *f.slots;
         m.count = static_cast<uint32_t>(frame->slots.size());
     }
     {
@@ -381,6 +421,9 @@ void publish(FrameCollector& f, uintptr_t sys10) {
     // slot clicks pressed since the last frame (ui_values_inventory.cpp), then the subscribers, on this (the UI)
     // thread after the frame
     clicks_frame_published(m.session);
+    if (!any(kListSlots)) return;
+    thread_local std::vector<KilnUiVisibleSlot>* t_legacy = nullptr;  // never freed: no TLS destructor in kiln-core
+    bool legacy_built = false;
     const auto subs = providers(kListSlots);
     for (const auto& sp : *subs) {
         Provider& p = *sp;
@@ -390,14 +433,18 @@ void publish(FrameCollector& f, uintptr_t sys10) {
             called = env().call_slots_v2 && env().call_slots_v2(reinterpret_cast<KilnUiSlotsFnV2>(p.fn),
                 &m, frame->slots.data(), m.count, p.user);
         } else {
-            std::vector<KilnUiVisibleSlot> legacy(m.count);
-            for (uint32_t i = 0; i < m.count; ++i) {
-                std::memcpy(&legacy[i], &frame->slots[i], sizeof(KilnUiVisibleSlot));
-                legacy[i].size = sizeof(KilnUiVisibleSlot);
-                legacy[i].available &= ~KUI_ITEM_VALUES;
+            if (!legacy_built) {
+                if (!t_legacy) t_legacy = new std::vector<KilnUiVisibleSlot>();
+                t_legacy->resize(m.count);
+                for (uint32_t i = 0; i < m.count; ++i) {
+                    std::memcpy(&(*t_legacy)[i], &frame->slots[i], sizeof(KilnUiVisibleSlot));
+                    (*t_legacy)[i].size = sizeof(KilnUiVisibleSlot);
+                    (*t_legacy)[i].available &= ~KUI_ITEM_VALUES;
+                }
+                legacy_built = true;
             }
             called = env().call_slots && env().call_slots(reinterpret_cast<KilnUiSlotsFn>(p.fn),
-                &m, legacy.data(), m.count, p.user);
+                &m, t_legacy->data(), m.count, p.user);
         }
         if (called) succeeded(p); else fault(p, "faulted");
     }
@@ -503,6 +550,7 @@ bool install_slots(uint32_t list) {
         logf(KILN_LOG_ERROR, "ui.values: the slot symbols or constants did not resolve");
         return false;
     }
+    L.result_bytes = result;
     L.holders = sig_symbol("ui/UiApp", &L.ui_app) && sig_constant("ui/ui.data", &L.data) &&
                 sig_constant("ui/state.play", &L.play) && sig_constant("ui/play.models", &L.models) &&
                 sig_constant("ui/play.modelsCount", &L.models_count) && sig_constant("ui/model.owner", &L.owner) &&

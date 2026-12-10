@@ -60,10 +60,11 @@ kiln::gate::functions::Subscription& cam_sub() {
     return *s;
 }
 const KilnGateFunctionsApi* render_gf_api() noexcept {
+    if (const auto* t = kiln::gate::functions::bound()) return t;
     if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
-        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+        return kiln::gate::functions::bind_from(g_api);
     }
-    return kiln::gate::functions::bound();
+    return nullptr;
 }
 std::atomic<bool> g_cam_logged{false};
 constexpr double kFixed = 1.0 / 4294967296.0;  // WorldPosition: metres in 32.32 fixed point

@@ -88,10 +88,11 @@ kiln::gate::functions::Subscription& chat_click_sub() {
     return *s;
 }
 const KilnGateFunctionsApi* chat_click_gf_api() noexcept {
+    if (const auto* t = kiln::gate::functions::bound()) return t;
     if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
-        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+        return kiln::gate::functions::bind_from(g_api);
     }
-    return kiln::gate::functions::bound();
+    return nullptr;
 }
 std::atomic<bool> g_installed{false};       // the hook is in (clicks, the log's names, or both)
 std::atomic<bool> g_clicks{false};           // clicks installed

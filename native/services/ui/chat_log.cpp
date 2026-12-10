@@ -69,10 +69,11 @@ kiln::gate::functions::Subscription& chat_log_sub() {
     return *s;
 }
 const KilnGateFunctionsApi* chat_log_gf_api() noexcept {
+    if (const auto* t = kiln::gate::functions::bound()) return t;
     if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
-        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+        return kiln::gate::functions::bind_from(g_api);
     }
-    return kiln::gate::functions::bound();
+    return nullptr;
 }
 uintptr_t g_client_ret = 0;
 uintptr_t g_add_fn = 0;  // ChatLogAdd itself: the game's call is the E8 that targets it

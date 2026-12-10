@@ -85,10 +85,11 @@ ChatRichSubs& chat_rich_subs() {
     return *s;
 }
 const KilnGateFunctionsApi* chat_rich_gf_api() noexcept {
+    if (const auto* t = kiln::gate::functions::bound()) return t;
     if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
-        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+        return kiln::gate::functions::bind_from(g_api);
     }
-    return kiln::gate::functions::bound();
+    return nullptr;
 }
 std::atomic<bool> g_installed{false};
 std::atomic<bool> g_rich_live{false}, g_colour_live{false}, g_images{false};

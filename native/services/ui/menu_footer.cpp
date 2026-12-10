@@ -85,10 +85,11 @@ FooterSubs& footer_subs() {
     return *s;
 }
 const KilnGateFunctionsApi* footer_gf_api() noexcept {
+    if (const auto* t = kiln::gate::functions::bound()) return t;
     if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
-        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+        return kiln::gate::functions::bind_from(g_api);
     }
-    return kiln::gate::functions::bound();
+    return nullptr;
 }
 FooterFn g_copy = nullptr;           // Kiln's copy of the footer function (ready: it passed its check)
 uint32_t g_size = 0;                 // the function's length

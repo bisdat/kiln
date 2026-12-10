@@ -51,10 +51,11 @@ PopupsSubs& popups_subs() {
     return *s;
 }
 const KilnGateFunctionsApi* popups_gf_api() noexcept {
+    if (const auto* t = kiln::gate::functions::bound()) return t;
     if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
-        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+        return kiln::gate::functions::bind_from(g_api);
     }
-    return kiln::gate::functions::bound();
+    return nullptr;
 }
 
 // the UI frame being built (UI thread only)

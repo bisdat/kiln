@@ -50,10 +50,11 @@ ChatInputSubs& chat_input_subs() {
     return *s;
 }
 const KilnGateFunctionsApi* chat_input_gf_api() noexcept {
+    if (const auto* t = kiln::gate::functions::bound()) return t;
     if (g_api && g_api->size >= offsetof(KilnApi, service) + sizeof(g_api->service) && g_api->service) {
-        if (const auto* t = kiln::gate::functions::bind_from(g_api)) return t;
+        return kiln::gate::functions::bind_from(g_api);
     }
-    return kiln::gate::functions::bound();
+    return nullptr;
 }
 uintptr_t g_hud_ret = 0, g_social_ret = 0;
 bool g_state_ready = false, g_set_text_ready = false;

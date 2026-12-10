@@ -58,8 +58,16 @@ std::atomic<int> g_ready{0};
 std::atomic<bool> g_compute_alpha_faulted{false};
 std::string g_why;
 
+struct EntrySpan {
+    uintptr_t start = 0;
+    size_t len = 0;
+    bool ok = false;
+};
+constexpr size_t kEntryReadBufMax = 1024;
+
 Sites g_sites{};
 eb::Layout g_l{};
+EntrySpan g_entry_span{};
 GameUiFrameFn g_orig_game_ui_frame = nullptr;
 DoCachedWidgetsFn g_orig_do_cached = nullptr;
 
@@ -111,6 +119,41 @@ struct ScopeGuard {
 template <typename T>
 bool read_game(uintptr_t addr, T* out) {
     return addr != 0 && env().read && env().read(out, addr, sizeof(T));
+}
+
+EntrySpan compute_entry_span(const eb::Layout& l) {
+    struct FieldRange {
+        int64_t off;
+        size_t sz;
+    };
+    const FieldRange fields[] = {
+        {l.w_entity, sizeof(uint32_t)},
+        {l.w_kind, sizeof(uint8_t)},
+        {l.w_health, sizeof(int32_t)},
+        {l.w_max_health, sizeof(int32_t)},
+        {l.w_level, sizeof(uint16_t)},
+        {l.w_vis_mode, sizeof(uint32_t)},
+        {l.w_has_status, sizeof(uint8_t)},
+        {l.w_fade_ts, sizeof(int64_t)},
+        {l.w_fade, sizeof(float)},
+        {l.w_scale, sizeof(float)},
+        {l.w_use_clamped, sizeof(uint8_t)},
+        {l.w_keep_vis, sizeof(uint8_t)},
+        {l.w_expired, sizeof(uint8_t)},
+        {l.w_canvas_primary, sizeof(float) * 2},
+        {l.w_canvas_clamped, sizeof(float) * 2},
+    };
+    int64_t lo = fields[0].off;
+    int64_t hi = fields[0].off + static_cast<int64_t>(fields[0].sz);
+    for (const auto& f : fields) {
+        if (f.off < 0) return {};
+        if (f.off < lo) lo = f.off;
+        const int64_t end = f.off + static_cast<int64_t>(f.sz);
+        if (end > hi) hi = end;
+    }
+    const int64_t span = hi - lo;
+    if (span <= 0 || static_cast<size_t>(span) > kEntryReadBufMax) return {};
+    return EntrySpan{static_cast<uintptr_t>(lo), static_cast<size_t>(span), true};
 }
 
 bool read_sigdb_and_layout(std::string* why) {
@@ -179,6 +222,7 @@ bool read_sigdb_and_layout(std::string* why) {
     }
     g_sites = s;
     g_l = l;
+    g_entry_span = compute_entry_span(l);
     return true;
 }
 
@@ -379,19 +423,43 @@ void handle_enemy_bar_gate(uintptr_t rbx, uintptr_t rax, bool* force_hide) {
     float pos_primary[2]{};
     float pos_clamped[2]{};
 
-    if (!read_game(entry + static_cast<uintptr_t>(g_l.w_entity), &entity) || entity == 0 ||
-        !read_game(entry + static_cast<uintptr_t>(g_l.w_kind), &kind) ||
-        !read_game(entry + static_cast<uintptr_t>(g_l.w_health), &health) ||
-        !read_game(entry + static_cast<uintptr_t>(g_l.w_max_health), &max_health) ||
-        !read_game(entry + static_cast<uintptr_t>(g_l.w_level), &level) ||
-        !read_game(entry + static_cast<uintptr_t>(g_l.w_vis_mode), &vis_mode) ||
-        !read_game(entry + static_cast<uintptr_t>(g_l.w_has_status), &has_status) ||
-        !read_game(entry + static_cast<uintptr_t>(g_l.w_fade_ts), &fade_ts) ||
-        !read_game(entry + static_cast<uintptr_t>(g_l.w_fade), &fade_mul) ||
-        !read_game(entry + static_cast<uintptr_t>(g_l.w_scale), &entry_scale) ||
-        !read_game(entry + static_cast<uintptr_t>(g_l.w_use_clamped), &use_clamped) ||
-        !read_game(entry + static_cast<uintptr_t>(g_l.w_keep_vis), &keep_vis) ||
-        !read_game(entry + static_cast<uintptr_t>(g_l.w_expired), &expired)) {
+    bool have_pos_in_block = false;
+    uint8_t block[kEntryReadBufMax];
+    if (g_entry_span.ok && env().read && env().read(block, entry + g_entry_span.start, g_entry_span.len)) {
+        auto field = [&](int64_t off, auto* out) {
+            std::memcpy(out, block + (static_cast<uintptr_t>(off) - g_entry_span.start), sizeof(*out));
+        };
+        field(g_l.w_entity, &entity);
+        if (entity == 0) return;
+        field(g_l.w_kind, &kind);
+        field(g_l.w_health, &health);
+        field(g_l.w_max_health, &max_health);
+        field(g_l.w_level, &level);
+        field(g_l.w_vis_mode, &vis_mode);
+        field(g_l.w_has_status, &has_status);
+        field(g_l.w_fade_ts, &fade_ts);
+        field(g_l.w_fade, &fade_mul);
+        field(g_l.w_scale, &entry_scale);
+        field(g_l.w_use_clamped, &use_clamped);
+        field(g_l.w_keep_vis, &keep_vis);
+        field(g_l.w_expired, &expired);
+        const int64_t pos_off = use_clamped != 0 ? g_l.w_canvas_clamped : g_l.w_canvas_primary;
+        std::memcpy(use_clamped != 0 ? pos_clamped : pos_primary,
+                    block + (static_cast<uintptr_t>(pos_off) - g_entry_span.start), sizeof(float) * 2);
+        have_pos_in_block = true;
+    } else if (!read_game(entry + static_cast<uintptr_t>(g_l.w_entity), &entity) || entity == 0 ||
+               !read_game(entry + static_cast<uintptr_t>(g_l.w_kind), &kind) ||
+               !read_game(entry + static_cast<uintptr_t>(g_l.w_health), &health) ||
+               !read_game(entry + static_cast<uintptr_t>(g_l.w_max_health), &max_health) ||
+               !read_game(entry + static_cast<uintptr_t>(g_l.w_level), &level) ||
+               !read_game(entry + static_cast<uintptr_t>(g_l.w_vis_mode), &vis_mode) ||
+               !read_game(entry + static_cast<uintptr_t>(g_l.w_has_status), &has_status) ||
+               !read_game(entry + static_cast<uintptr_t>(g_l.w_fade_ts), &fade_ts) ||
+               !read_game(entry + static_cast<uintptr_t>(g_l.w_fade), &fade_mul) ||
+               !read_game(entry + static_cast<uintptr_t>(g_l.w_scale), &entry_scale) ||
+               !read_game(entry + static_cast<uintptr_t>(g_l.w_use_clamped), &use_clamped) ||
+               !read_game(entry + static_cast<uintptr_t>(g_l.w_keep_vis), &keep_vis) ||
+               !read_game(entry + static_cast<uintptr_t>(g_l.w_expired), &expired)) {
         return;
     }
 
@@ -427,9 +495,11 @@ void handle_enemy_bar_gate(uintptr_t rbx, uintptr_t rax, bool* force_hide) {
 
     if (vis_mode == 1 || std::fabs(alpha) <= eb::kMinAlpha) return;
 
-    const uintptr_t pos_off =
-        use_clamped != 0 ? static_cast<uintptr_t>(g_l.w_canvas_clamped) : static_cast<uintptr_t>(g_l.w_canvas_primary);
-    if (!env().read(use_clamped != 0 ? pos_clamped : pos_primary, entry + pos_off, sizeof(float) * 2)) return;
+    if (!have_pos_in_block) {
+        const uintptr_t pos_off =
+            use_clamped != 0 ? static_cast<uintptr_t>(g_l.w_canvas_clamped) : static_cast<uintptr_t>(g_l.w_canvas_primary);
+        if (!env().read(use_clamped != 0 ? pos_clamped : pos_primary, entry + pos_off, sizeof(float) * 2)) return;
+    }
     const float cx = use_clamped != 0 ? pos_clamped[0] : pos_primary[0];
     const float cy = use_clamped != 0 ? pos_clamped[1] : pos_primary[1];
     if (!std::isfinite(cx) || !std::isfinite(cy)) return;
@@ -694,6 +764,7 @@ void enemybars_reset_for_tests() {
     eb_impl::g_why.clear();
     eb_impl::g_sites = eb_impl::Sites{};
     eb_impl::g_l = eb::Layout{};
+    eb_impl::g_entry_span = eb_impl::EntrySpan{};
     eb_impl::g_orig_game_ui_frame = nullptr;
     eb_impl::g_orig_do_cached = nullptr;
     eb_impl::g_hides.reset_all();

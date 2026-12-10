@@ -9,6 +9,7 @@
 // 0x50 / 0x94 on 27054636 (its descriptor has a field more). docs/re/game-ui.md "Native slot backgrounds".
 #include <array>
 #include <cstring>
+#include <mutex>
 #include "game_functions/ui.g.h"
 #include "ui_values_internal.h"
 
@@ -29,10 +30,15 @@ thread_local uint32_t t_tint_ring = 0;
 
 struct TintsGfSubs {
     gf::Subscription slot_appearance;
+    bool gf_ready = false;
 };
 TintsGfSubs& tints_gf_subs() {
     static auto* s = new TintsGfSubs();
     return *s;
+}
+std::mutex& tints_sub_mu() {
+    static auto* m = new std::mutex();  // never destroyed: callbacks/uninstalls may run near process exit
+    return *m;
 }
 
 uint32_t tint_swap(uint32_t n) {
@@ -43,20 +49,35 @@ bool build_tinted_copy(uintptr_t descriptor, std::array<uint8_t, kTintCopyMax>& 
     uint8_t raw[kViewBytes]{};
     uintptr_t view = 0;
     const TintLayout l = g_tint;
-    if (t_tint || !any(kListTints) || !env().call_tint || !l.bytes ||
-        !env().read(copy.data(), descriptor, l.bytes) ||
-        !game_read(descriptor, &view) || !env().read(raw, view, sizeof raw)) {
+    if (t_tint || !any(kListTints) || !env().call_tint || !l.bytes || !descriptor ||
+        !env().read(copy.data(), descriptor, l.bytes)) {
+        return false;
+    }
+    std::memcpy(&view, copy.data(), sizeof view);
+    if (!view || !env().read(raw, view, sizeof raw)) {
         return false;
     }
     struct Recursion { Recursion() { t_tint = true; } ~Recursion() { t_tint = false; } } recursion;
     try {
+        uint32_t item = 0;
+        std::memcpy(&item, raw + g_tint_layout.item, sizeof item);
+        const auto snapshot = providers(kListTints);
+        bool any_match = false;
+        for (const auto& p : *snapshot) {
+            if (provider_live(*p) && (!p->item || p->item == item)) {
+                any_match = true;
+                break;
+            }
+        }
+        if (!any_match) return false;
+
         KilnUiItemView v{};
         complete_slot_view(&v);
         fill_view(raw, g_tint_layout, 0, &v);
         uint32_t game = 0;
         std::memcpy(&game, copy.data() + l.colour, 4);
-        uint32_t rgba = tint_swap(game);
-        const auto snapshot = providers(kListTints);
+        const uint32_t orig_rgba = tint_swap(game);
+        uint32_t rgba = orig_rgba;
         for (const auto& p : *snapshot) {
             if (!provider_live(*p) || (p->item && p->item != v.item)) continue;
             uint32_t edit = rgba;
@@ -69,6 +90,7 @@ bool build_tinted_copy(uintptr_t descriptor, std::array<uint8_t, kTintCopyMax>& 
             rgba = edit;
             succeeded(*p);
         }
+        if (rgba == orig_rgba) return false;
         game = tint_swap(rgba);
         std::memcpy(copy.data() + l.colour, &game, 4);
     } catch (...) {
@@ -78,9 +100,27 @@ bool build_tinted_copy(uintptr_t descriptor, std::array<uint8_t, kTintCopyMax>& 
 }
 
 void hk_tint_options(void* out, void* descriptor, void* state, void* context) {
+    if (t_tint || !any(kListTints)) {
+        g_tint_next(out, descriptor, state, context);
+        return;
+    }
     alignas(16) std::array<uint8_t, kTintCopyMax> copy{};
     void* use = build_tinted_copy(reinterpret_cast<uintptr_t>(descriptor), copy) ? copy.data() : descriptor;
     g_tint_next(out, use, state, context);
+}
+
+gf::Subscription subscribe_slot_appearance(const KilnGateFunctionsApi* api) {
+    return gf::ui::slotAppearance::before(
+        api, 0,
+        [](gf::ui::slotAppearance::BeforeEvent& ev) {
+            if (t_tint || !any(kListTints)) return;
+            auto& copy = t_tint_copies[t_tint_ring & (kTintCopySlots - 1)];
+            if (build_tinted_copy(reinterpret_cast<uintptr_t>(ev.descriptor), copy)) {
+                ++t_tint_ring;
+                ev.descriptor = copy.data();
+            }
+        },
+        0, 0, "ui.native/SlotAppearance");
 }
 
 // The descriptor starts with the view pointer; the colour pair (8 bytes) lies after it and inside what SlotAppearance
@@ -107,16 +147,11 @@ bool install_tints(uint32_t) {
     g_tint = l;
     load_charge_layout();
     if (const KilnGateFunctionsApi* api = gf_api()) {
-        auto sub = gf::ui::slotAppearance::before(
-            api, 0,
-            [](gf::ui::slotAppearance::BeforeEvent& ev) {
-                auto& copy = t_tint_copies[t_tint_ring++ & (kTintCopySlots - 1)];
-                if (build_tinted_copy(reinterpret_cast<uintptr_t>(ev.descriptor), copy))
-                    ev.descriptor = copy.data();
-            },
-            0, 0, "ui.native/SlotAppearance");
+        auto sub = subscribe_slot_appearance(api);
         if (!sub) return false;
+        std::lock_guard lk(tints_sub_mu());
         tints_gf_subs().slot_appearance = std::move(sub);
+        tints_gf_subs().gf_ready = true;
         return true;
     }
     return env().hook_raw &&
@@ -130,18 +165,65 @@ KilnResult KILN_CALL tint_subscribe(KilnOwner owner, uint32_t item, KilnUiTintFn
     if (!out || out->size < sizeof *out) return KILN_ERR_INVALID_ARGUMENT;
     out->ok = out->reason = out->reserved = 0; out->handle = 0;
     if (!owner || !fn) return KILN_ERR_INVALID_ARGUMENT;
-    try { return register_list(owner, kListTints, item, reinterpret_cast<void*>(fn), user, out); }
-    catch (...) { return KILN_ERR_INTERNAL; }
+    try {
+        const KilnResult rc = register_list(owner, kListTints, item, reinterpret_cast<void*>(fn), user, out);
+        if (rc == KILN_OK && out->ok) {
+            bool resub_failed = false;
+            {
+                std::lock_guard lk(tints_sub_mu());
+                auto& subs = tints_gf_subs();
+                if (subs.gf_ready && !subs.slot_appearance.ok()) {
+                    const KilnGateFunctionsApi* api = gf_api();
+                    auto sub = api ? subscribe_slot_appearance(api) : gf::Subscription{};
+                    if (!sub) resub_failed = true;
+                    else subs.slot_appearance = std::move(sub);
+                }
+            }
+            if (resub_failed) {
+                const KilnHandle h = out->handle;
+                out->ok = 0;
+                out->handle = 0;
+                remove(h);
+                return KILN_ERR_UNAVAILABLE;
+            }
+        }
+        return rc;
+    } catch (...) {
+        return KILN_ERR_INTERNAL;
+    }
 }
 KilnResult KILN_CALL tint_unsubscribe(KilnHandle h) {
-    try { return remove(h); } catch (...) { return KILN_ERR_INTERNAL; }
+    try {
+        const KilnResult rc = remove(h);
+        if (rc == KILN_OK) {
+            gf::Subscription drop;
+            {
+                std::lock_guard lk(tints_sub_mu());
+                auto& subs = tints_gf_subs();
+                if (subs.gf_ready && !any(kListTints)) drop = std::move(subs.slot_appearance);
+            }
+            drop.reset();
+        }
+        return rc;
+    } catch (...) {
+        return KILN_ERR_INTERNAL;
+    }
 }
 const KilnUiTintsApi g_tints_api = {{sizeof(KilnUiTintsApi), KILN_UI_TINTS_VERSION}, &tint_subscribe, &tint_unsubscribe};
 } // namespace
 const KilnUiTintsApi* tints_table() { return &g_tints_api; }
 
 void tints_reset_for_tests() {
-    tints_gf_subs().slot_appearance.reset();
+    gf::Subscription drop;
+    {
+        std::lock_guard lk(tints_sub_mu());
+        auto& subs = tints_gf_subs();
+        drop = std::move(subs.slot_appearance);
+        subs.gf_ready = false;
+    }
+    drop.reset();
+    g_tint = {};
+    g_tint_next = nullptr;
     t_tint = false;
     t_tint_ring = 0;
 }

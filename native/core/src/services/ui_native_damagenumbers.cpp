@@ -27,9 +27,11 @@
 #include <cstdio>
 #include <cstring>
 #include <exception>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace kiln::uivalues {
@@ -106,11 +108,24 @@ struct ActiveLabelCall {
     ActiveLabelSlot slots[KILN_UI_DMG_LABEL_COUNT]{};
 };
 
+struct SignedSpan {
+    int64_t start = 0;
+    size_t len = 0;
+    bool ok = false;
+};
+constexpr size_t kMaxHitEntryRead = 0x400 + sizeof(uint64_t);
+constexpr size_t kRbpReadBufMax = 512;
+constexpr size_t kInstReadBufMax = 256;
+
 std::mutex g_mu;
 std::atomic<int> g_ready{0};  // 0 = not prepared, 1 = hooked, -1 = refused
 std::string g_reason;
 damagenumbers::Layout g_l;
 HookSites g_sites;
+SignedSpan g_rbp_span;
+SignedSpan g_sys_span;
+SignedSpan g_inst_span;
+SignedSpan g_obj_span;
 
 #if defined(_WIN32)
 using FrameFn = void(__fastcall*)(void* sys10, void* p2);
@@ -401,6 +416,53 @@ void KILN_CALL hk_game_ui_frame(void* sys10, void* p2) {
     orig(sys10, p2);
 }
 
+void compute_read_spans(const damagenumbers::Layout& l) {
+    auto span_of = [](const std::pair<int64_t, size_t>* ranges, size_t count, size_t max_len) -> SignedSpan {
+        if (count == 0) return {};
+        int64_t lo = ranges[0].first;
+        int64_t hi = ranges[0].first + static_cast<int64_t>(ranges[0].second);
+        for (size_t i = 1; i < count; ++i) {
+            if (ranges[i].first < lo) lo = ranges[i].first;
+            const int64_t end = ranges[i].first + static_cast<int64_t>(ranges[i].second);
+            if (end > hi) hi = end;
+        }
+        const int64_t len = hi - lo;
+        if (len <= 0 || static_cast<size_t>(len) > max_len) return {};
+        return SignedSpan{lo, static_cast<size_t>(len), true};
+    };
+
+    const std::pair<int64_t, size_t> rbp_ranges[] = {
+        {l.anim_state + l.anim_scale, sizeof(float)},
+        {l.anim_state + l.anim_alpha, sizeof(float)},
+        {l.anim_x, sizeof(float)},
+        {l.anim_y, sizeof(float)},
+        {l.anim_immune, 1},
+        {l.draw_params, sizeof(uint32_t)},
+    };
+    g_rbp_span = span_of(rbp_ranges, std::size(rbp_ranges), kRbpReadBufMax);
+
+    const std::pair<int64_t, size_t> sys_ranges[] = {
+        {l.sys_viewport, sizeof(float) * 4},
+        {l.sys_ppu, sizeof(float)},
+        {l.sys_canvas_w, sizeof(float)},
+        {l.sys_canvas_h, sizeof(float)},
+    };
+    g_sys_span = span_of(sys_ranges, std::size(sys_ranges), static_cast<size_t>(damagenumbers::kMaxSysSpan));
+
+    const std::pair<int64_t, size_t> inst_ranges[] = {
+        {0, sizeof(int64_t) * KILN_UI_DMG_LABEL_COUNT},
+        {l.inst_healthbar, 1},
+    };
+    g_inst_span = span_of(inst_ranges, std::size(inst_ranges), kInstReadBufMax);
+
+    const std::pair<int64_t, size_t> obj_ranges[] = {
+        {l.obj_flags, sizeof(uint16_t)},
+        {l.obj_bits, sizeof(uint8_t)},
+        {l.obj_color2, sizeof(uint32_t)},
+    };
+    g_obj_span = span_of(obj_ranges, std::size(obj_ranges), static_cast<size_t>(damagenumbers::kMaxObjSpan));
+}
+
 void read_frame_context() {
     t_now_ns = 0;
     t_metrics = FrameMetrics{};
@@ -415,10 +477,24 @@ void read_frame_context() {
     const uintptr_t sys = sys10 - static_cast<uintptr_t>(g_l.sys_frame_arg);
     float vp[4]{};
     float ppu = 0, cw = 0, ch = 0;
-    if (env().read(vp, sys + static_cast<uintptr_t>(g_l.sys_viewport), sizeof vp) &&
-        env().read(&ppu, sys + static_cast<uintptr_t>(g_l.sys_ppu), sizeof ppu) &&
-        env().read(&cw, sys + static_cast<uintptr_t>(g_l.sys_canvas_w), sizeof cw) &&
-        env().read(&ch, sys + static_cast<uintptr_t>(g_l.sys_canvas_h), sizeof ch)) {
+    bool have_sys = false;
+    if (g_sys_span.ok && g_sys_span.start >= 0) {
+        uint8_t sys_buf[damagenumbers::kMaxSysSpan];
+        if (env().read(sys_buf, sys + static_cast<uintptr_t>(g_sys_span.start), g_sys_span.len)) {
+            std::memcpy(vp, sys_buf + static_cast<size_t>(g_l.sys_viewport - g_sys_span.start), sizeof vp);
+            std::memcpy(&ppu, sys_buf + static_cast<size_t>(g_l.sys_ppu - g_sys_span.start), sizeof ppu);
+            std::memcpy(&cw, sys_buf + static_cast<size_t>(g_l.sys_canvas_w - g_sys_span.start), sizeof cw);
+            std::memcpy(&ch, sys_buf + static_cast<size_t>(g_l.sys_canvas_h - g_sys_span.start), sizeof ch);
+            have_sys = true;
+        }
+    }
+    if (!have_sys) {
+        have_sys = env().read(vp, sys + static_cast<uintptr_t>(g_l.sys_viewport), sizeof vp) &&
+                   env().read(&ppu, sys + static_cast<uintptr_t>(g_l.sys_ppu), sizeof ppu) &&
+                   env().read(&cw, sys + static_cast<uintptr_t>(g_l.sys_canvas_w), sizeof cw) &&
+                   env().read(&ch, sys + static_cast<uintptr_t>(g_l.sys_canvas_h), sizeof ch);
+    }
+    if (have_sys) {
         if (std::isfinite(vp[0]) && std::isfinite(vp[1]) && std::isfinite(ppu) && ppu >= kMinPpu && ppu <= kMaxPpu &&
             std::isfinite(cw) && cw > 0.0f && std::isfinite(ch) && ch > 0.0f) {
             t_metrics.valid = true;
@@ -564,10 +640,22 @@ bool apply_label_decisions(uintptr_t rbx, uintptr_t r15, const SavedTargetLabels
     if (!dec || !rbx || !env().read || !env().write) return false;
 
     uint8_t hb_byte = 0;
-    const bool has_hb = env().read(&hb_byte, rbx + static_cast<uintptr_t>(g_l.inst_healthbar), 1) && hb_byte != 0;
-
     int64_t inst_ts[KILN_UI_DMG_LABEL_COUNT]{};
-    const bool have_inst = env().read(inst_ts, rbx, sizeof inst_ts);
+    bool has_hb = false;
+    bool have_inst = false;
+    if (g_inst_span.ok && g_inst_span.start == 0) {
+        uint8_t inst_buf[kInstReadBufMax];
+        if (env().read(inst_buf, rbx, g_inst_span.len)) {
+            std::memcpy(inst_ts, inst_buf, sizeof inst_ts);
+            hb_byte = inst_buf[static_cast<size_t>(g_l.inst_healthbar)];
+            has_hb = hb_byte != 0;
+            have_inst = true;
+        }
+    }
+    if (!have_inst) {
+        has_hb = env().read(&hb_byte, rbx + static_cast<uintptr_t>(g_l.inst_healthbar), 1) && hb_byte != 0;
+        have_inst = env().read(inst_ts, rbx, sizeof inst_ts);
+    }
     if (!have_inst) return false;
 
     const uintptr_t target_ptr = (has_hb && r15) ? (r15 + static_cast<uintptr_t>(g_l.target_labels)) : 0;
@@ -645,14 +733,20 @@ void handle_after_anim(uint8_t* visible, uintptr_t entry, uintptr_t rbp, uintptr
     if (!entry || !rbp || !rsp) return;
     if (saved.rbp != rbp) saved.active = false;
 
-    std::vector<uint8_t> hit_buf(g_l.hit_size);
-    if (!env().read(hit_buf.data(), entry, g_l.hit_size)) return;
-
+    uint8_t hit_buf[kMaxHitEntryRead];
+    const size_t hit_sz = g_l.hit_size;
+    const size_t entry_total = hit_sz + sizeof(uint64_t);
     uint64_t game_instance_id = 0;
-    if (!env().read(&game_instance_id, entry + static_cast<uintptr_t>(g_l.entry_id), sizeof game_instance_id)) return;
+    if (entry_total <= sizeof(hit_buf) && env().read(hit_buf, entry, entry_total)) {
+        std::memcpy(&game_instance_id, hit_buf + static_cast<size_t>(g_l.entry_id), sizeof game_instance_id);
+    } else {
+        if (hit_sz > sizeof(hit_buf) || !env().read(hit_buf, entry, hit_sz)) return;
+        if (!env().read(&game_instance_id, entry + static_cast<uintptr_t>(g_l.entry_id), sizeof game_instance_id))
+            return;
+    }
 
     int64_t show_at_ns = 0;
-    if (!read_at(hit_buf.data(), hit_buf.size(), 0, &show_at_ns)) return;
+    if (!read_at(hit_buf, hit_sz, 0, &show_at_ns)) return;
 
     uint32_t raw_target = 0, root_target = 0, root_source = 0, source = 0, impact_id = 0, hit_flags = 0;
     uint32_t weapon_cat = 0;
@@ -661,41 +755,59 @@ void handle_after_anim(uint8_t* visible, uintptr_t entry, uintptr_t rbp, uintptr
     uint8_t attack_cat = 0;
     float pos[3]{};
 
-    read_at(hit_buf.data(), hit_buf.size(), g_l.hit_target, &raw_target);
-    read_at(hit_buf.data(), hit_buf.size(), g_l.hit_root_target, &root_target);
-    read_at(hit_buf.data(), hit_buf.size(), g_l.hit_root_source, &root_source);
-    read_at(hit_buf.data(), hit_buf.size(), g_l.hit_source, &source);
-    read_at(hit_buf.data(), hit_buf.size(), g_l.hit_impact, &impact_id);
-    read_at(hit_buf.data(), hit_buf.size(), g_l.hit_flags, &hit_flags);
-    read_at(hit_buf.data(), hit_buf.size(), g_l.hit_health_change, &health_change);
-    read_at(hit_buf.data(), hit_buf.size(), g_l.hit_weapon_cat, &weapon_cat);
-    read_at(hit_buf.data(), hit_buf.size(), g_l.hit_damage_types, &damage_types);
-    read_at(hit_buf.data(), hit_buf.size(), g_l.hit_attack_cat, &attack_cat);
-    read_at(hit_buf.data(), hit_buf.size(), g_l.hit_reaction, &hit_reaction);
-    read_at(hit_buf.data(), hit_buf.size(), g_l.hit_position, &pos);
+    read_at(hit_buf, hit_sz, g_l.hit_target, &raw_target);
+    read_at(hit_buf, hit_sz, g_l.hit_root_target, &root_target);
+    read_at(hit_buf, hit_sz, g_l.hit_root_source, &root_source);
+    read_at(hit_buf, hit_sz, g_l.hit_source, &source);
+    read_at(hit_buf, hit_sz, g_l.hit_impact, &impact_id);
+    read_at(hit_buf, hit_sz, g_l.hit_flags, &hit_flags);
+    read_at(hit_buf, hit_sz, g_l.hit_health_change, &health_change);
+    read_at(hit_buf, hit_sz, g_l.hit_weapon_cat, &weapon_cat);
+    read_at(hit_buf, hit_sz, g_l.hit_damage_types, &damage_types);
+    read_at(hit_buf, hit_sz, g_l.hit_attack_cat, &attack_cat);
+    read_at(hit_buf, hit_sz, g_l.hit_reaction, &hit_reaction);
+    read_at(hit_buf, hit_sz, g_l.hit_position, &pos);
 
     const uint32_t target = root_target != 0 ? root_target : raw_target;
     const uint32_t part = raw_target != 0 ? raw_target : target;
 
-    const uintptr_t anim_base = static_cast<uintptr_t>(static_cast<intptr_t>(rbp) + g_l.anim_state);
     float anim_scale = 1.0f, anim_alpha = 1.0f, anim_x = 0.0f, anim_y = 0.0f;
     uint8_t is_immune_byte = 0;
-    if (!env().read(&anim_scale, anim_base + static_cast<uintptr_t>(g_l.anim_scale), sizeof anim_scale) ||
-        !env().read(&anim_alpha, anim_base + static_cast<uintptr_t>(g_l.anim_alpha), sizeof anim_alpha) ||
-        !env().read(&anim_x, static_cast<uintptr_t>(static_cast<intptr_t>(rbp) + g_l.anim_x), sizeof anim_x) ||
-        !env().read(&anim_y, static_cast<uintptr_t>(static_cast<intptr_t>(rbp) + g_l.anim_y), sizeof anim_y) ||
-        !env().read(&is_immune_byte, static_cast<uintptr_t>(static_cast<intptr_t>(rbp) + g_l.anim_immune), 1))
-        return;
+    uint32_t abs_amount = 0;
+    bool have_rbp_block = false;
+    if (g_rbp_span.ok) {
+        const intptr_t rbp_lo = static_cast<intptr_t>(rbp) + static_cast<intptr_t>(g_rbp_span.start);
+        uint8_t rbp_buf[kRbpReadBufMax];
+        if (rbp_lo > 0 && env().read(rbp_buf, static_cast<uintptr_t>(rbp_lo), g_rbp_span.len)) {
+            auto rbp_field = [&](int64_t rel, auto* out) {
+                std::memcpy(out, rbp_buf + static_cast<size_t>(rel - g_rbp_span.start), sizeof(*out));
+            };
+            rbp_field(g_l.anim_state + g_l.anim_scale, &anim_scale);
+            rbp_field(g_l.anim_state + g_l.anim_alpha, &anim_alpha);
+            rbp_field(g_l.anim_x, &anim_x);
+            rbp_field(g_l.anim_y, &anim_y);
+            rbp_field(g_l.anim_immune, &is_immune_byte);
+            rbp_field(g_l.draw_params, &abs_amount);
+            have_rbp_block = true;
+        }
+    }
+    if (!have_rbp_block) {
+        const uintptr_t anim_base = static_cast<uintptr_t>(static_cast<intptr_t>(rbp) + g_l.anim_state);
+        if (!env().read(&anim_scale, anim_base + static_cast<uintptr_t>(g_l.anim_scale), sizeof anim_scale) ||
+            !env().read(&anim_alpha, anim_base + static_cast<uintptr_t>(g_l.anim_alpha), sizeof anim_alpha) ||
+            !env().read(&anim_x, static_cast<uintptr_t>(static_cast<intptr_t>(rbp) + g_l.anim_x), sizeof anim_x) ||
+            !env().read(&anim_y, static_cast<uintptr_t>(static_cast<intptr_t>(rbp) + g_l.anim_y), sizeof anim_y) ||
+            !env().read(&is_immune_byte, static_cast<uintptr_t>(static_cast<intptr_t>(rbp) + g_l.anim_immune), 1))
+            return;
+        if (!env().read(&abs_amount, static_cast<uintptr_t>(static_cast<intptr_t>(rbp) + g_l.draw_params),
+                        sizeof abs_amount)) {
+            const int64_t hc64 = health_change;
+            abs_amount = static_cast<uint32_t>(hc64 < 0 ? -hc64 : hc64);
+        }
+    }
 
     const bool is_immune = (is_immune_byte != 0);
     const bool is_resource = (game_instance_id == 0);
-
-    uint32_t abs_amount = 0;
-    if (!env().read(&abs_amount, static_cast<uintptr_t>(static_cast<intptr_t>(rbp) + g_l.draw_params),
-                    sizeof abs_amount)) {
-        const int64_t hc64 = health_change;
-        abs_amount = static_cast<uint32_t>(hc64 < 0 ? -hc64 : hc64);
-    }
 
     float parent_pos[2]{};
     if (!env().read(parent_pos, rsp + static_cast<uintptr_t>(g_l.parent_pos), sizeof parent_pos)) return;
@@ -900,12 +1012,25 @@ void write_text_color(uintptr_t obj_addr, uint32_t abgr) {
     if (!obj_addr || !env().read || !env().write) return;
     uint16_t flags = 0;
     uint8_t bits = 0;
-    if (!env().read(&flags, obj_addr + static_cast<uintptr_t>(g_l.obj_flags), sizeof flags)) return;
-    if (!env().read(&bits, obj_addr + static_cast<uintptr_t>(g_l.obj_bits), sizeof bits)) return;
-
     const bool write_c2 = ((abgr >> 24) & 0xFFu) < 255u;
     uint32_t c2 = 0;
-    if (write_c2 && !env().read(&c2, obj_addr + static_cast<uintptr_t>(g_l.obj_color2), sizeof c2)) return;
+    bool have_obj = false;
+    if (g_obj_span.ok && g_obj_span.start >= 0) {
+        uint8_t obj_buf[damagenumbers::kMaxObjSpan];
+        if (env().read(obj_buf, obj_addr + static_cast<uintptr_t>(g_obj_span.start), g_obj_span.len)) {
+            std::memcpy(&flags, obj_buf + static_cast<size_t>(g_l.obj_flags - g_obj_span.start), sizeof flags);
+            bits = obj_buf[static_cast<size_t>(g_l.obj_bits - g_obj_span.start)];
+            if (write_c2) {
+                std::memcpy(&c2, obj_buf + static_cast<size_t>(g_l.obj_color2 - g_obj_span.start), sizeof c2);
+            }
+            have_obj = true;
+        }
+    }
+    if (!have_obj) {
+        if (!env().read(&flags, obj_addr + static_cast<uintptr_t>(g_l.obj_flags), sizeof flags)) return;
+        if (!env().read(&bits, obj_addr + static_cast<uintptr_t>(g_l.obj_bits), sizeof bits)) return;
+        if (write_c2 && !env().read(&c2, obj_addr + static_cast<uintptr_t>(g_l.obj_color2), sizeof c2)) return;
+    }
 
     const size_t span = static_cast<size_t>(std::max({g_l.obj_color + 4, g_l.obj_color2 + 4, g_l.obj_flags + 2,
                                                       g_l.obj_flags2 + 2, g_l.obj_bits + 1}));
@@ -1153,6 +1278,7 @@ bool ensure_prepared_locked() {
 
     g_l = l;
     g_sites = sites;
+    compute_read_spans(l);
 
     auto rollback = [&](const char* reason) {
         g_gf_subs->reset();
@@ -1546,6 +1672,10 @@ void damagenumbers_reset_for_tests() {
     dn::g_reason.clear();
     dn::g_l = damagenumbers::Layout{};
     dn::g_sites = dn::HookSites{};
+    dn::g_rbp_span = dn::SignedSpan{};
+    dn::g_sys_span = dn::SignedSpan{};
+    dn::g_inst_span = dn::SignedSpan{};
+    dn::g_obj_span = dn::SignedSpan{};
     dn::g_orig_game_ui_frame = nullptr;
     dn::g_orig_do_all = nullptr;
     dn::g_orig_draw_value = nullptr;
