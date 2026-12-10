@@ -2200,17 +2200,31 @@ export interface StatusFeedSnapshot {
 }
 // ---------------------------------------------------------------- AI assistants (0.2.0-dev.32.35; src-tauri/src/mcp)
 
-/** A question a destructive MCP tool asks the player (`kiln://mcp-confirm` with state "ask"; src-tauri/src/mcp/confirm.rs). */
+/** One line of an MCP question: its key (`mcpConfirm.line.<key>`) and values. */
+export interface McpLine {
+  key: string;
+  args: Record<string, string>;
+}
+/** A question an MCP tool asks the player (`kiln://mcp-confirm` with state "ask"; src-tauri/src/mcp/confirm.rs): a
+ *  destructive tool, a mod or pack not built on this PC, a server-mod change that needs the player's consent. The
+ *  popup is components/McpConfirmDialog.tsx. */
 export interface McpAsk {
   id: string;
   /** The tool that asks. */
   tool: string;
-  /** What will happen, in one sentence. */
+  /** What will happen, in one sentence, in English (launcher.log's words; the popup's when its locale lacks `key`). */
   title: string;
-  /** What it touches, one line each. */
+  /** What it touches, one line each, in English. */
   details: string[];
   /** Seconds it waits for an answer; none is No. */
   timeoutS: number;
+  /** The title's key (`mcpConfirm.title.<key>`) and values: the popup says it in the player's language. */
+  key: string;
+  args: Record<string, string>;
+  /** `details` as keys and values. */
+  lines: McpLine[];
+  /** When it stops waiting (Unix ms): the popup's countdown, also after a reload. */
+  expiresAt: number;
 }
 /** `mcp_status`: Settings > Advanced > AI assistants. */
 export interface McpStatus {

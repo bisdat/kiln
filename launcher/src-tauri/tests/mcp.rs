@@ -1183,3 +1183,18 @@ fn moving_the_data_folder_moves_the_endpoint_file() {
     assert!(!other.join("state").join(mcp::endpoint::FILE).exists());
     assert!(!new_file.exists() && !old.exists());
 }
+
+/// Every question the tools ask is in the launcher's English locale with the same words, so the page can say it in the
+/// player's language.
+#[test]
+fn every_question_is_in_the_locales() {
+    let en: Value = serde_json::from_str(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/i18n/en.json")).unwrap()).unwrap();
+    let table = &en["mcpConfirm"];
+    assert!(table.is_object(), "en.json has no mcpConfirm");
+    for (key, text) in mcp::confirm::EN {
+        let (group, name) = key.split_once('.').unwrap();
+        let v = &table[group][name];
+        let s = v.as_str().or_else(|| v["other"].as_str()).unwrap_or_else(|| panic!("en.json lacks mcpConfirm.{key}"));
+        assert_eq!(s, *text, "mcpConfirm.{key}");
+    }
+}

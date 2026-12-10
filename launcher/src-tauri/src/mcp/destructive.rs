@@ -123,7 +123,8 @@ async fn ask_saves(a: Value, tool: &str) -> Result<Question, Error> {
     let b = saves::saves_backups(game_id).await?.into_iter().find(|b| b.id == id)
         .ok_or_else(|| Error::not_found(format!("This game has no save backup {id} (saves_backups lists them).")))?;
     let q = Question::new(tool, &[("when", &b.created)]);
-    let q = if tool == "saves_restore" { q.line("saves", &[("game", &g.path.display().to_string())]) } else { q };
+    let q = if tool == "saves_restore" { q.line("saves", &[]) } else { q };
+    let q = q.line("game", &[("path", &g.path.display().to_string())]);
     let q = match b.note.as_deref().filter(|n| !n.trim().is_empty()) {
         Some(n) => q.line("note", &[("note", n)]),
         None => q,

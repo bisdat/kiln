@@ -3736,7 +3736,7 @@
       "trayNotify": "Nur wenn Kiln versteckt, minimiert oder hinter dem Spiel ist.",
       "trayNotifyMore": "Für ein Kiln-Update, Mod-Updates, Mods, die nicht gestartet sind, und eine Spielversion, die Kiln noch nicht geprüft hat. Jedes nur einmal. Ein Klick öffnet Kiln an dieser Stelle.",
       "mcp": "Ein KI-Assistent auf diesem Computer, etwa Claude Code oder Claude Desktop, kann Kilns Werkzeuge nutzen, solange der Launcher offen ist.",
-      "mcpMore": "Standardmäßig aus. Nur Programme auf diesem Computer mit dem Zugangstoken können sich verbinden, Websites nicht. Was er aus Logs liest, kommt ohne deinen Namen, deine Ordner und Adressen. Alles, was etwas entfernt, fragt dich vorher hier. Er bekommt nie dein Nexus-Mods-Konto, Serverpasswörter oder Admin-Zugänge und startet nie das Spiel.",
+      "mcpMore": "Standardmäßig aus. Nur Programme auf diesem Computer mit dem Zugangstoken können sich verbinden, Websites nicht. Was er aus Logs liest, kommt ohne deinen Namen, deine Ordner und Adressen. Alles, was etwas entfernt, und Mods oder Packs, die nicht auf diesem PC erstellt wurden, fragen dich vorher hier. Er bekommt nie dein Nexus-Mods-Konto, Serverpasswörter oder Admin-Zugänge und startet nie das Spiel.",
       "mcpToken": "In einer Datei, die nur du lesen kannst. Erneuern: Das alte Token gilt sofort nicht mehr.",
       "mcpConnect": "Kopiert die Einrichtung zum Einfügen. Der Assistent startet den Kiln Launcher mit --mcp, der diesen offenen Launcher erreicht."
     },
@@ -7678,5 +7678,58 @@
       "other": "{count} Dateien importiert"
     },
     "importedBackupDetail": "Sicherung vor Import: {backupId}"
+  },
+  "mcpConfirm": {
+    "heading": "Dein KI-Assistent fragt",
+    "lead": "Dein KI-Assistent möchte das tun. Es passiert nur, wenn du Ja sagst.",
+    "tool": "Werkzeug: {tool}",
+    "countdown": "Noch {seconds} s. Keine Antwort heißt Nein.",
+    "waiting": {
+      "one": "{count} weitere Frage wartet.",
+      "other": "{count} weitere Fragen warten."
+    },
+    "yes": "Ja, ausführen",
+    "no": "Nein",
+    "listAria": "Was es betrifft",
+    "title": {
+      "generic": "Deinen KI-Assistenten {tool} ausführen lassen?",
+      "library_add": "Was dein KI-Assistent ausgewählt hat, zur Bibliothek und zum Profil des Spiels hinzufügen?",
+      "package_install_mod": "Das Mod-Paket {file} installieren?",
+      "package_install_pack": "Das Pack {name} {version} installieren?",
+      "server_mods_consent": "Die Mods auf dem Server {server} ändern?",
+      "server_remove": "Den Server {server} aus dem Launcher entfernen?",
+      "server_remove_files": "Den Server {server} entfernen und seinen Ordner löschen?",
+      "server_backup_restore": "Die Sicherung {backup} auf dem Server {server} wiederherstellen?",
+      "saves_restore": "Die Spielstand-Sicherung vom {when} wiederherstellen?",
+      "saves_delete": "Die Spielstand-Sicherung vom {when} löschen?",
+      "profile_delete": "Das Profil {profile} löschen?",
+      "library_remove": "{name} {version} aus der Bibliothek entfernen?",
+      "pack_uninstall": "Das Pack {profile} deinstallieren?",
+      "server_mods_remove": "Mods vom Server {server} entfernen?"
+    },
+    "line": {
+      "game": "Spiel: {path}",
+      "from": "Von: {path}",
+      "folder": "Ordner: {path}",
+      "notBuiltHere": "Es wurde nicht auf diesem PC erstellt: Es kann Code von anderen Leuten ausführen.",
+      "code": "Enthält Code: {names}",
+      "mods": "Mods: {names}",
+      "keepsFiles": "Sein Ordner und die Welt darin bleiben auf der Festplatte.",
+      "deletesFiles": "Sein Ordner wird gelöscht, mit der Welt und allem anderen darin.",
+      "serverWorld": "Die aktuelle Welt des Servers wird durch die der Sicherung ersetzt.",
+      "saves": "Die aktuellen Spielstände des Spiels werden durch die der Sicherung ersetzt.",
+      "note": "Notiz: {note}",
+      "gone": "Das lässt sich nicht rückgängig machen.",
+      "profileMods": "Seine Mod-Liste verschwindet; die Mods bleiben in der Bibliothek.",
+      "usedBy": "Verwendet von: {users}",
+      "settings": "Auch ihre Einstellungen gehen (eine Kopie bleibt in den Sicherungen des Launchers).",
+      "packProfile": "Das Profil des Packs und seine eigenen Dateien verschwinden; Mods, die andere Profile nutzen, bleiben in der Bibliothek.",
+      "serverMods": "Entfernt: {names}",
+      "backedUp": "Sie kommen in die Sicherungen des Launchers: Rückgängig auf der Mods-Seite des Servers legt sie zurück.",
+      "byHand": "Auch Mods, die jemand von Hand auf den Server gelegt hat.",
+      "skillCosts": "Spielern, deren Talentbäume auf die günstigeren Fertigkeiten einer entfernten Mod bauen, setzt das Spiel beim nächsten Beitreten den ganzen Baum zurück.",
+      "changesCharacters": "Es fügt Mods hinzu, die Charaktere ändern, wenn Spieler beitreten.",
+      "replaceByHand": "Es ersetzt Mods, die jemand von Hand auf den Server gelegt hat (sie kommen in die Sicherungen des Launchers)."
+    }
   }
 }
