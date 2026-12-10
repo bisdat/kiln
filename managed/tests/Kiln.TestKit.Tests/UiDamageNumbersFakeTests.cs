@@ -251,4 +251,75 @@ public sealed class UiDamageNumbersFakeTests
         h.Unload(modA);
         Assert.False(h.Run(() => Ui.DamageNumbers.Hidden));
     }
+
+    [Fact]
+    public void LabelsHiddenAndPerHitLabelOverridesWorkAcrossHandlersAndModUnload()
+    {
+        using var h = new KilnHarness();
+        var modA = h.Load<DmgMod>(new ModManifest("lbl-mod-a"));
+        var modB = h.Load<DmgMod>(new ModManifest("lbl-mod-b"));
+        h.Step();
+
+        Assert.True(h.Run(() => Ui.DamageNumbers.LabelsAvailable));
+        Assert.False(h.Run(() => Ui.DamageNumbers.LabelsHidden));
+
+        // Chained handlers: modA sets Critical text/color and hides Effective; modB inspects and overrides Resisted
+        using var s1 = h.As(modA, () => Ui.DamageNumbers.Subscribe(ev =>
+        {
+            Assert.True(ev.HasLabel(DamageLabel.Critical));
+            Assert.True(ev.HasLabel(DamageLabel.Effective));
+            Assert.True(ev.IsSkillShot);
+            Assert.True(ev.IsResisted);
+            ev.SetLabelText(DamageLabel.Critical, "BOOM!");
+            ev.SetLabelColor(DamageLabel.Critical, Color.Yellow);
+            ev.HideLabel(DamageLabel.Effective);
+        }, order: -5));
+        using var s2 = h.As(modB, () => Ui.DamageNumbers.Subscribe(ev =>
+        {
+            Assert.Equal("BOOM!", ev.GetLabelText(DamageLabel.Critical));
+            Assert.Equal(Color.Yellow, ev.GetLabelColor(DamageLabel.Critical));
+            Assert.True(ev.IsLabelHidden(DamageLabel.Effective));
+            if (ev.GameInstanceId == 2) ev.HideLabels = true;
+            else ev.SetLabelText(DamageLabel.Resisted, "TANKED");
+        }, order: 10));
+
+        var hit1 = new FakeDamageNumber
+        {
+            GameInstanceId = 1,
+            HealthChange = -150,
+            Flags = HitFlags.Crit | HitFlags.Weakspot | HitFlags.SkillShot | HitFlags.Resistance,
+        };
+        var hit2 = hit1 with { GameInstanceId = 2 };
+
+        var drawn = h.UiDamageNumbers.Frame(hit1, hit2);
+        Assert.Equal(2, drawn.Count);
+
+        Assert.False(drawn[0].LabelsHidden);
+        Assert.True(drawn[0].Labels[DamageLabel.Critical].Visible);
+        Assert.Equal("BOOM!", drawn[0].Labels[DamageLabel.Critical].Text);
+        Assert.Equal(Color.Yellow, drawn[0].Labels[DamageLabel.Critical].Color);
+        Assert.False(drawn[0].Labels[DamageLabel.Effective].Visible);
+        Assert.True(drawn[0].Labels[DamageLabel.SkillShot].Visible);
+        Assert.Equal("Skillshot", drawn[0].Labels[DamageLabel.SkillShot].Text);
+        Assert.True(drawn[0].Labels[DamageLabel.Resisted].Visible);
+        Assert.Equal("TANKED", drawn[0].Labels[DamageLabel.Resisted].Text);
+
+        Assert.True(drawn[1].LabelsHidden);
+        Assert.All(drawn[1].Labels.Values, l => Assert.False(l.Visible));
+
+        // Global LabelsHidden stays active until both modA and modB unload
+        h.As(modA, () => Ui.DamageNumbers.LabelsHidden = true);
+        h.As(modB, () => Ui.DamageNumbers.LabelsHidden = true);
+        Assert.True(h.Run(() => Ui.DamageNumbers.LabelsHidden));
+
+        var hit3 = hit1 with { GameInstanceId = 3 };
+        var d3 = h.UiDamageNumbers.Frame(hit3);
+        Assert.True(d3[0].LabelsHidden);
+        Assert.All(d3[0].Labels.Values, l => Assert.False(l.Visible));
+
+        h.Unload(modB);
+        Assert.True(h.Run(() => Ui.DamageNumbers.LabelsHidden));
+        h.Unload(modA);
+        Assert.False(h.Run(() => Ui.DamageNumbers.LabelsHidden));
+    }
 }

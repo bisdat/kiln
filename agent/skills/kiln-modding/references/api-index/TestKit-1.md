@@ -153,6 +153,13 @@ enum: Apply, Update, End
 - `WeaponCategory { get; init; } -> uint` — Engine `WeaponCategoryId`.
 - `WorldPosition { get; init; } -> WorldPosition` — World hit position in metres.
 
+## TestKit.FakeDrawnDamageLabel `upcoming` — Outcome recorded for one hit-modifier label on a drawn hit in `FakeDrawnDamageNumber.Labels`.
+- `FakeDrawnDamageLabel(DamageLabel Label, bool Visible, string Text, Color? Color)`
+- `Color { get; init; } -> Color?` — Custom label colour, or `null` to use the game's colour.
+- `Label { get; init; } -> DamageLabel` — Which hit-modifier label slot was active.
+- `Text { get; init; } -> string` — Displayed label text (custom text if set by a handler, otherwise the game's default text).
+- `Visible { get; init; } -> bool` — True when not suppressed by `DamageNumbers.LabelsHidden`, `DamageNumberEvent.HideLabels`, or...
+
 ## TestKit.FakeDrawnDamageNumber `0.2.51` — Outcome recorded for one floating number drawn by `HarnessUiDamageNumbers.Frame`.
 - `FakeDrawnDamageNumber(ulong Id, string Text, Color? Color, bool Hidden, Vector2 ScreenPosition, Vector2 CanvasPosition, float AgeSeconds, float Alpha, float Scale, bool IsImmune)`
 - `AgeSeconds { get; init; } -> float` — Elapsed animation age in seconds.
@@ -162,6 +169,8 @@ enum: Apply, Update, End
 - `Hidden { get; init; } -> bool` — Whether drawing was suppressed (globally or per hit).
 - `Id { get; init; } -> ulong` — Stable per-number identifier.
 - `IsImmune { get; init; } -> bool` — True on the Immune / Ineffective draw path.
+- `Labels { get; init; } -> IReadOnlyDictionary<DamageLabel, TestKit.FakeDrawnDamageLabel>` `upcoming` — Per-label outcomes for the hit-modifier flags active on this hit.
+- `LabelsHidden { get; init; } -> bool` `upcoming` — True when all hit-modifier labels were suppressed for this hit (globally via `DamageNumbers.LabelsHidden` or per hit...
 - `Scale { get; init; } -> float` — Animation scale multiplier.
 - `ScreenPosition { get; init; } -> Vector2` — Screen position in swapchain pixels.
 - `Text { get; init; } -> string` — Displayed text (custom text if edited by a handler, otherwise original text).

@@ -199,6 +199,8 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_ui_damagenumbers.h `KilnUiDamageNumbersApi.subscribe` @32 `0.2.51` — Registers a per-number handler (ascending 'order', ties in registration order).
 - kiln_ui_damagenumbers.h `KilnUiDamageNumbersApi.unsubscribe` @40 `0.2.51` — Removes a subscription registered by subscribe.
 - kiln_ui_damagenumbers.h `KilnUiDamageNumbersApi.copy_live` @48 `0.2.51` — Copies up to 'capacity' snapshots of live floating damage numbers from the last completed frame into...
+- kiln_ui_damagenumbers.h `KilnUiDamageNumbersApi.set_labels_hidden` `upcoming` — Enables (hidden != 0) or disables (hidden == 0) global hiding of floating hit-modifier labels (Critical...
+- kiln_ui_damagenumbers.h `KilnUiDamageNumbersApi.get_labels_hidden` `upcoming` — Reads the current global hit-label-hide state (1 = hidden, 0 = shown) into *hidden.
 
 ## services/kiln_ui_entity_check.h — service `kiln.ui.entitycheck`
 ### KilnUiEntityCheckApi — 24 bytes

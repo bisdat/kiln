@@ -35,6 +35,9 @@ SITES = (
     "ui/DmgValAfterTextLine",
     "ui/DmgImmuneTextCall",
     "ui/DmgImmuneDrawCall",
+    "ui/DmgBeforeLabelStamps",
+    "ui/DmgLabelTextCall",
+    "ui/DmgLabelDrawCall",
 )
 PROBES = (
     "@ui/DmgCallDraw",
@@ -46,6 +49,10 @@ PROBES = (
     "@ui/DmgAnimAlpha",
     "@ui/DmgAnimAlphaImmune",
     "@ui/DmgCallDrawValue",
+    "@ui/DmgCallLabels",
+    "@ui/DmgLabelTarget",
+    "@ui/DmgInstHealthbar",
+    "@ui/DmgInstLabels",
 )
 CLIENTS = []
 
@@ -63,8 +70,9 @@ class Definitions(unittest.TestCase):
         feat = self.doc["features"][FEATURE]
         syms = set(feat["symbols"])
         consts = set(feat["constants"])
-        for s in SITES + PROBES + ("ui/DoAllDamagePoints", "ui/DrawDamageNumber", "ui/DmgAnimEval",
-                                 "ui/DrawDamageNumberValue", "ui/UiApp", "ui/NativeTextLine", "ui/NativeTextDraw"):
+        for s in SITES + PROBES + ("ui/GameUiFrame", "ui/DoAllDamagePoints", "ui/DrawDamageNumber", "ui/DmgAnimEval",
+                                 "ui/DrawDamageNumberValue", "ui/DrawDamageLabels", "ui/UiApp", "ui/NativeTextLine",
+                                 "ui/NativeTextDraw"):
             self.assertIn(s, syms)
         sites = json.loads(
             (ROOT / "sigdb/symbols/client.d/sites-ui-core-client.json").read_text(encoding="utf-8")
@@ -147,6 +155,10 @@ def client_case(path):
         def test_hook_windows_are_safe(self):
             do_all = self.rva("ui/DoAllDamagePoints")
             self.assert_hook_window("ui/DoAllDamagePoints", do_all, do_all, do_all + 5376, min_bytes=14, allow_rel_call_or_jcc=False)
+            game_frame = self.rva("ui/GameUiFrame")
+            self.assert_hook_window("ui/GameUiFrame", game_frame, game_frame, game_frame + 128, min_bytes=14, allow_rel_call_or_jcc=False)
+            draw_labels = self.rva("ui/DrawDamageLabels")
+            self.assert_hook_window("ui/DrawDamageLabels", draw_labels, draw_labels, draw_labels + 1152, min_bytes=14, allow_rel_call_or_jcc=False)
             for name in SITES:
                 at = self.rva(name)
                 scope = next(s["scope"] for s in self.doc["symbols"][name]["find"] if "scope" in s)
@@ -154,6 +166,18 @@ def client_case(path):
                 hi = lo + scope["size"]
                 self.assertTrue(lo <= at < hi, name)
                 self.assert_hook_window(name, at, lo, hi, min_bytes=5, allow_rel_call_or_jcc=True)
+
+        def test_label_offsets_consistent(self):
+            self.assertEqual(self.const("ui/dmg.inst_labels_slot1"), 8)
+            self.assertGreater(self.const("ui/dmg.target_labels"), 0)
+            self.assertGreater(self.const("ui/dmg.inst_healthbar"), 0)
+            self.assertGreater(self.const("ui/dmg.setting_labels"), 0)
+            self.assertEqual(self.const("ui/dmg.lbl_text_obj"), self.const("ui/footer.text"))
+            self.assertGreater(self.const("ui/dmg.lbl_view"), 0)
+            fnv_raw = self.const("ui/dmg.lbl_fnv")
+            fnv_signed = fnv_raw - 256 if fnv_raw >= 128 else fnv_raw
+            self.assertGreater(fnv_signed, -256)
+            self.assertLess(fnv_signed, 256)
 
         def test_value_format_string_is_unsigned_decimal(self):
             at = self.rva("ui/DmgValAfterFormat")

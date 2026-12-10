@@ -1,5 +1,27 @@
 # Ui (Kiln.Ui): part 2 of 3
 
+## RenderCamera — The game's camera: where it is, where it looks, its lens.
+- `RenderCamera()` — A camera for tests and tools.
+- `RenderCamera(WorldPosition position, Quaternion rotation, float fovY, float near = 0.1, float distance = 0)` — A camera for tests and tools.
+- `AgeMs { get; } -> uint` — Milliseconds since the game last wrote the camera.
+- `Aspect { get; } -> float` — The game's own aspect value (projection uses the screen's width / height).
+- `Distance { get; } -> float` — Distance of the third-person camera from what it looks at (the character), metres.
+- `Far { get; } -> float` — The far plane's distance, in metres.
+- `Forward { get; } -> Vector3` — The view direction (unit vector, world space).
+- `FovY { get; } -> float` — Vertical field of view in radians.
+- `Frame { get; } -> ulong` — Camera writes since the game started (one per client frame).
+- `Heading { get; } -> double` — Compass heading of the view in degrees: 0 north (+z), 90 east (+x), 180 south, 270 west.
+- `Near { get; } -> float` — The near plane's distance, in metres.
+- `Pitch { get; } -> double` — Degrees above the horizon (negative: looking down).
+- `Pivot { get; } -> WorldPosition` — What the camera looks at: `RenderCamera.Position` + `RenderCamera.Forward` x `RenderCamera.Distance` (about the...
+- `Position { get; } -> WorldPosition` — Where the camera is, in world metres.
+- `Project(WorldPosition p, float width, float height, out Vector2 screen, out float depth) -> bool` — Pixels of a world point on a `width` x `height` screen.
+- `Right { get; } -> Vector3` — The camera's right direction (unit vector, world space).
+- `Rotation { get; } -> Quaternion` — Turns camera space into world space.
+- `ToCameraSpace(WorldPosition p) -> (double X, double Y, double Z)` — A world point in camera space (x right, y up, z forward; metres).
+- `Up { get; } -> Vector3` — The camera's up direction (unit vector, world space).
+- `Valid { get; } -> bool` — A camera was written in the last half second (in game).
+
 ## RenderCaptureArea `0.2.42` — The part of the game's presented picture a capture copies, in 0..1 of its width and height (top left is 0, 0), stretched over the whole texture.
 - `RenderCaptureArea()`
 - `RenderCaptureArea(float X0, float Y0, float X1, float Y1)`
@@ -288,7 +310,10 @@ enum: End, AfterStats
 - `const Capability = "ui.damage_numbers" -> string` — The sigdb / capability row name (`ui.damage_numbers`).
 - `static CopyLive(List<DamageNumberSnapshot> destination) -> ulong` — Copies the live floating damage numbers from the last completed game UI frame into `destination` (clearing it first)...
 - `static Hidden { get; set; } -> bool` — Gets or sets whether the game's own floating damage numbers are hidden globally while still firing...
+- `static LabelsAvailable { get; } -> bool` `upcoming` — True when this runtime supports hiding and editing floating hit-modifier labels (`DamageNumbers.LabelsHidden`...
+- `static LabelsHidden { get; set; } -> bool` `upcoming` — Gets or sets whether the game's floating hit-modifier labels (`DamageLabel`: Critical, Effective, Backstab Damage...
 - `static Live { get; } -> IReadOnlyList<DamageNumberSnapshot>` — Live floating damage numbers from the last completed game UI frame (screen position, age, scale, alpha, text...
+- `const MaxLabelTextBytes = 128 -> int` `upcoming` — Maximum UTF-8 bytes of a custom hit-modifier label's text.
 - `const MaxTextBytes = 128 -> int` — Maximum UTF-8 bytes of a damage number's text.
 - `static Subscribe(Action<DamageNumberEvent> handler, int order = 0) -> IDisposable` — Registers a per-number handler invoked once on the UI thread when each floating damage number first draws, in...
 - `static UnavailableReason { get; } -> string` — Why `DamageNumbers.Available` is false, or empty string when true.

@@ -71,6 +71,14 @@ struct Layout {
     int64_t norm_duration_ns = 0;
     int64_t imm_duration_ns = 0;
 
+    // sigdb DrawDamageNumber / DrawDamageLabels label offsets
+    int64_t target_labels = 0;
+    int64_t inst_healthbar = 0;
+    int64_t inst_labels_stride = 0;
+    int64_t lbl_text_obj = 0;
+    int64_t lbl_view = 0;
+    int64_t lbl_fnv = 0;
+
     // kiln.types keen::ecs::BaseHitEvent + keen::ecs::HitEvent field offsets
     uint32_t hit_size = 0;
     uint64_t hit_position = 0;
@@ -115,6 +123,11 @@ inline bool layout_fits(const Layout& l) {
     if (l.sys_frame_arg <= 0 || l.sys_viewport < 0 || l.sys_viewport + 16 > kMaxSysSpan) return false;
     if (l.sys_ppu < 0 || l.sys_ppu + 4 > kMaxSysSpan || l.sys_canvas_w < 0 || l.sys_canvas_h < 0) return false;
     if (l.norm_duration_ns <= 0 || l.imm_duration_ns <= 0) return false;
+    if (l.target_labels <= 0 || l.inst_healthbar <= 0) return false;
+    if (l.inst_labels_stride != static_cast<int64_t>(sizeof(int64_t))) return false;
+    if (l.lbl_text_obj < 0 || l.lbl_text_obj >= kMaxStackSpan) return false;
+    if (l.lbl_view < 0 || l.lbl_view + static_cast<int64_t>(sizeof(uint64_t) * 3) > kMaxStackSpan) return false;
+    if (l.lbl_fnv < -kMaxStackSpan || l.lbl_fnv + static_cast<int64_t>(sizeof(uint64_t)) > kMaxStackSpan) return false;
     const uint64_t sz = l.hit_size;
     if (l.hit_position + 12 > sz || l.hit_root_source + 4 > sz || l.hit_target + 4 > sz || l.hit_flags + 4 > sz)
         return false;
@@ -257,6 +270,18 @@ inline void compute_timing(int64_t now_ns, int64_t show_at_ns, int64_t dur_ns, f
     *dur_s = static_cast<float>(static_cast<double>(dur_ns) * kNsToSec);
 }
 
+struct LabelOverride {
+    bool hide = false;
+    bool has_text = false;
+    bool has_color = false;
+    uint32_t rgba = 0;
+    uint32_t abgr = 0xFFFFFFFFu;
+    uint8_t color_alpha = 255;
+    uint32_t text_len = 0;
+    uint64_t text_fnv = 0;
+    char text[KILN_UI_DMG_LABEL_TEXT_MAX + 1]{};
+};
+
 struct Decision {
     uint64_t id = 0;
     uint64_t last_seen_frame = 0;
@@ -266,14 +291,22 @@ struct Decision {
     uint32_t abgr = 0xFFFFFFFFu;
     uint8_t color_alpha = 255;
     bool hide = false;
+    bool hide_labels = false;
+    uint32_t label_hide_mask = 0;
+    uint32_t label_text_mask = 0;
+    uint32_t label_color_mask = 0;
     uint32_t text_len = 0;
     uint64_t text_fnv = 0;
     char text[KILN_UI_DAMAGENUMBERS_TEXT_MAX + 1]{};
+    LabelOverride labels[KILN_UI_DMG_LABEL_COUNT]{};
 };
 
 inline void sanitize_edit(const KilnUiDamageNumberEdit& src, Decision* dst) {
     *dst = Decision{};
-    uint32_t flags = src.edit_flags & (KILN_UI_DMG_EDIT_TEXT | KILN_UI_DMG_EDIT_COLOR | KILN_UI_DMG_EDIT_HIDE);
+    const bool has_v2 = src.size >= KILN_UI_DAMAGENUMBER_EDIT_V2_SIZE;
+    uint32_t allowed = KILN_UI_DMG_EDIT_TEXT | KILN_UI_DMG_EDIT_COLOR | KILN_UI_DMG_EDIT_HIDE;
+    if (has_v2) allowed |= KILN_UI_DMG_EDIT_HIDE_LABELS;
+    uint32_t flags = src.edit_flags & allowed;
     if (flags & KILN_UI_DMG_EDIT_TEXT) {
         if (src.text_len <= KILN_UI_DAMAGENUMBERS_TEXT_MAX && valid_utf8(src.text, src.text_len)) {
             if (src.text_len > 0) std::memcpy(dst->text, src.text, src.text_len);
@@ -290,7 +323,40 @@ inline void sanitize_edit(const KilnUiDamageNumberEdit& src, Decision* dst) {
         dst->color_alpha = static_cast<uint8_t>(src.rgba & 0xFFu);
     }
     dst->hide = (flags & KILN_UI_DMG_EDIT_HIDE) != 0;
+    dst->hide_labels = (flags & KILN_UI_DMG_EDIT_HIDE_LABELS) != 0;
     dst->edit_flags = flags;
+    if (!has_v2) return;
+
+    const uint32_t slot_mask_all = (1u << KILN_UI_DMG_LABEL_COUNT) - 1u;
+    dst->label_hide_mask = src.label_hide_mask & slot_mask_all;
+    uint32_t text_mask = src.label_text_mask & slot_mask_all;
+    const uint32_t color_mask = src.label_color_mask & slot_mask_all;
+
+    for (uint32_t i = 0; i < KILN_UI_DMG_LABEL_COUNT; ++i) {
+        const uint32_t bit = 1u << i;
+        LabelOverride& lo = dst->labels[i];
+        lo.hide = (dst->label_hide_mask & bit) != 0;
+        if (text_mask & bit) {
+            const uint32_t len = src.label_text_len[i];
+            if (len <= KILN_UI_DMG_LABEL_TEXT_MAX && valid_utf8(src.label_text[i], len)) {
+                if (len > 0) std::memcpy(lo.text, src.label_text[i], len);
+                lo.text[len] = '\0';
+                lo.text_len = len;
+                lo.text_fnv = fnv64(lo.text, len);
+                lo.has_text = true;
+            } else {
+                text_mask &= ~bit;
+            }
+        }
+        if (color_mask & bit) {
+            lo.rgba = src.label_rgba[i];
+            lo.abgr = rgba_to_abgr(src.label_rgba[i]);
+            lo.color_alpha = static_cast<uint8_t>(src.label_rgba[i] & 0xFFu);
+            lo.has_color = true;
+        }
+    }
+    dst->label_text_mask = text_mask;
+    dst->label_color_mask = color_mask;
 }
 
 class DecisionCache {
@@ -354,6 +420,109 @@ public:
 
 private:
     std::vector<Decision> entries_;
+    uint64_t epoch_ = 0;
+};
+
+struct LabelSlotOverride {
+    uintptr_t ptr = 0;
+    uint32_t slot = 0;
+    int64_t stamp = 0;
+    uint64_t last_seen_frame = 0;
+    uint64_t epoch = 0;
+    bool has_text = false;
+    bool has_color = false;
+    uint32_t abgr = 0xFFFFFFFFu;
+    uint8_t color_alpha = 255;
+    uint32_t text_len = 0;
+    uint64_t text_fnv = 0;
+    char text[KILN_UI_DMG_LABEL_TEXT_MAX + 1]{};
+};
+
+class LabelOverrideMap {
+public:
+    void upsert(uintptr_t ptr, uint32_t slot, int64_t stamp, uint64_t frame, uint64_t epoch, const LabelOverride& lo) {
+        if (epoch != epoch_) {
+            entries_.clear();
+            epoch_ = epoch;
+        }
+        LabelSlotOverride rec{};
+        rec.ptr = ptr;
+        rec.slot = slot;
+        rec.stamp = stamp;
+        rec.last_seen_frame = frame;
+        rec.epoch = epoch;
+        rec.has_text = lo.has_text;
+        rec.has_color = lo.has_color;
+        rec.abgr = lo.abgr;
+        rec.color_alpha = lo.color_alpha;
+        rec.text_len = lo.text_len;
+        rec.text_fnv = lo.text_fnv;
+        if (lo.text_len > 0) std::memcpy(rec.text, lo.text, lo.text_len + 1);
+        for (auto& e : entries_) {
+            if (e.ptr == ptr && e.slot == slot) {
+                e = rec;
+                return;
+            }
+        }
+        if (entries_.size() >= kMaxCachedDecisions) {
+            auto oldest = std::min_element(entries_.begin(), entries_.end(),
+                                           [](const LabelSlotOverride& a, const LabelSlotOverride& b) {
+                                               return a.last_seen_frame < b.last_seen_frame;
+                                           });
+            *oldest = rec;
+            return;
+        }
+        entries_.push_back(rec);
+    }
+
+    void clear_slot(uintptr_t ptr, uint32_t slot, uint64_t epoch) {
+        if (epoch != epoch_) {
+            entries_.clear();
+            epoch_ = epoch;
+            return;
+        }
+        entries_.erase(std::remove_if(entries_.begin(), entries_.end(),
+                                      [ptr, slot](const LabelSlotOverride& e) {
+                                          return e.ptr == ptr && e.slot == slot;
+                                      }),
+                       entries_.end());
+    }
+
+    const LabelSlotOverride* find(uintptr_t ptr, uint32_t slot, int64_t stamp, uint64_t frame, uint64_t epoch) {
+        if (epoch != epoch_) {
+            entries_.clear();
+            epoch_ = epoch;
+            return nullptr;
+        }
+        for (auto& e : entries_) {
+            if (e.ptr == ptr && e.slot == slot) {
+                if (e.stamp != stamp) return nullptr;
+                e.last_seen_frame = frame;
+                return &e;
+            }
+        }
+        return nullptr;
+    }
+
+    void prune(uint64_t frame, uint64_t epoch) {
+        if (epoch != epoch_) {
+            entries_.clear();
+            epoch_ = epoch;
+            return;
+        }
+        entries_.erase(std::remove_if(entries_.begin(), entries_.end(),
+                                      [frame](const LabelSlotOverride& e) {
+                                          return frame > e.last_seen_frame &&
+                                                 frame - e.last_seen_frame > kDecisionStaleFrames;
+                                      }),
+                       entries_.end());
+    }
+
+    void clear() { entries_.clear(); }
+    size_t size() const { return entries_.size(); }
+
+private:
+    std::vector<LabelSlotOverride> entries_;
     uint64_t epoch_ = 0;
 };
 

@@ -3,22 +3,30 @@
 // (included inside ui_values_test.cpp's anonymous namespace)
 namespace dntest {
 
+constexpr uintptr_t kSymGameUiFrame = 0x90f0;
 constexpr uintptr_t kSymDoAll = 0x9100;
 constexpr uintptr_t kSymAfterAnim = 0x9110;
 constexpr uintptr_t kSymValAfterFmt = 0x9120;
 constexpr uintptr_t kSymValAfterLine = 0x9130;
 constexpr uintptr_t kSymImmTextCall = 0x9140;
 constexpr uintptr_t kSymImmDrawCall = 0x9150;
-constexpr uintptr_t kSymUiApp = 0x9200;
+constexpr uintptr_t kSymDrawLabels = 0x9160;
+constexpr uintptr_t kSymBeforeLabelStamps = 0x9170;
+constexpr uintptr_t kSymLblTextCall = 0x9180;
+constexpr uintptr_t kSymLblDrawCall = 0x9190;
 
 alignas(16) uint8_t g_ui_sys[0x120]{};
 uintptr_t g_sys10_ptr = 0;
-uintptr_t g_ui_app_val = 0;
+// Bogus stack ctx mimicking what *(ui/UiApp) holds in game (ctx+8 == 0, not UiSystem+0x10!)
+alignas(16) uint64_t g_bogus_ui_app_ctx[4]{};
+uintptr_t g_bogus_ui_app_ptr = reinterpret_cast<uintptr_t>(g_bogus_ui_app_ctx);
 
 struct FakeEnv {
     alignas(16) uint8_t hit[0x100]{};
+    alignas(16) uint8_t inst[0x80]{};
     alignas(16) uint8_t stack[0x400]{};
     alignas(16) uint8_t val_stack[0x400]{};
+    alignas(16) uint8_t lbl_stack[0x400]{};
     alignas(16) uint8_t obj[0x140]{};
     alignas(16) uint8_t imm_obj[0x140]{};
     const char* imm_str = "Immune";
@@ -31,15 +39,21 @@ void install_sigdb() {
     env().feature_open = [](const char* n) { return n && g_open_features.count(n) != 0; };
     fake::rows.insert("ui.damage_numbers");
 
+    fake::symbols["ui/GameUiFrame"] = kSymGameUiFrame;
     fake::symbols["ui/DoAllDamagePoints"] = kSymDoAll;
     fake::symbols["ui/DmgNumberAfterAnim"] = kSymAfterAnim;
     fake::symbols["ui/DmgValAfterFormat"] = kSymValAfterFmt;
     fake::symbols["ui/DmgValAfterTextLine"] = kSymValAfterLine;
     fake::symbols["ui/DmgImmuneTextCall"] = kSymImmTextCall;
     fake::symbols["ui/DmgImmuneDrawCall"] = kSymImmDrawCall;
-    fake::symbols["ui/UiApp"] = kSymUiApp;
+    fake::symbols["ui/DrawDamageLabels"] = kSymDrawLabels;
+    fake::symbols["ui/DmgBeforeLabelStamps"] = kSymBeforeLabelStamps;
+    fake::symbols["ui/DmgLabelTextCall"] = kSymLblTextCall;
+    fake::symbols["ui/DmgLabelDrawCall"] = kSymLblDrawCall;
+    fake::symbols["ui/UiApp"] = reinterpret_cast<uintptr_t>(&g_bogus_ui_app_ptr);
 
     fake::constants["ui/dmg.setting_show"] = 0x2b8;
+    fake::constants["ui/dmg.setting_labels"] = 0x2bc;
     fake::constants["ui/dmg.entry_id"] = 0xf8;
     fake::constants["ui/dmg.parent_pos"] = 0x38;
     fake::constants["ui/dmg.anim_state"] = 0xb0;  // signed int8_t = -0x50
@@ -55,6 +69,12 @@ void install_sigdb() {
     fake::constants["ui/dmgval.text_obj"] = 0x80;
     fake::constants["ui/dmg.imm_view"] = 0x70;
     fake::constants["ui/dmg.imm_text_obj"] = 0xe0;
+    fake::constants["ui/dmg.target_labels"] = 0x228;
+    fake::constants["ui/dmg.inst_healthbar"] = 0x54;
+    fake::constants["ui/dmg.inst_labels_slot1"] = 0x08;
+    fake::constants["ui/dmg.lbl_text_obj"] = 0x10;
+    fake::constants["ui/dmg.lbl_view"] = 0x70;
+    fake::constants["ui/dmg.lbl_fnv"] = 0x80;  // signed int8_t = -0x80
 
     fake::constants["ui/dmg.imm_p1_ns"] = 150000000LL;
     fake::constants["ui/dmg.imm_p2_ns"] = 350000000LL;
@@ -101,8 +121,13 @@ void install_sigdb() {
     std::memcpy(g_ui_sys + 0x50, &ppu, 4);
     std::memcpy(g_ui_sys + 0x54, &cw, 4);
     std::memcpy(g_ui_sys + 0x58, &ch, 4);
-    g_ui_app_val = g_sys10_ptr;
-    fake::symbols["ui/UiApp"] = reinterpret_cast<uintptr_t>(&g_ui_app_val);
+    std::memset(g_bogus_ui_app_ctx, 0, sizeof g_bogus_ui_app_ctx);
+}
+
+int64_t get_now_ns() {
+    int64_t v = 0;
+    std::memcpy(&v, g_ui_sys + 0x10 + 8, 8);
+    return v;
 }
 
 void set_now_ns(int64_t now_ns) { std::memcpy(g_ui_sys + 0x10 + 8, &now_ns, 8); }
@@ -113,16 +138,27 @@ KilnMidFn find_mid(uintptr_t site) {
     return nullptr;
 }
 
+using FrameHook = void (*)(void*, void*);
 using DoAllHook = void (*)(void*);
+using DrawLabelsHook = void (*)(const int64_t*, uint16_t);
+FrameHook find_frame_hook() {
+    for (const auto& r : fake::raws)
+        if (r.target == kSymGameUiFrame) return reinterpret_cast<FrameHook>(r.fn);
+    return nullptr;
+}
 DoAllHook find_do_all_hook() {
     for (const auto& r : fake::raws)
         if (r.target == kSymDoAll) return reinterpret_cast<DoAllHook>(r.fn);
     return nullptr;
 }
+DrawLabelsHook find_draw_labels_hook() {
+    for (const auto& r : fake::raws)
+        if (r.target == kSymDrawLabels) return reinterpret_cast<DrawLabelsHook>(r.fn);
+    return nullptr;
+}
 
 void (*g_ui_tick_fn)(uint64_t, void*) = nullptr;
 void* g_ui_tick_user = nullptr;
-void (*g_saved_subscribe_ui_tick)(void) = nullptr;
 
 bool fake_subscribe_ui_tick(void (*fn)(uint64_t, void*), void* user) {
     g_ui_tick_fn = fn;
@@ -163,6 +199,20 @@ struct DrawSpec {
     float anim_x = 12.0f, anim_y = -24.0f, anim_scale = 1.25f, anim_alpha = 0.8f;
     bool is_immune = false;
     const char* immune_text = "Immune";
+    bool has_healthbar = false;
+    uint8_t* target_ui = nullptr;  // if non-null, targetUiInfo buffer (>= 0x260 bytes)
+    bool stamp_labels = true;      // simulates game setting & UiStateIsNew label stamp
+};
+
+struct DrawnLabelResult {
+    bool drawn = false;
+    std::string text;
+    uint64_t fnv = 0;
+    uint32_t obj_color = 0;
+    float obj_color_scale = 0.0f;
+    uint32_t obj_color2 = 0;
+    uint16_t obj_flags = 0;
+    uint8_t obj_bits = 0;
 };
 
 struct FrameRunResult {
@@ -179,13 +229,75 @@ struct FrameRunResult {
     uint8_t obj_bits = 0;
     float anim_alpha_after = 0.0f;
     float imm_alpha_after = 0.0f;
+    DrawnLabelResult labels[5]{};
 };
 
 static std::vector<DrawSpec> g_frame_draws;
 static std::vector<FrameRunResult> g_frame_results;
 
+void KILN_CALL fake_game_draw_labels(const int64_t* timestamps, uint16_t) {
+    static const char* kDefaultLabelTexts[5] = {"Critical", "Effective", "Backstab Damage", "Skillshot", "Resisted"};
+    const auto lbl_txt = find_mid(kSymLblTextCall);
+    const auto lbl_draw = find_mid(kSymLblDrawCall);
+    DrawnLabelResult out[5]{};
+    if (timestamps) {
+        alignas(16) uint8_t lbl_stack[0x400]{};
+        for (uint64_t s = 0; s < 5; ++s) {
+            if (timestamps[s] == 0) continue;
+            uint8_t* rsp = lbl_stack + 0x80;
+            uint8_t* rbp = rsp + 0x100;
+            struct {
+                uintptr_t p;
+                uint64_t n;
+            } pl{reinterpret_cast<uintptr_t>(kDefaultLabelTexts[s]), std::strlen(kDefaultLabelTexts[s])};
+            uint64_t fnv = 0x123456789abcdef0ull + s;
+            std::memcpy(rsp + 0x70, &pl, sizeof pl);
+            std::memcpy(rbp - 0x80, &fnv, 8);
+
+            KilnRegisters lregs{};
+            lregs.rsi = s;
+            lregs.rsp = reinterpret_cast<uintptr_t>(rsp);
+            lregs.rbp = reinterpret_cast<uintptr_t>(rbp);
+            if (lbl_txt) lbl_txt(&lregs, nullptr);
+            std::memcpy(&pl, rsp + 0x70, sizeof pl);
+            std::memcpy(&fnv, rbp - 0x80, 8);
+
+            uint8_t* tobj = rbp + 0x10;
+            const uint16_t init_fl2 = 0x3;
+            const uint32_t init_c1 = 0xFF22AA44u, init_c2 = 0xFF000000u;
+            const float init_one = 1.0f;
+            std::memcpy(tobj + 0x92, &init_fl2, 2);
+            std::memcpy(tobj + 0xb0, &init_c1, 4);
+            std::memcpy(tobj + 0xb4, &init_one, 4);
+            std::memcpy(tobj + 0xb8, &init_c2, 4);
+            std::memcpy(tobj + 0xbc, &init_one, 4);
+            if (lbl_draw) lbl_draw(&lregs, nullptr);
+
+            out[s].drawn = true;
+            if (pl.p && pl.n) out[s].text.assign(reinterpret_cast<const char*>(pl.p), pl.n);
+            out[s].fnv = fnv;
+            std::memcpy(&out[s].obj_color, tobj + 0xb0, 4);
+            std::memcpy(&out[s].obj_color_scale, tobj + 0xb4, 4);
+            std::memcpy(&out[s].obj_color2, tobj + 0xb8, 4);
+            std::memcpy(&out[s].obj_flags, tobj + 0x90, 2);
+            out[s].obj_bits = tobj[0xd4];
+        }
+    }
+    if (!g_frame_results.empty()) {
+        for (uint32_t s = 0; s < 5; ++s) g_frame_results.back().labels[s] = out[s];
+    }
+}
+
+void run_draw_labels_hooked(const int64_t* timestamps, uint16_t align) {
+    auto hk = find_draw_labels_hook();
+    for (auto& r : fake::raws)
+        if (r.target == kSymDrawLabels && r.original) *r.original = reinterpret_cast<void*>(&fake_game_draw_labels);
+    if (hk) hk(timestamps, align);
+}
+
 void KILN_CALL fake_game_do_all(void*) {
     g_frame_results.clear();
+    const auto before_stamps = find_mid(kSymBeforeLabelStamps);
     const auto after_anim = find_mid(kSymAfterAnim);
     const auto val_fmt = find_mid(kSymValAfterFmt);
     const auto val_line = find_mid(kSymValAfterLine);
@@ -209,6 +321,8 @@ void KILN_CALL fake_game_do_all(void*) {
         std::memcpy(env.hit + 224, &d.hit_reaction, 2);
         std::memcpy(env.hit + 0xf8, &d.game_instance_id, 8);
 
+        env.inst[0x54] = d.has_healthbar ? 1 : 0;
+
         uint8_t* rsp = env.stack + 0x80;
         uint8_t* rbp = rsp + 0x100;  // rbp - 0x80 fits cleanly inside env.stack
         std::memcpy(rsp + 0x38, d.parent_pos, 8);
@@ -225,7 +339,9 @@ void KILN_CALL fake_game_do_all(void*) {
 
         KilnRegisters regs{};
         regs.rax = 1;
+        regs.rbx = reinterpret_cast<uintptr_t>(env.inst);
         regs.r14 = reinterpret_cast<uintptr_t>(env.hit);
+        regs.r15 = reinterpret_cast<uintptr_t>(d.target_ui);
         regs.rbp = reinterpret_cast<uintptr_t>(rbp);
         regs.rsp = reinterpret_cast<uintptr_t>(rsp);
         if (d.is_immune && d.immune_text) {
@@ -233,6 +349,27 @@ void KILN_CALL fake_game_do_all(void*) {
                 uint64_t ptr, len;
             } v{reinterpret_cast<uintptr_t>(d.immune_text), std::strlen(d.immune_text)};
             std::memcpy(&regs.xmm7, &v, 16);
+        }
+
+        if (before_stamps) before_stamps(&regs, nullptr);
+        if (d.stamp_labels) {
+            const int64_t now = get_now_ns();
+            const bool active[5] = {
+                (d.hit_flags & 0x8u) != 0,   // Crit -> slot 0
+                (d.hit_flags & 0x40u) != 0,  // Weakspot -> slot 1
+                (d.hit_flags & 0x20u) != 0,  // Backstab -> slot 2
+                (d.hit_flags & 0x80u) != 0,  // SkillShot -> slot 3
+                (d.hit_flags & 0x100u) != 0  // Resistance -> slot 4
+            };
+            int64_t* inst_ts = reinterpret_cast<int64_t*>(env.inst);
+            int64_t* target_ts =
+                (d.has_healthbar && d.target_ui) ? reinterpret_cast<int64_t*>(d.target_ui + 0x228) : nullptr;
+            for (int s = 0; s < 5; ++s) {
+                if (active[s]) {
+                    inst_ts[s] = now;
+                    if (target_ts) target_ts[s] = now;
+                }
+            }
         }
 
         if (after_anim) after_anim(&regs, nullptr);
@@ -310,15 +447,24 @@ void KILN_CALL fake_game_do_all(void*) {
             }
         }
         g_frame_results.push_back(res);
+        if (res.drew && !d.has_healthbar) {
+            run_draw_labels_hooked(reinterpret_cast<const int64_t*>(env.inst), 0x202);
+        }
     }
 }
 
-void run_one_frame() {
-    auto hk = find_do_all_hook();
-    // fake::hook_raw sets *original = &no_original; make it invoke our frame generator instead!
+void KILN_CALL fake_game_ui_frame(void*, void*) {
+    auto hk_da = find_do_all_hook();
     for (auto& r : fake::raws)
         if (r.target == kSymDoAll && r.original) *r.original = reinterpret_cast<void*>(&fake_game_do_all);
-    if (hk) hk(nullptr);
+    if (hk_da) hk_da(nullptr);
+}
+
+void run_one_frame() {
+    auto hk_frame = find_frame_hook();
+    for (auto& r : fake::raws)
+        if (r.target == kSymGameUiFrame && r.original) *r.original = reinterpret_cast<void*>(&fake_game_ui_frame);
+    if (hk_frame) hk_frame(reinterpret_cast<void*>(g_sys10_ptr), nullptr);
 }
 
 void native_damagenumbers_tests() {
@@ -357,7 +503,7 @@ void native_damagenumbers_tests() {
     reset_dn();
     install_sigdb();
     CHECK(T->prepare(&st) == KILN_OK && st.ready == 1, "verified prepare installs all hooks\n");
-    CHECK(fake::raws.size() == 1 && fake::mids.size() == 5, "1 raw + 5 mid hooks installed\n");
+    CHECK(fake::raws.size() == 3 && fake::mids.size() == 8, "3 raw + 8 mid hooks installed\n");
 
     struct CaptureLog {
         int calls = 0;
@@ -632,6 +778,162 @@ void native_damagenumbers_tests() {
     CHECK(T->get_hidden(&hid) == KILN_OK && hid == 1, "retiring o2 keeps global hidden on for live o1\n");
     damagenumbers_owner_retired(o1);
     CHECK(T->get_hidden(&hid) == KILN_OK && hid == 0, "retiring last hiding owner o1 clears global hidden\n");
+
+    // 10. Global LabelsHidden + owner retirement + non-destructive enemy target timestamps
+    reset_dn();
+    install_sigdb();
+    o1 = fake::owner("lbl.one");
+    o2 = fake::owner("lbl.two");
+    CHECK(T->prepare(&st) == KILN_OK && st.ready == 1 && st.labels_hidden == 0, "prepare labels_hidden initially 0\n");
+    alignas(16) uint8_t target_ui[0x280]{};
+    DrawSpec d_nohb{};
+    d_nohb.game_instance_id = 700;
+    d_nohb.hit_flags = 0x8u | 0x40u;  // Critical + Effective
+    d_nohb.has_healthbar = false;
+    g_frame_draws = {d_nohb};
+    set_now_ns(3000000000LL);
+    run_one_frame();
+    CHECK(g_frame_results[0].labels[0].drawn && g_frame_results[0].labels[0].text == "Critical" &&
+              g_frame_results[0].labels[1].drawn && g_frame_results[0].labels[1].text == "Effective",
+          "vanilla Critical and Effective labels draw when not hidden\n");
+
+    CHECK(T->set_labels_hidden(o1, 1) == KILN_OK, "o1 hides labels globally\n");
+    uint32_t lhid = 0;
+    CHECK(T->get_labels_hidden(&lhid) == KILN_OK && lhid == 1, "get_labels_hidden == 1\n");
+    CHECK(T->prepare(&st) == KILN_OK && st.labels_hidden == 1, "status.labels_hidden == 1\n");
+    d_nohb.game_instance_id = 701;
+    g_frame_draws = {d_nohb};
+    run_one_frame();
+    CHECK(!g_frame_results[0].labels[0].drawn && !g_frame_results[0].labels[1].drawn,
+          "global labels hidden suppresses DrawDamageLabels on number\n");
+    DrawSpec d_hb{};
+    d_hb.game_instance_id = 702;
+    d_hb.hit_flags = 0x8u;
+    d_hb.has_healthbar = true;
+    d_hb.target_ui = target_ui;
+    g_frame_draws = {d_hb};
+    run_one_frame();
+    run_draw_labels_hooked(reinterpret_cast<const int64_t*>(target_ui + 0x228), 0);
+    CHECK(!g_frame_results[0].labels[0].drawn, "global labels hidden suppresses enemy healthbar labels\n");
+    CHECK(*reinterpret_cast<const int64_t*>(target_ui + 0x228) == 3000000000LL,
+          "global labels hidden preserves stamped target timestamp for when unhidden\n");
+
+    CHECK(T->set_labels_hidden(o2, 1) == KILN_OK, "o2 also hides labels\n");
+    damagenumbers_owner_retired(o1);
+    CHECK(T->get_labels_hidden(&lhid) == KILN_OK && lhid == 1, "retiring o1 keeps labels hidden for o2\n");
+    damagenumbers_owner_retired(o2);
+    CHECK(T->get_labels_hidden(&lhid) == KILN_OK && lhid == 0, "retiring last owner clears labels hidden\n");
+    run_draw_labels_hooked(reinterpret_cast<const int64_t*>(target_ui + 0x228), 0);
+    CHECK(g_frame_results[0].labels[0].drawn && g_frame_results[0].labels[0].text == "Critical",
+          "clearing global labels hidden restores active healthbar label\n");
+
+    // 11. Per-hit Hide vs HideLabels, HideLabel, SetLabelText, SetLabelColor, and target timestamp preservation
+    std::memset(target_ui, 0, sizeof target_ui);
+    KilnHandle h_lbl = 0;
+    CHECK(T->subscribe(
+              o1, 0,
+              [](const KilnUiDamageNumberEvent* ev, KilnUiDamageNumberEdit* ed, void*) {
+                  if (ev->game_instance_id == 800) {
+                      ed->edit_flags |= KILN_UI_DMG_EDIT_HIDE;  // v1 Hide only: leaves healthbar labels visible
+                  } else if (ev->game_instance_id == 801) {
+                      ed->edit_flags |= KILN_UI_DMG_EDIT_HIDE_LABELS;  // hides all labels of this hit
+                  } else if (ev->game_instance_id == 802 || ev->game_instance_id == 8020) {
+                      ed->label_hide_mask |= (1u << KILN_UI_DMG_LABEL_EFFECTIVE);
+                      ed->label_text_mask |= (1u << KILN_UI_DMG_LABEL_CRITICAL) | (1u << KILN_UI_DMG_LABEL_RESISTED);
+                      ed->label_color_mask |= (1u << KILN_UI_DMG_LABEL_CRITICAL);
+                      ed->label_rgba[KILN_UI_DMG_LABEL_CRITICAL] = 0xAA4488CCu;
+                      ed->label_text_len[KILN_UI_DMG_LABEL_CRITICAL] = 5;
+                      std::memcpy(ed->label_text[KILN_UI_DMG_LABEL_CRITICAL], "CRIT!", 5);
+                      ed->label_text_len[KILN_UI_DMG_LABEL_RESISTED] = 4;
+                      std::memcpy(ed->label_text[KILN_UI_DMG_LABEL_RESISTED], "TANK", 4);
+                  } else if (ev->game_instance_id == 803) {
+                      ed->label_hide_mask |= (1u << KILN_UI_DMG_LABEL_CRITICAL);
+                  }
+              },
+              nullptr, &h_lbl) == KILN_OK,
+          "subscribe label modifier\n");
+
+    // Hit 800: v1 Hide = true ONLY on target with healthbar -> number hidden, healthbar label remains visible
+    set_now_ns(4000000000LL);
+    DrawSpec d800{};
+    d800.game_instance_id = 800;
+    d800.hit_flags = 0x8u;
+    d800.has_healthbar = true;
+    d800.target_ui = target_ui;
+    g_frame_draws = {d800};
+    run_one_frame();
+    run_draw_labels_hooked(reinterpret_cast<const int64_t*>(target_ui + 0x228), 0);
+    CHECK(!g_frame_results[0].drew && g_frame_results[0].labels[0].drawn &&
+              g_frame_results[0].labels[0].text == "Critical",
+          "ev.Hide alone preserves healthbar labels (v1 compat)\n");
+
+    // Hit 801 on different enemy with HideLabels = true -> hides all labels on target
+    alignas(16) uint8_t target_ui2[0x280]{};
+    DrawSpec d801{};
+    d801.game_instance_id = 801;
+    d801.hit_flags = 0x8u | 0x20u;
+    d801.has_healthbar = true;
+    d801.target_ui = target_ui2;
+    g_frame_draws = {d801};
+    run_one_frame();
+    run_draw_labels_hooked(reinterpret_cast<const int64_t*>(target_ui2 + 0x228), 0);
+    CHECK(!g_frame_results[0].labels[0].drawn && !g_frame_results[0].labels[2].drawn,
+          "ev.HideLabels suppresses all healthbar labels for this hit\n");
+
+    // Hit 802 on !has_hb and has_hb: hides Effective, replaces Critical text/color and Resisted text
+    DrawSpec d802{};
+    d802.game_instance_id = 802;
+    d802.hit_flags = 0x8u | 0x40u | 0x100u;
+    d802.has_healthbar = false;
+    g_frame_draws = {d802};
+    run_one_frame();
+    CHECK(g_frame_results[0].labels[0].drawn && g_frame_results[0].labels[0].text == "CRIT!" &&
+              g_frame_results[0].labels[0].fnv == damagenumbers::fnv64("CRIT!", 5) &&
+              g_frame_results[0].labels[0].obj_color == 0xCC8844AAu &&
+              !g_frame_results[0].labels[1].drawn &&
+              g_frame_results[0].labels[4].drawn && g_frame_results[0].labels[4].text == "TANK",
+          "no-healthbar per-label hide/retext/recolor works cleanly\n");
+
+    set_now_ns(5000000000LL);
+    std::memset(target_ui2, 0, sizeof target_ui2);
+    DrawSpec d802_hb = d802;
+    d802_hb.has_healthbar = true;
+    d802_hb.target_ui = target_ui2;
+    d802_hb.game_instance_id = 8020;
+    d802_hb.show_at_ns = 4900000000LL;
+    g_frame_draws = {d802_hb};
+    run_one_frame();
+    run_draw_labels_hooked(reinterpret_cast<const int64_t*>(target_ui2 + 0x228), 0);
+    CHECK(g_frame_results[0].labels[0].drawn && g_frame_results[0].labels[0].text == "CRIT!" &&
+              g_frame_results[0].labels[0].obj_color == 0xCC8844AAu &&
+              !g_frame_results[0].labels[1].drawn &&
+              g_frame_results[0].labels[4].drawn && g_frame_results[0].labels[4].text == "TANK",
+          "healthbar per-label hide/retext/recolor works cleanly\n");
+
+    // Hit 803 on same enemy hides Critical -> preserves Hit 802's 5000ms Critical timestamp rather than wiping it!
+    set_now_ns(5100000000LL);
+    DrawSpec d803{};
+    d803.game_instance_id = 803;
+    d803.hit_flags = 0x8u;
+    d803.has_healthbar = true;
+    d803.target_ui = target_ui2;
+    g_frame_draws = {d803};
+    run_one_frame();
+    CHECK(*reinterpret_cast<const int64_t*>(target_ui2 + 0x228) == 5000000000LL,
+          "hiding a later hit's label restores previous active label's timestamp\n");
+
+    // Vanilla Hit 804 on same enemy overrides previous custom "CRIT!" back to default "Critical"
+    set_now_ns(5200000000LL);
+    DrawSpec d804{};
+    d804.game_instance_id = 804;
+    d804.hit_flags = 0x8u;
+    d804.has_healthbar = true;
+    d804.target_ui = target_ui2;
+    g_frame_draws = {d804};
+    run_one_frame();
+    run_draw_labels_hooked(reinterpret_cast<const int64_t*>(target_ui2 + 0x228), 0);
+    CHECK(g_frame_results[0].labels[0].drawn && g_frame_results[0].labels[0].text == "Critical",
+          "subsequent vanilla crit clears prior custom override cleanly\n");
 }
 
 }  // namespace dntest

@@ -183,10 +183,100 @@
           "offset": 28
         }
       ]
+    },
+    "@ui/DmgCallLabels": {
+      "comment": "Captures ui/DrawDamageLabels(timestamps_5, align) called from DrawDamageNumber when no spatial healthbar owns the labels.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawDamageNumber",
+            "size": 3584
+          },
+          "pattern": "BA 02 02 00 00 48 8B CB E8 {ui/DrawDamageLabels:rel32}"
+        }
+      ]
+    },
+    "ui/DmgBeforeLabelStamps": {
+      "comment": "Mid-hook point inside DrawDamageNumber before hit-label timestamps are stamped onto rbx and targetUiInfo+dmg.target_labels.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawDamageNumber",
+            "size": 3584
+          },
+          "pattern": "48 85 C0 0F 84 ?? ?? ?? ?? 80 B8 {ui/dmg.setting_labels:d32} 00 0F 84 ?? ?? ?? ?? 80 7D",
+          "offset": 9
+        }
+      ]
+    },
+    "@ui/DmgLabelTarget": {
+      "comment": "Captures targetUiInfo offset (ui/dmg.target_labels) where DrawDamageNumber stamps entity healthbar hit-label timestamps.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawDamageNumber",
+            "size": 3584
+          },
+          "pattern": "49 8D BF {ui/dmg.target_labels:d32} 4D 85 FF"
+        }
+      ]
+    },
+    "@ui/DmgInstHealthbar": {
+      "comment": "Captures DamageUiInstance offset (ui/dmg.inst_healthbar) indicating target has a spatial healthbar (labels rendered there instead of DrawDamageNumber).",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawDamageNumber",
+            "size": 3584
+          },
+          "pattern": "40 38 7B {ui/dmg.inst_healthbar:d8} 0F 94"
+        }
+      ]
+    },
+    "@ui/DmgInstLabels": {
+      "comment": "Proves [rbx+0] holds label timestamp slot 0 and captures slot 1 offset (ui/dmg.inst_labels_slot1 == 8) on DamageUiInstance.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawDamageNumber",
+            "size": 3584
+          },
+          "pattern": "48 8B 08 48 89 0B 80 7D ?? 00 74 ?? 48 8B 0D ?? ?? ?? ?? 48 8D 55 ?? E8 ?? ?? ?? ?? 48 8B 08 48 89 4B {ui/dmg.inst_labels_slot1:d8}"
+        }
+      ]
+    },
+    "ui/DmgLabelTextCall": {
+      "comment": "Mid-hook point at call NativeTextLine inside DrawDamageLabels (loop index in rsi = 0..4).",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawDamageLabels",
+            "size": 1152
+          },
+          "pattern": "48 8D 4D {ui/dmg.lbl_text_obj:d8} 45 33 C9 F2 0F 10 45 {ui/dmg.lbl_fnv:d8} 4C 8B 80 ?? ?? 00 00 49 81 C0 ?? ?? ?? 00 0F 29 4C 24 {ui/dmg.lbl_view:d8} F2 0F 11 45 {ui/dmg.lbl_fnv:d8} E8 {ui/NativeTextLine:rel32}",
+          "offset": 36
+        }
+      ]
+    },
+    "ui/DmgLabelDrawCall": {
+      "comment": "Mid-hook point at call NativeTextDraw inside DrawDamageLabels (loop index in rsi = 0..4, text object at rbp+dmg.lbl_text_obj).",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawDamageLabels",
+            "size": 1152
+          },
+          "pattern": "48 8D 4D {ui/dmg.lbl_text_obj:d8} 48 89 85 ?? ?? 00 00 F3 0F 11 85 ?? ?? 00 00 E8 {ui/NativeTextDraw:rel32}",
+          "offset": 19
+        }
+      ]
     }
   },
   "constants": {
     "ui/dmg.setting_show": {
+      "min_votes": 1
+    },
+    "ui/dmg.setting_labels": {
       "min_votes": 1
     },
     "ui/dmg.entry_id": {
@@ -248,11 +338,30 @@
     },
     "ui/dmg.imm_text_obj": {
       "min_votes": 1
+    },
+    "ui/dmg.target_labels": {
+      "min_votes": 1
+    },
+    "ui/dmg.inst_healthbar": {
+      "min_votes": 1
+    },
+    "ui/dmg.inst_labels_slot1": {
+      "min_votes": 1
+    },
+    "ui/dmg.lbl_text_obj": {
+      "min_votes": 1
+    },
+    "ui/dmg.lbl_view": {
+      "min_votes": 1
+    },
+    "ui/dmg.lbl_fnv": {
+      "min_votes": 1
     }
   },
   "features": {
     "ui.damage_numbers": {
       "symbols": [
+        "ui/GameUiFrame",
         "ui/DoAllDamagePoints",
         "ui/DrawDamageNumber",
         "ui/DmgAnimEval",
@@ -262,6 +371,10 @@
         "ui/DmgValAfterTextLine",
         "ui/DmgImmuneTextCall",
         "ui/DmgImmuneDrawCall",
+        "ui/DrawDamageLabels",
+        "ui/DmgBeforeLabelStamps",
+        "ui/DmgLabelTextCall",
+        "ui/DmgLabelDrawCall",
         "@ui/DmgCallDraw",
         "@ui/DmgDrawParentPos",
         "@ui/DmgDrawAnimSetup",
@@ -271,12 +384,17 @@
         "@ui/DmgAnimAlpha",
         "@ui/DmgAnimAlphaImmune",
         "@ui/DmgCallDrawValue",
+        "@ui/DmgCallLabels",
+        "@ui/DmgLabelTarget",
+        "@ui/DmgInstHealthbar",
+        "@ui/DmgInstLabels",
         "ui/UiApp",
         "ui/NativeTextLine",
         "ui/NativeTextDraw"
       ],
       "constants": [
         "ui/dmg.setting_show",
+        "ui/dmg.setting_labels",
         "ui/dmg.entry_id",
         "ui/dmg.parent_pos",
         "ui/dmg.anim_state",
@@ -297,6 +415,12 @@
         "ui/dmgval.text_obj",
         "ui/dmg.imm_view",
         "ui/dmg.imm_text_obj",
+        "ui/dmg.target_labels",
+        "ui/dmg.inst_healthbar",
+        "ui/dmg.inst_labels_slot1",
+        "ui/dmg.lbl_text_obj",
+        "ui/dmg.lbl_view",
+        "ui/dmg.lbl_fnv",
         "ui/sys.frame_arg",
         "ui/sys.viewport",
         "ui/sys.px_per_unit",

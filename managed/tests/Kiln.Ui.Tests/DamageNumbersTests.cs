@@ -12,10 +12,11 @@ public sealed unsafe class DamageNumbersTests
     public void NativeLayoutsMatchTheHeader()
     {
         Assert.Equal(224, sizeof(DamageNumbersNative.NativeEvent));
-        Assert.Equal(144, sizeof(DamageNumbersNative.NativeEdit));
+        Assert.Equal(840, sizeof(DamageNumbersNative.NativeEdit));
         Assert.Equal(264, sizeof(DamageNumbersNative.NativeSnapshot));
         Assert.Equal(192, sizeof(DamageNumbersNative.NativeStatus));
         Assert.Equal(56, sizeof(DamageNumbersNative.Table));
+        Assert.Equal(72, sizeof(DamageNumbersNative.TableV2));
     }
 
     [Fact]
@@ -84,6 +85,35 @@ public sealed unsafe class DamageNumbersTests
         Assert.Equal("CRIT 142!", ev.DisplayName);
         Assert.Equal(Color.Orange, ev.Color);
         Assert.True(ev.Hide);
+
+        Assert.True(ev.HasLabel(DamageLabel.Critical));
+        Assert.True(ev.HasLabel(DamageLabel.Effective));
+        Assert.False(ev.HasLabel(DamageLabel.Backstab));
+        Assert.False(ev.HasLabel(DamageLabel.SkillShot));
+        Assert.False(ev.HasLabel(DamageLabel.Resisted));
+        Assert.False(ev.IsSkillShot);
+        Assert.False(ev.IsResisted);
+
+        ev.HideLabels = true;
+        Assert.True(ev.HideLabels);
+        ev.HideLabel(DamageLabel.Critical);
+        Assert.True(ev.IsLabelHidden(DamageLabel.Critical));
+        ev.HideLabel(DamageLabel.Critical, false);
+        Assert.False(ev.IsLabelHidden(DamageLabel.Critical));
+
+        ev.SetLabelText(DamageLabel.Effective, "WEAK!");
+        Assert.Equal("WEAK!", ev.GetLabelText(DamageLabel.Effective));
+        ev.SetLabelColor(DamageLabel.Effective, Color.Cyan);
+        Assert.Equal(Color.Cyan, ev.GetLabelColor(DamageLabel.Effective));
+        ev.SetLabelText(DamageLabel.Effective, null);
+        ev.SetLabelColor(DamageLabel.Effective, null);
+        Assert.Null(ev.GetLabelText(DamageLabel.Effective));
+        Assert.Null(ev.GetLabelColor(DamageLabel.Effective));
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => ev.HasLabel((DamageLabel)99));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ev.HideLabel((DamageLabel)(-1)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ev.SetLabelText((DamageLabel)5, "bad"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ev.SetLabelColor((DamageLabel)5, Color.White));
     }
 
     [Fact]
@@ -112,14 +142,20 @@ public sealed unsafe class DamageNumbersTests
         // Note: other tests in Kiln.Ui.Tests declare `namespace Kiln.Ui.Tests`, which hides the static class `Kiln.Ui`.
         var dmg = typeof(DamageNumberEvent).Assembly.GetType("Kiln.Ui+DamageNumbers", throwOnError: true)!;
         Assert.False((bool)dmg.GetProperty("Available")!.GetValue(null)!);
+        Assert.False((bool)dmg.GetProperty("LabelsAvailable")!.GetValue(null)!);
         Assert.NotEmpty((string)dmg.GetProperty("UnavailableReason")!.GetValue(null)!);
         Assert.False((bool)dmg.GetProperty("Hidden")!.GetValue(null)!);
+        Assert.False((bool)dmg.GetProperty("LabelsHidden")!.GetValue(null)!);
         var live = (System.Collections.Generic.IReadOnlyList<DamageNumberSnapshot>)dmg.GetProperty("Live")!.GetValue(null)!;
         Assert.Empty(live);
 
         var setHidden = dmg.GetProperty("Hidden")!.SetMethod!;
         var exHide = Assert.Throws<System.Reflection.TargetInvocationException>(() => setHidden.Invoke(null, [true]));
         Assert.IsType<KilnUnavailableException>(exHide.InnerException);
+
+        var setLabelsHidden = dmg.GetProperty("LabelsHidden")!.SetMethod!;
+        var exLabelsHide = Assert.Throws<System.Reflection.TargetInvocationException>(() => setLabelsHidden.Invoke(null, [true]));
+        Assert.IsType<KilnUnavailableException>(exLabelsHide.InnerException);
 
         var subscribe = dmg.GetMethod("Subscribe")!;
         Action<DamageNumberEvent> handler = _ => { };
