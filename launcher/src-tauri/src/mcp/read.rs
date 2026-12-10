@@ -47,7 +47,8 @@ pub fn tools() -> Vec<ToolDef> {
         read("logs_list", "List log files", "A game's or local server's log files (kiln.log, proxy.log, mod logs, crash reports, the game's own log) and launcher.log, with sizes.",
             obj(target_props(), &[]), "logs_list", |c, a| Box::pin(logs_list(c, a))),
         read("logs_read", "Read a log (tail)",
-            "The end of one log file (a name from logs_list; launcher.log too), as it is on disk: at most max_bytes (default 32 KiB, at most 256 KiB), \
+            "The end of one log file (a name from logs_list; launcher.log too), as it is on disk: at most max_bytes (default 32 KiB, at most 256 KiB; fewer whole lines, \
+             with truncated, when the answer would pass its 200 KiB cap), \
              optionally only its last `lines` lines or the lines containing a text. `offset` reads from that byte on instead (paging: `next`).",
             obj({
                 let mut p = target_props();
@@ -71,8 +72,18 @@ pub fn tools() -> Vec<ToolDef> {
             }, &[]), "report_summary", |c, a| Box::pin(diagnose(c, a))),
         read("servers_list", "List servers", "The dedicated servers the launcher knows: id, name, runner, folder, port. Remote and rented ones are listed but managed in the launcher only.",
             obj(json!({}), &[]), "server_list", |c, a| Box::pin(servers_list(c, a))),
-        read("server_status", "Server status", "A local server's state: running, pid, uptime, players, Kiln's version and boot, capabilities, the game build.",
-            obj(json!({"server_id": st("The server's id (servers_list).")}), &["server_id"]), "server_status",
+        read("server_status", "Server status",
+            "A local server's state: running, pid, uptime, players, Kiln's version and boot, the game build, and its capability report \
+             (what this run of Kiln can do): counts only by default (total, ok, pending, missing, failed, otherSide, other, byReason). \
+             capabilities: true (or \"all\") also lists every row (about 870 on a running server: large), \"not_ok\" every row not \
+             available, \"missing\", \"failed\" (faulted) or \"pending\" only those; each row: name, state, reason, reasonText, source.",
+            obj(json!({"server_id": st("The server's id (servers_list)."),
+                       "capabilities": {
+                           "description": "List the capability rows under capabilities.rows: true or \"all\" every row; \"not_ok\" every row \
+                               not available; \"missing\" (unavailable: symbol, service, policy ...), \"failed\" (faulted) or \"pending\" \
+                               only those. Left out or false: the counts only.",
+                           "anyOf": [{"type": "boolean"}, {"type": "string", "enum": ["all", "not_ok", "missing", "failed", "pending"]}]
+                       }}), &["server_id"]), "server_status",
             |c, a| Box::pin(server_status(c, a))),
         read("server_mods", "Server mods", "The mods in a local server's kiln/mods: id, version, on/off, where each came from.",
             obj(json!({"server_id": st("The server's id (servers_list).")}), &["server_id"]), "server_mods",
@@ -105,7 +116,8 @@ pub fn tools() -> Vec<ToolDef> {
         },
         read("task_get", "A task's progress",
             "A launcher task (a long job another tool started): state (running, done, failed, canceled), progress, message, result or error. \
-             wait_s: wait up to that many seconds for it to end.",
+             wait_s: wait up to that many seconds for it to end. A server's Start, Stop or Restart answers with a summary of the server: \
+             state, Kiln's version, boot errors, its mods' load states and the capability counts (server_status lists the rows).",
             obj(json!({"task_id": st("The task id a tool answered with."), "wait_s": int("Wait up to this many seconds (default 0).", 0, 60)}), &["task_id"]),
             "task_get", |c, a| Box::pin(task_get(c, a))),
     ]
@@ -299,7 +311,21 @@ async fn logs_read(_: Arc<Ctx>, a: Value) -> Result<Value, Error> {
     let offset = opt_u64(&a, "offset", u64::MAX >> 1)?;
     let lines = opt_u64(&a, "lines", 5000)?;
     let contains = opt_str(&a, "contains")?.map(|c| c.to_lowercase());
-    let mut chunk = logs::logs_read(t, file, offset, Some(max)).await?;
+    let filtered = contains.is_some() || lines.is_some();
+    let mut chunk = logs::logs_read(t.clone(), file.clone(), offset, Some(max)).await?;
+    // a chunk whose text takes more room in the answer than it has (max_bytes goes to 256 KiB, and quotes, backslashes and
+    // line breaks take more in the MCP message): read fewer bytes, so offset, next and truncated stay the file's own
+    if !filtered {
+        let mut max = max;
+        for _ in 0..4 {
+            let wire = super::fit::nested_wire_len(&chunk.text);
+            if wire <= LOG_TEXT_ROOM || max <= 1 {
+                break;
+            }
+            max = ((max as u128 * LOG_TEXT_ROOM as u128 * 9 / 10 / wire as u128) as u64).max(1);
+            chunk = logs::logs_read(t.clone(), file.clone(), offset, Some(max)).await?;
+        }
+    }
     // the log as it is on disk (0.2.0-dev.32.36: no redaction for the player's own assistant)
     let mut text = std::mem::take(&mut chunk.text);
     if let Some(c) = &contains {
@@ -311,7 +337,32 @@ async fn logs_read(_: Arc<Ctx>, a: Value) -> Result<Value, Error> {
         text = all[from..].iter().map(|l| format!("{l}\n")).collect();
     }
     chunk.text = text;
+    fit_log(&mut chunk, offset.is_some(), filtered);
     to_value(chunk)
+}
+
+/// The room a log's text has in an answer (super::fit::TEXT_MAX less the chunk's other fields).
+const LOG_TEXT_ROOM: usize = super::fit::TEXT_MAX - 2048;
+
+/// A log chunk whose text still makes the answer longer than the cap (the lines a filter kept, or a read the smaller
+/// reads did not bring within it): whole lines kept, the newest of a tail read, the first of a read from `offset` (as
+/// super::fit would cut it, a tail would lose its newest lines), with `truncated`. A range as it is on disk (`filtered`
+/// false) moves `offset` or `next` by the text's bytes (a CRLF log's text is shorter than its bytes on disk, so a read
+/// from `next` may repeat a little of it, never skip any).
+fn fit_log(chunk: &mut kiln_manage::logs::LogChunk, forward: bool, filtered: bool) {
+    let keep = super::fit::lines_within(&chunk.text, LOG_TEXT_ROOM, !forward);
+    if keep.len() == chunk.text.len() {
+        return;
+    }
+    if !filtered {
+        if forward {
+            chunk.next = chunk.offset + keep.end as u64;
+        } else {
+            chunk.offset += keep.start as u64;
+        }
+    }
+    chunk.text = chunk.text[keep].to_string();
+    chunk.truncated = true;
 }
 
 async fn crash_reports(_: Arc<Ctx>, a: Value) -> Result<Value, Error> {
@@ -347,7 +398,9 @@ async fn servers_list(_: Arc<Ctx>, _: Value) -> Result<Value, Error> {
 }
 
 async fn server_status(_: Arc<Ctx>, a: Value) -> Result<Value, Error> {
-    to_value(server::server_status(local_server(str_arg(&a, "server_id")?).await?).await?)
+    let rows = super::summary::Rows::from_arg(a.get("capabilities"))?;
+    let status = to_value(server::server_status(local_server(str_arg(&a, "server_id")?).await?).await?)?;
+    Ok(super::summary::with_capabilities(status, rows))
 }
 
 async fn server_mods(_: Arc<Ctx>, a: Value) -> Result<Value, Error> {
@@ -426,8 +479,64 @@ async fn task_get(_: Arc<Ctx>, a: Value) -> Result<Value, Error> {
         let t = app::task_get(id.clone()).await?;
         let ended = !matches!(t.state, app::TaskState::Queued | app::TaskState::Running);
         if ended || std::time::Instant::now() >= until {
-            return to_value(t);
+            return task_answer(t).await;
         }
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+}
+
+/// A task as `task_get` gives it: a server's Start, Stop or Restart result is the server's summary (super::summary::server:
+/// counts of its capability rows, not the rows), with its mods' load states (server_mods' list, when it reads).
+async fn task_answer(t: app::Task) -> Result<Value, Error> {
+    let kind = t.kind.clone();
+    let mut v = to_value(t)?;
+    if let Some(result) = v.get("result").filter(|r| super::summary::is_server_status(&kind, r)) {
+        let id = result["id"].as_str().unwrap_or_default().to_string();
+        // this PC's servers only (a remote one's task started from the launcher's page is not read over SSH here)
+        let mods = match local_server(id).await {
+            Ok(id) => server::server_mods(id).await.ok().and_then(|m| to_value(m).ok()),
+            Err(_) => None,
+        };
+        v["result"] = super::summary::server(result, mods.as_ref());
+    }
+    Ok(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kiln_manage::logs::LogChunk;
+
+    fn chunk(text: String) -> LogChunk {
+        LogChunk { file: "kiln.log".into(), offset: 1000, next: 1000 + text.len() as u64, size: 1000 + text.len() as u64, text, truncated: false }
+    }
+
+    #[test]
+    fn a_log_too_long_for_the_answer_keeps_whole_lines_newest_first_for_a_tail() {
+        // Windows paths and quotes: about four times their bytes in the MCP message
+        let line = |i: usize| format!("{i:06} [info] loaded \"C:\\Games\\Enshrouded\\kiln\\mods\\night-owl\\night_owl.dll\"\n");
+        let text: String = (0..2000).map(line).collect();
+        assert!(text.len() < LOG_TEXT_ROOM && super::super::fit::nested_wire_len(&text) > LOG_TEXT_ROOM);
+        // a tail: the newest lines, offset moved to them
+        let mut c = chunk(text.clone());
+        fit_log(&mut c, false, false);
+        assert!(c.truncated && c.text.ends_with(&line(1999)) && c.text.starts_with(|ch: char| ch.is_ascii_digit()), "{}", &c.text[..80]);
+        assert!(super::super::fit::nested_wire_len(&c.text) <= LOG_TEXT_ROOM);
+        assert_eq!(c.offset, 1000 + (text.len() - c.text.len()) as u64);
+        assert_eq!(c.next, 1000 + text.len() as u64);
+        // a read from an offset: the first lines, next moved to after them
+        let mut c = chunk(text.clone());
+        fit_log(&mut c, true, false);
+        assert!(c.truncated && c.text.starts_with(&line(0)) && c.text.ends_with('\n'));
+        assert_eq!((c.offset, c.next), (1000, 1000 + c.text.len() as u64));
+        // filtered lines: offset and next stay the range read
+        let mut c = chunk(text.clone());
+        fit_log(&mut c, false, true);
+        assert!(c.truncated && c.text.ends_with(&line(1999)));
+        assert_eq!((c.offset, c.next), (1000, 1000 + text.len() as u64));
+        // a log that fits is as it was
+        let mut c = chunk(line(1));
+        fit_log(&mut c, false, false);
+        assert!(!c.truncated && c.text == line(1) && c.offset == 1000);
     }
 }

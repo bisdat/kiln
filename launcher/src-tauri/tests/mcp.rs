@@ -622,6 +622,23 @@ fn every_read_tool_answers_with_the_real_data() {
     let servers = ok("servers_list", json!({}));
     assert!(servers.contains("\"lab\"") && servers.contains(&home), "{servers}");
     ok("server_status", json!({"server_id": "lab"}));
+    // the capability rows only when asked (a stopped server has no report: null either way); a bad kind is refused
+    for rows in [json!("failed"), json!(true), json!(false), json!("NOT-OK")] {
+        let st: Value = serde_json::from_str(&ok("server_status", json!({"server_id": "lab", "capabilities": rows}))).unwrap();
+        assert!(st["id"] == "lab" && st["capabilities"].is_null(), "{rows}: {st}");
+    }
+    for bad in [json!("broken"), json!("none"), json!(3), json!(["all"])] {
+        let (t, err) = call(port, &token, "server_status", json!({"server_id": "lab", "capabilities": bad}));
+        assert!(err && t.starts_with("[invalid_argument]") && t.contains("\"capabilities\""), "{bad}: {t}");
+    }
+    let (t, err) = call(port, &token, "server_status", json!({"server_id": "no-such-server", "capabilities": "all"}));
+    assert!(err && t.starts_with("[not_found]"), "{t}");
+    // the schema says what the argument takes
+    let list = rpc(port, &token, "tools/list", json!({}));
+    let def = list["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "server_status").unwrap().clone();
+    let arg = &def["inputSchema"]["properties"]["capabilities"];
+    assert_eq!((arg["anyOf"][0]["type"].as_str(), &arg["anyOf"][1]["enum"]), (Some("boolean"), &json!(["all", "not_ok", "missing", "failed", "pending"])), "{def}");
+    assert_eq!(def["inputSchema"]["required"], json!(["server_id"]), "{def}");
     ok("server_mods", json!({"server_id": "lab"}));
     ok("server_backups", json!({"server_id": "lab"}));
     let slog = ok("logs_read", json!({"server_id": "lab", "file": "kiln/logs/kiln.log"}));
@@ -728,6 +745,91 @@ fn answers_carry_links_and_paths_and_leave_out_only_credentials() {
     assert!(text.starts_with("[invalid_argument] /home/kilntester/x: passwd: not here\n"), "the message as it is: {text}");
     assert!(text.contains("https://example.org/a") && text.contains("<secret>") && !text.contains("k-1"), "{text}");
     mcp::stop(None, false);
+}
+
+/// A tool's answer as `huge_answers_are_valid_json_within_the_cap_as_sent` sends it: 3000 rows whose quotes and Windows
+/// paths take about four times their bytes in the MCP message, each with a credential, and a credential at the top.
+fn huge_answer() -> Value {
+    json!({"id": "lab", "admin": {"token": "admin-token-value"}, "rows": (0..3000).map(|i| json!({
+        "name": format!("feature.f{i}"), "reasonText": format!("symbol \"f{i}\" missing in C:\\Games\\Enshrouded\\enshrouded_server.exe"),
+        "password": format!("pw-{i}-hunter2")})).collect::<Vec<_>>()})
+}
+
+/// An answer, or an error's detail, longer than the cap comes back as JSON that parses, the whole JSON-RPC message
+/// within 200 KiB (the text escaped in it counts), credentials blanked in what is kept; a log read longer than the cap
+/// keeps its newest whole lines and pages on from the file's own offsets.
+#[test]
+fn huge_answers_are_valid_json_within_the_cap_as_sent() {
+    use kiln_launcher_lib::mcp::tools::{Kind, ToolDef, obj};
+    let f = fx();
+    let _s = serial();
+    mcp::stop(None, false);
+    let big = |_: Arc<mcp::tools::Ctx>, _: Value| -> mcp::tools::Answer { Box::pin(async move { Ok(huge_answer()) }) };
+    let fails = |_: Arc<mcp::tools::Ctx>, _: Value| -> mcp::tools::Answer {
+        Box::pin(async move { Err(kiln_manage::Error::invalid(format!("bad {}", "\"x\\".repeat(200_000))).with_detail(huge_answer())) })
+    };
+    let tool = |name: &'static str, run: mcp::tools::Run| ToolDef {
+        name, title: name, description: "A read tool for this test.", schema: obj(json!({}), &[]), kind: Kind::Read, open_world: false,
+        gate: "updates_check", run, question: None,
+    };
+    let port = mcp::start_with(Arc::new(TestHost::default()), &f.data, vec![tool("test_big", big), tool("test_big_fails", fails)]).unwrap();
+    let token = mcp::endpoint::read(&mcp::endpoint::path(&f.data)).unwrap().token;
+    let sent = |name: &str, args: Value| -> (String, bool) {
+        let msg = rpc(port, &token, "tools/call", json!({"name": name, "arguments": args}));
+        let n = serde_json::to_string(&msg).unwrap().len();
+        assert!(n <= mcp::fit::MAX_BYTES, "{name}: the message is {n} bytes");
+        (msg["result"]["content"][0]["text"].as_str().unwrap_or_else(|| panic!("{name}: {msg}")).to_string(), msg["result"]["isError"] == true)
+    };
+    for (name, error) in [("test_big", false), ("test_big_fails", true)] {
+        let (text, err) = sent(name, json!({}));
+        assert_eq!(err, error, "{name}");
+        assert!(!text.contains("hunter2") && !text.contains("admin-token-value"), "{name}: a credential is in the answer");
+        let json = if error {
+            let (message, detail) = text.split_once('\n').unwrap();
+            assert!(message.starts_with("[invalid_argument] bad \"x\\") && message.ends_with(" ..."), "{name}: {}", &message[..60]);
+            detail
+        } else {
+            &text[..]
+        };
+        let v: Value = serde_json::from_str(json).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(v["truncated"], true, "{name}");
+        assert!(v["truncation"]["cut"].as_array().unwrap().iter().any(|c| c["at"] == "/rows" && c["items"] == 3000), "{name}: {}", v["truncation"]);
+        let rows = v["rows"].as_array().unwrap();
+        assert!(!rows.is_empty() && rows.len() < 3000 && rows[0]["name"] == "feature.f0", "{name}: {} rows", rows.len());
+        assert!(rows.iter().all(|r| r["password"] == "<secret>") && v["admin"]["token"] == "<secret>", "{name}");
+    }
+    mcp::stop(None, false);
+
+    // a log longer than the answer may be (max_bytes goes to 256 KiB; a CRLF log of Windows paths and quotes)
+    let line = |i: usize| format!("{i:06} [info] loaded \"C:\\Games\\Enshrouded\\kiln\\mods\\night-owl\\night_owl.dll\"");
+    let log: String = (0..6000).map(|i| format!("{}\r\n", line(i))).collect();
+    put(&f.lab.join("kiln/logs/big.log"), &log);
+    let (_host, port, token) = on(f);
+    let read = |args: Value| -> Value {
+        let msg = rpc(port, &token, "tools/call", json!({"name": "logs_read", "arguments": args}));
+        assert!(serde_json::to_string(&msg).unwrap().len() <= mcp::fit::MAX_BYTES, "{args}");
+        assert!(msg["result"]["isError"] != true, "{msg}");
+        serde_json::from_str(msg["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+    let first_line = |v: &Value| v["text"].as_str().unwrap()[..6].parse::<usize>().unwrap();
+    let last_line = |v: &Value| v["text"].as_str().unwrap().lines().last().unwrap()[..6].parse::<usize>().unwrap();
+    // the tail: the newest whole lines, from the file's own offset, without a truncation note (the log itself was shortened)
+    let tail = read(json!({"server_id": "lab", "file": "kiln/logs/big.log", "max_bytes": 262_144}));
+    assert!(tail.get("truncation").is_none() && tail["truncated"] == true, "{}", tail["truncation"]);
+    assert_eq!(last_line(&tail), 5999);
+    let n = first_line(&tail);
+    assert!(n > 2000 && tail["text"].as_str().unwrap().starts_with(&line(n)));
+    assert_eq!(tail["offset"].as_u64(), Some((n * (line(0).len() + 2)) as u64), "the file's offset of the first line");
+    // a read from an offset: the first whole lines; the next read goes on at the next line
+    let head = read(json!({"server_id": "lab", "file": "kiln/logs/big.log", "offset": 0, "max_bytes": 262_144}));
+    assert_eq!((first_line(&head), head["truncated"].as_bool()), (0, Some(true)));
+    let more = read(json!({"server_id": "lab", "file": "kiln/logs/big.log", "offset": head["next"], "max_bytes": 1000}));
+    assert_eq!(first_line(&more), last_line(&head) + 1, "{}", head["next"]);
+    // lines a filter kept: the newest that fit
+    let only = read(json!({"server_id": "lab", "file": "kiln/logs/big.log", "max_bytes": 262_144, "contains": "night-owl"}));
+    assert!(only["truncated"] == true && last_line(&only) == 5999, "{}", only["truncated"]);
+    mcp::stop(None, false);
+    let _ = std::fs::remove_file(f.lab.join("kiln/logs/big.log"));
 }
 
 #[test]
@@ -908,10 +1010,17 @@ fn the_bridge_sends_the_token_only_to_a_running_launcher() {
         head.push(b[0]);
     }
     assert!(String::from_utf8_lossy(&head).contains(&format!("Authorization: Bearer {token}")), "{}", String::from_utf8_lossy(&head));
+    // the body read too: a socket closed with bytes unread is reset on Windows, and the bridge may see the reset before
+    // the reply (it then says the launcher is not running)
+    let length = String::from_utf8_lossy(&head).lines()
+        .find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.trim().parse::<usize>().ok()))
+        .unwrap_or(0);
+    conn.read_exact(&mut vec![0u8; length]).unwrap();
     let reply = json!({"jsonrpc": "2.0", "id": 7, "result": {"tools": []}}).to_string();
     write!(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}", reply.len()).unwrap();
     drop(conn);
-    assert!(relay.join().unwrap()[0].contains("\"tools\""));
+    let out = relay.join().unwrap();
+    assert!(out.len() == 1 && out[0].contains("\"tools\""), "{out:?}");
     // never read: a token that is no plain word (it would go into an HTTP header), a file others may read or write
     let mut bad = ep.clone();
     bad.token = format!("{token}\r\nX-Injected: 1");
