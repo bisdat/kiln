@@ -3,6 +3,8 @@
 #include "gates.h"
 
 #include <algorithm>
+#include <atomic>
+#include <memory>
 #include <mutex>
 
 #include "kiln_api.h"
@@ -67,10 +69,28 @@ std::vector<Held> all_of(const Gate* list, int side_code) {
     return out;
 }
 
-// g_mutex held: g_held from g_base and g_build.
+// What is_held() reads without g_mutex (kiln.gate.functions asks it on every call() of a game function, from job
+// workers too): an immutable copy of g_held, replaced whole by merge_locked. Replaced copies stay allocated (and
+// reachable through g_old_snapshots): a reader may still be searching one, and they change a few times per process.
+std::atomic<const std::vector<Held>*> g_snapshot{nullptr};
+using Snapshots = std::vector<std::unique_ptr<const std::vector<Held>>>;
+Snapshots& g_old_snapshots = *new Snapshots();  // under g_mutex; never destroyed (readers may run during exit)
+
+// g_mutex held. Nothing changes when it throws (out of memory).
+void publish_locked(std::unique_ptr<const std::vector<Held>> next) {
+    g_old_snapshots.reserve(g_old_snapshots.size() + 1);
+    if (const std::vector<Held>* old = g_snapshot.exchange(next.release(), std::memory_order_acq_rel))
+        g_old_snapshots.emplace_back(old);
+}
+
+// g_mutex held: g_held from g_base and g_build, published for is_held(). Nothing changes when it throws.
 void merge_locked() {
-    g_held = g_base;
-    add_build(g_held);
+    std::vector<Held> merged = g_base;
+    add_build(merged);
+    auto snapshot = std::make_unique<const std::vector<Held>>(merged);
+    g_old_snapshots.reserve(g_old_snapshots.size() + 1);
+    g_held = std::move(merged);
+    publish_locked(std::move(snapshot));
 }
 
 // g_mutex held. The early safe-idle exit never calls configure().
@@ -121,6 +141,7 @@ void use_list_for_tests(const Gate* list) {
     g_held.clear();
     g_build.clear();
     g_configured = false;
+    publish_locked(nullptr);  // the next is_held() configures under g_mutex again
 }
 
 void use_policy_list_for_tests(const Gate* list) {
@@ -131,6 +152,7 @@ void use_policy_list_for_tests(const Gate* list) {
     g_held.clear();
     g_build.clear();
     g_configured = false;
+    publish_locked(nullptr);
 }
 
 void configure(uint32_t side, bool preview_all, const std::vector<std::string>& preview) {
@@ -163,10 +185,14 @@ std::vector<Held> held() {
 }
 
 bool is_held(std::string_view name) {
-    std::lock_guard lock(g_mutex);
-    const std::vector<Held>& h = held_locked();
-    const auto it = std::lower_bound(h.begin(), h.end(), name, [](const Held& a, std::string_view n) { return a.name < n; });
-    return it != h.end() && it->name == name;
+    auto find = [name](const std::vector<Held>& h) {
+        const auto it =
+            std::lower_bound(h.begin(), h.end(), name, [](const Held& a, std::string_view n) { return a.name < n; });
+        return it != h.end() && it->name == name;
+    };
+    if (const std::vector<Held>* h = g_snapshot.load(std::memory_order_acquire)) return find(*h);
+    std::lock_guard lock(g_mutex);  // not configured yet: held_locked() sets the defaults (and publishes them)
+    return find(held_locked());
 }
 
 }  // namespace kiln::gates

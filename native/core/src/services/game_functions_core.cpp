@@ -8,7 +8,10 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <exception>
+#include <limits>
 #include <mutex>
+#include <new>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -265,6 +268,159 @@ struct HandleEntry {
 // Active instance for GameFunctionsCore::table().
 std::atomic<GameFunctionsCore*> g_bound_core{nullptr};
 
+// ---- Read-side reclamation for dispatch (epoch based) ---------------------------------------------------------------
+// dispatch_entry / dispatch_tap run on every call of a hooked game function, on whatever thread the game calls it from
+// (job workers included). They read a function's immutable plan through one atomic pointer inside a ReadGuard: no
+// lock and no read-modify-write on a cache line another thread writes (a dedicated kiln.hooks typed link costs the
+// same: "nothing here allocates or locks"). A plan replaced by subscribe / unsubscribe / revoke / a fault is retired
+// with the epoch it was replaced in and freed (its records' destroy_user run) once no thread can still be reading it:
+// every thread inside a guard publishes the epoch it entered under, and a retired plan goes when every such epoch is
+// newer than its own. A thread without a reader slot (allocation failed) falls back to the mutex and a shared_ptr.
+namespace ebr {
+
+struct alignas(64) Slot {
+    std::atomic<uint64_t> epoch{0};  // 0: outside every guard; else g_epoch as read when the outermost guard began
+    std::atomic<bool> taken{true};
+    Slot* next = nullptr;  // immutable once published in g_slots
+    uint32_t depth = 0;    // owning thread only (nested dispatch on one thread keeps the outermost epoch)
+};
+
+std::atomic<Slot*> g_slots{nullptr};  // never freed: a thread that exits gives its slot back for reuse
+std::atomic<uint64_t> g_epoch{1};
+std::atomic<size_t> g_pending{0};  // retired objects not yet freed (a hint read by guard exits)
+std::atomic<uint64_t> g_max_tag{0};  // newest tag retired: a guard that began after it never holds anything back
+
+struct Retired {
+    uint64_t tag = 0;  // g_epoch before the increment that retired it
+    std::shared_ptr<const void> obj;
+};
+struct RetireList {
+    std::mutex mu;
+    std::vector<Retired> items;
+};
+RetireList& retire_list() {
+    static auto* list = new RetireList();  // process lifetime: guards may still run during static destruction
+    return *list;
+}
+
+Slot* take_slot() noexcept {
+    for (Slot* s = g_slots.load(std::memory_order_acquire); s; s = s->next) {
+        bool expected = false;
+        if (!s->taken.load(std::memory_order_relaxed) &&
+            s->taken.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+            s->depth = 0;
+            return s;
+        }
+    }
+    auto* s = new (std::nothrow) Slot();
+    if (!s) return nullptr;
+    Slot* head = g_slots.load(std::memory_order_relaxed);
+    do {
+        s->next = head;
+    } while (!g_slots.compare_exchange_weak(head, s, std::memory_order_release, std::memory_order_relaxed));
+    return s;
+}
+
+struct ThreadSlot {
+    Slot* slot = nullptr;
+    bool tried = false;
+    ~ThreadSlot() {
+        if (!slot) return;
+        slot->depth = 0;
+        slot->epoch.store(0, std::memory_order_release);
+        slot->taken.store(false, std::memory_order_release);
+    }
+};
+thread_local ThreadSlot t_slot;
+
+inline Slot* my_slot() noexcept {
+    if (!t_slot.slot && !t_slot.tried) {
+        t_slot.slot = take_slot();
+        t_slot.tried = t_slot.slot == nullptr;  // allocation failed: this thread uses the locked fallback
+    }
+    return t_slot.slot;
+}
+
+uint64_t min_active_epoch() noexcept {
+    uint64_t m = std::numeric_limits<uint64_t>::max();
+    for (Slot* s = g_slots.load(std::memory_order_acquire); s; s = s->next) {
+        const uint64_t e = s->epoch.load(std::memory_order_seq_cst);
+        if (e != 0 && e < m) m = e;
+    }
+    return m;
+}
+
+// Frees every retired object no reader can still hold. Destruction (destroy_user) runs outside every lock.
+void reclaim() {
+    if (g_pending.load(std::memory_order_acquire) == 0) return;
+    std::vector<Retired> dead;
+    {
+        RetireList& r = retire_list();
+        std::lock_guard l(r.mu);
+        if (r.items.empty()) return;
+        const uint64_t min_e = min_active_epoch();
+        const auto split = std::partition(r.items.begin(), r.items.end(),
+                                          [min_e](const Retired& x) { return x.tag >= min_e; });
+        if (split == r.items.end()) return;
+        dead.reserve(static_cast<size_t>(r.items.end() - split));
+        for (auto it = split; it != r.items.end(); ++it) dead.push_back(std::move(*it));
+        r.items.erase(split, r.items.end());
+        g_pending.store(r.items.size(), std::memory_order_release);
+    }
+    dead.clear();
+}
+
+// Called after the replacement was published (plan_raw stored), outside the caller's locks.
+void retire(std::shared_ptr<const void> obj) {
+    if (!obj) return;
+    {
+        RetireList& r = retire_list();
+        std::lock_guard l(r.mu);
+        const uint64_t tag = g_epoch.fetch_add(1, std::memory_order_seq_cst);
+        if (tag > g_max_tag.load(std::memory_order_relaxed)) g_max_tag.store(tag, std::memory_order_release);
+        try {
+            r.items.push_back(Retired{tag, obj});
+        } catch (...) {
+            // Out of memory: a reader may still hold it, so it is kept for the life of the process instead.
+            if (!new (std::nothrow) std::shared_ptr<const void>(obj)) std::terminate();
+        }
+        g_pending.store(r.items.size(), std::memory_order_release);
+    }
+    obj.reset();
+    reclaim();
+}
+
+class ReadGuard {
+public:
+    ReadGuard() noexcept : s_(my_slot()) {
+        if (s_ && s_->depth++ == 0) s_->epoch.store(g_epoch.load(std::memory_order_seq_cst), std::memory_order_seq_cst);
+    }
+    ~ReadGuard() {
+        if (!s_ || --s_->depth != 0) return;
+        const uint64_t entered = s_->epoch.load(std::memory_order_relaxed);
+        s_->epoch.store(0, std::memory_order_release);
+        // What this call alone kept alive goes now, as with the last shared_ptr. Only a guard that began no later than
+        // the newest retirement can have held something back, so a game thread pays for this once per replaced plan
+        // at most, not on every call while another thread sits in a long call. Not while an exception unwinds through
+        // the dispatch (destroy_user would run inside the unwind): the next registration change frees it then.
+        if (g_pending.load(std::memory_order_relaxed) != 0 && entered <= g_max_tag.load(std::memory_order_acquire) &&
+            std::uncaught_exceptions() == 0) {
+            try {
+                reclaim();
+            } catch (...) {
+            }
+        }
+    }
+    bool active() const noexcept { return s_ != nullptr; }
+    ReadGuard(const ReadGuard&) = delete;
+    ReadGuard& operator=(const ReadGuard&) = delete;
+
+private:
+    Slot* s_;
+};
+
+}  // namespace ebr
+
 }  // namespace
 
 struct GameFunctionsCore::Impl {
@@ -282,7 +438,9 @@ struct GameFunctionsCore::Impl {
         std::atomic<KilnHandle> hook_handle{0};
         std::atomic<uint64_t> fault_count{0};
         std::vector<std::shared_ptr<TapSubRecord>> subs;
-        std::shared_ptr<const TapPlan> plan = std::make_shared<TapPlan>();
+        std::shared_ptr<const TapPlan> plan = std::make_shared<TapPlan>();  // owner of the published plan (under mu)
+        std::atomic<const TapPlan*> plan_raw{plan.get()};                    // what dispatch_tap reads (ReadGuard)
+        std::atomic<uint32_t> live_subs{0};  // plan_raw's subscriber count: 0 = the trampoline returns at once
     };
 
     struct FuncState {
@@ -297,19 +455,45 @@ struct GameFunctionsCore::Impl {
         std::string capability;
         uintptr_t address = 0;
         uintptr_t rva = 0;
+        std::atomic<uintptr_t> address_fast{0};  // mirrors `address` once resolved (call() reads it without mu)
         bool hooked = false;
         std::atomic<KilnHandle> hook_handle{0};
-        std::atomic<uint64_t> call_count{0};
         std::atomic<uint64_t> fault_count{0};
         std::vector<std::shared_ptr<SubRecord>> subs;
-        std::shared_ptr<const EntryPlan> plan = std::make_shared<EntryPlan>();
+        std::shared_ptr<const EntryPlan> plan = std::make_shared<EntryPlan>();  // the published plan's owner (under mu)
+        std::atomic<const EntryPlan*> plan_raw{plan.get()};                      // what dispatch reads (ReadGuard)
+        std::atomic<uint32_t> live_subs{0};  // plan_raw's subscriber count: 0 (and no fake) = the hook just continues
         std::shared_ptr<FakeRecord> fake;
+        std::atomic<bool> has_fake{false};  // set_fake / clear_fake: dispatch and call() lock mu only when set
         std::deque<TapState> taps;  // deque: pointers stay stable for mid-hook trampoline user data
     };
 
     GameFunctionsCore* owner_core = nullptr;
     Env env;
     std::deque<FuncState> funcs;  // deque: pointers stay stable for typed-hook trampoline user data
+
+    // call() / call_ex() counts (hooks.json "calls"), striped: job workers calling one function in parallel each add to
+    // their own cache line instead of all fighting over one. Exact: the report sums the stripes.
+    struct alignas(64) CountLine {
+        std::atomic<uint64_t> c[8]{};
+    };
+    static constexpr uint32_t kCountStripes = 16;
+    uint32_t count_lines = 0;  // per stripe
+    std::unique_ptr<CountLine[]> call_counts;
+    static uint32_t my_count_stripe() noexcept {
+        static std::atomic<uint32_t> next{0};
+        thread_local const uint32_t stripe = next.fetch_add(1, std::memory_order_relaxed) % kCountStripes;
+        return stripe;
+    }
+    void count_call(uint32_t idx) noexcept {
+        call_counts[my_count_stripe() * count_lines + idx / 8].c[idx % 8].fetch_add(1, std::memory_order_relaxed);
+    }
+    uint64_t calls_of(uint32_t idx) const noexcept {
+        uint64_t n = 0;
+        for (uint32_t s = 0; s < kCountStripes; ++s)
+            n += call_counts[s * count_lines + idx / 8].c[idx % 8].load(std::memory_order_relaxed);
+        return n;
+    }
     std::unordered_map<std::string, uint32_t> by_id;
     std::unordered_map<std::string, uint32_t> by_symbol;
     std::unordered_map<uint32_t, uint32_t> by_stable_id;
@@ -326,6 +510,10 @@ struct GameFunctionsCore::Impl {
     static uintptr_t KILN_CALL entry_trampoline(KilnCallFrame* frame, void* user) {
         auto* fn = static_cast<FuncState*>(user);
         if (!fn || !fn->core || !frame) return KILN_TYPED_CONTINUE;
+        // Nobody subscribed (the hook stays installed after the last unsubscribe): the rest of the chain and the game
+        // function run as if the link were not there; no caller lookup, no dispatch.
+        if (fn->live_subs.load(std::memory_order_relaxed) == 0 && !fn->has_fake.load(std::memory_order_relaxed))
+            return KILN_TYPED_CONTINUE;
         uintptr_t caller = 0;
         if (fn->core->impl_->env.caller_of) {
             const KilnHandle link = frame->slot ? frame->slot : fn->hook_handle.load(std::memory_order_acquire);
@@ -338,6 +526,7 @@ struct GameFunctionsCore::Impl {
     static void KILN_CALL tap_trampoline(KilnRegisters* regs, void* user) {
         auto* tap = static_cast<TapState*>(user);
         if (!tap || !tap->core || !regs) return;
+        if (tap->live_subs.load(std::memory_order_relaxed) == 0) return;
         uintptr_t caller = 0;
         if (tap->core->impl_->env.caller_of) {
             const KilnHandle link = tap->hook_handle.load(std::memory_order_acquire);
@@ -412,6 +601,26 @@ struct GameFunctionsCore::Impl {
         return p;
     }
 
+    // Builds and publishes a function's / tap's new plan (mu held). The replaced plan goes to `old_out`; the caller hands
+    // it to ebr::retire after releasing mu (never just drops it: a dispatch may still be reading it).
+    static void publish_entry_plan(FuncState& fs, std::shared_ptr<const EntryPlan>& old_out) {
+        auto np = build_entry_plan(fs.subs);
+        old_out = std::move(fs.plan);
+        fs.plan = std::move(np);
+        fs.plan_raw.store(fs.plan.get(), std::memory_order_seq_cst);
+        fs.live_subs.store(plan_size(*fs.plan), std::memory_order_relaxed);
+    }
+    static void publish_tap_plan(TapState& tap, std::shared_ptr<const TapPlan>& old_out) {
+        auto np = build_tap_plan(tap.subs);
+        old_out = std::move(tap.plan);
+        tap.plan = std::move(np);
+        tap.plan_raw.store(tap.plan.get(), std::memory_order_seq_cst);
+        tap.live_subs.store(static_cast<uint32_t>(tap.plan->subs.size()), std::memory_order_relaxed);
+    }
+    static uint32_t plan_size(const EntryPlan& p) noexcept {
+        return static_cast<uint32_t>(p.before.size() + p.overrides.size() + p.after.size() + p.observe.size());
+    }
+
     uint32_t compute_func_state(const FuncState& fn, bool cap_on) const noexcept {
         if (!side_matches(env.side, fn.desc.side)) return KILN_GF_STATE_UNAVAILABLE;
         if (fn.hooked) return KILN_GF_STATE_HOOKED;
@@ -439,22 +648,31 @@ struct GameFunctionsCore::Impl {
         out->stability = fn.desc.stability;
         out->modes = fn.desc.modes;
         out->tap_count = static_cast<uint32_t>(fn.taps.size());
+        // Lock-free: the generated is_resolved() asks this on every call (address and hook are set once, never cleared;
+        // the counts are the published plan's).
+        const uintptr_t addr = fn.address_fast.load(std::memory_order_acquire);
+        if (!side_matches(env.side, fn.desc.side)) out->state = KILN_GF_STATE_UNAVAILABLE;
+        else if (fn.hook_handle.load(std::memory_order_acquire) != 0) out->state = KILN_GF_STATE_HOOKED;
+        else if (!cap_on) out->state = KILN_GF_STATE_UNAVAILABLE;
+        else out->state = addr != 0 ? KILN_GF_STATE_RESOLVED : KILN_GF_STATE_UNRESOLVED;
         {
-            std::lock_guard l(mu);
-            out->state = compute_func_state(fn, cap_on);
-            uint32_t sub_cnt = 0;
-            uint32_t ov_cnt = 0;
-            for (const auto& s : fn.subs) {
-                if (!s->active.load(std::memory_order_acquire)) continue;
-                ++sub_cnt;
-                if (s->phase == KILN_GF_PHASE_OVERRIDE) ++ov_cnt;
+            ebr::ReadGuard guard;
+            std::shared_ptr<const EntryPlan> pinned;  // only without a reader slot
+            const EntryPlan* plan = nullptr;
+            if (guard.active()) {
+                plan = fn.plan_raw.load(std::memory_order_seq_cst);
+            } else {
+                std::lock_guard l(mu);
+                pinned = fn.plan;
+                plan = pinned.get();
             }
-            out->subscriber_count = sub_cnt;
+            const uint32_t ov_cnt = static_cast<uint32_t>(plan->overrides.size());
+            out->subscriber_count = plan_size(*plan);
             out->override_count = ov_cnt;
             out->conflict_count = ov_cnt >= 2 ? 1u : 0u;
-            out->address = fn.address;
-            out->rva = fn.rva;
         }
+        out->address = addr;
+        out->rva = addr != 0 ? compute_rva(addr, env.image_base, env.image_size) : 0;
         copy_field(out->id, fn.id);
         copy_field(out->symbol, fn.symbol);
         copy_field(out->capability, fn.capability);
@@ -491,6 +709,7 @@ struct GameFunctionsCore::Impl {
 
     uintptr_t ensure_func_resolved(uint32_t func_idx) {
         FuncState& fn = funcs[func_idx];
+        if (const uintptr_t a = fn.address_fast.load(std::memory_order_acquire)) return a;  // set once, never cleared
         {
             std::lock_guard l(mu);
             if (fn.address != 0) return fn.address;
@@ -502,6 +721,7 @@ struct GameFunctionsCore::Impl {
         if (fn.address == 0) {
             fn.address = addr;
             fn.rva = compute_rva(addr, env.image_base, env.image_size);
+            fn.address_fast.store(addr, std::memory_order_release);
         }
         return fn.address;
     }
@@ -524,50 +744,117 @@ struct GameFunctionsCore::Impl {
         return tap.address;
     }
 
-    void remove_faulted_sub(uint32_t func_idx, KilnHandle handle) {
-        std::shared_ptr<SubRecord> dropped;
+    // A subscriber faulted. Like a kiln.hooks link, it is switched off and the fault does not reach the game; it is
+    // logged through env.report_fault. Every other subscription its owner holds on the same function goes with it,
+    // entry stages and taps alike (not for owner 0, which Kiln-internal callers without an owner of their own share):
+    // halves of a pair (BEFORE/AFTER, tap/AFTER) depend on each other, and one half left running alone keeps redoing
+    // or undoing what nothing pairs with any more (a BEFORE that turns collision off with its restoring AFTER gone).
+    // They are switched off at once: later stages of the call in flight skip them too.
+    void disable_faulted(uint32_t func_idx, KilnOwner owner, KilnHandle handle, std::string_view where) {
+        FuncState& fn = funcs[func_idx];
+        auto hit = [owner, handle](KilnHandle h, KilnOwner o) { return h == handle || (owner != 0 && o == owner); };
+
+        // Everything that allocates happens before the first change, so a throw leaves the subscriptions as they were.
+        std::vector<std::shared_ptr<SubRecord>> keep;
+        std::shared_ptr<const EntryPlan> new_plan;
+        struct TapChange {
+            size_t tap_idx = 0;
+            std::vector<std::shared_ptr<TapSubRecord>> keep;
+            std::shared_ptr<const TapPlan> new_plan;
+            std::shared_ptr<const TapPlan> old_plan;
+        };
+        std::vector<TapChange> tap_changes;
+        std::vector<std::shared_ptr<SubRecord>> old_subs;  // destroyed (destroy_user) outside mu
+        std::vector<std::vector<std::shared_ptr<TapSubRecord>>> old_tap_subs;
         std::shared_ptr<const EntryPlan> old_plan;
-        bool changed = false;
+        std::string label, owner_label;
+        uint32_t removed = 0;
         {
             std::lock_guard l(mu);
-            FuncState& fn = funcs[func_idx];
-            auto it = std::find_if(fn.subs.begin(), fn.subs.end(),
-                                   [handle](const auto& s) { return s->handle == handle; });
-            if (it != fn.subs.end()) {
-                dropped = std::move(*it);
-                fn.subs.erase(it);
-                handles.erase(handle);
+            bool entry_hit = false;
+            for (const auto& s : fn.subs) {
+                entry_hit = entry_hit || hit(s->handle, s->owner);
+                if (s->handle == handle) {
+                    label = s->label;
+                    owner_label = s->owner_name;
+                }
+            }
+            for (const TapState& tap : fn.taps)
+                for (const auto& s : tap.subs)
+                    if (s->handle == handle) {
+                        label = s->label;
+                        owner_label = s->owner_name;
+                    }
+            if (entry_hit) {
+                keep.reserve(fn.subs.size());
+                for (const auto& s : fn.subs)
+                    if (!hit(s->handle, s->owner)) keep.push_back(s);
+                new_plan = build_entry_plan(keep);
+            }
+            for (size_t t = 0; t < fn.taps.size(); ++t) {
+                const TapState& tap = fn.taps[t];
+                bool tap_hit = false;
+                for (const auto& s : tap.subs) tap_hit = tap_hit || hit(s->handle, s->owner);
+                if (!tap_hit) continue;
+                TapChange& c = tap_changes.emplace_back();
+                c.tap_idx = t;
+                c.keep.reserve(tap.subs.size());
+                for (const auto& s : tap.subs)
+                    if (!hit(s->handle, s->owner)) c.keep.push_back(s);
+                c.new_plan = build_tap_plan(c.keep);
+            }
+            old_tap_subs.reserve(tap_changes.size());
+
+            // Commit (nothing below throws).
+            auto drop = [&](auto& rec) {
+                rec->active.store(false, std::memory_order_release);
+                if (rec->handle == handle) rec->faulted.store(true, std::memory_order_release);
+                handles.erase(rec->handle);
+                ++removed;
+            };
+            if (entry_hit) {
+                for (auto& s : fn.subs)
+                    if (hit(s->handle, s->owner)) drop(s);
+                old_subs.swap(fn.subs);
+                fn.subs.swap(keep);
                 old_plan = std::move(fn.plan);
-                fn.plan = build_entry_plan(fn.subs);
-                changed = true;
+                fn.plan = std::move(new_plan);
+                fn.plan_raw.store(fn.plan.get(), std::memory_order_seq_cst);
+                fn.live_subs.store(plan_size(*fn.plan), std::memory_order_relaxed);
+            }
+            for (TapChange& c : tap_changes) {
+                TapState& tap = fn.taps[c.tap_idx];
+                for (auto& s : tap.subs)
+                    if (hit(s->handle, s->owner)) drop(s);
+                old_tap_subs.emplace_back().swap(tap.subs);
+                tap.subs.swap(c.keep);
+                c.old_plan = std::move(tap.plan);
+                tap.plan = std::move(c.new_plan);
+                tap.plan_raw.store(tap.plan.get(), std::memory_order_seq_cst);
+                tap.live_subs.store(static_cast<uint32_t>(tap.plan->subs.size()), std::memory_order_relaxed);
             }
         }
-        old_plan.reset();
-        dropped.reset();
-        if (changed && env.notify_changed) env.notify_changed(env.ctx);
+        if (removed == 0) return;  // already removed (another thread's fault, an unsubscribe or a revoke)
+        old_subs.clear();
+        old_tap_subs.clear();
+        ebr::retire(std::move(old_plan));
+        for (TapChange& c : tap_changes) ebr::retire(std::move(c.old_plan));
+        if (env.notify_changed) env.notify_changed(env.ctx);
+        if (env.report_fault) {
+            GameFunctionFault f;
+            f.func_id = fn.id;
+            f.where = where;
+            f.owner = owner;
+            f.owner_name = owner_label;
+            f.label = label;
+            f.handle = handle;
+            f.also_disabled = removed - 1;
+            env.report_fault(env.ctx, f);
+        }
     }
 
-    void remove_faulted_tap_sub(uint32_t func_idx, uint32_t tap_idx, KilnHandle handle) {
-        std::shared_ptr<TapSubRecord> dropped;
-        std::shared_ptr<const TapPlan> old_plan;
-        bool changed = false;
-        {
-            std::lock_guard l(mu);
-            TapState& tap = funcs[func_idx].taps[tap_idx];
-            auto it = std::find_if(tap.subs.begin(), tap.subs.end(),
-                                   [handle](const auto& s) { return s->handle == handle; });
-            if (it != tap.subs.end()) {
-                dropped = std::move(*it);
-                tap.subs.erase(it);
-                handles.erase(handle);
-                old_plan = std::move(tap.plan);
-                tap.plan = build_tap_plan(tap.subs);
-                changed = true;
-            }
-        }
-        old_plan.reset();
-        dropped.reset();
-        if (changed && env.notify_changed) env.notify_changed(env.ctx);
+    static std::string tap_where(const TapState& tap, uint32_t mode) {
+        return "tap " + tap.name + (mode == KILN_GF_TAP_OBSERVE ? " (observe)" : " (modify)");
     }
 
     bool invoke_sub(KilnGameFuncFn fn, KilnGameFuncCall* call, void* user,
@@ -648,6 +935,8 @@ GameFunctionsCore::GameFunctionsCore(const Env& env, const functions_schema::Fun
     impl_->owner_core = this;
     impl_->env = env;
     if (!funcs) count = 0;
+    impl_->count_lines = static_cast<uint32_t>((count + 7) / 8);
+    impl_->call_counts = std::make_unique<Impl::CountLine[]>(size_t{Impl::kCountStripes} * impl_->count_lines + 1);
 
     for (size_t i = 0; i < count; ++i) {
         const auto& fd = funcs[i];
@@ -702,6 +991,7 @@ GameFunctionsCore::GameFunctionsCore(const Env& env, const functions_schema::Fun
 GameFunctionsCore::~GameFunctionsCore() {
     GameFunctionsCore* expected = this;
     g_bound_core.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
+    ebr::reclaim();  // this core's replaced plans (nothing dispatches into a core being destroyed)
 }
 
 void GameFunctionsCore::refresh_resolution() {
@@ -746,6 +1036,7 @@ void GameFunctionsCore::refresh_resolution() {
             if (fn.address == 0) {
                 fn.address = addr;
                 fn.rva = rva;
+                fn.address_fast.store(addr, std::memory_order_release);
             }
         } else {
             auto& tap = impl_->funcs[item.func_idx].taps[item.tap_idx];
@@ -889,9 +1180,7 @@ KilnResult GameFunctionsCore::subscribe(KilnOwner owner, const KilnGameFuncSubDe
         fs.subs.push_back(rec);
         try {
             impl_->handles.emplace(handle, HandleEntry{HandleKind::Entry, func_idx, 0});
-            auto new_plan = Impl::build_entry_plan(fs.subs);
-            old_plan = std::move(fs.plan);
-            fs.plan = std::move(new_plan);
+            Impl::publish_entry_plan(fs, old_plan);
         } catch (...) {
             fs.subs.pop_back();
             impl_->handles.erase(handle);
@@ -900,7 +1189,7 @@ KilnResult GameFunctionsCore::subscribe(KilnOwner owner, const KilnGameFuncSubDe
         // Final non-throwing commit point: transfer user destructor ownership now that KILN_OK is guaranteed.
         rec->destroy_user = desc->destroy_user;
     }
-    old_plan.reset();
+    ebr::retire(std::move(old_plan));
     if (out) *out = handle;
     if (impl_->env.notify_changed) impl_->env.notify_changed(impl_->env.ctx);
     return KILN_OK;
@@ -989,9 +1278,7 @@ KilnResult GameFunctionsCore::subscribe_tap(KilnOwner owner, const KilnGameFuncT
         tap.subs.push_back(rec);
         try {
             impl_->handles.emplace(handle, HandleEntry{HandleKind::Tap, func_idx, desc->tap_index});
-            auto new_plan = Impl::build_tap_plan(tap.subs);
-            old_plan = std::move(tap.plan);
-            tap.plan = std::move(new_plan);
+            Impl::publish_tap_plan(tap, old_plan);
         } catch (...) {
             tap.subs.pop_back();
             impl_->handles.erase(handle);
@@ -999,7 +1286,7 @@ KilnResult GameFunctionsCore::subscribe_tap(KilnOwner owner, const KilnGameFuncT
         }
         rec->destroy_user = desc->destroy_user;
     }
-    old_plan.reset();
+    ebr::retire(std::move(old_plan));
     if (out) *out = handle;
     if (impl_->env.notify_changed) impl_->env.notify_changed(impl_->env.ctx);
     return KILN_OK;
@@ -1026,8 +1313,7 @@ KilnResult GameFunctionsCore::unsubscribe(KilnHandle h) {
                 (*it)->active.store(false, std::memory_order_release);
                 dropped_entry = std::move(*it);
                 fs.subs.erase(it);
-                old_entry_plan = std::move(fs.plan);
-                fs.plan = Impl::build_entry_plan(fs.subs);
+                Impl::publish_entry_plan(fs, old_entry_plan);
             }
         } else {
             auto& tap = impl_->funcs[he.func_idx].taps[he.tap_idx];
@@ -1036,16 +1322,16 @@ KilnResult GameFunctionsCore::unsubscribe(KilnHandle h) {
                 (*it)->active.store(false, std::memory_order_release);
                 dropped_tap = std::move(*it);
                 tap.subs.erase(it);
-                old_tap_plan = std::move(tap.plan);
-                tap.plan = Impl::build_tap_plan(tap.subs);
+                Impl::publish_tap_plan(tap, old_tap_plan);
             }
         }
     }
-    // Destroy records & plans outside mu_ so destroy_user never runs under lock.
-    old_entry_plan.reset();
-    old_tap_plan.reset();
+    // Records & plans go outside mu_ so destroy_user never runs under lock, and only once no dispatch reads them.
     dropped_entry.reset();
     dropped_tap.reset();
+    ebr::retire(std::move(old_entry_plan));
+    ebr::retire(std::move(old_tap_plan));
+    ebr::reclaim();
     if (impl_->env.notify_changed) impl_->env.notify_changed(impl_->env.ctx);
     return KILN_OK;
 }
@@ -1058,6 +1344,13 @@ uint32_t GameFunctionsCore::revoke_owner(KilnOwner owner) {
     std::vector<std::shared_ptr<const EntryPlan>> old_entry_plans;
     std::vector<std::shared_ptr<const TapPlan>> old_tap_plans;
     uint32_t removed = 0;
+    {
+        // Reserved up front: every replaced plan must reach ebr::retire (a failed push_back would free it under readers).
+        size_t taps_total = 0;
+        for (const auto& fs : impl_->funcs) taps_total += fs.taps.size();
+        old_entry_plans.reserve(impl_->funcs.size());
+        old_tap_plans.reserve(taps_total);
+    }
 
     {
         std::lock_guard l(impl_->mu);
@@ -1076,8 +1369,9 @@ uint32_t GameFunctionsCore::revoke_owner(KilnOwner owner) {
                 }
             }
             if (fn_changed) {
-                old_entry_plans.push_back(std::move(fs.plan));
-                fs.plan = Impl::build_entry_plan(fs.subs);
+                std::shared_ptr<const EntryPlan> old;
+                Impl::publish_entry_plan(fs, old);
+                old_entry_plans.push_back(std::move(old));
             }
             for (auto& tap : fs.taps) {
                 bool tap_changed = false;
@@ -1094,17 +1388,19 @@ uint32_t GameFunctionsCore::revoke_owner(KilnOwner owner) {
                     }
                 }
                 if (tap_changed) {
-                    old_tap_plans.push_back(std::move(tap.plan));
-                    tap.plan = Impl::build_tap_plan(tap.subs);
+                    std::shared_ptr<const TapPlan> old;
+                    Impl::publish_tap_plan(tap, old);
+                    old_tap_plans.push_back(std::move(old));
                 }
             }
         }
     }
 
-    old_entry_plans.clear();
-    old_tap_plans.clear();
     dropped_entries.clear();
     dropped_taps.clear();
+    for (auto& p : old_entry_plans) ebr::retire(std::move(p));
+    for (auto& p : old_tap_plans) ebr::retire(std::move(p));
+    ebr::reclaim();
     if (removed > 0 && impl_->env.notify_changed) impl_->env.notify_changed(impl_->env.ctx);
     return removed;
 }
@@ -1130,12 +1426,12 @@ KilnResult GameFunctionsCore::call(KilnOwner owner, uint32_t stable_id, KilnCall
     }
 
     std::shared_ptr<FakeRecord> fake;
-    {
+    if (fs.has_fake.load(std::memory_order_acquire)) {
         std::lock_guard l(impl_->mu);
         fake = fs.fake;
     }
     if (fake && fake->fn) {
-        fs.call_count.fetch_add(1, std::memory_order_relaxed);
+        impl_->count_call(func_idx);
         return fake->fn(frame, fake->user);
     }
 
@@ -1145,7 +1441,7 @@ KilnResult GameFunctionsCore::call(KilnOwner owner, uint32_t stable_id, KilnCall
     if (fs.desc.stack_args > 0 && !frame->stack) return KILN_ERR_INVALID_ARGUMENT;
     if (!impl_->env.call_with_frame) return KILN_ERR_UNAVAILABLE;
 
-    fs.call_count.fetch_add(1, std::memory_order_relaxed);
+    impl_->count_call(func_idx);
     if (!impl_->env.call_with_frame(impl_->env.ctx, target, frame, fs.desc.stack_args)) {
         fs.fault_count.fetch_add(1, std::memory_order_relaxed);
         return KILN_GF_ERR_FAULTED;
@@ -1179,7 +1475,7 @@ KilnResult GameFunctionsCore::call_ex(KilnOwner owner, uint32_t stable_id, KilnC
     if (fs.desc.stack_args > 0 && !frame->stack) return KILN_ERR_INVALID_ARGUMENT;
 
     std::shared_ptr<FakeRecord> fake;
-    {
+    if (fs.has_fake.load(std::memory_order_acquire)) {
         std::lock_guard l(impl_->mu);
         fake = fs.fake;
     }
@@ -1198,13 +1494,13 @@ KilnResult GameFunctionsCore::call_ex(KilnOwner owner, uint32_t stable_id, KilnC
 
     if ((flags & KILN_GF_CALL_EX_BYPASS_ALL) != 0) {
         if (fake && fake->fn) {
-            fs.call_count.fetch_add(1, std::memory_order_relaxed);
+            impl_->count_call(func_idx);
             return fake->fn(frame, fake->user);
         }
         const uintptr_t fn_addr = resolve_continuation_or_target();
         if (fn_addr == 0) return KILN_ERR_UNAVAILABLE;
 
-        fs.call_count.fetch_add(1, std::memory_order_relaxed);
+        impl_->count_call(func_idx);
         if (!impl_->env.call_with_frame(impl_->env.ctx, fn_addr, frame, fs.desc.stack_args)) {
             fs.fault_count.fetch_add(1, std::memory_order_relaxed);
             return KILN_GF_ERR_FAULTED;
@@ -1219,7 +1515,7 @@ KilnResult GameFunctionsCore::call_ex(KilnOwner owner, uint32_t stable_id, KilnC
         if (fn_addr == 0) return KILN_ERR_UNAVAILABLE;
     }
 
-    fs.call_count.fetch_add(1, std::memory_order_relaxed);
+    impl_->count_call(func_idx);
     return impl_->dispatch_entry_impl(func_idx, frame, 0, OrigMode::DirectTarget, fn_addr, true, below_priority,
                                       &fake);
 }
@@ -1266,12 +1562,23 @@ KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnC
     if (func_idx >= funcs.size() || !frame) return KILN_ERR_INVALID_ARGUMENT;
     auto& fs = funcs[func_idx];
 
-    std::shared_ptr<const EntryPlan> plan;
-    std::shared_ptr<FakeRecord> fake;
-    {
+    // The plan stays readable until `guard` (declared first, destroyed last) ends, after AFTER and OBSERVE.
+    ebr::ReadGuard guard;
+    std::shared_ptr<const EntryPlan> pinned_plan;  // only without a reader slot
+    const EntryPlan* plan = nullptr;
+    if (guard.active()) {
+        plan = fs.plan_raw.load(std::memory_order_seq_cst);
+    } else {
         std::lock_guard l(mu);
-        plan = fs.plan;
-        fake = (pinned_fake && *pinned_fake) ? *pinned_fake : fs.fake;
+        pinned_plan = fs.plan;
+        plan = pinned_plan.get();
+    }
+    std::shared_ptr<FakeRecord> fake;
+    if (pinned_fake && *pinned_fake) {
+        fake = *pinned_fake;
+    } else if (fs.has_fake.load(std::memory_order_acquire)) {
+        std::lock_guard l(mu);
+        fake = fs.fake;
     }
 
     auto matches_priority = [filter_priority, below_priority](const std::shared_ptr<SubRecord>& sub) noexcept {
@@ -1303,7 +1610,7 @@ KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnC
             sub->faulted.store(true, std::memory_order_release);
             sub->active.store(false, std::memory_order_release);
             fs.fault_count.fetch_add(1, std::memory_order_relaxed);
-            remove_faulted_sub(func_idx, sub->handle);
+            disable_faulted(func_idx, sub->owner, sub->handle, "before");
             continue;
         }
         if (cancel_allowed) {
@@ -1314,7 +1621,7 @@ KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnC
     }
 
     bool after_ran = false;
-    auto run_after = [&]() {
+    auto run_after = [&](bool unwinding) {
         if (after_ran) return;
         after_ran = true;
         // 3. AFTER: priority ASC, seq DESC (LIFO nesting).
@@ -1341,7 +1648,7 @@ KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnC
                 sub->active.store(false, std::memory_order_release);
                 fs.fault_count.fetch_add(1, std::memory_order_relaxed);
                 try {
-                    remove_faulted_sub(func_idx, sub->handle);
+                    disable_faulted(func_idx, sub->owner, sub->handle, unwinding ? "after, while unwinding" : "after");
                 } catch (...) {
                 }
             }
@@ -1355,7 +1662,7 @@ KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnC
         ~AfterGuard() noexcept {
             if (!ran) {
                 try {
-                    fn();
+                    fn(true);
                 } catch (...) {
                 }
             }
@@ -1371,10 +1678,10 @@ KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnC
     {
         AfterGuard after_guard(run_after, after_ran);
         if ((call.flags & KILN_GF_CALL_CANCELLED) == 0) {
-            std::shared_ptr<SubRecord> winner;
+            SubRecord* winner = nullptr;  // kept alive by the plan
             for (auto it = plan->overrides.rbegin(); it != plan->overrides.rend(); ++it) {
                 if (matches_priority(*it) && (*it)->active.load(std::memory_order_acquire)) {
-                    winner = *it;
+                    winner = it->get();
                     break;
                 }
             }
@@ -1401,7 +1708,7 @@ KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnC
                     winner->faulted.store(true, std::memory_order_release);
                     winner->active.store(false, std::memory_order_release);
                     fs.fault_count.fetch_add(1, std::memory_order_relaxed);
-                    remove_faulted_sub(func_idx, winner->handle);
+                    disable_faulted(func_idx, winner->owner, winner->handle, "override");
                     if (orig_ctx.called) {
                         frame->rax = orig_ctx.saved_rax;
                         std::memcpy(frame->xmm0r, orig_ctx.saved_xmm0r, sizeof(frame->xmm0r));
@@ -1417,7 +1724,7 @@ KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnC
                 orig_rc = run_original(func_idx, fake, frame, orig_mode, direct_target, fs.desc.stack_args);
             }
         }
-        run_after();
+        run_after(false);
     }
 
     // 4. OBSERVE: priority DESC, seq ASC on a read-only snapshot copy of *frame.
@@ -1453,7 +1760,7 @@ KilnResult GameFunctionsCore::Impl::dispatch_entry_impl(uint32_t func_idx, KilnC
                 sub->faulted.store(true, std::memory_order_release);
                 sub->active.store(false, std::memory_order_release);
                 fs.fault_count.fetch_add(1, std::memory_order_relaxed);
-                remove_faulted_sub(func_idx, sub->handle);
+                disable_faulted(func_idx, sub->owner, sub->handle, "observe");
             }
         }
     }
@@ -1467,10 +1774,15 @@ void GameFunctionsCore::dispatch_tap(uint32_t func_idx, uint32_t tap_idx, KilnRe
     if (tap_idx >= fs.taps.size()) return;
     auto& tap = fs.taps[tap_idx];
 
-    std::shared_ptr<const TapPlan> plan;
-    {
+    ebr::ReadGuard guard;  // declared first: the plan stays readable until the last subscriber returned
+    std::shared_ptr<const TapPlan> pinned_plan;  // only without a reader slot
+    const TapPlan* plan = nullptr;
+    if (guard.active()) {
+        plan = tap.plan_raw.load(std::memory_order_seq_cst);
+    } else {
         std::lock_guard l(impl_->mu);
-        plan = tap.plan;
+        pinned_plan = tap.plan;
+        plan = pinned_plan.get();
     }
 
     for (const auto& sub : plan->subs) {
@@ -1481,7 +1793,7 @@ void GameFunctionsCore::dispatch_tap(uint32_t func_idx, uint32_t tap_idx, KilnRe
                 sub->faulted.store(true, std::memory_order_release);
                 sub->active.store(false, std::memory_order_release);
                 tap.fault_count.fetch_add(1, std::memory_order_relaxed);
-                impl_->remove_faulted_tap_sub(func_idx, tap_idx, sub->handle);
+                impl_->disable_faulted(func_idx, sub->owner, sub->handle, Impl::tap_where(tap, sub->mode));
             }
         } else {
             KilnRegisters work = *regs;
@@ -1489,7 +1801,7 @@ void GameFunctionsCore::dispatch_tap(uint32_t func_idx, uint32_t tap_idx, KilnRe
                 sub->faulted.store(true, std::memory_order_release);
                 sub->active.store(false, std::memory_order_release);
                 tap.fault_count.fetch_add(1, std::memory_order_relaxed);
-                impl_->remove_faulted_tap_sub(func_idx, tap_idx, sub->handle);
+                impl_->disable_faulted(func_idx, sub->owner, sub->handle, Impl::tap_where(tap, sub->mode));
             } else {
                 apply_reg_write_mask(regs, work, tap.desc.write_mask);
             }
@@ -1516,6 +1828,7 @@ KilnResult GameFunctionsCore::set_fake(uint32_t stable_id, KilnGameFuncFakeFn fn
             old_fake = std::move(fs.fake);
         }
         fs.fake = std::make_shared<FakeRecord>(FakeRecord{h, fn, user});
+        fs.has_fake.store(true, std::memory_order_release);
         impl_->fake_handles.emplace(h, func_idx);
     }
     old_fake.reset();
@@ -1531,7 +1844,10 @@ KilnResult GameFunctionsCore::clear_fake(KilnHandle h) {
         const auto it = impl_->fake_handles.find(h);
         if (it == impl_->fake_handles.end()) return KILN_ERR_NOT_FOUND;
         auto& fs = impl_->funcs[it->second];
-        if (fs.fake && fs.fake->handle == h) old_fake = std::move(fs.fake);
+        if (fs.fake && fs.fake->handle == h) {
+            old_fake = std::move(fs.fake);
+            fs.has_fake.store(false, std::memory_order_release);
+        }
         impl_->fake_handles.erase(it);
     }
     old_fake.reset();
@@ -1646,7 +1962,7 @@ std::string GameFunctionsCore::report_json_string() {
             if (fn.address != 0) ++cnt_resolved;
             if (fn.hooked) ++cnt_hooked;
 
-            const uint64_t fcalls = fn.call_count.load(std::memory_order_relaxed);
+            const uint64_t fcalls = impl_->calls_of(static_cast<uint32_t>(i));
             const uint64_t ffaults = fn.fault_count.load(std::memory_order_relaxed);
             cnt_calls += fcalls;
             cnt_faults += ffaults;

@@ -25,6 +25,17 @@ namespace kiln::gate {
 // Copies only the register fields enabled in `mask` (KILN_GF_REG_*) from `src` into `dst`.
 void apply_reg_write_mask(KilnRegisters* dst, const KilnRegisters& src, uint64_t mask) noexcept;
 
+// A subscriber's callback faulted (SEH fault or C++ exception): what GameFunctionsCore switched off for it.
+struct GameFunctionFault {
+    std::string_view func_id;     // "combat.applyHit"
+    std::string_view where;       // "before" | "override" | "after" | "after, while unwinding" | "observe" | "tap <id> ..."
+    KilnOwner owner = 0;
+    std::string_view owner_name;
+    std::string_view label;
+    KilnHandle handle = 0;
+    uint32_t also_disabled = 0;  // the owner's other subscriptions on this function, switched off with it
+};
+
 struct GameFunctionsEnv {
     uint32_t side = KILN_SIDE_SERVER;  // KILN_SIDE_SERVER | KILN_SIDE_CLIENT
     uintptr_t image_base = 0;
@@ -49,6 +60,9 @@ struct GameFunctionsEnv {
     bool (*guarded_invoke_tap)(void* ctx, KilnGameTapFn fn, KilnRegisters* regs, uintptr_t caller,
                                void* user) = nullptr;
     void (*notify_changed)(void* ctx) = nullptr;
+    // Called once per fault, after the subscriptions were removed, outside every lock, on the faulting thread (so a
+    // host can still read the fault code its guarded_invoke_* recorded).
+    void (*report_fault)(void* ctx, const GameFunctionFault& fault) = nullptr;
     void* ctx = nullptr;
 };
 
