@@ -854,7 +854,12 @@ Value ref_kiln(const std::string& reg, const uint8_t* bytes) {
     if (it == g.kiln_by_guid.end() && reg == "templates")
         for (const char* r : registry::kTemplateRegistries)
             if ((it = g.kiln_by_guid.find(std::string(r) + "|" + guid)) != g.kiln_by_guid.end()) break;
-    return Value::text(it != g.kiln_by_guid.end() ? it->second : "#guid:" + guid);
+    if (it != g.kiln_by_guid.end()) return Value::text(it->second);
+    // spells-registry-builder (32.37): a registry whose entries the id table names by their 32-bit id only (buffs: the BuffType's
+    // id is the FNV-1a of its GUID, as the game keys it), so a reference to one (items.debuff) is read through that id
+    if (reg == "buffs")
+        if (const auto k = g.kiln_of.find(num_key(reg, fnv1a(bytes, 16))); k != g.kiln_of.end()) return Value::text(k->second);
+    return Value::text("#guid:" + guid);
 }
 bool ref_guid(const std::string& reg, const Value& v, uint8_t out[16]) {
     if (v.kind != Value::Text || v.t.empty()) return false;
@@ -863,7 +868,15 @@ bool ref_guid(const std::string& reg, const Value& v, uint8_t out[16]) {
     if ((it == g.in->ids.end() || it->second.empty()) && reg == "templates")
         for (const char* r : registry::kTemplateRegistries)
             if ((it = g.in->ids.find(std::string(r) + "|" + v.t)) != g.in->ids.end() && !it->second.empty()) break;
-    return it != g.in->ids.end() && !it->second.empty() && guid_parse(it->second, out);
+    if (it != g.in->ids.end() && !it->second.empty()) return guid_parse(it->second, out);
+    // a buff named by its 32-bit id only: its GUID is kiln.gamedata's entry's (the BuffType record holds it)
+    if (reg == "buffs")
+        if (const auto n = g.in->nums.find(reg + "|" + v.t); n != g.in->nums.end() && n->second) {
+            Entry e;
+            if (gd_section_entry(gd_section_of(reg), std::string(), n->second, &e) && std::any_of(e.guid, e.guid + 16, [](uint8_t x) { return x != 0; }))
+                return std::memcpy(out, e.guid, 16), true;
+        }
+    return false;
 }
 // The registry's value of a 16-byte reference over the bytes below it: its GUID, the zero GUID for none (an optional ref), the bytes
 // below when it changes nothing; an id the stage does not know is refused, never written as a dangling reference.
@@ -3634,7 +3647,16 @@ void bind_band(const registry::FieldRef& fr, const registry::FieldOutcome& fo, c
         if (!f) return refuse_mapping(fr, rows, std::string("the game's value of this field is missing on this game build") + kMappingUpdate, member0);
         if (f->bytes != 16 || !(f->ref || f->vt == KILN_CV_GUID))
             return refuse_mapping(fr, rows, std::string("the game's value of this field is not a 16-byte reference on this game build") + kMappingUpdate, member0);
-        if (writing && !f->writable) return refuse_mapping(fr, rows, "the game's value of this field is read-only on this game build", member0);
+        if (writing && !f->writable && b->kind != KILN_CONTENT_ITEMS) return refuse_mapping(fr, rows, "the game's value of this field is read-only on this game build", member0);
+        // spells-registry-builder (32.37): an item's reference member (items.placedTemplate) is read-only in kiln.content's flat item
+        // schema; kiln.gamedata's item paths write it (as item rules do)
+        if (writing && !f->writable && b->kind == KILN_CONTENT_ITEMS) {
+            GdValueSlot gs;
+            std::string gw;
+            if (gd_item_config_slot(b->entry, rw.paths[0], &gs, &gw) && gs.f.writable && gs.f.bytes == 16)
+                return bind_ref(b, gs.kind, gs.id, gs.field, gs.addr, gs.f, nullptr);
+            return refuse_mapping(fr, rows, "the game's value of this field is read-only on this game build", member0);
+        }
         return bind_ref(b, b->kind, b->entry.id, index_of(b->kind, f), b->entry.addr + f->offset, *f,
                         fr.registry == "creatures" && fr.field == "favoriteBait" ? &bait_check : nullptr);
     }

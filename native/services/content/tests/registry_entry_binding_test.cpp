@@ -55,6 +55,25 @@ int main() {
         entry_check(body["registryFields"]["maxStack"] == 99, "definition keeps stable effective values for initialization and persistence");
         entry_check(body.value("name", "").find(':') == std::string::npos && body.value("registryId", "") == "a:logs", "internal legal debug name does not replace the public Kiln identity");
     }
+    // spells-registry-builder (32.37): the like item's raw config map and the references it already has are the clone's own bytes,
+    // never first values (newcontent refused the whole clone over the configs map: no registry items add registered)
+    {
+        registry::EntryDefinition dm = d;
+        registry::Value cfgs;
+        cfgs.kind = registry::Value::Struct;
+        cfgs.keys = {"0xc0ffee01"};
+        cfgs.list = {registry::Value::integer(7)};
+        dm.constructor_values["configs"] = cfgs;
+        RegistryLive in2 = in;
+        for (auto& e : in2.base.registries["items"])
+            if (e.id == "game:material_t1_wood_logs") e.fields["placedTemplate"] = registry::Value::text("game:projectile_a");
+        dm.constructor_values["placedTemplate"] = registry::Value::text("game:projectile_a");
+        std::string why2;
+        auto bm = registry_entry_definition({"items", "a:logs"}, dm, in2, &why2);
+        entry_check(bm.is_object() && !bm["registryFields"].contains("configs") && !bm["registryFields"].contains("placedTemplate") &&
+                        bm["registryFields"]["maxStack"] == 99,
+                    ("an added item's inherited configs map and placedTemplate are no first values: " + (bm.is_object() ? bm["registryFields"].dump() : why2)).c_str());
+    }
     d.like.clear();
     entry_check(registry_entry_definition({"items", "a:logs"}, d, in, &why).is_null(), "add without a clone source is honestly refused");
     d.like = d.base = "game:material_t1_wood_logs";
