@@ -1271,6 +1271,35 @@ Combat.OnDamageCalculated((ref DamageCalculation hit) =>
   outside the crit, by design: a critical backstab is `hit x crit + base x backstab`, not `(hit + backstab) x crit`. Change
   that line if a mod wants backstab inside the crit.
 
+### Resistances past 100% (since 0.2.0-dev.32.37)
+
+A type's resistances add up (a status's `resist-fire`, gear, perks): the target's susceptibility to it is 1 minus the sum,
+and the game multiplies the hit by it (`Susceptible` above) with no floor. Lab (server 27235125, a fire blast of 30 on a
+Vukah at half health, statuses with `Modifies = { [Stat.ResistFire] = x }`; the same on a player):
+
+| Fire resist | Vukah | Player |
+|---|---|---|
+| none | 30 damage | 30 |
+| 0.5 | 15 | 15 |
+| 0.9 | 3 | 3 |
+| 1.0 | no hit (0) | no hit |
+| 0.9 + 0.5 (two statuses), before 0.2.0-dev.32.37 | **healed 12** (59 -> 71) | healed 2 (50 -> 52) |
+| 0.9 + 0.5, since 0.2.0-dev.32.37 | 0 | 0 |
+
+Since 0.2.0-dev.32.37, once a status block that adds a resistance is defined, Kiln puts one `OnDamageCalculated`
+handler in, its own (no mod's unload takes it away) and first (the highest priority): a hit that is not a healing hit
+(`IsHealing` false) whose `HealthChange` came out positive changes nothing (`HealthChange = 0`). Healing hits are not
+touched, and mods' handlers run after it, so a mod that wants absorption (fire that heals) still writes it there or heals
+in `EntityHurtEvent`. Resistances from gear or a C# `AttributeValues` write alone, without such a status, are the
+game's as before: a mod that stacks them clamps the same way in its own handler:
+
+```csharp
+Combat.OnDamageCalculated((ref DamageCalculation hit) =>
+{
+    if (!hit.IsHealing && hit.HealthChange > 0) hit.HealthChange = 0;  // past 100% resistance: no heal
+});
+```
+
 ## Releases: projectile count and spread
 
 Since 0.2.0-dev.32.37. `Combat.OnRelease` runs once for every spawn event of a shot that fires (a bow's arrow, a wand's

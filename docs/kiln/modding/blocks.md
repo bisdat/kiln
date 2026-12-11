@@ -125,6 +125,14 @@ A buff or debuff in the game's buff bar. `Seconds`, `Kind`, `Look` (its icon and
 
 `Description` is yours or absent: a status never shows the text of the game status its look comes from.
 
+**Applied again while it runs** (lab, server 27235125, 0.2.0-dev.32.37). With `Refreshes` (the default) the status goes on:
+its timer starts over (30 s status, 24 s left, applied again: 30 s left), and **`OnApply` does not run again**, nor
+`OnExpire`; `OnExpire` runs once, when it finally ends. With `Refreshes = false` (`"refreshes": false`) each application
+ends the one running (its `OnExpire` runs) and starts a new one (its `OnApply` runs): two re-applications ran `OnApply`
+twice more and `OnExpire` twice. So an effect that should happen at every cast (a burst of damage, a heal) goes in the
+spell's own effects or in a status with `"refreshes": false`; one that should happen once while it lasts goes in
+`OnApply` of a refreshing status. A refresh keeps a shield's pool too (`Absorbs`, below).
+
 A debuff also shows on the health bar over a creature that has it, in white like the game's own debuffs for enemies. The bar draws only a status with a colour, and the frost slow and the timer have none. `Tweak` sets another `color`: a number with alpha, blue, green and red from the high byte down, as the game's orange Burning, `0x766b98ff`. A buff keeps its look's colour, so like the game's buffs it doesn't show there.
 
 `While` puts it on a player for as long as they are in a state, and takes it off after: `While = PlayerStateId.Gliding`, in JSON `"while": "Gliding"`. It needs no `Seconds`. Any of the game's states works: [player-states.md](player-states.md). Such a status shows no time in the buff bar, as the game's own untimed buffs do; one with `Seconds` shows what is left.
@@ -186,7 +194,11 @@ attribute group (`AttributeValues.Read(creature, GameAttributes.MeleeDamageMod) 
 raises what it deals where it has the group: the game reads every damage modifier from the **attacker**. `Healing` is
 healing **done**: what the holder heals others and itself for; what a holder receives is `EntityHealEvent.Amount` in C#.
 **Damage taken**: a negative resist is a vulnerability, `"resist-fire": -0.25` is a quarter more fire damage taken
-(`resist-physical` and `resist-magical` for whole families). Fall damage has no attribute: `EntityFallEvent.Damage` in C# is
+(`resist-physical` and `resist-magical` for whole families). Resistances of a type add up across statuses (and gear):
+`0.9` and `0.5` are 1.4. From 1.0 on the target takes nothing of that type; past it the game would turn the hit into a heal
+(lab: a 30 fire blast healed 12 at 1.4), so since 0.2.0-dev.32.37 Kiln clamps it to 0 once a status that adds a
+resistance is defined: past 100% takes all and gives nothing back ([combat.md](../services/combat.md#resistances-past-100-since-020-dev3237)).
+Fall damage has no attribute: `EntityFallEvent.Damage` in C# is
 writable. Jump height, a player's stun and an NPC's attack speed have no primitive yet.
 
 **Shields** (since 0.2.0-dev.32.37). `Absorbs` takes damage from a pool before the holder's health: `Absorbs = new AbsorbBlock

@@ -255,6 +255,11 @@ public sealed class LabAnswersTestMod : Mod
     private async Task Q2Zone(int botId, EntityId bot, WorldPosition at)
     {
         if (Items.Lookup(Staff) is { } staffItem) Info($"staff: {(await Items.GiveEquip(bot, staffItem.Id, 1, EquipmentSlot.RangedWeapon)).Status}");
+        // the cast's place comes from the bot's camera (a bot sends none of its own): looking along +X, level
+        if (World.Position(bot) is { } eye)
+            LabBots.SetCamera(botId, new WorldPosition(eye.X, eye.Y + 1.7, eye.Z), Quaternion.CreateFromYawPitchRoll(MathF.PI / 2, 0, 0));
+        await Steps(10);
+        Info($"impacts so far are the bot's {World.Position(bot)}");
         Info($"Items.PowerAvailable {Items.PowerAvailable}");
         foreach (var name in new[] { "pool", "pool-flat" })
         {

@@ -264,6 +264,13 @@ elsewhere). Continuations of `await Items.Give(...)` come back on the tick threa
 its pending results are dropped (the transaction itself may still run). Item entity ids (`ItemEntity`) of gear are
 reassigned when the save loads: do not keep them across restarts.
 
+**A full bag never loses items silently.** `Give` creates only what fits and says so: what did not fit was never
+created, so nothing is lost without the result saying it. Lab (server 27235125, a lab bot's 64-slot bag, 38 free slots
+filled with staffs): `Give` of 20 logs on the full bag is `NoRoom`, `Done` 0/20, `Ok` false, and the bag holds 0 logs;
+with one slot free, 5,000 logs are `Partial`, `Done` 250/5000 (one stack), `Succeeded` true, `Ok` false, and the bag holds
+exactly 250. So `Requested - Done` is the leftover; give it again elsewhere or use `GiveOrDrop`, which drops it at the
+target's feet (same lab: 20 logs on the full bag were `Dropped` 20 in one pickup, `Ok` true).
+
 ## Give or drop (since 0.2.0-dev.32.37)
 `Items.GiveOrDrop(target, item, count, gear, options)` is a `Give` that cannot run out of room. What does not fit a full
 inventory drops at the target's feet as the game's own loose pickup (`Spawn.Item`: collected like loot, not saved by the

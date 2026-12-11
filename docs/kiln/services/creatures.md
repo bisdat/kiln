@@ -499,7 +499,7 @@ creature.
 | `/creature [status]` | what works here, counts |
 | `/creature near [radius] [x y z]` | creatures near you, nearest first (id, template, level, faction, AI state, distance) |
 | `/creature inspect <entity>` | everything about one creature |
-| `/creature set <entity> <field> <value>` | `level`, `faction`, `scale`, `xp`, `speed`, `damage`, `home`, `loot-labels`, `loot-slots`, `loot-off`, `feature-on`, `feature-off`, `arsenal`, `resist:<kind>` |
+| `/creature set <entity> <field> <value>` | `level`, `faction`, `scale`, `xp`, `speed`, `damage`, `home`, `loot-labels`, `loot-slots`, `loot-off`, `feature-on`, `feature-off`, `arsenal`, `resist:<kind>`; since 0.2.0-dev.32.37 `health <n>`, `max-health <n>` or `x<N>` (`off` releases), `min-health <n>` [`refill`] (`off`), `invulnerable on|off` ([Health from commands](#health-from-commands-since-020-dev3237)) |
 | `/creature ai <entity> <path> [value]` | reads / sets a private AI setting |
 | `/creature reset <entity>` | drops what /creature changed |
 | `/creature spawn <template> [count] [player]` / `<template> [count] <x y z>` | spawns 1 or `count` (1..100) creatures from a variant id, template name, display name, or GUID near you, `<player>` (name, prefix, SteamID64, `#entityId`, or `@s`), or at `x y z`, spreading groups around the anchor (tag `admin`: `Spawn.CleanupTracked("admin")` removes them) |
@@ -511,6 +511,24 @@ creature.
 | `/creature attack <entity> force <index>|allow <i,j,...>|natural|clear` | attack override |
 | `/creature aiswitch <entity> on|off` | the game's AI switch |
 | `/creature target <entity> <target>` | makes another entity its combat target |
+| `/creature dummy <template> [count] [x y z]` | since 0.2.0-dev.32.37: spawns as `/creature spawn`, then a training dummy: AI off, deals no damage (`damage 0`), and never dies (`min-health 1 refill`) |
+
+### Health from commands (since 0.2.0-dev.32.37)
+
+- **`level` and health.** The game turns a level into health only for a creature whose template has the game's enemy
+  scaling (`EnemyScaling`: the enemies): its `enemy_scaling` program re-scales health within its update interval (the
+  Vukah: 119 at level 1, 417 at 10, 1031 at 20). A creature without it (an animal, a prop-like creature) keeps the health
+  it spawned with, whatever its level: there is no game recompute for Kiln to start. The reply says so; set health with
+  `max-health`.
+- **`health <n>`** is `Combat.SetHealth` (clamped to 0..max). **`max-health <n>`** (or **`x<N>`**, N times the creature's
+  own maximum: `x10`) is `Combat.RaiseMaxHealth`: never lower than the creature's own, the current health keeps its share,
+  and Kiln's share follows its level; `max-health off` releases it. Session only (the game does not save health).
+- **`min-health <n>`**: hits land (with their numbers, reactions and aggro) but never take it below `n`: Kiln's
+  `EntityHurtEvent` handler, filtered to that creature, lowers a hit that would (0 at the floor). With `refill` its health
+  goes back to its maximum at the next step once a hit leaves it at half or less, so later hits keep their whole numbers.
+  `min-health off` ends it. Server side, session only; it ends when the creature is gone.
+- **`invulnerable on|off`** is `Combat.SetInvulnerable` (god mode: hits are dropped, no numbers).
+- `/creature reset <entity>` also ends `min-health`, Kiln's `max-health` raise and `invulnerable`.
 
 ## Catalog
 
