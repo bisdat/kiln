@@ -125,7 +125,8 @@ internal interface ISummonWorld
 }
 
 /// <summary>A SummonBlock's rule, which its program names by <see cref="Key"/> (FNV-1a-32 of <see cref="Group"/>).</summary>
-internal sealed record SummonRule(string Group, int Count, int? Max, SummonOverflow OnMax, SummonDespawn DespawnWith, double? Lifetime, string? Mod)
+internal sealed record SummonRule(string Group, int Count, int? Max, SummonOverflow OnMax, SummonDespawn DespawnWith, double? Lifetime, string? Mod,
+    bool NoLoot = false)
 {
     public uint Key => AbilitiesNative.Fnv(Group);
 }
@@ -161,6 +162,10 @@ internal sealed class SummonTable(ISummonWorld world)
     private readonly ISummonWorld _world = world;
 
     internal int Tracked { get { lock (_gate) return _bySummon.Count; } }
+
+    /// <summary>Tick thread, after a program's summon is tracked: what its rule asks of it beyond the table (Kiln.Blocks: a
+    /// NoLoot summon's experience and loot). A throw is the hook's to log; the summon stays tracked.</summary>
+    internal Action<EntityId, SummonRule>? OnTracked { get; set; }
     internal bool HasWork { get { lock (_gate) return _bySummon.Count > 0 || _reserved.Count > 0; } }
 
     // ---- rules (a block's compile) ---------------------------------------------------------------------------------
@@ -225,6 +230,7 @@ internal sealed class SummonTable(ISummonWorld world)
             }
             if (rule == null || q.Summon.IsNone) continue;
             if (!Track(q.Summon, q.Owner, rule.Group, rule.DespawnWith, rule.Lifetime, rule.Mod)) continue;
+            OnTracked?.Invoke(q.Summon, rule);
             if (rule is { Max: { } max, OnMax: SummonOverflow.ReplaceOldest }) (trim ??= new()).Add((q.Owner, rule.Group, max));
         }
         if (trim != null)

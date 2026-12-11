@@ -210,6 +210,10 @@ public sealed record SummonBlock : PlacedDelivery
     /// <summary>With <see cref="Max"/>: what a cast does when the caster has that many already. <see cref="SummonOverflow.ReplaceOldest"/>
     /// (the default): the oldest go; <see cref="SummonOverflow.Refuse"/>: this cast summons none (and places no VFX). Since 0.2.0-dev.32.37.</summary>
     public SummonOverflow OnMax { get; init; } = SummonOverflow.ReplaceOldest;
+    /// <summary>A kill of them gives no experience and their bodies no loot (Kiln sets the creature's XP factor to 0 and turns its
+    /// random loot off as they are summoned), so a caster cannot farm their own summons. Null (the default): true for a summon on
+    /// <see cref="Faction.PlayerAlly"/>'s side, false otherwise (an enemy's summons drop as the game's). Since 0.2.0-dev.32.37.</summary>
+    public bool? NoLoot { get; init; }
     /// <summary>Whose side they are on: a faction of the game's. <see cref="Kiln.Faction.PlayerAlly"/> fights on the players' side, whatever the template
     /// (an allied summon of a Vukah). Null: the caster's faction, as the summon is the caster's child. Since 0.2.0-dev.32.37.</summary>
     public Faction? Side { get; init; }

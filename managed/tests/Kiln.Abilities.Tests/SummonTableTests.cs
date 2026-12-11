@@ -239,6 +239,19 @@ public sealed class SummonTableTests
     }
 
     [Fact]
+    public void A_tracked_program_summon_goes_to_the_rule_s_hook_once()
+    {
+        var seen = new List<(EntityId, string)>();
+        _t.OnTracked = (e, r) => seen.Add((e, r.Group));
+        var rule = _t.AddRule(new SummonRule("mod:allies", 1, null, SummonOverflow.ReplaceOldest, SummonDespawn.Never, null, "mod", NoLoot: true));
+        Cast(rule, 7, 5000);
+        _t.Queue(EntityId.None, _caster, rule, 8);  // a failed spawn: no hook
+        _t.Tick();
+        Assert.Equal([(new EntityId(5000), "mod:allies")], seen);
+        Assert.True(_t.RuleOf(rule)!.NoLoot);
+    }
+
+    [Fact]
     public void The_native_is_Kiln_s_own_and_typed()
     {
         Assert.Equal("kiln.Summon", SummonRuntime.NativeName);

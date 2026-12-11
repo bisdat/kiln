@@ -206,6 +206,8 @@ Kiln.SummonBlock.DespawnWith.get -> Kiln.SummonDespawn
 Kiln.SummonBlock.DespawnWith.init -> void
 Kiln.SummonBlock.Max.get -> int?
 Kiln.SummonBlock.Max.init -> void
+Kiln.SummonBlock.NoLoot.get -> bool?
+Kiln.SummonBlock.NoLoot.init -> void
 Kiln.SummonBlock.OnMax.get -> Kiln.SummonOverflow
 Kiln.SummonBlock.OnMax.init -> void
 Kiln.SummonBlock.Side.get -> Kiln.Faction?

@@ -652,15 +652,17 @@ internal sealed partial class EffectEmitter
     /// <summary>kiln.Summon's hash (FNV-1a-32 of the name).</summary>
     internal static readonly uint SummonNative = RunNatives.Fnv(SummonRuntime.NativeName);
 
-    /// <summary>The block's summon rule, registered with Kiln.Abilities, or null when its summons are neither linked to the caster nor
-    /// capped (despawnWith: never, no max): then the program is what it was before 0.2.0-dev.32.37.</summary>
+    /// <summary>The block's summon rule, registered with Kiln.Abilities, or null when its summons are neither linked to the caster,
+    /// capped nor kept from loot (despawnWith: never, no max, noLoot false): then the program is what it was before 0.2.0-dev.32.37.</summary>
     private SummonRule? SummonRuleOf(SummonBlock s, string path)
     {
-        if (s.DespawnWith == SummonDespawn.Never && s.Max == null) return null;
+        var noLoot = s.NoLoot ?? s.Side == Faction.PlayerAlly;
+        if (s.DespawnWith == SummonDespawn.Never && s.Max == null && !noLoot) return null;
         var name = _ctx.Block[(_ctx.Block.LastIndexOf(' ') + 1)..];
         var group = path == "delivery" ? $"{_ctx.Mod.Id}:{name}" : $"{_ctx.Mod.Id}:{name}/{path}";
-        var rule = new SummonRule(group, s.Count, s.Max, s.OnMax, s.DespawnWith, s.Seconds, _ctx.Mod.Id);
+        var rule = new SummonRule(group, s.Count, s.Max, s.OnMax, s.DespawnWith, s.Seconds, _ctx.Mod.Id, noLoot);
         SummonRuntime.Rule(rule);
+        if (noLoot) SummonRuntime.Table.OnTracked = SummonLoot.Apply;
         return rule;
     }
 

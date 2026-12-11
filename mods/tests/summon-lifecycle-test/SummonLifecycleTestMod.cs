@@ -103,6 +103,11 @@ public sealed class SummonLifecycleTestMod : Mod
         Check(await Cast(bot, "ally"), "ally cast");
         var ally = Summons.Of(bot, Group("ally")).LastOrDefault();
         Check(!ally.IsNone && World.Exists(ally), $"an allied Vukah summon: {ally} ({Spawn.Inspect(ally)?.TemplateName})");
+        if (!ally.IsNone)
+        {
+            var c = Creatures.Of(ally);
+            Check(c.XpFactor == 0 && c.Loot.Disabled, $"an allied summon (noLoot by default) has XP factor 0 and its loot off: {c.XpFactor}, {c.Loot.Disabled}");
+        }
         var byFoe = ally.IsNone ? (-1, "", double.NaN) : await Death(bot, ally, foe, "allied summon killed by an enemy Vukah");
         Check(await Cast(bot, "ally"), "ally cast 2");
         var ally2 = Summons.Of(bot, Group("ally")).LastOrDefault(e => World.Exists(e));
@@ -112,6 +117,8 @@ public sealed class SummonLifecycleTestMod : Mod
         var control = await Death(bot, plain, bot, "control: a plain spawned Vukah killed by the bot");
         Log.Info($"{Me}: RESULT ally-by-enemy new={byFoe.Item1} xp={byFoe.Item3}; ally-by-caster new={byBot.Item1} xp={byBot.Item3}; " +
                  $"control new={control.New} xp={control.Xp}");
+        Check(byFoe.Item3 == 0 && byBot.Item3 == 0 && control.Xp > 0,
+            $"no experience from an allied summon's death, by an enemy ({byFoe.Item3}) or by its caster ({byBot.Item3}); a plain Vukah gives {control.Xp}");
         Spawn.Destroy(foe);
     }
 
@@ -176,7 +183,8 @@ public sealed class SummonLifecycleTestMod : Mod
             Check(await Cast(bot, "imp-free"), "imp-free cast");
             var linked = Summons.Of(bot);
             var free = Summons.Of(bot, Group("imp-free"));
-            Check(linked.Count == 5 && free.Count == 1, $"the bot has 5 tracked summons, one of them never linked: {string.Join(",", linked)} (free {string.Join(",", free)})");
+            var groups = new[] { "imp-max", "imp-refuse", "imp", "imp-free" }.Select(g => Summons.Count(bot, Group(g))).ToArray();
+            Check(groups.SequenceEqual([2, 1, 1, 1]) && free.Count == 1, $"tracked per block (imp-max, imp-refuse, imp, imp-free): {string.Join(",", groups)}; all {string.Join(",", linked)}");
             Check(linked.Count > 0 && Summons.OwnerOf(linked[0]) == bot, "OwnerOf names the bot");
 
             // ---- the bot logs out (the game's own logout, sent by drive.py)

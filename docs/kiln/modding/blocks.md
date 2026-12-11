@@ -319,6 +319,12 @@ Since 0.2.0-dev.32.37 Kiln keeps a summon's link to its caster and counts it (th
   (`SummonOverflow`): `replaceOldest` (the default) takes the oldest away to make room; `refuse` summons none at that
   cast (no spawn, no VFX: the rest of the ability runs). A cast of `Count` 3 counts 3. Each block (each summon in it)
   counts on its own, as the group `"<mod>:<block>"` (`Summons.Count(caster, "my-mod:raise-dead")`).
+- **`NoLoot`** (`"noLoot"`, since 0.2.0-dev.32.37): a kill of them gives no experience and their bodies no loot (Kiln sets
+  each summon's creature XP factor to 0 and turns its random loot off as it is summoned). The default is `true` for a
+  summon on `Side = Faction.PlayerAlly`, `false` otherwise; say it either way. Measured in the lab (server 27235125,
+  `mods/tests/summon-lifecycle-test`) before it: an allied `Enemy_Vukah_Melee` summon killed by an enemy gave its caster no
+  experience; killed by its own caster it gave the full +100 a plain Vukah gives, and its body kept the Vukah's loot table:
+  a farm. No drop entities appeared near either body (a plain Vukah's either): its loot is on the body.
 - **`Seconds`** is the summons' lifetime. A tracked summon's (`despawnWith: caster`, or a `max`) is Kiln's, checked about
   every 0.2 s; the delivery ends at once. With `despawnWith: never` and no `max` the delivery waits and takes them, as before.
 

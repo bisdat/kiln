@@ -387,6 +387,21 @@ public sealed class DeliveryChannelZoneTests
     }
 
     [Fact]
+    public void An_allied_summon_gives_no_experience_or_loot_by_default_and_is_tracked_for_it()
+    {
+        var (listing, _) = Summoned(new SummonBlock { Template = Imp, Side = Faction.PlayerAlly, DespawnWith = SummonDespawn.Never }, "ability allies");
+        Assert.Contains("kiln.Summon(summonOpTrack, caster, summoned0, summonRule1)", listing);  // tracked though never linked: for its loot
+        Assert.True(SummonRuntime.Table.RuleOf(RunNatives.Fnv("summon-test:allies"))!.NoLoot);
+        Assert.Equal((Action<EntityId, SummonRule>)SummonLoot.Apply, SummonRuntime.Table.OnTracked);  // Kiln.Blocks' hook: XP 0, loot off
+        // an enemy's summon keeps the game's loot; an author can turn it on or off either way
+        var (plain, _) = Summoned(new SummonBlock { Template = Imp, DespawnWith = SummonDespawn.Never }, "ability foes");
+        Assert.DoesNotContain("kiln.Summon", plain);
+        Summoned(new SummonBlock { Template = Imp, Side = Faction.PlayerAlly, NoLoot = false }, "ability farmable");
+        Assert.False(SummonRuntime.Table.RuleOf(RunNatives.Fnv("summon-test:farmable"))!.NoLoot);
+        Assert.True(System.Text.Json.JsonSerializer.Deserialize<SummonBlock>("""{ "template": "x", "noLoot": true }""", BlockJson.SharedOptions)!.NoLoot);
+    }
+
+    [Fact]
     public void A_summon_s_lifecycle_options_read_from_json_and_a_cap_below_count_is_an_error()
     {
         var s = System.Text.Json.JsonSerializer.Deserialize<SummonBlock>(
