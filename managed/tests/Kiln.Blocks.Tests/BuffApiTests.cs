@@ -739,6 +739,8 @@ public sealed class BuffApiTests
         g.Give(P1, Hemotoxin, BuffSlots.Debuff, g.Now + 9000 * Sec);
         w.Step();
         Assert.Empty(g.Removed);
+        a.Retire();  // no test leaves a live mod behind (ModContext.TrackLive is process-wide)
+        Assert.Equal(BuffImmunityEnd.Disposed, ia.EndedBy);
     }
 
     [Fact]
