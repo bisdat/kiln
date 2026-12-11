@@ -391,3 +391,48 @@ enum: Carrier, Exact
 - `Reaction { get; init; } -> HitReaction` — How a hit creature staggers.
 - `Targets { get; init; } -> ExplosionTargets` — Whom it hits.
 - `Terrain { get; init; } -> TerrainBlast?` — A crater at the centre, or null for none (the default).
+
+## ExplosionTargets `upcoming` — Whom an explosion hits.
+enum: NotFriends, Everyone
+
+## GemAttribution `0.2.51` — Provenance tying a damage hit, buff, or entity back to the player and socketed gem that caused it.
+- `DisplayName { get; } -> string` — Readable display name of the gem (never null).
+- `Gem { get; } -> EquippedGem` — The socketed gem and slot metadata.
+- `Info { get; } -> GemInfo?` — Static catalog details of the gem, or null when the gem item is unknown locally.
+- `Kind { get; } -> GemDamageKind` — How the gem caused the damage (direct impact, lingering buff, spawned hazard, summoned creature, or mod trigger).
+- `OriginEntity { get; } -> EntityId` — The gem impact, buff entity, spawned hazard, or summoned creature directly behind the hit (`EntityId.None` when...
+- `Player { get; } -> EntityId` — The player wearing the gem that caused the effect.
+
+## GemConfigValue `0.2.5` — One config of a gem's impact program.
+- `GemConfigValue(uint Id, string? Alias, string Kind, double Value, double? ScaleFactor)`
+- `Alias { get; init; } -> string?` — The config's alias in the shared vocabulary (`ImpactConfigIds`); null when it has none.
+- `Id { get; init; } -> uint` — The config's id.
+- `Kind { get; init; } -> string` — The config type, for example `ScaledSint32` or `BuffType`.
+- `ScaleFactor { get; init; } -> double?` — The level scaling of a scaled config; null for an unscaled one.
+- `Text { get; init; } -> string?` — The value as kiln.gamedata writes it when it is not a number: a GUID (a buff, a template), an enum name (`Big`)...
+- `Value { get; init; } -> double` — The base value; 0 when the value is not a number (see `GemConfigValue.Text`).
+
+## GemCost `0.2.5` — An amount of one item: what a forge action costs, or what Recycle gives.
+- `GemCost()`
+- `GemCost(ItemId Item, int Count)`
+- `Count { get; init; } -> int` — How many; 0 is nothing.
+- `static Free { get; } -> GemCost` — Nothing.
+- `IsFree { get; } -> bool` — True when this is nothing.
+- `Item { get; init; } -> ItemId` — The item.
+
+## GemCraftAction `0.2.5` — A Shroud Forge's gem actions (the game's `WeaponGemActionType`).
+enum: Socket, Unsocket, Upgrade, Recycle
+
+## GemCraftedEvent `0.2.5` — A forge action happened: a player's own (after the game committed it) or one of `Gems`' calls, `Gems.ReturnSocketedGems` included (Unsocket, no forge).
+- `Action { get; } -> GemCraftAction` — The action.
+- `ByCode { get; } -> bool` — True for a call of `Gems`, false for a player's own forge action.
+- `Carrier { get; } -> ItemInstanceRef` — The item with the socket; none for a loose gem.
+- `Forge { get; } -> EntityId` — The forge; none for `Gems.ReturnSocketedGems`' forgeless return.
+- `Gem { get; } -> ItemInstanceRef` — The gem.
+- `Involves(EntityId entity) -> bool` — Whether the event is about `entity`: the player, the forge, the carrier or the gem.
+- `LevelAfter { get; } -> int` — The gem's level after (Recycle: 0).
+- `LevelBefore { get; } -> int` — The gem's level before.
+- `Paid { get; } -> GemCost` — What the player paid.
+- `Player { get; } -> EntityId` — The player.
+- `Received { get; } -> GemCost` — What the player got (Recycle).
+- `Result { get; } -> GemCraftResult` — What happened.

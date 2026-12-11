@@ -326,6 +326,12 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_combat.h `KilnCombatApi.environment_status` @216 `0.2.47`
 - kiln_combat.h `KilnCombatApi.drop_claim` @224 `upcoming` — since 0.2.0-dev.32.37 (kiln#244; appended: check header.size >= offsetof(KilnCombatApi, drop_claim) +...
 
+## services/kiln_combat_cast.h — service `kiln.combat.cast`
+### KilnCombatCastApi — 32 bytes
+- kiln_combat_cast.h `KilnCombatCastApi.set_phase_dispatcher` @8 `upcoming` — The one phase dispatcher (fn NULL: none) and the weapon types it gets (KILN_CAST_WEAPON_*).
+- kiln_combat_cast.h `KilnCombatCastApi.set_release_dispatcher` @16 `upcoming` — The one SpawnImpact release dispatcher (fn NULL: none).
+- kiln_combat_cast.h `KilnCombatCastApi.status` @24 `upcoming` — What the service is doing now.
+
 ## services/kiln_combat_damage.h — service `kiln.combat.damage`
 ### KilnCombatDamageApi — 32 bytes
 - kiln_combat_damage.h `KilnCombatDamageApi.set_dispatcher` @8 `0.2.37` — Sets the one dispatcher (fn NULL: none; hits are untouched from the next step on).

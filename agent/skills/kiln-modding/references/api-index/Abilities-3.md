@@ -1,81 +1,5 @@
 # Abilities (Kiln.Abilities): part 3 of 3
 
-## ImpactInstanceInfo `upcoming` — A snapshot of one live impact instance of the server world (`Impacts.Live`, `Impacts.Get`, the impact events).
-- `Age { get; } -> TimeSpan?` — How long it has existed; null when Kiln did not note its creation (made before Kiln watched the pool).
-- `DisplayName { get; } -> string` — The name players would see for what made it, never null or empty: its template's name (`TemplateInfo.DisplayName`)...
-- `DisplayNameSource { get; } -> DisplayNameSource` — Where `ImpactInstanceInfo.DisplayName` comes from.
-- `Fate { get; } -> ImpactFate` — What the game can still do with it.
-- `Flags { get; } -> uint` — The instance's flags: Initialized 1, Executed 2, Halt 8, Error 0x10, Destroy 0x40, ShutdownScheduled 0x80.
-- `HasTemplate { get; } -> bool` — True when `ImpactInstanceInfo.Template` is known.
-- `ImpactId { get; } -> uint` — The game's id of the instance (its generation in the top byte: a reused slot gets a new id).
-- `Instance { get; } -> ImpactInstance` — The live handle of this instance (variables, `ImpactInstance.Release`).
-- `IsOrphaned { get; } -> bool` — True when the game will never end it by itself.
-- `OrphanedFor { get; } -> TimeSpan?` — How long it has been orphaned, as far as a track saw it; null when no track noted it.
-- `Parent { get; } -> EntityId` — Its ImpactHierarchy parent; none when it has none or Kiln did not see it.
-- `Program { get; } -> Guid` — Its program's GUID (`Guid.Empty` when this world's registry no longer has the program).
-- `ProgramId { get; } -> uint` — Its program's id (FNV-1a of the program GUID's bytes).
-- `Reason { get; } -> ImpactOrphanReason` — Why it is orphaned (`ImpactOrphanReason.None` unless `ImpactInstanceInfo.Fate` is `ImpactFate.Orphaned`).
-- `Release() -> ImpactReleaseResult` — Ends it through the game's end path when it is an orphan whose entity is gone (`Impacts.Release`).
-- `Root { get; } -> EntityId` — Its impact entity's ImpactHierarchy root: the attacker, caster or owner (the source); none when it has none or Kiln...
-- `Self { get; } -> EntityId` — Its impact entity (the entity it runs on).
-- `Target { get; } -> EntityId` — Its impact entity's target (keen::ecs::TargetEntity); none when it has none or Kiln did not see it.
-- `Template { get; } -> Guid` — Its impact entity's template (the hit, projectile, zone or buff template), read while that entity lived...
-- `TemplateName { get; } -> string` — The template's engine name ("Base_Melee_Hit"), or "" when the template is not known.
-- `Tracked { get; } -> bool` — True when a track (any mod's) covers it.
-
-## ImpactNativeAccess `0.2.4` — Generated code of `ImpactNativeAttribute` methods: typed views of a call's arguments, and the registration hand-over.
-- `static Connected(ref NativeCall call, int i) -> bool` — Argument `i` is a variable (not 0, not a raw value).
-- `static Context(ref NativeCall call) -> NativeContext` — The call as the method's `NativeContext`.
-- `static Provide(Action register) -> void` — The generated module initializer of a mod's [ImpactNative] methods: `register` runs at the next tick for the mod...
-- `static RawValue(ref NativeCall call, int i) -> uint` — A `[Raw] uint` argument: the variable's value, or the raw value the program pushed.
-- `static Ref<T>(ref NativeCall call, int i, uint type) -> T` — A live view of argument `i`'s variable as `T`.
-- `static SetTime(ref NativeCall call, int i, TimeSpan value) -> void` — Writes a `TimeSpan` into a Time variable (ns = ticks * 100, saturated).
-- `static Time(ref NativeCall call, int i) -> TimeSpan` — A Time variable (int64 nanoseconds) as a `TimeSpan` (ticks = ns / 100).
-
-## ImpactNativeAttribute `0.2.4` — Makes a static method of a mod a synchronous Impact native "\<modid>.`ImpactNativeAttribute.Name`" (since 0.2.0-dev.29).
-- `ImpactNativeAttribute(string name)`
-- `Name { get; } -> string` — The native's name without the mod id.
-
-## ImpactNativeEntryAttribute `0.2.4` — Generated code: the impact/natives.json entry of one [ImpactNative] method ("args" as JSON), which the SDK's KilnImpactNatives build task writes into the output's...
-- `ImpactNativeEntryAttribute(string name, string args)`
-- `Args { get; } -> string` — The entry's "args" array as JSON text.
-- `Name { get; } -> string` — The native's name without the mod id.
-
-## ImpactNativeEvent — A vanilla native ran inside a program (observe only; posted in the next Pre).
-- `ArgBytes(int i) -> ReadOnlySpan<byte>` — The bytes of argument i's variable when it was larger than 4 bytes (else empty).
-- `ArgCount { get; } -> int` — The number of arguments of the call.
-- `ArgEntity(int i) -> EntityId` — Argument `i` as an entity; none when it is not connected.
-- `ArgFloat(int i) -> float` — `ImpactNativeEvent.ArgU32` read as a float.
-- `ArgU32(int i) -> uint` — The first 4 bytes of argument i's variable after the call (or the raw value).
-- `Error { get; } -> byte` — The native's error byte: 0 = ok, 1 to 3 = the call suspended.
-- `Impact { get; } -> ImpactRef` — The instance whose program called the native.
-- `IsConnected(int i) -> bool` — True when argument `i` is a variable handle (0xFFFF0000|index), not 0 or a raw value.
-- `Native { get; } -> uint` — The native's hash: FNV-1a-32 of its name.
-- `NativeName { get; } -> string` — The native's name; its hash as `0x<hash>` when it is unknown.
-- `RawArg(int i) -> uint` — The raw argument (a handle 0xFFFF0000|index, 0 = not connected, or a raw value).
-- `Result { get; } -> byte` — The value the native pushed (applyDamage: 1 = the hit was not blocked).
-- `Site { get; } -> uint` — The call-site id of the call in the program.
-- `Step { get; } -> ulong` — The step the call ran in.
-
-## ImpactNativeInfo — A native in the game's registry.
-- `ImpactNativeInfo(uint Hash, string Name, int Argc, ImpactNativeKind Kind)`
-- `Argc { get; init; } -> int` — The number of arguments.
-- `Hash { get; init; } -> uint` — FNV-1a-32 of the native's name: what a program's call names.
-- `Kind { get; init; } -> ImpactNativeKind` — Who registered it.
-- `Name { get; init; } -> string` — The native's display name.
-
-## ImpactNativeKind — Who registered a native in the game's registry (`ImpactNativeInfo.Kind`).
-enum: Vanilla, Wrapped, Builtin, Managed, Sync `0.2.4`
-
-## ImpactOptions — Options of `Abilities.RunImpact` / `Abilities.RunProgram`.
-- `Components { get; init; } -> IReadOnlyList<SpawnComponent>?` — More spawn components (kiln.spawn's `SpawnOptions.Components`).
-- `Configs { get; init; } -> ImpactConfigs?` — Config values for the instance (see `ImpactConfigs`).
-- `Faction { get; init; } -> byte?` — The impact's faction (FactionType: Player 7, PlayerAlly 11, Vukah 3, ...).
-- `Root { get; init; } -> EntityId` — The caster: the impact's ImpactHierarchy root and parent (kill credit, faction and same-root filters: the caster is...
-- `Tag { get; init; } -> string?` — The tag kiln.spawn stores for the spawned entity (`SpawnOptions.Tag`).
-- `Track { get; init; } -> bool` — Record the entity in kiln.spawn's per-world list (default: no; impacts are short-lived and never saved: they always...
-- `YawDegrees { get; init; } -> float` — The spawned entity's yaw in degrees about the up axis.
-
 ## ImpactOrphanedEvent `upcoming` — A tracked instance was seen orphaned for the first time (`Impacts.Track`): nothing names it any more and the game will never end it.
 - `Instance { get; } -> ImpactInstanceInfo` — The instance when Kiln saw it orphaned.
 - `Reason { get; } -> ImpactOrphanReason` — Why it is orphaned.
@@ -392,6 +316,62 @@ enum: None, VerySmall, Small, Normal, Big, VeryBig, PullSmall, PullNormal
 - `Gem { get; init; } -> ItemId` — The gem item in the socket.
 - `Level { get; init; } -> int` — The gem's level.
 
+## SpellCastEvent `upcoming` — A spell is released (`SpellEvents.OnCast`): one release event of the spell's sequence fires, before anything is spawned.
+- `Aim { get; } -> PlayerAim?` — Where the caster looked at the start of this step (players; null when unknown).
+- `Cancel() -> void` — Launches nothing for this release (`SpellCastEvent.Count` 0; see the remarks).
+- `Caster { get; } -> EntityId` — The actor whose sequence releases the spell: the player, or a creature casting with a spell item.
+- `Count { get; set; } -> int` — How many it spawns (0: nothing).
+- `EventIndex { get; } -> int` — This release among the sequence part's releases of its kind (0-based: the registry's `SpawnEntityEvent#k` /...
+- `GameCount { get; } -> int` — How many the game rolled (1 for every spell in the game).
+- `IsCanceled { get; } -> bool` — Nothing is launched (the count is 0).
+- `IsNpc { get; } -> bool` — True when the caster is not a player.
+- `Kind { get; } -> SpellReleaseKind` — What the release spawns.
+- `Program { get; } -> Guid` — The impact program a `SpellReleaseKind.Impact` release starts (empty for the other kinds).
+- `SequenceId { get; } -> uint` — The playing sequence: FNV-1a-32 of its ActorSequenceResource GUID (`Abilities.IdOf`).
+- `SpawnMode { get; } -> string` — Where an `SpellReleaseKind.Impact` release appears, by the game's own name (`Spawner`, `Cursor`, `Crosshair`...
+- `Spell { get; } -> ItemId` — The spell (the sequence's ammunition).
+- `SpellName { get; } -> string` — The spell's name (never null).
+- `Spread { get; set; } -> float` — Degrees of yaw between extra projectiles (`Combat.OnRelease`'s spread); 0 for impacts, which have none.
+- `Staff { get; } -> ItemId` — The staff (the sequence's used item; `ItemId.None` when it has none).
+
+## SpellCastHandler `upcoming` — A handler of `SpellEvents.OnCast`.
+- `Invoke(ref SpellCastEvent cast) -> void`
+
+## SpellCastReadyEvent `upcoming` — A staff spell is charged and about to be released (`SpellEvents.OnCastReady`): its charge time has passed and the staff goes to fire; the spell's sequence then plays...
+- `Abort() -> void` — Ends the cast: back to aiming, nothing released or spent (see the remarks).
+- `Aim { get; } -> PlayerAim?` — Where the caster looked at the start of this step (null when unknown).
+- `Cancel() -> void` — Holds the charge for this step (see the remarks).
+- `Caster { get; } -> EntityId` — The player who casts.
+- `Charged { get; } -> TimeSpan` — How long the spell has been charging (at least `SpellCastReadyEvent.ChargeTime`; longer while handlers hold it).
+- `ChargeTime { get; } -> TimeSpan` — The charge time this cast ran with.
+- `IsAborted { get; } -> bool` — A handler ended the cast.
+- `IsCanceled { get; } -> bool` — A handler held the charge.
+- `IsChanneling { get; } -> bool` — The spell channels.
+- `Spell { get; } -> ItemId` — The spell (the staff's ammunition).
+- `SpellName { get; } -> string` — The spell's name (never null).
+- `Staff { get; } -> ItemId` — The staff.
+- `StaffName { get; } -> string` — The staff's name (never null).
+
+## SpellCastReadyHandler `upcoming` — A handler of `SpellEvents.OnCastReady`.
+- `Invoke(ref SpellCastReadyEvent cast) -> void`
+
+## SpellCastStartEvent `upcoming` — A staff spell begins to charge (`SpellEvents.OnCastStart`): the player holds the button with a spell in the staff and the staff's state machine is about to enter its...
+- `Aim { get; } -> PlayerAim?` — Where the caster looked at the start of this step (their camera, as their client sent it; null when no camera has...
+- `Cancel() -> void` — Refuses the start for this step (see the remarks).
+- `Caster { get; } -> EntityId` — The player who casts.
+- `ChargeTime { get; set; } -> TimeSpan` — How long the charge takes: the larger of the staff's and the spell's charge time, after the player's charge speed...
+- `FireTime { get; set; } -> TimeSpan` — How long the release takes once charged (the fire phase), set like `SpellCastStartEvent.ChargeTime`.
+- `IsCanceled { get; } -> bool` — A handler (this one or one before it) refused the start.
+- `IsChanneling { get; } -> bool` — The spell channels (a beam or a channel spell: it goes on while the button is held).
+- `IsRepeat { get; } -> bool` — True when this start follows a cast that just fired: the button is still held and the staff charges again for the...
+- `Spell { get; } -> ItemId` — The spell: the staff's ammunition (the spell item).
+- `SpellName { get; } -> string` — The spell's name as the player's game shows it (never null).
+- `Staff { get; } -> ItemId` — The staff the spell is cast with.
+- `StaffName { get; } -> string` — The staff's name (never null).
+
+## SpellCastStartHandler `upcoming` — A handler of `SpellEvents.OnCastStart`.
+- `Invoke(ref SpellCastStartEvent cast) -> void`
+
 ## SpellCombatPreview `0.2.34` — What `CombatPreview.PreviewSpell` found: the numbers Kiln has mapped, each with its unit, and the others as gaps with their reason; the inputs it took into account...
 - `SpellCombatPreview(SpellPreviewStatus Status, string? Reason, EntityId Actor, ulong ContextRevision, ItemInstanceRef Staff, string StaffDisplayName, DisplayNameSource StaffDisplayNameSource, int StaffLevel, int StaffPower, ItemId Spell, string SpellDisplayName, DisplayNameSource SpellDisplayNameSource, int SpellLevel, int SpellPower, IReadOnlyList<SpellDamagePart> HitDamage, PreviewValue BaseHitDamage, PreviewValue CritProbability, PreviewValue CritFactor, PreviewValue CritDamage, PreviewValue ExpectedDamagePerCycle, PreviewValue CastInterval, IReadOnlyList<PreviewEffect> Effects)`
 - `Actor { get; init; } -> EntityId` — The caster.
@@ -424,8 +404,63 @@ enum: None, VerySmall, Small, Normal, Big, VeryBig, PullSmall, PullNormal
 - `Damage { get; init; } -> double` — Damage points per hit of that kind.
 - `Kind { get; init; } -> GearDamageKind` — The kind (cut to poison).
 
+## SpellEvents `upcoming` — A staff spell's lifecycle as four cancellable events: `SpellEvents.OnCastStart` (the charge begins), `SpellEvents.OnCastReady` (charged, the release follows)...
+- `static IsSpell(ItemId item) -> bool` — True when `item` is in the game's Spell equipment slot: a staff's spell (or a creature's spell ammunition).
+- `static OnCast(SpellCastHandler handler, int priority = 0) -> IDisposable` — Runs `handler` for each release of a spell, before anything is spawned (see `SpellCastEvent`).
+- `static OnCastReady(SpellCastReadyHandler handler, int priority = 0) -> IDisposable` — Runs `handler` when a staff spell is charged, before it is released (see `SpellCastReadyEvent`).
+- `static OnCastStart(SpellCastStartHandler handler, int priority = 0) -> IDisposable` — Runs `handler` when a staff spell begins to charge (see `SpellCastStartEvent`).
+- `static OnImpact(SpellImpactHandler handler, int priority = 0) -> IDisposable` — Runs `handler` for each impact of a spell's delivery, before the game applies it (see `SpellImpactEvent`).
+- `static Status { get; } -> SpellEventsStatus` — What SpellEvents can do here and what it has done.
+
+## SpellEventsStatus `upcoming` — What `SpellEvents` can do on this build and what it has done (`SpellEvents.Status`).
+- `SpellEventsStatus(bool CastPhases, bool ProjectileReleases, bool ImpactReleases, bool Impacts, string Detail, ulong Phases, ulong Canceled, ulong ImpactReleaseCount, ulong Faults)`
+- `Canceled { get; init; } -> ulong` — Of them refused, held or aborted.
+- `CastPhases { get; init; } -> bool` — Start and ready (`SpellEvents.OnCastStart`, `SpellEvents.OnCastReady`): kiln.combat.cast's state machine link resolved.
+- `Detail { get; init; } -> string` — Why a part is off ("" when everything is on).
+- `Faults { get; init; } -> ulong` — Handler calls that faulted natively (the game's decision stood).
+- `ImpactReleaseCount { get; init; } -> ulong` — SpawnImpact releases seen.
+- `ImpactReleases { get; init; } -> bool` — Releases of SpawnImpact events (kiln.combat.cast).
+- `Impacts { get; init; } -> bool` — Impacts (kiln.abilities' native attachments).
+- `Phases { get; init; } -> ulong` — Start and ready changes the game made while a handler listened.
+- `ProjectileReleases { get; init; } -> bool` — Releases of projectiles and entities (`Combat.OnRelease`).
+
+## SpellImpactEvent `upcoming` — One impact of a spell (`SpellEvents.OnImpact`): a hit, a heal or a buff on a creature, or the delivery touching the world.
+- `Apply() -> SpellImpactOutcome` — Runs the game's effect now (once) and tells what happened; later handlers see it done.
+- `AttackCategoryMask { get; } -> uint` — The hit's attack categories (bit n is the game's AttackCategory n; hits only).
+- `Buff { get; } -> Guid` — The buff's GUID (buffs only).
+- `Cancel() -> void` — Ignores this impact (see the remarks).
+- `Caster { get; } -> EntityId` — Who cast it (the delivery's root: the player or the creature).
+- `Damage { get; } -> DamageSetup` — The hit's damage setup (per-type factors before the caster's and target's attributes; hits only).
+- `Delivery { get; } -> EntityId` — The entity whose program makes the impact: the bolt, the explosion, the beam, the zone.
+- `IsCanceled { get; } -> bool` — A handler ignored this impact.
+- `IsNpc { get; } -> bool` — True when the caster is not a player.
+- `Kind { get; } -> SpellImpactKind` — What the impact is.
+- `Normal { get; } -> Vector3` — The surface normal or hit direction there (zero when the program passes none).
+- `Position { get; } -> WorldPosition` — Where it happened (the hit's or the touch's point; a buff: default).
+- `ProgramId { get; } -> uint` — That program's id (FNV-1a-32 of its GUID).
+- `Spell { get; } -> ItemId` — The spell (`ItemId.None` for a creature's magic hit with no spell item).
+- `SpellName { get; } -> string` — The spell's name (never null: "Magic" for a creature's hit with no spell item).
+- `Staff { get; } -> ItemId` — The staff (`ItemId.None` when none).
+- `Target { get; } -> EntityId` — What was hit or buffed; `EntityId.None` for `SpellImpactKind.Landed`.
+
+## SpellImpactHandler `upcoming` — A handler of `SpellEvents.OnImpact`.
+- `Invoke(ref SpellImpactEvent impact) -> void`
+
+## SpellImpactKind `upcoming` — What a spell impact is (`SpellImpactEvent.Kind`).
+enum: Hit, Heal, Buff, Landed
+
+## SpellImpactOutcome `upcoming` — What happened when a spell impact ran (`SpellImpactEvent.Apply`).
+- `SpellImpactOutcome()`
+- `SpellImpactOutcome(bool Ran, bool Landed, bool Blocked)`
+- `Blocked { get; init; } -> bool` — The target blocked the hit (hits only).
+- `Landed { get; init; } -> bool` — The game's answer: a hit landed, a buff was given (the program then adds its follow-ups).
+- `Ran { get; init; } -> bool` — The game's effect ran (false when a handler cancelled it).
+
 ## SpellPreviewStatus `0.2.34` — How a `CombatPreview.PreviewSpell` ended.
 enum: Ok, StaleContext, StaleStaff, NotOwned, NotAStaff, NotASpell, NotAPlayer
+
+## SpellReleaseKind `upcoming` — How a spell's release spawns what it delivers (`SpellCastEvent.Kind`).
+enum: Projectile, Entity, Impact
 
 ## SpellTargetKind `0.2.34` — The target a preview assumes.
 enum: Neutral
