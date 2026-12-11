@@ -551,13 +551,16 @@ public sealed class AimEffectsTestMod : Mod
         var vukah = await Spawn.Entity("Enemy_Vukah_Melee", spot, 0, new SpawnOptions { Tag = Me, Flags = SpawnFlags.Transient });
         _spawned.Add(vukah);
         await Steps(60);
+        // what one hit took, from the Vukah's health (the damage events of a fresh Vukah came late or not at all in two runs)
         async Task<int> FireHit()
         {
-            lock (_damaged) _damaged.Clear();
             var at = World.Position(vukah)!.Value;
+            var h0 = Abilities.Attributes.Get(vukah, AbilityResource.Health) ?? 0;
             var r = await Explosions.Explode(at with { Y = at.Y + 1 }, new ExplosionSpec { Radius = 1.5f, ExactRadius = true, Owner = bot.Entity, Damage = new DamageSetup { Fire = 20 }, Look = ExplosionLook.None });
-            await Steps(10);
-            lock (_damaged) return _damaged.Where(d => d.Target == vukah).Sum(d => d.Amount);
+            await Steps(20);
+            var h1 = Abilities.Attributes.Get(vukah, AbilityResource.Health) ?? 0;
+            Info($"fire hit: {r}; health {h0} -> {h1}");
+            return (int)(h0 - h1);
         }
         var plain = await FireHit();
         for (var i = 0; i < 3 && plain == 0; i++)
