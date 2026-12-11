@@ -464,7 +464,7 @@ internal static class BlockRuntime
 
     private static readonly Dictionary<uint, (string Mod, string Sound)> Sounds = new();
     private static IDisposable? _signals;
-    private const uint SoundTagBit = 0xB10C0000;
+    private const uint SoundTagBit = SignalTags.Sound;
 
     public static uint SoundTag(string mod, string sound)
     {

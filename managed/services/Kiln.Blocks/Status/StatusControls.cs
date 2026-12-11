@@ -29,8 +29,9 @@ internal static class StatusControls
         public long Order;
     }
 
-    /// <summary>The signal tags of statuses: <c>0xB10E....</c>; the bit <see cref="EndBit"/> says it ended.</summary>
-    internal const uint TagBit = 0xB10E0000, EndBit = 0x8000;   // kiln-game-value: not a game value: Kiln's own kiln.Signal tag space (a status's start and end)
+    /// <summary>The signal tags of statuses: <c>0xB113....</c> (<see cref="SignalTags.Status"/>; 0xB10E until the 32.37 merge, which overlapped the
+    /// charges-taken tags); the bit <see cref="EndBit"/> says it ended.</summary>
+    internal const uint TagBit = SignalTags.Status, EndBit = 0x8000;   // kiln-game-value: not a game value: Kiln's own kiln.Signal tag space (a status's start and end)
 
     /// <summary>Steps between checks that every holder is still in the world.</summary>
     internal const int PruneSteps = 120;

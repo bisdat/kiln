@@ -118,7 +118,7 @@ public sealed record DigBlock
 /// <summary>What the server does when an effect's program signals a teleport or a dig.</summary>
 internal static class EffectActions
 {
-    internal const uint TagBit = 0xB1110000;
+    internal const uint TagBit = SignalTags.EffectAction;
     internal enum Kind : byte { DigBy, TeleportPlace, TeleportWho, Dig, TeleportRespawn, Give }
     internal sealed record Spec(string Mod, Kind Kind, float AimRange, TeleportBlock? Teleport, DigBlock? Dig, string? Item = null, int Count = 0);
 

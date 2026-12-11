@@ -49,7 +49,7 @@ internal sealed partial class EffectEmitter
 internal static class ScreenBlocks
 {
     public const uint OnTarget = 0, AtPlace = 1, WhileOn = 2, WhileOff = 3;
-    private const uint TagBit = 0xB1100000;   // the low 16 bits: the effect's index << 2 | how it plays
+    private const uint TagBit = SignalTags.Screen;   // the low 16 bits: the effect's index << 2 | how it plays
     private const float DefaultRange = 30;
 
     private static readonly object Gate = new();

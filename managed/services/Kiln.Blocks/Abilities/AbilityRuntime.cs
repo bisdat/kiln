@@ -7,8 +7,8 @@ internal static class AbilityRuntime
 {
     private sealed record Cast(string Ability, string? Item, int Took, int More);
 
-    // Kiln's own kiln.Signal tag spaces, 15 bits each: casts, charges taken, cleanses by tag (0xB112: 0xB10C..0xB111 are other signals')
-    private const uint CastBit = 0xB10F0000, TakeBit = 0xB10E8000, CleanseBit = 0xB1120000;  // kiln-game-value: not a game value: Kiln's own signal tags
+    // Kiln's own kiln.Signal tag spaces, 15 bits each: casts, charges taken, cleanses by tag (all spaces: SignalTags)
+    private const uint CastBit = SignalTags.Cast, TakeBit = SignalTags.Take, CleanseBit = SignalTags.Cleanse;  // kiln-game-value: not a game value: Kiln's own signal tags
     private static readonly object Gate = new();
     private static readonly Dictionary<string, AbilityHandle> Handles = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<uint, Cast> Casts = new();
