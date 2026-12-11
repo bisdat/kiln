@@ -295,12 +295,26 @@ public sealed class DeliveryChannelZoneTests
         var copy = low["templates"]!.AsArray().Single(t => ((string?)t!["name"])!.EndsWith(".summon"))!;
         Assert.Equal("Enemy_Vukah_Melee", (string?)copy["base"]);
         Assert.Equal(0.6, (double)copy["fields"]!["ScaleComponent.uniformScale"]!);
+        // a template without a ScaleComponent (the game's player totems) is given one, so the scale has somewhere to go
+        Assert.Contains("ScaleComponent", copy["addComponents"]!.AsArray().Select(c => (string?)c));
         Assert.Equal("11111111-2222-4333-8444-555555555555", (string?)low["templateTweak"]!["ModelResource.model"]);
         var e = Assert.Throws<BlockError>(() => Compiler.Lower(ItemCompileGoldenTests.NewMod(), "imp", new AbilityBlock
         {
             Name = "Imp", Delivery = new SummonBlock { Template = "Enemy_Vukah_Melee", Style = new SummonStyle { Scale = 0 } },
         }));
         Assert.Equal("delivery.style.scale", e.Field);
+    }
+
+    [Fact]
+    public void A_styled_summon_without_a_scale_adds_no_ScaleComponent()
+    {
+        var low = Compiler.Lower(ItemCompileGoldenTests.NewMod(), "imp", BlockJson.Parse<AbilityBlock>("""
+            { "name": "Imp", "delivery": { "type": "summon", "template": "Enemy_Vukah_Melee",
+              "style": { "tweak": { "ModelResource.model": "11111111-2222-4333-8444-555555555555" } } } }
+            """)).Low.Json;
+        var copy = low["templates"]!.AsArray().Single(t => ((string?)t!["name"])!.EndsWith(".summon"))!;
+        Assert.Null(copy["addComponents"]);
+        Assert.Null(copy["fields"]!["ScaleComponent.uniformScale"]);
     }
 
     // ---- a summon's caster and cap (0.2.0-dev.32.37: kiln.Summon, Kiln.Abilities Summons) -------------------------------

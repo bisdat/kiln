@@ -203,7 +203,7 @@ public sealed record SummonBlock : PlacedDelivery
     public double? Seconds { get; init; }
     /// <summary>When Kiln takes them away with their caster: <see cref="SummonDespawn.Caster"/> (the default) when the caster dies or
     /// leaves, when the mod unloads and when the world ends; <see cref="SummonDespawn.Never"/> leaves them in the world, as before
-    /// 0.2.0-dev.32.37. Kiln keeps the link (the <c>Summons</c> API): the game has none from a summon to its caster. Since 0.2.0-dev.32.37.</summary>
+    /// 0.2.0-dev.32.37. Kiln keeps the link (the <c>Summons</c> API): the game's own (DespawnLink) cannot name the caster from a delivery. Since 0.2.0-dev.32.37.</summary>
     public SummonDespawn DespawnWith { get; init; } = SummonDespawn.Caster;
     /// <summary>The most a caster has of this block's summons at once (at least <see cref="Count"/>). Null: no cap. Since 0.2.0-dev.32.37.</summary>
     public int? Max { get; init; }

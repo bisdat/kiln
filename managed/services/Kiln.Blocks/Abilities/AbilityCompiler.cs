@@ -121,9 +121,15 @@ internal static partial class Compiler
         var guid = BlockIds.Derive(mod, "template", $"{key}.summon");
         var game = $"{mod}.{name}.summon";
         var fields = new JsonObject();
-        if (style.Scale is { } size) fields["ScaleComponent.uniformScale"] = size;
         // its parameters (tint, size, named ones) through the game's parameter components, which the copy is given
         var add = new List<string>();
+        if (style.Scale is { } size)
+        {
+            // the game's player totems have no ScaleComponent (its one field is uniformScale): the copy is given one. addComponents keeps a
+            // template's own and adds it where there is none
+            add.Add("ScaleComponent");
+            fields["ScaleComponent.uniformScale"] = size;
+        }
         if (style.Vfx is { } vfx) Merge(fields, VfxData.Component(ctx, VfxData.Lower(ctx, vfx, $"{path}.style.vfx"), game, add));
         low.Clone("templates", guid, game, s.Template.Value, fields, addComponents: add.Count > 0 ? add : null);
         if (style.Tweak.Count > 0) low.Tweak($"{ctx.Block}, {path}.style", "templates", game, style.Tweak);

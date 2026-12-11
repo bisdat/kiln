@@ -4,12 +4,13 @@
 // and when the world ends, and a cap per caster keeps the newest ones (or refuses one more). Docs: docs/kiln/services/abilities.md,
 // "Summons"; docs/kiln/modding/blocks.md, "Summons".
 //
-// Why Kiln keeps the link (docs/re/abilities.md, "A summon's link to its caster"): the game's own link is the DespawnLink component
-// {parentEntityId, despawnOnDeath}, which its despawn_link system follows (a child goes when its parent is 0 or gone, and with
-// despawnOnDeath when the parent has no actor state or tests dead). spawnEntity's addDespawnLink sets it to the program's own entity,
-// with despawnOnDeath forced on: a delivery's entity, which goes when the delivery is done and has no actor state, so its summon would
-// go at once. Nothing a program can call names the caster there, and Kiln cannot add the component after the spawn. The game's own
-// summons (totems, an enemy's adds) carry no link to their summoner at all.
+// Why Kiln keeps the link (docs/re/abilities.md, "A summon's link to its caster", server 27235125): the game's link is the DespawnLink
+// component {parentEntityId, despawnOnDeath}, which its despawn_link system follows (a child goes when its parent is gone, and with
+// despawnOnDeath when the parent has no actor state or tests dead). An actor's SpawnEntityEvent can set it to the actor; in an Impact
+// program, spawnEntity's addDespawnLink sets it to the program's own entity with despawnOnDeath forced on, and a SummonBlock's program
+// is its delivery, which ends at once and has no actor state: its summon would go with it. Nothing a program calls names the caster
+// there. The game's cap (SpawnLimit on the summon's template, LimitedEntitySpawn on its owner) has eight fixed pools (totems, the
+// skeleton spell, ...) with the game's own limits: no per-block max.
 //
 // Threads: the program's calls of kiln.Summon run on the game's job threads inside the step; they only read the table and queue. The
 // tick thread (between steps) adds what was queued, despawns and sweeps. One lock; neither side holds it long.

@@ -593,8 +593,8 @@ internal sealed partial class EffectEmitter
         var spawned = new List<int>();
         var from = origin;
         var ahead = s.Ahead;
-        // Kiln's link to the caster and the cap (since 0.2.0-dev.32.37; Kiln.Abilities Summons): the game has no link from a summon to
-        // its caster (docs/re/abilities.md, "A summon's link to its caster"). kiln.Summon asks a refusing cap first and is handed each summon.
+        // Kiln's link to the caster and the cap (since 0.2.0-dev.32.37; Kiln.Abilities Summons): the game's DespawnLink cannot name the
+        // caster from a delivery (docs/re/abilities.md, "A summon's link to its caster"). kiln.Summon asks a refusing cap first and is handed each summon.
         var rule = SummonRuleOf(s, path);
         int? ruleVar = null;
         ProgramBuilder.Label? refused = null;

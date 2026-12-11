@@ -4,6 +4,7 @@
 // "summon-lifecycle-test: PASS|FAIL|INFO ..." and "summon-lifecycle-test: done":
 //  - a cap of 2 that replaces the oldest keeps 2 after three casts: the first is gone, the newest two are there;
 //  - a cap of 1 that refuses summons once, and the refused cast spawns nothing;
+//  - a styled summon with a scale of one of the game's player totems (no ScaleComponent of their own) loads, spawns and has the scale;
 //  - the bot logs out (drive.py, on "leave now": the game's own logout): every summon linked to it is gone, and the one that never
 //    goes with its caster is still there.
 using System.Diagnostics;
@@ -15,6 +16,8 @@ public sealed class SummonLifecycleTestMod : Mod
 {
     private const string Me = "summon-lifecycle-test";
     private const string Bunny = "Animal_Bunny";
+    // one of the game's player totems: its template has no ScaleComponent (the styled copy is given one)
+    private const string Totem = "Prop_Player_Ally_Totem_Projectile_Fire_1";
     private int _pass, _fail;
 
     public override void OnLoad()
@@ -25,6 +28,10 @@ public sealed class SummonLifecycleTestMod : Mod
             Name = "One, refused after", Delivery = new SummonBlock { Template = Bunny, Max = 1, OnMax = SummonOverflow.Refuse },
         });
         Blocks.Define("imp", new AbilityBlock { Name = "Linked", Delivery = new SummonBlock { Template = Bunny } });
+        Blocks.Define("totem", new AbilityBlock
+        {
+            Name = "Small totem", Delivery = new SummonBlock { Template = Totem, Style = new SummonStyle { Scale = 0.7 } },
+        });
         Blocks.Define("imp-free", new AbilityBlock { Name = "Never linked", Delivery = new SummonBlock { Template = Bunny, DespawnWith = SummonDespawn.Never } });
         _ = Run();
     }
@@ -96,6 +103,18 @@ public sealed class SummonLifecycleTestMod : Mod
             var after = BunniesNear(bot);
             var still = Summons.Of(bot, Group("imp-refuse"));
             Check(still.SequenceEqual(one) && after == before, $"a refused summon does not spawn: tracked {string.Join(",", still)}, bunnies near {before} -> {after}");
+
+            // ---- a scaled copy of a template without a ScaleComponent (orchestrator 12-11: the load failed with "no component ScaleComponent")
+            Check(Blocks.Find("totem", Me) is not null, "the scaled totem block loaded");
+            Check(await Cast(bot, "totem"), "totem cast");
+            var totems = Summons.Of(bot, Group("totem"));
+            var totem = totems.FirstOrDefault();
+            var scaled = !totem.IsNone && World.TryRead<float>(totem, "ScaleComponent", out var scale) ? scale : (float?)null;
+            Info($"totem {totem}: {Spawn.Inspect(totem)?.TemplateName}");
+            Check(totems.Count == 1 && World.Exists(totem) && scaled is { } sc && Math.Abs(sc - 0.7f) < 1e-4,
+                $"the scaled totem copy is in the world with ScaleComponent.uniformScale 0.7: {totem}, {scaled}");
+            foreach (var t in totems) Spawn.Destroy(t);
+            await Steps(15);
 
             // ---- linked to the caster, and not
             Check(await Cast(bot, "imp"), "imp cast");
