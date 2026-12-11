@@ -1,14 +1,5 @@
 # Abilities (Kiln.Abilities): part 3 of 3
 
-## ImpactOptions — Options of `Abilities.RunImpact` / `Abilities.RunProgram`.
-- `Components { get; init; } -> IReadOnlyList<SpawnComponent>?` — More spawn components (kiln.spawn's `SpawnOptions.Components`).
-- `Configs { get; init; } -> ImpactConfigs?` — Config values for the instance (see `ImpactConfigs`).
-- `Faction { get; init; } -> byte?` — The impact's faction (FactionType: Player 7, PlayerAlly 11, Vukah 3, ...).
-- `Root { get; init; } -> EntityId` — The caster: the impact's ImpactHierarchy root and parent (kill credit, faction and same-root filters: the caster is...
-- `Tag { get; init; } -> string?` — The tag kiln.spawn stores for the spawned entity (`SpawnOptions.Tag`).
-- `Track { get; init; } -> bool` — Record the entity in kiln.spawn's per-world list (default: no; impacts are short-lived and never saved: they always...
-- `YawDegrees { get; init; } -> float` — The spawned entity's yaw in degrees about the up axis.
-
 ## ImpactOrphanedEvent `upcoming` — A tracked instance was seen orphaned for the first time (`Impacts.Track`): nothing names it any more and the game will never end it.
 - `Instance { get; } -> ImpactInstanceInfo` — The instance when Kiln saw it orphaned.
 - `Reason { get; } -> ImpactOrphanReason` — Why it is orphaned.
@@ -441,7 +432,7 @@ enum: Server, Prediction
 - `static OnCast(SpellCastHandler handler, int priority = 0) -> IDisposable` — Runs `handler` for each release of a spell, before anything is spawned (see `SpellCastEvent`).
 - `static OnCastReady(SpellCastReadyHandler handler, int priority = 0) -> IDisposable` — Runs `handler` when a staff spell is charged, before it is released (see `SpellCastReadyEvent`).
 - `static OnCastStart(SpellCastStartHandler handler, int priority = 0) -> IDisposable` — Runs `handler` when a staff spell begins to charge (see `SpellCastStartEvent`).
-- `static OnImpact(SpellImpactHandler handler, int priority = 0) -> IDisposable` — Runs `handler` for each impact of a spell's delivery, before the game applies it (see `SpellImpactEvent`).
+- `static OnImpact(SpellImpactHandler handler, int priority = 0, bool eachPart = false) -> IDisposable` — Runs `handler` for each impact of a spell's delivery, before the game applies it (see `SpellImpactEvent`).
 - `static Status { get; } -> SpellEventsStatus` — What SpellEvents can do here and what it has done.
 
 ## SpellEventsStatus `upcoming` — What `SpellEvents` can do on this build and what it has done (`SpellEvents.Status`).
@@ -469,15 +460,18 @@ enum: Server, Prediction
 - `Delivery { get; } -> EntityId` — The entity whose program makes the impact: the bolt, the explosion, the beam, the zone.
 - `IsCanceled { get; } -> bool` — A handler ignored this impact.
 - `IsNpc { get; } -> bool` — True when the caster is not a player.
+- `IsRepeat { get; } -> bool` — Another part's impact of a hit already reported on the same creature in this step: only handlers registered with...
+- `IsWeakSpot { get; } -> bool` — The delivery touched a weak spot (or another part) of `SpellImpactEvent.Target`: `SpellImpactEvent.Part` is set.
 - `Kind { get; } -> SpellImpactKind` — What the impact is.
 - `Normal { get; } -> Vector3` — The surface normal or hit direction there (zero when the program passes none).
+- `Part { get; } -> EntityId` — The weak spot (or other part) of `SpellImpactEvent.Target` that the delivery touched, when it was one: the entity...
 - `Position { get; } -> WorldPosition` — Where it happened (the hit's or the touch's point; a buff: default).
 - `ProgramId { get; } -> uint` — That program's id (FNV-1a-32 of its GUID).
 - `Spell { get; } -> ItemId` — The spell (`ItemId.None` for a creature's magic hit with no spell item).
 - `SpellName { get; } -> string` — The spell's name (never null: "Magic" for a creature's hit with no spell item).
 - `Staff { get; } -> ItemId` — The staff (`ItemId.None` when none).
 - `StaffName { get; } -> string` — The staff's name (never null; "Nothing" when the delivery has none).
-- `Target { get; } -> EntityId` — What was hit or buffed; `EntityId.None` for `SpellImpactKind.Landed`.
+- `Target { get; } -> EntityId` — The creature hit or buffed: for a hit on a weak spot (or another of its parts), the creature it belongs to (the part...
 
 ## SpellImpactHandler `upcoming` — A handler of `SpellEvents.OnImpact`.
 - `Invoke(ref SpellImpactEvent impact) -> void`

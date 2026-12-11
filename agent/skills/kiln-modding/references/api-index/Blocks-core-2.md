@@ -1,14 +1,5 @@
 # Blocks (Kiln.Blocks): core, part 2 of 2
 
-## ProjectileLook — What a projectile and its impact look and sound like.
-- `ProjectileLook(string Key, string Projectile, string Impact, string HandItem)`
-- `static readonly Fireball -> ProjectileLook` — The Fireball staff spell's projectile, impact and hand item.
-- `HandItem { get; init; } -> string` — The game's own spell item that shows in the hand, by name.
-- `static readonly IceBolt -> ProjectileLook` — The Ice Bolt staff spell's projectile, impact and hand item.
-- `Impact { get; init; } -> string` — The game's own template that plays where it stops, by name.
-- `Key { get; init; } -> string` — The name JSON gives this look (`"ice-bolt"`, `"fireball"`).
-- `Projectile { get; init; } -> string` — The game's own projectile template it flies as, by name.
-
 ## `ResolvedBlock<T>` `0.2.3` — What a `BlockRef` stands for: the identity of the block, copied.
 - `GameName { get; init; } -> string` — The debug name the block has in the game: what `Content.Items.Get`, `Items.Give` and data packs take.
 - `Guid { get; init; } -> Guid` — The GUID of what the block became in the game.
@@ -247,6 +238,8 @@ enum: Points, Share, Resist
 - `Refreshes { get; init; } -> bool` — Applied again while it runs: the timer starts over (true), or the new one replaces the old (false).
 - `Screen { get; init; } -> ScreenRef?` — A full-screen effect on the screen of the player who has it, from when it starts until it ends, then by its fade out.
 - `Seconds { get; init; } -> double` — Seconds it lasts unless whoever applies it says otherwise.
+- `StunDiminish { get; init; } -> StunDiminish?` `upcoming` — With `StatusBlock.Controls` = stun: each stun a creature gets within `StunDiminish.Window` seconds of its earlier...
+- `StunImmune { get; init; } -> StunImmunity` `upcoming` — With `StatusBlock.Controls` = stun: who shrugs it off.
 - `Tags { get; init; } -> IReadOnlyList<BuffTag>?` `upcoming` — What kind of status it is (`BuffTag`: `"poison"`, `"frost"`, a mod's own): what `BuffTags.Of` answers for it, and...
 - `TickEvery { get; init; } -> double` — Seconds between runs of `StatusBlock.OnTick`.
 - `Tweak { get; init; } -> FieldValues` — Game fields this block does not cover, set on the buff it makes: `Tweak = { { GameFields.Buffs.HideInUi, true } }`.
@@ -275,6 +268,13 @@ enum: Debuff, Buff
 - `static implicit operator StatusRef(string name) -> StatusRef` — A status by name: a block of this mod, or `"other-mod:name"` for another mod's.
 - `Inline { get; } -> StatusBlock?` — The status itself, when the reference was made from a block or a handle.
 - `Name { get; } -> string?` — The status's name: `mod:name` when made from a handle.
+
+## StunDiminish `upcoming` — Diminishing returns on a stun (`StatusBlock.StunDiminish`): `"stunDiminish": { "window": 15, "factor": 0.5 }`.
+- `Factor { get; init; } -> double` — How long each stun lasts against the one before, from 0 (immune after the first, until the window has passed) to...
+- `Window { get; init; } -> double` — Seconds a stun counts against the next ones, from when it started.
+
+## StunImmunity `upcoming` — Who a stun does not hold (`StatusBlock.StunImmune`).
+enum: None, Boss, Elite
 
 ## TeleportBlock `upcoming` — A teleport (`EffectBlock.Teleport`): the effect's target, or with `EffectBlock.On` = caster the caster, is moved by the game's own teleport (as fast travel moves a...
 - `Sight { get; init; } -> bool` — True (the default): the way there has to be open.
@@ -333,6 +333,7 @@ enum: Local, Server
 - `static Game(string name) -> VfxRef` — One of the game's VFX, by its catalog name (`GameVfx`).
 - `static implicit operator VfxRef(BlockHandle handle) -> VfxRef` — The VFX block that `Blocks.Define` returned, by its `mod:name`.
 - `static implicit operator VfxRef(string name) -> VfxRef` — A VFX by name, as `Kiln.VfxRef` takes it.
+- `Loop { get; init; } -> bool` `upcoming` — On a zone (`ZoneBlock.Vfx`): it plays again each time it ends, until the zone does: a ring that fades after 1 s, a...
 - `Name { get; init; } -> string` — The block's name, `"mod:name"`, or `"game:name"`.
 - `Offset { get; init; } -> Vector3` — Metres from the slot, in the slot's own axes.
 - `Parameters { get; init; } -> Dictionary<string, VfxValue>?` — Named parameters.

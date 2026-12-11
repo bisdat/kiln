@@ -295,6 +295,11 @@ enum: None, Boss, Phases, Saved, GuardsPlayer, Ally, Weakspot, BossHealthBar, Ca
 ## CreatureKind — What a creature template is (by the AI program its entities run).
 enum: None, Enemy, Wildlife, Animal, Villager
 
+## CreatureRanks `upcoming` — Which creature templates are elites.
+- `static AddElite(string pattern) -> IDisposable` — Counts the templates named like `pattern` as elites, until the returned handle is disposed or the mod unloads.
+- `static AddNotElite(string pattern) -> IDisposable` — Counts the templates named like `pattern` as no elites, whatever the rule says, until the returned handle is...
+- `static IsElite(CreatureTemplate template) -> bool` — Whether `template` is an elite: the mods' `CreatureRanks.AddNotElite` patterns say no, their...
+
 ## CreatureRef — One creature or NPC.
 - `Ai { get; } -> AiAccess` — Private template settings of this one creature (Enemy01BehaviorState by default).
 - `AiEnabled { get; set; } -> bool` — The game's AI switch for this creature, as a layer of the calling mod: off while any mod wants it off, back on when...
@@ -432,6 +437,7 @@ enum: None, Enemy, Wildlife, Animal, Villager
 - `Flags { get; init; } -> CreatureFlags` — What the catalog knows about the template (boss, phases, saved, loaded, ...).
 - `Id { get; init; } -> Guid` — The template's GUID.
 - `IsBoss { get; } -> bool` — The template is a boss (`CreatureFlags.Boss`).
+- `IsElite { get; } -> bool` `upcoming` — The template is an elite: `CreatureRanks.IsElite` (the game marks elites only in a creature template's name; a mod...
 - `IsLoaded { get; } -> bool` — The running game has the template (`CreatureFlags.Loaded`).
 - `IsRuntime { get; } -> bool` — Found in the engine only (kiln.content clones): `CreatureFlags.Runtime`.
 - `IsSaved { get; } -> bool` — Entities of the template can reach the save (`CreatureFlags.Saved`).

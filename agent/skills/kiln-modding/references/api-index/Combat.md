@@ -298,6 +298,7 @@ enum: Cut, Pierce, Blunt, Fire, Ice, Fog, Lightning, Healing, Poison, Wood, Ston
 - `ImpactId { get; } -> uint` `0.2.51` — The engine's impact instance id (one swing or projectile); 0 when none.
 - `Involves(EntityId entity) -> bool` `0.2.2` — For event filters (`EventFilter`): the target, the attacker or the source.
 - `IsPlayer { get; } -> bool` — True when the target is a player.
+- `IsWeakSpot { get; } -> bool` `upcoming` — This event is a weak spot's (or another body part's) own: `EntityDamagedEvent.Target` is the part that was hit and...
 - `KillingBlow { get; } -> bool` — This hit took the target from above 0 to 0 or below.
 - `Origin { get; } -> CombatOrigin` — Where the hit came from: the engine or a `Combat` call.
 - `OwnerPlayer { get; } -> EntityId` `0.2.51` — Player entity responsible for the hit (`EntityDamagedEvent.Attacker` when it is a player, or a resolved summon...

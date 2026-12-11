@@ -382,3 +382,12 @@ enum: Here, Aim
 - `Spread { get; init; } -> float` `upcoming` — Degrees between the extra ones (`ProjectileBlock.Count`): the first turns by +Spread, the second by -Spread, the...
 - `Tweak { get; init; } -> FieldValues` — Game fields this block does not cover, set on the template it flies as...
 - `Vfx { get; init; } -> VfxRef?` — A VFX on the projectile while it flies, in place of the `ProjectileBlock.Look`'s.
+
+## ProjectileLook — What a projectile and its impact look and sound like.
+- `ProjectileLook(string Key, string Projectile, string Impact, string HandItem)`
+- `static readonly Fireball -> ProjectileLook` — The Fireball staff spell's projectile, impact and hand item.
+- `HandItem { get; init; } -> string` — The game's own spell item that shows in the hand, by name.
+- `static readonly IceBolt -> ProjectileLook` — The Ice Bolt staff spell's projectile, impact and hand item.
+- `Impact { get; init; } -> string` — The game's own template that plays where it stops, by name.
+- `Key { get; init; } -> string` — The name JSON gives this look (`"ice-bolt"`, `"fireball"`).
+- `Projectile { get; init; } -> string` — The game's own projectile template it flies as, by name.

@@ -1,13 +1,5 @@
 # Abilities (Kiln.Abilities): part 2 of 3
 
-## GemAttribution `0.2.51` — Provenance tying a damage hit, buff, or entity back to the player and socketed gem that caused it.
-- `DisplayName { get; } -> string` — Readable display name of the gem (never null).
-- `Gem { get; } -> EquippedGem` — The socketed gem and slot metadata.
-- `Info { get; } -> GemInfo?` — Static catalog details of the gem, or null when the gem item is unknown locally.
-- `Kind { get; } -> GemDamageKind` — How the gem caused the damage (direct impact, lingering buff, spawned hazard, summoned creature, or mod trigger).
-- `OriginEntity { get; } -> EntityId` — The gem impact, buff entity, spawned hazard, or summoned creature directly behind the hit (`EntityId.None` when...
-- `Player { get; } -> EntityId` — The player wearing the gem that caused the effect.
-
 ## GemConfigValue `0.2.5` — One config of a gem's impact program.
 - `GemConfigValue(uint Id, string? Alias, string Kind, double Value, double? ScaleFactor)`
 - `Alias { get; init; } -> string?` — The config's alias in the shared vocabulary (`ImpactConfigIds`); null when it has none.
@@ -481,3 +473,12 @@ enum: Owned, Ending, Orphaned
 
 ## ImpactNativeKind — Who registered a native in the game's registry (`ImpactNativeInfo.Kind`).
 enum: Vanilla, Wrapped, Builtin, Managed, Sync `0.2.4`
+
+## ImpactOptions — Options of `Abilities.RunImpact` / `Abilities.RunProgram`.
+- `Components { get; init; } -> IReadOnlyList<SpawnComponent>?` — More spawn components (kiln.spawn's `SpawnOptions.Components`).
+- `Configs { get; init; } -> ImpactConfigs?` — Config values for the instance (see `ImpactConfigs`).
+- `Faction { get; init; } -> byte?` — The impact's faction (FactionType: Player 7, PlayerAlly 11, Vukah 3, ...).
+- `Root { get; init; } -> EntityId` — The caster: the impact's ImpactHierarchy root and parent (kill credit, faction and same-root filters: the caster is...
+- `Tag { get; init; } -> string?` — The tag kiln.spawn stores for the spawned entity (`SpawnOptions.Tag`).
+- `Track { get; init; } -> bool` — Record the entity in kiln.spawn's per-world list (default: no; impacts are short-lived and never saved: they always...
+- `YawDegrees { get; init; } -> float` — The spawned entity's yaw in degrees about the up axis.
