@@ -260,7 +260,7 @@ How a spell, a wand's attack or an ability gets there. A spell's staff and a wan
 | `BeamBlock` | Everyone along a line, `Range` long and `Width` wide. With `Seconds` it keeps hitting every `TickEvery`, turning with the caster. On a held spell, the game's channel beam ([Held spells](#held-spells-channel)) | `beam` |
 | `ZoneBlock` | Everyone within `Radius` of a place `Ahead` of the caster, or with `At = PlaceAt.Aim` (since 0.2.0-dev.32.37, JSON `"at": "aim"`) at the point the caster aims at within `AimRange`, every `TickEvery`, for `Seconds`; `Shape` line or ring, moving or following the caster ([Zones](#zones)) | `zone` |
 | `ChainBlock` | The first within `Range` and `Angle`, then `Jumps` more, each within `JumpRange` of the last, never one twice. `Targets` picks whom, the caster included ([Chains](#chains-whom-they-reach)) | `chain` |
-| `SummonBlock` | `Count` of a `GameTemplates` template in front of the caster, or with `At = PlaceAt.Aim` (since 0.2.0-dev.32.37) side by side at the point the caster aims at, as its children; with `Seconds` they are taken away. `Side` and `Style` ([Summons](#summons-side-and-look)) | `summon` |
+| `SummonBlock` | `Count` of a `GameTemplates` template in front of the caster, or with `At = PlaceAt.Aim` (since 0.2.0-dev.32.37) side by side at the point the caster aims at, as its children; they go with their caster and `Max` caps them ([Summons: caster, cap and lifetime](#summons-caster-cap-and-lifetime)). `Side` and `Style` ([Summons](#summons-side-and-look)) | `summon` |
 
 All but the projectile find who they reach by a query, as an area does: through walls, with or without a player near. `Affects` picks enemies or friends. `Vfx` shows where it happens. `Homing` (`TurnSpeed`, `SeekRange`, `Delay`) is the game's own homing projectile: it turns toward the enemy an ability aimed at, or what it finds along its aim.
 
@@ -306,7 +306,31 @@ allies after the caster or an ally.
 - **`Style`** (`SummonStyle`): the summon is a copy of `Template` with its own look: `Scale` (its size, as a factor),
   `Vfx` (a VFX it carries in place of the template's own, with its `parameters`, `tint` and `size` as on every VFX route;
   the template must have a VFX component) and `Tweak` (any other
-  field of the copy: `ModelResource.model` for another model). The template itself is unchanged.
+  field of the copy: `ModelResource.model` for another model). The template itself is unchanged. A `Scale` gives the copy a
+  `ScaleComponent` when the template has none (the game's player totems, `Prop_Player_Ally_Totem_*`), since 0.2.0-dev.32.37.
+
+### Summons: caster, cap and lifetime
+Since 0.2.0-dev.32.37 Kiln keeps a summon's link to its caster and counts it (the C# side is
+[`Summons`](../services/abilities.md#summons-since-020-dev3237), which a mod's own summons can use too):
+- **`DespawnWith`** (`SummonDespawn`, JSON `"despawnWith"`): `caster` (the default) takes the summons away when their
+  caster dies (the game's dead state), leaves (logs out, drops), when the mod that made them unloads, and when the world
+  ends. `never` leaves them in the world as creatures of their own, as every summon was before 0.2.0-dev.32.37.
+- **`Max`** (`"max"`, at least `Count`): the most a caster has of this block's summons at once. **`OnMax`**
+  (`SummonOverflow`): `replaceOldest` (the default) takes the oldest away to make room; `refuse` summons none at that
+  cast (no spawn, no VFX: the rest of the ability runs). A cast of `Count` 3 counts 3. Each block (each summon in it)
+  counts on its own, as the group `"<mod>:<block>"` (`Summons.Count(caster, "my-mod:raise-dead")`).
+- **`Seconds`** is the summons' lifetime. A tracked summon's (`despawnWith: caster`, or a `max`) is Kiln's, checked about
+  every 0.2 s; the delivery ends at once. With `despawnWith: never` and no `max` the delivery waits and takes them, as before.
+
+```json
+"delivery": { "type": "summon", "template": "Enemy_Vukah_Melee", "side": "playerAlly", "max": 3, "onMax": "replaceOldest", "seconds": 120 }
+```
+
+Why Kiln and not the game: the game's own link is the `DespawnLink` component, which the game sets to an actor for its
+sequences' spawns, but an Impact program (what a delivery is) can only link a spawn to the program's own entity, which ends
+with the delivery. The game's own cap (`SpawnLimit` pools: totems, the skeleton spell, ...) has fixed limits, not a
+block's (docs/re/abilities.md, "A summon's link to its caster"). The program asks Kiln's native `kiln.Summon` before a
+refusing cap's spawn and hands it each summon; Kiln's table is one entry per live summon.
 
 ### Multishot
 Since 0.2.0-dev.32.37 a projectile's `Count` (1..255) is how many fly at each shot, `Spread` the degrees between the extra
