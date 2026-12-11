@@ -5,7 +5,8 @@
 // is that id. A record with no respawn point (0) respawns at the world's start location. Docs: docs/kiln/services/player-state.md.
 namespace Kiln;
 
-/// <summary>What kind of respawn point a player has (the game's <c>keen::ecs::PlayerSpawnType</c>). Since 0.2.0-dev.32.37.</summary>
+/// <summary>What kind of respawn point a player has (the game's <c>keen::ecs::PlayerSpawnType</c>, mapped by name). Since 0.2.0-dev.32.37.</summary>
+// kiln-game-value: not a game value: stable Kiln ids; Players.SpawnTypes maps keen::ecs::PlayerSpawnType by name.
 public enum RespawnKind
 {
     /// <summary>The world's start location: where a new character arrives, and where a player without another respawn point returns.</summary>
@@ -43,6 +44,7 @@ public sealed record RespawnPoint(RespawnKind Kind, uint SceneId, EntityId Spawn
 public static partial class Players
 {
     private static readonly object RespawnGate = new();
+    private static readonly ReflectedEnum<RespawnKind> SpawnTypes = new("keen::ecs::PlayerSpawnType", sizeof(byte));
     // Spawn points seen, by entity (they do not move): a respawn point far away is found again by its scene id after its
     // entity was unloaded. A start location may carry no StoredSceneId (scene 0).
     private static readonly Dictionary<uint, (uint Scene, RespawnKind Kind, WorldPosition At)> SpawnPoints = new();
@@ -94,8 +96,9 @@ public static partial class Players
         foreach (var e in World.Find("PlayerSpawnPoint"))
         {
             if (!World.TryRead<byte>(e, "PlayerSpawnPoint", out var target) || World.Position(e) is not { } at) continue;
+            if (!SpawnTypes.TryFrom(target, out var kind, out _)) continue;  // a spawn type this build names otherwise
             var scene = World.TryRead<uint>(e, "StoredSceneId", out var id) ? id : 0;
-            lock (RespawnGate) SpawnPoints[e.Value] = (scene, (RespawnKind)target, at);
+            lock (RespawnGate) SpawnPoints[e.Value] = (scene, kind, at);
         }
     }
 

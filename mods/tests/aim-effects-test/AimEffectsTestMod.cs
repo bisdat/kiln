@@ -107,13 +107,17 @@ public sealed class AimEffectsTestMod : Mod
             // the start location is the Cinder Vault, apart from the overworld's voxels (rays answer NotLoaded there): out to open ground
             // first, by a save point 400 m away or more
             var start = World.Position(bot.Entity)!.Value;
+            await RespawnCheck(bot);
             var save = World.Find("PlayerSpawnPoint").Where(e => World.TryRead<byte>(e, "PlayerSpawnPoint", out var k) && k == 1)
                 .Select(e => World.Position(e)).Where(p => p is not null).Select(p => p!.Value).Where(p => Flat(p, start) > 400).OrderBy(p => Flat(p, start)).FirstOrDefault();
             var moved = await Kiln.Teleport.To(bot.Entity, save with { X = save.X + 12 }, new TeleportOptions { FindGround = true });
             Info($"out to open ground by the save point at {save}: {moved}");
             await Steps(240);
             Info($"the bot stands at {World.Position(bot.Entity)}");
-            await RespawnCheck(bot);
+            // the game activates a save point a player comes near (its PlayerSpawnInfoChangeEvent): the record's respawn point follows
+            var home = Players.RespawnPointOf(bot.Entity);
+            Check(home is { Kind: RespawnKind.SavePoint, IsDefault: false } h && Flat(h.Position, save) < 1,
+                $"the record's respawn point is the save point the bot came to: {home} ({home?.DisplayName})");
             await TestAimPoint(bot);
             await TestZone(bot);
             await TestBlink(bot, "blink-place", 0.7);
@@ -145,7 +149,7 @@ public sealed class AimEffectsTestMod : Mod
         var box = Build.BoxAround(new WorldPosition(x, nearY, z), 1, 40, 1);
         var loaded = await Build.Load(box, TimeSpan.FromSeconds(20));
         await Steps(3);
-        var g = Queries.GroundBelow(new WorldPosition(x, nearY + 30, z), 70);
+        var g = Queries.GroundBelow(new WorldPosition(x, nearY + 4, z), 20);
         if (!g.Ok || g.Hit is null) Info($"ground at ({x:F1}, {z:F1}): loaded {loaded}, {g.Reason ?? "clear"}");
         return g.Ok ? g.Hit?.Position : null;
     }
@@ -193,6 +197,16 @@ public sealed class AimEffectsTestMod : Mod
             $"a 5 m reach that the ray does not reach a surface within is the ground below its end: {near}");
     }
 
+    private async Task<AimTarget?> AimOf(LabBotInfo bot)
+    {
+        for (var i = 0; i < 10; i++)
+        {
+            if (Players.AimPoint(bot.Entity, 40) is { } a) return a;
+            await Steps(3);
+        }
+        return null;
+    }
+
     private async Task<bool> Cast(LabBotInfo bot, string block, int steps)
     {
         var id = Blocks.Find(block, Me)!.GameName;
@@ -206,7 +220,7 @@ public sealed class AimEffectsTestMod : Mod
     {
         if (await Site(bot, Math.PI / 2, 14) is not { } target) { Check(false, "open ground for the zone"); return; }
         await Look(bot, target);
-        var want = Players.AimPoint(bot.Entity, 40);
+        var want = await AimOf(bot);
         ulong from;
         lock (_started) { _started.Clear(); from = 0; }
         if (!Check(await Cast(bot, "aim-zone", 12), "the zone at the aim is cast")) return;
@@ -222,7 +236,7 @@ public sealed class AimEffectsTestMod : Mod
     {
         if (await Site(bot, heading, 15) is not { } target) { Check(false, $"open ground for {block}"); return; }
         await Look(bot, target);
-        var want = Players.AimPoint(bot.Entity, 40);
+        var want = await AimOf(bot);
         var before = World.Position(bot.Entity)!.Value;
         if (!Check(await Cast(bot, block, 45), $"{block} is cast")) return;
         var after = World.Position(bot.Entity)!.Value;
@@ -249,7 +263,7 @@ public sealed class AimEffectsTestMod : Mod
     {
         if (await Site(bot, 2.8, 14) is not { } target) { Check(false, "open ground for the dig"); return; }
         await Look(bot, target);
-        if (Players.AimPoint(bot.Entity, 40) is not { OnGround: true } want) { Check(false, "an aim for the dig"); return; }
+        if (await AimOf(bot) is not { OnGround: true } want) { Check(false, "an aim for the dig"); return; }
         await Build.Load(Build.BoxAround(want.Position, 4, 4, 4), TimeSpan.FromSeconds(10));
         var before = Matter(want.Position, 2);
         if (!Check(await Cast(bot, "aim-dig", 40), "the dig at the aim is cast")) return;
@@ -282,7 +296,9 @@ public sealed class AimEffectsTestMod : Mod
         var m1 = Abilities.Attributes.Get(bot.Entity, AbilityResource.Mana) ?? -1;
         int dealt;
         lock (_damaged) dealt = _damaged.Where(d => d.Target == vukah && d.Attacker == bot.Entity).Sum(d => d.Amount);
-        Info($"leech: the bot's hit dealt {dealt}; health {h0} -> {h1}, mana {m0} -> {m1}");
+        string seen;
+        lock (_damaged) seen = string.Join("; ", _damaged.Select(d => $"{d.Target} by {d.Attacker}: {d.Amount}"));
+        Info($"leech: the bot's hit dealt {dealt}; health {h0} -> {h1}, mana {m0} -> {m1}; vukah {vukah} at {World.Position(vukah)}, damage seen: {seen}");
         Check(dealt > 0 && h1 - h0 >= (int)(dealt * 0.5) - 1, $"a leech perk gives back half of what the bot's hit dealt as health: +{h1 - h0} for {dealt}");
         Check(dealt > 0 && m1 - m0 >= (int)(dealt * 0.5) - 1, $"... and as mana: +{m1 - m0} for {dealt}");
         Spawn.Destroy(perk);
