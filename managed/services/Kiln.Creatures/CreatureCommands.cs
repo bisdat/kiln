@@ -15,7 +15,7 @@ public static class CreatureAdminCommands
 {
     private static readonly string[] Fields =
         ["level", "faction", "scale", "xp", "speed", "damage", "home", "loot-labels", "loot-slots", "loot-off", "feature-on",
-         "feature-off", "arsenal"];
+         "feature-off", "arsenal", "health", "max-health", "min-health", "invulnerable"];
 
     /// <summary>Who owns the layers, AI overrides, attack overrides and guard orders the commands make.</summary>
     internal static readonly Creatures.OwnerKey Owner = Creatures.OwnerKey.Named("kiln.creatures:command");
@@ -108,6 +108,11 @@ public static class CreatureAdminCommands
                         .Then(Commands.Argument("at", Arg.Position()).Describe("world position x y z").Executes(SpawnCmd)))
                     .Then(Commands.Argument("player", Arg.SuggestString(SuggestPlayers)).Describe("online player name, SteamID64, #entityId, or @s").Executes(SpawnCmd))
                     .Then(Commands.Argument("at", Arg.Position()).Describe("world position x y z").Executes(SpawnCmd))))
+            .Then(Commands.Literal("dummy").Describe("spawns a training dummy: AI off, deals no damage, never dies (min-health 1, refilled)")
+                .Then(Commands.Argument("template", Arg.SuggestString(SuggestTemplates)).Describe("variant id, template name, display name, or GUID").Executes(DummyCmd)
+                    .Then(Commands.Argument("count", Arg.Int()).Describe($"how many to spawn (1..{MaxSpawnCount})").Executes(DummyCmd)
+                        .Then(Commands.Argument("at", Arg.Position()).Describe("world position x y z").Executes(DummyCmd)))
+                    .Then(Commands.Argument("at", Arg.Position()).Describe("world position x y z").Executes(DummyCmd))))
             .Then(Commands.Literal("variants").Describe("registered variants and spawn rules").Executes(Variants))
             .Then(Commands.Literal("catalog").Describe("creature templates matching a filter")
                 .Then(Commands.Argument("filter", Arg.Word()).Executes(Catalog)))
@@ -296,7 +301,58 @@ public static class CreatureAdminCommands
         {
             switch (field)
             {
-                case "level": cr.Level = int.Parse(value, CultureInfo.InvariantCulture); break;
+                case "level":
+                {
+                    cr.Level = int.Parse(value, CultureInfo.InvariantCulture);
+                    // the game's enemy_scaling turns the level into health within its update interval, only for a creature
+                    // whose template has EnemyScaling: say so, and where the rest is
+                    c.Reply($"{e}: level = {value}; health follows the level within a few seconds where the creature's template has the " +
+                            "game's enemy scaling (enemies); others keep their health: /creature set <e> max-health <n>");
+                    return;
+                }
+                case "health":
+                {
+                    var h = Combat.SetHealth(e, int.Parse(value, CultureInfo.InvariantCulture));
+                    c.Reply($"{e}: health {h}/{Combat.GetHealth(e)?.Max}");
+                    return;
+                }
+                case "max-health":
+                {
+                    if (value is "off" or "release")
+                    {
+                        c.Reply($"{e}: max-health released: {Combat.ReleaseMaxHealth(e)}");
+                        return;
+                    }
+                    var natural = Combat.GetMaxHealth(e);
+                    var target = HealthFloors.MaxHealthTarget(value, natural.Ok ? natural.Natural : Combat.GetHealth(e)?.Max ?? 0);
+                    var r = Combat.RaiseMaxHealth(e, target);
+                    if (!r.Ok) throw new CommandException($"max-health {value}: {r.Reason}");
+                    c.Reply($"{e}: max-health at least {target}: {r}");
+                    return;
+                }
+                case "min-health":
+                {
+                    if (value is "off" or "0")
+                    {
+                        HealthFloors.Clear(e);
+                        c.Reply($"{e}: min-health off");
+                        return;
+                    }
+                    var refill = value.EndsWith(" refill", StringComparison.OrdinalIgnoreCase);
+                    var min = int.Parse(refill ? value[..^7].Trim() : value, CultureInfo.InvariantCulture);
+                    if (min < 1) throw new CommandException("min-health is 1 or more (off: min-health off)");
+                    HealthFloors.Set(e, min, refill);
+                    c.Reply($"{e}: takes damage but never goes below {min} health{(refill ? ", refilled when it gets low" : "")}");
+                    return;
+                }
+                case "invulnerable":
+                {
+                    var on = value is "1" or "true" or "on" or "yes";
+                    if (!on && value is not ("0" or "false" or "off" or "no")) throw new CommandException("invulnerable on|off");
+                    Combat.SetInvulnerable(e, on);
+                    c.Reply($"{e}: invulnerable {(on ? "on" : "off")}");
+                    return;
+                }
                 case "faction":
                     cr.Faction = Enum.TryParse<Faction>(value, true, out var f) ? f : throw new CommandException($"unknown faction '{value}'");
                     break;
@@ -325,7 +381,8 @@ public static class CreatureAdminCommands
                     throw new CommandException($"unknown field '{field}' ({string.Join(", ", Fields)}, resist:<kind>)");
             }
         }
-        catch (Exception ex) when (ex is ArgumentException or FormatException or NotSupportedException or KeyNotFoundException)
+        catch (Exception ex) when (ex is ArgumentException or FormatException or NotSupportedException or KeyNotFoundException or OverflowException
+                                       or KilnUnavailableException)
         {
             throw new CommandException(ex.Message);
         }
@@ -432,10 +489,41 @@ public static class CreatureAdminCommands
     {
         Require();
         var e = c.Get<EntityId>("entity");
-        c.Reply($"{e}: {Of(e).Reset()} change(s) dropped");
+        var health = HealthFloors.Reset(e);
+        c.Reply($"{e}: {Of(e).Reset()} change(s) dropped{health}");
     }
 
     private static void SpawnCmd(CommandContext c)
+    {
+        var (spawned, label, nearPlayer, targetDesc) = SpawnCore(c);
+        if (spawned.Count == 1)
+        {
+            c.Reply(nearPlayer
+                ? $"spawned {label} as {spawned[0]} near {targetDesc}"
+                : $"spawned {label} as {spawned[0]} at {targetDesc}");
+            return;
+        }
+        c.Reply($"spawned {spawned.Count} x {label} as {FormatEntityList(spawned)} {(nearPlayer ? "near" : "at")} {targetDesc}");
+    }
+
+    /// <summary>/creature dummy: spawned as /creature spawn, then AI off, no damage dealt, and a health floor of 1 that refills.</summary>
+    private static void DummyCmd(CommandContext c)
+    {
+        Require();
+        var (spawned, label, nearPlayer, targetDesc) = SpawnCore(c);
+        var notes = new List<string>();
+        foreach (var e in spawned)
+        {
+            var cr = Of(e);
+            try { cr.AiEnabled = false; } catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or KilnUnavailableException) { notes.Add($"{e} AI: {ex.Message}"); }
+            try { cr.DamageFactor = 0; } catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or ArgumentException or KilnUnavailableException) { notes.Add($"{e} damage: {ex.Message}"); }
+            HealthFloors.Set(e, 1, refill: true);
+        }
+        c.Reply($"dummy {label}: {FormatEntityList(spawned)} {(nearPlayer ? "near" : "at")} {targetDesc}: AI off, deals no damage, never dies" +
+                (notes.Count > 0 ? $" ({string.Join("; ", notes)})" : ""));
+    }
+
+    private static (List<EntityId> Spawned, string Label, bool NearPlayer, string TargetDesc) SpawnCore(CommandContext c)
     {
         var what = c.Get<string>("template");
         var count = c.TryGet<int>("count", out var n) ? n : 1;
@@ -542,16 +630,7 @@ public static class CreatureAdminCommands
             }
             spawned.Add(id);
         }
-
-        if (count == 1)
-        {
-            c.Reply(nearPlayer
-                ? $"spawned {resolved.Label} as {spawned[0]} near {targetDesc}"
-                : $"spawned {resolved.Label} as {spawned[0]} at {targetDesc}");
-            return;
-        }
-
-        c.Reply($"spawned {count} x {resolved.Label} as {FormatEntityList(spawned)} {(nearPlayer ? "near" : "at")} {targetDesc}");
+        return (spawned, resolved.Label, nearPlayer, targetDesc);
     }
 
     private static string FormatEntityList(IReadOnlyList<EntityId> ids) =>

@@ -25,6 +25,7 @@ public sealed class LabAnswersTestMod : Mod
     private int _pass, _fail;
     private readonly List<EntityDamagedEvent> _hits = [];
     private readonly List<EntityId> _spawned = [];
+    private readonly List<(EntityId Target, float Ice, float Fire, float AttackMod)> _applied = [];
     private BlockHandle<StatusBlock>? _pulse, _pulseReplace, _resA, _resB, _resFull;
 
     public override void OnLoad()
@@ -35,6 +36,10 @@ public sealed class LabAnswersTestMod : Mod
         _resB = Blocks.Define("resist-b", Resist("Resist B", 0.5));
         _resFull = Blocks.Define("resist-full", Resist("Resist Full", 1.0));
         Events.On<EntityDamagedEvent>(e => { lock (_hits) _hits.Add(e); }, EventPriority.Monitor);
+        Events.On<ImpactNativeEvent>(e =>
+        {
+            if (e is ImpactDamageEvent h) lock (_applied) _applied.Add((h.Target, h.Damage.Ice, h.Damage.Fire, h.AttackMod));
+        });
         Events.On<NetVanillaClientEvent>(LetBotsIn);
         _ = Run();
     }
@@ -138,6 +143,7 @@ public sealed class LabAnswersTestMod : Mod
             await Q3Resist(bot, at.Value);
             await Q2Zone(id, bot, at.Value);
             await Q4FullBag(bot);
+            await Q5Creatures(bot);
         }
         catch (Exception e)
         {
@@ -234,7 +240,7 @@ public sealed class LabAnswersTestMod : Mod
             var after = Combat.GetHealth(target)?.Current;
             var hits = Since(m, e => e.Target == target);
             Info($"ANSWER3 {who} resist {name}: health {before} -> {after} (max {max}); hits {string.Join(" | ", hits.Select(Show))}; blast {r?.Path}; buffs {string.Join(", ", Abilities.BuffsOf(target).Select(b => b.DisplayName))}");
-            if (name == "0.9+0.5") Check(after <= before, $"{who}: resist 0.9 + 0.5 does not heal ({before} -> {after})");
+            if (name == "0.9+0.5") Check(after == before, $"{who}: resist 0.9 + 0.5 takes all of it and heals nothing ({before} -> {after})");
             foreach (var s in with) await Abilities.RemoveBuff(target, BuffId.Of(s.Guid));
             await Seconds(1);
             TopUp(target);
@@ -257,20 +263,26 @@ public sealed class LabAnswersTestMod : Mod
             foreach (var power in new[] { 1.0, 3.0 })
             {
                 if (!instance.IsNone && Items.PowerAvailable) Info($"{name}: SetPower {power}: {Items.SetPower(instance, power)}");
+                // an invulnerable player character beside the bot: the zone reaches friends, and the hits it is given are read as
+                // the impact applies them (what the game's damage writer put in: the used item's power on the main hit)
                 var here = World.Position(bot) ?? at;
-                var target = await Enemy(new WorldPosition(here.X + 2.5, here.Y + 0.5, here.Z));
-                await Steps(3);
-                var max = Combat.GetHealth(target)?.Max ?? 0;
-                var m = Mark();
+                var target = await Spawn.Entity("1_Player", new WorldPosition(here.X + 1.5, here.Y, here.Z), 0, new SpawnOptions { Tag = "lab-answers", Flags = SpawnFlags.Transient });
+                _spawned.Add(target);
+                await Steps(5);
+                Combat.SetInvulnerable(target, true);
+                Combat.SetInvulnerable(bot, true);
+                await Steps(20);
+                lock (_applied) _applied.Clear();
                 var how = await Cast(botId, bot, twin);
                 await Seconds(5);
-                var hits = Since(m, e => e.Target == target && e.Amount > 0 && e.Attacker == bot);
-                var ice = hits.Where(e => e.DamageByType[DamageType.Ice] > 0).Select(e => e.Amount).ToList();
-                var fire = hits.Where(e => e.DamageByType[DamageType.Fire] > 0 && e.DamageByType[DamageType.Ice] == 0).Select(e => e.Amount).ToList();
-                Info($"ANSWER2 {name} power x{power}: {how}; target max {max}; ice (main) per tick [{string.Join(", ", ice)}], fire (second) per tick [{string.Join(", ", fire)}]; " +
-                     $"all {string.Join(" | ", hits.Select(Show))}");
+                List<(EntityId Target, float Ice, float Fire, float AttackMod)> got;
+                lock (_applied) got = _applied.Where(a => a.Target == target).ToList();
+                var ice = got.Where(a => a.Ice > 0).Select(a => $"{a.Ice:0.##}x{a.AttackMod:0.##}").ToList();
+                var fire = got.Where(a => a.Fire > 0 && a.Ice == 0).Select(a => $"{a.Fire:0.##}x{a.AttackMod:0.##}").ToList();
+                Info($"ANSWER2 {name} power x{power}: {how}; ice (main) per tick [{string.Join(", ", ice)}], fire (second) per tick [{string.Join(", ", fire)}]");
+                Check(ice.Count >= 2, $"{name} x{power}: the zone ticked on the target ({ice.Count} main hits)");
                 Gone(target);
-                TopUp(bot);
+                Combat.SetInvulnerable(bot, false);
                 await Seconds(2);
             }
             if (!instance.IsNone && Items.PowerAvailable) Items.SetPower(instance, 1);
@@ -298,6 +310,75 @@ public sealed class LabAnswersTestMod : Mod
             await Steps(10);
         } while (tries.Elapsed.TotalSeconds < 40);
         return $"cast {result}";
+    }
+
+    // ---- 5. /creature set ... health, max-health, min-health, invulnerable, level; /creature dummy ---------------------------
+
+    private string Run(string line)
+    {
+        var r = Commands.Execute(CommandSource.Console, line);
+        var said = string.Join(" / ", r.Output) + (r.Error is null ? "" : $" ERROR {r.Error}");
+        Info($"/{line} -> {said}");
+        return said;
+    }
+
+    private async Task<List<EntityDamagedEvent>> Blasts(EntityId bot, EntityId target, int n, float fire)
+    {
+        var m = Mark();
+        for (var i = 0; i < n; i++)
+        {
+            if (World.Position(target) is not { } p) break;
+            await Explosions.Explode(new WorldPosition(p.X, p.Y + 0.5, p.Z),
+                new ExplosionSpec { Radius = 2.5f, Damage = new DamageSetup { Fire = fire }, Look = ExplosionLook.Fireball, Owner = bot, Terrain = null });
+            await Seconds(1.2);
+        }
+        return Since(m, e => e.Target == target);
+    }
+
+    private async Task Q5Creatures(EntityId bot)
+    {
+        var here = World.Position(bot) ?? default;
+        var c = await Enemy(new WorldPosition(here.X + 20, here.Y + 0.5, here.Z));
+        await Seconds(2);
+        var h0 = Combat.GetHealth(c);
+        Run($"creature set {c.Value} level 50");
+        await Seconds(8);
+        Info($"ANSWER5 level 50: health {h0} -> {Combat.GetHealth(c)} (enemy_scaling)");
+        Run($"creature set {c.Value} max-health x10");
+        await Seconds(1);
+        var h1 = Combat.GetHealth(c);
+        Check(h1 is { } x && x.Max >= (h0?.Max ?? 0) * 5, $"max-health x10: {h0} -> {h1}");
+        Run($"creature set {c.Value} health 30");
+        await Seconds(1);
+        Check(Combat.GetHealth(c)?.Current == 30, $"health 30: {Combat.GetHealth(c)}");
+        Run($"creature set {c.Value} min-health 25");
+        var hits = await Blasts(bot, c, 3, 40);
+        var hc = Combat.GetHealth(c);
+        Info($"min-health 25 hits: {string.Join(" | ", hits.Select(Show))}");
+        Check(hc is { Dead: false, Current: 25 } && hits.Any(h => h.Amount > 0), $"min-health 25: hit at 30, it stays at 25 ({hc})");
+        Run($"creature set {c.Value} min-health off");
+        Run($"creature set {c.Value} invulnerable on");
+        Combat.SetHealth(c, 10);
+        hits = await Blasts(bot, c, 2, 40);
+        Check(Combat.GetHealth(c) is { Dead: false, Current: 10 }, $"invulnerable on: health {Combat.GetHealth(c)}, hits {hits.Count}");
+        Run($"creature reset {c.Value}");
+        Gone(c);
+
+        var p = World.Position(bot) ?? here;
+        var said = Run(FormattableString.Invariant($"creature dummy {Vukah} 1 {p.X + 6:0.0} {p.Y + 0.5:0.0} {p.Z:0.0}"));
+        var idText = System.Text.RegularExpressions.Regex.Match(said, @":\s*(\d+)\s").Groups[1].Value;
+        if (!Check(uint.TryParse(idText, out var raw), $"a dummy spawned: {said}")) return;
+        var d = new EntityId(raw);
+        _spawned.Add(d);
+        await Seconds(3);
+        var startAt = World.Position(d);
+        var botHealth = Combat.GetHealth(bot);
+        hits = await Blasts(bot, d, 12, 60);
+        var dh = Combat.GetHealth(d);
+        var endAt = World.Position(d);
+        Info($"dummy hits: {string.Join(" | ", hits.Select(Show))}; health {dh}; at {startAt} -> {endAt}; bot health {botHealth} -> {Combat.GetHealth(bot)}");
+        Check(hits.Count >= 10 && hits.All(h => h.Amount > 0) && dh is { Dead: false } && Spawn.Exists(d),
+            $"the dummy took {hits.Count} hits, each with a number ({string.Join(",", hits.Select(h => h.Amount))}), and lives ({dh})");
     }
 
     // ---- 4. Items.Give on a full bag -------------------------------------------------------------------------------------
