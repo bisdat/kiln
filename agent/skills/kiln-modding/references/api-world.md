@@ -121,6 +121,34 @@ thread; Kiln sends the values to joined Kiln clients. Ask `ActionSpeed.Available
 `Combat.Shelter(player)` (dev.32.1, mod API 0.2.34) makes a player no one's target until the handle is disposed; `Combat.IsSheltered`
 asks. Kiln provides the mechanism, where it applies is your mod's choice.
 
+## Mods' own attributes (dev.32.37)
+
+Full guide: `docs/kiln/services/attributes.md` ("Mods' own attributes"). Kiln.Combat, namespace `Kiln`.
+
+```csharp
+var echo = Attributes.Define("spell-echo", new() { DisplayName = "Spell Echo", Format = AttributeFormat.Percent, Max = 1 });
+var ring = Blocks.Define("echo-ring", new PerkBlock { Name = "Echoing", Modifies = { [Stat.Of(echo)] = 0.15 } });
+Combat.OnDamageCalculated((ref DamageCalculation h) => { if (Random.Shared.NextDouble() < echo.Get(h.Attacker)) h.Amount *= 2; });
+```
+
+- **Define once at load**; the key is `<mod id>:<name>` (`"mymod:spell-echo"`), the ids are attribute ids like the game's
+  (FNV-1a of a GUID made from the key), the same everywhere. `ModAttribute` converts to `AttributeId`; its `DisplayName` is
+  never null.
+- **Shape**: `Value = clamp(Base x Multiplier + Adder, Min, Max)`; Base starts at `Default`, Multiplier at 1. A grant of the
+  attribute adds to the Adder; `Stat.Of(attr, ModAttributeSlot.Base)` / `.Multiplier` pick a slot.
+- **Grants are the game's**: `Modifies = { [Stat.Of(attr)] = v }` in a perk, status, talent or affix; armour
+  `Bonus = { [EquipBonus.Of(attr)] = v }` (a worn program for the wearer, tooltip line "+15% Spell Echo" on Kiln clients);
+  JSON names it by key. Game data names it by `attr.Guid` (generic attribute perk `937e39f4`). Nothing is saved: grants re-apply
+  on load; `attr.Add/Set` from code (server tick) last while the entity is in the world.
+- **Reads**: `attr.Get(entity)` any thread, never waits, also inside combat hooks. Joined client: players' values the server
+  sent on `kiln:attributes`; vanilla clients see nothing, effects still run on the server.
+- **Formula**: `Formula = (in AttributeFormulaInput i) => i.Value + 0.01 * i.Get(otherAttr)`, about 5 times a second on the
+  server, clamped; must not throw or allocate.
+- **Effects** are yours, in Kiln's hooks: `Combat.OnDamageCalculated` (with the weapon), `Combat.OnRelease` (projectiles),
+  `Combat.OnCost` (mana/stamina), `Combat.OnRegen`, `ActionSpeed` (staffs, wands, bows).
+- **Limits**: 256 mod attributes, 4096 entities with values at once; not a `Scaled*ImpactConfig` source nor `applyDamage`'s
+  `damageScaleAttribute`; the game's Attributes screen cannot show it (the Kiln panel beside the character screen does).
+
 ## Summon ownership, hit cause, and unheld combat events (dev.32.30+)
 All APIs below run on the **server and local co-op host only** (`[ServerOnly]` / server simulation). Joined clients do not run
 combat hooks or spawn-owner resolution; send totals with `Kiln.Network`, or read client HUD changes via `Ui.DamageNumbers`,
