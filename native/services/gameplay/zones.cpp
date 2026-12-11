@@ -110,7 +110,9 @@ uint32_t zone_check(KilnEntity player, double x, double y, double z, uint32_t ac
     const ZoneSet* s = g_current.load(std::memory_order_acquire);
     if (!s || !(s->deny_union & action)) return 0;
     const bool is_player = player >= 1 && player <= 1023;
-    if (action != KILN_GAMEPLAY_DENY_SPAWN && !is_player) return 0;  // zones restrict players only
+    // zones restrict players, and (since 0.2.0-dev.32.37) KILN_GAMEPLAY_UNOWNED: an explosion or a creature, which no
+    // zone allows; any other entity passes
+    if (action != KILN_GAMEPLAY_DENY_SPAWN && !is_player && player != KILN_GAMEPLAY_UNOWNED) return 0;
     // the SMALLEST_WINS zones: only the smallest that holds the position decides, whatever its own denies (so it is
     // looked for only when one of them denies this action at all)
     const bool ranked = (s->ranked_deny & action) != 0;
@@ -156,7 +158,7 @@ uint32_t zone_check_sphere(KilnEntity player, KilnVec3 c, double radius, uint32_
     const ZoneSet* s = g_current.load(std::memory_order_acquire);
     if (!s || !(s->deny_union & action)) return 0;
     const bool is_player = player >= 1 && player <= 1023;
-    if (action != KILN_GAMEPLAY_DENY_SPAWN && !is_player) return 0;  // zones restrict players only (zone_check)
+    if (action != KILN_GAMEPLAY_DENY_SPAWN && !is_player && player != KILN_GAMEPLAY_UNOWNED) return 0;  // as zone_check
     if (!(radius > 0) || !std::isfinite(radius) || !std::isfinite(c.x) || !std::isfinite(c.y) || !std::isfinite(c.z))
         return kZoneUndecided;
     // SMALLEST_WINS (as zone_check; work-49, 12-03): a flagged zone's deny that reaches the sphere is lifted only when the

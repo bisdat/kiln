@@ -27,6 +27,7 @@
 | Shipping cooked models, Impact listings or other game-derived files | redistributes game data | ship sources and a `cook.json` recipe; `assets/cooked/` is gitignored |
 | Replacing a registered Impact program in place | refused: running instances read program code live | clone it to a new GUID |
 | A Kiln impact without damage configs | it hits for 0 (no used item) | pass `Damage1` (e.g. `DamageSetup.FireOnly(10f)`) in the configs |
+| `DamageSetup` `Wood`/`Stone`/`Metal`/`Explosion` before dev.32.37 | Kiln wrote them as floats into the game's sint32: `Explosion = 20` hit for about 1.1 billion | dev.32.37+ writes and reads whole numbers; an `[ImpactNative]` method with a `DamageSetup` argument needs a rebuild with the dev.32.37 MDK |
 | `Abilities.PlaySequence` on a sequence that consumes the used item (every potion and food) | it has no used item, and the game reads one with no check: the server dies | Kiln refuses it and logs why: play a copy with the event's `consume` off, or let the player use the item |
 | An Impact native's argument left unconnected | a native that reads it with no check kills the server (`hasAttackCategory`'s `matchAll`) | the linter says `E_UNCONNECTED`, and kiln.abilities refuses the program |
 | An Impact loop without an exit | hangs the server's simulation step | the linter warns (`W_LOOP`): add an exit |

@@ -148,6 +148,16 @@ internal static unsafe class GameplayNative
         t != null && t->Header.Size >= 144
             ? *(delegate* unmanaged[Cdecl]<ulong, uint, int>*)((byte*)t + 136) : null;
 
+    /// <summary>zone_denies_sphere (since 0.2.0-dev.32.16, after request_hooks), or null when the DLL predates it.</summary>
+    public static delegate* unmanaged[Cdecl]<uint, Vec3, double, uint, uint*, byte> ZoneDeniesSphere(Table* t) =>
+        t != null && t->Header.Size >= 152
+            ? *(delegate* unmanaged[Cdecl]<uint, Vec3, double, uint, uint*, byte>*)((byte*)t + 144) : null;
+
+    /// <summary>terraform_exempt (since 0.2.0-dev.32.37, after zone_denies_sphere), or null when the DLL predates it.</summary>
+    public static delegate* unmanaged[Cdecl]<ulong, uint, uint, int> TerraformExempt(Table* t) =>
+        t != null && t->Header.Size >= 160
+            ? *(delegate* unmanaged[Cdecl]<ulong, uint, uint, int>*)((byte*)t + 152) : null;
+
     private static Table* _table;
     public static Table* T => _table != null ? _table : (_table = Services.Get<Table>("kiln.gameplay", 1));
 

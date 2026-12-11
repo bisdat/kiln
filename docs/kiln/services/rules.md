@@ -76,7 +76,7 @@ Every member is optional (null: no opinion).
 | `BuildRefund` | multiplier | what dismantling and undo give back | server |
 | `FreeCrafting` | switch | crafting takes no materials and needs none: the recipe's payment answers "paid" inside the game's own transaction, the output goes in as usual. This covers every craft made from a crafting menu: in the inventory, at a crafting station and with an NPC crafter. A recipe's water is still taken. A production station's own cycle (smelter, kiln, loom and the others that work over time) still takes its inputs from the station's slots, and filling a station moves real items. In the game's crafting menus Craft and Craft x10 are enabled without the materials when the game's other checks pass (the menus' own dry run, through kiln.items) | server (+ client for the buttons) |
 | `KeepConsumables` | switch | fired arrows, thrown items (bombs), staff ammunition, health and mana potions and healing food are not used up: the game's consume removals remove nothing (`KeptConsumables`). Food and drink buffs, bandages, lotions, flasks and scrolls too, where `rules.consume_buff` resolves (`KeptFoodAndPotions`; see "How the hooks decide") | server |
-| `DigDamage` | multiplier | the damage the player's tools deal to terrain and blocks; 1000 = one hit | server |
+| `DigDamage` | multiplier | the damage the player's tools deal to terrain and blocks; 1000 = one hit. Never an explosion's (a thrown bomb, `Explosions.Explode`, `Terrain.Damage`): a blast has its own strength | server |
 | `DigRadius` | factor 0.25..4 | the radius of the player's digging (the pickaxe: the game's Remove edit); the hit's damage grows with the sphere's volume (the factor cubed), so the larger dig goes about as deep (see "Tool tuning"). Since 0.2.0-dev.32.16 | server |
 | `RakeRadius` | factor 0.25..4 | the radius of the player's flattening (the rake: Flatten, FlattenHorizontal). Since 0.2.0-dev.32.16 | server |
 | `OvergrowthRadius`, `DecayRadius` | factor 0.25..4 | the radius in which the player's tools add or remove overgrowth, or decay. Since 0.2.0-dev.32.16 | server |
@@ -929,8 +929,9 @@ rules on what a player's tools do to terrain, as `PlayerRules` members and `kiln
   kiln.log once per reason). The argument places are sigdb constants (`rules/terraform.arg_*`), the kinds' values and
   the damage setup's fields are read by name through kiln.types.
 - **Protection stays intact (the reach check).** A larger hit never reaches where the game's hit at the same point could
-  not. The game decides a player's terraforming in a base, and kiln.gameplay decides its zones, by the hit's point
-  (docs/re/building.md 1.3 "Bases"). So before a scaled hit runs, Kiln takes the hit's point (the native's transform
+  not. The game decides a player's terraforming in a base by the hit's point (docs/re/building.md 1.3 "Bases"); since
+  0.2.0-dev.32.37 kiln.gameplay decides its zones over the hit's whole sphere ([gameplay.md](gameplay.md), "Terraforming
+  by explosions and creatures"), so a hit next to a zone no longer reaches into it at factor 1 either. So before a scaled hit runs, Kiln takes the hit's point (the native's transform
   argument, `rules/terraform.arg_transform`, `keen::WorldTransform.position` through kiln.types) and the larger radius,
   and runs the hit at factor 1 (the game's own call) when the larger sphere touches a base the point is outside of
   (BuildZoneSystem's base list, the same records and checks as the active-altar rules: `tools/area.*`,

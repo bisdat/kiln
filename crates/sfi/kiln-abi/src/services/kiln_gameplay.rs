@@ -95,6 +95,7 @@ pub const KILN_GAMEPLAY_TRANSFER_ALL: i32 = 2;
 pub const KILN_GAMEPLAY_TRANSFER_AMOUNT: i32 = 3;
 pub const KILN_GAMEPLAY_TRANSFER_HALF: i32 = 1;
 pub const KILN_GAMEPLAY_TRANSFER_ONE: i32 = 0;
+pub const KILN_GAMEPLAY_UNOWNED: u32 = 4294967295;
 pub const KILN_GAMEPLAY_VERSION: u32 = 1;
 pub const KILN_GAMEPLAY_ZONE_ALLOW_ADMINS: i32 = 1;
 pub const KILN_GAMEPLAY_ZONE_BOX: i32 = 2;
@@ -246,4 +247,5 @@ pub struct KilnGameplayApi {
     pub request_build: Option<unsafe extern "C" fn(KilnOwner) -> KilnResult>,
     pub request_hooks: Option<unsafe extern "C" fn(KilnOwner, u32) -> KilnResult>,
     pub zone_denies_sphere: Option<unsafe extern "C" fn(KilnEntity, KilnVec3, f64, u32, *mut u32) -> bool>,
+    pub terraform_exempt: Option<unsafe extern "C" fn(KilnOwner, KilnEntity, u32) -> KilnResult>,
 }

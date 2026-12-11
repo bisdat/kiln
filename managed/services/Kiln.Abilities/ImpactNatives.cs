@@ -19,7 +19,9 @@ namespace Kiln;
 /// argument. Parameter types: <c>int</c> (sint32), <c>uint</c> (uint32), <c>float</c> (float32), <c>bool</c>,
 /// <c>TimeSpan</c> (Time), <see cref="EntityId"/> (ecs.EntityId), <see cref="Vector3"/> (float3), <see cref="DamageSetup"/>
 /// (impact.DamageSetup); <c>ref</c> or <c>out</c> for an argument the native writes (a live view of the program's
-/// variable: a write is there at once; a <c>ref TimeSpan</c> is copied back after the method); <see cref="Optional{T}"/>
+/// variable: a write is there at once; a <c>ref TimeSpan</c> or <c>ref DamageSetup</c> is copied back after the method;
+/// a DamageSetup's Wood, Stone, Metal and Explosion are the game's whole numbers, rounded on the way back, since
+/// 0.2.0-dev.32.37 with a mod built against that MDK); <see cref="Optional{T}"/>
 /// for one the program may leave not connected; <c>[Raw] uint</c> for one the program may pass as a raw integer. The
 /// return type is <c>bool</c> or <c>byte</c> (what the ECALL pushes) or <c>void</c> (pushes 1). The build generates
 /// the native's registration, its typed declaration in <c>impact/natives.json</c> and a <see cref="NativeRef"/>

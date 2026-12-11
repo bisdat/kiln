@@ -26,7 +26,8 @@ bool discard_wanted() { return false; }
 ByteRange discard_reads(bool) { return ByteRange{0,0}; }
 bool discard_held(KilnEntity,bool,const uint8_t*) { return false; }
 
-bool seh_call(WalkFn,void*,unsigned long*) { return false; }
+bool seh_live=false;  // terraform-owner: the hook reads the made-up call's arguments
+bool seh_call(WalkFn f,void* c,unsigned long*) { if(!seh_live) return false; f(c); return true; }
 bool seh_build_target(uintptr_t) { return true; }
 bool seh_subscriber(KilnGameplayFn f,KilnGameplayEvent* e,void* u,uint32_t* v,unsigned long*) { *v=f(e,u); return true; }
 bool seh_get_transform(uintptr_t,KilnEntity,const int64_t**) { return false; }
@@ -69,6 +70,7 @@ static uint32_t KILN_CALL event(KilnGameplayEvent*,void*) { return interest; }
 static unsigned unchecked_installs=0; static bool sigfail=false, always_unchecked=false; static std::vector<std::string> logged;
 static long seen(const char* text) { return std::count_if(logged.begin(),logged.end(),[&](const std::string& s) { return s.find(text)!=std::string::npos; }); }
 
+static uint64_t original_rax=7;  // what the "game's" function returns (terraform-owner: its result buffer, as the game's)
 static void dispatch_func(uint32_t func_id, KilnCallFrame& f) {
     KilnGameFuncCall call{};
     call.size = sizeof(call);
@@ -82,7 +84,7 @@ static void dispatch_func(uint32_t func_id, KilnCallFrame& f) {
     }
     if (!(call.flags & KILN_GF_CALL_CANCELLED)) {
         ++originals;
-        f.rax = 7;
+        f.rax = original_rax;
     }
     for (auto& s : subs) {
         if (s.func_id == func_id && s.phase == KILN_GF_PHASE_AFTER) s.fn(&call, s.user);
@@ -238,6 +240,154 @@ int main(int argc,char** argv) {
         kg::tick_subscribers(); CHECK(runs==5 && mine==1);
         CHECK(kg::t_subscribe(77,1,counted,&tag,&h)==KILN_ERR_REVOKED); CHECK(kg::t_unsubscribe(kept)==KILN_OK);
         cleanup(); std::printf("remaining %s: %u checks, %u failures\n",mode.c_str(),checks,failed); return failed ? 1 : 0;
+    }
+    if(mode=="terraform-owner") {
+        // 0.2.0-dev.32.37: the terraforming hook checks every call, whoever it acts for, over its whole sphere.
+        // A made-up call as the game passes it: args -> {handles, 9}; ctx = NativeCtx {layout, n, data, size, .., iter at
+        // +0x30}; the iterator's ImpactHierarchy at +0x20 {parent, root, weapon, permissionCheckId}.
+        kg::seh_live=true;
+        kg::L.arg_offset=0xe; kg::L.arg_base=0x10; kg::L.arg_stride=24;
+        kg::L.terra_ctx_iter=0x30; kg::L.terra_iter_hier=0x20; kg::L.terra_hier_root=4; kg::L.terra_hier_perm=0xc;
+        kg::F.terraform_owner=true;
+        static uint32_t impact_entity=0;
+        kg::hooks_set_impact_entity_for_test([](uintptr_t a)->uint32_t { return a ? impact_entity : 0u; });
+        CHECK(kg::t_request_hooks(77,4)==KILN_OK); CHECK(kg::hooks_installed(4));
+        KilnGameplayZone zone{}; zone.size=sizeof zone; zone.shape=KILN_GAMEPLAY_ZONE_SPHERE; zone.radius=10;
+        zone.deny=KILN_GAMEPLAY_DENY_TERRAFORM; uint64_t empty=0; zone.allowed_steam_ids=&empty; uint32_t zid=0;
+        CHECK(kg::zone_add(77,&zone,&zid)==KILN_OK);
+        struct Var { uint8_t pad[0xe]; uint16_t offset; uint8_t pad2[8]; };
+        static_assert(sizeof(Var)==24);
+        struct Iter { void* accessor; uint8_t pad[0x18]; uint32_t* hier; };
+        struct Ctx { const Var* layout; uint64_t n; uint8_t* data; uint64_t size; uint64_t r20, r28; Iter* iter; };
+        struct Slice { const uint32_t* data; uint64_t count; };
+        struct Call {
+            Var vars[9]{}; uint8_t data[128]{}; uint32_t handles[9]{}; uint32_t hier[4]{}; Iter iter{}; Ctx ctx{}; Slice slice{};
+            uint8_t out[16]{};
+            // root: 0 = unconnected; hier: false = the impact has no ImpactHierarchy
+            // type: keen::TerraformingType (the test's names: Remove 0, Add 1, Flatten 2, FlattenHorizontal 3); r6 / r7:
+            // rangeAdd / rangeFlatten, 0 = unbound
+            Call(uint32_t root, bool has_hier, uint32_t hroot, uint32_t hperm, double x, float range, uint8_t type=0,
+                 float r6=0, float r7=0) {
+                const uint16_t off[9]={0,8,40,44,0,64,68,72,0};
+                for(int i=0;i<9;++i) vars[i].offset=off[i];
+                handles[0]=root ? 0x10000u : 0; handles[1]=0x10001u; handles[2]=0x10002u; handles[3]=0x10003u; handles[5]=0x10005u;
+                handles[6]=r6>0 ? 0x10006u : 0; handles[7]=r7>0 ? 0x10007u : 0;
+                data[40]=type; std::memcpy(&data[68],&r6,4); std::memcpy(&data[72],&r7,4);
+                std::memcpy(&data[0],&root,4);
+                const int64_t pos[3]={static_cast<int64_t>(x*4294967296.0),0,0}; std::memcpy(&data[8],pos,sizeof pos);
+                std::memcpy(&data[64],&range,4);
+                hier[1]=hroot; hier[3]=hperm;
+                static int accessor_target=0;
+                iter.accessor=&accessor_target; iter.hier=has_hier ? hier : nullptr;
+                ctx.layout=vars; ctx.n=9; ctx.data=data; ctx.size=sizeof data; ctx.iter=&iter;
+                slice.data=handles; slice.count=9;
+            }
+            // true: the game's function ran (not refused)
+            bool run() {
+                const unsigned before=originals;
+                KilnCallFrame f{}; f.gpr[0]=reinterpret_cast<uint64_t>(out); f.gpr[1]=reinterpret_cast<uint64_t>(&slice);
+                f.gpr[2]=reinterpret_cast<uint64_t>(&ctx);
+                original_rax=reinterpret_cast<uint64_t>(out);
+                dispatch_func(gf::gameplay::terraformImpact::kStableId,f);
+                original_rax=7;
+                return originals==before+1;
+            }
+        };
+        // an unowned explosion (no root argument, no player in its hierarchy) inside the zone: refused, as a missing argument
+        { Call c(0,true,0,0,0,2.5f); CHECK(!c.run()); CHECK(c.out[0]==0x18); }
+        // its impact has no ImpactHierarchy at all (an enemy's, a barrel's): refused too
+        { Call c(0,false,0,0,0,2.5f); CHECK(!c.run()); }
+        // a player's explosion: the crater child keeps the thrower as permissionCheckId (root broken): refused for them
+        { Call c(0,true,0,5,0,2.5f); CHECK(!c.run()); }
+        // rootImpactId wins when it is a player
+        { Call c(0,true,5,0,0,2.5f); CHECK(!c.run()); }
+        // the whole sphere: centre 12 m out, radius 2.5 reaches 9.5 m (inside the 10 m zone): refused; 1.5 does not reach
+        { Call c(0,true,0,0,12,2.5f); CHECK(!c.run()); }
+        { Call c(0,true,0,0,12,1.5f); CHECK(c.run()); }
+        // a player's tool (root argument): also checked over its sphere now (12 m out, radius 2.5)
+        { Call c(5,false,0,0,12,2.5f); CHECK(!c.run()); }
+        { Call c(5,false,0,0,12,1.5f); CHECK(c.run()); }
+        // a creature's own tool program (root argument, not a player): passes, as before
+        { Call c(5000,false,0,0,0,2.5f); CHECK(c.run()); }
+        // far from the zone: runs
+        { Call c(0,true,0,0,30,2.5f); CHECK(c.run()); }
+        // terraform_exempt: a mod's own impact that asked to ignore Kiln's zones runs; another entity's call does not
+        CHECK(kg::kTable.header.size>=offsetof(KilnGameplayApi,terraform_exempt)+sizeof(void*) && kg::kTable.terraform_exempt);
+        CHECK(kg::kTable.terraform_exempt(77,4242,100)==KILN_OK);
+        impact_entity=4242; { Call c(0,true,0,0,0,2.5f); CHECK(c.run()); }
+        impact_entity=4243; { Call c(0,true,0,0,0,2.5f); CHECK(!c.run()); }
+        CHECK(kg::kTable.terraform_exempt(77,4242,0)==KILN_OK);
+        impact_entity=4242; { Call c(0,true,0,0,0,2.5f); CHECK(!c.run()); }
+        CHECK(kg::kTable.terraform_exempt(77,0,10)==KILN_ERR_INVALID_ARGUMENT);
+        CHECK(kg::kTable.terraform_exempt(77,4242,1)==KILN_OK); CHECK(kg::hooks_terraform_exempt_clear(77)==1u);
+        // the world goes: its exemptions go with it (entity ids are reused in the next one)
+        CHECK(kg::kTable.terraform_exempt(77,4242,100)==KILN_OK);
+        kg::hooks_terraform_exempt_reset();
+        impact_entity=4242; { Call c(0,true,0,0,0,2.5f); CHECK(!c.run()); }
+        // the range a call's kind works with: a Remove is judged by `range` only, not by a rangeAdd / rangeFlatten its
+        // program also binds (a pickaxe's dig next to a zone); Add by rangeAdd, Flatten and FlattenHorizontal by rangeFlatten
+        kg::L.terra_kind_add=1; kg::L.terra_kind_flatten=2; kg::L.terra_kind_flatten_h=3;
+        { Call c(5,false,0,0,12,1.5f,0,5.f,5.f); CHECK(c.run()); }        // Remove: 1.5 m from 12 m stays out of the 10 m zone
+        { Call c(5,false,0,0,12,1.5f,1,5.f,0); CHECK(!c.run()); }         // Add: rangeAdd 5 reaches in
+        { Call c(5,false,0,0,12,1.5f,1,0,5.f); CHECK(c.run()); }          // Add does not work with rangeFlatten
+        { Call c(5,false,0,0,12,1.5f,2,0,5.f); CHECK(!c.run()); }         // Flatten: rangeFlatten 5 reaches in
+        { Call c(5,false,0,0,12,1.5f,3,0,5.f); CHECK(!c.run()); }         // FlattenHorizontal too
+        { Call c(5,false,0,0,12,1.5f,2,5.f,0); CHECK(c.run()); }          // Flatten does not work with rangeAdd
+        { Call c(0,true,0,0,12,1.5f,0xFF,5.f,5.f); CHECK(c.run()); }      // no kind bound (the template's Remove)
+        // the kinds' names unresolved: the largest bound range, the safe side
+        kg::L.terra_kind_add=kg::L.terra_kind_flatten=kg::L.terra_kind_flatten_h=-1;
+        { Call c(5,false,0,0,12,1.5f,0,5.f,0); CHECK(!c.run()); }
+        // a player's own tool inside a zone that allows them (their base) runs over its whole sphere; another's does not
+        static KilnPlayersApi players{};
+        players.header={sizeof players,1};
+        players.list=[](uint32_t,KilnPlayer* out,uint32_t cap,uint32_t* n)->KilnResult {
+            *n=1; if(cap<1) return KILN_ERR_BUFFER_TOO_SMALL;
+            out[0]=KilnPlayer{}; out[0].size=sizeof(KilnPlayer); out[0].entity=5; out[0].steam_id=111; return KILN_OK;
+        };
+        kg::zones_set_players_service(&players);
+        KilnGameplayZone own=zone; own.center={100,0,0}; uint64_t steam=111; own.allowed_steam_ids=&steam; own.allowed_count=1;
+        uint32_t own_id=0; CHECK(kg::zone_add(77,&own,&own_id)==KILN_OK); kg::zones_refresh();
+        { Call c(5,false,0,0,100,2.5f); CHECK(c.run()); }                 // their pickaxe in their own base
+        { Call c(5,false,0,0,108,1.5f); CHECK(c.run()); }                 // near its edge, the sphere still inside
+        { Call c(0,true,0,5,100,2.5f); CHECK(c.run()); }                  // their own thrown TNT's crater in it
+        { Call c(6,false,0,0,100,2.5f); CHECK(!c.run()); }                // another player's pickaxe
+        { Call c(0,true,0,0,100,2.5f); CHECK(!c.run()); }                 // an unowned blast
+        // BuildEvents: a refusal is reported for the player it refused (a tool's, or the thrower of a crater); a call that
+        // ran only for a player's own tool, as before (no zone, no change: a bomb's crater is no BuildEvent); unowned: none
+        static std::vector<std::pair<KilnEntity,uint32_t>> builds;
+        const KilnGameplayFn record=[](KilnGameplayEvent* e,void*)->uint32_t {
+            if(e->kind==KILN_GAMEPLAY_BUILD) builds.emplace_back(e->actor,e->zone); return 0; };
+        // (a BuildEvent subscriber, put in directly: this harness installs no building hooks, which t_subscribe asks for)
+        kg::hooks_post();  // the records of the calls above go first
+        kg::g_subs.push_back({999,77,1u<<KILN_GAMEPLAY_BUILD,record,nullptr,true}); kg::recompute_mask();
+        builds.clear();
+        { Call c(0,true,0,6,0,2.5f); CHECK(!c.run()); } kg::hooks_post();
+        CHECK(builds.size()==1 && builds[0]==std::make_pair(KilnEntity{6},zid));
+        builds.clear();
+        { Call c(0,true,0,0,0,2.5f); CHECK(!c.run()); } kg::hooks_post();
+        CHECK(builds.empty());
+        { Call c(0,true,0,6,30,2.5f); CHECK(c.run()); } kg::hooks_post();
+        CHECK(builds.empty());
+        { Call c(6,false,0,0,30,2.5f); CHECK(c.run()); } kg::hooks_post();
+        CHECK(builds.size()==1 && builds[0].first==6 && builds[0].second==0);
+        kg::g_subs.pop_back(); kg::recompute_mask();
+        // zone_denies / zone_denies_sphere with KILN_GAMEPLAY_UNOWNED: no zone allows it; 0 (no player) stays allowed
+        uint32_t z=0;
+        CHECK(kg::kTable.zone_denies(KILN_GAMEPLAY_UNOWNED,{0,0,0},KILN_GAMEPLAY_DENY_TERRAFORM,&z) && z==zid);
+        CHECK(!kg::kTable.zone_denies(0,{0,0,0},KILN_GAMEPLAY_DENY_TERRAFORM,&z));
+        CHECK(kg::kTable.zone_denies_sphere(KILN_GAMEPLAY_UNOWNED,{12,0,0},2.5,KILN_GAMEPLAY_DENY_TERRAFORM,&z) && z==zid);
+        CHECK(!kg::kTable.zone_denies_sphere(KILN_GAMEPLAY_UNOWNED,{12,0,0},1.5,KILN_GAMEPLAY_DENY_TERRAFORM,&z));
+        CHECK(!kg::kTable.zone_denies_sphere(4242,{0,0,0},2.5,KILN_GAMEPLAY_DENY_TERRAFORM,&z));
+        // without gameplay.terraform_owner (an older build) an unowned call passes, as before 0.2.0-dev.32.37
+        // the impact's entity cannot be told (CurrentEntityId unresolved): an exemption could never match
+        kg::hooks_set_impact_entity_for_test(nullptr);
+        CHECK(kg::kTable.terraform_exempt(77,4242,10)==KILN_ERR_UNAVAILABLE);
+        kg::F.terraform_owner=false;
+        CHECK(kg::kTable.terraform_exempt(77,4242,10)==KILN_ERR_UNAVAILABLE);
+        { Call c(0,true,0,0,0,2.5f); CHECK(c.run()); }
+        { Call c(5,false,0,0,0,2.5f); CHECK(!c.run()); }  // a tool's call is still checked
+        kg::zones_retire(); cleanup();
+        std::printf("remaining %s: %u checks, %u failures\n",mode.c_str(),checks,failed); return failed ? 1 : 0;
     }
     if(mode.starts_with("r4-")) {
         if(mode=="r4-legacy-retry" || mode=="r4-legacy-retry-noworld") {

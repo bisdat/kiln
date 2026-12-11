@@ -1266,6 +1266,11 @@ struct DiggerFrame {
     uint64_t epoch = 0;
 };
 constexpr int kDiggerDepth = 8;
+// The digger is the native's root argument only: a player's own tool (pickaxe, rake, brushes). A call without one (an
+// explosion, a player's thrown TNT whose crater names the thrower in its ImpactHierarchy, an enemy's terrain damage, Kiln's
+// Terrain.Damage / Explosions.Explode) has digger 0, so DigDamage and MineAnyMaterial never touch it: an explosion's
+// strength is its own (docs/kiln/services/rules.md "Tool tuning"). kiln.gameplay resolves such a call's owner for its
+// zones (terra_owner.h), not for the player's rules.
 thread_local uint32_t t_digger = 0;  // the player whose terraforming runs on this thread
 thread_local DiggerFrame t_digger_stack[kDiggerDepth];
 thread_local int t_digger_depth = 0;

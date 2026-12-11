@@ -95,6 +95,7 @@ enum: None, Player, Creature, Npc, Prop, Pickup, Other, All, Default
 - `static Enable() -> bool` — Makes sure the native service delivers events to the bus.
 - `static EntityEventsAvailable { get; } -> bool` — True when this build can provide entity lifecycle events (capability `gameplay.entity_events`).
 - `static IsDenied(EntityId player, WorldPosition position, GameplayActions action, out uint zoneId) -> bool` — Would `action` by `player` at `position` be denied by a zone?
+- `static IsDeniedInSphere(EntityId actor, WorldPosition center, double radius, GameplayActions action, out uint zoneId) -> bool` `upcoming` — Would `action` by `actor` be denied anywhere in the sphere of `radius` metres around `center`?
 - `static KindOf(EntityId entity) -> InteractionKinds` `0.2.30` — What an entity is for interactions (one flag; None for a player or an entity with no offers).
 - `static Protect(ProtectionZone zone) -> ZoneHandle` — Adds a protection zone, owned by the calling mod (removed when it unloads).
 - `static ProtectedObjects { get; } -> IReadOnlyList<ObjectProtectionHandle>` `0.2.30` — The protections of every mod now.
@@ -102,6 +103,7 @@ enum: None, Player, Creature, Npc, Prop, Pickup, Other, All, Default
 - `static Recipe(uint id) -> GameplayRecipe?` — A recipe by id, or null.
 - `static ReplaceNaturalSpawns(Guid from, Guid to, double chance = 1) -> IDisposable` — Natural spawns of `from` spawn `to` instead, with probability `chance` (0..1): decided inside the random spawner's...
 - `static Status { get; } -> GameplayStatus?` — The service's state, or null when the native service is not loaded.
+- `static readonly Unowned -> EntityId` `upcoming` — The actor of something no player did: an explosion without an owner, a creature's terrain damage, a barrel, a meteor.
 - `static WatchEntities(EntityCategories categories) -> IDisposable` — Which entities `EntityJoinLevelEvent` / `EntityLeaveLevelEvent` report: the union of every mod's requests...
 - `static WatchTeleports(EntityId entity, bool watch = true) -> void` — Adds (or removes) a non-player entity to the teleport watch list, so `TeleportEvent` and `TeleportedEvent` fire for it.
 - `static WorkshopRecipes(uint workshop) -> IReadOnlyList<uint>` — The recipe ids a workshop (a station kind; 0 = hand crafting) offers.

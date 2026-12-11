@@ -1177,3 +1177,55 @@ an ignore mask (the buff pouch's use: fuel); the rest pay their item's costs (`i
 `SequenceEventImpactConfig`, `0x0e19190e`, added at spawn when the event carries configs) and are copied into the impact's
 instance as its program starts (section 1): their meaning is each program's (38 ids over the hits, AttackMod-like floats on 689),
 so they are raw configs, which the registry's raw tier holds only as a top-level map today (section 12).
+
+## 15. Explosions (0.2.0-dev.32.37, Explosions.Explode and Terrain.Damage; server 27235125, client 27234833) **[dis] [data]**
+
+From the research report of 12-11 (REA on both exes and `tools/kfc` / `tools/impact` over the game data; kept in the lane's
+notes, `dev32/out/rea-explosions/REPORT.md`) and this lane's own disassembly of program `80a2448f` (`tools/impact dis`).
+
+- **There is no explosion system.** An explosion is a short-lived entity whose Impact program damages what touches its
+  Combat collider sphere. 98 of the 164 `Explosion_*` templates run program `80a2448f` (id `0x7a120ee8`): wait `WaitTime`
+  (config `0xe21b4b72`, default 0); getRoot, getSelf, getTransform, applyOffset(`SpawnOffset`); spawnEntity(
+  `SpawnTemplate_Pre`, config `0xf6a785cd` alias SpawnTemplate, breakImpactHierarchy true); onEvent(OnCollision),
+  filterConsecutiveHits, filterFriends (its 4th argument `impact_nodes.BoolValueNode::value`, config `0x5bc6cb10`, true by
+  default; barrels, mines and the bomb crate set it false), filterSameRoot (inverted); for each collision of **that one
+  step**: applyDamage(root, other, ..., `PushBackStrength`, `hitReactionType`, `Damage1` config `0x72864524`, ...) and the
+  two debuffs (`DebuffType`/`DebuffDuration` 12 s, `DebuffType1`/`DebuffDuration1`); then wait `PostWaitTime` (150 ms),
+  spawn `SpawnTemplate_Post`, dself. A Fireball has no SpawnTemplate config: the program spawns "no template" there
+  without harm, which is what Kiln writes to turn a carrier's own crater off.
+- **Damage without an item:** `Damage1` is (power(weapon) + power(ammo)) x distribution in a throw. A spawned explosion
+  without an item (RunImpact, traps) gets only its template's configs: TNT's template has no damage, so it hits for 0;
+  barrels and mines carry a damage distribution of their own. Explosion damage times the target's
+  `DamageSusceptibility_Explosion` (424 of 435 enemies 1.0, up to 6.0).
+- **Craters** are separate `Terraform_*` impacts that call `terraforming` once (19 programs; `Base_Terraform_Explosion`
+  `ea4abbf1`: getSelf, getTransform, applyOffset, terraforming(root unbound, transform, `TerraformingType`, 
+  `DamageTerraformingSetup` 5 x sint32 soft..veryHard, `Material`, `RangeTerraforming`), template defaults 3 m and
+  3000/2500/2000/1500/100, lifetime 2 s). Work box = position ± range, used as a sphere. Damage per cell = setup[hardness]
+  x the server's miningDamageFactor x the wood/stone/metal modifier (`rules/TerrainDamage`); cost = health / damage;
+  Unbreakable (terrain ids 5, 16, 34) gives error 6. Craters outside bases are not saved.
+- **Base protection** of a crater: gameplay.md 5, "Terraforming: whose call it is".
+- **No falloff, no line of sight** [inf]: one Damage1 per target, no distance term in the program; there is no raycast
+  native. Knockback = the hit's push-back; no physics impulse on props or terrain. Camera shake: the hit's weapon
+  category and the caster's sequence, not the explosion. The lab (`mods/tests/explosions-test`) compares two targets.
+- **Explosions.Explode** (Kiln.Abilities, `Explosions/`): Carrier path = RunImpact of the look's vanilla template closest in
+  radius (TNT T1/T3/T4 2.5/3/3.5, Barrel 5, SmallBombCrate 8, Fireball 1..7 2.6..6.2, IceBolt 1..7 1.0..2.8, Meteor 3,
+  scavenger mine 4) with `Damage1` always, push-back and reaction by the game's enum names (kiln.types:
+  `keen::impact::PushBackForce`, `keen::impact::HitReactionType`), `NoiseRange`, the debuff, the friend filter and
+  `SpawnTemplate_Pre` = none for a crater child. Exact path = Kiln's program `explosion_area`
+  (`6b696c6e-6578-706c-8000-000000000001`): forEachEntityWithFactionInRange(every faction, Radius) at the impact, skip the
+  root unless HitsOwner, skip non-enemies of an owner (isEnemy) for NotFriends, applyDamage and applyBuff; the look is
+  the carrier with `WaitTime` 60 s (it dies at its LifeTime before its hits). Only vanilla templates: colliders are shared
+  resources, and a cloned template crashes a vanilla client.
+- **Terrain.Damage** (Kiln.Terrain over Kiln.Abilities): RunImpact(`Base_Terraform_Explosion`, Root = owner) with the
+  three configs written; kiln.abilities observes `terraforming` (`0x9aabd181`) and hands the call's error byte back (0
+  ran, 6 the game's permission, 0x18 a Kiln zone inside the call). kiln.abilities records native calls only in a step
+  whose interest (the listener's answer in the Pre before it) asked for them, so the first blast waits a step for it.
+- **Lab facts (12-11, server 27235125, `mods/tests/explosions-test`) [rt]:** an unowned TNT carrier (no ImpactHierarchy,
+  no Faction) with its friend filter on hit nothing; owned by a player it hit both Vukahs, with the hits credited to the
+  player; with the filter off (config `0x5bc6cb10` false) the unowned one hit both. `DamageSetup`'s wood, stone, metal and
+  explosion are sint32: an `Explosion` written as the float 20.0 hit for 1,101,004,800 (killed at once); as the integer
+  20 it hit for 20. Two Vukahs 0.3 m and 2.0 m from a 3 m blast's centre took the same 20: no falloff. The terraforming
+  call's value byte (+8 of its result) is the kernel's "something changed": 1 for every crater that dug, 0 for
+  `Flatten`, `FlattenHorizontal` and `OvergrowthAdd` run through `Base_Terraform_Explosion` (no root, no `rangeFlatten`)
+  at the surface over a crater and 1 m under untouched open ground, whose cells stayed as they were; `DecayAdd` there
+  answered 1 (paint: not in the cells' fill or material). `Terrain.Damage`'s `Reason` reports it.

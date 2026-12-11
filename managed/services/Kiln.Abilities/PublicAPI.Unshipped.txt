@@ -33,6 +33,80 @@ Kiln.BuffImmunityEnd.TargetGone = 2 -> Kiln.BuffImmunityEnd
 Kiln.BuffImmunityEnd.WorldEnded = 3 -> Kiln.BuffImmunityEnd
 Kiln.EntityBuff.Buff.get -> Kiln.BuffId
 Kiln.EntityBuff.IsIn(Kiln.BuffSlots slots) -> bool
+Kiln.ExplosionLook
+Kiln.ExplosionLook.Barrel = 1 -> Kiln.ExplosionLook
+Kiln.ExplosionLook.BombCrate = 2 -> Kiln.ExplosionLook
+Kiln.ExplosionLook.Fireball = 3 -> Kiln.ExplosionLook
+Kiln.ExplosionLook.IceBolt = 4 -> Kiln.ExplosionLook
+Kiln.ExplosionLook.Meteor = 5 -> Kiln.ExplosionLook
+Kiln.ExplosionLook.Mine = 6 -> Kiln.ExplosionLook
+Kiln.ExplosionLook.None = 7 -> Kiln.ExplosionLook
+Kiln.ExplosionLook.Tnt = 0 -> Kiln.ExplosionLook
+Kiln.ExplosionLooks
+Kiln.ExplosionPath
+Kiln.ExplosionPath.Carrier = 0 -> Kiln.ExplosionPath
+Kiln.ExplosionPath.Exact = 1 -> Kiln.ExplosionPath
+Kiln.ExplosionResult
+Kiln.ExplosionResult.<Clone>$() -> Kiln.ExplosionResult!
+Kiln.ExplosionResult.Carrier.get -> string!
+Kiln.ExplosionResult.Carrier.init -> void
+Kiln.ExplosionResult.Deconstruct(out bool Exploded, out Kiln.ExplosionPath Path) -> void
+Kiln.ExplosionResult.DisplayName.get -> string!
+Kiln.ExplosionResult.DisplayName.init -> void
+Kiln.ExplosionResult.Entity.get -> Kiln.EntityId
+Kiln.ExplosionResult.Entity.init -> void
+Kiln.ExplosionResult.Equals(Kiln.ExplosionResult? other) -> bool
+Kiln.ExplosionResult.Exploded.get -> bool
+Kiln.ExplosionResult.Exploded.init -> void
+Kiln.ExplosionResult.ExplosionResult(bool Exploded, Kiln.ExplosionPath Path) -> void
+Kiln.ExplosionResult.HitRadius.get -> float
+Kiln.ExplosionResult.HitRadius.init -> void
+Kiln.ExplosionResult.LookEntity.get -> Kiln.EntityId
+Kiln.ExplosionResult.LookEntity.init -> void
+Kiln.ExplosionResult.Path.get -> Kiln.ExplosionPath
+Kiln.ExplosionResult.Path.init -> void
+Kiln.ExplosionResult.Reason.get -> string!
+Kiln.ExplosionResult.Reason.init -> void
+Kiln.ExplosionResult.Refusal.get -> Kiln.TerrainRefusal
+Kiln.ExplosionResult.Refusal.init -> void
+Kiln.ExplosionResult.Terrain.get -> Kiln.TerrainDamageResult?
+Kiln.ExplosionResult.Terrain.init -> void
+Kiln.ExplosionSpec
+Kiln.ExplosionSpec.<Clone>$() -> Kiln.ExplosionSpec!
+Kiln.ExplosionSpec.AllowLargeRadius.get -> bool
+Kiln.ExplosionSpec.AllowLargeRadius.init -> void
+Kiln.ExplosionSpec.Damage.get -> Kiln.DamageSetup
+Kiln.ExplosionSpec.Damage.init -> void
+Kiln.ExplosionSpec.Debuff.get -> System.Guid?
+Kiln.ExplosionSpec.Debuff.init -> void
+Kiln.ExplosionSpec.DebuffDuration.get -> System.TimeSpan
+Kiln.ExplosionSpec.DebuffDuration.init -> void
+Kiln.ExplosionSpec.Equals(Kiln.ExplosionSpec? other) -> bool
+Kiln.ExplosionSpec.ExactRadius.get -> bool
+Kiln.ExplosionSpec.ExactRadius.init -> void
+Kiln.ExplosionSpec.ExplosionSpec() -> void
+Kiln.ExplosionSpec.HitsOwner.get -> bool
+Kiln.ExplosionSpec.HitsOwner.init -> void
+Kiln.ExplosionSpec.Look.get -> Kiln.ExplosionLook
+Kiln.ExplosionSpec.Look.init -> void
+Kiln.ExplosionSpec.NoiseRange.get -> float
+Kiln.ExplosionSpec.NoiseRange.init -> void
+Kiln.ExplosionSpec.Owner.get -> Kiln.EntityId
+Kiln.ExplosionSpec.Owner.init -> void
+Kiln.ExplosionSpec.PushBack.get -> Kiln.PushBack
+Kiln.ExplosionSpec.PushBack.init -> void
+Kiln.ExplosionSpec.Radius.get -> float
+Kiln.ExplosionSpec.Radius.init -> void
+Kiln.ExplosionSpec.Reaction.get -> Kiln.HitReaction
+Kiln.ExplosionSpec.Reaction.init -> void
+Kiln.ExplosionSpec.Targets.get -> Kiln.ExplosionTargets
+Kiln.ExplosionSpec.Targets.init -> void
+Kiln.ExplosionSpec.Terrain.get -> Kiln.TerrainBlast?
+Kiln.ExplosionSpec.Terrain.init -> void
+Kiln.ExplosionTargets
+Kiln.ExplosionTargets.Everyone = 1 -> Kiln.ExplosionTargets
+Kiln.ExplosionTargets.NotFriends = 0 -> Kiln.ExplosionTargets
+Kiln.Explosions
 Kiln.ImpactFate
 Kiln.ImpactFate.Ending = 1 -> Kiln.ImpactFate
 Kiln.ImpactFate.Orphaned = 2 -> Kiln.ImpactFate
@@ -125,14 +199,124 @@ Kiln.ImpactTracker.Key.get -> System.Guid
 Kiln.ImpactTracker.Live() -> System.Collections.Generic.IReadOnlyList<Kiln.ImpactInstanceInfo!>!
 Kiln.ImpactTracker.Orphaned -> System.Action<Kiln.ImpactOrphanedEvent!>?
 Kiln.ImpactTracker.Released -> System.Action<Kiln.ImpactReleasedEvent!>?
+Kiln.PushBack
+Kiln.PushBack.Big = 4 -> Kiln.PushBack
+Kiln.PushBack.None = 0 -> Kiln.PushBack
+Kiln.PushBack.Normal = 3 -> Kiln.PushBack
+Kiln.PushBack.PullNormal = 7 -> Kiln.PushBack
+Kiln.PushBack.PullSmall = 6 -> Kiln.PushBack
+Kiln.PushBack.Small = 2 -> Kiln.PushBack
+Kiln.PushBack.VeryBig = 5 -> Kiln.PushBack
+Kiln.PushBack.VerySmall = 1 -> Kiln.PushBack
+Kiln.TerrainBlast
+Kiln.TerrainBlast.<Clone>$() -> Kiln.TerrainBlast!
+Kiln.TerrainBlast.Deconstruct(out float Radius, out Kiln.TerrainStrength Strength) -> void
+Kiln.TerrainBlast.Equals(Kiln.TerrainBlast? other) -> bool
+Kiln.TerrainBlast.Keep.get -> bool
+Kiln.TerrainBlast.Keep.init -> void
+Kiln.TerrainBlast.Radius.get -> float
+Kiln.TerrainBlast.Radius.init -> void
+Kiln.TerrainBlast.RespectKilnZones.get -> bool
+Kiln.TerrainBlast.RespectKilnZones.init -> void
+Kiln.TerrainBlast.Strength.get -> Kiln.TerrainStrength
+Kiln.TerrainBlast.Strength.init -> void
+Kiln.TerrainBlast.TerrainBlast(float Radius, Kiln.TerrainStrength Strength) -> void
+Kiln.TerrainDamageOptions
+Kiln.TerrainDamageOptions.<Clone>$() -> Kiln.TerrainDamageOptions!
+Kiln.TerrainDamageOptions.AllowLargeRadius.get -> bool
+Kiln.TerrainDamageOptions.AllowLargeRadius.init -> void
+Kiln.TerrainDamageOptions.Edit.get -> Kiln.TerrainEdit
+Kiln.TerrainDamageOptions.Edit.init -> void
+Kiln.TerrainDamageOptions.Equals(Kiln.TerrainDamageOptions? other) -> bool
+Kiln.TerrainDamageOptions.Keep.get -> bool
+Kiln.TerrainDamageOptions.Keep.init -> void
+Kiln.TerrainDamageOptions.LoadTimeout.get -> System.TimeSpan
+Kiln.TerrainDamageOptions.LoadTimeout.init -> void
+Kiln.TerrainDamageOptions.Owner.get -> Kiln.EntityId
+Kiln.TerrainDamageOptions.Owner.init -> void
+Kiln.TerrainDamageOptions.RespectKilnZones.get -> bool
+Kiln.TerrainDamageOptions.RespectKilnZones.init -> void
+Kiln.TerrainDamageOptions.TerrainDamageOptions() -> void
+Kiln.TerrainDamageResult
+Kiln.TerrainDamageResult.<Clone>$() -> Kiln.TerrainDamageResult!
+Kiln.TerrainDamageResult.Confirmed.get -> bool
+Kiln.TerrainDamageResult.Confirmed.init -> void
+Kiln.TerrainDamageResult.Deconstruct(out bool Ran, out Kiln.TerrainRefusal Refusal) -> void
+Kiln.TerrainDamageResult.Equals(Kiln.TerrainDamageResult? other) -> bool
+Kiln.TerrainDamageResult.Impact.get -> Kiln.EntityId
+Kiln.TerrainDamageResult.Impact.init -> void
+Kiln.TerrainDamageResult.Ran.get -> bool
+Kiln.TerrainDamageResult.Ran.init -> void
+Kiln.TerrainDamageResult.Reason.get -> string!
+Kiln.TerrainDamageResult.Reason.init -> void
+Kiln.TerrainDamageResult.Refusal.get -> Kiln.TerrainRefusal
+Kiln.TerrainDamageResult.Refusal.init -> void
+Kiln.TerrainDamageResult.TerrainDamageResult(bool Ran, Kiln.TerrainRefusal Refusal) -> void
+Kiln.TerrainDamageResult.ZoneId.get -> uint
+Kiln.TerrainDamageResult.ZoneId.init -> void
+Kiln.TerrainEdit
+Kiln.TerrainEdit.DecayAdd = 5 -> Kiln.TerrainEdit
+Kiln.TerrainEdit.DecayRemove = 6 -> Kiln.TerrainEdit
+Kiln.TerrainEdit.Flatten = 1 -> Kiln.TerrainEdit
+Kiln.TerrainEdit.FlattenHorizontal = 2 -> Kiln.TerrainEdit
+Kiln.TerrainEdit.OvergrowthAdd = 3 -> Kiln.TerrainEdit
+Kiln.TerrainEdit.OvergrowthRemove = 4 -> Kiln.TerrainEdit
+Kiln.TerrainEdit.Remove = 0 -> Kiln.TerrainEdit
+Kiln.TerrainRefusal
+Kiln.TerrainRefusal.Budget = 4 -> Kiln.TerrainRefusal
+Kiln.TerrainRefusal.Failed = 5 -> Kiln.TerrainRefusal
+Kiln.TerrainRefusal.GamePermission = 2 -> Kiln.TerrainRefusal
+Kiln.TerrainRefusal.KilnZone = 1 -> Kiln.TerrainRefusal
+Kiln.TerrainRefusal.None = 0 -> Kiln.TerrainRefusal
+Kiln.TerrainRefusal.NotLoaded = 3 -> Kiln.TerrainRefusal
+Kiln.TerrainStrength
+Kiln.TerrainStrength.Deconstruct(out int Soft, out int SlightlyHard, out int ModeratelyHard, out int Hard, out int VeryHard) -> void
+Kiln.TerrainStrength.Equals(Kiln.TerrainStrength other) -> bool
+Kiln.TerrainStrength.Hard.get -> int
+Kiln.TerrainStrength.Hard.init -> void
+Kiln.TerrainStrength.IsValid.get -> bool
+Kiln.TerrainStrength.ModeratelyHard.get -> int
+Kiln.TerrainStrength.ModeratelyHard.init -> void
+Kiln.TerrainStrength.Scaled(double factor) -> Kiln.TerrainStrength
+Kiln.TerrainStrength.SlightlyHard.get -> int
+Kiln.TerrainStrength.SlightlyHard.init -> void
+Kiln.TerrainStrength.Soft.get -> int
+Kiln.TerrainStrength.Soft.init -> void
+Kiln.TerrainStrength.TerrainStrength() -> void
+Kiln.TerrainStrength.TerrainStrength(int Soft, int SlightlyHard, int ModeratelyHard, int Hard, int VeryHard) -> void
+Kiln.TerrainStrength.VeryHard.get -> int
+Kiln.TerrainStrength.VeryHard.init -> void
+const Kiln.Explosions.ExplosionsPerTick = 16 -> int
+const Kiln.Explosions.LargeRadiusLimit = 16 -> float
+const Kiln.Explosions.MaxRadius = 8 -> float
+const Kiln.Explosions.MinRadius = 0.5 -> float
+const Kiln.Explosions.MinTerrainRadius = 0.25 -> float
+const Kiln.Explosions.QueueLimit = 256 -> int
+const Kiln.Explosions.TerrainBlastsPerTick = 8 -> int
 override Kiln.BuffEndedEvent.ToString() -> string!
 override Kiln.BuffGainedEvent.ToString() -> string!
 override Kiln.BuffImmunity.ToString() -> string!
+override Kiln.ExplosionResult.Equals(object? obj) -> bool
+override Kiln.ExplosionResult.GetHashCode() -> int
+override Kiln.ExplosionResult.ToString() -> string!
+override Kiln.ExplosionSpec.Equals(object? obj) -> bool
+override Kiln.ExplosionSpec.GetHashCode() -> int
+override Kiln.ExplosionSpec.ToString() -> string!
 override Kiln.ImpactInstanceInfo.ToString() -> string!
 override Kiln.ImpactPool.Equals(object? obj) -> bool
 override Kiln.ImpactPool.GetHashCode() -> int
 override Kiln.ImpactPool.ToString() -> string!
 override Kiln.ImpactTracker.ToString() -> string!
+override Kiln.TerrainBlast.Equals(object? obj) -> bool
+override Kiln.TerrainBlast.GetHashCode() -> int
+override Kiln.TerrainBlast.ToString() -> string!
+override Kiln.TerrainDamageOptions.Equals(object? obj) -> bool
+override Kiln.TerrainDamageOptions.GetHashCode() -> int
+override Kiln.TerrainDamageOptions.ToString() -> string!
+override Kiln.TerrainDamageResult.Equals(object? obj) -> bool
+override Kiln.TerrainDamageResult.GetHashCode() -> int
+override Kiln.TerrainDamageResult.ToString() -> string!
+override Kiln.TerrainStrength.GetHashCode() -> int
 static Kiln.Abilities.GrantImmunity(Kiln.EntityId target, Kiln.BuffId buff) -> Kiln.BuffImmunity!
 static Kiln.Abilities.GrantImmunityForAll(Kiln.BuffId buff) -> Kiln.BuffImmunity!
 static Kiln.Abilities.ImmunitiesInForce() -> System.Collections.Generic.IReadOnlyList<Kiln.BuffImmunity!>!
@@ -151,5 +335,30 @@ static Kiln.Abilities.Impacts.WatchPressure(double percent, double? rearmBelow =
 static Kiln.Abilities.IsImmune(Kiln.EntityId target, Kiln.BuffId buff) -> bool
 static Kiln.Abilities.RemoveBuffs(Kiln.EntityId target, Kiln.BuffSlots slots) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kiln.BuffRemoveResult!>!>!
 static Kiln.Abilities.WatchBuffs(Kiln.EntityId entity) -> System.IDisposable!
+static Kiln.ExplosionLooks.DisplayName(this Kiln.ExplosionLook look) -> string!
+static Kiln.ExplosionResult.operator !=(Kiln.ExplosionResult? left, Kiln.ExplosionResult? right) -> bool
+static Kiln.ExplosionResult.operator ==(Kiln.ExplosionResult? left, Kiln.ExplosionResult? right) -> bool
+static Kiln.ExplosionSpec.operator !=(Kiln.ExplosionSpec? left, Kiln.ExplosionSpec? right) -> bool
+static Kiln.ExplosionSpec.operator ==(Kiln.ExplosionSpec? left, Kiln.ExplosionSpec? right) -> bool
+static Kiln.Explosions.CarrierFor(Kiln.ExplosionLook look, float radius) -> (string! Template, float HitRadius)?
+static Kiln.Explosions.Explode(Kiln.WorldPosition at, Kiln.ExplosionSpec! spec) -> System.Threading.Tasks.Task<Kiln.ExplosionResult!>!
 static Kiln.ImpactPool.operator !=(Kiln.ImpactPool? left, Kiln.ImpactPool? right) -> bool
 static Kiln.ImpactPool.operator ==(Kiln.ImpactPool? left, Kiln.ImpactPool? right) -> bool
+static Kiln.TerrainBlast.operator !=(Kiln.TerrainBlast? left, Kiln.TerrainBlast? right) -> bool
+static Kiln.TerrainBlast.operator ==(Kiln.TerrainBlast? left, Kiln.TerrainBlast? right) -> bool
+static Kiln.TerrainDamageOptions.operator !=(Kiln.TerrainDamageOptions? left, Kiln.TerrainDamageOptions? right) -> bool
+static Kiln.TerrainDamageOptions.operator ==(Kiln.TerrainDamageOptions? left, Kiln.TerrainDamageOptions? right) -> bool
+static Kiln.TerrainDamageResult.operator !=(Kiln.TerrainDamageResult? left, Kiln.TerrainDamageResult? right) -> bool
+static Kiln.TerrainDamageResult.operator ==(Kiln.TerrainDamageResult? left, Kiln.TerrainDamageResult? right) -> bool
+static Kiln.TerrainStrength.operator !=(Kiln.TerrainStrength left, Kiln.TerrainStrength right) -> bool
+static Kiln.TerrainStrength.operator ==(Kiln.TerrainStrength left, Kiln.TerrainStrength right) -> bool
+static readonly Kiln.ExplosionSpec.DefaultDamage -> Kiln.DamageSetup
+static readonly Kiln.TerrainStrength.Barrel -> Kiln.TerrainStrength
+static readonly Kiln.TerrainStrength.Meteor -> Kiln.TerrainStrength
+static readonly Kiln.TerrainStrength.Mine -> Kiln.TerrainStrength
+static readonly Kiln.TerrainStrength.SoftOnly -> Kiln.TerrainStrength
+static readonly Kiln.TerrainStrength.Tnt -> Kiln.TerrainStrength
+static readonly Kiln.TerrainStrength.TntT3 -> Kiln.TerrainStrength
+static readonly Kiln.TerrainStrength.TntT4 -> Kiln.TerrainStrength
+~override Kiln.TerrainStrength.Equals(object obj) -> bool
+~override Kiln.TerrainStrength.ToString() -> string

@@ -154,6 +154,36 @@ public static class Terrain
         return new TerrainEngine(Backend("Terrain.Forget"), Session, null).Forget(id, restoreTerrain);
     }
 
+    /// <summary>A blast of the ground at <paramref name="center"/>: the game's own terraforming (its explosions' crater
+    /// impact, <c>Base_Terraform_Explosion</c>) with this radius, strength and kind, as one call. The game applies its
+    /// hardness rules, drops what it drops and sends the change to every client. Since 0.2.0-dev.32.37.</summary>
+    /// <remarks>
+    /// <para>Order: Kiln's protection zones are asked over the whole sphere (<see cref="TerrainRefusal.KilnZone"/>;
+    /// <see cref="TerrainDamageOptions.RespectKilnZones"/> false digs through them), the ground is loaded
+    /// (<see cref="TerrainRefusal.NotLoaded"/>), then the blast runs; with a player
+    /// <see cref="TerrainDamageOptions.Owner"/> the game checks that player's right to terraform and to build in a base
+    /// it touches (<see cref="TerrainRefusal.GamePermission"/>). An unowned blast digs through bases, as the game's
+    /// barrels do. Outside a base the crater regrows at the next restart unless <see cref="TerrainDamageOptions.Keep"/>.
+    /// Per mod and step <see cref="Explosions.TerrainBlastsPerTick"/> blasts start (with <see cref="Explosions"/>'
+    /// craters); the rest wait in order. The task ends with the game's answer (a step or two later).</para>
+    /// <para>Radius 0.25 to <see cref="Explosions.MaxRadius"/> m (16 with <see cref="TerrainDamageOptions.AllowLargeRadius"/>).
+    /// Server side, tick thread, from mod code.</para>
+    /// </remarks>
+    /// <returns>Whether it ran, or why not.</returns>
+    /// <exception cref="ArgumentException">The radius is out of range, a damage is negative, a <see cref="TerrainEdit.Remove"/>
+    /// blast has every damage 0 (it could dig nothing), the position or an option is not valid.</exception>
+    /// <exception cref="KilnUnavailableException"><c>kiln.abilities</c> is off.</exception>
+    /// <exception cref="InvalidOperationException">Not called from mod code on the tick thread.</exception>
+    /// <example><code>
+    /// var r = await Terrain.Damage(pos, 4f, TerrainStrength.Barrel, new TerrainDamageOptions { Owner = player, Keep = true });
+    /// if (r.Refusal == TerrainRefusal.KilnZone) Chat.Tell(player, "That ground is protected.");
+    /// </code></example>
+    [ServerOnly]
+    [TickThreadOnly]
+    [RequiresCapability("kiln.abilities")]
+    public static Task<TerrainDamageResult> Damage(WorldPosition center, float radius, TerrainStrength strength,
+        TerrainDamageOptions? options = null) => Explosions.Damage(center, radius, strength, options);
+
     private static (TerrainEngine, TerrainPlan, TerrainApplyOptions, int) Begin(TerrainPatch patch, TerrainApplyOptions? options, string capability, string api)
     {
         var o = options ?? new TerrainApplyOptions();

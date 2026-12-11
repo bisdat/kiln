@@ -49,6 +49,60 @@ map's labels, a dungeon's name) are not biomes: `Places.At(position)` answers th
 if (Biomes.At(villager.Position!.Value) == Biome.Wetland) Npcs.Say(villager.Entity, "My boots never dry out here.");
 ```
 
+## Terrain damage (since 0.2.0-dev.32.37)
+
+`Terrain.Damage(center, radius, strength, options)` blasts the ground once, the way a bomb's crater does: the game's own
+terraforming runs on the sphere, so its hardness rules, drops and replication are the game's, and vanilla clients see it
+like any crater. It is the crater of [`Explosions.Explode`](abilities.md#explosions-since-020-dev3237) without the explosion. Server side,
+tick thread, from mod code.
+
+```csharp
+// a 4 m barrel-strength crater of the player's, kept over restarts
+TerrainDamageResult r = await Terrain.Damage(pos, 4f, TerrainStrength.Barrel,
+    new TerrainDamageOptions { Owner = player, Keep = true });
+if (r.Refusal == TerrainRefusal.KilnZone) Chat.Tell(player, "That ground is protected.");
+else if (!r.Ran) Log.Warn($"no crater: {r.Refusal}, {r.Reason}");
+```
+
+**How.** `Abilities.RunImpact` of the game's `Base_Terraform_Explosion` (program `ea4abbf1`: its own position, then the
+`terraforming` native once) with `RangeTerraforming` = the radius, `DamageTerraformingSetup` = the strength and
+`TerraformingType` = `Edit` written in before its first run, and `Owner` as the impact's `ImpactHierarchy` root and
+permission check. Kiln never writes a voxel itself.
+
+| Step | What | Refusal |
+|---|---|---|
+| 1 | Kiln's protection zones are asked about the whole sphere (`Gameplay.IsDeniedInSphere(actor, center, radius, Terraform, ...)`; the actor is `Owner` when it is a player, else `Gameplay.Unowned`). `RespectKilnZones = false` skips this and lets the impact through kiln.gameplay's own check until the game's answer is seen (at most 300 steps). | `KilnZone` (`ZoneId`) |
+| 2 | The ground under the sphere is loaded (`Build.Load`, `LoadTimeout`, 10 s by default); without kiln.build nothing waits. | `NotLoaded` |
+| 3 | The impact runs. With a player `Owner` the game checks that player: the right to terraform, and to build in a base the sphere touches. An unowned blast (no owner, or one that is no player) skips that check, as the game's barrels and mines do: it digs through bases. | `GamePermission` |
+| 4 | `Keep`: `Build.Keep` over the sphere's box, so the crater survives a restart outside a base. | |
+| 5 | The task ends with the game's answer to the call (`Confirmed`), a step or two later. Without the answer (observing natives is off) `Ran` is true and `Confirmed` false. | `Failed` (another error) |
+
+- **Strength** (`TerrainStrength`): the damage per hardness category a cell takes, as the game's own blasts carry it.
+  Presets are the game's: `Tnt` (3000, 2500, 2000, 1500, 25), `TntT3`, `TntT4` (very hard 50, 75), `Barrel` (6000, 5500,
+  5000, 4500, 100), `Meteor` (3000, 2500, 2000, 1500, 100), `Mine` (4000, ..., 100), `SoftOnly` (200, 100, 0, 0, 0).
+  A cell goes when the damage reaches its health (dirt 2 to 5, stone 5, rough wood 150, rough stone 250, granite 1,000,
+  iron 2,000, gold 5,000), times the server's mining factor and the material class's modifier; `Unbreakable` never
+  breaks. TNT removes stone and wood walls and barely touches iron or gold. Building blocks keep partial damage as
+  cracks. Kiln.Rules' `DigDamage` and `DigRadius` never scale a blast: they are a player's own tools.
+- **Kinds** (`TerrainEdit`): `Remove` (a crater, the default), `Flatten`, `FlattenHorizontal`, `OvergrowthAdd` /
+  `OvergrowthRemove`, `DecayAdd` / `DecayRemove` (cosmetic paint); the game's own kernels, by its `TerraformingType`
+  names. The game's answer says whether its kernel changed anything, and `Reason` passes it on ("Remove done at ..." or
+  "... ran at ..., but the game changed nothing there"). Lab (12-11, server 27235125): `Remove` digs and `DecayAdd` is
+  answered done; `Flatten`, `FlattenHorizontal` and `OvergrowthAdd` ran, were answered ok and changed nothing, on open
+  ground with the centre at the surface over a crater and 1 m under untouched ground (the rake's levelling likely needs
+  what a player's tool program gives it); check `Reason` before you rely on them. A `Remove` blast whose five damages
+  are all 0 (a `default` strength) could never dig, so it is an `ArgumentException`; the other kinds may carry no
+  damage.
+- **Limits.** Radius 0.25 to 8 m (`Explosions.MaxRadius`; 16 with `AllowLargeRadius`): the work grows with the cube of the
+  radius (2.5 m: about 520 cells, 8 m: about 17,000). Per mod and server step 8 blasts start (`Explosions.TerrainBlastsPerTick`,
+  shared with `Explode`'s craters); the rest wait in order, 256 at most (`Explosions.QueueLimit`), then `Budget`.
+- **Capability**: `kiln.abilities` (the runner). The zone check needs kiln.gameplay, the loading and keeping kiln.build;
+  without them those steps are skipped.
+- **Lab** (`mods/tests/explosions-test`, server 27235125): a 2.5 m `Tnt` blast took the sphere's matter from 135,660 to
+  9,240 with the game's answer seen; inside a zone that denies terraforming it was refused before anything spawned
+  (`KilnZone`), and with `RespectKilnZones = false` it dug; a zone that allows admins let the admin bot's blast dig and
+  still refused an unowned one.
+
 ## What it cannot do
 - **Take ground away again.** `Forget` and removing the mod do not undo the cells; indefinite retention through vanilla saves outside bases has not been established. A plan that should be reversible keeps
   what it replaced itself (`Build.Read` before, `Build.Write` after), or uses `Transient` (gone after the next restart,

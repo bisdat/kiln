@@ -390,6 +390,13 @@ int main() {
         Program other(8, 0, 1.5f);
         other.call(out);
         check(seen.ctx == &other.ctx && seen.range == 1.5f, "another player's dig is the game's");
+        // 0.2.0-dev.32.37: an explosion's call has no root argument (thrown TNT, an unowned blast, Kiln's Terrain.Damage and
+        // Explosions.Explode, even one made for player 7): the player's tool rules never scale it
+        Program blast(7, 0, 1.5f);
+        blast.handles[0] = 0;
+        blast.call(out);
+        check(seen.ctx == &blast.ctx && seen.range == 1.5f && seen.damage[0] == 100,
+              "an explosion's terraforming (root unconnected) is the game's, whoever it acts for");
         Program add(7, 1, 2.0f);
         add.call(out);
         check(seen.ctx == &add.ctx && seen.range == 2.0f, "Add is never scaled");

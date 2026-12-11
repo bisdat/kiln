@@ -8,7 +8,10 @@
 //    inside since 0.2.0-dev.32.12 (tap_body / tap_done / tap_doneFalse), not at its entry, which Building Tools compares.
 //  - TerraformImpact: the impact function of impact_nodes::Terraforming; a zone makes it return the impact error result
 //    it returns itself when an argument is missing (code 0x18), before any voxel or inventory work. Subscribed at
-//    priority 0 (inside kiln.tools at priority 150 and kiln.rules at priority 100).
+//    priority 0 (inside kiln.tools at priority 150 and kiln.rules at priority 100). Since 0.2.0-dev.32.37 the call's
+//    owner is resolved as the game resolves it (terra_owner.h: a tool's root, else the impact's ImpactHierarchy) and
+//    the zones are asked about the whole sphere it works on; an unowned call (an explosion, an enemy) is refused by
+//    every zone that denies terraforming.
 //  - CraftRecipe: observed only (result code and recipe); an automated station's cycle once, at its end (craft_phase.h).
 //  - QueueSpawn: called by random_spawner (identified by ev.caller()); a zone makes it report "no entity"
 //    (*out = 0), which the spawner handles as it does the engine refusing a template.
@@ -20,7 +23,9 @@
 
 #include "demand_hooks.h"
 #include "game_functions/gameplay.g.h"
+#include "game_functions/world.g.h"
 #include "internal.h"
+#include "terra_owner.h"
 #include "kiln_mid_frames.hpp"
 #include "services/kiln_caps.h"
 #include "services/kiln_spawn.h"
@@ -254,36 +259,65 @@ void on_prop_done_common(void* frame_rsp, uint8_t result) {
 }
 
 // ---- terraforming impact ----
-struct TerraArgs {
-    void** args;
-    int64_t* ctx;
-    uint32_t player;
-    int64_t pos[3];
-    uint32_t type;
-    bool ok;
+// Since 0.2.0-dev.32.37 every call is checked, whoever it acts for (terra_owner.h): a player's tool (argument 0), a
+// player's explosion (the impact's ImpactHierarchy names the player: a thrown TNT's crater) or an unowned one (an enemy's
+// terrain damage, a barrel, a meteor, Kiln's RunImpact without a root), which no zone allows. The zones are asked about
+// the whole sphere the call works on (its position +- its largest range), not its point. Before, a call without
+// argument 0 was let through unchecked, and a hit next to a zone dug into it.
+struct TerraRead {
+    const void* args;
+    const void* ctx;
+    terra::Layout layout;
+    terra::Call call;
 };
 
 void read_terra_args(void* p) {
-    auto* t = static_cast<TerraArgs*>(p);
-    t->ok = false;
-    const uint32_t* handles = *reinterpret_cast<uint32_t* const*>(t->args);
-    const auto table = static_cast<uintptr_t>(t->ctx[0]);
-    const auto base = *reinterpret_cast<const uintptr_t*>(reinterpret_cast<const uint8_t*>(t->ctx) + L.arg_base);
-    auto argp = [&](int i) -> const uint8_t* {
-        const uint32_t h = handles[i];
-        if (!h) return nullptr;
-        const uint16_t off =
-            *reinterpret_cast<const uint16_t*>(table + static_cast<uintptr_t>(L.arg_offset) + (h & 0xFFFFu) * L.arg_stride);
-        return reinterpret_cast<const uint8_t*>(base + off);
-    };
-    const uint8_t* a0 = argp(0);
-    const uint8_t* a1 = argp(1);
-    const uint8_t* a2 = argp(2);
-    if (!a0 || !a1) return;
-    std::memcpy(&t->player, a0, 4);
-    std::memcpy(t->pos, a1, sizeof t->pos);
-    t->type = a2 ? *a2 : 0xFFu;
-    t->ok = true;
+    auto* t = static_cast<TerraRead*>(p);
+    terra::read(t->args, t->ctx, t->layout, &t->call);
+}
+
+terra::Layout terra_layout() {
+    terra::Layout l;
+    l.arg_offset = L.arg_offset, l.arg_base = L.arg_base, l.arg_stride = L.arg_stride;
+    l.owner = F.terraform_owner;
+    l.ctx_iter = L.terra_ctx_iter, l.iter_hier = L.terra_iter_hier, l.hier_root = L.terra_hier_root,
+    l.hier_perm = L.terra_hier_perm;
+    l.kind_add = L.terra_kind_add, l.kind_flatten = L.terra_kind_flatten, l.kind_flatten_h = L.terra_kind_flatten_h;
+    return l;
+}
+
+// ---- terraform exemptions (terraform_exempt: an impact entity whose calls Kiln's zones do not refuse) ----
+struct Exempt {
+    KilnOwner owner;
+    KilnEntity entity;
+    uint64_t until;  // the last server step it holds
+};
+std::mutex g_exempt_mu;
+std::vector<Exempt> g_exempt;
+std::atomic<uint32_t> g_exempt_count{0};
+constexpr size_t kMaxExempt = 256;
+
+// The entity the impact program runs on, through the game's own CurrentEntityId on the iterator's accessor.
+uint32_t impact_entity_game(uintptr_t accessor) {
+    if (!accessor) return 0;
+    uint32_t e = 0;
+    const auto r = gf::world::currentEntityId::call(g_owner, reinterpret_cast<void*>(accessor), &e);
+    return r.ok() && r.value ? *static_cast<const uint32_t*>(r.value) : 0;
+}
+uint32_t (*g_impact_entity)(uintptr_t accessor) = &impact_entity_game;  // the host test replaces it
+
+// The impact entity of a call can be told (the game's CurrentEntityId, or the host test's stand-in).
+bool impact_entity_known() { return g_impact_entity != &impact_entity_game || gf::world::currentEntityId::is_resolved(); }
+
+bool exempt(uintptr_t accessor) {
+    if (!g_exempt_count.load(std::memory_order_acquire) || !accessor) return false;
+    if (!impact_entity_known()) return false;
+    const uint32_t e = g_impact_entity(accessor);
+    if (!e) return false;
+    std::lock_guard lock(g_exempt_mu);
+    for (const Exempt& x : g_exempt)
+        if (x.entity == e && x.until >= g_step) return true;
+    return false;
 }
 
 struct TerraPending {
@@ -293,26 +327,44 @@ struct TerraPending {
     uint32_t player;
     uint32_t type;
     KilnVec3 pos;
+    bool report;  // a player's own tool: its result is reported as a BuildEvent (as before 0.2.0-dev.32.37)
 };
 thread_local CallStack<TerraPending> t_terra;
 
 void on_terraform_before(gf::gameplay::terraformImpact::BeforeEvent& ev) {
     if (!hooks_installed(KILN_GAMEPLAY_HOOK_TERRAFORM)) return;
-    TerraArgs t{static_cast<void**>(ev.args), static_cast<int64_t*>(ev.ctx)};
+    TerraRead t{ev.args, ev.ctx, terra_layout(), {}};
     unsigned long code = 0;
-    const bool read = seh_call(&read_terra_args, &t, &code) && t.ok;
+    const bool read = ev.args && ev.ctx && seh_call(&read_terra_args, &t, &code) && t.call.ok;
     if (!read) return;
-    const double x = fixed_to_m(t.pos[0]), y = fixed_to_m(t.pos[1]), z = fixed_to_m(t.pos[2]);
-    const uint32_t zone = zone_check(t.player, x, y, z, KILN_GAMEPLAY_DENY_TERRAFORM);
+    const terra::Actor who = terra::actor_of(t.call);
+    // Unknown: the owner could not be read on this build (gameplay.terraform_owner off): such a call is let through as
+    // before 0.2.0-dev.32.37. A tool's root that is no player (a creature's own tool program) stays unchecked, as before.
+    if (who.kind == terra::Owner::Unknown) return;
+    // BuildEvents: a zone's refusal is reported for the player it refused (a tool's, or a player's explosion: their thrown
+    // TNT's crater); a call that ran only for a player's own tool, as before 0.2.0-dev.32.37 (no zone, no change: a thrown
+    // bomb's crater is no BuildEvent, so Kiln.Quests' terraform objectives count what they counted)
+    const bool reportable = who.kind == terra::Owner::Tool || who.kind == terra::Owner::Player;
+    const KilnEntity actor = who.kind == terra::Owner::Unowned ? KILN_GAMEPLAY_UNOWNED : who.entity;
+    const double x = fixed_to_m(t.call.pos[0]), y = fixed_to_m(t.call.pos[1]), z = fixed_to_m(t.call.pos[2]);
+    uint32_t zone = 0;
+    if (zones_any(KILN_GAMEPLAY_DENY_TERRAFORM) && !exempt(t.call.iter_accessor)) {
+        zone = t.call.range > 0 ? zone_check_sphere(actor, KilnVec3{x, y, z}, t.call.range, KILN_GAMEPLAY_DENY_TERRAFORM)
+                                : zone_check(actor, x, y, z, KILN_GAMEPLAY_DENY_TERRAFORM);
+        if (zone == kZoneUndecided) zone = zone_check(actor, x, y, z, KILN_GAMEPLAY_DENY_TERRAFORM);
+    }
     if (zone) {
         S.denied.fetch_add(1, std::memory_order_relaxed);
         gate_zone_denied(zone);
-        Record r = make(KILN_GAMEPLAY_BUILD, KILN_GAMEPLAY_BUILD_TERRAFORM, t.player);
-        r.id2 = t.type;
-        r.result = -1;
-        r.zone = zone;
-        r.pos = KilnVec3{x, y, z};
-        push(r);
+        // An unowned call has no player to report it for: counted for the zone's owner, no BuildEvent.
+        if (reportable) {
+            Record r = make(KILN_GAMEPLAY_BUILD, KILN_GAMEPLAY_BUILD_TERRAFORM, who.entity);
+            r.id2 = t.call.type;
+            r.result = -1;
+            r.zone = zone;
+            r.pos = KilnVec3{x, y, z};
+            push(r);
+        }
         // The function's own early exit when an argument is missing: {u8 code 0x18; u32 0 at +4; u8 0 at +8}.
         auto* out = static_cast<uint8_t*>(ev.resultOut);
         out[0] = 0x18;
@@ -322,7 +374,8 @@ void on_terraform_before(gf::gameplay::terraformImpact::BeforeEvent& ev) {
         return;
     }
     if (TerraPending* p = t_terra.push()) {
-        *p = TerraPending{ev.resultOut, ev.args, ev.ctx, t.player, t.type, KilnVec3{x, y, z}};
+        *p = TerraPending{ev.resultOut, ev.args, ev.ctx, who.entity, t.call.type, KilnVec3{x, y, z},
+                          who.kind == terra::Owner::Tool};
     }
 }
 
@@ -331,7 +384,7 @@ void on_terraform_after(gf::gameplay::terraformImpact::AfterEvent& ev) {
     if (!p || p->out != ev.resultOut || p->args != ev.args || p->ctx != ev.ctx) return;
     const TerraPending cur = *p;
     t_terra.pop();
-    if (!ev.cancelled() && has_subscribers(KILN_GAMEPLAY_BUILD)) {
+    if (cur.report && !ev.cancelled() && has_subscribers(KILN_GAMEPLAY_BUILD)) {
         const auto* res = static_cast<const uint8_t*>(ev.result());
         Record r = make(KILN_GAMEPLAY_BUILD, KILN_GAMEPLAY_BUILD_TERRAFORM, cur.player);
         r.id2 = cur.type;
@@ -650,6 +703,38 @@ uint32_t hooks_spawn_replace_clear(KilnOwner owner) {
     return static_cast<uint32_t>(n);
 }
 
+KilnResult hooks_terraform_exempt(KilnOwner owner, KilnEntity entity, uint32_t steps) {
+    if (!entity) return KILN_ERR_INVALID_ARGUMENT;
+    // without the owner, unowned calls pass the zones anyway; without the impact's entity, no exemption could match
+    if (!F.terraform || !F.terraform_owner || !impact_entity_known()) return KILN_ERR_UNAVAILABLE;
+    std::lock_guard lock(g_exempt_mu);
+    std::erase_if(g_exempt, [&](const Exempt& x) { return x.entity == entity || x.until < g_step; });
+    if (steps) {
+        if (g_exempt.size() >= kMaxExempt) {
+            g_exempt_count.store(static_cast<uint32_t>(g_exempt.size()), std::memory_order_release);
+            return KILN_ERR_BUFFER_TOO_SMALL;
+        }
+        g_exempt.push_back(Exempt{owner, entity, g_step + steps});
+    }
+    g_exempt_count.store(static_cast<uint32_t>(g_exempt.size()), std::memory_order_release);
+    return KILN_OK;
+}
+
+uint32_t hooks_terraform_exempt_clear(KilnOwner owner) {
+    std::lock_guard lock(g_exempt_mu);
+    const size_t n = std::erase_if(g_exempt, [&](const Exempt& x) { return x.owner == owner || x.until < g_step; });
+    g_exempt_count.store(static_cast<uint32_t>(g_exempt.size()), std::memory_order_release);
+    return static_cast<uint32_t>(n);
+}
+
+void hooks_terraform_exempt_reset() {
+    std::lock_guard lock(g_exempt_mu);
+    g_exempt.clear();
+    g_exempt_count.store(0, std::memory_order_release);
+}
+
+void hooks_set_impact_entity_for_test(uint32_t (*fn)(uintptr_t)) { g_impact_entity = fn ? fn : &impact_entity_game; }
+
 bool hooks_install() {
     hooks_init_control();
     namespace pp = gf::gameplay::placeProp;
@@ -674,6 +759,11 @@ bool hooks_install() {
 }
 
 void hooks_post() {
+    if (g_exempt_count.load(std::memory_order_acquire)) {
+        std::lock_guard lock(g_exempt_mu);
+        std::erase_if(g_exempt, [](const Exempt& x) { return x.until < g_step; });
+        g_exempt_count.store(static_cast<uint32_t>(g_exempt.size()), std::memory_order_release);
+    }
     std::vector<Record> recs;
     {
         std::lock_guard lock(g_mu);

@@ -229,6 +229,54 @@
         }
       ]
     },
+    "@gameplay/TerraformImpact.owner": {
+      "comment": "since 0.2.0-dev.32.37 (kiln.gameplay's zone check of unowned terraforming): TerraformImpact's permission check of a call whose root argument is unconnected (server 27235125 S 0x192331, client 27234833 C 0x3f3291, the same bytes): who = ImpactRootId(iter) if a player (1..1023), else ImpactPermissionId(iter) if a player, else no check; iter = [ctx + ctx_iter] (r13). docs/re/gameplay.md 'Terraforming: whose call it is'",
+      "find": [
+        {
+          "scope": {
+            "symbol": "gameplay/TerraformImpact",
+            "size": 4096
+          },
+          "pattern": "49 8B ?? E8 {gameplay/ImpactRootId:rel32} 49 8B ?? 8B D8 E8 {gameplay/ImpactPermissionId:rel32} 8D 4B FF 81 F9 FE 03 00 00"
+        }
+      ]
+    },
+    "@gameplay/TerraformImpact.iter": {
+      "comment": "the iterator context the owner getters take: mov r13, [r8 + ctx_iter] right after the stack probe (r8 = the native's ImpactContext; S 0x191908, C 0x3f2868)",
+      "find": [
+        {
+          "scope": {
+            "symbol": "gameplay/TerraformImpact",
+            "size": 64
+          },
+          "pattern": "48 2B E0 4D 8B 68 {gameplay/impact.ctx_iter:d8} 45 33 DB 4D 8B 08"
+        }
+      ]
+    },
+    "@gameplay/ImpactRootId.fields": {
+      "comment": "ImpactRootId(iter): the iterator's ImpactHierarchy (+iter_hier, 0 = none) .rootImpactId (+hier_root), else CurrentEntityId(*iter): the impact itself (S 0x9a5030, C 0x126ba90)",
+      "find": [
+        {
+          "scope": {
+            "symbol": "gameplay/ImpactRootId",
+            "size": 32
+          },
+          "pattern": "48 83 EC 28 48 8B 41 {gameplay/impact.iter_hier:d8} 48 85 C0 74 ?? 8B 40 {gameplay/impact.hier_root:d8} 48 83 C4 28 C3 48 8B 09"
+        }
+      ]
+    },
+    "@gameplay/ImpactPermissionId.fields": {
+      "comment": "ImpactPermissionId(iter): the iterator's ImpactHierarchy (+iter_hier) .permissionCheckId (+hier_perm), else the invalid id (S 0x9a4fc0, C 0x126ba20)",
+      "find": [
+        {
+          "scope": {
+            "symbol": "gameplay/ImpactPermissionId",
+            "size": 32
+          },
+          "pattern": "48 8B 41 {gameplay/impact.iter_hier:d8} 48 85 C0 74 ?? 8B 40 {gameplay/impact.hier_perm:d8} C3"
+        }
+      ]
+    },
     "gameplay/QueueSpawn": {
       "find": [
         {
@@ -375,6 +423,18 @@
     "gameplay/impact.arg_stride": {
       "value": 24
     },
+    "gameplay/impact.ctx_iter": {
+      "min_votes": 1
+    },
+    "gameplay/impact.iter_hier": {
+      "min_votes": 1
+    },
+    "gameplay/impact.hier_root": {
+      "min_votes": 1
+    },
+    "gameplay/impact.hier_perm": {
+      "min_votes": 1
+    },
     "gameplay/recipes.map.count": {
       "min_votes": 1
     },
@@ -506,6 +566,26 @@
         "gameplay/impact.arg_offset",
         "gameplay/impact.arg_base",
         "gameplay/impact.arg_stride"
+      ]
+    },
+    "gameplay.terraform_owner": {
+      "comment": "since 0.2.0-dev.32.37: whose terraforming call it is when its root argument is unconnected (explosions, meteors, creatures' terrain damage, Kiln's own terraform impacts), read as the game reads it; kiln.gameplay's zones then refuse such calls too, over the whole sphere. Off: those calls pass Kiln's zones as before",
+      "requires": [
+        "gameplay.terraform"
+      ],
+      "symbols": [
+        "gameplay/ImpactRootId",
+        "gameplay/ImpactPermissionId",
+        "@gameplay/TerraformImpact.owner",
+        "@gameplay/TerraformImpact.iter",
+        "@gameplay/ImpactRootId.fields",
+        "@gameplay/ImpactPermissionId.fields"
+      ],
+      "constants": [
+        "gameplay/impact.ctx_iter",
+        "gameplay/impact.iter_hier",
+        "gameplay/impact.hier_root",
+        "gameplay/impact.hier_perm"
       ]
     },
     "gameplay.spawn": {
