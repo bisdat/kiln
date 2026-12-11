@@ -124,9 +124,10 @@ public static unsafe class VfxCarried
     /// <c>"writes"</c> in the mod's kiln.mod.json). The entity needs that component: a block's projectile or prop has it when its VFX has
     /// <c>parameters</c>, a clone gets it with <see cref="VfxCloneExtensions.WithVfxParameters"/>, a spawn can bring it
     /// (<c>SpawnOptions.Components</c>). The block starts from the entity's own, so earlier values stay. Server side.
-    /// <para>What players' games see: the game's client reads this component when the entity's VFX starts. Whether the game sends a
-    /// server-side change of it to clients is not proven yet (docs/kiln/services/vfx.md, "Parameters on templates and entities"): the
-    /// template's block (<see cref="SetParameters(GameDataEntry, VfxParams)"/>) is what every player's game is known to read.</para>
+    /// <para>What players' games see: the game's client reads this component when the entity's VFX starts, and the server's component
+    /// registry marks it replicated, so the change should reach them; not yet seen in a client (docs/kiln/services/vfx.md, "Parameters on
+    /// templates and entities"). The template's block (<see cref="SetParameters(GameDataEntry, VfxParams)"/>) is what every player's game is
+    /// known to read.</para>
     /// Since 0.2.0-dev.32.37.
     /// </summary>
     /// <exception cref="ArgumentException">The entity is none; a value names no parameter of its VFX, or has the wrong type.</exception>
@@ -198,8 +199,8 @@ public static unsafe class VfxCarried
         if (entity.IsNone) return null;
         if (World.ReadBytes(entity, EntityParametersComponent) is { Length: >= EntityBlock.Size } b && b[0] == 0)
             return MemoryMarshal.Cast<byte, uint>(b.AsSpan(4, VfxLayout.Words * 4)).ToArray();
-        return World.TryReadTemplate<TemplateBlock>(entity, TemplateParametersComponent, out var t)
-            ? new ReadOnlySpan<uint>(t.W, VfxLayout.Words).ToArray() : null;
+        if (World.TryReadTemplate<TemplateBlock>(entity, TemplateParametersComponent, out var t)) return new ReadOnlySpan<uint>(t.W, VfxLayout.Words).ToArray();
+        return TemplateOf(entity) is { } template ? Words(template, TemplateWords) : null;
     }
 
     // ---- shared -------------------------------------------------------------------------------------------------
@@ -209,21 +210,41 @@ public static unsafe class VfxCarried
 
     private static VfxLayout LayoutOf(GameDataEntry template)
     {
-        var g = Guid.Empty;
-        try
-        {
-            if (template.GetJson("VfxComponentResource.vfx")?["value"] is JsonValue v && v.TryGetValue<string>(out var s)) Guid.TryParse(s, out g);
-        }
-        catch (KeyNotFoundException) { }
+        var g = VfxOf(template);
         if (g == Guid.Empty) throw new InvalidOperationException($"{template.Name} carries no VFX (VfxComponentResource)");
         return VfxLayouts.Of(g) ?? throw new InvalidOperationException($"{template.Name} carries VFX {g}, whose parameters Kiln does not know");
     }
 
     private static VfxLayout LayoutOf(EntityId entity)
     {
+        // kiln.world's template read where it answers; else the entity's template by GUID, through kiln.gamedata (a dedicated server's lab, 32.37: the
+        // template read had no VfxComponentResource for a clone's entity)
         if (!World.TryReadTemplate<Guid>(entity, "VfxComponentResource", out var g) || g == Guid.Empty)
-            throw new InvalidOperationException($"entity {entity} carries no VFX (VfxComponentResource on its template)");
+            g = TemplateOf(entity) is { } t ? VfxOf(t) : Guid.Empty;
+        if (g == Guid.Empty) throw new InvalidOperationException($"entity {entity} carries no VFX (VfxComponentResource on its template)");
         return VfxLayouts.Of(g) ?? throw new InvalidOperationException($"entity {entity} carries VFX {g}, whose parameters Kiln does not know");
+    }
+
+    // The entity's template, as the game's data has it (a mod's code on the tick).
+    private static GameDataEntry? TemplateOf(EntityId entity)
+    {
+        try
+        {
+            var open = WorldConcurrent.Open(entity);
+            if (open.Status != ReadStatus.Ok) return null;
+            var t = WorldConcurrent.Template(open.Value);
+            return t.Status == ReadStatus.Ok ? Content.Templates.Get(t.Value) : null;
+        }
+        catch (Exception e) when (e is InvalidOperationException or KilnUnavailableException or ArgumentException) { return null; }
+    }
+
+    private static Guid VfxOf(GameDataEntry template)
+    {
+        try
+        {
+            return template.GetJson("VfxComponentResource.vfx")?["value"] is JsonValue v && v.TryGetValue<string>(out var s) && Guid.TryParse(s, out var g) ? g : Guid.Empty;
+        }
+        catch (KeyNotFoundException) { return Guid.Empty; }
     }
 
     private static uint[]? Words(GameDataEntry template, string path)

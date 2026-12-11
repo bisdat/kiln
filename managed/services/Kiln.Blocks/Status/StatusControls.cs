@@ -211,7 +211,7 @@ internal static class StatusControls
 
 /// <summary>What Kiln keeps for one holder of a status with a shield or a stun (<see cref="Blocks.StatusOn"/>). Since 0.2.0-dev.32.37.</summary>
 /// <param name="ShieldLeft">What is left of its <see cref="StatusBlock.Absorbs"/> pool; null for a status with no shield.</param>
-/// <param name="Held">A stun holds the creature still now (its Kiln.CreatureControl hold was granted).</param>
+/// <param name="Held">A stun's Kiln.CreatureControl hold is in place (the broker admitted it; the body stands once its current action has ended).</param>
 public sealed record StatusHold(int? ShieldLeft, bool Held);
 
 public static partial class Blocks

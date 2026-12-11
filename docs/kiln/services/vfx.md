@@ -100,8 +100,12 @@ uint[]? block = VfxCarried.ParametersOf(entity);                            // w
 |---|---|---|
 | `GameDataClone.WithVfxParameters(vfx, values)` | the clone's `VfxComponentResource.vfx` and both components (added when the base lacks them) | every client with the clone (Kiln clients get the definition) |
 | `VfxCarried.SetParameters / SetParameter / Tint(GameDataEntry template, ...)` | the template's words, as the calling mod's layer; the template needs the component | Kiln clients through the content sync; entities that start after |
-| `VfxCarried.SetParameters / SetParameter / Tint(EntityId, ...)` | the entity's `VfxParametersOverwriteComponent` (tracked write; the entity needs the component) | the server's copy. **Not proven** that the game sends it to clients: it is not a component the game's server programs write (only the client's `client_transformed_to_loot` does). `Replication.Component("VfxParametersOverwriteComponent")` says what the registry thinks; the per-clone routes are the ones known to reach players |
+| `VfxCarried.SetParameters / SetParameter / Tint(EntityId, ...)` | the entity's `VfxParametersOverwriteComponent` (tracked write; the entity needs the component) | the entity, through the game's write tracking. The server's component registry marks it replicated (lab on server 27235125: `ReplicationBit` true, may be on the client and prediction channels), so the change should reach players' games; **not yet seen in a client**. The per-clone routes are the ones known to reach players |
 | a block's `Parameters`, `Tint`, `Size` | the sequence's event, the buff's rows, the carrier's or projectile's or prop's template | every client, joiners too |
+
+Lab (`mods/tests/spells-status-test`, server 27235125, 16 PASS): a clone spawns with its block, `VfxCarried.Tint` on the template changes the next
+spawn, `VfxCarried.SetParameter` writes one entity's block and leaves the other's, and a status's VFX with `tint`, `size` and `radius` spawns a
+carrier with them, all read back on the server.
 
 Errors name what is wrong: `"radius" of <VFX> is a number, not a colour`, `<VFX> has no parameter "radius"; it has decal_lifetime (number), ...`.
 
