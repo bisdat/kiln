@@ -134,7 +134,15 @@ public static class CreatureAdminCommands
                     .Then(Commands.Argument("on", Arg.Bool()).Executes(AiSwitchCmd))))
             .Then(Commands.Literal("target").Describe("makes another entity the creature's combat target")
                 .Then(Commands.Argument("entity", Arg.Entity())
-                    .Then(Commands.Argument("target", Arg.Entity()).Executes(TargetCmd))));
+                    .Then(Commands.Argument("target", Arg.Entity()).Executes(TargetCmd))))
+            .Then(Commands.Literal("animals").Describe("tamed animals and pets: their needs, beds and searches; reset one; automatic repair")
+                .Executes(AnimalsCmd)
+                .Then(Commands.Literal("reset").Describe("what picking the animal up and putting it down does to its searches and links")
+                    .Then(Commands.Argument("entity", Arg.Entity()).Executes(AnimalResetCmd)))
+                .Then(Commands.Literal("autorepair").Describe("on [seconds] | off: reset every animal whose feeder search is stuck that long (default 60)")
+                    .Executes(AutoRepairCmd)
+                    .Then(Commands.Argument("on", Arg.Bool()).Executes(AutoRepairCmd)
+                        .Then(Commands.Argument("seconds", Arg.Double(5, 3600)).Executes(AutoRepairCmd)))));
         return root;
     }
 
@@ -374,6 +382,50 @@ public static class CreatureAdminCommands
         {
             throw new CommandException(ex.Message);
         }
+    }
+
+    // ---- /creature animals (Animals, since 0.2.0-dev.32.37) ----
+
+    private static IDisposable? _autoRepair;  // the command's own AutoRepair request (until off or a restart)
+
+    private static void AnimalsCmd(CommandContext c)
+    {
+        var all = Animals.List();
+        var sb = new StringBuilder($"{all.Count} tamed animal(s); autorepair {(Animals.AutoRepairAfter is { } a ? $"on ({a.TotalSeconds:0} s)" : "off")}, " +
+                                   $"{AnimalRuntime.AutoRepaired} auto reset(s)");
+        foreach (var x in all.Take(25))
+            sb.Append($"\n{x.Entity} {x.DisplayName} ({x.KindName}): needs {x.Needs}, bed {(x.HasBed ? x.Bed.ToString() : "none")}, " +
+                      $"feeders {x.Feeders.Count}, search {x.FeederSearch}, state {x.State}");
+        if (all.Count > 25) sb.Append($"\n... and {all.Count - 25} more");
+        c.Reply(sb.ToString());
+    }
+
+    private static void AnimalResetCmd(CommandContext c)
+    {
+        var e = c.Get<EntityId>("entity");
+        Animals.Reset(e).ContinueWith(t => Backend.Current.Log(0, t.IsCompletedSuccessfully && t.Result.Ok ? LogLevel.Info : LogLevel.Warn,
+            $"kiln.creatures: /creature animals reset {e}: {(t.IsCompletedSuccessfully ? t.Result.Ok ? "done" : t.Result.Reason : t.Exception?.GetBaseException().Message)}"),
+            TaskScheduler.Default);
+        c.Reply($"{e}: reset started (the answer goes to kiln.log)");
+    }
+
+    private static void AutoRepairCmd(CommandContext c)
+    {
+        if (!c.TryGet<bool>("on", out var on))
+        {
+            c.Reply($"autorepair {(Animals.AutoRepairAfter is { } a ? $"on ({a.TotalSeconds:0} s)" : "off")}, {AnimalRuntime.AutoRepaired} auto reset(s)");
+            return;
+        }
+        _autoRepair?.Dispose();
+        _autoRepair = null;
+        if (on)
+        {
+            var outer = ModContext.CurrentMod;
+            ModContext.CurrentMod = null;  // the command's own, not the mod that registered /creature
+            try { _autoRepair = Animals.AutoRepair(TimeSpan.FromSeconds(c.TryGet<double>("seconds", out var s) ? s : 60)); }
+            finally { ModContext.CurrentMod = outer; }
+        }
+        c.Reply($"autorepair {(Animals.AutoRepairAfter is { } a2 ? $"on ({a2.TotalSeconds:0} s)" : "off")}");
     }
 
     private static void Reset(CommandContext c)

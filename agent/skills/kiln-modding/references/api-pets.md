@@ -216,16 +216,22 @@ foreach (var a in Animals.List())                       // AnimalInfo: Kind, Nee
 {
     if (a.Hungry && a.FeederSearch == AnimalSearch.Running)
         await Animals.Reset(a.Entity);                  // what picking it up and putting it down does to its searches and links
-    if (!a.HasBed && Animals.Targets().FirstOrDefault(t => t.IsBed && t.Occupant.IsNone && t.Fits(a)) is { } bed)
+    if (!a.HasBed && Animals.BedsFor(a.Entity).FirstOrDefault() is { } bed)
         await Animals.AssignBed(a.Entity, bed.Entity);  // both ends of the link; a sleeper the bed had is displaced
 }
+Events.On<AnimalBedLostEvent>(e => ...);                // also AnimalHungryChangedEvent: no polling needed
+using var repair = Animals.AutoRepair();                // opt-in: Kiln resets animals whose feeder search is stuck 60 s
 ```
 
 - `Needs` is the game's own needs bits (`AnimalNeeds.Food` = the hungry icon, `Sleep` = no bed found, `Shelter` = no
   sheltered bed). `FeederSearch == Running` for a long time is the stuck search behind "hungry beside a full bowl".
-- `Reset(animal, keepBed = false)` keeps the animal (entity, home, timers); `SetHome(animal, World.Position(animal))`
-  does the other half of a put-down (its searches look around its home).
-- `AssignBed` asks no kind or distance (`AnimalTargetInfo.Fits` is the game's kinds test); the game still drops a bed the
-  animal cannot walk to. Rows: `animals.read`, `animals.write` (`Animals.CanRead`, `CanWrite`). Writes answer an
-  `AnimalResult` a step or two later; a wrong entity throws `ArgumentException` at the call. Entity ids change at every
-  load: find animals again with `List()`. No events yet: poll `List()` every few seconds.
+- `Reset(animal, keepBed = false)` keeps the animal (entity, home, timers) and ends every query through the game's own
+  cancel (a few steps; the answer comes after them); `SetHome(animal, World.Position(animal))` does the other half of
+  a put-down (its searches look around its home).
+- `AssignBed` asks no kind or distance: `Animals.BedsFor(animal)` lists the beds the game's own search would pick from
+  (fits, free, usable, within `BedRadius` of home, nearest first); `Fits(animal, target)`, `AnimalTargetInfo.Fits(info)`
+  and `Fits(kind)` are the kinds test. Rows: `animals.read`, `animals.write` (`Animals.CanRead`, `CanWrite`). Writes
+  answer an `AnimalResult`; a wrong entity throws `ArgumentException` at the call. Entity ids change at every load:
+  find animals again with `List()`. An animal's base: `Bases.Of(a.Entity)` (the game counts the base it stands in).
+  Its produce (milk, wool, eggs): `AnimalProduce` in Kiln.Taming ([api-taming.md](api-taming.md)). Admins:
+  `/creature animals`, `/creature animals reset <entity>`, `/creature animals autorepair on [s]|off`.

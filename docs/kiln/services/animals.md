@@ -12,9 +12,9 @@ the roster villagers ([survivors.md](survivors.md)).
 
 | Layer | File |
 |---|---|
-| Managed | `managed/services/Kiln.Creatures/Animals.cs` (API, capability rows, the game side), `AnimalTypes.cs` (public types), `AnimalLayout.cs` (the layout from the game's reflection and the edits) |
+| Managed | `managed/services/Kiln.Creatures/Animals.cs` (API, capability rows, the game side), `AnimalTypes.cs` (public types and events), `AnimalLayout.cs` (the layout from the game's reflection and the edits), `AnimalRuntime.cs` (Reset's steps, the watch behind the events, AutoRepair), `CreatureCommands.cs` (`/creature animals`) |
 | Native | `native/services/creatures/program.cpp`: kiln.creatures declares its tracked writes of `DynamicAnimal`, `NpcCommon`, `DynamicAnimalTarget` and `AnimalSaved` |
-| Tests | `managed/tests/Kiln.Creatures.Tests/AnimalsTests.cs` (unit, a fake game); `mods/tests/animals-lab/` (lab) |
+| Tests | `managed/tests/Kiln.Creatures.Tests/AnimalsTests.cs` (unit, a fake game with the game's food program); `mods/tests/animals-lab/` (lab with a bot player: `run.sh`, `drive.py`) |
 | Engine facts | [docs/re/creatures.md](../../re/creatures.md) "Tamed animals: needs, feeders, beds" |
 
 ## The API
@@ -24,9 +24,12 @@ foreach (var a in Animals.List())                      // every tamed animal and
 {
     if (a.Hungry && a.FeederSearch == AnimalSearch.Running)
         await Animals.Reset(a.Entity);                 // the pick-up/put-down repair
-    if (!a.HasBed && Animals.Targets().FirstOrDefault(t => t.IsBed && t.Occupant.IsNone && t.Fits(a)) is { } bed)
-        await Animals.AssignBed(a.Entity, bed.Entity); // give a pillow back
+    if (!a.HasBed && Animals.BedsFor(a.Entity).FirstOrDefault() is { } bed)
+        await Animals.AssignBed(a.Entity, bed.Entity); // give a pillow back: the nearest the game's own search would pick
 }
+
+Events.On<AnimalBedLostEvent>(e => Log.Info($"{e.Animal} lost its bed {e.Bed}"));  // no polling needed
+using var repair = Animals.AutoRepair(TimeSpan.FromSeconds(60));                    // or let Kiln reset stuck animals
 ```
 
 All members are server-side (a dedicated server, or a hosted game's host) and run on the tick thread.
@@ -35,13 +38,17 @@ All members are server-side (a dedicated server, or a hosted game's host) and ru
 |---|---|---|
 | `Animals.List()`, `Find(animal)` | `animals.read` | Every tamed animal (or one) with its needs, feeders, bed and home: `AnimalInfo` |
 | `Animals.Targets()`, `Target(entity)` | `animals.read` | Every bed and feeder for animals (or one): `AnimalTargetInfo` |
+| `Animals.BedsFor(animal)` | `animals.read` | The beds the game's own bed search would pick from, nearest first |
+| `Animals.Fits(animal, target)`, `AnimalTargetInfo.Fits(animal)`, `Fits(kind)` | `animals.read` (the first) | The game's kinds test |
 | `Animals.Reset(animal, keepBed = false)` | `animals.write` | What picking it up and putting it down does to its searches and links, keeping the animal |
 | `Animals.AssignBed(animal, bed)`, `UnassignBed(animal)` | `animals.write` | Both ends of the bed link, the way the game makes it; a sleeper the bed had is displaced |
 | `Animals.SetHome(animal, home)` | `animals.write` | Its home: where it roams and where its bed and feeder searches look |
+| `Animals.AutoRepair(stuckFor = 60 s)`, `AutoRepairAfter` | `animals.write` | Opt-in: Kiln resets every animal whose feeder search is stuck that long |
+| `AnimalHungryChangedEvent`, `AnimalBedLostEvent` | | An animal turned hungry or ate; an animal lost its bed |
 | `Animals.CanRead`, `CanWrite` | | The capabilities, any thread |
 
 Every write is answered by an `AnimalResult` (`Ok`, `Reason`, `Animal`, `Bed`, `Displaced`, and the game's answer to
-each write in `Writes`) once the game took it, a step or two later. A call with something that is not a tamed animal
+each write in `Writes`) once the game took it, a step or two later (`Reset`: usually within 5 steps, below). A call with something that is not a tamed animal
 (or, for `AssignBed`, a bed that is not a bed for animals) throws `ArgumentException` at the call, before anything is
 written. Entity ids change at every load, as every entity's do: look animals up again with `List()` after a load.
 
@@ -70,35 +77,78 @@ Cat, Dog...; `KindName` is the game's name, for a kind this Kiln has no name for
 **`AnimalTargetInfo`**: `Entity`, `Template`, `TemplateName`, `DisplayName`, `IsBed`, `IsFood`, `Kinds` (empty: every
 kind; `FarmAnimal` serves every farm animal, `Pet` every pet), `Available` (false while it stands in water), `Occupant`
 (a bed's sleeper; a feeder's eater while it goes there), `Position`, `Sheltered` (the place's own shelter check, null
-without one) and `Fits(animal)`: the kinds test the game's own searches make.
+without one), `Fits(animal)` and `Fits(kind)`: the kinds test the game's own searches make (`Animals.Fits(animal,
+target)` takes the two entities). `Animals.BedsFor(animal)` runs the rest of the game's bed search too: the beds that fit
+its kind, are usable (not in water), are free or its own, and stand within `BedRadius` of its home, nearest to the animal
+first.
 
 ### Reset: what picking an animal up and putting it down does
 
 Picking up an animal is the building tool's dismantle: the animal becomes its item again. Putting it down places a new
-entity from its template, with fresh searches, no links, and the place as its home. `Reset` does the same to the
-searches and links and keeps the animal itself (its entity, its home, its food and breeding times, any data a mod keeps
-on it):
+entity from its template, with fresh searches, no links, and the place as its home. The game frees every query of the
+old entity as it destroys it. `Reset` does the same to the searches and links and keeps the animal itself (its entity,
+its home, its food and breeding times, any data a mod keeps on it):
 
 - its bed is let go on both ends (unless `keepBed`), and every bed and feeder linked to it is let go;
 - what it walks to is let go when that is one of them;
 - the beds it could not reach are forgotten, and it may look for a bed at once;
-- its bed and target search starts afresh, as on a new entity: the search's query is asked anew (the game keeps
-  asking a query that answered nothing, and never asks another) and the bed it found last is no longer skipped;
-- a feeder search or path check that runs is ended the game's own way (the game cancels its query and searches again
-  after it, within about 8 s); when none runs, a new search starts at the next step.
+- a feeder search or path check that runs is ended the game's own way: its status says Canceled, and the game's food
+  program cancels the query at its next step;
+- its bed and target search's query is ended by the game's own cancel too, then the search forgets it and asks a new
+  one at its next search (the game keeps polling a query that answered nothing and never asks another, so a query
+  that never answers leaves the animal bedless), and the bed it found last is no longer skipped;
+- a new feeder search starts.
 
-The game's own behaviour goes on from there: it finds a bed within a step or two when one is free within its bed radius,
-and eats as soon as the new search finds a feeder with food. Putting it down also moves its home; do that part with
-`SetHome(animal, World.Position(animal))` when it is wanted. Calling `Reset` on an animal that has nothing wrong costs a
-new search and, without `keepBed`, a new bed search (it usually picks the same bed).
+The bed search's query goes through the game's cancel, never dropped: the game keeps every range query in one table for
+the world (at most 2048 at once) until its cancel or the destruction of the entity that asked it, so a query id cleared
+behind its back would hold a place there for as long as the animal lives. The animal has no cancel of its own for that
+query outside a search, so Reset hands it to the feeder search's query slot with status Canceled once that slot is free,
+where the game's food program cancels it with the same range query cancel, for the same animal, as the bed search
+does ([re/creatures.md](../../re/creatures.md) 20). That takes a few steps: Kiln's service tick makes one change per
+step, each on the live bytes and only while they are still as it saw them (a query the game ended itself meanwhile is
+not cancelled again; a cancel the game's search trigger wrote over in the same step is made again). The answer comes
+when every step is done, usually within 5 steps; a Reset the game does not take within 900 steps (about 30 s) answers
+not `Ok` with the step it stopped at.
+
+The game's own behaviour goes on from there: it finds a bed at its next search when one is free within its bed radius
+and a player is within 150 m (without one the game pauses the animals' behaviour, the bed search with it), and eats as
+soon as the new feeder search finds a feeder with food (meals need no player). Putting it down also moves its home; do
+that part with `SetHome(animal, World.Position(animal))` when it is wanted. Calling `Reset` on an animal that has
+nothing wrong costs a new search and, without `keepBed`, a new bed search (it usually picks the same bed).
+
+### Events and AutoRepair
+
+`AnimalHungryChangedEvent` (`Animal`, `Hungry`, `Needs`) comes when an animal's Food need is set or cleared, and
+`AnimalBedLostEvent` (`Animal`, `Bed`) when an animal that had a bed has none (the game let go of it, its path check
+failed, the bed went, another animal was given it, a mod took it). Both are `IEntityEvent`s: an `EventFilter.Entities`
+filter picks one animal (or, for a bed lost, the bed). The game raises nothing for these, so Kiln looks: one pass over
+the tamed animals about once a second while some mod listens (a few bytes per animal read in place; nothing when no one
+listens). An animal Kiln sees for the first time raises nothing (after a load every animal is new, and none has a bed
+until its search finds one): read `List()` for those.
+
+`Animals.AutoRepair(stuckFor)` is mechanism a mod (or an admin) turns on; Kiln never repairs on its own. While on, every
+tamed animal whose feeder search has waited on one query for `stuckFor` (default 60 s, at least 5 s; a healthy search
+ends within a second, and each new search has a new query) is given `Reset(animal, keepBed: true)`, at most once per
+`stuckFor`, with a line in kiln.log (`Animals.AutoRepair resets ...`). It returns an `IDisposable`: dispose it (or unload
+the mod) to take the request back. Several requests: the shortest threshold counts (`Animals.AutoRepairAfter`, null
+when off). A stuck bed search is not repaired on its own: a bed search that answered nothing looks the same whether its
+query is lost or no bed is free; call `Reset` when a free bed that `BedsFor` lists stays unused.
+
+### Commands
+
+`/creature animals` (admins, with `/creature`) lists the tamed animals with their needs, bed, feeders and search, and
+AutoRepair's state; `/creature animals reset <entity>` resets one (the answer goes to kiln.log); `/creature animals
+autorepair on [seconds]` / `off` turns the command's own AutoRepair request on or off (until the server stops).
 
 ### Beds
 
 `AssignBed` makes the link the game makes when its search finds a bed: the animal's bed, and the bed's sleeper. Its old
 bed is let go. An animal the bed had is displaced (`AnimalResult.Displaced`): it loses the bed and looks for another.
-Kiln asks neither the kind nor the distance (mechanism, not policy): a cat may have a farm pillow. The game's own rules
-still run: a bed it cannot walk to is dropped after its path check (and remembered as unreachable for 30 s), and a bed
-standing in water is let go. `UnassignBed` takes both ends; the game looks for a bed again on its own within seconds
+Kiln asks neither the kind nor the distance (mechanism, not policy): a cat may have a farm pillow, and a pillow across
+the map is given as asked. To stay within the game's own rules, pick from `BedsFor(animal)` or test `Fits` first. The
+game's own rules still run after it: a bed standing in water is let go (the bed's `animal_target` upkeep). The game
+checks the path only to a bed its own search found (it adds its reachability check there), so a bed given by
+`AssignBed` that the animal cannot walk to stays its bed. `UnassignBed` takes both ends; the game looks for a bed again on its own within seconds
 when the animal is awake, and may give it the same one.
 
 ### Home
@@ -118,11 +168,25 @@ The layout is read from the running build's own reflection, never a fixed offset
 names keeps the API working. The writes are tracked writes under kiln.creatures' own declared name: the save and the
 game's write tracking see them, and a mod lists nothing in its kiln.mod.json.
 
+## Which base an animal belongs to
+
+The game counts a tamed animal as a member of the base it stands in: its `register_animal_in_base_server` program looks
+up the base of the animal's position about every 32 steps and keeps (animal, base, kind, baby) in the base's list
+([re/creatures.md](../../re/creatures.md) 20). `Bases.Of(animal)` (Kiln.Blocks, `stations.read`) is the same lookup,
+at once: `Bases.Of(a.Entity)?.Id`. An animal outside every base belongs to none.
+
+## Farm-animal produce (Kiln.Taming)
+
+`Animals` is the animal itself: needs, feeders, beds, home and their repairs. What a farm animal produces (milk, wool,
+eggs: the game's refill into its own inventory, its cycle and speed) is `AnimalProduce` in Kiln.Taming
+([taming.md](taming.md), "Farm-animal produce", from 0.2.0-dev.32.37). Both take the same entities and count the same
+animals as tamed (the game's `IsTame`): `AnimalProduce.All()` (its default `ProducerKinds.TameAnimals`) and
+`Animals.List()` list the same farm animals; `Animals.List()` also has the pets, which produce nothing. Naming: the
+animal-first API reads like `Villagers` and `Survivors` (`List`, `Find`), the produce API like `Stations` (`All`,
+`Read`).
+
 ## Not covered (yet)
 
-- Events when an animal turns hungry or loses its bed: poll `List()` (every few seconds is cheap: one pass over the
-  world's animals).
-- The base an animal belongs to (the game registers tamed animals with their base; `Survivors.BaseAt(position)` names
-  the base a place is in).
 - Why a search never finished (a lost query) is not visible beyond `FeederSearch`; the bed search's own query is not
-  shown.
+  shown (one that answered nothing looks the same whether it is lost or no bed is free).
+- A path check for a bed given by `AssignBed` (the game makes it only after its own search).

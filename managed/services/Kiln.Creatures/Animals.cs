@@ -14,8 +14,11 @@ namespace Kiln;
 /// does to its searches and links), <see cref="AssignBed"/>, <see cref="UnassignBed"/>, <see cref="SetHome"/>. Server side
 /// (a dedicated server or a hosted game's host), tick thread. Since 0.2.0-dev.32.37.</summary>
 /// <remarks>Kiln adds no rule of its own: a mod may give any animal any bed, and the game's own behaviour goes on from
-/// there. Every write is answered by an <see cref="AnimalResult"/> once the game took it (a step or two). Entity ids
-/// change at every load, as every entity's do: find animals again with <see cref="List"/> after a load.</remarks>
+/// there. Every write is answered by an <see cref="AnimalResult"/> once the game took it (a step or two; a few more for
+/// <see cref="Reset"/>). Changes come as <see cref="AnimalHungryChangedEvent"/> and <see cref="AnimalBedLostEvent"/>.
+/// Entity ids change at every load, as every entity's do: find animals again with <see cref="List"/> after a load. The
+/// base an animal belongs to is the base it stands in, as the game counts it: <c>Bases.Of(animal)</c> (Kiln.Blocks).
+/// What a farm animal produces is <c>AnimalProduce</c> (Kiln.Taming).</remarks>
 [ServerOnly]
 public static class Animals
 {
@@ -85,17 +88,20 @@ public static class Animals
 
     /// <summary>Resets the animal's searches and links the way picking it up and putting it down does, and keeps the
     /// animal (its entity, its home, its food and breeding times): it lets go of its bed (unless
-    /// <paramref name="keepBed"/>) and of any bed or feeder linked to it, forgets the beds it could not reach, starts its
-    /// bed and target search afresh (a search query that never answered is dropped), ends a feeder search that runs (the
-    /// game cancels it its own way) and starts a new one. The game then looks for a bed at
-    /// once and for feeders within a step or, after a cancel, within about 8 s; a meal follows when the next search finds
+    /// <paramref name="keepBed"/>) and of any bed or feeder linked to it, forgets the beds it could not reach, ends a
+    /// feeder search that runs, ends its bed and target search's query and lets it ask a new one, and starts a new feeder
+    /// search. Every query is ended by the game's own cancel, as for a picked-up animal, never dropped behind its back.
+    /// The game then looks for a bed at once when one is free within <see cref="AnimalInfo.BedRadius"/> of the home and a
+    /// player is near (the game's animal behaviour pauses without one), and eats as soon as the new feeder search finds
     /// a feeder with food. The one call for an animal that stays hungry beside a full feeder or has lost its bed.</summary>
     /// <param name="animal">A tamed animal or pet.</param>
     /// <param name="keepBed">Keep its bed and its link to it (still forgetting unreachable beds and restarting the
-    /// feeder search).</param>
-    /// <returns>The answer, after the game took the writes.</returns>
+    /// searches).</param>
+    /// <returns>The answer, once the game took every step of it: usually within 5 steps; up to about 30 s (then not
+    /// <see cref="AnimalResult.Ok"/>) when the game does not end a query.</returns>
     /// <remarks>Putting an animal down also makes the place its home; <see cref="SetHome"/> does that part when wanted
-    /// (<c>SetHome(animal, World.Position(animal))</c>).</remarks>
+    /// (<c>SetHome(animal, World.Position(animal))</c>). <see cref="AutoRepair"/> makes the call for every animal whose
+    /// feeder search is stuck.</remarks>
     /// <exception cref="ArgumentException"><paramref name="animal"/> is not a tamed animal now.</exception>
     /// <exception cref="KilnUnavailableException"><c>animals.write</c> is off.</exception>
     /// <exception cref="InvalidOperationException">Not on the tick thread, or inside a world program's update.</exception>
@@ -105,28 +111,82 @@ public static class Animals
         const string api = "Animals.Reset";
         var (g, l) = AnimalCaps.UseWrite(api);
         var a = AnimalReads.Animal(g, l, animal) ?? throw NotAnimal(api, animal);
-        var keep = keepBed ? a.Bed.Value : 0u;
-        var targets = AnimalReads.Occupants(g, l);
-        var drop = new HashSet<uint>(targets.Keys);
-        drop.Remove(keep);
-        if (!keepBed && a.Bed.Value != 0) drop.Add(a.Bed.Value);  // a bed that is gone is still the target it walks to
-        var writes = new List<Task<WorldWriteResult>>
+        return AnimalRuntime.Reset(g, l, a, keepBed);
+    }
+
+    /// <summary>Turns Kiln's automatic repair on: every tamed animal whose feeder search has waited on one query for
+    /// <paramref name="stuckFor"/> or longer (the "hungry beside a full bowl" case) is given <see cref="Reset"/>
+    /// (keeping its bed), at most once per <paramref name="stuckFor"/>, with a line in kiln.log. Off until a mod (or an
+    /// admin with <c>/creature animals autorepair</c>) turns it on: Kiln repairs nothing on its own. When several ask,
+    /// the shortest threshold counts (<see cref="AutoRepairAfter"/>). Kiln looks about once a second.</summary>
+    /// <param name="stuckFor">How long one search may wait before the animal is reset (default 60 s; at least 5 s). A
+    /// healthy search ends within a second.</param>
+    /// <returns>Dispose it to take your request back; your mod's unload takes it back too.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="stuckFor"/> is under 5 s.</exception>
+    /// <exception cref="KilnUnavailableException"><c>animals.write</c> is off.</exception>
+    /// <exception cref="InvalidOperationException">Not on the tick thread.</exception>
+    [TickThreadOnly, RequiresCapability(WriteCapability)]
+    public static IDisposable AutoRepair(TimeSpan? stuckFor = null)
+    {
+        var after = stuckFor ?? AnimalRuntime.DefaultStuck;
+        if (after < TimeSpan.FromSeconds(5))
+            throw new ArgumentOutOfRangeException(nameof(stuckFor), after, "Animals.AutoRepair: at least 5 s (a healthy search takes about a second)");
+        _ = AnimalCaps.UseWrite("Animals.AutoRepair");
+        return AnimalRuntime.AddRepair(after, ModContext.CurrentMod);
+    }
+
+    /// <summary>The threshold <see cref="AutoRepair"/> works with now: the shortest any mod or admin asked for; null when
+    /// it is off. Any thread.</summary>
+    public static TimeSpan? AutoRepairAfter => AnimalRuntime.AutoRepairAfter;
+
+    /// <summary>Whether <paramref name="target"/> serves <paramref name="animal"/>'s kind (the game's own kinds test, as
+    /// <see cref="AnimalTargetInfo.Fits(AnimalInfo)"/>); false when either is not what it should be.</summary>
+    /// <exception cref="KilnUnavailableException"><c>animals.read</c> is off.</exception>
+    /// <exception cref="InvalidOperationException">Not on the tick thread.</exception>
+    [TickThreadOnly, RequiresCapability(ReadCapability)]
+    public static bool Fits(EntityId animal, EntityId target)
+    {
+        var (g, l) = AnimalCaps.UseRead("Animals.Fits");
+        return !animal.IsNone && !target.IsNone && AnimalReads.Animal(g, l, animal) is { } a && AnimalReads.Target(g, l, target) is { } t && t.Fits(a);
+    }
+
+    /// <summary>The beds the game's own bed search would pick from for <paramref name="animal"/>, nearest to it first:
+    /// beds that serve its kind (<see cref="AnimalTargetInfo.Fits(AnimalInfo)"/>), are usable (not in water), are free or
+    /// already its own, and stand within <see cref="AnimalInfo.BedRadius"/> of its home (all of them when it has no home
+    /// or its radius is unknown). For <see cref="AssignBed"/>, which asks none of this itself. Empty for an entity that
+    /// is not a tamed animal.</summary>
+    /// <exception cref="KilnUnavailableException"><c>animals.read</c> is off.</exception>
+    /// <exception cref="InvalidOperationException">Not on the tick thread.</exception>
+    [TickThreadOnly, RequiresCapability(ReadCapability)]
+    public static IReadOnlyList<AnimalTargetInfo> BedsFor(EntityId animal)
+    {
+        var (g, l) = AnimalCaps.UseRead("Animals.BedsFor");
+        if (animal.IsNone || AnimalReads.Animal(g, l, animal) is not { } a) return [];
+        var at = g.Position(animal);
+        var list = new List<(AnimalTargetInfo Bed, double Distance)>();
+        foreach (var e in g.Find(AnimalComponents.Target))
         {
-            g.Edit(animal, AnimalComponents.Dynamic, l.DynSize, l.ResetSearches),
-            g.Edit(animal, AnimalComponents.Common, l.CommonSize, b => l.SetLinks(b, setBed: !keepBed, 0, drop, newSearch: true)),
-        };
-        foreach (var (t, occupant) in targets)
-            if (occupant == animal.Value && t != keep)
-                writes.Add(g.Edit(new EntityId(t), AnimalComponents.Target, l.TargetSize, b => l.SetOccupant(b, animal.Value, 0)));
-        return AnimalResults.Gather(animal, EntityId.None, EntityId.None, writes);
+            if (AnimalReads.Target(g, l, e) is not { IsBed: true, Available: true } t || !t.Fits(a)) continue;
+            if (!t.Occupant.IsNone && t.Occupant != animal) continue;
+            if (a.Home is { } home && a.BedRadius > 0 && (t.Position is not { } p || Distance(p, home) > a.BedRadius)) continue;
+            list.Add((t, at is { } here && t.Position is { } q ? Distance(here, q) : double.MaxValue));
+        }
+        return list.OrderBy(x => x.Distance).ThenBy(x => x.Bed.Entity.Value).Select(x => x.Bed).ToList();
+    }
+
+    private static double Distance(WorldPosition a, WorldPosition b)
+    {
+        double dx = a.X - b.X, dy = a.Y - b.Y, dz = a.Z - b.Z;
+        return Math.Sqrt(dx * dx + dy * dy + dz * dz);
     }
 
     /// <summary>Gives the animal <paramref name="bed"/>, the way the game links an animal to the bed its search found
     /// (both ends: the animal's bed and the bed's sleeper). Its old bed is let go. An animal the bed had is displaced: it
-    /// loses the bed and looks for another. Kiln does not ask whether the bed serves the animal's kind
-    /// (<see cref="AnimalTargetInfo.Fits"/> says whether the game's own search would give it this bed) or how far it is:
-    /// the game's own rules go on from here, and they drop a bed the animal cannot walk to (its reachability check after
-    /// a search) or one that stands in water.</summary>
+    /// loses the bed and looks for another. Kiln asks neither whether the bed serves the animal's kind nor how far it is
+    /// (mechanism, not policy): <see cref="BedsFor"/> lists the beds the game's own search would pick from, and
+    /// <see cref="Fits(EntityId, EntityId)"/> / <see cref="AnimalTargetInfo.Fits(AnimalInfo)"/> make the kinds test. The
+    /// game's own rules go on from here: it lets go of a bed that stands in water, and keeps a bed it cannot walk to (the
+    /// game checks the path only to a bed its own search found).</summary>
     /// <param name="animal">A tamed animal or pet.</param>
     /// <param name="bed">A bed for animals (<see cref="AnimalTargetInfo.IsBed"/>).</param>
     /// <returns>The answer, with <see cref="AnimalResult.Displaced"/>, after the game took the writes.</returns>
@@ -235,6 +295,9 @@ internal interface IAnimalGame
     byte[]? Read(EntityId entity, string component);
     byte[]? ReadTemplate(EntityId entity, string component);
     WorldPosition? Position(EntityId entity);
+    /// <summary>Copies <paramref name="into"/>'s length of the component from <paramref name="offset"/>, in place (the
+    /// watch's allocation-free reads); false when it has no such component or the bytes lie outside it.</summary>
+    bool Peek(EntityId entity, string component, int offset, Span<byte> into);
     (Guid? Template, string? TemplateName, string DisplayName, DisplayNameSource Source) Names(EntityId entity);
     /// <summary>A tracked write that runs <paramref name="edit"/> on the live component (at least <paramref name="size"/> bytes).</summary>
     Task<WorldWriteResult> Edit(EntityId entity, string component, int size, AnimalEdit edit);
@@ -417,6 +480,8 @@ internal sealed unsafe class GameAnimals : IAnimalGame
     public byte[]? ReadTemplate(EntityId entity, string component) => World.ReadTemplateBytes(entity, component);
 
     public WorldPosition? Position(EntityId entity) => World.TryGetPosition(entity, out var p) ? p : null;
+
+    public bool Peek(EntityId entity, string component, int offset, Span<byte> into) => World.TryReadAt(entity, component, offset, into);
 
     public (Guid? Template, string? TemplateName, string DisplayName, DisplayNameSource Source) Names(EntityId entity)
     {

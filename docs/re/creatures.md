@@ -1563,12 +1563,35 @@ Helpers: FindBed step `0x48fb0`, target range query and pick `0x49830`, feeder r
   (+0x38): asked when it is 0, then polled at each search; with results it is cancelled and cleared (found or not), but
   **a poll with no results returns "none" and keeps the id**, so every later search polls the same query again and asks
   no new one. If that query never gets results (a search at a load or a fast travel before the beds were there), the
-  animal stays bedless until it is a new entity. `Animals.Reset` clears the id (the game's cancel is not called: the
-  query is left behind, as the game leaves a picked-up animal's) and `previousTargetId`, which the next search skips.
+  animal stays bedless until it is a new entity. `Animals.Reset` hands the id to the game's own cancel (below) before
+  the search forgets it, and clears `previousTargetId`, which the next search skips.
+- **Range queries** (the query system `*(world + 8)`; review of kiln#257, 2026-12-11). A request (`0x5ff7c0`, command
+  9) takes an id from a counter and is refused (id 0) past 2048 in flight; the table that keeps them (`0x62eb50`
+  inserts: a 0x470-byte slot per query, keyed by id, with the owning entity at +4) holds **at most 2048 live queries
+  for the world** (`+0x1fc` counts them). Poll (`0x5ffd90`, command 10: the query's centre again) and results
+  (`0x657f70`: found only when the slot's +0x34 says ready) leave it there; only the cancel (`0x5ff9d0`, command 11,
+  then `0x643170` removes the slot by id) or the owner's destruction (`0x65adc0`, the entity destroy path: every field
+  the reflection marks as a range query is cancelled, then every slot whose owner is the entity is removed) frees it.
+  No expiry. So a query id cleared without the cancel holds a place in the world's 2048 for as long as the animal
+  lives. The cancel's arguments are the query system, the **entity being updated** (`0x65f4b0` reads the current
+  entity's id from the program context) and the id: the feeder search's cancel of `foodSourceQueryInfo` and the bed
+  search's cancel of `NpcCommon.queryId` are the same call for the same animal. `Animals.Reset` uses that: once the
+  feeder search's slot is free (no id, status not 2) it writes the bed query's id there with status 3, the food
+  program cancels it at its next step, and only then the search forgets it (`queryId` = 0, if still that id).
+- **The food program's order each step** (`0x4d940`): the 256-frame trigger first (status 2 when neither status is 2),
+  then a failed check (`0x179600`) sets both to 3, then the feeder query step (`0x49460`: status 3 with an id: cancel,
+  clear; status 2 without an id: request; with an id: results or poll), and status 0 after it ends; then the path step
+  (`0x52f10`: status 3 with an id: path cancel `0x5ff950`, clear; the path status stays 3, a resting state). The
+  trigger can therefore write 2 over a 3 a mod wrote in the same step: Reset checks and cancels again.
+- **Base membership** (`register_animal_in_base_server` `0x4fad0`): about every 32 steps (staggered, `0x6a1950(ctx, 5)`)
+  each tamed animal is registered with the base its position lies in (`0x20e190`: the base lookup by position
+  `0x20c7c0`, then a map entity -> (base index, baby, kind) in the base system), or unregistered when dead (`0x20f720`).
+  So an animal belongs to the base it stands in: `Bases.Of(entity)` makes the same lookup.
 - **Kinds** (`AnimalTarget.types`, `keen::animal::TypeMask` over `keen::animal::Type`: None 0, Fish, FarmAnimal 2,
   Bunny, Catdeer, Goat, SandDigger, Turkey, Yak, Capybara 9, Pet 10, Cat, Dog, Panda 13). A target serves an animal of
   kind k when its mask is 0, has bit k, has bit 2 and 2 <= k <= 9, or has bit 10 and k > 9 (the same test in the feeder
   and the bed search).
 
-**Not seen yet:** a lab with a player near (the bed search and the sleep task run only then); what makes a query never
-answer in a player's world (unloaded chunks around a fast travel are the likely cause).
+**Lab** (`mods/tests/animals-lab`, a bot player beside the animals): see the lane notes `dev32/out/animals-api-257/REVIEW.md`.
+**Not seen yet:** what makes a query never answer in a player's world (unloaded chunks around a fast travel are the
+likely cause); the lab makes the stuck states with a query id the table does not know.

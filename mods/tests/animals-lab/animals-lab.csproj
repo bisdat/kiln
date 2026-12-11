@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Animals lab (kiln#257, 0.2.0-dev.32.37): a tamed cat, a cat pillow and a cat bowl spawned in a lab world; the reads,
-       AssignBed, Reset (the feeder search restarts and finds the bowl again), UnassignBed, SetHome and a displaced sleeper.
-       Prints PASS/FAIL lines to kiln.log. Build into $KILN_OUT/mods/animals-lab. A lab world only. -->
+  <!-- Animals lab (kiln#257, 0.2.0-dev.32.37): two tamed cats, two cat pillows and a cat bowl spawned beside a lab bot
+       player (drive.py); the reads, the game's own searches, AssignBed, a displaced sleeper, a stuck feeder search fixed by
+       AutoRepair, a stuck bed search fixed by Reset, the events, UnassignBed, SetHome. Prints PASS/FAIL lines to kiln.log.
+       Build into $KILN_OUT/mods/animals-lab. A lab world only. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
@@ -19,6 +20,7 @@
     <ProjectReference Include="../../../managed/services/Kiln.Build/Kiln.Build.csproj" Private="false" ExcludeAssets="runtime" />
     <ProjectReference Include="../../../managed/services/Kiln.Items/Kiln.Items.csproj" Private="false" ExcludeAssets="runtime" />
     <ProjectReference Include="../../../managed/services/Kiln.Creatures/Kiln.Creatures.csproj" Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="../../../managed/services/Kiln.Players/Kiln.Players.csproj" Private="false" ExcludeAssets="runtime" />
     <None Include="kiln.mod.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

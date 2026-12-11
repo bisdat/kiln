@@ -245,9 +245,9 @@ internal sealed record AnimalLayout
     private static void Put(Span<byte> b, int at, uint v) { if (at >= 0 && at + 4 <= b.Length) BinaryPrimitives.WriteUInt32LittleEndian(b[at..], v); }
     private static void Put(Span<byte> b, int at, byte v) { if (at >= 0 && at < b.Length) b[at] = v; }
 
-    /// <summary>Reset's edit of DynamicAnimal: the beds it could not reach are forgotten and it may look for a bed at
-    /// once; a feeder search or path check that runs is ended the game's own way (the game cancels its query and starts
-    /// a new search after it), or, when none runs, a new search starts at its next step.</summary>
+    /// <summary>Reset's first edit of DynamicAnimal: the beds it could not reach are forgotten and it may look for a bed
+    /// at once; a feeder search or path check that runs is ended the game's own way (status Canceled with its query id:
+    /// the game's food program cancels the query, clears the id and goes idle).</summary>
     internal void ResetSearches(Span<byte> dyn)
     {
         for (var i = 0; i < UnreachableCount; i++)
@@ -257,31 +257,57 @@ internal sealed record AnimalLayout
         }
         Put(dyn, BedSearched, (byte)0);
         if (NextBedSearch >= 0 && NextBedSearch + 8 <= dyn.Length) dyn.Slice(NextBedSearch, 8).Clear();
-        var foodQuery = U32(dyn, FoodQueryId) != 0;
-        var pathQuery = U32(dyn, PathQueryId) != 0;
-        if (foodQuery) Put(dyn, FoodQueryStatus, QueryCancel);
-        if (pathQuery) Put(dyn, PathQueryStatus, QueryCancel);
-        if (!foodQuery && !pathQuery)
-        {
-            // the game's own start (its trigger sets the food query's status to 2; with no query id it asks for one)
-            Put(dyn, FoodQueryStatus, QueryWait);
-            Put(dyn, PathQueryStatus, QueryIdle);
-            Put(dyn, PathIndex, (byte)0);
-        }
+        CancelFeederSearch(dyn, 0, 0);
+    }
+
+    /// <summary>Ends a running feeder search or path check the game's own way: status Canceled on a query that has an id
+    /// (only <paramref name="food"/> / <paramref name="path"/> when not 0: a query the game already replaced is left
+    /// alone). The game's food program cancels it at its next step (a range or path query cancel), clears the id and
+    /// sets the status idle.</summary>
+    internal void CancelFeederSearch(Span<byte> dyn, uint food, uint path)
+    {
+        if (U32(dyn, FoodQueryId) is var f and not 0 && (food == 0 || f == food)) Put(dyn, FoodQueryStatus, QueryCancel);
+        if (U32(dyn, PathQueryId) is var p and not 0 && (path == 0 || p == path)) Put(dyn, PathQueryStatus, QueryCancel);
+    }
+
+    /// <summary>Hands the bed and target search's range query <paramref name="query"/> to the game's own cancel: when the
+    /// feeder search's query slot is free (no id, not waiting), it takes the query with status Canceled, and the game's
+    /// food program cancels it at its next step exactly as the bed search would (the same range query cancel, for the
+    /// same animal), clears the id and goes idle. False when the slot is busy: nothing is changed.</summary>
+    internal bool HandOffQuery(Span<byte> dyn, uint query)
+    {
+        if (query == 0 || U32(dyn, FoodQueryId) != 0 || U8(dyn, FoodQueryStatus) == QueryWait) return false;
+        Put(dyn, FoodQueryId, query);
+        Put(dyn, FoodQueryStatus, QueryCancel);
+        return true;
+    }
+
+    /// <summary>Starts a feeder search the game's own way (its periodic trigger sets the food query's status to
+    /// WaitForResult; with no id the game asks a new range query at its next step), only when none runs or ends now.</summary>
+    internal void StartFeederSearch(Span<byte> dyn)
+    {
+        if (U32(dyn, FoodQueryId) != 0 || U8(dyn, FoodQueryStatus) != QueryIdle || U8(dyn, PathQueryStatus) == QueryWait) return;
+        Put(dyn, FoodQueryStatus, QueryWait);
+        Put(dyn, PathQueryStatus, QueryIdle);
+        Put(dyn, PathIndex, (byte)0);
     }
 
     /// <summary>Reset's and the bed calls' edit of NpcCommon: the bed becomes <paramref name="bed"/> (0: none) unless
     /// <paramref name="setBed"/> is false, and a current target in <paramref name="drop"/> is let go. With
-    /// <paramref name="newSearch"/> (Reset) the bed and target search starts afresh, as on a new entity: its range query
-    /// is asked anew (a query that never answered is left behind, as the game leaves an entity's queries when it is picked
-    /// up) and the target it found last is no longer skipped.</summary>
+    /// <paramref name="newSearch"/> (Reset) the target the bed and target search found last is no longer skipped. The
+    /// search's own query id is not touched here: Reset hands it to the game's cancel first (<see cref="DropQuery"/>).</summary>
     internal void SetLinks(Span<byte> common, bool setBed, uint bed, IReadOnlySet<uint> drop, bool newSearch = false)
     {
         if (setBed) Put(common, BedId, bed);
         if (U32(common, TargetId) is var t and not 0 && drop.Contains(t)) Put(common, TargetId, 0u);
-        if (!newSearch) return;
-        Put(common, CommonQueryId, 0u);
-        Put(common, PreviousTargetId, 0u);
+        if (newSearch) Put(common, PreviousTargetId, 0u);
+    }
+
+    /// <summary>After the game took <paramref name="query"/> to cancel it: the bed and target search forgets it (only if it
+    /// still names it), so its next search asks a new range query, as on a new entity.</summary>
+    internal void DropQuery(Span<byte> common, uint query)
+    {
+        if (query != 0 && U32(common, CommonQueryId) == query) Put(common, CommonQueryId, 0u);
     }
 
     /// <summary>The displaced animal's edit of NpcCommon: it loses <paramref name="bed"/> (only if it still has it).</summary>

@@ -162,3 +162,17 @@ static Kiln.Animals.Targets() -> System.Collections.Generic.IReadOnlyList<Kiln.A
 static Kiln.Animals.UnassignBed(Kiln.EntityId animal) -> System.Threading.Tasks.Task<Kiln.AnimalResult!>!
 static Kiln.AnimalTargetInfo.operator !=(Kiln.AnimalTargetInfo? left, Kiln.AnimalTargetInfo? right) -> bool
 static Kiln.AnimalTargetInfo.operator ==(Kiln.AnimalTargetInfo? left, Kiln.AnimalTargetInfo? right) -> bool
+Kiln.AnimalBedLostEvent
+Kiln.AnimalBedLostEvent.Animal.get -> Kiln.EntityId
+Kiln.AnimalBedLostEvent.Bed.get -> Kiln.EntityId
+Kiln.AnimalHungryChangedEvent
+Kiln.AnimalHungryChangedEvent.Animal.get -> Kiln.EntityId
+Kiln.AnimalHungryChangedEvent.Hungry.get -> bool
+Kiln.AnimalHungryChangedEvent.Needs.get -> Kiln.AnimalNeeds
+Kiln.AnimalTargetInfo.Fits(Kiln.AnimalKind kind) -> bool
+static Kiln.Animals.AutoRepairAfter.get -> System.TimeSpan?
+static Kiln.Animals.AutoRepair(System.TimeSpan? stuckFor = null) -> System.IDisposable!
+static Kiln.Animals.BedsFor(Kiln.EntityId animal) -> System.Collections.Generic.IReadOnlyList<Kiln.AnimalTargetInfo!>!
+static Kiln.Animals.Fits(Kiln.EntityId animal, Kiln.EntityId target) -> bool
+Kiln.AnimalHungryChangedEvent.Involves(Kiln.EntityId entity) -> bool
+Kiln.AnimalBedLostEvent.Involves(Kiln.EntityId entity) -> bool

@@ -31,6 +31,46 @@ internal sealed class FakeAnimalGame : IAnimalGame
     public byte[]? Read(EntityId entity, string component) => Components.TryGetValue((entity.Value, component), out var b) ? (byte[])b.Clone() : null;
     public byte[]? ReadTemplate(EntityId entity, string component) => Templates.TryGetValue((entity.Value, component), out var b) ? (byte[])b.Clone() : null;
     public WorldPosition? Position(EntityId entity) => Positions.TryGetValue(entity.Value, out var p) ? p : null;
+
+    public bool Peek(EntityId entity, string component, int offset, Span<byte> into)
+    {
+        if (!Components.TryGetValue((entity.Value, component), out var b) || offset < 0 || offset + into.Length > b.Length) return false;
+        b.AsSpan(offset, into.Length).CopyTo(into);
+        return true;
+    }
+
+    /// <summary>The queries the game's food program cancelled (its range and path query cancels), in order.</summary>
+    public readonly List<uint> Cancelled = new();
+    /// <summary>The game's food program runs at <see cref="GameStep"/> (off: it never takes a cancel).</summary>
+    public bool FoodProgram = true;
+    private uint _nextQuery = 5000;
+
+    /// <summary>The game's animal_food_consumption over every DynamicAnimal (docs/re/creatures.md 20): a Canceled query
+    /// with an id is cancelled (the id recorded) and cleared, the food status goes idle; a WaitForResult food search
+    /// without an id asks a new range query.</summary>
+    public void GameStep()
+    {
+        if (!FoodProgram) return;
+        var l = AnimalsTests.L;
+        foreach (var ((id, c), dyn) in Components)
+        {
+            if (c != AnimalComponents.Dynamic) continue;
+            if (dyn[l.FoodQueryStatus] == AnimalLayout.QueryCancel)
+            {
+                if (BinaryPrimitives.ReadUInt32LittleEndian(dyn.AsSpan(l.FoodQueryId)) is var q and not 0) Cancelled.Add(q);
+                Put(dyn, l.FoodQueryId, 0);
+                dyn[l.FoodQueryStatus] = AnimalLayout.QueryIdle;
+            }
+            else if (dyn[l.FoodQueryStatus] == AnimalLayout.QueryWait && BinaryPrimitives.ReadUInt32LittleEndian(dyn.AsSpan(l.FoodQueryId)) == 0)
+                Put(dyn, l.FoodQueryId, ++_nextQuery);
+            if (dyn[l.PathQueryStatus] == AnimalLayout.QueryCancel && BinaryPrimitives.ReadUInt32LittleEndian(dyn.AsSpan(l.PathQueryId)) is var pq and not 0)
+            {
+                Cancelled.Add(pq);
+                Put(dyn, l.PathQueryId, 0);  // the path status stays Canceled (a resting state)
+            }
+        }
+    }
+
     public (Guid? Template, string? TemplateName, string DisplayName, DisplayNameSource Source) Names(EntityId entity) =>
         (null, $"Animal_{entity.Value}", $"Animal {entity.Value}", DisplayNameSource.Derived);
 
@@ -152,10 +192,13 @@ public sealed class AnimalsTests : IDisposable
     {
         Backend.Current = new TickBackend();
         AnimalCaps.Game = _g;
+        AnimalRuntime.Clear();
     }
 
     public void Dispose()
     {
+        AnimalRuntime.Clear();
+        AnimalRuntime.NowMs = static () => Environment.TickCount64;
         AnimalCaps.Game = _was;
         Backend.Current = _backend;
     }
@@ -165,6 +208,28 @@ public sealed class AnimalsTests : IDisposable
         Assert.False(t.IsCompleted);  // answered after the game's step, never at the call
         _g.Step();
         Assert.True(t.IsCompleted);
+        return t.Result;
+    }
+
+    /// <summary>One server step: Kiln's writes, the game's food program, then Kiln's service tick (Animals' pump).</summary>
+    private void Tick()
+    {
+        _g.Step();
+        _g.GameStep();
+        AnimalRuntime.Pump();
+    }
+
+    /// <summary>Steps until <paramref name="t"/> is answered (a Reset takes a few steps); <paramref name="check"/> runs
+    /// after each.</summary>
+    private T Run<T>(Task<T> t, Action? check = null, int max = 20)
+    {
+        Assert.False(t.IsCompleted);
+        for (var i = 0; i < max && !t.IsCompleted; i++)
+        {
+            Tick();
+            check?.Invoke();
+        }
+        Assert.True(t.IsCompleted, "not answered after " + max + " steps");
         return t.Result;
     }
 
@@ -296,7 +361,7 @@ public sealed class AnimalsTests : IDisposable
         dyn[L.NextBedSearch] = 0x7f;
         dyn[L.PathIndex] = 3;
 
-        var r = Done(Animals.Reset(cat));
+        var r = Run(Animals.Reset(cat));
 
         Assert.True(r.Ok, r.Reason);
         Assert.Equal(cat, r.Animal);
@@ -309,17 +374,22 @@ public sealed class AnimalsTests : IDisposable
         Assert.All(dyn.AsSpan(L.Unreachable, 64).ToArray(), b => Assert.Equal(0, b));
         Assert.Equal(0, dyn[L.BedSearched]);
         Assert.Equal(0, dyn[L.NextBedSearch]);
-        Assert.Equal(0u, _g.U32(10, AnimalComponents.Common, L.CommonQueryId));     // the bed search asks anew
+        // the bed search's query went to the game's own cancel, then the search forgot it and asks anew
+        Assert.Equal([910u], _g.Cancelled);
+        Assert.Equal(0u, _g.U32(10, AnimalComponents.Common, L.CommonQueryId));
+        Assert.Equal(911u, _g.U32(11, AnimalComponents.Common, L.CommonQueryId));  // another animal's search is not touched
         Assert.Equal(0u, _g.U32(10, AnimalComponents.Common, L.PreviousTargetId));  // and may find its old bed again
-        Assert.Equal(AnimalLayout.QueryWait, dyn[L.FoodQueryStatus]);  // a new feeder search at the next step
+        Assert.Equal(AnimalLayout.QueryWait, dyn[L.FoodQueryStatus]);  // a new feeder search
         Assert.Equal(AnimalLayout.QueryIdle, dyn[L.PathQueryStatus]);
         Assert.Equal(0, dyn[L.PathIndex]);
         Assert.Equal(101u, _g.U32(10, AnimalComponents.Dynamic, L.FoodTargets));  // the new search replaces them
-        Assert.Equal(4, r.Writes.Count);  // DynamicAnimal, NpcCommon, the bed and the feeder
+        // DynamicAnimal, NpcCommon, the bed and the feeder; the hand-off; the search forgets the query; the new search
+        Assert.Equal(7, r.Writes.Count);
+        Assert.Equal(0, AnimalRuntime.Running);
     }
 
     [Fact]
-    public void Reset_ends_a_running_feeder_search_the_games_own_way()
+    public void Reset_ends_a_running_feeder_search_the_games_own_way_then_hands_it_the_bed_search_query()
     {
         var cat = _g.Animal(10);
         var dyn = _g.Components[(10, AnimalComponents.Dynamic)];
@@ -328,14 +398,86 @@ public sealed class AnimalsTests : IDisposable
         dyn[L.PathQueryStatus] = AnimalLayout.QueryWait;
         FakeAnimalGame.Put(dyn, L.PathQueryId, 78);
 
-        Assert.True(Done(Animals.Reset(cat)).Ok);
+        var t = Animals.Reset(cat);
+        _g.Step();
 
-        // status 3 with its id kept: the game cancels the query, clears the id and searches again after it
+        // status 3 with its id kept: the game cancels the query, clears the id and goes idle
         Assert.Equal(AnimalLayout.QueryCancel, dyn[L.FoodQueryStatus]);
         Assert.Equal(AnimalLayout.QueryCancel, dyn[L.PathQueryStatus]);
         Assert.Equal(77u, _g.U32(10, AnimalComponents.Dynamic, L.FoodQueryId));
         Assert.Equal(78u, _g.U32(10, AnimalComponents.Dynamic, L.PathQueryId));
         Assert.Equal(AnimalSearch.Ending, Animals.Find(cat)!.FeederSearch);
+        Assert.Equal(910u, _g.U32(10, AnimalComponents.Common, L.CommonQueryId));  // kept until the game can take it
+
+        var r = Run(t);
+        Assert.True(r.Ok, r.Reason);
+        Assert.Equal([77u, 78u, 910u], _g.Cancelled);  // each query by the game's own cancel, the bed search's after the slot was free
+        Assert.Equal(0u, _g.U32(10, AnimalComponents.Common, L.CommonQueryId));
+        Assert.Equal(AnimalLayout.QueryWait, dyn[L.FoodQueryStatus]);  // and a new feeder search
+    }
+
+    [Fact]
+    public void Reset_never_drops_the_bed_search_query_before_the_game_took_it_to_cancel()
+    {
+        var cat = _g.Animal(10, bed: 201);
+        _g.Target(201, bed: true, occupant: 10);
+        var dyn = _g.Components[(10, AnimalComponents.Dynamic)];
+        dyn[L.FoodQueryStatus] = AnimalLayout.QueryWait;
+        FakeAnimalGame.Put(dyn, L.FoodQueryId, 77);
+
+        var r = Run(Animals.Reset(cat), () =>
+        {
+            if (_g.U32(10, AnimalComponents.Common, L.CommonQueryId) != 0) return;
+            Assert.True(_g.Cancelled.Contains(910) ||
+                        (_g.U32(10, AnimalComponents.Dynamic, L.FoodQueryId) == 910 && dyn[L.FoodQueryStatus] == AnimalLayout.QueryCancel),
+                        "the search forgot its query before the game had it to cancel");
+        });
+        Assert.True(r.Ok, r.Reason);
+        Assert.Contains(910u, _g.Cancelled);
+    }
+
+    [Fact]
+    public void A_query_the_game_ended_itself_meanwhile_is_not_cancelled_again()
+    {
+        var cat = _g.Animal(10);
+        var t = Animals.Reset(cat);
+        FakeAnimalGame.Put(_g.Components[(10, AnimalComponents.Common)], L.CommonQueryId, 0);  // the game's bed search took results
+        var r = Run(t);
+        Assert.True(r.Ok, r.Reason);
+        Assert.Empty(_g.Cancelled);
+        Assert.Equal(AnimalLayout.QueryWait, _g.Components[(10, AnimalComponents.Dynamic)][L.FoodQueryStatus]);
+    }
+
+    [Fact]
+    public void A_cancel_the_games_search_trigger_overwrote_is_made_again()
+    {
+        var cat = _g.Animal(10);
+        var dyn = _g.Components[(10, AnimalComponents.Dynamic)];
+        dyn[L.FoodQueryStatus] = AnimalLayout.QueryWait;
+        FakeAnimalGame.Put(dyn, L.FoodQueryId, 77);  // stuck: it never answers
+        var t = Animals.Reset(cat);
+        _g.Step();
+        Assert.Equal(AnimalLayout.QueryCancel, dyn[L.FoodQueryStatus]);
+        dyn[L.FoodQueryStatus] = AnimalLayout.QueryWait;  // the game's periodic trigger, in the step it would have cancelled
+        AnimalRuntime.Pump();
+        var r = Run(t);
+        Assert.True(r.Ok, r.Reason);
+        Assert.Equal([77u, 910u], _g.Cancelled);
+    }
+
+    [Fact]
+    public void A_reset_the_game_never_takes_answers_not_ok_after_about_30_s()
+    {
+        _g.FoodProgram = false;  // the food program never runs for it
+        var cat = _g.Animal(10);
+        var dyn = _g.Components[(10, AnimalComponents.Dynamic)];
+        dyn[L.FoodQueryStatus] = AnimalLayout.QueryWait;
+        FakeAnimalGame.Put(dyn, L.FoodQueryId, 77);
+        var r = Run(Animals.Reset(cat), max: AnimalRuntime.ResetPumps + 5);
+        Assert.False(r.Ok);
+        Assert.Contains("did not end", r.Reason);
+        Assert.Equal(910u, _g.U32(10, AnimalComponents.Common, L.CommonQueryId));  // nothing dropped behind the game's back
+        Assert.Equal(0, AnimalRuntime.Running);
     }
 
     [Fact]
@@ -345,7 +487,7 @@ public sealed class AnimalsTests : IDisposable
         _g.Target(201, bed: true, occupant: 10);
         _g.Target(101, bed: false, occupant: 10);
 
-        var r = Done(Animals.Reset(cat, keepBed: true));
+        var r = Run(Animals.Reset(cat, keepBed: true));
 
         Assert.True(r.Ok, r.Reason);
         Assert.Equal(201u, _g.U32(10, AnimalComponents.Common, L.BedId));
@@ -353,6 +495,7 @@ public sealed class AnimalsTests : IDisposable
         Assert.Equal(10u, _g.U32(201, AnimalComponents.Target, L.Occupant));
         Assert.Equal(0u, _g.U32(101, AnimalComponents.Target, L.Occupant));
         Assert.Equal(0u, _g.U32(10, AnimalComponents.Common, L.CommonQueryId));
+        Assert.Equal([910u], _g.Cancelled);
     }
 
     [Fact]
@@ -362,7 +505,7 @@ public sealed class AnimalsTests : IDisposable
         _g.Target(101, bed: false, occupant: 10);
         var t = Animals.Reset(cat);
         FakeAnimalGame.Put(_g.Components[(101, AnimalComponents.Target)], L.Occupant, 11);  // the game, before the write runs
-        Assert.True(Done(t).Ok);
+        Assert.True(Run(t).Ok);
         Assert.Equal(11u, _g.U32(101, AnimalComponents.Target, L.Occupant));
     }
 
@@ -372,9 +515,10 @@ public sealed class AnimalsTests : IDisposable
         var cat = _g.Animal(10);
         var t = Animals.Reset(cat);
         _g.Components.Remove((10, AnimalComponents.Common));  // the animal went away before the step
-        var r = Done(t);
+        var r = Run(t);
         Assert.False(r.Ok);
         Assert.Contains("NpcCommon", r.Reason);
+        Assert.Equal(0, AnimalRuntime.Running);
     }
 
     [Fact]
@@ -384,6 +528,132 @@ public sealed class AnimalsTests : IDisposable
         Assert.Throws<ArgumentException>(() => { _ = Animals.Reset(new EntityId(13)); });
         Assert.Throws<ArgumentException>(() => { _ = Animals.Reset(new EntityId(99)); });
         Assert.Empty(_g.Edits);
+    }
+
+    // ---- events and AutoRepair ----
+
+    [Fact]
+    public void The_watch_posts_hunger_and_lost_beds_and_says_nothing_of_an_animal_seen_first()
+    {
+        var hungry = new List<AnimalHungryChangedEvent>();
+        var lost = new List<AnimalBedLostEvent>();
+        using var s1 = Events.On<AnimalHungryChangedEvent>(hungry.Add);
+        using var s2 = Events.On<AnimalBedLostEvent>(lost.Add);
+        var cat = _g.Animal(10, bed: 201, needs: 0);
+        var goat = _g.Animal(12, kind: 5, needs: 1 << 2);  // hungry from the start: nothing to say about it
+        AnimalRuntime.Look(_g, L);
+        Assert.Empty(hungry);
+        Assert.Empty(lost);
+
+        _g.Components[(10, AnimalComponents.Saved)][L.Needs] = (1 << 2) | 1;
+        FakeAnimalGame.Put(_g.Components[(10, AnimalComponents.Common)], L.BedId, 0);
+        _g.Components[(12, AnimalComponents.Saved)][L.Needs] = 0;
+        AnimalRuntime.Look(_g, L);
+
+        Assert.Equal(2, hungry.Count);
+        Assert.Contains(hungry, e => e.Animal == cat && e.Hungry && e.Needs == (AnimalNeeds.Food | AnimalNeeds.Shelter));
+        Assert.Contains(hungry, e => e.Animal == goat && !e.Hungry);
+        var bed = Assert.Single(lost);
+        Assert.Equal(cat, bed.Animal);
+        Assert.Equal(new EntityId(201), bed.Bed);
+        Assert.True(bed.Involves(new EntityId(201)) && hungry[0].Involves(hungry[0].Animal));
+
+        AnimalRuntime.Look(_g, L);  // nothing changed since
+        Assert.Equal(2, hungry.Count);
+        Assert.Single(lost);
+    }
+
+    [Fact]
+    public void AutoRepair_is_off_until_asked_and_resets_an_animal_whose_feeder_search_waits_on_one_query()
+    {
+        long now = 1_000_000;
+        AnimalRuntime.NowMs = () => now;
+        var cat = _g.Animal(10, bed: 201);
+        _g.Target(201, bed: true, occupant: 10);
+        var dyn = _g.Components[(10, AnimalComponents.Dynamic)];
+        dyn[L.FoodQueryStatus] = AnimalLayout.QueryWait;
+        FakeAnimalGame.Put(dyn, L.FoodQueryId, 77);
+        _g.Animal(11);  // a healthy one: no search waits
+
+        Assert.Null(Animals.AutoRepairAfter);
+        AnimalRuntime.Look(_g, L);
+        now += 120_000;
+        AnimalRuntime.Look(_g, L);
+        Assert.Equal(0, AnimalRuntime.Running);  // off: Kiln repairs nothing on its own
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => Animals.AutoRepair(TimeSpan.FromSeconds(1)));
+        using var slow = Animals.AutoRepair(TimeSpan.FromSeconds(90));
+        var on = Animals.AutoRepair(TimeSpan.FromSeconds(30));
+        Assert.Equal(TimeSpan.FromSeconds(30), Animals.AutoRepairAfter);  // the shortest counts
+        now += 10_000;
+        AnimalRuntime.Look(_g, L);  // waiting 130 s on query 77 now
+        Assert.True(AnimalRuntime.Resetting(cat));
+        Assert.False(AnimalRuntime.Resetting(new EntityId(11)));
+        for (var i = 0; i < 10 && AnimalRuntime.Running > 0; i++) Tick();
+        Assert.Equal(0, AnimalRuntime.Running);
+        Assert.Equal([77u, 910u], _g.Cancelled);
+        Assert.Equal(201u, _g.U32(10, AnimalComponents.Common, L.BedId));  // AutoRepair keeps the bed
+
+        on.Dispose();
+        Assert.Equal(TimeSpan.FromSeconds(90), Animals.AutoRepairAfter);
+        slow.Dispose();
+        Assert.Null(Animals.AutoRepairAfter);
+    }
+
+    [Fact]
+    public void AutoRepair_leaves_a_search_that_moves_on_to_new_queries_alone()
+    {
+        long now = 1_000_000;
+        AnimalRuntime.NowMs = () => now;
+        _g.Animal(10);
+        var dyn = _g.Components[(10, AnimalComponents.Dynamic)];
+        dyn[L.FoodQueryStatus] = AnimalLayout.QueryWait;
+        using var on = Animals.AutoRepair(TimeSpan.FromSeconds(10));
+        for (uint q = 1; q < 20; q++)
+        {
+            FakeAnimalGame.Put(dyn, L.FoodQueryId, q);  // a new search (a new query) every 8 s
+            AnimalRuntime.Look(_g, L);
+            now += 8_000;
+        }
+        Assert.Equal(0, AnimalRuntime.Running);
+    }
+
+    // ---- Fits and BedsFor ----
+
+    [Fact]
+    public void Fits_by_kind_and_by_entities_make_the_games_test()
+    {
+        var cat = _g.Animal(10);
+        var farm = _g.Target(205, bed: true, kinds: 1 << 2);
+        var pet = _g.Target(206, bed: true, kinds: 1 << 10);
+        var any = _g.Target(207, bed: true);
+        Assert.False(Animals.Target(farm)!.Fits(AnimalKind.Cat));
+        Assert.True(Animals.Target(farm)!.Fits(AnimalKind.Goat));
+        Assert.True(Animals.Target(pet)!.Fits(AnimalKind.Dog));
+        Assert.False(Animals.Target(pet)!.Fits(AnimalKind.Unknown));
+        Assert.True(Animals.Target(any)!.Fits(AnimalKind.Unknown));
+        Assert.False(Animals.Fits(cat, farm));
+        Assert.True(Animals.Fits(cat, pet));
+        Assert.False(Animals.Fits(cat, new EntityId(999)));
+        Assert.False(Animals.Fits(pet, cat));
+    }
+
+    [Fact]
+    public void BedsFor_lists_the_beds_the_games_search_would_pick_from_nearest_first()
+    {
+        var cat = _g.Animal(10, bed: 210, home: (100, 10, 10));  // bed radius 50 m around its home
+        _g.Positions[10] = new WorldPosition(140, 10, 10);
+        _g.Target(110, bed: true, kinds: 1 << 10);                 // at x 110: free, a pet bed
+        _g.Target(130, bed: true);                                 // at x 130: free, every kind; nearer the cat
+        _g.Target(210, bed: true, occupant: 10);                   // at x 210: its own, but 110 m from home
+        _g.Target(120, bed: true, occupant: 11);                   // another's
+        _g.Target(125, bed: true, kinds: 1 << 2);                  // a farm bed
+        _g.Target(135, bed: true, available: false);               // in water
+        _g.Target(140, bed: false);                                // a feeder
+        Assert.Equal([new EntityId(130), new EntityId(110)], Animals.BedsFor(cat).Select(b => b.Entity));
+        Assert.Empty(Animals.BedsFor(new EntityId(110)));
+        var homeless = _g.Animal(20);  // no home, no place: every bed that fits and is free, by entity
+        Assert.Equal([new EntityId(110), new EntityId(130)], Animals.BedsFor(homeless).Select(b => b.Entity));
     }
 
     // ---- beds ----

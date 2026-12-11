@@ -189,7 +189,7 @@ public sealed record AnimalInfo
     /// template's); 0 when unknown.</summary>
     public float SearchRadius { get; init; }
 
-    /// <summary>The game's raw animal type value (internal: <see cref="AnimalTargetInfo.Fits"/>).</summary>
+    /// <summary>The game's raw animal type value (internal: <see cref="AnimalTargetInfo.Fits(AnimalInfo)"/>).</summary>
     internal int RawKind { get; init; }
 }
 
@@ -235,19 +235,71 @@ public sealed record AnimalTargetInfo
     /// <summary>Whether the game counts the place sheltered (its own shelter check); null when it has no shelter check.</summary>
     public bool? Sheltered { get; init; }
 
-    /// <summary>The game's raw kinds mask (internal: <see cref="Fits"/>).</summary>
+    /// <summary>The game's raw kinds mask (internal: <see cref="Fits(AnimalInfo)"/>).</summary>
     internal int RawKinds { get; init; }
 
     /// <summary>Whether it serves <paramref name="animal"/>'s kind: the test the game's own searches make (its kinds,
-    /// FarmAnimal for every farm animal, Pet for every pet, none for all). <see cref="Animals.AssignBed"/> does not ask it.</summary>
+    /// FarmAnimal for every farm animal, Pet for every pet, none for all). <see cref="Animals.AssignBed"/> does not ask it;
+    /// <see cref="Animals.BedsFor"/> lists the beds that pass it and the rest of the game's search.</summary>
     public bool Fits(AnimalInfo animal)
     {
         ArgumentNullException.ThrowIfNull(animal);
         return AnimalLayout.Serves(RawKinds, animal.RawKind);
     }
+
+    /// <summary>Whether it serves animals of <paramref name="kind"/> (the same test as <see cref="Fits(AnimalInfo)"/>).
+    /// <see cref="AnimalKind.Unknown"/> fits only a bed or feeder for every kind.</summary>
+    public bool Fits(AnimalKind kind) => AnimalLayout.Serves(RawKinds, (int)kind);
 }
 
-/// <summary>The answer to a write of <see cref="Animals"/>, on the tick thread after the game took it (a step or two).
+/// <summary>A tamed animal turned hungry, or was fed and is no longer (the game's Food need, the hungry icon). Kiln looks
+/// about once a second while a mod listens; an animal it sees for the first time (a load, one streamed in) raises
+/// nothing: read <see cref="Animals.List"/> for those. Posted on the tick thread. Server only. Since 0.2.0-dev.32.37.</summary>
+public sealed class AnimalHungryChangedEvent : KilnEvent, IEntityEvent
+{
+    internal AnimalHungryChangedEvent(EntityId animal, bool hungry, AnimalNeeds needs)
+    {
+        Animal = animal;
+        Hungry = hungry;
+        Needs = needs;
+    }
+
+    /// <summary>The animal.</summary>
+    public EntityId Animal { get; }
+
+    /// <summary>It is hungry now (<see cref="AnimalNeeds.Food"/> is set); false: it ate.</summary>
+    public bool Hungry { get; }
+
+    /// <summary>All its unmet needs now.</summary>
+    public AnimalNeeds Needs { get; }
+
+    /// <summary>About <see cref="Animal"/> (an <see cref="EventFilter.Entities"/> filter).</summary>
+    public bool Involves(EntityId entity) => entity == Animal;
+}
+
+/// <summary>A tamed animal lost its bed: it had one and has none now (the game let go of it, a path check failed, the
+/// bed went, another animal was given it, a mod took it). Kiln looks about once a second while a mod listens; the bed
+/// the game does not save (every load starts without one) raises nothing at a load. Posted on the tick thread. Server
+/// only. Since 0.2.0-dev.32.37.</summary>
+public sealed class AnimalBedLostEvent : KilnEvent, IEntityEvent
+{
+    internal AnimalBedLostEvent(EntityId animal, EntityId bed)
+    {
+        Animal = animal;
+        Bed = bed;
+    }
+
+    /// <summary>The animal.</summary>
+    public EntityId Animal { get; }
+
+    /// <summary>The bed it had (it may be gone).</summary>
+    public EntityId Bed { get; }
+
+    /// <summary>About <see cref="Animal"/> or <see cref="Bed"/> (an <see cref="EventFilter.Entities"/> filter).</summary>
+    public bool Involves(EntityId entity) => entity == Animal || entity == Bed;
+}
+
+/// <summary>The answer to a write of <see cref="Animals"/>, after the game took it (a step or two; <see cref="Animals.Reset"/> a few more).
 /// Since 0.2.0-dev.32.37.</summary>
 public sealed record AnimalResult : IKilnResult
 {
