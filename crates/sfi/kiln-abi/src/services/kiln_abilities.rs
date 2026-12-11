@@ -274,6 +274,17 @@ pub struct KilnNativeCounters {
     pub lock_bypass: u64,
     pub ecs_state: u32,
     pub ecs_reason: u32,
+    pub registry_keys: u32,
+    pub registry_key_limit: u32,
+    pub registry_game_keys: u32,
+    pub routers: u32,
+    pub routes: u32,
+    pub kiln_natives: u32,
+    pub kiln_native_limit: u32,
+    pub reserved2: u32,
+    pub routed_calls: u64,
+    pub route_misses: u64,
+    pub route_argc_refused: u64,
 }
 
 #[repr(C)]

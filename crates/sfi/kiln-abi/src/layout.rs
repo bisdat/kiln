@@ -242,7 +242,7 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnNativeArg, size) == 4);
     assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnNativeArg, dir) == 6);
     assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnNativeArg, flags) == 7);
-    assert!(core::mem::size_of::<crate::services::kiln_abilities::KilnNativeCounters>() == 128);
+    assert!(core::mem::size_of::<crate::services::kiln_abilities::KilnNativeCounters>() == 184);
     assert!(core::mem::align_of::<crate::services::kiln_abilities::KilnNativeCounters>() == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnNativeCounters, size) == 0);
     assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnNativeCounters, inflight) == 4);
@@ -265,6 +265,17 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnNativeCounters, lock_bypass) == 112);
     assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnNativeCounters, ecs_state) == 120);
     assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnNativeCounters, ecs_reason) == 124);
+    assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnNativeCounters, registry_keys) == 128);
+    assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnNativeCounters, registry_key_limit) == 132);
+    assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnNativeCounters, registry_game_keys) == 136);
+    assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnNativeCounters, routers) == 140);
+    assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnNativeCounters, routes) == 144);
+    assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnNativeCounters, kiln_natives) == 148);
+    assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnNativeCounters, kiln_native_limit) == 152);
+    assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnNativeCounters, reserved2) == 156);
+    assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnNativeCounters, routed_calls) == 160);
+    assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnNativeCounters, route_misses) == 168);
+    assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnNativeCounters, route_argc_refused) == 176);
     assert!(core::mem::size_of::<crate::services::kiln_abilities::KilnItemUse>() == 48);
     assert!(core::mem::align_of::<crate::services::kiln_abilities::KilnItemUse>() == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnItemUse, size) == 0);

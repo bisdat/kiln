@@ -1,23 +1,5 @@
 # Abilities (Kiln.Abilities): part 3 of 3
 
-## ImpactOptions — Options of `Abilities.RunImpact` / `Abilities.RunProgram`.
-- `Components { get; init; } -> IReadOnlyList<SpawnComponent>?` — More spawn components (kiln.spawn's `SpawnOptions.Components`).
-- `Configs { get; init; } -> ImpactConfigs?` — Config values for the instance (see `ImpactConfigs`).
-- `Faction { get; init; } -> byte?` — The impact's faction (FactionType: Player 7, PlayerAlly 11, Vukah 3, ...).
-- `Root { get; init; } -> EntityId` — The caster: the impact's ImpactHierarchy root and parent (kill credit, faction and same-root filters: the caster is...
-- `Tag { get; init; } -> string?` — The tag kiln.spawn stores for the spawned entity (`SpawnOptions.Tag`).
-- `Track { get; init; } -> bool` — Record the entity in kiln.spawn's per-world list (default: no; impacts are short-lived and never saved: they always...
-- `YawDegrees { get; init; } -> float` — The spawned entity's yaw in degrees about the up axis.
-
-## ImpactOrphanedEvent `upcoming` — A tracked instance was seen orphaned for the first time (`Impacts.Track`): nothing names it any more and the game will never end it.
-- `Instance { get; } -> ImpactInstanceInfo` — The instance when Kiln saw it orphaned.
-- `Reason { get; } -> ImpactOrphanReason` — Why it is orphaned.
-- `Step { get; } -> ulong` — The step Kiln saw it in.
-- `Template { get; } -> Guid` — Its template (`Guid.Empty` when not known).
-
-## ImpactOrphanReason `upcoming` — Why an instance is orphaned (`ImpactInstanceInfo.Reason`).
-enum: None, EntityGone, ImpactGone, Replaced
-
 ## ImpactPool `upcoming` — One reading of the server world's impact pool (`Impacts.Pool`).
 - `ImpactPool(long Live, long LivePeak, long UsedBytes, long PeakBytes, long CapacityBytes, int Tracks)`
 - `CapacityBytes { get; init; } -> long` — The allocator's size in bytes (16 MiB per server world on every build seen; a client world has no pool).
@@ -240,7 +222,7 @@ enum: Gone, Pending, Active, Off
 - `Name { get; } -> string` — "\<modid>.\<Name>".
 - `Reason { get; } -> string` — Why.
 
-## NativeResult `0.2.4` — What `Natives.RegisterSync` did: `NativeResult.Ok` with the native's `NativeResult.Hash`, or the game-state limit that refused it (`NativeResult.Reason`: the native...
+## NativeResult `0.2.4` — What `Natives.RegisterSync` did: `NativeResult.Ok` with the native's `NativeResult.Hash`, or the game-state limit that refused it (`NativeResult.Reason`: Kiln's...
 - `NativeResult(bool Ok, string? Reason, uint Hash)`
 - `Hash { get; init; } -> uint` — FNV-1a-32 of the full name (what a program's ECALL names), also when refused.
 - `Ok { get; init; } -> bool` — The native is registered.
@@ -254,6 +236,21 @@ enum: None, Waiting, Live, Refused, Dead
 
 ## NativeSyncHandler `0.2.4` — A synchronous Kiln native (`Natives.RegisterSync`): runs inside the program's ECALL, on the thread that runs the game's Impact programs, and returns the value the...
 - `Invoke(ref NativeCall call) -> byte`
+
+## NativeUsage `upcoming` — How Kiln's natives stand in the game's native registry (`Natives.Usage`, since 0.2.0-dev.32.37).
+- `NativeUsage(int KilnNatives, int KilnNativeLimit, int Routers, int Routes, int RegistryKeys, int RegistryKeyLimit, int GameKeys, IReadOnlyDictionary<string, int> PerMod, long RoutedCalls, long RouteMisses, long RouteArgcRefused)`
+- `GameKeys { get; init; } -> int` — The game's own natives among them (107).
+- `KilnNativeLimit { get; init; } -> int` — The slots Kiln has for them (3936), for every mod together; no limit per mod.
+- `KilnNatives { get; init; } -> int` — Kiln natives registered now, Kiln's own and every mod's (taken-off ones not counted).
+- `PerMod { get; init; } -> IReadOnlyDictionary<string, int>` — Kiln natives per mod id ("kiln" for Kiln's own), from their "\<modid>.\<Name>" names.
+- `RegistryKeyLimit { get; init; } -> int` — The keys the registry takes (128: half its capacity; the game cannot grow it).
+- `RegistryKeys { get; init; } -> int` — Keys in the server world's native registry now (0 before the world).
+- `RegistryKeysFree { get; } -> int` — Keys the registry still takes: what is left for routers of argument counts no program uses yet.
+- `RouteArgcRefused { get; init; } -> long` — Router calls of a native registered again with another argument count than the calling program was checked against...
+- `RoutedCalls { get; init; } -> long` — Calls the routers handed to a Kiln native so far.
+- `RouteMisses { get; init; } -> long` — Router calls with no native to hand them to (a native only declared, or taken off before its slot was made)...
+- `Routers { get; init; } -> int` — Kiln's routers made: one per argument count that registered programs use; each is a key of the registry once the...
+- `Routes { get; init; } -> int` — Call sites of Kiln natives in the programs Kiln registered (each distinct native and site once).
 
 ## NativeWrapHandler — A handler of `Natives.Wrap`: runs synchronously on the game's job thread for every call of the wrapped native.
 - `Invoke(ref NativeCall call) -> void`
