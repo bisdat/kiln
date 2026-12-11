@@ -7052,6 +7052,7 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_stations::KilnStation, water_max) == 176);
     assert!(core::mem::offset_of!(crate::services::kiln_stations::KilnStation, flags) == 180);
     assert!(core::mem::offset_of!(crate::services::kiln_stations::KilnStation, reserved) == 184);
+    assert!(core::mem::offset_of!(crate::services::kiln_stations::KilnStation, left_ns) == 192);
     assert!(core::mem::size_of::<crate::services::kiln_stations::KilnStationInput>() == 16);
     assert!(core::mem::align_of::<crate::services::kiln_stations::KilnStationInput>() == 4);
     assert!(core::mem::offset_of!(crate::services::kiln_stations::KilnStationInput, item) == 0);
@@ -7090,6 +7091,7 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_stations::KilnStationRequest, keep) == 64);
     assert!(core::mem::offset_of!(crate::services::kiln_stations::KilnStationRequest, item) == 72);
     assert!(core::mem::offset_of!(crate::services::kiln_stations::KilnStationRequest, reserved) == 76);
+    assert!(core::mem::offset_of!(crate::services::kiln_stations::KilnStationRequest, time_left_ns) == 80);
     assert!(core::mem::offset_of!(crate::services::kiln_stations::KilnStationRequest, chest_count) == 88);
     assert!(core::mem::offset_of!(crate::services::kiln_stations::KilnStationRequest, chest_reserved) == 92);
     assert!(core::mem::offset_of!(crate::services::kiln_stations::KilnStationRequest, chests) == 96);
