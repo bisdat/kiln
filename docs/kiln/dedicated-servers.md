@@ -153,6 +153,8 @@ Open `kiln/logs/kiln.log` after the server has started.
 | `safe idle: build ... is not verified ... the game runs vanilla` | this Kiln doesn't know the build and the server's policy is `verified-only`: Kiln stays idle: nothing of Kiln's mods or loaders runs (see [Game updates](#game-updates)) |
 | `build <sha256>: UNVERIFIED (dedicated server, policy ask)` | this Kiln doesn't know the build; under the default policy the server warns and runs with mods |
 | `safe idle: no symbol definitions` | the server's symbol definitions are missing or could not be resolved |
+| `sigdb: old Kiln files found in kiln/sigdb/server.d (N files from an older install: ...)` | an update by hand left an older Kiln's files in `kiln/sigdb` (see [Old Kiln files in kiln/sigdb](#old-kiln-files-in-kilnsigdb)): delete the `kiln/sigdb` folder and upload it again from the server pack |
+| `sigdb: N of this Kiln's files are missing from kiln/sigdb/server.d` | an upload did not finish: the features in those files are off; upload the `kiln/sigdb` folder again |
 | no kiln.log | `dinput8.dll` wasn't loaded: wrong folder, or Wine without the setting |
 | `roster: the start is stopped (pid …, exit code 0x4B02): …` | the mods add more NPCs to the roster than this server can hold, so Kiln ended the start before the world loaded (the save is untouched). **Do not restart: it stops the same way.** Remove the mods the line names (or update Kiln), then start again. `kiln/state/roster-refused.json` says the same |
 | `native: the start is stopped (pid …, exit code 0x4B03): …` | the mods' NPCs and quests could not be built at all (the line says what failed and names the mods), so Kiln ended the start before the world loaded (the save is untouched). **Do not restart: it stops the same way.** Remove or update the mods the line names, then start again; if it still stops, send `kiln/logs/kiln.log` to the mods' authors or to Kiln. `kiln/state/content-refused.json` says the same. One mod whose own quests have an error does not stop the start: that mod loads without them, and the log names it |
@@ -505,6 +507,24 @@ With the server pack:
 With kilnctl: `kilnctl stop myserver`, `kilnctl deploy myserver --bundle kiln-runtime-<new version>.zip`, `kilnctl
 start myserver`. kilnctl removes files the new version no longer has, keeps your `kiln/kiln.json`, and backs up
 anything it overwrites.
+
+### Old Kiln files in kiln/sigdb
+
+Uploading a new pack over FTP replaces files but never deletes any, so skipping step 2 leaves the old Kiln's files
+next to the new ones. In `kiln/sigdb/server.d` that used to switch features off without a word: an old file and a new
+one that define the same game function clash, and the new file lost everything from that function on (one server lost
+all of `kiln.knowledge`, so Kindred Flame shared nothing).
+
+Since 0.2.0-dev.32.37 the pack lists its own definition files in `kiln/sigdb/server.parts.json`, and Kiln loads only
+those. Any other file there is ignored and named in `kiln/logs/kiln.log`, with one line to act on:
+
+    [E] [kiln] sigdb: old Kiln files found in kiln/sigdb/server.d (3 files from an older install: ...): they are ignored.
+        Delete the kiln/sigdb folder and upload it again from this Kiln's server pack (or zip)
+
+Do that when you can: nothing is broken, but the old files have no use. A file the list names that is not there (an
+upload that stopped half way) gets its own line: its features are off until you upload `kiln/sigdb` again. Without the
+list (a hand-made install), a file that defines a name another file has is left out whole, and of two such files the
+newer one is kept. `kiln/logs/sigdb-report.json`'s `definitions` section says what was ignored, left out or missing.
 
 ### Staged updates (0.2.0-dev.30.9)
 

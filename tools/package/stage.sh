@@ -378,11 +378,13 @@ s=$stage/sigdb-server/kiln/sigdb
 mkdir -p "$s/server.d" "$s/builds/server"
 install -m 644 "$repo/sigdb/symbols/server.json" "$s/server.json"
 cp "$repo"/sigdb/symbols/server.d/*.json "$s/server.d/" 2>/dev/null || true
+# the release's list of its .d files: the core loads only those, so an older install's leftovers are ignored (sides.py)
+python3 "$repo/tools/sigport/sides.py" parts "$s/server.d" >/dev/null
 cp "$repo"/sigdb/builds/server/*.json "$s/builds/server/" 2>/dev/null || true
 s=$stage/sigdb-client/kiln/sigdb
 mkdir -p "$s/builds/client"
 install -m 644 "$repo/sigdb/symbols/client.json" "$s/client.json"
-python3 "$repo/tools/sigport/sides.py" compose client "$s/client.d" >/dev/null
+python3 "$repo/tools/sigport/sides.py" compose client "$s/client.d" >/dev/null  # + client.parts.json
 cp "$repo"/sigdb/builds/client/*.json "$s/builds/client/" 2>/dev/null || true
 # the registry of mods that find game code by their bytes (sigdb/foreign, docs/kiln/engines/README.md): the launcher reads
 # <game>/kiln/sigdb/foreign/*.json for its warning about two other mods on the same game code. Both sides', so core's.

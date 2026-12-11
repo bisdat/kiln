@@ -895,6 +895,41 @@ public:
         return true;
     }
 
+    // The first name of `doc` that load_doc would refuse as given twice by what is loaded already ("symbol <name>",
+    // "constant <name>", "struct <name>", "sig <name>", "site <name>"); empty when none. Features may be given twice.
+    std::string taken(const json& doc) const {
+        for (const std::string& n : definition_names(doc)) {
+            const size_t sp = n.find(' ');
+            const std::string kind = n.substr(0, sp), name = n.substr(sp + 1);
+            if ((kind == "symbol" && defs_.count(name)) || (kind == "constant" && const_defs_.count(name)) ||
+                (kind == "struct" && structs_.count(name)) || (kind == "sig" && sigs_.count(name)) ||
+                (kind == "site" && sites_.count(name)))
+                return n;
+        }
+        return {};
+    }
+
+    // Every name `doc` defines that may be defined only once, as taken() words them (in the document's order).
+    static std::vector<std::string> definition_names(const json& doc) {
+        std::vector<std::string> out;
+        const auto keys = [&](const char* section, const char* kind) {
+            if (doc.contains(section) && doc[section].is_object())
+                for (const auto& [name, v] : doc[section].items()) out.push_back(std::string(kind) + " " + name);
+        };
+        if (doc.contains("symbols") && doc["symbols"].is_object())
+            for (const auto& [name, sym] : doc["symbols"].items()) {
+                if (!sym.is_object()) continue;
+                if (sym.contains("sig")) out.push_back("sig " + name);
+                if (sym.contains("site")) out.push_back("site " + name);
+                if (sym.contains("find") || (!sym.contains("sig") && !sym.contains("site"))) out.push_back("symbol " + name);
+            }
+        keys("constants", "constant");
+        keys("structs", "struct");
+        keys("sigs", "sig");
+        keys("sites", "site");
+        return out;
+    }
+
     // A release can supply strategies only for an existing named symbol. The installed
     // fragment continues to own the namespace, descriptors and constant declarations.
     void add_overrides(const json& mods, std::string_view id) {
@@ -1558,7 +1593,8 @@ public:
         }
     }
 
-    void write_report(const std::filesystem::path& file) const {
+    // definitions: what the core's load did with the <side>.d files (load_definitions), or null (a fragment's report)
+    void write_report(const std::filesystem::path& file, const json& definitions = nullptr) const {
         json doc;
         doc["kiln"] = std::string(kVersion);
         doc["exe_sha256"] = image().sha256;
@@ -1628,6 +1664,7 @@ public:
             if (!d.fingerprint.empty()) j["fingerprint"] = json::parse(d.fingerprint, nullptr, false);
             doc["sites"][n] = j;
         }
+        if (!definitions.is_null()) doc["definitions"] = definitions;
         std::ofstream out(file, std::ios::trunc);
         out << doc.dump(2) << '\n';
     }
@@ -2045,6 +2082,7 @@ std::atomic<uint64_t> g_feature_version{1};
 Resolver g_core;
 bool g_core_loaded = false;
 double g_ms = 0;
+json g_core_files;  // what load_definitions did with the core's .d files (write_report "definitions")
 
 std::mutex g_frag_mutex;
 json g_mod_overrides;  // loaded with the core, guarded by g_frag_mutex
@@ -2077,23 +2115,146 @@ json read_mod_overrides(const std::filesystem::path& definitions, const std::str
 
 }  // namespace
 
-// definitions + <dir>/<stem>.d/*.json into r; false when the definitions file itself does not load.
-static bool load_definitions(Resolver& r, const std::filesystem::path& definitions, bool log_errors) {
+// The release's list of its <side>.d files (<dir>/<side>.parts.json, written by tools/sigport/sides.py when the files
+// are staged or deployed): {"format": 1, "side": "server", "files": ["abilities.json", ...]}. False when there is no
+// such file or it does not read (`why` says which; empty when there is none).
+static bool read_parts(const std::filesystem::path& file, std::set<std::string>* names, std::string* why) {
+    std::error_code ec;
+    if (!std::filesystem::exists(file, ec)) return false;
+    try {
+        std::ifstream in(file);
+        const json doc = json::parse(in);
+        if (!doc.is_object() || doc.value("format", 0) != 1 || !doc.contains("files") || !doc["files"].is_array())
+            throw std::runtime_error("not {\"format\": 1, \"files\": [...]}");
+        for (const json& n : doc["files"]) {
+            if (!n.is_string()) throw std::runtime_error("a file name is not a string");
+            names->insert(n.get<std::string>());
+        }
+        return true;
+    } catch (const std::exception& e) {
+        *why = e.what();
+        names->clear();
+        return false;
+    }
+}
+
+// definitions + <dir>/<stem>.d/*.json into r; false when the definitions file itself does not load. `files` (may be
+// null) gets what happened to the .d files, as write_report's "definitions" section.
+//
+// Leftover files (docs/kiln/dedicated-servers.md "Old Kiln files in kiln/sigdb"): an update by hand over FTP replaces
+// files but does not delete the ones the new Kiln no longer has, and an old file that defines a name a new one also
+// defines used to cost the later file in name order its definitions from that name on (a whole service's features
+// off). Now:
+//   - with <stem>.parts.json, only the files it lists load; any other .json there is an older install's and is
+//     ignored, each named in kiln.log, with one line saying how to clean up;
+//   - a file that defines a name the side file or another .d file defines is left out whole (never half loaded): of
+//     two .d files the newer one (write time, then the later name) is kept, the side file always.
+static bool load_definitions(Resolver& r, const std::filesystem::path& definitions, bool log_errors, json* files = nullptr) {
     if (!r.load(definitions, "")) {
         if (log_errors) KLOG_E("sigdb: %s", r.load_error.c_str());
         return false;
     }
-    // Per-service definition files: <dir>/<stem>.d/*.json, merged in name order. A duplicate name is an error in
-    // that file only; the rest still loads.
-    std::vector<std::filesystem::path> extra;
+    namespace fs = std::filesystem;
+    const std::string side = to_utf8(definitions.stem().wstring());
+    const std::string where = "kiln/sigdb/" + side + ".d";
+    std::vector<fs::path> extra;
     std::error_code ec;
     const auto dir = definitions.parent_path() / (definitions.stem().wstring() + L".d");
-    for (auto& e : std::filesystem::directory_iterator(dir, ec))
+    for (auto& e : fs::directory_iterator(dir, ec))
         if (e.path().extension() == L".json") extra.push_back(e.path());
     std::sort(extra.begin(), extra.end());
-    for (const auto& f : extra)
-        if (!r.load(f, "") && log_errors)
-            KLOG_E("sigdb: %s: %s", to_utf8(f.filename().wstring()).c_str(), r.load_error.c_str());
+
+    std::set<std::string> listed;
+    std::string parts_why;
+    const bool have_list = read_parts(definitions.parent_path() / (definitions.stem().wstring() + L".parts.json"), &listed, &parts_why);
+    if (!have_list && !parts_why.empty() && log_errors)
+        KLOG_W("sigdb: %s.parts.json does not read (%s): every file in %s loads", side.c_str(), parts_why.c_str(), where.c_str());
+
+    struct Part {
+        std::string name;
+        json doc;
+        fs::file_time_type time;
+    };
+    std::vector<Part> parts;
+    std::vector<std::string> ignored, missing, dropped;
+    std::set<std::string> present;
+    for (const auto& f : extra) {
+        const std::string name = to_utf8(f.filename().wstring());
+        present.insert(name);
+        if (have_list && !listed.count(name)) {
+            ignored.push_back(name);
+            continue;
+        }
+        Resolver scratch;
+        Part p{name, {}, fs::last_write_time(f, ec)};
+        if (ec) p.time = fs::file_time_type::min();
+        if (!scratch.read_doc(f, &p.doc)) {
+            if (log_errors) KLOG_E("sigdb: %s: %s", name.c_str(), scratch.load_error.c_str());
+            continue;
+        }
+        parts.push_back(std::move(p));
+    }
+    if (have_list)
+        for (const std::string& n : listed)
+            if (!present.count(n)) missing.push_back(n);
+
+    // a name in two files: keep the newer file (then the later name), the side file always
+    std::vector<size_t> order(parts.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+        return parts[a].time != parts[b].time ? parts[a].time > parts[b].time : parts[a].name > parts[b].name;
+    });
+    std::map<std::string, size_t> owner;
+    std::vector<bool> keep(parts.size(), true);
+    for (size_t i : order) {
+        std::string clash = r.taken(parts[i].doc);
+        if (!clash.empty()) {
+            clash += ", as " + side + ".json does";
+        } else {
+            const std::vector<std::string> names = Resolver::definition_names(parts[i].doc);
+            for (const std::string& n : names)
+                if (auto it = owner.find(n); it != owner.end()) {
+                    clash = n + ", as the newer " + parts[it->second].name + " does";
+                    break;
+                }
+            if (clash.empty())
+                for (const std::string& n : names) owner.emplace(n, i);
+        }
+        if (!clash.empty()) {
+            keep[i] = false;
+            dropped.push_back(parts[i].name + ": it defines " + clash);
+        }
+    }
+    std::sort(dropped.begin(), dropped.end());
+    for (size_t i = 0; i < parts.size(); ++i)
+        if (keep[i] && !r.load_doc(parts[i].doc, "", false) && log_errors)
+            KLOG_E("sigdb: %s: %s", parts[i].name.c_str(), r.load_error.c_str());
+
+    if (log_errors) {
+        const auto some = [](const std::vector<std::string>& v) {
+            std::string s;
+            for (size_t i = 0; i < v.size() && i < 5; ++i) s += (i ? ", " : "") + v[i].substr(0, v[i].find(':'));
+            if (v.size() > 5) s += " and " + std::to_string(v.size() - 5) + " more";
+            return s;
+        };
+        for (const std::string& n : ignored)
+            KLOG_W("sigdb: %s/%s ignored: it is not one of this Kiln's files (%s.parts.json), so it is from an older install",
+                   where.c_str(), n.c_str(), side.c_str());
+        for (const std::string& d : dropped) KLOG_E("sigdb: %s/%s left out", where.c_str(), d.c_str());
+        if (!ignored.empty() || !dropped.empty())
+            KLOG_E("sigdb: old Kiln files found in %s (%zu file%s from an older install: %s)%s. Delete the kiln/sigdb "
+                   "folder and upload it again from this Kiln's server pack (or zip)",
+                   where.c_str(), ignored.size() + dropped.size(), ignored.size() + dropped.size() == 1 ? "" : "s",
+                   some(ignored.empty() ? dropped : ignored).c_str(),
+                   dropped.empty() ? ": they are ignored" : ": the files with a name another file has are left out, so their features may be off");
+        if (!missing.empty())
+            KLOG_E("sigdb: %zu of this Kiln's files are missing from %s (an upload that did not finish?): %s. The features "
+                   "they define are off: upload the kiln/sigdb folder again from this Kiln's server pack (or zip)",
+                   missing.size(), where.c_str(), some(missing).c_str());
+    }
+    if (files)
+        *files = {{"side", side}, {"parts_list", have_list}, {"loaded", std::count(keep.begin(), keep.end(), true)},
+                  {"ignored", ignored}, {"missing", missing}, {"left_out", dropped}};
     return true;
 }
 
@@ -2107,7 +2268,7 @@ bool check_overlay(const std::filesystem::path& definitions, const std::filesyst
 }
 
 bool load_and_resolve(const std::filesystem::path& definitions, const std::filesystem::path& overlay) {
-    if (!load_definitions(g_core, definitions, true)) return false;
+    if (!load_definitions(g_core, definitions, true, &g_core_files)) return false;
     // the active build pack's overlay over the release's definitions (packs.h): checked when the pack was chosen, so a
     // refusal here means the file changed since; the definitions are then refused as a whole (fail closed: safe idle)
     if (!overlay.empty()) {
@@ -2187,7 +2348,7 @@ void set_qualifications(const std::vector<BuildQualification>& qualifications) {
     g_feature_version.fetch_add(1, std::memory_order_release);
 }
 double resolve_ms() { return g_ms; }
-void write_report(const std::filesystem::path& file) { g_core.write_report(file); }
+void write_report(const std::filesystem::path& file) { g_core.write_report(file, g_core_files); }
 
 bool load_fragment(std::string_view id, const std::filesystem::path& file, const std::filesystem::path& report,
                    FragmentSummary* summary, std::string* error, KilnOwner owner) {

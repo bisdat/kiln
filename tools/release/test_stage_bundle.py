@@ -188,6 +188,17 @@ class StageBundle(unittest.TestCase):
         for side in SIDES:
             self.assertIn(side, self.manifest["components"]["core"]["sides"])
 
+    def test_parts_list_names_every_definition_file_per_side(self):
+        # the core loads only the .d files <side>.parts.json lists: an older install's leftovers are ignored
+        # (native/core/src/sigdb.cpp load_definitions); a file staged but not listed would be ignored too
+        for side in SIDES:
+            name = f"kiln/sigdb/{side}.parts.json"
+            self.assertEqual(self.owners.get(name), [f"sigdb-{side}"], name)
+            parts = json.loads((self.stage / f"sigdb-{side}" / name).read_text(encoding="utf-8"))
+            staged = sorted(p.name for p in (self.stage / f"sigdb-{side}" / "kiln" / "sigdb" / f"{side}.d").glob("*.json"))
+            self.assertTrue(staged, f"{side}.d is empty: the gate would prove nothing")
+            self.assertEqual(parts, {"format": 1, "side": side, "files": staged}, name)
+
     def test_engine_profiles_are_shipped_verbatim_per_side(self):
         for side in SIDES:
             inputs = sorted((REPO / 'sigdb' / 'engine' / side).glob('*.json'))

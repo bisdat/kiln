@@ -10,6 +10,8 @@
 #include "../src/sigdb.cpp"
 #include "../src/hook_guard.h"
 #include <limits>
+#include <cstdarg>
+#include <chrono>
 
 namespace kiln {
 ImageInfo test_image;
@@ -20,9 +22,18 @@ const Paths& paths() { static Paths p; return p; }  // sigdb names a foreign mod
 bool build_verified(uint32_t, const std::string&, std::string*) { return test_verified; }
 double now_ms() { return 0; }
 std::string to_utf8(std::wstring_view w) { return std::string(w.begin(), w.end()); }
+std::vector<std::string> test_log;  // kiln.log lines while test_log_keep (level letter, then the text)
+bool test_log_keep = false;
 namespace log {
-void writef(int, const char*, const char*, ...) {
+void writef(int level, const char*, const char* fmt, ...) {
     if (test_log_throw) { test_log_throw = false; throw std::runtime_error("log allocation failed"); }
+    if (!test_log_keep) return;
+    char buf[2048];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    test_log.push_back(std::string(level == KILN_LOG_ERROR ? "E " : level == KILN_LOG_WARN ? "W " : "I ") + buf);
 }
 }
 }
@@ -1439,6 +1450,116 @@ static void pack_overlay(const char* dir) {
     std::filesystem::remove(over);
 }
 
+// Leftover files (sigdb.cpp load_definitions, docs/kiln/dedicated-servers.md "Old Kiln files in kiln/sigdb"): an update
+// by hand over FTP leaves the old install's .d files beside the new ones. A player's server (32.36 over an older
+// install) lost quests.json from quests/NpcEvalUnlocks on, so every quests.* feature was off. With the release's
+// parts list only its files load; without one, a file that clashes is left out whole and the newer of two is kept.
+static void leftover_files(const char* dir) {
+    namespace fs = std::filesystem;
+    Loaded x;
+    sigdb::init_code();
+    const fs::path root = fs::path(dir) / "leftover";
+    fs::remove_all(root);
+    fs::create_directories(root / "server.d");
+    const fs::path defs = root / "server.json";
+    auto put = [](const fs::path& f, const char* text) { std::ofstream(f) << text; };
+    using json = nlohmann::ordered_json;
+    const char* good = R"("find":[{"pattern":"48 B8 ?? ?? ?? ?? ?? ?? ?? ?? E8 ?? ?? ?? ??"}])";
+    put(defs, R"({"format":1,"symbols":{"core/Root":{"find":[{"pattern":"48 B8 ?? ?? ?? ?? ?? ?? ?? ?? E8 ?? ?? ?? ??"}]}}})");
+    // this Kiln's quests.json: quests/A, then quests/B (after the clash in name order), the feature on both
+    put(root / "server.d" / "quests.json", (std::string(R"({"format":1,"symbols":{"quests/A":{)") + good +
+                                            R"(},"quests/B":{)" + good + R"(}},"features":{"quests.knowledge":{"symbols":["quests/A","quests/B"]}}})").c_str());
+    // an older install's file, earlier in name order: quests/A again, its own quests/Old, and the feature's old list
+    put(root / "server.d" / "npc-old.json", (std::string(R"({"format":1,"symbols":{"quests/A":{)") + good +
+                                             R"(},"quests/Old":{)" + good + R"(}},"features":{"quests.knowledge":{"symbols":["quests/Gone"]}}})").c_str());
+    // an older install's file that names the side file's symbol
+    put(root / "server.d" / "core-old.json", R"({"format":1,"symbols":{"core/Root":{"find":[{"pattern":"8B 81"}]}}})");
+    // an older install's file that clashes with nothing but gives a feature its old list
+    put(root / "server.d" / "zz-old.json", R"({"format":1,"features":{"quests.knowledge":{"symbols":["quests/Gone"]}}})");
+    const auto now = fs::file_time_type::clock::now();
+    fs::last_write_time(root / "server.d" / "npc-old.json", now - std::chrono::hours(48));
+    fs::last_write_time(root / "server.d" / "core-old.json", now - std::chrono::hours(48));
+    fs::last_write_time(root / "server.d" / "zz-old.json", now - std::chrono::hours(48));
+    fs::last_write_time(root / "server.d" / "quests.json", now);
+    const auto has = [](const sigdb::Resolver& r, const char* name) {
+        return !r.taken(json{{"symbols", {{name, {{"find", json::array()}}}}}}).empty();
+    };
+    const auto logged = [](const char* text) {
+        return std::any_of(kiln::test_log.begin(), kiln::test_log.end(),
+                           [&](const std::string& l) { return l.find(text) != std::string::npos; });
+    };
+
+    // without a parts list: the older npc-old.json and core-old.json are left out whole, quests.json loads whole
+    kiln::test_log.clear();
+    kiln::test_log_keep = true;
+    {
+        sigdb::Resolver r;
+        json files;
+        CHECK(sigdb::load_definitions(r, defs, true, &files), "leftover: the definitions load");
+        CHECK(has(r, "quests/A") && has(r, "quests/B"), "leftover: this Kiln's quests.json loads whole (quests/B after the clash)");
+        CHECK(!has(r, "quests/Old"), "leftover: the older file with a clash is left out whole");
+        CHECK(files["parts_list"] == false && files["left_out"].size() == 2 &&
+                  files["left_out"][0].get<std::string>().rfind("core-old.json: it defines symbol core/Root, as server.json does", 0) == 0 &&
+                  files["left_out"][1].get<std::string>().rfind("npc-old.json: it defines symbol quests/A, as the newer quests.json does", 0) == 0,
+              "leftover: the report names the files left out and why (%s)", files.dump().c_str());
+        CHECK(logged("left out") && logged("old Kiln files found in kiln/sigdb/server.d (2 files"),
+              "leftover: kiln.log names them and says how to clean up");
+    }
+    // the same files with one write time: the later name is kept (and no file is half loaded)
+    fs::last_write_time(root / "server.d" / "npc-old.json", now);
+    {
+        sigdb::Resolver r;
+        json files;
+        CHECK(sigdb::load_definitions(r, defs, false, &files), "leftover: one time: loads");
+        CHECK(has(r, "quests/A") && has(r, "quests/B") && !has(r, "quests/Old"), "leftover: one time: quests.json (the later name) kept whole");
+    }
+    // with this Kiln's parts list: only its files load, the others are ignored and named, a listed one missing is named
+    put(root / "server.parts.json", R"({"format":1,"side":"server","files":["quests.json","quests-extra.json"]})");
+    kiln::test_log.clear();
+    {
+        sigdb::Resolver r;
+        json files;
+        CHECK(sigdb::load_definitions(r, defs, true, &files), "leftover: listed: the definitions load");
+        r.resolve();
+        CHECK(has(r, "quests/A") && has(r, "quests/B") && !has(r, "quests/Old"), "leftover: listed: only this Kiln's files");
+        CHECK(r.feature("quests.knowledge"), "leftover: listed: the feature has this Kiln's list (zz-old.json's old one is ignored)");
+        CHECK(files["parts_list"] == true &&
+                  files["ignored"] == json::array({"core-old.json", "npc-old.json", "zz-old.json"}) &&
+                  files["missing"] == json::array({"quests-extra.json"}) && files["left_out"].empty() && files["loaded"] == 1,
+              "leftover: listed: the report (%s)", files.dump().c_str());
+        CHECK(logged("kiln/sigdb/server.d/zz-old.json ignored") &&
+                  logged("old Kiln files found in kiln/sigdb/server.d (3 files from an older install: core-old.json, npc-old.json, zz-old.json): they are ignored"),
+              "leftover: listed: each ignored file and the clean-up line in kiln.log");
+        CHECK(logged("1 of this Kiln's files are missing from kiln/sigdb/server.d") && logged("quests-extra.json"),
+              "leftover: listed: the missing file in kiln.log");
+    }
+    // a list that does not read: every file loads as without one, with a warning
+    put(root / "server.parts.json", R"({"format":1,"files":"quests.json"})");
+    kiln::test_log.clear();
+    {
+        sigdb::Resolver r;
+        json files;
+        CHECK(sigdb::load_definitions(r, defs, true, &files) && files["parts_list"] == false && has(r, "quests/B"),
+              "leftover: an unreadable list: the newer files load");
+        CHECK(logged("server.parts.json does not read"), "leftover: an unreadable list is named");
+    }
+    // the release's own files (no leftovers) with their list: nothing ignored, left out or missing, nothing logged
+    fs::remove(root / "server.d" / "npc-old.json");
+    fs::remove(root / "server.d" / "core-old.json");
+    fs::remove(root / "server.d" / "zz-old.json");
+    put(root / "server.parts.json", R"({"format":1,"side":"server","files":["quests.json"]})");
+    kiln::test_log.clear();
+    {
+        sigdb::Resolver r;
+        json files;
+        CHECK(sigdb::load_definitions(r, defs, true, &files) && files["ignored"].empty() && files["missing"].empty() &&
+                  files["left_out"].empty() && kiln::test_log.empty(),
+              "leftover: a clean install: no lines (%zu)", kiln::test_log.size());
+    }
+    kiln::test_log_keep = false;
+    fs::remove_all(root);
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
     views_and_holes();
@@ -1458,6 +1579,7 @@ int main(int argc, char** argv) {
     redirected_capture_on_file_scan(argv[1]);
     mod_build_overrides(argv[1]);
     pack_overlay(argv[1]);
+    leftover_files(argv[1]);
     std::filesystem::path sigdb_dir = std::filesystem::path(__FILE__).parent_path() / "../../../sigdb/symbols";
     for (int i = 2; i + 1 < argc; i += 2) {
         const std::string opt = argv[i];
