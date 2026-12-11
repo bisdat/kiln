@@ -27,13 +27,37 @@ internal static class LootContainerFill
     // Layouts: reflection of every supported build (server 41bef056, f0d824be, d6037fd6, 3eda8e4e and their clients).
     // keen::ecs::Level (UInt32Attribute, 16 B): storageOffset u16 +4, flags +6 (bit 0: initialized), dataStorage[2] +8
     // (current, max; the game reads base + storageOffset). RandomLootContainer (12 B): spawnedLootVersion +0, parentNodeId +4,
-    // defaultLabelsId +8. SceneLootNodeId (4 B): id +0. DefaultInventory (20 B): keepOnRandomLoot +0x10, applied +0x11.
+    // defaultLabelsId +8. SceneLootNodeId (4 B): id +0. DefaultInventory (20 B): keepOnRandomLoot and applied, read by name below.
     internal const string LevelComponent = "Level";
     internal const string NodeComponent = "SceneLootNodeId";
     internal const string RandomComponent = "RandomLootContainer";
     internal const string DefaultComponent = "DefaultInventory";
     private const int RandomParentNode = 4;
-    private const int DefaultKeep = 0x10, DefaultApplied = 0x11;
+    // DefaultInventory's keepOnRandomLoot and applied by name from the running build (kiln.types; 0x10 and 0x11 on every
+    // supported build): a build without them reads as a container without a DefaultInventory (Filled = its random roll)
+    private static (int Keep, int Applied)? _defaultFields;
+    private static bool _defaultResolved;
+
+    /// <summary>Where keepOnRandomLoot and applied are in DefaultInventory (kiln.types by name), or null when this build's
+    /// reflection does not have them. Tests set it.</summary>
+    internal static (int Keep, int Applied)? DefaultFields
+    {
+        get
+        {
+            if (!_defaultResolved)
+            {
+                _defaultFields = GameTypes.Find("keen::ecs::DefaultInventory") is { } t
+                    && t.Field("keepOnRandomLoot") is { } keep && t.Field("applied") is { } applied
+                    ? (keep.Offset, applied.Offset) : null;
+                _defaultResolved = true;
+            }
+            return _defaultFields;
+        }
+        set { _defaultFields = value; _defaultResolved = true; }
+    }
+
+    /// <summary>Resolves <see cref="DefaultFields"/> from kiln.types again at the next use (tests).</summary>
+    internal static void ResetDefaultFields() { _defaultFields = null; _defaultResolved = false; }
     private const int LevelFlags = 6;
 
     /// <summary>Where the level's current value is in the component (its storage offset; 8 before the game set it).</summary>
@@ -100,8 +124,9 @@ internal static class LootContainerFill
         if (container.IsNone) return false;
         var r = Components.Read(container, RandomComponent);
         var rolled = r is { Length: >= 4 } && BinaryPrimitives.ReadUInt32LittleEndian(r) != 0;
-        if (Components.Read(container, DefaultComponent) is { Length: > DefaultApplied } d)
-            return d[DefaultKeep] == 0 || (r is { Length: >= 4 } ? rolled : d[DefaultApplied] != 0);
+        if (DefaultFields is var (keep, applied) && Components.Read(container, DefaultComponent) is { } d
+            && d.Length > Math.Max(keep, applied))
+            return d[keep] == 0 || (r is { Length: >= 4 } ? rolled : d[applied] != 0);
         return rolled;
     }
 

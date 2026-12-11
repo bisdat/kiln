@@ -74,6 +74,7 @@ public sealed class DeathLootTests : IDisposable
     public DeathLootTests()
     {
         LootContainerFill.Components = _w;
+        LootContainerFill.DefaultFields = (0x10, 0x11);  // the reflection's keepOnRandomLoot / applied on every supported build
         DeathLoot.Identity = e => _w.Gone.Contains(e.Value) ? null : new DeathLoot.Ident((ulong)_w.Born.GetValueOrDefault(e.Value, 1));
         DeathLoot.Listen = on => _listen.Add(on);
         DeathLoot.Clear();
@@ -83,6 +84,7 @@ public sealed class DeathLootTests : IDisposable
     {
         DeathLoot.Clear();
         LootContainerFill.Components = _was;
+        LootContainerFill.ResetDefaultFields();
         DeathLoot.Identity = _wasIdentity;
         DeathLoot.Listen = _wasListen;
     }
@@ -173,6 +175,18 @@ public sealed class DeathLootTests : IDisposable
         _w.Random(3001, 3, 1, 2);
         Assert.True(Drops(container: 3001).Filled);
         Assert.False(Drops(container: 3002).Filled);
+    }
+
+    [Fact]
+    public void A_build_whose_reflection_lacks_DefaultInventorys_fields_reads_the_random_roll_only()
+    {
+        // keepOnRandomLoot / applied come from kiln.types by name; without them a DefaultInventory is not read at all
+        LootContainerFill.DefaultFields = null;
+        _w.Default(3004, keepOnRandomLoot: false, applied: true);  // would be "filled as it appeared" with the fields
+        Assert.False(Drops(container: 3004).Filled);
+        _w.Default(Container, keepOnRandomLoot: true, applied: true);
+        _w.Random(Container, 1, 1, 2);
+        Assert.True(Drops().Filled);
     }
 
     [Fact]
