@@ -513,9 +513,9 @@ public sealed partial record EquipBonus(string Key, string Config, uint Row, str
     /// (the <see cref="Key"/> for a bonus made without one). Since 0.2.0-dev.32.37.</summary>
     public string DisplayName { get => string.IsNullOrEmpty(_displayName) ? Key : _displayName; init => _displayName = value; }
 
-    /// <summary>The game's attributes the value goes to, by their names in the game's data (<c>"CritChance_Adder_Melee"</c>); three for the
+    /// <summary>The game's attributes the value goes to (<see cref="GameAttributes"/>: <c>GameAttributes.CritChance_Adder_Melee</c>); three for the
     /// configs that feed melee, ranged and magic alike. Since 0.2.0-dev.32.37.</summary>
-    public IReadOnlyList<string> Attributes { get; init; } = [];
+    public IReadOnlyList<AttributeId> Attributes { get; init; } = [];
 
     /// <summary>The item holds the value times this: 1 for all but <see cref="SprintSpeed"/>, whose config holds metres per second over the
     /// player's base of 8 while the block takes a share. The tooltip row shows the value as written. Since 0.2.0-dev.32.37.</summary>

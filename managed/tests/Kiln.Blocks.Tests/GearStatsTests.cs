@@ -39,6 +39,7 @@ public sealed class GearStatsTests
         {
             Assert.False(string.IsNullOrWhiteSpace(b.DisplayName));
             Assert.NotEmpty(b.Attributes);
+            Assert.All(b.Attributes, a => Assert.True(a.IsKnown, $"{b.Key}: {a} is no attribute of GameAttributes"));
             Assert.Contains(b.Format, new[] { "Normal", "Percentage", "Duration", "DurationMilliseconds" });
             Assert.Same(b, EquipBonus.Find(b.Key));
         });
@@ -58,6 +59,10 @@ public sealed class GearStatsTests
         };
         foreach (var (b, key, config, row) in before)
             Assert.Equal((key, config, row, 1.0), (b.Key, b.Config, b.Row, b.Scale));
+        // the names the Stat premades use for the same attributes, and the parry config is the base the Stat's multiplier scales
+        Assert.Equal(GameAttributes.ParryProficiency_Base, EquipBonus.ParryBase.Attributes.Single());
+        Assert.Equal(GameAttributes.DamageSusceptibility_Fire, EquipBonus.ResistFire.Attributes.Single());
+        Assert.Equal(GameAttributes.WeaponCategoryDamageMod_Single, EquipBonus.OneHandedDamage.Attributes.Single());
         // the game's sprint speed is 0x1492386b (Movement_Sprint, metres per second over a base of 8); 0x0a0c87e7 was the row's number only
         Assert.Equal(("sprint-speed", "0x1492386b", 0xbd98219du, "Percentage", 8.0), (EquipBonus.SprintSpeed.Key, EquipBonus.SprintSpeed.Config,
             EquipBonus.SprintSpeed.Row, EquipBonus.SprintSpeed.Format, EquipBonus.SprintSpeed.Scale));

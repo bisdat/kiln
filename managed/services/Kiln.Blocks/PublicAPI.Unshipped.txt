@@ -1,5 +1,5 @@
 #nullable enable
-Kiln.EquipBonus.Attributes.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Kiln.EquipBonus.Attributes.get -> System.Collections.Generic.IReadOnlyList<Kiln.AttributeId>!
 Kiln.EquipBonus.Attributes.init -> void
 Kiln.EquipBonus.ConfigId.get -> uint
 Kiln.EquipBonus.DisplayName.get -> string!

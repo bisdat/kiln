@@ -55,10 +55,10 @@ def doc(r):
         unit = (f"a share of the player's base of {r['scale']:g} metres per second: 0.05 is 5% (the item holds metres per second, "
                 f"so Kiln writes {r['scale']:g} times the share)")
     row = f"The tooltip row \"{r['rowText']}\" follows it." if r["row"] else "The game has no tooltip row for it: the tooltip shows nothing."
-    attrs = ", ".join(r["attributes"])
+    attrs = ", ".join(f'<see cref="GameAttributes.{a}"/>' for a in r["attributes"])
     sub = " (a resistance: the game subtracts it from the damage taken)" if r["sub"] else ""
     carried = f"{r['gameItems']} of the game's gear items carry it" if r["gameItems"] else "no gear of the game carries it"
-    return f"{xml(r['what'])}, {xml(unit)}{sub}. {xml(row)} The game's attribute: {xml(attrs)}; {carried}."
+    return f"{xml(r['what'])}, {xml(unit)}{sub}. {xml(row)} The game's attribute: {attrs}; {carried}."
 
 
 def display(r):
@@ -78,7 +78,7 @@ def cs():
     for r in rows:
         fmt = r["format"]
         args = f"{cs_string(r['key'])}, {cs_string(r['config'])}, {('0x' + r['row'][2:]) if r['row'] else '0'}u, {cs_string(fmt)}, {'true' if r['whole'] else 'false'}"
-        init = [f"DisplayName = {cs_string(display(r))}", "Attributes = [" + ", ".join(cs_string(a) for a in r["attributes"]) + "]"]
+        init = [f"DisplayName = {cs_string(display(r))}", "Attributes = [" + ", ".join(f"GameAttributes.{a}" for a in r["attributes"]) + "]"]
         if r["scale"] != 1:
             init.append(f"Scale = {r['scale']:g}")
         if r["row"] and not r["signed"]:
