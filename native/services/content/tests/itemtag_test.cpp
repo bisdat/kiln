@@ -413,6 +413,10 @@ void logic_entity_types() {
         lay_out_logic(3);
     }
 }
+const uint8_t lazy_icon[16] = {0x3d, 0x77, 0x10, 0x09};
+bool ui_texture_exists(const uint8_t g[16], uint32_t type) {
+    return type == kc::fnv1a(std::string("keen::UiTextureResource")) && (!std::memcmp(g, icon_key, 16) || !std::memcmp(g, lazy_icon, 16));
+}
 bool encode_icon(const std::string& value, uint8_t out[16]) {
     kc::Field f;
     f.path = "icon.image", f.type_name = ui_image_ref.name, f.bytes = 16, f.vt = KILN_CV_GUID, f.ref = true;
@@ -433,6 +437,12 @@ void ui_images() {
     check(!encode_icon(guid36(nobody), out) && err.find("is not a loaded keen::ObjectReference<keen::UiImage>") != std::string::npos,
           "a GUID no UI texture has stays refused (the UI texture cache stops the game on a key it does not know): " + err);
     check(encode_icon("none", out) && !std::any_of(out, out + 16, [](uint8_t b) { return b != 0; }), "none clears the icon");
+    // a UI texture kiln.assets has but that is not resident (loaded on demand): accepted, as the cache lists every one of the directory
+    kc::gd::res_exists = &ui_texture_exists;
+    check(encode_icon(guid36(lazy_icon), out) && !std::memcmp(out, lazy_icon, 16), "a UI texture kiln.assets has, not loaded yet, is accepted: " + err);
+    check(!encode_icon(guid36(nobody), out), "one kiln.assets lacks stays refused");
+    kc::gd::res_exists = nullptr;
+    check(!encode_icon(guid36(lazy_icon), out), "and with nothing to ask, an image not loaded is refused");
 }
 }  // namespace
 

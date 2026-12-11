@@ -1303,11 +1303,15 @@ bool parse_leaf(const Field& f, const gjson& j, const uint8_t* original, uint8_t
             // clone's own texts answer theirs.
             static const uint32_t kItemTag = fnv1a(std::string("keen::ItemTag"));
             static const uint32_t kLogicEntityType = fnv1a(std::string("keen::LogicEntityTypeDefinition"));
+            // an icon's image (ref_target maps keen::UiImage to it): a UI texture kiln.assets has, loaded or not, is a key the UI texture cache
+            // lists (it lists every UiTextureResource of the resource directory, docs/re/resources.md section 4), as the game's own perks name
+            static const uint32_t kUiTexture = fnv1a(std::string("keen::UiTextureResource"));
             const bool ok = f.type_name == "keen::ObjectReference<keen::animationgraph::StateId>" || f.type_name == "keen::ObjectReference<keen::animationgraph::OverlayId>" || f.type_name == "keen::ObjectReference<keen::LocaTag>" ||
                             (target == kItemTag && item_tag_known(g)) ||
                             (target == kLogicEntityType && logic_entity_type_known(g)) ||
                             (server && (f.type_name == "keen::ObjectReference<keen::UiImage>" || target == kSound || target == kModel)) ||
                             res_data(g, target) != 0 ||
+                            (target == kUiTexture && res_exists && res_exists(g, kUiTexture)) ||
                             (target == kToolGraph && res_data(g, kGraph) != 0) ||
                             (target == fnv1a(std::string("keen::ecs::TemplateResource")) && greg(KILN_GD_TEMPLATES).get(fnv1a(g, 16)));
             if (!ok && target == kItemTag) {
