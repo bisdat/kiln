@@ -1296,15 +1296,18 @@ void start_watchdog() {
     if (g_qpf > 0 && g_watchdog_on.compare_exchange_strong(off, true)) std::thread(watchdog_loop).detach();
 }
 
-// The native map of a registry (keen hash map at registry + natives_map: capacity +0x10, count +0x54) has room for one
-// more key (natives_core.h registry_has_room: the game takes 128 of its 256). An unreadable map has none.
-bool registry_room(uintptr_t registry) {
+// The native map of a registry (keen hash map at registry + natives_map: capacity +0x10, count +0x54): its keys and
+// capacity; false when unreadable (since 0.2.0-dev.32.37 also for the routers' refusals and native_usage).
+bool registry_keys(uintptr_t registry, uint32_t* count, uint64_t* cap) {
     if (!registry) return false;
+    const auto* map = reinterpret_cast<const uint8_t*>(registry + E.natives_map);
+    return read_bytes(map + 0x10, cap, 8) && read_bytes(map + 0x54, count, 4);
+}
+// It has room for one more key (natives_core.h registry_has_room: the game takes 128 of its 256). An unreadable map has none.
+bool registry_room(uintptr_t registry) {
     uint64_t cap = 0;
     uint32_t count = 0;
-    const auto* map = reinterpret_cast<const uint8_t*>(registry + E.natives_map);
-    if (!read_bytes(map + 0x10, &cap, 8) || !read_bytes(map + 0x54, &count, 4)) return false;
-    return registry_has_room(count, cap);
+    return registry_keys(registry, &count, &cap) && registry_has_room(count, cap);
 }
 
 // ---- attachments (since 0.2.0-dev.29) ----
@@ -1663,7 +1666,8 @@ std::string ensure_routers(const uint8_t* blob, size_t len) {
         if (!reg || g_slots[rs].registered_in == reg) continue;
         if (!registry_room(reg) || !register_slot_in(rs, reg)) {
             uint32_t count = 0;
-            read_bytes(reinterpret_cast<const uint8_t*>(reg + E.natives_map + 0x54), &count, 4);
+            uint64_t cap = 0;
+            registry_keys(reg, &count, &cap);
             return "the game's native registry has no room for " + std::string(g_slots[rs].name) +
                    " (Kiln's router for natives of " + std::to_string(g_slots[rs].argc) + " argument(s)): it holds " +
                    std::to_string(count) + " of the 128 keys it takes";
@@ -1920,11 +1924,8 @@ struct NativeUsage {
 };
 NativeUsage native_usage(bool per_mod) {
     NativeUsage u;
-    if (const uintptr_t reg = g_setup_registry) {
-        uint64_t cap = 0;
-        const auto* map = reinterpret_cast<const uint8_t*>(reg + E.natives_map);
-        if (read_bytes(map + 0x10, &cap, 8) && read_bytes(map + 0x54, &u.registry_keys, 4)) u.registry_key_limit = static_cast<uint32_t>(cap / 2);
-    }
+    uint64_t cap = 0;
+    if (registry_keys(g_setup_registry, &u.registry_keys, &cap)) u.registry_key_limit = static_cast<uint32_t>(cap / 2);
     u.routes = g_routes.size();
     std::lock_guard lock(g_mu);
     u.game_keys = static_cast<uint32_t>(g_vanilla_argc.size());

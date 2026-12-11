@@ -31,6 +31,13 @@ uint32_t engine_argc = 0;
 std::atomic<int> engine_keys{0};
 bool engine_room = true;
 bool registry_room(uintptr_t) { return engine_room; }
+// the map's keys and capacity as kiln.abilities reads them (registry + natives_map 0x20: capacity +0x10, count +0x54)
+bool registry_keys(uintptr_t r, uint32_t* count, uint64_t* cap) {
+    if (r < 0x1000) return false;  // the older rows' token registry (1): unreadable
+    std::memcpy(cap, reinterpret_cast<const uint8_t*>(r) + 0x30, 8);
+    std::memcpy(count, reinterpret_cast<const uint8_t*>(r) + 0x74, 4);
+    return true;
+}
 bool register_slot_in(int i, uintptr_t r) {
     if (i < 0 || i >= kThunkSlots) return false;  // the production guard: only wraps and routers have thunks
     engine_argc = g_slots[i].argc;

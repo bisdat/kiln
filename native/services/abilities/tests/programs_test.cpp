@@ -168,6 +168,7 @@ int alloc_thunk_slot() {
     return -1;
 }
 bool registry_room(uintptr_t) { return true; }
+bool registry_keys(uintptr_t, uint32_t*, uint64_t*) { return false; }
 bool register_slot_in(int s, uintptr_t r) {
     g_slots[s].registered_in = r;
     return true;

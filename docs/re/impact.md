@@ -502,3 +502,39 @@ that its `Impact` runs `1704a6f1` and that it has no `LifeTime` yet (`impactlife
 game ships it, with a line in kiln.log. It does not check the program's code: a game update that changes
 `1704a6f1` in place (same GUID, for instance a wait before the hit) would be cut off at 2 s. Run
 `tools/impact dis 1704a6f1-a0a9-4c84-b31c-a95365b4d742` on the new data and compare it with the code above.
+
+## 11. The native registry's limit, and what a native is handed (native-pool; server 27235125 / client 27234833)
+Why Kiln and every mod together had 21 natives, and what lets one key serve any number of them. Server 27235125
+(`41bef056…`), client 27234833 (`598f0973…`); read with capstone from sigdb's `abilities/RegisterNative` pattern. [static]
+except where tagged.
+
+**The map cannot grow** [static]:
+- The native registry is the world's `impact::ImpactSystem` (`[world+0x3e8]`, EcsIterCtx+0x110); its map is at `+0x20`
+  (map `+0` grow allocator, `+0x08` occupancy bits, `+0x10` capacity, `+0x28` keys, `+0x40` 0x50-byte values,
+  `+0x50` grow threshold, `+0x54` count).
+- The ImpactSystem constructor (S `0x9a0390`) builds it with `init(map, allocator, 128, growable = false)` (S `0x9a0742`:
+  `mov r8d, 0x80` / `xor r9d, r9d` / `call 0x99fc10`). init (S `0x99fc10`): capacity = 2 × the next power of two of
+  max(16, 128) = 256; growable stores the threshold capacity/2 and the allocator at `+0`, otherwise the threshold is the
+  count asked for (128) and `+0` stays null.
+- RegisterNative (S `0x9a88f0`, C `0x126f350`) asks the finder (S `0x9a8530`, C `0x126ef90`) for the key's entry; for a
+  new key at count >= threshold the finder calls the grow (S `0x9ad1c0`: capacity × 4, × 2 from 0x20000), which returns
+  false at once when `+0` is null. The finder then returns the capacity, and RegisterNative answers false
+  (`cmp rax, [rsi+0x10]` / `jae`). The lab saw it in 26430253: the 129th key refused. [lab]
+- 108 RegisterNative calls in the world setup on both executables, 107 keys (ChangeAttribute twice): **21 keys** are left.
+  A wrap rewrites an existing key and needs none.
+- The interpreter's lookup (S `0x9a2e4a`..) walks the same map by linear probing from `hash & (cap − 1)` until an empty
+  entry, so any key the map holds is reachable; only adding keys is capped.
+
+**What a native is handed** [static] (interpreter S `0x9a2600`; ECALL `0x9a2e2a`..`0x9a2ff1`; NativeCtx at `rbp-0x30`):
+- `site = code[pc+1]` is stored into NativeCtx `+0x58` (`mov [rbp+0x28], ecx`), the only reference to that field in the
+  interpreter: written at every ECALL, never read back.
+- `hash = code[pc+2]` is used only for the lookup (`r10d`); it reaches the native nowhere. `+0x5c` is a byte zeroed at
+  the run's start.
+- argc is the entry's (`+0x48`, above 31 an error), the arguments popped into `rbp+0x38`, then
+  `fn(&result, {args, argc}, &ctx)`.
+
+**So:** one native function cannot tell which hash a program called, but it gets the call's site. Kiln
+(0.2.0-dev.32.37) registers one router per argument count (`kiln.Route<argc>`, the argc must match the entry's) and, at
+a program's registration, rewrites each ECALL of a Kiln native to that router at a site that names a route (the native
+and the program's own site). The game's natives and their sites are not touched (queryCallIds lists only the game's
+query natives' sites). docs/kiln/services/abilities.md "Kiln's natives and the game's native registry".

@@ -1222,15 +1222,16 @@ content changes. Nothing per tick when nobody asks.
   `OnUnload` may not be written; an `UnloadStarting` step (a service's) that never returns blocks the unload. What the native side retires (bindings, attachment
   sets) also stays until the calls leave. On a server none of this waits in practice: the unload runs in Pre or Post,
   when no `impact_simulation` slice runs. From then on its hash answers 0x1F. A game-state limit is `Ok = false`
-  (registry full, Kiln's native slots used up, the name taken or a vanilla native's), a bad name or argc
-  `ArgumentException`, the capability off `KilnUnavailableException`. Registered before the server world exists (a
-  mod's `OnLoad` at boot), a native is accepted and waits (`Abilities.Natives.StateOf(hash)`: `Waiting`); the world's
-  setup puts it into the registry (`Live`) or, with no room left, refuses it (`Refused`: a warning in its mod's log, and a
-  `NativeRegistrationRefusedEvent` with `Name`, `Hash`, `Reason` is posted in the next tick); programs that call a
-  refused native stop with Error. A taken-off native is `Dead`. Lab (`natives-only`): `PASS pass 1: sync native:
+  (Kiln's native slots used up: 3936 for every mod together; the name taken, a vanilla native's, or a hash of Kiln's
+  own natives or routers), a bad name or argc `ArgumentException`, the capability off `KilnUnavailableException`. Since
+  0.2.0-dev.32.37 the game's native registry does not limit them: a Kiln native takes no key of it ([below](#kilns-natives-and-the-games-native-registry-since-020-dev3237)).
+  Registered before the server world exists (a mod's `OnLoad` at boot), a native is accepted and waits
+  (`Abilities.Natives.StateOf(hash)`: `Waiting`), then is `Live` once the world is there. (Before 0.2.0-dev.32.37 the
+  world's setup could refuse it for room: `Refused` and a `NativeRegistrationRefusedEvent`; neither happens now.) A
+  taken-off native is `Dead`. Lab (`natives-only`): `PASS pass 1: sync native:
   a program's signal arrives in its start step (0 steps; the suspending native: 1)`, `PASS ... a loop over 5 targets
   with a sync native finishes in 1 step: 5 call(s), sum 10`, `PASS ... unload during a running cast: 0 calls after the
-  Pre that removed it`, `PASS registry full is Ok=false after N more sync native(s)`. `Register` (one step later, on
+  Pre that removed it`, and since 0.2.0-dev.32.37 `PASS no key per native: 300 of 300 more sync natives Ok`. `Register` (one step later, on
   the tick thread) stays the tool for slow work and tick-thread API.
 - **`[ImpactNative]` methods** (since 0.2.0-dev.29): a static C# method with typed parameters is a synchronous native;
   the build (Kiln.ImpactNatives) generates its thunk, its `RegisterSync` registration in the mod's first tick, its typed
@@ -1307,13 +1308,67 @@ content changes. Nothing per tick when nobody asks.
 - **Built-ins**: `kiln.Log(value)` (one kiln.log line) and `kiln.Signal(value, tag)` → `ImpactSignalEvent`
   (`Tag`, `Value`, `AsInt/AsFloat/AsEntity`, `Impact`, `Site`). Neither suspends.
 - **Programs**: ship them as kiln.assets resources (`assets/assets.json`, kind `resource`, type
-  `keen::ImpactProgram`, mode `new`; `tools/impact` cooks them). The game fills its ImpactRegistry while the world
+  `keen::ImpactProgram`, mode `new`; `tools/impact` cooks them). Kiln keeps its own copy of each, whose calls of Kiln
+  natives go through Kiln's routers (next section). The game fills its ImpactRegistry while the world
   loads (step 2 in the lab); kiln.abilities then verifies and inserts every kiln.assets ImpactProgram that is not in the
   game's own list (the `ImpactRegistryResource` c4933fae-…), and retries programs that wait for natives whenever a
   native is registered or declared. `Abilities.Programs.Register(byte[])` does the same for raw blobs (it returns
   `waiting` while natives or the registry are missing); `Programs.Count/Info/Variables/IdOf/Refresh`. Lab:
   `kiln.abilities selftest: 571/571 programs in the registry pass the verifier (max stack depth 25)` (create
   `kiln/data/kiln.abilities/selftest` to run it).
+
+### Kiln's natives and the game's native registry (since 0.2.0-dev.32.37)
+The game's native registry takes **128 keys and cannot grow**: the ImpactSystem builds its map for 128 entries with no
+allocator to grow it, and RegisterNative refuses the 129th key (docs/re/impact.md §11). 107 keys are the game's own
+natives. Until 0.2.0-dev.32.37 every Kiln native took a key, so Kiln and every mod together had 21; a mod with 20 natives
+left one for everybody else.
+
+Now **no Kiln native takes a key**:
+- Kiln registers one **router** per argument count that programs use, `kiln.Route<argc>` (`kiln.Route0` to
+  `kiln.Route31`, listed in `Abilities.Natives.All` as `Builtin`). Only routers add keys. 21 are left after the game's
+  107, so up to 21 different argument counts can be in use at once.
+- When a program is registered (kiln.assets or `Programs.Register`), Kiln's copy of it is rewritten: each ECALL of a
+  native that is not the game's (Kiln's `kiln.Log`, `kiln.Signal`, `kiln.AimPoint`, every mod's) becomes a call of
+  the router for that native's argument count, at a **call site Kiln numbers** (a *route*: the native and the program's
+  own site). The game hands a native the call's site, never its hash, so the site carries the route. The game's natives
+  keep their calls and their keys.
+- The router hands the call to the native, with the program's own site in it (`NativeCall.Site`, `NativeContext.Site`,
+  `ImpactSignalEvent.Site`, managed calls' `Site`: unchanged), in the same step. Synchronous natives stay
+  synchronous, managed natives suspend as before, attachments and wraps of the game's natives are untouched.
+- Mods change nothing: a native keeps its declared name, and a program built for 0.2.0-dev.32.36 (bytes calling natives
+  by hash) is rewritten when it is registered. The bytes as given are what "the same program again" compares.
+
+What it answers:
+| Case | Answer |
+|---|---|
+| a native taken off (its mod unloaded) | 0x1F, the instance stops with Error, as before; the route stays: the native registered again answers again |
+| a native only declared (natives.json) and not registered yet | 0x1F until it registers; its routes take it then |
+| a native registered again with another argument count | 0x2C for programs checked against the old count (register them again); new programs get the new count |
+| a program that calls `kiln.Route<n>` itself | refused at registration (`it calls kiln.Route1, Kiln's router`) |
+| a program needing a router the registry has no room for | refused at registration, with the registry's count (22 argument counts in use) |
+
+Limits that remain: 3936 Kiln natives in all (slots, every mod together; no limit per mod), 1,048,576 routes (distinct
+native and call site; the same call site in another program shares one), 21 router keys (argument counts in use).
+Names: no mod registers or declares a `kiln.*` name, nor one whose FNV-1a-32 is a Kiln native's or a router's
+(`spoof.dFmadsX` collides with `kiln.Route1`: refused).
+
+**The numbers**: `Abilities.Natives.Usage` (any thread; `NativeUsage`: `KilnNatives` / `KilnNativeLimit`, `PerMod` by mod
+id, `Routers`, `Routes`, `RegistryKeys` / `RegistryKeyLimit` / `GameKeys` / `RegistryKeysFree`, `RoutedCalls`,
+`RouteMisses`, `RouteArgcRefused`; null before 0.2.0-dev.32.37), the native counters' new fields
+(`KilnNativeCounters.registry_keys` .. `route_argc_refused`), and one kiln.log line per world when its programs are in:
+`kiln.abilities: natives (the world's programs are in): 53 Kiln native(s) [native-pool-helper 50, kiln 3] of 3936 slots,
+no limit per mod: they take no key of the game's registry; 6 router(s) carry their calls (argument counts 1, 2, 3, 4, 5,
+6) through ... route(s); the game's native registry holds 113 of the 128 keys it takes (107 the game's own)`. Each
+program's line says how many of its calls were routed (`... max stack depth 6, 102 call(s) of Kiln natives routed`), and
+each router once when it goes into a registry.
+
+Code: `native/services/abilities/natives_core.h` (router_hash, RouteTable, ecall_pcs), `abilities.cpp` (router_slot,
+ensure_routers, route_program, dispatch_routed; the thunk puts the numbered site back after the call). Tests:
+`native/services/abilities/tests/registration_test.cpp` (174 natives of 6 mods and Kiln through 7 router keys, unload
+and load again, another argc, declared before registered, a full registry, routers called on three threads while the
+tick thread registers, routes and unloads: also under TSan), `route_tsan_test.cpp`, `natives_test.cpp`,
+`programs_test.cpp` (a routed program across worlds), `managed/tests/Kiln.Blocks.Tests/NativeRoutingTests.cs`; lab
+`mods/tests/native-pool-test` with `native-pool-helper` (50 `[ImpactNative]` natives).
 
 ### kiln.AimPoint (since 0.2.0-dev.32.37)
 `kiln.AimPoint` gives a program the point a player aims at: the answer of
@@ -1722,11 +1777,13 @@ native call.
 ## Costs and limits
 - Without subscribers the hot paths are one atomic load each (createImpactInstance, runImpact, the three wrapped
   natives); since 0.2.0-dev.29 every native thunk also counts itself in and out (two atomic adds).
-- The game's native registry takes 128 natives (half its capacity of 256; measured in the lab on server 26430253),
-  107 of them its own: Kiln's built-ins and every mod's `Register`/`RegisterSync` natives share the other 21 (wraps of
-  vanilla natives need none). A refused registration says so (`Ok = false`, "native registry full"). A native that was
-  taken off keeps its entry for the rest of the process (its hash answers 0x1F); registering the same name again
-  reuses it.
+- The game's native registry takes 128 keys (half its capacity of 256; it cannot grow), 107 of them its own. Since
+  0.2.0-dev.32.37 Kiln's natives take none: Kiln's routers do, one per argument count in use (at most 21), and every
+  mod's natives together have 3936 slots, with no limit per mod ([Kiln's natives and the game's native
+  registry](#kilns-natives-and-the-games-native-registry-since-020-dev3237)). Before, Kiln's built-ins and every mod's
+  natives shared the 21 keys ("native registry full"). A native that was taken off keeps its slot for the rest of the
+  process (its hash answers 0x1F); registering the same name again reuses it. A routed call costs a table read more
+  than a direct one (no lock).
 - A hold delays the first run of the held programs' new instances by one step; a managed native delays its ECALL by
   one step per call (a loop over 5 targets takes 5 steps; a synchronous native: all in one step); fire-and-forget work
   belongs in `kiln.Signal`.
