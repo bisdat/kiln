@@ -155,8 +155,16 @@ foreach (var e in GameTree.Edits) Log.Info($"{e.DisplayName} 0x{e.Node:x8}: {e.S
   node(s) edited by mods (K hidden, L game link(s) taken away); the login guard repairs saved trees by the game's own rules`.
 - The round-trip check (`GameTree.Resource(0, out check)`) knows which nodes were edited: their fields may differ, a hidden
   one may be missing, and a game link may be gone only when an edit touched one of its nodes.
-- Not yet seen in a real game: the edited SKILLS page on a client (lane host tests and the offline decoder only).
-  Tests: `native/services/skills/tests/tree_edit_test.sh` (a made-up tree), and on the client's own resource
+- **Lab** (`mods/tests/skills-edit-test`, server 27235125, 15 PASS, 0 FAIL): the issue's example, a hidden node, an attribute
+  edit and a two-node section from `skills/edit.json`. kiln.log: "first world: 8 game node(s) edited by mods (1 hidden, 4 game
+  link(s) taken away)", "the server world's skill tree loaded 244 nodes and 310 links (expected 244 / 310, Kiln's resource)";
+  the game's NodeById reads `0x81d8b64f` at (3047, 4256), cost 2, 3 levels at levelIndex 91; a save from before the edits
+  (`0x81d8b64f`, `0xab7d6537`, the hidden `0xbb3cba58`) fails the game's own SkillUiRebuild, then its TreeConnected after the
+  strip, and passes all three after Kiln's repair (`GameTree.Simulate`'s `Repair` step); the game's Reachable says yes for the
+  section's entry node with nothing unlocked and no for the node behind it; the game's own unlock takes `0x81d8b64f` through its
+  new link with `0xd9c5f716`, then a second level.
+- Not yet seen in a real game: the edited SKILLS page on a client (no client in a lab). Host tests:
+  `native/services/skills/tests/tree_edit_test.sh` (a made-up tree), and on the client's own resource
   `KILN_GAME=<client copy> python3 -m unittest discover -s tools/kfc/tests -p 'test_skilltree_*.py'` (the issue's own
   example read back by kfc's reflection decoder; a save from before the edit repaired, not reset).
 
