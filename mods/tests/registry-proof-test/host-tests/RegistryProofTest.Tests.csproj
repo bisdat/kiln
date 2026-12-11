@@ -20,5 +20,6 @@
     <ProjectReference Include="../../../../managed/services/Kiln.Creatures/Kiln.Creatures.csproj" />
     <ProjectReference Include="../../../../managed/services/Kiln.World/Kiln.World.csproj" />
     <ProjectReference Include="../../../../managed/services/Kiln.Skills/Kiln.Skills.csproj" />
+    <ProjectReference Include="../../../../managed/services/Kiln.Combat/Kiln.Combat.csproj" />
   </ItemGroup>
 </Project>

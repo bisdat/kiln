@@ -561,6 +561,52 @@ int main(int argc, char** argv) {
               "review: a key that is a named field's place says which (\"field\"), a key of its own says none (its leaves kept sorted)");
     }
 
+    // ---- attr-gear R2: a raw map that adds keys (items.configs): a key the entry lacks takes an absolute value, typed by its kind on
+    // the registry's entries that carry it (else a number); a relative op has no number there; a named field's place is that field ----
+    {
+        Schema ms = map_schema();
+        ms.registries["buffs"].fields["configs"].adds_keys = true;
+        BaseModel mb = map_base();
+        mb.registries["buffs"][0].covers["configs.0x44444444"] = "duration";  // the model covers an absent key a named row names
+        auto chain = [](const Result& rr, const std::string& id, const std::string& field) -> const FieldOutcome* {
+            const auto it = rr.fields.find({"buffs", id, field});
+            return it == rr.fields.end() ? nullptr : &it->second;
+        };
+        Result r = compose(ms, mb, {}, {mod("a", {batch(ms, "a", "alter", "[" + medit(kBurn, "0xc24ecbbb", "0.25") + "," + medit(kBurn, "0x11111111", R"("Big")") + "," +
+                                                                         medit(kBurn, "0x99999999", "2") + "," + medit(kBurn, "0x44444444", "9") + "]")})});
+        const FieldOutcome* f1 = chain(r, kBurn, "configs.0xc24ecbbb");
+        const FieldOutcome* f2 = chain(r, kBurn, "configs.0x11111111");
+        const FieldOutcome* f3 = chain(r, kBurn, "configs.0x99999999");
+        const FieldOutcome* d = chain(r, kBurn, "duration");
+        CHECK(r.refused.empty() && f1 && f1->result.as_double() == 0.25 && f1->base.kind == Value::None && f1->raw_spec && f1->raw_spec->type == FieldType::Float,
+              "an absent key takes a value: its own chain over no value, typed by the kind another entry carries it with (float)");
+        CHECK(f2 && f2->result.t == "Big" && f2->raw_spec && f2->raw_spec->type == FieldType::Enum, "an absent enum key takes one of the names another entry gives");
+        CHECK(f3 && f3->result.as_double() == 2 && f3->raw_spec && f3->raw_spec->type == FieldType::Float, "a key no entry carries is a number");
+        CHECK(d && d->result.as_double() == 9 && !d->chain.empty() && d->chain.back().raw_map == "configs.0x44444444" && !chain(r, kBurn, "configs.0x44444444"),
+              "an absent key a named field covers is that field (one chain)");
+        r = compose(ms, mb, {}, {mod("a", {batch(ms, "a", "alter", "[" + medit(kBurn, "0xc24ecbbb", R"({"mul": 2})") + "]")})});
+        CHECK(r.refused.size() == 1 && r.refused[0].reason.find("has no number to change here") != std::string::npos && !chain(r, kBurn, "configs.0xc24ecbbb"),
+              "a relative op on an absent key: no number to change, refused");
+        r = compose(map_schema(), mb, {}, {mod("a", {batch(map_schema(), "a", "alter", "[" + medit(kBurn, "0xc24ecbbb", "0.25") + "]")})});
+        CHECK(r.refused.size() == 1 && r.refused[0].reason.find("adds none") != std::string::npos, "a map that adds no keys still refuses one the entry lacks");
+    }
+
+    // ---- attr-gear: a field one value with another (BaseModel::same_as, regmap sameAs) composes in that field's chain ----
+    {
+        BaseModel ab = map_base();
+        ab.same_as["buffs"]["tick.interval"] = "duration";
+        const Schema ms = map_schema();
+        Result r = compose(ms, ab, {}, {mod("a", {batch(ms, "a", "alter", "[" + nedit(kBurn, "duration", "4") + "]")}),
+                                       mod("b", {batch(ms, "b", "alter", "[" + nedit(kBurn, "tick.interval", "6") + "]")})});
+        const auto it = r.fields.find({"buffs", kBurn, "duration"});
+        CHECK(it != r.fields.end() && it->second.result.as_double() == 6 && it->second.chain.size() >= 2 && it->second.chain.back().raw_map == "tick.interval" &&
+                  !r.fields.count({"buffs", kBurn, "tick.interval"}),
+              "the later edit, named by the other field, wins in one chain that names it");
+        CHECK(std::any_of(r.lines.begin(), r.lines.end(), [](const Line& l) { return l.text.find("(as tick.interval)") != std::string::npos; }) ||
+                  std::any_of(r.lines.begin(), r.lines.end(), [](const Line& l) { return l.raw_map == "tick.interval"; }),
+              "Conflicts names the field the edit used");
+    }
+
     // ---- the published IR example reads with the native reader, every edit taken ----
     if (argc > 1) {
         std::ifstream in(argv[1]);

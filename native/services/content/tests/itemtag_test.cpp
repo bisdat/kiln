@@ -66,9 +66,18 @@ const TField* TType::field(const std::string& n) const {
         if (f.name == n) return &f;
     return nullptr;
 }
-const GEntry* GRegistry::get(uint32_t) const { return nullptr; }
+// attr-gear R4: the world's skill tree as kiln.gamedata lists it (nodes by their 32-bit id); every other section is empty
+std::set<uint32_t> g_skill_nodes;
+GRegistry g_skills;
+const GEntry* GRegistry::get(uint32_t id) const {
+    static GEntry node;
+    return this == &g_skills && g_skill_nodes.count(id) ? &node : nullptr;
+}
 const GEntry* GRegistry::lookup(const std::string&) const { return nullptr; }
-GRegistry& greg(uint32_t) { static GRegistry r; return r; }
+GRegistry& greg(uint32_t section) {
+    static GRegistry r;
+    return section == KILN_GD_SKILLS ? g_skills : r;
+}
 bool buff_guid(uint32_t, uint8_t[16]) { return false; }
 }  // namespace gd
 }  // namespace kc
@@ -89,6 +98,9 @@ TType u8, uint3, bytes_t, model, shape_def, terrain_def, shape_ref, terrain_ref;
 // keen::ecs::DefaultInventoryReference -> ObjectReference<keen::ecs::DefaultInventorySetup> (server 27094742; cooked as
 // keen::ecs::DefaultInventoryResource under the same GUID)
 TType drop_setup, drop_obj_ref, drop_ref;
+// attr-gear R4: keen::skilltree_nodes::NodeReference -> ObjectReference<keen::skilltree_nodes::Node> (server 27235125): no resource,
+// a node id by the FNV-1a of the reference's 16 bytes
+TType skill_node, skill_obj_ref, skill_ref;
 // keen::ObjectReference<keen::LogicEntityTypeDefinition>: editor-only type cooked into keen::LogicSystemResource.entityTypes
 // (LogicEntityTypeResource {typeId: LogicEntityTypeId {id: HashKey32 {value: uint32}}, ...}; client 27093864 / server 27094742).
 TType logic_u32, logic_hash32, logic_type_id, logic_entry, logic_entry_list, logic_system, logic_type_def, logic_type_ref;
@@ -125,6 +137,10 @@ void types() {
     drop_obj_ref.name = "keen::ObjectReference<keen::ecs::DefaultInventorySetup>", drop_obj_ref.kind = K_REF, drop_obj_ref.size = 16,
     drop_obj_ref.inner_rec = rec(drop_setup);
     drop_ref.name = "keen::ecs::DefaultInventoryReference", drop_ref.kind = K_TYPEDEF, drop_ref.size = 16, drop_ref.inner_rec = rec(drop_obj_ref);
+    skill_node.name = "keen::skilltree_nodes::Node", skill_node.kind = K_STRUCT, skill_node.size = 96;
+    skill_obj_ref.name = "keen::ObjectReference<keen::skilltree_nodes::Node>", skill_obj_ref.kind = K_REF, skill_obj_ref.size = 16,
+    skill_obj_ref.inner_rec = rec(skill_node);
+    skill_ref.name = "keen::skilltree_nodes::NodeReference", skill_ref.kind = K_TYPEDEF, skill_ref.size = 16, skill_ref.inner_rec = rec(skill_obj_ref);
     logic_u32.name = "keen::uint32", logic_u32.kind = K_U32, logic_u32.size = 4;
     logic_hash32.name = "keen::HashKey32", logic_hash32.kind = K_STRUCT, logic_hash32.size = 4, logic_hash32.fields = {{"value", rec(logic_u32), 0}};
     logic_type_id.name = "keen::LogicEntityTypeId", logic_type_id.kind = K_STRUCT, logic_type_id.size = 4, logic_type_id.fields = {{"id", rec(logic_hash32), 0}};
@@ -175,7 +191,8 @@ namespace kc::gd {
 const TType* type_hash(uint32_t h) { return h == item_registry.hash ? &item_registry : h == logic_system.hash ? &logic_system : nullptr; }
 const TType* type_named(const std::string& n) {
     for (const TType* t : {&item_registry, &tag_ref, &obj_ref, &info, &item_tag, &model, &shape_def, &terrain_def, &shape_ref, &terrain_ref, &drop_setup, &drop_obj_ref,
-                          &drop_ref, &logic_u32, &logic_hash32, &logic_type_id, &logic_entry, &logic_entry_list, &logic_system, &logic_type_def, &logic_type_ref})
+                          &drop_ref, &logic_u32, &logic_hash32, &logic_type_id, &logic_entry, &logic_entry_list, &logic_system, &logic_type_def, &logic_type_ref,
+                          &skill_node, &skill_obj_ref, &skill_ref})
         if (t->name == n) return t;
     return nullptr;
 }
@@ -386,6 +403,34 @@ void logic_entity_types() {
 }
 }  // namespace
 
+// attr-gear R4: a skill node reference (a release's requiredSkill / forbiddenSkill) takes a GUID whose FNV-1a is a node of the world's
+// tree, the game's own bytes or Kiln's (the registry's node_ref_bytes); none clears it; a name or a node the tree lacks is refused.
+bool encode_skill(const std::string& value, uint8_t out[16]) {
+    kc::Field f;
+    f.path = "events[keen::actor::SpawnEntityEvent#3].requiredSkill", f.type_name = skill_ref.name, f.bytes = 16, f.vt = KILN_CV_GUID, f.ref = true;
+    const uint8_t original[16] = {};
+    bool reset = false;
+    err.clear();
+    return parse_leaf(f, kc::gjson(value), original, out, &reset, &err) && !reset;
+}
+void skill_nodes() {
+    uint8_t out[16], multi[16];
+    check(kc::guid_parse("036fd20e-45cf-4b3a-ac28-3345cf304229", multi) && kc::fnv1a(multi, 16) == 0xbd804792u, "sanity: Multi Shot's GUID hashes to its node id");
+    kc::gd::g_skill_nodes = {0xbd804792u, 0x4475e8ddu};
+    check(encode_skill("036fd20e-45cf-4b3a-ac28-3345cf304229", out) && !std::memcmp(out, multi, 16), "the game's reference to a node of the tree is written as is");
+    // Kiln's 16 bytes for the node 0x4475e8dd ("kiln.skill." then five solved bytes), as text
+    const uint8_t kiln[16] = {0x6b, 0x69, 0x6c, 0x6e, 0x2e, 0x73, 0x6b, 0x69, 0x6c, 0x6c, 0x2e, 0x00, 0x24, 0x02, 0xad, 0x38};
+    check(kc::fnv1a(kiln, 16) == 0x4475e8ddu && encode_skill(guid36(kiln), out) && !std::memcmp(out, kiln, 16),
+          "Kiln's bytes for a node (as the content sync carries them) are accepted");
+    check(encode_skill("none", out) && !std::any_of(out, out + 16, [](uint8_t b) { return b != 0; }), "none clears the reference");
+    check(!encode_skill("c406e9b4-0779-4e88-9cc1-145ade604dee", out) && err.find("names no skill node of this world's tree") != std::string::npos &&
+              err.find("b66eb956") != std::string::npos,
+          "a node the world's tree lacks is refused, with its id: " + err);
+    check(!encode_skill("MultiShot", out) && err.find("is not a GUID") != std::string::npos, "a name is refused: " + err);
+    kc::gd::g_skill_nodes.clear();
+    check(!encode_skill("036fd20e-45cf-4b3a-ac28-3345cf304229", out), "no tree in this world: refused");
+}
+
 int main() {
     types();
     try {
@@ -393,6 +438,7 @@ int main() {
         voxel_models();
         drop_tables();
         logic_entity_types();
+        skill_nodes();
         std::printf("itemtag-test: %d checks passed, 0 failed\n", checks);
         return 0;
     } catch (const std::exception& e) {

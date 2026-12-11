@@ -8,6 +8,7 @@
 namespace kc {
 void sync_balance_world(uintptr_t resident);
 ApplyResult sync_balance_apply(KilnOwner owner, const std::string& json);
+bool sync_real_gd_ui_scale(uint8_t format, double v, int64_t* out);  // gamedata_packs.cpp's own (registry_sync_gamedata.cpp)
 std::string ref_text(const uint8_t g[16]) { return guid_text(g); }
 bool read_recipe_stacks(const Entry& e, uint32_t which, std::vector<KilnContentStack>* out) {
     const uintptr_t header = e.addr + (which == KILN_CONTENT_INPUTS ? RL.input : RL.output);
@@ -128,6 +129,14 @@ int main() {
         store_drop_owner(99); store_flush(nullptr);
         check(at<uint32_t>(client_at + 0x10) == 10 && at<uint32_t>(client_at + 0x1e0) == 300 && at<uint32_t>(client_at + 0xb4) == 9,
               "leaving reverts the server owner and restores the local balance layer");
+        // attr-gear: a tooltip row's number from its config's value by the row's format (kiln.gamedata's own ui_scale), as the game's
+        // data holds them (client 27234833): a fishing sword's -350 ms Stamina Regeneration Delay row holds -350 (DurationMilliseconds
+        // x1, it was x1000), Draw Speed 1.0 s is 1000 ms, a wand's Overcharge 0.12 is 12 %, Parry Power 0.7 shows 1
+        int64_t shown = 0;
+        check(sync_real_gd_ui_scale(3, -350, &shown) && shown == -350, "DurationMilliseconds rows hold the config's ms as is");
+        check(sync_real_gd_ui_scale(2, 1.0, &shown) && shown == 1000, "Duration rows show the config's seconds in ms");
+        check(sync_real_gd_ui_scale(1, 0.12, &shown) && shown == 12, "Percentage rows x100");
+        check(sync_real_gd_ui_scale(0, 0.7, &shown) && shown == 1, "Normal rows round");
         std::printf("registry-sync-test: %d checks passed\n", checks);
         return 0;
     } catch (const std::exception& e) { std::printf("registry-sync-test: FAIL %s (%d checks passed)\n", e.what(), checks); return 1; }

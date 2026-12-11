@@ -86,6 +86,9 @@ struct BaseModel {
         bool converted = false;
     };
     std::map<std::string, std::map<std::string, Cover>> raw_cover;
+    // attr-gear: fields that are one value with another, per registry (regmap "sameAs": items.chargeTime -> drawTime, items.arrowSpeed
+    // -> launch.speed): an edit of the first composes in the other's chain, its row naming the field it used (ChainRow::raw_map)
+    std::map<std::string, std::map<std::string, std::string>> same_as;
 };
 
 // Check: the stage's reference check itself (a list element naming an entry the stage removed, taken out of an entry of a
@@ -132,7 +135,8 @@ struct ChainRow {
     WriterKind kind = WriterKind::Registry;
     std::string raw;  // the raw member path as written, when this row came from an Advanced-tier edit
     // A raw map key as the edit named it ("configs.0x765574f2", dev.32 R2d) when the key is this row's named field's place
-    // (BaseModel::Entry::covers): registry.json "rawMap" on the writer
+    // (BaseModel::Entry::covers), or (attr-gear) the field an edit named that is one value with this row's field
+    // (BaseModel::same_as: "chargeTime" in drawTime's chain): registry.json "rawMap" on the writer
     std::string raw_map;
     ElementRef element;                             // an element edit of this list ("inputs[2].count"): op applies to that element
     std::shared_ptr<const FieldSpec> element_spec;  // ...typed by its leaf's (or the element's) spec (shared by the edit's rows)

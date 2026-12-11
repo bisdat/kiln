@@ -459,6 +459,7 @@ bool store_original(uintptr_t addr, uint8_t n, uint8_t* out) {
     std::memcpy(out, it->second.original, std::min(n, it->second.n));
     return true;
 }
+bool store_below_registry(uintptr_t, uint8_t, uint8_t*) { return false; }  // attr-gear: memory as it is (no registry band here)
 void store_originals(uintptr_t addr, size_t size, uint8_t* out) {
     for (const auto& [sa, slot] : fake::slots) {
         if (sa >= addr && sa + slot.n <= addr + size) {

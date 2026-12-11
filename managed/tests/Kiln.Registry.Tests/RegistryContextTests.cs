@@ -123,6 +123,38 @@ public sealed class RegistryContextTests
         Assert.Equal(0.25, edits[5]!["op"]!.GetValue<double>());
     }
 
+    // attr-gear R2: items.configs adds keys: a number for a key the item lacks is an edit (typed by the config's storage where it is
+    // written, a fraction on a whole number refused there), read back in the callback; buffs.configs still adds none. The weapon
+    // fields are one line each.
+    [Fact]
+    public void ItemConfigsAddAKeyTheItemLacks()
+    {
+        const string map = """{"0x9d74c0c0": {"kind": "sint32", "value": 40, "field": "bonus.health"}}""";
+        const string id = "game:weapon_t1_2h_greatsword_01";
+        var context = new RegistryContext(Mod(), RegistryEntryPoint.GameStart, RegistryPhase.Alter, null, "test-code",
+            (registry, _, field) => (registry, field) switch { ("items", "configs") => map, _ => "null" }, (_, _) => new[] { id });
+        using var scope = context.Enter();
+        var registry = DataRegistry.For(context);
+        var configs = registry.Items[id].Configs;
+        Assert.True(configs.AddsKeys);
+        Assert.True(RegistrySchema.Find("items.configs")!.AddsKeys);
+        Assert.False(RegistrySchema.Find("buffs.configs")!.AddsKeys);
+        Assert.Null(configs[0x7a1297c6]);
+        configs.Set(0x7a1297c6, 0.08);  // melee critical chance, on an item without it
+        Assert.Equal(0.08, configs[0x7a1297c6]!.Value.Value);  // the callback reads its own add
+        Assert.Throws<ArgumentException>(() => configs.Set(0x7a1297c6, TimeSpan.FromSeconds(1)));  // an added key takes a number
+        registry.Entries("items")[id].Set("configs.0x0f614860", 0.1);  // the untyped entry adds the same way
+        var item = registry.Items[id];
+        item.Overcharge = 0.4;
+        item.DrawTime = 0.6;
+        item.AttackSpeed = 1.25;
+        var edits = JsonNode.Parse(context.CaptureIr()!)!["edits"]!.AsArray();
+        Assert.Equal(new[] { "configs.0x7a1297c6", "configs.0x0f614860", "overcharge", "drawTime", "attackSpeed" },
+                     edits.Select(e => e!["field"]!.GetValue<string>()).ToArray());
+        Assert.Equal(0.08, edits[0]!["op"]!.GetValue<double>());
+        Assert.Equal(1.25, edits[4]!["op"]!.GetValue<double>());
+    }
+
     // review of R2d: a raw map key that is a named field's place on the entry (the read marks its cell with "field") and that field
     // are one value: a write through either name reads back through both in the same callback; a key no named field names is its own
     [Fact]

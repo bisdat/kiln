@@ -191,6 +191,49 @@ public sealed class RegistryEntryTests
         Assert.Equal(RegistryContextError.Closed, Assert.Throws<RegistryContextException>(() => retained!.Y).Code);
     }
 
+    // attr-gear R4 (abilities 0.1.4): a release's chance, counts, consume and skill references are typed leaves of its element; a
+    // skill reference is a RegistryId? (null: no condition), and each write is one indexed edit of its own leaf
+    [Fact]
+    public void AbilityReleaseMembersReadAndWriteThroughTheStage()
+    {
+        var context = new RegistryContext(HostAccess.CreateContext(new ModInfo("test", "Test", "1", "."), 77, "."), RegistryEntryPoint.GameStart,
+            RegistryPhase.Alter, null, "entries", (_, _, field) => field == "releases"
+                ? """[{"time":0.4,"chance":1,"count.min":1,"count.max":1,"consume":true,"skill":null,"forbiddenSkill":null},""" +
+                  """{"time":0.433,"chance":0.2,"count.min":1,"count.max":2,"consume":true,"skill":"game:skill_bd804792","forbiddenSkill":null}]"""
+                : "10", (_, _) => ["game:wood"]);
+        using var scope = context.Enter();
+        DataRegistry.For(context).Alter(stage =>
+        {
+            var shot = stage.Abilities["game:attack_player_ranged_bow_shoot"];
+            Assert.Equal(2, shot.Releases.Count);
+            var extra = shot.Releases[1];
+            Assert.Equal(0.2, extra.Chance, 6);
+            Assert.Equal(1, extra.Count.Min);
+            Assert.Equal(2, extra.Count.Max);
+            Assert.True(extra.Consume);
+            Assert.Equal(new RegistryId("game:skill_bd804792"), extra.Skill);
+            Assert.Null(extra.ForbiddenSkill);
+            Assert.Null(shot.Releases[0].Skill);
+            extra.Chance = 1.0;
+            extra.Skill = null;
+            extra.Consume = false;
+            extra.Count.Max = 3;
+            shot.Releases[0].ForbiddenSkill = new RegistryId("game:skill_b66eb956");
+            Assert.Null(extra.Skill);
+            Assert.Equal(3, extra.Count.Max);
+            Assert.Equal(new RegistryId("game:skill_b66eb956"), shot.Releases[0].ForbiddenSkill);
+        });
+        var edits = JsonNode.Parse(context.CaptureIr()!)!["edits"]!.AsArray();
+        Assert.Equal(new[] { "releases[1].chance", "releases[1].skill", "releases[1].consume", "releases[1].count.max", "releases[0].forbiddenSkill" },
+            edits.Select(e => e!["field"]!.GetValue<string>()));
+        Assert.Equal(1.0, edits[0]!["op"]!.GetValue<double>());
+        Assert.Null(edits[1]!["op"]);
+        Assert.False(edits[2]!["op"]!.GetValue<bool>());
+        Assert.Equal(3, edits[3]!["op"]!.GetValue<int>());
+        Assert.Equal("game:skill_b66eb956", edits[4]!["op"]!.GetValue<string>());
+        context.Close();
+    }
+
     // abil-range (abilities 0.1.3, owner: no arbitrary caps): timing.<kind> and length take any duration the game's keen::Time holds,
     // 0 to 9223372036 s as the event lists' times (was 600), and the stage records a long one as its seconds
     [Fact]
@@ -199,7 +242,7 @@ public sealed class RegistryEntryTests
         var scalars = RegistrySchema.Fields.Where(f => f.Field == "abilities.length" || f.Field.StartsWith("abilities.timing.", StringComparison.Ordinal)).ToList();
         Assert.Equal(9, scalars.Count);
         Assert.All(scalars, f => Assert.True(f.Type == RegistryFieldType.Time && f.Min == 0.0 && f.Max == 9223372036.0, $"{f.Field}: {f.Min}..{f.Max}"));
-        Assert.Equal("0.1.3", RegistrySchema.Versions["abilities"]);
+        Assert.Equal("0.1.4", RegistrySchema.Versions["abilities"]);  // attr-gear R4: the release members since
         var context = Frame(RegistryPhase.Alter);
         using var scope = context.Enter();
         DataRegistry.For(context).Alter(stage =>

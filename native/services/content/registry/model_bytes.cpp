@@ -186,6 +186,9 @@ nlohmann::json json_of(const gd::Node& n, int depth, const Node& root, bool type
         for (const gd::ConfigAt& c : gd::configs_at(gd::Node{t, n.addr})) {
             char key[16];
             std::snprintf(key, sizeof key, "0x%08x", static_cast<unsigned>(c.id));
+            // attr-gear: an id held twice (27235125: spell ammo's 0x63d242a0 a float and a time, health potions' 0xbbe4bf53 a whole
+            // and a float) is the first, as kiln.gamedata's path names it and the live back-end writes it (simple before scaled)
+            if (o.contains(key)) continue;
             const gd::TField* vf = c.node.t->field("value");
             nlohmann::json cell = {{"$config", c.brief}};
             if (c.scaled) {

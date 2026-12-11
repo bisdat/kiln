@@ -675,6 +675,9 @@ gjson node_json(const Node& raw, int depth) {
                     const Node c = deref(e);
                     if (!c.t) continue;
                     const std::string nm = config_name(config_id_of(c));
+                    // attr-gear: an id held twice (27235125's spell ammo, health potions) reads as the first, the one a path names
+                    // and Kiln writes (resolve: simple before scaled), never the last
+                    if (o.contains(nm)) continue;
                     const TField* vf = c.t->field("value");
                     gjson v = vf ? node_json(Node{vf->type(), c.addr + vf->offset}, depth - 1) : gjson(nullptr);
                     if (std::string(arr) == "scaled") {
@@ -1162,6 +1165,23 @@ bool parse_leaf(const Field& f, const gjson& j, const uint8_t* original, uint8_t
                     *err = "the GUID of " + b->name + " is not known (no game data references it): give the buff's GUID";
                     return false;
                 }
+            }
+            std::memcpy(out, g, 16);
+            return true;
+        }
+        // A skill node (skilltree_nodes::NodeReference: a release's requiredSkill / forbiddenSkill, attr-gear R4): the game's tree
+        // holds no GUID, only each node's id, and the game takes a reference as the FNV-1a of its 16 bytes (docs/re/abilities.md
+        // section 15), so the GUID must hash to a node of the world's tree (a game node or a Kiln one). The registry writes such
+        // bytes (registry_live.cpp node_ref_bytes); this is how a Kiln client takes them from the content sync, and a pack's GUID.
+        static const uint32_t kSkillNode = fnv1a(std::string("keen::skilltree_nodes::Node"));
+        if (target == kSkillNode && f.ref) {
+            if (!(s.size() == 36 && guid_parse(s, g))) {
+                *err = "\"" + s + "\" is not a GUID: a skill node reference takes 16 bytes whose FNV-1a is a node's id";
+                return false;
+            }
+            if (!greg(KILN_GD_SKILLS).get(fnv1a(g, 16))) {
+                *err = s + " names no skill node of this world's tree (no node has the id " + hex8(fnv1a(g, 16)) + ")";
+                return false;
             }
             std::memcpy(out, g, 16);
             return true;

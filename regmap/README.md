@@ -87,7 +87,7 @@ has it from regmap.h's `kLiveOverlayRows` until the next proof of regmap/common 
 | enum | an enum member; `values` maps Kiln names to the game's | one Kiln name |
 | flags | a bitmask member; `values` as enum | a set of Kiln names |
 | optionalEnum | [the switch (bool), the enum]; `values` with `none` for the switch off | one Kiln name |
-| ref | [the 32-bit id, the reference (GUID)], kept in step; or [the reference] alone; or, read-only with `"numRange": [lo, hi]` (0.2.0-dev.32.1, items.placedMaterial / placedTerrain), [a whole number]: one in [lo, hi] names the entry whose 32-bit id is the number minus lo, 0 and any other none | an entry's Kiln id |
+| ref | [the 32-bit id, the reference (GUID)], kept in step; or [the reference] alone; or, read-only with `"numRange": [lo, hi]` (0.2.0-dev.32.1, items.placedMaterial / placedTerrain), [a whole number]: one in [lo, hi] names the entry whose 32-bit id is the number minus lo, 0 and any other none. A reference to a registry whose entries have no GUID, only a 32-bit id the game takes as the FNV-1a of a reference's 16 bytes (a skill node: abilities' `releases[].skill`, attr-gear R4), names the entry by that hash; the live back-end writes the bytes below when they name the node already, the node's GUID where the id table has one, else Kiln's 16 bytes with that hash (`registry_live.cpp` `node_ref_bytes`) | an entry's Kiln id |
 | refList | [the array of references, the array of ids], kept in step | a list of Kiln ids |
 | formula | the members the formula reads and writes; `formula` names it (formulas.h) | the Kiln number (tooltip power, armour) |
 | impactConfig | the impact configurations; `config` names the configuration (Kiln's `ManaCost` or `StaminaCost`, or `0x<id>`, lower case: a gem's `0x5e34f09b`, simple or scaled alike; or one member of it, `0x<id>.<member>`: skills.amountPerLevel's `0x0a0c87e7.scaleFactor`, a scaled config's growth, whose kind is the member's own storage), or `shown`: the entry's one whole-number or fractional configuration (its tooltip's value; the id differs per entry: perks.value, buffs.magnitude), or `program` (dev.32): [the configurations, the entry's Impact program reference], `programs` mapping each program Kiln has read (its GUID, lower case) to the config id its value is in (buffs.tick.interval; an entry of another program, or without that config, has none). With `--exe`, regmap_check.py reads each listed program from the game's own archive beside the exe (the `.kfc`, the unpatched one when a mod loader patched it) and requires a Time variable bound to the mapped id in its data layout: a game update that rewrote a listed program under the same GUID fails the check (the proof round-trips one program; the reflection diff never sees code), and an exe with no archive beside it cannot vouch for the programs (an error) | the number, a time (a TimeImpactConfig) or, with `values`, an enum's Kiln name (impacts.pushBack) |
@@ -120,7 +120,21 @@ content sync (P65), even though server-side registry indices stay stable.
 | configMap | the impact configurations (one path); a raw map's row only, with `"meaning": "unproven"` and `meaningReason` (below) | every config by its id: `{"0x<id>": {kind, value[, values]}}`, a key's value by its kind on that entry (buffs.configs, dev.32 R2d) |
 | hasComponent | one template component by type name (dev.32, `storage.craftingStock`, `storage.water`); `needs`: the components a template must hold to be given it | true when the template holds it; the boot back-end adds it (zeroed, as a resource patch's `addComponents`) or removes it on its copy, and refuses an entry without every `needs` component |
 | nodeLinks | [the entry's incoming link ids, its outgoing link ids] (dev.32, `skills.links`), read-only | the Kiln ids of the entries that share a link id with it, one in each direction's list |
+| tooltipRow | the item's list of tooltip rows (one path, `uiValues`; attr-gear, `items.attackSpeedShown`); `row` and `format` name the row | the row's number as the value it shows (Duration: ms in the row, seconds in Kiln); an item without the row reads null and an absolute value adds it (its number in a Kiln cell, the list's layer shows it) |
+| actionSpeed | none: a Kiln-valued row (attr-gear, `items.attackSpeed`), as toolWear: kiln.combat's per-item action speed holds the value (kiln.internal.actionspeed `set_registry_item_rate`), one Kiln-memory cell (a double) per item is the store's slot; backend live, the items registry only | the item's speed factor (the base: the game's 1). kilnctl reads it back as kiln.combat's registry factor in effect (1: none) |
 | toolWear | none: a Kiln-valued row (dev.32 round 3, G11b, `items.toolWear`) names no game member; kiln.items' per-use debit holds the value (kiln.internal.toolwear), the live back-end gives it one Kiln-memory cell per item as the store's slot; backend live, the items registry only | what one durability debit costs the tool (the base: the game's own 1). kilnctl reads it back through kiln.toolwear status (one raw value, the cost in effect; -1 is the game's 1) and has no reflection to diff for it |
+
+**Item tooltip rows and one value under two names (attr-gear, items 0.1.10).** An item field's row may name the tooltip row its
+value shows: `"row": "0x<the row's locaId>"`, `"format"` (`Normal`, `Percentage`, `Duration`, `DurationMilliseconds`, `Float`: the
+row's number format), `"signed"` (the added row's isSigned, true when not given) and `"rowBase"` (the row shows the share above
+this base in percent, `round((v / base - 1) x 100)`: a bow's Arrow Speed over 75 m/s). The live back-end writes the row where the
+item has one and adds it after the item's own rows where it has none (an impactConfig row, a float member's row, a tooltipRow
+row); a config the item lacks is added by an absolute value, with that row (a raw map key's row comes from the equipment rows,
+`native/services/content/registry/gear_rows.g.h`). `"sameAs": "<field>"` makes a row one value with another row of the same
+registry that maps the same place (same paths, conv and config) and has no sameAs of its own (`chargeTime` with `drawTime`,
+`arrowSpeed` with `launch.speed`): the model gives it to composition (`BaseModel::same_as`), which composes an edit of it in the
+other field's chain (the later edit wins, Conflicts names the name each edit used: `rawMap`), and a read of it reads the other.
+regmap_check.py and regmap.cpp check every one of these keys; `sameAs` is in the stage's mapping digest.
 
 **Hooks registries** (`"kind": "hooks"`, since dev.32: `limits`). Some limits are not data but numbers in the game's code (the
 16 of the altar check, the 50 m of the gifting check). A hooks registry has one entry and no resource; each row's single path
@@ -523,3 +537,9 @@ The records of all three server builds and four client builds were bound to this
 added, as for the balance rows: f0d824be's from that lab (its `kilnctl regproof` ran on the mapping with that row still in, 466 rows ok
 of 482 and not marked verified: `--first-build` refuses a side that already has proven builds), the others by the byte-identical
 layout of the three components (`kfc types --show`). The next `kilnctl regproof` of a build replaces them.
+Items 0.1.10 (dev.32 attr-gear: `configs` and the weapon fields, abilities' `releases[]` members) are proven on server 27235125
+(`41bef056`) by a lab of its own (2026-12-11): kilnctl regproof of the lab's evidence against server 27094742 (its exe and its id
+table and values export; `--first-build` is refused there), 479 of 496 rows ok, `drops.entries` and its leaves carried as the
+12-09 record had them (the live whole-list probe of a drop table is refused by the drop-table policy; the layout and blobs are
+27094742's). Client 27234833 (`598f0973`) is mirrored from it with the client offline proof (529 of 550). Every older record was
+bound to this `regmap/common` by hand with the 15 rows `unproven` ("no lab round trip of it on this build yet").

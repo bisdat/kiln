@@ -57,10 +57,14 @@ def row_live(registry, field, row):
     return registered
 CONVS = ("int", "float", "bool", "time", "enum", "flags", "ref", "refList", "formula", "impactConfig", "list", "stackCount",
          "inventoryWalk", "unlock", "optionalEnum", "component", "eventTime", "position", "flag", "configMap", "hasComponent", "nodeLinks",
-         "toolWear", "knowledgeKind", "knowledgeRewards")
+         "toolWear", "knowledgeKind", "knowledgeRewards", "tooltipRow", "actionSpeed")
 # Kiln-valued rows (dev.32 round 3, G11b): no game member holds the value, a Kiln service does (items.toolWear: kiln.items' per-use
 # debit, kiln.internal.toolwear); the conv names the one registry and the schema type it serves; the row has no paths, backend live
-KILN_VALUED = {"toolWear": ("items", "int")}
+KILN_VALUED = {"toolWear": ("items", "int"), "actionSpeed": ("items", "float")}  # attr-gear: items.attackSpeed (kiln.internal.actionspeed)
+# attr-gear: an item field's tooltip row ("row": the row's loca id, "format": its number format, "signed", "rowBase"; regmap.cpp
+# load_common checks the same): on an item config field, a plain member's row (arrowSpeed) or a tooltipRow field (the row alone)
+ROW_FORMATS = ("Normal", "Percentage", "Duration", "DurationMilliseconds", "Float")
+ROW_CONVS = ("impactConfig", "float", "tooltipRow")
 TEMPLATE = "keen::ecs::TemplateResource"  # a template's paths start at one of its components, by type name (Level.dataStorage[0])
 # One member of a path: a name, then optionally selectors: [<index>] (an array's element) or [<Type>#<k>] (the k-th element of
 # that type in a list of variants; Type qualified, or its last name part when one variant of the list's base has it). The
@@ -703,6 +707,16 @@ def check_conv(db, q, conv, types, row, spec):
                     errs.append(f"{q}: {k} is not a value of the schema's field")
         elif "values" in row:
             errs.append(f"{q}: values are for an impactConfig row of an enum field")
+    elif conv == "tooltipRow":
+        # attr-gear (items.attackSpeedShown): the item's list of tooltip rows; the row by its loca id ("row")
+        if want(0, lambda r: r["kind"] in ARRAYS, "the list of tooltip rows"):
+            el = db.resolve(db.element(types[0]))
+            if el is None or el.get("name") != "keen::ImpactUiValue":
+                errs.append(f"{q}: the list's elements are {kind_name(el)}, a tooltipRow row needs keen::ImpactUiValue")
+            elif any(db.member_type(el["name"], m) is None for m in ("locaId", "valueFormat", "value")):
+                errs.append(f"{q}: keen::ImpactUiValue lacks locaId, valueFormat or value on this build")
+        if spec.get("type") != "float":
+            errs.append(f"{q}: a tooltipRow row is a number (the schema says {spec.get('type')})")
     elif conv == "configMap":
         # dev.32 R2d (buffs.configs): every config of the entry by its id, the configurations themselves
         if len(rs) != 1:
@@ -959,6 +973,22 @@ def check_rows(db, name, specs, rows, res, entry_root, root_known):
                     errs.append(f"{q}: a numRange ref row has one path, the number")
                 elif backend != "none":
                     errs.append(f"{q}: a numRange ref row is read-only (backend none)")
+            # attr-gear: an item field's tooltip row, and a field one value with another (sameAs)
+            if any(k in row for k in ("row", "format", "signed", "rowBase")):
+                if name != "items" or conv not in ROW_CONVS:
+                    errs.append(f"{q}: row, format, signed and rowBase name an item field's tooltip row ({', '.join(ROW_CONVS)} rows)")
+                elif not (isinstance(row.get("row"), str) and CONFIG_ID.match(row["row"])) or row.get("format") not in ROW_FORMATS:
+                    errs.append(f"{q}: row is the row's loca id (0x and 8 lower-case hex digits) and format its number format ({', '.join(ROW_FORMATS)})")
+                if "signed" in row and not isinstance(row["signed"], bool):
+                    errs.append(f"{q}: signed is true or false")
+                if "rowBase" in row and not (isinstance(row["rowBase"], (int, float)) and not isinstance(row["rowBase"], bool) and row["rowBase"] > 0):
+                    errs.append(f"{q}: rowBase is a number above 0")
+            if conv == "tooltipRow" and ("row" not in row or len(row.get("paths", [])) != 1):
+                errs.append(f"{q}: a tooltipRow row names the item's list of rows (one path) and its row (row, format)")
+            if "sameAs" in row:
+                other = rows.get(row["sameAs"]) if isinstance(row["sameAs"], str) else None
+                if other is None or "sameAs" in other or other.get("paths") != row.get("paths") or other.get("conv") != conv or other.get("config") != row.get("config"):
+                    errs.append(f"{q}: sameAs names a row of the same registry with the same paths, conv and config, which has no sameAs of its own")
             # 0.2.0-dev.32.3 (cstock-live step 2): "live" names a Kiln overlay of a boot hasComponent row (regmap.cpp load_common)
             if "live" in row and row_live(name, path, row) not in LIVE_OVERLAYS:
                 errs.append(f"{q}: live names a Kiln overlay (baseStock) of its registered boot hasComponent row (storage.craftingStock)")

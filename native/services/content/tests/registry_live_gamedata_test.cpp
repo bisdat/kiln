@@ -54,6 +54,15 @@ const uint8_t G5[16] = {5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5}, G6[16] 
 constexpr size_t SPAWN0 = CAST_AT + 0x00, PAY0 = CAST_AT + 0x20, SPAWN1 = CAST_AT + 0x40, SPAWN2 = CAST_AT + 0x60, TURN_SPAWN = TURN_AT;
 // dev.32 J1b: the cast's first sound, visual effect, camera shake and noise (SpellTweaks' sequences edits)
 constexpr size_t SFX0 = CAST_AT + 0x80, VFX0 = CAST_AT + 0xa0, SHAKE0 = CAST_AT + 0xc0, NOISE0 = CAST_AT + 0xe0;
+// attr-gear R4: each release's chance (float), counts (two bytes), consume (bool) and skill references (16 bytes each), release i at
+// RELEASE_AT + i * 0x40: chance +0, min +4, max +5, consume +6, skill +0x10, forbiddenSkill +0x20. Release 1 needs the skill node
+// SKILL_NODE (registry_live_test.cpp's made-up tree) through 16 bytes of the game's own (any 16 bytes whose FNV-1a is the node's id).
+constexpr size_t RELEASE_AT = CAST_AT + 0x400;
+constexpr size_t rel_at(size_t i, size_t member) { return RELEASE_AT + i * 0x40 + member; }
+constexpr size_t R_CHANCE = 0, R_MIN = 4, R_MAX = 5, R_CONSUME = 6, R_SKILL = 0x10, R_FORBIDDEN = 0x20;
+const uint8_t GAME_SKILL_REF[16] = {0x67, 0x61, 0x6d, 0x65, 0x2e, 0x6d, 0x75, 0x6c, 0x74, 0x69, 0x2e, 0x00, 0xee, 0xfb, 0xc8, 0x00};  // FNV-1a 0x4475e8dd
+// a node whose GUID the id table holds (as a node a mod adds): G7's sixteen 7s
+const uint8_t G7[16] = {7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7};
 int& g_written = g_gd_written;  // gd_section_written calls (registry_live_test.cpp's fake)
 bool g_hooks = true;            // kiln.gamedata has the buff and the abilities in this world
 bool g_no_replace_at_end = false;  // a game build whose buffs have no ReplaceAtEnd
@@ -101,6 +110,15 @@ void gd_world() {
     mem<int64_t>(PAY1, 700'000'000ll), mem<uint8_t>(COST_MASK0, 0x85), mem<uint8_t>(COST_MASK1, 0x42), mem<int32_t>(COST_MANA, 100);
     mem<int64_t>(BUFF_EVENT0, 400'000'000ll), mem<int64_t>(BUFF_EVENT1, 600'000'000ll), mem<int64_t>(BUFF_EVENT_DURATION, 5'000'000'000ll);
     mem<int32_t>(BURN_EXTRA, 7), mem<uint8_t>(BURN_PUSH, 1), mem<int64_t>(BURN_SHOCK_WAIT, 200'000'000ll);
+    // attr-gear R4: release 0 always, one, takes its ammunition; release 1 half the time, one or two, free, needs SKILL_NODE;
+    // release 2 a quarter of the time, none or one, takes its ammunition
+    const float chances[3] = {1.0f, 0.5f, 0.25f};
+    const uint8_t mins[3] = {1, 1, 0}, maxs[3] = {1, 2, 1}, consumes[3] = {1, 0, 1};
+    for (size_t i = 0; i < 3; ++i) {
+        mem<float>(rel_at(i, R_CHANCE), chances[i]), mem<uint8_t>(rel_at(i, R_MIN), mins[i]), mem<uint8_t>(rel_at(i, R_MAX), maxs[i]);
+        mem<uint8_t>(rel_at(i, R_CONSUME), consumes[i]);
+        for (int k = 0; k < 16; ++k) mem<uint8_t>(rel_at(i, R_SKILL) + k, i == 1 ? GAME_SKILL_REF[k] : 0), mem<uint8_t>(rel_at(i, R_FORBIDDEN) + k, 0);
+    }
 }
 
 // kiln.gamedata's buffs and sequences sections in this world, as gamedata_packs.cpp gives them to the one writer (the
@@ -158,6 +176,23 @@ void gd_sections() {
     S.lists[{CAST, releases + "#*]"}] = 3;
     for (size_t i = 0; i < 3; ++i)
         S.slots[{CAST, releases + "#" + std::to_string(i) + "].time"}] = slot(A(i == 0 ? SPAWN0 : i == 1 ? SPAWN1 : SPAWN2), time_field(), GD_SEQUENCES, CAST, 20 + i);
+    // attr-gear R4: the release members as kiln.gamedata's leaves give them (gamedata_walk.cpp leaf_of): a float32, two uint8, a
+    // bool, two 16-byte references (keen::skilltree_nodes::NodeReference)
+    Field chance_f, count_f, consume_f, node_f;
+    chance_f.bytes = 4, chance_f.vt = KILN_CV_FLOAT, chance_f.writable = true, chance_f.type_name = "keen::float32";
+    count_f.bytes = 1, count_f.vt = KILN_CV_INT, count_f.writable = true, count_f.type_name = "keen::uint8";
+    consume_f.bytes = 1, consume_f.vt = KILN_CV_BOOL, consume_f.writable = true, consume_f.type_name = "keen::bool";
+    node_f.bytes = 16, node_f.vt = KILN_CV_GUID, node_f.ref = true, node_f.writable = true, node_f.type_name = "keen::skilltree_nodes::NodeReference";
+    for (size_t i = 0; i < 3; ++i) {
+        const std::string prefix = releases + "#" + std::to_string(i) + "].";
+        const int32_t field = 100 + static_cast<int32_t>(i) * 8;
+        S.slots[{CAST, prefix + "chance"}] = slot(A(rel_at(i, R_CHANCE)), chance_f, GD_SEQUENCES, CAST, field);
+        S.slots[{CAST, prefix + "minSpawnCount"}] = slot(A(rel_at(i, R_MIN)), count_f, GD_SEQUENCES, CAST, field + 1);
+        S.slots[{CAST, prefix + "maxSpawnCount"}] = slot(A(rel_at(i, R_MAX)), count_f, GD_SEQUENCES, CAST, field + 2);
+        S.slots[{CAST, prefix + "consume"}] = slot(A(rel_at(i, R_CONSUME)), consume_f, GD_SEQUENCES, CAST, field + 3);
+        S.slots[{CAST, prefix + "requiredSkill"}] = slot(A(rel_at(i, R_SKILL)), node_f, GD_SEQUENCES, CAST, field + 4);
+        S.slots[{CAST, prefix + "forbiddenSkill"}] = slot(A(rel_at(i, R_FORBIDDEN)), node_f, GD_SEQUENCES, CAST, field + 5);
+    }
     const std::string impulses = "subSequences[0].events[keen::actor::ImpulseEvent";
     S.lists[{CAST, impulses + "#*]"}] = 2;
     Field push_value;
@@ -197,12 +232,25 @@ void gd_sections() {
         else S.absent.insert({CAST, prefix + "impactValues.0xbee6d4a9"});
     }
     S.events[{CAST, "keen::actor::ApplyBuffEvent"}] = {slot(A(BUFF_EVENT0), time_field(), GD_SEQUENCES, CAST, 55)};
+    // attr-gear R4: the world's skill tree as kiln.gamedata lists it (by 32-bit id; no values bound here): the made-up tree's two
+    // nodes and one whose GUID is G7
+    GdSectionFake& K = g_gd_sections[KILN_GD_SKILLS];
+    K = GdSectionFake{};
+    for (const uint32_t id : {SKILL_NODE, ROOT_NODE, kc::fnv1a(G7, 16)}) {
+        Entry node;
+        node.id = id, node.name = "skill_" + std::to_string(id);
+        K.entries["node:" + std::to_string(id)] = node;
+    }
 }
 
 void install_hooks(RegistryLive& in) {
     g_no_replace_at_end = false;
     in.ids["abilities|game:fire_cast"] = guid_text(G5), in.ids["abilities|game:turn"] = guid_text(G6);
     in.nums["buffs|game:buff_cdbe9c80"] = BUFF, in.nums["buffs|game:buff_748645cd"] = BURN;
+    // attr-gear R4: the skills registry's ids (a node by its 32-bit id; the G7 node with its GUID, as the id table has a mod's node)
+    in.nums["skills|game:skill_4475e8dd"] = SKILL_NODE, in.nums["skills|game:skill_8efcc472"] = ROOT_NODE;
+    in.nums["skills|game:skill_g7"] = kc::fnv1a(G7, 16), in.ids["skills|game:skill_g7"] = guid_text(G7);
+    in.nums["skills|game:skill_gone"] = 0x0badf00du;  // a node of the id table the world's tree does not have
     for (const char* f : {"buffs.duration", "buffs.stacking", "buffs.kind", "abilities.timing.release", "abilities.timing.cost", "abilities.timing.hit",
                           "abilities.timing.sound", "abilities.timing.effect", "abilities.timing.shake", "abilities.timing.noise",
                           "buffs.magnitude", "buffs.tick.interval", "abilities.length", "abilities.releases", "abilities.impulses", "abilities.costs", "abilities.buffs", "abilities.timing.buff", "buffs.configs"})
@@ -248,10 +296,16 @@ registry::BaseModel gd_base() {
     cast.fields["timing.effect"] = registry::Value::number(0.63);
     cast.fields["length"] = registry::Value::number(2.083);
     using registry::Value;
-    auto time = [](double t) {
-        Value el; el.kind = Value::Struct, el.keys = {"time"}, el.list = {Value::number(t)}; return el;
+    // attr-gear R4: each release's members as the model gives them (keys in order)
+    auto release = [](double t, double chance, int64_t min, int64_t max, bool consume, const char* skill) {
+        Value el;
+        el.kind = Value::Struct, el.keys = {"chance", "consume", "count.max", "count.min", "forbiddenSkill", "skill", "time"};
+        el.list = {Value::number(chance), Value::boolean(consume), Value::integer(max), Value::integer(min), Value{},
+                   skill ? Value::text(skill) : Value{}, Value::number(t)};
+        return el;
     };
-    cast.fields["releases"] = Value::of_list({time(0.65), time(0.65), time(0.9)});
+    cast.fields["releases"] = Value::of_list({release(0.65, 1, 1, 1, true, nullptr), release(0.65, 0.5, 1, 2, false, "game:skill_4475e8dd"),
+                                              release(0.9, 0.25, 0, 1, true, nullptr)});
     std::vector<Value> impulses;
     for (size_t i = 0; i < 2; ++i) {
         Value el;
@@ -1506,6 +1560,140 @@ void ability_list_length_changes_refused() {
     }
 }
 
+// ---- attr-gear R4: a release's chance, counts, consume and skill references (abilities 0.1.4) ----
+std::array<uint8_t, 16> ref_at(size_t addr) {
+    std::array<uint8_t, 16> b{};
+    for (size_t k = 0; k < 16; ++k) b[k] = at<uint8_t>(addr + k);
+    return b;
+}
+bool ref_is(size_t addr, const uint8_t want[16]) {
+    const auto b = ref_at(addr);
+    return std::memcmp(b.data(), want, 16) == 0;
+}
+const uint8_t ZERO16[16] = {};
+std::string rel_read(size_t i, const char* leaf) { return read("abilities", "game:fire_cast", "releases[" + std::to_string(i) + "]." + leaf); }
+void release_members_read() {
+    gd_fresh();
+    check(rel_read(0, "chance") == "1.0" && rel_read(1, "chance") == "0.5" && rel_read(2, "chance") == "0.25", "chance reads the event's: " + rel_read(0, "chance"));
+    check(rel_read(1, "count.min") == "1" && rel_read(1, "count.max") == "2" && rel_read(2, "count.min") == "0", "the counts read the event's bytes: " + rel_read(1, "count.max"));
+    check(rel_read(0, "consume") == "true" && rel_read(1, "consume") == "false", "consume reads the event's bool");
+    check(rel_read(1, "skill") == "\"game:skill_4475e8dd\"", "a skill reference reads as the node's Kiln id, by the FNV-1a of its 16 bytes: " + rel_read(1, "skill"));
+    check(rel_read(0, "skill") == "null" && rel_read(1, "forbiddenSkill") == "null", "the zero reference reads null");
+    const std::string whole = read("abilities", "game:fire_cast", "releases");
+    check(whole.find("\"skill\":\"game:skill_4475e8dd\"") != std::string::npos && whole.find("\"count.max\":2") != std::string::npos,
+          "the whole list reads every member: " + whole);
+}
+void release_members_write_read_revert() {
+    gd_fresh();
+    RegistryLiveReply reply;
+    const auto h = begin_change(71, "a", "[{" + cast + R"("field":"releases[1].chance","op":1},{)" + cast + R"("field":"releases[1].count.max","op":{"add":1}},{)" +
+                                             cast + R"("field":"releases[0].consume","op":false},{)" + cast + R"("field":"releases[1].skill","op":{"set":null}},{)" + cast +
+                                             R"("field":"releases[2].forbiddenSkill","op":"game:skill_8efcc472"},{)" + cast +
+                                             R"("field":"releases[2].skill","op":"game:skill_g7"}])");
+    registry_live_commit(71, h, &reply);
+    check(reply.outcome == RegistryLiveOutcome::Applied, "the release members write: " + reply.reason);
+    check(at<float>(rel_at(1, R_CHANCE)) == 1.0f && at<uint8_t>(rel_at(1, R_MAX)) == 3 && at<uint8_t>(rel_at(0, R_CONSUME)) == 0,
+          "chance, a relative count and consume land in the event's own bytes");
+    check(ref_is(rel_at(1, R_SKILL), ZERO16), "null writes the zero reference (no condition)");
+    const auto forbidden = ref_at(rel_at(2, R_FORBIDDEN));
+    check(kc::fnv1a(forbidden.data(), 16) == ROOT_NODE && std::memcmp(forbidden.data(), "kiln.skill.", 11) == 0,
+          "a game node (no GUID in the tree) gets Kiln's 16 bytes, whose FNV-1a is its id");
+    check(ref_is(rel_at(2, R_SKILL), G7), "a node with a GUID of its own in the id table gets that GUID");
+    check(rel_read(1, "chance") == "1.0" && rel_read(1, "count.max") == "3" && rel_read(0, "consume") == "false" && rel_read(1, "skill") == "null" &&
+              rel_read(2, "forbiddenSkill") == "\"game:skill_8efcc472\"" && rel_read(2, "skill") == "\"game:skill_g7\"",
+          "each reads back by its Kiln value: " + read("abilities", "game:fire_cast", "releases"));
+    check(at<uint8_t>(rel_at(1, R_MIN)) == 1 && at<float>(rel_at(0, R_CHANCE)) == 1.0f && at<uint8_t>(rel_at(2, R_CONSUME)) == 1 &&
+              ref_is(rel_at(0, R_SKILL), ZERO16) && at<int64_t>(SPAWN1) == 650'000'000ll,
+          "the leaves no edit names keep the game's values");
+    registry_live_revert(71, h, &reply);
+    check(reply.outcome == RegistryLiveOutcome::Reverted && at<float>(rel_at(1, R_CHANCE)) == 0.5f && at<uint8_t>(rel_at(1, R_MAX)) == 2 &&
+              at<uint8_t>(rel_at(0, R_CONSUME)) == 1 && ref_is(rel_at(1, R_SKILL), GAME_SKILL_REF) && ref_is(rel_at(2, R_FORBIDDEN), ZERO16) &&
+              ref_is(rel_at(2, R_SKILL), ZERO16),
+          "everything reverts to the game's bytes, the game's own reference included");
+}
+// Setting the node a release already names keeps the game's 16 bytes (compare-before-write: nothing to change).
+void release_skill_same_node_keeps_the_games_bytes() {
+    gd_fresh();
+    RegistryLiveReply reply;
+    const auto h = begin_change(71, "a", ability_edit("releases[*].skill", R"("game:skill_4475e8dd")"));
+    registry_live_commit(71, h, &reply);
+    check(reply.outcome == RegistryLiveOutcome::Applied && ref_is(rel_at(1, R_SKILL), GAME_SKILL_REF), "the node it names already: the game's bytes stay: " + reply.reason);
+    const auto made = ref_at(rel_at(0, R_SKILL));
+    check(kc::fnv1a(made.data(), 16) == SKILL_NODE && ref_at(rel_at(2, R_SKILL)) == made, "the others get the node's reference, the same bytes each");
+    registry_live_revert(71, h, &reply);
+    check(ref_is(rel_at(0, R_SKILL), ZERO16) && ref_is(rel_at(1, R_SKILL), GAME_SKILL_REF), "reverts");
+}
+// Refusals in Kiln words, for that entry, nothing written: a node the world's tree does not have (one of the id table, one of
+// none), a count past its byte (the schema's range), a fraction for a count, a chance above 1.
+void release_member_refusals() {
+    const std::pair<std::string, std::string> edits[] = {
+        {ability_edit("releases[0].skill", R"("game:skill_gone")"), "is no node of this world's skill tree"},
+        {ability_edit("releases[0].forbiddenSkill", R"("game:skill_00000001")"), "is no node of this world's skill tree"},
+        {ability_edit("releases[0].count.max", "256"), ""},
+        {ability_edit("releases[0].count.min", "1.5"), "not_exact"},
+        {ability_edit("releases[0].chance", "1.5"), ""},
+    };
+    for (const auto& [edit, needle] : edits) {
+        gd_fresh();
+        RegistryLiveReply reply;
+        const auto h = begin_change(71, "a", edit);
+        registry_live_commit(71, h, &reply);
+        check(reply.outcome == RegistryLiveOutcome::Refused && (needle.empty() || reply.reason.find(needle) != std::string::npos),
+              edit + " is refused: " + reply.reason);
+        check(reply.reason.find("requiredSkill") == std::string::npos && reply.reason.find("SpawnCount") == std::string::npos, "never the game's member names");
+        check(ref_is(rel_at(0, R_SKILL), ZERO16) && ref_is(rel_at(0, R_FORBIDDEN), ZERO16) && at<uint8_t>(rel_at(0, R_MAX)) == 1 &&
+                  at<uint8_t>(rel_at(0, R_MIN)) == 1 && at<float>(rel_at(0, R_CHANCE)) == 1.0f,
+              "nothing of a refused edit is written");
+    }
+}
+// A whole element or list names only the leaves it holds: the 0.1.3 form of a release ({"time": ...}) keeps its chance, counts,
+// consume and skills; a whole element that gives them sets them.
+void release_whole_element_keeps_the_members_it_leaves_out() {
+    gd_fresh();
+    RegistryLiveReply reply;
+    auto h = begin_change(71, "a", ability_edit("releases[1]", R"({"set":{"time":0.7}})"));
+    registry_live_commit(71, h, &reply);
+    check(reply.outcome == RegistryLiveOutcome::Applied && at<int64_t>(SPAWN1) == 700'000'000ll && at<float>(rel_at(1, R_CHANCE)) == 0.5f &&
+              at<uint8_t>(rel_at(1, R_MAX)) == 2 && ref_is(rel_at(1, R_SKILL), GAME_SKILL_REF),
+          "a time-only element moves the release and keeps the rest: " + reply.reason);
+    registry_live_revert(71, h, &reply);
+    gd_fresh();
+    h = begin_change(71, "a", ability_edit("releases[1]", R"({"set":{"time":0.65,"chance":1,"count":{"min":2,"max":2},"consume":true,"skill":null,"forbiddenSkill":null}})"));
+    registry_live_commit(71, h, &reply);
+    check(reply.outcome == RegistryLiveOutcome::Applied && at<float>(rel_at(1, R_CHANCE)) == 1.0f && at<uint8_t>(rel_at(1, R_MIN)) == 2 &&
+              at<uint8_t>(rel_at(1, R_MAX)) == 2 && at<uint8_t>(rel_at(1, R_CONSUME)) == 1 && ref_is(rel_at(1, R_SKILL), ZERO16),
+          "a whole element sets every member it gives: " + reply.reason);
+    registry_live_revert(71, h, &reply);
+    check(ref_is(rel_at(1, R_SKILL), GAME_SKILL_REF) && at<uint8_t>(rel_at(1, R_MIN)) == 1, "and reverts");
+}
+// Kiln's 16 bytes for a node: their FNV-1a is the node's id, the same bytes every time, none for the id 0 (zero is none).
+void release_node_reference_bytes() {
+    for (const uint32_t node : {SKILL_NODE, ROOT_NODE, 0xbd804792u, 0xb66eb956u, 1u, 0xffffffffu}) {
+        uint8_t a[16] = {}, b[16] = {};
+        check(node_ref_bytes(node, a) && node_ref_bytes(node, b) && kc::fnv1a(a, 16) == node && std::memcmp(a, b, 16) == 0 && !zero_bytes(a, 16),
+              "a node's reference hashes to its id and is the same each time");
+    }
+    uint8_t z[16] = {};
+    check(!node_ref_bytes(0, z), "the id 0 has no reference");
+    // the prototype's (tools: a Python twin of the solver) bytes for the made-up node: the order of the search is fixed
+    const uint8_t want[16] = {0x6b, 0x69, 0x6c, 0x6e, 0x2e, 0x73, 0x6b, 0x69, 0x6c, 0x6c, 0x2e, 0x00, 0x24, 0x02, 0xad, 0x38};
+    uint8_t got[16] = {};
+    check(node_ref_bytes(SKILL_NODE, got) && std::memcmp(got, want, 16) == 0, "the search order is fixed: the same bytes on every build of Kiln");
+}
+// A build whose release member is not the kind the row says refuses the list as a broken mapping, in Kiln words.
+void release_member_mapping_refusal() {
+    gd_fresh();
+    auto& f = g_gd_sections[KILN_GD_SEQUENCES].slots[{CAST, "subSequences[0].events[keen::actor::SpawnEntityEvent#0].requiredSkill"}].f;
+    f.bytes = 4, f.vt = KILN_CV_FLOAT, f.ref = false;
+    RegistryLiveReply reply;
+    const auto h = begin_change(71, "a", ability_edit("releases[0].chance", "0.5"));
+    registry_live_commit(71, h, &reply);
+    check(reply.outcome == RegistryLiveOutcome::Refused && reply.reason.find("not a reference on this game build") != std::string::npos &&
+              reply.reason.find("requiredSkill") == std::string::npos,
+          "a member that is no reference on this build refuses the list in Kiln words: " + reply.reason);
+    check(at<float>(rel_at(0, R_CHANCE)) == 1.0f, "nothing is written");
+}
+
 // reg-abilities 2b: flags use the element row's names (fuel is FuelAmount, not Fuel); unknown bits stay as the game has them.
 void ability_event_flags_write_read_revert() {
     for (size_t i = 0; i < 2; ++i) {
@@ -1802,6 +1990,13 @@ int main() {
         {"ability_list_leaf_relative_add", ability_list_leaf_relative_add},
         {"ability_list_leaf_foreign_live_write", ability_list_leaf_foreign_live_write},
         {"ability_list_length_changes_refused", ability_list_length_changes_refused},
+        {"release_members_read", release_members_read},
+        {"release_members_write_read_revert", release_members_write_read_revert},
+        {"release_skill_same_node_keeps_the_games_bytes", release_skill_same_node_keeps_the_games_bytes},
+        {"release_member_refusals", release_member_refusals},
+        {"release_whole_element_keeps_the_members_it_leaves_out", release_whole_element_keeps_the_members_it_leaves_out},
+        {"release_node_reference_bytes", release_node_reference_bytes},
+        {"release_member_mapping_refusal", release_member_mapping_refusal},
         {"buff_duration_read_write_revert", buff_duration_read_write_revert},
         {"buff_stacking_enum", buff_stacking_enum},
         {"buff_pack_below_and_foreign_writer", buff_pack_below_and_foreign_writer},

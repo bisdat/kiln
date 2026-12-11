@@ -41,7 +41,7 @@ edits every existing hit's duration. Events have no registry ids of their own.
 
 | List | Fields of each event |
 |---|---|
-| `releases` | `time`: when it spawns its projectile, thrown item or summon |
+| `releases` | `time`: when it spawns its projectile, thrown item or summon; `chance`, `count.min`, `count.max`, `consume`, `skill`, `forbiddenSkill` (abilities 0.1.4, below) |
 | `hits` | `time`; `duration`: the spawned hit or area's lifetime (0 uses the impact's own `impacts.lifetime`) |
 | `costs` | `time`; `ignore`: a set of cost kinds to skip; `stamina`, `mana`, `fuel`, `fuelCharges`, `specialAbility`: its own costs |
 | `buffs` | `time`; `duration`: this application's own buff duration (0 uses the buff's or item's duration) |
@@ -62,6 +62,44 @@ An event's own cost is **instead of**, not added to, the item's cost of that kin
 already carrying an own cost or buff duration has that value: another reads null in the registry's generic view and refuses a
 write to it. A write cannot create a missing config. For example, the glider's updraft skill carries its own mana cost of 100;
 most cost events carry none and use the item instead.
+
+### A release's chance, count, ammunition and skills
+
+Since abilities 0.1.4 each release also has what decides whether and how much it spawns, read by the game at each release:
+
+| Field | What it does |
+|---|---|
+| `chance` | 0 to 1: the chance it spawns at all, rolled once each time (`0.2`: one time in five; `1` always) |
+| `count.min`, `count.max` | whole numbers, 0 to 255: how many it spawns when it spawns, picked anew each time from min to max; a max at or below min always gives min, `0` none |
+| `consume` | `true`: each thing spawned uses up one of the item the ability spends (the arrow a bow shot fires, the item thrown); `false`: free |
+| `skill` | a skills registry id: the character must have that node unlocked, or the release spawns nothing; `null`: no such condition. A character without a skill tree (a creature) never passes one |
+| `forbiddenSkill` | a skills registry id: a character with that node unlocked never gets the release; `null`: none |
+
+The skill conditions are checked first, then the chance, then the count. A skill id the world's skill tree does not have is refused
+for that ability, and `null` clears a condition (`"op": {"set": null}`). A whole element of the list names only the members it holds: an older
+`{"time": 0.8}` element keeps the release's chance, count, `consume` and skills.
+
+**The bow's Multi Shot** is no attribute of the bow: it is releases of the arrow's shot, `game:attack_player_ranged_bow_shoot` (every
+arrow's shot, so an edit reaches every bow and every player). At each moment the shot has one release per arrow kind, and the arrow
+in use picks its own: regular arrows `releases[0]` (the shot itself), `[3]` and `[6]` (the two extra arrows, 0.2 each, needing Multi
+Shot), `[9]` (0.25, needing Multi Shot Spread, free); special arrows `[1]`, `[4]`, `[7]`, `[10]` (the extra ones need Multi Shot
+Trigger); eternal arrows `[2]`, `[5]`, `[8]`, `[11]` (none of them uses an arrow up). The first extra regular arrow on every shot,
+for every player, without the skill and without using an arrow:
+
+```json
+{
+  "format": 1,
+  "registry": {
+    "alter": [
+      { "registry": "abilities", "select": { "id": "game:attack_player_ranged_bow_shoot" }, "field": "releases[3].chance", "op": 1 },
+      { "registry": "abilities", "select": { "id": "game:attack_player_ranged_bow_shoot" }, "field": "releases[3].skill", "op": { "set": null } },
+      { "registry": "abilities", "select": { "id": "game:attack_player_ranged_bow_shoot" }, "field": "releases[3].consume", "op": false }
+    ]
+  }
+}
+```
+
+Raising `releases[0].count.max` instead makes the shot itself fire more arrows at once, each using an arrow up while `consume` is on.
 
 ### Mixing an event time with a first moment
 
@@ -99,18 +137,28 @@ Kiln.Registry.Registries.For(context).Alter(stage =>
     }
     if (updraft.Costs.Count > 0)
         updraft.Costs[0].Ignore = Kiln.Registry.RegistryAbilityCostKinds.Mana;
+
+    var shot = stage.Abilities["game:attack_player_ranged_bow_shoot"];  // the arrow's shot: every bow, every player
+    if (shot.Releases.Count > 3)
+    {
+        shot.Releases[3].Chance = 1.0;     // the first extra regular arrow always flies...
+        shot.Releases[3].Skill = null;     // ...with or without Multi Shot...
+        shot.Releases[3].Consume = false;  // ...and uses no arrow up
+    }
 });
 ```
 
 `stage.Abilities` is a `RegistryEntries<AbilityEntry>`. `Timing` has `Release`, `Hit`, `Cost`, `Buff`, `Sound`, `Effect`, `Shake`,
 `Noise`; `Length` and all event times and durations are `TimeSpan`s. The event lists are typed `RegistryEntryList<T>`s:
 `Impulses[i].Upright.Y` is a `double`, `Costs[i].Ignore` is `RegistryAbilityCostKinds`, and the own cost amounts are `int`s.
+A release's `Chance` is a `double`, `Count.Min` and `Count.Max` are `int`s, `Consume` a `bool`, and `Skill` and `ForbiddenSkill`
+are `RegistryId?` (skills registry ids; `null` is none).
 The existing [SpellRegistry sample](../../../../mods/samples/SpellRegistry/SpellRegistryMod.cs) shows the first-moment API.
 
 ## Views
 
 `RegistryViews.Find("abilities")` is the stable view; the buff an ability applies is the [buffs](buffs.md) registry's
-([views.md](views.md)). `AbilityEntry` already has `DisplayName` and `DisplayNameSource`; the event and vector wrappers are
+([views.md](views.md)), and the node a release needs or is stopped by is the [skills](skills.md) registry's. `AbilityEntry` already has `DisplayName` and `DisplayNameSource`; the event and vector wrappers are
 indexed values, not new game things with names.
 
 ## Worked example
@@ -161,6 +209,11 @@ acts at the new time, but Kiln clients keep the old time for that slot: sending 
 wrong event. Moves that keep the same-kind order are sent. The registry's indices remain the original ones on the server;
 that stable addressing does not remove this sync limitation.
 
+A release's `chance`, `count`, `consume` and skill conditions are rolled and checked by the game that runs the world (a dedicated
+server, or the host's game) at each release, so what spawns there follows them. A Kiln client gets them through the content sync
+(a skill condition as the 16 bytes Kiln wrote for its node, which the client checks against its own skill tree); a vanilla client
+keeps its own. What a joined vanilla client shows of a spawn its own values would not have made is not traced.
+
 `length` acts on the server the same way (the server ends the ability; a vanilla client plays its own length, a Kiln client gets
 the new one). A pack of these ability edits is `clients: kiln` for matching values and prediction
 ([choosing clients](README.md#registry-only-packs-choosing-clients)); vanilla clients do not receive the content layer.
@@ -174,5 +227,11 @@ the new one). A pack of these ability edits is `clients: kiln` for matching valu
 - The character holds at most four impulses **at once**. A fifth started while all four run is dropped by the game; this is not
   a four-event limit on the ability's list.
 - Moving a time across another event of its kind does not sync that time (P65 above); vanilla clients keep their own values.
+- A skill condition names a node by its id: the game's skill tree keeps no GUID for its nodes and the game hashes the
+  reference's 16 bytes into the id, so for a game node Kiln writes 16 bytes of its own with that hash (the game's own bytes stay
+  where the release already names the node). Which arrow kind or character a release is for is not a field (it is chosen by the
+  game's tags), so the bow shot's edits reach every bow and every player.
+- Not yet verified in a real game: a release's chance, counts, `consume` and skill conditions (abilities 0.1.4), on the server or
+  a joined client.
 - Not yet verified in a real game client: later-event edits, the timing/list overlap, impulse pushes and durations, event costs
   and buff duration overrides, and their behaviour on a joined client and against the animation.

@@ -85,7 +85,8 @@ public readonly record struct RegistryRawValue
 /// game build that an edit is read, written and taken back, never what a key means (that differs per program); use it at your
 /// own risk, and prefer a named field (<see cref="BuffEntry.Magnitude"/>, <see cref="BuffTick.Interval"/>) where one fits. A key
 /// that is a named field's place on the entry is that field: one value, the later edit wins, Conflicts shows both. An edit names
-/// a key the entry carries; it adds none.</summary>
+/// a key the entry carries; it adds none, except on a map that adds keys (<see cref="RegistryFieldSpec.AddsKeys"/>,
+/// <c>items.configs</c>), where <see cref="Set(uint, double)"/> of a key the entry lacks adds the config.</summary>
 [Experimental("KILNX031", UrlFormat = "https://github.com/frostdev-ops/kiln/blob/main/docs/kiln/modding/registries/README.md"), RegistryThreadOnly]
 public sealed class RegistryRawMap : IReadOnlyCollection<RegistryRawValue>
 {
@@ -131,7 +132,12 @@ public sealed class RegistryRawMap : IReadOnlyCollection<RegistryRawValue>
     /// <inheritdoc/>
     public int Count => Cells.Count;
 
-    /// <summary>Sets a number config (sint32, uint32: a whole number; float). An absolute edit, in the callback's pass.</summary>
+    /// <summary>Whether a key the entry lacks takes a number, which adds the config (<see cref="RegistryFieldSpec.AddsKeys"/>).</summary>
+    public bool AddsKeys => RegistrySchema.Fields.FirstOrDefault(f => f.Id == _field)?.AddsKeys == true;
+
+    /// <summary>Sets a number config (sint32, uint32: a whole number; float). An absolute edit, in the callback's pass. On a map that
+    /// adds keys (<see cref="AddsKeys"/>), a key the entry lacks adds the config with this value: its kind is the game's for that id,
+    /// and a fraction on a whole-number config is refused where the edit is written, never rounded.</summary>
     public void Set(uint key, double value)
     {
         if (!double.IsFinite(value)) throw new ArgumentException("a registry number is finite", nameof(value));
@@ -166,6 +172,8 @@ public sealed class RegistryRawMap : IReadOnlyCollection<RegistryRawValue>
 
     private RegistryRawValue Writable(uint key, params RegistryRawKind[] kinds)
     {
+        if (this[key] is null && AddsKeys && kinds.Contains(RegistryRawKind.Float))
+            return new RegistryRawValue(key, RegistryRawKind.Float, null, Array.Empty<string>());  // attr-gear R2: an add, typed where it is written
         var v = this[key] ?? throw new ArgumentException($"the entry carries no config {KeyText(key)} (a raw map edits the configs an entry has; it adds none)", nameof(key));
         if (!v.Writable) throw new ArgumentException($"the config {KeyText(key)} is a {v.Kind} config: read, never written through the raw map", nameof(key));
         if (!kinds.Contains(v.Kind)) throw new ArgumentException($"the config {KeyText(key)} is a {v.Kind} config on this entry", nameof(key));
