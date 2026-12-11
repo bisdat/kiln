@@ -864,7 +864,7 @@ The spell's eternal twin, <name>-eternal: never used up, an item of its own (rol
 | `onStart` | [effects](#effects) |  | More effects at its zone's first hit, after the spell's onStart. A zone only. Since 0.2.0-dev.32.37. |
 | `perks` | [perks](#perks) |  | Default: the starter's. |
 | `rarity` | [rarity](#rarity) |  | Default legendary, as the game's eternals; a lower one leaves rarity upgrades for players to make. |
-| `recipe` | [recipe](#recipe) |  | Default: 20 of the spell at its recipe's station (none when the spell has no recipe). |
+| `recipe` | object |  | Default: 20 of the spell at its recipe's station (none when the spell has no recipe). In needs and extra the spell's own block name is the spell's item. |
 
 ## eternalValue
 

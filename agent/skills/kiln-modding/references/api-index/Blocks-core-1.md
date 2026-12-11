@@ -315,6 +315,15 @@ enum: Target, Caster
 - `Mul { get; init; } -> double?` — The spell's damage times this factor (more than 0): its main damage, and every other hit of its delivery, flat ones...
 - `static Times(double factor) -> EternalDamage` — The spell's damage times `factor`: every hit of its delivery.
 
+## EternalRecipe `upcoming` — How an eternal twin is crafted (`EternalSpell.Recipe`): by default the game's rule for its eternals, 20 of the spell at the spell's recipe's station.
+- `Comfort { get; init; } -> int?` — The comfort level it asks of whoever makes it.
+- `Extra { get; init; } -> IDictionary<ItemRef, int>?` — More items on top of `EternalRecipe.Needs` (or of the default 20 of the spell): `{ ["Material_T4_Shroud_Liquid"] = 5 }`.
+- `Makes { get; init; } -> int` — How many one craft gives.
+- `Needs { get; init; } -> IDictionary<ItemRef, int>?` — Item and count, in place of the default (20 of the spell).
+- `Seconds { get; init; } -> double?` — Seconds at a timed station.
+- `Sheltered { get; init; } -> bool?` — A player crafts it only under a roof.
+- `Station { get; init; } -> StationRef?` — Where it is crafted.
+
 ## EternalSpell `upcoming` — The eternal twin of a `SpellBlock`: the game's eternal spells are never used up, have an item of their own (rolled attributes, rarity upgrades and perks stay with...
 - `Bonus { get; init; } -> IDictionary<EquipBonus, double>?` — What having it selected adds, as `SpellBlock.Bonus`.
 - `Cast { get; init; } -> EternalCast?` — Its cast's numbers: mana, charge time, stamina, each its own or the spell's times a factor.
@@ -332,7 +341,7 @@ enum: Target, Caster
 - `OnStart { get; init; } -> IReadOnlyList<EffectRef>?` — More effects at its zone's first hit, after the spell's `ZoneBlock.OnStart`.
 - `Perks { get; init; } -> IReadOnlyList<PerkRef>?` — Its enhancements (5 at most): a game perk, a `PerkBlock` of this mod, `none`.
 - `Rarity { get; init; } -> Rarity` — Its rarity.
-- `Recipe { get; init; } -> RecipeBlock?` — How it is crafted.
+- `Recipe { get; init; } -> EternalRecipe?` — How it is crafted.
 - `const RecipeCount = 20 -> int` — How many of the spell the default recipe takes, as the game's eternal recipes do.
 
 ## EternalValue `upcoming` — A number an eternal twin changes (`EternalSpell.Cast`, `EternalSpell.Delivery`): its own value (a number, in C# and JSON), or the spell's times a factor...
@@ -390,6 +399,3 @@ enum: None, Small, Normal, Big, VeryBig, VerySmall, PullSmall, PullNormal
 - `Health { get; init; } -> float` — Share given back as health.
 - `Mana { get; init; } -> float` — Share given back as mana.
 - `Stamina { get; init; } -> float` — Share given back as stamina.
-
-## PlaceAt `upcoming` — Where an effect's place, a zone or a summon is (`EffectBlock.At`, `ZoneBlock.At`, `SummonBlock.At`).
-enum: Here, Aim

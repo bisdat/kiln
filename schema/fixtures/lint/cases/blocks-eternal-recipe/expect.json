@@ -1,4 +1,14 @@
 {
-  "description": "Eternal recipes (32.37): an eternal twin's recipe names its spell by block name (no finding), and its extra items are items too; the \"<mod>.<block>\" item form (a block's game name, as the default eternal recipe names the spell) and \"<mod>.<spell>-eternal\" are the mod's own items (no KL314), another \"<mod>.<x>\" is still checked; a block's own recipe that needs the block itself is KL315.",
-  "diagnostics": []
+  "description": "Eternal recipes (32.37): an eternal twin's recipe names its spell by block name (no finding), and its extra items are items too; the \"<mod>.<block>\" item form (a block's game name, as the default eternal recipe names the spell) and \"<mod>.<spell>-eternal\" are the mod's own items (no KL314), another \"<mod>.<x>\" is still checked (with the catalog); a block's own recipe that needs the block itself is KL315.",
+  "catalog": true,
+  "diagnostics": [
+    {
+      "code": "KL315",
+      "col": 30,
+      "file": "blocks/spells.json",
+      "line": 7,
+      "message": "block \"ember\": its recipe.needs names the block itself, which is what the recipe makes: Kiln.Blocks refuses the block (\"refers back to itself\"); for the eternal twin's recipe, put it under \"eternal\": { \"recipe\": { \"needs\": { \"ember\": 20 } } }, where the spell's name is its item (or leave the twin's recipe out: the default is 20 of the spell)",
+      "severity": "error"
+    }
+  ]
 }

@@ -1,5 +1,8 @@
 # Blocks (Kiln.Blocks): core, part 2 of 2
 
+## PlaceAt `upcoming` — Where an effect's place, a zone or a summon is (`EffectBlock.At`, `ZoneBlock.At`, `SummonBlock.At`).
+enum: Here, Aim
+
 ## ProjectileBlock — A projectile: it flies, and where it stops `ProjectileBlock.OnImpact` happens.
 - `Count { get; init; } -> int` `upcoming` — How many fly at each shot, fanned out by `ProjectileBlock.Spread` around the aim: a staff spell's, a wand attack's...
 - `Gravity { get; init; } -> float` — 0 flies straight, 1 falls like a thrown stone.
