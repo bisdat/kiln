@@ -78,8 +78,8 @@ public static partial class Config
         return file;
     }
 
-    /// <summary>Wakes the file poll (a watcher saw a change in a world's config folder).</summary>
-    internal static void Signal() => _signal = true;
+    /// <summary>Wakes the file poll (a watcher saw a change in a world's config folder): the next look comes soon.</summary>
+    internal static void Signal() => WatcherSignal();
 }
 
 /// <summary>The seam between per-world configs and Kiln.Saves, which knows which world is open.</summary>

@@ -413,7 +413,7 @@ public static partial class Quests
                 known = JsonMods.Contains(m.Id);
                 if (known) JsonLoads.TryGetValue(m.Id, out was);
             }
-            if (!known && m.IsLoaded && m.Directory.Length > 0 && Directory.Exists(Path.Combine(ModFiles.ContentDirectory(m.Directory), "quests"))) LoadMod(m.Id, m.Directory);
+            if (!known && m.IsLoaded && ModFolders.Has(m, "quests")) LoadMod(m.Id, m.Directory);  // asked of the disk once per load (ModFolders)
             else if (known && m.IsLoaded && m.Directory.Length > 0 && was != 0 && LoadOf(m) is var load && load != 0 && load != was)
             {
                 // an unload and a load since the last check (no ModReloadedEvent): this load's files, not the last one's

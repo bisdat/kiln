@@ -39,6 +39,7 @@ public abstract class ContractTest : IDisposable
         Kiln.Backend.Current = Backend;
         ServiceTick.Reset();
         ServiceTick.AutoStartEnabled = false;
+        OffTickPoller.InlineForTests = true;  // Kiln's file polls run in Step(), not on a pool timer
         Events.Reset();
         HostAccess.Current = null;
     }

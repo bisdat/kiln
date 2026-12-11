@@ -591,7 +591,8 @@ kiln.log (`kiln.rules: ` lines):
 - `creative menu: <request> dropped: the host's player changed | this game no longer hosts its world` for a press (not a
   poll), and `N request(s) of the host's dropped: the world closed before it ran them`.
 - Kiln.Host, for every hosted world: `lifecycle: hosted world paused at step S (no step for N ms; ...)` once when it has
-  not stepped for a second, and `lifecycle: hosted world resumed at step S after N s` (docs/kiln/client.md).
+  not stepped for a second, and `lifecycle: hosted world resumed at step S after N s` (docs/kiln/client.md). When Kiln's
+  own part of the step held it, the line names the handler ("held by Kiln's tick, not the pause menu: ...").
 
 The same tools from code and commands:
 ```csharp

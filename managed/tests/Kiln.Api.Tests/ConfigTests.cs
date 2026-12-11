@@ -53,13 +53,12 @@ public sealed class ConfigTests : KilnTest
         As(mod, () => Config.Register<TestConfig>(kind));
 
     [Fact]
-    public void Reset_discards_the_previous_watchers_future_poll_deadline()
+    public void Reset_discards_the_previous_watchers_pending_loads()
     {
-        Register(NewMod("old"));
-        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
-        typeof(Config).GetField("_nextPoll", flags)!.SetValue(null, Environment.TickCount64 + 60_000);
-        typeof(Config).GetField("_signalStep", flags)!.SetValue(null, 9000UL);
-        typeof(Config).GetField("_signal", flags)!.SetValue(null, true);
+        var old = Register(NewMod("old"));
+        System.IO.File.WriteAllText(File("old"), System.IO.File.ReadAllText(File("old")).Replace("\"maxHomes\": 3", "\"maxHomes\": 7"));
+        System.IO.File.SetLastWriteTimeUtc(File("old"), DateTime.UtcNow.AddSeconds(5));
+        Config.Look();  // marked for the tick, which does not come before the reset
         Config.Reset();
         var fresh = Register(NewMod("fresh"));
         ConfigChangedEvent? changed = null;
@@ -67,9 +66,71 @@ public sealed class ConfigTests : KilnTest
         var text = System.IO.File.ReadAllText(File("fresh")).Replace("\"maxHomes\": 3", "\"maxHomes\": 12");
         System.IO.File.WriteAllText(File("fresh"), text);
         System.IO.File.SetLastWriteTimeUtc(File("fresh"), DateTime.UtcNow.AddSeconds(5));
-        Step(); // first poll must run even before the new watcher's two-step debounce is due
+        Step(); // the first step looks (inline in tests) and loads
         Assert.NotNull(changed);
         Assert.Contains("maxHomes", changed!.Changed);
+        Assert.Equal(3, old.Value.MaxHomes);  // the old registry's pending load went with it
+    }
+
+    [Fact]
+    public void The_service_tick_never_looks_at_the_config_files()
+    {
+        // HTR 2026-12-10: Kiln's file polls ran in the server's Pre, where a slow disk held the hosted world for seconds. The
+        // look at every file runs off the tick; the tick only loads a file the look found changed.
+        OffTickPoller.InlineForTests = false;
+        var cfg = Register(NewMod("quiet"));
+        ConfigChangedEvent? changed = null;
+        cfg.Changed += value => changed = value;
+        var tickThread = Environment.CurrentManagedThreadId;
+        int onTick = 0, offTick = 0;
+        var real = ConfigFile.StampOf;
+        try
+        {
+            ConfigFile.StampOf = path =>
+            {
+                if (Environment.CurrentManagedThreadId == tickThread) Interlocked.Increment(ref onTick);
+                else Interlocked.Increment(ref offTick);
+                return ConfigFile.DiskStamp(path);
+            };
+            Step(600);  // ten seconds of a 60 Hz world, nothing changed
+            Assert.Equal(0, onTick);
+            var text = System.IO.File.ReadAllText(File("quiet")).Replace("\"maxHomes\": 3", "\"maxHomes\": 9");
+            System.IO.File.WriteAllText(File("quiet"), text);
+            System.IO.File.SetLastWriteTimeUtc(File("quiet"), DateTime.UtcNow.AddSeconds(5));
+            var look = new Thread(Config.Look);
+            look.Start();
+            look.Join();
+            Assert.True(offTick > 0);
+            Assert.Null(changed);  // values change on the tick only
+            Step();
+            Assert.NotNull(changed);
+            Assert.Equal(9, cfg.Value.MaxHomes);
+            var afterLoad = onTick;  // the load's own stamp of the file it read (and of its canonical rewrite, if any)
+            Assert.True(afterLoad <= 2, $"the load stat'ed the file {afterLoad} times on the tick");
+            Step(600);
+            Assert.Equal(afterLoad, onTick);
+        }
+        finally
+        {
+            ConfigFile.StampOf = real;
+        }
+    }
+
+    [Fact]
+    public void The_pool_timer_finds_a_changed_config_and_the_tick_loads_it()
+    {
+        OffTickPoller.InlineForTests = false;
+        var cfg = Register(NewMod("timed"));
+        var text = System.IO.File.ReadAllText(File("timed")).Replace("\"maxHomes\": 3", "\"maxHomes\": 11");
+        System.IO.File.WriteAllText(File("timed"), text);
+        System.IO.File.SetLastWriteTimeUtc(File("timed"), DateTime.UtcNow.AddSeconds(5));
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (cfg.Value.MaxHomes != 11 && sw.ElapsedMilliseconds < 15_000)  // the watcher's signal, or the 5 s safety look
+        {
+            Thread.Sleep(20);
+            Step();
+        }
+        Assert.Equal(11, cfg.Value.MaxHomes);
     }
 
     [Fact]

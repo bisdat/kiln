@@ -47,6 +47,7 @@ public abstract class KilnTest : IDisposable
         KilnPaths.Config = null!;  // back to <root>/config (a test may have pointed it at a profile's configDir)
         ServiceTick.Reset();
         ServiceTick.AutoStartEnabled = false;
+        OffTickPoller.InlineForTests = true;  // file polls run in Step() as before; a poll test turns it off for itself
         Events.Reset();
         Config.Reset();
         Commands.ResetForTests();

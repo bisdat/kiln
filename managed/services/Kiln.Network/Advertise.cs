@@ -106,7 +106,7 @@ internal static partial class NetAdvertise
     // ------------------------------------------------------------------------------------------------ identity
 
     private static string? _generatedId;
-    private static (DateTime Stamp, string? Name) _nameCache;
+    private static volatile Tuple<WatchedFiles.Text, string?>? _nameCache;  // the file as read, and its name
 
     public static string IdFile => Path.Combine(KilnPaths.Root, "data", "kiln-network", "server-id");
 
@@ -143,13 +143,14 @@ internal static partial class NetAdvertise
         if (!string.IsNullOrWhiteSpace(c.ServerName)) return Clip(c.ServerName.Trim(), 128);
         try
         {
-            var file = Path.Combine(KilnPaths.Server, "enshrouded_server.json");
-            if (!File.Exists(file)) return null;
-            var stamp = File.GetLastWriteTimeUtc(file);
-            if (_nameCache.Stamp == stamp) return _nameCache.Name;
-            using var doc = JsonDocument.Parse(File.ReadAllText(file), new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+            // looked at off the tick (WatchedFiles; asked at every REJECT/WELCOME on the server tick, where a stat waited for a
+            // slow disk: HTR, 2026-12-10)
+            var text = WatchedFiles.Get(Path.Combine(KilnPaths.Server, "enshrouded_server.json"));
+            if (_nameCache is { } cached && ReferenceEquals(cached.Item1, text)) return cached.Item2;
+            if (text.Content is null) return null;
+            using var doc = JsonDocument.Parse(text.Content, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
             var name = doc.RootElement.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? Clip(n.GetString()!.Trim(), 128) : null;
-            _nameCache = (stamp, name);
+            _nameCache = Tuple.Create(text, name);
             return name;
         }
         catch (Exception)
@@ -194,24 +195,19 @@ internal static partial class NetAdvertise
     public static void Tick()
     {
         var snapshot = Snapshot();
-        var sig = Signature(snapshot.Select(m => (m.Id, m.Version, m.State, m.Directory)));
+        var sig = Signature(snapshot);
         var now = Environment.TickCount64;
         if (sig == _lastSignature && now - _lastFull < 60_000) return;
         Refresh(snapshot, sig);
     }
 
-    /// <summary>What a recompute follows: each mod's id, version, state and folder, and when its kiln.mod.json was written.
-    /// The last one: a `reload` that changes only "clients" (the version kept) changed what joining
-    /// players need, and the gate went on with the old answer for up to a minute, so a vanilla client could still join a
-    /// server whose reloaded mod now needs Kiln.</summary>
-    internal static string Signature(IEnumerable<(string Id, string Version, ModState State, string Directory)> mods) =>
-        string.Join("\n", mods.Select(m => $"{m.Id}\0{m.Version}\0{m.State}\0{m.Directory}\0{ManifestStamp(m.Directory)}"));
-
-    private static long ManifestStamp(string directory)
-    {
-        try { return directory.Length == 0 ? 0 : File.GetLastWriteTimeUtc(Path.Combine(ModFiles.ContentDirectory(directory), "kiln.mod.json")).Ticks; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return 0; }
-    }
+    /// <summary>What a recompute follows: each mod's id, version, state and folder, and which load of it runs. The last one:
+    /// a `reload` that changes only "clients" (the version kept) changed what joining players need, and the gate went on
+    /// with the old answer for up to a minute, so a vanilla client could still join a server whose reloaded mod now needs
+    /// Kiln. It was the kiln.mod.json's write time, stat'ed for every mod on the server tick about once a second; on a slow
+    /// disk that held the world (HTR, 2026-12-10). A reload is a new load (<see cref="ModFolders.LoadNumber"/>): no disk.</summary>
+    internal static string Signature(IEnumerable<ModEntry> mods) =>
+        string.Join("\n", mods.Select(m => $"{m.Id}\0{m.Version}\0{m.State}\0{m.Directory}\0{ModFolders.LoadNumber(m)}"));
 
     /// <summary>Recompute now (network_reload, a manual refresh).</summary>
     public static void Refresh() => Refresh(Snapshot(), null);

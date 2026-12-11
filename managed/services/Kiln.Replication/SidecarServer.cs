@@ -615,8 +615,7 @@ internal static unsafe class SidecarServer
     private static ulong _track;
     private static bool _refused;
     private static IDisposable? _tick;
-    private static DateTime _configAt;
-    private static DateTime _configStamp;
+    private static WatchedFiles.Text? _configText;  // network.json as ReadBudget last applied it
     private static double _machinesAt = double.NegativeInfinity;
 
     private const int Machines = 17;  // KILN_REPL_MACHINES
@@ -703,30 +702,29 @@ internal static unsafe class SidecarServer
         _core.OnResync(ctx.Sender.Id, SidecarWire.ReadResync(ref r), Environment.TickCount64 / 1000.0);
     }
 
-    /// <summary>network.json "repl": {"peerBudget": bytes per second} (read at the start and when the file changes).</summary>
+    /// <summary>network.json "repl": {"peerBudget": bytes per second} (read at the start and when the file changes). The file
+    /// is looked at off the tick (WatchedFiles; HTR, 2026-12-10: a stat on the server tick held the hosted world on a slow
+    /// disk): this only parses what the look read, when it changed.</summary>
     private static void ReadBudget(bool force = false)
     {
         if (_core is null) return;
-        var nowUtc = DateTime.UtcNow;
-        if (!force && nowUtc - _configAt < TimeSpan.FromSeconds(5)) return;
-        _configAt = nowUtc;
+        var path = NetworkConfig.FilePath;
+        var text = path is null ? null : WatchedFiles.Get(path);
+        if (!force && ReferenceEquals(text, _configText)) return;
+        _configText = text;
+        if (text?.Content is not { } content)
+        {
+            _core.Budget = SidecarServerCore.DefaultBudget;
+            return;
+        }
         try
         {
-            var path = NetworkConfig.FilePath;
-            if (path is null || !File.Exists(path))
-            {
-                _core.Budget = SidecarServerCore.DefaultBudget;
-                return;
-            }
-            var stamp = File.GetLastWriteTimeUtc(path);
-            if (!force && stamp == _configStamp) return;
-            _configStamp = stamp;
-            var node = JsonNode.Parse(File.ReadAllText(path), documentOptions: new() { CommentHandling = System.Text.Json.JsonCommentHandling.Skip, AllowTrailingCommas = true });
+            var node = JsonNode.Parse(content, documentOptions: new() { CommentHandling = System.Text.Json.JsonCommentHandling.Skip, AllowTrailingCommas = true });
             var b = node?["repl"]?["peerBudget"];
             // at least 2,048 bytes a second: the largest value (1,024 bytes) plus its frame must fit one second's budget
             _core.Budget = b is JsonValue v && v.TryGetValue<int>(out var n) && n >= 2048 ? n : SidecarServerCore.DefaultBudget;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        catch (System.Text.Json.JsonException)
         {
             _core.Budget = SidecarServerCore.DefaultBudget;
         }

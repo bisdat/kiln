@@ -84,6 +84,57 @@ internal static class PreTiming
         _worstTicks = 0;
     }
 
+    // ---- what the tick thread runs now, for another thread to name ----
+    // HTR, 2026-12-10: a service tick handler that waited seconds for the disk held the hosted world, and Kiln.Host's
+    // "hosted world paused" line (written from the UI thread) named the pause menu. The tick thread marks Kiln's part of
+    // a step and each timed call in it; HostedPause asks what holds the step (Holding). Plain volatile writes, no allocation.
+    private static Label? _current;
+    private static long _currentSince, _workSince;
+
+    /// <summary>Kiln's part of a step begins on the tick thread (Kiln.Host: its Pre, the mods' Post).</summary>
+    public static void BeginWork() => Volatile.Write(ref _workSince, Now());
+
+    /// <summary>Kiln's part of the step ended: nothing of Kiln holds the step.</summary>
+    public static void EndWork()
+    {
+        Volatile.Write(ref _current, null);
+        Volatile.Write(ref _workSince, 0);
+    }
+
+    /// <summary>A timed call begins (a service tick handler, a mod's Pre); <see cref="Leave"/> when it returns.</summary>
+    public static void Enter(Label label)
+    {
+        Volatile.Write(ref _currentSince, Now());
+        Volatile.Write(ref _current, label);
+    }
+
+    /// <summary>The timed call returned.</summary>
+    public static void Leave() => Volatile.Write(ref _current, null);
+
+    /// <summary>When the tick thread is in Kiln's part of a step now: what it runs and for how long, as words for a log line;
+    /// null when it is not (the step is held elsewhere: the game, or nothing steps). Any thread.</summary>
+    public static string? Holding()
+    {
+        var since = Volatile.Read(ref _workSince);
+        if (since == 0) return null;
+        var label = Volatile.Read(ref _current);
+        var labelSince = Volatile.Read(ref _currentSince);
+        var now = Now();
+        var total = MsOf(now - since);
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        if (label is null) return string.Create(inv, $"Kiln's part of the step has run for {total:F0} ms");
+        return string.Create(inv, $"\"{label.Name}\" has run for {MsOf(now - labelSince):F0} ms (Kiln's part of the step: {total:F0} ms)");
+    }
+
+    /// <summary>The last step's slowest Kiln call (of at least <see cref="NoteMs"/>) as words for a log line; null when none.
+    /// The tick thread, before the next step's <see cref="BeginStep"/>.</summary>
+    public static string? LastWorst()
+    {
+        var label = _worst;
+        return label is null ? null
+            : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"\"{label.Name}\" took {MsOf(_worstTicks):F0} ms");
+    }
+
     /// <summary>This step's longest call of at least <see cref="NoteMs"/>, null when none; <paramref name="ms"/> its time.</summary>
     public static Label? Worst(out double ms)
     {
@@ -107,6 +158,7 @@ internal static class PreTiming
         Warn = DefaultWarn;
         _session++;
         BeginStep();
+        EndWork();
     }
 
     private static void DefaultWarn(string text) => Backend.Current.Log(0, LogLevel.Warn, text);

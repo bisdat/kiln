@@ -442,7 +442,14 @@ internal static class BlocksStartup
     internal static bool PassDue => Mods.All.Any(Due);
 
     private static bool Due(ModEntry m) =>
-        m.IsLoaded && m.Directory.Length > 0 && !Done.Contains(m.Id) && Directory.Exists(Path.Combine(ModFiles.ContentDirectory(m.Directory), "blocks"));
+        m.IsLoaded && m.Directory.Length > 0 && !Done.Contains(m.Id) && HasBlocksFolder(m);
+
+    // Whether a loaded mod has a blocks/ folder, asked of the disk once per load of the mod (ModFolders), not at every data
+    // pass: a mod without one is never Done, so the pass (every 10th step, in the server's Pre) asked the disk once per such
+    // mod each time. On a disk that answers slowly that held the hosted world (HTR, 2026-12-10: "kiln blocks data took
+    // 366 ms in Pre"). A reload or an unload and a load is a new load (a new ModInfo) and asks again; a blocks/ folder added
+    // to a mod that stays loaded compiles at its next reload.
+    private static bool HasBlocksFolder(ModEntry m) => ModFolders.Has(m, "blocks");
 
     // progress.json's step "content" for the start: the blocks of every mod due at the first pass, counted once (best effort), and
     // carried over the passes until every one of those mods was attempted (a mod whose files throw stops a pass, and the mods after

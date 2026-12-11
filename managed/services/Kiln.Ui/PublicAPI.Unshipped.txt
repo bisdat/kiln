@@ -1,8 +1,4 @@
 #nullable enable
-[KILNX033]Kiln.UiKey.GamepadDpadUp = 50 -> Kiln.UiKey
-[KILNX033]Kiln.UiKey.GamepadDpadDown = 51 -> Kiln.UiKey
-[KILNX033]Kiln.UiKey.GamepadDpadLeft = 52 -> Kiln.UiKey
-[KILNX033]Kiln.UiKey.GamepadDpadRight = 53 -> Kiln.UiKey
 [KILNX033]Kiln.UiScreenOptions.TitleMark.get -> Kiln.UiTitleMark?
 [KILNX033]Kiln.UiScreenOptions.TitleMark.init -> void
 [KILNX033]Kiln.UiTitleMark

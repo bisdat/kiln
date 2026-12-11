@@ -10,24 +10,23 @@ namespace Kiln.Network.Tests;
 public sealed class AdvertiseSignatureTests
 {
     [Fact]
-    public void A_rewritten_manifest_changes_the_signature_with_the_version_kept()
+    public void A_reload_changes_the_signature_with_the_version_kept_and_no_file_is_looked_at()
     {
         var dir = Path.Combine(Path.GetTempPath(), "kiln-advert-sig-" + Guid.NewGuid());
         Directory.CreateDirectory(dir);
         try
         {
-            var manifest = Path.Combine(dir, "kiln.mod.json");
-            File.WriteAllText(manifest, """{"id": "bigpack", "version": "1.0.0", "clients": "none"}""");
-            File.SetLastWriteTimeUtc(manifest, new DateTime(2026, 11, 25, 12, 0, 0, DateTimeKind.Utc));
-            (string, string, ModState, string)[] mods = [("bigpack", "1.0.0", ModState.Loaded, dir)];
-            var before = NetAdvertise.Signature(mods);
-            Assert.Equal(before, NetAdvertise.Signature(mods));  // nothing changed: no recompute
-            File.WriteAllText(manifest, """{"id": "bigpack", "version": "1.0.0", "clients": "kiln"}""");  // a reload's new manifest
-            File.SetLastWriteTimeUtc(manifest, new DateTime(2026, 11, 25, 12, 0, 5, DateTimeKind.Utc));
-            Assert.NotEqual(before, NetAdvertise.Signature(mods));
-            Assert.Equal(NetAdvertise.Signature([("x", "1", ModState.Loaded, "")]), NetAdvertise.Signature([("x", "1", ModState.Loaded, "")]));  // no folder
+            ModEntry Load() => new("bigpack", "Big Pack", "1.0.0", dir, ModSide.Both, ModState.Loaded, null, [], 0, new ModInfo("bigpack", "Big Pack", "1.0.0", dir));
+            var first = Load();
+            var before = NetAdvertise.Signature([first]);
+            Assert.Equal(before, NetAdvertise.Signature([first]));  // nothing changed: no recompute
+            Directory.Delete(dir, recursive: true);  // HTR 2026-12-10: the signature never asks the disk (a slow one held the world)
+            Assert.Equal(before, NetAdvertise.Signature([first]));
+            Assert.NotEqual(before, NetAdvertise.Signature([Load()]));  // a reload: a new load of the same version
+            ModEntry Gone() => new("x", "x", "1", "", ModSide.Server, ModState.Failed, null, [], -1, null);
+            Assert.Equal(NetAdvertise.Signature([Gone()]), NetAdvertise.Signature([Gone()]));  // not loaded: no load to follow
         }
-        finally { Directory.Delete(dir, recursive: true); }
+        finally { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); }
     }
 
     // The server's once-a-second Tick, as a reload leaves it: the mod list the same (id, version, state, folder), only the
@@ -43,12 +42,14 @@ public sealed class AdvertiseSignatureTests
         {
             File.WriteAllText(manifest, """{"id": "bigpack-tick", "version": "1.0.0", "side": "both", "clients": "none"}""");
             File.SetLastWriteTimeUtc(manifest, new DateTime(2026, 11, 25, 12, 0, 0, DateTimeKind.Utc));
-            ModsBackend.Current = new FakeMods(new ModEntry("bigpack-tick", "Big Pack", "1.0.0", dir, ModSide.Both, ModState.Loaded, null, [], 0, null));
+            ModEntry Load() => new("bigpack-tick", "Big Pack", "1.0.0", dir, ModSide.Both, ModState.Loaded, null, [], 0, new ModInfo("bigpack-tick", "Big Pack", "1.0.0", dir));
+            ModsBackend.Current = new FakeMods(Load());
             NetAdvertise.Tick();
             Settle();
             Assert.DoesNotContain("bigpack-tick", NetAdvertise.KilnClientMods);  // "clients": "none": vanilla clients may join
             File.WriteAllText(manifest, """{"id": "bigpack-tick", "version": "1.0.0", "side": "both", "clients": "kiln"}""");  // the reload's manifest, version kept
             File.SetLastWriteTimeUtc(manifest, new DateTime(2026, 11, 25, 12, 0, 5, DateTimeKind.Utc));
+            ModsBackend.Current = new FakeMods(Load());  // the reloaded mod: a new load
             NetAdvertise.Tick();  // the next second's Tick, well within the minute of the full recompute
             Settle();
             Assert.Contains("bigpack-tick", NetAdvertise.KilnClientMods);  // vanilla clients are refused from now on

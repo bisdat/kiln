@@ -107,13 +107,31 @@ internal static class NativeExport
         }
     }
 
+    // The document is made on the tick (it reads the registries); its files (the baked one the mod ships, the one the game
+    // reads) are compared and written off the tick (HTR, 2026-12-10: file work on the server tick waits for the disk).
     private static void Write(string mod)
     {
         var doc = Document(mod, out var missing);
-        var baked = Mods.Get(mod)?.Directory is { Length: > 0 } modDir ? BakedFile(modDir, mod) : null;
+        var modDir = Mods.Get(mod)?.Directory is { Length: > 0 } d ? d : null;
+        var dir = Path.Combine(QuestsInternals.DataOwner.DataDirectory, "native");
+        OffTickWriter.Do("quests native " + mod, () =>
+        {
+            try
+            {
+                WriteFiles(mod, doc, missing, modDir, dir);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
+            {
+                QuestsInternals.Warn($"{mod}: the quests it defines in code cannot be written for the game's journal: {e.Message}");
+            }
+        });
+    }
+
+    private static void WriteFiles(string mod, JsonObject? doc, IReadOnlyList<string> missing, string? modDir, string dir)
+    {
+        var baked = modDir is not null ? BakedFile(modDir, mod) : null;
         CompareBaked(mod, doc, baked);
         doc = ForDataFile(doc, baked);
-        var dir = Path.Combine(QuestsInternals.DataOwner.DataDirectory, "native");
         var file = Path.Combine(dir, mod + ".json");
         if (doc is null)
         {

@@ -139,7 +139,14 @@ public abstract class ConfigFile
     private volatile string[] _serverPaths = [];
     private string? _lastText;
     private string? _lastBadText;
-    internal (long Ticks, long Length) Stamp;
+    // The file's stamp when Kiln last read or wrote it. Boxed, so that Config's off-tick look reads it whole (a pair of longs
+    // could tear between the tick's write and that read).
+    private volatile object? _stamp;
+    internal (long Ticks, long Length) Stamp
+    {
+        get => _stamp is ValueTuple<long, long> s ? s : default;
+        set => _stamp = value;
+    }
     internal readonly ModContext? Owner;
 
     private protected ConfigFile(ModContext? owner, string id, ConfigKind kind, Type type, object value, bool perWorld = false)
@@ -630,10 +637,14 @@ public abstract class ConfigFile
                 LoadMissing(initial, write);
                 return null;
             }
+            // the stamp before the read: a write that lands during the read leaves a newer stamp on the file, so the next look
+            // reads it again (a stamp taken after the read would take that write for read and lose it)
+            _readStamp = ReadStamp();
             return File.ReadAllText(FilePath);
         }
-        catch (IOException e)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            _readStamp = null;
             Log(LogLevel.Warn, $"config {Id}: cannot read {FilePath}: {e.Message} (retrying)");
             Stamp = default;
             unreadable = true;
@@ -650,9 +661,12 @@ public abstract class ConfigFile
         LoadedAt = DateTime.UtcNow;
     }
 
+    private (long, long)? _readStamp;  // ReadText's stamp of the text Apply gets next
+
     private void Apply(string text, bool initial, bool write)
     {
-        UpdateStamp();
+        Stamp = _readStamp ?? ReadStamp();
+        _readStamp = null;
         if (text == _lastText || text == _lastBadText) return;
         JsonDocument doc;
         try
@@ -805,15 +819,19 @@ public abstract class ConfigFile
         }
     }
 
-    internal (long, long) ReadStamp()
+    internal (long, long) ReadStamp() => FilePath.Length == 0 ? (0, 0) : StampOf(FilePath);
+
+    /// <summary>A file's stamp: its last write and length, (0, -1) when there is none. Any thread; tests replace it.</summary>
+    internal static Func<string, (long, long)> StampOf = DiskStamp;
+
+    internal static (long, long) DiskStamp(string path)
     {
-        if (FilePath.Length == 0) return (0, 0);
         try
         {
-            var fi = new FileInfo(FilePath);
+            var fi = new FileInfo(path);
             return fi.Exists ? (fi.LastWriteTimeUtc.Ticks, fi.Length) : (0, -1);
         }
-        catch (IOException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return (0, -2);
         }
@@ -1055,12 +1073,12 @@ public static partial class Config
     private static readonly List<ConfigFile> Files = new();
     private static IDisposable? _tick;
     private static FileSystemWatcher? _watcher;
-    private static volatile bool _signal;
-    private static ulong _signalStep;
-    // The fallback poll stats every registered file. By the clock, not the step count; with a working file watcher
-    // it is only a safety net, so it runs less often.
-    private const long PollEveryMs = 1000, WatchedPollEveryMs = 5000;
-    private static long _nextPoll;
+    private static OffTickPoller? _poller;
+    // Files whose stamp the look found changed, with the path it looked at; the tick loads them (Lock).
+    private static readonly Dictionary<ConfigFile, string> Due = new(ReferenceEqualityComparer.Instance);
+    // The look stats every registered file, off the tick thread (OffTickPoller): by the clock, not the step count; with a
+    // working file watcher it is only a safety net, so it runs less often. A watcher signal brings the next look forward.
+    private const int PollEveryMs = 1000, WatchedPollEveryMs = 5000, SignalLookMs = 50;  // editors write in pieces: look a moment later
 
     /// <summary>The folder of the config files: the profile's configDir (KILN_PATH_CONFIG), else <c>kiln/config</c>.</summary>
     public static string Directory => KilnPaths.Config;
@@ -1243,25 +1261,65 @@ public static partial class Config
             Files.Clear();
             BootReads.Clear();
             BootValueReads.Clear();
+            Due.Clear();
             _tick?.Dispose();
             _tick = null;
             _watcher?.Dispose();
             _watcher = null;
-            _nextPoll = 0;
-            _signalStep = 0;
-            _signal = false;
+            _poller?.Dispose();
+            _poller = null;
         }
         WorldConfigs.Reset();
     }
 
-    /// <summary>One check of every file (on watcher signals or the fallback interval). Tests call it.</summary>
+    /// <summary>One look at every file and a load of those that changed, on the calling thread (tests; Kiln itself looks
+    /// off the tick and loads on it).</summary>
     internal static void Poll()
+    {
+        Look();
+        LoadDue();
+    }
+
+    /// <summary>The look (off the tick thread in a game): every registered file's stamp, against the one its last read or write
+    /// left. A changed file is marked for the tick to load; nothing else is touched here (a config's values belong to the tick).</summary>
+    internal static void Look()
     {
         foreach (var f in All)
         {
             if (f.Owner is { Alive: false }) continue;
-            if (f.ReadStamp() == f.Stamp) continue;
-            f.Load(initial: false);
+            var path = f.FilePath;
+            if (path.Length == 0) continue;
+            if (ConfigFile.StampOf(path) == f.Stamp) continue;
+            lock (Lock)
+                if (Files.Contains(f)) Due[f] = path;
+        }
+    }
+
+    /// <summary>The tick: loads the files the look found changed (a read after a change, not a look at every file).</summary>
+    private static void LoadDue()
+    {
+        KeyValuePair<ConfigFile, string>[] due;
+        lock (Lock)
+        {
+            if (Due.Count == 0) return;
+            due = [.. Due];
+            Due.Clear();
+        }
+        foreach (var (f, path) in due)
+        {
+            if (f.Owner is { Alive: false }) continue;
+            lock (Lock)
+                if (!Files.Contains(f)) continue;  // unregistered meanwhile
+            if (!string.Equals(f.FilePath, path, StringComparison.Ordinal)) continue;  // another world's file now: loaded by the switch
+            try
+            {
+                f.Load(initial: false);
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                // its stamp is not taken: the next look finds it changed again; the other files load as usual
+                Backend.Current.Log(0, LogLevel.Error, $"config {f.Id}: reloading {path} failed: {e.Message}");
+            }
         }
     }
 
@@ -1282,9 +1340,9 @@ public static partial class Config
                     NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
                     IncludeSubdirectories = false,
                 };
-                w.Changed += (_, _) => _signal = true;
-                w.Created += (_, _) => _signal = true;
-                w.Renamed += (_, _) => _signal = true;
+                w.Changed += (_, _) => WatcherSignal();
+                w.Created += (_, _) => WatcherSignal();
+                w.Renamed += (_, _) => WatcherSignal();
                 w.Error += (_, e) => Backend.Current.Log(0, LogLevel.Warn, $"config: file watcher error ({e.GetException().Message}); polling continues");
                 w.EnableRaisingEvents = true;
                 _watcher = w;
@@ -1294,21 +1352,19 @@ public static partial class Config
             {
                 Backend.Current.Log(0, LogLevel.Info, $"config: no file watcher ({e.Message}); polling {KilnPaths.Config} every {PollEveryMs / 1000} s");
             }
+            _poller = new OffTickPoller("config", _watcher is null ? PollEveryMs : WatchedPollEveryMs, Look);
         }
     }
 
+    // The watcher's thread: the next look comes soon (the poller is made right after the watcher, under Lock)
+    private static void WatcherSignal() => Volatile.Read(ref _poller)?.Soon(SignalLookMs);
+
+    /// <summary>The service tick: loads what the look found changed. In a game no file is looked at here (0.2.0-dev.32, HTR
+    /// 2026-12-10: Kiln's file polls in the server's Pre held the hosted world for seconds on a slow disk); with
+    /// <see cref="OffTickPoller.InlineForTests"/> the look runs here first, as it did before.</summary>
     private static void OnTick(in TickInfo tick)
     {
-        if (_signal)
-        {
-            _signal = false;
-            _signalStep = tick.Step;  // editors write in pieces: look two steps later
-        }
-        var due = _signalStep != 0 && tick.Step >= _signalStep + 2;
-        var now = Environment.TickCount64;
-        if (!due && now < _nextPoll) return;
-        if (due) _signalStep = 0;
-        _nextPoll = now + (_watcher is null ? PollEveryMs : WatchedPollEveryMs);
-        Poll();
+        Volatile.Read(ref _poller)?.TickLook();
+        LoadDue();
     }
 }

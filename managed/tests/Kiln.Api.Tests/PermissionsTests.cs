@@ -139,6 +139,153 @@ public sealed class PermissionsTests : KilnTest
     }
 
     [Fact]
+    public void The_service_tick_never_looks_at_the_files()
+    {
+        // HTR 2026-12-10: the once-a-second look at permissions.json and enshrouded_server.json ran in the server's Pre and
+        // held the hosted world 2618 ms and 1848 ms on a slow disk. Now the look and the reload after a change run off the tick.
+        OffTickPoller.InlineForTests = false;  // as in a game: the tick handler does not look
+        PermissionStore.PollerOffForTests = true;  // the pool timer stays out of it: this test looks itself, on its own thread
+        var events = new List<PermissionsChangedEvent>();
+        Events.On<PermissionsChangedEvent>(events.Add);
+        Rules("""{ "players": { "76561190000000012": { "name": "Gus", "groups": [], "nodes": ["t.walk"] } } }""");
+        Permissions.Register("t.walk", PermissionLevel.Admin);
+        PermissionStore.Load("file");
+        Assert.True(Permissions.Has(PermissionSubject.ForSteamId(Gus), "t.walk"));
+        var tickThread = Environment.CurrentManagedThreadId;
+        int onTick = 0, offTick = 0;
+        PermissionStore.StampOf = path =>
+        {
+            if (Environment.CurrentManagedThreadId == tickThread) Interlocked.Increment(ref onTick);
+            else Interlocked.Increment(ref offTick);
+            var fi = new FileInfo(path);
+            return fi.Exists ? (fi.LastWriteTimeUtc.Ticks, fi.Length) : (0, -1);
+        };
+        for (var i = 0; i < 600; i++) PermissionStore.TickForTests();  // ten seconds of a 60 Hz world
+        Assert.Equal(0, onTick);
+
+        // a revoke: the look (another thread) sees the change and loads it there; it is in force before any tick runs
+        Rules("""{ "players": { "76561190000000012": { "name": "Gus", "groups": [], "nodes": ["-t.walk"] } } }""");
+        File.SetLastWriteTimeUtc(Permissions.FilePath, DateTime.UtcNow.AddSeconds(5));
+        var seen = false;
+        var poller = new Thread(() => seen = PermissionStore.PollStamps());
+        poller.Start();
+        poller.Join();
+        Assert.True(seen);
+        Assert.False(Permissions.Has(PermissionSubject.ForSteamId(Gus), "t.walk"));
+        Assert.Equal(0, onTick);
+        Assert.Equal(4, offTick);  // the look's two stamps, then the reload's two
+        Step();  // the event: on the tick thread (queued when the look ran elsewhere)
+        Assert.Equal("file", Assert.Single(events).Reason);
+        for (var i = 0; i < 600; i++) PermissionStore.TickForTests();
+        Assert.Equal(0, onTick);
+
+        // nothing changed: the next look loads nothing
+        var quiet = new Thread(() => seen = PermissionStore.PollStamps());
+        quiet.Start();
+        quiet.Join();
+        Assert.False(seen);
+        Assert.Single(events);
+    }
+
+    [Fact]
+    public void The_pool_timer_applies_a_revoke_without_a_tick()
+    {
+        // the real timer, once a second: no step runs in this test at all (a hosted world in its pause menu)
+        OffTickPoller.InlineForTests = false;
+        Rules("""{ "players": { "76561190000000012": { "name": "Gus", "groups": [], "nodes": ["t.walk"] } } }""");
+        Permissions.Register("t.walk", PermissionLevel.Admin);
+        PermissionStore.Load("file");
+        Assert.True(Permissions.Has(PermissionSubject.ForSteamId(Gus), "t.walk"));
+        Rules("""{ "players": { "76561190000000012": { "name": "Gus", "groups": [], "nodes": ["-t.walk"] } } }""");
+        File.SetLastWriteTimeUtc(Permissions.FilePath, DateTime.UtcNow.AddSeconds(5));
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (Permissions.Has(PermissionSubject.ForSteamId(Gus), "t.walk") && sw.ElapsedMilliseconds < 10_000) Thread.Sleep(20);
+        Assert.False(Permissions.Has(PermissionSubject.ForSteamId(Gus), "t.walk"));
+        Assert.True(PermissionStore.PollerLooks > 0);
+        PermissionStore.PollerOffForTests = true;  // the next test's files are its own
+    }
+
+    [Fact]
+    public void A_file_that_cannot_be_read_is_read_again_at_the_next_look()
+    {
+        // a scanner or an editor holding the file at the one look after its change must not lose the change (a revoke)
+        PermissionStore.PollerOffForTests = true;
+        Rules("""{ "players": { "76561190000000012": { "name": "Gus", "groups": [], "nodes": ["t.walk"] } } }""");
+        Permissions.Register("t.walk", PermissionLevel.Admin);
+        PermissionStore.Load("file");
+        Rules("""{ "players": { "76561190000000012": { "name": "Gus", "groups": [], "nodes": ["-t.walk"] } } }""");
+        File.SetLastWriteTimeUtc(Permissions.FilePath, DateTime.UtcNow.AddSeconds(5));
+        PermissionStore.ReadTextOf = _ => throw new IOException("The process cannot access the file because it is being used by another process.");
+        Assert.True(PermissionStore.PollStamps());  // the change is seen, its read fails: the rules stay, the stamp is cleared
+        Assert.True(Permissions.Has(PermissionSubject.ForSteamId(Gus), "t.walk"));
+        Assert.Single(Backend.Lines, l => l.Contains("cannot read"));
+        Assert.True(PermissionStore.PollStamps());  // still failing: looked at again, logged once
+        Assert.Single(Backend.Lines, l => l.Contains("cannot read"));
+        PermissionStore.ReadTextOf = File.ReadAllText;
+        Assert.True(PermissionStore.PollStamps());
+        Assert.False(Permissions.Has(PermissionSubject.ForSteamId(Gus), "t.walk"));
+        Assert.False(PermissionStore.PollStamps());
+    }
+
+    [Fact]
+    public void A_disk_that_does_not_answer_holds_only_the_poller()
+    {
+        OffTickPoller.InlineForTests = false;
+        PermissionStore.PollerOffForTests = true;
+        Rules("""{ "players": { "76561190000000012": { "name": "Gus", "groups": [], "nodes": ["t.walk"] } } }""");
+        Permissions.Register("t.walk", PermissionLevel.Admin);
+        Permissions.Register("t.run", PermissionLevel.Admin);
+        PermissionStore.Load("file");
+        var tickThread = Environment.CurrentManagedThreadId;
+        using var disk = new ManualResetEventSlim(false);
+        using var waiting = new ManualResetEventSlim(false);
+        PermissionStore.StampOf = path =>
+        {
+            if (Environment.CurrentManagedThreadId != tickThread)
+            {
+                waiting.Set();
+                disk.Wait(TimeSpan.FromSeconds(30));  // a stat that takes seconds (HTR's disk)
+            }
+            var fi = new FileInfo(path);
+            return fi.Exists ? (fi.LastWriteTimeUtc.Ticks, fi.Length) : (0, -1);
+        };
+        var poller = new Thread(() => PermissionStore.PollStamps()) { IsBackground = true };
+        poller.Start();
+        Assert.True(waiting.Wait(TimeSpan.FromSeconds(10)));
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        for (var i = 0; i < 60; i++) PermissionStore.TickForTests();
+        Permissions.SetPlayerNode(Gus, "t.run", true, "Gus");  // an edit takes the rules' lock: the waiting look does not hold it
+        Assert.True(Permissions.Has(PermissionSubject.ForSteamId(Gus), "t.run"));
+        Assert.True(sw.ElapsedMilliseconds < 1000, $"the tick waited {sw.ElapsedMilliseconds} ms for the disk");
+        disk.Set();
+        poller.Join();
+        // the look that waited saw the stamps from before the edit: it may load, and the edit is still what the rules say
+        Assert.True(Permissions.Has(PermissionSubject.ForSteamId(Gus), "t.run"));
+    }
+
+    [Fact]
+    public void A_poller_never_runs_two_looks_at_once()
+    {
+        using var inLook = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        var looks = 0;
+        using var poller = new OffTickPoller("test", 60_000, () =>
+        {
+            Interlocked.Increment(ref looks);
+            inLook.Set();
+            release.Wait(TimeSpan.FromSeconds(30));
+        });
+        var first = new Thread(() => poller.LookNow()) { IsBackground = true };
+        first.Start();
+        Assert.True(inLook.Wait(TimeSpan.FromSeconds(10)));
+        Assert.False(poller.LookNow());  // returns at once, does not wait for the disk
+        release.Set();
+        first.Join();
+        Assert.True(poller.LookNow());
+        Assert.Equal(2, looks);
+    }
+
+    [Fact]
     public void A_player_ref_is_asked_by_steam_id_also_after_its_session()
     {
         Rules("""{ "players": { "76561190000000012": { "name": "Gus", "groups": [], "nodes": ["t.fly"] } } }""");

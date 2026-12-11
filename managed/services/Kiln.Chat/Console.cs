@@ -19,10 +19,13 @@ namespace Kiln;
 /// </summary>
 internal static class ConsoleControl
 {
-    // By the clock, not the step count: the folder check and listing are file-system (wineserver) calls, and a 60 Hz
-    // hosted world ran them 10 times a second at every 6 steps.
-    private const long PollEveryMs = 250;
-    private static long _nextPoll;
+    // By the clock, not the step count, and off the tick thread (OffTickPoller): the folder check, the listing and the
+    // reads are file-system (wineserver) calls; a 60 Hz hosted world ran them 10 times a second at every 6 steps, and on
+    // a slow disk one look held the hosted world (HTR, 2026-12-10). The look hands the lines it read to the tick.
+    private const int PollEveryMs = 250;
+    private static readonly OffTickPoller Poller = new("kiln.chat console", PollEveryMs, static () => Look(Directory));
+    private sealed record Dropped(string Name, string Text, string Target);
+    private static readonly System.Collections.Concurrent.ConcurrentQueue<Dropped> Incoming = new();
     private const int MaxFiles = 8, MaxLines = 64;
     // The result file is a local file that people and tools read, never HTML: the default encoder would write "&" as
     // \u0026 (and "<", "'", "+" and every non-ASCII letter the same way), which broke a link copied out of it. Only
@@ -46,6 +49,7 @@ internal static class ConsoleControl
     internal static void ResetForTests()
     {
         Waits.Clear();
+        Incoming.Clear();
         LocalHost = ReadLocalHost;
         WaitForRunning = TimeSpan.FromSeconds(10);
     }
@@ -69,25 +73,32 @@ internal static class ConsoleControl
     {
         Commands.EnsureSummarySubscription();
         if (Lifecycle.IsServerRunning) Commands.LogWorldStartSummary();
-        var now = Environment.TickCount64;
-        if (now < _nextPoll) return;
-        _nextPoll = now + PollEveryMs;
-        Poll(Directory);
+        Poller.TickLook();  // tests only: in a game the pool timer looks
+        RunDropped();
     }
 
-    /// <summary>Handles the waiting files in <paramref name="dir"/>; returns how many. Tick thread.</summary>
+    /// <summary>Handles the waiting files in <paramref name="dir"/> on the calling thread; returns how many (tests, and the
+    /// tick in tests).</summary>
     internal static int Poll(string dir)
+    {
+        Look(dir);
+        return RunDropped();
+    }
+
+    /// <summary>The look, off the tick thread: the folder, its <c>.cmd</c> files read and deleted, their lines queued for the
+    /// tick. Nothing here runs a command.</summary>
+    private static void Look(string dir)
     {
         if (!System.IO.Directory.Exists(dir))
         {
-            if (!System.IO.Directory.Exists(Path.GetDirectoryName(dir))) return 0;
+            if (!System.IO.Directory.Exists(Path.GetDirectoryName(dir))) return;
             try
             {
                 System.IO.Directory.CreateDirectory(dir);
             }
-            catch (IOException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                return 0;
+                return;
             }
         }
         if (!_announced)
@@ -95,8 +106,6 @@ internal static class ConsoleControl
             _announced = true;
             Backend.Current.Log(0, LogLevel.Info, $"kiln.chat: console folder {dir} (<name>.cmd -> <name>.result.json)");
         }
-        Flush();
-        var done = 0;
         foreach (var file in System.IO.Directory.EnumerateFiles(dir, "*.cmd").Order(StringComparer.Ordinal).Take(MaxFiles).ToList())
         {
             string text;
@@ -113,13 +122,24 @@ internal static class ConsoleControl
             {
                 continue;
             }
-            var result = Run(Path.GetFileName(file), text, out var running);
-            var target = Path.ChangeExtension(file, ".result.json");
-            if (running.Count > 0) Waits.Add(new Waiting(target, result, running, DateTime.UtcNow + WaitForRunning));
-            else Write(target, result);
+            Incoming.Enqueue(new Dropped(Path.GetFileName(file), text, Path.ChangeExtension(file, ".result.json")));
+        }
+    }
+
+    /// <summary>The tick: runs what the look read, in the order it read it; result files are written off the tick
+    /// (<see cref="OffTickWriter"/>). Returns how many files' lines ran.</summary>
+    private static int RunDropped()
+    {
+        Flush();
+        var done = 0;
+        while (Incoming.TryDequeue(out var d))
+        {
+            var result = Run(d.Name, d.Text, out var running);
+            if (running.Count > 0) Waits.Add(new Waiting(d.Target, result, running, DateTime.UtcNow + WaitForRunning));
+            else Write(d.Target, result);
             done++;
         }
-        Flush();
+        if (done > 0) Flush();
         return done;
     }
 
@@ -152,18 +172,9 @@ internal static class ConsoleControl
         }
     }
 
-    private static void Write(string target, JsonObject doc)
-    {
-        try
-        {
-            File.WriteAllText(target + ".tmp", doc.ToJsonString(Indented));
-            File.Move(target + ".tmp", target, overwrite: true);
-        }
-        catch (IOException e)
-        {
-            Backend.Current.Log(0, LogLevel.Warn, $"kiln.chat: console: cannot write {target}: {e.Message}");
-        }
-    }
+    private static void Write(string target, JsonObject doc) =>
+        OffTickWriter.Write(target, doc.ToJsonString(Indented),
+            e => Backend.Current.Log(0, LogLevel.Warn, $"kiln.chat: console: cannot write {target}: {e.Message}"));
 
     /// <summary>Who a file's lines run as until a <c>#as</c> line: on a hosting game whose local player is in the world,
     /// the console acting as that player; else the console.</summary>

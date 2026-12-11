@@ -2557,6 +2557,10 @@ Kiln.WorldOutline.State.get -> Kiln.OutlineState
 [KILNX033]Kiln.UiKey.E = 27 -> Kiln.UiKey
 [KILNX033]Kiln.UiKey.G = 29 -> Kiln.UiKey
 [KILNX033]Kiln.UiKey.GamepadB = 22 -> Kiln.UiKey
+[KILNX033]Kiln.UiKey.GamepadDpadDown = 51 -> Kiln.UiKey
+[KILNX033]Kiln.UiKey.GamepadDpadLeft = 52 -> Kiln.UiKey
+[KILNX033]Kiln.UiKey.GamepadDpadRight = 53 -> Kiln.UiKey
+[KILNX033]Kiln.UiKey.GamepadDpadUp = 50 -> Kiln.UiKey
 [KILNX033]Kiln.UiKey.GamepadLT = 20 -> Kiln.UiKey
 [KILNX033]Kiln.UiKey.GamepadRT = 21 -> Kiln.UiKey
 [KILNX033]Kiln.UiKey.H = 30 -> Kiln.UiKey

@@ -232,19 +232,19 @@ internal static unsafe class ItemRemap
     // kiln/config/replication.json {"vanillaWithoutRemap": "refuse" | "allow"}: what happens to a client without Kiln while
     // Kiln-only items exist and the remap cannot run on this game build. Default "refuse" (it could crash on an id it does
     // not know); "allow" lets it in anyway, at the server owner's risk. Read again when the file changes.
-    private static DateTime _cfgStamp;
+    // The file as the off-tick look last found it (WatchedFiles: both answers below are asked on the server tick, per step and
+    // per peer, and they stat'ed the file each time; HTR, 2026-12-10: a stat on the tick held the hosted world on a slow disk).
+    private static WatchedFiles.Text? _cfgText;
     private static bool _allow;
     internal static bool AllowWithoutRemap()
     {
         try
         {
-            var file = Path.Combine(KilnPaths.Config, "replication.json");
-            var stamp = File.Exists(file) ? File.GetLastWriteTimeUtc(file) : DateTime.MinValue;
-            if (stamp == _cfgStamp) return _allow;
-            _cfgStamp = stamp;
+            var text = WatchedFiles.Get(Path.Combine(KilnPaths.Config, "replication.json"));
+            if (ReferenceEquals(text, _cfgText)) return _allow;
+            _cfgText = text;
             var was = _allow;
-            _allow = stamp != DateTime.MinValue &&
-                     System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))?["vanillaWithoutRemap"]?.GetValue<string>() is "allow";
+            _allow = Setting(text, "vanillaWithoutRemap") is "allow";
             if (_allow != was)
                 ReplNetLog.Warn(_allow
                     ? "repl: replication.json vanillaWithoutRemap \"allow\": clients without Kiln are let in even when Kiln-only items cannot be hidden from them"
@@ -258,23 +258,29 @@ internal static unsafe class ItemRemap
         return _allow;
     }
 
+    // replication.json's string at `key`; null when there is no file or no such key. A file that could not be read throws.
+    private static string? Setting(WatchedFiles.Text text, string key)
+    {
+        if (!text.Exists) return null;
+        if (text.Content is null) throw new IOException(text.Error ?? "not read");
+        return System.Text.Json.Nodes.JsonNode.Parse(text.Content)?[key]?.GetValue<string>();
+    }
+
     // kiln/config/replication.json {"kilnClientsMissingItems": "show" | "hide"} (null-item): "show" (the default) leaves a Kiln client that
     // reports it shows what it lacks as "Missing mod item" out of the remap (it gets the real ids, and the null item stands for what it
     // lacks); "hide" covers every Kiln client lacking the content as before, an empty slot for each Kiln item until its content is current.
     // Read again when the file changes.
-    private static DateTime _showStamp;
+    private static WatchedFiles.Text? _showText;
     private static bool _show = true;
     internal static bool KilnClientsSeeMissingItems()
     {
         try
         {
-            var file = Path.Combine(KilnPaths.Config, "replication.json");
-            var stamp = File.Exists(file) ? File.GetLastWriteTimeUtc(file) : DateTime.MinValue;
-            if (stamp == _showStamp) return _show;
-            _showStamp = stamp;
+            var text = WatchedFiles.Get(Path.Combine(KilnPaths.Config, "replication.json"));
+            if (ReferenceEquals(text, _showText)) return _show;
+            _showText = text;
             var was = _show;
-            _show = stamp == DateTime.MinValue ||
-                    System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))?["kilnClientsMissingItems"]?.GetValue<string>() is not "hide";
+            _show = Setting(text, "kilnClientsMissingItems") is not "hide";
             if (_show != was)
                 ReplNetLog.Warn(_show
                     ? "repl: replication.json kilnClientsMissingItems \"show\" (the default): a Kiln client that reports what it lacks shows it as \"Missing mod item\" and is not remapped"

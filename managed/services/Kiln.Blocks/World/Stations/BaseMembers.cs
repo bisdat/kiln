@@ -528,7 +528,11 @@ internal sealed class MemberStore(string path)
     {
         lock (_lock)
         {
-            if (_broken is not null && (_brokenByAccess || Stamp() != _brokenStamp))
+            // the file as the off-tick look found it (WatchedFiles: no stat on the server tick every 25 steps while it is broken;
+            // HTR, 2026-12-10, a stat on the tick held the hosted world on a slow disk): read again once the look could read
+            // it (broken by access) or it changed (broken content)
+            if (_broken is not null && (_brokenByAccess ? WatchedFiles.Get(Path) is var seen && (seen.Content is not null || !seen.Exists)
+                    : StampOf(WatchedFiles.Get(Path)) != _brokenStamp))
             {
                 _records = null;
                 _broken = null;
@@ -537,6 +541,9 @@ internal sealed class MemberStore(string path)
             return _broken;
         }
     }
+
+    private static (bool, long, DateTime) StampOf(WatchedFiles.Text seen) =>
+        seen.Exists ? (true, seen.Stamp.Length, new DateTime(seen.Stamp.Ticks, DateTimeKind.Utc)) : default;
 
     private (bool, long, DateTime) Stamp()
     {
