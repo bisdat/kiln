@@ -81,20 +81,23 @@ public sealed class AimEffectsTests
         var lines = Lines(Point([new EffectBlock { On = EffectOn.Caster, Teleport = new TeleportBlock(), AimRange = 25 }], "tp-aim"));
         // the aim in the program (a signal carries no root), then the place and who moves, as a teleport to a place
         var aim = Array.IndexOf(lines, "kiln.AimPoint(caster, teleportRange1, teleportAim1, _)");
-        Assert.True(aim >= 0 && lines[aim + 1] == "kiln.Signal(teleportAim1, teleportTo1)" && lines[aim + 2] == "kiln.Signal(caster, teleportWho1)", string.Join("\n", lines));
-        Assert.Equal([EffectActions.Kind.TeleportPlace, EffectActions.Kind.TeleportWho], Specs("tp-aim").Select(s => s.Kind).Order());
+        Assert.True(aim >= 0 && lines[aim + 1] == "kiln.Signal(caster, teleportBy1)" && lines[aim + 2] == "kiln.Signal(teleportAim1, teleportTo1)"
+                    && lines[aim + 3] == "kiln.Signal(caster, teleportWho1)", string.Join("\n", lines));
+        Assert.Equal([EffectActions.Kind.By, EffectActions.Kind.TeleportPlace, EffectActions.Kind.TeleportWho, EffectActions.Kind.Fail], Specs("tp-aim").Select(s => s.Kind).Order());
+        Assert.All(Specs("tp-aim"), s => Assert.Equal("spell blink", s.Block));
+        Assert.Contains("kiln.Signal(caster, noAim1)", lines);  // no aim: it fails (EffectFailedEvent), onFail or not
         Assert.Contains(25f, AimCache.WantedRanges);
     }
 
     [Fact]
     public void A_teleport_to_the_place_signals_the_place_then_who_moves()
     {
-        var lines = Lines(Point([new EffectBlock { On = EffectOn.Caster, Teleport = new TeleportBlock { To = TeleportTo.Place, Sight = false } }], "tp-place"));
+        var lines = Lines(Point([new EffectBlock { On = EffectOn.Caster, Teleport = new TeleportBlock { To = TeleportTo.Place, Sight = null } }], "tp-place"));
         var place = Array.FindIndex(lines, l => l == "kiln.Signal(origin, teleportTo1)");
         var who = Array.FindIndex(lines, l => l == "kiln.Signal(caster, teleportWho1)");
         Assert.True(place >= 0 && who == place + 1, string.Join("\n", lines));  // in that order, one after the other
-        Assert.Equal([EffectActions.Kind.TeleportPlace, EffectActions.Kind.TeleportWho], Specs("tp-place").Select(s => s.Kind).Order());
-        Assert.All(Specs("tp-place"), s => Assert.False(s.Teleport!.Sight));
+        Assert.Equal([EffectActions.Kind.By, EffectActions.Kind.TeleportPlace, EffectActions.Kind.TeleportWho], Specs("tp-place").Select(s => s.Kind).Order());
+        Assert.All(Specs("tp-place").Where(s => s.Kind != EffectActions.Kind.By), s => Assert.Null(s.Teleport!.Sight));
     }
 
     [Fact]
@@ -102,7 +105,7 @@ public sealed class AimEffectsTests
     {
         var listing = Point([new EffectBlock { On = EffectOn.Caster, Teleport = new TeleportBlock { To = TeleportTo.Respawn } }], "tp-home");
         Assert.Contains("kiln.Signal(caster, teleportHome1)", listing);
-        Assert.Equal(EffectActions.Kind.TeleportRespawn, Specs("tp-home").Single().Kind);
+        Assert.Equal(EffectActions.Kind.TeleportRespawn, Specs("tp-home").Single(s => s.Kind != EffectActions.Kind.By).Kind);
     }
 
     [Fact]
@@ -180,34 +183,47 @@ public sealed class AimEffectsTests
     public void The_json_shape_reads()
     {
         const string json = """
-            { "at": "aim", "aimRange": 35, "teleport": { "to": "place", "sight": false }, "leech": { "health": 0.2 },
+            { "at": "aim", "aimRange": 35, "teleport": { "to": "place", "sight": false }, "leech": { "health": 0.2 }, "onFail": [ { "on": "caster", "restores": { "mana": 5 } } ],
               "dig": { "radius": 2, "strength": "tntT3", "along": true, "keep": false }, "gives": { "item": "Material_T1_Wood_Logs", "count": 4 } }
             """;
         var e = JsonSerializer.Deserialize<EffectBlock>(json, BlockJson.SharedOptions)!;
         Assert.Equal(PlaceAt.Aim, e.At);
         Assert.Equal(35f, e.AimRange);
-        Assert.Equal(new TeleportBlock { To = TeleportTo.Place, Sight = false }, e.Teleport);
+        Assert.Equal(new TeleportBlock { To = TeleportTo.Place, Sight = null }, e.Teleport);
+        Assert.Equal(5, e.OnFail!.Single().Inline!.Restores!.Mana);
         Assert.Equal(0.2f, e.Leech!.Health);
         Assert.Equal(new DigBlock { Radius = 2, Strength = DigStrength.TntT3, Along = true, Keep = false }, e.Dig);
         Assert.Equal(new GiveBlock { Item = "Material_T1_Wood_Logs", Count = 4 }, e.Gives);
         Assert.Equal(TeleportTo.Respawn, JsonSerializer.Deserialize<TeleportBlock>("""{ "to": "respawn" }""", BlockJson.SharedOptions)!.To);
-        var z = JsonSerializer.Deserialize<ZoneBlock>("""{ "radius": 2, "seconds": 3, "at": "aim", "aimRange": 20, "effects": [] }""", BlockJson.SharedOptions)!;
+        var z = JsonSerializer.Deserialize<ZoneBlock>("""{ "radius": 2, "seconds": 3, "at": "aim", "aimRange": 20, "effects": [], "onFail": [] }""", BlockJson.SharedOptions)!;
         Assert.Equal(PlaceAt.Aim, z.At);
         Assert.Equal(20f, z.AimRange);
+        Assert.Empty(z.OnFail!);
+        // sight: a word or a boolean, and the teleport's new checks (the teleport-blink lane)
+        TeleportBlock Tp(string j) => JsonSerializer.Deserialize<TeleportBlock>(j, BlockJson.SharedOptions)!;
+        Assert.Equal(LineOfSight.Voxels, Tp("{}").Sight);
+        Assert.Equal(LineOfSight.Voxels, Tp("""{ "sight": true }""").Sight);
+        Assert.Equal(LineOfSight.Voxels, Tp("""{ "sight": "voxels" }""").Sight);
+        Assert.Equal(LineOfSight.Solid, Tp("""{ "sight": "solid" }""").Sight);
+        Assert.Null(Tp("""{ "sight": "off" }""").Sight);
+        Assert.Null(Tp("""{ "sight": false }""").Sight);
+        Assert.ThrowsAny<JsonException>(() => Tp("""{ "sight": "walls" }"""));
+        Assert.Equal(new TeleportBlock { Sight = LineOfSight.Solid, StopShort = false, FindGround = GroundSearch.Below, MaxGroundOffset = 1.5f },
+            Tp("""{ "sight": "solid", "stopShort": false, "findGround": true, "maxGroundOffset": 1.5 }"""));
+        Assert.Equal(GroundSearch.Below, Tp("{}").FindGround);
+        Assert.Equal(10f, Tp("{}").MaxGroundOffset);
+        Assert.Equal(GroundSearch.Game, Tp("""{ "findGround": "game" }""").FindGround);
+        Assert.Equal(GroundSearch.Off, Tp("""{ "findGround": false }""").FindGround);
+        Assert.Equal(GroundSearch.Off, Tp("""{ "findGround": "off" }""").FindGround);
+        Assert.ThrowsAny<JsonException>(() => Tp("""{ "findGround": "around" }"""));
+        Assert.Null(JsonSerializer.Deserialize<DigBlock>("{}", BlockJson.SharedOptions)!.Sight);
+        Assert.Equal(LineOfSight.Solid, JsonSerializer.Deserialize<DigBlock>("""{ "sight": "solid" }""", BlockJson.SharedOptions)!.Sight);
+        // written back as it reads
+        foreach (var t in new[] { new TeleportBlock(), new TeleportBlock { Sight = null }, new TeleportBlock { Sight = LineOfSight.Solid, MaxGroundOffset = 2 },
+                     new TeleportBlock { FindGround = GroundSearch.Game }, new TeleportBlock { FindGround = GroundSearch.Off } })
+            Assert.Equal(t, Tp(JsonSerializer.Serialize(t, BlockJson.SharedOptions)));
     }
 
-    [Fact]
-    public void A_teleport_stops_short_of_a_wall_and_goes_on_when_clear()
-    {
-        var from = new WorldPosition(0, 10, 0);
-        var to = new WorldPosition(10, 10, 0);
-        var stop = EffectActions.Stop(from, to, _ => new VoxelSightResult(true, null, false, new VoxelRayHit(new WorldPosition(4, 10, 0), 4, 1, 1)));
-        Assert.NotNull(stop);
-        Assert.Equal(3.4, stop!.Value.X, 6);
-        Assert.Null(EffectActions.Stop(from, to, _ => new VoxelSightResult(true, null, true, null)));        // clear
-        Assert.Null(EffectActions.Stop(from, to, _ => new VoxelSightResult(false, "NotLoaded", false, null))); // not known: straight there
-        Assert.Equal(0, EffectActions.Stop(from, to, _ => new VoxelSightResult(true, null, false, new VoxelRayHit(from, 0, 1, 1)))!.Value.X, 6);
-    }
 
     [Fact]
     public void A_dig_along_the_line_blasts_every_radius_and_ends_at_the_place()
@@ -241,7 +257,7 @@ public sealed class AimEffectsTests
         // 0.2.0-dev.32.37 review: a dig whose caster signal is missing (the core drops signals when its queue is full) used to
         // run with no owner, so without the player's build rights; another impact's caster never stands in for it
         const string mod = "dig-order";
-        var by = EffectActions.Tag(new EffectActions.Spec(mod, EffectActions.Kind.DigBy, 0, null, null));
+        var by = EffectActions.Tag(new EffectActions.Spec(mod, EffectActions.Kind.By, 0, null, null));
         var dig = EffectActions.Tag(new EffectActions.Spec(mod, EffectActions.Kind.Dig, 50, null, new DigBlock()));
         var place = new byte[56];
         Assert.True(AimCache.WriteTransform(place, new WorldPosition(1, 2, 3), 0));

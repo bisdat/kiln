@@ -10,6 +10,12 @@
 //  - a leech perk run on the bot gives back shares of a real hit's damage (health and mana);
 //  - an effect that gives items fills the inventory, and Items.GiveOrDrop drops what does not fit;
 //  - Players.RespawnPointOf names the bot's respawn point, and a teleport to it moves the bot there.
+// The teleport-blink lane (32.37, More Spells' Blink) adds:
+//  - a blink at a closed door: voxels go through it, solid stops short of it, solid without stopping short is refused and onFail runs;
+//  - a blink whose view meets no surface (over the edge, at the sky): refused with maxGroundOffset 1, and by default when the view ends
+//    high in the air; Blink.Check of a point in the air; EffectFailedEvent for each refusal;
+//  - two checks for the More Spells author: a negative resist-* in a status's modifies on an NPC raises the damage it takes, and a kill
+//    by a zone's tick fires a perk's onKill for the zone's caster.
 using System.Diagnostics;
 using System.Numerics;
 using System.Text.Json.Nodes;
@@ -20,7 +26,10 @@ namespace AimEffectsTest;
 public sealed class AimEffectsTestMod : Mod
 {
     private const string Me = "aim-effects-test";
-    private const string Logs = "Material_T1_Wood_Logs";
+    private const string Logs = "Material_T1_Wood_Logs", Twigs = "Material_T1_Twigs", Scraps = "Material_T1_Metal_Scraps";
+    private const string DoorTemplate = "Prop_Door_Small_Wood_Crafted";
+    private readonly List<EffectFailedEvent> _failed = [];
+    private readonly List<EntityId> _placed = [];
     private int _pass, _fail;
     private readonly List<EntityId> _spawned = [];
     private readonly List<(ulong Step, ImpactRef Impact)> _started = [];
@@ -54,6 +63,41 @@ public sealed class AimEffectsTestMod : Mod
         Blocks.Define("gift", new AbilityBlock
         {
             Name = "Gift", Delivery = new SelfBlock { Effects = [new EffectBlock { On = EffectOn.Caster, Gives = new GiveBlock { Item = Logs, Count = 3 } }] },
+        });
+        // teleport-blink: onFail gives a twig, so a refusal is seen in the bag as well as in EffectFailedEvent
+        EffectRef[] failMark = [new EffectBlock { On = EffectOn.Caster, Gives = new GiveBlock { Item = Twigs, Count = 1 } }];
+        Blocks.Define("blink-solid", new AbilityBlock
+        {
+            Name = "Blink, solid", Delivery = new SelfBlock { Effects = [new EffectBlock { On = EffectOn.Caster, AimRange = 40, OnFail = failMark,
+                Teleport = new TeleportBlock { Sight = LineOfSight.Solid } }] },
+        });
+        Blocks.Define("blink-strict", new AbilityBlock
+        {
+            Name = "Blink, solid, refused", Delivery = new SelfBlock { Effects = [new EffectBlock { On = EffectOn.Caster, AimRange = 40, OnFail = failMark,
+                Teleport = new TeleportBlock { Sight = LineOfSight.Solid, StopShort = false } }] },
+        });
+        Blocks.Define("blink-cliff", new AbilityBlock
+        {
+            Name = "Blink, 1 m footing", Delivery = new SelfBlock { Effects = [new EffectBlock { On = EffectOn.Caster, AimRange = 20, OnFail = failMark,
+                Teleport = new TeleportBlock { MaxGroundOffset = 1 } }] },
+        });
+        Blocks.Define("blink-far", new AbilityBlock
+        {
+            Name = "Blink, 20 m", Delivery = new SelfBlock { Effects = [new EffectBlock { On = EffectOn.Caster, AimRange = 20, OnFail = failMark, Teleport = new TeleportBlock() }] },
+        });
+        Blocks.Define("fire-weakness", new StatusBlock { Name = "Fire Weakness", Seconds = 120, Modifies = { [Stat.ResistFire] = -0.5 } });
+        Blocks.Define("kill-gift", new PerkBlock
+        {
+            Name = "Kill Gift", OnKill = new HitsRef { new EffectBlock { On = EffectOn.Caster, Gives = new GiveBlock { Item = Scraps, Count = 1 } } },
+        });
+        Blocks.Define("kill-zone", new AbilityBlock
+        {
+            Name = "Kill Zone",
+            Delivery = new ZoneBlock { Radius = 3, Seconds = 3, TickEvery = 0.5, At = PlaceAt.Aim, AimRange = 40, Effects = [new EffectBlock { Damage = Damage.Fire(60) with { Flat = true } }] },
+        });
+        Events.On<EffectFailedEvent>(e =>
+        {
+            lock (_failed) _failed.Add(e);
         });
         Blocks.Define("leech-perk", new PerkBlock
         {
@@ -126,6 +170,12 @@ public sealed class AimEffectsTestMod : Mod
             await TestLeech(bot);
             await TestGives(bot);
             await TestRecall(bot);
+            await Kiln.Teleport.To(bot.Entity, save with { X = save.X + 12 }, new TeleportOptions { FindGround = true });
+            await Steps(120);
+            await TestDoorBlink(bot);
+            await TestNoFooting(bot);
+            await TestResist(bot);
+            await TestZoneKill(bot);
         }
         catch (Exception e)
         {
@@ -134,6 +184,7 @@ public sealed class AimEffectsTestMod : Mod
         finally
         {
             foreach (var e in _spawned) try { if (Spawn.Exists(e)) Spawn.Destroy(e); } catch { }
+            foreach (var e in _placed) try { if (World.Exists(e)) Build.RemoveProp(e, new BuildOptions { Flags = BuildFlags.InBases }); } catch { }
             Info($"summary: {_pass} PASS, {_fail} FAIL");
             Log.Info($"{Me}: done");
         }
@@ -347,5 +398,174 @@ public sealed class AimEffectsTestMod : Mod
         var after = World.Position(bot.Entity)!.Value;
         Check(Flat(after, home.Position) < 25 && Flat(before, home.Position) > 30,
             $"a teleport to the respawn point lands there: {before} -> {after}, the point at {home.Position} ({home.DisplayName})");
+    }
+
+    // ---------------------------------------------------------------------------------------------- teleport-blink ----
+
+    private int Count(LabBotInfo bot, string item) => Items.Lookup(item) is { } it ? Items.Read(bot.Entity)?.Count(it.Id) ?? -1 : -1;
+
+    private List<EffectFailedEvent> FailedSince(int from)
+    {
+        lock (_failed) return _failed.Skip(from).ToList();
+    }
+
+    private int FailedCount()
+    {
+        lock (_failed) return _failed.Count;
+    }
+
+    private async Task<(WorldPosition Before, WorldPosition After, int Twigs, List<EffectFailedEvent> Failed)> CastBlink(LabBotInfo bot, string block, WorldPosition from)
+    {
+        await Kiln.Teleport.To(bot.Entity, from, new TeleportOptions { FindGround = true });
+        await Steps(30);
+        var twigs = Count(bot, Twigs);
+        var failed = FailedCount();
+        var before = World.Position(bot.Entity)!.Value;
+        await Cast(bot, block, 45);
+        var after = World.Position(bot.Entity)!.Value;
+        return (before, after, Count(bot, Twigs) - twigs, FailedSince(failed));
+    }
+
+    private async Task TestDoorBlink(LabBotInfo bot)
+    {
+        var home = World.Position(bot.Entity)!.Value;
+        if (await Site(bot, 1.2, 12) is not { } target) { Check(false, "open ground 12 m out for the door blink"); return; }
+        var heading = Math.Atan2(target.X - home.X, target.Z - home.Z);
+        var midX = home.X + (target.X - home.X) * 0.45;
+        var midZ = home.Z + (target.Z - home.Z) * 0.45;
+        if (await Surface(midX, midZ, home.Y) is not { } mid) { Check(false, "ground for the door"); return; }
+        var door = Build.PlaceProp(DoorTemplate, mid, Quaternion.CreateFromAxisAngle(Vector3.UnitY, (float)heading), 0, new BuildOptions { Flags = BuildFlags.InBases });
+        _placed.Add(door);
+        await Steps(40);
+        var state = Doors.State(door);
+        var chest = home with { Y = home.Y + 1.5 };
+        var line = Queries.LineOfSightBetween(chest, target with { Y = target.Y + 1 }, LineOfSight.Solid);
+        var voxels = Queries.LineOfSightBetween(chest, target with { Y = target.Y + 1 }, LineOfSight.Voxels);
+        Info($"door {door} ({state.DisplayName}) at {World.Position(door)}: {state.State} {state.Reason}; solid line: ok {line.Ok} visible {line.Visible} " +
+             $"blocked at {line.BlockedAt:F2} by {line.Door?.DisplayName ?? line.Obstruction?.ToString() ?? "-"} ({line.Reason}); voxels: visible {voxels.Visible} ({voxels.Reason})");
+        Check(state.State == DoorOpenState.Closed && line.Ok && !line.Visible && line.Door is not null && voxels.Ok && voxels.Visible,
+            $"LineOfSightBetween: a closed door between the bot and its aim blocks Solid ({line.BlockedAt:F2} m), not Voxels");
+        await Look(bot, target);
+        var want = await AimOf(bot);
+        Info($"aim through the door: {want}");
+        // voxels (the default sight): through the door, as before
+        var (b0, a0, _, _) = await CastBlink(bot, "blink", home);
+        await Look(bot, target);
+        Info($"blink (voxels) through the door: {b0} -> {a0}");
+        Check(Flat(a0, b0) > 8, $"a voxels blink goes through the closed door: {Flat(a0, b0):F1} m");
+        // solid, stopping short: before the door
+        await Kiln.Teleport.To(bot.Entity, home, new TeleportOptions { FindGround = true });
+        await Steps(20);
+        await Look(bot, target);
+        var (b1, a1, t1, f1) = await CastBlink(bot, "blink-solid", home);
+        var doorAt = World.Position(door)!.Value;
+        Info($"blink-solid: {b1} -> {a1}; door at {doorAt}; failures {string.Join("; ", f1)}");
+        Check(Flat(a1, b1) > 1 && Flat(a1, b1) < Flat(doorAt, b1) && t1 == 0,
+            $"a solid blink stops short of the closed door: moved {Flat(a1, b1):F2} m, the door {Flat(doorAt, b1):F2} m out");
+        // solid, refusing: not moved, onFail ran, the event says Blocked
+        await Look(bot, target);
+        var (b2, a2, t2, f2) = await CastBlink(bot, "blink-strict", home);
+        Info($"blink-strict: {b2} -> {a2}; twigs +{t2}; failures {string.Join("; ", f2)}");
+        Check(Flat(a2, b2) < 0.5 && t2 == 1 && f2.Any(f => f.Failure == EffectFailure.Blocked && f.Target == bot.Entity && f.Caster == bot.Entity && f.Blink?.Refusal == BlinkRefusal.Blocked),
+            $"a solid blink at a closed door with stopShort off is refused and onFail runs: moved {Flat(a2, b2):F2} m, twigs +{t2}, {f2.FirstOrDefault()}");
+        Build.RemoveProp(door, new BuildOptions { Flags = BuildFlags.InBases });
+        await Steps(10);
+    }
+
+    // The bot's camera at its chest height looking along `heading`, pitched up by `pitch` radians.
+    private async Task LookAlong(LabBotInfo bot, double heading, double pitch)
+    {
+        var at = World.Position(bot.Entity)!.Value;
+        var far = new WorldPosition(at.X + Math.Sin(heading) * 60, at.Y + 2.5 + Math.Tan(pitch) * 63, at.Z + Math.Cos(heading) * 60);
+        await Look(bot, far);
+    }
+
+    private async Task TestNoFooting(LabBotInfo bot)
+    {
+        var home = World.Position(bot.Entity)!.Value;
+        // Blink.Check of a point 6 m up in the air: no footing within 1 m, footing within the default 10 m
+        var air = home with { X = home.X + 3, Y = home.Y + 6 };
+        var strict = Blink.Check(bot.Entity, air, new BlinkOptions { MaxGroundOffset = 1 });
+        var plain = Blink.Check(bot.Entity, air);
+        Info($"Blink.Check 6 m up: {strict}; default: {plain}");
+        Check(strict.Refusal == BlinkRefusal.NoGround && plain.Ok && plain.Landing is { } l && Math.Abs(l.Y - home.Y) < 3,
+            $"Blink.Check: no footing within 1 m of a point in the air is NoGround, the default 10 m lands on the ground ({plain.Landing})");
+        for (var i = 0; i < 8; i++)
+        {
+            var heading = 0.3 + i * Math.PI / 4;
+            await LookAlong(bot, heading, 0.02);
+            var aim = Players.AimPoint(bot.Entity, 20);
+            if (aim is not { Kind: AimTargetKind.Ground }) { Info($"heading {heading:F2}: the view meets {aim?.Kind}, not open air"); continue; }
+            Info($"heading {heading:F2}: a level view ends in the air over {aim.Position}");
+            var (b1, a1, t1, f1) = await CastBlink(bot, "blink-cliff", home);
+            Check(Flat(a1, b1) < 0.5 && t1 == 1 && f1.Any(f => f.Failure == EffectFailure.NoGround),
+                $"a blink whose view ends in the air with maxGroundOffset 1 (over the edge) is refused and onFail runs: moved {Flat(a1, b1):F2} m, twigs +{t1}, {f1.FirstOrDefault()}");
+            await LookAlong(bot, heading, 0.02);
+            var (b2, a2, t2, f2) = await CastBlink(bot, "blink-far", home);
+            Check(Flat(a2, b2) > 10 && t2 == 0 && f2.Count == 0,
+                $"the same view with the default footing (10 m) blinks to the ground below the view's end: {Flat(a2, b2):F1} m");
+            await Kiln.Teleport.To(bot.Entity, home, new TeleportOptions { FindGround = true });
+            await Steps(30);
+            await LookAlong(bot, heading, 0.75);
+            var sky = Players.AimPoint(bot.Entity, 20);
+            var (b3, a3, t3, f3) = await CastBlink(bot, "blink-far", home);
+            Info($"at the sky: aim {sky}; {b3} -> {a3}; {string.Join("; ", f3)}");
+            Check(Flat(a3, b3) < 0.5 && t3 == 1 && f3.Any(f => f.Failure is EffectFailure.NoGround or EffectFailure.NoAim),
+                $"a blink at the sky (the view ends 13 m up) is refused by default and onFail runs: moved {Flat(a3, b3):F2} m, {f3.FirstOrDefault()}");
+            return;
+        }
+        Check(false, "a level view that meets no surface within 20 m (all eight headings met something)");
+    }
+
+    private async Task TestResist(LabBotInfo bot)
+    {
+        if (await Site(bot, 5.2, 6) is not { } spot) { Check(false, "ground for the resist Vukah"); return; }
+        var vukah = await Spawn.Entity("Enemy_Vukah_Melee", spot, 0, new SpawnOptions { Tag = Me, Flags = SpawnFlags.Transient });
+        _spawned.Add(vukah);
+        await Steps(20);
+        async Task<int> FireHit()
+        {
+            lock (_damaged) _damaged.Clear();
+            var at = World.Position(vukah)!.Value;
+            var r = await Explosions.Explode(at with { Y = at.Y + 1 }, new ExplosionSpec { Radius = 1.5f, ExactRadius = true, Owner = bot.Entity, Damage = new DamageSetup { Fire = 20 }, Look = ExplosionLook.None });
+            await Steps(10);
+            lock (_damaged) return _damaged.Where(d => d.Target == vukah).Sum(d => d.Amount);
+        }
+        var plain = await FireHit();
+        var status = Blocks.Find("fire-weakness", Me)!;
+        await Abilities.ApplyBuff(vukah, status.Guid, TimeSpan.FromSeconds(60), bot.Entity);
+        await Steps(10);
+        var has = Abilities.BuffsOf(vukah).Any(b => b.Id == BuffId.Of(status.Guid).Value);
+        var weak = await FireHit();
+        Info($"resist: a 20 fire hit dealt {plain} to the Vukah; with resist-fire -0.5 ({(has ? "on" : "not on")} it): {weak}");
+        Check(has && plain > 0 && weak > plain, $"a negative resist-fire in a status's modifies raises the fire damage an NPC takes: {plain} -> {weak}");
+        if (Spawn.Exists(vukah)) Spawn.Destroy(vukah);
+    }
+
+    private async Task TestZoneKill(LabBotInfo bot)
+    {
+        var low = JsonNode.Parse(Blocks.Lowered("kill-gift", Me) ?? "{}");
+        var guid = (low?["programs"] as JsonArray)?.FirstOrDefault()?["guid"] is { } g ? Guid.Parse((string)g!) : Guid.Empty;
+        if (!Check(guid != Guid.Empty, $"the kill-gift perk's program: {guid}")) return;
+        var perk = await Abilities.RunProgram(guid, World.Position(bot.Entity)!.Value, new ImpactOptions { Root = bot.Entity });
+        _spawned.Add(perk);
+        if (await Site(bot, 2.0, 10) is not { } spot) { Check(false, "ground for the zone's Vukah"); return; }
+        var vukah = await Spawn.Entity("Enemy_Vukah_Melee", spot, 0, new SpawnOptions { Tag = Me, Flags = SpawnFlags.Transient });
+        _spawned.Add(vukah);
+        await Steps(20);
+        var hp = Abilities.Attributes.Get(vukah, AbilityResource.Health) ?? 0;
+        if (hp > 30) await Combat.Damage(vukah, (int)hp - 20, default, new DamageOptions { NoCredit = true });
+        await Steps(6);
+        await Look(bot, World.Position(vukah)!.Value);
+        var scraps = Count(bot, Scraps);
+        lock (_damaged) _damaged.Clear();
+        await Cast(bot, "kill-zone", 150);
+        var dead = !World.Exists(vukah) || (Abilities.Attributes.Get(vukah, AbilityResource.Health) ?? 0) <= 0;
+        string seen;
+        lock (_damaged) seen = string.Join("; ", _damaged.Where(d => d.Target == vukah).Select(d => $"{d.Amount} by {d.Attacker}"));
+        var gained = Count(bot, Scraps) - scraps;
+        Info($"zone kill: the Vukah had {hp} health, then {Abilities.Attributes.Get(vukah, AbilityResource.Health)}; dead {dead}; hits {seen}; scraps +{gained}");
+        Check(dead && gained == 1, $"a kill by a zone's tick fires a perk's onKill for the zone's caster: dead {dead}, scraps +{gained}");
+        Spawn.Destroy(perk);
     }
 }

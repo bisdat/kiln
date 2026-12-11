@@ -737,7 +737,15 @@ client):
   factors: with no item behind the blast, `Explosion = 150` deals 150.
 - `PushBackStrength` (`PushBack`, default `Small`), `hitReactionType` (`HitReaction`, default `Medium`), both by the
   game's enum names through kiln.types; `NoiseRange` (default 35, as the game's bombs).
-- `DebuffType` / `DebuffDuration` when `Debuff` is set (a buff GUID; zero duration = the program's 12 s).
+- `DebuffType` / `DebuffDuration` when `Debuff` is set (a buff GUID; zero duration = the program's 12 s), or
+  `DebuffId` (since 0.2.0-dev.32.37): the game's buff by its id, for the many buffs whose GUID nothing names. Set one,
+  not both. The game's applyBuff finds a buff reference by its hash only, so Kiln writes the id's reference as
+  `ApplyBuffById` does; an id the game's buff table does not have is refused (`ArgumentException`) when the table can
+  be read (kiln.gamedata):
+  ```csharp
+  await Explosions.Explode(pos, new ExplosionSpec { Radius = 3f, Owner = player, DebuffId = GameBuffs.Ids.Burning_25e2886a,
+      DebuffDuration = TimeSpan.FromSeconds(6) });
+  ```
 - `SpawnTemplate_Pre` = no template when the carrier's own child is a crater: Kiln digs its own (`Terrain`), or none.
 - The friend filter (config `0x5bc6cb10`, the program's `impact_nodes.BoolValueNode::value`): off for
   `ExplosionTargets.Everyone` and for every unowned blast, back on for an owner's `NotFriends` on the carriers whose data
@@ -1337,16 +1345,19 @@ inside a world program). It is Kiln's own synchronous native, registered by the 
   inside the call (job thread, no ray). Nothing is cast until a block that places at the aim is compiled or a program
   first calls the native. After that:
   - a player whose aim a program asked for in the last 2 s is refreshed every step; when the budget below does not
-    reach them all (more than two such players with four ranges), they take turns from where the last step stopped;
+    reach them all (more than two such players), they take turns from where the last step stopped;
   - every other player in game is refreshed in turn, two a step;
   - an answer is at most one step old for a player in use, and never older than 1 s;
   - an answer of a player who now stands more than 8 m from where it was cast (a teleport, a respawn) is dropped;
-  - one view ray per player covers the longest range asked for, plus a ground ray for each shorter range the view
-    passes (the last four ranges asked for are kept);
-  - the cache casts at most 12 rays a step, out of the step's shared 64.
+  - each player is cast at up to six ranges of its own (since the teleport-blink lane of 0.2.0-dev.32.37; before, four
+    ranges for all mods together): the ranges its own calls asked for last, then the ranges compiled blocks place at
+    (most recent first, the last twelve kept), so a player's first cast of another spell finds its range cast; one view
+    ray covers the longest, plus a ground ray for each shorter range the view passes;
+  - the cache casts at most 16 rays a step, out of the step's shared 64.
 - **The first call.** A call for a range nobody asked for before answers 0 until the next step casts it.
 - **The point is the client's camera** ([Trust](player-state.md#aim-point-since-020-dev3237)): a modified client can aim
-  through a wall. A program that must not reach past one checks the way itself; Kiln's block teleports do (`sight`).
+  through a wall. A program that must not reach past one checks the way itself; Kiln's block teleports do (`sight`),
+  and so does a dig with `sight` ([blocks.md](../modding/blocks.md)).
 - **Only Kiln's.** No mod registers, declares or takes off a `kiln.*` native, nor a name whose FNV-1a-32 equals
   `kiln.AimPoint`'s (such a collision is easy to make): `Natives.Register`, `RegisterSync`, `Declare` and `DeclareTyped`
   throw `ArgumentException`, and the core refuses it too (lint KL514 for an `impact/natives.json` entry).

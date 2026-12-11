@@ -1,0 +1,62 @@
+{
+  "catalog": true,
+  "description": "Effect fields of the teleport-blink lane (32.37): every enum-valued effect field (on, at, knockback, flinch, area.affects, teleport.to/sight, dig.strength/sight) is no block name (KL314 only for onFail naming a missing effect); sight takes voxels/solid/off or a boolean; modifies takes mod attribute keys (mod:name, :base/:multiplier/:adder) beside premades, game attributes and GUIDs, and still refuses malformed keys (KL105); a summon style's tint on a VFX with a model parameter is KL321 with the reason, on one without it passes.",
+  "diagnostics": [
+    {
+      "code": "KL314",
+      "col": 78,
+      "file": "blocks/effects.json",
+      "line": 16,
+      "message": "no effect block \"no-such-effect\" in this mod's blocks/*.json or code (Kiln.Blocks refuses it at load); another mod's is \"mod-id:no-such-effect\"",
+      "severity": "warning"
+    },
+    {
+      "code": "KL105",
+      "col": 59,
+      "file": "blocks/effects.json",
+      "line": 17,
+      "message": "\"walls\" is not one of \"voxels\", \"solid\", \"off\"",
+      "severity": "error"
+    },
+    {
+      "code": "KL105",
+      "col": 69,
+      "file": "blocks/effects.json",
+      "line": 21,
+      "message": "key \"more-spells:\" is not one of \"strength\", \"constitution\", \"dexterity\", \"endurance\", \"intelligence\", \"spirit\", \"max-health\", \"max-mana\", \"max-stamina\", \"health-regen\", \"mana-regen\", \"stamina-regen\", ... (81 values)",
+      "severity": "error"
+    },
+    {
+      "code": "KL105",
+      "col": 88,
+      "file": "blocks/effects.json",
+      "line": 21,
+      "message": "key \"max-helth\" is not one of \"strength\", \"constitution\", \"dexterity\", \"endurance\", \"intelligence\", \"spirit\", \"max-health\", \"max-mana\", \"max-stamina\", \"health-regen\", \"mana-regen\", \"stamina-regen\", ... (81 values); did you mean \"max-health\"?",
+      "severity": "error"
+    },
+    {
+      "code": "KL105",
+      "col": 104,
+      "file": "blocks/effects.json",
+      "line": 21,
+      "message": "key \"Mod:Name\" is not one of \"strength\", \"constitution\", \"dexterity\", \"endurance\", \"intelligence\", \"spirit\", \"max-health\", \"max-mana\", \"max-stamina\", \"health-regen\", \"mana-regen\", \"stamina-regen\", ... (81 values)",
+      "severity": "error"
+    },
+    {
+      "code": "KL105",
+      "col": 119,
+      "file": "blocks/effects.json",
+      "line": 21,
+      "message": "key \"a:b:sideways\" is not one of \"strength\", \"constitution\", \"dexterity\", \"endurance\", \"intelligence\", \"spirit\", \"max-health\", \"max-mana\", \"max-stamina\", \"health-regen\", \"mana-regen\", \"stamina-regen\", ... (81 values)",
+      "severity": "error"
+    },
+    {
+      "code": "KL321",
+      "col": 77,
+      "file": "blocks/effects.json",
+      "line": 25,
+      "message": "Summon_Fixture_Golem_Aura has a model parameter (\"bodyModel\"): Kiln writes no parameter block for a VFX that takes a model, a mesh or a joint collection (the game keeps their loaded references beside the block), so its parameters, tint and size are refused on every route, a summon's style too (Kiln.Blocks refuses it). Leave them out, or pick a VFX without one",
+      "severity": "error"
+    }
+  ]
+}

@@ -2492,7 +2492,7 @@ fn blocks(out: &mut Out, m: &LMod, code: &Code, cat: Option<&Catalog>) {
     const STATUS_LOOKS: &[&str] = &["frost", "poison", "fire"];
     fn wants(k: &str) -> Option<(&'static [&'static str], &'static str, &'static [&'static str])> {
         Some(match k {
-            "onImpact" | "effects" | "onApply" | "onTick" | "onExpire" | "then" | "onUse" | "onEat" | "onRefused" | "onCast" | "onStart" | "do" | "onEnd" => (&["effect"], "an effect", &[]),
+            "onImpact" | "effects" | "onApply" | "onTick" | "onExpire" | "then" | "onUse" | "onEat" | "onRefused" | "onCast" | "onStart" | "do" | "onEnd" | "onFail" => (&["effect"], "an effect", &[]),
             "strength" => (&["strength"], "a strength", &[]),
             "onHit" | "onKill" | "onHitTaken" => (&["effect", "on-hit"], "an effect or an on-hit", &[]),
             "applies" | "status" | "feeds" | "removes" | "keeps" => (&["status"], "a status", &[]),
@@ -2553,6 +2553,20 @@ fn blocks(out: &mut Out, m: &LMod, code: &Code, cat: Option<&Catalog>) {
                             walk(&x.value, Some(x.key.as_str()), out);
                         }
                     }
+                    continue;
+                }
+                // Enum-valued fields that share a key with a block field are no block names (More Spells, 32.37): a dig's strength is
+                // a DigStrength ("soft", "tnt"), not a strength block; an affix roll's onFail is its cost rule ("downgrade"), not an
+                // effect (an effect's onFail is a list of effects, walked below).
+                if mm.key == "dig"
+                    && let Some(dig) = mm.value.as_object()
+                {
+                    for x in dig.iter().filter(|x| x.key != "strength") {
+                        walk(&x.value, Some(x.key.as_str()), out);
+                    }
+                    continue;
+                }
+                if mm.key == "onFail" && mm.value.as_str().is_some() {
                     continue;
                 }
                 // a cosmetic's slot is a vanity slot, not an armor slot block
@@ -3308,7 +3322,7 @@ fn vfx(out: &mut Out, m: &LMod, cat: Option<&Catalog>) -> usize {
             // a VFX that takes a model, a mesh or a joint collection gets no block of Kiln's (their references sit beside the block in the game's component)
             if let (Some(n), Some(r)) = (u.parameters.or(u.tint).or(u.size), info.params.iter().find(|p| matches!(p.ty.as_str(), "model" | "mesh" | "jointCollection"))) {
                 let label = r.name.clone().unwrap_or_else(|| format!("#{:08x}", r.hash));
-                out.push(Diagnostic::new(&f.display, codes::VFX_PARAMETER, n.span, &format!("{} takes a {} (\"{label}\"), which Kiln can't give a block of its own yet (Kiln.Blocks refuses it): leave its parameters, tint and size out", info.name, r.ty)).severity(Severity::Error));
+                out.push(Diagnostic::new(&f.display, codes::VFX_PARAMETER, n.span, &format!("{} has a {} parameter (\"{label}\"): Kiln writes no parameter block for a VFX that takes a model, a mesh or a joint collection (the game keeps their loaded references beside the block), so its parameters, tint and size are refused on every route, a summon's style too (Kiln.Blocks refuses it). Leave them out, or pick a VFX without one", info.name, r.ty)).severity(Severity::Error));
                 continue;
             }
             if let Some(t) = u.tint {

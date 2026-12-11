@@ -77,6 +77,13 @@ public sealed record BeamBlock : PlacedDelivery
 /// <summary>A place that keeps hitting whoever is in it: a circle (the default), a line or a ring, where it was put, moving on its own, or going with the caster.</summary>
 public sealed record ZoneBlock : PlacedDelivery
 {
+    /// <summary>With <c>At = PlaceAt.Aim</c>: effects that run on the caster when there is no aim (the caster is no player, looked
+    /// at the sky, nothing on the ground within reach). Then the zone does not happen at all (without it, it happens in front of
+    /// the caster, as before); <c>[]</c> just refuses. They run on the server a step later; C# sees an <see cref="EffectFailedEvent"/>.
+    /// Since 0.2.0-dev.32.37.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<EffectRef>? OnFail { get; init; }
+
     /// <summary>Metres: a circle's or a ring's. A line has <see cref="Length"/> and <see cref="Width"/> instead.</summary>
     public float Radius { get; init; }
     /// <summary>Its shape. Since 0.2.0-dev.32.37.</summary>
@@ -187,6 +194,13 @@ public enum DeliveryTargets
 /// (or the <see cref="Side"/> it is given).</summary>
 public sealed record SummonBlock : PlacedDelivery
 {
+    /// <summary>With <c>At = PlaceAt.Aim</c>: effects that run on the caster when there is no aim (the caster is no player, looked
+    /// at the sky, nothing on the ground within reach). Then the summon does not happen at all (without it, it happens in front of
+    /// the caster, as before); <c>[]</c> just refuses. They run on the server a step later; C# sees an <see cref="EffectFailedEvent"/>.
+    /// Since 0.2.0-dev.32.37.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<EffectRef>? OnFail { get; init; }
+
     /// <summary>What is spawned: a <c>GameTemplates</c> constant or a template's GUID.</summary>
     public required TemplateRef Template { get; init; }
     /// <summary>1 to 16, side by side.</summary>

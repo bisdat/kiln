@@ -283,7 +283,15 @@ public sealed record ExplosionSpec
     /// <summary>A buff each landed hit also applies (a buff GUID, as <see cref="Abilities.ApplyBuff"/> takes), or null.</summary>
     public Guid? Debuff { get; init; }
 
-    /// <summary>How long <see cref="Debuff"/> lasts; zero = the game's 12 seconds.</summary>
+    /// <summary><see cref="Debuff"/> named by the game's buff id rather than a GUID (since 0.2.0-dev.32.37):
+    /// <c>DebuffId = GameBuffs.Ids.Burning_25e2886a</c>, a <see cref="BuffId"/> from <c>BuffId.Parse("game:buff_25e2886a")</c> or
+    /// <c>EntityBuff.Id</c>, for the game's buffs whose GUID nothing names. The game's applyBuff looks a buff reference up
+    /// by its hash only, so the id is all it needs (as <c>Abilities.ApplyBuffById</c>). An id the game's buff table does not
+    /// have is refused (<see cref="ArgumentException"/>) when the table can be read; set this or <see cref="Debuff"/>, not
+    /// both.</summary>
+    public BuffId? DebuffId { get; init; }
+
+    /// <summary>How long <see cref="Debuff"/> (or <see cref="DebuffId"/>) lasts; zero = the game's 12 seconds.</summary>
     public TimeSpan DebuffDuration { get; init; }
 
     /// <summary>What it looks and sounds like. Default <see cref="ExplosionLook.Tnt"/>.</summary>

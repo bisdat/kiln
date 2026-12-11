@@ -208,6 +208,35 @@ public sealed class ExplosionTests
     }
 
     [Fact]
+    public void A_debuff_by_the_games_buff_id_is_its_hashed_reference()
+    {
+        // GameBuffs.Ids.Burning_25e2886a: the game's applyBuff hashes the reference back to the id (as ApplyBuffById)
+        BuffId burning = 0x25e2886au;
+        var tnt = ExplosionCore.Pick(ExplosionLook.Tnt, 2.5f)!;
+        var spec = new ExplosionSpec { DebuffId = burning, DebuffDuration = TimeSpan.FromSeconds(3) };
+        var cfg = Core().CarrierConfigs(spec, tnt);
+        Assert.Equal(Abilities.BuffRefOf(burning.Value), cfg["DebuffType"]);
+        Assert.Equal(burning, BuffId.Of((Guid)cfg["DebuffType"]!));
+        Assert.Equal(true, Core().ProgramConfigs(spec)["HasDebuff"]);
+        Assert.Equal(TimeSpan.FromSeconds(3), Core().ProgramConfigs(spec)["DebuffDuration"]);
+        try
+        {
+            GameBuffTypes.Override = id => new GameBuffTypes.Facts(id == burning.Value, false);
+            ExplosionCore.Validate(spec);
+            var unknown = Assert.Throws<ArgumentException>(() => ExplosionCore.Validate(new ExplosionSpec { DebuffId = new BuffId(0x12345678) }));
+            Assert.Contains("0x12345678 is not in the game's buff table", unknown.Message);
+            Assert.Throws<ArgumentException>(() => ExplosionCore.Validate(new ExplosionSpec { DebuffId = BuffId.None }));
+            Assert.Throws<ArgumentException>(() => ExplosionCore.Validate(spec with { Debuff = Guid.NewGuid() }));
+            GameBuffTypes.Override = _ => null;  // the table can't be read: the game decides
+            ExplosionCore.Validate(new ExplosionSpec { DebuffId = new BuffId(0x12345678) });
+        }
+        finally
+        {
+            GameBuffTypes.Override = null;
+        }
+    }
+
+    [Fact]
     public void DebuffAndUnmappedEnums()
     {
         var buff = Guid.NewGuid();

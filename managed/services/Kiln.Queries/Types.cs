@@ -38,6 +38,13 @@ public sealed record VoxelSightResult(bool Ok, string? Reason, bool Visible, Vox
     /// <c>DoorStateUnknown</c> or <c>DoorShapeUnknown</c>). Null for <c>DoorIndexUnavailable</c> (no complete index), otherwise, and always without
     /// <see cref="VoxelSightOptions.SeeDoors"/>. Since 0.2.0-dev.32.12.</summary>
     public DoorStateResult? Door { get; init; }
+
+    /// <summary>Metres from the line's start to what is in the way: the first voxel surface (<see cref="Obstruction"/>'s
+    /// distance) or where the line crosses a closed door (<see cref="Door"/>). Set by
+    /// <see cref="Queries.LineOfSightBetween(WorldPosition, WorldPosition, LineOfSight, byte)"/> when not
+    /// <see cref="Visible"/>; null otherwise (the older questions leave it null, and their door answers have no distance).
+    /// Since 0.2.0-dev.32.37.</summary>
+    public double? BlockedAt { get; init; }
 }
 
 /// <summary>What of an entity an overlap question looks at. <see cref="Origin"/>: its position, one point; not its collider.</summary>

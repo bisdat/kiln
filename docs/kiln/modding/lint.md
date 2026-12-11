@@ -604,7 +604,7 @@ quests/tobin.json:21:9: warning KL313: npc tobin: the Survivors list shows this 
 ### KL314 block-reference
 
 Warning. A field of a `blocks/*.json` file names a block that no `blocks/*.json` file of the mod defines and the mod's code does not mention, or one of the wrong kind
-(a status where an effect goes, stats where a look goes, an effect where a VFX goes, an effect where a button's `openWindow` goes). Kiln.Blocks refuses that block at load. A premade's key is fine (`"class": "sword"`), and `other-mod:name` is not checked.
+(a status where an effect goes, stats where a look goes, an effect where a VFX goes, an effect where a button's `openWindow` goes). Kiln.Blocks refuses that block at load. A premade's key is fine (`"class": "sword"`), and `other-mod:name` is not checked. Enum-valued fields are no block names, whatever their key: a dig's `"strength": "soft"` is a `DigStrength`, not a strength block, and an affix roll's `"onFail": "downgrade"` is its cost rule (an effect's `onFail` list names effects, and is checked).
 A `vfx` field's `"game:<name>"` and GUIDs are [KL323](#kl323-vfx-reference)'s.
 With the catalog, the same goes for an item a block names (`recipe.needs`, `like`, `dropsLike`, `dropped`) that is neither a block of the mod nor an item of the game.
 
@@ -638,7 +638,8 @@ the mod, a name that isn't one of its five (`color`, `size`, `speed`, `brightnes
 doesn't have. The value's form decides the type: a number is a float (`3` too), `{"int": 7}` an int, `[x, y, z]` a float3, `"#rrggbb"` or
 `"#rrggbbaa"` a colour (a whole number also fits an unsigned or float parameter, and a true-or-false one as 0 or 1). Also refused: a `tint` on a game VFX
 with no colour, a `size` on one with no `scaleMultiplier`, `scale` or `size`, and any of the three on a VFX that takes a model, a mesh or a joint
-collection. Hover a `game:` name in VS Code, or look the VFX up with `kiln catalog search`, for what it takes; `Vfx.Layout` answers the same
+collection, on every route (a summon's `style` too): the game keeps those parameters' loaded references beside the block, which Kiln can't give it,
+so Kiln writes no block for such a VFX; the message names the parameter (`... has a model parameter ("bodyModel"): ...`). Hover a `game:` name in VS Code, or look the VFX up with `kiln catalog search`, for what it takes; `Vfx.Layout` answers the same
 in C#. Not every parameter has a known name, because the game stores only their hashes: `"#1a2b3c4d"` names one by its hash.
 ```text
 blocks/fx.json:7:80: error KL321: Explosion_Fixture_Frost has no parameter "radus", and Kiln refuses the block when it loads; it has radius, color, count; did you mean "radius"?

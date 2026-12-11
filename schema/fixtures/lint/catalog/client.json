@@ -184,6 +184,16 @@
         "guid": "0000f003-0000-4000-8000-000000000003",
         "particles": 0,
         "length": 10
+      },
+      {
+        "name": "Summon_Fixture_Golem_Aura",
+        "id": "0x0f000005",
+        "guid": "0000f005-0000-4000-8000-000000000005",
+        "namedFrom": "template",
+        "byName": true,
+        "particles": 3,
+        "length": 10,
+        "parameters": [{ "name": "color", "type": "color", "default": "#ffffffff" }, { "name": "bodyModel", "type": "model" }]
       }
     ]
   },

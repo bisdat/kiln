@@ -610,3 +610,5 @@ virtual Kiln.SpellImpactHandler.Invoke(ref Kiln.SpellImpactEvent impact) -> void
 ~override Kiln.SpellImpactOutcome.ToString() -> string
 ~override Kiln.TerrainStrength.Equals(object obj) -> bool
 ~override Kiln.TerrainStrength.ToString() -> string
+Kiln.ExplosionSpec.DebuffId.get -> Kiln.BuffId?
+Kiln.ExplosionSpec.DebuffId.init -> void

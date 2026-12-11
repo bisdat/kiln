@@ -227,7 +227,7 @@ internal sealed class ExplosionCore(IExplosionWorld world)
         // unowned blasts (barrels, mines) turn it off; so do unowned NotFriends blasts here: no owner, no friends
         if (s.Targets == ExplosionTargets.Everyone || s.Owner.IsNone) cfg[FriendFilterKey] = false;
         else if (c.HitsFriends) cfg[FriendFilterKey] = true;
-        if (s.Debuff is { } buff)
+        if (DebuffOf(s) is { } buff)
         {
             cfg["DebuffType"] = buff;
             if (s.DebuffDuration > TimeSpan.Zero) cfg["DebuffDuration"] = s.DebuffDuration;
@@ -257,11 +257,11 @@ internal sealed class ExplosionCore(IExplosionWorld world)
             ["HasOwner"] = !s.Owner.IsNone,
             ["SkipFriends"] = s.Targets == ExplosionTargets.NotFriends,
             ["HitsOwner"] = s.HitsOwner,
-            ["HasDebuff"] = s.Debuff is not null,
+            ["HasDebuff"] = DebuffOf(s) is not null,
         };
         if (world.PushBackRaw(s.PushBack) is { } push) cfg["PushBackStrength"] = (int)push;
         if (world.ReactionRaw(s.Reaction) is { } reaction) cfg["hitReactionType"] = (int)reaction;
-        if (s.Debuff is { } buff)
+        if (DebuffOf(s) is { } buff)
         {
             cfg["DebuffType"] = buff;
             if (s.DebuffDuration > TimeSpan.Zero) cfg["DebuffDuration"] = s.DebuffDuration;
@@ -277,6 +277,11 @@ internal sealed class ExplosionCore(IExplosionWorld world)
         ["TerraformingType"] = (int)edit,
     };
 
+    /// <summary>The buff reference a spec's hits apply: <see cref="ExplosionSpec.Debuff"/>, or <see cref="ExplosionSpec.DebuffId"/>'s
+    /// (16 bytes with the id's FNV-1a, which the game's applyBuff hashes back to the id), or null.</summary>
+    internal static Guid? DebuffOf(ExplosionSpec s) =>
+        s.Debuff ?? (s.DebuffId is { IsNone: false } id ? Abilities.BuffRefOf(id.Value) : null);
+
     /// <summary>Checks a spec's values; throws <see cref="ArgumentException"/> naming the first wrong one.</summary>
     internal static void Validate(ExplosionSpec s)
     {
@@ -287,6 +292,13 @@ internal sealed class ExplosionCore(IExplosionWorld world)
                 (s.AllowLargeRadius ? "" : $" (AllowLargeRadius lifts it to {Explosions.LargeRadiusLimit})"), nameof(s));
         if (!float.IsFinite(s.NoiseRange) || s.NoiseRange < 0) throw new ArgumentException("NoiseRange must be 0 or more", nameof(s));
         if (s.DebuffDuration < TimeSpan.Zero) throw new ArgumentException("DebuffDuration must not be negative", nameof(s));
+        if (s.DebuffId is { } debuff)
+        {
+            if (s.Debuff is not null) throw new ArgumentException("Debuff and DebuffId both name a buff: set one", nameof(s));
+            if (debuff.IsNone) throw new ArgumentException("DebuffId is BuffId.None: name a buff (GameBuffs.Ids.X), or leave it null", nameof(s));
+            if (GameBuffTypes.Known(debuff.Value) == false)
+                throw new ArgumentException($"DebuffId: buff 0x{debuff.Value:x8} is not in the game's buff table (a typo, or a clone that is not registered yet); GameBuffs.Ids lists the game's", nameof(s));
+        }
         if (!Enum.IsDefined(s.Look)) throw new ArgumentException($"Look {(int)s.Look} is not an ExplosionLook", nameof(s));
         if (!Enum.IsDefined(s.Targets)) throw new ArgumentException($"Targets {(int)s.Targets} is not an ExplosionTargets", nameof(s));
         if (!Enum.IsDefined(s.PushBack)) throw new ArgumentException($"PushBack {(int)s.PushBack} is not a PushBack", nameof(s));

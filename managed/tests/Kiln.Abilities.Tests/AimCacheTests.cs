@@ -62,7 +62,7 @@ public sealed class AimCacheTests : IDisposable
     }
 
     [Fact]
-    public void Ranges_round_up_to_half_a_metre_and_the_last_four_are_kept()
+    public void Ranges_round_up_to_half_a_metre_and_the_last_twelve_are_kept()
     {
         Assert.Equal(20f, AimCache.Key(19.6f));
         Assert.Equal(20.5f, AimCache.Key(20.01f));
@@ -70,12 +70,12 @@ public sealed class AimCacheTests : IDisposable
         Assert.Equal(200f, AimCache.Key(5000));
         Assert.Equal(AimCache.DefaultRange, AimCache.Key(float.NaN));
         Assert.Equal(AimCache.DefaultRange, AimCache.Key(0));
-        for (var i = 1; i <= 6; i++)
+        for (var i = 1; i <= 14; i++)
         {
             _now += 10;
             AimCache.Want(i * 10);
         }
-        Assert.Equal([30f, 40f, 50f, 60f], AimCache.WantedRanges.Order());
+        Assert.Equal(Enumerable.Range(3, 12).Select(i => i * 10f), AimCache.WantedRanges.Order());
         Assert.True(AimCache.Demand);
     }
 
@@ -132,7 +132,49 @@ public sealed class AimCacheTests : IDisposable
             AimCache.Touch(7, r);
         }
         Assert.Contains(51f, AimCache.WantedRanges);
-        Assert.True(1 + AimCache.MaxRanges <= AimCache.RaysPerStep);
+        Assert.True(1 + AimCache.MaxPlayerRanges <= AimCache.RaysPerStep);
+    }
+
+    [Fact]
+    public void A_player_is_cast_at_its_own_ranges_first_then_the_wanted_ones()
+    {
+        // More Spells review (teleport-blink lane): four ranges for all mods were too few; each player gets its own six
+        foreach (var r in new[] { 20f, 35f, 40f, 60f })
+        {
+            _now += 1;
+            AimCache.Want(r);
+        }
+        Assert.Equal([20f, 35f, 40f, 60f], AimCache.RangesFor(5));  // no call yet: what blocks want
+        for (var r = 1; r <= 8; r++)
+        {
+            _now += 1;
+            AimCache.Touch(6, 100 + r);
+        }
+        var six = AimCache.RangesFor(6);
+        Assert.Equal(AimCache.MaxPlayerRanges, six.Length);
+        Assert.Equal([103f, 104f, 105f, 106f, 107f, 108f], six);    // its own calls' last six
+        var five = AimCache.RangesFor(5);                           // another player's calls only fill what is left
+        Assert.Equal(AimCache.MaxPlayerRanges, five.Length);
+        Assert.Subset(five.ToHashSet(), new HashSet<float> { 20f, 35f, 40f, 60f });
+        _now += 1;
+        AimCache.Touch(5, 25);
+        five = AimCache.RangesFor(5);
+        Assert.Subset(five.ToHashSet(), new HashSet<float> { 20f, 25f, 35f, 40f, 60f });
+        Assert.Equal(five.Order(), five);                           // shortest first: the view ray is cast at the last
+    }
+
+    [Fact]
+    public void A_ground_aim_ends_in_the_air_at_the_rays_end()
+    {
+        var e = new AimEntry(_now, 1, new WorldPosition(0, 1.5, 0), 0, 40, null, double.PositiveInfinity,
+            new Dictionary<float, WorldPosition?> { [40f] = new WorldPosition(0, -30, 40) }) { RayStart = new WorldPosition(0, 1.5, 0), Direction = Vector3.UnitZ };
+        AimCache.Put(12, e);
+        Assert.Equal(new WorldPosition(0, 1.5, 40), AimCache.GroundAimEnd(12, 40));
+        Assert.Null(AimCache.GroundAimEnd(12, 20));                              // that range was not cast
+        AimCache.Put(13, e with { Surface = new WorldPosition(0, 1.5, 10), SurfaceDistance = 10 });
+        Assert.Null(AimCache.GroundAimEnd(13, 40));                              // on a surface: no drop
+        _now += AimCache.MaxAgeMs + 1;
+        Assert.Null(AimCache.GroundAimEnd(12, 40));                              // too old
     }
 
     [Fact]

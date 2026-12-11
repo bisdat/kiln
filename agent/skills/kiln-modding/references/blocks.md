@@ -56,24 +56,40 @@ items registry's fields (`stage.Items[id].Overcharge = 0.4`). Page: `docs/kiln/m
 dev.32.37+ effect parts (generic, server side):
 - `At = PlaceAt.Aim` (JSON `"at": "aim"`, `AimRange` default 50) puts the effect's place at the caster's aim: `Area`,
   `Spawns`, `Vfx`, `Sound`, `Dig` and a teleport to `Place` move there. `ZoneBlock.At` and `SummonBlock.At` do the
-  same for a zone or a summon. With no aim, it stays where it happens.
-- `Teleport = new TeleportBlock { To = TeleportTo.Aim | Place, Sight = true }` moves the target (`On = Caster`: the
-  caster) with the game's teleport. A blink is `{ "on": "caster", "teleport": {} }`. The aim is the client's camera
-  (a modified client can aim through walls): keep `Sight` on to stop at walls; a dig at the aim has no sight check.
+  same for a zone or a summon. With no aim, it stays where it happens; with `OnFail` set (and always for a dig or a
+  teleport) the effect fails instead.
+- `Teleport = new TeleportBlock { To = TeleportTo.Aim | Place, Sight = LineOfSight.Voxels | Solid | null, StopShort,
+  FindGround = GroundSearch.Below | Game | Off, MaxGroundOffset = 10 }` moves the target (`On = Caster`: the caster)
+  after Kiln's checks (`Blink`, Kiln.Queries), then the game's teleport. A blink is `{ "on": "caster", "teleport": {} }`.
+  The aim is the client's camera (a modified client can aim through walls): keep `sight` on; `"solid"` also stops at
+  closed doors and gates (not props). Default footing `below`: straight down at most 10 m through the sight check,
+  refused with none (aiming over a cliff or at the sky is refused); `"game"` = the old ~10 m search, never refused. It
+  FAILS CLOSED: an unread way (ray budget, not loaded), no footing, no aim, a refused or timed-out game teleport do not
+  move it and run `OnFail`.
+- `OnFail = [effects]` (JSON `"onFail"`) runs on the server when the effect could not happen (teleport refused, sighted
+  dig blocked, no aim), on the teleport's target (else the caster) with the same caster: a refund is
+  `"onFail": [{ "on": "caster", "restores": { "mana": 20 } }]` (the cast's own cost hook can't: the teleport is decided
+  steps after payment). C#: `EffectFailedEvent` (`Failure`, `Reason`, `Blink`). `ZoneBlock`/`SummonBlock` with `At =
+  Aim` have their own `OnFail` (no aim: the delivery ends). C# blink: `await Blink.To(player, at, new BlinkOptions { ...
+  })` → `BlinkResult` (`Ok`, `Refusal`, `Reason`); `Queries.LineOfSightBetween(from, to, LineOfSight.Solid)` gives
+  `BlockedAt`.
 - `Leech = new LeechBlock { Health = 0.25f }` is the game's leech perk: a share of what the triggering hit dealt. It
   works only in an `OnHit`/`OnKill` of a weapon, armour, perk or talent (in a spell: lint KL341). For a spell's own
   hits, use `EntityDamagedEvent` + `Abilities.CauseOf(e).Item` + `Combat.Heal` (blocks.md "Leech from code").
 - `Teleport = new TeleportBlock { To = TeleportTo.Respawn }` is a recall: the player goes to their respawn point.
 - `Gives = new GiveBlock { Item, Count }` gives items to the target (`On = Caster`: the caster). What does not fit
   drops at their feet (`Items.GiveOrDrop`).
-- `Dig = new DigBlock { Radius, Strength = DigStrength.Meteor, Along, Keep }` blasts the ground, owned by the caster
-  (zones and build rights apply). It cannot raise ground.
+- `Dig = new DigBlock { Radius, Strength = DigStrength.Meteor, Along, Keep, Sight }` blasts the ground, owned by the
+  caster (zones and build rights apply). It cannot raise ground. `Sight` (default off; `"voxels"`/`"solid"`) refuses a
+  dig behind a wall (`OnFail`). A dig at the aim with no aim fails, never digs at the caster.
+- Damage `stone` (also `wood`, `metal`) hurts terrain and structures only, not creatures: earth spells that hurt
+  creatures deal `blunt`. `ExplosionSpec.DebuffId = GameBuffs.Ids.X` names a game buff by id (no GUID needed).
 - Page: `docs/kiln/modding/blocks.md` "Effects".
 
 **Stats (`Modifies`, `AffixBlock.Stat`).** dev.32.37+: any of the game's 307 attributes, not only the premades:
 `[Stat.Of(GameAttributes.Movement_SwimRun)] = 1.0` (kind from the attribute: whole points for integers, a share otherwise,
 subtracted for DamageSusceptibility; `Stat.Of(id, StatKind.Points)` picks one). JSON: a premade's key, a `GameAttributes`
-name (`"Movement_SwimRun"`, `":points"` picks the kind) or `"0x..."`. New premades: `ManaCost`, `*RegenDelay` (ms),
+name (`"Movement_SwimRun"`, `":points"` picks the kind), `"0x..."`, or a mod attribute `"mod:name"` (`":base"`, `":multiplier"`, `":adder"`; the schema takes it since the teleport-blink lane). New premades: `ManaCost`, `*RegenDelay` (ms),
 `SpellChargeTime`, `DrawTime`, `CritChanceMelee`/`Ranged`/`Magic`, `CritDamageBonus`, `Stagger` (+ per kind), weapon-class
 damage (`BowDamage`...), `DamageVs*` per enemy family, `SkillshotDamage`, `ParryPower`. `Stat.SprintSpeed` adds m/s and
 `Stat.Parry` a flat base (both obsolete; `SprintSpeedMetersPerSecond`, `ParryBase`). ManaRechargeMod does nothing on
