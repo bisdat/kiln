@@ -14,6 +14,15 @@ export function useFound(gameId: GameId | null | undefined, profileId: ProfileId
   return useQuery({ queryKey: foundKey(gameId ?? "", profileId ?? ""), queryFn: () => api.foundScan(gameId!, profileId!), enabled: !!gameId && !!profileId, refetchInterval: usePoll(GAME_POLL_MS) });
 }
 
+/** (0.2.0-dev.32.37) Where each mod of the profile is installed in the game: "Open folder" opens it, and the kinds that write
+ *  files next to enshrouded.exe get "Open game folder" (pages/mods/openFolder.ts). A profile save, a removal and an add refresh
+ *  it, as they do found_scan. */
+export const modFoldersKey = (gameId: GameId, profileId: ProfileId) => ["mod_folders", gameId, profileId] as const;
+
+export function useModFolders(gameId: GameId | null | undefined, profileId: ProfileId | null | undefined) {
+  return useQuery({ queryKey: modFoldersKey(gameId ?? "", profileId ?? ""), queryFn: () => api.modFolders(gameId!, profileId!), enabled: !!gameId && !!profileId, refetchInterval: usePoll(GAME_POLL_MS) });
+}
+
 /** The loaders line: "EML's own loader (dbghelp.dll) is in the game folder and loads its mods itself." */
 export function loaderLine(r: FoundReport, kinds?: ModKind[]) {
   return r.loaders.filter((l) => l.kinds.some((k) => !kinds || kinds.includes(k)))

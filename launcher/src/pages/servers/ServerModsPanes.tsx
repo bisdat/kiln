@@ -24,10 +24,10 @@ import { useProfiles } from "../../api/hooks";
 import { ModIcon } from "../../shell/modIcons";
 import { sideNow as sideAsShown, type SideChoice } from "../../shell/mods";
 import { SideChips } from "../../components/SideChips";
-import { Banner, Button, EmptyState, Menu, Modal, Skeleton, Toggle, WellInput, errorText, fmtAgo, shortHash, type MenuItem } from "../../ui";
+import { Banner, Button, EmptyState, Menu, Modal, Skeleton, Toggle, WellInput, errorText, fmtAgo, shortHash, toast, type MenuItem } from "../../ui";
 import { useT } from "../../i18n";
 import {
-  addDefault, addKey, entryKey, joinHint, joinText, joinTitle, librarySideRows, librarySides, matchChoice, matchDefaults, refOf, removalDefault, removalKey, type LibraryRow, type ModsAsk,
+  addDefault, addKey, entryKey, joinHint, joinText, joinTitle, libraryRowFolders, librarySideRows, librarySides, matchChoice, matchDefaults, refOf, removalDefault, removalKey, type LibraryRow, type ModsAsk,
 } from "./serverModsModel";
 
 // ---------------------------------------------------------------- the drag
@@ -234,12 +234,16 @@ export interface LibraryPaneProps {
   onAdd: (rows: LibraryRow[]) => void;
   onVersions: (row: LibraryRow) => void;
   onShow: (row: LibraryRow) => void;
+  /** The server's folder when it is on this PC: Open folder opens a mod's copy in it. Absent: the Library copy. */
+  dir?: string | null;
+  /** The server's files are on another machine (a rented server): Open folder opens the Library copy, and says why. */
+  remote?: boolean;
   drag: ReturnType<typeof useModDrag>;
   disabled?: boolean;
 }
 
 /** The Library's mods beside the server's: a drag from here, Add, or a right click puts one on the server. */
-export function LibraryPane({ server, rows: found, all, total, loading, q, onQ, picked, onPicked, onAdd, onVersions, onShow, drag, disabled }: LibraryPaneProps) {
+export function LibraryPane({ server, rows: found, all, total, loading, q, onQ, picked, onPicked, onAdd, onVersions, onShow, dir, remote, drag, disabled }: LibraryPaneProps) {
   const t = useT();
   // where they run: "Server + Both" keeps what a dedicated server loads; a choice no row has any more is every side
   const [side, setSide] = useState<SideChoice | "">("");
@@ -281,10 +285,16 @@ export function LibraryPane({ server, rows: found, all, total, loading, q, onQ, 
               const k = entryKey(r.entry);
               const name = r.entry.name;
               const can = !disabled && r.state !== "notNeeded" && r.state !== "same" && !!r.version;
+              const folders = libraryRowFolders(r, remote ? null : dir);
+              const open = (path: string, base?: string) => () => { void api.appOpenPath(path, base).catch((e) => toast.error(e, t("servers.folder.openFailed"))); };
               const items: MenuItem[] = [
                 { label: r.state === "other" ? t("servers.mods.lib.updateTo", { version: r.version?.version ?? "" }) : t("servers.mods.lib.addTo", { server }), disabled: !can, onSelect: () => onAdd([r]) },
                 { label: t("servers.mods.lib.anotherVersion"), disabled: disabled || r.state === "notNeeded" || r.entry.versions.length < 2, onSelect: () => onVersions(r) },
                 { label: t("servers.mods.lib.show"), sep: true, onSelect: () => onShow(r) },
+                // the mod's copy in the server's mods folder, else the Library copy (and the tooltip says so)
+                ...(folders.open ? [{ label: t("mods.list.openFolder"), title: !folders.open.library ? t("servers.mods.lib.openFolderHint")
+                  : remote ? t("servers.mods.lib.openFolderRemoteHint") : t("servers.mods.lib.openFolderLibraryHint"), onSelect: open(folders.open.path, folders.open.base) }] : []),
+                ...(folders.library ? [{ label: t("mods.list.openLibrary"), title: t("mods.list.openLibraryHint"), onSelect: open(folders.library) }] : []),
               ];
               return (
                 <li key={k} className={"k-list-item k-lib-row" + (picked.has(k) ? " selected" : "")} data-entry={r.entry.id} data-state={r.state}

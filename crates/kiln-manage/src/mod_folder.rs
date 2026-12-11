@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: MIT
+//! Where a mod is installed in the active game, for the launcher's "Open folder" (0.2.0-dev.32.37; HTR: a player
+//! could not find Building Tools' `BuildingTools.ini` through Open folder, which showed the Library copy).
+//!
+//! A mod's own folder in the game is wherever activation puts it for its engine's plugin to read:
+//! - ShroudForge and SET: their mods folder ([`engine_mods::placed_folder_routed`]);
+//! - Greeneye, Flame, Enshrouded ModLoader, EMF Lua mods, and EML mods a native DLL reads: the folder
+//!   [`engine_mods::game_path_of`] names (Kiln's copy, or the player's own folder of the same mod);
+//! - Copy mode (a Flatpak or Snap Steam, or a missing `Z:`): every kind's copy `<game>/kiln/profiles/<pid>/<kind>/<id>`.
+//!
+//! A Kiln or native mod in Z or native mode has no folder in the game: the game loads it from its Library folder, so the
+//! launcher says so and opens the Library copy. A folder is named only when it is there: a real folder (no link, none on
+//! the way from its root) below the root Kiln itself decided on (the game folder, or ShroudForge's mods folder, which
+//! its own config may put elsewhere). The mod's id is a name in the Library, never a path, and must be a folder name
+//! Windows can hold, so a manifest cannot point the answer anywhere else.
+//!
+//! [`writes_game_root`]: the kinds whose mods write settings and ini files next to `enshrouded.exe` (ShroudForge's
+//! `BuildingTools.ini`), so their menu offers "Open game folder".
+
+use crate::engine_mods;
+use crate::game::{GameInstall, PathMode};
+use crate::manifest::ModKind;
+use crate::paths::DataDirs;
+use crate::profile::{Profile, ProfileMod};
+use serde::{Deserialize, Serialize};
+use std::path::{Component, Path, PathBuf};
+
+/// One mod of the profile and where it is in the game.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModFolder {
+    pub kind: ModKind,
+    pub id: String,
+    /// The mod's own folder in the game (a host path), when it is there now. None: the game loads it from the Library, or
+    /// it is not placed (switched off, not activated yet).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed: Option<String>,
+}
+
+/// [`folders`]' answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModFolders {
+    /// The profile's mods, in the profile's order.
+    pub mods: Vec<ModFolder>,
+    /// The kinds whose mods write files into the game folder itself ([`writes_game_root`]).
+    pub game_root_kinds: Vec<ModKind>,
+}
+
+/// Do mods of this kind write their settings and ini files into the game folder itself, next to `enshrouded.exe`?
+/// ShroudForge's mods do (Building Tools' `BuildingTools.ini` and log), EML packs' DLL halves do, and a native DLL mod
+/// runs with the game folder as its working directory. A mod's files cannot be read for it (the files a mod writes are
+/// whatever its code does), so the kind decides.
+pub fn writes_game_root(kind: ModKind) -> bool {
+    matches!(kind, ModKind::ShroudForge | ModKind::Eml | ModKind::Native)
+}
+
+/// `path` as a folder to open: a real folder (not a link, none on the way) strictly below `root`, reached by plain
+/// names only. None for anything else.
+fn contained_dir(root: &Path, path: &Path) -> Option<PathBuf> {
+    let rel = path.strip_prefix(root).ok()?;
+    if rel.as_os_str().is_empty() || rel.components().any(|c| !matches!(c, Component::Normal(_))) {
+        return None;
+    }
+    engine_mods::refuse_symlink_path(root, path).ok()?;
+    std::fs::symlink_metadata(path).ok()?.is_dir().then(|| path.to_path_buf())
+}
+
+/// The mod's own folder in the game, when there is one ([module docs](self)); `profile`: the one the mod is in.
+pub fn installed(dirs: &DataDirs, game: &GameInstall, profile: &Profile, kind: ModKind, m: &ProfileMod) -> Option<PathBuf> {
+    // an id Windows cannot hold as a folder name is no folder of the game's
+    if !engine_mods::is_game_folder_name(&m.id) {
+        return None;
+    }
+    let game_dir = game.path.as_path();
+    let route = crate::sfi_routing::route_of(game_dir);
+    let mut found = None;
+    // the folder the engine's plugin reads: Kiln's copy there, or the player's own of the same mod
+    if let Some(p) = engine_mods::game_path_of(dirs, kind, m, game_dir) {
+        found = contained_dir(game_dir, &p);
+    }
+    // ShroudForge's and SET's mods folders: ShroudForge's own config may name one outside the game
+    if found.is_none() && let Some(p) = engine_mods::placed_folder_routed(kind, game_dir, &m.id, &route) {
+        let root = if kind == ModKind::ShroudForge { route.sf_mods(game_dir) } else { game_dir.to_path_buf() };
+        found = contained_dir(&root, &p);
+    }
+    // Copy mode: the game runs a copy of every enabled mod under kiln/profiles
+    if found.is_none() && crate::game::path_mode(game, dirs).is_ok_and(|mode| mode == PathMode::Copy) {
+        let copy = game_dir.join(crate::paths::game::COPY_PROFILES).join(&profile.id).join(kind.as_str()).join(&m.id);
+        found = contained_dir(game_dir, &copy);
+    }
+    found
+}
+
+/// Where each mod of `profile` is in `game`.
+pub fn folders(dirs: &DataDirs, game: &GameInstall, profile: &Profile) -> ModFolders {
+    let mods = ModKind::ALL.into_iter()
+        .flat_map(|k| profile.mods.list(k).iter().map(move |m| (k, m)))
+        .map(|(kind, m)| ModFolder {
+            kind,
+            id: m.id.clone(),
+            installed: installed(dirs, game, profile, kind, m).map(|p| p.to_string_lossy().into_owned()),
+        })
+        .collect();
+    ModFolders { mods, game_root_kinds: ModKind::ALL.into_iter().filter(|k| writes_game_root(*k)).collect() }
+}
+
+/// [`folders`] by ids (the launcher's command).
+pub fn folders_ids(dirs: &DataDirs, game: &GameInstall, profile_id: &str) -> crate::Result<ModFolders> {
+    let p = crate::profile::get(dirs, profile_id)?;
+    Ok(folders(dirs, game, &p))
+}

@@ -48,6 +48,8 @@ import { MoreDot, moreLabel, useBarGenie } from "./barMore";
 import { MOD_DETAILS_ID, ModDetails, type ModDetailsActions } from "./ModDetails";
 import { neighbourKey, nextDetailEscapeAction, resolveDetailRow, toggleDetailKey } from "./details";
 import { keepRowWhole, revealDetail, scrollParentOf } from "./detailsView";
+import { folderOffer, gameFolderFor, installedIn, type FolderOffer } from "./openFolder";
+import { useModFolders } from "../profiles/GameFolder";
 
 /** More rows than this: the filter shows. */
 const FILTER_FROM = 6;
@@ -225,6 +227,8 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
   // the mods the launcher cooks for this game (models, animations, sounds made from the game): "Cook again" in their menu
   const cook = useQuery({ queryKey: ["cook_plan", game.id], queryFn: () => api.cookPlan(game.id) });
   const cookable = new Map((cook.data ?? []).map((j) => [j.id, j]));
+  // where each mod is installed in this game: what "Open folder" opens (pages/mods/openFolder.ts)
+  const folders = useModFolders(game.id, pid).data;
   const kinds = kindsOf(mods.rows);
   const many = !!text || mods.rows.length > FILTER_FROM;
   // where it runs (server, both, client): its chips show while the mods run in more than one place; a choice whose
@@ -458,6 +462,26 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
     try { await takeOver(qc, r.changed, r.name); } finally { setBusy(null); }
   };
 
+  /** Open folder (the mod's own folder in the game, else the Library copy: its tooltip says which), Open library copy (when
+   *  that is another folder) and Open game folder (mods that write files next to enshrouded.exe). */
+  const openThis = (path: string, base?: string) => () => { void api.appOpenPath(path, base).catch((e) => toast.error(e)); };
+  /** What the row's menu and its details panel offer for the folders of a mod. */
+  const offerOf = (r: ModRow): FolderOffer => {
+    if (r.found) {
+      // a mod found in the game folder is installed there: its folder is the one it opens
+      return folderOffer({ installed: r.found.path, base: game.path, gameFolder: gameFolderFor(folders, r.found.kind, game.path) });
+    }
+    const versions = r.lib?.versions ?? [];
+    const cur = r.entry?.version ?? versions[0]?.version;
+    const library = versions.find((v) => v.version === cur)?.folder ?? versions[0]?.folder;
+    return folderOffer({ installed: installedIn(folders, r.kind, r.id), library, gameFolder: gameFolderFor(folders, r.kind, game.path) });
+  };
+  const folderItems = (o: FolderOffer): MenuItem[] => [
+    ...(o.open ? [{ label: t("mods.list.openFolder"), title: o.open.library ? t("mods.list.openFolderLibraryHint") : t("mods.list.openFolderHint"), onSelect: openThis(o.open.path, o.open.base) }] : []),
+    ...(o.library ? [{ label: t("mods.list.openLibrary"), title: t("mods.list.openLibraryHint"), onSelect: openThis(o.library) }] : []),
+    ...(o.gameFolder ? [{ label: t("mods.list.openGameFolder"), title: t("mods.list.openGameFolderHint"), onSelect: openThis(o.gameFolder) }] : []),
+  ];
+
   const menu = (r: ModRow): MenuItem[] => {
     if (r.found) {
       const f = r.found;
@@ -465,13 +489,12 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
         { label: t("mods.details.menuItem"), onSelect: () => openDetails(r.key) },
         ...(f.fix === "dropins" && f.kind ? [{ label: t("mods.list.loadDropins", { kind: KIND_SHORT[f.kind] }), onSelect: () => void fixFound(r) }] : []),
         ...(f.fix === "add" ? [{ label: t("mods.list.addToMyMods"), onSelect: () => void fixFound(r) }] : []),
-        { label: t("mods.list.openFolder"), onSelect: () => api.appOpenPath(f.path, game.path).catch((e) => toast.error(e)) },
+        ...folderItems(offerOf(r)),
       ];
     }
     const versions = r.lib?.versions ?? [];
     const cur = r.entry?.version ?? versions[0]?.version;
     const sw: MenuItem[] = loaded && (r.entry || r.lib) ? [{ label: r.on ? t("mods.list.switchOff") : t("mods.list.switchOn"), onSelect: () => mods.toggle(r, !r.on) }] : [];
-    const folder = versions.find((v) => v.version === cur)?.folder ?? versions[0]?.folder;
     return [
       ...(r.changed ? [{ label: changedFilesLabel(), disabled: running || !!busy, onSelect: () => void takeChanged(r) }] : []),
       ...sw,
@@ -485,7 +508,7 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
       ...(r.kind && r.entry && pid ? rollbackTargets(r.lib, r.entry, pid).map((v) => ({ label: v.version === r.entry!.version ? t("mods.list.rollBackEarlier", { version: v.version }) : t("mods.list.rollBack", { version: v.version }), disabled: !!busy,
         onSelect: () => void rollBack(qc, game.id, pid, r.kind!, r.id, r.name, v, mods.edit.flush) })) : []),
       { label: t("mods.details.menuItem"), onSelect: () => openDetails(r.key) },
-      ...(folder ? [{ label: t("mods.list.openFolder"), onSelect: () => api.appOpenPath(folder).catch((e) => toast.error(e)) }] : []),
+      ...folderItems(offerOf(r)),
       ...(r.kind && r.lib ? [{ label: t("mods.list.updates"), onSelect: () => setSource({ kind: r.kind!, id: r.id, name: r.name }) }] : []),
       ...(versions.length > 1 ? versions.filter((v) => v.version !== r.entry?.version).map((v) => ({ label: t("mods.list.removeVersion", { version: v.version }), danger: true, disabled: running, onSelect: () => setRm({ row: r, version: v.version }) })) : []),
       { label: t("common.remove"), danger: true, disabled: running, onSelect: () => setRm({ row: r, version: null }) },
@@ -700,6 +723,7 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
               updateStatus={statusOf(updates.data, detailMod.kind, detailMod.id)}
               nexusEnabled={nexus}
               actions={detailActions(detailMod)}
+              folders={offerOf(detailMod)}
               onClose={() => closeDetails(true)}
             />
           )}

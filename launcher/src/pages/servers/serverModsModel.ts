@@ -5,6 +5,7 @@
 import type { LibraryEntry, LibraryRef, LibraryVersion, MatchPlan, MatchRemoval, ModEffects, ModKind, ServerAddItem, ServerMod, ServerModTarget } from "../../api/commands";
 import { currentLanguage, lookupOrder, type TFunction } from "../../i18n";
 import { normalizeTag } from "../../i18n/format";
+import { folderOffer, type FolderOffer } from "../mods/openFolder";
 import { countSides, defaultVersion, presentSides, sideMatches, versionSide, type RowSide, type SideChoice } from "../../shell/mods";
 
 /** Kiln's own admin mod: it comes and goes with Kiln (the backend refuses to remove or switch it off). */
@@ -38,6 +39,19 @@ export function joinPath(dir: string, rel: string): string {
   const win = /^[A-Za-z]:[\\/]|^\\\\/.test(dir) || (dir.includes("\\") && !dir.includes("/"));
   const sep = win ? "\\" : "/";
   return dir.replace(/[\\/]+$/, "") + sep + (win ? rel.replace(/\//g, "\\") : rel);
+}
+
+/** What a Library row's Open folder opens (0.2.0-dev.32.37): the mod's copy in the server's mods folder, when it is on the
+ *  server and the server's folder is on this PC (`dir`), else the Library copy. A mod switched off is in
+ *  `kiln/disabled/...` of the same folder (modPath). The copy is named relative to the server folder (the backend joins it,
+ *  as for every server path); the Library copy stays "Open library copy" while the server's copy is the one opened. */
+export function libraryRowFolders(row: Pick<LibraryRow, "entry" | "version" | "onServer">, dir: string | null | undefined): FolderOffer {
+  const on = row.onServer.find((m) => m.enabled) ?? row.onServer[0];
+  return folderOffer({
+    installed: on && dir ? modPath(on) : null,
+    base: on && dir ? dir : undefined,
+    library: (row.version ?? row.entry.versions[0])?.folder ?? null,
+  });
 }
 
 export const targetOf = (m: Pick<ServerMod, "kind" | "folder">): ServerModTarget => ({ kind: m.kind ?? "kiln", folder: m.folder });

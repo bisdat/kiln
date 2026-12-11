@@ -176,7 +176,26 @@ text is about Kiln's own kind it says "Kiln mods".
   folder (`app_open_path`)), Configs (when the mod wrote a config:
   the profile's config editor, opened on its file), Use <version> (the Library's other versions), Roll back to <version>
   (dev.29: an earlier version an update kept, with its settings; `library_rollback`, Undo in the toast is
-  `profile_revert`; `shell/rollback.ts`), Open folder, Remove <version> (one of several versions), Remove.
+  `profile_revert`; `shell/rollback.ts`), the mod's folders (below), Remove <version> (one of several versions), Remove.
+- **A mod's folders** (0.2.0-dev.32.37, HTR; `pages/mods/openFolder.ts`, `mod_folders`, `kiln_manage::mod_folder`): the same
+  entries are in the row's menu and, as buttons, in the mod's details panel (`mod-details-folders`).
+  - **Open folder** opens the mod's own folder in the active game, where its settings and ini files are: ShroudForge's and
+    SET's mods folders, `greeneye/<id>`, Flame's, EMF Lua mods' and the EML mods a native DLL reads in `mods/`, and in Copy mode
+    (a Flatpak or Snap Steam, or no `Z:` drive) every kind's copy under `kiln/profiles/<profile>/<kind>/<id>`. A mod found in
+    the game folder opens its folder there. A mod with no folder of its own in the game opens the Library copy, and the
+    entry's tooltip says "Not installed in the game folder, so this opens the Library copy instead": a Kiln or native mod in Z
+    or native mode (the game loads it from the Library), a mod that is switched off and was taken out of its folder (SET,
+    Greeneye, Flame; ShroudForge keeps a switched-off mod in its folder), one not activated yet.
+  - **Open library copy** (More menu and panel) opens the Library's copy, the files as imported, when that is another
+    folder than Open folder opens. Where Open folder already opened it, the second entry is left out.
+  - **Open game folder** opens the game folder itself, for the mods that write their settings and ini files next to
+    `enshrouded.exe` (Building Tools' `BuildingTools.ini` is one): ShroudForge and EML packs and native mods
+    (`mod_folder::writes_game_root`; the backend lists the kinds in `gameRootKinds`, since what a mod writes depends on its
+    code, so the kind decides, not its files). Mods found in the game folder get it by the same kinds.
+  - Safety: `mod_folders` names a folder only when it is a real folder (no link on the way) below the game folder, or below
+    ShroudForge's own mods folder, which its config may put elsewhere, and the mod's id is a folder name Windows can hold; a
+    path read from a manifest is never joined onto the game folder. "Open game folder" opens the game folder the launcher
+    knows, nothing a mod names. The server page's Library pane has the same two entries ([servers.md](servers.md)).
 - **Remove** (`shell/removeMod.ts`): the mod leaves the loaded profile, then its versions leave the Library
   (`library_remove` past exactly the users `library_users` named; another profile that lists it is named in the
   confirmation and shows it as missing). One click with a plain confirmation; Settings "Type a mod's name to remove it"

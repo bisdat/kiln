@@ -2752,6 +2752,22 @@ export interface FoundReport {
   truncated: boolean;
 }
 export const foundScan = (gameId: GameId, profileId: ProfileId) => call<FoundReport>("found_scan", { gameId, profileId });
+/** (0.2.0-dev.32.37, kiln_manage::mod_folder) One mod of a profile and its own folder in the game. */
+export interface ModFolder {
+  kind: ModKind;
+  id: string;
+  /** Where the mod is installed in the game (a host path), when it is there now. Absent: the game loads it from the
+   *  Library (a Kiln or native mod in Z or native mode), or it is not placed (switched off, not activated yet). */
+  installed?: string;
+}
+export interface ModFolders {
+  mods: ModFolder[];
+  /** The kinds whose mods write settings and ini files into the game folder itself (ShroudForge's BuildingTools.ini):
+   *  their menu offers "Open game folder". */
+  gameRootKinds: ModKind[];
+}
+/** Where each mod of the profile is installed in the game: the folder "Open folder" opens (stat calls only). */
+export const modFolders = (gameId: GameId, profileId: ProfileId) => call<ModFolders>("mod_folders", { gameId, profileId });
 /** Task result: AddReport (`import.skipped` says why the Library refused it). */
 export const foundAdd = (gameId: GameId, profileId: ProfileId, path: string) => call<TaskId>("found_add", { gameId, profileId, path });
 
@@ -3416,7 +3432,7 @@ export const COMMANDS = [
   "nexus_account", "nexus_sign_in", "nexus_sign_out", "nexus_search", "nexus_mod", "nexus_installed", "nexus_download", "nexus_links", "nexus_link_install", "nexus_link_dismiss", "nexus_handler_status", "nexus_handler_set",
   "engine_settings_get", "engine_settings_set", "engine_status", "engine_own_folders", "engine_adopt_folder", "engine_config_default", "engine_config_restore", "eml_backup", "eml_restore", "eml_data_plan", "eml_data_apply", "eml_data_undo", "eml_data_latest",
   "chain_view", "chain_set_late", "shroudlink_notice", "foreign_clashes", "foreign_clash_ack", "foreign_clash_unack", "foreign_clash_ack_clear", "mod_age",
-  "found_scan", "found_add",
+  "found_scan", "found_add", "mod_folders",
   "cook_plan", "cook_run", "boot_snapshot_run",
   "report_save", "report_summary", "report_preview", "report_note",
   "data_folder_get", "data_folder_size", "data_folder_check", "data_folder_move", "data_folder_use", "data_folder_reset",

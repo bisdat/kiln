@@ -9,6 +9,7 @@ import type { ModRow } from "../../shell/mods";
 import { UpdateBadge } from "../../shell/modUpdates";
 import { Badge, Button, IconButton, toast } from "../../ui";
 import { extractModDetails, hostOfUrl, safeExternalUrl } from "./details";
+import type { FolderOffer } from "./openFolder";
 
 /** The panel's own actions for the mod, as the row's switch and More menu have them: absent when the row cannot do it. */
 export interface ModDetailsActions {
@@ -24,8 +25,11 @@ export interface ModDetailsProps {
   updateStatus: ModUpdateStatus | undefined;
   nexusEnabled: boolean;
   actions?: ModDetailsActions;
+  /** Where the mod's folders are (pages/mods/openFolder.ts): Open folder, Open library copy, Open game folder. */
+  folders?: FolderOffer;
   onClose: () => void;
   onOpenUrl?: (url: string) => Promise<unknown>;
+  onOpenPath?: (path: string, base?: string) => Promise<unknown>;
 }
 
 function sideLabel(t: ReturnType<typeof useT>, side: string | null): string | null {
@@ -40,8 +44,10 @@ export function ModDetails({
   updateStatus,
   nexusEnabled,
   actions,
+  folders,
   onClose,
   onOpenUrl = api.appOpenUrl,
+  onOpenPath = api.appOpenPath,
 }: ModDetailsProps) {
   const t = useT();
   const [changelogOpen, setChangelogOpen] = useState(false);
@@ -59,6 +65,9 @@ export function ModDetails({
     if (!valid) return;
     void onOpenUrl(valid).catch((e) => toast.error(e));
   };
+
+  const openPath = (path: string, base?: string) => void onOpenPath(path, base).catch((e) => toast.error(e));
+  const folderButtons = folders && (folders.open || folders.library || folders.gameFolder);
 
   return (
     <aside
@@ -104,6 +113,27 @@ export function ModDetails({
           {actions.remove && (
             <Button size="s" variant="danger" data-testid="mod-details-remove" disabled={actions.remove.disabled} title={actions.remove.title} onClick={actions.remove.onClick}>
               {t("common.remove")}
+            </Button>
+          )}
+        </div>
+      )}
+
+      {folderButtons && (
+        <div className="k-mod-detail-actions" role="group" aria-label={t("mods.details.foldersLabel")} data-testid="mod-details-folders">
+          {folders.open && (
+            <Button size="s" variant="secondary" data-testid="mod-details-open-folder" title={folders.open.library ? t("mods.list.openFolderLibraryHint") : t("mods.list.openFolderHint")}
+              onClick={() => openPath(folders.open!.path, folders.open!.base)}>
+              {t("mods.list.openFolder")}
+            </Button>
+          )}
+          {folders.library && (
+            <Button size="s" variant="secondary" data-testid="mod-details-open-library" title={t("mods.list.openLibraryHint")} onClick={() => openPath(folders.library!)}>
+              {t("mods.list.openLibrary")}
+            </Button>
+          )}
+          {folders.gameFolder && (
+            <Button size="s" variant="secondary" data-testid="mod-details-open-game-folder" title={t("mods.list.openGameFolderHint")} onClick={() => openPath(folders.gameFolder!)}>
+              {t("mods.list.openGameFolder")}
             </Button>
           )}
         </div>

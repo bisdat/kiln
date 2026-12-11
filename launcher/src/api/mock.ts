@@ -6,7 +6,7 @@ import { mockStoppedFile, readMockStop, type StopScript } from "./mockStoppedSta
 // Commands without a mock reject with not_implemented, like the wave-0 Rust stubs.
 import type {
   Activation, AddReport, BootSnapshot, CapabilitiesJson, EmfDepProblem, BundlePart, RunSide, AddedMod, AdminEndpoint, AppInfo, BootJson, BootState, ConfigDocument, CookJob, CookReason, CookedMod, ConfigFileInfo, ConfigTarget, CrashReport, ReportFinding, ReportSaved, Detected, Distribution,
-  FoundMod, FoundReport, GameInstall, GameStatus, ImportReport, InstallReceipt, InstallResult, InstallState, Json, KilnError, LastServer, LaunchRequest, NewerKilnMod, GraphicsToolNote, GraphicsStepAside, GraphicsStateFile,
+  FoundMod, FoundReport, ModFolder, ModFolders, GameInstall, GameStatus, ImportReport, InstallReceipt, InstallResult, InstallState, Json, KilnError, LastServer, LaunchRequest, NewerKilnMod, GraphicsToolNote, GraphicsStepAside, GraphicsStateFile,
   LaunchResult, LauncherSettings, RenderInfo, SandboxInfo, DesktopInfo, LibraryEntry, LibraryRef, LibraryVersion, RollbackReport, VersionRef, TakenOver, LogFile, LogTarget, ModKind, ModpackInstallRequest, ModpackInstallResult, ModsJson,
   NativeJson, NativePlanEntry, NativeUserState, PreStart, Profile, ProfileChange, ProfileMod, ProfileSummary, ProxyClass, Rejection, RemoveReport, ResolvePreview, SettingsRemoval, RuntimeBundle, SaveBackup, SaveSlot,
   LogicalSaveSlot, SaveArchive, ArchiveSlotResult, SlotOccupancy, RestoreArchiveResult, SaveOwner, SeedMode, ProfileSavesStatus, SetIsolationResult, StashedProfileInfo,
@@ -2260,6 +2260,8 @@ const handlers: Record<string, Handler> = {
 
   // mods in the game folder Kiln did not put there (kiln_manage::found)
   found_scan: (a) => foundScan(S(a.gameId), profiles.get(S(a.profileId)) ?? reject("not_found", `No profile '${S(a.profileId)}'.`)),
+  // where each mod of the profile is installed in the game (kiln_manage::mod_folder): what "Open folder" opens
+  mod_folders: (a) => modFolders(S(a.gameId), profiles.get(S(a.profileId)) ?? reject("not_found", `No profile '${S(a.profileId)}'.`)),
   found_add: (a) => {
     const gameId = S(a.gameId), pid = S(a.profileId), path = S(a.path);
     const p = profiles.get(pid) ?? reject("not_found", `No profile '${pid}'.`);
@@ -3354,6 +3356,19 @@ function foundState(p: Profile, kind: ModKind): { loads: boolean; reason: string
   if (kind === "set") return { loads: true, reason: "kiln-set always reads shrouded_engine_tweaks/mods." };
   const on = f === true || f.includes(kind);
   return { loads: on, reason: `${label} drop-ins are ${on ? "on" : "off"} in this profile.` };
+}
+
+/** mod_folder::folders for the mock: an enabled mod of a profile the game runs has the folder its engine reads in the game
+ *  (ShroudForge `mods/<id>`, SET `shrouded_engine_tweaks/mods/<id>`, Greeneye `greeneye/<id>`, Flame `mods/<id>`); Kiln and native
+ *  mods run from the Library (Z mode), so they have none. */
+const PLACED_AT: Partial<Record<ModKind, string>> = { shroudforge: "mods", set: "shrouded_engine_tweaks/mods", greeneye: "greeneye", flame: "mods" };
+function modFolders(gameId: string, p: Profile): ModFolders {
+  const g = gameOf(gameId);
+  const ran = activations[gameId]?.profileId === p.id;
+  const mods: ModFolder[] = MOD_KINDS.flatMap((kind) => (p.mods[kind] ?? []).map((m): ModFolder => ({
+    kind, id: m.id, ...(ran && m.enabled && PLACED_AT[kind] ? { installed: `${g.path}/${PLACED_AT[kind]}/${m.id}` } : {}),
+  })));
+  return { mods, gameRootKinds: ["shroudforge", "eml", "native"] };
 }
 
 function foundScan(gameId: string, p: Profile): FoundReport {
