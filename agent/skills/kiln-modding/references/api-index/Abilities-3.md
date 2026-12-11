@@ -503,6 +503,26 @@ enum: Neutral
 - `Kind { get; init; } -> SpellTargetKind` — The kind of target.
 - `static Neutral { get; } -> SpellTargetProfile` — One eligible, dry, neutral target (no armour, no susceptibility).
 
+## SummonDespawn `upcoming` — When Kiln takes a summon away with its caster (`SummonOptions.DespawnWith`, `SummonBlock.DespawnWith`).
+enum: Caster, Never
+
+## SummonOptions `upcoming` — How `Summons.Track` keeps a summon.
+- `DespawnWith { get; init; } -> SummonDespawn` — When Kiln takes it away with its caster.
+- `Group { get; init; } -> string?` — What it is counted with for its caster (`Summons.Count`, `Summons.MakeRoom`): any name, such as "skeletons".
+- `Lifetime { get; init; } -> double?` — Seconds it lives, counted from now (more than 0).
+
+## SummonOverflow `upcoming` — What a cap does when the caster has as many as it allows (`Summons.MakeRoom`, `SummonBlock.OnMax`).
+enum: ReplaceOldest, Refuse
+
+## Summons `upcoming` — Summons and their casters, on the server: Kiln takes a tracked summon away when its caster dies (the game's dead state) or leaves, when the mod that tracked it...
+- `static Count(EntityId owner, string? group = null) -> int` — How many tracked summons `owner` has (in `group`; null: in all).
+- `static Despawn(EntityId owner, string? group = null) -> int` — Takes `owner`'s tracked summons (in `group`; null: all) away now; returns how many.
+- `static MakeRoom(EntityId owner, string group, int max, int incoming = 1, SummonOverflow onMax = SummonOverflow.ReplaceOldest) -> bool` — A cap of `max` on `owner`'s summons in `group`, before `incoming` new ones: with `SummonOverflow.ReplaceOldest` the...
+- `static Of(EntityId owner, string? group = null) -> IReadOnlyList<EntityId>` — `owner`'s tracked summons (in `group`; null: in all), oldest first.
+- `static OwnerOf(EntityId summon) -> EntityId` — The caster a tracked summon belongs to, or none.
+- `static Release(EntityId summon) -> bool` — Stops tracking `summon` and leaves it in the world.
+- `static Track(EntityId summon, EntityId owner, SummonOptions? options = null) -> bool` — Starts tracking `summon` as `owner`'s (its caster).
+
 ## TerrainBlast `upcoming` — A crater for `ExplosionSpec.Terrain`: a terrain blast at the explosion's centre.
 - `TerrainBlast(float Radius, TerrainStrength Strength)`
 - `Keep { get; init; } -> bool` — As `TerrainDamageOptions.Keep`.

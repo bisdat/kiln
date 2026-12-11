@@ -989,6 +989,9 @@ internal static partial class KilnApis
         "M:Kiln.Stations.SetTimeLeft(Kiln.EntityId,System.TimeSpan)", // Stations.SetTimeLeft(EntityId, TimeSpan): via StationsCore.CheckAct(string, string)
         "M:Kiln.Stations.Stop(Kiln.EntityId,Kiln.StopWhen)", // Stations.Stop(EntityId, StopWhen): via StationsCore.CheckAct(string, string)
         "M:Kiln.Stations.get_Categories", // Stations.Categories.get: via StationsCore.CheckRead(string)
+        "M:Kiln.Summons.Despawn(Kiln.EntityId,System.String)", // Summons.Despawn(EntityId, string?): Game.AssertTickThread
+        "M:Kiln.Summons.MakeRoom(Kiln.EntityId,System.String,System.Int32,System.Int32,Kiln.SummonOverflow)", // Summons.MakeRoom(EntityId, string, int, int, SummonOverflow): Game.AssertTickThread
+        "M:Kiln.Summons.Track(Kiln.EntityId,Kiln.EntityId,Kiln.SummonOptions)", // Summons.Track(EntityId, EntityId, SummonOptions?): Game.AssertTickThread
         "M:Kiln.Survivor.RescuedFor(Kiln.Player)", // Survivor.RescuedFor(Player): via ProgressFact.Holds(EntityId)
         "M:Kiln.Survivor.get_Rescued", // Survivor.Rescued.get: via ProgressFact.Holds(EntityId)
         "M:Kiln.Survivors.AssignBed(Kiln.SurvivorId,Kiln.EntityId,Kiln.SurvivorAssignmentOptions)", // Survivors.AssignBed(SurvivorId, EntityId, SurvivorAssignmentOptions): via Survivors.Submit(string, string, SurvivorsNative.Request)

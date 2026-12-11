@@ -620,6 +620,10 @@ void kiln_owned_test() {  // owner 12: owner_retire_test revoked 9 and 11
     assert(t_native_unregister(hash) == KILN_ERR_INVALID_ARGUMENT);              // nor take it off
     assert(g_slots[g_slot_of.at(hash)].kind.load() == SLOT_MANAGED_SYNC);
     assert(t_native_register_sync(12, KilnStr{"spoof.XxHpgN7", 13}, 4, fn, nullptr, &hash, &refusal) == KILN_ERR_INVALID_ARGUMENT);
+    // kiln.Summon (a SummonBlock's caster link and cap) is Kiln's too
+    static_assert(fnv1a("kiln.Summon") == 0xd7289858u && kiln_owned_hash(0xd7289858u));
+    assert(t_native_register_sync(0, KilnStr{"kiln.Summon", 11}, 4, fn, nullptr, &hash, &refusal) == KILN_OK && hash == 0xd7289858u);
+    assert(g_slots[g_slot_of.at(hash)].owner == 0 && t_native_unregister(hash) == KILN_ERR_INVALID_ARGUMENT);
 }
 int main() {
 #ifdef ROUTE_BENCH

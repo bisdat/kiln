@@ -39,6 +39,21 @@
     {"name": "point", "types": ["WorldTransform"], "dir": "out", "doc": "the point, facing away from the player, scale 1"},
     {"name": "position", "types": ["float3"], "dir": "out", "optional": true, "doc": "the point's position"}
    ]
+  },
+  {
+   "name": "kiln.Summon",
+   "hash": "0xd7289858",
+   "argc": 4,
+   "returns": "op 0: 1 when the caster may have the rule's summons, 0 when its cap refuses them; op 1: 1",
+   "suspends": false,
+   "sync": true,
+   "doc": "Since 0.2.0-dev.32.37. A SummonBlock's summons and their caster (Kiln.Abilities Summons): op 0 asks the rule's cap before the spawn (a refusing cap reserves the room), op 1 hands Kiln a spawned summon to track (it goes with its caster, its mod, the world end and its lifetime; a cap that replaces makes room). Registered by the core (owner 0); typed.",
+   "args": [
+    {"name": "op", "types": ["uint32"], "dir": "in", "doc": "0 room, 1 track"},
+    {"name": "caster", "types": ["ecs.EntityId"], "dir": "in", "doc": "the summons' caster (the program's root)"},
+    {"name": "summon", "types": ["ecs.EntityId"], "dir": "in", "optional": true, "doc": "op 1: the spawned summon (none: the spawn failed)"},
+    {"name": "rule", "types": ["uint32"], "dir": "in", "doc": "FNV-1a-32 of the rule's group, \"<mod>:<block>\""}
+   ]
   }
  ]
 }

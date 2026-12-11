@@ -1349,3 +1349,36 @@ docs/kiln/modding/spell-events.md; native: docs/kiln/services/combat.md ("Spell 
   `Range`, is per spell).
 - **Not traced:** what the prediction world spawns at a release; whether a terrain collision's other entity is 0 on every
   surface.
+
+## 19. A summon's link to its caster (0.2.0-dev.32.37, SummonBlock despawnWith/max; server 27235125) **[dis] [data]**
+
+From the summon-lifecycle lane (`dev32/out/summon-lifecycle/`: the disassemblies, and a survey of the 572 programs with
+`tools/impact dis`). RVAs of server 27235125 (image base 0x140000000).
+
+- **The link is `DespawnLink`** `{parentEntityId @0, despawnOnDeath @4}` (8 bytes, hash `0x7a10128f` of
+  `keen::ecs::DespawnLink`). The `despawn_link` system (`0xf5240`, its descriptor at `0x13af540`) visits every entity with
+  it: parent id 0: a component command (type 4, the same call `0x5fda50` that adds components with type 3) with the
+  DespawnLink hash, i.e. the link is taken off, not the entity; parent not found (`0x652190`): the child is destroyed
+  (`0x5ff910`); found and `despawnOnDeath` set: destroyed when the parent has no component of the system's second accessor
+  (an actor state) or that state's test 7 (dead, as `ActorStateTest 7` elsewhere) is true; else kept.
+- **Who sets it.** (a) An actor's sequence spawn (`0x45351`, around `0x459fc`): when the event's byte `+0xec` is set, a
+  type-3 command gives the spawn `DespawnLink {the actor, 0}`. (b) An Impact program's `spawnEntity` (native `0x18f5b0`,
+  worker `0x18fa90`): `addDespawnLink` (`args[2]`, request byte `+0x6f`) adds `{request +0x48, 1}` at `0x191092`, where
+  `+0x48` is `0x65f4b0`'s answer, the current row's entity: **the program's own entity**, with `despawnOnDeath` forced on.
+  Of the 278 vanilla `spawnEntity` calls, 2 set it (`c3b8b9f6`, `d850d2b7`; both spawn and `dself` at once). The
+  `owner` argument does not reach the link (request `+0x64` is the `OverrideLevel` written at `0x1908b4`).
+  (c) Templates: the player totems (`Prop_Player_Ally_Totem_*`, 17 templates) carry `DespawnLink` and `SpawnLimit` in the
+  template itself (how their parent is filled was not traced).
+- **The game's cap**: `SpawnLimit {spawnLimitPool}` (1 byte) on the summon's template; `LimitedEntitySpawn`
+  (`spawnedEntities[12]`, hash `0x3cab2a43`) on the owner. `limited_entity_spawn` (`0xfd4b0`) sorts the owner's list by pool
+  (8: Totem, Skeleton, GemOfLesserNecromancy, GemOfNecromancy, GemOfGreaterNecromancy, RootSpellZone, BlizzardSpellZone,
+  FirePillarSpellZone), drops ids that are gone, and destroys the oldest of a pool over its limit: Totem the owner's
+  `MaxTotemCount` (`0xa46406e3`), Skeleton `0xef5720fe`, the others constants (`0xfd8d0` jump table). There is no
+  despawn on the owner's leave or death in it.
+- **So for a SummonBlock** (whose program is its delivery: it ends with `dself` and has no actor state) the game's link
+  can only name the delivery, and `despawnOnDeath` would take the summon at the next `despawn_link` pass; a program can
+  name no other parent, and the pools' limits are the game's. Kiln keeps the link and the cap (`Summons`, native
+  `kiln.Summon`; docs/kiln/services/abilities.md "Summons"). A mod's own C# spawn can still give `DespawnLink {caster, 1}`
+  through `SpawnOptions.Components` (applied before the entity's first tick).
+- **Not checked:** the order of `despawn_link` and `impact_simulation` in a step; which component the death test reads;
+  how a totem's template DespawnLink gets its parent.

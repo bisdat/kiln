@@ -211,7 +211,12 @@ joined-server actions need a client check. Wiki: [UI blocks](https://frostdev.io
 - **Chains**: `Targets = DeliveryTargets.Enemy | Ally | AllyOrSelf | Self | Any` (replaces `Affects`); `Jumps = 0` = one
   target, `AllyOrSelf` falls back on the caster.
 - **Summons**: `Side = Faction.PlayerAlly` (allied summon of any template; JSON `"side": "playerAlly"`); `Style = new
-  SummonStyle { Scale, Vfx, Tweak }` summons a copy of the template with its own look.
+  SummonStyle { Scale, Vfx, Tweak }` summons a copy of the template with its own look (a `Scale` adds a `ScaleComponent`
+  where the template has none: the game's totems). They go with their caster (`DespawnWith = SummonDespawn.Caster`, the
+  default: death, leave, mod unload, world end; `Never` = they stay); `Max = 3` caps them per caster with `OnMax =
+  SummonOverflow.ReplaceOldest` (default) or `Refuse` (that cast summons none); `Seconds` is their lifetime. JSON
+  `"despawnWith": "never"`, `"max": 3`, `"onMax": "refuse"`. C#: `Summons.Count(caster, "<mod>:<block>")`. `NoLoot`
+  (default true for `PlayerAlly` summons): no XP and no loot from killing them (else a caster farms their own summons).
 
 ## Status shields, controls, invisibility (0.2.0-dev.32.37+)
 

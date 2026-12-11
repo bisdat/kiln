@@ -407,12 +407,130 @@ public sealed class DeliveryChannelZoneTests
         var copy = low["templates"]!.AsArray().Single(t => ((string?)t!["name"])!.EndsWith(".summon"))!;
         Assert.Equal("Enemy_Vukah_Melee", (string?)copy["base"]);
         Assert.Equal(0.6, (double)copy["fields"]!["ScaleComponent.uniformScale"]!);
+        // a template without a ScaleComponent (the game's player totems) is given one, so the scale has somewhere to go
+        Assert.Contains("ScaleComponent", copy["addComponents"]!.AsArray().Select(c => (string?)c));
         Assert.Equal("11111111-2222-4333-8444-555555555555", (string?)low["templateTweak"]!["ModelResource.model"]);
         var e = Assert.Throws<BlockError>(() => Compiler.Lower(ItemCompileGoldenTests.NewMod(), "imp", new AbilityBlock
         {
             Name = "Imp", Delivery = new SummonBlock { Template = "Enemy_Vukah_Melee", Style = new SummonStyle { Scale = 0 } },
         }));
         Assert.Equal("delivery.style.scale", e.Field);
+    }
+
+    [Fact]
+    public void A_styled_summon_without_a_scale_adds_no_ScaleComponent()
+    {
+        var low = Compiler.Lower(ItemCompileGoldenTests.NewMod(), "imp", BlockJson.Parse<AbilityBlock>("""
+            { "name": "Imp", "delivery": { "type": "summon", "template": "Enemy_Vukah_Melee",
+              "style": { "tweak": { "ModelResource.model": "11111111-2222-4333-8444-555555555555" } } } }
+            """)).Low.Json;
+        var copy = low["templates"]!.AsArray().Single(t => ((string?)t!["name"])!.EndsWith(".summon"))!;
+        Assert.Null(copy["addComponents"]);
+        Assert.Null(copy["fields"]!["ScaleComponent.uniformScale"]);
+    }
+
+    // ---- a summon's caster and cap (0.2.0-dev.32.37: kiln.Summon, Kiln.Abilities Summons) -------------------------------
+
+    private const string Imp = "5f3b5b6a-0000-4000-8000-000000000001";
+
+    private static (string Listing, Vm Vm) Summoned(SummonBlock s, string block = "ability imps", bool room = true, int steps = 3)
+    {
+        var ctx = new BlockContext(new ModBlocks("summon-test", 1), block);
+        var (_, blob, _, listing) = EffectEmitter.DeliveryProgram(ctx, "imps", s, "delivery", null, "onCast", false);
+        var vm = new Vm(blob) { Room = room };
+        vm.Run(steps, dt: 1);
+        return (listing, vm);
+    }
+
+    [Fact]
+    public void A_summon_is_handed_to_Kiln_with_its_caster_by_default_and_its_lifetime_is_Kiln_s()
+    {
+        var (listing, vm) = Summoned(new SummonBlock { Template = Imp, Count = 2, Seconds = 5 });
+        var key = RunNatives.Fnv("summon-test:imps");
+        Assert.Contains("kiln.Summon(summonOpTrack, caster, summoned0, summonRule1)", listing);
+        Assert.Contains("kiln.Summon(summonOpTrack, caster, summoned1, summonRule1)", listing);
+        Assert.DoesNotContain("summonOpRoom", listing);  // no cap: nothing to ask first
+        Assert.DoesNotContain("destroyEntity", listing); // the lifetime is the table's: the delivery ends at once
+        Assert.Equal([(SummonRuntime.OpTrack, 101L, 200L, key), (SummonRuntime.OpTrack, 101L, 201L, key)], vm.SummonCalls);
+        Assert.Empty(vm.Destroyed);
+        var rule = SummonRuntime.Table.RuleOf(key)!;
+        Assert.Equal(("summon-test:imps", 2, null, SummonDespawn.Caster, 5.0, "summon-test"), (rule.Group, rule.Count, rule.Max, rule.DespawnWith, rule.Lifetime, rule.Mod));
+    }
+
+    [Fact]
+    public void A_summon_that_never_goes_with_its_caster_and_has_no_cap_compiles_as_before()
+    {
+        var (listing, vm) = Summoned(new SummonBlock { Template = Imp, Count = 2, Seconds = 1, DespawnWith = SummonDespawn.Never });
+        Assert.DoesNotContain("kiln.Summon", listing);
+        Assert.Empty(vm.SummonCalls);
+        Assert.Equal(2, vm.Destroyed.Count);  // the delivery's own wait, then destroyEntity on each
+    }
+
+    [Fact]
+    public void A_cap_that_refuses_asks_first_and_a_refused_cast_spawns_nothing()
+    {
+        var block = new SummonBlock { Template = Imp, Count = 1, Max = 2, OnMax = SummonOverflow.Refuse };
+        var lines = Summoned(block).Listing.Split('\n', StringSplitOptions.TrimEntries);
+        var room = Array.FindIndex(lines, l => l.StartsWith("kiln.Summon(summonOpRoom, caster, _, summonRule1)", StringComparison.Ordinal));
+        var spawn = Array.FindIndex(lines, l => l.StartsWith("spawnEntity(", StringComparison.Ordinal));
+        Assert.True(room >= 0 && spawn > room, string.Join("\n", lines));
+
+        var (_, refused) = Summoned(block, room: false);
+        Assert.Empty(refused.SpawnFactions);                                   // no spawnEntity ran
+        Assert.Equal([SummonRuntime.OpRoom], refused.SummonCalls.Select(c => c.Op));
+
+        var (_, allowed) = Summoned(block, room: true);
+        Assert.Single(allowed.SpawnFactions);
+        Assert.Equal([SummonRuntime.OpRoom, SummonRuntime.OpTrack], allowed.SummonCalls.Select(c => c.Op));
+        var rule = SummonRuntime.Table.RuleOf(RunNatives.Fnv("summon-test:imps"))!;
+        Assert.Equal((2, SummonOverflow.Refuse), (rule.Max!.Value, rule.OnMax));
+    }
+
+    [Fact]
+    public void A_cap_that_replaces_the_oldest_always_summons_and_a_summon_elsewhere_than_the_delivery_has_a_group_of_its_own()
+    {
+        var (listing, vm) = Summoned(new SummonBlock { Template = Imp, Max = 2 }, room: false);
+        Assert.DoesNotContain("summonOpRoom", listing);  // nothing to ask: the table makes the room once the new one is handed over
+        Assert.Single(vm.SpawnFactions);
+        Assert.Equal([SummonRuntime.OpTrack], vm.SummonCalls.Select(c => c.Op));
+        var ctx = new BlockContext(new ModBlocks("summon-test", 1), "ability imps");
+        EffectEmitter.DeliveryProgram(ctx, "imps", new SummonBlock { Template = Imp, Max = 3 }, "delivery.onImpact[0]", null, "onCast", false);
+        Assert.Equal(3, SummonRuntime.Table.RuleOf(RunNatives.Fnv("summon-test:imps/delivery.onImpact[0]"))!.Max);
+    }
+
+    [Fact]
+    public void An_allied_summon_gives_no_experience_or_loot_by_default_and_is_tracked_for_it()
+    {
+        var (listing, _) = Summoned(new SummonBlock { Template = Imp, Side = Faction.PlayerAlly, DespawnWith = SummonDespawn.Never }, "ability allies");
+        Assert.Contains("kiln.Summon(summonOpTrack, caster, summoned0, summonRule1)", listing);  // tracked though never linked: for its loot
+        Assert.True(SummonRuntime.Table.RuleOf(RunNatives.Fnv("summon-test:allies"))!.NoLoot);
+        Assert.Equal((Action<EntityId, SummonRule>)SummonLoot.Apply, SummonRuntime.Table.OnTracked);  // Kiln.Blocks' hook: XP 0, loot off
+        // an enemy's summon keeps the game's loot; an author can turn it on or off either way
+        var (plain, _) = Summoned(new SummonBlock { Template = Imp, DespawnWith = SummonDespawn.Never }, "ability foes");
+        Assert.DoesNotContain("kiln.Summon", plain);
+        Summoned(new SummonBlock { Template = Imp, Side = Faction.PlayerAlly, NoLoot = false }, "ability farmable");
+        Assert.False(SummonRuntime.Table.RuleOf(RunNatives.Fnv("summon-test:farmable"))!.NoLoot);
+        Assert.True(System.Text.Json.JsonSerializer.Deserialize<SummonBlock>("""{ "template": "x", "noLoot": true }""", BlockJson.SharedOptions)!.NoLoot);
+    }
+
+    [Fact]
+    public void A_summon_s_lifecycle_options_read_from_json_and_a_cap_below_count_is_an_error()
+    {
+        var s = System.Text.Json.JsonSerializer.Deserialize<SummonBlock>(
+            """{ "template": "x", "despawnWith": "never", "max": 2, "onMax": "refuse" }""", BlockJson.SharedOptions)!;
+        Assert.Equal((SummonDespawn.Never, 2, SummonOverflow.Refuse), (s.DespawnWith, s.Max!.Value, s.OnMax));
+        var plain = System.Text.Json.JsonSerializer.Deserialize<SummonBlock>("""{ "template": "x" }""", BlockJson.SharedOptions)!;
+        Assert.Equal((SummonDespawn.Caster, (int?)null, SummonOverflow.ReplaceOldest), (plain.DespawnWith, plain.Max, plain.OnMax));
+        var e = Assert.Throws<BlockError>(() => Compiler.Lower(ItemCompileGoldenTests.NewMod(), "imps", new AbilityBlock
+        {
+            Name = "Imps", Delivery = new SummonBlock { Template = "Enemy_Vukah_Melee", Count = 3, Max = 2 },
+        }));
+        Assert.Equal("delivery.max", e.Field);
+        var bad = Assert.Throws<BlockError>(() => Compiler.Lower(ItemCompileGoldenTests.NewMod(), "imps", new AbilityBlock
+        {
+            Name = "Imps", Delivery = new SummonBlock { Template = "Enemy_Vukah_Melee", DespawnWith = (SummonDespawn)7 },
+        }));
+        Assert.Equal("delivery.despawnWith", bad.Field);
     }
 
     // ---- the machine ------------------------------------------------------------------------------------------------
@@ -443,6 +561,9 @@ public sealed class DeliveryChannelZoneTests
         public double CarrierLife = double.PositiveInfinity;
         public Lowered? Low;
         private readonly Dictionary<uint, long> _ends = [];
+        /// <summary>kiln.Summon's calls (op, caster, summon, rule), and its answer to op 0.</summary>
+        public readonly List<(uint Op, long Caster, long Summon, uint Rule)> SummonCalls = [];
+        public bool Room = true;
 
         public Vm(byte[] blob)
         {
@@ -460,6 +581,7 @@ public sealed class DeliveryChannelZoneTests
                 .GetField("Natives", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
             _argc = natives.Values.ToDictionary(n => n.Hash, n => n.Argc);
             _argc[EffectEmitter.AimPointNative] = 4;   // kiln.AimPoint(entity, range, out transform, out position)
+            _argc[EffectEmitter.SummonNative] = 4;     // kiln.Summon(op, caster, summon, rule)
         }
 
         private byte[] Value(long h) => _values[(int)(h & 0xffff)];
@@ -589,6 +711,9 @@ public sealed class DeliveryChannelZoneTests
                     PutVec(a[2], aim);
                     PutVec(a[3], aim);
                     break;
+                case var h when h == EffectEmitter.SummonNative: // kiln.Summon(op, caster, summon, rule): op 0 answers Room
+                    SummonCalls.Add(((uint)Get(a[0]), Get(a[1]), Get(a[2]), (uint)Get(a[3])));
+                    return Get(a[0]) == SummonRuntime.OpRoom ? (Room ? 1 : 0) : 1;
                 default: throw new InvalidOperationException($"unexpected native {hash:x8}");
             }
             return 1;

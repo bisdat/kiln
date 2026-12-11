@@ -792,6 +792,49 @@ EntityId boom = await Abilities.RunImpact("Explosion_Player_Tool_TNT_T1", pos, n
 ```
 Without `Damage1` it hits for 0; it digs the template's own crater (TNT T1: 2.5 m, unowned without `Root`).
 
+## Summons (since 0.2.0-dev.32.37)
+`Summons` (server only) keeps what a summon's caster is to it. Kiln takes a tracked summon away when its caster dies (the
+game's dead state, `Combat.GetHealth(caster).Dead`) or leaves (`PlayerLeftEvent`), when the mod that tracked it unloads,
+when the world ends (`ServerStoppingEvent`) and when its lifetime is over; and it counts them per caster and group for a
+cap. A `SummonBlock`'s summons are tracked this way ([blocks.md](../modding/blocks.md#summons-caster-cap-and-lifetime):
+`despawnWith`, `max`, `onMax`); a mod's own summons can be too:
+
+```csharp
+// tick thread: a skeleton of the caster's, three at most, gone with the caster or after two minutes
+if (Summons.MakeRoom(caster, "skeletons", max: 3, incoming: 1, SummonOverflow.Refuse))
+{
+    var skeleton = await Spawn.Entity("Enemy_Vukah_Melee", where);
+    Summons.Track(skeleton, caster, new SummonOptions { Group = "skeletons", Lifetime = 120 });
+}
+var n = Summons.Count(caster, "skeletons");        // any thread
+var all = Summons.Of(caster);                       // oldest first, every group
+```
+
+| Member | What it does |
+|---|---|
+| `Track(summon, owner, options)` | Starts tracking (again: moves it to the new owner and options). `SummonOptions`: `Group` (default: the mod's id), `DespawnWith` (`Caster` default, `Never`), `Lifetime` (seconds). False for none, a player, or the owner itself. Tick thread. |
+| `MakeRoom(owner, group, max, incoming = 1, onMax)` | A cap before `incoming` new ones: `ReplaceOldest` takes the oldest away now and is true; `Refuse` takes nothing and is false when they don't fit. Tick thread. |
+| `Count(owner, group?)`, `Of(owner, group?)`, `OwnerOf(summon)` | What is tracked (null group: all). Any thread. |
+| `Release(summon)` | Stops tracking; the summon stays in the world. Any thread. |
+| `Despawn(owner, group?)` | Takes them away now, `Never` ones too. Tick thread. |
+
+- **Groups.** A block's summons are in `"<mod>:<block>"` (`"<mod>:<block>/<path>"` for a summon elsewhere than the
+  block's delivery), so `Summons.Count(caster, "my-mod:raise-dead")` counts a block's.
+- **`Never`.** Kiln never takes them for their caster, mod or the world's end: tracking ends with the caster and they
+  live on. A lifetime and a cap that replaces still take them; `Despawn` too.
+- **Cost.** One entry per live summon, gone with it (a summon destroyed by anything else is forgotten at the next sweep).
+  A sweep about every 0.2 s looks at each summon once and reads each caster's health once. A summon whose id the game
+  gave to another entity since (template and spawn time differ) is never destroyed by mistake.
+- **Why not the game's link.** The game links a spawn to its parent with `DespawnLink`, which its sequence spawns set
+  to the actor; an Impact program can only link a spawn to the program's own entity (`spawnEntity`'s `addDespawnLink`),
+  and a delivery's entity ends with the delivery. The game's own cap (`SpawnLimit` pools on the template,
+  `LimitedEntitySpawn` on the owner) has eight fixed pools with the game's limits. docs/re/abilities.md, "A summon's
+  link to its caster". A summon a mod spawns itself with `Spawn.Entity` can carry the game's link instead (or as well):
+  `SpawnOptions.Components` with `DespawnLink` `{parentEntityId = caster, despawnOnDeath = 1}` (8 bytes), which the
+  game's `despawn_link` system then follows.
+- **In a program.** `kiln.Summon` ([below](#kilnsummon-since-020-dev3237)) is how a block's program asks and hands
+  summons over.
+
 ## Harvesting (since 0.2.0-dev.32.17)
 
 `Harvesting.Hit(entity, player)` gives one plant, bush, tree, rock or ore vein a harvesting hit credited to a player, so
@@ -1471,6 +1514,23 @@ inside a world program). It is Kiln's own synchronous native, registered by the 
         ecall kiln.AimPoint($caster, $range30, $point, $pos)
         pop
 ```
+
+### kiln.Summon (since 0.2.0-dev.32.37)
+`kiln.Summon(op, caster, summon, rule)` is the native a `SummonBlock`'s program calls ([Summons](#summons-since-020-dev3237)).
+Kiln's own synchronous native like `kiln.AimPoint`, typed, registered once a block with a tracked summon is compiled:
+
+| Arg | Type | Dir | Meaning |
+|---|---|---|---|
+| `args[0]` op | `uint32` | in | 0: room, 1: track |
+| `args[1]` caster | `ecs.EntityId` | in | the program's root (`getRoot`) |
+| `args[2]` summon | `ecs.EntityId` | in, optional | op 1: the spawned summon (none: the spawn failed) |
+| `args[3]` rule | `uint32` | in | FNV-1a-32 of the block's group, which the compile registered |
+
+- **op 0** pushes 1 when the caster may have the rule's `Count` more, else 0 (the program then skips its spawns). Only a
+  refusing cap asks; it reserves the room for that program instance until it hands its summons over (2 s at most), so
+  two casts in one step cannot both take the last place.
+- **op 1** pushes 1 and queues the summon; the tick thread tracks it between steps and makes the room for a cap that
+  replaces. The call only reads Kiln's table and queues (job thread): no world access inside the step.
 
 ## Impact program and native contract (runtime side)
 
