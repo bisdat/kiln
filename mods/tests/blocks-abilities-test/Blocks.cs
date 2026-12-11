@@ -49,6 +49,15 @@ public sealed partial class BlocksAbilitiesTestMod
         Blocks.Define("summon", new AbilityBlock { Name = "Summon", Delivery = new SummonBlock { Template = GameZone, Count = 2, Seconds = 1 } });
         Blocks.Define("bolt", new AbilityBlock { Name = "Bolt", Delivery = new ProjectileBlock { Speed = 20, OnHit = [new EffectBlock { Damage = Damage.Fire(26) }], Homing = new HomingBlock { TurnSpeed = 40, SeekRange = 15 } } });
         Blocks.Define("long-beam", new AbilityBlock { Name = "Long Beam", Delivery = new BeamBlock { Range = 20, Width = 2, Seconds = 1.5, TickEvery = 0.5, Effects = [Fire(27)] } });
+        // ---- 32.37 deliveries (lane C): zones that move, follow, take a line or a ring; a chain to an ally or yourself; an allied, restyled summon; a held beam
+        Blocks.Define("drift-zone", new AbilityBlock { Name = "Drift Zone", Delivery = new ZoneBlock { Radius = 2, Seconds = 3, TickEvery = 0.5, Moves = new ZoneMotion { Speed = 4 }, Effects = [Fire(33)] } });
+        Blocks.Define("hunt-zone", new AbilityBlock { Name = "Hunt Zone", Delivery = new ZoneBlock { Radius = 1.5f, Seconds = 4, TickEvery = 0.5, Moves = new ZoneMotion { Speed = 4, Toward = ZoneToward.NearestEnemy, SeekRange = 20 }, Effects = [Fire(34)] } });
+        Blocks.Define("wall", new AbilityBlock { Name = "Wall", Delivery = new ZoneBlock { Shape = AreaShape.Line, Length = 10, Width = 2, Ahead = 2, Seconds = 1, TickEvery = 0.5, Effects = [Fire(35)] } });
+        Blocks.Define("ring", new AbilityBlock { Name = "Ring", Delivery = new ZoneBlock { Shape = AreaShape.Ring, Radius = 7, Inner = 3.5f, Seconds = 1, TickEvery = 0.5, Effects = [Fire(36)] } });
+        Blocks.Define("aura", new AbilityBlock { Name = "Aura", Delivery = new ZoneBlock { Radius = 3, Seconds = 2, TickEvery = 0.5, FollowsCaster = true, OnStart = [Fire(38)], Effects = [Fire(39)] } });
+        Blocks.Define("mend-self", new AbilityBlock { Name = "Mend Self", Delivery = new ChainBlock { Jumps = 0, Targets = DeliveryTargets.AllyOrSelf, Effects = [new EffectBlock { Applies = mark }] } });
+        Blocks.Define("ally", new AbilityBlock { Name = "Ally", Delivery = new SummonBlock { Template = "Enemy_Vukah_Melee", Side = Faction.PlayerAlly, Ahead = 2, Seconds = 60, Style = new SummonStyle { Scale = 0.7 } } });
+        Blocks.Define("held", new SpellBlock { Name = "Held Beam", Cast = new CastBlock { Channel = new ChannelBlock { ManaPerSecond = 15 }, Charges = 0 }, Delivery = new BeamBlock { Range = 25, Width = 1.5f, TickEvery = 0.25, Effects = [Fire(40)] } });
         Blocks.Define("self-buff", new AbilityBlock { Name = "Self Buff", Delivery = new SelfBlock { Effects = [new EffectBlock { Applies = mark }] }, OnCast = [new EffectBlock { Heal = 1 }] });
         Blocks.Define("hunt", new AbilityBlock { Name = "Hunt", Aim = AbilityTargeting.NearestEnemy, Range = 30, Delivery = new ProjectileBlock { Speed = 20, OnHit = [new EffectBlock { Damage = Damage.Fire(28) }], Homing = new HomingBlock { TurnSpeed = 80 } } });
         // its own number: flying straight at the same enemy, it can land too, and the homing flight's hits are counted by theirs

@@ -49,10 +49,10 @@ internal static partial class Compiler
     /// <summary>The game's channel beam (Shroud Beam's), which a held cast's sequence places at the staff.</summary>
     internal const string ChannelBeamBase = "Attack_Player_ShroudBeam_Follow";
     /// <summary>The longest the game's channel beam gets, its VFX's length parameter (word 4 of its parameter block) and its ray's
-    /// <c>MoveColliderWithRay.maxLength</c> (kiln-game-value: kfc decode of Attack_Player_ShroudBeam_Follow, VFX f1e95f07).</summary>
-    internal const float ChannelBeamLength = 20;
+    /// <c>MoveColliderWithRay.maxLength</c> (tools/kfc decode of Attack_Player_ShroudBeam_Follow and its VFX f1e95f07).</summary>
+    internal const float ChannelBeamLength = 20; // kiln-game-value: kept: game data (Attack_Player_ShroudBeam_Follow, tools/kfc), compared only to skip writing the same value; lane C 12-11
     /// <summary>Where the game's beam VFX keeps the beam's longest length: the fifth 32-bit word of its 64-byte parameter block (bytes 16..19, a float,
-    /// 20.0 in the game's beam). kiln-game-value: VfxResource f1e95f07 parameters, dataRange 16..19.</summary>
+    /// 20.0 in the game's beam; VfxResource f1e95f07 parameters, dataRange 16..19).</summary>
     internal const int ChannelBeamLengthWord = 4;
 
     // A held cast's beam: the game's own follow-beam template, its program ours. The game does what makes a beam: the ray from the crosshair (the

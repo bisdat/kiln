@@ -210,6 +210,7 @@ public sealed partial class BlocksAbilitiesTestMod : Mod
             await RunLift();
             await AbilityCosts();
             await Deliveries();
+            await Deliveries3237();
             await Flights();
             await ItemTriggered();
             await TreeTalents();

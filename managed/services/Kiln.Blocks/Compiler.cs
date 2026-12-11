@@ -366,7 +366,7 @@ internal static partial class Compiler
 
     /// <summary>The game's channel spell a held cast's item starts from: channelled (config 0xd2a76272), with the channel's sequence and its tags.</summary>
     internal const string ChannelStarter = "Ammo_T5_Spell_Fog_Beam_Channel_lvl30";
-    /// <summary>The channel's payments (kiln-game-value: Attack_Player_Staff_Overlay_Channel_ShroudBeam, decoded with kfc): four PayUsageCost events in its
+    /// <summary>The channel's payments (Attack_Player_Staff_Overlay_Channel_ShroudBeam, decoded with tools/kfc): four PayUsageCost events in its
     /// one-second loop, in time order two at 0.767 s and two at 1.267 s, one of each pair for a spell that is used up and one for an eternal one (their
     /// requiredEntityTag). So it pays twice a second.</summary>
     internal const int ChannelPayments = 4;
