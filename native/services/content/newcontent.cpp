@@ -596,7 +596,8 @@ void set_texts(uint32_t tag, const TextSet& texts, KilnOwner boot_owner = 0) {
     std::lock_guard lock(g_text_mu);
     load_languages();
     const std::string* all = pick_text(texts, "");  // the fallback; null: none
-    if (!all && g_lang_keys.empty()) return;        // no language table to put the others in
+    // No language table (a dedicated server without keen::LanguageId) or no game language picking these keys: the entry is kept
+    // all the same, for own_text (Texts.Own / Of on any side) and the stand-in; the hooks then answer no language of it.
     std::atomic<const TextMap*>& shard = text_shard(tag);
     const TextMap* cur = shard.load();
     if (cur) {
@@ -615,17 +616,9 @@ void set_texts(uint32_t tag, const TextSet& texts, KilnOwner boot_owner = 0) {
     e->set = texts;
     if (all) e->all = make_view(tag, *all);
     e->by_lang.resize(g_lang_keys.size(), TextView{nullptr, 0, nullptr});
-    bool any = all != nullptr;
     for (size_t i = 0; i < g_lang_keys.size(); ++i) {
         const std::string* s = pick_text(texts, g_lang_keys[i]);
-        if (s && s != all && (!all || *s != *all)) {
-            e->by_lang[i] = make_view(tag, *s);
-            any = true;
-        }
-    }
-    if (!any) {  // no game language picks any of these keys
-        delete e;
-        return;
+        if (s && s != all && (!all || *s != *all)) e->by_lang[i] = make_view(tag, *s);
     }
     auto next = std::make_unique<TextMap>(cur ? *cur : TextMap{});
     (*next)[tag] = e;
