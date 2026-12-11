@@ -1,0 +1,10 @@
+{
+  "id": "spell-events-test",
+  "name": "SpellEvents lab test",
+  "version": "0.1.0",
+  "apiVersion": "0.2",
+  "entryAssembly": "SpellEventsTest.dll",
+  "side": "server",
+  "clients": "none",
+  "description": "Lab only (0.2.0-dev.32.37): once a lab bot is in the world, makes spell impacts next to it (a fireball's explosion, a blizzard, a falling fireball, a skeleton mage's ice bolts), cancels some, and prints 'spell-events-test: PASS|FAIL|INFO ...' lines and 'spell-events-test: done' to kiln.log."
+}
