@@ -442,6 +442,251 @@ static void test_again_list() {
     check(kImpactInitialized == 0xadf19f25u, "ImpactInitialized's hash");
 }
 
+// ==== since 0.2.0-dev.32.37 (kiln#116): mods' impact instances (tracks, the watch table, notes, release requests) ====
+static const uint8_t kMelee[16] = {0x76, 0x71, 0x3a, 0x0c, 0x36, 0x93, 0xa3, 0x47, 0xae, 0x98, 0xd9, 0x43, 0x3a, 0xc5, 0xff, 0xbb};
+static const uint8_t kStamina[16] = {0xf1, 0xa6, 0x04, 0x17, 0xa9, 0xa0, 0x84, 0x4c, 0xb3, 0x1c, 0xa9, 0x53, 0x65, 0xb4, 0xd7, 0x42};
+static const uint8_t kHitTemplate[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+
+static void test_orphan_reasons() {
+    check(orphan_of(Fate::Owned, true) == Orphan::None && orphan_of(Fate::Ending, false) == Orphan::None, "owned and ending are no orphans");
+    check(orphan_of(Fate::Gone, false) == Orphan::EntityGone, "no entity of the id: entity gone");
+    check(orphan_of(Fate::Gone, true) == Orphan::ImpactGone, "an entity of the id without Impact: impact gone");
+    check(orphan_of(Fate::Replaced, true) == Orphan::Replaced && orphan_of(Fate::Replaced, false) == Orphan::Replaced, "replaced");
+    check(orphan_bit(Orphan::None) == 0 && orphan_bit(Orphan::EntityGone) == 2 && orphan_bit(Orphan::ImpactGone) == 4 &&
+              orphan_bit(Orphan::Replaced) == 8 && kOrphanBits == 14,
+          "reason bits are 1 << KILN_IMPACT_ORPHAN_*");
+    check(abi_fate(Fate::Owned) == 0 && abi_fate(Fate::Ending) == 1 && abi_fate(Fate::Replaced) == 2 && abi_fate(Fate::Gone) == 2,
+          "KILN_IMPACT_OWNED / ENDING / ORPHANED");
+}
+
+static void test_release_verdict() {
+    check(release_verdict(Fate::Owned, kInitialized, true) == Verdict::Owned, "an instance its entity runs is the entity's to end");
+    check(release_verdict(Fate::Ending, kInitialized | kShutdownScheduled, false) == Verdict::Ending, "one on the end list is ending");
+    check(release_verdict(Fate::Gone, kInitialized | kShutdownScheduled, false) == Verdict::Ending, "the flag alone says ending");
+    check(release_verdict(Fate::Gone, kInitialized, false) == Verdict::Release, "a set-up orphan whose entity is gone is released");
+    check(release_verdict(Fate::Gone, kInitialized | 0x08, false) == Verdict::Release, "halted too");
+    check(release_verdict(Fate::Gone, 0, false) == Verdict::NotSetUp, "not Initialized: the game's own callback skips it too");
+    check(release_verdict(Fate::Gone, kInitialized, true) == Verdict::EntityAlive,
+          "an entity of its id lives (impact gone): never ended under a live owner");
+    check(release_verdict(Fate::Replaced, kInitialized, true) == Verdict::EntityAlive, "replaced: its entity lives");
+    check(release_verdict(Fate::Owned, 0, true) == Verdict::Owned, "owned, set up or not");
+    check(kReleasableBits == orphan_bit(Orphan::EntityGone), "a release rule may name entity-gone orphans only");
+}
+
+static void test_tracks() {
+    check(fnv_guid(kStamina) == 0x565222b9u, "a program GUID's FNV-1a is the id the game keys it by (1704a6f1 = 0x565222b9)");
+    Tracks<4> t;
+    check(!t.any() && !t.by_template() && !t.program_tracked(fnv_guid(kMelee)), "no tracks");
+    const uint64_t a = t.add(7, kMelee, orphan_bit(Orphan::EntityGone) | 0x80000000u, 60000);
+    const uint64_t b = t.add(9, kHitTemplate, 0, 0);
+    check(a && b && a != b && t.n == 2 && t.any(), "two tracks, distinct handles");
+    check(t.find(a) && t.find(a)->release == orphan_bit(Orphan::EntityGone), "unknown release bits are dropped");
+    check(t.program_tracked(fnv_guid(kMelee)) && t.by_template(), "before the registry is read a track is both kinds");
+    check(Tracks<4>::covers(t.t[0], fnv_guid(kMelee), nullptr), "a program track covers its program's instances");
+    check(t.any_covers(1234, kHitTemplate) && !t.any_covers(1234, nullptr), "a template track covers its template's instances");
+    t.t[0].kind = TrackKind::Program;
+    t.t[1].kind = TrackKind::Template;
+    check(!t.program_tracked(fnv_guid(kHitTemplate)), "a template track is not matched as a program");
+    check(!t.any_covers(1234, kMelee), "a program track does not match a template GUID");
+    check(t.rule(fnv_guid(kMelee), nullptr, Orphan::EntityGone) == &t.t[0], "the melee track's rule ends entity-gone orphans");
+    check(!t.rule(fnv_guid(kMelee), nullptr, Orphan::Replaced) && !t.rule(fnv_guid(kMelee), nullptr, Orphan::None),
+          "and nothing else");
+    check(!t.rule(1234, kHitTemplate, Orphan::EntityGone), "a track without release ends nothing");
+    const uint64_t c = t.add(9, kMelee, kOrphanBits, 1000);
+    check(t.rule(fnv_guid(kMelee), nullptr, Orphan::EntityGone)->handle == c, "the shortest wait of the covering rules wins");
+    check(t.rule(fnv_guid(kMelee), nullptr, Orphan::Replaced)->handle == c, "a rule with every reason ends a replaced orphan");
+    check(t.add(1, kMelee, 0, 0) && !t.add(1, kMelee, 0, 0) && t.n == 4, "four tracks fill a table of four");
+    check(t.remove_owner(9) == 2 && t.n == 2 && !t.find(b) && !t.find(c), "an owner's tracks go together");
+    check(t.remove(a) && !t.remove(a) && !t.remove(0) && t.n == 1, "remove: once, never handle 0");
+    t.clear();
+    check(!t.any() && t.add(1, kMelee, 0, 0) > c, "handles are never reused");
+}
+
+static void test_watch_table() {
+    WatchTable<8, 4> wt;
+    bool fresh = false;
+    Watched* a = wt.put(key_of(1, 0x01000005), 0x01000005, &fresh);
+    check(a && fresh && wt.used() == 1, "a new instance gets an entry");
+    a->program = 42, a->has_template = 1;
+    check(wt.put(key_of(1, 0x01000005), 0x01000005, &fresh) == a && !fresh && a->program == 42, "the same instance keeps it");
+    check(wt.get(key_of(1, 0x01000005), 0x01000005) == a && !wt.get(key_of(1, 0x02000005), 0x02000005),
+          "get checks the full id (a reused slot's id is another instance)");
+    Watched* b = wt.put(key_of(1, 0x02000005), 0x02000005, &fresh);
+    check(b == a && fresh && b->program == 0 && !b->has_template && wt.used() == 1, "a reused slot's new instance takes the entry over");
+    check(b->orphan_ms == kNever && !b->released, "fresh: not orphaned, not released");
+    wt.erase(b);
+    check(wt.used() == 0 && !wt.get(key_of(1, 0x02000005), 0x02000005), "erase");
+    wt.erase(b);
+    check(wt.used() == 0, "erasing a free entry changes nothing");
+    uint32_t got = 0;
+    for (uint32_t i = 0; i < 64; ++i)
+        if (wt.put(key_of(1, i + 1), i + 1, &fresh)) ++got;
+    check(got == 8 && wt.used() == 8 && wt.full == 56, "a full table records no more and counts them");
+    wt.clear();
+    check(wt.used() == 0 && wt.full == 0, "clear");
+}
+
+static void test_note_ring() {
+    NoteRing<4> r;
+    Note n, out;
+    check(!r.pop(&out), "empty");
+    for (uint32_t i = 1; i <= 6; ++i) n.kind = 1, n.v.id = i, r.push(n);
+    check(r.size() == 4 && r.lost == 2, "a full ring drops the oldest");
+    check(r.pop(&out) && out.v.id == 3 && r.pop(&out) && out.v.id == 4, "oldest first");
+    r.clear();
+    check(r.size() == 0 && !r.pop(&out), "clear");
+}
+
+static void test_release_queue() {
+    ReleaseQueue<2> q;
+    check(q.push(5, 9, 100, 1) && q.push(5, 9, 100, 2) && q.n == 1 && q.v[0].owner == 1, "the same instance asked twice in a step is one request");
+    check(q.v[0].program == 9 && q.v[0].entity == 100, "a request keeps what the call saw");
+    check(q.push(6, 9, 101, 1) && !q.push(7, 9, 102, 1) && q.over == 1 && q.n == 2, "a full queue refuses and counts");
+    q.clear();
+    check(q.n == 0 && q.push(7, 9, 102, 1), "clear");
+}
+
+// The melee leak as a mod sees it: a track on 0c3a7176 with an entity-gone rule; one instance owned (left alone), one
+// orphan whose hit entity is gone (released once due), one whose entity runs another instance (noted, not released).
+static void test_track_scenario() {
+    Tracks<8> t;
+    const uint64_t h = t.add(77, kMelee, orphan_bit(Orphan::EntityGone), 5000);
+    t.t[0].kind = TrackKind::Program;
+    const uint32_t melee = fnv_guid(kMelee);
+    struct Inst {
+        uint32_t id;
+        Fate fate;
+        bool entity_lives;
+    } in[3] = {{0x01000001, Fate::Owned, true}, {0x01000002, Fate::Gone, false}, {0x01000003, Fate::Replaced, true}};
+    WatchTable<16, 8> wt;
+    bool fresh = false;
+    for (auto& i : in) check(t.program_tracked(melee) && wt.put(key_of(1, i.id), i.id, &fresh) && fresh, "recorded when made");
+    uint32_t released = 0, noted = 0;
+    for (uint32_t now : {1000u, 3000u, 6500u, 9000u}) {
+        for (auto& i : in) {
+            Watched* r = wt.get(key_of(1, i.id), i.id);
+            if (!orphaned(i.fate)) continue;
+            if (r->orphan_ms == kNever) r->orphan_ms = now, r->reason = static_cast<uint8_t>(orphan_of(i.fate, i.entity_lives)), ++noted;
+            const Track* rule = t.rule(melee, nullptr, static_cast<Orphan>(r->reason));
+            if (r->released || !rule || now - r->orphan_ms < rule->after_ms) continue;
+            if (release_verdict(i.fate, kInitialized, i.entity_lives) == Verdict::Release)
+                r->released = 1, ++released, check(rule->handle == h, "by the track");
+        }
+    }
+    check(noted == 2, "both orphans are noted once");
+    check(released == 1 && wt.get(key_of(1, 0x01000002), 0x01000002)->released, "the entity-gone orphan is released after 5 s");
+    check(!wt.get(key_of(1, 0x01000003), 0x01000003)->released, "the replaced one waits for the mod");
+    check(t.remove_owner(77) == 1 && !t.any_covers(melee, nullptr), "the mod unloads: its track goes");
+}
+
+// review fixes (kiln#116): what a look decides comes from the slot's instance now, never from what was recorded of an
+// older instance of the same id; the pool walk goes on where the last one stopped; kiln.world's word on a gone entity.
+static void test_watch_look() {
+    Tracks<4> t;
+    t.add(77, kMelee, orphan_bit(Orphan::EntityGone), 1000);
+    t.t[0].kind = TrackKind::Program;
+    const uint32_t melee = fnv_guid(kMelee);
+    const uint32_t id = 0x01000007, hit = 5001, next_hit = 5002;
+    WatchTable<16, 8> wt;
+    bool fresh = false;
+    Watched* r = wt.put(key_of(1, id), id, &fresh);
+    restart(r, melee, hit);
+    // the recorded hit entity is gone: an orphan, noted once, ended after the rule's wait
+    uint32_t lives_asked = 0;
+    auto gone = [](uint32_t) { return Fate::Gone; };
+    auto no_entity = [&](uint32_t) { return ++lives_asked, false; };
+    WatchLook l = watch_look(*r, t, 100, melee, hit, kInitialized, gone, no_entity);
+    check(!l.erase && l.noted && !l.release && r->reason == static_cast<uint8_t>(Orphan::EntityGone), "noted, not yet due");
+    l = watch_look(*r, t, 600, melee, hit, kInitialized, gone, no_entity);
+    check(!l.noted && !l.release, "noted once; still waiting");
+    lives_asked = 0;
+    l = watch_look(*r, t, 1100, melee, hit, kInitialized, gone, no_entity);
+    check(l.release && l.rule == &t.t[0] && lives_asked == 1, "due: released by the track, the entity asked again first");
+    // the generation wrap: the slot's id now names a NEW melee instance whose own hit entity lives and runs it. The entry
+    // still says hit 5001 (gone): judging by it would end an instance its entity runs (inert entity). The look drops it.
+    restart(r, melee, hit);
+    r->orphan_ms = 100;
+    bool fate_asked = false;
+    l = watch_look(*r, t, 5000, melee, next_hit, kInitialized,
+                   [&](uint32_t e) { return fate_asked = true, e == next_hit ? Fate::Owned : Fate::Gone; }, no_entity);
+    check(l.erase && !l.release && !l.noted && !fate_asked, "another impact entity in the slot: the entry goes, nothing ended");
+    restart(r, melee, hit);
+    l = watch_look(*r, t, 5000, fnv_guid(kStamina), hit, kInitialized, gone, no_entity);
+    check(l.erase && !l.release, "another program in the slot: the entry goes");
+    // an id given to another entity while it waited: never ended (its shutdown code would run under that entity)
+    restart(r, melee, hit);
+    l = watch_look(*r, t, 100, melee, hit, kInitialized, gone, no_entity);
+    l = watch_look(*r, t, 2000, melee, hit, kInitialized, gone, [](uint32_t) { return true; });
+    check(!l.release && r->reason == static_cast<uint8_t>(Orphan::ImpactGone), "an entity of its id lives at the call: not ended");
+    l = watch_look(*r, t, 2300, melee, hit, kInitialized, gone, no_entity);
+    check(l.release, "that entity gone too: ended at the next look");
+    // replaced (its entity lives and runs another instance) and owned: never ended; owned resets the orphan time
+    restart(r, melee, hit);
+    l = watch_look(*r, t, 100, melee, hit, kInitialized, [](uint32_t) { return Fate::Replaced; }, no_entity);
+    l = watch_look(*r, t, 9000, melee, hit, kInitialized, [](uint32_t) { return Fate::Replaced; }, no_entity);
+    check(!l.release && r->reason == static_cast<uint8_t>(Orphan::Replaced), "replaced: noted, never ended by a rule");
+    l = watch_look(*r, t, 9100, melee, hit, kInitialized, [](uint32_t) { return Fate::Owned; }, no_entity);
+    check(!l.release && !l.erase && r->orphan_ms == kNever && r->reason == 0, "owned again: not orphaned");
+    // ending already / not set up / released once: nothing
+    l = watch_look(*r, t, 9200, melee, hit, kInitialized | kShutdownScheduled, [](uint32_t) { return Fate::Ending; }, no_entity);
+    check(!l.release && !l.noted, "ending: nothing to do");
+    restart(r, melee, hit);
+    l = watch_look(*r, t, 100, melee, hit, 0, gone, no_entity);
+    l = watch_look(*r, t, 5000, melee, hit, 0, gone, no_entity);
+    check(!l.release, "not Initialized: the game's own callback skips it too");
+    restart(r, melee, hit);
+    l = watch_look(*r, t, 100, melee, hit, kInitialized, gone, no_entity);
+    r->released = 1;
+    l = watch_look(*r, t, 5000, melee, hit, kInitialized, gone, no_entity);
+    check(!l.release, "asked once only");
+    // its track went
+    t.clear();
+    restart(r, melee, hit);
+    l = watch_look(*r, t, 100, melee, hit, kInitialized, gone, no_entity);
+    check(l.erase, "no track covers it any more: the entry goes");
+    // a creation of an id with an entry: the entry is the new instance's, fresh
+    restart(r, melee, hit);
+    r->orphan_ms = 5, r->released = 1, r->has_template = 1, r->root = 9;
+    restart(r, melee, next_hit);
+    check(r->id == id && r->key == key_of(1, id) && r->self == next_hit && r->orphan_ms == kNever && !r->released &&
+              !r->has_template && !r->root && wt.used() == 1,
+          "restart keeps the key and id, nothing else of the older instance");
+}
+
+static void test_sweep_cursor() {
+    SweepCursor c;
+    auto walk = [&](uint32_t slots, uint32_t budget, uint32_t* first) {
+        uint32_t looked = 0;
+        *first = UINT32_MAX;
+        c.begin();
+        for (uint32_t s = 0; s < slots; ++s) {
+            if (!c.take()) continue;
+            if (looked >= budget) {
+                c.stop();
+                continue;
+            }
+            if (*first == UINT32_MAX) *first = s;
+            ++looked;
+        }
+        c.end();
+        return looked;
+    };
+    uint32_t first = 0;
+    check(walk(10, 4, &first) == 4 && first == 0 && c.from == 4, "a walk over budget stops; the next goes on there");
+    check(walk(10, 4, &first) == 4 && first == 4 && c.from == 8, "and on");
+    check(walk(10, 4, &first) == 2 && first == 8 && c.from == 0, "one that reaches the end starts at the first slot next time");
+    check(walk(3, 4, &first) == 3 && first == 0 && c.from == 0, "a walk within budget looks at every slot");
+    c.from = 50;
+    check(walk(10, 4, &first) == 0 && c.from == 0, "a pool that shrank under the cursor: back to the first slot");
+}
+
+static void test_world_entity_word() {
+    check(world_entity_says_alive(0) && world_entity_says_alive(101) && world_entity_says_alive(102) && world_entity_says_alive(103),
+          "kiln.world finds it (or it moved, or could not be read): alive, end none");
+    check(!world_entity_says_alive(2) && !world_entity_says_alive(3) && !world_entity_says_alive(1) && !world_entity_says_alive(104),
+          "not found, or kiln.world reads nothing here: kiln.spawn's word stands");
+}
+
 int main() {
     test_layout();
     test_thresholds();
@@ -461,11 +706,22 @@ int main() {
     test_suspects();
     test_cleanup_pick();
     test_again_list();
+    test_orphan_reasons();
+    test_release_verdict();
+    test_tracks();
+    test_watch_table();
+    test_note_ring();
+    test_release_queue();
+    test_track_scenario();
+    test_watch_look();
+    test_sweep_cursor();
+    test_world_entity_word();
     if (g_fail) {
         std::printf("impact_watch_test: %d failure(s)\n", g_fail);
         return 1;
     }
     std::puts("impact_watch_test: layout check, thresholds, top programs, oldest pick, age table, control words, fates, creation "
-              "ring, sampling, makers, maker table, counts by program and maker, orphan suspects, the cleanup's pick, the second look");
+              "ring, sampling, makers, maker table, counts by program and maker, orphan suspects, the cleanup's pick, the second look; tracks, orphan reasons, release verdicts, the watch table, "
+              "notes, release requests, the track scenario, a look by the slot's instance now, the walk's cursor, kiln.world's word");
     return 0;
 }

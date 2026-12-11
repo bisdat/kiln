@@ -12,9 +12,17 @@ internal static class AbilitiesCaps
     /// <summary>sigdb: action sequences played on an actor (<see cref="Abilities.PlaySequence(EntityId, Guid, SequenceOptions)"/>).</summary>
     public const string Sequences = "abilities.sequences";
 
+    /// <summary>sigdb (since 0.2.0-dev.32.37, kiln#116): the server world's impact pool read through the watch
+    /// (<see cref="Abilities.Impacts.Live()"/>, <see cref="Abilities.Impacts.Track(Guid, ImpactTrackOptions?)"/>).</summary>
+    public const string ImpactPool = "impact.pool";
+
+    /// <summary>sigdb (since 0.2.0-dev.32.37): the game's end path of an instance (<see cref="Abilities.Impacts.Release(uint)"/>,
+    /// a track's AutoRelease).</summary>
+    public const string ImpactEnd = "impact.end";
+
     /// <summary>The sigdb features kiln.abilities serves.</summary>
     public static readonly string[] Features =
-        ["abilities.attributes", "abilities.instances", "abilities.natives", "abilities.programs", Sequences];
+        ["abilities.attributes", "abilities.instances", "abilities.natives", "abilities.programs", Sequences, ImpactPool, ImpactEnd];
 
     /// <summary>Managed, session: buffs removed (and applied) through the game's natives (<see cref="Abilities.ApplyBuff"/>,
     /// <see cref="Abilities.RemoveBuff(EntityId, Guid)"/>). Needs kiln.abilities with its natives, programs and instance
@@ -65,6 +73,7 @@ internal static class AbilitiesCaps
         }
         RefreshBuffs();
         Abilities.ReportBuffItemCapability();
+        ReportImpacts();
         HarvestCaps.Refresh();  // abilities.harvest (since 0.2.0-dev.32.17): the buffs' route, aimed by the game's data
         ReportNatives();
         try
@@ -88,6 +97,22 @@ internal static class AbilitiesCaps
                                       or FileNotFoundException or FileLoadException)
         {
             ModLog.Warn($"kiln.abilities: {BuffList} was not reported: {e.Message}");
+        }
+    }
+
+    // since 0.2.0-dev.32.37: Abilities.Impacts needs the table's impact members; an older kiln.abilities lowers both rows
+    private static unsafe void ReportImpacts()
+    {
+        try
+        {
+            if (AbilitiesNative.T == null || AbilitiesNative.V3(nameof(AbilitiesNative.TableV3.ImpactPool)) != null) return;
+            const string text = "Abilities.Impacts needs a native kiln.abilities with impact instances (0.2.0-dev.32.37 or later)";
+            ServiceCaps.Lower(ImpactPool, CapabilityReason.ServiceOlder, text);
+            ServiceCaps.Lower(ImpactEnd, CapabilityReason.ServiceOlder, text);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
+        {
+            ModLog.Warn($"kiln.abilities: the impact rows were not lowered: {e.Message}");
         }
     }
 

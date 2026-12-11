@@ -129,6 +129,18 @@ extra hit can change its own `attackMod` (KL340 for a parameter that binds to no
 defers to the tick. All mods share 19 free native registry entries. Handlers must not block. Sample `FrostMark`; page
 `docs/kiln/modding/impact.md`; test kit `kiln.ImpactNatives`.
 
+**Impact instances (dev.32.37+; server world, tick thread; kiln#116).** `Abilities.Impacts.Pool` (`ImpactPool`: `Live`,
+`UsedBytes`, `CapacityBytes`, `UsedPercent`), `Live()` / `Live(guid)` / `Orphaned()` / `Get(id)` → `ImpactInstanceInfo`
+(`Program`, `Template`, `DisplayName`, `Self`, `Root` the attacker or caster, `Target`, `Fate` Owned / Ending / Orphaned,
+`Reason` EntityGone / ImpactGone / Replaced, `Age`). `Track(programOrTemplateGuid)` → `ImpactTracker` (events `Orphaned`,
+`Released`; the mod's, gone when it unloads), `ImpactOrphanedEvent` once per orphan. End an orphan whose entity is
+gone with `Abilities.Impacts.Release(id)` / `info.Release()` → `ImpactReleaseResult` (Released, AlreadyEnding, Owned,
+EntityAlive, NotSetUp, NotFound; an instance whose entity lives is never ended: end the entity): Kiln calls the game's
+own end path (`impact/ScheduleEnd`) in its next Pre and the pool drops after the game's next step;
+`ImpactReleasedEvent`. A track's own clean-up: `Abilities.Impacts.AutoRelease(guid, TimeSpan.FromSeconds(30))`. `WatchPressure(75)` → `ImpactPoolPressureEvent`. Capabilities
+`impact.pool`, `impact.end`. kiln.json `impacts.orphanCleanup` (off) stays the admin's switch for every program. Test kit
+`KilnHarness.Impacts`. Page: `docs/kiln/services/abilities.md` "Impact instances".
+
 ## Assets
 `assets/assets.json` entries `icon`, `texture`, `resource`, `blob`; loaded at boot. Icons and textures are client
 only. Models and sounds: sources + `assets/cook.json`, cooked on the player's machine with `kiln cook`.

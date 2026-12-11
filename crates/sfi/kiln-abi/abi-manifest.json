@@ -185,6 +185,13 @@
             "entity_overrides": 64,
             "header": 0,
             "hold_filter": 24,
+            "impact_get": 344,
+            "impact_list": 336,
+            "impact_notes": 376,
+            "impact_pool": 328,
+            "impact_release": 352,
+            "impact_track": 360,
+            "impact_untrack": 368,
             "instance_info": 56,
             "instance_read": 40,
             "instance_vars": 32,
@@ -220,7 +227,7 @@
             "set_wrap_dispatcher": 184,
             "status": 8
           },
-          "size": 328
+          "size": 384
         },
         "KilnAbilitiesStatus": {
           "align": 8,
@@ -297,6 +304,55 @@
           },
           "size": 80
         },
+        "KilnImpactInstance": {
+          "align": 4,
+          "fields": {
+            "age_ms": 40,
+            "fate": 32,
+            "flags": 12,
+            "has_program": 50,
+            "has_template": 48,
+            "impact_id": 4,
+            "orphaned_ms": 44,
+            "parent": 24,
+            "program": 56,
+            "program_id": 8,
+            "reason": 36,
+            "reserved": 51,
+            "root": 20,
+            "self": 16,
+            "size": 0,
+            "target": 28,
+            "template_guid": 72,
+            "tracked": 49
+          },
+          "size": 88
+        },
+        "KilnImpactNote": {
+          "align": 8,
+          "fields": {
+            "instance": 32,
+            "kind": 4,
+            "owner": 16,
+            "size": 0,
+            "step": 24,
+            "track": 8
+          },
+          "size": 120
+        },
+        "KilnImpactPool": {
+          "align": 8,
+          "fields": {
+            "capacity_bytes": 40,
+            "live": 8,
+            "live_peak": 16,
+            "peak_bytes": 32,
+            "size": 0,
+            "tracks": 4,
+            "used_bytes": 24
+          },
+          "size": 48
+        },
         "KilnImpactProgramInfo": {
           "align": 4,
           "fields": {
@@ -312,6 +368,17 @@
             "variables": 32
           },
           "size": 44
+        },
+        "KilnImpactTrack": {
+          "align": 4,
+          "fields": {
+            "guid": 8,
+            "release": 4,
+            "release_after_ms": 24,
+            "reserved": 28,
+            "size": 0
+          },
+          "size": 32
         },
         "KilnImpactVar": {
           "align": 4,
@@ -428,7 +495,7 @@
           "size": 88
         }
       },
-      "sha256": "28a0bcc933c29020ea596fa8aa5db41625facddb00a60e174a3e0e24cee1cb5e"
+      "sha256": "b71a3375223672ca99d8764cd9cda334967697429a7eaf5af79f1952aafa733b"
     },
     "native/core/abi/services/kiln_action_speed.h": {
       "function_macros": [],
@@ -14704,8 +14771,8 @@
   },
   "outputs": {
     "src/bindings.rs": "2e02272c81ca9711cd2b3e90ce3d23c5f88aa8ec30b7c8adb460fc61b44f316f",
-    "src/layout.rs": "c45c750e8dec12d3c89884681ba8530627f8bca10e61b8aaebb85af87b755236",
-    "src/services/kiln_abilities.rs": "c3da9af67f24ca6cda6df041b818c75a8f9e4f4f3a09d731ae8901f116cf01db",
+    "src/layout.rs": "55aac315758ea3e580b349b0410caa6e207e8b099a1920b82ee1ba522da8b1b0",
+    "src/services/kiln_abilities.rs": "bc384041eadc6ee6cb3f249602a2f6c5366ee3908095073c50315cb38d6536c8",
     "src/services/kiln_action_speed.rs": "a06289a6762a788439d26ef4beb86f3918103f0db1492a41f3e1441dfef246b2",
     "src/services/kiln_assets.rs": "4bdaf9fca201118cf90cf8b8c93d0db7f7e46e855bf2ee08829c28057e3ea426",
     "src/services/kiln_assets_vfx.rs": "90ed8ce5ad512bbf4f002db3277bc3b439d648ca437a58d4477eac4ce46c3b81",

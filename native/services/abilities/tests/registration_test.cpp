@@ -7,6 +7,7 @@
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 #include "natives_core.h"
 #include "../../owner_retire.h"  // bugs-1206: add_kiln_native's revoked check (registration_under_test.h)
 using namespace kab;
@@ -66,6 +67,11 @@ std::vector<Attachment> g_attachments;
 void publish_set(uint32_t) {}
 void start_watchdog() {}
 void retry_waiting() {}
+// since 0.2.0-dev.32.37 (kiln#116): release_owner drops the owner's impact tracks (impact_watch.cpp)
+std::vector<KilnOwner> g_tracks_dropped;
+namespace iw {
+void drop_owner(KilnOwner owner) { g_tracks_dropped.push_back(owner); }
+}  // namespace iw
 #include "retire_under_test.h"
 void owner_retire_test() {
     static KilnApi api{};
@@ -85,6 +91,7 @@ void owner_retire_test() {
     assert(slot.kind.load() == SLOT_DEAD && slot.sync.load() == nullptr);
     assert(g_attachments.size() == 1 && g_attachments[0].owner == 10);
     assert(t_native_register_sync(9, KilnStr{"test.Again", 10}, 0, fn, nullptr, &hash, &refusal) == KILN_ERR_REVOKED);
+    assert(g_tracks_dropped.size() == 1 && g_tracks_dropped[0] == 9);  // its impact tracks went with it
     // a call of the owner still inside: nothing waits, the rest finishes in a quiet Pre (free_retired)
     assert(t_native_register_sync(11, KilnStr{"test.Busy", 9}, 0, fn, nullptr, &hash, &refusal) == KILN_OK);
     OwnerGate* busy = g_slots[g_slot_of.at(hash)].sync.load()->gate;

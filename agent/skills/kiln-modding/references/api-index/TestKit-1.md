@@ -278,6 +278,9 @@ enum: Queued, Held, Applied, Dropped
 - `Step { get; init; } -> ulong` — The harness step.
 - `Value { get; init; } -> byte` — What it pushed.
 
+## TestKit.FakeImpactOrphan `upcoming` — Why the test orphans a fake impact instance (`HarnessImpacts.Orphan`): the values of `KILN_IMPACT_ORPHAN_*` and of Kiln.Abilities' `ImpactOrphanReason`.
+enum: EntityGone, ImpactGone, Replaced
+
 ## TestKit.FakeImpactResult `0.2.4` — What an ECALL answered (`HarnessImpactNatives.Call`).
 - `Arg<T>(int index) -> T` — Argument `index`'s value after the call.
 - `Bytes(int index) -> ReadOnlySpan<byte>` — Argument `index`'s variable after the call (empty for a literal or one not connected).
@@ -566,3 +569,17 @@ enum: Entity, Item, Destroy, Cleanup
 
 ## TestKit.FakeVisualsCallKind `0.2.51` — Which native `kiln.visuals` call was recorded by `HarnessVisuals`.
 enum: Set, SetBatch, ClearSlot, ClearEntity, ClearOwner
+
+## TestKit.FakeVitals `0.2.17` — The local player's health, stamina and mana and their maxima, as the game has them.
+- `FakeVitals()`
+- `FakeVitals(uint Health, uint HealthMax, uint Stamina = 0, uint StaminaMax = 0, uint Mana = 0, uint ManaMax = 0)`
+- `Deconstruct(out uint Health, out uint HealthMax, out uint Stamina, out uint StaminaMax, out uint Mana, out uint ManaMax) -> void`
+- `Equals(TestKit.FakeVitals other) -> bool`
+- `Health { get; init; } -> uint` — Current health.
+- `HealthMax { get; init; } -> uint` — Maximum health.
+- `Mana { get; init; } -> uint` — Current mana.
+- `ManaMax { get; init; } -> uint` — Maximum mana.
+- `static operator !=(TestKit.FakeVitals left, TestKit.FakeVitals right) -> bool`
+- `static operator ==(TestKit.FakeVitals left, TestKit.FakeVitals right) -> bool`
+- `Stamina { get; init; } -> uint` — Current stamina.
+- `StaminaMax { get; init; } -> uint` — Maximum stamina.

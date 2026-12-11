@@ -1,59 +1,5 @@
 # Abilities (Kiln.Abilities): part 2 of 2
 
-## Gems `0.2.5` — Enshrouded's gems for mods: the catalog, the gems a player's equipment runs, sockets, new gems with their own effects (`Register`), the forge's actions and gem...
-- `static AddSocket(ItemInstanceRef item) -> Task<GemSocketResult>` — Gives an existing piece of gear without a socket an empty one: the game cannot add a component to an item entity, so...
-- `static AllowSockets(GemSocketKinds kinds, double rollChance = 0) -> GemSocketsSetup` — Lets gear of `kinds` hold a gem, for as long as the calling mod is loaded (a later call replaces this mod's...
-- `static Attribute(EntityDamagedEvent hit) -> GemAttribution?` `0.2.51` — Resolves which player and gem caused a post-mitigation hit (`EntityDamagedEvent`), or null when not gem-attributed.
-- `static Attribute(EntityHurtEvent hit) -> GemAttribution?` `0.2.51` — Resolves which player and gem caused a pre-mitigation hit (`EntityHurtEvent`), or null when not gem-attributed.
-- `static Attribute(in DamageCalculation hit) -> GemAttribution?` `0.2.51` — Resolves which player and gem caused a `DamageCalculation` hit (safe inside `Combat.OnDamageCalculated` worker...
-- `static AttributeClientImpact(uint impactId) -> GemAttribution?` `0.2.51` — Looks up gem attribution for a native or Kiln `impactId` on a joined client (populated by the `kiln:gemdmg` relay...
-- `static AttributeEntity(EntityId entity) -> GemAttribution?` `0.2.51` — Resolves gem attribution for an impact entity, tracked buff entity, spawned hazard, or summoned creature, preserving...
-- `static AttributeHit(EntityId attacker, EntityId source, uint impactId) -> GemAttribution?` `0.2.51` — Resolves gem attribution from hit identifiers (`attacker`, `source`, `impactId`), or null when unknown.
-- `static BeginAttribution(GemTriggerContext context) -> IDisposable` `0.2.51` — Opens an attribution scope for `context` until the returned handle is disposed, preserving...
-- `static Catalog { get; } -> IReadOnlyList<GemInfo>` — Every gem item: the game's and those mods added (items of category `ItemCategory.WeaponGem`), with the program and...
-- `const CraftCapability = "gems.craft" -> string` — The capability row of the forge actions and their events.
-- `static EnableClientDamageAttribution() -> void` `0.2.51` — Opts a joined Kiln client into `kiln:gemdmg` attribution packets so `Gems.AttributeClientImpact` stays populated...
-- `static Equipped(EntityId player) -> IReadOnlyList<EquippedGem>` — The gems whose effects run for a player now, one per equipment impact slot with a socketed gem (the held item...
-- `static Get(ItemId gem) -> GemInfo?` — One gem item's definition, or null when the item is not a gem.
-- `static OfferChestGems(EntityId player, EntityId holder, GemSourceOptions? options = null) -> GemSourceOffer` `0.2.7` — Offers the loose gems in `holder` (a container your mod lets the player use) to `player` at the Shroud Forge: on the...
-- `const PayersCapability = "gems.payers" -> string` `0.2.7` — The capability row of payers and returns other than the player (`GemCraftOptions.PayFrom`...
-- `static Recycle(EntityId player, ItemInstanceRef gemOrCarrier, EntityId forge, GemCraftOptions? options = null) -> Task<GemCraftResult>` — Destroys a gem for the forge's essence, as the player's own Recycle at `forge` does (the amount by the gem's level...
-- `static Register(GemDefinition definition) -> GemHandle` — Registers a new gem: a gem item cloned from `GemDefinition.BaseOn` through kiln.content (its own GUID, texts, icon...
-- `static ReturnSocketedGems(EntityId owner) -> Task<IReadOnlyList<GemReturned>>` — The uninstall path: takes every gem out of the non-weapon gear of `owner`'s inventories (worn included) and puts it...
-- `static Socket(EntityId player, ItemInstanceRef carrier, ItemInstanceRef gem, EntityId forge, GemCraftOptions? options = null) -> Task<GemCraftResult>` — Puts `gem` into the empty socket of `carrier`, as the player's own Insert at `forge` does: the game's action with...
-- `static Socket(ItemInstanceRef carrier) -> SocketedGem?` — The gem in an item's socket, or null when it has no socket, the socket is empty, or the item is gone.
-- `static SocketKinds { get; } -> GemSocketKinds` — The kinds any mod allows sockets on now (this side).
-- `const SocketsCapability = "gems.sockets" -> string` — The capability row of sockets on other gear: on a server the createPide hook's...
-- `const SourcesCapability = "gems.sources" -> string` `0.2.7` — The capability row of the offered chest gems (`Gems.OfferChestGems`, `GemForgeOpenedEvent`).
-- `static Unsocket(EntityId player, ItemInstanceRef carrier, EntityId forge, GemCraftOptions? options = null) -> Task<GemCraftResult>` — Takes the gem out of `carrier`'s socket into `player`'s backpack, as the player's own Remove at `forge` does (the...
-- `static Upgrade(EntityId player, ItemInstanceRef gemOrCarrier, EntityId forge, GemCraftOptions? options = null) -> Task<GemCraftResult>` — Raises a gem's level by one, as the player's own Upgrade at `forge` does: the game's cost in the forge's material...
-- `static WithAttribution(GemTriggerContext context, Action action) -> void` `0.2.51` — Runs `action` with gem attribution for `context` active so delayed or follow-up `Combat.Damage` /...
-- `static WithdrawChestGems(EntityId player, EntityId holder = default(EntityId)) -> int` `0.2.7` — Withdraws your mod's offers to `player` in `holder` (none: every container).
-
-## GemSocketChange `0.2.5` — What happened to a socket (`GemSocketChangedEvent`).
-enum: Socketed, Unsocketed, LevelChanged, Removed
-
-## GemSocketChangedEvent `0.2.5` — A gem socket of one of a player's items changed: socketed, unsocketed, upgraded or removed, however it happened (the Gem Forge, a mod, a command).
-- `After { get; } -> SocketedGem?` — The socket's gem now (null: empty, or the carrier is gone).
-- `Before { get; } -> SocketedGem?` — The socket's gem before (null: empty).
-- `Carrier { get; } -> ItemInstanceRef` — The item with the socket.
-- `Change { get; } -> GemSocketChange` — What happened.
-- `Involves(EntityId entity) -> bool` — Whether the event is about `entity` (the owner or the carrier's item entity).
-- `Owner { get; } -> EntityId` — The player whose item it is.
-- `Step { get; } -> ulong` — The step Kiln saw it in.
-
-## GemSocketKinds `0.2.5` — Kinds of gear, besides weapons, that may hold a gem (`Gems.AllowSockets`).
-enum: None, Rings, Armour, Shields, OtherGear, All
-
-## GemSocketResult `0.2.5` — The outcome of `Gems.AddSocket`.
-- `GemSocketResult(GemSocketStatus Status, ItemInstanceRef Before, ItemInstanceRef After, string Reason)`
-- `After { get; init; } -> ItemInstanceRef` — With `GemSocketStatus.Done` or `GemSocketStatus.Incomplete`: the new item (a new item entity in the same slot; the...
-- `Before { get; init; } -> ItemInstanceRef` — The item asked for.
-- `Missing { get; init; } -> IReadOnlyList<string>` — With `GemSocketStatus.Incomplete`: what the new item lacks, one entry each (`"a socket"`, `"level 34 (it has 30)"`...
-- `Reason { get; init; } -> string` — Why, in words, for anything but Done; "" for Done.
-- `Status { get; init; } -> GemSocketStatus` — What happened.
-- `Succeeded { get; } -> bool` — True when the new item has its socket and everything a re-creation keeps (read back).
-
 ## GemSocketsSetup `0.2.5` — What `Gems.AllowSockets` set up on this side.
 - `GemSocketsSetup(GemSocketKinds Kinds, bool Server, string? ServerReason, bool ForgeLists, string? ForgeReason)`
 - `ForgeLists { get; init; } -> bool` — The client part works here: the Gem Forge lists show gear of these kinds that has a socket.
@@ -210,6 +156,9 @@ enum: Unknown, Direct, Summon, DoT, Proc, Skill, Gem, Mod
 - `Impact { get; } -> ImpactRef` — The instance that no longer exists.
 - `Step { get; } -> ulong` — The step in which Kiln saw that it was gone.
 
+## ImpactFate `upcoming` — What the game can still do with an impact instance (`ImpactInstanceInfo.Fate`).
+enum: Owned, Ending, Orphaned
+
 ## ImpactInstance — A live instance (tick thread: Pre/Post, handlers, OnLoad).
 - `Alive { get; } -> bool` — Whether the instance still exists.
 - `Find(string key) -> ImpactVariable?` — A variable by alias or debug name ("NoiseRange", "NoiseRange::value"), config id text ("0xa19409b2") or a known...
@@ -222,12 +171,37 @@ enum: Unknown, Direct, Summon, DoT, Proc, Skill, Gem, Mod
 - `GetInt(string key) -> int?` — A 4-byte variable read as an int; null when there is none.
 - `GetTime(string key) -> TimeSpan?` — An 8-byte variable read as engine time (int64 nanoseconds); null when there is none.
 - `ImpactId { get; } -> uint` — The game's id of the instance.
+- `Info() -> ImpactInstanceInfo?` `upcoming` — A snapshot of the instance now (since 0.2.0-dev.32.37: `Impacts.Get`); null when it is gone.
 - `Read(ImpactVariable v) -> byte[]?` — The variable's bytes now; null when the instance is gone or the read was refused.
+- `Release() -> ImpactReleaseResult` `upcoming` — Ends the instance through the game's end path when it is orphaned (since 0.2.0-dev.32.37: `Impacts.Release`); the...
 - `Set(string key, object value) -> bool` — Sets a variable from a value (float, int, bool, TimeSpan, Guid, DamageSetup, byte[]), converted to the variable's type.
 - `SetFloat(string key, float value) -> bool` — `ImpactInstance.Set` with a float.
 - `SetInt(string key, int value) -> bool` — `ImpactInstance.Set` with an int.
 - `Variables { get; } -> IReadOnlyList<ImpactVariable>` — The instance's variables (read once, then kept).
 - `Write(ImpactVariable v, ReadOnlySpan<byte> bytes) -> bool` — Writes a variable.
+
+## ImpactInstanceInfo `upcoming` — A snapshot of one live impact instance of the server world (`Impacts.Live`, `Impacts.Get`, the impact events).
+- `Age { get; } -> TimeSpan?` — How long it has existed; null when Kiln did not note its creation (made before Kiln watched the pool).
+- `DisplayName { get; } -> string` — The name players would see for what made it, never null or empty: its template's name (`TemplateInfo.DisplayName`)...
+- `DisplayNameSource { get; } -> DisplayNameSource` — Where `ImpactInstanceInfo.DisplayName` comes from.
+- `Fate { get; } -> ImpactFate` — What the game can still do with it.
+- `Flags { get; } -> uint` — The instance's flags: Initialized 1, Executed 2, Halt 8, Error 0x10, Destroy 0x40, ShutdownScheduled 0x80.
+- `HasTemplate { get; } -> bool` — True when `ImpactInstanceInfo.Template` is known.
+- `ImpactId { get; } -> uint` — The game's id of the instance (its generation in the top byte: a reused slot gets a new id).
+- `Instance { get; } -> ImpactInstance` — The live handle of this instance (variables, `ImpactInstance.Release`).
+- `IsOrphaned { get; } -> bool` — True when the game will never end it by itself.
+- `OrphanedFor { get; } -> TimeSpan?` — How long it has been orphaned, as far as a track saw it; null when no track noted it.
+- `Parent { get; } -> EntityId` — Its ImpactHierarchy parent; none when it has none or Kiln did not see it.
+- `Program { get; } -> Guid` — Its program's GUID (`Guid.Empty` when this world's registry no longer has the program).
+- `ProgramId { get; } -> uint` — Its program's id (FNV-1a of the program GUID's bytes).
+- `Reason { get; } -> ImpactOrphanReason` — Why it is orphaned (`ImpactOrphanReason.None` unless `ImpactInstanceInfo.Fate` is `ImpactFate.Orphaned`).
+- `Release() -> ImpactReleaseResult` — Ends it through the game's end path when it is an orphan whose entity is gone (`Impacts.Release`).
+- `Root { get; } -> EntityId` — Its impact entity's ImpactHierarchy root: the attacker, caster or owner (the source); none when it has none or Kiln...
+- `Self { get; } -> EntityId` — Its impact entity (the entity it runs on).
+- `Target { get; } -> EntityId` — Its impact entity's target (keen::ecs::TargetEntity); none when it has none or Kiln did not see it.
+- `Template { get; } -> Guid` — Its impact entity's template (the hit, projectile, zone or buff template), read while that entity lived...
+- `TemplateName { get; } -> string` — The template's engine name ("Base_Melee_Hit"), or "" when the template is not known.
+- `Tracked { get; } -> bool` — True when a track (any mod's) covers it.
 
 ## ImpactNativeAccess `0.2.4` — Generated code of `ImpactNativeAttribute` methods: typed views of a call's arguments, and the registration hand-over.
 - `static Connected(ref NativeCall call, int i) -> bool` — Argument `i` is a variable (not 0, not a raw value).
@@ -282,6 +256,36 @@ enum: Vanilla, Wrapped, Builtin, Managed, Sync `0.2.4`
 - `Track { get; init; } -> bool` — Record the entity in kiln.spawn's per-world list (default: no; impacts are short-lived and never saved: they always...
 - `YawDegrees { get; init; } -> float` — The spawned entity's yaw in degrees about the up axis.
 
+## ImpactOrphanedEvent `upcoming` — A tracked instance was seen orphaned for the first time (`Impacts.Track`): nothing names it any more and the game will never end it.
+- `Instance { get; } -> ImpactInstanceInfo` — The instance when Kiln saw it orphaned.
+- `Reason { get; } -> ImpactOrphanReason` — Why it is orphaned.
+- `Step { get; } -> ulong` — The step Kiln saw it in.
+- `Template { get; } -> Guid` — Its template (`Guid.Empty` when not known).
+
+## ImpactOrphanReason `upcoming` — Why an instance is orphaned (`ImpactInstanceInfo.Reason`).
+enum: None, EntityGone, ImpactGone, Replaced
+
+## ImpactPool `upcoming` — One reading of the server world's impact pool (`Impacts.Pool`).
+- `ImpactPool(long Live, long LivePeak, long UsedBytes, long PeakBytes, long CapacityBytes, int Tracks)`
+- `CapacityBytes { get; init; } -> long` — The allocator's size in bytes (16 MiB per server world on every build seen; a client world has no pool).
+- `Live { get; init; } -> long` — Live impact instances.
+- `LivePeak { get; init; } -> long` — Their peak this world session.
+- `PeakBytes { get; init; } -> long` — Their peak.
+- `PeakPercent { get; } -> double` — The peak as a percentage of the capacity.
+- `Tracks { get; init; } -> int` — Tracks live now (every mod's).
+- `UsedBytes { get; init; } -> long` — Bytes of the impact allocator in use.
+- `UsedPercent { get; } -> double` — Bytes in use as a percentage of the capacity (0 to 100).
+
+## ImpactPoolPressureEvent `upcoming` — The server world's impact memory reached a mod's threshold (`Impacts.WatchPressure`).
+- `Pool { get; } -> ImpactPool` — The pool then.
+- `Threshold { get; } -> double` — The threshold it reached, in percent.
+
+## ImpactPressureWatch `upcoming` — A mod's watch of the impact pool's usage (`Impacts.WatchPressure`).
+- `Crossed -> Action<ImpactPoolPressureEvent>?` — The pool reached `ImpactPressureWatch.Percent` (also posted as `ImpactPoolPressureEvent`), in this mod's context.
+- `Dispose() -> void` — Stops the watch.
+- `Percent { get; } -> double` — The threshold, in percent of the pool's capacity.
+- `RearmBelow { get; } -> double` — The usage it must fall below before the watch fires again (0: it fires once).
+
 ## ImpactProgramInfo — A program in the game's ImpactRegistry.
 - `ImpactProgramInfo(uint Id, Guid Guid, int CodeWords, int ShutdownWords, int Variables, int DataBytes, int StackSize, int Streams, bool FromKiln)`
 - `CodeWords { get; init; } -> int` — Words of code in the program.
@@ -301,6 +305,14 @@ enum: Vanilla, Wrapped, Builtin, Managed, Sync `0.2.4`
 - `ProgramId { get; init; } -> uint` — The id of the instance's program (FNV-1a of its GUID's bytes).
 - `Root { get; init; } -> EntityId` — The entity's ImpactHierarchy root: the caster of a player ability; none when it has none.
 - `Self { get; init; } -> EntityId` — The entity the program runs on.
+
+## ImpactReleasedEvent `upcoming` — Kiln put an instance on the game's end list for a mod: a track's clean-up (`ImpactReleasedEvent.Track` is that tracker) or a mod's `Impacts.Release`...
+- `Instance { get; } -> ImpactInstanceInfo` — The instance when Kiln ended it.
+- `Step { get; } -> ulong` — The step it was ended in.
+- `Track { get; } -> ImpactTracker?` — The tracker whose clean-up ended it; null for a `Impacts.Release`.
+
+## ImpactReleaseResult `upcoming` — What `Impacts.Release` did.
+enum: Released, AlreadyEnding, Owned, EntityAlive, NotSetUp, NotFound
 
 ## ImpactSignalEvent — A program called kiln.Signal(value, tag): Kiln's bridge from Impact programs to mods (fire and forget; posted in the next Pre).
 - `AsEntity { get; } -> EntityId` — `ImpactSignalEvent.Value` as an entity id (its first 4 bytes).
@@ -336,6 +348,21 @@ enum: Vanilla, Wrapped, Builtin, Managed, Sync `0.2.4`
 - `SetFloat(string key, float value) -> bool` — Writes a float variable.
 - `Step { get; } -> ulong` — The step the instance was created in.
 - `TemplateName { get; } -> string?` — The entity's template name (looked up now); null when the entity is gone.
+
+## ImpactTracker `upcoming` — A mod's track of an impact program's or template's instances (`Impacts.Track`).
+- `Active { get; } -> bool` — False once disposed (or once its mod unloaded).
+- `AutoRelease { get; } -> bool` — Kiln ends this track's orphans whose impact entity is gone by itself.
+- `AutoReleaseAfter { get; } -> TimeSpan` — After how long.
+- `DisplayName { get; } -> string` — The name of what it tracks, never null or empty: the template's name, a name Kiln ships for the program, else one...
+- `Dispose() -> void` — Stops the track and its clean-up.
+- `Key { get; } -> Guid` — The program's or template's GUID the track covers.
+- `Live() -> IReadOnlyList<ImpactInstanceInfo>` — Its live instances now (`Impacts.Live` of `ImpactTracker.Key`).
+- `Orphaned -> Action<ImpactOrphanedEvent>?` — One of its instances was seen orphaned (`ImpactOrphanedEvent`), in this mod's context.
+- `Released -> Action<ImpactReleasedEvent>?` — Its clean-up ended one of its instances (`ImpactReleasedEvent`), in this mod's context.
+
+## ImpactTrackOptions `upcoming` — Options of a track (`Impacts.Track`).
+- `AutoRelease { get; init; } -> bool` — True: Kiln ends this track's orphans whose impact entity is gone by itself, through the game's end path (the track's...
+- `AutoReleaseAfter { get; init; } -> TimeSpan` — How long an instance must have been orphaned before `ImpactTrackOptions.AutoRelease` ends it (0: as soon as Kiln...
 
 ## ImpactValueType — What a variable holds, from its engine type.
 enum: Bytes, UInt32, Int32, Float, Bool, Time, Entity, Float3, Guid, Damage

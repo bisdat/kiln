@@ -238,6 +238,16 @@ public sealed unsafe class ImpactInstance
     /// <summary><see cref="Set(string, object)"/> with an int.</summary>
     public bool SetInt(string key, int value) => Set(key, value);
 
+    /// <summary>Ends the instance through the game's end path when it is orphaned (since 0.2.0-dev.32.37:
+    /// <see cref="Abilities.Impacts.Release(uint)"/>); the result says what happened.</summary>
+    [ServerOnly, TickThreadOnly, RequiresCapability("impact.end")]
+    public ImpactReleaseResult Release() => Abilities.Impacts.Release(ImpactId);
+
+    /// <summary>A snapshot of the instance now (since 0.2.0-dev.32.37: <see cref="Abilities.Impacts.Get"/>); null when it
+    /// is gone.</summary>
+    [ServerOnly, TickThreadOnly, RequiresCapability("impact.pool")]
+    public ImpactInstanceInfo? Info() => Abilities.Impacts.Get(ImpactId);
+
     /// <summary>The instance id, for logs.</summary>
     public override string ToString() => $"impact {ImpactId}";
 }

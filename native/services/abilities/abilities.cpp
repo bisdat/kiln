@@ -67,10 +67,20 @@ static_assert(offsetof(KilnAbilitiesApi, sequence_play) == 232 && offsetof(KilnA
               sizeof(KilnNativeCounters) == 128 && sizeof(KilnNativeFilter) == 16 && sizeof(KilnNativeArg) == 8);
 // since 0.2.0-dev.30.3 (mod API 0.2.13): item_use appended
 static_assert(offsetof(KilnAbilitiesApi, item_use) == 312 && offsetof(KilnAbilitiesApi, buff_apply_item) == 320 &&
-              sizeof(KilnAbilitiesApi) == 328 && sizeof(KilnItemUse) == 48 &&
+              sizeof(KilnItemUse) == 48 &&
               offsetof(KilnItemUse, slot) == 8 && offsetof(KilnItemUse, item) == 16 && offsetof(KilnItemUse, sequence) == 20 &&
               offsetof(KilnItemUse, flags) == 24 && offsetof(KilnItemUse, status) == 28 && offsetof(KilnItemUse, count) == 32 &&
               offsetof(KilnItemUse, trigger_time) == 40);
+// since 0.2.0-dev.32.37 (kiln#116): the impact instances' members appended
+static_assert(offsetof(KilnAbilitiesApi, impact_pool) == 328 && offsetof(KilnAbilitiesApi, impact_list) == 336 &&
+              offsetof(KilnAbilitiesApi, impact_get) == 344 && offsetof(KilnAbilitiesApi, impact_release) == 352 &&
+              offsetof(KilnAbilitiesApi, impact_track) == 360 && offsetof(KilnAbilitiesApi, impact_untrack) == 368 &&
+              offsetof(KilnAbilitiesApi, impact_notes) == 376 && sizeof(KilnAbilitiesApi) == 384 &&
+              sizeof(KilnImpactInstance) == 88 && offsetof(KilnImpactInstance, fate) == 32 &&
+              offsetof(KilnImpactInstance, has_template) == 48 && offsetof(KilnImpactInstance, program) == 56 &&
+              offsetof(KilnImpactInstance, template_guid) == 72 && sizeof(KilnImpactPool) == 48 && sizeof(KilnImpactTrack) == 32 &&
+              offsetof(KilnImpactTrack, guid) == 8 && offsetof(KilnImpactTrack, release_after_ms) == 24 &&
+              sizeof(KilnImpactNote) == 120 && offsetof(KilnImpactNote, step) == 24 && offsetof(KilnImpactNote, instance) == 32);
 
 namespace {
 
@@ -2634,6 +2644,7 @@ KilnResult release_owner(KilnOwner owner, int64_t wait_ns) {
         }
         for (uint32_t h : touched) publish_set(h);
     }
+    iw::drop_owner(owner);  // since 0.2.0-dev.32.37: its impact tracks (tick thread, as release_owner is)
     if (!gate) return KILN_OK;
     if (gate_close_and_wait(*gate, wait_ns, now_ns, [] { SwitchToThread(); })) return KILN_OK;
     std::lock_guard lock(g_mu);
@@ -3397,6 +3408,13 @@ const KilnAbilitiesApi kTable = {
     &t_native_ecs_write,
     &t_item_use,
     &t_buff_apply_item,
+    &iw::t_impact_pool,
+    &iw::t_impact_list,
+    &iw::t_impact_get,
+    &iw::t_impact_release,
+    &iw::t_impact_track,
+    &iw::t_impact_untrack,
+    &iw::t_impact_notes,
 };
 
 // ------------------------------------------------------------------------------------------- boot --------------
@@ -3646,7 +3664,8 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     if (api->subscribe_tick(owner, KILN_TICK_PRE, &on_pre, nullptr, &h) != KILN_OK) return KILN_ERR_UNAVAILABLE;
     if (!kiln::retire::attach(api, owner, &owner_retiring))
         logw("kiln.abilities: kiln.hooks has no owner cleanup: a revoked owner's natives stay until release_owner");
-    iw::init(api, owner, &program_is_vanilla);  // the impact pool watch (inbox 116): read-only
+    // the impact pool watch (inbox 116; read-only) and, since 0.2.0-dev.32.37 (kiln#116), mods' impact instances
+    iw::init(api, owner, &program_is_vanilla, [] { return t_slot >= 0; });
     api->subscribe_world(owner, &on_world, nullptr, &h);
     logi("kiln.abilities: natives %s, programs %s, instances %s, attributes %s, sequences %s",
          g_have_natives ? "on" : "off", g_have_programs ? "on" : "off", g_have_instances ? "on" : "off",

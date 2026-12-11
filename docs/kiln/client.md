@@ -264,7 +264,9 @@ Lightning Channel a 2 s `LifeTime`, so each hit ends after it lands; `false` kee
 that doesn't empty the target's stamina stays for the session.
 `"orphanCleanup"`: `false` by default; `true`: kiln.abilities ends, every 10 s, hits the game can no longer end whose
 hit entity has been gone for `"orphanCleanupAfter"` seconds (default `60`, 10 to 3600; outside that, the nearer bound),
-through the game's own end of a hit.
+through the game's own end of a hit. Since 0.2.0-dev.32.37 a mod can do the same for the programs or templates it
+chooses, case by case (`Abilities.Impacts`: [Impact instances](services/abilities.md#impact-instances-since-020-dev3237-kiln116));
+these switches and their defaults are unchanged.
 Details: [services/abilities.md](services/abilities.md#makers-and-orphaned-instances-since-020-dev3133-kiln116).
 
 ## Symbol database per side

@@ -599,15 +599,340 @@ inline bool cleanup_ends(Fate f, uint8_t flags, uint32_t orphaned_ms, uint32_t a
     return f == Fate::Gone && (flags & kInitialized) && orphaned_ms != kNever && orphaned_ms >= after_ms && no_entity();
 }
 
+// ==== since 0.2.0-dev.32.37 (kiln#116; owner 12-11: "let mods manage these objects on their own ... track that specific
+// object and clean it up on a case by case basis"): the server world's instances for mods (kiln_abilities.h impact_*) ====
+// Why an orphan is one (KILN_IMPACT_ORPHAN_*): a Fate::Gone instance's entity id may still name a live entity (one without
+// an Impact component: the component went, or the world gave the id to another entity).
+enum class Orphan : uint8_t { None = 0, EntityGone = 1, ImpactGone = 2, Replaced = 3 };
+inline Orphan orphan_of(Fate f, bool entity_lives) {
+    if (f == Fate::Replaced) return Orphan::Replaced;
+    if (f == Fate::Gone) return entity_lives ? Orphan::ImpactGone : Orphan::EntityGone;
+    return Orphan::None;
+}
+inline uint32_t orphan_bit(Orphan o) { return o == Orphan::None ? 0u : 1u << static_cast<uint32_t>(o); }
+constexpr uint32_t kOrphanBits = (1u << 1) | (1u << 2) | (1u << 3);  // every reason's bit (KilnImpactTrack.release)
+// KILN_IMPACT_OWNED / _ENDING / _ORPHANED from a Fate
+inline uint32_t abi_fate(Fate f) { return f == Fate::Owned ? 0u : f == Fate::Ending ? 1u : 2u; }
+
+// What impact_release does with an instance (KILN_IMPACT_RELEASE_*), from what is read now. Only an orphan whose impact
+// entity is gone is ended, and only when the game set it up (Initialized): exactly what the game's own Impact destroy
+// callback asks before it calls impact/ScheduleEnd (S 0x99650), the call Kiln makes. The game's next DrainEnds then runs
+// its shutdown code with impact_simulation's iterator and frees it whole (docs/re/impact.md section 10; re-measured on
+// server 27235125 / client 27234833). Never one whose entity lives (rea-impacts section 5): one its entity runs would go
+// inert (its Impact.impactId naming a freed slot, never recreated), and the shutdown code of one whose entity lives (an
+// entity of its id: replaced, or without Impact) reverts its attribute changes under a live owner (equipment strips the
+// gear's stats). Such an instance's entity is what to end.
+enum class Verdict : uint8_t { Release = 0, Ending = 1, Owned = 2, EntityAlive = 3, NotSetUp = 4 };
+// entity_lives: an entity of the instance's entity id exists (asked only for Fate::Gone).
+inline Verdict release_verdict(Fate f, uint8_t flags, bool entity_lives) {
+    if (f == Fate::Ending || (flags & kShutdownScheduled)) return Verdict::Ending;
+    if (f == Fate::Owned) return Verdict::Owned;
+    if (f == Fate::Replaced || entity_lives) return Verdict::EntityAlive;
+    if (!(flags & kInitialized)) return Verdict::NotSetUp;
+    return Verdict::Release;
+}
+// The reasons a track's release rule may name (KilnImpactTrack.release): an orphan whose entity is gone, only.
+constexpr uint32_t kReleasableBits = 1u << 1;
+
+// ---- tracks: what a mod watches (a program's or a template's GUID) and what Kiln ends by itself ----
+enum class TrackKind : uint8_t { Unknown = 0, Program = 1, Template = 2 };  // Unknown: the world's registry not read yet
+struct Track {
+    uint64_t handle = 0;  // 0: a free entry
+    uint64_t owner = 0;
+    uint8_t guid[16] = {};
+    uint32_t program = 0;  // FNV-1a-32 of guid: the id the game keys a program by
+    uint32_t release = 0;  // orphan_bit()s Kiln ends by itself
+    uint32_t after_ms = 0;
+    TrackKind kind = TrackKind::Unknown;
+};
+inline uint32_t fnv_guid(const uint8_t g[16]) {
+    uint32_t h = 0x811c9dc5u;
+    for (int i = 0; i < 16; ++i) h = (h ^ g[i]) * 0x01000193u;
+    return h;
+}
+template <size_t N>
+struct Tracks {
+    Track t[N];
+    uint32_t n = 0;
+    uint64_t next = 1;
+    // The new track's handle; 0 when every entry is taken.
+    uint64_t add(uint64_t owner, const uint8_t guid[16], uint32_t release, uint32_t after_ms) {
+        for (auto& k : t) {
+            if (k.handle) continue;
+            k = Track{};
+            k.handle = next++;
+            k.owner = owner;
+            std::memcpy(k.guid, guid, 16);
+            k.program = fnv_guid(guid);
+            k.release = release & kOrphanBits;
+            k.after_ms = after_ms;
+            ++n;
+            return k.handle;
+        }
+        return 0;
+    }
+    bool remove(uint64_t handle) {
+        for (auto& k : t)
+            if (handle && k.handle == handle) return k = Track{}, --n, true;
+        return false;
+    }
+    uint32_t remove_owner(uint64_t owner) {
+        uint32_t c = 0;
+        for (auto& k : t)
+            if (k.handle && k.owner == owner) k = Track{}, --n, ++c;
+        return c;
+    }
+    const Track* find(uint64_t handle) const {
+        for (const auto& k : t)
+            if (handle && k.handle == handle) return &k;
+        return nullptr;
+    }
+    bool any() const { return n != 0; }
+    // A track that may be a program's covers instances of that program id.
+    bool program_tracked(uint32_t program) const {
+        for (const auto& k : t)
+            if (k.handle && k.kind != TrackKind::Template && k.program == program) return true;
+        return false;
+    }
+    // A track that may be a template's: new instances need their entity's template looked at.
+    bool by_template() const {
+        for (const auto& k : t)
+            if (k.handle && k.kind != TrackKind::Program) return true;
+        return false;
+    }
+    static bool covers(const Track& k, uint32_t program, const uint8_t* tmpl) {
+        if (!k.handle) return false;
+        if (k.kind != TrackKind::Template && k.program == program) return true;
+        return k.kind != TrackKind::Program && tmpl && std::memcmp(k.guid, tmpl, 16) == 0;
+    }
+    bool any_covers(uint32_t program, const uint8_t* tmpl) const {
+        for (const auto& k : t)
+            if (covers(k, program, tmpl)) return true;
+        return false;
+    }
+    // The covering track whose release rule ends an orphan of `reason` soonest; nullptr when none ends it.
+    const Track* rule(uint32_t program, const uint8_t* tmpl, Orphan reason) const {
+        const Track* best = nullptr;
+        const uint32_t bit = orphan_bit(reason);
+        for (const auto& k : t)
+            if (bit && (k.release & bit) && covers(k, program, tmpl) && (!best || k.after_ms < best->after_ms)) best = &k;
+        return best;
+    }
+    void clear() {
+        for (auto& k : t) k = Track{};
+        n = 0;
+    }
+};
+
+// ---- one tracked instance (one world's thread): what Kiln knew of it while its entity lived ----
+struct Watched {
+    uint64_t key = 0;  // key_of(1, id); 0: free
+    uint32_t id = 0, program = 0, self = 0, root = 0, parent = 0, target = 0;
+    uint32_t orphan_ms = kNever;  // when Kiln first saw it orphaned
+    uint8_t has_template = 0, reason = 0, released = 0, pad = 0;
+    uint8_t tmpl[16] = {};
+};
+// Keyed like the age table (a reused slot's new instance takes the entry: the full id is checked); a get looks at the
+// whole probe window, so an erase only clears its entry. A full window records no more (counted in full).
+template <size_t N, size_t Probe>
+struct WatchTable {
+    static_assert(N >= 2 && (N & (N - 1)) == 0 && Probe >= 1 && Probe <= N, "N: a power of two");
+    Watched e[N];
+    uint64_t full = 0;
+    uint32_t n = 0;
+    static size_t home(uint64_t k) {
+        k ^= k >> 30;
+        k *= 0xbf58476d1ce4e5b9ull;
+        k ^= k >> 27;
+        return static_cast<size_t>(k & (N - 1));
+    }
+    Watched* get(uint64_t key, uint32_t id) {
+        size_t i = home(key);
+        for (size_t p = 0; p < Probe; ++p, i = (i + 1) & (N - 1))
+            if (e[i].key == key) return e[i].id == id ? &e[i] : nullptr;
+        return nullptr;
+    }
+    // The entry for (key, id): the one there is, a fresh one (a reused slot's older instance's entry is taken over), or
+    // nullptr when the window is full. *fresh: it was not there.
+    Watched* put(uint64_t key, uint32_t id, bool* fresh) {
+        size_t i = home(key), free = N;
+        *fresh = false;
+        for (size_t p = 0; p < Probe; ++p, i = (i + 1) & (N - 1)) {
+            if (e[i].key == key) {
+                if (e[i].id != id) e[i] = Watched{}, e[i].key = key, e[i].id = id, *fresh = true;
+                return &e[i];
+            }
+            if (!e[i].key && free == N) free = i;
+        }
+        if (free == N) {
+            ++full;
+            return nullptr;
+        }
+        e[free] = Watched{};
+        e[free].key = key;
+        e[free].id = id;
+        ++n;
+        *fresh = true;
+        return &e[free];
+    }
+    void erase(Watched* w) {
+        if (w && w->key) *w = Watched{}, --n;
+    }
+    uint32_t used() const { return n; }
+    void clear() {
+        for (auto& x : e) x = Watched{};
+        n = 0;
+        full = 0;
+    }
+};
+
+// An entry recorded afresh for a new instance (a creation Kiln saw): an entry its id already has is an older instance's
+// (the id's 128 generations came round under churn, freed slots coming back first), never this one's.
+inline void restart(Watched* r, uint32_t program, uint32_t self) {
+    const uint64_t key = r->key;
+    const uint32_t id = r->id;
+    *r = Watched{};
+    r->key = key, r->id = id, r->program = program, r->self = self;
+}
+
+// kiln.world entity_open's answer for an entity kiln.spawn does not find (impact_watch.cpp entity_exists): true when it
+// says the entity is there (KILN_OK; KILN_ECS_ERR_STALE: it moved while read) or could not tell (KILN_ECS_ERR_UNREADABLE,
+// KILN_ECS_ERR_BUSY: end none); false for KILN_ERR_NOT_FOUND (two probes agree: no such id) and for the answers of a
+// kiln.world that reads no entities here (unavailable, unsupported, refused), where kiln.spawn's word stands.
+constexpr int32_t kWorldOk = 0, kWorldStale = 101, kWorldUnreadable = 102, kWorldBusy = 103;  // kiln_api.h / kiln_world.h
+inline bool world_entity_says_alive(int32_t r) { return r == kWorldOk || r == kWorldStale || r == kWorldUnreadable || r == kWorldBusy; }
+
+// What one look at a tracked instance does (watch_check, every 250 ms): drop its entry, note it orphaned (the first time),
+// end it by a track's rule.
+struct WatchLook {
+    bool erase = false, noted = false, release = false;
+    const Track* rule = nullptr;  // the track whose rule ends it
+};
+// r: the entry; program and entity: read now from the slot its id finds (the id's generation matched). fate(entity): the
+// instance's fate from that entity's Impact; lives(entity): an entity of that id exists. Only what is read now decides:
+// a slot whose instance is not the one recorded (another program, or another impact entity: the id came round) drops the
+// entry (the pool walk records the new one), so an old instance's gone entity never makes a new one look orphaned.
+template <class TracksT, class FateFn, class LivesFn>
+WatchLook watch_look(Watched& r, const TracksT& tracks, uint32_t now, uint32_t program, uint32_t entity, uint8_t flags,
+                     FateFn&& fate, LivesFn&& lives) {
+    WatchLook out;
+    if (program != r.program || entity != r.self) return out.erase = true, out;
+    const uint8_t* tmpl = r.has_template ? r.tmpl : nullptr;
+    if (!tracks.any_covers(program, tmpl)) return out.erase = true, out;  // its track went
+    const Fate f = fate(entity);
+    if (!orphaned(f)) {
+        if (f == Fate::Owned) r.orphan_ms = kNever, r.reason = 0;
+        return out;
+    }
+    if (r.orphan_ms == kNever) {
+        r.orphan_ms = now;
+        r.reason = static_cast<uint8_t>(orphan_of(f, f == Fate::Gone && lives(entity)));
+        out.noted = true;
+    }
+    if (r.released || f != Fate::Gone) return out;  // a rule ends entity-gone orphans only (Replaced: its entity lives)
+    const Track* rule = tracks.rule(program, tmpl, Orphan::EntityGone);
+    if (!rule || now - r.orphan_ms < rule->after_ms) return out;
+    // asked again right before the game's call: the world may have given the id out since it was first seen
+    const bool alive = lives(entity);
+    r.reason = static_cast<uint8_t>(alive ? Orphan::ImpactGone : Orphan::EntityGone);
+    if (release_verdict(f, flags, alive) != Verdict::Release) return out;
+    out.release = true;
+    out.rule = rule;
+    return out;
+}
+
+// The pool walk's place (watch_sweep): it records at most kSweepLooks instances a walk; the next walk goes on from the slot
+// where the last one stopped, so instances beyond the budget (a template track looks at every instance it may cover) are
+// all reached in turn instead of the first slots every time.
+struct SweepCursor {
+    uint64_t from = 0;  // slots (in the walk's order) the next walk skips
+    uint64_t at = 0;    // slots seen by this walk
+    bool stopped = false;
+    void begin() { at = 0, stopped = false; }
+    // Called for each live slot in order: true when this walk looks at it.
+    bool take() { return !stopped && at++ >= from; }
+    // The walk's budget ran out at this slot: the next walk starts here.
+    void stop() {
+        if (!stopped) stopped = true, from = at - 1;
+    }
+    // The walk ended: one that reached the end starts from the first slot next time.
+    void end() {
+        if (!stopped) from = 0;
+    }
+};
+
+// ---- what tracking saw, for impact_notes (one thread: the server world's, which is the tick thread) ----
+struct InstanceView {
+    uint32_t id = 0, program = 0, flags = 0, self = 0, root = 0, parent = 0, target = 0;
+    uint32_t fate = 0, reason = 0, age_ms = kNever, orphaned_ms = kNever;
+    uint8_t has_template = 0, tracked = 0, has_program = 0;
+    uint8_t program_guid[16] = {}, tmpl[16] = {};
+};
+struct Note {
+    uint32_t kind = 0;  // KILN_IMPACT_NOTE_*
+    uint64_t track = 0, owner = 0, step = 0;
+    InstanceView v;
+};
+template <size_t N>
+struct NoteRing {
+    static_assert(N >= 2 && (N & (N - 1)) == 0, "N: a power of two");
+    Note v[N];
+    uint64_t head = 0, tail = 0, lost = 0;
+    void push(const Note& x) {
+        if (head - tail == N) ++tail, ++lost;  // full: the oldest goes
+        v[head++ & (N - 1)] = x;
+    }
+    bool pop(Note* out) {
+        if (tail == head) return false;
+        *out = v[tail++ & (N - 1)];
+        return true;
+    }
+    uint64_t size() const { return head - tail; }
+    void clear() { head = tail = 0; }
+};
+
+// ---- impact_release's requests, made at once in the server world's next Pre (no world job runs then) ----
+struct ReleaseAsk {
+    uint32_t id, program, entity;  // what the call saw: the instance is checked against it again before the game's call
+    uint64_t owner;
+};
+template <size_t N>
+struct ReleaseQueue {
+    ReleaseAsk v[N];
+    uint32_t n = 0;
+    uint64_t over = 0;
+    bool push(uint32_t id, uint32_t program, uint32_t entity, uint64_t owner) {
+        for (uint32_t i = 0; i < n; ++i)
+            if (v[i].id == id) return true;  // asked already this step
+        if (n == N) return ++over, false;
+        v[n++] = ReleaseAsk{id, program, entity, owner};
+        return true;
+    }
+    void clear() { n = 0; }
+};
+
 // ---- the Windows side (impact_watch.cpp), called by abilities.cpp ----
 // is_vanilla(program, &known): whether the game's own ImpactRegistry list holds the program (known false: no list).
 using VanillaFn = bool (*)(uint32_t program, bool* known);
+// in_native_call(): this thread runs a Kiln native's or an attachment's call now (inside the game's step).
+using InCallFn = bool (*)();
 }  // namespace kab::iw
 
 #ifdef KILN_ABI_VERSION
+#include "services/kiln_abilities.h"
 namespace kab::iw {
 // From kiln_plugin_main, after kab::E is filled: resolves the offsets and subscribes the server and client worlds' Pre.
-void init(const KilnApi* api, KilnOwner owner, VanillaFn is_vanilla);
+void init(const KilnApi* api, KilnOwner owner, VanillaFn is_vanilla, InCallFn in_call);
+// since 0.2.0-dev.32.37 (kiln#116): the table's impact_* members (kiln_abilities.h), and an owner's tracks dropped (its
+// release_owner, tick thread).
+KilnResult KILN_CALL t_impact_pool(KilnImpactPool* out);
+KilnResult KILN_CALL t_impact_list(uint32_t program_id, KilnImpactInstance* out, uint32_t cap, uint32_t* count);
+KilnResult KILN_CALL t_impact_get(uint32_t impact_id, KilnImpactInstance* out);
+KilnResult KILN_CALL t_impact_release(KilnOwner owner, uint32_t impact_id, uint32_t* out_result);
+KilnResult KILN_CALL t_impact_track(KilnOwner owner, const KilnImpactTrack* track, KilnHandle* out);
+KilnResult KILN_CALL t_impact_untrack(KilnHandle track);
+KilnResult KILN_CALL t_impact_notes(KilnImpactNote* out, uint32_t cap, uint32_t* count);
+void drop_owner(KilnOwner owner);
 // createImpactInstance's detour (job threads), after the game returned the new instance's id (program and entity: the
 // detour's arguments).
 void on_created(uintptr_t system, uint32_t id, uint32_t program, uint32_t entity);

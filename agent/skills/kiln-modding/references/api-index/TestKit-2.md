@@ -1,19 +1,5 @@
 # TestKit (Kiln.TestKit): part 2 of 3
 
-## TestKit.FakeVitals `0.2.17` — The local player's health, stamina and mana and their maxima, as the game has them.
-- `FakeVitals()`
-- `FakeVitals(uint Health, uint HealthMax, uint Stamina = 0, uint StaminaMax = 0, uint Mana = 0, uint ManaMax = 0)`
-- `Deconstruct(out uint Health, out uint HealthMax, out uint Stamina, out uint StaminaMax, out uint Mana, out uint ManaMax) -> void`
-- `Equals(TestKit.FakeVitals other) -> bool`
-- `Health { get; init; } -> uint` — Current health.
-- `HealthMax { get; init; } -> uint` — Maximum health.
-- `Mana { get; init; } -> uint` — Current mana.
-- `ManaMax { get; init; } -> uint` — Maximum mana.
-- `static operator !=(TestKit.FakeVitals left, TestKit.FakeVitals right) -> bool`
-- `static operator ==(TestKit.FakeVitals left, TestKit.FakeVitals right) -> bool`
-- `Stamina { get; init; } -> uint` — Current stamina.
-- `StaminaMax { get; init; } -> uint` — Maximum stamina.
-
 ## TestKit.FakeVoxelAnswer `0.2.3` — What the fake answers a voxel ray: `FakeVoxelAnswer.Clear`, `FakeVoxelAnswer.Hit`, or `FakeVoxelAnswer.Refused` with one of the service's reasons (`NotLoaded`...
 - `static Clear { get; } -> TestKit.FakeVoxelAnswer` — Loaded, and nothing on the segment.
 - `Equals(TestKit.FakeVoxelAnswer other) -> bool`
@@ -226,6 +212,19 @@
 - `Serial { get; set; } -> bool` — The simulated pin-and-world-thread condition for ECS access (default true).
 - `SetGameNative(string native, TestKit.FakeGameNativeHandler? handler = null) -> void` — Makes `native` one of the game's natives (its node name, `"applyDamage"`, or "0x" and its hash) and says what it...
 
+## TestKit.HarnessImpacts `upcoming` — The fake impact instances of a harness (`KilnHarness.Impacts`): the test makes instances, orphans them or lets the game end them, and Kiln.Abilities'...
+- `Add(Guid program, Guid template = default(Guid), uint self = 0, uint root = 0, uint parent = 0, uint target = 0) -> uint` — A new live instance of `program`, owned by its impact entity (a fresh fake entity id unless `self`).
+- `Available { get; set; } -> bool` — False: no server world's pool to read (a joined client, no world): the members answer unavailable.
+- `BytesPerInstance { get; set; } -> long` — Bytes each live instance takes (default 4096).
+- `CapacityBytes { get; set; } -> long` — The impact allocator's size (default 16 MiB).
+- `End(uint impactId) -> void` — The game ends an owned instance the normal way (its entity went): it leaves the pool.
+- `Ended { get; } -> IReadOnlyList<uint>` — The instances Kiln put on the game's end list (impact/ScheduleEnd), in order.
+- `IsLive(uint impactId) -> bool` — Whether the instance is live.
+- `Live { get; } -> int` — Live instances.
+- `Orphan(uint impactId, TestKit.FakeImpactOrphan why = TestKit.FakeImpactOrphan.EntityGone) -> void` — The instance's entity goes without the game's end callback (or the entity runs another instance): the game will...
+- `Tracks { get; } -> int` — Tracks live now (every mod's).
+- `UsedBytes { get; set; } -> long?` — Bytes in use, set by the test; null (the default): `HarnessImpacts.Live` x `HarnessImpacts.BytesPerInstance`.
+
 ## TestKit.HarnessInput `0.2.22` — The player's input for owning key listeners (`KilnHarness.Input`): KeyInput's and PadInput's own code runs on the kit's kiln.ui.input, whose ownership rules are the...
 - `ClearLogs() -> void` — Empties `HarnessInput.Game` and `HarnessInput.Others`.
 - `Down(KeyChord chord, int controller = 0) -> bool` — A new press of `chord`'s key with its modifiers (a "Pad:" chord on `controller`).
@@ -388,15 +387,3 @@ enum: Created, Starting, Running, Stopped, Disposed, Abandoned
 - `Parked { get; init; } -> bool` — Saved as parked (no mod had it registered then) rather than live.
 - `Records { get; init; } -> IReadOnlyList<TestKit.HarnessStorageRecord>` — Its stacks.
 - `Slots { get; init; } -> int` — The slots it had when it was saved.
-
-## TestKit.HarnessStorageRecord `0.2.16` — One record of a player storage in a test: a stack in a slot.
-- `HarnessStorageRecord()`
-- `HarnessStorageRecord(int Slot, ItemId Item, int Count, int Level = 0)`
-- `Count { get; init; } -> int` — How many.
-- `Deconstruct(out int Slot, out ItemId Item, out int Count, out int Level) -> void`
-- `Equals(TestKit.HarnessStorageRecord other) -> bool`
-- `Item { get; init; } -> ItemId` — The item.
-- `Level { get; init; } -> int` — Gear's level (0 for a plain stack).
-- `static operator !=(TestKit.HarnessStorageRecord left, TestKit.HarnessStorageRecord right) -> bool`
-- `static operator ==(TestKit.HarnessStorageRecord left, TestKit.HarnessStorageRecord right) -> bool`
-- `Slot { get; init; } -> int` — The slot in the storage (0 to slots - 1).

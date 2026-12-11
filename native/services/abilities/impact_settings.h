@@ -10,6 +10,8 @@
 //                                  orphanCleanupAfter seconds, through the game's own end path (impact/ScheduleEnd)
 //     "orphanCleanupAfter": 60     10 to 3600 seconds
 //   }
+// Since 0.2.0-dev.32.37 mods can track and end orphaned instances themselves, case by case (kiln_abilities.h impact_track,
+// impact_release; Abilities.Impacts): these switches and their defaults are unchanged.
 #pragma once
 #include <cmath>
 #include <cstdint>
