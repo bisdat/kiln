@@ -383,8 +383,12 @@ public sealed class SpellsTestMod : Mod
             lock (_starts) _starts.Clear();
             var (r2, _, _, _, _) = await Cast(id, bot, twin, 0, target);
             var twinShots = Started(twinProjectile);
+            // ImpactStartedEvent reads the template's name a step after the start: a projectile gone by then (one of a wide volley
+            // that hits at once) has none ("?"). Only the twin's cast runs in this window, so an unnamed start is one of its own
+            var unnamed = Started("?");
             Check(r1 == ItemUseResult.Started && spellShots == 3, $"{name} fires its volley of 3: {spellShots}");
-            Check(r2 == ItemUseResult.Started && twinShots == twinCount, $"{name}'s twin fires {twinCount}: {twinShots} {twinProjectile}");
+            Check(r2 == ItemUseResult.Started && (twinShots == twinCount || (twinShots < twinCount && twinShots + unnamed == twinCount)),
+                $"{name}'s twin fires {twinCount}: {twinShots} {twinProjectile}{(unnamed > 0 ? $" and {unnamed} gone before its name was read" : "")}");
         }
     }
 
