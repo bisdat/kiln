@@ -813,7 +813,7 @@ What happens. Parts run in this order: chance decides, area, spawns, vfx, sound,
 | `knockback` | [knockback](#knockback) |  |  |
 | `leech` | object |  | Shares of the damage the triggering hit actually dealt that the caster gets back (0.25: a quarter), as the game's leech perks: in an onHit or onKill of a weapon, armour, perk or talent (in a spell: kiln lint KL341; for a spell's own hits, the C# recipe "Leech from code" in docs/kiln/modding/blocks.md). Since 0.2.0-dev.32.37. |
 | `on` | `"target"` \| `"caster"` |  | Who it is for: what the trigger gives it (default), or the caster, whoever wields the weapon or cast the spell. |
-| `onFail` | [effects](#effects) |  | Effects that run when this one could not happen: its teleport was refused or did not move the target, its sighted dig was blocked, or at: aim (or a teleport to the aim) found no aim. On the server a step or a few later, on the teleport's target (else the caster), same caster: [{ "on": "caster", "restores": { "mana": 20 } }] gives the cost back. With onFail an effect at the aim that finds none does not happen where it is (a dig or a teleport at the aim never does); [] just refuses. Since 0.2.0-dev.32.37. |
+| `onFail` | [effects](#effects) |  | Effects that run when this one could not happen: its teleport was refused or did not move the target, its sighted dig was blocked, or at: aim (or a teleport to the aim) found no aim. On the server a step or a few later, on the teleport's target (else the caster), same caster: [{ "on": "caster", "restores": { "mana": 20 } }] gives the cost back. With onFail an effect at the aim that finds none does not happen where it is (a dig or a teleport to the place at the aim never does); [] just refuses. Since 0.2.0-dev.32.37. |
 | `removes` | array of [statusRef](#statusref) |  | Statuses taken off the target: blocks by name, or the game's by their 0x id. |
 | `restores` | object |  | Given back to the target. Less than 0 takes it away. A target without that attribute gets nothing. |
 | `run` | string |  | A mod's [ImpactNative] method, "<modid>.<Name>", called first when the effect happens, with its parameters bound by name (self, target, attacker, caster, position, attackMod, damage); when it returns false the rest of the effect, then included, does not happen. Its parameters come from that mod's impact/natives.json (kiln lint KL340). max length 90 Pattern `^[a-z0-9][a-z0-9._-]*\.[A-Za-z0-9_]+$`. |
@@ -1790,9 +1790,9 @@ A seat: the game's sitting. Starts from the game's wooden chair; visual.like nam
 
 ## sight
 
-What counts as in the way of a line of sight (Queries.LineOfSightBetween): voxels (true), terrain and building voxels; solid, closed doors and gates too; off (false), no check. Since 0.2.0-dev.32.37.
+What counts as in the way of a line of sight (Queries.LineOfSightBetween): voxels (true), terrain and building voxels; doors, closed doors, gates and hatches too, nothing else (no props, furniture or creatures); off (false), no check. Since 0.2.0-dev.32.37.
 
-Type: `"voxels"` \| `"solid"` \| `"off"` or boolean
+Type: `"voxels"` \| `"doors"` \| `"off"` or boolean
 
 ## sound
 

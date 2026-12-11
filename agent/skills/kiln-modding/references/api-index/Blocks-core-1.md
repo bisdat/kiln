@@ -258,12 +258,12 @@ enum: None, Kiln, Mod
 - `Wood { get; init; } -> int` — Damage to wood, the game's own `woodDamage` in the hit's damage distribution.
 
 ## DigBlock `upcoming` — A dig (`EffectBlock.Dig`): the ground at the effect's place is blasted out once, the way a bomb's crater is, by the game's own terraforming (its hardness rules, drops...
-- `Along { get; init; } -> bool` — True: a bore into the surface: from the place on, along the line from the caster's chest through it, blasts...
-- `Depth { get; init; } -> float` — With `DigBlock.Along`: how far past the place the bore reaches, in metres (0 to 32, default 4).
+- `Along { get; init; } -> bool` — True: a bore into the surface: from the place on, along the line from the caster's chest through it, blasts at most...
+- `Depth { get; init; } -> float` — With `DigBlock.Along`: how far past the place the bore reaches, in metres (0 to 32, default 4; at most 7...
 - `Keep { get; init; } -> bool` — True (the default): the crater stays after a restart outside a base, as a player's digging does.
 - `const MaxBlasts = 8 -> int` — The most blasts one `DigBlock.Along` dig makes (a mod starts 8 a server step).
 - `const MaxNaturalRadius = 4 -> float` — The largest `DigBlock.Radius` with `DigBlock.Natural` (its per-cell provenance read).
-- `Natural { get; init; } -> bool` — True: natural ground only.
+- `Natural { get; init; } -> bool` — True: natural ground only, as the shipped world has it.
 - `Radius { get; init; } -> float` — Metres, 0.25 to 8.
 - `Sight { get; init; } -> LineOfSight?` — Null (the default, JSON `"off"`): no check.
 - `Strength { get; init; } -> DigStrength` — How hard it digs.

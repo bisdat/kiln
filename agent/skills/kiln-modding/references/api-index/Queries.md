@@ -106,7 +106,7 @@ enum: Origin
 enum: Below, Game, Off
 
 ## LineOfSight `upcoming` — What stands in the way of a line of sight (`Queries.LineOfSightBetween`).
-enum: Voxels, Solid
+enum: Voxels, Doors
 
 ## PathQueryChangedEvent `0.2.3` — A path request of this mod moved on: queued, searching, or ended (`PathQueryChangedEvent.TerminalStatus`).
 - `PathQueryChangedEvent(ulong request, uint generation, EntityId anchor, QueryPathState before, QueryPathState after, QueryPathStatus? terminalStatus, string? reason)`
