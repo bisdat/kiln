@@ -830,6 +830,10 @@ bool config_declared(uint32_t id) {
     if (!g_program_count) return true;
     return g_var_type.count(id) || g_programs.count(id) || g_cpp_ids.count(id);
 }
+namespace {
+// the items registry asks through content.h's hook (host tests without this file leave it null)
+const bool g_config_declared_set = (gd_config_declared_hook() = &config_declared, true);
+}  // namespace
 
 std::string config_name(uint32_t id) {
     configs_build();

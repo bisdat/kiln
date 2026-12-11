@@ -538,7 +538,7 @@ struct GdConfigAdd {
 };
 bool gd_item_config_add(const Entry& e, const std::string& path, uint32_t row, GdConfigAdd* out, std::string* why);
 // lane modattr-equip: a game program declares a variable of this config id, or the game's C++ reads it (kiln.gamedata's vocabulary).
-// Set by kiln.gamedata (gamedata_packs.cpp) at load; null where it is not linked (host tests): the items registry then counts only a
+// Set by kiln.gamedata (gamedata_walk.cpp) at load; null where it is not linked (host tests): the items registry then counts only a
 // defined mod attribute's id as Kiln's own number. (An inline accessor: no object file has to define it.)
 using GdConfigDeclaredFn = bool (*)(uint32_t id);
 inline GdConfigDeclaredFn& gd_config_declared_hook() {

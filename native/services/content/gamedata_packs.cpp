@@ -1451,10 +1451,6 @@ bool gd_item_row_slot(const Entry& e, uint32_t loca, GdValueSlot* out, std::stri
     return *why = "the item has no such tooltip row", false;
 }
 
-namespace {
-bool gd_config_declared(uint32_t id) { return config_declared(id); }
-const bool g_config_declared_set = (gd_config_declared_hook() = &gd_config_declared, true);
-}  // namespace
 
 bool gd_item_config_add(const Entry& e, const std::string& path, uint32_t row, GdConfigAdd* out, std::string* why) {
     std::lock_guard lock(store_mutex());
