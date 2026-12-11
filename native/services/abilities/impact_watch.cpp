@@ -13,6 +13,11 @@
 // callback makes: the game ends it in its next impact_simulation (shutdown code, memory, slot). The only game function
 // the watch calls; in the server world's Pre, when none of its jobs run.
 //
+// Since 0.2.0-dev.32.37 (kiln#116; the owner: let mods manage these objects themselves): the server world's instances
+// for mods (kiln_abilities.h impact_*): read them, track a program or template (each new covered instance recorded in the
+// next Pre, looked at every 250 ms, a pool walk every 10 s), note orphans, and end an orphan whose entity is gone through
+// impact/ScheduleEnd with ImpactDestroyed's own check, in the server world's Pre (a mod's request, or its track's rule).
+//
 // Threads: on_created runs on the game's job threads inside createImpactInstance (kiln.abilities' hk_create): two
 // relaxed loads, one GetTickCount64, one lock-free table write and (server world) one wait-free ring push; no lock, no
 // allocation. Everything else runs in a
@@ -622,7 +627,7 @@ void do_asks(World& w) {
             program != a.program || entity != a.entity)
             continue;  // it ended meanwhile (the id's generation has 128 values: the program and entity must match too)
         const Fate f = fate_of(flags, impact_of(w.world, entity, &iid), iid, a.id);
-        if (release_verdict(f, flags) != Verdict::Release) continue;
+        if (release_verdict(f, flags, f == Fate::Gone && entity_exists(entity)) != Verdict::Release) continue;
         if (schedule_end(w.sys, a.id, inst)) {
             ++g_tc.by_call;
             if (Watched* r = g_watch.get(key_of(1, a.id), a.id)) r->released = 1;
@@ -668,14 +673,13 @@ void watch_check(World& w, uint32_t now) {
             ++g_tc.seen;
             note(KILN_IMPACT_NOTE_ORPHANED, 0, 0, w, inst);
         }
-        if (r.released || release_verdict(f, flags) != Verdict::Release) continue;
-        const Track* rule = g_tracks.rule(program, tmpl, static_cast<Orphan>(r.reason));
+        if (r.released || r.reason != static_cast<uint8_t>(Orphan::EntityGone)) continue;
+        const Track* rule = g_tracks.rule(program, tmpl, Orphan::EntityGone);
         if (!rule || now - r.orphan_ms < rule->after_ms) continue;
-        if (f == Fate::Gone) {  // the world may have given the id out since: the reason now
-            r.reason = static_cast<uint8_t>(orphan_of(f, entity_exists(r.self)));
-            rule = g_tracks.rule(program, tmpl, static_cast<Orphan>(r.reason));
-            if (!rule || now - r.orphan_ms < rule->after_ms) continue;
-        }
+        // the world may have given the id out since: asked again, right before the game's call
+        const bool lives = entity_exists(r.self);
+        if (lives) r.reason = static_cast<uint8_t>(Orphan::ImpactGone);
+        if (release_verdict(f, flags, lives) != Verdict::Release) continue;
         if (schedule_end(w.sys, r.id, inst)) {
             r.released = 1;
             ++g_tc.by_rule;
@@ -1279,14 +1283,14 @@ KilnResult KILN_CALL t_impact_release(KilnOwner owner, uint32_t impact_id, uint3
         !rd(reinterpret_cast<uintptr_t>(inst) + E.inst_program, &program) || !read_bytes(inst + E.inst_flags, &flags, 1))
         return KILN_ERR_NOT_FOUND;
     const Fate f = fate_of(flags, impact_of(w->world, entity, &iid), iid, impact_id);
-    const Verdict v = release_verdict(f, flags);
+    const Verdict v = release_verdict(f, flags, f == Fate::Gone && entity_exists(entity));
     *out_result = static_cast<uint32_t>(v);
     if (v == Verdict::Release && !g_asks.push(impact_id, program, entity, owner)) return KILN_ERR_BUFFER_TOO_SMALL;
     return KILN_OK;
 }
 
 KilnResult KILN_CALL t_impact_track(KilnOwner owner, const KilnImpactTrack* track, KilnHandle* out) {
-    if (!track || !out || track->size < sizeof(KilnImpactTrack) || zero16(track->guid.b) || (track->release & ~kOrphanBits) ||
+    if (!track || !out || track->size < sizeof(KilnImpactTrack) || zero16(track->guid.b) || (track->release & ~kReleasableBits) ||
         track->reserved)
         return KILN_ERR_INVALID_ARGUMENT;
     *out = 0;

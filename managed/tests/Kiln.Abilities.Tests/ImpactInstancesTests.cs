@@ -134,8 +134,16 @@ public sealed class ImpactInstancesTests : IDisposable
         kiln.Step(3);
         Assert.Empty(kiln.Impacts.Ended);
         Assert.True(kiln.Impacts.IsLive(hit));
-        // a replaced one is an orphan: released
+        // orphans whose entity (or an entity of its id) lives are not ended either: their entity is what to end
         kiln.Impacts.Orphan(hit, FakeImpactOrphan.Replaced);
+        Assert.Equal(ImpactReleaseResult.EntityAlive, kiln.Run(() => Abilities.Impacts.Get(hit)!.Release()));
+        kiln.Impacts.Orphan(hit, FakeImpactOrphan.ImpactGone);
+        Assert.Equal(ImpactReleaseResult.EntityAlive, kiln.Run(() => Abilities.Impacts.Release(hit)));
+        kiln.Step(2);
+        Assert.Empty(kiln.Impacts.Ended);
+        Assert.True(kiln.Impacts.IsLive(hit));
+        // once its entity is gone it is released
+        kiln.Impacts.Orphan(hit, FakeImpactOrphan.EntityGone);
         Assert.Equal(ImpactReleaseResult.Released, kiln.Run(() => Abilities.Impacts.Get(hit)!.Release()));
         kiln.Step(2);
         Assert.False(kiln.Impacts.IsLive(hit));
@@ -187,7 +195,7 @@ public sealed class ImpactInstancesTests : IDisposable
         using var kiln = new KilnHarness();
         kiln.Step();
         var mod = Mod("impact-cleaner", 0x7102);
-        var tracker = As(kiln, mod, () => Abilities.Impacts.AutoRelease(Melee, ImpactOrphanReasons.EntityGone, TimeSpan.FromSeconds(1)));
+        var tracker = As(kiln, mod, () => Abilities.Impacts.AutoRelease(Melee, TimeSpan.FromSeconds(1)));
         var released = new List<ImpactReleasedEvent>();
         tracker.Released += released.Add;
         var gone = kiln.Impacts.Add(Melee);
@@ -201,12 +209,12 @@ public sealed class ImpactInstancesTests : IDisposable
         kiln.Step(30);                            // past 1 s
         Assert.Equal([gone], kiln.Impacts.Ended);
         Assert.False(kiln.Impacts.IsLive(gone));
-        Assert.True(kiln.Impacts.IsLive(replaced)); // not a reason the rule ends
+        Assert.True(kiln.Impacts.IsLive(replaced)); // its entity lives: never ended
         Assert.True(kiln.Impacts.IsLive(owned));
         var e = Assert.Single(released);
         Assert.Same(tracker, e.Track);
         Assert.Equal(gone, e.Instance.ImpactId);
-        Assert.Equal(ImpactOrphanReasons.EntityGone, tracker.AutoRelease);
+        Assert.True(tracker.AutoRelease);
     }
 
     [Fact]
@@ -215,7 +223,7 @@ public sealed class ImpactInstancesTests : IDisposable
         using var kiln = new KilnHarness();
         kiln.Step();
         var mod = Mod("impact-leaver", 0x7103);
-        var tracker = As(kiln, mod, () => Abilities.Impacts.AutoRelease(Melee, ImpactOrphanReasons.Orphaned));
+        var tracker = As(kiln, mod, () => Abilities.Impacts.AutoRelease(Melee));
         Assert.Equal(1, kiln.Impacts.Tracks);
         kiln.Run(mod.Retire);
         Assert.False(tracker.Active);
@@ -271,7 +279,7 @@ public sealed class ImpactInstancesTests : IDisposable
         kiln.Impacts.Available = true;
         Assert.True(kiln.Run(() => Abilities.Impacts.Available));
         Assert.Throws<ArgumentException>(() => kiln.Run(() => Abilities.Impacts.Track(Guid.Empty)));
-        Assert.Throws<ArgumentException>(() => kiln.Run(() => Abilities.Impacts.AutoRelease(Melee, ImpactOrphanReasons.None)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => kiln.Run(() => Abilities.Impacts.AutoRelease(Melee, TimeSpan.FromDays(2))));
         Assert.Throws<ArgumentOutOfRangeException>(() => kiln.Run(() => Abilities.Impacts.WatchPressure(0)));
     }
 }

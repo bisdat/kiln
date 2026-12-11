@@ -599,16 +599,16 @@
             "impact/comp.instance"
           ],
           "literals": [
-            "native/services/abilities/impact_watch.cpp:1163 comp.instance must be 0x14 (keen::ecs::Impact.impactId)"
+            "native/services/abilities/impact_watch.cpp:1167 comp.instance must be 0x14 (keen::ecs::Impact.impactId)"
           ],
-          "at": "native/services/abilities/impact_watch.cpp:530"
+          "at": "native/services/abilities/impact_watch.cpp:535"
         },
         {
-          "what": "a mod's orphaned impact instance put on the game's own end list (Abilities.Impacts.Release, a track's AutoRelease; since 0.2.0-dev.32.37), checked again in the next Pre",
+          "what": "a mod's orphaned impact instance whose entity is gone put on the game's own end list (Abilities.Impacts.Release, a track's AutoRelease; since 0.2.0-dev.32.37), with ImpactDestroyed's own check, again in the next Pre",
           "via": [
             "impact/ScheduleEnd"
           ],
-          "at": "native/services/abilities/impact_watch.cpp:679"
+          "at": "native/services/abilities/impact_watch.cpp:683"
         }
       ],
       "api": [
@@ -618,9 +618,9 @@
         "ImpactInstanceInfo.Release"
       ],
       "evidence": [
-        "native/services/abilities/impact_watch.cpp:1161-1174",
-        "native/services/abilities/impact_watch.cpp:530",
-        "native/services/abilities/impact_watch.cpp:1270-1286"
+        "native/services/abilities/impact_watch.cpp:1165-1178",
+        "native/services/abilities/impact_watch.cpp:535",
+        "native/services/abilities/impact_watch.cpp:1274-1290"
       ],
       "confidence": "checked"
     },
@@ -650,9 +650,9 @@
         "Abilities.Impacts.WatchPressure"
       ],
       "evidence": [
-        "native/services/abilities/impact_watch.cpp:1140-1159",
+        "native/services/abilities/impact_watch.cpp:1144-1163",
         "native/core/src/tick.cpp:233-235",
-        "native/services/abilities/impact_watch.cpp:1211-1226"
+        "native/services/abilities/impact_watch.cpp:1215-1230"
       ],
       "confidence": "checked",
       "note": "the impact pool's usage and blocks read for the watch and the tick's counters"

@@ -614,17 +614,25 @@ constexpr uint32_t kOrphanBits = (1u << 1) | (1u << 2) | (1u << 3);  // every re
 // KILN_IMPACT_OWNED / _ENDING / _ORPHANED from a Fate
 inline uint32_t abi_fate(Fate f) { return f == Fate::Owned ? 0u : f == Fate::Ending ? 1u : 2u; }
 
-// What impact_release does with an instance (KILN_IMPACT_RELEASE_*), from what is read now. An orphan is ended through
-// impact/ScheduleEnd, the call the game's Impact destroy callback makes: the game's next DrainEnds runs its shutdown code
-// (when Initialized) and frees it whole (re-measured on server 27235125 / client 27234833: docs/re/impact.md section 10).
-// One its entity still runs is the entity's to end: its Impact.impactId names it, and ending it under the entity would
-// leave that entity naming a freed slot (inert, and after 128 reuses of the slot naming another instance).
-enum class Verdict : uint8_t { Release = 0, Ending = 1, Owned = 2 };
-inline Verdict release_verdict(Fate f, uint8_t flags) {
+// What impact_release does with an instance (KILN_IMPACT_RELEASE_*), from what is read now. Only an orphan whose impact
+// entity is gone is ended, and only when the game set it up (Initialized): exactly what the game's own Impact destroy
+// callback asks before it calls impact/ScheduleEnd (S 0x99650), the call Kiln makes. The game's next DrainEnds then runs
+// its shutdown code with impact_simulation's iterator and frees it whole (docs/re/impact.md section 10; re-measured on
+// server 27235125 / client 27234833). Never one whose entity lives (rea-impacts section 5): one its entity runs would go
+// inert (its Impact.impactId naming a freed slot, never recreated), and the shutdown code of one whose entity lives (an
+// entity of its id: replaced, or without Impact) reverts its attribute changes under a live owner (equipment strips the
+// gear's stats). Such an instance's entity is what to end.
+enum class Verdict : uint8_t { Release = 0, Ending = 1, Owned = 2, EntityAlive = 3, NotSetUp = 4 };
+// entity_lives: an entity of the instance's entity id exists (asked only for Fate::Gone).
+inline Verdict release_verdict(Fate f, uint8_t flags, bool entity_lives) {
     if (f == Fate::Ending || (flags & kShutdownScheduled)) return Verdict::Ending;
     if (f == Fate::Owned) return Verdict::Owned;
+    if (f == Fate::Replaced || entity_lives) return Verdict::EntityAlive;
+    if (!(flags & kInitialized)) return Verdict::NotSetUp;
     return Verdict::Release;
 }
+// The reasons a track's release rule may name (KilnImpactTrack.release): an orphan whose entity is gone, only.
+constexpr uint32_t kReleasableBits = 1u << 1;
 
 // ---- tracks: what a mod watches (a program's or a template's GUID) and what Kiln ends by itself ----
 enum class TrackKind : uint8_t { Unknown = 0, Program = 1, Template = 2 };  // Unknown: the world's registry not read yet

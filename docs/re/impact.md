@@ -472,9 +472,10 @@ code's `self` comes from DrainEnds' iterator, not from a live entity. impact_sim
 creates a new instance for such an id only when the entity has no `ImpactInitialized`. Every other reader of
 `Impact.impactId` also does nothing when the lookup fails. A slot's generation takes 128 values and freed slots are
 reused first, so a stale id left on a live entity can later name a new instance. Kiln's mod release
-(`Abilities.Impacts.Release`, docs/kiln/services/abilities.md "Impact instances") therefore ends only orphans (entity
-gone, without `Impact`, or its `Impact` names another instance) and checks the id, program and entity again in the Pre
-it calls ScheduleEnd. Mode 4 still skips the component callbacks (S `0x65aed9`); its one user is S `0x617870`, reached
+(`Abilities.Impacts.Release`, docs/kiln/services/abilities.md "Impact instances") therefore ends only orphans whose
+entity is gone, with ImpactDestroyed's own check (the full id and `Initialized`), and checks the id, program and entity
+(still gone) again in the Pre it calls ScheduleEnd; an instance whose entity, or an entity of its id, lives is refused
+(its shutdown code would revert its attribute changes under a live owner: dev32/out/rea-impacts/REPORT.md section 5). Mode 4 still skips the component callbacks (S `0x65aed9`); its one user is S `0x617870`, reached
 only from the 32-snapshot ring walk at `0x6a2070`.
 
 **A LifeTime ends an impact entity the normal way** [static]. `lifetime_init` (S `0x217bf0`, an init program: new

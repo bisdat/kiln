@@ -55,8 +55,8 @@ internal static unsafe class ImpactsAbi
 
     public const uint NoteOrphaned = 1, NoteReleased = 2;
     public const uint FateOwned = 0, FateEnding = 1, FateOrphaned = 2;
-    public const uint Released = 0, ReleaseEnding = 1, ReleaseOwned = 2;
-    public const uint OrphanBits = (1u << 1) | (1u << 2) | (1u << 3);
+    public const uint Released = 0, ReleaseEnding = 1, ReleaseOwned = 2, ReleaseEntityAlive = 3;
+    public const uint ReleasableBits = 1u << 1;  // a release rule names entity-gone orphans only
     public const byte Initialized = 0x01, ShutdownScheduled = 0x80;
     public const int MaxTracks = 64, MaxNotes = 1024, MaxAsks = 1024;
 }
@@ -186,9 +186,8 @@ internal sealed unsafe class ImpactsModel
                     i.OrphanMs = _nowMs;
                     PushNote(ImpactsAbi.NoteOrphaned, 0, 0, i);
                 }
-                if (i.Released) continue;
-                var bit = 1u << (int)i.Orphan.Value;
-                var rule = _tracks.Where(t => (t.Release & bit) != 0 && Covers(t, i)).OrderBy(t => t.AfterMs).FirstOrDefault();
+                if (i.Released || Verdict(i) != ImpactsAbi.Released) continue;
+                var rule = _tracks.Where(t => (t.Release & ImpactsAbi.ReleasableBits) != 0 && Covers(t, i)).OrderBy(t => t.AfterMs).FirstOrDefault();
                 if (rule is null || _nowMs - i.OrphanMs < rule.AfterMs) continue;
                 i.Released = true;
                 ScheduleEnd(i);
@@ -286,7 +285,7 @@ internal sealed unsafe class ImpactsModel
 
     public int AddTrack(ulong owner, ImpactsAbi.Track* t, ulong* handle)
     {
-        if (t->Size < (uint)sizeof(ImpactsAbi.Track) || t->Guid == Guid.Empty || (t->Release & ~ImpactsAbi.OrphanBits) != 0 || t->Reserved != 0)
+        if (t->Size < (uint)sizeof(ImpactsAbi.Track) || t->Guid == Guid.Empty || (t->Release & ~ImpactsAbi.ReleasableBits) != 0 || t->Reserved != 0)
             return FakeTables.InvalidArgument;
         *handle = 0;
         if (!OnTick) return FakeTables.WrongThread;
@@ -329,9 +328,11 @@ internal sealed unsafe class ImpactsModel
 
     private long Used() => UsedOverride ?? _live.Count * BytesPerInstance;
 
+    // only an orphan whose entity is gone (every fake instance is Initialized)
     private static uint Verdict(Inst i) =>
         (i.Flags & ImpactsAbi.ShutdownScheduled) != 0 ? ImpactsAbi.ReleaseEnding
         : i.Orphan is null ? ImpactsAbi.ReleaseOwned
+        : i.Orphan != FakeImpactOrphan.EntityGone ? ImpactsAbi.ReleaseEntityAlive
         : ImpactsAbi.Released;
 
     private void ScheduleEnd(Inst i)
@@ -388,7 +389,8 @@ public sealed partial class KilnHarness
 /// <para><b>Modelled</b> (native/services/abilities/impact_watch.cpp): the pool's live count and bytes
 /// (<see cref="BytesPerInstance"/> each, or <see cref="UsedBytes"/>), fates (owned, ending, orphaned and why), tracks by a
 /// program's or a template's GUID (64 at most, every owner's; a mod's go when it unloads), the first sight of a tracked
-/// orphan as a note, a track's release rule after its wait (in the harness's virtual time), a release request checked
+/// orphan as a note, a track's release rule after its wait (in the harness's virtual time; entity-gone orphans only), a
+/// release request (refused for an instance whose entity or an entity of its id lives) checked
 /// when asked and made in kiln.abilities' next Pre after the listener (the same id, program and entity), and the game's
 /// DrainEnds in the step after (the instance leaves the pool; <see cref="Ended"/> lists Kiln's calls).</para>
 /// <para><b>Not modelled</b>: the 250 ms between the native's looks (the fake looks every step), the 10 s pool walk (a

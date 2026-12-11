@@ -38,38 +38,28 @@ public enum ImpactOrphanReason
     Replaced = 3,
 }
 
-/// <summary>A set of <see cref="ImpactOrphanReason"/>s: which orphans a track's clean-up ends
-/// (<see cref="Abilities.Impacts.AutoRelease"/>). Since 0.2.0-dev.32.37.</summary>
-[Flags]
-public enum ImpactOrphanReasons
-{
-    /// <summary>None.</summary>
-    None = 0,
-    /// <summary><see cref="ImpactOrphanReason.EntityGone"/>.</summary>
-    EntityGone = 1 << 1,
-    /// <summary><see cref="ImpactOrphanReason.ImpactGone"/>.</summary>
-    ImpactGone = 1 << 2,
-    /// <summary><see cref="ImpactOrphanReason.Replaced"/>.</summary>
-    Replaced = 1 << 3,
-    /// <summary>Every orphan, whatever the reason.</summary>
-    Orphaned = EntityGone | ImpactGone | Replaced,
-}
-
 /// <summary>What <see cref="Abilities.Impacts.Release(uint)"/> did. Since 0.2.0-dev.32.37.</summary>
 public enum ImpactReleaseResult
 {
     /// <summary>Accepted: Kiln puts it on the game's end list before the game's next step (in its next Pre, or in this
     /// one when called from an impact event), with impact/ScheduleEnd, the call the game makes when an impact entity
     /// goes. The game then runs the instance's shutdown code and frees its memory and slot. <see cref="ImpactReleasedEvent"/>
-    /// follows.</summary>
+    /// follows. Instances are server-only: players see nothing change.</summary>
     Released = 0,
     /// <summary>Already on the game's end list.</summary>
     AlreadyEnding = 1,
     /// <summary>Its impact entity still runs it: the game ends it when that entity goes (destroy the entity to end it
-    /// now). Ending it under a live entity would leave the entity naming a freed slot, so Kiln does not.</summary>
+    /// now, when it is yours). Ending it under a live entity would leave the entity inert, naming a freed slot.</summary>
     Owned = 2,
+    /// <summary>Orphaned, but an entity of its entity's id lives (<see cref="ImpactOrphanReason.Replaced"/>,
+    /// <see cref="ImpactOrphanReason.ImpactGone"/>): its shutdown code would revert what it changed under a live owner
+    /// (equipment would lose its stats), so Kiln does not end it. End that entity instead, when it is yours.</summary>
+    EntityAlive = 3,
+    /// <summary>The game never finished setting it up (not Initialized); the game's own end callback skips such an
+    /// instance too.</summary>
+    NotSetUp = 4,
     /// <summary>No such live instance (it ended, or its slot holds a newer instance).</summary>
-    NotFound = 3,
+    NotFound = 5,
 }
 
 /// <summary>One reading of the server world's impact pool (<see cref="Abilities.Impacts.Pool"/>). Every impact's stack,
@@ -79,7 +69,9 @@ public enum ImpactReleaseResult
 /// <param name="LivePeak">Their peak this world session.</param>
 /// <param name="UsedBytes">Bytes of the impact allocator in use.</param>
 /// <param name="PeakBytes">Their peak.</param>
-/// <param name="CapacityBytes">The allocator's size.</param>
+/// <param name="CapacityBytes">The allocator's size in bytes (16 MiB per server world on every build seen; a client world
+/// has no pool). Memory is the effective limit: a melee hit takes about 10 KiB, so about 1,200 to 1,600 leaked ones fill
+/// it, long before the game's 262,144 slots.</param>
 /// <param name="Tracks">Tracks live now (every mod's).</param>
 public sealed record ImpactPool(long Live, long LivePeak, long UsedBytes, long PeakBytes, long CapacityBytes, int Tracks)
 {
@@ -183,7 +175,8 @@ public sealed class ImpactInstanceInfo
     /// <summary>The live handle of this instance (variables, <see cref="ImpactInstance.Release"/>).</summary>
     public ImpactInstance Instance => new(ImpactId);
 
-    /// <summary>Ends it through the game's end path when it is orphaned (<see cref="Abilities.Impacts.Release(uint)"/>).</summary>
+    /// <summary>Ends it through the game's end path when it is an orphan whose entity is gone
+    /// (<see cref="Abilities.Impacts.Release(uint)"/>).</summary>
     [ServerOnly, TickThreadOnly, RequiresCapability("impact.end")]
     public ImpactReleaseResult Release() => Abilities.Impacts.Release(ImpactId);
 
@@ -297,9 +290,9 @@ public sealed class ImpactPoolPressureEvent : KilnEvent
 /// <summary>Options of a track (<see cref="Abilities.Impacts.Track(Guid, ImpactTrackOptions?)"/>). Since 0.2.0-dev.32.37.</summary>
 public sealed class ImpactTrackOptions
 {
-    /// <summary>The orphans Kiln ends by itself for this track, through the game's end path (the track's own clean-up,
-    /// undone with the track). <see cref="ImpactOrphanReasons.None"/> (the default): none, the mod decides.</summary>
-    public ImpactOrphanReasons AutoRelease { get; init; }
+    /// <summary>True: Kiln ends this track's orphans whose impact entity is gone by itself, through the game's end path
+    /// (the track's own clean-up, undone with the track). False (the default): Kiln only tells, the mod decides.</summary>
+    public bool AutoRelease { get; init; }
 
     /// <summary>How long an instance must have been orphaned before <see cref="AutoRelease"/> ends it (0: as soon as
     /// Kiln sees it, within 250 ms). At most 24 hours.</summary>
@@ -328,8 +321,8 @@ public sealed class ImpactTracker : IDisposable
     /// <summary>The program's or template's GUID the track covers.</summary>
     public Guid Key { get; }
 
-    /// <summary>The orphans Kiln ends by itself for this track.</summary>
-    public ImpactOrphanReasons AutoRelease { get; }
+    /// <summary>Kiln ends this track's orphans whose impact entity is gone by itself.</summary>
+    public bool AutoRelease { get; }
 
     /// <summary>After how long.</summary>
     public TimeSpan AutoReleaseAfter { get; }
@@ -402,7 +395,7 @@ public static unsafe partial class Abilities
     /// the game's own end path. Server world only (a dedicated server or the host); tick thread.
     /// </summary>
     /// <remarks>Kiln ends nothing by itself here unless a mod asks: a mod's track can carry a clean-up rule
-    /// (<see cref="AutoRelease"/>) that is the mod's and goes with it. kiln.json's <c>impacts.orphanCleanup</c> (off by
+    /// (<see cref="AutoRelease"/>) that is the mod's and goes with it. Only orphans whose entity is gone are ever ended. kiln.json's <c>impacts.orphanCleanup</c> (off by
     /// default) is the server admin's switch for every orphan whose entity is gone, unchanged. Docs:
     /// docs/kiln/services/abilities.md "Impact instances".</remarks>
     public static class Impacts
@@ -506,15 +499,18 @@ public static unsafe partial class Abilities
         }
 
         /// <summary>
-        /// Ends one instance through the game's own end path, when nothing else would: an orphan (any
-        /// <see cref="ImpactOrphanReason"/>). Kiln makes the call the game's Impact destroy callback makes when an impact
-        /// entity goes (impact/ScheduleEnd), outside the game's step, so the game's next impact step runs its shutdown
-        /// code and frees its memory and its slot (<see cref="ImpactPool.Live"/> drops then). An instance its entity
-        /// still runs is not ended (<see cref="ImpactReleaseResult.Owned"/>): destroy the entity for that.
+        /// Ends one instance through the game's own end path, when nothing else would: an orphan whose impact entity is
+        /// gone (<see cref="ImpactOrphanReason.EntityGone"/>) and that the game set up. Kiln makes the call the game's
+        /// Impact destroy callback makes when an impact entity goes (impact/ScheduleEnd, with the callback's own check),
+        /// outside the game's step, so the game's next impact step runs its shutdown code and frees its memory and its
+        /// slot (<see cref="ImpactPool.Live"/> drops then). Never an instance whose entity, or an entity of its entity's
+        /// id, lives (<see cref="ImpactReleaseResult.Owned"/>, <see cref="ImpactReleaseResult.EntityAlive"/>): end that
+        /// entity instead, when it is yours.
         /// </summary>
-        /// <remarks>Kiln checks the instance again (same id, program and entity) right before the game's call. Its
-        /// shutdown code runs as for any impact the game ends (for the game's melee hit, 0c3a7176, a single HALT).
-        /// <see cref="ImpactReleasedEvent"/> follows when the call is made.</remarks>
+        /// <remarks>Kiln checks the instance again (same id, program and entity, the entity still gone) right before the
+        /// game's call. Its shutdown code runs as for any impact entity that goes (for the game's melee hit, 0c3a7176, a
+        /// single HALT). Instances are server-only: players see nothing change. <see cref="ImpactReleasedEvent"/> follows
+        /// when the call is made.</remarks>
         [ServerOnly, TickThreadOnly, RequiresCapability("impact.end")]
         public static ImpactReleaseResult Release(uint impactId)
         {
@@ -526,7 +522,7 @@ public static unsafe partial class Abilities
             if (rc == AbilitiesNative.NotFound) return ImpactReleaseResult.NotFound;
             Check(rc, "impact.end", "Abilities.Impacts.Release");
             ImpactTracking.Ensure();  // its ImpactReleasedEvent
-            return result <= 2 ? (ImpactReleaseResult)result : ImpactReleaseResult.NotFound;
+            return result <= 4 ? (ImpactReleaseResult)result : ImpactReleaseResult.NotFound;
         }
 
         /// <inheritdoc cref="Release(uint)"/>
@@ -542,8 +538,8 @@ public static unsafe partial class Abilities
         /// or the entity template that runs it). Kiln records each new one in the step after its creation (its template,
         /// hierarchy and target while its entity lives) and finds those already live within the next Pre; it looks at
         /// them every 250 ms and posts <see cref="ImpactOrphanedEvent"/> (and <see cref="ImpactTracker.Orphaned"/>) the
-        /// first time each is orphaned. With <see cref="ImpactTrackOptions.AutoRelease"/> Kiln also ends such orphans
-        /// itself, for this track. The tracker is the calling mod's and goes when it unloads.
+        /// first time each is orphaned. With <see cref="ImpactTrackOptions.AutoRelease"/> Kiln also ends those whose
+        /// entity is gone itself, for this track. The tracker is the calling mod's and goes when it unloads.
         /// </summary>
         /// <exception cref="InvalidOperationException">64 tracks are live already (every mod's).</exception>
         [ServerOnly, TickThreadOnly, RequiresCapability("impact.pool")]
@@ -551,15 +547,14 @@ public static unsafe partial class Abilities
         {
             if (programOrTemplate == Guid.Empty) throw new ArgumentException("an empty GUID", nameof(programOrTemplate));
             options ??= new ImpactTrackOptions();
-            if ((options.AutoRelease & ~ImpactOrphanReasons.Orphaned) != 0) throw new ArgumentOutOfRangeException(nameof(options), "unknown AutoRelease bits");
             if (options.AutoReleaseAfter < TimeSpan.Zero || options.AutoReleaseAfter > TimeSpan.FromHours(24))
                 throw new ArgumentOutOfRangeException(nameof(options), "AutoReleaseAfter: 0 to 24 hours");
             Game.AssertTickThread();
-            var t = Require(nameof(AbilitiesNative.TableV3.ImpactTrack), options.AutoRelease != 0 ? "impact.end" : "impact.pool");
+            var t = Require(nameof(AbilitiesNative.TableV3.ImpactTrack), options.AutoRelease ? "impact.end" : "impact.pool");
             var raw = new AbilitiesNative.ImpactTrackRaw
             {
                 Size = (uint)sizeof(AbilitiesNative.ImpactTrackRaw),
-                Release = (uint)options.AutoRelease,
+                Release = options.AutoRelease ? 1u << (int)ImpactOrphanReason.EntityGone : 0,
                 Guid = programOrTemplate,
                 ReleaseAfterMs = (uint)options.AutoReleaseAfter.TotalMilliseconds,
             };
@@ -567,7 +562,7 @@ public static unsafe partial class Abilities
             ulong handle = 0;
             var rc = t->ImpactTrack(mod?.Owner ?? Services.CallerOwner, &raw, &handle);
             if (rc == AbilitiesNative.BufferTooSmall) throw new InvalidOperationException("Abilities.Impacts.Track: 64 tracks are live already");
-            Check(rc, options.AutoRelease != 0 ? "impact.end" : "impact.pool", "Abilities.Impacts.Track");
+            Check(rc, options.AutoRelease ? "impact.end" : "impact.pool", "Abilities.Impacts.Track");
             var tracker = new ImpactTracker(programOrTemplate, options, handle, mod);
             ImpactTracking.Add(tracker);
             return tracker;
@@ -583,15 +578,13 @@ public static unsafe partial class Abilities
             return Track(info.Id, options);
         }
 
-        /// <summary>A track whose clean-up ends its orphans of the reasons <paramref name="when"/> by itself, once
-        /// orphaned for <paramref name="after"/>: <c>Track(id, new() { AutoRelease = when, AutoReleaseAfter = after })</c>.
-        /// The rule is the mod's: it goes when the tracker is disposed or the mod unloads.</summary>
+        /// <summary>A track whose clean-up ends its orphans whose impact entity is gone by itself, once they have been
+        /// orphaned for <paramref name="after"/> (as <see cref="Release(uint)"/> would: never one whose entity lives):
+        /// <c>Track(id, new() { AutoRelease = true, AutoReleaseAfter = after })</c>. The rule is the mod's: it goes when
+        /// the tracker is disposed or the mod unloads.</summary>
         [ServerOnly, TickThreadOnly, RequiresCapability("impact.end")]
-        public static ImpactTracker AutoRelease(Guid programOrTemplate, ImpactOrphanReasons when, TimeSpan after = default)
-        {
-            if (when == ImpactOrphanReasons.None) throw new ArgumentException("no reason to end an orphan for", nameof(when));
-            return Track(programOrTemplate, new ImpactTrackOptions { AutoRelease = when, AutoReleaseAfter = after });
-        }
+        public static ImpactTracker AutoRelease(Guid programOrTemplate, TimeSpan after = default) =>
+            Track(programOrTemplate, new ImpactTrackOptions { AutoRelease = true, AutoReleaseAfter = after });
 
         /// <summary>Watches the pool's usage: <see cref="ImpactPoolPressureEvent"/> (and
         /// <see cref="ImpactPressureWatch.Crossed"/>) when it reaches <paramref name="percent"/> of the capacity, again

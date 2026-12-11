@@ -35,7 +35,7 @@ internal sealed class AbilitiesFake : IKitFake
             "Kiln.Abilities' Abilities.Impacts on the kit's server world (since 0.2.0-dev.32.37, kiln#116): the pool's live count " +
             "and bytes, instances the test makes (KilnHarness.Impacts.Add), orphans (Orphan: entity gone, Impact gone, replaced) " +
             "and normal ends (End); tracks by a program's or a template's GUID (64 at most), their notes (ImpactOrphanedEvent, " +
-            "ImpactReleasedEvent), a track's release rule after its wait in virtual time, Release checked at the call and made in " +
+            "ImpactReleasedEvent), a track's release rule after its wait in virtual time, Release (entity-gone orphans only) checked at the call and made in " +
             "kiln.abilities' next Pre, the game's DrainEnds in the step after (KilnHarness.Impacts.Ended lists Kiln's calls), a " +
             "mod's tracks dropped when it unloads. Offline: the native's 250 ms between looks (every step here), its 10 s pool " +
             "walk, unknown templates, the programs themselves"));

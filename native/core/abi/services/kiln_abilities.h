@@ -396,7 +396,8 @@ typedef struct KilnImpactPool {
 typedef struct KilnImpactTrack {
     uint32_t size;             /* sizeof(KilnImpactTrack) */
     uint32_t release;          /* bits 1 << KILN_IMPACT_ORPHAN_*: orphans of these reasons Kiln ends through the game's
-                                  end path by itself (the track's own clean-up); 0: none (the mod decides) */
+                                  end path by itself (the track's own clean-up); 0: none (the mod decides). Only
+                                  1 << KILN_IMPACT_ORPHAN_ENTITY_GONE is taken (impact_release ends no other) */
     KilnGuid guid;             /* an impact program's GUID, or an impact template's (the entity template that runs it) */
     uint32_t release_after_ms; /* how long an instance must have been orphaned before `release` ends it */
     uint32_t reserved;         /* 0 */
@@ -424,8 +425,11 @@ enum {
                                           its next Pre, or this one); the game then runs its shutdown code and frees
                                           its memory and slot */
     KILN_IMPACT_RELEASE_ENDING = 1,    /* already on the game's end list: nothing to do */
-    KILN_IMPACT_RELEASE_OWNED = 2      /* its impact entity still runs it: the game ends it when that entity goes (ending it
-                                          under the entity would leave the entity naming a freed slot) */
+    KILN_IMPACT_RELEASE_OWNED = 2,     /* its impact entity still runs it: the game ends it when that entity goes (ending it
+                                          under the entity would leave the entity inert, naming a freed slot) */
+    KILN_IMPACT_RELEASE_ENTITY_ALIVE = 3, /* orphaned, but an entity of its entity's id lives (REPLACED, IMPACT_GONE): its
+                                          shutdown code would revert its changes under a live owner; end the entity */
+    KILN_IMPACT_RELEASE_NOT_SET_UP = 4 /* not Initialized: the game's own end callback skips it too */
 };
 
 typedef struct KilnAbilitiesApi {
@@ -646,15 +650,16 @@ typedef struct KilnAbilitiesApi {
     KilnResult(KILN_CALL* impact_list)(uint32_t program_id, KilnImpactInstance* out, uint32_t cap, uint32_t* count);
     /* One live instance by id. NOT_FOUND: none (it ended, or its slot holds a newer instance). */
     KilnResult(KILN_CALL* impact_get)(uint32_t impact_id, KilnImpactInstance* out);
-    /* Ends one instance through the game's own end path: impact/ScheduleEnd, the call keen::ecs::Impact's destroy
-     * callback makes when an impact entity goes, so the game's next impact step runs its shutdown code and frees its
-     * memory and slot. Kiln makes the call in its next Pre (this Pre's, from the listener), outside the game's step,
-     * after checking the instance again (the same id, program and entity). *out_result: KILN_IMPACT_RELEASED (accepted)
-     * or why not (an instance its entity still runs is OWNED: end it by destroying that entity). The game's next
-     * DrainEnds runs the instance's shutdown code (when it is Initialized and its program exists; a single HALT for the
-     * game's melee hit 0c3a7176) and frees its stack, data, hit memory and slot, as for every impact entity that goes
-     * (docs/re/impact.md section 10). NOT_FOUND: no such live instance. KILN_ERR_BUFFER_TOO_SMALL: 1024 requests wait
-     * for the next Pre already. A KILN_IMPACT_NOTE_RELEASED note follows when the call is made. */
+    /* Ends one orphan whose impact entity is gone through the game's own end path: impact/ScheduleEnd, the call
+     * keen::ecs::Impact's destroy callback makes when an impact entity goes, with the callback's own check (the full id,
+     * generation included, and Initialized). Kiln makes the call in its next Pre (this Pre's, from the listener), outside
+     * the game's step, after checking the instance again (the same id, program and entity, the entity still gone). The
+     * game's next DrainEnds runs the instance's shutdown code (a single HALT for the game's melee hit 0c3a7176) and
+     * frees its stack, data, hit memory and slot, as for every impact entity that goes (docs/re/impact.md section 10).
+     * Instances are server-only: clients see nothing change. *out_result: KILN_IMPACT_RELEASED (accepted) or why not:
+     * an instance whose entity (or an entity of its entity's id) lives is never ended here (OWNED, ENTITY_ALIVE: end
+     * that entity instead, when it is the caller's). NOT_FOUND: no such live instance. KILN_ERR_BUFFER_TOO_SMALL: 1024
+     * requests wait for the next Pre already. A KILN_IMPACT_NOTE_RELEASED note follows when the call is made. */
     KilnResult(KILN_CALL* impact_release)(KilnOwner owner, uint32_t impact_id, uint32_t* out_result);
     /* Tracks the instances of a program or a template (track->guid) for `owner`: Kiln records each new one in the Pre
      * after its creation (its template, hierarchy and target while its entity lives), looks at them every 250 ms and
@@ -662,7 +667,7 @@ typedef struct KilnAbilitiesApi {
      * itself once orphaned for release_after_ms (KILN_IMPACT_NOTE_RELEASED). Instances already live are found by a pool
      * walk every 10 s (without their template if their entity is gone). Tracks outlive worlds; release_owner (and the
      * core's revoke of the owner) drops the owner's. *out: the handle. INVALID_ARGUMENT: a zero GUID, an unknown
-     * release bit, a size too small; KILN_ERR_BUFFER_TOO_SMALL: no room (64 tracks live already). */
+     * release bit (only ENTITY_GONE's), a size too small; KILN_ERR_BUFFER_TOO_SMALL: no room (64 tracks live already). */
     KilnResult(KILN_CALL* impact_track)(KilnOwner owner, const KilnImpactTrack* track, KilnHandle* out);
     /* NOT_FOUND: no such track. */
     KilnResult(KILN_CALL* impact_untrack)(KilnHandle track);

@@ -135,11 +135,11 @@
         },
         {
           "name": "impact.end",
-          "members": 1
+          "members": 5
         },
         {
           "name": "impact.pool",
-          "members": 1
+          "members": 9
         },
         {
           "name": "kiln.abilities",

@@ -121,11 +121,11 @@ defers to the tick. All mods share 19 free native registry entries. Handlers mus
 `UsedBytes`, `CapacityBytes`, `UsedPercent`), `Live()` / `Live(guid)` / `Orphaned()` / `Get(id)` → `ImpactInstanceInfo`
 (`Program`, `Template`, `DisplayName`, `Self`, `Root` the attacker or caster, `Target`, `Fate` Owned / Ending / Orphaned,
 `Reason` EntityGone / ImpactGone / Replaced, `Age`). `Track(programOrTemplateGuid)` → `ImpactTracker` (events `Orphaned`,
-`Released`; the mod's, gone when it unloads), `ImpactOrphanedEvent` once per orphan. End one with
-`Abilities.Impacts.Release(id)` / `info.Release()` → `ImpactReleaseResult` (Released, AlreadyEnding, Owned: its entity
-still runs it, NotFound): Kiln calls the game's own end path (`impact/ScheduleEnd`) in its next Pre and the pool drops
-after the game's next step; `ImpactReleasedEvent`. A track's own clean-up: `Abilities.Impacts.AutoRelease(guid,
-ImpactOrphanReasons.EntityGone, TimeSpan.FromSeconds(30))`. `WatchPressure(75)` → `ImpactPoolPressureEvent`. Capabilities
+`Released`; the mod's, gone when it unloads), `ImpactOrphanedEvent` once per orphan. End an orphan whose entity is
+gone with `Abilities.Impacts.Release(id)` / `info.Release()` → `ImpactReleaseResult` (Released, AlreadyEnding, Owned,
+EntityAlive, NotSetUp, NotFound; an instance whose entity lives is never ended: end the entity): Kiln calls the game's
+own end path (`impact/ScheduleEnd`) in its next Pre and the pool drops after the game's next step;
+`ImpactReleasedEvent`. A track's own clean-up: `Abilities.Impacts.AutoRelease(guid, TimeSpan.FromSeconds(30))`. `WatchPressure(75)` → `ImpactPoolPressureEvent`. Capabilities
 `impact.pool`, `impact.end`. kiln.json `impacts.orphanCleanup` (off) stays the admin's switch for every program. Test kit
 `KilnHarness.Impacts`. Page: `docs/kiln/services/abilities.md` "Impact instances".
 

@@ -460,13 +460,17 @@ static void test_orphan_reasons() {
 }
 
 static void test_release_verdict() {
-    check(release_verdict(Fate::Owned, kInitialized) == Verdict::Owned, "an instance its entity runs is the entity's to end");
-    check(release_verdict(Fate::Ending, kInitialized | kShutdownScheduled) == Verdict::Ending, "one on the end list is ending");
-    check(release_verdict(Fate::Gone, kInitialized | kShutdownScheduled) == Verdict::Ending, "the flag alone says ending");
-    check(release_verdict(Fate::Gone, 0) == Verdict::Release, "not Initialized: EndInstance frees it without its shutdown code");
-    check(release_verdict(Fate::Gone, kInitialized) == Verdict::Release, "a set-up orphan whose entity is gone is released");
-    check(release_verdict(Fate::Replaced, kInitialized | 0x08) == Verdict::Release, "a replaced (halted) orphan is released");
-    check(release_verdict(Fate::Owned, 0) == Verdict::Owned, "owned, set up or not");
+    check(release_verdict(Fate::Owned, kInitialized, true) == Verdict::Owned, "an instance its entity runs is the entity's to end");
+    check(release_verdict(Fate::Ending, kInitialized | kShutdownScheduled, false) == Verdict::Ending, "one on the end list is ending");
+    check(release_verdict(Fate::Gone, kInitialized | kShutdownScheduled, false) == Verdict::Ending, "the flag alone says ending");
+    check(release_verdict(Fate::Gone, kInitialized, false) == Verdict::Release, "a set-up orphan whose entity is gone is released");
+    check(release_verdict(Fate::Gone, kInitialized | 0x08, false) == Verdict::Release, "halted too");
+    check(release_verdict(Fate::Gone, 0, false) == Verdict::NotSetUp, "not Initialized: the game's own callback skips it too");
+    check(release_verdict(Fate::Gone, kInitialized, true) == Verdict::EntityAlive,
+          "an entity of its id lives (impact gone): never ended under a live owner");
+    check(release_verdict(Fate::Replaced, kInitialized, true) == Verdict::EntityAlive, "replaced: its entity lives");
+    check(release_verdict(Fate::Owned, 0, true) == Verdict::Owned, "owned, set up or not");
+    check(kReleasableBits == orphan_bit(Orphan::EntityGone), "a release rule may name entity-gone orphans only");
 }
 
 static void test_tracks() {
@@ -565,7 +569,8 @@ static void test_track_scenario() {
             if (r->orphan_ms == kNever) r->orphan_ms = now, r->reason = static_cast<uint8_t>(orphan_of(i.fate, i.entity_lives)), ++noted;
             const Track* rule = t.rule(melee, nullptr, static_cast<Orphan>(r->reason));
             if (r->released || !rule || now - r->orphan_ms < rule->after_ms) continue;
-            if (release_verdict(i.fate, kInitialized) == Verdict::Release) r->released = 1, ++released, check(rule->handle == h, "by the track");
+            if (release_verdict(i.fate, kInitialized, i.entity_lives) == Verdict::Release)
+                r->released = 1, ++released, check(rule->handle == h, "by the track");
         }
     }
     check(noted == 2, "both orphans are noted once");
