@@ -35,11 +35,19 @@
 
 namespace kc::registry {
 
-// lane modattr-equip: whether a raw map key that no entry of the registry carries is Kiln's own number rather than one of the game's
-// configs: items.configs keyed by an id no game program declares and no C++ reads (a mod attribute's bonus on an item: Attributes.Define's
-// ids). Such a key counts from 0 below the registry, so relative edits ({"add": ...}) compose and stack over it; a key of the game's keeps
-// "no number to change here". Set by the live back-end (kiln.gamedata's config vocabulary); null in host tests (every key is the game's).
-extern bool (*g_kiln_valued_key)(const std::string& registry, const std::string& map, const std::string& key);
+// lane modattr-equip (and its review): what Kiln knows of a raw map key beyond the registry's own entries, for items.configs,
+// whose keys are the game's config ids and mods' attribute ids both (a mod attribute's bonus on an item, Kiln's own value).
+// Set by the live back-end; null in host tests (then only the registry's entries and named_mod_attribute() count).
+struct MapKeyFacts {
+    bool mod = false;  // the id is a defined mod attribute's (kiln.combat), any of its four ids
+    int game = 0;      // a game program declares the id or the game's C++ reads it: 1 yes, 0 no, 2 not known yet (programs unread)
+};
+extern bool (*g_map_key_facts)(const std::string& registry, const std::string& map, const std::string& key, MapKeyFacts* out);
+// The composition's rule for an items.configs key (map_target): a mod attribute's id (named by key in a data pack, or defined)
+// that no item carries and no game program declares is Kiln's own number, from 0 below the registry, so relative edits stack; a
+// key no item carries and no program declares counts the same (a mod attribute its mod defines later); a key that is the game's
+// config (an item carries it or a program declares it) keeps attr-gear's rule; a key that is both a mod attribute's id and the
+// game's config is refused on every entry (items.configs cannot tell the two apart: Kiln changes neither).
 
 struct EntryRef {
     std::string registry, id;

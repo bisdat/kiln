@@ -131,7 +131,7 @@ namespace DocSnippets.docs_services_attributes_6
     {
         public async Task Run()
         {
-#line 388 "docs/kiln/services/attributes.md"
+#line 389 "docs/kiln/services/attributes.md"
 var ward = Attributes.Define("ward", new()
 {
     Format = AttributeFormat.Points, Min = 0,
@@ -148,7 +148,7 @@ namespace DocSnippets.docs_services_attributes_7
     {
         public async Task Run()
         {
-#line 415 "docs/kiln/services/attributes.md"
+#line 416 "docs/kiln/services/attributes.md"
 var haste = Attributes.Define("haste", new() { Format = AttributeFormat.Share, Min = -0.5, Max = 2 });
 Events.On<ModAttributeChangedEvent>(e =>
 {
@@ -173,18 +173,18 @@ namespace DocSnippets.docs_services_attributes_8
     {
         public async Task Run()
         {
-#line 441 "docs/kiln/services/attributes.md"
-// a gear block of your own (weapons, wands, armour); JSON "bonus": { "mymod:spell-echo": 0.15 }
-var ring = Blocks.Define("echo-ring", new ArmorBlock { Name = "Echo Ring", Slot = ArmorSlot.Ring,
-    Stats = new ArmorStats { Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.Of(echo)] = 0.15 } } });
-
-// the game's own items, through the items registry (Kiln.Registry; GameStart, WorldLoad, Registries.Change...)
+#line 462 "docs/kiln/services/attributes.md"
+// the game's own items
 registry.Alter(stage =>
 {
     stage.Items["game:weapon_t1_1h_sword_01"].Bonus(EquipBonus.Of(echo), 0.1);        // sets it
     foreach (var chest in stage.Items.Select("game:armor_t2_*_chest"))
         chest.AddBonus(EquipBonus.Of(echo, ModAttributeSlot.Base), 1);                  // adds: another mod's add stacks
 });
+
+// a gear block of your own (weapons, wands, armour); JSON "bonus": { "mymod:spell-echo": 0.15 }
+var ring = Blocks.Define("echo-ring", new ArmorBlock { Name = "Echo Ring", Slot = ArmorSlot.Ring,
+    Stats = new ArmorStats { Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.Of(echo)] = 0.15 } } });
 #line default
         }
     }

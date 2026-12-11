@@ -1,0 +1,11 @@
+{
+  "registry": {
+    "alter": [
+      {"registry": "items", "select": {"id": "game:weapon_t1_2h_bow_01"}, "field": "configs.modattr-equip-edits:focus", "op": 1},
+      {"registry": "items", "select": {"id": "game:ammo_t1_arrow_flint_lvl5"}, "field": "configs.modattr-equip-edits:focus", "op": {"add": 20}},
+      {"registry": "items", "select": {"id": "game:weapon_t1_2h_staff_01"}, "field": "configs.modattr-equip-edits:focus", "op": 2},
+      {"registry": "items", "select": {"id": "game:ammo_t1_spell_fire_bolt_lvl5"}, "field": "configs.modattr-equip-edits:focus", "op": 30},
+      {"registry": "items", "select": {"id": "game:ammo_t1_spell_fire_bolt_lvl5"}, "field": "configs.Modattr-Equip-Edits:Echo", "op": 0.3}
+    ]
+  }
+}

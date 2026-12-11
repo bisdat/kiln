@@ -3,7 +3,8 @@
 // registry's raw config map (items.configs), which adds a config the item lacks with the tooltip row the game shows for it.
 // A mod's own attribute (EquipBonus.Of, lane modattr-equip) is data on the item the same way: the configs key of the attribute's id is Kiln's own
 // value (no game config holds it), composed like any registry number over 0, and kiln.combat applies it to whoever has the item active
-// (kiln_combat_modattr.h "Item bonuses"), as a gear block's Bonus does.
+// (kiln_combat_modattr.h "Item bonuses"), as a gear block's Bonus does. The edit names the key by the attribute's key ("configs.mymod:echo", as a
+// data pack does), so the native side treats it as the mod attribute's before its definition too and refuses one whose id a game config shares.
 using System.Diagnostics.CodeAnalysis;
 using Kiln.Registry;
 
@@ -27,7 +28,8 @@ public static class EquipBonusRegistry
     public static void Bonus(this ItemEntry item, EquipBonus bonus, double value)
     {
         var key = Check(item, bonus, value);
-        item.Configs.Set(key, value * bonus.Scale);
+        if (ModKey(bonus, key) is { } named) item.Configs.SetModKey(key, named, value * bonus.Scale, add: false);
+        else item.Configs.Set(key, value * bonus.Scale);
     }
 
     /// <summary>Adds <paramref name="amount"/> to the item's bonus: a relative edit (a data pack's <c>{"add": amount}</c>), so the adds of two mods
@@ -37,7 +39,8 @@ public static class EquipBonusRegistry
     public static void AddBonus(this ItemEntry item, EquipBonus bonus, double amount)
     {
         var key = Check(item, bonus, amount);
-        item.Configs.Add(key, amount * bonus.Scale);
+        if (ModKey(bonus, key) is { } named) item.Configs.SetModKey(key, named, amount * bonus.Scale, add: true);
+        else item.Configs.Add(key, amount * bonus.Scale);
     }
 
     /// <summary>The bonus the item carries, in the bonus's units, or null when it has none. A mod attribute's bonus reads as this callback set it
@@ -57,6 +60,16 @@ public static class EquipBonusRegistry
     {
         ArgumentNullException.ThrowIfNull(bonus);
         return bonus.Attribute != Guid.Empty ? BlockIds.Fnv(bonus.Attribute) : bonus.ConfigId;
+    }
+
+    // A mod attribute's key as the edit names it ("mymod:echo", "mymod:echo:base"), when the bonus's key is one whose id is the key's
+    // (EquipBonus.Of makes them so); null: the hex key (a game config, or a hand-made bonus whose key names another id).
+    private static string? ModKey(EquipBonus bonus, uint key)
+    {
+        if (bonus.Attribute == Guid.Empty || !ModAttribute.TryParseKey(bonus.Key, out var name, out var slot)) return null;
+        var s = slot == ModAttributeSlot.Adder ? ModAttributeSlot.Value : slot;
+        if (BlockIds.Fnv(ModAttribute.MakeGuid(name, (int)s)) != key) return null;
+        return s == ModAttributeSlot.Value ? name : name + ":" + s.ToString().ToLowerInvariant();
     }
 
     private static uint Check(ItemEntry item, EquipBonus bonus, double value)

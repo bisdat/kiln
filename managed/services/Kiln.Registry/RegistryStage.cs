@@ -495,7 +495,9 @@ public sealed class RegistryStage
                     if (cell is JsonObject c && Named(c) is { } named && stage._view.TryGetValue((registry, id, named), out var held)) c["value"] = held?.DeepClone();
             return RawCells(node);
         }
-        public void SetKey(int mapField, string key, object? value)
+        public void SetKey(int mapField, string key, object? value) => SetKeyAs(mapField, key, null, value);
+        // a key's absolute edit, written in the edit as `written` when given (a mod attribute's key: SetModKey)
+        private void SetKeyAs(int mapField, string key, string? written, object? value)
         {
             var spec = Field(mapField);
             if (spec.Type != RegistryFieldType.Map || spec.ReadOnly) throw new ArgumentException("the registry field is not a writable raw map");
@@ -504,7 +506,7 @@ public sealed class RegistryStage
             if (stage._added.ContainsKey((registry, id))) throw new ArgumentException("an entry this callback adds has no raw map of its own yet");
             var node = Json(value);
             key = RegistryRawMap.KeyText(k);
-            stage.Record(new JsonObject { ["registry"] = registry, ["select"] = id, ["field"] = spec.Path + "." + key, ["op"] = node?.DeepClone() });
+            stage.Record(new JsonObject { ["registry"] = registry, ["select"] = id, ["field"] = spec.Path + "." + (written ?? key), ["op"] = node?.DeepClone() });
             if (spec.AddsKeys && stage.Read(registry, id, spec.Path) is JsonObject adds && adds[key] is null)
                 adds[key] = new JsonObject { ["kind"] = "float", ["value"] = node?.DeepClone() };  // attr-gear R2: the config this edit adds
             else if (stage.Read(registry, id, spec.Path) is JsonObject map && map[key] is JsonObject cell)
@@ -517,7 +519,8 @@ public sealed class RegistryStage
         }
         // 0.2.0-dev.32.37 (lane modattr-equip): a relative edit of one key ({"add": amount}), composed as a data pack's: over the key's
         // value below (a game config's own; a mod attribute's bonus counts from 0); a key the entry lacks takes none (composition says so)
-        public void AddKey(int mapField, string key, double amount)
+        public void AddKey(int mapField, string key, double amount) => AddKeyAs(mapField, key, null, amount);
+        private void AddKeyAs(int mapField, string key, string? written, double amount)
         {
             var spec = Field(mapField);
             if (spec.Type != RegistryFieldType.Map || spec.ReadOnly) throw new ArgumentException("the registry field is not a writable raw map");
@@ -526,13 +529,21 @@ public sealed class RegistryStage
             if (!stage.Writable(phase)) return;
             if (stage._added.ContainsKey((registry, id))) throw new ArgumentException("an entry this callback adds has no raw map of its own yet");
             key = RegistryRawMap.KeyText(k);
-            stage.Record(new JsonObject { ["registry"] = registry, ["select"] = id, ["field"] = spec.Path + "." + key, ["op"] = new JsonObject { ["add"] = amount } });
+            stage.Record(new JsonObject { ["registry"] = registry, ["select"] = id, ["field"] = spec.Path + "." + (written ?? key), ["op"] = new JsonObject { ["add"] = amount } });
             // its own later reads: the value this callback reads plus the amount (a key it has not read or set reads as before)
             if (stage.Read(registry, id, spec.Path) is JsonObject map)
             {
                 if (map[key] is JsonObject cell && cell["value"] is JsonValue v && v.TryGetValue<double>(out var was)) cell["value"] = was + amount;
                 else if (map[key] is null && spec.AddsKeys) map[key] = new JsonObject { ["kind"] = "float", ["value"] = amount };
             }
+        }
+        // review of lane modattr-equip: a mod attribute's bonus on an item, written by the attribute's key ("configs.mymod:echo"), read by
+        // its id's place; only items.configs takes such a key (the native reader resolves it, and refuses one that is a game config's too)
+        public void SetModKey(int mapField, string key, string modKey, double value, bool add)
+        {
+            var written = registry == "items" && Field(mapField).Path == "configs" ? modKey : null;
+            if (add) AddKeyAs(mapField, key, written, value);
+            else SetKeyAs(mapField, key, written, value);
         }
         // A named field's value as the cell of each raw map key that is its place on this entry (the read marks the cell "field"),
         // in the maps this callback has read, so it reads one value through both names (raw maps: dev.32 R2d, review); a map read

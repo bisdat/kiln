@@ -162,9 +162,10 @@ struct Exemplar {
     std::vector<uint8_t> bytes;
 };
 bool config_exemplar(uint32_t id, Exemplar* out, std::string* err);
-// A game program declares a variable of this config id, or the game's C++ reads it (lane modattr-equip: the items registry counts an
-// items.configs key no item carries and no program declares as Kiln's own number: a mod attribute's bonus).
-bool config_declared(uint32_t id);
+// 1: a game program declares a variable of this config id, or the game's C++ reads it; 0: not; 2: the game's programs are not read
+// yet (lane modattr-equip: the items registry counts an items.configs key no item carries and no program declares as Kiln's own number,
+// a mod attribute's bonus; kiln.internal.gameconfig answers kiln.combat with it). build false: never walks the programs.
+int config_declared(uint32_t id, bool build = true);
 void configs_reset_exemplars();
 // Walks every config list of the game data once per world (the exemplar scan); also notes the GUIDs of buffs that
 // the game data references (BuffType configs, ApplyBuffEvent.buffTypeOverride, BuffType.onTimeout.followUp).

@@ -822,16 +822,17 @@ std::vector<uint32_t> config_ids(const std::string& alias) {
     return {};
 }
 
-// lane modattr-equip: a game program declares a variable of this config id, or the game's C++ reads it (the config vocabulary).
-// Before the vocabulary has seen the game's programs every id counts as declared (the registry then keeps attr-gear's rule for it).
-bool config_declared(uint32_t id) {
-    configs_build();
+// lane modattr-equip (and its review): 1 when a game program declares a variable of this config id or the game's C++ reads it (the
+// config vocabulary), 0 when not, 2 while the vocabulary has not seen the game's programs (early in boot). build false: a look at
+// what is built, never a walk of the programs (kiln.combat's define, on the tick thread).
+int config_declared(uint32_t id, bool build) {
+    if (build) configs_build();
     std::lock_guard lock(g_cfg_mu);
-    if (!g_program_count) return true;
-    return g_var_type.count(id) || g_programs.count(id) || g_cpp_ids.count(id);
+    if (!g_program_count) return 2;
+    return g_var_type.count(id) || g_programs.count(id) || g_cpp_ids.count(id) ? 1 : 0;
 }
 namespace {
-// the items registry asks through content.h's hook (host tests without this file leave it null)
+// the items registry and kiln.internal.gameconfig ask through content.h's hook (host tests without this file leave it null)
 const bool g_config_declared_set = (gd_config_declared_hook() = &config_declared, true);
 }  // namespace
 

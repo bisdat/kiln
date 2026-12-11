@@ -158,6 +158,14 @@ public sealed class RegistryRawMap : IReadOnlyCollection<RegistryRawValue>
         _c.AddKey(_field, KeyText(key), amount);
     }
 
+    /// <summary>A mod attribute's bonus (items.configs): the key of <paramref name="key"/> (the attribute's id) recorded by its
+    /// attribute key <paramref name="modKey"/> (EquipBonusRegistry); <paramref name="add"/>: a relative edit.</summary>
+    internal void SetModKey(uint key, string modKey, double value, bool add)
+    {
+        if (!double.IsFinite(value)) throw new ArgumentException("a registry number is finite", nameof(value));
+        _c.SetModKey(_field, KeyText(key), modKey, value, add);
+    }
+
     /// <summary>Sets a time config.</summary>
     public void Set(uint key, TimeSpan value)
     {

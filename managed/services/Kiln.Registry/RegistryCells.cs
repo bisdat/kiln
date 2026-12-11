@@ -35,6 +35,17 @@ internal interface IRegistryCells
     /// <summary>Records a relative edit of one key of a raw map field: <paramref name="amount"/> added to its value (since
     /// 0.2.0-dev.32.37: a mod attribute's bonus on an item, which counts from 0, stacks this way).</summary>
     void AddKey(int mapField, string key, double amount) => throw new NotSupportedException("this registry view takes no relative edit of a raw map key");
+
+    /// <summary>A mod attribute's bonus on an item (items.configs, since 0.2.0-dev.32.37): <see cref="SetKey"/> (or, with
+    /// <paramref name="add"/>, <see cref="AddKey"/>) of <paramref name="key"/> (its id's place, "0x" and 8 hex digits), written in
+    /// the edit by the attribute's key (<paramref name="modKey"/>: "mymod:echo", "mymod:echo:base"), as a data pack names it: the
+    /// native side then knows the key is a mod attribute's (before its definition too) and refuses one whose id is also a game
+    /// config's. A view without its own way records the hex key.</summary>
+    void SetModKey(int mapField, string key, string modKey, double value, bool add)
+    {
+        if (add) AddKey(mapField, key, value);
+        else SetKey(mapField, key, value);
+    }
 }
 
 internal static class RegistryCells

@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Mod attribute bonuses on items (since 0.2.0-dev.32.37, lane modattr-equip). A mod attribute's bonus is data on the item,
 // as the game's own config bonuses are: the items registry gives it to any item (the game's and mods') as the item's
-// `configs` key of the attribute's id (EquipBonusRegistry: item.Bonus(EquipBonus.Of(attr), value)), a gear block as its
-// Bonus (Kiln.Blocks, under its mod's owner). kiln.combat.modattr sums them per item and, every step, gives each player
-// the sum of the items the game's equipment program runs for (the 11 equipment impact slots), exactly while it runs them:
-// native/services/combat/modattr_equip.h, evidence /dev32/out/modattr-equip/RE.md.
+// `configs` key of the attribute (a data pack: "configs.<mod>:<name>", or the id's hex; C#: EquipBonusRegistry,
+// item.Bonus(EquipBonus.Of(attr), value)), a gear block as its Bonus (Kiln.Blocks, under its mod's owner). kiln.combat.modattr
+// sums them per item and, every step, gives each player the sum of the items in the game's 11 equipment impact slots, exactly
+// while the game keeps them there: native/services/combat/modattr_equip.h, evidence /dev32/out/modattr-equip/RE.md.
 // This file: the blocks' side of the table (queued from any thread, applied on the tick), the reads (Attributes.ItemBonuses,
-// Attributes.BonusItems), and a joined client's copy of its server's table (ModAttributeRelay message 2), which its tooltips
-// read: a joined client shows the server's bonuses, never its own registry's.
+// Attributes.BonusItems), and a joined client's copy of its server's table and of the names of the attributes in it
+// (ModAttributeRelay messages 2 and 3), which its tooltips read: a joined client shows the server's bonuses, never its own
+// registry's, and names an attribute only its server defines (a server-side mod's) as the server does.
+//
+// Numbers: kiln.combat sums bonuses in fixed point (2^-28 steps, about 3.7e-9: exact over any number of equips); a bonus reads as
+// the shortest decimal of its step (0.1 reads 0.1, not 0.10000000149), and the attribute's effective value is a 32-bit float
+// like the game's own attributes.
 using System.Collections.Concurrent;
 
 namespace Kiln;
@@ -19,46 +24,52 @@ public readonly record struct ModAttributeBonus
     internal ModAttributeBonus(AttributeId attribute, double value)
     {
         Attribute = attribute;
-        Value = value;
+        Value = ModAttributeItems.Tidy(value);
     }
 
     /// <summary>The attribute id: a mod attribute's own id (its value: adds to the Adder) or one of its slots' (<see cref="ModAttribute.IdOf"/>).</summary>
     public AttributeId Attribute { get; }
 
-    /// <summary>The amount, in the attribute's units (0.15 is 0.15 on the value: "15%" for a Percent attribute).</summary>
+    /// <summary>The amount, in the attribute's units (0.15 is 0.15 on the value: "15%" for a Percent attribute): what Kiln applies.
+    /// Kiln keeps item bonuses in fixed point (steps of 2^-28, about 3.7e-9, so equipping never drifts); this is the shortest decimal
+    /// of that step, so a bonus of 0.1 reads 0.1.</summary>
     public double Value { get; }
 
-    /// <summary>The attribute's name as players see it ("Spell Echo", "Spell Echo (Base)" for a slot); never null (an id no
-    /// loaded mod defines is named by its id).</summary>
+    /// <summary>The attribute's name as players see it ("Spell Echo", "Spell Echo (Base)" for a slot); never null. On a joined
+    /// client an attribute only its server defines is named as the server names it; an id nobody defines is named by its id.</summary>
     public string DisplayName => Attribute.DisplayName;
 
-    /// <summary>The mod attribute, or null when no loaded mod defines this id.</summary>
+    /// <summary>The mod attribute, or null when no mod loaded here defines this id (on a joined client: a server-side mod's attribute,
+    /// which <see cref="DisplayName"/> and <see cref="Text"/> still name as the server does).</summary>
     public ModAttribute? ModAttribute => Attributes.FindMod(Attribute);
 
     /// <summary>The slot the amount goes to: <see cref="ModAttributeSlot.Value"/> (the Adder) for the attribute's own id.</summary>
-    public ModAttributeSlot Slot => ModAttributeRegistry.ById(Attribute.Value)?.Slot ?? ModAttributeSlot.Value;
+    public ModAttributeSlot Slot => ModAttributeItems.Describe(Attribute.Value)?.Slot ?? ModAttributeSlot.Value;
 
     /// <summary>The bonus as an item's tooltip line says it: "+15% Spell Echo" (an attribute whose format is a share or a percent),
     /// "+3 Rage" (in its own format otherwise), "+20% Rage (base)" for the Multiplier slot, the attribute's name for its Base slot. An id
-    /// no loaded mod defines shows its number and its id's name. Never null.</summary>
+    /// nobody defines shows its number and its id's name. Never null.</summary>
     public string Text
     {
         get
         {
             var inv = System.Globalization.CultureInfo.InvariantCulture;
-            var a = ModAttribute;
-            var name = a?.DisplayName ?? DisplayName;
-            if (a is not null && Slot == ModAttributeSlot.Multiplier)
+            var d = ModAttributeItems.Describe(Attribute.Value);
+            var name = d?.Name ?? DisplayName;
+            if (d is { Slot: ModAttributeSlot.Multiplier })
                 return $"{(Value >= 0 ? "+" : "")}{Math.Round(Value * 100, 2).ToString("0.##", inv)}% {name} (base)";
-            var shown = a is null ? Value.ToString("0.##", inv) : a.Format switch
+            var shown = d is not { } x ? Value.ToString("0.##", inv) : x.Format switch
             {
                 AttributeFormat.Percent or AttributeFormat.Share or AttributeFormat.Multiplier => Math.Round(Value * 100, 2).ToString("0.##", inv) + "%",
-                _ => a.DisplayValue(Value),
+                _ => AttributeFormats.Display(x.Format, Value),
             };
             if (Value >= 0 && !shown.StartsWith('+')) shown = "+" + shown;
             return $"{shown} {name}";
         }
     }
+
+    /// <summary>True when the attribute is defined here or named by the server (a tooltip line is final then).</summary>
+    internal bool Known => ModAttributeItems.Describe(Attribute.Value) is not null;
 
     /// <inheritdoc/>
     public override string ToString() => Text;
@@ -168,7 +179,7 @@ internal static unsafe class ModAttributeItems
     {
         if (item == 0) return [];
         if (IsJoinedClient())
-            return Remote.TryGetValue(item, out var r) ? Array.ConvertAll(r, x => new ModAttributeBonus(new AttributeId(x.Attribute), x.Value)) : [];
+            return _remote.TryGetValue(item, out var r) ? Array.ConvertAll(r, x => new ModAttributeBonus(new AttributeId(x.Attribute), x.Value)) : [];
         var t = (ModAttributeNative.Table*)Table();
         if (t == null) return [];
         const int Stack = 32;
@@ -188,8 +199,9 @@ internal static unsafe class ModAttributeItems
         return res;
     }
 
-    /// <summary>Every bonus of every item and the table's generation (server, host): what the relay sends.</summary>
-    internal static ((uint Item, uint Attribute, float Value)[] Bonuses, ulong Generation) All()
+    /// <summary>Every bonus of every item and the table's generation (server, host): what the relay sends, at most
+    /// <see cref="ModAttributeRelay.MaxItemBonuses"/> (more is logged once: Kiln clients' tooltips lack the rest).</summary>
+    internal static ((uint Item, uint Attribute, double Value)[] Bonuses, ulong Generation) All()
     {
         var t = (ModAttributeNative.Table*)Table();
         if (t == null) return ([], 0);
@@ -198,10 +210,14 @@ internal static unsafe class ModAttributeItems
         if (n == 0) return ([], gen);
         var buf = new ModAttributeNative.ItemBonus[Math.Min(n + 64, (uint)ModAttributeRelay.MaxItemBonuses)];
         fixed (ModAttributeNative.ItemBonus* p = buf) n = t->ItemBonuses(0, p, (uint)buf.Length, &gen);
-        var res = new (uint, uint, float)[Math.Min(n, (uint)buf.Length)];
-        for (var i = 0; i < res.Length; i++) res[i] = (buf[i].Item, buf[i].Attribute, (float)buf[i].Value);
+        if (n > buf.Length && Interlocked.Exchange(ref _truncatedWarned, 1) == 0)
+            ModAttributeLog.Warn($"items carry {n} mod attribute bonuses; Kiln clients get the first {buf.Length} for their tooltips (the server applies them all)");
+        var res = new (uint, uint, double)[Math.Min(n, (uint)buf.Length)];
+        for (var i = 0; i < res.Length; i++) res[i] = (buf[i].Item, buf[i].Attribute, buf[i].Value);
         return (res, gen);
     }
+
+    private static int _truncatedWarned;
 
     /// <summary>The table's generation (server, host; 0 without the table).</summary>
     internal static ulong Generation()
@@ -235,31 +251,89 @@ internal static unsafe class ModAttributeItems
         return t->GetEquipStatus(&s) == ModAttributeNative.Ok ? s : null;
     }
 
+    // ---- numbers and names ----
+
+    /// <summary>The shortest decimal (at most 9 places) in the same fixed-point step of kiln.combat's table (2^-28) as
+    /// <paramref name="value"/>: the number a mod wrote (0.1), not the step's binary value (0.10000000149011612). The same step,
+    /// so what Kiln applies does not change.</summary>
+    internal static double Tidy(double value)
+    {
+        const double Step = 268435456.0;  // 2^28: kiln.combat.modattr's fixed point (modattr_core.h q_of)
+        if (!double.IsFinite(value) || Math.Abs(value) > 8.0e9) return value;
+        var q = Math.Round(value * Step);
+        for (var places = 0; places <= 9; places++)
+        {
+            var r = Math.Round(value, places, MidpointRounding.AwayFromZero);
+            if (Math.Round(r * Step) == q) return r;
+        }
+        return value;
+    }
+
+    /// <summary>A mod attribute id's attribute as a tooltip names it: its (root) name, format and slot; this side's definition, else
+    /// (a joined client) the server's; null when neither knows it.</summary>
+    internal static (string Name, AttributeFormat Format, ModAttributeSlot Slot)? Describe(uint id)
+    {
+        if (id == 0) return null;
+        if (ModAttributeRegistry.ById(id) is { } x) return (x.Attribute.DisplayName, x.Attribute.Format, x.Slot);
+        return RemoteNames.TryGetValue(id, out var r) ? (r.DisplayName, r.Format, r.Slot) : null;
+    }
+
+    /// <summary>A server's name of one of its mod attributes' ids (ModAttributeRelay message 3).</summary>
+    internal sealed record RemoteName(string Key, ModAttributeSlot Slot, AttributeFormat Format, string DisplayName)
+    {
+        /// <summary>The GUID the id is the hash of (the key's own, as Attributes.Define makes it).</summary>
+        public Guid Guid { get; } = ModAttribute.MakeGuid(Key, (int)Slot);
+    }
+
+    /// <summary>Joined client: the names of the server's attributes in its table (kept until the client leaves).</summary>
+    internal static readonly ConcurrentDictionary<uint, RemoteName> RemoteNames = new();
+
+    /// <summary>Joined client (the network's thread): the server's names of the attributes its table names. An entry whose id
+    /// is not its key's (a malformed or foreign message) is skipped.</summary>
+    internal static void ApplyRemoteNames(ReadOnlySpan<(uint Id, byte Slot, byte Format, string Key, string Name)> names)
+    {
+        foreach (var (id, slot, format, key, name) in names)
+        {
+            if (slot > (byte)ModAttributeSlot.Adder || !Enum.IsDefined((AttributeFormat)format)) continue;
+            if (!ModAttribute.TryParseKey(key, out var k, out var parsed) || parsed != ModAttributeSlot.Value || k != key) continue;
+            if (AttributeId.Of(ModAttribute.MakeGuid(k, slot)).Value != id) continue;
+            var shown = string.IsNullOrWhiteSpace(name) ? ModAttribute.FromName(k[(k.IndexOf(':') + 1)..]) : name.Trim();
+            RemoteNames[id] = new RemoteName(k, (ModAttributeSlot)slot, (AttributeFormat)format, shown);
+        }
+    }
+
     // ---- a joined client's copy of its server's table ----
 
-    /// <summary>item -> its bonuses, as the server sent them (joined client).</summary>
-    internal static readonly ConcurrentDictionary<uint, (uint Attribute, float Value)[]> Remote = new();
+    /// <summary>item -> its bonuses, as the server sent them (joined client): replaced whole, never changed in place, so a reader
+    /// sees one generation's table.</summary>
+    private static volatile Dictionary<uint, (uint Attribute, double Value)[]> _remote = new();
     private static ulong _remoteGen, _pendingGen;
-    private static (uint Item, uint Attribute, float Value)[]? _pending;
+    private static (uint Item, uint Attribute, double Value)[]? _pending;
     private static int _pendingFilled;
 
     /// <summary>The generation of the copy (joined client; 0 before the first table).</summary>
     internal static ulong RemoteGeneration => Interlocked.Read(ref _remoteGen);
 
     /// <summary>Joined client (the network's thread): one part of the server's table of generation <paramref name="gen"/>
-    /// (<paramref name="total"/> bonuses, this part from <paramref name="first"/>). The whole table replaces the copy once every
-    /// part of one generation is there; a part of another generation starts over.</summary>
-    internal static void ApplyRemote(ulong gen, uint total, uint first, ReadOnlySpan<(uint Item, uint Attribute, float Value)> part)
+    /// (<paramref name="total"/> bonuses, this part from <paramref name="first"/>). The parts of a table come in order: the first
+    /// (from 0) starts it, each next one continues where the last ended, and the whole table replaces the copy once every part is
+    /// there. A part that is not the next (a table sent again, a part of another generation, a gap) starts over or is dropped.</summary>
+    internal static void ApplyRemote(ulong gen, uint total, uint first, ReadOnlySpan<(uint Item, uint Attribute, double Value)> part)
     {
         if (total > ModAttributeRelay.MaxItemBonuses || first > total || part.Length > total - first) return;
-        Dictionary<uint, List<(uint, float)>>? done = null;
+        Dictionary<uint, List<(uint, double)>>? done = null;
         lock (Lock)
         {
-            if (_pending is null || _pendingGen != gen || _pending.Length != total)
+            if (first == 0)
             {
-                _pending = new (uint, uint, float)[total];
+                _pending = new (uint, uint, double)[total];
                 _pendingGen = gen;
                 _pendingFilled = 0;
+            }
+            else if (_pending is null || _pendingGen != gen || _pending.Length != total || _pendingFilled != first)
+            {
+                _pending = null;  // not the next part of the table being assembled: wait for a table from its start
+                return;
             }
             part.CopyTo(_pending.AsSpan((int)first));
             _pendingFilled += part.Length;
@@ -267,21 +341,21 @@ internal static unsafe class ModAttributeItems
             done = new();
             foreach (var (item, attr, value) in _pending)
             {
-                if (item == 0 || attr == 0) continue;
+                if (item == 0 || attr == 0 || !double.IsFinite(value)) continue;
                 if (!done.TryGetValue(item, out var l)) done[item] = l = new();
                 l.Add((attr, value));
             }
             _pending = null;
         }
-        Remote.Clear();
-        foreach (var (item, l) in done) Remote[item] = l.ToArray();
+        _remote = done.ToDictionary(x => x.Key, x => x.Value.ToArray());
         Interlocked.Exchange(ref _remoteGen, gen == 0 ? 1 : gen);
     }
 
-    /// <summary>The client left its server: its table goes.</summary>
+    /// <summary>The client left its server: its table and names go.</summary>
     internal static void ForgetRemote()
     {
-        Remote.Clear();
+        _remote = new();
+        RemoteNames.Clear();
         lock (Lock)
         {
             _pending = null;
@@ -301,6 +375,7 @@ internal static unsafe class ModAttributeItems
         }
         ForgetRemote();
         _refusals = 0;
+        _truncatedWarned = 0;
         Table = static () => (nint)ModAttributeNative.Items;
         IsJoinedClient = static () => ModAttributeRegistry.IsJoinedClient();
     }

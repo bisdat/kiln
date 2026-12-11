@@ -464,14 +464,14 @@ enum: None, NoHealth, Player, InvalidValue, Unavailable, TooMany, NoWorld, NoIde
 
 ## ModAttributeBonus `upcoming` — One mod attribute bonus an item carries: the attribute (or one of its slots) and the amount added while the item is active (in hand, worn, or the ammunition the...
 - `Attribute { get; } -> AttributeId` — The attribute id: a mod attribute's own id (its value: adds to the Adder) or one of its slots' (`ModAttribute.IdOf`).
-- `DisplayName { get; } -> string` — The attribute's name as players see it ("Spell Echo", "Spell Echo (Base)" for a slot); never null (an id no loaded...
+- `DisplayName { get; } -> string` — The attribute's name as players see it ("Spell Echo", "Spell Echo (Base)" for a slot); never null.
 - `Equals(ModAttributeBonus other) -> bool`
-- `ModAttribute { get; } -> ModAttribute?` — The mod attribute, or null when no loaded mod defines this id.
+- `ModAttribute { get; } -> ModAttribute?` — The mod attribute, or null when no mod loaded here defines this id (on a joined client: a server-side mod's...
 - `static operator !=(ModAttributeBonus left, ModAttributeBonus right) -> bool`
 - `static operator ==(ModAttributeBonus left, ModAttributeBonus right) -> bool`
 - `Slot { get; } -> ModAttributeSlot` — The slot the amount goes to: `ModAttributeSlot.Value` (the Adder) for the attribute's own id.
 - `Text { get; } -> string` — The bonus as an item's tooltip line says it: "+15% Spell Echo" (an attribute whose format is a share or a percent)...
-- `Value { get; } -> double` — The amount, in the attribute's units (0.15 is 0.15 on the value: "15%" for a Percent attribute).
+- `Value { get; } -> double` — The amount, in the attribute's units (0.15 is 0.15 on the value: "15%" for a Percent attribute): what Kiln applies.
 
 ## ModAttributeChangedEvent `upcoming` — A mod attribute's effective value changed for an entity (`ModAttribute`): gear put on or taken off, a buff that started or ended, a skill, a formula's inputs, code.
 - `Attribute { get; } -> ModAttribute` — The attribute.

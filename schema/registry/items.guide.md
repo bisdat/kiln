@@ -57,17 +57,19 @@ knows (117 of them, [the list](../../../../tools/typegen/equip-bonus.json)) into
 held, so any of them reaches any weapon or armour this way, the game's own items included; Kiln.Blocks' `ItemEntry.Bonus` writes it
 by name. A config a named field covers is that field (`configs.0x9d74c0c0` is `bonus.health`): one value, the later edit wins.
 
-**A mod attribute's bonus on any item** (since 0.2.0-dev.32.37): the `configs` key of a mod attribute's id
-([attributes](../../services/attributes.md#item-bonuses-any-item-the-games-own-too): `attr.Id`, or `attr.IdOf(slot)` for one of
-its slots) is that attribute's bonus on the item. It is Kiln's own value, not a config of the game's: nothing is added to the item's
-data, it counts from 0 (relative edits stack: two mods' `add` sum), and kiln.combat gives it to whoever has the item active (in hand,
-worn, the arrows or spell the weapon in hand takes, never while broken or disabled by a two-handed weapon), from the next step,
-exactly as the game's own bonuses of the item count. A mod's unload or a revert takes it back. Kiln clients show a line for it in the
-item's tooltip ("+15% Spell Echo"), as their server has it; a vanilla client shows nothing, and the bonus counts all the same.
+**A mod attribute's bonus on any item** (since 0.2.0-dev.32.37): `configs.<mod>:<name>` names that attribute's bonus on the item
+([attributes](../../services/attributes.md#item-bonuses-any-item-the-games-own-too)), with `:base` or `:multiplier` for one of its
+slots. The key is resolved when the pack loads, from the key alone (it works before the defining mod has run); the attribute's id in
+hex (`configs.0x1a2b3c4d`: `echo.Id`, `echo.IdOf(slot)`, `EquipBonusRegistry.KeyOf(EquipBonus.Of(echo))`) is the same key. It is
+Kiln's own value, not a config of the game's: nothing is added to the item's data, it counts from 0 (relative edits stack: two mods'
+`add` sum), and kiln.combat gives it to whoever has the item active (in hand, worn, the arrows or spell the weapon in hand takes,
+never while broken or disabled by a two-handed weapon), from the next step, while the game keeps the item in its equipment slots. A
+mod's unload or a revert takes it back. Kiln clients show a line for it in the item's tooltip ("+15% Spell Echo"), as their server
+has it; a vanilla client shows nothing, and the bonus counts all the same.
 
 ```json
-{ "registry": "items", "select": { "id": "game:weapon_t1_1h_sword_01" }, "field": "configs.0x1a2b3c4d", "op": 0.1 },
-{ "registry": "items", "select": { "id": "game:armor_t2_*_chest" }, "field": "configs.0x1a2b3c4d", "op": { "add": 0.05 } }
+{ "registry": "items", "select": { "id": "game:weapon_t1_1h_sword_01" }, "field": "configs.mymod:spell-echo", "op": 0.1 },
+{ "registry": "items", "select": { "id": "game:armor_t2_*_chest" }, "field": "configs.mymod:spell-echo:base", "op": { "add": 1 } }
 ```
 
 ```csharp
@@ -79,9 +81,9 @@ registry.Alter(stage =>
 });
 ```
 
-`0x1a2b3c4d` stands for your attribute's id: `EquipBonusRegistry.KeyOf(EquipBonus.Of(echo))`, or `echo.Id`. A key no item carries
-and no game program declares counts from 0 the same way and grants nothing until a mod attribute has that id (a data pack can name
-an attribute whose mod defines it later).
+A key no item carries and no game program declares counts from 0 the same way and grants nothing until a mod attribute has that id.
+A mod attribute's id that is also one of the game's config ids (both are 32-bit hashes: about one attribute in a million) is
+refused on every item in either form, naming both, so neither changes; kiln.log reports it when the attribute is defined.
 
 Configs and rows an edit adds go after the item's own, in a stable order: the named fields by name, then `configs.*` keys by id. An
 added row whose label the item already shows (another config's row of the same name) takes the number there instead of a second row.

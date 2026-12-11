@@ -2,6 +2,7 @@
 // kiln.content registry stage: the edit IR's reader and checks (ir.h).
 #include "ir.h"
 #include "json_text.h"
+#include "sha1.h"
 
 #include <algorithm>
 #include <cctype>
@@ -11,6 +12,7 @@
 #include <cstdio>
 #include <mutex>
 #include <set>
+#include <unordered_map>
 
 namespace kc::registry {
 
@@ -215,6 +217,66 @@ bool map_key_text(const std::string& text, std::string* key) {
         k += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     }
     if (key) *key = std::move(k);
+    return true;
+}
+
+namespace {
+std::mutex g_named_mu;
+std::unordered_map<uint32_t, std::string> g_named;  // g_named_mu: ids a data pack named by mod attribute key
+bool attr_part(const std::string& s, bool name) {
+    if (s.empty() || s.size() > 64 || (name && !(s[0] >= 'a' && s[0] <= 'z'))) return false;
+    return std::all_of(s.begin(), s.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'; });
+}
+}  // namespace
+
+uint32_t mod_attribute_id(const std::string& mod_and_name, int slot) {
+    // Kiln.Combat's ModAttribute.MakeGuid: RFC 4122 version 5 in Kiln's attribute namespace, then AttributeId.Of (FNV-1a-32 of the
+    // GUID's 16 bytes as .NET's Guid.TryWriteBytes writes them: the first three fields little-endian, as the game stores a GUID)
+    // kiln-game-value: not a game value: Kiln's own attribute GUID namespace 6c1a7d2e-93b4-4f0a-8e55-2b9d4c7f1a30 (ModAttribute.MakeGuid)
+    static const uint8_t ns[16] = {0x6c, 0x1a, 0x7d, 0x2e, 0x93, 0xb4, 0x4f, 0x0a, 0x8e, 0x55, 0x2b, 0x9d, 0x4c, 0x7f, 0x1a, 0x30};
+    std::vector<uint8_t> msg(ns, ns + 16);
+    const std::string name = "kiln-attribute/" + mod_and_name + "#" + std::to_string(slot);
+    msg.insert(msg.end(), name.begin(), name.end());
+    auto d = Sha1{}.digest(msg);
+    d[6] = static_cast<uint8_t>((d[6] & 0x0f) | 0x50);
+    d[8] = static_cast<uint8_t>((d[8] & 0x3f) | 0x80);
+    const uint8_t order[16] = {3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15};
+    uint32_t h = 0x811c9dc5u;
+    for (uint8_t i : order) h = (h ^ d[i]) * 0x01000193u;
+    return h;
+}
+
+bool mod_attribute_key(const std::string& text, std::string* key, uint32_t* id) {
+    std::string t;
+    for (char c : text) t += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    std::vector<std::string> parts;
+    for (size_t at = 0;;) {
+        const size_t c = t.find(':', at);
+        parts.push_back(t.substr(at, c == std::string::npos ? std::string::npos : c - at));
+        if (c == std::string::npos) break;
+        at = c + 1;
+    }
+    if (parts.size() < 2 || parts.size() > 3 || !attr_part(parts[0], false) || !attr_part(parts[1], true)) return false;
+    int slot = 0;
+    if (parts.size() == 3) {
+        if (parts[2] == "base") slot = 1;
+        else if (parts[2] == "multiplier") slot = 2;
+        else if (parts[2] != "adder") return false;  // the Adder: the value's own id, as Stat.Of and EquipBonus.Of name it
+    }
+    const std::string whole = parts[0] + ":" + parts[1];
+    const uint32_t i = mod_attribute_id(whole, slot);
+    if (key) *key = whole + (slot == 1 ? ":base" : slot == 2 ? ":multiplier" : "");
+    if (id) *id = i;
+    std::lock_guard lock(g_named_mu);
+    g_named.try_emplace(i, whole + (slot == 1 ? ":base" : slot == 2 ? ":multiplier" : ""));
+    return true;
+}
+
+bool named_mod_attribute(uint32_t id, std::string* key) {
+    std::lock_guard lock(g_named_mu);
+    const auto it = g_named.find(id);
+    if (it == g_named.end()) return false;
+    if (key) *key = it->second;
     return true;
 }
 
@@ -591,14 +653,28 @@ bool edit_of(const json& e, const Batch& b, const Schema& schema, Edit* out, std
     if (!e.contains("field") || !e["field"].is_string()) return *err = "\"field\" names the field", false;
     out->field = e["field"].get<std::string>();
     if (e.contains("op") == e.contains("list")) return *err = "an edit has \"op\" or \"list\"", false;
-    if (const size_t dot = out->field.rfind('.'); dot != std::string::npos && out->field.find('[') == std::string::npos) {
-        // dev.32 R2d: a raw map's key ("configs.0x765574f2"): one key, its op's shape only (typed per entry by the key's kind)
+    // dev.32 R2d: a raw map's key ("configs.0x765574f2"): one key, its op's shape only (typed per entry by the key's kind). The map
+    // is a top-level field (no dot in its name); the key is the rest, which a mod attribute's key may give dots of its own
+    // ("configs.my.mod:echo": map "configs", key "my.mod:echo").
+    if (const size_t dot = out->field.find('.'); dot != std::string::npos && out->field.find('[') == std::string::npos) {
         const FieldSpec* mf = reg->field(out->field.substr(0, dot));
         if (mf && mf->type == FieldType::Map) {
             std::string key;
             const std::string what = out->registry + "." + out->field;
-            if (!map_key_text(out->field.substr(dot + 1), &key))
-                return *err = what + ": a key of " + out->registry + "." + mf->name + " is a config id, 0x and 8 hex digits", false;
+            const std::string written = out->field.substr(dot + 1);
+            // review of lane modattr-equip: items.configs takes a mod attribute's key for its id ("configs.mymod:echo"), at load
+            uint32_t id = 0;
+            const bool items_configs = out->registry == "items" && mf->name == "configs";
+            if (items_configs && written.find(':') != std::string::npos) {
+                if (!mod_attribute_key(written, nullptr, &id))
+                    return *err = what + ": a mod attribute's key is <mod>:<name>, or <mod>:<name>:base, :multiplier or :adder (lower-case "
+                                         "letters, digits, '.', '_' and '-'; the name starts with a letter)", false;
+                char hex[16];
+                std::snprintf(hex, sizeof hex, "0x%08x", id);
+                key = hex;
+            } else if (!map_key_text(written, &key))
+                return *err = what + ": a key of " + out->registry + "." + mf->name + " is a config id, 0x and 8 hex digits" +
+                              (items_configs ? ", or a mod attribute's key (<mod>:<name>)" : ""), false;
             if (mf->read_only) return *err = out->registry + "." + mf->name + " is read-only", false;
             if (e.contains("list")) return *err = what + " is one config's value: \"op\" sets or changes it, a list op does not", false;
             if (!op_shape(e["op"], what, err)) return false;

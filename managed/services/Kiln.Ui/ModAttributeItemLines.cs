@@ -4,7 +4,8 @@
 // after its stats ("+15% Spell Echo"), on the game's items and mods' items alike (Ui.Tooltip.AddLines for every item). The
 // bonuses come from where the world runs (Attributes.ItemBonuses): a host's own table, a joined client's copy of its server's
 // (ModAttributeRelay), never a joined client's own registry, so a client with a mod its server lacks shows nothing for it
-// (attr-gear's attack-speed lesson). A dedicated server draws nothing; a vanilla client has no such line.
+// (attr-gear's attack-speed lesson), and an attribute only the server's mods define reads by the server's name and format. A
+// dedicated server draws nothing; a vanilla client has no such line.
 namespace Kiln;
 
 internal static class ModAttributeItemLines
@@ -47,7 +48,7 @@ internal static class ModAttributeItemLines
             var defined = true;
             for (var i = 0; i < all.Length; i++)
             {
-                defined &= bonuses[i].ModAttribute is not null;
+                defined &= bonuses[i].Known;  // defined here, or named by the server (a server-side mod's attribute)
                 all[i] = new TooltipLine(bonuses[i].Text, bonuses[i].Value >= 0 ? TooltipColor.Positive : TooltipColor.Negative);
             }
             lines = UiTooltipLines.With(all);

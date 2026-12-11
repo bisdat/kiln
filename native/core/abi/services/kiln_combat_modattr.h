@@ -22,12 +22,15 @@
  * Item bonuses (appended to v1 in 0.2.0-dev.32.37, lane modattr-equip; check header.size): a mod attribute's bonus on an
  * item is data, as the game's own config bonuses are. item_bonus sets an owner's bonus of an item (a mod's gear blocks
  * under the mod's owner; the items registry's composed values through kiln.internal.modbonus); the table is the sum over
- * owners. Every step, between steps, kiln.combat reads each player's Equipment.equipmentImpacts (the 11 slots the game's
- * equipment program runs for: the item in hand, the shield, the five armour pieces, the rings, the arrows or spell the
- * weapon in hand takes; a broken item, one the game disables or refuses is not there) and, when those items, the table or
- * the definitions moved, sets the player's equipment layer to the sum of their bonuses: a slot's value is its own plus
- * that layer, so bonuses come and go exactly with the game's own gear bonuses, never drift, and are derived, never saved
- * (evidence: /dev32/out/modattr-equip/RE.md). Server worlds only (a dedicated server, a host).
+ * owners. Every step, between steps, kiln.combat reads each player's Equipment.equipmentImpacts (the 11 impact slots the
+ * game fills after its own rules: the item in hand, the shield, the five armour pieces, the rings, the arrows or spell the
+ * weapon in hand takes; a broken item, one the game disables or refuses is not there; a slot's itemInstance.itemId, which
+ * the game sets and clears with the item, also for arrows and spells, which run no impact entity) and, when those items,
+ * the table or the definitions moved, sets the player's equipment layer to the sum of their bonuses: a slot's value is its
+ * own plus that layer, so bonuses come and go with the game's own equipment, never drift, and are derived, never saved
+ * (evidence: /dev32/out/modattr-equip/RE.md and its review). Item bonuses are off (equip_status: on 0, detail says why)
+ * on a build whose Equipment layout is not the one Kiln reads (another slot count, a missing member). Server worlds only
+ * (a dedicated server, a host).
  *
  * Threads: define, change, set_effective, changes, clear on the tick thread; get, slots, entities, status on any thread
  * (lock-free reads). The natives' handler runs on the thread that runs impact_simulation, inside the step. define with

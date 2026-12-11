@@ -143,11 +143,13 @@ unload puts the game's back ([Weapon numbers](#weapon-numbers) has the whole exa
   stayed the starter's.
 - **A mod's own attribute** (`EquipBonus.Of(myAttribute)`, [attributes.md](../services/attributes.md#item-bonuses-any-item-the-games-own-too))
   is data on the item, as the game's configs are: on a weapon, a wand or a piece of armour, Kiln gives it to whoever has the item active,
-  exactly while the game's own bonuses of the item count (the weapon in hand, the armour worn, the arrows its weapon takes; not while broken
-  or disabled by a two-handed weapon), and Kiln clients show a line for it in the tooltip ("+15% Spell Echo"). The game's own items take it
-  the same way through the items registry: `item.Bonus(EquipBonus.Of(echo), 0.1)` sets it, `item.AddBonus(EquipBonus.Of(echo), 0.05)` adds
-  (two mods' adds stack); a data pack names it `configs.0x<the attribute's id>` ([items registry](registries/items.md)). Your mod's unload
-  takes its bonuses back. (Before the item bonuses of 0.2.0-dev.32.37 a block ran a small program for this; the API is the same.)
+  while the game keeps the item in its equipment slots (the weapon in hand, the armour worn; not while broken or disabled by a two-handed
+  weapon), and Kiln clients show a line for it in the tooltip ("+15% Spell Echo"). JSON: `"bonus": { "mymod:spell-echo": 0.15 }`. The
+  game's own items (arrows and spells too: they count while the weapon in hand takes them) take it the same way through the items
+  registry: `item.Bonus(EquipBonus.Of(echo), 0.1)` sets it, `item.AddBonus(EquipBonus.Of(echo), 0.05)` adds (two mods' adds stack); a
+  data pack names it `"field": "configs.mymod:spell-echo"` ([items registry](registries/items.md)). Your mod's unload takes its bonuses
+  back. A block with an `OnHit` keeps its program for the hit alone. (Before the item bonuses of 0.2.0-dev.32.37 a block ran a small
+  program for this; the API is the same.)
 - **When it applies**: at the next equip or hotbar switch, as for the game's gear. The effect is the server's; a Kiln player's tooltip follows
   through the content sync, a vanilla player's shows the starter's.
 

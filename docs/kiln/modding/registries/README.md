@@ -270,8 +270,8 @@ wins and Conflicts names both), `fireTime`, `parryPower`, `attackSpeedShown` (th
 each take one line, on the game's own items too, and their tooltip rows follow (added where an item lacks them). `items.configs` is
 the raw map of every config an item carries; a key the item lacks takes an absolute number and adds the config, with the
 equipment bonus's tooltip row where the game has one: any of the equipment program's 117 bonuses reaches any weapon or armour
-(`configs.0x7a1297c6`: melee critical chance). Since 0.2.0-dev.32.37 a key that is a mod attribute's id is that attribute's bonus
-on the item (Kiln's own value, from 0: relative edits stack), applied while the item is active
+(`configs.0x7a1297c6`: melee critical chance). Since 0.2.0-dev.32.37 `configs.<mod>:<name>` (or that attribute's id in hex) is a mod
+attribute's bonus on the item (Kiln's own value, from 0: relative edits stack), applied while the item is active
 ([attributes](../../services/attributes.md#item-bonuses-any-item-the-games-own-too)). Details and limits: [items.md](items.md).
 
 In multiplayer, `buffs` fields are the server's alone (`serverOnly`: a client shows the time the server gave the buff), except that

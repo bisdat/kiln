@@ -206,16 +206,18 @@ Combat.OnDamageCalculated((ref DamageCalculation h) => { if (Random.Shared.NextD
   logged once). Game data names it by `attr.Guid` (generic attribute perk `937e39f4`). Taking a grant back is exact (fixed
   point: equip/unequip never drifts). Nothing is saved: grants re-apply on load; `attr.Add/Set` from code (server tick) last
   while the entity is in the world.
-- **Item bonuses are data on the item, any item** (since lane modattr-equip): a gear block's `Bonus = { [EquipBonus.Of(attr)] = v }`
-  (weapons, wands, armour; JSON `"bonus": { "mymod:spell-echo": 0.15 }`) and the items registry on the game's own items:
-  `stage.Items["game:weapon_t1_1h_sword_01"].Bonus(EquipBonus.Of(attr), 0.1)` (sets) or `.AddBonus(...)` (adds: two mods
-  stack); a data pack: `{"registry": "items", "select": {"id": "game:weapon_t1_1h_sword_01"}, "field": "configs.0x<attr.Id>",
-  "op": {"add": 0.1}}` (`EquipBonusRegistry.KeyOf(bonus)` gives the key; a slot's bonus uses `attr.IdOf(slot)`). No program:
-  kiln.combat sums the bonuses of the items the game's equipment program runs for (in hand, shield, five armour pieces, two
-  rings, the arrows/spell the weapon in hand takes; not broken, not disabled by a two-handed weapon, no backpack, glider or
-  cosmetic) and sets them exactly, one step after the game's own bonuses; unload, revert, hot reload re-derive them.
-  `Attributes.ItemBonuses(itemId)` / `Attributes.BonusItems(entity)` read them; Kiln clients show "+15% Spell Echo" in any
-  item's tooltip, as the server has it.
+- **Item bonuses are data on the item, any item** (since 0.2.0-dev.32.37): a data pack names it by the attribute's key,
+  `{"registry": "items", "select": {"id": "game:weapon_t1_1h_sword_01"}, "field": "configs.mymod:spell-echo", "op": {"add": 0.1}}`
+  (`:base` / `:multiplier` for a slot; resolved at load, before the defining mod runs too; the id's hex `configs.0x<attr.Id>`
+  is the same key); in C# `stage.Items["game:weapon_t1_1h_sword_01"].Bonus(EquipBonus.Of(attr), 0.1)` (sets) or
+  `.AddBonus(...)` (adds: two mods stack); a gear block's `Bonus = { [EquipBonus.Of(attr)] = v }` (weapons, wands, armour;
+  JSON `"bonus": { "mymod:spell-echo": 0.15 }`). No program: kiln.combat sums the bonuses of the items in the game's 11
+  equipment impact slots (in hand, shield, five armour pieces, two rings, the arrows/spell the weapon in hand takes; not
+  broken, not disabled by a two-handed weapon, no backpack, glider or cosmetic) and sets them exactly, one step after the
+  game; death, respawn, joins, unload, revert and hot reload re-derive them. Fixed point inside; `ItemBonuses` reads 0.1 as
+  0.1. `Attributes.ItemBonuses(itemId)` / `Attributes.BonusItems(entity)` read them; Kiln clients show "+15% Spell Echo" in
+  any item's tooltip, as the server has it and names it. An attribute id that is also a game config id (rare) is refused in
+  `items.configs` and logged at define: rename it. Off (logged) on a build whose `Equipment` layout Kiln does not know.
 - **Reload / unload**: `Define` again keeps ids and values (new Default/Min/Max/formula apply to every value at once); when
   the mod unloads its attributes leave `Attributes.Mods` and the panel and lose their formula, values stay.
 - **Reads**: `attr.Get(entity)` any thread, never waits, also inside combat hooks. Joined client: players' values the server

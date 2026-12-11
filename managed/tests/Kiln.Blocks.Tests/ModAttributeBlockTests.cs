@@ -185,6 +185,35 @@ public sealed class ModAttributeBlockTests : IDisposable
         Assert.Equal((_rage.Id.Value, 3.0), (one.Attribute, one.Value));
     }
 
+    // review of lane modattr-equip: a weapon with an OnHit and a mod attribute bonus keeps its wielder program for the OnHit only (no
+    // grant of the attribute in it: the bonus is the item's data); armour with OnHitTaken the same
+    [Fact]
+    public void A_gear_block_with_an_on_hit_and_a_bonus_keeps_its_program_for_the_hit_only()
+    {
+        var mod = new ModBlocks(Mod, 82) { ManifestClients = "mod" };
+        var set = Committed(mod, "echo-hit-sword", new WeaponBlock
+        {
+            Name = "Echo Hit Sword", Class = WeaponClass.Sword,
+            Stats = new WeaponStats { Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.Of(_echo)] = 0.2 } },
+            OnHit = [new EffectBlock { Damage = Damage.Fire(5) }],
+        }, out var j);
+        Assert.NotNull(j["onHitProgram"]);                       // the OnHit's program
+        var listing = Listing(mod);
+        Assert.DoesNotContain("applyAttributeValue(", listing);   // nothing of the attribute in it
+        Assert.False(Holds(mod, _echo.Guid), listing);
+        Assert.Equal((_echo.Id.Value, 0.2), (Assert.Single(set).Attribute, Assert.Single(set).Value));
+        var armorMod = new ModBlocks(Mod, 83) { ManifestClients = "mod" };
+        var armorSet = Committed(armorMod, "echo-thorn-chest", new ArmorBlock
+        {
+            Name = "Echo Thorn Chest", Slot = ArmorSlot.Chest,
+            Stats = new ArmorStats { Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.Of(_rage, ModAttributeSlot.Base)] = 2 } },
+            OnHitTaken = [new EffectBlock { Damage = Damage.Fire(1) }],
+        }, out var aj);
+        Assert.NotNull(aj["onHitProgram"]);
+        Assert.False(Holds(armorMod, _rage.GuidOf(ModAttributeSlot.Base)), Listing(armorMod));
+        Assert.Equal(_rage.IdOf(ModAttributeSlot.Base).Value, Assert.Single(armorSet).Attribute);
+    }
+
     [Fact]
     public void A_mod_s_unload_takes_its_own_bonuses_back()
     {
@@ -216,7 +245,16 @@ public sealed class ModAttributeBlockTests : IDisposable
         item.Bonus(EquipBonus.Of(_echo), 0.1);
         item.AddBonus(EquipBonus.Of(_echo), 0.05);
         item.Bonus(EquipBonus.Of(_rage, ModAttributeSlot.Base), 2);
-        Assert.Equal(new[] { $"set 0x{_echo.Id.Value:x8} = 0.1", $"add 0x{_echo.Id.Value:x8} + 0.05", $"set 0x{_rage.IdOf(ModAttributeSlot.Base).Value:x8} = 2" }, cells.Edits);
+        item.AddBonus(EquipBonus.Of(_rage, ModAttributeSlot.Adder), 1);   // the Adder is the value's own key
+        item.Bonus(EquipBonus.Health, 30);                                 // a game config: its hex key, as before
+        // review of lane modattr-equip: a mod attribute's bonus is written by the attribute's key, as a data pack names it (the native
+        // side then knows it is a mod attribute's and refuses one whose id a game config shares); its id's place reads it back
+        Assert.Equal(new[]
+        {
+            $"set kiln:spell-echo (0x{_echo.Id.Value:x8}) = 0.1", $"add kiln:spell-echo (0x{_echo.Id.Value:x8}) + 0.05",
+            $"set kiln:rage:base (0x{_rage.IdOf(ModAttributeSlot.Base).Value:x8}) = 2", $"add kiln:rage (0x{_rage.Id.Value:x8}) + 1",
+            "set 0x9d74c0c0 = 30",
+        }, cells.Edits);
         Assert.Equal(_echo.Id.Value, EquipBonusRegistry.KeyOf(EquipBonus.Of(_echo)));
         Assert.Equal(0x9d74c0c0u, EquipBonusRegistry.KeyOf(EquipBonus.Health));
         Assert.Throws<ArgumentException>(() => item.Bonus(EquipBonus.Of(_rage), 1.5));   // a whole attribute: no fraction
@@ -235,6 +273,8 @@ public sealed class ModAttributeBlockTests : IDisposable
             Edits.Add($"set {key} = {Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)}");
         public void AddKey(int mapField, string key, double amount) =>
             Edits.Add($"add {key} + {amount.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+        public void SetModKey(int mapField, string key, string modKey, double value, bool add) =>
+            Edits.Add($"{(add ? "add" : "set")} {modKey} ({key}) {(add ? "+" : "=")} {value.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
     }
 #pragma warning restore KILNX031
 

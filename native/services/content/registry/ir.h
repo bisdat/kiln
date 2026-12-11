@@ -101,6 +101,22 @@ inline bool is_map_key(const std::string& field) {
 }
 // A key as an edit may write it ("0x765574F2", "0x765574f2"): exactly "0x" and 8 hex digits, made lower case. false: not one.
 bool map_key_text(const std::string& text, std::string* key);
+// ---- a mod attribute's key in items.configs (review of lane modattr-equip, 0.2.0-dev.32.37) ----
+// A mod attribute's bonus on an item is items.configs keyed by one of its ids (kiln_combat_modattr.h "Item bonuses"). A data
+// pack names the key by the attribute's key instead: "configs.<mod>:<name>" (its value: adds to the Adder; ":adder" is the
+// same key), "configs.<mod>:<name>:base", "configs.<mod>:<name>:multiplier", resolved here, at load, to the hex key. The ids
+// are Attributes.Define's: FNV-1a-32 of the 16 bytes (as the game stores a GUID) of the RFC 4122 version 5 GUID of
+// "kiln-attribute/<mod>:<name>#<slot>" in Kiln's namespace (Kiln.Combat's ModAttribute.MakeGuid), slot 0 value, 1 base,
+// 2 multiplier, 3 adder. mod: a-z, 0-9, '.', '_', '-' (at most 64); name the same, starting with a letter; any case (made
+// lower case, as C# makes it).
+// false: the text is no such key. *key: "<mod>:<name>" or with ":base" / ":multiplier" (lower case; ":adder" dropped);
+// *id: the id the key names.
+bool mod_attribute_key(const std::string& text, std::string* key, uint32_t* id);
+// The id of slot `slot` (0..3) of the mod attribute "<mod>:<name>" (lower case).
+uint32_t mod_attribute_id(const std::string& mod_and_name, int slot);
+// A data pack named `id` by its mod attribute key (the parse notes every such key; process-wide and never forgotten: an id's
+// key is fixed). *key (may be null): the key. false: no edit named it so (the hex form says nothing of what an id is).
+bool named_mod_attribute(uint32_t id, std::string* key);
 // The kinds of a raw map key's value (the config's own type on that entry): writable ones, then those only read.
 inline constexpr const char* kMapKinds[] = {"sint32", "uint32", "float", "time", "bool", "enum", "reference", "scaled", "other"};
 // The spec a key's value takes for its kind on one entry: sint32 and uint32 a number of their storage's range (a fraction is the

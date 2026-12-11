@@ -8,6 +8,9 @@
 //   me shield   the shield worn and the sword in hand (5 + 1); the greataxe (two-handed) in hand: the game leaves the shield out (10)
 //   me armor    the chest worn: Echo 10% and Focus Base 2 (with the sword: 2 + 5 = 7); taken off: 0
 //   me cycles   100 rounds of wearing and taking off the chest and swapping the hand: every value exactly as before
+//   me ammo     (review) modattr-equip-pack's data pack names the bonuses by key: the game's bow 1, flint arrows 20, staff 2, fire bolt
+//               spell 30 and Echo 30%. The arrows and the spell in their slots count only while the weapon in hand takes them (the bow:
+//               21; the staff: 32; the sword or an empty hand: none of them), though the game runs no impact entity for them
 //   me unload   the chest worn and the sword in hand (Focus 7, Echo 10%); modattr-equip-more unloads (Focus 5), then modattr-equip-edits
 //               (its registry edits and its gear block's bonus gone: Focus 0, Echo 0, the items' tables empty)
 // Every part ends with "modattr-equip: <part> done: N PASS, M FAIL".
@@ -20,6 +23,7 @@ public sealed class ModAttrEquipTestMod : Mod
 {
     private const string Edits = "modattr-equip-edits", More = "modattr-equip-more";
     private const string Sword = "Weapon_T1_1H_Sword_01", Axe = "Weapon_T1_2H_GreatAxe_01", Shield = "Shield_T1_DPS", Chest = "Armor_T2_Warrior_Tank_Chest";
+    private const string Bow = "Weapon_T1_2H_Bow_01", Arrows = "Ammo_T1_Arrow_Flint_lvl5", Staff = "Weapon_T1_2H_Staff_01", Spell = "Ammo_T1_Spell_Fire_Bolt_lvl5";
 
     private int _pass, _fail;
     private bool _running;
@@ -30,7 +34,7 @@ public sealed class ModAttrEquipTestMod : Mod
     public override void OnLoad()
     {
         if (!Enabled) { Info("inert (data/modattr-equip-test/enable)"); return; }
-        _cmd = Commands.Register("me", Run, CommandPermission.Admin, usage: "data|hand|shield|armor|cycles|unload", description: "modattr-equip (lab)");
+        _cmd = Commands.Register("me", Run, CommandPermission.Admin, usage: "data|hand|shield|armor|cycles|ammo|unload", description: "modattr-equip (lab)");
         Info("loaded");
     }
 
@@ -66,6 +70,7 @@ public sealed class ModAttrEquipTestMod : Mod
                 case "shield": await ShieldPart(bot); break;
                 case "armor": await Armor(bot); break;
                 case "cycles": await Cycles(bot); break;
+                case "ammo": await Ammo(bot); break;
                 case "unload": await Unload(bot); break;
                 default: Info($"unknown part {part}"); break;
             }
@@ -98,9 +103,14 @@ public sealed class ModAttrEquipTestMod : Mod
         Check(BonusOf(Sword, focus.Id) == 5, $"the game's sword: Focus {Show(BonusOf(Sword, focus.Id))} (two mods' adds, 3 + 2: 5)");
         Check(BonusOf(Axe, focus.Id) == 10, $"the game's greataxe: Focus {Show(BonusOf(Axe, focus.Id))} (10)");
         Check(BonusOf(Shield, focus.Id) == 1, $"the game's shield: Focus {Show(BonusOf(Shield, focus.Id))} (1)");
-        // a configs key's number is a float32 on the item, as the game's own configs are: 0.1 is 0.10000000149
-        Check(Math.Abs(BonusOf(Chest, echo.Id) - 0.1) < 1e-6 && BonusOf(Chest, focus.IdOf(ModAttributeSlot.Base)) == 2,
+        // review: kiln.combat's fixed point (2^-28) reads back as the decimal written: 0.1 is 0.1, not 0.10000000149
+        Check(BonusOf(Chest, echo.Id) == 0.1 && BonusOf(Chest, focus.IdOf(ModAttributeSlot.Base)) == 2,
               $"the game's chest: Echo {Show(BonusOf(Chest, echo.Id))}, Focus Base {Show(BonusOf(Chest, focus.IdOf(ModAttributeSlot.Base)))}");
+        // review: modattr-equip-pack names them by key in a data pack, composed before this mod defined the attributes
+        Check(BonusOf(Bow, focus.Id) == 1 && BonusOf(Arrows, focus.Id) == 20 && BonusOf(Staff, focus.Id) == 2 && BonusOf(Spell, focus.Id) == 30 &&
+                  BonusOf(Spell, echo.Id) == 0.3,
+              $"the data pack's named keys: bow {Show(BonusOf(Bow, focus.Id))}, arrows {Show(BonusOf(Arrows, focus.Id))}, staff " +
+              $"{Show(BonusOf(Staff, focus.Id))}, spell {Show(BonusOf(Spell, focus.Id))} Focus and {Show(BonusOf(Spell, echo.Id))} Echo");
         Check(BonusOf(Blade, focus.Id) == 4, $"the focus blade (a gear block): Focus {Show(BonusOf(Blade, focus.Id))} (4)");
         foreach (var b in Attributes.ItemBonuses(Id(Chest))) Info($"chest bonus: {b} ({b.DisplayName}, slot {b.Slot})");
     }
@@ -235,6 +245,38 @@ public sealed class ModAttrEquipTestMod : Mod
         await Steps(10);
         Check(rounds == 100 && worn == 7, $"100 rounds of the chest on and off and the sword in and out: {rounds} done, Focus {worn} every time it was all on");
         Check((float)Echo.Get(bot) == e0 && (float)Focus.Get(bot) == f0, $"after 100 rounds: Echo {Echo.Get(bot)} (was {e0}), Focus {Focus.Get(bot)} (was {f0}), bit for bit");
+    }
+
+    // review of lane modattr-equip: the Arrow and Spell slots, whose items run no impact entity in the game
+    private async Task Ammo(EntityId bot)
+    {
+        var sword = await Ensure(bot, Sword);
+        var bow = await Ensure(bot, Bow);
+        var staff = await Ensure(bot, Staff);
+        if (!Check(sword != null && bow != null && staff != null && sword.Slot.Index < 8 && bow.Slot.Index < 8 && staff.Slot.Index < 8,
+                   $"the sword ({sword?.Slot}), the bow ({bow?.Slot}) and the staff ({staff?.Slot}) on the hotbar")) return;
+        var empty = EmptyBeside(bot, sword!);
+        if (!Check(empty >= 0, $"an empty hotbar place ({empty})")) return;
+        await Hold(bot, empty);
+        if (!Check(await Wear(bot, Arrows, EquipmentSlot.Arrow), "the arrows in the arrow slot")) return;
+        if (!Check(await Wear(bot, Spell, EquipmentSlot.Spell), "the spell in the spell slot")) return;
+        var e = await Hold(bot, empty);
+        Check(e == 0 && Attributes.BonusItems(bot).ElementAtOrDefault(9).Value == 0 && Attributes.BonusItems(bot).ElementAtOrDefault(10).Value == 0,
+              $"empty hand: neither the arrows nor the spell count, Focus {Show(e)}; active [{Active(bot)}]");
+        var b = await Hold(bot, bow!.Slot.Index);
+        Check(b == 21 && Attributes.BonusItems(bot).ElementAtOrDefault(9) == Id(Arrows) && Attributes.BonusItems(bot).ElementAtOrDefault(10).Value == 0,
+              $"the bow in hand: bow 1 + its arrows 20 = Focus {Show(b)}; active [{Active(bot)}]");
+        var st = await Hold(bot, staff!.Slot.Index);
+        Check(st == 32 && Attributes.BonusItems(bot).ElementAtOrDefault(10) == Id(Spell) && Attributes.BonusItems(bot).ElementAtOrDefault(9).Value == 0 &&
+                  Math.Abs(Echo.Get(bot) - 0.3) < 1e-6,
+              $"the staff in hand: staff 2 + its spell 30 = Focus {Show(st)}, Echo {Show(Echo.Get(bot))}; active [{Active(bot)}]");
+        var sw = await Hold(bot, sword.Slot.Index);
+        Check(sw == 5 && Echo.Get(bot) == 0, $"the sword in hand: no ammunition counts, Focus {Show(sw)} (the sword's 5), Echo {Show(Echo.Get(bot))}");
+        await Hold(bot, empty);
+        await TakeOff(bot, EquipmentSlot.Arrow);
+        await TakeOff(bot, EquipmentSlot.Spell);
+        Check(await Hold(bot, bow.Slot.Index) == 1, $"the bow without arrows: Focus {Show(Focus.Get(bot))} (1)");
+        Check(await Hold(bot, empty) == 0, $"empty: Focus {Show(Focus.Get(bot))}");
     }
 
     private async Task Unload(EntityId bot)

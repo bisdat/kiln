@@ -421,15 +421,21 @@ internal static unsafe class ModAttributeRegistry
 
     static ModAttributeRegistry()
     {
+        // this side's definitions; on a joined client also the names its server sent with the item bonus table (ModAttributeItems:
+        // a server-side mod's attribute, which this client never defines, named as the server names it)
         ModAttributeNames.Resolver = static (id, _) =>
             Ids.TryGetValue(id, out var x)
                 ? (x.Slot == ModAttributeSlot.Value ? x.Attribute.DisplayName : $"{x.Attribute.DisplayName} ({x.Slot})", DisplayNameSource.Mod)
-                : null;
+                : ModAttributeItems.RemoteNames.TryGetValue(id, out var r)
+                    ? (r.Slot == ModAttributeSlot.Value ? r.DisplayName : $"{r.DisplayName} ({r.Slot})", DisplayNameSource.Mod)
+                    : null;
         ModAttributeNames.Identity = static id =>
             Ids.TryGetValue(id, out var x)
                 ? (x.Slot == ModAttributeSlot.Value ? x.Attribute.Key : x.Attribute.Key + ":" + x.Slot.ToString().ToLowerInvariant(),
                     x.Attribute.GuidOf(x.Slot), x.Attribute.Format)
-                : null;
+                : ModAttributeItems.RemoteNames.TryGetValue(id, out var r)
+                    ? (r.Slot == ModAttributeSlot.Value ? r.Key : r.Key + ":" + r.Slot.ToString().ToLowerInvariant(), r.Guid, r.Format)
+                    : null;
     }
 
     public static IReadOnlyList<ModAttribute> All => _all;

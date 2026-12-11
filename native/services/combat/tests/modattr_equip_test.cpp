@@ -2,17 +2,28 @@
 // kiln.combat.modattr's item bonuses (modattr_equip.h, modattr_core.h equip_set) on the host: the equipment layer is exact
 // over 10,000 equip/unequip cycles with the game's own grants coming and going, two mods' bonuses stack, an owner's unload
 // takes only its own, the registry's edit and an equip in the same step, a player who leaves and a new player under the same
-// entity id, a late revert after that, a two-handed swap and weapon swap spam, a definition after the bonus, no work and no
-// allocation while nothing moves, capacity; and (MODATTR_TSAN) the applier on the tick thread while the natives grant and
-// revert on job threads and readers read. Run by modattr_test.sh (ASan+UBSan, then TSan).
+// entity id, a late revert after that, death and respawn, a player who joins with gear on, a two-handed swap and weapon swap
+// spam, a definition after the bonus, no work and no allocation while nothing moves, capacity; which slots count (arrows and
+// spells sit in theirs without an impact entity); the reflection of Equipment.equipmentImpacts over every build sigdb has
+// captured (the current client and server among them) and its fail-safes; and (MODATTR_TSAN) the applier on the tick thread
+// while the natives grant and revert on job threads and readers read. Run by modattr_test.sh (ASan+UBSan, then TSan), with the
+// repository's sigdb directory as its argument.
 #include "../modattr_equip.h"
 
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <map>
 #include <new>
+#include <set>
+#include <string>
 #include <thread>
 #include <vector>
+
+#include "nlohmann/json.hpp"
 
 using namespace kc::modattr;
 using namespace kc::modattr::equip;
@@ -158,26 +169,155 @@ struct Site {
 };
 
 static void test_read_active() {
-    std::vector<uint8_t> eq(8 + 11 * 72, 0);
+    std::vector<uint8_t> eq(1380, 0);
     const Layout l{};
     auto put = [&](uint32_t slot, uint32_t item, uint32_t entity) {
         std::memcpy(eq.data() + 8 + slot * 72 + 8, &item, 4);
         std::memcpy(eq.data() + 8 + slot * 72 + 20, &entity, 4);
     };
-    put(0, kSword, 900);   // in hand, its impact running
+    put(0, kBow, 900);     // in hand, its impact running
     put(3, kChest, 901);   // worn
-    put(1, kShield, 0);    // the item is in the slot but its impact is not (yet, or no more): not active
+    put(9, kArrow, 0);     // the arrows the bow takes: in their slot, and no impact entity (an arrow has none): active
+    put(10, 0, 0);         // no spell (the bow takes none)
     uint32_t out[kSlots];
     read_active(eq.data(), eq.size(), l, out);
-    CHECK(out[0] == kSword && out[3] == kChest && out[1] == 0 && out[2] == 0 && out[10] == 0);
+    CHECK(out[0] == kBow && out[3] == kChest && out[9] == kArrow && out[1] == 0 && out[2] == 0 && out[10] == 0);
+    put(9, 0, 0);          // the game cleared the slot (a sword in hand: the bow's arrows leave): nothing
+    read_active(eq.data(), eq.size(), l, out);
+    CHECK(out[9] == 0 && out[0] == kBow);
     read_active(nullptr, 0, l, out);  // no component: nothing
     CHECK(out[0] == 0 && out[3] == 0);
-    read_active(eq.data(), 8 + 2 * 72, l, out);  // a short component: the slots it has
-    CHECK(out[0] == kSword && out[3] == 0);
+    read_active(eq.data(), 8 + 2 * 72, l, out);  // a component shorter than the layout: not the Equipment Kiln knows, nothing
+    CHECK(out[0] == 0 && out[3] == 0);
     Layout bad = l;
-    bad.entity = bad.item;
+    bad.count = 12;  // another slot count: never read
     read_active(eq.data(), eq.size(), bad, out);
-    CHECK(out[0] == 0);
+    CHECK(out[0] == 0 && !bad.ok());
+}
+
+// ---- the reflection: every captured build's Equipment (sigdb/types/<side>/<exe>.json), and the fail-safes ----
+struct JsonTypes final : TypeView {
+    nlohmann::json doc;
+    std::map<std::string, const nlohmann::json*> by;
+    explicit JsonTypes(nlohmann::json d) : doc(std::move(d)) {
+        for (const auto& t : doc["types"]) by[t.value("qualifiedName", "")] = &t;
+    }
+    const void* named(const char* q) const override {
+        const auto it = by.find(q);
+        return it == by.end() ? nullptr : it->second;
+    }
+    bool info(const void* t, uint32_t* kind, uint64_t* size, const void** inner) const override {
+        if (!t) return false;
+        const auto& j = *static_cast<const nlohmann::json*>(t);
+        *kind = j.value("kind", 0u), *size = j.value("size", uint64_t{0});
+        *inner = j.contains("inner") && j["inner"].is_string() ? named(j["inner"].get<std::string>().c_str()) : nullptr;
+        return true;
+    }
+    bool own_field(const void* t, std::string_view name, uint64_t* offset, const void** type) const override {
+        const auto& j = *static_cast<const nlohmann::json*>(t);
+        if (!j.contains("fields")) return false;
+        for (const auto& f : j["fields"])
+            if (f.value("name", "") == name) {
+                *offset = f.value("offset", uint64_t{0});
+                *type = named(f.value("type", "").c_str());
+                return true;
+            }
+        return false;
+    }
+};
+
+static void test_reflect_captures(const std::filesystem::path& sigdb) {
+    namespace fs = std::filesystem;
+    if (!fs::is_directory(sigdb / "types")) {
+        std::fprintf(stderr, "FAIL: no sigdb at %s (modattr_test.sh passes the repository's)\n", sigdb.string().c_str());
+        ++g_fail;
+        return;
+    }
+    // the newest build of each side (sigdb/builds: the highest steam_build) must be among the captures
+    std::map<std::string, std::pair<int64_t, std::string>> newest;
+    for (const auto& f : fs::directory_iterator(sigdb / "builds"))
+        for (const char* side : {"client", "server"})
+            if (f.is_directory() && f.path().filename() == side)
+                for (const auto& b : fs::directory_iterator(f.path())) {
+                    std::ifstream in(b.path());
+                    const auto j = nlohmann::json::parse(in, nullptr, false);
+                    if (!j.is_object() || !j.contains("steam_build") || !j["steam_build"].is_number_integer()) continue;
+                    const int64_t sb = j["steam_build"].get<int64_t>();
+                    if (sb > newest[side].first) newest[side] = {sb, b.path().stem().string()};
+                }
+    int captures = 0;
+    std::set<std::string> verified;
+    for (const char* side : {"client", "server"})
+        for (const auto& f : fs::directory_iterator(sigdb / "types" / side)) {
+            std::ifstream in(f.path());
+            nlohmann::json doc = nlohmann::json::parse(in);
+            if (!doc.contains("schema")) {  // a capture of the first format: a few types only (c5c9fe50, nine), no statement on the rest
+                std::printf("  %s/%.8s: a partial capture (no schema), not judged\n", side, f.path().stem().string().c_str());
+                continue;
+            }
+            JsonTypes v(std::move(doc));
+            Layout l;
+            std::string why;
+            const bool ok = reflect(v, &l, &why);
+            const Layout want{};
+            CHECK(ok && l.impacts == want.impacts && l.stride == want.stride && l.count == kSlots && l.item == want.item &&
+                  l.component == want.component);
+            if (!ok) std::fprintf(stderr, "  %s/%s: %s\n", side, f.path().stem().string().c_str(), why.c_str());
+            ++captures;
+            verified.insert(std::string(side) + "/" + f.path().stem().string());
+        }
+    for (const char* side : {"client", "server"}) {
+        const bool has = verified.count(std::string(side) + "/" + newest[side].second) > 0;
+        CHECK(has);
+        std::printf("  the newest %s build (steam %lld, %.8s): Equipment.equipmentImpacts %s\n", side, static_cast<long long>(newest[side].first),
+                    newest[side].second.c_str(), has ? "reflected as Kiln reads it" : "NOT CAPTURED in sigdb/types");
+    }
+    CHECK(captures >= 2);
+    // the fail-safes, on the current server build's types with one thing changed each: item bonuses off, never a guess
+    const fs::path cur = sigdb / "types" / "server" / (newest["server"].second + ".json");
+    std::ifstream in(cur);
+    const nlohmann::json base = nlohmann::json::parse(in, nullptr, false);
+    if (!base.is_object()) return;
+    auto mutate = [&](const std::function<void(nlohmann::json&)>& f) {
+        nlohmann::json d = base;
+        for (auto& t : d["types"]) f(t);
+        JsonTypes v(std::move(d));
+        Layout l;
+        std::string why;
+        const bool ok = reflect(v, &l, &why);
+        return ok ? std::string() : why;
+    };
+    // a twelfth slot
+    std::string why = mutate([](nlohmann::json& t) {
+        if (t["qualifiedName"] == "keen::StaticArray<keen::ecs::ItemImpact,11>") t["size"] = 12 * 72;
+    });
+    CHECK(why.find("12 slots") != std::string::npos);
+    // an item id of 8 bytes
+    why = mutate([](nlohmann::json& t) {
+        if (t["qualifiedName"] != "keen::ItemId") return;
+        t["size"] = 8;
+        t["kind"] = 18;
+        t.erase("inner");
+    });
+    CHECK(why.find("not 4 bytes") != std::string::npos);
+    // entityId renamed: not the ItemImpact Kiln knows
+    why = mutate([](nlohmann::json& t) {
+        if (t["qualifiedName"] == "keen::ecs::ItemImpact")
+            for (auto& f : t["fields"])
+                if (f["name"] == "entityId") f["name"] = "impactEntity";
+    });
+    CHECK(why.find("entityId") != std::string::npos);
+    // no Equipment at all
+    why = mutate([](nlohmann::json& t) {
+        if (t["qualifiedName"] == "keen::ecs::Equipment") t["qualifiedName"] = "keen::ecs::Equipment2";
+    });
+    CHECK(why.find("no keen::ecs::Equipment") != std::string::npos);
+    // the array no longer fits in the component
+    why = mutate([](nlohmann::json& t) {
+        if (t["qualifiedName"] == "keen::ecs::Equipment") t["size"] = 100;
+    });
+    CHECK(!why.empty());
+    std::printf("  %d captured builds reflect Equipment.equipmentImpacts as Kiln reads it\n", captures);
 }
 
 static void test_items_table() {
@@ -191,6 +331,7 @@ static void test_items_table() {
     double echo = 0, base = 0;
     for (const Bonus* x = b; x != e; ++x) (x->attribute == kEcho ? echo : base) = x->value;
     CHECK(near(echo, 0.15) && near(base, 2.0));  // two mods' bonuses of one attribute on one item stack
+    CHECK(echo == of_q(q_of(0.1 + 0.05)));        // summed as written, then one step: 0.15's (review), not two steps' sum
     // an owner moved, the sum did not: no new generation
     it.put(kModA, kSword, kEcho, 0.05);
     it.put(kModB, kSword, kEcho, 0.1);
@@ -326,6 +467,68 @@ static void test_leave_and_id_reuse() {
     CHECK(near(w.get(p, kEcho), 0.2));
 }
 
+// Death and respawn (review of lane modattr-equip; the lab cannot kill its bot): the game clears the player's impact slots while
+// it is dead (or keeps them: either way Kiln follows the slots), the entity keeps its id, or the sweep finds it gone and clears its
+// row; at respawn the slots fill again. Every value is exactly the gear's again, the game's own grants from before death taken
+// back exactly when they end.
+static void test_death_and_respawn() {
+    World w;
+    const uint32_t p = 6;
+    w.items.put(kModA, kSword, kEcho, 0.4);
+    w.items.put(kModA, kChest, kWardBase, 3);
+    const Gear gear = Gear{}.hand(kSword).chest(kChest);
+    Counters k;
+    Site food(1, 0, p, kAdd, 1.0f);  // a food buff on Echo from before the death
+    handle(kApply, food.p.call(), *w.t, *w.st, k);
+    w.pump(p, gear);
+    CHECK(near(w.get(p, kEcho), 1.4) && near(w.get(p, kWard), 13.0));
+    // dead: the game empties the slots for some steps (the gear stays in the inventory)
+    for (int i = 0; i < 30; ++i) w.pump(p, Gear{});
+    CHECK(near(w.get(p, kEcho), 1.0) && near(w.get(p, kWard), 10.0));
+    // the buff ends while dead (its revert): exactly the buff's amount goes
+    handle(kRevert, food.p.call(), *w.t, *w.st, k);
+    CHECK(w.get(p, kEcho) == 0.0f);
+    // respawn: the slots fill again
+    w.pump(p, gear);
+    CHECK(near(w.get(p, kEcho), 0.4) && near(w.get(p, kWard), 13.0));
+    // a death the slots never show (the game keeps them), and the sweep clearing the row meanwhile (the entity was gone at a sweep):
+    // the row's generation moved, so the same gear is set again at the next look
+    w.st->clear(p);
+    CHECK(w.get(p, kEcho) == 0.0f);
+    CHECK(w.pump(p, gear) && near(w.get(p, kEcho), 0.4) && near(w.get(p, kWard), 13.0));
+    // 200 deaths: bit-exact
+    const float e0 = w.get(p, kEcho), w0 = w.get(p, kWard);
+    for (int d = 0; d < 200; ++d) {
+        handle(kApply, food.p.call(), *w.t, *w.st, k);
+        w.pump(p, Gear{});
+        if (d % 2) w.st->clear(p);  // half of them with the row cleared too
+        handle(kRevert, food.p.call(), *w.t, *w.st, k);
+        w.pump(p, gear);
+    }
+    CHECK(same(w.get(p, kEcho), e0) && same(w.get(p, kWard), w0));
+}
+
+// A player who joins with gear on: the first look already finds the slots filled (the game fills them in its first steps), maybe
+// after the natives gave the player a grant of their own (food eaten before Kiln's first Pre): the layer goes on top of it, and the
+// grant's revert takes back only the grant.
+static void test_join_with_gear() {
+    World w;
+    const uint32_t p = 7;
+    w.items.put(kModA, kChest, kEcho, 0.25);
+    w.items.put(kModA, kRing, kEchoMult, 0.5);
+    Counters k;
+    Site food(1, 1, p, kAdd, 2.0f);  // Echo's Base +2 before the first look
+    handle(kApply, food.p.call(), *w.t, *w.st, k);
+    CHECK(w.pump(p, Gear{}.chest(kChest).rings(kRing, 0)));  // the very first look: gear on
+    CHECK(near(w.get(p, kEcho), 2 * 1.5 + 0.25));
+    const Holder* h = w.ap->find(p);
+    CHECK(h && h->set && h->items[3] == kChest && h->items[7] == kRing);
+    handle(kRevert, food.p.call(), *w.t, *w.st, k);
+    CHECK(near(w.get(p, kEcho), 0.25));
+    // a second player joins under another id with the same gear: computed on its own
+    CHECK(w.pump(8, Gear{}.chest(kChest)) && near(w.get(8, kEcho), 0.25) && near(w.get(p, kEcho), 0.25));
+}
+
 // What the game decides is what counts: a two-handed weapon takes the shield out of its slot (the game leaves the slot
 // empty), arrows count with the bow in hand only (the game fills the Arrow slot then), a swap is two steps (out, then in).
 static void test_game_rules_are_the_slots() {
@@ -419,13 +622,16 @@ static void test_threads() {
 }
 #endif
 
-int main() {
+int main(int argc, char** argv) {
     CHECK(kEcho && kEchoBase != kEcho && kWard != kEcho && kLater != kWard);  // distinct ids
     test_read_active();
+    test_reflect_captures(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path(__FILE__).parent_path() / "../../../../sigdb");
     test_items_table();
     test_equip_and_exact();
     test_owners_and_unload();
     test_leave_and_id_reuse();
+    test_death_and_respawn();
+    test_join_with_gear();
     test_game_rules_are_the_slots();
     test_no_work_and_definitions();
 #ifdef MODATTR_TSAN

@@ -307,7 +307,8 @@ if (Capabilities.Is("combat.damage_calc"))
   lower-case letters, digits, `-`, `_` and `.`, starting with a letter, at most 64 characters.
 - Each mod attribute has four attribute ids, like the game's: FNV-1a-32 of a GUID made from the key and the slot (RFC 4122
   version 5 in Kiln's namespace), the same on every machine and every start. A definition that would reuse another mod
-  attribute's id (a 1 in 2^32 chance) is refused: pick another name.
+  attribute's id or a game attribute's (a 1 in 2^32 chance) is refused: pick another name. One that shares an id with a game
+  config is reported, and only that key of the items registry refuses it ([Ids and the game's configs](#item-bonuses-any-item-the-games-own-too)).
 - `AttributeId.DisplayName` of a mod attribute's id is its `DisplayName` ("Spell Echo (Base)" for a slot), so a `Stat`, a
   tooltip line or a log line names it.
 - At most 256 mod attributes (every mod together), and at most 4096 entities holding values of their own at once (players,
@@ -428,7 +429,8 @@ Events.On<ModAttributeChangedEvent>(e =>
   while at least one shown mod attribute is defined. `Shown = false` leaves one out.
 - **Item tooltips**: any item with a mod attribute bonus, the game's and mods', shows a line per bonus after its stats
   ("+15% Spell Echo", "+3 Rage", "+20% Rage (base)" for a Multiplier slot) on a Kiln client, from the bonuses the world that
-  runs has: a host its own, a joined client its server's ([Item bonuses](#item-bonuses-any-item-the-games-own-too)).
+  runs has: a host its own, a joined client its server's, named as the server names them (an attribute of a server-side mod
+  the client lacks too) ([Item bonuses](#item-bonuses-any-item-the-games-own-too)).
 - **Perk tooltips**: a perk that modifies one attribute shows its value in front of its name; one that modifies several says
   them in its description, by the attribute's display name.
 
@@ -437,26 +439,37 @@ A mod attribute's bonus on an item is data, as the game's own gear bonuses are (
 program adds them to whoever has the item active): the item carries (attribute, value) pairs, and whoever has it active gets
 their sum. There is no program per item and no lifecycle to manage: give the data, Kiln applies it.
 
-```csharp
-// a gear block of your own (weapons, wands, armour); JSON "bonus": { "mymod:spell-echo": 0.15 }
-var ring = Blocks.Define("echo-ring", new ArmorBlock { Name = "Echo Ring", Slot = ArmorSlot.Ring,
-    Stats = new ArmorStats { Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.Of(echo)] = 0.15 } } });
+A data pack (`content/*.json`, the items registry) names the bonus as the item's `configs` key by the attribute's key:
 
-// the game's own items, through the items registry (Kiln.Registry; GameStart, WorldLoad, Registries.Change...)
+```json
+{ "registry": { "alter": [
+  { "registry": "items", "select": { "id": "game:weapon_t1_1h_sword_01" }, "field": "configs.mymod:spell-echo", "op": 0.1 },
+  { "registry": "items", "select": { "id": "game:armor_t2_*" }, "field": "configs.mymod:spell-echo:base", "op": { "add": 1 } }
+] } }
+```
+
+- `configs.<mod>:<name>` is the attribute's value (its Adder; `:adder` is the same key), `:base` and `:multiplier` its other
+  slots. The key is resolved when the pack loads, from the key alone, so it works before the mod that defines the attribute
+  has run (a dedicated server composes its first pass before mods' `OnLoad`). Any case; the mod part is the defining mod's id.
+- The id's hex works too and is the same key (`"configs.0x1a2b3c4d"`: `attr.Id`, `attr.IdOf(slot)`, or
+  `EquipBonusRegistry.KeyOf(EquipBonus.Of(attr))`; kiln.log names the four ids when the attribute is first defined). A key
+  written both ways on one item is one value: the edits compose together.
+
+In C#, on any item of the items registry (Kiln.Registry; GameStart, WorldLoad, `Registries.Change`...), or as a gear block's
+`Bonus`:
+
+```csharp
+// the game's own items
 registry.Alter(stage =>
 {
     stage.Items["game:weapon_t1_1h_sword_01"].Bonus(EquipBonus.Of(echo), 0.1);        // sets it
     foreach (var chest in stage.Items.Select("game:armor_t2_*_chest"))
         chest.AddBonus(EquipBonus.Of(echo, ModAttributeSlot.Base), 1);                  // adds: another mod's add stacks
 });
-```
 
-A data pack names the bonus as the item's `configs` key of the attribute's id (`attr.Id`, or `attr.IdOf(slot)` for a slot;
-`EquipBonusRegistry.KeyOf(EquipBonus.Of(attr))` gives it, and kiln.log names the ids when the attribute is first defined):
-
-```json
-{ "registry": "items", "select": { "id": "game:weapon_t1_1h_sword_01" }, "field": "configs.0x1a2b3c4d", "op": 0.1 },
-{ "registry": "items", "select": { "id": "game:armor_t2_*" }, "field": "configs.0x1a2b3c4d", "op": { "add": 0.05 } }
+// a gear block of your own (weapons, wands, armour); JSON "bonus": { "mymod:spell-echo": 0.15 }
+var ring = Blocks.Define("echo-ring", new ArmorBlock { Name = "Echo Ring", Slot = ArmorSlot.Ring,
+    Stats = new ArmorStats { Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.Of(echo)] = 0.15 } } });
 ```
 
 - **Composes like any registry number**, over 0: an absolute value replaces what is below it, relative edits (`add`, `mul`,
@@ -464,12 +477,14 @@ A data pack names the bonus as the item's `configs` key of the attribute's id (`
   Any item takes it, the game's and mods' (an added item, a block's), and a pattern reaches every item it selects. No game
   config and no tooltip row is added to the item's data: the key is Kiln's own value (no game program reads it), held by
   kiln.combat. A mod's unload, a `Revert()`, a hot reload or a world's end takes its edits back as for any field.
+  `item.Bonus(EquipBonus.Of(attr), v)` writes the same edit by the attribute's key.
 - **A gear block's** `Bonus = { [EquipBonus.Of(attr)] = v }` is the same data, under the block's mod: the item table sums it
-  with the registry's, and the mod's unload takes only its own.
-- **When it counts.** Exactly while the game's own config bonuses of that item count, read from the game: kiln.combat reads
-  each player's `Equipment.equipmentImpacts` (the 11 slots the game's equipment program runs for) once per step, between
-  steps, and gives the player the sum of the bonuses of the items there. The game fills them (server 27235125,
-  `equipment_impacts`, evidence `/dev32/out/modattr-equip/RE.md`):
+  with the registry's, and the mod's unload takes only its own. A block with an `OnHit` (or armour's `OnHitTaken`) keeps its
+  program for that alone.
+- **When it counts.** While the game keeps the item in one of its 11 equipment impact slots: kiln.combat reads each player's
+  `Equipment.equipmentImpacts` (each slot's `itemInstance.itemId`) once per step, between steps, and gives the player the sum
+  of the bonuses of the items there. The game fills and empties those slots by its own rules (server 27235125,
+  `equipment_impacts`, evidence `/dev32/out/modattr-equip/RE.md` and its review):
 
   | Slot | What is there |
   |---|---|
@@ -481,22 +496,40 @@ A data pack names the bonus as the item's `configs` key of the attribute's id (`
   Never: cosmetic (vanity) slots, the backpack, the glider and the grappling hook in their slots, fishing bait, materials,
   anything in the backpack, storage or an unselected action bar slot. The game also leaves an item out while it is
   **broken**, while the player lacks a permission or the DLC it needs, and while its water usability refuses where the
-  player is (swimming, diving, in a build zone). Kiln reads the result, so all of these hold for mod bonuses too.
+  player is (swimming, diving, in a build zone). Kiln reads the result, so all of these hold for mod bonuses too. Arrows and
+  spells count although the game runs no gear program for them (they have no impact entity; their own configs are read when
+  they fire): a mod bonus on them is Kiln's, held while they are in their slot.
 - **Exact.** The sum is made in the store's fixed point and set whole as the player's equipment layer (a slot's value is its
-  own plus that layer), never as a chain of adds and takes: a thousand swaps leave exactly what the last one says, and a grant
-  of the game's (a buff's Mul of the slot, a revert) sees the whole slot as it would with the game's gear.
-- **Cheap.** No item with a bonus and nobody holding one: nothing is read. Otherwise each step reads 11 pairs of numbers per
-  player and compares them; only a player whose items (or the table, or the definitions) moved is summed again, with no
-  allocation.
-- **Derived, never saved.** A join, a world load, a respawn, a player who leaves and another who takes the entity id, a
-  `clear`: the layer is computed again from what the game has active, so nothing is applied twice.
+  own plus that layer), never as a chain of adds and takes: ten thousand swaps leave exactly what the last one says, and a
+  grant of the game's (a buff's Mul of the slot, a revert) sees the whole slot as it would with the game's gear.
+- **Numbers.** A data pack's number and C#'s `double` reach kiln.combat as written; it keeps bonuses in fixed point (steps of
+  2^-28, about 3.7e-9) so equipping never drifts. `Attributes.ItemBonuses` reads each bonus as the shortest decimal of its
+  step, so 0.1 reads 0.1 (not 0.10000000149), and tooltips round to two decimals. The attribute's effective value is a
+  32-bit float, as the game's own attributes are: a value of 0.1 is 0.100000001 there.
+- **Cheap.** No item with a bonus and nobody holding one: nothing is read. Otherwise each step reads 11 item ids per player
+  and compares them; only a player whose items (or the table, or the definitions) moved is summed again, with no allocation.
+- **Derived, never saved.** A join with gear on, a world load, a death and respawn (the game empties and fills the slots, or
+  the entity is found gone and its values cleared), a player who leaves and another who takes the entity id, a `clear`: the
+  layer is computed again from what the game has active, so nothing is applied twice and nothing is lost.
+- **On a new game build** kiln.combat reflects `Equipment.equipmentImpacts` by name (its offset, its 11 elements, each
+  element's `itemInstance.itemId`, and `entityId` as the sign it is the `ItemImpact` Kiln knows). Anything else (another
+  slot count, a member gone, an item id that is not 4 bytes) turns item bonuses off, with the reason in kiln.log, the
+  `combat.mod_attributes` row and `equip_status`, rather than reading a layout Kiln does not know. The layout is the same on
+  every build sigdb has captured, the current client (27234833) and server (27235125) among them; the host tests check each
+  capture.
 - **Server-authoritative**: a dedicated server or a host applies it; joined clients get the values through `kiln:attributes`
   as for every grant. `Attributes.ItemBonuses(item)` is the table where the world runs (a joined client: its server's,
-  sent on `kiln:attributes` and kept for its tooltips, never its own registry's); `Attributes.BonusItems(entity)` the 11
-  items Kiln last applied for an entity (server, host).
+  sent on `kiln:attributes` with the names of the attributes in it and kept for its tooltips, never its own registry's, so
+  a server-side mod's attribute reads by the server's name); `Attributes.BonusItems(entity)` the 11 items Kiln last applied
+  for an entity (server, host). A vanilla client gets nothing and needs nothing: the bonus counts on the server.
 - A whole (`Points`) attribute takes whole numbers. An id no loaded mod defines grants nothing until one does (its value is
-  kept: a mod that defines the attribute later gets it at once). The registry keeps the number as a float32, as the game's own
-  configs (0.1 is 0.10000000149); a gear block's keeps it as written.
+  kept: a mod that defines the attribute later gets it at once).
+- **Ids and the game's configs.** A mod attribute's ids and the game's config ids are both FNV-1a-32 hashes of GUIDs, so
+  `items.configs` holds both. The chance that one of an attribute's four ids is also a game config's is about one in a
+  million; Kiln checks every attribute's ids against the game's config vocabulary when it is defined (an error in kiln.log
+  and a count in the `combat.mod_attributes` row), and the items registry refuses such a key on every item, in either form,
+  naming both, so a mod bonus never changes a game config and a game config edit never becomes a mod bonus. Give that
+  attribute another name. Its grants, code and gear blocks' bonuses are not affected (they never go through `configs`).
 - **Before 0.2.0-dev.32.37's item bonuses** (attr-custom), a gear block's mod attribute bonus ran a small program for the
   wearer; it is data now, the same API: `EquipBonus.Of` on blocks needs no change.
 
@@ -520,7 +553,8 @@ the game's native untouched; a mod attribute is answered from Kiln's store with 
 `native/core/abi/services/kiln_combat_modattr.h`, published by kiln-combat.dll: `define`, `get`, `slots`, `change`,
 `set_effective`, `changes`, `entities`, `clear`, `status` (threads in the header); appended in 0.2.0-dev.32.37 (check
 `header.size`): `item_bonus(owner, item, attribute, value)`, `item_bonus_clear(owner)`, `item_bonuses`, `equipped(entity)`,
-`equip_status`. The items registry hands its values over through `kiln.internal.modbonus` (Kiln-internal). The rules and the store are
+`equip_status`. The items registry hands its values over through `kiln.internal.modbonus` (Kiln-internal), and kiln.combat
+looks a new attribute's ids up in kiln.gamedata's config vocabulary through `kiln.internal.gameconfig` (Kiln-internal). The rules and the store are
 `native/services/combat/modattr_core.h` (host-tested), the glue `modattr.cpp`. It reads `keen::ImpactVariable` as kiln.types
 reflects it and stays detached without it. Capability row `combat.mod_attributes`: available when the game's grant paths
 reach mod attributes; code reads and writes work either way.
@@ -529,13 +563,19 @@ reach mod attributes; code reads and writes work either way.
 - `native/services/combat/tests/modattr_test.sh`: the six natives' answers with the game's semantics, game ids passed on,
   the store, changes, clear and sweep, formulas, capacity (ASan+UBSan), and the handler on 8 threads with lock-free readers
   (TSan).
-- `native/services/combat/tests/modattr_equip_test.cpp` (in `modattr_test.sh`): the item table, the equipment layer exact
-  over 10,000 equip/unequip cycles with the game's grants in between, two mods stacking, an owner's unload mid-equip, a
-  registry edit and an equip in one step, a player leaving and another taking the id (with a late revert), swap spam, no
-  work and no allocation while nothing moves; TSan with the natives on job threads. `native/services/content/tests/
-  registry_live_test.cpp` `item_mod_bonuses`: the registry's side (Kiln's value, adds stack, no game config added).
-- `managed/tests/Kiln.Contract.Tests/ModAttributeTests.cs`, `ModAttributeItemTests.cs`,
-  `managed/tests/Kiln.Blocks.Tests/ModAttributeBlockTests.cs`, `managed/tests/Kiln.Ui.Tests/ModAttributePanelTests.cs`.
+- `native/services/combat/tests/modattr_equip_test.cpp` (in `modattr_test.sh`): which slots count (arrows without an impact
+  entity), the reflection of `Equipment.equipmentImpacts` over every sigdb types capture and its fail-safes (another slot
+  count, an item id of 8 bytes, a renamed member: off), the item table, the equipment layer exact over 10,000 equip/unequip
+  cycles with the game's grants in between, two mods stacking, an owner's unload mid-equip, a registry edit and an equip in
+  one step, a player leaving and another taking the id (with a late revert), 200 deaths and respawns (slots emptied, rows
+  cleared, a buff ending while dead), a join with gear on, swap spam, no work and no allocation while nothing moves; TSan
+  with the natives on job threads. `native/services/content/tests/registry_live_test.cpp` `item_mod_bonuses`: the
+  registry's side (Kiln's value, adds stack, no game config added, the named form before the definition, both kinds of id
+  clash refused); `registry_raw_test.cpp`: the named key's ids against Kiln.Combat's.
+- `managed/tests/Kiln.Contract.Tests/ModAttributeTests.cs`, `ModAttributeItemTests.cs` (the relay's parts in order, the
+  server's names, the decimals), `managed/tests/Kiln.Blocks.Tests/ModAttributeBlockTests.cs`,
+  `managed/tests/Kiln.Ui.Tests/ModAttributePanelTests.cs`, `ModAttributeItemLinesTests.cs`,
+  `managed/tests/Kiln.Registry.Tests/RegistryContextTests.cs` (a bonus written by the attribute's key).
 - Lab (lane modattr-equip, server 27235125, a signed-in lab bot; `mods/tests/modattr-equip-edits`, `-more`, `-test`,
   `/dev32/out/modattr-equip/lab-run.sh`): the game's T1 sword with Focus from two mods' adds (3 + 2) gives 5 only while it is in
   hand, a gear block's sword 4, 60 swaps leave exactly 5 or 0; the game's shield adds 1 with the sword and is left out with a

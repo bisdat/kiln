@@ -1339,7 +1339,10 @@ void item_weapon_fields() {
 constexpr uint32_t kEchoId = 0xa0d0a001u, kWardId = 0xa0d0a002u, kStrayId = 0xbadbad01u;
 std::map<std::pair<uint32_t, uint32_t>, double> g_mb_set;
 int g_mb_clears = 0;
-uint32_t KILN_CALL mb_is(uint32_t id) { return id == kEchoId || id == kWardId ? 1u : 0u; }
+uint32_t g_mb_extra = 0;  // review: one more id the fake kiln.combat calls a mod attribute's (a clash with the wood's own config)
+uint32_t g_declared_extra = 0;  // review: one more id the fake vocabulary calls declared (a named mod attribute's: a clash)
+int g_declared_state = -1;  // review: >= 0: the fake vocabulary's answer for every id (2: the programs are not read yet)
+uint32_t KILN_CALL mb_is(uint32_t id) { return id == kEchoId || id == kWardId || (g_mb_extra && id == g_mb_extra) ? 1u : 0u; }
 KilnResult KILN_CALL mb_set(uint32_t item, uint32_t attr, double v) {
     if (v == 0) g_mb_set.erase({item, attr});
     else g_mb_set[{item, attr}] = v;
@@ -1353,7 +1356,10 @@ KilnResult KILN_CALL mb_clear() {
 const KilnModBonusInternalApi kFakeModBonus = {{sizeof(KilnModBonusInternalApi), KILN_MODBONUS_INTERNAL_VERSION}, &mb_is, &mb_set, &mb_clear};
 size_t g_mb_cells = 0;
 double* arena_mod_bonus_cell() { return reinterpret_cast<double*>(g_arena + 0x7FC00 + 8 * g_mb_cells++); }
-bool fake_declared(uint32_t id) { return id == 0x7a1297c6u; }  // a config the equipment program declares
+int fake_declared(uint32_t id, bool) {  // a config the equipment program declares
+    if (g_declared_state >= 0) return g_declared_state;
+    return id == 0x7a1297c6u || (g_declared_extra && id == g_declared_extra) ? 1 : 0;
+}
 void item_mod_bonuses() {
     auto run = [](const std::vector<std::pair<std::string, std::string>>& mods) {
         world();
@@ -1413,6 +1419,42 @@ void item_mod_bonuses() {
     // a declared config of the game's the item lacks keeps attr-gear's rule: a relative edit has no number to change
     run({{"m", edit("material_t1_wood_logs", "configs.0x7a1297c6", R"({"add": 0.1})")}});
     check(reported("has no number to change here") && wood_configs() == configs0, "a game config the wood lacks: no relative edit");
+    // review of lane modattr-equip: the named form ("configs.<mod>:<name>", resolved at load) is the same key: a data pack's add and a
+    // C# hex add stack in one cell; a named key binds as a bonus even before its mod defines the attribute (a dedicated server's
+    // GameStart pass runs before OnLoad): the fake kiln.combat knows no "lab:later"
+    const uint32_t later = registry::mod_attribute_id("lab:later", 0), laterBase = registry::mod_attribute_id("lab:later", 1);
+    char lkey[32], lbase[32];
+    std::snprintf(lkey, sizeof lkey, "configs.0x%08x", later);
+    std::snprintf(lbase, sizeof lbase, "configs.0x%08x", laterBase);
+    run({{"m1", edit("material_t1_wood_logs", "configs.lab:later", R"({"add": 0.25})")}, {"m2", edit("material_t1_wood_logs", lkey, R"({"add": 0.5})")},
+         {"m3", edit("material_t1_wood_logs", "configs.LAB:later:base", "2")}});
+    check(g_mb_set.size() == 2 && g_mb_set[{WOOD, later}] == 0.75 && g_mb_set[{WOOD, laterBase}] == 2 && wood_configs() == configs0,
+          "the named form: the attribute's id, before its definition, stacking with the hex form; its slots by name");
+    std::string ltext;
+    check(registry_live_read("items", "game:material_t1_wood_logs", lbase, &ltext) == KILN_OK && std::stod(ltext) == 2, "read back by the hex key: " + ltext);
+    // while the game's programs are not read yet, a named key is still a bonus (a hex key no item carries keeps attr-gear's rule)
+    g_declared_state = 2;
+    run({{"m", edit("material_t1_wood_logs", "configs.lab:later", R"({"add": 0.5})")}});
+    check(g_mb_set.size() == 1 && g_mb_set[{WOOD, later}] == 0.5, "the vocabulary unread: the named key is a bonus all the same");
+    run({{"m", edit("material_t1_wood_logs", stray, R"({"add": 1})")}});
+    check(g_mb_set.empty() && reported("has no number to change here"), "the vocabulary unread: a hex key no item carries is no number of Kiln's");
+    g_declared_state = -1;
+    // a clash: a mod attribute's id that a game program declares (the named form) is refused on every entry, in words, and nothing is
+    // written (neither the bonus nor a config)
+    g_declared_extra = later;
+    run({{"m", edit("material_t1_wood_logs", "configs.lab:later", "0.3")}});
+    check(g_mb_set.empty() && wood_configs() == configs0 && reported("is the id of the mod attribute lab:later and of a config of the game's"),
+          "a named mod attribute whose id a game program declares: refused, nothing written");
+    g_declared_extra = 0;
+    // a clash the other way: a defined mod attribute's id that an item carries as its own config (the wood's 0xc0ffee01): an edit of
+    // that config is refused too (Kiln never turns a game config into a mod bonus, nor the reverse)
+    g_mb_extra = 0xc0ffee01u;
+    run({{"m", edit("material_t1_wood_logs", "configs.0xc0ffee01", R"({"add": 1})")}});
+    check(g_mb_set.empty() && wood_configs() == configs0 && reported("a mod attribute a loaded mod defines and of a config of the game's (an item carries it)"),
+          "a game config an item carries whose id a mod attribute has: refused, the config untouched");
+    g_mb_extra = 0;
+    run({{"m", edit("material_t1_wood_logs", "configs.0xc0ffee01", R"({"add": 1})")}});
+    check(g_mb_set.empty() && !reported("is the id of"), "without the clash the wood's own config takes its edit as before");
     // the world ends: kiln.combat forgets the registry's bonuses
     run({{"m", edit("material_t1_wood_logs", key, "0.5")}});
     const int clears = g_mb_clears;

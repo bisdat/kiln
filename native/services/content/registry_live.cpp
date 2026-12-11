@@ -3240,10 +3240,10 @@ void action_speed_world_stop() {
 // ---- items.configs keyed by a mod attribute's id (lane modattr-equip): Kiln's own value, held by kiln.combat (kiln.internal.modbonus) ----
 // A mod attribute's bonus on an item is data, as the game's config bonuses are: the item's `configs` key of the attribute's id (any of its four
 // ids). No game config holds it (the game's programs never read it): its store slot is one Kiln-memory double cell per (item, attribute), kept
-// for the process, NaN while no registry layer is on it. Composition gives such a key a 0 below the registry (registry::g_kiln_map_key), so
-// relative edits stack; a layer evaluates over 0 in either band. After each flush mod_bonus_written() hands every changed cell to
-// kiln.combat's item table (0 when the layers went), which sums it with the gear blocks' bonuses and applies it to whoever has the item active,
-// from the next step. Its value is the same on every side, but only a server world applies it: a joined client's tooltip shows its server's
+// for the process, NaN while no registry layer is on it. Composition gives such a key a 0 below the registry (compose.cpp map_target with
+// registry::g_map_key_facts), so relative edits stack; a layer evaluates over 0 in either band. After each flush mod_bonus_written() hands
+// every changed cell to kiln.combat's item table (0 when the layers went), which sums it with the gear blocks' bonuses and applies it to
+// whoever has the item active, from the next step. Its value is the same on every side, but only a server world applies it: a joined client's tooltip shows its server's
 // (kiln.combat's relay), never its own registry's.
 struct ModBonusCell {
     double* cell = nullptr;
@@ -3266,28 +3266,38 @@ const KilnModBonusInternalApi* mod_bonus_service() {
 }
 const KilnModBonusInternalApi* (*g_mod_bonus_api)() = &mod_bonus_service;
 
-// The attribute id of an items.configs key that is a mod attribute's (0: a game config's, or no mod attribute here).
-uint32_t mod_bonus_key(const std::string& registry, const std::string& map, const std::string& key) {
+// The id of an items.configs key ("0x" and 8 hex digits), 0 for any other registry, map or key.
+uint32_t items_config_id(const std::string& registry, const std::string& map, const std::string& key) {
     if (registry != "items" || map != "configs" || key.size() != 10 || key[0] != '0' || (key[1] != 'x' && key[1] != 'X')) return 0;
     char* end = nullptr;
     const unsigned long id = std::strtoul(key.c_str() + 2, &end, 16);
-    if (!end || *end || !id || id > 0xffffffffUL) return 0;
-    const auto* t = g_mod_bonus_api();
-    return t && t->is_mod_attribute(static_cast<uint32_t>(id)) ? static_cast<uint32_t>(id) : 0;
+    return end && !*end && id && id <= 0xffffffffUL ? static_cast<uint32_t>(id) : 0;
 }
 
-// registry::g_kiln_valued_key: an items.configs key no game program declares (compose checks that no item carries it): Kiln's own
-// number, a mod attribute's bonus whether or not its mod has defined it yet (a dedicated server composes GameStart before OnLoad).
-bool kiln_valued_key(const std::string& registry, const std::string& map, const std::string& key) {
-    if (registry != "items" || map != "configs" || key.size() != 10 || key[0] != '0' || (key[1] != 'x' && key[1] != 'X')) return false;
-    char* end = nullptr;
-    const unsigned long id = std::strtoul(key.c_str() + 2, &end, 16);
-    if (!end || *end || !id || id > 0xffffffffUL) return false;
-    if (const auto* t = g_mod_bonus_api(); t && t->is_mod_attribute(static_cast<uint32_t>(id))) return true;
-    const GdConfigDeclaredFn declared = gd_config_declared_hook();
-    return declared && !declared(static_cast<uint32_t>(id));
+// The attribute id of an items.configs key that is a mod attribute's bonus: a defined mod attribute's id (kiln.combat), or one a
+// data pack named by the attribute's key ("configs.mymod:echo": a mod attribute whether or not its mod has defined it yet: a
+// dedicated server composes and binds GameStart before OnLoad). 0: a game config's key. A key that is both (a clash) never gets
+// here: composition refused it.
+uint32_t mod_bonus_key(const std::string& registry, const std::string& map, const std::string& key) {
+    const uint32_t id = items_config_id(registry, map, key);
+    if (!id) return 0;
+    if (registry::named_mod_attribute(id, nullptr)) return id;
+    const auto* t = g_mod_bonus_api();
+    return t && t->is_mod_attribute(id) ? id : 0;
 }
-const bool g_kiln_valued_key_set = (registry::g_kiln_valued_key = &kiln_valued_key, true);
+
+// registry::g_map_key_facts: whether an items.configs key is a defined mod attribute's id (kiln.combat) and whether a game program
+// declares it (kiln.gamedata's config vocabulary: 2 while the programs are unread).
+bool map_key_facts(const std::string& registry, const std::string& map, const std::string& key, registry::MapKeyFacts* out) {
+    const uint32_t id = items_config_id(registry, map, key);
+    if (!id) return false;
+    const auto* t = g_mod_bonus_api();
+    out->mod = t && t->is_mod_attribute(id);
+    const GdConfigDeclaredFn declared = gd_config_declared_hook();
+    out->game = declared ? declared(id, true) : 2;
+    return true;
+}
+const bool g_map_key_facts_set = (registry::g_map_key_facts = &map_key_facts, true);
 
 void bind_mod_bonus(const std::shared_ptr<Binding>& b, uint32_t attribute) {
     const uint32_t item = b->entry.id;

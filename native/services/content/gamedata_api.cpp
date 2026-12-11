@@ -14,6 +14,7 @@
 
 #include "code_frontend.h"
 #include "gamedata.h"
+#include "gameconfig_internal.h"
 #include "services/kiln_caps.h"
 
 namespace kc {
@@ -563,6 +564,14 @@ KilnResult KILN_CALL t_definitions(char* buf, size_t cap, size_t* len) {
     return copy_res(clones_json(), buf, cap, len);
 }
 
+// kiln.internal.gameconfig (review of lane modattr-equip): kiln.combat's look at the vocabulary when a mod attribute is defined
+uint32_t KILN_CALL t_config_declared(uint32_t id) {
+    const GdConfigDeclaredFn declared = gd_config_declared_hook();  // gamedata_walk.cpp's config_declared, a look that never walks
+    const int r = declared ? declared(id, false) : 2;
+    return r == 1 ? KILN_GAMECONFIG_YES : r == 0 ? KILN_GAMECONFIG_NO : KILN_GAMECONFIG_UNKNOWN;
+}
+const KilnGameConfigInternalApi kGameConfig = {{sizeof(KilnGameConfigInternalApi), KILN_GAMECONFIG_INTERNAL_VERSION}, &t_config_declared};
+
 }  // namespace
 
 // ============================================================================================= hooks ============
@@ -574,6 +583,10 @@ void gd_boot() {
         LOGW("gamedata: registering kiln.gamedata failed");
         return;
     }
+    const KilnStr gameconfig{KILN_GAMECONFIG_INTERNAL_SERVICE, std::strlen(KILN_GAMECONFIG_INTERNAL_SERVICE)};
+    if (const KilnResult rc = g_api->register_service(g_owner, gameconfig, &kGameConfig); rc != KILN_OK)
+        LOGW("gamedata: registering kiln.internal.gameconfig failed (a mod attribute's id is not checked against the game's configs when "
+             "it is defined; the items registry still refuses a clash)");
     // the rows of the members appended in 0.2.0-dev.29: there with the table (a world not loaded yet is the answers'
     // readiness, not a missing capability); gamedata.expanded_buff_room follows the reservation (gamedata_clones.cpp)
     if (const auto* caps = static_cast<const KilnCapsApi*>(g_api->service(KilnStr{KILN_CAPS_SERVICE, sizeof(KILN_CAPS_SERVICE) - 1}, 1));
