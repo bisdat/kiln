@@ -330,6 +330,7 @@ public static partial class Abilities
         AbilitiesCaps.Require(AbilitiesCaps.BuffList);
         if (World.Position(target) is null) throw new ArgumentException($"entity {target} is not in the world (no position)", nameof(target));
         BuffWatcher.Hook();
+        BuffWatcher.HookStop();
         WarmRemoval(buff);
         return Immunities.Grant(target, buff, ModContext.CurrentMod);
     }
@@ -359,6 +360,7 @@ public static partial class Abilities
         AbilitiesCaps.Require(AbilitiesCaps.Buffs);
         AbilitiesCaps.Require(AbilitiesCaps.BuffList);
         BuffWatcher.Hook();
+        BuffWatcher.HookStop();
         WarmRemoval(buff);
         return Immunities.Grant(EntityId.None, buff, ModContext.CurrentMod);
     }

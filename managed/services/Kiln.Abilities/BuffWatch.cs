@@ -122,9 +122,6 @@ internal sealed class BuffWatch
                 try { Step(); }
                 catch (Exception e) { _game.Warn(e.Message); }
             });
-            // no step runs after the server world closes (the next one is the next world's): end the immunities of one
-            // entity at the stop, so none of them outlives its world (a client back in its menu, IsImmune, Active)
-            Events.On<ServerStoppingEvent>(_ => WorldStopping());
         }
         finally
         {
@@ -169,6 +166,20 @@ internal sealed class BuffWatch
     /// <summary>The server world closes (any thread): the immunities of one entity end with it. The watched set starts over
     /// at the next world's first step (its session).</summary>
     internal void WorldStopping() => Immunities.EndTargeted(BuffImmunityEnd.WorldEnded);
+
+    private int _stopHooked;
+
+    /// <summary>Kiln's own handler of the server world's stop, at the first immunity (no step runs after the world closes,
+    /// the next one is the next world's: so no immunity of one entity outlives its world for IsImmune, Active or a client
+    /// back in its menu).</summary>
+    internal void HookStop()
+    {
+        if (Interlocked.Exchange(ref _stopHooked, 1) == 1) return;
+        var outer = ModContext.CurrentMod;
+        ModContext.CurrentMod = null;
+        try { Events.On<ServerStoppingEvent>(_ => WorldStopping()); }
+        finally { ModContext.CurrentMod = outer; }
+    }
 
     /// <summary>One step: the watched set, then each entity's slots against the previous step's.</summary>
     internal void Step()
