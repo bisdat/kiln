@@ -175,18 +175,16 @@ public sealed class DeliveryChannelZoneTests
     public void A_looping_zone_vfx_plays_again_when_it_ends_and_goes_with_the_zone()
     {
         // a 1 s VFX on a 3 s zone that hits every 0.4 s: played at 0, then at the first hit after each play has ended (1.2 and 2.4 s), two pillars
-        // each; every carrier has a despawn link to the zone's entity, so what still plays when the zone ends goes with it (nothing destroyed by id)
+        // each, timed by the program (not by asking whether a carrier is still there); nothing is destroyed by id
         var vm = Zone(new ZoneBlock { Shape = AreaShape.Line, Length = 4, Width = 2, Seconds = 3, TickEvery = 0.4, Vfx = new VfxRef(Pillar) { Seconds = 1, Loop = true },
             Effects = [new EffectBlock { Heal = 1 }] }, [], carrierLife: 1);
         Assert.Equal([0, 0, 24, 24, 48, 48], vm.Spawns.Select(x => x.Step));
-        Assert.All(vm.Spawns, x => Assert.True(x.WithSelf));
         Assert.Empty(vm.Destroyed);
         var carrier = Assert.Single(vm.Low!.Json["templates"]!.AsArray());
         Assert.Equal(1.0, (double)carrier!["fields"]!["LifeTime.lifeTime"]!);
         // without a loop: once, for the zone's time
         vm = Zone(new ZoneBlock { Shape = AreaShape.Line, Length = 4, Width = 2, Seconds = 3, TickEvery = 0.4, Vfx = new VfxRef(Pillar), Effects = [new EffectBlock { Heal = 1 }] }, [], carrierLife: 3);
         Assert.Equal(2, vm.Spawns.Count);
-        Assert.All(vm.Spawns, x => Assert.True(x.WithSelf));
     }
 
     [Fact]
@@ -198,6 +196,9 @@ public sealed class DeliveryChannelZoneTests
         Assert.Equal("delivery.vfx.loop", e.Field);
         e = Assert.Throws<BlockError>(() => Spell($$"""{ "name": "L", "cast": { "manaCost": 1 }, "delivery": { "type": "zone", "shape": "line", "length": 6, "vfxSpacing": 0, "seconds": 2, "vfx": "{{Pillar}}", "effects": [ { "heal": 1 } ] } }"""));
         Assert.Equal("delivery.vfxSpacing", e.Field);
+        // a game VFX's own length is only known in the players' games: a loop of one says how long a play is
+        e = Assert.Throws<BlockError>(() => Spell($$"""{ "name": "L", "cast": { "manaCost": 1 }, "delivery": { "type": "zone", "radius": 3, "seconds": 2, "vfx": { "name": "{{Pillar}}", "loop": true }, "effects": [ { "heal": 1 } ] } }"""));
+        Assert.Equal("delivery.vfx.seconds", e.Field);
     }
 
     private static IEnumerable<uint> FirstTick(Vm vm) => vm.Hits.Where(h => h.Step == vm.Hits[0].Step).Select(h => h.Who).Order();

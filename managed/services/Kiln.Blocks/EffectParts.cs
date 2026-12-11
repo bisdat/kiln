@@ -140,8 +140,9 @@ public sealed record VfxRef
     /// same: on a zone, <see cref="Loop"/> plays it again.</summary>
     public double? Seconds { get; init; }
     /// <summary>On a zone (<c>ZoneBlock.Vfx</c>): it plays again each time it ends, until the zone does: a ring that fades after
-    /// 1 s, a shield whose VFX runs 10 s of a 20 s zone. Each play lasts <see cref="Seconds"/> (null: the VFX's own length), and
-    /// what still plays when the zone ends goes with it (each carrier is linked to the zone's entity, as the game links what a spawn makes). A zone that moves or follows its caster plays its VFX at each hit
+    /// 1 s, a shield whose VFX runs 10 s of a 20 s zone. Each play lasts <see cref="Seconds"/>, and the zone plays it again at its first hit
+    /// after that; a game VFX needs Seconds (its own length is only known in the players' games), a Kiln VFX defaults to its own length. The
+    /// last play may run on past the zone's end by up to one play. A zone that moves or follows its caster plays its VFX at each hit
     /// anyway. Elsewhere the game plays a VFX once (a status's for as long as it runs): a loop there is an error. Since
     /// 0.2.0-dev.32.37.</summary>
     public bool Loop { get; init; }

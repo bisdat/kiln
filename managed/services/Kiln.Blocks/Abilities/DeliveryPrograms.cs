@@ -315,8 +315,7 @@ internal sealed partial class EffectEmitter
             _b.Pop();
         }
         // its VFX: one in the middle, or copies along a line or around a ring (since 0.2.0-dev.32.37), each on a carrier that lives as long as the zone,
-        // or as long as the VFX plays when it loops (spawned again when it is gone); every carrier goes when the zone's entity does (a despawn link), so
-        // a loop's last plays end with the zone, and a zone that ends early takes its VFX with it
+        // or one play long when it loops (spawned again at the first hit after each play's time)
         var shows = z.Vfx is { } vfx ? ZoneVfx(z, vfx, moving, path) : null;
         if (shows != null && !moving) shows.Place(this, place);
         var end = _b.V("end", ImpactType.Time);
@@ -418,17 +417,30 @@ internal sealed partial class EffectEmitter
         if (z.VfxSpacing is { } spacing && !(float.IsFinite(spacing) && spacing > 0))
             throw new BlockError(_ctx.Block, $"{path}.vfxSpacing", $"{spacing} must be more than 0: metres between copies of the VFX");
         var loop = vfx.Loop && !moving;
-        // how long each carrier lives: the zone's (a moving zone's: till its next hit), or one play of a loop (null: the VFX's own length)
-        var r = loop ? vfx : vfx.Seconds == null ? vfx with { Seconds = moving ? z.TickEvery : z.Seconds } : vfx;
+        // how long each carrier lives: the zone's (a moving zone's: till its next hit), or one play of a loop
+        var r = loop ? vfx with { Seconds = LoopSeconds(vfx, path) } : vfx.Seconds == null ? vfx with { Seconds = moving ? z.TickEvery : z.Seconds } : vfx;
         var probe = VfxData.Lower(_ctx, r, $"{path}.vfx", loops: true);
         var offsets = ZoneVfxOffsets(z, VfxData.DrawsAtRadius(probe));
         // one VFX in the middle of a circle or a ring draws at its radius (lane D); copies, and a line's, at their own size
         var v = offsets.Count == 1 && z.Shape != AreaShape.Line ? VfxData.Lower(_ctx, r, $"{path}.vfx", radius: z.Radius, loops: true) : probe;
-        return new ZoneShows(v, VfxData.Carrier(_ctx, v), offsets, loop, $"{path}.vfx");
+        return new ZoneShows(v, VfxData.Carrier(_ctx, v), offsets, loop, r.Seconds ?? 0, $"{path}.vfx");
+    }
+
+    // One play of a looping zone VFX: its Seconds, else a Kiln VFX's own length. A game VFX's own length is only known in the players' games (its
+    // instance ends when its emitters do), so a loop of one says how long a play is.
+    private double LoopSeconds(VfxRef vfx, string path)
+    {
+        if (vfx.Seconds is { } said) return Math.Max(said, VfxData.ShortestCarrier);
+        if (!vfx.Name.StartsWith("game:", StringComparison.Ordinal) && !Guid.TryParse(vfx.Name, out _) && _ctx.Find(vfx.Name, $"{path}.vfx") is BlockHandle<VfxBlock> own)
+        {
+            var (stop, loops) = VfxTiming.Of(own.Block);
+            if (!loops) return Math.Max(stop, VfxData.ShortestCarrier);
+        }
+        throw new BlockError(_ctx.Block, $"{path}.vfx.seconds", "a looping VFX needs seconds: how long one play lasts (a game VFX's own length is only known in the players' games)");
     }
 
     /// <summary>A zone's VFX: its copies' places from the zone's, and their carriers.</summary>
-    private sealed record ZoneShows(VfxTarget Vfx, Guid Carrier, IReadOnlyList<System.Numerics.Vector3> Offsets, bool Loop, string Path)
+    private sealed record ZoneShows(VfxTarget Vfx, Guid Carrier, IReadOnlyList<System.Numerics.Vector3> Offsets, bool Loop, double Every, string Path)
     {
         private readonly List<(int At, int Entity)> _copies = [];
 
@@ -444,23 +456,28 @@ internal sealed partial class EffectEmitter
                     e._b.Call("applyOffset", null, at, place, e._b.V($"zoneVfxOffset{i}", ImpactType.Float3, Float3(Offsets[i].X, Offsets[i].Y, Offsets[i].Z)), null, null);
                     e._b.Pop();
                 }
-                var entity = e.PlaceCarrier(Vfx, null, at, "Delivery", Path, Carrier, i == 0 ? null : $"carrierEntityDelivery{i}", withSelf: true);
+                var entity = e.PlaceCarrier(Vfx, null, at, "Delivery", Path, Carrier, i == 0 ? null : $"carrierEntityDelivery{i}");
                 if (_copies.Count < Offsets.Count) _copies.Add((at, entity));
             }
+            if (Loop) e._b.Deadline(Next(e), e._b.VTime("zoneVfxEvery", Every));
         }
 
-        /// <summary>A copy whose play has ended (its carrier is gone) plays again where it was. An id the game gave something else in the meantime
-        /// only delays it: nothing is ever destroyed by its id.</summary>
+        private static int Next(EffectEmitter e) => e._b.V("zoneVfxNext", ImpactType.Time);
+
+        /// <summary>Once a play's time has passed (at the first hit after it), every copy plays again where it was. Timed by the program, not by
+        /// asking whether a carrier is still there: the game's answer for an entity id is no proof it is the same one.</summary>
         public void Again(EffectEmitter e)
         {
+            var next = Next(e);
+            var replay = e._b.NewLabel();
+            var later = e._b.NewLabel();
+            e._b.IfPassed(next, replay);
+            e._b.Goto(later);
+            e._b.Mark(replay);
             for (var i = 0; i < _copies.Count; i++)
-            {
-                var playing = e._b.NewLabel();
-                e._b.Call("isValidEntity", null, _copies[i].Entity);
-                e._b.IfTrue(playing);
-                e.PlaceCarrier(Vfx, null, _copies[i].At, "Delivery", Path, Carrier, i == 0 ? null : $"carrierEntityDelivery{i}", withSelf: true);
-                e._b.Mark(playing);
-            }
+                e.PlaceCarrier(Vfx, null, _copies[i].At, "Delivery", Path, Carrier, i == 0 ? null : $"carrierEntityDelivery{i}");
+            e._b.Deadline(next, e._b.VTime("zoneVfxEvery", Every));
+            e._b.Mark(later);
         }
     }
 

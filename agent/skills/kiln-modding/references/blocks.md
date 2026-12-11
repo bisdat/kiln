@@ -168,7 +168,8 @@ joined-server actions need a client check. Wiki: [UI blocks](https://frostdev.io
   and ring need `Radius`. Moving zones pass through walls/ground; `Forward` keeps its height; a line is level (±Width/2).
   `FollowsCaster` with `Moves` or `At = Aim` is an error. Its `Vfx` follows the shape: a line shows a copy every `VfxSpacing`
   m (default its `Width`), a ring around its middle circle (one drawn at its radius when the game VFX has `radius`), at most
-  16; `Vfx = ... with { Loop = true, Seconds = 1 }` replays a short VFX until the zone ends (zones only; elsewhere an error).
+  16; `Vfx = ... with { Loop = true, Seconds = 1 }` replays a short VFX every Seconds until the zone ends (zones only; a game VFX
+  needs Seconds; elsewhere an error).
   A game VFX with a `duration` parameter follows `VfxRef.Seconds` (by GUID, or by name with tint/size/parameters set).
 - **Chains**: `Targets = DeliveryTargets.Enemy | Ally | AllyOrSelf | Self | Any` (replaces `Affects`); `Jumps = 0` = one
   target, `AllyOrSelf` falls back on the caster.

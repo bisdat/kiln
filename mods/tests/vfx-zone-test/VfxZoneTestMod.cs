@@ -38,6 +38,8 @@ public sealed class VfxZoneTestMod : Mod
             Delivery = new ZoneBlock { Shape = AreaShape.Ring, Radius = 5, Inner = 3, Seconds = 4.5, TickEvery = 0.5, Vfx = fire with { Seconds = 1.5, Loop = true },
                 Affects = AreaAffects.Friends, Effects = [new EffectBlock { Heal = 1 }] },
         });
+        // a plain effect VFX (a carrier with no zone): what World.Exists says of a carrier, for the zone's to compare with
+        Blocks.Define("flash", new AbilityBlock { Name = "Flash", Delivery = new SelfBlock { Effects = [new EffectBlock { On = EffectOn.Caster, Vfx = fire with { Seconds = 3 } }] } });
         Blocks.Define("daze", new StatusBlock { Name = "Daze", Seconds = 6, Controls = StatusControl.Stun, StunDiminish = new StunDiminish { Window = 60, Factor = 0.5 } });
         Blocks.Define("bash", new StatusBlock { Name = "Bash", Seconds = 6, Controls = StatusControl.Stun, StunImmune = StunImmunity.Elite });
         Events.On<ImpactNativeEvent>(e =>
@@ -112,6 +114,7 @@ public sealed class VfxZoneTestMod : Mod
             await Steps(120);   // the items load a few seconds into the world: the spell catalog with them
             Info($"anchor: player {bot} at {anchor}; dedicated server {Client.IsDedicatedServer}; catalog {Vfx.GameLayoutsSource}");
             TestNames();
+            await TestFlash(bot);
             await TestWall(bot);
             await TestRing(bot);
             await TestWeakSpot(anchor, bot);
@@ -166,6 +169,17 @@ public sealed class VfxZoneTestMod : Mod
         lock (_spawns) return _spawns.Where(s => s.Tick >= from && s.Spawn.Impact.Root == bot && s.Spawn.Template != Guid.Empty).ToList();
     }
 
+    private async Task TestFlash(EntityId bot)
+    {
+        var from = _tick;
+        if (!Cast(bot, "flash")) { Info("flash not cast"); return; }
+        await Steps(30);
+        var seen = SpawnsOf(bot, from);
+        Info($"flash: {seen.Count} spawn(s) {string.Join(", ", seen.Select(s => $"{s.Spawn.Spawned} {s.Spawn.TemplateName}"))}; alive 0.5 s in: {seen.Count(s => World.Exists(s.Spawn.Spawned))}");
+        await Steps(4 * 60);
+        Info($"flash: alive 4.5 s in: {seen.Count(s => World.Exists(s.Spawn.Spawned))}");
+    }
+
     private async Task TestWall(EntityId bot)
     {
         var from = _tick;
@@ -182,9 +196,11 @@ public sealed class VfxZoneTestMod : Mod
             Check(gaps.All(g => Math.Abs(g - 2) < 0.3) && Math.Abs(line - 8) < 0.5,
                 $"they stand along the line, 2 m apart, 8 m from first to last: gaps {string.Join(", ", gaps.Select(g => g.ToString("F2")))}, span {line:F2}");
             var alive = seen.Count(s => World.Exists(s.Spawn.Spawned));
-            Info($"carriers alive 0.5 s in: {alive} of 5");
+            Info($"carriers alive 0.5 s in: {alive} of 5 (ids {string.Join(", ", seen.Select(s => s.Spawn.Spawned))})");
+            await Steps(2 * 60);
+            Info($"carriers alive 2.5 s in: {seen.Count(s => World.Exists(s.Spawn.Spawned))} of 5");
         }
-        await Steps(4 * 60);
+        await Steps(2 * 60);
         var left = seen.Count(s => World.Exists(s.Spawn.Spawned));
         Check(left == 0, $"the carriers go with the zone (4 s): {left} left");
     }
@@ -206,7 +222,7 @@ public sealed class VfxZoneTestMod : Mod
         var all = SpawnsOf(bot, from);
         var plays = all.GroupBy(s => s.Tick / 15).Select(g => g.Count()).ToList();
         Info($"ring: {all.Count} spawns in all, by quarter second {string.Join(",", plays)}");
-        Check(all.Count == first.Count * 3, $"a 1.5 s VFX looping on a 4.5 s zone plays three times: {all.Count} spawns of {first.Count} copies");
+        Check(all.Count == first.Count * 3, $"a 1.5 s VFX looping on a 4.5 s zone plays three times (0, 1.5, 3 s): {all.Count} spawns of {first.Count} copies");
         var left = all.Count(s => World.Exists(s.Spawn.Spawned));
         Check(left == 0, $"what still played when the ring ended went with it: {left} left");
     }

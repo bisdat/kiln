@@ -288,9 +288,8 @@ internal sealed partial class EffectEmitter
     }
 
     /// <summary>Spawns the carrier of a VFX already lowered (<see cref="PlaceVfx"/>); its entity is <c>carrierEntity{tag}</c> (or
-    /// <paramref name="entityName"/>). <paramref name="carrier"/>: the carrier template, when the caller made it already.
-    /// <paramref name="withSelf"/>: it goes when the program's own entity does (the game's DespawnLink, spawnEntity's addDespawnLink): a zone's.</summary>
-    internal int PlaceCarrier(VfxTarget v, int? target, int? origin, string tag, string path, Guid? carrier = null, string? entityName = null, bool withSelf = false)
+    /// <paramref name="entityName"/>). <paramref name="carrier"/>: the carrier template, when the caller made it already.</summary>
+    internal int PlaceCarrier(VfxTarget v, int? target, int? origin, string tag, string path, Guid? carrier = null, string? entityName = null)
     {
         var template = _b.VGuid($"carrier{tag}", ImpactType.Template, carrier ?? VfxData.Carrier(_ctx, v));
         var place = origin ?? 0;
@@ -307,7 +306,7 @@ internal sealed partial class EffectEmitter
         }
         var no = _b.VBool("no", false);
         var entity = _b.V(entityName ?? $"carrierEntity{tag}", ImpactType.Entity);
-        _b.Call("spawnEntity", null, entity, no, withSelf ? _b.VBool("yes", true) : no, no, no, template, place, null, null, null, null, null, null);
+        _b.Call("spawnEntity", null, entity, no, no, no, no, template, place, null, null, null, null, null, null);
         _b.Pop();
         return entity;
     }
