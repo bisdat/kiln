@@ -351,7 +351,7 @@ nothing for an unhappy animal. Words: both APIs say *tamed animal* for the game'
 - **What is a mod's goes with it.** An animal's own cycle and template edits are the mod's layers; Kiln removes them when
   the mod unloads. `SetTimeLeft` is the game's working state (no layer): it stays until the game's next cycle.
 - **Per animal or per template.** The cycle can be an animal's own (kiln.creatures gives it a private copy of the
-  template's produce settings, `Ai.Set`). What an animal produces is its template's: the game keeps the item list in the
+  template's produce settings, the game's AI set). What an animal produces is its template's: the game keeps the item list in the
   template, so `SetTemplateItem` changes every animal of that kind. A template edit does not reach an animal with its own
   cycle (`ProduceState.OwnCycle`).
 - **An Unhappy animal produces nothing** (`ProduceState.Paused`). A tamed animal is Unhappy while a need is unmet (above);

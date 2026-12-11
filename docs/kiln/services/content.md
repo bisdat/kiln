@@ -1494,8 +1494,8 @@ crafting menus are where these headings live.
   have two different headings: Lockpick and Archaic Lockpick ("Supplies — Utility" in the player's menu, "Resources —
   Unassorted" at a station) and String. `ItemGroups` gives them all. `ItemGroup` picks the first in the configuration's own
   order: its workshop list, whose first is the player's own menu, then tabs, then subcategories. That pick is Kiln's,
-  documented and stable; pick another from `ItemGroups` if you need one (for example the `Place.Workshop` of the station a
-  player stands at).
+  documented and stable; pick another from `ItemGroups` if you need one (for example the one whose `ItemGroup.Place` has
+  the `CraftingGroupRef.Workshop` of the station a player stands at).
 - **Place** is a `CraftingGroupRef` (workshop, tab, subcategory): the same value a `RecipeDefinition.MenuGroup` takes, so a mod
   can list its own recipe under an item's heading.
 - **Kiln's fallback** (`Place` null, `Reason` says why): an item no menu lists (raw materials, loot, a mod item whose recipe

@@ -31,7 +31,7 @@ internal static unsafe class StationsNative
     // KilnStation.flags
     public const uint FlagStopPending = 0x1;
     /// <summary>KILN_STATION_FLAG_TIME_LEFT (0.2.0-dev.32.37): <see cref="Station.LeftNs"/> holds the cycle's time left.</summary>
-    public const uint FlagTimeLeft = 0x2;
+    public const uint FlagTimeLeft = 0x2;  // kiln-game-value: not a game value: Kiln's own ABI flag KILN_STATION_FLAG_TIME_LEFT (kiln_stations.h)
 
     [StructLayout(LayoutKind.Sequential)]
     public struct BaseId

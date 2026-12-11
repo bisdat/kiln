@@ -129,7 +129,7 @@ internal static class ItemGroupData
             return m.Offset;
         }
         static bool Ref16(string type, Func<string, int> sizeOf) =>
-            type is "keen::LocaTagReference" or "keen::UiLocaTagReference" or "keen::Guid" && sizeOf(type) == 16;
+            type is "keen::LocaTagReference" or "keen::UiLocaTagReference" or "keen::Guid" && sizeOf(type) == 16;  // kiln-game-value: kiln.types keen::Guid: the reflected size is checked (16: a GUID's bytes)
         var workshops = Off(Collection, "workshops", out var wt);
         var trees = Off(Collection, "trees", out var tt);
         var treeStride = Stride(tt, sizeOf);
