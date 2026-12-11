@@ -181,6 +181,11 @@ has takes the new number in its place, a new one goes after); a wand block says 
   `WandAttack.Multishot` (`multishot`, 1..255) sends that many projectiles from each of the motion's shots, fanned out (up to 5 degrees a
   projectile to either side) and splits the damage between all of them: `Moves = WandMoves.Spread, Multishot = 2` is four of a quarter each.
   A shot the game's Arcane Proliferation skill adds keeps its own count.
+- **Multishot and a projectile's `Count` multiply.** A wand attack's projectile delivery can also have `Count`
+  ([blocks.md](blocks.md), "Multishot"). Count splits no damage: each of its projectiles deals what one projectile deals. On a wand attack
+  with `Multishot`, each of the Multishot projectiles becomes `Count`, each with Multishot's share: `Multishot = 3` and `Count = 4` fire 12
+  projectiles of a third of the damage each, four times the attack's damage in all (255 at most per shot). Kiln refuses neither: pick
+  `Multishot` to split one attack's damage, `Count` to add whole projectiles.
 ```csharp
 Blocks.Define("frost-fan", new WandBlock
 {

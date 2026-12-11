@@ -323,7 +323,9 @@ public sealed record WandAttack
     public WandMoves? Moves { get; init; }
     /// <summary>Projectiles each of the motion's shots sends (2 and more fan out a little), splitting the attack's damage between them as the
     /// game's spread wands do: with <see cref="WandMoves.Spread"/>'s two shots and 2 here, four projectiles of a quarter each. The tooltip's
-    /// "Multishot" row shows the extra ones. 1..255 (the game's spawn count is one byte). Null: 1. Since 0.2.0-dev.32.37.</summary>
+    /// "Multishot" row shows the extra ones. With a projectile delivery's <see cref="ProjectileBlock.Count"/> the two multiply: each of these
+    /// projectiles becomes Count, each dealing this share (Count splits no damage). 1..255 (the game's spawn count is one byte). Null: 1. Since
+    /// 0.2.0-dev.32.37.</summary>
     public int? Multishot { get; init; }
 }
 

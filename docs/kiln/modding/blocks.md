@@ -317,7 +317,9 @@ them and the extra ones take no more charges or arrows. The Multi Shot skills' o
 handler runs before every mod's own `Combat.OnRelease` handler, whatever order they were added in: the block's count is
 the shot's base, and a mod's `e.Count += 2` adds to it (a mod that sets `e.Count` replaces it; `e.Consume = true` makes
 the extra ones cost). A count of 1 is the game's shot, and `Spread` alone does nothing. Reloading or unloading the mod
-takes its counts away with its blocks. An
+takes its counts away with its blocks. `Count` splits no damage: every projectile deals what one deals. It counts per
+projectile the game fires, so with a wand attack's `Multishot` ([item-blocks.md](item-blocks.md), "Wand multishot") the two
+multiply: `Multishot = 3` and `Count = 4` fire 12 projectiles, each with Multishot's third of the damage (255 at most). An
 ability's or a creature attack's projectile is spawned by Kiln, not fired by the game: a count there is an error by name.
 Projectiles one after another (a volley) are not there yet.
 

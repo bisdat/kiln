@@ -71,7 +71,8 @@ internal static class Volleys
     {
         if (!e.IsOwnProjectile || e.IsSkillGated) return;
         if (Find(e.ShotItem.Value, e.SequenceId) is not { } v) return;
-        e.Count = v.Count;
+        // Count is per projectile the game fires: a wand attack's Multishot (its spawn event's own count) times Count; 1 for every other shot
+        e.Count = Math.Min(ReleaseEvent.MaxCount, e.GameCount * v.Count);
         e.Spread = v.Spread;
     }
 

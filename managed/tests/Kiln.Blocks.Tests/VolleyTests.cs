@@ -117,4 +117,52 @@ public sealed class VolleyTests
         Assert.Equal(1, skill.Count);
         Volleys.Clear();
     }
+    [Fact]
+    public unsafe void A_wand_attacks_multishot_and_its_projectiles_count_multiply()
+    {
+        // Multishot 3 (attr-gear: the spawn event's own count, the damage split three ways) and Count 4 (a volley per projectile the game fires):
+        // 12 projectiles of a third each. Neither is refused (mechanism, not policy); this pins the count so it does not change silently.
+        var mod = ItemCompileGoldenTests.NewMod();
+        var wand = Compiler.Lower(mod, "fan-triple", new WandBlock
+        {
+            Name = "Fan Triple", Stats = new WeaponStats { Level = 5, Rarity = Rarity.Uncommon },
+            Primary = new WandAttack
+            {
+                Cast = new CastBlock { ManaCost = 6 }, Multishot = 3,
+                Delivery = new ProjectileBlock { Count = 4, Spread = 6, OnHit = [new EffectBlock { Damage = Damage.Fire(9) }] },
+            },
+        });
+        var rules = wand.Low.Json["sequenceRules"]!["primary"]!.AsObject();
+        Assert.Equal(3, (int)rules["events[SpawnEntityEvent#0].minSpawnCount"]!);
+        Assert.Equal(3, (int)rules["events[SpawnEntityEvent#0].maxSpawnCount"]!);
+        var v = wand.Low.Json["volley"]!;
+        Assert.Equal(4, (int)v["count"]!);
+        var sequence = Convert.ToUInt32((string)v["sequence"]!, 16);
+        Assert.NotEqual(0u, sequence);
+        Assert.Contains(mod.Programs.Values, p => p.Blob.AsSpan().IndexOf(BitConverter.GetBytes(1f / 3)) >= 0);   // Multishot's share
+
+        Volleys.Clear();
+        Volleys.Set("m", 0, sequence, 4, 6);
+        var ev = new ReleaseNative.Event
+        {
+            Size = (uint)sizeof(ReleaseNative.Event), Flags = ReleaseNative.FlagOwnProjectile | ReleaseNative.FlagProjectile, Weapon = 0x51, Sequence = sequence,
+            GameCount = 3, Count = 3, Spread = ReleaseNative.DefaultSpread,
+        };
+        var e = new ReleaseEvent(&ev);
+        Volleys.OnRelease(ref e);
+        Assert.Equal(12, ev.Count);
+        Assert.Equal(6f, ev.Spread);
+        // a plain shot (the game's count 1) takes the block's count as it is
+        var one = ev with { GameCount = 1, Count = 1, Spread = ReleaseNative.DefaultSpread };
+        var o = new ReleaseEvent(&one);
+        Volleys.OnRelease(ref o);
+        Assert.Equal(4, one.Count);
+        // and the product stops at the spawn event's 255
+        Volleys.Set("m", 0, sequence, 100, 6);
+        var big = ev with { GameCount = 3, Count = 3, Spread = ReleaseNative.DefaultSpread };
+        var b = new ReleaseEvent(&big);
+        Volleys.OnRelease(ref b);
+        Assert.Equal(ReleaseEvent.MaxCount, big.Count);
+        Volleys.Clear();
+    }
 }
