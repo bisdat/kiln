@@ -45,6 +45,9 @@ public sealed partial class BlocksAbilitiesTestMod
         Check(GameTree.GameRequest(slot.ItemEntity, 4, 1), "kiln hits: the perk unlocked");
         GameTree.GameRequest(wearer, 5, index);
         await Steps(24);
+        // a fresh Vukah is no one's enemy until something hits it (the teleport-blink lane's resist check: a blast took 0 before): wake it
+        Info($"kiln hits: wake the Vukah: {(await Combat.Damage(target, 1, wearer)).State}");
+        await Steps(30);
         var dealt = new List<EntityDamagedEvent>();
         using var sub = Events.On<EntityDamagedEvent>(e => { if (e.RootTarget == target) lock (dealt) dealt.Add(e); });
 
