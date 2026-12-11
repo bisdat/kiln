@@ -176,6 +176,78 @@ public sealed class WatchedFilesTests : KilnTest
         Assert.False(ModFolders.Has(m, "quests"));
     }
 
+    // Review 32.36.1: only the tick during play is served Pending. A thread that is not the tick (a mod's task, a network
+    // thread) acted on defaults while the pool's first read was still out; it reads the file itself, as before.
+    [Fact]
+    public void Another_thread_reads_a_file_whose_first_read_is_still_out()
+    {
+        var path = File1("network.json", "{ \"serverName\": \"HTR's world\" }");
+        using var pool = new ManualResetEventSlim(false);
+        WatchedFiles.OnTickThread = () => false;
+        WatchedFiles.StampOf = p =>
+        {
+            if (Thread.CurrentThread.IsThreadPoolThread) pool.Wait(TimeSpan.FromSeconds(30));  // the pool's read hangs
+            return ConfigFile.DiskStamp(p);
+        };
+        try
+        {
+            Assert.True(WatchedFiles.Watch(path).Pending);  // a service's start: the pool's read is out (and stays out)
+            var seen = WatchedFiles.Get(path);              // not the tick: the file itself, now
+            Assert.False(seen.Pending);
+            Assert.Equal("{ \"serverName\": \"HTR's world\" }", seen.Content);
+        }
+        finally
+        {
+            pool.Set();
+        }
+    }
+
+    // Review 32.36.1: the tick while Kiln loads (a mod's OnLoad, before ModsLoaded) may wait for the disk; Pending is for the
+    // world's steps only.
+    [Fact]
+    public void The_tick_reads_a_file_itself_while_the_mods_load()
+    {
+        var path = File1("chat.json", "{ \"rich\": false }");
+        var backend = Kiln.Backend.Current;
+        var loaded = Lifecycle.ModsLoaded;
+        try
+        {
+            Kiln.Backend.Current = new TickBackend();
+            Lifecycle.ModsLoaded = false;
+            var atLoad = WatchedFiles.Get(path);
+            Assert.False(atLoad.Pending);
+            Assert.Equal("{ \"rich\": false }", atLoad.Content);
+
+            WatchedFiles.ResetForTests();
+            Lifecycle.ModsLoaded = true;  // the world steps: the tick never waits for the disk
+            Assert.True(WatchedFiles.Get(path).Pending);
+        }
+        finally
+        {
+            Kiln.Backend.Current = backend;
+            Lifecycle.ModsLoaded = loaded;
+        }
+    }
+
+    [Fact]
+    public void Kilns_settings_files_are_the_services_paths()
+    {
+        var files = WatchedFiles.KilnSettings().ToList();
+        Assert.Contains(Path.Combine(KilnPaths.Config, "replication.json"), files);
+        Assert.Contains(Path.Combine(KilnPaths.Config, "network.json"), files);
+        Assert.Contains(Path.Combine(KilnPaths.Config, "chat.json"), files);
+        Assert.Contains(Path.Combine(KilnPaths.Server, "enshrouded_server.json"), files);
+    }
+
+    private sealed class TickBackend : IKilnBackend
+    {
+        public string Version => "test";
+        public bool IsTickThread => true;
+        public bool HasFeature(string name) => false;
+        public void Log(ulong owner, LogLevel level, string text) { }
+        public nint Service(string name, uint minVersion) => 0;
+    }
+
     // 0.2.0-dev.32.36.1 (HTR, slow D: drive): the console folder's timer runs all session (menus and pauses too); four
     // looks a second were the most frequent file-system poll Kiln made
     [Fact]

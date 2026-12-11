@@ -62,6 +62,60 @@ public sealed class PruneScheduleTests
         }
     }
 
+    // Review 32.36.1: sessions that end before their 3rd confirmation never prune; the 1st confirmation still prunes when the
+    // folder holds more manifests than twice the generations a pruning keeps, so the folder cannot grow without bound.
+    [Fact]
+    public void The_first_confirmation_prunes_a_crowded_folder()
+    {
+        var backend = Backend.Current;
+        var before = WorldStore.PruneFirst;
+        var log = new Lines();
+        using var h = new InstanceHarness();
+        try
+        {
+            Backend.Current = log;
+            WorldStore.PruneFirst = WorldStore.DefaultPruneFirst;
+            var root = InstanceHarness.Store.Root!;
+            var old = DateTime.UtcNow - TimeSpan.FromHours(1);
+            for (uint gen = 100; gen < 100 + WorldStore.CrowdedManifests + 5; gen++)  // left by many short sessions
+            {
+                var f = WorldStore.CommittedPath(root, gen, 5000 + gen);
+                File.WriteAllText(f, "{\"format\":1,\"state\":\"committed\",\"bundles\":{}}");
+                File.SetLastWriteTimeUtc(f, old);
+            }
+            InstanceHarness.Store.GetBundleRaw("world/mod-0", "mod-0").Keys["state"] = new WorldStore.Slot { Json = "{\"v\":1}" };
+            InstanceHarness.Store.Stage(1, SaveReason.Autosave, late: false);
+            InstanceHarness.Store.Commit(1, 1001, SaveReason.Autosave);
+            InstanceHarness.Written();
+            var line = log.Confirmed(1);
+            Assert.Contains("; pruning ", line);
+            Assert.Contains("at the 1st confirmation", line);
+            var left = Directory.GetFiles(Path.Combine(root, "manifests"), "*.json").Length;
+            Assert.True(left <= WorldStore.KeepGenerations + 1, $"{left} manifests left");
+        }
+        finally
+        {
+            Backend.Current = backend;
+            WorldStore.PruneFirst = before;
+        }
+    }
+
+    [Fact]
+    public void Low_io_priority_changes_nothing_where_it_is_not_available()
+    {
+        var available = SaveWriter.LowIoAvailable;
+        try
+        {
+            SaveWriter.LowIoAvailable = () => false;
+            Assert.Equal(-1, SaveWriter.BeginLowIo());
+            SaveWriter.EndLowIo(-1);  // nothing to restore
+        }
+        finally
+        {
+            SaveWriter.LowIoAvailable = available;
+        }
+    }
+
     private sealed class Lines : IKilnBackend
     {
         private readonly List<string> _lines = [];

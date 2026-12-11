@@ -152,6 +152,9 @@ internal static unsafe class ItemRemap
     private static void KickVanilla()
     {
         if (Working || _kilnOnly == 0) return;
+        // replication.json not read yet (WatchedFiles Pending: its first read is on the pool): no one is disconnected on the
+        // default "refuse" while the file may say "allow"; a join meanwhile is still refused (the admission rule, fail-closed)
+        if (ConfigPending()) return;
         IReadOnlyList<NetPeer> peers;
         try
         {
@@ -248,6 +251,18 @@ internal static unsafe class ItemRemap
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
+        }
+    }
+
+    private static bool ConfigPending()
+    {
+        try
+        {
+            return WatchedFiles.Get(ConfigFilePath).Pending;
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            return false;
         }
     }
 

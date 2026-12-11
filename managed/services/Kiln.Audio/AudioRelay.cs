@@ -275,7 +275,7 @@ internal static class AudioStartup
         {
             AudioRelay.Start();
             AudioCaps.Rows.Ensure();
-            CookIndex.ScanLoadedMods();
+            CookIndex.ScanLoadedModsOffTick();  // on the pool (HTR 32.36: no first reads on the tick)
             unsafe
             {
                 AudioLog.Info($"Kiln.Audio up: {(AudioNative.T != null ? "kiln.audio present (client playback)" : "no kiln.audio (server: relay only)")}, " +

@@ -17,7 +17,13 @@ namespace Kiln;
 /// first asks came on the server tick at a player's join (replication.json, network.json): on a disk that answers in
 /// seconds one such read held the hosted world. The tick now gets <see cref="Text.Pending"/> (no file yet: its user keeps
 /// its defaults) and the read runs on the pool at once; the services <see cref="Watch"/> their files when they start, so
-/// the read is long done when a player joins.</remarks>
+/// the read is long done when a player joins.
+/// Review (0.2.0-dev.32.36.1): only the tick thread during play (once the mods are loaded) is served Pending. Any other
+/// thread, and the tick while Kiln loads (a mod's OnLoad), reads a file nobody looked at yet itself, as before: the load
+/// may wait for the disk, and nothing off the tick acts on defaults. Kiln.Host starts the reads of Kiln's own settings
+/// files at the load (<see cref="WatchKilnSettings"/>), so the world steps with them read. Never use this for a file whose
+/// defaults allow more than the file would (permissions, bans, base members, admission): such a file is read before it
+/// is answered from (PermissionStore, MemberStore), however long the disk takes.</remarks>
 internal static class WatchedFiles
 {
     /// <summary>What a file held at the last look: <see cref="Content"/> null when there was no file, or it could not be read
@@ -45,17 +51,50 @@ internal static class WatchedFiles
     internal static Func<string, (long, long)> StampOf = ConfigFile.DiskStamp;
 
     /// <summary>The file at <paramref name="path"/> as the last look found it. The first call for a path reads it on the
-    /// caller's thread, once, unless that is the tick thread: the tick gets <see cref="Text.Pending"/> and the pool reads
-    /// the file (<see cref="Watch"/>). Later calls return what the off-tick look keeps current. <paramref name="read"/> false (as the
+    /// caller's thread, once, unless that is the tick thread during play: the tick gets <see cref="Text.Pending"/> and the
+    /// pool reads the file (<see cref="Watch"/>); any other caller reads a Pending file itself. Later calls return what the off-tick look keeps current. <paramref name="read"/> false (as the
     /// first call for the path says): only its stamp is kept, the caller reads a changed file itself (a large file).</summary>
     public static Text Get(string path, bool read = true)
     {
         if (!read) StampsOnly.TryAdd(path, true);
         if (OffTickPoller.InlineForTests) return Look(path);
-        if (Files.TryGetValue(path, out var known)) return known;
-        if (OnTickThread()) return Watch(path, read);  // never the disk on the tick: the pool reads it now
+        if (Files.TryGetValue(path, out var known) && !known.Pending) return known;
+        if (OnTickThread()) return known ?? Watch(path, read);  // never the disk on the tick during play: the pool reads it now
         _ = Poller.Value;  // the looks start with the first watched file
-        return Look(path);
+        return Look(path);  // another thread, or the load: the file itself (also while the pool's first read is still out)
+    }
+
+    /// <summary>The settings files of Kiln's services that the world's first steps and a player's join ask for
+    /// (replication.json, network.json, chat.json, the server's enshrouded_server.json): Kiln.Host calls this at the load,
+    /// before the mods load, so their first reads run on the pool while Kiln and the world load, not on the tick.</summary>
+    internal static void WatchKilnSettings()
+    {
+        if (OffTickPoller.InlineForTests) return;
+        foreach (var path in KilnSettings())
+            try
+            {
+                Watch(path);
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                // the service's own Watch, or its first ask, starts it
+            }
+    }
+
+    // Built as the services build them (Kiln.Replication ItemRemap, NetworkConfig.FilePath, ChatConfig.FilePath,
+    // NetAdvertise's enshrouded_server.json): the same strings, so the services find these entries.
+    internal static IEnumerable<string> KilnSettings()
+    {
+        string? config = null, server = null;
+        try { config = KilnPaths.Config; } catch (Exception e) when (e is not OutOfMemoryException) { }
+        try { server = KilnPaths.Server; } catch (Exception e) when (e is not OutOfMemoryException) { }
+        if (config is not null)
+        {
+            yield return Path.Combine(config, "replication.json");
+            yield return Path.Combine(config, "network.json");
+            yield return Path.Combine(config, "chat.json");
+        }
+        if (server is not null) yield return Path.Combine(server, "enshrouded_server.json");
     }
 
     /// <summary>Starts following <paramref name="path"/> without waiting for the disk: its first read runs on the pool at
@@ -86,14 +125,15 @@ internal static class WatchedFiles
         }
     }
 
-    /// <summary>Whether the caller is the tick thread (tests replace it).</summary>
+    /// <summary>Whether the caller is the tick thread during play: the mods are loaded (tests replace it). While Kiln loads
+    /// (a mod's OnLoad) the tick may wait for the disk; then it is the load's time, not the world's.</summary>
     internal static Func<bool> OnTickThread = IsTickThread;
 
     private static bool IsTickThread()
     {
         try
         {
-            return Backend.Current.IsTickThread;
+            return Lifecycle.ModsLoaded && Backend.Current.IsTickThread;
         }
         catch
         {

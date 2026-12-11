@@ -59,6 +59,13 @@ internal sealed unsafe class WorldStore
 
     internal static bool PrunesAt(int confirmation) => confirmation >= PruneFirst && (confirmation - PruneFirst) % 10 == 0;
 
+    /// <summary>Committed manifests over which the process's first confirmation prunes at once (review 32.36.1): twice the
+    /// generations a pruning keeps. A folder pruned at its last session holds about <see cref="KeepGenerations"/> plus the
+    /// game's backups' generations; only sessions that ended before their first pruning, many times over, bring it here.</summary>
+    internal const int CrowdedManifests = 2 * KeepGenerations;
+
+    internal static bool PruneIfCrowdedAt(int confirmation) => confirmation == 1 && PruneFirst > 1;
+
     /// <summary>The world session the writer's jobs belong to: a load and a world close start a new one, so what the writer
     /// knows of one session (the generation it confirmed last, the newest one forced to disk) never counts in another.
     /// Unique in the process (tests make stores of their own; they share the one writer).</summary>
@@ -744,7 +751,7 @@ internal sealed unsafe class WorldStore
         ServiceCharacters.RaiseCommitted(rev, unix, _epoch);
         var job = new SaveWriter.CommitJob
         {
-            Epoch = _epoch, Root = Root, WorldId = WorldId, Rev = rev, Unix = unix, Reason = reason, Prune = PrunesAt(++_commits),
+            Epoch = _epoch, Root = Root, WorldId = WorldId, Rev = rev, Unix = unix, Reason = reason, Prune = PrunesAt(++_commits), PruneIfCrowded = PruneIfCrowdedAt(_commits),
             WorldFile = unix == 0 ? SavesRuntime.WorldFile : null,
         };
         // Every confirmation carries the save folder: a pruning that stopped for a staging runs again at the next one, and

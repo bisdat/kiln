@@ -134,6 +134,36 @@ internal static partial class NetAdvertise
             NetEngine.Log(LogLevel.Warn, $"network.json serverId '{configured}' is not a valid id ([A-Za-z0-9][A-Za-z0-9._-]{{0,63}}); using the generated one");
         }
         if (_generatedId is { } g) return g;
+        // one generation at a time: Kiln.Network's start reads it on the pool (PrimeServerId) while a first join may ask on
+        // the tick; two threads must not make two ids
+        lock (IdLock)
+        {
+            if (_generatedId is { } again) return again;
+            return ReadOrMakeServerId();
+        }
+    }
+
+    private static readonly object IdLock = new();
+
+    /// <summary>Kiln.Network's start: the server id read (or made) on the pool now, not at the first WELCOME/REJECT on the
+    /// server tick (review 32.36.1, HTR: a first read there waits for a slow disk). A join meanwhile waits for it (IdLock).</summary>
+    internal static void PrimeServerId()
+    {
+        if (OffTickPoller.InlineForTests) return;
+        Task.Run(static () =>
+        {
+            try
+            {
+                _ = ServerId(NetEngine.Config);
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+            }
+        });
+    }
+
+    private static string ReadOrMakeServerId()
+    {
         try
         {
             var path = IdFile;

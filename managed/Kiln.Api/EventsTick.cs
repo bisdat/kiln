@@ -81,6 +81,8 @@ internal static class ServiceTick
          ("Kiln.Blocks", "Kiln.NpcSpeechStartup"),
          // 0.2.0-dev.32.16 (Shaper K12): bases.members and bases.may_build there before any mod asks
          ("Kiln.Blocks", "Kiln.BaseMembersStartup"),
+         // 0.2.0-dev.32.36.1: the base members file's read on the pool (an EarlyStart too: there it runs, here it is done)
+         ("Kiln.Blocks", "Kiln.BaseMembersWarm"),
          // 0.2.0-dev.31.33 (Living Legends): the channel kiln:notice, there before anyone joins
          ("Kiln.Blocks", "Kiln.NoticeStartup"),
          // 0.2.0-dev.32.3 (Living Legends, PR #47 review): the game's places read off the tick thread as soon as a world is there
@@ -105,8 +107,10 @@ internal static class ServiceTick
     /// <c>abilities.natives.sync</c> and <c>abilities.natives.attach</c> (0.2.0-dev.29: RegisterSync and Attach are accepted
     /// in OnLoad, so their rows say so there). Started again at the first tick with the rest, which does nothing for a type
     /// whose start already ran.</summary>
+    /// 0.2.0-dev.32.36.1 (HTR): Kiln.Blocks' base members file, read on the pool from here (Kiln.BaseMembersWarm), not at
+    /// the first service tick on the tick thread; it reports no rows.
     internal static readonly (string Assembly, string Type)[] EarlyStart =
-        [("Kiln.World", "Kiln.WorldStartup"), ("Kiln.Abilities", "Kiln.AbilitiesStartup")];
+        [("Kiln.World", "Kiln.WorldStartup"), ("Kiln.Abilities", "Kiln.AbilitiesStartup"), ("Kiln.Blocks", "Kiln.BaseMembersWarm")];
 
     private static readonly object Lock = new();
     // Kiln's own parts of the run, timed like the handlers (PreTiming); queued events are timed one by one (Events.DrainQueued)

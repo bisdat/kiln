@@ -64,6 +64,7 @@ internal static partial class PetsRuntime
             PendingEvents.Enqueue(new PetDefinitionChangedEvent(before, d));
         }
         if (note is not null) Log(LogLevel.Info, $"Kiln.Pets: pet {d.Id}: {note}");
+        PetClearance.WatchFiles(d.Id);  // its clearance files read on the pool now, not at its first walk on the tick
         // the defining mod unloads: its pets' bodies are retired (records and wishes kept; the definition goes dormant)
         if (ModContext.CurrentMod is { } owner && Watched.Add(owner)) owner.Retiring += () => ModUnloaded(owner.Info.Id);
         EnsureTick();

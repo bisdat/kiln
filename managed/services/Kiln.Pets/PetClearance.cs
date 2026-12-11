@@ -378,6 +378,22 @@ internal static class PetClearance
         if (GameBuild == RunningBuild) _ = Running.Value;
     }
 
+    /// <summary>Pets.Define: the clearance files that can answer for the definition are read on the pool now.</summary>
+    internal static void WatchFiles(string definitionId)
+    {
+        // the server's clearance file read on the pool now (WatchedFiles), not at the first pet's walk on the tick, where
+        // until that read is done the pet would follow the mod's or Kiln's profile (HTR 32.36: first reads on the tick)
+        if (SourcesOn && !OffTickPoller.InlineForTests)
+            try
+            {
+                WatchedFiles.Watch(ServerFile());
+                if (ModOf(definitionId) is { } mod && ModFolder(mod) is { } dir) WatchedFiles.Watch(Path.Combine(dir, "pets", FileName));
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+            }
+    }
+
     private static bool Identifying() => GameBuild == RunningBuild && !Running.Value.IsCompleted;
 
     private static int? RunningBuild()

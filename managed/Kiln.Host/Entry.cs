@@ -999,6 +999,9 @@ internal sealed unsafe class HostRuntime : IHostServices, IKilnBackend
         _lastAllocated = GC.GetTotalAllocatedBytes();
         (_gc0, _gc1, _gc2, _gcPause) = (GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2), GC.GetTotalPauseDuration());
         Lifecycle.Phase = ServerPhase.Booting;
+        // the services' settings files read on the pool from here, while Kiln and the world load: the world's first steps
+        // and a player's join find them read (WatchedFiles; HTR 32.36, a first read on the tick waited for a slow disk)
+        WatchedFiles.WatchKilnSettings();
         ServiceTick.StartEarlyServices();  // rows a mod reads in OnLoad (world.transform_scale), decided before it does
         _mods.LoadAll();
         _staged?.ConfirmKiln();  // a Kiln update this start booted got as far as the mods: it stays

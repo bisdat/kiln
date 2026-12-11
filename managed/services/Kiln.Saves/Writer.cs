@@ -72,37 +72,54 @@ internal sealed unsafe class SaveWriter
     /// <summary>The process's one writer (one runner at a time, started at the first save).</summary>
     internal static readonly SaveWriter Shared = new();
 
-    // kiln-game-value: not a game value: Win32 SetThreadPriority THREAD_MODE_BACKGROUND_BEGIN / _END.
-    private const int BackgroundBegin = 0x00010000, BackgroundEnd = 0x00020000;
+    // kiln-game-value: not a game value: NT THREADINFOCLASS ThreadIoPriority (22) and IO_PRIORITY_HINT (wdm.h: very low 0,
+    // low 1, normal 2).
+    private const int ThreadIoPriority = 22, IoPriorityVeryLow = 0;
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll", ExactSpelling = true)]
     private static extern nint GetCurrentThread();
 
-    [System.Runtime.InteropServices.DllImport("kernel32.dll", ExactSpelling = true)]
-    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
-    private static extern bool SetThreadPriority(nint thread, int priority);
+    [System.Runtime.InteropServices.DllImport("ntdll.dll", ExactSpelling = true)]
+    private static extern int NtQueryInformationThread(nint thread, int infoClass, out int info, int length, out int returned);
 
-    /// <summary>This thread's file work goes behind everyone else's until <see cref="EndBackgroundIo"/> (Windows background
-    /// mode: very low I/O and CPU priority; 0.2.0-dev.32.36.1, for pruning). False where it is not available (not Windows,
-    /// or the call refused): then nothing is to be ended. Runs on a pool thread: always end it before the thread goes back.</summary>
-    internal static bool BeginBackgroundIo()
+    [System.Runtime.InteropServices.DllImport("ntdll.dll", ExactSpelling = true)]
+    private static extern int NtSetInformationThread(nint thread, int infoClass, ref int info, int length);
+
+    /// <summary>Tests: whether the calls below are made (the real one: on Windows).</summary>
+    internal static Func<bool> LowIoAvailable = OperatingSystem.IsWindows;
+
+    /// <summary>This thread's file work goes behind everyone else's (its I/O priority very low) until
+    /// <see cref="EndLowIo"/>, for pruning (0.2.0-dev.32.36.1). Only the I/O priority: its CPU and memory priority stay as
+    /// they are. Review 32.36.1: Windows' background mode (SetThreadPriority THREAD_MODE_BACKGROUND_BEGIN) lowers those too,
+    /// and its documentation warns of priority inversions for a thread that shares heaps and locks with others; a managed
+    /// thread always shares the GC heap and must reach a safe point when the tick thread's allocation collects, which a
+    /// low-priority thread on a busy 4-thread CPU (HTR's) may not do for seconds. Returns the priority to restore, or -1
+    /// when nothing was changed (not Windows, the call refused (Wine), or already that low): then nothing is to be ended.
+    /// Runs on a pool thread: always end it before the thread goes back.</summary>
+    internal static int BeginLowIo()
     {
-        if (!OperatingSystem.IsWindows()) return false;
+        if (!LowIoAvailable()) return -1;
         try
         {
-            return SetThreadPriority(GetCurrentThread(), BackgroundBegin);
+            var thread = GetCurrentThread();
+            if (NtQueryInformationThread(thread, ThreadIoPriority, out var before, sizeof(int), out _) != 0) return -1;
+            if (before <= IoPriorityVeryLow) return -1;
+            var low = IoPriorityVeryLow;
+            return NtSetInformationThread(thread, ThreadIoPriority, ref low, sizeof(int)) == 0 ? before : -1;
         }
         catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException)
         {
-            return false;
+            return -1;
         }
     }
 
-    internal static void EndBackgroundIo()
+    /// <summary>Restores the I/O priority <see cref="BeginLowIo"/> returned (nothing for -1).</summary>
+    internal static void EndLowIo(int before)
     {
+        if (before < 0) return;
         try
         {
-            SetThreadPriority(GetCurrentThread(), BackgroundEnd);
+            NtSetInformationThread(GetCurrentThread(), ThreadIoPriority, ref before, sizeof(int));
         }
         catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException)
         {
@@ -224,12 +241,17 @@ internal sealed unsafe class SaveWriter
         }
     }
 
-    /// <summary>A confirmation after the world write, with the store's pruning on the 1st, 11th, 21st... of a process.</summary>
+    /// <summary>A confirmation after the world write, with the store's pruning on the 3rd, 13th, 23rd... of a process
+    /// (<see cref="WorldStore.PruneFirst"/>), and on the 1st when the manifests are crowded (<see cref="PruneIfCrowded"/>).</summary>
     internal sealed class CommitJob : Job
     {
         public required uint Rev, Unix;
         public required SaveReason Reason;
         public required bool Prune;
+        /// <summary>The process's first confirmation while the first pruning waits for a later one: it prunes after all when
+        /// the folder keeps more manifests than <see cref="WorldStore.CrowdedManifests"/> (sessions that ended before their
+        /// first pruning, again and again, never let the folder grow without bound). Its look is one folder listing.</summary>
+        public bool PruneIfCrowded;
         public string? WorldFile;  // when the event had no file time: its header is read here
         public string? SaveDir;    // pruning keeps the generations of the world files in it (and its backup/)
     }

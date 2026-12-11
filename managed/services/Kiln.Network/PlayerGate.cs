@@ -25,6 +25,20 @@ internal static class PlayerGate
         PlayerAdmin.Kicker = Kick;
         PlayerAdmin.KickOff = WhyOff;
         ReportCapabilities();
+        // the ban list read on the pool now, not at the first named player's check on the server tick (review 32.36.1, HTR:
+        // a first read there waits for a slow disk). Never answered from before it is read: a check meanwhile waits for
+        // this read (the store's lock), as it read the file itself before.
+        if (!OffTickPoller.InlineForTests)
+            Task.Run(static () =>
+            {
+                try
+                {
+                    _ = PlayerAdmin.Store.Active(DateTimeOffset.UtcNow);
+                }
+                catch (Exception e) when (e is not OutOfMemoryException)
+                {
+                }
+            });
     }
 
     /// <summary>Why kicks do not work in this process right now; null when they do.</summary>

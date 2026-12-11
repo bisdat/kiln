@@ -22,11 +22,12 @@ internal static class LastServer
     /// (<see cref="NetRefusal.Missing"/>), not every required mod this client lacks.</summary>
     public static void Record(string outcome, string? reason, NetServerAdvert advert, string? serverKiln, IReadOnlyList<string>? refusedFor = null)
     {
-        var local = LocalMods();
+        var kiln = KilnMods();  // Mods.All here, on the answer's thread; state/native.json is read on the pool (review 32.36.1)
         Task.Run(() =>
         {
             try
             {
+                var local = WithNative(kiln);
                 var entry = Answer(outcome, reason, advert, serverKiln, refusedFor, IsHosted(advert), local, KilnPaths.Server, DateTime.UtcNow);
                 Write(FilePath, entry);
                 NetEngine.Log(LogLevel.Info, LogLine(entry));
@@ -140,7 +141,7 @@ internal static class LastServer
 
     /// <summary>This client's Kiln and native mods (managed mods from Kiln.Host, native mods from state/native.json). Other
     /// engines' mods are read from the game folder by <see cref="Lacking"/>.</summary>
-    private static List<Local> LocalMods()
+    private static List<Local> KilnMods()
     {
         var list = new List<Local>();
         try
@@ -152,6 +153,12 @@ internal static class LastServer
         catch (Exception)
         {
         }
+        return list;
+    }
+
+    // the native mods of state/native.json added (a file: the pool's part)
+    private static List<Local> WithNative(List<Local> list)
+    {
         try
         {
             var native = Path.Combine(KilnPaths.State, "native.json");
