@@ -99,7 +99,8 @@ game's component (its references are its own) still works.
 
 **Where the calls live.** The catalog is on `Vfx` (`Layout`, `GameLayouts`, `GameLayoutsSource`: any thread). The setters are on `VfxCarried`:
 `Vfx`'s calls play effects and follow the side (a server relays them to Kiln clients), so by Kiln's contract none of its members is
-tick-thread-only, while these change game data and need the tick on every side.
+tick-thread-only, while these change game data and need the tick on every side. `Color` (`Kiln.Color`) is Kiln.Api's since
+0.2.0-dev.32.37 (it was Kiln.Ui's, which forwards it): a tint needs only `Vfx` in `KilnServices`, not `Ui` (KILN108).
 
 ```csharp
 // a clone that carries a game VFX in green, twice as big: every client starts it so, joiners too

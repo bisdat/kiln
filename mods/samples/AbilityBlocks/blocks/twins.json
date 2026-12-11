@@ -11,8 +11,8 @@
     "burn-json": { "damage": { "fire": 10 }, "flinch": "none", "applies": "kindled-json" }
   },
   "perks": {
-    "ember-edge-json": { "name": "Ember Edge", "description": "Hits may set the target alight.", "onHit": [ { "chance": 0.25, "then": [ "burn-json" ] } ] },
-    "ember-might-json": { "name": "Ember Might", "modifies": { "strength": 3 } }
+    "ember-edge-json": { "name": "Ember Edge", "description": "Hits may set the target alight.", "value": "25%", "onHit": [ { "chance": 0.25, "then": [ "burn-json" ] } ] },
+    "ember-might-json": { "name": "Ember Might", "value": "3", "modifies": { "strength": 3 } }
   },
   "weapons": {
     "ember-blade-json": {

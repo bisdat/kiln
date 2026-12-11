@@ -174,8 +174,8 @@ look a type up here before you guess its entry.
 `Eml` (EML hash and data helpers) is also a service name. `DevTools`, `Replication` and `Example` are Kiln's own and a
 mod does not list them. Two things this table settles:
 - **Same name in two places.** `Rarity` (Kiln.Blocks) is what a block says; `ItemRarity` (Kiln.Items) is what an item or the
-  gear API says. `Color` and `KeyChord` are Kiln.Ui's. A type that sits in `Kiln.Api` (`ItemInstanceRef`, `EntityId`) needs
-  no entry.
+  gear API says. `KeyChord` is Kiln.Ui's. A type that sits in `Kiln.Api` (`ItemInstanceRef`, `EntityId`, and `Color` since dev.32.37,
+  so `VfxCarried.Tint` needs no `Ui`) needs no entry.
 - **`Is.*` and `Act.*` are C# 14 extension members.** `Is` and `Act` are static classes in Kiln.Creatures with a few plain
   members (`Is.Day`, `Is.HealthBelow`, `Act.Attack`, `Act.SetPhase`). Most of the rule helpers (`Is.InCombat`,
   `Is.HasTarget`, `Is.TargetIsPlayer`, `Is.EnemiesNear`, `Is.SummonsBelow`, `Act.Flee`, `Act.Heal`, `Act.Cast`,

@@ -116,7 +116,8 @@ var n = kiln.Run(() => Players.Count);          // Kiln API only through Run/As:
   (dev.28+ also switches off rows built from it). The page's table "What is real offline" lists each row.
 - Newer fakes and phases: dev.28+ `KilnHarness.BootPhase` (runs `OnBoot`, [boot.md](boot.md)), `kiln.Queries`,
   `KilnHarness.Terrain`; dev.29+ `KilnHarness.Programs` (program wraps, [world-programs.md](world-programs.md)),
-  `KilnHarness.ComponentChanges`, `kiln.ImpactNatives` (`[ImpactNative]` methods, `RegisterSync`, attachments), world-table
+  `KilnHarness.ComponentChanges`, `kiln.ImpactNatives` (`[ImpactNative]` methods, `RegisterSync`, attachments; dev.32.37+
+  `new FakeNativeContext(self, impactId, program, site)` gives a settable `NativeContext` to call a native directly), world-table
   and buff budgets; dev.29.18+ `kiln.Tasks.Settle()` / `Live` and `KilnHarnessOptions.Side` (dedicated server, hosting
   or joined client; `EnterWorld`, `LeaveWorld`, `OnMainThread`), `FakeWorld.BusyReads`/`BusyWrites` (no experimental opt-in from dev.30.7 / mod API 0.2.16)
   ([tasks.md](tasks.md)); dev.29.19+ `kiln.LogFile` and `kiln.ReadLogFile()` read the harness's kiln.log while it is

@@ -18,7 +18,9 @@ deals: test `e.Target == creature` for the hits it takes. A filtered hit handler
 held for it. `Events.On<T>(handler, default)` no longer compiles (priority or filter?): write `EventPriority.Normal`.
 Priorities `Highest, High, Normal, Low, Lowest, Monitor`. `CancelableEvent.Cancel()`, `ResultEvent` (`Allow`,
 `Deny`). Build your own events only when `Events.HasSubscribers<T>()`. Each service page lists its events with
-thread, cancel meaning and writable fields: read it before relying on one. Some player-facing events are built but not yet
+thread, cancel meaning and writable fields: read it before relying on one. Bus events run on the tick thread (Pre);
+synchronous hooks (`SpellEvents.*`, `Combat.OnRelease`/`OnCost`/`OnRegen`/`OnDamageCalculated`, `Abilities.OnDamage`,
+`[ImpactNative]`, `Content.OnRoll`) run on game job threads: per-thread table in docs/kiln/events.md ("Which thread runs a handler"). Some player-facing events are built but not yet
 confirmed with a real player. dev.29+ events a mod can refuse (`EntityDyingEvent`, `ItemPickingUpEvent`,
 `PlayerEquippingEvent`) and component watches: [gameplay.md](gameplay.md). Since 0.2.0-dev.32.30, subscribing only to
 `EntityDamagedEvent` captures `ImpactId`, `ProgramId`, `DamageByType`, and `OwnerPlayer` without enabling `kiln.combat`'s

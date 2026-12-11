@@ -5,6 +5,13 @@ stable after release. Fields take inline blocks, handles, names in this mod, or 
 `kiln lint` and `kiln blocks show <name>` expose errors and the lowered result. These additions require dev.20+ (dev.19
 lacks them); later additions are marked with their build.
 
+**When handles are there (dev.32.37+).** `Blocks.Find(name)` in `OnLoad` finds the mod's own code blocks and compiles the asked
+`blocks/*.json` block on the spot; every loaded mod's data files are compiled before the first `Content.OnReady` handler. Off
+the tick thread (`SpellEvents`, `Combat.OnRelease`, impact natives) `Find` reads lock-free, compiles nothing and has no calling
+mod: pass the mod id, or better, keep the handles/ids in fields from `OnLoad`. A miss there is logged once, not silent.
+A perk's tooltip number is its `Value` only (no guess from `Modifies`/chance; lint KL342 warns). docs/kiln/modding/blocks.md
+"When a mod's blocks are there".
+
 ## Items, loot and templates
 
 `LootTableBlock` / `lootTables` define weighted entries for rewards, container `DefaultLoot` and creature drops.

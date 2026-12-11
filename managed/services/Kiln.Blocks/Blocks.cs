@@ -124,12 +124,88 @@ public static partial class Blocks
 
     /// <summary>A block a mod defined (its id, or null: the calling mod), or null. A block the mod staged in <see cref="Mod.OnBoot"/>
     /// and its boot generation committed is found from the commit on, also in <c>OnLoad</c> before its runtime activation and after the
-    /// mod's runtime unload: the boot content stays in the game until the process ends.</summary>
+    /// mod's runtime unload: the boot content stays in the game until the process ends.
+    /// <para>When (since 0.2.0-dev.32.37): a mod's own blocks are found from <c>OnLoad</c> on, those of its <c>blocks/*.json</c>
+    /// too. On the tick thread, the calling mod's own name that its data files define and the data pass has not compiled yet is
+    /// compiled now (as a block that names it would), so <c>OnLoad</c> and <c>Content.OnReady</c> get the handle; Kiln also
+    /// compiles every loaded mod's data files before its first <c>Content.OnReady</c> handlers run. Another mod's data-file
+    /// block is there from that mod's data pass, and at the latest when content is ready.</para>
+    /// <para>Threads: any. Off the tick thread (an impact native, <c>SpellEvents</c>, <c>Combat.OnRelease</c>) it reads what is
+    /// there without a lock and compiles nothing, so pass <paramref name="mod"/> (a game job thread has no calling mod) and
+    /// look the handles up in <c>OnLoad</c> or <c>Content.OnReady</c> once, keeping them in a field. A miss there before the
+    /// mod's data files compiled is logged once per name, not silent.</para></summary>
+    /// <param name="name">The block's name in its mod.</param>
+    /// <param name="mod">The mod's id; null: the calling mod (only known on the tick thread, in the mod's own code).</param>
+    [AnyThread]
     public static BlockHandle? Find(string name, string? mod = null)
     {
-        var id = mod ?? BlocksBridge.CallerModId;
-        if (id == null) return null;
-        return Mods_.TryGetValue(id, out var m) && m.Handles.TryGetValue(name, out var h) ? h : BootHandles.Find(id, name);
+        var caller = BlocksBridge.CallerModId;
+        var id = mod ?? caller;
+        if (id == null)
+        {
+            WarnOnce($"{name}\0", $"blocks: Blocks.Find(\"{name}\") was asked with no mod id outside a mod's code (a game job thread has no calling mod) and finds nothing: pass the mod's id, Blocks.Find(\"{name}\", \"<mod>\")");
+            return null;
+        }
+        Mods_.TryGetValue(id, out var m);
+        if (m != null && m.Handles.TryGetValue(name, out var h)) return h;
+        var tick = OnTickThread();
+        if (BootHandles.Find(id, name, build: tick) is { } boot) return boot;
+        if (tick)
+        {
+            // the calling mod's own data-file block the data pass has not reached: compiled now, as a reference by name compiles it
+            if (caller == id && CompileOwn(name) is { } own) return own;
+            return null;
+        }
+        if (m == null || !m.DataLoaded)
+            WarnOnce($"{id}\0{name}", $"blocks: {id}: Blocks.Find(\"{name}\") off the tick thread found nothing: the mod's blocks/*.json had not compiled yet " +
+                                    "(they compile on the tick thread: in OnLoad when the mod asks for one, at the data pass, and before the first Content.OnReady " +
+                                    "handlers at the latest). Look the handle up in OnLoad or Content.OnReady and keep it");
+        return null;
+    }
+
+    // The calling mod's own block of its data files, compiled at its first look-up on the tick thread. Null: no such block, or it does
+    // not compile (its error is logged here, and again by the data pass that compiles it).
+    private static BlockHandle? CompileOwn(string name)
+    {
+        if (BootFrame.Current != null || KindTransaction.Current != null) return null;
+        var id = BlocksBridge.CallerModId!;
+        if (BlocksBridge.ModDirectory(id).Length == 0) return null;  // no loaded mod's folder: no data files
+        // the data pass compiled them all already (under the owner it chose): a miss is a miss, and the ledger stays as it is
+        if (Mods_.TryGetValue(id, out var compiled) && compiled.DataLoaded) return null;
+        var m = CallerMod();
+        if (m.Handles.TryGetValue(name, out var h)) return h;
+        if (!m.Pending.TryGetValue(name, out var compile) || !m.Compiling.Add(name)) return null;
+        try
+        {
+            return compile();
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            BlocksBridge.Log(LogLevel.Warn, $"blocks: {m.Id}: Blocks.Find(\"{name}\"): its block in blocks/*.json does not compile: {e.Message}");
+            return null;
+        }
+        finally
+        {
+            m.Compiling.Remove(name);
+        }
+    }
+
+    /// <summary>Whether this is the tick thread: false when nothing can say (no game). A test sets <see cref="TickThreadForTests"/> on its thread.</summary>
+    internal static bool OnTickThread()
+    {
+        if (TickThreadForTests is { } forced) return forced;
+        try { return Game.IsTickThread; }
+        catch (Exception) { return false; }
+    }
+
+    /// <summary>Tests: what <see cref="OnTickThread"/> answers on this thread (null: the game's answer).</summary>
+    [ThreadStatic] internal static bool? TickThreadForTests;
+
+    private static readonly ConcurrentDictionary<string, byte> Warned = new(StringComparer.Ordinal);
+
+    private static void WarnOnce(string key, string text)
+    {
+        if (Warned.Count < 4096 && Warned.TryAdd(key, 0)) BlocksBridge.Log(LogLevel.Warn, text);
     }
 
     /// <summary>What a block became, as JSON: the items, recipes, templates, buffs and programs, with the values given to them.
@@ -295,8 +371,9 @@ internal sealed class ModBlocks(string id, ulong owner)
     /// <summary>Game VFX named by a block, filled in when content is ready.</summary>
     public readonly List<VfxLate> VfxLates = new();
     public bool VfxPreloaded;
-    /// <summary>Blocks of this mod's data files not compiled yet: a reference by name compiles them first.</summary>
-    public readonly Dictionary<string, Func<BlockHandle>> Pending = new();
+    /// <summary>Blocks of this mod's data files not compiled yet: a reference by name compiles them first. Written on the tick thread;
+    /// <see cref="Blocks.Find"/> may ask it from another.</summary>
+    public readonly ConcurrentDictionary<string, Func<BlockHandle>> Pending = new();
     /// <summary>The data files, read and not compiled yet; <see cref="DataLoaded"/>: compiled.</summary>
     public BlockJson.DataFiles? Data;
     public bool DataLoaded;

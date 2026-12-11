@@ -95,3 +95,17 @@ static Kiln.TestKit.FakeFocusStep.operator !=(Kiln.TestKit.FakeFocusStep? left, 
 static Kiln.TestKit.FakeFocusStep.operator ==(Kiln.TestKit.FakeFocusStep? left, Kiln.TestKit.FakeFocusStep? right) -> bool
 static Kiln.TestKit.FakePlayerBar.operator !=(Kiln.TestKit.FakePlayerBar? left, Kiln.TestKit.FakePlayerBar? right) -> bool
 static Kiln.TestKit.FakePlayerBar.operator ==(Kiln.TestKit.FakePlayerBar? left, Kiln.TestKit.FakePlayerBar? right) -> bool
+Kiln.TestKit.FakeNativeContext
+Kiln.TestKit.FakeNativeContext.Context.get -> Kiln.NativeContext
+Kiln.TestKit.FakeNativeContext.Dispose() -> void
+Kiln.TestKit.FakeNativeContext.FakeNativeContext(Kiln.EntityId self = default(Kiln.EntityId), uint impactId = 0, uint program = 0, uint site = 0) -> void
+Kiln.TestKit.FakeNativeContext.ImpactId.get -> uint
+Kiln.TestKit.FakeNativeContext.ImpactId.set -> void
+Kiln.TestKit.FakeNativeContext.Owner.get -> Kiln.ModContext?
+Kiln.TestKit.FakeNativeContext.Owner.set -> void
+Kiln.TestKit.FakeNativeContext.Program.get -> uint
+Kiln.TestKit.FakeNativeContext.Program.set -> void
+Kiln.TestKit.FakeNativeContext.Self.get -> Kiln.EntityId
+Kiln.TestKit.FakeNativeContext.Self.set -> void
+Kiln.TestKit.FakeNativeContext.Site.get -> uint
+Kiln.TestKit.FakeNativeContext.Site.set -> void

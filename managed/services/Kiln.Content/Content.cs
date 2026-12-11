@@ -122,6 +122,8 @@ public static unsafe partial class Content
     /// Runs <paramref name="handler"/> as the calling mod every time the registries are (re)applied: at world load
     /// after the data packs, and after each data-pack reload. If the world has already loaded, it runs at the next
     /// tick. Code changes made there are owned by the mod and come off when it unloads. Dropped when the mod unloads.
+    /// Since 0.2.0-dev.32.37 every loaded mod's <c>blocks/*.json</c> is compiled before the handlers run, so <c>Blocks.Find</c>
+    /// finds the mod's own blocks there.
     /// </summary>
     [TickThreadOnly]
     [RequiresCapability("kiln.content")]
@@ -154,6 +156,7 @@ public static unsafe partial class Content
             }
             lock (Lock)
                 if (!ReadyHandlers.Contains((mod, handler))) return;
+            RunBeforeReady();
             handler(new ContentReadyEvent(st.Generation, false));
         });
 
@@ -421,9 +424,30 @@ public static unsafe partial class Content
         }
     }
 
+    /// <summary>Runs on the tick thread before every ready dispatch's handlers (and before a late handler's first run): Kiln.Blocks compiles
+    /// the loaded mods' blocks/*.json there, so a mod's handler finds its own blocks and their items count as defined below.</summary>
+    internal static event Action? BeforeReady;
+
+    private static void RunBeforeReady()
+    {
+        GameDataSectionStarter.StartBlocks();  // a data-only mod's blocks/ folder: Kiln.Blocks may not have started yet
+        var outer = ModContext.CurrentMod;
+        ModContext.CurrentMod = null;  // Kiln's own work, as the data pass on its service tick: no mod is the caller
+        try { BeforeReady?.Invoke(); }
+        catch (Exception e)
+        {
+            try { Backend.Current.Log(0, LogLevel.Warn, $"Kiln.Content: before the ready handlers: {e.Message}"); } catch { }
+        }
+        finally
+        {
+            ModContext.CurrentMod = outer;
+        }
+    }
+
     internal static void Dispatch(ulong generation, bool reload)
     {
         _dispatches++;
+        RunBeforeReady();
         MissingContent.OnReady(reload);  // placeholders for recorded items nobody defines, before the save is read
         (ModContext Mod, Action<ContentReadyEvent> Handler)[] handlers;
         lock (Lock) handlers = ReadyHandlers.ToArray();

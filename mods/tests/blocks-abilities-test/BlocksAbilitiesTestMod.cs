@@ -374,11 +374,11 @@ public sealed partial class BlocksAbilitiesTestMod : Mod
         Check(Abilities.Programs.Info(BlockIds.Fnv(perk!.Get("impact").Guid)) != null, $"it runs its generated program {perk.Get("impact").Guid}");
         Check(perk.GetJson("uiValues")?["value"] is JsonArray { Count: 1 } && N(perk, "uiValues[0].value") == 5 && perk.Get("uiValues[0].valueFormat").ToString() == "Percentage", $"Value \"5%\": its tooltip row says 5, as a percentage: {perk.GetJson("uiValues")?["value"]?.ToJsonString()}");
         var might = Content.Perks.Get($"{Me}.perk-might")!;
-        Check(N(might, "uiValues[0].value") == 5 && might.Get("uiValues[0].valueFormat").ToString() == "Normal", "with no Value, one whole stat gives the row: +5");
+        Check(might.GetJson("uiValues")?["value"] is JsonArray { Count: 0 }, "with no Value, no row: nothing is guessed from its one stat (0.2.0-dev.32.37; a mod attribute's code showed as +800%)");
         var swift = Content.Perks.Get($"{Me}.perk-swift")!;
-        Check(N(swift, "uiValues[0].value") == 10 && swift.Get("uiValues[0].valueFormat").ToString() == "Percentage", "one share gives it as a percentage: +10%");
+        Check(N(swift, "uiValues[0].value") == 10 && swift.Get("uiValues[0].valueFormat").ToString() == "Percentage", "Value \"10%\" gives it as a percentage: +10%");
         var chance = Content.Perks.Get($"{Me}.perk-chance")!;
-        Check(N(chance, "uiValues[0].value") == 30, "and a single on-hit effect's chance: 30%");
+        Check(N(chance, "uiValues[0].value") == 30, "and Value \"30%\" an on-hit effect's chance: 30%");
         var quiet = Content.Perks.Get($"{Me}.perk-quiet")!;
         Check(quiet.GetJson("uiValues")?["value"] is JsonArray { Count: 0 }, "a perk with no number shows no row of the starter's");
         Check(Content.Perks.Get($"{Me}.perk-icon")?.GetJson("icon")?["value"]?.ToJsonString() == Content.Perks.Get("Perk_Damage_Ice")?.GetJson("icon")?["value"]?.ToJsonString(), "Icon: a perk takes a game perk's icon");

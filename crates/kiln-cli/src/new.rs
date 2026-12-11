@@ -235,32 +235,101 @@ fn missing_template(s: &str) -> bool {
 /// The Kiln.Templates package of the MDK feed, as the file `dotnet new install` is given: the feed's own `.nupkg`, never the
 /// package name. Installing by name (an id plus the feed as an extra source) also asks nuget.org and the user's other sources,
 /// and Kiln's packages are not published there: whoever published one under that name would get its templates installed
-/// (kiln#205). A feed without the file is an error that says so, not a fallback to the name.
+/// (kiln#205). A feed without the file is an error that says so, and the exact command, not a fallback to the name.
+/// The feed may be a flat folder of `.nupkg` files or a NuGet v3 feed's layout (`flatcontainer/<id>/<version>/`, the SDK
+/// download's `feed/`).
 fn templates_package(feed: &Path) -> Result<(PathBuf, String), CliError> {
-    tools::feed_package(feed, "Kiln.Templates").ok_or_else(|| {
+    package_in(feed, "Kiln.Templates").ok_or_else(|| {
         CliError::new(
             "not_found",
             format!(
                 "no Kiln.Templates package in the MDK feed {}: Kiln installs its templates from that file (Kiln.Templates.<version>.nupkg), \
-                 never by name from nuget.org, where Kiln's packages are not published. Point --feed (or KILN_FEED) at the folder that holds it",
-                feed.display()
+                 never by name from nuget.org, where Kiln's packages are not published. Point --feed (or KILN_FEED) at the folder that holds it. {}",
+                feed.display(),
+                install_by_hand()
             ),
         )
     })
 }
 
+/// `<id>.<version>.nupkg` in a flat feed folder (tools::feed_package), or in a v3 feed's hierarchical layout under `flatcontainer/` or
+/// the folder itself: `<id lower>/<version>/<id lower>.<version>.nupkg`, this kiln's version first, else the newest of its base version.
+fn package_in(dir: &Path, id: &str) -> Option<(PathBuf, String)> {
+    if let Some(found) = tools::feed_package(dir, id) {
+        return Some(found);
+    }
+    let lower = id.to_lowercase();
+    let v = tools::sdk_version();
+    let base = v.split(['-', '+']).next().unwrap_or(v).to_lowercase();
+    for root in [dir.join("flatcontainer"), dir.to_path_buf()] {
+        let pkg = root.join(&lower);
+        let file = |ver: &str| pkg.join(ver).join(format!("{lower}.{ver}.nupkg"));
+        let exact = file(&v.to_lowercase());
+        if exact.is_file() {
+            return Some((exact, v.to_string()));
+        }
+        let newest = std::fs::read_dir(&pkg)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let ver = e.file_name().to_string_lossy().into_owned();
+                let ok = ver == base || ver.starts_with(&format!("{base}-")) || ver.starts_with(&format!("{base}+"));
+                let f = file(&ver);
+                (ok && f.is_file()).then(|| (f.metadata().and_then(|m| m.modified()).ok(), f, ver))
+            })
+            .max_by_key(|(t, _, _)| *t);
+        if let Some((_, f, ver)) = newest {
+            return Some((f, ver));
+        }
+    }
+    None
+}
+
+/// The SDK download this kiln runs from: `kiln` sits next to `feed/` (a v3 feed with Kiln.Templates) and the main packages.
+fn sdk_folders() -> Vec<PathBuf> {
+    let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) else { return vec![] };
+    [dir.join("feed"), dir].into_iter().filter(|d| d.is_dir()).collect()
+}
+
+/// What to run when kiln cannot install the templates itself: the exact command, and where the file is.
+fn install_by_hand() -> String {
+    let v = tools::sdk_version();
+    let lv = v.to_lowercase();
+    format!(
+        "To install them yourself: dotnet new install <folder>/Kiln.Templates.{v}.nupkg --force (the SDK download has the file as \
+         sdk/feed/flatcontainer/kiln.templates/{lv}/kiln.templates.{lv}.nupkg, also at \
+         https://frostdev.io/kiln/downloads/{v}/sdk/feed/flatcontainer/kiln.templates/{lv}/kiln.templates.{lv}.nupkg), then run kiln new again"
+    )
+}
+
+/// Installs Kiln.Templates from the MDK feed, else from the SDK download this kiln runs from. `--force`: a Kiln.Templates of the same
+/// version installed before (an older build of it, without a newer template) is replaced. None found, or the install failed: an
+/// error with the exact command.
 fn install_templates(feed: Option<&Path>, hive: &[String], json: bool) -> Result<()> {
-    let Some(feed) = feed else {
-        return Err(CliError::new("not_found", "Kiln.Templates is not installed and no MDK feed is known (--feed, KILN_FEED)").into());
+    let found = match feed {
+        Some(f) => Some(templates_package(f).or_else(|e| sdk_folders().iter().find_map(|d| package_in(d, "Kiln.Templates")).ok_or(e))?),
+        None => sdk_folders().iter().find_map(|d| package_in(d, "Kiln.Templates")),
     };
-    let (nupkg, v) = templates_package(feed)?;
+    let Some((nupkg, v)) = found else {
+        return Err(CliError::new(
+            "not_found",
+            format!("Kiln.Templates is not installed, and no MDK feed is known (--feed, KILN_FEED) nor found next to this kiln. {}", install_by_hand()),
+        )
+        .into());
+    };
     out::say(json, format!("installing Kiln.Templates {v} from {}", nupkg.display()));
     let mut cmd = Command::new("dotnet");
-    cmd.arg("new").arg("install").arg(&nupkg);
+    cmd.arg("new").arg("install").arg(&nupkg).arg("--force");
     cmd.args(hive);
     let s = tools::run_passthrough(&mut cmd, json)?;
     if !s.success() {
-        return Err(CliError::new("template_failed", "dotnet new install Kiln.Templates failed").into());
+        return Err(CliError::new(
+            "template_failed",
+            format!("dotnet new install Kiln.Templates failed; run it yourself to see why: dotnet new install \"{}\" --force", nupkg.display()),
+        )
+        .into());
     }
     Ok(())
 }
@@ -329,6 +398,26 @@ mod tests {
         std::fs::write(dir.join(format!("Kiln.Templates.{}.nupkg", tools::sdk_version())), b"x").unwrap();
         let (file, v) = templates_package(&dir).unwrap();
         assert!(file.is_file() && file.starts_with(&dir) && file.extension().is_some_and(|x| x == "nupkg"), "{file:?}");
+        assert_eq!(v, tools::sdk_version());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The SDK download's feed is a NuGet v3 layout (`feed/flatcontainer/kiln.templates/<version>/kiln.templates.<version>.nupkg`):
+    /// kiln finds the file there, and a feed with none says the exact command to run (the More Spells report: `kiln new spell` failed
+    /// with no way forward).
+    #[test]
+    fn templates_are_found_in_a_v3_feed_layout_and_a_missing_one_names_the_command() {
+        let dir = std::env::temp_dir().join(format!("kiln-new-v3-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let lv = tools::sdk_version().to_lowercase();
+        let e = templates_package(&dir).unwrap_err();
+        assert!(e.message.contains(&format!("dotnet new install <folder>/Kiln.Templates.{}.nupkg --force", tools::sdk_version())), "{}", e.message);
+        assert!(e.message.contains(&format!("sdk/feed/flatcontainer/kiln.templates/{lv}/kiln.templates.{lv}.nupkg")), "{}", e.message);
+        let at = dir.join("flatcontainer/kiln.templates").join(&lv);
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::write(at.join(format!("kiln.templates.{lv}.nupkg")), b"x").unwrap();
+        let (file, v) = templates_package(&dir).unwrap();
+        assert_eq!(file, at.join(format!("kiln.templates.{lv}.nupkg")));
         assert_eq!(v, tools::sdk_version());
         let _ = std::fs::remove_dir_all(&dir);
     }

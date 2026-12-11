@@ -130,6 +130,32 @@ docs. Added in docs/kiln/services/combat.md and gameplay.md: `EntityKnockbackEve
 `EntityHealEvent.Cause` (Hit, Kiln, Regeneration, Attribute) in Kiln.Combat; `EntityJoinLevelEvent`,
 `EntityLeaveLevelEvent` (every entity, filtered by `Gameplay.WatchEntities`) and `ItemTossEvent` in Kiln.Gameplay.
 
+### Which thread runs a handler
+Checked in code for 0.2.0-dev.32.37.
+Every event class on this page is posted on the tick thread (Pre), where any API works. The synchronous hooks below are
+not events: Kiln calls them inside the game's simulation step, on the game's own threads, possibly several at once.
+There: read and decide, keep shared state thread-safe (`ConcurrentDictionary`, `Interlocked`, `lock` held briefly),
+don't block, don't call `[TickThreadOnly]` APIs, and queue other work with `Context.Scheduler.Post` (in an impact native,
+`ctx.Post`). Register every one of them on the tick thread (in `OnLoad`).
+
+| Handler | Runs on | Source of truth |
+|---|---|---|
+| `Events.On<T>` for every event above (`EntityDamagedEvent`, `EntityHurtEvent`, `EntityHealEvent`, `EntityDeathEvent`, `EntityFallEvent`, `PlayerActionEvent`, `ContentReadyEvent`, ...) | the tick thread, in Pre (hits are held one step for hurt/heal handlers) | `Kiln.Combat/CombatEvents.cs` header, `Combat.cs` `Dispatch` |
+| `Content.OnReady` | the tick thread | `Kiln.Content/Content.cs` `Dispatch` |
+| `SpellEvents.OnCastStart`, `OnCastReady`, `OnCast`, `OnImpact` | the game's job threads inside the server world's step, several at once (each cast, each delivery's program) | `Kiln.Abilities/Spells/SpellEvents.cs`, [modding/spell-events.md](modding/spell-events.md) |
+| `Combat.OnRelease` | the worker thread that runs the server world's action sequences | `Kiln.Combat/ReleaseEvent.cs`, [services/combat.md](services/combat.md) |
+| `Combat.OnCost`, `Combat.OnRegen` | the game's job threads | `Kiln.Combat/CostRegenNative.cs` |
+| `Combat.OnDamageCalculated` | the worker thread that concludes the step's hits | `Kiln.Combat/DamageCalculation.cs` |
+| `Abilities.OnDamage`, `Abilities.Natives.Wrap` | the thread that runs the program (a job thread; the dedicated server's lab saw the tick thread, a client host's job threads) | `Kiln.Abilities/Natives.cs`, [services/abilities.md](services/abilities.md) |
+| an `[ImpactNative]` method, `Abilities.Natives.RegisterSync` | inside the program's call, on impact_simulation's thread, never the tick thread | `Kiln.Abilities/ImpactNatives.cs`, [modding/impact.md](modding/impact.md) |
+| `Content.OnRoll` | a game job thread, server world only | [services/content.md](services/content.md) |
+| `Players.OnJumpSelecting` | the game's job thread (prediction may replay it) | [services/player-state.md](services/player-state.md) |
+| `RenderFrameEvent` | the game's render thread (client) | [render.md](render.md) |
+
+What these handlers may read: their own event or call, `Attributes` (mod attributes), and Kiln calls marked `[AnyThread]`,
+such as `Blocks.Find(name, mod)`, which reads without a lock. A job thread has no calling mod, so pass the mod id; look
+your blocks up once in `OnLoad` or `Content.OnReady` and keep the handles (see [modding/blocks.md](modding/blocks.md#when-a-mods-blocks-are-there)).
+
 ### Render thread (Kiln.Ui, client)
 One event is posted **outside the tick thread**: `RenderFrameEvent`, once per presented frame on the game's render
 thread, while a handler subscribes to that class (a `KilnEvent` catch-all does not get it). Handlers draw through it

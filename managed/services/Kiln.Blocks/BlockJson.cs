@@ -301,7 +301,7 @@ internal static class BlockJson
             finally
             {
                 mod.Compiling.Remove(name);
-                mod.Pending.Remove(name);
+                mod.Pending.TryRemove(name, out _);
             }
         }
         return n;
@@ -395,7 +395,28 @@ internal static class BlocksStartup
     }
     private static readonly object Gate = new();
 
-    static BlocksStartup() => Touch();
+    static BlocksStartup()
+    {
+        Touch();
+        Content.BeforeReady += BeforeReady;
+    }
+
+    /// <summary>Content is ready (Kiln.Content, before its ready handlers and the missing-content pass): every loaded mod's data files are
+    /// compiled now if the data pass has not reached them, so a mod's <c>Content.OnReady</c> handler finds its own blocks
+    /// (<see cref="Blocks.Find"/>), and their items are defined before the world's missing items are looked for. Tick thread.</summary>
+    internal static void BeforeReady()
+    {
+        try
+        {
+            CompileLoaded();
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            BlocksBridge.Log(LogLevel.Warn, $"blocks: compiling the data files before content ready stopped: {e.Message} (the data pass goes on)");
+        }
+        foreach (var m in Mods.All)
+            if (m.IsLoaded) BootHandles.Warm(m.Id);
+    }
 
     public static void Touch()
     {
@@ -441,6 +462,7 @@ internal static class BlocksStartup
             {
                 NpcBodies.ModLoaded(m.Id);
                 FollowLoad(m);
+                BootHandles.Warm(m.Id);  // a look-up off the tick thread reads the map built here (Blocks.Find)
             }
             else if (m.State != ModState.Pending)
             {

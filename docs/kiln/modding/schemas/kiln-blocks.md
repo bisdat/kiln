@@ -1211,7 +1211,7 @@ An enhancement on an item, in its perks: it runs while the item is worn or in ha
 | `onHitTaken` | [hits](#hits) |  | What every hit they take does to whoever dealt it. |
 | `onKill` | [hits](#hits) |  | What a hit that kills does to what it killed. |
 | `tweak` | [tweak](#tweak) |  |  |
-| `value` | string |  | The number the tooltip shows in front of the name: "5%", "12", "2.5", "8s". Default: what one modifies entry or one on-hit effect's chance says. Pattern `^\s*-?[0-9]+(\.[0-9]+)?\s*(%\|s)?\s*$`. |
+| `value` | string |  | The number the tooltip shows in front of the name: "5%", "12", "2.5", "8s". Default: no number (since 0.2.0-dev.32.37 Kiln guesses none from modifies or a chance; kiln lint KL342). Pattern `^\s*-?[0-9]+(\.[0-9]+)?\s*(%\|s)?\s*$`. |
 | `was` | [name](#name) |  |  |
 
 ## perks

@@ -155,6 +155,7 @@ pub(crate) fn run(l: &mut Linter) {
         ui_rows(&mut out, m);
         run_bindings(&mut out, m);
         leech_places(&mut out, m);
+        perk_values(&mut out, m);
         skipped_refs += vfx(&mut out, m, cat);
         surfaces(&mut out, m);
         quests_native(&mut out, m);
@@ -2288,6 +2289,65 @@ fn leech_places(out: &mut Out, m: &LMod) {
     for f in &files {
         for mb in f.root.as_ref().and_then(|r| r.get("spells")).and_then(Node::as_object).into_iter().flatten() {
             walk(out, &f.display, &mb.key, &mb.value, &named, RECIPE);
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------- perk values ----
+
+/// A perk's tooltip number is its `value` (since 0.2.0-dev.32.37 Kiln.Blocks guesses none: a single `modifies` entry or an on-hit
+/// chance once gave the row, which showed a mod attribute's code 8 as "+800%"). A perk that changes a stat or has an on-hit chance
+/// and no value is KL342: its tooltip shows no number. Perks are the "perks" section of a blocks file and a block's inline perks
+/// (an object in a "perks" list).
+fn perk_values(out: &mut Out, m: &LMod) {
+    fn has_value(perk: &Node) -> bool {
+        perk.get("value").and_then(Node::as_str).is_some_and(|v| !v.trim().is_empty())
+    }
+    fn numbered(perk: &Node) -> Option<&'static str> {
+        if perk.get("modifies").and_then(Node::as_object).is_some_and(|m| !m.is_empty()) {
+            return Some("changes a stat");
+        }
+        let chance = |key: &str| perk.get(key).and_then(Node::as_array).is_some_and(|hits| hits.iter().any(|h| h.get("chance").is_some()));
+        (chance("onHit") || chance("onKill") || chance("onHitTaken")).then_some("has an on-hit chance")
+    }
+    fn check(out: &mut Out, file: &str, name: &str, perk: &Node, span: Span) {
+        if perk.as_object().is_none() || has_value(perk) {
+            return;
+        }
+        if let Some(what) = numbered(perk) {
+            out.push(Diagnostic::new(file, codes::PERK_VALUE, span, &format!(
+                "perk \"{name}\" {what} and has no value: its tooltip shows no number (Kiln guesses none since 0.2.0-dev.32.37); say what players read, \"value\": \"5%\", \"12\", \"2.5\" or \"8s\"")));
+        }
+    }
+    // inline perks: objects in any "perks" list
+    fn walk(out: &mut Out, file: &str, node: &Node) {
+        if let Some(members) = node.as_object() {
+            for mb in members {
+                if mb.key == "perks"
+                    && let Some(items) = mb.value.as_array()
+                {
+                    for (i, x) in items.iter().enumerate() {
+                        let name = x.get("name").and_then(Node::as_str).map_or_else(|| format!("perks[{i}]"), str::to_string);
+                        check(out, file, &name, x, x.span);
+                    }
+                }
+                walk(out, file, &mb.value);
+            }
+        } else if let Some(items) = node.as_array() {
+            for x in items {
+                walk(out, file, x);
+            }
+        }
+    }
+    for f in m.files.iter().filter(|f| f.kind == "blocks") {
+        let Some(root) = f.root.as_ref() else { continue };
+        for mb in root.get("perks").and_then(Node::as_object).into_iter().flatten() {
+            check(out, &f.display, &mb.key, &mb.value, mb.key_span);
+        }
+        for mb in root.as_object().into_iter().flatten() {
+            if mb.key != "perks" {
+                walk(out, &f.display, &mb.value);
+            }
         }
     }
 }
