@@ -340,7 +340,15 @@ KilnResult rumble_state(uint32_t controller, KilnUiRumbleState* out);
 KilnResult rumble_set_game(uint32_t on, float strength);
 uint32_t rumble_game(float* strength);
 void rumble_owner_retired(KilnOwner owner);  // owner_retire.cpp
-void rumble_exit();                          // ui.cpp on_unload: every motor stops
+void rumble_exit();                          // ui.cpp on_unload: every motor stops (waits for the writes)
+// input.cpp's window procedure and pad poll (rumble.cpp): the game window is the foreground application or not (the motors
+// stop while it is not and come back with it); the game window is destroyed (every motor stops, at once); controller
+// 0..3 is connected again after a poll found it missing (what it should run at is sent again). Never wait for a write.
+void rumble_focus(bool foreground);
+void rumble_window_gone();
+void rumble_pad_connected(uint32_t controller);
+// Waits for the writes already handed to the thread pool (rumble_exit; the Wine harness).
+void rumble_flush();
 // input.cpp (input_device.h, 0.2.0-dev.32.2): kiln.ui.widgets' input (this overlay frame's snapshot: the device used last,
 // the glyph family, triggers, right stick, held buttons; INVALID_ARGUMENT: NULL or size too small) and set_glyphs (the
 // player's KILN_UI_PAD_GLYPHS_*; INVALID_ARGUMENT: not one). Any thread; the table's caller rules are widgets_core.cpp's.

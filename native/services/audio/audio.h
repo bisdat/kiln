@@ -101,7 +101,11 @@ bool g_read(uintptr_t addr, void* out, size_t n);
 bool vibration_init();
 KilnResult vibration_subscribe(KilnOwner owner, KilnAudioVibrationFn fn, void* user, KilnHandle* out);
 KilnResult vibration_unsubscribe(KilnHandle h);
-void vibration_status(bool* available, bool* hooked, uint32_t* subscribers, uint64_t* seen, uint64_t* reported);
+void vibration_status(bool* available, bool* hooked, uint32_t* subscribers, uint64_t* seen, uint64_t* reported, uint64_t* off_main);
+// audio.cpp's client-step drain: the local player's position (ok false: none) for the events' listener. Never waits.
+void vibration_listener(bool ok, const KilnVec3& position);
+// audio.cpp's drain (outside its g_mu): ends the subscriptions of revoked owners and takes the tap out when nobody is left.
+void vibration_sweep();
 
 // Service callbacks from the hooks (audio.cpp).
 void on_scenes_captured();

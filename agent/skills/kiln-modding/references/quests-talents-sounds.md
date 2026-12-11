@@ -208,7 +208,8 @@ Npcs.Topics(npc).Set(new NpcTopic("feed", "Here, have some bread.") // rows afte
   e.Controller, 0.5f * e.Intensity, 0.2f * e.Intensity, TimeSpan.FromMilliseconds(150), fade: true))` returns an
   `IDisposable` (ends at unload). `GamepadVibrationEvent`: `Sound` (Guid), `DisplayName` (clip name, else the GUID text),
   `Intensity` (1 for most, up to 10), `Duration` (Zero = unknown), `Positional`/`Position`/`MinDistance`/`MaxDistance`,
-  `ExtraRumble`, `Controller` (= `PadRumble.ActiveController`). Runs on the game's main thread inside its sound call: decide
-  at once, no waiting. `Audio.GamepadVibrationAvailable`. The player's "Controller rumble" setting already maps these for
+  `ExtraRumble`, `Controller` (= `PadRumble.ActiveController`), `Listener` (the local player's position at the last client
+  step, null in the menu: distance = `Listener` to `Position`). No container GUID or emitter entity (not available there).
+  Runs inside the game's sound call (expected: main thread): decide at once, no waiting (`PadRumble.Play` never waits). `Audio.GamepadVibrationAvailable`. The player's "Controller rumble" setting already maps these for
   everyone (off by default); while it is on, a mod's effects mix with Kiln's (each motor at the stronger; `PadRumble.GameRumble`).
   Docs: `docs/kiln/services/audio.md`.

@@ -177,6 +177,7 @@ enum {
     KILN_AUDIO_VIBRATION_POSITIONAL = 1u,   /* it plays at `position` (the container's hasPosition) */
     KILN_AUDIO_VIBRATION_EXTRA_RUMBLE = 2u, /* `sound` is the container's extraRumble clip, not the sound it plays */
     KILN_AUDIO_VIBRATION_DURATION = 4u,     /* duration_ns and name come from the clip's loaded resource */
+    KILN_AUDIO_VIBRATION_LISTENER = 8u,     /* `listener` holds the local player's position (its last client step) */
 };
 
 typedef struct KilnAudioVibration {
@@ -190,10 +191,13 @@ typedef struct KilnAudioVibration {
     int64_t duration_ns;    /* the clip's length; 0 when unknown */
     KilnVec3 position;      /* where it plays (meters, world), when positional */
     char name[64];          /* the clip's debug name (UTF-8, NUL-terminated, may be cut or empty) */
-} KilnAudioVibration;       /* 136 bytes */
+    KilnVec3 listener;      /* the local player's position (meters, world) at the client world's last step, when
+                               KILN_AUDIO_VIBRATION_LISTENER (in game with a spawned player; a host and a joined client) */
+} KilnAudioVibration;       /* 160 bytes */
 
-/* fn(vibration, user) on the game's main thread, inside its sound call: decide at once, no waiting, no game calls
- * (kiln.ui.input rumble_play is fine). */
+/* fn(vibration, user) on the thread the game starts the sound on (expected to be its main thread; status_json's
+ * vibration.offMain counts calls on another thread), inside its sound call: decide at once, no waiting, no game calls (kiln.ui.input
+ * rumble_play is fine: it never waits for the controller). */
 typedef void(KILN_CALL* KilnAudioVibrationFn)(const KilnAudioVibration* vibration, void* user);
 
 typedef struct KilnAudioApi {
@@ -233,7 +237,8 @@ typedef struct KilnAudioApi {
 
     /* ---- since 0.2.0-dev.32.37 (mod API 0.2.56): the game's vibration sounds (above); check header.size ----
      * subscribe_vibration: fn for every vibration sound from now on (kiln.audio hooks the game only while someone
-     *   listens). INVALID_ARGUMENT: no fn or out. UNAVAILABLE: this build's vibration site was not found (feature
+     *   listens). fn and out both NULL: only asks (KILN_OK: available; nothing is subscribed or hooked).
+     *   INVALID_ARGUMENT: one of fn and out NULL. UNAVAILABLE: this build's vibration site was not found (feature
      *   audio.vibration off). KILN_ERR_REVOKED: the owner retired (its subscriptions end with it).
      * unsubscribe_vibration: ends one (KILN_OK: a call in flight has ended). NOT_FOUND: not a live subscription.
      * Any thread. */

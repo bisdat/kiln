@@ -34,7 +34,12 @@ public readonly record struct PadRumbleState(int Controller, float Low, float Hi
 /// <item>Effects on one controller mix: each motor runs at the strongest effect's value; when the last effect ends, the
 /// motors stop.</item>
 /// <item>Effects belong to the mod that played them: <see cref="StopAll"/> ends the calling mod's, and they all end when the
-/// mod unloads. Kiln stops every motor when the game quits.</item>
+/// mod unloads.</item>
+/// <item>The motors stop by themselves while the game window is not in front (the effects keep their time and the motors
+/// follow them again when it is back), when the game closes its window or quits, and when it crashes with a motor
+/// running.</item>
+/// <item>No call waits for the controller: Kiln writes to it on a thread of its own, in order, so <see cref="Play"/> is fine
+/// inside a vibration handler or a tick handler. <see cref="State"/> shows what was written last.</item>
 /// <item>The player's "Controller rumble" setting (Settings, Kiln; off by default, as in the game on PC) is Kiln's own
 /// mapping of the game's vibration sounds (<c>Audio.OnGamepadVibration</c> in Kiln.Audio); it does not gate a mod's
 /// effects. <see cref="GameRumble"/> reads it.</item>
@@ -53,7 +58,7 @@ public readonly record struct PadRumbleState(int Controller, float Low, float Hi
 public static unsafe class PadRumble
 {
     /// <summary>The controller the player last moved (a stick off centre, a button, a trigger); controller 0 before any
-    /// moved. kiln.ui.input's <c>KILN_UI_PAD_ACTIVE</c>.</summary>
+    /// moved, and with Kiln's overlay drawing off (Kiln then reads no pad). kiln.ui.input's <c>KILN_UI_PAD_ACTIVE</c>.</summary>
     public const int ActiveController = -1;
 
     /// <summary>True where effects reach the motors: a game client whose Kiln has kiln.ui.input's rumble (0.2.0-dev.32.37)

@@ -752,11 +752,11 @@
       "writes": [
         {
           "what": "input captured for Kiln's UI (the game's input held while a Kiln window has focus)",
-          "at": "native/core/abi/services/kiln_ui_input.h:67"
+          "at": "native/core/abi/services/kiln_ui_input.h:70"
         }
       ],
       "evidence": [
-        "native/core/abi/services/kiln_ui_input.h:67"
+        "native/core/abi/services/kiln_ui_input.h:70"
       ],
       "confidence": "guess",
       "note": "input captured for Kiln's UI (the game's input held while a Kiln window has focus)"

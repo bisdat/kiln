@@ -1775,12 +1775,24 @@ PadRumbleState m = PadRumble.State(0);           // the motors as Kiln last set 
   refused it (the mod is unloading). A controller outside 0 to 3 (other than `ActiveController`), a negative duration or a
   strength that is not a number throws `ArgumentOutOfRangeException`.
 - **Which controller.** 0 to 3 is XInput's user index. `PadRumble.ActiveController` (-1) is the controller the player last
-  moved (a stick off centre, a button, a trigger); controller 0 before any moved.
+  moved (a stick off centre, a button, a trigger); controller 0 before any moved, and always with Kiln's overlay drawing
+  off (Kiln then reads no pad).
 - **Mixing.** Effects on one controller mix: each motor runs at the strongest effect's value at that moment. When the last
   effect on a controller ends, its motors stop. `State(controller)` reads the result (`Low`, `High`, `Effects`), the answer
   of XInput's last `XInputSetState` (`LastResult`: 0 OK, 1167 no controller there, `uint.MaxValue` never set) and `Sets`.
 - **Ownership.** Effects belong to the mod that played them: `StopAll()` ends the calling mod's, and they all end when the
-  mod unloads. Kiln stops every motor when the game quits. One mod's `StopAll` never touches another mod's effects.
+  mod unloads. One mod's `StopAll` never touches another mod's effects.
+- **When the motors stop by themselves.** While the game window is not the foreground application (alt-tab: the motors
+  stop, the effects' time keeps running, and the motors follow them again when the game is back in front); when the game
+  closes its window and when Kiln exits; when the game crashes with a motor running (Kiln's crash filter sets every
+  controller to 0, then hands the crash on). A process killed from outside leaves the motors to the controller's driver
+  or Steam. A controller plugged in again gets what its effects ask for at once.
+- **Threads.** Every call returns at once: Kiln writes to the controllers on a thread of its own (an XInput write is a
+  device write, and through Steam Input a call into Steam), in order, so a `Play` from a vibration handler (the game's
+  sound call) or a tick handler never waits for the controller. `State` shows what was written last.
+- **Diagnosing.** `State(c).LastResult` 0: an XInput controller took Kiln's last write at that index (nothing felt: the
+  Steam Input layout or the driver dropped it); 1167: no XInput controller there (one the game reads through DirectInput,
+  or Steam not presenting one). docs/re/pad-rumble.md has the details.
 - **The player's setting.** Settings > Kiln has **Controller rumble** (kiln.json `ui.rumble`, off by default as in the game
   on PC) and, while it is on, **Rumble strength** (`ui.rumble_strength`, 25% to 200%). It is Kiln's own mapping of the game's
   vibration sounds to rumble ([services/audio.md](services/audio.md#the-players-controller-rumble-setting)); it does not gate a
@@ -2106,7 +2118,8 @@ Kiln last set them, the effects playing, `XInputSetState`'s last answer and how 
 XInput library, the record still filled); `set_game_rumble(on, strength)` (the player's setting, Kiln.Ui's call) and
 `game_rumble(&strength)`. Effects on one controller mix (each motor at the strongest effect's value). Kiln calls
 `XInputSetState` at the export of the XInput library the game polls, so a hook there (Steam Input's) gets it as it gets the
-game's polls. `PadRumble` above is the managed face.
+game's polls; the writes run on a thread-pool thread (no call waits for them; `rumble_state` shows the last written).
+`PadRumble` above is the managed face.
 
 The pointer and drag and drop (0.2.0-dev.30.3): `pointer(&KilnUiPointer)`, `drag_source(kind, payload, len, preview)` and
 `drop_target(kind, out, capacity, &len)`, inside a frame callback, a size-guarded tail at byte 1056

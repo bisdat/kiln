@@ -894,6 +894,10 @@
         "playstation": "PlayStation",
         "switch": "Nintendo Switch"
       },
+      "rumble": "Wibracje kontrolera",
+      "rumble_about": "Kontroler wibruje wtedy, gdy zrobiłaby to gra (kontroler Xbox albo każdy kontroler, który Steam Input pokazuje jako taki). W grze na PC są wyłączone.",
+      "rumble_strength": "Siła wibracji",
+      "rumble_strength_about": "Jak mocno wibruje kontroler. 100% to tyle, ile chce gra.",
       "language_caption": "Język",
       "language": "Język"
     },

@@ -15,8 +15,17 @@
 // duration and debugName of keen::SoundResource come from the build's reflection (kiln.types) by name. A name the build
 // lacks turns off only what needs it (no position, no length), said once in kiln.log.
 //
-// The tap is in only while someone listens. Subscribers are called on the game's main thread inside its sound call, in
-// the order they subscribed; a structured exception in one removes it (logged).
+// The tap is in only while someone listens (a subscriber of an owner the core revoked goes at the next event or the next
+// client step, audio.cpp's drain: vibration_sweep, which also takes the tap out when nobody is left). Subscribers are
+// called on the thread the game starts the sound on (expected to be its main thread, not yet seen in a live run: the
+// sound system's start of a request; status_json's vibration.offMain counts calls on another thread) inside its sound
+// call, in the order they
+// subscribed; a structured exception in one removes it (logged). With nobody listening, a call through the tap (while it
+// is being taken out) costs one atomic load.
+//
+// The listener: audio.cpp's client-step drain reads the local player's position each client-world step (hosting or
+// joined) and publishes it here without a lock (vibration_listener, a sequence lock with one writer); each event carries
+// it when it is at most kListenerMaxAgeMs old (KILN_AUDIO_VIBRATION_LISTENER), so a handler on any thread has it.
 #include <windows.h>
 
 #include <algorithm>
@@ -63,8 +72,16 @@ gf::Subscription g_tap;
 KilnHandle g_next = 0;
 Layout L;
 bool g_ok = false;  // the site and its constants resolved (game_init time)
-std::atomic<uint64_t> g_seen{0}, g_reported{0};
+std::atomic<uint64_t> g_seen{0}, g_reported{0}, g_off_main{0};
 std::atomic<uint64_t> g_epoch_swept{0};
+std::atomic<uint32_t> g_live{0};           // g_subs.size(), for the tap's quick test
+std::atomic<bool> g_release_due{false};    // nobody left after a sweep inside the tap: vibration_sweep takes the tap out
+
+// the listener (vibration_listener; one writer: the client-step drain)
+constexpr uint64_t kListenerMaxAgeMs = 2000;
+std::atomic<uint32_t> g_lseq{0};
+std::atomic<double> g_lx{0}, g_ly{0}, g_lz{0};
+std::atomic<uint64_t> g_lat{0};  // GetTickCount64 of the last position; 0: none
 thread_local int t_dispatch = 0;
 const KilnAssetsApi* g_assets_api = nullptr;
 
@@ -199,6 +216,35 @@ bool call_sub(KilnAudioVibrationFn fn, const KilnAudioVibration* v, void* user) 
 void remove_locked(const std::shared_ptr<Sub>& s) {
     s->active.store(false, std::memory_order_release);
     std::erase(g_subs, s);
+    g_live.store(static_cast<uint32_t>(g_subs.size()), std::memory_order_release);
+}
+
+// Removes the subscriptions of owners revoked since the last look. Under g_mu.
+void sweep_locked() {
+    const uint64_t e = kiln::retire::epoch();
+    if (e == g_epoch_swept.load(std::memory_order_relaxed)) return;
+    g_epoch_swept.store(e, std::memory_order_relaxed);
+    std::vector<std::shared_ptr<Sub>> gone;
+    for (const auto& s : g_subs)
+        if (kiln::retire::gone(s->owner)) gone.push_back(s);
+    for (const auto& s : gone) remove_locked(s);
+}
+
+// The local player's position for this event, when fresh.
+bool read_listener(KilnVec3* out) {
+    for (int i = 0; i < 4; ++i) {
+        const uint32_t a = g_lseq.load(std::memory_order_acquire);
+        if (a & 1u) continue;
+        const uint64_t at = g_lat.load(std::memory_order_relaxed);
+        const KilnVec3 p{g_lx.load(std::memory_order_relaxed), g_ly.load(std::memory_order_relaxed),
+                         g_lz.load(std::memory_order_relaxed)};
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (g_lseq.load(std::memory_order_relaxed) != a) continue;
+        if (!at || GetTickCount64() - at > kListenerMaxAgeMs) return false;
+        *out = p;
+        return true;
+    }
+    return false;
 }
 
 // The tap, when nobody listens any more (not from inside a dispatch: the tap is running), handed out to be dropped after
@@ -209,7 +255,10 @@ gf::Subscription tap_release_locked() {
 }
 
 void on_vibration(const gf::audio::soundPlay::tap_vibration::Event& ev) {
+    if (g_live.load(std::memory_order_acquire) == 0) return;  // nobody listens (the tap is being taken out)
     g_seen.fetch_add(1, std::memory_order_relaxed);
+    const uint32_t main = g_main_thread.load(std::memory_order_relaxed);
+    if (main && GetCurrentThreadId() != main) g_off_main.fetch_add(1, std::memory_order_relaxed);
     if (static_cast<uint64_t>(L.skip) & ev.flags) return;  // the game's own "no pad output" (as it tests it next)
     if (!ev.container || !ev.entry || !ev.request) return;
     KilnAudioVibration v{};
@@ -218,18 +267,13 @@ void on_vibration(const gf::audio::soundPlay::tap_vibration::Event& ev) {
                       static_cast<const uint8_t*>(ev.request), &v))
         return;
     read_clip(&v);
+    if (read_listener(&v.listener)) v.flags |= KILN_AUDIO_VIBRATION_LISTENER;
     std::vector<std::shared_ptr<Sub>> subs;
     {
         std::lock_guard lk(g_mu);
         // owners the core revoked since the last sweep: their subscriptions end before anything is called
-        const uint64_t e = kiln::retire::epoch();
-        if (e != g_epoch_swept.load(std::memory_order_relaxed)) {
-            g_epoch_swept.store(e, std::memory_order_relaxed);
-            std::vector<std::shared_ptr<Sub>> gone;
-            for (const auto& s : g_subs)
-                if (kiln::retire::gone(s->owner)) gone.push_back(s);
-            for (const auto& s : gone) remove_locked(s);
-        }
+        sweep_locked();
+        if (g_subs.empty()) g_release_due.store(true, std::memory_order_release);  // not from inside the tap
         subs = g_subs;
         for (const auto& s : subs) s->calls.fetch_add(1, std::memory_order_acq_rel);
     }
@@ -261,6 +305,7 @@ bool vibration_init() {
 }
 
 KilnResult vibration_subscribe(KilnOwner owner, KilnAudioVibrationFn fn, void* user, KilnHandle* out) {
+    if (!fn && !out) return g_ok ? KILN_OK : KILN_ERR_UNAVAILABLE;  // only asks: nothing subscribed, nothing hooked
     if (out) *out = 0;
     if (!fn || !out) return KILN_ERR_INVALID_ARGUMENT;
     if (!g_ok) return KILN_ERR_UNAVAILABLE;
@@ -281,8 +326,34 @@ KilnResult vibration_subscribe(KilnOwner owner, KilnAudioVibrationFn fn, void* u
     s->fn = fn;
     s->user = user;
     g_subs.push_back(s);
+    g_live.store(static_cast<uint32_t>(g_subs.size()), std::memory_order_release);
+    g_release_due.store(false, std::memory_order_release);
     *out = s->handle;
     return KILN_OK;
+}
+
+void vibration_sweep() {
+    if (!g_release_due.load(std::memory_order_acquire) && kiln::retire::epoch() == g_epoch_swept.load(std::memory_order_relaxed))
+        return;
+    gf::Subscription tap;
+    {
+        std::lock_guard lk(g_mu);
+        sweep_locked();
+        tap = tap_release_locked();
+        if (!g_subs.empty() || !g_tap.ok()) g_release_due.store(false, std::memory_order_release);
+    }
+    if (tap.ok()) KA_I("audio: vibration sounds no longer observed (no subscriber)");
+    tap = gf::Subscription{};  // outside g_mu: it may wait for a tap call in flight
+}
+
+void vibration_listener(bool ok, const KilnVec3& p) {
+    g_lseq.fetch_add(1, std::memory_order_acq_rel);  // odd: being written
+    std::atomic_thread_fence(std::memory_order_release);
+    g_lx.store(p.x, std::memory_order_relaxed);
+    g_ly.store(p.y, std::memory_order_relaxed);
+    g_lz.store(p.z, std::memory_order_relaxed);
+    g_lat.store(ok ? GetTickCount64() : 0, std::memory_order_relaxed);
+    g_lseq.fetch_add(1, std::memory_order_release);
 }
 
 KilnResult vibration_unsubscribe(KilnHandle h) {
@@ -304,13 +375,14 @@ KilnResult vibration_unsubscribe(KilnHandle h) {
 }
 
 // status_json's "vibration" part
-void vibration_status(bool* available, bool* hooked, uint32_t* subscribers, uint64_t* seen, uint64_t* reported) {
+void vibration_status(bool* available, bool* hooked, uint32_t* subscribers, uint64_t* seen, uint64_t* reported, uint64_t* off_main) {
     std::lock_guard lk(g_mu);
     *available = g_ok;
     *hooked = g_tap.ok();
     *subscribers = static_cast<uint32_t>(g_subs.size());
     *seen = g_seen.load(std::memory_order_relaxed);
     *reported = g_reported.load(std::memory_order_relaxed);
+    *off_main = g_off_main.load(std::memory_order_relaxed);
 }
 
 }  // namespace kau

@@ -299,7 +299,8 @@ Ui.Tooltip.AddValues(myItem, (in UiValueContext c, in UiItemView v) => UiTooltip
   last moved; else 0..3. Effects on one controller mix (each motor at the strongest); `StopAll()` ends this mod's; they end at
   unload. `PadRumble.State(c)` (`Low`, `High`, `Effects`, `LastResult`, `Sets`), `Available`, `GameRumble` (the player's
   "Controller rumble" setting, read only; it does not gate your effects). XInput only: an Xbox pad, or a PlayStation pad with
-  Steam Input on (shown to the game as an Xbox pad); a DirectInput pad gets nothing. The game's own vibration sounds:
+  Steam Input on (shown to the game as an Xbox pad); a DirectInput pad gets nothing (`State(c).LastResult` 1167). Calls never
+  wait for the pad (writes on Kiln's thread); motors pause while the game is not in front, stop on exit and on a crash. The game's own vibration sounds:
   `Audio.OnGamepadVibration` (Kiln.Audio, `quests-talents-sounds.md`). Docs: `docs/kiln/ui.md` "Controller rumble".
 - **Outlines** (30.3+): `Ui.World.Outline(entity, new OutlineOptions { Color, Pulse, Priority, Duration, ThroughWalls = true })`
   lights an entity's model with the game's highlight and returns a `WorldOutline` to dispose. `ThroughWalls` (30.5, row

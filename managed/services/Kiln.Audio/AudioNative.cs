@@ -15,7 +15,7 @@ internal static unsafe class AudioNative
     public const uint At = 1, Follow = 2, Verify = 4, MusicSlot = 8;
 
     // KilnAudioVibration.flags (0.2.0-dev.32.37)
-    public const uint VibrationPositional = 1, VibrationExtraRumble = 2, VibrationDuration = 4;
+    public const uint VibrationPositional = 1, VibrationExtraRumble = 2, VibrationDuration = 4, VibrationListener = 8;
 
     // KilnAudioStatus.flags
     public const uint HasPlay = 1, HasVoiceover = 2, HasNarration = 4, System = 8, Manager = 16, Frames = 32, Probe = 64;
@@ -71,6 +71,7 @@ internal static unsafe class AudioNative
         public long DurationNs;
         public Vec3 Position;
         public fixed byte Name[64];
+        public Vec3 Listener;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -140,7 +141,7 @@ internal static unsafe class AudioNative
     static AudioNative()
     {
         // fail loudly in development when the mirror drifts from the C header
-        global::System.Diagnostics.Debug.Assert(sizeof(Play) == 72 && sizeof(Info) == 88 && sizeof(Status) == 144 && sizeof(Vibration) == 136 &&
+        global::System.Diagnostics.Debug.Assert(sizeof(Play) == 72 && sizeof(Info) == 88 && sizeof(Status) == 144 && sizeof(Vibration) == 160 &&
                                                 sizeof(TableV1) == V1Size && sizeof(Table) == VibrationSize);
     }
 

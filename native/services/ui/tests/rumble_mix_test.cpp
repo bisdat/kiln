@@ -94,6 +94,17 @@ int main() {
         CHECK(!s.differs(1, {}));  // 0 failed and 0 asked: nothing to stop
         CHECK(!s.differs(7, {1.f, 1.f}));
     }
+    {  // a controller plugged in again: what runs is sent again; 0 is not (a pad starts at 0)
+        Sent s;
+        s.sent(2, {0.4f, 0.2f}, true);
+        CHECK(!s.differs(2, {0.4f, 0.2f}));
+        s.forget(2);
+        CHECK(s.differs(2, {0.4f, 0.2f}));
+        CHECK(!s.differs(2, {}));
+        CHECK(!s.any_running());
+        CHECK(s.last(2) == Motors{});
+        s.forget(9);  // out of range: nothing
+    }
     CHECK(speed(0.f) == 0 && speed(1.f) == 65535 && speed(2.f) == 65535 && speed(-1.f) == 0 && speed(0.5f) == 32768);
     std::printf("rumble_mix: %d checks, %d failed\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

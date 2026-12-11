@@ -30,8 +30,11 @@ namespace Kiln;
 /// not the sound it plays.</param>
 /// <param name="Controller">The controller the player last moved: <see cref="PadRumble.ActiveController"/>; pass it to
 /// <see cref="PadRumble.Play"/>.</param>
+/// <param name="Listener">The local player's position, in metres, at the client world's last step (hosting or joined); null
+/// when it is not known (in the menu, before the player spawned). With <paramref name="Position"/> it gives the sound's
+/// distance from the player.</param>
 public sealed record GamepadVibrationEvent(Guid Sound, string DisplayName, float Intensity, TimeSpan Duration, bool Positional,
-    WorldPosition Position, float MinDistance, float MaxDistance, bool ExtraRumble, int Controller);
+    WorldPosition Position, float MinDistance, float MaxDistance, bool ExtraRumble, int Controller, WorldPosition? Listener);
 
 /// <summary>
 /// The game's audio as events: what the game's sounds do that a mod may follow. Game client only; on a dedicated server
@@ -48,8 +51,9 @@ public static class Audio
     /// <summary>
     /// Calls <paramref name="handler"/> for every sound the game sends to a controller's vibration output (a hit, a heavy
     /// landing, a weapon's swing: the game's own choice per sound), at the moment it does, before the sound plays. The
-    /// handler runs on the game's main thread inside the game's sound call: decide at once (no waiting, no game calls;
-    /// <see cref="PadRumble.Play"/> is fine). An exception it throws is logged once and the handler stays. Dispose the result
+    /// handler runs on the thread the game starts the sound on (expected to be its main thread) inside the game's sound
+    /// call: decide at once (no waiting, no game calls; <see cref="PadRumble.Play"/> is fine, it never waits for the
+    /// controller). An exception it throws is logged once and the handler stays. Dispose the result
     /// to stop; the handler also ends when the mod unloads. Any thread.
     /// </summary>
     /// <example><code>
@@ -105,18 +109,11 @@ internal static unsafe class GamepadVibrations
             lock (SyncLock)
             {
                 if (_native != 0) return true;
-                // ask once: subscribe and end it at once (the vibration site is hooked only while someone listens)
-                var t = AudioNative.T;
-                var h = 0UL;
-                var rc = t->SubscribeVibration(0, &OnVibration, null, &h);
-                if (rc == AudioNative.Ok)
-                {
-                    t->UnsubscribeVibration(h);
-                    _probe = 1;
-                    return true;
-                }
-                if (rc == AudioNative.Unavailable) _probe = -1;
-                return false;
+                // ask once (fn and out both null: kiln.audio only answers; nothing is subscribed or hooked)
+                var rc = AudioNative.T->SubscribeVibration(0, null, null, null);
+                if (rc == AudioNative.Ok) _probe = 1;
+                else if (rc == AudioNative.Unavailable) _probe = -1;
+                return rc == AudioNative.Ok;
             }
         }
     }
@@ -267,10 +264,11 @@ internal static unsafe class GamepadVibrations
         var end = name.IndexOf((byte)0);
         var text = Encoding.UTF8.GetString(end < 0 ? name : name[..end]).Trim();
         var positional = (v->Flags & AudioNative.VibrationPositional) != 0;
+        WorldPosition? listener = (v->Flags & AudioNative.VibrationListener) != 0 ? v->Listener.ToPosition() : null;
         var duration = (v->Flags & AudioNative.VibrationDuration) != 0 && v->DurationNs > 0 ? TimeSpan.FromTicks(v->DurationNs / 100) : TimeSpan.Zero;
         return new GamepadVibrationEvent(sound, text.Length > 0 ? text : sound.ToString(), v->Intensity, duration, positional,
             positional ? v->Position.ToPosition() : default, positional ? v->MinDistance : 0, positional ? v->MaxDistance : 0,
-            (v->Flags & AudioNative.VibrationExtraRumble) != 0, PadRumble.ActiveController);
+            (v->Flags & AudioNative.VibrationExtraRumble) != 0, PadRumble.ActiveController, listener);
     }
 
     /// <summary>Tests: no handlers, no subscription, nothing asked.</summary>

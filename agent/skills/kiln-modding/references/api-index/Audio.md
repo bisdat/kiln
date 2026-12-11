@@ -41,12 +41,13 @@
 - `Volume { get; init; } -> float` — The cue's own volume from the cook, 0..1 (1 when none is written).
 
 ## GamepadVibrationEvent `upcoming` — A game sound the game would send to a controller's vibration output (`Audio.OnGamepadVibration`): on a console the controller plays it as haptics; on PC nothing does...
-- `GamepadVibrationEvent(Guid Sound, string DisplayName, float Intensity, TimeSpan Duration, bool Positional, WorldPosition Position, float MinDistance, float MaxDistance, bool ExtraRumble, int Controller)`
+- `GamepadVibrationEvent(Guid Sound, string DisplayName, float Intensity, TimeSpan Duration, bool Positional, WorldPosition Position, float MinDistance, float MaxDistance, bool ExtraRumble, int Controller, WorldPosition? Listener)`
 - `Controller { get; init; } -> int` — The controller the player last moved: `PadRumble.ActiveController`; pass it to `PadRumble.Play`.
 - `DisplayName { get; init; } -> string` — The clip's name in the game's data, else the text of `Sound`; never null.
 - `Duration { get; init; } -> TimeSpan` — The clip's length; `TimeSpan.Zero` when not known (the clip was not loaded).
 - `ExtraRumble { get; init; } -> bool` — `Sound` is the container's extra-rumble clip (a clip made for the controller), not the sound it plays.
 - `Intensity { get; init; } -> float` — The container's vibration intensity: 1 for most, up to 10.
+- `Listener { get; init; } -> WorldPosition?` — The local player's position, in metres, at the client world's last step (hosting or joined); null when it is not...
 - `MaxDistance { get; init; } -> float` — The container's silent distance, in metres (0 when not positional).
 - `MinDistance { get; init; } -> float` — The container's full-volume distance, in metres (0 when not positional).
 - `Position { get; init; } -> WorldPosition` — Where it plays, in metres (default when not `Positional`).

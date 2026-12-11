@@ -51,14 +51,15 @@ internal static class GameRumble
 
     private static void OnVibration(GamepadVibrationEvent e)
     {
-        if (Map(e, Volatile.Read(ref _strength), ListenerPosition()) is not { } m) return;
+        if (Map(e, Volatile.Read(ref _strength), e.Listener) is not { } m) return;
         PadRumble.Play(e.Controller, m.Low, m.High, m.Duration, fade: true);
     }
 
     /// <summary>
     /// One vibration sound as a rumble effect, or null when it is too weak to feel: s = intensity × strength × attenuation
-    /// (a positional sound: 1 within its min distance of <paramref name="listener"/>, falling linearly to 0 at its max
-    /// distance; 1 when the listener is not known or the sound is not positional); low = 0.6 s, high = 0.35 s (each 0 to 1);
+    /// (a positional sound: 1 within its min distance of <paramref name="listener"/>, the event's
+    /// <see cref="GamepadVibrationEvent.Listener"/> (the local player at the client world's last step, hosting or joined),
+    /// falling linearly to 0 at its max distance; 1 when the listener is not known or the sound is not positional); low = 0.6 s, high = 0.35 s (each 0 to 1);
     /// the duration is the clip's clamped to 80..600 ms, 200 ms when not known. Skipped when both motors are under 0.02.
     /// </summary>
     internal static (float Low, float High, TimeSpan Duration)? Map(GamepadVibrationEvent e, float strength, WorldPosition? listener)
@@ -81,20 +82,6 @@ internal static class GameRumble
         if (d <= e.MinDistance) return 1f;
         if (d >= e.MaxDistance) return 0f;
         return 1f - (d - e.MinDistance) / (e.MaxDistance - e.MinDistance);
-    }
-
-    /// <summary>The local player's position, where it can be read here (the tick thread); else null.</summary>
-    private static WorldPosition? ListenerPosition()
-    {
-        try
-        {
-            if (!Game.IsTickThread || !Client.HasLocalPlayer) return null;
-            return World.TryGetPosition(Client.LocalPlayer, out var p) ? p : null;
-        }
-        catch (Exception e) when (e is InvalidOperationException or NotSupportedException)
-        {
-            return null;
-        }
     }
 
     /// <summary>Tests: not following, as before Start.</summary>

@@ -1247,6 +1247,7 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case WM_NCDESTROY:
             release_mouse_capture(h);
             restore_arrow();
+            rumble_window_gone();  // kiln#251: the game is closing its window: no motor left running
             break;
         case WM_SIZE:  // the client area in the coordinates the window's mouse messages use (pointer_space.h)
             if (pointer::usable_size(static_cast<uint32_t>(w), LOWORD(l), HIWORD(l)))
@@ -1536,6 +1537,7 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
             break;
         case WM_ACTIVATEAPP:
             g_focused.store(w != 0, std::memory_order_release);
+            rumble_focus(w != 0);  // kiln#251: no rumble while another application is in front
             g_arrow_suspended = !w;
             g_arrow_nonclient = false;
             if (!w) {
@@ -2001,11 +2003,14 @@ DWORD xinput_poll(SafetyHookInline& hook, size_t dll, size_t exp, const void* ca
     }
     const PadState polled = st->pad;  // what the pad does, before Kiln hides anything (kiln.ui.input pad_state)
     g_poll_dll.store(static_cast<int>(dll), std::memory_order_relaxed);
+    bool was_connected = true;
     {
         std::lock_guard<std::mutex> lk(g_pad_mu);
         g_pad_moved.update(user, polled);
+        was_connected = g_pad_connected[user];
         g_pad_connected[user] = true;
     }
+    if (!was_connected) rumble_pad_connected(user);  // kiln#251: plugged in again: its motors as the effects ask
     device_pad(user, &polled);        // the controller in use (input_device.h)
     const bool cap = capturing();
     bool b_kept = false;

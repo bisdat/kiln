@@ -22,9 +22,10 @@ disassembly, **[report]** zetsubou-io's findings in kiln#251 (not re-run here), 
   `[rumble] XInputSetState returned result value 0x%08x.`); nothing calls the two setters. **[report] [dis]**
 - **What Kiln does:** it observes the moment the game decides to send a sound to the vibration output (on PC too: the
   decision comes before the test of the output's id) and reports it (kiln.audio `subscribe_vibration`,
-  `Audio.OnGamepadVibration`); it drives the motors itself through `XInputSetState` of the XInput library the game polls
-  (kiln.ui.input `rumble_play`, `PadRumble`); and the player's "Controller rumble" setting (off by default) maps the
-  first onto the second. No game byte is written.
+  `Audio.OnGamepadVibration`, with the local player's position from the client world's last step as the listener); it
+  drives the motors itself through `XInputSetState` of the XInput library the game polls (kiln.ui.input `rumble_play`,
+  `PadRumble`); and the player's "Controller rumble" setting (off by default) maps the first onto the second. No game
+  byte is written.
 
 ## Where the game decides (SoundPlay `0x109BE60`) **[dis]**
 `SoundPlay(SoundSystem* sys /*rcx*/, Request* request /*rdx -> rdi*/, ...)` starts one queued sound request on the
@@ -45,6 +46,22 @@ main thread (`SoundStart` queues it). With `rsi` the `SoundContainerResource` an
 The request's position is at `[rdi+0x60]` (x, y) and `[rdi+0x70]` (z), 32.32 fixed metres, the same that goes into the
 main output's play parameters (`0x109C352`, `0x109C366`). The tap reads `rsi`, `r13`, `rdi` and `al`, all set on every
 path into `0x109C4FD`.
+
+**What the site does not give** (review of kiln#251, 12-11): **[dis]**
+- **The container's GUID.** The request holds no GUID: SoundPlay takes the container from a 32-bit resource handle at
+  `[rdi+0x30]`, resolved through the sound system's resource manager (`sys+0x118`, `0x10A8C60`) at `0x109BE96..0x109BF32`;
+  `rsi` is the loaded `SoundContainerResource`'s data, which does not carry its GUID either. Recovering it means reading
+  the manager's handle table (not captured) or keeping a pointer-to-GUID map over kiln.assets' loaded containers (7,019
+  of them, reloaded as the game streams): not cheap enough for the tap. The event names the clip (`sound`, its
+  `SoundResource` GUID) instead.
+- **The emitter entity.** The request carries a position and flags, no entity id (sounds attached to an actor follow it
+  through `SoundSetPosition`). A mod that needs the source matches `Position` against the entities near it.
+
+**Which thread [dis] [hyp].** SoundPlay has two callers: `0x141097410` (a start called from 17 places in gameplay and
+UI code, e.g. `0x140862533`, `0x14125B2F2`) and `0x14109C9F0` (from `0x141096EEA`, the sound system's queue). Both are
+expected on the game's main thread; not yet seen in a live run, so kiln.audio counts calls on another thread
+(status_json `vibration.offMain`) and nothing in Kiln depends on the thread: the managed handlers, kiln.ui.input's rumble
+calls and the listener position are safe on any thread.
 
 What Kiln captures per build (sigdb `client.d/audio.json`, feature `audio.vibration`): `audio/SoundPlay` (prologue),
 `audio/SoundPlayVibration` (the site, scoped to SoundPlay), constants `audio/vib.channel` (0x3AC9C), `vib.skip` (2),
@@ -75,6 +92,30 @@ mapping, [services/audio.md](../kiln/services/audio.md)).
   `0ce6054c-…`), with no force feedback: no rumble reaches them.
 - A pad through Steam Input rumbles only when Steam presents it to the game as an Xbox (XInput) controller; zetsubou-io's
   Steam log showed `mapping uses xinput : false` for the game's layout. **[hyp]** not checked on a DualSense here.
+- **Steam Input virtual pads and a DualSense through Steam [hyp].** With Steam Input on for the game, Steam's overlay
+  (gameoverlayrenderer64.dll) hooks the XInput exports in the game's process and answers for its virtual Xbox pads; its
+  hook at `XInputSetState`'s entry gets Kiln's call as it gets the game's polls (Kiln calls the export's entry, never past
+  a hook: the Wine harness's `pad-rumble` suite checks a hook there sees every call), and Steam passes the rumble to the
+  real controller (a DualSense: its rumble emulation; a Steam Controller: its haptics). Whether a given layout
+  forwards rumble is Steam's: Kiln cannot tell. With the overlay's drawing off Kiln makes no XInput hook, so it does not
+  know which library the game polls: it calls the first of xinput1_4, 1_3, 9_1_0 that is loaded (the game's own order),
+  and `PadRumble.ActiveController` is controller 0.
+- **How to tell (a player report).** `PadRumble.State(c).LastResult` (kiln.ui.input `rumble_state`) is XInput's answer
+  to Kiln's last write: 0 means an XInput pad took it at that index (if nothing is felt, Steam's layout or the driver
+  dropped it); 1167 (`ERROR_DEVICE_NOT_CONNECTED`) means no XInput pad there (a pad the game reads through DirectInput,
+  or Steam not presenting one).
+
+## When the motors stop
+Every effect on a controller ended (its duration, `Stop`, its mod's `StopAll`, the mod unloading: the core's owner
+revoke); the game window not the foreground application (`WM_ACTIVATEAPP` 0: 0 while away, the effects' own clocks keep
+running, the motors follow them again with the game in front); the game window destroyed (`WM_NCDESTROY`: at once, on
+that thread); Kiln's exit (`on_unload`, waits for the writes); a crash with a motor running (an unhandled exception:
+a filter of Kiln's, made with the first motor set above 0 and so over the game's own, writes 0 to every controller from
+a thread of its own, waiting at most 250 ms, then hands the crash to the filter before it). Not covered: a process
+ended from outside (TerminateProcess, a kill, `__fastfail`); what the controller then does is its driver's or Steam's.
+A controller unplugged and plugged in again gets what its effects ask for at once (it starts at 0). The writes never run
+on the caller's thread (the game's sound call, window procedure or pad poll): a thread-pool pass sends them, one pass at
+a time, in order.
 
 ## Settings the game keeps **[report]**
 `gamepad.rumbleIntensity` (user_settings.json, default 1.0) and the reflected names `gamepadVibration` /

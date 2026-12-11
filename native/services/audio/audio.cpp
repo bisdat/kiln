@@ -424,6 +424,7 @@ void probe_summary(uint64_t now) {
 
 void drain(bool client_tick, uintptr_t world) {
     note_thread(client_tick);
+    vibration_sweep();  // kiln#251, outside g_mu: a subscriber's callback may call kiln.audio
     const uint64_t now = now_ms();
     probe_summary(now);
     std::lock_guard lk(g_mu);
@@ -433,6 +434,7 @@ void drain(bool client_tick, uintptr_t world) {
         cs.size = sizeof cs;
         if (g_client->state(&cs) == KILN_OK && cs.local_player)
             g_local_pos_ok = g_entity_position(world, cs.local_player, &g_local_pos);
+        vibration_listener(g_local_pos_ok, g_local_pos);  // kiln#251: the vibration events' listener, lock-free
     }
     if (g_entries.empty()) {
         g_world_ended = false;
@@ -479,6 +481,7 @@ void KILN_CALL on_world(const KilnWorldEvent* ev, void*) {
     std::lock_guard lk(g_mu);
     g_world_ended = true;  // the next drain stops world sounds; voice-over lines end with the manager
     g_local_pos_ok = false;
+    vibration_listener(false, {});
     KA_I("audio: client world stopping: Kiln's world sounds and voice-over lines end at the next frame");
 }
 
@@ -963,11 +966,12 @@ KilnResult KILN_CALL api_status_json(char* buf, size_t cap, size_t* out_len) {
     {
         bool va = false, vh = false;
         uint32_t vs = 0;
-        uint64_t seen = 0, reported = 0;
-        vibration_status(&va, &vh, &vs, &seen, &reported);
-        std::snprintf(b, sizeof b, "\"vibration\":{\"available\":%s,\"hooked\":%s,\"subscribers\":%u,\"seen\":%llu,\"reported\":%llu},",
+        uint64_t seen = 0, reported = 0, off_main = 0;
+        vibration_status(&va, &vh, &vs, &seen, &reported, &off_main);
+        std::snprintf(b, sizeof b,
+                      "\"vibration\":{\"available\":%s,\"hooked\":%s,\"subscribers\":%u,\"seen\":%llu,\"reported\":%llu,\"offMain\":%llu},",
                       va ? "true" : "false", vh ? "true" : "false", vs, static_cast<unsigned long long>(seen),
-                      static_cast<unsigned long long>(reported));
+                      static_cast<unsigned long long>(reported), static_cast<unsigned long long>(off_main));
         j += b;
     }
     j += "\"scenes\":[";
@@ -1013,8 +1017,9 @@ KilnResult KILN_CALL api_status_json(char* buf, size_t cap, size_t* out_len) {
 
 // the managed mirror (managed/services/Kiln.Audio/AudioNative.cs) relies on these sizes
 static_assert(sizeof(KilnAudioPlay) == 72 && sizeof(KilnSoundInfo) == 88 && sizeof(KilnAudioStatus) == 144 &&
-              sizeof(KilnAudioApi) == 120 && sizeof(KilnAudioVibration) == 136 && offsetof(KilnAudioVibration, duration_ns) == 40 &&
-              offsetof(KilnAudioVibration, position) == 48 && offsetof(KilnAudioVibration, name) == 72);
+              sizeof(KilnAudioApi) == 120 && sizeof(KilnAudioVibration) == 160 && offsetof(KilnAudioVibration, duration_ns) == 40 &&
+              offsetof(KilnAudioVibration, position) == 48 && offsetof(KilnAudioVibration, name) == 72 &&
+              offsetof(KilnAudioVibration, listener) == 136);
 
 // ---- the Gate's localAudio kind; the table's calls recorded with it ----
 namespace cg = kiln::clientgate;

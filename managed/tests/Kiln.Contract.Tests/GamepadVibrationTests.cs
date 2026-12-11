@@ -49,6 +49,11 @@ public sealed unsafe class GamepadVibrationTests : FakeTableTest
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static int Subscribe(ulong owner, delegate* unmanaged[Cdecl]<AudioNative.Vibration*, void*, void> fn, void* user, ulong* h)
     {
+        if (fn == null && h == null)
+        {
+            lock (Calls) Calls.Add("ask");  // only asks: nothing subscribed, nothing hooked
+            return _subscribeResult;
+        }
         lock (Calls) Calls.Add($"subscribe owner {owner}");
         if (_subscribeResult != 0) return _subscribeResult;
         _fn = fn;
@@ -81,15 +86,15 @@ public sealed unsafe class GamepadVibrationTests : FakeTableTest
 
     /// <summary>kiln.audio reports one vibration sound, as audio.cpp does.</summary>
     private static void Send(float intensity = 1, string name = "", long durationNs = 0, bool positional = false, WorldPosition at = default,
-        float min = 0, float max = 0, bool extra = false)
+        float min = 0, float max = 0, bool extra = false, WorldPosition? listener = null)
     {
         Assert.True(_fn != null, "no vibration subscription");
         var v = new AudioNative.Vibration
         {
             Size = (uint)sizeof(AudioNative.Vibration), Intensity = intensity, MinDistance = min, MaxDistance = max, DurationNs = durationNs,
-            Position = new AudioNative.Vec3(at),
+            Position = new AudioNative.Vec3(at), Listener = new AudioNative.Vec3(listener ?? default),
             Flags = (positional ? AudioNative.VibrationPositional : 0) | (extra ? AudioNative.VibrationExtraRumble : 0) |
-                    (durationNs > 0 ? AudioNative.VibrationDuration : 0),
+                    (durationNs > 0 ? AudioNative.VibrationDuration : 0) | (listener is null ? 0 : AudioNative.VibrationListener),
         };
         AudioNative.WriteGuid(Hit, v.Sound);
         var bytes = Encoding.UTF8.GetBytes(name);
@@ -100,7 +105,8 @@ public sealed unsafe class GamepadVibrationTests : FakeTableTest
     [Fact]
     public void The_mirror_is_kiln_audio_h_s_layout()
     {
-        Assert.Equal(136, sizeof(AudioNative.Vibration));
+        Assert.Equal(160, sizeof(AudioNative.Vibration));
+        Assert.Equal(136, (int)Marshal.OffsetOf<AudioNative.Vibration>(nameof(AudioNative.Vibration.Listener)));
         Assert.Equal(24, (int)Marshal.OffsetOf<AudioNative.Vibration>(nameof(AudioNative.Vibration.Intensity)));
         Assert.Equal(40, (int)Marshal.OffsetOf<AudioNative.Vibration>(nameof(AudioNative.Vibration.DurationNs)));
         Assert.Equal(48, (int)Marshal.OffsetOf<AudioNative.Vibration>(nameof(AudioNative.Vibration.Position)));
@@ -137,11 +143,12 @@ public sealed unsafe class GamepadVibrationTests : FakeTableTest
     {
         var got = new List<GamepadVibrationEvent>();
         using var h = Audio.OnGamepadVibration(got.Add);
-        Send(intensity: 2.5f, name: "sfx_hit_heavy_01", durationNs: 350_000_000, positional: true, at: new WorldPosition(10, 2, -4), min: 3, max: 30);
-        Send(extra: true);  // no name and no length: the clip was not loaded
+        Send(intensity: 2.5f, name: "sfx_hit_heavy_01", durationNs: 350_000_000, positional: true, at: new WorldPosition(10, 2, -4), min: 3, max: 30,
+            listener: new WorldPosition(7, 2, -4));
+        Send(extra: true);  // no name and no length: the clip was not loaded; no listener (the menu)
         Assert.Equal(new GamepadVibrationEvent(Hit, "sfx_hit_heavy_01", 2.5f, TimeSpan.FromMilliseconds(350), true, new WorldPosition(10, 2, -4), 3, 30,
-            false, PadRumble.ActiveController), got[0]);
-        Assert.Equal(new GamepadVibrationEvent(Hit, Hit.ToString(), 1, TimeSpan.Zero, false, default, 0, 0, true, -1), got[1]);
+            false, PadRumble.ActiveController, new WorldPosition(7, 2, -4)), got[0]);
+        Assert.Equal(new GamepadVibrationEvent(Hit, Hit.ToString(), 1, TimeSpan.Zero, false, default, 0, 0, true, -1, null), got[1]);
     }
 
     [Fact]
@@ -170,10 +177,11 @@ public sealed unsafe class GamepadVibrationTests : FakeTableTest
     [Fact]
     public void Availability_follows_kiln_audio()
     {
-        Assert.True(Audio.GamepadVibrationAvailable);  // asked once: subscribe, then off again
-        Assert.Equal(["subscribe owner 0", "unsubscribe 31"], Got());
+        Assert.True(Audio.GamepadVibrationAvailable);  // asked once, without subscribing (no hook made just to ask)
+        Assert.Equal(["ask"], Got());
         Assert.True(Audio.GamepadVibrationAvailable);
-        Assert.Equal(2, Got().Length);
+        Assert.Single(Got());
+        Assert.False(GamepadVibrations.Subscribed);
 
         GamepadVibrations.ResetForTests();
         _subscribeResult = AudioNative.Unavailable;  // this build's vibration site was not found
@@ -194,7 +202,7 @@ public sealed unsafe class GamepadVibrationTests : FakeTableTest
     // ---- Kiln's "Controller rumble" ----
 
     private static GamepadVibrationEvent Event(float intensity = 1, TimeSpan duration = default, bool positional = false, WorldPosition at = default,
-        float min = 0, float max = 0) => new(Hit, "hit", intensity, duration, positional, at, min, max, false, PadRumble.ActiveController);
+        float min = 0, float max = 0) => new(Hit, "hit", intensity, duration, positional, at, min, max, false, PadRumble.ActiveController, null);
 
     [Fact]
     public void The_mapping_math()
@@ -242,7 +250,13 @@ public sealed unsafe class GamepadVibrationTests : FakeTableTest
         Assert.Equal(["subscribe owner 0"], Got());
         Send(intensity: 1, durationNs: 250_000_000);
         Send(intensity: 0.01f);  // too weak: nothing
-        Assert.Equal(["subscribe owner 0", "rumble owner 0 controller ffffffff low 0.9 high 0.525 ms 250 flags 1"], Got());
+        // a positional sound half way between its distances from the event's listener (on any thread: no tick read)
+        Send(intensity: 1, durationNs: 250_000_000, positional: true, at: new WorldPosition(8, 0, 0), min: 3, max: 13, listener: new WorldPosition(0, 0, 0));
+        Send(intensity: 1, positional: true, at: new WorldPosition(20, 0, 0), min: 3, max: 13, listener: new WorldPosition(0, 0, 0));  // out of range
+        Send(intensity: 1, positional: true, at: new WorldPosition(20, 0, 0), min: 3, max: 13);  // no listener: full
+        Assert.Equal(["subscribe owner 0", "rumble owner 0 controller ffffffff low 0.9 high 0.525 ms 250 flags 1",
+            "rumble owner 0 controller ffffffff low 0.45 high 0.263 ms 250 flags 1",
+            "rumble owner 0 controller ffffffff low 0.9 high 0.525 ms 200 flags 1"], Got());
         GameRumble.Follow(false, 1.5f);
         Assert.False(GameRumble.Following);
         Assert.Equal("unsubscribe 31", Got()[^1]);

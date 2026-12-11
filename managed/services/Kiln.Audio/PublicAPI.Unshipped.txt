@@ -4,7 +4,7 @@ Kiln.GamepadVibrationEvent
 Kiln.GamepadVibrationEvent.<Clone>$() -> Kiln.GamepadVibrationEvent!
 Kiln.GamepadVibrationEvent.Controller.get -> int
 Kiln.GamepadVibrationEvent.Controller.init -> void
-Kiln.GamepadVibrationEvent.Deconstruct(out System.Guid Sound, out string! DisplayName, out float Intensity, out System.TimeSpan Duration, out bool Positional, out Kiln.WorldPosition Position, out float MinDistance, out float MaxDistance, out bool ExtraRumble, out int Controller) -> void
+Kiln.GamepadVibrationEvent.Deconstruct(out System.Guid Sound, out string! DisplayName, out float Intensity, out System.TimeSpan Duration, out bool Positional, out Kiln.WorldPosition Position, out float MinDistance, out float MaxDistance, out bool ExtraRumble, out int Controller, out Kiln.WorldPosition? Listener) -> void
 Kiln.GamepadVibrationEvent.DisplayName.get -> string!
 Kiln.GamepadVibrationEvent.DisplayName.init -> void
 Kiln.GamepadVibrationEvent.Duration.get -> System.TimeSpan
@@ -12,9 +12,11 @@ Kiln.GamepadVibrationEvent.Duration.init -> void
 Kiln.GamepadVibrationEvent.Equals(Kiln.GamepadVibrationEvent? other) -> bool
 Kiln.GamepadVibrationEvent.ExtraRumble.get -> bool
 Kiln.GamepadVibrationEvent.ExtraRumble.init -> void
-Kiln.GamepadVibrationEvent.GamepadVibrationEvent(System.Guid Sound, string! DisplayName, float Intensity, System.TimeSpan Duration, bool Positional, Kiln.WorldPosition Position, float MinDistance, float MaxDistance, bool ExtraRumble, int Controller) -> void
+Kiln.GamepadVibrationEvent.GamepadVibrationEvent(System.Guid Sound, string! DisplayName, float Intensity, System.TimeSpan Duration, bool Positional, Kiln.WorldPosition Position, float MinDistance, float MaxDistance, bool ExtraRumble, int Controller, Kiln.WorldPosition? Listener) -> void
 Kiln.GamepadVibrationEvent.Intensity.get -> float
 Kiln.GamepadVibrationEvent.Intensity.init -> void
+Kiln.GamepadVibrationEvent.Listener.get -> Kiln.WorldPosition?
+Kiln.GamepadVibrationEvent.Listener.init -> void
 Kiln.GamepadVibrationEvent.MaxDistance.get -> float
 Kiln.GamepadVibrationEvent.MaxDistance.init -> void
 Kiln.GamepadVibrationEvent.MinDistance.get -> float

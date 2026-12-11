@@ -158,6 +158,14 @@ public:
         valid_[c] = ok;
         tried_[c] = true;
     }
+    // Controller c came back (plugged in again): what it runs at is not known, so the motors asked now are sent again
+    // (nothing when they are 0: a pad starts at 0).
+    void forget(uint32_t c) {
+        if (c >= kControllers) return;
+        last_[c] = {};
+        valid_[c] = false;
+        tried_[c] = false;
+    }
     Motors last(uint32_t c) const { return c < kControllers ? last_[c] : Motors{}; }
     bool any_running() const {
         for (uint32_t c = 0; c < kControllers; ++c)

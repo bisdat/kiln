@@ -6,3 +6,4 @@ EXPORTS
     KilnFakeXInputSet
     KilnFakeXInputPolls
     KilnFakeRumble
+    KilnFakeXInputConnected
