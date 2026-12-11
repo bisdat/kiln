@@ -2,6 +2,14 @@
 
 One line per row: header, `Table.row`, @offset, mod API, comment (native.md says more).
 
+## services/kiln_pacing.h — service `kiln.pacing`
+### KilnPacingApi — 48 bytes
+- kiln_pacing.h `KilnPacingApi.sites` @8 `0.2.0` — The places this build has (KILN_PACING_*).
+- kiln_pacing.h `KilnPacingApi.set_receiver` @16 `0.2.0` — The one receiver of loop and server waits (the managed half; either may be NULL).
+- kiln_pacing.h `KilnPacingApi.arm` @24 `0.2.0` — Which places deliver now (KILN_PACING_LOOP_WAIT | MESSAGE_WAIT | SERVER_WAIT).
+- kiln_pacing.h `KilnPacingApi.cap_task_workers` @32 `0.2.0` — Caps the worker threads each task group starts with (0: leave a group).
+- kiln_pacing.h `KilnPacingApi.status` @40 `0.2.0`
+
 ## services/kiln_pets.h — service `kiln.pets`
 ### KilnPetsApi — 112 bytes
 - kiln_pets.h `KilnPetsApi.bind` @8 `0.2.33` — A guard row for a body the owner bound in kiln.creature_control.
@@ -345,7 +353,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_skills_client.h `KilnSkillsClientApi.links` @24 `0.2.22`
 
 ## services/kiln_spawn.h — service `kiln.spawn`
-### KilnSpawnApi — 200 bytes
+### KilnSpawnApi — 208 bytes
 - kiln_spawn.h `KilnSpawnApi.spawn` @8 — tick.
 - kiln_spawn.h `KilnSpawnApi.spawn_item` @16 — tick.
 - kiln_spawn.h `KilnSpawnApi.destroy` @24 — tick.
@@ -370,6 +378,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_spawn.h `KilnSpawnApi.spawner_of` @176 `0.2.51`
 - kiln_spawn.h `KilnSpawnApi.owner_info` @184 `0.2.51`
 - kiln_spawn.h `KilnSpawnApi.set_owner_listener` @192 `0.2.51`
+- kiln_spawn.h `KilnSpawnApi.owner_items` @200 `upcoming` — Appended since 0.2.0-dev.32.37 (check header.size): the items a game-spawned entity was made with, from...
 
 ## services/kiln_station_menus.h — service `kiln.stationmenus`
 ### KilnStationMenusApi — 72 bytes

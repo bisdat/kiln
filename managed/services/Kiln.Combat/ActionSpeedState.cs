@@ -14,12 +14,14 @@ namespace Kiln;
 
 internal static unsafe class ActionSpeedState
 {
-    public const int Kinds = 3;
+    /// <summary>Every action kind (Melee, Bow, Tool, and since 0.2.0-dev.32.37 Staff and Wand).</summary>
+    public const int Kinds = SpeedNative.AllKinds;
 
-    /// <summary>An effective view: the rates every player without values of their own has, and the players with.</summary>
+    /// <summary>An effective view: the rates every player without values of their own has, and the players with. A row
+    /// shorter than <see cref="Kinds"/> (the server's Rates message carries three) reads 1 for the kinds past it.</summary>
     internal sealed record View(double[] Defaults, IReadOnlyDictionary<uint, double[]> Players)
     {
-        public static readonly View Empty = new([1, 1, 1], new Dictionary<uint, double[]>());
+        public static readonly View Empty = new([1, 1, 1, 1, 1], new Dictionary<uint, double[]>());
 
         /// <summary>The class layers: each class's rate for every player without one of their own (by the game's name).</summary>
         public IReadOnlyDictionary<string, double> ClassDefaults { get; init; } = NoClasses;
@@ -29,7 +31,36 @@ internal static unsafe class ActionSpeedState
             new Dictionary<uint, IReadOnlyDictionary<string, double>>();
 
         public double Rate(uint player, int kind) =>
-            Players.TryGetValue(player, out var r) ? r[kind] : Defaults[kind];
+            At(Players.TryGetValue(player, out var r) ? r : Defaults, kind);
+
+        /// <summary>The default rate of one kind (1 past the row).</summary>
+        public double Default(int kind) => At(Defaults, kind);
+
+        private static double At(double[] row, int kind) => (uint)kind < (uint)row.Length ? row[kind] : 1.0;
+
+        /// <summary>This view with kinds [first, first + count) taken from <paramref name="from"/> (defaults and players; a
+        /// player either one lacks reads that one's defaults), the other kinds and the class layers kept. Players whose row
+        /// ends up equal to the defaults are left out. A joined client merges the server's messages with it: Rates carries
+        /// the first three kinds, KindRates the ones after (since 0.2.0-dev.32.37).</summary>
+        public View WithKinds(View from, int first, int count)
+        {
+            bool Taken(int k) => k >= first && k < first + count;
+            var d = new double[Kinds];
+            for (var k = 0; k < Kinds; k++) d[k] = Taken(k) ? from.Default(k) : Default(k);
+            var players = new Dictionary<uint, double[]>();
+            foreach (var e in Players.Keys.Union(from.Players.Keys))
+            {
+                var r = new double[Kinds];
+                var own = false;
+                for (var k = 0; k < Kinds; k++)
+                {
+                    r[k] = Taken(k) ? from.Rate(e, k) : Rate(e, k);
+                    own |= r[k] != d[k];
+                }
+                if (own) players[e] = r;
+            }
+            return this with { Defaults = d, Players = players };
+        }
 
         public double ClassRate(uint player, string name) =>
             ClassPlayers.TryGetValue(player, out var own) && own.TryGetValue(name, out var v) ? v
@@ -147,6 +178,10 @@ internal static unsafe class ActionSpeedState
         return Current.Rate(player.Value, k);
     }
 
+    /// <summary>Staffs and wands can be scaled here: the native part and a kiln-combat.dll with set_rates_n.</summary>
+    internal static bool CastSupported(SpeedNative.Status v) =>
+        (v.Parts & SpeedNative.Cast) != 0 && SpeedNative.HasRatesN(SpeedNative.T);
+
     /// <summary>The effective class layer of a player (every mod's value multiplied, clamped).</summary>
     public static double Get(EntityId player, WeaponCategory category) =>
         !player.IsPlayer || category.Name.Length == 0 ? 1.0 : Current.ClassRate(player.Value, category.Name);
@@ -193,6 +228,7 @@ internal static unsafe class ActionSpeedState
         var seq = wraps && (v.Parts & SpeedNative.Sequence) != 0;
         var graph = wraps && (v.Parts & SpeedNative.Graph) != 0;
         var bow = wraps && (v.Parts & SpeedNative.Bow) != 0;
+        var cast = wraps && CastSupported(v);
         var client = global::Kiln.Mods.Side == ModSide.Client;
         var prediction = client && seq && (v.Parts & SpeedNative.Prediction) != 0 && (v.Parts & SpeedNative.Presentation) != 0;
         var sampling = seq && (v.Parts & SpeedNative.Sampling) != 0;
@@ -203,6 +239,10 @@ internal static unsafe class ActionSpeedState
             reasons.Add("no items are classified yet (kiln.items' catalog is read when a world loads; a joined client gets the " +
                         "server's list): until then every action keeps the game's timing");
         if (!client) reasons.Add("a dedicated server has no prediction: its rates go to joined clients, which apply them there");
+        if (bow && !cast)
+            reasons.Add(!SpeedNative.HasRatesN(SpeedNative.T)
+                ? "this kiln-combat.dll has no staff and wand speeds (update Kiln)"
+                : "staff and wand speeds are off on this game build (its reflection does not name WeaponType Staff and Wand)");
         var classes = seq && (v.Parts & SpeedNative.Classes) != 0;
         if (seq && !classes && (v.Parts & SpeedNative.Items) != 0 && !detail.Contains("weapon classes", StringComparison.Ordinal))
             reasons.Add(SpeedNative.HasClasses(SpeedNative.T)
@@ -213,6 +253,7 @@ internal static unsafe class ActionSpeedState
         return new ActionSpeedStatus(seq, graph, bow, sampling, prediction, reasons.Count == 0 ? null : string.Join("; ", reasons))
         {
             WeaponCategories = classes,
+            CastTiming = cast,
         };
     }
 
@@ -478,35 +519,36 @@ internal static unsafe class ActionSpeedState
         EnsureWatchers();
     }
 
-    /// <summary>A client: the server's view arrived (or went: <see cref="View.Empty"/>). It applies once the client is
-    /// in game: a joining client gets it on its loading screen, so the side is watched from here on (CheckSide).</summary>
-    internal static void SetRemote(View view) => SetRemoteParts(view, kinds: true, classes: false, items: false);
+    /// <summary>A client: the server's view of the first three kinds arrived (Rates; or went: <see cref="View.Empty"/>).
+    /// It applies once the client is in game: a joining client gets it on its loading screen, so the side is watched from
+    /// here on (CheckSide). Staffs, wands and the class layers stay as they were.</summary>
+    internal static void SetRemote(View view) => SetRemoteKinds(view, 0, SpeedNative.Kinds);
+
+    /// <summary>A client: the server's rates of kinds [first, first + count) arrived (KindRates, since
+    /// 0.2.0-dev.32.37: staffs and wands); the other kinds and the class layers stay as they were.</summary>
+    internal static void SetRemoteKinds(View view, int first, int count) => SetRemoteWith(r => r.WithKinds(view, first, count));
 
     /// <summary>A client: the server's class layers arrived (its kinds stay as they were).</summary>
-    internal static void SetRemoteClasses(View view) => SetRemoteParts(view, kinds: false, classes: true, items: false);
+    internal static void SetRemoteClasses(View view) =>
+        SetRemoteWith(r => r with { ClassDefaults = view.ClassDefaults, ClassPlayers = view.ClassPlayers });
 
     /// <summary>A client: the server's effective item factors arrived (since 0.2.0-dev.32.37; the rest stays).</summary>
-    internal static void SetRemoteItems(View view) => SetRemoteParts(view, kinds: false, classes: false, items: true);
+    internal static void SetRemoteItems(View view) =>
+        SetRemoteWith(r => r with { ItemRates = view.ItemRates, NativeItemRates = view.ItemRates });
 
     /// <summary>A client left its server: the server's view goes, kinds, classes and items.</summary>
     internal static void ClearRemote()
     {
         ActionSpeedRelay.ForgetRemote();
-        SetRemoteParts(View.Empty, kinds: true, classes: true, items: true);
+        SetRemoteWith(_ => View.Empty);
     }
 
-    private static void SetRemoteParts(View view, bool kinds, bool classes, bool items)
+    private static void SetRemoteWith(Func<View, View> change)
     {
         View next;
         lock (Gate)
         {
-            var k = kinds ? view : _remote;
-            var c = classes ? view : _remote;
-            var i = items ? view : _remote;
-            _remote = new View(k.Defaults, k.Players)
-            {
-                ClassDefaults = c.ClassDefaults, ClassPlayers = c.ClassPlayers, ItemRates = i.ItemRates, NativeItemRates = i.ItemRates,
-            };
+            _remote = change(_remote);
             _joined = IsJoinedClient();
             next = _joined ? _remote : _computed;
         }
@@ -530,16 +572,37 @@ internal static unsafe class ActionSpeedState
     {
         var t = SpeedNative.T;
         if (t == null || t->SetRates == null) return;
-        var defaults = stackalloc float[Kinds];
-        for (var k = 0; k < Kinds; k++) defaults[k] = (float)v.Defaults[k];
-        var list = v.Players.Take(64).Select(kv =>
-        {
-            var r = new SpeedNative.Rate { Entity = kv.Key };
-            for (var k = 0; k < Kinds; k++) r.Rates[k] = (float)kv.Value[k];
-            return r;
-        }).ToArray();
         int rc;
-        fixed (SpeedNative.Rate* p = list) rc = t->SetRates(defaults, p, (uint)list.Length);
+        var players = v.Players.OrderBy(kv => kv.Key).Take(64).ToArray();
+        if (SpeedNative.HasRatesN(t) && t->SetRatesN != null)
+        {
+            // every kind, staffs and wands included (since 0.2.0-dev.32.37)
+            var defaults = stackalloc float[Kinds];
+            for (var k = 0; k < Kinds; k++) defaults[k] = (float)v.Default(k);
+            var entities = new uint[players.Length];
+            var rates = new float[players.Length * Kinds];
+            for (var i = 0; i < players.Length; i++)
+            {
+                entities[i] = players[i].Key;
+                for (var k = 0; k < Kinds; k++) rates[i * Kinds + k] = (float)v.Rate(players[i].Key, k);
+            }
+            fixed (uint* e = entities)
+            fixed (float* r = rates)
+                rc = t->SetRatesN(Kinds, defaults, e, r, (uint)players.Length);
+        }
+        else
+        {
+            // an older kiln-combat.dll: the first three kinds (staffs and wands keep the game's timing; Status says why)
+            var defaults = stackalloc float[SpeedNative.Kinds];
+            for (var k = 0; k < SpeedNative.Kinds; k++) defaults[k] = (float)v.Default(k);
+            var list = players.Select(kv =>
+            {
+                var r = new SpeedNative.Rate { Entity = kv.Key };
+                for (var k = 0; k < SpeedNative.Kinds; k++) r.Rates[k] = (float)v.Rate(kv.Key, k);
+                return r;
+            }).ToArray();
+            fixed (SpeedNative.Rate* p = list) rc = t->SetRates(defaults, p, (uint)list.Length);
+        }
         if (rc != SpeedNative.Ok && !_warnedNative)
         {
             _warnedNative = true;

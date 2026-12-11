@@ -8,7 +8,7 @@ namespace DocSnippets.docs_services_attributes_1
     {
         public async Task Run()
         {
-#line 48 "docs/kiln/services/attributes.md"
+#line 51 "docs/kiln/services/attributes.md"
 AttributeId crit = GameAttributes.CritChance_Adder_Melee;     // every attribute by its debug name
 uint id = GameAttributes.Ids.CritChance_Adder_Melee;           // 0xaca624c1, a constant (switch cases)
 string guid = GameAttributes.Guids.CritChance_Adder_Melee;     // its GUID (a stand-in for the 142 without one)
@@ -28,7 +28,7 @@ namespace DocSnippets.docs_services_attributes_2
     {
         public async Task Run()
         {
-#line 86 "docs/kiln/services/attributes.md"
+#line 89 "docs/kiln/services/attributes.md"
 var swift = Blocks.Define("swift", new StatusBlock
 {
     Name = "Swift", Seconds = 30,
@@ -57,7 +57,7 @@ namespace DocSnippets.docs_services_attributes_3
     {
         public async Task Run()
         {
-#line 148 "docs/kiln/services/attributes.md"
+#line 151 "docs/kiln/services/attributes.md"
 // the server world's thread (a dedicated server or a host)
 var crit = player.Attribute(GameAttributes.CritChance);          // AttributeValue?: the effective value, after formulas
 Log.Info($"{crit}");                                              // "Critical Strike Chance: 12%"
@@ -79,12 +79,83 @@ namespace DocSnippets.docs_services_attributes_4
     {
         public async Task Run()
         {
-#line 171 "docs/kiln/services/attributes.md"
+#line 174 "docs/kiln/services/attributes.md"
 var sheet = player.Attributes();                       // PlayerAttributeSheet?: every row, any side
 Log.Info($"{sheet!.CritChanceMelee}");                 // "Melee Critical Strike Chance: 6%"
 double armour = sheet.PhysicalArmor.Value;             // the number, in game units
 foreach (var row in sheet.RowsOf(AttributeTab.Damage)) Log.Info($"{row.Label} {row.DisplayValue}");
 var raw = sheet.Field("healthReg");                    // any field of the component, as the game stores it
+#line default
+        }
+    }
+}
+
+namespace DocSnippets.docs_services_attributes_5
+{
+    public sealed partial class Snippet : Mod
+    {
+        public async Task Run()
+        {
+#line 265 "docs/kiln/services/attributes.md"
+// Kiln.Combat (namespace Kiln), when your mod loads
+var echo = Attributes.Define("spell-echo", new()
+{
+    DisplayName = "Spell Echo",
+    Description = "Chance for a spell's hit to land twice.",
+    Format = AttributeFormat.Percent,       // 0.15 shows "15%"
+    Max = 1,
+});
+
+// grant it: a perk, a status, a talent, an affix... (Kiln.Blocks)
+var ring = Blocks.Define("echo-ring", new ArmorBlock
+{
+    Name = "Echo Ring", Slot = ArmorSlot.Ring,
+    Stats = new ArmorStats { Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.Of(echo)] = 0.15 } },
+});
+var focus = Blocks.Define("echo-focus", new StatusBlock { Name = "Focus", Seconds = 20, Modifies = { [Stat.Of(echo)] = 0.1 } });
+
+// make it do something (server, on the game's job thread: cheap, no allocation)
+if (Capabilities.Is("combat.damage_calc"))
+    Combat.OnDamageCalculated((ref DamageCalculation h) =>
+    {
+        if (Random.Shared.NextDouble() < echo.Get(h.Attacker)) h.Amount *= 2;
+    });
+#line default
+        }
+    }
+}
+
+namespace DocSnippets.docs_services_attributes_6
+{
+    public sealed partial class Snippet : Mod
+    {
+        public async Task Run()
+        {
+#line 386 "docs/kiln/services/attributes.md"
+var ward = Attributes.Define("ward", new()
+{
+    Format = AttributeFormat.Points, Min = 0,
+    Formula = (in AttributeFormulaInput i) => i.Value + 2 * i.Get(GameAttributes.Constitution),
+});
+#line default
+        }
+    }
+}
+
+namespace DocSnippets.docs_services_attributes_7
+{
+    public sealed partial class Snippet : Mod
+    {
+        public async Task Run()
+        {
+#line 413 "docs/kiln/services/attributes.md"
+var haste = Attributes.Define("haste", new() { Format = AttributeFormat.Share, Min = -0.5, Max = 2 });
+Events.On<ModAttributeChangedEvent>(e =>
+{
+    if (e.Attribute != haste || !e.Entity.IsPlayer) return;
+    ActionSpeed.Set(e.Entity, ActionKind.Staff, 1 + e.Value);
+    ActionSpeed.Set(e.Entity, ActionKind.Wand, 1 + e.Value);
+});
 #line default
         }
     }

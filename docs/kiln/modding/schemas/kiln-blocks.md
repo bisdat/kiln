@@ -539,6 +539,7 @@ How a spell or an ability is cast: animation, timing, costs.
 | Key | Type | Required | Notes |
 |---|---|---|---|
 | `animation` | `"fast-bolt"` \| `"lob"` or object |  | The motion. A spell's default is fast-bolt; an ability's, none. On a spell an object changes it: like (a premade; default fast-bolt), animation, hitAt (the release, as releaseAt). |
+| `chargeSeconds` | number |  | A spell's charge time in seconds (the tooltip's Charge Time). Default: the animation's, or a like spell's own (with no animation). An ability's or a wand attack's cast does not take it. min 0 |
 | `charges` | integer |  | How many a cast takes of a spell's stack or an ability's item. 0: none, used for ever. Default 1. min 0 |
 | `manaCost` | integer |  | min 0 |
 | `releaseAt` | number |  | Seconds into the animation the spell leaves the staff. |
@@ -820,6 +821,23 @@ Type: array of [effectRef](#effectref)
 A gear bonus (EquipBonus): every config the game's equipment program reads, by its key.
 
 Type: `"health"` \| `"stamina"` \| `"mana"` \| `"health-regen"` \| `"stamina-regen"` \| `"mana-regen"` \| `"melee-damage"` \| `"ranged-damage"` \| `"magic-damage"` \| `"crit-chance"` \| `"crit-damage"` \| `"frost-resist"` \| `"sprint-speed"` \| `"magical-armor"` \| `"physical-armor"` \| `"magical-blowthrough"` \| `"magical-armor-mod"` \| `"physical-blowthrough"` \| `"physical-armor-mod"` \| `"block"` \| `"constitution"` \| `"crit-chance-magic"` \| `"crit-chance-melee"` \| `"crit-chance-ranged"` \| `"crit-chance-vs-soaked"` \| `"crit-damage-vs-soaked"` \| `"damage-vs-ancients"` \| `"damage-vs-drak"` \| `"damage-vs-fell"` \| `"damage-vs-scavenger"` \| `"damage-vs-vukah"` \| `"damage-vs-wildlife"` \| `"damage-vs-flying"` \| `"damage-vs-magical"` \| `"damage-vs-melee"` \| `"damage-vs-ranged"` \| `"backstab-damage"` \| `"merciless-damage"` \| `"skillshot-damage"` \| `"sneak-damage"` \| `"resist-blunt"` \| `"resist-cut"` \| `"resist-fire"` \| `"resist-shroud"` \| `"resist-ice"` \| `"resist-lightning"` \| `"resist-magical"` \| `"resist-physical"` \| `"resist-pierce"` \| `"resist-poison"` \| `"dexterity"` \| `"endurance"` \| `"shroud-time"` \| `"healing"` \| `"health-regen-delay"` \| `"intelligence"` \| `"magic-fire-damage"` \| `"magic-shroud-damage"` \| `"magic-ice-damage"` \| `"magic-lightning-damage"` \| `"magic-blunt-damage"` \| `"magic-cut-damage"` \| `"magic-pierce-damage"` \| `"mana-regen-delay"` \| `"melee-fire-damage"` \| `"fire-damage"` \| `"melee-shroud-damage"` \| `"shroud-damage"` \| `"melee-ice-damage"` \| `"ice-damage"` \| `"melee-lightning-damage"` \| `"lightning-damage"` \| `"melee-blunt-damage"` \| `"blunt-damage"` \| `"melee-cut-damage"` \| `"cut-damage"` \| `"melee-pierce-damage"` \| `"pierce-damage"` \| `"sneak-speed"` \| `"swim-sprint-speed"` \| `"max-oxygen"` \| `"parry-base"` \| `"draw-time"` \| `"arrow-fire-time"` \| `"ranged-fire-damage"` \| `"ranged-shroud-damage"` \| `"ranged-ice-damage"` \| `"ranged-lightning-damage"` \| `"ranged-blunt-damage"` \| `"ranged-cut-damage"` \| `"ranged-pierce-damage"` \| `"rested-min-duration"` \| `"revive-time"` \| `"revive-healing"` \| `"spirit"` \| `"stagger-magic"` \| `"stagger-melee"` \| `"stagger-ranged"` \| `"stamina-use-climb"` \| `"stamina-use-glide"` \| `"stamina-use-sprint"` \| `"stamina-use-swim-sprint"` \| `"stamina-regen-delay"` \| `"strength"` \| `"metal-mining"` \| `"stone-mining"` \| `"wood-chopping"` \| `"bow-damage"` \| `"dagger-damage"` \| `"greatsword-damage"` \| `"one-handed-damage"` \| `"staff-damage"` \| `"throwing-damage"` \| `"two-handed-damage"` \| `"unarmed-damage"` \| `"wand-damage"` \| `"wet-time-reduction"`
+
+## eternalSpell
+
+The spell's eternal twin, <name>-eternal: never used up, an item of its own (rolled attributes, upgrades and perks stay with it), one level and the numbers given here; it casts what the spell casts.
+
+| Key | Type | Required | Notes |
+|---|---|---|---|
+| `bonus` | object |  | Default: the spell's. |
+| `damage` | [damage](#damage) |  | Its main damage at its own level. Default: the spell's. |
+| `description` | string |  |  |
+| `level` | integer |  | Its one level. Default: the spell's. min 1 max 55 |
+| `like` | string |  | The game's eternal spell it starts from (an Ammo_..._Eternal item). Required when the spell keeps its game spell's cast or delivery. Default: Ammo_T7_Spell_Fire_Ball_lvl45_Eternal. min length 1 |
+| `manaCost` | integer |  | Default: the spell's. min 0 |
+| `name` | string |  | Default: Eternal and the spell's name. min length 1 |
+| `perks` | [perks](#perks) |  | Default: the starter's. |
+| `rarity` | [rarity](#rarity) |  | Default legendary, as the game's eternals; a lower one leaves rarity upgrades for players to make. |
+| `recipe` | [recipe](#recipe) |  | Default: 20 of the spell at its recipe's station (none when the spell has no recipe). |
 
 ## fitName
 
@@ -1771,13 +1789,19 @@ A sound of the mod's own: one or more clips (each play picks one), how loud and 
 
 | Key | Type | Required | Notes |
 |---|---|---|---|
+| `bonus` | object |  | What having it selected adds, with the game's tooltip row: the spell then names the game's equipment impact (the staff's), which runs for the spell slot while a staff is in use with this spell selected; a mod's own attribute goes to Kiln's worn program (lab: a spell's Health 40 reached the player with a staff in hand). |
 | `cast` | [cast](#cast) | yes |  |
-| `delivery` | [delivery](#delivery) | yes |  |
+| `damage` | [damage](#damage) |  | The kinds of damage a like spell's own hit deals (its power follows from level), when it keeps the game spell's delivery ({ "type": "game" }). A delivery of Kiln's says its damage in its effects. |
+| `delivery` | [delivery](#delivery) or object | yes |  |
 | `description` | string |  |  |
+| `eternal` | [eternalSpell](#eternalspell) |  |  |
 | `level` | integer |  | min 1 max 55 |
+| `like` | string |  | The game spell it starts from, by item name (Ammo_T5_Spell_Fog_Beam_Channel_lvl30) or GUID: its cast, what it launches, its look in the hand, its tooltip rows and numbers. What the block says replaces those parts: a delivery of Kiln's is launched from its cast; { "type": "game" } keeps its delivery. min length 1 |
 | `maxCharges` | integer |  | Charges in one stack (default 500). min 1 max 65535 |
 | `name` | string | yes | min length 1 |
 | `onCast` | [effects](#effects) |  | On the caster, the moment it leaves the staff. |
+| `perks` | [perks](#perks) |  | Enhancement slots, as a weapon's: the game spawns the unlocked ones while the spell is the equipped one. |
+| `rarity` | [rarity](#rarity) |  | Default: the starter's (a plain spell is common). Above common it needs that many perks (one more than the rank), as a weapon's. |
 | `recipe` | [recipe](#recipe) |  |  |
 | `tweak` | [tweak](#tweak) |  |  |
 | `was` | [name](#name) |  |  |
@@ -2541,7 +2565,7 @@ A weapon's numbers: the tooltip's, made exactly so.
 | `chargeTime` | number |  | A staff's charge time, seconds: a cast charges for the longer of the staff's and the spell's. A Charge Time row shows it. min 0 |
 | `damage` | [damage](#damage) |  | The kinds it deals: the shares of the kinds that hurt count; wood, stone and metal are exact. |
 | `drawTime` | number |  | A bow's draw time, seconds (the game's: 0.6 and 1.0). The Draw Speed row follows. min 0 |
-| `extraArrows` | integer |  | A bow's extra arrows per shot, at no arrow cost: the Multishot row shows it. Not a mechanism yet: no extra arrow flies until a per-weapon release hook reads it. min 0 max 255 |
+| `extraArrows` | integer |  | A bow's extra arrows per shot, at no arrow cost, fanned out a little (Kiln's release hook, on the server): the Multishot row shows it. min 0 max 255 |
 | `fireTime` | number |  | Seconds a shot or cast takes after the draw or charge (the game's bows: 0.5). No row. min 0 |
 | `level` | [level](#level) |  |  |
 | `overcharge` | number |  | A share: each hit deals up to this much more, a new roll every hit. A wand's own attacks roll it; melee swings never read it. The Overcharge row follows. Not given on a wand: none. min 0 |

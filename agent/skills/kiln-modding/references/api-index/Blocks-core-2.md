@@ -71,7 +71,7 @@
 - `Value { get; init; } -> string` — A cue's name or `"other-mod:name"`, or a cue's GUID as text.
 
 ## SpellBlock — A staff spell: an item in the stack per charge.
-- `Bonus { get; init; } -> IDictionary<EquipBonus, double>?` `upcoming` — What having it equipped adds, as `WeaponStats.Bonus`: `{ [EquipBonus.MagicDamage] = 0.05 }`, with the game's tooltip...
+- `Bonus { get; init; } -> IDictionary<EquipBonus, double>?` `upcoming` — What having it selected adds, as `WeaponStats.Bonus`: `{ [EquipBonus.MagicDamage] = 0.05 }`, with the game's tooltip...
 - `Cast { get; init; } -> CastBlock` — How it is cast: animation, timing, costs.
 - `Damage { get; init; } -> DamageBlock?` `upcoming` — The kinds of damage a `SpellBlock.Like` spell's own hit deals (its power follows from `SpellBlock.Level`), when it...
 - `Delivery { get; init; } -> IDeliveryBlock` — How it gets there, and what it does when it does.
@@ -89,10 +89,12 @@
 - `Was { get; init; } -> string?` — The name this block had before a rename.
 
 ## SpellHandle `upcoming` — What `Spells.Define` (or `Blocks.Define` with a `SpellBlock`) made: the spell's item, as any block handle names it (`BlockHandle.Id` is its item id), and its eternal...
+- `DisplayName { get; } -> string` — The spell's name as players read it on its item (`SpellBlock.Name`).
 - `Eternal { get; } -> SpellItem?` — The eternal twin's item (`SpellBlock.Eternal`); null for a spell without one.
 
-## SpellItem `upcoming` — One item a spell made (its eternal twin): its GUID, the game's debug name and its registry id.
-- `SpellItem(Guid Guid, string GameName, string RegistryId)`
+## SpellItem `upcoming` — One item a spell made (its eternal twin): its GUID, the game's debug name, its registry id and the name players read.
+- `SpellItem(Guid Guid, string GameName, string RegistryId, string DisplayName)`
+- `DisplayName { get; init; } -> string` — Its name as players read it (`EternalSpell.Name`, by default "Eternal " and the spell's name).
 - `GameName { get; init; } -> string` — The item's debug name in the game (`<mod>.<name>-eternal`): what an `ItemRef` takes.
 - `Guid { get; init; } -> Guid` — The item's GUID.
 - `Id { get; } -> uint` — The item's 32-bit id, as the game names it.
@@ -154,6 +156,7 @@
 - `static readonly MoveSpeed -> Stat` — Movement speed, as a share: 0.1 is 10% more, -0.5 is half.
 - `static Of(AttributeId attribute) -> Stat` `upcoming` — Any of the game's attributes as a stat, with the kind its value type asks for: `StatKind.Resist` for a...
 - `static Of(AttributeId attribute, StatKind kind) -> Stat` `upcoming` — Any of the game's attributes as a stat of the given kind (a premade of the same attribute and kind when there is one).
+- `static Of(ModAttribute attribute, ModAttributeSlot slot = ModAttributeSlot.Value) -> Stat` `upcoming` — A mod's own attribute as a stat (`Attributes.Define`): a perk, a status, a talent, an affix or a skill node that...
 - `static readonly OneHandedDamage -> Stat` `upcoming` — One-handed melee damage: axes, clubs and swords (WeaponCategoryDamageMod_Single), as a share: 0.1 is 10% more.
 - `static readonly Parry -> Stat` — Parry power's base (ParryProficiency_Base), added as a flat amount: 0.1 is 0.1 more power on top of a weapon's 0.7...
 - `static readonly ParryBase -> Stat` `upcoming` — Parry power's base (ParryProficiency_Base, where a weapon's or shield's own parry power goes: 0.7 on two-handed...

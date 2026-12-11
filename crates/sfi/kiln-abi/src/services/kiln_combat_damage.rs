@@ -44,6 +44,10 @@ pub struct KilnDamageHit {
     pub game_crit: u8,
     pub crit: u8,
     pub reserved1: [u8; 2],
+    pub source: KilnEntity,
+    pub weapon: u32,
+    pub ammunition: u32,
+    pub reserved2: u32,
 }
 
 #[repr(C)]

@@ -1,0 +1,27 @@
+{
+  // the spell builder in a lab: a Kiln spell released at 0.1 s (before the staff cast's keep-alive gate, so an item use plays it
+  // to its release), its eternal twin (common, one enhancement: rarity steps left), a spell like a game spell, and a spell with
+  // an equipped bonus (Health 40: the game's equipment program for the spell slot)
+  "format": 1,
+  "affixes": {
+    "spell-wit": { "name": "of Wit", "stat": "intelligence", "tiers": [ { "min": 2, "max": 4 } ] }
+  },
+  "spells": {
+    "zap": {
+      "name": "Zap", "level": 10, "maxCharges": 10,
+      "cast": { "manaCost": 5, "releaseAt": 0.1 },
+      "delivery": { "type": "projectile", "speed": 40, "onHit": [ { "damage": { "ice": 25 } } ] },
+      "eternal": { "level": 45, "manaCost": 7, "rarity": "common", "perks": [ "Perk_Mana_Cost_Mod_5" ] }
+    },
+    "lance": {
+      "name": "Lance", "like": "Ammo_T1_Spell_Ice_Bolt_lvl5", "level": 12,
+      "cast": { "manaCost": 9, "chargeSeconds": 0.7 }, "delivery": { "type": "game" }, "damage": { "fire": 20 }
+    },
+    "ward": {
+      "name": "Ward", "level": 10, "maxCharges": 10,
+      "cast": { "manaCost": 5, "releaseAt": 0.1 },
+      "delivery": { "type": "projectile", "speed": 40, "onHit": [ { "damage": { "ice": 5 } } ] },
+      "bonus": { "health": 40 }
+    }
+  }
+}

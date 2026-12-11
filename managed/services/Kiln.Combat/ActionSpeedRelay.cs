@@ -9,7 +9,10 @@
 //  - Classes (3, since 0.2.0-dev.32.9): the game's weapon classes the server read (id, category, name) and each classified
 //    item's class, with Items. A client of an older Kiln has no handler for 3 and drops it (kiln.net ignores unknown ids).
 //  - ClassRates (4, since 0.2.0-dev.32.9): the class layers of the effective view (by class name), with every Rates.
-//  - ItemRates (6, since 0.2.0-dev.32.37; 5 is the same release's KindRates, Staff and Wand): the effective item factors (every mod's SetItem and the items registry's
+//  - KindRates (5, since 0.2.0-dev.32.37): the kinds after Rates' three (Staff 3, Wand 4: first kind, count, defaults,
+//    players), with every Rates. Rates keeps its v1 layout, so an older Kiln client still reads it; it drops 5 and predicts
+//    staffs and wands at the game's timing (the server's result counts).
+//  - ItemRates (6, since 0.2.0-dev.32.37): the effective item factors (every mod's SetItem and the items registry's
 //    attackSpeed, multiplied), with every Rates and again when the registry's factors change. A client of an older Kiln
 //    drops it and predicts without item factors; the server stays in charge.
 // The server sends both when a client's Kiln handshake is done, and again once that client has a player (in game): a
@@ -24,13 +27,14 @@ internal static unsafe class ActionSpeedRelay
     public const string ChannelName = "kiln:speed";
     public const string ChannelVersion = "1";
     public const byte WireVersion = 1;
-    private const ushort MsgRates = 1, MsgItems = 2, MsgClasses = 3, MsgClassRates = 4, MsgItemRates = 6;
-    private const int MaxPlayers = 64, MaxItems = 8192;
+    private const ushort MsgRates = 1, MsgItems = 2, MsgClasses = 3, MsgClassRates = 4, MsgKindRates = 5, MsgItemRates = 6;
+    private const int MaxPlayers = 64, MaxItems = 8192, MaxKinds = 32;
 
     internal sealed record RatesMsg(byte Version, float[] Defaults, (uint Entity, float[] Rates)[] Players);
     internal sealed record ItemsMsg((uint Item, byte Kind)[] Items);
     internal sealed record ClassesMsg((byte Id, uint Category, string Name)[] Classes, (uint Item, byte Class)[] Items);
     internal sealed record ClassRatesMsg((string Name, float Rate)[] Defaults, (uint Entity, (string Name, float Rate)[] Rates)[] Players);
+    internal sealed record KindRatesMsg(byte Version, byte First, float[] Defaults, (uint Entity, float[] Rates)[] Players);
     internal sealed record ItemRatesMsg(byte Version, (uint Item, float Rate)[] Items);
 
     private static readonly object Lock = new();
@@ -77,6 +81,8 @@ internal static unsafe class ActionSpeedRelay
                         static (m, ctx) => OnClasses(m), NetDirection.ToClient)
                     .Register<ClassRatesMsg>(MsgClassRates, static (m, w) => EncodeClassRates(w, m),
                         static (ref NetReader r) => DecodeClassRates(ref r), static (m, ctx) => OnClassRates(m), NetDirection.ToClient)
+                    .Register<KindRatesMsg>(MsgKindRates, static (m, w) => EncodeKindRates(w, m),
+                        static (ref NetReader r) => DecodeKindRates(ref r), static (m, ctx) => OnKindRates(m), NetDirection.ToClient)
                     .Register<ItemRatesMsg>(MsgItemRates, static (m, w) => EncodeItemRates(w, m),
                         static (ref NetReader r) => DecodeItemRates(ref r), static (m, ctx) => OnItemRates(m), NetDirection.ToClient);
                 _ready = Events.On<NetPeerReadyEvent>(static e => SendInitial(e.Peer));
@@ -96,9 +102,42 @@ internal static unsafe class ActionSpeedRelay
 
     // ---- the wire ----
 
+    // the first three kinds (Rates' v1 layout); KindRates carries the rest
     internal static RatesMsg ToMsg(ActionSpeedState.View v) =>
-        new(WireVersion, v.Defaults.Select(d => (float)d).ToArray(),
-            v.Players.OrderBy(kv => kv.Key).Take(MaxPlayers).Select(kv => (kv.Key, kv.Value.Select(x => (float)x).ToArray())).ToArray());
+        new(WireVersion, Row(k => v.Default(k), 0, SpeedNative.Kinds),
+            v.Players.OrderBy(kv => kv.Key).Take(MaxPlayers).Select(kv => (kv.Key, Row(k => v.Rate(kv.Key, k), 0, SpeedNative.Kinds))).ToArray());
+
+    private static float[] Row(Func<int, double> rate, int first, int count)
+    {
+        var r = new float[count];
+        for (var i = 0; i < count; i++) r[i] = (float)rate(first + i);
+        return r;
+    }
+
+    /// <summary>The kinds after the first three (staffs and wands) of a view (since 0.2.0-dev.32.37).</summary>
+    internal static KindRatesMsg ToKindMsg(ActionSpeedState.View v)
+    {
+        const int first = SpeedNative.Kinds, count = ActionSpeedState.Kinds - SpeedNative.Kinds;
+        return new(WireVersion, first, Row(k => v.Default(k), first, count),
+            v.Players.OrderBy(kv => kv.Key).Take(MaxPlayers).Select(kv => (kv.Key, Row(k => v.Rate(kv.Key, k), first, count))).ToArray());
+    }
+
+    /// <summary>A KindRates message as a view (its kinds at their numbers, the others 1): what SetRemoteKinds merges.</summary>
+    internal static ActionSpeedState.View FromKindMsg(KindRatesMsg m)
+    {
+        static double Clean(float f) => float.IsFinite(f) ? Math.Clamp(f, ActionSpeed.Min, ActionSpeed.Max) : 1.0;
+        double[] Spread(float[] rates)
+        {
+            var row = new double[ActionSpeedState.Kinds];
+            Array.Fill(row, 1.0);
+            for (var i = 0; i < rates.Length && m.First + i < row.Length; i++) row[m.First + i] = Clean(rates[i]);
+            return row;
+        }
+        var players = new Dictionary<uint, double[]>();
+        foreach (var (e, r) in m.Players)
+            if (e is >= 1 and <= 1023) players[e] = Spread(r);
+        return new ActionSpeedState.View(Spread(m.Defaults), players);
+    }
 
     internal static ActionSpeedState.View FromMsg(RatesMsg m)
     {
@@ -112,12 +151,12 @@ internal static unsafe class ActionSpeedRelay
     internal static void EncodeRates(NetWriter w, RatesMsg m)
     {
         w.Byte(m.Version);
-        for (var k = 0; k < ActionSpeedState.Kinds; k++) w.Single(m.Defaults[k]);
+        for (var k = 0; k < SpeedNative.Kinds; k++) w.Single(m.Defaults[k]);
         w.UInt16((ushort)m.Players.Length);
         foreach (var (e, r) in m.Players)
         {
             w.UInt32(e);
-            for (var k = 0; k < ActionSpeedState.Kinds; k++) w.Single(r[k]);
+            for (var k = 0; k < SpeedNative.Kinds; k++) w.Single(r[k]);
         }
     }
 
@@ -125,7 +164,7 @@ internal static unsafe class ActionSpeedRelay
     {
         var version = r.Byte();
         if (version != WireVersion) throw new NetFormatException($"{ChannelName}: rates version {version}, this Kiln reads {WireVersion}");
-        var d = new float[ActionSpeedState.Kinds];
+        var d = new float[SpeedNative.Kinds];
         for (var k = 0; k < d.Length; k++) d[k] = r.Single();
         int n = r.UInt16();
         if (n > MaxPlayers) throw new NetFormatException($"{ChannelName}: {n} players (at most {MaxPlayers})");
@@ -133,11 +172,47 @@ internal static unsafe class ActionSpeedRelay
         for (var i = 0; i < n; i++)
         {
             var e = r.UInt32();
-            var rates = new float[ActionSpeedState.Kinds];
+            var rates = new float[SpeedNative.Kinds];
             for (var k = 0; k < rates.Length; k++) rates[k] = r.Single();
             players[i] = (e, rates);
         }
         return new RatesMsg(version, d, players);
+    }
+
+    // KindRates (since 0.2.0-dev.32.37): version, first kind, kind count, the defaults, players (entity + count rates)
+    internal static void EncodeKindRates(NetWriter w, KindRatesMsg m)
+    {
+        w.Byte(m.Version).Byte(m.First).Byte((byte)m.Defaults.Length);
+        foreach (var d in m.Defaults) w.Single(d);
+        w.UInt16((ushort)m.Players.Length);
+        foreach (var (e, r) in m.Players)
+        {
+            w.UInt32(e);
+            for (var k = 0; k < m.Defaults.Length; k++) w.Single(r[k]);
+        }
+    }
+
+    internal static KindRatesMsg DecodeKindRates(ref NetReader r)
+    {
+        var version = r.Byte();
+        if (version != WireVersion) throw new NetFormatException($"{ChannelName}: kind rates version {version}, this Kiln reads {WireVersion}");
+        var first = r.Byte();
+        int count = r.Byte();
+        if (first < SpeedNative.Kinds || count > MaxKinds)
+            throw new NetFormatException($"{ChannelName}: kind rates from kind {first} x{count} (kinds 0 to 2 travel in Rates; at most {MaxKinds})");
+        var d = new float[count];
+        for (var k = 0; k < count; k++) d[k] = r.Single();
+        int n = r.UInt16();
+        if (n > MaxPlayers) throw new NetFormatException($"{ChannelName}: {n} players (at most {MaxPlayers})");
+        var players = new (uint, float[])[n];
+        for (var i = 0; i < n; i++)
+        {
+            var e = r.UInt32();
+            var rates = new float[count];
+            for (var k = 0; k < count; k++) rates[k] = r.Single();
+            players[i] = (e, rates);
+        }
+        return new KindRatesMsg(version, first, d, players);
     }
 
     internal static void EncodeItems(NetWriter w, ItemsMsg m)
@@ -287,6 +362,7 @@ internal static unsafe class ActionSpeedRelay
         try
         {
             Interlocked.Add(ref _sent, ch.SendToAll(ToMsg(view)));
+            Interlocked.Add(ref _sent, ch.SendToAll(ToKindMsg(view)));
             Interlocked.Add(ref _sent, ch.SendToAll(ToClassMsg(view)));
             Interlocked.Add(ref _sent, ch.SendToAll(ToItemMsg(view)));
         }
@@ -319,6 +395,7 @@ internal static unsafe class ActionSpeedRelay
         var view = ActionSpeedState.Compute();
         var sentRates = !view.IsIdentity && ch.SendTo(peer, ToMsg(view));
         if (sentRates) Interlocked.Increment(ref _sent);
+        if (sentRates && ch.SendTo(peer, ToKindMsg(view))) Interlocked.Increment(ref _sent);
         if (sentRates && view.HasClasses && ch.SendTo(peer, ToClassMsg(view))) Interlocked.Increment(ref _sent);
         if (sentRates && view.ItemRates.Count > 0 && ch.SendTo(peer, ToItemMsg(view))) Interlocked.Increment(ref _sent);
         if (sentItems || sentRates)
@@ -345,7 +422,8 @@ internal static unsafe class ActionSpeedRelay
     }
 
     internal static string Describe(ActionSpeedState.View v) =>
-        $"the rates: melee {v.Defaults[0]:0.##}, bow {v.Defaults[1]:0.##}, tool {v.Defaults[2]:0.##} for every player" +
+        $"the rates: melee {v.Default(0):0.##}, bow {v.Default(1):0.##}, tool {v.Default(2):0.##}, staff {v.Default(3):0.##}, " +
+        $"wand {v.Default(4):0.##} for every player" +
         (v.Players.Count > 0 ? $", {v.Players.Count} player(s) with their own" : "") +
         (v.ItemRates.Count > 0 ? $", {v.ItemRates.Count} item factor(s)" : "");
 
@@ -426,6 +504,13 @@ internal static unsafe class ActionSpeedRelay
         ActionSpeedState.SetRemote(view);
     }
 
+    private static void OnKindRates(KindRatesMsg m)
+    {
+        Interlocked.Increment(ref _received);
+        if (IsOwnCopy()) return;
+        ActionSpeedState.SetRemoteKinds(FromKindMsg(m), m.First, m.Defaults.Length);
+    }
+
     private static void OnItems(ItemsMsg m)
     {
         Interlocked.Increment(ref _received);
@@ -444,7 +529,7 @@ internal static unsafe class ActionSpeedRelay
         if (t == null || t->SetItemKinds == null) return SpeedNative.Ok;
         var classes = _lastItemClasses;
         var withClasses = SpeedNative.HasClasses(t);
-        var buf = _lastItems.Where(i => i.Kind < ActionSpeedState.Kinds && i.Item != 0)
+        var buf = _lastItems.Where(i => i.Kind < SpeedNative.Kinds && i.Item != 0)
             .Select(i => new SpeedNative.ItemKind
             {
                 Item = i.Item, Kind = i.Kind,
@@ -502,5 +587,6 @@ internal static unsafe class ActionSpeedRelay
 
     internal static void Receive(ClassRatesMsg m) => OnClassRates(m);
 
+    internal static void Receive(KindRatesMsg m) => OnKindRates(m);
     internal static void Receive(ItemRatesMsg m) => OnItemRates(m);
 }

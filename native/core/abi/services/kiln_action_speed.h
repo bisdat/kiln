@@ -14,7 +14,9 @@
  *  - the action sequence clock (gameplay events, combos, recovery): KILN_SPEED_SEQUENCE;
  *  - the animation graph delta of the actor's graph instance (visible and collision poses): KILN_SPEED_GRAPH;
  *  - for a bow, the fresh, skill-adjusted charge and fire durations (divided): KILN_SPEED_BOW. A draw already in
- *    progress keeps the durations it started with (the game latches them at a state change).
+ *    progress keeps the durations it started with (the game latches them at a state change). Since 0.2.0-dev.32.37 the
+ *    same for a staff's cast and a wand's shot, at their own kinds (KILN_ACTION_STAFF, KILN_ACTION_WAND; KILN_SPEED_CAST):
+ *    the site builds WeaponParameters for all three ranged weapon types.
  * Players only: entities 1..1023 (the engine's player range). Worlds: the server world of this process (authority:
  * a dedicated server or a host) for every player; a client's prediction storage and client world (presentation) for
  * the local player only (kiln.client's local_player), with the rates this table holds (on a guest: the server's, sent
@@ -57,12 +59,18 @@ extern "C" {
 #define KILN_ACTION_SPEED_SERVICE "kiln.combat.speed"
 #define KILN_ACTION_SPEED_VERSION 1u
 
-/* Action kinds (Kiln.ActionKind's numbers; append only). */
+/* Action kinds (Kiln.ActionKind's numbers; append only). KILN_ACTION_KINDS stays 3: it sizes KilnActionRate.rate and
+ * KilnActionSpeedStatus.defaults, which shipped. The kinds from 3 on (since 0.2.0-dev.32.37) are set with set_rates_n. */
 enum {
     KILN_ACTION_MELEE = 0, /* melee light and heavy attacks, combos and recovery */
-    KILN_ACTION_BOW = 1,   /* bow draw and fire durations and the shot; staffs and wands are not included */
+    KILN_ACTION_BOW = 1,   /* bow draw and fire durations and the shot; staffs and wands have kinds of their own */
     KILN_ACTION_TOOL = 2,  /* tool swings: axe, pickaxe and the like */
-    KILN_ACTION_KINDS = 3,
+    KILN_ACTION_KINDS = 3, /* the kinds of set_rates, KilnActionRate and the status' defaults (fixed) */
+    KILN_ACTION_STAFF = 3, /* since 0.2.0-dev.32.37: a staff's cast: charge and fire durations (the spell's and the
+                              staff's, after the game's RangedCombat_Spell_* attributes) and the cast and shot sequences */
+    KILN_ACTION_WAND = 4,  /* since 0.2.0-dev.32.37: a wand's shot: its charge and fire durations (the wand's own; the
+                              hold attack's fire time), the shot sequences */
+    KILN_ACTION_KINDS_ALL = 5, /* every kind this header names (set_rates_n's largest `kinds`; grows when one is appended) */
 };
 
 /* Rates Kiln accepts (Kiln.ActionSpeed's Min and Max). */
@@ -81,6 +89,8 @@ enum {
     KILN_SPEED_WRAPS = 1u << 6,        /* kiln.world's program wraps are there (the runs are told apart by them) */
     KILN_SPEED_ITEMS = 1u << 7,        /* the item classification is there (kiln.items' catalog, or the server's list) */
     KILN_SPEED_CLASSES = 1u << 8,      /* the game's weapon classes were read (or the server's arrived; since 0.2.0-dev.32.9) */
+    KILN_SPEED_CAST = 1u << 9,         /* staffs and wands: the bow parameter site resolved (combat.bow_timing) and the build's
+                                          reflection names WeaponType Staff and Wand (since 0.2.0-dev.32.37) */
 };
 
 /* Weapon class ids: 1 + the game's keen::WeaponCategoryType value, 1..KILN_ACTION_CLASSES; 0 = no class. */
@@ -155,7 +165,15 @@ typedef struct KilnActionSpeedStatus {
     uint64_t bow_scaled;              /* bow parameter blocks divided */
     uint64_t unmarked;                /* hook runs outside any wrapped run (left alone) */
     char detail[256];                 /* why a part is off, in words, NUL-terminated; "" when everything works */
+    /* ---- appended since 0.2.0-dev.32.37: filled when `size` covers them (status accepts the older size, which ends at
+     * detail) ---- */
+    uint32_t kinds;                   /* the action kinds this kiln-combat.dll scales (set_rates_n's largest `kinds`) */
+    uint32_t reserved2;
+    uint64_t cast_scaled;             /* staff and wand parameter blocks divided */
 } KilnActionSpeedStatus;
+
+/* KilnActionSpeedStatus up to detail: the size status() accepted before 0.2.0-dev.32.37. */
+#define KILN_ACTION_SPEED_STATUS_V1_SIZE 328u
 
 typedef struct KilnActionSpeedApi {
     KilnServiceHeader header; /* { sizeof(KilnActionSpeedApi), KILN_ACTION_SPEED_VERSION } */
@@ -198,6 +216,15 @@ typedef struct KilnActionSpeedApi {
      * reflection of these types is missing (the status' detail says which). */
     KilnResult(KILN_CALL* combo_speed)(uint32_t item, const uint32_t* nodes, uint32_t count, KilnActionComboSpeed* out);
 
+    /* ---- more action kinds: appended since 0.2.0-dev.32.37 (version stays 1). Check header.size ---- */
+
+    /* set_rates for `kinds` kinds (KILN_ACTION_KINDS <= kinds <= the status' `kinds`; more is KILN_ERR_INVALID_ARGUMENT):
+     * defaults[kinds] for every player, and `count` players (count <= 64, entities[i] 1..1023, no entity twice) with
+     * their rates in rates[i * kinds + kind]. A kind past `kinds` is 1 (set_rates is set_rates_n with 3 kinds: staffs and
+     * wands at 1). Same clamping, refusals, installs and threads as set_rates. */
+    KilnResult(KILN_CALL* set_rates_n)(uint32_t kinds, const float* defaults, const KilnEntity* entities, const float* rates,
+                                       uint32_t count);
+
     /* ---- item factors: appended since 0.2.0-dev.32.37 (version stays 1). Check header.size ---- */
 
     /* Replaces the mods' item layer: `count` rows (count <= KILN_ACTION_ITEM_RATES_MAX, item != 0, no item twice). Rates
@@ -212,6 +239,11 @@ typedef struct KilnActionSpeedApi {
 
 /* set_class_rates' row limit: a default and 64 players for each of the 32 classes. */
 #define KILN_ACTION_CLASS_RATES_MAX (65u * KILN_ACTION_CLASSES)
+
+#ifdef __cplusplus
+static_assert(sizeof(KilnActionSpeedStatus) == 344 && offsetof(KilnActionSpeedStatus, kinds) == KILN_ACTION_SPEED_STATUS_V1_SIZE,
+              "KilnActionSpeedStatus layout (managed mirror: Kiln.Combat/ActionSpeedNative.cs)");
+#endif
 
 #ifdef __cplusplus
 }

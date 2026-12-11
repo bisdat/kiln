@@ -17,12 +17,16 @@ public static class EquipBonusRegistry
 {
     /// <summary>Sets the bonus on the item: the config <see cref="EquipBonus.Config"/> to <paramref name="value"/> times <see cref="EquipBonus.Scale"/>, added
     /// where the item lacks it, its tooltip row following. Inside a registry callback, as any registry edit.</summary>
-    /// <exception cref="ArgumentException">The value is no finite number, or a fraction on a whole bonus; the bonus is no item config.</exception>
+    /// <exception cref="ArgumentException">The value is no finite number, or a fraction on a whole bonus; the bonus is no item config (a mod's own
+    /// attribute, <see cref="EquipBonus.Of"/>: give it with a gear block's <c>Bonus</c>, whose worn program applies it).</exception>
     public static void Bonus(this ItemEntry item, EquipBonus bonus, double value)
     {
         ArgumentNullException.ThrowIfNull(item);
         ArgumentNullException.ThrowIfNull(bonus);
-        if (bonus.ConfigId == 0) throw new ArgumentException($"{bonus.Key} is no item config of the game's equipment program: the items registry sets item configs", nameof(bonus));
+        if (bonus.ConfigId == 0)
+            throw new ArgumentException(bonus.Attribute != Guid.Empty
+                ? $"{bonus.Key} is a mod's own attribute (EquipBonus.Of): the items registry sets the game's item configs, and a mod attribute is none; give it with a gear block's Bonus (WeaponStats, ArmorStats), whose worn program applies it"
+                : $"{bonus.Key} is no item config of the game's equipment program", nameof(bonus));
         if (!double.IsFinite(value)) throw new ArgumentException($"{bonus.Key}: {value} is no number", nameof(value));
         if (bonus.Whole && value != Math.Floor(value)) throw new ArgumentException($"{bonus.Key} is a whole number; {value} is not one", nameof(value));
         item.Configs.Set(bonus.ConfigId, value * bonus.Scale);

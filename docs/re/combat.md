@@ -295,6 +295,72 @@ Dev.28 later reproduced a carried mortal player's lethal 25.50 m fall and a comb
   reports them after the fact and corrects the health if a handler changed or canceled the heal. Which game effects
   use it (potions, food, skills) and whether the record gives clients a heal number: client checklist.
 
+## Releases: the spawn loop's bounds (kiln.combat.release, 0.2.0-dev.32.37; server 27235125) [dis]
+- **The loop** after `RollCount` (S `0x471d7`): `mov esi, eax` ... `sub rsi, 1; jne` (S `0x472a1`): any 32-bit count
+  runs, one `spawn/ActorSpawnEntity` per iteration (each builds a ~90 KiB command on its own stack and returns). The
+  event's own min/maxSpawnCount (`+0x12c`, `+0x12d`) are bytes, so the game's data never asks more than 255.
+- **Each projectile is a new replicated entity.** The world's entity update queue (S `0x5fd870`, "Entity Update Queue is
+  full for create") is a 4096-entry ring (`and eax, 0xfff`); full, it drops its oldest entry. kiln.combat.release keeps a
+  handler's count in 0..255 (the event's range) and takes each extra's yaw modulo 360 (a NaN rotation would replicate).
+- **Consume.** ActorSpawnEntity removes the used item when its params' consume byte (`+0xe0`) is set (the removal
+  `0x1b3fc0` returns at `rules/AmmoConsumed` S `0x4348d`); a failed removal (none left) jumps to the cleanup
+  (S `0x4371c`) and the call returns false: no projectile. So an extra with consume never fires past the last arrow.
+- **Skipped iterations.** An iteration whose parameter build (S `0x404d0`) returns false skips its spawn call; Kiln's
+  spawn link counts calls, so on such a shot the extras' yaw and consume shift by one (the game spawns one fewer anyway).
+
+## Usage costs (kiln.combat.resources, 0.2.0-dev.32.37; server 27235125 / client 27234833) [dis]
+- **The reader** S `0x1bdb10` / C `0x41f8e0` (`Result<s32>* read(Result* out, configs* item, holder* event, u32 configId,
+  AttrView* view)`): prologue saves rbx/rsi in the homes, stores r9d (the config id) in its home, pushes rbp rdi r12 r14
+  r15, `lea rbp, [rsp-0x2f]`, `sub rsp, 0xa0`; so the entry rsp E = rbp + 0x57, the config id at rbp+0x77 (E+0x20), the
+  view at rbp+0x7f (E+0x28), the caller's rdi at E-0x10 and r12 at E-0x18. It looks the config up in the event holder's
+  `+0x60` (plain) and `+0x68` (scaled) lists first, then the item's list and `+8` (scaled). Plain path: `value = [cfg+0x4c]`;
+  `if configId == 0xaf236ece (ManaCost): value = (int)(value x ManaCostMod)` (`0x8D19048A`, 1.0 without the attribute;
+  view `+0x18` the ManaCostMod component, `+0x40` the attribute registry). Scaled path (`+0x58` the source attribute: Mana,
+  Mana_Max, Stamina, Stamina_Max, Fuel, Fuel_Max; view `+8` Stamina, `+0x10` Mana, `+0x28` Fuel) also times ManaCostMod
+  for a Mana source. Every exit (the plain store, the scaled store, the not-found error `byte [rsi] = 0x1f`) sets
+  `rax = rsi` and reaches `lea r11, [rsp+0xa0]` (S `0x1be0bb` / C `0x41fe8b`): `combat/CostResult`. A 14-byte patch there
+  covers no branch target (the two jumps land on its first byte).
+- **The payer** S `0x41b30` / C `0x225f30` (`void pay(CostItem* costItem, event*, View* view)`, called once, from
+  `actor_pay_usage_cost` S `0x46180` / C `0x22a580` whose rdi is its program context, `mov rdi, rcx`): `r12 = rcx`,
+  `ItemRegistryFind(costItem->itemId (+8))` -> ItemInfo, `rbx = ItemInfo + 0x5fc` (`impactValues`), builds the AttrView at
+  `rbp-0x60` from the program's view, saves rdi (`mov [rsp+0x73d0], rdi`) and reads five costs in a row (config ids from
+  globals: `0x727d7f78` stamina, `0xaf236ece` mana, `0xc8492400` fuel, `0xe99aaff8` fuel charges, `0x2de5f1f5` special
+  ability), then adds `-cost` to each pool (C `0x222290`, after a component-change note; `ignoreCostMask` bits skip one).
+  rdi and r12 are not written between its entry and the last read, so at the reader's exit the saved rdi is the
+  program context (`world/CurrentEntityId` gives the payer) and the saved r12 the cost item copy.
+- **The can-afford check** S `0x1bd5f0` / C `0x41f3c0` (`bool check(u16* reasons, configs*, holder*, AttrView*)`): the
+  same five reads, compared with the pools (a short pool sets a bit in `*reasons`). 15 callers on each side (player
+  control, the ranged weapon, sequence starts); none passes an entity, so Kiln names the player by the AttrView's Stamina
+  or Mana component pointer (`GetComponent(world, keen::ecs::Stamina / Mana, player)`). Two more reads in a third
+  function (S `0xb5f20` / C `0x2cc020`).
+- **ManaCost and the tooltip.** The item row shows the raw cost; ManaCostMod applies in the reader only.
+
+- **Check, then pay.** The check (S `0x1bd5f0`) keeps the item configs in r14 (`mov r14, rdx`), the payer in rbx; the
+  reader itself overwrites rbx and r14 (S `0x1bdc2e`, `0x1bde7a`, ...), so the exit has no item for a check.
+  kiln.combat.resources keys each check's answer by the view's Stamina and Mana component pointers (view `+8`, `+0x10`,
+  the same AttrView type on both paths), the config and the game's amount, and the payment within 5 s reuses it.
+
+## Regeneration rate (kiln.combat.resources, 0.2.0-dev.32.37; server 27235125 / client 27234833) [dis]
+- **The ramp** S `0x545d0` / C `0x238f50` (`void ramp(ctx, int timeoutMs, int rampupMs, int recharge, State* st,
+  Balancing*, float mod)`): `if recharge <= 0 return`; pushes rsi rdi r14 after saving rbp, `sub rsp, 0x40`; `now - st->lastLoss`
+  in ms against the timeout (returns before); `x = clamp((elapsed - timeout) / rampup)`, `s = x^3 (6x^2 - 15x + 10)`;
+  `f = BalancingTable.rechargeModifier` (`0xeb03c0` / `0x947da0`, `+0x240`) for entities 1..1023, else 1;
+  `xmm2 = recharge x s x mod x f` then `mulss xmm2, xmm1` (xmm1 = the step's seconds), `addss xmm2, [r15+8]`, store. The
+  entity is `world/CurrentEntityId(rdi)` (rdi = the program context, `mov rdi, rcx`).
+- **The rate site** `combat/RegenRate` = the `mulss xmm2, xmm1` (S `0x5476e` / C `0x2390ee`): xmm2 is the complete rate
+  per second. Not after the add: a 14-byte patch there would cover the exit label (`jle` to S `0x5477e` / C `0x2390fe`).
+- **Its callers**, one call each, the return address at `rsp + 0x40 + 0x18` at the site: `health_recharge` S `0x57fa0` /
+  C `0x23c890` (`combat/RegenProgram`), `stamina_recharge` S `0x5b930` / C `0x240220`, `mana_regeneration` S `0x594d0` / C
+  `0x23ddc0`, `bodyheat_recharge` S `0x55640` / C `0x239f50`; each program's prologue loads its root attribute first
+  (`mov edx, Health 0x8EB84995 / Stamina 0x04B6AA8B / Mana 0x6AA2574E / BodyHeat 0xC7AEAF1D`), which scopes the call
+  patterns. `oxygen_update` and `fog_resistance_update` do not call the ramp.
+- **After it**, each program adds `floor(acc)` to the pool (health: `combat/RegenAdd`, Kiln's regeneration hold), only
+  once `acc >= 1.0` (`comiss acc, xmm7 (1.0); jb`, the same in all four programs: stamina S `0x5c097`, health `0x58515`,
+  mana `0x59a66`, body heat `0x55a96`), then `acc -= floor(acc)`; `acc` is reset to 0 only on the branch that stamps
+  the pool's last loss (stamina S `0x5be95`). So the ramp only fills: a negative rate would leave a negative `acc` that
+  adds nothing and holds regeneration back until the pool next drops. kiln.combat.resources keeps a handler's rate at 0
+  or above.
+
 ## Open questions
 - What exactly sets actor state 12 (death sequence end?) and how long after the dead bit it comes for a simulated
   creature (client checklist: compare Kiln's DIED step with the game's EntityDiedEvent step).

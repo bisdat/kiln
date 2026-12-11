@@ -276,7 +276,7 @@ enum: Target, Caster
 - `Name { get; } -> string?` — The effect's name: `mod:name` when made from a handle.
 
 ## EternalSpell `upcoming` — The eternal twin of a `SpellBlock`: the game's eternal spells are never used up, have an item of their own (rolled attributes, rarity upgrades and perks stay with...
-- `Bonus { get; init; } -> IDictionary<EquipBonus, double>?` — What having it equipped adds, as `SpellBlock.Bonus`.
+- `Bonus { get; init; } -> IDictionary<EquipBonus, double>?` — What having it selected adds, as `SpellBlock.Bonus`.
 - `Damage { get; init; } -> DamageBlock?` — The kinds and amount of its main damage, at its own level.
 - `const DefaultStarter = "Ammo_T7_Spell_Fire_Ball_lvl45_Eternal" -> string` — The eternal a twin starts from when it names none: the Fireball's (a projectile spell with an item of its own).
 - `Description { get; init; } -> string?` — What it does, as players read it.

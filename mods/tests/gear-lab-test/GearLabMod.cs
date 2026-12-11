@@ -29,7 +29,8 @@ public sealed class GearLabMod : Mod
 
     private int _pass, _fail;
     private bool _running;
-    private IDisposable? _cmd, _calc, _started;
+    private IDisposable? _cmd, _calc, _started, _seen;
+    private readonly ConcurrentQueue<(uint Weapon, int Game, int Count, bool Own, bool Gated, float Spread)> _releases = new();
     private volatile uint _bot;
     private readonly ConcurrentQueue<Hit> _hits = new();
     private readonly ConcurrentQueue<uint> _starts = new();
@@ -43,13 +44,13 @@ public sealed class GearLabMod : Mod
     public override void OnLoad()
     {
         if (!Enabled) { Info("inert (data/gear-lab-test/enable)"); return; }
-        _cmd = Commands.Register("gl", Run, CommandPermission.Admin, usage: "data|weapon|wand|revert", description: "gear-lab (lab)");
+        _cmd = Commands.Register("gl", Run, CommandPermission.Admin, usage: "data|weapon|wand|bow|revert", description: "gear-lab (lab)");
         Info("loaded");
     }
 
     public override void OnUnload()
     {
-        _cmd?.Dispose(); _calc?.Dispose(); _started?.Dispose();
+        _cmd?.Dispose(); _calc?.Dispose(); _started?.Dispose(); _seen?.Dispose();
         foreach (var e in _spawned) try { if (World.Exists(e)) Spawn.Destroy(e); } catch (Exception) { }
     }
 
@@ -83,6 +84,7 @@ public sealed class GearLabMod : Mod
                 case "data": DataPart(); break;
                 case "weapon": await WeaponPart(bot); break;
                 case "wand": await WandPart(bot); break;
+                case "bow": await BowPart(bot); break;
                 case "revert": await RevertPart(bot); break;
                 default: Info($"unknown part {part}"); break;
             }
@@ -126,6 +128,13 @@ public sealed class GearLabMod : Mod
         catch (Exception) { return null; }
     }
 
+    private const string Logs = "Material_T1_Wood_Logs";
+    private static long? Stack(string item)
+    {
+        try { return Item(item).Get("maxStackSize").Integer; }
+        catch (Exception) { return null; }
+    }
+
     private static int? Row(GameDataEntry e, uint loca) => e.TooltipValues().FirstOrDefault(r => r.LocaId == loca)?.Raw;
     private static string Rows(GameDataEntry e) => string.Join(" ", e.TooltipValues().Select(r => $"0x{r.LocaId:x8}={r.Raw}"));
     private static bool Near(double? a, double b, double tol = 1e-4) => a is { } x && Math.Abs(x - b) <= tol;
@@ -157,9 +166,14 @@ public sealed class GearLabMod : Mod
         }
         var plain = Item(Blocks.Find("plain-wand", Edits)!.GameName);
         Check((Config(plain, CfgOvercharge) ?? 0) == 0 && Row(plain, RowOvercharge) == null, $"plain-wand: no overcharge, config {Config(plain, CfgOvercharge)}, row {Row(plain, RowOvercharge)}");
+        Check(Stack(Logs) == 777, $"the control edit (maxStack, a field older than this lane): {Stack(Logs)}");
         var rt = ContentSync.CheckRoundTrip();
         Info($"content sync round trip (what a joined Kiln client applies, applied here again): {rt}");
-        Check(rt.Ok, $"the content sync's export applies again unchanged (registry adds included): {rt}");
+        // On a server the self-check's "vanilla server" half keeps the sword's Attack Speed row: its factor is Kiln's (kiln.combat), no
+        // content sync data, and only a server world shows it in the row (a joined client's world leaves the row to its server:
+        // registry_live_test item_weapon_fields). Every other change, the registry's added configs and rows included, must go.
+        var onlySpeedRow = rt.Problems.Count == 1 && rt.Problems[0].Contains("left 1 change") && rt.Problems[0].Contains("\"uiValues[0].value\":480");
+        Check(rt.Ok || onlySpeedRow, $"the content sync's export applies again unchanged, and a vanilla server's match puts every game-data change back (registry adds included): {rt}");
         Info($"content sync serving: {ContentSync.Serving}");
     }
 
@@ -195,6 +209,19 @@ public sealed class GearLabMod : Mod
     private async Task WeaponPart(EntityId bot)
     {
         var sword = Blocks.Find("hp-sword", Edits)!;
+        // a mod attribute as a weapon's bonus (EquipBonus.Of): the wielder has it while the sword is in hand (attr-custom's worn program)
+        var focus = Attributes.FindMod($"{Edits}:focus");
+        var fs = await Ensure(bot, Blocks.Find("focus-sword", Edits)!.GameName);
+        if (Check(focus != null && fs != null, $"the focus sword and its mod attribute ({focus?.Key})") && EmptyBeside(bot, fs!) is var hole and >= 0)
+        {
+            Select(bot, hole); await Steps(60);
+            var off = focus!.Get(bot);
+            Select(bot, fs!.Slot.Index); await Steps(60);
+            var on = focus.Get(bot);
+            Select(bot, hole); await Steps(60);
+            var after = focus.Get(bot);
+            Check(on == off + 5 && after == off, $"a mod attribute bonus on a weapon: Lab Focus {off} -> {on} in hand (+5), {after} put away");
+        }
         foreach (var (name, health, mana) in new[] { (sword.GameName, 50, 0), (GameSword, 40, 0), (GameWand, 0, 30) })
         {
             var w = await Ensure(bot, name);
@@ -333,6 +360,66 @@ public sealed class GearLabMod : Mod
         }
     }
 
+    // ---- a bow block's extra arrows (Combat.OnRelease) ---------------------------------------------------------------------
+    private async Task BowPart(EntityId bot)
+    {
+        const string Arrows = "Ammo_T1_Arrow_Flint_lvl5";
+        // an observer after Kiln's own handler (lower priority runs later): what the shot ends with
+        _seen ??= Combat.OnRelease((ref ReleaseEvent e) =>
+        {
+            if (e.Shooter.Value == _bot) _releases.Enqueue((e.Weapon.Value, e.GameCount, e.Count, e.IsOwnProjectile, e.IsSkillGated, e.Spread));
+        }, priority: -100);
+        var arrows = Items.Lookup(Arrows)!.Id;
+        var have = Items.Read(bot)!.Slots.FirstOrDefault(s => !s.IsEmpty && s.Item == arrows);
+        if (have == null) { Info($"give {Arrows}: {await Items.Give(bot, Arrows, 40)}"); await Steps(12); have = Items.Read(bot)!.Slots.FirstOrDefault(s => !s.IsEmpty && s.Item == arrows); }
+        if (!Check(have != null, $"{Arrows} in the bot's inventory")) return;
+        var eq = await Items.Equip(bot, have!.Slot, EquipmentSlot.Arrow);
+        Info($"{Arrows} equipped: {eq.Ok} {eq.Reason}");
+        await Steps(10);
+        var shot = PrimaryOf(Arrows);
+        if (!Check(shot != null, $"{Arrows}: its Primary sequence (the shot) {shot}")) return;
+        int ArrowCount() => Items.Read(bot)!.Slots.Where(s => !s.IsEmpty && s.Item == arrows).Sum(s => s.Count);
+        // the game's bow first: a lab bot's bow shot needs held draw input the bot does not give (attr-custom's lab: the sequence stops after
+        // ~200 ms), so when the game's own bow releases nothing the part is inconclusive, not failed (GearStatsTests covers the handler)
+        var fired = true;
+        foreach (var (bow, extra) in new[] { ("Weapon_T1_2H_Bow_01", 0), (Blocks.Find("x-bow", Edits)!.GameName, 2) })
+        {
+            var w = await Ensure(bot, bow);
+            if (!Check(w != null, $"{bow} in the bot's inventory")) continue;
+            Select(bot, w!.Slot.Index);
+            await Steps(30);
+            var doll = await Aim(bot);
+            var before = ArrowCount();
+            var counts = new List<string>();
+            var hitsPer = new List<int>();
+            var ok = true;
+            for (var i = 0; i < 4; i++)
+            {
+                while (_releases.TryDequeue(out _)) { }
+                while (_hits.TryDequeue(out _)) { }
+                Combat.SetHealth(doll, Combat.GetHealth(doll)?.Max ?? 10000);
+                var used = Items.Read(bot)!.Slots.First(s => !s.IsEmpty && s.Item == w.Item);
+                if (!PlayerStates.Diagnostics.LabUseItem(bot, Fnv(shot!.Value), PlayerStateId.ActionPrimary, used.Slot.Value, used.Item.Value)) { Check(false, $"{bow}: lab_use_item refused"); ok = false; break; }
+                await Steps(90);
+                var rel = new List<(uint Weapon, int Game, int Count, bool Own, bool Gated, float Spread)>();
+                while (_releases.TryDequeue(out var r)) rel.Add(r);
+                var own = rel.Where(r => r.Own && !r.Gated).ToList();
+                counts.Add(string.Join("/", own.Select(r => $"{r.Game}->{r.Count} spread {r.Spread:0.#}")));
+                ok &= own.Count > 0 && own.All(r => r.Count == r.Game + extra && r.Weapon == w.Item.Value);
+                var hits = new List<Hit>();
+                while (_hits.TryDequeue(out var h)) hits.Add(h);
+                hitsPer.Add(hits.Where(h => h.Target == doll.Value).Select(h => h.Impact).Distinct().Count());
+            }
+            var spent = before - ArrowCount();
+            Info($"{bow}: the shots' own arrows [{string.Join("; ", counts)}], arrows on the doll per shot [{string.Join(",", hitsPer)}], arrows spent {spent}");
+            if (extra == 0 && counts.All(c => c.Length == 0) && spent == 0) fired = false;
+            if (!fired) { Info($"INCONCLUSIVE {bow}: the game's own bow released nothing under the bot (held draw input), so no bow shot is judged here"); continue; }
+            Check(ok, $"{bow}: each shot's own arrow fires {1 + extra} ({(extra > 0 ? "the bow's extra arrows through Combat.OnRelease" : "the game's own, untouched")}): [{string.Join("; ", counts)}]");
+            Check(spent == 4, $"{bow}: four shots spend four arrows (the extras are free): {spent}");
+            if (extra > 0) Check(hitsPer.Sum() > 4, $"{bow}: more arrows than shots reach the doll: [{string.Join(",", hitsPer)}]");
+        }
+    }
+
     // ---- the edits mod unloads ---------------------------------------------------------------------------------------------
     private async Task RevertPart(EntityId bot)
     {
@@ -357,6 +444,7 @@ public sealed class GearLabMod : Mod
         Check(Near(Config(w, CfgOvercharge), 0.12, 1e-3) && Row(w, RowOvercharge) == 12, $"the wand's overcharge is the game's 0.12 again: {Config(w, CfgOvercharge)}, row {Row(w, RowOvercharge)}");
         Check(Near(Config(w, CfgManaRegen), 4) && Row(w, RowManaRegen) == 4, $"the wand's Mana Regeneration is the game's 4 again: {Config(w, CfgManaRegen)}, row {Row(w, RowManaRegen)}");
         Check(Config(w, CfgMana) == null && Row(w, RowMana) == null, $"the wand's added Mana config and row are gone: {Config(w, CfgMana)}, {Row(w, RowMana)}");
+        Check(Stack(Logs) is { } st && st != 777, $"the control edit is gone too: maxStack {Stack(Logs)}");
         if (serving0 is { } a && ContentSync.Serving is { } b)
             Check(b.Fields < a.Fields, $"the content sync serves fewer changes without the edits: {a.Fields} -> {b.Fields}");
         var away = await Hold(bot, empty);

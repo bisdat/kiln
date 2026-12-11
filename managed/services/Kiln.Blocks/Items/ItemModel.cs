@@ -223,9 +223,10 @@ public sealed record WeaponStats : IBlock
     /// Null: the class's own speed. Since 0.2.0-dev.32.37.</summary>
     public double? AttackSpeed { get; init; }
 
-    /// <summary>A bow's extra arrows per shot, at no arrow cost: the game's own "Multishot" row shows it. Not a mechanism yet: Kiln keeps the
-    /// number by the bow's item, but no bow shoots more arrows for it until a per-weapon release hook reads it; for the game's bows raise a
-    /// release's count on the shot ability (the abilities registry's <c>releases[].count</c>). Since 0.2.0-dev.32.37.</summary>
+    /// <summary>A bow's extra arrows per shot, at no arrow cost, fanned out a little: the game's own "Multishot" row shows it. Kiln adds them to
+    /// the shot's own arrow through <see cref="Combat.OnRelease"/> where a server world runs (a dedicated server, a host); the arrows are the
+    /// server's, so every player sees them. A Multi Shot skill's arrows keep their own count. For the game's bows, raise a release's count on
+    /// the shot ability (the abilities registry's <c>releases[].count</c>). Since 0.2.0-dev.32.37.</summary>
     public int? ExtraArrows { get; init; }
 }
 
@@ -357,7 +358,7 @@ public sealed record WandMoves(string Key, string Sequence, double ReleaseSecond
     public static readonly WandMoves Special = new("special", "Attack_Player_Wand_SpecialAbility_Magnetic_Projectile", 0.35, [0], [1, 2, 3, 4]);
     /// <summary>The game's spread shot ("Multishot +1"): two bolts a little apart, each with half the attack's damage, as the game's spread wands
     /// cast; with the game's Arcane Proliferation skill a third shot sometimes follows, as with <see cref="Bolt"/>. Since 0.2.0-dev.32.37.</summary>
-    public static readonly WandMoves Spread = new("spread", "Attack_Player_Wand_IceChain_spread_slow", 0.333, [0, 1, 2], []) { Shots = 2 };
+    public static readonly WandMoves Spread = new("spread", "Attack_Player_Wand_IceChain_spread_slow", 0.333, [0, 1, 2], []) { Shots = 2 };  // kiln-game-value: kept: the spread sequence's first spawn time (server 27235125's data), the motion's documented release like Bolt's and Heavy's (only shown and used for move timing); reviewed in the attr-gear review 12-11
     internal static readonly WandMoves[] All = [Bolt, Heavy, Special, Spread];
 }
 
@@ -534,6 +535,32 @@ public sealed partial record EquipBonus(string Key, string Config, uint Row, str
     /// <summary>The bonus JSON names <paramref name="key"/> (<c>"crit-chance-melee"</c>), or null.</summary>
     public static EquipBonus? Find(string key) => All.FirstOrDefault(x => x.Key == key);
 
+    /// <summary>The same bonus: the same key, config and mod attribute (a bonus is a dictionary key: <c>Bonus = { [EquipBonus.Of(echo)] = 0.1 }</c>
+    /// and the same bonus read from JSON are one key, whatever names and lists each copy carries).</summary>
+    public bool Equals(EquipBonus? other) => other is not null && Key == other.Key && Config == other.Config && Attribute == other.Attribute;
+
+    /// <summary>A hash of what makes the bonus the same (<see cref="Equals(EquipBonus?)"/>).</summary>
+    public override int GetHashCode() => HashCode.Combine(Key, Config, Attribute);
+
+    /// <summary>The mod attribute this bonus grants (<see cref="Of"/>); <see cref="Guid.Empty"/> for a bonus of the game's
+    /// equipment program (<see cref="Config"/>). Since 0.2.0-dev.32.37.</summary>
+    public Guid Attribute { get; init; }
+
+    /// <summary>A mod's own attribute as a gear bonus (<see cref="Attributes.Define"/>): <c>Bonus = { [EquipBonus.Of(echo)] =
+    /// 0.15 }</c> on armour gives the attribute to whoever wears it, from the moment it is worn until it is taken off (the
+    /// game's equipment program has no slot for a mod's attribute, so Kiln runs a small program for the wearer, as it runs
+    /// a weapon's <c>OnHit</c>). Kiln clients show it as a line in the item's tooltip ("+15% Spell Echo"); a vanilla client
+    /// shows nothing, and the bonus still counts on the server. <paramref name="slot"/> as in <see cref="Stat.Of(ModAttribute, ModAttributeSlot)"/>.
+    /// Since 0.2.0-dev.32.37.</summary>
+    /// <exception cref="ArgumentNullException"><paramref name="attribute"/> is null.</exception>
+    public static EquipBonus Of(ModAttribute attribute, ModAttributeSlot slot = ModAttributeSlot.Value)
+    {
+        var stat = Stat.Of(attribute, slot);
+        return new EquipBonus(stat.Key, "", 0, attribute.Whole ? "Normal" : "Percentage", stat.Whole) { Attribute = stat.Attribute, DisplayName = stat.DisplayName };
+    }
+
+    /// <summary>The mod attribute of this bonus as a stat; null for a bonus of the game's equipment program.</summary>
+    internal Stat? ModStat => Attribute == Guid.Empty ? null : new Stat(Key, Attribute, Whole);
     /// <summary>The bonus's key, the name JSON gives it.</summary>
     public override string ToString() => Key;
 }

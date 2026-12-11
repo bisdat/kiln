@@ -394,10 +394,59 @@ public sealed unsafe class DamageCalculationTests : FakeTableTest
         Assert.Contains("not loaded", e.Message);
     }
 
+    // ---- the item the hit came from (since 0.2.0-dev.32.37) ----
+
+    [Fact]
+    public void A_handler_reads_the_weapon_and_ammunition_and_scales_its_own_bow()
+    {
+        var myBow = new ItemId(0xB0B0B0B0);
+        var seen = new List<(EntityId Source, ItemId Weapon, ItemId Ammo)>();
+        using var sub = Combat.OnDamageCalculated((ref DamageCalculation h) =>
+        {
+            seen.Add((h.Source, h.Weapon, h.Ammunition));
+            if (h.Weapon == myBow) h.Amount = (int)(h.Amount * 1.2f);
+        });
+        var shot = Blizzard(crit: false);  // 124
+        shot.Source = 0x5002;
+        shot.Weapon = myBow.Value;
+        shot.Ammunition = 0xA770A770;
+        Run(ref shot);
+        Assert.Equal(-148, shot.Amount);  // 124 x 1.2
+        var swing = Blizzard(crit: false);
+        swing.Source = 0x5001;
+        swing.Weapon = 0x5A0D5A0D;
+        Run(ref swing);
+        Assert.Equal(-124, swing.Amount);  // another weapon: the game's
+        var creature = Blizzard(crit: false);  // no record of the source: unknown
+        Run(ref creature);
+        Assert.Equal([(new EntityId(0x5002), myBow, new ItemId(0xA770A770)), (new EntityId(0x5001), new ItemId(0x5A0D5A0D), ItemId.None),
+                      (EntityId.None, ItemId.None, ItemId.None)], seen);
+    }
+
+    [Fact]
+    public void A_hit_from_an_older_kiln_combat_dll_has_no_weapon()
+    {
+        // a 384-byte record (0.2.0-dev.32.9 to .36): whatever follows it is not read
+        ItemId weapon = new(1), ammo = new(1);
+        var source = new EntityId(1);
+        using var sub = Combat.OnDamageCalculated((ref DamageCalculation h) => (source, weapon, ammo) = (h.Source, h.Weapon, h.Ammunition));
+        var old = Blizzard();
+        old.Size = DamageNative.SizeV1;
+        old.Source = 0x5002;
+        old.Weapon = 0xB0B0B0B0;
+        old.Ammunition = 0xA770A770;
+        Run(ref old);
+        Assert.Equal((EntityId.None, ItemId.None, ItemId.None), (source, weapon, ammo));
+    }
+
     [Fact]
     public void The_mirrors_are_the_native_sizes()
     {
-        Assert.Equal(384, sizeof(DamageNative.Hit));
+        Assert.Equal(400, sizeof(DamageNative.Hit));  // 384 until 0.2.0-dev.32.36, then source, weapon, ammunition
+        Assert.Equal(384u, DamageNative.SizeV1);
+        Assert.Equal(384, (int)Marshal.OffsetOf<DamageNative.Hit>(nameof(DamageNative.Hit.Source)));
+        Assert.Equal(388, (int)Marshal.OffsetOf<DamageNative.Hit>(nameof(DamageNative.Hit.Weapon)));
+        Assert.Equal(392, (int)Marshal.OffsetOf<DamageNative.Hit>(nameof(DamageNative.Hit.Ammunition)));
         Assert.Equal(256, sizeof(DamageNative.Status));
         Assert.Equal(DamageTypes.Count, DamageNative.Types);
         // the header's layout: 8 words, 6 vectors of 13 floats, 5 floats, then the sums

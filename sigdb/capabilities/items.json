@@ -47,10 +47,14 @@
         "kiln.combat get_health"
       ],
       "evidence": [
-        "native/services/combat/combat.cpp:3268",
-        "native/services/combat/combat.cpp:2633-2659",
+        "native/services/combat/combat.cpp:3282",
+        "native/services/combat/combat.cpp:2647-2673",
         "native/services/combat/engine.cpp:55-99",
-        "native/services/combat/combat_internal.h:26-27"
+        "native/services/combat/combat_internal.h:26-27",
+        "native/services/combat/combat.cpp:3282",
+        "native/services/combat/combat.cpp:2647-2673",
+        "native/services/combat/combat.cpp:3282",
+        "native/services/combat/combat.cpp:2647-2673"
       ],
       "confidence": "checked",
       "note": "class 3, not 4: the write goes through the game's AttrAdd. Since 0.2.0-dev.32.16 the AttributeComponent header offsets and the descriptor's value index come from @combat/AttrAdd.layout (the game's own attribute add); they only read the current value that sizes the delta, and without them this row is off. Lives in items.json only because the skeleton counted its symbol refs; its code is kiln.combat's."
@@ -3150,63 +3154,6 @@
       ],
       "confidence": "checked"
     },
-    "items.sort_workspace_growth": {
-      "kind": "sigdb-feature",
-      "sides": [
-        "server",
-        "client"
-      ],
-      "producer": "kiln.items",
-      "class": 3,
-      "inputs": {
-        "features": [
-          "items.sort_workspace_growth"
-        ],
-        "symbols": [
-          "gameplay/InventorySort",
-          "items/SortTxReady"
-        ]
-      },
-      "hooks": [
-        {
-          "symbol": "items/SortTxReady",
-          "mode": "steer",
-          "at": "native/services/items/sort_workspace.cpp:132"
-        }
-      ],
-      "writes": [
-        {
-          "what": "kiln#258: the game's sort of an inventory past the inline room of its work vectors (a backpack past 128 slots): Kiln's bounded allocator in the page-link and stack vectors' allocator words, so the game's own grow allocates and every way out of the sort frees",
-          "via": [
-            "items/SortTxReady",
-            "items/SortLinksResize",
-            "items/SortStacksResize",
-            "items/SortWorkspaceAlloc",
-            "items/SortWorkspaceFree"
-          ],
-          "constants": [
-            "items/sort.pages",
-            "items/sort_ws.links_alloc",
-            "items/sort_ws.stacks_alloc",
-            "items/sort_ws.links_in_count",
-            "items/sort_ws.links_inline_cap",
-            "items/sort_ws.links_in_inline_cap",
-            "items/sort_ws.alloc_tag",
-            "items/sort_ws.alloc_slot",
-            "items/sort_ws.free_slot"
-          ],
-          "literals": [
-            "native/services/items/sort_workspace.h:29 Kiln's own ceiling of 16 KiB for one sort buffer"
-          ],
-          "at": "native/services/items/sort_workspace.h:130-139"
-        }
-      ],
-      "evidence": [
-        "native/services/items/sort_workspace.cpp:102-123",
-        "native/services/items/sort_workspace.h:130-139"
-      ],
-      "confidence": "checked"
-    },
     "kiln.gemcraft": {
       "kind": "service",
       "sides": [
@@ -3963,14 +3910,22 @@
           "via": [
             "spawn/DestroyEntity"
           ],
-          "at": "native/services/spawn/game.cpp:565"
+          "at": "native/services/spawn/game.cpp:566"
+        },
+        {
+          "what": "entities destroyed through the game's DestroyEntity",
+          "via": [
+            "spawn/DestroyEntity"
+          ],
+          "at": "native/services/spawn/game.cpp:566"
         }
       ],
       "api": [
         "Spawn.Destroy"
       ],
       "evidence": [
-        "native/services/spawn/game.cpp:565"
+        "native/services/spawn/game.cpp:566",
+        "native/services/spawn/game.cpp:566"
       ],
       "confidence": "checked"
     },
@@ -3994,7 +3949,8 @@
         "Spawn.Entities"
       ],
       "evidence": [
-        "native/services/spawn/game.cpp:567-571"
+        "native/services/spawn/game.cpp:568-572",
+        "native/services/spawn/game.cpp:568-572"
       ],
       "confidence": "checked",
       "note": "the entity map and records read; entity_cap/records must sit at +0x10/+0x40 from the map (compiled relation)"
@@ -4024,7 +3980,20 @@
             "spawn/template.name",
             "spawn/template.components"
           ],
-          "at": "native/services/spawn/game.cpp:554-565"
+          "at": "native/services/spawn/game.cpp:555-566"
+        },
+        {
+          "what": "entities spawned from templates (SpawnWrapper / CreateEntity)",
+          "via": [
+            "spawn/CreateEntity",
+            "SpawnWrapper"
+          ],
+          "constants": [
+            "spawn/registry.template_map",
+            "spawn/template.name",
+            "spawn/template.components"
+          ],
+          "at": "native/services/spawn/game.cpp:555-566"
         }
       ],
       "api": [
@@ -4032,7 +4001,8 @@
         "Spawn.Create"
       ],
       "evidence": [
-        "native/services/spawn/game.cpp:554-582"
+        "native/services/spawn/game.cpp:555-583",
+        "native/services/spawn/game.cpp:555-583"
       ],
       "confidence": "checked"
     },
@@ -4766,7 +4736,7 @@
       ],
       "evidence": [
         "native/services/items/received.cpp:1",
-        "docs/re/items.md:1201"
+        "docs/re/items.md:1207"
       ],
       "confidence": "checked",
       "note": "reads each committed server-world transaction's op list inside the game's commit; nothing written, the commit runs unchanged"

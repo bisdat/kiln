@@ -51,10 +51,13 @@ Kiln.SpellBlock.Perks.init -> void
 Kiln.SpellBlock.Rarity.get -> Kiln.Rarity?
 Kiln.SpellBlock.Rarity.init -> void
 Kiln.SpellHandle
+Kiln.SpellHandle.DisplayName.get -> string!
 Kiln.SpellHandle.Eternal.get -> Kiln.SpellItem?
 Kiln.SpellItem
 Kiln.SpellItem.<Clone>$() -> Kiln.SpellItem!
-Kiln.SpellItem.Deconstruct(out System.Guid Guid, out string! GameName, out string! RegistryId) -> void
+Kiln.SpellItem.Deconstruct(out System.Guid Guid, out string! GameName, out string! RegistryId, out string! DisplayName) -> void
+Kiln.SpellItem.DisplayName.get -> string!
+Kiln.SpellItem.DisplayName.init -> void
 Kiln.SpellItem.Equals(Kiln.SpellItem? other) -> bool
 Kiln.SpellItem.GameName.get -> string!
 Kiln.SpellItem.GameName.init -> void
@@ -63,7 +66,7 @@ Kiln.SpellItem.Guid.init -> void
 Kiln.SpellItem.Id.get -> uint
 Kiln.SpellItem.RegistryId.get -> string!
 Kiln.SpellItem.RegistryId.init -> void
-Kiln.SpellItem.SpellItem(System.Guid Guid, string! GameName, string! RegistryId) -> void
+Kiln.SpellItem.SpellItem(System.Guid Guid, string! GameName, string! RegistryId, string! DisplayName) -> void
 Kiln.Spells
 Kiln.Stat.DisplayChange(double value) -> string!
 Kiln.Stat.DisplayName.get -> string!
@@ -226,6 +229,10 @@ static readonly Kiln.EquipBonus.WandDamage -> Kiln.EquipBonus!
 static readonly Kiln.EquipBonus.WetTimeReduction -> Kiln.EquipBonus!
 static readonly Kiln.EquipBonus.WoodChopping -> Kiln.EquipBonus!
 static readonly Kiln.GameDelivery.Keep -> Kiln.GameDelivery!
+Kiln.EquipBonus.Attribute.get -> System.Guid
+Kiln.EquipBonus.Attribute.init -> void
+static Kiln.EquipBonus.Of(Kiln.ModAttribute! attribute, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Value) -> Kiln.EquipBonus!
+static Kiln.Stat.Of(Kiln.ModAttribute! attribute, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Value) -> Kiln.Stat!
 static readonly Kiln.Stat.BackstabDamage -> Kiln.Stat!
 static readonly Kiln.Stat.BowDamage -> Kiln.Stat!
 static readonly Kiln.Stat.CritChanceMagic -> Kiln.Stat!

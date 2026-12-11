@@ -12,7 +12,9 @@ using Kiln.Registry;
 
 namespace GearLabEdits;
 
-[RegistryEntryPoints(RegistryEntryPoint.GameStart | RegistryEntryPoint.WorldLoad | RegistryEntryPoint.HotReload)]
+// World load and hot reload only: the edits are the world's live changes, which the mod's unload takes back. (Edits a GameStart pass
+// composed are the start's and stay until the next start: lab run 1 of the review.)
+[RegistryEntryPoints(RegistryEntryPoint.WorldLoad | RegistryEntryPoint.HotReload)]
 public sealed class GearLabEditsMod : Mod
 {
     private bool Enabled => File.Exists(Path.Combine(Context.DataDirectory, "enable"));
@@ -38,6 +40,18 @@ public sealed class GearLabEditsMod : Mod
             Stats = new WeaponStats { Level = 5, Overcharge = 0.5 },
             Primary = new WandAttack { Cast = new CastBlock { ManaCost = 1 }, Moves = WandMoves.Spread, Multishot = 2, Delivery = Bolt(80) },
         });
+        // attr-gear review, after the attr-custom merge: a bow with two extra arrows (Combat.OnRelease), a sword with a mod attribute bonus
+        Blocks.Define("x-bow", new WeaponBlock
+        {
+            Name = "Lab Extra Arrow Bow", Class = WeaponClass.Bow,
+            Stats = new WeaponStats { Level = 5, ExtraArrows = 2 },
+        });
+        var focus = Attributes.Define("focus", new() { DisplayName = "Lab Focus", Format = AttributeFormat.Points });
+        Blocks.Define("focus-sword", new WeaponBlock
+        {
+            Name = "Lab Focus Sword", Class = WeaponClass.Sword,
+            Stats = new WeaponStats { Level = 5, Power = 10, Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.Of(focus)] = 5 } },
+        });
         Blocks.Define("plain-wand", new WandBlock
         {
             Name = "Lab Plain Wand",
@@ -59,6 +73,7 @@ public sealed class GearLabEditsMod : Mod
             wand.Overcharge = 0.6;
             wand.Bonus(EquipBonus.ManaRegen, 5);   // the wand has 4: its row follows
             wand.Bonus(EquipBonus.Mana, 30);       // the wand has none: the config and its row are added
+            stage.Items["game:material_t1_wood_logs"].MaxStack = 777;   // a field older than this lane: the control for the unload
         });
     }
 }

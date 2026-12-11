@@ -25,7 +25,10 @@
 
 namespace kc::speed {
 
-constexpr int kKinds = KILN_ACTION_KINDS;
+// Every action kind the rates hold (melee, bow, tool, and since 0.2.0-dev.32.37 staff and wand). An item's kind is one of
+// the first three (kItemKinds): a ranged item's actions are a bow's, a staff's or a wand's by the actor's ranged weapon type.
+constexpr int kKinds = KILN_ACTION_KINDS_ALL;
+constexpr int kItemKinds = KILN_ACTION_KINDS;
 constexpr int kNone = -1;
 constexpr uint32_t kPlayerMax = 1023;  // the engine's player entity range is 1..1023 (EntityId.IsPlayer)
 inline bool is_player(uint32_t e) { return e >= 1 && e <= kPlayerMax; }
@@ -55,11 +58,22 @@ struct Routes {
     int32_t primary = -1, primary_tap = -1, primary_hold = -1, heavy = -1, tool = -1, special_ability = -1,
             external_override = -1;
     int32_t bow = -1;  // keen::ranged_weapon::WeaponType Bow
+    int32_t staff = -1, wand = -1;  // ... Staff and Wand (since 0.2.0-dev.32.37)
     bool complete() const {
         return primary >= 0 && primary_tap >= 0 && primary_hold >= 0 && heavy >= 0 && tool >= 0 && special_ability >= 0 &&
-               external_override >= 0 && bow >= 0;
+               external_override >= 0 && bow >= 0 && staff >= 0 && wand >= 0;
     }
 };
+
+// The action kind of a ranged weapon type (the actor's, as the bow site saw it): Bow, Staff or Wand by the build's numbers,
+// kNone for -1 (never seen), a number the build lacks a name for, or a type the routes do not know.
+inline int ranged_kind(int ranged_type, const Routes& r) {
+    if (ranged_type < 0) return kNone;
+    if (ranged_type == r.bow) return KILN_ACTION_BOW;
+    if (ranged_type == r.staff) return KILN_ACTION_STAFF;
+    if (ranged_type == r.wand) return KILN_ACTION_WAND;
+    return kNone;
+}
 enum EquipSlot : uint8_t { kSlotMelee = 1, kSlotTool = 2, kSlotBuildTool = 3, kSlotMidRange = 4, kSlotRange = 5 };
 
 // keen::ItemFlag bits (KilnItemInfo.item_flags, reflected on 26430625): HasPIDE (an item entity of its own) and
@@ -67,7 +81,7 @@ enum EquipSlot : uint8_t { kSlotMelee = 1, kSlotTool = 2, kSlotBuildTool = 3, kS
 constexpr uint32_t kFlagHasPide = 1u << 1, kFlagTerraformer = 1u << 7;
 
 // The item part of the routes: an item's equipment slot type and ItemFlag bits to the kind its actions can be (Bow = any
-// ranged weapon; the actor's ranged weapon type decides at classification). Pickaxes sit in the BuildTool slot
+// ranged weapon; the actor's ranged weapon type decides at classification: Bow, Staff or Wand). Pickaxes sit in the BuildTool slot
 // (Tool_T1_Pickaxe_Scrap_Grassland, category BuildTools: HasPIDE, IsTerraformer, IsSalvageable), next to the Construction
 // Hammer and the blueprint shapes (no item entity) and the water containers (an item entity for their fuel, UsesFuel, but
 // no terraformer): a BuildTool item is a tool only when it is gear that digs.
@@ -84,8 +98,9 @@ inline int item_kind_of(uint8_t slot, uint32_t item_flags) {
 }
 
 // Kiln's routes: the running action's trigger, its used item's kind and the actor's ranged weapon type to an action
-// kind, or kNone (the game's timing). Blocks, parries, dodges, interactions, spells and anything without a classified
-// item stay out.
+// kind, or kNone (the game's timing). Blocks, parries, dodges, interactions and anything without a classified item stay
+// out. A ranged item's draw or cast (a Primary trigger) and its shot (the ranged program's override) are the kind of the
+// actor's ranged weapon type: Bow, and since 0.2.0-dev.32.37 Staff and Wand.
 // ranged_type: the actor's WeaponType as the bow site last saw it, -1 when never (RangedTypes). The numbers are the
 // build's (Routes): one the build lacks matches no trigger, and its actions keep the game's timing.
 inline int classify(uint16_t trigger, int item_kind, int ranged_type, const Routes& r) {
@@ -96,8 +111,8 @@ inline int classify(uint16_t trigger, int item_kind, int ranged_type, const Rout
     case KILN_ACTION_MELEE: return attack ? KILN_ACTION_MELEE : kNone;
     case KILN_ACTION_TOOL: return attack || t == r.tool || t == r.special_ability ? KILN_ACTION_TOOL : kNone;
     case KILN_ACTION_BOW:
-        // the draw (a Primary trigger of the bow's own sequences) and the shot (the ranged program's override)
-        return (primary || t == r.external_override) && r.bow >= 0 && ranged_type == r.bow ? KILN_ACTION_BOW : kNone;
+        // the draw or cast (a Primary trigger of the weapon's own sequences) and the shot (the ranged program's override)
+        return primary || t == r.external_override ? ranged_kind(ranged_type, r) : kNone;
     default: return kNone;
     }
 }
@@ -272,20 +287,36 @@ class RateTable {
 public:
     static constexpr uint32_t kSlots = 64;  // players with rates of their own (a world holds 16)
 
-    // Replaces the table. false: a bad argument (nothing changes). *any = a rate other than 1 is set now.
-    bool set(const float defaults[kKinds], const KilnActionRate* players, uint32_t count, bool* any) {
+    // Replaces the table (set_rates: the first three kinds; staffs and wands at 1). false: a bad argument (nothing
+    // changes). *any = a rate other than 1 is set now.
+    bool set(const float defaults[KILN_ACTION_KINDS], const KilnActionRate* players, uint32_t count, bool* any) {
         if (!defaults || (count && !players) || count > kSlots) return false;
+        KilnEntity e[kSlots] = {};
+        float r[kSlots * KILN_ACTION_KINDS] = {};
+        for (uint32_t i = 0; i < count; ++i) {
+            e[i] = players[i].entity;
+            std::memcpy(r + i * KILN_ACTION_KINDS, players[i].rate, sizeof players[i].rate);
+        }
+        return set_n(KILN_ACTION_KINDS, defaults, e, r, count, any);
+    }
+
+    // Replaces the table for `kinds` kinds (KILN_ACTION_KINDS..kKinds; a kind past them is 1): defaults[kinds], and
+    // entities[i] with rates[i * kinds + k] (set_rates_n, since 0.2.0-dev.32.37). false: a bad argument (nothing changes).
+    bool set_n(uint32_t kinds, const float* defaults, const KilnEntity* entities, const float* rates, uint32_t count, bool* any) {
+        if (kinds < KILN_ACTION_KINDS || kinds > static_cast<uint32_t>(kKinds)) return false;
+        if (!defaults || (count && (!entities || !rates)) || count > kSlots) return false;
+        const int n = static_cast<int>(kinds);
         float d[kKinds];
         for (int k = 0; k < kKinds; ++k) {
-            if (!valid_rate(defaults[k])) return false;
-            d[k] = clamp_rate(defaults[k]);
+            if (k < n && !valid_rate(defaults[k])) return false;
+            d[k] = k < n ? clamp_rate(defaults[k]) : 1.0f;
         }
         for (uint32_t i = 0; i < count; ++i) {
-            if (!is_player(players[i].entity)) return false;
+            if (!is_player(entities[i])) return false;
             for (uint32_t j = 0; j < i; ++j)
-                if (players[j].entity == players[i].entity) return false;
-            for (int k = 0; k < kKinds; ++k)
-                if (!valid_rate(players[i].rate[k])) return false;
+                if (entities[j] == entities[i]) return false;
+            for (int k = 0; k < n; ++k)
+                if (!valid_rate(rates[i * kinds + k])) return false;
         }
         std::lock_guard lock(mu_);
         bool scaling = false;
@@ -297,19 +328,18 @@ public:
         for (auto& s : slots_) {
             const uint32_t e = s.entity.load(std::memory_order_relaxed);
             if (!e) continue;
-            const KilnActionRate* p = find(players, count, e);
-            if (!p) s.entity.store(0, std::memory_order_release);
+            if (!find(entities, count, e)) s.entity.store(0, std::memory_order_release);
         }
         for (uint32_t i = 0; i < count; ++i) {
-            Slot* s = slot_of(players[i].entity);
+            Slot* s = slot_of(entities[i]);
             if (!s) s = free_slot();
             if (!s) return false;  // cannot happen: count <= kSlots and departures were freed above
             for (int k = 0; k < kKinds; ++k) {
-                const float r = clamp_rate(players[i].rate[k]);
+                const float r = k < n ? clamp_rate(rates[i * kinds + k]) : 1.0f;
                 s->rate[k].store(bits(r), std::memory_order_relaxed);
                 scaling |= r != 1.0f;
             }
-            s->entity.store(players[i].entity, std::memory_order_release);
+            s->entity.store(entities[i], std::memory_order_release);
         }
         players_ = count;
         kinds_scaling_.store(scaling, std::memory_order_release);
@@ -504,7 +534,7 @@ public:
 private:
     struct Slot {
         std::atomic<uint32_t> entity{0};
-        std::atomic<uint32_t> rate[kKinds] = {kOneBits, kOneBits, kOneBits};
+        std::atomic<uint32_t> rate[kKinds] = {kOneBits, kOneBits, kOneBits, kOneBits, kOneBits};
     };
     struct ClassSlot {
         std::atomic<uint32_t> entity{0};
@@ -559,10 +589,10 @@ private:
             if (!s.entity.load(std::memory_order_relaxed)) return &s;
         return nullptr;
     }
-    static const KilnActionRate* find(const KilnActionRate* p, uint32_t n, uint32_t e) {
+    static bool find(const KilnEntity* p, uint32_t n, uint32_t e) {
         for (uint32_t i = 0; i < n; ++i)
-            if (p[i].entity == e) return &p[i];
-        return nullptr;
+            if (p[i] == e) return true;
+        return false;
     }
     Slot* slot_of(uint32_t e) {
         for (auto& s : slots_)
@@ -575,7 +605,7 @@ private:
         return nullptr;
     }
     std::mutex mu_;
-    std::atomic<uint32_t> defaults_[kKinds] = {kOneBits, kOneBits, kOneBits};
+    std::atomic<uint32_t> defaults_[kKinds] = {kOneBits, kOneBits, kOneBits, kOneBits, kOneBits};
     Slot slots_[kSlots];
     uint32_t players_ = 0;
     std::atomic<bool> scaling_{false};
@@ -626,7 +656,7 @@ private:
     std::atomic<uint64_t> rec_[kScopes][kPlayerMax + 1] = {};
 };
 
-// ---- the actor's ranged weapon type, as the bow site last saw it (any run; one value per entity) ----
+// ---- the actor's ranged weapon type (Bow, Staff, Wand), as the bow site last saw it (any run; one value per entity) ----
 // -1: never seen (a WeaponType is a byte, so -1 is no game number).
 class RangedTypes {
 public:
@@ -724,7 +754,7 @@ public:
         auto next = std::make_unique<List>();
         next->reserve(count);
         for (uint32_t i = 0; i < count; ++i) {
-            if (items[i].kind >= kKinds || !items[i].item || items[i].weapon_class > KILN_ACTION_CLASSES) return false;
+            if (items[i].kind >= kItemKinds || !items[i].item || items[i].weapon_class > KILN_ACTION_CLASSES) return false;
             next->push_back(Row{items[i].item, items[i].kind, items[i].weapon_class});
         }
         std::stable_sort(next->begin(), next->end());
@@ -819,7 +849,8 @@ private:
     std::vector<std::unique_ptr<List>> keep_;
 };
 
-// ---- per entity: the weapon class and item of the bow the clock last classified (the bow site has no item of its own) ----
+// ---- per entity: the weapon class and item of the ranged weapon (bow, staff or wand) the clock last classified (the bow
+// site has no item of its own) ----
 class BowClasses {
 public:
     void put(uint32_t e, uint8_t klass) {
@@ -850,7 +881,7 @@ struct Layout {
     int64_t seq_time = 0x180;   // ActionSequence.playbackContext.currentTime (sint64; the clock site's own displacement)
     int64_t server_actor = 0;   // rbp-relative entity slot of server_update_animation_graph_2 (signed)
     int64_t client_actor = 0;   // the same in client_update_animation_graph_2
-    int64_t bow_params = -1;    // rbp-relative WeaponParameters at the bow site
+    int64_t bow_params = -1;    // rbp-relative WeaponParameters at the bow site (bows, staffs and wands)
     int64_t bow_type = 0, bow_charge = 8, bow_fire = 0x10;  // WeaponParameters fields
     Routes routes;              // the trigger and weapon type numbers the routes compare (since 0.2.0-dev.32.16)
 };
@@ -882,6 +913,7 @@ inline std::string trigger_name(uint16_t t) {
 
 struct Counters {
     std::atomic<uint64_t> seq{0}, graph{0}, bow{0}, unmarked{0};
+    std::atomic<uint64_t> cast{0};  // staff and wand parameter blocks divided (since 0.2.0-dev.32.37)
 
     // The census kiln.log reports (the first question of a player's report: was the action scaled?): per action kind
     // the sequence steps scaled; per trigger and used-item class the player steps the routes left at the game's timing
@@ -894,7 +926,7 @@ struct Counters {
 
     void note_kept(uint16_t trigger, int item_kind, uint32_t item) {
         const int t = trigger < kTriggers - 1 ? trigger : kTriggers - 1;
-        const int cls = !item ? kNoItem : item_kind >= 0 && item_kind < kKinds ? kMeleeItem + item_kind : kOtherItem;
+        const int cls = !item ? kNoItem : item_kind >= 0 && item_kind < kItemKinds ? kMeleeItem + item_kind : kOtherItem;
         kept_[t][cls].fetch_add(1, std::memory_order_relaxed);
         if (cls == kOtherItem) last_[t].store(item, std::memory_order_relaxed);
     }
@@ -907,7 +939,7 @@ struct Counters {
     // Every counted step (kiln.log writes a line only when this moved).
     uint64_t total() const {
         uint64_t n = graph.load(std::memory_order_relaxed) + bow.load(std::memory_order_relaxed) +
-                     unmarked.load(std::memory_order_relaxed);
+                     cast.load(std::memory_order_relaxed) + unmarked.load(std::memory_order_relaxed);
         for (const auto& k : scaled) n += k.load(std::memory_order_relaxed);
         for (const auto& row : kept_)
             for (const auto& v : row) n += v.load(std::memory_order_relaxed);
@@ -920,13 +952,16 @@ struct Counters {
         if (!total()) return {};
         char buf[256];
         std::snprintf(buf, sizeof buf,
-                      "sequence steps scaled: %llu melee, %llu bow, %llu tool; graph evaluations scaled: %llu; bow "
-                      "parameter blocks divided: %llu; runs outside a wrap: %llu",
+                      "sequence steps scaled: %llu melee, %llu bow, %llu tool, %llu staff, %llu wand; graph evaluations "
+                      "scaled: %llu; bow parameter blocks divided: %llu; staff and wand parameter blocks divided: %llu; "
+                      "runs outside a wrap: %llu",
                       static_cast<unsigned long long>(scaled[KILN_ACTION_MELEE].load()),
                       static_cast<unsigned long long>(scaled[KILN_ACTION_BOW].load()),
                       static_cast<unsigned long long>(scaled[KILN_ACTION_TOOL].load()),
+                      static_cast<unsigned long long>(scaled[KILN_ACTION_STAFF].load()),
+                      static_cast<unsigned long long>(scaled[KILN_ACTION_WAND].load()),
                       static_cast<unsigned long long>(graph.load()), static_cast<unsigned long long>(bow.load()),
-                      static_cast<unsigned long long>(unmarked.load()));
+                      static_cast<unsigned long long>(cast.load()), static_cast<unsigned long long>(unmarked.load()));
         std::string out = buf;
         struct Row { uint64_t n; int t, cls; };
         std::vector<Row> rows;
@@ -1009,7 +1044,8 @@ inline void seq_clock(KilnRegisters& r, const Layout& L, const Env& env, Counter
     // the item's weapon class multiplies the kind's rate (a class layer, since 0.2.0-dev.32.9), and the item's own factor
     // (since 0.2.0-dev.32.37)
     const uint8_t klass = kind == kNone ? 0 : env.items->klass(item);
-    if (kind == KILN_ACTION_BOW && env.bow_classes) env.bow_classes->put(entity, klass, item);
+    if ((kind == KILN_ACTION_BOW || kind == KILN_ACTION_STAFF || kind == KILN_ACTION_WAND) && env.bow_classes)
+        env.bow_classes->put(entity, klass, item);
     const float rate = kind == kNone ? 1.0f : env.rates->rate(entity, kind, klass, item);
     env.records->put(env.mark.scope, entity, rate, env.mark.step);
     if (rate == 1.0f) return;
@@ -1056,7 +1092,11 @@ inline void graph_eval(KilnRegisters& r, const Env& env, Counters& c) {
     c.graph.fetch_add(1, std::memory_order_relaxed);
 }
 
-// Site 10: rax = rbp + bow_params = the fresh WeaponParameters; r12 = the row accessor.
+// Site 10: rax = rbp + bow_params = the fresh WeaponParameters; r12 = the row accessor. The site builds them for every
+// ranged weapon type: a bow's divide at the Bow rate, and since 0.2.0-dev.32.37 a staff's at Staff and a wand's at Wand.
+// The builder (C 0x47cab0 / S 0x212ae0) has already taken the game's own values: a bow's and a staff's
+// max(weapon, ammunition) x RangedCombat_{Arrow,Spell}_{Charge,Fire}DurationMod, a wand's own charge and fire time (no
+// attribute), the hold attack's fire time (config 0x1e8302eb, charge 0) and the special ability's (0xef8da388, charge 0).
 inline void bow_timing(KilnRegisters& r, const Layout& L, const Env& env, Counters& c) {
     if (!env.rates->scaling() || env.mark.program != kProgRanged ||
         (env.mark.scope != kAuthority && env.mark.scope != kPrediction))
@@ -1067,9 +1107,10 @@ inline void bow_timing(KilnRegisters& r, const Layout& L, const Env& env, Counte
     auto* p = reinterpret_cast<uint8_t*>(r.rax);
     const uint8_t type = p[L.bow_type];
     env.ranged->put(entity, type);
-    if (L.routes.bow < 0 || type != L.routes.bow) return;  // the build's Bow (Routes); unknown: the game's timing
-    const float rate = env.bow_classes ? env.rates->rate(entity, KILN_ACTION_BOW, env.bow_classes->get(entity), env.bow_classes->item(entity))
-                                       : env.rates->rate(entity, KILN_ACTION_BOW, 0u);
+    const int kind = ranged_kind(type, L.routes);  // the build's Bow, Staff, Wand (Routes); unknown: the game's timing
+    if (kind == kNone) return;
+    const float rate = env.bow_classes ? env.rates->rate(entity, kind, env.bow_classes->get(entity), env.bow_classes->item(entity))
+                                       : env.rates->rate(entity, kind, 0u);
     if (rate == 1.0f) return;
     int64_t charge = 0, fire = 0;
     std::memcpy(&charge, p + L.bow_charge, 8);
@@ -1078,7 +1119,7 @@ inline void bow_timing(KilnRegisters& r, const Layout& L, const Env& env, Counte
     fire = divide_duration(fire, rate);
     std::memcpy(p + L.bow_charge, &charge, 8);
     std::memcpy(p + L.bow_fire, &fire, 8);
-    c.bow.fetch_add(1, std::memory_order_relaxed);
+    (kind == KILN_ACTION_BOW ? c.bow : c.cast).fetch_add(1, std::memory_order_relaxed);
 }
 
 }  // namespace kc::speed

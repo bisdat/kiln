@@ -170,10 +170,6 @@ json content_definition(const registry::EntryRef& ref, const registry::EntryDefi
     for (const auto& [field, value] : d.constructor_values) {
         const auto* f = spec->field(field);
         if (!f || f->read_only || field.find('[') != std::string::npos || value.kind == registry::Value::None) continue;
-        // a raw map (items.configs, attr-gear R2) is the configs the entry carries, its like's when inherited: the clone's bytes are
-        // already that, and its keys are the registry's rows on the clone (bound live by key). As a registryFields value
-        // kiln.content's registration refused it ("configs: a list holds plain values") and with it every added item (32.37 lab)
-        if (f->type == registry::FieldType::Map) continue;
         std::string reason;
         // An inherited unproven field stays as the base's bytes. Explicit unproven writes were already refused by the stage.
         if (in.regmap->mapping(ref.registry, field, &reason) != registry::map::Mapping::Mapped) continue;
@@ -185,6 +181,21 @@ json content_definition(const registry::EntryRef& ref, const registry::EntryDefi
         // A game value outside Kiln's range can only be inherited (the stage refuses a given one): the base's bytes stay, as for
         // an unproven field (lab: an item like the workbench, whose levels.max 0 is no item level 1..105, never registered)
         if (value.numeric() && ((f->min && value.as_double() < *f->min) || (f->max && value.as_double() > *f->max))) continue;
+        // a raw map (items.configs: every config by id) is the clone's own bytes, never a first value: newcontent refused the whole
+        // clone ("configs: a list holds plain values"), so every registry items add failed to register once attr-gear's configs
+        // map came in (lane spells-registry-builder's lab, its fix 4e59f8db; the edit chain writes a key an add gives, after publish)
+        if (f->type == registry::FieldType::Map) continue;
+        // spells-registry-builder (32.37): a reference the like item already has (items.placedTemplate, ability) is the clone's own
+        // bytes too, never a first value; only a reference the add gives a value of its own (another template, another cast) is one
+        if (f->type == registry::FieldType::Id) {
+            const auto base_list = in.base.registries.find(ref.registry);
+            const registry::Value* inherited = nullptr;
+            if (base_list != in.base.registries.end())
+                for (const auto& e : base_list->second)
+                    if (e.id == d.like)
+                        if (const auto v = e.fields.find(field); v != e.fields.end()) inherited = &v->second;
+            if (!inherited || *inherited == value) continue;
+        }
         body["registryFields"][field] = value.to_json();
     }
     if (ref.registry == "items") {

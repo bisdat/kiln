@@ -97,8 +97,15 @@ public sealed class SpellBuilderTests
         Assert.Equal(25 * EquipBonus.Health.Scale, rules[$"impactValues.{EquipBonus.Health.Config}"]!.GetValue<double>());
         Assert.Contains(rules["uiValues"]!.AsArray(), r => Text(r!["locaId"]) == $"0x{EquipBonus.Health.Row:x8}");
         Assert.Equal("Perk_Increase_Crit_Chance_Magic_5", Text(json["itemDataRules"]!["perkReferences[1]"]));
+        // a game spell item names no equipment impact, so its configs reach no attribute: a bonus names the staff's (the equipment program)
+        Assert.Equal("item:Weapon_T1_2H_Staff_01", Text(Item(json, 0)["refs"]!["equipment.impactEntity"]));
+        var (_, plain) = Lower("plain", new SpellBlock { Name = "Plain", Cast = new CastBlock { ManaCost = 9 }, Delivery = Bolt });
+        Assert.False(Item(plain, 0)["refs"]!.AsObject().ContainsKey("equipment.impactEntity"), "no bonus: the starter's (none)");
         // uncommon has two enhancements: a missing second slot is refused (it would come out a rank lower)
         Assert.Equal("rarity", Assert.Throws<BlockError>(() => Lower("poor", new SpellBlock { Name = "Poor", Cast = new CastBlock(), Delivery = Bolt, Rarity = Rarity.Uncommon, Perks = [guidPerk] })).Field);
+        // and so is a rarity above common with no perks named (a game spell has no enhancement slots); common without perks is the game's own
+        Assert.Equal("rarity", Assert.Throws<BlockError>(() => Lower("bare", new SpellBlock { Name = "Bare", Cast = new CastBlock(), Delivery = Bolt, Rarity = Rarity.Rare })).Field);
+        Lower("common", new SpellBlock { Name = "Common", Cast = new CastBlock(), Delivery = Bolt, Rarity = Rarity.Common });
     }
 
     [Fact]
@@ -137,6 +144,9 @@ public sealed class SpellBuilderTests
         Assert.EndsWith(".ember", Text(twin["inputs"]![0]!["item"]));
         var spell = Assert.IsType<SpellHandle>(handle);
         Assert.NotNull(spell.Eternal);
+        Assert.Equal("Ember", spell.DisplayName);
+        Assert.Equal("Eternal Ember", spell.Eternal!.DisplayName);
+        Assert.False(eternal["refs"]!.AsObject().ContainsKey("equipment.impactEntity"), "no bonus on either: no equipment impact");
         Assert.Equal("golden-items:ember-eternal", spell.Eternal!.RegistryId);
         Assert.Equal(spell.Eternal.GameName, Text(eternal["name"]));
         Assert.NotEqual(spell.Id, spell.Eternal.Id);
@@ -169,6 +179,37 @@ public sealed class SpellBuilderTests
         Assert.Equal(2, Items(json).Count);
         Assert.Equal("Perk_Mana_Cost_Mod_5", Text(json["itemDataRules"]!["perkReferences[0]"]));
         Assert.Equal("Perk_Increase_Crit_Chance_Magic_5", Text(json["eternalItemDataRules"]!["perkReferences[1]"]));
+    }
+
+    [Fact]
+    public void An_eternal_twin_with_a_bonus_names_the_equipment_impact()
+    {
+        var (_, json) = Lower("ward", new SpellBlock
+        {
+            Name = "Ward", Cast = new CastBlock { ManaCost = 5 }, Delivery = Bolt,
+            Eternal = new EternalSpell { Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.Health] = 40 } },
+        });
+        Assert.False(Item(json, 0)["refs"]!.AsObject().ContainsKey("equipment.impactEntity"), "the plain spell has no bonus");
+        Assert.Equal("item:Weapon_T1_2H_Staff_01", Text(Item(json, 1)["refs"]!["equipment.impactEntity"]));
+        Assert.Equal(40 * EquipBonus.Health.Scale, json["eternalItemRules"]![$"impactValues.{EquipBonus.Health.Config}"]!.GetValue<double>());
+    }
+
+    [Fact]
+    public void The_twin_name_belongs_to_the_spell_both_ways()
+    {
+        // the twin is the item <name>-eternal: a block of that name and the twin would be one item (one GUID)
+        var mod = ItemCompileGoldenTests.NewMod();
+        var spell = new SpellBlock { Name = "Ember", Cast = new CastBlock { ManaCost = 3 }, Delivery = Bolt, Eternal = new EternalSpell() };
+        var (other, _, _) = Compiler.Lower(mod, "ember-eternal", new SpellBlock { Name = "Other", Cast = new CastBlock { ManaCost = 3 }, Delivery = Bolt });
+        mod.Handles["ember-eternal"] = other;
+        Assert.Equal("eternal", Assert.Throws<BlockError>(() => Compiler.Lower(mod, "ember", spell)).Field);
+
+        var mod2 = ItemCompileGoldenTests.NewMod();
+        var (ember, _, _) = Compiler.Lower(mod2, "ember", spell);
+        mod2.Handles["ember"] = ember;
+        Assert.Equal("name", Assert.Throws<BlockError>(() => Compiler.Lower(mod2, "ember-eternal", new SpellBlock { Name = "Other", Cast = new CastBlock { ManaCost = 3 }, Delivery = Bolt })).Field);
+        // the spell itself again (a reload) is no clash
+        Compiler.Lower(mod2, "ember", spell);
     }
 
     [Fact]
