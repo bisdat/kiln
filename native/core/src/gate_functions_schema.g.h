@@ -3303,6 +3303,15 @@ inline constexpr TapDesc kTaps_Rules_LocomotionState[] = {
     {"locoStateWrite", "rules/LocoStateWrite", "rules.flight", KILN_GF_TAP_MODIFY, false, KILN_GF_REG_RBP | KILN_GF_REG_RSP | KILN_GF_REG_RAX | KILN_GF_REG_RSI, KILN_GF_REG_RAX},
 };
 
+inline constexpr TapDesc kTaps_Rules_LocomotionAnimation[] = {
+    {"flightPoseState", "rules/FlightPoseState", "rules.flight_pose", KILN_GF_TAP_MODIFY, false, KILN_GF_REG_RBP | KILN_GF_REG_R12 | KILN_GF_REG_RAX | KILN_GF_REG_RSI, KILN_GF_REG_RSI},
+    {"flightPoseMode", "rules/FlightPoseMode", "rules.flight_pose", KILN_GF_TAP_MODIFY, false, KILN_GF_REG_RBP | KILN_GF_REG_RCX, KILN_GF_REG_RCX},
+};
+
+inline constexpr TapDesc kTaps_Rules_RangedWeaponReady[] = {
+    {"flightRangedGate", "rules/FlightRangedGate", "rules.flight_ranged", KILN_GF_TAP_MODIFY, false, KILN_GF_REG_RSI | KILN_GF_REG_RAX, KILN_GF_REG_RAX},
+};
+
 inline constexpr TapDesc kTaps_Rules_PlayerControlActionSequence[] = {
     {"flyGate", "rules/FlyGate", "rules.fly", KILN_GF_TAP_MODIFY, false, KILN_GF_REG_RBX | KILN_GF_REG_RDI | KILN_GF_REG_RBP, KILN_GF_REG_RBX},
 };
@@ -4058,6 +4067,8 @@ inline constexpr FuncDesc kFunctions[] = {
     {"rules.playerCanTriggerGlider", "Rules: Player Can Trigger Glider", "rules/GliderAllowed", "rules.no_glider", 0x0036020du, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Rules_PlayerCanTriggerGlider, 1u},
     {"rules.gravityApplyVelocityActor", "Rules: Gravity Apply Velocity Actor", "rules/GlideGravity", "", 0x0036020eu, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Rules_GravityApplyVelocityActor, 3u},
     {"rules.locomotionState", "Rules: Locomotion State", "rules/LocoStateWrite", "rules.flight", 0x0036020fu, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Rules_LocomotionState, 1u},
+    {"rules.locomotionAnimation", "Rules: Locomotion Animation", "rules/FlightPoseState", "rules.flight_pose", 0x0036024au, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Rules_LocomotionAnimation, 2u},
+    {"rules.rangedWeaponReady", "Rules: Ranged Weapon Ready", "rules/FlightRangedGate", "rules.flight_ranged", 0x0036024bu, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Rules_RangedWeaponReady, 1u},
     {"rules.playerControlActionSequence", "Rules: Player Control Action Sequence", "rules/FlyGate", "rules.fly", 0x00360210u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Rules_PlayerControlActionSequence, 1u},
     {"rules.fogResistanceUpdate", "Rules: Fog Resistance Update", "rules/ShroudDrain", "rules.shroud", 0x00360211u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Rules_FogResistanceUpdate, 1u},
     {"rules.staminaDepletionGlider", "Rules: Stamina Depletion Glider", "rules/GlideStamina", "rules.glide", 0x00360212u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Rules_StaminaDepletionGlider, 1u},
@@ -4632,6 +4643,8 @@ inline constexpr KilnSig kSigs[] = {
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 3u, kParams_Combat_CostPay, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},

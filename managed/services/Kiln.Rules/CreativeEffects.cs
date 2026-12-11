@@ -34,6 +34,7 @@ internal sealed class CreativeEffect(byte id, string name, string label, params 
         bool b => b,
         CharacterFlightMode m => m != CharacterFlightMode.Off,
         CharacterFlightTakeoff => false,  // how the flight takes off grants nothing by itself (since 0.2.0-dev.32.37)
+        FlightPose => false,  // how the flight looks grants nothing by itself (since 0.2.0-dev.32.37)
         double d => field.Name is "BuildCost" or "BuildRefund" or "GlideSink" ? d != 1 :
             field.Name == "DigDamage" ? d != 1 : d > 0,
         _ => true,
@@ -62,6 +63,7 @@ internal sealed class CreativeEffect(byte id, string name, string label, params 
         double d => d.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture),
         CharacterFlightMode m => m.ToString(),
         CharacterFlightTakeoff t => t.ToString(),
+        FlightPose p => p.ToString(),
         _ => JsonSerializer.Serialize(value, PlayerRules.Json).ReplaceLineEndings("").Replace("  ", ""),
     };
 
@@ -124,7 +126,7 @@ internal static class CreativeEffects
         new(18, "glider-boost", "Glider boost", "GlideBoost"),
         new(19, "glider-steering", "Glider steering", "GlideSteer"),
         new(20, "water", "Water refills", "Water"),
-        new(21, "character-flight", "Character flight", "CharacterFlight", "CharacterFlightTakeoff"),
+        new(21, "character-flight", "Character flight", "CharacterFlight", "CharacterFlightTakeoff", "FlightPose"),
         new(22, "no-clip", "No clip", "NoClip"),
     ];
 

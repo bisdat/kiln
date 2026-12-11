@@ -27,6 +27,9 @@ internal static unsafe class RulesNative
     // since 0.2.0-dev.32.37: CharacterFlight takes off by the player's flight key (FlightKey), armed while FlightOn.
     // kiln-game-value: not a game value: Kiln's own C ABI flag bits (kiln_rules.h)
     public const uint FlightKey = 0x1000000, FlightOn = 0x2000000;
+    // since 0.2.0-dev.32.37: how a character in Kiln's flight looks, a two-bit field (0 = Superman; FlightPose).
+    // kiln-game-value: not a game value: Kiln's own C ABI flag bits (kiln_rules.h)
+    public const uint FlightPoseMask = 0xC000000, FlightPoseHover = 0x4000000, FlightPoseNone = 0x8000000;
 
     // KilnRulesStatus.hooks
     public const uint HookFly = 0x01, HookCursor = 0x02, HookCosts = 0x04, HookDig = 0x08, HookZone = 0x10, HookShroud = 0x20,
@@ -43,6 +46,8 @@ internal static unsafe class RulesNative
     public const uint HookLanding = 0x10000000; // kiln-game-value: not a game value: Kiln's own C ABI status bit (kiln_rules.h)
     // since 0.2.0-dev.32.37: character flight's hooks read FlightKey and FlightOn (only ever with HookFlight)
     public const uint HookFlightKey = 0x20000000; // kiln-game-value: not a game value: Kiln's own C ABI status bit (kiln_rules.h)
+    // since 0.2.0-dev.32.37: character flight's look (locomotion_animation) and its ranged weapon (the readiness test)
+    public const uint HookFlightPose = 0x40000000, HookFlightRanged = 0x80000000; // kiln-game-value: not a game value: Kiln's own C ABI status bits (kiln_rules.h)
     public const uint LandingReadyKnown = 0x1, LandingReady = 0x2, LandingTeleportsKnown = 0x4; // kiln-game-value: not a game value: Kiln's own C ABI flags (kiln_rules.h)
 
     // map_reveal modes
@@ -63,6 +68,9 @@ internal static unsafe class RulesNative
         public ulong FlightTakeoffs;
         public ulong FlightLandings;
         public ulong FlightEnds;
+        // since 0.2.0-dev.32.37 (size 96)
+        public ulong FlightPoses;
+        public ulong FlightRanged;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -273,7 +281,8 @@ internal readonly record struct RulesNativePart(uint Flags, float BuildCost, flo
     /// (GlideBoost's plane path included) runs as before steering existed.</summary>
     public RulesNativePart WithoutSteer => this with { Flags = Flags & ~RulesNative.GlideSteer, GlideSteerLimit = 0f };
 
-    private const uint FlightFlags = RulesNative.CharacterFlight | RulesNative.FlightBaseOnly | RulesNative.FlightKey | RulesNative.FlightOn;
+    private const uint FlightFlags = RulesNative.CharacterFlight | RulesNative.FlightBaseOnly | RulesNative.FlightKey | RulesNative.FlightOn |
+                                     RulesNative.FlightPoseMask;
     public RulesNativePart WithoutFlight => this with { Flags = Flags & ~FlightFlags };
 
     /// <summary>Without NoClip: for a game that has not confirmed its collision hook (its prediction would collide

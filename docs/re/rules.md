@@ -703,7 +703,71 @@ client's two guards (docs/re/client.md):
 | `rules/client.HealthbarRay` (offset 73, scoped to `rules/client.Healthbar` `0x30bd70`; `rules/client.LineOfSight` `0xe88ee0` checked; `rules/client.hb.player_z` 0x278 fixed) | - | `0x30c4af` | `rules.healthbar_guard` (client.d only) |
 | `rules/client.CameraInput` (offset 185; `rules/client.CameraTransform` `0xe98ea0` checked; `cam.obj` 0x5c8, `cpi.camera` 0x20, `cam.distance` 0x14a4, `cam.quat0/1` 0x14b0/0x14c0, `cam.offset` 0x148c, `cam.pivot` 0x1468 fixed) | - | `0x3af55f` | `rules.camera_check` (client.d only) |
 
-## 10. Open
+## 10. Character flight's look and its actions (0.2.0-dev.32.37) **[dis] [data]**
+Client 27234833 RVAs unless marked; capstone over read-only copies of all nine pinned exes, the player graph and
+sequences decoded with `tools/kfc` from the 27234833 archive. Use: docs/kiln/services/rules.md "How it looks, and what
+works in the air"; code: `native/services/rules/flight_pose.cpp`.
+
+**Why the character froze.** `locomotion_animation` (update `0x43d250`; S 27235125 `0x1da900`) reads
+`DynamicLocomotion.state` (`movzx esi, byte [rax+0x59]` at `0x43d6cb`), adjusts it a little (Sliding, Falling and Flying
+shown as Walking when the collider says so) and switches over it: `cmp sil, 0xa; ja default` at `0x43d7ba`, jump table
+at `0x44261c`. Cases: Walking `0x43f23f`, Sliding `0x4407bd`, Falling `0x440a30`, Flying `0x43d7db`, HangGliding
+`0x43df67`, HookPulling `0x43ed18`, HookSwinging `0x43efaf`, ClimbingWall `0x43ea11`, **ClimbingLadder `0x43dcfc` = the
+default**, Swimming `0x43e42d`, Diving `0x43e509`. BuildingFlying (11) takes the default, which writes no animation state
+(`ServerAnimationGraphInput.animationStateId` +0x22c; every branch that writes one goes through `0x43cbb0` or writes
++0x22c itself). The ladder's states come from its own sequences; the building spark has no graph. So a player in
+BuildingFlying keeps whatever state the last writer left: the jump sequence `Ability_Movement_JumpSingle`
+(`e93947d8-…`) sets Jump `0x1097de4c` then Fall `0xdd657be9`; a cast or swing sets its own state and, its clip not
+looping and nothing writing a locomotion state after it, holds the last frame. The player graph (`21319e83-…`) selects
+every full-body state from the state id (input `0x5d2bfb0a`): `SM_Main`'s global transitions list them.
+
+**Which states animate a flight.** The graph's air and water vocabulary: `AirborneLocomotion` (Jump `0x1097de4c`,
+Fall `0xdd657be9`, LongFall `0x8f0240ab`, AirRanged `0x6afd7104` / `0x1dfb9cb4`), `Swim_FullBody` (Swimming_Idle
+`0x9c99088c`, _Move `0xa21bf1b3`, _Sprint `0xc694970f`, Jump_HeadDive_Start/Loop `0x795448e3`/`0x64612762`),
+`Dive_FullBody` (Diving_Idle `0x196d4ca3`, _Move `0x837acc99`, _Sprint `0xd2627c39`; an `OffsetBone` lifts the root
+0.5 m), `Gliding_FullBody` (`0x901682db`, its loop driven by a GameplayStateProgression pin). Clip poses from forward
+kinematics on the player skeleton (`87b29df6-…`, +z forward): Diving_Idle `ec5b220a-…` floats with the body tilted
+~70° forward and little motion; Diving_Move's level clip `f103a19a-…` is a horizontal breaststroke (body +z 0.99), and
+its blend on `ClientLocomotion.currentLeanPitchAngle` (`0xa6a829b0`, −90..90) pitches it down and up with the flight;
+Swimming_Idle `e9626328-…` is upright treading; the head dive loop `0fde83cb-…` is arms forward but head straight down.
+The Swimming branch picks idle/move/sprint by |Velocity| and `PlayerState` IsSprinting (0x2000) from
+`LocomotionWaterConfig` GUIDs; the Diving branch the same plus the pitch; both skip their write while
+`Actor+0xd24` is set (an action's animation runs), as the Falling branch does with `Actor+0x1b1 & 1`. The Falling branch
+writes the air aim (`0x1dfb9cb4` for RangedWeapon state Aim, else `0x6afd7104`) while `RangedWeapon.stateMachine` is
+not Holster, and LongFall while sky diving; its plain fall comes from the jump sequence.
+
+**The locomotion-mode input.** After the switch (`0x4422cb`) the state goes through `0x42af60` (`cmp cl, 0xb`, table
+`0x42afd8`) into id input `0xd0094953`: default `0x17ce15b9` (0-2, 5-8, 11), Flying `0x0e6339e4`, HangGliding
+`0xc325baa0`, Swimming `0xd5ade2c5`, Diving `0x4ca50d8f`. The graph turns `BipedFeetIKSolver` off for Flying, Swimming
+and Diving and picks the evade and teleport variants by it.
+
+**The ranged weapon's gate.** `server_player_ranged_weapon` (update `0x2eefc0`; S 27235125 `0xd9910`) passes `blocked` (5th argument) to the
+state machine `0x47e840` = dead, or not `0x47ace0(iterator)`. `0x47ace0`: false when dead, sky diving
+(`PlayerState.playerStateMask` & 0x100), `DynamicLocomotion.state` = Sliding or `0x49c6a0(PlayerState)`; then true
+when the actor is Grounded (`0x21e240(actor, 0)`) or already InRangeCombat (`ActorStateTest(actor, 25)`), else false.
+So in the air a staff, bow or wand could act only when it was already in use on the ground. Item sequences of weapons
+and consumables carry `SequenceRequirementMask`s (`ItemInfo.sequences[].requirements`): staff, bow, food, potions,
+bandages and torches none; swords and hammers a plain Primary chain with none beside IsAirborne_Not_Falling/IsEvading
+variants, and Heavy split into IsGrounded / IsAirborne (where BuildingFlying falls there was not followed; the
+evaluator was not found). Sub-sequence actor-state requirements are empty in 2,164 of 2,175 sub-sequences.
+
+**Kiln's links** (flight_pose.cpp; unique on all nine pinned exes, site contracts in `sites-rules.json`):
+
+| Symbol | Server 27235125 | Client 27234833 | Feature | What |
+|---|---|---|---|---|
+| `rules/FlightPoseState` (offset 12; `rules/anim.dynloco` 0x60, 2 votes) | `0x1dad7f` | `0x43d6cf` | `rules.flight_pose` | sil = the state the switch sees |
+| `@rules/FlightPoseState.actor` (scoped + 4096; `rules/anim.actor` 0, the dead test's `rules/ActorStateTest`) | `0x1db4f5` | `0x43de45` | `rules.flight_pose` | the Actor slot |
+| `rules/FlightPoseMode` (offset 8; anchored on `mov edx, 0xd0094953`) | `0x1df983` | `0x4422d3` | `rules.flight_pose` | cl = the state the mode is made from |
+| `rules/FlightRangedGate` (offset 49; `rules/ranged.dynloco` 0x20; the InRangeCombat test's `rules/ActorStateTest`) | `0x210de1` | `0x47adb1` | `rules.flight_ranged` | al = the Grounded answer |
+
+Older builds (client 26430625 / 27054636 / 27063612 / 27093864, server 26430253 / 27054986 / 27094742) match at the
+addresses in their build records with the same constants.
+
+**Not proven statically:** that the local player's drawn pose on a joined client follows its prediction's
+`ServerAnimationGraphInput` (the prediction runs `locomotion_animation`, docs/re/world.md; the server's state reaches
+everyone else either way), and which heavy-attack variant a flying character gets.
+
+## 11. Open
 - The undo-record step of a blueprint placement outside every base (2.2): with `IsNearBuildingZone` forced (2.0) the
   server also decides `CanUndoBuildingAction` from the player's undo record, as inside a base.
 - The program order is taken to be the table order (the network copy #53 before the drain #349) **[hyp]**.

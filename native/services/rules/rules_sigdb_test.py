@@ -168,7 +168,8 @@ def guard_document(doc):
 def check_boundaries(side, image, doc, symbols, off):
     decoder = Cs(CS_ARCH_X86, CS_MODE_64)
     names = ["rules/FlyGate", "rules/ZoneFlag", "rules/CursorFlagsStored", "rules/CursorFlagsOccupied", "rules/CursorReported",
-             "rules/ShroudDrain", "rules/GlideGravity", "rules/GlideStamina", "rules/LocoStateWrite", "rules/FlightGravity"]
+             "rules/ShroudDrain", "rules/GlideGravity", "rules/GlideStamina", "rules/LocoStateWrite", "rules/FlightGravity",
+             "rules/FlightPoseState", "rules/FlightPoseMode", "rules/FlightRangedGate"]
     if side == "client":
         names += ["rules/client.HealthbarRay", "rules/client.CameraInput"]
     for name in names:
@@ -672,6 +673,74 @@ def check_noclip(side, image, doc, symbols, constants):
     only_noclip_off([(off + 57, b"\xeb\x00")], "an exit that falls out of the function instead of returning")
 
 
+def check_flight_pose(side, image, doc, symbols, constants):
+    """Character flight's look and ranged weapon (flight_pose.cpp, since 0.2.0-dev.32.37; docs/re/rules.md 10), as the
+    hooks rely on the code: locomotion_animation's switch has no case for BuildingFlying (the cause of the freeze) and
+    one for each state Kiln shows instead; the mode site's call maps the state to the locomotion-mode id; the ranged
+    site follows the readiness test's Grounded test. A missing or doubled pattern turns its feature off and leaves
+    character flight on (character flight off takes both with it in flight_pose.cpp's install: flight_pose_hook_test)."""
+    md = Cs(CS_ARCH_X86, CS_MODE_64)
+    check(constants["rules/anim.dynloco"]["value"] == 0x60 and constants["rules/anim.actor"]["value"] == 0 and
+          constants["rules/ranged.dynloco"]["value"] == 0x20,
+          side + " locomotion_animation: DynamicLocomotion at [rbp + 0x60], the Actor at [rbp + 0]; the ranged iterator's DynamicLocomotion at +0x20")
+    state = symbols["rules/FlightPoseState"]["rva"]
+    head = list(md.disasm(image.img[state - 4:state + 0x140], state - 4))
+    text = [f"{i.mnemonic} {i.op_str}" for i in head]
+    check(text[0] == "movzx esi, byte ptr [rax + 0x59]" and text[1] == "cmp sil, 1",
+          side + " the look's site follows the state read into esi (sil) and precedes its first use")
+    at = text.index("cmp sil, 0xa")
+    check(head[at + 1].mnemonic == "ja" and all("esi" not in t and "sil" not in t for t in text[2:at] if not t.startswith(("cmp sil", "xor sil", "cmove esi"))),
+          side + " sil reaches the switch with only the game's own small adjustments (Sliding, Falling, Flying shown as Walking)")
+    default = int(head[at + 1].op_str, 16)
+    lea = head[at + 2]
+    load = next(i for i in head[at + 2:at + 6] if i.mnemonic == "mov" and "*4" in i.op_str)
+    check(lea.mnemonic == "lea" and lea.op_str.startswith("rdx, [rip"), side + " the switch reads a jump table of rva offsets")
+    table = int(re.search(r"\+ (0x[0-9a-f]+)\]", load.op_str).group(1), 16)
+    cases = [int.from_bytes(image.img[table + 4 * k:table + 4 * k + 4], "little") for k in range(11)]
+    check(cases[8] == default and len({cases[k] for k in (0, 2, 9, 10)} | {default}) == 5,
+          side + " the switch covers 0..10: BuildingFlying (11) falls to the default with the ladder (8); Walking, "
+          "Falling, Swimming and Diving have branches of their own")
+    mode = symbols["rules/FlightPoseMode"]["rva"]
+    ins = list(md.disasm(image.img[mode - 4:mode + 16], mode - 4))
+    check(f"{ins[0].mnemonic} {ins[0].op_str}" == "movzx ecx, byte ptr [rcx + 0x59]" and ins[1].mnemonic == "call" and
+          f"{ins[2].mnemonic} {ins[2].op_str}" == "mov r8d, eax" and f"{ins[3].mnemonic} {ins[3].op_str}" == "mov edx, 0xd0094953",
+          side + " the mode site precedes the call that turns the state (cl) into the locomotion-mode id 0xd0094953")
+    fn = int(ins[1].op_str, 16)
+    body = list(md.disasm(image.img[fn:fn + 0x20], fn))
+    check(any(f"{i.mnemonic} {i.op_str}" == "cmp cl, 0xb" for i in body[:3]),
+          side + " the mode function switches over the state itself (0..11): a shown Diving or Swimming gives their mode")
+    gate = symbols["rules/FlightRangedGate"]["rva"]
+    ins = list(md.disasm(image.img[gate - 7:gate + 0x40], gate - 7))
+    text = [f"{i.mnemonic} {i.op_str}" for i in ins]
+    check(text[0] == "xor edx, edx" and text[1].startswith("call ") and text[2] == "test al, al" and ins[3].mnemonic == "jne",
+          side + " the ranged site follows the readiness test's Grounded test (state flag 0) and precedes its test of al")
+    ready = int(ins[3].op_str, 16)
+    tail = list(md.disasm(image.img[ready:ready + 8], ready))
+    check(f"{tail[0].mnemonic} {tail[0].op_str}" == "mov al, 1", side + " a Grounded answer of 1 makes the test answer ready (mov al, 1)")
+    names = ["rules.flight", "rules.flight_pose", "rules.flight_ranged"]
+    selected = {sym for n in names for sym in doc["features"][n].get("symbols", [])}
+    selected.add("@rules/FlyGate.entity")  # supplies the shared CurrentEntityId capture
+    pending = list(selected)
+    while pending:
+        for spec in doc["symbols"].get(pending.pop(), {}).get("find", []):
+            dep = spec.get("scope", {}).get("symbol")
+            if dep and dep not in selected:
+                selected.add(dep)
+                pending.append(dep)
+    subset = {"symbols": {n: doc["symbols"][n] for n in selected if n in doc["symbols"]},
+              "constants": {n: doc["constants"][n] for name in names for n in doc["features"][name].get("constants", [])},
+              "features": {n: doc["features"][n] for n in names}}
+    _, _, baseline = Resolver(image, subset).run()
+    check(all(baseline.values()), side + " isolated flight, look and ranged patterns resolve")
+    for name, feature in [("rules/FlightPoseState", "rules.flight_pose"), ("@rules/FlightPoseState.actor", "rules.flight_pose"),
+                          ("rules/FlightPoseMode", "rules.flight_pose"), ("rules/FlightRangedGate", "rules.flight_ranged")]:
+        strategy(image, subset, symbols, name)
+        for edits, reason in [(missing(image, subset, symbols, name), "missing"), (ambiguous(image, subset, symbols, name), "ambiguous")]:
+            _, _, features = Resolver(changed(image, edits), subset).run()
+            check(not features[feature] and all(features[n] for n in names if n != feature),
+                  f"{side} {reason} {name} turns {feature} off and keeps character flight (and the other)")
+
+
 def check_landing(side, path, image, doc, symbols, constants, baseline):
     # ProtectedTeleport's readiness read (landing.cpp, since 0.2.0-dev.32.17): the byte the collision step tests second,
     # MovementCollider.isWorldColliderReady. Not 0 runs the sweep; 0 copies the last position back over the current one,
@@ -1034,7 +1103,8 @@ def run(side, path):
     rules = {name: ok for name, ok in features.items() if name.startswith("rules.")}
     required = {"rules." + name for name in ("fly", "zone", "cursor", "cursor_occupied", "cursor_reported", "shroud", "glide",
                                              "glide_view", "glide_stick", "glide_steer", "costs", "dig", "flight", "noclip",
-                                             "no_glider", "fall_speed", "tool_radius", "mine_any", "landing")}
+                                             "no_glider", "fall_speed", "tool_radius", "mine_any", "landing",
+                                             "flight_pose", "flight_ranged")}
     if side == "client":
         required |= {"rules.healthbar_guard", "rules.camera_check", "rules.player_compass", "rules.player_nameplate",
                      "rules.player_near", "rules.player_near_extra"}
@@ -1070,6 +1140,8 @@ def run(side, path):
         check_flight_rows(side, image, symbols, constants)
     if needs(side, off, "rules.noclip", "rules.flight"):
         check_noclip(side, image, tree.doc, symbols, constants)
+    if needs(side, off, "rules.flight", "rules.flight_pose", "rules.flight_ranged"):
+        check_flight_pose(side, image, tree.doc, symbols, constants)
     if needs(side, off, "rules.landing"):
         check_landing(side, path, image, tree.doc, symbols, constants, features)
     check_boundaries(side, image, tree.doc, symbols, off)

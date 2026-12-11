@@ -81,6 +81,44 @@ inline uint8_t next_state(uint8_t cur, uint8_t game, bool ours, bool armed, bool
     return game;
 }
 
+// ---- the flight's look and the actions in it (since 0.2.0-dev.32.37; flight_pose.cpp, docs/re/rules.md 10) ----
+//
+// locomotion_animation picks the player's animation state from the locomotion state with a jump table over 0..10;
+// BuildingFlying (11) takes the default branch it shares with the ladder, which writes no animation state at all. So in
+// Kiln's flight the animation graph kept whatever the last jump or action asked for, and a clip that does not loop held
+// its last frame: the character froze. Kiln shows locomotion_animation another state for a character in its flight, so
+// the game's own branch picks the animation, its blend inputs and its id inputs, and steps aside for an action that
+// plays its own animation, as in water or in a fall. The physics stay BuildingFlying.
+//
+// KilnRulesPlayer.flags bits 26-27 (KILN_RULES_FLIGHT_POSE_*): which look.
+enum class Pose : uint8_t {
+    Superman = 0,  // the game's diving: a floating idle, a level swim with the body pitched along the flight when moving
+    Hover = 1,     // the game's swimming: upright, treading the air; a swim stroke when moving
+    None = 2,      // Kiln shows nothing: the game's own (no flying animation; for a mod that animates the flight itself)
+};
+constexpr uint32_t kPoseShift = 26, kPoseMask = 3u << kPoseShift;
+
+inline Pose pose_of(uint32_t flags) {
+    const uint32_t v = (flags & kPoseMask) >> kPoseShift;
+    return v == 1 ? Pose::Hover : v == 2 ? Pose::None : Pose::Superman;  // 3 is not a pose yet: the default
+}
+
+// What the animation sees of a character in Kiln's flight (`kiln_flight`: its locomotion record is in a flight Kiln
+// started). `grounded`: the Grounded actor flag (a low hover that touches the ground: the game's standing and walking);
+// `aiming`: a ranged weapon is in use (InRangeCombat; the game's own mid-air aim and its air bow overlay, as in a jump).
+// Every other state, and a BuildingFlying that is not Kiln's (the building spark), is shown as it is.
+inline uint8_t shown_state(uint8_t state, bool kiln_flight, Pose pose, bool grounded, bool aiming) {
+    if (state != kBuildingFlying || !kiln_flight || pose == Pose::None) return state;
+    if (grounded) return kWalking;
+    if (aiming) return kFalling;
+    return pose == Pose::Hover ? kSwimming : kDiving;
+}
+
+// The ranged weapon's gate (server_player_ranged_weapon's "may the weapon act": the actor is Grounded, or already in
+// ranged combat; dead, sky diving or sliding stay refused before this test). A character in Kiln's flight counts as on
+// the ground there, so a staff casts and a bow draws in the air as on the ground.
+inline bool ranged_ready(bool game_answer, bool kiln_flight) { return game_answer || kiln_flight; }
+
 // DynamicLocomotion.inputVelocity.y while flying.
 inline float climb(bool jump, bool sneak, bool sprint) {
     const float v = (jump ? kClimb : 0.0f) - (sneak ? kClimb : 0.0f);

@@ -133,6 +133,15 @@ enum {
     KILN_RULES_FLIGHT_ON = 0x2000000u,            /* with FLIGHT_KEY: the player turned flight on with the flight key. Airborne,
                                                      the character takes off as with CHARACTER_FLIGHT alone; on the ground it
                                                      walks, runs and sprints as in the game until it leaves the ground */
+    /* since 0.2.0-dev.32.37 (HOOK_FLIGHT_POSE): how a character in Kiln's flight (CHARACTER_FLIGHT or NOCLIP) looks, a
+     * two-bit field. The game has no animation for its BuildingFlying state, so locomotion_animation is shown another
+     * state for it and the game's own branch animates it (actions with their own animations play over it). Server world
+     * and the client's prediction world; the server's choice replicates to every client through the game's animation
+     * state. 0 (no bit) = SUPERMAN, also what a game without the bits shows. */
+    KILN_RULES_FLIGHT_POSE_MASK = 0xC000000u,
+    KILN_RULES_FLIGHT_POSE_SUPERMAN = 0x0u,       /* the game's diving: a floating idle; moving, a level swim pitched along the flight */
+    KILN_RULES_FLIGHT_POSE_HOVER = 0x4000000u,    /* the game's swimming: upright, treading the air; a swim stroke when moving */
+    KILN_RULES_FLIGHT_POSE_NONE = 0x8000000u,     /* Kiln leaves the animation to the game (it has none for this state) */
 };
 
 /* KilnRulesPlayer.active_altar_placement: ordinary object and hammer placement within a single active altar. */
@@ -243,6 +252,12 @@ enum {
     KILN_RULES_HOOK_LANDING = 0x10000000u,
     /* since 0.2.0-dev.32.37: character flight's hooks read FLIGHT_KEY and FLIGHT_ON (only ever set with HOOK_FLIGHT) */
     KILN_RULES_HOOK_FLIGHT_KEY = 0x20000000u,
+    /* since 0.2.0-dev.32.37 (feature rules.flight_pose; only ever set with HOOK_FLIGHT): locomotion_animation's
+     * locomotion state and its locomotion-mode id for a character in Kiln's flight (KILN_RULES_FLIGHT_POSE_*) */
+    KILN_RULES_HOOK_FLIGHT_POSE = 0x40000000u,
+    /* since 0.2.0-dev.32.37 (feature rules.flight_ranged; only ever set with HOOK_FLIGHT): the ranged weapon's gate
+     * counts a character in Kiln's flight as on the ground, so staffs, bows and wands fire in the air */
+    KILN_RULES_HOOK_FLIGHT_RANGED = 0x80000000u,
 };
 
 /* map_reveal modes (client) */
@@ -266,6 +281,9 @@ typedef struct KilnRulesCreative {
     uint64_t flight_takeoffs; /* steps that turned a player's state to BuildingFlying */
     uint64_t flight_landings; /* flights that ended on the ground (sinking) */
     uint64_t flight_ends;     /* flights that ended in the air (the rule or its conditions ended): the player falls */
+    /* since 0.2.0-dev.32.37 (size 96): character flight's look and ranged weapon (HOOK_FLIGHT_POSE, HOOK_FLIGHT_RANGED) */
+    uint64_t flight_poses;    /* animation steps of a flying character shown its pose's state */
+    uint64_t flight_ranged;   /* ranged weapon readiness tests answered "on the ground" for a flying character */
 } KilnRulesCreative;
 
 typedef struct KilnRulesStatus {

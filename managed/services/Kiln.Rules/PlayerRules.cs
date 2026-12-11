@@ -251,6 +251,17 @@ public sealed record PlayerRules
     /// 0.2.0-dev.32.37) takes off by jumping. NoClip is not affected. Since 0.2.0-dev.32.37.</summary>
     public CharacterFlightTakeoff? CharacterFlightTakeoff { get; init; }
 
+    /// <summary>How the character looks while it flies (<see cref="CharacterFlight"/>, and <see cref="NoClip"/>'s flight),
+    /// from the game's own animations: <see cref="Kiln.FlightPose.Superman"/> (the default: a floating idle, and a level
+    /// swim whose body follows the flight up and down when moving), <see cref="Kiln.FlightPose.Hover"/> (upright, treading
+    /// the air) or <see cref="Kiln.FlightPose.None"/> (Kiln leaves the animation to the game, which has none for this
+    /// flight: for a mod that animates the flight itself). Whatever the pose, actions play their own animations over it
+    /// (spell casts, weapon swings, drinking), a ranged weapon in use shows the game's mid-air aim, and a character that
+    /// touches the ground stands and walks. Every client sees it, a game without Kiln too (the game replicates the
+    /// animation state). Null (the usual): no opinion. When rule sets disagree, the one set last wins. Since
+    /// 0.2.0-dev.32.37.</summary>
+    public FlightPose? FlightPose { get; init; }
+
     /// <summary>The character moves through terrain, blocks and props: it flies as with <see cref="CharacterFlight"/>
     /// (at once, from the ground and from water too; jump climbs, sneak sinks, sprint is faster) and the game's
     /// collision step is skipped for it while it does. It needs Kiln in the player's game with the same hook (the
@@ -420,6 +431,7 @@ public sealed record PlayerRules
         Water = other.Water ?? Water,
         CharacterFlight = other.CharacterFlight ?? CharacterFlight,
         CharacterFlightTakeoff = other.CharacterFlightTakeoff ?? CharacterFlightTakeoff,
+        FlightPose = other.FlightPose ?? FlightPose,
         NoClip = other.NoClip ?? NoClip,
         SkillCost = other.SkillCost ?? SkillCost,
         PlayerCompassDistance = other.PlayerCompassDistance ?? PlayerCompassDistance,
@@ -459,6 +471,7 @@ public sealed record PlayerRules
         Frac("minShroudTime", MinShroudTime);
         Mult("glideSink", GlideSink);
         Mult("fallSpeed", FallSpeed);
+        if (FlightPose is { } pose && !Enum.IsDefined(pose)) p.Add($"flightPose: {(int)pose} is not a flight pose");
         if (FallSpeed is > FallSpeedLimit) p.Add($"fallSpeed: {FallSpeed} is over {FallSpeedLimit} (x the game's fall)");
         if (GlideBoost is { } g)
         {
@@ -720,6 +733,10 @@ public sealed record EffectiveRules
     /// 0.2.0-dev.32.37.</summary>
     public CharacterFlightTakeoff CharacterFlightTakeoff { get; init; }
 
+    /// <summary>How the character looks while it flies (<see cref="PlayerRules.FlightPose"/>): the last rule set's choice,
+    /// else <see cref="Kiln.FlightPose.Superman"/>. It changes nothing while there is no flight. Since 0.2.0-dev.32.37.</summary>
+    public FlightPose FlightPose { get; init; }
+
     // With FlightKey: the player turned flight on with the flight key (their game says so over kiln:rules). Sent to the
     // native hooks as KILN_RULES_FLIGHT_ON on both sides; the server's rules still decide whether there is a flight at all.
     internal bool FlightOn { get; init; }
@@ -782,6 +799,7 @@ public sealed record EffectiveRules
         (FlightArmed ? RulesNative.CharacterFlight : 0) |
         (FlightArmed && CharacterFlightTakeoff == CharacterFlightTakeoff.FlightKey ? RulesNative.FlightKey : 0) |
         (FlightArmed && CharacterFlightTakeoff == CharacterFlightTakeoff.FlightKey && FlightOn ? RulesNative.FlightOn : 0) | (NoClip ? RulesNative.NoClip : 0) | (NoGlider ? RulesNative.NoGlider : 0) |
+        (FlightArmed || NoClip ? PoseBits(FlightPose) : 0) |
         (MineAnyMaterial ? RulesNative.MineAny : 0),
         (float)BuildCost, (float)BuildRefund, (float)DigDamage, (float)MinShroudTime, (float)GlideSink,
         (float)(GlideBoost?.Thrust ?? 0), (float)(GlideBoost?.MaxSpeed ?? 0), (float)(GlideBoost?.Lift ?? 0),
@@ -790,6 +808,14 @@ public sealed record EffectiveRules
         PlayerNearDistance: PlayerNearDistance, FallSpeed: (float)FallSpeed, ActiveAltarPlacement: ActiveAltarPlacement,
         DigRadius: (float)DigRadius, RakeRadius: (float)RakeRadius, OvergrowthRadius: (float)OvergrowthRadius,
         DecayRadius: (float)DecayRadius);
+
+    // KILN_RULES_FLIGHT_POSE_*: sent only with a flight (CharacterFlight or NoClip), so the bits never stand alone.
+    internal static uint PoseBits(FlightPose pose) => pose switch
+    {
+        FlightPose.Hover => RulesNative.FlightPoseHover,
+        FlightPose.None => RulesNative.FlightPoseNone,
+        _ => 0,
+    };
 
     // The CharacterFlight bit: anywhere, or inside a verified building area.
     private bool FlightArmed => CharacterFlight == CharacterFlightMode.Unlimited ||
@@ -843,7 +869,8 @@ public sealed record EffectiveRules
         if (Water is { } w) parts.Add("water: " + w);
         if (CharacterFlight != CharacterFlightMode.Off)
             parts.Add((CharacterFlight == CharacterFlightMode.BuildingArea ? "character flight (building areas" : "character flight (anywhere") +
-                      (CharacterFlightTakeoff == CharacterFlightTakeoff.FlightKey ? FlightOn ? ", flight key: on)" : ", flight key: off)" : ")"));
+                      (CharacterFlightTakeoff == CharacterFlightTakeoff.FlightKey ? FlightOn ? ", flight key: on" : ", flight key: off" : "") +
+                      (FlightPose != FlightPose.Superman ? ", pose: " + FlightPose : "") + ")");
         if (NoClip) parts.Add("NoClip");
         if (SkillCost != 1) parts.Add(SkillCost == 0 ? "free skills" : $"skills x{SkillCost:0.##}");
         if (PlayerCompassDistance is { } compass) parts.Add($"player compass {compass:0.##} m");
@@ -967,6 +994,7 @@ internal static class RulesMath
             Water = Water(sets.Select(s => s.Rules.Water)),
             CharacterFlight = Flight(sets.Select(s => s.Rules.CharacterFlight)),
             CharacterFlightTakeoff = Takeoff(sets.Select(s => s.Rules.CharacterFlightTakeoff)) ?? pick,
+            FlightPose = Pose(sets.Select(s => s.Rules.FlightPose)),
             NoClip = Switch(r => r.NoClip),
             SkillCost = Smallest(r => r.SkillCost),
             PlayerCompassDistance = Distance(r => r.PlayerCompassDistance),
@@ -1025,6 +1053,16 @@ internal static class RulesMath
             if (t == CharacterFlightTakeoff.Jump) said = CharacterFlightTakeoff.Jump;
         }
         return said;
+    }
+
+    // The last rule set that names a pose (sets are in the order they were set); none: Superman. A value that is not a pose
+    // has no say.
+    public static FlightPose Pose(IEnumerable<FlightPose?> poses)
+    {
+        var pose = FlightPose.Superman;
+        foreach (var p in poses)
+            if (p is { } v && Enum.IsDefined(v)) pose = v;
+        return pose;
     }
 
     // The most generous of each value.
@@ -1256,6 +1294,21 @@ public enum CharacterFlightMode
     Unlimited = 1,
     /// <summary>Only inside a base's building zone.</summary>
     BuildingArea = 2,
+}
+
+/// <summary>How a character looks while it flies (<see cref="PlayerRules.FlightPose"/>): which of the game's own animations
+/// Kiln shows for character flight. Since 0.2.0-dev.32.37.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<FlightPose>))]
+public enum FlightPose
+{
+    /// <summary>The default: floating in place (the game's underwater floating idle); moving, a level swim through the air
+    /// whose body tilts up and down with the flight (the game's diving swim), faster with sprint.</summary>
+    Superman = 0,
+    /// <summary>Upright, treading the air (the game's swimming idle); moving, a swim stroke.</summary>
+    Hover = 1,
+    /// <summary>Kiln shows nothing: the game's own animation, which has none for this flight (the last action's pose stays).
+    /// For a mod that plays its own animation for the flight.</summary>
+    None = 2,
 }
 
 /// <summary>How character flight takes off (<see cref="PlayerRules.CharacterFlightTakeoff"/>). Since 0.2.0-dev.32.37.</summary>

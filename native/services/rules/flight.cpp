@@ -432,6 +432,20 @@ bool noclip_flight(void* ctx, const uint8_t* dyn, uint32_t* entity, bool* faulte
     return rules_for(ctx, entity, &r, faulted) && noclip(r) && owned(*entity, dyn, true);
 }
 
+// flight_pose.cpp: is `dyn` (an entity's DynamicLocomotion) in a flight Kiln started. Read-only: an ownership the state
+// hook has not followed yet (a moved record, a flight not taken off yet) answers false, and the game's own answer stands
+// for that step. `rules` gets the entity's rules (zero when it has none now: its flight is ending).
+bool kiln_flight(void* ctx, const uint8_t* dyn, KilnRulesPlayer* rules, bool* faulted) {
+    if (!g_api || !dyn || !flight_possible()) return false;
+    if (dyn[L.loco_state] != flight_math::kBuildingFlying) return false;
+    uint32_t e = 0;
+    KilnRulesPlayer r{};
+    const bool has = rules_for(ctx, &e, &r, faulted);
+    if (!e || !flown_recently(e, dyn)) return false;
+    if (rules) *rules = has ? r : KilnRulesPlayer{};
+    return true;
+}
+
 void forget_local() { g_local_player.store(0); }
 
 // A server world started here and no prediction world has since: a host's session is beginning.

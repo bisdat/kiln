@@ -759,17 +759,17 @@
         {
           "symbol": "rules/LocoStateWrite",
           "mode": "steer",
-          "at": "native/services/rules/flight.cpp:541"
+          "at": "native/services/rules/flight.cpp:555"
         },
         {
           "symbol": "rules/FlightGravity",
           "mode": "steer",
-          "at": "native/services/rules/flight.cpp:542"
+          "at": "native/services/rules/flight.cpp:556"
         },
         {
           "symbol": "rules/FlightMover",
           "mode": "steer",
-          "at": "native/services/rules/flight.cpp:543"
+          "at": "native/services/rules/flight.cpp:557"
         }
       ],
       "writes": [
@@ -831,7 +831,7 @@
             "rules/flight.spring_rows"
           ],
           "literals": [
-            "native/services/rules/flight_math.h:95 spring rows: 4 rows of 16 bytes"
+            "native/services/rules/flight_math.h:133 spring rows: 4 rows of 16 bytes"
           ],
           "at": "native/services/rules/flight.cpp:407"
         }
@@ -844,10 +844,126 @@
         "native/services/rules/flight.cpp:316-327",
         "native/services/rules/flight.cpp:331-346",
         "native/services/rules/flight.cpp:385-422",
-        "native/services/rules/flight.cpp:501-551",
+        "native/services/rules/flight.cpp:515-565",
         "native/services/rules/game_bits.h:37-42"
       ],
       "note": "cb12eff7: PlayerInputType Jump/Sprint/Sneak are NOT compiled in (game_bits.h:39 kiln::game_enum::value by name; the old kSprint=53/kSneak=55 are gone, 27054986 renumbered them to 54/56). StateFlag and LocomotionState numbers are still literals. Installed at the first world (arm_payments), off while Creative Mode runs. Also on the write path, captured inside sigdb patterns (not declared keys, so not listed in via): rules/ActorStateTest, rules/CurrentEntityId."
+    },
+    "rules.flight_pose": {
+      "kind": "sigdb-feature",
+      "sides": [
+        "server",
+        "client"
+      ],
+      "producer": "kiln.rules",
+      "class": 4,
+      "confidence": "checked",
+      "inputs": {
+        "capabilities": [
+          "kiln.rules"
+        ],
+        "features": [
+          "rules.flight"
+        ],
+        "literals": [
+          "native/services/rules/flight_pose.cpp:80 keen::actor::StateFlag Grounded=0, InRangeCombat=25",
+          "native/services/rules/flight_math.h:32 keen::ecs::LocomotionState Walking=0 Falling=2 Swimming=9 Diving=10 BuildingFlying=11"
+        ]
+      },
+      "hooks": [
+        {
+          "symbol": "rules/FlightPoseMode",
+          "mode": "steer",
+          "at": "native/services/rules/flight_pose.cpp:192"
+        },
+        {
+          "symbol": "rules/FlightPoseState",
+          "mode": "steer",
+          "at": "native/services/rules/flight_pose.cpp:193"
+        }
+      ],
+      "writes": [
+        {
+          "what": "the locomotion state locomotion_animation's switch sees (sil): Diving / Swimming / Walking / Falling for a character in Kiln's flight",
+          "via": [
+            "rules/FlightPoseState"
+          ],
+          "constants": [
+            "rules/anim.actor",
+            "rules/loco.state"
+          ],
+          "literals": [
+            "native/services/rules/flight_math.h:110 the shown state per pose",
+            "native/services/rules/flight_pose.cpp:80 StateFlag numbers"
+          ],
+          "at": "native/services/rules/flight_pose.cpp:115"
+        },
+        {
+          "what": "the locomotion state the locomotion-mode id input is made from (cl), the same record's shown state",
+          "via": [
+            "rules/FlightPoseMode"
+          ],
+          "constants": [
+            "rules/anim.dynloco"
+          ],
+          "at": "native/services/rules/flight_pose.cpp:128"
+        }
+      ],
+      "api": [
+        "PlayerRules.FlightPose",
+        "RulesStatus.FlightPose"
+      ],
+      "evidence": [
+        "native/services/rules/flight_pose.cpp:98-119",
+        "native/services/rules/flight_pose.cpp:122-130",
+        "native/services/rules/flight_pose.cpp:173-206"
+      ],
+      "note": "since 0.2.0-dev.32.37. locomotion_animation's switch has no case for BuildingFlying (11): its default (the ladder's) writes no animation state, so a character in Kiln's flight froze (docs/re/rules.md 10). Installed at the first world with character flight's hooks (rules.flight's ownership decides which characters are Kiln's); the pose bits ride in KilnRulesPlayer.flags (KILN_RULES_FLIGHT_POSE_*). Also on the path, captured inside sigdb patterns: rules/ActorStateTest, rules/CurrentEntityId."
+    },
+    "rules.flight_ranged": {
+      "kind": "sigdb-feature",
+      "sides": [
+        "server",
+        "client"
+      ],
+      "producer": "kiln.rules",
+      "class": 4,
+      "confidence": "checked",
+      "inputs": {
+        "capabilities": [
+          "kiln.rules"
+        ],
+        "features": [
+          "rules.flight"
+        ]
+      },
+      "hooks": [
+        {
+          "symbol": "rules/FlightRangedGate",
+          "mode": "steer",
+          "at": "native/services/rules/flight_pose.cpp:210"
+        }
+      ],
+      "writes": [
+        {
+          "what": "the ranged weapon readiness test's Grounded answer (al) set for a character in Kiln's flight",
+          "via": [
+            "rules/FlightRangedGate"
+          ],
+          "constants": [
+            "rules/ranged.dynloco"
+          ],
+          "at": "native/services/rules/flight_pose.cpp:142"
+        }
+      ],
+      "api": [
+        "RulesStatus.FlightRangedWeapons"
+      ],
+      "evidence": [
+        "native/services/rules/flight_pose.cpp:133-144",
+        "native/services/rules/flight_pose.cpp:207-220"
+      ],
+      "note": "since 0.2.0-dev.32.37. server_player_ranged_weapon blocks a staff, bow or wand for an actor neither Grounded nor already InRangeCombat (docs/re/rules.md 10); dead, sky diving and sliding stay refused before the site. Installed with character flight's hooks. The iterator's first qword is the ProgramContext (the engine's IterBegin stores it)."
     },
     "rules.fly": {
       "kind": "sigdb-feature",
@@ -1149,11 +1265,11 @@
         "ProtectedTeleport (Kiln.Rules)"
       ],
       "evidence": [
-        "sigdb/symbols/server.d/rules.json:333-356",
-        "sigdb/symbols/server.d/rules.json:513-518",
+        "sigdb/symbols/server.d/rules.json:357-380",
+        "sigdb/symbols/server.d/rules.json:552-557",
         "native/services/rules/landing.cpp:103-145",
         "native/services/rules/landing.cpp:148-194",
-        "native/services/rules/rules_sigdb_test.py:675-741"
+        "native/services/rules/rules_sigdb_test.py:744-810"
       ],
       "note": "since 0.2.0-dev.32.17. A read only: MovementCollider.isWorldColliderReady (the byte the collision step tests before its sweep; kiln.types' field offset checked equal to sigdb's rules/collider.ready) and TeleportCount.counter of a player in the server world; in a game the local player's readiness in its prediction world and its TeleportCount in its client world (the server's, replicated: the game's usage rule, pinned by rules/ComponentUsage and its probes, gives the replication bit to a type a server program writes and a client program reads; rules_sigdb_test reads both from each build's program record), through GetComponent under SEH. The table member refuses (KILN_UNAVAILABLE) while this row is off, so it carries this row's class; rules.protected_teleport (class 3) lists it as an input for the protection it lifts."
     },

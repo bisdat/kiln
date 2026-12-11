@@ -500,6 +500,9 @@ KilnResult KILN_CALL creative_status(KilnRulesCreative* out) {
     uint64_t flight_faults = 0;
     kiln_rules_flight::counters(&v.flight_takeoffs, &v.flight_landings, &v.flight_ends, &flight_faults);
     v.faults += flight_faults;
+    uint64_t pose_modes = 0, pose_faults = 0;
+    kiln_rules_flight_pose::counters(&v.flight_poses, &pose_modes, &v.flight_ranged, &pose_faults);
+    v.faults += pose_faults;
     const uint32_t n = std::min<uint32_t>(out->size, sizeof v);
     v.size = n;
     std::memcpy(out, &v, n);

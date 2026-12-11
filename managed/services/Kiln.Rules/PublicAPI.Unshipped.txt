@@ -4,5 +4,17 @@ Kiln.CharacterFlightTakeoff.FlightKey = 1 -> Kiln.CharacterFlightTakeoff
 Kiln.CharacterFlightTakeoff.Jump = 0 -> Kiln.CharacterFlightTakeoff
 Kiln.EffectiveRules.CharacterFlightTakeoff.get -> Kiln.CharacterFlightTakeoff
 Kiln.EffectiveRules.CharacterFlightTakeoff.init -> void
+Kiln.EffectiveRules.FlightPose.get -> Kiln.FlightPose
+Kiln.EffectiveRules.FlightPose.init -> void
+Kiln.FlightPose
+Kiln.FlightPose.Hover = 1 -> Kiln.FlightPose
+Kiln.FlightPose.None = 2 -> Kiln.FlightPose
+Kiln.FlightPose.Superman = 0 -> Kiln.FlightPose
 Kiln.PlayerRules.CharacterFlightTakeoff.get -> Kiln.CharacterFlightTakeoff?
 Kiln.PlayerRules.CharacterFlightTakeoff.init -> void
+Kiln.PlayerRules.FlightPose.get -> Kiln.FlightPose?
+Kiln.PlayerRules.FlightPose.init -> void
+Kiln.RulesStatus.FlightPose.get -> bool
+Kiln.RulesStatus.FlightPose.init -> void
+Kiln.RulesStatus.FlightRangedWeapons.get -> bool
+Kiln.RulesStatus.FlightRangedWeapons.init -> void
