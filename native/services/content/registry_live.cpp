@@ -6630,7 +6630,7 @@ void registry_live_world_begin(uint32_t kind) {
     // never call out under the store's lock (it is recursive: a caller holding it keeps the last world's suspects)
     const bool ask = suspects && !store_locked_here();
     std::vector<std::string> named = ask ? suspects() : std::vector<std::string>{};
-    std::lock_guard lock(store_mutex()); g.world = ++g_next_world; g.world_kind = kind; ++g.epoch, ++g.bind_epoch;
+    std::unique_lock lock(store_mutex()); g.world = ++g_next_world; g.world_kind = kind; ++g.epoch, ++g.bind_epoch;
     if (ask) g.suspects = std::move(named);
     // G6: the older front-ends' definitions as registry entries, before this world binds anything: those of the boot and of
     // the mods' OnLoad (on a dedicated server it runs after the stage's hand-over), registered by the world's ready just now.
@@ -6646,9 +6646,16 @@ void registry_live_world_begin(uint32_t kind) {
         // in a start whose packs edit no items) is no "no entry on this build": the whole base is prepared (which adopts again),
         // so a mod's later alter of its own block or pack items finds them (More Spells' 50 refusals)
         if (g.in->partial_base && g.in->adopt_unresolved > 0) {
-            LOGI("registry (live): %zu front-end definition(s) name a base outside this start's partial base: the whole base is read",
-                 g.in->adopt_unresolved);
-            prepare_live_base();
+            const size_t unresolved = g.in->adopt_unresolved;
+            // the decode reads the archive (seconds on a cold cache): outside the store's lock, as every first use's (review4 NS1;
+            // a caller that holds the recursive lock keeps it); install_live_base adopts again over the whole base
+            const auto t0 = std::chrono::steady_clock::now();
+            lock.unlock();
+            const bool whole = ensure_live_base();
+            lock.lock();
+            LOGI("registry (live): %zu front-end definition(s) name a base outside this start's partial base: the whole base %s (%lld ms)",
+                 unresolved, whole ? "was read and they were adopted again" : "could not be read",
+                 static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()));
         }
     }
     put_stand_ins();  // J3c: a replayed package's values below every pack, before this world's packs apply
