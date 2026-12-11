@@ -2,14 +2,6 @@
 
 One line per row: header, `Table.row`, @offset, mod API, comment (native.md says more).
 
-## services/kiln_pacing.h — service `kiln.pacing`
-### KilnPacingApi — 48 bytes
-- kiln_pacing.h `KilnPacingApi.sites` @8 `0.2.0` — The places this build has (KILN_PACING_*).
-- kiln_pacing.h `KilnPacingApi.set_receiver` @16 `0.2.0` — The one receiver of loop and server waits (the managed half; either may be NULL).
-- kiln_pacing.h `KilnPacingApi.arm` @24 `0.2.0` — Which places deliver now (KILN_PACING_LOOP_WAIT | MESSAGE_WAIT | SERVER_WAIT).
-- kiln_pacing.h `KilnPacingApi.cap_task_workers` @32 `0.2.0` — Caps the worker threads each task group starts with (0: leave a group).
-- kiln_pacing.h `KilnPacingApi.status` @40 `0.2.0`
-
 ## services/kiln_pets.h — service `kiln.pets`
 ### KilnPetsApi — 112 bytes
 - kiln_pets.h `KilnPetsApi.bind` @8 `0.2.33` — A guard row for a body the owner bound in kiln.creature_control.
@@ -379,6 +371,12 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_spawn.h `KilnSpawnApi.owner_info` @184 `0.2.51`
 - kiln_spawn.h `KilnSpawnApi.set_owner_listener` @192 `0.2.51`
 - kiln_spawn.h `KilnSpawnApi.owner_items` @200 `upcoming` — Appended since 0.2.0-dev.32.37 (check header.size): the items a game-spawned entity was made with, from...
+
+## services/kiln_special_ability.h — service `kiln.special_ability`
+### KilnSpecialAbilityApi — 32 bytes
+- kiln_special_ability.h `KilnSpecialAbilityApi.status` @8 `upcoming`
+- kiln_special_ability.h `KilnSpecialAbilityApi.copy_recent` @16 `upcoming` — Records with seq > after_seq, oldest first (capacity at most); *out_last_seq = the newest seq so far.
+- kiln_special_ability.h `KilnSpecialAbilityApi.fire` @24 `upcoming` — entity 0 = the first entity the world's test runs for (the prediction storage predicts one character: the...
 
 ## services/kiln_station_menus.h — service `kiln.stationmenus`
 ### KilnStationMenusApi — 72 bytes
