@@ -6347,6 +6347,12 @@
           "kind": "improved"
         },
         {
+          "title": "Open folder opens where a mod is installed",
+          "text": "A mod's Open folder opens its own folder in the game, where its settings and ini files are; Open library copy stays, and Open game folder opens the game folder for mods that write next to enshrouded.exe. Requested by HadToRegister.",
+          "area": "launcher",
+          "kind": "improved"
+        },
+        {
           "title": "Less disk work while a world loads and plays",
           "text": "Settings files are read in the background, never on the server step; the first save clean-up waits until after load-in and runs at the lowest disk priority; registry.json is written once a minute and the console folder checked once a second. Reported by HadToRegister.",
           "area": "core",
