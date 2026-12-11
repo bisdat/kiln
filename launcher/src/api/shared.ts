@@ -52,6 +52,9 @@ export interface SnapshotEntry {
   /** [Range(..., SoftMax = true)]: max is where the slider ends, not a limit; higher values are kept (kiln#155). */
   softMax?: boolean;
   options?: string[];
+  /** `[Personal("why")]` (server-locked settings): the mod author's hint that this is the player's own choice. Absent or
+   *  null: no hint; "" : marked without a reason; else the reason. Only a hint: it never stops a server lock. */
+  personal?: string | null;
 }
 export interface SchemaSnapshot {
   format: number;
@@ -64,7 +67,7 @@ export interface SchemaSnapshot {
   kind: string | null;
   written: string | null;
   kiln: string | null;
-  sections: { path: string; comment: string | null; synced: boolean }[];
+  sections: { path: string; comment: string | null; synced: boolean; personal?: string | null }[];
   entries: SnapshotEntry[];
 }
 export interface ValidationError {

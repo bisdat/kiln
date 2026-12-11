@@ -2,13 +2,16 @@
 
 Forge's login sync for Enshrouded. A Kiln server sends Kiln clients what they need to show its game correctly:
 - its **content changes** (registries: items and recipes, from data packs and from mods' code);
-- the **`[Synced]` entries** of its server and common configs.
+- the **`[Synced]` entries** of its server and common configs;
+- its **locked settings**: any entry of any mod config, client configs too, that the server owner locked in
+  `kiln/config/locked-settings.json` ([server-locked-settings.md](server-locked-settings.md)).
 
 The client applies both while connected and takes them off on leave. The Kiln menu also gets a **config screen**
 for every mod config (Forge's config GUI). Code:
 - `managed/services/Kiln.Content/ContentSync.cs`: content;
 - `managed/services/Kiln.Network/ConfigSync.cs`: configs and `SyncSettings`;
 - `managed/Kiln.Api/Config.cs`: server values in `ConfigFile`;
+- `managed/Kiln.Api/ConfigLocks.cs`: the locked-settings rules, what a server sends for them, the admin's view;
 - `managed/services/Kiln.Ui/ConfigScreens.cs`: the screens;
 - native: kiln.content v2 (`export_changes`, client world).
 
@@ -45,7 +48,17 @@ Events (event bus, tick thread; on a joined client that is the main thread):
 | `ConfigChangedEvent` | as always; `Source = Server` for both of the above on configs | |
 
 Status for displays: `ContentSync.Status` (client: state, fields, bytes), `ContentSync.Serving` (server),
-`ConfigSync.LastReceived`, `ConfigSync.ServerConfigs`, `ConfigSync.Serving`. The Kiln menu's Network tab shows them.
+`ConfigSync.LastReceived`, `ConfigSync.ServerConfigs` (configs holding server values, locked ones included),
+`ConfigSync.Serving`, `ConfigSync.LockedReceived` (client: the locked settings in use, or null). The Kiln menu's Network
+tab shows them.
+
+A server owner can lock more than the author marked, or unlock a `[Synced]` entry
+([server-locked-settings.md](server-locked-settings.md)). Locked entries look and behave like synced ones on the client
+(`IsFromServer`, `ServerValues`, `ConfigSyncedEvent`, read-only, the player's own values back on leave), in client
+configs too. A mod with its own settings window should check `IsFromServer(path)` and show the entry as set by the server
+instead of offering a switch that `TrySet` refuses. A mod can mark entries that are the player's own choice with
+`[Personal("why")]` ([config.md](config.md#hints-for-server-admins-personal)): the server's admin sees the hint, and it
+does not stop a lock.
 
 ## Content sync
 - **Server**: every second the server checks whether any Ready Kiln client has the `kiln:content` channel. If one
@@ -193,11 +206,23 @@ Now:
   In the lab: `ok: 2255 change(s) exported, 2255 re-applied unchanged, 2255 put back for a vanilla server, 92 ms`.
 
 ## Config sync
-- **Server**: the state lists every registered config of kind Server or Common that has `[Synced]` entries, with
-  their running values as `SyncedValuesJson()`. Client configs and Kiln's own `sync` config are never sent. It is
-  rebuilt after any config change (`Config.AnyChanged`), registration or unregistration, and every 250 steps (to
-  catch values changed in code without `Save()`). It is sent to clients that lack its id.
-- **Client**: each received config is applied to the local config with the same id (`ConfigFile.ApplyServerValues`):
+- **Server**: the state (STATE) lists every registered config of kind Server or Common that has `[Synced]` entries, with
+  their running values as `SyncedValuesJson()`, minus entries the locked-settings rules unlock. Client configs and Kiln's
+  own `sync` and `locked-settings` configs are never in it. It is rebuilt after any config change (`Config.AnyChanged`),
+  registration or unregistration, and every 250 steps (to catch values changed in code without `Save()`). It is sent to
+  clients that lack its id.
+- **Locked settings** (LOCKS, 0.2.0-dev.32.37): with rules in `locked-settings.json`, a second state holds the values of
+  every locked entry ([Synced] ones included) of every config the server can send: registered configs with their running
+  values, and configs only clients register (a client config on a dedicated server) from their schema snapshot in
+  `kiln/config/.schema/` with the server's `<id>.json` (or the snapshot's defaults). It goes out before STATE, in parts:
+  each under the channel's message limit (`maxMessageBytes` in `kiln/config/network.json`, default 256 KiB) minus 1 KiB
+  and at most 512 configs. A config that alone is over the limit is not sent; the server log names it (`not sent, over
+  kiln:config's message limit`) and so does the admin view (`serving.skipped`). Without rules no LOCKS is sent; rules
+  that go away send one empty state (`parts` 0) to clients that had one.
+- **Client**: once a LOCKS state arrived (all its parts), it replaces STATE: each of its configs takes the server's value
+  for every entry it holds, in configs of every kind; STATE is used again after an empty LOCKS state. An older Kiln
+  client ignores LOCKS (an unknown message id) and keeps using STATE. Each received config is applied to the local
+  config with the same id (`ConfigFile.ApplyServerValues`):
   - Values are validated by the local schema. Out of range or of another type: refused, the local value stays, and
     the refusal is listed in `ConfigSyncedEvent.Errors` and in the ack.
   - `[RequiresRestart]` entries do not change a running mod: they are reported as pending. They apply at the mod's
@@ -205,7 +230,11 @@ Now:
   - A config the server no longer sends gets its local values back.
   - Editing the file while connected changes only the local value. The server's stays in force.
   - `Save()` writes the local value of server-held entries, never the server's.
-  - Leaving calls `ClearServerValues` on every config.
+  - Leaving calls `ClearServerValues` on every config. The file never holds a server's value, so after a crash or a
+    lost connection the next start reads the player's own values.
+  - A config the client does not have is kept and applied if its mod loads while connected. A config the server does
+    not send (its mod is not on the server, or nothing in it is locked) keeps the player's values. An entry the client's
+    copy of the mod does not have is ignored.
 
 ## `kiln/config/sync.json` (Kiln's own config "sync", both sides)
 | Key | Default | |
@@ -213,7 +242,7 @@ Now:
 | `sendContent` | true | server: send content states |
 | `sendConfigs` | true | server: send config states |
 | `acceptContent` | true | client: apply a server's content |
-| `acceptConfigs` | true | client: use a server's `[Synced]` values |
+| `acceptConfigs` | true | client: use a server's `[Synced]` values and its locked settings |
 | `matchServer` | true | client: also put back local-only changes while connected |
 | `maxContentKiB` | 8192 | largest content document either side handles (16..65536) |
 
@@ -233,8 +262,9 @@ The tooltip shows the comment, type, default, range, "synced" and "requires a re
 marks them) and saved with **Apply**: `ConfigFile.TrySet` validates and writes the file on the tick thread, and a
 refused value stays on the page with the reason. **Undo** drops the staged edits. **default** stages one entry's
 default and **All to defaults** stages every one.
-- Client and common configs are editable. Entries that hold the server's value are read-only and marked
-  `[server]`; the tooltip shows the player's own value.
+- Client and common configs are editable. Entries that hold the server's value ([Synced] or locked by the server) are
+  read-only and marked `[server]`; the tooltip shows the player's own value. Kiln's Settings form shows them disabled
+  with "Set by the server".
 - A **server config** is read-only while connected to a server (remote). It is editable when hosting or in the menu:
   it applies when you host.
 - Saving needs a running world (the tick thread). In the main menu, Apply waits, shown as "(saved when a world
@@ -253,7 +283,8 @@ ids are explicit.
 | content 0 PART | server → client | u16 format (1), u32 state id, u64 generation, u32 raw length, u32 fields, u16 part, u16 parts (0 = not synced: data is the reason), u8 codec (1 = raw deflate), bytes data |
 | content 1 ACK | client → server | u32 state id, u8 result (0 applied, 1 failed, 2 hosting, 3 refused), varint applied, reset, errors, ms, str detail |
 | config 0 STATE | server → client | u16 format (1), u32 state id, configs `[str id, str mod, u8 kind, str values JSON]` (at most 512) |
-| config 1 ACK | client → server | u32 state id, varint applied, varint refused, str detail |
+| config 1 ACK | client → server | u32 state id (the LOCKS state's when one is in use), varint applied, varint refused, str detail |
+| config 2 LOCKS | server → client | u16 format (1), u32 lock state id, u16 part (from 0), u16 parts (0 = nothing locked: use STATE), configs `[str id, str mod, u8 kind, str values JSON]` (at most 512 per part; each part under the channel's message limit) |
 | station-menu 0 PART | server → client | u16 format (1), str state id (64 hex), str session (36), u64 generation, u32 raw length, u16 part (from 0), u16 parts (1..4096), u8 codec (1 = raw deflate), bytes data (at most 96 KiB) |
 | station-menu 1 ACK | client → server | str state id, str session, u64 generation, u8 stage (0 stored, 1 applied, 2 refused), str reason (at most 4096 bytes) |
 

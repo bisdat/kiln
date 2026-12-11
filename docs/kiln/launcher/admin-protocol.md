@@ -242,8 +242,9 @@ and `content_entry`.
 | | `content_reload` | - |
 | | `sync_status` | - |
 | config, permissions, commands (Ops.Config.cs) | `config_list` | - |
-| | `config_get` | id |
+| | `config_get` | id (0.2.0-dev.32.37: an entry and a section carry `personal` when the mod author marked it `[Personal("why")]`: `""` or the reason; absent: no mark; a hint for the Locked for players page only) |
 | | `config_set` | id, path, value |
+| | `config_locks` | - -> `{config: "locked-settings", file, error, lockAll, lock: string[], unlock: string[], configs: [{id, mod, modName, kind: "common" \| "server" \| "client", source: "running" \| "file" \| "defaults", perWorld?, error?, sections: [{path, comment, synced, personal}], entries: [{path, type, comment, synced, personal, locked, by: "entry" \| "config" \| "mod" \| "lockAll" \| "synced" \| "none" \| "never"}]}], serving: {stateId, configs, skipped: string[]} \| null}` (0.2.0-dev.32.37, [server-locked-settings.md](../server-locked-settings.md): the server's rules and every config it can lock with each setting's decision; `source` "file" or "defaults" is a config only a schema snapshot knows (a client config on a dedicated server); `skipped` the configs left out of the message for its size. Kiln's own `sync` and `locked-settings` configs are not listed. Rules are changed with `config_set` on the config `locked-settings`: `lockAll` (bool), `lock` and `unlock` (the whole list), one call per changed list) |
 | | `config_reload` | id |
 | | `permissions_get` | - |
 | | `permissions_check` | node, steamId \| entity |

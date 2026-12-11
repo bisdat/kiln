@@ -1,1 +1,6 @@
 #nullable enable
+Kiln.ConfigEntry.Personal.get -> string?
+Kiln.ConfigEntry.Personal.init -> void
+Kiln.PersonalAttribute
+Kiln.PersonalAttribute.PersonalAttribute(string? why = null) -> void
+Kiln.PersonalAttribute.Why.get -> string!

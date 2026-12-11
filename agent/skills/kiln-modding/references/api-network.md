@@ -12,7 +12,8 @@ var ch = Network.Channel("mymod:main", version: "1")
 ch.SendToServer(new Ping(...)); ch.SendTo(player, msg); ch.SendToAll(msg);
 ```
 Register messages in the same order on both sides. Server handlers on the tick thread, client handlers on the main
-thread. Content changes reach Kiln clients without any code (content sync); configs need `[Synced]`.
+thread. Content changes reach Kiln clients without any code (content sync); configs need `[Synced]`, or the server owner's
+locked settings (dev.32.37+, any entry of any config: docs/kiln/server-locked-settings.md).
 dev.28+: `NetPeer.FramesIn` / `FramesOut` count Kiln-channel frames per player. A refused player whose refusal fails is
 kicked (`net.disconnect`). dev.29+: the join compares each `side: both` boot mod's committed content
 (`docs/kiln/network.md`).

@@ -47,6 +47,9 @@ internal sealed class ConfigNode
     public double? HardMax => SoftMax ? null : Max;
     public bool RequiresRestart { get; init; }
     public bool Synced { get; init; }
+    /// <summary>The author's [Personal] hint on the entry, a section around it or the config class: null when none, "" when
+    /// marked without a reason, else the reason. A hint for a server's admin only (locked settings).</summary>
+    public string? Personal { get; init; }
     public string[] Options { get; init; } = [];
     /// <summary>[Range(..., Unit = "m")] of an int or float entry, when valid (<see cref="ConfigSchema.UnitOf"/>); else null.</summary>
     public string? Unit { get; init; }
@@ -104,9 +107,11 @@ internal static class ConfigSchema
 
     /// <summary><see cref="Build(Type, object, string, bool, int)"/>, with what is wrong with the entries' display tags
     /// ([Swatch], [ItemIcon], a [Range] unit) added to <paramref name="tagWarnings"/> (the tags are dropped, never thrown).</summary>
-    public static List<ConfigNode> Build(Type type, object defaults, List<string>? tagWarnings, string prefix = "", bool synced = false, int depth = 0)
+    public static List<ConfigNode> Build(Type type, object defaults, List<string>? tagWarnings, string prefix = "", bool synced = false, int depth = 0,
+        string? personal = null)
     {
         if (depth > 8) throw new ArgumentException($"config sections nested deeper than 8 levels at '{prefix}'");
+        if (depth == 0) personal ??= type.GetCustomAttribute<PersonalAttribute>()?.Why;
         var nodes = new List<ConfigNode>();
         var members = type.GetProperties(BindingFlags.Instance | BindingFlags.Public)
             .Where(p => p.CanRead && p.GetSetMethod() is not null && p.GetIndexParameters().Length == 0)
@@ -127,10 +132,12 @@ internal static class ConfigSchema
             var kind = KindOf(memberType, out var elementType, out var elementKind);
             var comment = m.GetCustomAttribute<CommentAttribute>()?.Text;
             var isSynced = synced || m.GetCustomAttribute<SyncedAttribute>() is not null;
+            var isPersonal = m.GetCustomAttribute<PersonalAttribute>()?.Why ?? personal;
             if (kind == ConfigValueKind.Section)
             {
                 comment ??= memberType.GetCustomAttribute<CommentAttribute>()?.Text;
                 isSynced |= memberType.GetCustomAttribute<SyncedAttribute>() is not null;
+                isPersonal = m.GetCustomAttribute<PersonalAttribute>()?.Why ?? memberType.GetCustomAttribute<PersonalAttribute>()?.Why ?? personal;
                 var section = get(defaults);
                 if (section is null)
                 {
@@ -140,9 +147,9 @@ internal static class ConfigSchema
                 var node = new ConfigNode
                 {
                     Key = key, Path = path, ClrType = memberType, Kind = kind, Comment = comment, Synced = isSynced,
-                    Get = get, Set = set,
+                    Personal = isPersonal, Get = get, Set = set,
                 };
-                node.Children.AddRange(Build(memberType, section, tagWarnings, path, isSynced, depth + 1));
+                node.Children.AddRange(Build(memberType, section, tagWarnings, path, isSynced, depth + 1, isPersonal));
                 nodes.Add(node);
                 continue;
             }
@@ -158,7 +165,7 @@ internal static class ConfigSchema
             var value = new ConfigNode
             {
                 Key = key, Path = path, ClrType = memberType, Kind = kind, ElementKind = elementKind, ElementType = elementType,
-                Comment = comment, Min = min, Max = max, Options = options, Synced = isSynced,
+                Comment = comment, Min = min, Max = max, Options = options, Synced = isSynced, Personal = isPersonal,
                 OptionColors = colors, OptionItems = items,
                 Unit = kind is ConfigValueKind.Int or ConfigValueKind.Float ? UnitOf(m.GetCustomAttributes(), path, tagWarnings) : null,
                 Step = SliderStep(KindName(kind), min, max, StepOf(m.GetCustomAttributes())),

@@ -1,9 +1,5 @@
 # Api (Kiln.Api): part 2 of 2
 
-## IKilnResult — The shape of a result by Kiln's error rule: `IKilnResult.Ok` false with a `IKilnResult.Reason` when the game refused.
-- `Ok { get; } -> bool` — True when the action happened.
-- `Reason { get; } -> string?` — Why it did not happen; null when `IKilnResult.Ok`.
-
 ## ImcMessage — One inter-mod message.
 - `Method { get; } -> string` — What the sender asks for; the receiver decides what the names mean.
 - `Payload { get; } -> object?` — The data that goes with it; null when there is none.
@@ -368,6 +364,10 @@ enum: Applied, Conflict, NotFound, Unavailable
 
 ## PacingSites — Which of the game's waits this build lets mods pace.
 enum: None, LoopWait, MessageWait, ServerWait, TaskWorkers
+
+## PersonalAttribute `upcoming` — The author's hint that an entry (or a whole section or config class) is the player's own choice, such as something that only changes what that player sees.
+- `PersonalAttribute(string? why = null)`
+- `Why { get; } -> string` — The reason as given, trimmed; "" when there is none.
 
 ## PickupReevaluationResult `0.2.4` — What `Decisions.ReevaluatePickup` did.
 - `PickupReevaluationResult(bool Ok, string? Reason, int ExposuresReset)`

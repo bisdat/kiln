@@ -28,7 +28,7 @@ default export also works on its own route (`withAdmin` adds a provider from `us
 | `gamedata` | kiln.gamedata: the entry picker over every section (templates, arsenals, sequences, buffs, perks, skills, items) or one section's list, an entry's values as typed rows (the game's value, reset per field, reset the entry); advanced: set a path to a pack value by hand, the raw JSON; changes are Kiln.Admin's layers  | gamedata_status, gamedata_search, gamedata_get, gamedata_set, gamedata_reset, template_fields |
 | `permissions` | groups (admin, inherits, rules from the node picker), server user groups → Kiln groups, players' groups and rules (the player picker; a SteamID64 as the raw id), check (explained), nodes | permissions_* |
 | `content` | status, look up (the entry picker over items, recipes, loot and drop tables; fields edited in place with typed controls, the game's value and a reset per field; a recipe's ingredients as rows), single-field fallback, data packs + conflicts + re-apply, mods' new definitions (the raw JSON as an advanced view), sync status | content_* , sync_status |
-| `configs` (merged: `/servers/:id/configs`) | config list, SchemaForm on the live schema (Kiln validates every change), pending-restart values, re-read | config_list, config_get, config_set, config_reload |
+| `configs` (merged: `/servers/:id/configs`) | config list, SchemaForm on the live schema (Kiln validates every change), pending-restart values, re-read; where the server has `config_locks` (0.2.0-dev.32.37) a second view, "Locked for players": Lock all, a switch per mod, config and setting (`ConfigLocksLive` over `ConfigLocksPanel`, `configLocks.ts`), `view="locks"` opens it first | config_list, config_get, config_set, config_reload, config_locks |
 | `mods` (merged: `/servers/:id/mods`) | one table with the files: state, tick cost, faults, errors, deps; run tests, reload, unload (confirm), load; on/off for the next start (`server_mods` / `server_mod_enable`) | mods, mod_test, mod_reload, mod_unload, mod_load |
 | `console` (merged: the server's Overview) | command line with completion (Tab), history (Up, Down), run as a player, the command list with usage | command_run, command_complete, commands_describe |
 | `saves` | save status, save now, Kiln backups (name rules), restore staged for the next start (typed `restore`), cancel, restart | save_status, save_now, backup_list, backup_create, backup_restore, backup_cancel_restore |
@@ -521,6 +521,13 @@ What the first part of the deck-out adds (lane B6):
 | Map, Live tab and altars (`map/altars.ts` `baseOverlay`, `MapView.tsx`) | a team's colour on its players' dots (and the Live tab's rows), each altar's base with its owner team and protection (box in the team's colour, heavier when protected), named places listed in the Live tab and saved from a spot's menu | `teams_list`, `bases_list`, `places_list`, `places_set`; `players[].team` |
 | Spawners, Raids, Teams & PvP, Bases pages (lanes B3 and B4) | routed only where the host lists them (`KILNWARDEN_ONLY_PAGES`) | their own ops |
 | (Kilnwarden's overview, not this package) | the "Server stats" card: uptime, Kiln and mod API, game build, players and slots, frame and tick time (p50, p95, max), CPU, memory, GC, entities, the world save and its last save | `server_stats`, topic `metrics` |
+
+`AdminHost.useOwnSettings(serverId)` (a hook, 0.2.0-dev.32.37; the launcher only) answers `AdminOwnSettings | undefined`: `configs`
+(the player's own client configs as `OwnConfig`: `{file, id, mod, modName?, entries}`) and `copy(config)` (a promise; the
+launcher's `config_copy` from the active profile to the server). The Configs page's "Locked for players" view shows, for a
+mod the server has, the configs the server lacks or has only as defaults with a "Use my settings" button that calls `copy`;
+`undefined` (a remote server, no active profile) or no hook (Kilnwarden): no button. It is not an op, and the package
+(`@kiln/admin-ui`) never reaches the launcher's commands: the hook is the launcher's (`pages/servers/ownSettings.ts`).
 
 `AdminHost.usePlayerActivity()` (a hook; Kilnwarden only) answers `AdminPlayerActivity[]`: per player `steamId`, `name`,
 `online`, `joins`, `playedSeconds` and `playedDays` (the window they cover), `sessionSeconds` (while online),

@@ -1242,7 +1242,8 @@ function makeBackup(gameId: string, reason: SaveBackup["reason"], note: string |
 
 // ---------------------------------------------------------------- configs
 
-interface MockFile { text: string; values: Json; schema: SchemaSnapshot | null; mod: string | null; kind: ConfigFileInfo["kind"]; modified: string }
+/** `modified` null: a schema snapshot alone, no values file yet (a client config on a dedicated server): it reads as its defaults. */
+interface MockFile { text: string; values: Json; schema: SchemaSnapshot | null; mod: string | null; kind: ConfigFileInfo["kind"]; modified: string | null }
 const newItemsSchema: SchemaSnapshot = {
   format: 1, source: "kiln", file: "new-items.json", valueFormat: "jsonc", id: "new-items", mod: "new-items", modVersion: "1.0.0", kind: "common",
   written: "2026-11-04T09:00:00Z", kiln: "0.2.0-dev",
@@ -2276,12 +2277,26 @@ const handlers: Record<string, Handler> = {
   },
   config_read: (a) => { const f = configFolder(a.target as ConfigTarget).get(S(a.file)) ?? reject("not_found", `No config ${S(a.file)}.`); return doc(S(a.file), f); },
   config_set: (a) => {
-    const f = configFolder(a.target as ConfigTarget).get(S(a.file)) ?? reject("not_found", `No config ${S(a.file)}.`);
+    const folder = configFolder(a.target as ConfigTarget);
+    // kiln_manage::config::set makes a values file that is not there yet (the lock file of "Locked for players")
+    if (!folder.has(S(a.file)) && /^[A-Za-z0-9_.-]+\.json$/.test(S(a.file)))
+      folder.set(S(a.file), { text: "{\n}\n", values: {}, schema: null, mod: null, kind: "kiln", modified: null });
+    const f = folder.get(S(a.file)) ?? reject("not_found", `No config ${S(a.file)}.`);
     const values = setPath(f.values, S(a.path), a.value as Json);
     const errs = validate(f.schema, values).filter((e) => e.path === a.path);
     if (errs.length) reject("schema", `${S(a.path)}: ${errs[0].message}.`, errs);
     Object.assign(f, { values, text: JSON.stringify(values, null, 2), modified: now() });
     return doc(S(a.file), f);
+  },
+  // kiln_manage::config::copy: the values file and its schema snapshot into another target's folder ("Use my settings")
+  config_copy: (a) => {
+    const from = a.from as ConfigTarget, to = a.to as ConfigTarget, file = S(a.file);
+    if (targetKey(from) === targetKey(to)) reject("invalid_argument", "A config is copied to another place, not onto itself.");
+    const src = configFolder(from).get(file) ?? reject("not_found", `No config ${file}.`);
+    const dest = configFolder(to);
+    if (dest.get(file)?.modified && !a.overwrite) reject("conflict", `${file} is already there: it stays as it is.`);
+    dest.set(file, { ...clone(src), modified: src.modified === null ? null : now() });
+    return doc(file, dest.get(file)!);
   },
   config_write: (a) => {
     const f = configFolder(a.target as ConfigTarget).get(S(a.file)) ?? reject("not_found", `No config ${S(a.file)}.`);
@@ -3661,6 +3676,16 @@ if (typeof window !== "undefined") (window as unknown as { __kilnMock?: unknown 
   addConfig: (target: ConfigTarget, file: string, mod: string | null) => {
     configFolder(target).set(file, { text: "{}", values: {}, schema: null, mod, kind: file.startsWith("emf/") ? "emf" : "kiln", modified: "2026-11-04T09:00:00Z" });
   },
+  /** One Kiln config's schema snapshot in a target's folder (tests: "Locked for players", "Use my settings"); `values` null:
+   *  the snapshot alone, as a client config sits on a dedicated server (it reads as its defaults). */
+  addSnapshot: (target: ConfigTarget, schema: SchemaSnapshot, values: Json | null) => {
+    configFolder(target).set(schema.file, {
+      text: values === null ? "" : JSON.stringify(values, null, 2), values: values ?? {}, schema, mod: schema.mod, kind: "kiln",
+      modified: values === null ? null : "2026-11-04T09:00:00Z",
+    });
+  },
+  /** A config file's current values, as the target's folder holds them (null: no such file). */
+  configValues: (target: ConfigTarget, file: string) => { const f = configFolder(target).get(file); return f ? clone(f.values) : null; },
   planCommand: (cmd: string, plan: CommandPlan) => { (commandPlans[cmd] ??= []).push(plan); },
   openGate: (name: string) => { const g = gateOf(name); g.open = true; g.waiters.splice(0).forEach((w) => w()); },
   planActivation: (report: Pick<Activation, "retained" | "keptFiles" | "warnings">) => { activationPlan = report; },

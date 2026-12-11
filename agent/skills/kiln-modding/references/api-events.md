@@ -52,6 +52,12 @@ dev.29.19+ `KilnLanguage` (Kiln.Api, any thread) for a mod whose pages should re
 `Current` (a lower-case tag, `"zh-cn"`), `Setting` (`ui.language`: `"auto"` or the tag), `OverlayInEnglish` (Kiln's overlay
 cannot draw that script yet: show English too), event `Changed` (on the thread that changed it; keep it short; dropped at
 unload). `Context.Locale.GetIn(KilnLanguage.OverlayInEnglish ? "en" : KilnLanguage.Current, key)`.
+**dev.32.37+ (API 0.2.56) server-locked settings:** a server owner can lock ANY entry of ANY config, client configs too
+(`kiln/config/locked-settings.json`: `lockAll`, `lock`, `unlock`; docs/kiln/server-locked-settings.md). On the client a
+locked entry is like a synced one: `IsFromServer(path)` true, `TrySet` refused, values in memory only (the file keeps the
+player's; back on leave or after a crash). A mod with its own settings UI must check `IsFromServer` and show "set by the
+server" instead of a switch. `[Personal("why")]` on an entry/section/class = a hint to the admin that it is the player's
+own choice (`ConfigEntry.Personal`); it never stops a lock. Do not build your own "push my settings to clients" channel.
 
 ## Commands and permissions
 ```csharp

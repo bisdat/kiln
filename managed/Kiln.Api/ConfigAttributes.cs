@@ -122,6 +122,20 @@ public sealed class RequiresRestartAttribute : Attribute;
 [AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Class)]
 public sealed class SyncedAttribute : Attribute;
 
+/// <summary>The author's hint that an entry (or a whole section or config class) is the player's own choice, such as
+/// something that only changes what that player sees. Kiln shows it to a server's admin beside the entry in the
+/// locked-settings pickers; it is a hint only: a server that locks settings (<c>kiln/config/locked-settings.json</c>,
+/// docs/kiln/server-locked-settings.md) can still send and lock the entry. <see cref="ConfigEntry.Personal"/> and the
+/// schemas' <c>personal</c> carry it. Mod API 0.2.56.</summary>
+/// <param name="why">Why the entry is the player's own, in a few plain words ("only changes what you see"); null or
+/// empty for none.</param>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Class)]
+public sealed class PersonalAttribute(string? why = null) : Attribute
+{
+    /// <summary>The reason as given, trimmed; "" when there is none.</summary>
+    public string Why { get; } = why?.Trim() ?? "";
+}
+
 /// <summary>Not part of the config file.</summary>
 [AttributeUsage(AttributeTargets.Property | AttributeTargets.Field)]
 public sealed class ConfigIgnoreAttribute : Attribute;

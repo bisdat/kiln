@@ -171,6 +171,7 @@ enum: File, Api, Server, World
 - `Options { get; init; } -> IReadOnlyList<string>` — The names an enum entry (or a list of enums) accepts; empty for any other entry.
 - `Path { get; init; } -> string` — The dotted key path ("pvp.enabled").
 - `PendingRestart { get; } -> bool` — True when the file's value differs from the running one, so the change waits for a reload or restart.
+- `Personal { get; init; } -> string?` `upcoming` — The author's `PersonalAttribute` hint on the entry, a section around it or the config class: null when there is...
 - `RequiresRestart { get; init; } -> bool` — The entry has `RequiresRestartAttribute`.
 - `SoftMax { get; init; } -> bool` `0.2.26` — The high end of the entry's `RangeAttribute` is soft (`RangeAttribute.SoftMax`): `ConfigEntry.Max` is where a slider...
 - `SoftMin { get; init; } -> bool` `0.2.26` — The low end of the entry's `RangeAttribute` is soft (`RangeAttribute.SoftMin`): `ConfigEntry.Min` is where a slider...
@@ -540,3 +541,7 @@ enum: None, Bool, U8, S8, U16, S16, U32, S32, U64, S64, F32, F64, Enum, Bitmask8
 - `Name { get; } -> string` — The game's short name (for an ECS component, the name kiln.world uses).
 - `QualifiedName { get; } -> string` — The game's qualified name, such as `keen::ecs::Health`.
 - `Size { get; } -> int` — The size in bytes, the engine's and the C# struct's.
+
+## IKilnResult — The shape of a result by Kiln's error rule: `IKilnResult.Ok` false with a `IKilnResult.Reason` when the game refused.
+- `Ok { get; } -> bool` — True when the action happened.
+- `Reason { get; } -> string?` — Why it did not happen; null when `IKilnResult.Ok`.

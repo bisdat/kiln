@@ -11,6 +11,7 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { pickGameNames } from "../admin/pick/names";
 import { useAssetsStatus } from "../components/GameArt";
+import { useOwnSettings } from "../pages/servers/ownSettings";
 import { configureAdmin, type AdminHost, type AdminTransport } from "./admin";
 import {
   adminCall, adminConnect, adminDisconnect, adminSubscribe, adminUnsubscribe, isTauri, logsCrashReports, onKilnEvent, serverRestart,
@@ -55,6 +56,9 @@ export const launcherAdminHost: AdminHost = {
   useMapNoArt: () => undefined,
   crashReportsFromDisk: (serverId) => logsCrashReports({ server: serverId }),
   restartManagedServer: (serverId) => serverRestart(serverId),
+  /** "Use my settings" on the Configs page's "Locked for players": the player's own client configs, copied to a server on
+   *  this PC (pages/servers/ownSettings.ts) */
+  useOwnSettings,
 };
 
 configureAdmin({ transport: tauriAdminTransport, host: launcherAdminHost });
