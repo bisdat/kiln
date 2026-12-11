@@ -114,7 +114,7 @@ int64_t f_parent = -1, f_root = -1, f_target = -1;
 bool f_looked = false;
 struct TrackCounts {
     uint64_t looked_over = 0;                  // new instances a Pre had no budget left for (the next walk finds them)
-    uint32_t seen = 0, by_rule = 0, by_call = 0, refused = 0, gone = 0;  // since the last line
+    uint32_t seen = 0, by_rule = 0, by_call = 0, refused = 0;  // since the last line
 };
 TrackCounts g_tc;
 
@@ -352,6 +352,14 @@ bool impact_of(uintptr_t world, uint32_t entity, uint32_t* impact_id) {
     return c && size >= static_cast<uint64_t>(c_comp_instance) + 4 && read_bytes(c + c_comp_instance, impact_id, 4);
 }
 
+// An instance's fate now: its impact entity's Impact read first, then compared (one place, since 0.2.0-dev.32.37: the lab
+// found `fate_of(flags, impact_of(w, e, &iid), iid, id)` comparing a stale iid, as clang-cl copies iid before the call).
+Fate fate_at(uintptr_t world, uint32_t entity, uint8_t flags, uint32_t id) {
+    uint32_t iid = 0;
+    const bool have = impact_of(world, entity, &iid);
+    return fate_of(flags, have, iid, id);
+}
+
 // ---- since 0.2.0-dev.32.37 (kiln#116): what Kiln knows of one instance, for mods ----
 bool entity_exists(uint32_t entity);
 bool schedule_end(uintptr_t system, uint32_t id, uint8_t* inst);
@@ -397,9 +405,19 @@ void look_entity(uintptr_t world, uint32_t entity, Look* l) {
     l->target = field_u32(world, kTargetEntity, entity, f_target);
 }
 
-// Records a new instance for the tracks: by_program (its program is tracked), else when its entity's template is.
-void watch_new(World& w, uint32_t id, uint32_t program, uint32_t entity, bool by_program) {
-    if (!instance(w.sys, id)) return;  // ended before Kiln looked
+// Records a new instance for the tracks: by_program (its program is tracked), else when its entity's template is. The
+// impact entity is the instance's own (+inst.entity, what the game's code and every impact_* member read); the creation
+// ring's is createImpactInstance's argument, which the lab of 0.2.0-dev.32.37 found differs from it (logged once).
+bool g_entity_arg_noted = false;
+void watch_new(World& w, uint32_t id, uint32_t program, uint32_t entity_arg, bool by_program) {
+    uint8_t* inst = instance(w.sys, id);
+    uint32_t entity = 0;
+    if (!inst || !rd(reinterpret_cast<uintptr_t>(inst) + E.inst_entity, &entity)) return;  // ended before Kiln looked
+    if (entity != entity_arg && !g_entity_arg_noted) {
+        g_entity_arg_noted = true;
+        logi("kiln.abilities: impact tracks: createImpactInstance's entity argument (%u) is not the instance's own impact "
+             "entity (%u, impact 0x%08x); Kiln uses the instance's", entity_arg, entity, id);
+    }
     Look l;
     look_entity(w.world, entity, &l);
     if (!by_program && !(l.has_template && g_tracks.any_covers(program, l.tmpl))) return;
@@ -620,13 +638,13 @@ void do_asks(World& w) {
     for (uint32_t i = 0; i < g_asks.n; ++i) {
         const ReleaseAsk a = g_asks.v[i];
         uint8_t* inst = instance(w.sys, a.id);
-        uint32_t entity = 0, program = 0, iid = 0;
+        uint32_t entity = 0, program = 0;
         uint8_t flags = 0;
         if (!inst || !rd(reinterpret_cast<uintptr_t>(inst) + E.inst_entity, &entity) ||
             !rd(reinterpret_cast<uintptr_t>(inst) + E.inst_program, &program) || !read_bytes(inst + E.inst_flags, &flags, 1) ||
             program != a.program || entity != a.entity)
             continue;  // it ended meanwhile (the id's generation has 128 values: the program and entity must match too)
-        const Fate f = fate_of(flags, impact_of(w.world, entity, &iid), iid, a.id);
+        const Fate f = fate_at(w.world, entity, flags, a.id);
         if (release_verdict(f, flags, f == Fate::Gone && entity_exists(entity)) != Verdict::Release) continue;
         if (schedule_end(w.sys, a.id, inst)) {
             ++g_tc.by_call;
@@ -661,8 +679,7 @@ void watch_check(World& w, uint32_t now) {
             g_watch.erase(&r);  // its track went
             continue;
         }
-        uint32_t iid = 0;
-        const Fate f = fate_of(flags, impact_of(w.world, r.self, &iid), iid, r.id);
+        const Fate f = fate_at(w.world, r.self, flags, r.id);
         if (!orphaned(f)) {
             if (f == Fate::Owned) r.orphan_ms = kNever, r.reason = 0;
             continue;
@@ -673,12 +690,14 @@ void watch_check(World& w, uint32_t now) {
             ++g_tc.seen;
             note(KILN_IMPACT_NOTE_ORPHANED, 0, 0, w, inst);
         }
-        if (r.released || r.reason != static_cast<uint8_t>(Orphan::EntityGone)) continue;
+        if (r.released) continue;
         const Track* rule = g_tracks.rule(program, tmpl, Orphan::EntityGone);
         if (!rule || now - r.orphan_ms < rule->after_ms) continue;
-        // the world may have given the id out since: asked again, right before the game's call
+        // first seen with an entity of its id alive (replaced, or that id given out), its entity may have gone since;
+        // and the world may have given the id out since: asked again, right before the game's call
+        if (r.reason != static_cast<uint8_t>(Orphan::EntityGone) && f != Fate::Gone) continue;
         const bool lives = entity_exists(r.self);
-        if (lives) r.reason = static_cast<uint8_t>(Orphan::ImpactGone);
+        r.reason = static_cast<uint8_t>(lives ? Orphan::ImpactGone : Orphan::EntityGone);
         if (release_verdict(f, flags, lives) != Verdict::Release) continue;
         if (schedule_end(w.sys, r.id, inst)) {
             r.released = 1;
@@ -1277,12 +1296,12 @@ KilnResult KILN_CALL t_impact_release(KilnOwner owner, uint32_t impact_id, uint3
     World* w = ready_world();
     if (!w || !g_has_schedule_end) return KILN_ERR_UNAVAILABLE;
     uint8_t* inst = instance(w->sys, impact_id);
-    uint32_t entity = 0, program = 0, iid = 0;
+    uint32_t entity = 0, program = 0;
     uint8_t flags = 0;
     if (!inst || !rd(reinterpret_cast<uintptr_t>(inst) + E.inst_entity, &entity) ||
         !rd(reinterpret_cast<uintptr_t>(inst) + E.inst_program, &program) || !read_bytes(inst + E.inst_flags, &flags, 1))
         return KILN_ERR_NOT_FOUND;
-    const Fate f = fate_of(flags, impact_of(w->world, entity, &iid), iid, impact_id);
+    const Fate f = fate_at(w->world, entity, flags, impact_id);
     const Verdict v = release_verdict(f, flags, f == Fate::Gone && entity_exists(entity));
     *out_result = static_cast<uint32_t>(v);
     if (v == Verdict::Release && !g_asks.push(impact_id, program, entity, owner)) return KILN_ERR_BUFFER_TOO_SMALL;

@@ -18,7 +18,7 @@
       "writes": [
         {
           "what": "buffs applied and removed through the game's natives (Abilities.ApplyBuff)",
-          "at": "managed/services/Kiln.Abilities/AbilitiesCapabilities.cs:19-22"
+          "at": "managed/services/Kiln.Abilities/AbilitiesCapabilities.cs:27-30"
         }
       ],
       "api": [
@@ -26,7 +26,7 @@
         "Abilities.RemoveBuff"
       ],
       "evidence": [
-        "managed/services/Kiln.Abilities/AbilitiesCapabilities.cs:19-22"
+        "managed/services/Kiln.Abilities/AbilitiesCapabilities.cs:27-30"
       ],
       "confidence": "checked"
     },
@@ -259,14 +259,14 @@
         {
           "site": "a vanilla native's call in one program (Before/After attachment)",
           "mode": "steer",
-          "at": "managed/services/Kiln.Abilities/AbilitiesCapabilities.cs:33-36"
+          "at": "managed/services/Kiln.Abilities/AbilitiesCapabilities.cs:41-44"
         }
       ],
       "api": [
         "Abilities.Natives.Attach"
       ],
       "evidence": [
-        "managed/services/Kiln.Abilities/AbilitiesCapabilities.cs:33-36"
+        "managed/services/Kiln.Abilities/AbilitiesCapabilities.cs:41-44"
       ],
       "confidence": "checked",
       "note": "handlers attached to a vanilla native may change its answer (combat.pvp, combat.shelter.buffs use it)"
@@ -288,14 +288,14 @@
       "writes": [
         {
           "what": "a native's call reads and writes other entities' components through the ECS bridge",
-          "at": "managed/services/Kiln.Abilities/AbilitiesCapabilities.cs:38-45"
+          "at": "managed/services/Kiln.Abilities/AbilitiesCapabilities.cs:46-53"
         }
       ],
       "api": [
         "Abilities.Natives (ECS)"
       ],
       "evidence": [
-        "managed/services/Kiln.Abilities/AbilitiesCapabilities.cs:38-45"
+        "managed/services/Kiln.Abilities/AbilitiesCapabilities.cs:46-53"
       ],
       "confidence": "guess",
       "note": "component writes go through the bridge; the per-component layouts were not traced"
@@ -319,14 +319,14 @@
           "via": [
             "abilities/RegisterNative"
           ],
-          "at": "managed/services/Kiln.Abilities/AbilitiesCapabilities.cs:28-31"
+          "at": "managed/services/Kiln.Abilities/AbilitiesCapabilities.cs:36-39"
         }
       ],
       "api": [
         "Abilities.Natives.RegisterSync"
       ],
       "evidence": [
-        "managed/services/Kiln.Abilities/AbilitiesCapabilities.cs:28-31"
+        "managed/services/Kiln.Abilities/AbilitiesCapabilities.cs:36-39"
       ],
       "confidence": "checked"
     },
@@ -599,16 +599,16 @@
             "impact/comp.instance"
           ],
           "literals": [
-            "native/services/abilities/impact_watch.cpp:1167 comp.instance must be 0x14 (keen::ecs::Impact.impactId)"
+            "native/services/abilities/impact_watch.cpp:1186 comp.instance must be 0x14 (keen::ecs::Impact.impactId)"
           ],
-          "at": "native/services/abilities/impact_watch.cpp:535"
+          "at": "native/services/abilities/impact_watch.cpp:553"
         },
         {
           "what": "a mod's orphaned impact instance whose entity is gone put on the game's own end list (Abilities.Impacts.Release, a track's AutoRelease; since 0.2.0-dev.32.37), with ImpactDestroyed's own check, again in the next Pre",
           "via": [
             "impact/ScheduleEnd"
           ],
-          "at": "native/services/abilities/impact_watch.cpp:683"
+          "at": "native/services/abilities/impact_watch.cpp:702"
         }
       ],
       "api": [
@@ -618,9 +618,9 @@
         "ImpactInstanceInfo.Release"
       ],
       "evidence": [
-        "native/services/abilities/impact_watch.cpp:1165-1178",
-        "native/services/abilities/impact_watch.cpp:535",
-        "native/services/abilities/impact_watch.cpp:1274-1290"
+        "native/services/abilities/impact_watch.cpp:1184-1197",
+        "native/services/abilities/impact_watch.cpp:553",
+        "native/services/abilities/impact_watch.cpp:1293-1309"
       ],
       "confidence": "checked"
     },
@@ -650,9 +650,9 @@
         "Abilities.Impacts.WatchPressure"
       ],
       "evidence": [
-        "native/services/abilities/impact_watch.cpp:1144-1163",
+        "native/services/abilities/impact_watch.cpp:1163-1182",
         "native/core/src/tick.cpp:233-235",
-        "native/services/abilities/impact_watch.cpp:1215-1230"
+        "native/services/abilities/impact_watch.cpp:1234-1249"
       ],
       "confidence": "checked",
       "note": "the impact pool's usage and blocks read for the watch and the tick's counters"

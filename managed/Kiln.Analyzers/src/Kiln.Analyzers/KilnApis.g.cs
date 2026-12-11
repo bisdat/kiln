@@ -22,6 +22,17 @@ internal static partial class KilnApis
         "M:Kiln.Abilities.GrantBuff(Kiln.EntityId,System.UInt32,System.TimeSpan,Kiln.EntityId)", // Abilities.GrantBuff(EntityId, uint, TimeSpan, EntityId): via Abilities.StartGrant(EntityId, uint, TimeSpan, EntityId, bool)
         "M:Kiln.Abilities.GrantBuffWith(Kiln.EntityId,System.UInt32,System.TimeSpan,Kiln.GrantOptions)", // Abilities.GrantBuffWith(EntityId, uint, TimeSpan, GrantOptions): via Abilities.StartGrant(EntityId, uint, TimeSpan, EntityId, bool)
         "M:Kiln.Abilities.GrantsOf(Kiln.EntityId)", // Abilities.GrantsOf(EntityId): Game.AssertTickThread
+        "M:Kiln.Abilities.Impacts.AutoRelease(System.Guid,System.TimeSpan)", // Abilities.Impacts.AutoRelease(Guid, TimeSpan): via Abilities.Impacts.Track(Guid, ImpactTrackOptions?)
+        "M:Kiln.Abilities.Impacts.Get(System.UInt32)", // Abilities.Impacts.Get(uint): Game.AssertTickThread
+        "M:Kiln.Abilities.Impacts.Live", // Abilities.Impacts.Live(): via Abilities.Impacts.List(uint, Guid)
+        "M:Kiln.Abilities.Impacts.Live(System.Guid)", // Abilities.Impacts.Live(Guid): via Abilities.Impacts.List(uint, Guid)
+        "M:Kiln.Abilities.Impacts.Orphaned", // Abilities.Impacts.Orphaned(): via Abilities.Impacts.Live()
+        "M:Kiln.Abilities.Impacts.Release(Kiln.ImpactInstanceInfo)", // Abilities.Impacts.Release(ImpactInstanceInfo): via Abilities.Impacts.Release(uint)
+        "M:Kiln.Abilities.Impacts.Release(System.UInt32)", // Abilities.Impacts.Release(uint): Game.AssertTickThread
+        "M:Kiln.Abilities.Impacts.Track(System.Guid,Kiln.ImpactTrackOptions)", // Abilities.Impacts.Track(Guid, ImpactTrackOptions?): Game.AssertTickThread
+        "M:Kiln.Abilities.Impacts.Track(System.String,Kiln.ImpactTrackOptions)", // Abilities.Impacts.Track(string, ImpactTrackOptions?): via Abilities.Impacts.Track(Guid, ImpactTrackOptions?)
+        "M:Kiln.Abilities.Impacts.WatchPressure(System.Double,System.Nullable{System.Double})", // Abilities.Impacts.WatchPressure(double, double?): Game.AssertTickThread
+        "M:Kiln.Abilities.Impacts.get_Pool", // Abilities.Impacts.Pool.get: Game.AssertTickThread
         "M:Kiln.Abilities.Instance(System.UInt32)", // Abilities.Instance(uint): Game.AssertTickThread
         "M:Kiln.Abilities.IsBuffSaved(System.UInt32)", // Abilities.IsBuffSaved(uint): Game.AssertTickThread
         "M:Kiln.Abilities.Natives.Attach(System.UInt32,System.String,Kiln.NativeStage,Kiln.NativeWrapHandler,System.UInt32,System.Int32)", // Abilities.Natives.Attach(uint, string, NativeStage, NativeWrapHandler, uint, int): Game.AssertTickThread
@@ -488,6 +499,10 @@ internal static partial class KilnApis
         "M:Kiln.Gems.get_Catalog", // Gems.Catalog.get: Services.RequireTickThread
         "M:Kiln.Harvesting.Hit(Kiln.EntityId,Kiln.EntityId)", // Harvesting.Hit(EntityId, EntityId): Game.AssertTickThread
         "M:Kiln.Harvesting.TargetOf(Kiln.EntityId)", // Harvesting.TargetOf(EntityId): Game.AssertTickThread
+        "M:Kiln.ImpactInstance.Info", // ImpactInstance.Info(): via Abilities.Impacts.Get(uint)
+        "M:Kiln.ImpactInstance.Release", // ImpactInstance.Release(): via Abilities.Impacts.Release(uint)
+        "M:Kiln.ImpactInstanceInfo.Release", // ImpactInstanceInfo.Release(): via Abilities.Impacts.Release(uint)
+        "M:Kiln.ImpactTracker.Live", // ImpactTracker.Live(): via Abilities.Impacts.Live(Guid)
         "M:Kiln.InstanceData.All``1(Kiln.InstanceKey{``0})", // InstanceData.All<T>(InstanceKey<T>): via InstanceData.Use<T>(string, InstanceKey<T>)
         "M:Kiln.InstanceData.ClaimUid(Kiln.ParkedItemUid,Kiln.ItemInstanceRef)", // InstanceData.ClaimUid(ParkedItemUid, ItemInstanceRef): via InstanceData.ResolveUid(ParkedItemUid, string)
         "M:Kiln.InstanceData.Claim``1(Kiln.ParkedInstance{``0},Kiln.ItemInstanceRef)", // InstanceData.Claim<T>(ParkedInstance<T>, ItemInstanceRef): via InstanceData.Resolve<T>(ParkedInstance<T>, string)

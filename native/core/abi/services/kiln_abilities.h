@@ -663,8 +663,9 @@ typedef struct KilnAbilitiesApi {
     KilnResult(KILN_CALL* impact_release)(KilnOwner owner, uint32_t impact_id, uint32_t* out_result);
     /* Tracks the instances of a program or a template (track->guid) for `owner`: Kiln records each new one in the Pre
      * after its creation (its template, hierarchy and target while its entity lives), looks at them every 250 ms and
-     * notes each the first time it is orphaned (KILN_IMPACT_NOTE_ORPHANED). With track->release, Kiln ends such orphans
-     * itself once orphaned for release_after_ms (KILN_IMPACT_NOTE_RELEASED). Instances already live are found by a pool
+     * notes each the first time it is orphaned (KILN_IMPACT_NOTE_ORPHANED). With track->release, Kiln ends its orphans
+     * whose entity is gone itself once orphaned for release_after_ms, as impact_release would (KILN_IMPACT_NOTE_RELEASED);
+     * never one whose entity, or an entity of its entity's id, lives. Instances already live are found by a pool
      * walk every 10 s (without their template if their entity is gone). Tracks outlive worlds; release_owner (and the
      * core's revoke of the owner) drops the owner's. *out: the handle. INVALID_ARGUMENT: a zero GUID, an unknown
      * release bit (only ENTITY_GONE's), a size too small; KILN_ERR_BUFFER_TOO_SMALL: no room (64 tracks live already). */

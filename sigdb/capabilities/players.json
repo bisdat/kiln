@@ -20,7 +20,7 @@
       ],
       "evidence": [
         "managed/services/Kiln.Players/PlayerStates.cs:680",
-        "managed/services/Kiln.Abilities/AbilitiesCapabilities.cs:26"
+        "managed/services/Kiln.Abilities/AbilitiesCapabilities.cs:34"
       ],
       "confidence": "guess",
       "note": "a player's buff list read; not walked into the native read"

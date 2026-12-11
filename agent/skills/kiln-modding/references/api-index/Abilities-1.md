@@ -48,6 +48,20 @@
 - `static GetFloat(EntityId entity, string component, uint attribute) -> float?` `0.2.35` — Reads attributes the game stores as floats (crit chance, crit damage); `Attributes.Get` returns their bit pattern.
 - `static Max(EntityId entity, AbilityResource resource) -> int?` — The maximum, or null when unknown.
 
+## Abilities.Impacts `upcoming` — The server world's impact instances (since 0.2.0-dev.32.37, kiln#116): read them and the pool, track the instances of a program or a template, hear when one is...
+- `static AutoRelease(Guid programOrTemplate, TimeSpan after = default(TimeSpan)) -> ImpactTracker` — A track whose clean-up ends its orphans whose impact entity is gone by itself, once they have been orphaned for...
+- `static Available { get; } -> bool` — The instance members work now: kiln.abilities has them, the build has the pool's and the end path's signatures, and...
+- `static Get(uint impactId) -> ImpactInstanceInfo?` — One live instance by id; null when there is none.
+- `static Live() -> IReadOnlyList<ImpactInstanceInfo>` — Every live instance of the server world, in the pool's order.
+- `static Live(Guid programOrTemplate) -> IReadOnlyList<ImpactInstanceInfo>` — The live instances of one program or template (its GUID).
+- `static Orphaned() -> IReadOnlyList<ImpactInstanceInfo>` — The orphaned instances now (`ImpactInstanceInfo.IsOrphaned`).
+- `static Pool { get; } -> ImpactPool?` — The pool now; null when `Impacts.Available` is false.
+- `static Release(ImpactInstanceInfo instance) -> ImpactReleaseResult` — Ends one instance through the game's own end path, when nothing else would: an orphan whose impact entity is gone...
+- `static Release(uint impactId) -> ImpactReleaseResult` — Ends one instance through the game's own end path, when nothing else would: an orphan whose impact entity is gone...
+- `static Track(Guid programOrTemplate, ImpactTrackOptions? options = null) -> ImpactTracker` — Tracks the instances of an impact program or an impact template (its GUID: the program GUID kiln.log names, or the...
+- `static Track(string templateName, ImpactTrackOptions? options = null) -> ImpactTracker` — Tracks a template by name (`Spawn.Lookup`).
+- `static WatchPressure(double percent, double? rearmBelow = null) -> ImpactPressureWatch` — Watches the pool's usage: `ImpactPoolPressureEvent` (and `ImpactPressureWatch.Crossed`) when it reaches `percent` of...
+
 ## Abilities.Natives — The game's natives and Kiln's: list them, add managed natives, observe or wrap vanilla ones.
 - `static All { get; } -> IReadOnlyList<ImpactNativeInfo>` — Every native in the server world's registry (the game's 107 plus Kiln's).
 - `static Attach(uint program, string native, NativeStage stage, NativeWrapHandler handler, uint site = 0, int priority = 0) -> AttachResult` `0.2.4` — Attaches `handler` to the calls of the game's native `native` made by program `program` (at call site `site`), at...
@@ -493,3 +507,27 @@ enum: Player, Container, BaseStorage, PlayerThenBaseStorage
 - `static Upgrade(EntityId player, ItemInstanceRef gemOrCarrier, EntityId forge, GemCraftOptions? options = null) -> Task<GemCraftResult>` — Raises a gem's level by one, as the player's own Upgrade at `forge` does: the game's cost in the forge's material...
 - `static WithAttribution(GemTriggerContext context, Action action) -> void` `0.2.51` — Runs `action` with gem attribution for `context` active so delayed or follow-up `Combat.Damage` /...
 - `static WithdrawChestGems(EntityId player, EntityId holder = default(EntityId)) -> int` `0.2.7` — Withdraws your mod's offers to `player` in `holder` (none: every container).
+
+## GemSocketChange `0.2.5` — What happened to a socket (`GemSocketChangedEvent`).
+enum: Socketed, Unsocketed, LevelChanged, Removed
+
+## GemSocketChangedEvent `0.2.5` — A gem socket of one of a player's items changed: socketed, unsocketed, upgraded or removed, however it happened (the Gem Forge, a mod, a command).
+- `After { get; } -> SocketedGem?` — The socket's gem now (null: empty, or the carrier is gone).
+- `Before { get; } -> SocketedGem?` — The socket's gem before (null: empty).
+- `Carrier { get; } -> ItemInstanceRef` — The item with the socket.
+- `Change { get; } -> GemSocketChange` — What happened.
+- `Involves(EntityId entity) -> bool` — Whether the event is about `entity` (the owner or the carrier's item entity).
+- `Owner { get; } -> EntityId` — The player whose item it is.
+- `Step { get; } -> ulong` — The step Kiln saw it in.
+
+## GemSocketKinds `0.2.5` — Kinds of gear, besides weapons, that may hold a gem (`Gems.AllowSockets`).
+enum: None, Rings, Armour, Shields, OtherGear, All
+
+## GemSocketResult `0.2.5` — The outcome of `Gems.AddSocket`.
+- `GemSocketResult(GemSocketStatus Status, ItemInstanceRef Before, ItemInstanceRef After, string Reason)`
+- `After { get; init; } -> ItemInstanceRef` — With `GemSocketStatus.Done` or `GemSocketStatus.Incomplete`: the new item (a new item entity in the same slot; the...
+- `Before { get; init; } -> ItemInstanceRef` — The item asked for.
+- `Missing { get; init; } -> IReadOnlyList<string>` — With `GemSocketStatus.Incomplete`: what the new item lacks, one entry each (`"a socket"`, `"level 34 (it has 30)"`...
+- `Reason { get; init; } -> string` — Why, in words, for anything but Done; "" for Done.
+- `Status { get; init; } -> GemSocketStatus` — What happened.
+- `Succeeded { get; } -> bool` — True when the new item has its socket and everything a re-creation keeps (read back).

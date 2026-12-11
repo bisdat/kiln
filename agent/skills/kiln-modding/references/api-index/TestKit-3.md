@@ -1,5 +1,17 @@
 # TestKit (Kiln.TestKit): part 3 of 3
 
+## TestKit.HarnessStorageRecord `0.2.16` — One record of a player storage in a test: a stack in a slot.
+- `HarnessStorageRecord()`
+- `HarnessStorageRecord(int Slot, ItemId Item, int Count, int Level = 0)`
+- `Count { get; init; } -> int` — How many.
+- `Deconstruct(out int Slot, out ItemId Item, out int Count, out int Level) -> void`
+- `Equals(TestKit.HarnessStorageRecord other) -> bool`
+- `Item { get; init; } -> ItemId` — The item.
+- `Level { get; init; } -> int` — Gear's level (0 for a plain stack).
+- `static operator !=(TestKit.HarnessStorageRecord left, TestKit.HarnessStorageRecord right) -> bool`
+- `static operator ==(TestKit.HarnessStorageRecord left, TestKit.HarnessStorageRecord right) -> bool`
+- `Slot { get; init; } -> int` — The slot in the storage (0 to slots - 1).
+
 ## TestKit.HarnessTaming `0.2.33` — Kiln.Taming offline: the players in game, the creatures they tame and what their inventories hold.
 - `Count(PlayerRef player, ItemId item) -> int` — How many of `item` the player holds now.
 - `Give(PlayerRef player, ItemId item, int count) -> ItemSelection` — Puts `count` of `item` (a plain stack) in a slot of the player's own and returns its selection, as `Taming.Choices`...
@@ -192,6 +204,7 @@ enum: AddBackpackMaterials, Everything, NoTombstone
 - `GameTexts { get; } -> TestKit.HarnessGameTexts` `0.2.22` — The game's texts per language and the items' text tags this harness's game has (the kit's content lookups, since...
 - `HasLog(string text, string? modId = null) -> bool` — Whether a line contains `text`, optionally only one of mod `modId`.
 - `ImpactNatives { get; } -> TestKit.HarnessImpactNatives` `0.2.4` — The kit's fake kiln.abilities natives of this harness: the game's programs and natives a test declares, and the...
+- `Impacts { get; } -> TestKit.HarnessImpacts` `upcoming` — The kit's fake impact instances of this harness's server world (Kiln.Abilities' `Abilities.Impacts`).
 - `Input { get; } -> TestKit.HarnessInput` `0.2.22` — The fake kiln.ui.input of this harness: the player's presses and releases for listeners that own them...
 - `Items { get; } -> TestKit.HarnessItems` `0.2.2` — The items and inventories of this server as the kit's fake of kiln.items keeps them: the items the game has (the...
 - `Kill() -> void` — Ends the server the way `kill -9` does, as far as the world goes: the game makes no shutdown save, a save that is...

@@ -3,7 +3,7 @@
   "area": "players",
   "comment": "Written by tools/capdeps/capdeps.py --anchor. Each citation of sigdb/capabilities/players.json -> a snippet of the code it cites (on its first line; with an offset: that many lines below it). sigdb/capabilities/README.md, Anchors.",
   "anchors": {
-    "managed/services/Kiln.Abilities/AbilitiesCapabilities.cs:26": "public const string BuffList",
+    "managed/services/Kiln.Abilities/AbilitiesCapabilities.cs:34": "public const string BuffList",
     "managed/services/Kiln.Players/JumpTypes.cs:6": "// Public JumpType ids",
     "managed/services/Kiln.Players/PlayerAdmin.cs:1-5": "// SPDX-License-Identifier",
     "managed/services/Kiln.Players/PlayerAdmin.cs:194-206": "/// Kiln data (<c>kiln",
