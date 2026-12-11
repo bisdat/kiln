@@ -516,6 +516,7 @@ public sealed unsafe class SpellsTests : FakeTableTest
         try
         {
             var c = FakeCall();
+            c->ImpactId = 0x77;
             var seen = new List<(EntityId Target, EntityId Part, bool WeakSpot, bool Repeat)>();
             var every = new List<(EntityId Target, EntityId Part, bool Repeat, bool Canceled)>();
             SpellEvents.Impacts.Items =
@@ -555,6 +556,21 @@ public sealed unsafe class SpellsTests : FakeTableTest
             Assert.Equal(3, seen.Count);
             Assert.True(every[^1].Canceled);
             Assert.Equal(0, _originals);
+            // a hit with no impact id has nothing to tell its parts from another hit's: each one is reported
+            step++;
+            c->ImpactId = 0;
+            SpellEvents.Impacts.Items[0].Handler = (ref SpellImpactEvent e) => seen.Add((e.Target, e.Part, e.IsWeakSpot, e.IsRepeat));
+            seen.Clear();
+            Hit(0x601);
+            Hit(0x600);
+            Assert.Equal(2, seen.Count);
+            // the table keeps one step's hits: the step moving on clears it
+            step++;
+            c->ImpactId = 0x77;
+            seen.Clear();
+            Hit(0x600);
+            Hit(0x601);
+            Assert.Single(seen);
         }
         finally
         {

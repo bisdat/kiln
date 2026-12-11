@@ -736,16 +736,10 @@ public static class DisplayNames
     }
 }
 
-/// <summary>
-/// The name tags of one list of the game's data: the elements of a resource's array, by id (a buff's BuffTypeId, a skill
-/// node's id) -> the loca tag of its name. The layout comes from the game's reflection (kiln.types); a name field of 16
-/// bytes is a LocaTag reference (its tag is FNV-1a-32 of the bytes), one of 4 bytes is the tag id itself. Read once, on a
-/// worker, the first time a tag is asked for (answered 0 until then); a read that finds nothing is tried again after 30 s,
-/// doubling to 10 minutes.
-/// </summary>
 /// <summary>The English names of the game's buffs, read from the client's data by <c>tools/kfc/kfc.py buff-names</c> (Data/game-buff-names.tsv): a
-/// dedicated server's names for them, as it has no texts of the game's. Names are text only, so the table answers on any game build (a buff it
-/// lacks is named as before). Since 0.2.0-dev.32.37.</summary>
+/// dedicated server's names for them, as it has no texts of the game's. Names are text only and the table is read by buff id,
+/// not by game build: on a newer build a buff the table lacks is named as before ("Buff 1a2b3c4d"), one it has keeps the name it had, and a
+/// missing or unreadable table names nothing. The game's own text always wins. Since 0.2.0-dev.32.37.</summary>
 internal static class GameBuffNames
 {
     private const string Resource = "Kiln.game-buff-names.tsv";
@@ -790,6 +784,13 @@ internal static class GameBuffNames
     }
 }
 
+/// <summary>
+/// The name tags of one list of the game's data: the elements of a resource's array, by id (a buff's BuffTypeId, a skill
+/// node's id) -> the loca tag of its name. The layout comes from the game's reflection (kiln.types); a name field of 16
+/// bytes is a LocaTag reference (its tag is FNV-1a-32 of the bytes), one of 4 bytes is the tag id itself. Read once, on a
+/// worker, the first time a tag is asked for (answered 0 until then); a read that finds nothing is tried again after 30 s,
+/// doubling to 10 minutes.
+/// </summary>
 internal sealed class GameNameTags(string resourceType, string arrayField, string idField, string nameField)
 {
     /// <summary>The game's buffs: <c>keen::BuffTypeCollectionResource.buffs[] {buffTypeId, name}</c>.</summary>

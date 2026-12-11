@@ -120,6 +120,7 @@ internal static class StatusControls
                 Holders.Remove(k);
                 entities.Add(k.Entity);
             }
+            foreach (var k in Ends.Keys.Where(k => gone.Contains(k.Tag)).ToList()) Ends.Remove(k);
             release = Unwanted(entities);
         }
         foreach (var l in release) Release(l);
@@ -129,6 +130,12 @@ internal static class StatusControls
     internal static Held? HeldOf(EntityId entity, uint tag)
     {
         lock (Gate) return Holders.GetValueOrDefault((entity.Value, tag));
+    }
+
+    /// <summary>For tests: how many creatures' recent stuns and pending diminished ends are remembered.</summary>
+    internal static (int Stuns, int Ends) Remembered
+    {
+        get { lock (Gate) return (Stuns.Count, Ends.Count); }
     }
 
     /// <summary>For tests: what a status asks for.</summary>
@@ -157,6 +164,8 @@ internal static class StatusControls
                 foreach (var d in new[] { _signals, _hurt, _deaths, _left }) if (d != null) off.Add(d);
                 _signals = _hurt = _deaths = _left = null;
                 prune = false;
+                Stuns.Clear();
+                Ends.Clear();
             }
             else
             {
@@ -184,6 +193,7 @@ internal static class StatusControls
         List<ControlLeaseId>? release = null;
         lock (Gate)
         {
+            ForgetOldStuns();
             if (Ends.Count == 0) return;
             var now = Now();
             foreach (var (key, at) in Ends.ToList())
@@ -197,6 +207,17 @@ internal static class StatusControls
         }
         if (release != null) foreach (var l in release) Release(l);
         if (due != null) foreach (var (holder, spec) in due) TakeOff(holder, spec);
+    }
+
+    // Under Gate: a creature's stuns older than the longest window of any status with diminishing returns count against nothing: forgotten, so the table
+    // holds only creatures stunned lately (a creature that despawned, a world that ended).
+    private static void ForgetOldStuns()
+    {
+        if (Stuns.Count == 0) return;
+        var window = Specs.Values.Select(s => s.Diminish?.Window ?? 0).DefaultIfEmpty(0).Max();
+        var now = Now();
+        var keep = (long)(window * 1000);
+        foreach (var k in Stuns.Where(x => x.Value.Count == 0 || now - x.Value[^1] >= keep).Select(x => x.Key).ToList()) Stuns.Remove(k);
     }
 
     /// <summary>Lets go of every holder that is no longer in the world (unloaded, despawned, destroyed): its end signal may never come.</summary>
@@ -216,6 +237,8 @@ internal static class StatusControls
         lock (Gate)
         {
             foreach (var k in Holders.Keys.Where(k => k.Entity == entity.Value).ToList()) Holders.Remove(k);
+            foreach (var k in Ends.Keys.Where(k => k.Entity == entity.Value).ToList()) Ends.Remove(k);
+            Stuns.Remove(entity.Value);
             if (Holds.Remove(entity.Value, out var l)) release = l;
         }
         if (release is { } lease) Release(lease);
@@ -320,7 +343,8 @@ internal static class StatusControls
     }
 
     /// <summary>What a creature is to a stun: <see cref="StunImmunity.Boss"/> for a template with the game's Boss component or a boss health bar,
-    /// <see cref="StunImmunity.Elite"/> for one whose name says Elite (the game marks elites nowhere else), else <see cref="StunImmunity.None"/>.</summary>
+    /// <see cref="StunImmunity.Elite"/> for one <see cref="CreatureRanks.IsElite"/> says is (the game marks elites nowhere but in a creature template's
+    /// name; a mod can add to and take from that list), else <see cref="StunImmunity.None"/>.</summary>
     internal static StunImmunity RankOfCreature(EntityId holder)
     {
         try
@@ -336,7 +360,7 @@ internal static class StatusControls
 
     internal static StunImmunity RankOfTemplate(CreatureTemplate t) =>
         t.IsBoss || t.Flags.HasFlag(CreatureFlags.BossHealthBar) ? StunImmunity.Boss
-        : System.Text.RegularExpressions.Regex.IsMatch(t.Name, "(^|_)Elite", System.Text.RegularExpressions.RegexOptions.IgnoreCase) ? StunImmunity.Elite
+        : CreatureRanks.IsElite(t) ? StunImmunity.Elite
         : StunImmunity.None;
 
     private static void RemoveStatus(EntityId holder, Spec spec)

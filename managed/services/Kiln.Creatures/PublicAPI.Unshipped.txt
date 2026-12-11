@@ -182,3 +182,8 @@ Kiln.CreatureRef.LootAccess.Node.get -> uint?
 Kiln.CreatureRef.LootAccess.Node.set -> void
 Kiln.CreatureRef.LootAccess.Tier.get -> int?
 Kiln.CreatureRef.LootAccess.Tier.set -> void
+Kiln.CreatureRanks
+Kiln.CreatureTemplate.IsElite.get -> bool
+static Kiln.CreatureRanks.AddElite(string! pattern) -> System.IDisposable!
+static Kiln.CreatureRanks.AddNotElite(string! pattern) -> System.IDisposable!
+static Kiln.CreatureRanks.IsElite(Kiln.CreatureTemplate! template) -> bool

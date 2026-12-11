@@ -677,28 +677,36 @@ public static unsafe class SpellEvents
         return true;
     }
 
-    // The impacts handled this step, per (impact, creature, hit or buff): whether they were cancelled, for the same hit's other parts.
-    private static readonly Dictionary<(uint Impact, uint Root, bool Buff), (ulong Step, bool Canceled)> Seen = new();
+    // The impacts handled this step, per (impact, creature, hit or buff): whether they were cancelled, for the same hit's other parts. Only this
+    // step's are kept (the table is cleared when the step moves on, so nothing outlives a world, a mod or a tick), and a hit with no impact id
+    // is never matched with another (nothing says its parts belong together).
+    private static readonly Dictionary<(uint Impact, uint Root, bool Buff), bool> Seen = new();
+    private static ulong _seenStep;
 
     private static ulong ImpactStep => StepOverride?.Invoke() ?? Volatile.Read(ref AbilitiesDispatch.Step);
 
     // Null: the first impact of this hit on its creature (remembered); else whether that first one was cancelled.
     private static bool? Repeat(uint impact, EntityId root, bool buff, ulong step)
     {
+        if (impact == 0) return null;
         lock (Seen)
         {
-            if (Seen.TryGetValue((impact, root.Value, buff), out var had) && had.Step == step) return had.Canceled;
-            if (Seen.Count > 4096)
-                foreach (var k in Seen.Where(x => x.Value.Step + 2 < step).Select(x => x.Key).ToList()) Seen.Remove(k);
-            Seen[(impact, root.Value, buff)] = (step, false);
+            if (step != _seenStep)
+            {
+                Seen.Clear();
+                _seenStep = step;
+            }
+            if (Seen.TryGetValue((impact, root.Value, buff), out var canceled)) return canceled;
+            Seen[(impact, root.Value, buff)] = false;
             return null;
         }
     }
 
     private static void Decided(uint impact, EntityId root, bool buff, ulong step, bool canceled)
     {
-        if (!canceled) return;
-        lock (Seen) Seen[(impact, root.Value, buff)] = (step, true);
+        if (!canceled || impact == 0) return;
+        lock (Seen)
+            if (step == _seenStep) Seen[(impact, root.Value, buff)] = true;
     }
 
     // After: a collision was fetched (value 1). A touch of the world (terrain, water, a wall, a prop) is one with no other
@@ -786,7 +794,11 @@ public static unsafe class SpellEvents
             _aims = [];
             _catalog = new(FrozenSet<uint>.Empty, FrozenDictionary<uint, string>.Empty, 0);
         }
-        lock (Seen) Seen.Clear();
+        lock (Seen)
+        {
+            Seen.Clear();
+            _seenStep = 0;
+        }
         RootOverride = null;
         StepOverride = null;
     }

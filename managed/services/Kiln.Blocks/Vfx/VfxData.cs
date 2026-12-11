@@ -91,7 +91,8 @@ internal static class VfxData
     {
         var name = r.Name?.Trim();
         if (string.IsNullOrEmpty(name)) throw new BlockError(ctx.Block, path, "a VFX needs a name: a VfxBlock of this mod, \"other-mod:name\", or \"game:<name>\" for one of the game's");
-        if (r.Seconds is <= 0) throw new BlockError(ctx.Block, $"{path}.seconds", $"{r.Seconds} must be more than 0");
+        // NaN and infinity too: a carrier that never ends is a leak
+        if (r.Seconds is { } secs0 && !(double.IsFinite(secs0) && secs0 > 0)) throw new BlockError(ctx.Block, $"{path}.seconds", $"{secs0} must be more than 0");
         if (r.Loop && !loops)
             throw new BlockError(ctx.Block, $"{path}.loop", "only a zone's VFX loops (the zone plays it again each time it ends): here the game plays it once; give it Seconds, or a game VFX's duration parameter");
         if (r.Size is { } size && (!float.IsFinite(size) || size < 0)) throw new BlockError(ctx.Block, $"{path}.size", $"{size} is not a size: a number from 0");

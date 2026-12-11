@@ -215,7 +215,12 @@ no damage a stun that hurts nothing.
 A stun can say who shrugs it off and how it wears off with use (since 0.2.0-dev.32.37; both only with `Controls = Stun`):
 - **`StunImmune`** (`"stunImmune": "boss"` or `"elite"`): on a boss (bosses), or an elite or a boss (elites), the status comes
   off as it starts: no stun, no root. The game marks a boss with its `Boss` component (and its boss health bar); it marks an
-  elite only in its template's name (`Enemy_Skeleton_Elite_Melee01_Dungeon`), which is what Kiln reads.
+  elite only in its creature template's name (`Enemy_Skeleton_Elite_Melee01_Dungeon`), which is what Kiln reads
+  (`CreatureRanks.IsElite`, `CreatureTemplate.IsElite`): an enemy template with a word that starts with `Elite`, not an ally's, a
+  summon, a weak spot, a deprecated or work-in-progress one. It is a list, not a promise: a mod fixes it for its own creatures
+  with `CreatureRanks.AddElite("Enemy_Vukah_*_Hunter")` (one the rule misses) and `CreatureRanks.AddNotElite(...)` (one it
+  catches); `*` is any run of characters, and the entries go with the mod. Immunity and diminishing returns are for creatures: a
+  player who gets the status is rooted for its full time.
 - **`StunDiminish`** (`"stunDiminish": { "window": 15, "factor": 0.5 }`): each stun a creature gets within `Window` seconds of
   its earlier ones lasts `Factor` times the one before: the status's `Seconds`, then half, then a quarter. Kiln takes the
   status off when its share is up. A `Factor` of 0 makes it immune after one stun until the window has passed. A creature's

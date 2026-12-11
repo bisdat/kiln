@@ -256,7 +256,41 @@ public sealed class StatusControlsTests
         Assert.Equal(StunImmunity.Boss, StatusControls.RankOfTemplate(T("Enemy_X", CreatureFlags.BossHealthBar)));
         Assert.Equal(StunImmunity.Elite, StatusControls.RankOfTemplate(T("Enemy_Skeleton_Elite_Melee01_Dungeon")));
         Assert.Equal(StunImmunity.None, StatusControls.RankOfTemplate(T("Enemy_Vukah_Melee")));
+        // a name that only holds the word, a summoned beast and a player's companion are no elites; a mod's list can say otherwise
+        Assert.Equal(StunImmunity.None, StatusControls.RankOfTemplate(T("Enemy_Wildbeast_Boar_Summon_Shaman_Elite_Beast")));
+        Assert.Equal(StunImmunity.None, StatusControls.RankOfTemplate(T("Player_Companion_Skeleton_Elite_Melee_GemOfGreaterNecromancy", CreatureFlags.Ally)));
+        Assert.Equal(StunImmunity.None, StatusControls.RankOfTemplate(T("Enemy_Test_RankProbe")));
+        using (CreatureRanks.AddElite("Enemy_Test_RankProbe")) Assert.Equal(StunImmunity.Elite, StatusControls.RankOfTemplate(T("Enemy_Test_RankProbe")));
+        Assert.Equal(StunImmunity.None, StatusControls.RankOfTemplate(T("Enemy_Test_RankProbe")));
+        using (CreatureRanks.AddNotElite("Enemy_Test_Elite_RankProbe")) Assert.Equal(StunImmunity.None, StatusControls.RankOfTemplate(T("Enemy_Test_Elite_RankProbe")));
         StatusControls.Forget(mod.Id);
+    }
+
+    [Fact]
+    public void A_stun_table_keeps_only_creatures_stunned_lately_and_nothing_of_a_mod_that_goes()
+    {
+        using var f = new FakeHolds();
+        using var w = new FakeStunWorld();
+        var tag = StatusControls.TagOf("controls-forget", "daze");
+        StatusControls.Add(tag, new StatusControls.Spec("controls-forget", "daze", null, null, null, true)
+            { Seconds = 4, Diminish = new StunDiminish { Window = 10, Factor = 0.5 } });
+        EntityId a = new(6030), b = new(6031);
+        var (stuns0, _) = StatusControls.Remembered;
+        StatusControls.OnSignal(Signal(tag, a));
+        StatusControls.OnSignal(Signal(tag, b));
+        Assert.Equal(stuns0 + 2, StatusControls.Remembered.Stuns);
+        StatusControls.Drop(a);                                // died: its stuns count against nothing
+        Assert.Equal(stuns0 + 1, StatusControls.Remembered.Stuns);
+        w.Clock += 11_000;                                     // quiet for longer than the window
+        StatusControls.EndDiminished();
+        Assert.False(StatusControls.Remembered.Stuns > stuns0);
+        // a second stun inside the window waits for its early end; the mod going takes that with it
+        StatusControls.OnSignal(Signal(tag, a));
+        StatusControls.OnSignal(Signal(tag | StatusControls.EndBit, a));
+        StatusControls.OnSignal(Signal(tag, a));
+        Assert.True(StatusControls.Remembered.Ends > 0);
+        StatusControls.Forget("controls-forget");
+        Assert.Equal(0, StatusControls.Remembered.Ends);
     }
 
     [Fact]

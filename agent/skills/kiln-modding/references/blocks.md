@@ -187,7 +187,8 @@ holder is the caster). The pool fills when the status starts; `"refreshes": fals
 `StatusBlock.Controls`: `"root"` = move-speed -1 (no `move-speed` in `modifies` then); `"stun"` = the game's long stun +
 a Kiln.CreatureControl hold on a creature (PetStay base role: never taken from a pet/mount/other holder; stuns share one hold),
 root on a player (no player input lock yet). With a stun: `"stunImmune": "boss" | "elite"` (elites and bosses; the game marks
-elites only by "Elite" in the template name) takes the status off them at once; `"stunDiminish": { "window": 15, "factor": 0.5 }`
+elites only by "Elite" in a creature template's name: `CreatureRanks.IsElite`, fix it with `CreatureRanks.AddElite("Enemy_X_*")` /
+`AddNotElite`) takes the status off them at once; `"stunDiminish": { "window": 15, "factor": 0.5 }`
 makes each stun within the window last factor x the one before (Kiln takes the status off early). `Flinch.LongStun`, `TrapStun`,
 `ThrowIntoAir`, `Boss` on an effect are the game's hit reactions (no damage = a stun that hurts nothing).
 Stats: `modifies` acts on NPC holders too (where their kind has the attribute group); `healing` is healing done;
