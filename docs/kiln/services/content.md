@@ -1171,6 +1171,14 @@ section 8.
 | `visual`, `impact`, `program`, `animation`, `collectionModel`, `iconModel` | `equipment.visualEntity`, `equipment.impactEntity`, `equipment.program`, `equipment.equipmentEntityModelSetup.animation`, `collectionInfo.overrideModel`, `iconModel` | `item:<name>`, GUID, `none` |
 | `refs` | any reference field by path (`Content.Items.Fields` where `IsReference`; not `objectId`, not the text tags) | `{ "<path>": "item:<name>" \| "item:<name>.<path>" \| GUID \| "none" }` |
 
+A `perks` entry may name a perk a mod makes (since 0.2.0-dev.32.37): a PerkBlock's GUID (`Blocks.Define` gives it; the clone
+counts before any world registered it), its block name (`"frost-edge"`, a block of the item's own mod), `"<mod>:<name>"`
+(another mod's block, as blocks name each other), its clone name `"<mod>.<name>"`, a data pack's perk clone by its name, or a
+game perk by its debug name. A pack's items can be built before the mod's blocks are, so a perk reference that does not
+resolve yet is looked for again at each kitbash retry and its warning waits 20 s; a name or GUID nothing has by then is
+skipped with a warning (`new content: item ...: perks[i]: no perk "..."`) and the base's slot stays. `kiln lint` knows the
+linted mods' PerkBlocks the same way (no KL401 for them; a missing name still is one).
+
 - **Validation**: a GUID is accepted for a field when a loaded item uses it in a field of the same reflected
   reference type (27 reference types, pools built from every ItemInfo of the world), when the engine's template list
   holds it (template references, through kiln.spawn), or when kiln.assets serves a resource of that type under it

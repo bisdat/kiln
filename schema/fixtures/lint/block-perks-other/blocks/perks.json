@@ -1,0 +1,6 @@
+{
+  "format": 1,
+  "perks": {
+    "spark": { "name": "Spark", "modifies": { "crit-chance": 0.05 } }
+  }
+}

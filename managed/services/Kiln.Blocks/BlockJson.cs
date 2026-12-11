@@ -162,6 +162,22 @@ internal static class BlockJson
                         }
                         continue;
                     }
+                    // what kind of buff a buff is (since 0.2.0-dev.32.37): buff -> tags, beside Kiln's table from the game's data
+                    if (p.Name == "buffTags")
+                    {
+                        if (p.Value.ValueKind != JsonValueKind.Object) { Fail(mod, $"{rel}: \"buffTags\" is an object of buff -> list of tags"); continue; }
+                        foreach (var entry in p.Value.EnumerateObject())
+                        {
+                            if (!BuffId.TryParse(entry.Name, out var buff)) { Fail(mod, $"{rel}: buffTags: \"{entry.Name}\" names no buff (0x and 8 hex digits, game:buff_<id> or a GUID; a status of this mod says its own tags)"); continue; }
+                            if (entry.Value.ValueKind != JsonValueKind.Array) { Fail(mod, $"{rel}: buffTags.{entry.Name} is a list of tags"); continue; }
+                            foreach (var item in entry.Value.EnumerateArray())
+                            {
+                                if (item.ValueKind != JsonValueKind.String || !BuffTag.TryParse(item.GetString(), out var tag)) { Fail(mod, $"{rel}: buffTags.{entry.Name}: {item.GetRawText()} is no buff tag: a word of letters, digits and -"); continue; }
+                                StatusHooks.AddTag(mod.Id, buff, tag);
+                            }
+                        }
+                        continue;
+                    }
                     var kind = Kinds.FirstOrDefault(k => k.Section == p.Name);
                     // "provider-mod:plural": a kind another mod registered (Blocks.RegisterKind). Its provider is a dependency, so it loaded first.
                     if (kind.Make == null && KindRegistry.IsExternalSection(p.Name))

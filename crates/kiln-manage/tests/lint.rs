@@ -158,6 +158,26 @@ fn block_generated_items_do_not_hide_missing_items() {
     }
 }
 
+/// A kitbash item's "perks" naming the mods' PerkBlocks (0.2.0-dev.32.37): by the GUID Kiln.Blocks derives, by block name
+/// (own mod), by clone name and another mod's by "mod:name" are known, a game perk too; a missing name still warns.
+#[test]
+fn kitbash_perks_name_perk_blocks() {
+    let own = fixtures().join("block-perks");
+    let other = fixtures().join("block-perks-other");
+    let o = LintOptions { catalog: Some(fixtures().join("catalog/client.json")), ..Default::default() };
+    let r = run(&[own.clone(), other.clone()], &o);
+    assert!(!r.diagnostics.iter().any(|d| d.code == "KL401"), "{}", r.to_text());
+    let path = own.join("content/kitbash.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    for missing in ["frost-edgy", "fixture-perks.spark", "fixture-perks-other:frost-edge"] {
+        let r = lint::lint_text(&path, &text.replace("\"frost-edge\"", &format!("\"{missing}\"")), &o);
+        assert!(r.diagnostics.iter().any(|d| d.code == "KL401" && d.message.contains(&format!("no perk \"{missing}\""))), "{missing}:\n{}", r.to_text());
+    }
+    let r = lint::lint_text(&path, &text.replace("4837f7ba-f77c-5f53-be83-0ac4f0a21244", "4837f7ba-f77c-5f53-be83-0ac4f0a21245"), &o);
+    assert!(r.diagnostics.iter().any(|d| d.code == "KL401" && d.message.contains("4837f7ba-f77c-5f53-be83-0ac4f0a21245")), "{}", r.to_text());
+    assert_eq!(kiln_manage::lint::block_guid("fixture-perks", "perk", "frost-edge"), "4837f7ba-f77c-5f53-be83-0ac4f0a21244");
+}
+
 /// A missing block item in an `item:` look is named whole (not cut to the mod id), so its message and quick fix are right.
 #[test]
 fn block_generated_item_looks_report_the_whole_missing_name() {

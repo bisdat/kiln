@@ -273,6 +273,7 @@ enum: Meteor, Soft, Tnt, TntT3, TntT4, Mine, Barrel
 - `At { get; init; } -> PlaceAt` `upcoming` — Where the effect's place is: where it happens (`PlaceAt.Here`, the default), or the point the caster aims at...
 - `Casts { get; init; } -> AbilityRef?` — An ability the target casts, as if from code: its costs and cooldown apply, and a cast that is refused does nothing.
 - `Chance { get; init; } -> double?` — 0..1: the whole effect happens this often.
+- `Cleanses { get; init; } -> IReadOnlyList<BuffTag>?` `upcoming` — Every debuff of these kinds taken off the target (`BuffTag`: `"poison"`, `"fire"`, `"frost"`, `"slow"`, `"bleed"`...
 - `Damage { get; init; } -> DamageBlock?` — Damage to the target.
 - `Dig { get; init; } -> DigBlock?` `upcoming` — The ground at the effect's place is dug out, the way a bomb's crater is (the game's terraforming), owned by the...
 - `Flinch { get; init; } -> Flinch` — How the target flinches.
@@ -324,6 +325,13 @@ enum: None, VeryLight, Light, Medium, Heavy, Boss `upcoming`, LongStun `upcoming
 ## GiveBlock `upcoming` — Items an effect gives (`EffectBlock.Gives`): to the target, or with `EffectBlock.On` = caster to the caster.
 - `Count { get; init; } -> int` — How many, 1 to 65535.
 - `Item { get; init; } -> string` — The item: an item block of this mod by name, `"other-mod:name"`, or one of the game's items by its name...
+
+## HitsDealtBlock `upcoming` — A status's trigger on the hits its holder deals (`StatusBlock.OnHitDealt`): "the next 3 melee hits set the target on fire".
+- `Attacks { get; init; } -> AttackCategories` — Only hits of these kinds count: `AttackCategories.Melee`, `Melee | Magic`; in JSON `"melee"` or `"melee, magic"`.
+- `Consume { get; init; } -> bool` — True: the status ends with its last hit (the game's buffs have no stacks: it goes whole).
+- `CountKilnHits { get; init; } -> bool` — True: Kiln's own hits count too (`Combat.Damage` hits, and the hits of building-block effects, these included)...
+- `Effects { get; init; } -> IReadOnlyList<EffectRef>` — What happens to what was hit.
+- `Hits { get; init; } -> int?` — How many hits each application gives (at least 1).
 
 ## IBlock — Something `Blocks.Define` takes: a spell, a weapon, a status, an effect.
 

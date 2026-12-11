@@ -112,6 +112,18 @@ Remaining, Level, BuffEntity) and `BuffEndedEvent` (Reason Expired / Removed / T
 entities with `Abilities.WatchBuffs(entity)`; a per-step slot diff, no allocation on a quiet step. Change a debuff instead:
 the `buffs` registry (`Duration`, `Stacking`, `Magnitude`: Shroud Fatigue `game:buff_51098401` is -240 s; Hemotoxin
 `game:buff_5ac4f364` has no amount, 99 h, keep).
+Buff tags (dev.32.37): `BuffTag` (`Poison`, `Fire`, `Frost`, `Slow`, `Bleed`, `Shroud`, `Stun`, `Wet`, or `new BuffTag("mine")`;
+never-null `DisplayName`), `BuffTags.Of(buff)`/`Has`/`Tagged`/`Known`/`Add(buff, tag)`, `EntityBuff.Tags`/`Has(tag)`. Kiln's
+table comes from the game's data (tools/bufftags: attributes a buff lowers, the name a family shares; buff records carry no
+damage type); a buff it misses gets its game name's tags. Cleanse by kind: `await Abilities.RemoveBuffsTagged(target,
+BuffTag.Poison)` (debuff slots by default). The next N hits of a buff's holder: `Abilities.OnHitDealtWhile(buff, h => ...,
+new HitDealtOptions { Hits = 3, Attacks = AttackCategories.Melee, Consume = true })` -> `BuffHitDealt` (Holder, Target, Hit,
+Count, Last); game hits only (not `Combat.Damage`, not blocks' effects; `CountKilnHits = true` for those too), per
+application, one per creature hit (a weak spot's two damage events are one hit: `EntityDamagedEvent.RootTarget`). Heals
+received while a buff is on: `Abilities.AddHealingReceivedWhile(buff, 0.25)`; per entity `Combat.AddHealingReceived(entity,
+share)`, `Combat.HealingReceivedOf(entity)` (not regeneration); Kiln's mod attribute `Attributes.HealingReceived`
+(`kiln:healing-received`, granted by `Stat.HealingReceived` in statuses, perks, talents, affixes). Page:
+docs/kiln/services/abilities.md "Buff tags".
 dev.32.17+: `Harvesting.Hit(entity, player)` → `HarvestResult` (`Status`: Ok, NotHarvestable, NotLoaded, WrongSide,
 Unavailable, NotAPlayer; `Target`, `Planted`, `Resource`): one harvesting hit on a plant, bush, tree, rock or ore vein (or a
 planted crop's current stage, found by Kiln) credited to a player, with the game's own drops; `Harvesting.TargetOf(entity)`

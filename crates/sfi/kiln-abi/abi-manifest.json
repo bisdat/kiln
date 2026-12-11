@@ -2143,7 +2143,7 @@
           "size": 32
         }
       },
-      "sha256": "4617d40dd06566ebd70c2d059b3ca45dfb74f118401aca7485c3b65217555d60"
+      "sha256": "1b6fedfa180266566c94acec140b0fb836b7b783d72a4f996c18aa8e6d830306"
     },
     "native/core/abi/services/kiln_combat_damage.h": {
       "function_macros": [],

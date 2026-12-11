@@ -79,6 +79,13 @@ damage (`BowDamage`...), `DamageVs*` per enemy family, `SkillshotDamage`, `Parry
 `Stat.Parry` a flat base (both obsolete; `SprintSpeedMetersPerSecond`, `ParryBase`). ManaRechargeMod does nothing on
 players. `stat.DisplayChange(v)` writes a change in its attribute's unit ("+0.8 m/s", "-0.2 s", "+10%"). Page:
 `docs/kiln/services/attributes.md`.
+dev.32.37 statuses: `OnHitDealt = new HitsDealtBlock { Hits = 3, Attacks = AttackCategories.Melee, Consume = true, Effects =
+[...] }` (JSON `"onHitDealt": { "hits": 3, "attacks": "melee", "consume": true, "effects": [...] }`; effects on what the holder
+hit, once per creature; `CountKilnHits = true` counts Kiln's own hits too), `Tags = [BuffTag.Frost]` (`"tags"`),
+`Stat.HealingReceived` (`"healing-received"`: heals received, Kiln's mod attribute `kiln:healing-received`, so perks,
+talents and affixes grant it too);
+effects: `Cleanses = [BuffTag.Poison]` (`"cleanses"`: every debuff of that kind); a block file's `"buffTags": { "0x741a5d15":
+["poison"] }` tags other buffs. Page: docs/kiln/modding/blocks.md "Statuses".
 
 **Block kinds of your own (dev.28+).** `Blocks.RegisterKind` adds a kind other mods write in C# or `blocks/*.json`;
 Kiln lowers it into items, weapons, spells, statuses and effects. A plan waits as `PendingContent` until content is

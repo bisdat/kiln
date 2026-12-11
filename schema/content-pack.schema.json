@@ -271,7 +271,7 @@
         "iconModel": { "$ref": "#/$defs/itemRef", "description": "iconModel" },
         "weaponType": { "$ref": "#/$defs/itemRef", "description": "weaponCategoryReference" },
         "perks": {
-          "description": "perkReferences[i] / perkIds[i]: a list of up to 5 (perk GUID, item:<name>, item:<name>.perkReferences[k], none, null = keep), or \"item:<name>\" for all five.",
+          "description": "perkReferences[i] / perkIds[i]: a list of up to 5 (perk GUID, a perk name: a PerkBlock of this mod by block name, <mod>:<name>, a clone name <mod>.<name> or a game perk's debug name; item:<name>, item:<name>.perkReferences[k], none, null = keep), or \"item:<name>\" for all five.",
           "oneOf": [
             { "type": "string", "pattern": "^item:", "x-kiln-ref": "items", "x-kiln-ref-forms": ["item:"] },
             {

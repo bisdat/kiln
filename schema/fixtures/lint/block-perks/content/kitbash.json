@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "comment": "A kitbash item that names PerkBlocks (0.2.0-dev.32.37): by GUID, by block name, by clone name, another mod's by mod:name, and a game perk.",
+  "items": {
+    "add": [
+      {
+        "guid": "0b6c3f52-2b7e-4d1a-9e55-6d4c1f2a7b10",
+        "name": "Fixture_Perk_Sword",
+        "base": "Weapon_Fixture_Sword",
+        "perks": ["4837f7ba-f77c-5f53-be83-0ac4f0a21244", "frost-edge", "fixture-perks.frost-edge", "fixture-perks-other:spark", "Perk_Fixture_Ice"]
+      }
+    ]
+  }
+}

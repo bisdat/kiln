@@ -286,6 +286,16 @@ public static class Events
         return Add(typeof(T), handler, priority, receiveCanceled, e => handler((T)e), null, filter);
     }
 
+    /// <summary>Kiln's own handler of <typeparamref name="T"/> that runs before every mod's handler, also their
+    /// <see cref="EventPriority.Highest"/> ones, whenever either subscribed: for a service that changes an event for everyone
+    /// (kiln.combat's healing received scales a heal before any mod sees it), so the order never depends on who subscribed
+    /// first. Subscribe it with no mod current (it is Kiln's, not the calling mod's). Since 0.2.0-dev.32.37.</summary>
+    internal static EventSubscription OnBeforeMods<T>(Action<T> handler) where T : KilnEvent
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        return Add(typeof(T), handler, EventPriority.Highest, false, e => handler((T)e), null, null, beforeMods: true);
+    }
+
     /// <summary>The entities the handlers of <paramref name="type"/> filter for, for a service that holds work for them
     /// (kiln.combat's hit hold): null when any handler takes every event of the type (no entity filter), else the union of
     /// their entity filters. Any thread; computed on demand (cache it by <see cref="Version"/>).</summary>
@@ -620,7 +630,7 @@ public static class Events
     }
 
     private static EventSubscription Add(Type type, Delegate handler, EventPriority priority, bool receiveCanceled,
-        Action<object> invoke, object? target, EventFilter? filter = null)
+        Action<object> invoke, object? target, EventFilter? filter = null, bool beforeMods = false)
     {
         if (!typeof(KilnEvent).IsAssignableFrom(type)) throw new ArgumentException($"{type} is not a KilnEvent");
         _ = QueuedLabel(type);
@@ -629,7 +639,10 @@ public static class Events
         EventSubscription sub;
         lock (Lock)
         {
-            sub = new EventSubscription(type, handler, priority, receiveCanceled, mod, ++_order, filter)
+            // OnBeforeMods: an order below every other handler's, so it sorts first among the Highest ones (their own order kept)
+            var order = ++_order;
+            if (beforeMods) order += long.MinValue / 2;
+            sub = new EventSubscription(type, handler, priority, receiveCanceled, mod, order, filter)
             {
                 Invoke = invoke,
                 Target = target,

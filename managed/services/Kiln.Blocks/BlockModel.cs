@@ -73,6 +73,12 @@ public sealed record EffectBlock : IBlock
     /// <summary>Statuses taken off the target: blocks of a mod, or <c>GameBuffs</c> constants.</summary>
     public IReadOnlyList<StatusRef>? Removes { get; init; }
 
+    /// <summary>Every debuff of these kinds taken off the target (<see cref="BuffTag"/>: <c>"poison"</c>, <c>"fire"</c>,
+    /// <c>"frost"</c>, <c>"slow"</c>, <c>"bleed"</c>, <c>"shroud"</c>, <c>"stun"</c>, <c>"wet"</c>, or a mod's own tag), as
+    /// <c>Abilities.RemoveBuffsTagged</c> does: an antidote is <c>Cleanses = [BuffTag.Poison]</c>. The server takes them off a
+    /// step after the effect happens, so a status of that kind this same effect applies goes too. Since 0.2.0-dev.32.37.</summary>
+    public IReadOnlyList<BuffTag>? Cleanses { get; init; }
+
     /// <summary>Mana, stamina and health given to the target. <c>Restore.Mana(20)</c>.</summary>
     public RestoreBlock? Restores { get; init; }
 
@@ -334,6 +340,17 @@ public sealed record StatusBlock : IBlock, ITweakable
     /// <summary>Runs on whoever has it when it ends.</summary>
     public IReadOnlyList<EffectRef>? OnExpire { get; init; }
 
+    /// <summary>Runs on what whoever has it hits: the next <see cref="HitsDealtBlock.Hits"/> hits they deal (every hit when it
+    /// says none), of the kinds <see cref="HitsDealtBlock.Attacks"/> names, and with <see cref="HitsDealtBlock.Consume"/> the
+    /// status ends with the last. The effects' target is what was hit; their caster is whoever has the status. Since
+    /// 0.2.0-dev.32.37.</summary>
+    public HitsDealtBlock? OnHitDealt { get; init; }
+
+    /// <summary>What kind of status it is (<see cref="BuffTag"/>: <c>"poison"</c>, <c>"frost"</c>, a mod's own): what
+    /// <c>BuffTags.Of</c> answers for it, and which <see cref="EffectBlock.Cleanses"/> and <c>Abilities.RemoveBuffsTagged</c>
+    /// take it off. Since 0.2.0-dev.32.37.</summary>
+    public IReadOnlyList<BuffTag>? Tags { get; init; }
+
     /// <summary>Game fields this block does not cover, set on the buff it makes: <c>Tweak = { { GameFields.Buffs.HideInUi, true } }</c>. It wins over what the block sets.</summary>
     [JsonConverter(typeof(BuffTweakConverter))]
     public FieldValues Tweak { get; init; } = new();
@@ -374,6 +391,29 @@ public enum StatusControl
     /// <summary>A creature stands and does nothing while it lasts: its AI is held off through Kiln.CreatureControl (a hold starts once its current action has
     /// ended), after the game's long stun as it starts. A player is rooted (the game has no hold for a player's input yet).</summary>
     Stun = 2,
+}
+
+/// <summary>A status's trigger on the hits its holder deals (<see cref="StatusBlock.OnHitDealt"/>): "the next 3 melee hits set
+/// the target on fire". It counts each application of the status on its own: applied again, or refreshed with more time, it
+/// starts over. Hits count when they take health from another entity and are the game's (a weapon, a spell, a creature's
+/// attack), once per creature hit (a weak spot's hit is the creature's); the hits of building-block effects, these included,
+/// count only with <see cref="CountKilnHits"/>. Since 0.2.0-dev.32.37.</summary>
+public sealed record HitsDealtBlock
+{
+    /// <summary>What happens to what was hit. Their caster is whoever has the status.</summary>
+    public required IReadOnlyList<EffectRef> Effects { get; init; }
+    /// <summary>How many hits each application gives (at least 1). Null: every hit while it lasts (with <see cref="Consume"/>,
+    /// the first).</summary>
+    public int? Hits { get; init; }
+    /// <summary>Only hits of these kinds count: <c>AttackCategories.Melee</c>, <c>Melee | Magic</c>; in JSON
+    /// <c>"melee"</c> or <c>"melee, magic"</c>. None: every kind.</summary>
+    public AttackCategories Attacks { get; init; }
+    /// <summary>True: the status ends with its last hit (the game's buffs have no stacks: it goes whole).</summary>
+    public bool Consume { get; init; }
+    /// <summary>True: Kiln's own hits count too (<c>Combat.Damage</c> hits, and the hits of building-block effects, these
+    /// included): <c>HitDealtOptions.CountKilnHits</c>. Then the trigger's own damage counts as a hit dealt, so bound it with
+    /// <see cref="Hits"/> or <see cref="Consume"/>. JSON <c>"countKilnHits": true</c>.</summary>
+    public bool CountKilnHits { get; init; }
 }
 
 /// <summary>Whether a status is a buff or a debuff.</summary>

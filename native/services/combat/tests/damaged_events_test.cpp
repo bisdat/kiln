@@ -70,9 +70,20 @@ void test_unheld_and_weakspot_capture() {
         ev.size = sizeof ev;
         ev.kind = KILN_COMBAT_DAMAGED;
         ev.id = next_id++;
-        ev.target = level_target;
+        ev.target = 200;  // fill_from_hit: the record's root target
+        kc::damaged::level_identity(ev, level_target);
+        CHECK(ev.target == level_target && ev.part == 200);  // each level reports itself; the root names the one hit
         kc::damaged::attach_damaged(active, make_group(200, level_target, 0xABCDu), false, ev, damaged_parts);
         CHECK(ev.program_id == 0x62b4d50eu);
+    }
+    {
+        KilnCombatEvent plain{};
+        plain.target = 300;  // a hit on the creature itself (no rootTarget): fill_from_hit gave the record's target
+        kc::damaged::level_identity(plain, 300);
+        CHECK(plain.target == 300 && plain.part == 300);
+        KilnCombatEvent uncopied{};  // the record could not be copied: no root known, the level stands for it
+        kc::damaged::level_identity(uncopied, 301);
+        CHECK(uncopied.target == 301 && uncopied.part == 301);
     }
 
     CHECK(damaged_parts.size() == 3);

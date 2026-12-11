@@ -53,6 +53,7 @@
 #include "boot_text_undo.h"
 #include "code_frontend.h"  // gate-writes-loops: the menu hook's reads land no Gate write (codefront::Look)
 #include "content.h"
+#include "held_warning.h"  // a kitbash "perks" reference's warning held back while a mod's PerkBlock may still come
 #include "menulayout.h"  // kiln.stationmenus: station menu layouts and the own workshops' trees (own_build)
 #include "missing_input.h"  // the attack release while the held item is one this client lacks (plain logic)
 #include "missing_item_texts.h"  // the null item's ("Missing mod item") texts in every language Kiln ships
@@ -754,6 +755,7 @@ struct CloneRec {
     uint32_t claim[KILN_WORLD_KINDS] = {};  // per world kind: the session whose registry has it (0: none)
     size_t problems = 0;                    // its kitbash problems left (each clone resolves on its own)
     bool retry = false;                     // one of them may resolve later ("the game has loaded")
+    HeldWarning held;                       // the warning of its held perk references (held_problem), due kHeldMs after the build
 };
 
 // World `kind`, in session `session`, is about to put the clone into its registry. Only that world's own registration
@@ -1324,10 +1326,7 @@ void note_crafted(Def& d, const std::string& recipe) {
 }
 
 // The kitbash problems a later retry may resolve: a reference that is not loaded yet (kiln.assets may serve it later).
-bool late_problems(const std::vector<std::string>& problems) {
-    return std::any_of(problems.begin(), problems.end(),
-                       [](const std::string& w) { return w.find("the game has loaded") != std::string::npos; });
-}
+bool late_problems(const std::vector<std::string>& problems) { return std::any_of(problems.begin(), problems.end(), late_problem); }
 
 // *retry: this clone has a reference that may resolve later (late_problems).
 uintptr_t build_clone(Def& d, uintptr_t base, WorldState& ws, bool* retry, uint32_t* shown_root, std::string* why) {
@@ -1414,7 +1413,11 @@ uintptr_t build_clone(Def& d, uintptr_t base, WorldState& ws, bool* retry, uint3
                  "(the base's values stay; a program: none): %s", d.name.c_str(), ko.problems.size(), fields.c_str());
         } else {
             for (const std::string& w : ko.problems)
-                LOGW("new content: item %s: %s (skipped; the base's value stays)", d.name.c_str(), w.c_str());
+                if (held_problem(w))
+                    LOGI("new content: item %s: %s (looked for again; it warns if it is still missing in %llu s)", d.name.c_str(),
+                         w.c_str(), static_cast<unsigned long long>(kHeldMs / 1000));
+                else
+                    LOGW("new content: item %s: %s (skipped; the base's value stays)", d.name.c_str(), w.c_str());
         }
         if (!ko.writes.empty() || !ko.blobs.empty())
             LOGI("new content: item %s: %zu reference / visual field(s) and %zu list(s) from kitbash%s", d.name.c_str(),
@@ -2019,6 +2022,7 @@ bool sync_world_pass(uint32_t kind, uintptr_t world) {
                     continue;
                 }
                 c.problems = d.warnings.size();
+                if (std::any_of(d.warnings.begin(), d.warnings.end(), held_problem)) c.held.start(GetTickCount64());
                 it = d.clones.emplace(base.info, c).first;
                 d.error.clear();
                 set_alias(d.guid, d.icon_guid);  // the UI's icon texture: the base item's, or "icon"'s
@@ -2836,7 +2840,14 @@ void retry_kitbash(uint32_t kind, WorldState& ws) {
                 const KitbashModScope mod(own.empty() ? nullptr : &own, d.guid);
                 for (auto& [key, val] : d.kitbash.items()) kitbash(L.item, key, val, find, all, &ko, clone);
             }
-            if (ko.problems.size() >= c.problems) continue;
+            if (ko.problems.size() >= c.problems) {
+                // still the same: a held perk reference warns once its time is up
+                if (c.held.due(GetTickCount64())) {
+                    for (const std::string& w : ko.problems)
+                        if (held_problem(w)) LOGW("new content: item %s: %s (skipped; the base's value stays)", d.name.c_str(), w.c_str());
+                }
+                continue;
+            }
             if (d.placeholder) placeholder_clear_programs(&ko);  // still unresolved: still none (build_item)
             for (const RefWrite& w : ko.writes) std::memcpy(p + w.f->offset, w.bytes, w.f->bytes);
             for (const BlobWrite& b : ko.blobs)

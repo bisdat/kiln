@@ -301,7 +301,8 @@ if (Capabilities.Is("combat.damage_calc"))
 | `Stat.Of(attr, slot)`, `EquipBonus.Of(attr, slot)` (Kiln.Blocks) | the attribute in a block's `Modifies` and in armour's `Bonus` |
 
 ### Names and ids
-- The key is `<your mod's id>:<name>` (`"mymod:spell-echo"`; Kiln's own: `"kiln:..."`), so two mods never clash. A name is
+- The key is `<your mod's id>:<name>` (`"mymod:spell-echo"`; Kiln's own: `"kiln:..."`, such as `"kiln:healing-received"`,
+  `Attributes.HealingReceived`, which Kiln applies to heals: [combat.md](combat.md#healing-received-since-020-dev3237)), so two mods never clash. A name is
   lower-case letters, digits, `-`, `_` and `.`, starting with a letter, at most 64 characters.
 - Each mod attribute has four attribute ids, like the game's: FNV-1a-32 of a GUID made from the key and the slot (RFC 4122
   version 5 in Kiln's namespace), the same on every machine and every start. A definition that would reuse another mod

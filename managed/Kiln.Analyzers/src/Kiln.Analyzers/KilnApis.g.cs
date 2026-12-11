@@ -8,6 +8,7 @@ internal static partial class KilnApis
     /// <summary>Documentation ids of public members that throw when called off the tick thread (KILN101).</summary>
     internal static readonly string[] TickThread =
     {
+        "M:Kiln.Abilities.AddHealingReceivedWhile(Kiln.BuffId,System.Double)", // Abilities.AddHealingReceivedWhile(BuffId, double): Game.AssertTickThread
         "M:Kiln.Abilities.ApplyBuff(Kiln.EntityId,System.Guid,System.Nullable{System.TimeSpan},Kiln.EntityId)", // Abilities.ApplyBuff(EntityId, Guid, TimeSpan?, EntityId): Game.AssertTickThread
         "M:Kiln.Abilities.ApplyBuffById(Kiln.EntityId,System.UInt32,System.Nullable{System.TimeSpan},Kiln.EntityId)", // Abilities.ApplyBuffById(EntityId, uint, TimeSpan?, EntityId): via Abilities.ApplyBuff(EntityId, Guid, TimeSpan?, EntityId)
         "M:Kiln.Abilities.ApplyBuffWithItem(Kiln.EntityId,System.Guid,System.UInt32,System.Nullable{System.TimeSpan},Kiln.EntityId)", // Abilities.ApplyBuffWithItem(EntityId, Guid, uint, TimeSpan?, EntityId): Game.AssertTickThread
@@ -42,6 +43,7 @@ internal static partial class KilnApis
         "M:Kiln.Abilities.Natives.RegisterSync(System.String,System.Int32,Kiln.NativeSyncHandler)", // Abilities.Natives.RegisterSync(string, int, NativeSyncHandler): Game.AssertTickThread
         "M:Kiln.Abilities.Natives.Wrap(System.String,Kiln.NativeWrapHandler,System.Int32)", // Abilities.Natives.Wrap(string, NativeWrapHandler, int): via AbilitiesDispatch.AddWrap(uint, NativeWrapHandler, int)
         "M:Kiln.Abilities.OnDamage(Kiln.DamageHandler,System.Int32)", // Abilities.OnDamage(DamageHandler, int): via AbilitiesDispatch.AddWrap(uint, NativeWrapHandler, int)
+        "M:Kiln.Abilities.OnHitDealtWhile(Kiln.BuffId,System.Action{Kiln.BuffHitDealt},Kiln.HitDealtOptions)", // Abilities.OnHitDealtWhile(BuffId, Action<BuffHitDealt>, HitDealtOptions?): Game.AssertTickThread
         "M:Kiln.Abilities.PlaySequence(Kiln.EntityId,System.Guid,Kiln.SequenceOptions)", // Abilities.PlaySequence(EntityId, Guid, SequenceOptions): Game.AssertTickThread
         "M:Kiln.Abilities.PlaySequence(Kiln.EntityId,System.Guid,System.Boolean)", // Abilities.PlaySequence(EntityId, Guid, bool): via Abilities.PlaySequence(EntityId, Guid, SequenceOptions)
         "M:Kiln.Abilities.Programs.Refresh", // Abilities.Programs.Refresh(): Game.AssertTickThread
@@ -50,6 +52,7 @@ internal static partial class KilnApis
         "M:Kiln.Abilities.RemoveBuff(Kiln.EntityId,System.Guid)", // Abilities.RemoveBuff(EntityId, Guid): via Abilities.Remove(EntityId, Guid, uint)
         "M:Kiln.Abilities.RemoveBuff(Kiln.EntityId,System.UInt32)", // Abilities.RemoveBuff(EntityId, uint): via Abilities.Remove(EntityId, Guid, uint)
         "M:Kiln.Abilities.RemoveBuffs(Kiln.EntityId,Kiln.BuffSlots)", // Abilities.RemoveBuffs(EntityId, BuffSlots): Game.AssertTickThread
+        "M:Kiln.Abilities.RemoveBuffsTagged(Kiln.EntityId,Kiln.BuffTag,Kiln.BuffSlots)", // Abilities.RemoveBuffsTagged(EntityId, BuffTag, BuffSlots): Game.AssertTickThread
         "M:Kiln.Abilities.RenewBuff(Kiln.EntityId,System.UInt32,System.TimeSpan,Kiln.EntityId)", // Abilities.RenewBuff(EntityId, uint, TimeSpan, EntityId): Game.AssertTickThread
         "M:Kiln.Abilities.RunImpact(System.Guid,Kiln.WorldPosition,Kiln.ImpactOptions)", // Abilities.RunImpact(Guid, WorldPosition, ImpactOptions?): Game.AssertTickThread
         "M:Kiln.Abilities.RunImpact(System.String,Kiln.WorldPosition,Kiln.ImpactOptions)", // Abilities.RunImpact(string, WorldPosition, ImpactOptions?): via Abilities.RunImpact(Guid, WorldPosition, ImpactOptions?)
@@ -258,6 +261,7 @@ internal static partial class KilnApis
         "M:Kiln.Chat.TellIfOnline(Kiln.PlayerRef,System.String)", // Chat.TellIfOnline(PlayerRef, string): Services.RequireTickThread
         "M:Kiln.Chat.TellRich(Kiln.EntityId,Kiln.ChatText)", // Chat.TellRich(EntityId, ChatText): Services.RequireTickThread
         "M:Kiln.Chat.TellRichIfOnline(Kiln.PlayerRef,Kiln.ChatText)", // Chat.TellRichIfOnline(PlayerRef, ChatText): Services.RequireTickThread
+        "M:Kiln.Combat.AddHealingReceived(Kiln.EntityId,System.Double)", // Combat.AddHealingReceived(EntityId, double): Game.AssertTickThread
         "M:Kiln.Combat.Damage(Kiln.EntityId,System.Int32,Kiln.EntityId,Kiln.DamageOptions)", // Combat.Damage(EntityId, int, EntityId, DamageOptions?): via Combat.Hit(EntityId, int, EntityId, DamageOptions, bool)
         "M:Kiln.Combat.GetHealth(Kiln.EntityId)", // Combat.GetHealth(EntityId): via Combat.TryGetHealth(EntityId, out Health)
         "M:Kiln.Combat.GetMaxHealth(Kiln.EntityId)", // Combat.GetMaxHealth(EntityId): via Combat.MaxHealthCall(EntityId, Combat.MaxHealthOp, int, string)
