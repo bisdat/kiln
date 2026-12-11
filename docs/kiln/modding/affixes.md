@@ -49,7 +49,7 @@ needs no call.
 
 | Block | Fields |
 |---|---|
-| `AffixBlock` | `Name` (what players read; kept with every roll), `Stat` (a [`Stat`](blocks.md#statuses) constant, or `new Stat("my-key", guid, Whole: true)` for another attribute of the game), `Tiers` (1 to 16, the weakest first), `Stacks` (default true), `Group` |
+| `AffixBlock` | `Name` (what players read; kept with every roll), `Stat` (a [`Stat`](blocks.md#statuses) constant, `Stat.Of(GameAttributes.X)` for any of the game's attributes since 0.2.0-dev.32.37 ([attributes](../services/attributes.md)), or `new Stat("my-key", guid, Whole: true)`), `Tiers` (1 to 16, the weakest first), `Stacks` (default true), `Group` |
 | `AffixTier` | `Min`, `Max`: whole points for a whole-number stat (`Strength`: 3), a share for the others (`MoveSpeed`: 0.05 is 5 %). Never 0, one sign (negative ranges make a curse). `Step`: the grid a value lies on (default 1, or 0.01 for a share). `Weight`: how likely this tier is, among the tiers the item's level allows. `MinItemLevel` (default 0; at least one tier with a weight above 0 must allow any level) |
 | `AffixPoolBlock` | `Items`: the item types that roll from it (`GameItems` constants, or items of the mod by block name); left out: any item with an item entity of its own (gear, tools). `Affixes`: entries of `Affix` (a name of this mod, or `"other-mod:name"`) and `Weight`. `Min`, `Max`: how many different affixes one roll gives (0 to 8, default 1 and 1). A pool whose entries can never give `Min` (entries with a weight above 0, one per group) is refused with a `BlockError` on `min` |
 
@@ -82,7 +82,7 @@ group), the roll is refused with a reason that says which, and the item keeps wh
 | `Affixes.Set(item, list)` | gives the item exactly these (for commands and tools); the affixes need not be defined now |
 | `Affixes.Remove(item, affix)` / `Clear(item)` | takes one, or all, off: true when something went |
 | `Affixes.Active(player)` | what Kiln holds on the player now: `ActiveAffix(Affix, Stat, Value, Item)` |
-| `Affixes.StatOf(entity, stat)` → `Task<double?>` | the value the game's attribute holds now, read by the game's own attribute read two or three steps later: what every modifier adds up to. For a resistance: the share of that damage still taken |
+| `Affixes.StatOf(entity, stat)` → `Task<double?>` | the value the game's attribute holds now, read by the game's own attribute read two or three steps later: what every modifier adds up to. For a resistance: the share of that damage still taken. On the tick thread, `AttributeValues.Read(entity, stat.Id)` (since 0.2.0-dev.32.37) reads it at once |
 | `Affixes.Find(id)` / `FindPool(id)` | a definition of a loaded mod, whichever route made it (the same handle as `Blocks.Find`), or null |
 
 Results follow [the contract](contract.md): a refusal by the rules is `AffixResult.Ok == false` with a `Reason` (nothing

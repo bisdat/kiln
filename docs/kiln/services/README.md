@@ -21,6 +21,7 @@ available is generated from a boot's `capabilities.json`: [../status.generated.m
 |---|---|
 | [abilities.md](abilities.md) | kiln.abilities: scripted abilities, per-cast tweaks of the game's spells, Kiln natives for Impact programs, action sequences |
 | [assets.md](assets.md) | kiln.assets: mod resources, overrides, icons and retextures |
+| [attributes.md](attributes.md) | The game's 307 attributes: the `GameAttributes` catalog and `AttributeId`, `Stat.Of` for any of them, `Player.Attribute` (kiln.attributes) and the Attributes screen (`Player.Attributes`), since 0.2.0-dev.32.37 |
 | [audio.md](audio.md) | kiln.audio / Kiln.Audio: sounds, music, voice-over and narration |
 | [build.md](build.md) | kiln.build: world edits the game saves and replicates |
 | [build-blocks.md](build-blocks.md) | kiln.build / Kiln.Build: block queries and controlled breaking (since 0.2.0-dev.30.6) |

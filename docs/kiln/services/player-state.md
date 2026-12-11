@@ -37,6 +37,8 @@ foreach (var p in Players.All)
 | `PlayerStates.Read(entity)`, `Is`, `Check`, `BuffsOf`, `EquipmentOf`, `BuffsGivenBy(item)` | by entity id |
 | `PlayerStates.ClientActions` | the commands a client can send, by the game's field names |
 | `PlayerStates.Available`, `Status` | what works on this build |
+| `player.Attributes()` (since 0.2.0-dev.32.37) | every row of the game's Attributes screen (`PlayerAttributeSheet`: the left panel, Basics, Damage, Protection), from `keen::ecs::NetworkPlayerAttributes`, with each number and its text as the screen shows it. Any side: on a joined client it is the only attribute data there is. [attributes.md](attributes.md#reading-the-attributes-screen-playerattributes) |
+| `player.Attribute(GameAttributes.X)` (since 0.2.0-dev.32.37) | any of the game's 307 attributes, effective value, through the game's registry. Server world only (null on a joined client). [attributes.md](attributes.md#reading-an-attribute-playerattribute) |
 
 **Threads.** Live on the world's own thread: the tick thread on a server or host, the main thread on a joined client. That is where `OnTick` and event handlers run. From any other thread, `Read`, `Is` and `Check` give the copy from the last tick, and null the first time: an off-thread read starts the scan for a minute. `Equipment`, `Buffs` and item names are for the world's thread.
 
