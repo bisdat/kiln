@@ -1,1 +1,33 @@
 #nullable enable
+Kiln.AttributeFormat
+Kiln.AttributeFormat.MetersPerSecond = 8 -> Kiln.AttributeFormat
+Kiln.AttributeFormat.Milliseconds = 6 -> Kiln.AttributeFormat
+Kiln.AttributeFormat.Multiplier = 3 -> Kiln.AttributeFormat
+Kiln.AttributeFormat.Number = 0 -> Kiln.AttributeFormat
+Kiln.AttributeFormat.Percent = 4 -> Kiln.AttributeFormat
+Kiln.AttributeFormat.Points = 1 -> Kiln.AttributeFormat
+Kiln.AttributeFormat.Seconds = 7 -> Kiln.AttributeFormat
+Kiln.AttributeFormat.Share = 2 -> Kiln.AttributeFormat
+Kiln.AttributeFormat.Susceptibility = 5 -> Kiln.AttributeFormat
+Kiln.AttributeFormats
+Kiln.AttributeId
+Kiln.AttributeId.AttributeId() -> void
+Kiln.AttributeId.AttributeId(uint Value) -> void
+Kiln.AttributeId.Deconstruct(out uint Value) -> void
+Kiln.AttributeId.DisplayName.get -> string!
+Kiln.AttributeId.DisplayNameSource.get -> Kiln.DisplayNameSource
+Kiln.AttributeId.Equals(Kiln.AttributeId other) -> bool
+Kiln.AttributeId.IsNone.get -> bool
+Kiln.AttributeId.Value.get -> uint
+Kiln.AttributeId.Value.init -> void
+override Kiln.AttributeId.GetHashCode() -> int
+override Kiln.AttributeId.ToString() -> string!
+static Kiln.AttributeFormats.Display(Kiln.AttributeFormat format, double value) -> string!
+static Kiln.AttributeId.Of(System.Guid attribute) -> Kiln.AttributeId
+static Kiln.AttributeId.implicit operator Kiln.AttributeId(System.Guid attribute) -> Kiln.AttributeId
+static Kiln.AttributeId.implicit operator Kiln.AttributeId(uint id) -> Kiln.AttributeId
+static Kiln.AttributeId.implicit operator uint(Kiln.AttributeId id) -> uint
+static Kiln.AttributeId.operator !=(Kiln.AttributeId left, Kiln.AttributeId right) -> bool
+static Kiln.AttributeId.operator ==(Kiln.AttributeId left, Kiln.AttributeId right) -> bool
+static readonly Kiln.AttributeId.None -> Kiln.AttributeId
+~override Kiln.AttributeId.Equals(object obj) -> bool

@@ -84,6 +84,12 @@ bool drops_hit(uintptr_t world, const uint8_t* hit, int32_t change);
 void pre(uintptr_t world);
 void world_reset();
 }  // namespace kc::shelter
+namespace kc::modattr {  // modattr.cpp: kiln.combat.modattr (Attributes.Define), mods' own attributes (0.2.0-dev.32.37)
+void boot(const KilnApi* api, KilnOwner owner);
+void on_ready();
+void pre(uintptr_t world);
+void world_reset();
+}  // namespace kc::modattr
 namespace kc::damage {  // damage.cpp: kiln.combat.damage (Combat.OnDamageCalculated), published by this plugin too
 void boot(const KilnApi* api, KilnOwner owner, bool hits, bool (*pending_index)(uintptr_t record, uint32_t* index));
 Landings land_step(uint8_t* data, uint64_t count, const HitLayout& layout, bool (*already_hit)(void* user, uint32_t impact, uint32_t target),
@@ -1194,6 +1200,7 @@ void reset_world(const char* why) {
     }
     kc::damage::world_reset();
     kc::shelter::world_reset();  // every shelter hold ends with its world
+    kc::modattr::world_reset();  // mod attribute values live as long as their world (rebuilt from gear, buffs and skills)
     g_registry.store(nullptr);
     g_system.store(nullptr);
     g_world.store(0, std::memory_order_release);
@@ -1464,6 +1471,7 @@ void on_pre_impl(const KilnTickInfo* tick) {
     kc::gatebind::pre(tick->step);  // the Gate's damage / kill actions and the old API's hits answered
     villager_guard_pre();
     kc::shelter::pre(w);  // sheltered players: the aggro scan, holds of players gone
+    kc::modattr::pre(w);  // mod attributes: the natives' attachments, players who left, entities gone
 
     const KilnCombatListenerFn fn = g_listener.load();
     const uint32_t interest = fn ? g_interest.load() : 0;
@@ -3323,6 +3331,7 @@ void KILN_CALL on_ready(void*) {
     kc::speed::on_ready();
     kc::hostility::on_ready();
     kc::shelter::on_ready();
+    kc::modattr::on_ready();
     char path[1024] = {};
     size_t len = 0;
     if (g_api->path(KILN_PATH_DATA, path, sizeof path - 32, &len) == KILN_OK) {
@@ -3434,6 +3443,8 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     api->register_service(owner, KilnStr{KILN_VILLAGER_GUARD_SERVICE, std::strlen(KILN_VILLAGER_GUARD_SERVICE)}, &kGuardTable);
     // the shelter (kiln.combat.shelter, row combat.shelter): the villager guard's civilian path for players, on the same hook
     kc::shelter::boot(api, owner, g_hits_ok);
+    // kiln.combat.modattr (0.2.0-dev.32.37): mods' own attributes; attaches to the attribute natives once one is defined
+    kc::modattr::boot(api, owner);
     // kiln.combat.damage (0.2.0-dev.32.9, kiln#174): the end of the game's damage computation; links only with a handler
     kc::damage::boot(api, owner, g_hits_ok, &damage_pending_index);
     if (!kiln::retire::attach(api, owner, &owner_retiring)) LOGI("kiln.hooks has no owner cleanup: a revoked owner's subscriptions stay");

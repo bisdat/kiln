@@ -1,1 +1,5 @@
 #nullable enable
+Kiln.EquipBonus.Attribute.get -> System.Guid
+Kiln.EquipBonus.Attribute.init -> void
+static Kiln.EquipBonus.Of(Kiln.ModAttribute! attribute, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Value) -> Kiln.EquipBonus!
+static Kiln.Stat.Of(Kiln.ModAttribute! attribute, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Value) -> Kiln.Stat!

@@ -255,6 +255,34 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
         PhysicalArmor, MagicalArmor, Block,
         ResistPhysical, ResistMagical, ResistCut, ResistPierce, ResistBlunt, ResistFire, ResistIce, ResistLightning, ResistShroud, ResistPoison,
     ];
+
+    /// <summary>A mod's own attribute as a stat (<see cref="Attributes.Define"/>): a perk, a status, a talent, an affix or a
+    /// skill node that names it grants it through the game's own modifier, as it grants the game's attributes
+    /// (<c>Modifies = { [Stat.Of(echo)] = 0.15 }</c>). By default a modifier changes the attribute's Adder (a plain add to
+    /// its value); <paramref name="slot"/> picks its Base or its Multiplier instead. Its key is the attribute's
+    /// (<c>"mymod:spell-echo"</c>, with <c>":base"</c> or <c>":multiplier"</c> for those slots), which JSON takes too.
+    /// Since 0.2.0-dev.32.37.</summary>
+    /// <exception cref="ArgumentNullException"><paramref name="attribute"/> is null.</exception>
+    public static Stat Of(ModAttribute attribute, ModAttributeSlot slot = ModAttributeSlot.Value)
+    {
+        ArgumentNullException.ThrowIfNull(attribute);
+        var key = slot is ModAttributeSlot.Value or ModAttributeSlot.Adder ? attribute.Key : attribute.Key + ":" + slot.ToString().ToLowerInvariant();
+        return new Stat(key, attribute.GuidOf(slot == ModAttributeSlot.Value ? ModAttributeSlot.Adder : slot),
+            Whole: attribute.Whole && slot != ModAttributeSlot.Multiplier);
+    }
+
+    /// <summary>A mod attribute's stat named by its key (<c>"mymod:spell-echo"</c>, <c>"mymod:spell-echo:base"</c>); null
+    /// when no mod attribute has it.</summary>
+    internal static Stat? OfModKey(string? key)
+    {
+        if (string.IsNullOrEmpty(key) || !key.Contains(':')) return null;
+        if (Attributes.FindMod(key) is { } whole) return Of(whole);
+        var at = key.LastIndexOf(':');
+        if (at > 0 && Attributes.FindMod(key[..at]) is { } a &&
+            Enum.TryParse<ModAttributeSlot>(key[(at + 1)..], ignoreCase: true, out var slot) && slot != ModAttributeSlot.Value)
+            return Of(a, slot);
+        return null;
+    }
 }
 
 internal sealed class TemplateRefConverter : JsonConverter<TemplateRef>
@@ -332,6 +360,7 @@ internal sealed class StatConverter : JsonConverter<Stat>
     {
         var known = Stat.All.FirstOrDefault(x => x.Key == s);
         if (known != null) return known;
+        if (Stat.OfModKey(s) is { } mod) return mod;  // a mod's own attribute (since 0.2.0-dev.32.37)
         if (Guid.TryParse(s, out var g)) return new Stat(s!, g);
         throw new JsonException($"\"{s}\" is not a stat; there are {string.Join(", ", Stat.All.Select(x => x.Key))}");
     }

@@ -84,7 +84,10 @@ internal sealed class StationRefConverter : JsonConverter<StationRef>
 internal sealed class EquipBonusConverter : JsonConverter<EquipBonus>
 {
     private static EquipBonus Find(string? key) => EquipBonus.All.FirstOrDefault(x => x.Key == key)
-        ?? throw new JsonException($"\"{key}\" is not an EquipBonus; there are {string.Join(", ", EquipBonus.All.Select(x => x.Key))}");
+        ?? (Stat.OfModKey(key) is { } mod && Attributes.FindMod(mod.Attribute) is { } a  // a mod's own attribute (since 0.2.0-dev.32.37)
+            ? new EquipBonus(mod.Key, "", 0, a.Whole ? "Normal" : "Percentage", mod.Whole) { Attribute = mod.Attribute }
+            : null)
+        ?? throw new JsonException($"\"{key}\" is not an EquipBonus; there are {string.Join(", ", EquipBonus.All.Select(x => x.Key))}, and mod attributes by key (\"mymod:spell-echo\")");
     public override EquipBonus? Read(ref Utf8JsonReader r, Type t, JsonSerializerOptions o) => Find(r.GetString());
     public override void Write(Utf8JsonWriter w, EquipBonus v, JsonSerializerOptions o) => w.WriteStringValue(v.Key);
     public override EquipBonus ReadAsPropertyName(ref Utf8JsonReader r, Type t, JsonSerializerOptions o) => Find(r.GetString());

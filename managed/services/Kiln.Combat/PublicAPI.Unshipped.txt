@@ -1,1 +1,97 @@
 #nullable enable
+Kiln.AttributeFormula
+Kiln.AttributeFormulaInput
+Kiln.AttributeFormulaInput.Attribute.get -> Kiln.ModAttribute!
+Kiln.AttributeFormulaInput.AttributeFormulaInput() -> void
+Kiln.AttributeFormulaInput.Entity.get -> Kiln.EntityId
+Kiln.AttributeFormulaInput.Get(Kiln.AttributeId attribute) -> double
+Kiln.AttributeFormulaInput.Value.get -> double
+Kiln.ModAttribute
+Kiln.ModAttribute.Add(Kiln.EntityId entity, double delta, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Adder) -> double
+Kiln.ModAttribute.Default.get -> double
+Kiln.ModAttribute.Description.get -> string?
+Kiln.ModAttribute.DisplayName.get -> string!
+Kiln.ModAttribute.DisplayValue(double value) -> string!
+Kiln.ModAttribute.Format.get -> Kiln.AttributeFormat
+Kiln.ModAttribute.Get(Kiln.EntityId entity) -> double
+Kiln.ModAttribute.Get(Kiln.EntityId entity, Kiln.ModAttributeSlot slot) -> double
+Kiln.ModAttribute.GetValues(Kiln.EntityId entity) -> Kiln.ModAttributeValues
+Kiln.ModAttribute.Guid.get -> System.Guid
+Kiln.ModAttribute.GuidOf(Kiln.ModAttributeSlot slot) -> System.Guid
+Kiln.ModAttribute.HasFormula.get -> bool
+Kiln.ModAttribute.Id.get -> Kiln.AttributeId
+Kiln.ModAttribute.IdOf(Kiln.ModAttributeSlot slot) -> Kiln.AttributeId
+Kiln.ModAttribute.Key.get -> string!
+Kiln.ModAttribute.Max.get -> double
+Kiln.ModAttribute.Min.get -> double
+Kiln.ModAttribute.Mod.get -> string!
+Kiln.ModAttribute.Name.get -> string!
+Kiln.ModAttribute.Set(Kiln.EntityId entity, double value, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Base) -> double
+Kiln.ModAttribute.Whole.get -> bool
+Kiln.ModAttributeChangedEvent
+Kiln.ModAttributeChangedEvent.Attribute.get -> Kiln.ModAttribute!
+Kiln.ModAttributeChangedEvent.Entity.get -> Kiln.EntityId
+Kiln.ModAttributeChangedEvent.Involves(Kiln.EntityId entity) -> bool
+Kiln.ModAttributeChangedEvent.Value.get -> double
+Kiln.ModAttributeOptions
+Kiln.ModAttributeOptions.<Clone>$() -> Kiln.ModAttributeOptions!
+Kiln.ModAttributeOptions.Default.get -> double
+Kiln.ModAttributeOptions.Default.init -> void
+Kiln.ModAttributeOptions.Description.get -> string?
+Kiln.ModAttributeOptions.Description.init -> void
+Kiln.ModAttributeOptions.DisplayName.get -> string?
+Kiln.ModAttributeOptions.DisplayName.init -> void
+Kiln.ModAttributeOptions.Equals(Kiln.ModAttributeOptions? other) -> bool
+Kiln.ModAttributeOptions.Format.get -> Kiln.AttributeFormat
+Kiln.ModAttributeOptions.Format.init -> void
+Kiln.ModAttributeOptions.Formula.get -> Kiln.AttributeFormula?
+Kiln.ModAttributeOptions.Formula.init -> void
+Kiln.ModAttributeOptions.Max.get -> double
+Kiln.ModAttributeOptions.Max.init -> void
+Kiln.ModAttributeOptions.Min.get -> double
+Kiln.ModAttributeOptions.Min.init -> void
+Kiln.ModAttributeOptions.ModAttributeOptions() -> void
+Kiln.ModAttributeOptions.Replicated.get -> bool
+Kiln.ModAttributeOptions.Replicated.init -> void
+Kiln.ModAttributeOptions.Shown.get -> bool
+Kiln.ModAttributeOptions.Shown.init -> void
+Kiln.ModAttributeSlot
+Kiln.ModAttributeSlot.Adder = 3 -> Kiln.ModAttributeSlot
+Kiln.ModAttributeSlot.Base = 1 -> Kiln.ModAttributeSlot
+Kiln.ModAttributeSlot.Multiplier = 2 -> Kiln.ModAttributeSlot
+Kiln.ModAttributeSlot.Value = 0 -> Kiln.ModAttributeSlot
+Kiln.ModAttributeValues
+Kiln.ModAttributeValues.Adder.get -> double
+Kiln.ModAttributeValues.Adder.init -> void
+Kiln.ModAttributeValues.Base.get -> double
+Kiln.ModAttributeValues.Base.init -> void
+Kiln.ModAttributeValues.Deconstruct(out double Base, out double Multiplier, out double Adder, out double Slots, out double Value, out bool Own) -> void
+Kiln.ModAttributeValues.Equals(Kiln.ModAttributeValues other) -> bool
+Kiln.ModAttributeValues.ModAttributeValues() -> void
+Kiln.ModAttributeValues.ModAttributeValues(double Base, double Multiplier, double Adder, double Slots, double Value, bool Own) -> void
+Kiln.ModAttributeValues.Multiplier.get -> double
+Kiln.ModAttributeValues.Multiplier.init -> void
+Kiln.ModAttributeValues.Own.get -> bool
+Kiln.ModAttributeValues.Own.init -> void
+Kiln.ModAttributeValues.Slots.get -> double
+Kiln.ModAttributeValues.Slots.init -> void
+Kiln.ModAttributeValues.Value.get -> double
+Kiln.ModAttributeValues.Value.init -> void
+override Kiln.ModAttribute.ToString() -> string!
+override Kiln.ModAttributeChangedEvent.ToString() -> string!
+override Kiln.ModAttributeOptions.Equals(object? obj) -> bool
+override Kiln.ModAttributeOptions.GetHashCode() -> int
+override Kiln.ModAttributeOptions.ToString() -> string!
+override Kiln.ModAttributeValues.GetHashCode() -> int
+static Kiln.Attributes.Define(string! name, Kiln.ModAttributeOptions? options = null) -> Kiln.ModAttribute!
+static Kiln.Attributes.FindMod(Kiln.AttributeId id) -> Kiln.ModAttribute?
+static Kiln.Attributes.FindMod(string! key) -> Kiln.ModAttribute?
+static Kiln.Attributes.Mods.get -> System.Collections.Generic.IReadOnlyList<Kiln.ModAttribute!>!
+static Kiln.ModAttribute.implicit operator Kiln.AttributeId(Kiln.ModAttribute! attribute) -> Kiln.AttributeId
+static Kiln.ModAttributeOptions.operator !=(Kiln.ModAttributeOptions? left, Kiln.ModAttributeOptions? right) -> bool
+static Kiln.ModAttributeOptions.operator ==(Kiln.ModAttributeOptions? left, Kiln.ModAttributeOptions? right) -> bool
+static Kiln.ModAttributeValues.operator !=(Kiln.ModAttributeValues left, Kiln.ModAttributeValues right) -> bool
+static Kiln.ModAttributeValues.operator ==(Kiln.ModAttributeValues left, Kiln.ModAttributeValues right) -> bool
+virtual Kiln.AttributeFormula.Invoke(in Kiln.AttributeFormulaInput input) -> double
+~override Kiln.ModAttributeValues.Equals(object obj) -> bool
+~override Kiln.ModAttributeValues.ToString() -> string
