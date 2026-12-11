@@ -35,7 +35,7 @@ namespace DocSnippets.docs_modding_spells_2
     {
         public async Task Run()
         {
-#line 180 "docs/kiln/modding/spells.md"
+#line 185 "docs/kiln/modding/spells.md"
 Spells.Define("storm", new SpellBlock
 {
     Name = "Storm", Level = 20,
