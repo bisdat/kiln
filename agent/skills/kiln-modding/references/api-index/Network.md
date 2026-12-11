@@ -5,6 +5,7 @@
 - `const ChannelVersion = "1" -> string` — The version of the config sync channel.
 - `static CheckRoundTrip(ConfigFile file) -> string` — A self-check of the client side on one config of this process (tick thread; a lab / diagnostic tool): takes the...
 - `static LastReceived { get; } -> (uint StateId, int Configs)?` — Client: the last state the server sent (id, configs), or null.
+- `static LockedReceived { get; } -> (uint StateId, int Configs)?` `upcoming` — Client: the server's locked settings are in use (the lock state id and its configs), or null.
 - `static ServerConfigs { get; } -> int` — Client: the server's config state is in use (configs with server values right now).
 - `static Serving { get; } -> (uint StateId, int Configs)?` — Server: configs with [Synced] entries being sent, and the state id.
 
@@ -409,7 +410,7 @@ enum: Unreliable, Reliable, RestartBrokenSession
 - `SteamResult { get; init; } -> int` — Steam's EResult when Steam was called (1 = OK), else 0.
 
 ## SyncSettings — `kiln/config/sync.json`: what Kiln's server-to-client sync (content and configs) does.
-- `AcceptConfigs { get; set; } -> bool` — Client: whether to use a server's `[Synced]` config values while connected.
+- `AcceptConfigs { get; set; } -> bool` — Client: whether to use a server's `[Synced]` config values and its locked settings...
 - `AcceptContent { get; set; } -> bool` — Client: whether to apply a server's content changes while connected.
 - `static Current { get; } -> SyncSettings` — The settings in use (registered as Kiln's config "sync" at the first use on the tick thread; defaults before that).
 - `MatchServer { get; set; } -> bool` — Client: whether to also put back, while connected, what this game changed on its own (local mods and data packs)...

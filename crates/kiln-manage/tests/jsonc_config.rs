@@ -314,3 +314,103 @@ fn soft_range_sides_bound_nothing_and_the_hard_side_stays() {
     assert!(back.get("softMin").is_none() && back.get("softMax").is_none());
     assert_eq!(serde_json::to_value(&s.entries[0]).unwrap()["softMax"], json!(true));
 }
+
+/// A file only its snapshot announces (a client config on a dedicated server: Kiln wrote the snapshot, no values file
+/// yet): `list` shows it and `read` gives the defaults with the snapshot's schema, so the launcher's locked-settings page
+/// can list its entries. A file with neither is still not_found.
+#[test]
+fn a_snapshot_only_file_reads_as_its_defaults() {
+    let t = kiln_dir("snapshot-only");
+    std::fs::remove_file(t.0.join("big-stacks.json")).unwrap();
+    let l = config::list(&t.0).unwrap();
+    assert_eq!(l.len(), 1);
+    assert!(l[0].modified.is_none() && l[0].has_schema);
+    let d = config::read(&t.0, "big-stacks.json").unwrap();
+    assert_eq!(d.text, "");
+    assert_eq!(d.values, json!({}));
+    assert!(d.errors.is_empty());
+    assert_eq!(d.schema.unwrap().entries.len(), 4);
+    assert_eq!(config::read(&t.0, "missing.json").unwrap_err().code, ErrorCode::NotFound);
+    // an edit then makes the file, as for any other config
+    let d = config::set(&t.0, "big-stacks.json", "limits.multiplier", &json!(3)).unwrap();
+    assert_eq!(d.values["limits"]["multiplier"], 3);
+    assert!(t.0.join("big-stacks.json").is_file());
+}
+
+/// `[Personal("why")]` (server-locked settings): optional on entries and sections, "" = marked without a reason, kept
+/// through a read and written back only when there.
+#[test]
+fn the_personal_hint_round_trips_and_is_absent_when_unset() {
+    let s: SchemaSnapshot = serde_json::from_value(json!({
+        "format": 1, "source": "kiln", "file": "x-client.json", "id": "x-client", "mod": "x", "kind": "client",
+        "sections": [{"path": "look", "synced": false, "personal": "only changes what you see"}, {"path": "other"}],
+        "entries": [
+            {"path": "look.bloom", "type": "bool", "default": true, "personal": "only changes what you see"},
+            {"path": "look.size", "type": "int", "default": 1, "personal": ""},
+            {"path": "radius", "type": "int", "default": 3}
+        ]
+    }))
+    .unwrap();
+    assert_eq!(s.sections[0].personal.as_deref(), Some("only changes what you see"));
+    assert_eq!(s.sections[1].personal, None);
+    assert_eq!(s.entries[0].personal.as_deref(), Some("only changes what you see"));
+    assert_eq!(s.entries[1].personal.as_deref(), Some(""));
+    assert_eq!(s.entries[2].personal, None);
+    let back = serde_json::to_value(&s).unwrap();
+    assert_eq!(back["entries"][0]["personal"], "only changes what you see");
+    assert_eq!(back["entries"][1]["personal"], "");
+    assert!(back["entries"][2].get("personal").is_none());
+    assert_eq!(back["sections"][0]["personal"], "only changes what you see");
+    assert!(back["sections"][1].get("personal").is_none());
+}
+
+/// "Use my settings": a config's values file and its snapshot go from one config folder to another, each atomically; an
+/// existing destination values file is kept unless `overwrite`; nothing is written when the copy is refused.
+#[test]
+fn copy_takes_the_values_file_and_its_snapshot_across() {
+    let from = kiln_dir("copy-from");
+    let to = Tmp::new("copy-to");
+    let d = config::copy(&from.0, &to.0, "big-stacks.json", false).unwrap();
+    assert_eq!(std::fs::read_to_string(to.0.join("big-stacks.json")).unwrap(), KILN_FILE);
+    assert_eq!(std::fs::read(to.0.join(".schema/big-stacks.json")).unwrap(), std::fs::read(from.0.join(".schema/big-stacks.json")).unwrap());
+    assert_eq!(d.file, "big-stacks.json");
+    assert_eq!(d.text, KILN_FILE);
+    assert_eq!(d.schema.as_ref().map(|s| s.id.as_str()), Some("big-stacks"));
+    assert_eq!(d.values["limits"]["multiplier"], json!(2));
+    // the source stays as it was
+    assert_eq!(std::fs::read_to_string(from.0.join("big-stacks.json")).unwrap(), KILN_FILE);
+    // a destination file is kept: conflict, and nothing written (not even the snapshot)
+    std::fs::write(to.0.join("big-stacks.json"), "{ \"autosave\": \"1h\" }\n").unwrap();
+    std::fs::write(to.0.join(".schema/big-stacks.json"), "old snapshot").unwrap();
+    let e = config::copy(&from.0, &to.0, "big-stacks.json", false).unwrap_err();
+    assert_eq!(e.code, ErrorCode::Conflict);
+    assert_eq!(std::fs::read_to_string(to.0.join("big-stacks.json")).unwrap(), "{ \"autosave\": \"1h\" }\n");
+    assert_eq!(std::fs::read_to_string(to.0.join(".schema/big-stacks.json")).unwrap(), "old snapshot");
+    // overwrite replaces both
+    config::copy(&from.0, &to.0, "big-stacks.json", true).unwrap();
+    assert_eq!(std::fs::read_to_string(to.0.join("big-stacks.json")).unwrap(), KILN_FILE);
+    assert_ne!(std::fs::read_to_string(to.0.join(".schema/big-stacks.json")).unwrap(), "old snapshot");
+    // no leftovers of the atomic writes
+    let left: Vec<_> = std::fs::read_dir(to.0.join(".schema")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(left, ["big-stacks.json"]);
+}
+
+#[test]
+fn copy_of_a_snapshot_only_config_and_of_a_missing_or_unsafe_name() {
+    let from = kiln_dir("copy-edge-from");
+    std::fs::remove_file(from.0.join("big-stacks.json")).unwrap();
+    let to = Tmp::new("copy-edge-to");
+    // only a snapshot in the source: only the snapshot goes, and the copy reads as its defaults
+    let d = config::copy(&from.0, &to.0, "big-stacks.json", false).unwrap();
+    assert!(!to.0.join("big-stacks.json").exists());
+    assert!(to.0.join(".schema/big-stacks.json").is_file());
+    assert_eq!((d.text.as_str(), d.schema.is_some()), ("", true));
+    // neither the values file nor a snapshot: not_found, and the destination stays empty
+    let e = config::copy(&from.0, &to.0, "nothing.json", false).unwrap_err();
+    assert_eq!(e.code, ErrorCode::NotFound);
+    assert!(!to.0.join("nothing.json").exists());
+    // names outside the config folder
+    for bad in ["../escape.json", "/abs.json", ".schema/big-stacks.json", "a\\b.json", "", "a//b.json"] {
+        assert_eq!(config::copy(&from.0, &to.0, bad, true).unwrap_err().code, ErrorCode::InvalidArgument, "{bad}");
+    }
+}

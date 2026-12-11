@@ -4,6 +4,7 @@
 // is the same over KAP/1 (TCP) for the Rust side and E2E tests.
 import type { Json } from "../../api/commands";
 import type { AdminState } from "../../api/admin";
+import { decide, isNeverLocked, LOCK_CONFIG_ID, parseRules, type ConfigLocksView, type LockableConfig } from "../configLocks";
 import { installCreatures } from "./creatures";
 import { installGameData } from "./gamedata";
 import { installProtect } from "./protect";
@@ -741,6 +742,30 @@ export class MockWorld {
     }
     this.say(`dashboard set config ${c.id}: ${e.path}`);
     return clone(c);
+  }
+  /** Kiln.Admin's config_locks (ConfigLocks.View): the rules of the config "locked-settings" (set with config_set), every
+   *  other config with each entry's decision. A config with `source` "file"/"defaults" is one only a snapshot knows. */
+  op_config_locks(): ConfigLocksView {
+    const lockCfg = this.configs.find((x) => x.id === LOCK_CONFIG_ID);
+    const value = (p: string) => lockCfg?.entries.find((e: Any) => e.path === p)?.value;
+    const rules = parseRules({ lockAll: value("lockAll"), lock: value("lock"), unlock: value("unlock") });
+    const configs: LockableConfig[] = this.configs.filter((c) => !isNeverLocked(c.id)).map((c) => {
+      const client = c.kind === "client";
+      return {
+        id: c.id, mod: c.mod, modName: this.mods.find((m: Any) => String(m.id).toLowerCase() === String(c.mod).toLowerCase())?.name ?? null,
+        kind: c.kind, source: c.source ?? "running", ...(c.perWorld ? { perWorld: true } : {}), ...(c.snapshotError ? { error: c.snapshotError as string } : {}),
+        sections: (c.sections ?? []).map((x: Any) => ({ path: x.path, comment: x.comment ?? null, synced: !!x.synced, personal: x.personal ?? null })),
+        entries: c.entries.map((e: Any) => {
+          const d = decide(rules, c.mod, c.id, e.path, !!e.synced && !client);
+          return { path: e.path, type: e.type, comment: e.comment ?? null, synced: !!e.synced, personal: e.personal ?? null, locked: d.locked, by: d.by };
+        }),
+      };
+    }).sort((a, b) => a.mod.localeCompare(b.mod) || a.id.localeCompare(b.id));
+    const sent = configs.filter((c) => c.entries.some((e) => e.locked)).length;
+    return {
+      config: LOCK_CONFIG_ID, file: lockCfg?.file ?? "", error: null, ...rules, configs,
+      serving: { stateId: 1, configs: sent, skipped: [] },
+    };
   }
 
   // permissions (Kiln.Permissions ToJson shape)

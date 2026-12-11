@@ -67,7 +67,7 @@ public static partial class Config
         {
             file.BindWorld(WorldConfigs.Current());
             WorldConfigs.Watch(file.WorldDirectory);
-            if (ServerValuesFor?.Invoke(file) is { } server) file.ApplyServerValues(server, initial: true);
+            if (ServerValuesFor?.Invoke(file) is { } server) file.ApplyServerValues(server.Values, initial: true, all: server.All);
         }
         catch (Exception e)
         {

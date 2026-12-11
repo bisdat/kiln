@@ -82,6 +82,10 @@ pub struct SnapshotSection {
     pub comment: Option<String>,
     #[serde(default)]
     pub synced: bool,
+    /// `[Personal("why")]` on the section (server-locked settings): the mod author's hint that it is the player's own
+    /// choice; "" = marked without a reason, None = no hint. A hint only: it never stops a server lock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub personal: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -111,6 +115,9 @@ pub struct SnapshotEntry {
     pub soft_max: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
+    /// `[Personal("why")]` on the entry (or its section or config class), the same hint as [`SnapshotSection::personal`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub personal: Option<String>,
 }
 
 impl SnapshotEntry {
@@ -462,10 +469,51 @@ fn document(config_dir: &Path, file: &str, text: String) -> Result<ConfigDocumen
 
 pub fn read(config_dir: &Path, file: &str) -> Result<ConfigDocument> {
     let path = config_dir.join(safe_rel(file)?);
-    let text = std::fs::read(&path)
-        .map_err(|e| Error::from(e).with_detail(path.display().to_string()))
-        .map(|b| crate::manifest::decode_text(&b))?;
-    document(config_dir, file, text)
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => b,
+        // a file only its snapshot announces ([`list`] shows it): no text yet, every value is its default
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if let Ok(Some(schema)) = read_snapshot(config_dir, file) {
+                return Ok(ConfigDocument { file: file.to_string(), text: String::new(), values: serde_json::json!({}), schema: Some(schema), errors: Vec::new() });
+            }
+            return Err(Error::from(e).with_detail(path.display().to_string()));
+        }
+        Err(e) => return Err(Error::from(e).with_detail(path.display().to_string())),
+    };
+    document(config_dir, file, crate::manifest::decode_text(&bytes))
+}
+
+/// Copies one config between two config folders (a player's profile to a server: "Use my settings" of the server's
+/// locked settings): the values file, when it exists, and its schema snapshot, each written atomically (the snapshot
+/// first, so a copy that stops half way leaves a config that only its snapshot announces, never values without a schema).
+/// `not_found` when neither exists in `from_dir`; `conflict` when the values file exists in `to_dir` and `overwrite` is
+/// not set (nothing is written then); `invalid_argument` for a name outside the config folder. Returns the copy as
+/// [`read`] sees it.
+pub fn copy(from_dir: &Path, to_dir: &Path, file: &str, overwrite: bool) -> Result<ConfigDocument> {
+    let rel = safe_rel(file)?;
+    let (from, to) = (from_dir.join(&rel), to_dir.join(&rel));
+    let bytes = |p: &Path| -> Result<Option<Vec<u8>>> {
+        match std::fs::read(p) {
+            Ok(b) => Ok(Some(b)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(Error::from(e).with_detail(p.display().to_string())),
+        }
+    };
+    let (values, snapshot) = (bytes(&from)?, bytes(&snapshot_path(from_dir, file))?);
+    if values.is_none() && snapshot.is_none() {
+        return Err(Error::not_found(format!("{file}: there is no such config to copy")).with_detail(from.display().to_string()));
+    }
+    if !overwrite && to.exists() {
+        return Err(Error::new(ErrorCode::Conflict, format!("{file}: the destination already has this config, so its values are kept"))
+            .with_detail(to.display().to_string()));
+    }
+    if let Some(b) = &snapshot {
+        atomic_write(&snapshot_path(to_dir, file), b)?;
+    }
+    if let Some(b) = &values {
+        atomic_write(&to, b)?;
+    }
+    read(to_dir, file)
 }
 
 fn find_entry<'s>(s: &'s SchemaSnapshot, path: &str) -> Option<&'s SnapshotEntry> {

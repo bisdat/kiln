@@ -5,7 +5,7 @@
 namespace DocSnippets.docs_config_2
 {
 #pragma warning disable KILNX033
-#line 74 "docs/kiln/config.md"
+#line 77 "docs/kiln/config.md"
 public enum CompassColour { [Swatch("#F5C558")] Gold, [Swatch("#93CDDB")] Frost, [Swatch("#BE9CDB")] Heather }
 
 public enum Offering
@@ -28,4 +28,17 @@ public sealed class AltarSettings
 }
 #line default
 #pragma warning restore KILNX033
+}
+
+namespace DocSnippets.docs_config_3
+{
+#line 132 "docs/kiln/config.md"
+public sealed class LookSettings
+{
+    [Personal("only changes what you see")] public bool ShowSightRays { get; set; }
+    [Range(1, 50)] public float Radius { get; set; } = 15f;      // no hint: an ordinary setting
+}
+
+[Personal] public sealed class HudSection { public int Scale { get; set; } = 100; }   // every entry in it, no reason given
+#line default
 }

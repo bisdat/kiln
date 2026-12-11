@@ -1,6 +1,7 @@
 // /servers/:id/admin/configs: the Kiln mods' configs on the running server: config_list, then
 // SchemaForm on the live schema (config_get) with every change through Kiln's own validation (config_set), applied at
-// once except entries marked restart; config_reload re-reads the file.
+// once except entries marked restart; config_reload re-reads the file. A server whose Kiln.Admin has `config_locks`
+// (0.2.0-dev.32.37) also has "Locked for players" (ConfigLocksLive): which mod settings players have to take from the server.
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { useAdminCall, useAdminQuery, useHasOp } from "../../api/admin";
@@ -9,7 +10,8 @@ import { rich, t as tr, useT } from "../../i18n";
 import { NeedsOp, useServerId, withAdmin } from "../common";
 import { OfflineNote } from "../ConnectionBar";
 import type { ConfigFile, KilnMod } from "../types";
-import { Banner, Button, Card, EmptyState, Page, PageHeader, SchemaForm, Tabs, TextInput, checkValue, fmtAgo, toastOk } from "../ui";
+import { Banner, Button, Card, EmptyState, Page, PageHeader, SchemaForm, Segmented, Tabs, TextInput, checkValue, fmtAgo, toastOk } from "../ui";
+import { ConfigLocksLive } from "./ConfigLocksLive";
 
 const CONFIG_PATH = /^[A-Za-z0-9_]{1,64}(\.[A-Za-z0-9_]{1,64}){0,8}$/;
 
@@ -42,12 +44,16 @@ function configLabel(c: ConfigFile, mods: KilnMod[] | undefined): string {
 
 const fmt = (v: unknown) => (Array.isArray(v) ? v.join(", ") || tr("admin.configs.empty") : typeof v === "boolean" ? (v ? tr("admin.configs.on") : tr("admin.configs.off")) : String(v));
 
-/** `initial`: the mod id (or file id) whose file opens first (the launcher's server Mods page, "Open its settings"). */
-function ConfigsPage({ initial }: { initial?: string }) {
+/** `initial`: the mod id (or file id) whose file opens first (the launcher's server Mods page, "Open its settings").
+ *  `view`: "locks" opens "Locked for players" first (where the server has it). */
+function ConfigsPage({ initial, view }: { initial?: string; view?: "settings" | "locks" }) {
   const t = useT();
   const id = useServerId();
   const qc = useQueryClient();
   const list = useAdminQuery<ConfigFile[]>("config_list", {}, { refetchInterval: 10_000 });
+  const hasLocks = useHasOp("config_locks");
+  const [tab, setTab] = useState<"settings" | "locks">(view ?? "settings");
+  const locks = hasLocks && tab === "locks";
   const hasMods = useHasOp("mods");
   const mods = useAdminQuery<KilnMod[]>("mods", {}, { enabled: hasMods, staleTime: 30_000 });
   const [sel, setSel] = useState<string | null>(null);
@@ -81,10 +87,12 @@ function ConfigsPage({ initial }: { initial?: string }) {
   const file = String(cur?.file ?? "").replace(/^.*[\\/]kiln[\\/]/, "kiln/").replace(/\\/g, "/");
   return (
     <Page>
-      <PageHeader title={t("admin.configs.title")} sub={t("admin.configs.sub")} />
+      <PageHeader title={t("admin.configs.title")} sub={locks ? t("admin.locks.sub") : t("admin.configs.sub")}
+        actions={hasLocks ? <Segmented aria-label={t("admin.locks.view")} value={tab} onChange={setTab}
+          options={[{ id: "settings", label: t("admin.locks.tabSettings") }, { id: "locks", label: t("admin.locks.tabLocks") }]} /> : undefined} />
       <OfflineNote />
-      <NeedsOp ops={["config_list", "config_set"]} what={t("admin.configs.title")}>
-        <div className="k-stack" style={{ gap: 18 }}>
+      <NeedsOp ops={locks ? ["config_locks", "config_set"] : ["config_list", "config_set"]} what={t("admin.configs.title")}>
+        {locks ? <ConfigLocksLive mods={mods.data} /> : <div className="k-stack" style={{ gap: 18 }}>
           {list.data?.length ? (
             <Tabs aria-label={t("admin.configs.tabs")} value={cur?.id ?? ""} onChange={(v) => { setSel(v); setErrors([]); }}
               items={list.data.map((c) => ({
@@ -113,7 +121,7 @@ function ConfigsPage({ initial }: { initial?: string }) {
           ) : list.data?.length || !list.data ? (
             <EmptyState title={list.data ? t("admin.configs.pick") : t("admin.map.loading")} hint={t("admin.configs.pickHint")} />
           ) : null}
-        </div>
+        </div>}
       </NeedsOp>
     </Page>
   );

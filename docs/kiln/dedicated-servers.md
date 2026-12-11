@@ -377,6 +377,7 @@ or without a key, the default applies.
 |---|---|---|
 | `permissions.json` | permission groups and rules for players and the server's user groups (who may use what) | [permissions.md](permissions.md) |
 | `network.json` | the joining rules: `modSync`, `versionMatch`, `requireKiln`, ... | [network.md](network.md) |
+| `locked-settings.json` | `lockAll`, `lock`, `unlock`: mod settings joined Kiln players get from the server and cannot change while connected (the launcher's and Kilnwarden's Configs page, "Locked for players"; since 0.2.0-dev.32.37) | [server-locked-settings.md](server-locked-settings.md) |
 | `chat.json` | `unknownCommands`: what a command no mod knows gets | [services/chat.md](services/chat.md) |
 | `characters.json` | `importProgress`, `storage`: whether the server takes the progress and storage a character brings | [services/character-data.md](services/character-data.md) |
 | `combat.json` | `meleeSampling: false` turns melee hit sampling off (read at start) | [services/combat.md](services/combat.md) |

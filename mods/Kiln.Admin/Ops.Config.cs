@@ -19,6 +19,11 @@ internal static partial class Ops
             log.Info($"dashboard set config {file.Id}: {path}");
             return file.Schema();
         });
+        // the server's locked settings (docs/kiln/server-locked-settings.md): the rules of kiln/config/locked-settings.json,
+        // every config this server can lock (registered here, or only a schema snapshot: a client config on a dedicated
+        // server) with its entries, the authors' hints, each entry's decision, and what is sent now. Changes go through
+        // config_set on the config "locked-settings" (paths lockAll, lock, unlock).
+        bridge.Register("config_locks", _ => ConfigLocks.View());
         bridge.Register("config_reload", req =>
         {
             var file = RequireConfig(req);

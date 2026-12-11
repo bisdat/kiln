@@ -333,6 +333,9 @@ export interface ConfigEntry {
   /** [Range(..., SoftMax = true)]: max ends the slider only, higher values are allowed. */
   softMax?: boolean;
   options?: string[];
+  /** `[Personal("why")]` (server-locked settings): the author's hint that this is the player's own choice (null/absent:
+   *  none; "": no reason given). Only a hint. */
+  personal?: string | null;
 }
 export interface ConfigFile {
   id: string;
@@ -342,7 +345,7 @@ export interface ConfigFile {
   loadedAt?: string | null;
   error?: string | null;
   warnings: string[];
-  sections: { path: string; comment?: string | null; synced?: boolean }[];
+  sections: { path: string; comment?: string | null; synced?: boolean; personal?: string | null }[];
   entries: ConfigEntry[];
 }
 

@@ -314,7 +314,26 @@ list's right-click menu have Open folder for a server on this PC.
   is gone from the file.
 - **configs**: while the server runs, the live configs (admin ops `config_list`, `config_set`, `config_reload`: Kiln
   checks each change and applies it at once, except entries marked Restart); while it is stopped, the shared
-  ConfigEditor on `{server: id}` (offline JSONC edits).
+  ConfigEditor on `{server: id}` (offline JSONC edits). (0.2.0-dev.32.37, [server-locked-settings.md](../server-locked-settings.md))
+  A switch in the page header, "Settings" | "Locked for players" (`?view=locks` opens the second), picks the view. **Locked
+  for players** is the server owner's choice of which mod settings joined players take from the server: a Lock all
+  switch, then a switch per mod, per config and per setting (a switch that covers some locks is the third look,
+  `aria-checked="mixed"`, and a click on it locks), the author's `[Personal]` and `[Synced]` hints as small words, a filter
+  box, every switch saves at once with a toast. The rules are the server's `kiln/config/locked-settings.json`
+  (`{lockAll, lock[], unlock[]}`): a running server answers the admin op `config_locks` and takes a switch as `config_set`
+  on its config `locked-settings` (`lockAll`, `unlock`, `lock`, one call per changed list; Kiln applies them at once and
+  sends the new locks to the players who are connected); a stopped server has no admin, so the launcher builds the page from
+  the files (`pages/servers/ServerConfigLocks.tsx`: `config_list` + `config_read` of every Kiln schema snapshot, with
+  `config_read` of `locked-settings.json`, which is no rules when the file is missing) and writes the same three paths with
+  its own `config_set` (the file is made when it is missing, comments kept); they apply at the next start. The decision of
+  each setting is `src/admin/configLocks.ts` `decide`, the same table as Kiln's `ConfigLocks.Decide`
+  (`unit/config-locks.test.ts` and `managed/tests/Kiln.Api.Tests/ConfigLocksTests.cs`). **Use my settings**: a dedicated
+  server never runs a mod's client part, so a client config (Kiln Auto Loot's) is only files there. For a mod the server
+  has, the page lists the player's own client configs of their active profile that the server lacks ("Not on the server:
+  players keep their own") or has only as defaults, each with **Use my settings**, which is `config_copy` (profile to
+  server: the values file and its schema snapshot, never over an existing values file). Local servers only (a rented or
+  remote server's folder is not on this PC); the launcher's host seam `AdminHost.useOwnSettings`
+  (`pages/servers/ownSettings.ts`) hands it to the same page that runs in Kilnwarden, which has none.
 - **mods** (0.2.0-dev.32.25, owner: "a simple 'add from library' where you can drag mods in and out and manage
   them"; `pages/servers/ServerModsPage.tsx`, `ServerModsPanes.tsx`, `serverModsModel.ts`, `serverModsFlows.ts`,
   `kiln_manage::server::{manage, effects}`). Two panes:

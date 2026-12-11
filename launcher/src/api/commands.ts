@@ -2889,6 +2889,13 @@ export const configNativeSet = (target: ConfigTarget, modId: string, enabled: bo
  *  config, a file nobody owns, a running game or a place it could not read refuse the whole request (conflict, game_running)
  *  and touch nothing. -> `removed`, and `backup` (null when nothing was there). */
 export const configClearOrphans = (target: ConfigTarget, files: string[]) => call<SettingsRemoval>("config_clear_orphans", { target, files });
+/** "Use my settings" (server-locked settings, 0.2.0-dev.32.37): one config's values file and its schema snapshot from one
+ *  config folder to another (a profile's to a local server's), each written atomically; answers with the copy as
+ *  `config_read` gives it. `conflict` when the destination already has the values file and `overwrite` is false (nothing is
+ *  written); `not_found` when `from` has neither the file nor its snapshot; `invalid_argument` for anything but a profile's
+ *  config to a server, or a name that is not one `<config id>.json` of the folder. */
+export const configCopy = (from: ConfigTarget, to: ConfigTarget, file: string, overwrite = false) =>
+  call<ConfigDocument>("config_copy", { from, to, file, overwrite });
 /** Kiln's own `<game>/kiln/kiln.json` (policy, log level, plugins, native policy, mods fault settings); the schema is
  *  the launcher's built-in snapshot (src/data/kiln-json.snapshot.json). */
 export const configKilnRead = (gameId: GameId) => call<ConfigDocument>("config_kiln_read", { gameId });
@@ -3387,7 +3394,7 @@ export const COMMANDS = [
   "profile_deactivate", "profile_active", "activation_notices", "notices_unseen", "notices_shown",
   "mod_package_files",
   "library_list", "library_detect", "library_icon", "library_import", "library_remove", "library_remove_many", "library_remove_settings", "library_unused", "library_users", "library_lint", "library_take_over", "library_rollback", "library_replace_dll",
-  "config_list", "config_read", "config_set", "config_write", "config_reset", "config_native_state", "config_native_set", "config_clear_orphans",
+  "config_list", "config_read", "config_set", "config_write", "config_reset", "config_native_state", "config_native_set", "config_clear_orphans", "config_copy",
   "launch_play", "launch_state", "launch_prestart", "launch_begin", "launch_progress", "launch_end",
   "logs_list", "logs_read", "logs_follow", "logs_unfollow", "logs_crash_reports",
   "registry_report_read", "registry_pack_level_cap",

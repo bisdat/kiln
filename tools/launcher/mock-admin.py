@@ -685,6 +685,77 @@ class World:
             e.pop("fileValue", None)
         return copy.deepcopy(c)
 
+    # locked settings (docs/kiln/server-locked-settings.md): Kiln.Admin's config_locks (ConfigLocks.View), the rules of the
+    # config "locked-settings" (changed with config_set) and every other config with each entry's decision. decide() is
+    # ConfigLocks.Decide (and launcher/src/admin/configLocks.ts), rule for rule.
+    LOCK_CONFIG = "locked-settings"
+
+    @staticmethod
+    def lock_never(config_id: str) -> bool:
+        return config_id.strip().lower() in ("sync", "locked-settings")
+
+    @staticmethod
+    def lock_decide(rules: dict, mod: str, config: str, path: str, synced: bool) -> tuple[bool, str]:
+        if World.lock_never(config):
+            return False, "never"
+        kiln = mod.strip().lower() == "kiln"
+
+        def spec(raw) -> int:
+            r = raw.strip() if isinstance(raw, str) else ""
+            if not r:
+                return 0
+            if r[:4].lower() == "mod:":
+                return 1 if not kiln and r[4:].strip().lower() == mod.lower() else 0
+            if ":" not in r:
+                return 2 if r.lower() == config.lower() else 0
+            c, p = r.split(":", 1)
+            p = p.strip().lower()
+            if c.strip().lower() != config.lower() or not p:
+                return 0
+            q = path.lower()
+            return 3 + len(p.split(".")) if q == p or q.startswith(p + ".") else 0
+
+        best, locked = 0, False
+        for items, is_lock in ((rules["unlock"], False), (rules["lock"], True)):
+            for raw in items:
+                n = spec(raw)
+                if n > best:
+                    best, locked = n, is_lock
+        if best:
+            return locked, "entry" if best >= 3 else "config" if best == 2 else "mod"
+        if rules["lockAll"] and not kiln:
+            return True, "lockAll"
+        return (True, "synced") if synced else (False, "none")
+
+    def op_config_locks(self, _):
+        lock_cfg = next((c for c in self.configs if c["id"] == self.LOCK_CONFIG), None)
+        value = lambda p: next((e.get("value") for e in (lock_cfg or {}).get("entries", []) if e["path"] == p), None)
+        strs = lambda v: [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
+        rules = {"lockAll": value("lockAll") is True, "lock": strs(value("lock")), "unlock": strs(value("unlock"))}
+        names = {str(m.get("id", "")).lower(): m.get("name") for m in self.mods}
+        configs = []
+        for c in self.configs:
+            if self.lock_never(c["id"]):
+                continue
+            client = c.get("kind") == "client"
+            entries = []
+            for e in c["entries"]:
+                locked, by = self.lock_decide(rules, c["mod"], c["id"], e["path"], bool(e.get("synced")) and not client)
+                entries.append({"path": e["path"], "type": e["type"], "comment": e.get("comment"), "synced": bool(e.get("synced")),
+                                "personal": e.get("personal"), "locked": locked, "by": by})
+            o = {"id": c["id"], "mod": c["mod"], "modName": names.get(str(c["mod"]).lower()), "kind": c.get("kind", "common"),
+                 "source": c.get("source", "running"),
+                 "sections": [{"path": x["path"], "comment": x.get("comment"), "synced": bool(x.get("synced")), "personal": x.get("personal")}
+                              for x in c.get("sections") or []],
+                 "entries": entries}
+            if c.get("perWorld"):
+                o["perWorld"] = True
+            configs.append(o)
+        configs.sort(key=lambda c: (c["mod"].lower(), c["id"].lower()))
+        sent = sum(1 for c in configs if any(e["locked"] for e in c["entries"]))
+        return {"config": self.LOCK_CONFIG, "file": (lock_cfg or {}).get("file", ""), "error": None, **rules, "configs": configs,
+                "serving": {"stateId": 1, "configs": sent, "skipped": []}}
+
     # permissions: the model shape of Kiln.Permissions ToJson
     def node(self, req):
         n = req.get("node")
@@ -1549,6 +1620,15 @@ def cmd_selftest(_args) -> int:
         assert r["ok"] and any(z["name"] == "Selfbox" and z["shape"] == "box" and z["min"]["x"] == -5 and z["radius"] == 25 for z in r["data"]), r
         r = c.call("zones_add", {"name": "Selfbox", "x": 10, "y": 0, "z": 20, "radius": 12})
         assert not r["ok"] and "size per side" in r["error"], r
+        # locked settings: config_locks reads the rules config_set writes
+        r = c.call("config_locks")
+        assert r["ok"] and r["data"]["lockAll"] is False and not any(x["id"] in ("sync", "locked-settings") for x in r["data"]["configs"]), r
+        assert c.call("config_set", {"id": "locked-settings", "path": "lockAll", "value": True})["ok"]
+        r = c.call("config_locks")["data"]
+        assert r["lockAll"] and all(e["locked"] == (x["mod"] != "kiln") for x in r["configs"] for e in x["entries"]), r
+        assert World.lock_decide({"lockAll": True, "lock": [], "unlock": ["m:a", "mod:m"]}, "m", "m", "a.b", False) == (False, "entry")
+        assert World.lock_decide({"lockAll": False, "lock": ["c:p"], "unlock": ["C:P"]}, "m", "c", "p", True) == (False, "entry")
+        assert World.lock_decide({"lockAll": False, "lock": ["kiln-ui"], "unlock": []}, "kiln", "kiln-ui", "x", False) == (True, "config")
         c.send({"t": "sub", "id": 50, "topic": "state"})
         push = None
         for _ in range(10):

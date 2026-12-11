@@ -84,6 +84,11 @@ public sealed record ConfigEntry(string Path, string Type, string? Comment, obje
     /// <see cref="ConfigFile.IsFromServer"/>). <c>FileValue</c> is then this game's own value, which comes back on leave.</summary>
     public bool FromServer { get; init; }
 
+    /// <summary>The author's <see cref="PersonalAttribute"/> hint on the entry, a section around it or the config class:
+    /// null when there is none, "" when it gives no reason, else the reason. A hint for a server's admin only: a server
+    /// that locks settings can still send this entry. Mod API 0.2.56.</summary>
+    public string? Personal { get; init; }
+
     /// <summary>The slider step of the entry's <see cref="RangeAttribute"/> (<c>[Range(min, max, step)]</c>): editors
     /// move a slider from <see cref="Min"/> in steps of this size. Null when there is none or it does not suit the
     /// entry (not a positive finite number, larger than <c>Max - Min</c>, too small to change a value of the range,
@@ -410,6 +415,7 @@ public abstract class ConfigFile
             };
             if (e.PendingRestart || e.FromServer) o["fileValue"] = ConfigSchema.ToJson(node, e.FileValue);
             if (e.FromServer) o["fromServer"] = true;
+            if (e.Personal is { } personal) o["personal"] = personal;
             if (e.Min is { } min) o["min"] = min;
             if (e.Max is { } max) o["max"] = max;
             if (e.Step is { } step) o["step"] = step;
@@ -419,7 +425,7 @@ public abstract class ConfigFile
             entries.Add(o);
         }
         var sections = new JsonArray();
-        foreach (var s in Sections(_nodes)) sections.Add(new JsonObject { ["path"] = s.Path, ["comment"] = s.Comment, ["synced"] = s.Synced });
+        foreach (var s in Sections(_nodes)) sections.Add(SectionJson(s));
         return new JsonObject
         {
             ["id"] = Id,
@@ -456,6 +462,7 @@ public abstract class ConfigFile
                 ["requiresRestart"] = node.RequiresRestart,
                 ["synced"] = node.Synced,
             };
+            if (node.Personal is { } personal) o["personal"] = personal;
             if (node.Min is { } min) o["min"] = min;
             if (node.Max is { } max) o["max"] = max;
             if (node.Step is { } step) o["step"] = step;
@@ -465,7 +472,7 @@ public abstract class ConfigFile
             entries.Add(o);
         }
         var sections = new JsonArray();
-        foreach (var sec in Sections(_nodes)) sections.Add(new JsonObject { ["path"] = sec.Path, ["comment"] = sec.Comment, ["synced"] = sec.Synced });
+        foreach (var sec in Sections(_nodes)) sections.Add(SectionJson(sec));
         return new JsonObject
         {
             ["format"] = 1,
@@ -523,12 +530,16 @@ public abstract class ConfigFile
 
     /// <summary>The running values as a JSON object (only <see cref="SyncedAttribute"/> entries with
     /// <paramref name="syncedOnly"/>): what a server would send its clients.</summary>
-    public string ValuesJson(bool syncedOnly = false)
+    public string ValuesJson(bool syncedOnly = false) => ValuesJson(syncedOnly ? static (string _, bool synced) => synced : null);
+
+    /// <summary>The running values of the entries <paramref name="include"/> (path, synced) takes, as a JSON object; all of
+    /// them when it is null. Locked settings (Kiln.Network's config sync) send what the server's rules lock.</summary>
+    internal string ValuesJson(Func<string, bool, bool>? include)
     {
         var root = new JsonObject();
         foreach (var (node, chain) in _values)
         {
-            if (syncedOnly && !node.Synced) continue;
+            if (include is not null && !include(node.Path, node.Synced)) continue;
             var o = root;
             foreach (var s in chain)
             {
@@ -548,6 +559,13 @@ public abstract class ConfigFile
 
     // ---------------------------------------------------------------------------------------- internals ----------
 
+    private static JsonObject SectionJson(ConfigNode s)
+    {
+        var o = new JsonObject { ["path"] = s.Path, ["comment"] = s.Comment, ["synced"] = s.Synced };
+        if (s.Personal is { } personal) o["personal"] = personal;
+        return o;
+    }
+
     private static IEnumerable<ConfigNode> Sections(IEnumerable<ConfigNode> nodes) =>
         nodes.Where(n => n.IsSection).SelectMany(n => new[] { n }.Concat(Sections(n.Children)));
 
@@ -561,7 +579,7 @@ public abstract class ConfigFile
         return new ConfigEntry(node.Path, node.TypeName, node.Comment, node.Default, running, file, node.Min, node.Max,
             node.Options, node.RequiresRestart, node.Synced)
         {
-            FromServer = IsFromServer(node.Path), Step = node.Step, SoftMin = node.SoftMin, SoftMax = node.SoftMax,
+            FromServer = IsFromServer(node.Path), Personal = node.Personal, Step = node.Step, SoftMin = node.SoftMin, SoftMax = node.SoftMax,
 #pragma warning disable KILNX033 // the display tags of mod API 0.2.35
             Unit = node.Unit,
 #pragma warning restore KILNX033
@@ -655,7 +673,15 @@ public abstract class ConfigFile
     private void LoadMissing(bool initial, bool write)
     {
         foreach (var (node, chain) in _values)
+        {
+            // an entry running the server's value (config sync, locked settings) keeps this game's own value in the file
+            if (_server.ContainsKey(node.Path))
+            {
+                if (!_file.ContainsKey(node.Path)) _file[node.Path] = ConfigSchema.Copy(node, node.Default);
+                continue;
+            }
             _file[node.Path] = ConfigSchema.Copy(node, node.Get(Holder(chain)));
+        }
         if (!initial) Log(LogLevel.Warn, $"config {Id}: {FilePath} disappeared; written again with the running values");
         if (write) Write();
         LoadedAt = DateTime.UtcNow;
@@ -916,8 +942,9 @@ public abstract class ConfigFile
     /// [Synced] entries it holds; synced entries it no longer holds go back to the local value. Values the schema
     /// refuses (another mod version) keep the local value and are listed in Errors. <paramref name="initial"/>: the
     /// config is being registered (mod load while connected): [RequiresRestart] entries apply too and nothing is
-    /// raised. Tick thread.</summary>
-    internal (List<string> Changed, List<string> Pending, List<string> Errors) ApplyServerValues(JsonElement root, bool initial = false)
+    /// raised. <paramref name="all"/>: the server's locked settings (docs/kiln/server-locked-settings.md): every entry
+    /// the object holds takes the server's value, [Synced] or not, in a config of any kind. Tick thread.</summary>
+    internal (List<string> Changed, List<string> Pending, List<string> Errors) ApplyServerValues(JsonElement root, bool initial = false, bool all = false)
     {
         Game.AssertTickThread();
         var changed = new List<string>();
@@ -928,7 +955,7 @@ public abstract class ConfigFile
         {
             foreach (var (node, chain) in _values)
             {
-                if (!node.Synced || !TryElement(root, chain, node.Key, out var el)) continue;
+                if (!(all || node.Synced) || !TryElement(root, chain, node.Key, out var el)) continue;
                 if (!ConfigSchema.FromObject(node, el, out var v, out var err))
                 {
                     errors.Add($"{node.Path}: {err}");
@@ -1137,7 +1164,7 @@ public static partial class Config
         file.ReportTagWarnings();
         try
         {
-            if (ServerValuesFor?.Invoke(file) is { } server) file.ApplyServerValues(server, initial: true);
+            if (ServerValuesFor?.Invoke(file) is { } server) file.ApplyServerValues(server.Values, initial: true, all: server.All);
         }
         catch (Exception e)
         {
@@ -1232,8 +1259,9 @@ public static partial class Config
     public static JsonArray Schema() => new([.. All.Select(f => (JsonNode)f.Schema())]);
 
     /// <summary>Kiln.Network's config sync (client side): the server's values for a config being registered while
-    /// connected, applied before <see cref="Register{T}"/> returns.</summary>
-    internal static Func<ConfigFile, JsonElement?>? ServerValuesFor;
+    /// connected, applied before <see cref="Register{T}"/> returns. <c>All</c>: the server's locked settings (every entry
+    /// in the object), else its [Synced] entries only.</summary>
+    internal static Func<ConfigFile, (JsonElement Values, bool All)?>? ServerValuesFor;
 
     /// <summary>Kiln.Network's config sync (server side): a config's values changed (tick thread).</summary>
     internal static event Action<ConfigFile>? AnyChanged;
@@ -1270,6 +1298,7 @@ public static partial class Config
             _poller = null;
         }
         WorldConfigs.Reset();
+        ConfigLocks.Reset();
     }
 
     /// <summary>One look at every file and a load of those that changed, on the calling thread (tests; Kiln itself looks

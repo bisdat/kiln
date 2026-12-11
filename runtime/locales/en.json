@@ -810,7 +810,7 @@
       "confirm": "Reset"
     },
     "locked": {
-      "server": "Server-locked",
+      "server": "Set by the server",
       "server_config": "The server's setting while you are connected"
     },
     "who": {

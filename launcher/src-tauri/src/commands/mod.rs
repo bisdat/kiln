@@ -113,6 +113,7 @@ pub const NAMES: &[&str] = &[
     "config_native_state",
     "config_native_set",
     "config_clear_orphans",
+    "config_copy",
     "launch_play",
     "launch_state",
     "launch_prestart",

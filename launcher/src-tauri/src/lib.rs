@@ -195,6 +195,7 @@ pub fn run() {
             commands::config::config_native_state,
             commands::config::config_native_set,
             commands::config::config_clear_orphans,
+            commands::config::config_copy,
             commands::launch::launch_play,
             commands::launch::launch_state,
             commands::launch::launch_prestart,

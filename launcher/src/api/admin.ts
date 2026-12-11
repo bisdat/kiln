@@ -25,6 +25,7 @@ import { createContext, createElement, useContext, useEffect, useMemo, type Reac
 import { create } from "zustand";
 import { t } from "../i18n";
 import { toKilnError, type Json, type KilnError, type ServerId } from "./shared";
+import type { OwnConfig } from "../admin/configLocks";
 import type {
   AdminInfo, LoginMintResult, LoginRedeemResult, RestartRequest, ServerRestartArgs, UpdateCancelResult, UpdateList,
   UpdateRollbackResult, UpdateStageArgs, UpdateStageResult,
@@ -157,7 +158,7 @@ export type KnownOp =
   | "damage" | "save_now" | "save_status" | "backup_list" | "backup_create" | "backup_restore" | "backup_cancel_restore"
   | "gameplay_status" | "zones_list" | "zones_add" | "zones_remove" | "altars_list" | "content_status" | "content_get" | "content_set"
   | "content_reset" | "content_fields" | "content_search" | "content_entry" | "content_recipe" | "content_definitions"
-  | "content_report" | "content_dump" | "content_reload" | "sync_status" | "config_list" | "config_get" | "config_set"
+  | "content_report" | "content_dump" | "content_reload" | "sync_status" | "config_list" | "config_get" | "config_set" | "config_locks"
   | "config_reload" | "permissions_get" | "permissions_check" | "permissions_player_node" | "permissions_player_group"
   | "permissions_group" | "permissions_group_remove" | "permissions_map_user_group" | "permissions_reload"
   | "commands_describe" | "command_complete" | "events_stats" | "mods" | "mod_load" | "mod_reload" | "mod_unload" | "mod_test"
@@ -341,6 +342,17 @@ export interface AdminMapSpotItem {
   onSelect: (spot: AdminMapSpot) => void | Promise<unknown>;
 }
 
+/** The player's own client settings a host can hand to a server (AdminHost.useOwnSettings): the page "Locked for players"
+ *  offers "Use my settings" for the configs of a server's mods that the server does not have (a client config such as Auto
+ *  Loot's: a dedicated server never runs the mod's client part, so it has nothing to lock until it has a copy). */
+export interface AdminOwnSettings {
+  /** The player's client configs (their active profile's), with the mod each belongs to. */
+  configs: OwnConfig[];
+  /** Copies one config's values file and its schema snapshot to the server (the launcher's `config_copy`). Rejects with a
+   *  KilnError. */
+  copy: (config: OwnConfig) => Promise<unknown>;
+}
+
 /** What the pages need from the app around them, beyond KAP. A launcher action here is never an op: a KAP op of a
  * similar name (server_restart) goes through the transport (kapOps), these through the host. */
 export interface AdminHost {
@@ -395,6 +407,10 @@ export interface AdminHost {
    *  them). A function that throws adds nothing (logged). Since 0.2.0-dev.32.17; a host must not rely on it with an
    *  older @kiln/admin-ui. */
   mapSpotItems?: (spot: AdminMapSpot) => AdminMapSpotItem[];
+  /** A hook: the player's own client settings, for "Use my settings" on the Configs page's "Locked for players" view
+   *  (0.2.0-dev.32.37). Absent, or undefined for this server (a remote one, or no profile): no such button. Kilnwarden has
+   *  none. Called on every render of that view, whatever the answer. */
+  useOwnSettings?: (serverId: ServerId) => AdminOwnSettings | undefined;
 }
 
 const noArtStatus = (): AdminArtStatus | undefined => undefined;

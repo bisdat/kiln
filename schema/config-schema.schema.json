@@ -22,7 +22,8 @@
       "items": {
         "type": "object",
         "required": ["path"],
-        "properties": { "path": { "type": "string" }, "comment": { "type": ["string", "null"] }, "synced": { "type": "boolean" } }
+        "properties": { "path": { "type": "string" }, "comment": { "type": ["string", "null"] }, "synced": { "type": "boolean" },
+          "personal": { "type": "string", "description": "[Personal(\"why\")] on the section (mod API 0.2.56): the author's hint for a server's admin that its entries are the player's own; \"\" without a reason. Absent: none." } }
       },
       "default": []
     },
@@ -47,7 +48,8 @@
           "step": { "type": "number", "exclusiveMinimum": 0, "description": "[Range(min, max, step)]: editors move a slider from min in steps of this size. Editor metadata only (values are not rounded to it); an editor ignores a step that does not suit the entry (not int/float, larger than max - min, not whole for int)." },
           "softMin": { "type": "boolean", "default": false, "description": "[Range(..., SoftMin = true)] (mod API 0.2.26): min is where the slider starts, not a limit; lower values (typed, in the file) are kept. Absent or false: min is enforced. Readers that do not know it enforce min." },
           "softMax": { "type": "boolean", "default": false, "description": "[Range(..., SoftMax = true)] (mod API 0.2.26): max is where the slider ends, not a limit; higher values (typed, in the file) are kept. Absent or false: max is enforced. Readers that do not know it enforce max." },
-          "options": { "type": "array", "items": { "type": "string" }, "description": "enum values." }
+          "options": { "type": "array", "items": { "type": "string" }, "description": "enum values." },
+          "personal": { "type": "string", "description": "[Personal(\"why\")] on the entry, a section around it or the config class (mod API 0.2.56): the author's hint for a server's admin that the entry is the player's own choice; \"\" without a reason. Absent: none. A hint only: a server's locked settings can still send the entry (docs/kiln/server-locked-settings.md)." }
         }
       }
     }

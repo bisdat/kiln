@@ -36,7 +36,10 @@ var homes = _cfg.Value.MaxHomes;                    // always the current value 
   tells which. Never build the path yourself (and never derive other folders from it).
 - Types: bool, whole numbers, float/double/decimal, string, enums, `TimeSpan`, lists/arrays of those, nested classes.
   Attributes: `[Comment]`, `[Range]` (also DataAnnotations' `RangeAttribute`), `[RequiresRestart]`, `[Synced]`,
-  `[ConfigKey("name")]`, `[ConfigIgnore]`. Keys are camelCase member names.
+  `[Personal]` (below), `[ConfigKey("name")]`, `[ConfigIgnore]`. Keys are camelCase member names.
+- A server owner can lock any entry of any config, client configs included, so joined Kiln players use the server's
+  value while connected ([server-locked-settings.md](server-locked-settings.md)). `[Synced]` is what goes out when the
+  owner sets nothing.
 - `[Range(min, max, step)]` (mod API 0.2.17) gives the slider of the in-game config page and the launcher a step:
   it moves from `min` in steps of `step` (`min + n * step`, the last one at or below `max`; `[Range(-0.35, 1.05, 0.1)]`
   gives -0.35, -0.25 ... 0.95). It is editor metadata only: a value typed into the number field, read from the file,
@@ -121,6 +124,28 @@ public sealed class AltarSettings
   there and the mod fails to load. `[Swatch]` and `[ItemIcon]` are only ignored there (a drop-down). Without the tags
   nothing changes for your mod.
 
+## Hints for server admins (`[Personal]`)
+Since 0.2.0-dev.32.37 (mod API 0.2.56) `[Personal("why")]` on an entry, a section or the config class says the setting
+is the player's own choice, such as one that only changes what that player sees:
+
+```csharp
+public sealed class LookSettings
+{
+    [Personal("only changes what you see")] public bool ShowSightRays { get; set; }
+    [Range(1, 50)] public float Radius { get; set; } = 15f;      // no hint: an ordinary setting
+}
+
+[Personal] public sealed class HudSection { public int Scale { get; set; } = 100; }   // every entry in it, no reason given
+```
+- It is a hint only. The launcher's and Kilnwarden's locked-settings pickers show it beside the entry ("The mod's author:
+  the player's own choice", and the reason); a server owner who locks the entry, or all settings, still sends it. A
+  client config (`ConfigKind.Client`) is shown as "each player's own" without any attribute.
+- The innermost one counts: an entry's own reason over its section's, a section's over the class's.
+- `ConfigEntry.Personal` carries it: null without one, "" without a reason, else the reason. The live schema
+  (`ConfigFile.Schema()`) and the snapshot (`personal` on entries and sections) carry it too. The file's comments do not
+  change.
+- A mod built with it needs mod API 0.2.56: an older Kiln refuses the mod at load.
+
 ## The file
 Commented JSONC, written from the schema: each entry has its comment and a meta line (`Default`, `Range`, options,
 "Requires a restart", "Synced to clients"). On every load Kiln keeps the user's values, clamps out-of-range numbers
@@ -132,8 +157,8 @@ that is not valid JSON is left alone and the previous values stay (`LastError`).
 `Config.Register` also writes `<configDir>/.schema/<id>.json`: the config's schema without values (format
 `schema/config-schema.schema.json`, contracts.md 5.5), so the launcher can edit the file while the game is not
 running. It holds `format`, `source: "kiln"`, `file` (`<id>.json`), `valueFormat: "jsonc"`, `id`, `mod`,
-`modVersion`, `kind`, `kiln`, `sections[]`, `entries[]` (path, type, comment, default, requiresRestart, synced, min,
-max, step, softMin, softMax, options), `written` and `schemaHash` (sha256 of the rest). Written atomically, and only when the schema changed:
+`modVersion`, `kind`, `kiln`, `sections[]` (path, comment, synced, personal), `entries[]` (path, type, comment, default,
+requiresRestart, synced, min, max, step, softMin, softMax, options, personal), `written` and `schemaHash` (sha256 of the rest). Written atomically, and only when the schema changed:
 a reload of the same mod version with the same class keeps the file; a changed class or mod version rewrites it.
 `ConfigFile.SchemaSnapshot()` / `SnapshotPath` give the same in code.
 
@@ -179,7 +204,7 @@ The file is a server-kind config (`<modid>-world`); `ConfigFile.PerWorld`, `Worl
 ## Registry (for the dashboard / an in-game menu)
 - `Config.All`, `Config.Find(id)`, `Config.Schema()` (JSON array), `Config.Directory`.
 - `ConfigFile`: `Id`, `ModId`, `Kind`, `FilePath`, `Entries` (path, type, comment, default, value, file value, min,
-  max, options, requiresRestart, synced), `Get(path)`, `TrySet(path, value, out error)` / `Set` (validates, refuses
+  max, options, requiresRestart, synced, fromServer, personal), `Get(path)`, `TrySet(path, value, out error)` / `Set` (validates, refuses
   out-of-range, writes the file, raises the change; values may be CLR values, `JsonElement`/`JsonNode` or text such as
   "12", "on", "Hard", "5m", "[1, 2]"), `Save()` (after changing `Value` in code), `Reload()`, `Schema()`/`SchemaJson()`,
   `ValuesJson()`, `SyncedValuesJson()`, `PendingRestart`, `Warnings`, `LastError`, `LastWriteError`, `LoadedAt`.
