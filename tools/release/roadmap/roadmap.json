@@ -6390,6 +6390,13 @@
           "kind": "improved"
         },
         {
+          "title": "Kilnwarden on a world you host, and the core's real version",
+          "text": "Kilnwarden works on a world you host from your game: Play adds Kiln's admin part for it. The Runtime page shows the version of the core really in the game and flags only real proxy and core mismatches (reported by JaceTheGrayOne).",
+          "area": "launcher",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
           "title": "Less disk work while a world loads and plays",
           "text": "Settings files are read in the background, never on the server step; the first save clean-up waits until after load-in and runs at the lowest disk priority; registry.json is written once a minute and the console folder checked once a second. Reported by HadToRegister.",
           "area": "core",
@@ -6471,6 +6478,12 @@
         {
           "title": "Attack kinds, next-hit statuses, buff tags and healing received",
           "text": "Damage events say what kind of attack a hit was; statuses can act on the holder's next hits; buffs have tags that cleanses take off; and any perk, status, talent, affix or armour can change the healing its holder receives.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Kitbash perk references by name or GUID",
+          "text": "A content pack's item can name a perk a mod makes, by its GUID or clone name, a data pack's perk clone, or a game perk by its debug name.",
           "area": "api",
           "gamePending": true
         },
