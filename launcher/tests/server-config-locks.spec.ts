@@ -154,3 +154,46 @@ test("Use my settings on a config the server has only as defaults copies the fil
   await expect(cfg).not.toContainText("Defaults: no file on the server yet", LOAD);
   await expect(cfg.getByRole("button", { name: "Use my settings" })).toHaveCount(0);
 });
+
+// The page as people see it (review of server-locked-settings): a server with an Auto Loot-like client config (sections,
+// the author's hints) and a common config, Lock all on with one exception, a mod and its configs open. At the launcher's
+// default width and at its smallest window (1024): nothing runs past the page's right edge. The pictures are attached to the
+// test's results (locks-stopped-<width>.png) for a look.
+test("the page at the launcher's default and smallest widths: nothing runs off the right edge", async ({ page }, testInfo) => {
+  await open(page, "/servers/lab/overview");
+  await mock(page, (m, s, schema) => {
+    m.setServer({ running: false });
+    m.addSnapshot(s, schema, { radius: 25, looting: true, looks: { colour: "gold", size: 3 } });
+  }, SERVER, {
+    format: 1, source: "kiln", file: "kiln-auto-loot-client.json", valueFormat: "jsonc", id: "kiln-auto-loot-client", mod: "kiln-auto-loot",
+    modVersion: "0.2.35", kind: "client", written: null, kiln: null,
+    sections: [{ path: "looks", comment: "How the loot rays look.", synced: false, personal: "only changes what you see" }],
+    entries: [
+      { path: "radius", type: "float", comment: "How far around you the mod reaches, in meters (also how far smashing reaches).", default: 15, requiresRestart: false, synced: false, min: 1, max: 50 },
+      { path: "looting", type: "bool", comment: "Auto loot on or off (F9).", default: true, requiresRestart: false, synced: false },
+      { path: "skipListOfItemsThatAreNeverPickedUpAutomaticallyEvenWhenTheyAreInReach", type: "string", comment: "A long key and a long comment: Items on this list stay where they are, out in the wild and in chests, and a very long sentence follows so that the comment wraps over more than one line in the narrow window.", default: "", requiresRestart: false, synced: false },
+      { path: "looks.colour", type: "string", comment: null, default: "gold", requiresRestart: false, synced: false, personal: "only changes what you see" },
+      { path: "looks.size", type: "int", comment: null, default: 3, requiresRestart: false, synced: false, personal: "your eyes" },
+    ],
+  });
+  await go(page, "/servers/lab/configs?view=locks");
+  await expect(lockAll(page)).toBeVisible(LOAD);
+  await lockAll(page).click();
+  await expect(lockAll(page)).toHaveAttribute("aria-checked", "true", LOAD);
+  await mod(page, "kiln-auto-loot").getByRole("button", { name: /Show the configs of/ }).click(LOAD);
+  await page.locator('[data-config="kiln-auto-loot-client"]').getByRole("button", { name: "Show the settings in kiln-auto-loot-client" }).click();
+  await page.locator('[data-entry="looks.size"]').getByRole("switch").click();
+  await expect(page.locator('[data-entry="looks.size"]').getByRole("switch")).toHaveAttribute("aria-checked", "false", LOAD);
+  await mod(page, "big-stacks").getByRole("button", { name: /Show the configs of/ }).click();
+  for (const width of [1280, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(page.locator('[data-entry="radius"]')).toBeVisible();
+    const over = await page.evaluate(() => [...document.querySelectorAll(".ka-locks, .ka-locks *")]
+      .filter((el) => el.getBoundingClientRect().right > document.documentElement.clientWidth + 1)
+      .map((el) => `${el.tagName.toLowerCase()}.${(el as HTMLElement).className}`).slice(0, 5));
+    expect(over, `at ${width}px`).toEqual([]);
+    const shot = testInfo.outputPath(`locks-stopped-${width}.png`);
+    await page.screenshot({ path: shot, fullPage: true });
+    await testInfo.attach(`locks-stopped-${width}`, { path: shot, contentType: "image/png" });
+  }
+});

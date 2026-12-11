@@ -148,3 +148,27 @@ test("the launcher's host offers the player's client configs the server lacks; U
   // the server reads the copy within a few seconds: the offer goes at once
   await expect(missing).toHaveCount(0, LOAD);
 });
+
+// The running server's page (the same one Kilnwarden serves) at a wide and a narrow width (Kilnwarden's web page can be
+// narrower than the launcher's smallest window): nothing runs past the right edge. Pictures attached (locks-live-<width>.png).
+test("the live page at a wide and a narrow width: nothing runs off the right edge", async ({ page }, testInfo) => {
+  await kapServer(page);
+  await openLocks(page);
+  await lockAll(page).click();
+  await expect(lockAll(page)).toHaveAttribute("aria-checked", "true", LOAD);
+  await mod(page, "bigstacks").getByRole("button", { name: "Show the configs of Big Stacks" }).click();
+  await mod(page, "bigstacks").getByRole("button", { name: "Show the settings in bigstacks" }).click();
+  await page.locator('[data-entry="multiplier"]').getByRole("switch").click();
+  await expect(page.locator('[data-entry="multiplier"]').getByRole("switch")).toHaveAttribute("aria-checked", "false", LOAD);
+  for (const width of [1280, 760]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(page.locator('[data-entry="multiplier"]')).toBeVisible();
+    const over = await page.evaluate(() => [...document.querySelectorAll(".ka-locks, .ka-locks *")]
+      .filter((el) => el.getBoundingClientRect().right > document.documentElement.clientWidth + 1)
+      .map((el) => `${el.tagName.toLowerCase()}.${(el as HTMLElement).className}`).slice(0, 5));
+    expect(over, `at ${width}px`).toEqual([]);
+    const shot = testInfo.outputPath(`locks-live-${width}.png`);
+    await page.screenshot({ path: shot, fullPage: true });
+    await testInfo.attach(`locks-live-${width}`, { path: shot, contentType: "image/png" });
+  }
+});
