@@ -40,6 +40,20 @@ public sealed class SpellsTestMod : Mod
     private readonly List<string> _templates = [];
     private readonly List<(EntityId Target, int Amount, ItemId Item)> _hits = [];
     private readonly List<string> _buffCalls = [];
+    private List<string> _lastBuffCalls = [];
+    // the game's generic explosion program (80a2448f-945c-45f6-8fce-9b09ed61620c): Fireball's blast, which applies DebuffType for DebuffDuration
+    private const uint Explosion = 0x7a120ee8;
+
+    /// <summary>The buff on the entity the first time it is seen within <paramref name="steps"/> steps (read every 2), or null.</summary>
+    private async Task<EntityBuff?> FirstSeen(EntityId who, uint buff, int steps)
+    {
+        for (var i = 0; i < steps; i += 2)
+        {
+            if (Abilities.BuffsOf(who).FirstOrDefault(b => b.Id == buff) is { } b) return b;
+            await Steps(2);
+        }
+        return null;
+    }
 
     public override void OnLoad()
     {
@@ -269,10 +283,13 @@ public sealed class SpellsTestMod : Mod
             await Steps(5);
             var creature = await Spawn.Entity("Enemy_Vukah_Melee", doll ?? new WorldPosition(p.X, p.Y, p.Z + 6), 180, new SpawnOptions { Tag = "spells-test", Flags = SpawnFlags.Transient });
             await Steps(3);
+            var watchPoison = FirstSeen(creature, PoisonedId, 100);
             var (r4, _, _, _, h4) = await Cast(id, bot, clone.Id, 0, creature);
-            var buffs = Abilities.BuffsOf(creature);
+            var poisoned = await watchPoison;
             Info($"the clone at a Vukah: {r4}; hits {string.Join(", ", h4.Select(h => $"{h.Target}:{h.Amount}:{h.Item}"))}");
-            Check(buffs.Any(b => b.Id == PoisonedId), $"and its hit applies the item's debuff (Poisoned) to a creature: {string.Join(", ", buffs.Select(b => $"{b.Id:x8} {b.DisplayName} {b.Remaining}"))}");
+            Check(_lastBuffCalls.Contains($"{PoisonedId:x8}->{creature}/4s@{Explosion:x8}"),
+                $"and the game's explosion (80a2448f) applies the item's debuff (Poisoned) for its debuffDuration (4 s): {string.Join(", ", _lastBuffCalls)}");
+            Check(poisoned is { Remaining: { } pl } && pl.TotalSeconds is > 2 and <= 4.05, $"Poisoned is on the creature for the item's 4 s: {poisoned}");
             vukah = creature;
             // the ember: a cloned Fireball whose explosion (the game's 80a2448f) takes the item's Burning and its 7 s over the program's own
             // (none, 12 s). Read about 2.5 s after the cast: 7 s leaves 4..5 s; 12 s would leave about 9.5, Burning's own 3 s under 1
@@ -284,13 +301,14 @@ public sealed class SpellsTestMod : Mod
                 await Steps(5);
                 var foe = await Spawn.Entity("Enemy_Vukah_Melee", where ?? new WorldPosition(p.X, p.Y, p.Z + 6), 180, new SpawnOptions { Tag = "spells-test", Flags = SpawnFlags.Transient });
                 await Steps(3);
+                var watchBurn = FirstSeen(foe, BurningId, 100);
                 var (r5, _, _, t5, h5) = await Cast(id, bot, ember!.Id, 3, foe);
-                var burning = Abilities.BuffsOf(foe).FirstOrDefault(b => b.Id == BurningId);
-                Info($"the ember at a Vukah: {r5}; impacts {string.Join(", ", t5)}; hits {string.Join(", ", h5.Select(h => $"{h.Target}:{h.Amount}:{h.Item}"))}; " +
-                     $"buffs {string.Join(", ", Abilities.BuffsOf(foe).Select(b => $"{b.Id:x8} {b.DisplayName} {b.Remaining}"))}");
-                Check(burning != null, $"the ember's hit applies Burning (items.debuff on a cloned fire spell): {burning}");
-                Check(burning?.Remaining is { } left && left.TotalSeconds > 2 && left.TotalSeconds <= 7.05,
-                    $"for the item's 7 s (items.debuffDuration), not the program's 12 s or Burning's own 3 s: {burning?.Remaining}");
+                var burning = await watchBurn;
+                Info($"the ember at a Vukah: {r5}; impacts {string.Join(", ", t5)}; hits {string.Join(", ", h5.Select(h => $"{h.Target}:{h.Amount}:{h.Item}"))}");
+                Check(_lastBuffCalls.Contains($"{BurningId:x8}->{foe}/7s@{Explosion:x8}"),
+                    $"the ember's hit applies Burning through the game's explosion (80a2448f), for the item's 7 s (items.debuff, items.debuffDuration): {string.Join(", ", _lastBuffCalls)}");
+                Check(burning is { Remaining: { } left } && left.TotalSeconds is > 4 and <= 7.05,
+                    $"Burning is on the Vukah for the item's 7 s, not the program's 12 s or Burning's own 3 s: {burning}");
                 vukah = foe;
             }
         }
@@ -395,6 +413,7 @@ public sealed class SpellsTestMod : Mod
         lock (_hits) hits = [.. _hits];
         List<string> buffCalls;
         lock (_buffCalls) buffCalls = [.. _buffCalls.Distinct()];
+        _lastBuffCalls = buffCalls;
         Info($"cast {item} ({how}): {result}, {before} -> {after}; impacts {string.Join(", ", templates)}; hits {hits.Count}; applyBuff {string.Join(", ", buffCalls.Take(12))}");
         return (result, before, after, templates, hits);
     }

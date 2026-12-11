@@ -30,9 +30,14 @@ public sealed partial class BlocksAbilitiesTestMod
 
     private async Task PerkKilnHits()
     {
-        // beside the deliveries' ground (Deliveries: x 30), where zones are seen to land
-        var wearer = await Character(24, 25);
-        var target = await Enemy(26, 25);
+        // the lab's bot (a player standing on the ground: a fresh Vukah is an enemy of a player's zone; a character spawned here floats
+        // above it, and its zones found no enemy in runs 1-3), else a character; the Vukah 3 m in front of it
+        var bot = LabBots.All().FirstOrDefault(b => b.InGame && !b.Ended)?.Entity ?? EntityId.None;
+        var wearer = !bot.IsNone ? bot : await Character(24, 25);
+        if (!bot.IsNone) Combat.SetInvulnerable(wearer, true);
+        var standing = World.Position(wearer)!.Value;
+        var target = await Make("Enemy_Vukah_Melee", new WorldPosition(standing.X + 3, standing.Y, standing.Z));
+        Info($"kiln hits: the wearer is {(bot.IsNone ? "a character" : "the lab bot")} {wearer}");
         var sword = Blocks.Find("kiln-hits-sword", Me)!;
         var perk = ProgramOf("kiln-hits-perk", ".perk");
         var zone = ProgramOf("kiln-hits-zone", ".delivery");
@@ -104,6 +109,7 @@ public sealed partial class BlocksAbilitiesTestMod
         Info($"kiln hits: Combat.Damage(Vukah, 3, character): {r.State}; the perk's onHit ran {_hits.Count(h => h.Impact.ProgramId == perk && h.Target == target)} time(s) for it");
         GameTree.GameRequest(wearer, 5, index == 0 ? 1u : 0u);
         await Steps(10);
+        if (!bot.IsNone) Combat.SetInvulnerable(wearer, false);
         Spawn.Destroy(target);
     }
 }
