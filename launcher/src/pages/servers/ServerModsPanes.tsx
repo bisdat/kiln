@@ -291,10 +291,11 @@ export function LibraryPane({ server, rows: found, all, total, loading, q, onQ, 
                 { label: r.state === "other" ? t("servers.mods.lib.updateTo", { version: r.version?.version ?? "" }) : t("servers.mods.lib.addTo", { server }), disabled: !can, onSelect: () => onAdd([r]) },
                 { label: t("servers.mods.lib.anotherVersion"), disabled: disabled || r.state === "notNeeded" || r.entry.versions.length < 2, onSelect: () => onVersions(r) },
                 { label: t("servers.mods.lib.show"), sep: true, onSelect: () => onShow(r) },
-                // the mod's copy in the server's mods folder, else the Library copy (and the tooltip says so)
-                ...(folders.open ? [{ label: t("mods.list.openFolder"), title: !folders.open.library ? t("servers.mods.lib.openFolderHint")
-                  : remote ? t("servers.mods.lib.openFolderRemoteHint") : t("servers.mods.lib.openFolderLibraryHint"), onSelect: open(folders.open.path, folders.open.base) }] : []),
-                ...(folders.library ? [{ label: t("mods.list.openLibrary"), title: t("mods.list.openLibraryHint"), onSelect: open(folders.library) }] : []),
+                // the mod's copy in the server's mods folder, when it is there and on this PC; the Library copy always (its
+                // tooltip says why it is the only one)
+                ...(folders.open ? [{ label: t("mods.list.openFolder"), title: t("servers.mods.lib.openFolderHint"), onSelect: open(folders.open.path, folders.open.base) }] : []),
+                ...(folders.library ? [{ label: t("mods.list.openLibrary"), title: folders.open ? t("mods.list.openLibraryHint")
+                  : remote ? t("servers.mods.lib.openLibraryRemoteHint") : t("servers.mods.lib.openLibraryNotOnServerHint"), onSelect: open(folders.library) }] : []),
               ];
               return (
                 <li key={k} className={"k-list-item k-lib-row" + (picked.has(k) ? " selected" : "")} data-entry={r.entry.id} data-state={r.state}

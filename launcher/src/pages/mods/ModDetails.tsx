@@ -121,13 +121,14 @@ export function ModDetails({
       {folderButtons && (
         <div className="k-mod-detail-actions" role="group" aria-label={t("mods.details.foldersLabel")} data-testid="mod-details-folders">
           {folders.open && (
-            <Button size="s" variant="secondary" data-testid="mod-details-open-folder" title={folders.open.library ? t("mods.list.openFolderLibraryHint") : t("mods.list.openFolderHint")}
+            <Button size="s" variant="secondary" data-testid="mod-details-open-folder" title={t("mods.list.openFolderHint")}
               onClick={() => openPath(folders.open!.path, folders.open!.base)}>
               {t("mods.list.openFolder")}
             </Button>
           )}
           {folders.library && (
-            <Button size="s" variant="secondary" data-testid="mod-details-open-library" title={t("mods.list.openLibraryHint")} onClick={() => openPath(folders.library!)}>
+            <Button size="s" variant="secondary" data-testid="mod-details-open-library" title={folders.open ? t("mods.list.openLibraryHint") : t("mods.list.openLibraryNoFolderHint")}
+              onClick={() => openPath(folders.library!)}>
               {t("mods.list.openLibrary")}
             </Button>
           )}

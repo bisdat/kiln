@@ -208,3 +208,46 @@ fn the_launchers_json_is_camel_case_with_no_folder_left_out() {
     let sf = v["mods"].as_array().unwrap().iter().find(|m| m["id"] == "building-tools").unwrap();
     assert_eq!(sf["installed"], path_of(&w, "mods/building-tools"));
 }
+
+#[test]
+fn shroudforges_mods_folder_set_outside_the_game_is_where_its_mods_are() {
+    let w = world("sf-elsewhere", true);
+    let config = |mods: &str| put(&w.game.path, "shroudforge/config/modloader-config.json",
+        serde_json::json!({ "paths": { "mods": mods } }).to_string().as_bytes());
+    // ShroudForge's config names a folder beside the game (relative, as a Windows path): its mods are there
+    let outside = w.t.0.join("SFMods");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::rename(w.game.path.join("mods/building-tools"), outside.join("building-tools")).unwrap();
+    config(r"..\SFMods");
+    assert_eq!(kiln_manage::shroudforge::mods_dir(&w.game.path).file_name().unwrap(), "SFMods");
+    let want = Some(outside.join("building-tools").to_string_lossy().into_owned());
+    assert_eq!(installed(&w, ModKind::ShroudForge, "building-tools"), want, "relative, with ..");
+    // the same folder named absolutely (Z: is the Linux root here)
+    config(&format!("Z:{}", outside.to_string_lossy().replace('/', "\\")));
+    assert_eq!(installed(&w, ModKind::ShroudForge, "building-tools"), want, "absolute");
+    // the mod's folder there swapped for a link: never named
+    let elsewhere = w.t.0.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::rename(outside.join("building-tools"), w.t.0.join("bt-moved")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, outside.join("building-tools")).unwrap();
+    assert_eq!(installed(&w, ModKind::ShroudForge, "building-tools"), None);
+}
+
+#[test]
+fn an_absolute_id_or_a_file_in_the_folders_place_is_never_named() {
+    let w = world("absolute", true);
+    let mut p = w.profile.clone();
+    for id in ["/etc", "C:\\Windows", "\\\\server\\share", "mods/../.."] {
+        let mut m = p.mods.set[0].clone();
+        m.id = id.into();
+        p.mods.set.push(m);
+    }
+    let f = mod_folder::folders(&w.dirs, &w.game, &p);
+    for m in f.mods.iter().filter(|m| m.kind == ModKind::Set && m.id != "flymode") {
+        assert_eq!(m.installed, None, "{}", m.id);
+    }
+    // a file where Greeneye's folder was
+    std::fs::remove_dir_all(w.game.path.join("greeneye/worstmap")).unwrap();
+    put(&w.game.path, "greeneye/worstmap", b"x");
+    assert_eq!(installed(&w, ModKind::Greeneye, "worstmap"), None);
+}

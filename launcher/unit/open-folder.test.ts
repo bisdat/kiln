@@ -1,6 +1,8 @@
 // What a mod's "Open folder" opens (0.2.0-dev.32.37, HTR; src/pages/mods/openFolder.ts and libraryRowFolders in
-// src/pages/servers/serverModsModel.ts): the mod's own folder in the game, else the Library copy; on a server, the copy in
-// the server's mods folder, else the Library copy; "Open game folder" only for the kinds that write files there.
+// src/pages/servers/serverModsModel.ts): "Open folder" is the mod's own folder in the game (on a server: its copy in the
+// server's mods folder), only when it has one; "Open library copy" is always there when the Library has a copy (HTR), the
+// one entry when there is no folder of its own, and left out only when it is the very folder "Open folder" opens; "Open
+// game folder" only for the kinds that write files there.
 import { expect, test } from "bun:test";
 import type { LibraryEntry, LibraryVersion, ModFolders, ServerMod } from "../src/api/commands";
 
@@ -26,20 +28,21 @@ const folders: ModFolders = {
 
 test("a mod installed in the game opens its own folder there; the Library copy is the other item", () => {
   const o = F.folderOffer({ installed: F.installedIn(folders, "shroudforge", "building-tools"), library: LIB, gameFolder: F.gameFolderFor(folders, "shroudforge", GAME) });
-  expect(o.open).toEqual({ path: `${GAME}/mods/building-tools`, library: false });
+  expect(o.open).toEqual({ path: `${GAME}/mods/building-tools` });
   expect(o.library).toBe(LIB);
   expect(o.gameFolder).toBe(GAME);
 });
 
-test("a mod not installed in the game opens the Library copy, and says so (library: true); no second item for the same folder", () => {
+test("a mod not installed in the game has no Open folder; Open library copy is its one entry", () => {
   // a Kiln mod runs from the Library in Z mode: no folder of its own
   const kiln = F.folderOffer({ installed: F.installedIn(folders, "kiln", "weather"), library: "/data/library/kiln/weather/1.0.0", gameFolder: F.gameFolderFor(folders, "kiln", GAME) });
-  expect(kiln.open).toEqual({ path: "/data/library/kiln/weather/1.0.0", library: true });
-  expect(kiln.library).toBeNull();
+  expect(kiln.open).toBeNull();
+  expect(kiln.library).toBe("/data/library/kiln/weather/1.0.0");
   expect(kiln.gameFolder).toBeNull();
   // switched off: listed without a folder
   const off = F.folderOffer({ installed: F.installedIn(folders, "shroudforge", "switched-off"), library: "/data/library/shroudforge/switched-off/1.0.0", gameFolder: F.gameFolderFor(folders, "shroudforge", GAME) });
-  expect(off.open?.library).toBe(true);
+  expect(off.open).toBeNull();
+  expect(off.library).toBe("/data/library/shroudforge/switched-off/1.0.0");
   expect(off.gameFolder).toBe(GAME);
   // not in the profile at all, or the list not read yet
   expect(F.installedIn(folders, "shroudforge", "nothing")).toBeNull();
@@ -49,9 +52,21 @@ test("a mod not installed in the game opens the Library copy, and says so (libra
   expect(F.folderOffer({})).toEqual({ open: null, library: null, gameFolder: null });
 });
 
+test("Open library copy is left out only when it is literally the folder Open folder opens", () => {
+  expect(F.folderOffer({ installed: LIB, library: LIB }).library).toBeNull();
+  expect(F.folderOffer({ installed: `${LIB}/`, library: LIB }).library).toBeNull();
+  // Windows: case and separators do not make another folder
+  expect(F.folderOffer({ installed: "C:\\Games\\Enshrouded\\mods\\x", library: "c:/games/enshrouded/mods/x" }).library).toBeNull();
+  // Linux: case does
+  expect(F.folderOffer({ installed: "/data/Mods/x", library: "/data/mods/x" }).library).toBe("/data/mods/x");
+  // a relative installed folder (under `base`) is never the Library's
+  expect(F.folderOffer({ installed: LIB.slice(1), base: "/", library: LIB }).library).toBe(LIB);
+});
+
 test("a mod found in the game folder opens its game-relative folder under the game folder", () => {
   const o = F.folderOffer({ installed: "mods/Some Pack", base: GAME, gameFolder: F.gameFolderFor(folders, "eml", GAME) });
-  expect(o.open).toEqual({ path: "mods/Some Pack", library: false, base: GAME });
+  expect(o.open).toEqual({ path: "mods/Some Pack", base: GAME });
+  expect(o.library).toBeNull();
   expect(o.gameFolder).toBe(GAME);
 });
 
@@ -79,7 +94,7 @@ const row = (id: string, servers: ServerMod[], kind: LibraryEntry["kind"] = "kil
 
 test("on a server, Open folder is the mod's copy in the server's mods folder; the Library copy is the other item", () => {
   const o = S.libraryRowFolders(row("weather", [onServer("weather")]), "/srv/enshrouded");
-  expect(o.open).toEqual({ path: "kiln/mods/weather", library: false, base: "/srv/enshrouded" });
+  expect(o.open).toEqual({ path: "kiln/mods/weather", base: "/srv/enshrouded" });
   expect(o.library).toBe("/data/library/kiln/weather/1.0.0");
   expect(o.gameFolder).toBeNull();
   // a native mod and an engine's mod are in their own folders; one switched off is in kiln/disabled
@@ -90,14 +105,14 @@ test("on a server, Open folder is the mod's copy in the server's mods folder; th
   expect(two.open?.path).toBe("kiln/mods/weather");
 });
 
-test("on a server, a mod that is not there, or a server whose folder is not on this PC, opens the Library copy", () => {
+test("on a server, a mod that is not there, or a server whose folder is not on this PC, has only Open library copy", () => {
   const notThere = S.libraryRowFolders(row("weather", []), "/srv/enshrouded");
-  expect(notThere.open).toEqual({ path: "/data/library/kiln/weather/1.0.0", library: true });
-  expect(notThere.library).toBeNull();
+  expect(notThere.open).toBeNull();
+  expect(notThere.library).toBe("/data/library/kiln/weather/1.0.0");
   // a rented or remote server: no folder here (the pane passes null)
   const remote = S.libraryRowFolders(row("weather", [onServer("weather")]), null);
-  expect(remote.open).toEqual({ path: "/data/library/kiln/weather/1.0.0", library: true });
-  expect(remote.library).toBeNull();
+  expect(remote.open).toBeNull();
+  expect(remote.library).toBe("/data/library/kiln/weather/1.0.0");
   // an entry with no Library folder at all
-  expect(S.libraryRowFolders({ entry: libEntry("x", []), version: null, onServer: [] }, "/srv/e").open).toBeNull();
+  expect(S.libraryRowFolders({ entry: libEntry("x", []), version: null, onServer: [] }, "/srv/e")).toEqual({ open: null, library: null, gameFolder: null });
 });

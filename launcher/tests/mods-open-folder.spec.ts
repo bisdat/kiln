@@ -1,6 +1,7 @@
-// "Open folder" of a mod (0.2.0-dev.32.37, HTR; src/pages/mods/openFolder.ts): the mod's own folder in the game, where its
-// settings and ini files are, else the Library copy with a tooltip that says so; "Open library copy" when that is
-// another folder; "Open game folder" for the mods that write files next to enshrouded.exe (ShroudForge, EML, native).
+// A mod's folder entries (0.2.0-dev.32.37, HTR; src/pages/mods/openFolder.ts): "Open folder" is the mod's own folder in the
+// game, where its settings and ini files are, when it has one; "Open library copy" is always there (its tooltip says when
+// the mod has no folder of its own in the game); "Open game folder" for the mods that write files next to enshrouded.exe
+// (ShroudForge, EML, native).
 // Browser mock only: the seeded launcher (src/api/mock.ts) has "Ember run" active in the Steam game, with Better Chests
 // (ShroudForge, on), Loot Tables X (EML, off), Creative Mode (native) and New Items (Kiln, which runs from the Library).
 import { expect, test, type Page } from "@playwright/test";
@@ -31,7 +32,7 @@ test("a ShroudForge mod installed in the game: Open folder opens its folder ther
   await expect(row(page, "Better Chests")).toBeVisible({ timeout: 10_000 });
   const menu = await menuOf(page, "Better Chests");
   await expect(item(menu, "Open folder")).toHaveAttribute("title", /own folder in the game/);
-  await expect(item(menu, "Open library copy")).toBeVisible();
+  await expect(item(menu, "Open library copy")).toHaveAttribute("title", /as it was added/);
   await expect(item(menu, "Open game folder")).toHaveAttribute("title", /enshrouded\.exe/);
 
   await item(menu, "Open folder").click();
@@ -47,25 +48,27 @@ test("a ShroudForge mod installed in the game: Open folder opens its folder ther
   await expect.poll(async () => (await opened(page)).at(-1)).toBe(GAME);
 });
 
-test("a mod with no folder of its own in the game opens the Library copy, and the tooltip says so; no second item for the same folder", async ({ page }) => {
+test("a mod with no folder of its own in the game has Open library copy only, and its tooltip says why", async ({ page }) => {
   await desktop(page);
   // a Kiln mod runs from the Library (Z mode): nothing is installed in the game folder
   const kiln = await menuOf(page, "New Items");
-  await expect(item(kiln, "Open folder")).toHaveAttribute("title", /Not installed in the game folder.*Library copy/);
-  await expect(item(kiln, "Open library copy")).toHaveCount(0);
+  await expect(item(kiln, "Open library copy")).toHaveAttribute("title", /Library's copy.*not installed in a folder of its own/);
+  await expect(item(kiln, "Open folder")).toHaveCount(0);
   await expect(item(kiln, "Open game folder")).toHaveCount(0);
-  await item(kiln, "Open folder").click();
+  await item(kiln, "Open library copy").click();
   await expect.poll(async () => (await opened(page)).length).toBe(1);
   expect((await opened(page))[0]).toContain("new-items");
   expect((await opened(page))[0]).not.toContain(GAME);
   // a native mod: the same, and it may write files next to the exe
   const native = await menuOf(page, "Creative Mode");
-  await expect(item(native, "Open folder")).toHaveAttribute("title", /Library copy/);
+  await expect(item(native, "Open library copy")).toHaveAttribute("title", /not installed in a folder of its own/);
+  await expect(item(native, "Open folder")).toHaveCount(0);
   await expect(item(native, "Open game folder")).toBeVisible();
   await page.keyboard.press("Escape");
   // an EML mod switched off: not placed in the game, still offers the game folder
   const eml = await menuOf(page, "Loot Tables X");
-  await expect(item(eml, "Open folder")).toHaveAttribute("title", /Library copy/);
+  await expect(item(eml, "Open library copy")).toHaveAttribute("title", /not installed in a folder of its own/);
+  await expect(item(eml, "Open folder")).toHaveCount(0);
   await expect(item(eml, "Open game folder")).toBeVisible();
 });
 
@@ -83,11 +86,16 @@ test("the details column has the same three, and they open the same folders", as
   await folders.getByRole("button", { name: "Open game folder", exact: true }).click();
   await expect.poll(async () => (await opened(page)).at(-1)).toBe(GAME);
 
-  // a Kiln mod: Open folder only (the Library copy), its tooltip says so
+  await folders.getByRole("button", { name: "Open library copy", exact: true }).click();
+  await expect.poll(async () => (await opened(page)).length).toBe(3);
+  expect((await opened(page))[2]).toContain("better-chests");
+  expect((await opened(page))[2]).not.toContain(GAME);
+
+  // a Kiln mod: Open library copy only, its tooltip says why
   await row(page, "New Items").locator(".k-mod-name").click();
   const kiln = page.getByTestId("mod-details").getByTestId("mod-details-folders");
-  await expect(kiln.getByRole("button", { name: "Open folder", exact: true })).toHaveAttribute("title", /Library copy/);
-  await expect(kiln.getByRole("button", { name: "Open library copy" })).toHaveCount(0);
+  await expect(kiln.getByRole("button", { name: "Open library copy", exact: true })).toHaveAttribute("title", /not installed in a folder of its own/);
+  await expect(kiln.getByRole("button", { name: "Open folder", exact: true })).toHaveCount(0);
   await expect(kiln.getByRole("button", { name: "Open game folder" })).toHaveCount(0);
 });
 

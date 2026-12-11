@@ -462,8 +462,9 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
     try { await takeOver(qc, r.changed, r.name); } finally { setBusy(null); }
   };
 
-  /** Open folder (the mod's own folder in the game, else the Library copy: its tooltip says which), Open library copy (when
-   *  that is another folder) and Open game folder (mods that write files next to enshrouded.exe). */
+  /** Open folder (the mod's own folder in the game, when it has one), Open library copy (always, when the Library has it; the
+   *  one entry when there is no folder in the game, and its tooltip says so) and Open game folder (mods that write files next
+   *  to enshrouded.exe). */
   const openThis = (path: string, base?: string) => () => { void api.appOpenPath(path, base).catch((e) => toast.error(e)); };
   /** What the row's menu and its details panel offer for the folders of a mod. */
   const offerOf = (r: ModRow): FolderOffer => {
@@ -477,8 +478,8 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
     return folderOffer({ installed: installedIn(folders, r.kind, r.id), library, gameFolder: gameFolderFor(folders, r.kind, game.path) });
   };
   const folderItems = (o: FolderOffer): MenuItem[] => [
-    ...(o.open ? [{ label: t("mods.list.openFolder"), title: o.open.library ? t("mods.list.openFolderLibraryHint") : t("mods.list.openFolderHint"), onSelect: openThis(o.open.path, o.open.base) }] : []),
-    ...(o.library ? [{ label: t("mods.list.openLibrary"), title: t("mods.list.openLibraryHint"), onSelect: openThis(o.library) }] : []),
+    ...(o.open ? [{ label: t("mods.list.openFolder"), title: t("mods.list.openFolderHint"), onSelect: openThis(o.open.path, o.open.base) }] : []),
+    ...(o.library ? [{ label: t("mods.list.openLibrary"), title: o.open ? t("mods.list.openLibraryHint") : t("mods.list.openLibraryNoFolderHint"), onSelect: openThis(o.library) }] : []),
     ...(o.gameFolder ? [{ label: t("mods.list.openGameFolder"), title: t("mods.list.openGameFolderHint"), onSelect: openThis(o.gameFolder) }] : []),
   ];
 

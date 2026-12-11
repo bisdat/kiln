@@ -366,6 +366,9 @@ async function placementProblems(page: Page, idx: number): Promise<string[]> {
 
 for (const vp of PLACEMENT_VIEWPORTS) {
   test(`details of the first, a middle and the last row of a long list never cover a row, ${vp.width}x${vp.height}`, async ({ page }) => {
+    // four rows, each opened, checked, switched off and on, its menu read and closed: about 7 s on a quiet machine, over
+    // the 60 s default on win1 with 16 workers sharing it (the panel itself stays fast: the 200-mod test below times it)
+    test.slow();
     await page.setViewportSize(vp);
     await openSeededPlay(page, "", LONG_LIST);
     const n = await rows(page).count();

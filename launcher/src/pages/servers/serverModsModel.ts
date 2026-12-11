@@ -41,10 +41,10 @@ export function joinPath(dir: string, rel: string): string {
   return dir.replace(/[\\/]+$/, "") + sep + (win ? rel.replace(/\//g, "\\") : rel);
 }
 
-/** What a Library row's Open folder opens (0.2.0-dev.32.37): the mod's copy in the server's mods folder, when it is on the
- *  server and the server's folder is on this PC (`dir`), else the Library copy. A mod switched off is in
- *  `kiln/disabled/...` of the same folder (modPath). The copy is named relative to the server folder (the backend joins it,
- *  as for every server path); the Library copy stays "Open library copy" while the server's copy is the one opened. */
+/** A Library row's folder entries (0.2.0-dev.32.37): Open folder is the mod's copy in the server's mods folder, when it is
+ *  on the server and the server's folder is on this PC (`dir`); a mod switched off is in `kiln/disabled/...` of the same
+ *  folder (modPath). The copy is named relative to the server folder (the backend joins it, as for every server path).
+ *  Open library copy is always there when the Library has the version. */
 export function libraryRowFolders(row: Pick<LibraryRow, "entry" | "version" | "onServer">, dir: string | null | undefined): FolderOffer {
   const on = row.onServer.find((m) => m.enabled) ?? row.onServer[0];
   return folderOffer({
