@@ -3,7 +3,7 @@
   "registrySchema": 1,
   "registry": "gameFunctions",
   "typeName": "GameFunctions",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "stability": "experimental",
   "experimentalId": "KILNX035",
   "kind": "function",
@@ -22245,6 +22245,113 @@
       ],
       "returns": "bool",
       "notes": "The bool says whether every item lookup succeeded; each record stands alone and the producer does not test it. Records start zeroed (zero GUID = no model), so a non-zero GUID means this call wrote the record (docs/re/building.md 3.2.2)."
+    },
+    {
+      "id": "ui.resourceBar",
+      "displayName": "Resource Bar Draw",
+      "side": "client",
+      "thread": "clientMain",
+      "symbol": "ui/ResourceBar",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [
+        "before",
+        "after"
+      ],
+      "capability": "ui.player_bars",
+      "doc": "The game's resource bar widget: draws one bar (the player's health, mana, stamina and focus bars among others) with a bar style from the UI bundle and returns its laid-out root rectangle (x, y, width, height in canvas units) through the out pointer. kiln.ui.playerbars reads the rectangle of the player's four bars and applies per-bar tick spacing (native/core/src/services/ui_native_playerbars.cpp).",
+      "params": [
+        {
+          "name": "outRect",
+          "type": "opaquePtr",
+          "reg": "rcx"
+        },
+        {
+          "name": "bar",
+          "type": "opaquePtr",
+          "reg": "rdx"
+        },
+        {
+          "name": "style",
+          "type": "constOpaquePtr",
+          "reg": "r8"
+        }
+      ],
+      "returns": "opaquePtr"
+    },
+    {
+      "id": "ui.hudEventPost",
+      "displayName": "HUD Event Post",
+      "side": "client",
+      "thread": "clientMain",
+      "symbol": "ui/HudEventPost",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [
+        "call"
+      ],
+      "capability": "ui.focus_full_cue",
+      "doc": "Queues a HUD event (a type byte and a parameter byte) that the HUD's passes consume in the next UI frame. kiln.ui.playerbars posts the focus-full event so the HUD plays its own focus-full sound.",
+      "params": [
+        {
+          "name": "type",
+          "type": "u8",
+          "reg": "cl"
+        },
+        {
+          "name": "param",
+          "type": "u8",
+          "reg": "dl"
+        }
+      ],
+      "returns": "opaquePtr"
+    },
+    {
+      "id": "abilities.specialAbilityUpdate",
+      "displayName": "Special Ability Update",
+      "side": "both",
+      "thread": "jobWorker",
+      "symbol": "abilities/SpecialAbilityUpdate",
+      "callingConvention": "win64",
+      "stability": "service",
+      "modes": [],
+      "capability": "abilities.special_full",
+      "doc": "The game's per-step focus (special ability) update: adds the step's focus gains and, when the value crosses its max, sends the game's own 'special ability full' notification (the weapon glow and its sound). Runs in the server world (dedicated server or host) and in a game client's prediction storage. Scope anchor for its chargeCheck tap (native/services/players/special_full.cpp).",
+      "params": [],
+      "returns": "void",
+      "taps": [
+        {
+          "name": "chargeCheck",
+          "symbol": "abilities/SpecialAbilityChargeCheck",
+          "mode": "modify",
+          "checked": true,
+          "reads": [
+            {
+              "name": "value",
+              "reg": "rdi",
+              "type": "u64"
+            },
+            {
+              "name": "programContext",
+              "reg": "r12",
+              "type": "constOpaquePtr"
+            },
+            {
+              "name": "frame",
+              "reg": "rsp",
+              "type": "constOpaquePtr"
+            }
+          ],
+          "writes": [
+            {
+              "name": "value",
+              "reg": "rdi",
+              "type": "u64"
+            }
+          ],
+          "notes": "At the crossing test before the notification: value (low 32 bits) is the focus after this step's gains; the max and the value at the start of the step are frame slots (sigdb abilities/sa.max_slot, abilities/sa.old_slot). The game notifies when start < max <= value. Raising value to INT32_MAX makes the game send its own notification for that entity this step (only when start < max); value is not used after the test, so no game state changes."
+        }
+      ]
     }
   ]
 }

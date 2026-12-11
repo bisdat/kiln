@@ -43,6 +43,7 @@
 #include "../src/services/ui_native_entity_nav.cpp"
 #include "../src/services/ui_native_damagenumbers.cpp"
 #include "../src/services/ui_native_enemybars.cpp"
+#include "../src/services/ui_native_playerbars.cpp"
 
 // kiln.map v2 lives in ui_map.cpp (tested by test-ui-map.sh); this build leaves it out, so a retired owner's map
 // requests have nothing to end here.
@@ -3130,6 +3131,7 @@ void moved_layout() {
 #include "ui_native_entity_nav_test.inc"
 #include "ui_native_damagenumbers_test.inc"
 #include "ui_native_enemybars_test.inc"
+#include "ui_native_playerbars_test.inc"
 #include "ui_slot_subscription_compat_test.inc"
 #include "ui_values_gate_test.inc"
 
@@ -3758,6 +3760,7 @@ int main() {
     native_entity_nav_tests();
     dntest::native_damagenumbers_tests();
     ebtest::native_enemybars_tests();
+    pbtest::native_playerbars_tests();
     slot_subscription_compat_tests();
     gate_noted_tests();
     perf_regression_tests();

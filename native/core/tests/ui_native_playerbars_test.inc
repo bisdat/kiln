@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: MIT
+// Integration tests for kiln.ui.playerbars (ui_native_playerbars.cpp) against fake game memory and kiln.hooks' raw path
+// (the GameFunctionsCore path: native/services/ui/tests/game_functions_pilot_test.cpp).
+// (included inside ui_values_test.cpp's anonymous namespace)
+namespace pbtest {
+
+constexpr uintptr_t kSymFrame = 0xb100;
+constexpr uintptr_t kSymBar = 0xb110;
+constexpr uintptr_t kSymPost = 0xb120;
+constexpr int64_t kBundleOff = 0xc8;
+constexpr int64_t kStyle[4] = {0x100, 0x180, 0x140, 0x1c0};  // health, mana, stamina, focus
+constexpr int64_t kTick = 0x54;
+constexpr int64_t kValues = 0x18;
+
+alignas(16) uint8_t g_sys[0x120]{};
+alignas(16) uint8_t g_app[0x200]{};
+alignas(16) uint8_t g_bundle[0x400]{};
+alignas(16) uint8_t g_bars[5][0xd8]{};  // the four player bars and a mount's bar (another style)
+uint64_t g_app_ptr = 0;
+float g_tick_seen[5]{};
+int g_post_calls = 0;
+uint64_t g_post_type = 0;
+bool g_draw_mana = true;
+
+using FrameFn = void (*)(void*, void*);
+using BarFn = void* (*)(void*, void*, const void*);
+BarFn g_bar_hook = nullptr;
+
+void set_bar(int i, int32_t value, int32_t max, float tick) {
+    std::memset(g_bars[i], 0, sizeof g_bars[i]);
+    std::memcpy(g_bars[i] + kValues, &value, 4);
+    std::memcpy(g_bars[i] + kValues + 4, &max, 4);
+    std::memcpy(g_bars[i] + kTick, &tick, 4);
+}
+
+// The game's ResourceBar: notes the tick fraction it draws with and lays the bar out at a fixed place per bar.
+void* fake_bar(void* out, void* bar, const void*) {
+    const int i = static_cast<int>((static_cast<uint8_t*>(bar) - &g_bars[0][0]) / 0xd8);
+    std::memcpy(&g_tick_seen[i], static_cast<uint8_t*>(bar) + kTick, 4);
+    const float rect[4] = {100.0f, 600.0f + 10.0f * i, 260.0f, 6.0f};
+    std::memcpy(out, rect, sizeof rect);
+    return out;
+}
+
+// The game's UI frame: the HUD draws health, mana (unless hidden), stamina, a mount's bar and the focus bar.
+void fake_frame(void*, void*) {
+    const int order[5] = {0, 1, 2, 4, 3};
+    for (int i : order) {
+        if (i == 1 && !g_draw_mana) continue;
+        float rect[4]{};
+        const int style_index = i == 4 ? -1 : i;
+        const uintptr_t style = style_index < 0 ? reinterpret_cast<uintptr_t>(g_bundle) + 0x300
+                                                : reinterpret_cast<uintptr_t>(g_bundle) + kStyle[style_index];
+        g_bar_hook(rect, g_bars[i], reinterpret_cast<const void*>(style));
+    }
+}
+
+void install_sigdb() {
+    fake::rows.insert("ui.player_bars");
+    fake::symbols["ui/GameUiFrame"] = kSymFrame;
+    fake::symbols["ui/ResourceBar"] = kSymBar;
+    fake::symbols["ui/HudEventPost"] = kSymPost;
+    fake::symbols["ui/UiApp"] = reinterpret_cast<uintptr_t>(&g_app_ptr);
+    fake::constants["ui/pb.bundle"] = kBundleOff;
+    fake::constants["ui/pb.style_health"] = kStyle[0];
+    fake::constants["ui/pb.style_mana"] = kStyle[1];
+    fake::constants["ui/pb.style_stamina"] = kStyle[2];
+    fake::constants["ui/pb.style_focus"] = kStyle[3];
+    fake::constants["ui/pb.bar_tick"] = kTick;
+    fake::constants["ui/pb.bar_values"] = kValues;
+    fake::constants["ui/hud.special_full"] = 0xf;
+    fake::constants["ui/sys.frame_arg"] = 0x10;
+    fake::constants["ui/sys.viewport"] = 0x40;
+    fake::constants["ui/sys.px_per_unit"] = 0x50;
+    std::memset(g_sys, 0, sizeof g_sys);
+    const float vp[4] = {20.0f, 10.0f, 1920.0f, 1080.0f};
+    std::memcpy(g_sys + 0x40, vp, sizeof vp);
+    const float ppu = 1.5f;
+    std::memcpy(g_sys + 0x50, &ppu, 4);
+    g_app_ptr = reinterpret_cast<uintptr_t>(g_app);
+    const uintptr_t bundle = reinterpret_cast<uintptr_t>(g_bundle);
+    std::memcpy(g_app + kBundleOff, &bundle, 8);
+    env().call_game = [](uintptr_t fn, uintptr_t a, uintptr_t b, uint64_t* rax) {
+        if (fn != kSymPost || b != 0) return false;
+        ++g_post_calls;
+        g_post_type = a;
+        *rax = 0;
+        return true;
+    };
+}
+
+std::set<std::string> g_features;
+
+void native_playerbars_tests() {
+    const auto* T = playerbars_table();
+    CHECK(T && T->header.size == sizeof(KilnUiPlayerBarsApi) && T->header.version == KILN_UI_PLAYERBARS_VERSION,
+          "playerbars table header valid");
+
+    // 1. The feature closed: unavailable, with the reason.
+    fake::reset();
+    playerbars_reset_for_tests();
+    install_sigdb();
+    g_features = {};
+    env().feature_open = [](const char* n) { return n && g_features.count(n) != 0; };
+    {
+        KilnUiPlayerBarsStatus st{};
+        st.size = sizeof st;
+        CHECK(T->prepare(&st) == KILN_ERR_UNAVAILABLE && st.ready == 0 && std::strstr(st.reason, "ui.player_bars"),
+              "playerbars: unavailable while ui.player_bars is closed, and says so");
+        CHECK(T->set_tick_spacing(0, KILN_UI_PLAYERBAR_FOCUS, 50.0f) == KILN_ERR_UNAVAILABLE,
+              "playerbars: no tick spacing while unavailable");
+    }
+
+    // 2. Ready: hooks, argument checks.
+    fake::reset();
+    playerbars_reset_for_tests();
+    install_sigdb();
+    g_features = {"ui.player_bars", "ui.focus_full_cue"};
+    env().feature_open = [](const char* n) { return n && g_features.count(n) != 0; };
+    const KilnOwner o1 = fake::owner("focus_gain");
+    const KilnOwner o2 = fake::owner("other_hud");
+    {
+        KilnUiPlayerBarsStatus st{};
+        st.size = sizeof st;
+        CHECK(T->prepare(&st) == KILN_OK && st.ready == 1 && st.cue_ready == 1, "playerbars: prepare installs and is ready");
+        CHECK(T->set_tick_spacing(o1, 9, 1.0f) == KILN_ERR_INVALID_ARGUMENT &&
+                  T->set_tick_spacing(o1, 0, -1.0f) == KILN_ERR_INVALID_ARGUMENT &&
+                  T->set_tick_spacing(o1, 0, NAN) == KILN_ERR_INVALID_ARGUMENT,
+              "playerbars: bad bar / spacing refused");
+        CHECK(T->copy(nullptr, 1, nullptr, nullptr) == KILN_ERR_INVALID_ARGUMENT, "playerbars: copy needs out_count");
+    }
+    FrameFn hk_frame = nullptr;
+    for (const auto& r : fake::raws) {
+        if (r.target == kSymFrame) {
+            *r.original = reinterpret_cast<void*>(&fake_frame);
+            hk_frame = reinterpret_cast<FrameFn>(r.fn);
+        }
+        if (r.target == kSymBar) {
+            *r.original = reinterpret_cast<void*>(&fake_bar);
+            g_bar_hook = reinterpret_cast<BarFn>(r.fn);
+        }
+    }
+    CHECK(hk_frame && g_bar_hook, "playerbars: GameUiFrame and ResourceBar hooked");
+    if (!hk_frame || !g_bar_hook) return;
+
+    // 3. A frame: four anchors, the mount's bar ignored, the game's mana ticks reported in units.
+    set_bar(0, 300, 400, 0.0f);
+    set_bar(1, 120, 200, 0.125f);  // the game's mana ticks: 25 mana (the selected spell's cost)
+    set_bar(2, 90, 100, 0.0f);
+    set_bar(3, 40, 100, 0.0f);
+    set_bar(4, 5, 10, 0.5f);
+    void* sys10 = g_sys + 0x10;
+    hk_frame(sys10, nullptr);
+    KilnUiPlayerBarSnapshot rows[4]{};
+    uint32_t n = 0;
+    uint64_t frame = 0;
+    CHECK(T->copy(rows, 4, &n, &frame) == KILN_OK && n == 4 && frame == 1, "playerbars: one committed frame");
+    bool all_visible = true;
+    for (uint32_t i = 0; i < 4; ++i) all_visible = all_visible && (rows[i].flags & KILN_UI_PLAYERBAR_SNAP_VISIBLE);
+    CHECK(all_visible, "playerbars: all four bars visible");
+    CHECK(rows[KILN_UI_PLAYERBAR_STAMINA].value == 90 && rows[KILN_UI_PLAYERBAR_STAMINA].max == 100 &&
+              std::fabs(rows[KILN_UI_PLAYERBAR_STAMINA].canvas_y - 620.0f) < 1e-3f &&
+              std::fabs(rows[KILN_UI_PLAYERBAR_STAMINA].screen_x - (20.0f + 100.0f * 1.5f)) < 1e-3f &&
+              std::fabs(rows[KILN_UI_PLAYERBAR_STAMINA].screen_w - 390.0f) < 1e-3f &&
+              (rows[KILN_UI_PLAYERBAR_STAMINA].flags & KILN_UI_PLAYERBAR_SNAP_SCREEN),
+          "playerbars: stamina's canvas and screen rectangle, value and max");
+    CHECK(std::fabs(rows[KILN_UI_PLAYERBAR_MANA].game_tick_spacing - 25.0f) < 1e-3f &&
+              std::fabs(rows[KILN_UI_PLAYERBAR_MANA].tick_spacing - 25.0f) < 1e-3f &&
+              rows[KILN_UI_PLAYERBAR_FOCUS].tick_spacing == 0.0f,
+          "playerbars: the game's mana ticks in units; focus has none");
+
+    // 4. Tick spacing: written only while the game draws the bar, the game's fraction back afterwards.
+    const size_t writes_before = fake::writes;
+    CHECK(T->set_tick_spacing(o1, KILN_UI_PLAYERBAR_FOCUS, 50.0f) == KILN_OK, "o1: focus ticks every 50");
+    CHECK(T->set_tick_spacing(o2, KILN_UI_PLAYERBAR_MANA, 0.0f) == KILN_OK, "o2: mana without ticks");
+    hk_frame(sys10, nullptr);
+    float focus_after = -1.0f, mana_after = -1.0f, mount_after = -1.0f;
+    std::memcpy(&focus_after, g_bars[3] + kTick, 4);
+    std::memcpy(&mana_after, g_bars[1] + kTick, 4);
+    std::memcpy(&mount_after, g_bars[4] + kTick, 4);
+    CHECK(std::fabs(g_tick_seen[3] - 0.5f) < 1e-6f && g_tick_seen[1] == 0.0f && std::fabs(g_tick_seen[4] - 0.5f) < 1e-6f,
+          "playerbars: the widget drew focus at 50/100, mana with none, the mount's bar untouched");
+    CHECK(focus_after == 0.0f && std::fabs(mana_after - 0.125f) < 1e-6f && std::fabs(mount_after - 0.5f) < 1e-6f,
+          "playerbars: the game's fractions are back after each draw");
+    CHECK(fake::writes - writes_before == 4, "playerbars: exactly one write and one restore per overridden bar");
+    T->copy(rows, 4, &n, &frame);
+    CHECK((rows[KILN_UI_PLAYERBAR_FOCUS].flags & KILN_UI_PLAYERBAR_SNAP_TICKS_SET) &&
+              rows[KILN_UI_PLAYERBAR_FOCUS].tick_spacing == 50.0f && rows[KILN_UI_PLAYERBAR_MANA].tick_spacing == 0.0f &&
+              std::fabs(rows[KILN_UI_PLAYERBAR_MANA].game_tick_spacing - 25.0f) < 1e-3f,
+          "playerbars: snapshots report the drawn and the game's spacing");
+    float s = -1;
+    uint32_t set = 0;
+    CHECK(T->get_tick_spacing(KILN_UI_PLAYERBAR_FOCUS, &s, &set) == KILN_OK && set == 1 && s == 50.0f,
+          "playerbars: get_tick_spacing reads the override");
+    fake::revoke(o1);
+    CHECK(T->get_tick_spacing(KILN_UI_PLAYERBAR_FOCUS, &s, &set) == KILN_OK && set == 0,
+          "playerbars: an unloaded owner's spacing goes");
+    CHECK(T->set_tick_spacing(o1, KILN_UI_PLAYERBAR_FOCUS, 5.0f) == KILN_ERR_REVOKED, "playerbars: revoked owner refused");
+
+    // 5. A bar the HUD leaves out is not visible and keeps its last rectangle.
+    g_draw_mana = false;
+    hk_frame(sys10, nullptr);
+    T->copy(rows, 4, &n, &frame);
+    CHECK(!(rows[KILN_UI_PLAYERBAR_MANA].flags & KILN_UI_PLAYERBAR_SNAP_VISIBLE) &&
+              (rows[KILN_UI_PLAYERBAR_MANA].flags & KILN_UI_PLAYERBAR_SNAP_SEEN) && rows[KILN_UI_PLAYERBAR_MANA].frame == frame - 1 &&
+              (rows[KILN_UI_PLAYERBAR_HEALTH].flags & KILN_UI_PLAYERBAR_SNAP_VISIBLE),
+          "playerbars: hidden mana bar: not visible, last rectangle kept");
+    g_draw_mana = true;
+
+    // 6. The HUD cue: posted once, on the UI thread, while the HUD draws.
+    g_post_calls = 0;
+    CHECK(T->focus_full_cue(o2) == KILN_OK, "playerbars: focus_full_cue queued");
+    CHECK(g_post_calls == 0, "playerbars: nothing posted off the UI frame");
+    hk_frame(sys10, nullptr);
+    hk_frame(sys10, nullptr);
+    CHECK(g_post_calls == 1 && g_post_type == 0xf, "playerbars: the cue is the game's focus-full HUD event, posted once");
+
+    // 7. A client world change forgets the bars.
+    KilnWorldEvent ev{};
+    ev.kind = KILN_WORLD_CLIENT;
+    ev.event = KILN_WORLD_STOPPING;
+    playerbars_world_event(&ev, nullptr);
+    T->copy(rows, 4, &n, &frame);
+    CHECK(rows[0].flags == 0 && rows[3].flags == 0, "playerbars: world stop clears the anchors");
+
+    // 8. No cue feature: focus_full_cue unavailable, the anchors still work.
+    fake::reset();
+    playerbars_reset_for_tests();
+    install_sigdb();
+    g_features = {"ui.player_bars"};
+    env().feature_open = [](const char* n) { return n && g_features.count(n) != 0; };
+    {
+        KilnUiPlayerBarsStatus st{};
+        st.size = sizeof st;
+        CHECK(T->prepare(&st) == KILN_OK && st.cue_ready == 0 && T->focus_full_cue(0) == KILN_ERR_UNAVAILABLE,
+              "playerbars: without ui.focus_full_cue the cue is unavailable, the bars are not");
+    }
+    playerbars_reset_for_tests();
+}
+
+}  // namespace pbtest

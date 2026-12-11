@@ -268,6 +268,15 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 ### KilnUiItemDetailApi — 16 bytes
 - kiln_ui_item_detail.h `KilnUiItemDetailApi.copy` @8 `0.2.14` — Any thread.
 
+## services/kiln_ui_playerbars.h — service `kiln.ui.playerbars`
+### KilnUiPlayerBarsApi — 56 bytes
+- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.prepare` @8 `upcoming` — Checks the sigdb feature ui.player_bars and installs the hooks on first use; status is filled either way.
+- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.copy` @16 `upcoming` — Copies the four bars, indexed by KILN_UI_PLAYERBAR_* (capacity rows at most); out_frame may be NULL.
+- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.set_tick_spacing` @24 `upcoming` — spacing >= 0 and finite, in the bar's value units; 0 = no ticks.
+- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.clear_tick_spacing` @32 `upcoming` — Drops this owner's spacing for the bar (the next most recent owner's, or the game's, applies).
+- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.get_tick_spacing` @40 `upcoming` — The spacing set by a mod (*out_set 1) or 0 with *out_set 0.
+- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.focus_full_cue` @48 `upcoming` — Queues the HUD's own focus-full event for the next UI frame.
+
 ## services/kiln_ui_screenrows.h — service `kiln.ui.screenrows`
 ### KilnUiScreenRowsApi — 32 bytes
 - kiln_ui_screenrows.h `KilnUiScreenRowsApi.prepare` @8 `0.2.43` — Resolves every screen not looked at yet (any thread: sigdb and kiln.types only) and, with...

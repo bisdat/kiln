@@ -76,6 +76,10 @@ internal static class AbilitiesCaps
         ReportImpacts();
         HarvestCaps.Refresh();  // abilities.harvest (since 0.2.0-dev.32.17): the buffs' route, aimed by the game's data
         ReportNatives();
+        // Abilities.SpecialAbility (0.2.0-dev.32.37, kiln#259): kiln-players' kiln.special_ability; the row itself is the sigdb
+        // feature, lowered here when the service is not there to serve it
+        if (!SpecialAbilityNative.Present)
+            ServiceCaps.LowerOff(Abilities.SpecialAbility.Capability, CapabilityReason.ServiceOlder, SpecialAbilityNative.NoService);
         try
         {
             // gems.sockets (sigdb, both sides): served by kiln.items v7 on a server, by kiln.ui.values on a client

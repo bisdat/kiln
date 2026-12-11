@@ -1,5 +1,22 @@
 # TestKit (Kiln.TestKit): part 2 of 3
 
+## TestKit.FakeVisualsCallKind `0.2.51` — Which native `kiln.visuals` call was recorded by `HarnessVisuals`.
+enum: Set, SetBatch, ClearSlot, ClearEntity, ClearOwner
+
+## TestKit.FakeVitals `0.2.17` — The local player's health, stamina and mana and their maxima, as the game has them.
+- `FakeVitals()`
+- `FakeVitals(uint Health, uint HealthMax, uint Stamina = 0, uint StaminaMax = 0, uint Mana = 0, uint ManaMax = 0)`
+- `Deconstruct(out uint Health, out uint HealthMax, out uint Stamina, out uint StaminaMax, out uint Mana, out uint ManaMax) -> void`
+- `Equals(TestKit.FakeVitals other) -> bool`
+- `Health { get; init; } -> uint` — Current health.
+- `HealthMax { get; init; } -> uint` — Maximum health.
+- `Mana { get; init; } -> uint` — Current mana.
+- `ManaMax { get; init; } -> uint` — Maximum mana.
+- `static operator !=(TestKit.FakeVitals left, TestKit.FakeVitals right) -> bool`
+- `static operator ==(TestKit.FakeVitals left, TestKit.FakeVitals right) -> bool`
+- `Stamina { get; init; } -> uint` — Current stamina.
+- `StaminaMax { get; init; } -> uint` — Maximum stamina.
+
 ## TestKit.FakeVoxelAnswer `0.2.3` — What the fake answers a voxel ray: `FakeVoxelAnswer.Clear`, `FakeVoxelAnswer.Hit`, or `FakeVoxelAnswer.Refused` with one of the service's reasons (`NotLoaded`...
 - `static Clear { get; } -> TestKit.FakeVoxelAnswer` — Loaded, and nothing on the segment.
 - `Equals(TestKit.FakeVoxelAnswer other) -> bool`
@@ -375,6 +392,11 @@ enum: DedicatedServer, HostingClient, JoinedClient
 - `Calls { get; } -> IReadOnlyList<TestKit.FakeSpawnCall>` — Every spawn, item drop, destroy and cleanup a mod asked for, in order, refused ones included.
 - `Of(string template) -> IReadOnlyList<TestKit.FakeSpawned>` — The live spawned entities of a template (by name, ignoring case).
 - `const PickupTemplate = "Base_LootPickup_Generic_Gravity" -> string` — The name of the game's generic item pickup, the template of every item drop.
+
+## TestKit.HarnessSpecialAbility `upcoming` — Scripted focus updates for `Abilities.SpecialAbility` on `KilnHarness.SpecialAbility`.
+- `HarnessSpecialAbility(TestKit.KilnHarness harness)`
+- `PendingFires { get; } -> int` — Fire requests waiting.
+- `Step(params TestKit.FakeFocusStep[] steps) -> IReadOnlyList<TestKit.FakeFocusFull>` — Runs the game's test for each step (with the waiting fire requests) and returns the notifications sent.
 
 ## TestKit.HarnessState `0.2.1` — Where a harness's server is in its life.
 enum: Created, Starting, Running, Stopped, Disposed, Abandoned

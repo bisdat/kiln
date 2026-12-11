@@ -33,6 +33,9 @@ g++ "${flags[@]}" -Wno-unused-function -Wno-unused-parameter -Wno-missing-field-
 g++ "${flags[@]}" -Werror -I"$here/../../../core/abi" "$here/gameplay_flags_test.cpp" -o "$out/gameplay_flags_test"
 "$out/gameplay_flags_test"
 g++ "${flags[@]}" -Werror -I"$here/../../../core/abi" "$here/jump_test.cpp" -o "$out/jump_test"
+# kiln.special_ability: the game's focus-full test, fire requests and the ring (kiln#259)
+g++ "${flags[@]}" -Werror -I"$here/../../../core/abi" "$here/special_full_test.cpp" -o "$out/special_full_test"
+"$out/special_full_test"
 "$out/jump_test"
 # Character display text through the qualified kiln.items name reader (no engine pointers in the public API).
 g++ "${flags[@]}" -Werror -I"$here/../../../core/abi" "$here/character_name_test.cpp" -o "$out/character_name_test"
@@ -44,5 +47,11 @@ if [[ -n ${KILN_CLIENT_EXE:-} && -n ${KILN_SERVER_EXE:-} ]]; then
   python3 -I "$here/jump_sigdb_test.py" --client "$KILN_CLIENT_EXE" --server "$KILN_SERVER_EXE" || fail=1
 else
   echo "SKIP jump chooser signatures: supply KILN_CLIENT_EXE and KILN_SERVER_EXE static copies"
+fi
+echo "== special_full_sigdb_test.py"
+if [[ -n ${KILN_CLIENT_EXE:-} && -n ${KILN_SERVER_EXE:-} ]]; then
+  python3 -I "$here/special_full_sigdb_test.py" --client "$KILN_CLIENT_EXE" --server "$KILN_SERVER_EXE" || fail=1
+else
+  echo "SKIP focus test signatures: supply KILN_CLIENT_EXE and KILN_SERVER_EXE static copies"
 fi
 exit "$fail"

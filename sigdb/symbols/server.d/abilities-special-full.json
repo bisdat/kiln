@@ -1,0 +1,51 @@
+{
+  "format": 1,
+  "side": "server",
+  "comment": "kiln.special_ability v1 (GitHub issue #259): the game's 'special ability full' notification. The ECS program special_ability_update (descriptor flags 0: the server world on a dedicated server or a host, and a game client's prediction storage for the character it predicts) adds the step's focus gains to SpecialAbility, then, only when the value was below its max at the start of the step and is at or above it now, sends a NotifyEvent with the entity's SpecialAbilityChargeFx notifier (the weapon glow and its sound; handle_notifier_events plays it on a game client). The check is `mov eax, [rsp + max]; cmp [rsp + old], eax; jge skip; cmp edi, eax; jl skip` with edi the value after the gains; edi and eax are dead after it. The HUD's own 'full' sound is a separate UI-side edge (ui-player-bars.json's ui/HudEventPost). Re-measured on clients 26430625, 27054636, 27063612, 27093864, 27234833 and servers 26430253, 27054986, 27094742, 27235125 (static analysis; 0x23d550 on client 26430625). docs/re/abilities.md 'The special ability full notification'.",
+  "symbols": {
+    "abilities/SpecialAbilityUpdate": {
+      "comment": "special_ability_update's update (ProgramContext* in rcx, kept in r12 and its home slot). Scope anchor for the charge check; not hooked at entry.",
+      "find": [
+        {
+          "pattern": "48 89 4C 24 08 55 57 41 54 41 57 48 8D 6C 24 F8 48 81 EC 08 01 00 00 41 B8 70 00 00 00 48 8D 54 24 40 4C 8B E1 E8 ?? ?? ?? ?? 4C 8B 45 98 48 8D 4D B0 BA B4 1F 6F 04"
+        }
+      ]
+    },
+    "abilities/SpecialAbilityChargeCheck": {
+      "comment": "Mid site at `mov eax, [rsp + max]; cmp [rsp + old], eax` (8 bytes, no branch inside), the start of the crossing test before the NotifyEvent (type hash and size pinned by the pattern). At the site: edi = the value after this step's gains, [rsp + abilities/sa.max_slot] = the max, [rsp + abilities/sa.old_slot] = the value at the start of the step, r12 = the ProgramContext. A tap that sets edi to INT32_MAX makes the game's own test pass (when the old value is below the max) and the game sends its own NotifyEvent; no game state is written.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "abilities/SpecialAbilityUpdate",
+            "size": 1536
+          },
+          "pattern": "8B 44 24 {abilities/sa.max_slot:d8} 39 44 24 {abilities/sa.old_slot:d8} 0F 8D ?? ?? ?? ?? 3B F8 0F 8C ?? ?? ?? ?? 48 8B 7D ?? 48 8B CF E8 ?? ?? ?? ?? 48 8B CF 0F B7 D8 E8 ?? ?? ?? ?? 44 0F B7 CB BA FE 6C BF EB 41 B8 E0 00 00 00",
+          "offset": 0
+        }
+      ]
+    }
+  },
+  "constants": {
+    "abilities/sa.max_slot": {
+      "min_votes": 1
+    },
+    "abilities/sa.old_slot": {
+      "min_votes": 1
+    }
+  },
+  "features": {
+    "abilities.special_full": {
+      "symbols": [
+        "abilities/SpecialAbilityUpdate",
+        "abilities/SpecialAbilityChargeCheck",
+        "world/CurrentEntityId",
+        "items/JobStorage"
+      ],
+      "constants": [
+        "abilities/sa.max_slot",
+        "abilities/sa.old_slot",
+        "storage.kind"
+      ]
+    }
+  }
+}

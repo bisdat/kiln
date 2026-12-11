@@ -95,11 +95,11 @@
         },
         {
           "name": "abilities.buff_list",
-          "members": 4
+          "members": 8
         },
         {
           "name": "abilities.buffs",
-          "members": 5
+          "members": 8
         },
         {
           "name": "abilities.natives.attach",
@@ -747,6 +747,14 @@
         "docs/kiln/services/creatures.md"
       ],
       "capabilities": [
+        {
+          "name": "animals.read",
+          "members": 6
+        },
+        {
+          "name": "animals.write",
+          "members": 5
+        },
         {
           "name": "creatures.arsenals",
           "members": 3
@@ -1718,7 +1726,7 @@
         },
         {
           "name": "kiln.skills",
-          "members": 5
+          "members": 8
         },
         {
           "name": "skills.canvas",

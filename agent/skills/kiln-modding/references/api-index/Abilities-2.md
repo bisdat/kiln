@@ -593,6 +593,25 @@ enum: None, NotMapped, NotApplicable
 - `Gem { get; init; } -> ItemId` — The gem item in the socket.
 - `Level { get; init; } -> int` — The gem's level.
 
+## SpecialAbilityFull `upcoming` — One "special ability full" notification the game sent (or was made to send by `SpecialAbility.Fire`).
+- `DisplayName { get; } -> string` — A readable summary for tools and logs.
+- `Entity { get; init; } -> EntityId` — The entity whose focus filled (`EntityId.None` when the game reported none).
+- `Equals(SpecialAbilityFull other) -> bool`
+- `Fired { get; init; } -> bool` — True when a `SpecialAbility.Fire` request made the game's test pass (the value stayed below the max).
+- `Max { get; init; } -> int` — The max the game compared with.
+- `static operator !=(SpecialAbilityFull left, SpecialAbilityFull right) -> bool`
+- `static operator ==(SpecialAbilityFull left, SpecialAbilityFull right) -> bool`
+- `Previous { get; init; } -> int` — Focus at the start of the step.
+- `Sequence { get; init; } -> ulong` — 1, 2, ... in the order the notifications were taken (`SpecialAbility.CopyRecent`).
+- `Value { get; init; } -> int` — Focus after the step's gains (as the game wrote it).
+- `World { get; init; } -> SpecialAbilityWorld` — Where the game's update ran.
+
+## SpecialAbilityFullEvent `upcoming` — Posted on the tick thread for each `SpecialAbilityFull` since the last tick (observe only), while anyone subscribes.
+- `Full { get; } -> SpecialAbilityFull` — The notification.
+
+## SpecialAbilityWorld `upcoming` — Where the game's focus update ran.
+enum: Server, Prediction
+
 ## SpellCombatPreview `0.2.34` — What `CombatPreview.PreviewSpell` found: the numbers Kiln has mapped, each with its unit, and the others as gaps with their reason; the inputs it took into account...
 - `SpellCombatPreview(SpellPreviewStatus Status, string? Reason, EntityId Actor, ulong ContextRevision, ItemInstanceRef Staff, string StaffDisplayName, DisplayNameSource StaffDisplayNameSource, int StaffLevel, int StaffPower, ItemId Spell, string SpellDisplayName, DisplayNameSource SpellDisplayNameSource, int SpellLevel, int SpellPower, IReadOnlyList<SpellDamagePart> HitDamage, PreviewValue BaseHitDamage, PreviewValue CritProbability, PreviewValue CritFactor, PreviewValue CritDamage, PreviewValue ExpectedDamagePerCycle, PreviewValue CastInterval, IReadOnlyList<PreviewEffect> Effects)`
 - `Actor { get; init; } -> EntityId` — The caster.

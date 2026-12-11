@@ -1,5 +1,19 @@
 # Ui (Kiln.Ui): part 4 of 4
 
+## UiItemDetailSnapshot `0.2.14` — An owned copy of the last completed panel for this item/variant.
+- `UiItemDetailSnapshot(ItemId Item, EntityId Entity, int Level, ItemRarity? Rarity, ulong Session, ulong Frame, ulong CaptureMs, IReadOnlyList<UiItemDetailLine> Lines)`
+- `CaptureMs { get; init; } -> ulong` — When it was captured, on the `Environment.TickCount64` clock.
+- `Entity { get; init; } -> EntityId` — The client entity of the item the panel was captured for.
+- `Frame { get; init; } -> ulong` — The game UI frame of the capture.
+- `Item { get; init; } -> ItemId` — The item's id.
+- `Level { get; init; } -> int` — The item's level.
+- `Lines { get; init; } -> IReadOnlyList<UiItemDetailLine>` — The panel's text lines in display order.
+- `Rarity { get; init; } -> ItemRarity?` — The item's rarity, when known.
+- `Session { get; init; } -> ulong` — The client session of the capture.
+
+## UiItemState `0.2.17` — What the widget drawn last is doing (`UiDraw.LastItemState`).
+enum: None, Active, Deactivated, DeactivatedAfterEdit, Edited
+
 ## UiItemView `0.2.3` — What the game drew the value for, copied for the callback.
 - `UiItemView()`
 - `UiItemView(uint Flags, EntityId LocalPlayer, EntityId ClientEntity, EntityId ServerEntity, ItemId Item, EntityId InventoryPage, byte SlotIndex, uint Fuel, uint FuelMax, uint UnitsPerCharge, uint Durability, uint DurabilityMax, uint Count, uint Level, ItemRarity Rarity, GameScreen Screen)`

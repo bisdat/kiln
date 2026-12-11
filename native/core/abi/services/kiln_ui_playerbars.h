@@ -1,0 +1,106 @@
+/* SPDX-License-Identifier: MIT
+ * kiln.ui.playerbars v1, client only, since 0.2.0-dev.32.37 (kiln#259).
+ *
+ * The local player's own HUD bars: health, mana, stamina and the focus (special ability) bar. Every one is drawn by the
+ * game's resource bar widget; this service records, for each of the four, the rectangle the widget laid the bar out in
+ * (canvas units, and screen pixels through the UI frame's viewport and pixels-per-unit, as kiln.ui.enemybars does) at
+ * the current resolution, UI scale and HUD layout, its value and max, and whether the game drew it in the latest
+ * completed UI frame (a bar the HUD leaves out, or every bar while a menu hides the HUD, is not visible).
+ *
+ * Tick marks: the widget draws a tick every (bar width x tick fraction) when its tick fraction is above 0. The game
+ * sets the mana bar's every frame (the selected spell's mana cost) and leaves health, stamina and focus at 0 (no ticks).
+ * set_tick_spacing overrides one bar's spacing in the bar's own value units (ticks at every multiple of `spacing`;
+ * 0 = no ticks); the override is written just before the game draws the bar and the game's own fraction is put back
+ * right after, so nothing of the game's state changes. Overrides are per mod owner, the most recent one wins, and an
+ * owner's go when it clears them or unloads.
+ *
+ * focus_full_cue: queues the HUD's own "focus full" event (the game posts it when focus reaches its max); the focus bar
+ * consumes it in the next UI frame and plays its own focus-full sound. Presentation only: no game value changes. A
+ * queued cue the HUD does not take within KILN_UI_PLAYERBARS_CUE_FRAMES UI frames (no HUD) is dropped.
+ *
+ * Thread safety: API functions are safe from any thread; snapshots update on the game's UI thread.
+ */
+#ifndef KILN_UI_PLAYERBARS_H
+#define KILN_UI_PLAYERBARS_H
+#include "../kiln_api.h"
+#ifdef __cplusplus
+#include <cstddef>
+extern "C" {
+#endif
+
+#define KILN_UI_PLAYERBARS_SERVICE "kiln.ui.playerbars"
+#define KILN_UI_PLAYERBARS_VERSION 1u
+#define KILN_UI_PLAYERBARS_REASON_MAX 160
+#define KILN_UI_PLAYERBARS_CUE_FRAMES 120u
+
+/* The bars (KilnUiPlayerBarSnapshot.bar, set_tick_spacing's bar). */
+#define KILN_UI_PLAYERBAR_HEALTH 0u
+#define KILN_UI_PLAYERBAR_MANA 1u
+#define KILN_UI_PLAYERBAR_STAMINA 2u
+#define KILN_UI_PLAYERBAR_FOCUS 3u
+#define KILN_UI_PLAYERBAR_COUNT 4u
+
+/* KilnUiPlayerBarSnapshot.flags */
+#define KILN_UI_PLAYERBAR_SNAP_VISIBLE (1u << 0)   /* drawn in the latest completed UI frame */
+#define KILN_UI_PLAYERBAR_SNAP_SEEN (1u << 1)      /* drawn at least once since the client world started */
+#define KILN_UI_PLAYERBAR_SNAP_SCREEN (1u << 2)    /* screen_* hold pixels (the frame's viewport was readable) */
+#define KILN_UI_PLAYERBAR_SNAP_TICKS_SET (1u << 3) /* a mod's set_tick_spacing applies to this bar */
+
+typedef struct KilnUiPlayerBarSnapshot {
+    uint32_t size;
+    uint32_t bar;   /* KILN_UI_PLAYERBAR_* */
+    uint32_t flags; /* KILN_UI_PLAYERBAR_SNAP_* */
+    int32_t value;  /* the bar's current value as the HUD drew it */
+    int32_t max;    /* the bar's max as the HUD drew it */
+    uint32_t reserved0;
+    float canvas_x; /* the bar's root rectangle in canvas units: left, top, width, height */
+    float canvas_y;
+    float canvas_w;
+    float canvas_h;
+    float screen_x; /* the same rectangle in swapchain pixels (valid with KILN_UI_PLAYERBAR_SNAP_SCREEN) */
+    float screen_y;
+    float screen_w;
+    float screen_h;
+    float tick_spacing;      /* the spacing drawn, in value units (0 = no ticks) */
+    float game_tick_spacing; /* the game's own spacing for this bar this frame, in value units (0 = no ticks) */
+    uint64_t frame;          /* the UI frame the rectangle is from (0 = never drawn) */
+} KilnUiPlayerBarSnapshot;
+
+typedef struct KilnUiPlayerBarsStatus {
+    uint32_t size;
+    uint32_t ready;
+    uint32_t overrides; /* bars with a mod's tick spacing */
+    uint32_t cue_ready; /* focus_full_cue can post (sigdb feature ui.focus_full_cue) */
+    uint64_t frame;     /* the latest completed UI frame the service saw */
+    char reason[KILN_UI_PLAYERBARS_REASON_MAX];
+} KilnUiPlayerBarsStatus;
+
+typedef struct KilnUiPlayerBarsApi {
+    KilnServiceHeader header;
+    /* Checks the sigdb feature ui.player_bars and installs the hooks on first use; status is filled either way. */
+    KilnResult(KILN_CALL* prepare)(KilnUiPlayerBarsStatus* status);
+    /* Copies the four bars, indexed by KILN_UI_PLAYERBAR_* (capacity rows at most); out_frame may be NULL. */
+    KilnResult(KILN_CALL* copy)(KilnUiPlayerBarSnapshot* out, uint32_t capacity, uint32_t* out_count, uint64_t* out_frame);
+    /* spacing >= 0 and finite, in the bar's value units; 0 = no ticks. KILN_ERR_UNAVAILABLE when not prepared. */
+    KilnResult(KILN_CALL* set_tick_spacing)(KilnOwner owner, uint32_t bar, float spacing);
+    /* Drops this owner's spacing for the bar (the next most recent owner's, or the game's, applies). */
+    KilnResult(KILN_CALL* clear_tick_spacing)(KilnOwner owner, uint32_t bar);
+    /* The spacing set by a mod (*out_set 1) or 0 with *out_set 0. */
+    KilnResult(KILN_CALL* get_tick_spacing)(uint32_t bar, float* out_spacing, uint32_t* out_set);
+    /* Queues the HUD's own focus-full event for the next UI frame. KILN_ERR_UNAVAILABLE without ui.focus_full_cue. */
+    KilnResult(KILN_CALL* focus_full_cue)(KilnOwner owner);
+} KilnUiPlayerBarsApi;
+
+#ifdef __cplusplus
+}
+
+static_assert(sizeof(KilnUiPlayerBarSnapshot) == 72, "KilnUiPlayerBarSnapshot size");
+static_assert(offsetof(KilnUiPlayerBarSnapshot, canvas_x) == 24, "KilnUiPlayerBarSnapshot.canvas_x");
+static_assert(offsetof(KilnUiPlayerBarSnapshot, screen_x) == 40, "KilnUiPlayerBarSnapshot.screen_x");
+static_assert(offsetof(KilnUiPlayerBarSnapshot, tick_spacing) == 56, "KilnUiPlayerBarSnapshot.tick_spacing");
+static_assert(offsetof(KilnUiPlayerBarSnapshot, frame) == 64, "KilnUiPlayerBarSnapshot.frame");
+static_assert(sizeof(KilnUiPlayerBarsStatus) == 24 + KILN_UI_PLAYERBARS_REASON_MAX, "KilnUiPlayerBarsStatus size");
+static_assert(offsetof(KilnUiPlayerBarsStatus, frame) == 16, "KilnUiPlayerBarsStatus.frame");
+static_assert(sizeof(KilnUiPlayerBarsApi) == sizeof(KilnServiceHeader) + 6 * sizeof(void*), "KilnUiPlayerBarsApi layout");
+#endif
+#endif

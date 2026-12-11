@@ -99,6 +99,19 @@
 - `static Available { get; } -> bool` — The game-menu entries work on this build (features ui.main_menu / ui.system_menu).
 - `static KilnEntryVisible { set; }` — Kiln's own "Mods" entry (both menus; opens the Kiln menu).
 
+## Ui.PlayerBars `upcoming` — The local player's own HUD bars: each bar's rectangle as the game laid it out this frame (canvas units and window pixels), whether the game drew it, its value and...
+- `static Available { get; } -> bool` — True on a game client whose bar hooks resolved and installed (`PlayerBars.Capability`).
+- `const Capability = "ui.player_bars" -> string` — The capability row of the anchors and tick spacing: `ui.player_bars`.
+- `static ClearTickSpacing(PlayerBar bar) -> void` — Drops your mod's tick spacing for `bar`: another mod's, or the game's own, applies.
+- `static CopyAll(Span<PlayerBarAnchor> destination) -> ulong` — Copies the four bars into `destination`, indexed by `PlayerBar` (as many as fit), and returns the UI frame they are...
+- `const CueCapability = "ui.focus_full_cue" -> string` — The capability row of `PlayerBars.PlayFocusFullCue`: `ui.focus_full_cue`.
+- `static Frame { get; } -> ulong` — The latest completed UI frame the service saw (0 before the first).
+- `static GetTickSpacing(PlayerBar bar) -> float?` — The tick spacing a mod set for `bar` (the one that applies), or null when the game's own applies...
+- `static PlayFocusFullCue() -> void` — Plays the HUD's own focus-full cue: queues the HUD event the game posts when focus reaches its max, so the focus bar...
+- `static SetTickSpacing(PlayerBar bar, float spacing) -> void` — Draws the game's own tick marks across `bar` at every multiple of `spacing` (in the bar's value units; 0 = no ticks...
+- `static TryGet(PlayerBar bar, out PlayerBarAnchor anchor) -> bool` — Reads one bar's latest anchor without allocating.
+- `static UnavailableReason { get; } -> string` — Plain-word reason why `PlayerBars.Available` is false; empty when available.
+
 ## Ui.Screens — The game's screens (client): `Ui.Screens.Current`, `Ui.Screens.Changed`.
 - `static Available { get; } -> bool` — The game-UI integration runs on this build (feature ui.screens).
 - `static Changed -> Action<GameScreen, GameScreen>?` — (previous, current) on the game's UI thread right after the UI frame in which the screen changed, in the main menu too.
@@ -381,17 +394,3 @@ enum: Default, Game, GameBold
 - `Ok { get; init; } -> bool` — True when a panel was captured.
 - `Reason { get; init; } -> string?` — Why not; null when `UiItemDetailResult.Ok`.
 - `Snapshot { get; init; } -> UiItemDetailSnapshot?` — The captured panel; null when not `UiItemDetailResult.Ok`.
-
-## UiItemDetailSnapshot `0.2.14` — An owned copy of the last completed panel for this item/variant.
-- `UiItemDetailSnapshot(ItemId Item, EntityId Entity, int Level, ItemRarity? Rarity, ulong Session, ulong Frame, ulong CaptureMs, IReadOnlyList<UiItemDetailLine> Lines)`
-- `CaptureMs { get; init; } -> ulong` — When it was captured, on the `Environment.TickCount64` clock.
-- `Entity { get; init; } -> EntityId` — The client entity of the item the panel was captured for.
-- `Frame { get; init; } -> ulong` — The game UI frame of the capture.
-- `Item { get; init; } -> ItemId` — The item's id.
-- `Level { get; init; } -> int` — The item's level.
-- `Lines { get; init; } -> IReadOnlyList<UiItemDetailLine>` — The panel's text lines in display order.
-- `Rarity { get; init; } -> ItemRarity?` — The item's rarity, when known.
-- `Session { get; init; } -> ulong` — The client session of the capture.
-
-## UiItemState `0.2.17` — What the widget drawn last is doing (`UiDraw.LastItemState`).
-enum: None, Active, Deactivated, DeactivatedAfterEdit, Edited

@@ -89,6 +89,14 @@
 - `static Register(byte[] blob, out bool waiting) -> uint` — Verifies and inserts a program blob (copied).
 - `static Variables(uint id) -> IReadOnlyList<ImpactVariable>` — The variables of a program; empty when there are none or no program has this id.
 
+## Abilities.SpecialAbility `upcoming` — The game's own "special ability full" notification: what makes the weapon glow and play its sound when focus reaches its max.
+- `static Available { get; } -> bool` — True when kiln.special_ability is here and the game's test resolved on this build.
+- `const Capability = "abilities.special_full" -> string` — The capability row: `abilities.special_full`.
+- `static CopyRecent(Span<SpecialAbilityFull> destination, ref ulong cursor) -> int` — Copies the notifications after `cursor` (oldest first, as many as fit; the newest 64 are kept) and moves `cursor` to...
+- `static Fire(EntityId entity, SpecialAbilityWorld world) -> void` — Makes the game send its own notification for `entity` in `world` the next time its focus update runs for it (every...
+- `static FireLocal() -> void` — On a game client: the local player's weapon glow and sound, as when focus fills (`SpecialAbility.Fire` on the...
+- `static UnavailableReason { get; } -> string` — Plain-word reason why `SpecialAbility.Available` is false; empty when available.
+
 ## AbilitiesStatus — Counters of kiln.abilities (diagnostics).
 - `AbilitiesStatus(bool Natives, bool Programs, bool Instances, bool Attributes, int VanillaNatives, int NativeCapacity, int KilnNatives, int ProgramsTotal, int ProgramsKiln, int HeldNow, uint Interest, ulong InstancesCreated, ulong InstancesHeld, ulong OverridesApplied, ulong OverridesMismatched, ulong Runs, ulong NativeCalls, ulong NativeCallsObserved, ulong Signals, ulong ManagedCalls, ulong ManagedSuspends, ulong EventsDelivered, ulong EventsDropped, ulong WrapCalls, ulong ProgramsRefused, ulong Step)`
 - `AttachmentsActive { get; init; } -> int` `0.2.4` — Attachments checked and taking calls (since 0.2.0-dev.29).

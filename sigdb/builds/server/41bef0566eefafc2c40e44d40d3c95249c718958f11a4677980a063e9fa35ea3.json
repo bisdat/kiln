@@ -44,9 +44,9 @@
     }
   },
   "declared": {
-    "symbols": 1153,
-    "constants": 1200,
-    "features": 280
+    "symbols": 1155,
+    "constants": 1202,
+    "features": 281
   },
   "features": {
     "abilities.attributes": true,
@@ -55,6 +55,7 @@
     "abilities.natives": true,
     "abilities.programs": true,
     "abilities.sequences": true,
+    "abilities.special_full": true,
     "assets.content": true,
     "assets.resources": true,
     "build.block_damage": true,
@@ -349,6 +350,8 @@
     "abilities/RegisterNative": "0x9a88f0",
     "abilities/RunImpact": "0x9adf80",
     "abilities/SpawnFromImpact": "0x18fa90",
+    "abilities/SpecialAbilityChargeCheck": "0x5b610",
+    "abilities/SpecialAbilityUpdate": "0x5b220",
     "abilities/TriggerSequence": "0x37800",
     "altar/WorkshopCheck": "0x8be8b",
     "assets/AsyncIoCreate": "0x5af9c0",
@@ -1086,6 +1089,8 @@
     "abilities/programs.count": "0xbc",
     "abilities/programs.keys": "0x90",
     "abilities/programs.values": "0xa8",
+    "abilities/sa.max_slot": "0x34",
+    "abilities/sa.old_slot": "0x38",
     "abilities/system.registry": "0x8",
     "altar/recipe.workshop": "0x24",
     "altar/workshop.altar": "0xb326e042",
@@ -2354,6 +2359,22 @@
         "abilities.natives": "static",
         "abilities.programs": "static",
         "abilities.sequences": "static"
+      }
+    },
+    "abilities-special-full": {
+      "level": "static",
+      "date": "2026-12-11",
+      "evidence": "resolved offline (tools/sigport/build_record.py)",
+      "symbols": {
+        "abilities/SpecialAbilityChargeCheck": "static",
+        "abilities/SpecialAbilityUpdate": "static"
+      },
+      "constants": {
+        "abilities/sa.max_slot": "static",
+        "abilities/sa.old_slot": "static"
+      },
+      "features": {
+        "abilities.special_full": "static"
       }
     },
     "altar-sources": {

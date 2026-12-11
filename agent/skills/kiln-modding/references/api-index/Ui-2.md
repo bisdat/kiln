@@ -1,9 +1,5 @@
 # Ui (Kiln.Ui): part 2 of 4
 
-## KeyInput `0.2.11` — Key and mouse presses as they come, for a mod that reads them itself (its own "press a key" field, a key it handles by state, a shortcut layer of its own).
-- `static Listen(Func<KeyPress, bool> onKey, KeyListenFlags flags = KeyListenFlags.Mouse) -> KeyListener` — Calls `onKey` for every key press and release Kiln's overlay gets, and with `KeyListenFlags.Mouse` (the default) for...
-- `static PressCode(uint virtualKey, uint scanCode) -> uint` — The code a binding stores for a press of `virtualKey` with `scanCode`, as the Kiln menu's Keys page saves it: a...
-
 ## KeyListener `0.2.11` — A listener made by `KeyInput.Listen`.
 - `Disown(uint virtualKey = 0, int controller = 0) -> int` `0.2.22` — Gives up the press of `virtualKey` (0: every press the listener owns), without a call: its repeats and release reach...
 - `Dispose() -> void` — Stops the listener: once it returns, no new press reaches it.
@@ -127,6 +123,26 @@ enum: None, Up, Down, Left, Right, Start, Back, LeftStick, RightStick, LB, RB, A
 - `RawTriggers { get; init; } -> (byte Left, byte Right)` — XInput's own trigger values (0 to 255).
 - `RightStick { get; init; } -> Vector2` — The right stick, likewise (dead zone 8689).
 - `RightTrigger { get; init; } -> float` — The right trigger, likewise.
+
+## PlayerBar `upcoming` — One of the local player's own HUD bars.
+enum: Health, Mana, Stamina, Focus
+
+## PlayerBarAnchor `upcoming` — Where and how the game drew one of the player's bars in the latest UI frame.
+- `Bar { get; init; } -> PlayerBar` — Which bar.
+- `CanvasPosition { get; init; } -> Vector2` — The bar's top-left corner in the game's UI canvas units.
+- `CanvasSize { get; init; } -> Vector2` — The bar's width and height in canvas units (at the current resolution, UI scale and HUD layout).
+- `DisplayName { get; } -> string` — The bar's name for tools and logs ("Health", "Mana", "Stamina", "Focus").
+- `Frame { get; init; } -> ulong` — The UI frame the rectangle is from (0 = never drawn); compare with `PlayerBars.Frame`.
+- `GameTickSpacing { get; init; } -> float` — The game's own tick spacing for this bar in this frame, in value units (the mana bar: the selected spell's mana...
+- `HasScreenRect { get; init; } -> bool` — True when `PlayerBarAnchor.ScreenPosition` and `PlayerBarAnchor.ScreenSize` hold window pixels.
+- `IsVisible { get; init; } -> bool` — True when the game drew the bar in the latest completed UI frame.
+- `Max { get; init; } -> int` — The bar's max as the HUD drew it (the bar's full width).
+- `ScreenPosition { get; init; } -> Vector2` — The bar's top-left corner in window pixels (the frame's viewport origin + canvas x pixels per unit, as...
+- `ScreenSize { get; init; } -> Vector2` — The bar's width and height in window pixels.
+- `TickSpacing { get; init; } -> float` — The tick spacing drawn, in the bar's value units; 0 = no ticks.
+- `TickSpacingSet { get; init; } -> bool` — True when a mod's `PlayerBars.SetTickSpacing` drew this bar's ticks.
+- `Value { get; init; } -> int` — The bar's value as the HUD drew it.
+- `WasSeen { get; init; } -> bool` — True when the bar was drawn at least once since the client world started; the rectangle is then the last one drawn.
 
 ## Render — Render events, the game's camera and frame diagnostics (client).
 - `static Available { get; } -> bool` — Render events and drawing work in this process (a game client with Kiln's overlay).

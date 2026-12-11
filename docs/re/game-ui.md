@@ -1357,3 +1357,35 @@ joined run then split from slot 152 and moved stacks in both panes. **[dis] [rt:
   than one row out of the viewport (it becomes a placeholder) may stop being reported as a drag: not run in a game. The
   split dialog and the context menu keep their state in the pane context (`r14+0x13c/+0x144/+0x184`), not in the cell,
   and the selected cell stays full, so they should survive.
+
+## The player's resource bars (client 27234833; 0.2.0-dev.32.37, kiln#259) [dis]
+
+Static analysis of clients 26430625, 27054636, 27063612, 27093864 and 27234833 (RVAs below are 27234833's); nothing
+run. Feature `ui.player_bars` / `ui.focus_full_cue` (`sigdb/symbols/client.d/ui-player-bars.json`), service
+`kiln.ui.playerbars` (`docs/kiln/services/player-bars.md`).
+
+- **One widget.** `ResourceBar(Rect* out, Bar* bar, const BarStyle* style)` `0xc92220` ("resourceBarRoot",
+  "resourceBarRange", "resourceBarFill") draws a bar and returns the root element's rectangle (`+0x114` of the layout
+  element: x, y, w, h in canvas units). The HUD status pass `0xc79700` ("doPlayerHealthWidget()", "vitalBars"; `ui/HudStatus`)
+  keeps its three bars in a 0x378-byte UI state (bars of 0xd8 bytes at +0x18 health, +0xf0 mana, +0x1c8 stamina; a fourth
+  slot at +0x2a0 is initialized and unused), fills them through `ResourceBarUpdate(bar, {cur, max, extra}, range, 0)`
+  `0xdb1820` from the play data pairs (health `+0x580`, mana `+0x5a4`, stamina `+0x58c`), then draws health always and
+  mana / stamina unless the UI data's byte for that bar says to leave it out, with styles at UI bundle
+  (`[UiApp]+0xc8`) `+0xe1c8` health, `+0xe228` mana, `+0xe1f8` stamina. The four returned rectangles go into a local
+  array that draws the group's frame. The focus pass `0xcdef80` ("specialAbilityBarLayouter", "resourceBarOffsetter") keeps
+  its own 0xd8-byte bar (play `+0x5b0` / `+0x5b4` focus and max) and draws it with style `+0xe258`; its rectangle is
+  dropped. Other callers of the widget (mount, fishing, xp, floating widgets) use other styles.
+- **Bar fields.** `+0` the width range (`r12d` or max), `+4` max / range (the root's width factor), `+0x18` the
+  `{current, max, extra}` u32 triple, `+0x54` the **tick fraction**, `+0x6c/+0x70` the width and height from the style,
+  `+0xa8`/`+0xb0` the times of the last "not enough" and "full" flashes, `+0xb8` the "not enough" sound.
+- **Ticks.** The widget reads `+0x54` right after taking the root rectangle; above 0 it draws a tick every
+  `width x fraction` across the bar (two loops: plain bar and the styled fill). The HUD writes the mana bar's every frame:
+  `cost / manaMax` with the HUD pass's argument = the selected spell's mana cost (`0xd4a530`: the held spell's cost item
+  `0xbe5b2600` x the cost factor). Health, stamina and focus are zeroed when their state is made and never written again,
+  so they draw no ticks on these builds (no "every 100, major every 5" pattern exists in the widget).
+- **HUD events.** The HUD keeps a per-frame list of UI events (`{u8 type, .., u8 taken}`, 0x18 bytes) merged at the
+  start of `GameUiFrame` (`0xdbbdd0`) from a pending array that `HudEventPost(type, param)` `0xdab6f0` appends to. Type
+  `0xd` = usage feedback ("not enough", the play data's `+0x3034` mask, `UsageFeedbackTypes`), `0xe` = resources full
+  (`+0x3044`), `0xf` = **focus full**: posted by a UI-side watcher (around `0xb3cdd0`) on the rising edge of play
+  `+0x5b0 == +0x5b4`, and taken only by the focus pass, which plays the bundle's `+0x13310` sound (specialAbilityFull)
+  once per stamp. The focus bar's "full" pulse is the widget's own look at fill 1 (`+0xd6`), not an event.

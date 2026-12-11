@@ -98,6 +98,10 @@ Abilities.Attributes.Add(player, AbilityResource.Stamina, -10);
 uint id = Abilities.Programs.Register(File.ReadAllBytes("my.kimp.bin"));   // usually: kiln.assets resources (below)
 ```
 
+Focus (`AbilityResource.SpecialAbility`) filling up: the game's own notification (the weapon glow and its sound) can be
+observed and fired with `Abilities.SpecialAbility` (since 0.2.0-dev.32.37): [special-ability.md](special-ability.md).
+The focus bar's place on screen and its tick marks: [player-bars.md](player-bars.md).
+
 ## Resolved critical-hit attributes
 
 Since 0.2.0-dev.32.2, `Abilities.Crit(entity)` reads a `CritStats` snapshot of the caster's resolved attributes, including

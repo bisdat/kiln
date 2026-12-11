@@ -581,7 +581,7 @@
       "evidence": [
         "native/core/abi/services/kiln_ui_damagenumbers.h:22",
         "native/core/abi/services/kiln_ui_damagenumbers.h:151-177",
-        "native/core/src/services/ui_values_service.cpp:1052"
+        "native/core/src/services/ui_values_service.cpp:1057"
       ],
       "confidence": "checked",
       "note": "Kiln.Ui's Ui.DamageNumbers calls it; native plugins may call it with their own owner. Client only; hooks install lazily at prepare/set_hidden/subscribe and report ui.damage_numbers."
@@ -625,7 +625,7 @@
       "evidence": [
         "native/core/abi/services/kiln_ui_enemybars.h:27",
         "native/core/abi/services/kiln_ui_enemybars.h:74-85",
-        "native/core/src/services/ui_values_service.cpp:1056"
+        "native/core/src/services/ui_values_service.cpp:1061"
       ],
       "confidence": "checked",
       "note": "Kiln.Ui's Ui.EnemyBars calls it; native plugins may call it with their own owner. Client only; hooks install lazily at prepare/set_hidden/hide_entity and report ui.enemy_bars."
@@ -857,7 +857,7 @@
       ],
       "evidence": [
         "native/core/abi/services/kiln_ui_screenrows.h:85-105",
-        "native/core/src/services/ui_values_service.cpp:1043"
+        "native/core/src/services/ui_values_service.cpp:1048"
       ],
       "confidence": "checked",
       "note": "Kiln.Ui's Ui.GameScreenRows calls it; a native plugin may call it with its own owner. The table itself only keeps rows; every screen's own row decides whether anything is drawn."
@@ -1058,7 +1058,7 @@
         "native/services/ui/gpu_frames_core.h:122-156",
         "native/services/ui/gpu_frames.cpp:159-176",
         "native/services/ui/character_preview.cpp:894-896",
-        "managed/services/Kiln.Ui/UiCapabilities.cs:109-129"
+        "managed/services/Kiln.Ui/UiCapabilities.cs:110-130"
       ],
       "confidence": "checked",
       "note": "the game's GPU frame clock (kiln.render v8, 0.2.0-dev.32.17): aligned reads of the graphics device's next/submitted/completed frame and frames in flight at sigdb's captured offsets, through the application the character preview's RecordFrame entry link sees (no link of its own; off without that link); never written, hooked or called. kiln-ui lowers it when the layout check, the link or a sample fails; Kiln.Ui without kiln.render v8, and reports it wrong-side in a dedicated server (no sigdb row there)"
@@ -2276,7 +2276,7 @@
       ],
       "evidence": [
         "native/services/ui/render_texture.cpp:298",
-        "managed/services/Kiln.Ui/UiCapabilities.cs:237"
+        "managed/services/Kiln.Ui/UiCapabilities.cs:238"
       ],
       "confidence": "checked",
       "note": "render textures and frame capture (0.2.0-dev.32.14): a Vulkan blit of the swapchain image the game presents into a Kiln-owned image, in Kiln's own overlay command buffer from its present hook; nothing of the game's memory, functions or hooks. Unavailable on a server, with the overlay off, or when the swapchain has no TRANSFER_SRC usage or its format cannot be blitted"
@@ -2290,7 +2290,7 @@
       "class": 1,
       "game": false,
       "evidence": [
-        "managed/services/Kiln.Ui/UiCapabilities.cs:131-133"
+        "managed/services/Kiln.Ui/UiCapabilities.cs:132-134"
       ],
       "confidence": "guess",
       "note": "Kiln's text styles (Kiln data)"
@@ -2322,7 +2322,7 @@
       ],
       "evidence": [
         "managed/services/Kiln.Ui/ToolInput.cs:462-471",
-        "managed/services/Kiln.Ui/UiCapabilities.cs:168-172"
+        "managed/services/Kiln.Ui/UiCapabilities.cs:169-173"
       ],
       "confidence": "checked",
       "note": "Kiln.ToolInput's sessions (since 0.2.0-dev.32.16): owning key and button listeners, a non-owning wheel listener, the game's screens to end a session; no game memory of its own"
@@ -2366,7 +2366,7 @@
         "kiln_render.h image_quad"
       ],
       "evidence": [
-        "managed/services/Kiln.Ui/UiCapabilities.cs:240",
+        "managed/services/Kiln.Ui/UiCapabilities.cs:241",
         "native/services/ui/render.cpp:362"
       ],
       "confidence": "checked",
@@ -2430,7 +2430,7 @@
       },
       "evidence": [
         "native/services/ui/outline.cpp:718",
-        "managed/services/Kiln.Ui/UiCapabilities.cs:188"
+        "managed/services/Kiln.Ui/UiCapabilities.cs:189"
       ],
       "confidence": "guess",
       "note": "a through-walls outline's silhouette in the model's shape (reads the instance's pose and model only; kiln.render v5)"
@@ -2490,7 +2490,7 @@
       ],
       "evidence": [
         "native/services/ui/faces.cpp:97",
-        "managed/services/Kiln.Ui/UiCapabilities.cs:262"
+        "managed/services/Kiln.Ui/UiCapabilities.cs:263"
       ],
       "confidence": "checked",
       "note": "world faces (0.2.0-dev.32.16): translucent faces drawn by Kiln's overlay with Vulkan in its own render pass and command buffer (present hook); nothing of the game's memory, functions or hooks. Tested against the scene depth only through ui.world_faces.depth, without which they draw untested or not at all as each batch's depth mode says. Unavailable on a server or with the overlay off"
@@ -2565,11 +2565,141 @@
         "sigdb/symbols/client.d/world-faces.json:154",
         "native/services/ui/faces_depth.cpp:209-223",
         "native/services/ui/faces.cpp:100",
-        "managed/services/Kiln.Ui/UiCapabilities.cs:264",
+        "managed/services/Kiln.Ui/UiCapabilities.cs:265",
         "tools/sigport/tests/test_world_faces_depth.py:151-181"
       ],
       "confidence": "checked",
       "note": "the game's scene depth for world faces, read where its upscaler pass reads it (FSR 3, DLSS/DLAA or the game's third kind; no pass with anti-aliasing that does not upscale). The links go in only when a batch asks for depth; the service lowers the row when its layout check, a link or the tap fails (a fault stops the tap for the session)"
+    },
+    "kiln.ui.playerbars": {
+      "kind": "service",
+      "sides": [
+        "client"
+      ],
+      "producer": "kiln.ui.playerbars",
+      "class": 3,
+      "inputs": {
+        "capabilities": [
+          "ui.player_bars",
+          "ui.focus_full_cue"
+        ]
+      },
+      "writes": [
+        {
+          "what": "per-bar tick spacing written into the game's bar while the game draws it (put back right after), and the HUD's focus-full event posted on request",
+          "at": "native/core/abi/services/kiln_ui_playerbars.h:78"
+        }
+      ],
+      "api": [
+        "Ui.PlayerBars.TryGet",
+        "Ui.PlayerBars.CopyAll",
+        "Ui.PlayerBars.Frame",
+        "Ui.PlayerBars.SetTickSpacing",
+        "Ui.PlayerBars.ClearTickSpacing",
+        "Ui.PlayerBars.GetTickSpacing",
+        "Ui.PlayerBars.PlayFocusFullCue",
+        "KilnUiPlayerBarsApi.prepare",
+        "KilnUiPlayerBarsApi.copy",
+        "KilnUiPlayerBarsApi.set_tick_spacing",
+        "KilnUiPlayerBarsApi.clear_tick_spacing",
+        "KilnUiPlayerBarsApi.get_tick_spacing",
+        "KilnUiPlayerBarsApi.focus_full_cue"
+      ],
+      "evidence": [
+        "native/core/abi/services/kiln_ui_playerbars.h:31",
+        "native/core/src/services/ui_values_service.cpp:1065"
+      ],
+      "confidence": "checked",
+      "note": "Kiln.Ui's Ui.PlayerBars calls it. Client only; hooks install lazily at the first prepare/set_tick_spacing/focus_full_cue and report ui.player_bars."
+    },
+    "ui.player_bars": {
+      "kind": "sigdb-feature",
+      "sides": [
+        "client"
+      ],
+      "producer": "kiln.ui.playerbars",
+      "class": 3,
+      "inputs": {
+        "constants": [
+          "ui/pb.style_health",
+          "ui/pb.style_mana",
+          "ui/pb.style_stamina",
+          "ui/pb.style_focus",
+          "ui/pb.bundle",
+          "ui/pb.bar_tick",
+          "ui/pb.bar_values",
+          "ui/sys.frame_arg",
+          "ui/sys.viewport",
+          "ui/sys.px_per_unit"
+        ]
+      },
+      "hooks": [
+        {
+          "symbol": "ui/GameUiFrame",
+          "mode": "observe",
+          "at": "native/core/src/services/ui_native_playerbars.cpp:325"
+        },
+        {
+          "symbol": "ui/ResourceBar",
+          "mode": "steer",
+          "at": "native/core/src/services/ui_native_playerbars.cpp:341"
+        }
+      ],
+      "writes": [
+        {
+          "what": "the bar's tick fraction (sigdb ui/pb.bar_tick) set from a mod's spacing just before the game's resource bar widget draws one of the player's four bars, and the game's own value written back when the widget returns",
+          "via": [
+            "ui/ResourceBar"
+          ],
+          "at": "native/core/src/services/ui_native_playerbars.cpp:229"
+        }
+      ],
+      "api": [
+        "Ui.PlayerBars.Available",
+        "Ui.PlayerBars.TryGet",
+        "Ui.PlayerBars.CopyAll",
+        "Ui.PlayerBars.SetTickSpacing",
+        "PlayerBar",
+        "PlayerBarAnchor",
+        "KilnUiPlayerBarsApi"
+      ],
+      "evidence": [
+        "sigdb/symbols/client.d/ui-player-bars.json:1",
+        "native/core/src/services/ui_native_playerbars.cpp:101"
+      ],
+      "confidence": "checked",
+      "note": "Static analysis of 5 clients (native/services/ui/tests/ui_playerbars_sigdb_test.py); not yet seen in a running game."
+    },
+    "ui.focus_full_cue": {
+      "kind": "sigdb-feature",
+      "sides": [
+        "client"
+      ],
+      "producer": "kiln.ui.playerbars",
+      "class": 3,
+      "inputs": {
+        "constants": [
+          "ui/hud.special_full"
+        ]
+      },
+      "writes": [
+        {
+          "what": "posts the HUD's own focus-full event (the game's HudEventPost with the type it posts when focus reaches its max) while the HUD draws a player bar",
+          "via": [
+            "ui/HudEventPost"
+          ],
+          "at": "native/core/src/services/ui_native_playerbars.cpp:193"
+        }
+      ],
+      "api": [
+        "Ui.PlayerBars.PlayFocusFullCue",
+        "KilnUiPlayerBarsApi.focus_full_cue"
+      ],
+      "evidence": [
+        "sigdb/symbols/client.d/ui-player-bars.json:1"
+      ],
+      "confidence": "checked",
+      "note": "Static analysis of 5 clients; the sound is not yet heard in a running game."
     }
   }
 }

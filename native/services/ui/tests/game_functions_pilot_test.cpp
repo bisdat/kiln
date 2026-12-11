@@ -54,6 +54,7 @@
 #include "../../../core/src/services/ui_map_layers.cpp"
 #include "../../../core/src/services/ui_native_damagenumbers.cpp"
 #include "../../../core/src/services/ui_native_enemybars.cpp"
+#include "../../../core/src/services/ui_native_playerbars.cpp"
 
 // Unused sibling owner_retired hooks (those services are not part of this pilot test).
 namespace kiln::uivalues {
@@ -2428,6 +2429,170 @@ void test_tints_add_remove_threads_gf() {
     gf::bind(nullptr);
 }
 
+// =====================================================================================================================
+// Test: ui_native_playerbars on GameFunctionsCore (production path: no legacy raw hooks): ui.gameUiFrame before/after,
+// ui.resourceBar before/after, ui.hudEventPost call for the HUD cue.
+// =====================================================================================================================
+void test_playerbars_gf() {
+    static std::map<std::string, uintptr_t> s_syms;
+    static std::map<std::string, int64_t> s_csts;
+    alignas(16) static uint8_t s_sys[0x120]{};
+    alignas(16) static uint8_t s_app[0x200]{};
+    alignas(16) static uint8_t s_bundle[0x400]{};
+    alignas(16) static uint8_t s_bars[4][0xd8]{};
+    static uint64_t s_app_ptr = 0;
+    static HookInstallLog* s_log = nullptr;
+    static float s_focus_tick_drawn = -1.0f;
+    static int s_posts = 0;
+    static int s_post_type = -1;
+    static bool s_throw_bar = false;
+
+    constexpr uintptr_t kFrame = 0x140d11000ull;
+    constexpr uintptr_t kBar = 0x140d12000ull;
+    constexpr uintptr_t kPost = 0x140d13000ull;
+    s_syms = {{"ui/GameUiFrame", kFrame}, {"ui/ResourceBar", kBar}, {"ui/HudEventPost", kPost},
+              {"ui/UiApp", reinterpret_cast<uintptr_t>(&s_app_ptr)}};
+    s_csts = {{"ui/pb.bundle", 0xc8},        {"ui/pb.style_health", 0x100}, {"ui/pb.style_mana", 0x180},
+              {"ui/pb.style_stamina", 0x140}, {"ui/pb.style_focus", 0x1c0},  {"ui/pb.bar_tick", 0x54},
+              {"ui/pb.bar_values", 0x18},     {"ui/hud.special_full", 0xf},  {"ui/sys.frame_arg", 0x10},
+              {"ui/sys.viewport", 0x40},      {"ui/sys.px_per_unit", 0x50}};
+    std::memset(s_sys, 0, sizeof s_sys);
+    const float vp[4] = {0.0f, 0.0f, 2560.0f, 1440.0f};
+    std::memcpy(s_sys + 0x40, vp, sizeof vp);
+    const float ppu = 2.0f;
+    std::memcpy(s_sys + 0x50, &ppu, 4);
+    s_app_ptr = reinterpret_cast<uintptr_t>(s_app);
+    const uintptr_t bundle = reinterpret_cast<uintptr_t>(s_bundle);
+    std::memcpy(s_app + 0xc8, &bundle, 8);
+    for (int i = 0; i < 4; ++i) {
+        std::memset(s_bars[i], 0, sizeof s_bars[i]);
+        const int32_t v[2] = {50, 100};
+        std::memcpy(s_bars[i] + 0x18, v, sizeof v);
+    }
+    const uintptr_t sys10 = reinterpret_cast<uintptr_t>(s_sys + 0x10);
+
+    HookInstallLog log;
+    log.symbols = s_syms;
+    log.features = {"ui.player_bars", "ui.focus_full_cue"};
+    s_log = &log;
+    kiln::gate::GameFunctionsCore core(make_gf_env(&log));
+    const KilnGateFunctionsApi* api = core.table();
+    gf::bind(api);
+    auto post_fake = gf::ui::hudEventPost::set_fake(api, [](uint8_t type, uint8_t param) -> void* {
+        ++s_posts;
+        s_post_type = param == 0 ? type : -1;
+        return nullptr;
+    });
+
+    playerbars_reset_for_tests();
+    kiln::uivalues::env() = kiln::uivalues::Env{};
+    kiln::uivalues::env().client_side = [] { return true; };
+    kiln::uivalues::env().owner_alive = [](KilnOwner) { return true; };
+    kiln::uivalues::env().feature_open = [](const char* n) {
+        return n && (std::strcmp(n, "ui.player_bars") == 0 || std::strcmp(n, "ui.focus_full_cue") == 0);
+    };
+    kiln::uivalues::env().symbol = [](const char* n, uintptr_t* out) {
+        auto it = s_syms.find(n);
+        if (it == s_syms.end()) return false;
+        *out = it->second;
+        return true;
+    };
+    kiln::uivalues::env().constant = [](const char* n, int64_t* out) {
+        auto it = s_csts.find(n);
+        if (it == s_csts.end()) return false;
+        *out = it->second;
+        return true;
+    };
+    kiln::uivalues::env().read = [](void* dst, uintptr_t src, size_t n) {
+        if (!src) return false;
+        std::memcpy(dst, reinterpret_cast<const void*>(src), n);
+        return true;
+    };
+    kiln::uivalues::env().write = [](uintptr_t dst, const void* src, size_t n) {
+        if (!dst) return false;
+        std::memcpy(reinterpret_cast<void*>(dst), src, n);
+        return true;
+    };
+    kiln::uivalues::env().hook_raw = nullptr;  // no legacy fallback
+    kiln::uivalues::env().hook_mid = nullptr;
+    kiln::uivalues::env().call_game = nullptr;
+
+    const auto* T = playerbars_table();
+    KilnUiPlayerBarsStatus st{};
+    st.size = sizeof st;
+    CHECK(T->prepare(&st) == KILN_OK && st.ready == 1 && st.cue_ready == 1,
+          "playerbars prepares through GameFunctionsCore with null legacy hooks (why=%s)", st.reason);
+
+    log.original_handler = [](KilnCallFrame* f) -> KilnResult {
+        if (f->gpr[0] == reinterpret_cast<uintptr_t>(s_sys + 0x10)) {  // GameUiFrame: the HUD draws the four bars
+            const auto* rb = s_log->entry_for(0x140d12000ull);
+            const int64_t styles[4] = {0x100, 0x180, 0x140, 0x1c0};
+            for (int i = 0; i < 4; ++i) {
+                float rect[4]{};
+                KilnCallFrame bf{};
+                bf.gpr[0] = reinterpret_cast<uintptr_t>(rect);
+                bf.gpr[1] = reinterpret_cast<uintptr_t>(s_bars[i]);
+                bf.gpr[2] = reinterpret_cast<uintptr_t>(s_bundle) + static_cast<uintptr_t>(styles[i]);
+                try {
+                    rb->trampoline(&bf, rb->user);
+                } catch (const TestOriginalThrow&) {
+                }
+            }
+        } else {  // ResourceBar(out, bar, style)
+            auto* bar = reinterpret_cast<uint8_t*>(f->gpr[1]);
+            if (bar == s_bars[3]) std::memcpy(&s_focus_tick_drawn, bar + 0x54, 4);
+            if (s_throw_bar && bar == s_bars[3]) throw TestOriginalThrow{};
+            const float rect[4] = {40.0f, 1300.0f, 260.0f, 6.0f};
+            std::memcpy(reinterpret_cast<void*>(f->gpr[0]), rect, sizeof rect);
+            f->rax = f->gpr[0];
+        }
+        return KILN_OK;
+    };
+    const auto* fr = log.entry_for(kFrame);
+    CHECK(fr && fr->trampoline && log.entry_for(kBar), "playerbars GameUiFrame and ResourceBar trampolines installed");
+    if (!fr || !fr->trampoline) return;
+    auto run_frame = [&]() {
+        KilnCallFrame frame{};
+        frame.gpr[0] = sys10;
+        fr->trampoline(&frame, fr->user);
+    };
+
+    CHECK(T->set_tick_spacing(7, KILN_UI_PLAYERBAR_FOCUS, 25.0f) == KILN_OK, "playerbars focus ticks every 25");
+    CHECK(T->focus_full_cue(7) == KILN_OK, "playerbars cue queued");
+    run_frame();
+    float focus_tick_after = -1.0f;
+    std::memcpy(&focus_tick_after, s_bars[3] + 0x54, 4);
+    KilnUiPlayerBarSnapshot rows[4]{};
+    uint32_t n = 0;
+    uint64_t frame = 0;
+    CHECK(T->copy(rows, 4, &n, &frame) == KILN_OK && n == 4 && frame == 1 &&
+              (rows[KILN_UI_PLAYERBAR_FOCUS].flags & KILN_UI_PLAYERBAR_SNAP_VISIBLE) &&
+              std::fabs(rows[KILN_UI_PLAYERBAR_FOCUS].screen_y - 2600.0f) < 1e-2f &&
+              std::fabs(rows[KILN_UI_PLAYERBAR_FOCUS].screen_w - 520.0f) < 1e-2f &&
+              rows[KILN_UI_PLAYERBAR_FOCUS].tick_spacing == 25.0f,
+          "playerbars GF: focus anchor in canvas and screen units with its tick spacing");
+    CHECK(std::fabs(s_focus_tick_drawn - 0.25f) < 1e-6f && focus_tick_after == 0.0f,
+          "playerbars GF: the widget drew 25/100 and the game's 0 is back");
+    CHECK(s_posts == 1 && s_post_type == 0xf, "playerbars GF: the HUD cue went through ui.hudEventPost once");
+
+    // Unwind inside the focus bar: the game's fraction is still put back; the frame still commits the other bars.
+    s_throw_bar = true;
+    run_frame();
+    s_throw_bar = false;
+    std::memcpy(&focus_tick_after, s_bars[3] + 0x54, 4);
+    T->copy(rows, 4, &n, &frame);
+    CHECK(focus_tick_after == 0.0f && frame == 2 && (rows[KILN_UI_PLAYERBAR_HEALTH].flags & KILN_UI_PLAYERBAR_SNAP_VISIBLE) &&
+              !(rows[KILN_UI_PLAYERBAR_FOCUS].flags & KILN_UI_PLAYERBAR_SNAP_VISIBLE),
+          "playerbars GF: an unwinding bar draw restores the game's fraction and is not published");
+    run_frame();
+    T->copy(rows, 4, &n, &frame);
+    CHECK(frame == 3 && (rows[KILN_UI_PLAYERBAR_FOCUS].flags & KILN_UI_PLAYERBAR_SNAP_VISIBLE),
+          "playerbars GF: the next frame is clean");
+
+    playerbars_reset_for_tests();
+    gf::bind(nullptr);
+}
+
 }  // namespace
 
 int main() {
@@ -2435,6 +2600,7 @@ int main() {
     real_e2e::run();
     test_preview_taps_and_isolation();
     test_enemybars_and_damagenumbers_gf();
+    test_playerbars_gf();
     test_tints_lazy_sub_and_noop_skip_gf();
     test_tints_add_remove_threads_gf();
     std::printf("game_functions_pilot_test: %d passed, %d failed\n", g_pass, g_fail);

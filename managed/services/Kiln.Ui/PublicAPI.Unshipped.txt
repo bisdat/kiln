@@ -57,3 +57,51 @@ static Kiln.RumbleHandle.operator ==(Kiln.RumbleHandle left, Kiln.RumbleHandle r
 ~override Kiln.PadRumbleState.ToString() -> string
 ~override Kiln.RumbleHandle.Equals(object obj) -> bool
 ~override Kiln.RumbleHandle.ToString() -> string
+Kiln.PlayerBar
+Kiln.PlayerBar.Health = 0 -> Kiln.PlayerBar
+Kiln.PlayerBar.Mana = 1 -> Kiln.PlayerBar
+Kiln.PlayerBar.Stamina = 2 -> Kiln.PlayerBar
+Kiln.PlayerBar.Focus = 3 -> Kiln.PlayerBar
+Kiln.PlayerBarAnchor
+Kiln.PlayerBarAnchor.PlayerBarAnchor() -> void
+Kiln.PlayerBarAnchor.DisplayName.get -> string!
+Kiln.PlayerBarAnchor.Bar.get -> Kiln.PlayerBar
+Kiln.PlayerBarAnchor.Bar.init -> void
+Kiln.PlayerBarAnchor.IsVisible.get -> bool
+Kiln.PlayerBarAnchor.IsVisible.init -> void
+Kiln.PlayerBarAnchor.WasSeen.get -> bool
+Kiln.PlayerBarAnchor.WasSeen.init -> void
+Kiln.PlayerBarAnchor.CanvasPosition.get -> System.Numerics.Vector2
+Kiln.PlayerBarAnchor.CanvasPosition.init -> void
+Kiln.PlayerBarAnchor.CanvasSize.get -> System.Numerics.Vector2
+Kiln.PlayerBarAnchor.CanvasSize.init -> void
+Kiln.PlayerBarAnchor.HasScreenRect.get -> bool
+Kiln.PlayerBarAnchor.HasScreenRect.init -> void
+Kiln.PlayerBarAnchor.ScreenPosition.get -> System.Numerics.Vector2
+Kiln.PlayerBarAnchor.ScreenPosition.init -> void
+Kiln.PlayerBarAnchor.ScreenSize.get -> System.Numerics.Vector2
+Kiln.PlayerBarAnchor.ScreenSize.init -> void
+Kiln.PlayerBarAnchor.Value.get -> int
+Kiln.PlayerBarAnchor.Value.init -> void
+Kiln.PlayerBarAnchor.Max.get -> int
+Kiln.PlayerBarAnchor.Max.init -> void
+Kiln.PlayerBarAnchor.TickSpacing.get -> float
+Kiln.PlayerBarAnchor.TickSpacing.init -> void
+Kiln.PlayerBarAnchor.GameTickSpacing.get -> float
+Kiln.PlayerBarAnchor.GameTickSpacing.init -> void
+Kiln.PlayerBarAnchor.TickSpacingSet.get -> bool
+Kiln.PlayerBarAnchor.TickSpacingSet.init -> void
+Kiln.PlayerBarAnchor.Frame.get -> ulong
+Kiln.PlayerBarAnchor.Frame.init -> void
+Kiln.Ui.PlayerBars
+const Kiln.Ui.PlayerBars.Capability = "ui.player_bars" -> string!
+const Kiln.Ui.PlayerBars.CueCapability = "ui.focus_full_cue" -> string!
+static Kiln.Ui.PlayerBars.Available.get -> bool
+static Kiln.Ui.PlayerBars.UnavailableReason.get -> string!
+static Kiln.Ui.PlayerBars.Frame.get -> ulong
+static Kiln.Ui.PlayerBars.TryGet(Kiln.PlayerBar bar, out Kiln.PlayerBarAnchor anchor) -> bool
+static Kiln.Ui.PlayerBars.CopyAll(System.Span<Kiln.PlayerBarAnchor> destination) -> ulong
+static Kiln.Ui.PlayerBars.SetTickSpacing(Kiln.PlayerBar bar, float spacing) -> void
+static Kiln.Ui.PlayerBars.ClearTickSpacing(Kiln.PlayerBar bar) -> void
+static Kiln.Ui.PlayerBars.GetTickSpacing(Kiln.PlayerBar bar) -> float?
+static Kiln.Ui.PlayerBars.PlayFocusFullCue() -> void

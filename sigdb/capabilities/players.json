@@ -19,7 +19,7 @@
         "PlayerStates.Buffs"
       ],
       "evidence": [
-        "managed/services/Kiln.Players/PlayerStates.cs:680",
+        "managed/services/Kiln.Players/PlayerStates.cs:697",
         "managed/services/Kiln.Abilities/AbilitiesCapabilities.cs:34"
       ],
       "confidence": "guess",
@@ -126,7 +126,7 @@
       ],
       "evidence": [
         "native/core/abi/services/kiln_players.h:35",
-        "native/services/players/players.cpp:911-938"
+        "native/services/players/players.cpp:912-939"
       ],
       "confidence": "guess",
       "note": "the table reads records, positions and the admin bit; kick and ban go through Kiln.Network (players.bans), not this table, as far as players.cpp shows"
@@ -251,8 +251,8 @@
         "Player.IsAdmin"
       ],
       "evidence": [
-        "native/services/players/players.cpp:927-930",
-        "native/services/players/players.cpp:352"
+        "native/services/players/players.cpp:928-931",
+        "native/services/players/players.cpp:353"
       ],
       "confidence": "checked",
       "note": "the admin bit read from BasicPlayerInfos (info.stride must be 0xA0, a compiled-in check); players/IsAdmin is only the pattern its constants are captured from (never called or hooked). Split 12-01 (owner: read vs write): this row only reads and reports the bit (Player.IsAdmin, Kiln.Admin's player list). A write the bit chooses waits for a write row that lists players.admin: players.admin_rights (class 3) for EMF's admin commands and mod messages and Kiln.Skills' /talents grant, which check it in code; kiln.gameplay and kiln.gameplay.protect for zones and protected objects that let admins in. Kick and ban are players.kick and players.bans (class 3) and do not read the bit."
@@ -283,8 +283,8 @@
             "players/info.max_index"
           ],
           "literals": [
-            "native/services/players/players.cpp:347 a BasicPlayerInfo entry is copied as 0xA0 bytes (info.stride must equal it)",
-            "native/services/players/players.cpp:351 the entry names its entity at +0 (not info.handle)"
+            "native/services/players/players.cpp:348 a BasicPlayerInfo entry is copied as 0xA0 bytes (info.stride must equal it)",
+            "native/services/players/players.cpp:352 the entry names its entity at +0 (not info.handle)"
           ],
           "at": "native/plugins/emf/src/commands.cpp:242"
         },
@@ -297,8 +297,8 @@
             "players/info.max_index"
           ],
           "literals": [
-            "native/services/players/players.cpp:347 a BasicPlayerInfo entry is copied as 0xA0 bytes (info.stride must equal it)",
-            "native/services/players/players.cpp:351 the entry names its entity at +0 (not info.handle)"
+            "native/services/players/players.cpp:348 a BasicPlayerInfo entry is copied as 0xA0 bytes (info.stride must equal it)",
+            "native/services/players/players.cpp:352 the entry names its entity at +0 (not info.handle)"
           ],
           "at": "managed/services/Kiln.Skills/TreeNet.cs:269"
         }
@@ -310,8 +310,8 @@
         "/talents grant"
       ],
       "evidence": [
-        "native/services/players/players.cpp:996",
-        "native/services/players/players.cpp:1064",
+        "native/services/players/players.cpp:997",
+        "native/services/players/players.cpp:1065",
         "native/plugins/emf/src/commands.cpp:235",
         "native/plugins/emf/src/commands.cpp:414",
         "native/plugins/emf/src/commands.cpp:555",
@@ -400,8 +400,8 @@
         "KILN_PLAYER_IN_GAMEPLAY"
       ],
       "evidence": [
-        "native/services/players/players.cpp:367-379",
-        "native/services/players/players.cpp:527-528",
+        "native/services/players/players.cpp:368-380",
+        "native/services/players/players.cpp:528-529",
         "native/services/players/playerstate.cpp:521-526",
         "native/services/players/playerstate.cpp:603-611"
       ],
@@ -660,8 +660,8 @@
         "Players.Get"
       ],
       "evidence": [
-        "native/services/players/players.cpp:911-926",
-        "native/services/players/players.cpp:220-225"
+        "native/services/players/players.cpp:912-927",
+        "native/services/players/players.cpp:221-226"
       ],
       "confidence": "checked",
       "note": "reads the server's player records (copied, every read offset checked inside the copy and the stride); players/RegisterSingleton is detoured only to note the singleton (calls on, result unchanged: see players.singleton_map)"
@@ -713,16 +713,16 @@
         {
           "symbol": "players/RegisterSingleton",
           "mode": "observe",
-          "at": "native/services/players/players.cpp:1052"
+          "at": "native/services/players/players.cpp:1053"
         }
       ],
       "api": [
         "Players"
       ],
       "evidence": [
-        "native/services/players/players.cpp:220-225",
-        "native/services/players/players.cpp:931-935",
-        "native/services/players/players.cpp:1051-1058"
+        "native/services/players/players.cpp:221-226",
+        "native/services/players/players.cpp:932-936",
+        "native/services/players/players.cpp:1052-1059"
       ],
       "confidence": "checked",
       "note": "the detour calls the game's RegisterSingleton unchanged and records the world's singleton map; the map is read through its captured layout"
@@ -868,6 +868,86 @@
       ],
       "confidence": "checked",
       "note": "XPGainedEvent read by the host-only program kiln_players_xp_gained (kiln.world program_events); observe only"
+    },
+    "kiln.special_ability": {
+      "kind": "service",
+      "sides": [
+        "client",
+        "server"
+      ],
+      "producer": "kiln.special_ability",
+      "class": 3,
+      "inputs": {
+        "capabilities": [
+          "abilities.special_full"
+        ]
+      },
+      "writes": [
+        {
+          "what": "fire requests: the next run of the game's focus test for that entity and world passes, so the game sends its own NotifyEvent",
+          "at": "native/core/abi/services/kiln_special_ability.h:67"
+        }
+      ],
+      "api": [
+        "Abilities.SpecialAbility.CopyRecent",
+        "Abilities.SpecialAbility.Fire",
+        "Abilities.SpecialAbility.FireLocal",
+        "SpecialAbilityFullEvent",
+        "KilnSpecialAbilityApi.status",
+        "KilnSpecialAbilityApi.copy_recent",
+        "KilnSpecialAbilityApi.fire"
+      ],
+      "evidence": [
+        "native/core/abi/services/kiln_special_ability.h:30",
+        "native/services/players/special_full.cpp:207"
+      ],
+      "confidence": "checked",
+      "note": "Kiln.Abilities' Abilities.SpecialAbility calls it; always published by kiln-players; the tap installs at the first call."
+    },
+    "abilities.special_full": {
+      "kind": "sigdb-feature",
+      "sides": [
+        "client",
+        "server"
+      ],
+      "producer": "kiln.special_ability",
+      "class": 3,
+      "inputs": {
+        "constants": [
+          "abilities/sa.max_slot",
+          "abilities/sa.old_slot",
+          "storage.kind"
+        ]
+      },
+      "hooks": [
+        {
+          "symbol": "abilities/SpecialAbilityChargeCheck",
+          "mode": "steer",
+          "at": "native/services/players/special_full.cpp:98"
+        }
+      ],
+      "writes": [
+        {
+          "what": "raises the focus update's value register (edi, dead after the test) to INT32_MAX when a fire request matches, so the game's own test passes and it sends its NotifyEvent; no game memory is written",
+          "via": [
+            "abilities/SpecialAbilityChargeCheck"
+          ],
+          "at": "native/services/players/special_full.cpp:72"
+        }
+      ],
+      "api": [
+        "Abilities.SpecialAbility.Available",
+        "Abilities.SpecialAbility.Fire",
+        "Abilities.SpecialAbility.FireLocal",
+        "SpecialAbilityFull",
+        "KilnSpecialAbilityApi"
+      ],
+      "evidence": [
+        "sigdb/symbols/server.d/abilities-special-full.json:1",
+        "native/services/players/special_full.cpp:156"
+      ],
+      "confidence": "checked",
+      "note": "Static analysis of 5 clients and 4 servers (native/services/players/tests/special_full_sigdb_test.py); not yet seen in a running game."
     }
   }
 }

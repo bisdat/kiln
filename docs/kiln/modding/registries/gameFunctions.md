@@ -4,11 +4,11 @@
 
 Kiln's catalog of the game functions a mod may call or hook, and of the points inside them (taps) it may observe or change. Each has a stable Kiln id; Kiln finds the function on every game build, so a mod never names the game's own functions, addresses or types.
 
-- Version: 0.1.11, experimental (KILNX035)
+- Version: 0.1.12, experimental (KILNX035)
 - C ABI service: `kiln.gate.functions` (`kiln_gate_functions.h`)
 - C++20 typed bindings: `game_functions/<area>.g.h` or `game_functions.g.h` (`namespace kiln::gate::functions`)
 - C#: `Kiln.GameFunctions` (Kiln.Hooks) and `Registries.GameFunctions` (Kiln.Registry)
-- Listed: the service and advanced tiers (311 functions). Internal-tier functions are Kiln's own and are not listed.
+- Listed: the service and advanced tiers (312 functions). Internal-tier functions are Kiln's own and are not listed.
 
 How to read it: **Stages** are the ways a mod may use a function (call it; observe, before, after, cancel or override its entry). **Thread** is the game thread it runs on. **Arguments** give each argument's zero-based position, the accessor that reads it from a hooked call (`ArgInt`, `ArgF32`, `ArgF64`) and its kind. A tap's **write_mask** is the set it may change, as `GameFunctionTapInfo.WriteMask` reports it; 0 means observe only.
 
@@ -329,6 +329,7 @@ How a hooked call runs: the before handlers (highest priority first, then in sub
 | `players.skillTreeConnected` | Players: Skill Tree Connected Check | both | any | service | call | `players.skills` | - |
 | `tools.rootIdentity` | Tools: Root Identity | client | clientMain | service | before, after, cancel | `tools.identity` | - |
 | `preview.appearancePrefix` | Character Preview Appearance Records | client | any | service | observe, before, after | `visuals.colors_preview` | - |
+| `abilities.specialAbilityUpdate` | Special Ability Update | both | jobWorker | service | taps only | `abilities.special_full` | chargeCheck |
 
 ## Functions in detail
 
@@ -3852,4 +3853,19 @@ Writes the 24 appearance records (one per resolved equipment slot) the stock cha
 - Stages: observe, before, after
 - Arguments: 0 `out`: pointer (ArgInt), 1 `outMask`: pointer (ArgInt), 2 `characterSetup`: read-only pointer (ArgInt), 3 `selections`: read-only pointer (ArgInt), 4 `itemRegistry`: pointer (ArgInt), 5 `presetRegistry`: pointer (ArgInt)
 - Returns: bool
+
+### `abilities.specialAbilityUpdate`
+
+The game's per-step focus (special ability) update: adds the step's focus gains and, when the value crosses its max, sends the game's own 'special ability full' notification (the weapon glow and its sound). Runs in the server world (dedicated server or host) and in a game client's prediction storage. Scope anchor for its chargeCheck tap.
+
+- Stable id: `0x00360244`
+- Side and thread: both, jobWorker
+- Tier: service; capability: `abilities.special_full`
+- Stages: taps only
+- Arguments: none
+- Returns: nothing
+
+| Tap | Mode | Checked | Capability | Reads | Writes | write_mask |
+|---|---|---|---|---|---|---|
+| `chargeCheck` | modify | yes | `abilities.special_full` | value, programContext, frame | value | `0x200000` |
 

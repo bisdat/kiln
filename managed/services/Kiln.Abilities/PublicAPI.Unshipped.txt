@@ -153,3 +153,38 @@ static Kiln.Abilities.RemoveBuffs(Kiln.EntityId target, Kiln.BuffSlots slots) ->
 static Kiln.Abilities.WatchBuffs(Kiln.EntityId entity) -> System.IDisposable!
 static Kiln.ImpactPool.operator !=(Kiln.ImpactPool? left, Kiln.ImpactPool? right) -> bool
 static Kiln.ImpactPool.operator ==(Kiln.ImpactPool? left, Kiln.ImpactPool? right) -> bool
+Kiln.SpecialAbilityWorld
+Kiln.SpecialAbilityWorld.Server = 0 -> Kiln.SpecialAbilityWorld
+Kiln.SpecialAbilityWorld.Prediction = 1 -> Kiln.SpecialAbilityWorld
+Kiln.SpecialAbilityFull
+Kiln.SpecialAbilityFull.SpecialAbilityFull() -> void
+Kiln.SpecialAbilityFull.DisplayName.get -> string!
+Kiln.SpecialAbilityFull.Equals(Kiln.SpecialAbilityFull other) -> bool
+Kiln.SpecialAbilityFull.Entity.get -> Kiln.EntityId
+Kiln.SpecialAbilityFull.Entity.init -> void
+Kiln.SpecialAbilityFull.World.get -> Kiln.SpecialAbilityWorld
+Kiln.SpecialAbilityFull.World.init -> void
+Kiln.SpecialAbilityFull.Fired.get -> bool
+Kiln.SpecialAbilityFull.Fired.init -> void
+Kiln.SpecialAbilityFull.Previous.get -> int
+Kiln.SpecialAbilityFull.Previous.init -> void
+Kiln.SpecialAbilityFull.Value.get -> int
+Kiln.SpecialAbilityFull.Value.init -> void
+Kiln.SpecialAbilityFull.Max.get -> int
+Kiln.SpecialAbilityFull.Max.init -> void
+Kiln.SpecialAbilityFull.Sequence.get -> ulong
+Kiln.SpecialAbilityFull.Sequence.init -> void
+~override Kiln.SpecialAbilityFull.Equals(object obj) -> bool
+override Kiln.SpecialAbilityFull.GetHashCode() -> int
+~override Kiln.SpecialAbilityFull.ToString() -> string
+static Kiln.SpecialAbilityFull.operator !=(Kiln.SpecialAbilityFull left, Kiln.SpecialAbilityFull right) -> bool
+static Kiln.SpecialAbilityFull.operator ==(Kiln.SpecialAbilityFull left, Kiln.SpecialAbilityFull right) -> bool
+Kiln.SpecialAbilityFullEvent
+Kiln.SpecialAbilityFullEvent.Full.get -> Kiln.SpecialAbilityFull
+Kiln.Abilities.SpecialAbility
+const Kiln.Abilities.SpecialAbility.Capability = "abilities.special_full" -> string!
+static Kiln.Abilities.SpecialAbility.Available.get -> bool
+static Kiln.Abilities.SpecialAbility.UnavailableReason.get -> string!
+static Kiln.Abilities.SpecialAbility.CopyRecent(System.Span<Kiln.SpecialAbilityFull> destination, ref ulong cursor) -> int
+static Kiln.Abilities.SpecialAbility.Fire(Kiln.EntityId entity, Kiln.SpecialAbilityWorld world) -> void
+static Kiln.Abilities.SpecialAbility.FireLocal() -> void

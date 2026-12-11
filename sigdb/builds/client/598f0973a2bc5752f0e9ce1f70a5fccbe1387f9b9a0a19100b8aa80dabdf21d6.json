@@ -19,9 +19,9 @@
     }
   },
   "declared": {
-    "symbols": 2071,
-    "constants": 2192,
-    "features": 446
+    "symbols": 2082,
+    "constants": 2202,
+    "features": 449
   },
   "features": {
     "abilities.attributes": true,
@@ -30,6 +30,7 @@
     "abilities.natives": true,
     "abilities.programs": true,
     "abilities.sequences": true,
+    "abilities.special_full": true,
     "assets.content": true,
     "assets.resources": true,
     "assets.ui_icons": true,
@@ -410,6 +411,7 @@
     "ui.entity_screens.view": true,
     "ui.entity_screens.view_item": true,
     "ui.error_popup": true,
+    "ui.focus_full_cue": true,
     "ui.game_compass": true,
     "ui.game_hints": true,
     "ui.gemforge.inspect": true,
@@ -425,6 +427,7 @@
     "ui.menu_page_sound": true,
     "ui.menu_scroll": true,
     "ui.native_images": true,
+    "ui.player_bars": true,
     "ui.popups": true,
     "ui.screen_rows.AltarUpgrade": true,
     "ui.screen_rows.FlameAltar": true,
@@ -491,6 +494,8 @@
     "abilities/RegisterNative": "0x126f350",
     "abilities/RunImpact": "0x12746f0",
     "abilities/SpawnFromImpact": "0x3f09f0",
+    "abilities/SpecialAbilityChargeCheck": "0x23ff00",
+    "abilities/SpecialAbilityUpdate": "0x23fb10",
     "abilities/TriggerSequence": "0x21c020",
     "altar/WorkshopCheck": "0x27b77b",
     "assets/AsyncIoCreate": "0xf627a0",
@@ -1640,6 +1645,7 @@
     "ui/HeldItemCapture": "0x2bebbe",
     "ui/HeldPideStore": "0x2bea55",
     "ui/HudCraftingTargetCheck": "0xbf4469",
+    "ui/HudEventPost": "0xdab6f0",
     "ui/HudMenuCloseTest": "0xbf5068",
     "ui/HudMenuTabRead": "0xbf4322",
     "ui/HudStatus": "0xc79700",
@@ -1679,6 +1685,8 @@
     "ui/PreGameCredits": "0xb8bec0",
     "ui/PreGameCreditsRet": "0xc7b57e",
     "ui/PreGameGoTo": "0xd62ed0",
+    "ui/ResourceBar": "0xc92220",
+    "ui/ResourceBarUpdate": "0xdb1820",
     "ui/ScrollGamepadActive": "0xa549f0",
     "ui/ScrollInputEval": "0xd66e10",
     "ui/ScrollLayoutBegin": "0xa44da0",
@@ -1825,6 +1833,8 @@
     "abilities/programs.count": "0xbc",
     "abilities/programs.keys": "0x90",
     "abilities/programs.values": "0xa8",
+    "abilities/sa.max_slot": "0x34",
+    "abilities/sa.old_slot": "0x38",
     "abilities/system.registry": "0x8",
     "altar/recipe.workshop": "0x24",
     "altar/workshop.altar": "0xb326e042",
@@ -3692,6 +3702,7 @@
     "ui/hintpad.x": "0x8",
     "ui/hintpad.y": "0x7",
     "ui/hud.no_ui": "0x33",
+    "ui/hud.special_full": "0xf",
     "ui/image.format_rgba8": "0x25",
     "ui/image.usage_tile": "0x46",
     "ui/list.bar": "0xe0",
@@ -3721,6 +3732,13 @@
     "ui/node.ui": "0x50",
     "ui/owner.ctx": "0x18",
     "ui/params.tail": "0xf4",
+    "ui/pb.bar_tick": "0x54",
+    "ui/pb.bar_values": "0x18",
+    "ui/pb.bundle": "0xc8",
+    "ui/pb.style_focus": "0xe258",
+    "ui/pb.style_health": "0xe1c8",
+    "ui/pb.style_mana": "0xe228",
+    "ui/pb.style_stamina": "0xe1f8",
     "ui/play.balancing": "0x469de8",
     "ui/play.health": "0x580",
     "ui/play.healthMax": "0x584",
@@ -4089,6 +4107,22 @@
         "abilities.natives": "static",
         "abilities.programs": "static",
         "abilities.sequences": "static"
+      }
+    },
+    "abilities-special-full": {
+      "level": "static",
+      "date": "2026-12-11",
+      "evidence": "resolved offline (tools/sigport/build_record.py)",
+      "symbols": {
+        "abilities/SpecialAbilityChargeCheck": "static",
+        "abilities/SpecialAbilityUpdate": "static"
+      },
+      "constants": {
+        "abilities/sa.max_slot": "static",
+        "abilities/sa.old_slot": "static"
+      },
+      "features": {
+        "abilities.special_full": "static"
       }
     },
     "altar-sources": {
@@ -9619,6 +9653,36 @@
       "features": {
         "ui.inventory.panels": "static",
         "ui.slots.click": "static"
+      }
+    },
+    "ui-player-bars": {
+      "level": "static",
+      "date": "2026-12-11",
+      "evidence": "resolved offline (tools/sigport/build_record.py)",
+      "symbols": {
+        "@ui/PbBarValues": "static",
+        "@ui/PbFocusCall": "static",
+        "@ui/PbFocusUpdate": "static",
+        "@ui/PbHudCalls": "static",
+        "@ui/PbHudFocusFull": "static",
+        "@ui/PbTick": "static",
+        "ui/HudEventPost": "static",
+        "ui/ResourceBar": "static",
+        "ui/ResourceBarUpdate": "static"
+      },
+      "constants": {
+        "ui/hud.special_full": "static",
+        "ui/pb.bar_tick": "static",
+        "ui/pb.bar_values": "static",
+        "ui/pb.bundle": "static",
+        "ui/pb.style_focus": "static",
+        "ui/pb.style_health": "static",
+        "ui/pb.style_mana": "static",
+        "ui/pb.style_stamina": "static"
+      },
+      "features": {
+        "ui.focus_full_cue": "static",
+        "ui.player_bars": "static"
       }
     },
     "ui-popups": {
