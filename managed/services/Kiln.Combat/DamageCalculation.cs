@@ -191,8 +191,9 @@ public readonly unsafe ref struct DamageCalculation
     public uint ProgramId => _h->ProgramId;
 
     /// <summary>The hit's direct source: the swing's impact entity, the arrow or spell projectile, the explosion or zone
-    /// it spawned; <see cref="EntityId.None"/> when the game's hit record names none. <see cref="Attacker"/> is the root
-    /// behind it. Since 0.2.0-dev.32.37.</summary>
+    /// it spawned; <see cref="EntityId.None"/> when the game's hit record names none. Where the record names the attacker
+    /// itself (a wand's shot), the hit's impact when it is the entity the items were recorded for. <see cref="Attacker"/>
+    /// is the root behind it. Since 0.2.0-dev.32.37.</summary>
     public EntityId Source => _h->Size >= DamageNative.SizeV1 + 16 ? new(_h->Source) : EntityId.None;
 
     /// <summary>The item the hit came from, as the game made <see cref="Source"/>: the held weapon of a melee swing, the

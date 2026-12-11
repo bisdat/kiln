@@ -500,6 +500,14 @@ void test_land_weapon_of_the_source() {
         CHECK(g_seen.size == sizeof(KilnDamageHit) && g_seen.source == source && g_seen.weapon == weapon && g_seen.ammunition == ammo);
         CHECK(before == l.b);  // read only
     }
+    // a record whose source is the attacker itself (no record of it): the hit's impact names the items, and is the source
+    for (const auto& [impact, source, weapon, ammo] :
+         {std::tuple<uint32_t, uint32_t, uint32_t, uint32_t>{0x5002, 0x5002, 0xB0B0B0B0, 0xA770A770}, {0x5009, 16, 0, 0}, {0, 16, 0, 0}}) {
+        reset_dispatcher();
+        List l{Hit{.impact = impact, .source = 16}};
+        CHECK(land(l.b.data(), l.count(), l.L, already, parts, &d, &direct, c, nullptr, &fake_items) == 1);
+        CHECK(g_seen.source == source && g_seen.weapon == weapon && g_seen.ammunition == ammo);
+    }
     // the merge group's winner (the largest health change) names the source, not the first record
     reset_dispatcher();
     {

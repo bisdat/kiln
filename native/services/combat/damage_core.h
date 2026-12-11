@@ -283,7 +283,14 @@ uint32_t land(uint8_t* data, uint64_t count, const HitLayout& L, AlreadyHit&& al
         // the item the hit came from: the winner's direct source and what it was made with (since 0.2.0-dev.32.37)
         h.source = field<uint32_t>(win, L.source);
         h.weapon = h.ammunition = 0;
-        if (items_of && h.source && !items_of(h.source, &h.weapon, &h.ammunition)) h.weapon = h.ammunition = 0;
+        if (items_of && !(h.source && items_of(h.source, &h.weapon, &h.ammunition))) {
+            // the record's source is the attacker itself for some hits (a wand's projectile, in the attr-custom lab on server
+            // 27235125): then the hit's impact (the record's impactId) is the entity made with the items, and the source
+            h.weapon = h.ammunition = 0;
+            const uint32_t impact = field<uint32_t>(win, L.impact);
+            if (impact && impact != h.source && items_of(impact, &h.weapon, &h.ammunition)) h.source = impact;
+            else h.weapon = h.ammunition = 0;
+        }
         if (flags & L.blocked) h.flags |= KILN_DAMAGE_HIT_BLOCKED;
         if (flags & L.immune) h.flags |= KILN_DAMAGE_HIT_IMMUNE;
         if (flags & L.backstab) h.flags |= KILN_DAMAGE_HIT_BACKSTAB;
