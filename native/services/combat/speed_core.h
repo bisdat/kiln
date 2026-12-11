@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // gate: binder creatureState (kiln.combat.speed's decisions: Kiln's own rates applied inside the game's code paths)
 // kiln.combat.speed's logic without the game (header-only, so tests/speed_test.cpp checks the same code on the host):
-// the rate table (kinds, and since 0.2.0-dev.32.9 the game's weapon classes as a second layer), Kiln's routes (which
-// action is Melee, Bow or Tool), the clock, graph and bow arithmetic, the per-run action records and graph bindings, and
-// the bodies of the four mid hooks over a register block. action_speed.cpp binds
+// the rate table (kinds, since 0.2.0-dev.32.9 the game's weapon classes as a second layer, since 0.2.0-dev.32.37 item
+// factors as a third), Kiln's routes (which action is Melee, Bow or Tool), the clock, graph and bow arithmetic, the per-run
+// action records and graph bindings, and the bodies of the four mid hooks over a register block. action_speed.cpp binds
 // them to the game (kiln.hooks links, kiln.world wraps, kiln.items, kiln.client). Evidence: docs/re/action-speed.md.
 #pragma once
 #include <algorithm>
@@ -15,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -142,6 +143,129 @@ inline float from_bits(uint32_t u) {
     return f;
 }
 constexpr uint32_t kOneBits = 0x3F800000u;
+
+// ---- an item factor table (since 0.2.0-dev.32.37): item -> rate, sorted, fixed storage, read by the hooks on any thread ----
+// Writers (the tick thread, serialised by the caller's lock) publish under a sequence lock; a reader retries while a write
+// is under way, so it sees the old or the new table, never a mix. Bounded (KILN_ACTION_ITEM_RATES_MAX rows), no allocation.
+// Each row holds its item and rate in one word, so a reader never pairs an item with another item's rate. Rows at 1 are
+// never stored. Owners (the items registry's writer per item) are kept beside the rows for registry_item_rate.
+class ItemRates {
+public:
+    static constexpr uint32_t kMax = KILN_ACTION_ITEM_RATES_MAX;
+
+    // Replaces every row (validated by the caller: items non-zero and distinct, rates finite). Rows at 1 after clamping
+    // are dropped.
+    void replace(const KilnActionItemRate* rows, uint32_t count) {
+        uint32_t n = 0;
+        for (uint32_t i = 0; i < count && n < kMax; ++i) {
+            const float r = clamp_rate(rows[i].rate);
+            if (r != 1.0f) scratch_[n++] = Row{rows[i].item, r, 0};
+        }
+        std::sort(scratch_, scratch_ + n, [](const Row& a, const Row& b) { return a.item < b.item; });
+        publish(n);
+    }
+
+    // One item's rate and owner (1: remove it). false: the table is full (nothing changes).
+    bool put(uint32_t item, float rate, KilnOwner owner) {
+        const uint32_t n = n_.load(std::memory_order_relaxed);
+        uint32_t lo = 0;
+        while (lo < n && item_of(rows_[lo].load(std::memory_order_relaxed)) < item) ++lo;
+        const bool found = lo < n && item_of(rows_[lo].load(std::memory_order_relaxed)) == item;
+        if (rate == 1.0f && !found) return true;
+        if (!found && n >= kMax) return false;
+        uint32_t m = 0;
+        for (uint32_t i = 0; i < n; ++i) {
+            if (i == lo) {
+                if (rate != 1.0f) scratch_[m++] = Row{item, rate, owner};
+                if (found) continue;
+            }
+            const uint64_t w = rows_[i].load(std::memory_order_relaxed);
+            scratch_[m++] = Row{item_of(w), from_bits(static_cast<uint32_t>(w)), owners_[i]};
+        }
+        if (lo == n && rate != 1.0f) scratch_[m++] = Row{item, rate, owner};
+        publish(m);
+        return true;
+    }
+
+    // The item's rate (1: none). Any thread.
+    float get(uint32_t item) const {
+        if (!item) return 1.0f;
+        for (uint32_t tries = 0;; ++tries) {
+            if (tries > 64) std::this_thread::yield();  // a write is under way (a whole table: microseconds)
+            const uint32_t s1 = seq_.load(std::memory_order_acquire);
+            if (s1 & 1u) continue;
+            const uint32_t n = std::min(n_.load(std::memory_order_acquire), kMax);
+            uint32_t lo = 0, hi = n;
+            uint64_t hit = 0;
+            while (lo < hi) {
+                const uint32_t mid = lo + (hi - lo) / 2;
+                const uint64_t w = rows_[mid].load(std::memory_order_acquire);
+                const uint32_t it = item_of(w);
+                if (it == item) {
+                    hit = w;
+                    break;
+                }
+                if (it < item) lo = mid + 1;
+                else hi = mid;
+            }
+            // the loads above are acquires: one that saw this write's row also sees its odd sequence number here
+            if (seq_.load(std::memory_order_relaxed) != s1) continue;
+            return hit ? from_bits(static_cast<uint32_t>(hit)) : 1.0f;
+        }
+    }
+
+    // The item's owner (0: none, or no such row). Writers' thread or under the caller's lock.
+    KilnOwner owner(uint32_t item) const {
+        const uint32_t n = n_.load(std::memory_order_relaxed);
+        for (uint32_t i = 0; i < n; ++i)
+            if (item_of(rows_[i].load(std::memory_order_relaxed)) == item) return owners_[i];
+        return 0;
+    }
+
+    uint32_t size() const { return n_.load(std::memory_order_relaxed); }
+    bool empty() const { return size() == 0; }
+    uint32_t generation() const { return gen_.load(std::memory_order_relaxed); }
+
+    // Copies up to cap rows in item order (under the caller's lock); returns how many there are.
+    uint32_t copy(KilnActionItemRate* out, uint32_t cap) const {
+        const uint32_t n = n_.load(std::memory_order_relaxed);
+        for (uint32_t i = 0; i < n && i < cap && out; ++i) {
+            const uint64_t w = rows_[i].load(std::memory_order_relaxed);
+            out[i] = KilnActionItemRate{item_of(w), from_bits(static_cast<uint32_t>(w))};
+        }
+        return n;
+    }
+
+    // Row i (under the caller's lock): item and rate.
+    void at(uint32_t i, uint32_t* item, float* rate) const {
+        const uint64_t w = rows_[i].load(std::memory_order_relaxed);
+        *item = item_of(w), *rate = from_bits(static_cast<uint32_t>(w));
+    }
+
+private:
+    struct Row {
+        uint32_t item;
+        float rate;
+        KilnOwner owner;
+    };
+    static uint32_t item_of(uint64_t w) { return static_cast<uint32_t>(w >> 32); }
+    void publish(uint32_t n) {
+        const uint32_t s = seq_.load(std::memory_order_relaxed);
+        seq_.store(s + 1, std::memory_order_relaxed);
+        // release stores: none of them moves before the odd sequence number (a seqlock without fences, so TSan follows it)
+        for (uint32_t i = 0; i < n; ++i) {
+            rows_[i].store((static_cast<uint64_t>(scratch_[i].item) << 32) | bits(scratch_[i].rate), std::memory_order_release);
+            owners_[i] = scratch_[i].owner;
+        }
+        n_.store(n, std::memory_order_release);
+        seq_.store(s + 2, std::memory_order_release);
+        gen_.fetch_add(1, std::memory_order_relaxed);
+    }
+    std::atomic<uint32_t> seq_{0}, n_{0}, gen_{0};
+    std::atomic<uint64_t> rows_[kMax] = {};
+    KilnOwner owners_[kMax] = {};
+    Row scratch_[kMax];
+};
 
 // ---- the rate table: effective rates (every mod's product, from Kiln.ActionSpeed), read by the hooks on any thread ----
 class RateTable {
@@ -296,13 +420,83 @@ public:
         return c == 1.0f ? k : clamp_rate(k * c);
     }
 
-    // The highest melee rate this player can have now (any class): the melee sampler's per-player gate.
+    // The rate of a classified step with its used item (since 0.2.0-dev.32.37): kind x class x item factor, clamped.
+    float rate(uint32_t entity, int kind, uint32_t klass, uint32_t item) const {
+        const float k = rate(entity, kind);
+        const float c = klass ? class_rate(entity, klass) : 1.0f;
+        const float i = item_rate(item);
+        return c == 1.0f && i == 1.0f ? k : clamp_rate(k * c * i);
+    }
+
+    // ---- the item layer (since 0.2.0-dev.32.37) ----
+
+    // The item factor: the mods' layer times the items registry's (not on a guest: its mods' layer is the server's
+    // effective one), clamped to [MIN, MAX]. 1 for an item without either.
+    float item_rate(uint32_t item) const {
+        if (!item || !items_scaling_.load(std::memory_order_relaxed)) return 1.0f;
+        const float m = mod_items_.get(item);
+        const float r = remote_.load(std::memory_order_relaxed) ? 1.0f : registry_items_.get(item);
+        return m == 1.0f && r == 1.0f ? 1.0f : clamp_rate(m * r);
+    }
+
+    // Replaces the mods' item layer. false: a bad argument (nothing changes). *any = a rate other than 1 is set now.
+    bool set_items(const KilnActionItemRate* rows, uint32_t count, bool* any) {
+        if ((count && !rows) || count > ItemRates::kMax) return false;
+        for (uint32_t i = 0; i < count; ++i) {
+            if (!rows[i].item || !valid_rate(rows[i].rate)) return false;
+            for (uint32_t j = 0; j < i; ++j)
+                if (rows[j].item == rows[i].item) return false;
+        }
+        std::lock_guard lock(mu_);
+        mod_items_.replace(rows, count);
+        refresh_items_locked();
+        refresh_locked();
+        *any = scaling_.load(std::memory_order_relaxed);
+        return true;
+    }
+
+    // The items registry's factor for one item (1 removes it) and whose it is. false: the table is full.
+    bool set_registry_item(uint32_t item, float rate, KilnOwner owner, bool* any) {
+        std::lock_guard lock(mu_);
+        if (!registry_items_.put(item, rate == 1.0f ? 1.0f : clamp_rate(rate), owner)) return false;
+        refresh_items_locked();
+        refresh_locked();
+        *any = scaling_.load(std::memory_order_relaxed);
+        return true;
+    }
+    float registry_item(uint32_t item, KilnOwner* owner) {
+        std::lock_guard lock(mu_);
+        if (owner) *owner = registry_items_.owner(item);
+        return registry_items_.get(item);
+    }
+    // The registry's rows (in item order) and its generation.
+    uint32_t registry_items(KilnActionItemRate* out, uint32_t cap, uint32_t* generation) {
+        std::lock_guard lock(mu_);
+        if (generation) *generation = registry_items_.generation();
+        return registry_items_.copy(out, cap);
+    }
+    uint32_t mod_items() const { return mod_items_.size(); }
+
+    // A guest (kiln.client's session REMOTE): the registry's factors here are not applied (the server's effective item
+    // factors are the mods' layer then). Returns true when it changed.
+    bool set_remote(bool remote) {
+        if (remote_.load(std::memory_order_relaxed) == remote) return false;
+        std::lock_guard lock(mu_);
+        remote_.store(remote, std::memory_order_relaxed);
+        refresh_items_locked();
+        refresh_locked();
+        return true;
+    }
+    bool remote() const { return remote_.load(std::memory_order_relaxed); }
+
+    // The highest melee rate this player can have now (any class, any item): the melee sampler's per-player gate.
     float melee_max(uint32_t entity) const {
         const float k = rate(entity, KILN_ACTION_MELEE);
         float c = 1.0f;
         if (classes_scaling_.load(std::memory_order_relaxed))
             for (uint32_t kl = 1; kl <= kClasses; ++kl) c = std::max(c, class_rate(entity, kl));
-        return c == 1.0f ? k : clamp_rate(k * c);
+        const float i = items_max_.load(std::memory_order_relaxed);
+        return c == 1.0f && i == 1.0f ? k : clamp_rate(k * c * i);
     }
     uint32_t class_rows() const { return class_rows_; }
     static constexpr uint32_t kClasses = KILN_ACTION_CLASSES;
@@ -317,12 +511,33 @@ private:
         std::atomic<uint32_t> own[1] = {0};  // bit c-1: the entity has its own row for class c
         std::atomic<uint64_t> rate[kClasses + 1] = {};  // owner in the high word, float bits in the low word
     };
-    // scaling and melee_fast from both layers (under mu_)
+    // the item layer's scaling flag and its highest factor (the mods' and the registry's rows, merged; under mu_)
+    void refresh_items_locked() {
+        const bool reg = !remote_.load(std::memory_order_relaxed);
+        float hi = 1.0f;
+        const uint32_t nm = mod_items_.size(), nr = reg ? registry_items_.size() : 0;
+        uint32_t a = 0, b = 0;
+        while (a < nm || b < nr) {
+            uint32_t ia = UINT32_MAX, ib = UINT32_MAX;
+            float ra = 1.0f, rb = 1.0f;
+            if (a < nm) mod_items_.at(a, &ia, &ra);
+            if (b < nr) registry_items_.at(b, &ib, &rb);
+            float m = 1.0f, r = 1.0f;
+            if (ia <= ib) m = ra, ++a;
+            if (ib <= ia) r = rb, ++b;
+            hi = std::max(hi, clamp_rate(m * r));
+        }
+        items_max_.store(hi, std::memory_order_relaxed);
+        items_scaling_.store(nm > 0 || nr > 0, std::memory_order_release);
+    }
+    // scaling and melee_fast from every layer (under mu_)
     void refresh_locked() {
-        scaling_.store(kinds_scaling_.load(std::memory_order_relaxed) || classes_scaling_.load(std::memory_order_relaxed),
+        scaling_.store(kinds_scaling_.load(std::memory_order_relaxed) || classes_scaling_.load(std::memory_order_relaxed) ||
+                           items_scaling_.load(std::memory_order_relaxed),
                        std::memory_order_release);
         float cmax_default = 1.0f;
         for (uint32_t c = 1; c <= kClasses; ++c) cmax_default = std::max(cmax_default, from_bits(class_defaults_[c].load(std::memory_order_relaxed)));
+        cmax_default *= items_max_.load(std::memory_order_relaxed);
         bool fast = clamp_rate(default_rate(KILN_ACTION_MELEE) * cmax_default) > kSamplingAbove;
         for (const auto& s : slots_) {
             const uint32_t e = s.entity.load(std::memory_order_relaxed);
@@ -369,12 +584,26 @@ private:
     std::atomic<uint32_t> class_defaults_[kClasses + 1] = {};
     ClassSlot class_slots_[kSlots];
     uint32_t class_rows_ = 0;
+    // the item layer (since 0.2.0-dev.32.37): the mods' factors and the items registry's
+    ItemRates mod_items_, registry_items_;
+    std::atomic<bool> items_scaling_{false}, remote_{false};
+    std::atomic<float> items_max_{1.0f};
 
 public:
     RateTable() {
         for (auto& c : class_defaults_) c.store(kOneBits, std::memory_order_relaxed);
     }
 };
+
+// kiln.internal.actionspeed v1's set_registry_item_rate (actionspeed_internal.h) without the thread test and the links
+// (action_speed.cpp adds them): item 0, NaN, infinity and a rate in (0, MIN) or above MAX are KILN_ERR_INVALID_ARGUMENT;
+// 1 or a rate <= 0 removes the item's factor; a full table is KILN_ERR_BUFFER_TOO_SMALL. *any = a rate other than 1 is set.
+inline KilnResult set_registry_rate(RateTable& t, uint32_t item, double rate, KilnOwner owner, bool* any) {
+    if (!item || !std::isfinite(rate)) return KILN_ERR_INVALID_ARGUMENT;
+    if (rate > 0.0 && rate != 1.0 && (rate < KILN_ACTION_SPEED_MIN || rate > KILN_ACTION_SPEED_MAX)) return KILN_ERR_INVALID_ARGUMENT;
+    const float r = rate <= 0.0 ? 1.0f : static_cast<float>(rate);
+    return t.set_registry_item(item, r, owner, any) ? KILN_OK : KILN_ERR_BUFFER_TOO_SMALL;
+}
 
 // ---- per run and entity: the rate of the classified action the sequence hook saw, and when (the graph hook reads it) ----
 class ActionRecords {
@@ -590,16 +819,24 @@ private:
     std::vector<std::unique_ptr<List>> keep_;
 };
 
-// ---- per entity: the weapon class of the bow the clock last classified (the bow site has no item of its own) ----
+// ---- per entity: the weapon class and item of the bow the clock last classified (the bow site has no item of its own) ----
 class BowClasses {
 public:
     void put(uint32_t e, uint8_t klass) {
         if (is_player(e)) c_[e].store(klass, std::memory_order_relaxed);
     }
+    // since 0.2.0-dev.32.37: the bow item too (its item factor)
+    void put(uint32_t e, uint8_t klass, uint32_t item) {
+        if (!is_player(e)) return;
+        c_[e].store(klass, std::memory_order_relaxed);
+        i_[e].store(item, std::memory_order_relaxed);
+    }
     uint8_t get(uint32_t e) const { return is_player(e) ? c_[e].load(std::memory_order_relaxed) : 0; }
+    uint32_t item(uint32_t e) const { return is_player(e) ? i_[e].load(std::memory_order_relaxed) : 0; }
 
 private:
     std::atomic<uint8_t> c_[kPlayerMax + 1] = {};
+    std::atomic<uint32_t> i_[kPlayerMax + 1] = {};
 };
 
 // ---- the hooks' bodies ----
@@ -769,10 +1006,11 @@ inline void seq_clock(KilnRegisters& r, const Layout& L, const Env& env, Counter
     const int item_kind = env.items->kind(item);
     const int kind = classify(trigger, item_kind, env.ranged->get(entity), L.routes);
     if (kind == kNone) c.note_kept(trigger, item_kind, item);
-    // the item's weapon class multiplies the kind's rate (a class layer, since 0.2.0-dev.32.9)
+    // the item's weapon class multiplies the kind's rate (a class layer, since 0.2.0-dev.32.9), and the item's own factor
+    // (since 0.2.0-dev.32.37)
     const uint8_t klass = kind == kNone ? 0 : env.items->klass(item);
-    if (kind == KILN_ACTION_BOW && env.bow_classes) env.bow_classes->put(entity, klass);
-    const float rate = kind == kNone ? 1.0f : env.rates->rate(entity, kind, klass);
+    if (kind == KILN_ACTION_BOW && env.bow_classes) env.bow_classes->put(entity, klass, item);
+    const float rate = kind == kNone ? 1.0f : env.rates->rate(entity, kind, klass, item);
     env.records->put(env.mark.scope, entity, rate, env.mark.step);
     if (rate == 1.0f) return;
     const int64_t before_elapsed = *elapsed;
@@ -830,7 +1068,8 @@ inline void bow_timing(KilnRegisters& r, const Layout& L, const Env& env, Counte
     const uint8_t type = p[L.bow_type];
     env.ranged->put(entity, type);
     if (L.routes.bow < 0 || type != L.routes.bow) return;  // the build's Bow (Routes); unknown: the game's timing
-    const float rate = env.rates->rate(entity, KILN_ACTION_BOW, env.bow_classes ? env.bow_classes->get(entity) : 0);
+    const float rate = env.bow_classes ? env.rates->rate(entity, KILN_ACTION_BOW, env.bow_classes->get(entity), env.bow_classes->item(entity))
+                                       : env.rates->rate(entity, KILN_ACTION_BOW, 0u);
     if (rate == 1.0f) return;
     int64_t charge = 0, fire = 0;
     std::memcpy(&charge, p + L.bow_charge, 8);

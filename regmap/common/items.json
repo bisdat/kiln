@@ -443,6 +443,121 @@
       "clientNeeds": true,
       "evidence": "docs/re/abilities.md sections 2 and 11: actor_spawn_entity 0x454f0 (server f0d824be, svn 1287369) hands its command builder 0x3f6a0 the used item's and the ammunition's equipment.placedEntityLocalSpawnVelocity (+0x430) at every spawn event that takes the item's projectile (the ammunition's when it is not zero); 209 items launch straight ahead (z only), 51 throws add an upward part (y)"
     },
+    "configs": {
+      "paths": [
+        "impactValues"
+      ],
+      "conv": "configMap",
+      "read": "now",
+      "backend": "live",
+      "clientNeeds": true,
+      "meaning": "unproven",
+      "meaningReason": "what a config does is the program that reads it (the equipment program, a weapon's or an ability's), and one config id means different things in different programs; Kiln proves an edit's read, write, add and revert on this game build, never what a key means",
+      "evidence": "docs/re/items.md section 23 and out/attr-research/catalog.md section 5: equipment_impacts (server 0x149cd0, client 0x38cd60; 27234833/27235125) spawns Base_Impact_Equipment for a worn or held item and copies the item's impactValues into it as it starts (applyAttributeValue per config-bound variable, revert in shutdown); a use copies the used item's configs into the use's impact (impact_initialize); every config of ItemInfo.impactValues (simple, scaled) by its id (gd::configs_at); client 27234833 item dump: 4386 items, configs of 31 types; an absent key is added as for a named field (attr-gear R1)"
+    },
+    "overcharge": {
+      "paths": [
+        "impactValues"
+      ],
+      "conv": "impactConfig",
+      "config": "0xbc34a504",
+      "read": "now",
+      "backend": "live",
+      "clientNeeds": true,
+      "row": "0x385ebd13",
+      "format": "Percentage",
+      "signed": false,
+      "evidence": "out/attr-research/magic-melee.md 3.1 and ranged.md 11: AttackVariation 0xbc34a504 (configGuid 77c941c9-...), bound in 18 projectile programs (47ce6505, 09411b0a, 18ef0b22, 5550a6c6, ...): damage = AttackMod x (1 + U x AttackVariation) per collision (randomValueNode, mul, add 1, mul) inside forEachCollisionInStream; impact_initialize copies the used item's configs into the projectile's impact: read at every hit; the melee swing program 0c3a7176 does not bind it; client 27234833 item dump: FloatImpactConfig on 59 wands (0.10 to 0.30), all simple, row 0x385ebd13 Percentage isSigned false"
+    },
+    "drawTime": {
+      "paths": [
+        "impactValues"
+      ],
+      "conv": "impactConfig",
+      "config": "0x579b2657",
+      "read": "now",
+      "backend": "live",
+      "clientNeeds": true,
+      "row": "0x8d660f4a",
+      "format": "Duration",
+      "signed": false,
+      "evidence": "out/attr-research/ranged.md 4 and magic-melee.md 3.3: speed/BowParams (client 0x47cab0, server 0x212ae0) builds ranged_weapon::WeaponParameters at each draw: ItemTime (client 0x47bb30) reads the item's impactValues 0x579b2657 -> chargeDuration (ns), bow and staff: max(weapon, ammo) x RangedCombat_Arrow_/Spell_ChargeDurationMod; the state machine latches it at the next state change (the next draw); client 27234833 item dump: FloatImpactConfig on 293 items, all simple, 0 to 4 s; rows 0x8d660f4a Draw Speed (63 bows) and 0x5c76837c Charge Time (104 spells), Duration isSigned false"
+    },
+    "chargeTime": {
+      "paths": [
+        "impactValues"
+      ],
+      "conv": "impactConfig",
+      "config": "0x579b2657",
+      "read": "now",
+      "backend": "live",
+      "clientNeeds": true,
+      "row": "0x5c76837c",
+      "format": "Duration",
+      "signed": false,
+      "sameAs": "drawTime",
+      "evidence": "out/attr-research/ranged.md 4 and magic-melee.md 3.3: speed/BowParams (client 0x47cab0, server 0x212ae0) builds ranged_weapon::WeaponParameters at each draw: ItemTime (client 0x47bb30) reads the item's impactValues 0x579b2657 -> chargeDuration (ns), bow and staff: max(weapon, ammo) x RangedCombat_Arrow_/Spell_ChargeDurationMod; the state machine latches it at the next state change (the next draw); client 27234833 item dump: FloatImpactConfig on 293 items, all simple, 0 to 4 s; rows 0x8d660f4a Draw Speed (63 bows) and 0x5c76837c Charge Time (104 spells), Duration isSigned false"
+    },
+    "fireTime": {
+      "paths": [
+        "impactValues"
+      ],
+      "conv": "impactConfig",
+      "config": "0x41a7d373",
+      "read": "now",
+      "backend": "live",
+      "clientNeeds": true,
+      "evidence": "out/attr-research/ranged.md 4 and magic-melee.md 3.3: ItemTime (client 0x47bb30, server 0x211b60) reads 0x41a7d373 -> fireDuration at each draw or cast (max(weapon, ammo) x the fire duration modifier; wands without it); client 27234833 item dump: FloatImpactConfig on 266 items, all simple, 0 to 1.9 s, no row of its own (grenades' Throw Interval row 0x4fa6cce5 shows another config)"
+    },
+    "parryPower": {
+      "paths": [
+        "impactValues"
+      ],
+      "conv": "impactConfig",
+      "config": "0x735fbce8",
+      "read": "now",
+      "backend": "live",
+      "clientNeeds": true,
+      "row": "0xcb17623b",
+      "format": "Normal",
+      "signed": false,
+      "evidence": "out/attr-research/magic-melee.md 4.4 and catalog.md 5.2: Base_Impact_Equipment's program 4b3320a6 binds 0x735fbce8 to ParryProficiency_Base (applyAttributeValue as the equipment impact starts: the next time the item is taken into the hand); client 0x2cce10 reads ParryProficiency at a parry; client 27234833 item dump: FloatImpactConfig on 254 items, all simple, 0.12 to 1.2, row 0xcb17623b Normal (isSigned false on 240, true on 14)"
+    },
+    "attackSpeedShown": {
+      "paths": [
+        "uiValues"
+      ],
+      "conv": "tooltipRow",
+      "read": "now",
+      "backend": "live",
+      "clientNeeds": true,
+      "row": "0xce1adcb5",
+      "format": "Duration",
+      "signed": false,
+      "evidence": "out/attr-research/magic-melee.md 4.1 and ranged.md 11: the Attack Speed row 0xce1adcb5 shows display config 0x63d242a0, which no code reads (no immediate in either exe) and which carries Arrow Speed, Multishot and Radius rows on other items; the tooltip reads ItemInfo.uiValues as written; client 27234833 item dump: 405 rows, Duration (ms) isSigned false (two-handed 774 from 0.775, the game truncating)"
+    },
+    "attackSpeed": {
+      "conv": "actionSpeed",
+      "read": "now",
+      "backend": "live",
+      "clientNeeds": false,
+      "evidence": "Kiln's value, no game member: kiln.combat's action speed classifier (speed/SeqClock, speed/GraphEval, speed/BowTiming; docs/re/action-speed.md) multiplies each classified action by kind x weapon class x item, the item from the action's used item (ActionSequence +0x38); the items registry's factor reaches it through kiln.internal.actionspeed v1 (set_registry_item_rate, actionspeed_internal.h) after each flush; joined clients take the effective rates through kiln.combat.speed's relay"
+    },
+    "arrowSpeed": {
+      "paths": [
+        "equipment.placedEntityLocalSpawnVelocity.z"
+      ],
+      "conv": "float",
+      "read": "now",
+      "backend": "live",
+      "clientNeeds": true,
+      "row": "0x036b8596",
+      "format": "Percentage",
+      "signed": true,
+      "rowBase": 75,
+      "sameAs": "launch.speed",
+      "evidence": "out/attr-research/ranged.md 5: a bow's equipment.placedEntityLocalSpawnVelocity.z (75, 80, 90, 100 m/s) is the arrow's speed (arrows hold 0, so the bow's counts), read at every spawn (items.launch.speed's evidence); the Arrow Speed row 0x036b8596 shows display config 0x63d242a0 (Uint32, Percentage) = round((z / 75 - 1) x 100) on all 63 bows (7, 20, 33), read by no code; client 27234833 item dump: 62 rows Percentage isSigned true"
+    },
     "gem.damage": {
       "paths": [
         "impactValues"
@@ -485,7 +600,10 @@
       "read": "now",
       "backend": "live",
       "clientNeeds": true,
-      "evidence": "docs/re/items.md section 23 and docs/re/abilities.md section 1: a food or potion use applies its buff (the use sequence's ApplyBuffEvent with the used item), and impact_initialize (server 0x197250) copies the BuffType's configs and then the used item's (0x191c10), which override an id they share, into the buff's impact instance as it starts: read at each use; gear: equipment_impacts (0x147330) spawns the worn item's own impact and copies the item's configs into it as it starts (an equip); 0x9d74c0c0 (Health_Max_Adder) on 176 items (food, rings, armour), the attribute amount the buff or the gear's program adds; Kiln.Blocks' EquipBonus writes the same config"
+      "row": "0xf38b388c",
+      "format": "Normal",
+      "signed": true,
+      "evidence": "docs/re/items.md section 23 and docs/re/abilities.md section 1: a food or potion use applies its buff (the use sequence's ApplyBuffEvent with the used item), and impact_initialize (server 0x197250) copies the BuffType's configs and then the used item's (0x191c10), which override an id they share, into the buff's impact instance as it starts: read at each use; gear: equipment_impacts (0x147330) spawns the worn item's own impact and copies the item's configs into it as it starts (an equip); 0x9d74c0c0 (Health_Max_Adder) on 176 items (food, rings, armour), the attribute amount the buff or the gear's program adds; Kiln.Blocks' EquipBonus writes the same config attr-gear R1: an item without the config gets one built from kiln.gamedata's exemplar for the id (gd_item_config_add), in its configs list as the registry's own layer of the list header, with its tooltip row in uiValues (row, format, signed from the game's gear rows: client 27234833 item dump)."
     },
     "bonus.stamina": {
       "paths": [
@@ -496,7 +614,10 @@
       "read": "now",
       "backend": "live",
       "clientNeeds": true,
-      "evidence": "docs/re/items.md section 23 and docs/re/abilities.md section 1: a food or potion use applies its buff (the use sequence's ApplyBuffEvent with the used item), and impact_initialize (server 0x197250) copies the BuffType's configs and then the used item's (0x191c10), which override an id they share, into the buff's impact instance as it starts: read at each use; gear: equipment_impacts (0x147330) spawns the worn item's own impact and copies the item's configs into it as it starts (an equip); 0x6fcbc14e (Stamina_Max_Adder) on 154 items (food, rings, armour), the attribute amount the buff or the gear's program adds; Kiln.Blocks' EquipBonus writes the same config"
+      "row": "0x61cea4c1",
+      "format": "Normal",
+      "signed": true,
+      "evidence": "docs/re/items.md section 23 and docs/re/abilities.md section 1: a food or potion use applies its buff (the use sequence's ApplyBuffEvent with the used item), and impact_initialize (server 0x197250) copies the BuffType's configs and then the used item's (0x191c10), which override an id they share, into the buff's impact instance as it starts: read at each use; gear: equipment_impacts (0x147330) spawns the worn item's own impact and copies the item's configs into it as it starts (an equip); 0x6fcbc14e (Stamina_Max_Adder) on 154 items (food, rings, armour), the attribute amount the buff or the gear's program adds; Kiln.Blocks' EquipBonus writes the same config attr-gear R1: an item without the config gets one built from kiln.gamedata's exemplar for the id (gd_item_config_add), in its configs list as the registry's own layer of the list header, with its tooltip row in uiValues (row, format, signed from the game's gear rows: client 27234833 item dump)."
     },
     "bonus.mana": {
       "paths": [
@@ -507,7 +628,10 @@
       "read": "now",
       "backend": "live",
       "clientNeeds": true,
-      "evidence": "docs/re/items.md section 23 and docs/re/abilities.md section 1: a food or potion use applies its buff (the use sequence's ApplyBuffEvent with the used item), and impact_initialize (server 0x197250) copies the BuffType's configs and then the used item's (0x191c10), which override an id they share, into the buff's impact instance as it starts: read at each use; gear: equipment_impacts (0x147330) spawns the worn item's own impact and copies the item's configs into it as it starts (an equip); 0xcdfaf8a5 (Mana_Max_Adder) on 107 items (food, rings, armour), the attribute amount the buff or the gear's program adds; Kiln.Blocks' EquipBonus writes the same config"
+      "row": "0xda23cb46",
+      "format": "Normal",
+      "signed": true,
+      "evidence": "docs/re/items.md section 23 and docs/re/abilities.md section 1: a food or potion use applies its buff (the use sequence's ApplyBuffEvent with the used item), and impact_initialize (server 0x197250) copies the BuffType's configs and then the used item's (0x191c10), which override an id they share, into the buff's impact instance as it starts: read at each use; gear: equipment_impacts (0x147330) spawns the worn item's own impact and copies the item's configs into it as it starts (an equip); 0xcdfaf8a5 (Mana_Max_Adder) on 107 items (food, rings, armour), the attribute amount the buff or the gear's program adds; Kiln.Blocks' EquipBonus writes the same config attr-gear R1: an item without the config gets one built from kiln.gamedata's exemplar for the id (gd_item_config_add), in its configs list as the registry's own layer of the list header, with its tooltip row in uiValues (row, format, signed from the game's gear rows: client 27234833 item dump)."
     },
     "bonus.healthRegen": {
       "paths": [
@@ -518,7 +642,10 @@
       "read": "now",
       "backend": "live",
       "clientNeeds": true,
-      "evidence": "docs/re/items.md section 23 and docs/re/abilities.md section 1: a food or potion use applies its buff (the use sequence's ApplyBuffEvent with the used item), and impact_initialize (server 0x197250) copies the BuffType's configs and then the used item's (0x191c10), which override an id they share, into the buff's impact instance as it starts: read at each use; gear: equipment_impacts (0x147330) spawns the worn item's own impact and copies the item's configs into it as it starts (an equip); 0xc24ecbbb (Health_Recharge) on 102 items (food, rings, armour), the attribute amount the buff or the gear's program adds; Kiln.Blocks' EquipBonus writes the same config"
+      "row": "0xbb67c94d",
+      "format": "Normal",
+      "signed": true,
+      "evidence": "docs/re/items.md section 23 and docs/re/abilities.md section 1: a food or potion use applies its buff (the use sequence's ApplyBuffEvent with the used item), and impact_initialize (server 0x197250) copies the BuffType's configs and then the used item's (0x191c10), which override an id they share, into the buff's impact instance as it starts: read at each use; gear: equipment_impacts (0x147330) spawns the worn item's own impact and copies the item's configs into it as it starts (an equip); 0xc24ecbbb (Health_Recharge) on 102 items (food, rings, armour), the attribute amount the buff or the gear's program adds; Kiln.Blocks' EquipBonus writes the same config attr-gear R1: an item without the config gets one built from kiln.gamedata's exemplar for the id (gd_item_config_add), in its configs list as the registry's own layer of the list header, with its tooltip row in uiValues (row, format, signed from the game's gear rows: client 27234833 item dump)."
     },
     "bonus.staminaRegen": {
       "paths": [
@@ -529,7 +656,10 @@
       "read": "now",
       "backend": "live",
       "clientNeeds": true,
-      "evidence": "docs/re/items.md section 23 and docs/re/abilities.md section 1: a food or potion use applies its buff (the use sequence's ApplyBuffEvent with the used item), and impact_initialize (server 0x197250) copies the BuffType's configs and then the used item's (0x191c10), which override an id they share, into the buff's impact instance as it starts: read at each use; gear: equipment_impacts (0x147330) spawns the worn item's own impact and copies the item's configs into it as it starts (an equip); 0xa22ca171 (Stamina_Recharge) on 141 items (food, rings, armour), the attribute amount the buff or the gear's program adds; Kiln.Blocks' EquipBonus writes the same config"
+      "row": "0x63049452",
+      "format": "Normal",
+      "signed": true,
+      "evidence": "docs/re/items.md section 23 and docs/re/abilities.md section 1: a food or potion use applies its buff (the use sequence's ApplyBuffEvent with the used item), and impact_initialize (server 0x197250) copies the BuffType's configs and then the used item's (0x191c10), which override an id they share, into the buff's impact instance as it starts: read at each use; gear: equipment_impacts (0x147330) spawns the worn item's own impact and copies the item's configs into it as it starts (an equip); 0xa22ca171 (Stamina_Recharge) on 141 items (food, rings, armour), the attribute amount the buff or the gear's program adds; Kiln.Blocks' EquipBonus writes the same config attr-gear R1: an item without the config gets one built from kiln.gamedata's exemplar for the id (gd_item_config_add), in its configs list as the registry's own layer of the list header, with its tooltip row in uiValues (row, format, signed from the game's gear rows: client 27234833 item dump)."
     },
     "bonus.manaRegen": {
       "paths": [
@@ -540,7 +670,10 @@
       "read": "now",
       "backend": "live",
       "clientNeeds": true,
-      "evidence": "docs/re/items.md section 23 and docs/re/abilities.md section 1: a food or potion use applies its buff (the use sequence's ApplyBuffEvent with the used item), and impact_initialize (server 0x197250) copies the BuffType's configs and then the used item's (0x191c10), which override an id they share, into the buff's impact instance as it starts: read at each use; gear: equipment_impacts (0x147330) spawns the worn item's own impact and copies the item's configs into it as it starts (an equip); 0x4e133b42 (Mana_Recharge) on 174 items (food, rings, armour), the attribute amount the buff or the gear's program adds; Kiln.Blocks' EquipBonus writes the same config"
+      "row": "0x6835c34a",
+      "format": "Normal",
+      "signed": true,
+      "evidence": "docs/re/items.md section 23 and docs/re/abilities.md section 1: a food or potion use applies its buff (the use sequence's ApplyBuffEvent with the used item), and impact_initialize (server 0x197250) copies the BuffType's configs and then the used item's (0x191c10), which override an id they share, into the buff's impact instance as it starts: read at each use; gear: equipment_impacts (0x147330) spawns the worn item's own impact and copies the item's configs into it as it starts (an equip); 0x4e133b42 (Mana_Recharge) on 174 items (food, rings, armour), the attribute amount the buff or the gear's program adds; Kiln.Blocks' EquipBonus writes the same config attr-gear R1: an item without the config gets one built from kiln.gamedata's exemplar for the id (gd_item_config_add), in its configs list as the registry's own layer of the list header, with its tooltip row in uiValues (row, format, signed from the game's gear rows: client 27234833 item dump)."
     },
     "bonus.meleeDamage": {
       "paths": [
@@ -551,7 +684,10 @@
       "read": "now",
       "backend": "live",
       "clientNeeds": true,
-      "evidence": "docs/re/items.md section 23 and docs/re/abilities.md section 1: a food or potion use applies its buff (the use sequence's ApplyBuffEvent with the used item), and impact_initialize (server 0x197250) copies the BuffType's configs and then the used item's (0x191c10), which override an id they share, into the buff's impact instance as it starts: read at each use; gear: equipment_impacts (0x147330) spawns the worn item's own impact and copies the item's configs into it as it starts (an equip); 0x0f614860 (MeleeDamageMultiplier) on 29 items (food, rings, armour), the attribute amount the buff or the gear's program adds; Kiln.Blocks' EquipBonus writes the same config"
+      "row": "0xf4f5c558",
+      "format": "Percentage",
+      "signed": true,
+      "evidence": "docs/re/items.md section 23 and docs/re/abilities.md section 1: a food or potion use applies its buff (the use sequence's ApplyBuffEvent with the used item), and impact_initialize (server 0x197250) copies the BuffType's configs and then the used item's (0x191c10), which override an id they share, into the buff's impact instance as it starts: read at each use; gear: equipment_impacts (0x147330) spawns the worn item's own impact and copies the item's configs into it as it starts (an equip); 0x0f614860 (MeleeDamageMultiplier) on 29 items (food, rings, armour), the attribute amount the buff or the gear's program adds; Kiln.Blocks' EquipBonus writes the same config attr-gear R1: an item without the config gets one built from kiln.gamedata's exemplar for the id (gd_item_config_add), in its configs list as the registry's own layer of the list header, with its tooltip row in uiValues (row, format, signed from the game's gear rows: client 27234833 item dump)."
     },
     "bonus.rangedDamage": {
       "paths": [
@@ -562,7 +698,10 @@
       "read": "now",
       "backend": "live",
       "clientNeeds": true,
-      "evidence": "docs/re/items.md section 23 and docs/re/abilities.md section 1: a food or potion use applies its buff (the use sequence's ApplyBuffEvent with the used item), and impact_initialize (server 0x197250) copies the BuffType's configs and then the used item's (0x191c10), which override an id they share, into the buff's impact instance as it starts: read at each use; gear: equipment_impacts (0x147330) spawns the worn item's own impact and copies the item's configs into it as it starts (an equip); 0xc0d6755c (RangedDamageMultiplier) on 34 items (food, rings, armour), the attribute amount the buff or the gear's program adds; Kiln.Blocks' EquipBonus writes the same config"
+      "row": "0xbfdc0793",
+      "format": "Percentage",
+      "signed": true,
+      "evidence": "docs/re/items.md section 23 and docs/re/abilities.md section 1: a food or potion use applies its buff (the use sequence's ApplyBuffEvent with the used item), and impact_initialize (server 0x197250) copies the BuffType's configs and then the used item's (0x191c10), which override an id they share, into the buff's impact instance as it starts: read at each use; gear: equipment_impacts (0x147330) spawns the worn item's own impact and copies the item's configs into it as it starts (an equip); 0xc0d6755c (RangedDamageMultiplier) on 34 items (food, rings, armour), the attribute amount the buff or the gear's program adds; Kiln.Blocks' EquipBonus writes the same config attr-gear R1: an item without the config gets one built from kiln.gamedata's exemplar for the id (gd_item_config_add), in its configs list as the registry's own layer of the list header, with its tooltip row in uiValues (row, format, signed from the game's gear rows: client 27234833 item dump)."
     },
     "bonus.magicDamage": {
       "paths": [
@@ -573,7 +712,10 @@
       "read": "now",
       "backend": "live",
       "clientNeeds": true,
-      "evidence": "docs/re/items.md section 23 and docs/re/abilities.md section 1: a food or potion use applies its buff (the use sequence's ApplyBuffEvent with the used item), and impact_initialize (server 0x197250) copies the BuffType's configs and then the used item's (0x191c10), which override an id they share, into the buff's impact instance as it starts: read at each use; gear: equipment_impacts (0x147330) spawns the worn item's own impact and copies the item's configs into it as it starts (an equip); 0x4bf0438d (MagicDamageMultiplier) on 19 items (food, rings, armour), the attribute amount the buff or the gear's program adds; Kiln.Blocks' EquipBonus writes the same config"
+      "row": "0x81ec5961",
+      "format": "Percentage",
+      "signed": true,
+      "evidence": "docs/re/items.md section 23 and docs/re/abilities.md section 1: a food or potion use applies its buff (the use sequence's ApplyBuffEvent with the used item), and impact_initialize (server 0x197250) copies the BuffType's configs and then the used item's (0x191c10), which override an id they share, into the buff's impact instance as it starts: read at each use; gear: equipment_impacts (0x147330) spawns the worn item's own impact and copies the item's configs into it as it starts (an equip); 0x4bf0438d (MagicDamageMultiplier) on 19 items (food, rings, armour), the attribute amount the buff or the gear's program adds; Kiln.Blocks' EquipBonus writes the same config attr-gear R1: an item without the config gets one built from kiln.gamedata's exemplar for the id (gd_item_config_add), in its configs list as the registry's own layer of the list header, with its tooltip row in uiValues (row, format, signed from the game's gear rows: client 27234833 item dump)."
     },
     "restore.health": {
       "paths": [

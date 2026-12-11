@@ -9,6 +9,14 @@ namespace Kiln;
 /// effects went through (the main damage, the first radius and the first status's seconds are the tooltip's numbers).</summary>
 internal sealed record DeliveryLowered(Guid PlacedEntity, float Speed, EffectEmitter Emitter, string HandItem);
 
+/// <summary>What every hit of a delivery deals beyond its numbers: a share of them (a wand's multishot splits its damage between its projectiles), and
+/// the used item's overcharge, a random 0..overcharge more per hit as the game's wand projectiles roll it (config 0xbc34a504).</summary>
+internal readonly record struct HitScale(float Share, bool Overcharge)
+{
+    public static readonly HitScale None = new(1f, false);
+    public bool Any => Share != 1f || Overcharge;
+}
+
 internal static partial class Compiler
 {
     /// <param name="ctx">The block being compiled.</param>
@@ -21,8 +29,11 @@ internal static partial class Compiler
     /// <param name="onCastPath">Where <paramref name="onCast"/> is in the block, for errors.</param>
     /// <param name="primary">Its first damage is what the item's power stands for: bound to the Damage config a real cast overwrites with the used
     /// item's power. An item has one power, so only one attack of it can be bound; with false, the delivery deals exactly the numbers written.</param>
-    internal static DeliveryLowered LowerDelivery(BlockContext ctx, Lowered low, string key, string name, IDeliveryBlock d, string path, IReadOnlyList<EffectRef>? onCast = null, string onCastPath = "onCast", bool primary = true)
+    /// <param name="hits">What every hit of it deals beyond its numbers (a wand attack's multishot share and overcharge). Null: its numbers.</param>
+    internal static DeliveryLowered LowerDelivery(BlockContext ctx, Lowered low, string key, string name, IDeliveryBlock d, string path, IReadOnlyList<EffectRef>? onCast = null, string onCastPath = "onCast", bool primary = true,
+        HitScale? hits = null)
     {
+        using var scale = EffectEmitter.Hits(hits ?? HitScale.None);
         if (d is PlacedDelivery placed) return LowerPlaced(ctx, low, key, name, placed, path, onCast, onCastPath, primary);
         if (d is not ProjectileBlock p) throw new BlockError(ctx.Block, path, $"{d.GetType().Name} is not a delivery Kiln can compile yet");
         if (p.Speed <= 0) throw new BlockError(ctx.Block, $"{path}.speed", $"{p.Speed} must be more than 0");

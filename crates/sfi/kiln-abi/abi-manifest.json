@@ -535,6 +535,14 @@
           },
           "size": 8
         },
+        "KilnActionItemRate": {
+          "align": 4,
+          "fields": {
+            "item": 0,
+            "rate": 4
+          },
+          "size": 8
+        },
         "KilnActionRate": {
           "align": 4,
           "fields": {
@@ -549,14 +557,16 @@
             "combo_speed": 64,
             "header": 0,
             "item_kinds": 24,
+            "registry_item_rates": 80,
             "set_class_rates": 40,
             "set_item_kinds": 32,
+            "set_item_rates": 72,
             "set_rates": 8,
             "set_weapon_classes": 56,
             "status": 16,
             "weapon_classes": 48
           },
-          "size": 72
+          "size": 88
         },
         "KilnActionSpeedStatus": {
           "align": 8,
@@ -590,7 +600,7 @@
           "size": 44
         }
       },
-      "sha256": "48ee652ded5d2f0b0a048eb458c5b79d6a1312fe57f500bbb02d07fc3b5da3fa"
+      "sha256": "85897360c1c2f3e3e2dcffc7ed578905bfc2687cac637166cae748095ad08027"
     },
     "native/core/abi/services/kiln_assets.h": {
       "function_macros": [],
@@ -14772,9 +14782,9 @@
   },
   "outputs": {
     "src/bindings.rs": "2e02272c81ca9711cd2b3e90ce3d23c5f88aa8ec30b7c8adb460fc61b44f316f",
-    "src/layout.rs": "225b4546843c430dc9268c7b78c1ed0a9d47c8baaac46a979eee0f917bcba676",
+    "src/layout.rs": "340d98e64d7415cb8861b6f7175a230c9adb70e119a16f1ed47213d3eafec68d",
     "src/services/kiln_abilities.rs": "bc384041eadc6ee6cb3f249602a2f6c5366ee3908095073c50315cb38d6536c8",
-    "src/services/kiln_action_speed.rs": "a06289a6762a788439d26ef4beb86f3918103f0db1492a41f3e1441dfef246b2",
+    "src/services/kiln_action_speed.rs": "00de570d71c3c5cdde1f5ce3ddb5f0b1b2bac0c3d8aaa734f297487d41cf8c4d",
     "src/services/kiln_assets.rs": "4bdaf9fca201118cf90cf8b8c93d0db7f7e46e855bf2ee08829c28057e3ea426",
     "src/services/kiln_assets_vfx.rs": "90ed8ce5ad512bbf4f002db3277bc3b439d648ca437a58d4477eac4ce46c3b81",
     "src/services/kiln_attributes.rs": "a38abfd19f3ac830b3114e5a32b0b3d9c48e67e154895cc1d6ed4499cbf0e3e6",

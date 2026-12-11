@@ -358,6 +358,8 @@ internal sealed class ModBlocks(string id, ulong owner)
         Icons.Clear();
         OwnIcons.Clear();
         ReadyChecks.Clear();
+        RowMerges.Clear();
+        GearRuntime.Forget(this);
         PlayerTriggers.Forget(Id);
         LootRuntime.Forget(Id);
         AffixRuntime.Forget(Id);
@@ -394,4 +396,6 @@ internal sealed class ModBlocks(string id, ulong owner)
     public bool ReadyHooked;
     public readonly List<Action<Action<string>>> ReadyChecks = new();
     public readonly List<(string Section, string Entry, JsonObject Rules)> ReadyRules = new();
+    /// <summary>Weapon blocks' tooltip rows, merged into their items' rows when content is ready (GearRuntime).</summary>
+    public readonly List<(string Item, JsonArray Rows)> RowMerges = new();
 }

@@ -19,6 +19,7 @@
 #include "../speed_core.h"
 #include "../weapon_class.h"
 #include "../combo_core.h"
+#include "../actionspeed_internal.h"  // kiln.internal.actionspeed v1: its layout asserts compile here too
 
 using namespace kc::speed;
 
@@ -939,6 +940,181 @@ static void weapon_classes() {
     }
 }
 
+
+// ---- item factors (since 0.2.0-dev.32.37): a third layer per item, the mods' times the items registry's ----
+static void item_factors() {
+    constexpr uint8_t kOneHandSword = 3, kBowClass = 5;
+    constexpr uint32_t kSword = 0x51, kOther = 0x55, kBowItem = 0x53, kPick = 0x54;
+    // the bounded table: rows sorted, a rate of 1 removes, owners kept, generation moves with each change, full refused
+    {
+        static ItemRates t;  // static: 256 KiB of fixed storage
+        CHECK(t.empty() && t.get(kSword) == 1.0f && t.owner(kSword) == 0 && t.get(0) == 1.0f);
+        const uint32_t g0 = t.generation();
+        CHECK(t.put(kSword, 1.2f, 77) && t.get(kSword) == 1.2f && t.owner(kSword) == 77 && t.generation() != g0);
+        CHECK(t.put(kOther, 2.0f, 78) && t.put(0x10, 3.0f, 79) && t.size() == 3);
+        KilnActionItemRate rows[3];
+        CHECK(t.copy(rows, 3) == 3 && rows[0].item == 0x10 && rows[1].item == kSword && rows[2].item == kOther);
+        CHECK(t.put(kSword, 1.5f, 80) && t.get(kSword) == 1.5f && t.owner(kSword) == 80 && t.size() == 3);  // replaced
+        CHECK(t.put(kSword, 1.0f, 0) && t.get(kSword) == 1.0f && t.size() == 2);                             // removed
+        CHECK(t.put(0x9999, 1.0f, 0) && t.size() == 2);  // removing what is not there: nothing
+        CHECK(t.get(kOther) == 2.0f && t.get(0x10) == 3.0f);
+        std::vector<KilnActionItemRate> full;
+        for (uint32_t i = 1; i <= ItemRates::kMax; ++i) full.push_back({i * 2, 1.25f});
+        t.replace(full.data(), static_cast<uint32_t>(full.size()));
+        CHECK(t.size() == ItemRates::kMax && t.get(2) == 1.25f && t.get(ItemRates::kMax * 2) == 1.25f && t.get(3) == 1.0f);
+        CHECK(!t.put(3, 2.0f, 1) && t.get(3) == 1.0f);       // full: refused, nothing changes
+        CHECK(t.put(4, 2.0f, 1) && t.get(4) == 2.0f);        // an existing row can still change
+        const KilnActionItemRate ones[] = {{5, 1.0f}, {6, 20.0f}, {7, 0.1f}};
+        t.replace(ones, 3);  // clamped; rows at 1 dropped
+        CHECK(t.size() == 2 && t.get(5) == 1.0f && t.get(6) == 10.0f && t.get(7) == 0.5f);
+    }
+    // the rate table: kind x class x item, clamped; the mods' factors times the registry's
+    {
+        static RateTable t;
+        bool any = true;
+        CHECK(t.set_items(nullptr, 0, &any) && !any && !t.scaling() && t.item_rate(kSword) == 1.0f);
+        const KilnActionItemRate sword[] = {{kSword, 1.2f}};
+        CHECK(t.set_items(sword, 1, &any) && any && t.scaling());  // an item factor alone scales (installs the links)
+        CHECK(t.item_rate(kSword) == 1.2f && t.item_rate(kOther) == 1.0f && t.item_rate(0) == 1.0f);
+        CHECK(t.rate(4, KILN_ACTION_MELEE, kOneHandSword, kSword) == 1.2f);
+        CHECK(t.rate(4, KILN_ACTION_MELEE, kOneHandSword, kOther) == 1.0f);
+        const float d[3] = {2.0f, 1.0f, 1.0f};
+        const KilnActionClassRate one[] = {{0, kOneHandSword, {}, 1.5f}};
+        CHECK(t.set(d, nullptr, 0, &any) && t.set_classes(one, 1, &any));
+        CHECK(t.rate(4, KILN_ACTION_MELEE, kOneHandSword, kSword) == clamp_rate(2.0f * 1.5f * 1.2f));
+        CHECK(t.rate(4, KILN_ACTION_MELEE, kOneHandSword, kOther) == 2.0f * 1.5f);
+        CHECK(t.rate(4, KILN_ACTION_MELEE, kOneHandSword) == 2.0f * 1.5f);  // the class-only read keeps its meaning
+        const KilnActionItemRate huge[] = {{kSword, 9.0f}};
+        CHECK(t.set_items(huge, 1, &any) && t.rate(4, KILN_ACTION_MELEE, kOneHandSword, kSword) == 10.0f);  // clamped
+        // the registry's factor multiplies the mods'
+        CHECK(set_registry_rate(t, kSword, 1.5, 42, &any) == KILN_OK && any);
+        CHECK(t.set_items(sword, 1, &any));
+        CHECK(t.item_rate(kSword) == 1.2f * 1.5f);
+        KilnOwner who = 0;
+        CHECK(t.registry_item(kSword, &who) == 1.5f && who == 42);
+        CHECK(set_registry_rate(t, kOther, 0.8, 43, &any) == KILN_OK && t.item_rate(kOther) == 0.8f);  // registry alone
+        uint32_t gen = 0;
+        KilnActionItemRate back[4];
+        CHECK(t.registry_items(back, 4, &gen) == 2 && back[0].item == kSword && back[1].item == kOther && back[1].rate == 0.8f);
+        const uint32_t gen_before = gen;
+        // a guest: its own registry's factors are not applied (the server's effective ones arrive as the mods' layer)
+        CHECK(t.set_remote(true) && !t.set_remote(true));
+        CHECK(t.item_rate(kSword) == 1.2f && t.item_rate(kOther) == 1.0f);
+        CHECK(t.set_remote(false) && t.item_rate(kOther) == 0.8f);
+        // the internal setter's refusals change nothing; 1 or <= 0 removes
+        CHECK(set_registry_rate(t, 0, 1.5, 1, &any) == KILN_ERR_INVALID_ARGUMENT);
+        CHECK(set_registry_rate(t, kSword, std::numeric_limits<double>::quiet_NaN(), 1, &any) == KILN_ERR_INVALID_ARGUMENT);
+        CHECK(set_registry_rate(t, kSword, std::numeric_limits<double>::infinity(), 1, &any) == KILN_ERR_INVALID_ARGUMENT);
+        CHECK(set_registry_rate(t, kSword, 0.4, 1, &any) == KILN_ERR_INVALID_ARGUMENT);
+        CHECK(set_registry_rate(t, kSword, 10.5, 1, &any) == KILN_ERR_INVALID_ARGUMENT);
+        CHECK(t.registry_item(kSword, &who) == 1.5f && who == 42);
+        CHECK(t.registry_items(nullptr, 0, &gen) == 2 && gen == gen_before);
+        CHECK(set_registry_rate(t, kOther, 1.0, 43, &any) == KILN_OK && t.item_rate(kOther) == 1.0f);
+        CHECK(set_registry_rate(t, kSword, 0.0, 42, &any) == KILN_OK && t.registry_item(kSword, &who) == 1.0f && who == 0);
+        CHECK(set_registry_rate(t, kSword, -1.0, 42, &any) == KILN_OK);
+        CHECK(t.registry_items(nullptr, 0, &gen) == 0 && gen != gen_before);
+        // the mods' layer: refusals (item 0, NaN, an item twice, over the limit) change nothing
+        const KilnActionItemRate zero[] = {{0, 2.0f}}, nan[] = {{kSword, std::numeric_limits<float>::quiet_NaN()}},
+                                 twice[] = {{kSword, 2.0f}, {kSword, 3.0f}};
+        CHECK(!t.set_items(zero, 1, &any) && !t.set_items(nan, 1, &any) && !t.set_items(twice, 2, &any));
+        CHECK(!t.set_items(nullptr, 2, &any) && !t.set_items(sword, ItemRates::kMax + 1, &any));
+        CHECK(t.item_rate(kSword) == 1.2f && t.mod_items() == 1);
+        // the melee sampler's gate follows the highest item factor too
+        const float ones[3] = {1.0f, 1.0f, 1.0f};
+        CHECK(t.set(ones, nullptr, 0, &any) && t.set_classes(nullptr, 0, &any) && !t.melee_fast());
+        const KilnActionItemRate fast[] = {{kSword, 2.5f}};
+        CHECK(t.set_items(fast, 1, &any) && t.melee_fast() && t.melee_max(9) == 2.5f && kc::sampler::sampled(t, 9));
+        CHECK(set_registry_rate(t, kSword, 0.5, 1, &any) == KILN_OK && !t.melee_fast());  // 2.5 x 0.5
+        CHECK(t.set_remote(true) && t.melee_fast());                                       // a guest: 2.5 alone
+        CHECK(t.set_remote(false) && t.set_items(nullptr, 0, &any) && any && t.scaling());  // the registry's 0.5 still scales
+        CHECK(set_registry_rate(t, kSword, 1.0, 1, &any) == KILN_OK && !any && !t.scaling());
+        // a guest with only its registry's factors: nothing scales there
+        CHECK(set_registry_rate(t, kSword, 2.0, 1, &any) == KILN_OK && any && t.set_remote(true) && !t.scaling());
+        CHECK(t.set_remote(false) && t.scaling());
+        CHECK(set_registry_rate(t, kSword, 1.0, 1, &any) == KILN_OK && !t.scaling());
+    }
+    // a worker reads an item's factor while the tick thread replaces the table: always the old or the new value
+    {
+        static RateTable concurrent;
+        bool any = false;
+        std::vector<KilnActionItemRate> a, b;
+        for (uint32_t i = 1; i <= 2000; ++i) a.push_back({i * 3, 1.5f});
+        a.push_back({kSword, 2.0f});
+        for (uint32_t i = 1; i <= 3000; ++i) b.push_back({i * 5 + 1, 0.75f});
+        b.push_back({kSword, 4.0f});
+        std::atomic<bool> stop{false}, wrong{false};
+        std::thread reader([&] {
+            while (!stop.load(std::memory_order_relaxed)) {
+                const float r = concurrent.item_rate(kSword);
+                if (r != 1.0f && r != 2.0f && r != 4.0f) wrong.store(true, std::memory_order_relaxed);
+                if (r == 1.0f && concurrent.mod_items() > 0) {
+                    // a published table always has the sword: 1 only before the first write
+                    const float again = concurrent.item_rate(kSword);
+                    if (again != 2.0f && again != 4.0f) wrong.store(true, std::memory_order_relaxed);
+                }
+            }
+        });
+        for (int i = 0; i < 2000 && !wrong.load(std::memory_order_relaxed); ++i) {
+            concurrent.set_items(a.data(), static_cast<uint32_t>(a.size()), &any);
+            concurrent.set_items(b.data(), static_cast<uint32_t>(b.size()), &any);
+        }
+        stop.store(true, std::memory_order_relaxed);
+        reader.join();
+        CHECK(!wrong.load());
+    }
+    // the clock: the sword's swing at kind x class x item, the other one-handed sword at kind x class; a tool at its own
+    {
+        static World w;
+        bool any = false;
+        const KilnActionItemKind list[] = {{kSword, KILN_ACTION_MELEE, kOneHandSword, {}}, {kOther, KILN_ACTION_MELEE, kOneHandSword, {}},
+                                           {kBowItem, KILN_ACTION_BOW, kBowClass, {}}, {kPick, KILN_ACTION_TOOL, 0, {}}};
+        w.items.set(list, 4);
+        const KilnActionItemRate items[] = {{kSword, 1.2f}, {kPick, 1.5f}, {kBowItem, 2.0f}};
+        CHECK(w.rates.set_items(items, 3, &any) && any);
+        SeqFrame sword(3, kPrimary, kSword), other(3, kPrimary, kOther), pick(3, kToolTrigger, kPick), block(3, 8, kSword);
+        sword.elapsed = other.elapsed = pick.elapsed = block.elapsed = 16'666'667;
+        seq_clock(sword.r, w.L, w.env(kAuthority, kProgSim), w.counters);
+        CHECK(sword.elapsed == scale_elapsed(16'666'667, 1.2f) && w.records.recent(kAuthority, 3, 100) == 1.2f);
+        seq_clock(other.r, w.L, w.env(kAuthority, kProgSim), w.counters);
+        CHECK(other.elapsed == 16'666'667);
+        seq_clock(pick.r, w.L, w.env(kAuthority, kProgSim), w.counters);
+        CHECK(pick.elapsed == scale_elapsed(16'666'667, 1.5f));
+        seq_clock(block.r, w.L, w.env(kAuthority, kProgSim), w.counters);  // a block with the sword: never classified
+        CHECK(block.elapsed == 16'666'667);
+        // a guest's prediction runs the same item factor for its local player
+        SeqFrame predicted(3, kPrimary, kSword);
+        predicted.elapsed = 16'666'667;
+        seq_clock(predicted.r, w.L, w.env(kPrediction, kProgSim, 100, 3), w.counters);
+        CHECK(predicted.elapsed == scale_elapsed(16'666'667, 1.2f));
+        // the bow site takes the item factor of the bow the clock last classified for that player
+        BowClasses bc;
+        w.ranged.put(3, kWeaponBow);
+        SeqFrame draw(3, kPrimary, kBowItem);
+        Env e = w.env(kAuthority, kProgSim);
+        e.bow_classes = &bc;
+        seq_clock(draw.r, w.L, e, w.counters);
+        CHECK(bc.get(3) == kBowClass && bc.item(3) == kBowItem && draw.elapsed == 66'666'666);
+        uint8_t frame[0x400] = {};
+        uint8_t* params = frame + 0x1B0;
+        uint32_t entity = 3;
+        const int64_t C = 1'000'000'000, F = 400'000'000;
+        params[0] = kWeaponBow;
+        std::memcpy(params + 8, &C, 8);
+        std::memcpy(params + 0x10, &F, 8);
+        KilnRegisters r{};
+        r.rbp = reinterpret_cast<uintptr_t>(frame);
+        r.rax = r.rbp + 0x1B0;
+        r.r12 = reinterpret_cast<uintptr_t>(&entity);
+        Env be = w.env(kAuthority, kProgRanged);
+        be.bow_classes = &bc;
+        bow_timing(r, w.L, be, w.counters);
+        int64_t c = 0, f = 0;
+        std::memcpy(&c, params + 8, 8);
+        std::memcpy(&f, params + 0x10, 8);
+        CHECK(c == C / 2 && f == F / 2);
+    }
+}
+
 // ---- the game's weapon categories from the item registry resource (weapon_class.h) ----
 static void put_guid(uint8_t* at, uint32_t seed) {
     for (int i = 0; i < 16; ++i) at[i] = static_cast<uint8_t>(seed * 31 + i * 7 + 1);
@@ -1131,6 +1307,7 @@ int main() {
     cost();
     combo_timing();
     weapon_classes();
+    item_factors();
     class_parser();
     combo_read();
     if (g_fail) {

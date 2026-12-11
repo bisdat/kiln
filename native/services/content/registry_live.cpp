@@ -27,6 +27,7 @@
 #include "../../core/src/gate_internal.h"
 #include "../items/toolwear_internal.h"  // G11b: items.toolWear's back-end (kiln.internal.toolwear, lane G10)
 #include "../items/basestock_logic.h"   // cstock-live step 2: storage.craftingStock after the start (kiln.internal.basestock)
+#include "../combat/actionspeed_internal.h"  // attr-gear: items.attackSpeed's back-end (kiln.internal.actionspeed)
 #include "registry/drift.h"
 #include "registry/live_conv.h"
 #include "registry/live_table.h"
@@ -36,6 +37,7 @@
 #include "services/kiln_gamedata.h"
 #include "services/kiln_registry_live.h"
 #include "services/kiln_toolwear.h"
+#include "registry/gear_rows.g.h"  // attr-gear R1/R2: the tooltip row of each equipment config (a raw map key's added row)
 
 namespace kc {
 
@@ -79,6 +81,34 @@ struct LiveField {
     std::string waiting, waiting_by, waiting_of;
 };
 
+// attr-gear: an item field's tooltip row (regmap "row", "format", "signed", "rowBase"; a raw map key's from gear_rows.g.h): written
+// where the item has the row, added where it has none (add), else only followed. loca 0: none.
+struct RowSpec {
+    uint32_t loca = 0;
+    uint8_t format = 0;      // the row's number format (an added row's valueFormat)
+    bool is_signed = true;   // an added row's isSigned
+    double scale = 1;        // the row shows the value divided by it (gear_rows.g.h: Movement_Sprint's m/s over a base of 8)
+    double base = 0;         // > 0: the row shows round((v / base - 1) x 100) (arrowSpeed: the share above 75 m/s)
+    uint8_t shown = 0xff;    // how a value becomes the row's number: 0xff by `format`, else by this format (a cell's own number: 0)
+    bool add = true;         // false: the row only follows where the item has it (a field one value with the row's field)
+};
+// The number a row shows for value v (gd_ui_scale: Percentage x100, Duration s -> ms, ...), clamped to the row's 32 bits.
+bool row_number(const RowSpec& r, double v, int32_t* out) {
+    int64_t n = 0;
+    if (!std::isfinite(v)) return false;
+    if (r.base > 0) n = std::llround((v / r.base - 1) * 100);
+    else if (!gd_ui_scale(r.shown == 0xff ? r.format : r.shown, v / (r.scale != 0 ? r.scale : 1), &n)) return false;
+    *out = static_cast<int32_t>(std::clamp<int64_t>(n, INT32_MIN, INT32_MAX));
+    return true;
+}
+// A row's number back as the value it shows (the inverse of row_number by the row's format; a tooltipRow field's read)
+double row_value(const RowSpec& r, int32_t n) {
+    if (r.base > 0) return (n / 100.0 + 1) * r.base;
+    const uint8_t f = r.shown == 0xff ? r.format : r.shown;
+    const double d = f == 1 || f == 4 ? n / 100.0 : f == 2 ? n / 1000.0 : n;
+    return d * (r.scale != 0 ? r.scale : 1);
+}
+
 struct LiveState {
     std::shared_ptr<RegistryLive> in;
     std::map<std::string, uint64_t> hashes;  // rel -> section hash, last application
@@ -112,6 +142,37 @@ struct LiveState {
         std::vector<uint32_t> kept;
     };
     std::map<uintptr_t, LinkCopy> link_copies;
+    // attr-gear R1: what this pass adds to items that lack a config or a tooltip row, per list header and band (put_all starts them
+    // over). Each such header has one layer per band (put by its first binding of the pass) that puts them after the list below, in
+    // a stable order (named fields by name, then raw map keys by id). A list with adds is a copy in near memory, by what it holds
+    // (the same list below and the same adds give the same memory, never freed); a row's number in it follows its value's slot.
+    // An add's value check: the value slot's own evaluation over the value below its band; an element (and its row) whose value
+    // the registry refuses (not_exact, its range, its storage) is not put in the list, so the game never takes it with no value
+    struct ValueCheck {
+        std::shared_ptr<const LayerEval> ev;
+        uintptr_t addr = 0;
+        uint8_t n = 0, band = 0;
+        bool ok() const;
+    };
+    struct CfgAdd {
+        std::string order;
+        uintptr_t element = 0;
+        uint32_t hash = 0, size = 0;
+        ValueCheck check;
+    };
+    struct RowAdd {
+        std::string order;
+        RowSpec spec;
+        uintptr_t value = 0;  // the slot of the value the row shows (the config's, or a tooltipRow field's own cell)
+        Field vf;
+        ValueCheck check;
+    };
+    std::map<std::pair<uintptr_t, uint8_t>, std::vector<CfgAdd>> cfg_adds;
+    std::map<std::pair<uintptr_t, uint8_t>, std::vector<RowAdd>> row_adds;
+    std::set<std::pair<uintptr_t, uint8_t>> add_layered;  // headers with this pass's layer
+    std::map<uintptr_t, GdItemRows> row_lists;            // a list of rows' layout, by its header
+    std::map<std::pair<uintptr_t, uint8_t>, std::map<std::vector<uint8_t>, std::array<uint8_t, 8>>> list_copies;
+    std::map<std::pair<uintptr_t, uint32_t>, uintptr_t> row_cells;  // (rows header, loca id) -> a tooltipRow's own cell (int32)
     std::map<registry::FieldRef, LiveField> fields;  // bound world fields and their report readers
     bool tables_changed = false;
     registry::Result pending;  // the last application's report, waiting for registry_live_publish
@@ -177,6 +238,7 @@ struct LiveState {
     std::string read_reason;
     bool read_absent = false;  // the read's entry has none of the field (a creature without the component, a perk without a value)
     std::map<registry::FieldRef, LiveField> read_fields;
+    std::string read_exclude;                    // a pass read: the reading mod, whose rows it leaves out (attr-gear R1: an added config)
     bool read_capture = false;                   // a pass read: put() keeps each slot's evaluation (review4 NS5)
     std::map<uintptr_t, LayerEval> read_evals;
     std::map<uintptr_t, LayerEval> read_stack_evals;  // the same for the stack band (generation-1 rows, the Gate)
@@ -535,6 +597,12 @@ bool below_band(uint8_t band, uintptr_t addr, uint8_t n, uint8_t* out) {
     return band ? store_below_stack(addr, n, out) : store_below_registry(addr, n, out);
 }
 uint64_t band_seq(uint8_t band, uint32_t ordinal) { return band ? stack_seq(ordinal) : registry_seq(ordinal); }
+bool LiveState::ValueCheck::ok() const {
+    if (!ev || !*ev || !n || n > kSlotBytes) return true;
+    uint8_t below[kSlotBytes] = {}, out[kSlotBytes] = {};
+    std::string why;
+    return below_band(band, addr, n, below) && (*ev)(below, n, out, &why);
+}
 
 // A prepared turn's put (g.planning): what store_put_eval would refuse (a slot it cannot read, one of another size) is refused
 // the same; the layer is kept for the turn to put when it lands.
@@ -1514,13 +1582,244 @@ std::string config_path(const std::string& config) {  // Kiln's config names as 
     return it == ids.end() ? config : it->second;
 }
 
-void bind_impact(const std::shared_ptr<Binding>& b, const std::string& path) {
+// ---- attr-gear R1: a config and a tooltip row added to an item that lacks them ----
+// The order an add takes among the adds to one list: named fields by name, then raw map keys by id (registry.json and the docs
+// say so: an added row's place in the tooltip, after the item's own rows).
+std::string add_order(const registry::FieldRef& fr) {
+    return (registry::is_map_key(fr.field) ? "1" : "0") + fr.field;
+}
+// The configs list header's layer (one per band and pass): the list below with this pass's added configs after it; a config
+// already in the list below (another band's add) is not added twice. Its failure is its first binding's (`owner`).
+LayerEval cfg_list_eval(uintptr_t h, uint8_t band, std::shared_ptr<Binding> owner) {
+    return [h, band, owner](const uint8_t* below, uint8_t, uint8_t* out, std::string* why) {
+        const auto it = g.cfg_adds.find({h, band});
+        int32_t rel = 0;
+        uint32_t n = 0;
+        std::memcpy(&rel, below, 4), std::memcpy(&n, below + 4, 4);
+        if (!rel) n = 0;
+        if (it == g.cfg_adds.end() || it->second.empty()) return std::memcpy(out, below, 8), true;
+        if (n > 100000) return fail(owner, *why = "the item's configs are not readable");
+        struct El {
+            uint32_t hash;
+            uintptr_t data;
+            uint32_t size;
+        };
+        std::vector<El> els;
+        std::set<uintptr_t> have;
+        const uintptr_t data = n ? h + static_cast<intptr_t>(rel) : 0;
+        for (uint32_t i = 0; i < n; ++i) {
+            uint8_t e[12] = {};
+            if (!rd(data + static_cast<uintptr_t>(i) * 12, e, 12)) return fail(owner, *why = "the item's configs are not readable");
+            El x{};
+            int32_t r = 0;
+            std::memcpy(&x.hash, e, 4), std::memcpy(&r, e + 4, 4), std::memcpy(&x.size, e + 8, 4);
+            x.data = x.hash ? data + static_cast<uintptr_t>(i) * 12 + 4 + static_cast<intptr_t>(r) : 0;
+            els.push_back(x), have.insert(x.data);
+        }
+        std::vector<LiveState::CfgAdd> adds = it->second;
+        std::stable_sort(adds.begin(), adds.end(), [](const auto& a, const auto& b) { return a.order < b.order; });
+        std::vector<uint8_t> key(below, below + 8);
+        for (const auto& a : adds) {
+            if (have.count(a.element) || !a.check.ok()) continue;  // in the list below already; a value the registry refuses
+            have.insert(a.element);
+            els.push_back({a.hash, a.element, a.size});
+            key.insert(key.end(), reinterpret_cast<const uint8_t*>(&a.element), reinterpret_cast<const uint8_t*>(&a.element) + sizeof a.element);
+        }
+        if (els.size() == n) return std::memcpy(out, below, 8), true;
+        auto& copies = g.list_copies[{h, band}];
+        if (const auto c = copies.find(key); c != copies.end()) return std::memcpy(out, c->second.data(), 8), true;
+        auto* arr = static_cast<uint8_t*>(near_alloc(h, els.size() * 12));
+        if (!arr) return fail(owner, *why = "no memory near the item's configs");
+        for (size_t i = 0; i < els.size(); ++i) {
+            const uintptr_t el = reinterpret_cast<uintptr_t>(arr) + i * 12;
+            const int64_t r = els[i].data ? static_cast<int64_t>(els[i].data) - static_cast<int64_t>(el + 4) : 0;
+            if (r < INT32_MIN || r > INT32_MAX) return fail(owner, *why = "the item's configs are out of reach");
+            const int32_t r32 = static_cast<int32_t>(r);
+            std::memcpy(arr + i * 12, &els[i].hash, 4), std::memcpy(arr + i * 12 + 4, &r32, 4), std::memcpy(arr + i * 12 + 8, &els[i].size, 4);
+        }
+        const int64_t hr = static_cast<int64_t>(reinterpret_cast<uintptr_t>(arr)) - static_cast<int64_t>(h);
+        if (hr < INT32_MIN || hr > INT32_MAX) return fail(owner, *why = "the item's configs are out of reach");
+        std::array<uint8_t, 8> hb{};
+        const int32_t h32 = static_cast<int32_t>(hr);
+        const uint32_t count = static_cast<uint32_t>(els.size());
+        std::memcpy(hb.data(), &h32, 4), std::memcpy(hb.data() + 4, &count, 4);
+        copies.emplace(std::move(key), hb);
+        std::memcpy(out, hb.data(), 8);
+        return true;
+    };
+}
+// The tooltip rows header's layer (one per band and pass): the rows below, each with the number its slot's layers give now (a row
+// the registry or a pack follows a config with), then this pass's rows: a row whose loca id the list below has takes the number
+// there, any other goes after the item's own rows. Its failure is its first binding's (`owner`).
+LayerEval row_list_eval(uintptr_t h, uint8_t band, std::shared_ptr<Binding> owner) {
+    return [h, band, owner](const uint8_t* below, uint8_t, uint8_t* out, std::string* why) {
+        const auto it = g.row_adds.find({h, band});
+        const auto lay = g.row_lists.find(h);
+        int32_t rel = 0;
+        uint32_t n = 0;
+        std::memcpy(&rel, below, 4), std::memcpy(&n, below + 4, 4);
+        if (!rel) n = 0;
+        if (it == g.row_adds.end() || it->second.empty() || lay == g.row_lists.end()) return std::memcpy(out, below, 8), true;
+        const GdItemRows& L = lay->second;
+        if (n > 4096 || L.size == 0) return fail(owner, *why = "the item's tooltip rows are not readable");
+        const uintptr_t data = n ? h + static_cast<intptr_t>(rel) : 0;
+        std::vector<uint8_t> rows(static_cast<size_t>(n) * L.size);
+        for (uint32_t i = 0; i < n; ++i) {
+            uint8_t* r = rows.data() + static_cast<size_t>(i) * L.size;
+            if (!rd(data + static_cast<uintptr_t>(i) * L.size, r, L.size)) return fail(owner, *why = "the item's tooltip rows are not readable");
+            int32_t v = 0;
+            if (store_effective(data + static_cast<uintptr_t>(i) * L.size + static_cast<uintptr_t>(L.value), 4, reinterpret_cast<uint8_t*>(&v)))
+                std::memcpy(r + L.value, &v, 4);
+        }
+        std::vector<LiveState::RowAdd> adds = it->second;
+        std::stable_sort(adds.begin(), adds.end(), [](const auto& a, const auto& b) { return a.order < b.order; });
+        bool changed = false;
+        for (const auto& a : adds) {
+            if (!a.check.ok()) continue;  // its value refused: no row for it
+            uint8_t vb[kSlotBytes] = {};
+            int32_t num = 0;
+            if (!store_effective(a.value, a.vf.bytes, vb) || !row_number(a.spec, as_double(decode(a.vf, vb)), &num))
+                return fail(owner, *why = "the tooltip row's number cannot be shown in its format");
+            bool found = false;
+            for (size_t i = 0; i * L.size < rows.size() && !found; ++i) {
+                uint8_t* r = rows.data() + i * L.size;
+                uint32_t id = 0;
+                std::memcpy(&id, r + L.loca, 4);
+                if (id != a.spec.loca) continue;
+                found = true;
+                int32_t was = 0;
+                std::memcpy(&was, r + L.value, 4);
+                if (was != num) std::memcpy(r + L.value, &num, 4), changed = true;
+            }
+            if (found || !a.spec.add) continue;
+            const size_t at = rows.size();
+            rows.resize(at + L.size, 0);
+            uint8_t* r = rows.data() + at;
+            const uint32_t fmt = a.spec.format;
+            std::memcpy(r + L.loca, &a.spec.loca, 4), std::memcpy(r + L.value, &num, 4), std::memcpy(r + L.format, &fmt, L.format_bytes);
+            if (L.is_signed >= 0) r[L.is_signed] = a.spec.is_signed ? 1 : 0;
+            changed = true;
+        }
+        if (!changed) return std::memcpy(out, below, 8), true;
+        std::vector<uint8_t> key(below, below + 8);
+        key.insert(key.end(), rows.begin(), rows.end());
+        auto& copies = g.list_copies[{h, band}];
+        if (const auto c = copies.find(key); c != copies.end()) return std::memcpy(out, c->second.data(), 8), true;
+        auto* mem = static_cast<uint8_t*>(near_alloc(h, rows.size()));
+        if (!mem) return fail(owner, *why = "no memory near the item for its tooltip rows");
+        std::memcpy(mem, rows.data(), rows.size());
+        const int64_t hr = static_cast<int64_t>(reinterpret_cast<uintptr_t>(mem)) - static_cast<int64_t>(h);
+        if (hr < INT32_MIN || hr > INT32_MAX) return fail(owner, *why = "the item's tooltip rows are out of reach");
+        std::array<uint8_t, 8> hb{};
+        const int32_t h32 = static_cast<int32_t>(hr);
+        const uint32_t count = static_cast<uint32_t>(rows.size() / L.size);
+        std::memcpy(hb.data(), &h32, 4), std::memcpy(hb.data() + 4, &count, 4);
+        copies.emplace(std::move(key), hb);
+        std::memcpy(out, hb.data(), 8);
+        return true;
+    };
+}
+// One header's layer for this pass and band, put by its first binding (later bindings of the pass add to its list only). The
+// configs header is a gate (store_set_gate): a flush writes it after the values of its entry, and not over one that did not land,
+// so the game never takes an added config before its value.
+bool put_list_layer(const std::shared_ptr<Binding>& b, uint32_t kind, uint32_t id, int32_t field, int32_t sub, uintptr_t h, bool cfg) {
+    if (!g.add_layered.insert({h, b->band}).second) return true;
+    if (!put_at(b, kind, id, field, sub, h, 8, cfg ? cfg_list_eval(h, b->band, b) : row_list_eval(h, b->band, b))) return false;
+    if (cfg) store_set_gate(h);
+    return true;
+}
+// A tooltip row shown for value slot `value` (the config's), written into the item's rows by the rows header's layer: where the
+// item has a row with the loca id it takes the number there, else (spec.add) it goes after the item's own rows. Not in a read, a
+// replayed package's stand-in (the package's own rows go with it: a limit) or a prepared turn (it lands the classic way).
+bool add_row(const std::shared_ptr<Binding>& b, uintptr_t value, const Field& vf, const RowSpec& spec, std::vector<LiveSlot>* slots,
+             const LiveState::ValueCheck& check = {}) {
+    if (g.reading || g.standin_mode) return true;
+    if (g.planning) return g.planning->dependent = true;
+    GdItemRows L;
+    std::string why;
+    if (!gd_item_rows(b->entry, &L, &why)) {
+        LOGD("registry (live): %s: %s", b->ref.text().c_str(), why.c_str());
+        return true;  // an item build without rows Kiln can write: the value alone, as an item without a row has
+    }
+    g.row_lists[L.header] = L;
+    auto& adds = g.row_adds[{L.header, b->band}];
+    adds.push_back({add_order(b->ref), spec, value, vf, check});
+    if (!put_list_layer(b, L.kind, L.id, L.field, kGdSubUi, L.header, false)) return fail(b, "the item's tooltip rows are not writable");
+    if (slots) slots->push_back({L.header, 8});
+    return true;
+}
+// The rows a read of a field with no place in this world evaluates (an item config the registry adds): every registry row of the
+// field's chain, both bands, without a stand-in's (it lies below) or, for a pass read, the reading mod's own; nothing for a read
+// whose own rows are all there is.
+std::vector<ChainRow> read_rows(const registry::FieldRef& ref) {
+    std::vector<ChainRow> out;
+    const auto it = g.in->result.fields.find(ref);
+    if (it == g.in->result.fields.end()) return out;
+    for (const ChainRow& r : it->second.chain)
+        if ((r.kind == registry::WriterKind::Registry || r.kind == registry::WriterKind::Check) && !r.stand_in && (g.read_exclude.empty() || r.mod != g.read_exclude))
+            out.push_back(r);
+    return out;
+}
+// An item config the item lacks (attr-gear R1): kiln.gamedata builds it from its exemplar (gd_item_config_add), the registry puts it
+// in the item's configs as its own layer of the list header (the list below, then the adds), and its value is an ordinary slot of
+// the element (compare-before-write, rollback, Conflicts) evaluated as an existing config's is; its tooltip row is added beside it.
+// The item's own value is none: a relative edit has no number to change there (composition refuses it, as before a world), so a
+// value is added only by an absolute one. A read with no row of the registry's (or only the reader's own) reads null (P118).
+void bind_impact_add(const std::shared_ptr<Binding>& b, const std::string& path, const std::optional<RowSpec>& row, const std::string& absent) {
+    if (g.reading && !g.initializing_entry) {
+        std::vector<ChainRow> rows = read_rows(b->ref);
+        Value v;
+        std::string w;
+        if (rows.empty() || !registry::evaluate(rows, Value{}, b->spec, &v, &w) || v.kind == Value::None) {  // (a bool or an enum key too)
+            g.read_absent = true;
+            g.read_reason = absent;
+            return;
+        }
+        fields_target().insert_or_assign(b->ref, LiveField{b->spec, {}, [v](const std::vector<SlotBytes>&, std::vector<double>*) { return std::optional<Value>(v); }});
+        return;
+    }
+    if (g.initializing_entry) return (void)fail(b, "a new item's first values do not add a config its like item lacks: edit the item once it is added");
+    if (g.standin_mode) return (void)fail(b, "a replayed package does not add a config to an item that has none");
+    if (g.planning) return (void)(g.planning->dependent = true);  // its layers read the pass's other adds: the turn lands the classic way
+    GdConfigAdd a;
+    std::string why;
+    if (!gd_item_config_add(b->entry, path, row ? row->loca : 0, &a, &why)) {
+        LOGD("registry (live): %s: %s", b->ref.text().c_str(), why.c_str());
+        return (void)fail(b, "Kiln cannot add this config to the item: " + why);
+    }
+    const Field vf = a.value;
+    LayerEval ev = [b, vf](const uint8_t* below, uint8_t, uint8_t* out, std::string* why) {
+        Value v;
+        if (!evaluate_binding(b, to_kiln(vf, nullptr, b->spec, below), &v, why)) return false;
+        if (vf.vt == KILN_CV_INT && v.numeric() && std::isfinite(v.as_double()) && std::trunc(v.as_double()) != v.as_double())
+            return fail(b, *why = std::string(kNotExact) + b->ref.registry + "." + b->ref.field + " of " + b->ref.id +
+                " is a whole number on this build; " + v.text_of() + " was not written");
+        if (!in_range(b->spec, v, why) || !to_game(vf, nullptr, b->spec, v, out, why, kiln_field_name(b->ref))) return fail(b, *why);
+        return true;
+    };
+    const LiveState::ValueCheck check{std::make_shared<const LayerEval>(ev), a.value_addr, static_cast<uint8_t>(vf.bytes), b->band};
+    if (!put_at(b, a.kind, a.id, a.value_field, -1, a.value_addr, vf.bytes, std::move(ev))) return (void)fail(b, "the added config's value is not writable");
+    auto& adds = g.cfg_adds[{a.header, b->band}];
+    if (std::none_of(adds.begin(), adds.end(), [&](const LiveState::CfgAdd& x) { return x.element == a.element; }))
+        adds.push_back({add_order(b->ref), a.element, a.hash, a.size, check});
+    if (!put_list_layer(b, a.kind, a.id, a.header_field, kGdSubAdd, a.header, true)) return (void)fail(b, "the item's configs are not writable");
+    // the field's slots: its value (what reads and the report decode), then the lists it is in, so a failed write or another writer
+    // of either is this field's and its change's (P17, P44)
+    std::vector<LiveSlot> slots = {{a.value_addr, static_cast<uint8_t>(vf.bytes)}, {a.header, 8}};
+    if (row && row->loca && !add_row(b, a.value_addr, vf, *row, &slots, check)) return;
+    fields_target().insert_or_assign(b->ref, LiveField{b->spec, std::move(slots),
+        [b, vf](const std::vector<SlotBytes>& bytes, std::vector<double>*) { return std::optional<Value>(to_kiln(vf, nullptr, b->spec, bytes[0].data())); }});
+}
+
+// `row`: the field's tooltip row (regmap "row"; a raw map key's from gear_rows.g.h): followed by the config's own row where the item
+// pairs one with it (its loca tag), else written where the item has a row with that loca id, else added (row->add)
+void bind_impact(const std::shared_ptr<Binding>& b, const std::string& path, const std::optional<RowSpec>& row = std::nullopt) {
     GdValueSlot s;
     std::string why;
     if (!gd_item_config_slot(b->entry, path, &s, &why)) {
-        // an item without the config (an item that is no gem, no food, no caster) has none of the field: refused for that item
-        // alone, and a read of it in a world is null, as its base reads it before one (P52; review of J1c)
-        if (s.absent && g.reading) g.read_absent = true;
+        // an item without the config (an item that is no gem, no food, no caster) has none of the field: attr-gear R1 adds it for an
+        // absolute value; a read of it in a world is null, as its base reads it before one (P52; review of J1c)
+        if (s.absent) return bind_impact_add(b, path, row, why);
         return (void)fail(b, why);
     }
     const Field vf = s.f;
@@ -1535,7 +1834,17 @@ void bind_impact(const std::shared_ptr<Binding>& b, const std::string& path) {
     };
     if (!put_at(b, s.kind, s.id, s.field, -1, s.addr, vf.bytes, std::move(ev))) return (void)fail(b, "the config value is not readable");
     track_scalar(b, s.addr, vf);
-    if (!s.tip) return;
+    if (!s.tip) {
+        // attr-gear: a config the item has without its row (a staff's 0 s charge time): the field's row is written or added
+        if (row && row->loca) {
+            std::vector<LiveSlot> slots = {{s.addr, static_cast<uint8_t>(vf.bytes)}};
+            if (!add_row(b, s.addr, vf, *row, &slots)) return;
+            if (slots.size() > 1)
+                fields_target().insert_or_assign(b->ref, LiveField{b->spec, std::move(slots),
+                    [b, vf](const std::vector<SlotBytes>& bytes, std::vector<double>*) { return std::optional<Value>(to_kiln(vf, nullptr, b->spec, bytes[0].data())); }});
+        }
+        return;
+    }
     if (g.planning) g.planning->dependent = true;
     const uintptr_t at = s.addr;
     const uint8_t format = s.tip_format;
@@ -1555,6 +1864,63 @@ void bind_impact(const std::shared_ptr<Binding>& b, const std::string& path) {
         return true;
     };
     put_at(b, s.kind, s.id, -1, -1, s.tip, 4, std::move(tip));
+}
+
+// attr-gear: a field of an item's tooltip row alone (conv tooltipRow, items.attackSpeedShown): the row with the field's loca id, its
+// number the field's value as the row's format shows it (Duration: seconds in Kiln, ms in the row), read and written there; an item
+// without the row gets one (spec.add), its number in a Kiln cell (an ordinary slot) the rows header's layer shows. Display only:
+// nothing in the game reads a row.
+void bind_row(const std::shared_ptr<Binding>& b, const RowSpec& spec) {
+    GdValueSlot s;
+    std::string why;
+    auto value_of = [spec](const uint8_t* bytes) {
+        int32_t n = 0;
+        std::memcpy(&n, bytes, 4);
+        return Value::number(row_value(spec, n));
+    };
+    LayerEval ev = [b, spec, value_of](const uint8_t* below, uint8_t, uint8_t* out, std::string* why) {
+        Value v;
+        if (!evaluate_binding(b, value_of(below), &v, why)) return false;
+        int32_t n = 0;
+        if (!v.numeric() || !in_range(b->spec, v, why) || !row_number(spec, v.as_double(), &n))
+            return fail(b, why->empty() ? *why = "the value cannot be shown in the row's format" : *why);
+        std::memcpy(out, &n, 4);
+        return true;
+    };
+    auto decode_row = [value_of](const std::vector<SlotBytes>& bytes, std::vector<double>*) { return std::optional<Value>(value_of(bytes[0].data())); };
+    if (gd_item_row_slot(b->entry, spec.loca, &s, &why)) {
+        if (!put_at(b, s.kind, s.id, s.field, -1, s.addr, 4, std::move(ev))) return (void)fail(b, "the tooltip row is not writable");
+        fields_target().insert_or_assign(b->ref, LiveField{b->spec, {{s.addr, 4}}, decode_row});
+        return;
+    }
+    if (!s.absent) return (void)fail(b, "this game build's items have no tooltip rows Kiln can write");
+    const std::string absent = "the item has no such tooltip row (an absolute value adds one)";
+    if (g.reading && !g.initializing_entry) {
+        std::vector<ChainRow> rows = read_rows(b->ref);
+        Value v;
+        std::string w;
+        if (rows.empty() || !registry::evaluate(rows, Value{}, b->spec, &v, &w) || !v.numeric()) return (void)(g.read_absent = true, g.read_reason = absent);
+        fields_target().insert_or_assign(b->ref, LiveField{b->spec, {}, [v](const std::vector<SlotBytes>&, std::vector<double>*) { return std::optional<Value>(v); }});
+        return;
+    }
+    if (g.initializing_entry) return (void)fail(b, "a new item's first values do not add a tooltip row its like item lacks: edit the item once it is added");
+    if (g.standin_mode) return (void)fail(b, "a replayed package does not add a tooltip row to an item that has none");
+    if (g.planning) return (void)(g.planning->dependent = true);
+    GdItemRows L;
+    if (!gd_item_rows(b->entry, &L, &why)) return (void)fail(b, "this game build's items have no tooltip rows Kiln can write");
+    uintptr_t& cell = g.row_cells[{L.header, spec.loca}];
+    if (!cell) cell = reinterpret_cast<uintptr_t>(near_alloc(L.header, 8));  // its own number, kept for the process (never freed)
+    if (!cell) return (void)fail(b, "Kiln has no memory left for the row");
+    const LiveState::ValueCheck check{std::make_shared<const LayerEval>(ev), cell, 4, b->band};
+    if (!put_at(b, L.kind, L.id, L.field, -1, cell, 4, std::move(ev))) return (void)fail(b, "the tooltip row is not writable");
+    Field cf;
+    cf.bytes = 4, cf.vt = KILN_CV_INT, cf.is_signed = true, cf.writable = true;
+    RowSpec shown = spec;
+    shown.shown = 0;  // the cell holds the row's number itself
+    shown.scale = 1, shown.base = 0;
+    std::vector<LiveSlot> slots = {{cell, 4}};
+    if (!add_row(b, cell, cf, shown, &slots, check)) return;
+    fields_target().insert_or_assign(b->ref, LiveField{b->spec, std::move(slots), decode_row});
 }
 
 // ---- unlock: "always" clears the recipe's knowledge requirement, "game" keeps the game's ----
@@ -1799,15 +2165,91 @@ std::string list_leaves(const registry::FieldRef& ref, const rmap::RegistryMap& 
     const registry::RegistrySpec* rs = g.in->schema->registry(ref.registry);
     for (const auto& [fname, r] : rm.rows)
         if (fname.rfind(prefix, 0) == 0 && !r.paths.empty() && r.backend == rmap::Backend::Live && rs && rs->field(fname)) {
-            if (variants && r.conv != "time" && r.conv != "float" && r.conv != "flags" && r.conv != "impactConfig")
+            // attr-gear R4: int, bool and ref leaves too (abilities' releases[].count.min, .consume, .skill)
+            if (variants && r.conv != "time" && r.conv != "float" && r.conv != "flags" && r.conv != "impactConfig" && r.conv != "int" &&
+                r.conv != "bool" && r.conv != "ref")
                 return "the live back-end does not write " + r.conv + " fields of event lists yet";
             const std::string path = variants && r.conv == "impactConfig" ? r.paths[0] + "." + config_path(r.config) : r.paths[0];
             out->push_back({fname.substr(prefix.size()), path, *rs->field(fname), r});
         }
     return out->empty() ? "no field of its elements is mapped on this game build" : "";
 }
+
+// ---- a reference leaf of an event list (attr-gear R4: abilities' releases[].skill, .forbiddenSkill) ----
+// A skill node has no GUID in the game's tree, only its 32-bit id, and the game takes a reference to one as the FNV-1a of its 16
+// bytes (zero: none; docs/re/abilities.md section 15): any 16 bytes of that hash name the node. Such a reference reads as the
+// node's Kiln id ("#guid:<guid>" when this start knows no node of that id: written back as it is). A write keeps the bytes below
+// when they name the node already; else it takes the node's own GUID where the id table has one (a node a mod adds), else Kiln's
+// 16 bytes for the node (node_ref_bytes); none is the zero GUID; a node this world's tree does not have is refused. A reference
+// of another registry is by its GUID (ref_kiln, ref_guid).
+bool ref_by_hash(const std::string& reg) { return reg == "skills"; }
+Value node_ref_kiln(const std::string& reg, const uint8_t* bytes) {
+    if (zero_bytes(bytes, 16)) return Value{};
+    auto it = g.kiln_of.find(num_key(reg, fnv1a(bytes, 16)));
+    return Value::text(it != g.kiln_of.end() ? it->second : "#guid:" + lower(guid_text(bytes)));
+}
+Value ref_leaf_kiln(const std::string& reg, const uint8_t* bytes) { return ref_by_hash(reg) ? node_ref_kiln(reg, bytes) : ref_kiln(reg, bytes); }
+// Kiln's 16 bytes for a node: a fixed prefix, a counter byte, then four bytes such that the FNV-1a of all sixteen is the node's id.
+// FNV-1a's step (h ^ b) * P is a bijection, so the last two bytes are taken backwards from the id (256 candidates for the state
+// two bytes before the end) and the two before them met forwards (65536 states): one counter value in about 1.6 has a solution.
+// The same node always gets the same bytes. False only for the id 0 (no reference has it: zero is none).
+bool node_ref_bytes(uint32_t node, uint8_t out[16]) {
+    constexpr uint32_t P = 16777619u, Pinv = 0x359c449bu;  // FNV-1a's prime and its inverse modulo 2^32
+    static_assert(P * Pinv == 1u, "the inverse of FNV-1a's prime");
+    static constexpr uint8_t kPrefix[11] = {'k', 'i', 'l', 'n', '.', 's', 'k', 'i', 'l', 'l', '.'};
+    if (!node) return false;
+    const uint32_t a = node * Pinv;  // the state before the last step, xor the last byte
+    std::vector<std::pair<uint32_t, uint8_t>> before;  // (the state after byte 13 xor byte 14, byte 15), in order (no two equal)
+    for (uint32_t x3 = 0; x3 < 256; ++x3) before.push_back({(a ^ x3) * Pinv, static_cast<uint8_t>(x3)});
+    std::sort(before.begin(), before.end());
+    for (uint32_t c = 0; c < 256; ++c) {
+        uint32_t s = 2166136261u;
+        for (const uint8_t b : kPrefix) s = (s ^ b) * P;
+        s = (s ^ c) * P;
+        for (uint32_t x0 = 0; x0 < 256; ++x0)
+            for (uint32_t x1 = 0; x1 < 256; ++x1) {
+                const uint32_t h14 = ((((s ^ x0) * P) ^ x1) * P);
+                auto it = std::lower_bound(before.begin(), before.end(), h14 >> 8, [](const auto& e, uint32_t k) { return (e.first >> 8) < k; });
+                if (it == before.end() || (it->first >> 8) != (h14 >> 8)) continue;
+                std::memcpy(out, kPrefix, 11);
+                out[11] = static_cast<uint8_t>(c), out[12] = static_cast<uint8_t>(x0), out[13] = static_cast<uint8_t>(x1);
+                out[14] = static_cast<uint8_t>((h14 ^ it->first) & 0xff), out[15] = it->second;
+                if (fnv1a(out, 16) == node) return true;
+            }
+    }
+    return false;
+}
+// The 16 bytes of a reference leaf's value v (below: the bytes it is evaluated over), or false and why in Kiln words.
+bool ref_leaf_game(const ListLeaf& lf, const Value& v, const uint8_t* below, uint8_t out[16], std::string* why, const std::string& name) {
+    const std::string& reg = lf.spec.ref;
+    if (v == ref_leaf_kiln(reg, below)) return std::memcpy(out, below, 16), true;  // nothing to change: the game's bytes stay
+    if (v.kind == Value::None) {
+        if (!lf.spec.optional) return *why = name + " names an entry (it cannot be cleared)", false;
+        return std::memset(out, 0, 16), true;
+    }
+    const std::string text = v.kind == Value::Text ? v.t : v.text_of();
+    if (!ref_by_hash(reg)) return ref_guid(reg, v, out) || (*why = text + " is no entry of " + reg + " in this world", false);
+    uint32_t num = 0;
+    std::string own;
+    const bool raw = v.kind == Value::Text && v.t.rfind("#guid:", 0) == 0;
+    if (raw) {
+        if (!guid_parse(v.t.substr(6), out)) return *why = text + " is no reference", false;
+        num = fnv1a(out, 16);
+    } else if (v.kind == Value::Text) {
+        if (auto it = g.in->nums.find(reg + "|" + v.t); it != g.in->nums.end()) num = it->second;
+        if (auto it = g.in->ids.find(reg + "|" + v.t); it != g.in->ids.end()) own = it->second;
+    }
+    Entry node;
+    if (!num || !gd_section_entry(gd_section_of(reg), std::string(), num, &node)) return *why = text + " is no node of this world's skill tree", false;
+    if (raw) return true;
+    uint8_t g16[16] = {};
+    if (!own.empty() && guid_parse(own, g16) && fnv1a(g16, 16) == num) return std::memcpy(out, g16, 16), true;
+    return node_ref_bytes(num, out) || (*why = text + ": Kiln has no reference for this node", false);
+}
+
 Value list_leaf_value(const GdValueSlot& s, const ListLeaf& lf, const uint8_t* bytes) {
     if (s.absent) return Value{};
+    if (lf.row.conv == "ref") return ref_leaf_kiln(lf.spec.ref, bytes);
     return lf.row.conv == "flags" ? flags_kiln(s.f, &lf.row, lf.spec, bytes) : to_kiln(s.f, &lf.row, lf.spec, bytes);
 }
 // The whole list's value below band, the slot (mine_i, mine_k) taken from `below` (the value its own layer is evaluated over);
@@ -1842,6 +2284,11 @@ std::string list_slots_refusal(const std::vector<std::vector<GdValueSlot>>& slot
             if (lf.row.conv == "flags" && (s.f.enum_kind != KILN_CONTENT_FLAGS || !s.f.en)) return "the game's value of this field is not a bitmask on this game build";
             if (lf.row.conv == "impactConfig" && (s.f.ref || s.f.vt == KILN_CV_GUID || s.f.vt == KILN_CV_BOOL))
                 return std::string("the game's value of this field is not a number on this game build") + kMappingUpdate;
+            // attr-gear R4: a reference leaf is a 16-byte reference; a number or a bool is not one
+            if (lf.row.conv == "ref" && (s.f.bytes != 16 || s.f.vt != KILN_CV_GUID))
+                return std::string("the game's value of this field is not a reference on this game build") + kMappingUpdate;
+            if ((lf.row.conv == "int" || lf.row.conv == "bool") && (s.f.ref || s.f.vt == KILN_CV_GUID || s.f.enum_kind != KILN_CONTENT_PLAIN))
+                return std::string("the game's value of this field is not a ") + (lf.row.conv == "int" ? "number" : "bool") + " on this game build" + kMappingUpdate;
         }
     return {};
 }
@@ -1928,12 +2375,16 @@ void bind_section_list(const std::shared_ptr<Binding>& b, uint32_t section, cons
                 if (v.kind != Value::List || v.list.size() != before.list.size())
                     return fail(b, *why = std::string("an ") + entry_word(b->ref.registry) + " keeps its " + b->ref.field + " (only their values change)");
                 const Value* x = v.list[i].leaf(lf.name);
-                if (!x) return fail(b, *why = "no " + lf.name);
+                // a whole element or list names only the leaves it holds (review-abil): a leaf it leaves out (or nulls, but for a
+                // reference, where null is none) keeps the event's value (attr-gear R4: a 0.1.3 element of releases, {"time": 0.8},
+                // keeps the release's chance, count and skills)
+                if (!x || (x->kind == Value::None && lf.row.conv != "ref")) return std::memcpy(out, below, s.f.bytes), true;
                 const std::string name = kiln_field_name(b->ref) + "[" + std::to_string(i) + "]." + lf.name;
                 if (lf.row.conv == "impactConfig" && s.f.vt == KILN_CV_INT && x->numeric() && std::isfinite(x->as_double()) && std::trunc(x->as_double()) != x->as_double())
                     return fail(b, *why = std::string(kNotExact) + name + " of " + b->ref.id + " is a whole number on this build; " + x->text_of() + " was not written");
                 if (!in_range(lf.spec, *x, why)) return fail(b, *why);
                 const bool ok = lf.row.conv == "flags" ? flags_game(s.f, &lf.row, lf.spec, *x, below, out, why, name)
+                    : lf.row.conv == "ref" ? ref_leaf_game(lf, *x, below, out, why, name)  // attr-gear R4: a skill node's reference
                     : to_game(s.f, &lf.row, lf.spec, *x, out, why, name);
                 return ok || fail(b, *why);
             };
@@ -2652,6 +3103,136 @@ void tool_wear_world_stop() {
     }
 }
 
+// ---- items.attackSpeed (attr-gear): Kiln's own value, held by kiln.combat (kiln.internal.actionspeed v1, actionspeed_internal.h) ----
+// No game member holds an item's attack speed (the Attack Speed tooltip row is display only): kiln.combat's action speed classifier
+// multiplies every classified action that uses the item by the registry's factor for it (1: the game's; 1.25: 25 % faster), beside
+// the mods' ActionSpeed.SetItem values. The field's store slot is one Kiln-memory double cell per item, kept for the process: -1
+// while no registry layer is on it. A layer evaluates over the game's own 1 in either band. After each flush action_speed_written()
+// gives every changed cell to set_registry_item_rate under the owner of the mod whose layer is on top (1 when the layers went).
+// The item's Attack Speed row, where it has one, shows its own seconds divided by the factor (unless attackSpeedShown sets it).
+struct ActionSpeedCell {
+    double* cell = nullptr;
+    double sent = -1;
+    KilnOwner sent_owner = 0;
+    registry::FieldRef ref;
+};
+std::map<uint32_t, ActionSpeedCell> g_action_speed;  // item id -> its cell (store_mutex)
+bool g_action_speed_due = false;                     // a hand-over waits for the tick thread (registry_live_publish)
+double* heap_action_speed_cell() {
+    static std::deque<double> cells;  // a deque keeps every cell's address
+    cells.push_back(-1);
+    return &cells.back();
+}
+double* (*g_action_speed_cell)() = &heap_action_speed_cell;  // host tests: cells in their made-up memory
+const KilnActionSpeedInternalApi* action_speed_service() {
+    if (!g_api) return nullptr;
+    const auto* t = static_cast<const KilnActionSpeedInternalApi*>(
+        g_api->service(KilnStr{KILN_ACTIONSPEED_INTERNAL_SERVICE, sizeof KILN_ACTIONSPEED_INTERNAL_SERVICE - 1}, KILN_ACTIONSPEED_INTERNAL_VERSION));
+    return t && t->header.version == KILN_ACTIONSPEED_INTERNAL_VERSION && t->header.size >= sizeof(KilnActionSpeedInternalApi) ? t : nullptr;
+}
+const KilnActionSpeedInternalApi* (*g_action_speed_api)() = &action_speed_service;
+
+void bind_action_speed(const std::shared_ptr<Binding>& b) {
+    const uint32_t item = b->entry.id;
+    if ((!g.reading || g.initializing_entry) && !g_action_speed_api())
+        return void(fail(b, "an item's attack speed is not available here (kiln.combat's action speed is not running)"));
+    ActionSpeedCell& c = g_action_speed[item];
+    if (!c.cell) c.cell = g_action_speed_cell();
+    if (!c.cell) return void(fail(b, "Kiln has no memory left for the value"));
+    const uintptr_t addr = reinterpret_cast<uintptr_t>(c.cell);
+    if (!store_has(addr)) *c.cell = -1;
+    c.ref = b->ref;
+    LayerEval ev = [b](const uint8_t* below, uint8_t, uint8_t* out, std::string* why) {
+        double v = -1;
+        std::memcpy(&v, below, 8);
+        Value r;
+        if (!evaluate_binding(b, Value::number(v < 0 ? 1.0 : v), &r, why)) return false;
+        if (!r.numeric()) return fail(b, *why = "the result is not a number");
+        if (!in_range(b->spec, r, why)) return fail(b, *why);
+        const double x = r.as_double();
+        std::memcpy(out, &x, 8);
+        return true;
+    };
+    if (!put(b, -1, -1, addr, 8, std::move(ev))) return void(fail(b, "the field is not readable"));
+    std::vector<LiveSlot> slots = {{addr, 8}};
+    // the item's own Attack Speed row (display only) shows its seconds divided by the factor, unless attackSpeedShown sets the row
+    const bool shown = g.in->result.fields.count({b->ref.registry, b->ref.id, "attackSpeedShown"}) != 0;
+    const auto rm = g.in->regmap->registries.find(b->ref.registry);
+    const auto sr = rm == g.in->regmap->registries.end() ? decltype(rm->second.rows.end()){} : rm->second.rows.find("attackSpeedShown");
+    GdValueSlot s;
+    std::string why;
+    if (!shown && !g.reading && !g.standin_mode && rm != g.in->regmap->registries.end() && sr != rm->second.rows.end() && sr->second.row_loca &&
+        gd_item_row_slot(b->entry, sr->second.row_loca, &s, &why)) {
+        if (g.planning) g.planning->dependent = true;
+        LayerEval tip = [addr](const uint8_t* below, uint8_t, uint8_t* out, std::string*) {
+            double rate = -1;
+            store_effective(addr, 8, reinterpret_cast<uint8_t*>(&rate));
+            int32_t ms = 0;
+            std::memcpy(&ms, below, 4);
+            if (!(rate > 0) || rate == 1) return std::memcpy(out, below, 4), true;  // the game's own speed: the row as it is
+            const int32_t n = static_cast<int32_t>(std::clamp<int64_t>(std::llround(ms / rate), INT32_MIN, INT32_MAX));
+            std::memcpy(out, &n, 4);
+            return true;
+        };
+        if (put_at(b, s.kind, s.id, -1, -1, s.addr, 4, std::move(tip))) slots.push_back({s.addr, 4});
+    }
+    fields_target().insert_or_assign(b->ref, LiveField{b->spec, std::move(slots), [](const std::vector<SlotBytes>& bytes, std::vector<double>*) {
+        double v = -1;
+        std::memcpy(&v, bytes[0].data(), 8);
+        return std::optional<Value>(Value::number(v < 0 ? 1.0 : v));
+    }});
+}
+// After a flush: every cell whose value (or owner) changed goes to kiln.combat. Tick thread only (set_registry_item_rate's rule):
+// elsewhere it waits for registry_live_publish on the tick.
+void action_speed_written() {
+    if (g_action_speed.empty()) return;
+    const auto* t = g_action_speed_api();
+    if (!t) return;
+    if (g_api && g_api->on_tick_thread && !g_api->on_tick_thread()) return void(g_action_speed_due = true);
+    g_action_speed_due = false;
+    for (auto& [item, c] : g_action_speed) {
+        const uintptr_t addr = reinterpret_cast<uintptr_t>(c.cell);
+        if (!store_has(addr)) *c.cell = -1;  // a slot the store forgot: no registry value
+        double v = *c.cell;
+        if (!(v >= 0)) v = -1;
+        KilnOwner owner = 0;
+        if (v >= 0) {
+            Slot slot;
+            std::string mod;
+            if (store_slot_copy(addr, &slot))
+                for (const Layer& l : slot.layers)
+                    if (is_registry_layer_seq(l.seq)) mod = l.mod;  // the last is the one on top
+            owner = tool_wear_owner(mod);
+        }
+        if (v == c.sent && owner == c.sent_owner) continue;
+        const KilnResult rc = t->set_registry_item_rate(item, v < 0 ? 1.0 : v, owner);
+        if (rc == KILN_OK) {
+            c.sent = v, c.sent_owner = owner;
+            continue;
+        }
+        if (rc == KILN_ERR_WRONG_THREAD) {
+            g_action_speed_due = true;
+            continue;
+        }
+        const std::string why = rc == KILN_ERR_BUFFER_TOO_SMALL ? "kiln.combat's table of item attack speeds is full: this item keeps the speed it had"
+                                                                : "kiln.combat did not take the value (" + std::to_string(rc) + ")";
+        if (g.in)
+            if (const auto fo = g.in->result.fields.find(c.ref); fo != g.in->result.fields.end()) refuse(c.ref, registry_rows(fo->second), why);
+    }
+}
+// A world ends: kiln.combat forgets the registry's values (the next world's bindings give them again).
+void action_speed_world_stop() {
+    const auto* t = g_action_speed_api();
+    for (auto& [item, c] : g_action_speed) {
+        if (c.sent < 0) continue;
+        if (t && (!g_api || !g_api->on_tick_thread || g_api->on_tick_thread())) {
+            if (t->set_registry_item_rate(item, 1.0, 0) == KILN_OK) c.sent = -1, c.sent_owner = 0;
+        } else {
+            g_action_speed_due = true;
+        }
+    }
+}
+
 // ---- storage.craftingStock after the start (0.2.0-dev.32.3, cstock-live step 2): kiln-items' live crafting-stock overlay ----
 // Whether a placed container is crafting stock is fixed when the world creates it, from the template it loaded at its first
 // step (out/research/rcstock/ANSWER.md): the boot back-end writes the start's values into the templates (as before; the join
@@ -2824,6 +3405,63 @@ void base_stock_world_stop() {
     if (const auto* t = g_base_stock_api()) t->clear();
 }
 
+// attr-gear: a regmap row's tooltip row (RowSpec), or none
+std::optional<RowSpec> spec_of_row(const rmap::Row& r, bool add) {
+    if (!r.row_loca) return std::nullopt;
+    RowSpec s;
+    s.loca = r.row_loca, s.format = r.row_format, s.is_signed = r.row_signed, s.base = r.row_base, s.add = add;
+    return s;
+}
+// The row an item field's binding writes: the row of the name its last edit used (a field one value with this one, regmap sameAs),
+// else the field's own, else the row of a field one value with it, followed where the item has it and never added (launch.speed
+// follows arrowSpeed's Arrow Speed row on a bow, and adds none to a staff)
+std::optional<RowSpec> field_row(const std::shared_ptr<Binding>& b, const rmap::RegistryMap& rm, const rmap::Row& rw) {
+    const std::string used = b->rows.empty() ? std::string() : b->rows.back().raw_map;
+    if (!used.empty() && !registry::is_map_key(used))
+        if (const auto it = rm.rows.find(used); it != rm.rows.end() && it->second.row_loca) return spec_of_row(it->second, true);
+    if (rw.row_loca) return spec_of_row(rw, true);
+    for (const auto& [f, r] : rm.rows)
+        if (r.same_as == b->ref.field && r.row_loca) return spec_of_row(r, false);
+    return std::nullopt;
+}
+// A raw map key's row (attr-gear R2, items.configs): the equipment config's row in gear_rows.g.h, or none
+std::optional<RowSpec> gear_row_spec(const std::string& key) {
+    if (key.size() != 10 || key.rfind("0x", 0) != 0) return std::nullopt;
+    const auto* gr = registry::gear_rows::gear_row(static_cast<uint32_t>(std::stoul(key.substr(2), nullptr, 16)));
+    if (!gr || !gr->row) return std::nullopt;
+    RowSpec s;
+    s.loca = gr->row, s.format = gr->format, s.is_signed = gr->is_signed, s.scale = gr->scale;
+    return s;
+}
+// attr-gear: a plain member's tooltip row (items.launch.speed and arrowSpeed: a bow's Arrow Speed row, the share above 75 m/s): the
+// row follows the member where the item has it; where it has none, one is added only when the field's edit names the row's field
+void follow_row(const std::shared_ptr<Binding>& b, uintptr_t addr, const Field& f, const RowSpec& spec) {
+    if (g.reading || g.standin_mode) return;
+    GdValueSlot s;
+    std::string why;
+    if (gd_item_row_slot(b->entry, spec.loca, &s, &why)) {
+        if (g.planning) g.planning->dependent = true;
+        const uint8_t band = b->band;
+        LayerEval tip = [f, addr, band, spec](const uint8_t* below, uint8_t, uint8_t* out, std::string* why) {
+            uint8_t now[kSlotBytes] = {}, under[kSlotBytes] = {};
+            store_effective(addr, f.bytes, now);
+            below_band(band, addr, f.bytes, under);
+            int32_t n = 0;
+            if (std::memcmp(now, under, f.bytes) == 0) return std::memcpy(out, below, 4), true;  // the registry changes nothing here
+            if (!row_number(spec, as_double(decode(f, now)), &n)) return *why = "the tooltip row's number cannot be shown in its format", false;
+            std::memcpy(out, &n, 4);
+            return true;
+        };
+        put_at(b, s.kind, s.id, -1, -1, s.addr, 4, std::move(tip));
+        return;
+    }
+    if (!s.absent || !spec.add) return;
+    std::vector<LiveSlot> slots = {{addr, static_cast<uint8_t>(f.bytes)}};
+    if (!add_row(b, addr, f, spec, &slots) || slots.size() < 2) return;
+    fields_target().insert_or_assign(b->ref, LiveField{b->spec, std::move(slots),
+        [b, f](const std::vector<SlotBytes>& bytes, std::vector<double>*) { return std::optional<Value>(to_kiln(f, b->row ? &*b->row : nullptr, b->spec, bytes[0].data())); }});
+}
+
 void bind_band(const registry::FieldRef& fr, const registry::FieldOutcome& fo, const std::vector<const ChainRow*>& rows, uint8_t band) {
     if (rows.empty()) return;  // only older writers, or no row of this generation: nothing of the registry's here
     if (registry::declared::is_declared_name(fr.registry)) return;  // G13: a declared registry: Kiln holds its values (declared.h), no game memory
@@ -2866,10 +3504,11 @@ void bind_band(const registry::FieldRef& fr, const registry::FieldOutcome& fo, c
         return bind_scalar(b, f);
     }
     std::string reason;
-    if (g.in->regmap->mapping(fr.registry, fr.field, &reason) != rmap::Mapping::Mapped) return refuse(fr, rows, reason);
+    const std::string mapped = registry::generic_path(fr.field);  // attr-gear R2: a raw map key (items.configs) is its map's row
+    if (g.in->regmap->mapping(fr.registry, mapped, &reason) != rmap::Mapping::Mapped) return refuse(fr, rows, reason);
     const auto rm = g.in->regmap->registries.find(fr.registry);
     if (rm == g.in->regmap->registries.end()) return refuse(fr, rows, "no regmap rows for this registry");
-    const auto row = rm->second.rows.find(fr.field);
+    const auto row = rm->second.rows.find(mapped);
     if (row == rm->second.rows.end()) return refuse(fr, rows, "no regmap row");
     b->row = row->second;
     const rmap::Row& rw = row->second;
@@ -2887,7 +3526,11 @@ void bind_band(const registry::FieldRef& fr, const registry::FieldOutcome& fo, c
         if (!f) return refuse_mapping(fr, rows, std::string("the game's value of this field is missing on this game build") + kMappingUpdate, member0);
         if ((!g.reading || g.initializing_entry) && !f->writable)
             return refuse_mapping(fr, rows, "the game's value of this field is not writable on this game build", member0);
-        return bind_scalar(b, f);
+        bind_scalar(b, f);
+        // attr-gear: a member an item's tooltip row shows (launch.speed, arrowSpeed): the row follows it
+        if (b->kind == KILN_CONTENT_ITEMS && conv == "float")
+            if (const auto rs = field_row(b, rm->second, rw); rs && fields_target().count(b->ref)) follow_row(b, b->entry.addr + f->offset, *f, *rs);
+        return;
     }
     const bool writing = !g.reading || g.initializing_entry;
     if (conv == "flags") {  // a bitmask of the game's enum (loot.rarities)
@@ -2949,7 +3592,21 @@ void bind_band(const registry::FieldRef& fr, const registry::FieldOutcome& fo, c
         return bind_recipe_list(b, fr.field == "inputs" ? KILN_CONTENT_INPUTS : KILN_CONTENT_OUTPUTS);
     if (conv == "inventoryWalk" && b->kind == KILN_CONTENT_DROPS) return bind_drops(b, fo);
     if (conv == "refList" && b->kind == KILN_CONTENT_ITEMS && fr.field == "perks") return bind_perks(b);
-    if (conv == "impactConfig" && b->kind == KILN_CONTENT_ITEMS && !rw.paths.empty()) return bind_impact(b, rw.paths[0] + "." + config_path(rw.config));
+    if (conv == "impactConfig" && b->kind == KILN_CONTENT_ITEMS && !rw.paths.empty())
+        return bind_impact(b, rw.paths[0] + "." + config_path(rw.config), field_row(b, rm->second, rw));
+    if (conv == "configMap" && b->kind == KILN_CONTENT_ITEMS && rw.paths.size() == 1) {
+        // attr-gear R2 (items.configs): one key of the raw map, typed by the key's kind (on the item, else as composition gave it to a
+        // key the item lacks); a key the item lacks is added (R1), with the equipment config's tooltip row (gear_rows.g.h)
+        std::string map, key;
+        if (!registry::map_key_of(fr.field, &map, &key)) return refuse(fr, rows, "a raw map is edited one key at a time");
+        if (b->spec.read_only) return refuse(fr, rows, "this config is read, never written, in the raw map");
+        return bind_impact(b, rw.paths[0] + "." + key, gear_row_spec(key));
+    }
+    if (conv == "tooltipRow" && b->kind == KILN_CONTENT_ITEMS) {  // attr-gear: a tooltip row alone (items.attackSpeedShown)
+        if (const auto rs = spec_of_row(rw, true)) return bind_row(b, *rs);
+        return refuse_mapping(fr, rows, std::string("the field's tooltip row is not mapped on this game build") + kMappingUpdate, member0);
+    }
+    if (conv == "actionSpeed" && b->kind == KILN_CONTENT_ITEMS) return bind_action_speed(b);  // attr-gear: Kiln's value, kiln.combat holds it
     if (conv == "unlock" && b->kind == KILN_CONTENT_RECIPES) return bind_unlock(b);
     if (conv == "toolWear" && b->kind == KILN_CONTENT_ITEMS) return bind_tool_wear(b);  // G11b: Kiln's value, kiln.items holds it
     refuse(fr, rows, "the live back-end does not write " + conv + " fields yet");
@@ -2977,6 +3634,7 @@ void put_all() {
     const std::set<std::string> appended = std::move(g.drop_appended);
     g.drop_appended.clear();
     g.link_removed.clear(), g.link_drops.clear(), g.link_layered.clear();  // G6b: every binding puts its links again
+    g.cfg_adds.clear(), g.row_adds.clear(), g.add_layered.clear();  // attr-gear R1: every binding puts its adds again
     for (const auto& [fr, fo] : g.in->result.fields) bind(fr, fo);
     for (const std::string& t : appended)  // G6b: no binding appends to it any more: its appended stacks come off
         if (!g.drop_appended.count(t)) g.drop_refresh.insert(t);
@@ -4005,6 +4663,7 @@ ApplyOutcome apply_changes(const std::set<uint64_t>& candidates, bool keep_refus
         store_flush_checked(&ignored, &missed);
         gd_section_written();  // kiln.gamedata's slots: events re-sorted, the buff mirror follows (dev.32 buffs, abilities)
         tool_wear_written();   // G11b: items.toolWear's cells to kiln.items
+        action_speed_written();  // attr-gear: items.attackSpeed's cells to kiln.combat
         base_stock_written();  // cstock-live step 2: storage.craftingStock's cells to kiln-items' crafting stock overlay
         unwritten = {missed.begin(), missed.end()};
         if (refuse_removals(failed_drop_exclusions(true))) continue;
@@ -4541,6 +5200,7 @@ void registry_live_publish() {
         }
         late_check();  // writes made after the last report (registry-followups 1): a look every 2-10 s, a batch of slots a tick
         if (g_tool_wear_due) tool_wear_written();  // G11b: a hand-over to kiln.items that waited for the tick thread
+        if (g_action_speed_due) action_speed_written();  // attr-gear: a hand-over to kiln.combat that waited for the tick thread
         if (!g.in || !g.pending_set) return;
         r = std::move(g.pending);
         seq = g.pending_seq;
@@ -5662,6 +6322,7 @@ KilnResult registry_live_install_turn(uint64_t ticket, uint32_t flags, std::vect
     gd_section_written();
     tool_wear_written();  // G11b: items.toolWear's cells to kiln.items, as after apply_changes' flush
     base_stock_written();  // storage.craftingStock's cells must reach kiln-items on prepared turns too
+    action_speed_written();  // attr-gear: items.attackSpeed's cells, as above
     const auto foreign = store_skipped_since(skipped_before);
     bool own = false;  // a call's own slot not written, or another writer's (registry_live_replace rolls such a turn back)
     for (const PlanCall& c : p->calls)
@@ -5892,6 +6553,7 @@ void registry_live_world_stop() {
     std::lock_guard lock(store_mutex());
     g.world = 0; g.world_kind = KILN_WORLD_KINDS; ++g.epoch, ++g.bind_epoch;
     tool_wear_world_stop();  // G11b: kiln.items forgets the ended world's items.toolWear values
+    action_speed_world_stop();  // attr-gear: kiln.combat forgets the ended world's items.attackSpeed values
     base_stock_world_stop();  // cstock-live step 2: kiln-items' crafting stock overlay forgets the ended world's values
     std::erase_if(g.changes, [](const auto& item) { return item.second.world != 0; });
     g.fields.clear(); g.pending_tables.clear(); g.table_addrs.clear(); g.table_fields.clear();
@@ -5978,6 +6640,10 @@ KilnResult registry_live_read(const std::string& reg_name, const std::string& id
     if (!spec) return KILN_ERR_INVALID_ARGUMENT;
     std::string why;
     if (g.in->regmap->mapping(reg_name, registry::generic_path(field), &why) != rmap::Mapping::Mapped) return KILN_ERR_UNAVAILABLE;
+    // attr-gear: a field one value with another (regmap sameAs: items.chargeTime, arrowSpeed) reads that field, whose chain holds both
+    if (const auto sa = g.in->base.same_as.find(reg_name); sa != g.in->base.same_as.end())
+        if (const auto to = sa->second.find(field); to != sa->second.end())
+            return registry_live_read(reg_name, id, to->second, out, exclude_mod, world, null_reason);
     const registry::FieldRef ref{reg_name, id, field};
     if (std::find(g.in->result.removed.begin(), g.in->result.removed.end(), registry::EntryRef{reg_name, id}) != g.in->result.removed.end()) return KILN_ERR_NOT_FOUND;
     if (spec->type == registry::FieldType::Map) {
@@ -5996,10 +6662,15 @@ KilnResult registry_live_read(const std::string& reg_name, const std::string& id
                 return registry_live_read(reg_name, id, cov->second, out, exclude_mod, world);
             registry::Value cell;
             std::string kind;
-            if (!registry::map_cell(mv->second, key, &kind, &cell)) return *out = "null", KILN_OK;
-            // a kind the raw map only reads (a reference, a scaled config) has no live binding: it reads the base, in a world too,
-            // as a read-only field does
-            if (registry::map_key_spec(field, kind, {}, spec->applies).read_only) return *out = cell.to_json().dump(), KILN_OK;
+            if (!registry::map_cell(mv->second, key, &kind, &cell)) {
+                // attr-gear R2: a key the entry lacks reads null, unless an edit adds it (a map that adds keys: items.configs), which
+                // reads as any field does, its chain over no value
+                if (!spec->adds_keys || !g.in->result.fields.count(registry::FieldRef{reg_name, id, field})) return *out = "null", KILN_OK;
+            } else if (registry::map_key_spec(field, kind, {}, spec->applies).read_only) {
+                // a kind the raw map only reads (a reference, a scaled config) has no live binding: it reads the base, in a world too,
+                // as a read-only field does
+                return *out = cell.to_json().dump(), KILN_OK;
+            }
         } else {
             registry::Value m = mv->second;
             for (size_t i = 0; i < m.keys.size(); ++i) {
@@ -6043,6 +6714,8 @@ KilnResult registry_live_read(const std::string& reg_name, const std::string& id
     // a raw map key's value is typed by its own spec (its kind on the entry: the chain's, else the base's), never the map's
     std::optional<FieldSpec> key_spec;
     if (registry::is_map_key(field)) key_spec = own && own->raw_spec ? std::optional<FieldSpec>(*own->raw_spec) : map_key_spec_of(ref);
+    if (registry::is_map_key(field) && !key_spec)  // attr-gear R2: a key an edit adds is typed as its chain is
+        if (const auto it = g.in->result.fields.find(ref); it != g.in->result.fields.end() && it->second.raw_spec) key_spec = *it->second.raw_spec;
     const FieldSpec& vspec = key_spec ? *key_spec : *spec;
     if (own && (!g.world || spec->applies == registry::Applies::Restart || unloaded)) {
         Value v = own->base;
@@ -6081,8 +6754,9 @@ KilnResult registry_live_read(const std::string& reg_name, const std::string& id
     }
     struct ReadScope {
         ReadScope() { g.reading = true; g.read_absent = false; g.read_fields.clear(); g.read_reason.clear(); g.read_evals.clear(); g.read_stack_evals.clear(); }
-        ~ReadScope() { g.reading = false; g.read_capture = false; g.read_fields.clear(); g.read_evals.clear(); g.read_stack_evals.clear(); }
+        ~ReadScope() { g.reading = false; g.read_capture = false; g.read_exclude.clear(); g.read_fields.clear(); g.read_evals.clear(); g.read_stack_evals.clear(); }
     } scope;
+    g.read_exclude = exclude_mod;  // attr-gear R1: an added config's read evaluates the chain without the reader's rows (read_rows)
     registry::FieldOutcome identity;
     if (own) {
         for (const ChainRow& r : own->chain)

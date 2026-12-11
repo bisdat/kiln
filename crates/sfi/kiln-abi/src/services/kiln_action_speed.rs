@@ -6,6 +6,7 @@ pub const KILN_ACTION_BOW: i32 = 1;
 pub const KILN_ACTION_CLASSES: u32 = 32;
 pub const KILN_ACTION_CLASS_RATES_MAX: u32 = 2080;
 pub const KILN_ACTION_COMBO_SKILLS: u32 = 8;
+pub const KILN_ACTION_ITEM_RATES_MAX: u32 = 8192;
 pub const KILN_ACTION_KINDS: i32 = 3;
 pub const KILN_ACTION_MELEE: i32 = 0;
 pub const KILN_ACTION_SPEED_MAX: f32 = 10.0;
@@ -73,6 +74,13 @@ pub struct KilnActionClassRate {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct KilnActionItemRate {
+    pub item: u32,
+    pub rate: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct KilnActionSpeedStatus {
     pub size: u32,
     pub parts: u32,
@@ -102,4 +110,6 @@ pub struct KilnActionSpeedApi {
     pub weapon_classes: Option<unsafe extern "C" fn(*mut KilnActionWeaponClass, u32, *mut u32) -> KilnResult>,
     pub set_weapon_classes: Option<unsafe extern "C" fn(*const KilnActionWeaponClass, u32) -> KilnResult>,
     pub combo_speed: Option<unsafe extern "C" fn(u32, *const u32, u32, *mut KilnActionComboSpeed) -> KilnResult>,
+    pub set_item_rates: Option<unsafe extern "C" fn(*const KilnActionItemRate, u32) -> KilnResult>,
+    pub registry_item_rates: Option<unsafe extern "C" fn(*mut KilnActionItemRate, u32, *mut u32, *mut u32) -> KilnResult>,
 }

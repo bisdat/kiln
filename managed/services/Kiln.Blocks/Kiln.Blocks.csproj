@@ -56,5 +56,7 @@
     <ProjectReference Include="../Kiln.Taming/Kiln.Taming.csproj" Private="false" />
     <!-- UI blocks bind stats.<mod>/<id> to 05b's stat source (ModValuesStatSource, internal) -->
     <ProjectReference Include="../Kiln.ModValues/Kiln.ModValues.csproj" Private="false" />
+    <!-- WeaponStats.AttackSpeed is the item's factor of Kiln.ActionSpeed (Items/GearRuntime.cs) -->
+    <ProjectReference Include="../Kiln.Combat/Kiln.Combat.csproj" Private="false" />
   </ItemGroup>
 </Project>

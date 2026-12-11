@@ -608,7 +608,7 @@ def check_aliases(reg):
 
 FIELD_KEYS = {"type", "doc", "applies", "ops", "readOnly", "min", "max", "unit", "values", "registry", "fields", "of",
               "maxItems", "formula", "side", "since", "typeName", "optional", "fixedLength", "lengthField", "lengthOffset", "joinedClient",
-              "nullValue", "csName", "keys", "tier",
+              "nullValue", "csName", "keys", "tier", "addsKeys",
               # instance registries (the Gate, DESIGN 2.1)
               "holds", "cadence", "holdLimit", "save", "replicates", "state", "reason", "transactional"}
 
@@ -890,7 +890,7 @@ def walk(reg, fields, prefix, applies, list_path, read_only, errors, known, side
             elif not TYPE_NAME.match(str(spec["csName"])):
                 errors.append(f"{q}: csName must be a C# member name")
         if t != "map":
-            for k in ("keys", "tier"):
+            for k in ("keys", "tier", "addsKeys"):
                 if k in spec:
                     errors.append(f"{q}: {k} is for a raw map only (the raw tier: a named field's meaning is proven)")
         if t == "map":
@@ -902,6 +902,9 @@ def walk(reg, fields, prefix, applies, list_path, read_only, errors, known, side
                 errors.append(f"{q}: a map names its keys (keys: {', '.join(MAP_KEYS)})")
             if spec.get("tier") not in TIERS:
                 errors.append(f"{q}: a map is the raw tier (tier: raw): what a key means is not proven")
+            # attr-gear R2 (items.configs): an absolute value of a key the entry lacks adds it (the live back-end builds it)
+            if "addsKeys" in spec and not isinstance(spec["addsKeys"], bool):
+                errors.append(f"{q}: addsKeys is true or false")
             for k in ("min", "max", "values", "unit", "registry", "of", "fields", "formula", "maxItems", "typeName"):
                 if k in spec:
                     errors.append(f"{q}: {k} is not for a map (each key's value is the game's own kind, checked per entry)")
@@ -1127,11 +1130,13 @@ def contract(row):
             c[k] = s[k]
     if row.kind == "map":  # dev.32 R2d: its keys and tier are its contract (another keys or tier is a breaking change)
         c["keys"], c["tier"] = s.get("keys"), s.get("tier")
+        if s.get("addsKeys"):
+            c["addsKeys"] = True  # attr-gear R2: taking it away again is breaking
     return c
 
 
 CONTRACT_KEYS = ("kind", "applies", "ops", "readOnly", "element", "min", "max", "values", "optional", "maxItems",
-                 "fixedLength", "lengthField", "lengthOffset", "keys", "tier", "side", "joinedClient")
+                 "fixedLength", "lengthField", "lengthOffset", "keys", "tier", "addsKeys", "side", "joinedClient")
 # The signature half of a function's contract (since gameFunctions 0.1.8): what generated bindings and taps depend on.
 # Any change to one of these is breaking; a lock written before they were recorded takes them as an addition.
 FUNCTION_SIGNATURE_KEYS = ("thread", "params", "returns", "returnSize", "stackArgs", "tapMasks")
@@ -1564,6 +1569,7 @@ def render_native(model, lock):
            "    Side side = Side::Both;  // which game process reads the field",
            '    const char* joined_client = "unknown";  // additive schema metadata, not local applies',
            "    bool raw = false;      // a raw map (dev.32 R2d, kind Map): the raw tier, what a key means is not proven",
+           "    bool adds_keys = false;  // a raw map whose absent keys an absolute value adds (attr-gear R2, items.configs)",
            "};",
            "",
            "struct Registry {",
@@ -1600,7 +1606,8 @@ def render_native(model, lock):
         values = "|".join(el.get("values", [])) if el.get("type") in ("enum", "flags") else ""
         ref = el.get("registry", "") if el.get("type") == "ref" else ""
         side = s.get("side", "both")
-        side_init = f", Side::{pascal(side)}, {cstr(s.get('joinedClient', 'unknown'))}" + (", true" if s.get("tier") == "raw" else "")
+        side_init = (f", Side::{pascal(side)}, {cstr(s.get('joinedClient', 'unknown'))}" + (", true" if s.get("tier") == "raw" else "") +
+                     (", true" if s.get("addsKeys") else ""))
         out.append(f"    {{0x{field_id(lock, r):08x}u, {cstr(r.registry)}, {cstr(r.path)}, Kind::{NATIVE_KIND[r.kind]}, "
                    f"Kind::{NATIVE_KIND[r.element or r.kind]}, "
                    f"{'true' if el.get('min') is not None else 'false'}, {'true' if el.get('max') is not None else 'false'}, "
@@ -1941,7 +1948,7 @@ def render_cs_catalog(model, lock):
                          f"{json.dumps(s['lengthField']) if s.get('lengthField') else 'null'}, {int(s.get('lengthOffset') or 0)}, "
                          f"\"{lock['registries'][reg.name]['fields'][r.path]['since']}\") {{ JoinedClient = \"{s.get('joinedClient', 'unknown')}\"" +
                          (f', Side = "{s["side"]}"' if s.get("side", "both") != "both" else "") +
-                         (", Raw = true" if s.get("tier") == "raw" else "") + " },")
+                         (", Raw = true" if s.get("tier") == "raw" else "") + (", AddsKeys = true" if s.get("addsKeys") else "") + " },")
     singles = [reg.name for reg in ordered(model, lock) if singleton(reg)]
     lines += ["    };", "",
               "    /// <summary>The registries of one entry (game:balance, ...): their entry is named after the registry.</summary>",
@@ -2254,6 +2261,8 @@ def render_doc(model, lock, reg):
         if r.spec.get("tier") == "raw":
             about = (about + " " if about else "") + (f"The raw tier: an edit names one key ({code(r.path + '.0x<8 hex digits>')}); "
                                                      "Kiln proves its read, write and revert per game build, never what a key means.")
+            if r.spec.get("addsKeys"):
+                about += " An absolute value of a key the entry lacks adds the config."
         ops = "read-only" if r.read_only else r.ops
         about = about.replace("|", "/")
         out.append(f"| {code(r.path)} | {type_text(r)} | {r.applies} | {ops} | {lr['fields'][r.path]['since']} | "

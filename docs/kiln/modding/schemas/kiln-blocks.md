@@ -817,7 +817,9 @@ Type: array of [effectRef](#effectref)
 
 ## equipBonus
 
-Type: `"health"` \| `"stamina"` \| `"mana"` \| `"health-regen"` \| `"stamina-regen"` \| `"mana-regen"` \| `"melee-damage"` \| `"ranged-damage"` \| `"magic-damage"` \| `"crit-chance"` \| `"crit-damage"` \| `"frost-resist"` \| `"sprint-speed"`
+A gear bonus (EquipBonus): every config the game's equipment program reads, by its key.
+
+Type: `"health"` \| `"stamina"` \| `"mana"` \| `"health-regen"` \| `"stamina-regen"` \| `"mana-regen"` \| `"melee-damage"` \| `"ranged-damage"` \| `"magic-damage"` \| `"crit-chance"` \| `"crit-damage"` \| `"frost-resist"` \| `"sprint-speed"` \| `"magical-armor"` \| `"physical-armor"` \| `"magical-blowthrough"` \| `"magical-armor-mod"` \| `"physical-blowthrough"` \| `"physical-armor-mod"` \| `"block"` \| `"constitution"` \| `"crit-chance-magic"` \| `"crit-chance-melee"` \| `"crit-chance-ranged"` \| `"crit-chance-vs-soaked"` \| `"crit-damage-vs-soaked"` \| `"damage-vs-ancients"` \| `"damage-vs-drak"` \| `"damage-vs-fell"` \| `"damage-vs-scavenger"` \| `"damage-vs-vukah"` \| `"damage-vs-wildlife"` \| `"damage-vs-flying"` \| `"damage-vs-magical"` \| `"damage-vs-melee"` \| `"damage-vs-ranged"` \| `"backstab-damage"` \| `"merciless-damage"` \| `"skillshot-damage"` \| `"sneak-damage"` \| `"resist-blunt"` \| `"resist-cut"` \| `"resist-fire"` \| `"resist-shroud"` \| `"resist-ice"` \| `"resist-lightning"` \| `"resist-magical"` \| `"resist-physical"` \| `"resist-pierce"` \| `"resist-poison"` \| `"dexterity"` \| `"endurance"` \| `"shroud-time"` \| `"healing"` \| `"health-regen-delay"` \| `"intelligence"` \| `"magic-fire-damage"` \| `"magic-shroud-damage"` \| `"magic-ice-damage"` \| `"magic-lightning-damage"` \| `"magic-blunt-damage"` \| `"magic-cut-damage"` \| `"magic-pierce-damage"` \| `"mana-regen-delay"` \| `"melee-fire-damage"` \| `"fire-damage"` \| `"melee-shroud-damage"` \| `"shroud-damage"` \| `"melee-ice-damage"` \| `"ice-damage"` \| `"melee-lightning-damage"` \| `"lightning-damage"` \| `"melee-blunt-damage"` \| `"blunt-damage"` \| `"melee-cut-damage"` \| `"cut-damage"` \| `"melee-pierce-damage"` \| `"pierce-damage"` \| `"sneak-speed"` \| `"swim-sprint-speed"` \| `"max-oxygen"` \| `"parry-base"` \| `"draw-time"` \| `"arrow-fire-time"` \| `"ranged-fire-damage"` \| `"ranged-shroud-damage"` \| `"ranged-ice-damage"` \| `"ranged-lightning-damage"` \| `"ranged-blunt-damage"` \| `"ranged-cut-damage"` \| `"ranged-pierce-damage"` \| `"rested-min-duration"` \| `"revive-time"` \| `"revive-healing"` \| `"spirit"` \| `"stagger-magic"` \| `"stagger-melee"` \| `"stagger-ranged"` \| `"stamina-use-climb"` \| `"stamina-use-glide"` \| `"stamina-use-sprint"` \| `"stamina-use-swim-sprint"` \| `"stamina-regen-delay"` \| `"strength"` \| `"metal-mining"` \| `"stone-mining"` \| `"wood-chopping"` \| `"bow-damage"` \| `"dagger-damage"` \| `"greatsword-damage"` \| `"one-handed-damage"` \| `"staff-damage"` \| `"throwing-damage"` \| `"two-handed-damage"` \| `"unarmed-damage"` \| `"wand-damage"` \| `"wet-time-reduction"`
 
 ## fitName
 
@@ -2468,7 +2470,8 @@ One of a wand's attacks: how it is cast and what it sends.
 |---|---|---|---|
 | `cast` | [cast](#cast) | yes | The mana it costs and when it leaves the wand. animation is a staff's: a wand's motion is moves. |
 | `delivery` | [delivery](#delivery) | yes |  |
-| `moves` | `"bolt"` \| `"heavy"` \| `"special"` or object |  | The motion. Default: the attack slot's own. An object changes it: like (a premade; default the slot's own), animation, hitAt (the release, as cast.releaseAt). |
+| `moves` | `"bolt"` \| `"heavy"` \| `"special"` \| `"spread"` or object |  | The motion. Default: the attack slot's own. An object changes it: like (a premade; default the slot's own), animation, hitAt (the release, as cast.releaseAt). |
+| `multishot` | integer |  | Projectiles each of the motion's shots sends, splitting the attack's damage between them as the game's spread wands do. The Multishot row shows the extra ones. Default 1. min 1 max 255 |
 | `onCast` | [effects](#effects) |  | On the caster, the moment it leaves the staff. |
 
 ## weapon
@@ -2531,9 +2534,18 @@ A weapon's numbers: the tooltip's, made exactly so.
 
 | Key | Type | Required | Notes |
 |---|---|---|---|
+| `arrowSpeed` | number |  | A bow's arrow speed, metres per second (the game's: 75 to 100). The Arrow Speed row follows (the share above 75). |
+| `attackSpeed` | number |  | How much faster its attacks run, a multiplier of the class's motions (Kiln's action speed); the Attack Speed row shows the class's seconds divided by it. min 0.5 max 10 |
 | `block` | number |  | A shield's block strength. min 0 max 1 |
+| `bonus` | object |  | What holding it adds, as armor's bonus: the game's equipment program runs for a weapon in hand too. The tooltip row follows. A share (crit-chance-melee) is 0.05 for 5%. |
+| `chargeTime` | number |  | A staff's charge time, seconds: a cast charges for the longer of the staff's and the spell's. A Charge Time row shows it. min 0 |
 | `damage` | [damage](#damage) |  | The kinds it deals: the shares of the kinds that hurt count; wood, stone and metal are exact. |
+| `drawTime` | number |  | A bow's draw time, seconds (the game's: 0.6 and 1.0). The Draw Speed row follows. min 0 |
+| `extraArrows` | integer |  | A bow's extra arrows per shot, at no arrow cost: the Multishot row shows it. Not a mechanism yet: no extra arrow flies until a per-weapon release hook reads it. min 0 max 255 |
+| `fireTime` | number |  | Seconds a shot or cast takes after the draw or charge (the game's bows: 0.5). No row. min 0 |
 | `level` | [level](#level) |  |  |
+| `overcharge` | number |  | A share: each hit deals up to this much more, a new roll every hit. A wand's own attacks roll it; melee swings never read it. The Overcharge row follows. Not given on a wand: none. min 0 |
+| `parryPower` | number |  | Parry power (the game's two-handed weapons: 0.7, shields: 1.0). The Parry Power row follows. min 0 |
 | `power` | integer |  | The tooltip's damage at that level. Default: what the class has, or damage's total. min 0 |
 | `rarity` | [rarity](#rarity) |  |  |
 | `staminaCost` | integer |  | Stamina each use costs; the tooltip follows. min 0 |

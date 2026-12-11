@@ -30,7 +30,7 @@ A part is a block of its own. Write it inline, define it once and share the hand
 | Part | Fields | Premades |
 |---|---|---|
 | `VisualBlock` | `Like` (an item's whole look), `Model`, `Icon`, `Dropped` (the model it lies on the ground as; unset: a `Model` of your own lies there as itself, since dev.27, and an `item:` model or `Like` as that item does), `Tint`, `Vfx`, `Animated` (a held model with moving parts) | |
-| `WeaponStats` | `Level`, `Power`, `Rarity`, `Damage`, `Block`, `StaminaCost` | |
+| `WeaponStats` | `Level`, `Power`, `Rarity`, `Damage`, `Block`, `StaminaCost`; since 0.2.0-dev.32.37 `Bonus`, `Overcharge`, `DrawTime`, `ChargeTime`, `FireTime`, `ArrowSpeed`, `ParryPower`, `AttackSpeed`, `ExtraArrows` ([Weapon numbers](#weapon-numbers)) | |
 | `ArmorStats` | `Level`, `Rarity`, `Physical`, `Magical`, `Resist`, `Bonus` | |
 | `WeaponClass` | `Visual`, `Stats`, `Perks`; in JSON `like` | `Sword`, `Axe`, `Mace`, `Greatsword`, `Greataxe`, `Hammer`, `Daggers`, `Bow`, `Staff`, `Shield`, `Wand` |
 | `ArmorSlot` | `Visual`, `Stats`; in JSON `like` | `Head`, `Chest`, `Arms`, `Legs`, `Feet`, `Ring` |
@@ -108,11 +108,96 @@ Blocks.Define("garden-rake", new ItemBlock { Name = "Garden Rake", Tool = new To
 Blocks.Define("slow-torch", new ItemBlock { Name = "Slow Torch", Tool = new ToolBlock { Harvests = ToolClass.Torch, Durability = 1200, BreaksInto = "ash" } });
 ```
 - **Water container.** `Holds` is its capacity in charges, as the game counts them: its watering can holds 100, its pouch 20 sips. `Flow` is how fast it fills and pours, a multiple of the game's own. See [Water containers](#water-containers).
-- **Wand.** Each attack is a `CastBlock` and a delivery, with a sequence of its own and no ammo item. `CastBlock.ManaCost` is paid by that attack alone. The primary's main damage is the wand's power and the tooltip's number. Heavy and special deal exactly what they say. An attack left out is the primary again; its motion comes from `Moves`, and the hand effect from the starter wand.
+- **Wand.** Each attack is a `CastBlock` and a delivery, with a sequence of its own and no ammo item. `CastBlock.ManaCost` is paid by that attack alone. The primary's main damage is the wand's power and the tooltip's number. Heavy and special deal exactly what they say. An attack left out is the primary again; its motion comes from `Moves`, and the hand effect from the starter wand. `WandMoves.Spread` (`"spread"`) is the game's spread shot and `WandAttack.Multishot` sends more projectiles per shot, the damage split between them; `Stats.Overcharge` is rolled on every hit of the wand's attacks: see [Weapon numbers](#weapon-numbers).
 - **Staff spell.** A `SpellBlock`: an ammo item, one charge per item in the stack.
-- **Armor.** `Physical` and `Magical` are the tooltip's. `Bonus` is what wearing it adds, for example `[EquipBonus.Health] = 60`. Its look on the body is a game item's (`Visual = new VisualBlock { Like = ... }`) or a model of your own: `Look = new WornLook { Model = "models/mail.glb", Hides = [BodyPart.Chest, BodyPart.Waist] }`, skinned or on one joint, with a `Female` morph or file, as a cosmetic's ([cosmetics.md](cosmetics.md)). `Look` wins over `Visual` for what is worn, and `Visual` still gives the dropped model and the tint. With neither, the piece takes its set's look for its slot, which can be a worn look too. A ring has no look on the body.
+- **Armor.** `Physical` and `Magical` are the tooltip's. `Bonus` is what wearing it adds, for example `[EquipBonus.Health] = 60`: any of the game's 117 gear bonuses, see [Bonuses](#bonuses). Its look on the body is a game item's (`Visual = new VisualBlock { Like = ... }`) or a model of your own: `Look = new WornLook { Model = "models/mail.glb", Hides = [BodyPart.Chest, BodyPart.Waist] }`, skinned or on one joint, with a `Female` morph or file, as a cosmetic's ([cosmetics.md](cosmetics.md)). `Look` wins over `Visual` for what is worn, and `Visual` still gives the dropped model and the tint. With neither, the piece takes its set's look for its slot, which can be a worn look too. A ring has no look on the body.
 - **Station.** A placeable that opens an existing workshop's menu. A recipe with `Station = bench` is listed there. Forges and racks of your own, with workshops and recipes of their own, and props: [world-blocks.md](world-blocks.md).
 - **Loot.** `Like` rolls it in chests and world pickups where that item is. `Tables` puts it into the game's own drop tables, as `DropPlace`s, by `DropsLike` or a table GUID. A table of your own, which a creature drops, is a `LootTableBlock`: see [Loot tables](#loot-tables).
+
+## Bonuses
+`ArmorStats.Bonus` and (since 0.2.0-dev.32.37) `WeaponStats.Bonus` take an `EquipBonus`: one of the item configs the game's equipment program
+(the one every worn or held item runs) turns into the wearer's attributes. All 117 of them are premades, `EquipBonus.Values` lists them (for a
+picker), `EquipBonus.Find("crit-chance-melee")` finds one by its JSON key, and each has a `DisplayName`, the game's `Attributes` it goes to, its
+row and format.
+```csharp
+Stats = new ArmorStats { Level = 20, Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.CritChanceMelee] = 0.08, [EquipBonus.ManaRegen] = 5, [EquipBonus.ResistFire] = 0.1 } }
+```
+```jsonc
+"stats": { "level": 20, "bonus": { "crit-chance-melee": 0.08, "mana-regen": 5, "resist-fire": 0.1 } }
+```
+The game's own gear takes the same bonuses through the items registry (`EquipBonusRegistry`): `item.Bonus(EquipBonus.ManaRegen, 5)` on a
+`stage.Items[...]` entry sets the config, adds it (and its row, after the item's own) where the item has none, and a revert or the mod's
+unload puts the game's back ([Weapon numbers](#weapon-numbers) has the whole example).
+- **Units.** `Whole` bonuses take whole numbers: points (`Health`, `Strength`), seconds (`ShroudTime`, `MaxOxygen`, `WetTimeReduction`) or
+  milliseconds (`HealthRegenDelay`, `ManaRegenDelay`, `StaminaRegenDelay`; negative: sooner). The rest are numbers, a share for a `Percentage`
+  bonus (0.05 is 5%), seconds for `ReviveTime`. A resistance (`ResistFire`, `ResistCut`, ...) is a share of the damage taken away. A fraction
+  on a whole bonus is refused by its key.
+- **The tooltip follows.** Where the game shows a row for the config (on its gear, or for the same attribute on a perk or potion), the block's
+  tooltip shows it with the number written, signed as the game's (`+8%`). 34 bonuses have no row in the game (the armour share and blowthrough
+  modifiers, all-magical and all-physical resistance, the element damage of one attack kind, the stagger, draw-time and arrow-time modifiers,
+  the shortest Rested time, wood chopping): they work and the tooltip shows nothing for them (`Row` is 0).
+- **The config is added.** The item a block starts from does not need the config: Kiln adds it (kiln.gamedata takes the game's own config of
+  that id as its model).
+- **Sprint speed** is a share of the player's base of 8 metres per second (0.1: 10% faster); Kiln writes the game's sprint config (`Movement_Sprint`,
+  in metres per second: 0.8) and the "Sprint Speed" row (10%). Before 0.2.0-dev.32.37 `SprintSpeed` wrote only the row's number and the speed
+  stayed the starter's.
+- **When it applies**: at the next equip or hotbar switch, as for the game's gear. The effect is the server's; a Kiln player's tooltip follows
+  through the content sync, a vanilla player's shows the starter's.
+
+## Weapon numbers
+Since 0.2.0-dev.32.37. One line each, and the tooltip follows. On a weapon block the rows go into the rows its starter has (a row the starter
+has takes the new number in its place, a new one goes after); a wand block says all its rows.
+
+| Field (JSON) | What | The game's | Row |
+|---|---|---|---|
+| `Bonus` (`bonus`) | gear bonuses while it is the weapon in use, as armour's ([Bonuses](#bonuses)) | | each bonus's |
+| `Overcharge` (`overcharge`) | a share: each hit deals up to that much more, a new roll every hit | wands 0.1 to 0.3 | "Overcharge" |
+| `DrawTime` (`drawTime`) | a bow's draw, seconds, times the player's draw-time attribute | 0.6, 1.0 | "Draw Speed" |
+| `ChargeTime` (`chargeTime`) | a staff's charge, seconds: a cast charges for the longer of the staff's and the spell's | 0 | "Charge Time" |
+| `FireTime` (`fireTime`) | seconds a shot or cast takes after the draw or charge | bows 0.5 | none |
+| `ArrowSpeed` (`arrowSpeed`) | a bow's arrow speed, metres per second | 75 to 100 | "Arrow Speed", the share above 75 (90: +20%) |
+| `ParryPower` (`parryPower`) | the weapon's parry power: the wielder's parry base (`EquipBonus.ParryBase`), which the player's parry multiplier (`Stat.ParryPower`) scales | 0.7; shields 1.0 | "Parry Power" |
+| `AttackSpeed` (`attackSpeed`) | how much faster its attacks run, a multiplier of the class's motions (0.5 to 10), Kiln's `ActionSpeed.SetItem` | 1 | "Attack Speed": the class's seconds (daggers 0.4, one-handed and wands 0.6, two-handed 0.775) divided by it |
+| `ExtraArrows` (`extraArrows`) | a bow's extra arrows per shot, at no arrow cost | | "Multishot" |
+
+- `DrawTime` and `ChargeTime` are one number of the item (a bow's draw is its charge): a block gives one of them.
+- **Overcharge** is what the game's wands roll: damage x (1 + a random 0..overcharge) on every projectile hit. A wand block's own attacks roll
+  it too (their programs read the wand's config, as the game's wand projectiles do), and a wand block without `Overcharge` has none (before
+  0.2.0-dev.32.37 the starter wand's 12% stayed in the item, without its row, and nothing read it). The game's melee swings never read it, so on a
+  sword it only shows in the tooltip.
+- **AttackSpeed** is the item's factor of Kiln's action speed ([services/combat.md](../services/combat.md), "Action speed"): the item's actions
+  run at the kind's multiplier times the weapon class's times the item's, clamped to 0.5..10. Kiln sets it as the mod's value where the world
+  runs (a dedicated server, a host); players with Kiln get the rates from the server. The game's own "Attack Speed" number on a weapon is only
+  shown (nothing reads it); the row follows this field.
+- **ExtraArrows** is not a mechanism yet: Kiln keeps the number by the bow's item and shows the Multishot row, but no bow shoots more arrows
+  for it until a per-weapon release hook reads it (the release hook `Combat.OnRelease` is a separate lane's). Until then a bow shoots as the
+  game's do. For the game's bows today, raise a release's count or chance on the shot ability (below).
+- **Wand multishot.** `WandMoves.Spread` (`"spread"`) is the game's spread shot, `Attack_Player_Wand_IceChain_spread_slow`: two bolts a little
+  apart, each with half the attack's damage, as the game's spread wands do (their projectiles' AttackMod 0.5), and the Multishot row (+1).
+  `WandAttack.Multishot` (`multishot`, 1..255) sends that many projectiles from each of the motion's shots, fanned out (up to 5 degrees a
+  projectile to either side) and splits the damage between all of them: `Moves = WandMoves.Spread, Multishot = 2` is four of a quarter each.
+  A shot the game's Arcane Proliferation skill adds keeps its own count.
+```csharp
+Blocks.Define("frost-fan", new WandBlock
+{
+    Name = "Frost Fan",
+    Stats = new WeaponStats { Level = 10, Overcharge = 0.25, Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.WandDamage] = 0.1 } },
+    Primary = new WandAttack { Cast = new CastBlock { ManaCost = 6 }, Moves = WandMoves.Spread, Multishot = 2, Delivery = frostBolt },
+});
+Blocks.Define("longbow", new WeaponBlock { Name = "Longbow", Class = WeaponClass.Bow, Stats = new WeaponStats { DrawTime = 0.8, ArrowSpeed = 95, ExtraArrows = 1 } });
+```
+For the game's own weapons and armour, the same numbers are fields of the items registry ([registries/items.md](registries/items.md)), and a
+weapon's multishot is its ability's releases ([registries/abilities.md](registries/abilities.md), "A release's chance, count, ammunition and
+skills"). Inside a registry callback (`registry.Alter(stage => ...)`, see [registries/items.md](registries/items.md) "Edit it from C#"):
+```csharp
+var wand = stage.Items["game:weapon_t5_1h_wand_01_ice"];
+wand.Overcharge = 0.4;                         // overcharge 40%: each projectile hit rolls up to 40% more; the "Overcharge" row follows
+wand.AttackSpeed = 1.25;                       // its attacks 25% faster (Kiln's action speed); its "Attack Speed" row follows
+wand.Bonus(EquipBonus.ManaRegen, 5);           // +5 mana regeneration while it is the weapon in use; the row is added if it has none
+stage.Items["game:weapon_t1_2h_greatsword_01"].Bonus(EquipBonus.CritChanceMelee, 0.08);   // any of the 117, on any weapon or armour
+stage.Abilities["game:attack_player_ranged_bow_shoot"].Releases[0].Count.Max = 3;          // multishot: the shot sends up to three arrows
+```
+A bonus applies at the next equip or hotbar switch; a revert, the mod's unload or a hot reload puts the game's configs and rows back.
 
 ## What is derived
 

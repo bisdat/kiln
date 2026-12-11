@@ -396,6 +396,16 @@ internal static partial class Compiler
         var stats = w.Stats != null ? ctx.Part(w.Stats, "stats") : cls.Stats != null ? ctx.Part(cls.Stats, "class.stats") : new WeaponStats();
         var power = stats.Power ?? (stats.Damage != null ? (int)Math.Round(stats.Damage.Total) : null);
         WeaponFields(d, cls, stats, w.Perks, w.Visual, w.Loot, w.Recipe, stats.Damage, power);
+        // the starter's rows stay: the block's go into them by row id when content is ready (GearStats.cs)
+        var rows = new List<JsonObject>();
+        WeaponNumbers(d, cls, stats, rows, wand: false);
+        if (rows.Count > 0)
+        {
+            var merge = new JsonArray(rows.Select(r => (JsonNode)r).ToArray());
+            var game = d.Game;
+            low.AfterCommit(() => GearRuntime.AddRowMerge(ctx.Mod, game, merge));
+            low.Json["rowMerge"] = merge.DeepClone();
+        }
         d.Commit(w.Name, w.Description, w.Source);
         if (w.Moves != null) LowerMoves(d, w.Name, cls, w.Moves);
         Hosted(ctx, low, key, d.Guid, d.Game, ctx.Hits(w.OnHit, "onHit"), ctx.Hits(w.OnKill, "onKill"), []);
@@ -417,10 +427,12 @@ internal static partial class Compiler
         var d = new Draft(ctx, low, key, name, cls.Starter!);
         var stats = w.Stats != null ? ctx.Part(w.Stats, "stats") : cls.Stats != null ? ctx.Part(cls.Stats, "class.stats") : new WeaponStats();
 
-        var first = LowerWandAttack(ctx, low, key, name, "primary", w.Primary, WandMoves.Bolt, main: true);
+        // a wand's own attacks roll its overcharge on every hit, as the game's wand projectiles do (only when it has one: else their programs are as before)
+        var overcharge = stats.Overcharge is > 0;
+        var first = LowerWandAttack(ctx, low, key, name, "primary", w.Primary, WandMoves.Bolt, main: true, overcharge);
         var primary = first.Sequence;
-        var heavy = w.Heavy != null ? LowerWandAttack(ctx, low, key, name, "heavy", w.Heavy, WandMoves.Heavy, main: false).Sequence : primary;
-        var special = w.Special != null ? LowerWandAttack(ctx, low, key, name, "special", w.Special, WandMoves.Special, main: false).Sequence : primary;
+        var heavy = w.Heavy != null ? LowerWandAttack(ctx, low, key, name, "heavy", w.Heavy, WandMoves.Heavy, main: false, overcharge).Sequence : primary;
+        var special = w.Special != null ? LowerWandAttack(ctx, low, key, name, "special", w.Special, WandMoves.Special, main: false, overcharge).Sequence : primary;
         var mainHit = first.Emitter.PrimaryDamage;
 
         // A real cast's main damage comes from the item, not the program (docs/re/abilities.md §2): the wand's power is its primary's number, in its kinds.
@@ -439,6 +451,11 @@ internal static partial class Compiler
         var rows = new JsonArray { Row(RowMana, "Normal", w.Primary.Cast.ManaCost) };
         if (first.Emitter.FirstRadius is { } r) rows.Add(Row(RowRadius, "Float", (int)Math.Round(r * 100)));
         if (first.Emitter.FirstStatusSeconds is { } secs) rows.Add(Row(RowDebuffDuration, "Duration", (int)Math.Round(secs * 1000)));
+        // the game's own "Multishot" row: the projectiles past one that the primary sends (its spread shot, its multishot)
+        if (first.Shots > 1) rows.Add(Row(RowMultishot, "Normal", first.Shots - 1, true));
+        var numbers = new List<JsonObject>();
+        WeaponNumbers(d, cls, stats, numbers, wand: true);
+        foreach (var row in numbers) rows.Add(row);
         d.Rows = rows;
         d.Commit(w.Name, w.Description, w.Source);
         Hosted(ctx, low, key, d.Guid, d.Game, ctx.Hits(w.OnHit, "onHit"), ctx.Hits(w.OnKill, "onKill"), []);
@@ -448,7 +465,8 @@ internal static partial class Compiler
 
     /// <summary>One attack: its flight, and a clone of the motion that sends it. No ammo item: the sequence names the template itself, so the attack does not depend on what the
     /// cast's trigger context carries, as an empty SpawnEntityEvent would (docs/re/abilities.md §2).</summary>
-    private static (string Sequence, EffectEmitter Emitter) LowerWandAttack(BlockContext ctx, Lowered low, string key, string name, string slot, WandAttack a, WandMoves motion, bool main)
+    private static (string Sequence, EffectEmitter Emitter, int Shots) LowerWandAttack(BlockContext ctx, Lowered low, string key, string name, string slot, WandAttack a, WandMoves motion, bool main,
+        bool overcharge = false)
     {
         var mod = ctx.Mod.Id;
         var moves = a.Moves ?? motion;
@@ -462,7 +480,13 @@ internal static partial class Compiler
         if (a.Cast.Charges != null) throw new BlockError(ctx.Block, $"{slot}.cast.charges", "a wand has no charges: its attacks are its own");
         if (a.Cast.StaminaCost < 0) throw new BlockError(ctx.Block, $"{slot}.cast.staminaCost", $"{a.Cast.StaminaCost} is less than 0");
         if (a.Cast.Animation is { } animation && animation != CastAnimation.FastBolt) throw new BlockError(ctx.Block, $"{slot}.cast.animation", "that is a staff's: a wand's motion is its attack's moves");
-        var lowered = LowerDelivery(ctx, low, $"{key}.{slot}", $"{name}.{slot}", a.Delivery, $"{slot}.delivery", primary: main);
+        if (a.Multishot is < 1 or > 255) throw new BlockError(ctx.Block, $"{slot}.multishot", $"{a.Multishot} is outside 1..255");
+        // Each of the motion's own shots (the first Shots of Fires; the rest are skill-gated, as Arcane Proliferation's) sends Multishot projectiles,
+        // and the attack's damage is split between them all, as the game's spread wands halve theirs (their projectiles' AttackMod 0.5).
+        var each = a.Multishot ?? 1;
+        var projectiles = Math.Max(1, moves.Shots) * each;
+        var lowered = LowerDelivery(ctx, low, $"{key}.{slot}", $"{name}.{slot}", a.Delivery, $"{slot}.delivery", primary: main,
+            hits: new HitScale(projectiles > 1 ? 1f / projectiles : 1f, overcharge));
         var seqName = $"{mod}.{name}.{slot}";
         // The attack's VFX takes the place of the motion's first VFX event, at its time.
         var seqFields = a.Cast.Vfx is { } vfx ? VfxData.Notifier(ctx, VfxData.Lower(ctx, vfx, $"{slot}.cast.vfx", Slot.HandR), seqName) : new JsonObject();
@@ -478,6 +502,15 @@ internal static partial class Compiler
             rules[$"events[SpawnEntityEvent#{i}].requiredEntityTag"] = "none";
         }
         foreach (var i in moves.Silenced) rules[$"events[SpawnEntityEvent#{i}].chance"] = 0;
+        if (each > 1)
+            foreach (var i in moves.Fires.Take(Math.Max(1, moves.Shots)))
+            {
+                rules[$"events[SpawnEntityEvent#{i}].minSpawnCount"] = each;
+                rules[$"events[SpawnEntityEvent#{i}].maxSpawnCount"] = each;
+                // a fan: each projectile a yaw of its own, up to 5 degrees a projectile to either side
+                rules[$"events[SpawnEntityEvent#{i}].randomOrientationOffset.minY"] = -5.0 * (each - 1);
+                rules[$"events[SpawnEntityEvent#{i}].randomOrientationOffset.maxY"] = 5.0 * (each - 1);
+            }
         if (a.Cast.ManaCost > 0) rules["events[PayUsageCost#0].impactValues.0xaf236ece"] = a.Cast.ManaCost;
         if (a.Cast.StaminaCost > 0) rules["events[PayUsageCost#0].impactValues.0x727d7f78"] = a.Cast.StaminaCost;
         // Last, and all of the motion's shots, the silenced too, so that they keep their order: a time change re-sorts the events, and [Type#k] counts in the current order,
@@ -491,7 +524,7 @@ internal static partial class Compiler
         low.AfterCommit(() => BlockRuntime.AddRules(ctx.Mod, "sequences", seqName, rules));
         (low.Json["sequenceRules"] ??= new JsonObject()).AsObject()[slot] = rules.DeepClone();
         if (moved != null || moves.HitAt != null) CastMoves(ctx, low, $"{slot}.moves", seqName, moves.Key, moves.Sequence, moved, moves.HitAt, e => e.Type == "SpawnEntityEvent" && moves.Fires.Contains(e.K));
-        return (seqName, lowered.Emitter);
+        return (seqName, lowered.Emitter, projectiles);
     }
 
     // ---- armor --------------------------------------------------------------------------------------------------
@@ -537,12 +570,9 @@ internal static partial class Compiler
         foreach (var c in slot.ClearConfigs)
             if (!bonus.Any(b => string.Equals(b.Key.Config, c, StringComparison.OrdinalIgnoreCase))) d.Rules[$"impactValues.{c}"] = 0;
         var rows = new JsonArray { Row($"0x{RowItemLevel:x8}", "Normal", stats.Level) };
-        foreach (var (b, value) in bonus)
-        {
-            if (b.Whole && value != Math.Floor(value)) throw new BlockError(ctx.Block, $"stats.bonus[{b.Key}]", $"{value}: this bonus is a whole number");
-            d.Rules[$"impactValues.{b.Config}"] = value;
-            rows.Add(Row($"0x{b.Row:x8}", b.Format, (int)Math.Round(b.Format == "Percentage" ? value * 100 : value)));
-        }
+        var bonusRows = new List<JsonObject>();
+        Bonuses(d, stats.Bonus, "stats.bonus", bonusRows);
+        foreach (var row in bonusRows) rows.Add(row);
         d.Rows = rows;
         PerkSlots(d, a.Perks, stats.Rarity, 5, null, "perks", "stats.rarity");
         ArmorLooks(d, a, slot);

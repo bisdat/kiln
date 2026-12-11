@@ -144,6 +144,25 @@ public sealed class ItemBlocksMod : Mod
             Recipe = new RecipeBlock { Needs = { [shard] = 2 } },
         });
 
+        // gear numbers (0.2.0-dev.32.37): bonuses on a weapon, a bow's draw and arrow speed, a wand's overcharge and spread shot; each tooltip row follows
+        Blocks.Define("ember-bow", new WeaponBlock
+        {
+            Name = "Ember Bow", Class = WeaponClass.Bow,
+            Stats = new WeaponStats { Level = 5, DrawTime = 0.8, ArrowSpeed = 95, Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.CritChanceRanged] = 0.06 } },
+            Recipe = new RecipeBlock { Needs = { [shard] = 4 } },
+        });
+        Blocks.Define("ember-fan", new WandBlock
+        {
+            Name = "Ember Fan",
+            Stats = new WeaponStats { Level = 5, Overcharge = 0.2, Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.WandDamage] = 0.1 } },
+            Primary = new WandAttack
+            {
+                Cast = new CastBlock { ManaCost = 5 }, Moves = WandMoves.Spread,
+                Delivery = new ProjectileBlock { Speed = 40, Look = ProjectileLook.Fireball, OnHit = [new EffectBlock { Damage = Damage.Fire(30) }] },
+            },
+            Recipe = new RecipeBlock { Needs = { [shard] = 5 } },
+        });
+
         // gear that scales with where it is found has no recipe: a roll gives it a level and a rarity of its own
         Blocks.Define("ember-relic", new WeaponBlock
         {

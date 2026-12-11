@@ -25,7 +25,8 @@
       {
         "locaId": "0xda23cb46",
         "valueFormat": "Normal",
-        "value": 25
+        "value": 25,
+        "isSigned": true
       }
     ],
     "impactValues.0x17147b63": 1,

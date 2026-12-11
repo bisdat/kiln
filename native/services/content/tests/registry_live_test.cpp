@@ -164,7 +164,82 @@ bool gd_item_config_slot(const Entry& e, const std::string& path, GdValueSlot* o
     out->tip = e.addr + offset + 4, out->tip_format = 0;
     return true;
 }
-bool gd_ui_scale(uint8_t, double v, int64_t* out) { return *out = std::llround(v), true; }
+// the real formats (gamedata_packs.cpp ui_scale): Normal x1, Percentage x100, Duration s -> ms, DurationMilliseconds x1, Float x100
+bool gd_ui_scale(uint8_t format, double v, int64_t* out) {
+    static const double k[] = {1, 100, 1000, 1, 100};
+    if (format > 4) return false;
+    return *out = std::llround(v * k[format]), true;
+}
+// attr-gear R1: every made-up item has configs lists (simple at +0xd0, scaled at +0xd8) and a list of tooltip rows (+0xe0; a row is
+// 16 bytes: locaId +0, valueFormat +4 (one byte), value +8, isSigned +12), as kiln.gamedata gives them (gd_item_rows, gd_item_row_slot,
+// gd_item_config_add: an element of 0x20 bytes, its configId +0, valueFormat +8, value +0x10, made once per list and config)
+constexpr size_t kCfgSimple = 0xd0, kCfgScaled = 0xd8, kRowsAt = 0xe0, kRowSize = 16;
+struct FakeExemplar {
+    uint32_t hash;
+    bool scaled;
+    uint8_t vt;
+    uint8_t format;
+};
+const std::map<uint32_t, FakeExemplar> kFakeExemplars = {
+    {0x5e34f09b, {0xE5E1, false, KILN_CV_INT, 0}},    // gem.damage: a whole number
+    {0x9d74c0c0, {0xE5E1, false, KILN_CV_INT, 0}},    // bonus.health
+    {0xcdfaf8a5, {0xE5E1, false, KILN_CV_INT, 0}},    // bonus.mana
+    {0x7a1297c6, {0xE5E2, false, KILN_CV_FLOAT, 1}},  // CritChance_Adder_Melee (a raw map key)
+    {0xbc34a504, {0xE5E2, false, KILN_CV_FLOAT, 1}},  // overcharge
+    {0x579b2657, {0xE5E2, false, KILN_CV_FLOAT, 2}},  // draw / charge time
+    {0x41a7d373, {0xE5E2, false, KILN_CV_FLOAT, 2}},  // fire time
+    {0x735fbce8, {0xE5E2, false, KILN_CV_FLOAT, 0}},  // parry power
+    {0x1492386b, {0xE5E3, true, KILN_CV_FLOAT, 0}},   // Movement_Sprint: an exemplar in the scaled list
+};
+std::map<std::pair<uintptr_t, uint32_t>, uintptr_t> g_fake_added;
+int g_config_adds = 0;
+bool fake_list(uintptr_t header, uintptr_t* data, uint32_t* n) {
+    uint8_t hb[8] = {};
+    if (!store_below_registry(header, 8, hb)) return false;
+    int32_t rel = 0;
+    std::memcpy(&rel, hb, 4), std::memcpy(n, hb + 4, 4);
+    if (!rel) *n = 0;
+    *data = *n ? header + static_cast<intptr_t>(rel) : 0;
+    return true;
+}
+bool gd_item_rows(const Entry& e, GdItemRows* out, std::string*) {
+    out->kind = 1000, out->id = e.id, out->header = e.addr + kRowsAt, out->field = 40, out->size = kRowSize;
+    out->loca = 0, out->format = 4, out->format_bytes = 1, out->value = 8, out->is_signed = 12;
+    return true;
+}
+bool gd_item_row_slot(const Entry& e, uint32_t loca, GdValueSlot* out, std::string* why) {
+    uintptr_t data = 0;
+    uint32_t n = 0;
+    if (!fake_list(e.addr + kRowsAt, &data, &n)) return *why = "the item's tooltip rows are not readable", false;
+    for (uint32_t i = 0; i < n; ++i) {
+        uint32_t id = 0;
+        std::memcpy(&id, reinterpret_cast<const void*>(data + i * kRowSize), 4);
+        if (id != loca) continue;
+        out->addr = data + i * kRowSize + 8, out->kind = 1000, out->id = e.id, out->field = 41 + static_cast<int32_t>(i), out->tip = 0;
+        out->f = Field{}, out->f.bytes = 4, out->f.vt = KILN_CV_INT, out->f.is_signed = true, out->f.writable = true;
+        return true;
+    }
+    out->absent = true;
+    return *why = "the item has no such tooltip row", false;
+}
+bool gd_item_config_add(const Entry& e, const std::string& path, uint32_t, GdConfigAdd* out, std::string* why) {
+    const uint32_t id = path.size() > 13 ? static_cast<uint32_t>(std::stoul(path.substr(path.rfind('.') + 1), nullptr, 16)) : 0;
+    const auto ex = kFakeExemplars.find(id);
+    if (ex == kFakeExemplars.end()) return *why = "the config is not set anywhere in the game data", false;
+    const uintptr_t header = e.addr + (ex->second.scaled ? kCfgScaled : kCfgSimple);
+    uintptr_t& el = g_fake_added[{header, id}];
+    if (!el) {
+        el = reinterpret_cast<uintptr_t>(near_alloc(header, 0x20));
+        std::memset(reinterpret_cast<void*>(el), 0, 0x20);
+        std::memcpy(reinterpret_cast<void*>(el), &id, 4);
+        std::memcpy(reinterpret_cast<void*>(el + 8), &ex->second.format, 1);
+    }
+    ++g_config_adds;
+    out->kind = 1000, out->id = e.id, out->header = header, out->header_field = 30, out->element = el, out->hash = ex->second.hash, out->size = 0x20;
+    out->value = Field{}, out->value.bytes = 4, out->value.vt = ex->second.vt, out->value.is_signed = true, out->value.writable = true;
+    out->value_addr = el + 0x10, out->value_field = 31, out->format = ex->second.format;
+    return true;
+}
 // dev.32: a made-up kiln.gamedata world for the creatures, arsenals and perks registries (registry_gd_live_test.cpp fills it):
 // entries by GUID, value slots by (entry id, path), the paths an entry lacks (a component it has none of), a perk's one value.
 struct GdSectionFake {
@@ -379,6 +454,8 @@ void world() {
     g_generations.clear();
     g_gd_slot_paths.clear();
     g_write_limits.clear(); g_before_write = {}; g_after_each_write = {}; g_fail_addrs.clear(); g_integer_impacts.clear();
+    g_fake_added.clear(), g_config_adds = 0;
+    g.list_copies.clear(), g.row_cells.clear(), g.row_lists.clear();  // attr-gear R1: the made-up memory starts over below
     g_registry_type_size = [](const char* q) -> uint32_t { return std::string(q) == "keen::KnowledgeQueryData" ? 12u : 0u; };
     std::string e;
     store_reset(false, &e);
@@ -399,6 +476,7 @@ void world() {
     Field socket = fld("gemSlotOverride", 0x98, 1, KILN_CV_BOOL); socket.type_name = "keen::GemSlotOverride";
     add_field(I.schema, socket); // refl.cpp single_scalar flattens {isSet} to the parent path
     add_field(I.schema, fld("itemLevelRange.minLevel", 0x10, 4, KILN_CV_INT));
+    add_field(I.schema, fld("equipment.placedEntityLocalSpawnVelocity.z", 0xf0, 4, KILN_CV_FLOAT));  // attr-gear: launch.speed, arrowSpeed
     add_field(I.schema, fld("itemLevelRange.maxLevel", 0x14, 4, KILN_CV_INT));
     for (int i = 0; i < 5; ++i) {
         Field pr = fld(("perkReferences[" + std::to_string(i) + "]").c_str(), 0x30 + 16 * i, 16, KILN_CV_GUID);
@@ -458,6 +536,13 @@ void world() {
     }
     mem<uint16_t>(SKILL_AT, 3), mem<uint16_t>(ROOT_AT, 1);  // the skill nodes' costs
     skill_tree();
+    // attr-gear R1: the wood's own configs (one, 0xc0ffee01 = 7, in its simple list) and tooltip rows (one, 0x00aaaa01 = 7)
+    const size_t own_el = 0x5E000, entries = 0x5E040, rows = 0x5E100;
+    mem<uint32_t>(own_el, 0xc0ffee01), mem<int32_t>(own_el + 0x10, 7);
+    mem<uint32_t>(entries, 0xE5E1), mem<int32_t>(entries + 4, static_cast<int32_t>(own_el - (entries + 4))), mem<uint32_t>(entries + 8, 0x20);
+    mem<int32_t>(WOOD_AT + kCfgSimple, static_cast<int32_t>(entries - (WOOD_AT + kCfgSimple))), mem<uint32_t>(WOOD_AT + kCfgSimple + 4, 1);
+    mem<uint32_t>(rows, 0x00aaaa01), mem<int32_t>(rows + 8, 7), mem<uint8_t>(rows + 12, 1);
+    mem<int32_t>(WOOD_AT + kRowsAt, static_cast<int32_t>(rows - (WOOD_AT + kRowsAt))), mem<uint32_t>(WOOD_AT + kRowsAt + 4, 1);
 }
 void add_drop_table() { add_entry(g_regs[KILN_CONTENT_DROPS], 0x444, "DT_Wolf", 0x30000, G3); }
 
@@ -579,7 +664,9 @@ void stage(const std::vector<PackFile>& files, const std::vector<registry::Batch
         g_stage_extra(in);
         in.result = registry::compose(sc, in.base, old, mods);
     }
-    in.decoded.insert({"skills.cost", "items.socket", "items.perks", "items.manaCost", "items.staminaCost", "items.gem.damage", "items.gem.debuffDuration", "items.buff.duration", "recipes.unlock", "loot.stack.max", "loot.rarities", "loot.fixedRarity", "items.maxStack", "items.rarity", "items.power", "recipes.duration", "recipes.inputs", "recipes.outputs", "drops.entries"});
+    in.decoded.insert({"skills.cost", "items.socket", "items.perks", "items.manaCost", "items.staminaCost", "items.gem.damage", "items.gem.debuffDuration", "items.buff.duration", "recipes.unlock", "loot.stack.max", "loot.rarities", "loot.fixedRarity", "items.maxStack", "items.rarity", "items.power", "recipes.duration", "recipes.inputs", "recipes.outputs", "drops.entries",
+                       "items.bonus.health", "items.bonus.mana", "items.configs", "items.overcharge", "items.drawTime", "items.chargeTime",
+                       "items.fireTime", "items.parryPower", "items.attackSpeedShown", "items.attackSpeed", "items.launch.speed", "items.arrowSpeed"});
     in.report = [](const registry::Result& r, bool) {
         g_last_report = r;
         ++g_reports;
@@ -912,7 +999,9 @@ void perks_costs_unlock_loot() {
     check(std::memcmp(g_arena + WOOD_AT + 0x40, P2, 16) == 0 && at<uint32_t>(WOOD_AT + 0x84) == 0x902, "perk_b appended into slot 1, its id with it");
     check(at<float>(SWORD_AT + 0x40) == 15.0f, "manaCost x1.5: 15");
     check(at<int32_t>(SWORD_AT + 0x44) == 15, "its tooltip row follows: 15");
-    check(reported("items[game:material_t1_wood_logs].staminaCost: the item has no such configuration"), "staminaCost on an item without the config: refused, loud");
+    // attr-gear R1: an item without the config gets one where kiln.gamedata can build it; here no game data sets StaminaCost
+    check(reported("items[game:material_t1_wood_logs].staminaCost: Kiln cannot add this config to the item"),
+          "staminaCost on an item without the config, where Kiln cannot build one: refused alone, loud");
     check(at<uint32_t>(PLANK_AT + 0x50) == 0 && at<uint32_t>(PLANK_AT + 0x58) == 0, "unlock always: the knowledge requirement cleared");
     check(at<uint32_t>(0x40004) == 10, "loot stack.max x2: 10");
     const registry::FieldRef perks{"items", "game:material_t1_wood_logs", "perks"};
@@ -950,7 +1039,8 @@ void item_impact_configs() {
     check(at<int32_t>(SWORD_AT + 0xa0) == 14 && at<int32_t>(SWORD_AT + 0xa4) == 14, "gem.damage 14 on its whole-number storage, the tooltip 14");
     check(at<int64_t>(SWORD_AT + 0xa8) == 9'000'000'000ll && at<int32_t>(SWORD_AT + 0xb0) == 9, "gem.debuffDuration x1.5: 9 s in nanoseconds, the tooltip 9");
     check(at<int64_t>(SWORD_AT + 0xb8) == 1'800'000'000'000ll && at<int32_t>(SWORD_AT + 0xc0) == 1800, "buff.duration 1800 s");
-    check(reported("items[game:material_t1_wood_logs].gem.damage: the item has no such configuration"), "gem.damage of an item without it: refused alone, loud");
+    // attr-gear R1: an absolute value on an item without the config adds it (it was refused alone before)
+    check(!reported("items[game:material_t1_wood_logs].gem.damage") && g_config_adds > 0, "gem.damage of an item without it: added");
     const auto row = json_field({"items", "game:sword_t2", "gem.damage"});
     check(row["result"] == 14, "registry.json reports the gem's damage as the field");
     // a fraction on the whole-number storage: refused with the stable token, the value kept
@@ -980,6 +1070,246 @@ void item_impact_configs() {
     rc = registry_live_read("items", "game:sword_t2", "gem.damage", &text);
     check(rc == KILN_OK && text != "null" && std::stod(text) == 14, "the gem's damage reads in a world: rc " + std::to_string(rc) + " " + text);
     check(registry_live_read("items", "game:no_such_item", "gem.damage", &text) == KILN_ERR_NOT_FOUND, "an id no world has stays NOT_FOUND");
+}
+
+// attr-gear R1: a config and its tooltip row added to an item that lacks them, as the registry's own layers of the two list headers
+struct ListEl {
+    uint32_t id;
+    int32_t value;
+    bool operator==(const ListEl&) const = default;
+};
+std::vector<ListEl> wood_configs(size_t header = WOOD_AT + kCfgSimple) {
+    std::vector<ListEl> out;
+    const int32_t rel = at<int32_t>(header);
+    const uint32_t n = rel ? at<uint32_t>(header + 4) : 0;
+    for (uint32_t i = 0; i < n; ++i) {
+        const size_t e = header + rel + i * 12;
+        const size_t data = e + 4 + at<int32_t>(e + 4);
+        out.push_back({at<uint32_t>(data), at<int32_t>(data + 0x10)});
+    }
+    return out;
+}
+std::vector<ListEl> wood_rows(size_t header = WOOD_AT + kRowsAt) {
+    std::vector<ListEl> out;
+    const int32_t rel = at<int32_t>(header);
+    const uint32_t n = rel ? at<uint32_t>(header + 4) : 0;
+    for (uint32_t i = 0; i < n; ++i) out.push_back({at<uint32_t>(header + rel + i * kRowSize), at<int32_t>(header + rel + i * kRowSize + 8)});
+    return out;
+}
+std::string list_text(const std::vector<ListEl>& l) {
+    std::string t;
+    for (const ListEl& x : l) t += (t.empty() ? "" : ", ") + std::to_string(x.id) + "=" + std::to_string(x.value);
+    return "[" + t + "]";
+}
+void item_config_adds() {
+    world();
+    const uint64_t simple0 = at<uint64_t>(WOOD_AT + kCfgSimple), rows0 = at<uint64_t>(WOOD_AT + kRowsAt);
+    g_files = {{"m/content/a.json", R"({"registry": {"alter": [
+        {"registry": "items", "select": {"id": "game:material_t1_wood_logs"}, "field": "bonus.mana", "op": 20},
+        {"registry": "items", "select": {"id": "game:material_t1_wood_logs"}, "field": "bonus.health", "op": 25}
+    ]}})"}};
+    const auto files = files_of({{"m", "m/content/a.json"}});
+    stage(files);
+    registry_live_world_begin();  // reads below are a world's (the add path's own read)
+    apply_registry_files(files);
+    // the item's own config first, then the adds in a stable order (named fields by name: bonus.health before bonus.mana)
+    const std::vector<ListEl> want_cfg = {{0xc0ffee01, 7}, {0x9d74c0c0, 25}, {0xcdfaf8a5, 20}};
+    check(wood_configs() == want_cfg, "two configs added after the item's own, health then mana: " + list_text(wood_configs()));
+    const std::vector<ListEl> want_rows = {{0x00aaaa01, 7}, {0xf38b388c, 25}, {0xda23cb46, 20}};
+    check(wood_rows() == want_rows, "their tooltip rows added after the item's own, in the same order: " + list_text(wood_rows()));
+    check(at<uint8_t>(WOOD_AT + kRowsAt + at<int32_t>(WOOD_AT + kRowsAt) + kRowSize + 12) == 1, "an added row takes the regmap row's isSigned");
+    check(json_field({"items", "game:material_t1_wood_logs", "bonus.health"})["result"] == 25, "registry.json reports the added value");
+    check(g_fake_added.size() == 2, "one element per config");
+    std::string text;
+    KilnResult rc = registry_live_read("items", "game:material_t1_wood_logs", "bonus.health", &text);
+    check(rc == KILN_OK && text != "null" && std::stod(text) == 25, "the added config reads its value: rc " + std::to_string(rc) + " " + text);
+    rc = registry_live_read("items", "game:material_t1_wood_logs", "bonus.health", &text, "m");
+    check(rc == KILN_OK && text == "null", "a pass read without the mod's own rows reads none, as before the add (P118): " + text);
+    // a second pass: the same elements and list copies, the value and its row follow
+    const uint64_t simple1 = at<uint64_t>(WOOD_AT + kCfgSimple);
+    g_files["m/content/a.json"] = R"({"registry": {"alter": [
+        {"registry": "items", "select": {"id": "game:material_t1_wood_logs"}, "field": "bonus.mana", "op": 20},
+        {"registry": "items", "select": {"id": "game:material_t1_wood_logs"}, "field": "bonus.health", "op": 30}
+    ]}})";
+    apply_registry_files(files);
+    check(wood_configs() == std::vector<ListEl>{{0xc0ffee01, 7}, {0x9d74c0c0, 30}, {0xcdfaf8a5, 20}} && g_fake_added.size() == 2,
+          "a second pass: the same elements, the new value: " + list_text(wood_configs()));
+    check(at<uint64_t>(WOOD_AT + kCfgSimple) == simple1, "the same list below and the same adds give the same list copy");
+    check(wood_rows() == std::vector<ListEl>{{0x00aaaa01, 7}, {0xf38b388c, 30}, {0xda23cb46, 20}}, "the row follows: " + list_text(wood_rows()));
+    // a relative edit has no number to change where the item has none: refused, nothing added
+    g_files["m/content/a.json"] = R"({"registry": {"alter": [
+        {"registry": "items", "select": {"id": "game:material_stone"}, "field": "bonus.health", "op": {"add": 5}}
+    ]}})";
+    apply_registry_files(files);
+    check(reported("has no number to change here") && at<uint64_t>(STONE_AT + kCfgSimple) == 0 && at<uint64_t>(STONE_AT + kRowsAt) == 0,
+          "a relative op on an item without the config is refused and adds nothing");
+    // taking the registry's layer off puts the game's lists back
+    check(at<uint64_t>(WOOD_AT + kCfgSimple) == simple0 && at<uint64_t>(WOOD_AT + kRowsAt) == rows0, "the edits gone: both lists are the game's again");
+    rc = registry_live_read("items", "game:material_t1_wood_logs", "bonus.health", &text);
+    check(rc == KILN_OK && text == "null", "and the field reads none again: " + text);
+    // a list a pack put in place below (kiln.gamedata's whole uiValues list, a block item's rows): the registry's row after its rows
+    const size_t pack_rows = 0x5E200;
+    mem<uint32_t>(pack_rows, 0x00bbbb01), mem<int32_t>(pack_rows + 8, 3), mem<uint32_t>(pack_rows + kRowSize, 0x00bbbb02), mem<int32_t>(pack_rows + kRowSize + 8, 4);
+    int32_t prel = static_cast<int32_t>(A(pack_rows) - A(WOOD_AT + kRowsAt));
+    uint8_t ph[8];
+    const uint32_t two = 2;
+    std::memcpy(ph, &prel, 4), std::memcpy(ph + 4, &two, 4);
+    set_owner_label(PACK, "pack blocks");
+    store_put(PACK, kPackSeq, 1000, WOOD, 40, kGdSubUi, A(WOOD_AT + kRowsAt), 8, ph, "blocks: content/items.json");
+    g_files["m/content/a.json"] = R"({"registry": {"alter": [
+        {"registry": "items", "select": {"id": "game:material_t1_wood_logs"}, "field": "bonus.health", "op": 40}
+    ]}})";
+    apply_registry_files(files);
+    check(wood_rows() == std::vector<ListEl>{{0x00bbbb01, 3}, {0x00bbbb02, 4}, {0xf38b388c, 40}}, "the pack's rows, then the registry's: " + list_text(wood_rows()));
+    // the pack's list taken off: the registry's row goes over the game's rows again
+    store_drop(PACK, A(WOOD_AT + kRowsAt));
+    std::string ferr;
+    store_flush(&ferr);
+    check(wood_rows() == std::vector<ListEl>{{0x00aaaa01, 7}, {0xf38b388c, 40}}, "the pack's list gone: over the game's rows: " + list_text(wood_rows()));
+    // another writer replaces the configs list after Kiln's layer: it stays theirs, said in Kiln words
+    mem<uint64_t>(WOOD_AT + kCfgSimple, simple0);
+    apply_registry_files(files);
+    check(at<uint64_t>(WOOD_AT + kCfgSimple) == simple0, "the other writer's list stays");
+    check(reported("items[game:material_t1_wood_logs].bonus.health was written by another writer after Kiln's layer"), "and the report names the Kiln field");
+}
+// attr-gear R1: two bands and a raw map key: a generation-1 add over a generation-0 add of the same config is one element (the list
+// below already holds it); a whole-number config refuses a fraction (not_exact) as an existing one does
+void item_config_add_bands_and_exact() {
+    world();
+    g_generations = {{"gate", 1}};
+    g_files = {{"m/content/a.json", R"({"registry": {"alter": [{"registry": "items", "select": {"id": "game:material_t1_wood_logs"}, "field": "bonus.health", "op": 25}]}})"},
+               {"gate/content/a.json", R"({"registry": {"alter": [{"registry": "items", "select": {"id": "game:material_t1_wood_logs"}, "field": "bonus.health", "op": 50}]}})"}};
+    const auto files = files_of({{"m", "m/content/a.json"}, {"gate", "gate/content/a.json"}});
+    stage(files);
+    apply_registry_files(files);
+    check(wood_configs() == std::vector<ListEl>{{0xc0ffee01, 7}, {0x9d74c0c0, 50}}, "one element, the generation-1 value on top: " + list_text(wood_configs()));
+    check(wood_rows() == std::vector<ListEl>{{0x00aaaa01, 7}, {0xf38b388c, 50}}, "one row: " + list_text(wood_rows()));
+    g_generations.clear();
+    world();
+    g_files = {{"m/content/a.json", R"({"registry": {"alter": [{"registry": "items", "select": {"id": "game:material_t1_wood_logs"}, "field": "bonus.health", "op": 2.5}]}})"}};
+    const auto one = files_of({{"m", "m/content/a.json"}});
+    stage(one);
+    apply_registry_files(one);
+    check(reported("not_exact: items.bonus.health of game:material_t1_wood_logs is a whole number on this build"), "a fraction on an added whole-number config: not_exact");
+    check(wood_configs() == std::vector<ListEl>{{0xc0ffee01, 7}}, "and nothing is added: " + list_text(wood_configs()));
+}
+
+// attr-gear R2/R3: items.configs adds a key the item lacks with its equipment row (gear_rows.g.h); the weapon fields add their
+// configs and rows (overcharge, drawTime / chargeTime one value), a tooltip row alone (attackSpeedShown), a member's row
+// (arrowSpeed, one value with launch.speed) and Kiln's attack speed factor (kiln.internal.actionspeed)
+std::map<uint32_t, std::pair<double, KilnOwner>> g_as_set;
+KilnResult KILN_CALL as_set(uint32_t item, double rate, KilnOwner owner) {
+    if (rate <= 0 || rate == 1) g_as_set.erase(item);
+    else g_as_set[item] = {rate, owner};
+    return KILN_OK;
+}
+double KILN_CALL as_rate(uint32_t item, KilnOwner* owner) {
+    const auto it = g_as_set.find(item);
+    if (owner) *owner = it == g_as_set.end() ? 0 : it->second.second;
+    return it == g_as_set.end() ? 1.0 : it->second.first;
+}
+const KilnActionSpeedInternalApi kFakeActionSpeed = {{sizeof(KilnActionSpeedInternalApi), KILN_ACTIONSPEED_INTERNAL_VERSION}, &as_set, &as_rate};
+size_t g_as_cells = 0;
+double* arena_action_speed_cell() { return reinterpret_cast<double*>(g_arena + 0x7F800 + 8 * g_as_cells++); }
+float wood_float_config(uint32_t id) {
+    const size_t header = WOOD_AT + kCfgSimple;
+    const int32_t rel = at<int32_t>(header);
+    const uint32_t n = rel ? at<uint32_t>(header + 4) : 0;
+    for (uint32_t i = 0; i < n; ++i) {
+        const size_t e = header + rel + i * 12;
+        const size_t data = e + 4 + at<int32_t>(e + 4);
+        if (at<uint32_t>(data) == id) return at<float>(data + 0x10);
+    }
+    return -1;
+}
+void item_weapon_fields() {
+    auto run = [](const std::string& text) {
+        world();
+        g_action_speed.clear(), g_as_set.clear(), g_as_cells = 0;
+        g_action_speed_api = [] { return &kFakeActionSpeed; };
+        g_action_speed_cell = &arena_action_speed_cell;
+        g_stage_extra = [](RegistryLive& in) {
+            // what the model gives from the regmap (registry_model_test holds the model's side): fields one value with another, the
+            // raw map keys a named field covers (on a map that adds keys, whether the item carries the key or not)
+            in.base.same_as["items"] = {{"chargeTime", "drawTime"}, {"arrowSpeed", "launch.speed"}};
+            for (auto& e : in.base.registries["items"]) {
+                e.fields["attackSpeed"] = registry::Value::number(1);
+                e.covers["configs.0x9d74c0c0"] = "bonus.health";
+                if (e.id == "game:material_t1_wood_logs")  // the wood carries one config of its own (world())
+                    e.fields["configs"] = make_struct({{"0xc0ffee01", make_struct({{"kind", registry::Value::text("sint32")}, {"value", registry::Value::integer(7)}})}});
+            }
+        };
+        g_files = {{"m/content/a.json", text}};
+        const auto files = files_of({{"m", "m/content/a.json"}});
+        stage(files);
+        registry_live_world_begin();
+        apply_registry_files(files);
+        for (const auto& r : g_last_report.refused) std::fprintf(stderr, "  refused: %s\n", r.reason.c_str());
+    };
+    auto edit = [](const std::string& id, const std::string& field, const std::string& op) {
+        return R"({"registry": "items", "select": {"id": "game:)" + id + R"("}, "field": ")" + field + R"(", "op": )" + op + "}";
+    };
+    // items.configs: CritChance_Adder_Melee (a float) on the wood, which lacks it: added, its gear row (Percentage, signed) after the rows
+    run(R"({"registry": {"alter": [)" + edit("material_t1_wood_logs", "configs.0x7a1297c6", "0.08") + "]}}");
+    check(std::fabs(wood_float_config(0x7a1297c6) - 0.08f) < 1e-6, "configs.0x7a1297c6 added to the wood with 0.08");
+    check(wood_rows() == std::vector<ListEl>{{0x00aaaa01, 7}, {0x380ba786, 8}}, "its gear row follows, 8 %: " + list_text(wood_rows()));
+    {
+        std::string t;
+        const KilnResult rc = registry_live_read("items", "game:material_t1_wood_logs", "configs.0x7a1297c6", &t);
+        check(rc == KILN_OK && t != "null" && std::fabs(std::stod(t) - 0.08) < 1e-6, "the added key reads its value by its key: " + t);
+    }
+    // a raw key a named field covers is that field (P113): configs.0x9d74c0c0 is bonus.health, one value, the row of the named field
+    run(R"({"registry": {"alter": [)" + edit("material_t1_wood_logs", "bonus.health", "10") + "," + edit("material_t1_wood_logs", "configs.0x9d74c0c0", "30") + "]}}");
+    check(wood_configs() == std::vector<ListEl>{{0xc0ffee01, 7}, {0x9d74c0c0, 30}}, "bonus.health and configs.0x9d74c0c0 are one value, the later wins: " + list_text(wood_configs()));
+    check(json_field({"items", "game:material_t1_wood_logs", "bonus.health"})["result"] == 30, "the report names the named field");
+    // a relative op on a key the item lacks: no number to change, nothing added
+    run(R"({"registry": {"alter": [)" + edit("material_t1_wood_logs", "configs.0x7a1297c6", R"({"mul": 2})") + "]}}");
+    check(reported("has no number to change here") && wood_configs() == std::vector<ListEl>{{0xc0ffee01, 7}}, "a relative op on an absent key adds nothing");
+    // overcharge on an item without it: the config and its Overcharge row (Percentage, isSigned false)
+    run(R"({"registry": {"alter": [)" + edit("material_t1_wood_logs", "overcharge", "0.4") + "]}}");
+    check(std::fabs(wood_float_config(0xbc34a504) - 0.4f) < 1e-6 && wood_rows() == std::vector<ListEl>{{0x00aaaa01, 7}, {0x385ebd13, 40}},
+          "overcharge 0.4 added with its row, 40 %: " + list_text(wood_rows()));
+    const size_t rows_at = WOOD_AT + kRowsAt + at<int32_t>(WOOD_AT + kRowsAt);
+    check(at<uint8_t>(rows_at + kRowSize + 4) == 1 && at<uint8_t>(rows_at + kRowSize + 12) == 0, "the row's format Percentage, isSigned false");
+    // drawTime and chargeTime are one value: the later edit wins, its row is the one added, Conflicts names both
+    run(R"({"registry": {"alter": [)" + edit("material_t1_wood_logs", "drawTime", "1.5") + "," + edit("material_t1_wood_logs", "chargeTime", "2") + "]}}");
+    check(std::fabs(wood_float_config(0x579b2657) - 2.0f) < 1e-6, "one config: the later edit (chargeTime 2) wins");
+    check(wood_rows() == std::vector<ListEl>{{0x00aaaa01, 7}, {0x5c76837c, 2000}}, "the Charge Time row (the name the later edit used), 2000 ms: " + list_text(wood_rows()));
+    const auto dt = json_field({"items", "game:material_t1_wood_logs", "drawTime"});
+    check(dt["result"] == 2 && dt.dump().find("chargeTime") != std::string::npos, "registry.json: drawTime's chain names chargeTime: " + dt.dump());
+    std::string text;
+    check(registry_live_read("items", "game:material_t1_wood_logs", "chargeTime", &text) == KILN_OK && text != "null" && std::stod(text) == 2,
+          "chargeTime reads the one value: " + text);
+    // attackSpeedShown: the Attack Speed row alone, added where the item has none (Duration: 0.5 s shows 500 ms)
+    run(R"({"registry": {"alter": [)" + edit("material_t1_wood_logs", "attackSpeedShown", "0.5") + "]}}");
+    check(wood_rows() == std::vector<ListEl>{{0x00aaaa01, 7}, {0xce1adcb5, 500}}, "the Attack Speed row added: " + list_text(wood_rows()));
+    check(registry_live_read("items", "game:material_t1_wood_logs", "attackSpeedShown", &text) == KILN_OK && text != "null" && std::stod(text) == 0.5,
+          "it reads 0.5 s: " + text);
+    check(registry_live_read("items", "game:material_stone", "attackSpeedShown", &text) == KILN_OK && text == "null", "an item without the row reads null");
+    // arrowSpeed: the member (launch.speed's) and the Arrow Speed row, the share above 75 m/s (90 m/s: 20 %)
+    run(R"({"registry": {"alter": [)" + edit("material_t1_wood_logs", "arrowSpeed", "90") + "," + edit("material_stone", "launch.speed", "100") + "]}}");
+    check(at<float>(WOOD_AT + 0xf0) == 90.0f && wood_rows() == std::vector<ListEl>{{0x00aaaa01, 7}, {0x036b8596, 20}}, "arrowSpeed 90 and its row 20 %: " + list_text(wood_rows()));
+    check(at<float>(STONE_AT + 0xf0) == 100.0f && at<uint64_t>(STONE_AT + kRowsAt) == 0, "launch.speed alone adds no Arrow Speed row to an item without one");
+    // a row the item has follows launch.speed too: the wood's own row list gets an Arrow Speed row of 20 (90 m/s)
+    world();
+    const size_t two_rows = 0x5E300;
+    mem<uint32_t>(two_rows, 0x00aaaa01), mem<int32_t>(two_rows + 8, 7), mem<uint32_t>(two_rows + kRowSize, 0x036b8596), mem<int32_t>(two_rows + kRowSize + 8, 20);
+    mem<int32_t>(WOOD_AT + kRowsAt, static_cast<int32_t>(two_rows - (WOOD_AT + kRowsAt))), mem<uint32_t>(WOOD_AT + kRowsAt + 4, 2);
+    mem<float>(WOOD_AT + 0xf0, 90.0f);
+    g_files = {{"m/content/a.json", R"({"registry": {"alter": [)" + edit("material_t1_wood_logs", "launch.speed", "100") + "]}}"}};
+    const auto lf = files_of({{"m", "m/content/a.json"}});
+    stage(lf);
+    apply_registry_files(lf);
+    check(at<int32_t>(two_rows + kRowSize + 8) == 33, "the wood's own Arrow Speed row follows launch.speed: 100 m/s shows 33 %");
+    // attackSpeed: kiln.combat takes the factor (1.25) after the flush, and an item's own Attack Speed row shows its seconds / factor
+    run(R"({"registry": {"alter": [)" + edit("material_t1_wood_logs", "attackSpeed", "1.25") + "," + edit("material_stone", "attackSpeed", R"({"mul": 1.5})") + "]}}");
+    check(g_as_set.count(WOOD) && g_as_set[WOOD].first == 1.25 && g_as_set.count(STONE) && g_as_set[STONE].first == 1.5,
+          "kiln.combat holds the items' factors: 1.25, and 1.5 over the game's 1");
+    check(registry_live_read("items", "game:material_t1_wood_logs", "attackSpeed", &text) == KILN_OK && std::stod(text) == 1.25, "it reads 1.25: " + text);
+    run(R"({"registry": {"alter": []}})");
+    check(g_as_set.empty(), "the edits gone: kiln.combat forgets the factors");
+    g_action_speed_api = &action_speed_service;
+    g_action_speed_cell = &heap_action_speed_cell;
 }
 
 // fields the live back-end does not take are refused loudly; restart fields are not touched and not refused
@@ -3671,6 +4001,9 @@ int main() {
         {"enum_refusal_names_the_kiln_field", enum_refusal_names_the_kiln_field},
         {"perks_costs_unlock_loot", perks_costs_unlock_loot},
         {"item_impact_configs", item_impact_configs},
+        {"item_config_adds", item_config_adds},
+        {"item_config_add_bands_and_exact", item_config_add_bands_and_exact},
+        {"item_weapon_fields", item_weapon_fields},
         {"refusals_and_restart_fields", refusals_and_restart_fields},
         {"hot_reload", hot_reload},
         {"restart_required_on_reload", restart_required_on_reload},

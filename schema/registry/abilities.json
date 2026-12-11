@@ -3,10 +3,10 @@
   "registrySchema": 1,
   "registry": "abilities",
   "typeName": "Ability",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "stability": "experimental",
   "experimentalId": "KILNX031",
-  "doc": "Every action the game plays as a timed sequence: spell casts, weapon attacks, abilities (the double jump, the dodge, blink), item uses and creature attacks. Their timing: when a cast releases what it spawns, when a hit lands, when the cost is paid and when a buff is applied, and how long the ability lasts; since 0.1.2 each of its events of these kinds by its place (hits[2].time), and what some of them do: an impulse's push, a hit's lifetime, a buff's duration, the costs an event pays itself or skips. Costs are otherwise the item's (items.manaCost, items.staminaCost); the game has no cooldown for players beyond this timing.",
+  "doc": "Every action the game plays as a timed sequence: spell casts, weapon attacks, abilities (the double jump, the dodge, blink), item uses and creature attacks. Their timing: when a cast releases what it spawns, when a hit lands, when the cost is paid and when a buff is applied, and how long the ability lasts; since 0.1.2 each of its events of these kinds by its place (hits[2].time), and what some of them do: an impulse's push, a hit's lifetime, a buff's duration, the costs an event pays itself or skips; since 0.1.4 a release's chance, count, ammunition use and the skills it needs or is stopped by. Costs are otherwise the item's (items.manaCost, items.staminaCost); the game has no cooldown for players beyond this timing.",
   "ids": {
     "game": "game:<stable name>",
     "mod": "<mod id>:<name>",
@@ -110,7 +110,7 @@
       "maxItems": 4096,
       "applies": "now",
       "ops": "list",
-      "doc": "The ability's releases (what it spawns: a projectile, a thrown item, a summon) in the game's order: index i in a field path (releases[1].time) is the i-th release, and releases[0] is the first. The ability keeps its events: only their values change (none is added, removed or reordered by an index). Since 0.2.0-dev.32.2.",
+      "doc": "The ability's releases (what it spawns: a projectile, a thrown item, a summon) in the game's order: index i in a field path (releases[1].time) is the i-th release, and releases[0] is the first. The ability keeps its events: only their values change (none is added, removed or reordered by an index). Since 0.2.0-dev.32.2. Since abilities 0.1.4 each release also has its chance, count, ammunition use (consume) and skill conditions (skill, forbiddenSkill).",
       "of": {
         "type": "struct",
         "typeName": "RegistryAbilityRelease",
@@ -122,6 +122,59 @@
             "max": 9223372036,
             "ops": "number",
             "doc": "When this event happens, in seconds from the ability's start. An edit moves this event alone; when timing.release is edited too, an event with a time of its own keeps it and timing.release moves the others of its moment. A time after the ability ends never comes.",
+            "joinedClient": "now"
+          },
+          "chance": {
+            "type": "float",
+            "min": 0,
+            "max": 1,
+            "ops": "number",
+            "doc": "The chance this release spawns at all, from 0 to 1, rolled once each time its moment comes (0.2: one time in five); 1 always spawns. A failed roll spawns nothing of this release, whatever its count. Read at each release. Since abilities 0.1.4.",
+            "joinedClient": "now"
+          },
+          "count": {
+            "type": "struct",
+            "typeName": "RegistryAbilityReleaseCount",
+            "doc": "How many things this release spawns when it spawns (its skills and chance passed): a whole number from min to max, picked anew each time; a max at or below min always spawns min, and 0 spawns none. Each one is a projectile, thrown item or summon of its own, and each uses up ammunition while consume is on. Read at each release. Since abilities 0.1.4.",
+            "fields": {
+              "min": {
+                "type": "int",
+                "min": 0,
+                "max": 255,
+                "ops": "number",
+                "doc": "The fewest things this release spawns, 0 to 255.",
+                "joinedClient": "now"
+              },
+              "max": {
+                "type": "int",
+                "min": 0,
+                "max": 255,
+                "ops": "number",
+                "doc": "The most things this release spawns, 0 to 255; at or below min the count is always min.",
+                "joinedClient": "now"
+              }
+            }
+          },
+          "consume": {
+            "type": "bool",
+            "ops": "set",
+            "doc": "Whether each thing this release spawns uses up one of the item the ability spends (the arrow a bow shot fires, the item thrown): true takes one for each thing spawned, false spawns it for free. Read at each spawn. Since abilities 0.1.4.",
+            "joinedClient": "now"
+          },
+          "skill": {
+            "type": "ref",
+            "registry": "skills",
+            "optional": true,
+            "ops": "set",
+            "doc": "The skill node (skills registry) the character must have unlocked for this release to spawn; null: no such condition. A character without a skill tree (a creature) never spawns a release that needs one. Checked at each release, before its chance. A node the world's skill tree does not have is refused. Since abilities 0.1.4.",
+            "joinedClient": "now"
+          },
+          "forbiddenSkill": {
+            "type": "ref",
+            "registry": "skills",
+            "optional": true,
+            "ops": "set",
+            "doc": "The skill node (skills registry) that stops this release: a character who has it unlocked never spawns it; null: no such condition. A character without a skill tree is never stopped by it. Checked at each release, before its chance. A node the world's skill tree does not have is refused. Since abilities 0.1.4.",
             "joinedClient": "now"
           }
         }

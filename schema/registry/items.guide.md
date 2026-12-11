@@ -27,9 +27,38 @@ An item's own effect numbers (items 0.1.2 to 0.1.4, dev.32) are its impact confi
 - `bonus.*` (`health`, `stamina`, `mana`, their `*Regen`, `meleeDamage`, `rangedDamage`, `magicDamage`, `movement`, `attribute`):
   what a food's buff or worn gear adds to its user.
 - `restore.health`, `restore.mana`, `restore.healthShare` (a bandage's share), `restore.manaGain` (a mana-over-time potion's per tick).
-- Each is read when the item's effect starts; an item without the value reads `null` and refuses an edit for that item alone. The
-  whole-number ones refuse a fraction (`not_exact`). An item that applies a buff with its own amount replaces the buff's
-  `magnitude` ([buffs](buffs.md)): edit the item's field.
+- Each is read when the item's effect starts. An item without the value reads `null`; since items 0.1.10 an absolute value adds
+  the config to it (built from the game's own data for that config), with its tooltip row where the game shows one, after the
+  item's own rows, and a relative edit is refused there (the item has no number to change). The whole-number ones refuse a
+  fraction (`not_exact`). An item that applies a buff with its own amount replaces the buff's `magnitude` ([buffs](buffs.md)):
+  edit the item's field.
+
+Weapon and gear attributes (items 0.1.10, attr-gear), any item, the game's own included, the tooltip following:
+
+| Field | What it is | Tooltip row |
+|---|---|---|
+| `overcharge` | a wand's Overcharge: up to this share more damage per projectile hit (0.3: up to 30 %) | Overcharge, % |
+| `drawTime` / `chargeTime` | a bow's draw, a staff's or a spell's charge, in seconds: one value under two names | Draw Speed / Charge Time, ms |
+| `fireTime` | the release after the draw or the charge, in seconds | none |
+| `parryPower` | how hard the item parries (shields 1.0, two-handed weapons 0.7) | Parry Power |
+| `attackSpeed` | how fast every action with the item plays, a factor (1.25: 25 % faster; Kiln's own value, through kiln.combat) | the item's own Attack Speed row, divided |
+| `attackSpeedShown` | the Attack Speed row itself, in seconds (display only: the game reads no attack speed from an item) | itself |
+| `arrowSpeed` | a bow's arrow speed in m/s: one value with `launch.speed` | Arrow Speed, % above 75 m/s |
+| `configs` | raw: every config of the item by its id; a key the item lacks takes a number and adds the config (an equipment bonus with its row) | an equipment bonus's own |
+
+```json
+{ "registry": "items", "select": { "id": "game:weapon_t5_1h_wand_01_ice" }, "field": "overcharge", "op": 0.4 },
+{ "registry": "items", "select": { "id": "game:weapon_t2_2h_bow_02" }, "field": "drawTime", "op": { "mul": 0.5 } },
+{ "registry": "items", "select": { "id": "game:weapon_t1_2h_greatsword_01" }, "field": "configs.0x7a1297c6", "op": 0.08 }
+```
+
+The last line gives a greatsword 8 % melee critical chance (`CritChance_Adder_Melee`): the equipment program turns every config it
+knows (117 of them, [the list](../../../../tools/typegen/equip-bonus.json)) into the wearer's attribute while the item is worn or
+held, so any of them reaches any weapon or armour this way, the game's own items included; Kiln.Blocks' `ItemEntry.Bonus` writes it
+by name. A config a named field covers is that field (`configs.0x9d74c0c0` is `bonus.health`): one value, the later edit wins.
+
+Configs and rows an edit adds go after the item's own, in a stable order: the named fields by name, then `configs.*` keys by id. An
+added row whose label the item already shows (another config's row of the same name) takes the number there instead of a second row.
 - `bonus.fellDamage` (items 0.1.5): the damage against the Fell the Fog Elixir's buff adds, as a share (its 0.1 on this build). A
   food's or a ring's damage against the Fell is another config, not this field.
 - Read-only (items 0.1.6, round 3): `category` (where the inventory sorts it), `equipSlot` (the slot it goes in: a weapon, a
@@ -57,6 +86,15 @@ public sealed class Stacks : Mod
             registry.Add(stage => stage.Items.AddLike(new("my-mod:stout_logs"), new("game:material_t1_wood_logs"), item => item.MaxStack = 100));
     }
 }
+```
+
+Weapon attributes are one line each, on the game's items too:
+
+```csharp
+stage.Items["game:weapon_t5_1h_wand_01_ice"].Overcharge = 0.4;
+stage.Items["game:weapon_t2_2h_bow_02"].DrawTime = 0.6;              // seconds; ChargeTime is the same value for staffs and spells
+stage.Items["game:weapon_t1_2h_greatsword_01"].AttackSpeed = 1.25;   // 25 % faster swings (kiln.combat's action speed)
+stage.Items["game:weapon_t1_2h_greatsword_01"].Configs.Set(0x7a1297c6, 0.08);  // any equipment bonus, added where it is missing
 ```
 
 `stage.Items[id]` is an `ItemEntry`; `Select(pattern)` lists entries by glob. What a read inside the callback shows:
@@ -96,7 +134,9 @@ copies made afterwards). In C# the data pack's `max` is `item.MaxStack = Math.Mi
 The server applies every edit. A joined Kiln client gets the item layer through the content sync (the Joined client column:
 `now` for the gear numbers, perks, levels and costs; `worldLoad` for `maxStack`, which a client reads at its next world load;
 `serverOnly` for `rolled`, `socket`, `hasDamage` and `hasArmor`), so its tooltips match. A vanilla client keeps the game's
-numbers on its screen while the server's numbers decide what happens. For a pack with only item edits set `clients` to `kiln`
+numbers on its screen while the server's numbers decide what happens. A config or a tooltip row an edit adds reaches a Kiln client the
+same way (the item's added configs by their ids, its rows as one list); a vanilla client shows its own tooltip. `attackSpeed` is
+applied by kiln.combat on the server or the host and reaches joined Kiln clients through kiln.combat's own relay. For a pack with only item edits set `clients` to `kiln`
 (matching tooltips) or `none` (vanilla players welcome; their tooltips differ). Adding or removing an item needs `kiln` at least,
 and `mod` for assets of your own ([choosing clients](README.md#registry-only-packs-choosing-clients)).
 
@@ -104,8 +144,8 @@ and `mod` for assets of your own ([choosing clients](README.md#registry-only-pac
 
 - `fuel.burnTime` is refused on this build: no game code reads an item's burn time, so an edit would change nothing.
 - A gem's numbers reach a weapon at its next equip; the tooltip rows of the effect numbers follow on Kiln clients, a vanilla client
-  shows the game's. Which of the heal-over-time potions' two `restore.health` configs their heal reads is not traced (the first
-  one is the field).
+  shows the game's. The heal-over-time potions (`_..._HoT`, no use of the game's own) hold `restore.health` twice, a whole number and a
+  fraction: the field is the last of the two (see below).
 - `perks` and `socket` reach new copies only; a copy that exists keeps its rarity, perks and socket. A lower `maxStack`
   is guarded (stacks a save holds stay whole). Lowering `levels.max` is allowed: saved items above the new maximum keep their level (Kiln turns off the game's upper level clamp while needed); raising `levels.min` is still refused. A level lowering is refused if its guard is unavailable, and any resulting minimum above the maximum is refused for that entry
   ([edits that change existing saves](README.md#edits-that-change-existing-saves)).
@@ -122,5 +162,19 @@ and `mod` for assets of your own ([choosing clients](README.md#registry-only-pac
 - `placedMaterial` and `placedTerrain` (since 0.2.0-dev.32.1) are read-only: what a block or terrain item places is named by a
   material number and the material's own reference, and Kiln does not yet write the reference in step with the number.
 - Not yet seen in a real game: a glide and a Flame Altar placement after an edit (both traced in the game's code only).
+- A config or row an edit adds (items 0.1.10): an edit inside a new item's first values (`entry: add`'s `fields`) does not add one
+  its like item lacks (edit the item once it is added), and a replayed package does not add one (the package is not replayed). A
+  relative edit never adds one. The whole `configs` map lists the configs the item carries in the game's data: a key an edit
+  added reads by its own name (`configs.0x...`) or its named field. Gear already worn keeps its numbers until it is taken off and
+  put on again. `overcharge` on a melee weapon changes the tooltip only (the swing program never reads it).
+- An item that holds one config id twice (on this build 80 wands' `0x63d242a0`, four gliders' `0x9c371827`, an epic bow's
+  `0xef8da388`, and the unused heal-over-time potions' `0xbbe4bf53`, `restore.health`): its `configs` key, and a named field on that
+  id, is the last of the two (the `scaled` list comes after `simple`), the one Kiln reads and writes. That is the one the game's
+  programs read: as a program starts, the game writes each config of the item in that order into the program's variable with its
+  id, so a later copy overwrites an earlier one; a copy of another type than the variable's is skipped, so where the two copies are
+  of two kinds (only the unused potions on this build) the program's own type decides, whichever copy Kiln names.
+- `attackSpeedShown` is display only: the game reads no attack speed from an item; `attackSpeed` is the speed. `drawTime` is
+  multiplied by the player's own draw time modifier; `chargeTime` by the spell charge modifier (Quick Charge); a vanilla client
+  predicts its own draw and charge.
 - Not yet seen in a real game: a joined client's tooltips after a server edit, equipped copies after an item is removed,
   and an item added here on a vanilla client (it has no look for it).

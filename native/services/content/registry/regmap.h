@@ -43,10 +43,20 @@ enum class Mapping : uint8_t { Mapped = 0, Unmapped = 1, Unproven = 2, Removed =
 inline constexpr const char* kConvs[] = {"int",     "float",   "bool",    "time",         "enum",          "flags",
                                          "ref",     "refList", "formula", "impactConfig", "list",          "stackCount",
                                          "inventoryWalk", "unlock", "optionalEnum", "component", "eventTime", "position", "flag",
-                                         "configMap", "hasComponent", "nodeLinks", "toolWear", "knowledgeKind", "knowledgeRewards"};
+                                         "configMap", "hasComponent", "nodeLinks", "toolWear", "knowledgeKind", "knowledgeRewards",
+                                         "tooltipRow", "actionSpeed"};
 // A Kiln-valued row (dev.32 round 3, G11b): no game member holds the value, a Kiln service does (items.toolWear: kiln.items'
 // per-use debit through kiln.internal.toolwear); such a row has no paths. The conv names its one registry and back-end.
-inline bool is_kiln_valued(const std::string& conv) { return conv == "toolWear"; }
+// attr-gear: items.attackSpeed (conv actionSpeed) is one too: kiln.combat's per-item action speed (kiln.internal.actionspeed).
+inline bool is_kiln_valued(const std::string& conv) { return conv == "toolWear" || conv == "actionSpeed"; }
+// attr-gear: a tooltip row's number format, as the game names it (keen::ImpactValueNumberFormat): Normal 0, Percentage 1, Duration 2,
+// DurationMilliseconds 3, Float 4. false: not one of them.
+inline bool row_format_of(const std::string& name, uint8_t* out) {
+    static constexpr const char* kFormats[] = {"Normal", "Percentage", "Duration", "DurationMilliseconds", "Float"};
+    for (uint8_t i = 0; i < 5; ++i)
+        if (name == kFormats[i]) return *out = i, true;
+    return false;
+}
 // A boot row with a live overlay (0.2.0-dev.32.3, cstock-live step 2; "live": "baseStock", storage.craftingStock): the boot
 // back-end writes the value at the start as before (the template gains or loses its component, the game reads it there at the
 // start: the row's own read; the join compares it), and a value set after the start reaches the game through a Kiln service
@@ -92,6 +102,18 @@ struct Row {
     // and any other none; read-only
     bool num_range = false;
     uint32_t num_lo = 0, num_hi = 0;
+    // attr-gear: the tooltip row an item field's value shows ("row": "0x<the row's locaId>", "format": the row's number format,
+    // "signed": its isSigned, true when not given; "rowBase": the row shows the share above this base in percent,
+    // round((v / base - 1) x 100), else the value as its format shows it): the live back-end writes the row where the item has it
+    // and adds it where the item has none (an item config field, a tooltipRow field). 0: no row.
+    uint32_t row_loca = 0;
+    uint8_t row_format = 0;
+    bool row_signed = true;
+    double row_base = 0;
+    // attr-gear: the field of the same registry this one is one value with ("sameAs": "drawTime" on chargeTime): the two map one
+    // place; an edit of this field composes in that field's chain (the later edit wins, Conflicts names both), and a read of it
+    // reads that field. Only a row whose target has no sameAs of its own.
+    std::string same_as;
     RowState state = RowState::Mapped;
 };
 

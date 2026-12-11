@@ -10,6 +10,9 @@
 #define gd_variant_slots sync_real_gd_variant_slots
 #define gd_section_written sync_real_gd_section_written
 #define gd_ui_scale sync_real_gd_ui_scale
+#define gd_item_rows sync_real_gd_item_rows
+#define gd_item_row_slot sync_real_gd_item_row_slot
+#define gd_item_config_add sync_real_gd_item_config_add
 #include "../gamedata_packs.cpp"
 #include "../gamedata_res.cpp"
 

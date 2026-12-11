@@ -94,6 +94,42 @@ public sealed partial class ItemEntry : IRegistryEntry
     /// <summary>What the item launches when it is used: a spell's projectile, an arrow, a thrown bomb or bait. The launch's speed, in metres per second, relative to the one who launches it. A staff's or a bow's own value counts when its ammunition (the spell, the arrow) has none of its own. Read at each launch: the next one takes it. A cast whose spawn sets a speed of its own ignores the item's (the Lightning Ball spells' cast): an edit changes nothing there.</summary>
     public ItemLaunch Launch => new(_c, _i);
 
+    /// <summary>Raw: every config the item carries, by the game's config id (an edit names one: configs.0x and its 8 hex digits), each valued by its own kind on that item: a whole number (sint32, uint32: a fraction is refused, never rounded), a number (float), a time in seconds, true or false, or one of an enum config's value names as the game names them. A reference config or a material id is read, never written. A key the item lacks takes an absolute number, which adds the config (built from the game's own data for that id) and, for an equipment bonus the game shows, its tooltip row after the item's own rows (a relative edit has no number to change there); this is how any of the 117 equipment bonuses reaches any item (Kiln.Blocks' ItemEntry.Bonus writes it). What a config does is the program that reads it: the equipment program turns its configs into the wearer's attributes while the item is worn (worn armour, the weapon in hand), a weapon's and an ability's programs read others; one id can mean different things in different programs, and Kiln proves on each game build that an edit is read, written and taken back, never what a key means, so mods use it at their own risk and prefer a named field where one fits. A key that is a named field's place on the item (manaCost, bonus.health, overcharge, ...) is that field: the two names are one value, the later edit wins and Conflicts shows both. Read when the item's effect starts: the next equip or use; gear already worn keeps its numbers until it is taken off and put on again. A key an edit added reads by its key; the whole map lists the configs the item carries in the game's data. A vanilla client shows its own tooltip.</summary>
+    [RegistryField("items.configs", RegistryApplies.Now, JoinedClient = "now", Raw = true)]
+    public RegistryRawMap Configs => new(_c, ItemFields.Configs, _i);
+
+    /// <summary>A wand's Overcharge: each projectile hit deals up to this share more damage, rolled per hit (0.3: up to 30 % more; the game's wands have 0.1 to 0.3). The wand's projectile programs read it at every hit: the next shot takes an edit. Its tooltip row (Overcharge, in percent) follows, and an item without one gets it after its own rows. The melee swing program never reads it: on a sword it changes the tooltip only. Items without it read null; an absolute value adds it, a relative edit is refused there. A Kiln client shows the new row through the content sync; a vanilla client shows its own.</summary>
+    [RegistryField("items.overcharge", RegistryApplies.Now, JoinedClient = "now")]
+    public double Overcharge { get => RegistryCells.Double(_c, ItemFields.Overcharge, _i); set => RegistryCells.Set(_c, ItemFields.Overcharge, _i, value); }
+
+    /// <summary>How long a bow takes to draw an arrow fully, in seconds (the game's bows: 0.6 to 1.0), before the player's own draw time modifier (the ranged skills). The same value as chargeTime (a staff's or a spell's charge): one config, the later edit wins and Conflicts shows both. The next draw takes an edit (one already drawing keeps its time). The tooltip row follows (Draw Speed, in ms); an item without the row gets one. Items without it read null; an absolute value adds it, a relative edit is refused there. A Kiln client predicts the new draw through the content sync; a vanilla client predicts its own (the server decides when the arrow leaves).</summary>
+    [RegistryField("items.drawTime", RegistryApplies.Now, JoinedClient = "now")]
+    public double DrawTime { get => RegistryCells.Double(_c, ItemFields.DrawTime, _i); set => RegistryCells.Set(_c, ItemFields.DrawTime, _i, value); }
+
+    /// <summary>How long a staff or a spell charges before it casts, in seconds (Fireball I: 2.5; a staff's own 0 leaves it to its spell: the cast takes the longer of the two), before the player's spell charge modifier (Quick Charge, charge time perks). The same value as drawTime (a bow's draw): one config, the later edit wins and Conflicts shows both. The next cast takes an edit. The tooltip row follows (Charge Time, in ms); an item without the row gets one. Items without it read null; an absolute value adds it, a relative edit is refused there. A Kiln client predicts the new charge through the content sync; a vanilla client predicts its own.</summary>
+    [RegistryField("items.chargeTime", RegistryApplies.Now, JoinedClient = "now")]
+    public double ChargeTime { get => RegistryCells.Double(_c, ItemFields.ChargeTime, _i); set => RegistryCells.Set(_c, ItemFields.ChargeTime, _i, value); }
+
+    /// <summary>How long the release of a shot or a cast takes after the draw or the charge, in seconds (bows 0.5, wands 0.416, spells 1 to 1.5; a staff takes the longer of its own and its spell's). The next shot or cast takes an edit. No tooltip row shows it. Items without it read null; an absolute value adds it, a relative edit is refused there.</summary>
+    [RegistryField("items.fireTime", RegistryApplies.Now, JoinedClient = "now")]
+    public double FireTime { get => RegistryCells.Double(_c, ItemFields.FireTime, _i); set => RegistryCells.Set(_c, ItemFields.FireTime, _i, value); }
+
+    /// <summary>How hard the item parries: the equipment program puts it into the wearer's parry proficiency while the item is in hand (shields 1.0; two-handed weapons, greatswords and daggers 0.7; one-handed weapons have none, the shield gives it). A parry takes this times a level-scaled power off the attacker's stun bar. Read when the item's effect starts: the next time it is taken into the hand. The tooltip row follows (Parry Power, a whole number: 0.7 shows 1); an item without the row gets one. Items without it read null; an absolute value adds it, a relative edit is refused there.</summary>
+    [RegistryField("items.parryPower", RegistryApplies.Now, JoinedClient = "now")]
+    public double ParryPower { get => RegistryCells.Double(_c, ItemFields.ParryPower, _i); set => RegistryCells.Set(_c, ItemFields.ParryPower, _i, value); }
+
+    /// <summary>The Attack Speed row of the item's tooltip, in seconds (the game's weapons: 0.4 dual-wield, 0.6 one-handed and a shield, 0.775 two-handed and greatsword; wands 0.6). Display only: nothing in the game reads it (the row's config carries other rows on other items, so Kiln writes the row itself). The real speed is attackSpeed (or Kiln.ActionSpeed). An item without the row gets one after its own rows. Items without it read null; an absolute value adds it, a relative edit is refused there. A Kiln client shows it through the content sync; a vanilla client shows its own.</summary>
+    [RegistryField("items.attackSpeedShown", RegistryApplies.Now, JoinedClient = "now")]
+    public double AttackSpeedShown { get => RegistryCells.Double(_c, ItemFields.AttackSpeedShown, _i); set => RegistryCells.Set(_c, ItemFields.AttackSpeedShown, _i, value); }
+
+    /// <summary>How fast every action that uses the item plays, as a factor (1: the game's speed; 1.25: 25 % faster; 0.8: slower): swings and combos, a bow's draw, shot and reload, a tool's use. Kiln's own value (no game member holds an item's speed), held by kiln.combat's action speed beside the mods' ActionSpeed.SetItem values (the two multiply, as do the player and weapon class factors, within 0.5 to 10 in all). The next action takes it, on the server or the host; joined Kiln clients follow through kiln.combat's own relay. Every item reads 1 until a value is set. The item's Attack Speed tooltip row, where it has one, shows its own seconds divided by the factor (unless attackSpeedShown sets the row).</summary>
+    [RegistryField("items.attackSpeed", RegistryApplies.Now, JoinedClient = "now")]
+    public double AttackSpeed { get => RegistryCells.Double(_c, ItemFields.AttackSpeed, _i); set => RegistryCells.Set(_c, ItemFields.AttackSpeed, _i, value); }
+
+    /// <summary>A bow's arrow speed, in metres per second (the game's bows: 75 to 100): the same value as launch.speed (one member, the later edit wins and Conflicts shows both), named for bows. The next shot takes it. The bow's Arrow Speed row follows (the share above 75 m/s, in percent: 90 m/s shows 20 %); an item without the row gets one when the edit names arrowSpeed (an edit of launch.speed only follows a row the item has). A Kiln client shows it through the content sync; a vanilla client shows its own row and predicts its own arrows.</summary>
+    [RegistryField("items.arrowSpeed", RegistryApplies.Now, JoinedClient = "now")]
+    public double ArrowSpeed { get => RegistryCells.Double(_c, ItemFields.ArrowSpeed, _i); set => RegistryCells.Set(_c, ItemFields.ArrowSpeed, _i, value); }
+
     /// <summary>A gem's own numbers (an item of the gem kind, in a weapon's socket): the values its effect starts from at the gem's first level; the game grows each with the gem's level. Read when the gem's effect starts: when the weapon is equipped or taken into the hand, or the socket's gem changes. A gem already at work keeps its numbers until then.</summary>
     public ItemGem Gem => new(_c, _i);
 
@@ -303,15 +339,15 @@ public sealed partial class ItemGem
     private readonly int _i;
     internal ItemGem(IRegistryCells cells, int index) { _c = cells; _i = index; }
 
-    /// <summary>The damage the gem's effect deals (its cut, fire, shock or other damage, per hit or per tick), at the gem's first level. A whole number on this game build: a fraction is refused. Gems without one read null and refuse an edit.</summary>
+    /// <summary>The damage the gem's effect deals (its cut, fire, shock or other damage, per hit or per tick), at the gem's first level. A whole number on this game build: a fraction is refused. Gems without one read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.gem.damage", RegistryApplies.Now, JoinedClient = "now")]
     public double Damage { get => RegistryCells.Double(_c, ItemFields.GemDamage, _i); set => RegistryCells.Set(_c, ItemFields.GemDamage, _i, value); }
 
-    /// <summary>How long the debuff the gem applies lasts (a bleed, a burn, a slow), in seconds, at the gem's first level. Gems whose debuff has no time of their own read null and refuse an edit.</summary>
+    /// <summary>How long the debuff the gem applies lasts (a bleed, a burn, a slow), in seconds, at the gem's first level. Gems whose debuff has no time of their own read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.gem.debuffDuration", RegistryApplies.Now, JoinedClient = "now")]
     public global::System.TimeSpan DebuffDuration { get => RegistryCells.Time(_c, ItemFields.GemDebuffDuration, _i); set => RegistryCells.Set(_c, ItemFields.GemDebuffDuration, _i, value); }
 
-    /// <summary>The damage modifier the gem's debuff hits with (the bleed's, the burn's: a factor of its damage). It replaces the debuff's own amount (buffs.magnitude) whenever the gem applies it. Gems without one read null and refuse an edit.</summary>
+    /// <summary>The damage modifier the gem's debuff hits with (the bleed's, the burn's: a factor of its damage). It replaces the debuff's own amount (buffs.magnitude) whenever the gem applies it. Gems without one read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.gem.debuffDamageMod", RegistryApplies.Now, JoinedClient = "now")]
     public double DebuffDamageMod { get => RegistryCells.Double(_c, ItemFields.GemDebuffDamageMod, _i); set => RegistryCells.Set(_c, ItemFields.GemDebuffDamageMod, _i, value); }
 }
@@ -324,7 +360,7 @@ public sealed partial class ItemBuff
     private readonly int _i;
     internal ItemBuff(IRegistryCells cells, int index) { _c = cells; _i = index; }
 
-    /// <summary>How long the buff the item gives lasts, in seconds (a food's status after it is eaten; the world's food duration setting still applies on top). Read at each use: the next one takes it; a buff already running keeps its end. Items without a time of their own read null and refuse an edit.</summary>
+    /// <summary>How long the buff the item gives lasts, in seconds (a food's status after it is eaten; the world's food duration setting still applies on top). Read at each use: the next one takes it; a buff already running keeps its end. Items without a time of their own read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.buff.duration", RegistryApplies.Now, JoinedClient = "now")]
     public global::System.TimeSpan Duration { get => RegistryCells.Time(_c, ItemFields.BuffDuration, _i); set => RegistryCells.Set(_c, ItemFields.BuffDuration, _i, value); }
 }
@@ -337,51 +373,51 @@ public sealed partial class ItemBonus
     private readonly int _i;
     internal ItemBonus(IRegistryCells cells, int index) { _c = cells; _i = index; }
 
-    /// <summary>What the item adds to its user's maximum health, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. A whole number on this game build: a fraction is refused. Items without it read null and refuse an edit.</summary>
+    /// <summary>What the item adds to its user's maximum health, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. A whole number on this game build: a fraction is refused. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.bonus.health", RegistryApplies.Now, JoinedClient = "now")]
     public double Health { get => RegistryCells.Double(_c, ItemFields.BonusHealth, _i); set => RegistryCells.Set(_c, ItemFields.BonusHealth, _i, value); }
 
-    /// <summary>What the item adds to its user's maximum stamina, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. A whole number on this game build: a fraction is refused. Items without it read null and refuse an edit.</summary>
+    /// <summary>What the item adds to its user's maximum stamina, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. A whole number on this game build: a fraction is refused. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.bonus.stamina", RegistryApplies.Now, JoinedClient = "now")]
     public double Stamina { get => RegistryCells.Double(_c, ItemFields.BonusStamina, _i); set => RegistryCells.Set(_c, ItemFields.BonusStamina, _i, value); }
 
-    /// <summary>What the item adds to its user's maximum mana, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. A whole number on this game build: a fraction is refused. Items without it read null and refuse an edit.</summary>
+    /// <summary>What the item adds to its user's maximum mana, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. A whole number on this game build: a fraction is refused. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.bonus.mana", RegistryApplies.Now, JoinedClient = "now")]
     public double Mana { get => RegistryCells.Double(_c, ItemFields.BonusMana, _i); set => RegistryCells.Set(_c, ItemFields.BonusMana, _i, value); }
 
-    /// <summary>What the item adds to its user's health regeneration, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. A whole number on this game build: a fraction is refused. Items without it read null and refuse an edit.</summary>
+    /// <summary>What the item adds to its user's health regeneration, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. A whole number on this game build: a fraction is refused. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.bonus.healthRegen", RegistryApplies.Now, JoinedClient = "now")]
     public double HealthRegen { get => RegistryCells.Double(_c, ItemFields.BonusHealthRegen, _i); set => RegistryCells.Set(_c, ItemFields.BonusHealthRegen, _i, value); }
 
-    /// <summary>What the item adds to its user's stamina regeneration, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. Whole numbers on this game build (a fraction is refused there), but for one boot armour that keeps it as a fraction. Items without it read null and refuse an edit.</summary>
+    /// <summary>What the item adds to its user's stamina regeneration, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. Whole numbers on this game build (a fraction is refused there), but for one boot armour that keeps it as a fraction. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.bonus.staminaRegen", RegistryApplies.Now, JoinedClient = "now")]
     public double StaminaRegen { get => RegistryCells.Double(_c, ItemFields.BonusStaminaRegen, _i); set => RegistryCells.Set(_c, ItemFields.BonusStaminaRegen, _i, value); }
 
-    /// <summary>What the item adds to its user's mana regeneration, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. A whole number on this game build: a fraction is refused. Items without it read null and refuse an edit.</summary>
+    /// <summary>What the item adds to its user's mana regeneration, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. A whole number on this game build: a fraction is refused. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.bonus.manaRegen", RegistryApplies.Now, JoinedClient = "now")]
     public double ManaRegen { get => RegistryCells.Double(_c, ItemFields.BonusManaRegen, _i); set => RegistryCells.Set(_c, ItemFields.BonusManaRegen, _i, value); }
 
-    /// <summary>What the item adds to its user's melee damage, as a share (0.05 is 5%): a food's buff while it lasts, a ring or a piece of armour while it is worn. Items without it read null and refuse an edit.</summary>
+    /// <summary>What the item adds to its user's melee damage, as a share (0.05 is 5%): a food's buff while it lasts, a ring or a piece of armour while it is worn. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.bonus.meleeDamage", RegistryApplies.Now, JoinedClient = "now")]
     public double MeleeDamage { get => RegistryCells.Double(_c, ItemFields.BonusMeleeDamage, _i); set => RegistryCells.Set(_c, ItemFields.BonusMeleeDamage, _i, value); }
 
-    /// <summary>What the item adds to its user's ranged damage, as a share (0.05 is 5%): a food's buff while it lasts, a ring or a piece of armour while it is worn. Items without it read null and refuse an edit.</summary>
+    /// <summary>What the item adds to its user's ranged damage, as a share (0.05 is 5%): a food's buff while it lasts, a ring or a piece of armour while it is worn. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.bonus.rangedDamage", RegistryApplies.Now, JoinedClient = "now")]
     public double RangedDamage { get => RegistryCells.Double(_c, ItemFields.BonusRangedDamage, _i); set => RegistryCells.Set(_c, ItemFields.BonusRangedDamage, _i, value); }
 
-    /// <summary>What the item adds to its user's magic damage, as a share (0.05 is 5%): a food's buff while it lasts, a ring or a piece of armour while it is worn. Items without it read null and refuse an edit.</summary>
+    /// <summary>What the item adds to its user's magic damage, as a share (0.05 is 5%): a food's buff while it lasts, a ring or a piece of armour while it is worn. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.bonus.magicDamage", RegistryApplies.Now, JoinedClient = "now")]
     public double MagicDamage { get => RegistryCells.Double(_c, ItemFields.BonusMagicDamage, _i); set => RegistryCells.Set(_c, ItemFields.BonusMagicDamage, _i, value); }
 
-    /// <summary>What the item adds to its user's movement speed, as a share (below 0: a slow; the bad butter's -0.9, a gem's -0.3). It replaces the amount of the buff the item applies (buffs.magnitude) whenever this item applies it. Items without it read null and refuse an edit.</summary>
+    /// <summary>What the item adds to its user's movement speed, as a share (below 0: a slow; the bad butter's -0.9, a gem's -0.3). It replaces the amount of the buff the item applies (buffs.magnitude) whenever this item applies it. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.bonus.movement", RegistryApplies.Now, JoinedClient = "now")]
     public double Movement { get => RegistryCells.Double(_c, ItemFields.BonusMovement, _i); set => RegistryCells.Set(_c, ItemFields.BonusMovement, _i, value); }
 
-    /// <summary>What the item adds to the attribute the item names (an attribute flask's amount, some armour's share): the item's own amount, which replaces that of the buff it applies (buffs.magnitude). Its unit is the attribute's (points, a share, seconds). Whole numbers on the items that keep it whole (a fraction is refused there). Items without it read null and refuse an edit.</summary>
+    /// <summary>What the item adds to the attribute the item names (an attribute flask's amount, some armour's share): the item's own amount, which replaces that of the buff it applies (buffs.magnitude). Its unit is the attribute's (points, a share, seconds). Whole numbers on the items that keep it whole (a fraction is refused there). Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.bonus.attribute", RegistryApplies.Now, JoinedClient = "now")]
     public double Attribute { get => RegistryCells.Double(_c, ItemFields.BonusAttribute, _i); set => RegistryCells.Set(_c, ItemFields.BonusAttribute, _i, value); }
 
-    /// <summary>What the item adds to its user's damage against the Fell (the shroud's fogger enemies), as a share (0.1 is 10%): the Fog Elixir's buff (its 0.1 on this build) while it lasts. A food's or a ring's damage against the Fell is another config, not this field. Read when the buff starts (the next use). Items without it read null and refuse an edit.</summary>
+    /// <summary>What the item adds to its user's damage against the Fell (the shroud's fogger enemies), as a share (0.1 is 10%): the Fog Elixir's buff (its 0.1 on this build) while it lasts. A food's or a ring's damage against the Fell is another config, not this field. Read when the buff starts (the next use). Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.bonus.fellDamage", RegistryApplies.Now, JoinedClient = "now")]
     public double FellDamage { get => RegistryCells.Double(_c, ItemFields.BonusFellDamage, _i); set => RegistryCells.Set(_c, ItemFields.BonusFellDamage, _i, value); }
 }
@@ -394,19 +430,19 @@ public sealed partial class ItemRestore
     private readonly int _i;
     internal ItemRestore(IRegistryCells cells, int index) { _c = cells; _i = index; }
 
-    /// <summary>The health a use of the item gives (a health potion's heal). Most potions keep it as whole points (a fraction is refused there). The game's heal-over-time potions hold it twice, a whole number and a fraction: Kiln's field is the first of the two, the fraction on four of them and the whole number on two (T1 and T4), and which of the two their heal reads is not traced. Read at each use. Items without it read null and refuse an edit.</summary>
+    /// <summary>The health a use of the item gives (a health potion's heal). Most potions keep it as whole points (a fraction is refused there). The game's unused heal-over-time potions hold it twice, a whole number and a fraction: Kiln's field is the last of the two, the one a program of the variable's type reads (the whole number on four of them, the fraction on T1 and T4). Read at each use. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.restore.health", RegistryApplies.Now, JoinedClient = "now")]
     public double Health { get => RegistryCells.Double(_c, ItemFields.RestoreHealth, _i); set => RegistryCells.Set(_c, ItemFields.RestoreHealth, _i, value); }
 
-    /// <summary>The mana a use of the item gives (a mana potion's). A whole number on this game build: a fraction is refused. Read at each use. Items without it read null and refuse an edit.</summary>
+    /// <summary>The mana a use of the item gives (a mana potion's). A whole number on this game build: a fraction is refused. Read at each use. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.restore.mana", RegistryApplies.Now, JoinedClient = "now")]
     public double Mana { get => RegistryCells.Double(_c, ItemFields.RestoreMana, _i); set => RegistryCells.Set(_c, ItemFields.RestoreMana, _i, value); }
 
-    /// <summary>The share of its user's maximum health a use of the item heals (a bandage's: 0.04 to 0.08). It replaces the amount of the buff the item applies (buffs.magnitude). Read at each use. Items without it read null and refuse an edit.</summary>
+    /// <summary>The share of its user's maximum health a use of the item heals (a bandage's: 0.04 to 0.08). It replaces the amount of the buff the item applies (buffs.magnitude). Read at each use. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.restore.healthShare", RegistryApplies.Now, JoinedClient = "now")]
     public double HealthShare { get => RegistryCells.Double(_c, ItemFields.RestoreHealthShare, _i); set => RegistryCells.Set(_c, ItemFields.RestoreHealthShare, _i, value); }
 
-    /// <summary>The mana a use gains as it goes: a mana-over-time potion's at each tick, a mana leech beam spell's at each hit. It replaces the amount of the buff the item applies (buffs.magnitude). The spells keep it as whole numbers (a fraction is refused there). Read at each use. Items without it read null and refuse an edit.</summary>
+    /// <summary>The mana a use gains as it goes: a mana-over-time potion's at each tick, a mana leech beam spell's at each hit. It replaces the amount of the buff the item applies (buffs.magnitude). The spells keep it as whole numbers (a fraction is refused there). Read at each use. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.restore.manaGain", RegistryApplies.Now, JoinedClient = "now")]
     public double ManaGain { get => RegistryCells.Double(_c, ItemFields.RestoreManaGain, _i); set => RegistryCells.Set(_c, ItemFields.RestoreManaGain, _i, value); }
 }
@@ -665,6 +701,15 @@ internal static class ItemFields
     internal const int ToolWear = 0x00010041;
     internal const int LaunchSpeed = 0x00010027;
     internal const int LaunchLift = 0x00010028;
+    internal const int Configs = 0x0001004d;
+    internal const int Overcharge = 0x0001004e;
+    internal const int DrawTime = 0x0001004f;
+    internal const int ChargeTime = 0x00010050;
+    internal const int FireTime = 0x00010051;
+    internal const int ParryPower = 0x00010052;
+    internal const int AttackSpeedShown = 0x00010053;
+    internal const int AttackSpeed = 0x00010054;
+    internal const int ArrowSpeed = 0x00010055;
     internal const int GemDamage = 0x00010029;
     internal const int GemDebuffDuration = 0x0001002a;
     internal const int GemDebuffDamageMod = 0x00010037;

@@ -9,6 +9,9 @@
 //  - Classes (3, since 0.2.0-dev.32.9): the game's weapon classes the server read (id, category, name) and each classified
 //    item's class, with Items. A client of an older Kiln has no handler for 3 and drops it (kiln.net ignores unknown ids).
 //  - ClassRates (4, since 0.2.0-dev.32.9): the class layers of the effective view (by class name), with every Rates.
+//  - ItemRates (6, since 0.2.0-dev.32.37; 5 is the same release's KindRates, Staff and Wand): the effective item factors (every mod's SetItem and the items registry's
+//    attackSpeed, multiplied), with every Rates and again when the registry's factors change. A client of an older Kiln
+//    drops it and predicts without item factors; the server stays in charge.
 // The server sends both when a client's Kiln handshake is done, and again once that client has a player (in game): a
 // joining client does the handshake on its loading screen, and a client whose kiln:speed came after its handshake is
 // only served then. A client keeps what arrives before it is in game and applies it once it is (since
@@ -21,13 +24,14 @@ internal static unsafe class ActionSpeedRelay
     public const string ChannelName = "kiln:speed";
     public const string ChannelVersion = "1";
     public const byte WireVersion = 1;
-    private const ushort MsgRates = 1, MsgItems = 2, MsgClasses = 3, MsgClassRates = 4;
+    private const ushort MsgRates = 1, MsgItems = 2, MsgClasses = 3, MsgClassRates = 4, MsgItemRates = 6;
     private const int MaxPlayers = 64, MaxItems = 8192;
 
     internal sealed record RatesMsg(byte Version, float[] Defaults, (uint Entity, float[] Rates)[] Players);
     internal sealed record ItemsMsg((uint Item, byte Kind)[] Items);
     internal sealed record ClassesMsg((byte Id, uint Category, string Name)[] Classes, (uint Item, byte Class)[] Items);
     internal sealed record ClassRatesMsg((string Name, float Rate)[] Defaults, (uint Entity, (string Name, float Rate)[] Rates)[] Players);
+    internal sealed record ItemRatesMsg(byte Version, (uint Item, float Rate)[] Items);
 
     private static readonly object Lock = new();
     private static readonly Dictionary<uint, uint> Served = new();  // server: peer id -> the player it was served with
@@ -72,7 +76,9 @@ internal static unsafe class ActionSpeedRelay
                     .Register<ClassesMsg>(MsgClasses, static (m, w) => EncodeClasses(w, m), static (ref NetReader r) => DecodeClasses(ref r),
                         static (m, ctx) => OnClasses(m), NetDirection.ToClient)
                     .Register<ClassRatesMsg>(MsgClassRates, static (m, w) => EncodeClassRates(w, m),
-                        static (ref NetReader r) => DecodeClassRates(ref r), static (m, ctx) => OnClassRates(m), NetDirection.ToClient);
+                        static (ref NetReader r) => DecodeClassRates(ref r), static (m, ctx) => OnClassRates(m), NetDirection.ToClient)
+                    .Register<ItemRatesMsg>(MsgItemRates, static (m, w) => EncodeItemRates(w, m),
+                        static (ref NetReader r) => DecodeItemRates(ref r), static (m, ctx) => OnItemRates(m), NetDirection.ToClient);
                 _ready = Events.On<NetPeerReadyEvent>(static e => SendInitial(e.Peer));
                 Network.Disconnected += static _ => ActionSpeedState.ClearRemote();
                 _tick ??= ServiceTick.Add("kiln action speed relay", static (in TickInfo t) => Sweep(t.Step));
@@ -238,6 +244,39 @@ internal static unsafe class ActionSpeedRelay
         return new ClassRatesMsg(defaults, players);
     }
 
+    // ---- item factors (since 0.2.0-dev.32.37) ----
+
+    internal static ItemRatesMsg ToItemMsg(ActionSpeedState.View v) =>
+        new(WireVersion, v.ItemRates.Where(kv => kv.Key != 0 && kv.Value != 1.0).OrderBy(kv => kv.Key).Take(MaxItems)
+            .Select(kv => (kv.Key, (float)kv.Value)).ToArray());
+
+    internal static ActionSpeedState.View FromItemMsg(ItemRatesMsg m)
+    {
+        static double Clean(float f) => float.IsFinite(f) ? Math.Clamp(f, ActionSpeed.Min, ActionSpeed.Max) : 1.0;
+        var items = new Dictionary<uint, double>();
+        foreach (var (item, rate) in m.Items)
+            if (item != 0 && Clean(rate) is var c && c != 1.0) items[item] = c;
+        return ActionSpeedState.View.Empty with { ItemRates = items, NativeItemRates = items };
+    }
+
+    internal static void EncodeItemRates(NetWriter w, ItemRatesMsg m)
+    {
+        w.Byte(m.Version);
+        w.UInt32((uint)m.Items.Length);
+        foreach (var (item, rate) in m.Items) w.UInt32(item).Single(rate);
+    }
+
+    internal static ItemRatesMsg DecodeItemRates(ref NetReader r)
+    {
+        var version = r.Byte();
+        if (version != WireVersion) throw new NetFormatException($"{ChannelName}: item rates version {version}, this Kiln reads {WireVersion}");
+        var n = r.UInt32();
+        if (n > MaxItems) throw new NetFormatException($"{ChannelName}: {n} item factors (at most {MaxItems})");
+        var items = new (uint, float)[n];
+        for (var i = 0; i < n; i++) items[i] = (r.UInt32(), r.Single());
+        return new ItemRatesMsg(version, items);
+    }
+
     // ---- server side (tick thread) ----
 
     /// <summary>The view changed on a server or host: every Kiln client gets it.</summary>
@@ -249,6 +288,7 @@ internal static unsafe class ActionSpeedRelay
         {
             Interlocked.Add(ref _sent, ch.SendToAll(ToMsg(view)));
             Interlocked.Add(ref _sent, ch.SendToAll(ToClassMsg(view)));
+            Interlocked.Add(ref _sent, ch.SendToAll(ToItemMsg(view)));
         }
         catch (Exception e)
         {
@@ -280,6 +320,7 @@ internal static unsafe class ActionSpeedRelay
         var sentRates = !view.IsIdentity && ch.SendTo(peer, ToMsg(view));
         if (sentRates) Interlocked.Increment(ref _sent);
         if (sentRates && view.HasClasses && ch.SendTo(peer, ToClassMsg(view))) Interlocked.Increment(ref _sent);
+        if (sentRates && view.ItemRates.Count > 0 && ch.SendTo(peer, ToItemMsg(view))) Interlocked.Increment(ref _sent);
         if (sentItems || sentRates)
             SpeedLog.Info($"sent {peer.Name} (0x{peer.Id:x}{(peer.Player.IsNone ? ", loading" : $", player {peer.Player.Value}")}) " +
                           $"{(sentRates ? Describe(view) : "no rates (every value is 1)")}{(sentItems ? $" and {items!.Length} classified items" : "")}");
@@ -305,7 +346,8 @@ internal static unsafe class ActionSpeedRelay
 
     internal static string Describe(ActionSpeedState.View v) =>
         $"the rates: melee {v.Defaults[0]:0.##}, bow {v.Defaults[1]:0.##}, tool {v.Defaults[2]:0.##} for every player" +
-        (v.Players.Count > 0 ? $", {v.Players.Count} player(s) with their own" : "");
+        (v.Players.Count > 0 ? $", {v.Players.Count} player(s) with their own" : "") +
+        (v.ItemRates.Count > 0 ? $", {v.ItemRates.Count} item factor(s)" : "");
 
     /// <summary>The game's classes and the items' classes, when kiln.combat.speed has them (a server or host).</summary>
     private static ClassesMsg? ClassesMessage()
@@ -331,6 +373,8 @@ internal static unsafe class ActionSpeedRelay
     // maybe after clients joined), and each client again once it has a player (Due).
     private static void Sweep(ulong step)
     {
+        // the items registry's attackSpeed factors (kiln.combat.speed holds them): a change goes to the view and the clients
+        if (_channel is not null && IsServerSide()) ActionSpeedState.CheckRegistry();
         if (step % 50 != 11 || _channel is not { } ch || !IsServerSide()) return;
         if (!_itemsSent && Items() is { Length: > 0 } items)
         {
@@ -432,6 +476,13 @@ internal static unsafe class ActionSpeedRelay
         ActionSpeedState.SetRemoteClasses(FromClassMsg(m));
     }
 
+    private static void OnItemRates(ItemRatesMsg m)
+    {
+        Interlocked.Increment(ref _received);
+        if (IsOwnCopy()) return;
+        ActionSpeedState.SetRemoteItems(FromItemMsg(m));
+    }
+
     /// <summary>A disconnect: no catalog or item-class mapping from this server may survive the next join.</summary>
     internal static void ForgetRemote()
     {
@@ -450,4 +501,6 @@ internal static unsafe class ActionSpeedRelay
     internal static void Receive(ClassesMsg m) => OnClasses(m);
 
     internal static void Receive(ClassRatesMsg m) => OnClassRates(m);
+
+    internal static void Receive(ItemRatesMsg m) => OnItemRates(m);
 }

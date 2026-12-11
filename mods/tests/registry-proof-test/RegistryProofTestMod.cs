@@ -466,7 +466,8 @@ public sealed unsafe partial class RegistryProofTestMod : Mod
     // ---- probes: another value the field takes, in Kiln's terms ----
     // the conversions kilnctl compares raw (roundtrip.rs raw_kind): a member that cannot be read raw stays null (missing
     // evidence), never the resource digest (review2 N5: impactConfig)
-    private static readonly HashSet<string> Compared = new() { "int", "float", "bool", "time", "enum", "flags", "optionalEnum", "formula", "impactConfig" };
+    private static readonly HashSet<string> Compared = new() { "int", "float", "bool", "time", "enum", "flags", "optionalEnum", "formula", "impactConfig",
+                                                               "tooltipRow" };  // attr-gear: a tooltip row's number
 
     /// <summary>A live refusal that shows the mapping disagrees with the build (review2 S6): the schema or the regmap lacks the
     /// field, a game member or enum value is missing, a member is not writable. kilnctl files such a sample as changed. Guard
@@ -484,11 +485,13 @@ public sealed unsafe partial class RegistryProofTestMod : Mod
     }
 
     /// <summary>The ids a reference field's probe may take (64 at most): the referenced table's Kiln ids (items, input
-    /// categories, perks); creatures.favoriteBait's are the bait templates only (game:foodbait_*: the live binder refuses any
+    /// categories, perks, skills for a release's skill references); creatures.favoriteBait's are the bait templates only (game:foodbait_*: the live binder refuses any
     /// other template, TM3); a field of no known table has none.</summary>
     internal static IReadOnlyList<string> RefIds(JsonObject idTables, string leafName)
     {
-        var table = leafName switch { "item" => "items", "category" => "inputCategories", "perks" => "perks", "favoriteBait" => "templates", _ => "" };
+        // attr-gear R4: a release's skill references (abilities' releases[].skill, .forbiddenSkill) name skill nodes
+        var table = leafName switch { "item" => "items", "category" => "inputCategories", "perks" => "perks", "favoriteBait" => "templates",
+                                      "skill" or "forbiddenSkill" => "skills", _ => "" };
         if (table.Length == 0) return new List<string>();
         var all = idTables[table]?.AsObject().Select(p => (string?)p.Value).Where(v => v != null).Cast<string>() ?? Enumerable.Empty<string>();
         if (leafName == "favoriteBait") all = all.Where(v => v.StartsWith("game:foodbait_", StringComparison.Ordinal));
@@ -505,8 +508,10 @@ public sealed unsafe partial class RegistryProofTestMod : Mod
                 return v is JsonValue n && n.TryGetValue<double>(out var d) ? JsonValue.Create((long)d + 1) : null;
             case "impactConfig": // float-config probe: fractional even when the current value happens to be whole
                 return v is JsonValue ic && ic.TryGetValue<double>(out var c) ? JsonValue.Create(Math.Floor(c) + (c == Math.Floor(c) + 0.5 ? 1.5 : 0.5)) : null;
-            case "float":
+            case "float": case "actionSpeed":  // attr-gear: an item's attack speed factor, 1 -> 1.25
                 return v is JsonValue f && f.TryGetValue<double>(out var x) ? JsonValue.Create(x == 0 ? 1.0 : Math.Round(x * 1.25, 4)) : null;
+            case "tooltipRow":  // attr-gear: a row's value in whole ms (a Duration row), so the row's number reads back exactly
+                return v is JsonValue tr && tr.TryGetValue<double>(out var rs) ? JsonValue.Create(rs == 0 ? 1.0 : Math.Round(rs * 1.25, 3)) : null;
             case "time":
                 return v is JsonValue t && t.TryGetValue<double>(out var s) ? JsonValue.Create(s + 1) : null;
             case "bool": case "flag": // a flag row (one named bit of a bitmask: creatures.tameable) reads and writes as a bool
@@ -664,10 +669,17 @@ public sealed unsafe partial class RegistryProofTestMod : Mod
                 var row = rowNode!.AsObject();
                 var paths = row["paths"]?.AsArray().Select(p => (string)p!).ToList() ?? new List<string>();
                 // G11b: a Kiln-valued row (items.toolWear) names no game member: sampled through its Kiln service (ToolWearRaw)
-                if ((string?)row["state"] == "unmapped" || (paths.Count == 0 && (string?)row["conv"] != "toolWear")) continue;
+                if ((string?)row["state"] == "unmapped" || (paths.Count == 0 && !IsKilnValued((string?)row["conv"]))) continue;
                 var backend = (string?)row["backend"] ?? "";
                 JsonObject? counted = null;
                 if (!LiveSuiteRow(backend, hasBoot) || (rowFilter != null && !rowFilter(row))) continue;
+                if ((string?)row["conv"] == "configMap")
+                {
+                    // attr-gear R2: a kiln.content registry's raw map (items.configs): its keys counted and sampled as a gamedata
+                    // registry's are, over the items' kiln.gamedata entries; and the add of a key an item lacks, taken back
+                    SampleItemConfigs(registry, field, paths[0], entries, table);
+                    continue;
+                }
                 if ((string?)row["conv"] == "impactConfig")
                     kinds[$"{registry}.{field}"] = counted = CountKinds(registry, field, row, paths, entries, table, notInWorld);
                 // Never infer the config's representation from whether its current value is whole. dev.32 J1c: every kind the
@@ -757,6 +769,34 @@ public sealed unsafe partial class RegistryProofTestMod : Mod
         catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException) { return null; }
     }
 
+    /// <summary>A Kiln-valued row (items.toolWear; attr-gear: items.attackSpeed): no game member, its Kiln service's reading.</summary>
+    internal static bool IsKilnValued(string? conv) => conv is "toolWear" or "actionSpeed";
+
+    /// <summary>attr-gear: items.attackSpeed's raw value, kiln.combat's registry factor for the item in effect (1: none), read
+    /// after kiln.combat's own check of its registry table (it follows the table at its next service tick otherwise). Null when
+    /// kiln.combat does not answer.</summary>
+    private static JsonNode? ActionSpeedRaw(uint item)
+    {
+        try
+        {
+            typeof(ActionSpeed).Assembly.GetType("Kiln.ActionSpeedState")?.GetMethod("CheckRegistry", BindingFlags.NonPublic | BindingFlags.Static)?.Invoke(null, null);
+            return JsonValue.Create(ActionSpeed.GetItem(new ItemId(item)));
+        }
+        catch (Exception) { return null; }
+    }
+
+    /// <summary>attr-gear: a tooltipRow row's loca id (its "row", 0x and 8 hex digits), 0 when it has none.</summary>
+    internal static uint RowLoca(JsonObject row) =>
+        (string?)row["row"] is { Length: 10 } t && uint.TryParse(t.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var v) ? v : 0;
+
+    /// <summary>attr-gear: the number of the item's tooltip row with this loca id as the game holds it now (Content.TooltipValues:
+    /// the item's uiValues list in effect), null when the item has none.</summary>
+    private static JsonNode? TooltipRowRaw(Probed e, uint loca)
+    {
+        try { return Content.TooltipValues(new ItemId(e.Id)).FirstOrDefault(r => r.LocaId == loca) is { } r ? JsonValue.Create((long)r.Raw) : null; }
+        catch (Exception) { return null; }
+    }
+
     /// <summary>A Kiln-valued row's raw values (items.toolWear): its one reading as it is (already a JSON value; null when the
     /// service did not answer).</summary>
     internal static JsonArray KilnRaw(JsonNode? reading) => new(reading);
@@ -826,6 +866,8 @@ public sealed unsafe partial class RegistryProofTestMod : Mod
         // a structured value (list, reference, unlock...) is not one scalar member: its raw view is the entry's resource bytes;
         // a scalar of a recipe's list element (outputs[].count), which Content.Get does not address, from the game's stacks
         JsonArray RawOf(Probed e, AssetKey? key) => conv == "toolWear" ? KilnRaw(ToolWearRaw(e.Id)) :
+            conv == "actionSpeed" ? KilnRaw(ActionSpeedRaw(e.Id)) :                         // attr-gear: kiln.combat's factor in effect
+            conv == "tooltipRow" ? new JsonArray(TooltipRowRaw(e, RowLoca(row))) :         // attr-gear: the item's row by its loca id
             new(rawPaths.Select((p, i) => FlagsRaw(conv, conv == "impactConfig" ? ConfigOf(e, row, paths[0])?.Raw : Raw(e, p)) ?? (registry == "recipes" && element && Compared.Contains(conv) ? StackRaw(e, listPath, paths[i]) : null)
                 ?? (Compared.Contains(conv) ? null : JsonValue.Create("resource:" + BytesSha(key)))).ToArray());
         var tries = 0;
@@ -833,7 +875,8 @@ public sealed unsafe partial class RegistryProofTestMod : Mod
         void Skip(string reason) => why[reason] = why.GetValueOrDefault(reason) + 1;
         // a cost config is on few items (about 150 of 4,213): every entry is looked at for one of each kind
         // a creature's field is on some creatures only (a size of its own, an enemy's sight): every creature is looked at
-        var candidates = mode.Length > 0 || DataOf(registry) != null ? entries : entries.Take(400);
+        // attr-gear: a tooltip row is on some items only (the Attack Speed row on 405 of 4386): every item is looked at
+        var candidates = mode.Length > 0 || DataOf(registry) != null || conv == "tooltipRow" ? entries : entries.Take(400);
         // a reference table the id table does not list (perks, input categories: their ids are written only when a model
         // decodes references): other ids of the same table as this field reads them on other entries (Kiln's own ids)
         if (table.Length > 0 && ids.Count == 0 && !element)

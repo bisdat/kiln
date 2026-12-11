@@ -66,7 +66,7 @@ pack edits it, how C# edits it, its views, a worked example, what multiplayer do
 
 | Registry | What it holds | Edit | Page |
 |---|---|---|---|
-| `items` | every item: stacks, rarity, levels, power, speed, damage, armour, costs, perks, sockets; what it launches: speed and lift; a gem's damage and debuff, a food's buff time and bonuses, a potion's or bandage's restore; its category, equipment slot and placed and visual templates read-only | fields; add, hide | [items.md](items.md) |
+| `items` | every item: stacks, rarity, levels, power, speed, damage, armour, costs, perks, sockets; what it launches: speed and lift; a gem's damage and debuff, a food's buff time and bonuses, a potion's or bandage's restore; weapon attributes (overcharge, draw and charge time, fire time, parry power, attack speed, arrow speed) and any equipment bonus on any item (`configs`, raw), added where an item lacks it with its tooltip row; its category, equipment slot and placed and visual templates read-only | fields; add, hide | [items.md](items.md) |
 | `recipes` | every crafting recipe: inputs, outputs, duration, unlock; its station read-only | fields; add, hide | [recipes.md](recipes.md) |
 | `loot` | random loot per item: stack sizes, rarities | fields; hide | [loot.md](loot.md) |
 | `drops` | the game's drop tables (default inventories): counts, chances, weights | fields, stacks; add | [drops.md](drops.md) |
@@ -252,13 +252,25 @@ configurations: what its effect starts from. The registry names the ones mods ed
   (an attribute flask's amount, in the unit of the attribute it names), `gem.debuffDamageMod` (the damage modifier a bleed or burn
   gem's debuff hits with). An item's own amount replaces the buff's (`buffs.magnitude`) whenever that item applies the buff.
 
-Each is read when the item's effect starts (the next use, the next time gear is put on); an item without the value reads null and
-refuses an edit for that item alone (select by id, or by a trait or a value in C#). The whole-number ones (a gem's damage, the
+Each is read when the item's effect starts (the next use, the next time gear is put on); an item without the value reads null.
+Since items 0.1.10 (attr-gear) an absolute value adds the config to such an item, built from the game's own data for it, with its
+tooltip row after the item's own rows; a relative edit is refused there (no number to change: select by id, or by a trait or a value
+in C#), so a `mul` over `game:*` never adds a config to every item. The whole-number ones (a gem's damage, the
 point bonuses, a mana potion) refuse a fraction with `not_exact` and are never rounded. Their tooltip rows follow on Kiln clients;
 the effects run on the server, so they are right for every player; a vanilla client shows the game's tooltip numbers. The
 older paths (`items` sections' `impactValues.0x5e34f09b`, `impactValues.Scaled_Damage_Cut`, ...) keep working; KILN124 names the
 registry field for them. Example: [GemSample](../../../../mods/samples/GemSample/content/gems.json) (the Gem of Bleeding's bleed)
 and [RegistryEdits](../../../../mods/samples/RegistryEdits/content/food-and-potions.json) (a food, a potion, a gem).
+
+#### Weapon and gear attributes on any item (items 0.1.10, attr-gear)
+
+`items.overcharge` (a wand's), `drawTime` and `chargeTime` (one config: a bow's draw, a staff's or spell's charge; the later edit
+wins and Conflicts names both), `fireTime`, `parryPower`, `attackSpeedShown` (the Attack Speed tooltip row, display only),
+`attackSpeed` (Kiln's own factor, applied by kiln.combat's action speed per item) and `arrowSpeed` (one value with `launch.speed`)
+each take one line, on the game's own items too, and their tooltip rows follow (added where an item lacks them). `items.configs` is
+the raw map of every config an item carries; a key the item lacks takes an absolute number and adds the config, with the
+equipment bonus's tooltip row where the game has one: any of the equipment program's 117 bonuses reaches any weapon or armour
+(`configs.0x7a1297c6`: melee critical chance). Details and limits: [items.md](items.md).
 
 In multiplayer, `buffs` fields are the server's alone (`serverOnly`: a client shows the time the server gave the buff), except that
 a buff's tooltip row that shows its magnitude follows on Kiln clients through the content sync (`buffs.magnitude` is `now`). An

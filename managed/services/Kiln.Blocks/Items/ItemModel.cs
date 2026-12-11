@@ -185,6 +185,48 @@ public sealed record WeaponStats : IBlock
     public double? Block { get; init; }
     /// <summary>Stamina each use costs; the tooltip follows. Null: the class's.</summary>
     public int? StaminaCost { get; init; }
+
+    /// <summary>What holding it adds, as <see cref="ArmorStats.Bonus"/> does for a worn piece: <c>{ [EquipBonus.CritChanceMelee] = 0.08 }</c>. The game's
+    /// equipment program runs for a weapon in hand as for armour, so a bonus applies while the weapon is the one in use (at the next equip or hotbar switch),
+    /// and its tooltip row is added. Since 0.2.0-dev.32.37.</summary>
+    public IDictionary<EquipBonus, double>? Bonus { get; init; }
+
+    /// <summary>Overcharge, a share (0.3: each hit of an attack deals up to 30% more, a new roll every hit): the game's wands roll it on every
+    /// projectile hit. A <see cref="WandBlock"/>'s own attacks roll it too. The game's melee swings never read it, so on a sword it only shows in
+    /// the tooltip. Its "Overcharge" row follows. Null: none (a wand block clears the starter wand's 12%). Since 0.2.0-dev.32.37.</summary>
+    public double? Overcharge { get; init; }
+
+    /// <summary>A bow's draw time in seconds (the game's bows: 0.6 and 1.0), times the player's draw-time attribute; the "Draw Speed" row follows.
+    /// Null: the class's. Since 0.2.0-dev.32.37.</summary>
+    public double? DrawTime { get; init; }
+
+    /// <summary>A staff's charge time in seconds: a cast charges for the longer of the staff's and the spell's (the spell's own is its
+    /// <see cref="CastAnimation"/>), times the player's charge-time attribute; a "Charge Time" row shows it. Null: the class's (a staff: 0).
+    /// Since 0.2.0-dev.32.37.</summary>
+    public double? ChargeTime { get; init; }
+
+    /// <summary>Seconds a shot or cast takes after the draw or charge (the game's bows: 0.5): a bow's, a staff's (the longer of the staff's and the
+    /// spell's) or a wand's. The game shows no row for it. Null: the class's. Since 0.2.0-dev.32.37.</summary>
+    public double? FireTime { get; init; }
+
+    /// <summary>A bow's arrow speed in metres per second (the game's bows: 75 to 100): how fast its arrows leave it. The "Arrow Speed" row follows as
+    /// the game writes it, the share above 75 (90 shows +20%). Null: the class's. Since 0.2.0-dev.32.37.</summary>
+    public double? ArrowSpeed { get; init; }
+
+    /// <summary>The weapon's parry power as its tooltip shows it (the game's two-handed weapons and daggers: 0.7, shields: 1.0): the item config that
+    /// gives the wielder's parry base (<see cref="EquipBonus.ParryBase"/>), which the player's parry multiplier then scales; the stun a parry deals
+    /// grows with it and the weapon's level. The "Parry Power" row follows. Null: the class's. Since 0.2.0-dev.32.37.</summary>
+    public double? ParryPower { get; init; }
+
+    /// <summary>How much faster its attacks run, as a multiplier of the class's motions (1.25: a quarter faster), through
+    /// <see cref="ActionSpeed.SetItem"/> on the server or host; the tooltip's "Attack Speed" row shows the class's seconds divided by it. 0.5..10.
+    /// Null: the class's own speed. Since 0.2.0-dev.32.37.</summary>
+    public double? AttackSpeed { get; init; }
+
+    /// <summary>A bow's extra arrows per shot, at no arrow cost: the game's own "Multishot" row shows it. Not a mechanism yet: Kiln keeps the
+    /// number by the bow's item, but no bow shoots more arrows for it until a per-weapon release hook reads it; for the game's bows raise a
+    /// release's count on the shot ability (the abilities registry's <c>releases[].count</c>). Since 0.2.0-dev.32.37.</summary>
+    public int? ExtraArrows { get; init; }
 }
 
 /// <summary>A class of weapon: how it is held and swung, which a look and stats can start from. The premades are plain instances; write your own with
@@ -278,6 +320,10 @@ public sealed record WandAttack
     public required IDeliveryBlock Delivery { get; init; }
     /// <summary>The motion. Null: the attack slot's own.</summary>
     public WandMoves? Moves { get; init; }
+    /// <summary>Projectiles each of the motion's shots sends (2 and more fan out a little), splitting the attack's damage between them as the
+    /// game's spread wands do: with <see cref="WandMoves.Spread"/>'s two shots and 2 here, four projectiles of a quarter each. The tooltip's
+    /// "Multishot" row shows the extra ones. 1..255 (the game's spawn count is one byte). Null: 1. Since 0.2.0-dev.32.37.</summary>
+    public int? Multishot { get; init; }
 }
 
 /// <summary>A wand's attack motion, with its timing. Premade instances; <c>WandMoves.Heavy with { Animation = …, HitAt = 1.1 }</c> plays another state or moves the release
@@ -290,6 +336,9 @@ public sealed record WandAttack
 [JsonConverter(typeof(MotionConverter<WandMoves>))]
 public sealed record WandMoves(string Key, string Sequence, double ReleaseSeconds, int[] Fires, int[] Silenced) : IPremade
 {
+    /// <summary>How many projectiles one cast of the motion sends without the game's skills: 1, or <see cref="Spread"/>'s 2. The attack's damage
+    /// is split between them, and the tooltip's "Multishot" row shows the extra ones. Since 0.2.0-dev.32.37.</summary>
+    public int Shots { get; init; } = 1;
     /// <summary>The state the motion plays, as <see cref="MoveBlock.Animation"/> takes it. Null: the motion's own.</summary>
     [RequiresCapability("blocks.weapon_moves")]
     public MoveAnimation? Animation { get; init; }
@@ -306,7 +355,10 @@ public sealed record WandMoves(string Key, string Sequence, double ReleaseSecond
     public static readonly WandMoves Heavy = new("heavy", "Attack_Player_Wand_AllElements_Heavy", 1.033, [0, 5], [1, 2, 3, 4, 6, 7, 8, 9]);
     /// <summary>The special ability's throw.</summary>
     public static readonly WandMoves Special = new("special", "Attack_Player_Wand_SpecialAbility_Magnetic_Projectile", 0.35, [0], [1, 2, 3, 4]);
-    internal static readonly WandMoves[] All = [Bolt, Heavy, Special];
+    /// <summary>The game's spread shot ("Multishot +1"): two bolts a little apart, each with half the attack's damage, as the game's spread wands
+    /// cast; with the game's Arcane Proliferation skill a third shot sometimes follows, as with <see cref="Bolt"/>. Since 0.2.0-dev.32.37.</summary>
+    public static readonly WandMoves Spread = new("spread", "Attack_Player_Wand_IceChain_spread_slow", 0.333, [0, 1, 2], []) { Shots = 2 };
+    internal static readonly WandMoves[] All = [Bolt, Heavy, Special, Spread];
 }
 
 // ------------------------------------------------------------------------------------------------------ armor -----
@@ -444,42 +496,44 @@ public sealed record ArmorSet : IBlock, IPremade
     public ArmorLook? Feet { get; init; }
 }
 
-/// <summary>A stat a piece of gear adds while it is worn. The game turns the item's configs into the wearer's stats and the tooltip follows them.</summary>
+/// <summary>A stat a piece of gear adds while it is worn or held: one of the item configs the game's equipment program turns into the
+/// wearer's attributes (all 117 of them: <see cref="Values"/>). The tooltip row the game shows for it follows the value where the game has
+/// one (<see cref="Row"/>); the premades are generated from the game's data (tools/typegen/equip-bonus.json).</summary>
 /// <param name="Key">The name JSON gives this bonus (<c>"health"</c>, <c>"melee-damage"</c>).</param>
 /// <param name="Config">The id of the item config the value goes into, as <c>0x</c> and eight hex digits.</param>
-/// <param name="Row">The id of the tooltip row that shows the bonus.</param>
-/// <param name="Format">How the tooltip row shows it: <c>"Normal"</c> (a number) or <c>"Percentage"</c> (a share times 100).</param>
-/// <param name="Whole">True: whole points, so the value must be a whole number. False: a share, 0.05 being 5%.</param>
+/// <param name="Row">The id of the tooltip row that shows the bonus; 0: the game has no row for it, and the tooltip shows nothing.</param>
+/// <param name="Format">How the tooltip row shows it: <c>"Normal"</c> (a number), <c>"Percentage"</c> (a share times 100),
+/// <c>"Duration"</c> (seconds) or <c>"DurationMilliseconds"</c> (milliseconds).</param>
+/// <param name="Whole">True: whole points (or seconds, milliseconds), so the value must be a whole number. False: a number, a share being 0.05 for 5%.</param>
 [JsonConverter(typeof(EquipBonusConverter))]
-public sealed record EquipBonus(string Key, string Config, uint Row, string Format, bool Whole) : IPremade
+public sealed partial record EquipBonus(string Key, string Config, uint Row, string Format, bool Whole) : IPremade
 {
-    /// <summary>Health, in whole points.</summary>
-    public static readonly EquipBonus Health = new("health", "0x9d74c0c0", 0xf38b388c, "Normal", true);
-    /// <summary>Stamina, in whole points.</summary>
-    public static readonly EquipBonus Stamina = new("stamina", "0x6fcbc14e", 0x61cea4c1, "Normal", true);
-    /// <summary>Mana, in whole points.</summary>
-    public static readonly EquipBonus Mana = new("mana", "0xcdfaf8a5", 0xda23cb46, "Normal", true);
-    /// <summary>Health regeneration, in whole points.</summary>
-    public static readonly EquipBonus HealthRegen = new("health-regen", "0xc24ecbbb", 0xbb67c94d, "Normal", true);
-    /// <summary>Stamina regeneration, in whole points.</summary>
-    public static readonly EquipBonus StaminaRegen = new("stamina-regen", "0xa22ca171", 0x63049452, "Normal", true);
-    /// <summary>Mana regeneration, in whole points.</summary>
-    public static readonly EquipBonus ManaRegen = new("mana-regen", "0x4e133b42", 0x6835c34a, "Normal", true);
-    /// <summary>Melee damage, as a share: 0.05 is 5%.</summary>
-    public static readonly EquipBonus MeleeDamage = new("melee-damage", "0x0f614860", 0xf4f5c558, "Percentage", false);
-    /// <summary>Ranged damage, as a share: 0.05 is 5%.</summary>
-    public static readonly EquipBonus RangedDamage = new("ranged-damage", "0xc0d6755c", 0xbfdc0793, "Percentage", false);
-    /// <summary>Magic damage, as a share: 0.05 is 5%.</summary>
-    public static readonly EquipBonus MagicDamage = new("magic-damage", "0x4bf0438d", 0x81ec5961, "Percentage", false);
-    /// <summary>Critical hit chance, as a share: 0.05 is 5%.</summary>
-    public static readonly EquipBonus CritChance = new("crit-chance", "0xd98a69f9", 0x990abdba, "Percentage", false);
-    /// <summary>Critical hit damage, as a share: 0.05 is 5%.</summary>
-    public static readonly EquipBonus CritDamage = new("crit-damage", "0xfbf8f864", 0xdfca9aa8, "Percentage", false);
-    /// <summary>Frost resistance, in whole points.</summary>
-    public static readonly EquipBonus FrostResist = new("frost-resist", "0x424ee99c", 0x49f4ff5b, "Normal", true);
-    /// <summary>Sprint speed, as a share: 0.05 is 5%.</summary>
-    public static readonly EquipBonus SprintSpeed = new("sprint-speed", "0x0a0c87e7", 0xbd98219d, "Percentage", false);
-    internal static readonly EquipBonus[] All = [Health, Stamina, Mana, HealthRegen, StaminaRegen, ManaRegen, MeleeDamage, RangedDamage, MagicDamage, CritChance, CritDamage, FrostResist, SprintSpeed];
+    private readonly string? _displayName;
+
+    /// <summary>What players call it: the label of its tooltip row where the game has one, else a plain description. Never null or empty
+    /// (the <see cref="Key"/> for a bonus made without one). Since 0.2.0-dev.32.37.</summary>
+    public string DisplayName { get => string.IsNullOrEmpty(_displayName) ? Key : _displayName; init => _displayName = value; }
+
+    /// <summary>The game's attributes the value goes to (<see cref="GameAttributes"/>: <c>GameAttributes.CritChance_Adder_Melee</c>); three for the
+    /// configs that feed melee, ranged and magic alike. Since 0.2.0-dev.32.37.</summary>
+    public IReadOnlyList<AttributeId> Attributes { get; init; } = [];
+
+    /// <summary>The item holds the value times this: 1 for all but <see cref="SprintSpeed"/>, whose config holds metres per second over the
+    /// player's base of 8 while the block takes a share. The tooltip row shows the value as written. Since 0.2.0-dev.32.37.</summary>
+    public double Scale { get; init; } = 1;
+
+    /// <summary>The tooltip row shows a sign (<c>+5%</c>), as the game's gear shows it. Since 0.2.0-dev.32.37.</summary>
+    public bool Signed { get; init; } = true;
+
+    /// <summary>The config's id as a number; 0 for a bonus that is no item config.</summary>
+    public uint ConfigId => string.IsNullOrEmpty(Config) ? 0 : Convert.ToUInt32(Config.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? Config[2..] : Config, 16);
+
+    /// <summary>Every bonus the game's equipment program reads: what a picker offers, in the table's order. Since 0.2.0-dev.32.37.</summary>
+    public static IReadOnlyList<EquipBonus> Values => All;
+
+    /// <summary>The bonus JSON names <paramref name="key"/> (<c>"crit-chance-melee"</c>), or null.</summary>
+    public static EquipBonus? Find(string key) => All.FirstOrDefault(x => x.Key == key);
+
     /// <summary>The bonus's key, the name JSON gives it.</summary>
     public override string ToString() => Key;
 }

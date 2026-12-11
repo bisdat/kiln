@@ -18,6 +18,7 @@
 
 namespace kc {  // content.h's, declared here: content.h cannot share a unit with the registry's headers
 std::string guid_text(const uint8_t g[16]);
+bool guid_parse(const std::string& s, uint8_t out[16]);
 uint32_t fnv1a(const void* data, size_t n);
 }  // namespace kc
 
@@ -527,6 +528,26 @@ std::optional<Value> decode(const map::RegistryMap& reg, const map::Row& row, co
     json a, b;
     // G11b: a Kiln-valued row (items.toolWear) names no game member: its base is the game's own one-point debit
     if (c == "toolWear") return Value::integer(1);
+    // attr-gear: items.attackSpeed (Kiln's value, kiln.combat's per-item action speed): every item's base is the game's own speed, 1
+    if (c == "actionSpeed") return Value::number(1);
+    // attr-gear: a tooltip row alone (items.attackSpeedShown): the item's row with the row's loca id, its number as the value it
+    // shows (Duration: ms in the row, seconds in Kiln); an item without that row has no value of it (null)
+    if (c == "tooltipRow") {
+        if (row.paths.empty() || !row.row_loca) return *why = "the row names no tooltip row", std::nullopt;
+        if (!get(row.paths[0], &a, why)) return std::nullopt;
+        if (!a.is_array()) return *why = "the tooltip rows are not a list here", std::nullopt;
+        for (const json& u : a) {
+            double loca = 0, n = 0;
+            const json* l = u.is_object() ? member_ci(u, "locaId") : nullptr;
+            const json* v = u.is_object() ? member_ci(u, "value") : nullptr;
+            if (!l || !v || !number_of(l->is_object() && l->contains("value") ? (*l)["value"] : *l, &loca) || static_cast<uint32_t>(loca) != row.row_loca ||
+                !number_of(*v, &n))
+                continue;
+            const uint8_t fmt = row.row_format;
+            return Value::number(fmt == 1 || fmt == 4 ? n / 100.0 : fmt == 2 ? n / 1000.0 : n);
+        }
+        return why->clear(), Value{};
+    }
     // eventTime: the first event of a kind ("<list>[<Type>#0].time"), read as a time; the live back-end moves every event of
     // that kind at the same time with it (regmap/README.md)
     if (c == "int" || c == "float" || c == "bool" || c == "time" || c == "eventTime") {
@@ -1262,6 +1283,9 @@ std::optional<Value> Model::value(const std::string& registry, size_t i, const s
         const auto& T = d_->regs[reg];
         if (!guid.empty())
             if (const auto it = T.by_guid.find(guid); it != T.by_guid.end()) return T.entries[it->second].id;
+        // attr-gear R4: a registry whose entries have no GUID, only a 32-bit id (skill nodes: the game's tree holds none), names an
+        // entry by a reference as the game does, by the FNV-1a of its 16 bytes (releases[].skill; docs/re/abilities.md section 15)
+        if (uint8_t bytes[16]; !guid.empty() && !num && T.by_guid.empty() && guid_parse(guid, bytes)) num = fnv1a(bytes, 16);
         if (num || guid.empty())  // a number alone may be 0 (a numRange row's: building material 0)
             if (const auto it = T.by_num.find(num); it != T.by_num.end()) return T.entries[it->second].id;
         d_->note(reg + ": a reference names no entry (" + (guid.empty() ? std::to_string(num) : guid) + "): read as none");
@@ -1330,11 +1354,13 @@ std::vector<std::string> Model::take_details() {
 void Model::release() { src_.release(); }
 
 void Model::map_covers(const map::RegistryMap& rm, const Place& place, const std::string& map_field, const Value& map,
-                       std::map<std::string, std::string>* covers) {
+                       std::map<std::string, std::string>* covers, bool adds_keys) {
     // the regmap rows that name one config of the entry (impactConfig): "shown" its one whole or fractional config, "program" the
-    // config of the entry's Impact program ("programs"), "0x<id>" (or an alias) that id; a key the entry carries is that field's
+    // config of the entry's Impact program ("programs"), "0x<id>" (or an alias) that id; a key the entry carries is that field's,
+    // and (attr-gear R2, a map that adds keys) a key "0x<id>" names whether the entry carries it or not: an add of the key is the
+    // named field's. A row one value with another (sameAs) is that one's: never a cover of its own.
     for (const auto& [fn, row] : rm.rows) {
-        if (row.conv != "impactConfig" || row.paths.empty() || row.state != map::RowState::Mapped) continue;
+        if (row.conv != "impactConfig" || row.paths.empty() || row.state != map::RowState::Mapped || !row.same_as.empty()) continue;
         std::string key;
         if (row.config == kShownConfig) {
             size_t n = 0;
@@ -1351,6 +1377,9 @@ void Model::map_covers(const map::RegistryMap& rm, const Place& place, const std
             if (it == row.programs.end()) continue;
             key = it->second;
         } else if (!map_key_text(config_path(row.config), &key)) {
+            continue;
+        } else if (adds_keys) {
+            (*covers)[map_field + "." + key] = fn;
             continue;
         }
         if (map_cell(map, key, nullptr, nullptr)) (*covers)[map_field + "." + key] = fn;
@@ -1429,7 +1458,7 @@ void Model::fill(const Need& requested, BaseModel* out) {
             }
             for (const std::string& mf : maps)  // dev.32 R2d: which of the map's keys are a named field's place on this entry
                 if (const auto it = e.fields.find(mf); it != e.fields.end() && rm != d_->rm.registries.end())
-                    map_covers(rm->second, (*es)[i].place, mf, it->second, &e.covers);
+                    map_covers(rm->second, (*es)[i].place, mf, it->second, &e.covers, rs->field(mf) && rs->field(mf)->adds_keys);
             if (reg == "drops" && e.fields.count("entries")) {
                 // Safety metadata only: preserve grouping while the schema's list remains a flat walk.
                 // An empty/missing span vector makes an item removal fail closed, never assume an old cache had it.
@@ -1542,6 +1571,12 @@ void Model::fill(const Need& requested, BaseModel* out) {
                                        r.conv == "inventoryWalk" || r.conv == "eventTime" || r.conv == "position";
                 out->raw_cover[reg][key] = {fn, converted};
             }
+        // attr-gear: fields that are one value with another (regmap "sameAs"), where both rows are mapped on this build
+        if (const auto* m = d_->regs[reg].map)
+            for (const auto& [fn, r] : m->rows)
+                if (!r.same_as.empty() && r.state == map::RowState::Mapped && rs->field(fn) && rs->field(r.same_as))
+                    if (const auto t = m->rows.find(r.same_as); t != m->rows.end() && t->second.state == map::RowState::Mapped)
+                        out->same_as[reg][fn] = r.same_as;
     }
     // stage-raw-uaf: it shares what it reads (Impl::Raws), never the model: the base it is in outlives this model
     out->raw = [kept = std::shared_ptr<const Impl::Raws>(d_->raws)](const std::string& registry, const std::string& id, const std::string& key,

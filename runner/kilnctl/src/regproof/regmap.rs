@@ -146,6 +146,10 @@ pub struct Row {
     /// skills.amountPerLevel, whose reflection walk follows that member of the scaled kinds' types)
     #[serde(default)]
     pub config: String,
+    /// attr-gear: an item field's tooltip row's number format (regmap "format": Normal, Percentage, Duration,
+    /// DurationMilliseconds, Float); a tooltipRow row's raw value is the row's number in it
+    #[serde(default)]
+    pub format: Option<String>,
     /// the field's effective side in the schema (both, server, client; "" when the tree has no schema for it: both)
     #[serde(skip)]
     pub side: String,
@@ -169,7 +173,7 @@ impl Row {
     /// A Kiln-valued row (G11b, items.toolWear): no game member holds the value, a Kiln service does; it has no paths, no
     /// reflection to diff, and its one raw value is the service's own reading (regmap/README.md, regmap.h is_kiln_valued).
     pub fn kiln_valued(&self) -> bool {
-        self.conv == "toolWear"
+        self.conv == "toolWear" || self.conv == "actionSpeed"  // attr-gear: items.attackSpeed (kiln.combat's per-item factor)
     }
 
     /// A write goes through a back-end (live: kiln.content's store at world load; boot: the boot generation; hook: a hooks

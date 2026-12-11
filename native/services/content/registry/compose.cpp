@@ -484,6 +484,9 @@ struct Ctx {
     // BaseModel::raw_cover with its keys as raw paths are keyed (cover_key)
     std::map<std::string, std::map<std::string, BaseModel::Cover>> cover;
     std::string failed_id;  // the entry an edit failed on, for its refusal's place (refuse() takes and clears it)
+    // attr-gear R2: a raw map key's kind on the registry's entries that carry it ("<registry>|<map>|<key>" -> kind, enum names), the
+    // kind an add of it takes on an entry that lacks it (a map that adds keys)
+    std::map<std::string, std::pair<std::string, std::vector<std::string>>> key_kinds;
     bool preserve_removals = false; // later field-only turns cannot invalidate established drop-group exclusions
     std::set<std::string> protected_items;
     uint8_t generation = 0;  // the pass's generation (ModInput::generation): every Registry row of the pass carries it
@@ -687,7 +690,9 @@ Certainty certainty_of(WriterKind k) {
 std::string place_text(const Target& t) {
     if (t.elem()) return t.ref.registry + "[" + t.ref.id + "]." + t.path;
     if (!t.raw_map.empty())  // dev.32 R2d: a raw map key, its own place or a named field's ("... magnitude (as configs.0x..., raw map)")
-        return t.ref.field == t.raw_map ? t.ref.text() + " (raw map)" : t.ref.text() + " (as " + t.raw_map + ", raw map)";
+        return t.ref.field == t.raw_map ? t.ref.text() + " (raw map)"
+               : is_map_key(t.raw_map) ? t.ref.text() + " (as " + t.raw_map + ", raw map)"
+                                       : t.ref.text() + " (as " + t.raw_map + ")";  // attr-gear: a field one value with this one
     return t.raw.empty() || !is_raw_field(t.ref.field) ? t.ref.text() : t.ref.registry + "[" + t.ref.id + "]." + t.raw + " (raw)";
 }
 
@@ -911,7 +916,7 @@ bool apply_targets(Ctx& c, State& s, const Who& w, const Edit& e, const std::vec
         if (report && st.line) {
             const std::string place = place_text(t), now = report_value_text(st.next);
             // dev.32 R2d: the row below wrote this named field as a raw map key: the line says so (one target, two names)
-            const std::string was = report_value_text(before) + (st.other_raw_map.empty() ? "" : " (as " + st.other_raw_map + ", raw map)");
+            const std::string was = report_value_text(before) + (st.other_raw_map.empty() ? "" : " (as " + st.other_raw_map + (is_map_key(st.other_raw_map) ? ", raw map)" : ")"));
             // an archive-writer package below: the journal names the entry's resource (format 1) or this field (format 2's
             // member paths), never the value it wrote (archive_journal.h)
             std::string text = st.certainty == Certainty::Named
@@ -967,9 +972,24 @@ bool map_target(Ctx& c, State& s, const Edit& e, const std::string& id, Target* 
     Value cur;
     std::vector<std::string> values;
     const auto mb = es ? es->base.find(map) : std::map<std::string, Value>::const_iterator{};
-    if (!es || !mf || mb == es->base.end() || !map_cell(mb->second, key, &kind, &cur, &values))
-        return *why = place + ": this " + (e.registry == "buffs" ? std::string("buff") : "entry") + " carries no config " + key +
-                      " (a raw map edits the configs an entry has, it adds none); this edit was not applied", false;
+    if (!es || !mf || mb == es->base.end() || !map_cell(mb->second, key, &kind, &cur, &values)) {
+        if (!es || !mf || !mf->adds_keys || mb == es->base.end())
+            return *why = place + ": this " + (e.registry == "buffs" ? std::string("buff") : "entry") + " carries no config " + key +
+                          " (a raw map edits the configs an entry has, it adds none); this edit was not applied", false;
+        // attr-gear R2 (items.configs): a key the entry lacks is added by an absolute value (the entry's own value: none, so a
+        // relative op has no number to change), typed by the key's kind on the registry's entries that carry it, else a number (the
+        // live back-end builds the config from the game's data for the id and refuses what its storage does not hold)
+        const std::string ck = e.registry + "|" + map + "|" + key;
+        auto kk = c.key_kinds.find(ck);
+        if (kk == c.key_kinds.end()) {
+            std::pair<std::string, std::vector<std::string>> found{"float", {}};
+            if (const auto rr = s.root()->regs.find(e.registry); rr != s.root()->regs.end())
+                for (const EntryState& other : rr->second)
+                    if (const auto om = other.base.find(map); om != other.base.end() && map_cell(om->second, key, &found.first, nullptr, &found.second)) break;
+            kk = c.key_kinds.emplace(ck, std::move(found)).first;
+        }
+        kind = kk->second.first, values = kk->second.second, cur = Value{};
+    }
     t->raw_map = e.field;
     t->own = true;
     if (const auto cov = es->covers.find(e.field); cov != es->covers.end()) {  // one value with a named field: its chain
@@ -1249,6 +1269,14 @@ void run_edit(Ctx& c, State& s, const Who& w, const Edit& e, bool report, const 
         if (ts.empty()) return;
     } else {
         ts = field_targets(*reg->field(e.element.on ? e.element.list : e.field), e, ids);
+        // attr-gear: a field that is one value with another (regmap "sameAs": items.chargeTime and drawTime, arrowSpeed and
+        // launch.speed) composes in that field's chain, as a raw map key that is a named field's place does (P113): the later edit
+        // wins and Conflicts names both; the row keeps the name the edit used
+        if (!e.element.on)
+            if (const auto sa = c.base.same_as.find(e.registry); sa != c.base.same_as.end())
+                if (const auto to = sa->second.find(e.field); to != sa->second.end())
+                    if (const FieldSpec* pf = reg->field(to->second))
+                        for (Target& t : ts) t.raw_map = e.field, t.ref.field = to->second, t.spec = pf;
     }
     std::string why;
     if (!apply_targets(c, s, w, e, ts, report, &why)) refuse(c, w, e, why);

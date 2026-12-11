@@ -25,6 +25,11 @@
 // catalog on a server or host; a guest gets both from the server. A class layer multiplies the kind's rate at the clock
 // and the bow site (speed_core.h). Without kiln.assets or the reflection the classes are off with their reason and the
 // kinds work as before.
+//
+// Item factors (since 0.2.0-dev.32.37): a third layer per item (the action's used item), the mods' (set_item_rates, from
+// Kiln.ActionSpeed.SetItem) times the items registry's attackSpeed factor (kiln.internal.actionspeed v1,
+// actionspeed_internal.h, published here for kiln-content's live back-end). A guest (kiln.client's session REMOTE) leaves
+// its own registry factors out: its mods' layer is the server's effective one, sent by Kiln.ActionSpeed.
 #include <windows.h>
 
 #include <atomic>
@@ -48,6 +53,7 @@
 #include "combo_core.h"
 #include "reflected_view.h"
 #include "weapon_class.h"
+#include "actionspeed_internal.h"
 #include "services/kiln_action_speed.h"
 #include "services/kiln_assets.h"
 #include "services/kiln_client.h"
@@ -777,11 +783,24 @@ void refresh_local_player() {
     if (!g_client || !g_client->state) return;
     KilnClientState s{};
     s.size = sizeof s;
-    if (g_client->state(&s) == KILN_OK) g_local_player.store(s.local_player, std::memory_order_relaxed);
+    if (g_client->state(&s) != KILN_OK) return;
+    g_local_player.store(s.local_player, std::memory_order_relaxed);
+    // a guest predicts with the server's item factors (sent as the mods' layer): its own registry's stay out
+    if (g_rates.set_remote(s.session == KILN_SESSION_REMOTE))
+        LOGI("item factors: %s", g_rates.remote() ? "a joined client: the server's (this game's items registry factors are not applied)"
+                                                  : "this game's (the mods' and the items registry's)");
+}
+
+// A table that scales now without the links (the registry's factors were set while this was a guest, and now it hosts):
+// install them on the tick, outside the programs.
+void activate_if_scaling() {
+    if (g_rates.scaling() && !g_active.load(std::memory_order_relaxed)) activate();
+    if (g_rates.melee_fast() && g_active.load() && !g_sampler_tried.load()) activate_sampler();
 }
 
 void KILN_CALL on_server_pre(const KilnTickInfo* tick, void*) {
     refresh_local_player();
+    if ((tick->step & 15) == 7) activate_if_scaling();
     if (!g_local_catalog && (tick->step & 63) == 1) build_items();
     if (g_active.load(std::memory_order_relaxed) && (tick->step & 15) == 3) try_wraps();
     log_sampler(static_cast<uint32_t>(tick->step));
@@ -906,9 +925,44 @@ KilnResult KILN_CALL t_set_weapon_classes(const KilnActionWeaponClass* classes, 
     return g_classes.set(classes, count) ? KILN_OK : KILN_ERR_INVALID_ARGUMENT;
 }
 
+// ---- item factors (since 0.2.0-dev.32.37) ----
+KilnResult KILN_CALL t_set_item_rates(const KilnActionItemRate* rows, uint32_t count) {
+    if (g_world && g_world->header.size >= offsetof(KilnWorldApi, in_program) + sizeof(void*) && g_world->in_program &&
+        g_world->in_program())
+        return KILN_ERR_WRONG_THREAD;
+    bool any = false;
+    if (!g_rates.set_items(rows, count, &any)) return KILN_ERR_INVALID_ARGUMENT;
+    KilnResult rc = KILN_OK;
+    if (any && !g_active.load()) rc = activate();
+    if (g_rates.melee_fast() && g_active.load() && !g_sampler_tried.load()) activate_sampler();
+    return rc;
+}
+
+KilnResult KILN_CALL t_registry_item_rates(KilnActionItemRate* out, uint32_t capacity, uint32_t* count, uint32_t* generation) {
+    if (!count || (capacity && !out)) return KILN_ERR_INVALID_ARGUMENT;
+    *count = g_rates.registry_items(out, capacity, generation);
+    return KILN_OK;
+}
+
+// kiln.internal.actionspeed v1 (actionspeed_internal.h): the items registry's attackSpeed back-end in kiln-content
+KilnResult KILN_CALL i_set_registry_item_rate(uint32_t item, double rate, KilnOwner owner) {
+    if (g_api && g_api->on_tick_thread && !g_api->on_tick_thread()) return KILN_ERR_WRONG_THREAD;
+    bool any = false;
+    if (const KilnResult rc = set_registry_rate(g_rates, item, rate, owner, &any); rc != KILN_OK) return rc;
+    // the links once a factor scales here (a guest keeps its registry's factors without them: they are not applied there);
+    // KILN_ERR_UNAVAILABLE from the links is status()'s to tell, the value is kept as set_rates keeps its table
+    if (any && !g_active.load()) activate();
+    if (g_rates.melee_fast() && g_active.load() && !g_sampler_tried.load()) activate_sampler();
+    return KILN_OK;
+}
+double KILN_CALL i_registry_item_rate(uint32_t item, KilnOwner* owner) { return g_rates.registry_item(item, owner); }
+
+const KilnActionSpeedInternalApi kInternal = {
+    {sizeof(KilnActionSpeedInternalApi), KILN_ACTIONSPEED_INTERNAL_VERSION}, &i_set_registry_item_rate, &i_registry_item_rate};
+
 const KilnActionSpeedApi kTable = {
     {sizeof(KilnActionSpeedApi), KILN_ACTION_SPEED_VERSION}, &t_set_rates, &t_status, &t_item_kinds, &t_set_item_kinds,
-    &t_set_class_rates, &t_weapon_classes, &t_set_weapon_classes, &t_combo_speed,
+    &t_set_class_rates, &t_weapon_classes, &t_set_weapon_classes, &t_combo_speed, &t_set_item_rates, &t_registry_item_rates,
 };
 
 bool cst(const char* name, int64_t* out) { return g_api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK; }
@@ -1019,6 +1073,10 @@ void boot(const KilnApi* api, KilnOwner owner) {
     if (client && api->size >= offsetof(KilnApi, subscribe_world_tick) + sizeof(void*) && api->subscribe_world_tick)
         api->subscribe_world_tick(owner, KILN_WORLD_CLIENT, KILN_TICK_PRE, &on_client_pre, nullptr, &h);
     api->register_service(owner, KilnStr{KILN_ACTION_SPEED_SERVICE, std::strlen(KILN_ACTION_SPEED_SERVICE)}, &kTable);
+    // kiln.internal.actionspeed: the items registry's attackSpeed back-end (Kiln-internal; kiln-content resolves it)
+    if (api->register_service(owner, KilnStr{KILN_ACTIONSPEED_INTERNAL_SERVICE, std::strlen(KILN_ACTIONSPEED_INTERNAL_SERVICE)},
+                              &kInternal) != KILN_OK)
+        LOGW("kiln.internal.actionspeed could not be published: the items registry's attackSpeed leaves action speed alone");
 }
 
 void on_ready() {

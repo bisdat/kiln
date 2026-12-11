@@ -86,6 +86,7 @@ public sealed class BlocksItemsTestMod : Mod
                     Delivery = new ProjectileBlock { OnImpact = [new EffectBlock { Area = new AreaBlock { Radius = 1, Effects = [new EffectBlock { Damage = Damage.Ice(5) }] } }] },
                 },
             });
+        GearBlocks();
         Events.On<ImpactNativeEvent>(e =>
         {
             if (e is ImpactDamageEvent h) _hits.Add(h);
@@ -120,6 +121,7 @@ public sealed class BlocksItemsTestMod : Mod
             await Part("untouched", () => { Untouched(); return Task.CompletedTask; });
             await Part("wand data", () => { Wand(); return Task.CompletedTask; });
             await Part("armor data", () => { ArmorData(); return Task.CompletedTask; });
+            await Part("gear data", () => { GearData(); return Task.CompletedTask; });
             await Part("station", () => { Station(); return Task.CompletedTask; });
             await Part("loot", () => { Loot(); return Task.CompletedTask; });
             await Part("twins", () => { Twin(); return Task.CompletedTask; });
@@ -131,6 +133,7 @@ public sealed class BlocksItemsTestMod : Mod
             await Part("wand casts", WandCasts);
             await Part("hits", Hits);
             await Part("worn", Worn);
+            await Part("gear worn", GearWorn);
         }
         catch (Exception e)
         {
@@ -525,7 +528,7 @@ public sealed class BlocksItemsTestMod : Mod
     private void Twin()
     {
         static string Normal(string? json) => Regex.Replace(Regex.Replace(json ?? "", "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "GUID"), "-json", "");
-        string[] pairs = ["burn", "warmth", "ember-shard", "healing-draught", "ember-tonic", "ember-stew", "ember-arrow", "ember-axe", "ember-pick", "ember-gem", "ember-charm", "sword", "ember-guard", "ember-relic", "ember-edge", "ember-wand", "ember-helm", "ember-mail", "ember-band", "ember-bench"];
+        string[] pairs = ["burn", "warmth", "ember-shard", "healing-draught", "ember-tonic", "ember-stew", "ember-arrow", "ember-axe", "ember-pick", "ember-gem", "ember-charm", "sword", "ember-guard", "ember-relic", "ember-edge", "ember-wand", "ember-helm", "ember-mail", "ember-band", "ember-bench", "ember-bow", "ember-fan"];
         foreach (var n in pairs)
         {
             var cs = Normal(Blocks.Lowered(n, Sample));
@@ -926,6 +929,97 @@ public sealed class BlocksItemsTestMod : Mod
         var off = await SwingAt(enemy, wearer);
         Check(!off.Hits.Any(h => h.Impact.ProgramId == program), "taken off, it stops");
         Spawn.Destroy(enemy);
+        Spawn.Destroy(wearer);
+    }
+
+    // ---- gear numbers (0.2.0-dev.32.37, attr-gear): bonuses on any gear, a weapon's one-line fields, a wand's overcharge, spread and multishot ----
+    private const string Me = "blocks-items-test";
+    private static GameDataEntry Mine(string block) => Content.ItemData.Get($"{Me}.{block}") ?? throw new InvalidOperationException($"no item {block}");
+    // the shield's entry in the player's SlotSelection.equipment: Kiln.Items' EquipmentSlot (not the game's keen::EquipmentSlot value, 30); the
+    // inventory slot it points at is any free one of the equipment inventory (an inventory has 8: SlotId.Of takes 0-7), the lab op says which;
+    // where the wearer's Equipment holds it: keen::ImpactEquippedItems Shield
+    private const int ShieldSlot = (int)EquipmentSlot.Shield, ShieldInventorySlot = 7, ShieldImpact = 1;
+
+    private void GearBlocks()
+    {
+        Blocks.Define("gear-legs", new ArmorBlock
+        {
+            Name = "Gear Legs", Slot = ArmorSlot.Legs,
+            Stats = new ArmorStats { Level = 5, Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.SprintSpeed] = 0.125, [EquipBonus.StaminaRegenDelay] = -350, [EquipBonus.CritChanceMelee] = 0.08 } },
+        });
+        Blocks.Define("gear-shield", new WeaponBlock
+        {
+            Name = "Gear Shield", Class = WeaponClass.Shield,
+            Stats = new WeaponStats { Level = 5, ParryPower = 1.2, Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.Health] = 50, [EquipBonus.ResistFire] = 0.1 } },
+        });
+        Blocks.Define("gear-sword", new WeaponBlock { Name = "Gear Sword", Class = WeaponClass.Sword, Stats = new WeaponStats { Level = 5, AttackSpeed = 1.5, Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.CritChanceMelee] = 0.08 } } });
+        Blocks.Define("gear-bow", new WeaponBlock { Name = "Gear Bow", Class = WeaponClass.Bow, Stats = new WeaponStats { Level = 5, DrawTime = 0.8, FireTime = 0.4, ArrowSpeed = 100, ExtraArrows = 1 } });
+        Blocks.Define("gear-wand", new WandBlock
+        {
+            Name = "Gear Wand", Stats = new WeaponStats { Level = 5, Overcharge = 0.25 },
+            Primary = new WandAttack
+            {
+                Cast = new CastBlock { ManaCost = 3 }, Moves = WandMoves.Spread, Multishot = 2,
+                Delivery = new ProjectileBlock { OnHit = [new EffectBlock { Damage = Damage.Ice(20) }] },
+            },
+        });
+    }
+
+    private static int? RowValue(GameDataEntry d, uint loca) => Rows(d).Where(r => r.Loca == loca).Select(r => (int?)r.Value).FirstOrDefault();
+
+    private void GearData()
+    {
+        var legs = Mine("gear-legs");
+        Check(Math.Abs(N(legs, "impactValues.0x1492386b") - 1.0) < 1e-4, $"gear: sprint speed 12.5% is the game's sprint config, 1 m/s over the base 8: {N(legs, "impactValues.0x1492386b")}");
+        Check(legs.GetJson("impactValues.0x0a0c87e7")?["absent"] is not null, "gear: sprint speed writes no perk value (0x0a0c87e7) any more");
+        Check(RowValue(legs, 0xbd98219d) == 13 && RowValue(legs, 0x607815b6) == -350 && RowValue(legs, 0x380ba786) == 8,
+            $"gear: legs' rows Sprint Speed 13, Stamina Regeneration Delay -350 ms, Melee Crit 8: {RowText(legs)}");
+        Check(N(legs, "impactValues.0x7a1297c6") is > 0.079 and < 0.081, $"gear: a config the starter lacks is added: melee crit {N(legs, "impactValues.0x7a1297c6")}");
+
+        var shield = Mine("gear-shield");
+        Check(N(shield, "impactValues.0x9d74c0c0") == 50 && Math.Abs(N(shield, "impactValues.0x735fbce8") - 1.2) < 1e-4, $"gear: a weapon's bonus and parry power as its configs: health {N(shield, "impactValues.0x9d74c0c0")}, parry {N(shield, "impactValues.0x735fbce8")}");
+        Check(RowValue(shield, 0xcb17623b) == 1 && RowValue(shield, 0xf38b388c) == 50 && RowValue(shield, 0xfd1298ec) == 10,
+            $"gear: the shield's Parry Power row in place, Health 50 and Fire Resistance 10% after it: {RowText(shield)}");
+
+        var sword = Mine("gear-sword");
+        var rows = Rows(sword);
+        Check(rows.Count > 0 && rows[0] == (0xce1adcb5u, 400) && rows.Any(r => r == (0x380ba786u, 8)), $"gear: Attack Speed 0.6 s / 1.5 = 400 ms in the starter's row, the bonus after it: {RowText(sword)}");
+        var swordId = new ItemId(Blocks.Find("gear-sword", Me)!.Id);
+        Check(Math.Abs(ActionSpeed.GetItem(swordId) - 1.5) < 1e-6, $"gear: the sword's attack speed is its item factor of Kiln.ActionSpeed: {ActionSpeed.GetItem(swordId)}");
+
+        var bow = Mine("gear-bow");
+        Check(Math.Abs(N(bow, "impactValues.0x579b2657") - 0.8) < 1e-4 && Math.Abs(N(bow, "impactValues.0x41a7d373") - 0.4) < 1e-4 && N(bow, "equipment.placedEntityLocalSpawnVelocity.z") == 100,
+            $"gear: the bow's draw 0.8 s, fire 0.4 s, arrows at 100 m/s: {N(bow, "impactValues.0x579b2657")}, {N(bow, "impactValues.0x41a7d373")}, {N(bow, "equipment.placedEntityLocalSpawnVelocity.z")}");
+        Check(RowValue(bow, 0x8d660f4a) == 800 && RowValue(bow, 0x036b8596) == 33 && RowValue(bow, 0xf085b678) == 1, $"gear: Draw Speed 800, Arrow Speed 33%, Multishot 1: {RowText(bow)}");
+
+        var wand = Mine("gear-wand");
+        var spread = Content.Sequences.Get($"{Me}.gear-wand.primary");
+        Check(Math.Abs(N(wand, "impactValues.0xbc34a504") - 0.25) < 1e-4 && RowValue(wand, 0x385ebd13) == 25 && RowValue(wand, 0xf085b678) == 3,
+            $"gear: the wand's overcharge 25% and Multishot +3 (two shots of two): {RowText(wand)}");
+        Check(spread != null && N(spread, "events[SpawnEntityEvent#0].maxSpawnCount") == 2 && N(spread, "events[SpawnEntityEvent#1].minSpawnCount") == 2 && N(spread, "events[SpawnEntityEvent#2].maxSpawnCount") == 2,
+            $"gear: spread's two shots send two each; the skill-gated one keeps the game's two");
+        var plain = Content.ItemData.Get($"{Me}.late-wand")!;
+        Check(N(plain, "impactValues.0xbc34a504") == 0 && RowValue(plain, 0x385ebd13) == null, "gear: a wand without overcharge has none, row or config");
+    }
+
+    // A weapon block's bonus reaches the wearer through the game's equipment program: a shield, worn in its own slot (the main hand is a hotbar's).
+    private async Task GearWorn()
+    {
+        var wearer = await Make("1_Player", new WorldPosition(_at.X - 6, _at.Y, _at.Z - 6));
+        var shield = Blocks.Find("gear-shield", Me)!;
+        var inv = Items.Read(wearer)!;
+        var equipment = inv.Slots.First(s => s.Category == InventoryCategory.Equipment).Slot.Inventory;
+        var before = Combat.GetHealth(wearer)?.Max;
+        var given = await Items.Give(wearer, new ItemId(shield.Id), 1, slot: SlotId.Of(equipment, ShieldInventorySlot));
+        await Steps(4);
+        var at = Items.Read(wearer)!.Slots.FirstOrDefault(x => !x.IsEmpty && x.Item.Value == shield.Id);
+        Check(at?.Slot == SlotId.Of(equipment, ShieldInventorySlot), $"gear: the shield went into the equipment inventory's slot {ShieldInventorySlot}: {given}, at {at?.Slot}");
+        var node = equipment.Value | ((uint)ShieldInventorySlot << 24);
+        Check(GameTree.GameRequest(wearer, 8 | (ShieldSlot << 8), node), "gear: the test says the shield slot is that slot");
+        await Steps(50);
+        if (!Check(EquippedItem(wearer, ShieldImpact) == shield.Id, $"gear: the shield is worn: 0x{EquippedItem(wearer, ShieldImpact):x8}")) { Spawn.Destroy(wearer); return; }
+        var after = Combat.GetHealth(wearer)?.Max;
+        Check(after >= before + 50, $"gear: a weapon block's Health 50 reaches the wearer through the game's equipment program: max health {before} -> {after}");
         Spawn.Destroy(wearer);
     }
 }

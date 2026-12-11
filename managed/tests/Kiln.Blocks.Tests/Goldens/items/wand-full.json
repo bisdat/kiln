@@ -212,7 +212,8 @@
     "sequences[4].sequence": "golden-items.wand-full.heavy",
     "sequences[3].sequence": "golden-items.wand-full.heavy",
     "sequences[1].sequence": "golden-items.wand-full.special",
-    "impactValues.0x4e133b42": 0
+    "impactValues.0x4e133b42": 0,
+    "impactValues.0xbc34a504": 0
   },
   "recipes": [
     {

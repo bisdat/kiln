@@ -186,15 +186,20 @@ TreeView world() {
     };
     // dev.32.2 (reg-abilities): the cast's events of each kind as lists: a payment with an ignore mask and a mana cost of its own, one
     // without; a buff event with its own buff time; an impulse with its two pushes; the other entry's hit with its impact's lifetime
+    // attr-gear R4: the first spawn rolls half the time, one or two, free, and needs the node 0x4475e8dd through 16 bytes whose FNV-1a
+    // is its id (the tree holds no GUID); the second always, one, takes its ammunition, and is stopped by a node the tree lacks
     seq(620, "Attack_Player_Staff_FixedAnim_Fireball_fast",
-        json::array({{{"$type", "VfxNotifierEvent"}, {"time", 0.63}}, {{"$type", "SpawnEntityEvent"}, {"time", 0.65}},
+        json::array({{{"$type", "VfxNotifierEvent"}, {"time", 0.63}},
+                     {{"$type", "SpawnEntityEvent"}, {"time", 0.65}, {"chance", 0.5}, {"minSpawnCount", 1}, {"maxSpawnCount", 2}, {"consume", false},
+                      {"requiredSkill", "67616d65-2e6d-756c-7469-2e00eefbc800"}, {"forbiddenSkill", "00000000-0000-0000-0000-000000000000"}},
                      {{"$type", "PayUsageCost"}, {"time", 0.65}, {"ignoreCostMask", json::array({"Mana"})},
                       {"impactValues", {{"0xaf236ece", {{"$config", "Sint32ImpactConfig"}, {"value", 55}}}}}},
                      {{"$type", "PayUsageCost"}, {"time", 0.65}, {"ignoreCostMask", json::array()}, {"impactValues", json::object()}},
                      {{"$type", "ApplyBuffEvent"}, {"time", 0.7}, {"impactValues", {{"0xbee6d4a9", {{"$config", "TimeImpactConfig"}, {"value", 4.0}}}}}},
                      {{"$type", "ImpulseEvent"}, {"time", 0.3}, {"duration", 0.15}, {"uprightImpulse", {{"x", 0.0}, {"y", 0.5}, {"z", 0.0}}},
                       {"orientedImpulse", {{"x", 0.0}, {"y", 0.0}, {"z", -1.5}}}},
-                     {{"$type", "SpawnEntityEvent"}, {"time", 0.9}}}));
+                     {{"$type", "SpawnEntityEvent"}, {"time", 0.9}, {"chance", 1.0}, {"minSpawnCount", 1}, {"maxSpawnCount", 1}, {"consume", true},
+                      {"requiredSkill", "00000000-0000-0000-0000-000000000000"}, {"forbiddenSkill", "01020304-0506-0708-090a-0b0c0d0e0f10"}}}));
     seq(621, "npc_turn", json::array());
     seq(602, "NPC_Turn", json::array({{{"$type", "SpawnImpact"}, {"time", 0.25}, {"duration", 0.4}}}));  // the same name in another case: a clash
     v.add("keen::BalancingTable", kBalance,
@@ -405,7 +410,17 @@ void values(const std::string& dir) {
     {
         const std::string fb = "game:attack_player_staff_fixedanim_fireball_fast";
         const Value rel = f.val("abilities", fb, "releases");
-        check(rel.text_of() == "[{\"time\":0.65},{\"time\":0.9}]", "abilities.releases: every spawn in the game's order: " + rel.text_of());
+        check(rel.kind == Value::List && rel.list.size() == 2 && *rel.list[0].leaf("time") == Value::number(0.65) && *rel.list[1].leaf("time") == Value::number(0.9),
+              "abilities.releases: every spawn in the game's order: " + rel.text_of());
+        // attr-gear R4 (abilities 0.1.4): each release's chance, counts, consume and skill references; a reference names a skill node by
+        // the FNV-1a of its 16 bytes (as the game does); one that names no node of the tree reads null (none), noted
+        check(*rel.list[0].leaf("chance") == Value::number(0.5) && *rel.list[0].leaf("count.min") == Value::integer(1) &&
+                  *rel.list[0].leaf("count.max") == Value::integer(2) && *rel.list[0].leaf("consume") == Value::boolean(false) &&
+                  *rel.list[1].leaf("consume") == Value::boolean(true) && *rel.list[1].leaf("chance") == Value::number(1.0),
+              "abilities.releases: chance, counts and consume from the event: " + rel.text_of());
+        check(*rel.list[0].leaf("skill") == Value::text("game:skill_4475e8dd") && rel.list[0].leaf("forbiddenSkill")->kind == Value::None &&
+                  rel.list[1].leaf("skill")->kind == Value::None && rel.list[1].leaf("forbiddenSkill")->kind == Value::None,
+              "abilities.releases: a skill reference reads as the node's id by its hash; none and a node the tree lacks read null: " + rel.text_of());
         const Value cost = f.val("abilities", fb, "costs");
         check(cost.kind == Value::List && cost.list.size() == 2 && cost.list[0].leaf("ignore") && cost.list[0].leaf("ignore")->text_of() == "[\"mana\"]" &&
                   cost.list[0].leaf("mana") && *cost.list[0].leaf("mana") == Value::number(55) && cost.list[0].leaf("stamina")->kind == Value::None &&
@@ -1072,6 +1087,51 @@ void raw_map_live_bytes(const std::string&) {
     check(v && map_cell(*v, "0xfe2ff8bc", &kind, &cell) && kind == "sint32" && cell == Value::integer(3), "decode: a sint32 key");
     check(v && map_cell(*v, "0x765574f2", &kind, &cell) && kind == "time", "decode: a time key");
     check(v && map_cell(*v, "0xe5254945", &kind, &cell, &names) && kind == "enum" && cell == Value::text("Small") && names.size() == 3, "decode: an enum key");
+    // attr-gear: an entry holding one id twice (27235125: wands' 0x63d242a0, gliders' 0x9c371827) reads as the last, the copy a
+    // program reads (the game's binder writes them in order), kiln.gamedata's path names and the live back-end writes: a fourth
+    // variant repeats the Sint32's id as a Time config
+    put32(0x04, 4);
+    put32(0x34, 0x1002), put32(0x38, static_cast<uint32_t>(0x70 - 0x38)), put32(0x3c, 16);
+    put32(0x70, 0xfe2ff8bc), put64(0x78, 2500000000);
+    check(model::bytes_member(b.data(), b.size(), "test::Buffish", "impactValues", &out, &why) && out.is_object() && out.size() == 3 &&
+              out["0xfe2ff8bc"]["$config"] == "TimeImpactConfig" && out["0xfe2ff8bc"]["value"].is_number() &&
+              out["0xfe2ff8bc"]["value"].get<double>() > 2.499 && out["0xfe2ff8bc"]["value"].get<double>() < 2.501,
+          "an id held twice: the last config: " + out.dump());
+    const auto v2 = model::decode(rm, row, f, get, nullptr, {}, &why);
+    check(v2 && map_cell(*v2, "0xfe2ff8bc", &kind, &cell) && kind == "time", "decode: the last of an id held twice");
+}
+
+// attr-gear (items 0.1.10): the weapon fields read from the item's configs (null where it has none), its Attack Speed row
+// (attackSpeedShown: ms in the row, seconds in Kiln; null without the row) and Kiln's attack speed (1); the fill says which fields
+// are one value with another (BaseModel::same_as, regmap sameAs) and that an item's raw map key is its named field's place whether
+// the item carries the config or not (items.configs adds keys), drawTime's and never chargeTime's
+void item_weapon_fields_model(const std::string& dir) {
+    Fixture f(dir);
+    f.view.add("keen::ItemInfo", g(40), {{"itemId", 1040}, {"objectId", g(40)}, {"debugName", "Weapon_T5_1H_Wand_01_Ice"}, {"maxStackSize", 1},
+        {"impactValues", {{"0xbc34a504", {{"$config", "FloatImpactConfig"}, {"value", 0.24}}}, {"0x579b2657", {{"$config", "FloatImpactConfig"}, {"value", 0.25}}}}},
+        {"uiValues", json::array({{{"locaId", 0x385ebd13u}, {"valueFormat", "Percentage"}, {"value", 24}},
+                                  {{"locaId", 0xce1adcb5u}, {"valueFormat", "Duration"}, {"value", 600}}})}});
+    f.view.add("keen::ItemInfo", g(41), {{"itemId", 1041}, {"objectId", g(41)}, {"debugName", "Weapon_T1_2H_Sword_Plain"}, {"maxStackSize", 1},
+        {"impactValues", json::object()}, {"uiValues", json::array()}});
+    const std::string wand = "game:weapon_t5_1h_wand_01_ice", sword = "game:weapon_t1_2h_sword_plain";
+    check(f.val("items", wand, "overcharge") == Value::number(0.24), "overcharge: the wand's config");
+    check(f.val("items", wand, "drawTime") == Value::number(0.25) && f.val("items", wand, "chargeTime") == Value::number(0.25), "drawTime and chargeTime read one config");
+    check(f.val("items", wand, "attackSpeedShown") == Value::number(0.6), "attackSpeedShown: the Attack Speed row's 600 ms as 0.6 s");
+    check(f.val("items", wand, "attackSpeed") == Value::number(1), "attackSpeed: Kiln's own value, 1 until a mod sets one");
+    check(f.val("items", sword, "overcharge").kind == Value::None && f.val("items", sword, "attackSpeedShown").kind == Value::None &&
+              f.val("items", sword, "parryPower").kind == Value::None,
+          "an item without the config or the row: null");
+    model::Need need;
+    need.fields["items"] = {"configs"};
+    BaseModel base;
+    f.m->fill(need, &base);
+    check(base.same_as["items"] == std::map<std::string, std::string>{{"arrowSpeed", "launch.speed"}, {"chargeTime", "drawTime"}}, "same_as from the regmap's sameAs rows");
+    const BaseModel::Entry* sw = nullptr;
+    for (const auto& x : base.registries["items"])
+        if (x.id == sword) sw = &x;
+    check(sw && sw->covers.count("configs.0xbc34a504") && sw->covers.at("configs.0xbc34a504") == "overcharge" && sw->covers.count("configs.0x579b2657") &&
+              sw->covers.at("configs.0x579b2657") == "drawTime" && sw->covers.at("configs.0x9d74c0c0") == "bonus.health",
+          "an item's raw map keys are its named fields' places, carried or not (drawTime's, not chargeTime's)");
 }
 
 // dev.32 J1c: an item's impact configs as items fields (a gem's scaled damage and debuff duration, a food's buff duration, its
@@ -1543,6 +1603,7 @@ int main(int argc, char** argv) {
         {"notes_per_field", notes_per_field}, {"notes_count_the_entries_read", notes_count_the_entries_read},
         {"creatures_arsenals_perks", creatures_arsenals_perks}, {"creatures_taming", creatures_taming}, {"impacts_and_absent_configs", impacts_and_absent_configs}, {"raw_map_configs", raw_map_configs}, {"raw_map_live_bytes", raw_map_live_bytes},
         {"item_configs_and_impact_shapes", item_configs_and_impact_shapes},
+        {"item_weapon_fields_model", item_weapon_fields_model},
         {"skills_and_stations_selectors", skills_and_stations_selectors}, {"world_rules", world_rules}, {"hooks_registry", hooks_registry},
         {"storage_registry", storage_registry}, {"storage_loot_registry", storage_loot_registry}, {"skill_values_and_links", skill_values_and_links}, {"ember_item_fields", ember_item_fields}, {"ember_selectors", ember_selectors},
         {"skill_value_sample_selects_nodes_with_the_value", skill_value_sample_selects_nodes_with_the_value}};

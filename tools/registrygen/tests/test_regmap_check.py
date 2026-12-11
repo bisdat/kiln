@@ -449,6 +449,54 @@ class Checks(unittest.TestCase):
             errs = self.run_check(bad, s, types).errors
             self.assertTrue(any(word in e for e in errs), (word, errs))
 
+    # attr-gear: an item field's tooltip row (row, format, signed, rowBase), a tooltip row alone (conv tooltipRow), a field one value
+    # with another (sameAs), Kiln's attack speed factor (conv actionSpeed); regmap.cpp load_common checks the same
+    def item_rows(self):
+        types = {"types": [dict(t, fields=t["fields"] + [{"name": "configs", "type": "keen::impact::Configurations", "offset": 40},
+                                                         {"name": "uiValues", "type": "keen::BlobArray<keen::ImpactUiValue>", "offset": 56}])
+                           if t["name"] == "keen::Thing" else t for t in TYPES["types"]] +
+                 [T("keen::impact::Configurations", 18, 16, fields=[("simple", "keen::uint32", 0)]),
+                  T("keen::ImpactUiValue", 18, 16, fields=[("locaId", "keen::uint32", 0), ("valueFormat", "keen::uint8", 4), ("value", "keen::uint32", 8)]),
+                  T("keen::BlobArray<keen::ImpactUiValue>", 24, 8, inner="keen::ImpactUiValue")]}
+        s = copy.deepcopy(SCHEMA)
+        s["registry"] = "items"
+        s["fields"]["other"]["registry"] = "items"
+        for f in ("draw", "charge", "shown", "speed", "launch"):
+            s["fields"][f] = {"type": "float", "min": 0, "max": 9, "applies": "now", "ops": "number"}
+        s["fields"]["rows"]["of"]["fields"]["n"]["max"] = 9
+        rows = copy.deepcopy(ROWS)
+        rows["draw"] = {"paths": ["configs"], "conv": "impactConfig", "config": "0x579b2657", "read": "now", "backend": "live",
+                        "row": "0x8d660f4a", "format": "Duration", "signed": False}
+        rows["charge"] = dict(rows["draw"], row="0x5c76837c", sameAs="draw")
+        rows["shown"] = {"paths": ["uiValues"], "conv": "tooltipRow", "read": "now", "backend": "live", "row": "0xce1adcb5", "format": "Duration"}
+        rows["speed"] = {"conv": "actionSpeed", "read": "now", "backend": "live"}
+        rows["launch"] = {"paths": ["size"], "conv": "float", "read": "now", "backend": "live", "row": "0x036b8596", "format": "Percentage", "rowBase": 75}
+        return types, s, rows
+
+    def test_item_rows_same_as_and_kiln_values(self):
+        types, s, rows = self.item_rows()
+        self.assertEqual(self.run_check(rows, s, types).errors, [])
+        for change, word in ((lambda r: r["draw"].update(row="0xNOPE"), "row is the row's loca id"),
+                             (lambda r: r["draw"].update(format="Percent"), "row is the row's loca id"),
+                             (lambda r: r["draw"].update(signed="no"), "signed is true or false"),
+                             (lambda r: r["launch"].update(rowBase=0), "rowBase is a number above 0"),
+                             (lambda r: r["size"].update(row="0x036b8596", format="Normal"), "tooltip row"),
+                             (lambda r: r["shown"].pop("row"), "a tooltipRow row names"),
+                             (lambda r: r["shown"].update(paths=["size"]), "tooltip rows"),
+                             (lambda r: r["charge"].update(sameAs="launch"), "sameAs names a row"),
+                             (lambda r: r["charge"].update(sameAs="nothing"), "sameAs names a row"),
+                             (lambda r: r["draw"].update(sameAs="charge"), "sameAs names a row"),
+                             (lambda r: r["speed"].update(paths=["size"]), "Kiln's value of items")):
+            bad = copy.deepcopy(rows)
+            change(bad)
+            errs = self.run_check(bad, s, types).errors
+            self.assertTrue(any(word in e for e in errs), (word, errs))
+        s2 = copy.deepcopy(s)
+        s2["registry"] = "things"  # a tooltip row is an item field's only
+        s2["fields"]["other"]["registry"] = "things"
+        errs = self.run_check(rows, s2, types).errors
+        self.assertTrue(any("tooltip row" in e for e in errs), errs)
+
     def test_the_record_names_a_raw_rows_unproven_meaning(self):
         types, s, rows = self.config_map()
         t = Tree(rows, s)
@@ -1137,6 +1185,78 @@ class Selectors(unittest.TestCase):
         rows["release"]["paths"] = ["subs[0].events[keen::act::Spawn#*]"]  # only a list row takes every event of a kind
         errs = self.check_with(rows, self.event_list_schema()).errors
         self.assertTrue(any("things.release" in e and "#*" in e for e in errs), errs)
+
+
+# attr-gear R4 (abilities 0.1.4): a release's chance, counts, consume and skill references are leaves of an event list's elements;
+# their storage on the game builds (SpawnEntityEvent: minSpawnCount / maxSpawnCount uint8, consume bool, chance float32,
+# requiredSkill / forbiddenSkill skilltree_nodes::NodeReference, a typedef of an ObjectReference) bounds the schema.
+RELEASE_TYPES = {"types": [t for t in SEQ_TYPES["types"] if t["name"] != "keen::act::Spawn"] + [
+    T("keen::ObjectReference<keen::skilltree_nodes::Node>", 28, 16),
+    T("keen::skilltree_nodes::NodeReference", 17, 16, inner="keen::ObjectReference<keen::skilltree_nodes::Node>"),
+    T("keen::act::Spawn", 18, 64, inner="keen::BaseSpawn", fields=[
+        ("radius", "keen::float32", 24), ("consume", "keen::bool", 28), ("requiredSkill", "keen::skilltree_nodes::NodeReference", 32),
+        ("minSpawnCount", "keen::uint8", 48), ("maxSpawnCount", "keen::uint8", 49), ("chance", "keen::float32", 52)]),
+]}
+
+
+class ReleaseMembers(unittest.TestCase):
+    LEAVES = {  # leaf -> (the member, its conversion)
+        "chance": ("chance", "float"), "count.min": ("minSpawnCount", "int"), "count.max": ("maxSpawnCount", "int"),
+        "consume": ("consume", "bool"), "skill": ("requiredSkill", "ref"), "forbiddenSkill": ("forbiddenSkill", "ref"),
+    }
+
+    def test_the_repositorys_rows_map_each_member_on_its_storage(self):
+        rows = json.loads((REPO / "regmap" / "common" / "abilities.json").read_text())["rows"]
+        schema = json.loads((REPO / "schema" / "registry" / "abilities.json").read_text())
+        element = schema["fields"]["releases"]["of"]["fields"]
+        self.assertTrue(schema["version"] >= "0.1.4", schema["version"])
+        for leaf, (member, conv) in self.LEAVES.items():
+            row = rows.get("releases[]." + leaf)
+            self.assertIsNotNone(row, leaf)
+            self.assertEqual((row["paths"], row["conv"], row["read"], row["backend"], row.get("clientNeeds")), ([member], conv, "now", "live", True), leaf)
+            spec = element[leaf.split(".")[0]]
+            spec = spec["fields"][leaf.split(".")[1]] if "." in leaf else spec
+            if conv == "int":
+                self.assertEqual((spec["type"], spec["min"], spec["max"]), ("int", 0, 255), leaf)  # a uint8 on every build
+            if conv == "ref":
+                self.assertEqual((spec["type"], spec["registry"], spec.get("optional")), ("ref", "skills", True), leaf)
+        self.assertEqual((element["chance"]["min"], element["chance"]["max"]), (0, 1))
+
+    def check(self, leaves):
+        rows = copy.deepcopy(SEQ_ROWS)
+        rows["spawns"] = {"paths": ["subs[0].events[keen::act::Spawn#*]"], "conv": "list", "read": "now", "backend": "live"}
+        fields = {"time": {"type": "time", "min": 0, "max": 600, "ops": "number", "doc": "When."}}
+        rows["spawns[].time"] = {"paths": ["time"], "conv": "time", "read": "now", "backend": "live"}
+        for name, (member, conv, spec) in leaves.items():
+            rows["spawns[]." + name] = {"paths": [member], "conv": conv, "read": "now", "backend": "live"}
+            fields[name] = dict(spec, doc="A member.")
+        schema = copy.deepcopy(SEQ_SCHEMA)
+        schema["fields"]["spawns"] = {"type": "list", "maxItems": 4096, "applies": "now", "ops": "list", "doc": "The spawns.",
+                                      "of": {"type": "struct", "typeName": "ThingSpawn", "fields": fields}}
+        t = Tree(rows, schema)
+        try:
+            common = t.root / "regmap" / "common" / "things.json"
+            d = json.loads(common.read_text())
+            d["entries"] = {"kind": "resource", "resourceType": "keen::Seq", "name": "subs[0].name"}
+            common.write_text(json.dumps(d))
+            return rc.check(t.root, rc.TypeDb.from_refl(RELEASE_TYPES)).errors
+        finally:
+            t.close()
+
+    def test_counts_consume_chance_and_a_skill_reference_resolve_on_their_storage(self):
+        byte = {"type": "int", "min": 0, "max": 255, "ops": "number"}
+        ref = {"type": "ref", "registry": "things", "optional": True, "ops": "set"}
+        ok = {"min": ("minSpawnCount", "int", byte), "max": ("maxSpawnCount", "int", byte),
+              "consume": ("consume", "bool", {"type": "bool", "ops": "set"}),
+              "chance": ("chance", "float", {"type": "float", "min": 0, "max": 1, "ops": "number"}),
+              "skill": ("requiredSkill", "ref", ref)}
+        self.assertEqual(self.check(ok), [])
+        wide = dict(ok, max=("maxSpawnCount", "int", dict(byte, max=300)))  # a count past its byte
+        self.assertTrue(any("spawns[].max" in e and "does not fit" in e for e in self.check(wide)), self.check(wide))
+        not_ref = dict(ok, skill=("chance", "ref", ref))  # a reference row over a number
+        self.assertTrue(any("spawns[].skill" in e and "reference" in e for e in self.check(not_ref)), self.check(not_ref))
+        not_bool = dict(ok, consume=("chance", "bool", {"type": "bool", "ops": "set"}))
+        self.assertTrue(any("spawns[].consume" in e and "bool" in e for e in self.check(not_bool)), self.check(not_bool))
 
 
 class Records(unittest.TestCase):

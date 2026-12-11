@@ -31,6 +31,17 @@ real game. Clips can be reworked at cook time:
 `"from"` with `trim`, `reverse`, `speed`, `mirror`, `blend`, `offset` in `cook.json`. Lab-checked on a dedicated server
 only. Page: `docs/kiln/modding/item-blocks.md` "Moves"; sample `mods/samples/WeaponMoves`; `kiln new item-blocks`.
 
+**Gear bonuses and weapon numbers (0.2.0-dev.32.37+).** `EquipBonus` has all 117 configs the game's equipment program turns
+into attributes (`EquipBonus.Values`, `Find("crit-chance-melee")`, `DisplayName`, `Attributes`): `ArmorStats.Bonus` and now
+`WeaponStats.Bonus` (held weapons apply them too); a config the starter lacks is added, and the tooltip row follows where the game
+has one. Units: `Whole` = points/seconds/milliseconds, else a share (0.05 = 5%). `SprintSpeed` is a share of the base 8 m/s and now
+moves the real speed (it wrote only the row before). One-line `WeaponStats` fields, each with its row: `Overcharge` (share; wands roll
+it per hit, Kiln wand attacks too; melee ignores it), `DrawTime` (bows) or `ChargeTime` (staffs; one number, give one), `FireTime`,
+`ArrowSpeed` (m/s; row = share above 75), `ParryPower`, `AttackSpeed` (multiplier via `ActionSpeed.SetItem`; row = class seconds /
+it), `ExtraArrows` (bows; the number and the Multishot row only: no extra arrow flies yet). Wands: `WandMoves.Spread` (2 shots of half damage)
+and `WandAttack.Multishot` (n per shot, damage split, Multishot row); a wand block without `Overcharge` has none. Vanilla items: the
+items registry's fields (`stage.Items[id].Overcharge = 0.4`). Page: `docs/kiln/modding/item-blocks.md` "Bonuses", "Weapon numbers".
+
 **Effects and tools.** dev.29+: `EffectBlock.Run` (JSON `"run"`) calls an `[ImpactNative]` first, in the same step
 ([api-content.md](api-content.md#abilities)); server only. dev.28+: `ToolBlock.WearPerDebit`.
 
