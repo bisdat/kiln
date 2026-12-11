@@ -124,7 +124,7 @@ public sealed unsafe class KeyOwnershipTests : IDisposable
         Assert.Equal(24, (int)Marshal.OffsetOf<UiNative.PadState>(nameof(UiNative.PadState.LeftX)));
         Assert.Equal(60, (int)Marshal.OffsetOf<UiNative.PadState>(nameof(UiNative.PadState.Packet)));
         Assert.Equal(72, (int)Marshal.OffsetOf<UiNative.PadState>(nameof(UiNative.PadState.Polls)));
-        Assert.Equal(48, sizeof(UiNative.InputTable));
+        Assert.Equal(48, (int)UiNative.InputV1Size);  // v1 through pad_state; the rumble slots after it (PadRumbleTests)
     }
 
     [Fact]

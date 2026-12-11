@@ -29,6 +29,8 @@
     <InternalsVisibleTo Include="Kiln.Blocks.Tests" />
     <!-- the map's right-click menu keeps the game's map sharp behind it (UiWindow.NoBackdrop) -->
     <InternalsVisibleTo Include="Kiln.Map" />
+    <!-- the player's "Controller rumble" (LookSettings.Rumble, PlayerLook.RumbleChanged) drives Kiln.Audio's GameRumble -->
+    <InternalsVisibleTo Include="Kiln.Audio" />
   </ItemGroup>
   <ItemGroup>
     <!-- the vendor upscaler files the Graphics page looks for in kiln/vendor/ (names, sizes, versions): the launcher's

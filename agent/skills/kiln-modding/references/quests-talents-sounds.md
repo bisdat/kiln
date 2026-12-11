@@ -203,3 +203,12 @@ Npcs.Topics(npc).Set(new NpcTopic("feed", "Here, have some bread.") // rows afte
 - C#: `SoundId.Named(Context, "boom")`, `Sound.Play2D/PlayAt/PlayOn/PlayMusic/Stop/SetVolume`,
   `Voiceover.Play(VoiceoverId.Named(Context, "hello"), speaker)`, `Voiceover.Narrate`. Any thread. Server calls relay to Kiln clients.
 - `Sound.Replace` isn't any-thread: call it from `Client.Post` or mod code.
+- The game's vibration sounds (dev.32.37+, mod API 0.2.56, client only): Enshrouded vibrates a pad by sending some sounds
+  (412 of 7,019 containers) to a "gamepad vibration" output PC never creates. `Audio.OnGamepadVibration(e => PadRumble.Play(
+  e.Controller, 0.5f * e.Intensity, 0.2f * e.Intensity, TimeSpan.FromMilliseconds(150), fade: true))` returns an
+  `IDisposable` (ends at unload). `GamepadVibrationEvent`: `Sound` (Guid), `DisplayName` (clip name, else the GUID text),
+  `Intensity` (1 for most, up to 10), `Duration` (Zero = unknown), `Positional`/`Position`/`MinDistance`/`MaxDistance`,
+  `ExtraRumble`, `Controller` (= `PadRumble.ActiveController`). Runs on the game's main thread inside its sound call: decide
+  at once, no waiting. `Audio.GamepadVibrationAvailable`. The player's "Controller rumble" setting already maps these for
+  everyone (off by default); while it is on, a mod's effects mix with Kiln's (each motor at the stronger; `PadRumble.GameRumble`).
+  Docs: `docs/kiln/services/audio.md`.

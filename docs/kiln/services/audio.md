@@ -10,7 +10,7 @@ subtitles, through Keen's own sound system in the game client. Forge: `SoundEven
 | Symbols | `sigdb/symbols/client.d/audio.json` (standalone client file): features `audio.play`, `audio.voiceover`, `audio.narration` |
 | C table | `native/core/abi/services/kiln_audio.h` (`kiln.audio` v1) |
 | Native | `native/services/audio/` → `kiln/services/kiln-audio.dll` (client only; on a dedicated server it returns "unavailable" at boot and hooks nothing) |
-| Managed | `managed/services/Kiln.Audio/` → `kiln/host/Kiln.Audio.dll` (namespace `Kiln`: `Sound`, `Voiceover`, `SoundId`, `VoiceoverId`, `SoundHandle`) |
+| Managed | `managed/services/Kiln.Audio/` → `kiln/host/Kiln.Audio.dll` (namespace `Kiln`: `Sound`, `Voiceover`, `SoundId`, `VoiceoverId`, `SoundHandle`, `Audio`, `GamepadVibrationEvent`) |
 | Network | Kiln channel `kiln:audio` v1, `required: false` (never blocks a join) |
 | Test | `mods/tests/audio-test` (`build.sh`: the mod + its own test tones) |
 
@@ -139,11 +139,68 @@ subtitles, durations. `Sound.Describe(cue)` / `Voiceover.Describe(line)` return 
 names map to UUIDv5(`guidNamespace` of `assets/cook.json`, `"cue:<name>"` / `"voiceover:<name>"`), the cook's rule
 (checked against Python's `uuid.uuid5`).
 
+## The game's vibration sounds (`Audio.OnGamepadVibration`, since 0.2.0-dev.32.37, mod API 0.2.56)
+Enshrouded's controller vibration is driven by sounds. A sound container with `gamepadVibration` on also plays its sound
+(or the clip of its `extraRumble` entry) on a "gamepad vibration" output, for a controller that takes audio as haptics.
+In client 27234833, 412 of the client's 7,019 sound containers have `gamepadVibration` on and 3 have an `extraRumble`
+clip. The PC game never creates that output, so nothing vibrates on PC (kiln#251, evidence in
+[docs/re/pad-rumble.md](../../re/pad-rumble.md)). kiln.audio reports each such sound at the moment the game decides to
+send it to the vibration output (on PC too), so a mod can follow it:
+```csharp
+using var hits = Audio.OnGamepadVibration(e =>
+{
+    // e.Intensity: the container's vibration intensity (1 for most, up to 10)
+    var s = Math.Clamp(0.5f * e.Intensity, 0f, 1f);
+    PadRumble.Play(e.Controller, low: s, high: s / 2, e.Duration > TimeSpan.Zero ? e.Duration : TimeSpan.FromMilliseconds(150), fade: true);
+});
+if (!Audio.GamepadVibrationAvailable) Log.Info("this Kiln or game build does not report the game's vibration sounds");
+```
+- **The event.** `GamepadVibrationEvent(Sound, DisplayName, Intensity, Duration, Positional, Position, MinDistance,
+  MaxDistance, ExtraRumble, Controller)`: `Sound` is the sound resource played as vibration (the container's sound, or its
+  extra-rumble clip when `ExtraRumble`); `DisplayName` the clip's name in the game's data, else the GUID's text (never
+  null); `Duration` the clip's length, `TimeSpan.Zero` when not known (the clip was not loaded); a `Positional` sound plays
+  at `Position` (metres) with the container's `MinDistance` (full volume) and `MaxDistance` (silent); `Controller` is
+  `PadRumble.ActiveController`, the controller the player last moved: pass it to `PadRumble.Play`
+  ([ui.md](../ui.md#controller-rumble-padrumble-since-020-dev3237-mod-api-0256)).
+- **When.** Only sounds the game plays for this client's player reach it (the game's own choice: the container's
+  `gamepadVibration` and the play's "for the local pad" flag). The handler runs on the game's main thread inside the
+  game's sound call, before the sound plays: decide at once (no waiting, no game calls; `PadRumble.Play` is fine).
+- **Handlers.** Each handler runs as its mod; an exception it throws is logged once and the handler stays. Dispose the
+  result to stop; a mod's handlers end when it unloads. Kiln keeps one native subscription for every handler and only
+  while there is one (kiln.audio hooks the game's vibration site only while someone listens).
+- **Where.** `Audio.GamepadVibrationAvailable` is true on a game client whose Kiln has kiln.audio's vibration report
+  (0.2.0-dev.32.37 or later) and found the game's vibration site on this build (feature `audio.vibration`). Elsewhere a
+  handler is kept but never called. Any thread.
+
+### The player's "Controller rumble" setting
+Settings > Kiln has **Controller rumble** ("Vibrate the controller when the game would"), kiln.json `ui.rumble`, off by
+default (the game has rumble off on PC), and while it is on **Rumble strength** (`ui.rumble_strength`, 25% to 200%, 0 to 2
+in the file; 1 is as the game's sounds ask). Kiln.Ui hands it to kiln.ui.input (`set_game_rumble`); while it is on,
+Kiln.Audio keeps a vibration handler of its own (`GameRumble`) and turns each sound into a fading effect on the controller
+the player last moved:
+- `s = Intensity × strength × attenuation`; the attenuation of a positional sound is 1 within its `MinDistance` of the
+  local player, falling linearly to 0 at its `MaxDistance` (1 when the player's position cannot be read, and for a sound
+  that is not positional);
+- low motor `0.6 × s`, high motor `0.35 × s`, each clamped to 0..1; skipped when both are under 0.02;
+- the duration is the clip's, clamped to 80..600 ms (200 ms when not known), with `fade`.
+These numbers are Kiln's own tuning, not values from the game. A mod's own effects (`PadRumble`) are not gated by the
+setting; `PadRumble.GameRumble` reads it. Off: no handler, so kiln.audio does not hook the vibration site for it.
+
 ## C (native plugins)
 `kiln_audio.h`: `status`, `play(owner, KilnAudioPlay*)` (flags `AT`, `FOLLOW`, `VERIFY`, `MUSIC_SLOT`), `stop`,
 `set_volume`, `set_position`, `state`, `info` (`KilnSoundInfo`), `stop_owner`, `voiceover_play(owner, vo, speaker,
 pos)`, `voiceover_stop`, `narrate(owner, vo, name_loca, desc_loca)`, `status_json`. Any thread. The service cannot see
 `owner_revoke`: call `stop_owner` yourself.
+
+The game's vibration sounds (0.2.0-dev.32.37, mod API 0.2.56; appended slots, check `header.size` against the end of each):
+`subscribe_vibration(owner, fn, user, &handle)` calls `fn(const KilnAudioVibration*, user)` for every sound the game sends
+to the vibration output from then on, on the game's main thread inside its sound call (decide at once, no game calls;
+kiln.ui.input's `rumble_play` is fine). `KilnAudioVibration` (136 bytes): `flags` (`KILN_AUDIO_VIBRATION_POSITIONAL`,
+`EXTRA_RUMBLE`, `DURATION`), `sound[16]` (the resource GUID, game byte order), `intensity`, `min_distance`,
+`max_distance`, `duration_ns` (0 when not known), `position` (`KilnVec3`, metres), `name[64]` (the clip's name, UTF-8,
+may be empty). `KILN_ERR_UNAVAILABLE`: this build's vibration site was not found (feature `audio.vibration` off);
+`KILN_ERR_REVOKED`: the owner retired (its subscriptions end with it). `unsubscribe_vibration(handle)` ends one; `KILN_OK`
+means a call in flight has ended. kiln.audio hooks the game only while someone listens. Any thread.
 
 ## How it works
 | Piece | Game function (client 26430625 RVA) | Kiln |

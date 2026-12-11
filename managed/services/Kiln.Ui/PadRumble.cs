@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: MIT
+// Controller rumble (since 0.2.0-dev.32.37, mod API 0.2.56; kiln#251): kiln.ui.input's rumble slots
+// (native/core/abi/services/kiln_ui_input.h rumble_play .. game_rumble). Enshrouded on PC never sets the motors itself
+// (docs/re/pad-rumble.md); Kiln drives them through the XInput library the game polls. The player's "Controller rumble"
+// setting (LookSettings.Rumble) turns the game's own vibration sounds into rumble (Kiln.Audio GameRumble).
+namespace Kiln;
+
+/// <summary>An effect <see cref="PadRumble.Play"/> started: pass it to <see cref="PadRumble.Stop"/>. The default (0) is no
+/// effect (Play was refused, or rumble is not available here). Since 0.2.0-dev.32.37, mod API 0.2.56.</summary>
+/// <param name="Value">kiln.ui.input's handle of the effect (0: none).</param>
+public readonly record struct RumbleHandle(ulong Value)
+{
+    /// <summary>The handle names an effect that was started (it may have ended since).</summary>
+    public bool IsValid => Value != 0;
+}
+
+/// <summary>A controller's motors as Kiln last set them (<see cref="PadRumble.State"/>). Since 0.2.0-dev.32.37, mod API
+/// 0.2.56.</summary>
+/// <param name="Controller">The controller, 0 to 3 (XInput's user index).</param>
+/// <param name="Low">The low-frequency motor (the left, heavy one), 0 to 1: the strongest effect's value (0 when idle).</param>
+/// <param name="High">The high-frequency motor (the right, light one), 0 to 1.</param>
+/// <param name="Effects">The effects playing on this controller now (every mod's and Kiln's own).</param>
+/// <param name="LastResult">XInputSetState's last answer for this controller: 0 (ERROR_SUCCESS), 1167
+/// (ERROR_DEVICE_NOT_CONNECTED: no controller there), <see cref="uint.MaxValue"/> when Kiln never set it.</param>
+/// <param name="Sets">How many times Kiln set this controller's motors since the game started.</param>
+public readonly record struct PadRumbleState(int Controller, float Low, float High, int Effects, uint LastResult, ulong Sets);
+
+/// <summary>
+/// The game controllers' rumble motors: a mod plays effects (both motors at a strength, for a time, optionally fading
+/// out). Enshrouded on PC never rumbles a controller itself; Kiln sets the motors through XInput, so an Xbox controller,
+/// or any controller Steam Input presents to the game as one (a DualSense with Steam Input on), rumbles. A controller the
+/// game reads through DirectInput (a PlayStation controller without Steam Input) has no XInput motors: nothing reaches it.
+/// <list type="bullet">
+/// <item>Effects on one controller mix: each motor runs at the strongest effect's value; when the last effect ends, the
+/// motors stop.</item>
+/// <item>Effects belong to the mod that played them: <see cref="StopAll"/> ends the calling mod's, and they all end when the
+/// mod unloads. Kiln stops every motor when the game quits.</item>
+/// <item>The player's "Controller rumble" setting (Settings, Kiln; off by default, as in the game on PC) is Kiln's own
+/// mapping of the game's vibration sounds (<c>Audio.OnGamepadVibration</c> in Kiln.Audio); it does not gate a mod's
+/// effects. <see cref="GameRumble"/> reads it.</item>
+/// </list>
+/// Game client only; on a dedicated server every call does nothing. Since 0.2.0-dev.32.37, mod API 0.2.56.
+/// </summary>
+/// <example><code>
+/// // a short thump on the controller the player is using
+/// PadRumble.Play(PadRumble.ActiveController, low: 0.8f, high: 0.3f, TimeSpan.FromMilliseconds(250), fade: true);
+/// // a hum until stopped
+/// var hum = PadRumble.Play(0, 0.2f, 0f, TimeSpan.Zero);
+/// PadRumble.Stop(hum);
+/// </code></example>
+[ClientOnly]
+[AnyThread]
+public static unsafe class PadRumble
+{
+    /// <summary>The controller the player last moved (a stick off centre, a button, a trigger); controller 0 before any
+    /// moved. kiln.ui.input's <c>KILN_UI_PAD_ACTIVE</c>.</summary>
+    public const int ActiveController = -1;
+
+    /// <summary>True where effects reach the motors: a game client whose Kiln has kiln.ui.input's rumble (0.2.0-dev.32.37)
+    /// and an XInput library is loaded. Any thread.</summary>
+    public static bool Available
+    {
+        get
+        {
+            if (!UiNative.InputHasRumble) return false;
+            UiNative.RumbleState s = default;
+            s.Size = (uint)sizeof(UiNative.RumbleState);
+            return UiNative.Input->RumbleStateFn(0, &s) == UiNative.Ok;
+        }
+    }
+
+    /// <summary>
+    /// Starts an effect on <paramref name="controller"/>: the low-frequency motor at <paramref name="low"/> and the
+    /// high-frequency one at <paramref name="high"/> (0 to 1, clamped) for <paramref name="duration"/>, falling linearly to 0
+    /// over it when <paramref name="fade"/> is set. Any thread.
+    /// </summary>
+    /// <param name="controller">0 to 3, or <see cref="ActiveController"/>.</param>
+    /// <param name="low">The low-frequency (left, heavy) motor, 0 to 1.</param>
+    /// <param name="high">The high-frequency (right, light) motor, 0 to 1.</param>
+    /// <param name="duration">How long, in whole milliseconds (a part of one counts as one); <see cref="TimeSpan.Zero"/>:
+    /// until <see cref="Stop"/> (not with <paramref name="fade"/>).</param>
+    /// <param name="fade">Both motors fall linearly from the strengths given to 0 over <paramref name="duration"/>.</param>
+    /// <returns>The effect, or the default handle where rumble is not available or Kiln refused it (the mod is unloading).</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="controller"/> is not 0 to 3 or
+    /// <see cref="ActiveController"/>; <paramref name="duration"/> is negative; a strength is not a number.</exception>
+    /// <exception cref="ArgumentException"><paramref name="fade"/> with a zero <paramref name="duration"/>.</exception>
+    public static RumbleHandle Play(int controller, float low, float high, TimeSpan duration, bool fade = false)
+    {
+        if (controller != ActiveController)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(controller);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(controller, PadInput.Controllers - 1);
+        }
+        if (float.IsNaN(low)) throw new ArgumentOutOfRangeException(nameof(low), low, "not a number");
+        if (float.IsNaN(high)) throw new ArgumentOutOfRangeException(nameof(high), high, "not a number");
+        ArgumentOutOfRangeException.ThrowIfLessThan(duration, TimeSpan.Zero);
+        var ms = Milliseconds(duration);
+        if (fade && ms == 0) throw new ArgumentException("a fading effect needs a duration", nameof(duration));
+        if (!UiNative.InputHasRumble) return default;
+        var r = new UiNative.Rumble
+        {
+            Size = (uint)sizeof(UiNative.Rumble),
+            Controller = controller == ActiveController ? UiNative.PadActive : (uint)controller,
+            Low = low,
+            High = high,
+            DurationMs = ms,
+            Flags = fade ? UiNative.RumbleFade : 0,
+        };
+        var handle = 0UL;
+        var rc = UiNative.Input->RumblePlay(Owner(), &r, &handle);
+        return rc == UiNative.Ok ? new RumbleHandle(handle) : default;
+    }
+
+    /// <summary>Ends <paramref name="effect"/> at once: its controller's motors follow its other effects, or stop. False when
+    /// it is not playing (it ended, was stopped, its mod unloaded) or rumble is not available. Any thread.</summary>
+    public static bool Stop(RumbleHandle effect)
+    {
+        if (!effect.IsValid || !UiNative.InputHasRumble) return false;
+        return UiNative.Input->RumbleStop(effect.Value) == UiNative.Ok;
+    }
+
+    /// <summary>Ends every effect the calling mod plays; how many. Any thread.</summary>
+    public static int StopAll()
+    {
+        if (!UiNative.InputHasRumble) return 0;
+        return (int)UiNative.Input->RumbleStopOwner(UiModCalls.OwnerId(UiModCalls.Caller));
+    }
+
+    /// <summary>Controller <paramref name="controller"/>'s motors as Kiln last set them (zeros, <see cref="uint.MaxValue"/> as
+    /// the last result, where rumble is not available). Any thread.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="controller"/> is not 0 to 3.</exception>
+    public static PadRumbleState State(int controller)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(controller);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(controller, PadInput.Controllers - 1);
+        if (!UiNative.InputHasRumble) return new PadRumbleState(controller, 0, 0, 0, uint.MaxValue, 0);
+        UiNative.RumbleState s = default;
+        s.Size = (uint)sizeof(UiNative.RumbleState);
+        var rc = UiNative.Input->RumbleStateFn((uint)controller, &s);
+        if (rc != UiNative.Ok && rc != UiNative.Unavailable) return new PadRumbleState(controller, 0, 0, 0, uint.MaxValue, 0);
+        return new PadRumbleState(controller, s.Low, s.High, (int)s.Effects, s.LastResult, s.Sets);  // UNAVAILABLE still fills it
+    }
+
+    /// <summary>The player's "Controller rumble" setting (Settings, Kiln): Kiln turns the game's own vibration sounds into
+    /// rumble. Off by default (Enshrouded has rumble off on PC); false where rumble is not available. Read only: it is the
+    /// player's choice. Any thread.</summary>
+    public static bool GameRumble => UiNative.InputHasRumble && UiNative.Input->GameRumble(null) != 0;
+
+    /// <summary>The setting's strength (0 to 2; 1: as the game's sounds ask), 0 where rumble is not available.</summary>
+    internal static float GameRumbleStrength
+    {
+        get
+        {
+            if (!UiNative.InputHasRumble) return 0;
+            var strength = 0f;
+            return UiNative.Input->GameRumble(&strength) != 0 ? strength : 0;
+        }
+    }
+
+    /// <summary>A duration in whole milliseconds for kiln.ui.input: a part of one counts as one (a positive duration never
+    /// becomes 0, "until stopped"), at most uint.MaxValue.</summary>
+    internal static uint Milliseconds(TimeSpan duration)
+    {
+        if (duration <= TimeSpan.Zero) return 0;
+        var ms = Math.Ceiling(duration.TotalMilliseconds);
+        return ms >= uint.MaxValue ? uint.MaxValue : (uint)ms;
+    }
+
+    private static readonly HashSet<ModContext> Watched = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>The calling mod's owner (0: Kiln's own); a mod's effects stop when it unloads (the core ends them too when
+    /// it revokes the owner).</summary>
+    private static ulong Owner()
+    {
+        var mod = UiModCalls.Caller;
+        if (mod is null) return 0;
+        lock (Watched)
+        {
+            if (Watched.Add(mod))
+                mod.Retiring += () =>
+                {
+                    if (UiNative.InputHasRumble) UiNative.Input->RumbleStopOwner(mod.Owner);
+                    lock (Watched) Watched.Remove(mod);
+                };
+        }
+        return mod.Owner;
+    }
+
+    /// <summary>Tests: forget the mods watched.</summary>
+    internal static void ResetForTests()
+    {
+        lock (Watched) Watched.Clear();
+    }
+}

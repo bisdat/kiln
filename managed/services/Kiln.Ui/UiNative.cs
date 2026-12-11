@@ -8,7 +8,7 @@ namespace Kiln;
 
 internal static unsafe class UiNative
 {
-    public const int Ok = 0;
+    public const int Ok = 0, Unavailable = 3;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct Status
@@ -206,6 +206,62 @@ internal static unsafe class UiNative
         public delegate* unmanaged[Cdecl]<ulong, uint, uint, uint> Disown;
         public delegate* unmanaged[Cdecl]<ulong, uint, uint, byte> Owns;
         public delegate* unmanaged[Cdecl]<uint, PadState*, int> PadStateFn;
+        // ---- appended in 0.2.0-dev.32.37 (mod API 0.2.56; kiln#251): rumble (header.size >= InputRumbleSize) ----
+        public delegate* unmanaged[Cdecl]<ulong, Rumble*, ulong*, int> RumblePlay;
+        public delegate* unmanaged[Cdecl]<ulong, int> RumbleStop;
+        public delegate* unmanaged[Cdecl]<ulong, uint> RumbleStopOwner;
+        public delegate* unmanaged[Cdecl]<uint, RumbleState*, int> RumbleStateFn;
+        public delegate* unmanaged[Cdecl]<uint, float, int> SetGameRumble;
+        public delegate* unmanaged[Cdecl]<float*, uint> GameRumble;
+    }
+
+    /// <summary>kiln.ui.input v1's first slots (0.2.0-dev.31.13, through pad_state): a table at least this big has the owned
+    /// input and the controllers' view.</summary>
+    internal const uint InputV1Size = 48;
+
+    /// <summary>kiln.ui.input with the rumble slots (0.2.0-dev.32.37, through game_rumble).</summary>
+    internal const uint InputRumbleSize = 96;
+
+    /// <summary>The lookup's view of kiln.ui.input: its v1 slots only, so an older Kiln's smaller table is still taken
+    /// (Services.Get refuses a table smaller than the type asked for).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct InputTableV1
+    {
+        public ServiceHeader Header;
+        public nint SubscribeOwned, Unsubscribe, Disown, Owns, PadStateFn;
+    }
+
+    /// <summary>KilnUiRumble (kiln_ui_input.h, 0.2.0-dev.32.37): rumble_play's request.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Rumble
+    {
+        public uint Size, Controller;
+        public float Low, High;
+        public uint DurationMs, Flags;
+    }
+
+    /// <summary>KilnUiRumbleState (kiln_ui_input.h, 0.2.0-dev.32.37).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RumbleState
+    {
+        public uint Size, Controller;
+        public float Low, High;
+        public uint Effects, LastResult;
+        public ulong Sets;
+    }
+
+    // kiln_ui_input.h's rumble numbers
+    public const uint PadActive = 0xFFFFFFFFu, RumbleFade = 1;
+
+    /// <summary>This kiln.ui.input has the rumble slots (0.2.0-dev.32.37).</summary>
+    internal static bool InputHasRumble
+    {
+        get
+        {
+            var t = Input;
+            return t != null && t->Header.Size >= InputRumbleSize && t->RumblePlay != null && t->RumbleStop != null &&
+                   t->RumbleStopOwner != null && t->RumbleStateFn != null && t->SetGameRumble != null && t->GameRumble != null;
+        }
     }
 
     // kiln_ui_input.h's numbers
@@ -1318,8 +1374,9 @@ internal static unsafe class UiNative
         get
         {
             if (_input != null) return _input;
-            var t = Services.Get<InputTable>("kiln.ui.input", 1);
-            if (t != null && t->Header.Size >= (uint)sizeof(InputTable)) _input = t;
+            // looked up by its v1 size: the rumble slots appended in 0.2.0-dev.32.37 are checked on their own (InputHasRumble)
+            var t = (InputTable*)Services.Get<InputTableV1>("kiln.ui.input", 1);
+            if (t != null && t->Header.Size >= InputV1Size) _input = t;
             return _input;
         }
     }

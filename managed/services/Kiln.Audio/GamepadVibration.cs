@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: MIT
+// The game's vibration sounds (since 0.2.0-dev.32.37, mod API 0.2.56; kiln#251): kiln.audio's subscribe_vibration
+// (native/core/abi/services/kiln_audio.h). Enshrouded's controller vibration is sound-driven: a sound container with
+// gamepadVibration on also plays on a "gamepad vibration" output, which the PC game never creates. kiln.audio reports each
+// such sound when the game sends it there; mods hear it through Audio.OnGamepadVibration, Kiln's own "Controller rumble"
+// setting through GameRumble. One native subscription (Kiln's own owner) serves every managed handler; it exists only while
+// a handler does (kiln.audio hooks the game only while someone listens). docs/kiln/services/audio.md, docs/re/pad-rumble.md.
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace Kiln;
+
+/// <summary>
+/// A game sound the game would send to a controller's vibration output (<see cref="Audio.OnGamepadVibration"/>): on a
+/// console the controller plays it as haptics; on PC nothing does unless a mod or Kiln's "Controller rumble" setting turns
+/// it into rumble (<see cref="PadRumble.Play"/>). Since 0.2.0-dev.32.37, mod API 0.2.56.
+/// </summary>
+/// <param name="Sound">The sound resource played as vibration (the container's sound, or its extra-rumble clip; see
+/// <paramref name="ExtraRumble"/>).</param>
+/// <param name="DisplayName">The clip's name in the game's data, else the text of <paramref name="Sound"/>; never null.</param>
+/// <param name="Intensity">The container's vibration intensity: 1 for most, up to 10.</param>
+/// <param name="Duration">The clip's length; <see cref="TimeSpan.Zero"/> when not known (the clip was not loaded).</param>
+/// <param name="Positional">The sound plays at <paramref name="Position"/> (with the distances below); else it plays at the
+/// listener (a 2D sound).</param>
+/// <param name="Position">Where it plays, in metres (default when not <paramref name="Positional"/>).</param>
+/// <param name="MinDistance">The container's full-volume distance, in metres (0 when not positional).</param>
+/// <param name="MaxDistance">The container's silent distance, in metres (0 when not positional).</param>
+/// <param name="ExtraRumble"><paramref name="Sound"/> is the container's extra-rumble clip (a clip made for the controller),
+/// not the sound it plays.</param>
+/// <param name="Controller">The controller the player last moved: <see cref="PadRumble.ActiveController"/>; pass it to
+/// <see cref="PadRumble.Play"/>.</param>
+public sealed record GamepadVibrationEvent(Guid Sound, string DisplayName, float Intensity, TimeSpan Duration, bool Positional,
+    WorldPosition Position, float MinDistance, float MaxDistance, bool ExtraRumble, int Controller);
+
+/// <summary>
+/// The game's audio as events: what the game's sounds do that a mod may follow. Game client only; on a dedicated server
+/// nothing is reported. Since 0.2.0-dev.32.37, mod API 0.2.56.
+/// </summary>
+[ClientOnly]
+[AnyThread]
+public static class Audio
+{
+    /// <summary>True where <see cref="OnGamepadVibration"/> reports: a game client whose Kiln has kiln.audio's vibration
+    /// report (0.2.0-dev.32.37) and found the game's vibration call on this build. Any thread.</summary>
+    public static bool GamepadVibrationAvailable => GamepadVibrations.Available;
+
+    /// <summary>
+    /// Calls <paramref name="handler"/> for every sound the game sends to a controller's vibration output (a hit, a heavy
+    /// landing, a weapon's swing: the game's own choice per sound), at the moment it does, before the sound plays. The
+    /// handler runs on the game's main thread inside the game's sound call: decide at once (no waiting, no game calls;
+    /// <see cref="PadRumble.Play"/> is fine). An exception it throws is logged once and the handler stays. Dispose the result
+    /// to stop; the handler also ends when the mod unloads. Any thread.
+    /// </summary>
+    /// <example><code>
+    /// Audio.OnGamepadVibration(e =&gt;
+    ///     PadRumble.Play(e.Controller, 0.5f * e.Intensity, 0.2f * e.Intensity, TimeSpan.FromMilliseconds(150), fade: true));
+    /// </code></example>
+    /// <exception cref="ArgumentNullException"><paramref name="handler"/> is null.</exception>
+    public static IDisposable OnGamepadVibration(Action<GamepadVibrationEvent> handler)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        return GamepadVibrations.Add(ModContext.CurrentMod, handler);
+    }
+}
+
+/// <summary>Kiln.Audio's one vibration subscription and its managed handlers (mods' and GameRumble's).</summary>
+internal static unsafe class GamepadVibrations
+{
+    internal sealed class Sub(ModContext? mod, Action<GamepadVibrationEvent> handler) : IDisposable
+    {
+        public readonly ModContext? Mod = mod;
+        public readonly Action<GamepadVibrationEvent> Handler = handler;
+        public int Logged;
+        public volatile bool Removed;
+
+        public void Dispose() => Remove(this);
+    }
+
+    private static readonly object Lock = new();      // the handler list (the callback never takes it)
+    private static readonly object SyncLock = new();  // the native subscription (never taken inside the callback)
+    private static readonly HashSet<ModContext> Watched = new(ReferenceEqualityComparer.Instance);
+    private static Sub[] _subs = [];
+    private static ulong _native;  // the subscription's handle (0: none)
+    private static int _probe;     // 1: subscribe answered OK once; -1: UNAVAILABLE; 0: not asked
+    private static int _faults;    // the callback's own faults, logged once
+    [ThreadStatic] private static int _dispatching;
+
+    /// <summary>Handlers now.</summary>
+    internal static int Count => Volatile.Read(ref _subs).Length;
+
+    /// <summary>The native subscription is live.</summary>
+    internal static bool Subscribed
+    {
+        get { lock (SyncLock) return _native != 0; }
+    }
+
+    internal static bool Available
+    {
+        get
+        {
+            if (!AudioNative.HasVibration) return false;
+            if (Volatile.Read(ref _native) != 0 || Volatile.Read(ref _probe) > 0) return true;
+            if (Volatile.Read(ref _probe) < 0) return false;
+            lock (SyncLock)
+            {
+                if (_native != 0) return true;
+                // ask once: subscribe and end it at once (the vibration site is hooked only while someone listens)
+                var t = AudioNative.T;
+                var h = 0UL;
+                var rc = t->SubscribeVibration(0, &OnVibration, null, &h);
+                if (rc == AudioNative.Ok)
+                {
+                    t->UnsubscribeVibration(h);
+                    _probe = 1;
+                    return true;
+                }
+                if (rc == AudioNative.Unavailable) _probe = -1;
+                return false;
+            }
+        }
+    }
+
+    /// <summary>Adds a handler (<paramref name="mod"/> null: Kiln's own) and subscribes when it is the first.</summary>
+    internal static Sub Add(ModContext? mod, Action<GamepadVibrationEvent> handler)
+    {
+        var sub = new Sub(mod, handler);
+        lock (Lock)
+        {
+            _subs = [.. _subs, sub];
+            if (mod is not null && Watched.Add(mod))
+                mod.Retiring += () => Retire(mod);
+        }
+        if (mod is { Alive: false })
+        {
+            Retire(mod);  // retirement may have taken its callback snapshot before the hook above
+            return sub;
+        }
+        Sync();
+        return sub;
+    }
+
+    internal static void Remove(Sub sub)
+    {
+        lock (Lock)
+        {
+            if (sub.Removed) return;
+            sub.Removed = true;
+            _subs = _subs.Where(s => s != sub).ToArray();
+        }
+        Sync();
+    }
+
+    private static void Retire(ModContext mod)
+    {
+        lock (Lock)
+        {
+            Watched.Remove(mod);
+            foreach (var s in _subs)
+                if (s.Mod == mod) s.Removed = true;
+            _subs = _subs.Where(s => s.Mod != mod).ToArray();
+        }
+        Sync();
+    }
+
+    /// <summary>The native subscription follows the handlers: there while one is. Inside the callback (a handler disposing
+    /// itself) it is done on a worker: unsubscribe waits for a call in flight to end.</summary>
+    private static void Sync()
+    {
+        if (_dispatching > 0)
+        {
+            ThreadPool.QueueUserWorkItem(_ => Sync());
+            return;
+        }
+        if (!AudioNative.HasVibration) return;
+        lock (SyncLock)
+        {
+            var want = Volatile.Read(ref _subs).Length > 0;
+            var t = AudioNative.T;
+            if (want && _native == 0)
+            {
+                var h = 0UL;
+                var rc = t->SubscribeVibration(0, &OnVibration, null, &h);
+                if (rc == AudioNative.Ok)
+                {
+                    Volatile.Write(ref _native, h);
+                    _probe = 1;
+                }
+                else
+                {
+                    if (rc == AudioNative.Unavailable) _probe = -1;
+                    AudioLog.Info($"the game's vibration sounds are not reported here (kiln.audio subscribe_vibration: {rc})");
+                }
+            }
+            else if (!want && _native != 0)
+            {
+                t->UnsubscribeVibration(_native);
+                Volatile.Write(ref _native, 0UL);
+            }
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnVibration(AudioNative.Vibration* v, void* user)
+    {
+        try
+        {
+            Dispatch(v);
+        }
+        catch (Exception e)
+        {
+            if (Interlocked.Exchange(ref _faults, 1) == 0) AudioLog.Warn($"vibration report: {e}");
+        }
+    }
+
+    private static void Dispatch(AudioNative.Vibration* v)
+    {
+        var subs = Volatile.Read(ref _subs);
+        if (subs.Length == 0 || v == null || v->Size < (uint)sizeof(AudioNative.Vibration)) return;
+        var e = Of(v);
+        _dispatching++;
+        try
+        {
+            foreach (var s in subs) Invoke(s, e);
+        }
+        finally
+        {
+            _dispatching--;
+        }
+    }
+
+    /// <summary>Runs one handler as its mod (its CurrentMod and SynchronizationContext; Kiln's own as Kiln); its first exception is
+    /// logged.</summary>
+    private static void Invoke(Sub s, GamepadVibrationEvent e)
+    {
+        if (s.Removed) return;
+        var mod = s.Mod;
+        if (mod is { Alive: false }) return;
+        var prevMod = ModContext.CurrentMod;
+        var prevSync = SynchronizationContext.Current;
+        ModContext.CurrentMod = mod;  // Kiln's own handler (null) runs as Kiln: its effects are Kiln's
+        if (mod is not null) SynchronizationContext.SetSynchronizationContext(mod.Scheduler.SynchronizationContext);
+        try
+        {
+            s.Handler(e);
+        }
+        catch (Exception ex)
+        {
+            if (Interlocked.Exchange(ref s.Logged, 1) == 0)
+            {
+                if (mod is not null) mod.Log.Error(ex, "Audio.OnGamepadVibration handler threw (logged once; it stays subscribed)");
+                else AudioLog.Warn($"Kiln's vibration handler threw (logged once): {ex}");
+            }
+        }
+        finally
+        {
+            ModContext.CurrentMod = prevMod;
+            if (mod is not null) SynchronizationContext.SetSynchronizationContext(prevSync);
+        }
+    }
+
+    /// <summary>kiln.audio's record as the public event.</summary>
+    internal static GamepadVibrationEvent Of(AudioNative.Vibration* v)
+    {
+        var sound = new Guid(new ReadOnlySpan<byte>(v->Sound, 16));  // the game's resource-id order is .NET's
+        var name = new ReadOnlySpan<byte>(v->Name, 64);
+        var end = name.IndexOf((byte)0);
+        var text = Encoding.UTF8.GetString(end < 0 ? name : name[..end]).Trim();
+        var positional = (v->Flags & AudioNative.VibrationPositional) != 0;
+        var duration = (v->Flags & AudioNative.VibrationDuration) != 0 && v->DurationNs > 0 ? TimeSpan.FromTicks(v->DurationNs / 100) : TimeSpan.Zero;
+        return new GamepadVibrationEvent(sound, text.Length > 0 ? text : sound.ToString(), v->Intensity, duration, positional,
+            positional ? v->Position.ToPosition() : default, positional ? v->MinDistance : 0, positional ? v->MaxDistance : 0,
+            (v->Flags & AudioNative.VibrationExtraRumble) != 0, PadRumble.ActiveController);
+    }
+
+    /// <summary>Tests: no handlers, no subscription, nothing asked.</summary>
+    internal static void ResetForTests()
+    {
+        lock (Lock)
+        {
+            _subs = [];
+            Watched.Clear();
+        }
+        lock (SyncLock)
+        {
+            _native = 0;
+            _probe = 0;
+        }
+        _faults = 0;
+    }
+}

@@ -26,7 +26,28 @@ public override void OnLoad() => Ui.Window("Cloak colour", ui =>
 
 namespace DocSnippets.docs_ui_28
 {
-    using static DocSnippets.docs_ui_28.Stubs;
+    public sealed partial class Snippet : Mod
+    {
+        public async Task Run()
+        {
+#line 1761 "docs/kiln/ui.md"
+// a short thump on the controller the player is using, fading out
+PadRumble.Play(PadRumble.ActiveController, low: 0.8f, high: 0.3f, TimeSpan.FromMilliseconds(250), fade: true);
+
+// a hum until it is stopped
+RumbleHandle hum = PadRumble.Play(0, low: 0.2f, high: 0f, TimeSpan.Zero);
+PadRumble.Stop(hum);
+PadRumble.StopAll();                              // every effect this mod plays
+
+PadRumbleState m = PadRumble.State(0);           // the motors as Kiln last set them
+#line default
+        }
+    }
+}
+
+namespace DocSnippets.docs_ui_29
+{
+    using static DocSnippets.docs_ui_29.Stubs;
     internal static class Stubs
     {
         public static void OnWandKey(KeyPress p) { }
@@ -38,7 +59,7 @@ namespace DocSnippets.docs_ui_28
     {
         public async Task Run()
         {
-#line 1755 "docs/kiln/ui.md"
+#line 1801 "docs/kiln/ui.md"
 if (!ToolInput.Available) return;
 var session = ToolInput.Begin(new ToolInputOptions
 {
@@ -59,9 +80,9 @@ if (!session.Ok) Warn(session.Reason);
     }
 }
 
-namespace DocSnippets.docs_ui_32
+namespace DocSnippets.docs_ui_33
 {
-    using static DocSnippets.docs_ui_32.Stubs;
+    using static DocSnippets.docs_ui_33.Stubs;
     internal static class Stubs
     {
         public static void BurnLetter() { }
@@ -71,7 +92,7 @@ namespace DocSnippets.docs_ui_32
     {
         public async Task Run()
         {
-#line 2723 "docs/kiln/ui.md"
+#line 2779 "docs/kiln/ui.md"
 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 try
 {
@@ -91,9 +112,9 @@ catch (KilnUnavailableException e)
     }
 }
 
-namespace DocSnippets.docs_ui_33
+namespace DocSnippets.docs_ui_34
 {
-    using static DocSnippets.docs_ui_33.Stubs;
+    using static DocSnippets.docs_ui_34.Stubs;
     internal static class Stubs
     {
         public static EntityId villager => default!;
@@ -103,7 +124,7 @@ namespace DocSnippets.docs_ui_33
     {
         public async Task Run()
         {
-#line 2796 "docs/kiln/ui.md"
+#line 2852 "docs/kiln/ui.md"
 try
 {
     var result = await Ui.OpenEntityScreen(villager, EntityScreenKind.NpcCrafting);
@@ -119,9 +140,9 @@ catch (KilnUnavailableException e)
     }
 }
 
-namespace DocSnippets.docs_ui_34
+namespace DocSnippets.docs_ui_35
 {
-    using static DocSnippets.docs_ui_34.Stubs;
+    using static DocSnippets.docs_ui_35.Stubs;
     internal static class Stubs
     {
         public static EntityId[] CraftingSurvivors() => System.Array.Empty<EntityId>();
@@ -132,7 +153,7 @@ namespace DocSnippets.docs_ui_34
     {
         public async Task Run()
         {
-#line 3032 "docs/kiln/ui.md"
+#line 3088 "docs/kiln/ui.md"
 // One entry per survivor; picking one shows that survivor's crafting screen, in the same session.
 EntityId[] survivors = CraftingSurvivors();   // the mod's own list: 1 to 10
 var entries = survivors.Select(s => new EntityScreenNavEntry(SurvivorName(s))).ToArray();  // a string or a UiText.Of(...)

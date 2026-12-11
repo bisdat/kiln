@@ -2,7 +2,7 @@
 // Where the Settings section's fields come from and go to (the in-game UI redesign, 0.2.0-dev.32.2, lane C3; DESIGN.md
 // "Settings and actions", "Information architecture"):
 //  - Settings > Kiln: the player's look of Kiln's UI from kiln.json's "ui" section (PlayerLook: look, background, opacity,
-//    size, the game-look text scale, sounds, reduced motion, controller glyphs, language), the backdrop's "blur behind
+//    size, the game-look text scale, sounds, reduced motion, controller glyphs, controller rumble, language), the backdrop's "blur behind
 //    menus" (Kiln's config "backdrop", lane backdrop, when it is registered), and Kiln's own generated configs (menus,
 //    rules, knowledge, sync, ...), each change applied at once;
 //  - Settings > Graphics: kiln.json's "graphics" section (GraphicsTools: frame cap, DLSS preset and render size, the
@@ -252,6 +252,18 @@ internal static class SettingsOwners
                 Section = feel, Kind = SettingControl.Choice, Value = cur.Glyphs, Default = d.Glyphs, RawId = "kiln.json · ui.glyphs",
                 Choices = LookSettings.GlyphFamilies.Select(g => new SettingChoice(g, KilnText.T("settingspage.kiln.glyph." + g))).ToArray(),
             });
+            // the player's "Controller rumble" (0.2.0-dev.32.37, kiln#251): the game's vibration sounds as rumble (Kiln.Audio
+            // GameRumble); its strength only while it is on
+            fields.Add(Toggle("look.rumble", "settingspage.kiln.rumble", "settingspage.kiln.rumble_about", feel, cur.Rumble, d.Rumble, "ui.rumble"));
+            if (cur.Rumble)
+                fields.Add(new SettingField
+                {
+                    Key = "look.rumble_strength", Label = KilnText.T("settingspage.kiln.rumble_strength"),
+                    Description = KilnText.T("settingspage.kiln.rumble_strength_about"), Section = feel, Kind = SettingControl.Choice,
+                    Value = RumbleId(LookSettings.RumbleStepOf(cur.RumbleStrength)), Default = RumbleId(d.RumbleStrength),
+                    Choices = LookSettings.RumbleStrengths.Select(v => new SettingChoice(RumbleId(v), RumbleLabel(v))).ToArray(),
+                    RawId = "kiln.json · ui.rumble_strength",
+                });
             var (langLabels, langIds) = LanguagePage.Choices(cur.Language);
             fields.Add(new SettingField
             {
@@ -282,6 +294,13 @@ internal static class SettingsOwners
             foreach (var f in ConfigFields.Of(files, BlurKey, captionFiles: true)) fields.Add(f);
             return new SettingsOwner(KilnId, KilnText.T("settingspage.kiln.name"), SettingsOwnerKind.Kiln, fields, KilnId);
         }
+
+        /// <summary>A rumble strength step as the picker's choice id ("0.25", "1", "1.5").</summary>
+        internal static string RumbleId(float v) => v.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+
+        // "25%" .. "200%" (100%: as the game's sounds ask)
+        private static string RumbleLabel(float v) =>
+            MathF.Round(v * 100).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%";
 
         private static string BlurWords(string option) => option switch
         {
@@ -353,6 +372,9 @@ internal static class SettingsOwners
                 "look.sounds" when value is bool b => cur with { Sounds = b },
                 "look.reduced_motion" when value is bool b => cur with { ReducedMotion = b },
                 "look.glyphs" when value is string g => cur with { Glyphs = g },
+                "look.rumble" when value is bool b => cur with { Rumble = b },
+                "look.rumble_strength" when value is string r && float.TryParse(r, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out var strength) => cur with { RumbleStrength = strength },
                 "look.language" when value is string l => cur with { Language = l },
                 _ => null,
             };

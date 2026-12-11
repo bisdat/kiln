@@ -1,0 +1,316 @@
+// SPDX-License-Identifier: MIT
+// PadRumble (since 0.2.0-dev.32.37, mod API 0.2.56; kiln#251): kiln.ui.input's rumble slots as public API. What rumble_play
+// is handed (the owner, the controller with PadRumble.ActiveController as KILN_UI_PAD_ACTIVE, the strengths, the duration in
+// whole milliseconds, the fade flag), refusals, Stop/StopAll, a mod's effects ending when it unloads, State, the player's
+// setting (GameRumble), and a kiln.ui.input from before rumble (its v1 table is still taken for PadInput). Also the player's
+// "Controller rumble" in kiln.json, handed to kiln.ui.input's set_game_rumble (Settings > Kiln's rows: SettingsPageTests). No game:
+// a fake table.
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Kiln.FakeUi;
+using Xunit;
+
+namespace Kiln.PadRumbleTests;
+
+[Collection(UiSerial.Name)]
+public sealed unsafe class PadRumbleTests : IDisposable
+{
+    private static readonly List<string> Calls = [];
+    private static int _playResult, _stateResult;
+    private static UiNative.RumbleState _state;
+    private static uint _gameOn;
+    private static float _gameStrength;
+    private readonly IKilnBackend _previous = Backend.Current;
+    private readonly FakeUiTable.Backend _backend = new();
+    private readonly UiNative.InputTable* _input;
+
+    public PadRumbleTests()
+    {
+        FakeUiTable.Install();
+        Backend.Current = _backend;
+        lock (Calls) Calls.Clear();
+        _playResult = 0;
+        _stateResult = 0;
+        _state = default;
+        _gameOn = 0;
+        _gameStrength = 1;
+        UiNative.ResetForTests();
+        PadRumble.ResetForTests();
+        PlayerLook.ResetForTests();
+        _input = (UiNative.InputTable*)NativeMemory.AllocZeroed((nuint)sizeof(UiNative.InputTable));
+        _input->Header = new ServiceHeader { Size = (uint)sizeof(UiNative.InputTable), Version = 1 };
+        _input->PadStateFn = &PadStateOf;
+        _input->RumblePlay = &Play;
+        _input->RumbleStop = &Stop;
+        _input->RumbleStopOwner = &StopOwner;
+        _input->RumbleStateFn = &StateOf;
+        _input->SetGameRumble = &SetGame;
+        _input->GameRumble = &Game;
+        UiNative.SetInputForTests(_input);
+    }
+
+    public void Dispose()
+    {
+        PlayerLook.ResetForTests();
+        PadRumble.ResetForTests();
+        UiNative.SetInputForTests(null);
+        NativeMemory.Free(_input);
+        Backend.Current = _previous;
+        UiNative.ResetForTests();
+        FakeUiTable.Free();
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int PadStateOf(uint controller, UiNative.PadState* out_)
+    {
+        out_->Controller = controller;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int Play(ulong owner, UiNative.Rumble* r, ulong* h)
+    {
+        lock (Calls) Calls.Add($"play owner {owner} size {r->Size} controller {r->Controller:x} low {r->Low} high {r->High} ms {r->DurationMs} flags {r->Flags}");
+        if (_playResult != 0) return _playResult;
+        *h = 900 + (ulong)Calls.Count;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int Stop(ulong h)
+    {
+        lock (Calls) Calls.Add($"stop {h}");
+        return h == 901 ? 0 : 2;  // NOT_FOUND for anything else
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint StopOwner(ulong owner)
+    {
+        lock (Calls) Calls.Add($"stop_owner {owner}");
+        return 3;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int StateOf(uint controller, UiNative.RumbleState* out_)
+    {
+        if (out_->Size < (uint)sizeof(UiNative.RumbleState)) return 1;
+        *out_ = _state;
+        out_->Size = (uint)sizeof(UiNative.RumbleState);
+        out_->Controller = controller;
+        return _stateResult;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int SetGame(uint on, float strength)
+    {
+        lock (Calls) Calls.Add($"set_game_rumble {on} {strength}");
+        _gameOn = on;
+        _gameStrength = strength;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint Game(float* strength)
+    {
+        if (strength != null) *strength = _gameStrength;
+        return _gameOn;
+    }
+
+    private static string[] Got()
+    {
+        lock (Calls) return [.. Calls];
+    }
+
+    [Fact]
+    public void The_mirrors_are_kiln_ui_input_h_s_layout()
+    {
+        Assert.Equal(24, sizeof(UiNative.Rumble));
+        Assert.Equal(16, (int)Marshal.OffsetOf<UiNative.Rumble>(nameof(UiNative.Rumble.DurationMs)));
+        Assert.Equal(32, sizeof(UiNative.RumbleState));
+        Assert.Equal(24, (int)Marshal.OffsetOf<UiNative.RumbleState>(nameof(UiNative.RumbleState.Sets)));
+        Assert.Equal((int)UiNative.InputRumbleSize, sizeof(UiNative.InputTable));
+        Assert.Equal((int)UiNative.InputV1Size, (int)Marshal.OffsetOf<UiNative.InputTable>(nameof(UiNative.InputTable.RumblePlay)));
+        Assert.Equal(88, (int)Marshal.OffsetOf<UiNative.InputTable>(nameof(UiNative.InputTable.GameRumble)));
+        Assert.Equal(0xFFFFFFFFu, UiNative.PadActive);
+        Assert.Equal(-1, PadRumble.ActiveController);
+    }
+
+    [Fact]
+    public void Play_hands_kiln_ui_input_the_effect()
+    {
+        Assert.True(PadRumble.Available);
+        var a = PadRumble.Play(PadRumble.ActiveController, 0.8f, 0.3f, TimeSpan.FromMilliseconds(250), fade: true);
+        var b = PadRumble.Play(2, 1.5f, -1f, TimeSpan.Zero);
+        var c = PadRumble.Play(3, 0.5f, 0.5f, TimeSpan.FromTicks(4_000));  // 0.4 ms: one whole millisecond, never "until stopped"
+        Assert.Equal([
+            "play owner 0 size 24 controller ffffffff low 0.8 high 0.3 ms 250 flags 1",
+            "play owner 0 size 24 controller 2 low 1.5 high -1 ms 0 flags 0",  // kiln.ui.input clamps the strengths
+            "play owner 0 size 24 controller 3 low 0.5 high 0.5 ms 1 flags 0",
+        ], Got());
+        Assert.Equal((901UL, 902UL, 903UL), (a.Value, b.Value, c.Value));
+        Assert.True(a.IsValid);
+        Assert.False(default(RumbleHandle).IsValid);
+        Assert.Equal(uint.MaxValue, PadRumble.Milliseconds(TimeSpan.FromDays(100)));
+        Assert.Equal(2u, PadRumble.Milliseconds(TimeSpan.FromTicks(15_000)));
+    }
+
+    [Fact]
+    public void Bad_arguments_throw_and_refusals_are_the_default_handle()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => PadRumble.Play(4, 1, 1, TimeSpan.FromSeconds(1)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PadRumble.Play(-2, 1, 1, TimeSpan.FromSeconds(1)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PadRumble.Play(0, float.NaN, 1, TimeSpan.FromSeconds(1)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PadRumble.Play(0, 1, float.NaN, TimeSpan.FromSeconds(1)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PadRumble.Play(0, 1, 1, TimeSpan.FromMilliseconds(-1)));
+        Assert.Throws<ArgumentException>(() => PadRumble.Play(0, 1, 1, TimeSpan.Zero, fade: true));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PadRumble.State(4));
+        Assert.Empty(Got());
+        _playResult = 6;  // KILN_ERR_REVOKED: the mod is unloading
+        Assert.Equal(default, PadRumble.Play(0, 1, 1, TimeSpan.FromSeconds(1)));
+        _playResult = 3;  // UNAVAILABLE: no XInput library
+        Assert.False(PadRumble.Play(0, 1, 1, TimeSpan.FromSeconds(1)).IsValid);
+    }
+
+    [Fact]
+    public void Stop_StopAll_and_a_mods_effects_ending_when_it_unloads()
+    {
+        Assert.True(PadRumble.Stop(new RumbleHandle(901)));
+        Assert.False(PadRumble.Stop(new RumbleHandle(77)));
+        Assert.False(PadRumble.Stop(default));  // never asked
+        Assert.Equal(3, PadRumble.StopAll());
+        Assert.Equal(["stop 901", "stop 77", "stop_owner 0"], Got());
+        lock (Calls) Calls.Clear();
+
+        var mod = HostAccess.CreateContext(new ModInfo("thumper", "Thumper", "1.0.0", "."), 61, ".");
+        var previous = HostAccess.Current;
+        HostAccess.Current = mod;
+        try
+        {
+            PadRumble.Play(1, 0.5f, 0.5f, TimeSpan.FromSeconds(1));
+            PadRumble.Play(1, 0.5f, 0.5f, TimeSpan.FromSeconds(1));
+            Assert.Equal(3, PadRumble.StopAll());
+        }
+        finally
+        {
+            HostAccess.Current = previous;
+        }
+        mod.Retire();
+        var got = Got();
+        Assert.StartsWith("play owner 61 ", got[0]);
+        Assert.StartsWith("play owner 61 ", got[1]);
+        Assert.Equal(["stop_owner 61", "stop_owner 61"], got[2..]);  // StopAll, then the unload: once, not once per effect
+    }
+
+    [Fact]
+    public void State_reads_the_motors()
+    {
+        _state = new UiNative.RumbleState { Low = 0.75f, High = 0.25f, Effects = 2, LastResult = 1167, Sets = 40 };
+        Assert.Equal(new PadRumbleState(1, 0.75f, 0.25f, 2, 1167, 40), PadRumble.State(1));
+        _stateResult = 3;  // UNAVAILABLE: no XInput library, the record still filled
+        _state = new UiNative.RumbleState { LastResult = uint.MaxValue };
+        Assert.Equal(new PadRumbleState(0, 0, 0, 0, uint.MaxValue, 0), PadRumble.State(0));
+        Assert.False(PadRumble.Available);
+    }
+
+    [Fact]
+    public void An_older_kiln_ui_input_keeps_PadInput_and_has_no_rumble()
+    {
+        _input->Header.Size = UiNative.InputV1Size;  // 0.2.0-dev.31.13 .. 32.36: through pad_state
+        Assert.True(PadInput.Available);
+        Assert.False(UiNative.InputHasRumble);
+        Assert.False(PadRumble.Available);
+        Assert.False(PadRumble.GameRumble);
+        Assert.Equal(default, PadRumble.Play(0, 1, 1, TimeSpan.FromSeconds(1)));
+        Assert.False(PadRumble.Stop(new RumbleHandle(901)));
+        Assert.Equal(0, PadRumble.StopAll());
+        Assert.Equal(new PadRumbleState(2, 0, 0, 0, uint.MaxValue, 0), PadRumble.State(2));
+        Assert.Empty(Got());
+        // the lookup takes a v1-sized table (Services.Get would refuse it with the whole table's type)
+        UiNative.SetInputForTests(null);
+        FakeUiTable.Other["kiln.ui.input"] = (nint)_input;
+        try
+        {
+            Assert.True(UiNative.Input == _input);
+            Assert.False(UiNative.InputHasRumble);
+            Assert.True(PadInput.Available);
+        }
+        finally
+        {
+            FakeUiTable.Other.Remove("kiln.ui.input");
+        }
+    }
+
+    [Fact]
+    public void GameRumble_is_the_players_setting_as_kiln_ui_input_has_it()
+    {
+        Assert.False(PadRumble.GameRumble);
+        _gameOn = 1;
+        _gameStrength = 1.5f;
+        Assert.True(PadRumble.GameRumble);
+        Assert.Equal(1.5f, PadRumble.GameRumbleStrength);
+    }
+
+    [Fact]
+    public void The_players_rumble_setting_is_read_clamped_written_and_handed_to_kiln_ui_input()
+    {
+        Assert.Equal((false, 1f), (LookSettings.Default.Rumble, LookSettings.Default.RumbleStrength));  // off: as the game on PC
+        var s = PlayerLook.Parse("{\"ui\": {\"rumble\": true, \"rumble_strength\": 7}}");
+        Assert.Equal((true, 2f), (s.Rumble, s.RumbleStrength));
+        Assert.Equal(0f, PlayerLook.Parse("{\"ui\": {\"rumble_strength\": -1}}").RumbleStrength);
+        Assert.Equal(1f, new LookSettings("game", "", 0.55f, 1f, 1f, RumbleStrength: float.NaN).Clamped().RumbleStrength);
+        Assert.Equal(0.75f, PlayerLook.Parse("{\"ui\": {\"rumble\": \"yes\", \"rumble_strength\": 0.75}}").RumbleStrength);
+        Assert.False(PlayerLook.Parse("{\"ui\": {\"rumble\": \"yes\"}}").Rumble);
+        // written only once it is not the default (or the file has it)
+        Assert.DoesNotContain("rumble", PlayerLook.Splice("", LookSettings.Default));
+        var on = LookSettings.Default with { Rumble = true, RumbleStrength = 0.5f };
+        var text = PlayerLook.Splice("{\n  \"ui\": { \"look\": \"game\" }\n}\n", on);
+        Assert.Contains("\"rumble\": true", text);
+        Assert.Contains("\"rumble_strength\": 0.5", text);
+        Assert.Equal(on, PlayerLook.Parse(text));
+        Assert.Equal(1f, LookSettings.RumbleStepOf(1.1f));
+        Assert.Equal(0.25f, LookSettings.RumbleStepOf(0f));
+        Assert.Equal(2f, LookSettings.RumbleStepOf(9f));
+
+        // handed to kiln.ui.input when it changes, and to Kiln.Audio (RumbleChanged)
+        var heard = new List<(bool, float)>();
+        void Hear(bool o, float st) => heard.Add((o, st));
+        PlayerLook.RumbleChanged += Hear;
+        try
+        {
+            PlayerLook.Use(on);
+            PlayerLook.Use(on);  // unchanged: nothing told again
+            PlayerLook.Use(on with { RumbleStrength = 2f });
+            PlayerLook.Use(LookSettings.Default);
+        }
+        finally
+        {
+            PlayerLook.RumbleChanged -= Hear;
+        }
+        Assert.Equal(["set_game_rumble 1 0.5", "set_game_rumble 1 2", "set_game_rumble 0 1"], Got());
+        Assert.Equal([(true, 0.5f), (true, 2f), (false, 1f)], heard);
+        Assert.False(PadRumble.GameRumble);
+    }
+
+    [Fact]
+    public void A_kiln_ui_input_without_rumble_is_not_told_the_setting()
+    {
+        _input->Header.Size = UiNative.InputV1Size;
+        var heard = 0;
+        void Hear(bool o, float st) => heard++;
+        PlayerLook.RumbleChanged += Hear;
+        try
+        {
+            PlayerLook.Use(LookSettings.Default with { Rumble = true });
+        }
+        finally
+        {
+            PlayerLook.RumbleChanged -= Hear;
+        }
+        Assert.Empty(Got());
+        Assert.Equal(1, heard);  // Kiln.Audio still follows the setting (its effects go nowhere here)
+        // a later apply with rumble there tells it
+        _input->Header.Size = UiNative.InputRumbleSize;
+        PlayerLook.Use(LookSettings.Default with { Rumble = true });
+        Assert.Equal(["set_game_rumble 1 1"], Got());
+    }
+}

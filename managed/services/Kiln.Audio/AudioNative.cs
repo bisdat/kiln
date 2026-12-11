@@ -14,6 +14,9 @@ internal static unsafe class AudioNative
     // KilnAudioPlay.flags
     public const uint At = 1, Follow = 2, Verify = 4, MusicSlot = 8;
 
+    // KilnAudioVibration.flags (0.2.0-dev.32.37)
+    public const uint VibrationPositional = 1, VibrationExtraRumble = 2, VibrationDuration = 4;
+
     // KilnAudioStatus.flags
     public const uint HasPlay = 1, HasVoiceover = 2, HasNarration = 4, System = 8, Manager = 16, Frames = 32, Probe = 64;
 
@@ -57,6 +60,19 @@ internal static unsafe class AudioNative
         public nuint System;
     }
 
+    /// <summary>KilnAudioVibration (0.2.0-dev.32.37, mod API 0.2.56; kiln#251): one of the game's vibration sounds.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Vibration
+    {
+        public uint Size, Flags;
+        public fixed byte Sound[16];
+        public float Intensity, MinDistance, MaxDistance;
+        public uint Reserved0;
+        public long DurationNs;
+        public Vec3 Position;
+        public fixed byte Name[64];
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct Table
     {
@@ -73,6 +89,34 @@ internal static unsafe class AudioNative
         public delegate* unmanaged[Cdecl]<long, int> VoiceoverStop;
         public delegate* unmanaged[Cdecl]<ulong, byte*, uint, uint, uint> Narrate;
         public delegate* unmanaged[Cdecl]<byte*, nuint, nuint*, int> StatusJson;
+        // ---- appended in 0.2.0-dev.32.37 (mod API 0.2.56; kiln#251): the game's vibration sounds (header.size >= VibrationSize) ----
+        public delegate* unmanaged[Cdecl]<ulong, delegate* unmanaged[Cdecl]<Vibration*, void*, void>, void*, ulong*, int> SubscribeVibration;
+        public delegate* unmanaged[Cdecl]<ulong, int> UnsubscribeVibration;
+    }
+
+    /// <summary>kiln.audio v1's first slots (through status_json): a table at least this big is taken.</summary>
+    public const uint V1Size = 104;
+
+    /// <summary>kiln.audio with the vibration slots (0.2.0-dev.32.37, through unsubscribe_vibration).</summary>
+    public const uint VibrationSize = 120;
+
+    /// <summary>The lookup's view of kiln.audio: its v1 slots only, so an older Kiln's smaller table is still taken
+    /// (Services.Get refuses a table smaller than the type asked for).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TableV1
+    {
+        public ServiceHeader Header;
+        public nint GetStatus, Play, Stop, SetVolume, SetPosition, State, GetInfo, StopOwner, VoiceoverPlay, VoiceoverStop, Narrate, StatusJson;
+    }
+
+    /// <summary>This kiln.audio has the vibration slots (0.2.0-dev.32.37).</summary>
+    public static bool HasVibration
+    {
+        get
+        {
+            var t = T;
+            return t != null && t->Header.Size >= VibrationSize && t->SubscribeVibration != null && t->UnsubscribeVibration != null;
+        }
     }
 
     private static Table* _table;
@@ -85,7 +129,9 @@ internal static unsafe class AudioNative
         {
             if (_table != null) return _table;
             if (Volatile.Read(ref _looked) != 0) return null;
-            _table = Services.Get<Table>(Name, Version);
+            // looked up by its v1 size: the vibration slots appended in 0.2.0-dev.32.37 are checked on their own (HasVibration)
+            var t = (Table*)Services.Get<TableV1>(Name, Version);
+            _table = t != null && t->Header.Size >= V1Size ? t : null;
             Volatile.Write(ref _looked, 1);
             return _table;
         }
@@ -94,7 +140,15 @@ internal static unsafe class AudioNative
     static AudioNative()
     {
         // fail loudly in development when the mirror drifts from the C header
-        global::System.Diagnostics.Debug.Assert(sizeof(Play) == 72 && sizeof(Info) == 88 && sizeof(Status) == 144);
+        global::System.Diagnostics.Debug.Assert(sizeof(Play) == 72 && sizeof(Info) == 88 && sizeof(Status) == 144 && sizeof(Vibration) == 136 &&
+                                                sizeof(TableV1) == V1Size && sizeof(Table) == VibrationSize);
+    }
+
+    /// <summary>Tests: a fake kiln.audio (null: look the service up again).</summary>
+    internal static void SetForTests(Table* table)
+    {
+        _table = table;
+        Volatile.Write(ref _looked, table != null ? 1 : 0);
     }
 
     public static void WriteGuid(Guid g, byte* dst)

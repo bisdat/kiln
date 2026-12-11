@@ -1,1 +1,44 @@
 #nullable enable
+Kiln.PadRumble
+Kiln.PadRumbleState
+Kiln.PadRumbleState.Controller.get -> int
+Kiln.PadRumbleState.Controller.init -> void
+Kiln.PadRumbleState.Deconstruct(out int Controller, out float Low, out float High, out int Effects, out uint LastResult, out ulong Sets) -> void
+Kiln.PadRumbleState.Effects.get -> int
+Kiln.PadRumbleState.Effects.init -> void
+Kiln.PadRumbleState.Equals(Kiln.PadRumbleState other) -> bool
+Kiln.PadRumbleState.High.get -> float
+Kiln.PadRumbleState.High.init -> void
+Kiln.PadRumbleState.LastResult.get -> uint
+Kiln.PadRumbleState.LastResult.init -> void
+Kiln.PadRumbleState.Low.get -> float
+Kiln.PadRumbleState.Low.init -> void
+Kiln.PadRumbleState.PadRumbleState() -> void
+Kiln.PadRumbleState.PadRumbleState(int Controller, float Low, float High, int Effects, uint LastResult, ulong Sets) -> void
+Kiln.PadRumbleState.Sets.get -> ulong
+Kiln.PadRumbleState.Sets.init -> void
+Kiln.RumbleHandle
+Kiln.RumbleHandle.Deconstruct(out ulong Value) -> void
+Kiln.RumbleHandle.Equals(Kiln.RumbleHandle other) -> bool
+Kiln.RumbleHandle.IsValid.get -> bool
+Kiln.RumbleHandle.RumbleHandle() -> void
+Kiln.RumbleHandle.RumbleHandle(ulong Value) -> void
+Kiln.RumbleHandle.Value.get -> ulong
+Kiln.RumbleHandle.Value.init -> void
+const Kiln.PadRumble.ActiveController = -1 -> int
+override Kiln.PadRumbleState.GetHashCode() -> int
+override Kiln.RumbleHandle.GetHashCode() -> int
+static Kiln.PadRumble.Available.get -> bool
+static Kiln.PadRumble.GameRumble.get -> bool
+static Kiln.PadRumble.Play(int controller, float low, float high, System.TimeSpan duration, bool fade = false) -> Kiln.RumbleHandle
+static Kiln.PadRumble.State(int controller) -> Kiln.PadRumbleState
+static Kiln.PadRumble.Stop(Kiln.RumbleHandle effect) -> bool
+static Kiln.PadRumble.StopAll() -> int
+static Kiln.PadRumbleState.operator !=(Kiln.PadRumbleState left, Kiln.PadRumbleState right) -> bool
+static Kiln.PadRumbleState.operator ==(Kiln.PadRumbleState left, Kiln.PadRumbleState right) -> bool
+static Kiln.RumbleHandle.operator !=(Kiln.RumbleHandle left, Kiln.RumbleHandle right) -> bool
+static Kiln.RumbleHandle.operator ==(Kiln.RumbleHandle left, Kiln.RumbleHandle right) -> bool
+~override Kiln.PadRumbleState.Equals(object obj) -> bool
+~override Kiln.PadRumbleState.ToString() -> string
+~override Kiln.RumbleHandle.Equals(object obj) -> bool
+~override Kiln.RumbleHandle.ToString() -> string

@@ -276,6 +276,7 @@ internal static class AudioStartup
             AudioRelay.Start();
             AudioCaps.Rows.Ensure();
             CookIndex.ScanLoadedMods();
+            GameRumble.Start();  // the player's "Controller rumble" (0.2.0-dev.32.37): the game's vibration sounds as rumble
             unsafe
             {
                 AudioLog.Info($"Kiln.Audio up: {(AudioNative.T != null ? "kiln.audio present (client playback)" : "no kiln.audio (server: relay only)")}, " +
