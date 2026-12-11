@@ -104,14 +104,14 @@ void owner_retire_test() {
 }
 // since 0.2.0-dev.32.37: "kiln.*" names are owner 0's and only those; a Kiln native's hash is Kiln's before it registers
 // ("spoof.XxHpgN7" is an FNV-1a collision with kiln.AimPoint); its declaration and registration stay Kiln's
-void kiln_owned_test() {
+void kiln_owned_test() {  // owner 12: owner_retire_test revoked 9 and 11
     const KilnNativeWrapFn fn = [](KilnNativeCall*, void*) {};
     uint32_t hash = 0, refusal = 0;
     static_assert(fnv1a("spoof.XxHpgN7") == fnv1a("kiln.AimPoint") && kiln_owned_hash(0x2c49225au));
-    assert(t_native_register_sync(9, KilnStr{"kiln.Mine", 9}, 0, fn, nullptr, &hash, &refusal) == KILN_ERR_INVALID_ARGUMENT);
+    assert(t_native_register_sync(12, KilnStr{"kiln.Mine", 9}, 0, fn, nullptr, &hash, &refusal) == KILN_ERR_INVALID_ARGUMENT);
     assert(t_native_register_sync(0, KilnStr{"test.Core", 9}, 0, fn, nullptr, &hash, &refusal) == KILN_ERR_INVALID_ARGUMENT);
     refusal = 0;
-    assert(t_native_register_sync(9, KilnStr{"spoof.XxHpgN7", 13}, 4, fn, nullptr, &hash, &refusal) == KILN_ERR_INVALID_ARGUMENT);
+    assert(t_native_register_sync(12, KilnStr{"spoof.XxHpgN7", 13}, 4, fn, nullptr, &hash, &refusal) == KILN_ERR_INVALID_ARGUMENT);
     assert(refusal == KILN_NATIVE_REFUSED_TAKEN && hash == 0x2c49225au && !g_slot_of.count(hash));  // refused before Kiln registered
     const KilnNativeArg any{};
     assert(t_native_declare_typed(0x2c49225au, 1, &any) == KILN_OK);  // before Kiln's: Kiln's own declaration replaces it
@@ -121,7 +121,7 @@ void kiln_owned_test() {
     assert(t_native_declare(hash, 1) == KILN_ERR_INVALID_ARGUMENT);
     assert(t_native_unregister(hash) == KILN_ERR_INVALID_ARGUMENT);              // nor take it off
     assert(g_slots[g_slot_of.at(hash)].kind.load() == SLOT_MANAGED_SYNC);
-    assert(t_native_register_sync(9, KilnStr{"spoof.XxHpgN7", 13}, 4, fn, nullptr, &hash, &refusal) == KILN_ERR_INVALID_ARGUMENT);
+    assert(t_native_register_sync(12, KilnStr{"spoof.XxHpgN7", 13}, 4, fn, nullptr, &hash, &refusal) == KILN_ERR_INVALID_ARGUMENT);
 }
 int main() {
     owner_retire_test();
