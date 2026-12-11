@@ -480,6 +480,7 @@ internal static partial class Compiler
         if (a.Cast.ManaCost < 0) throw new BlockError(ctx.Block, $"{slot}.cast.manaCost", $"{a.Cast.ManaCost} is less than 0");
         if (a.Cast.ReleaseAt is <= 0) throw new BlockError(ctx.Block, $"{slot}.cast.releaseAt", $"{a.Cast.ReleaseAt} must be more than 0");
         if (a.Cast.Charges != null) throw new BlockError(ctx.Block, $"{slot}.cast.charges", "a wand has no charges: its attacks are its own");
+        if (a.Cast.Channel != null) throw new BlockError(ctx.Block, $"{slot}.cast.channel", "a held cast is a staff spell's (SpellBlock): a wand's attack is not held");
         if (a.Cast.StaminaCost < 0) throw new BlockError(ctx.Block, $"{slot}.cast.staminaCost", $"{a.Cast.StaminaCost} is less than 0");
         if (a.Cast.Animation is { } animation && animation != CastAnimation.FastBolt) throw new BlockError(ctx.Block, $"{slot}.cast.animation", "that is a staff's: a wand's motion is its attack's moves");
         if (a.Multishot is < 1 or > 255) throw new BlockError(ctx.Block, $"{slot}.multishot", $"{a.Multishot} is outside 1..255");
@@ -488,7 +489,8 @@ internal static partial class Compiler
         var each = a.Multishot ?? 1;
         var projectiles = Math.Max(1, moves.Shots) * each;
         var lowered = LowerDelivery(ctx, low, $"{key}.{slot}", $"{name}.{slot}", a.Delivery, $"{slot}.delivery", primary: main,
-            hits: new HitScale(projectiles > 1 ? 1f / projectiles : 1f, overcharge));
+            hits: new HitScale(projectiles > 1 ? 1f / projectiles : 1f, overcharge),
+            volley: (null, BlockIds.Derive(mod, "sequence", $"{key}.{slot}")));
         var seqName = $"{mod}.{name}.{slot}";
         // The attack's VFX takes the place of the motion's first VFX event, at its time.
         var seqFields = a.Cast.Vfx is { } vfx ? VfxData.Notifier(ctx, VfxData.Lower(ctx, vfx, $"{slot}.cast.vfx", Slot.HandR), seqName) : new JsonObject();
@@ -829,7 +831,7 @@ internal static partial class Compiler
                 }
                 if (am.Delivery != null)
                 {
-                    var flight = LowerDelivery(ctx, low, key, name, am.Delivery, "ammo.delivery");
+                    var flight = LowerDelivery(ctx, low, key, name, am.Delivery, "ammo.delivery", volley: (d.Guid, null));
                     d.Refs["equipment.placedEntity"] = flight.PlacedEntity.ToString();
                     d.Fields["equipment.placedEntityLocalSpawnVelocity.z"] = (double)flight.Speed;
                 }

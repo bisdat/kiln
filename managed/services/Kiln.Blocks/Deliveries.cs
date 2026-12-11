@@ -30,10 +30,17 @@ internal static partial class Compiler
     /// <param name="primary">Its first damage is what the item's power stands for: bound to the Damage config a real cast overwrites with the used
     /// item's power. An item has one power, so only one attack of it can be bound; with false, the delivery deals exactly the numbers written.</param>
     /// <param name="hits">What every hit of it deals beyond its numbers (a wand attack's multishot share and overcharge). Null: its numbers.</param>
+    /// <param name="channel">The cast is held (<see cref="CastBlock.Channel"/>): the delivery is the game's channel beam, which lasts while it is held.</param>
+    /// <param name="volley">Where the game fires the shot (a spell's item, a wand attack's sequence, an arrow): a projectile's <see cref="ProjectileBlock.Count"/>
+    /// is the shot's. Null: Kiln spawns the delivery itself, and a count other than 1 is an error.</param>
     internal static DeliveryLowered LowerDelivery(BlockContext ctx, Lowered low, string key, string name, IDeliveryBlock d, string path, IReadOnlyList<EffectRef>? onCast = null, string onCastPath = "onCast", bool primary = true,
-        HitScale? hits = null)
+        HitScale? hits = null, bool channel = false, (Guid? Item, Guid? Sequence)? volley = null)
     {
         using var scale = EffectEmitter.Hits(hits ?? HitScale.None);
+        if (channel)
+            return d is BeamBlock beam ? LowerChannelBeam(ctx, low, key, name, beam, path, onCast, onCastPath, primary)
+                : throw new BlockError(ctx.Block, path, $"a held cast (cast.channel) delivers a beam: {d.GetType().Name} can't be held yet");
+        if (d is ProjectileBlock { Count: not 1 } or ProjectileBlock { Spread: not 5 }) Volley(ctx, low, (ProjectileBlock)d, path, volley);
         if (d is PlacedDelivery placed) return LowerPlaced(ctx, low, key, name, placed, path, onCast, onCastPath, primary);
         if (d is not ProjectileBlock p) throw new BlockError(ctx.Block, path, $"{d.GetType().Name} is not a delivery Kiln can compile yet");
         if (p.Speed <= 0) throw new BlockError(ctx.Block, $"{path}.speed", $"{p.Speed} must be more than 0");
@@ -91,5 +98,21 @@ internal static partial class Compiler
         for (var i = 0; i < effects.Count; i++)
             if (ctx.Effect(effects[i], $"{path}.onImpact[{i}]") is var e && (e.Vfx != null || e.Area?.Vfx != null)) return true;
         return false;
+    }
+
+    /// <summary>A shot's count: checked here, given to <see cref="Volleys"/> when the block is committed.</summary>
+    private static void Volley(BlockContext ctx, Lowered low, ProjectileBlock p, string path, (Guid? Item, Guid? Sequence)? volley)
+    {
+        if (p.Count is < 1 or > Volleys.MaxCount) throw new BlockError(ctx.Block, $"{path}.count", $"{p.Count} is outside 1..{Volleys.MaxCount}");
+        if (!float.IsFinite(p.Spread)) throw new BlockError(ctx.Block, $"{path}.spread", $"{p.Spread} is not a number of degrees");
+        // one is the game's own shot: a spread has no extra ones to turn
+        if (p.Count == 1) return;
+        if (volley is not { } v)
+            throw new BlockError(ctx.Block, $"{path}.count", "only a shot the game fires takes a count: a staff spell's, a wand attack's or an arrow's. Here Kiln spawns the delivery itself");
+        var item = v.Item is { } i ? BlockIds.Fnv(i) : 0u;
+        var sequence = v.Sequence is { } q ? BlockIds.Fnv(q) : 0u;
+        low.Json["volley"] = new JsonObject { ["item"] = $"0x{item:x8}", ["sequence"] = $"0x{sequence:x8}", ["count"] = p.Count, ["spread"] = p.Spread };
+        var mod = ctx.Mod.Id;
+        low.AfterCommit(() => Volleys.Set(mod, item, sequence, p.Count, p.Spread));
     }
 }

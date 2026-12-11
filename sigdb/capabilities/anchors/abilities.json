@@ -35,7 +35,10 @@
     "native/services/abilities/abilities.cpp:3092-3096": "if (!ai || size < static_cast",
     "native/services/abilities/abilities.cpp:3272": "void buff_item_caps() {",
     "native/services/abilities/abilities.cpp:3550-3555": "E.input_none = input_none",
-    "native/services/abilities/abilities.cpp:3608-3683": {"text": "{ // the ECS bridge'", "offset": 1},
+    "native/services/abilities/abilities.cpp:3608-3683": {
+      "text": "{ // the ECS bridge'",
+      "offset": 1
+    },
     "native/services/abilities/abilities.cpp:3609-3615": "{ // the ECS bridge'",
     "native/services/abilities/abilities.cpp:3627-3632": "E.prog_count = cst(\"",
     "native/services/abilities/abilities.cpp:3637-3647": "std::string off;",

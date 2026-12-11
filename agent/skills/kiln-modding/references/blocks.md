@@ -140,6 +140,22 @@ Unloading removes windows, menus, HUD and keys and drops pending commands/config
 reload. Rebinding persists under `<mod>:<name>`; use `was` when renaming a key. Real rendering, clicks, gamepad input and
 joined-server actions need a client check. Wiki: [UI blocks](https://frostdev.io/kiln/wiki/ui-blocks).
 
+## Spell deliveries (0.2.0-dev.32.37)
+
+- **Held spell**: `SpellBlock.Cast.Channel = new ChannelBlock { ManaPerSecond = 16 }` + a `BeamBlock`. The game's channel
+  motion and Shroud Beam item; the beam is the game's follow-beam (camera aim, stops at the first wall, VFX to its end, lives
+  while held), hitting what it touches once every `TickEvery`. Mana is paid twice a second (half each). Only spells, only
+  beams; no `ManaCost`/`ReleaseAt`/`Seconds` with it. Docs: docs/kiln/modding/blocks.md "Held spells".
+- **Zones**: `Shape = AreaShape.Line` (`Length`, `Width`) or `AreaShape.Ring` (`Radius`, `Inner`); `FollowsCaster = true`
+  (aura); `Moves = new ZoneMotion { Speed, Toward = ZoneToward.Forward | NearestEnemy, SeekRange }`; `OnStart` (first hit's
+  burst before `Effects`). `ZoneToward.Aim` (+ `AimRange`) drifts toward the caster's aim point (kiln.AimPoint). Circle
+  and ring need `Radius`. Moving zones pass through walls/ground; `Forward` keeps its height; a line is level (±Width/2).
+  `FollowsCaster` with `Moves` or `At = Aim` is an error.
+- **Chains**: `Targets = DeliveryTargets.Enemy | Ally | AllyOrSelf | Self | Any` (replaces `Affects`); `Jumps = 0` = one
+  target, `AllyOrSelf` falls back on the caster.
+- **Summons**: `Side = Faction.PlayerAlly` (allied summon of any template; JSON `"side": "playerAlly"`); `Style = new
+  SummonStyle { Scale, Vfx, Tweak }` summons a copy of the template with its own look.
+
 ## Status shields and controls (0.2.0-dev.32.37+)
 
 `StatusBlock.Absorbs` (`"absorbs": { "amount": 50, "types": ["fire"], "onAbsorb": [ ... ] }`) is a shield: hits on the
@@ -153,3 +169,9 @@ root on a player (no player input lock yet). `Flinch.LongStun`, `TrapStun`,
 Stats: `modifies` acts on NPC holders too (where their kind has the attribute group); `healing` is healing done;
 negative `resist-*` = more damage taken; fall damage = C# `EntityFallEvent.Damage`. Docs: `docs/kiln/modding/blocks.md`
 "Statuses".
+
+## Multishot (0.2.0-dev.32.37)
+
+`ProjectileBlock.Count` (1..255) + `Spread` (degrees between extras, default 5) on a staff spell, a wand attack or an arrow:
+the game's own shot through `Combat.OnRelease`, extras free. Abilities and creature attacks: error (Kiln spawns those).
+Kiln's handler runs first (priority int.MaxValue): the block's count is the base, mods' handlers add to it.

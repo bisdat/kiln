@@ -10,7 +10,7 @@
   "abilities": {
     "ability-nothing": { "name": "Nothing" },
     "ability-charges": { "name": "Charges", "cast": { "charges": 2 }, "onCast": [ { "heal": 1 } ] },
-    "ability-bad-cone": { "name": "Bad Cone", "delivery": { "type": "cone", "angle": 200, "effects": [ { "heal": 1 } ] } },
+    "ability-bad-cone": { "name": "Bad Cone", "delivery": { "type": "cone", "angle": 400, "effects": [ { "heal": 1 } ] } },
     "ability-no-effects": { "name": "No Effects", "delivery": { "type": "beam", "effects": [] } },
     "ability-unknown-delivery": { "name": "Laser", "delivery": { "type": "laser", "effects": [ { "heal": 1 } ] } },
     "ability-bad-homing": { "name": "Bad Homing", "delivery": { "type": "projectile", "onHit": [ { "heal": 1 } ], "homing": { "turnSpeed": 0 } } },

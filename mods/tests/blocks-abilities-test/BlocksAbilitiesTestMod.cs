@@ -216,6 +216,7 @@ public sealed partial class BlocksAbilitiesTestMod : Mod
             await GameTalents();
             await Triggers();
             await Eating();
+            await Deliveries3237();
         }
         catch (Exception e)
         {
@@ -289,7 +290,7 @@ public sealed partial class BlocksAbilitiesTestMod : Mod
         Named("perk-typo", "modifes");
         Named("ability-nothing", "delivery", "does nothing");
         Named("ability-charges", "cast.charges", "no charges");
-        Named("ability-bad-cone", "delivery.angle", "200");
+        Named("ability-bad-cone", "delivery.angle", "400");
         Named("ability-no-effects", "delivery.effects");
         Named("ability-unknown-delivery", "laser");
         Named("ability-bad-homing", "delivery.homing.turnSpeed");

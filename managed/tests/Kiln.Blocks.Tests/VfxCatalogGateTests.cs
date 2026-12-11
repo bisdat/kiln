@@ -74,4 +74,45 @@ public sealed class VfxCatalogGateTests
         Assert.DoesNotContain("VfxParameters", t.ToJsonString());
         Assert.Contains(mod.Warnings, w => w.Contains("delivery.vfx", StringComparison.Ordinal) && w.Contains(why, StringComparison.Ordinal));
     }
+
+    // lane C (32.37 review): a held beam's tinted game beam VFX and a styled summon's VFX, in a game of the catalog's build and of another
+    private static (System.Text.Json.Nodes.JsonObject Beam, System.Text.Json.Nodes.JsonObject Summon, ModBlocks Mod) HeldBeamAndStyle()
+    {
+        var mod = ItemCompileGoldenTests.NewMod();
+        var vfx = $$"""{ "name": "{{Compiler.ChannelBeamVfx}}", "tint": "#ff2020" }""";
+        var spell = Compiler.Lower(mod, "lance", BlockJson.Parse<SpellBlock>(
+            $$"""{ "name": "Lance", "cast": { "channel": { "manaPerSecond": 10 } }, "delivery": { "type": "beam", "range": 25, "vfx": {{vfx}}, "effects": [ { "heal": 2 } ] } }""")).Low.Json;
+        var summon = Compiler.Lower(mod, "imp", BlockJson.Parse<AbilityBlock>(
+            $$"""{ "name": "Imp", "delivery": { "type": "summon", "template": "Enemy_Vukah_Melee", "style": { "scale": 0.6, "vfx": {{vfx}} } } }""")).Low.Json;
+        System.Text.Json.Nodes.JsonObject Of(System.Text.Json.Nodes.JsonObject low, string end) =>
+            low["templates"]!.AsArray().Select(x => x!.AsObject()).Single(x => ((string)x["name"]!).EndsWith(end, StringComparison.Ordinal));
+        return (Of(spell, ".delivery"), Of(summon, ".summon"), mod);
+    }
+
+    [Fact]
+    public void A_tinted_game_beam_runs_to_its_range_and_a_styled_summon_carries_its_vfx_in_a_game_of_the_catalogs_build()
+    {
+        using var _ = new InGame(1321983);
+        var (beam, summon, _) = HeldBeamAndStyle();
+        var length = BitConverter.SingleToUInt32Bits(25);
+        Assert.Equal(length, (uint)beam["fields"]![$"{Vfx.TemplateParametersComponent}.parameters.data[{Compiler.ChannelBeamLengthWord}]"]!);
+        Assert.Equal(length, (uint)beam["fields"]![$"{Vfx.EntityParametersComponent}.parameters.data[{Compiler.ChannelBeamLengthWord}]"]!);
+        Assert.Equal(Compiler.ChannelBeamVfx.ToString(), (string?)beam["fields"]!["VfxComponentResource.vfx"]);
+        Assert.Equal(Compiler.ChannelBeamVfx.ToString(), (string?)summon["fields"]!["VfxComponentResource.vfx"]);
+        Assert.NotNull(summon["fields"]![$"{Vfx.EntityParametersComponent}.parameters.data[3]"]);   // the tint (colour @12)
+    }
+
+    [Fact]
+    public void In_another_game_the_beam_still_runs_to_its_range_and_the_summons_vfx_plays_as_the_game_made_it()
+    {
+        using var _ = new InGame(1330001);
+        var (beam, summon, mod) = HeldBeamAndStyle();
+        // no block of Kiln's: the game's own beam component takes the length, as a beam with no vfx does
+        Assert.Equal(BitConverter.SingleToUInt32Bits(25), (uint)beam["fields"]![$"{Vfx.TemplateParametersComponent}.parameters.data[{Compiler.ChannelBeamLengthWord}]"]!);
+        Assert.DoesNotContain(Vfx.EntityParametersComponent, beam.ToJsonString());
+        Assert.Equal(Compiler.ChannelBeamVfx.ToString(), (string?)summon["fields"]!["VfxComponentResource.vfx"]);
+        Assert.DoesNotContain("VfxParameters", summon.ToJsonString());
+        Assert.Contains(mod.Warnings, w => w.Contains("delivery.style.vfx", StringComparison.Ordinal));
+        Assert.Contains(mod.Warnings, w => w.Contains("delivery.vfx", StringComparison.Ordinal));
+    }
 }

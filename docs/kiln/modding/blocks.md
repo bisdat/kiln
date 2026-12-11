@@ -195,21 +195,109 @@ no damage a stun that hurts nothing.
 
 A spell's own hits can't `Leech` (its programs read no hit: [KL341](lint.md#kl341-leech-place)): give the spell a perk with the leech, or leech from code with the C# recipe under [Effects](#effects) (**Leech from code**: `EntityDamagedEvent`, `Abilities.CauseOf`, `Combat.Heal`).
 
+### Held spells (channel)
+Since 0.2.0-dev.32.37 a spell can be held, as the game's Shroud Beam is: `Cast.Channel = new ChannelBlock { ManaPerSecond = 16 }`
+(JSON `"cast": { "channel": { "manaPerSecond": 16 } }`), with a `BeamBlock` delivery.
+```jsonc
+{ "format": 1, "spells": { "ice-beam": {
+  "name": "Ice Beam",
+  "cast": { "channel": { "manaPerSecond": 16 } },
+  "delivery": { "type": "beam", "range": 25, "width": 1.5, "tickEvery": 0.25,
+                "effects": [{ "damage": { "ice": 6 } }, { "applies": "chilled" }] }
+} } }
+```
+- **The game's own channel.** The spell plays the game's channel motion (`CastAnimation.Channel`), and its item starts from
+  the game's Shroud Beam spell (the staff holds only a spell its data calls channelled). The beam comes once the charge is
+  done (2 s, the game's; `CastAnimation.Channel with { ChargeSeconds = 0.5 }` in C#) and lasts while the player holds the
+  cast.
+- **The game's own beam.** The beam is a copy of the game's follow-beam (`Attack_Player_ShroudBeam_Follow`), with this
+  spell's program: it goes where the player's camera aims (an NPC's, at its combat target), stops at the first wall, and its
+  VFX runs from the staff to the beam's end, all as the game does it, for every Kiln client (a spell is new data: see
+  [What players' games need](#what-players-games-need)). The game casts one ray a step for
+  it. Who the beam touches is hit, each one once every `TickEvery` (at most 8 different ones a hit). `Range` is the longest
+  the beam gets (20 is the game's), `Width` how wide what it touches is. Without a `Vfx` it shows the game's Shroud Beam,
+  its length following `Range`; a `Vfx`'s `parameters`, `tint` and `size` (a game VFX's too) go into the beam's parameter
+  block. The game's beam VFX given as the `Vfx` (by name or GUID, to tint it) still follows `Range`; another VFX keeps its
+  own length.
+- **Mana per second.** The game's channel pays twice a second while it is held, half of `ManaPerSecond` each time (an odd
+  number's larger half first), and the cast stops when the player can't pay. The tooltip's Mana Cost is that half, as on the
+  game's channel spells. `Charges`: one charge at each payment, or 0 for none.
+- **What it can't do (yet).** Only a spell holds a cast, and only a beam is held: a held cone, zone or projectile is an
+  error by name, as are `ManaCost`, `ReleaseAt`, a cast `Vfx` and another animation on a held cast, and `Seconds` on its
+  beam.
+
 ## Deliveries
 How a spell, a wand's attack or an ability gets there. A spell's staff and a wand place it at the hand, an ability at the caster, facing where they aim.
 
 | Delivery | Reaches | JSON `type` |
 |---|---|---|
-| `ProjectileBlock` | `Speed`, `Gravity`, `Range`, `Look`, `OnImpact` where it stops, `OnHit` on what it strikes, `Homing`, `Pierce` (it flies through that many creatures, 0..8, `OnHit` on each once, and stops at the next or at anything that is not a creature) | `projectile` |
+| `ProjectileBlock` | `Speed`, `Gravity`, `Range`, `Look`, `OnImpact` where it stops, `OnHit` on what it strikes, `Homing`, `Pierce` (it flies through that many creatures, 0..8, `OnHit` on each once, and stops at the next or at anything that is not a creature), `Count` and `Spread` ([Multishot](#multishot)) | `projectile` |
 | `SelfBlock` | The caster | `self` |
 | `AroundBlock` | Everyone within `Radius` of the caster | `around` |
 | `ConeBlock` | Everyone within `Range`, inside the whole aperture `Angle` (0 < angle ≤ 360 degrees); 360 reaches all around, and with `Affects` friends the caster too, as `around` does (below 360 the caster is never in its own cone) | `cone` |
-| `BeamBlock` | Everyone along a line, `Range` long and `Width` wide. With `Seconds` it keeps hitting every `TickEvery`, turning with the caster | `beam` |
-| `ZoneBlock` | Everyone within `Radius` of a place `Ahead` of the caster, or with `At = PlaceAt.Aim` (since 0.2.0-dev.32.37, JSON `"at": "aim"`) at the point the caster aims at within `AimRange`, every `TickEvery`, for `Seconds` | `zone` |
-| `ChainBlock` | The first within `Range` and `Angle`, then `Jumps` more, each within `JumpRange` of the last, never one twice | `chain` |
-| `SummonBlock` | `Count` of a `GameTemplates` template in front of the caster, or with `At = PlaceAt.Aim` (since 0.2.0-dev.32.37) side by side at the point the caster aims at, as its children; with `Seconds` they are taken away | `summon` |
+| `BeamBlock` | Everyone along a line, `Range` long and `Width` wide. With `Seconds` it keeps hitting every `TickEvery`, turning with the caster. On a held spell, the game's channel beam ([Held spells](#held-spells-channel)) | `beam` |
+| `ZoneBlock` | Everyone within `Radius` of a place `Ahead` of the caster, or with `At = PlaceAt.Aim` (since 0.2.0-dev.32.37, JSON `"at": "aim"`) at the point the caster aims at within `AimRange`, every `TickEvery`, for `Seconds`; `Shape` line or ring, moving or following the caster ([Zones](#zones)) | `zone` |
+| `ChainBlock` | The first within `Range` and `Angle`, then `Jumps` more, each within `JumpRange` of the last, never one twice. `Targets` picks whom, the caster included ([Chains](#chains-whom-they-reach)) | `chain` |
+| `SummonBlock` | `Count` of a `GameTemplates` template in front of the caster, or with `At = PlaceAt.Aim` (since 0.2.0-dev.32.37) side by side at the point the caster aims at, as its children; with `Seconds` they are taken away. `Side` and `Style` ([Summons](#summons-side-and-look)) | `summon` |
 
 All but the projectile find who they reach by a query, as an area does: through walls, with or without a player near. `Affects` picks enemies or friends. `Vfx` shows where it happens. `Homing` (`TurnSpeed`, `SeekRange`, `Delay`) is the game's own homing projectile: it turns toward the enemy an ability aimed at, or what it finds along its aim.
+
+### Zones
+Since 0.2.0-dev.32.37 a zone has a shape, can move, and can start with a burst:
+- **`Shape`**: `Circle` (the default, `Radius`), `Line` (`Length` metres from where it is put along where it faces, `Width`
+  across: a wall of fire ahead of the caster with `Ahead`), `Ring` (`Radius`, and not within `Inner` of its middle). A
+  circle and a ring need a `Radius` (a missing one is an error by name), a line a `Length`. A line measures where each one
+  stands, as the zone's query counts them, and is level with where it was put: who stands more than half its `Width` above
+  or below it is not on it. A circle's or a ring's game VFX with a `radius` parameter draws at the zone's `Radius` unless
+  its `parameters` say otherwise; a line's VFX keeps its own size.
+- **`FollowsCaster`**: at each hit the zone is where the caster is, facing their way, `Ahead` of them: an aura.
+- **`Moves`** (`ZoneMotion`): `Speed` metres a second, a step at each hit, `Toward` `Forward` (on along where it was put
+  facing), `NearestEnemy` (after the caster's nearest enemy within `SeekRange` of the zone; it stops on them, and stays
+  when there is none) or `Aim` (toward where the caster aims now, within `AimRange`, through `kiln.AimPoint`; a caster with
+  no aim leaves it where it is). A zone that moves or follows shows its `Vfx` again where it is at each hit, for `TickEvery`
+  seconds unless the VFX says its own. A zone is a place, not a body: a moving one goes through walls and the ground, and
+  `Forward` keeps the height it was put at (down a slope it is above the ground, up one inside it), so keep `Speed` x
+  `Seconds` short where the ground is not flat. `NearestEnemy` and `Aim` move it toward their point, height included.
+  `NearestEnemy` looks once at each hit (a query of `SeekRange` around the zone, besides the hit's own). `FollowsCaster`
+  can't be put at the aim (`At = PlaceAt.Aim`) or move on its own: both are errors by name.
+- **`OnStart`**: what each one in the zone gets at its first hit, before that hit's `Effects`: a storm's first blow, then
+  what lingers.
+```jsonc
+"delivery": { "type": "zone", "shape": "line", "length": 12, "width": 2, "ahead": 2, "seconds": 6, "tickEvery": 0.5,
+              "effects": [{ "damage": { "fire": 4 } }] }
+"delivery": { "type": "zone", "radius": 5, "seconds": 8, "followsCaster": true, "onStart": [{ "damage": { "ice": 20 } }],
+              "effects": [{ "applies": "chilled" }] }
+"delivery": { "type": "zone", "radius": 3, "seconds": 10, "moves": { "speed": 3, "toward": "nearestEnemy" },
+              "effects": [{ "damage": { "lightning": 6 } }] }
+```
+
+### Chains: whom they reach
+`Targets` (since 0.2.0-dev.32.37, in place of `Affects`): `Enemy`, `Ally` (never the caster), `AllyOrSelf` (the ally in
+front, or the caster when there is none), `Self` (the caster), `Any` (enemy or friend, never the caster). With `Jumps = 0`
+a chain is one target: a heal for the friend you look at, or yourself. The jumps after the first go to the same kind,
+allies after the caster or an ally.
+
+### Summons: side and look
+- **`Side`** (since 0.2.0-dev.32.37): a game faction for what is summoned, in place of the caster's.
+  `Faction.PlayerAlly` (JSON `"side": "playerAlly"`) fights on the players' side whatever the template: a summoned Vukah
+  attacks the players' enemies. The game takes it as the spawn's faction, as its own programs pass an override faction.
+- **`Style`** (`SummonStyle`): the summon is a copy of `Template` with its own look: `Scale` (its size, as a factor),
+  `Vfx` (a VFX it carries in place of the template's own, with its `parameters`, `tint` and `size` as on every VFX route;
+  the template must have a VFX component) and `Tweak` (any other
+  field of the copy: `ModelResource.model` for another model). The template itself is unchanged.
+
+### Multishot
+Since 0.2.0-dev.32.37 a projectile's `Count` (1..255) is how many fly at each shot, `Spread` the degrees between the extra
+ones (the first turns by +Spread, the second by -Spread, the third by +2 x Spread; default 5): a fan of five fire bolts is
+`new ProjectileBlock { Count = 5, Spread = 12, ... }` (JSON `"count": 5, "spread": 12`). It is the game's own shot: Kiln's
+`Combat.OnRelease` sets the count of the staff spell's, the wand attack's or the arrow's spawn event, so every client sees
+them and the extra ones take no more charges or arrows. The Multi Shot skills' own extra arrows stay the game's. Kiln's
+handler runs before every mod's own `Combat.OnRelease` handler, whatever order they were added in: the block's count is
+the shot's base, and a mod's `e.Count += 2` adds to it (a mod that sets `e.Count` replaces it; `e.Consume = true` makes
+the extra ones cost). A count of 1 is the game's shot, and `Spread` alone does nothing. Reloading or unloading the mod
+takes its counts away with its blocks. An
+ability's or a creature attack's projectile is spawned by Kiln, not fired by the game: a count there is an error by name.
+Projectiles one after another (a volley) are not there yet.
 
 ## Abilities
 Cast on a key, a chat command, an item, or from code with `Abilities.Cast(caster, "<mod>:<name>")`:
