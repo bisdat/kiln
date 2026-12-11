@@ -232,7 +232,7 @@ public sealed class AimCacheTests : IDisposable
         // further than the range (plus the 2 m slack): the ray's answer, as before
         var far = Entry(new WorldPosition(0, 10, 8), 8) with { Ring = new WorldPosition(0, 11.5, 25) };
         Assert.Equal(new WorldPosition(0, 10, 8), AimCache.Answer(far, 20, _now)!.Value.Point);
-        Assert.Equal(new WorldPosition(0, 11.5, 25), AimCache.Answer(far with { Ring = new WorldPosition(0, 11.5, 21.5) }, 20, _now)!.Value.Point);
+        Assert.Equal(new WorldPosition(0, 11.5, 21.5), AimCache.Answer(far with { Ring = new WorldPosition(0, 11.5, 21.5) }, 20, _now)!.Value.Point);
         // a ring with no ray answer (rays refused): still the answer; too old: none
         var only = new AimEntry(_now, 7, Chest, 30f, 50, null, double.PositiveInfinity, new Dictionary<float, WorldPosition?>(), ring);
         Assert.Equal(ring, AimCache.Answer(only, 50, _now)!.Value.Point);

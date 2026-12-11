@@ -36,8 +36,8 @@ public sealed class SpellGroundRingTests
             """);
         var f = Fields(json);
         Assert.Equal("Staff_Area", f["equipment.crosshairType"]!.GetValue<string>());
-        Assert.True(f["equipment.restrictDistance"]!.GetValue<bool>());
-        Assert.True(f["equipment.cursorConfig.attachAngleConfig.forceUprightNormal"]!.GetValue<bool>());
+        Assert.Equal("True", f["equipment.restrictDistance"]!.GetValue<string>());   // the JSON view writes a bool as its text
+        Assert.Equal("True", f["equipment.cursorConfig.attachAngleConfig.forceUprightNormal"]!.GetValue<string>());
         Assert.Equal(40, f["equipment.maxDistance"]!.GetValue<double>());
         Assert.Equal("item:Ammo_T2_Spell_Fire_Pillar_lvl12", Refs(json)["equipment.cursorVfx"]!.GetValue<string>());
         Assert.Equal(2.5, json["itemRules"]![Radius]!.GetValue<double>());
