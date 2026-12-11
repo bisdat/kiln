@@ -474,7 +474,7 @@ A data pack names the bonus as the item's `configs` key of the attribute's id (`
   | Slot | What is there |
   |---|---|
   | Main hand | the item an action holds in place of the action bar's (the game's `actionItem`: this slot also takes a glider, a grappling hook or a consumable), else the selected action bar slot's: a weapon only while it is the one selected |
-  | Shield | the shield, unless the item in hand disables the slot (that item's `disableMask`) |
+  | Shield | the shield, unless the item in hand disables the slot (that item's `disableMask`: on the game's data a two-handed weapon's, a bow's, a staff's and dual daggers' do; a one-handed weapon's and a wand's do not) |
   | Head, chest, arms, legs, feet; two rings | the armour and rings worn |
   | Arrow / Spell | the selected arrows only while the weapon in hand shoots arrows, the selected spell only while it casts spells (a selection from storage counts the same) |
 
