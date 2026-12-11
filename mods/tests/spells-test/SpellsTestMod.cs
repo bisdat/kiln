@@ -44,15 +44,21 @@ public sealed class SpellsTestMod : Mod
     // the game's generic explosion program (80a2448f-945c-45f6-8fce-9b09ed61620c): Fireball's blast, which applies DebuffType for DebuffDuration
     private const uint Explosion = 0x7a120ee8;
 
-    /// <summary>The buff on the entity the first time it is seen within <paramref name="steps"/> steps (read every 2), or null.</summary>
+    /// <summary>The buff on the entity the first time it is seen with its time left within <paramref name="steps"/> steps (read every
+    /// 2; a buff just applied can read without a time for a step or two), else the last sighting without one, or null.</summary>
     private async Task<EntityBuff?> FirstSeen(EntityId who, uint buff, int steps)
     {
+        EntityBuff? seen = null;
         for (var i = 0; i < steps; i += 2)
         {
-            if (Abilities.BuffsOf(who).FirstOrDefault(b => b.Id == buff) is { } b) return b;
+            if (Abilities.BuffsOf(who).FirstOrDefault(b => b.Id == buff) is { } b)
+            {
+                if (b.Remaining != null) return b;
+                seen = b;
+            }
             await Steps(2);
         }
-        return null;
+        return seen;
     }
 
     public override void OnLoad()
@@ -307,8 +313,9 @@ public sealed class SpellsTestMod : Mod
                 Info($"the ember at a Vukah: {r5}; impacts {string.Join(", ", t5)}; hits {string.Join(", ", h5.Select(h => $"{h.Target}:{h.Amount}:{h.Item}"))}");
                 Check(_lastBuffCalls.Contains($"{BurningId:x8}->{foe}/7s@{Explosion:x8}"),
                     $"the ember's hit applies Burning through the game's explosion (80a2448f), for the item's 7 s (items.debuff, items.debuffDuration): {string.Join(", ", _lastBuffCalls)}");
+                Check(burning != null, $"Burning is on the Vukah: {burning}");
                 Check(burning is { Remaining: { } left } && left.TotalSeconds is > 4 and <= 7.05,
-                    $"Burning is on the Vukah for the item's 7 s, not the program's 12 s or Burning's own 3 s: {burning}");
+                    $"for the item's 7 s, not the program's 12 s or Burning's own 3 s: {burning?.Remaining}");
                 vukah = foe;
             }
         }
