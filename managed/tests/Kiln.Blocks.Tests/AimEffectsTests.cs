@@ -129,7 +129,9 @@ public sealed class AimEffectsTests
     public void A_dig_signals_its_place_and_checks_its_numbers()
     {
         var listing = Point([new EffectBlock { Dig = new DigBlock { Radius = 3, Strength = DigStrength.Tnt } }], "dig-test");
-        Assert.Contains("kiln.Signal(caster, digBy1)\n  kiln.Signal(origin, dig1)", listing);  // who digs, then where
+        var lines = Lines(listing);  // the listing's lines end in Environment.NewLine (CRLF on Windows)
+        var by = Array.IndexOf(lines, "kiln.Signal(caster, digBy1)");
+        Assert.True(by >= 0 && lines[by + 1] == "kiln.Signal(origin, dig1)", listing);  // who digs, then where, one after the other
         var spec = Specs("dig-test").Single(s => s.Kind == EffectActions.Kind.Dig);
         Assert.Equal(EffectActions.Kind.Dig, spec.Kind);
         Assert.Equal(3f, spec.Dig!.Radius);
