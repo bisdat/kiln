@@ -148,6 +148,8 @@ public sealed class TablesTests
         ["P:Kiln.ClientStations.Available"] = "a status read, no row",
         ["P:Kiln.Content.TextAvailable"] = "a capability state read, not Capabilities.Is",
         ["P:Kiln.Ecs.Available"] = "via World.Available in Kiln.Game (not scanned)",
+        // 0.2.0-dev.32.37's (attr-core)
+        ["P:Kiln.AttributeValues.Available"] = "a native status read (kiln.attributes: the groups read in a server world), no row",
         ["P:Kiln.Factions.Available"] = "its code asks no row the scan can show",
         ["P:Kiln.GameTree.Available"] = "a table or the SDK's bake (||)",
         ["P:Kiln.GameTypes.Components.Available"] = "a table's count, no row",
