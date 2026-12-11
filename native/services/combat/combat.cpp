@@ -3099,7 +3099,7 @@ KilnResult attrs_read_one(KilnEntity e, uint32_t id, KilnAttributeRead* out, Att
         uint64_t csize = 0;
         auto* comp = static_cast<uint8_t*>(component(world(), g->comp_hash, e, &csize));
         c.rc = comp && attr_values(comp, csize, root, &c.values, &c.n) ? KILN_OK : KILN_ERR_NOT_FOUND;
-        if (cache) {  // the first free place, else round-robin by root
+        if (cache) {  // the first free place, else the place root % 8 (an older group's component makes way)
             size_t at = root % kAttrCompCache;
             for (size_t i = 0; i < kAttrCompCache; ++i)
                 if (cache[i].root == 0) {

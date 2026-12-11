@@ -195,8 +195,10 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
     /// lower-case key (<c>new Stat("frost-ward", guid)</c> is "Frost Ward"). Since 0.2.0-dev.32.37.</summary>
     public string DisplayName => IsWords(Key) && !AttributeNamed.Contains(Key) && !Guid.TryParse(Key, out _) ? Words(Key) : Id.DisplayName;
 
+    // a lower-case key of words ("frost-ward"), not an id ("0x12345678", Of's key for an id the catalog does not know)
     private static bool IsWords(string key) =>
-        key.Length > 0 && key.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-') && key.Any(char.IsAsciiLetter);
+        key.Length > 0 && !key.StartsWith("0x", StringComparison.Ordinal) &&
+        key.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-') && key.Any(char.IsAsciiLetter);
 
     /// <summary>"damage-vs-hollow" as "Damage against Hollow".</summary>
     internal static string Words(string key) => string.Join(' ', key.Split('-', StringSplitOptions.RemoveEmptyEntries)

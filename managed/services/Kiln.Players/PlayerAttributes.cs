@@ -883,6 +883,7 @@ internal static unsafe class WorldFacts
 {
     private static readonly uint ProgressHash = Hash("keen::ecs::NetworkServerProgress"), SettingsHash = Hash("keen::ecs::GameSettings");
     private static EntityId _progress, _settings;       // the server world's thread only
+    private static long _progressRetry, _settingsRetry;  // after a find that found none: not before this (ms; a find scans)
     private static Tuple<double, double>? _freeze;        // any world's thread (a host has two): set once, read whole
     private static int _freezeTries;
 
@@ -892,14 +893,14 @@ internal static unsafe class WorldFacts
     /// (a joined client, before the world runs, a build without the field).</summary>
     internal static int? FlameLevel()
     {
-        var p = One(ProgressHash, ref _progress, out var size);
+        var p = One(ProgressHash, ref _progress, ref _progressRetry, out var size);
         return p == null ? null : Field(p, size, "keen::ecs::NetworkServerProgress", "level") is { } v ? (int)v : null;
     }
 
     /// <summary>The world setting playerBodyHeatFactor (keen::ecs::GameSettings); null where it cannot be read.</summary>
     internal static double? BodyHeatFactor()
     {
-        var p = One(SettingsHash, ref _settings, out var size);
+        var p = One(SettingsHash, ref _settings, ref _settingsRetry, out var size);
         return p == null ? null : Field(p, size, "keen::ecs::GameSettings", "playerBodyHeatFactor") is { } v && v > 0 ? v : null;
     }
 
@@ -925,8 +926,9 @@ internal static unsafe class WorldFacts
         return Volatile.Read(ref _freeze) is { } read ? (read.Item1, read.Item2) : null;
     }
 
-    // the component of the one entity that carries it in the server world: the cached entity's, else found once
-    private static byte* One(uint hash, ref EntityId cached, out uint size)
+    // the component of the one entity that carries it in the server world: the cached entity's, else found (a scan of the
+    // world's entities: after one that found none, not again for 10 s)
+    private static byte* One(uint hash, ref EntityId cached, ref long retry, out uint size)
     {
         size = 0;
         var w = ReflectedValue.World;  // kiln.world's server-world table (Kiln.Api's component reads use it too)
@@ -938,9 +940,15 @@ internal static unsafe class WorldFacts
             return (byte*)known;
         }
         cached = EntityId.None;
+        var now = Environment.TickCount64;
+        if (now < retry) return null;
         var found = stackalloc uint[4];
         uint count = 0;
-        if (w->Find(hash, found, 4, &count) != 0 || count == 0) return null;
+        if (w->Find(hash, found, 4, &count) != 0 || count == 0)
+        {
+            retry = now + 10_000;
+            return null;
+        }
         var p = w->Component(found[0], hash, &sz);
         if (p == null) return null;
         cached = new EntityId(found[0]);
