@@ -428,7 +428,7 @@ public sealed class LabAnswersTestMod : Mod
         await Seconds(2);
         Combat.SetHealth(corpse, 0);
         await Seconds(3);
-        Info($"corpse {corpse}: exists {Spawn.Exists(corpse)}, health {Combat.GetHealth(corpse)}");
+        Info($"corpse {corpse}: exists {Spawn.Exists(corpse)}, health {Combat.GetHealth(corpse)}, with Health {World.Find("Health").Contains(corpse)}, with Faction {World.Find("Faction").Contains(corpse)}, position {World.Position(corpse)}");
         var deadSaid = Run($"creature despawn dead 30 {At(0)}");
         await Steps(5);
         Check(!Spawn.Exists(corpse), $"despawn dead removed the corpse ({deadSaid}); it exists {Spawn.Exists(corpse)}");

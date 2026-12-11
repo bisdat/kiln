@@ -516,6 +516,20 @@ public static class CreatureAdminCommands
 
     private const double DespawnRadius = 30;
 
+    /// <summary>Creatures of the catalog within the radius, the dead too: a corpse keeps its Health but not what
+    /// <see cref="Creatures.Near"/> looks for (lab: a killed Vukah was not in it).</summary>
+    private static List<EntityId> CreaturesWithHealthNear(WorldPosition at, double r)
+    {
+        var found = new List<EntityId>();
+        foreach (var e in World.Find("Health"))
+        {
+            if (e.IsPlayer || !World.TryGetPosition(e, out var p) || p.DistanceTo(at) > r) continue;
+            if (Kiln.Spawn.Inspect(e)?.Template is not { } g || Creatures.Template(g) is not { } t || t.Flags.HasFlag(CreatureFlags.Weakspot)) continue;
+            found.Add(e);
+        }
+        return found;
+    }
+
     /// <summary>/creature despawn &lt;entity&gt; | dead [radius] [x y z] | spawned [radius] [x y z]: through Spawn.Destroy, never a player.</summary>
     private static void DespawnCmd(CommandContext c)
     {
@@ -536,7 +550,7 @@ public static class CreatureAdminCommands
         else
         {
             Require();
-            pick = Despawn.Dead(Creatures.Near(at, r).Select(e => (e, Combat.GetHealth(e))));
+            pick = Despawn.Dead(CreaturesWithHealthNear(at, r).Select(e => (e, Combat.GetHealth(e))));
         }
         var removed = pick.Count(e => !e.IsPlayer && Kiln.Spawn.Destroy(e));
         c.Reply($"{removed} {(spawned ? "spawned creature(s)" : "corpse(s)")} removed within {r:0} m of {at}");
