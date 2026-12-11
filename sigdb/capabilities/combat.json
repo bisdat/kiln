@@ -22,17 +22,17 @@
         {
           "symbol": "speed/SeqClock",
           "mode": "steer",
-          "at": "native/services/combat/action_speed.cpp:368"
+          "at": "native/services/combat/action_speed.cpp:374"
         },
         {
           "symbol": "speed/GraphBind",
           "mode": "steer",
-          "at": "native/services/combat/action_speed.cpp:373"
+          "at": "native/services/combat/action_speed.cpp:379"
         },
         {
           "symbol": "speed/GraphEval",
           "mode": "steer",
-          "at": "native/services/combat/action_speed.cpp:375"
+          "at": "native/services/combat/action_speed.cpp:381"
         }
       ],
       "writes": [
@@ -59,17 +59,17 @@
             "keen::ranged_weapon::WeaponType.Bow"
           ],
           "literals": [
-            "native/services/combat/action_speed.cpp:989-990 seq.time must be 0x180; seq.modrm a [reg+disp32] form of rsi/rdi"
+            "native/services/combat/action_speed.cpp:1043-1044 seq.time must be 0x180; seq.modrm a [reg+disp32] form of rsi/rdi"
           ],
-          "at": "native/services/combat/action_speed.cpp:368-378"
+          "at": "native/services/combat/action_speed.cpp:374-384"
         }
       ],
       "api": [
         "ActionSpeed"
       ],
       "evidence": [
-        "native/services/combat/action_speed.cpp:980-994",
-        "native/services/combat/action_speed.cpp:361-381"
+        "native/services/combat/action_speed.cpp:1034-1048",
+        "native/services/combat/action_speed.cpp:367-387"
       ],
       "confidence": "checked",
       "note": "since 0.2.0-dev.32.16 the routes' trigger and weapon type numbers come from kiln.types by name (action_speed.cpp on_ready): a missing name leaves only the actions it names at the game's timing, with a note in the status"
@@ -95,14 +95,14 @@
           "constants": [
             "speed/graph.client_actor"
           ],
-          "at": "native/services/combat/action_speed.cpp:997-1002"
+          "at": "native/services/combat/action_speed.cpp:1051-1056"
         }
       ],
       "api": [
         "ActionSpeed"
       ],
       "evidence": [
-        "native/services/combat/action_speed.cpp:997-1005"
+        "native/services/combat/action_speed.cpp:1051-1059"
       ],
       "confidence": "guess",
       "note": "the presentation part reuses the graph links with the client actor's slot; the hook body's client branch was not read"
@@ -229,7 +229,7 @@
         {
           "symbol": "speed/BowTiming",
           "mode": "steer",
-          "at": "native/services/combat/action_speed.cpp:420"
+          "at": "native/services/combat/action_speed.cpp:426"
         }
       ],
       "writes": [
@@ -244,15 +244,15 @@
           "enums": [
             "keen::ranged_weapon::WeaponType.Bow"
           ],
-          "at": "native/services/combat/action_speed.cpp:420"
+          "at": "native/services/combat/action_speed.cpp:426"
         }
       ],
       "api": [
         "ActionSpeed"
       ],
       "evidence": [
-        "native/services/combat/action_speed.cpp:1006-1012",
-        "native/services/combat/action_speed.cpp:420"
+        "native/services/combat/action_speed.cpp:1060-1066",
+        "native/services/combat/action_speed.cpp:426"
       ],
       "confidence": "checked",
       "note": "since 0.2.0-dev.32.16 Bow comes from kiln.types by name (action_speed.cpp on_ready): without it the bow keeps the game's durations"
@@ -486,27 +486,27 @@
         {
           "symbol": "speed/ContactWriter",
           "mode": "steer",
-          "at": "native/services/combat/action_speed.cpp:415"
+          "at": "native/services/combat/action_speed.cpp:421"
         },
         {
           "symbol": "speed/ImpactContacts",
           "mode": "steer",
-          "at": "native/services/combat/action_speed.cpp:417"
+          "at": "native/services/combat/action_speed.cpp:423"
         },
         {
           "symbol": "speed/HandSlots",
           "mode": "observe",
-          "at": "native/services/combat/action_speed.cpp:420"
+          "at": "native/services/combat/action_speed.cpp:426"
         },
         {
           "symbol": "speed/ColliderCreate",
           "mode": "steer",
-          "at": "native/services/combat/action_speed.cpp:423"
+          "at": "native/services/combat/action_speed.cpp:429"
         },
         {
           "symbol": "speed/ColliderMove",
           "mode": "steer",
-          "at": "native/services/combat/action_speed.cpp:426"
+          "at": "native/services/combat/action_speed.cpp:432"
         }
       ],
       "writes": [
@@ -537,8 +537,8 @@
         "ActionSpeed"
       ],
       "evidence": [
-        "native/services/combat/action_speed.cpp:394-424",
-        "native/services/combat/action_speed.cpp:946-960",
+        "native/services/combat/action_speed.cpp:400-430",
+        "native/services/combat/action_speed.cpp:1000-1014",
         "native/services/combat/sampler_bind.h:71-79"
       ],
       "confidence": "guess",
@@ -996,13 +996,13 @@
             "speed/graph.server_actor"
           ],
           "literals": [
-            "native/services/combat/action_speed.cpp:989-990 seq.time must be 0x180; seq.modrm a [reg+disp32] form of rsi/rdi"
+            "native/services/combat/action_speed.cpp:1043-1044 seq.time must be 0x180; seq.modrm a [reg+disp32] form of rsi/rdi"
           ],
-          "at": "native/services/combat/action_speed.cpp:368-378"
+          "at": "native/services/combat/action_speed.cpp:374-384"
         }
       ],
       "evidence": [
-        "native/core/abi/services/kiln_action_speed.h:50"
+        "native/core/abi/services/kiln_action_speed.h:57"
       ],
       "confidence": "checked",
       "note": "highest class of its table: combat.action_speed"
