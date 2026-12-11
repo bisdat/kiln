@@ -3457,7 +3457,7 @@ struct tap_regenAdd {
 namespace combat::costReader {
 
 inline constexpr const char* kId = "combat.costReader";
-inline constexpr uint32_t kStableId = 0x00360240u;
+inline constexpr uint32_t kStableId = 0x00360242u;
 inline constexpr const char* kSymbol = "combat/CostReader";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_BOTH;
 inline constexpr uint32_t kThread = KILN_GF_THREAD_JOB_WORKER;
@@ -3546,7 +3546,7 @@ struct tap_costResult {
 namespace combat::regenRamp {
 
 inline constexpr const char* kId = "combat.regenRamp";
-inline constexpr uint32_t kStableId = 0x00360241u;
+inline constexpr uint32_t kStableId = 0x00360243u;
 inline constexpr const char* kSymbol = "combat/RegenRamp";
 inline constexpr uint32_t kSide = KILN_GF_SIDE_BOTH;
 inline constexpr uint32_t kThread = KILN_GF_THREAD_JOB_WORKER;
