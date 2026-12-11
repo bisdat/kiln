@@ -6328,6 +6328,23 @@
           "gamePending": true
         },
         {
+          "title": "Reset world on a server",
+          "text": "A local server's World tab resets the world for modpack testing: Kiln backs the world up and checks the backup first, asks for the server's name, stops the server and can start it again afterwards. Requested by Pawz.",
+          "area": "servers",
+          "gamePending": true
+        },
+        {
+          "title": "Pack codes for players and Crucible codes onto servers",
+          "text": "A server makes a Crucible pack code of its mods and their settings for players to paste into Got a code?, never with private data such as addresses, admin lists or passwords, and a Crucible code can be put onto a server with a preview and Undo. Requested by Pawz.",
+          "area": "servers"
+        },
+        {
+          "title": "Update checks through Crucible packs",
+          "text": "A mod with no update source of its own can be offered a newer version found in a Crucible pack; nothing installs without a click, the download must match the pack's signed index, and different authors need a second yes. Requested by Pawz.",
+          "area": "launcher",
+          "kind": "improved"
+        },
+        {
           "title": "Flight key take-off and Kiln creative beside Creative Mode",
           "text": "Kiln's creative character flight can take off with a flight key (RB + left stick click, F6 on a keyboard; Y up, B down) instead of a jump, and Kiln's creative mode now runs beside the Creative Mode mod instead of standing aside. Requested by ewabsgm.",
           "area": "content",
