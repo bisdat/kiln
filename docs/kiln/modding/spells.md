@@ -174,7 +174,7 @@ Each number is the twin's own, or the spell's times a factor (`{ "mul": 1.5 }`, 
     "cast": { "manaCost": { "mul": 0.75 }, "chargeSeconds": 1.5 },
     "delivery": { "radius": { "mul": 1.5 }, "seconds": 6 },
     "onCast": [ { "on": "caster", "restores": { "mana": 10 } } ],
-    "onHit": [ { "applies": "shocked" } ]
+    "onHit": [ { "damage": { "lightning": 10 } } ]
   }
 }
 ```
@@ -198,22 +198,29 @@ Spells.Define("storm", new SpellBlock
         Damage = EternalDamage.Times(1.5),
         Cast = new EternalCast { ManaCost = EternalValue.Times(0.75), ChargeSeconds = 1.5 },
         Delivery = new Dictionary<string, EternalValue> { ["radius"] = EternalValue.Times(1.5), ["seconds"] = 6 },
+        OnCast = [new EffectBlock { On = EffectOn.Caster, Restores = new RestoreBlock { Mana = 10 } }],
         OnHit = [new EffectBlock { Damage = Damage.Lightning(10) }],
     },
 });
 ```
 
 - **Its own delivery, only when needed.** A twin that changes its delivery (`delivery`, an extra effect, or a damage factor that reaches
-  a hit other than the main one) gets a delivery of its own: the spell's built again as `<name>-eternal`, with its own templates and
-  programs. A twin that changes none (only `level`, `damage` on the main hit, `cast`, perks, rarity, bonus) shares the spell's. The
-  spell itself is the same either way.
+  a hit other than the main one), or whose spell takes more than one charge (`cast.charges`), gets a delivery of its own: the spell's
+  built again as `<name>-eternal`, with its own templates and programs. A twin that changes none (only `level`, `damage` on the main hit,
+  `cast`, perks, rarity, bonus) shares the spell's. The spell itself is the same either way, and so are the twin's item and its id: adding
+  or removing an override later changes what the twin places, not the items players have.
+- **The main hit stays the spell's.** The twin's main hit, the one the staff's power raises, is the spell's main hit, even when an extra
+  effect deals damage before it (an `onStart` damage on a zone whose main hit is in its `effects`, an `onImpact` damage on a projectile
+  whose main hit is in its `onHit`). Extra damage deals the numbers written, as every other hit does.
 - **How the factor reaches each hit.** The main hit takes the used item's power, so the twin's item carries the spell's main damage
-  times the factor. Every other hit of the delivery (and a flat main hit) is multiplied in the twin's own delivery.
+  times the factor. Every other hit of the delivery (and a flat main hit) is multiplied in the twin's own delivery, the twin's extra
+  effects' too. What the delivery spawns or casts (a summon's creature, another ability) and statuses keep their own numbers.
 - **Volleys.** A projectile's `count` and `spread` are the twin's too (the game fires the twin's shot with the twin's item), and
   `delivery.count` replaces them for the twin. A count of 1 is the game's own single shot.
-- **Not used up.** A twin's own delivery leaves out the spell's extra charges (`cast.charges` above 1): an eternal takes none.
-- **Refused, with the field named:** a field the delivery does not have or that is no number (`eternal.delivery.radiuss`); a
-  factor of 0 or less; a whole number given a fraction; `onImpact` on a delivery that is no projectile and `onStart` on one that
+- **Not used up.** A spell that takes more than one charge (`cast.charges` above 1) takes the rest in its delivery; the twin's own
+  delivery leaves that out, so casting the twin never uses up the spell's charges.
+- **Refused, with the field named:** a field the delivery does not have or that is no number (`eternal.delivery.radiuss`); the
+  same field twice (`radius` and `Radius`: names are case-insensitive); a factor of 0 or less; a whole number given a fraction; `onImpact` on a delivery that is no projectile and `onStart` on one that
   is no zone; `onHit` on a summon; `manaCost` and `cast.manaCost` together; a factor of a number the spell does not set (a
   `Like` spell's own charge time, a summon's `seconds` left out). An error in an extra effect names the twin's list
   (`eternal.onHit[0].applies`). A spell that keeps its game spell's delivery (`{ "type": "game" }`) takes `damage` (a factor

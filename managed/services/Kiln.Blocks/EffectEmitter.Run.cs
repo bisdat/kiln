@@ -28,7 +28,7 @@ internal sealed partial class EffectEmitter
                 "attacker" or "caster" => Caster,
                 "position" => target is { } t ? PositionOf(t, id) : origin is null ? null : _originPosition,
                 "attackMod" => e.Damage != null || e.Knockback != Knockback.None ? AttackMod(id) : null,
-                "damage" => e.Damage != null ? DamagePart(e, id).Damage : null,
+                "damage" => e.Damage != null ? DamagePart(e, id, path).Damage : null,
                 _ => throw new BlockError(_ctx.Block, at, $"{full}: parameter '{p.Name}' names nothing a Run native gets: its parameters are " +
                     $"named {string.Join(", ", RunBindings)} (KL340)"),
             };

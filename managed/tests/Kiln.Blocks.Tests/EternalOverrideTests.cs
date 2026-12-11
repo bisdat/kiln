@@ -124,6 +124,46 @@ public sealed class EternalOverrideTests
     }
 
     [Fact]
+    public void A_spell_of_more_charges_gives_the_twin_a_delivery_that_takes_none()
+    {
+        // the spell takes its other charges in its delivery's onCast, of the spell's item: a shared delivery would take them when the twin is cast
+        var spell = Spell(Storm, new EternalSpell()) with { Cast = new CastBlock { ManaCost = 10, Animation = CastAnimation.Lob, Charges = 3 } };
+        var (_, json, mod) = Lower("storm", spell);
+        Assert.Equal("own", Text(json["eternalDelivery"]));
+        Assert.Contains("kiln.Signal", Listing(mod, "storm.delivery"));
+        Assert.DoesNotContain("kiln.Signal", Listing(mod, "storm-eternal.delivery"));
+        var (_, one, _) = Lower("storm", spell with { Cast = spell.Cast with { Charges = 1 } });
+        Assert.Equal("shared", Text(one["eternalDelivery"]));
+    }
+
+    [Fact]
+    public void An_extra_damage_before_the_spells_main_hit_does_not_take_its_place()
+    {
+        // a zone whose main hit is in its effects: the twin's onStart runs first, and stays an extra hit at its own numbers
+        var zone = new ZoneBlock { Radius = 3, Seconds = 4, Effects = [new EffectBlock { Damage = Damage.Lightning(30) }] };
+        var (_, json, _) = Lower("storm", Spell(zone, new EternalSpell { OnStart = [new EffectBlock { Damage = Damage.Lightning(100) }] }));
+        Assert.Equal("own", Text(json["eternalDelivery"]));
+        Assert.Equal(DmgMod(Item(json, 0)), DmgMod(Item(json, 1)));
+        // a projectile whose main hit is in its onHit: the twin's onImpact (another program, lowered first) neither
+        var bolt = new ProjectileBlock { OnHit = [new EffectBlock { Damage = Damage.Ice(30) }] };
+        var (_, b, _) = Lower("bolt", Spell(bolt, new EternalSpell { OnImpact = [new EffectBlock { Area = new AreaBlock { Radius = 2, Effects = [new EffectBlock { Damage = Damage.Ice(100) }] } }] }));
+        Assert.Equal("own", Text(b["eternalDelivery"]));
+        Assert.Equal(DmgMod(Item(b, 0)), DmgMod(Item(b, 1)));
+        // with a factor: the spell's main hit times the factor, not the extra damage's
+        var (_, f, _) = Lower("bolt", Spell(bolt, new EternalSpell
+        {
+            Damage = EternalDamage.Times(1.5),
+            OnImpact = [new EffectBlock { Area = new AreaBlock { Radius = 2, Effects = [new EffectBlock { Damage = Damage.Ice(100) }] } }],
+        }));
+        var (_, plain, _) = Lower("bolt", Spell(bolt, new EternalSpell { Damage = Damage.Ice(45) }));
+        Assert.Equal(DmgMod(Item(plain, 1)), DmgMod(Item(f, 1)));
+        // a spell with no damage: the twin's extra damage is its main hit (the staff's power raises it)
+        var mark = new ProjectileBlock { OnHit = [new EffectBlock { Applies = "sweet" }] };
+        var (_, m, _) = Lower("mark", Spell(mark, new EternalSpell { OnHit = [new EffectBlock { Damage = Damage.Ice(45) }] }));
+        Assert.Equal(DmgMod(Item(plain, 1)), DmgMod(Item(m, 1)));
+    }
+
+    [Fact]
     public void Extra_effects_append_to_the_spells_hooks()
     {
         var ctx = new BlockContext(new ModBlocks("eternal-test", 1), "spell fireball");
@@ -223,6 +263,9 @@ public sealed class EternalOverrideTests
         Assert.Equal(EternalSpell.RecipeCount + 2, x.Single(i => i.Key.EndsWith(".ember", StringComparison.Ordinal)).Value);
         Assert.Equal(5, x["Material_T4_Shroud_Liquid"]);
         Assert.Equal(2, x.Count);
+        // only the spell's name exactly, as a block name is looked up: another case is the game's item of that name
+        var (_, cased, _) = Lower("ember", spell with { Eternal = new EternalSpell { Recipe = new EternalRecipe { Extra = new Dictionary<ItemRef, int> { ["Ember"] = 1 } } } });
+        Assert.Equal(1, Inputs(TwinRecipe(cased))["Ember"]);
         // the JSON form; and a count below 1 names the twin's list
         var parsed = BlockJson.Parse<SpellBlock>("""
             { "name": "Ember", "cast": { "manaCost": 3 }, "delivery": { "type": "projectile", "onHit": [ { "damage": { "ice": 5 } } ] },
@@ -240,6 +283,8 @@ public sealed class EternalOverrideTests
     {
         string Field(SpellBlock s) => Assert.Throws<BlockError>(() => Lower("x", s)).Field!;
         Assert.Equal("eternal.delivery.radiuss", Field(Spell(Storm, new EternalSpell { Delivery = new Dictionary<string, EternalValue> { ["radiuss"] = 4 } })));
+        Assert.Equal("eternal.delivery.Radius", Field(Spell(Storm, new EternalSpell { Delivery = new Dictionary<string, EternalValue> { ["radius"] = 4, ["Radius"] = EternalValue.Times(2) } })));
+        Assert.Equal("eternal.damage.mul", Field(Spell(new ZoneBlock { Radius = 3, Seconds = 4, Effects = [new EffectBlock { Applies = "sweet" }] }, new EternalSpell { Damage = EternalDamage.Times(2) })));
         Assert.Equal("eternal.delivery.affects", Field(Spell(Storm, new EternalSpell { Delivery = new Dictionary<string, EternalValue> { ["affects"] = 1 } })));
         Assert.Equal("eternal.delivery.radius", Field(Spell(Storm, new EternalSpell { Delivery = new Dictionary<string, EternalValue> { ["radius"] = -1 } })));
         Assert.Equal("eternal.delivery.radius.mul", Field(Spell(Storm, new EternalSpell { Delivery = new Dictionary<string, EternalValue> { ["radius"] = EternalValue.Times(0) } })));

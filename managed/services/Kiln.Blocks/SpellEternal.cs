@@ -57,10 +57,13 @@ internal static partial class Compiler
     /// <summary>The spell's delivery with the twin's numbers and extra effects.</summary>
     internal static IDeliveryBlock EternalDelivery(BlockContext ctx, IDeliveryBlock d, EternalSpell e)
     {
+        // field names are case-insensitive: the same field twice would change it twice (a factor of the other's number)
+        var seen = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (field, value) in e.Delivery ?? new Dictionary<string, EternalValue>())
         {
             var path = $"eternal.delivery.{field}";
             if (string.IsNullOrWhiteSpace(field)) throw new BlockError(ctx.Block, "eternal.delivery", "a field with no name");
+            if (!seen.TryAdd(field, field)) throw new BlockError(ctx.Block, path, $"the same field as \"{seen[field]}\": give it once");
             if (value == null) throw new BlockError(ctx.Block, path, "give a number of its own or { \"mul\": factor }");
             d = (IDeliveryBlock)SetNumber(ctx, d, field.Split('.'), 0, value, path);
         }
@@ -133,8 +136,8 @@ internal static partial class Compiler
         var twin = e.Recipe;
         if (twin == null)
             return s.Recipe is { } plain ? new RecipeBlock { Station = plain.Station, Needs = new Dictionary<ItemRef, int> { [spellItem] = EternalSpell.RecipeCount } } : null;
-        ItemRef Own(ItemRef r) =>
-            string.Equals(r.Value, name, StringComparison.OrdinalIgnoreCase) || string.Equals(r.Value, $"{mod}:{name}", StringComparison.OrdinalIgnoreCase) ? spellItem : r;
+        // as a block name is looked up (BlockContext.Find): exactly, so "Ember" is still the game's item of that name
+        ItemRef Own(ItemRef r) => r.Value == name || r.Value == $"{mod}:{name}" ? spellItem : r;
         var needs = new Dictionary<ItemRef, int>();
         void Put(ItemRef what, int count, string field)
         {

@@ -52,6 +52,7 @@ Spells.Define("storm", new SpellBlock
         Damage = EternalDamage.Times(1.5),
         Cast = new EternalCast { ManaCost = EternalValue.Times(0.75), ChargeSeconds = 1.5 },
         Delivery = new Dictionary<string, EternalValue> { ["radius"] = EternalValue.Times(1.5), ["seconds"] = 6 },
+        OnCast = [new EffectBlock { On = EffectOn.Caster, Restores = new RestoreBlock { Mana = 10 } }],
         OnHit = [new EffectBlock { Damage = Damage.Lightning(10) }],
     },
 });

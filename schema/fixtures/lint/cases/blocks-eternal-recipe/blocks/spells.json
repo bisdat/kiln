@@ -17,6 +17,10 @@
     "charm": {
       "name": "Charm",
       "recipe": { "needs": { "fixture-eternal-recipe.bolt": 2, "fixture-eternal-recipe.bolt-eternal": 1, "fixture-eternal-recipe.nothing": 1 } }
+    },
+    "ring": {
+      "name": "Ring",
+      "recipe": { "needs": { "fixture-eternal-recipe:ring": 1, "fixture-eternal-recipe.ember-eternal": 1 } }
     }
   }
 }

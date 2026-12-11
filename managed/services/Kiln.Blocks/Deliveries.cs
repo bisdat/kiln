@@ -35,10 +35,14 @@ internal static partial class Compiler
     /// <param name="channel">The cast is held (<see cref="CastBlock.Channel"/>): the delivery is the game's channel beam, which lasts while it is held.</param>
     /// <param name="volley">Where the game fires the shot (a spell's item, a wand attack's sequence, an arrow): a projectile's <see cref="ProjectileBlock.Count"/>
     /// is the shot's. Null: Kiln spawns the delivery itself, and a count other than 1 is an error.</param>
+    /// <param name="mainAt">The path of the effect whose damage is the main hit (<paramref name="primary"/>), when another delivery said it already
+    /// (<see cref="EffectEmitter.PrimaryPath"/>: an eternal twin's own delivery keeps its spell's main hit, whatever its extra effects add before it).
+    /// Null: the first damage.</param>
     internal static DeliveryLowered LowerDelivery(BlockContext ctx, Lowered low, string key, string name, IDeliveryBlock d, string path, IReadOnlyList<EffectRef>? onCast = null, string onCastPath = "onCast", bool primary = true,
-        HitScale? hits = null, bool channel = false, (Guid? Item, Guid? Sequence)? volley = null)
+        HitScale? hits = null, bool channel = false, (Guid? Item, Guid? Sequence)? volley = null, string? mainAt = null)
     {
         using var scale = EffectEmitter.Hits(hits ?? HitScale.None);
+        using var main = EffectEmitter.MainAt(mainAt);
         if (d is GameDelivery) throw new BlockError(ctx.Block, path, "the game's own delivery is a spell's that is like a game spell (SpellBlock.Like): here, give a delivery of Kiln's");
         if (channel)
             return d is BeamBlock beam ? LowerChannelBeam(ctx, low, key, name, beam, path, onCast, onCastPath, primary)

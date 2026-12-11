@@ -25,7 +25,7 @@ game cast or delivery; default recipe 20 of the spell). Overrides (spells.md "Et
 or `EternalDamage.Times(1.5)` = JSON `{ "mul": 1.5 }`: every hit), `Cast = new EternalCast { ManaCost, ChargeSeconds, StaminaCost }`,
 `Delivery = new Dictionary<string, EternalValue> { ["radius"] = EternalValue.Times(1.5), ["seconds"] = 8 }` (any number of the
 delivery by field name, nested by path `moves.speed`), extra `OnCast`/`OnHit`/`OnImpact`/`OnStart` appended to the spell's. A
-changed delivery is the twin's own (`<name>-eternal` templates/programs); otherwise shared. The twin inherits `Count`/`Spread`.
+changed delivery (or a spell with `cast.charges` above 1) is the twin's own (`<name>-eternal` templates/programs; the spell's main hit stays the main hit); otherwise shared. The twin inherits `Count`/`Spread`.
 `Recipe = new EternalRecipe { Needs, Extra, Station, Makes, ... }`: the spell's own block name in `needs`/`extra` is its item
 (JSON `"eternal": { "recipe": { "extra": { "Material_X": 5 } } }` = the default 20 of the spell plus 5). Lint KL315: a block's own
 `recipe` needing the block itself. A `Bonus` names the game's equipment impact (the staff's): it applies

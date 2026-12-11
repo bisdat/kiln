@@ -529,7 +529,8 @@ public sealed record SpellBlock : IBlock, ITweakable
 /// here. Its id is <c>&lt;mod&gt;:&lt;name&gt;-eternal</c>.
 /// <para>Overrides (since 0.2.0-dev.32.37): <see cref="Damage"/> as a multiplier, <see cref="Cast"/>, <see cref="Delivery"/> and the extra effects
 /// <see cref="OnCast"/>, <see cref="OnHit"/>, <see cref="OnImpact"/> and <see cref="OnStart"/> make it stronger and different. A twin that changes its delivery
-/// gets a delivery of its own (its own templates and programs); one that changes none shares the spell's. The spell itself is never changed.</para></summary>
+/// (or whose spell takes more than one charge) gets a delivery of its own (its own templates and programs); one that changes none shares the spell's. The spell
+/// itself is never changed, and the twin's main hit is the spell's.</para></summary>
 public sealed record EternalSpell
 {
     /// <summary>Its name as players read it. Null: "Eternal " and the spell's name.</summary>

@@ -2486,6 +2486,13 @@ fn blocks(out: &mut Out, m: &LMod, code: &Code, cat: Option<&Catalog>) {
             }
         }
     }
+    // the spells with an eternal twin: "<mod>.<spell>-eternal" is an item only for them
+    let eternal: HashSet<String> = files
+        .iter()
+        .flat_map(|f| f.root.as_ref().and_then(|r| r.get("spells")).and_then(Node::as_object).into_iter().flatten())
+        .filter(|b| b.value.get("eternal").is_some_and(|e| e.as_object().is_some()))
+        .map(|b| b.key.clone())
+        .collect();
     // What a field takes when it is a name: the kinds it accepts, and the premades that are names too.
     // The premades a look takes where it is no block's name: a delivery's (Kiln.Blocks' ProjectileLook) and a status's (StatusLook).
     const PROJECTILE_LOOKS: &[&str] = &["ice-bolt", "fireball"];
@@ -2734,7 +2741,7 @@ fn blocks(out: &mut Out, m: &LMod, code: &Code, cat: Option<&Catalog>) {
             let rest = name.strip_prefix(id)?.strip_prefix('.')?;
             match known.get(rest) {
                 Some((kind, ..)) if matches!(*kind, "spell" | "weapon" | "item" | "wand" | "armor" | "station" | "prop") => Some(rest.to_string()),
-                _ => rest.strip_suffix("-eternal").filter(|spell| matches!(known.get(*spell), Some(("spell", ..)))).map(str::to_string),
+                _ => rest.strip_suffix("-eternal").filter(|spell| eternal.contains(*spell)).map(str::to_string),
             }
         };
         for (name, span) in item_names {

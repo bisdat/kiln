@@ -489,9 +489,11 @@ internal static partial class Compiler
         var game = $"{mod}.{eName}";
         var guid = BlockIds.Derive(mod, "item", eKey);
 
-        // its delivery: the spell's, or one of its own when it changes it (a game delivery is the starter's: Kiln builds none to change)
+        // its delivery: the spell's, or one of its own when it changes it (a game delivery is the starter's: Kiln builds none to change).
+        // A spell that takes more than one charge takes the rest in its delivery's onCast (of the spell's item): a twin takes none, so it
+        // needs a delivery without that.
         var mul = e.Damage?.Mul;
-        var own = delivery != null && (ChangesDelivery(e) || (mul is { } m && m != 1 && delivery.Emitter.Unbound > 0));
+        var own = delivery != null && (ChangesDelivery(e) || cast.Charges is > 1 || (mul is { } m && m != 1 && delivery.Emitter.Unbound > 0));
         if (delivery == null && ChangesDelivery(e))
         {
             var field = e.Delivery is { Count: > 0 } ? "eternal.delivery" : e.OnCast is { Count: > 0 } ? "eternal.onCast" : e.OnHit is { Count: > 0 } ? "eternal.onHit" : e.OnImpact is { Count: > 0 } ? "eternal.onImpact" : "eternal.onStart";
@@ -505,10 +507,12 @@ internal static partial class Compiler
         {
             var block = EternalDelivery(ctx, s.Delivery, e);
             IReadOnlyList<EffectRef>? onCast = [.. s.OnCast ?? [], .. e.OnCast ?? []];
+            // the spell's main hit stays the main hit (an extra onStart or onImpact damage runs before it, and would take the item's power)
+            var mainAt = delivery!.Emitter.PrimaryPath is { } at ? "eternal." + at : null;
             try
             {
                 eDelivery = LowerDelivery(ctx, low, eKey, eName, block, "eternal.delivery", onCast.Count > 0 ? onCast : null, "eternal.onCast",
-                    hits: mul is { } f ? new HitScale((float)f, false, SparesMain: true) : null, volley: (guid, null));
+                    hits: mul is { } f ? new HitScale((float)f, false, SparesMain: true) : null, volley: (guid, null), mainAt: mainAt);
             }
             catch (BlockError err) { throw EternalError(err, s, e); }
         }
@@ -533,10 +537,11 @@ internal static partial class Compiler
             null => eMain,
             { Kinds: { } kinds } => kinds,
             { Amount: { } amount } => eMain is { Total: > 0 } d ? Scaled(d, amount / d.Total, structure: false)
-                : throw new BlockError(ctx.Block, "eternal.damage", "the spell has no main damage Kiln knows (its game spell's): give the twin's kinds ({ \"fire\": 60 })"),
+                : throw new BlockError(ctx.Block, "eternal.damage", $"{NoMain()}: give the twin's kinds ({{ \"fire\": 60 }})"),
             { Mul: { } factor } => eMain is { } d ? Scaled(d, factor, structure: true)
-                : throw new BlockError(ctx.Block, "eternal.damage.mul", "the spell has no main damage Kiln knows (its game spell's): give the twin's kinds ({ \"fire\": 60 })"),
+                : throw new BlockError(ctx.Block, "eternal.damage.mul", $"{NoMain()}: give the twin's kinds ({{ \"fire\": 60 }})"),
         };
+        string NoMain() => eDelivery != null ? "the spell's delivery deals no damage" : "the spell has no main damage Kiln knows (its game spell's; give the spell's damage)";
         if (damage != null) AddDamageFields(fields, damage, level);
         // what it launches and shows in the hand: the spell's own delivery and look, or its own; a game delivery stays the eternal starter's
         var refs = new Dictionary<string, string>();

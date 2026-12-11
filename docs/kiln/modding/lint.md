@@ -607,8 +607,8 @@ Warning. A field of a `blocks/*.json` file names a block that no `blocks/*.json`
 (a status where an effect goes, stats where a look goes, an effect where a VFX goes, an effect where a button's `openWindow` goes). Kiln.Blocks refuses that block at load. A premade's key is fine (`"class": "sword"`), and `other-mod:name` is not checked.
 A `vfx` field's `"game:<name>"` and GUIDs are [KL323](#kl323-vfx-reference)'s.
 With the catalog, the same goes for an item a block names (`recipe.needs`, an eternal twin's `recipe.extra`, `like`, `dropsLike`, `dropped`) that is neither a block of the mod nor an item of the game.
-An item block's game name, `"<mod>.<block>"` (the form Kiln.Blocks names it by, and an eternal spell's default recipe uses), and a spell's
-twin, `"<mod>.<spell>-eternal"`, are the mod's own items.
+An item block's game name, `"<mod>.<block>"` (the form Kiln.Blocks names it by, and an eternal spell's default recipe uses), and the
+twin of a spell with an `eternal`, `"<mod>.<spell>-eternal"`, are the mod's own items.
 
 ```
 blocks/frost.json:9:22: warning KL314: no effect block "frost-bust" in this mod's blocks/*.json or code (Kiln.Blocks refuses it at load); another mod's is "mod-id:frost-bust"
@@ -616,8 +616,9 @@ blocks/frost.json:9:22: warning KL314: no effect block "frost-bust" in this mod'
 
 ### KL315 recipe-self-reference
 
-Error. A block's own `recipe` needs the block itself by its block name (`"ember": { "recipe": { "needs": { "ember": 2 } } }`). Kiln.Blocks looks
-that name up while it compiles the block and refuses the block ("refers back to itself"); the mod's other blocks load. An eternal twin's
+Error. A block's own `recipe` needs the block itself by its block name (`"ember": { "recipe": { "needs": { "ember": 2 } } }`, or
+`"<mod>:ember"`). Kiln.Blocks looks that name up while it compiles the block and refuses the block ("refers back to itself"); the mod's
+other blocks load. An eternal twin's
 recipe is the place a spell's own name belongs: under `"eternal": { "recipe": { "needs": { "ember": 20 } } }` the spell's name is its
 item ([spells.md](spells.md#eternal-spells)), and with no recipe of its own the twin takes 20 of the spell.
 
