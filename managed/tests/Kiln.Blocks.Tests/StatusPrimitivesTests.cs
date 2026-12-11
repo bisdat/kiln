@@ -276,10 +276,11 @@ public sealed class StatusPrimitivesTests : IDisposable
         Assert.Equal(int.MaxValue, HealingReceivedRuntime.Scale(int.MaxValue, 2)); // a heal already larger keeps its amount
         Assert.Equal(0, HealingReceivedRuntime.Scale(0, double.PositiveInfinity)); // 0 x infinity is no number: 0 stays 0
 
-        using var minus = HealingReceivedRuntime.Add(Other, -double.MaxValue, null);
-        using var minus2 = HealingReceivedRuntime.Add(Other, -double.MaxValue, null);
-        using var minus3 = HealingReceivedRuntime.Add(Other, -double.MaxValue, null);
-        Assert.Equal(1, HealingReceivedRuntime.Multiplier(Other));                  // +inf and -inf: no number, so heals stay as they are
+        // the code shares overflow to +inf, a buff's shares to -inf: their sum is no number, so heals stay as they are
+        BuffHealing.BuffsOverride = e => e == Other ? [0x5eau] : [];
+        using var minus = BuffHealing.Add(0x5ea, -double.MaxValue, null);
+        using var minus2 = BuffHealing.Add(0x5ea, -double.MaxValue, null);
+        Assert.Equal(1, HealingReceivedRuntime.Multiplier(Other));
         Assert.Equal(20, HealingReceivedRuntime.Scale(20, double.NaN));
     }
 
