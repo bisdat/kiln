@@ -8,18 +8,16 @@ if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "Kiln native targets Windows x64; use cmake/clang-cl-xwin.cmake to cross-build on Linux")
 endif()
 
-# Kiln's version: one line in the repository's VERSION file -> generated/kiln_version.h (KILN_VERSION, ...).
-set(KILN_VERSION_FILE "${CMAKE_SOURCE_DIR}/../VERSION")
-file(STRINGS "${KILN_VERSION_FILE}" KILN_VERSION LIMIT_COUNT 1)
-string(STRIP "${KILN_VERSION}" KILN_VERSION)
-if(NOT KILN_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)(-([0-9A-Za-z.-]+))?(\\+[0-9A-Za-z.-]+)?$")
-    message(FATAL_ERROR "VERSION must hold a semantic version, found '${KILN_VERSION}'")
-endif()
-set(KILN_VERSION_MAJOR ${CMAKE_MATCH_1})
-set(KILN_VERSION_MINOR ${CMAKE_MATCH_2})
-set(KILN_VERSION_PATCH ${CMAKE_MATCH_3})
-set(KILN_VERSION_PRERELEASE "${CMAKE_MATCH_5}")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KILN_VERSION_FILE}")
+# Kiln's version: the repository's VERSION file -> generated/kiln_version.h (KILN_VERSION, ...); cmake/kiln_version.cmake
+# says how (a local build is "<current release>.local", a release's is VERSION as it is).
+find_program(KILN_BASH NAMES bash REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+set(KILN_REPO_DIR "${CMAKE_SOURCE_DIR}/..")
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/kiln_version.cmake")
+foreach(KILN_VERSION_INPUT IN ITEMS "${KILN_VERSION_FILE}" "${KILN_VERSION_SCRIPT}" "${KILN_VERSIONS_PAGE}")
+    if(EXISTS "${KILN_VERSION_INPUT}")  # a missing one would reconfigure every build
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KILN_VERSION_INPUT}")
+    endif()
+endforeach()
 set(KILN_GENERATED_DIR "${CMAKE_BINARY_DIR}/generated")
 configure_file(cmake/kiln_version.h.in "${KILN_GENERATED_DIR}/kiln_version.h" @ONLY)
 
@@ -27,7 +25,6 @@ configure_file(cmake/kiln_version.h.in "${KILN_GENERATED_DIR}/kiln_version.h" @O
 # without git). Written now, so the first build has it, and refreshed before every build of a target that includes it
 # (kiln-core, every kiln_service/kiln_plugin DLL): written only when it changes, so an unchanged stamp rebuilds nothing.
 # The core grants Kiln-internal access only to DLLs of its own build, and none without this metadata.
-find_program(KILN_BASH NAMES bash REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 set(KILN_STAMP_COMMAND "${KILN_BASH}" "${CMAKE_SOURCE_DIR}/cmake/kiln_build_stamp.sh" "${CMAKE_SOURCE_DIR}/.."
                        "${KILN_GENERATED_DIR}")
 execute_process(COMMAND ${KILN_STAMP_COMMAND} RESULT_VARIABLE KILN_STAMP_RESULT)

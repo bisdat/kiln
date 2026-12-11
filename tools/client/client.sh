@@ -223,6 +223,12 @@ deploy() {
   need_write
   local out=${KILN_OUT:-$repo/.out/client}
   export KILN_OUT=$out
+  # kiln/dotnet/ comes from .cache/dotnet-win-x64/root, which is not in git (a fresh worktree has none): fetched first, as
+  # tools/deploy-server.sh does, before a build that would only end at the copy (a cached pinned zip is used as is)
+  if ! "$repo/tools/package/fetch-dotnet.sh" --check >/dev/null 2>&1; then
+    echo "client: no usable private .NET runtime in $repo/.cache/dotnet-win-x64 (a fresh worktree has none): fetching it with tools/package/fetch-dotnet.sh" >&2
+    "$repo/tools/package/fetch-dotnet.sh" >&2 || die "tools/package/fetch-dotnet.sh failed; kiln/dotnet/ cannot be laid out without the pinned .NET runtime (needs network once, then it is cached)"
+  fi
   if ((build)); then
     "$repo/native/build.sh" kiln-core kiln-proxy >/dev/null
     if ((!core_only)); then
@@ -250,7 +256,6 @@ deploy() {
   fi
   local bin=$out/cmake/bin
   [[ -f $bin/dinput8.dll && -f $bin/kiln-core.dll ]] || die "no build in $out (run without --no-build)"
-  [[ -d $repo/.cache/dotnet-win-x64/root ]] || die "no private .NET runtime in $repo/.cache/dotnet-win-x64/root"
 
   local stamp; stamp=$(date +%Y%m%d-%H%M%S)
   local bk=$BACKUPS/$stamp

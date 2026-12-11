@@ -472,9 +472,19 @@ if [[ -f $hello/Hello.dll ]]; then
 fi
 # kiln-runtime.json without files[]
 python3 - "$repo" "$stage" "$dotnet_root" <<'PY'
-import glob, json, os, re, sys
+import glob, json, os, re, subprocess, sys
 repo, stage, dotnet = sys.argv[1:]
-version = open(os.path.join(repo, "VERSION")).read().strip()
+# the version this build stamps (native/CMakeLists.txt, kiln-core's KilnCore/1 marker): VERSION's own for a release, else the
+# current release + ".local" (tools/release/version.sh build). A stage of a tree without that script: VERSION as it is.
+script = os.path.join(repo, "tools/release/version.sh")
+if os.path.exists(script):
+    done = subprocess.run(["bash", script, "build"], capture_output=True, text=True)
+    sys.stderr.write(done.stderr)  # its warning when versions.md has no usable "**Current:**" line, or why it failed
+    version = done.stdout.strip()
+    if done.returncode != 0 or not version:
+        sys.exit(f"stage: tools/release/version.sh build failed ({done.returncode})")
+else:
+    version = open(os.path.join(repo, "VERSION")).read().strip()
 abi = int(re.search(r"#define KILN_ABI_VERSION (\d+)", open(os.path.join(repo, "native/core/abi/kiln_api.h")).read()).group(1))
 api = re.search(r'ApiVersion = "([^"]+)"', open(os.path.join(repo, "managed/Kiln.Api/Mods.cs")).read()).group(1)
 # the profile.json forms this core reads: the launcher writes a newer form only for a runtime that declares it
@@ -547,4 +557,4 @@ if [[ -f $repo/crates/sfi/kiln-sfi/Cargo.toml ]]; then
 fi
 # never a developer test build in the stage, and nothing of a private build in a public one
 python3 -I "$cut_guard" stage "$repo" "$stage" || { rm -rf "$stage"; die "the stage is refused (see above) and removed"; }
-echo "staged Kiln $(cat "$repo/VERSION") in $stage: $(cd "$stage" && find . -type f -not -name kiln-runtime.json | wc -l) files in $(cd "$stage" && ls -d */ | tr -d / | tr '\n' ' ')"
+echo "staged Kiln $("$repo/tools/release/version.sh" build 2>/dev/null || cat "$repo/VERSION") in $stage: $(cd "$stage" && find . -type f -not -name kiln-runtime.json | wc -l) files in $(cd "$stage" && ls -d */ | tr -d / | tr '\n' ' ')"

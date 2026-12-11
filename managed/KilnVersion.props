@@ -1,11 +1,49 @@
 <Project>
-  <!-- Kiln's version for MSBuild: $(KilnVersion) is the one line of the repository's VERSION file (semver, e.g.
-       0.2.0-dev). Imported by managed/Directory.Build.props (sets Version for Kiln's own assemblies) and
-       mods/Directory.Build.props (property only: mods keep their own Version). Not the SDK's version: that is
-       managed/Kiln.Sdk/Sdk/Kiln.Version.props (KilnSdkVersion), shipped inside the package. -->
+  <!-- Kiln's version for MSBuild: $(KilnVersion) is what a build of this tree calls itself (semver). Imported by
+       managed/Directory.Build.props (sets Version for Kiln's own assemblies and is the front of Kiln.Api's Kiln.Build stamp)
+       and mods/Directory.Build.props (property only: mods keep their own Version). Not the SDK's version: that is
+       managed/Kiln.Sdk/Sdk/Kiln.Version.props (KilnSdkVersion), shipped inside the package.
+       Three ways, in this order:
+         1. KilnVersion given (an environment variable or -p:KilnVersion=...; tools/release/release.sh does): as it is.
+         2. VERSION is a release's own (0.2.0-dev.32.37, 0.2.0: what release.sh writes into its export before it builds):
+            as it is.
+         3. VERSION is the working version of a committed tree (0.2.0-dev: a pre-release whose last identifier is not a
+            number). That sorts below every release, so a mod's "kiln": ">=0.2.0-dev.32.36" read as too new for a local
+            build of 32.37's code. The build is the tree's current release (the "**Current:** Kiln 0.2.0-dev.32.37, ..."
+            line of agent/skills/kiln-modding/references/versions.md) and ".local": 0.2.0-dev.32.37.local, above 32.37 and
+            below 32.38 in semver, so it satisfies ">=0.2.0-dev.32.36". No such line, or another X.Y.Z than VERSION's
+            (after a stable release, until it is updated): VERSION as it is.
+       The same rule as tools/release/version.sh build (native/CMakeLists.txt, tools/package/stage.sh) and
+       crates/kiln-manage/build.rs; tools/release/test_version.py keeps them equal. -->
   <PropertyGroup>
     <KilnVersionFile>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'VERSION'))</KilnVersionFile>
-    <KilnVersion Condition="'$(KilnVersion)' == '' and Exists('$(KilnVersionFile)')">$([System.IO.File]::ReadAllText('$(KilnVersionFile)').Trim())</KilnVersion>
+    <KilnVersionsPage>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'agent', 'skills', 'kiln-modding', 'references', 'versions.md'))</KilnVersionsPage>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(KilnVersion)' == '' and Exists('$(KilnVersionFile)')">
+    <KilnVersion>$([System.IO.File]::ReadAllText('$(KilnVersionFile)').Trim())</KilnVersion>
+    <_KilnVersionIsWorking>$([System.Text.RegularExpressions.Regex]::IsMatch('$(KilnVersion)', '^[0-9]+\.[0-9]+\.[0-9]+-([0-9A-Za-z-]+\.)*[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*$'))</_KilnVersionIsWorking>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(_KilnVersionIsWorking)' == 'True' and Exists('$(KilnVersionsPage)')">
+    <_KilnCurrentRelease>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(KilnVersionsPage)')), '(?m)^\*\*Current:\*\* Kiln ([0-9A-Za-z.+-]*)').Groups[1].Value)</_KilnCurrentRelease>
+    <_KilnCurrentIsSemver>$([System.Text.RegularExpressions.Regex]::IsMatch('$(_KilnCurrentRelease)', '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'))</_KilnCurrentIsSemver>
+    <_KilnCurrentIsRelease>$([System.Text.RegularExpressions.Regex]::IsMatch('$(_KilnCurrentRelease)', '^[0-9]+\.[0-9]+\.[0-9]+-([0-9A-Za-z-]+\.)*[0-9]+$'))</_KilnCurrentIsRelease>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(_KilnCurrentIsRelease)' == 'True' and '$(_KilnCurrentRelease.Split(`-`)[0])' == '$(KilnVersion.Split(`-`)[0])'">
+    <KilnVersion>$(_KilnCurrentRelease).local</KilnVersion>
+  </PropertyGroup>
+  <!-- A working version that stayed as it is because versions.md has no usable Current line (missing, not a semantic version,
+       or of VERSION's X.Y.Z but not a numbered release; another X.Y.Z is the state after a stable release: no warning):
+       KilnVersionWarning says so, the same words as tools/release/version.sh build, and each project's build prints it. -->
+  <PropertyGroup Condition="'$(_KilnVersionIsWorking)' == 'True' and '$(KilnVersion.EndsWith(`.local`))' != 'True' and !('$(_KilnCurrentIsSemver)' == 'True' and '$(_KilnCurrentRelease.Split(`-`)[0])' != '$(KilnVersion.Split(`-`)[0])')">
+    <_KilnCurrentFound>$(_KilnCurrentRelease)</_KilnCurrentFound>
+    <_KilnCurrentFound Condition="'$(_KilnCurrentFound)' == ''">nothing</_KilnCurrentFound>
+    <KilnVersionWarning>agent/skills/kiln-modding/references/versions.md has no usable "**Current:** Kiln &lt;release&gt;" line (found '$(_KilnCurrentFound)'): this build says $(KilnVersion), which sorts below every numbered $(KilnVersion.Split(`-`)[0]) pre-release (docs/kiln/launcher/releasing.md)</KilnVersionWarning>
+  </PropertyGroup>
+  <PropertyGroup>
     <KilnVersion Condition="'$(KilnVersion)' == ''">0.0.0-unknown</KilnVersion>
   </PropertyGroup>
+  <!-- a high-importance message, not an MSBuild warning: a project that treats warnings as errors still builds -->
+  <Target Name="_KilnVersionWarning" BeforeTargets="Build" Condition="'$(KilnVersionWarning)' != ''">
+    <Message Importance="high" Text="KilnVersion.props: WARNING: $(KilnVersionWarning)" />
+  </Target>
 </Project>

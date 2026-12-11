@@ -70,6 +70,9 @@ def pe(dll, stamp=None, extra=b"", code=None):
 
 
 VERSION = ss.kiln_version(str(REPO))
+# what a build of this tree stamps (tools/release/version.sh build): VERSION's own for a release, else <current>.local
+BUILD_VERSION = subprocess.run(["bash", str(REPO / "tools/release/version.sh"), "build"], capture_output=True, text=True,
+                               check=True).stdout.strip()
 META = "+19700102.abc1234"
 STAMP = VERSION + META
 
@@ -490,18 +493,20 @@ class SfiBuildScript(unittest.TestCase):
     def run_build(self, root, env):
         (root / "bin").mkdir(exist_ok=True)
         cargo = root / "bin/cargo"
-        cargo.write_text('#!/usr/bin/env bash\nprintf "%s" "${KILN_BUILD-unset}" > "$FAKE_CARGO_OUT"\n')
+        cargo.write_text('#!/usr/bin/env bash\nprintf "%s" "${KILN_BUILD-unset}" > "$FAKE_CARGO_OUT"\n'
+                         'printf "%s" "${KILN_VERSION-unset}" > "$FAKE_CARGO_OUT.version"\n')
         cargo.chmod(0o755)
         dll = root / "target/x86_64-pc-windows-msvc/release/kiln_sfi.dll"
         dll.parent.mkdir(parents=True, exist_ok=True)
         dll.write_bytes(pe(True))
-        e = {k: v for k, v in os.environ.items() if k not in ("KILN_BUILD", "SOURCE_DATE_EPOCH", "KILN_GIT")}
+        e = {k: v for k, v in os.environ.items() if k not in ("KILN_BUILD", "KILN_VERSION", "SOURCE_DATE_EPOCH", "KILN_GIT")}
         e.update(PATH=f"{root}/bin:{os.environ['PATH']}", KILN_OUT=str(root / "out"), CARGO_TARGET_DIR=str(root / "target"),
                  FAKE_CARGO_OUT=str(root / "cargo.txt"), **env)
         (root / "cargo.txt").unlink(missing_ok=True)
         r = subprocess.run(["bash", str(REPO / "crates/sfi/kiln-sfi/build.sh")], env=e, capture_output=True, text=True,
                            timeout=60)
         seen = (root / "cargo.txt").read_text() if (root / "cargo.txt").exists() else None
+        self.version_seen = (root / "cargo.txt.version").read_text() if (root / "cargo.txt.version").exists() else None
         return r, seen
 
     def test_the_stamp_comes_from_the_native_build(self):
@@ -510,7 +515,7 @@ class SfiBuildScript(unittest.TestCase):
             # given: passed through as it is (tools/package/stage.sh)
             r, seen = self.run_build(root, {"KILN_BUILD": META})
             self.assertEqual((r.returncode, seen), (0, META), r.stderr)
-            self.assertIn(f"kiln_build_stamp {VERSION}{META}", r.stdout)
+            self.assertIn(f"kiln_build_stamp {BUILD_VERSION}{META}", r.stdout)
             self.assertTrue((root / "out/cmake/bin/plugins/kiln-sfi.dll").is_file())
             # not given, no native build yet: native/cmake/kiln_build_stamp.sh's rules, into the native build's header
             r, seen = self.run_build(root, {"SOURCE_DATE_EPOCH": "86400", "KILN_GIT": "abc1234"})
@@ -529,9 +534,30 @@ class SfiBuildScript(unittest.TestCase):
             self.assertEqual((r.returncode, seen), (2, None))
             self.assertIn("bad KILN_BUILD", r.stderr)
 
+    def test_the_version_in_the_stamp_is_the_one_the_native_build_stamps(self):
+        # a local build is "<current release>.local", not VERSION's 0.2.0-dev (tools/release/version.sh build); the core
+        # compares the whole stamp with its own, so kiln-sfi must say what the core's kiln_version.h says
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            r, _ = self.run_build(root, {"KILN_BUILD": META})
+            self.assertEqual((r.returncode, self.version_seen), (0, BUILD_VERSION), r.stderr)
+            self.assertNotEqual(BUILD_VERSION, "", "version.sh build says nothing")
+            # the native build's header there: exactly its value
+            header = root / "out/cmake/generated/kiln_version.h"
+            header.parent.mkdir(parents=True, exist_ok=True)
+            header.write_text('#define KILN_VERSION "0.2.0-dev.32.99.local"       /* full semver, e.g. "0.2.0-dev" */\n'
+                              '#define KILN_VERSION_MAJOR 0\n')
+            r, _ = self.run_build(root, {"KILN_BUILD": META})
+            self.assertEqual((r.returncode, self.version_seen), (0, "0.2.0-dev.32.99.local"), r.stderr)
+            self.assertIn(f"kiln_build_stamp 0.2.0-dev.32.99.local{META}", r.stdout)
+            # given by the caller: as it is
+            r, _ = self.run_build(root, {"KILN_BUILD": META, "KILN_VERSION": "0.2.0-dev.32.5"})
+            self.assertEqual((r.returncode, self.version_seen), (0, "0.2.0-dev.32.5"), r.stderr)
+
     def test_build_rs_embeds_it(self):
         text = (REPO / "crates/sfi/kiln-sfi/build.rs").read_text()
         self.assertIn('println!("cargo:rerun-if-env-changed=KILN_BUILD");', text)
+        self.assertIn('println!("cargo:rerun-if-env-changed=KILN_VERSION");', text)
         self.assertIn('println!("cargo:rustc-env=KILN_SFI_BUILD_STAMP={version}{build}");', text)
         lib = (REPO / "crates/sfi/kiln-sfi/src/lib.rs").read_text()
         self.assertIn('pub extern "C" fn kiln_build_stamp() -> *const core::ffi::c_char {', lib)

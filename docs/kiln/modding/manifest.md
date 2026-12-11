@@ -50,10 +50,10 @@ Unknown keys are kept but logged as warnings (`mod my-mod: unknown key 'dependec
 ## Built against which Kiln (`kilnBuild`)
 Kiln.Sdk writes `kilnBuild` when it builds a mod (also into a project's own kiln.mod.json): the Kiln build of the
 Kiln.Api it compiled against, named as the runtime bundle is (`<semver>+<yyyymmdd>.<git>`, the commit's time in
-`created`). Don't write it by hand. Two dev builds both say `0.2.0-dev`, so semver can't tell a mod that uses something
+`created`). Don't write it by hand. Two local builds both say `0.2.0-dev.32.37.local` (before 32.37: `0.2.0-dev`), so semver can't tell a mod that uses something
 newer than the player's Kiln; the stamp can. Two builds of one numbered release (`0.2.0-dev.32.23`, `0.2.0`) are the same
 Kiln whatever their commit times (a release's runtime and SDK may be built from different commits); only builds of a
-working version (`0.2.0-dev`) order by `created`, else by the day:
+working version (`0.2.0-dev`) or of one tree's local builds (`0.2.0-dev.32.37.local`) order by `created`, else by the day:
 - **The launcher** compares the active profile's mods with the game's runtime (its receipt, and that bundle's `created`)
   and shows "Update Kiln" on Play, naming the mods built for a newer Kiln.
 - **Kiln.Host** compares with its own Kiln.Api's stamp before the mod loads:
@@ -444,6 +444,11 @@ existing mods' release-style requirements. An alternative containing an explicit
 the actual version throughout that alternative. For example, `>=0.2.0-dev.30.9` rejects dev.30.8 and accepts dev.30.9,
 dev.30.10, dev.31 and stable 0.2.0. Numeric identifiers compare by value; build metadata (`+...`) never affects precedence.
 Use `=0.2.0-dev.30.9` (or `[0.2.0-dev.30.9]`) for exactly that pre-release, not a minimum.
+
+A Kiln built from a worktree (a lab, a local integration build) is the release it follows plus `.local`:
+`0.2.0-dev.32.37.local` is above dev.32.37 and below dev.32.38, so `>=0.2.0-dev.32.36` and `>=0.2.0-dev.32.37` accept it and
+`>=0.2.0-dev.32.38` does not. (Before 0.2.0-dev.32.37 such a build said `0.2.0-dev`, below every release, and refused a mod
+with any `>=0.2.0-dev.N` floor.)
 
 Each OR alternative (`||`, or an interval union) is independent: `>=0.2.0-dev.30.9 || =0.2.0` still accepts dev.30.8
 through the plain second alternative. Within one alternative, every comparator uses the actual version if any operand

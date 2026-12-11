@@ -3,6 +3,10 @@
 use kiln_manage::*;
 use std::path::{Path, PathBuf};
 
+// The rule behind VERSION below: the build.rs function itself (tools/release/version.sh build is the same rule).
+#[path = "../build_version.rs"]
+mod build_version;
+
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
 }
@@ -53,7 +57,38 @@ fn example<T: serde::de::DeserializeOwned>(name: &str) -> T {
 
 #[test]
 fn workspace_version_is_the_version_file() {
-    assert_eq!(VERSION, read("VERSION").trim());
+    // a release's VERSION as it is; a committed tree's working version (0.2.0-dev) as "<current release>.local", so a
+    // mod's `kiln: ">=0.2.0-dev.32.36"` accepts a local build (build_version.rs)
+    assert_eq!(VERSION, build_version::effective(&read("VERSION"), &read("agent/skills/kiln-modding/references/versions.md")));
+}
+
+/// The cases tools/release/test_version.py runs through version.sh, kiln_version.cmake and KilnVersion.props.
+#[test]
+fn the_build_version_rule_gives_the_shared_cases() {
+    let table: serde_json::Value = serde_json::from_str(&read("tools/release/testdata/effective-version.json")).unwrap();
+    let cases = table["cases"].as_array().unwrap();
+    assert!(cases.len() > 10);
+    for c in cases {
+        let (name, version, page) = (c["name"].as_str().unwrap(), c["version"].as_str().unwrap(), c["page"].as_str().unwrap());
+        assert_eq!(build_version::effective(version, page), c["expect"].as_str().unwrap(), "{name}");
+        // the warning a missing or unreadable Current line gives (build.rs prints it as a cargo warning)
+        assert_eq!(build_version::warning(version, page).is_some(), c["warn"].as_bool().unwrap(), "{name}: warning");
+    }
+}
+
+/// A local build satisfies `>=0.2.0-dev.32.36` as Kiln.Host's SemVer.cs orders it: the pre-release `dev.32.37.local` has the
+/// identifiers 32 and 37 as numbers and `local` after them, so it is above 32.36 and 32.37 and below 32.38.
+#[test]
+fn a_local_build_orders_after_the_release_it_follows() {
+    use kiln_manage::semver::{SemVersion, VersionRange};
+    let local = SemVersion::parse(&build_version::effective("0.2.0-dev\n", "**Current:** Kiln 0.2.0-dev.32.37, mod API 0.2.56\n")).unwrap();
+    for (range, ok) in [(">=0.2.0-dev.32.36", true), (">=0.2.0-dev.32.37", true), (">=0.2.0-dev.32.38", false), ("<0.2.0-dev.32.38", true)] {
+        let r = VersionRange::try_parse(range).unwrap();
+        assert_eq!(r.satisfies_kiln(&local), ok, "{range} vs {local:?}");
+    }
+    // what the bug was: the working version alone is below every release
+    let bare = SemVersion::parse("0.2.0-dev").unwrap();
+    assert!(!VersionRange::try_parse(">=0.2.0-dev.32.36").unwrap().satisfies_kiln(&bare));
 }
 
 #[test]

@@ -63,7 +63,11 @@ steamcmd +@sSteamCmdForcePlatformType windows +force_install_dir ~/srv/enshroude
 ```
 (`tools/lab-update-base` falls back to this on its own; it needs the watcher to have fetched the new build, which it does.)
 Then check that Kiln has the new exe's records (`sigdb/builds/server/<sha>.json`; missing ones are a release/port task)
-and prove one lab: `lab.sh new`, deploy, `tools/labstart`, and look for `sigdb: N/N symbols` in its kiln.log.
+and prove one lab: `lab.sh new`, deploy, `tools/labstart`, and look for `sigdb: N/N symbols` in its kiln.log. (The deploy of a
+fresh worktree fetches the private .NET runtime into `.cache/dotnet-win-x64` itself, before it builds: it needs the network
+once; `tools/package/fetch-dotnet.sh --check` says whether it is there. `lab.sh new` and `start` name a missing lab base, Wine
+prefix or GE-Proton before they make or start anything. The lab's Kiln reports `<current release>.local`, for example
+`0.2.0-dev.32.37.local`: [building-on-linux.md](building-on-linux.md#what-version-a-local-build-reports).)
 Labs that already exist keep their build (recreate them, `lab.sh rm` + `lab.sh new`, to move them). lab2's `kiln/`,
 `dinput8.dll`, `savegame/` and `logs/` are not game files; SteamCMD leaves them alone and `lab.sh new` skips them.
 

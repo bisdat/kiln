@@ -62,6 +62,7 @@ public sealed class NewerRuntimeTests : ModsFixture
     [InlineData("0.2.0-dev", false)]
     [InlineData("0.0.0-unknown", false)]
     [InlineData("0.2.0-dev.local", false)]
+    [InlineData("0.2.0-dev.32.37.local", false)]
     [InlineData("0.2.0-beta1", false)]
     [InlineData("0.2.0-dev.32.23-test", false)]
     public void Build_stamp_version_shapes_and_metadata(string version, bool numbered)
