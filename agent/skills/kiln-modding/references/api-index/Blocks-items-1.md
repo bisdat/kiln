@@ -193,7 +193,7 @@ enum: Head, UpperBody, Arms, LowerBody, Feet
 - `static readonly MeleeShroudDamage -> EquipBonus` `upcoming` — Shroud damage dealt in melee, a share: 0.05 is 5%.
 - `static readonly MercilessDamage -> EquipBonus` `upcoming` — Merciless attack damage, a share: 0.05 is 5%.
 - `static readonly MetalMining -> EquipBonus` `upcoming` — Metal mining strength, a share: 0.05 is 5%.
-- `static Of(ModAttribute attribute, ModAttributeSlot slot = ModAttributeSlot.Value) -> EquipBonus` `upcoming` — A mod's own attribute as a gear bonus (`Attributes.Define`): `Bonus = { [EquipBonus.Of(echo)] = 0.15 }` on armour...
+- `static Of(ModAttribute attribute, ModAttributeSlot slot = ModAttributeSlot.Value) -> EquipBonus` `upcoming` — A mod's own attribute as a gear bonus (`Attributes.Define`): data on the item, as the game's own bonuses are.
 - `static readonly OneHandedDamage -> EquipBonus` `upcoming` — One-handed melee damage, a share: 0.05 is 5%.
 - `static readonly ParryBase -> EquipBonus` `upcoming` — Parry power, the base the parry multiplier scales, a number (the game's weapons: 0.12 to 1.2).
 - `static readonly PhysicalArmor -> EquipBonus` `upcoming` — Physical armour points, points.

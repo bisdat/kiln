@@ -35,7 +35,7 @@ public sealed class ModAttrEquipTestMod : Mod
 
     public override void OnUnload() => _cmd?.Dispose();
 
-    private static void Info(string s) => Log.Info("modattr-equip: INFO " + s);
+    private void Info(string s) => Log.Info("modattr-equip: INFO " + s);
     private bool Check(bool ok, string what)
     {
         if (ok) _pass++; else _fail++;

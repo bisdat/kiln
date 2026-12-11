@@ -2197,13 +2197,18 @@
             "clear": 64,
             "define": 8,
             "entities": 56,
+            "equip_status": 112,
+            "equipped": 104,
             "get": 16,
             "header": 0,
+            "item_bonus": 80,
+            "item_bonus_clear": 88,
+            "item_bonuses": 96,
             "set_effective": 40,
             "slots": 24,
             "status": 72
           },
-          "size": 80
+          "size": 120
         },
         "KilnModAttrChange": {
           "align": 4,
@@ -2226,6 +2231,39 @@
             "size": 0
           },
           "size": 36
+        },
+        "KilnModAttrEquipStatus": {
+          "align": 8,
+          "fields": {
+            "applied": 24,
+            "detail": 40,
+            "generation": 16,
+            "holders": 8,
+            "items": 12,
+            "on": 4,
+            "refused": 32,
+            "size": 0
+          },
+          "size": 200
+        },
+        "KilnModAttrEquipped": {
+          "align": 8,
+          "fields": {
+            "generation": 56,
+            "items": 4,
+            "size": 0,
+            "step": 48
+          },
+          "size": 64
+        },
+        "KilnModAttrItemBonus": {
+          "align": 8,
+          "fields": {
+            "attribute": 4,
+            "item": 0,
+            "value": 8
+          },
+          "size": 16
         },
         "KilnModAttrStatus": {
           "align": 8,
@@ -2256,7 +2294,7 @@
           "size": 28
         }
       },
-      "sha256": "8a15e91ee857e5d774fdc806e84bf5a5e777ddb8c98ca4c8d77dd41928b437d8"
+      "sha256": "527cee1d14e7ea8eb760ad0beef0bc82e1d184933c925c2b24d1e5daa2b179c1"
     },
     "native/core/abi/services/kiln_combat_release.h": {
       "function_macros": [],
@@ -14869,7 +14907,7 @@
   },
   "outputs": {
     "src/bindings.rs": "2e02272c81ca9711cd2b3e90ce3d23c5f88aa8ec30b7c8adb460fc61b44f316f",
-    "src/layout.rs": "b9451ed32471f9eaf0a5ba066a47fe5c17f9a070bcc3669cb768ab45dd74a4b1",
+    "src/layout.rs": "f36a0f7ee246152a833a296f161bfacf5f8d27a402c225917ce512522cd6dbd8",
     "src/services/kiln_abilities.rs": "4617d2296c2ebe8055103f6556a6c803cc99a2aba27dccc03a2e1a99b8ea087a",
     "src/services/kiln_action_speed.rs": "763c6710b9833cf5263cce42a2850af11b73d46c27cd10ecd7f819218a4d45ce",
     "src/services/kiln_assets.rs": "4bdaf9fca201118cf90cf8b8c93d0db7f7e46e855bf2ee08829c28057e3ea426",
@@ -14892,7 +14930,7 @@
     "src/services/kiln_combat.rs": "50fd6a0c704bfdcda83e65184d2c443b47e63d91f43eec947cb87757c1fd1532",
     "src/services/kiln_combat_damage.rs": "0f4363399a36a9f191bfa65ce512cd6c22733182f33ecb5bef505d2f3c1ede66",
     "src/services/kiln_combat_hostility.rs": "d8f6cf1dbe9b38b4d8be20738b07c05dee1f3bd4085f1f047eca4f3acb87fa0b",
-    "src/services/kiln_combat_modattr.rs": "5711bd96ae4f1ff6a07c04d90c7dadc101084b150381d9f68e0a10f7dcbe9626",
+    "src/services/kiln_combat_modattr.rs": "7a7366b971d595d18de86189af8f162930024aa93b6afa67aaaa4f9ba060df32",
     "src/services/kiln_combat_release.rs": "e7d476172975852d1a8d14c33042d1727b1039731fecd87eef41c5975ca94e75",
     "src/services/kiln_combat_resources.rs": "402bec1bd728fa83a461fdac371bf351d1f66b054624929afd4f46d4150da82a",
     "src/services/kiln_combat_shelter.rs": "dcff034c19d3adafcabcd8c60bc8054adaec731df566a0ae6aee1926577b964a",

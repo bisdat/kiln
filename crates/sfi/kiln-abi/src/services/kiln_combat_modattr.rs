@@ -12,6 +12,7 @@ pub const KILN_MODATTR_MAX: u32 = 256;
 pub const KILN_MODATTR_MULTIPLIER: i32 = 2;
 pub const KILN_MODATTR_REPLICATED: i32 = 4;
 pub const KILN_MODATTR_ROOT: i32 = 0;
+pub const KILN_MODATTR_SLOTS: u32 = 11;
 pub const KILN_MODATTR_WHOLE: i32 = 1;
 
 #[repr(C)]
@@ -62,6 +63,36 @@ pub struct KilnModAttrStatus {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct KilnModAttrItemBonus {
+    pub item: u32,
+    pub attribute: u32,
+    pub value: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct KilnModAttrEquipped {
+    pub size: u32,
+    pub items: [u32; 11],
+    pub step: u64,
+    pub generation: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct KilnModAttrEquipStatus {
+    pub size: u32,
+    pub on: u32,
+    pub holders: u32,
+    pub items: u32,
+    pub generation: u64,
+    pub applied: u64,
+    pub refused: u64,
+    pub detail: [core::ffi::c_char; 160],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct KilnCombatModAttrApi {
     pub header: KilnServiceHeader,
     pub define: Option<unsafe extern "C" fn(KilnOwner, *const KilnModAttrDef, *mut u32) -> KilnResult>,
@@ -73,4 +104,9 @@ pub struct KilnCombatModAttrApi {
     pub entities: Option<unsafe extern "C" fn(*mut KilnEntity, u32) -> u32>,
     pub clear: Option<unsafe extern "C" fn(KilnEntity) -> KilnResult>,
     pub status: Option<unsafe extern "C" fn(*mut KilnModAttrStatus) -> KilnResult>,
+    pub item_bonus: Option<unsafe extern "C" fn(KilnOwner, u32, u32, f64) -> KilnResult>,
+    pub item_bonus_clear: Option<unsafe extern "C" fn(KilnOwner) -> KilnResult>,
+    pub item_bonuses: Option<unsafe extern "C" fn(u32, *mut KilnModAttrItemBonus, u32, *mut u64) -> u32>,
+    pub equipped: Option<unsafe extern "C" fn(KilnEntity, *mut KilnModAttrEquipped) -> KilnResult>,
+    pub equip_status: Option<unsafe extern "C" fn(*mut KilnModAttrEquipStatus) -> KilnResult>,
 }
