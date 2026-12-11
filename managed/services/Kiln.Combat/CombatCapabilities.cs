@@ -96,6 +96,7 @@ internal static class CombatStartup
         try
         {
             ActionSpeedRelay.Start();
+            ModAttributeRelay.Start();  // kiln:attributes (0.2.0-dev.32.37): in every hello, before any mod defines an attribute
         }
         catch (Exception e)
         {
