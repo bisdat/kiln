@@ -16,7 +16,8 @@ public sealed partial class BlocksAbilitiesTestMod
     {
         var perk = Blocks.Define("kiln-hits-perk", new PerkBlock
         {
-            Name = "Thirst", OnHit = [new EffectBlock { Damage = Damage.Ice(2), Flinch = Flinch.None, Leech = new LeechBlock { Health = 0.5f } }],
+            // Run = Frost counts each proc (RunNatives.Calls: two procs of one step on one target are one applyDamage event of the program's)
+            Name = "Thirst", OnHit = [new EffectBlock { Run = Natives.Frost, Damage = Damage.Ice(2), Flinch = Flinch.None, Leech = new LeechBlock { Health = 0.5f } }],
         });
         Blocks.Define("kiln-hits-sword", new WeaponBlock { Name = "Thirst Sword", Class = WeaponClass.Sword, Stats = new WeaponStats { Level = 5, Power = 20, Rarity = Rarity.Uncommon }, Perks = [perk] });
         EffectBlock Fire(float n) => new() { Damage = Damage.Fire(n), Flinch = Flinch.None };
@@ -64,6 +65,7 @@ public sealed partial class BlocksAbilitiesTestMod
         await Steps(2);
         var before = Combat.GetHealth(wearer)?.Current ?? 0;
         _hits.Clear();
+        RunNatives.Calls.Clear();
         var ran = Ran(zone);
         var at = World.Position(target)!.Value;
         var placed = await Abilities.RunImpact(KilnHitsZone, at, new ImpactOptions { Root = wearer, Tag = Me });
@@ -76,7 +78,8 @@ public sealed partial class BlocksAbilitiesTestMod
         var spell = _hits.Where(h => h.Target == target && h.Impact.ProgramId == zone).ToList();
         var main = spell.Count(h => Math.Abs(h.Damage.Fire - 6) < 1e-3);
         var second = spell.Count(h => Math.Abs(h.Damage.Fire - 8) < 1e-3);
-        var procs = _hits.Count(h => h.Impact.ProgramId == perk && h.Target == target && Math.Abs(h.Damage.Ice - 2) < 1e-3);
+        var procs = RunNatives.Calls.Count(c => c.Target == target);
+        Info($"kiln hits: the perk's own hit events on the Vukah: {_hits.Count(h => h.Impact.ProgramId == perk && h.Target == target)} (one per step and target)");
         List<EntityDamagedEvent> mine;
         lock (dealt) mine = [.. dealt.Where(e => e.Attacker == wearer && e.Target == target)];
         var spellTook = mine.Where(e => !e.Attacks.HasFlag(AttackCategories.Other)).Sum(e => e.Amount);
@@ -90,11 +93,12 @@ public sealed partial class BlocksAbilitiesTestMod
 
         // an ability's zone: its hits stay marked (what an effect's Casts starts), so the perk does not run on them
         _hits.Clear();
+        RunNatives.Calls.Clear();
         lock (dealt) dealt.Clear();
         var cast = Abilities.Cast(wearer, $"{Me}:kiln-hits-ability");
         await Steps(60);
         var abilityHits = _hits.Count(h => h.Target == target && h.Impact.ProgramId == ability);
-        var abilityProcs = _hits.Count(h => h.Impact.ProgramId == perk && h.Target == target);
+        var abilityProcs = RunNatives.Calls.Count(c => c.Target == target);
         lock (dealt) mine = [.. dealt.Where(e => e.Attacker == wearer && e.Target == target)];
         Info($"kiln hits: the ability's cast {cast.Ok} {cast.Reason}; its hits' kinds {string.Join(", ", mine.Select(e => e.Attacks.DisplayName()).Distinct())}");
         if (abilityHits > 0)
@@ -104,9 +108,10 @@ public sealed partial class BlocksAbilitiesTestMod
 
         // Combat.Damage: Kiln's true damage, no attack kind; told, not judged (the game's hit stream decides whether a perk sees it)
         _hits.Clear();
+        RunNatives.Calls.Clear();
         var r = await Combat.Damage(target, 3, wearer);
         await Steps(10);
-        Info($"kiln hits: Combat.Damage(Vukah, 3, character): {r.State}; the perk's onHit ran {_hits.Count(h => h.Impact.ProgramId == perk && h.Target == target)} time(s) for it");
+        Info($"kiln hits: Combat.Damage(Vukah, 3, wearer): {r.State}; the perk's onHit ran {RunNatives.Calls.Count(c => c.Target == target)} time(s) for it");
         GameTree.GameRequest(wearer, 5, index == 0 ? 1u : 0u);
         await Steps(10);
         if (!bot.IsNone) Combat.SetInvulnerable(wearer, false);
