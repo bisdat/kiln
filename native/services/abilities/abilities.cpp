@@ -2388,11 +2388,18 @@ KilnResult KILN_CALL t_native_find(uint32_t hash, KilnNativeInfo* out) {
     return KILN_ERR_NOT_FOUND;
 }
 
+// since 0.2.0-dev.32.37 (g_mu held): a native Kiln registered itself (owner 0, a managed sync slot: kiln.AimPoint). Its
+// declaration and its registration are Kiln's: no declare re-types it and no unregister takes it off.
+bool kiln_owned_slot(uint32_t hash) {
+    const auto it = g_slot_of.find(hash);
+    return it != g_slot_of.end() && mod_kind(g_slots[it->second].kind.load()) && g_slots[it->second].owner == 0;
+}
+
 KilnResult KILN_CALL t_native_declare(uint32_t hash, uint32_t argc) {
     if (argc > 31) return KILN_ERR_INVALID_ARGUMENT;
     {
         std::lock_guard lock(g_mu);
-        if (g_vanilla_argc.count(hash)) return KILN_ERR_INVALID_ARGUMENT;
+        if (g_vanilla_argc.count(hash) || kiln_owned_slot(hash)) return KILN_ERR_INVALID_ARGUMENT;
         g_declared[hash] = argc;
     }
     if (on_tick()) retry_waiting();
@@ -2432,6 +2439,7 @@ KilnResult KILN_CALL t_native_declare_typed(uint32_t hash, uint32_t argc, const 
         if (g_vanilla_argc.count(hash)) return KILN_ERR_INVALID_ARGUMENT;
         for (const auto& c : g_captured)
             if (c.hash == hash) return KILN_ERR_INVALID_ARGUMENT;
+        if (kiln_owned_slot(hash)) return KILN_ERR_INVALID_ARGUMENT;  // since 0.2.0-dev.32.37: its declaration is Kiln's
         g_typed[hash].assign(args, args + argc);
         auto it = g_slot_of.find(hash);
         if (it == g_slot_of.end()) {
@@ -2471,6 +2479,8 @@ int add_kiln_native(KilnOwner owner, std::string_view name, uint32_t argc, uint3
         if (g_vanilla_argc.count(hash)) return refuse(KILN_NATIVE_REFUSED_VANILLA, "collides with a vanilla native");
         for (const auto& c : g_captured)
             if (c.hash == hash) return refuse(KILN_NATIVE_REFUSED_VANILLA, "collides with a vanilla native");
+        // since 0.2.0-dev.32.37: a Kiln native's hash (natives_core.h) is Kiln's even before Kiln registered it
+        if (owner != 0 && kiln_owned_hash(hash)) return refuse(KILN_NATIVE_REFUSED_TAKEN, "its hash is a Kiln native's (kiln.AimPoint)");
         auto it = g_slot_of.find(hash);
         if (it != g_slot_of.end()) {
             Slot& s = g_slots[it->second];
@@ -2564,6 +2574,7 @@ KilnResult KILN_CALL t_native_unregister(uint32_t hash) {
     std::lock_guard lock(g_mu);
     auto it = g_slot_of.find(hash);
     if (it == g_slot_of.end() || !mod_kind(g_slots[it->second].kind.load())) return KILN_ERR_NOT_FOUND;
+    if (kiln_owned_slot(hash)) return KILN_ERR_INVALID_ARGUMENT;  // since 0.2.0-dev.32.37: Kiln's own stays
     take_off(g_slots[it->second]);
     return KILN_OK;
 }

@@ -85,9 +85,14 @@ end = source.index("\nstd::unordered_map<uint32_t, int> g_slot_of", start)
 Path(sys.argv[3]).write_text(source[start:end])
 # bugs-1206: register_sync, take_off, release_owner and the owner-retiring observer
 start = source.index("KilnResult KILN_CALL t_native_register_sync(")
-retire = source[start:source.index("\nKilnResult KILN_CALL t_native_unregister(", start)]
+retire = source[start:source.index("\nKilnResult KILN_CALL t_native_complete(", start)]  # t_native_unregister too (0.2.0-dev.32.37)
 start = source.index("KilnResult release_owner(KilnOwner owner, int64_t wait_ns)")
 retire += "\n" + source[start:source.index("// since 0.2.0-dev.29 (see the table)\nKilnResult KILN_CALL t_native_attach(", start)]
+# 0.2.0-dev.32.37: Kiln's own natives (kiln_owned_slot, t_native_declare, t_native_declare_typed)
+start = source.index("bool kiln_owned_slot(uint32_t hash)")
+retire += "\n" + source[start:source.index("\n// since 0.2.0-dev.29 (review P1, see the table)\nKilnResult KILN_CALL t_native_state(", start)]
+start = source.index("KilnResult KILN_CALL t_native_declare_typed(")
+retire += "\n" + source[start:source.index("\n// A Kiln native in a slot", start)]
 Path(sys.argv[2]).with_name("retire_under_test.h").write_text(retire)
 PYCODE
 g++ "${flags[@]}" -I"$out" "$here/registration_test.cpp" -o "$out/registration_test"
