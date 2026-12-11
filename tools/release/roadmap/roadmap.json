@@ -6625,6 +6625,18 @@
           "title": "Summons go with their caster and can be capped",
           "text": "A spell's summons despawn when their caster dies or leaves, a cap per caster replaces the oldest or refuses one more, and allied summons give no experience or loot by default (an exploit fix); mods get Summons.* (More Spells' asks).",
           "area": "api"
+        },
+        {
+          "title": "Spell items' debuff applies on hit",
+          "text": "An items edit's debuff now applies its buff with the game's explosions and Fire Bolt's projectiles (it wrote a value the game did not read before).",
+          "area": "api",
+          "kind": "fix"
+        },
+        {
+          "title": "Perks fire on every hit of a Kiln spell",
+          "text": "A perk's, weapon's, armour's or talent's onHit, onKill and leech now run on the hits of a Kiln spell's or weapon's own delivery.",
+          "area": "api",
+          "kind": "fix"
         }
       ]
     },
