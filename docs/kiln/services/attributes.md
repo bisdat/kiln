@@ -115,6 +115,9 @@ attribute grant it again (a grant whose program still holds a delta from before 
   `kiln:attributes` (not required: it never blocks a join) sends every player's changed values at most every 3rd step and every
   player's values to a client once it is in game. A client without the defining mod still gets the values, by id.
   Slots are not sent (`GetValues` on a joined client has the default slots and the server's value).
+  The game's own programs on a joined client (its prediction) are not answered by Kiln: kiln.abilities attaches to the
+  server world's natives, so there a mod attribute reads as the game reads an unknown one (0). Mod code on the client
+  reads the server's value with `Get`.
   - Size: 12 bytes a value plus 3 a message; a batch over the channel's message limit (kiln.net `maxMessageBytes`, 256 KB
     by default, 1 KB at the least) goes as several messages. Only changed values are sent; the join snapshot has only
     values that differ from the default.
