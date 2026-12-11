@@ -16,7 +16,8 @@
 //  - the eternal twin's item: its perk slots, an affix added to it, a rarity step on it;
 //  - eternal overrides: "burst" (a zone at the hand, 3 m) and its twin (damage x1.5, radius x2, an onCast mark): the twin places a
 //    delivery of its own, hits a near target harder, reaches a far one the spell does not, marks its caster; the spell is unchanged after;
-//    "fan" (a volley of 3) and its twin fire 3 each, "fan5"'s twin its own count of 5;
+//    "fan" (a volley of 3) and its twin fire 3 each, "fan5"'s twin its own count of 5; "surge" (3 charges) takes its other 2 charges in
+//    its delivery and its twin none, and the twin's extra onStart damage does not take the spell's main hit;
 //  - "ward"'s Bonus (Health 40): the item names the game's equipment impact (the staff's), and with a staff in hand (the hotbar
 //    slot selected through kiln.skills' lab request 5: <kiln>/data/skills/lab-ops) and the spell in the spell slot the game's
 //    equipment_impacts runs it for the spell slot (impact slot 10): the bot's max health.
@@ -238,6 +239,7 @@ public sealed class SpellsTestMod : Mod
         }
 
         await Overrides(id, bot, p);
+        await Surge(id, bot, p);
         await Fans(id, bot, vukah);
 
         // a registry add's game item is named Kiln_Registry_items_<its GUID> (kiln.content); the lab adds one item
@@ -330,6 +332,37 @@ public sealed class SpellsTestMod : Mod
         Combat.SetInvulnerable(bot, false);
         Spawn.Destroy(near);
         Spawn.Destroy(far);
+    }
+
+    // "surge" (3 charges, its main hit in its effects) and its twin (damage x2, an extra onStart damage before the main hit): the spell's
+    // delivery takes its other 2 charges of the spell's stack; the twin's takes none, and its main hit is the spell's
+    private async Task Surge(int id, EntityId bot, WorldPosition p)
+    {
+        var surge = (SpellHandle)Blocks.Find("surge")!;
+        var near = await Spawn.Entity("1_Player", new WorldPosition(p.X + 1.5, p.Y, p.Z), 0, new SpawnOptions { Tag = "spells-test", Flags = SpawnFlags.Transient });
+        await Steps(5);
+        Combat.SetInvulnerable(near, true);
+        Combat.SetInvulnerable(bot, true);
+        await Steps(20);
+        var spell = new ItemId(surge.Id);
+        lock (_applied) _applied.Clear();
+        var (r1, before1, after1, _, _) = await Cast(id, bot, spell, 5, near);
+        Check(r1 == ItemUseResult.Started && after1 == before1 - 2, $"surge's cast takes its other 2 charges in its delivery: {before1} -> {after1}");
+        var twin = new ItemId(surge.Eternal!.Id);
+        await Items.Give(bot, twin, 1);
+        lock (_applied) _applied.Clear();
+        var stack = Items.Read(bot)?.Count(spell) ?? -1;
+        var (r2, _, _, t2, _) = await Cast(id, bot, twin, 0, near);
+        var left = Items.Read(bot)?.Count(spell) ?? -1;
+        List<(EntityId Target, float Damage, float AttackMod)> hits;
+        lock (_applied) hits = [.. _applied.Where(h => h.Target == near)];
+        Info($"surge's twin: {r2}; {string.Join(", ", t2)}; near {string.Join(", ", hits.Select(h => $"{h.Damage:0.##}x{h.AttackMod:0.##}"))}");
+        Check(r2 == ItemUseResult.Started && stack > 0 && left == stack, $"its twin takes none of the spell's charges: the spell's stack {stack} -> {left}");
+        // the main hit: the twin item's power (the spell's 30 x2) at attack modifier 1; the extra onStart: its 7 at the factor 2
+        Check(hits.Any(h => Math.Abs(h.Damage - 60) < 1.5 && Math.Abs(h.AttackMod - 1) < 0.01) && hits.Any(h => Math.Abs(h.Damage - 7) < 0.01 && Math.Abs(h.AttackMod - 2) < 0.01),
+            $"its main hit is the spell's (60x1), the extra onStart is its own 7 (7x2): {string.Join(", ", hits.Select(h => $"{h.Damage:0.##}x{h.AttackMod:0.##}"))}");
+        Combat.SetInvulnerable(bot, false);
+        Spawn.Destroy(near);
     }
 
     // "fan" (3) and its twin (the spell's 3), "fan5"'s twin (its own 5): projectiles started per cast

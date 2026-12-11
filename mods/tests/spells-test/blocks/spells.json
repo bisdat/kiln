@@ -44,6 +44,16 @@
       "delivery": { "type": "projectile", "speed": 40, "count": 3, "spread": 10, "onHit": [ { "damage": { "ice": 5 } } ] },
       "eternal": {}
     },
+    // review (32.37): a spell of 3 charges (the game takes one, its delivery the other two) whose main hit is in its effects; the twin's
+    // extra onStart damage runs before that main hit. The twin takes none of the spell's charges (a delivery of its own), and its main
+    // hit is still the spell's (ice 30 x2 as its item's power), the extra one its written 7 x2 by attack modifier
+    "surge": {
+      "name": "Surge", "level": 10, "maxCharges": 10,
+      "cast": { "manaCost": 5, "releaseAt": 0.1, "charges": 3 },
+      "delivery": { "type": "zone", "radius": 3, "seconds": 1.2, "tickEvery": 1, "affects": "friends",
+                    "effects": [ { "damage": { "ice": 30 } } ] },
+      "eternal": { "damage": { "mul": 2 }, "onStart": [ { "damage": { "fire": 7 } } ] }
+    },
     "fan5": {
       "name": "Fan Five", "level": 10, "maxCharges": 10,
       "cast": { "manaCost": 5, "releaseAt": 0.1 },
