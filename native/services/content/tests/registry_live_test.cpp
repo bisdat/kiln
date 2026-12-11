@@ -1308,6 +1308,26 @@ void item_weapon_fields() {
     check(registry_live_read("items", "game:material_t1_wood_logs", "attackSpeed", &text) == KILN_OK && std::stod(text) == 1.25, "it reads 1.25: " + text);
     run(R"({"registry": {"alter": []}})");
     check(g_as_set.empty(), "the edits gone: kiln.combat forgets the factors");
+    // the wood's own Attack Speed row (600 ms) follows its factor in a server world (600 / 1.25 = 480); in a joined client's world the
+    // row stays as the layers below give it (the server's content sync), as the client's speed is the server's
+    for (const uint32_t kind : {static_cast<uint32_t>(KILN_WORLD_SERVER), static_cast<uint32_t>(KILN_WORLD_CLIENT)}) {
+        world();
+        g_action_speed.clear(), g_as_set.clear(), g_as_cells = 0;
+        g_action_speed_api = [] { return &kFakeActionSpeed; };
+        g_action_speed_cell = &arena_action_speed_cell;
+        const size_t own_rows = 0x5E300;
+        mem<uint32_t>(own_rows, 0x00aaaa01), mem<int32_t>(own_rows + 8, 7), mem<uint32_t>(own_rows + kRowSize, 0xce1adcb5), mem<int32_t>(own_rows + kRowSize + 8, 600);
+        mem<int32_t>(WOOD_AT + kRowsAt, static_cast<int32_t>(own_rows - (WOOD_AT + kRowsAt))), mem<uint32_t>(WOOD_AT + kRowsAt + 4, 2);
+        g_files = {{"m/content/a.json", R"({"registry": {"alter": [)" + edit("material_t1_wood_logs", "attackSpeed", "1.25") + "]}}"}};
+        const auto sf = files_of({{"m", "m/content/a.json"}});
+        stage(sf);
+        registry_live_world_begin(kind);
+        apply_registry_files(sf);
+        const int32_t shown = at<int32_t>(own_rows + kRowSize + 8);
+        check(kind == KILN_WORLD_SERVER ? shown == 480 : shown == 600,
+              std::string(kind == KILN_WORLD_SERVER ? "a server world: the Attack Speed row shows 600 ms / 1.25 = 480: "
+                                                    : "a joined client's world: the row is left to the server's sync, 600: ") + std::to_string(shown));
+    }
     g_action_speed_api = &action_speed_service;
     g_action_speed_cell = &heap_action_speed_cell;
 }

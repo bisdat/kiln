@@ -3155,8 +3155,11 @@ void bind_action_speed(const std::shared_ptr<Binding>& b) {
     };
     if (!put(b, -1, -1, addr, 8, std::move(ev))) return void(fail(b, "the field is not readable"));
     std::vector<LiveSlot> slots = {{addr, 8}};
-    // the item's own Attack Speed row (display only) shows its seconds divided by the factor, unless attackSpeedShown sets the row
-    const bool shown = g.in->result.fields.count({b->ref.registry, b->ref.id, "attackSpeedShown"}) != 0;
+    // the item's own Attack Speed row (display only) shows its seconds divided by the factor, unless attackSpeedShown sets the row.
+    // Only in a server world (a dedicated server, a host): a joined client's speed is the server's (kiln.combat leaves this table out
+    // there), and so is its row, which the content sync brings (attr-gear review: a client's own factor kept the row off the game's
+    // when its server had none)
+    const bool shown = g.in->result.fields.count({b->ref.registry, b->ref.id, "attackSpeedShown"}) != 0 || g.world_kind != KILN_WORLD_SERVER;
     const auto rm = g.in->regmap->registries.find(b->ref.registry);
     const auto sr = rm == g.in->regmap->registries.end() ? decltype(rm->second.rows.end()){} : rm->second.rows.find("attackSpeedShown");
     GdValueSlot s;
