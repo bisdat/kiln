@@ -5,7 +5,8 @@
 //     Library row dropped on the server's pane goes on the server, a server mod dropped on the Library pane comes off;
 //     a picked row drags every picked one;
 //   - the Library pane: the Library's mods a server takes (and client-only ones, marked "not needed on a server"),
-//     search, each with its icon, version and where it stands against the server; Add, Add another version…, Show in
+//     search, the side filter (where each one runs: Server + Both, Server, Both, Client), each with its icon, version and
+//     where it stands against the server; Add, Add another version…, Show in
 //     Library (a right click has the same);
 //   - the ask before a change that hurts players (work-2d, 12-06: a mod that made a skill free came off the owner's
 //     server and both players' talent trees were reset at their next join): a removal of a mod that changes skill
@@ -22,10 +23,12 @@ import * as api from "../../api/commands";
 import type { LibraryVersion, MatchPlan, MatchRemoval, ProfileSummary, ServerAddItem } from "../../api/commands";
 import { useProfiles } from "../../api/hooks";
 import { ModIcon } from "../../shell/modIcons";
+import { sideNow as sideAsShown, type SideChoice } from "../../shell/mods";
+import { SideChips } from "../../components/SideChips";
 import { Banner, Button, EmptyState, Menu, Modal, Skeleton, Toggle, WellInput, errorText, fmtAgo, shortHash, type MenuItem } from "../../ui";
 import { useT } from "../../i18n";
 import {
-  addDefault, addKey, entryKey, joinHint, joinText, joinTitle, matchChoice, matchDefaults, refOf, removalDefault, removalKey, type LibraryRow, type ModsAsk,
+  addDefault, addKey, entryKey, joinHint, joinText, joinTitle, librarySideRows, librarySides, matchChoice, matchDefaults, refOf, removalDefault, removalKey, type LibraryRow, type ModsAsk,
 } from "./serverModsModel";
 
 // ---------------------------------------------------------------- the drag
@@ -219,7 +222,10 @@ const STATE_WORD: Record<LibraryRow["state"], string> = {
 
 export interface LibraryPaneProps {
   server: string;
+  /** The rows the search leaves. */
   rows: LibraryRow[];
+  /** Every row (the side filter's chips show while these run in more than one place); default `rows`. */
+  all?: LibraryRow[];
   total: number;
   loading: boolean;
   q: string;
@@ -234,8 +240,15 @@ export interface LibraryPaneProps {
 }
 
 /** The Library's mods beside the server's: a drag from here, Add, or a right click puts one on the server. */
-export function LibraryPane({ server, rows, total, loading, q, onQ, picked, onPicked, onAdd, onVersions, onShow, drag, disabled }: LibraryPaneProps) {
+export function LibraryPane({ server, rows: found, all, total, loading, q, onQ, picked, onPicked, onAdd, onVersions, onShow, drag, disabled }: LibraryPaneProps) {
   const t = useT();
+  // where they run: "Server + Both" keeps what a dedicated server loads; a choice no row has any more is every side
+  const [side, setSide] = useState<SideChoice | "">("");
+  const { present, counts } = librarySides(all ?? found, found);
+  const sideNow = sideAsShown(side, present);
+  const rows = librarySideRows(found, sideNow);
+  useEffect(() => { setSide(""); }, [server]);
+  useEffect(() => { if (side && !sideNow) setSide(""); }, [side, sideNow]);
   const pick = (k: string, on: boolean) => { const next = new Set(picked); if (on) next.add(k); else next.delete(k); onPicked(next); };
   const pickedRows = rows.filter((r) => picked.has(entryKey(r.entry)) && r.state !== "notNeeded");
   const loadOf = (r: LibraryRow): DragLoad | null => {
@@ -251,6 +264,7 @@ export function LibraryPane({ server, rows, total, loading, q, onQ, picked, onPi
         <span className="k-hint">{t("servers.mods.lib.hint", { server })}</span>
       </div>
       <WellInput label={t("servers.mods.lib.search")} value={q} onChange={(e) => onQ(e.target.value)} onClear={() => onQ("")} note={t("servers.mods.shownOf", { shown: rows.length, total })} />
+      <SideChips present={present} counts={counts} total={found.length} value={sideNow} onChange={setSide} hosted />
       {pickedRows.length > 0 && (
         <div className="k-srv-pickbar" role="toolbar" aria-label={t("servers.mods.lib.picked")}>
           <span>{t("servers.mods.pickedCount", { count: pickedRows.length })}</span>

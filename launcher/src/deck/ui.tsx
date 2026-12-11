@@ -24,12 +24,17 @@ export interface DeckButtonProps {
   autoFocus?: boolean;
   className?: string;
   "aria-label"?: string;
+  /** A toggle's state (a filter chip): aria-pressed, and the ember line under it. */
+  pressed?: boolean;
+  /** Hover text (what a filter chip keeps). */
+  title?: string;
 }
 
-export function DeckButton({ children, onClick, primary, danger, disabled, a, id, autoFocus, className, ...rest }: DeckButtonProps) {
+export function DeckButton({ children, onClick, primary, danger, disabled, a, id, autoFocus, className, pressed, title, ...rest }: DeckButtonProps) {
   return (
-    <button type="button" className={"deck-btn" + (primary ? " primary" : "") + (danger ? " danger" : "") + (className ? ` ${className}` : "")}
-      disabled={disabled} onClick={onClick} data-deck-a={a} data-deck-id={id} data-deck-autofocus={autoFocus ? "" : undefined} aria-label={rest["aria-label"]}>
+    <button type="button" className={"deck-btn" + (primary ? " primary" : "") + (danger ? " danger" : "") + (pressed ? " on" : "") + (className ? ` ${className}` : "")}
+      disabled={disabled} onClick={onClick} data-deck-a={a} data-deck-id={id} data-deck-autofocus={autoFocus ? "" : undefined} aria-label={rest["aria-label"]}
+      aria-pressed={pressed === undefined ? undefined : pressed} title={title}>
       {children}
     </button>
   );
@@ -52,13 +57,15 @@ export interface RowProps {
   dim?: boolean;
   icon?: ReactNode;
   "aria-label"?: string;
+  /** The screen's first stop (before controls above the list, such as filter chips). */
+  autoFocus?: boolean;
 }
 
 /** One line of a list: the whole row is the button. */
-export function Row({ title, sub, end, lit, onClick, onFocus, a, id, path, disabled, dim, icon, ...rest }: RowProps) {
+export function Row({ title, sub, end, lit, onClick, onFocus, a, id, path, disabled, dim, icon, autoFocus, ...rest }: RowProps) {
   return (
     <button type="button" className={"deck-row" + (dim ? " dim" : "") + (lit === undefined ? "" : lit ? " lit" : " out")} onClick={onClick} onFocus={onFocus}
-      disabled={disabled} data-deck-a={a} data-deck-id={id} data-deck-path={path} aria-label={rest["aria-label"]}>
+      disabled={disabled} data-deck-a={a} data-deck-id={id} data-deck-path={path} data-deck-autofocus={autoFocus ? "" : undefined} aria-label={rest["aria-label"]}>
       {lit !== undefined && <span className="deck-flame" aria-hidden><i /></span>}
       {icon && <span className="deck-row-icon" aria-hidden>{icon}</span>}
       <span className="deck-row-main">

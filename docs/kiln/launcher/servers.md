@@ -330,7 +330,13 @@ list's right-click menu have Open folder for a server on this PC.
     server copy of a download that has both). Each says what it is to this server: nothing (not there yet: Add), "On
     the server", "On the server: <version>" (Update), or "Not needed on a server" (made for the game client only, or a
     package for Enshrouded ModLoader; these sort last and can't be dragged). Plugin DLLs, EMF and XHL mods are not
-    listed (a server folder does not take them from here).
+    listed (a server folder does not take them from here). Under the search (0.2.0-dev.32.37), while its mods run in
+    more than one place, the side filter of the main list ([app.md](app.md#the-list-of-every-mod-play), "Filter"), with
+    one chip more: **All**, **Server + Both** (what a dedicated server loads: the mods for the server only and the ones
+    for both), **Server**, **Both**, **Client** and, while one has no known side, **Unknown**, each with how many of
+    what the search leaves it holds (`components/SideChips.tsx`, `serverModsModel.ts` `librarySide`). A row's side is
+    the one of the copy the row would add, so a download with a client and a server copy counts as the server copy's.
+    Add picked adds the picked rows shown. The choice starts at All for each server.
   - **Drag in and out.** A Library mod dragged onto the server's pane goes on the server (a new one, or an update of
     the one there); a server mod dragged onto the Library comes off it. Picked rows go together. The drag is the page's
     own (pointer events, 5 px before it starts, so a click stays a click; Esc drops it): the desktop window's file drop

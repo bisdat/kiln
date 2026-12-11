@@ -501,6 +501,9 @@ export function restorePlan(p: Profile, set: ModSet): BulkPlan & { gone: number 
 export type RowSide = Side | "unknown";
 /** The filter's choices in the order the chips show them. "unknown" is a chip only while a row has no known side. */
 export const ROW_SIDES: readonly RowSide[] = ["server", "both", "client", "unknown"];
+/** A side filter's choice: one side, or (the server page's Library pane) "hosted", what a dedicated server loads: the
+ *  mods for the server only and the ones for both. "" is every side. */
+export type SideChoice = RowSide | "hosted";
 
 /** The Library version a row uses: the profile's own, else the one the launcher picks by itself (`defaultVersion`),
  *  else the first. Null: the Library has no version of it. */
@@ -515,32 +518,65 @@ export function activeVersionForRow(row: ModRow): LibraryVersion | null {
 }
 
 const isSide = (x: unknown): x is Side => x === "server" || x === "client" || x === "both";
+/** The side a manifest without `side` means (schema/kiln.mod.schema.json: server; schema/native.schema.json: client),
+ *  as kiln_manage::manifest reads it. The other kinds' manifests give no such default. */
+const MANIFEST_DEFAULT_SIDE: Partial<Record<ModKind, Side>> = { kiln: "server", native: "client" };
 
-/** The side of the version a row uses (what its mod's details page says as "Side"): the Library's record of the
- *  manifest's `side`, else the manifest's own `side` when the record lacks it, else "unknown". */
-export function rowSide(row: ModRow): RowSide {
-  const v = activeVersionForRow(row);
-  if (isSide(v?.side)) return v!.side!;
-  const raw = v?.manifest && typeof v.manifest === "object" && !Array.isArray(v.manifest) ? (v.manifest as Record<string, unknown>).side : undefined;
-  return isSide(raw) ? raw : "unknown";
+/** The side of one Library version of a mod of `kind`: the Library's record of the manifest's `side` (written at import,
+ *  with the manifest's default applied), else the manifest's own `side`, else the default of that kind's manifest when
+ *  there is a manifest, else "unknown". */
+export function versionSide(kind: ModKind | null, v: LibraryVersion | null | undefined): RowSide {
+  if (!v) return "unknown";
+  if (isSide(v.side)) return v.side;
+  const m = v.manifest && typeof v.manifest === "object" && !Array.isArray(v.manifest) ? (v.manifest as Record<string, unknown>) : null;
+  if (!m) return "unknown";
+  if (isSide(m.side)) return m.side;
+  return (m.side === undefined || m.side === null) && kind ? MANIFEST_DEFAULT_SIDE[kind] ?? "unknown" : "unknown";
 }
 
-/** The sides the rows have, in the chips' order: the side filter shows only when more than one is there. */
-export function sidesOf(rows: ModRow[]): RowSide[] {
-  const have = new Set(rows.map(rowSide));
+// rows are rebuilt (new objects) whenever what they show changes, so a row's side is read once per row
+const sideCache = new WeakMap<ModRow, RowSide>();
+
+/** The side of the version a row uses (what its mod's details page says as "Side"), as `versionSide` reads it. */
+export function rowSide(row: ModRow): RowSide {
+  let s = sideCache.get(row);
+  if (s === undefined) { s = versionSide(row.kind, activeVersionForRow(row)); sideCache.set(row, s); }
+  return s;
+}
+
+/** Whether a mod of side `s` is one a side filter's `choice` keeps ("" keeps every mod). */
+export const sideMatches = (s: RowSide, choice: SideChoice | ""): boolean =>
+  !choice || s === choice || (choice === "hosted" && (s === "server" || s === "both"));
+
+/** The sides there are among `sides`, in the chips' order: a side filter shows only when more than one is there. */
+export function presentSides(sides: Iterable<RowSide>): RowSide[] {
+  const have = new Set(sides);
   return ROW_SIDES.filter((s) => have.has(s));
 }
 
-/** How many rows each side has (the numbers on the chips). */
-export function sideCounts(rows: ModRow[]): Record<RowSide, number> {
+/** How many of `sides` each side has (the numbers on the chips). */
+export function countSides(sides: Iterable<RowSide>): Record<RowSide, number> {
   const out: Record<RowSide, number> = { server: 0, both: 0, client: 0, unknown: 0 };
-  for (const r of rows) out[rowSide(r)] += 1;
+  for (const s of sides) out[s] += 1;
   return out;
 }
 
+/** The sides the rows have, in the chips' order. */
+export const sidesOf = (rows: ModRow[]): RowSide[] => presentSides(rows.map(rowSide));
+
+/** How many rows each side has. */
+export const sideCounts = (rows: ModRow[]): Record<RowSide, number> => countSides(rows.map(rowSide));
+
+/** A side filter's choice as it stands with these sides present: a choice no row has any more (its mods were removed,
+ *  or another profile is loaded) is every side (""), as it could neither be seen nor cleared. */
+export function sideNow<C extends SideChoice>(choice: C | "", present: readonly RowSide[]): C | "" {
+  if (!choice || present.length < 2) return "";
+  return present.some((s) => sideMatches(s, choice)) ? choice : "";
+}
+
 /** The filter: words in the name or id, one kind ("" every kind) and where it runs ("" every side). */
-export function filterRows(rows: ModRow[], text: string, kind: ModKind | "", side: RowSide | "" = ""): ModRow[] {
+export function filterRows(rows: ModRow[], text: string, kind: ModKind | "", side: SideChoice | "" = ""): ModRow[] {
   const ids = stopIds(text);
   const q = lower(text.trim());
-  return rows.filter((r) => (!kind || r.kind === kind) && (!side || rowSide(r) === side) && (ids ? ids.includes(r.id) : (!q || lower(`${r.name} ${r.id}`).includes(q))));
+  return rows.filter((r) => (!kind || r.kind === kind) && sideMatches(rowSide(r), side) && (ids ? ids.includes(r.id) : (!q || lower(`${r.name} ${r.id}`).includes(q))));
 }

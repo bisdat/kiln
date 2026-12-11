@@ -21,8 +21,9 @@ Five checks, run together by default (tools/check.sh, stage `drift`; no build ne
             references/versions.md must have a row for the current mod API and for every mod API the ledger knows.
   map       references/docs-map.md: every repository page it names exists at docs/kiln/<path>, every sample it names is in
             mods/samples, every wiki page it names exists in the wiki folder (frostdev.io's src/content/kiln-wiki, or
-            $KILN_WIKI_DIR; skipped when the folder is not there); the skill's relative links and #anchors resolve, and so do
-            the `docs/kiln/...` pages and `Sample X` names in it.
+            $KILN_WIKI_DIR; skipped when the folder is not there) or, when that folder is a git checkout, on its
+            origin/main (a checkout left on an older commit lacks the newer pages); the skill's relative links and
+            #anchors resolve, and so do the `docs/kiln/...` pages and `Sample X` names in it.
 
   stale     tools/docs-site/drift-stale.txt lists what the pages must not say any more, a fact the code now contradicts (a fake
             that exists, a call shape that changed): a regular expression (Python, case-sensitive; (?i) for case), a file
@@ -41,6 +42,7 @@ import fnmatch
 import importlib.util
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -639,11 +641,30 @@ def wiki_dir(arg):
     return p if p.is_dir() else None
 
 
+# the site's published branch, as the last fetch saw it: a checkout left on an older commit lacks the pages added since
+WIKI_REFS = ("origin/main", "origin/HEAD")
+
+
+def wiki_pages(wiki):
+    """The wiki's page names: the folder's own pages, and when the folder is in a git checkout, the pages of its published
+    branch too (frostdev.io's origin/main), so a checkout left on an older commit does not report newer pages as missing."""
+    pages = {p.stem for p in wiki.glob("*.md")}
+    for ref in WIKI_REFS:
+        try:
+            r = subprocess.run(["git", "-C", str(wiki), "ls-tree", "--name-only", ref, "--", "."], capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.SubprocessError):
+            break
+        if r.returncode == 0:
+            pages |= {Path(n).stem for n in r.stdout.splitlines() if n.endswith(".md")}
+            break
+    return pages
+
+
 def check_map(root, wiki):
     root = Path(root)
     skill = root / SKILL
     out = []
-    pages = {p.stem for p in wiki.glob("*.md")} if wiki else None
+    pages = wiki_pages(wiki) if wiki else None
     for f in sorted(skill.rglob("*.md")):
         if "api-index" in f.parts:
             continue

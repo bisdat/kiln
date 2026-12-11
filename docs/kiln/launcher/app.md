@@ -123,20 +123,25 @@ text is about Kiln's own kind it says "Kiln mods".
   the list names them, the place in words (`shell/foreignClash.ts`), and "Switch <mod> off" for each side the profile
   has on; Hide folds it until another pair shows up. Warns only ([../engines/README.md](../engines/README.md#when-two-other-mods-change-the-same-game-code)).
 - **Filter** (above the list once it has more than six mods; `MainList.tsx`, `shell/mods.ts` `filterRows`): the name or id,
-  the Kind menu, and the side filter (0.2.0-dev.32.37), one line of chips under the bar named "Runs on": **All**, **Server**,
-  **Both**, **Client**, each with how many of the list it holds, and **Unknown** only while a row has no known side.
-  It filters by where a mod runs, which is the `side` of its manifest (`kiln.mod.json`, `native.json`, an EMF
-  `mod.json`: server, client or both): the side on record for the version the row uses (the profile's own, else the
-  newest), else that manifest's own `side`. The chips are exclusive: Server is the mods for the server only, Both the
-  ones that load on both, Client the ones for the player's game only, so a "both" mod shows under Both and not under
-  Server. They work together with the name and the Kind menu (the chip numbers count what those two leave), the note
-  beside the box says "shown/all", and All on / All off ("Shown on (n)") act on the rows shown, as the other filters
-  do. A mod whose side nothing says (a mod found in the game folder that the launcher did not place, a profile entry
-  whose files are gone, a version with no side on record) is **Unknown**: it shows under All, never under Server, Both
-  or Client, and the Unknown chip lists exactly those. The chips show only while the list has mods on at least two
-  sides (a list of client mods only has nothing to choose), and a choice whose mods have gone from the list falls back
-  to All. A mod's page has the same word as "Side" (`mods.details.side*`). Not in the Deck's Mods screen (it has no
-  Kind menu either) or the online Catalog ([catalog.md](catalog.md#no-side-filter-online)).
+  the Kind menu, and the side filter (0.2.0-dev.32.37, `components/SideChips.tsx`), one line of chips under the bar
+  named "Runs on": **All**, **Server**, **Both**, **Client**, each with how many of the list it holds, and **Unknown**
+  only while a row has no known side. It filters by where a mod runs, which is the `side` of its manifest
+  (`kiln.mod.json`, `native.json`, an engine's own file: server, client or both; `shell/mods.ts` `versionSide`): the
+  side the Library recorded at import for the version the row uses (the profile's own, else the one it would add), else
+  that manifest's own `side`, else the default of a manifest that gives none (a Kiln mod's is server, a native mod's
+  client, as `kiln.mod.schema.json` and `native.schema.json` say). The chips are exclusive: Server is the mods for the
+  server only, Both the ones that load on both, Client the ones for the player's game only, so a "both" mod shows under
+  Both and not under Server. They work together with the name and the Kind menu (the chip numbers count what those two
+  leave), the note beside the box says "shown/all", and All on / All off ("Shown on (n)") act on the rows shown, as the
+  other filters do. A mod whose side nothing says (a mod found in the game folder that the launcher did not place, a
+  profile entry whose files are gone, a plugin DLL or other version with no side on record) is **Unknown**: it shows
+  under All, never under Server, Both or Client, and the Unknown chip lists exactly those. The chips show only while
+  the list has mods on at least two sides (a list of client mods only has nothing to choose); a choice whose mods have
+  gone from the list (removed, another profile loaded) goes back to All, and loading another profile starts at All. Each
+  chip says what it keeps on hover; the arrow keys move along them. A mod's page has the same word as "Side"
+  (`mods.details.side*`). The server page's Library pane has the same chips with "Server + Both" added
+  ([servers.md](servers.md)), and the Deck's Mods screen has them above its list ([deck.md](deck.md)); the online
+  Catalog has none ([catalog.md](catalog.md#no-side-filter-online)).
 - **On** means in the loaded profile and enabled. Switching on a mod the profile lacks adds the Library's newest
   version, enabled; switching off keeps the entry, disabled, so its version, order and settings stay. Edits go through
   the profile's save queue (`pages/profiles/useProfileEdit.ts`), and `profile_save` writes the game's profile.json again

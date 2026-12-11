@@ -97,6 +97,10 @@
 .deck-path { margin: 0; font-size: 1.0625rem; color: var(--k-text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
 .deck-places { display: flex; flex-wrap: wrap; gap: .75rem; flex: none; }
 .deck-places .deck-btn { min-height: 3.25rem; font-size: 1.25rem; }
+/* Mods: the side filter's chips (where the mods run), each with its count */
+.deck-sides .deck-btn { padding: 0 1.25rem; }
+.deck-side-n { margin-left: .35rem; color: var(--k-text-3); font-variant-numeric: tabular-nums; }
+.deck-btn.on .deck-side-n { color: var(--k-text-2); }
 .deck-foot-note { margin: 0; padding: .5rem 0 .75rem; font-size: 1rem; color: var(--k-text-2); flex: none; }
 
 /* ---------------------------------------------------------------- Home */

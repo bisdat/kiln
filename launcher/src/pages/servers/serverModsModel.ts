@@ -5,7 +5,7 @@
 import type { LibraryEntry, LibraryRef, LibraryVersion, MatchPlan, MatchRemoval, ModEffects, ModKind, ServerAddItem, ServerMod, ServerModTarget } from "../../api/commands";
 import { currentLanguage, lookupOrder, type TFunction } from "../../i18n";
 import { normalizeTag } from "../../i18n/format";
-import { defaultVersion } from "../../shell/mods";
+import { countSides, defaultVersion, presentSides, sideMatches, versionSide, type RowSide, type SideChoice } from "../../shell/mods";
 
 /** Kiln's own admin mod: it comes and goes with Kiln (the backend refuses to remove or switch it off). */
 export const ADMIN_ID = "kiln-admin";
@@ -92,6 +92,20 @@ export function libraryRows(library: LibraryEntry[], server: ServerMod[], q = ""
   const rank = (r: LibraryRow) => (r.state === "notNeeded" ? 1 : 0);
   return rows.sort((a, b) => rank(a) - rank(b) || a.entry.name.localeCompare(b.entry.name, undefined, { sensitivity: "base" }));
 }
+
+/** Where a Library pane row's mod runs: the side of the version the row adds (the server's best fit), as the main list
+ *  reads it (shell/mods.ts `versionSide`). */
+export const librarySide = (r: LibraryRow): RowSide => versionSide(r.entry.kind, r.version);
+
+/** The Library pane's side filter: the sides its rows have (the chips show while two or more) and how many of `shown`
+ *  (what the search leaves) each side has. */
+export function librarySides(all: LibraryRow[], shown: LibraryRow[]): { present: RowSide[]; counts: Record<RowSide, number> } {
+  return { present: presentSides(all.map(librarySide)), counts: countSides(shown.map(librarySide)) };
+}
+
+/** The rows a side filter's choice keeps ("" every side; "hosted" the mods for the server and the ones for both). */
+export const librarySideRows = (rows: LibraryRow[], choice: SideChoice | ""): LibraryRow[] =>
+  choice ? rows.filter((r) => sideMatches(librarySide(r), choice)) : rows;
 
 /** The Library ref of one version of an entry. */
 export const refOf = (e: Pick<LibraryEntry, "kind" | "id">, v: Pick<LibraryVersion, "version" | "hash">): LibraryRef => ({ kind: e.kind, id: e.id, version: v.version, hash: v.hash });

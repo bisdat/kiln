@@ -3,7 +3,7 @@
 import { expect, test } from "bun:test";
 import type { BootState, FoundMod, LibraryEntry, ModKind, Profile, ProfileMod, ResolvePreview } from "../src/api/commands";
 import { emptyMods } from "../src/api/kinds";
-import { bulkPlan, buildRows, countLine, filterRows, kindsOf, rowSide, sideCounts, sidesOf, type ModInputs } from "../src/shell/mods";
+import { bulkPlan, buildRows, countLine, filterRows, kindsOf, rowSide, sideCounts, sideMatches, sideNow, sidesOf, versionSide, type ModInputs } from "../src/shell/mods";
 import { bootLine } from "../src/deck/status";
 
 const hash = (s: string) => `kdh1:${s.padEnd(64, "0").slice(0, 64)}`;
@@ -174,6 +174,34 @@ test("a mod whose side nothing says is unknown: a game-folder mod, a profile ent
 test("a version with no side on record takes the manifest's own side", () => {
   const rows = buildRows(inputs({ library: [sided("kiln", "from-manifest", null, { side: "client" }), sided("kiln", "wins", "server", { side: "client" })] }));
   expect(rows.map((r) => [r.id, rowSide(r)])).toEqual([["from-manifest", "client"], ["wins", "server"]]);
+});
+
+test("a manifest without `side` means its kind's default: server for a Kiln mod, client for a native one; other kinds say nothing", () => {
+  // a record written before the Library kept sides, or one whose manifest it could not read then
+  const rows = buildRows(inputs({ library: [
+    sided("kiln", "k", null, { id: "k" }), sided("native", "n", null, { id: "n" }), sided("eml", "e", null, { id: "e" }),
+    sided("kiln", "k-null", null, { id: "k-null", side: null }), sided("kiln", "k-bad", null, { id: "k-bad", side: "everywhere" }),
+    sided("kiln", "k-none", null, null),
+  ] }));
+  const side = (id: string) => rowSide(rows.find((r) => r.id === id)!);
+  expect(["k", "n", "e", "k-null", "k-bad", "k-none"].map(side)).toEqual(["server", "client", "unknown", "server", "unknown", "unknown"]);
+  expect(versionSide("kiln", null)).toBe("unknown");
+  expect(versionSide(null, { ...lib("kiln", "x", "X").versions[0], side: null, manifest: { id: "x" } })).toBe("unknown");
+});
+
+test("a side choice: one side keeps that side; hosted keeps the server's and both; a choice nothing has any more is every side", () => {
+  expect((["server", "both", "client", "unknown"] as const).filter((s) => sideMatches(s, "hosted"))).toEqual(["server", "both"]);
+  expect((["server", "both", "client", "unknown"] as const).filter((s) => sideMatches(s, "both"))).toEqual(["both"]);
+  expect((["server", "both", "client", "unknown"] as const).filter((s) => sideMatches(s, ""))).toHaveLength(4);
+  expect(sideNow("server", ["server", "client"])).toBe("server");
+  expect(sideNow("unknown", ["server", "client"])).toBe("");
+  // one side only: there are no chips, so no choice
+  expect(sideNow("client", ["client"])).toBe("");
+  expect(sideNow("hosted", ["both", "client"])).toBe("hosted");
+  expect(sideNow("hosted", ["client", "unknown"])).toBe("");
+  // filterRows takes hosted too
+  const rows = buildRows(inputs({ library: [sided("kiln", "s", "server"), sided("kiln", "b", "both"), sided("kiln", "c", "client")] }));
+  expect(filterRows(rows, "", "", "hosted").map((r) => r.id)).toEqual(["b", "s"]);
 });
 
 test("the side is the one of the version the row uses: the profile's own, else the newest", () => {

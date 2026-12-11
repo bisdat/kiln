@@ -15,6 +15,8 @@ import importlib.util
 import io
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -418,6 +420,28 @@ class Map(Case):
         found, text = self.map(wiki=False)
         self.assertEqual(found, [])
         self.assertIn("no wiki folder", text)
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_a_wiki_page_of_the_published_branch_counts_when_the_checkout_is_older(self):
+        # frostdev.io left on an older commit: the page is on origin/main but not in the folder
+        self.repo.write("docs/kiln/modding/missing.md", "# m\n")
+        git = lambda *a: subprocess.run(["git", "-C", str(self.repo.wiki), "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                                        check=True, capture_output=True, text=True).stdout.strip()
+        (self.repo.wiki / "debugging.md").unlink()
+        git("init", "-q")
+        git("add", "-A")
+        git("commit", "-q", "-m", "old")
+        old = git("rev-parse", "HEAD")
+        (self.repo.wiki / "debugging.md").write_text("# w\n")
+        git("add", "-A")
+        git("commit", "-q", "-m", "new")
+        git("update-ref", "refs/remotes/origin/main", "HEAD")
+        git("checkout", "-q", old)
+        self.assertFalse((self.repo.wiki / "debugging.md").exists())
+        self.assertEqual(self.map()[0], [])
+        # a page on neither is still missing
+        git("update-ref", "refs/remotes/origin/main", old)
+        self.assertEqual(self.map()[0], ["wiki page 'debugging' does not exist"])
 
     def test_a_sample(self):
         self.repo.write("docs/kiln/modding/missing.md", "# m\n")
