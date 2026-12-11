@@ -74,6 +74,12 @@ public sealed class DeliveryChannelZoneTests
             Name = "A", Cast = new CastBlock { Channel = new ChannelBlock() }, Delivery = new BeamBlock { Effects = [new EffectBlock { Heal = 1 }] },
         }));
         Assert.Equal("cast.channel", e.Field);
+        // the channel's motion with another charge is still the channel's: an ability can't play it
+        var motion = Assert.Throws<BlockError>(() => Compiler.Lower(ItemCompileGoldenTests.NewMod(), "a", new AbilityBlock
+        {
+            Name = "A", Cast = new CastBlock { Animation = CastAnimation.Channel with { ChargeSeconds = 0.5 } }, Delivery = new BeamBlock { Effects = [new EffectBlock { Heal = 1 }] },
+        }));
+        Assert.Equal("cast.animation", motion.Field);
     }
 
     [Fact]
@@ -165,10 +171,37 @@ public sealed class DeliveryChannelZoneTests
     [InlineData("""{ "type": "zone", "seconds": 2, "effects": [ { "heal": 1 } ] }""", "delivery.radius")]
     [InlineData("""{ "type": "zone", "radius": 3, "seconds": 2, "followsCaster": true, "moves": {}, "effects": [ { "heal": 1 } ] }""", "delivery.moves")]
     [InlineData("""{ "type": "zone", "radius": 3, "seconds": 2, "moves": { "speed": 0 }, "effects": [ { "heal": 1 } ] }""", "delivery.moves.speed")]
+    [InlineData("""{ "type": "zone", "radius": 3, "seconds": 2, "followsCaster": true, "at": "aim", "effects": [ { "heal": 1 } ] }""", "delivery.at")]
+    [InlineData("""{ "type": "zone", "shape": "ring", "seconds": 2, "inner": 1, "effects": [ { "heal": 1 } ] }""", "delivery.radius")]
+    [InlineData("""{ "type": "zone", "radius": 3, "seconds": 2, "moves": { "toward": "aim", "aimRange": 500 }, "effects": [ { "heal": 1 } ] }""", "delivery.moves.aimRange")]
     public void A_zone_says_what_is_wrong_with_its_shape_or_motion(string delivery, string field)
     {
         var e = Assert.Throws<BlockError>(() => Spell($$"""{ "name": "Z", "cast": { "manaCost": 1 }, "delivery": {{delivery}} }"""));
         Assert.Equal(field, e.Field);
+    }
+
+    [Fact]
+    public void A_zone_with_a_radius_compiles_as_before_and_an_unknown_shape_or_a_NaN_is_refused()
+    {
+        // a circle written as before 32.37 (radius only): the same query, at the same radius
+        var (_, _, _, listing) = EffectEmitter.DeliveryProgram(new BlockContext(new ModBlocks("zone-test", 1), "spell z"), "z",
+            new ZoneBlock { Radius = 4, Seconds = 2, Effects = [new EffectBlock { Heal = 1 }] }, "delivery", null, "onCast", false);
+        Assert.Contains("forEachEntityWithFactionInRange", listing);
+        Assert.DoesNotContain("zonePlace", listing);
+        Assert.Equal("delivery.shape", Assert.Throws<BlockError>(() => Compiler.Lower(ItemCompileGoldenTests.NewMod(), "a", new AbilityBlock
+        {
+            Name = "A", Delivery = new ZoneBlock { Shape = (AreaShape)7, Radius = 3, Seconds = 2, Effects = [new EffectBlock { Heal = 1 }] },
+        })).Field);
+        // a moving zone's errors name where it is: here a wand attack's
+        Assert.Equal("primary.delivery.moves.aimRange", Assert.Throws<BlockError>(() => Compiler.Lower(ItemCompileGoldenTests.NewMod(), "w", new WandBlock
+        {
+            Name = "W", Stats = new WeaponStats { Level = 5, Rarity = Rarity.Uncommon },
+            Primary = new WandAttack { Cast = new CastBlock { ManaCost = 6 }, Delivery = new ZoneBlock { Radius = 3, Seconds = 2, Moves = new ZoneMotion { Toward = ZoneToward.Aim, AimRange = 500 }, Effects = [new EffectBlock { Heal = 1 }] } },
+        })).Field);
+        Assert.Equal("delivery.length", Assert.Throws<BlockError>(() => Compiler.Lower(ItemCompileGoldenTests.NewMod(), "a", new AbilityBlock
+        {
+            Name = "A", Delivery = new ZoneBlock { Shape = AreaShape.Line, Length = float.NaN, Seconds = 2, Effects = [new EffectBlock { Heal = 1 }] },
+        })).Field);
     }
 
     // ---- K13: a summon's side -----------------------------------------------------------------------------------

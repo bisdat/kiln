@@ -375,13 +375,13 @@ internal sealed partial class EffectEmitter
         Hits(z.Effects, id, $"{path}.effects");
         _b.Wait(every);
         _b.IfPassed(end, done);
-        if (z.Moves is { } m) Move(m, place, at, (float)(m.Speed * z.TickEvery), id + 50);
+        if (z.Moves is { } m) Move(m, place, at, (float)(m.Speed * z.TickEvery), id + 50, $"{path}.moves");
         _b.Goto(tick);
         _b.Mark(done);
     }
 
     // A zone's step: on along where it faces, or after the caster's nearest enemy, as far as the step goes (and no further than them).
-    private void Move(ZoneMotion m, int place, int at, float stepLength, int id)
+    private void Move(ZoneMotion m, int place, int at, float stepLength, int id, string path)
     {
         int step;
         var moved = _b.NewLabel();
@@ -392,7 +392,7 @@ internal sealed partial class EffectEmitter
             var aimPlace = _b.V("moveAimPlace", ImpactType.Transform);
             // where it is, so that "no aim" leaves no step
             Sub(aimAt, at, _b.V("zero3", ImpactType.Float3));
-            AimInto(aimPlace, m.AimRange, "delivery.moves.aimRange", aimAt, "aimMove");
+            AimInto(aimPlace, m.AimRange, $"{path}.aimRange", aimAt, "aimMove");
             step = Sub(_b.V("toAim", ImpactType.Float3), aimAt, at);
             var length = _b.V("toAimLength", ImpactType.Float);
             _b.Call("GetLength", null, length, step);

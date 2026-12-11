@@ -111,7 +111,8 @@ internal static partial class Compiler
     {
         void Positive(double value, string field)
         {
-            if (value <= 0) throw new BlockError(ctx.Block, $"{path}.{field}", $"{value} must be more than 0");
+            // NaN fails every comparison: written this way it is refused
+            if (!(value > 0)) throw new BlockError(ctx.Block, $"{path}.{field}", $"{value} must be more than 0");
         }
         void Does(IReadOnlyList<EffectRef>? effects)
         {
@@ -144,6 +145,7 @@ internal static partial class Compiler
                 Does(b.Effects);
                 break;
             case ZoneBlock z:
+                if (!Enum.IsDefined(z.Shape)) throw new BlockError(ctx.Block, $"{path}.shape", $"{z.Shape} is not a shape: circle, line or ring");
                 if (z.Shape == AreaShape.Line)
                 {
                     Positive(z.Length, "length");
@@ -152,13 +154,14 @@ internal static partial class Compiler
                 }
                 else
                 {
+                    if (z.Radius == 0) throw new BlockError(ctx.Block, $"{path}.radius", $"a {z.Shape.ToString().ToLowerInvariant()} zone needs a radius in metres (a line has a length and a width instead)");
                     Positive(z.Radius, "radius");
                     if (z.Length != 0) throw new BlockError(ctx.Block, $"{path}.length", $"a {z.Shape.ToString().ToLowerInvariant()} has a radius: length is a line's");
                 }
                 if (z.Shape == AreaShape.Ring && !(z.Inner > 0 && z.Inner < z.Radius))
                     throw new BlockError(ctx.Block, $"{path}.inner", $"{z.Inner}: a ring's inside is more than 0 and less than its radius ({z.Radius})");
                 if (z.Shape != AreaShape.Ring && z.Inner != 0) throw new BlockError(ctx.Block, $"{path}.inner", "inner is a ring's: say shape ring, or leave it out");
-                if (!Enum.IsDefined(z.Shape)) throw new BlockError(ctx.Block, $"{path}.shape", $"{z.Shape} is not a shape: circle, line or ring");
+                if (z.FollowsCaster && z.At == PlaceAt.Aim) throw new BlockError(ctx.Block, $"{path}.at", "it goes with the caster (followsCaster): it can't be put at the aim too");
                 Positive(z.Seconds, "seconds");
                 Positive(z.TickEvery, "tickEvery");
                 if (z.Moves is { } m)
@@ -303,7 +306,7 @@ internal static partial class Compiler
         if (a.Range <= 0) throw new BlockError(ctx.Block, "range", $"{a.Range} must be more than 0");
         if (cast.ReleaseAt is <= 0) throw new BlockError(ctx.Block, "cast.releaseAt", $"{cast.ReleaseAt} must be more than 0");
         if (cast.Channel != null) throw new BlockError(ctx.Block, "cast.channel", "a held cast is a staff spell's (SpellBlock): the staff holds it while the player does");
-        if (cast.Animation == CastAnimation.Channel) throw new BlockError(ctx.Block, "cast.animation", "the channel motion is a held staff spell's (SpellBlock with cast.channel)");
+        if (cast.Animation?.Sequence == CastAnimation.Channel.Sequence) throw new BlockError(ctx.Block, "cast.animation", "the channel motion is a held staff spell's (SpellBlock with cast.channel)");
         if (cast.Charges is < 0) throw new BlockError(ctx.Block, "cast.charges", $"{cast.Charges} is less than 0");
         if (cast.Charges != null && a.Item == null) throw new BlockError(ctx.Block, "cast.charges", "an ability with no item has no charges to take: give it an item, or use cooldown");
         if (a.Delivery == null && a.OnCast is not { Count: > 0 }) throw new BlockError(ctx.Block, "delivery", "an ability that does nothing: give it a delivery or onCast");

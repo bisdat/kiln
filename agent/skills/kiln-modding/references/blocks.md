@@ -136,7 +136,9 @@ joined-server actions need a client check. Wiki: [UI blocks](https://frostdev.io
   beams; no `ManaCost`/`ReleaseAt`/`Seconds` with it. Docs: docs/kiln/modding/blocks.md "Held spells".
 - **Zones**: `Shape = AreaShape.Line` (`Length`, `Width`) or `AreaShape.Ring` (`Radius`, `Inner`); `FollowsCaster = true`
   (aura); `Moves = new ZoneMotion { Speed, Toward = ZoneToward.Forward | NearestEnemy, SeekRange }`; `OnStart` (first hit's
-  burst before `Effects`). `ZoneToward.Aim` (+ `AimRange`) drifts toward the caster's aim point (kiln.AimPoint).
+  burst before `Effects`). `ZoneToward.Aim` (+ `AimRange`) drifts toward the caster's aim point (kiln.AimPoint). Circle
+  and ring need `Radius`. Moving zones pass through walls/ground; `Forward` keeps its height; a line is level (±Width/2).
+  `FollowsCaster` with `Moves` or `At = Aim` is an error.
 - **Chains**: `Targets = DeliveryTargets.Enemy | Ally | AllyOrSelf | Self | Any` (replaces `Affects`); `Jumps = 0` = one
   target, `AllyOrSelf` falls back on the caster.
 - **Summons**: `Side = Faction.PlayerAlly` (allied summon of any template; JSON `"side": "playerAlly"`); `Style = new
@@ -158,3 +160,4 @@ negative `resist-*` = more damage taken; fall damage = C# `EntityFallEvent.Damag
 
 `ProjectileBlock.Count` (1..255) + `Spread` (degrees between extras, default 5) on a staff spell, a wand attack or an arrow:
 the game's own shot through `Combat.OnRelease`, extras free. Abilities and creature attacks: error (Kiln spawns those).
+Kiln's handler runs first (priority int.MaxValue): the block's count is the base, mods' handlers add to it.

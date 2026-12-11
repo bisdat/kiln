@@ -95,14 +95,14 @@ internal static partial class Compiler
     {
         if (p.Count is < 1 or > Volleys.MaxCount) throw new BlockError(ctx.Block, $"{path}.count", $"{p.Count} is outside 1..{Volleys.MaxCount}");
         if (!float.IsFinite(p.Spread)) throw new BlockError(ctx.Block, $"{path}.spread", $"{p.Spread} is not a number of degrees");
+        // one is the game's own shot: a spread has no extra ones to turn
+        if (p.Count == 1) return;
         if (volley is not { } v)
-        {
-            if (p.Count == 1) return;
             throw new BlockError(ctx.Block, $"{path}.count", "only a shot the game fires takes a count: a staff spell's, a wand attack's or an arrow's. Here Kiln spawns the delivery itself");
-        }
         var item = v.Item is { } i ? BlockIds.Fnv(i) : 0u;
         var sequence = v.Sequence is { } q ? BlockIds.Fnv(q) : 0u;
         low.Json["volley"] = new JsonObject { ["item"] = $"0x{item:x8}", ["sequence"] = $"0x{sequence:x8}", ["count"] = p.Count, ["spread"] = p.Spread };
-        low.AfterCommit(() => Volleys.Set(item, sequence, p.Count, p.Spread));
+        var mod = ctx.Mod.Id;
+        low.AfterCommit(() => Volleys.Set(mod, item, sequence, p.Count, p.Spread));
     }
 }

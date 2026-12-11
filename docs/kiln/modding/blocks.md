@@ -195,7 +195,8 @@ Since 0.2.0-dev.32.37 a spell can be held, as the game's Shroud Beam is: `Cast.C
   cast.
 - **The game's own beam.** The beam is a copy of the game's follow-beam (`Attack_Player_ShroudBeam_Follow`), with this
   spell's program: it goes where the player's camera aims (an NPC's, at its combat target), stops at the first wall, and its
-  VFX runs from the staff to the beam's end, all as the game does it, for every client. The game casts one ray a step for
+  VFX runs from the staff to the beam's end, all as the game does it, for every Kiln client (a spell is new data: see
+  [What players' games need](#what-players-games-need)). The game casts one ray a step for
   it. Who the beam touches is hit, each one once every `TickEvery` (at most 8 different ones a hit). `Range` is the longest
   the beam gets (20 is the game's), `Width` how wide what it touches is. Without a `Vfx` it shows the game's Shroud Beam,
   its length following `Range`; a `Vfx`'s `parameters`, `tint` and `size` (a game VFX's too) go into the beam's parameter
@@ -227,14 +228,20 @@ All but the projectile find who they reach by a query, as an area does: through 
 Since 0.2.0-dev.32.37 a zone has a shape, can move, and can start with a burst:
 - **`Shape`**: `Circle` (the default, `Radius`), `Line` (`Length` metres from where it is put along where it faces, `Width`
   across: a wall of fire ahead of the caster with `Ahead`), `Ring` (`Radius`, and not within `Inner` of its middle). A
-  line measures where each one stands, as the zone's query counts them. The VFX keeps its own size: it does not follow the
-  shape.
+  circle and a ring need a `Radius` (a missing one is an error by name), a line a `Length`. A line measures where each one
+  stands, as the zone's query counts them, and is level with where it was put: who stands more than half its `Width` above
+  or below it is not on it. A circle's or a ring's game VFX with a `radius` parameter draws at the zone's `Radius` unless
+  its `parameters` say otherwise; a line's VFX keeps its own size.
 - **`FollowsCaster`**: at each hit the zone is where the caster is, facing their way, `Ahead` of them: an aura.
 - **`Moves`** (`ZoneMotion`): `Speed` metres a second, a step at each hit, `Toward` `Forward` (on along where it was put
   facing), `NearestEnemy` (after the caster's nearest enemy within `SeekRange` of the zone; it stops on them, and stays
   when there is none) or `Aim` (toward where the caster aims now, within `AimRange`, through `kiln.AimPoint`; a caster with
   no aim leaves it where it is). A zone that moves or follows shows its `Vfx` again where it is at each hit, for `TickEvery`
-  seconds unless the VFX says its own.
+  seconds unless the VFX says its own. A zone is a place, not a body: a moving one goes through walls and the ground, and
+  `Forward` keeps the height it was put at (down a slope it is above the ground, up one inside it), so keep `Speed` x
+  `Seconds` short where the ground is not flat. `NearestEnemy` and `Aim` move it toward their point, height included.
+  `NearestEnemy` looks once at each hit (a query of `SeekRange` around the zone, besides the hit's own). `FollowsCaster`
+  can't be put at the aim (`At = PlaceAt.Aim`) or move on its own: both are errors by name.
 - **`OnStart`**: what each one in the zone gets at its first hit, before that hit's `Effects`: a storm's first blow, then
   what lingers.
 ```jsonc
@@ -266,7 +273,11 @@ Since 0.2.0-dev.32.37 a projectile's `Count` (1..255) is how many fly at each sh
 ones (the first turns by +Spread, the second by -Spread, the third by +2 x Spread; default 5): a fan of five fire bolts is
 `new ProjectileBlock { Count = 5, Spread = 12, ... }` (JSON `"count": 5, "spread": 12`). It is the game's own shot: Kiln's
 `Combat.OnRelease` sets the count of the staff spell's, the wand attack's or the arrow's spawn event, so every client sees
-them and the extra ones take no more charges or arrows. The Multi Shot skills' own extra arrows stay the game's. An
+them and the extra ones take no more charges or arrows. The Multi Shot skills' own extra arrows stay the game's. Kiln's
+handler runs before every mod's own `Combat.OnRelease` handler, whatever order they were added in: the block's count is
+the shot's base, and a mod's `e.Count += 2` adds to it (a mod that sets `e.Count` replaces it; `e.Consume = true` makes
+the extra ones cost). A count of 1 is the game's shot, and `Spread` alone does nothing. Reloading or unloading the mod
+takes its counts away with its blocks. An
 ability's or a creature attack's projectile is spawned by Kiln, not fired by the game: a count there is an error by name.
 Projectiles one after another (a volley) are not there yet.
 
