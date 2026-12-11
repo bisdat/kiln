@@ -448,9 +448,10 @@ public static class DisplayNames
     // ---- buffs and skill nodes -------------------------------------------------------------------------------------
 
     /// <summary>A buff's name (BuffTypeId <paramref name="id"/>): the game's text of its name tag
-    /// (<c>BuffTypeCollectionResource.buffs[].name</c>), else "Buff 1a2b3c4d" (the catalog's <c>buff_&lt;id&gt;</c>).</summary>
+    /// (<c>BuffTypeCollectionResource.buffs[].name</c>), else the English name Kiln ships for it (<see cref="GameBuffNames"/>: a
+    /// dedicated server's, which has no texts; since 0.2.0-dev.32.37), else "Buff 1a2b3c4d" (the catalog's <c>buff_&lt;id&gt;</c>).</summary>
     internal static (string Name, DisplayNameSource Source) Buff(uint id, string? language = null) =>
-        Pick(GameText(GameNameTags.Buffs.Tag(id), language), null, null, $"buff_{id:x8}");
+        Pick(GameText(GameNameTags.Buffs.Tag(id), language), GameBuffNames.English(id), null, $"buff_{id:x8}");
 
     /// <summary>A skill node's name (SkillNodeId <paramref name="id"/>): the game's text of its name tag
     /// (<c>SkillTreeResource.nodes[].name</c>), else <paramref name="debugName"/> derived, else "Skill 81d8b64f" (the
@@ -742,6 +743,53 @@ public static class DisplayNames
 /// worker, the first time a tag is asked for (answered 0 until then); a read that finds nothing is tried again after 30 s,
 /// doubling to 10 minutes.
 /// </summary>
+/// <summary>The English names of the game's buffs, read from the client's data by <c>tools/kfc/kfc.py buff-names</c> (Data/game-buff-names.tsv): a
+/// dedicated server's names for them, as it has no texts of the game's. Names are text only, so the table answers on any game build (a buff it
+/// lacks is named as before). Since 0.2.0-dev.32.37.</summary>
+internal static class GameBuffNames
+{
+    private const string Resource = "Kiln.game-buff-names.tsv";
+    private static readonly Lazy<Dictionary<uint, string>> Table = new(Load);
+
+    /// <summary>Tests: the table to answer from; null: the shipped one.</summary>
+    internal static Dictionary<uint, string>? Override;
+
+    /// <summary>The English name of buff <paramref name="id"/>, or null when the table has none.</summary>
+    public static string? English(uint id) => (Override ?? Table.Value).GetValueOrDefault(id);
+
+    /// <summary>How many buffs the shipped table names.</summary>
+    internal static int Count => Table.Value.Count;
+
+    internal static Dictionary<uint, string> Parse(TextReader text)
+    {
+        var d = new Dictionary<uint, string>();
+        while (text.ReadLine() is { } line)
+        {
+            if (line.Length == 0 || line[0] == '#') continue;
+            var tab = line.IndexOf('\t');
+            if (tab <= 0 || !uint.TryParse(line.AsSpan(0, tab), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var id)) continue;
+            var name = line[(tab + 1)..].Trim();
+            if (name.Length > 0) d[id] = name;
+        }
+        return d;
+    }
+
+    private static Dictionary<uint, string> Load()
+    {
+        try
+        {
+            using var s = typeof(GameBuffNames).Assembly.GetManifestResourceStream(Resource);
+            if (s == null) return new();
+            using var r = new StreamReader(s, Encoding.UTF8);
+            return Parse(r);
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or DecoderFallbackException)
+        {
+            return new();
+        }
+    }
+}
+
 internal sealed class GameNameTags(string resourceType, string arrayField, string idField, string nameField)
 {
     /// <summary>The game's buffs: <c>keen::BuffTypeCollectionResource.buffs[] {buffTypeId, name}</c>.</summary>

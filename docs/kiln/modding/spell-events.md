@@ -82,8 +82,27 @@ name: `Crosshair`, `Cursor`, `Spawner`, `RangedCrosshairOrTowardsCombatTarget`, 
 
 **`SpellImpactEvent`**: `Kind` (`Hit`, `Heal`, `Buff`, `Landed`), `Caster`, `IsNpc`, `Spell`, `Staff`, `SpellName`,
 `Delivery` (the entity whose program makes the impact: the bolt, the explosion, the beam, the zone), `ProgramId`, `Target`
-(none for `Landed`), `Position`, `Normal`, `Damage` (the hit's per-type factors), `AttackCategoryMask`, `Buff`, `Cancel()`,
-`IsCanceled`, `Apply()`.
+(the creature; none for `Landed`), `Part` and `IsWeakSpot` (the weak spot it touched), `IsRepeat`, `Position`, `Normal`,
+`Damage` (the hit's per-type factors), `AttackCategoryMask`, `Buff`, `Cancel()`, `IsCanceled`, `Apply()`.
+- **One impact per creature and hit** (since 0.2.0-dev.32.37). A creature's weak spot (a Vukah's head) and its other hit
+  zones are entities of their own, and a delivery that touches the weak spot and the body in the same step makes a hit on
+  each. `OnImpact` reports the first, on the creature: `Target` is the creature, `Part` the weak spot it touched (none for a
+  hit on the body itself). The rest of that hit's parts are not reported, so a heal per hit or a stack per hit counts once;
+  the game itself keeps one hit per creature and impact. A handler registered with `OnImpact(handler, eachPart: true)` sees
+  them too, with `IsRepeat` true. What the first impact's handlers decided stands for the others: a hit cancelled on the
+  weak spot stays cancelled on the body. A new step is a new hit (a zone's next tick, a beam's next pulse).
+
+```csharp
+// one stack per hit, more on a weak spot
+SpellEvents.OnImpact((ref SpellImpactEvent e) =>
+{
+    if (e.Kind == SpellImpactKind.Hit) AddStacks(e.Target, e.IsWeakSpot ? 2 : 1);
+});
+```
+
+- `EntityDamagedEvent` reports health changes, one per entity whose health changed: a weak spot with health of its own
+  reports itself and its creature. `e.IsWeakSpot` is true on the weak spot's own event and `e.RootTarget` is the creature on
+  both; skip `IsWeakSpot` events to count each hit once.
 - `Apply()` runs the game's effect now and returns `SpellImpactOutcome(Ran, Landed, Blocked)`; later handlers see it done.
 - The damage the target takes and a kill are decided later in the same step: `EntityDamagedEvent` and `EntityDiedEvent`
   carry them, and `Abilities.CauseOf(e).Item` is the spell.

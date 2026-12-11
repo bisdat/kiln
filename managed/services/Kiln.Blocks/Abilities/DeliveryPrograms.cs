@@ -314,10 +314,10 @@ internal sealed partial class EffectEmitter
             _b.Call("SetTransform", null, place);
             _b.Pop();
         }
-        var vfx = z.Vfx;
-        // a game VFX with a radius parameter takes the zone's (lane D): a line has none
-        float? vfxRadius = z.Shape == AreaShape.Line ? null : z.Radius;
-        if (vfx != null && !moving) PlaceVfx(vfx.Seconds == null ? vfx with { Seconds = z.Seconds } : vfx, null, place, "Delivery", $"{path}.vfx", vfxRadius);
+        // its VFX: one in the middle, or copies along a line or around a ring (since 0.2.0-dev.32.37), each on a carrier that lives as long as the zone,
+        // or as long as the VFX plays when it loops (spawned again when it is gone)
+        var shows = z.Vfx is { } vfx ? ZoneVfx(z, vfx, moving, path) : null;
+        if (shows != null && !moving) shows.Place(this, place);
         var end = _b.V("end", ImpactType.Time);
         _b.Deadline(end, _b.VTime("seconds", z.Seconds));
         var every = _b.VTime("every", z.TickEvery);
@@ -339,8 +339,9 @@ internal sealed partial class EffectEmitter
             _b.Call("SetTransform", null, place);
             _b.Pop();
         }
-        // a zone that moves shows its VFX again where it is at each hit
-        if (vfx != null && moving) PlaceVfx(vfx.Seconds == null ? vfx with { Seconds = z.TickEvery } : vfx, null, place, "Delivery", $"{path}.vfx", vfxRadius);
+        // a zone that moves shows its VFX again where it is at each hit; one that stays and loops, again where a play has ended
+        if (shows != null && moving) shows.Place(this, place);
+        else if (shows is { Loop: true }) shows.Again(this);
         void Hits(IReadOnlyList<EffectRef> effects, int site, string at2)
         {
             switch (z.Shape)
@@ -378,6 +379,103 @@ internal sealed partial class EffectEmitter
         if (z.Moves is { } m) Move(m, place, at, (float)(m.Speed * z.TickEvery), id + 50, $"{path}.moves");
         _b.Goto(tick);
         _b.Mark(done);
+        // a loop's last plays go with the zone
+        if (shows is { Loop: true }) shows.End(this);
+    }
+
+    /// <summary>The most copies of a zone's VFX along a line or around a ring: what one zone spawns at a time.</summary>
+    internal const int MaxZoneVfx = 16;
+
+    /// <summary>Where a zone's VFX shows, from its place, in its own axes (+Z where it faces): the middle; along a line, a copy every
+    /// <see cref="ZoneBlock.VfxSpacing"/> metres (the line's width by default, at least 1 m) at the middle of each stretch; around a ring
+    /// (its middle circle) or a circle with a spacing (its edge), copies that far apart. At most <see cref="MaxZoneVfx"/>, spread evenly.</summary>
+    /// <param name="z">The zone.</param>
+    /// <param name="fills">The VFX draws at a radius of its own (a game VFX with a <c>radius</c> parameter): a ring shows it once, drawn at its radius,
+    /// unless a spacing is given.</param>
+    internal static IReadOnlyList<System.Numerics.Vector3> ZoneVfxOffsets(ZoneBlock z, bool fills)
+    {
+        static int Count(double span, double spacing, int least) => (int)Math.Clamp(Math.Ceiling(span / spacing - 1e-6), least, MaxZoneVfx);
+        switch (z.Shape)
+        {
+            case AreaShape.Line:
+            {
+                var n = Count(z.Length, z.VfxSpacing ?? Math.Max(z.Width, 1), 1);
+                return Enumerable.Range(0, n).Select(i => new System.Numerics.Vector3(0, 0, (i + 0.5f) * z.Length / n)).ToArray();
+            }
+            case AreaShape.Ring when z.VfxSpacing != null || !fills:
+            case AreaShape.Circle when z.VfxSpacing != null:
+            {
+                var r = z.Shape == AreaShape.Ring ? (z.Radius + z.Inner) / 2 : z.Radius;
+                var n = Count(2 * Math.PI * r, z.VfxSpacing ?? Math.Max(z.Radius - z.Inner, 1), 3);
+                return Enumerable.Range(0, n).Select(i => 2 * MathF.PI * i / n).Select(a => new System.Numerics.Vector3(r * MathF.Sin(a), 0, r * MathF.Cos(a))).ToArray();
+            }
+            default:
+                return [System.Numerics.Vector3.Zero];
+        }
+    }
+
+    private ZoneShows ZoneVfx(ZoneBlock z, VfxRef vfx, bool moving, string path)
+    {
+        if (z.VfxSpacing is { } spacing && !(float.IsFinite(spacing) && spacing > 0))
+            throw new BlockError(_ctx.Block, $"{path}.vfxSpacing", $"{spacing} must be more than 0: metres between copies of the VFX");
+        var loop = vfx.Loop && !moving;
+        // how long each carrier lives: the zone's (a moving zone's: till its next hit), or one play of a loop (null: the VFX's own length)
+        var r = loop ? vfx : vfx.Seconds == null ? vfx with { Seconds = moving ? z.TickEvery : z.Seconds } : vfx;
+        var probe = VfxData.Lower(_ctx, r, $"{path}.vfx", loops: true);
+        var offsets = ZoneVfxOffsets(z, VfxData.DrawsAtRadius(probe));
+        // one VFX in the middle of a circle or a ring draws at its radius (lane D); copies, and a line's, at their own size
+        var v = offsets.Count == 1 && z.Shape != AreaShape.Line ? VfxData.Lower(_ctx, r, $"{path}.vfx", radius: z.Radius, loops: true) : probe;
+        return new ZoneShows(v, VfxData.Carrier(_ctx, v), offsets, loop, $"{path}.vfx");
+    }
+
+    /// <summary>A zone's VFX: its copies' places from the zone's, and their carriers.</summary>
+    private sealed record ZoneShows(VfxTarget Vfx, Guid Carrier, IReadOnlyList<System.Numerics.Vector3> Offsets, bool Loop, string Path)
+    {
+        private readonly List<(int At, int Entity)> _copies = [];
+
+        /// <summary>Spawns every copy where the zone is now.</summary>
+        public void Place(EffectEmitter e, int place)
+        {
+            for (var i = 0; i < Offsets.Count; i++)
+            {
+                var at = place;
+                if (Offsets[i] != System.Numerics.Vector3.Zero)
+                {
+                    at = e._b.V($"zoneVfxAt{i}", ImpactType.Transform);
+                    e._b.Call("applyOffset", null, at, place, e._b.V($"zoneVfxOffset{i}", ImpactType.Float3, Float3(Offsets[i].X, Offsets[i].Y, Offsets[i].Z)), null, null);
+                    e._b.Pop();
+                }
+                var entity = e.PlaceCarrier(Vfx, null, at, "Delivery", Path, Carrier, i == 0 ? null : $"carrierEntityDelivery{i}");
+                if (_copies.Count < Offsets.Count) _copies.Add((at, entity));
+            }
+        }
+
+        /// <summary>A copy whose play has ended (its carrier is gone) plays again where it was.</summary>
+        public void Again(EffectEmitter e)
+        {
+            for (var i = 0; i < _copies.Count; i++)
+            {
+                var playing = e._b.NewLabel();
+                e._b.Call("isValidEntity", null, _copies[i].Entity);
+                e._b.IfTrue(playing);
+                e.PlaceCarrier(Vfx, null, _copies[i].At, "Delivery", Path, Carrier, i == 0 ? null : $"carrierEntityDelivery{i}");
+                e._b.Mark(playing);
+            }
+        }
+
+        /// <summary>What still plays when the zone ends goes with it.</summary>
+        public void End(EffectEmitter e)
+        {
+            foreach (var (_, entity) in _copies)
+            {
+                var gone = e._b.NewLabel();
+                e._b.Call("isValidEntity", null, entity);
+                e._b.IfFalse(gone);
+                e._b.Call("destroyEntity", null, entity);
+                e._b.Pop();
+                e._b.Mark(gone);
+            }
+        }
     }
 
     // A zone's step: on along where it faces, or after the caster's nearest enemy, as far as the step goes (and no further than them).

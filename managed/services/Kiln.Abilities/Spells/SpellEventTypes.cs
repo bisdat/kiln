@@ -327,8 +327,11 @@ public readonly unsafe ref struct SpellImpactEvent
     private readonly EntityId _caster;
     private readonly uint _spell, _staff;
     private readonly ref bool _canceled;
+    private readonly EntityId _root, _part;
+    private readonly bool _repeat;
 
-    internal SpellImpactEvent(NativeCall call, SpellImpactKind kind, EntityId caster, uint spell, uint staff, ref bool canceled)
+    internal SpellImpactEvent(NativeCall call, SpellImpactKind kind, EntityId caster, uint spell, uint staff, ref bool canceled,
+        EntityId root = default, EntityId hit = default, bool repeat = false)
     {
         _call = call;
         _kind = kind;
@@ -336,6 +339,9 @@ public readonly unsafe ref struct SpellImpactEvent
         _spell = spell;
         _staff = staff;
         _canceled = ref canceled;
+        _root = root;
+        _part = hit != root ? hit : EntityId.None;
+        _repeat = repeat;
     }
 
     /// <summary>What the impact is.</summary>
@@ -357,13 +363,22 @@ public readonly unsafe ref struct SpellImpactEvent
     /// <summary>That program's id (FNV-1a-32 of its GUID).</summary>
     public uint ProgramId => _call.ProgramId;
 
-    /// <summary>What was hit or buffed; <see cref="EntityId.None"/> for <see cref="SpellImpactKind.Landed"/>.</summary>
-    public EntityId Target => _kind switch
-    {
-        SpellImpactKind.Hit or SpellImpactKind.Heal => _call.GetEntity(2),
-        SpellImpactKind.Buff => _call.GetEntity(1),
-        _ => EntityId.None,
-    };
+    /// <summary>The creature hit or buffed: for a hit on a weak spot (or another of its parts), the creature it belongs to (the part is
+    /// <see cref="Part"/>); <see cref="EntityId.None"/> for <see cref="SpellImpactKind.Landed"/>.</summary>
+    public EntityId Target => _kind == SpellImpactKind.Landed ? EntityId.None
+        : !_root.IsNone ? _root
+        : _kind == SpellImpactKind.Buff ? _call.GetEntity(1) : _call.GetEntity(2);
+
+    /// <summary>The weak spot (or other part) of <see cref="Target"/> that the delivery touched, when it was one: the entity the game's hit
+    /// names. <see cref="EntityId.None"/> for a hit on the creature itself. Since 0.2.0-dev.32.37.</summary>
+    public EntityId Part => _part;
+
+    /// <summary>The delivery touched a weak spot (or another part) of <see cref="Target"/>: <see cref="Part"/> is set. Since 0.2.0-dev.32.37.</summary>
+    public bool IsWeakSpot => !_part.IsNone;
+
+    /// <summary>Another part's impact of a hit already reported on the same creature in this step: only handlers registered with
+    /// <c>eachPart</c> see these (<see cref="SpellEvents.OnImpact"/>). Since 0.2.0-dev.32.37.</summary>
+    public bool IsRepeat => _repeat;
 
     /// <summary>Where it happened (the hit's or the touch's point; a buff: default).</summary>
     public WorldPosition Position => _kind switch

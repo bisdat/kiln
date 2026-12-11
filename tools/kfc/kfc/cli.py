@@ -23,6 +23,8 @@
     graph GUID                         one AnimationGraphResource2_0: states, clips, what enters each state
     vfx-params [-o FILE] [--build N]   the game VFX parameter catalog (kfc/vfxparams.py): each VFX's user parameters
                                        and defaults, for Kiln.Vfx's Data/game-vfx-params.tsv
+    buff-names [-o FILE] [--build N]   the game's buff names in English (kfc/buffnames.py), for Kiln.Api's
+                                       Data/game-buff-names.tsv: BuffId.DisplayName on a dedicated server
     terrain info|check|column|cook     the baked terrain's tiles: roots, a validator over every tile, one cell-column,
                                        a lab qualification pack (kfc/terraincli.py)
 
@@ -346,6 +348,16 @@ def cmd_vfx_params(c):
     print(_json.dumps(V.write(rows, out, c.args.build or "", sorted(names), svn), indent=1))
 
 
+def cmd_buff_names(c):
+    """The game's buff names in English (kfc/buffnames.py) -> Kiln.Api's Data/game-buff-names.tsv by default."""
+    import json as _json
+    from . import buffnames as B
+    out = Path(c.args.o) if c.args.o else Path(__file__).resolve().parents[3] / "managed/Kiln.Api/Data/game-buff-names.tsv"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    svn = c.kfc.version.split("|")[0].strip()
+    print(_json.dumps(B.write(B.build(c.kfc, c.types), out, c.args.build or "", svn), indent=1))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="kfc.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--game", default=str(DEFAULT_GAME))
@@ -399,6 +411,9 @@ def main(argv=None):
     p.add_argument("--model")
     p = sub.add_parser("graph")
     p.add_argument("guid")
+    p = sub.add_parser("buff-names")
+    p.add_argument("-o", help="output TSV (default managed/Kiln.Api/Data/game-buff-names.tsv)")
+    p.add_argument("--build", help="the client's Steam build, for the header")
     p = sub.add_parser("vfx-params")
     p.add_argument("-o", help="output TSV (default managed/services/Kiln.Vfx/Data/game-vfx-params.tsv)")
     p.add_argument("--build", help="the client's Steam build to name in the header (the data build, svn=, comes from the .kfc)")
@@ -411,7 +426,7 @@ def main(argv=None):
     return {"info": cmd_info, "types": cmd_types, "list": cmd_list, "get": cmd_get, "decode": cmd_decode,
      "content": cmd_content, "refs": cmd_refs, "model": cmd_model, "find-items": cmd_find_items,
      "find-templates": cmd_find_templates, "map-markers": cmd_map_markers, "clip": cmd_clip, "graph": cmd_graph,
-     "vfx-params": cmd_vfx_params}[a.cmd](c)
+     "vfx-params": cmd_vfx_params, "buff-names": cmd_buff_names}[a.cmd](c)
 
 
 if __name__ == "__main__":

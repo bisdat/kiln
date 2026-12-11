@@ -284,7 +284,14 @@ internal sealed partial class EffectEmitter
     internal void PlaceVfx(VfxRef r, int? target, int? origin, string tag, string path, float? radius = null)
     {
         var v = VfxData.Lower(_ctx, r, path, radius: radius);
-        var template = _b.VGuid($"carrier{tag}", ImpactType.Template, VfxData.Carrier(_ctx, v));
+        PlaceCarrier(v, target, origin, tag, path);
+    }
+
+    /// <summary>Spawns the carrier of a VFX already lowered (<see cref="PlaceVfx"/>); its entity is <c>carrierEntity{tag}</c> (or
+    /// <paramref name="entityName"/>). <paramref name="carrier"/>: the carrier template, when the caller made it already.</summary>
+    internal int PlaceCarrier(VfxTarget v, int? target, int? origin, string tag, string path, Guid? carrier = null, string? entityName = null)
+    {
+        var template = _b.VGuid($"carrier{tag}", ImpactType.Template, carrier ?? VfxData.Carrier(_ctx, v));
         var place = origin ?? 0;
         if (target is { } t)
         {
@@ -298,8 +305,10 @@ internal sealed partial class EffectEmitter
             }
         }
         var no = _b.VBool("no", false);
-        _b.Call("spawnEntity", null, _b.V($"carrierEntity{tag}", ImpactType.Entity), no, no, no, no, template, place, null, null, null, null, null, null);
+        var entity = _b.V(entityName ?? $"carrierEntity{tag}", ImpactType.Entity);
+        _b.Call("spawnEntity", null, entity, no, no, no, no, template, place, null, null, null, null, null, null);
         _b.Pop();
+        return entity;
     }
 
     private void Hit(EffectBlock e, int target, int id)

@@ -157,7 +157,9 @@ SpellEvents.OnImpact((ref SpellImpactEvent e) => { if (e.Kind == SpellImpactKind
   `Buff`, `Delivery`, `ProgramId`, `SpellName`/`StaffName`. `Cancel()` = that impact ignored (no damage, buff, follow-up
   debuff; a world touch passes through for the step and ends that step's collision loop); `Apply()` runs it now and returns
   `SpellImpactOutcome(Ran, Landed, Blocked)`. Damage taken and kills: later in the
-  step, `EntityDamagedEvent`/`EntityDiedEvent` with `Abilities.CauseOf(e).Item` = the spell.
+  step, `EntityDamagedEvent`/`EntityDiedEvent` with `Abilities.CauseOf(e).Item` = the spell. **One impact per creature per
+  hit**: a weak spot touched with its body in one step is one impact, `Target` = the creature, `Part`/`IsWeakSpot` = the weak
+  spot; `OnImpact(h, eachPart: true)` also sees the other parts (`IsRepeat`), with the first's cancel standing for them.
 - **Creatures** raise `OnCast` with a spell item and `OnImpact` for spell items' and Magic hits (`IsNpc`); never start/ready.
   The caster's own client predicted start and ready and follows the server. Page: `docs/kiln/modding/spell-events.md`.
 **Costs and regeneration (dev.32.37).** Two generic hooks for a mod's own stats (attunement, vigor) or any rule:

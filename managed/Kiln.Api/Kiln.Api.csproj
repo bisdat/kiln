@@ -107,5 +107,7 @@
        in, so a missing or broken file never puts keys on screen -->
   <ItemGroup>
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)../../runtime/locales/en.json" LogicalName="Kiln.locales.en.json" Link="locales/en.json" />
+    <!-- The game's buff names in English (tools/kfc/kfc.py buff-names): BuffId.DisplayName on a dedicated server. -->
+    <EmbeddedResource Include="Data/game-buff-names.tsv" LogicalName="Kiln.game-buff-names.tsv" />
   </ItemGroup>
 </Project>

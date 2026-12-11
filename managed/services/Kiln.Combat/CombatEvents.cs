@@ -476,7 +476,8 @@ public sealed class EntityFallEvent : CancelableEvent, IEntityEvent
 /// <summary>A hit changed an entity's health (after the fact; observe only). One event per entity whose Health
 /// changed: a hit on a weakspot that propagates to its creature reports the creature, and the weak spot too when it has
 /// health of its own (each level of the hit that changed, the same <see cref="ImpactId"/> and <see cref="RootTarget"/>). To
-/// count hits, count one per (<see cref="ImpactId"/>, <see cref="RootTarget"/>).</summary>
+/// count hits (a heal per hit, a stack per hit), skip the weak spot's own event: <c>if (e.IsWeakSpot) return;</c>, or count
+/// one per (<see cref="ImpactId"/>, <see cref="RootTarget"/>).</summary>
 public sealed class EntityDamagedEvent : KilnEvent, IEntityEvent
 {
     private readonly DamageVector _damageParts;
@@ -518,6 +519,11 @@ public sealed class EntityDamagedEvent : KilnEvent, IEntityEvent
     /// for a hit on the creature itself. The same on every event of one hit, so (<see cref="ImpactId"/>, RootTarget) is one
     /// hit. Since 0.2.0-dev.32.37.</summary>
     public EntityId RootTarget { get; }
+    /// <summary>This event is a weak spot's (or another body part's) own: <see cref="Target"/> is the part that was hit and has
+    /// health of its own, <see cref="RootTarget"/> its creature, whose event for the same hit comes too. False on the creature's
+    /// event and for a hit on the creature itself. <c>if (e.IsWeakSpot) return;</c> counts each hit once. Since
+    /// 0.2.0-dev.32.37.</summary>
+    public bool IsWeakSpot => Target != RootTarget;
     /// <summary>The root attacker (the player for player hits, the creature for creature hits); None if unknown.</summary>
     public EntityId Attacker { get; }
     /// <summary>The direct source: weapon, projectile, spell or the attacker itself.</summary>

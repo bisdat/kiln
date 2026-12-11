@@ -543,3 +543,28 @@ static readonly Kiln.Stat.WandDamage -> Kiln.Stat!
 static readonly Kiln.StationKind.Loom -> Kiln.StationKind!
 static readonly Kiln.Stations.MaxTimeLeft -> System.TimeSpan
 static readonly Kiln.WandMoves.Spread -> Kiln.WandMoves!
+Kiln.StatusBlock.StunDiminish.get -> Kiln.StunDiminish?
+Kiln.StatusBlock.StunDiminish.init -> void
+Kiln.StatusBlock.StunImmune.get -> Kiln.StunImmunity
+Kiln.StatusBlock.StunImmune.init -> void
+Kiln.StunDiminish
+Kiln.StunDiminish.<Clone>$() -> Kiln.StunDiminish!
+Kiln.StunDiminish.Equals(Kiln.StunDiminish? other) -> bool
+Kiln.StunDiminish.Factor.get -> double
+Kiln.StunDiminish.Factor.init -> void
+Kiln.StunDiminish.StunDiminish() -> void
+Kiln.StunDiminish.Window.get -> double
+Kiln.StunDiminish.Window.init -> void
+Kiln.StunImmunity
+Kiln.StunImmunity.Boss = 1 -> Kiln.StunImmunity
+Kiln.StunImmunity.Elite = 2 -> Kiln.StunImmunity
+Kiln.StunImmunity.None = 0 -> Kiln.StunImmunity
+Kiln.VfxRef.Loop.get -> bool
+Kiln.VfxRef.Loop.init -> void
+Kiln.ZoneBlock.VfxSpacing.get -> float?
+Kiln.ZoneBlock.VfxSpacing.init -> void
+override Kiln.StunDiminish.Equals(object? obj) -> bool
+override Kiln.StunDiminish.GetHashCode() -> int
+override Kiln.StunDiminish.ToString() -> string!
+static Kiln.StunDiminish.operator !=(Kiln.StunDiminish? left, Kiln.StunDiminish? right) -> bool
+static Kiln.StunDiminish.operator ==(Kiln.StunDiminish? left, Kiln.StunDiminish? right) -> bool

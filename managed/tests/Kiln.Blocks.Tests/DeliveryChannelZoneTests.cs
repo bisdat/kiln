@@ -112,13 +112,91 @@ public sealed class DeliveryChannelZoneTests
 
     // ---- K8 / K9: zones -----------------------------------------------------------------------------------------
 
-    private static Vm Zone(ZoneBlock z, Vector3[] positions, Vector3 caster = default, Vector3? aim = null)
+    private static Vm Zone(ZoneBlock z, Vector3[] positions, Vector3 caster = default, Vector3? aim = null, double carrierLife = double.PositiveInfinity)
     {
-        var ctx = new BlockContext(new ModBlocks("zone-test", 1), "ability zone");
+        var mod = new ModBlocks("zone-test", 1);
+        var ctx = new BlockContext(mod, "ability zone") { Low = new Lowered(mod) };
         var (_, blob, _, _) = EffectEmitter.DeliveryProgram(ctx, "zone", z, "delivery", null, "onCast", false);
-        var vm = new Vm(blob) { Positions = positions, CasterAt = caster, AimAt = aim };
+        var vm = new Vm(blob) { Positions = positions, CasterAt = caster, AimAt = aim, CarrierLife = carrierLife, Low = ctx.Low };
         vm.Run(steps: 400, dt: 0.05);
         return vm;
+    }
+
+    // ---- a zone's VFX along its shape, for as long as it lasts (the More Spells author's Wall of Fire) ---------------------
+
+    // a VFX Kiln's catalog doesn't know: no radius of its own
+    private const string Pillar = "0b2a3c4d-1111-4222-8333-444455556666";
+
+    [Fact]
+    public void A_line_zones_vfx_burns_all_along_it_and_lives_as_long_as_the_zone()
+    {
+        var vm = Zone(new ZoneBlock { Shape = AreaShape.Line, Length = 10, Width = 2, Seconds = 4, Vfx = new VfxRef(Pillar), Effects = [new EffectBlock { Heal = 1 }] }, []);
+        Assert.Equal([1f, 3f, 5f, 7f, 9f], vm.Spawns.Select(x => x.At.Z));
+        Assert.All(vm.Spawns, x => Assert.Equal((0, 0f), (x.Step, x.At.X)));
+        // one carrier, the zone's time
+        var carrier = Assert.Single(vm.Low!.Json["templates"]!.AsArray());
+        Assert.Equal(4.0, (double)carrier!["fields"]!["LifeTime.lifeTime"]!);
+        // a spacing of its own, and never more than 16
+        vm = Zone(new ZoneBlock { Shape = AreaShape.Line, Length = 10, Width = 2, VfxSpacing = 5, Seconds = 1, Vfx = new VfxRef(Pillar), Effects = [new EffectBlock { Heal = 1 }] }, []);
+        Assert.Equal([2.5f, 7.5f], vm.Spawns.Select(x => x.At.Z));
+        vm = Zone(new ZoneBlock { Shape = AreaShape.Line, Length = 100, Width = 1, Seconds = 1, Vfx = new VfxRef(Pillar), Effects = [new EffectBlock { Heal = 1 }] }, []);
+        Assert.Equal(EffectEmitter.MaxZoneVfx, vm.Spawns.Count);
+    }
+
+    [Fact]
+    public void A_ring_zones_vfx_goes_around_it_unless_the_vfx_draws_at_a_radius()
+    {
+        var vm = Zone(new ZoneBlock { Shape = AreaShape.Ring, Radius = 6, Inner = 2, Seconds = 2, Vfx = new VfxRef(Pillar), Effects = [new EffectBlock { Heal = 1 }] }, []);
+        Assert.Equal(7, vm.Spawns.Count);   // around its middle circle (4 m), its width (4 m) apart
+        Assert.All(vm.Spawns, x => Assert.Equal(4f, x.At.Length(), 3));
+        // a game VFX with a radius parameter: one, drawn at the ring's radius
+        var radiusVfx = Vfx.GameLayouts.First(l => l.Find("radius") is { Type: VfxParameterType.Float } && VfxData.Refusal(l) == null);
+        vm = Zone(new ZoneBlock { Shape = AreaShape.Ring, Radius = 6, Inner = 2, Seconds = 2, Vfx = new VfxRef(radiusVfx.Vfx.ToString()), Effects = [new EffectBlock { Heal = 1 }] }, []);
+        Assert.Equal(Vector3.Zero, Assert.Single(vm.Spawns).At);
+        // with a spacing, copies of that one too; a circle with a spacing has them on its edge
+        vm = Zone(new ZoneBlock { Shape = AreaShape.Ring, Radius = 6, Inner = 2, VfxSpacing = 2, Seconds = 2, Vfx = new VfxRef(radiusVfx.Vfx.ToString()), Effects = [new EffectBlock { Heal = 1 }] }, []);
+        Assert.Equal(13, vm.Spawns.Count);
+        vm = Zone(new ZoneBlock { Radius = 3, VfxSpacing = 3, Seconds = 2, Vfx = new VfxRef(Pillar), Effects = [new EffectBlock { Heal = 1 }] }, []);
+        Assert.Equal(7, vm.Spawns.Count);
+        Assert.All(vm.Spawns, x => Assert.Equal(3f, x.At.Length(), 3));
+        // a circle: one in the middle, as before
+        Assert.Single(Zone(new ZoneBlock { Radius = 3, Seconds = 2, Vfx = new VfxRef(Pillar), Effects = [new EffectBlock { Heal = 1 }] }, []).Spawns);
+    }
+
+    [Fact]
+    public void A_moving_line_shows_its_copies_where_it_is_at_each_hit()
+    {
+        var vm = Zone(new ZoneBlock { Shape = AreaShape.Line, Length = 4, Width = 2, Seconds = 2, TickEvery = 1, Moves = new ZoneMotion { Speed = 1 }, Vfx = new VfxRef(Pillar),
+            Effects = [new EffectBlock { Heal = 1 }] }, []);
+        Assert.Equal([(0, 1f), (0, 3f), (20, 2f), (20, 4f)], vm.Spawns.Select(x => (x.Step, x.At.Z)));
+    }
+
+    [Fact]
+    public void A_looping_zone_vfx_plays_again_when_it_ends_and_goes_with_the_zone()
+    {
+        // a 1 s VFX on a 3 s zone that hits every 0.4 s: played at 0, then at the first hit after each play has ended (1.2 and 2.4 s), two pillars
+        // each; what still plays when the zone ends is destroyed
+        var vm = Zone(new ZoneBlock { Shape = AreaShape.Line, Length = 4, Width = 2, Seconds = 3, TickEvery = 0.4, Vfx = new VfxRef(Pillar) { Seconds = 1, Loop = true },
+            Effects = [new EffectBlock { Heal = 1 }] }, [], carrierLife: 1);
+        Assert.Equal([0, 0, 24, 24, 48, 48], vm.Spawns.Select(x => x.Step));
+        Assert.Equal(vm.Spawns.TakeLast(2).Select(x => x.Id), vm.Destroyed);
+        var carrier = Assert.Single(vm.Low!.Json["templates"]!.AsArray());
+        Assert.Equal(1.0, (double)carrier!["fields"]!["LifeTime.lifeTime"]!);
+        // without a loop: once, for the zone's time
+        vm = Zone(new ZoneBlock { Shape = AreaShape.Line, Length = 4, Width = 2, Seconds = 3, TickEvery = 0.4, Vfx = new VfxRef(Pillar), Effects = [new EffectBlock { Heal = 1 }] }, [], carrierLife: 3);
+        Assert.Equal(2, vm.Spawns.Count);
+        Assert.Empty(vm.Destroyed);
+    }
+
+    [Fact]
+    public void Only_a_zone_loops_its_vfx()
+    {
+        var e = Assert.Throws<BlockError>(() => Compiler.Lower(ItemCompileGoldenTests.NewMod(), "lit", new StatusBlock { Name = "Lit", Seconds = 4, Vfx = new VfxRef(Pillar) { Loop = true } }));
+        Assert.Equal("vfx.loop", e.Field);
+        e = Assert.Throws<BlockError>(() => Spell($$"""{ "name": "L", "cast": { "manaCost": 1 }, "delivery": { "type": "cone", "vfx": { "name": "{{Pillar}}", "loop": true }, "effects": [ { "heal": 1 } ] } }"""));
+        Assert.Equal("delivery.vfx.loop", e.Field);
+        e = Assert.Throws<BlockError>(() => Spell($$"""{ "name": "L", "cast": { "manaCost": 1 }, "delivery": { "type": "zone", "shape": "line", "length": 6, "vfxSpacing": 0, "seconds": 2, "vfx": "{{Pillar}}", "effects": [ { "heal": 1 } ] } }"""));
+        Assert.Equal("delivery.vfxSpacing", e.Field);
     }
 
     private static IEnumerable<uint> FirstTick(Vm vm) => vm.Hits.Where(h => h.Step == vm.Hits[0].Step).Select(h => h.Who).Order();
@@ -326,6 +404,11 @@ public sealed class DeliveryChannelZoneTests
         public readonly List<(int Step, uint Who, int Amount)> Heals = [];
         public readonly List<Vector3> Moves = [];
         public readonly List<byte> SpawnFactions = [];
+        public readonly List<(int Step, uint Id, Vector3 At)> Spawns = [];
+        public readonly List<uint> Destroyed = [];
+        public double CarrierLife = double.PositiveInfinity;
+        public Lowered? Low;
+        private readonly Dictionary<uint, long> _ends = [];
 
         public Vm(byte[] blob)
         {
@@ -455,8 +538,18 @@ public sealed class DeliveryChannelZoneTests
                     Heals.Add((_step, (uint)Get(a[3]), (int)Get(a[5])));
                     break;
                 case 0xac31b17d: return Friends.Contains((uint)Get(a[1])) ? 1 : 0; // isFriend
-                case 0x61b11b03: Put(a[0], 200); SpawnFactions.Add((byte)Get(a[12])); break; // spawnEntity
-                case 0xcf3810a6: case 0x93e40aa9: break; // isValidEntity, destroyFactionQuery
+                case 0x61b11b03: // spawnEntity: a new entity, which a carrier's LifeTime ends
+                {
+                    var id = 200u + (uint)Spawns.Count;
+                    Put(a[0], id);
+                    Spawns.Add((_step, id, Vec(a[6])));
+                    SpawnFactions.Add((byte)Get(a[12]));
+                    if (double.IsFinite(CarrierLife)) _ends[id] = _now + (long)Math.Round(CarrierLife * 1e9);
+                    break;
+                }
+                case 0xcf3810a6: { var e = (uint)Get(a[0]); return !Destroyed.Contains(e) && (!_ends.TryGetValue(e, out var end) || _now < end) ? 1 : 0; } // isValidEntity
+                case 0xc691c4da: Destroyed.Add((uint)Get(a[0])); break; // destroyEntity
+                case 0x93e40aa9: break; // destroyFactionQuery
                 case var h when h == EffectEmitter.AimPointNative: // the caster's aim point, or nothing written
                     if (AimAt is not { } aim) return 0;
                     PutVec(a[2], aim);

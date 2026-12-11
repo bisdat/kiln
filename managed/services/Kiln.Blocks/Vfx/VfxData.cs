@@ -31,14 +31,22 @@ internal sealed record VfxTarget(string Text, Guid? Known, string? GameName, Vfx
     /// its block is written (the reference sets something, or its GUID's layout is known when the block compiles).</summary>
     public float? FillRadius { get; init; }
 
+    /// <summary>How long it plays (<see cref="VfxRef.Seconds"/>, or the zone's): a game VFX with a number parameter <c>duration</c> that the reference leaves
+    /// alone runs that long, whenever its block is written (as <see cref="FillRadius"/>). Since 0.2.0-dev.32.37.</summary>
+    public float? FillDuration { get; init; }
+
+    /// <summary>It plays again each time it ends (<see cref="VfxRef.Loop"/>: a zone's). Since 0.2.0-dev.32.37.</summary>
+    public bool Loop { get; init; }
+
     /// <summary>The reference sets something of a game VFX's block.</summary>
     public bool SetsGame => GameParams is { Count: > 0 } || Tint != null || Size != null;
 
     /// <summary>A block is written for this VFX: a Kiln VFX's play settings, or a game VFX's values. A zone's radius alone writes one only for a VFX whose layout is
     /// known now (by GUID) and can take a block of Kiln's: by name it would add the parameter components before Kiln knows the VFX.</summary>
-    public bool HasBlock => Play != null || SetsGame || (FillRadius != null && Known is { } g && FillsRadius(g));
+    public bool HasBlock => Play != null || SetsGame || (Known is { } g && ((FillRadius != null && Fills(g, "radius")) || (FillDuration != null && Fills(g, "duration"))));
 
-    private static bool FillsRadius(Guid vfx) => Kiln.Vfx.Layout(VfxId.Of(vfx)) is { } l && VfxData.Refusal(l) == null && l.Find("radius") is { Type: VfxParameterType.Float };
+    private static bool Fills(Guid vfx, string parameter) =>
+        Kiln.Vfx.Layout(VfxId.Of(vfx)) is { } l && VfxData.Refusal(l) == null && l.Find(parameter) is { Type: VfxParameterType.Float };
 }
 
 /// <summary>A game VFX's name, as the running game answers it.</summary>
@@ -75,14 +83,17 @@ internal static class VfxData
     /// <param name="path">Where it is in the block, for errors.</param>
     /// <param name="defaultSlot">Where it shows when the field does not say.</param>
     /// <param name="radius">The radius of the zone or area it shows: a game VFX's <c>radius</c> follows it unless the reference sets it.</param>
+    /// <param name="loops">The place plays it again each time it ends (a zone): <see cref="VfxRef.Loop"/> is an error anywhere else.</param>
     /// <remarks>Since 0.2.0-dev.32.37 every route lays a game VFX's block out from Kiln.Vfx's catalog of the game's VFX, so parameters, <see cref="VfxRef.Tint"/> and
     /// <see cref="VfxRef.Size"/> work on casts, statuses, effects, deliveries, projectiles and props alike; <see cref="Component"/> without a component list (an item's
     /// look) refuses them.</remarks>
-    public static VfxTarget Lower(BlockContext ctx, VfxRef r, string path, Slot defaultSlot = Slot.Root, float? radius = null)
+    public static VfxTarget Lower(BlockContext ctx, VfxRef r, string path, Slot defaultSlot = Slot.Root, float? radius = null, bool loops = false)
     {
         var name = r.Name?.Trim();
         if (string.IsNullOrEmpty(name)) throw new BlockError(ctx.Block, path, "a VFX needs a name: a VfxBlock of this mod, \"other-mod:name\", or \"game:<name>\" for one of the game's");
         if (r.Seconds is <= 0) throw new BlockError(ctx.Block, $"{path}.seconds", $"{r.Seconds} must be more than 0");
+        if (r.Loop && !loops)
+            throw new BlockError(ctx.Block, $"{path}.loop", "only a zone's VFX loops (the zone plays it again each time it ends): here the game plays it once; give it Seconds, or a game VFX's duration parameter");
         if (r.Size is { } size && (!float.IsFinite(size) || size < 0)) throw new BlockError(ctx.Block, $"{path}.size", $"{size} is not a size: a number from 0");
         Color? tint = null;
         if (r.Tint is { } t) tint = ColourOf(t) ?? throw new BlockError(ctx.Block, $"{path}.tint", $"\"{t}\" is not a colour: #rrggbb or #rrggbbaa");
@@ -110,8 +121,9 @@ internal static class VfxData
                 gameSize = null;
                 radius = null;
             }
+            float? duration = r.Seconds is { } secs && VfxLayouts.Unusable is null ? (float)secs : null;
             var target = new VfxTarget(game, Guid.TryParse(game, out var g) ? g : null, Guid.TryParse(game, out _) ? null : game, null, slot, r.Offset, r.Attach, r.Seconds, ctx.Block, path)
-            { GameParams = gameParams, Tint = tint, Size = gameSize, FillRadius = radius };
+            { GameParams = gameParams, Tint = tint, Size = gameSize, FillRadius = radius, FillDuration = duration, Loop = r.Loop };
             // a GUID's layout is known now: a wrong name or type is said here, not when content is ready
             if (target.Known is { } known && target.SetsGame) GameBlock(target, known, null, (why) => new BlockError(ctx.Block, $"{path}.parameters", why));
             return target;
@@ -128,7 +140,7 @@ internal static class VfxData
             if (r.Size is { } kilnSize) values["size"] = kilnSize;
             var play = values.Count > 0 ? VfxParameterBlock.Of(values, (field, why) => new BlockError(ctx.Block, field == "color" && r.Tint != null ? $"{path}.tint"
                 : field == "size" && r.Size != null ? $"{path}.size" : $"{path}.parameters.{field}", why)) : null;
-            return new VfxTarget(text, v.Guid, null, v.Block, slot, r.Offset, r.Attach, r.Seconds, ctx.Block, path) { Play = play };
+            return new VfxTarget(text, v.Guid, null, v.Block, slot, r.Offset, r.Attach, r.Seconds, ctx.Block, path) { Play = play, Loop = r.Loop };
         }
         if (handle != null) throw new BlockError(ctx.Block, path, $"\"{name}\" is a {handle.BlockType.Name.Replace("Block", "").ToLowerInvariant()}, not a VFX");
         var own = ctx.Mod.Handles.Where(x => x.Value is BlockHandle<VfxBlock>).Select(x => x.Key).Order();
@@ -167,6 +179,8 @@ internal static class VfxData
             values.Set(layout.SizeParameter?.Name ?? throw error($"{layout.DisplayName} has no size parameter; it has {layout.Describe()}"), size);
         if (v.FillRadius is { } radius && layout.Find("radius") is { Type: VfxParameterType.Float } && values.Items.All(x => x.Hash != VfxParam.Fnv1a("radius")))
             values.Set("radius", radius);
+        if (v.FillDuration is { } duration && layout.Find("duration") is { Type: VfxParameterType.Float } && values.Items.All(x => x.Hash != VfxParam.Fnv1a("duration")))
+            values.Set("duration", duration);
         try
         {
             return start is { Length: VfxLayout.Words } own ? layout.Apply(own, values) : layout.Block(values);
@@ -175,6 +189,16 @@ internal static class VfxData
         {
             throw error(e.Message);
         }
+    }
+
+    /// <summary>The VFX draws at a radius of its own: a game VFX whose layout (by its GUID, or by the template the catalog says carries it) has a number
+    /// parameter <c>radius</c>. A Kiln VFX, or a game VFX Kiln has no layout for, does not (a zone shows copies of it instead). Since 0.2.0-dev.32.37.</summary>
+    internal static bool DrawsAtRadius(VfxTarget v)
+    {
+        if (v.Block != null) return false;
+        var layout = v.Known is { } g ? Kiln.Vfx.Layout(VfxId.Of(g))
+            : v.GameName is { } name ? VfxLayouts.Game.FirstOrDefault(l => string.Equals(l.CarrierTemplate, name, StringComparison.Ordinal)) : null;
+        return layout?.Find("radius") is { Type: VfxParameterType.Float };
     }
 
     /// <summary>Why Kiln won't write a block of its own for this VFX, or null. A VFX that takes a model, a mesh or a joint collection has them twice: their GUIDs in
@@ -376,6 +400,7 @@ internal static class VfxData
         if (v.Play is { } play) text.AppendJoin(',', play);
         foreach (var p in v.GameParams?.Items ?? []) text.Append($";{p.Hash:x8}:{p.Type:x8}:{Convert.ToHexString(p.Data)}");
         text.Append($";t{v.Tint};s{v.Size};r{v.FillRadius}");
+        if (v.FillDuration is { } d) text.Append($";d{d}");
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text.ToString())))[..10].ToLowerInvariant();
     }
 

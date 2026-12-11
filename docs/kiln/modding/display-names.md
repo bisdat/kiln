@@ -157,7 +157,7 @@ other `DisplayName`:
 | `StationStack` | as `ItemInfo.DisplayName` ("Nothing" for no item: never empty) |
 | `CreatureTemplate`, `TemplateInfo` | Kiln's catalog, derived from `Name` |
 | `CreatureInfo`, `EntityInfo`, `TrackedEntity` | the template's `DisplayName`, derived from the template name, the entity id |
-| `EntityBuff`, `PlayerBuff` (and `DisplayNameIn`) | the game's text of the buff's name tag, "Buff 1a2b3c4d" (a mod's buff clone has no Mod step here: its `GameDataEntry` has) |
+| `EntityBuff`, `PlayerBuff` (and `DisplayNameIn`) | the game's text of the buff's name tag, Kiln's shipped English name (since 0.2.0-dev.32.37), "Buff 1a2b3c4d" (a mod's buff clone has no Mod step here: its `GameDataEntry` has) |
 | `SkillNode` (and `DisplayNameIn`), `UnlockedSkillNode`, `ClientSkillNode`, `GameNodeInfo` | the game's text of the node's name tag, derived from `GameNodeInfo.Name`, "Skill 81d8b64f" |
 | `KnowledgeNpc`, `JournalQuest`, `Spire`, `FlameShrine`, `Boss`, `Survivor` (and `DisplayNameIn`) | the game's text of `NameTag`, derived from the debug name or id |
 | `QuestEntry` (and `DisplayNameIn`) | vanilla: as `JournalQuest`; a Kiln quest: its definition's name (Mod) |
@@ -227,7 +227,11 @@ A dedicated server's game data has no texts: the game ships them with its client
 - **Items**: Kiln's shipped English names (4,390 items, Patch #2's included), the mods' names, and derived names for the rest
   (items of a newer game build).
 - **Creatures and templates**: Kiln's shipped English names, else derived.
-- **Buffs, skill nodes, perks, quests, NPCs, spires, shrines, bosses, recipe and workshop texts**: English when the
+- **Buffs** (since 0.2.0-dev.32.37): Kiln's shipped English names of the game's buffs (`BuffId.DisplayName`, `GameBuffs`,
+  `EntityBuff`; source `Catalog`: 217 of the game's 278, the ones with a name; "Burning", not "Buff 25e2886a"), read from the
+  client's data by `tools/kfc/kfc.py buff-names` (`managed/Kiln.Api/Data/game-buff-names.tsv`, its header names the build).
+  Names are only text, so the table answers on any game build; a server with a Kiln catalog has the game's own text first.
+- **Skill nodes, perks, quests, NPCs, spires, shrines, bosses, recipe and workshop texts**: English when the
   server has a Kiln catalog of the owner's game (`kiln catalog build --side client`, then copy `client.json` to the
   server's `kiln/catalog/`; [texts.md](texts.md)), else derived. The ids and name tags themselves are in the server's
   data: Kiln reads `BuffTypeCollectionResource` and `SkillTreeResource` there too.

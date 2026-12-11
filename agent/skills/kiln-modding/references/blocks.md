@@ -166,7 +166,10 @@ joined-server actions need a client check. Wiki: [UI blocks](https://frostdev.io
   (aura); `Moves = new ZoneMotion { Speed, Toward = ZoneToward.Forward | NearestEnemy, SeekRange }`; `OnStart` (first hit's
   burst before `Effects`). `ZoneToward.Aim` (+ `AimRange`) drifts toward the caster's aim point (kiln.AimPoint). Circle
   and ring need `Radius`. Moving zones pass through walls/ground; `Forward` keeps its height; a line is level (±Width/2).
-  `FollowsCaster` with `Moves` or `At = Aim` is an error.
+  `FollowsCaster` with `Moves` or `At = Aim` is an error. Its `Vfx` follows the shape: a line shows a copy every `VfxSpacing`
+  m (default its `Width`), a ring around its middle circle (one drawn at its radius when the game VFX has `radius`), at most
+  16; `Vfx = ... with { Loop = true, Seconds = 1 }` replays a short VFX until the zone ends (zones only; elsewhere an error).
+  A game VFX with a `duration` parameter follows `VfxRef.Seconds` (by GUID, or by name with tint/size/parameters set).
 - **Chains**: `Targets = DeliveryTargets.Enemy | Ally | AllyOrSelf | Self | Any` (replaces `Affects`); `Jumps = 0` = one
   target, `AllyOrSelf` falls back on the caster.
 - **Summons**: `Side = Faction.PlayerAlly` (allied summon of any template; JSON `"side": "playerAlly"`); `Style = new
@@ -180,7 +183,9 @@ holder is the caster). The pool fills when the status starts; `"refreshes": fals
 `EventPriority.Lowest` (after other mods' hit changes); several shields go in start order; death/leave/unload drops the pool.
 `StatusBlock.Controls`: `"root"` = move-speed -1 (no `move-speed` in `modifies` then); `"stun"` = the game's long stun +
 a Kiln.CreatureControl hold on a creature (PetStay base role: never taken from a pet/mount/other holder; stuns share one hold),
-root on a player (no player input lock yet). `Flinch.LongStun`, `TrapStun`,
+root on a player (no player input lock yet). With a stun: `"stunImmune": "boss" | "elite"` (elites and bosses; the game marks
+elites only by "Elite" in the template name) takes the status off them at once; `"stunDiminish": { "window": 15, "factor": 0.5 }`
+makes each stun within the window last factor x the one before (Kiln takes the status off early). `Flinch.LongStun`, `TrapStun`,
 `ThrowIntoAir`, `Boss` on an effect are the game's hit reactions (no damage = a stun that hurts nothing).
 Stats: `modifies` acts on NPC holders too (where their kind has the attribute group); `healing` is healing done;
 negative `resist-*` = more damage taken; fall damage = C# `EntityFallEvent.Damage`. Docs: `docs/kiln/modding/blocks.md`

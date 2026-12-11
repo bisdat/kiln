@@ -72,6 +72,8 @@ public static unsafe class SpellEvents
         public required ModContext? Mod;
         public required Action<Entry<T>> Remove;
         public int Faults;
+        /// <summary>An impact handler that sees each part of a creature it hits (<see cref="OnImpact"/>'s eachPart).</summary>
+        public bool EachPart;
         public volatile bool Active = true;
         public void Dispose() => Remove(this);
     }
@@ -112,13 +114,21 @@ public static unsafe class SpellEvents
         Add(Casts, handler, priority, EnsureReleases);
 
     /// <summary>Runs <paramref name="handler"/> for each impact of a spell's delivery, before the game applies it (see
-    /// <see cref="SpellImpactEvent"/>).</summary>
+    /// <see cref="SpellImpactEvent"/>). A delivery that touches a creature and its weak spot (or another of its parts) in the
+    /// same step is one impact on the creature (<see cref="SpellImpactEvent.Target"/>), with the part it touched first as
+    /// <see cref="SpellImpactEvent.Part"/>: a heal or a stack per hit counts once. The game itself keeps one hit per creature
+    /// and impact. Since 0.2.0-dev.32.37.</summary>
+    /// <param name="handler">The handler.</param>
+    /// <param name="priority">Handlers run highest first.</param>
+    /// <param name="eachPart">Also run for the other parts' impacts of the same hit (each with its own <see cref="SpellImpactEvent.Part"/>,
+    /// <see cref="SpellImpactEvent.IsRepeat"/> true): what the first impact's handlers decided stands for them (a cancelled hit stays
+    /// cancelled on every part).</param>
     /// <exception cref="KilnUnavailableException">kiln.abilities' native attachments are off.</exception>
     [TickThreadOnly]
-    public static IDisposable OnImpact(SpellImpactHandler handler, int priority = 0) =>
-        Add(Impacts, handler, priority, EnsureImpacts);
+    public static IDisposable OnImpact(SpellImpactHandler handler, int priority = 0, bool eachPart = false) =>
+        Add(Impacts, handler, priority, EnsureImpacts, eachPart);
 
-    private static IDisposable Add<T>(HandlerList<T> list, T handler, int priority, Action ensure) where T : Delegate
+    private static IDisposable Add<T>(HandlerList<T> list, T handler, int priority, Action ensure, bool eachPart = false) where T : Delegate
     {
         ArgumentNullException.ThrowIfNull(handler);
         Services.RequireTickThread("SpellEvents");
@@ -129,7 +139,7 @@ public static unsafe class SpellEvents
             var e = new Entry<T>
             {
                 Handler = handler, Priority = priority, Order = Interlocked.Increment(ref _order), Mod = mod,
-                Remove = x => Remove(list, x),
+                Remove = x => Remove(list, x), EachPart = eachPart,
             };
             var next = new System.Collections.Generic.List<Entry<T>>(list.Items) { e };
             next.Sort((a, b) => a.Priority != b.Priority ? b.Priority.CompareTo(a.Priority) : a.Order.CompareTo(b.Order));
@@ -605,14 +615,90 @@ public static unsafe class SpellEvents
         var magic = MagicBit() is var m && m != 0 && (Mask(call.BytesCore(15)) & m) != 0;
         if (!Identify(call, magic, out var spell, out var staff, out var caster)) return;
         var kind = DamageSetup.From(call.BytesCore(14)).Healing > 0 ? SpellImpactKind.Heal : SpellImpactKind.Hit;
-        RunImpact(call, kind, caster, spell, staff);
+        RunImpact(call, kind, caster, spell, staff, call.GetEntity(2));
     }
 
     private static void OnApplyBuff(ref NativeCall call)
     {
         if (Impacts.Items.Length == 0 || call.Decided) return;
         if (!Identify(call, false, out var spell, out var staff, out var caster) || spell == 0) return;
-        RunImpact(call, SpellImpactKind.Buff, caster, spell, staff);
+        RunImpact(call, SpellImpactKind.Buff, caster, spell, staff, call.GetEntity(1));
+    }
+
+    // ---- one impact per creature: a weak spot's hit is its creature's (since 0.2.0-dev.32.37) --------------------------
+
+    private static readonly byte[] CombatFlagsName = Encoding.UTF8.GetBytes("CombatFlags");
+    private static int _propagateAt = -2, _flagsSize, _parentAt, _parentHierarchySize;
+
+    /// <summary>Tests: the creature a part belongs to (the game's answer: <see cref="RootOf"/>).</summary>
+    internal static Func<EntityId, EntityId>? RootOverride;
+
+    /// <summary>Tests: the step impacts are counted in (<see cref="AbilitiesDispatch.Step"/>).</summary>
+    internal static Func<ulong>? StepOverride;
+
+    // The creature a weak spot (or another part) belongs to: a part passes its hits on (CombatFlags.propagateHits) to the parent its
+    // ImpactHierarchy names, as the game's hit conclusion does; the entity itself when it is no part (or the layout is not known).
+    private static EntityId RootOf(NativeCall call, EntityId target)
+    {
+        if (RootOverride is { } o) return o(target);
+        if (target.IsNone || !PartLayout()) return target;
+        Span<byte> flags = stackalloc byte[64];
+        flags = flags[.._flagsSize];
+        Span<byte> h = stackalloc byte[64];
+        h = h[.._parentHierarchySize];
+        var at = target;
+        for (var depth = 0; depth < 4; depth++)
+        {
+            if (!NativeEcs.Read(call, CombatFlagsName, at, flags) || flags[_propagateAt] == 0) break;
+            if (!NativeEcs.Read(call, HierarchyName, at, h)) break;
+            var parent = new EntityId(BitConverter.ToUInt32(h[_parentAt..]));
+            if (parent.IsNone || parent == at) break;
+            at = parent;
+        }
+        return at;
+    }
+
+    private static bool PartLayout()
+    {
+        if (_propagateAt >= 0) return true;
+        if (_propagateAt == -1) return false;
+        var cf = GameTypes.Find("keen::ecs::CombatFlags");
+        var ih = GameTypes.Find("keen::ecs::ImpactHierarchy");
+        if (cf?.Field("propagateHits") is not { } p || ih?.Field("parentImpactId") is not { } parent || cf.Size is <= 0 or > 64 || ih.Size is <= 0 or > 64 ||
+            p.Offset >= cf.Size || parent.Offset + 4 > ih.Size)
+        {
+            _propagateAt = -1;
+            return false;
+        }
+        _flagsSize = cf.Size;
+        _parentAt = parent.Offset;
+        _parentHierarchySize = ih.Size;
+        _propagateAt = p.Offset;
+        return true;
+    }
+
+    // The impacts handled this step, per (impact, creature, hit or buff): whether they were cancelled, for the same hit's other parts.
+    private static readonly Dictionary<(uint Impact, uint Root, bool Buff), (ulong Step, bool Canceled)> Seen = new();
+
+    private static ulong ImpactStep => StepOverride?.Invoke() ?? Volatile.Read(ref AbilitiesDispatch.Step);
+
+    // Null: the first impact of this hit on its creature (remembered); else whether that first one was cancelled.
+    private static bool? Repeat(uint impact, EntityId root, bool buff, ulong step)
+    {
+        lock (Seen)
+        {
+            if (Seen.TryGetValue((impact, root.Value, buff), out var had) && had.Step == step) return had.Canceled;
+            if (Seen.Count > 4096)
+                foreach (var k in Seen.Where(x => x.Value.Step + 2 < step).Select(x => x.Key).ToList()) Seen.Remove(k);
+            Seen[(impact, root.Value, buff)] = (step, false);
+            return null;
+        }
+    }
+
+    private static void Decided(uint impact, EntityId root, bool buff, ulong step, bool canceled)
+    {
+        if (!canceled) return;
+        lock (Seen) Seen[(impact, root.Value, buff)] = (step, true);
     }
 
     // After: a collision was fetched (value 1). A touch of the world (terrain, water, a wall, a prop) is one with no other
@@ -627,19 +713,36 @@ public static unsafe class SpellEvents
         if (canceled) call.Return(0);  // the program's loop ends here for this step: the delivery passes through
     }
 
-    internal static bool RunImpact(NativeCall call, SpellImpactKind kind, EntityId caster, uint spell, uint staff)
+    internal static bool RunImpact(NativeCall call, SpellImpactKind kind, EntityId caster, uint spell, uint staff, EntityId target = default)
     {
         var canceled = false;
+        // a creature's part: one impact per creature and hit (since 0.2.0-dev.32.37)
+        var root = target;
+        bool? repeat = null;
+        var buff = kind == SpellImpactKind.Buff;
+        var step = 0UL;
+        if (!target.IsNone)
+        {
+            root = RootOf(call, target);
+            step = ImpactStep;
+            repeat = Repeat(call.ImpactId, root, buff, step);
+            if (repeat == true)
+            {
+                // the hit was cancelled on its first part: on this one too
+                canceled = true;
+                if (!call.Decided) call.Cancel();
+            }
+        }
         var outer = ModContext.CurrentMod;
         try
         {
             foreach (var e in Impacts.Items)
             {
-                if (!e.Active || e.Mod is { Alive: false }) continue;
+                if (!e.Active || e.Mod is { Alive: false } || (repeat != null && !e.EachPart)) continue;
                 ModContext.CurrentMod = e.Mod;
                 try
                 {
-                    var ev = new SpellImpactEvent(call, kind, caster, spell, staff, ref canceled);
+                    var ev = new SpellImpactEvent(call, kind, caster, spell, staff, ref canceled, root, target, repeat != null);
                     e.Handler(ref ev);
                 }
                 catch (Exception ex)
@@ -652,6 +755,7 @@ public static unsafe class SpellEvents
         {
             ModContext.CurrentMod = outer;
         }
+        if (repeat == null && !target.IsNone) Decided(call.ImpactId, root, buff, step, canceled);
         return canceled;
     }
 
@@ -682,6 +786,9 @@ public static unsafe class SpellEvents
             _aims = [];
             _catalog = new(FrozenSet<uint>.Empty, FrozenDictionary<uint, string>.Empty, 0);
         }
+        lock (Seen) Seen.Clear();
+        RootOverride = null;
+        StepOverride = null;
     }
 
     internal static void SetCatalogForTest(IEnumerable<uint> spells, IReadOnlyDictionary<uint, string> names)

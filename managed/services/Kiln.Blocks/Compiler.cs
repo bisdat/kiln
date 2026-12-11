@@ -230,7 +230,7 @@ internal static partial class Compiler
         if (s.Seconds < 0) throw new BlockError(ctx.Block, "seconds", $"{s.Seconds} is less than 0");
         var key = s.Was ?? name;
         var guid = BlockIds.Derive(ctx.Mod.Id, "buff", key);
-        var (controlled, signal) = StatusControlsOf(ctx, low, key, name, s);
+        var (controlled, signal) = StatusControlsOf(ctx, low, key, name, s, guid);
         var (program, blob, listing) = EffectEmitter.StatusProgram(ctx, $"{key}.status", controlled, signal);
         low.Program(program, $"{key}.status", blob, listing);
         StatusHooks.Define(ctx, low, key, guid, s);
@@ -579,7 +579,7 @@ internal static partial class Compiler
 
     /// <summary>A status's shield and controls (since 0.2.0-dev.32.37): a root is <c>move-speed: -1</c> in what it modifies (a stun roots too: a player has no hold
     /// yet); a shield or a stun has its program signal Kiln when it starts and ends (<see cref="StatusControls"/>), and a shield's OnAbsorb is a program of its own.</summary>
-    private static (StatusBlock Status, uint? Signal) StatusControlsOf(BlockContext ctx, Lowered low, string key, string name, StatusBlock s)
+    private static (StatusBlock Status, uint? Signal) StatusControlsOf(BlockContext ctx, Lowered low, string key, string name, StatusBlock s, Guid buff)
     {
         if (!Enum.IsDefined(s.Controls)) throw new BlockError(ctx.Block, "controls", $"{s.Controls} is not a control: none, root or stun");
         var status = s;
@@ -588,6 +588,15 @@ internal static partial class Compiler
             if (s.Modifies.ContainsKey(Stat.MoveSpeed))
                 throw new BlockError(ctx.Block, "controls", $"{s.Controls.ToString().ToLowerInvariant()} sets move-speed to -1 itself: leave move-speed out of modifies");
             status = s with { Modifies = new Dictionary<Stat, double>(s.Modifies) { [Stat.MoveSpeed] = -1 } };
+        }
+        if (!Enum.IsDefined(s.StunImmune)) throw new BlockError(ctx.Block, "stunImmune", $"{s.StunImmune} is not one: none, boss or elite");
+        if (s.Controls != StatusControl.Stun && (s.StunImmune != StunImmunity.None || s.StunDiminish != null))
+            throw new BlockError(ctx.Block, s.StunDiminish != null ? "stunDiminish" : "stunImmune", "only a stun (controls: stun) has diminishing returns and immunity");
+        if (s.StunDiminish is { } dr)
+        {
+            if (!(double.IsFinite(dr.Window) && dr.Window > 0)) throw new BlockError(ctx.Block, "stunDiminish.window", $"{dr.Window} must be more than 0 seconds");
+            if (!(dr.Factor >= 0 && dr.Factor < 1)) throw new BlockError(ctx.Block, "stunDiminish.factor", $"{dr.Factor} must be from 0 to less than 1: how long each stun lasts against the one before");
+            if (!(s.Seconds > 0)) throw new BlockError(ctx.Block, "stunDiminish", "diminishing returns shorten the status's Seconds: give it some");
         }
         if (s.Absorbs == null && s.Controls != StatusControl.Stun) return (status, null);
         Guid? onAbsorb = null;
@@ -607,7 +616,10 @@ internal static partial class Compiler
             }
         }
         var tag = StatusControls.TagOf(ctx.Mod.Id, key);
-        var spec = new StatusControls.Spec(ctx.Mod.Id, name, s.Absorbs?.Amount, types, onAbsorb, s.Controls == StatusControl.Stun);
+        var spec = new StatusControls.Spec(ctx.Mod.Id, name, s.Absorbs?.Amount, types, onAbsorb, s.Controls == StatusControl.Stun)
+        {
+            Buff = buff, Seconds = s.Seconds, Immune = s.StunImmune, Diminish = s.StunDiminish,
+        };
         low.AfterCommit(() => StatusControls.Add(tag, spec));
         return (status, tag);
     }
