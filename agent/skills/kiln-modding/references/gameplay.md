@@ -80,6 +80,14 @@ Wiki [stations](https://frostdev.io/kiln/wiki/stations); page `docs/kiln/service
   game's counts (dev.29.19 to 30.7 they counted outputs). Their hooks go in only once the server's craft-stock snapshot
   is on; the server checks every press again. Not yet seen in a real game.
 - dev.29.14+: an automated station's craft fires `ItemCraftedEvent` once, at its end.
+- dev.32.37+ (mod API 0.2.56): per-base production speed. `Bases.SetProductionSpeedFactor(baseId, f)` (tick thread; key a
+  base's id or one of its altars' ids; f > 0 and finite, no other limit; 1.0 or `ClearProductionSpeedFactor` removes,
+  `ClearProductionSpeedFactors` all of the mod's) multiplies with the world's `factoryProductionSpeedFactor` (never
+  change the setting for this) and with other mods' factors; a mod's values go when it unloads; set them again per world
+  load. `Bases.ProductionSpeedFactor(baseId)` reads the product back (any thread; 1.0 = none), `StationInfo.SpeedFactor`
+  the factor of a station's cycle. Kiln moves the station's `recipeStart` once per cycle (a cycle running at world load
+  keeps its time), so vanilla clients' station screens show the cycle's time left. Row `stations.speed`. Crops in soil are
+  not covered (world-wide `plantGrowthSpeedFactor` only). `StationKind.Loom` (`"loom"`) since dev.32.37.
 - dev.30.6+: `Crafting.AddSource(player, container, options)` makes a player's crafts (and dye tinting) pay from a linked
   container in any base: [api-items.md](api-items.md#crafting-from-linked-containers-306-mod-api-0215). Since 0.2.0-dev.32.30,
   `CraftSourceOptions.Gems` (`Crafting.GemSourcesCapability`, `crafting.gem_sources`) also includes linked chests in wilds/base

@@ -1592,3 +1592,68 @@ and client 27093864 (`12360f80…`); no live game run yet.
 - **sigdb**: `server.d/altar-sources.json` and `client.d/altar-sources.json` (feature `crafting.altar_sources`). Verified
   by `native/services/items/tests/altar_sources_sigdb_test.py` (31 passed on 27094742, 27054986, 26430253, and 27093864).
 
+
+## 17. Per-base production speed (0.2.0-dev.32.37) [sig][dis][cmp][lab]
+
+What `Bases.SetProductionSpeedFactor` (kiln.stations `set_base_speed`, feature `stations.speed`) rests on. Read on server
+27235125 (exe `41bef056…`) and checked by sigdb on servers 26404334, 26430253, 27054986, 27094742, 27235125 and clients
+26404966, 27234833 (`native/services/items/tests/stations_speed_sigdb_test.py`, 119 checks over the seven exes). Addresses
+are server 27235125.
+
+- **The end of a cycle** (`factory_station` `0xf78a0`, Running branch `0xf7a64`..`0xf7aea`, `@stations/FactoryStationUpdate.end`):
+  `RecipeFind(runningRecipe)`; `FactorySpeed(BalancingRegistry)` (`0x948c30`); `rdx = (i64)((double)(float(double(recipe+0x38)
+  × 1e-9) × speed) × 1e9)`; `end = TimeAdd([fs+0x50] recipeStart, rdx)` (`0x34a10`, a saturating add); `now = ProgramTime(ctx)`
+  (`0x6649b0`, gameplay/ProgramTime); `now >= end` → `Complete` (`0xefb70`). **No pause term**: `recipePauseDuration` is not
+  read here. So while Running, `recipeStart` alone places the end. [dis][sig]
+- **The start** (`StartNext` `0xeffb0`, after `TryStart` succeeds): `recipeStart := ProgramTime(ctx)` (`0xf015a`..`0xf019c`).
+  [dis]
+- **The pause** (`0xea8a0`, called from the Running branch's water/energy test, `@stations/FactoryStationUpdate.pause_resume`,
+  `@stations/FactoryPause.elapsed`): state := 2 (Paused), `isStoppedByPlayer := 0`, `recipePauseDuration := now − recipeStart`
+  (the same saturating subtraction): the time the cycle has run, not a pause length. [dis][sig]
+- **The resume** (`0x112cd0`, the Paused branch, `@stations/FactoryResume.restart`): with a running recipe and the
+  requirements met, state := 4 (Running), `recipeStart := now − recipePauseDuration`: the cycle goes on with the time it
+  had run. [dis][sig]
+- **To clients**: a `ServerFactoryInfo` row carries `recipeStart` (row `+0x28`, section 14.3); the client's remaining time is
+  `craft × (crafts loaded + 1) − (now − start)` with the client's own speed (section 14.4). The other client callers of
+  `FactorySpeed` (C 27234833 `0xbc2ef2`, `0xc8b07e`) turn a recipe's duration into the time shown in the recipe lists, and C
+  `0xdafff5` is a third inline copy of the remaining-time sum; none reads a per-station factor. [dis]
+
+**Kiln's mechanism (chosen).** Time left = `recipeStart + D − now` while Running and `D − recipePauseDuration` while Paused
+(`D` = the recipe's duration at the world's speed, as above), so one write of the one field changes a cycle's time left and
+everything downstream is the game's: its own completion, the pause/resume carry the scaled time (the pause stores what the
+cycle has run, which includes Kiln's shift), the row to every client carries the moved start, and the save keeps the
+component. kiln_items_stations (registered after the game's programs) sees a cycle the game started in this step as
+Running with `recipeStart == now` and writes `recipeStart' = now + D/f − D` (f > 1: in the past; f < 1: in the future, which
+the game's signed sums handle); when the factor of a cycle Kiln scaled changes it writes `now + (left × f_old / f_new) − D`
+(Paused: `recipePauseDuration' = D − left × f_old / f_new`). Each write goes through the program's tracked write after
+`FactoryInfoInvalidate` (as a player's station action, section 2.3), so the row is sent again. A cycle Kiln has no record of
+(one running when the world loaded) is left as it is: Kiln cannot tell whether a previous session moved it. Pure logic:
+`stations_logic.h` `speed_step` (host test `stations_test.cpp`).
+
+**Rejected: a hook on the FactorySpeed call site.** It would need the station in hand at the call (the program's iterator),
+would not change the row's start, so every client (vanilla ones included) would show the world-speed time left, and a Kiln
+client would need the factor per base sent to it and a hook of its own on the three client sites. The write costs one
+write per cycle and nothing per frame.
+
+**Lab** [lab] (dedicated server 27235125, a copy of dev29-sc2's save with one base, no player, 2026-12-11, test mod
+`mods/tests/station-speed-test`: 15 PASS, 0 FAIL): a charcoal kiln (120 s a cycle at the world's speed) placed in the base;
+at a base factor of 4 a cycle the game started reads Running with `SpeedFactor` 4 and 30 s, and a whole cycle took 30.11 s
+between two `StationCraftedEvent`s (wall clock): so kiln_items_stations does see a new cycle in the step the game starts it
+(`recipeStart == now`) and the game ends it at the moved time. The factor going 4 -> 2 halfway through a cycle kept its share
+done (49.6 % -> 54.4 % after 40 steps) and the cycle took 45.07 s (15 + 30 expected). 0.5 on a cycle just begun: 240 s, share
+kept; clearing the value: back to 120 s. The read-back answered 4 by the base's id and by its altar's id.
+
+**Not verified in a running game**: that the station screen and HUD of a client show the moved time (the arithmetic is the
+game's, statically; `FactoryInfoInvalidate` re-sends the row as it does for the stop/select writes, section 7); the save
+round trip of a moved start.
+
+**Crops (not done).** A crop root (template with `Growth`) keeps its next stage as a time: `DynamicGrowth { nextLevelTime
+(Time) +0x00, customGrowthLimit +0x08 }` (reflection, client 27234833). The `growth` program (server 26404334 `0xf8279`)
+computes the next stage's duration as `minDuration × random(min, max) × UpgradeData.growthFactor × f(plantGrowthSpeedFactor)`
+(getter `0x93fda0`) and stores `nextLevelTime = now + duration` when a stage is reached. The same one-write-per-stage move
+would give a per-base crop factor, but it needs the growth program's write sites pinned in sigdb, `DynamicGrowth` other-write
+access for kiln_items_stations, and a scan of the crop roots per base; left for a later version. [dis][refl]
+
+**StationKind.Loom** [data]: item `Prop_NPC_Loom` (`0x02e355f3`, ItemInfo `f93f311a-…`) has `equipment.placedEntity` =
+`T4_Loom_Factory` (`3a0a6606-…`), whose `Crafting.workshopId` and `CraftingInteraction.workshopId` are `0x3a3cc728`, and the
+workshop registry's `0x3a3cc728` names the same item; the template has `FactoryStation` (timed). Decoded with `tools/kfc`.

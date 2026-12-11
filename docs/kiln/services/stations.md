@@ -1101,6 +1101,53 @@ kiln.log: `stations: the ingredient rows' available count ... hooked` once, then
 count for item 0x... shown a -> b (station screen | crafting menu | crafting menu option) with the server's crafting
 stock`. A **vanilla client** keeps the game's buttons and counts.
 
+## Production speed per base (since 0.2.0-dev.32.37)
+
+A mod can make the production stations of one base run faster or slower than the world's setting, for example a bonus per
+recruited survivor:
+
+```csharp
+// in a mod, tick thread: every station of the base runs 1.4 times as fast as the world's factoryProductionSpeedFactor says
+Bases.SetProductionSpeedFactor(home.Id, 1.4);
+double f = Bases.ProductionSpeedFactor(home.Id);       // 1.4 (every mod's factor multiplied; 1.0 = none)
+Bases.ClearProductionSpeedFactor(home.Id);             // this mod's value off (as setting 1.0)
+Bases.ClearProductionSpeedFactors();                   // all of this mod's values off
+```
+
+- **On top of the world's speed.** The world's `factoryProductionSpeedFactor` (Kiln.Settings) stays the player's own and the
+  game keeps reading it; do not read or rewrite it for a per-base bonus. A station runs at the world's speed times the
+  base's factor.
+- **Owned per mod, multiplied.** Each mod sets its own value; two mods' 1.2 and 1.5 make 1.8. A mod's values go when it
+  unloads (the cycles they scaled get the time left of the remaining factor). The values are this session's: set them
+  again when a world loads (with the survivors you count, say).
+- **Which base.** Key it by `BaseInfo.Id`, or by one of the base's altars' ids (`BaseInfo.Altars`): an altar's id stays when an
+  overlapping altar is placed or removed, the base's id changes then. One value per mod counts for a base: the base's own
+  id first, then its altars' in the base's order.
+- **Any factor over 0.** `factor` must be finite and greater than 0; Kiln sets no other limit (2.0: half the time, 0.5:
+  twice the time; a huge factor ends each cycle in the next step).
+- **What changes in the game.** When the game starts a cycle at a station of the base, Kiln moves the station's own
+  `recipeStart` once in the same server step, so that the game's own end of the cycle comes after the base's time. A
+  change of the factor while a cycle runs scales the time that cycle has left (once), so its share done stays; a paused
+  cycle (no water, no power) keeps its scaled time through the game's pause and resume. The game then ends the cycle
+  itself; nothing runs per frame for a station whose base has no factor, and nothing is read from or written to disk.
+  Lab (dedicated server, no player): a 120 s charcoal cycle took 30.1 s at 4, and 45.1 s when the factor went from 4 to 2
+  halfway through.
+- **What players see.** `recipeStart` is part of the station row the game sends to every client in range, so the station
+  screen and the HUD of every client (vanilla too) show the cycle's real time left (the game's remaining-time arithmetic,
+  statically; not yet seen in a client). A share done that a client computes against the world-speed duration starts
+  partway (`ClientStations`' `Progress` at a factor of 2: from one half). A client's total "time until every loaded craft
+  is done" counts the crafts after the cycle in progress at the world's speed (the client's own arithmetic).
+- **The save.** The cycle's moved start is saved with the station as the game saves it. A cycle that was running when the
+  world loaded keeps the time it has; the next cycle gets the base's factor.
+- `StationInfo.SpeedFactor` is the factor of the station's cycle in progress (1.0 when it runs at the game's own time),
+  else the factor a cycle started now would get; `Duration` and `Progress` count it.
+- Server world only (a dedicated server, a hosting player's game). Capability `stations.speed`: sigdb's feature pins the
+  game's code this rests on (the cycle's end, the pause and the resume: [stations RE, section 17](../../re/stations.md));
+  when it is off, `SetProductionSpeedFactor` throws `KilnUnavailableException` and `ProductionSpeedFactor` answers 1.0.
+- Crops planted in soil are not production stations: their growth follows the world's `plantGrowthSpeedFactor` only.
+  A per-base crop factor is not in this version (the game keeps a crop's next stage as a time, so the same one write per
+  stage would work; see the RE notes).
+
 ## Stop, resume, select
 ```csharp
 await Stations.Stop(kiln);                               // the stop button: now
@@ -1393,6 +1440,8 @@ unavailable here: ...` or `linked craft preview stands down: ...` means a check 
   `ClientStations` (since 0.2.0-dev.31.13).
 - The game's own stock is Magic chests and refilling plants. Ordinary chests are used when a fill names them, or when a mod registers a player crafting source.
 - At most 1024 actions wait at once; 16 a step run.
+- Per-base production speed: at most 4096 values (all mods); a cycle running when the world loaded keeps its time; the
+  client's count of loaded crafts after the cycle in progress uses the world's speed.
 - `StopWhen.Now` loses the running cycle's progress (the game's rule); `AfterCurrentCraft` keeps it, but is not saved.
 - A base's id changes when an overlapping altar is added or removed (see Base identity).
 - Base members: at most 4096 memberships and 64 members beside the owner each; one membership per altar, the last write wins.
@@ -1432,6 +1481,11 @@ A cycle's end
 for native code is kiln.gameplay's `KILN_GAMEPLAY_CRAFTED` (once per cycle since 0.2.0-dev.29.14). The game's facts behind
 all of it: [docs/re/stations.md](../../re/stations.md).
 
+Per-base production speed (check `header.size`, since 0.2.0-dev.32.37): `set_base_speed(owner, &base_id, factor)` (any
+thread; 1.0 removes the owner's value; `KILN_ERR_INVALID_ARGUMENT` for a factor not finite or not over 0),
+`clear_base_speeds(owner)` (also done by kiln.items' `cancel_owner`) and `base_speed(&base_id, &factor)` (every owner's
+multiplied). `KilnStation.speed` (where `reserved[0]` was) is the factor of the station's cycle.
+
 **Names are not on this table.** `Stations.WorkshopName` and `Stations.RecipeName` stay managed. On a dedicated server
 the game's data has no loca texts, and those calls return the English name from Kiln's shipped item catalog and, for a
 recipe or workshop tag, from Kiln.Content's English text table. Both live in the managed assemblies. A native reader of
@@ -1441,6 +1495,10 @@ native slot for them.
 
 ## Changelog
 
+- **0.2.0-dev.32.37:** per-base production speed: `Bases.SetProductionSpeedFactor`, `ClearProductionSpeedFactor`,
+  `ClearProductionSpeedFactors`, `ProductionSpeedFactor`, `StationInfo.SpeedFactor`, row `stations.speed`; native
+  `set_base_speed`, `clear_base_speeds`, `base_speed`, `KilnStation.speed`. `StationKind.Loom` (`"loom"`: `Prop_NPC_Loom`,
+  `T4_Loom_Factory`, workshop `0x3a3cc728`). Thanks netjunk (Recruitment Rewards).
 - **0.2.0-dev.32.16:** `BaseMembers` (an owner and members per base, kept by an altar's id, `kiln/data/kiln-bases/members.json`)
   and `Bases.MayBuild` (the membership with the user group's `EditBase` right); rows `bases.members`, `bases.may_build`.
   Kiln.Admin gives its bases' owners to it ([Base members and who may build](#base-members-and-who-may-build-since-020-dev3216)).

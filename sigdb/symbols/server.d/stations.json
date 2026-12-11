@@ -429,6 +429,61 @@
         }
       ]
     },
+    "@stations/FactoryStationUpdate.pause_resume": {
+      "comment": "0.2.0-dev.32.37 (feature stations.speed): factory_station's Paused branch calls the resume (stations/FactoryResume) and the Running branch's water/energy test calls the pause (stations/FactoryPause), both with the program's iterator; docs/re/stations.md section 17.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "stations/FactoryStationUpdate",
+            "size": 896
+          },
+          "pattern": "48 8D 4C 24 30 E8 {stations/FactoryResume:rel32} E9 ?? ?? ?? ?? 44 39 63 {stations/factory.running_recipe:d8} 74"
+        },
+        {
+          "scope": {
+            "symbol": "stations/FactoryStationUpdate",
+            "size": 896
+          },
+          "pattern": "44 38 20 74 ?? 48 8D 4C 24 30 E8 {stations/FactoryPause:rel32} E9 ?? ?? ?? ?? 48 8B 55 ?? 8B 4B {stations/factory.running_recipe:d8} E8"
+        }
+      ]
+    },
+    "@stations/FactoryStationUpdate.end": {
+      "comment": "0.2.0-dev.32.37 (feature stations.speed): the Running branch's end is TimeAdd(recipeStart, duration x speed) with no pause term, compared with the program clock (cmp [now], end; jge Complete): recipeStart alone places a running cycle's end. docs/re/stations.md section 17.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "stations/FactoryStationUpdate",
+            "size": 896
+          },
+          "pattern": "F2 48 0F 2C D0 E8 ?? ?? ?? ?? 48 8B 4C 24 30 48 8D 55 ?? 48 8B D8 E8 ?? ?? ?? ?? 48 39 18 7D"
+        }
+      ]
+    },
+    "@stations/FactoryPause.elapsed": {
+      "comment": "0.2.0-dev.32.37 (feature stations.speed): the pause writes state 2 (Paused), clears isStoppedByPlayer and stores recipePauseDuration = now - recipeStart (the program clock, saturating sub): the time the cycle has run. docs/re/stations.md section 17.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "stations/FactoryPause",
+            "size": 352
+          },
+          "pattern": "48 8B 47 28 48 8D 54 24 40 48 8B 0F 48 8B 70 {stations/factory.recipe_start:d8} E8 ?? ?? ?? ?? 48 B9 FF FF FF FF FF FF FF 7F 48 8B 18 48 3B D9 75 0B 33 DB 48 3B F1 48 0F 45 D9 EB 2E 48 B8 00 00 00 00 00 00 00 80 48 3B D8 75 0B 33 DB 48 3B F0 48 0F 45 D8 EB 14 48 3B F1 75 05 48 8B D8 EB 0A 48 2B DE 48 3B F0 48 0F 44 D9 48 8B 4F 50 48 85 C9 74 22 0F B6 47 4A 4C 8B 4F 40 4C 8B 47 38 48 8B 57 30 88 44 24 28 0F B7 47 48 66 89 44 24 20 E8 ?? ?? ?? ?? 48 8B 47 28 48 8B 74 24 50 48 89 58 {stations/factory.pause_duration:d8}"
+        }
+      ]
+    },
+    "@stations/FactoryResume.restart": {
+      "comment": "0.2.0-dev.32.37 (feature stations.speed): the resume of a running recipe writes state 4 (Running) and recipeStart = now - recipePauseDuration: the cycle goes on with the time it had run. docs/re/stations.md section 17.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "stations/FactoryResume",
+            "size": 512
+          },
+          "pattern": "48 8B 03 C6 00 04 48 8B 4B 28 48 85 C9 74 ?? 0F B6 43 22 4C 8B 4B 18 4C 8B 43 10 48 8B 53 08 88 44 24 28 0F B7 43 20 66 89 44 24 20 E8 ?? ?? ?? ?? 48 8B 03 48 8D 54 24 40 48 8B 0F 48 8B 70 {stations/factory.pause_duration:d8} E8 ?? ?? ?? ?? 48 B9 FF FF FF FF FF FF FF 7F 48 8B 18 48 3B D9 75 0B 33 DB 48 3B F1 48 0F 45 D9 EB 2E 48 B8 00 00 00 00 00 00 00 80 48 3B D8 75 0B 33 DB 48 3B F0 48 0F 45 D8 EB 14 48 3B F1 75 05 48 8B D8 EB 0A 48 2B DE 48 3B F0 48 0F 44 D9 48 8B 4F 50 48 85 C9 74 22 0F B6 47 4A 4C 8B 4F 40 4C 8B 47 38 48 8B 57 30 88 44 24 28 0F B7 47 48 66 89 44 24 20 E8 ?? ?? ?? ?? 48 8B 47 28 48 89 58 {stations/factory.recipe_start:d8}"
+        }
+      ]
+    },
     "@stations/AutoTransferRecipe.take": {
       "find": [
         {
@@ -745,6 +800,27 @@
         "stations/deposit.view",
         "stations/deposit.view_count"
       ]
-    }
+    },
+      "stations.speed": {
+        "comment": "0.2.0-dev.32.37 (netjunk's per-base production speed): Kiln moves a production station's recipeStart (and a paused cycle's recipePauseDuration) from kiln_items_stations, which runs after factory_station in the same step, so the game's own end, its ServerFactoryInfo rows (recipeStart is a row field: vanilla clients show the time left) and the save follow. Needs the game's end to be recipeStart + duration x speed with no pause term (@stations/FactoryStationUpdate.end), the pause to store now - recipeStart and the resume to set recipeStart = now - pause (@stations/FactoryPause.elapsed, @stations/FactoryResume.restart). docs/re/stations.md section 17.",
+        "symbols": [
+          "stations/FactoryStationUpdate",
+          "@stations/FactoryStationUpdate.timing",
+          "@stations/FactoryStationUpdate.end",
+          "@stations/FactoryStationUpdate.pause_resume",
+          "stations/FactoryPause",
+          "@stations/FactoryPause.elapsed",
+          "stations/FactoryResume",
+          "@stations/FactoryResume.restart",
+          "stations/FactorySpeed",
+          "stations/FactoryInfoInvalidate"
+        ],
+        "constants": [
+          "stations/factory.recipe_start",
+          "stations/factory.pause_duration",
+          "stations/factory.running_recipe",
+          "stations/recipe.duration"
+        ]
+      }
   }
 }

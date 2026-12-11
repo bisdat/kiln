@@ -65,6 +65,14 @@ game's UI configuration and texts are read, on a dedicated server, and for a cat
 Row `content.item_labels`. Item fields a search reads (perks, buff amounts, ammunition, placed template) are typed
 `items` registry fields; never read `ItemInfo` by offset. Page `docs/kiln/services/content.md` "Category and rarity
 labels".
+dev.32.37+ (mod API 0.2.56) **item groups:** `ItemInfo.Group` / `Content.ItemGroup(ItemInfo, language = null)` give the
+heading the game's crafting menus put over an item ("Blocks — Luminescent", "Essentials — Unassorted") as an `ItemGroup`
+(`Tab` and `Set` `GameLabel`s, `DisplayName` "Tab — Set" never null, `Place` a `CraftingGroupRef` usable as
+`RecipeDefinition.MenuGroup`, `Reason`). `Content.ItemGroups(ItemId, language = null)` lists every menu place (an item can
+be in several workshops' menus; `ItemGroup` is the first in the game's configuration order, the player's own menu first).
+An item no menu lists, a dedicated server (no menus there) or a read in progress gives Kiln's fallback: `Place` null, the
+category word over "Unassorted", and the reason. Mods' `MenuGroup` recipes count. Any thread, never waits. Row
+`content.item_labels`. Page `docs/kiln/services/content.md` "Item groups".
 dev.29+ **buff clones:** room for 4,096 for all mods together (1,024 before); `Content.Buffs.GetBudget()` says what is
 left. `Content.Buffs.Define(clone, new DefinitionRegistrationOptions(...))` answers Registered, AcceptedNextStart or
 Refused with a reason instead of throwing; `GetRegistration(id)` reads it later. Define many buffs in a data pack or

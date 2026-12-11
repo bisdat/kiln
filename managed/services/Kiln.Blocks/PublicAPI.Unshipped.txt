@@ -1,1 +1,9 @@
 #nullable enable
+const Kiln.Stations.SpeedCapability = "stations.speed" -> string!
+Kiln.StationInfo.SpeedFactor.get -> double
+Kiln.StationInfo.SpeedFactor.init -> void
+static Kiln.Bases.ClearProductionSpeedFactor(Kiln.BaseId id) -> void
+static Kiln.Bases.ClearProductionSpeedFactors() -> void
+static Kiln.Bases.ProductionSpeedFactor(Kiln.BaseId id) -> double
+static Kiln.Bases.SetProductionSpeedFactor(Kiln.BaseId id, double factor) -> void
+static readonly Kiln.StationKind.Loom -> Kiln.StationKind!

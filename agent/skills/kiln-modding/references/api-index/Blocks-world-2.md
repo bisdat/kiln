@@ -193,6 +193,7 @@ enum: Done, Partial, NotEnough, NoRoom, NotAStation, NoBase, NoRecipe, WrongWork
 - `SelectedChoices { get; init; } -> IReadOnlyList<CategoryChoice>` — The category choices of the selected recipe.
 - `SelectedRecipe { get; init; } -> uint` — The recipe it repeats; 0 when none.
 - `Slots { get; init; } -> IReadOnlyList<InventorySlot>` — Its inventory: inputs and outputs share it.
+- `SpeedFactor { get; init; } -> double` `upcoming` — The per-base production speed Kiln gives this station (`Bases.SetProductionSpeedFactor`, every mod's factor...
 - `State { get; init; } -> StationState` — The game's state.
 - `StoppedByPlayer { get; init; } -> bool` — The stop button's flag (set by a player or by Kiln's stop).
 - `StopPending { get; init; } -> bool` — A `StopWhen.AfterCurrentCraft` stop waits for the cycle's end (not saved: a restart forgets it).
@@ -224,6 +225,7 @@ enum: Done, Partial, NotEnough, NoRoom, NotAStation, NoBase, NoRecipe, WrongWork
 - `Key { get; init; } -> string` — The name JSON uses for it, such as `"drying-rack"`.
 - `static readonly Kiln -> StationKind` — The game's kiln.
 - `static readonly Kitchen -> StationKind` — The game's farmer's kitchen.
+- `static readonly Loom -> StationKind` `upcoming` — The game's loom (since 0.2.0-dev.32.37): the item `Prop_NPC_Loom` places `T4_Loom_Factory`, a production station of...
 - `static readonly Oven -> StationKind` — The game's oven.
 - `static readonly Smelter -> StationKind` — The game's smelter.
 - `static readonly TableSaw -> StationKind` — The game's table saw.

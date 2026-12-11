@@ -1035,7 +1035,7 @@ The crafting menu a station opens: an existing station's, which lists the statio
 
 | Key | Type | Required | Notes |
 |---|---|---|---|
-| `like` | `"workbench"` \| `"carpenter"` \| `"kitchen"` \| `"forge"` \| `"oven"` \| `"alchemy"` \| `"drying-rack"` \| `"charcoal-kiln"` \| `"kiln"` \| `"smelter"` \| `"fireplace"` \| `"grinder"` \| `"tannery"` \| `"table-saw"` |  | Default: the station's kind. With tabs: the menu whose tabs lend theirs their icons. |
+| `like` | `"workbench"` \| `"carpenter"` \| `"kitchen"` \| `"forge"` \| `"oven"` \| `"alchemy"` \| `"drying-rack"` \| `"charcoal-kiln"` \| `"kiln"` \| `"smelter"` \| `"fireplace"` \| `"grinder"` \| `"tannery"` \| `"table-saw"` \| `"loom"` |  | Default: the station's kind. With tabs: the menu whose tabs lend theirs their icons. |
 | `tabs` | array of [stationMenuTab](#stationmenutab) |  | The menu in tabs of its own (since 0.2.0-dev.31; capability stationmenus.store). Only for a station with a workshop of its own: the game's stations keep the game's tabs. Recipes are named by their menuKey; one that no tab lists is still made, but not shown. max items 15 |
 
 ## menuKey
@@ -1809,7 +1809,7 @@ A station a player builds: a prop that makes things. With processing it works on
 |---|---|---|---|
 | `comfort` | [ref](#ref) or [comfort](#comfort) |  |  |
 | `description` | string |  |  |
-| `kind` | `"workbench"` \| `"carpenter"` \| `"kitchen"` \| `"forge"` \| `"oven"` \| `"alchemy"` \| `"drying-rack"` \| `"charcoal-kiln"` \| `"kiln"` \| `"smelter"` \| `"fireplace"` \| `"grinder"` \| `"tannery"` \| `"table-saw"` |  | The game's station it starts from: model, collision, sound and the menu it opens. Default: drying-rack with processing, else workbench. |
+| `kind` | `"workbench"` \| `"carpenter"` \| `"kitchen"` \| `"forge"` \| `"oven"` \| `"alchemy"` \| `"drying-rack"` \| `"charcoal-kiln"` \| `"kiln"` \| `"smelter"` \| `"fireplace"` \| `"grinder"` \| `"tannery"` \| `"table-saw"` \| `"loom"` |  | The game's station it starts from: model, collision, sound and the menu it opens. Default: drying-rack with processing, else workbench. |
 | `light` | [vfx](#vfx) |  | A VFX on it for as long as it stands: where the game's lamps have their light. |
 | `loot` | [loot](#loot) |  |  |
 | `menu` | [ref](#ref) or [menu](#menu) |  |  |

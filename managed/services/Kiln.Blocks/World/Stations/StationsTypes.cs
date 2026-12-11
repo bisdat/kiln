@@ -162,7 +162,7 @@ public sealed record StationRecipe(uint Id, uint Workshop, IReadOnlyList<Station
 /// <param name="SelectedChoices">The category choices of the selected recipe.</param>
 /// <param name="CraftsLoaded">Complete crafts of the selected recipe its inputs hold now (as the game counts them).</param>
 /// <param name="Duration">The cycle in progress' duration (its own recipe), else one cycle of the selected recipe; scaled by
-/// the server's factory speed.</param>
+/// the server's factory speed and, since 0.2.0-dev.32.37, by the per-base speed (<see cref="StationInfo.SpeedFactor"/>).</param>
 /// <param name="Progress">0..1 of the cycle in progress (while paused: where it paused), 0 when none runs.</param>
 /// <param name="Water">The station's water (units), null for a station without water.</param>
 /// <param name="WaterMax">Its capacity (units), null for a station without water.</param>
@@ -183,6 +183,13 @@ public sealed record StationInfo(EntityId Entity, uint Workshop, WorldPosition P
 {
     /// <summary>A cycle runs.</summary>
     public bool IsRunning => State == StationState.Running;
+
+    /// <summary>The per-base production speed Kiln gives this station (<see cref="Bases.SetProductionSpeedFactor"/>, every
+    /// mod's factor multiplied), on top of the world's <c>factoryProductionSpeedFactor</c>: of the cycle in progress (1.0 when
+    /// it runs at the game's own time, for example one that was running when the world loaded), else of a cycle the station
+    /// starts now (its base's factor). <see cref="Duration"/> and <see cref="Progress"/> count it. 1.0 when none applies.
+    /// Since 0.2.0-dev.32.37 (mod API 0.2.56).</summary>
+    public double SpeedFactor { get; init; } = 1.0;
 
     private readonly string? _knownName;
 

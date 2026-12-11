@@ -367,3 +367,89 @@ played; A's petting, then `PetStep(dog, A)`: the tame named A, the farm animal k
   whose cost slot holds another item now (the whole stack taken, scraps put there) is given where the game puts it,
   committed 8 of 8 in another slot, the scraps untouched; one whose cost slot is full (a stack split) goes on into an
   empty slot, committed 3 of 3. The game's `addItems` treats the preferred slot as a preference only.
+
+## 10. Farm-animal produce: the refill loop (0.2.0-dev.32.37)
+
+Server build `41bef056…` (Steam 27235125, the current server record), checked against `f0d824be…` (26430253, lab2's exe):
+the same code, only addresses and register choices differ. Static reading with capstone over the PE image (the exe is
+only read); program lists from the committed catalog `sigdb/programs/server/<sha>.json`; game data through `tools/kfc`
+over the server's own data. Evidence: `/mnt/Dongus/kiln-wave/dev32/out/small-apis-1210/animals/re/`
+(`lootrefill-update-41bef0.asm`, `lootrefill-timer-41bef0.asm`, `refill-table.txt`, `tpl/*.json`).
+
+**Who produces [data].** 31 templates carry `keen::ecs::InteractionLootRefill` (48 bytes: `waitTime` Time +0,
+`verbLoca` +8, `defaultSequence` +0x18, `items` BlobArray<LootRefill> +0x28; `LootRefill` 24 bytes:
+`lootableItemRef` ItemReference +0, `refillCount` u32 +0x10, `maxCount` u32 +0x14). It is a **template component**
+(the program's `tpl` list): no entity has a copy of it, every entity reads its template's (or a private copy through
+its template slot, kiln.creatures' `Ai.Set`). The producers on this build:
+
+| Templates (wild and their farm `PLACEMENT_HELPER_*` twins) | Cycle | Produce (per cycle, max held) |
+|---|---|---|
+| `Animal_Wildlife_T1_Goat_AG2` | 600 s | Milk +1, 8 |
+| `Animal_Wildlife_T2_Catdeer_AG2` | 600 s | Uncooked Fae Deer Milk +1, 8 |
+| `Animal_Wildlife_T3_Bird_Turkey_AG2` | 600 s | Eggs +1, 8 |
+| `Animal_Wildlife_T4_Bird_Desert_AG2` | 600 s | Feather +1, 8 |
+| `Animal_Wildlife_T5_Goat_Coldheights_Variation_Mountaingoat` | 600 s | Frizzy Goat Milk +1, 8 |
+| `Animal_Wildlife_T5_Yak_AG2` | 600 s | Raw Wool +1, 8 |
+| `Animal_Wildlife_T6_Capybara_AG2` | 600 s | Capybara Bristles +1, 10 |
+| `Enemy_Animal_Wildlife_T4_Transformer_Sanddigger` | 600 s | Scales +1, 10 |
+| player-planted fruit (`Scatter_Loot_*_PlayerPlanted_Refill`): date palm, banana, coconut, coffee, hazelnut | 120 to 180 s | Date +4/12; Banana +1/6 and Plantain +1/6; Coconut +1/12; Coffee Beans +1/8; Hazelnut +1/6 |
+| `Prop_Chest_Cheat_Refill_*` (5 test chests) | 1 s | six building blocks +1000/1000 |
+
+The wild templates hold the component too (the farm transformation keeps the template and adds `IsTame`, section 3), so a
+wild goat's refill runs as well; only a farm animal's interaction lets a player take the produce.
+
+**The program [static].** `interaction_loot_refill` (descriptor `0x137a120`, update `0xa8140`; flags `0x200`: the server
+world and a client's prediction, never host-only): `tpl` InteractionLootRefill, `read` InventorySetup, `read_opt` Actor,
+`write` DynamicInteractionLootRefill and InteractionOfferRuntime, `sys_read` BalancingRegistry and the item registry,
+`other_write` Inventory, InventoryEmptyState, ItemState, OwnerRelationship, SlotSelection. No IsTame or faction in its
+lists. Per entity, in this order:
+
+1. **The timer** (`0xaadc0`). `keen::ecs::DynamicInteractionLootRefill` (8 bytes: `refillTimer` Time +0, the server's
+   working state) is a **countdown in nanoseconds**:
+   - `refillTimer == 0`: the timer is set to the template's `waitTime` (`0xaae19`…`0xaae4f`, through the write tracker
+     `0x672cb0`) and nothing is refilled this step. A fresh entity starts its first cycle so; a `waitTime` of 0 keeps
+     the timer at 0 for good: **a zero cycle never refills**.
+   - else, when the entity has an `Actor` whose effective state has `Dead` (7) or `Unhappy` (22) (`0x3b970` with the
+     mask of bits 7 and 22, `keen::actor::StateFlag`), the timer **stands still** and nothing is refilled.
+   - else the timer goes down by the step's time (`[world+0x58]`, `0x664990`; saturating at the Time infinities) and is
+     written back (tracked); the refill runs when it is **0 or less** (`setle`).
+2. **The refill** (`0xa8410`…`0xa8833`), only when the timer said so: for each `items` element, the item's 32-bit id is
+   FNV-1a-32 of its 16 GUID bytes; the producer's inventory count of it is read (`0x94b9c0`); with `maxCount` != 0 and
+   `count >= maxCount` the item is skipped, else `add = min(refillCount, maxCount - count)` (`maxCount` 0: `refillCount`,
+   no limit) goes into one inventory transaction (`0x1b5190`). When every add succeeded the transaction commits
+   (`0x1b2a90`) and **the timer is set to the template's `waitTime` again**, read from the template slot at that moment
+   (`0xa8853`…`0xa8889`); when one add failed (no room) the transaction rolls back (`0x1bb540`) and the timer stays at 0
+   or less, so the program tries again at every step until there is room. A producer at its maximum of everything
+   starts the next cycle without adding.
+3. **The offer** (`0xa889a`…`0xa8b74`): when the producer holds any of its items, `InteractionOfferRuntime`'s
+   `overrideVerbLocaId` (+0x14) and `overrideSequence` (+0xc) (the same members `interaction_taming` sets, section 3)
+   become the FNV of the template's `verbLoca` and `defaultSequence`: the verb and sequence of collecting.
+
+**What follows for Kiln [static].**
+
+- `refillTimer` is the time left; a write of it is read by the program at its next step and carried on (the program
+  writes it back tracked at every step it counts). Kiln never writes 0 (the program would start a whole new cycle).
+- The cycle is read from the template at every cycle start: a template edit (kiln.gamedata's layer) reaches every
+  producer of the template from its next cycle; a private copy (kiln.creatures `Ai.Set("InteractionLootRefill.waitTime")`)
+  reaches one producer. The `items` BlobArray of a private copy keeps pointing at the template's data
+  (docs/kiln/services/creatures.md, "Arrays in the component"), so the produce itself is per template only.
+- A speed factor cannot change the step's time; Kiln divides the remaining time once when a cycle starts (the timer
+  jumped up) or the factor changes: one write per producer per cycle.
+- Save and replication: `DynamicInteractionLootRefill` is written through the tracker like any component; whether the
+  save keeps it is **[open]** (a restart). Clients take no part: the produce lands in the producer's inventory on the
+  server and players see it through the game's own inventory replication when they interact (vanilla clients included).
+- **Lab** (0.2.0-dev.32.37 lane, server `41bef056…` with a LABBOT bot 3 m away, probe `mods/tests/animal-produce-test`,
+  runs 4 and 5; logs in `/mnt/Dongus/kiln-wave/dev32/out/small-apis-1210/animals/`). A spawned
+  `PLACEMENT_HELPER_T1_Animal_Farm_Goat` has `DynamicInteractionLootRefill` (8 bytes), `IsTame`, `DynamicWildlife`, an
+  `Inventory` and no per-entity `InteractionLootRefill` (template only). Its timer starts at 600 s and counts down
+  (599.78 -> 596.68 s in about 4 s). `SetTimeLeft(2 s)` ended in a refill of 1 Milk and a new 600 s cycle. A speed factor
+  of 2 halved the running cycle (299.98 s), and the next cycle after a refill started at 299.96 s. Clearing the factor
+  put the running cycle back at 599.47 s. An animal's own cycle of 5 s (kiln.creatures' private copy) was the game's next
+  cycle after a refill (left 5 s), while another goat kept 600 s. A template edit through kiln.gamedata (20 s, +2 up to
+  16) reads back, and `ResetTemplate` restores 600 s.
+- **Unhappy stops production [lab].** A farm goat spawned with nothing of a farm (no shelter, food or water) turned
+  `Unhappy` within about a minute, in run 5 from its first look. Its timer then stood still (599.983 s over 4 s). No
+  refill came, whatever Kiln wrote. So a goat's repeated 5 s refills and a refill with the template's new count (+2)
+  were **not shown**: every goat of the last run was Unhappy. A refill reads the count from the same template data the
+  edit wrote, and its next cycle from the same slot the private copy proved, so both are inferred, not seen.
+- **[open]**: whether the save keeps `DynamicInteractionLootRefill` (a restart).

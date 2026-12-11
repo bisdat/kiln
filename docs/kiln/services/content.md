@@ -1468,6 +1468,66 @@ var label = Content.RarityLabel(ItemRarity.Legendary, "fr-fr");
 if (label.DisplayNameSource != DisplayNameSource.Game) Log.Info($"{label.DisplayName}: {label.Reason}");
 ```
 
+## Item groups: the crafting menus' headings (since 0.2.0-dev.32.37, mod API 0.2.56)
+Asked for by Archer (an NPC chest clean-up mod that sorts like the game). The two-level heading the game's crafting menus put
+over an item: the tab and the subcategory in it, "Blocks — Luminescent", "Essentials — Water utilities", "Essentials —
+Unassorted". These are the Workbench's headings: its crafting menu lists every tab's subcategories under such headings (the
+screenshot Archer sent is that menu, item for item). There is no inventory or chest grouping in the game's data; the
+crafting menus are where these headings live.
+
+| Member | What |
+|---|---|
+| `ItemGroup Content.ItemGroup(ItemInfo item, string? language = null)` | the item's heading; never null (Kiln's fallback when no menu lists it) |
+| `IReadOnlyList<ItemGroup> Content.ItemGroups(ItemId item, string? language = null)` | every place the menus list the item, the configuration's order; empty when none (or not read, or a server) |
+| `ItemGroup ItemInfo.Group` (extension, `ItemGroupsApi`) | `Content.ItemGroup(item)` in the player's game language |
+| `ItemGroup(GameLabel Tab, GameLabel Set, CraftingGroupRef? Place, string Reason)` | `DisplayName` = `"Tab — Set"`, never null; `DisplayNameSource` is `Game` when both labels are the game's; `ToString()` is `DisplayName` |
+
+- **Where from.** The game client's UI configuration `keen::FbUiBundle`, member `menu.crafting.recipes`
+  (`keen::FbUiCraftingRecipeCollection`): per workshop (`workshops`; 0 = the player's own menu) its tabs
+  (`FbUiCraftingRecipeGroup` {`groupId`, `label`, `sets`}) and each tab's subcategories (`FbUiCraftingRecipeSet` {`label`,
+  `recipeSetId`, `entries`: recipe ids}). A subcategory without a label (every tab's first list) is headed with
+  `locatags.crafting.categories.untaggedRecipeSet`, "Unassorted". An item's places are the subcategories that list a recipe
+  whose first result is that item (the recipe's tile shows that one). The recipes' results come from the game's recipe
+  registry. Offsets come from the game's reflection by member name, the bytes through kiln.assets, as for the labels above.
+- **Several places.** The game has no single group per item: each crafting menu is a workshop's own. The Construction Hammer
+  is in the player's menu and the Workbench's (both "Essentials — Unassorted"). On client 27234833, 3 of the 2,497 listed items
+  have two different headings: Lockpick and Archaic Lockpick ("Supplies — Utility" in the player's menu, "Resources —
+  Unassorted" at a station) and String. `ItemGroups` gives them all. `ItemGroup` picks the first in the configuration's own
+  order: its workshop list, whose first is the player's own menu, then tabs, then subcategories. That pick is Kiln's,
+  documented and stable; pick another from `ItemGroups` if you need one (for example the `Place.Workshop` of the station a
+  player stands at).
+- **Place** is a `CraftingGroupRef` (workshop, tab, subcategory): the same value a `RecipeDefinition.MenuGroup` takes, so a mod
+  can list its own recipe under an item's heading.
+- **Kiln's fallback** (`Place` null, `Reason` says why): an item no menu lists (raw materials, loot, a mod item kiln.content
+  placed by its own rules), a dedicated server, the menus still being read. Its `Tab` is the item's category word
+  (`Content.CategoryLabel`) and its `Set` is the game's "Unassorted": "Materials — Unassorted". Check `Place` if you want to
+  tell a real heading from the fallback.
+- **Mods' recipes.** A recipe registered with `RecipeDefinition.MenuGroup` gives the item of its first output that place, after
+  the game's places, when the output names a new item by its definition name or GUID, an `"0x…"` id or an item GUID (a game
+  item named by its debug name is not resolved). A recipe kiln.content placed by its own rules (no `MenuGroup`, or one the menu
+  lacks) is not counted. Kiln's own tabs (kiln.craftmenu) are not read.
+- **Never waits, any thread.** The first call starts the read in the background (the menu configuration, then the recipe
+  registry); meanwhile `ItemGroups` is empty and `ItemGroup` is the fallback with `Reason` "... being read". Ask again on a
+  later frame; don't cache the answer. A failed read is tried again after 5 s, doubling to 5 minutes. Labels follow the
+  language rules of `CategoryLabel`; a tab or subcategory text missing in a language is Kiln's word with the reason (the
+  `CraftingGroups` constant's name for a tab, "Unassorted", or "Subcategory <GUID digits>").
+- **Dedicated server.** Its `FbUiBundle` is empty: no menus. `ItemGroups` is empty; `ItemGroup` is the fallback with the
+  reason "a dedicated server has no crafting menus". Decide groups on a client, or group by `Category` there.
+- **The row** `content.item_labels` covers it (same sources). Test: `ItemGroupsTests` (Kiln.Items.Tests). The mapping was
+  checked against client 27234833's data offline (kfc); not yet checked in a running game client.
+
+```csharp
+// Sort a chest's stacks under the game's headings (a client; on a server ItemGroup is the category fallback).
+foreach (var stack in stacks)
+    if (Items.Get(stack.Item) is { } info)
+    {
+        var group = info.Group;                        // "Essentials — Storage", in the player's language
+        var real = group.Place is not null;            // false: Kiln's fallback ("Materials — Unassorted"), see group.Reason
+        Log.Info($"{info.DisplayName}: {group.DisplayName}");
+    }
+foreach (var place in Content.ItemGroups(hammer.Id, "de")) Log.Info($"{place.Place}: {place}");  // every menu that lists it
+```
+
 ### The item fields a search or a sort reads
 Already readable (confirmed for the GreeneyeDS ports in 0.2.0-dev.32.12; nothing new was needed). Find and Quick Deposit read
 these members of the game's `ItemInfo` by offset. In Kiln they are typed fields of the `items` registry

@@ -115,6 +115,44 @@
       "confidence": "checked",
       "note": "reads who made a taming step after taming.native and taming.native_flow pass; missing Actor or offer fields hold only this observation, not native taming or the sigdb flow probe. Layouts are cached once from kiln.types."
     },
+    "taming.produce": {
+      "kind": "managed-row",
+      "sides": [
+        "server"
+      ],
+      "producer": "Kiln.Taming",
+      "class": 3,
+      "inputs": {
+        "capabilities": [
+          "kiln.taming",
+          "kiln.world"
+        ],
+        "layouts": [
+          "keen::ecs::DynamicInteractionLootRefill@size",
+          "keen::ecs::DynamicInteractionLootRefill.refillTimer",
+          "keen::Time.value"
+        ]
+      },
+      "writes": [
+        {
+          "what": "a producer's refill countdown (DynamicInteractionLootRefill.refillTimer, raw store the game's program carries on): AnimalProduce.SetTimeLeft and the speed factor's once-per-cycle rescale",
+          "at": "managed/services/Kiln.Taming/AnimalProduce.cs:666"
+        },
+        {
+          "what": "the speed factor's rescale of the remaining time when a cycle starts or a factor changes",
+          "at": "managed/services/Kiln.Taming/AnimalProduce.cs:715"
+        }
+      ],
+      "api": [
+        "AnimalProduce"
+      ],
+      "evidence": [
+        "managed/services/Kiln.Taming/TamingStartup.cs:69-72",
+        "managed/services/Kiln.Taming/AnimalProduce.cs:131"
+      ],
+      "confidence": "checked",
+      "note": "farm-animal produce (docs/re/taming.md 10): reads the game's refill timer and the template's produce, writes the timer; nothing hooked. Per-animal cycles go through kiln.creatures (Ai.Set), template edits through kiln.gamedata: those APIs check their own rows. Held when this build's reflection has no DynamicInteractionLootRefill.refillTimer."
+    },
     "taming.progress.client": {
       "kind": "managed-row",
       "sides": [

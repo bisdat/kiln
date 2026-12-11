@@ -16,11 +16,11 @@ Kiln's sample is only a sample.
 | | |
 |---|---|
 | Side | server (the authoritative world) |
-| Threads | every `Taming.*` and `NativeTaming.*` call on the tick thread, but `Taming.Definition` and `Taming.Definitions` (any thread, as Kiln.Pets' `Pets.Definition`) |
-| Capabilities | `kiln.taming` (definitions: a mod defines its tamings when it loads, before any world runs), `taming.steps` (Kiln's steps: the attempts, while a server world runs), `taming.native` (the game's taming read and driven: sigdb), `taming.native_flow` (sigdb: the natural flow and the layouts who-made-a-step reads), `taming.native_observe` (who made a native step: on where `taming.native` and `taming.native_flow` are), `taming.progress.server` / `taming.progress.client` (each owner's view of their attempts, channel `kiln:taming`); an attempt of a definition also needs the rows of its steps: `items.costs.exact` (feed), `items.costs.wear` (tool), `taming.native` (native), `pets.records` (a definition that names a pet) |
+| Threads | every `Taming.*`, `NativeTaming.*` and `AnimalProduce.*` call on the tick thread (`AnimalProduce.Available` any thread), but `Taming.Definition` and `Taming.Definitions` (any thread, as Kiln.Pets' `Pets.Definition`) |
+| Capabilities | `kiln.taming` (definitions: a mod defines its tamings when it loads, before any world runs), `taming.steps` (Kiln's steps: the attempts, while a server world runs), `taming.native` (the game's taming read and driven: sigdb), `taming.native_flow` (sigdb: the natural flow and the layouts who-made-a-step reads), `taming.native_observe` (who made a native step: on where `taming.native` and `taming.native_flow` are), `taming.progress.server` / `taming.progress.client` (each owner's view of their attempts, channel `kiln:taming`), `taming.produce` (farm-animal produce, `AnimalProduce`: while a server world runs); an attempt of a definition also needs the rows of its steps: `items.costs.exact` (feed), `items.costs.wear` (tool), `taming.native` (native), `pets.records` (a definition that names a pet) |
 | Costs | [item-costs.md](item-costs.md): `ItemCosts.Take` for feed steps, `ItemCosts.Wear` for tool steps, `ItemCosts.Refund` for refunds |
 | Binds to | [pets.md](pets.md): a tame of a definition with `Pet` grants a Kiln.Pets record |
-| Game research | [docs/re/taming.md](../../re/taming.md): the game's taming (wildlife, bait, petting, the farm transformation) |
+| Game research | [docs/re/taming.md](../../re/taming.md): the game's taming (wildlife, bait, petting, the farm transformation) and the farm animals' produce (section 10) |
 
 ## A taming, as a mod declares it
 
@@ -274,6 +274,61 @@ NativeTaming.Hook("my-mod:fox", new NativeTamingHook
 });
 ```
 
+## Farm-animal produce (AnimalProduce)
+
+Since 0.2.0-dev.32.37 (mod API 0.2.56). [docs/re/taming.md](../../re/taming.md) 10 has the research.
+
+A tamed farm animal makes its produce on a timer: every 10 minutes a goat adds 1 Milk to its own inventory (up to 8), a
+yak 1 Raw Wool, a turkey 1 Eggs, a capybara 1 Capybara Bristles (up to 10). Player-planted fruit trees refill the same
+way (a date palm 4 Dates every 2 minutes). Players take the produce with the game's own interaction. The game's server
+program counts each producer's time down and adds the produce when it runs out. It never adds more than the template's
+maximum. The timer stands still while the animal is **Unhappy** (or dead). When an item does not fit, the game keeps the
+whole refill back and tries again at every step. `AnimalProduce` exposes this loop as mechanism. Kiln hooks nothing in it.
+
+| Call | What it is |
+|---|---|
+| `AnimalProduce.All(kinds)` | every producer in the world (default tame farm animals; `ProducerKinds.Animals`, `Other` for fruit trees, `All`) |
+| `AnimalProduce.Read(entity)` | one producer: its template, `Cycle` (its own or its template's), `TimeLeft` (the game's countdown now), `Items` (item, per cycle, max, how many it holds now, `DisplayName`), `IsTame`, `Speed`, `Position`, `DisplayName` |
+| `AnimalProduce.SetTimeLeft(entity, left)` | the time to its next refill, as given (zero: at the game's next step) |
+| `AnimalProduce.SetCycle(entity, cycle)` / `ResetCycle(entity)` | the animal's own cycle (the mod's layer; other animals of its kind keep theirs), from its next cycle |
+| `AnimalProduce.SetSpeed(factor, kinds)` / `SetSpeed(entity, factor)` / `ClearSpeed(...)` / `Speed(entity)` | a speed factor: world-wide for some kinds, or for one animal |
+| `AnimalProduce.Template(template)` | a template's produce: its cycle and items, as the game reads them now |
+| `AnimalProduce.SetTemplateCycle(template, cycle)` / `SetTemplateItem(template, index, item, perCycle, max)` / `ResetTemplate(template)` | the template's defaults (the mod's layer over the game's data; kiln.gamedata): every animal of it from its next cycle |
+
+```csharp
+// "Farm animals produce 2 % faster per survivor", per base (Bases is Kiln.Blocks'):
+foreach (var animal in AnimalProduce.All())
+    if (Bases.Of(animal.Entity) is { } b)
+        AnimalProduce.SetSpeed(animal.Entity, 1 + 0.02 * SurvivorsIn(b.Id));
+
+// or world-wide, for every tame animal now and later:
+AnimalProduce.SetSpeed(1 + 0.02 * survivors);
+```
+
+- **A speed factor** is turned into the game's own countdown: when a cycle starts, Kiln divides its time by the
+  factor. When the factor changes, Kiln rescales what is left. That is one write per animal per cycle, never one per
+  step. Factor 2 makes a 600 s cycle 300 s. Factors of several mods multiply. A mod's factor for one animal replaces that
+  mod's world-wide factor for it. A factor is any finite number above zero, with no other limit. Kiln checks every 5
+  steps, so a new cycle runs at the game's pace for at most that long.
+- **What is a mod's goes with it.** Speed factors, an animal's own cycle and template edits are the mod's. Kiln removes
+  them when the mod unloads, and a cycle that runs is rescaled back. None of it is saved: set it again when the world
+  loads (`OnWorldReady`). An animal that appears later (a new tame, a reload) gets a world-wide factor at once, but a
+  per-animal factor needs setting again.
+- **Per animal or per template.** The cycle can be an animal's own (kiln.creatures gives it a private copy of the
+  template's produce settings, `Ai.Set`). What an animal produces is its template's: the game keeps the item list in the
+  template, so `SetTemplateItem` changes every animal of that kind. A template edit does not reach an animal with its own
+  cycle (`ProduceState.OwnCycle`).
+- **An Unhappy animal produces nothing.** Its countdown stands still, so a speed factor changes nothing while it is
+  unhappy. In the lab, a goat with no shelter, food or water was Unhappy within a minute ([re 10](../../re/taming.md)).
+- **A zero cycle is refused**: the game reads a zero wait as "no timer" and never refills (re 10). Use a speed factor or
+  `SetTimeLeft` to pause or hurry an animal.
+- **Per base.** `Bases.Of(entity)` (Kiln.Blocks) names the base an animal stands in, so the mod chooses which animals
+  count. Kiln does not decide which base an animal belongs to.
+- **Clients.** The produce lands in the animal's inventory on the server. Players, vanilla or Kiln, see it as they see
+  any inventory, through the game's own replication. The timer is server state only. Nothing new is sent.
+- Capability `taming.produce` (server, while a world runs; it needs kiln.world and this build's reflection of the timer).
+  `SetCycle`/`ResetCycle` also need `kiln.creatures`. `Template` and the template edits need `kiln.gamedata`.
+
 ## Tests
 
 - A mod's own tests (Kiln.TestKit): `kiln.Taming` is the real attempt engine on the kit's world and item costs.
@@ -287,7 +342,15 @@ NativeTaming.Hook("my-mod:fox", new NativeTamingHook
   - the refund policies, a bind that settles later, a world change;
   - the Pets binder;
   - the JSON compiler and its error paths;
-  - NativeTaming over a made-up world.
+  - NativeTaming over a made-up world;
+  - AnimalProduce over a made-up refill (`AnimalProduceTests`): reads, names, the time left, an animal's own cycle and a
+    template's defaults, and the speed factor's watch (once per cycle, factors multiplying, rescaled back when a mod
+    unloads).
+- Lab with a LABBOT bot player, farm-animal produce (`mods/tests/animal-produce-test`, 12-11, server build 41bef056;
+  [docs/re/taming.md](../../re/taming.md) 10): the countdown, a time left ending in a refill and a new cycle, a speed
+  factor on the running and the next cycle and taken off, an animal's own cycle, a template edit read back and reset,
+  and an Unhappy goat's timer standing still. Repeated refills and a refill with a template's new count were not shown
+  (the lab's goats turned Unhappy).
 - Lab (`mods/tests/item-costs-test`, `mods/tests/native-taming-test`, player-free): the adapter against the real game,
   and the game's taming with the server petting.
 - Lab with a LABBOT bot player, the game's own taming (`mods/tests/taming-flow-test`, round 2, 11-27, server build

@@ -1371,7 +1371,7 @@
         "loot": { "$ref": "#/$defs/loot" },
         "was": { "$ref": "#/$defs/name" },
         "kind": {
-          "enum": ["workbench", "carpenter", "kitchen", "forge", "oven", "alchemy", "drying-rack", "charcoal-kiln", "kiln", "smelter", "fireplace", "grinder", "tannery", "table-saw"],
+          "enum": ["workbench", "carpenter", "kitchen", "forge", "oven", "alchemy", "drying-rack", "charcoal-kiln", "kiln", "smelter", "fireplace", "grinder", "tannery", "table-saw", "loom"],
           "description": "The game's station it starts from: model, collision, sound and the menu it opens. Default: drying-rack with processing, else workbench."
         },
         "ownWorkshop": { "type": "boolean", "description": "A workshop of its own, which decides which recipes it runs. Default: yes for a kind that works on its own, with processing or recipes." },
@@ -1499,7 +1499,7 @@
       "description": "The crafting menu a station opens: an existing station's, which lists the station's recipes among its own; or, with tabs, a menu a station with a workshop of its own lays out itself.",
       "properties": {
         "like": {
-          "enum": ["workbench", "carpenter", "kitchen", "forge", "oven", "alchemy", "drying-rack", "charcoal-kiln", "kiln", "smelter", "fireplace", "grinder", "tannery", "table-saw"],
+          "enum": ["workbench", "carpenter", "kitchen", "forge", "oven", "alchemy", "drying-rack", "charcoal-kiln", "kiln", "smelter", "fireplace", "grinder", "tannery", "table-saw", "loom"],
           "description": "Default: the station's kind. With tabs: the menu whose tabs lend theirs their icons."
         },
         "tabs": {

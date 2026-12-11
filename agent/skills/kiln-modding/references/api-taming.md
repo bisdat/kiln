@@ -155,6 +155,31 @@ Kiln changes none of that.
 - The registry can edit it: `creatures.tamingSteps` (and `Tameable`, `FavoriteBait` read only) per creature
   ([api-registry.md](api-registry.md)).
 
+## Farm-animal produce (AnimalProduce, 0.2.0-dev.32.37 / mod API 0.2.56)
+
+Tame farm animals refill their own inventory on a timer: by default every 600 s a goat adds Milk +1 (up to 8), a yak Raw Wool, a
+turkey Eggs, a capybara Capybara Bristles (up to 10). Player-planted fruit trees refill the same way (`ProducerKinds.Other`).
+The game's server program counts the time down, which stands still while the animal is Unhappy. Players collect the produce
+with the game's own interaction. Server only, tick thread, capability `taming.produce` (`AnimalProduce.Available`).
+
+- Read: `AnimalProduce.All(kinds = TameAnimals)`, `AnimalProduce.Read(entity)` -> `ProduceState` (`Template`, `Cycle`,
+  `TimeLeft`, `Due`, `Items` of `ProduceItem(Item, PerCycle, Max)` with `Stored` and `DisplayName`, `IsTame`, `Speed`,
+  `OwnCycle`, `Position`, `DisplayName`); `AnimalProduce.Template(guid)` -> `ProduceTemplate` (needs `kiln.gamedata`).
+- Speed: `AnimalProduce.SetSpeed(factor, kinds)` (world-wide, also for animals tamed later), `SetSpeed(entity, factor)`
+  (one animal; it replaces your world-wide factor for that animal), `ClearSpeed()`, `ClearSpeed(entity)`, `Speed(entity)`.
+  A factor is any finite number above 0. Factors of several mods multiply. Kiln divides each cycle's remaining time once
+  when the cycle starts or the factor changes.
+- Per animal: `SetTimeLeft(entity, left)` (written as given), `SetCycle(entity, cycle)` / `ResetCycle(entity)` (needs
+  `kiln.creatures`; from the next cycle). What an animal produces is its template's, so change it with
+  `SetTemplateItem(template, index, item, perCycle, max)`. Use `SetTemplateCycle(template, cycle)` and
+  `ResetTemplate(template)` for a template's cycle.
+- A cycle of zero is refused (the game would never refill). Everything you set is your mod's, is removed when it unloads
+  and is not saved: set it again in `OnWorldReady`.
+- Per base: filter by `Bases.Of(animal.Entity)` (Kiln.Blocks), e.g. 2 % faster per survivor:
+  `AnimalProduce.SetSpeed(a.Entity, 1 + 0.02 * survivors)`. Set it again for animals that appear later, or use the
+  world-wide factor.
+- Guide: docs/kiln/services/taming.md "Farm-animal produce"; research: docs/re/taming.md 10.
+
 ## Tests
 
 `KilnHarness.Taming` (dev.32+, [testing.md](testing.md)) runs Kiln's real attempt engine on the kit's world: `kiln.Taming`'s

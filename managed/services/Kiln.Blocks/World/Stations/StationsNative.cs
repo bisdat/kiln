@@ -80,7 +80,8 @@ internal static unsafe class StationsNative
         public float Progress;
         public int Water, WaterMax;
         public uint Flags;
-        public fixed uint Reserved[4];
+        public float Speed;  // 0.2.0-dev.32.37: the per-base production speed (reserved[0] before: 0 from an older kiln.stations)
+        public fixed uint Reserved[3];
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -242,6 +243,10 @@ internal static unsafe class StationsNative
         public delegate* unmanaged[Cdecl]<uint, Stack*, uint, int> SetGemStock;
         // ---- Flame Altar and Flame upgrades from linked sources (GitHub #211). Header.Size tells whether it is here. ----
         public delegate* unmanaged[Cdecl]<uint, Stack*, uint, int> SetAltarStock;
+        // ---- the per-base production speed (0.2.0-dev.32.37). Header.Size tells whether they are here. ----
+        public delegate* unmanaged[Cdecl]<ulong, BaseId*, double, int> SetBaseSpeed;
+        public delegate* unmanaged[Cdecl]<ulong, int> ClearBaseSpeeds;
+        public delegate* unmanaged[Cdecl]<BaseId*, double*, int> BaseSpeed;
     }
 
     /// <summary>KilnRespecPayInfo (respec-apis, 32 bytes).</summary>
@@ -349,6 +354,8 @@ internal static unsafe class StationsNative
     public static readonly int TableGems = TableRespecSources + sizeof(nint);
     /// <summary>The table size through <see cref="Table.SetAltarStock"/>: Flame Altar and Flame upgrades from linked sources (GitHub #211).</summary>
     public static readonly int TableAltar = TableGems + sizeof(nint);
+    /// <summary>The table size through <see cref="Table.BaseSpeed"/>: the per-base production speed (0.2.0-dev.32.37).</summary>
+    public static readonly int TableSpeed = TableAltar + 3 * sizeof(nint);
     /// <summary>The plan's size before 0.2.0-dev.29.17 (no <see cref="Plan.Outputs"/>).</summary>
     public static readonly int PlanV1 = sizeof(Plan) - 3 * MaxInputs * sizeof(uint);
     /// <summary>The plan's size with outputs and without <see cref="Plan.Chests"/>.</summary>
