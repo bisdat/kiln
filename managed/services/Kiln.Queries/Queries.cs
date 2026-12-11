@@ -74,6 +74,35 @@ public static unsafe partial class Queries
         return SightWithDoors(start, end, from, to, options.Realm, layout, api);
     }
 
+    /// <summary>Whether voxels stand between two points (since 0.2.0-dev.32.37): the point-to-point form of
+    /// <see cref="VoxelLineOfSight(EntityId, EntityId, VoxelSightOptions?)"/>, a voxel ray from <paramref name="from"/> to
+    /// <paramref name="to"/> exactly (the options' offsets are for entities and are not added here). Not
+    /// <see cref="VoxelSightResult.Visible"/>: <see cref="VoxelSightResult.Obstruction"/> is the first voxel surface on the way
+    /// (its position and distance from <paramref name="from"/>; the ray gives no surface normal). With
+    /// <see cref="VoxelSightOptions.SeeDoors"/> the game's doors count too, by their state. For a blink: stop short of
+    /// <c>Obstruction.Position</c>. One ray of the step's shared budget.</summary>
+    /// <exception cref="ArgumentException">A coordinate is not finite, or the two points are the same or more than
+    /// <see cref="MaxRayLength"/> apart.</exception>
+    /// <exception cref="KilnUnavailableException"><c>queries.line_of_sight</c> is off; with
+    /// <see cref="VoxelSightOptions.SeeDoors"/>, also when <c>queries.doors</c> is.</exception>
+    /// <exception cref="InvalidOperationException">Not on the tick thread, or inside a world program's update, a wrap
+    /// stage or a game system hook (the world is mid-step there).</exception>
+    [ServerOnly, TickThreadOnly, RequiresCapability("queries.line_of_sight")]
+    public static VoxelSightResult VoxelLineOfSightBetween(WorldPosition from, WorldPosition to, VoxelSightOptions? options = null)
+    {
+        const string api = "Queries.VoxelLineOfSightBetween";
+        Services.RequireTickThread(api);
+        options ??= new VoxelSightOptions();
+        QueriesCaps.Require(QueriesCaps.LineOfSight);
+        var layout = options.SeeDoors ? Doors.Layout(api) : null;
+        if (layout is null)
+        {
+            var ray = Ray(from, to, options.Realm, QueriesCaps.LineOfSight, api);
+            return ray.Ok ? new VoxelSightResult(true, null, ray.Hit == null, ray.Hit) : new VoxelSightResult(false, ray.Reason, false, null);
+        }
+        return SightWithDoors(from, to, EntityId.None, EntityId.None, options.Realm, layout, api);
+    }
+
     // SeeDoors: a closed door on the line answers without a ray; else the ray, and a door that cannot be judged keeps a
     // clear line from reading "visible"
     private static VoxelSightResult SightWithDoors(WorldPosition start, WorldPosition end, EntityId from, EntityId to, byte realm, DoorLayout layout, string api)

@@ -198,12 +198,12 @@ public sealed class AimEffectsTests
     {
         var from = new WorldPosition(0, 10, 0);
         var to = new WorldPosition(10, 10, 0);
-        var stop = EffectActions.Stop(from, to, _ => new VoxelRayResult(true, null, new VoxelRayHit(new WorldPosition(4, 10, 0), 4, 1, 1)));
+        var stop = EffectActions.Stop(from, to, _ => new VoxelSightResult(true, null, false, new VoxelRayHit(new WorldPosition(4, 10, 0), 4, 1, 1)));
         Assert.NotNull(stop);
         Assert.Equal(3.4, stop!.Value.X, 6);
-        Assert.Null(EffectActions.Stop(from, to, _ => new VoxelRayResult(true, null, null)));        // clear
-        Assert.Null(EffectActions.Stop(from, to, _ => new VoxelRayResult(false, "NotLoaded", null))); // not known: straight there
-        Assert.Equal(0, EffectActions.Stop(from, to, _ => new VoxelRayResult(true, null, new VoxelRayHit(from, 0, 1, 1)))!.Value.X, 6);
+        Assert.Null(EffectActions.Stop(from, to, _ => new VoxelSightResult(true, null, true, null)));        // clear
+        Assert.Null(EffectActions.Stop(from, to, _ => new VoxelSightResult(false, "NotLoaded", false, null))); // not known: straight there
+        Assert.Equal(0, EffectActions.Stop(from, to, _ => new VoxelSightResult(true, null, false, new VoxelRayHit(from, 0, 1, 1)))!.Value.X, 6);
     }
 
     [Fact]

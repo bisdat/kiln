@@ -127,7 +127,8 @@ WorldTransform, out float3?)`, which answers 0 when there is no aim. Pages: `doc
 dev.32.37+: `Players.RespawnPointOf(player)` → `RespawnPoint?` (`Kind` StartLocation/SavePoint/Base, `SceneId`,
 `SpawnPoint` entity, `Position`, `IsDefault`, `DisplayName`). It is read from the player record's respawn scene id;
 recall with `Teleport.ToSpawnPoint(player, p.SpawnPoint)`. Also `Items.GiveOrDrop(target, item, count)`: the rest
-drops at the target's feet.
+drops at the target's feet. `Queries.VoxelLineOfSightBetween(from, to)` is line of sight between two points;
+`Obstruction` is the first voxel surface on the way.
 
 ## Player rules and NoClip (Kiln.Rules)
 `Rules.Apply(player | RuleScope, new PlayerRules { ... }, duration)` → a `RuleSet` (`Update(rules)`, dispose to end);

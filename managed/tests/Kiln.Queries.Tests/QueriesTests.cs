@@ -172,6 +172,28 @@ public sealed class QueriesTests
     }
 
     [Fact]
+    public void Sight_between_two_points_is_one_ray_between_them_exactly()
+    {
+        using var kiln = Started();
+        var from = new WorldPosition(0, 10, 0);
+        var to = new WorldPosition(20, 12, 0);
+        var open = kiln.Run(() => Queries.VoxelLineOfSightBetween(from, to));
+        Assert.Equal((true, null, true, null), (open.Ok, open.Reason, open.Visible, open.Obstruction));
+        // the offsets are for entities: a point is where the ray goes, whatever they say
+        Assert.Equal(new FakeVoxelRay(from, to, 0), kiln.Queries.Rays[0]);
+        kiln.Queries.Voxels = _ => FakeVoxelAnswer.Hit(new WorldPosition(5, 10.5, 0));
+        var wall = kiln.Run(() => Queries.VoxelLineOfSightBetween(from, to, new VoxelSightOptions { FromOffset = new(0, 9, 0), Realm = 1 }));
+        Assert.Equal((true, false), (wall.Ok, wall.Visible));
+        Assert.Equal(new WorldPosition(5, 10.5, 0), wall.Obstruction!.Position);   // the first surface on the way
+        Assert.Equal(new FakeVoxelRay(from, to, 1), kiln.Queries.Rays[1]);
+        kiln.Queries.Voxels = _ => FakeVoxelAnswer.Refused("NotLoaded");
+        Assert.Equal((false, "NotLoaded", false), (kiln.Run(() => Queries.VoxelLineOfSightBetween(from, to)) is var u ? (u.Ok, u.Reason, u.Visible) : default));
+        Assert.Throws<ArgumentException>(() => kiln.Run(() => Queries.VoxelLineOfSightBetween(from, from)));
+        Assert.Throws<ArgumentException>(() => kiln.Run(() => Queries.VoxelLineOfSightBetween(from, new WorldPosition(double.NaN, 0, 0))));
+        Assert.Throws<ArgumentException>(() => kiln.Run(() => Queries.VoxelLineOfSightBetween(from, new WorldPosition(300, 10, 0))));
+    }
+
+    [Fact]
     public void Overlaps_take_origins_on_the_closed_shape_nearest_first()
     {
         using var kiln = Started();

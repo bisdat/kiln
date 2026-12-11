@@ -57,7 +57,8 @@ public sealed record TeleportBlock
     /// <summary>Where to: the caster's aim (the default) or the effect's place.</summary>
     public TeleportTo To { get; init; } = TeleportTo.Aim;
 
-    /// <summary>True (the default): the way there has to be open. A voxel ray from the target's chest to the destination;
+    /// <summary>True (the default): the way there has to be open. A voxel line of sight (<c>Queries.VoxelLineOfSightBetween</c>)
+    /// from the target's chest to the destination;
     /// when a wall or the ground is in the way, the move stops 0.6 m short of it, as a blink stops at a wall. False: it goes
     /// straight there, through what is between.</summary>
     public bool Sight { get; init; } = true;
@@ -239,20 +240,20 @@ internal static class EffectActions
     private static void Move(Spec spec, EntityId who, WorldPosition to)
     {
         if (spec.Teleport?.Sight != false && World.Position(who) is { } start)
-            to = Stop(start with { Y = start.Y + 1.5 }, to with { Y = to.Y + 1 }, r => Queries.RaycastVoxels(r.From, r.To)) is { } stop
+            to = Stop(start with { Y = start.Y + 1.5 }, to with { Y = to.Y + 1 }, r => Queries.VoxelLineOfSightBetween(r.From, r.To)) is { } stop
                 ? stop with { Y = stop.Y - 1 } : to;
         _ = Kiln.Teleport.To(who, to, new TeleportOptions { FindGround = true });
     }
 
     /// <summary>Where a move from <paramref name="from"/> to <paramref name="to"/> stops: 0.6 m short of the first voxel on the way,
     /// or null when the way is clear (or not known). Pure but for <paramref name="ray"/>.</summary>
-    internal static WorldPosition? Stop(WorldPosition from, WorldPosition to, Func<(WorldPosition From, WorldPosition To), VoxelRayResult> ray)
+    internal static WorldPosition? Stop(WorldPosition from, WorldPosition to, Func<(WorldPosition From, WorldPosition To), VoxelSightResult> sight)
     {
         double dx = to.X - from.X, dy = to.Y - from.Y, dz = to.Z - from.Z;
         var length = Math.Sqrt(dx * dx + dy * dy + dz * dz);
         if (length < 0.05 || length > Queries.MaxRayLength) return null;
-        var r = ray((from, to));
-        if (!r.Ok || r.Hit is not { } hit) return null;
+        var r = sight((from, to));
+        if (!r.Ok || r.Obstruction is not { } hit) return null;
         var back = Math.Max(0, hit.Distance - 0.6) / length;
         return new WorldPosition(from.X + dx * back, from.Y + dy * back, from.Z + dz * back);
     }
