@@ -30,9 +30,11 @@ public static class Animals
     public const string WriteCapability = "animals.write";
 
     /// <summary>The reads work here (<see cref="ReadCapability"/>). Any thread.</summary>
+    [CapabilityGuard(ReadCapability)]
     public static bool CanRead => AnimalCaps.Report().Read;
 
     /// <summary>The writes work here (<see cref="WriteCapability"/>). Any thread.</summary>
+    [CapabilityGuard(WriteCapability)]
     public static bool CanWrite => AnimalCaps.Report().Write;
 
     /// <summary>Every tamed animal and pet in the server world now, with its needs, feeders, bed and home. Empty before
