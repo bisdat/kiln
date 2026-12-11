@@ -112,4 +112,71 @@ public sealed class AimCacheTests : IDisposable
         Assert.Same(e, AimCache.EntryOf(9));
         Assert.Null(AimCache.EntryOf(10));
     }
+
+    [Fact]
+    public void Ranges_a_program_computes_stay_at_the_most_kept()
+    {
+        // 0.2.0-dev.32.37 review: Touch added every new range; past MaxRanges one player's rays no longer fit the step's 12
+        for (var r = 1; r <= 20; r++)
+        {
+            _now += 1;
+            AimCache.Touch(7, r * 3);
+        }
+        Assert.Equal(AimCache.MaxRanges, AimCache.WantedRanges.Count);
+        Assert.Contains(60f, AimCache.WantedRanges);  // the ones asked for last stay
+        _now += 1;
+        AimCache.Touch(7, 51);                          // in use again: kept while four new ones come
+        for (var r = 70; r < 73; r++)
+        {
+            _now += 1;
+            AimCache.Touch(7, r);
+        }
+        Assert.Contains(51f, AimCache.WantedRanges);
+        Assert.True(1 + AimCache.MaxRanges <= AimCache.RaysPerStep);
+    }
+
+    [Fact]
+    public void Hot_players_past_the_budget_are_cast_in_turn()
+    {
+        // five hot players, two fit a step (four ranges: 5 rays each of 12): every one is cast within three steps
+        var seen = new HashSet<int>();
+        var start = 0;
+        for (var step = 0; step < 3; step++)
+        {
+            var (picks, next) = AimCache.Turn(5, start, 2);
+            Assert.True(picks.Count <= 2);
+            seen.UnionWith(picks);
+            start = next;
+        }
+        Assert.Equal(5, seen.Count);
+        Assert.Equal(([0, 1, 2], 0), (AimCache.Turn(3, 0, 5).Picks, AimCache.Turn(3, 0, 5).Next));  // all fit: from the first again
+        Assert.Empty(AimCache.Turn(0, 4, 2).Picks);
+        Assert.Equal([4, 0], AimCache.Turn(5, 4, 2).Picks);
+    }
+
+    [Fact]
+    public void An_entry_of_a_player_who_moved_far_is_stale()
+    {
+        var e = Entry(new WorldPosition(10, 10, 0), 12);  // cast from the chest at (0, 11.5, 0): standing at (0, 10, 0)
+        Assert.False(AimCache.Drifted(e, new WorldPosition(0, 10, 0)));
+        Assert.False(AimCache.Drifted(e, new WorldPosition(6, 10, 0)));   // a sprint's second
+        Assert.True(AimCache.Drifted(e, new WorldPosition(40, 10, 0)));   // a teleport
+        Assert.True(AimCache.Drifted(e, new WorldPosition(0, 30, 0)));    // a respawn far up
+    }
+
+    [Fact]
+    public void No_mod_registers_or_declares_a_kiln_native_or_its_hash()
+    {
+        // 0.2.0-dev.32.37 review: "spoof.XxHpgN7" has kiln.AimPoint's FNV-1a-32; registered first, it would answer Kiln's calls
+        Assert.Equal(AbilitiesNative.Fnv("kiln.AimPoint"), AbilitiesNative.Fnv("spoof.XxHpgN7"));
+        Assert.Contains("kiln.AimPoint", Abilities.Natives.KilnOwned);
+        Assert.Throws<ArgumentException>(() => Abilities.Natives.RefuseKilnOwned("spoof.XxHpgN7", "name"));
+        Assert.Throws<ArgumentException>(() => Abilities.Natives.RefuseKilnOwned("kiln.AimPoint", "name"));
+        Assert.Throws<ArgumentException>(() => Abilities.Natives.RefuseKilnOwned("kiln.Other", "name"));
+        Abilities.Natives.RefuseKilnOwned("spoof.Fine", "name");
+        // refused before anything reaches the core: the public declarations too
+        Assert.Throws<ArgumentException>(() => Abilities.Natives.DeclareTyped("kiln.AimPoint", new NativeArg("any")));
+        Assert.Throws<ArgumentException>(() => Abilities.Natives.DeclareTyped("spoof.XxHpgN7", new NativeArg("any")));
+        Assert.Throws<ArgumentException>(() => Abilities.Natives.Declare("spoof.XxHpgN7", 4));
+    }
 }

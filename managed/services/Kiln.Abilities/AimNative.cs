@@ -6,8 +6,10 @@
 //
 // What is refreshed, and when (the step's 64 rays are shared by every mod):
 //  - nothing until something asks: a block that places at the aim (AimCache.Want) or a first call of the native;
-//  - a player whose aim a program asked for in the last 2 s: every step (hot);
+//  - a player whose aim a program asked for in the last 2 s: every step (hot), in turn from where the last step stopped when
+//    the budget does not reach them all (more than two hot players with four ranges);
 //  - every other player in game: two a step, in turn (cold), so a first call finds an answer a few steps old;
+//  - an answer of a player who has since moved more than MaxDriftMetres (a teleport, a respawn) is dropped, not served;
 //  - one view ray per player at the longest range asked for, and a ground ray below the end of each shorter range the view
 //    ray passes (or every range when it met nothing); at most RaysPerStep rays a step for all of it.
 using System.Buffers.Binary;
@@ -35,11 +37,14 @@ internal static class AimCache
     internal const int RaysPerStep = 12;
     /// <summary>The most ranges kept: the ones asked for last.</summary>
     internal const int MaxRanges = 4;
+    /// <summary>An entry of a player who now stands further than this from where it was cast is dropped (a teleport, a
+    /// respawn): its point was found from another place. A sprint covers about 6 m in the entry's second.</summary>
+    internal const double MaxDriftMetres = 8;
 
     private static readonly ConcurrentDictionary<uint, long> Hot = new();
     private static readonly ConcurrentDictionary<float, long> Ranges = new();
     private static volatile IReadOnlyDictionary<uint, AimEntry> _entries = new Dictionary<uint, AimEntry>();
-    private static int _cold;
+    private static int _cold, _hot;
     private static volatile bool _demand, _off;
     private static IDisposable? _tick;
     private static int _started;
@@ -70,7 +75,11 @@ internal static class AimCache
         var now = Now;
         Hot[player] = now;
         var key = Key(range);
-        if (!Ranges.ContainsKey(key)) Ranges[key] = now;
+        var known = Ranges.ContainsKey(key);
+        Ranges[key] = now;  // in use: the last to be trimmed
+        // a range a program computes (a charge, a level) must not grow the set: past MaxRanges a player's view and ground
+        // rays no longer fit the step's budget and no aim is cast at all
+        if (!known) Trim();
         _demand = true;
     }
 
@@ -99,6 +108,26 @@ internal static class AimCache
     }
 
     internal static AimEntry? EntryOf(uint player) => _entries.GetValueOrDefault(player);
+
+    /// <summary>Which of <paramref name="count"/> hot players are cast this step: at most <paramref name="room"/> of them, in
+    /// turn from <paramref name="start"/>, and where the next step starts (0 once all were reached). Pure.</summary>
+    internal static (List<int> Picks, int Next) Turn(int count, int start, int room)
+    {
+        var picks = new List<int>();
+        if (count <= 0) return (picks, 0);
+        start = ((start % count) + count) % count;
+        var n = Math.Clamp(room, 0, count);
+        for (var i = 0; i < n; i++) picks.Add((start + i) % count);
+        return (picks, n >= count ? 0 : (start + n) % count);
+    }
+
+    /// <summary>Whether a player standing at <paramref name="stands"/> is further than <see cref="MaxDriftMetres"/> from
+    /// where <paramref name="e"/> was cast. Pure.</summary>
+    internal static bool Drifted(AimEntry e, WorldPosition stands)
+    {
+        double dx = stands.X - e.Chest.X, dy = stands.Y + Players.ChestHeight - e.Chest.Y, dz = stands.Z - e.Chest.Z;
+        return dx * dx + dy * dy + dz * dz > MaxDriftMetres * MaxDriftMetres;
+    }
 
     /// <summary>Writes <paramref name="point"/> facing <paramref name="yaw"/> (radians about +Y) as a keen::WorldTransform:
     /// the position in 32.32 fixed point metres, the rotation, scale 1.</summary>
@@ -206,26 +235,35 @@ internal static class AimCache
         if (ranges.Length == 0) return;
         var next = new Dictionary<uint, AimEntry>(_entries);
         var live = new HashSet<uint>();
+        var cast = new HashSet<uint>();
         var rays = 0;
+        var hot = new List<EntityId>();
         var cold = new List<EntityId>();
         foreach (var p in players)
         {
             if (p.Entity.IsNone) continue;
             live.Add(p.Entity.Value);
-            if (Hot.TryGetValue(p.Entity.Value, out var touched) && now - touched <= HotMs)
-            {
-                if (rays + 1 + ranges.Length > RaysPerStep) continue;
-                rays += Cast(p.Entity, ranges, now, step, next);
-            }
-            else cold.Add(p.Entity);
+            (Hot.TryGetValue(p.Entity.Value, out var touched) && now - touched <= HotMs ? hot : cold).Add(p.Entity);
         }
+        // hot players in turn from where the last step's budget ran out, so the same ones are not left out every step
+        var (turn, after) = Turn(hot.Count, _hot, (RaysPerStep - rays) / (1 + ranges.Length));
+        foreach (var i in turn)
+        {
+            rays += Cast(hot[i], ranges, now, step, next);
+            cast.Add(hot[i].Value);
+        }
+        _hot = after;
         for (var i = 0; i < ColdPerStep && cold.Count > 0 && rays + 1 + ranges.Length <= RaysPerStep; i++)
         {
             var who = cold[_cold++ % cold.Count];
             rays += Cast(who, ranges, now, step, next);
+            cast.Add(who.Value);
             if (cold.Count == 1) break;
         }
         foreach (var gone in next.Keys.Where(k => !live.Contains(k)).ToList()) next.Remove(gone);
+        // a player who moved far since their entry was cast (a teleport, a respawn): their old point is no answer
+        foreach (var kv in next.Where(kv => !cast.Contains(kv.Key)).ToList())
+            if (Players.PositionOf(new EntityId(kv.Key)) is { } at && Drifted(kv.Value, at)) next.Remove(kv.Key);
         foreach (var kv in Hot)
             if (now - kv.Value > 10 * HotMs) Hot.TryRemove(kv.Key, out _);
         _entries = next;
@@ -261,6 +299,7 @@ internal static class AimCache
         _entries = new Dictionary<uint, AimEntry>();
         _demand = false;
         _off = false;
+        _cold = _hot = 0;
     }
 
     /// <summary>Tests: put an entry in.</summary>
