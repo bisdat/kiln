@@ -103,9 +103,10 @@ void cases() {
     resource_size = b.size();
     check(walk({"time"}) && slots[0][0].field == field0 && slots[1][0].field == field1, "slot names stay stable on reload");
 }
-// attr-gear: an item can hold one config id twice (27235125: spell ammo 0x63d242a0 as a float and as a time, the health potions'
-// 0xbbe4bf53 as a whole and a float). The configs' JSON names the one the path resolves and Kiln writes (the first, simple before
-// scaled), so the registry's kind of the key (read from this JSON) is the kind kiln.gamedata writes.
+// attr-gear: an item can hold one config id twice (27235125: wands' 0x63d242a0 two floats, gliders' 0x9c371827 two whole numbers, the
+// unused health-over-time potions' 0xbbe4bf53 a whole and a float). The game's binder writes every config in order (simple, then
+// scaled) into the program variable with its id, so the LAST copy is the one a program reads: the configs' JSON names it, the path
+// resolves it and Kiln writes it, so the registry's kind of the key (read from this JSON) is the kind kiln.gamedata writes.
 void duplicate_configs() {
     TType u32 = {.name="keen::uint32", .size=4, .kind=K_U32};
     TType s32 = {.name="keen::sint32", .size=4, .kind=K_S32};
@@ -123,12 +124,24 @@ void duplicate_configs() {
     put<uint32_t>(b, 40, 0x63d242a0u), put<int64_t>(b, 48, 2500000000);
     put<uint32_t>(b, 56, 0x63d242a0u), put<int32_t>(b, 60, 7);
     const gjson j = node_json(Node{&configs, resource});
-    check(j.is_object() && j.size() == 1 && j.begin().value().value("$config", "") == "TimeImpactConfig",
-          "a config id held twice reads as the first one (the one the path names)");
+    check(j.is_object() && j.size() == 1 && j.begin().value().value("$config", "") == "Sint32ImpactConfig",
+          ("a config id held twice reads as the last one (the one a program reads): " + j.dump()).c_str());
     std::vector<Resolved> rs;
     std::string err;
-    check(resolve(Root::Plain, Node{&configs, resource}, j.begin().key(), &rs, &err, nullptr) && rs.size() == 1 && rs[0].config == resource + 40,
-          "the path of the id resolves the same first config");
+    check(resolve(Root::Plain, Node{&configs, resource}, j.begin().key(), &rs, &err, nullptr) && rs.size() == 1 && rs[0].config == resource + 56,
+          "the path of the id resolves the same last config");
+    // a copy in scaled comes after every simple one: the last of the id is there (the binder applies scaled after simple)
+    b.resize(96);
+    resource = reinterpret_cast<uintptr_t>(b.data()), resource_size = b.size();
+    put<uint32_t>(b, 4, 1);                                                          // simple: the time config alone
+    put<int32_t>(b, 8, 64 - 8), put<uint32_t>(b, 12, 1);                             // scaled header +8: one variant at +64
+    put<uint32_t>(b, 64, 11), put<int32_t>(b, 68, 80 - 68), put<uint32_t>(b, 72, 8);  // the whole config's payload at +80
+    put<uint32_t>(b, 80, 0x63d242a0u), put<int32_t>(b, 84, 9);
+    const gjson j2 = node_json(Node{&configs, resource});
+    rs.clear();
+    check(j2.is_object() && j2.size() == 1 && j2.begin().value().value("$config", "") == "Sint32ImpactConfig" &&
+              resolve(Root::Plain, Node{&configs, resource}, j2.begin().key(), &rs, &err, nullptr) && rs.size() == 1 && rs[0].config == resource + 80,
+          ("an id in simple and in scaled: the scaled copy, last in the binder's order: " + j2.dump()).c_str());
     types.erase(11), types.erase(12);
 }
 }

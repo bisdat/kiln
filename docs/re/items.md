@@ -1051,7 +1051,13 @@ same storage (a `Sint32ImpactConfig`'s at +0x4c, a `ScaledSint32ImpactConfig`'s 
 and `source` +0x54; the scaled types derive from `ScaledImpactConfig`): the proof producer and kilnctl count and prove it as a kind of its
 own (`scaledSint32`, `scaledFloat`, `scaledTime`, `scaledUint32`; regmap/README.md). kiln.gamedata and kiln.content's model find a
 config by its id in either list (`gamedata_walk.cpp` resolve, `simple` then `scaled`), so the registry's paths do not change with
-the kind. Each config with a `locaTag` has one `uiValues` row (FNV-1a of the tag) the tooltip shows, scaled by its
+the kind. **An id held twice [dis] (attr-gear review, server 27235125):** impact_initialize's Configurations apply (`0x99e380`) walks
+`simple` (each element through `0x99e860`) and then `scaled` (`0x99dcc0`), ignoring each result; each binder finds the program
+variable with the config's id (a linear scan, stride 0x18: id +4, type +8), logs `[impact] Config Variable '%k' type did not match`
+and skips the config when its type (+0x28) is not the variable's, and otherwise writes the value into the instance unconditionally
+(`0x99ea78`..: `mov [rcx+rdx], value`). So the **last** copy of the variable's type wins, and Kiln's path, the values export and
+the registry's raw map take the last copy (client 27234833's data: 80 wands hold `0x63d242a0` twice, four gliders `0x9c371827`, an epic bow `0xef8da388`:
+the same type twice). Each config with a `locaTag` has one `uiValues` row (FNV-1a of the tag) the tooltip shows, scaled by its
 `valueFormat` (Normal, Percentage ×100, Duration in ms): the live back-end writes it with the value (`value_slot`, as for costs).
 
 | Kiln field | Config | Kind on this build | Holders |
@@ -1062,7 +1068,7 @@ the kind. Each config with a `locaTag` has one `uiValues` row (FNV-1a of the tag
 | `bonus.health` / `stamina` / `mana` | `0x9d74c0c0` / `0x6fcbc14e` / `0xcdfaf8a5` (Health_Max_Adder, Stamina_Max_Adder, Mana_Max_Adder) | Sint32 | 176 / 154 / 107: food, rings, armour |
 | `bonus.healthRegen` / `staminaRegen` / `manaRegen` | `0xc24ecbbb` / `0xa22ca171` / `0x4e133b42` | Sint32 (staminaRegen: one float, a boot armour) | 102 / 141 / 174 |
 | `bonus.meleeDamage` / `rangedDamage` / `magicDamage` | `0x0f614860` / `0xc0d6755c` / `0x4bf0438d` | float (a share) | 29 / 34 / 19 |
-| `restore.health` | `0xbbe4bf53` (HealthChange) | Sint32 on the health potions; the six heal-over-time ones (`_..._HoT`) hold it twice, a Sint32 and a float, and Kiln's field is the first: the float on T2_T3, T5, T6 and T7, the Sint32 on T1 and T4 (the record's 8 Sint32 entries are the 6 potions and those 2). Which of the two their heal reads is not traced (impact_initialize logs a type mismatch for a config whose type is not the program variable's) | 14 items (20 configs) |
+| `restore.health` | `0xbbe4bf53` (HealthChange) | Sint32 on the health potions; the six heal-over-time ones (`_..._HoT`: no program and no buff of their own on this build) hold it twice, a Sint32 and a float, and Kiln's field is the last (attr-gear review): the Sint32 on T2_T3, T5, T6 and T7, the float on T1 and T4. The binder (below) skips the copy whose type is not the program variable's, so the variable's type decides there | 14 items (20 configs) |
 | `restore.mana` | `0x6c5a64fb` (ManaChange) | Sint32 | 10 mana potions |
 | `restore.healthShare` | `0x703d61ca` (HealPercentage) | float (a share) | 4 bandages |
 | `restore.manaGain` | `0xec54a581` (ManaGain) | float on the 5 mana-over-time potions, Sint32 on the 8 mana leech beam spells | 13 |

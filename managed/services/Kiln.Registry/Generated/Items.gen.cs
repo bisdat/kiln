@@ -430,7 +430,7 @@ public sealed partial class ItemRestore
     private readonly int _i;
     internal ItemRestore(IRegistryCells cells, int index) { _c = cells; _i = index; }
 
-    /// <summary>The health a use of the item gives (a health potion's heal). Most potions keep it as whole points (a fraction is refused there). The game's heal-over-time potions hold it twice, a whole number and a fraction: Kiln's field is the first of the two, the fraction on four of them and the whole number on two (T1 and T4), and which of the two their heal reads is not traced. Read at each use. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
+    /// <summary>The health a use of the item gives (a health potion's heal). Most potions keep it as whole points (a fraction is refused there). The game's unused heal-over-time potions hold it twice, a whole number and a fraction: Kiln's field is the last of the two, the one a program of the variable's type reads (the whole number on four of them, the fraction on T1 and T4). Read at each use. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.restore.health", RegistryApplies.Now, JoinedClient = "now")]
     public double Health { get => RegistryCells.Double(_c, ItemFields.RestoreHealth, _i); set => RegistryCells.Set(_c, ItemFields.RestoreHealth, _i, value); }
 

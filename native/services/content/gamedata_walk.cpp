@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <mutex>
 #include <set>
 
@@ -376,10 +377,14 @@ bool resolve(Root kind, Node root, const std::string& path, std::vector<Resolved
                         *err = "unknown config \"" + tk.s + "\" (an alias of the config vocabulary or 0x<id>)";
                         continue;
                     }
-                    bool found = false;
+                    // An id held twice (wands' 0x63d242a0, gliders' 0x9c371827 on 27235125) names the LAST copy, simple before scaled:
+                    // the game's binder (impact_initialize's Configurations apply, server 27235125 0x99e380) writes each config in that
+                    // order into the program variable with its id, skipping one of another type, so the last copy of the variable's
+                    // type is the one a program reads (attr-gear review; docs/re/items.md section 23)
+                    std::optional<State> last;
                     for (const char* arr : {"simple", "scaled"}) {
                         const TField* af = n.t->field(arr);
-                        if (!af || found) continue;
+                        if (!af) continue;
                         std::vector<Node> els;
                         const TType* at = af->type() ? af->type()->resolved() : nullptr;
                         if (!at || !elements(Node{at, n.addr + af->offset}, &els)) continue;
@@ -388,12 +393,11 @@ bool resolve(Root kind, Node root, const std::string& path, std::vector<Resolved
                             if (!c.t) continue;
                             const uint32_t id = config_id_of(c);
                             if (std::find(ids.begin(), ids.end(), id) == ids.end()) continue;
-                            State s2{c, st.path + sep + config_name(id), st.ui_owner, st.ui_type, c.addr, true, c.t};
-                            next.push_back(s2);
-                            found = true;
-                            break;
+                            last = State{c, st.path + sep + config_name(id), st.ui_owner, st.ui_type, c.addr, true, c.t};
                         }
                     }
+                    const bool found = last.has_value();
+                    if (found) next.push_back(*last);
                     if (!found) {
                         if (ids.size() != 1) {
                             *err = "config \"" + tk.s + "\" is ambiguous here (ids";
@@ -666,18 +670,24 @@ gjson node_json(const Node& raw, int depth) {
         gjson o = gjson::object();
         if (rt && rt->kind == K_BLOBVAR) o["$type"] = n.t->brief;
         if (is_configs(n.t)) {
+            // an id held twice reads as its last copy (simple before scaled), the one a path names and a program reads (resolve)
+            std::vector<std::pair<const char*, Node>> all;
             for (const char* arr : {"simple", "scaled"}) {
                 const TField* af = n.t->field(arr);
                 std::vector<Node> els;
                 const TType* at = af && af->type() ? af->type()->resolved() : nullptr;
                 if (!at || !elements(Node{at, n.addr + af->offset}, &els)) continue;
-                for (const Node& e : els) {
-                    const Node c = deref(e);
-                    if (!c.t) continue;
+                for (const Node& e : els)
+                    if (const Node c = deref(e); c.t) all.emplace_back(arr, c);
+            }
+            std::map<uint32_t, size_t> last;
+            for (size_t i = 0; i < all.size(); ++i) last[config_id_of(all[i].second)] = i;
+            for (size_t i = 0; i < all.size(); ++i) {
+                {
+                    const char* arr = all[i].first;
+                    const Node& c = all[i].second;
+                    if (last[config_id_of(c)] != i) continue;
                     const std::string nm = config_name(config_id_of(c));
-                    // attr-gear: an id held twice (27235125's spell ammo, health potions) reads as the first, the one a path names
-                    // and Kiln writes (resolve: simple before scaled), never the last
-                    if (o.contains(nm)) continue;
                     const TField* vf = c.t->field("value");
                     gjson v = vf ? node_json(Node{vf->type(), c.addr + vf->offset}, depth - 1) : gjson(nullptr);
                     if (std::string(arr) == "scaled") {

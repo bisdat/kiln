@@ -1087,16 +1087,18 @@ void raw_map_live_bytes(const std::string&) {
     check(v && map_cell(*v, "0xfe2ff8bc", &kind, &cell) && kind == "sint32" && cell == Value::integer(3), "decode: a sint32 key");
     check(v && map_cell(*v, "0x765574f2", &kind, &cell) && kind == "time", "decode: a time key");
     check(v && map_cell(*v, "0xe5254945", &kind, &cell, &names) && kind == "enum" && cell == Value::text("Small") && names.size() == 3, "decode: an enum key");
-    // attr-gear: an entry holding one id twice (27235125: spell ammo's 0x63d242a0 a float and a time) reads as the first, the
-    // config kiln.gamedata's path names and the live back-end writes: a fourth variant repeats the Sint32's id as a Time config
+    // attr-gear: an entry holding one id twice (27235125: wands' 0x63d242a0, gliders' 0x9c371827) reads as the last, the copy a
+    // program reads (the game's binder writes them in order), kiln.gamedata's path names and the live back-end writes: a fourth
+    // variant repeats the Sint32's id as a Time config
     put32(0x04, 4);
     put32(0x34, 0x1002), put32(0x38, static_cast<uint32_t>(0x70 - 0x38)), put32(0x3c, 16);
     put32(0x70, 0xfe2ff8bc), put64(0x78, 2500000000);
     check(model::bytes_member(b.data(), b.size(), "test::Buffish", "impactValues", &out, &why) && out.is_object() && out.size() == 3 &&
-              out["0xfe2ff8bc"]["$config"] == "Sint32ImpactConfig" && out["0xfe2ff8bc"]["value"] == 3,
-          "an id held twice: the first config: " + out.dump());
+              out["0xfe2ff8bc"]["$config"] == "TimeImpactConfig" && out["0xfe2ff8bc"]["value"].is_number() &&
+              out["0xfe2ff8bc"]["value"].get<double>() > 2.499 && out["0xfe2ff8bc"]["value"].get<double>() < 2.501,
+          "an id held twice: the last config: " + out.dump());
     const auto v2 = model::decode(rm, row, f, get, nullptr, {}, &why);
-    check(v2 && map_cell(*v2, "0xfe2ff8bc", &kind, &cell) && kind == "sint32" && cell == Value::integer(3), "decode: the first of an id held twice");
+    check(v2 && map_cell(*v2, "0xfe2ff8bc", &kind, &cell) && kind == "time", "decode: the last of an id held twice");
 }
 
 // attr-gear (items 0.1.10): the weapon fields read from the item's configs (null where it has none), its Attack Speed row

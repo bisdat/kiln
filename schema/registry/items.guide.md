@@ -144,8 +144,8 @@ and `mod` for assets of your own ([choosing clients](README.md#registry-only-pac
 
 - `fuel.burnTime` is refused on this build: no game code reads an item's burn time, so an edit would change nothing.
 - A gem's numbers reach a weapon at its next equip; the tooltip rows of the effect numbers follow on Kiln clients, a vanilla client
-  shows the game's. Which of the heal-over-time potions' two `restore.health` configs their heal reads is not traced (the first
-  one is the field).
+  shows the game's. The heal-over-time potions (`_..._HoT`, no use of the game's own) hold `restore.health` twice, a whole number and a
+  fraction: the field is the last of the two (see below).
 - `perks` and `socket` reach new copies only; a copy that exists keeps its rarity, perks and socket. A lower `maxStack`
   is guarded (stacks a save holds stay whole). Lowering `levels.max` is allowed: saved items above the new maximum keep their level (Kiln turns off the game's upper level clamp while needed); raising `levels.min` is still refused. A level lowering is refused if its guard is unavailable, and any resulting minimum above the maximum is refused for that entry
   ([edits that change existing saves](README.md#edits-that-change-existing-saves)).
@@ -167,9 +167,12 @@ and `mod` for assets of your own ([choosing clients](README.md#registry-only-pac
   relative edit never adds one. The whole `configs` map lists the configs the item carries in the game's data: a key an edit
   added reads by its own name (`configs.0x...`) or its named field. Gear already worn keeps its numbers until it is taken off and
   put on again. `overcharge` on a melee weapon changes the tooltip only (the swing program never reads it).
-- An item that holds one config id twice (on this build the spell ammo's `0x63d242a0`, as two kinds of config, and
-  the heal-over-time potions' `0xbbe4bf53`, `restore.health`): its `configs` key, and a named field on that id, is the first of
-  the two, the one Kiln reads and writes. Which of the two the game's program reads is not traced.
+- An item that holds one config id twice (on this build 80 wands' `0x63d242a0`, four gliders' `0x9c371827`, an epic bow's
+  `0xef8da388`, and the unused heal-over-time potions' `0xbbe4bf53`, `restore.health`): its `configs` key, and a named field on that
+  id, is the last of the two (the `scaled` list comes after `simple`), the one Kiln reads and writes. That is the one the game's
+  programs read: as a program starts, the game writes each config of the item in that order into the program's variable with its
+  id, so a later copy overwrites an earlier one; a copy of another type than the variable's is skipped, so where the two copies are
+  of two kinds (only the unused potions on this build) the program's own type decides, whichever copy Kiln names.
 - `attackSpeedShown` is display only: the game reads no attack speed from an item; `attackSpeed` is the speed. `drawTime` is
   multiplied by the player's own draw time modifier; `chargeTime` by the spell charge modifier (Quick Charge); a vanilla client
   predicts its own draw and charge.
