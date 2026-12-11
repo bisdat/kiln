@@ -27,6 +27,7 @@ internal static class ServiceNames
         "kiln.client.game_input",
         "kiln.client.skill_input",
         "kiln.combat",
+        "kiln.combat.cast",
         "kiln.combat.damage",
         "kiln.combat.hostility",
         "kiln.combat.modattr",
