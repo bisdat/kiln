@@ -294,7 +294,7 @@ Since 0.2.0-dev.32.37 a zone has a shape, can move, and can start with a burst:
   `VfxSpacing`, a ring or a circle shows copies that far apart (a circle on its edge). At most 16, spread evenly over the
   shape; one carrier template, each copy living as long as the zone.
 - **Its VFX's length**: a game VFX plays as long as it was made to, which may be shorter than the zone (a ring that fades
-  after 1 s, a shield's 10 s on a 20 s zone). `Vfx.Loop` (`"vfx": { "name": ..., "seconds": 1, "loop": true }`) plays it
+  after 1 s, a shield's 10 s on a 20 s zone). `VfxRef.Loop` (`"vfx": { "name": ..., "seconds": 1, "loop": true }`) plays it
   again, every copy, every `Seconds` (at the zone's first hit after that) until the zone ends. A game VFX needs `Seconds`
   (its own length is only known in the players' games); a Kiln VFX defaults to its own length. The last play may run on
   past the zone's end by up to one play. A game VFX with a number parameter `duration` runs as long as the VFX's `Seconds` (the

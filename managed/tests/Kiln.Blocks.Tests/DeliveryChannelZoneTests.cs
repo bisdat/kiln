@@ -212,6 +212,9 @@ public sealed class DeliveryChannelZoneTests
         var r = radiusVfx.Find("radius")!;
         Assert.Equal(BitConverter.SingleToUInt32Bits(5 * MathF.Tan(MathF.PI / 6)), (uint)carrier["fields"]![$"VfxParametersTemplateComponent.parameters.data[{r.Offset / 4}]"]!);
         Assert.Equal(0f, EffectEmitter.ConeVfxAhead(new ConeBlock { Range = 8, Angle = 360, Effects = [] }, fills: true));
+        // a cone shorter than a metre: half its range at most, not an exception
+        Assert.Equal(0.3f, EffectEmitter.ConeVfxRadius(new ConeBlock { Range = 0.6f, Angle = 60, Effects = [] }, 0.3f));
+        Assert.Equal(0.5f, EffectEmitter.ConeVfxRadius(new ConeBlock { Range = 10, Angle = 10, Effects = [] }, 1));
         var e = Assert.Throws<BlockError>(() => Cone(new ConeBlock { Range = 10, VfxAhead = 12, Vfx = new VfxRef(Pillar), Effects = [new EffectBlock { Heal = 1 }] }));
         Assert.Equal("delivery.vfxAhead", e.Field);
     }

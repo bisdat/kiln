@@ -387,9 +387,9 @@ internal sealed partial class EffectEmitter
     internal static float ConeVfxAhead(ConeBlock c, bool fills) => c.VfxAhead ?? (fills && c.Angle < 360 ? c.Range / 2 : 0);
 
     /// <summary>The radius an area VFX draws at on a cone: the cone's half-width where it shows (its range all around), at least
-    /// 0.5 m and at most half its range.</summary>
+    /// 0.5 m and at most half its range (a cone shorter than 1 m gets half its range: Math.Clamp would throw on min above max).</summary>
     internal static float ConeVfxRadius(ConeBlock c, float ahead) => c.Angle >= 360 ? c.Range
-        : Math.Clamp(ahead * MathF.Tan(MathF.Min(c.Angle, 170) * MathF.PI / 360), 0.5f, c.Range / 2);
+        : MathF.Min(MathF.Max(ahead * MathF.Tan(MathF.Min(c.Angle, 170) * MathF.PI / 360), 0.5f), c.Range / 2);
 
     // A cone's VFX, placed along its aim (the delivery's own transform, which faces where the caster aims) and turned with it.
     private void ConeVfx(ConeBlock c, VfxRef vfx, int origin, string path)
