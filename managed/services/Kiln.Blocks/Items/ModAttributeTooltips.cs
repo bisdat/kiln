@@ -26,6 +26,29 @@ internal static class ModAttributeTooltips
         return $"{shown} {name}";
     }
 
+    /// <summary>An item's lines, made when first shown and made again until every attribute they name is defined (a data
+    /// file's armour is compiled before the mod's code defines its attributes: their names and formats come later).</summary>
+    internal sealed class Lines(KeyValuePair<Stat, double>[] worn)
+    {
+        private UiTooltipLines? _done;
+
+        internal UiTooltipLines Get()
+        {
+            if (_done is { } done) return done;
+            var all = true;
+            var lines = new TooltipLine[worn.Length];
+            for (var i = 0; i < worn.Length; i++)
+            {
+                var (stat, value) = (worn[i].Key, worn[i].Value);
+                all &= Attributes.FindMod(stat.Attribute) is not null;
+                lines[i] = new TooltipLine(Text(stat, value), value >= 0 ? TooltipColor.Positive : TooltipColor.Negative);
+            }
+            var answer = UiTooltipLines.With(lines);
+            if (all) _done = answer;
+            return answer;
+        }
+    }
+
     /// <summary>After an item's commit: its lines, on a game client (replacing the item's earlier lines on a reload).</summary>
     internal static void Add(uint item, IReadOnlyDictionary<Stat, double> worn)
     {
@@ -39,14 +62,13 @@ internal static class ModAttributeTooltips
             client = false;
         }
         if (!client || worn.Count == 0) return;
-        var lines = worn.Select(w => new TooltipLine(Text(w.Key, w.Value), w.Value >= 0 ? TooltipColor.Positive : TooltipColor.Negative)).ToArray();
-        var answer = UiTooltipLines.With(lines);
+        var lines = new Lines(worn.ToArray());
         lock (Lock)
         {
             if (Registered.Remove(item, out var old)) old.Dispose();
             try
             {
-                Registered[item] = Ui.Tooltip.AddLines(new ItemId(item), (in UiValueContext _, in UiItemView _) => answer, TooltipPlace.AfterStats);
+                Registered[item] = Ui.Tooltip.AddLines(new ItemId(item), (in UiValueContext _, in UiItemView _) => lines.Get(), TooltipPlace.AfterStats);
             }
             catch (Exception e)
             {

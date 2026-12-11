@@ -4,6 +4,9 @@
 // Messages:
 //  - Values (1): (entity, attribute id, effective value) for players (entities 1..1023), the changes of the last steps
 //    batched at most every 3rd step, and every player's values at once to a client when it is in game (its first player).
+//    12 bytes a value; a batch larger than the channel's message limit goes as several messages (MessagesFor).
+// Only the server sends (NetDirection.ToClient: kiln.net drops the message type from a client, and OnValues ignores it
+// anywhere but a joined client), so no client can set a value. A client keeps at most MaxRemote values.
 // Mod attributes are named by their id (FNV-1a of the GUID made from "<mod>:<name>"), the same on every side, so a client
 // with the same mod maps it to its own ModAttribute; a client without the mod keeps the value under the id. A hosting
 // client is a peer of its own server: it reads the live values and drops its copies.
@@ -16,6 +19,9 @@ internal static class ModAttributeRelay
     public const byte WireVersion = 1;
     private const ushort MsgValues = 1;
     internal const int MaxValues = 8192;
+    /// <summary>A joined client's cache: (entity, id) pairs it keeps at most (16 players x 256 mod attributes is 4096).</summary>
+    internal const int MaxRemote = 65536;
+    private const int HeaderBytes = 3, ValueBytes = 12;
 
     internal sealed record ValuesMsg(byte Version, (uint Entity, uint Id, float Value)[] Values);
 
@@ -54,7 +60,7 @@ internal static class ModAttributeRelay
                 _channel = Network.Channel(ChannelName, ChannelVersion, required: false)
                     .Register<ValuesMsg>(MsgValues, static (m, w) => Encode(w, m), static (ref NetReader r) => Decode(ref r),
                         static (m, ctx) => OnValues(m), NetDirection.ToClient);
-                Network.Disconnected += static _ => ModAttributeRegistry.Remote.Clear();
+                Network.Disconnected += static _ => ModAttributeRegistry.ForgetRemote();
             }
             catch (Exception e)
             {
@@ -121,12 +127,25 @@ internal static class ModAttributeRelay
         }
         try
         {
-            Interlocked.Add(ref _sent, ch.SendToAll(new ValuesMsg(WireVersion, batch)));
+            foreach (var part in MessagesFor(batch, ch.MaxMessageBytes)) Interlocked.Add(ref _sent, ch.SendToAll(part));
         }
         catch (Exception e)
         {
             ModAttributeLog.Warn($"sending values failed: {e.Message}");
         }
+    }
+
+    /// <summary><paramref name="values"/> as messages that each fit <paramref name="maxMessageBytes"/> (the channel's
+    /// limit: kiln.net's maxMessageBytes may be set as low as 1024).</summary>
+    internal static IEnumerable<ValuesMsg> MessagesFor((uint, uint, float)[] values, int maxMessageBytes)
+    {
+        var per = Math.Clamp((maxMessageBytes - HeaderBytes) / ValueBytes, 1, MaxValues);
+        if (values.Length <= per)
+        {
+            yield return new ValuesMsg(WireVersion, values);
+            yield break;
+        }
+        for (var i = 0; i < values.Length; i += per) yield return new ValuesMsg(WireVersion, values[i..Math.Min(values.Length, i + per)]);
     }
 
     private static void ServeNewPeers(NetChannel ch)
@@ -154,7 +173,8 @@ internal static class ModAttributeRelay
             if (peers.FirstOrDefault(p => p.Id == id) is { } peer)
                 try
                 {
-                    if (ch.SendTo(peer, new ValuesMsg(WireVersion, snapshot))) Interlocked.Increment(ref _sent);
+                    foreach (var part in MessagesFor(snapshot, ch.MaxMessageBytes))
+                        if (ch.SendTo(peer, part)) Interlocked.Increment(ref _sent);
                 }
                 catch (Exception e)
                 {

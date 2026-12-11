@@ -72,7 +72,17 @@ Value = clamp(Base x Multiplier + Adder, Min, Max)      Base starts at Default, 
 - `Stat.Of(attr, ModAttributeSlot.Base)` adds points to the Base; `ModAttributeSlot.Multiplier` adds to the multiplier
   (`0.1` makes the Base count 10% more).
 - The game's operations all work (Add, Sub, Mul, Div), with its own bookkeeping: each grant remembers the change it made
-  and takes exactly that back when it ends, whatever else changed meanwhile.
+  and takes exactly that back when it ends, whatever else changed meanwhile. Kiln keeps the slots in fixed point (steps of
+  2^-28, about 3.7e-9), so taking a grant back is exact: equip, unequip, equip... never drifts (with plain floats a value
+  moved by up to 3e-5 of itself over 1000 cycles). A slot holds about +-8.6e9 and saturates there (what a slot can
+  represent, not a rule). A whole-number grant (a `sint32` program) moves the value by the whole delta it can keep.
+- A grant ending for an entity whose values were cleared meanwhile (a player who left, a closed world) takes nothing
+  back, so a late unequip never leaves a negative value behind, also not for the next player under that entity.
+
+A data file (`blocks/*.json`) is read before mod code runs, so it may name an attribute its mod's code defines later:
+the ids come from the key alone. A key that no loaded mod has defined about 20 s after the first step is logged once
+("blocks: a data file names the mod attribute ..., which no loaded mod defines"): it grants nothing. Until the code
+defines it, such a key counts as a fractional attribute (a `Points` one takes whole numbers from code only).
 
 ### Granting it
 Everything that grants the game's attributes grants a mod attribute, through the game's own `applyAttributeValue` /
@@ -86,8 +96,16 @@ Everything that grants the game's attributes grants a mod attribute, through the
 | Code | `attr.Add(player, 5)` (Adder), `attr.Set(player, 10)` (Base), on the server's tick thread: lasts while the entity is in the world |
 
 Nothing is saved, as for the game's own attributes: when a world loads, the gear, perks, buffs and skills that grant a mod
-attribute grant it again. A value set from code is gone when the player leaves: keep an accumulating value in your mod's data
+attribute grant it again (a grant whose program still holds a delta from before is not taken from the new values). A value set from code is gone when the player leaves: keep an accumulating value in your mod's data
 (`CharacterData`, `PlayerData`) and `Set` it again when the player joins.
+
+### Defining again, hot reload, unload
+- `Define` with the same name again (a hot reload, or new options) keeps the ids and every value; a new `Default`, `Min`,
+  `Max` or formula applies to every entity's value at once (and is reported as a change). Defining it again unchanged
+  costs nothing.
+- When the defining mod unloads, its attributes leave `Attributes.Mods` and the panel, and lose their formula (the
+  slots' value counts from then on); `FindMod` and the ids' names still know them. The values stay with the entities:
+  the gear and buffs that granted them take them back as they end. A hot reload's `Define` takes them over again.
 
 ### Reading it
 - `attr.Get(entity)` is the effective value (the default for an entity with none of its own). Any thread, never waits:
@@ -97,6 +115,12 @@ attribute grant it again. A value set from code is gone when the player leaves: 
   `kiln:attributes` (not required: it never blocks a join) sends every player's changed values at most every 3rd step and every
   player's values to a client once it is in game. A client without the defining mod still gets the values, by id.
   Slots are not sent (`GetValues` on a joined client has the default slots and the server's value).
+  - Size: 12 bytes a value plus 3 a message; a batch over the channel's message limit (kiln.net `maxMessageBytes`, 256 KB
+    by default, 1 KB at the least) goes as several messages. Only changed values are sent; the join snapshot has only
+    values that differ from the default.
+  - Security: only the server sends values (the message type is server-to-client: kiln.net drops it from a client, and
+    a server ignores it), and `Add`/`Set` throw on a joined client, so no client can change a value. A client keeps
+    players' values only (entities 1..1023), at most 65536, and forgets them when it leaves the server.
 - `ModAttributeChangedEvent` (tick thread, the step after the change, once per entity, attribute and step; built only while
   someone subscribes): on the server every entity, on a joined client the players' values the server sent.
 

@@ -319,6 +319,80 @@ public sealed unsafe class ModAttributeTests : FakeTableTest
         Assert.Throws<NetFormatException>(() => DecodeBytes(bytes));
     }
 
+    [Fact]
+    public void A_batch_over_the_channel_s_message_limit_goes_as_several_messages()
+    {
+        var values = Enumerable.Range(1, 1000).Select(i => ((uint)(i % 1000 + 1), (uint)i, (float)i)).ToArray();
+        // kiln.net's maxMessageBytes may be as low as 1024: (1024 - 3) / 12 = 85 values a message
+        var parts = ModAttributeRelay.MessagesFor(values, 1024).ToList();
+        Assert.Equal(12, parts.Count);
+        Assert.All(parts, m =>
+        {
+            var w = new NetWriter();
+            ModAttributeRelay.Encode(w, m);
+            Assert.True(w.WrittenSpan.Length <= 1024);
+        });
+        Assert.Equal(values, parts.SelectMany(m => m.Values));
+        Assert.Single(ModAttributeRelay.MessagesFor(values, 256 * 1024));  // the default limit: one message
+    }
+
+    [Fact]
+    public void A_joined_client_keeps_players_values_only_and_forgets_them_when_it_leaves()
+    {
+        _joined = true;
+        var echo = Attributes.Define("echo");
+        ModAttributeRegistry.ApplyRemote([(0u, echo.Id.Value, 5f), (2000u, echo.Id.Value, 6f), (1u, 0u, 7f), (1u, echo.Id.Value, 0.5f)]);
+        Assert.Single(ModAttributeRegistry.Remote);
+        Assert.Equal(0.5, echo.Get(Alice), 5);
+        ModAttributeRegistry.ForgetRemote();
+        Assert.Empty(ModAttributeRegistry.Remote);
+        Assert.Equal(0, echo.Get(Alice));
+        // a server that sends more pairs than a client can hold: the client keeps MaxRemote and drops the rest
+        var flood = new (uint, uint, float)[ModAttributeRelay.MaxRemote + 10];
+        for (var i = 0; i < flood.Length; i++) flood[i] = ((uint)(i % 1023 + 1), (uint)(i / 1023 + 1), 1f);
+        ModAttributeRegistry.ApplyRemote(flood);
+        Assert.Equal(ModAttributeRelay.MaxRemote, ModAttributeRegistry.Remote.Count);
+        ModAttributeRegistry.ForgetRemote();
+    }
+
+    [Fact]
+    public void A_mod_that_unloads_takes_its_attributes_out_of_the_list_and_drops_its_formula_and_a_reload_takes_them_back()
+    {
+        var ward = Attributes.Define("ward", new() { Formula = (in AttributeFormulaInput i) => i.Value * 2 });
+        var plain = Attributes.Define("plain");
+        HostAccess.Current = null;
+        var kilns = Attributes.Define("kilns-own");
+        HostAccess.Current = Mod;
+        ModAttributeRegistry.DefinePending();
+        Assert.Equal(3, Attributes.Mods.Count);
+        Calls.Clear();
+        Mod.Retire();  // the unload: Kiln's Retiring step
+        Assert.Equal(new[] { kilns }, Attributes.Mods);
+        // still known by key and id (names, values, a reload), without its formula or its mod
+        var retired = Attributes.FindMod("writer:ward")!;
+        Assert.NotSame(ward, retired);
+        Assert.False(retired.HasFormula);
+        Assert.Equal(ward.Id, retired.Id);
+        Assert.Equal("Ward", retired.Id.DisplayName);
+        Assert.NotNull(Attributes.FindMod(plain.Id));
+        // the native definition again, without the formula flag (the slots' value from now on); the plain one unchanged
+        Assert.Equal(["define 0 0x" + ward.Id.Value.ToString("x8") + " default 0 flags 4"], Calls);
+        // the formulas no longer run for it
+        _entities = [Vukah.Value];
+        Calls.Clear();
+        for (ulong step = 1; step <= 5; step++) ModAttributeRegistry.PumpForTests(step);
+        Assert.DoesNotContain(Calls, c => c.StartsWith("effective", StringComparison.Ordinal));
+        // a hot reload defines it again: listed again, the same native index
+        var again = HostAccess.CreateContext(new ModInfo("writer", "Writer", "1.0.1", "."), 78, ".");
+        HostAccess.Current = again;
+        var back = Attributes.Define("ward", new() { Formula = (in AttributeFormulaInput i) => i.Value * 3 });
+        Assert.Contains(back, Attributes.Mods);
+        Assert.Equal(ward.Id, back.Id);
+        ModAttributeRegistry.DefinePending();
+        Assert.Equal(0, back.NativeIndex);
+        HostAccess.Current = Mod;
+    }
+
     private static ModAttributeRelay.ValuesMsg DecodeBytes(byte[] bytes)
     {
         var r = new NetReader(bytes);

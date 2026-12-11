@@ -48,13 +48,12 @@ internal static class ModAttributePanel
     {
         var rows = new List<(string, string, string)>();
         foreach (var a in Attributes.Mods)
-        {
-            if (!a.Shown) continue;
-            var hover = a.Description is { Length: > 0 } d ? $"{d}\n({a.Mod})" : $"({a.Mod})";
-            rows.Add((a.DisplayName, a.DisplayValue(a.Get(player)), hover));
-        }
+            if (a.Shown) rows.Add((a.DisplayName, a.DisplayValue(a.Get(player)), Hover(a)));
         return rows;
     }
+
+    // the hover text is built only for the row under the mouse
+    private static string Hover(ModAttribute a) => a.Description is { Length: > 0 } d ? $"{d}\n({a.Mod})" : $"({a.Mod})";
 
     private static void Draw(UiDraw ui, InventoryScreen screen)
     {
@@ -64,10 +63,11 @@ internal static class ModAttributePanel
             ui.TextDisabled("...");
             return;
         }
-        foreach (var (name, value, hover) in Rows(me))
+        foreach (var a in Attributes.Mods)
         {
-            var r = ui.ValueRow(name, value);
-            if ((r & UiWidgetResult.Hovered) != 0) ui.Tooltip(hover);
+            if (!a.Shown) continue;
+            var r = ui.ValueRow(a.DisplayName, a.DisplayValue(a.Get(me)));
+            if ((r & UiWidgetResult.Hovered) != 0) ui.Tooltip(Hover(a));
         }
     }
 

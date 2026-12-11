@@ -53,9 +53,29 @@ public sealed class ModAttributeBlockTests : IDisposable
         var perk = JsonSerializer.Deserialize<PerkBlock>("""{ "name": "Echoing", "modifies": { "kiln:spell-echo": 0.15, "kiln:rage:base": 3 } }""", BlockJson.SharedOptions)!;
         Assert.Equal(0.15, perk.Modifies[Stat.Of(_echo)]);
         Assert.Equal(3, perk.Modifies[Stat.Of(_rage, ModAttributeSlot.Base)]);
-        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<PerkBlock>("""{ "name": "X", "modifies": { "kiln:nothing": 1 } }""", BlockJson.SharedOptions));
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<PerkBlock>("""{ "name": "X", "modifies": { "kiln:Not A Name": 1 } }""", BlockJson.SharedOptions));
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<PerkBlock>("""{ "name": "X", "modifies": { "kiln:rage:wrong": 1 } }""", BlockJson.SharedOptions));
         var armor = JsonSerializer.Deserialize<ArmorBlock>("""{ "name": "Ring", "slot": "ring", "stats": { "bonus": { "mana": 25, "kiln:spell-echo": 0.1 } } }""", BlockJson.SharedOptions)!;
         Assert.Equal(0.1, armor.Stats!.Inline!.Bonus![EquipBonus.Of(_echo)]);
+    }
+
+    [Fact]
+    public void A_data_file_names_an_attribute_its_mod_s_code_defines_later()
+    {
+        // data files are read before mod code runs: the key alone gives the ids the later Define has
+        ModAttributeKeys.Check();
+        var perk = JsonSerializer.Deserialize<PerkBlock>("""{ "name": "Warding", "modifies": { "kiln:ward": 2, "kiln:ward:multiplier": 0.1 } }""", BlockJson.SharedOptions)!;
+        var armor = JsonSerializer.Deserialize<ArmorBlock>("""{ "name": "Ring", "slot": "ring", "stats": { "bonus": { "kiln:ward": 1, "kiln:typo-ward": 1 } } }""", BlockJson.SharedOptions)!;
+        var ward = Attributes.Define("ward", new() { DisplayName = "Ward" });
+        var stats = perk.Modifies.Keys.ToList();
+        Assert.Contains(stats, x => x.Key == "kiln:ward" && x.Attribute == Stat.Of(ward).Attribute);
+        Assert.Contains(stats, x => x.Key == "kiln:ward:multiplier" && x.Attribute == ward.GuidOf(ModAttributeSlot.Multiplier));
+        var bonus = armor.Stats!.Inline!.Bonus!.Keys.Single(b => b.Key == "kiln:ward");
+        Assert.Equal(Stat.Of(ward).Attribute, bonus.Attribute);
+        // the tooltip line names it once it is defined
+        Assert.Equal("+1 Ward", ModAttributeTooltips.Text(bonus.ModStat!, 1));
+        // once the mods are in, a key no mod defines is reported (it grants nothing)
+        Assert.Equal(new[] { "kiln:typo-ward" }, ModAttributeKeys.Check());
     }
 
     [Fact]

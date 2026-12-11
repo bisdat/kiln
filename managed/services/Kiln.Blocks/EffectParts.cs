@@ -272,7 +272,9 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
     }
 
     /// <summary>A mod attribute's stat named by its key (<c>"mymod:spell-echo"</c>, <c>"mymod:spell-echo:base"</c>); null
-    /// when no mod attribute has it.</summary>
+    /// when the text is no such key. A data file is read before mod code runs, so a key no mod has defined yet still names
+    /// its attribute (the ids come from the key alone); a key that no loaded mod defines once the mods are in is logged
+    /// (<see cref="ModAttributeKeys"/>).</summary>
     internal static Stat? OfModKey(string? key)
     {
         if (string.IsNullOrEmpty(key) || !key.Contains(':')) return null;
@@ -281,7 +283,55 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
         if (at > 0 && Attributes.FindMod(key[..at]) is { } a &&
             Enum.TryParse<ModAttributeSlot>(key[(at + 1)..], ignoreCase: true, out var slot) && slot != ModAttributeSlot.Value)
             return Of(a, slot);
-        return null;
+        if (!ModAttribute.TryParseKey(key, out var name, out var s)) return null;
+        ModAttributeKeys.Watch(name);
+        var g = ModAttribute.MakeGuid(name, (int)(s == ModAttributeSlot.Value ? ModAttributeSlot.Adder : s));
+        return new Stat(s is ModAttributeSlot.Value or ModAttributeSlot.Adder ? name : name + ":" + s.ToString().ToLowerInvariant(), g);
+    }
+}
+
+/// <summary>Mod attribute keys data files named before any mod defined them: once the mods are in (about 20 s of steps
+/// after the first), each one no loaded mod defines is logged once, since it grants nothing (a typo, or the mod that
+/// defines it is missing).</summary>
+internal static class ModAttributeKeys
+{
+    private static readonly object Gate = new();
+    private static readonly HashSet<string> Keys = new(StringComparer.Ordinal);
+    private static IDisposable? _tick;
+    private static int _steps;
+    internal const int CheckAfterSteps = 500;
+
+    internal static void Watch(string key)
+    {
+        lock (Gate)
+        {
+            if (!Keys.Add(key) || _tick is not null) return;
+            _steps = 0;
+            try { _tick = ServiceTick.Add("kiln mod attribute keys", static (in TickInfo _) => Step()); }
+            catch (Exception) { /* no tick (a tool or a test): nothing is checked */ }
+        }
+    }
+
+    private static void Step()
+    {
+        if (++_steps < CheckAfterSteps) return;
+        Check();
+    }
+
+    /// <summary>Logs the keys no mod defines and stops watching (tests call it directly). Returns them.</summary>
+    internal static List<string> Check()
+    {
+        List<string> missing;
+        lock (Gate)
+        {
+            missing = Keys.Where(k => Attributes.FindMod(k) is null).ToList();
+            Keys.Clear();
+            _tick?.Dispose();
+            _tick = null;
+        }
+        foreach (var k in missing)
+            BlocksBridge.Log(LogLevel.Warn, $"blocks: a data file names the mod attribute \"{k}\", which no loaded mod defines (Attributes.Define): it grants nothing");
+        return missing;
     }
 }
 

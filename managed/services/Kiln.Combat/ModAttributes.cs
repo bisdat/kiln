@@ -154,6 +154,14 @@ public sealed class ModAttribute
     internal ModContext? Owner { get; }
     internal int NativeIndex = -1;  // kiln.combat.modattr's index, -1 until defined there
 
+    /// <summary>Its mod unloaded: no formula, no owner, not listed (<see cref="Attributes.Mods"/>, the panel). Its ids,
+    /// name and values stay: gear and buffs that granted it take it back as they end, and a hot reload that defines it
+    /// again takes it over.</summary>
+    internal bool Retired { get; private init; }
+
+    internal ModAttribute RetiredCopy() =>
+        new(Mod, Name, Options with { Formula = null }, null) { Retired = true, NativeIndex = NativeIndex };
+
     /// <summary><c>&lt;mod&gt;:&lt;name&gt;</c>: the attribute's unique key (the mod that defined it, then its name).</summary>
     public string Key { get; }
 
@@ -269,6 +277,33 @@ public sealed class ModAttribute
         return new Guid(h[..16], bigEndian: true);
     }
 
+    /// <summary>A key as data names a mod attribute, <c>&lt;mod&gt;:&lt;name&gt;</c> or <c>&lt;mod&gt;:&lt;name&gt;:&lt;slot&gt;</c>
+    /// (base, multiplier, adder): its <paramref name="key"/> (lower case) and slot, whether or not it is defined yet (its ids
+    /// come from the key alone: a data file is read before mod code runs).</summary>
+    internal static bool TryParseKey(string? text, out string key, out ModAttributeSlot slot)
+    {
+        key = "";
+        slot = ModAttributeSlot.Value;
+        if (string.IsNullOrEmpty(text)) return false;
+        var parts = text.Trim().ToLowerInvariant().Split(':');
+        if (parts.Length is < 2 or > 3 || !ValidMod(parts[0]) || !ModAttributeRegistry.ValidName(parts[1])) return false;
+        if (parts.Length == 3)
+        {
+            if (parts[2] is not ("base" or "multiplier" or "adder")) return false;
+            slot = Enum.Parse<ModAttributeSlot>(parts[2], ignoreCase: true);
+        }
+        key = parts[0] + ":" + parts[1];
+        return true;
+
+        static bool ValidMod(string m)
+        {
+            if (m.Length is 0 or > 64) return false;
+            foreach (var c in m)
+                if (!(char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '-' or '_' or '.')) return false;
+            return true;
+        }
+    }
+
     internal static string FromName(string name) =>
         string.Join(' ', name.Split(['-', '_', '.'], StringSplitOptions.RemoveEmptyEntries)
             .Select(w => char.ToUpperInvariant(w[0]) + w[1..]));
@@ -323,7 +358,8 @@ public static partial class Attributes
     public static ModAttribute Define(string name, ModAttributeOptions? options = null) =>
         ModAttributeRegistry.Define(name, options ?? new ModAttributeOptions());
 
-    /// <summary>Every mod attribute, every mod's, in the order they were defined. Since 0.2.0-dev.32.37.</summary>
+    /// <summary>Every mod attribute of the mods loaded now, in the order they were defined (a mod that unloads takes its
+    /// own out). Since 0.2.0-dev.32.37.</summary>
     [AnyThread]
     public static IReadOnlyList<ModAttribute> Mods => ModAttributeRegistry.All;
 
@@ -359,6 +395,7 @@ internal static unsafe class ModAttributeRegistry
     private static uint[] _entityBuf = new uint[256];
     private static long _steps;
     private static int _formulaFaults;
+    private static readonly HashSet<ModContext> Watched = new();  // Lock: mods whose unload retires their attributes
 
     /// <summary>(entity, id) -> the value the server sent (joined client).</summary>
     internal static readonly ConcurrentDictionary<ulong, float> Remote = new();
@@ -392,7 +429,7 @@ internal static unsafe class ModAttributeRegistry
     public static ModAttribute? ByKey(string? key) => key is not null && Keys.TryGetValue(key, out var a) ? a : null;
     public static (ModAttribute Attribute, ModAttributeSlot Slot)? ById(uint id) => Ids.TryGetValue(id, out var x) ? x : null;
 
-    private static bool ValidName(string name)
+    internal static bool ValidName(string name)
     {
         if (name.Length is 0 or > 64 || !char.IsAsciiLetterLower(name[0])) return false;
         foreach (var c in name)
@@ -424,20 +461,45 @@ internal static unsafe class ModAttributeRegistry
                 if (KnownGameId(sid))
                     throw new ArgumentException($"{a.Key}: its id 0x{sid:x8} is one of the game's attributes: choose another name", nameof(name));
             }
-            if (old is null && _all.Length >= ModAttributeNative.Max)
+            if (old is null && Keys.Count >= ModAttributeNative.Max)
                 throw new InvalidOperationException($"{a.Key}: {ModAttributeNative.Max} mod attributes are defined already");
             if (old is not null) a.NativeIndex = old.NativeIndex;
             Keys[a.Key] = a;
             for (var s = 0; s < 4; s++) Ids[a.IdOf((ModAttributeSlot)s).Value] = (a, (ModAttributeSlot)s);
-            _all = old is null ? [.. _all, a] : _all.Select(x => x.Key == a.Key ? a : x).ToArray();
+            // a retired one (its mod unloaded) is no longer listed: defining it again (a hot reload) lists it again
+            _all = Array.Exists(_all, x => x.Key == a.Key) ? _all.Select(x => x.Key == a.Key ? a : x).ToArray() : [.. _all, a];
             if (a.NativeIndex >= 0) _byIndex[a.NativeIndex] = a;
             Pending.RemoveAll(p => p.Key == a.Key);
             Pending.Add(a);
             _tick ??= ServiceTick.Add("kiln mod attributes", static (in TickInfo t) => Pump(t.Step));
+            if (owner is not null && Watched.Add(owner)) owner.Retiring += () => Retire(owner);
         }
         ModAttributeRelay.Start();
         if (OnTickThread()) DefinePending();
         return a;
+    }
+
+    /// <summary>The mod unloads (after its OnUnload): its attributes lose their formula (code of the unloading mod) and
+    /// their owner, and leave <see cref="Attributes.Mods"/> and the panel. Their values stay with the entities: the gear and
+    /// buffs that granted them take them back as they end, and a hot reload's Define takes them over again.</summary>
+    internal static void Retire(ModContext owner)
+    {
+        lock (Lock)
+        {
+            Watched.Remove(owner);
+            foreach (var a in _all)
+            {
+                if (!ReferenceEquals(a.Owner, owner)) continue;
+                var r = a.RetiredCopy();
+                Keys[r.Key] = r;
+                for (var s = 0; s < 4; s++) Ids[r.IdOf((ModAttributeSlot)s).Value] = (r, (ModAttributeSlot)s);
+                if (r.NativeIndex >= 0) _byIndex[r.NativeIndex] = r;
+                Pending.RemoveAll(p => p.Key == r.Key);
+                if (a.HasFormula) Pending.Add(r);  // the native definition without its formula: the slots' value again
+            }
+            _all = Array.FindAll(_all, x => !ReferenceEquals(x.Owner, owner));
+        }
+        if (OnTickThread()) DefinePending();
     }
 
     /// <summary>One of the game's attribute ids (the catalog, when attr-core's is there; INTEGRATION: GameAttributes).</summary>
@@ -660,17 +722,29 @@ internal static unsafe class ModAttributeRegistry
     private static readonly ConcurrentQueue<(uint Entity, uint Id, float Value)> RemoteChanged = new();
 
     /// <summary>Joined client (the network's thread): values the server sent. The change events follow at the next
-    /// tick.</summary>
+    /// tick. Only players' values (entities 1..1023) and at most <see cref="ModAttributeRelay.MaxRemote"/> pairs are kept.</summary>
     internal static void ApplyRemote(ReadOnlySpan<(uint Entity, uint Id, float Value)> values)
     {
         foreach (var (e, id, v) in values)
         {
+            if (e is 0 or > 1023 || id == 0) continue;
             var k = RemoteKey(e, id);
-            if (Remote.TryGetValue(k, out var was) && was.Equals(v)) continue;
+            if (Remote.TryGetValue(k, out var was))
+            {
+                if (was.Equals(v)) continue;
+            }
+            else if (Remote.Count >= ModAttributeRelay.MaxRemote) continue;
             Remote[k] = v;
             if (RemoteChanged.Count < ModAttributeRelay.MaxValues) RemoteChanged.Enqueue((e, id, v));
         }
         lock (Lock) _tick ??= ServiceTick.Add("kiln mod attributes", static (in TickInfo t) => Pump(t.Step));
+    }
+
+    /// <summary>The client left its server: what it sent is forgotten (the next server's entities are others).</summary>
+    internal static void ForgetRemote()
+    {
+        Remote.Clear();
+        RemoteChanged.Clear();
     }
 
     private static void PostRemoteChanges()
@@ -691,6 +765,7 @@ internal static unsafe class ModAttributeRegistry
             Ids.Clear();
             Pending.Clear();
             _byIndex = new ModAttribute?[ModAttributeNative.Max];
+            Watched.Clear();
             Remote.Clear();
             RemoteChanged.Clear();
             _tick?.Dispose();
