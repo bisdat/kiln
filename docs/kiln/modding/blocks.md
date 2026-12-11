@@ -109,10 +109,29 @@ A debuff also shows on the health bar over a creature that has it, in white like
 | Stats | Value |
 |---|---|
 | `Strength`, `Constitution`, `Dexterity`, `Endurance`, `Intelligence`, `Spirit`, `MaxHealth`, `MaxMana`, `MaxStamina`, `HealthRegen`, `ManaRegen`, `StaminaRegen`, `MaxOxygen`, `ShroudTime`, `PhysicalArmor`, `MagicalArmor`, `Block` | Whole points |
-| `MoveSpeed`, `SprintSpeed`, `MeleeDamage`, `RangedDamage`, `MagicDamage`, `CritChance`, `CritDamage`, `Healing`, `Parry`, `StaminaUseClimb`, `StaminaUseGlide`, `StaminaUseSprint` | Shares: 0.1 is 10% more, -0.5 is half |
+| `ManaRegenDelay`, `HealthRegenDelay`, `StaminaRegenDelay` | Whole milliseconds (the player's are 500) |
+| `MoveSpeed`, `MeleeDamage`, `RangedDamage`, `MagicDamage`, `CritChance`, `CritDamage`, `Healing`, `StaminaUseClimb`, `StaminaUseGlide`, `StaminaUseSprint` | Shares: 0.1 is 10% more, -0.5 is half |
+| `ManaCost`, `SpellChargeTime`, `DrawTime` | Shares: -0.1 is 10% cheaper or faster |
+| `CritChanceMelee`, `CritChanceRanged`, `CritChanceMagic`, `CritDamageBonus`, `SkillshotDamage`, `BackstabDamage`, `SneakDamage`, `MercilessDamage` | Shares added to the game's own (0.05 is 5 points more) |
+| `Stagger`, `StaggerMelee`, `StaggerRanged`, `StaggerMagic`, `StaffDamage`, `WandDamage`, `BowDamage`, `DaggerDamage`, `OneHandedDamage`, `TwoHandedDamage`, `GreatswordDamage`, `UnarmedDamage`, `ThrowingDamage`, `ParryPower` | Shares: 0.1 is 10% more |
+| `DamageVsMagical`, `DamageVsMelee`, `DamageVsRanged`, `DamageVsFlying`, `DamageVsHollow`, `DamageVsDrak`, `DamageVsFell`, `DamageVsVukah`, `DamageVsScavenger`, `DamageVsWildlife`, `DamageVsAncients` | Shares: 0.1 is 10% more against that enemy family |
+| `SprintSpeedMetersPerSecond`, `ParryBase` | Added as they are: metres per second (the player sprints at 8), parry power (weapons have 0.7 to 1.2) |
 | `ResistPhysical`, `ResistMagical`, `ResistCut`, `ResistPierce`, `ResistBlunt`, `ResistFire`, `ResistIce`, `ResistLightning`, `ResistShroud`, `ResistPoison` | Shares of that damage taken away |
 
-JSON keys are kebab case: `"move-speed"`. `new Stat("my-key", guid, Whole: true)` names any other attribute; in JSON, a GUID key is taken as a share.
+Any of the game's 307 attributes is a stat too: `Stat.Of(GameAttributes.Movement_SwimRun)`, with the kind its value type
+asks for (`Stat.Of(id, StatKind.Points)` picks another). That includes the attributes no game data names by GUID: Kiln
+gives them a stand-in the game reads the same. The catalog, the formats and which slot to change:
+[../services/attributes.md](../services/attributes.md).
+
+JSON keys are kebab case: `"move-speed"`. An attribute's `GameAttributes` name (`"Movement_SwimRun"`, `":points"` to pick
+the kind) or id (`"0xa4a22d69"`) names any other; `new Stat("my-key", guid, Whole: true)` still names any GUID, and in JSON a
+GUID key is taken as a share.
+
+Since 0.2.0-dev.32.37 two premades say what they always did: `Stat.SprintSpeed` adds metres per second, not a share (0.1 is
+about 1%), and `Stat.Parry` adds a flat amount to the parry base. Both still work, and are obsolete: use
+`SprintSpeedMetersPerSecond` (or `MoveSpeed` for a share), and `ParryBase` (or `ParryPower` for 10% more). A "% mana
+regeneration" modifier (`Stat.Of(GameAttributes.ManaRechargeMod)`) does nothing on players: the game's player has no
+ManaRechargeMod. Use `ManaRegen` or `ManaRegenDelay`.
 
 ## Spells
 `Cast` (`ManaCost`, `StaminaCost`, `Charges`, `Animation`, `ReleaseAt`), `Delivery`, `OnCast`, `Level`, `MaxCharges`, `Recipe`, `Description` (yours or none: never the text of the game spell it starts from). A cast takes its costs and `Charges` from the stack: 1 by default, 0 for a spell that is never used up. The tooltip's rows follow from the spell: mana, stamina, charge time, the first status's time, the first area's radius.

@@ -128,7 +128,7 @@ One kind of rolled modifier on an item (AffixBlock): its stat, and its tiers wit
 | `group` | string |  | Affixes of one group never roll onto one item together ("prefix", "element"). min length 1 max length 64 |
 | `name` | string | yes | What players read: "of the Bear", "Fleet". Kept with every roll. min length 1 max length 64 |
 | `stacks` | boolean |  | Two worn items with it add up (true, the default), or only the highest value counts (false). |
-| `stat` | string | yes | The stat it changes while its item is worn or in hand: a stat's key ("strength", "move-speed"), or a GUID for another attribute of the game (a share). |
+| `stat` | string | yes | The stat it changes while its item is worn or in hand: a stat's key ("strength", "move-speed"), any of the game's attributes by its GameAttributes name ("CritChance_Adder_Melee") or id, or a GUID for another attribute of the game (a share). |
 | `tiers` | array of [affixTier](#affixtier) | yes | Its tiers, the weakest first: tier 1 is the first. At least one tier with a weight above 0 has minItemLevel 0. min items 1 max items 16 |
 
 ## affixEntry
@@ -1859,7 +1859,7 @@ A buff or debuff, shown in the game's buff bar. It lasts its seconds, or while a
 | `icon` | string |  | The icon, when it is not the look's: a game status by its id, whose icon it takes, or a PNG in the mod's folder (square, 256x256 as the game's; then clients "mod"). |
 | `kind` | `"debuff"` \| `"buff"` |  |  |
 | `look` | `"frost"` \| `"poison"` \| `"fire"` |  | Its icon and body effect. Default: a timer's icon for a debuff, a blessing's for a buff, and no body effect. |
-| `modifies` | object |  | Stats changed for as long as it runs. Whole-number stats take whole numbers; the rest are shares, 0.1 being 10%. A GUID names any other attribute (as a share). |
+| `modifies` | object |  | Stats changed for as long as it runs. Whole-number stats take whole numbers; the rest are shares, 0.1 being 10%. A premade's key, any of the game's attributes by its GameAttributes name ("CritChance_Adder_Melee"; ":points", ":share" or ":resist" picks the kind) or id ("0xaca624c1"), or a GUID (as a share). |
 | `name` | string | yes | min length 1 |
 | `onApply` | [effects](#effects) |  |  |
 | `onExpire` | [effects](#effects) |  |  |

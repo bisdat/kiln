@@ -140,3 +140,54 @@ static readonly Kiln.EquipBonus.TwoHandedDamage -> Kiln.EquipBonus!
 static readonly Kiln.EquipBonus.UnarmedDamage -> Kiln.EquipBonus!
 static readonly Kiln.EquipBonus.WandDamage -> Kiln.EquipBonus!
 static readonly Kiln.EquipBonus.WetTimeReduction -> Kiln.EquipBonus!
+Kiln.Stat.DisplayChange(double value) -> string!
+Kiln.Stat.DisplayName.get -> string!
+Kiln.Stat.Id.get -> Kiln.AttributeId
+Kiln.Stat.Kind.get -> Kiln.StatKind
+Kiln.StatKind
+Kiln.StatKind.Points = 0 -> Kiln.StatKind
+Kiln.StatKind.Resist = 2 -> Kiln.StatKind
+Kiln.StatKind.Share = 1 -> Kiln.StatKind
+static Kiln.Stat.Of(Kiln.AttributeId attribute) -> Kiln.Stat!
+static Kiln.Stat.Of(Kiln.AttributeId attribute, Kiln.StatKind kind) -> Kiln.Stat!
+static readonly Kiln.Stat.BackstabDamage -> Kiln.Stat!
+static readonly Kiln.Stat.BowDamage -> Kiln.Stat!
+static readonly Kiln.Stat.CritChanceMagic -> Kiln.Stat!
+static readonly Kiln.Stat.CritChanceMelee -> Kiln.Stat!
+static readonly Kiln.Stat.CritChanceRanged -> Kiln.Stat!
+static readonly Kiln.Stat.CritDamageBonus -> Kiln.Stat!
+static readonly Kiln.Stat.DaggerDamage -> Kiln.Stat!
+static readonly Kiln.Stat.DamageVsAncients -> Kiln.Stat!
+static readonly Kiln.Stat.DamageVsDrak -> Kiln.Stat!
+static readonly Kiln.Stat.DamageVsFell -> Kiln.Stat!
+static readonly Kiln.Stat.DamageVsFlying -> Kiln.Stat!
+static readonly Kiln.Stat.DamageVsHollow -> Kiln.Stat!
+static readonly Kiln.Stat.DamageVsMagical -> Kiln.Stat!
+static readonly Kiln.Stat.DamageVsMelee -> Kiln.Stat!
+static readonly Kiln.Stat.DamageVsRanged -> Kiln.Stat!
+static readonly Kiln.Stat.DamageVsScavenger -> Kiln.Stat!
+static readonly Kiln.Stat.DamageVsVukah -> Kiln.Stat!
+static readonly Kiln.Stat.DamageVsWildlife -> Kiln.Stat!
+static readonly Kiln.Stat.DrawTime -> Kiln.Stat!
+static readonly Kiln.Stat.GreatswordDamage -> Kiln.Stat!
+static readonly Kiln.Stat.HealthRegenDelay -> Kiln.Stat!
+static readonly Kiln.Stat.ManaCost -> Kiln.Stat!
+static readonly Kiln.Stat.ManaRegenDelay -> Kiln.Stat!
+static readonly Kiln.Stat.MercilessDamage -> Kiln.Stat!
+static readonly Kiln.Stat.OneHandedDamage -> Kiln.Stat!
+static readonly Kiln.Stat.ParryBase -> Kiln.Stat!
+static readonly Kiln.Stat.ParryPower -> Kiln.Stat!
+static readonly Kiln.Stat.SkillshotDamage -> Kiln.Stat!
+static readonly Kiln.Stat.SneakDamage -> Kiln.Stat!
+static readonly Kiln.Stat.SpellChargeTime -> Kiln.Stat!
+static readonly Kiln.Stat.SprintSpeedMetersPerSecond -> Kiln.Stat!
+static readonly Kiln.Stat.StaffDamage -> Kiln.Stat!
+static readonly Kiln.Stat.Stagger -> Kiln.Stat!
+static readonly Kiln.Stat.StaggerMagic -> Kiln.Stat!
+static readonly Kiln.Stat.StaggerMelee -> Kiln.Stat!
+static readonly Kiln.Stat.StaggerRanged -> Kiln.Stat!
+static readonly Kiln.Stat.StaminaRegenDelay -> Kiln.Stat!
+static readonly Kiln.Stat.ThrowingDamage -> Kiln.Stat!
+static readonly Kiln.Stat.TwoHandedDamage -> Kiln.Stat!
+static readonly Kiln.Stat.UnarmedDamage -> Kiln.Stat!
+static readonly Kiln.Stat.WandDamage -> Kiln.Stat!

@@ -1,599 +1,408 @@
-# Api (Kiln.Api): part 2 of 2
-
-## IKilnResult — The shape of a result by Kiln's error rule: `IKilnResult.Ok` false with a `IKilnResult.Reason` when the game refused.
-- `Ok { get; } -> bool` — True when the action happened.
-- `Reason { get; } -> string?` — Why it did not happen; null when `IKilnResult.Ok`.
-
-## ImcMessage — One inter-mod message.
-- `Method { get; } -> string` — What the sender asks for; the receiver decides what the names mean.
-- `Payload { get; } -> object?` — The data that goes with it; null when there is none.
-- `PayloadAs<T>() -> T?` — The payload as `T`, or default when it is something else.
-- `Sender { get; } -> string` — The sending mod's id (`kiln` when Kiln or a service sent it).
-
-## IReadOnlyGameData `0.2.3` — The game's data before the game is entered: a bounded offline view, never the live registries.
-- `Read(string key) -> BootDataResult` — One record: `item:<debugName>`, `template:<debugName>`, `skill:0x<8 hex digits>`...
-
-## IResultEvent — An event with an `EventResult`; see `ResultEvent`.
-- `Result { get; set; } -> EventResult` — The decision so far; `EventResult.Default` until a handler sets one.
-
-## ItemId — An item type: FNV-1a-32 of the item's 16 GUID bytes, as the game computes it (and the dashboard catalog uses).
-- `ItemId()`
-- `ItemId(uint Value)`
-- `static FromGuidBytes(ReadOnlySpan<byte> guid) -> ItemId` — The id the game gives the item with these GUID bytes (as stored in the game's data).
-- `IsNone { get; } -> bool` — True for `ItemId.None`.
-- `static readonly None -> ItemId` — No item (0).
-- `Value { get; init; } -> uint` — The id; 0 is none.
-
-## ItemInstanceRef — One particular item in the world (not an item type, which is `ItemId`, and not `Kiln.Blocks`' `ItemRef`, which names an item for a recipe): the item's entity and its...
-- `ItemInstanceRef()`
-- `ItemInstanceRef(EntityRef Entity, ItemId Item)`
-- `Entity { get; init; } -> EntityRef` — The item's entity.
-- `IsAlive { get; } -> bool` — Exactly the entity's `EntityRef.IsAlive`, nothing more.
-- `IsNone { get; } -> bool` — True when this refers to no item entity.
-- `Item { get; init; } -> ItemId` — The item's type.
-- `static readonly None -> ItemInstanceRef` — No item.
-
-## KilnEvent — Base class of every event on Kiln's event bus (`Events`).
-
-## KilnHopBudget `0.2.46` — A mod's own budget for its tasks' hops each world step (`KilnTaskContext.ToTick`, `KilnTaskContext.OnTick`, `KilnTaskContext.PostToTick` and their `WorldKind`...
-- `ClientMilliseconds { get; init; } -> double` — Milliseconds of each client world step the mod's hops may take: above 0 and finite, no upper limit.
-- `DisplayName { get; } -> string` — The budget as text, for logs and UI: "64 hops, 2/1/1 ms a step (server/client/menu)".
-- `HopsPerStep { get; init; } -> int` — The most hops of the mod's tasks a step runs, in every world: at least 1, no upper limit.
-- `MenuMilliseconds { get; init; } -> double` — Milliseconds of each main-menu UI frame the mod's hops may take: above 0 and finite, no upper limit.
-- `ServerMilliseconds { get; init; } -> double` — Milliseconds of each server world step the mod's hops may take: above 0 and finite, no upper limit (a hop is never...
-
-## KilnLanguage `0.2.11` — The language Kiln's own UI shows (the Kiln menu and its pages, Kiln's windows and toasts, the Keys page, the lines kiln-ui.dll adds to the game's menus) and when it...
-- `static Changed -> Action?` — Kiln's texts changed: `KilnLanguage.Current` is another language (the player's setting, or the game's language while...
-- `static Current { get; } -> string` — The language Kiln's UI shows now, as a lower-case tag (`"en-us"`, `"zh-cn"`, `"de"`): `ui.language`'s tag, or the...
-- `static OverlayInEnglish { get; } -> bool` — True while Kiln's overlay shows its texts in English although `KilnLanguage.Current` is another language: the...
-- `static Setting { get; } -> string` — kiln.json `ui.language` as set: `"auto"` or the tag the player chose.
-
-## KilnLog — kiln.log lines written as Kiln itself (no mod name), for Kiln's own tool assemblies.
-- `static Info(string text) -> void` — Writes an `LogLevel.Info` line to `kiln.log` as Kiln itself.
-- `static Warn(string text) -> void` — Writes a `LogLevel.Warn` line to `kiln.log` as Kiln itself.
-
-## KilnTask `0.2.10` — A task a mod started with `KilnTasks`: its state, its fault, a way to cancel it and to await it.
-- `AsTask() -> Task` — A `Task` that ends as this task does (the same one on every call), for composition.
-- `Cancel() -> void` — Asks the task to stop: a task that has not started never starts (`KilnTaskState.Cancelled`), a running one sees...
-- `Fault { get; } -> Exception?` — The exception that ended the task when `KilnTask.State` is `KilnTaskState.Faulted`; null in every other state.
-- `GetAwaiter() -> KilnTask.Awaiter` — The awaiter `await task` uses.
-- `Name { get; } -> string` — The name the task was started with.
-- `State { get; } -> KilnTaskState` — Where the task stands now.
-- `Wait() -> void` — Blocks until the task has ended, then throws its fault (or its `OperationCanceledException` when it was cancelled).
-
-## KilnTask.Awaiter `0.2.10` — Awaits a `KilnTask`.
-- `GetResult() -> void` — Throws the task's fault or cancellation.
-- `IsCompleted { get; } -> bool` — True once the task has ended.
-- `OnCompleted(Action continuation) -> void` — Runs `continuation` once when the task has ended.
-- `UnsafeOnCompleted(Action continuation) -> void` — As `Awaiter.OnCompleted`, without flowing the execution context.
-
-## `KilnTask<T>` `0.2.10` — A `KilnTask` whose work returns a value: `T value = await task;`.
-- `AsTask() -> Task<T>` — A `Task` that ends as this task does (the same one on every call), for composition.
-- `GetAwaiter() -> KilnTask<T>.Awaiter` — The awaiter `await task` uses.
-- `Result { get; } -> T` — The work's result once the task has `KilnTaskState.Completed`.
-
-## `KilnTask<T>.Awaiter` `0.2.10` — Awaits a `KilnTask` for its result, as `Awaiter` does.
-- `GetResult() -> T` — The result, or the task's fault or cancellation.
-- `IsCompleted { get; } -> bool` — True once the task has ended.
-- `OnCompleted(Action continuation) -> void` — Runs `continuation` once when the task has ended.
-- `UnsafeOnCompleted(Action continuation) -> void` — As `Awaiter.OnCompleted`, without flowing the execution context.
-
-## KilnTaskContext `0.2.10` — What a task's work gets from Kiln: its cancellation, and the ways back to a world's tick.
-- `Cancellation { get; } -> CancellationToken` — Signalled when the task is cancelled: `KilnTask.Cancel`, or Kiln stopping it (its mod unloads, a world it hops to...
-- `NextGateWindow() -> KilnTaskContext.GateWindow` — `await ctx.NextGateWindow()` continues the work on a worker after a later Post edge of the task's session of its...
-- `NextGateWindow(WorldKind world) -> KilnTaskContext.GateWindow` — `KilnTaskContext.NextGateWindow` after a later step of the named world: `NextGateWindow(WorldKind.Client)` resumes...
-- `OnTick<T>(WorldKind world, Func<T> apply) -> Task<T>` — `KilnTaskContext.OnTick` on the named world's tick: `await ctx.OnTick(WorldKind.Client, () => _view.Selected)`.
-- `OnTick<T>(Func<T> apply) -> Task<T>` — Runs `apply` once on the tick of the task's world and gives its result back...
-- `PostToTick(WorldKind world, Action apply) -> void` — `KilnTaskContext.PostToTick` to the named world's tick: `ctx.PostToTick(WorldKind.Client, () => _view.Show(marks))`.
-- `PostToTick(Action apply) -> void` — Hands `apply` to the tick of the task's world without waiting for it: it runs once, before a coming step's Pre handlers.
-- `TickWorld { get; } -> WorldKind` — The world the parameterless `KilnTaskContext.ToTick`, `KilnTaskContext.OnTick`, `KilnTaskContext.PostToTick` and...
-- `ToTick() -> KilnTaskContext.TickHop` — `await ctx.ToTick()` continues the work on the tick of the task's world (`KilnTaskContext.TickWorld`), before that...
-- `ToTick(WorldKind world) -> KilnTaskContext.TickHop` — `await ctx.ToTick(WorldKind.Client)`: `KilnTaskContext.ToTick` to the named world (the server world's tick, or the...
-
-## KilnTaskContext.GateWindow `0.2.10` — The awaitable of `KilnTaskContext.NextGateWindow`.
-- `GetAwaiter() -> KilnTaskContext.GateWindow.Awaiter` — The awaiter `await` uses.
-
-## KilnTaskContext.GateWindow.Awaiter `0.2.10` — Awaits the next gate window.
-- `GetResult() -> void` — Throws the task's `OperationCanceledException` when the task was cancelled or the session ended first.
-- `IsCompleted { get; } -> bool` — Always false: the work always waits for a later Post edge.
-- `OnCompleted(Action continuation) -> void` — Queues `continuation` for a worker after the next Post edge.
-- `UnsafeOnCompleted(Action continuation) -> void` — As `Awaiter.OnCompleted`.
-
-## KilnTaskContext.TickHop `0.2.10` — The awaitable of `KilnTaskContext.ToTick`.
-- `GetAwaiter() -> KilnTaskContext.TickHop.Awaiter` — The awaiter `await` uses.
-
-## KilnTaskContext.TickHop.Awaiter `0.2.10` — Awaits a hop to the tick.
-- `GetResult() -> void` — Throws the task's `OperationCanceledException` when the hop could not run.
-- `IsCompleted { get; } -> bool` — True only on this task's tick (no hop needed), while the task is not cancelled.
-- `OnCompleted(Action continuation) -> void` — Queues `continuation` for the tick, whatever context is current.
-- `UnsafeOnCompleted(Action continuation) -> void` — As `Awaiter.OnCompleted`.
-
-## KilnTaskOptions `0.2.10` — How `KilnTasks.Run` runs a task.
-- `KilnTaskOptions()`
-- `KilnTaskOptions(bool LongRunning = false, KilnTaskPriority Priority = KilnTaskPriority.Normal)`
-- `Deconstruct(out bool LongRunning, out KilnTaskPriority Priority) -> void`
-- `Equals(KilnTaskOptions other) -> bool`
-- `LongRunning { get; init; } -> bool` — The task gets a dedicated worker instead of one of the shared ones: for work that runs for seconds or loops until...
-- `static operator !=(KilnTaskOptions left, KilnTaskOptions right) -> bool`
-- `static operator ==(KilnTaskOptions left, KilnTaskOptions right) -> bool`
-- `Priority { get; init; } -> KilnTaskPriority` — The task's place in the mod's own queue.
-
-## KilnTaskPriority `0.2.10` — A task's place in its mod's own queue.
-enum: Normal, Low, High
-
-## KilnTaskQueueFullException `0.2.10` — The mod already holds as many tasks as Kiln allows one mod (1024 that have not ended).
-
-## KilnTasks `0.2.10` — Runs a mod's heavy work off the game's tick, on Kiln's own worker threads: scans, path finding, planning, file and network IO, big calculations.
-- `HopBudget { get; set; } -> KilnHopBudget?` `0.2.46` — This mod's own budget for its tasks' hops each world step (since 0.2.0-dev.32.18); null (the default) for Kiln's: 64...
-- `Run(string name, Action<KilnTaskContext> work, KilnTaskOptions? options = null) -> KilnTask` — Starts `work` on a Kiln worker and returns at once.
-- `Run(string name, Func<KilnTaskContext, Task> work, KilnTaskOptions? options = null) -> KilnTask` — Starts async `work` on a Kiln worker and returns at once.
-- `Run<T>(string name, Func<KilnTaskContext, Task<T>> work, KilnTaskOptions? options = null) -> KilnTask<T>` — Starts async `work` with a result on a Kiln worker and returns at once...
-
-## KilnTaskState `0.2.10` — Where a Kiln task stands (`KilnTask.State`).
-enum: None, Queued, Running, Completed, Faulted, Cancelled
-
-## KilnUnavailableException — A capability is off in this process: its service is not loaded, this game build lacks it, or it does not exist on this side.
-- `KilnUnavailableException(string capability, string? reason = null, Exception? innerException = null)` — A new exception for `capability`.
-- `Capability { get; } -> string` — The capability that is off.
-- `Reason { get; } -> string?` — Why it is off; null when unknown.
-
-## Lifecycle — Current lifecycle state, for mods that load late (hot reload) and missed the events.
-- `static IsServerRunning { get; } -> bool` — True while the world is live (`ServerPhase.Running`).
-- `static ModsLoaded { get; } -> bool` — True once `ModsLoadedEvent` fired (all mods found at start-up are loaded).
-- `static Phase { get; } -> ServerPhase` — Where the server is in its life now.
-- `static StartedAtStep { get; } -> ulong` — Server-world step at which `ServerStartedEvent` fired (0 before).
-
-## Logger — Writes to `kiln/logs/kiln.log`, tagged with the mod's id.
-- `Debug(string message) -> void` — Writes a `LogLevel.Debug` line.
-- `Error(Exception e, string message) -> void` — Writes an `LogLevel.Error` line: the message, then the exception (its type, message and stack).
-- `Error(string message) -> void` — Writes an `LogLevel.Error` line.
-- `Info(string message) -> void` — Writes an `LogLevel.Info` line.
-- `Warn(string message) -> void` — Writes a `LogLevel.Warn` line.
-- `Write(LogLevel level, string message) -> void` — Writes a line at `level`.
-
-## LogLevel — How severe a log line is: from `LogLevel.Error` (1, the most severe) to `LogLevel.Trace` (5, the finest detail).
-enum: Error, Warn, Info, Debug, Trace
-
-## LoopWait — A wait of the engine's event loop, about to happen (`Pacing.OnLoopWait`).
-- `LoopWait()`
-- `LoopWait(int Milliseconds, long LeftNanoseconds, LoopWaitKind Kind = LoopWaitKind.Handles)`
-- `Kind { get; init; } -> LoopWaitKind` — Which wait.
-- `LeftNanoseconds { get; init; } -> long` — The time left before the loop's deadline.
-- `Milliseconds { get; init; } -> int` — What the game will wait: the time left, truncated to whole milliseconds.
-
-## LoopWaitHandler — Runs on the thread that waits, just before the event loop waits.
-- `Invoke(in LoopWait wait) -> void`
-
-## LoopWaitKind — Which wait of the event loop.
-enum: Handles, Messages
-
-## Mod — Base class of a Kiln mod.
-- `Context { get; } -> ModContext` — The mod's view of Kiln.
-- `Log { get; } -> Logger` — Shortcut for `Context.Log`.
-- `virtual OnBoot(BootContext boot) -> void` `0.2.3` — The mod's boot phase (its kiln.mod.json says `"boot": true` or `"required"`): called once per process, on the boot...
-- `virtual OnLoad() -> void` — Called once after the mod is loaded.
-- `virtual OnUnload() -> void` — Called once before the mod is unloaded (server shutdown, reload, unload of a dependency, or disable).
-- `Text(string key, params object?[] args) -> string` — A text of the mod, in the game's language (`Game.Language`): `Text("shop.buy")`, `Text("shop.price", 12)` for `{0}`...
-- `TextIn(string language, string key, params object?[] args) -> string` — Like `Mod.Text` in another language (e.g. one a player chose in your own settings).
-- `WorldConfig<T>(string? name = null) -> WorldConfig<T>` — The mod's settings for the world that is open: `WorldConfig<MySettings>().Value.Difficulty`.
-
-## ModChangelogEntry `0.2.50` — One version's notes from the mod's `kiln.mod.json "changelog"`.
-- `ModChangelogEntry(string Version, string? Date, IReadOnlyList<string> Notes)`
-- `Date { get; init; } -> string?` — The release day as written (`yyyy-MM-dd`); null when the entry has none.
-- `Notes { get; init; } -> IReadOnlyList<string>` — The notes as written, in order; plain text, one bullet each.
-- `Version { get; init; } -> string` — The version, normalized (`1.2` is `1.2.0`).
-
-## `ModConfig<T>` — A mod's typed config.
-- `Value { get; } -> T` — The running values.
-
-## ModContext — Everything a mod gets from Kiln.
-- `DataDirectory { get; } -> string` — Per-mod persistent directory (`kiln/data/<id>`), created on first use.
-- `Files { get; } -> ModFiles` `0.2.47` — Read-only mod-relative files, for folder and package installs alike.
-- `GameLog { get; } -> GameLogEvents` — Lines of the game's own log, delivered on the tick thread.
-- `Info { get; } -> ModInfo` — The mod's identity and metadata (its `kiln.mod.json`).
-- `Locale { get; } -> ModLocale` — The mod's strings from `locales/<language>.json` (see `Mod.Text`).
-- `Log { get; } -> Logger` — The mod's logger: lines go to `kiln.log` tagged with the mod's id.
-- `Messages { get; } -> ModMessages` — Inter-mod messages sent to this mod with `Mods.Send` (Forge's InterModComms).
-- `Scheduler { get; } -> Scheduler` — Run work on the tick thread from anywhere; await the next tick.
-- `Tasks { get; } -> KilnTasks` `0.2.10` — Run heavy work off the tick, on Kiln's own worker threads, attributed to this mod (`KilnTasks`).
-- `Tick { get; } -> TickEvents` — Server-world tick events (24.5 Hz on a dedicated server).
-
-## ModDependency — A dependency declared in `kiln.mod.json`.
-- `ModDependency(string Id, string VersionRange, bool Optional)`
-- `Id { get; init; } -> string` — The mod id depended on (`kiln` means Kiln itself).
-- `Optional { get; init; } -> bool` — Load after it when present; load anyway when absent.
-- `VersionRange { get; init; } -> string` — Accepted versions, e.g. `^1.2`, `>=1.0 <2`, `[1.0,2.0)`; `*` = any.
-
-## ModDisabledEvent — The fault policy disabled a mod (too many exceptions within the window; kiln.json `mods.fault_limit`, `mods.fault_window_s`).
-- `CrashReport { get; } -> string?` — Path of the crash report, when one was written.
-- `Faults { get; } -> int` — The exceptions the mod threw since it was loaded.
-- `Id { get; } -> string` — The disabled mod's id.
-- `Reason { get; } -> string` — The last exception's message.
-
-## ModEntry — One mod Kiln knows about (loaded or not).
-- `Dependencies { get; } -> IReadOnlyList<ModDependency>` — The dependencies the mod declared, in manifest order.
-- `Directory { get; } -> string` — The installed folder or `.kiln` filename; use `ModContext.Files` to read its content.
-- `Error { get; } -> string?` — Why the mod is not loaded (or was disabled); null otherwise.
-- `Id { get; } -> string` — The mod's id.
-- `Info { get; } -> ModInfo?` — The full manifest metadata, when the manifest could be read.
-- `IsLoaded { get; } -> bool` — True when `ModEntry.State` is `ModState.Loaded`.
-- `LoadIndex { get; } -> int` — Position in the load order (0 = first), -1 when not loaded.
-- `Name { get; } -> string` — The mod's display name.
-- `Side { get; } -> ModSide` — Where the mod runs.
-- `State { get; } -> ModState` — What became of the mod.
-- `Stats { get; } -> ModStats` — Live stats (tick time, faults) of the running instance; zero when not loaded.
-- `Version { get; } -> string` — The mod's version.
-
-## ModFiles `0.2.47` — A mod's read-only content, whether installed as a folder or a `.kiln` package.
-- `DisplayName { get; } -> string` — A never-null name for this mod's content, suitable for diagnostics.
-- `Enumerate(string directory = "") -> IReadOnlyList<string>` — Lists files recursively beneath a relative directory (empty means the mod root).
-- `Exists(string path) -> bool` — Whether a file exists (not a directory).
-- `Open(string path) -> Stream` — Opens a readable, non-writable stream.
-- `ReadAllBytes(string path) -> byte[]` — Reads a file into a new byte array.
-
-## ModInfo — Identity and metadata of a loaded mod, from its `kiln.mod.json`.
-- `ModInfo(string Id, string Name, string Version, string Directory)`
-- `Advanced { get; init; } -> bool` — The mod opted into the advanced tier (raw hooks, symbols, coremod-style patches).
-- `ApiVersion { get; init; } -> string` — The Kiln API range the mod declared (`apiVersion`).
-- `Authors { get; init; } -> IReadOnlyList<string>` — The mod's authors from `kiln.mod.json`.
-- `Changelog { get; init; } -> IReadOnlyList<ModChangelogEntry>` `0.2.50` — The mod's notes per version from its `kiln.mod.json "changelog"`, newest first; empty when it has none or none Kiln...
-- `Dependencies { get; init; } -> IReadOnlyList<ModDependency>` — Declared dependencies (required and optional), in manifest order.
-- `Description { get; init; } -> string` — The mod's description from `kiln.mod.json`; empty when it has none.
-- `Directory { get; init; } -> string` — The installed folder or `.kiln` filename.
-- `Exports { get; init; } -> IReadOnlyList<string>` — Assemblies (file names) that dependent mods compile against and share at run time.
-- `Features { get; init; } -> IReadOnlyList<string>` — Kiln features the mod requires (`Game.HasFeature`).
-- `Id { get; init; } -> string` — Unique id (`[a-z0-9][a-z0-9._-]*`, at most 64 characters).
-- `License { get; init; } -> string?` — The license the manifest names; null when it names none.
-- `Name { get; init; } -> string` — Display name.
-- `Side { get; init; } -> ModSide` — Where the mod runs: `server` (default), `client` or `both`.
-- `SteamMessages { get; init; } -> bool` `0.2.13` — The mod talks to Steam users directly: its kiln.mod.json says `"steamMessages": true`, so it may open its own Steam...
-- `Url { get; init; } -> string?` — The web address the manifest names; null when it names none.
-- `Version { get; init; } -> string` — The mod's version (semantic versioning).
-
-## ModLocale — A mod's strings in the languages it ships: one JSON file per language in `locales/` beside `kiln.mod.json` (`en.json`, `de.json`, `pt-BR.json`).
-- `Directory { get; } -> string` — The `locales` folder (it need not exist).
-- `const Fallback = "en" -> string` — The language every other falls back to.
-- `Get(string key, params object?[] args) -> string` — The text of `key` in the language of the game (`Game.Language`), with its placeholders filled.
-- `GetIn(string language, string key, params object?[] args) -> string` — Like `ModLocale.Get` for another language, e.g. one a player chose in your own settings.
-- `Has(string key) -> bool` — Some file in the game language's lookup order has `key`.
-- `Keys { get; } -> IReadOnlyList<string>` — Every key any file has, sorted.
-- `Languages { get; } -> IReadOnlyList<string>` — The languages that have a file, as lower-case tags ("de", "pt-br"), sorted.
-- `static LookupOrder(string language) -> IReadOnlyList<string>` — The language tags tried for `language`, in order: the language itself, its closest relatives, its main variety, English.
-- `const MaxFileBytes = 1048576 -> int` — A locale file larger than this is not read (logged): texts, not data.
-- `Missing(string language) -> IReadOnlyList<string>` — The keys the English file has that `language` has no text for in its own files: its file and its main variety's...
-- `static Normalize(string? language) -> string` — "pt_BR", "PT-br" and " pt-br " are all "pt-br".
-- `Reload() -> void` — Reads the files again.
-- `TryGet(string key, out string text) -> bool` — The text of `key` in the language of the game, placeholders as written.
-
-## ModMessages — A mod's inbox for `Mods.Send`.
-- `Dropped { get; } -> long` — Messages dropped because the inbox was full.
-- `On(string method, Action<ImcMessage> handler) -> IDisposable` — Handles messages for `method`; dispose the result to stop.
-- `Queued { get; } -> int` — Messages waiting for a handler.
-- `Take(string method) -> IReadOnlyList<ImcMessage>` — Takes (removes and returns) queued messages for `method` that no handler took, for mods that prefer to poll (Forge's...
-
-## ModOperationResult — Result of a mod operation requested through `Mods`.
-- `ModOperationResult(bool Ok, string Message, IReadOnlyList<string> Affected)`
-- `Affected { get; init; } -> IReadOnlyList<string>` — Every mod id the operation unloaded or loaded (a reload cascades to dependents).
-- `Message { get; init; } -> string` — What happened, for logs and chat.
-- `Ok { get; init; } -> bool` — Whether the operation fully succeeded.
-
-## ModReloadedEvent — A mod was hot-reloaded (control command `reload`, `Mods.ReloadAsync`).
-- `Cascade { get; } -> IReadOnlyList<string>` — Dependents that were unloaded and loaded again with it, in load order.
-- `Id { get; } -> string` — The reloaded mod's id.
-- `Ok { get; } -> bool` — False when the mod or one of its dependents failed to load again.
-- `Version { get; } -> string` — The version now on disk (it may have changed).
-
-## Mods — The mod list, per-mod state and inter-mod messages.
-- `static All { get; } -> IReadOnlyList<ModEntry>` — Every mod Kiln found, in load order (loaded first), then the ones that did not load.
-- `const ApiVersion = "0.2.55" -> string` — The Kiln mod API version this Kiln implements; a manifest's `apiVersion` is checked against it.
-- `static BootState(string modId) -> BootModReport` `0.2.3` — A mod's part in this process's boot generation (Mod.OnBoot, chapter 08): its state, its committed definitions...
-- `static Current { get; } -> ModEntry?` — The mod whose code is running on this thread (null outside mod code).
-- `static Get(string id) -> ModEntry?` — The mod with `id`, loaded or not; null when Kiln never saw it.
-- `static IsLoaded(string id) -> bool` — True when the mod with this id is loaded.
-- `static Load(string folder, Action<ModOperationResult> done) -> void` — Callback forms for code without a synchronization context (services, chat commands): the operation runs at the start...
-- `static LoadAsync(string folder) -> Task<ModOperationResult>` — Loads a mod folder or `.kiln` filename beneath `kiln/mods/` at the start of the next step.
-- `static Reload(string id, Action<ModOperationResult> done) -> void` — Callback forms for code without a synchronization context (services, chat commands): the operation runs at the start...
-- `static ReloadAsync(string id) -> Task<ModOperationResult>` — Reloads a mod from disk at the start of the next step, together with every mod that depends on it (dependents unload...
-- `static RuntimeApiVersion { get; } -> string` — The Kiln mod API version of the Kiln that is running (for example `0.2.37`); a manifest's `apiVersion` is checked...
-- `static Send(string targetId, string method, object? payload = null) -> bool` — Sends an inter-mod message (Forge's `InterModComms.sendTo`).
-- `static Side { get; } -> ModSide` — The side this process runs as (from the core: dedicated server or client).
-- `static Unload(string id, Action<ModOperationResult> done) -> void` — Callback forms for code without a synchronization context (services, chat commands): the operation runs at the start...
-- `static UnloadAsync(string id) -> Task<ModOperationResult>` — Unloads a mod (and its dependents) at the start of the next step.
-
-## ModSide — Where a mod runs.
-enum: Server, Client, Both
-
-## ModsLoadedEvent — All mods found at start-up are loaded (Forge's `FMLLoadCompleteEvent`).
-- `Loaded { get; } -> IReadOnlyList<ModEntry>` — Loaded mods in load order.
-- `NotLoaded { get; } -> IReadOnlyList<ModEntry>` — Mods that failed or were skipped, with `ModEntry.Error`.
-
-## ModState — What happened to a mod Kiln found in `kiln/mods`.
-enum: Pending, Loaded, Disabled, Failed, Skipped, Unloaded
-
-## ModStats — Time and faults of one mod since it was loaded.
-- `ModStats()`
-- `ModStats(long Steps, double TotalMs, double PreMsPerStep, double PostMsPerStep, double MaxMs, int Faults, int RecentFaults, DateTime? LastFault, string? LastFaultMessage)`
-- `Faults { get; init; } -> int` — The exceptions it has thrown since it was loaded.
-- `LastFault { get; init; } -> DateTime?` — When the last fault happened (UTC); null when there was none.
-- `LastFaultMessage { get; init; } -> string?` — The exception type, its message and where it was thrown, for the last fault; null when there was none.
-- `MaxMs { get; init; } -> double` — The longest single run of its handlers, in milliseconds.
-- `PostMsPerStep { get; init; } -> double` — The average time its Post handlers took per step, in milliseconds.
-- `PreMsPerStep { get; init; } -> double` — The average time its Pre handlers took per step, in milliseconds.
-- `RecentFaults { get; init; } -> int` — The faults inside the fault policy's time window (`mods.fault_window_s`); the mod is disabled when this reaches...
-- `Steps { get; init; } -> long` — The steps the mod's Pre handlers have run in since it was loaded.
-- `TotalMs { get; init; } -> double` — The time spent in its handlers, Pre and Post together, in milliseconds.
-
-## OverrideInfo — One claim in force (`Overrides.Active`).
-- `OverrideInfo(string Mod, string Target, string Detail)`
-- `Detail { get; init; } -> string` — For a resource field: its path and value.
-- `Mod { get; init; } -> string` — The mod that holds it ("kiln" for Kiln's own tools).
-- `Target { get; init; } -> string` — What it holds: the name given to `Overrides.Claim`, or a resource.
-
-## OverrideResult — The answer to a claim.
-- `OverrideResult(OverrideStatus Status, string Message, string? HeldBy = null)`
-- `HeldBy { get; init; } -> string?` — For `OverrideStatus.Conflict`: the id of the mod that holds the thing.
-- `Message { get; init; } -> string` — A sentence for the log or the player.
-- `Ok { get; } -> bool` — True when `OverrideResult.Status` is `OverrideStatus.Applied`.
-- `Status { get; init; } -> OverrideStatus` — What happened.
-
-## Overrides — Changes a mod makes to shared things, each with a way back.
-- `static Active { get; } -> IReadOnlyList<OverrideInfo>` — Every claim in force, by every mod, oldest first.
-- `static Claim(string target, Action apply, Action restore) -> OverrideResult` — Claims `target` (any name that is the same for everyone who wants that thing, such as `"mymod:max-players"` or...
-- `static HolderOf(string target) -> string?` — The id of the mod that holds `target` (a `Overrides.Claim` name), or null.
-- `static Release(string target) -> bool` — Gives back this mod's claim on `target` (runs its restore).
-- `static RestoreAll() -> int` — Gives back every claim this mod holds, newest first: resource fields get what the game had, and each...
-
-## OverrideStatus — What happened to a claim.
-enum: Applied, Conflict, NotFound, Unavailable
-
-## Pacing — Where the engine waits and how many worker threads it starts.
-- `static Available { get; } -> bool` — At least one wait or cap can be used on this build: Kiln found the place in the game's code.
-- `static CapTaskWorkers(TaskWorkerCaps caps) -> bool` — Caps the worker threads each task group starts with, for the calling mod.
-- `static EffectiveTaskWorkerCaps { get; } -> TaskWorkerCaps` — The cap each task group starts with, as the mods asked for them (0: left to the game).
-- `static HandlerCount(PacingSites site) -> int` — Handlers registered now, per site (diagnostics).
-- `static OnLoopWait(LoopWaitHandler handler) -> PacingHandler` — Runs `handler` before every wait of the engine's event loop on its handles, on the thread that waits: the main loop...
-- `static OnServerWait(ServerWaitHandler handler) -> PacingHandler` — Runs `handler` where the server's game loop has picked its wait between two passes (`Pacing.ServerIdleWaitNs`...
-- `const ServerIdleWaitNs = 40000000 -> long` — The server loop's wait with nobody online (nanoseconds).
-- `const ServerMaxWaitNs = 1000000000 -> long` — The longest wait a handler can set for the server loop: what handlers leave is clamped into `Pacing.ServerMinWaitNs`...
-- `const ServerMinWaitNs = 100000 -> long` — The shortest wait a handler can set for the server loop: the game's own shortest (`Pacing.ServerSlowWaitNs`).
-- `const ServerOnlineWaitNs = 1000000 -> long` — The server loop's wait with players online.
-- `const ServerSlowWaitNs = 100000 -> long` — The server loop's wait after a pass longer than 14 ms.
-- `static Sites { get; } -> PacingSites` — Which waits this build lets mods pace (what the game's code lets Kiln hook).
-- `static TaskWorkersStarted { get; } -> bool` — The task system has started its worker pools: caps come too late.
-
-## PacingHandler — A pacing handler a mod registered.
-- `Dispose() -> void` — Removes the handler.
-- `Faulted { get; } -> bool` — The handler threw too often and was removed (see `Pacing`).
-- `Found { get; } -> bool` — This build has the wait the handler is for (it will be called).
-
-## PacingSites — Which of the game's waits this build lets mods pace.
-enum: None, LoopWait, MessageWait, ServerWait, TaskWorkers
-
-## PickupReevaluationResult `0.2.4` — What `Decisions.ReevaluatePickup` did.
-- `PickupReevaluationResult(bool Ok, string? Reason, int ExposuresReset)`
-- `ExposuresReset { get; init; } -> int` — How many exposures were reopened.
-- `Ok { get; init; } -> bool` — True when at least one exposure was reopened.
-- `Reason { get; init; } -> string?` — `NoActiveExposure` when the pair had none (no pickup was held for it, or the receiver left the item's range, or its...
-
-## PlayerRef — A person on this server: the Steam id, the character they play (may be empty) and their session entity (none while offline).
-- `PlayerRef()`
-- `PlayerRef(ulong SteamId, Guid CharacterId, EntityRef Entity)`
-- `CharacterId { get; init; } -> Guid` — The game's CharacterId; `Guid.Empty` when unknown.
-- `Entity { get; init; } -> EntityRef` — The session entity while in game; `EntityRef.None` while offline.
-- `HasCharacter { get; } -> bool` — True when the character is known.
-- `IsNone { get; } -> bool` — True when every part is empty.
-- `IsOnline { get; } -> bool` — True only when the held session entity has a serial and is still alive (`EntityRef.IsAlive`).
-- `IsSamePerson(PlayerRef other) -> bool` — Compares Steam ids when both are non-zero; otherwise compares character ids when both are non-empty; otherwise false.
-- `static readonly None -> PlayerRef` — No player.
-- `static Of(EntityId player) -> PlayerRef` — The player whose session entity this is; `PlayerRef.None` when it is not a player in game.
-- `Resolve() -> PlayerRef` — The same person, with their current session entity (`EntityRef.None` when offline).
-- `SteamId { get; init; } -> ulong` — SteamID64; 0 when unknown.
-
-## `Point<TIn, TOut>` — A point a mod defined: it asks it with `Point.Decide` whenever its rule applies.
-- `AllowRefuse { get; } -> bool` — Whether a link may refuse: a `PointVerdict.Refuse` then ends the chain with `PointOutcome.Refused`.
-- `Decide(TIn input, TOut answer) -> PointDecision<TOut>` — Asks the point: `answer` is the owner's own answer; each link follows in order and sees the answer as the links...
-- `Links { get; } -> IReadOnlyList<PointLink>` — The links that run, in order.
-- `Mode { get; } -> PointMode` — How links act on the answer.
-- `Name { get; } -> string` — "\<owner id>:\<name>".
-- `Owner { get; } -> string` — The id of the mod that defined the point.
-
-## `PointDecision<TOut>` — The answer of `Point.Decide`.
-- `PointDecision()`
-- `PointDecision(PointOutcome Outcome, TOut Value, string? DecidedBy)`
-- `DecidedBy { get; init; } -> string?` — The id of the mod whose link last changed the answer, or refused; null when no link did.
-- `IsRefused { get; } -> bool` — True when `PointDecision.Outcome` is `PointOutcome.Refused`.
-- `Outcome { get; init; } -> PointOutcome` — What the links did to the owner's answer.
-- `Value { get; init; } -> TOut` — The answer after the links; when a link refused, the answer at that moment.
-- `ValueOr(TOut refused) -> TOut` — The answer, or `refused` when a link refused.
-
-## PointLink — One link on a point, for diagnostics and for switching it off.
-- `Dispose() -> void` — Detaches the link.
-- `Enabled { get; } -> bool` — False when the link was switched off, threw, or does not match the point's types.
-- `Observer { get; } -> bool` — True for a link attached with Observe: it never changes the answer.
-- `OffReason { get; } -> string?` — Why the link does not run, or null.
-- `Order { get; } -> PointOrder` — Where the link runs among the point's links.
-- `Owner { get; } -> string` — The mod that attached the link.
-- `Point { get; } -> string` — The point's full name.
-
-## PointMode — How links act on a point's answer, as the owning mod chooses.
-enum: Observe, Advise, Override
-
-## PointOrder — Where a link runs among the other links of a point: lower `PointOrder.Priority` first, then before or after the links of the named mods.
-- `After { get; init; } -> IReadOnlyList<string>` — Mods whose links run before this one.
-- `Before { get; init; } -> IReadOnlyList<string>` — Mods whose links run after this one.
-- `static Default { get; } -> PointOrder` — The default order: priority 0, no before or after constraints.
-- `Priority { get; init; } -> int` — Lower runs first.
-
-## PointOutcome — What asking a point came to.
-enum: Kept, Changed, Refused
-
-## PointRegistry — The points and links of one set of mods.
-- `AllLinks { get; } -> IReadOnlyList<PointLink>` — Every link, including those that are off.
-- `Define<TIn, TOut>(string owner, string name, PointMode mode, bool allowRefuse = false) -> Point<TIn, TOut>` — Defines the point `<owner>:<name>`.
-- `Defined { get; } -> IReadOnlyList<(string Name, string Owner, PointMode Mode)>` — Every defined point's name, owner and mode.
-- `Extend<TIn, TOut>(string owner, string point, Func<TIn, TOut, (PointVerdict, TOut)> link, PointOrder? order = null) -> PointLink` — Attaches a link that may change the answer of `point` (a full name).
-- `Log { get; set; } -> Action<string>?` — Where notes go (a link turned off, a cycle in the order).
-- `Observe<TIn, TOut>(string owner, string point, Action<TIn, TOut> observer, PointOrder? order = null) -> PointLink` — Attaches a link that sees each answer and never changes it.
-- `RemoveOwner(string owner) -> void` — Removes every point and link of `owner` (a mod that unloads), and foreign links to its points so their delegates and...
-- `SetEnabled(string point, string owner, bool enabled) -> void` — Switches the links of `owner` on `point` off or back on (a player's choice; Enshwick keeps it in mods.toml).
-
-## Points — Extension points between mods (see `PointRegistry`): the calling mod owns what it defines and attaches, and its points and links go when it unloads.
-- `static Define<TIn, TOut>(string name, PointMode mode, bool allowRefuse = false) -> Point<TIn, TOut>` — Defines the point "\<this mod's id>:`name`".
-- `static Extend<TIn, TOut>(string point, Func<TIn, TOut, (PointVerdict, TOut)> link, PointOrder? order = null) -> PointLink` — Attaches this mod's link to another mod's point, "\<owner id>:\<name>".
-- `static Observe<TIn, TOut>(string point, Action<TIn, TOut> observer, PointOrder? order = null) -> PointLink` — Attaches this mod's observer to a point.
-- `static Shared { get; } -> PointRegistry` — The registry every mod shares.
-
-## PointVerdict — What a link does with the answer it is shown.
-enum: Pass, Set, Refuse
-
-## RangeAttribute — Allowed range of a number (config entry, command argument).
-- `RangeAttribute(double min, double max)`
-- `RangeAttribute(double min, double max, double step)` `0.2.17` — A range whose config slider moves in steps of `step` from `min` (`min`, `min + step`, `min + 2 * step`, ... up to...
-- `Max { get; } -> double` — The highest allowed value (for a `TimeSpan`, in seconds).
-- `Min { get; } -> double` — The lowest allowed value (for a `TimeSpan`, in seconds).
-- `SoftMax { get; set; } -> bool` `0.2.26` — The high end is soft (mod API 0.2.26): the config slider stops at `RangeAttribute.Max`, but a value above it is kept...
-- `SoftMin { get; set; } -> bool` `0.2.26` — The low end is soft (mod API 0.2.26): the config slider stops at `RangeAttribute.Min`, but a value below it, typed...
-- `Step { get; } -> double?` `0.2.17` — The slider step given to the three-argument constructor, as given; null for `[Range(min, max)]`.
-
-## Reflected — Components by name with the game's own field layout, and checked writes (kiln.world + kiln.types).
-- `static All(string component) -> IReadOnlyList<EntityId>` — Every entity that has the component (loaded entities only).
-- `static Component(EntityId entity, string component) -> ReflectedValue?` — The entity's component, or null when it has none.
-
-## ReflectedResource — One of the game's resources as a reflected struct: read fields by path, change them, put them back.
-- `Bytes { get; } -> byte[]` — A copy of the bytes the game gets for the resource now.
-- `Count(string path) -> int` — The number of elements of the list or array at `path`, or the length in bytes of a text.
-- `Describe(int maxArray = 8) -> string` — Every field with its value, one per line (`damageSetup.dmgMod = 1.5`), lists cut after `maxArray` elements.
-- `Exists { get; } -> bool` — Whether the game (or a mod) still serves this resource.
-- `Get<T>(string path) -> T` — The value at `path` converted to `T`.
-- `Guid { get; } -> Guid` — The resource's GUID.
-- `HeldBy(string path) -> string?` — The id of the mod that changed the field at `path` through `Overrides`, or null.
-- `IsSet(string path) -> bool` — Whether the optional part at `path` is present, or the variant holds a value.
-- `Original(string path) -> object?` — The value at `path` before any change made through `Overrides` (what the game has, or had when the first change was...
-- `Part { get; } -> uint` — The resource's part index (0 for nearly every type).
-- `Restore(string path) -> bool` — Gives the field back what it had before this mod changed it.
-- `RestoreAll() -> int` — Undoes every change this mod made to this resource.
-- `Set(string path, object? value) -> OverrideResult` — Changes one field (copy-on-write: the game gets the resource with your value in it).
-- `this[string path] { get; set; } -> object?` — The value at `path`, as `ReflectedResource` describes.
-- `Type { get; } -> GameType` — The resource's reflected type.
-- `VariantType(string path) -> GameType?` — The type a variant at `path` holds (for example one component of a template), or null when empty.
-
-## ReflectedResources — Reflected resources: `ReflectedResources.Get` a resource by GUID and type, list a type's resources, and find resources by the value of one of their fields.
-- `static All(GameType type) -> IEnumerable<ReflectedResource>` — `ReflectedResources.All` with the type as a `GameType`.
-- `static All(string type) -> IEnumerable<ReflectedResource>` — Every resource of a type, the game's and the mods' new ones, in the order kiln.assets lists them.
-- `static Available { get; } -> bool` — Whether resources can be read: kiln.assets (with its resource hooks on, row `assets.resources`) and kiln.types are...
-- `static FindByField(GameType type, string path, object? value) -> IReadOnlyList<ReflectedResource>` — `ReflectedResources.FindByField` with the type as a `GameType`.
-- `static FindByField(string type, string path, object? value) -> IReadOnlyList<ReflectedResource>` — The resources of a type whose field `path` equals `value`.
-- `static Get(Guid guid, GameType type, uint part = 0) -> ReflectedResource?` — `ReflectedResources.Get` with the type as a `GameType`.
-- `static Get(Guid guid, string type, uint part = 0) -> ReflectedResource?` — The resource with this GUID and type (part 0 unless the type has parts), or null when the game has none.
-
-## ReflectedValue — A reflected struct (a component, an event copy): read and write fields by path, checked against the game's types.
-- `Bytes { get; } -> byte[]` — A copy of the current bytes.
-- `Describe(int maxArray = 16) -> string` — Every scalar field with its value, one per line (`dataStorage[0] = 20`).
-- `Entity { get; } -> EntityId` — The entity of a component view (0 for copies).
-- `Get<T>(string path) -> T` — The scalar field at `path`, converted to `T` (invariant culture).
-- `this[string path] { get; set; } -> object?` — A scalar field by path: bool, long, ulong or double; a nested struct as a `ReflectedValue` copy.
-- `Type { get; } -> GameType` — The type of the value.
-
-## RegistryThreadOnlyAttribute `0.2.17` — Use only on the owning registry callback's thread.
-
-## RenderThreadAttribute — Call this on the game's render thread only (client).
-
-## RequiresCapabilityAttribute — Marks a member that needs a capability.
-- `RequiresCapabilityAttribute(string name)`
-- `Name { get; } -> string` — The capability's name, as `Capabilities.Is` takes it.
-
-## RequiresRestartAttribute — A change of this entry only applies after the mod reloads (or the server restarts): a live edit is written to the file and reported as pending, and the running value...
-
-## ResultEvent — An event that asks handlers for a decision: Allow, Deny or Default (Forge's `@HasResult`).
-- `Allow() -> void` — Sets `ResultEvent.Result` to `EventResult.Allow`.
-- `Decide(bool vanilla) -> bool` — The decision, with `vanilla` for `EventResult.Default`.
-- `Deny() -> void` — Sets `ResultEvent.Result` to `EventResult.Deny`.
-- `Result { get; set; } -> EventResult` — The decision so far; `EventResult.Default` until a handler sets one.
-
-## Scheduler — Gets work onto the tick thread.
-- `NextTick() -> Scheduler.NextTickAwaitable` — `await Scheduler.NextTick()` continues on the tick thread at the next step.
-- `Post(Action action) -> void` — Runs `action` on the tick thread before the next step's Pre handlers.
-- `SynchronizationContext { get; } -> SynchronizationContext` — The context Kiln installs while the mod's code runs on the tick thread: `await` without `ConfigureAwait(false)`...
-
-## Scheduler.NextTickAwaitable — What `Scheduler.NextTick` returns: `await` it to continue on the tick thread at the next step.
-- `NextTickAwaitable()`
-- `NextTickAwaitable(Scheduler scheduler)`
-- `GetAwaiter() -> Scheduler.NextTickAwaitable.Awaiter` — The awaiter the `await` uses.
-
-## Scheduler.NextTickAwaitable.Awaiter — The awaiter of `NextTickAwaitable`.
-- `Awaiter()`
-- `Awaiter(Scheduler scheduler)`
-- `GetResult() -> void` — Returns nothing: the await has no value.
-- `IsCompleted { get; } -> bool` — Always false: the continuation is posted to the tick thread (`Scheduler.Post`).
-- `OnCompleted(Action continuation) -> void` — Posts `continuation` to the tick thread.
-- `UnsafeOnCompleted(Action continuation) -> void` — Posts `continuation` to the tick thread.
-
-## ServerOnlyAttribute — Works on the server only (a dedicated server, or the host of a local game).
-
-## ServerPhase — Where the server is in its life, as Kiln sees it.
-enum: Booting, Starting, Running, Stopping, Idle
-
-## ServerStartedEvent — The world is live (Forge's `ServerStartedEvent`): the game switched from `LoadEcsScene` to `Run` and the server world steps.
-- `Source { get; } -> string` — How Kiln knew: `game-log` (the Run switch was seen), `first-step` (no log mirror), `timeout` (the switch line never...
-- `Step { get; } -> ulong` — The server-world step it fired on.
-
-## ServerStartingEvent — The server is starting: mods are loaded and the server world steps (Forge's `ServerStartingEvent`: register commands and world hooks here).
-- `Step { get; } -> ulong` — The server-world step it fired on.
-
-## ServerStoppingEvent — The server is shutting down (Forge's `ServerStoppingEvent`).
-- `Reason { get; } -> string` — What triggered it: `SIGINT` (console Ctrl-C), `SIGTERM`, `SIGHUP`, `SIGQUIT`, `game-log` (the game's own shutdown...
-- `Step { get; } -> ulong` — The server-world step it fired on.
-
-## ServerWaitHandler — Runs on the thread that waits (the server loop, once a pass): `waitNanoseconds` is what the loop picked; set it to change it.
-- `Invoke(ref long waitNanoseconds) -> void`
-
-## SubscribeAttribute — Marks a method of a `Mod` (or of an object passed to `Events.Register`) as an event handler.
-- `SubscribeAttribute(EventPriority priority = EventPriority.Normal)` — Marks the method as a handler that runs at `priority`.
-- `Priority { get; } -> EventPriority` — Where the handler runs among the handlers of the event.
-- `ReceiveCanceled { get; init; } -> bool` — Also run for events an earlier handler canceled.
-
-## SyncedAttribute — Marks an entry (or a whole section) of a server or common config that clients must know (Forge: a server config synced at login).
-
-## TaskWorkerCaps — The most worker threads the task system starts each group with; 0 leaves a group as the game sizes it.
-- `TaskWorkerCaps()`
-- `TaskWorkerCaps(int Default, int Background)`
-- `static AtMost(int workers) -> TaskWorkerCaps` — The same cap for both groups.
-- `Background { get; init; } -> int` — The background group: streaming, saves and other slow work.
-- `Default { get; init; } -> int` — The default group, which also sizes the ECS task queue.
-- `IsEmpty { get; } -> bool` — Both groups are left as the game sizes them.
-
-## TickEvents — Server-world tick events of one mod.
-- `Post -> TickHandler?` — After the sim step, once the world's jobs have finished.
-- `Pre -> TickHandler?` — Before the world's sim step.
-
-## TickHandler — A handler of `TickEvents.Pre` or `TickEvents.Post`; it gets the step's `TickInfo`.
-- `Invoke(in TickInfo tick) -> void`
-
-## TickInfo — One server-world sim step.
-- `Clock { get; } -> uint` — The game's 60 Hz tick clock.
-- `ClockDelta { get; } -> uint` — Game clock advance since the previous step (60 Hz units; 2-3 on a dedicated server).
-- `ClockDeltaTime { get; } -> TimeSpan` — Game time elapsed since the previous step.
-- `ClockPeriod { get; } -> long` — The game's raw tick period value.
-- `Step { get; } -> ulong` — Steps since the server started, from 1.
-- `WallDelta { get; } -> TimeSpan` — Wall time elapsed since the previous step.
-- `WallDeltaMs { get; } -> double` — Wall-clock milliseconds since the previous step started.
-
-## TickThreadOnlyAttribute — Call this on the tick thread only.
-
-## WorkerThreadAttribute — Runs on, or may be called from, a worker thread; never touch game state there.
-
-## `WorldConfig<T>` — A mod's typed settings for one world (see `Config.RegisterWorld`).
-- `Value { get; } -> T` — The running values: the open world's, or the defaults while no world is open.
-
-## WorldKind `0.2.4` — The kinds of world a process runs (kiln_api.h's KILN_WORLD_* values).
-enum: Server, Prediction, Client, Menu `0.2.12`
-
-## WorldPosition — A world position in metres (x east, y up, z north).
-- `WorldPosition()`
-- `WorldPosition(double X, double Y, double Z)`
-- `DistanceTo(WorldPosition o) -> double` — The straight-line distance to `o`, in metres.
-- `static From(Vector3 v) -> WorldPosition` — A position from a `Vector3` (metres).
-- `ToVector3() -> Vector3` — This position as a `Vector3` (single precision).
-- `X { get; init; } -> double` — Metres east.
-- `Y { get; init; } -> double` — Metres up.
-- `Z { get; init; } -> double` — Metres north.
+# Api (Kiln.Api): part 2 of 3
+
+## GameAttributes `upcoming` — The game's 307 attributes in 59 groups (keen::AttributeContainerResource of client 27234833 (data 1321983)), by debug name: `GameAttributes.CritChance_Adder_Melee` is...
+- `static All { get; } -> IReadOnlyList<AttributeInfo>` — Every attribute of the catalog, in the game's order (group by group, slot by slot).
+- `static readonly AllyAggroMultiplier -> AttributeId` — Ally Aggro Multiplier: AllyAggroMultiplier slot 0, float32, Number; = AllyAggroMultiplier; player default 0; 0x536df537.
+- `static readonly Armor -> AttributeId` — Armor: Armor slot 0, float32, Number; player default 0; 0x74f1714f (stand-in GUID: no game data names it).
+- `static readonly Armor_Magical_Blowthrough -> AttributeId` — Magical Armor Blowthrough: Armor slot 2, float32, Percent; player default 0.4; Attributes screen...
+- `static readonly Armor_Magical_Mod -> AttributeId` — Magical Armor Multiplier: Armor slot 3, float32, Multiplier; player default 1; 0xf5fd8b82.
+- `static readonly Armor_Physical_Blowthrough -> AttributeId` — Physical Armor Blowthrough: Armor slot 1, float32, Percent; player default 0.4; Attributes screen...
+- `static readonly Armor_Physical_Mod -> AttributeId` — Physical Armor Multiplier: Armor slot 4, float32, Multiplier; player default 1; 0x7beacafd.
+- `static readonly ArmorPoints -> AttributeId` — Armor Points: ArmorPoints slot 0, uint32, Points; player default 0; 0xeb5cf2a6 (stand-in GUID: no game data names it).
+- `static readonly ArmorPoints_Blunt -> AttributeId` — Blunt Armor: ArmorPoints slot 2, uint32, Points; = ArmorPoints_Blunt_Base + ArmorPoints_Blunt_Adder; player default...
+- `static readonly ArmorPoints_Blunt_Adder -> AttributeId` — Blunt Armor Bonus: ArmorPoints slot 3, uint32, Points; player default 0; 0x66f5d1ed (stand-in GUID: no game data...
+- `static readonly ArmorPoints_Blunt_Base -> AttributeId` — Blunt Armor (Base): ArmorPoints slot 4, uint32, Points; player default 0; 0x3a1eff75 (stand-in GUID: no game data...
+- `static readonly ArmorPoints_Cut -> AttributeId` — Cutting Armor: ArmorPoints slot 8, uint32, Points; = ArmorPoints_Cut_Base + ArmorPoints_Cut_Adder; player default 0...
+- `static readonly ArmorPoints_Cut_Adder -> AttributeId` — Cutting Armor Bonus: ArmorPoints slot 9, uint32, Points; player default 0; 0xcc3aa3b9 (stand-in GUID: no game data...
+- `static readonly ArmorPoints_Cut_Base -> AttributeId` — Cutting Armor (Base): ArmorPoints slot 10, uint32, Points; player default 0; 0x74bfd9c2 (stand-in GUID: no game data...
+- `static readonly ArmorPoints_Fire -> AttributeId` — Fire Armor: ArmorPoints slot 14, uint32, Points; = ArmorPoints_Fire_Base + ArmorPoints_Fire_Adder; player default 0...
+- `static readonly ArmorPoints_Fire_Adder -> AttributeId` — Fire Armor Bonus: ArmorPoints slot 15, uint32, Points; player default 0; 0x13bd2773 (stand-in GUID: no game data...
+- `static readonly ArmorPoints_Fire_Base -> AttributeId` — Fire Armor (Base): ArmorPoints slot 16, uint32, Points; player default 0; 0x9aee3113 (stand-in GUID: no game data...
+- `static readonly ArmorPoints_Fog -> AttributeId` — Shroud Armor: ArmorPoints slot 17, uint32, Points; = ArmorPoints_Fog_Base + ArmorPoints_Fog_Adder; player default 0...
+- `static readonly ArmorPoints_Fog_Adder -> AttributeId` — Shroud Armor Bonus: ArmorPoints slot 19, uint32, Points; player default 0; 0x27e5c302 (stand-in GUID: no game data...
+- `static readonly ArmorPoints_Fog_Base -> AttributeId` — Shroud Armor (Base): ArmorPoints slot 18, uint32, Points; player default 0; 0x4ae33aff (stand-in GUID: no game data...
+- `static readonly ArmorPoints_Ice -> AttributeId` — Ice Armor: ArmorPoints slot 20, uint32, Points; = ArmorPoints_Ice_Base + ArmorPoints_Ice_Adder; player default 0...
+- `static readonly ArmorPoints_Ice_Adder -> AttributeId` — Ice Armor Bonus: ArmorPoints slot 22, uint32, Points; player default 0; 0xece9f0c3.
+- `static readonly ArmorPoints_Ice_Base -> AttributeId` — Ice Armor (Base): ArmorPoints slot 21, uint32, Points; player default 0; 0x4791e051 (stand-in GUID: no game data...
+- `static readonly ArmorPoints_Lightning -> AttributeId` — Shock Armor: ArmorPoints slot 23, uint32, Points; = ArmorPoints_Lightning_Base + ArmorPoints_Lightning_Adder; player...
+- `static readonly ArmorPoints_Lightning_Adder -> AttributeId` — Shock Armor Bonus: ArmorPoints slot 25, uint32, Points; player default 0; 0x18068aae (stand-in GUID: no game data...
+- `static readonly ArmorPoints_Lightning_Base -> AttributeId` — Shock Armor (Base): ArmorPoints slot 24, uint32, Points; player default 0; 0x7ba57ad0 (stand-in GUID: no game data...
+- `static readonly ArmorPoints_Magical -> AttributeId` — Magical Armor: ArmorPoints slot 13, uint32, Points; = ArmorPoints_Magical_Base + ArmorPoints_Magical_Adder; player...
+- `static readonly ArmorPoints_Magical_Adder -> AttributeId` — Magical Armor Bonus: ArmorPoints slot 26, uint32, Points; player default 0; 0x16b03a6f.
+- `static readonly ArmorPoints_Magical_Base -> AttributeId` — Magical Armor (Base): ArmorPoints slot 27, uint32, Points; player default 0; 0x1f0106e7 (stand-in GUID: no game data...
+- `static readonly ArmorPoints_Physical -> AttributeId` — Physical Armor: ArmorPoints slot 1, uint32, Points; = ArmorPoints_Physical_Base + ArmorPoints_Physical_Adder; player...
+- `static readonly ArmorPoints_Physical_Adder -> AttributeId` — Physical Armor Bonus: ArmorPoints slot 11, uint32, Points; player default 0; 0xa85d5218.
+- `static readonly ArmorPoints_Physical_Base -> AttributeId` — Physical Armor (Base): ArmorPoints slot 12, uint32, Points; player default 0; 0xe2f4a5b4 (stand-in GUID: no game...
+- `static readonly ArmorPoints_Pierce -> AttributeId` — Piercing Armor: ArmorPoints slot 5, uint32, Points; = ArmorPoints_Pierce_Base + ArmorPoints_Pierce_Adder; player...
+- `static readonly ArmorPoints_Pierce_Adder -> AttributeId` — Piercing Armor Bonus: ArmorPoints slot 6, uint32, Points; player default 0; 0xb54185a6 (stand-in GUID: no game data...
+- `static readonly ArmorPoints_Pierce_Base -> AttributeId` — Piercing Armor (Base): ArmorPoints slot 7, uint32, Points; player default 0; 0x10207b1e (stand-in GUID: no game data...
+- `static readonly Block -> AttributeId` — Block: Block slot 0, sint32, Points; = Block; player default 0; Attributes screen row (not in...
+- `static readonly BodyHeat -> AttributeId` — Body Heat: BodyHeat slot 0, sint32, Points; = Clamp(BodyHeat, BodyHeat_Min, BodyHeat_Max); player default 0...
+- `static readonly BodyHeat_Max -> AttributeId` — Maximum Body Heat: BodyHeat slot 1, sint32, Points; = ScaleToNewMax(&BodyHeat, 0, BodyHeat_Max, (BodyHeat_Max_Base +...
+- `static readonly BodyHeat_Max_Adder -> AttributeId` — Maximum Body Heat Bonus: BodyHeat slot 2, sint32, Points; player default 0; 0x3eaa6da6 (stand-in GUID: no game data...
+- `static readonly BodyHeat_Max_Base -> AttributeId` — Maximum Body Heat (Base): BodyHeat slot 3, sint32, Points; player default 0; 0xa0ddfae8 (stand-in GUID: no game data...
+- `static readonly BodyHeat_Min -> AttributeId` — Minimum Body Heat: BodyHeat slot 7, sint32, Points; player default 0; 0x227c527e (stand-in GUID: no game data names it).
+- `static readonly BodyHeat_Recharge -> AttributeId` — Body Heat Regeneration: BodyHeat slot 6, sint32, Points; player default 800; Attributes screen...
+- `static readonly BodyHeat_RechargeRampup -> AttributeId` — Body Heat Regeneration Ramp-Up: BodyHeat slot 4, sint32, Milliseconds; player default 2000; 0xc717afe7 (stand-in...
+- `static readonly BodyHeat_RechargeTimeout -> AttributeId` — Body Heat Regeneration Delay: BodyHeat slot 5, sint32, Milliseconds; player default 1000; Attributes screen...
+- `static readonly BodyHeatMaxMod -> AttributeId` — Body Heat Maximum Modifier: BodyHeatMaxMod slot 0, float32, Multiplier; = (BodyHeatMaxMod_Base *...
+- `static readonly BodyHeatMaxMod_Adder -> AttributeId` — Body Heat Maximum Modifier Bonus: BodyHeatMaxMod slot 3, float32, Share; player default 0; 0x6e4966df (stand-in...
+- `static readonly BodyHeatMaxMod_Base -> AttributeId` — Body Heat Maximum Modifier (Base): BodyHeatMaxMod slot 1, float32, Multiplier; player default 1; 0x484dc1fe...
+- `static readonly BodyHeatMaxMod_Multiplier -> AttributeId` — Body Heat Maximum Modifier Multiplier: BodyHeatMaxMod slot 2, float32, Multiplier; player default 1; 0x5d0df0af...
+- `static readonly Comfort -> AttributeId` — Comfort: Comfort slot 0, sint32, Points; = Clamp(Comfort, 0, 255); player default 0; Attributes screen...
+- `static readonly Constitution -> AttributeId` — Constitution: Constitution slot 0, sint32, Points; = Constitution_Base + Constitution_Flame_Base; player default 0...
+- `static readonly Constitution_Base -> AttributeId` — Constitution (Personal): Constitution slot 2, sint32, Points; player default 0; 0x10ce8e11.
+- `static readonly Constitution_Flame_Base -> AttributeId` — Constitution (Flame Blessed): Constitution slot 1, sint32, Points; player default 0; 0x4b5a8649 (stand-in GUID: no...
+- `static readonly CritChance -> AttributeId` — Critical Strike Chance: CritChance slot 0, float32, Percent; = Clamp(((CritChance_Base * CritChance_Multiplier) +...
+- `static readonly CritChance_Adder -> AttributeId` — Critical Strike Chance Bonus: CritChance slot 3, float32, Percent; player default 0; 0x96dad067.
+- `static readonly CritChance_Adder_Magic -> AttributeId` — Magical Critical Strike Chance: CritChance slot 7, float32, Percent; player default 0; Attributes screen...
+- `static readonly CritChance_Adder_Melee -> AttributeId` — Melee Critical Strike Chance: CritChance slot 5, float32, Percent; player default 0; Attributes screen...
+- `static readonly CritChance_Adder_Ranged -> AttributeId` — Ranged Critical Strike Chance: CritChance slot 6, float32, Percent; player default 0; Attributes screen...
+- `static readonly CritChance_Adder_Vs_Soaked -> AttributeId` — Critical Strike Chance against Soaked: CritChance slot 8, float32, Percent; player default 0; 0x28eb0ba4.
+- `static readonly CritChance_Base -> AttributeId` — Critical Strike Chance (Base): CritChance slot 1, float32, Percent; player default 0.05; 0x02d01ea4.
+- `static readonly CritChance_Max -> AttributeId` — Maximum Critical Strike Chance: CritChance slot 4, float32, Percent; player default 0.75; 0x2eef4298 (stand-in GUID...
+- `static readonly CritChance_Multiplier -> AttributeId` — Critical Strike Chance Multiplier: CritChance slot 2, float32, Multiplier; player default 1; 0xe9ff2860 (stand-in...
+- `static readonly CritDamageMod -> AttributeId` — Critical Strike Damage: CritDamageMod slot 0, float32, Percent; = (CritDamageMod_Base * CritDamageMod_Multiplier) +...
+- `static readonly CritDamageMod_Adder -> AttributeId` — Critical Strike Damage Bonus: CritDamageMod slot 3, float32, Share; player default 0; 0x2ac05b6b.
+- `static readonly CritDamageMod_Base -> AttributeId` — Critical Strike Damage (Base): CritDamageMod slot 1, float32, Percent; player default 1.5; 0xe9f88eef.
+- `static readonly CritDamageMod_Multiplier -> AttributeId` — Critical Strike Damage Multiplier: CritDamageMod slot 2, float32, Multiplier; player default 1; 0x4f97d9d0 (stand-in...
+- `static readonly CritDamageMod_Vs_Soaked -> AttributeId` — Critical Strike Damage against Soaked: CritDamageMod slot 4, float32, Share; player default 0; 0xb70f3a9f.
+- `static readonly DamageMod -> AttributeId` — Damage: DamageMod slot 0, float32, Multiplier; = (DamageMod_Base * DamageMod_Multiplier) + DamageMod_Adder; player...
+- `static readonly DamageMod_Adder -> AttributeId` — Damage Bonus: DamageMod slot 3, float32, Share; player default 0; 0x9440dc21 (stand-in GUID: no game data names it).
+- `static readonly DamageMod_Base -> AttributeId` — Damage (Base): DamageMod slot 1, float32, Multiplier; player default 1; 0xade17dc7 (stand-in GUID: no game data...
+- `static readonly DamageMod_Multiplier -> AttributeId` — Damage Multiplier: DamageMod slot 2, float32, Multiplier; player default 1; 0x91e2fbbf.
+- `static readonly DamageModAgainst -> AttributeId` — Damage Against: DamageModAgainst slot 0, float32, Number; player default 0; 0xea6cec18 (stand-in GUID: no game data...
+- `static readonly DamageModAgainst_Faction_Ancients -> AttributeId` — Damage against Ancients: DamageModAgainst slot 11, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly DamageModAgainst_Faction_Drak -> AttributeId` — Damage against Drak: DamageModAgainst slot 6, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly DamageModAgainst_Faction_Fogger -> AttributeId` — Damage against Fell: DamageModAgainst slot 7, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly DamageModAgainst_Faction_Scavenger -> AttributeId` — Damage against Scavenger: DamageModAgainst slot 9, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly DamageModAgainst_Faction_Skeleton -> AttributeId` — Damage against Hollow: DamageModAgainst slot 5, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly DamageModAgainst_Faction_Vukah -> AttributeId` — Damage against Vukah: DamageModAgainst slot 8, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly DamageModAgainst_Faction_Wildlife_Wildbeast -> AttributeId` — Damage against Wildlife: DamageModAgainst slot 10, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly DamageModAgainst_Flying -> AttributeId` — Damage against Flying enemies: DamageModAgainst slot 4, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly DamageModAgainst_Mage -> AttributeId` — Damage against Magical enemies: DamageModAgainst slot 3, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly DamageModAgainst_Melee -> AttributeId` — Damage against Melee enemies: DamageModAgainst slot 2, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly DamageModAgainst_Ranged -> AttributeId` — Damage against Ranged enemies: DamageModAgainst slot 1, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly DamageModBackstab -> AttributeId` — Backstab Damage: DamageModBackstab slot 0, float32, Multiplier; = (DamageModBackstab_Base *...
+- `static readonly DamageModBackstab_Adder -> AttributeId` — Backstab Damage Bonus: DamageModBackstab slot 3, float32, Share; player default 0; 0xefb905bf.
+- `static readonly DamageModBackstab_Base -> AttributeId` — Backstab Damage (Base): DamageModBackstab slot 1, float32, Multiplier; player default 1; 0x9fff60d9 (stand-in GUID...
+- `static readonly DamageModBackstab_Multiplier -> AttributeId` — Backstab Damage Multiplier: DamageModBackstab slot 2, float32, Multiplier; player default 1.1; 0xccf5629f.
+- `static readonly DamageModMerciless -> AttributeId` — Merciless Attack Damage: DamageModMerciless slot 0, float32, Multiplier; = (DamageModMerciless_Base *...
+- `static readonly DamageModMerciless_Adder -> AttributeId` — Merciless Attack Damage Bonus: DamageModMerciless slot 2, float32, Share; player default 0; 0xa24f5d03.
+- `static readonly DamageModMerciless_Base -> AttributeId` — Merciless Attack Damage (Base): DamageModMerciless slot 1, float32, Multiplier; player default 6; 0xee2e24b6.
+- `static readonly DamageModMerciless_Multiplier -> AttributeId` — Merciless Attack Damage Multiplier: DamageModMerciless slot 3, float32, Multiplier; player default 1; 0x3abdc664...
+- `static readonly DamageModSkillShot -> AttributeId` — Skillshot Damage: DamageModSkillShot slot 0, float32, Multiplier; = (DamageModSkillShot_Base *...
+- `static readonly DamageModSkillShot_Adder -> AttributeId` — Skillshot Damage Bonus: DamageModSkillShot slot 3, float32, Share; player default 0; 0x5eb57030.
+- `static readonly DamageModSkillShot_Base -> AttributeId` — Skillshot Damage (Base): DamageModSkillShot slot 1, float32, Multiplier; player default 1; 0x6c8dbbc2.
+- `static readonly DamageModSkillShot_Multiplier -> AttributeId` — Skillshot Damage Multiplier: DamageModSkillShot slot 2, float32, Multiplier; player default 1; 0x7ba01674 (stand-in...
+- `static readonly DamageModSneak -> AttributeId` — Sneak Attack Damage: DamageModSneak slot 0, float32, Multiplier; = (DamageModSneak_Base * DamageModSneak_Multiplier)...
+- `static readonly DamageModSneak_Adder -> AttributeId` — Sneak Attack Damage Bonus: DamageModSneak slot 2, float32, Share; player default 0; 0xb25c8ed7.
+- `static readonly DamageModSneak_Base -> AttributeId` — Sneak Attack Damage (Base): DamageModSneak slot 1, float32, Multiplier; player default 10; 0x9f23f821.
+- `static readonly DamageModSneak_Multiplier -> AttributeId` — Sneak Attack Damage Multiplier: DamageModSneak slot 3, float32, Multiplier; player default 1; 0xd989fdac (stand-in...
+- `static readonly DamageSusceptibility -> AttributeId` — Damage Taken: DamageSusceptibility slot 0, float32, Number; player default 0; 0x9001280e (stand-in GUID: no game...
+- `static readonly DamageSusceptibility_Blunt -> AttributeId` — Blunt Resistance: DamageSusceptibility slot 4, float32, Susceptibility; = Clamp(DamageSusceptibility_Blunt, 0, 100)...
+- `static readonly DamageSusceptibility_Cut -> AttributeId` — Cutting Resistance: DamageSusceptibility slot 2, float32, Susceptibility; = Clamp(DamageSusceptibility_Cut, 0, 100)...
+- `static readonly DamageSusceptibility_Explosion -> AttributeId` — Explosion Resistance: DamageSusceptibility slot 9, float32, Susceptibility; player default 1; 0xff8ff394.
+- `static readonly DamageSusceptibility_Fire -> AttributeId` — Fire Resistance: DamageSusceptibility slot 15, float32, Susceptibility; player default 1; Attributes screen...
+- `static readonly DamageSusceptibility_Fog -> AttributeId` — Shroud Resistance: DamageSusceptibility slot 16, float32, Susceptibility; player default 1; Attributes screen...
+- `static readonly DamageSusceptibility_Ice -> AttributeId` — Ice Resistance: DamageSusceptibility slot 17, float32, Susceptibility; player default 1; Attributes screen...
+- `static readonly DamageSusceptibility_Lightning -> AttributeId` — Shock Resistance: DamageSusceptibility slot 18, float32, Susceptibility; player default 1; Attributes screen...
+- `static readonly DamageSusceptibility_Magical -> AttributeId` — Magical Resistance (Effective): DamageSusceptibility slot 11, float32, Susceptibility; =...
+- `static readonly DamageSusceptibility_Magical_Adder -> AttributeId` — Magical Damage Taken Bonus: DamageSusceptibility slot 13, float32, Share; player default 0; 0xb9c5b4b2 (stand-in...
+- `static readonly DamageSusceptibility_Magical_Base -> AttributeId` — Magical Resistance: DamageSusceptibility slot 12, float32, Susceptibility; player default 1; Attributes screen...
+- `static readonly DamageSusceptibility_Magical_Multiplier -> AttributeId` — Magical Damage Taken Multiplier: DamageSusceptibility slot 14, float32, Multiplier; player default 1; 0x383ac636.
+- `static readonly DamageSusceptibility_Metal -> AttributeId` — Metal Resistance: DamageSusceptibility slot 7, float32, Susceptibility; player default 0; 0x7e682bac (stand-in GUID...
+- `static readonly DamageSusceptibility_Physical -> AttributeId` — Physical Resistance: DamageSusceptibility slot 1, float32, Susceptibility; = Clamp(DamageSusceptibility_Physical, 0...
+- `static readonly DamageSusceptibility_Pierce -> AttributeId` — Piercing Resistance: DamageSusceptibility slot 3, float32, Susceptibility; = Clamp(DamageSusceptibility_Pierce, 0...
+- `static readonly DamageSusceptibility_Poison -> AttributeId` — Poison Resistance: DamageSusceptibility slot 8, float32, Susceptibility; player default 1; Attributes screen...
+- `static readonly DamageSusceptibility_SkillShot -> AttributeId` — Skillshot Resistance: DamageSusceptibility slot 10, float32, Susceptibility; player default 1; 0x29096433 (stand-in...
+- `static readonly DamageSusceptibility_Stone -> AttributeId` — Stone Resistance: DamageSusceptibility slot 6, float32, Susceptibility; player default 0; 0x3db36abf (stand-in GUID...
+- `static readonly DamageSusceptibility_Wood -> AttributeId` — Wood Resistance: DamageSusceptibility slot 5, float32, Susceptibility; player default 0; 0x9807d29d (stand-in GUID...
+- `static readonly Dexterity -> AttributeId` — Dexterity: Dexterity slot 0, sint32, Points; = Dexterity_Base + Dexterity_Flame_Base; player default 0; Attributes...
+- `static readonly Dexterity_Base -> AttributeId` — Dexterity (Personal): Dexterity slot 1, sint32, Points; player default 0; 0xa8e368d5.
+- `static readonly Dexterity_Flame_Base -> AttributeId` — Dexterity (Flame Blessed): Dexterity slot 2, sint32, Points; player default 0; 0x2e3e32d9 (stand-in GUID: no game...
+- `static readonly Durability -> AttributeId` — Durability: Durability slot 0, sint32, Points; = Clamp(Durability, 0, Durability_Max); not on players; 0xed71dc01.
+- `static readonly Durability_Max -> AttributeId` — Maximum Durability: Durability slot 1, sint32, Points; not on players; 0x3c8a292f (stand-in GUID: no game data names...
+- `static readonly Endurance -> AttributeId` — Endurance: Endurance slot 0, sint32, Points; = Endurance_Flame_Base + Endurance_Base; player default 0; Attributes...
+- `static readonly Endurance_Base -> AttributeId` — Endurance (Personal): Endurance slot 2, sint32, Points; player default 0; 0xf0b152e2.
+- `static readonly Endurance_Flame_Base -> AttributeId` — Endurance (Flame Blessed): Endurance slot 1, sint32, Points; player default 0; 0x007c2401 (stand-in GUID: no game...
+- `static readonly EnemyTargetSelectionBonus -> AttributeId` — Enemy Target Selection Bonus: EnemyTargetSelectionBonus slot 0, float32, Number; = EnemyTargetSelectionBonus; player...
+- `static readonly Experiance_Gain -> AttributeId` — Experience Gain: Experience slot 1, uint32, Points; player default 0; 0x1d7dd102.
+- `static readonly Experience -> AttributeId` — Experience: Experience slot 0, uint32, Points; player default 0; Attributes screen...
+- `static readonly Experience_Required -> AttributeId` — Experience Required: Experience slot 2, uint32, Points; player default 0; Attributes screen...
+- `static Find(AttributeId attribute) -> AttributeInfo?` — The catalog record of an attribute; null for an id the catalog does not know.
+- `static Find(string? name) -> AttributeInfo?` — The catalog record of an attribute named as `AttributeId.Parse` takes it (a debug name, any case; "0x..." or a...
+- `static readonly FishingEndurance -> AttributeId` — Fishing Endurance: FishingEndurance slot 0, float32, Number; = (FishingEndurance_Base * FishingEndurance_Multiplier)...
+- `static readonly FishingEndurance_Adder -> AttributeId` — Fishing Endurance Bonus: FishingEndurance slot 1, float32, Share; player default 0; 0xd03b509f.
+- `static readonly FishingEndurance_Base -> AttributeId` — Fishing Endurance (Base): FishingEndurance slot 2, float32, Number; player default 0; 0x7ffb429b (stand-in GUID: no...
+- `static readonly FishingEndurance_Multiplier -> AttributeId` — Fishing Endurance Multiplier: FishingEndurance slot 3, float32, Multiplier; player default 0; 0x700c9ddc (stand-in...
+- `static readonly FishingStrength -> AttributeId` — Fishing Strength: FishingStrength slot 0, float32, Number; = (FishingStrength_Base * FishingStrength_Multiplier) +...
+- `static readonly FishingStrength_Adder -> AttributeId` — Fishing Strength Bonus: FishingStrength slot 1, float32, Share; player default 0; 0xfc2a9297.
+- `static readonly FishingStrength_Base -> AttributeId` — Fishing Strength (Base): FishingStrength slot 2, float32, Number; player default 0; 0x2d1e69c0 (stand-in GUID: no...
+- `static readonly FishingStrength_Multiplier -> AttributeId` — Fishing Strength Multiplier: FishingStrength slot 3, float32, Multiplier; player default 0; 0x3fbb7154 (stand-in...
+- `static readonly FogResistance -> AttributeId` — Time in the Shroud: FogResistance slot 0, sint32, Seconds; = Clamp(FogResistance, FogResistance_Min...
+- `static readonly FogResistance_Max -> AttributeId` — Maximum Time in the Shroud: FogResistance slot 1, sint32, Seconds; = Max(60, (FogResistance_MaxFlameBase +...
+- `static readonly FogResistance_MaxAdder -> AttributeId` — Time in the Shroud Bonus: FogResistance slot 3, sint32, Seconds; player default 0; 0x5a8b0a0f.
+- `static readonly FogResistance_MaxFlameBase -> AttributeId` — Time in the Shroud (Flame Level): FogResistance slot 4, sint32, Seconds; player default 100; 0x31a34ef4 (stand-in...
+- `static readonly FogResistance_MaxSubstract -> AttributeId` — Time in the Shroud Reduction: FogResistance slot 5, sint32, Seconds; player default 0; Attributes screen...
+- `static readonly FogResistance_Min -> AttributeId` — Minimum Time in the Shroud: FogResistance slot 2, sint32, Seconds; player default 0; 0x11c09660 (stand-in GUID: no...
+- `static readonly FreezingResistance -> AttributeId` — Frost Resistance: FreezingResistance slot 0, uint32, Points; = FreezingResistance_Base +...
+- `static readonly FreezingResistance_Base -> AttributeId` — Frost Resistance (Base): FreezingResistance slot 1, uint32, Points; player default 0; 0x4a5c4088.
+- `static readonly FreezingResistance_Heat_Source -> AttributeId` — Frost Resistance from Heat: FreezingResistance slot 2, uint32, Points; player default 0; 0x92a5170a (stand-in GUID...
+- `static readonly Fuel -> AttributeId` — Fuel: Fuel slot 0, sint32, Points; = Clamp(Fuel, 0, Fuel_Max); not on players; 0x05b0bf75.
+- `static readonly Fuel_Max -> AttributeId` — Maximum Fuel: Fuel slot 1, sint32, Points; not on players; 0xa00e2601 (stand-in GUID: no game data names it).
+- `static GameBuild { get; } -> string` — The game build the catalog was made from ("client 27234833 (data 1321983)").
+- `static readonly HealingMod -> AttributeId` — Healing: HealingMod slot 0, float32, Multiplier; = (HealingMod_Base * HealingMod_Multiplier) + HealingMod_Adder...
+- `static readonly HealingMod_Adder -> AttributeId` — Healing Bonus: HealingMod slot 1, float32, Share; player default 0; 0x7ae2ab8f.
+- `static readonly HealingMod_Base -> AttributeId` — Healing (Base): HealingMod slot 2, float32, Multiplier; player default 1; 0xbd2555cb (stand-in GUID: no game data...
+- `static readonly HealingMod_Multiplier -> AttributeId` — Healing Multiplier: HealingMod slot 3, float32, Multiplier; player default 1; 0xe47c9b12 (stand-in GUID: no game...
+- `static readonly Health -> AttributeId` — Health: Health slot 0, sint32, Points; = Clamp(Health, Health_Min, Health_Max); player default 0; Attributes screen...
+- `static readonly Health_Max -> AttributeId` — Maximum Health: Health slot 7, sint32, Points; = ScaleToNewMax(&Health, Health_Min, Health_Max, (Health_Max_Base +...
+- `static readonly Health_Max_Adder -> AttributeId` — Maximum Health Bonus: Health slot 3, sint32, Points; player default 0; 0x8bc688f7.
+- `static readonly Health_Max_Base -> AttributeId` — Maximum Health (Base): Health slot 2, sint32, Points; player default 100; 0x59185ef5.
+- `static readonly Health_Min -> AttributeId` — Minimum Health: Health slot 1, sint32, Points; player default 0; 0x80abbeb8 (stand-in GUID: no game data names it).
+- `static readonly Health_Recharge -> AttributeId` — Health Regeneration: Health slot 6, sint32, Points; = Clamp(Health_Recharge, 0, 65536); player default 0; Attributes...
+- `static readonly Health_RechargeRampup -> AttributeId` — Health Regeneration Ramp-Up: Health slot 5, sint32, Milliseconds; player default 800; 0x4c1daa74 (stand-in GUID: no...
+- `static readonly Health_RechargeTimeout -> AttributeId` — Health Regeneration Delay: Health slot 4, sint32, Milliseconds; player default 500; Attributes screen...
+- `static readonly HealthRechargeMod -> AttributeId` — Health Regeneration Rate: HealthRechargeMod slot 0, float32, Multiplier; player default 1; 0xa4f5866e.
+- `static InGroup(string group) -> IReadOnlyList<AttributeInfo>` — The attributes of one group (`AttributeInfo.Group`, "CritChance"), in slot order; empty for an unknown group.
+- `static readonly Intelligence -> AttributeId` — Intelligence: Intelligence slot 0, sint32, Points; = Intelligence_Base + Intelligence_Flame_Base; player default 0...
+- `static readonly Intelligence_Base -> AttributeId` — Intelligence (Personal): Intelligence slot 1, sint32, Points; player default 0; 0x500b391f.
+- `static readonly Intelligence_Flame_Base -> AttributeId` — Intelligence (Flame Blessed): Intelligence slot 2, sint32, Points; player default 0; 0x86352565 (stand-in GUID: no...
+- `static readonly Level -> AttributeId` — Level: Level slot 0, uint32, Points; = Clamp(Level, 0, Level_Max); player default 1; Attributes screen...
+- `static readonly Level_Max -> AttributeId` — Maximum Level: Level slot 1, uint32, Points; player default 100; 0x638a979a (stand-in GUID: no game data names it).
+- `static readonly MagicDamageMod -> AttributeId` — Magic Damage: MagicDamageMod slot 0, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly MagicDamageMod_Magical_Fire -> AttributeId` — Fire Damage: MagicDamageMod slot 6, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly MagicDamageMod_Magical_Fog -> AttributeId` — Shroud Damage: MagicDamageMod slot 5, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly MagicDamageMod_Magical_Ice -> AttributeId` — Ice Damage: MagicDamageMod slot 4, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly MagicDamageMod_Magical_Lightning -> AttributeId` — Shock Damage: MagicDamageMod slot 7, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly MagicDamageMod_Physical_Blunt -> AttributeId` — Magic Blunt Damage: MagicDamageMod slot 2, float32, Multiplier; player default 1; 0x84dbc34d.
+- `static readonly MagicDamageMod_Physical_Cut -> AttributeId` — Magic Cutting Damage: MagicDamageMod slot 1, float32, Multiplier; player default 1; 0xff58fb8a.
+- `static readonly MagicDamageMod_Physical_Pierce -> AttributeId` — Magic Piercing Damage: MagicDamageMod slot 3, float32, Multiplier; player default 1; 0x5af32410.
+- `static readonly Mana -> AttributeId` — Mana: Mana slot 0, sint32, Points; = Clamp(Mana, Mana_Min, Mana_Max); player default 100; Attributes screen...
+- `static readonly Mana_Max -> AttributeId` — Maximum Mana: Mana slot 1, sint32, Points; = ScaleToNewMax(&Mana, Mana_Min, Mana_Max, (Mana_Max_Base +...
+- `static readonly Mana_Max_Adder -> AttributeId` — Maximum Mana Bonus: Mana slot 7, sint32, Points; player default 0; 0x17253019.
+- `static readonly Mana_Max_Base -> AttributeId` — Maximum Mana (Base): Mana slot 6, sint32, Points; player default 100; 0x742fc492 (stand-in GUID: no game data names it).
+- `static readonly Mana_Min -> AttributeId` — Minimum Mana: Mana slot 5, sint32, Points; player default 0; 0x9fd4b645 (stand-in GUID: no game data names it).
+- `static readonly Mana_Recharge -> AttributeId` — Mana Regeneration: Mana slot 2, sint32, Points; = Clamp(Mana_Recharge, 0, 65536); player default 5; Attributes...
+- `static readonly Mana_RechargeRampup -> AttributeId` — Mana Regeneration Ramp-Up: Mana slot 3, sint32, Milliseconds; player default 800; 0xeaa3c6eb (stand-in GUID: no game...
+- `static readonly Mana_RechargeTimeout -> AttributeId` — Mana Regeneration Delay: Mana slot 4, sint32, Milliseconds; player default 500; Attributes screen...
+- `static readonly ManaCostMod -> AttributeId` — Mana Cost: ManaCostMod slot 0, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly ManaRechargeMod -> AttributeId` — Mana Regeneration Rate: ManaRechargeMod slot 0, float32, Multiplier; not on players; 0xd82886d1 (stand-in GUID: no...
+- `static readonly MaxSkeletonSpellCount -> AttributeId` — Maximum Summoned Skeletons: MaxSkeletonSpellCount slot 0, uint32, Points; player default 1; 0xef5720fe.
+- `static readonly MaxTotemCount -> AttributeId` — Maximum Totems: MaxTotemCount slot 0, uint32, Points; player default 1; 0xa46406e3.
+- `static readonly MeleeDamageMod -> AttributeId` — Melee Damage: MeleeDamageMod slot 0, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly MeleeDamageMod_Magical_Fire -> AttributeId` — Melee Fire Damage: MeleeDamageMod slot 6, float32, Multiplier; player default 1; 0x4bf9591f.
+- `static readonly MeleeDamageMod_Magical_Fog -> AttributeId` — Melee Shroud Damage: MeleeDamageMod slot 5, float32, Multiplier; player default 1; 0x480a08fa.
+- `static readonly MeleeDamageMod_Magical_Ice -> AttributeId` — Melee Ice Damage: MeleeDamageMod slot 4, float32, Multiplier; player default 1; 0x49feb860.
+- `static readonly MeleeDamageMod_Magical_Lightning -> AttributeId` — Melee Shock Damage: MeleeDamageMod slot 7, float32, Multiplier; player default 1; 0xf7374201.
+- `static readonly MeleeDamageMod_Physical_Blunt -> AttributeId` — Blunt Damage: MeleeDamageMod slot 2, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly MeleeDamageMod_Physical_Cut -> AttributeId` — Cutting Damage: MeleeDamageMod slot 1, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly MeleeDamageMod_Physical_Pierce -> AttributeId` — Piercing Damage: MeleeDamageMod slot 3, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly Movement -> AttributeId` — Movement: Movement slot 0, float32, Number; player default 0; 0x96071f78 (stand-in GUID: no game data names it).
+- `static readonly Movement_Combat -> AttributeId` — Combat Movement Speed: Movement slot 6, float32, MetersPerSecond; player default 2.3; 0x523c7db1 (stand-in GUID: no...
+- `static readonly Movement_Custom -> AttributeId` — Custom Movement Speed: Movement slot 7, float32, MetersPerSecond; player default 0; 0xfcf334c2 (stand-in GUID: no...
+- `static readonly Movement_DiveRun -> AttributeId` — Dive Speed: Movement slot 14, float32, MetersPerSecond; player default 2; 0x2f74d776 (stand-in GUID: no game data...
+- `static readonly Movement_DiveSprint -> AttributeId` — Dive Sprint Speed: Movement slot 15, float32, MetersPerSecond; player default 3.5; 0x9cfb9b62 (stand-in GUID: no...
+- `static readonly Movement_Flee -> AttributeId` — Flee Speed: Movement slot 9, float32, MetersPerSecond; player default 0; 0x21588870 (stand-in GUID: no game data...
+- `static readonly Movement_Mod -> AttributeId` — Movement Speed: Movement slot 1, float32, Multiplier; = Clamp(Movement_Mod, 0, 100); player default 1; 0x03789e0e.
+- `static readonly Movement_Patrol -> AttributeId` — Patrol Speed: Movement slot 8, float32, MetersPerSecond; player default 0; 0xd01097f6 (stand-in GUID: no game data...
+- `static readonly Movement_PushbackMod -> AttributeId` — Pushback Modifier: Movement slot 10, float32, Multiplier; player default 1; 0xb379196c.
+- `static readonly Movement_RotationMod -> AttributeId` — Turn Speed Modifier: Movement slot 11, float32, Multiplier; player default 1; 0x9f54afbe.
+- `static readonly Movement_Run -> AttributeId` — Normal Speed: Movement slot 4, float32, MetersPerSecond; player default 5; Attributes screen...
+- `static readonly Movement_Sneak -> AttributeId` — Sneak Speed: Movement slot 2, float32, MetersPerSecond; player default 2; Attributes screen...
+- `static readonly Movement_Sprint -> AttributeId` — Sprint Speed: Movement slot 5, float32, MetersPerSecond; player default 8; Attributes screen...
+- `static readonly Movement_Swim_Mod -> AttributeId` — Swim Speed Modifier: Movement slot 16, float32, Multiplier; player default 1; 0x465130dc (stand-in GUID: no game...
+- `static readonly Movement_SwimDive_Sprint_Mod -> AttributeId` — Swim and Dive Sprint Modifier: Movement slot 17, float32, Multiplier; player default 1; 0x5afdced7.
+- `static readonly Movement_SwimRun -> AttributeId` — Swim Speed: Movement slot 12, float32, MetersPerSecond; player default 2; Attributes screen...
+- `static readonly Movement_SwimSprint -> AttributeId` — Swim Sprint Speed: Movement slot 13, float32, MetersPerSecond; player default 3.5; 0xdb39a6fb (stand-in GUID: no...
+- `static readonly Movement_Walk -> AttributeId` — Walk Speed: Movement slot 3, float32, MetersPerSecond; player default 2.3; 0xb5c249d3 (stand-in GUID: no game data...
+- `static readonly Oxygen -> AttributeId` — Oxygen: Oxygen slot 0, sint32, Seconds; = Clamp(Oxygen, Oxygen_Min, Oxygen_Max); player default 0; Attributes...
+- `static readonly Oxygen_Max -> AttributeId` — Maximum Oxygen: Oxygen slot 1, sint32, Seconds; player default 0; Attributes screen...
+- `static readonly Oxygen_MaxAdder -> AttributeId` — Maximum Oxygen Bonus: Oxygen slot 3, sint32, Seconds; player default 0; 0x76e17645.
+- `static readonly Oxygen_MaxBase -> AttributeId` — Maximum Oxygen (Base): Oxygen slot 5, sint32, Seconds; player default 0; 0x572fec41 (stand-in GUID: no game data...
+- `static readonly Oxygen_MaxSubstract -> AttributeId` — Maximum Oxygen Reduction: Oxygen slot 4, sint32, Seconds; player default 0; Attributes screen...
+- `static readonly Oxygen_Min -> AttributeId` — Minimum Oxygen: Oxygen slot 2, sint32, Seconds; player default 0; 0x5b8230c8 (stand-in GUID: no game data names it).
+- `static readonly OxygenMaxMod -> AttributeId` — Oxygen Maximum Modifier: OxygenMaxMod slot 0, float32, Multiplier; = (OxygenMaxMod_Base * OxygenMaxMod_Multiplier) +...
+- `static readonly OxygenMaxMod_Adder -> AttributeId` — Oxygen Maximum Modifier Bonus: OxygenMaxMod slot 3, float32, Share; player default 0; 0x2f074320 (stand-in GUID: no...
+- `static readonly OxygenMaxMod_Base -> AttributeId` — Oxygen Maximum Modifier (Base): OxygenMaxMod slot 1, float32, Multiplier; player default 1; 0x1899ca3d (stand-in...
+- `static readonly OxygenMaxMod_Multiplier -> AttributeId` — Oxygen Maximum Modifier Multiplier: OxygenMaxMod slot 2, float32, Multiplier; player default 1; 0x52d7f75e (stand-in...
+- `static readonly ParryProficiency -> AttributeId` — Parry Power: ParryProficiency slot 0, float32, Percent; = (ParryProficiency_Base * ParryProficiency_Multiplier) +...
+- `static readonly ParryProficiency_Adder -> AttributeId` — Parry Power Bonus: ParryProficiency slot 3, float32, Number; player default 0; 0x5b313b65 (stand-in GUID: no game...
+- `static readonly ParryProficiency_Base -> AttributeId` — Parry Power (Base): ParryProficiency slot 1, float32, Number; player default 0; 0x00adc22e.
+- `static readonly ParryProficiency_Multiplier -> AttributeId` — Parry Power Multiplier: ParryProficiency slot 2, float32, Multiplier; player default 1; 0xb47c7acd.
+- `static readonly RangedCombat -> AttributeId` — Ranged Combat: RangedCombat slot 0, float32, Number; player default 0; 0xf0dc1194 (stand-in GUID: no game data names...
+- `static readonly RangedCombat_Arrow_ChargeDurationMod -> AttributeId` — Bow Draw Time: RangedCombat slot 2, float32, Multiplier; player default 1; 0xe1b922f1.
+- `static readonly RangedCombat_Arrow_FireDurationMod -> AttributeId` — Bow Fire Time: RangedCombat slot 1, float32, Multiplier; player default 1; 0xb5ac0bae.
+- `static readonly RangedCombat_Spell_ChargeDurationMod -> AttributeId` — Spell Charge Time: RangedCombat slot 3, float32, Multiplier; player default 1; 0x4ecf6f15.
+- `static readonly RangedCombat_Spell_FireDurationMod -> AttributeId` — Spell Fire Time: RangedCombat slot 4, float32, Multiplier; player default 1; 0x4cb92eb8 (stand-in GUID: no game data...
+- `static readonly RangedDamageMod -> AttributeId` — Ranged & Dagger Damage: RangedDamageMod slot 0, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly RangedDamageMod_Magical_Fire -> AttributeId` — Ranged Fire Damage: RangedDamageMod slot 6, float32, Multiplier; player default 1; 0x2d0544d4.
+- `static readonly RangedDamageMod_Magical_Fog -> AttributeId` — Ranged Shroud Damage: RangedDamageMod slot 5, float32, Multiplier; player default 1; 0xa947a2f9.
+- `static readonly RangedDamageMod_Magical_Ice -> AttributeId` — Ranged Ice Damage: RangedDamageMod slot 4, float32, Multiplier; player default 1; 0x5462c832.
+- `static readonly RangedDamageMod_Magical_Lightning -> AttributeId` — Ranged Shock Damage: RangedDamageMod slot 7, float32, Multiplier; player default 1; 0xcee6fb21.
+- `static readonly RangedDamageMod_Physical_Blunt -> AttributeId` — Ranged Blunt Damage: RangedDamageMod slot 2, float32, Multiplier; player default 1; 0x28843526.
+- `static readonly RangedDamageMod_Physical_Cut -> AttributeId` — Ranged Cutting Damage: RangedDamageMod slot 1, float32, Multiplier; player default 1; 0x8b84a6ae.
+- `static readonly RangedDamageMod_Physical_Pierce -> AttributeId` — Ranged Piercing Damage: RangedDamageMod slot 3, float32, Multiplier; player default 1; 0x52e1feec.
+- `static readonly Rested -> AttributeId` — Rested: Rested slot 0, float32, Number; player default 0; 0x4a533833 (stand-in GUID: no game data names it).
+- `static readonly Rested_DurationMod -> AttributeId` — Rested Duration Multiplier: Rested slot 2, float32, Multiplier; player default 1; 0xdc3f3f7b.
+- `static readonly Rested_MinDuration -> AttributeId` — Rested Duration Bonus: Rested slot 1, float32, Number; player default 5; 0x81fa3c3d.
+- `static readonly Revive -> AttributeId` — Revive: Revive slot 0, float32, Number; player default 0; 0x798018b3 (stand-in GUID: no game data names it).
+- `static readonly Revive_Delay -> AttributeId` — Revive Duration: Revive slot 1, float32, Seconds; = Clamp((Revive_Delay_Base * Revive_Delay_Mod), Revive_Delay_Min...
+- `static readonly Revive_Delay_Base -> AttributeId` — Revive Duration (Base): Revive slot 3, float32, Seconds; player default 6; 0x86bf73c2.
+- `static readonly Revive_Delay_Min -> AttributeId` — Minimum Revive Duration: Revive slot 5, float32, Seconds; player default 1; 0xcc2c4811 (stand-in GUID: no game data...
+- `static readonly Revive_Delay_Mod -> AttributeId` — Revive Duration Multiplier: Revive slot 4, float32, Multiplier; player default 1; 0x8a776b36 (stand-in GUID: no game...
+- `static readonly Revive_Healing_Percentage -> AttributeId` — Revive Healing: Revive slot 2, float32, Percent; player default 0.1; Attributes screen...
+- `static readonly SpecialAbility -> AttributeId` — Special Ability Charge: SpecialAbility slot 0, sint32, Points; = Clamp(SpecialAbility, 0, SpecialAbility_Max)...
+- `static readonly SpecialAbility_Max -> AttributeId` — Maximum Special Ability Charge: SpecialAbility slot 1, sint32, Points; player default 100; Attributes screen...
+- `static readonly Spirit -> AttributeId` — Spirit: Spirit slot 0, sint32, Points; = Spirit_Base + Spirit_Flame_Base; player default 0; Attributes screen...
+- `static readonly Spirit_Base -> AttributeId` — Spirit (Personal): Spirit slot 2, sint32, Points; player default 0; 0xfe934a26.
+- `static readonly Spirit_Flame_Base -> AttributeId` — Spirit (Flame Blessed): Spirit slot 1, sint32, Points; player default 0; 0xac4a8ebb (stand-in GUID: no game data...
+- `static readonly Stamina -> AttributeId` — Stamina: Stamina slot 0, sint32, Points; = Clamp(Stamina, Stamina_Min, Stamina_Max); player default 100; Attributes...
+- `static readonly Stamina_Max -> AttributeId` — Maximum Stamina: Stamina slot 2, sint32, Points; = ScaleToNewMax(&Stamina, Stamina_Min, Stamina_Max...
+- `static readonly Stamina_Max_Adder -> AttributeId` — Maximum Stamina Bonus: Stamina slot 7, sint32, Points; player default 0; 0x4114b3e5.
+- `static readonly Stamina_Max_Base -> AttributeId` — Maximum Stamina (Base): Stamina slot 6, sint32, Points; player default 100; 0x1ca4e945.
+- `static readonly Stamina_Min -> AttributeId` — Minimum Stamina: Stamina slot 1, sint32, Points; player default 0; 0x519c89a1 (stand-in GUID: no game data names it).
+- `static readonly Stamina_Recharge -> AttributeId` — Stamina Regeneration: Stamina slot 5, sint32, Points; = Clamp(Stamina_Recharge, 0, 65536); player default 50...
+- `static readonly Stamina_RechargeRampup -> AttributeId` — Stamina Regeneration Ramp-Up: Stamina slot 3, sint32, Milliseconds; player default 2000; 0xc6027010 (stand-in GUID...
+- `static readonly Stamina_RechargeTimeout -> AttributeId` — Stamina Regeneration Delay: Stamina slot 4, sint32, Milliseconds; player default 500; Attributes screen...
+- `static readonly StaminaDamageMod -> AttributeId` — Stagger: StaminaDamageMod slot 0, float32, Multiplier; player default 1; 0xa786d4ac (stand-in GUID: no game data...
+- `static readonly StaminaDamageMod_Magic -> AttributeId` — Magic Stagger: StaminaDamageMod slot 3, float32, Share; player default 0; 0x1b049883.
+- `static readonly StaminaDamageMod_Melee -> AttributeId` — Melee Stagger: StaminaDamageMod slot 1, float32, Share; player default 0; 0x7dfd361c.
+- `static readonly StaminaDamageMod_Range -> AttributeId` — Ranged Stagger: StaminaDamageMod slot 2, float32, Share; player default 0; 0xca1d00f7.
+- `static readonly StaminaDepletionMod -> AttributeId` — Stamina Use: StaminaDepletionMod slot 0, float32, Multiplier; player default 1; 0xfab01711 (stand-in GUID: no game...
+- `static readonly StaminaDepletionMod_Climb -> AttributeId` — Stamina Use Climbing: StaminaDepletionMod slot 3, float32, Multiplier; player default 1; 0xb8388248.
+- `static readonly StaminaDepletionMod_Glider -> AttributeId` — Stamina Use Gliding: StaminaDepletionMod slot 2, float32, Multiplier; player default 1; 0xb22c38ff.
+- `static readonly StaminaDepletionMod_Sprint -> AttributeId` — Stamina Use Sprinting: StaminaDepletionMod slot 1, float32, Multiplier; player default 1; 0x8befaec9.
+- `static readonly StaminaDepletionMod_SwimDive_Sprint -> AttributeId` — Stamina Use Swim Sprinting: StaminaDepletionMod slot 4, float32, Multiplier; player default 1; 0xf8eec151.
+- `static readonly StaminaRechargeMod -> AttributeId` — Stamina Regeneration Rate: StaminaRechargeMod slot 0, float32, Multiplier; player default 1; 0x2e0942c9.
+- `static readonly Strength -> AttributeId` — Strength: Strength slot 0, sint32, Points; = Strength_Base + Strength_Flame_Base; player default 0; Attributes...
+- `static readonly Strength_Base -> AttributeId` — Strength (Personal): Strength slot 1, sint32, Points; player default 0; 0x8c554bc4.
+- `static readonly Strength_Flame_Base -> AttributeId` — Strength (Flame Blessed): Strength slot 2, sint32, Points; player default 0; 0x09bfb3b9 (stand-in GUID: no game data...
+- `static readonly Threat -> AttributeId` — Threat: Threat slot 0, float32, Number; = Threat_Pool0 + (Threat_Pool1 + (Threat_Pool2 + (Threat_Pool3 +...
+- `static readonly Threat_EnemyValue -> AttributeId` — Threat Enemy Value: Threat slot 9, float32, Number; player default 0; 0xcd451d11 (stand-in GUID: no game data names it).
+- `static readonly Threat_Pool0 -> AttributeId` — Threat Pool 0: Threat slot 1, float32, Number; = Clamp(Threat_Pool0, 0, Threat_PoolMax); player default 0...
+- `static readonly Threat_Pool0_Decline -> AttributeId` — Threat Pool 0 Decline: Threat slot 2, float32, Number; player default 1; 0x27faa023 (stand-in GUID: no game data...
+- `static readonly Threat_Pool1 -> AttributeId` — Threat Pool 1: Threat slot 3, float32, Number; = Clamp(Threat_Pool1, 0, Threat_PoolMax); player default 0...
+- `static readonly Threat_Pool1_Decline -> AttributeId` — Threat Pool 1 Decline: Threat slot 4, float32, Number; player default 0.85; 0xa17a35ce (stand-in GUID: no game data...
+- `static readonly Threat_Pool2 -> AttributeId` — Threat Pool 2: Threat slot 5, float32, Number; = Clamp(Threat_Pool2, 0, Threat_PoolMax); player default 0...
+- `static readonly Threat_Pool2_Decline -> AttributeId` — Threat Pool 2 Decline: Threat slot 6, float32, Number; player default 0.66; 0xce135a16 (stand-in GUID: no game data...
+- `static readonly Threat_Pool3 -> AttributeId` — Threat Pool 3: Threat slot 7, float32, Number; = Clamp(Threat_Pool3, 0, Threat_PoolMax); player default 0...
+- `static readonly Threat_Pool3_Decline -> AttributeId` — Threat Pool 3 Decline: Threat slot 8, float32, Number; player default 0.5; 0xd939f85d (stand-in GUID: no game data...
+- `static readonly Threat_PoolMax -> AttributeId` — Threat Pool Maximum: Threat slot 11, float32, Number; player default 15; 0x6c7513cb (stand-in GUID: no game data...
+- `static readonly Threat_Range0_Decline -> AttributeId` — Threat Range 0 Decline: Threat slot 13, float32, Number; player default 0.5; 0x111347a2 (stand-in GUID: no game data...
+- `static readonly Threat_Range1_Decline -> AttributeId` — Threat Range 1 Decline: Threat slot 15, float32, Number; player default 0.5; 0xa9b953e1 (stand-in GUID: no game data...
+- `static readonly Threat_Ranged0 -> AttributeId` — Threat Ranged 0: Threat slot 12, float32, Number; = Clamp(Threat_Ranged0, 0, Threat_PoolMax); player default 0.5...
+- `static readonly Threat_Ranged1 -> AttributeId` — Threat Ranged 1: Threat slot 14, float32, Number; = Clamp(Threat_Ranged1, 0, Threat_PoolMax); player default 0.5...
+- `static readonly ThreatBonus -> AttributeId` — Threat Bonus: ThreatBonus slot 0, float32, Number; = Clamp(ThreatBonus, 0, ThreatBonus_Max); not on players...
+- `static readonly ThreatBonus_Max -> AttributeId` — Maximum Threat Bonus: ThreatBonus slot 1, float32, Number; not on players; 0x8233a0e0.
+- `static readonly ThreatBonus_Recharge -> AttributeId` — Threat Bonus Regeneration: ThreatBonus slot 2, float32, Number; not on players; 0xc6097db5.
+- `static readonly TimeStepMod -> AttributeId` — Time Step Modifier: Threat slot 10, float32, Number; player default 1; 0x43390a13 (stand-in GUID: no game data names...
+- `static readonly ToolDamageMod -> AttributeId` — Tool Damage Modifier: ToolDamageMod slot 0, float32, Number; player default 0; 0x437796ae (stand-in GUID: no game...
+- `static readonly ToolDamageMod_Metal -> AttributeId` — Tool Damage to Metal: ToolDamageMod slot 2, float32, Multiplier; player default 1; 0x601a2839.
+- `static readonly ToolDamageMod_Stone -> AttributeId` — Tool Damage to Stone: ToolDamageMod slot 3, float32, Multiplier; player default 1; 0x8a3257ca.
+- `static readonly ToolDamageMod_Wood -> AttributeId` — Tool Damage to Wood: ToolDamageMod slot 1, float32, Multiplier; player default 1; 0xcf22f1b4.
+- `static readonly WeaponCategoryDamageMod -> AttributeId` — Weapon Category Damage Modifier: WeaponCategoryDamageMod slot 0, float32, Number; player default 0; 0xa36370ed...
+- `static readonly WeaponCategoryDamageMod_Bow -> AttributeId` — Bow Damage: WeaponCategoryDamageMod slot 5, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly WeaponCategoryDamageMod_Dagger -> AttributeId` — Dagger Damage: WeaponCategoryDamageMod slot 8, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly WeaponCategoryDamageMod_GreatSword -> AttributeId` — Greatsword Damage: WeaponCategoryDamageMod slot 9, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly WeaponCategoryDamageMod_Single -> AttributeId` — One-Handed Melee Damage: WeaponCategoryDamageMod slot 1, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly WeaponCategoryDamageMod_Staff -> AttributeId` — Staff Damage: WeaponCategoryDamageMod slot 4, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly WeaponCategoryDamageMod_Throwable -> AttributeId` — Throwing Damage: WeaponCategoryDamageMod slot 7, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly WeaponCategoryDamageMod_TwoHand -> AttributeId` — Two-Handed Melee Damage: WeaponCategoryDamageMod slot 2, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly WeaponCategoryDamageMod_Unarmed -> AttributeId` — Unarmed Damage: WeaponCategoryDamageMod slot 6, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly WeaponCategoryDamageMod_Wand -> AttributeId` — Wand Damage: WeaponCategoryDamageMod slot 3, float32, Multiplier; player default 1; Attributes screen...
+- `static readonly WetDurationReduction -> AttributeId` — Wet Duration Reduction: WetDurationReduction slot 0, sint32, Seconds; player default 0; Attributes screen...
+
+## GameAttributes.Guids `upcoming` — The attribute GUIDs as text, the form game data and blocks reference an attribute by.
+- 307 `const string` members, one for each `GameAttributes` member of the same name (`GameAttributes.Guids.AllyAggroMultiplier`)
+
+## GameAttributes.Ids `upcoming` — The attribute ids as numbers (constants: for `switch` cases and attribute arguments).
+- 307 `const uint` members, one for each `GameAttributes` member of the same name (`GameAttributes.Ids.AllyAggroMultiplier`)
+
+## GameEvents — The game's ECS events of one step, and posting events into its queue (kiln.types).
+- `static Each(GameType type, Action<ReflectedValue> handler) -> int` `0.2.13` — `GameEvents.Each` for a type resolved once (`GameTypes.Find`, `GameTypes.Events`): no name lookup at all.
+- `static Each(string type, Action<ReflectedValue> handler) -> int` — Every event of `type` the server world produced in the step that just ended (call it in `Context.Tick.Post`).
+- `static Post(GameType type, IReadOnlyDictionary<string, object?> fields) -> bool` `0.2.13` — `GameEvents.Post` for a type resolved once.
+- `static Post(string type, IReadOnlyDictionary<string, object?> fields) -> bool` — Posts an event with the named fields set (checked; unnamed fields, including timeStamp, are 0).
+
+## GameField — A field of a reflected struct.
+- `GameField()`
+- `GameField(string Name, GameType Type, int Offset)`
+- `Name { get; init; } -> string` — The field's name.
+- `Offset { get; init; } -> int` — Where the field starts, in bytes, in the struct that declares it.
+- `Type { get; init; } -> GameType` — The field's type.
+
+## GameLogEvents — Lines of the game's own log.
+- `Line -> Action<LogLevel, string>?` — One game log line (without trailing newline), on the tick thread, a step or so after it was written.
+
+## GamePixelFormat `0.2.13` — The game's pixel formats (`keen::PixelFormat`), with the game's numbers: the value a texture resource stores is the enum value.
+enum: None, R4G4UnormPack8, R4G4B4A4UnormPack16, B4G4R4A4UnormPack16, R5G6B5UnormPack16, B5G6R5UnormPack16, R5G5B5A1UnormPack16, B5G5R5A1UnormPack16, A1R5G5B5UnormPack16, R8Unorm, R8Snorm, R8Uscaled, R8Sscaled, R8Uint, R8Sint, R8Srgb, R8G8Unorm, R8G8Snorm, R8G8Uscaled, R8G8Sscaled, R8G8Uint, R8G8Sint, R8G8Srgb, R8G8B8Unorm, R8G8B8Snorm, R8G8B8Uscaled, R8G8B8Sscaled, R8G8B8Uint, R8G8B8Sint, R8G8B8Srgb, B8G8R8Unorm, B8G8R8Snorm, B8G8R8Uscaled, B8G8R8Sscaled, B8G8R8Uint, B8G8R8Sint, B8G8R8Srgb, R8G8B8A8Unorm, R8G8B8A8Snorm, R8G8B8A8Uscaled, R8G8B8A8Sscaled, R8G8B8A8Uint, R8G8B8A8Sint, R8G8B8A8Srgb, B8G8R8A8Unorm, B8G8R8A8Snorm, B8G8R8A8Uscaled, B8G8R8A8Sscaled, B8G8R8A8Uint, B8G8R8A8Sint, B8G8R8A8Srgb, A8B8G8R8UnormPack32, A8B8G8R8SnormPack32, A8B8G8R8UscaledPack32, A8B8G8R8SscaledPack32, A8B8G8R8UintPack32, A8B8G8R8SintPack32, A8B8G8R8SrgbPack32, A2R10G10B10UnormPack32, A2R10G10B10SnormPack32, A2R10G10B10UscaledPack32, A2R10G10B10SscaledPack32, A2R10G10B10UintPack32, A2R10G10B10SintPack32, A2B10G10R10UnormPack32, A2B10G10R10SnormPack32, A2B10G10R10UscaledPack32, A2B10G10R10SscaledPack32, A2B10G10R10UintPack32, A2B10G10R10SintPack32, R16Unorm, R16Snorm, R16Uscaled, R16Sscaled, R16Uint, R16Sint, R16Sfloat, R16G16Unorm, R16G16Snorm, R16G16Uscaled, R16G16Sscaled, R16G16Uint, R16G16Sint, R16G16Sfloat, R16G16B16Unorm, R16G16B16Snorm, R16G16B16Uscaled, R16G16B16Sscaled, R16G16B16Uint, R16G16B16Sint, R16G16B16Sfloat, R16G16B16A16Unorm, R16G16B16A16Snorm, R16G16B16A16Uscaled, R16G16B16A16Sscaled, R16G16B16A16Uint, R16G16B16A16Sint, R16G16B16A16Sfloat, R32Uint, R32Sint, R32Sfloat, R32G32Uint, R32G32Sint, R32G32Sfloat, R32G32B32Uint, R32G32B32Sint, R32G32B32Sfloat, R32G32B32A32Uint, R32G32B32A32Sint, R32G32B32A32Sfloat, R64Uint, R64Sint, R64Sfloat, R64G64Uint, R64G64Sint, R64G64Sfloat, R64G64B64Uint, R64G64B64Sint, R64G64B64Sfloat, R64G64B64A64Uint, R64G64B64A64Sint, R64G64B64A64Sfloat, B10G11R11UfloatPack32, E5B9G9R9UfloatPack32, D16Unorm, X8D24UnormPack32, D32Sfloat, S8Uint, D16UnormS8Uint, D24UnormS8Uint, D32SfloatS8Uint, BC1RgbUnormBlock, BC1RgbSrgbBlock, BC1RgbaUnormBlock, BC1RgbaSrgbBlock, BC2UnormBlock, BC2SrgbBlock, BC3UnormBlock, BC3SrgbBlock, BC4UnormBlock, BC4SnormBlock, BC5UnormBlock, BC5SnormBlock, BC6HUfloatBlock, BC6HSfloatBlock, BC7UnormBlock, BC7SrgbBlock
+
+## GameSystem — One of the game's ECS systems, with its profiler numbers.
+- `GameSystem(int Index, string Name, ulong Rva, bool Enabled, ulong Calls, double Milliseconds, string World)`
+- `Calls { get; init; } -> ulong` — How many times it ran since the profiler started.
+- `Enabled { get; init; } -> bool` — False while the system is switched off (the game skips it).
+- `Index { get; init; } -> int` — The system's position in the list, which is sorted by name.
+- `Milliseconds { get; init; } -> double` — CPU time since the profiler started, summed over every thread.
+- `Name { get; init; } -> string` — The system's name (`stamina_depletion_sprint`).
+- `Rva { get; init; } -> ulong` — Where the system's update function is, relative to the image base.
+- `World { get; init; } -> string` — Where it ran while profiling: `"server"`, `"client"` or `"both"`; empty when it has no calls.
+
+## GameSystems — The game's ECS systems (the code it runs every step: stamina drain, durability loss, fall damage, spawners...) and their profiling data (kiln.types).
+- `static All { get; } -> IReadOnlyList<GameSystem>` — Every system, sorted by name.
+- `static Available { get; } -> bool` — Whether switching and profiling work on this build.
+- `static Find(string name) -> GameSystem?` — The system with this name; null when there is none, or kiln.types is not running.
+- `static Hook(string name, Action? before = null, Action? after = null) -> IDisposable` — Runs callbacks immediately before and after a game's system update, once per slice.
+- `static Profile(bool on) -> void` — On: starts the profiler from zero.
+- `static ProfileSeconds { get; } -> double` — How long the profiler has run (or ran), seconds.
+- `static Profiling { get; } -> bool` — True while the profiler runs.
+- `static Search(string words) -> IEnumerable<GameSystem>` — Systems whose name holds every word: `Search("fall damage")` finds fall_damage_infliction.
+- `static SetEnabled(string name, bool enabled) -> void` — Claims or releases this caller's disabling switch.
+- `static Stats() -> IReadOnlyList<GameSystem>` — The systems that ran while profiling, costliest first.
+- `static TurnAllOn() -> int` — Releases this caller's switches.
+
+## GameTexture `0.2.13` — Game texture pixels in code: decodes the bytes of a game texture (any `GamePixelFormat` kiln mode's `image.decode_texture` reads) to RGBA8 pixels, and encodes RGBA8...
+- `static ByteSize(GamePixelFormat format, int width, int height) -> int` — The bytes of one image of `width` x `height` in `format` (block formats: whole 4x4 blocks).
+- `static Decode(ReadOnlySpan<byte> data, GamePixelFormat format, int width, int height) -> byte[]` — Decodes one image of `width` x `height` pixels in `format` to RGBA8 (`width * height * 4` bytes).
+- `static DecodeMip(ReadOnlySpan<byte> mipChain, GamePixelFormat format, int width, int height, int mip) -> byte[]` — Decodes level `mip` of a mip chain: the levels one after another, largest first, as a game texture's data holds them.
+- `static Encode(ReadOnlySpan<byte> rgba, int width, int height, GamePixelFormat format) -> byte[]` — Encodes RGBA8 pixels (`width * height * 4` bytes) to `format`.
+- `static MipOffset(GamePixelFormat format, int width, int height, int mip) -> int` — Where level `mip` of a mip chain starts: the sum of `GameTexture.ByteSize` of the larger levels.
+
+## GameType — One of the game's reflected types (about 11,000 on the server, 12,600 in the game).
+- `Alignment { get; } -> int` — The type's alignment in bytes.
+- `AllFields { get; } -> IEnumerable<GameField>` — Every field, base classes first.
+- `ArrayLength { get; } -> int` — A static array's element count (0 for other kinds).
+- `Base { get; } -> GameType?` — A struct's base class, or null.
+- `Defaults { get; } -> byte[]?` — The game's default value (`GameType.Size` bytes), or null when the type has none.
+- `EnumValues { get; } -> IReadOnlyList<(string Name, long Value)>` — An enum's or bitmask's values (name, value).
+- `Field(string name) -> GameField?` — A field by name, base classes included (a derived class's field hides a base class's of the same name).
+- `FieldCount { get; } -> int` — Own fields (struct) or values (enum, bitmask).
+- `Fields { get; } -> IReadOnlyList<GameField>` — Own fields, in the game's order.
+- `Flags { get; } -> byte` — The game's flags byte for the type.
+- `Hash { get; } -> uint` — FNV-1a-32 of `GameType.QualifiedName`: the key of the game's component and event lookups.
+- `ImpactName { get; } -> string?` `0.2.3` — The name Impact scripts use for this type: `"ecs.Health"` for `keen::ecs::Health`, `"float32"` for `keen::float32`...
+- `Index { get; } -> int` — The type's position in the game's type table.
+- `Inner { get; } -> GameType?` — A struct's base class; an array's, optional's or typedef's element or target; else null.
+- `Kind { get; } -> GameTypeKind` — The game's primitive kind of the type.
+- `Name { get; } -> string` — "Health".
+- `QualifiedName { get; } -> string` — "keen::ecs::Health".
+- `Resolved { get; } -> GameType` — The type a typedef names (followed to the end), else this type.
+- `Size { get; } -> int` — The type's size in bytes.
+
+## GameTypeKind — The game's primitive kinds (kiln_types.h KILN_TYPE_*).
+enum: None, Bool, U8, S8, U16, S16, U32, S32, U64, S64, F32, F64, Enum, Bitmask8, Bitmask16, Bitmask32, Bitmask64, Typedef, Struct, StaticArray, DsArray, DsString, DsOptional, DsVariant, BlobArray, BlobString, BlobOptional, BlobVariant, ObjectReference, Guid
+
+## GameTypes — The game's reflected types: every name, size, field, base class, enum value and default value of the running build, read from the game itself (kiln.types).
+- `static All { get; } -> IEnumerable<GameType>` — Every type, in the game's order (read-only, built once per type table).
+- `static Available { get; } -> bool` — Whether the type table was found on this build.
+- `static ByHash(uint hash) -> GameType?` — The type whose `GameType.Hash` is `hash`; null when there is none or kiln.types is not running.
+- `static ByImpactName(string impactName) -> GameType?` `0.2.3` — The one type whose `GameType.ImpactName` is `impactName` exactly (ordinal, case-sensitive; a short or qualified name...
+- `static Components { get; } -> IReadOnlyList<GameType>` — The game's ECS component types (read-only, built once per type table).
+- `static Count { get; } -> int` — The number of types in the table; 0 when kiln.types is not running.
+- `static Events { get; } -> IReadOnlyList<GameType>` — The game's ECS event types (read-only, built once per type table).
+- `static Find(string name) -> GameType?` — By name: "keen::ecs::Health" exactly, or a short name ("Health", "ItemInfo") that is unique.
+- `static FindAllByImpactName(string impactName) -> IReadOnlyList<GameType>` `0.2.3` — Every type whose `GameType.ImpactName` is `impactName` exactly (ordinal), in the game's order; empty when none.
+- `static Search(string words) -> IEnumerable<GameType>` — Types whose qualified name holds every word (any order, any case): `Search("player input")`.
+- `static Status { get; } -> string` — What kiln.types found, in words ("" when everything works).
+- `static TypeOf(object? value) -> GameType?` — The reflected type of a value (EML's `types.of`): a `ReflectedValue` (a component or an event copy), a...

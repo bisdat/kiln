@@ -1,1 +1,999 @@
 #nullable enable
+Kiln.AttributeFormat
+Kiln.AttributeFormat.MetersPerSecond = 8 -> Kiln.AttributeFormat
+Kiln.AttributeFormat.Milliseconds = 6 -> Kiln.AttributeFormat
+Kiln.AttributeFormat.Multiplier = 3 -> Kiln.AttributeFormat
+Kiln.AttributeFormat.Number = 0 -> Kiln.AttributeFormat
+Kiln.AttributeFormat.Percent = 4 -> Kiln.AttributeFormat
+Kiln.AttributeFormat.Points = 1 -> Kiln.AttributeFormat
+Kiln.AttributeFormat.Seconds = 7 -> Kiln.AttributeFormat
+Kiln.AttributeFormat.Share = 2 -> Kiln.AttributeFormat
+Kiln.AttributeFormat.Susceptibility = 5 -> Kiln.AttributeFormat
+Kiln.AttributeFormats
+Kiln.AttributeId
+Kiln.AttributeId.AttributeId() -> void
+Kiln.AttributeId.AttributeId(uint Value) -> void
+Kiln.AttributeId.Deconstruct(out uint Value) -> void
+Kiln.AttributeId.DisplayName.get -> string!
+Kiln.AttributeId.DisplayNameIn(string? language) -> string!
+Kiln.AttributeId.DisplayNameSource.get -> Kiln.DisplayNameSource
+Kiln.AttributeId.DisplayValue(double value) -> string!
+Kiln.AttributeId.Equals(Kiln.AttributeId other) -> bool
+Kiln.AttributeId.Guid.get -> System.Guid
+Kiln.AttributeId.Info.get -> Kiln.AttributeInfo?
+Kiln.AttributeId.IsKnown.get -> bool
+Kiln.AttributeId.IsNone.get -> bool
+Kiln.AttributeId.Name.get -> string!
+Kiln.AttributeId.Value.get -> uint
+Kiln.AttributeId.Value.init -> void
+Kiln.AttributeInfo
+Kiln.AttributeInfo.DisplayName.get -> string!
+Kiln.AttributeInfo.DisplayNameIn(string? language) -> string!
+Kiln.AttributeInfo.DisplayNameSource.get -> Kiln.DisplayNameSource
+Kiln.AttributeInfo.DisplayValue(double value) -> string!
+Kiln.AttributeInfo.Format.get -> Kiln.AttributeFormat
+Kiln.AttributeInfo.Formula.get -> string?
+Kiln.AttributeInfo.Group.get -> string!
+Kiln.AttributeInfo.Guid.get -> System.Guid
+Kiln.AttributeInfo.GuidIsStandIn.get -> bool
+Kiln.AttributeInfo.Id.get -> Kiln.AttributeId
+Kiln.AttributeInfo.IsWhole.get -> bool
+Kiln.AttributeInfo.Name.get -> string!
+Kiln.AttributeInfo.OnClient.get -> bool
+Kiln.AttributeInfo.OnPlayer.get -> bool
+Kiln.AttributeInfo.PlayerDefault.get -> double?
+Kiln.AttributeInfo.ScreenField.get -> string?
+Kiln.AttributeInfo.Slot.get -> int
+Kiln.AttributeInfo.ValueType.get -> Kiln.AttributeValueType
+Kiln.AttributeValueType
+Kiln.AttributeValueType.Float32 = 2 -> Kiln.AttributeValueType
+Kiln.AttributeValueType.Int32 = 0 -> Kiln.AttributeValueType
+Kiln.AttributeValueType.UInt32 = 1 -> Kiln.AttributeValueType
+Kiln.GameAttributes
+Kiln.GameAttributes.Guids
+Kiln.GameAttributes.Ids
+const Kiln.GameAttributes.Ids.AllyAggroMultiplier = 1399715127 -> uint
+const Kiln.GameAttributes.Ids.Armor = 1961980239 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints = 3948737190 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Blunt = 990685897 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Blunt_Adder = 1727386093 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Blunt_Base = 975110005 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Cut = 2767678986 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Cut_Adder = 3426395065 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Cut_Base = 1958730178 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Fire = 3792145833 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Fire_Adder = 331163507 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Fire_Base = 2599301395 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Fog = 1810412597 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Fog_Adder = 669369090 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Fog_Base = 1256405759 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Ice = 4252614247 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Ice_Adder = 3974754499 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Ice_Base = 1200742481 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Lightning = 4235627709 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Lightning_Adder = 403081902 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Lightning_Base = 2074442448 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Magical = 3568663820 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Magical_Adder = 380648047 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Magical_Base = 520160999 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Physical = 2498072502 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Physical_Adder = 2824688152 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Physical_Base = 3807684020 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Pierce = 2632080267 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Pierce_Adder = 3040970150 -> uint
+const Kiln.GameAttributes.Ids.ArmorPoints_Pierce_Base = 270564126 -> uint
+const Kiln.GameAttributes.Ids.Armor_Magical_Blowthrough = 1767367623 -> uint
+const Kiln.GameAttributes.Ids.Armor_Magical_Mod = 4127034242 -> uint
+const Kiln.GameAttributes.Ids.Armor_Physical_Blowthrough = 289560839 -> uint
+const Kiln.GameAttributes.Ids.Armor_Physical_Mod = 2078984957 -> uint
+const Kiln.GameAttributes.Ids.Block = 1881730739 -> uint
+const Kiln.GameAttributes.Ids.BodyHeat = 3350114077 -> uint
+const Kiln.GameAttributes.Ids.BodyHeatMaxMod = 690337623 -> uint
+const Kiln.GameAttributes.Ids.BodyHeatMaxMod_Adder = 1850304223 -> uint
+const Kiln.GameAttributes.Ids.BodyHeatMaxMod_Base = 1213055486 -> uint
+const Kiln.GameAttributes.Ids.BodyHeatMaxMod_Multiplier = 1561194671 -> uint
+const Kiln.GameAttributes.Ids.BodyHeat_Max = 2017379254 -> uint
+const Kiln.GameAttributes.Ids.BodyHeat_Max_Adder = 1051356582 -> uint
+const Kiln.GameAttributes.Ids.BodyHeat_Max_Base = 2698902248 -> uint
+const Kiln.GameAttributes.Ids.BodyHeat_Min = 578572926 -> uint
+const Kiln.GameAttributes.Ids.BodyHeat_Recharge = 4171736885 -> uint
+const Kiln.GameAttributes.Ids.BodyHeat_RechargeRampup = 3340218343 -> uint
+const Kiln.GameAttributes.Ids.BodyHeat_RechargeTimeout = 1723416031 -> uint
+const Kiln.GameAttributes.Ids.Comfort = 2873710323 -> uint
+const Kiln.GameAttributes.Ids.Constitution = 1325886324 -> uint
+const Kiln.GameAttributes.Ids.Constitution_Base = 281972241 -> uint
+const Kiln.GameAttributes.Ids.Constitution_Flame_Base = 1264223817 -> uint
+const Kiln.GameAttributes.Ids.CritChance = 1731632155 -> uint
+const Kiln.GameAttributes.Ids.CritChance_Adder = 2530922599 -> uint
+const Kiln.GameAttributes.Ids.CritChance_Adder_Magic = 418767903 -> uint
+const Kiln.GameAttributes.Ids.CritChance_Adder_Melee = 2896569537 -> uint
+const Kiln.GameAttributes.Ids.CritChance_Adder_Ranged = 4034040016 -> uint
+const Kiln.GameAttributes.Ids.CritChance_Adder_Vs_Soaked = 686492580 -> uint
+const Kiln.GameAttributes.Ids.CritChance_Base = 47193764 -> uint
+const Kiln.GameAttributes.Ids.CritChance_Max = 787432088 -> uint
+const Kiln.GameAttributes.Ids.CritChance_Multiplier = 3925813344 -> uint
+const Kiln.GameAttributes.Ids.CritDamageMod = 2444702472 -> uint
+const Kiln.GameAttributes.Ids.CritDamageMod_Adder = 717249387 -> uint
+const Kiln.GameAttributes.Ids.CritDamageMod_Base = 3925380847 -> uint
+const Kiln.GameAttributes.Ids.CritDamageMod_Multiplier = 1335351760 -> uint
+const Kiln.GameAttributes.Ids.CritDamageMod_Vs_Soaked = 3071228575 -> uint
+const Kiln.GameAttributes.Ids.DamageMod = 3093706425 -> uint
+const Kiln.GameAttributes.Ids.DamageModAgainst = 3933006872 -> uint
+const Kiln.GameAttributes.Ids.DamageModAgainst_Faction_Ancients = 632321086 -> uint
+const Kiln.GameAttributes.Ids.DamageModAgainst_Faction_Drak = 673362600 -> uint
+const Kiln.GameAttributes.Ids.DamageModAgainst_Faction_Fogger = 1316032863 -> uint
+const Kiln.GameAttributes.Ids.DamageModAgainst_Faction_Scavenger = 3249003475 -> uint
+const Kiln.GameAttributes.Ids.DamageModAgainst_Faction_Skeleton = 2218694321 -> uint
+const Kiln.GameAttributes.Ids.DamageModAgainst_Faction_Vukah = 2420594435 -> uint
+const Kiln.GameAttributes.Ids.DamageModAgainst_Faction_Wildlife_Wildbeast = 1334763112 -> uint
+const Kiln.GameAttributes.Ids.DamageModAgainst_Flying = 1422905973 -> uint
+const Kiln.GameAttributes.Ids.DamageModAgainst_Mage = 994932032 -> uint
+const Kiln.GameAttributes.Ids.DamageModAgainst_Melee = 644601608 -> uint
+const Kiln.GameAttributes.Ids.DamageModAgainst_Ranged = 1688069799 -> uint
+const Kiln.GameAttributes.Ids.DamageModBackstab = 2918371981 -> uint
+const Kiln.GameAttributes.Ids.DamageModBackstab_Adder = 4021880255 -> uint
+const Kiln.GameAttributes.Ids.DamageModBackstab_Base = 2684313817 -> uint
+const Kiln.GameAttributes.Ids.DamageModBackstab_Multiplier = 3438633631 -> uint
+const Kiln.GameAttributes.Ids.DamageModMerciless = 1644771130 -> uint
+const Kiln.GameAttributes.Ids.DamageModMerciless_Adder = 2723110147 -> uint
+const Kiln.GameAttributes.Ids.DamageModMerciless_Base = 3996001462 -> uint
+const Kiln.GameAttributes.Ids.DamageModMerciless_Multiplier = 985515620 -> uint
+const Kiln.GameAttributes.Ids.DamageModSkillShot = 2339862621 -> uint
+const Kiln.GameAttributes.Ids.DamageModSkillShot_Adder = 1588949040 -> uint
+const Kiln.GameAttributes.Ids.DamageModSkillShot_Base = 1821227970 -> uint
+const Kiln.GameAttributes.Ids.DamageModSkillShot_Multiplier = 2074089076 -> uint
+const Kiln.GameAttributes.Ids.DamageModSneak = 2291956763 -> uint
+const Kiln.GameAttributes.Ids.DamageModSneak_Adder = 2992410327 -> uint
+const Kiln.GameAttributes.Ids.DamageModSneak_Base = 2669934625 -> uint
+const Kiln.GameAttributes.Ids.DamageModSneak_Multiplier = 3649699244 -> uint
+const Kiln.GameAttributes.Ids.DamageMod_Adder = 2487278625 -> uint
+const Kiln.GameAttributes.Ids.DamageMod_Base = 2917236167 -> uint
+const Kiln.GameAttributes.Ids.DamageMod_Multiplier = 2447571903 -> uint
+const Kiln.GameAttributes.Ids.DamageSusceptibility = 2415994894 -> uint
+const Kiln.GameAttributes.Ids.DamageSusceptibility_Blunt = 3067741381 -> uint
+const Kiln.GameAttributes.Ids.DamageSusceptibility_Cut = 274509437 -> uint
+const Kiln.GameAttributes.Ids.DamageSusceptibility_Explosion = 4287624084 -> uint
+const Kiln.GameAttributes.Ids.DamageSusceptibility_Fire = 2578282314 -> uint
+const Kiln.GameAttributes.Ids.DamageSusceptibility_Fog = 876032173 -> uint
+const Kiln.GameAttributes.Ids.DamageSusceptibility_Ice = 3807197964 -> uint
+const Kiln.GameAttributes.Ids.DamageSusceptibility_Lightning = 3407227388 -> uint
+const Kiln.GameAttributes.Ids.DamageSusceptibility_Magical = 3203235113 -> uint
+const Kiln.GameAttributes.Ids.DamageSusceptibility_Magical_Adder = 3116741810 -> uint
+const Kiln.GameAttributes.Ids.DamageSusceptibility_Magical_Base = 2450671413 -> uint
+const Kiln.GameAttributes.Ids.DamageSusceptibility_Magical_Multiplier = 943375926 -> uint
+const Kiln.GameAttributes.Ids.DamageSusceptibility_Metal = 2120756140 -> uint
+const Kiln.GameAttributes.Ids.DamageSusceptibility_Physical = 4057253307 -> uint
+const Kiln.GameAttributes.Ids.DamageSusceptibility_Pierce = 790831786 -> uint
+const Kiln.GameAttributes.Ids.DamageSusceptibility_Poison = 911533118 -> uint
+const Kiln.GameAttributes.Ids.DamageSusceptibility_SkillShot = 688481331 -> uint
+const Kiln.GameAttributes.Ids.DamageSusceptibility_Stone = 1035168447 -> uint
+const Kiln.GameAttributes.Ids.DamageSusceptibility_Wood = 2550649501 -> uint
+const Kiln.GameAttributes.Ids.Dexterity = 1241985309 -> uint
+const Kiln.GameAttributes.Ids.Dexterity_Base = 2833475797 -> uint
+const Kiln.GameAttributes.Ids.Dexterity_Flame_Base = 775828185 -> uint
+const Kiln.GameAttributes.Ids.Durability = 3983662081 -> uint
+const Kiln.GameAttributes.Ids.Durability_Max = 1015687471 -> uint
+const Kiln.GameAttributes.Ids.Endurance = 212913642 -> uint
+const Kiln.GameAttributes.Ids.Endurance_Base = 4038152930 -> uint
+const Kiln.GameAttributes.Ids.Endurance_Flame_Base = 8135681 -> uint
+const Kiln.GameAttributes.Ids.EnemyTargetSelectionBonus = 1773250854 -> uint
+const Kiln.GameAttributes.Ids.Experiance_Gain = 494784770 -> uint
+const Kiln.GameAttributes.Ids.Experience = 2379078388 -> uint
+const Kiln.GameAttributes.Ids.Experience_Required = 74596194 -> uint
+const Kiln.GameAttributes.Ids.FishingEndurance = 1623183642 -> uint
+const Kiln.GameAttributes.Ids.FishingEndurance_Adder = 3493548191 -> uint
+const Kiln.GameAttributes.Ids.FishingEndurance_Base = 2147173019 -> uint
+const Kiln.GameAttributes.Ids.FishingEndurance_Multiplier = 1879875036 -> uint
+const Kiln.GameAttributes.Ids.FishingStrength = 1764397450 -> uint
+const Kiln.GameAttributes.Ids.FishingStrength_Adder = 4230648471 -> uint
+const Kiln.GameAttributes.Ids.FishingStrength_Base = 756967872 -> uint
+const Kiln.GameAttributes.Ids.FishingStrength_Multiplier = 1069248852 -> uint
+const Kiln.GameAttributes.Ids.FogResistance = 1766973206 -> uint
+const Kiln.GameAttributes.Ids.FogResistance_Max = 3008026671 -> uint
+const Kiln.GameAttributes.Ids.FogResistance_MaxAdder = 1519061519 -> uint
+const Kiln.GameAttributes.Ids.FogResistance_MaxFlameBase = 832786164 -> uint
+const Kiln.GameAttributes.Ids.FogResistance_MaxSubstract = 3013695516 -> uint
+const Kiln.GameAttributes.Ids.FogResistance_Min = 297834080 -> uint
+const Kiln.GameAttributes.Ids.FreezingResistance = 3240858224 -> uint
+const Kiln.GameAttributes.Ids.FreezingResistance_Base = 1247559816 -> uint
+const Kiln.GameAttributes.Ids.FreezingResistance_Heat_Source = 2460292874 -> uint
+const Kiln.GameAttributes.Ids.Fuel = 95469429 -> uint
+const Kiln.GameAttributes.Ids.Fuel_Max = 2685281793 -> uint
+const Kiln.GameAttributes.Ids.HealingMod = 3437393398 -> uint
+const Kiln.GameAttributes.Ids.HealingMod_Adder = 2061675407 -> uint
+const Kiln.GameAttributes.Ids.HealingMod_Base = 3173340619 -> uint
+const Kiln.GameAttributes.Ids.HealingMod_Multiplier = 3833371410 -> uint
+const Kiln.GameAttributes.Ids.Health = 2394442133 -> uint
+const Kiln.GameAttributes.Ids.HealthRechargeMod = 2767554158 -> uint
+const Kiln.GameAttributes.Ids.Health_Max = 3699595454 -> uint
+const Kiln.GameAttributes.Ids.Health_Max_Adder = 2345044215 -> uint
+const Kiln.GameAttributes.Ids.Health_Max_Base = 1494769397 -> uint
+const Kiln.GameAttributes.Ids.Health_Min = 2158739128 -> uint
+const Kiln.GameAttributes.Ids.Health_Recharge = 3739801516 -> uint
+const Kiln.GameAttributes.Ids.Health_RechargeRampup = 1277012596 -> uint
+const Kiln.GameAttributes.Ids.Health_RechargeTimeout = 2514112289 -> uint
+const Kiln.GameAttributes.Ids.Intelligence = 4103538416 -> uint
+const Kiln.GameAttributes.Ids.Intelligence_Base = 1342912799 -> uint
+const Kiln.GameAttributes.Ids.Intelligence_Flame_Base = 2251629925 -> uint
+const Kiln.GameAttributes.Ids.Level = 1917580648 -> uint
+const Kiln.GameAttributes.Ids.Level_Max = 1670027162 -> uint
+const Kiln.GameAttributes.Ids.MagicDamageMod = 573244131 -> uint
+const Kiln.GameAttributes.Ids.MagicDamageMod_Magical_Fire = 2793287644 -> uint
+const Kiln.GameAttributes.Ids.MagicDamageMod_Magical_Fog = 2901879036 -> uint
+const Kiln.GameAttributes.Ids.MagicDamageMod_Magical_Ice = 1481778196 -> uint
+const Kiln.GameAttributes.Ids.MagicDamageMod_Magical_Lightning = 285463433 -> uint
+const Kiln.GameAttributes.Ids.MagicDamageMod_Physical_Blunt = 2228994893 -> uint
+const Kiln.GameAttributes.Ids.MagicDamageMod_Physical_Cut = 4284021642 -> uint
+const Kiln.GameAttributes.Ids.MagicDamageMod_Physical_Pierce = 1525883920 -> uint
+const Kiln.GameAttributes.Ids.Mana = 1789024078 -> uint
+const Kiln.GameAttributes.Ids.ManaCostMod = 2367227018 -> uint
+const Kiln.GameAttributes.Ids.ManaRechargeMod = 3626534609 -> uint
+const Kiln.GameAttributes.Ids.Mana_Max = 391341943 -> uint
+const Kiln.GameAttributes.Ids.Mana_Max_Adder = 388313113 -> uint
+const Kiln.GameAttributes.Ids.Mana_Max_Base = 1949287570 -> uint
+const Kiln.GameAttributes.Ids.Mana_Min = 2681517637 -> uint
+const Kiln.GameAttributes.Ids.Mana_Recharge = 3777978543 -> uint
+const Kiln.GameAttributes.Ids.Mana_RechargeRampup = 3936601835 -> uint
+const Kiln.GameAttributes.Ids.Mana_RechargeTimeout = 2963820757 -> uint
+const Kiln.GameAttributes.Ids.MaxSkeletonSpellCount = 4015464702 -> uint
+const Kiln.GameAttributes.Ids.MaxTotemCount = 2758018787 -> uint
+const Kiln.GameAttributes.Ids.MeleeDamageMod = 1762718552 -> uint
+const Kiln.GameAttributes.Ids.MeleeDamageMod_Magical_Fire = 1274632479 -> uint
+const Kiln.GameAttributes.Ids.MeleeDamageMod_Magical_Fog = 1208617210 -> uint
+const Kiln.GameAttributes.Ids.MeleeDamageMod_Magical_Ice = 1241430112 -> uint
+const Kiln.GameAttributes.Ids.MeleeDamageMod_Magical_Lightning = 4147593729 -> uint
+const Kiln.GameAttributes.Ids.MeleeDamageMod_Physical_Blunt = 1851041810 -> uint
+const Kiln.GameAttributes.Ids.MeleeDamageMod_Physical_Cut = 4231095348 -> uint
+const Kiln.GameAttributes.Ids.MeleeDamageMod_Physical_Pierce = 2196144143 -> uint
+const Kiln.GameAttributes.Ids.Movement = 2517049208 -> uint
+const Kiln.GameAttributes.Ids.Movement_Combat = 1379696049 -> uint
+const Kiln.GameAttributes.Ids.Movement_Custom = 4243797186 -> uint
+const Kiln.GameAttributes.Ids.Movement_DiveRun = 796186486 -> uint
+const Kiln.GameAttributes.Ids.Movement_DiveSprint = 2633735010 -> uint
+const Kiln.GameAttributes.Ids.Movement_Flee = 559450224 -> uint
+const Kiln.GameAttributes.Ids.Movement_Mod = 58236430 -> uint
+const Kiln.GameAttributes.Ids.Movement_Patrol = 3490748406 -> uint
+const Kiln.GameAttributes.Ids.Movement_PushbackMod = 3011058028 -> uint
+const Kiln.GameAttributes.Ids.Movement_RotationMod = 2673127358 -> uint
+const Kiln.GameAttributes.Ids.Movement_Run = 3673084494 -> uint
+const Kiln.GameAttributes.Ids.Movement_Sneak = 1124623129 -> uint
+const Kiln.GameAttributes.Ids.Movement_Sprint = 186366385 -> uint
+const Kiln.GameAttributes.Ids.Movement_SwimDive_Sprint_Mod = 1526582999 -> uint
+const Kiln.GameAttributes.Ids.Movement_SwimRun = 2762091881 -> uint
+const Kiln.GameAttributes.Ids.Movement_SwimSprint = 3677988603 -> uint
+const Kiln.GameAttributes.Ids.Movement_Swim_Mod = 1179726044 -> uint
+const Kiln.GameAttributes.Ids.Movement_Walk = 3049408979 -> uint
+const Kiln.GameAttributes.Ids.Oxygen = 4041436140 -> uint
+const Kiln.GameAttributes.Ids.OxygenMaxMod = 1637918487 -> uint
+const Kiln.GameAttributes.Ids.OxygenMaxMod_Adder = 789005088 -> uint
+const Kiln.GameAttributes.Ids.OxygenMaxMod_Base = 412731965 -> uint
+const Kiln.GameAttributes.Ids.OxygenMaxMod_Multiplier = 1389885278 -> uint
+const Kiln.GameAttributes.Ids.Oxygen_Max = 330705292 -> uint
+const Kiln.GameAttributes.Ids.Oxygen_MaxAdder = 1994487365 -> uint
+const Kiln.GameAttributes.Ids.Oxygen_MaxBase = 1462758465 -> uint
+const Kiln.GameAttributes.Ids.Oxygen_MaxSubstract = 2147000181 -> uint
+const Kiln.GameAttributes.Ids.Oxygen_Min = 1535258824 -> uint
+const Kiln.GameAttributes.Ids.ParryProficiency = 2830323786 -> uint
+const Kiln.GameAttributes.Ids.ParryProficiency_Adder = 1529953125 -> uint
+const Kiln.GameAttributes.Ids.ParryProficiency_Base = 11387438 -> uint
+const Kiln.GameAttributes.Ids.ParryProficiency_Multiplier = 3028056781 -> uint
+const Kiln.GameAttributes.Ids.RangedCombat = 4040954260 -> uint
+const Kiln.GameAttributes.Ids.RangedCombat_Arrow_ChargeDurationMod = 3787006705 -> uint
+const Kiln.GameAttributes.Ids.RangedCombat_Arrow_FireDurationMod = 3047951278 -> uint
+const Kiln.GameAttributes.Ids.RangedCombat_Spell_ChargeDurationMod = 1322217237 -> uint
+const Kiln.GameAttributes.Ids.RangedCombat_Spell_FireDurationMod = 1287204536 -> uint
+const Kiln.GameAttributes.Ids.RangedDamageMod = 561042479 -> uint
+const Kiln.GameAttributes.Ids.RangedDamageMod_Magical_Fire = 755320020 -> uint
+const Kiln.GameAttributes.Ids.RangedDamageMod_Magical_Fog = 2840044281 -> uint
+const Kiln.GameAttributes.Ids.RangedDamageMod_Magical_Ice = 1415759922 -> uint
+const Kiln.GameAttributes.Ids.RangedDamageMod_Magical_Lightning = 3471244065 -> uint
+const Kiln.GameAttributes.Ids.RangedDamageMod_Physical_Blunt = 679752998 -> uint
+const Kiln.GameAttributes.Ids.RangedDamageMod_Physical_Cut = 2340726446 -> uint
+const Kiln.GameAttributes.Ids.RangedDamageMod_Physical_Pierce = 1390542572 -> uint
+const Kiln.GameAttributes.Ids.Rested = 1246967859 -> uint
+const Kiln.GameAttributes.Ids.Rested_DurationMod = 3695132539 -> uint
+const Kiln.GameAttributes.Ids.Rested_MinDuration = 2180660285 -> uint
+const Kiln.GameAttributes.Ids.Revive = 2038438067 -> uint
+const Kiln.GameAttributes.Ids.Revive_Delay = 1200707849 -> uint
+const Kiln.GameAttributes.Ids.Revive_Delay_Base = 2260693954 -> uint
+const Kiln.GameAttributes.Ids.Revive_Delay_Min = 3425454097 -> uint
+const Kiln.GameAttributes.Ids.Revive_Delay_Mod = 2323082038 -> uint
+const Kiln.GameAttributes.Ids.Revive_Healing_Percentage = 1548774757 -> uint
+const Kiln.GameAttributes.Ids.SpecialAbility = 74391476 -> uint
+const Kiln.GameAttributes.Ids.SpecialAbility_Max = 2507359835 -> uint
+const Kiln.GameAttributes.Ids.Spirit = 1015230844 -> uint
+const Kiln.GameAttributes.Ids.Spirit_Base = 4271065638 -> uint
+const Kiln.GameAttributes.Ids.Spirit_Flame_Base = 2890567355 -> uint
+const Kiln.GameAttributes.Ids.Stamina = 79080075 -> uint
+const Kiln.GameAttributes.Ids.StaminaDamageMod = 2810631340 -> uint
+const Kiln.GameAttributes.Ids.StaminaDamageMod_Magic = 453286019 -> uint
+const Kiln.GameAttributes.Ids.StaminaDamageMod_Melee = 2113746460 -> uint
+const Kiln.GameAttributes.Ids.StaminaDamageMod_Range = 3390898423 -> uint
+const Kiln.GameAttributes.Ids.StaminaDepletionMod = 4205844241 -> uint
+const Kiln.GameAttributes.Ids.StaminaDepletionMod_Climb = 3090711112 -> uint
+const Kiln.GameAttributes.Ids.StaminaDepletionMod_Glider = 2989242623 -> uint
+const Kiln.GameAttributes.Ids.StaminaDepletionMod_Sprint = 2347740873 -> uint
+const Kiln.GameAttributes.Ids.StaminaDepletionMod_SwimDive_Sprint = 4176396625 -> uint
+const Kiln.GameAttributes.Ids.StaminaRechargeMod = 772358857 -> uint
+const Kiln.GameAttributes.Ids.Stamina_Max = 4098081808 -> uint
+const Kiln.GameAttributes.Ids.Stamina_Max_Adder = 1091875813 -> uint
+const Kiln.GameAttributes.Ids.Stamina_Max_Base = 480569669 -> uint
+const Kiln.GameAttributes.Ids.Stamina_Min = 1369213345 -> uint
+const Kiln.GameAttributes.Ids.Stamina_Recharge = 2959910128 -> uint
+const Kiln.GameAttributes.Ids.Stamina_RechargeRampup = 3322048528 -> uint
+const Kiln.GameAttributes.Ids.Stamina_RechargeTimeout = 595494220 -> uint
+const Kiln.GameAttributes.Ids.Strength = 3199384283 -> uint
+const Kiln.GameAttributes.Ids.Strength_Base = 2354400196 -> uint
+const Kiln.GameAttributes.Ids.Strength_Flame_Base = 163558329 -> uint
+const Kiln.GameAttributes.Ids.Threat = 2932457454 -> uint
+const Kiln.GameAttributes.Ids.ThreatBonus = 1341117280 -> uint
+const Kiln.GameAttributes.Ids.ThreatBonus_Max = 2184421600 -> uint
+const Kiln.GameAttributes.Ids.ThreatBonus_Recharge = 3322510773 -> uint
+const Kiln.GameAttributes.Ids.Threat_EnemyValue = 3443858705 -> uint
+const Kiln.GameAttributes.Ids.Threat_Pool0 = 2917046619 -> uint
+const Kiln.GameAttributes.Ids.Threat_Pool0_Decline = 670736419 -> uint
+const Kiln.GameAttributes.Ids.Threat_Pool1 = 1450047678 -> uint
+const Kiln.GameAttributes.Ids.Threat_Pool1_Decline = 2709140942 -> uint
+const Kiln.GameAttributes.Ids.Threat_Pool2 = 795626361 -> uint
+const Kiln.GameAttributes.Ids.Threat_Pool2_Decline = 3457374742 -> uint
+const Kiln.GameAttributes.Ids.Threat_Pool3 = 819432792 -> uint
+const Kiln.GameAttributes.Ids.Threat_Pool3_Decline = 3644455005 -> uint
+const Kiln.GameAttributes.Ids.Threat_PoolMax = 1819612107 -> uint
+const Kiln.GameAttributes.Ids.Threat_Range0_Decline = 286476194 -> uint
+const Kiln.GameAttributes.Ids.Threat_Range1_Decline = 2847495137 -> uint
+const Kiln.GameAttributes.Ids.Threat_Ranged0 = 1862709121 -> uint
+const Kiln.GameAttributes.Ids.Threat_Ranged1 = 1423445290 -> uint
+const Kiln.GameAttributes.Ids.TimeStepMod = 1127811603 -> uint
+const Kiln.GameAttributes.Ids.ToolDamageMod = 1131910830 -> uint
+const Kiln.GameAttributes.Ids.ToolDamageMod_Metal = 1612326969 -> uint
+const Kiln.GameAttributes.Ids.ToolDamageMod_Stone = 2318555082 -> uint
+const Kiln.GameAttributes.Ids.ToolDamageMod_Wood = 3475173812 -> uint
+const Kiln.GameAttributes.Ids.WeaponCategoryDamageMod = 2741203181 -> uint
+const Kiln.GameAttributes.Ids.WeaponCategoryDamageMod_Bow = 582455092 -> uint
+const Kiln.GameAttributes.Ids.WeaponCategoryDamageMod_Dagger = 2985172221 -> uint
+const Kiln.GameAttributes.Ids.WeaponCategoryDamageMod_GreatSword = 2998495911 -> uint
+const Kiln.GameAttributes.Ids.WeaponCategoryDamageMod_Single = 1247818274 -> uint
+const Kiln.GameAttributes.Ids.WeaponCategoryDamageMod_Staff = 4100376830 -> uint
+const Kiln.GameAttributes.Ids.WeaponCategoryDamageMod_Throwable = 1175329889 -> uint
+const Kiln.GameAttributes.Ids.WeaponCategoryDamageMod_TwoHand = 2863483959 -> uint
+const Kiln.GameAttributes.Ids.WeaponCategoryDamageMod_Unarmed = 2058715753 -> uint
+const Kiln.GameAttributes.Ids.WeaponCategoryDamageMod_Wand = 1855440486 -> uint
+const Kiln.GameAttributes.Ids.WetDurationReduction = 1782998866 -> uint
+override Kiln.AttributeId.GetHashCode() -> int
+override Kiln.AttributeId.ToString() -> string!
+override Kiln.AttributeInfo.ToString() -> string!
+static Kiln.AttributeFormats.Display(Kiln.AttributeFormat format, double value) -> string!
+static Kiln.AttributeId.FromGuidBytes(System.ReadOnlySpan<byte> guid) -> Kiln.AttributeId
+static Kiln.AttributeId.Of(System.Guid attribute) -> Kiln.AttributeId
+static Kiln.AttributeId.Parse(string! text) -> Kiln.AttributeId
+static Kiln.AttributeId.TryParse(string? text, out Kiln.AttributeId id) -> bool
+static Kiln.AttributeId.implicit operator Kiln.AttributeId(System.Guid attribute) -> Kiln.AttributeId
+static Kiln.AttributeId.implicit operator Kiln.AttributeId(uint id) -> Kiln.AttributeId
+static Kiln.AttributeId.implicit operator uint(Kiln.AttributeId id) -> uint
+static Kiln.AttributeId.operator !=(Kiln.AttributeId a, uint b) -> bool
+static Kiln.AttributeId.operator !=(Kiln.AttributeId left, Kiln.AttributeId right) -> bool
+static Kiln.AttributeId.operator !=(uint a, Kiln.AttributeId b) -> bool
+static Kiln.AttributeId.operator ==(Kiln.AttributeId a, uint b) -> bool
+static Kiln.AttributeId.operator ==(Kiln.AttributeId left, Kiln.AttributeId right) -> bool
+static Kiln.AttributeId.operator ==(uint a, Kiln.AttributeId b) -> bool
+static Kiln.GameAttributes.All.get -> System.Collections.Generic.IReadOnlyList<Kiln.AttributeInfo!>!
+static Kiln.GameAttributes.Find(Kiln.AttributeId attribute) -> Kiln.AttributeInfo?
+static Kiln.GameAttributes.Find(string? name) -> Kiln.AttributeInfo?
+static Kiln.GameAttributes.GameBuild.get -> string!
+static Kiln.GameAttributes.InGroup(string! group) -> System.Collections.Generic.IReadOnlyList<Kiln.AttributeInfo!>!
+static readonly Kiln.AttributeId.None -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.AllyAggroMultiplier -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Armor -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Blunt -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Blunt_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Blunt_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Cut -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Cut_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Cut_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Fire -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Fire_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Fire_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Fog -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Fog_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Fog_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Ice -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Ice_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Ice_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Lightning -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Lightning_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Lightning_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Magical -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Magical_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Magical_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Physical -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Physical_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Physical_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Pierce -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Pierce_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ArmorPoints_Pierce_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Armor_Magical_Blowthrough -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Armor_Magical_Mod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Armor_Physical_Blowthrough -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Armor_Physical_Mod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Block -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.BodyHeat -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.BodyHeatMaxMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.BodyHeatMaxMod_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.BodyHeatMaxMod_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.BodyHeatMaxMod_Multiplier -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.BodyHeat_Max -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.BodyHeat_Max_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.BodyHeat_Max_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.BodyHeat_Min -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.BodyHeat_Recharge -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.BodyHeat_RechargeRampup -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.BodyHeat_RechargeTimeout -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Comfort -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Constitution -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Constitution_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Constitution_Flame_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.CritChance -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.CritChance_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.CritChance_Adder_Magic -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.CritChance_Adder_Melee -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.CritChance_Adder_Ranged -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.CritChance_Adder_Vs_Soaked -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.CritChance_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.CritChance_Max -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.CritChance_Multiplier -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.CritDamageMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.CritDamageMod_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.CritDamageMod_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.CritDamageMod_Multiplier -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.CritDamageMod_Vs_Soaked -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModAgainst -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModAgainst_Faction_Ancients -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModAgainst_Faction_Drak -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModAgainst_Faction_Fogger -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModAgainst_Faction_Scavenger -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModAgainst_Faction_Skeleton -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModAgainst_Faction_Vukah -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModAgainst_Faction_Wildlife_Wildbeast -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModAgainst_Flying -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModAgainst_Mage -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModAgainst_Melee -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModAgainst_Ranged -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModBackstab -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModBackstab_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModBackstab_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModBackstab_Multiplier -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModMerciless -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModMerciless_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModMerciless_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModMerciless_Multiplier -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModSkillShot -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModSkillShot_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModSkillShot_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModSkillShot_Multiplier -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModSneak -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModSneak_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModSneak_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageModSneak_Multiplier -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageMod_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageMod_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageMod_Multiplier -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageSusceptibility -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageSusceptibility_Blunt -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageSusceptibility_Cut -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageSusceptibility_Explosion -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageSusceptibility_Fire -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageSusceptibility_Fog -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageSusceptibility_Ice -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageSusceptibility_Lightning -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageSusceptibility_Magical -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageSusceptibility_Magical_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageSusceptibility_Magical_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageSusceptibility_Magical_Multiplier -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageSusceptibility_Metal -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageSusceptibility_Physical -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageSusceptibility_Pierce -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageSusceptibility_Poison -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageSusceptibility_SkillShot -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageSusceptibility_Stone -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.DamageSusceptibility_Wood -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Dexterity -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Dexterity_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Dexterity_Flame_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Durability -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Durability_Max -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Endurance -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Endurance_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Endurance_Flame_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.EnemyTargetSelectionBonus -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Experiance_Gain -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Experience -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Experience_Required -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.FishingEndurance -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.FishingEndurance_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.FishingEndurance_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.FishingEndurance_Multiplier -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.FishingStrength -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.FishingStrength_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.FishingStrength_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.FishingStrength_Multiplier -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.FogResistance -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.FogResistance_Max -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.FogResistance_MaxAdder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.FogResistance_MaxFlameBase -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.FogResistance_MaxSubstract -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.FogResistance_Min -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.FreezingResistance -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.FreezingResistance_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.FreezingResistance_Heat_Source -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Fuel -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Fuel_Max -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.HealingMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.HealingMod_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.HealingMod_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.HealingMod_Multiplier -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Health -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.HealthRechargeMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Health_Max -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Health_Max_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Health_Max_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Health_Min -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Health_Recharge -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Health_RechargeRampup -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Health_RechargeTimeout -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Intelligence -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Intelligence_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Intelligence_Flame_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Level -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Level_Max -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.MagicDamageMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.MagicDamageMod_Magical_Fire -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.MagicDamageMod_Magical_Fog -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.MagicDamageMod_Magical_Ice -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.MagicDamageMod_Magical_Lightning -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.MagicDamageMod_Physical_Blunt -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.MagicDamageMod_Physical_Cut -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.MagicDamageMod_Physical_Pierce -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Mana -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ManaCostMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ManaRechargeMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Mana_Max -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Mana_Max_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Mana_Max_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Mana_Min -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Mana_Recharge -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Mana_RechargeRampup -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Mana_RechargeTimeout -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.MaxSkeletonSpellCount -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.MaxTotemCount -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.MeleeDamageMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.MeleeDamageMod_Magical_Fire -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.MeleeDamageMod_Magical_Fog -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.MeleeDamageMod_Magical_Ice -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.MeleeDamageMod_Magical_Lightning -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.MeleeDamageMod_Physical_Blunt -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.MeleeDamageMod_Physical_Cut -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.MeleeDamageMod_Physical_Pierce -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Movement -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Movement_Combat -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Movement_Custom -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Movement_DiveRun -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Movement_DiveSprint -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Movement_Flee -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Movement_Mod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Movement_Patrol -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Movement_PushbackMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Movement_RotationMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Movement_Run -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Movement_Sneak -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Movement_Sprint -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Movement_SwimDive_Sprint_Mod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Movement_SwimRun -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Movement_SwimSprint -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Movement_Swim_Mod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Movement_Walk -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Oxygen -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.OxygenMaxMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.OxygenMaxMod_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.OxygenMaxMod_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.OxygenMaxMod_Multiplier -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Oxygen_Max -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Oxygen_MaxAdder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Oxygen_MaxBase -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Oxygen_MaxSubstract -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Oxygen_Min -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ParryProficiency -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ParryProficiency_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ParryProficiency_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ParryProficiency_Multiplier -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.RangedCombat -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.RangedCombat_Arrow_ChargeDurationMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.RangedCombat_Arrow_FireDurationMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.RangedCombat_Spell_ChargeDurationMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.RangedCombat_Spell_FireDurationMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.RangedDamageMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.RangedDamageMod_Magical_Fire -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.RangedDamageMod_Magical_Fog -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.RangedDamageMod_Magical_Ice -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.RangedDamageMod_Magical_Lightning -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.RangedDamageMod_Physical_Blunt -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.RangedDamageMod_Physical_Cut -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.RangedDamageMod_Physical_Pierce -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Rested -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Rested_DurationMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Rested_MinDuration -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Revive -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Revive_Delay -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Revive_Delay_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Revive_Delay_Min -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Revive_Delay_Mod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Revive_Healing_Percentage -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.SpecialAbility -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.SpecialAbility_Max -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Spirit -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Spirit_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Spirit_Flame_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Stamina -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.StaminaDamageMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.StaminaDamageMod_Magic -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.StaminaDamageMod_Melee -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.StaminaDamageMod_Range -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.StaminaDepletionMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.StaminaDepletionMod_Climb -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.StaminaDepletionMod_Glider -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.StaminaDepletionMod_Sprint -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.StaminaDepletionMod_SwimDive_Sprint -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.StaminaRechargeMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Stamina_Max -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Stamina_Max_Adder -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Stamina_Max_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Stamina_Min -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Stamina_Recharge -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Stamina_RechargeRampup -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Stamina_RechargeTimeout -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Strength -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Strength_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Strength_Flame_Base -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Threat -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ThreatBonus -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ThreatBonus_Max -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ThreatBonus_Recharge -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Threat_EnemyValue -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Threat_Pool0 -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Threat_Pool0_Decline -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Threat_Pool1 -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Threat_Pool1_Decline -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Threat_Pool2 -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Threat_Pool2_Decline -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Threat_Pool3 -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Threat_Pool3_Decline -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Threat_PoolMax -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Threat_Range0_Decline -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Threat_Range1_Decline -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Threat_Ranged0 -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.Threat_Ranged1 -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.TimeStepMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ToolDamageMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ToolDamageMod_Metal -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ToolDamageMod_Stone -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.ToolDamageMod_Wood -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.WeaponCategoryDamageMod -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.WeaponCategoryDamageMod_Bow -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.WeaponCategoryDamageMod_Dagger -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.WeaponCategoryDamageMod_GreatSword -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.WeaponCategoryDamageMod_Single -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.WeaponCategoryDamageMod_Staff -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.WeaponCategoryDamageMod_Throwable -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.WeaponCategoryDamageMod_TwoHand -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.WeaponCategoryDamageMod_Unarmed -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.WeaponCategoryDamageMod_Wand -> Kiln.AttributeId
+static readonly Kiln.GameAttributes.WetDurationReduction -> Kiln.AttributeId
+~const Kiln.GameAttributes.Guids.AllyAggroMultiplier = "4dfd5f82-2859-4bfd-984a-8e1ba52ec0b0" -> string
+~const Kiln.GameAttributes.Guids.Armor = "6059524b-6e67-0c75-038a-91989f949427" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints = "625b544d-7069-0e77-058c-939a41733a4f" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Blunt = "6059524b-6e67-0c75-038a-919817ed3583" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Blunt_Adder = "615a534c-6f68-0d76-048b-929951a23071" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Blunt_Base = "625b544d-7069-0e77-058c-939ad31f9456" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Cut = "625b544d-7069-0e77-058c-939aadb951e0" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Cut_Adder = "625b544d-7069-0e77-058c-939ae281cfd2" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Cut_Base = "6059524b-6e67-0c75-038a-9198c7919409" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Fire = "6059524b-6e67-0c75-038a-919880f1249d" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Fire_Adder = "625b544d-7069-0e77-058c-939a66f8010f" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Fire_Base = "615a534c-6f68-0d76-048b-92995e49c596" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Fog = "6059524b-6e67-0c75-038a-919832aeff21" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Fog_Adder = "625b544d-7069-0e77-058c-939ac05e90c7" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Fog_Base = "625b544d-7069-0e77-058c-939a33fc66a9" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Ice = "635c554e-716a-0f78-068d-949bd2860951" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Ice_Adder = "63042004-4159-494d-84a0-649ff6bef77b" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Ice_Base = "625b544d-7069-0e77-058c-939aefa86390" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Lightning = "6059524b-6e67-0c75-038a-9198d31b6c06" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Lightning_Adder = "6059524b-6e67-0c75-038a-9198ac87e39b" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Lightning_Base = "625b544d-7069-0e77-058c-939ae0cfe404" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Magical = "615a534c-6f68-0d76-048b-929933629137" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Magical_Adder = "48d6f3cd-212d-44a2-a26d-ce5e6885b377" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Magical_Base = "625b544d-7069-0e77-058c-939a62ffe68d" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Physical = "6059524b-6e67-0c75-038a-9198b2bed623" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Physical_Adder = "68a64242-abf2-4839-bf4c-6c9aaa04dac4" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Physical_Base = "6059524b-6e67-0c75-038a-9198c0d501ed" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Pierce = "615a534c-6f68-0d76-048b-92993068324c" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Pierce_Adder = "625b544d-7069-0e77-058c-939af669f8d2" -> string
+~const Kiln.GameAttributes.Guids.ArmorPoints_Pierce_Base = "615a534c-6f68-0d76-048b-9299d969c403" -> string
+~const Kiln.GameAttributes.Guids.Armor_Magical_Blowthrough = "6a005004-4256-49b0-86f2-09eceb899486" -> string
+~const Kiln.GameAttributes.Guids.Armor_Magical_Mod = "e019d59e-1d8f-4d55-bcb3-76fb7d0ac2b2" -> string
+~const Kiln.GameAttributes.Guids.Armor_Physical_Blowthrough = "a7371de2-5953-4cb2-9dee-d3081e91c131" -> string
+~const Kiln.GameAttributes.Guids.Armor_Physical_Mod = "0500a5b8-7378-4a7c-8a54-2d41383466df" -> string
+~const Kiln.GameAttributes.Guids.Block = "05ce03e9-0006-4668-82d4-58dd92988dbf" -> string
+~const Kiln.GameAttributes.Guids.BodyHeat = "13197077-3e8c-4216-a16a-d09649a2fe0b" -> string
+~const Kiln.GameAttributes.Guids.BodyHeatMaxMod = "6059524b-6e67-0c75-038a-91982b6621ae" -> string
+~const Kiln.GameAttributes.Guids.BodyHeatMaxMod_Adder = "6059524b-6e67-0c75-038a-91985888d727" -> string
+~const Kiln.GameAttributes.Guids.BodyHeatMaxMod_Base = "6059524b-6e67-0c75-038a-9198a7e9abcc" -> string
+~const Kiln.GameAttributes.Guids.BodyHeatMaxMod_Multiplier = "6059524b-6e67-0c75-038a-9198387c3a10" -> string
+~const Kiln.GameAttributes.Guids.BodyHeat_Max = "d507695f-9744-4d4d-ae07-5eb88e6f680a" -> string
+~const Kiln.GameAttributes.Guids.BodyHeat_Max_Adder = "625b544d-7069-0e77-058c-939a045d2a4a" -> string
+~const Kiln.GameAttributes.Guids.BodyHeat_Max_Base = "625b544d-7069-0e77-058c-939a81887418" -> string
+~const Kiln.GameAttributes.Guids.BodyHeat_Min = "635c554e-716a-0f78-068d-949b978b8a49" -> string
+~const Kiln.GameAttributes.Guids.BodyHeat_Recharge = "6059524b-6e67-0c75-038a-919892b2e3d9" -> string
+~const Kiln.GameAttributes.Guids.BodyHeat_RechargeRampup = "615a534c-6f68-0d76-048b-929937082f42" -> string
+~const Kiln.GameAttributes.Guids.BodyHeat_RechargeTimeout = "615a534c-6f68-0d76-048b-929924c94342" -> string
+~const Kiln.GameAttributes.Guids.Comfort = "6059524b-6e67-0c75-038a-9198da4ba32e" -> string
+~const Kiln.GameAttributes.Guids.Constitution = "39f48442-6747-4606-86e8-1e39b99c3266" -> string
+~const Kiln.GameAttributes.Guids.Constitution_Base = "0b1ceec5-402d-43ff-9a12-43392d53cf26" -> string
+~const Kiln.GameAttributes.Guids.Constitution_Flame_Base = "625b544d-7069-0e77-058c-939acf71bbc9" -> string
+~const Kiln.GameAttributes.Guids.CritChance = "6059524b-6e67-0c75-038a-919846e4170d" -> string
+~const Kiln.GameAttributes.Guids.CritChance_Adder = "332b1328-ff95-42ee-b84d-f2476c99e35f" -> string
+~const Kiln.GameAttributes.Guids.CritChance_Adder_Magic = "633c6a47-afaf-48c8-a0ba-f078c776de07" -> string
+~const Kiln.GameAttributes.Guids.CritChance_Adder_Melee = "1b61182f-9392-4e20-be07-91ee1914158e" -> string
+~const Kiln.GameAttributes.Guids.CritChance_Adder_Ranged = "99af483d-9e5a-4352-af68-b3eac5c7ed70" -> string
+~const Kiln.GameAttributes.Guids.CritChance_Adder_Vs_Soaked = "2e86945a-82a1-4343-be36-4fcc67129f75" -> string
+~const Kiln.GameAttributes.Guids.CritChance_Base = "df9b8dd0-f4e9-4751-ba27-52eb82e73db9" -> string
+~const Kiln.GameAttributes.Guids.CritChance_Max = "625b544d-7069-0e77-058c-939a8354871f" -> string
+~const Kiln.GameAttributes.Guids.CritChance_Multiplier = "615a534c-6f68-0d76-048b-929977d37287" -> string
+~const Kiln.GameAttributes.Guids.CritDamageMod = "625b544d-7069-0e77-058c-939aa83ea986" -> string
+~const Kiln.GameAttributes.Guids.CritDamageMod_Adder = "5cb226d7-1e6a-4247-8913-3fc2e88a4b60" -> string
+~const Kiln.GameAttributes.Guids.CritDamageMod_Base = "1a6ad674-9023-4647-b6f4-f50534bbfe5b" -> string
+~const Kiln.GameAttributes.Guids.CritDamageMod_Multiplier = "6059524b-6e67-0c75-038a-91989a0d22aa" -> string
+~const Kiln.GameAttributes.Guids.CritDamageMod_Vs_Soaked = "403cad55-cff8-4393-8da9-c24bb1054cfc" -> string
+~const Kiln.GameAttributes.Guids.DamageMod = "635c554e-716a-0f78-068d-949bd8a82f01" -> string
+~const Kiln.GameAttributes.Guids.DamageModAgainst = "625b544d-7069-0e77-058c-939a86a34e10" -> string
+~const Kiln.GameAttributes.Guids.DamageModAgainst_Faction_Ancients = "eba8e0ab-34e2-4dbc-a1e9-b50a53a3aba8" -> string
+~const Kiln.GameAttributes.Guids.DamageModAgainst_Faction_Drak = "95084807-7de8-40dd-84e2-807d2d1e1cc7" -> string
+~const Kiln.GameAttributes.Guids.DamageModAgainst_Faction_Fogger = "e7c1f1fe-4f65-4461-a42c-df0c14213816" -> string
+~const Kiln.GameAttributes.Guids.DamageModAgainst_Faction_Scavenger = "a45d1d3c-f20c-4652-a4ce-b21128c6b56a" -> string
+~const Kiln.GameAttributes.Guids.DamageModAgainst_Faction_Skeleton = "2224637d-e628-4048-bb28-017d98f1dd05" -> string
+~const Kiln.GameAttributes.Guids.DamageModAgainst_Faction_Vukah = "1b077092-d469-4150-971e-f10ad37e62c7" -> string
+~const Kiln.GameAttributes.Guids.DamageModAgainst_Faction_Wildlife_Wildbeast = "c4dd89fd-093f-4258-8bfd-c8a2e2b94ec3" -> string
+~const Kiln.GameAttributes.Guids.DamageModAgainst_Flying = "9e1f60e5-c884-4c73-b908-b0c8bb1b7ba9" -> string
+~const Kiln.GameAttributes.Guids.DamageModAgainst_Mage = "7d32648b-0224-4ec4-942e-f04ffddd9be3" -> string
+~const Kiln.GameAttributes.Guids.DamageModAgainst_Melee = "90aefbbb-bfd9-4f1b-ba93-9ddd95544b6c" -> string
+~const Kiln.GameAttributes.Guids.DamageModAgainst_Ranged = "a28a93b3-439f-4fea-8295-be550cd68e7f" -> string
+~const Kiln.GameAttributes.Guids.DamageModBackstab = "635c554e-716a-0f78-068d-949bc33a91f0" -> string
+~const Kiln.GameAttributes.Guids.DamageModBackstab_Adder = "031da9fc-25a8-4d8e-88f7-f50f2751c9cd" -> string
+~const Kiln.GameAttributes.Guids.DamageModBackstab_Base = "6059524b-6e67-0c75-038a-919893232969" -> string
+~const Kiln.GameAttributes.Guids.DamageModBackstab_Multiplier = "f441b9a8-7134-4c3e-b4f6-c2eb59eb39f7" -> string
+~const Kiln.GameAttributes.Guids.DamageModMerciless = "625b544d-7069-0e77-058c-939a8d863810" -> string
+~const Kiln.GameAttributes.Guids.DamageModMerciless_Adder = "0ddd74a6-e28c-493b-b25f-e9c2f17105d9" -> string
+~const Kiln.GameAttributes.Guids.DamageModMerciless_Base = "8bc02eb6-d001-429e-bd51-6e40cdd6aa86" -> string
+~const Kiln.GameAttributes.Guids.DamageModMerciless_Multiplier = "625b544d-7069-0e77-058c-939a9a47a109" -> string
+~const Kiln.GameAttributes.Guids.DamageModSkillShot = "6059524b-6e67-0c75-038a-9198e1934b11" -> string
+~const Kiln.GameAttributes.Guids.DamageModSkillShot_Adder = "5f2b7dea-0842-4f9f-8b09-4acff6b16cb4" -> string
+~const Kiln.GameAttributes.Guids.DamageModSkillShot_Base = "d19bc9b8-fecc-4d37-8554-d3982d55170b" -> string
+~const Kiln.GameAttributes.Guids.DamageModSkillShot_Multiplier = "6059524b-6e67-0c75-038a-91981bd01115" -> string
+~const Kiln.GameAttributes.Guids.DamageModSneak = "635c554e-716a-0f78-068d-949bce8afc02" -> string
+~const Kiln.GameAttributes.Guids.DamageModSneak_Adder = "b46d6c7a-4535-481d-aa7f-e5f9e7aecd49" -> string
+~const Kiln.GameAttributes.Guids.DamageModSneak_Base = "6a2ae7be-bcf2-43f2-a045-435a1ecb092a" -> string
+~const Kiln.GameAttributes.Guids.DamageModSneak_Multiplier = "635c554e-716a-0f78-068d-949bf21e5534" -> string
+~const Kiln.GameAttributes.Guids.DamageMod_Adder = "625b544d-7069-0e77-058c-939a13660249" -> string
+~const Kiln.GameAttributes.Guids.DamageMod_Base = "625b544d-7069-0e77-058c-939a3712afac" -> string
+~const Kiln.GameAttributes.Guids.DamageMod_Multiplier = "ee7181db-bb23-441d-b54e-a5351245f8fa" -> string
+~const Kiln.GameAttributes.Guids.DamageSusceptibility = "6059524b-6e67-0c75-038a-919837165096" -> string
+~const Kiln.GameAttributes.Guids.DamageSusceptibility_Blunt = "75bd2050-a925-498c-98fe-9f8ac8a64f07" -> string
+~const Kiln.GameAttributes.Guids.DamageSusceptibility_Cut = "3c40b8a1-6146-45e1-a5b4-96e26aa8f970" -> string
+~const Kiln.GameAttributes.Guids.DamageSusceptibility_Explosion = "8a9fd51c-f562-4562-bc67-5cc870489a2c" -> string
+~const Kiln.GameAttributes.Guids.DamageSusceptibility_Fire = "142aa1a6-a25c-47c6-b6c7-241f525f197f" -> string
+~const Kiln.GameAttributes.Guids.DamageSusceptibility_Fog = "12058b0b-fc5f-4c5d-ad6d-db83091c79c1" -> string
+~const Kiln.GameAttributes.Guids.DamageSusceptibility_Ice = "b4fce925-8793-47af-aa41-b14d72a7831c" -> string
+~const Kiln.GameAttributes.Guids.DamageSusceptibility_Lightning = "9335eca1-bd14-476d-b11c-d68ab9866e51" -> string
+~const Kiln.GameAttributes.Guids.DamageSusceptibility_Magical = "625b544d-7069-0e77-058c-939a26fdd837" -> string
+~const Kiln.GameAttributes.Guids.DamageSusceptibility_Magical_Adder = "635c554e-716a-0f78-068d-949b1109e6d1" -> string
+~const Kiln.GameAttributes.Guids.DamageSusceptibility_Magical_Base = "7db690ee-6a37-4221-9516-bc8994f1db03" -> string
+~const Kiln.GameAttributes.Guids.DamageSusceptibility_Magical_Multiplier = "953105c0-7fba-44b6-88c3-f33089d72b7a" -> string
+~const Kiln.GameAttributes.Guids.DamageSusceptibility_Metal = "615a534c-6f68-0d76-048b-92991e82c31a" -> string
+~const Kiln.GameAttributes.Guids.DamageSusceptibility_Physical = "9e147516-5765-4c3a-9e75-7405ffee7e9e" -> string
+~const Kiln.GameAttributes.Guids.DamageSusceptibility_Pierce = "763b78f6-21cc-4a16-8a7b-eee0ff735e3e" -> string
+~const Kiln.GameAttributes.Guids.DamageSusceptibility_Poison = "96f041eb-8611-4664-a826-0262abc52e58" -> string
+~const Kiln.GameAttributes.Guids.DamageSusceptibility_SkillShot = "625b544d-7069-0e77-058c-939a207c486a" -> string
+~const Kiln.GameAttributes.Guids.DamageSusceptibility_Stone = "625b544d-7069-0e77-058c-939abac7958c" -> string
+~const Kiln.GameAttributes.Guids.DamageSusceptibility_Wood = "6059524b-6e67-0c75-038a-91982d2ab693" -> string
+~const Kiln.GameAttributes.Guids.Dexterity = "bd5f7882-499c-48c7-8494-603c38940d21" -> string
+~const Kiln.GameAttributes.Guids.Dexterity_Base = "4be83310-d59c-4f6d-89dd-1e61e033db86" -> string
+~const Kiln.GameAttributes.Guids.Dexterity_Flame_Base = "6059524b-6e67-0c75-038a-919888cbf467" -> string
+~const Kiln.GameAttributes.Guids.Durability = "85e1ddde-97cc-4bc4-b415-c20320b6c285" -> string
+~const Kiln.GameAttributes.Guids.Durability_Max = "6059524b-6e67-0c75-038a-91980aaa82d4" -> string
+~const Kiln.GameAttributes.Guids.Endurance = "615a534c-6f68-0d76-048b-92992d67f2b3" -> string
+~const Kiln.GameAttributes.Guids.Endurance_Base = "6bd1a147-1ea7-441e-8c6e-6f8b68dbcbfe" -> string
+~const Kiln.GameAttributes.Guids.Endurance_Flame_Base = "625b544d-7069-0e77-058c-939a4f5c7829" -> string
+~const Kiln.GameAttributes.Guids.EnemyTargetSelectionBonus = "57069383-e483-461b-bd7f-8f44c18e6391" -> string
+~const Kiln.GameAttributes.Guids.Experiance_Gain = "f31645d8-4825-4eaa-8bc1-900d7876e58e" -> string
+~const Kiln.GameAttributes.Guids.Experience = "6059524b-6e67-0c75-038a-9198aa6a6651" -> string
+~const Kiln.GameAttributes.Guids.Experience_Required = "635c554e-716a-0f78-068d-949bbd03e253" -> string
+~const Kiln.GameAttributes.Guids.FishingEndurance = "625b544d-7069-0e77-058c-939af29c425d" -> string
+~const Kiln.GameAttributes.Guids.FishingEndurance_Adder = "443d5eb2-d6bc-4539-b269-9ac35f76529e" -> string
+~const Kiln.GameAttributes.Guids.FishingEndurance_Base = "6059524b-6e67-0c75-038a-9198007352c7" -> string
+~const Kiln.GameAttributes.Guids.FishingEndurance_Multiplier = "625b544d-7069-0e77-058c-939aca4b405a" -> string
+~const Kiln.GameAttributes.Guids.FishingStrength = "615a534c-6f68-0d76-048b-92991b652223" -> string
+~const Kiln.GameAttributes.Guids.FishingStrength_Adder = "4fa4a721-950e-4be3-adc3-79e234602a7b" -> string
+~const Kiln.GameAttributes.Guids.FishingStrength_Base = "6059524b-6e67-0c75-038a-9198d16425c3" -> string
+~const Kiln.GameAttributes.Guids.FishingStrength_Multiplier = "6059524b-6e67-0c75-038a-91986191dcb9" -> string
+~const Kiln.GameAttributes.Guids.FogResistance = "50749714-f3d5-47ea-aa42-c94e8c63af90" -> string
+~const Kiln.GameAttributes.Guids.FogResistance_Max = "ddf240c2-a45c-445f-bfc7-49c6d32b6cc3" -> string
+~const Kiln.GameAttributes.Guids.FogResistance_MaxAdder = "1b2d53e6-38ab-4236-9c45-100d4ea31cdb" -> string
+~const Kiln.GameAttributes.Guids.FogResistance_MaxFlameBase = "625b544d-7069-0e77-058c-939aa69ac9c4" -> string
+~const Kiln.GameAttributes.Guids.FogResistance_MaxSubstract = "3e141d04-29fb-41a5-b038-1312cbd42ab2" -> string
+~const Kiln.GameAttributes.Guids.FogResistance_Min = "635c554e-716a-0f78-068d-949bf9922d49" -> string
+~const Kiln.GameAttributes.Guids.FreezingResistance = "6059524b-6e67-0c75-038a-91982a225c87" -> string
+~const Kiln.GameAttributes.Guids.FreezingResistance_Base = "6adeb116-871d-4ecf-8eaf-26924f6f3aea" -> string
+~const Kiln.GameAttributes.Guids.FreezingResistance_Heat_Source = "6059524b-6e67-0c75-038a-91987f0126d3" -> string
+~const Kiln.GameAttributes.Guids.Fuel = "f1f1df74-fbe8-4826-aaed-0030eec428c5" -> string
+~const Kiln.GameAttributes.Guids.Fuel_Max = "625b544d-7069-0e77-058c-939abceded2e" -> string
+~const Kiln.GameAttributes.Guids.HealingMod = "6059524b-6e67-0c75-038a-9198fff14e47" -> string
+~const Kiln.GameAttributes.Guids.HealingMod_Adder = "a45270b3-b791-4dd7-906c-d75ca03f3689" -> string
+~const Kiln.GameAttributes.Guids.HealingMod_Base = "6059524b-6e67-0c75-038a-91981cb4f971" -> string
+~const Kiln.GameAttributes.Guids.HealingMod_Multiplier = "6059524b-6e67-0c75-038a-91988f5c9800" -> string
+~const Kiln.GameAttributes.Guids.Health = "61f22138-a061-4b3f-a15e-35953e731112" -> string
+~const Kiln.GameAttributes.Guids.HealthRechargeMod = "a0306d79-05ff-4bbc-828e-1d1d41a4c63b" -> string
+~const Kiln.GameAttributes.Guids.Health_Max = "f774bdd4-13a8-4f62-a33e-9630f601b285" -> string
+~const Kiln.GameAttributes.Guids.Health_Max_Adder = "e57246cd-ed4f-40ee-81db-0ddf7710be1d" -> string
+~const Kiln.GameAttributes.Guids.Health_Max_Base = "99d04119-2cee-41c0-b886-c1d69c48963d" -> string
+~const Kiln.GameAttributes.Guids.Health_Min = "625b544d-7069-0e77-058c-939a9667b8e6" -> string
+~const Kiln.GameAttributes.Guids.Health_Recharge = "5355a563-fb99-4165-bf0b-7588cc20502c" -> string
+~const Kiln.GameAttributes.Guids.Health_RechargeRampup = "625b544d-7069-0e77-058c-939aea983dc2" -> string
+~const Kiln.GameAttributes.Guids.Health_RechargeTimeout = "5d71a5ff-0d2b-49aa-8596-fd4624813e86" -> string
+~const Kiln.GameAttributes.Guids.Intelligence = "461946f8-b443-4dec-8dfd-3f2b63e38a60" -> string
+~const Kiln.GameAttributes.Guids.Intelligence_Base = "2609852d-a281-4176-804e-b2dc4b8eb8e8" -> string
+~const Kiln.GameAttributes.Guids.Intelligence_Flame_Base = "625b544d-7069-0e77-058c-939af7437c26" -> string
+~const Kiln.GameAttributes.Guids.Level = "bbf879a8-9af2-4516-830d-e201d7370f02" -> string
+~const Kiln.GameAttributes.Guids.Level_Max = "68615a53-766f-047d-0b92-99a0f1abad02" -> string
+~const Kiln.GameAttributes.Guids.MagicDamageMod = "92f40832-6ae3-4bc2-b514-6dcc904eb25c" -> string
+~const Kiln.GameAttributes.Guids.MagicDamageMod_Magical_Fire = "2c6e590c-c3e2-4c90-b7a2-d8d81855ade4" -> string
+~const Kiln.GameAttributes.Guids.MagicDamageMod_Magical_Fog = "a1b5012f-0d48-462e-be11-238cf849ae09" -> string
+~const Kiln.GameAttributes.Guids.MagicDamageMod_Magical_Ice = "11cce559-2ebb-44a5-9584-7384a881cacd" -> string
+~const Kiln.GameAttributes.Guids.MagicDamageMod_Magical_Lightning = "972387ec-9b9f-495f-84eb-fb4441cfbe73" -> string
+~const Kiln.GameAttributes.Guids.MagicDamageMod_Physical_Blunt = "550183fc-4280-4046-bbcf-07b0d55f2832" -> string
+~const Kiln.GameAttributes.Guids.MagicDamageMod_Physical_Cut = "0ff4cdb4-189e-4d54-b526-84eabdb33978" -> string
+~const Kiln.GameAttributes.Guids.MagicDamageMod_Physical_Pierce = "d3f37663-bc3a-4a12-839e-d7908ef4a1bb" -> string
+~const Kiln.GameAttributes.Guids.Mana = "9f15218b-a7d4-4589-8de1-d5ab745bf51a" -> string
+~const Kiln.GameAttributes.Guids.ManaCostMod = "b99964df-4c30-46f3-9133-5089d6a4b0c6" -> string
+~const Kiln.GameAttributes.Guids.ManaRechargeMod = "635c554e-716a-0f78-068d-949b1b68d388" -> string
+~const Kiln.GameAttributes.Guids.Mana_Max = "5954c341-2e04-411a-967b-f45d181d2833" -> string
+~const Kiln.GameAttributes.Guids.Mana_Max_Adder = "8f8780ca-ff9f-4c5a-aadb-3aa0ee0ea3de" -> string
+~const Kiln.GameAttributes.Guids.Mana_Max_Base = "625b544d-7069-0e77-058c-939af3a032c2" -> string
+~const Kiln.GameAttributes.Guids.Mana_Min = "6059524b-6e67-0c75-038a-9198ce046896" -> string
+~const Kiln.GameAttributes.Guids.Mana_Recharge = "20696ee7-ca28-403f-bb4f-5f08914dd977" -> string
+~const Kiln.GameAttributes.Guids.Mana_RechargeRampup = "615a534c-6f68-0d76-048b-929965c1d50b" -> string
+~const Kiln.GameAttributes.Guids.Mana_RechargeTimeout = "7d9db1d5-8c93-4222-bb3b-698d6dc0fd9d" -> string
+~const Kiln.GameAttributes.Guids.MaxSkeletonSpellCount = "b328d36c-9f7d-4a11-9fc9-453b1c69aedb" -> string
+~const Kiln.GameAttributes.Guids.MaxTotemCount = "4eee6196-ff22-472e-b238-090f6cb9548a" -> string
+~const Kiln.GameAttributes.Guids.MeleeDamageMod = "a673b002-e7f7-49ea-95db-334c72b418bc" -> string
+~const Kiln.GameAttributes.Guids.MeleeDamageMod_Magical_Fire = "94d4b2b4-410b-4778-8dd9-4f327ecb4d50" -> string
+~const Kiln.GameAttributes.Guids.MeleeDamageMod_Magical_Fog = "1bc5d2ac-2957-4dde-88dd-9fb4f6b6f3a1" -> string
+~const Kiln.GameAttributes.Guids.MeleeDamageMod_Magical_Ice = "b6d2a1ed-294a-4898-8da2-2b3ded039306" -> string
+~const Kiln.GameAttributes.Guids.MeleeDamageMod_Magical_Lightning = "a1b6f1e0-0a65-4c14-8bb4-2ed8bc6dd213" -> string
+~const Kiln.GameAttributes.Guids.MeleeDamageMod_Physical_Blunt = "ab9dcc78-4e9e-4795-b93a-d1fc43741d49" -> string
+~const Kiln.GameAttributes.Guids.MeleeDamageMod_Physical_Cut = "f5f03c4b-1963-46d5-893e-dd9d840116d6" -> string
+~const Kiln.GameAttributes.Guids.MeleeDamageMod_Physical_Pierce = "4c38ee96-5d32-4e84-8d2d-ae6080f022f1" -> string
+~const Kiln.GameAttributes.Guids.Movement = "625b544d-7069-0e77-058c-939aa78dc9f8" -> string
+~const Kiln.GameAttributes.Guids.Movement_Combat = "625b544d-7069-0e77-058c-939ae5fe5162" -> string
+~const Kiln.GameAttributes.Guids.Movement_Custom = "6059524b-6e67-0c75-038a-9198d26806b1" -> string
+~const Kiln.GameAttributes.Guids.Movement_DiveRun = "615a534c-6f68-0d76-048b-929925fc1e3c" -> string
+~const Kiln.GameAttributes.Guids.Movement_DiveSprint = "6059524b-6e67-0c75-038a-91989c078af0" -> string
+~const Kiln.GameAttributes.Guids.Movement_Flee = "635c554e-716a-0f78-068d-949b4fdf7d96" -> string
+~const Kiln.GameAttributes.Guids.Movement_Mod = "75f222d4-8cb9-4e4b-bb99-73f692d78f07" -> string
+~const Kiln.GameAttributes.Guids.Movement_Patrol = "625b544d-7069-0e77-058c-939a93d5f106" -> string
+~const Kiln.GameAttributes.Guids.Movement_PushbackMod = "0b5202ab-9aa4-4b67-b28f-69d961caf0bf" -> string
+~const Kiln.GameAttributes.Guids.Movement_RotationMod = "530f710f-25e7-4e03-a6ba-ace6cdb92ba9" -> string
+~const Kiln.GameAttributes.Guids.Movement_Run = "5e7f6d98-a05a-4337-bfe3-d9ae314a26cf" -> string
+~const Kiln.GameAttributes.Guids.Movement_Sneak = "4c68f1ac-2a3b-4a25-a2bd-ada76b9fd549" -> string
+~const Kiln.GameAttributes.Guids.Movement_Sprint = "fb6d1030-dbd4-4c07-89e7-534d28b1a9c0" -> string
+~const Kiln.GameAttributes.Guids.Movement_SwimDive_Sprint_Mod = "9647c5f4-7ca4-4362-b123-17745a2d6cc7" -> string
+~const Kiln.GameAttributes.Guids.Movement_SwimRun = "625b544d-7069-0e77-058c-939ab991ee18" -> string
+~const Kiln.GameAttributes.Guids.Movement_SwimSprint = "625b544d-7069-0e77-058c-939aba1c3d8b" -> string
+~const Kiln.GameAttributes.Guids.Movement_Swim_Mod = "6059524b-6e67-0c75-038a-9198aeefdca2" -> string
+~const Kiln.GameAttributes.Guids.Movement_Walk = "6059524b-6e67-0c75-038a-9198fbc07241" -> string
+~const Kiln.GameAttributes.Guids.Oxygen = "ca75e932-51df-4789-99e7-f1d31bc5ceaf" -> string
+~const Kiln.GameAttributes.Guids.OxygenMaxMod = "6059524b-6e67-0c75-038a-91988cc1b81b" -> string
+~const Kiln.GameAttributes.Guids.OxygenMaxMod_Adder = "6059524b-6e67-0c75-038a-9198f53daaa3" -> string
+~const Kiln.GameAttributes.Guids.OxygenMaxMod_Base = "615a534c-6f68-0d76-048b-92996b4c4ca5" -> string
+~const Kiln.GameAttributes.Guids.OxygenMaxMod_Multiplier = "625b544d-7069-0e77-058c-939acfff5d08" -> string
+~const Kiln.GameAttributes.Guids.Oxygen_Max = "f253da73-8e68-4d0d-85ab-8f8e523d3fa6" -> string
+~const Kiln.GameAttributes.Guids.Oxygen_MaxAdder = "e11444db-848e-4e34-9140-4c1b7b4015b6" -> string
+~const Kiln.GameAttributes.Guids.Oxygen_MaxBase = "625b544d-7069-0e77-058c-939a65d5d0ee" -> string
+~const Kiln.GameAttributes.Guids.Oxygen_MaxSubstract = "615a534c-6f68-0d76-048b-9299437547c1" -> string
+~const Kiln.GameAttributes.Guids.Oxygen_Min = "635c554e-716a-0f78-068d-949bca77133b" -> string
+~const Kiln.GameAttributes.Guids.ParryProficiency = "625b544d-7069-0e77-058c-939a46ec2407" -> string
+~const Kiln.GameAttributes.Guids.ParryProficiency_Adder = "6059524b-6e67-0c75-038a-91982883ea19" -> string
+~const Kiln.GameAttributes.Guids.ParryProficiency_Base = "1d05303a-24d0-4bc1-b7f2-d81e599de00a" -> string
+~const Kiln.GameAttributes.Guids.ParryProficiency_Multiplier = "83313cb9-0f6b-42d0-9009-4c23bbc74a91" -> string
+~const Kiln.GameAttributes.Guids.RangedCombat = "6059524b-6e67-0c75-038a-919889d91394" -> string
+~const Kiln.GameAttributes.Guids.RangedCombat_Arrow_ChargeDurationMod = "cef2661a-eba1-47bb-839a-ac1588ad67d8" -> string
+~const Kiln.GameAttributes.Guids.RangedCombat_Arrow_FireDurationMod = "a753147b-5108-4813-a868-2ffd737f294f" -> string
+~const Kiln.GameAttributes.Guids.RangedCombat_Spell_ChargeDurationMod = "2745ffa9-0c8d-4c09-a7ac-d2eebd059ee1" -> string
+~const Kiln.GameAttributes.Guids.RangedCombat_Spell_FireDurationMod = "6059524b-6e67-0c75-038a-9198822f774f" -> string
+~const Kiln.GameAttributes.Guids.RangedDamageMod = "63262131-9a59-4766-a1be-19bd5c0e81f7" -> string
+~const Kiln.GameAttributes.Guids.RangedDamageMod_Magical_Fire = "93751533-ce64-455b-936c-895ee43eae4d" -> string
+~const Kiln.GameAttributes.Guids.RangedDamageMod_Magical_Fog = "39828425-8363-4a28-a6a3-3095462df570" -> string
+~const Kiln.GameAttributes.Guids.RangedDamageMod_Magical_Ice = "c8f897e0-1a86-4498-9d29-71b93b421021" -> string
+~const Kiln.GameAttributes.Guids.RangedDamageMod_Magical_Lightning = "46b6f239-bb3f-4c87-8e94-91577aa2ba66" -> string
+~const Kiln.GameAttributes.Guids.RangedDamageMod_Physical_Blunt = "574e7275-fa66-4732-8ca5-d03768eae49c" -> string
+~const Kiln.GameAttributes.Guids.RangedDamageMod_Physical_Cut = "caeea1ef-0eb8-4cf2-b2a8-9f5df113242b" -> string
+~const Kiln.GameAttributes.Guids.RangedDamageMod_Physical_Pierce = "fea8358d-7e6b-4100-93b2-a099837d94c3" -> string
+~const Kiln.GameAttributes.Guids.Rested = "6059524b-6e67-0c75-038a-9198b4d46406" -> string
+~const Kiln.GameAttributes.Guids.Rested_DurationMod = "e5ec0ce1-5bfa-41ae-a255-93b12b6db041" -> string
+~const Kiln.GameAttributes.Guids.Rested_MinDuration = "11b70ea5-82d5-452b-a564-bd58dc0808f8" -> string
+~const Kiln.GameAttributes.Guids.Revive = "625b544d-7069-0e77-058c-939ad4932e13" -> string
+~const Kiln.GameAttributes.Guids.Revive_Delay = "91216372-d948-4750-88e6-a76b39fee4c8" -> string
+~const Kiln.GameAttributes.Guids.Revive_Delay_Base = "a65f858f-8ffb-4462-b332-2a3bf3efc105" -> string
+~const Kiln.GameAttributes.Guids.Revive_Delay_Min = "625b544d-7069-0e77-058c-939af0aff908" -> string
+~const Kiln.GameAttributes.Guids.Revive_Delay_Mod = "635c554e-716a-0f78-068d-949bcdeaa488" -> string
+~const Kiln.GameAttributes.Guids.Revive_Healing_Percentage = "4c8abd88-1c4a-41ab-baa0-62481fa730f7" -> string
+~const Kiln.GameAttributes.Guids.SpecialAbility = "b9525929-3b61-4deb-9ac7-78f6f264918c" -> string
+~const Kiln.GameAttributes.Guids.SpecialAbility_Max = "d9464ffd-a44c-45e4-b325-535b4ef32f02" -> string
+~const Kiln.GameAttributes.Guids.Spirit = "625b544d-7069-0e77-058c-939abf59ec67" -> string
+~const Kiln.GameAttributes.Guids.Spirit_Base = "0e31beac-22c5-4572-a98a-e39dca2bd1f7" -> string
+~const Kiln.GameAttributes.Guids.Spirit_Flame_Base = "6059524b-6e67-0c75-038a-91986e714d8a" -> string
+~const Kiln.GameAttributes.Guids.Stamina = "0a0eabad-6094-4ba2-8dc5-614d500d0a34" -> string
+~const Kiln.GameAttributes.Guids.StaminaDamageMod = "665f5851-746d-027b-0990-979ead1455af" -> string
+~const Kiln.GameAttributes.Guids.StaminaDamageMod_Magic = "ffe43064-a66e-42f6-a05a-1bb32c7c5b40" -> string
+~const Kiln.GameAttributes.Guids.StaminaDamageMod_Melee = "82c5a4d9-fe4a-4092-8928-a908c4734080" -> string
+~const Kiln.GameAttributes.Guids.StaminaDamageMod_Range = "878a8d0b-1d5c-4caf-9fd4-0840b3a8ceb9" -> string
+~const Kiln.GameAttributes.Guids.StaminaDepletionMod = "6059524b-6e67-0c75-038a-91984bbd5dcf" -> string
+~const Kiln.GameAttributes.Guids.StaminaDepletionMod_Climb = "533f9fc9-316e-466e-95e7-b2a7be0658af" -> string
+~const Kiln.GameAttributes.Guids.StaminaDepletionMod_Glider = "7d8a4cf2-9439-4bb7-b04d-4553f481fd61" -> string
+~const Kiln.GameAttributes.Guids.StaminaDepletionMod_Sprint = "36541843-3894-4203-86d6-a35936f09cb2" -> string
+~const Kiln.GameAttributes.Guids.StaminaDepletionMod_SwimDive_Sprint = "e1b991f6-0590-40c9-8ff4-32ace1ae15be" -> string
+~const Kiln.GameAttributes.Guids.StaminaRechargeMod = "8eb2eaec-65f2-4a35-b671-be45eed8af0b" -> string
+~const Kiln.GameAttributes.Guids.Stamina_Max = "15ce3c3b-155a-4f33-926e-4466a3710eb0" -> string
+~const Kiln.GameAttributes.Guids.Stamina_Max_Adder = "904174b4-ef56-476f-b0e2-d5e00add14ca" -> string
+~const Kiln.GameAttributes.Guids.Stamina_Max_Base = "ef0f76b7-8318-475f-9840-b344e55f363b" -> string
+~const Kiln.GameAttributes.Guids.Stamina_Min = "6059524b-6e67-0c75-038a-9198890e0233" -> string
+~const Kiln.GameAttributes.Guids.Stamina_Recharge = "9f2613ca-57f1-47eb-bc56-a86133665d56" -> string
+~const Kiln.GameAttributes.Guids.Stamina_RechargeRampup = "6059524b-6e67-0c75-038a-919869861bcb" -> string
+~const Kiln.GameAttributes.Guids.Stamina_RechargeTimeout = "6014e445-afb8-44df-92bc-c04b5df94542" -> string
+~const Kiln.GameAttributes.Guids.Strength = "6e45319c-b82d-45b3-84d8-119e61f4c46b" -> string
+~const Kiln.GameAttributes.Guids.Strength_Base = "64810163-59a0-4b55-82b9-5bb6290b22d7" -> string
+~const Kiln.GameAttributes.Guids.Strength_Flame_Base = "635c554e-716a-0f78-068d-949bfcc165a6" -> string
+~const Kiln.GameAttributes.Guids.Threat = "6059524b-6e67-0c75-038a-91982cde76d5" -> string
+~const Kiln.GameAttributes.Guids.ThreatBonus = "6059524b-6e67-0c75-038a-9198d5a2a109" -> string
+~const Kiln.GameAttributes.Guids.ThreatBonus_Max = "09af0275-3ed7-417a-9409-b426be041209" -> string
+~const Kiln.GameAttributes.Guids.ThreatBonus_Recharge = "6328acc3-30d1-48f9-b146-aa28e6bcd629" -> string
+~const Kiln.GameAttributes.Guids.Threat_EnemyValue = "6059524b-6e67-0c75-038a-919828a84537" -> string
+~const Kiln.GameAttributes.Guids.Threat_Pool0 = "625b544d-7069-0e77-058c-939ab4b9a914" -> string
+~const Kiln.GameAttributes.Guids.Threat_Pool0_Decline = "635c554e-716a-0f78-068d-949bc74cef0e" -> string
+~const Kiln.GameAttributes.Guids.Threat_Pool1 = "615a534c-6f68-0d76-048b-92993492b635" -> string
+~const Kiln.GameAttributes.Guids.Threat_Pool1_Decline = "625b544d-7069-0e77-058c-939a8658b302" -> string
+~const Kiln.GameAttributes.Guids.Threat_Pool2 = "615a534c-6f68-0d76-048b-9299d8c4116b" -> string
+~const Kiln.GameAttributes.Guids.Threat_Pool2_Decline = "6059524b-6e67-0c75-038a-919849ca2c94" -> string
+~const Kiln.GameAttributes.Guids.Threat_Pool3 = "625b544d-7069-0e77-058c-939aaa3b98fe" -> string
+~const Kiln.GameAttributes.Guids.Threat_Pool3_Decline = "6059524b-6e67-0c75-038a-91984021f9da" -> string
+~const Kiln.GameAttributes.Guids.Threat_PoolMax = "625b544d-7069-0e77-058c-939af2e62862" -> string
+~const Kiln.GameAttributes.Guids.Threat_Range0_Decline = "6059524b-6e67-0c75-038a-919827bb5d7c" -> string
+~const Kiln.GameAttributes.Guids.Threat_Range1_Decline = "6059524b-6e67-0c75-038a-9198d8329604" -> string
+~const Kiln.GameAttributes.Guids.Threat_Ranged0 = "6059524b-6e67-0c75-038a-9198be802096" -> string
+~const Kiln.GameAttributes.Guids.Threat_Ranged1 = "6059524b-6e67-0c75-038a-9198bd4bf6c7" -> string
+~const Kiln.GameAttributes.Guids.TimeStepMod = "645d564f-726b-0079-078e-959cddd77e14" -> string
+~const Kiln.GameAttributes.Guids.ToolDamageMod = "6059524b-6e67-0c75-038a-91988b455d06" -> string
+~const Kiln.GameAttributes.Guids.ToolDamageMod_Metal = "b66d447b-371d-469e-b239-f1cc95c6303d" -> string
+~const Kiln.GameAttributes.Guids.ToolDamageMod_Stone = "dd9d281e-986c-46d1-9491-f1345f0fb226" -> string
+~const Kiln.GameAttributes.Guids.ToolDamageMod_Wood = "0c15fc03-a3f2-4cda-beb7-999f76e6133a" -> string
+~const Kiln.GameAttributes.Guids.WeaponCategoryDamageMod = "615a534c-6f68-0d76-048b-929938ad1f5c" -> string
+~const Kiln.GameAttributes.Guids.WeaponCategoryDamageMod_Bow = "081943e0-7cd5-4080-945e-71fe2c008413" -> string
+~const Kiln.GameAttributes.Guids.WeaponCategoryDamageMod_Dagger = "dec5450a-bf9c-43d3-a5cb-77e2ed342043" -> string
+~const Kiln.GameAttributes.Guids.WeaponCategoryDamageMod_GreatSword = "d593b4af-abee-44d6-85c6-402f44a784f1" -> string
+~const Kiln.GameAttributes.Guids.WeaponCategoryDamageMod_Single = "57cffa3d-61d1-4fca-a403-e7522f2465df" -> string
+~const Kiln.GameAttributes.Guids.WeaponCategoryDamageMod_Staff = "f634dda0-ed83-46f2-83ff-0a3fa516af51" -> string
+~const Kiln.GameAttributes.Guids.WeaponCategoryDamageMod_Throwable = "94956841-9fad-49ba-bfcc-e102d6b41a33" -> string
+~const Kiln.GameAttributes.Guids.WeaponCategoryDamageMod_TwoHand = "9dc579ef-427c-4fe2-a1b2-9b511e3946d7" -> string
+~const Kiln.GameAttributes.Guids.WeaponCategoryDamageMod_Unarmed = "39eb8f7f-1888-41c8-b11f-574603d64c53" -> string
+~const Kiln.GameAttributes.Guids.WeaponCategoryDamageMod_Wand = "f8ca74ed-89ab-4f8b-bbb9-b15a46492ee2" -> string
+~const Kiln.GameAttributes.Guids.WetDurationReduction = "0a52c4b7-777c-4022-a258-ccdab4d15848" -> string
+~override Kiln.AttributeId.Equals(object obj) -> bool

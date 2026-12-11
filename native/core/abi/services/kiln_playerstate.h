@@ -154,6 +154,16 @@ typedef struct KilnPlayerHeldAction {
     uint8_t payload[160]; /* the action's struct as the client sent it */
 } KilnPlayerHeldAction;
 
+/* One leaf field of the game's keen::ecs::NetworkPlayerAttributes (attributes_field, since 0.2.0-dev.32.37): where it sits
+ * on this build, from the game's reflection. */
+typedef struct KilnPlayerAttributeField {
+    uint32_t size;   /* set to sizeof(KilnPlayerAttributeField) before calling */
+    uint32_t offset; /* bytes into the component */
+    uint32_t width;  /* bytes */
+    uint32_t kind;   /* the reflected kind after typedefs: KILN_TYPE_* of kiln_types.h (KILN_TYPE_U16, KILN_TYPE_F32, KILN_TYPE_ENUM...) */
+    char name[64];   /* "health", "armorAttributes.physicalArmor" (a nested struct's fields are dotted) */
+} KilnPlayerAttributeField;
+
 typedef struct KilnPlayerStateStatus {
     uint32_t size;
     uint8_t reflection;  /* field offsets and enum names came from the game */
@@ -240,6 +250,20 @@ typedef struct KilnPlayerStateApi {
      * Server world, Pre. KILN_ERR_UNAVAILABLE: the hold point did not resolve on this build (status client_hold 0). */
     KilnResult(KILN_CALL* client_action_interest)(KilnOwner owner, const KilnEntity* entities, uint32_t entity_count,
                                                   const uint32_t* action_indices, uint32_t action_count);
+
+    /* ---- since 0.2.0-dev.32.37: check header.size ----
+     * The game's Attributes screen (docs/kiln/services/attributes.md): keen::ecs::NetworkPlayerAttributes, the component
+     * the game's program network_player_attributes fills from the player's attribute components once a step (server and
+     * host) and replicates to every client: every number of the screen's left panel and its Basics, Damage and Protection
+     * tabs. Kiln.Players decodes it by field name (Player.Attributes), so a build that moves a field still reads right.
+     * attributes_field: the component's leaf fields on this build, 0..n-1; KILN_ERR_NOT_FOUND past the end,
+     * KILN_ERR_UNAVAILABLE when the game's reflection did not resolve. Any thread.
+     * attributes_bytes: the component's bytes now. `bytes` = the component's size; KILN_ERR_BUFFER_TOO_SMALL (nothing
+     * copied) when it does not fit `capacity`. `world` (optional) = KILN_PLAYERSTATE_SERVER or KILN_PLAYERSTATE_REPLICATED.
+     * Threads as scan(): the server world's thread (any player; also a host), a joined client's main thread (the copy the
+     * server sent). KILN_ERR_NOT_FOUND: no such component on the entity. */
+    KilnResult(KILN_CALL* attributes_field)(uint32_t index, KilnPlayerAttributeField* out);
+    KilnResult(KILN_CALL* attributes_bytes)(KilnEntity entity, void* out, uint32_t capacity, uint32_t* bytes, uint32_t* world);
 } KilnPlayerStateApi;
 
 #ifdef __cplusplus

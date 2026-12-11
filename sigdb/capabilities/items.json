@@ -47,8 +47,8 @@
         "kiln.combat get_health"
       ],
       "evidence": [
-        "native/services/combat/combat.cpp:3075",
-        "native/services/combat/combat.cpp:2554-2580",
+        "native/services/combat/combat.cpp:3236",
+        "native/services/combat/combat.cpp:2602-2628",
         "native/services/combat/engine.cpp:55-99",
         "native/services/combat/combat_internal.h:26-27"
       ],
@@ -3773,7 +3773,7 @@
         {
           "symbol": "gameplay/DeliverEvents",
           "mode": "steer",
-          "at": "native/services/players/playerstate.cpp:1424"
+          "at": "native/services/players/playerstate.cpp:1495"
         }
       ],
       "writes": [
@@ -3783,14 +3783,14 @@
             "gameplay/DeliverEvents",
             "players/InputApply"
           ],
-          "at": "native/services/players/playerstate.cpp:1422-1427"
+          "at": "native/services/players/playerstate.cpp:1493-1498"
         }
       ],
       "api": [
         "PlayerStates.HoldClientActions"
       ],
       "evidence": [
-        "native/services/players/playerstate.cpp:1422-1427"
+        "native/services/players/playerstate.cpp:1493-1498"
       ],
       "confidence": "checked"
     },
