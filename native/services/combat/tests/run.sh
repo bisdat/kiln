@@ -134,6 +134,10 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined -I"$he
 "$out/release-test"
 g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=thread -I"$here/../../../core/abi" "$here/release_test.cpp" -o "$out/release-test-tsan"
 setarch "$(uname -m)" -R "$out/release-test-tsan"
+# kiln.combat.cast (Spells.OnCastStart / OnCastReady / OnCast, 0.2.0-dev.32.37): which state changes are phases, the
+# phase and release records, what each decision does to the state and the charge parameters
+g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -I"$here/../../../core/abi" "$here/cast_test.cpp" -o "$out/cast-test"
+"$out/cast-test"
 
 # Read-only environment observations: real slice-wrap coordinator and owner-draining subscriptions.
 sed -n '/^void KILN_CALL on_world_event(/,/^}/p' "$here/../combat.cpp" > "$out/environment_world_event.h"

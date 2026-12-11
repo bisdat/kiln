@@ -19,9 +19,9 @@
     }
   },
   "declared": {
-    "symbols": 2096,
-    "constants": 2218,
-    "features": 450
+    "symbols": 2100,
+    "constants": 2221,
+    "features": 452
   },
   "features": {
     "abilities.attributes": true,
@@ -82,6 +82,8 @@
     "combat.actor_states": true,
     "combat.attr_heals": true,
     "combat.bow_timing": true,
+    "combat.cast": true,
+    "combat.cast_release": true,
     "combat.cost": true,
     "combat.damage_calc": true,
     "combat.deaths": true,
@@ -656,6 +658,8 @@
     "combat/AttrAdd": "0x3f4940",
     "combat/AttrChangeRecord": "0x3e516a",
     "combat/AttrFind": "0x1269ff0",
+    "combat/CastImpactCount": "0x22aec9",
+    "combat/CastState": "0x47e96e",
     "combat/ClearPendingHits": "0x1265d50",
     "combat/CostPay": "0x225f30",
     "combat/CostPayFirst": "0x2260eb",
@@ -2117,6 +2121,9 @@
     "combat/attr.flags": "0x6",
     "combat/attr.registry_map": "0x68",
     "combat/attr.storage": "0x4",
+    "combat/cast.actor": "0x390",
+    "combat/cast.iter": "0x660",
+    "combat/cast.sm_params": "0x18",
     "combat/cost.config": "0x77",
     "combat/cost.config_home": "0x20",
     "combat/cost.ctx": "0x7f",
@@ -5281,6 +5288,26 @@
         "combat.health": "static",
         "combat.hits": "static",
         "combat.regen": "static"
+      }
+    },
+    "combat-cast": {
+      "level": "static",
+      "date": "2026-12-11",
+      "evidence": "resolved offline (tools/sigport/build_record.py)",
+      "symbols": {
+        "@combat/CastImpactActor": "static",
+        "@combat/CastImpactIter": "static",
+        "combat/CastImpactCount": "static",
+        "combat/CastState": "static"
+      },
+      "constants": {
+        "combat/cast.actor": "static",
+        "combat/cast.iter": "static",
+        "combat/cast.sm_params": "static"
+      },
+      "features": {
+        "combat.cast": "static",
+        "combat.cast_release": "static"
       }
     },
     "combat-costregen": {

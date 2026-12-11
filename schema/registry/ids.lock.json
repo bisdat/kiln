@@ -8646,7 +8646,7 @@
     },
     "gameFunctions": {
       "id": 54,
-      "version": "0.1.12",
+      "version": "0.1.13",
       "since": "0.1.0",
       "history": [
         {
@@ -8687,6 +8687,9 @@
         },
         {
           "version": "0.1.12"
+        },
+        {
+          "version": "0.1.13"
         }
       ],
       "fields": {
@@ -21673,7 +21676,8 @@
           "taps": [
             "spawnWearCall",
             "releaseCount",
-            "releaseSpawn"
+            "releaseSpawn",
+            "castImpactCount"
           ],
           "thread": "jobWorker",
           "params": [],
@@ -21722,6 +21726,20 @@
                 "event:opaquePtr@rbx"
               ],
               "writes": []
+            },
+            {
+              "name": "castImpactCount",
+              "mode": "modify",
+              "checked": true,
+              "reads": [
+                "count:s32@eax",
+                "event:opaquePtr@rsi",
+                "subSequence:opaquePtr@rdi",
+                "frameBase:opaquePtr@rbp"
+              ],
+              "writes": [
+                "count:s32@eax"
+              ]
             }
           ]
         },
@@ -24181,6 +24199,41 @@
               ],
               "writes": [
                 "ratePerSecond:f32@xmm2"
+              ]
+            }
+          ]
+        },
+        "combat.rangedStateMachine": {
+          "id": 580,
+          "since": "0.1.13",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "combat/CastState",
+          "modes": [],
+          "taps": [
+            "castState"
+          ],
+          "thread": "jobWorker",
+          "params": [],
+          "returns": "void",
+          "returnSize": 0,
+          "stackArgs": 0,
+          "tapMasks": [
+            {
+              "name": "castState",
+              "mode": "modify",
+              "checked": true,
+              "reads": [
+                "newState:u8@al",
+                "machine:opaquePtr@rsi",
+                "input:opaquePtr@rdi",
+                "params:opaquePtr@r14",
+                "now:u64@rbx",
+                "rowAccessor:opaquePtr@r12"
+              ],
+              "writes": [
+                "newState:u8@al"
               ]
             }
           ]

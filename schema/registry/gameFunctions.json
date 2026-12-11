@@ -3,7 +3,7 @@
   "registrySchema": 1,
   "registry": "gameFunctions",
   "typeName": "GameFunctions",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "stability": "experimental",
   "experimentalId": "KILNX035",
   "kind": "function",
@@ -19176,6 +19176,43 @@
             }
           ],
           "notes": "Combat.OnRelease: the call to spawn/ActorSpawnEntity in the same loop. No register is modified; for an extra projectile (past the game's count) turns the ActorSpawnParams rotation at rdx + combat/release.params_rot by the spread (local yaw) and clears its consume byte at rdx + combat/release.params_consume unless the dispatcher kept it."
+        },
+        {
+          "name": "castImpactCount",
+          "symbol": "combat/CastImpactCount",
+          "mode": "modify",
+          "checked": true,
+          "capability": "combat.cast_release",
+          "reads": [
+            {
+              "name": "count",
+              "reg": "eax",
+              "type": "s32"
+            },
+            {
+              "name": "event",
+              "reg": "rsi",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "subSequence",
+              "reg": "rdi",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "frameBase",
+              "reg": "rbp",
+              "type": "opaquePtr"
+            }
+          ],
+          "writes": [
+            {
+              "name": "count",
+              "reg": "eax",
+              "type": "s32"
+            }
+          ],
+          "notes": "Spells.OnCast (kiln.combat.cast): the return of RollCount in the SpawnImpact branch. eax = the count the game rolled for the SpawnImpact event whose data is rsi; rewritten with the dispatcher's count. Reads the Actor at [rbp + combat/cast.actor], the program iterator at [rbp + combat/cast.iter] and the playing sub-sequence in rdi. Installed checked with the first dispatcher."
         }
       ]
     },
@@ -19739,6 +19776,70 @@
           ],
           "notes": "No register is modified, but divides WeaponParameters chargeDuration and fireDuration in stack memory at rax + bow_charge / bow_fire (verified rax == rbp + bow_params), at the player's Bow, Staff or Wand rate by weaponType (Staff and Wand since 0.2.0-dev.32.37). Uses install_checked when mid2_checked is present.",
           "mutatesMemory": true
+        }
+      ]
+    },
+    {
+      "id": "combat.rangedStateMachine",
+      "displayName": "Combat: Ranged State Machine",
+      "side": "both",
+      "thread": "jobWorker",
+      "symbol": "combat/CastState",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [],
+      "capability": "combat.cast",
+      "doc": "Scope anchor for the ranged weapon state machine's join (Holster, Aim, AimAndCharge, Fire, FireEaseOut), called once per player and step by server_player_ranged_weapon: every branch meets where the new state is compared with the old one.",
+      "params": [],
+      "returns": "void",
+      "taps": [
+        {
+          "name": "castState",
+          "symbol": "combat/CastState",
+          "mode": "modify",
+          "checked": true,
+          "capability": "combat.cast",
+          "mutatesMemory": true,
+          "reads": [
+            {
+              "name": "newState",
+              "reg": "al",
+              "type": "u8"
+            },
+            {
+              "name": "machine",
+              "reg": "rsi",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "input",
+              "reg": "rdi",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "params",
+              "reg": "r14",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "now",
+              "reg": "rbx",
+              "type": "u64"
+            },
+            {
+              "name": "rowAccessor",
+              "reg": "r12",
+              "type": "opaquePtr"
+            }
+          ],
+          "writes": [
+            {
+              "name": "newState",
+              "reg": "al",
+              "type": "u8"
+            }
+          ],
+          "notes": "Spells.OnCastStart / OnCastReady (kiln.combat.cast): before movzx ecx, [rsi]; cmp al, cl. al = the state the machine decided (keen::ranged_weapon::State), rsi = the StateMachine (RangedWeapon +0), rdi = the Input, r14 = the new WeaponParameters (the caller's stack), rbx = now, r12 = the update's row accessor (the caller's; the function never writes it). Rewrites al with the dispatcher's decision (the old state to refuse a start or keep a charge; Aim to abort); on a start it writes the decided charge and fire durations into the new parameters and the machine's latched copy. Installed checked with the first dispatcher."
         }
       ]
     },

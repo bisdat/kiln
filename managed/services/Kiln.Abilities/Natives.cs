@@ -139,6 +139,8 @@ public unsafe ref struct NativeCall
     public EntityId Self => new(_c->Self);
     /// <summary>The game's native ran (or a handler returned a value): later handlers see the outcome.</summary>
     public bool Decided => _c->OriginalCalled != 0 || _c->OutError != 0xFF;
+    // the game's native ran (CallOriginal, or the dispatcher after the Before handlers)
+    internal bool OriginalRan => _c->OriginalCalled != 0;
     /// <summary>The value the program gets so far: the game's native's result, or the value a handler
     /// returned.</summary>
     public byte ResultValue => _c->OutValue;
