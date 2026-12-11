@@ -44,6 +44,9 @@ public sealed unsafe class NativesStateTests
         try
         {
             field.SetValue(null, Pointer.Box(table, typeof(AbilitiesNative.Table*)));
+            // 0.2.0-dev.32.37 review: an empty entry of a full-size table is no entry (a call through it would be a call of 0)
+            Assert.True(AbilitiesNative.V2(nameof(AbilitiesNative.TableV2.NativeStateFn)) != null);
+            Assert.True(AbilitiesNative.V2(nameof(AbilitiesNative.TableV2.NativeRegisterSync)) == null);
             lock (States)
             {
                 States[refusedNow.Hash] = 1;  // KILN_NATIVE_STATE_WAITING: no world yet

@@ -49,6 +49,11 @@ internal static class AimCache
     private static IDisposable? _tick;
     private static int _started;
 
+    /// <summary>Tests: false keeps the cache's service tick from starting when a test compiles a block that places at the
+    /// aim. In a test process that tick runs on whatever thread steps a mod, through whatever native tables the test of the
+    /// moment installed (review 12-11: Kiln.Blocks.Tests' Windows host stopped part way through).</summary>
+    internal static bool AutoStart = true;
+
     /// <summary>Tests: the clock in milliseconds (null: Environment.TickCount64).</summary>
     internal static Func<long>? Clock;
     private static long Now => Clock?.Invoke() ?? Environment.TickCount64;
@@ -185,7 +190,7 @@ internal static class AimCache
     /// cache while something asks.</summary>
     internal static void Start()
     {
-        if (Interlocked.Exchange(ref _started, 1) != 0) return;
+        if (!AutoStart || Interlocked.Exchange(ref _started, 1) != 0) return;
         _tick = ServiceTick.Add("kiln.abilities aim points", static (in TickInfo t) => Tick(t.Step));
     }
 
