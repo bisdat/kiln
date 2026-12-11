@@ -33,6 +33,8 @@ print("candidate:", {q: rec["rows"].get(q) for q in ("items.placedTemplate", "it
 PY
 say "server exe $sha; candidate installed"
 rm -f "$dir/kiln/logs/kiln.log"
+# the casts play a spell's cast sequence with the spell as the used item (PlayerStates.Diagnostics.LabUseItem): labs only
+export KILN_PLAYERSTATE_LAB=1
 /mnt/Dongus/kiln-wave/tools/labstart "$lab" > "$out/start.txt" 2>&1
 say "start: $(tail -1 "$out/start.txt")"
 log=$dir/kiln/logs/kiln.log
