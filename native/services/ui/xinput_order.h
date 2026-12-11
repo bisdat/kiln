@@ -9,7 +9,8 @@
 // Kiln alone (the game loads XInput after its swapchain), and Greeneye's own dbgcore.dll loader (the mods hook XInput at the
 // exe's entry point, Kiln hooks over them later). Kiln now hooks XInput only once the game has started (ArmGate below: the
 // first swapchain, else the game's first UI screen), the moment it hooked in the working runs, so a hook another loader
-// made during Kiln's start lies under Kiln's, as with Greeneye's own loader. The game polls no pad before that.
+// made during Kiln's start lies under Kiln's, as with Greeneye's own loader. The game polls no pad before that. With the
+// overlay's drawing off Kiln makes no XInput hook at all, as before.
 //
 // Plain C++20 without Windows calls (tests/xinput_order_test.cpp).
 #pragma once
@@ -21,11 +22,12 @@
 namespace kui::xorder {
 
 // Kiln's XInput hook waits for the game's start. arm() is true for the call that armed it (that caller hooks what is
-// already loaded); after_load() is true when a library load may make the hook (load_hook.h after every load). Any thread.
+// already loaded; a later caller only looks for a library no load hooked, input.cpp input_xinput_game_ready); after_load()
+// is true when a library load may make the hook (load_hook.h after every load). Any thread.
 class ArmGate {
     std::atomic<bool> armed_{false};
 public:
-    bool arm() { return !armed_.exchange(true, std::memory_order_acq_rel); }
+    bool arm() { return !armed_.load(std::memory_order_acquire) && !armed_.exchange(true, std::memory_order_acq_rel); }
     bool after_load() const { return armed_.load(std::memory_order_acquire); }
 };
 
@@ -77,12 +79,14 @@ size_t walk(uintptr_t entry, Read12&& read12, ReadPtr&& read_ptr, uintptr_t* hop
 }
 
 // One-time kiln.log notes on the pad polls through Kiln's hook (the first poll of each hooked export, the first time each
-// controller answers connected, its first button): first(bit) is true once per bit. Any thread.
+// controller answers connected, its first button): first(bit) is true once per bit. Any thread. It runs at every poll: a
+// bit already said costs one plain load, never a write to the shared word (polling threads do not contend for it).
 class Once {
     std::atomic<uint32_t> said_{0};
 public:
     bool first(uint32_t bit) {
         const uint32_t m = 1u << (bit & 31u);
+        if (said_.load(std::memory_order_relaxed) & m) return false;
         return !(said_.fetch_or(m, std::memory_order_acq_rel) & m);
     }
 };

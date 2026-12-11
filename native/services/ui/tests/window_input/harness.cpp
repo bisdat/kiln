@@ -2926,6 +2926,13 @@ void pad_hook_order() {
     kui::input_xinput_after_load();
     check(jumppatch::KindOf(ex) == jumppatch::None,
           "pad order: during Kiln's start (before the game's first swapchain) the load hook leaves XInput alone (entry byte 0x%02x)", ex[0]);
+    // with the overlay's drawing off (KILN_UI_OVERLAY=0, the overlay guard) Kiln makes no XInput hook at the game's start
+    // either (after_library_load makes none with it off): the game's first UI screen leaves XInput alone and arms nothing
+    kui::g_overlay_mode = kui::OverlayMode::drawing_off;
+    kui::input_xinput_game_ready("test: the first UI screen, drawing off");
+    kui::g_overlay_mode = kui::OverlayMode::on;
+    check(jumppatch::KindOf(ex) == jumppatch::None,
+          "pad order: drawing off: the game's start makes no XInput hook (entry byte 0x%02x)", ex[0]);
     // 2. the mod's hook, as kiln-greeneye makes it at a place outside the exe: onto the jump found there (Rel32: a stub
     //    near it; the jump's old destination is the mod's "next"), else a hook of its own
     static SafetyHookInline own;
@@ -2981,13 +2988,35 @@ void pad_hook_order() {
     set(0);
     poll(game);
     kui::g_menu_open = false;
-    // 4. after the game's start, a library loaded later (the game's own load of XInput) is hooked at that load
+    // 4. after the game's start, a library loaded where no load hook saw it (vulkan-1.dll loaded before kiln.ui and no
+    //    DLSS setting: no LoadLibraryExW hook) is hooked at the game's next swapchain or screen change
     HMODULE m13 = LoadLibraryW(L"xinput1_3.dll");  // Wine's builtin (not overridden)
     const auto* ex13 = m13 ? reinterpret_cast<const uint8_t*>(GetProcAddress(m13, MAKEINTRESOURCEA(100))) : nullptr;
-    check(ex13 && jumppatch::KindOf(ex13) == jumppatch::None, "pad order: Wine's xinput1_3 loads unhooked");
-    if (!ex13) return;
+    const auto* name13 = m13 ? reinterpret_cast<const uint8_t*>(GetProcAddress(m13, "XInputGetState")) : nullptr;
+    check(ex13 && name13 && jumppatch::KindOf(ex13) == jumppatch::None && jumppatch::KindOf(name13) == jumppatch::None,
+          "pad order: Wine's xinput1_3 loads unhooked");
+    if (!ex13 || !name13) return;
+    kui::input_xinput_game_ready("test: a later screen");
+    check(jumppatch::KindOf(ex13) != jumppatch::None && jumppatch::KindOf(name13) != jumppatch::None,
+          "pad order: a library no load hooked is hooked at the game's next screen (entry bytes 0x%02x, 0x%02x)", ex13[0], name13[0]);
+    // the hook over the mod's stays the one made at the start: a later look never hooks an export twice
+    const uint8_t entry_now = ex[0];
+    kui::input_xinput_game_ready("test: another screen");
+    XPad again{};
+    set(kA);
+    g_mod_saw = -1;
+    const DWORD ra = reinterpret_cast<XPollFn>(ex)(0, &again);
+    check(ex[0] == entry_now && ra == ERROR_SUCCESS && again.buttons == kA && g_mod_saw == kA,
+          "pad order: a later screen leaves the hooks as they are (game 0x%x, mod 0x%x)", again.buttons, g_mod_saw);
+    set(0);
+    // 5. after the game's start, a library loaded later (the game's own load of XInput) is hooked at that load
+    HMODULE m9 = LoadLibraryW(L"xinput9_1_0.dll");  // Wine's builtin (not overridden)
+    const auto* name9 = m9 ? reinterpret_cast<const uint8_t*>(GetProcAddress(m9, "XInputGetState")) : nullptr;
+    check(name9 && name9 != name13 && jumppatch::KindOf(name9) == jumppatch::None,
+          "pad order: Wine's xinput9_1_0 loads unhooked, its own XInputGetState (not xinput1_3's)");
+    if (!name9 || name9 == name13) return;
     kui::input_xinput_after_load();
-    check(jumppatch::KindOf(ex13) != jumppatch::None, "pad order: after the game's start the load hook hooks a library at its load");
+    check(jumppatch::KindOf(name9) != jumppatch::None, "pad order: after the game's start the load hook hooks a library at its load");
 }
 
 // With raw keyboard input seen, a key whose first raw record never came (Proton): its WM_KEYDOWN reaches the game, then the

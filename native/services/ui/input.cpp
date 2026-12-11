@@ -1886,7 +1886,9 @@ void where_text(uintptr_t a, char* out, size_t n) {
         for (DWORD i = 0; i < len && i < 1024; ++i)
             if (path[i] == L'\\' || path[i] == L'/') name = path + i + 1;
         char narrow[96] = "";
-        if (len && len < 1024) WideCharToMultiByte(CP_UTF8, 0, name, -1, narrow, sizeof narrow - 1, nullptr, nullptr);
+        // a name too long for the buffer is left out whole ("a module"), never written in part
+        if (!len || len >= 1024 || !WideCharToMultiByte(CP_UTF8, 0, name, -1, narrow, sizeof narrow, nullptr, nullptr))
+            narrow[0] = 0;
         std::snprintf(out, n, "%s+0x%llx", narrow[0] ? narrow : "a module",
                       static_cast<unsigned long long>(a - reinterpret_cast<uintptr_t>(mod)));
         return;
@@ -1894,14 +1896,18 @@ void where_text(uintptr_t a, char* out, size_t n) {
     std::snprintf(out, n, "memory of no module at 0x%llx", static_cast<unsigned long long>(a));
 }
 
-// Reads n bytes of committed, readable memory; false otherwise (never faults).
+// Reads n bytes of committed, readable memory; false otherwise (never faults). The bytes may run on into the next region
+// (a short jump at the end of one): each region they touch must be committed and readable, and none a guard page.
 __declspec(noinline) void copy_code(void* out, const void* at, size_t n) { std::memcpy(out, at, n); }
 bool read_code(uintptr_t at, void* out, size_t n) {
-    MEMORY_BASIC_INFORMATION mbi{};
-    if (!at || !VirtualQuery(reinterpret_cast<const void*>(at), &mbi, sizeof mbi) || mbi.State != MEM_COMMIT ||
-        (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) ||
-        at + n > reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize)
-        return false;
+    if (!at || at + n < at) return false;
+    for (uintptr_t p = at; p < at + n;) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (!VirtualQuery(reinterpret_cast<const void*>(p), &mbi, sizeof mbi) || mbi.State != MEM_COMMIT ||
+            (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) || !mbi.RegionSize)
+            return false;
+        p = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+    }
     __try {
         copy_code(out, reinterpret_cast<const void*>(at), n);
         return true;
@@ -2195,9 +2201,17 @@ void input_xinput_after_load() {
 }
 
 // The game has started (its first swapchain, else its first UI screen; any thread, never under the loader lock): from now
-// on XInput is hooked, at once where a library is loaded already, else after the load that brings it.
+// on XInput is hooked, at once where a library is loaded already, else after the load that brings it. With the overlay's
+// drawing off Kiln makes no XInput hook, as before (after_library_load hooks only with it on). Every later call (a new
+// swapchain, a screen change) looks again, and only hooks a library none of the loads hooked: without the LoadLibraryExW
+// hook (vulkan-1.dll loaded before kiln.ui and no DLSS setting) that is the only way a library the game loads after its
+// start gets hooked. Cheap: a look at the three libraries, never a second hook of an export.
 void input_xinput_game_ready(const char* why) {
-    if (!g_xinput_arm.arm()) return;
+    if (!overlay_drawing_on()) return;
+    if (!g_xinput_arm.arm()) {
+        input_hook_xinput();
+        return;
+    }
     bool loaded = false;
     for (const wchar_t* dll : kXinputDllNames) loaded = loaded || GetModuleHandleW(dll) != nullptr;
     logf(KILN_LOG_INFO, "ui: gamepad: the game has started (%s): Kiln hooks XInput from now on (%s)", why,
