@@ -19617,7 +19617,7 @@
               "type": "opaquePtr"
             }
           ],
-          "notes": "No register is modified, but divides WeaponParameters chargeDuration and fireDuration in stack memory at rax + bow_charge / bow_fire (verified rax == rbp + bow_params). Uses install_checked when mid2_checked is present.",
+          "notes": "No register is modified, but divides WeaponParameters chargeDuration and fireDuration in stack memory at rax + bow_charge / bow_fire (verified rax == rbp + bow_params), at the player's Bow, Staff or Wand rate by weaponType (Staff and Wand since 0.2.0-dev.32.37). Uses install_checked when mid2_checked is present.",
           "mutatesMemory": true
         }
       ]

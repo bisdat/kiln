@@ -85,6 +85,10 @@ Combat.OnDamageCalculated((ref DamageCalculation hit) =>
   the part a crit multiplies), `Hit` (plus every percent bonus), `PreTarget`, `Susceptible`, `Final` (after armour). Scalars and
   flags: `CritChance`, `CritFactor`, `GameCrit`, `GameAmount`, `HitAmount`, `IsHealing`, `IsBlocked`, `TargetImmune`, `IsBackstab`,
   `IsVisceral`, `Attacker`, `Target`; `TargetFactor(type)`, `Bonus(type)`, `BackstabBonus(type)`.
+- **The item it came from (since 0.2.0-dev.32.37):** `hit.Weapon` and `hit.Ammunition` (`ItemId`, 0 when unknown) and `hit.Source`
+  (the swing's impact, the projectile, the explosion): a swing names its weapon, an arrow its bow and arrow, a spell (and its
+  explosion) its staff and spell, a wand shot its wand; creatures, traps and items-less impacts read 0. The game's own record of the
+  item that made the hit (an arrow keeps its bow after a weapon swap). `if (hit.Weapon == myBow) hit.Amount = (int)(hit.Amount * 1.2f);`
 - **Write:** `hit.Amount` (positive health points) and `hit.Crit`. Both start as the game made them; change nothing and the game's
   result stands byte for byte. A target the game makes immune takes 0 whatever `Amount` says. The vectors stay the game's.
 - **Several mods** chain by priority; each sees what the one before left in `Amount` and `Crit`. A handler that throws is skipped for
@@ -97,7 +101,8 @@ Combat.OnDamageCalculated((ref DamageCalculation hit) =>
   that cancels the hit has the last word. Sample `CritMultiplies`.
 
 **Attack and action speed (`ActionSpeed`, dev.31.30+, mod API 0.2.28).** One multiplier per player and `ActionKind` (`Melee`, `Bow`,
-`Tool`): `ActionSpeed.SetDefault(kind, m)` (every player), `Set(player, kind, m)`, `Clear`, `Get(player, kind)` (the effective value
+`Tool`, and since 0.2.0-dev.32.37 `Staff` and `Wand`: cast speed, set apart from each other and from `Bow`; a mod's "haste" is
+`ActionSpeed.Set(player, ActionKind.Staff, 1 + haste)` plus the same for `Wand`; `Status.CastTiming` says it works): `ActionSpeed.SetDefault(kind, m)` (every player), `Set(player, kind, m)`, `Clear`, `Get(player, kind)` (the effective value
 of every mod, on any side). 1.0 is the game's timing; the range is 0.5 to 10 (`Min`, `Max`; anything else throws
 `ArgumentOutOfRangeException`). Each mod keeps its own values and Kiln multiplies them. Only the server or host sets them, on the tick
 thread; Kiln sends the values to joined Kiln clients. Ask `ActionSpeed.Available` and read `ActionSpeed.Status.Reason`; capabilities

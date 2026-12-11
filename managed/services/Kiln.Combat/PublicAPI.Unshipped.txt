@@ -1,1 +1,8 @@
 #nullable enable
+Kiln.ActionKind.Staff = 3 -> Kiln.ActionKind (forwarded, contained in Kiln.Api)
+Kiln.ActionKind.Wand = 4 -> Kiln.ActionKind (forwarded, contained in Kiln.Api)
+Kiln.ActionSpeedStatus.CastTiming.get -> bool
+Kiln.ActionSpeedStatus.CastTiming.init -> void
+Kiln.DamageCalculation.Ammunition.get -> Kiln.ItemId
+Kiln.DamageCalculation.Source.get -> Kiln.EntityId
+Kiln.DamageCalculation.Weapon.get -> Kiln.ItemId

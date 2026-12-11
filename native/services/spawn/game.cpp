@@ -267,6 +267,7 @@ void on_actor_spawn_before(gf::spawn::actorSpawnEntity::BeforeEvent& ev) {
             h.source_kind = KILN_SPAWN_OWNER_SOURCE_ACTOR;
             h.spawner = spawner;
             h.item_id = ammo ? ammo : used;
+            h.used_item = used, h.ammo_item = ammo;
             if (ammo) h.flags |= KILN_SPAWN_OWNER_FLAG_AMMO_ITEM;
             if (brk) h.flags |= KILN_SPAWN_OWNER_FLAG_BROKEN_HIERARCHY;
         }

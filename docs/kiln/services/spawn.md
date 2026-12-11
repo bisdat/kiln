@@ -229,7 +229,12 @@ fires. Native proof: `native/services/spawn/tests/spawn_owner_sigdb_test.py` and
 `refresh(&live)`, `world_key`, `world_state`, `capabilities`, `spawn_by`, `destroy_by`, and since 0.2.0-dev.32.12
 `origin(entity, &out)` ([Who made an entity](#who-made-an-entity-since-020-dev3212); any thread), and `owner_player_of(entity)`,
 `spawner_of(entity)`, `owner_info(entity, &out)`, and `set_owner_listener(fn, user)` when `KILN_SPAWN_CAP_OWNER` is
-published (any thread for queries). Game-state functions return `KILN_ERR_WRONG_THREAD` off the tick
+published (any thread for queries), and since 0.2.0-dev.32.37 (appended; check `header.size`) `owner_items(entity,
+&used, &ammo)`: the `keen::ecs::ImpactItemConfig` pair a game-spawned entity was made with (its used item: the weapon,
+bow, staff, wand, thrown item or perk carrier; and its ammunition: the arrow or spell), or its nearest recorded
+ancestor's, from the hook records only (any thread, no ECS read, no template lookup; `KILN_ERR_NOT_FOUND` with both 0
+when there is no record or it has no items). kiln.combat.damage reads it for `DamageCalculation.Weapon` /
+`Ammunition`. Game-state functions return `KILN_ERR_WRONG_THREAD` off the tick
 thread and `KILN_ERR_UNAVAILABLE` before the world runs; the catalog and tracked-list reads work from any thread.
 `spawn`, `spawn_item`, `destroy` and `cleanup` also return `KILN_ERR_WRONG_THREAD` on the tick thread inside a program
 wrap's stage or a Kiln program's callback (kiln.world's `in_program` answers 1 and kiln.types' `in_system_callback` 0:

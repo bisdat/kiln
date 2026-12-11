@@ -189,6 +189,30 @@ public readonly unsafe ref struct DamageCalculation
     public uint ImpactId => _h->ImpactId;
     /// <summary>The Impact program that made the hit (FNV-1a-32 of its GUID).</summary>
     public uint ProgramId => _h->ProgramId;
+
+    /// <summary>The hit's direct source: the swing's impact entity, the arrow or spell projectile, the explosion or zone
+    /// it spawned; <see cref="EntityId.None"/> when the game's hit record names none. <see cref="Attacker"/> is the root
+    /// behind it. Since 0.2.0-dev.32.37.</summary>
+    public EntityId Source => _h->Size >= DamageNative.SizeV1 + 16 ? new(_h->Source) : EntityId.None;
+
+    /// <summary>The item the hit came from, as the game made <see cref="Source"/>: the held weapon of a melee swing, the
+    /// bow of an arrow, the staff of a spell (and of the explosion it spawns), a wand's shot, a thrown item, the gear that
+    /// carries a perk whose effect hit. <see cref="ItemId.None"/> (0) when unknown: a creature's or a trap's attack, an
+    /// impact started without items (<c>Abilities.RunImpact</c>), a source kiln.spawn has no record of (an entity from
+    /// before Kiln loaded, a record already evicted), or an older kiln-combat.dll.</summary>
+    /// <remarks>
+    /// <para>It is the game's own record of the item (<c>keen::ecs::ImpactItemConfig.usedItem</c> on the impact entity,
+    /// captured by kiln.spawn when the game created it), the same item that gave the hit its power: so a bow's arrow names
+    /// the bow even if the player swapped weapons while it flew. Compare it with an <see cref="ItemId"/>
+    /// (<c>GameItems.*</c>, an item a mod registered): <c>if (h.Weapon == myBow) h.Amount = (int)(h.Amount * 1.2f);</c>.</para>
+    /// <para>Allocation-free and valid inside the handler only, like every member here. Since 0.2.0-dev.32.37.</para>
+    /// </remarks>
+    public ItemId Weapon => _h->Size >= DamageNative.SizeV1 + 16 ? new(_h->Weapon) : ItemId.None;
+
+    /// <summary>The ammunition the hit came from: the arrow of a bow shot, the spell of a staff's cast (the item that says
+    /// the element). <see cref="ItemId.None"/> (0) for a swing, a wand (no ammunition), or when <see cref="Weapon"/> is
+    /// unknown. Since 0.2.0-dev.32.37.</summary>
+    public ItemId Ammunition => _h->Size >= DamageNative.SizeV1 + 16 ? new(_h->Ammunition) : ItemId.None;
     /// <summary>The game's attack category mask after its own adjustments: bit n is the game's AttackCategory n (Melee 0,
     /// Ranged 1, Magic 2 and AoE 5 on servers 26430253 and 27054986).</summary>
     public uint AttackCategoryMask => _h->AttackCategory;

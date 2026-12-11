@@ -52,7 +52,7 @@ The numbers the shelter, the villager death guard and action speed compare are r
 |---|---|---|
 | The players' side | `keen::FactionType` `Player`, `AutomatedPlayer`, `PlayerAlly` | the villager death guard is off: `combat.villager_guard` names the missing ones (so kiln.content makes no villager combat body); the shelter is off too |
 | Traps and hazards | `keen::FactionType` `Environment`, `HitAll`, `HitOthers` | the shelter is off: `combat.shelter` says `the shelter is off: keen::FactionType has no ...`, and `Combat.Shelter` throws with that reason |
-| Action speed's routes | `keen::actor::ActionSequenceTrigger` `Primary`, `Primary_Tap`, `Primary_Hold`, `Heavy`, `Tool`, `SpecialAbility`, `ExternalAbortAndOverride`; `keen::ranged_weapon::WeaponType` `Bow` | only the actions a missing name routes keep the game's timing (no `Heavy`: heavy swings; no `Bow`: the bow's draw, shot and durations); the status detail names them |
+| Action speed's routes | `keen::actor::ActionSequenceTrigger` `Primary`, `Primary_Tap`, `Primary_Hold`, `Heavy`, `Tool`, `SpecialAbility`, `ExternalAbortAndOverride`; `keen::ranged_weapon::WeaponType` `Bow`, `Staff`, `Wand` (since 0.2.0-dev.32.37) | only the actions a missing name routes keep the game's timing (no `Heavy`: heavy swings; no `Bow`: the bow's draw, shot and durations; no `Staff` or `Wand`: casting, and `Status.CastTiming` is false); the status detail names them |
 | kiln.log's trigger names | every `keen::actor::ActionSequenceTrigger` name | the census line says `trigger N` |
 
 The hit hooks and every other feature stay on. Host tests: `tests/shelter_test.cpp`, `tests/guard_test.cpp`,
@@ -520,13 +520,13 @@ since 0.2.0-dev.29 and not yet confirmed in a real game. [decisions.md](decision
 ## Action speed
 
 Since Kiln 0.2.0-dev.31.30 (mod API 0.2.28). Kiln provides the framework for attack and action speed mods: per-player
-multipliers for melee, bow and tool actions. Players see nothing new until a mod sets a value. Guide:
+multipliers for melee, bow and tool actions, and since 0.2.0-dev.32.37 for staffs and wands (cast speed). Players see nothing new until a mod sets a value. Guide:
 [../modding/action-speed.md](../modding/action-speed.md). For the Combat And Attack Tweaks author:
 [../modding/catt-action-speed.md](../modding/catt-action-speed.md). Evidence: [../../re/action-speed.md](../../re/action-speed.md).
 
 | Layer | What |
 |---|---|
-| C table | `kiln.combat.speed` v1 (`native/core/abi/services/kiln_action_speed.h`): `set_rates` (the whole effective table), `status`, `item_kinds`, `set_item_kinds`; since 0.2.0-dev.32.9 (appended) `set_class_rates`, `weapon_classes`, `set_weapon_classes`, `combo_speed` |
+| C table | `kiln.combat.speed` v1 (`native/core/abi/services/kiln_action_speed.h`): `set_rates` (the whole effective table), `status`, `item_kinds`, `set_item_kinds`; since 0.2.0-dev.32.9 (appended) `set_class_rates`, `weapon_classes`, `set_weapon_classes`, `combo_speed`; since 0.2.0-dev.32.37 (appended) `set_rates_n` (every kind, staffs and wands included) and the status' `kinds` and `cast_scaled` |
 | Native | `native/services/combat/action_speed.cpp` (links, wraps, items), `speed_core.h` (the logic, host-tested by `tests/speed_test.cpp`) and the melee sampler's `sampler_core.h` / `sampler_bind.h` / `sampler_seh.cpp` (host-tested by `tests/sampler_test.cpp`, ASan/UBSan and TSan), in kiln-combat.dll |
 | Symbols | `sigdb/symbols/server.d/combat-speed.json`, `client.d/combat-speed.json` (features `combat.action_speed`, `combat.action_speed.client`, `combat.bow_timing`, `combat.melee_sampling`); checks `tools/sigport/tests/test_combat_speed.py` |
 | Managed | `Kiln.ActionSpeed` in Kiln.Combat (`ActionSpeed.cs`, `ActionSpeedState.cs`, `ActionSpeedRelay.cs`, `ActionSpeedCaps.cs`; since 0.2.0-dev.32.9 `WeaponCategory.cs`, `ActionSpeedClasses.cs`); tests `managed/tests/Kiln.Contract.Tests/ActionSpeedTests.cs` |
@@ -539,9 +539,13 @@ ActionSpeed.Clear(player, ActionKind.Bow); ActionSpeed.Clear(player); ActionSpee
 double m = ActionSpeed.Get(player, ActionKind.Melee);   // the effective value, any side, any thread
 ActionSpeed.Changed += e => Log.Info($"{e.Player} {e.Kind} {e.Multiplier}");
 if (!ActionSpeed.Available) Log.Warn(ActionSpeed.Status.Reason);
+ActionSpeed.Set(player, ActionKind.Staff, 1 + haste);   // since 0.2.0-dev.32.37: a mod attribute "haste" on casting
+ActionSpeed.Set(player, ActionKind.Wand, 1 + haste);
 ```
-- **Kinds:** `Melee` (light and heavy attacks, combos and recovery), `Bow` (draw and fire durations and the shot;
-  not staffs or wands), `Tool` (axe, pickaxe and the like). `ActionKind`'s numbers are 0, 1 and 2, on the wire and in C.
+- **Kinds:** `Melee` (light and heavy attacks, combos and recovery), `Bow` (draw and fire durations and the shot),
+  `Tool` (axe, pickaxe and the like), and since 0.2.0-dev.32.37 `Staff` (a staff's cast) and `Wand` (a wand's shot),
+  set apart from each other and from `Bow` (two lines set "all casting"). `ActionKind`'s numbers are 0 to 4, in C
+  (`KILN_ACTION_*`) and on the wire.
   `ActionKind` is in Kiln.Api (namespace `Kiln`), so Kiln.Client's `GameInputSample.HeldKind` uses it too; Kiln.Combat
   forwards it, so a mod built against the preview SDK (where it sat in Kiln.Combat) still loads.
 - **Per mod:** each mod's values are its own (ModContext). Across mods the effective value is the product of every mod's
@@ -630,6 +634,28 @@ For a classified action of a player, together:
   first pass;
 - for a bow, the fresh, skill-adjusted charge and fire durations (divided). The ranged state machine latches them at a
   state change, so a draw in progress keeps the durations it started with.
+- since 0.2.0-dev.32.37, the same for a staff's cast and a wand's shot, at their own kinds (see below).
+
+#### Staffs and wands (cast speed, since 0.2.0-dev.32.37)
+The bow site (`speed/BowTiming`, C `0x2ef165` / S `0xd9ab5`, right after the game built
+`keen::ranged_weapon::WeaponParameters` for server_player_ranged_weapon) sees every ranged weapon: the builder (C
+`0x47cab0` / S `0x212ae0`) is called unconditionally, and its `weaponType` (`Bow` 0, `Staff` 1, `Wand` 2 by the build's
+reflection) says which. Kiln divides the charge and fire durations at the player's `Bow`, `Staff` or `Wand` rate (times
+the item's weapon class layer, as for bows), and the routes scale the cast's and the shot's sequences and graph like a
+bow's draw and shot (a Primary trigger of the weapon's own sequences, and the override the ranged program starts the
+shot with). What the builder already put in, and therefore what the multiplier divides (static, both exes):
+
+| Weapon | Charge | Fire | The game's own attributes |
+|---|---|---|---|
+| Staff | max(staff, spell) of config `0x579b2657` (Fireball I 2.5 s; staffs 0) | max(staff, spell) of `0x41a7d373` (spells 1.0-1.5 s) | x `RangedCombat_Spell_ChargeDurationMod` (Quick Charge, the Charge Time perks) and `_FireDurationMod` |
+| Wand | the wand's `0x579b2657` (0.25 s) | the wand's `0x41a7d373` (0.416 s) | none: the builder skips them (x 1.0, S `0x212d14`); a wand's 0.6 s "attack speed" card row (`0x63d242a0`) is tooltip data the builder never reads |
+| Wand hold attack (trigger `MainhandAction_Hold` with config `0x1e8302eb`) | 0 (stays 0) | `0x1e8302eb` (1.5 s) | none |
+| Special ability (triggers 9-11) | 0 | `0xef8da388`, else the weapon's fire time | none |
+
+So `ActionSpeed.Set(p, ActionKind.Wand, 2)` makes a wand's 0.25 s + 0.416 s cycle 0.125 s + 0.208 s, and
+`ActionKind.Staff` at 1.25 makes a Fireball I cast 2.0 s + 0.8 s on top of whatever Quick Charge already did. A non-channelled
+spell re-enters AimAndCharge after Fire, so the cast interval follows. A cast already charging keeps its durations (the
+state machine latches them). Channelled spells' damage ticks are the spell's own program and are not scaled.
 
 A step longer than 250 ms (a stall: a save, a hitch) keeps the game's time for the clock and the graph, as Combat And
 Attack Tweaks does (since 0.2.0-dev.31.32; before, it was multiplied too, so at 10x a 600 ms stall put 6 s of a swing
@@ -641,8 +667,9 @@ game's reflection and kiln.items' catalog. A melee weapon with Primary, Primary_
 tool's skill swing) is Tool; tools are the Tool slot and, since 0.2.0-dev.31.32, the pickaxes (slot BuildTool, gear that
 digs: ItemFlag HasPIDE and IsTerraformer; the Construction Hammer, blueprints and water containers stay out). A ranged
 weapon is Bow, only while the player's ranged weapon type is Bow, with a Primary trigger (the draw) or, since 31.32, the
-override trigger the game's ranged program starts the shot with (the shot and its recovery). Everything else keeps its
-timing (blocks, parries, dodges, spells, a weapon's special, eating, interactions, unarmed). Unknown routes keep their
+override trigger the game's ranged program starts the shot with (the shot and its recovery); since 0.2.0-dev.32.37 the
+same actions are Staff or Wand while the ranged weapon type is Staff or Wand. Everything else keeps its timing (blocks,
+parries, dodges, a weapon's special, eating, interactions, unarmed). Unknown routes keep their
 timing. The 31.32 audit: [../../re/actionspeed-audit.md](../../re/actionspeed-audit.md).
 
 **In kiln.log (`speed:`):** at boot what resolved, the classified items per kind, `active: ...` when the first value
@@ -665,6 +692,10 @@ world). A site that runs outside a marked run is left alone and counted (`unmark
   dropped it). Mods need no `[Synced]` config for this.
 - **A joined client** reads the server's values (`Get`, `Changed`) and applies them to its own player's prediction and
   presentation. Other players look as the server sends them.
+- **Staffs and wands** (since 0.2.0-dev.32.37) travel in a message of their own on the same channel, `KindRates` (id 5:
+  first kind 3, count, defaults, players), sent with every `Rates` (id 1, whose v1 layout of three kinds is unchanged).
+  A client merges the two in either order. A client of an older Kiln drops id 5: it predicts staffs and wands at the
+  game's timing and the server's result counts (as for a vanilla client).
 - **Older clients** (or vanilla ones) have no channel and see server-timed results. A host is a peer of its own server
   and drops the copy it receives.
 
@@ -714,6 +745,7 @@ replication, so part of it may be the bots). Values above about 3-5x on busy ded
 |---|---|---|
 | `Sequence`, `Graph` (and `Available`) | `combat.action_speed` (sigdb; lowered by Kiln.Combat when kiln.combat.speed cannot serve it) | the clock, binding and evaluator sites resolved and kiln.world's wraps are there; on a game client also `combat.action_speed.client` (presentation) |
 | `BowTiming` | `combat.bow_timing` (sigdb, lowered the same way) | the bow parameter site resolved |
+| `CastTiming` (since 0.2.0-dev.32.37) | (part of `combat.bow_timing`: the same site) | the bow parameter site resolved, kiln.world's wraps are there, and the build's reflection names `WeaponType` `Staff` and `Wand` (native part `KILN_SPEED_CAST`); false with a reason for an older kiln-combat.dll |
 | `MeleeSampling` | `combat.melee_sampling` (sigdb; lowered by Kiln.Combat when the sampler part is off) | the sampler's sites resolved with the reviewed layouts, kiln.world's wraps are there, the backend is Jolt and `kiln/config/combat.json` does not switch it off |
 | `Prediction` | `combat.action_speed.prediction` (managed, static) | a game client whose prediction storage can be wrapped (`systems.wraps.prediction`) with the presentation sites; `wrong-side` on a dedicated server |
 | `WeaponCategories` (since 0.2.0-dev.32.9) | (none of its own; part of `combat.action_speed`) | the game's weapon categories were read with the item catalog (kiln.assets and kiln.types), or a joined client got the server's |
@@ -721,7 +753,8 @@ replication, so part of it may be the bots). Values above about 3-5x on busy ded
 kiln.log (`speed:` lines): `resolved: sequence clock yes, graph yes, bow timing yes, presentation yes`, `routes:
 ActionSequence trigger +0x18, used item +0x38 (reflection)`, `N of M items classified ... from kiln.items' catalog`,
 `active: sequence clock on, graph on, bow timing on`, and a warn-once line for each part that does not resolve or a
-wrap kiln.world refuses. `status` counts the scaled sequence steps, graph evaluations and bow blocks.
+wrap kiln.world refuses. `status` counts the scaled sequence steps, graph evaluations and bow blocks (and since
+0.2.0-dev.32.37 the staff and wand blocks, `cast_scaled`; the census line names staff and wand steps too).
 
 ### Limits
 - Players only (1..1023); NPCs and creatures are left for later. At most 64 players with values of their own.
@@ -992,6 +1025,32 @@ Combat.OnDamageCalculated((ref DamageCalculation hit) =>
   guard/cancellation. Scaling preserves the observed mitigation proportions; it does not re-run flat armour for a larger
   hypothetical hit. The sample keeps that observed ratio, keeps backstab additive, and leaves block and visceral kills
   alone. Event-only subscribers enable native capture too, without calling managed code on the conclusion worker.
+
+- **The item the hit came from** (since 0.2.0-dev.32.37): `Source` (the hit's direct source: the swing's impact entity,
+  the arrow or spell projectile, the explosion or zone it spawned), `Weapon` and `Ammunition` (`ItemId`s, 0 when
+  unknown). They are the items the game made the source with (`keen::ecs::ImpactItemConfig`: its used item and its
+  ammunition, the same ones that gave the hit its power), recorded by kiln.spawn when the game created the entity
+  (`owner_items`, any thread) and read for each hit that goes to the handlers:
+
+  | Hit | `Weapon` | `Ammunition` |
+  |---|---|---|
+  | a melee swing | the weapon swung | 0 |
+  | an arrow | the bow | the arrow |
+  | a staff's spell, and the explosion or zone it spawns | the staff | the spell |
+  | a wand's shot | the wand | 0 |
+  | a perk's proc, a thrown item | the gear that carries the perk, the thrown item | 0 or as the game made it |
+  | a creature's or a trap's attack, `Abilities.RunImpact` without items, an entity from before Kiln loaded | 0 | 0 |
+
+  It is the game's own record, not the player's current hands: an arrow still names its bow after a weapon swap. A mod
+  scales its own bow in one line:
+
+  ```csharp
+  Combat.OnDamageCalculated((ref DamageCalculation h) => { if (h.Weapon == myBow) h.Amount = (int)(h.Amount * 1.2f); });
+  ```
+
+  Allocation-free reads of the native record, valid inside the handler. A kiln-combat.dll before 0.2.0-dev.32.37 hands a
+  384-byte record and they read 0 (native: `KilnDamageHit` grew to 400 bytes, the new fields after the old ones).
+  `Abilities.CauseOf` (Kiln.Abilities) still gives the broader cause (summons, DoTs, skills, gems, display names).
 
 - **Several mods** chain by priority (highest first, then the order they were added). Each sees what the one before left in
   `Amount` and `Crit`; the vectors and the `Game*` values stay the game's. A handler that throws is skipped for that hit and

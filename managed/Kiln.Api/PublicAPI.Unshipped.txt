@@ -1,1 +1,3 @@
 #nullable enable
+Kiln.ActionKind.Staff = 3 -> Kiln.ActionKind
+Kiln.ActionKind.Wand = 4 -> Kiln.ActionKind
