@@ -513,9 +513,11 @@ internal static class BlocksStartup
     /// <summary>Compiles the data files of every loaded mod not done yet, one mod after the other: marked done, then compiled (a mod whose
     /// files throw stops the pass there, as it always did). Reporting can never come before or prevent a compile: the count is best
     /// effort under every failure (then the step has no total).</summary>
-    internal static void CompileLoaded()
+    /// <param name="except">A mod left for a later pass (<see cref="Blocks.Find"/> in that mod's <c>OnLoad</c>: its own files compile by name
+    /// then, the rest at the data pass, after its code defined what they name).</param>
+    internal static void CompileLoaded(string? except = null)
     {
-        if (!Mods.All.Any(Due)) return;
+        if (!Mods.All.Any(m => Due(m) && m.Id != except)) return;
         if (!_counted)
         {
             _counted = true;
@@ -532,7 +534,7 @@ internal static class BlocksStartup
         {
             foreach (var m in Mods.All)
             {
-                if (!Due(m)) continue;
+                if (!Due(m) || m.Id == except) continue;
                 Done.Add(m.Id);
                 DoneLoads[m.Id] = LoadOf(m);
                 var mod = Blocks.ModFor(m.Id, () => BlocksBridge.ServiceOwner($"blocks:{m.Id}"));

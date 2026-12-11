@@ -535,7 +535,7 @@ while the process runs. Since 0.2.0-dev.32.37:
 | Moment | Your own blocks | Another mod's blocks |
 |---|---|---|
 | `OnBoot` | the ones `BootDefinitions` staged | committed boot definitions |
-| `OnLoad` (tick thread) | defined in code: from the `Define` on. In your `blocks/*.json`: `Find` compiles the one you ask for, then and there, as a block that names it would | the ones its `OnLoad` defined; its `blocks/*.json` from its data pass on |
+| `OnLoad` (tick thread) | defined in code: from the `Define` on. In your `blocks/*.json`: `Find` compiles the one you ask for, then and there, as a block that names it would (your other data-file blocks wait for the data pass, after your code defined what they name) | a mod loaded before yours (a dependency): all of it, as your `Find` compiles the data files of the mods loaded before yours first, in load order. A mod loaded after yours: nothing yet |
 | the data pass (a tick or so after the mods load) | every `blocks/*.json` block | the same |
 | `Content.OnReady` (`ContentReadyEvent`) | all of them: Kiln compiles every loaded mod's data files before the first ready handler | all of them |
 | a game job thread (`SpellEvents`, `Combat.OnRelease`, an impact native) | what is there already: read without a lock, nothing compiled; pass the mod id | the same |

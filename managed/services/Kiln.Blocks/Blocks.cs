@@ -127,9 +127,10 @@ public static partial class Blocks
     /// mod's runtime unload: the boot content stays in the game until the process ends.
     /// <para>When (since 0.2.0-dev.32.37): a mod's own blocks are found from <c>OnLoad</c> on, those of its <c>blocks/*.json</c>
     /// too. On the tick thread, the calling mod's own name that its data files define and the data pass has not compiled yet is
-    /// compiled now (as a block that names it would), so <c>OnLoad</c> and <c>Content.OnReady</c> get the handle; Kiln also
-    /// compiles every loaded mod's data files before its first <c>Content.OnReady</c> handlers run. Another mod's data-file
-    /// block is there from that mod's data pass, and at the latest when content is ready.</para>
+    /// compiled now (as a block that names it would), so <c>OnLoad</c> and <c>Content.OnReady</c> get the handle; the data files
+    /// of the mods loaded before it (its dependencies) compile first, in load order, so what it names of theirs is there. Asked
+    /// in <c>OnLoad</c> for a block of a mod loaded before it, those mods' data files compile then too. Kiln compiles every
+    /// loaded mod's data files before its first <c>Content.OnReady</c> handlers run, at the latest.</para>
     /// <para>Threads: any. Off the tick thread (an impact native, <c>SpellEvents</c>, <c>Combat.OnRelease</c>) it reads what is
     /// there without a lock and compiles nothing, so pass <paramref name="mod"/> (a game job thread has no calling mod) and
     /// look the handles up in <c>OnLoad</c> or <c>Content.OnReady</c> once, keeping them in a field. A miss there before the
@@ -153,7 +154,10 @@ public static partial class Blocks
         if (tick)
         {
             // the calling mod's own data-file block the data pass has not reached: compiled now, as a reference by name compiles it
-            if (caller == id && CompileOwn(name) is { } own) return own;
+            if (caller == id) return CompileOwn(name);
+            // a block of a mod loaded before the caller (a dependency) whose data pass has not come: that pass now (mod code only)
+            if (caller != null && (m == null || !m.DataLoaded) && Mods.IsLoaded(id) && CompileEarlier(caller))
+                return Mods_.TryGetValue(id, out m) && m.Handles.TryGetValue(name, out h) ? h : null;
             return null;
         }
         if (m == null || !m.DataLoaded)
@@ -172,6 +176,8 @@ public static partial class Blocks
         if (BlocksBridge.ModDirectory(id).Length == 0) return null;  // no loaded mod's folder: no data files
         // the data pass compiled them all already (under the owner it chose): a miss is a miss, and the ledger stays as it is
         if (Mods_.TryGetValue(id, out var compiled) && compiled.DataLoaded) return null;
+        // what the block names of the mods loaded before this one (its dependencies) is there first
+        CompileEarlier(id);
         var m = CallerMod();
         if (m.Handles.TryGetValue(name, out var h)) return h;
         if (!m.Pending.TryGetValue(name, out var compile) || !m.Compiling.Add(name)) return null;
@@ -188,6 +194,29 @@ public static partial class Blocks
         {
             m.Compiling.Remove(name);
         }
+    }
+
+    // The data files of the loaded mods other than the caller (the mods loaded before it: its dependencies) compile now, in load order and
+    // as Kiln's own work, as the data pass would at its next tick (the mods all load before it comes). The caller's own other blocks stay
+    // for the data pass, after its code defined what they may name. False: nothing was due.
+    private static bool CompileEarlier(string caller)
+    {
+        if (BootFrame.Current != null || KindTransaction.Current != null || !BlocksStartup.PassDue) return false;
+        var outer = ModContext.CurrentMod;
+        ModContext.CurrentMod = null;
+        try
+        {
+            BlocksStartup.CompileLoaded(except: caller);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            BlocksBridge.Log(LogLevel.Warn, $"blocks: compiling the data files of the mods loaded before {caller} stopped: {e.Message} (the data pass goes on)");
+        }
+        finally
+        {
+            ModContext.CurrentMod = outer;
+        }
+        return true;
     }
 
     /// <summary>Whether this is the tick thread: false when nothing can say (no game). A test sets <see cref="TickThreadForTests"/> on its thread.</summary>

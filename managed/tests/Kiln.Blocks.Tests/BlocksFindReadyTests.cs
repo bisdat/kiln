@@ -80,6 +80,36 @@ public sealed class BlocksFindReadyTests : IDisposable
         Assert.NotNull(Blocks.Find("edge", id));
     }
 
+    // A block of the mod's own that names a block of a mod loaded before it (its dependency), asked in the mod's OnLoad: the mods
+    // load before the first data pass, so the dependency's data files compile first (load order, as the data pass), then the asked one.
+    [Fact]
+    public void A_dependencys_data_file_blocks_compile_first_when_the_mod_asks_in_OnLoad()
+    {
+        var a = Uid("dep-a");
+        var b = Uid("dep-b");
+        var (ea, _) = Mod(a, """{ "format": 1, "effects": { "fine": { "heal": 1 }, "kind": { "heal": 2 } } }""");
+        var (eb, cb) = Mod(b, $$"""{ "format": 1, "effects": { "uses": { "then": [ "{{a}}:fine" ] }, "other": { "heal": 3 } } }""");
+        ModsBackend.Current = new ListedMods(ea, eb);
+        Blocks.TickThreadForTests = true;
+
+        ModContext.CurrentMod = cb;  // b's OnLoad, before any data pass
+        var uses = Blocks.Find("uses");
+        var fine = Blocks.Find("fine", a);
+        ModContext.CurrentMod = null;
+        Assert.NotNull(uses);  // red before: "no block fine in mod <a> (is it loaded before this one?)", null
+        Assert.NotNull(fine);
+        Assert.NotNull(Blocks.Find("kind", a));  // the dependency's whole data pass, in load order
+        Assert.Null(Blocks.Find("other", b));    // b's other blocks wait for the data pass, after its code
+        Assert.True(BlocksStartup.PassDue);
+
+        BlocksStartup.CompileLoaded();
+        Assert.Same(uses, Blocks.Find("uses", b));
+        Assert.Same(fine, Blocks.Find("fine", a));
+        Assert.NotNull(Blocks.Find("other", b));
+        Assert.Empty(Blocks.Report()[a].Errors);
+        Assert.Empty(Blocks.Report()[b].Errors);
+    }
+
     [Fact]
     public void Content_ready_compiles_every_loaded_mods_data_files_before_its_handlers()
     {
