@@ -1,5 +1,10 @@
 # Blocks (Kiln.Blocks): core, part 1 of 2
 
+## AbsorbBlock `upcoming` — An absorb shield (temporary health) on a status: `Absorbs = new AbsorbBlock { Amount = 50, OnAbsorb = [Effects.Burn] }`, in JSON...
+- `Amount { get; init; } -> int` — The health points it absorbs in all, 1 or more.
+- `OnAbsorb { get; init; } -> IReadOnlyList<EffectRef>?` — Runs on whoever dealt a hit the shield absorbed part of: a thorns, a hit back.
+- `Types { get; init; } -> IReadOnlyList<DamageType>?` — The damage it absorbs: null, every type; else only the share of a hit of these types (the game's own split of the hit).
+
 ## AreaAffects — Whom an area, a cone, a beam, a zone or a chain reaches, judged from the caster by the game's own enemy and friend checks.
 enum: Enemies, Friends
 
@@ -143,6 +148,7 @@ enum: PendingContent, Applied, Refused, Removed
 - `static MovesStatus(BlockHandle<WeaponBlock> weapon) -> MoveApplicationResult` `0.2.3` — Where a weapon's moves with follow-ups are: waiting for the game's data, applied, refused (and why), or removed with...
 - `static RegisterKind<T>(BlockKindDescriptor descriptor, IBlockKind<T> compiler) -> BlockKindResult` `0.2.3` — Registers a block kind as the calling mod's: a record of the mod's own (`T`) and the pure compiler that turns it...
 - `static Report() -> IReadOnlyDictionary<string, (IReadOnlyList<string> Blocks, IReadOnlyList<string> Errors)>` — The mods with blocks, each with its block names and the errors of its data files.
+- `static StatusOn(EntityId entity, BlockHandle status) -> StatusHold?` `upcoming` — What Kiln keeps for `entity`'s `status` while it runs: what is left of its shield, whether a stun holds it (a HUD...
 - `static Warnings(string? mod = null) -> IReadOnlyList<string>` — What is not wrong but may not be what was meant: a block renamed without `Was`.
 
 ## BlockUi `0.2.17` — UI blocks at run time: a window's state (`WindowBlock.State`), a mod's own data for tables and trees (`Bindings`), the live game values windows show, and commands run...
@@ -275,7 +281,7 @@ enum: Target, Caster
 - `Name { get; } -> string?` — The effect's name: `mod:name` when made from a handle.
 
 ## Flinch — How hard a hit makes its target flinch: the game's hit reaction, by its number.
-enum: None, VeryLight, Light, Medium, Heavy
+enum: None, VeryLight, Light, Medium, Heavy, Boss `upcoming`, LongStun `upcoming`, TrapStun `upcoming`, ThrowIntoAir `upcoming`
 
 ## IBlock — Something `Blocks.Define` takes: a spell, a weapon, a status, an effect.
 

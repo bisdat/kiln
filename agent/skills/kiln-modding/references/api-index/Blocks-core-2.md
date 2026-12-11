@@ -192,6 +192,8 @@ enum: Points, Share, Resist
 - `Status { get; init; } -> StatusRef` — The status to put on.
 
 ## StatusBlock — A buff or debuff: its own block, made of effects.
+- `Absorbs { get; init; } -> AbsorbBlock?` `upcoming` — A shield: damage whoever has it takes is taken from this pool first, until it is used up or the status ends.
+- `Controls { get; init; } -> StatusControl` `upcoming` — What it stops whoever has it doing: `StatusControl.Root` (no moving) or `StatusControl.Stun` (a creature stands and...
 - `Description { get; init; } -> string?` — What the status does, as players read it.
 - `Icon { get; init; } -> string?` — The icon, when it is not the look's: a `GameBuffs` constant, whose icon it takes, or a PNG in the mod's folder...
 - `Kind { get; init; } -> StatusKind` — Whether it is a buff or a debuff: the slot it takes in the buff bar, and the look it gets when `StatusBlock.Look`...
@@ -209,6 +211,9 @@ enum: Points, Share, Resist
 - `Vfx { get; init; } -> VfxRef?` — A VFX on whoever has it, for as long as they have it.
 - `Was { get; init; } -> string?` — The name this block had before a rename.
 - `While { get; init; } -> PlayerStateRef?` — A player has it for as long as they are in this state: any of the game's, `PlayerStateId.Gliding`, in JSON a name...
+
+## StatusControl `upcoming` — What a status stops its holder doing (`StatusBlock.Controls`).
+enum: None, Root, Stun
 
 ## StatusKind — Whether a status is a buff or a debuff.
 enum: Debuff, Buff
@@ -283,7 +288,9 @@ enum: Local, Server
 - `Offset { get; init; } -> Vector3` — Metres from the slot, in the slot's own axes.
 - `Parameters { get; init; } -> Dictionary<string, VfxValue>?` — Named parameters.
 - `Seconds { get; init; } -> double?` — On an effect, how long it plays.
+- `Size { get; init; } -> float?` `upcoming` — How big it draws: a Kiln VFX's `size` factor, a game VFX's size parameter (`VfxLayout.SizeParameter`...
 - `Slot { get; init; } -> VfxSlot?` — Where on the body it shows, where there is a body.
+- `Tint { get; init; } -> string?` `upcoming` — A colour (`"#rrggbb"` or `"#rrggbbaa"`) for the VFX: a Kiln VFX's `color`, a game VFX's colour parameter...
 
 ## VfxSlot — A place on a body: the game's attachment slots.
 enum: Root, Head, Chest, LeftHand, RightHand, Feet, Weapon
