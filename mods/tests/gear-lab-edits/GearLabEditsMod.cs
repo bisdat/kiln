@@ -40,6 +40,18 @@ public sealed class GearLabEditsMod : Mod
             Stats = new WeaponStats { Level = 5, Overcharge = 0.5 },
             Primary = new WandAttack { Cast = new CastBlock { ManaCost = 1 }, Moves = WandMoves.Spread, Multishot = 2, Delivery = Bolt(80) },
         });
+        // attr-gear review, after the attr-custom merge: a bow with two extra arrows (Combat.OnRelease), a sword with a mod attribute bonus
+        Blocks.Define("x-bow", new WeaponBlock
+        {
+            Name = "Lab Extra Arrow Bow", Class = WeaponClass.Bow,
+            Stats = new WeaponStats { Level = 5, ExtraArrows = 2 },
+        });
+        var focus = Attributes.Define("focus", new() { DisplayName = "Lab Focus", Format = AttributeFormat.Points });
+        Blocks.Define("focus-sword", new WeaponBlock
+        {
+            Name = "Lab Focus Sword", Class = WeaponClass.Sword,
+            Stats = new WeaponStats { Level = 5, Power = 10, Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.Of(focus)] = 5 } },
+        });
         Blocks.Define("plain-wand", new WandBlock
         {
             Name = "Lab Plain Wand",
