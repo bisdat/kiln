@@ -57,6 +57,8 @@ internal static class ConsoleControl
     static ConsoleControl()
     {
         Chat.Rows.Ensure();  // Kiln.Chat's start (ServiceTick.AutoStart): its capability rows, before a mod asks
+        // chat.json read on the pool now, not at the first chat line on the tick (HTR, 2026-12-10: a slow disk held the world)
+        if (ChatConfig.FilePath is { } chatJson) WatchedFiles.Watch(chatJson);
         ServiceTick.Add("kiln console", OnTick);
         CommandIndexNetwork.StartServer();
         ChatCompletionNetwork.StartServer(); // optional completion channel, player-scoped tick checks

@@ -86,7 +86,8 @@ internal sealed class CookIndex
         // server tick, and a stat there waited for a slow disk; HTR, 2026-12-10)
         var seen = WatchedFiles.Get(file, read: false);
         var stamp = seen.Exists ? new DateTime(seen.Stamp.Ticks, DateTimeKind.Utc) : DateTime.MinValue;
-        if (ByDir.TryGetValue(dir, out var have) && have.Stamp == stamp) return have;
+        // not looked at yet (first asked on the tick): the index it has stands until the off-tick look has stat'ed the file
+        if (ByDir.TryGetValue(dir, out var have) && (have.Stamp == stamp || seen.Pending)) return have;
         var idx = Load(modId, dir, file, stamp);
         ByDir[dir] = idx;
         foreach (var c in idx.Cues.Values) CueByGuid[c.Id.Cue] = c;

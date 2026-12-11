@@ -622,6 +622,18 @@ internal static unsafe class SidecarServer
 
     internal static SidecarServerCore? Core => _core;
 
+    /// <summary>Kiln.Replication's start: network.json is read on the pool now, not at the first extension's tick.</summary>
+    internal static void WatchFiles()
+    {
+        try
+        {
+            if (NetworkConfig.FilePath is { } path) WatchedFiles.Watch(path);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+        }
+    }
+
     /// <summary>The first extension: the service tick drives the server's part from here on.</summary>
     internal static void Start()
     {

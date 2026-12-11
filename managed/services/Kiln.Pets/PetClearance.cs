@@ -232,6 +232,11 @@ internal static class PetClearance
         if (now - s.CheckedAt < RecheckSeconds) return s.Entries;
         s.CheckedAt = now;
         var text = WatchedFiles.Get(path);
+        if (text.Pending)
+        {
+            s.CheckedAt = double.NegativeInfinity;  // its first read runs off the tick now: look again at the next ask
+            return s.Entries;
+        }
         if (ReferenceEquals(text, s.Text)) return s.Entries;
         s.Text = text;
         s.Entries = [];

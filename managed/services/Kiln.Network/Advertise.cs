@@ -108,6 +108,21 @@ internal static partial class NetAdvertise
     private static string? _generatedId;
     private static volatile Tuple<WatchedFiles.Text, string?>? _nameCache;  // the file as read, and its name
 
+    private static string ServerConfigFile => Path.Combine(KilnPaths.Server, "enshrouded_server.json");
+
+    /// <summary>Kiln.Network's start: enshrouded_server.json is read on the pool now, before a join asks for the name.</summary>
+    internal static void WatchFiles()
+    {
+        try
+        {
+            WatchedFiles.Watch(ServerConfigFile);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            // no server folder (a client): the name is asked of nothing
+        }
+    }
+
     public static string IdFile => Path.Combine(KilnPaths.Root, "data", "kiln-network", "server-id");
 
     /// <summary>network.json serverId, else kiln/data/kiln-network/server-id (generated once: "srv-" + 12 hex).</summary>
@@ -145,7 +160,7 @@ internal static partial class NetAdvertise
         {
             // looked at off the tick (WatchedFiles; asked at every REJECT/WELCOME on the server tick, where a stat waited for a
             // slow disk: HTR, 2026-12-10)
-            var text = WatchedFiles.Get(Path.Combine(KilnPaths.Server, "enshrouded_server.json"));
+            var text = WatchedFiles.Get(ServerConfigFile);
             if (_nameCache is { } cached && ReferenceEquals(cached.Item1, text)) return cached.Item2;
             if (text.Content is null) return null;
             using var doc = JsonDocument.Parse(text.Content, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });

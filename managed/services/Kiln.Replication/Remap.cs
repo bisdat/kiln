@@ -235,12 +235,28 @@ internal static unsafe class ItemRemap
     // The file as the off-tick look last found it (WatchedFiles: both answers below are asked on the server tick, per step and
     // per peer, and they stat'ed the file each time; HTR, 2026-12-10: a stat on the tick held the hosted world on a slow disk).
     private static WatchedFiles.Text? _cfgText;
+
+    private static string ConfigFilePath => Path.Combine(KilnPaths.Config, "replication.json");
+
+    /// <summary>Kiln.Replication's start: replication.json is read on the pool now; until then (Pending) both answers below
+    /// are their defaults ("refuse", "show").</summary>
+    internal static void WatchFiles()
+    {
+        try
+        {
+            WatchedFiles.Watch(ConfigFilePath);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+        }
+    }
+
     private static bool _allow;
     internal static bool AllowWithoutRemap()
     {
         try
         {
-            var text = WatchedFiles.Get(Path.Combine(KilnPaths.Config, "replication.json"));
+            var text = WatchedFiles.Get(ConfigFilePath);
             if (ReferenceEquals(text, _cfgText)) return _allow;
             _cfgText = text;
             var was = _allow;
@@ -276,7 +292,7 @@ internal static unsafe class ItemRemap
     {
         try
         {
-            var text = WatchedFiles.Get(Path.Combine(KilnPaths.Config, "replication.json"));
+            var text = WatchedFiles.Get(ConfigFilePath);
             if (ReferenceEquals(text, _showText)) return _show;
             _showText = text;
             var was = _show;

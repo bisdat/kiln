@@ -531,8 +531,9 @@ internal sealed class MemberStore(string path)
             // the file as the off-tick look found it (WatchedFiles: no stat on the server tick every 25 steps while it is broken;
             // HTR, 2026-12-10, a stat on the tick held the hosted world on a slow disk): read again once the look could read
             // it (broken by access) or it changed (broken content)
-            if (_broken is not null && (_brokenByAccess ? WatchedFiles.Get(Path) is var seen && (seen.Content is not null || !seen.Exists)
-                    : StampOf(WatchedFiles.Get(Path)) != _brokenStamp))
+            // (a look not done yet, Pending, is no news: the file stays broken until the look has seen it)
+            if (_broken is not null && WatchedFiles.Get(Path) is { Pending: false } seen &&
+                (_brokenByAccess ? seen.Content is not null || !seen.Exists : StampOf(seen) != _brokenStamp))
             {
                 _records = null;
                 _broken = null;
