@@ -35,7 +35,7 @@ public sealed class ModAttributeBlockTests : IDisposable
     {
         var s = Stat.Of(_echo);
         Assert.Equal("kiln:spell-echo", s.Key);
-        Assert.Equal(_echo.GuidOf(ModAttributeSlot.Adder), s.Attribute);  // the value's modifiers go to the Adder
+        Assert.Equal(_echo.Guid, s.Attribute);  // the attribute itself: a modifier of it goes to the Adder
         Assert.False(s.Whole);
         Assert.False(s.Subtract);
         Assert.Equal(s, Stat.Of(_echo, ModAttributeSlot.Adder));
@@ -84,7 +84,7 @@ public sealed class ModAttributeBlockTests : IDisposable
         var b = EquipBonus.Of(_echo);
         Assert.Equal("kiln:spell-echo", b.Key);
         Assert.Equal("", b.Config);
-        Assert.Equal(_echo.GuidOf(ModAttributeSlot.Adder), b.Attribute);
+        Assert.Equal(_echo.Guid, b.Attribute);
         Assert.Equal(Guid.Empty, EquipBonus.Health.Attribute);
         Assert.Equal("Percentage", b.Format);
         Assert.Equal("Normal", EquipBonus.Of(_rage).Format);
@@ -97,7 +97,7 @@ public sealed class ModAttributeBlockTests : IDisposable
         Compiler.Lower(mod, "echoing", new PerkBlock { Name = "Echoing", Modifies = { [Stat.Of(_echo)] = 0.15 } });
         var listing = Listing(mod);
         Assert.Contains("applyAttributeValue(", listing);
-        Assert.True(Holds(mod, _echo.GuidOf(ModAttributeSlot.Adder)), listing);
+        Assert.True(Holds(mod, _echo.Guid), listing);
     }
 
     [Fact]
@@ -119,7 +119,7 @@ public sealed class ModAttributeBlockTests : IDisposable
         var apply = Array.FindIndex(lines, l => l.Contains("applyAttributeValue(") && l.Contains("wornAttr0"));
         var revert = Array.FindIndex(lines, l => l.Contains("revertApplyAttributeValue(") && l.Contains("wornAttr0"));
         Assert.True(apply >= 0 && revert > apply, listing);
-        Assert.True(Holds(mod, _echo.GuidOf(ModAttributeSlot.Adder)), listing);
+        Assert.True(Holds(mod, _echo.Guid), listing);
     }
 
     [Fact]

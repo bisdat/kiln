@@ -259,16 +259,16 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
     /// <summary>A mod's own attribute as a stat (<see cref="Attributes.Define"/>): a perk, a status, a talent, an affix or a
     /// skill node that names it grants it through the game's own modifier, as it grants the game's attributes
     /// (<c>Modifies = { [Stat.Of(echo)] = 0.15 }</c>). By default a modifier changes the attribute's Adder (a plain add to
-    /// its value); <paramref name="slot"/> picks its Base or its Multiplier instead. Its key is the attribute's
-    /// (<c>"mymod:spell-echo"</c>, with <c>":base"</c> or <c>":multiplier"</c> for those slots), which JSON takes too.
-    /// Since 0.2.0-dev.32.37.</summary>
+    /// its value: the stat names the attribute itself, <see cref="ModAttribute.Guid"/>); <paramref name="slot"/> picks its
+    /// Base or its Multiplier instead. Its key is the attribute's (<c>"mymod:spell-echo"</c>, with <c>":base"</c> or
+    /// <c>":multiplier"</c> for those slots), which JSON takes too. Since 0.2.0-dev.32.37.</summary>
     /// <exception cref="ArgumentNullException"><paramref name="attribute"/> is null.</exception>
     public static Stat Of(ModAttribute attribute, ModAttributeSlot slot = ModAttributeSlot.Value)
     {
         ArgumentNullException.ThrowIfNull(attribute);
-        var key = slot is ModAttributeSlot.Value or ModAttributeSlot.Adder ? attribute.Key : attribute.Key + ":" + slot.ToString().ToLowerInvariant();
-        return new Stat(key, attribute.GuidOf(slot == ModAttributeSlot.Value ? ModAttributeSlot.Adder : slot),
-            Whole: attribute.Whole && slot != ModAttributeSlot.Multiplier);
+        var adder = slot is ModAttributeSlot.Value or ModAttributeSlot.Adder;
+        return new Stat(adder ? attribute.Key : attribute.Key + ":" + slot.ToString().ToLowerInvariant(),
+            attribute.GuidOf(adder ? ModAttributeSlot.Value : slot), Whole: attribute.Whole && slot != ModAttributeSlot.Multiplier);
     }
 
     /// <summary>A mod attribute's stat named by its key (<c>"mymod:spell-echo"</c>, <c>"mymod:spell-echo:base"</c>); null
@@ -285,7 +285,7 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
             return Of(a, slot);
         if (!ModAttribute.TryParseKey(key, out var name, out var s)) return null;
         ModAttributeKeys.Watch(name);
-        var g = ModAttribute.MakeGuid(name, (int)(s == ModAttributeSlot.Value ? ModAttributeSlot.Adder : s));
+        var g = ModAttribute.MakeGuid(name, (int)(s == ModAttributeSlot.Adder ? ModAttributeSlot.Value : s));
         return new Stat(s is ModAttributeSlot.Value or ModAttributeSlot.Adder ? name : name + ":" + s.ToString().ToLowerInvariant(), g);
     }
 }

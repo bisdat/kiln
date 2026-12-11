@@ -423,6 +423,11 @@ internal static unsafe class ModAttributeRegistry
             Ids.TryGetValue(id, out var x)
                 ? (x.Slot == ModAttributeSlot.Value ? x.Attribute.DisplayName : $"{x.Attribute.DisplayName} ({x.Slot})", DisplayNameSource.Mod)
                 : null;
+        ModAttributeNames.Identity = static id =>
+            Ids.TryGetValue(id, out var x)
+                ? (x.Slot == ModAttributeSlot.Value ? x.Attribute.Key : x.Attribute.Key + ":" + x.Slot.ToString().ToLowerInvariant(),
+                    x.Attribute.GuidOf(x.Slot), x.Attribute.Format)
+                : null;
     }
 
     public static IReadOnlyList<ModAttribute> All => _all;

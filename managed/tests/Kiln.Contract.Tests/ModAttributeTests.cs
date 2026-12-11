@@ -163,6 +163,10 @@ public sealed unsafe class ModAttributeTests : FakeTableTest
         Assert.Equal("Spell Echo (Multiplier)", echo.IdOf(ModAttributeSlot.Multiplier).DisplayName);
         Assert.Equal("15%", echo.DisplayValue(0.15));
         Assert.Contains(echo, Attributes.Mods);
+        // what attr-core's AttributeId asks for an id its catalog lacks: the key, the GUID and the format
+        Assert.Equal(("writer:spell-echo", echo.Guid, AttributeFormat.Percent), ModAttributeNames.FindIdentity(echo.Id.Value));
+        Assert.Equal(("writer:spell-echo:base", echo.GuidOf(ModAttributeSlot.Base), AttributeFormat.Percent), ModAttributeNames.FindIdentity(echo.IdOf(ModAttributeSlot.Base).Value));
+        Assert.Null(ModAttributeNames.FindIdentity(0x12345678));
     }
 
     [Fact]
