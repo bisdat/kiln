@@ -442,3 +442,11 @@ enum: Carrier, Exact
 
 ## ExplosionTargets `upcoming` — Whom an explosion hits.
 enum: NotFriends, Everyone
+
+## GemAttribution `0.2.51` — Provenance tying a damage hit, buff, or entity back to the player and socketed gem that caused it.
+- `DisplayName { get; } -> string` — Readable display name of the gem (never null).
+- `Gem { get; } -> EquippedGem` — The socketed gem and slot metadata.
+- `Info { get; } -> GemInfo?` — Static catalog details of the gem, or null when the gem item is unknown locally.
+- `Kind { get; } -> GemDamageKind` — How the gem caused the damage (direct impact, lingering buff, spawned hazard, summoned creature, or mod trigger).
+- `OriginEntity { get; } -> EntityId` — The gem impact, buff entity, spawned hazard, or summoned creature directly behind the hit (`EntityId.None` when...
+- `Player { get; } -> EntityId` — The player wearing the gem that caused the effect.

@@ -1,23 +1,5 @@
 # Abilities (Kiln.Abilities): part 3 of 3
 
-## ImpactOptions — Options of `Abilities.RunImpact` / `Abilities.RunProgram`.
-- `Components { get; init; } -> IReadOnlyList<SpawnComponent>?` — More spawn components (kiln.spawn's `SpawnOptions.Components`).
-- `Configs { get; init; } -> ImpactConfigs?` — Config values for the instance (see `ImpactConfigs`).
-- `Faction { get; init; } -> byte?` — The impact's faction (FactionType: Player 7, PlayerAlly 11, Vukah 3, ...).
-- `Root { get; init; } -> EntityId` — The caster: the impact's ImpactHierarchy root and parent (kill credit, faction and same-root filters: the caster is...
-- `Tag { get; init; } -> string?` — The tag kiln.spawn stores for the spawned entity (`SpawnOptions.Tag`).
-- `Track { get; init; } -> bool` — Record the entity in kiln.spawn's per-world list (default: no; impacts are short-lived and never saved: they always...
-- `YawDegrees { get; init; } -> float` — The spawned entity's yaw in degrees about the up axis.
-
-## ImpactOrphanedEvent `upcoming` — A tracked instance was seen orphaned for the first time (`Impacts.Track`): nothing names it any more and the game will never end it.
-- `Instance { get; } -> ImpactInstanceInfo` — The instance when Kiln saw it orphaned.
-- `Reason { get; } -> ImpactOrphanReason` — Why it is orphaned.
-- `Step { get; } -> ulong` — The step Kiln saw it in.
-- `Template { get; } -> Guid` — Its template (`Guid.Empty` when not known).
-
-## ImpactOrphanReason `upcoming` — Why an instance is orphaned (`ImpactInstanceInfo.Reason`).
-enum: None, EntityGone, ImpactGone, Replaced
-
 ## ImpactPool `upcoming` — One reading of the server world's impact pool (`Impacts.Pool`).
 - `ImpactPool(long Live, long LivePeak, long UsedBytes, long PeakBytes, long CapacityBytes, int Tracks)`
 - `CapacityBytes { get; init; } -> long` — The allocator's size in bytes (16 MiB per server world on every build seen; a client world has no pool).
@@ -505,6 +487,26 @@ enum: Neutral
 - `SpellTargetProfile(SpellTargetKind Kind)`
 - `Kind { get; init; } -> SpellTargetKind` — The kind of target.
 - `static Neutral { get; } -> SpellTargetProfile` — One eligible, dry, neutral target (no armour, no susceptibility).
+
+## SummonDespawn `upcoming` — When Kiln takes a summon away with its caster (`SummonOptions.DespawnWith`, `SummonBlock.DespawnWith`).
+enum: Caster, Never
+
+## SummonOptions `upcoming` — How `Summons.Track` keeps a summon.
+- `DespawnWith { get; init; } -> SummonDespawn` — When Kiln takes it away with its caster.
+- `Group { get; init; } -> string?` — What it is counted with for its caster (`Summons.Count`, `Summons.MakeRoom`): any name, such as "skeletons".
+- `Lifetime { get; init; } -> double?` — Seconds it lives, counted from now (more than 0).
+
+## SummonOverflow `upcoming` — What a cap does when the caster has as many as it allows (`Summons.MakeRoom`, `SummonBlock.OnMax`).
+enum: ReplaceOldest, Refuse
+
+## Summons `upcoming` — Summons and their casters, on the server: Kiln takes a tracked summon away when its caster dies (the game's dead state) or leaves, when the mod that tracked it...
+- `static Count(EntityId owner, string? group = null) -> int` — How many tracked summons `owner` has (in `group`; null: in all).
+- `static Despawn(EntityId owner, string? group = null) -> int` — Takes `owner`'s tracked summons (in `group`; null: all) away now; returns how many.
+- `static MakeRoom(EntityId owner, string group, int max, int incoming = 1, SummonOverflow onMax = SummonOverflow.ReplaceOldest) -> bool` — A cap of `max` on `owner`'s summons in `group`, before `incoming` new ones: with `SummonOverflow.ReplaceOldest` the...
+- `static Of(EntityId owner, string? group = null) -> IReadOnlyList<EntityId>` — `owner`'s tracked summons (in `group`; null: in all), oldest first.
+- `static OwnerOf(EntityId summon) -> EntityId` — The caster a tracked summon belongs to, or none.
+- `static Release(EntityId summon) -> bool` — Stops tracking `summon` and leaves it in the world.
+- `static Track(EntityId summon, EntityId owner, SummonOptions? options = null) -> bool` — Starts tracking `summon` as `owner`'s (its caster).
 
 ## TerrainBlast `upcoming` — A crater for `ExplosionSpec.Terrain`: a terrain blast at the explosion's centre.
 - `TerrainBlast(float Radius, TerrainStrength Strength)`
