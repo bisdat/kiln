@@ -556,13 +556,13 @@ public sealed class AimEffectsTestMod : Mod
         {
             var at = World.Position(vukah)!.Value;
             var h0 = Abilities.Attributes.Get(vukah, AbilityResource.Health) ?? 0;
-            var r = await Explosions.Explode(at with { Y = at.Y + 1 }, new ExplosionSpec { Radius = 1.5f, ExactRadius = true, Owner = bot.Entity, Damage = new DamageSetup { Fire = 20 }, Look = ExplosionLook.None });
+            var r = await Explosions.Explode(at with { Y = at.Y + 1 }, new ExplosionSpec { Radius = 1.5f, ExactRadius = true, Owner = bot.Entity, Targets = ExplosionTargets.Everyone, Damage = new DamageSetup { Fire = 20 }, Look = ExplosionLook.None });
             await Steps(20);
             var h1 = Abilities.Attributes.Get(vukah, AbilityResource.Health) ?? 0;
             Info($"fire hit: {r}; health {h0} -> {h1}");
             return (int)(h0 - h1);
         }
-        // a fresh Vukah took no hit of the blast before something of the bot's touched it (run5: four blasts, 0 each): wake it first
+        // a fresh Vukah took no hit of an owned NotFriends blast until the bot's status was on it (runs 5-6): the blast hits everyone
         Info($"wake the Vukah: {await Combat.Damage(vukah, 1, bot.Entity)}");
         await Steps(30);
         var plain = await FireHit();
