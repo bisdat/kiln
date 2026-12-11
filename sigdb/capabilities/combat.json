@@ -1644,7 +1644,7 @@
             "combat/release.params_rot",
             "combat/release.params_consume"
           ],
-          "at": "native/services/combat/release_core.h:179-180"
+          "at": "native/services/combat/release_core.h:182-183"
         }
       ],
       "api": [
@@ -1679,11 +1679,11 @@
             "combat/release.params_rot",
             "combat/release.params_consume"
           ],
-          "at": "native/services/combat/release_core.h:179-180"
+          "at": "native/services/combat/release_core.h:182-183"
         }
       ],
       "evidence": [
-        "native/core/abi/services/kiln_combat_release.h:50"
+        "native/core/abi/services/kiln_combat_release.h:56"
       ],
       "confidence": "checked",
       "note": "highest class of its table: combat.release"
@@ -1705,7 +1705,7 @@
         {
           "symbol": "combat/RegenRate",
           "mode": "steer",
-          "at": "native/services/combat/costregen.cpp:249"
+          "at": "native/services/combat/costregen.cpp:251"
         }
       ],
       "writes": [
@@ -1714,15 +1714,15 @@
           "via": [
             "combat/RegenRate"
           ],
-          "at": "native/services/combat/costregen.cpp:184"
+          "at": "native/services/combat/costregen.cpp:186"
         }
       ],
       "api": [
         "Combat.OnRegen"
       ],
       "evidence": [
-        "native/services/combat/costregen.cpp:403",
-        "managed/services/Kiln.Combat/CostRegen.cs:257"
+        "native/services/combat/costregen.cpp:407",
+        "managed/services/Kiln.Combat/CostRegen.cs:268"
       ],
       "confidence": "checked",
       "note": "static only so far (sigdb test on server 27235125 and client 27234833); a lab run has not exercised it"
@@ -1745,7 +1745,7 @@
         {
           "symbol": "combat/CostResult",
           "mode": "steer",
-          "at": "native/services/combat/costregen.cpp:231"
+          "at": "native/services/combat/costregen.cpp:233"
         }
       ],
       "writes": [
@@ -1754,15 +1754,15 @@
           "via": [
             "combat/CostResult"
           ],
-          "at": "native/services/combat/costregen.cpp:166"
+          "at": "native/services/combat/costregen.cpp:168"
         }
       ],
       "api": [
         "Combat.OnCost"
       ],
       "evidence": [
-        "native/services/combat/costregen.cpp:401",
-        "managed/services/Kiln.Combat/CostRegen.cs:216"
+        "native/services/combat/costregen.cpp:405",
+        "managed/services/Kiln.Combat/CostRegen.cs:226"
       ],
       "confidence": "checked",
       "note": "static only so far (sigdb test on server 27235125 and client 27234833); a lab run has not exercised it"
@@ -1798,7 +1798,7 @@
         }
       ],
       "evidence": [
-        "native/core/abi/services/kiln_combat_resources.h:44"
+        "native/core/abi/services/kiln_combat_resources.h:51"
       ],
       "confidence": "checked"
     }
