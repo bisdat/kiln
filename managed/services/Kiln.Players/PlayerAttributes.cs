@@ -929,7 +929,7 @@ internal static unsafe class WorldFacts
     private static byte* One(uint hash, ref EntityId cached, out uint size)
     {
         size = 0;
-        var w = GameTypes.World;
+        var w = ReflectedValue.World;  // kiln.world's server-world table (Kiln.Api's component reads use it too)
         if (w == null || w->Header.Size < (uint)sizeof(WorldPrefix) || w->Find == null || w->Component == null) return null;
         uint sz = 0;
         if (!cached.IsNone && w->Component(cached.Value, hash, &sz) is var known && known != null)
@@ -966,7 +966,6 @@ internal static unsafe class WorldFacts
             _ => null,
         };
     }
-}
 }
 
 public sealed partial record Player
