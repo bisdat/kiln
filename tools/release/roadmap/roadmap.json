@@ -6397,6 +6397,12 @@
           "gamePending": true
         },
         {
+          "title": "A clear step track for launcher progress",
+          "text": "The launcher's progress indicator is a step track: running, done, failed with a cross, or canceled, readable in every theme and with screen readers (requested by HadToRegister).",
+          "area": "launcher",
+          "kind": "improved"
+        },
+        {
           "title": "Less disk work while a world loads and plays",
           "text": "Settings files are read in the background, never on the server step; the first save clean-up waits until after load-in and runs at the lowest disk priority; registry.json is written once a minute and the console folder checked once a second. Reported by HadToRegister.",
           "area": "core",
