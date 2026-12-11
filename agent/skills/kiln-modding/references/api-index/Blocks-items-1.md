@@ -123,6 +123,7 @@ enum: Head, UpperBody, Arms, LowerBody, Feet
 ## EquipBonus — A stat a piece of gear adds while it is worn or held: one of the item configs the game's equipment program turns into the wearer's attributes (all 117 of them...
 - `EquipBonus(string Key, string Config, uint Row, string Format, bool Whole)`
 - `static readonly ArrowFireTime -> EquipBonus` `upcoming` — Bow shot time after the draw (negative: faster), a share: 0.05 is 5%.
+- `Attribute { get; init; } -> Guid` `upcoming` — The mod attribute this bonus grants (`EquipBonus.Of`); `Guid.Empty` for a bonus of the game's equipment program...
 - `Attributes { get; init; } -> IReadOnlyList<AttributeId>` `upcoming` — The game's attributes the value goes to (`GameAttributes`: `GameAttributes.CritChance_Adder_Melee`); three for the...
 - `static readonly BackstabDamage -> EquipBonus` `upcoming` — Backstab damage, a share: 0.05 is 5%.
 - `static readonly Block -> EquipBonus` `upcoming` — Block, points.
@@ -192,6 +193,7 @@ enum: Head, UpperBody, Arms, LowerBody, Feet
 - `static readonly MeleeShroudDamage -> EquipBonus` `upcoming` — Shroud damage dealt in melee, a share: 0.05 is 5%.
 - `static readonly MercilessDamage -> EquipBonus` `upcoming` — Merciless attack damage, a share: 0.05 is 5%.
 - `static readonly MetalMining -> EquipBonus` `upcoming` — Metal mining strength, a share: 0.05 is 5%.
+- `static Of(ModAttribute attribute, ModAttributeSlot slot = ModAttributeSlot.Value) -> EquipBonus` `upcoming` — A mod's own attribute as a gear bonus (`Attributes.Define`): `Bonus = { [EquipBonus.Of(echo)] = 0.15 }` on armour...
 - `static readonly OneHandedDamage -> EquipBonus` `upcoming` — One-handed melee damage, a share: 0.05 is 5%.
 - `static readonly ParryBase -> EquipBonus` `upcoming` — Parry power, the base the parry multiplier scales, a number (the game's weapons: 0.12 to 1.2).
 - `static readonly PhysicalArmor -> EquipBonus` `upcoming` — Physical armour points, points.
@@ -346,10 +348,3 @@ enum: Each, One
 - `LootStack(string Item, int Count)`
 - `Count { get; init; } -> int` — How many, 1..65535.
 - `Item { get; init; } -> string` — The item's name in the game.
-
-## LootTableBlock — A table of what drops.
-- `DropsLike { get; init; } -> ItemRef?` — Not a field of a loot table: see `DropPlace.DropsLike`.
-- `Entries { get; init; } -> IReadOnlyList<LootEntry>` — What can come up.
-- `Pick { get; init; } -> LootPick` — What one roll does: every entry tries its own chance, or one entry is picked by weight.
-- `Rolls { get; init; } -> int` — How many times the table rolls, 1..64.
-- `Table { get; init; } -> string?` — Not a field of a loot table: see `DropPlace.Table`.

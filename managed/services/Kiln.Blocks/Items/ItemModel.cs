@@ -535,6 +535,13 @@ public sealed partial record EquipBonus(string Key, string Config, uint Row, str
     /// <summary>The bonus JSON names <paramref name="key"/> (<c>"crit-chance-melee"</c>), or null.</summary>
     public static EquipBonus? Find(string key) => All.FirstOrDefault(x => x.Key == key);
 
+    /// <summary>The same bonus: the same key, config and mod attribute (a bonus is a dictionary key: <c>Bonus = { [EquipBonus.Of(echo)] = 0.1 }</c>
+    /// and the same bonus read from JSON are one key, whatever names and lists each copy carries).</summary>
+    public bool Equals(EquipBonus? other) => other is not null && Key == other.Key && Config == other.Config && Attribute == other.Attribute;
+
+    /// <summary>A hash of what makes the bonus the same (<see cref="Equals(EquipBonus?)"/>).</summary>
+    public override int GetHashCode() => HashCode.Combine(Key, Config, Attribute);
+
     /// <summary>The mod attribute this bonus grants (<see cref="Of"/>); <see cref="Guid.Empty"/> for a bonus of the game's
     /// equipment program (<see cref="Config"/>). Since 0.2.0-dev.32.37.</summary>
     public Guid Attribute { get; init; }

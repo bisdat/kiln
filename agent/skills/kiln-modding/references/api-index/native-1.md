@@ -77,7 +77,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_abilities.h `KilnAbilitiesApi.impact_self` @328 `upcoming` — Appended since 0.2.0-dev.32.37: the entity a live impact instance runs on (its self: a swing's impact, a...
 
 ## services/kiln_action_speed.h — service `kiln.combat.speed`
-### KilnActionSpeedApi — 80 bytes
+### KilnActionSpeedApi — 96 bytes
 - kiln_action_speed.h `KilnActionSpeedApi.set_rates` @8 `0.2.28` — Replaces the whole table: defaults (KILN_ACTION_KINDS rates for every player) and 'count' per-player sets...
 - kiln_action_speed.h `KilnActionSpeedApi.status` @16 `0.2.28`
 - kiln_action_speed.h `KilnActionSpeedApi.item_kinds` @24 `0.2.28` — The classified items of this process (kiln.items' catalog; KILN_ERR_UNAVAILABLE until it is read, as on a...
@@ -87,6 +87,8 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_action_speed.h `KilnActionSpeedApi.set_weapon_classes` @56 `0.2.37` — A guest: the server's classes (count \<= KILN_ACTION_CLASSES; ids 1..32, each once).
 - kiln_action_speed.h `KilnActionSpeedApi.combo_speed` @64 `0.2.37` — How much skill nodes shorten an item's light-attack combo in the game's own data (kiln#172: the game's...
 - kiln_action_speed.h `KilnActionSpeedApi.set_rates_n` @72 `upcoming` — set_rates for 'kinds' kinds (KILN_ACTION_KINDS \<= kinds \<= the status' 'kinds'; more is...
+- kiln_action_speed.h `KilnActionSpeedApi.set_item_rates` @80 `upcoming` — Replaces the mods' item layer: 'count' rows (count \<= KILN_ACTION_ITEM_RATES_MAX, item != 0, no item twice).
+- kiln_action_speed.h `KilnActionSpeedApi.registry_item_rates` @88 `upcoming` — The items registry's factors here (its attackSpeed field, through kiln.internal.actionspeed): *count = how...
 
 ## services/kiln_assets.h — service `kiln.assets`
 ### KilnAssetsApi — 296 bytes
@@ -525,24 +527,3 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_eml.h `KilnEmlApi.phase` @16 `0.2.0` — KILN_EML_*
 - kiln_eml.h `KilnEmlApi.state_json` @24 `0.2.0` — The run's result as JSON, the same text as \<game>/kiln/state/eml.json (format 1: mods[] with id, version...
 - kiln_eml.h `KilnEmlApi.stand_aside` @32 `0.2.0` — v2: reserve the startup data writer for a runtime that runs EML itself.
-
-## services/kiln_eml_archive.h — service `kiln.eml.archive`
-### KilnEmlArchiveApiV1 — 152 bytes
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.acquire` @8 `0.2.12` — Four-slot OFFSETS remain 8/16/24/32 (40-byte extent), NOT old call ABI.
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.identity` @16 `0.2.12`
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.resource_json` @24 `0.2.12` — kiln.boot query grammar (boot_service.cpp:210-251): resource:\<lowercase canonical GUID>/\<8 hex qualified...
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.release` @32 `0.2.12`
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.registry_metadata` @40 `0.2.12` — since sfi -- immutable read subset. limit=0: header only (types=[]). first/limit are ordered registry...
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.find_resource` @48 `0.2.12` — since sfi -- find/read include finalized staged entries in this generation; list is reference-catalog...
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.list_resources` @56 `0.2.12` — capacity/required in ELEMENTS; fixed sizeof(KilnAssetKey) stride.
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.read_resource` @64 `0.2.12`
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.content_read_range` @72 `0.2.12` — Game-reference contents only, never new staged content or arbitrary files.
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.list_contents` @80 `0.2.12` — Entire reference-catalog suffix from first, capacity/required in ELEMENTS, fixed sizeof(KilnContentHash)...
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.value_decode` @88 `0.2.12` — since sfi -- stateless neutral-tree codecs; registry is an issued view.
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.value_encode` @96 `0.2.12`
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.loaded_field` @104 `0.2.12`
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.attribute_catalog` @112 `0.2.12` — since sfi -- immutable metadata/calculation over caller-owned scalar bits. selector_json has its OWN...
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.attribute_resolve` @120 `0.2.12`
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.attribute_evaluate` @128 `0.2.12`
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.error_copy` @136 `0.2.12` — since sfi -- pure immutable error transport, never IO/codec replay.
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.error_release` @144 `0.2.12`

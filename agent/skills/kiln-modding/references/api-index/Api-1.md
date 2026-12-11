@@ -1,7 +1,7 @@
 # Api (Kiln.Api): part 1 of 3
 
 ## ActionKind `0.2.28` — What an action speed applies to (`Kiln.ActionSpeed`, in Kiln.Combat), and the kind of a held item (`GameInputSample.HeldKind`, in Kiln.Client).
-enum: Melee, Bow, Tool
+enum: Melee, Bow, Tool, Staff `upcoming`, Wand `upcoming`
 
 ## AdvancedApiAttribute — An advanced API: the mod's manifest needs `advanced: true` (analyzer rule).
 

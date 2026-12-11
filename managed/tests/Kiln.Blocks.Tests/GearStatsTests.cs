@@ -317,11 +317,12 @@ public sealed class GearStatsTests
     [Fact]
     public void Ready_puts_the_merged_rows_in_the_document_and_sets_the_item_speed_where_a_world_runs()
     {
-        var was = (BlockRuntime.Host, GearRuntime.ServerHere, GearRuntime.SetItemSpeed);
+        var was = (BlockRuntime.Host, GearRuntime.ServerHere, GearRuntime.SetItemSpeed, GearRuntime.SubscribeRelease);
         var set = new List<(uint, double?)>();
         try
         {
             BlockRuntime.Host = new RowsHost();
+            GearRuntime.SubscribeRelease = _ => null;
             GearRuntime.SetItemSpeed = (_, item, rate) => set.Add((item, rate));
             var mod = NewMod();
             GearRuntime.AddRowMerge(mod, "gear-test.it", new JsonArray(Compiler.Row(0xce1adcb5, "Duration", 0.4, false)));
@@ -343,17 +344,18 @@ public sealed class GearStatsTests
         }
         finally
         {
-            (BlockRuntime.Host, GearRuntime.ServerHere, GearRuntime.SetItemSpeed) = was;
+            (BlockRuntime.Host, GearRuntime.ServerHere, GearRuntime.SetItemSpeed, GearRuntime.SubscribeRelease) = was;
         }
     }
 
     [Fact]
     public void A_mod_that_unloads_takes_only_its_own_bows_extra_arrows()
     {
-        var was = BlockRuntime.Host;
+        var was = (BlockRuntime.Host, GearRuntime.SubscribeRelease);
         try
         {
             BlockRuntime.Host = new RowsHost();
+            GearRuntime.SubscribeRelease = _ => null;
             var mine = NewMod();
             var other = NewMod();
             GearRuntime.AddExtraArrows(mine, "gear-test.it", 2);
@@ -368,7 +370,7 @@ public sealed class GearStatsTests
         }
         finally
         {
-            BlockRuntime.Host = was;
+            (BlockRuntime.Host, GearRuntime.SubscribeRelease) = was;
         }
     }
 
