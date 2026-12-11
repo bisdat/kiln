@@ -5,8 +5,16 @@
 //!
 //! Only with the server stopped (the launcher's flow stops it first), only for a server whose folder is on this
 //! machine: a rented server is reset from the host's panel (the launcher may write only inside kiln/ and mods/ there),
-//! a remote one on its own machine. A savegame folder that is the server folder, one of its parents, or holds the
-//! server's own files is refused: a server folder is never deleted.
+//! a remote one on its own machine. A savegame folder that is the server folder, one of its parents, a root or home
+//! folder, inside the server's `kiln/` or `mods/`, the backup folder or one that holds it, or that holds the server's own
+//! files is refused, and so is a world folder that is a link or junction (the tarball would hold the link, not the
+//! world): a server folder is never deleted, nor a backup.
+//!
+//! Crash safety: the world's folders are first moved aside into the backup folder (`.world-reset-<stamp>/`, a rename
+//! each, so the server folder is never left half deleted while files are removed one by one), then deleted there. What a
+//! crash leaves there is deleted by the next reset. A folder that cannot be moved (another disk, a file held open) is
+//! emptied where it is. The saves' lock of the server (crate::saves) is held throughout, so no backup or restore of
+//! the save runs meanwhile.
 
 use super::backup::ServerBackup;
 use super::instance::{ServerInstance, ServerRunner};
@@ -50,8 +58,13 @@ pub fn reset_world(instance: &ServerInstance, progress: &mut dyn Progress) -> Re
     let server = instance.local_dir()?.to_path_buf();
     running(instance)?;
     let save = super::run::save_dir(instance)?;
-    check_save_dir(&server, &save)?;
+    let backups = instance.backups().ok_or_else(|| Error::new(ErrorCode::Unsupported, "this server has no backup folder"))?;
+    check_save_dir(&server, &save, &backups)?;
     let dirs = crate::saves::server_backup_dirs(&server, &save);
+    check_links(&server, &dirs)?;
+    std::fs::create_dir_all(&backups).map_err(crate::util::io_at(&backups, "creating"))?;
+    let _lock = crate::saves::server_lock(&backups, super::backup::mods_off_id(instance))?;
+    clear_leftovers(&backups, progress);
     let mut files: Vec<(String, Vec<PathBuf>)> = Vec::new();
     for d in &dirs {
         files.push((d.label.clone(), walk(&d.path)));
@@ -69,26 +82,70 @@ pub fn reset_world(instance: &ServerInstance, progress: &mut dyn Progress) -> Re
     progress.report(Some(0.05), &format!("backing up the world first ({} save files, {} files of Kiln's world records)",
                                          entries("savegame"), files.iter().filter(|(l, _)| l != "savegame").map(|(_, f)| f.len()).sum::<usize>()));
     let backup = super::backup::tarball(instance, progress)?;
-    let file = instance.backups().ok_or_else(|| Error::new(ErrorCode::Unsupported, "this server has no backup folder"))?
-        .join(&backup.name);
+    let file = backups.join(&backup.name);
     check_backup(&file, &server, &save, &files)?;
     progress.report(Some(0.7), &format!("backup {} checked: it holds the whole world", backup.name));
     // the server may have been started meanwhile (another window, a supervisor): never delete under a running game
     running(instance)?;
+    let in_backup = |e: Error| Error::new(e.code, format!("{}; the world is backed up in {} (restore it from the Backups tab)", e.message, backup.name));
+    // first every folder out of the server's way (a rename each: Kiln's records first, the save last, so a crash between
+    // two leaves the old world without some of Kiln's records rather than a new world with the old one's), then deleted
+    let trash = backups.join(format!("{TRASH_PREFIX}{}", crate::util::stamp(std::time::SystemTime::now())));
     let mut removed = Vec::new();
     let mut count = 0u64;
-    for d in &dirs {
+    let mut moved: Vec<PathBuf> = Vec::new();
+    for d in dirs.iter().rev() {
         if !has(&d.path) {
             continue;
         }
         progress.report(None, &format!("deleting {} ({})", d.label, d.path.display()));
-        count += empty_dir(&d.path).map_err(|e| Error::new(e.code, format!(
-            "{}; the world is backed up in {} (restore it from the Backups tab)", e.message, backup.name)))?;
-        removed.push(d.label.clone());
+        count += walk(&d.path).len() as u64;
+        match move_aside(&d.path, &trash.join(&d.label)) {
+            Ok(to) => moved.push(to),
+            Err(_) => {
+                empty_dir(&d.path).map_err(in_backup)?;
+            }
+        }
+        removed.insert(0, d.label.clone());
     }
+    for m in &moved {
+        if let Err(e) = std::fs::remove_dir_all(m) {
+            progress.report(None, &format!("{} could not be deleted yet ({e}); the next reset deletes it", m.display()));
+        }
+    }
+    let _ = std::fs::remove_dir(&trash);
     progress.report(Some(1.0), &format!("world reset: {count} files deleted; the old world is in the backup {}; the next start \
                                          makes a fresh one", backup.name));
     Ok(WorldReset { backup, removed, files: count })
+}
+
+/// The name of the folders a reset moves the world into before deleting it (in the backup folder).
+const TRASH_PREFIX: &str = ".world-reset-";
+
+/// Moves `dir` to `to` (a rename on the same disk) and makes `dir` again, empty: the folder stays where the game expects
+/// it. Err: nothing moved (another disk, a file held open, a mount point), the caller empties it in place.
+fn move_aside(dir: &Path, to: &Path) -> std::io::Result<PathBuf> {
+    if let Some(p) = to.parent() {
+        std::fs::create_dir_all(p)?;
+    }
+    std::fs::rename(dir, to)?;
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        // put it back rather than leave the server without the folder
+        let _ = std::fs::rename(to, dir);
+        return Err(e);
+    }
+    Ok(to.to_path_buf())
+}
+
+/// What an earlier reset left in the backup folder (a crash between moving the world aside and deleting it): deleted.
+fn clear_leftovers(backups: &Path, progress: &mut dyn Progress) {
+    for e in std::fs::read_dir(backups).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with(TRASH_PREFIX) && e.file_type().is_ok_and(|t| t.is_dir()) {
+            progress.report(None, &format!("deleting {name}, left by an earlier reset that did not finish"));
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
 }
 
 fn running(instance: &ServerInstance) -> Result<()> {
@@ -102,9 +159,10 @@ fn real(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| crate::util::clean(p))
 }
 
-/// The savegame folder may not be the server folder, one of its parents, the home folder, or hold the server's files.
-pub(crate) fn check_save_dir(server: &Path, save: &Path) -> Result<()> {
-    let (srv, sv) = (real(server), real(save));
+/// The savegame folder may not be the server folder, one of its parents, a root, a home folder or one that holds it,
+/// inside the server's `kiln/` or `mods/`, the backup folder, inside it or holding it, or hold the server's files.
+pub(crate) fn check_save_dir(server: &Path, save: &Path, backups: &Path) -> Result<()> {
+    let (srv, sv, bk) = (real(server), real(save), real(backups));
     let refuse = |why: &str| Err(Error::invalid(format!(
         "the savegame folder {} {why}, so the world is not reset there (never a server folder): set saveDirectory in \
          enshrouded_server.json to a folder of its own", save.display())));
@@ -114,14 +172,47 @@ pub(crate) fn check_save_dir(server: &Path, save: &Path) -> Result<()> {
     if srv.starts_with(&sv) {
         return refuse("holds the server folder");
     }
+    if sv.parent().is_none() || sv.components().count() < 2 {
+        return refuse("is a drive or the file system's root");
+    }
     for home in [std::env::var_os("HOME"), std::env::var_os("USERPROFILE")].into_iter().flatten() {
-        if real(Path::new(&home)) == sv {
+        let home = real(Path::new(&home));
+        if home == sv {
             return refuse("is the home folder");
         }
+        if home.starts_with(&sv) {
+            return refuse("holds the home folder");
+        }
+    }
+    for own in ["kiln", "mods"] {
+        if sv.starts_with(srv.join(own)) {
+            return refuse(&format!("is inside the server's {own} folder"));
+        }
+    }
+    if sv == bk || sv.starts_with(&bk) {
+        return refuse("is in the backup folder");
+    }
+    if bk.starts_with(&sv) {
+        return refuse("holds the backup folder (the reset would delete its own backup)");
     }
     for name in [super::game::EXE, super::game::CONFIG, "kiln"] {
         if sv.join(name).exists() {
             return refuse(&format!("holds {name}"));
+        }
+    }
+    Ok(())
+}
+
+/// A world folder (or kiln/data) that is a link or junction: refused, the tarball would hold the link, not the world.
+/// (On Windows `is_symlink` is true for junctions and mount points too, the name-surrogate reparse points; a OneDrive
+/// folder is none of those and is reset as any folder.)
+fn check_links(server: &Path, dirs: &[crate::saves::SaveDir]) -> Result<()> {
+    let data = server.join(crate::paths::game::DATA);
+    for p in dirs.iter().map(|d| d.path.as_path()).chain([data.as_path()]) {
+        if std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(Error::invalid(format!(
+                "{} is a link to another folder, so its world is not reset (the backup would hold the link, not the world): \
+                 point saveDirectory in enshrouded_server.json at the folder itself", p.display())));
         }
     }
     Ok(())

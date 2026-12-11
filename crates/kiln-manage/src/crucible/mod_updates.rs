@@ -3,16 +3,20 @@
 //! that names a source), a newer version of the same mod (kind and id, a higher SemVer) that a Crucible pack carries.
 //!
 //! - **Where from.** First the packs this player installed (their instances: the newest version of each, `head`), then
-//!   Crucible's public search (`GET /search?q=<the mod's name>`), a few packs per mod, a few dozen mods per check and a
-//!   time budget. No new service endpoint: Crucible keeps every mod of every pack as a content-addressed archive
-//!   (`mods[].file`, `f/<sha256>.zip`), named by the pack's signed index. Indexes are opened with the keys compiled in,
-//!   as for an install, and kept under `<data>/crucible/indexes/<version id>.json` (a version never changes; a kept one
-//!   is opened and checked again before it is used).
+//!   Crucible's public search (`GET /search?q=<the mod's name>`), a few packs per mod, a few dozen mods per check (the
+//!   least recently asked first) and a time budget. No new service endpoint: Crucible keeps every mod of every pack as
+//!   a content-addressed archive (`mods[].file`, `f/<sha256>.zip`), named by the pack's signed index. Indexes are opened
+//!   with the keys compiled in, as for an install, and kept under `<data>/crucible/indexes/<version id>.json` (a version
+//!   never changes; a kept one is opened and checked again before it is used; one no check used for 30 days goes).
+//! - **How often.** (0.2.0-dev.32.37) A mod asked about is not asked again within [`MIN_ASK_SECS`] by a check the player
+//!   starts, within [`MIN_REFRESH_SECS`] by `refresh`, within a day by the daily check: the answer remembered is shown.
+//!   Crucible unreachable or asking Kiln to slow down (429) ends the asking for that check.
 //! - **Trust.** A candidate is someone else's pack's copy of the mod: it is shown with the pack, its creator and the
 //!   index's credit, never installed by itself. [`install`] (the player's "Install") downloads the archive with
-//!   [`Crucible::download`] (size and sha256 checked) into the Crucible cache, imports it the way a pack's mods are
-//!   imported (every kdh1 checked) and refuses when the new manifest names other authors than the installed version's,
-//!   unless the player said yes to that too (`acceptAuthors`).
+//!   [`Crucible::download`] (size and sha256 checked) into the Crucible cache and imports it the way a pack's mods are
+//!   imported (every kdh1 checked). Manifest authors are the mod's own words, which anyone can copy, so they never vouch
+//!   for a copy alone: the player says yes a second time (`acceptAuthors`) unless the copy comes from a pack they
+//!   installed AND it names the same, known authors as the installed version ([`TrustReason`]).
 //! - **Off.** Crucible off in this build (no signing key), an offline check, or no network: no request. An offline
 //!   check answers from what the last check found (`<data>/crucible/mod-updates.json`), marked stale after a day.
 
@@ -30,8 +34,8 @@ use crate::{Error, ErrorCode, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Public packs read per mod from one search.
 pub const SEARCH_PACKS: usize = 3;
@@ -39,6 +43,16 @@ pub const SEARCH_PACKS: usize = 3;
 pub const SEARCH_MODS: usize = 40;
 /// How long one check may spend asking Crucible.
 pub const BUDGET: Duration = Duration::from_secs(30);
+/// (0.2.0-dev.32.37) A check the player starts does not ask Crucible again about a mod it asked within this time: the
+/// answer it got then is shown. Before, every click on "Check for updates" was up to 40 searches and their indexes.
+pub const MIN_ASK_SECS: i64 = 10 * 60;
+/// (0.2.0-dev.32.37) `refresh` (`kiln updates check --refresh`) asks sooner than [`MIN_ASK_SECS`], never twice within
+/// this time: a refresh loop cannot turn into a request loop.
+pub const MIN_REFRESH_SECS: i64 = 60;
+/// (0.2.0-dev.32.37) A kept index no check has used for this long is removed at the end of a check ...
+pub const INDEX_KEEP_SECS: u64 = 30 * 24 * 60 * 60;
+/// ... and never more than this many are kept (the most recently used stay).
+pub const INDEX_KEEP_MAX: usize = 500;
 /// Format of `<data>/crucible/mod-updates.json`.
 const FORMAT: u32 = 1;
 /// The page of a pack: only Crucible's own pages are links.
@@ -68,9 +82,16 @@ fn query_escape(s: &str) -> String {
     out
 }
 
-/// A request that could not reach Crucible: the check stops asking.
-fn unreachable(e: &Error) -> bool {
-    matches!(e.code, ErrorCode::Network | ErrorCode::Timeout)
+/// Whether a failed request ends the asking for this check, and the reason the mods not asked yet show: Crucible could
+/// not be reached (a 5xx is `Network` too), or it asked Kiln to slow down (429, which `super::refusal` turns into
+/// `Busy`; no GET here is `Busy` for another reason). None: this pack or this search failed, the others are still asked.
+fn stops(e: &Error) -> Option<UnknownReason> {
+    match e.code {
+        ErrorCode::Network | ErrorCode::Timeout => Some(UnknownReason::Network),
+        // (0.2.0-dev.32.37) before, a 429 cost one mod its answer and the loop went on asking
+        ErrorCode::Busy => Some(UnknownReason::RateLimited),
+        _ => None,
+    }
 }
 
 impl Crucible<'_> {
@@ -115,6 +136,8 @@ pub fn index_cached(dirs: &DataDirs, c: &Crucible, version_id: &str) -> Result<(
     if let Ok(body) = std::fs::read(&path)
         && let Ok(got) = open(c.ep, &body, version_id)
     {
+        // used now: the prune at the end of a check ([`prune_indexes`]) goes by when an index was last used
+        let _ = std::fs::File::options().write(true).open(&path).and_then(|f| f.set_modified(SystemTime::now()));
         return Ok(got);
     }
     let body = c.index_body(version_id)?;
@@ -128,6 +151,33 @@ pub fn index_cached(dirs: &DataDirs, c: &Crucible, version_id: &str) -> Result<(
     Ok(got)
 }
 
+/// (0.2.0-dev.32.37) `<data>/crucible/indexes/` without end: the files no check used for [`INDEX_KEEP_SECS`] (by
+/// mtime, which [`index_cached`] renews on every use) and all but the `keep` most recently used go. An index removed
+/// is downloaded again when a pack names it. Count of files removed; an error is the caller's to ignore (a check never
+/// fails over its prune).
+fn prune_indexes(dirs: &DataDirs, keep: usize, now: SystemTime) -> std::io::Result<usize> {
+    let dir = root(dirs).join("indexes");
+    let mut files: Vec<(SystemTime, PathBuf)> = Vec::new();
+    for e in std::fs::read_dir(&dir)?.flatten() {
+        // only plain files: this folder holds nothing else of Kiln's (a leftover `.tmp` of a write goes too)
+        if !e.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        let at = e.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
+        files.push((at, e.path()));
+    }
+    // most recently used first
+    files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut removed = 0;
+    for (n, (at, path)) in files.iter().enumerate() {
+        let old = now.duration_since(*at).is_ok_and(|age| age > Duration::from_secs(INDEX_KEEP_SECS));
+        if (n >= keep || old) && std::fs::remove_file(path).is_ok() {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
 // ================================================================================================= remembered answers
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -137,6 +187,10 @@ struct Remembered {
     /// `<kind>/<id>` -> the last answer for the installed copy it names.
     #[serde(default)]
     mods: BTreeMap<String, Entry>,
+    /// (0.2.0-dev.32.37) When Crucible last answered 429 (unix seconds): no check asks again within [`MIN_ASK_SECS`],
+    /// `refresh` included (it never gets around a request limit).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    limited_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -168,9 +222,15 @@ fn recall(r: &Remembered, t: &Target, now: i64, why: Option<UnknownReason>) -> O
     let s = e.status.clone()?;
     match why {
         Some(w) => Some(s.into_stale(w)),
-        None if now - e.at > crate::updates::STALE_AFTER_SECS => Some(s.into_stale(UnknownReason::Network)),
+        // an answer from "the future" (the clock was set back) is of unknown age: stale too
+        None if now - e.at > crate::updates::STALE_AFTER_SECS || e.at > now => Some(s.into_stale(UnknownReason::Network)),
         None => Some(s),
     }
+}
+
+/// When Crucible was last asked about this installed copy (None: never, or about another version of the mod).
+fn asked_at(r: &Remembered, t: &Target) -> Option<i64> {
+    r.mods.get(&key(&t.library_ref)).filter(|e| e.library_ref == t.library_ref).map(|e| e.at)
 }
 
 // ================================================================================================= the provider
@@ -270,11 +330,13 @@ pub struct CrucibleProvider<'a> {
     /// Mods looked up by search in one check.
     pub search_mods: usize,
     pub budget: Duration,
+    /// Kept indexes at most ([`INDEX_KEEP_MAX`]).
+    pub keep_indexes: usize,
 }
 
 impl<'a> CrucibleProvider<'a> {
     pub fn new(dirs: &'a DataDirs, client: Crucible<'a>) -> CrucibleProvider<'a> {
-        CrucibleProvider { dirs, client, search_packs: SEARCH_PACKS, search_mods: SEARCH_MODS, budget: BUDGET }
+        CrucibleProvider { dirs, client, search_packs: SEARCH_PACKS, search_mods: SEARCH_MODS, budget: BUDGET, keep_indexes: INDEX_KEEP_MAX }
     }
 
     /// Crucible is on in this build (a signing key is known).
@@ -282,26 +344,33 @@ impl<'a> CrucibleProvider<'a> {
         self.client.endpoints().enabled()
     }
 
-    /// The newest version of every Crucible pack this player installed. Err: Crucible could not be reached.
+    /// The newest version of every Crucible pack this player installed. Err: a failure that ends the asking ([`stops`]).
     fn installed_packs(&self, deadline: Instant, found: &mut Vec<Found>) -> Result<()> {
         let c = &self.client;
         for (_, inst) in pack::instances(self.dirs)? {
             let Some(cr) = &inst.crucible else { continue };
             let Some(pack_id) = cr.pack.as_deref() else { continue };
-            if Instant::now() > deadline || found.iter().any(|f| f.pack_id == pack_id) {
+            if Instant::now() > deadline {
+                break;
+            }
+            if found.iter().any(|f| f.pack_id == pack_id) {
                 continue;
             }
             let head = match c.head(pack_id) {
                 Ok(h) => h,
-                Err(e) if unreachable(&e) => return Err(e),
+                Err(e) if stops(&e).is_some() => return Err(e),
                 Err(_) => continue,
             };
             let Some(v) = head.version else { continue };
-            let view: Option<CruciblePack> = c.call(Method::Get, &format!("/packs/{pack_id}"), None, false).ok()
-                .and_then(|p| serde_json::from_value(p.get("pack")?.clone()).ok());
+            // the pack's page view (title, owner, page): nice to have, but a 429 here ends the asking as anywhere else
+            let view: Option<CruciblePack> = match c.call(Method::Get, &format!("/packs/{pack_id}"), None, false) {
+                Ok(p) => p.get("pack").and_then(|p| serde_json::from_value(p.clone()).ok()),
+                Err(e) if stops(&e).is_some() => return Err(e),
+                Err(_) => None,
+            };
             let (index, _) = match index_cached(self.dirs, c, &v.id) {
                 Ok(x) => x,
-                Err(e) if unreachable(&e) => return Err(e),
+                Err(e) if stops(&e).is_some() => return Err(e),
                 Err(_) => continue,
             };
             let title = view.as_ref().map(|p| p.title.clone()).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| if head.title.trim().is_empty() { inst.name.clone() } else { head.title.clone() });
@@ -321,20 +390,26 @@ impl<'a> CrucibleProvider<'a> {
     }
 
     /// Public packs that name this mod (Crucible's search over pack titles, descriptions and mod names): the first
-    /// few not read yet. Err: Crucible could not be reached.
-    fn search(&self, t: &Target, deadline: Instant, found: &mut Vec<Found>) -> Result<()> {
+    /// few not read yet. Ok(true): searched; Ok(false): no answer (the search was refused, or the time budget ran out
+    /// before its packs were read), so what an earlier check found stays. Err: a failure that ends the asking ([`stops`]).
+    fn search(&self, t: &Target, deadline: Instant, found: &mut Vec<Found>) -> Result<bool> {
         let c = &self.client;
         let q = if t.name.trim().is_empty() { t.library_ref.id.clone() } else { short(&t.name, 100) };
         let v = match c.call(Method::Get, &format!("/search?q={}", query_escape(&q)), None, false) {
             Ok(v) => v,
-            Err(e) if unreachable(&e) => return Err(e),
-            Err(_) => return Ok(()),
+            Err(e) if stops(&e).is_some() => return Err(e),
+            Err(_) => return Ok(false),
         };
         let packs: Vec<CruciblePack> = v.get("packs").and_then(|p| serde_json::from_value(p.clone()).ok()).unwrap_or_default();
         let mut read = 0;
         for p in packs {
-            if read >= self.search_packs || Instant::now() > deadline {
+            if read >= self.search_packs {
                 break;
+            }
+            // (0.2.0-dev.32.37) out of time with packs left to read: no answer. Before, the mod was remembered as having
+            // nothing newer, which dropped a candidate an earlier check had found.
+            if Instant::now() > deadline {
+                return Ok(false);
             }
             let Some(vid) = p.latest.clone() else { continue };
             if found.iter().any(|f| f.pack_id == p.id || f.version_id == vid) {
@@ -343,7 +418,7 @@ impl<'a> CrucibleProvider<'a> {
             read += 1;
             let (index, _) = match index_cached(self.dirs, c, &vid) {
                 Ok(x) => x,
-                Err(e) if unreachable(&e) => return Err(e),
+                Err(e) if stops(&e).is_some() => return Err(e),
                 Err(_) => continue,
             };
             let name = if p.title.trim().is_empty() { index.name.clone() } else { p.title.clone() };
@@ -357,7 +432,7 @@ impl<'a> CrucibleProvider<'a> {
                 index,
             });
         }
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -376,34 +451,51 @@ impl UpdateProvider for CrucibleProvider<'_> {
             return Ok(vec![None; targets.len()]);
         }
         let mut memory = load(self.dirs);
-        let fresh = |t: &Target| memory.mods.get(&key(&t.library_ref)).is_some_and(|e| e.library_ref == t.library_ref && opts.now - e.at <= crate::updates::STALE_AFTER_SECS);
-        // offline: what was found before, nothing asked; the daily check does not ask again about a mod asked today
-        let ask: Vec<bool> = targets.iter().map(|t| !opts.offline && eligible(t) && !(opts.automatic && fresh(t))).collect();
+        // (0.2.0-dev.32.37) how long an answer stands before Crucible is asked again: a day for the daily check, a
+        // minute for `refresh`, ten minutes for a check the player starts (it used to ask every time)
+        let window = if opts.automatic { crate::updates::STALE_AFTER_SECS } else if opts.refresh { MIN_REFRESH_SECS } else { MIN_ASK_SECS };
+        let fresh = |t: &Target| asked_at(&memory, t).is_some_and(|at| at <= opts.now && opts.now - at < window);
+        // offline: what was found before, nothing asked
+        let ask: Vec<bool> = targets.iter().map(|t| !opts.offline && eligible(t) && !fresh(t)).collect();
         if !ask.iter().any(|a| *a) {
             return Ok(targets.iter().map(|t| if eligible(t) { recall(&memory, t, opts.now, None) } else { None }).collect());
+        }
+        // Crucible said "slow down" a moment ago: nothing asked, the mods that were due show their answers stale
+        if memory.limited_at.is_some_and(|at| at <= opts.now && opts.now - at < MIN_ASK_SECS) {
+            let why = |i: usize| if ask[i] { Some(UnknownReason::RateLimited) } else { None };
+            return Ok(targets.iter().enumerate().map(|(i, t)| if eligible(t) { recall(&memory, t, opts.now, why(i)) } else { None }).collect());
         }
         progress.report(None, "looking for mod updates in Crucible packs");
         let deadline = Instant::now() + self.budget;
         let mut found = Vec::new();
-        // only "Crucible can't be reached" stops the check; anything else costs the installed packs, not the search
-        let mut down = matches!(self.installed_packs(deadline, &mut found), Err(e) if unreachable(&e));
+        // only a failure that ends the asking stops the check; anything else costs the installed packs, not the search
+        let mut stop: Option<UnknownReason> = self.installed_packs(deadline, &mut found).err().and_then(|e| stops(&e));
+        // (0.2.0-dev.32.37) the least recently asked first (never asked first, then Library order): with more mods
+        // than one check searches, each gets its turn instead of always the first SEARCH_MODS of the Library
+        let mut order: Vec<usize> = (0..targets.len()).filter(|&i| ask[i]).collect();
+        order.sort_by_key(|&i| asked_at(&memory, &targets[i]).unwrap_or(i64::MIN));
         let mut asked = vec![false; targets.len()];
         let mut searched = 0;
-        for (i, t) in targets.iter().enumerate() {
-            if !ask[i] || down {
-                continue;
+        for i in order {
+            if stop.is_some() {
+                break;
             }
             if progress.canceled() {
                 return Err(err(ErrorCode::Canceled, "canceled"));
             }
+            let t = &targets[i];
             if best(t, &found).is_none() {
                 if searched >= self.search_mods || Instant::now() > deadline {
                     continue;
                 }
                 searched += 1;
-                if self.search(t, deadline, &mut found).is_err() {
-                    down = true;
-                    continue;
+                match self.search(t, deadline, &mut found) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(e) => {
+                        stop = Some(stops(&e).unwrap_or(UnknownReason::Network));
+                        continue;
+                    }
                 }
             }
             asked[i] = true;
@@ -416,14 +508,22 @@ impl UpdateProvider for CrucibleProvider<'_> {
                 continue;
             }
             if !asked[i] {
-                // not asked now: what an earlier check found, stale when Crucible could not be reached
-                out.push(recall(&memory, t, opts.now, (down && ask[i]).then_some(UnknownReason::Network)));
+                // not asked now: what an earlier check found, stale when the asking ended over Crucible
+                out.push(recall(&memory, t, opts.now, if ask[i] { stop } else { None }));
                 continue;
             }
             let s = best(t, &found).map(|(f, m)| status_of(t, f, m, opts.now));
             memory.mods.insert(key(&t.library_ref), Entry { at: opts.now, library_ref: t.library_ref.clone(), status: s.clone() });
             changed = true;
             out.push(s);
+        }
+        // a check never fails over its prune
+        let _ = prune_indexes(self.dirs, self.keep_indexes, SystemTime::now());
+        if stop == Some(UnknownReason::RateLimited) {
+            memory.limited_at = Some(opts.now);
+            changed = true;
+        } else if stop.is_none() && memory.limited_at.take().is_some() {
+            changed = true;
         }
         if changed {
             memory.format = FORMAT;
@@ -449,9 +549,45 @@ pub struct InstallRequest {
     pub version_id: String,
     /// The archive the notice named (its sha256): an index that names another one is refused.
     pub sha256: String,
-    /// The player said yes to a version whose manifest names other authors than the installed one.
+    /// The player's second yes ([`TrustReason`]): to a copy from a pack they did not install, or one whose authors
+    /// differ from the installed version's or are not known.
     #[serde(default)]
     pub accept_authors: bool,
+}
+
+/// (0.2.0-dev.32.37) Why an install needs the player's second yes (`conflict`, `detail.reason`). Manifest authors are
+/// the mod's own words, which a stranger's pack can copy, so equal lists alone never vouch for a copy: only a pack the
+/// player installed (its creator trusted once) whose copy names the same, known authors as the installed version needs
+/// none. When several apply, the first here is the one named.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TrustReason {
+    /// Both versions name authors, and not the same ones.
+    Authors,
+    /// The installed version or the new one names nobody (or its manifest cannot be read).
+    Unknown,
+    /// The pack was found by Crucible's public search: the player never installed it.
+    NotInstalled,
+}
+
+impl TrustReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TrustReason::Authors => "authors",
+            TrustReason::Unknown => "unknown",
+            TrustReason::NotInstalled => "not-installed",
+        }
+    }
+}
+
+/// The second yes an install needs, if any ([`TrustReason`]).
+fn second_yes(from_installed_pack: bool, installed: &Option<Vec<String>>, candidate: &Option<Vec<String>>) -> Option<TrustReason> {
+    match (installed, candidate) {
+        (Some(a), Some(b)) if a != b => Some(TrustReason::Authors),
+        (None, _) | (_, None) => Some(TrustReason::Unknown),
+        _ if !from_installed_pack => Some(TrustReason::NotInstalled),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -465,7 +601,7 @@ pub struct InstallResult {
     pub imported: bool,
     /// Bytes downloaded now.
     pub downloaded: u64,
-    /// The new manifest names other authors (the player accepted that).
+    /// The new manifest names other authors than the installed one, or either names nobody (the player accepted that).
     pub authors_changed: bool,
 }
 
@@ -486,27 +622,60 @@ fn authors_of(v: &Value) -> Option<Vec<String>> {
     (!out.is_empty()).then_some(out)
 }
 
-/// The authors the manifest at the root of a mod's archive names (kiln.mod.json, native.json, mod.json).
+/// The manifest file a mod of this kind is known by (what `library::detect` reads): another file name never stands in.
+fn manifest_name(kind: ModKind) -> &'static str {
+    match kind {
+        ModKind::Kiln => crate::manifest::KILN_MANIFEST,
+        ModKind::Native => crate::manifest::NATIVE_MANIFEST,
+        _ => "mod.json",
+    }
+}
+
+/// The authors the manifest at the root of a mod's archive names (its kind's manifest file). (0.2.0-dev.32.37) A Kiln
+/// mod packaged as `.kiln` may be stored with the package alone at the root (`<id>.kiln`, no kiln.mod.json): then the
+/// package is copied out (nothing else; at most `cap` bytes) into a temp folder under `<data>/crucible/` and its
+/// manifest read as the host reads it (`mod_package::manifest`, which checks the whole zip first). A package that names
+/// another mod says nothing about this one. None: no manifest, or it names nobody.
 #[cfg(feature = "zip")]
-fn archive_authors(path: &std::path::Path) -> Option<Vec<String>> {
+fn archive_authors(dirs: &DataDirs, path: &Path, kind: ModKind, id: &str, cap: u64) -> Option<Vec<String>> {
     use std::io::Read;
     let f = std::fs::File::open(path).ok()?;
     let mut z = zip::ZipArchive::new(f).ok()?;
-    for name in [crate::manifest::KILN_MANIFEST, crate::manifest::NATIVE_MANIFEST, "mod.json"] {
-        let Ok(e) = z.by_name(name) else { continue };
+    if let Ok(e) = z.by_name(manifest_name(kind)) {
         let mut text = String::new();
         e.take(1024 * 1024).read_to_string(&mut text).ok()?;
         let v: Value = crate::jsonc::parse(&text).ok()?;
         return authors_of(&v);
     }
-    None
+    if kind != ModKind::Kiln {
+        return None;
+    }
+    let name = crate::mod_package::filename(id);
+    let mut e = z.by_name(&name).ok()?;
+    let size = e.size();
+    if e.is_dir() || size > cap {
+        return None;
+    }
+    let tmp = crate::library::TempDir::new(&root(dirs), "mod-update-package").ok()?;
+    let package = tmp.path().join(&name);
+    let mut out = std::fs::File::create_new(&package).ok()?;
+    // one byte past the declared size: a dishonest size is caught without reading on
+    if std::io::copy(&mut e.by_ref().take(size.saturating_add(1)), &mut out).ok()? != size {
+        return None;
+    }
+    drop(out);
+    let m = crate::mod_package::manifest(&package).ok()?;
+    if m.id != id {
+        return None;
+    }
+    authors_of(&serde_json::json!({ "authors": m.authors }))
 }
 
 /// Installs a Crucible candidate into the Library: the pack's signed index read again, the archive it names
-/// downloaded (size and sha256 checked) into `<data>/crucible/cache/f/`, the authors compared, then imported as a
-/// pack's mods are (every kdh1 checked). Refused for a mod that has a source of its own, for a version that is not
-/// newer, for an index that names another archive, and, without `accept_authors`, for other authors (`conflict`, with
-/// both lists in detail).
+/// downloaded (size and sha256 checked) into `<data>/crucible/cache/f/`, the second yes asked for when needed
+/// ([`TrustReason`]), then imported as a pack's mods are (every kdh1 checked). Refused for a mod that has a source of
+/// its own, for a version that is not newer, for an index that names another archive, and, without `accept_authors`,
+/// with `conflict` (detail `{installed, candidate, reason}`: both author lists, None for nobody, and the reason).
 #[cfg(feature = "zip")]
 pub fn install(dirs: &DataDirs, c: &Crucible, req: &InstallRequest, progress: &mut dyn Progress) -> Result<InstallResult> {
     if !c.endpoints().enabled() {
@@ -539,11 +708,22 @@ pub fn install(dirs: &DataDirs, c: &Crucible, req: &InstallRequest, progress: &m
     let installed = crate::library::list(dirs, Some(req.kind))?.into_iter().find(|e| e.id == req.id)
         .and_then(|e| e.versions.into_iter().find(|v| v.version == target.library_ref.version && v.hash == target.library_ref.hash))
         .and_then(|v| v.manifest).as_ref().and_then(authors_of);
-    let candidate = archive_authors(&archive);
-    let authors_changed = installed != candidate;
-    if authors_changed && !req.accept_authors {
-        return Err(err(ErrorCode::Conflict, format!("{} {} from this pack names other authors than the version you have. Install it only if you trust the pack.", target.name, m.version))
-            .with_detail(serde_json::json!({ "installed": installed, "candidate": candidate })));
+    let candidate = archive_authors(dirs, &archive, req.kind, &req.id, crate::publish::policy::MAX_ZIP_BYTES);
+    // (0.2.0-dev.32.37) whether the player installed this pack: from their instances and the pack the signed index
+    // names, never from the request (or the notice)
+    let pack_id = ix.crucible.as_ref().and_then(|c| c.pack.clone());
+    let from_installed_pack = pack_id.is_some_and(|id| pack::instances(dirs).unwrap_or_default().iter()
+        .any(|(_, i)| i.crucible.as_ref().and_then(|c| c.pack.as_deref()) == Some(id.as_str())));
+    let authors_changed = installed.is_none() || installed != candidate;
+    if let Some(why) = second_yes(from_installed_pack, &installed, &candidate)
+        && !req.accept_authors
+    {
+        let msg = match why {
+            TrustReason::Authors => format!("{} {} from this pack names other authors than the version you have. Install it only if you trust the pack.", target.name, m.version),
+            TrustReason::Unknown => format!("{} {} from this pack, or the version you have, names no authors: Kiln can't tell whether they are the same people. Install it only if you trust the pack.", target.name, m.version),
+            TrustReason::NotInstalled => format!("{} {} comes from a public pack you haven't installed, and anyone can write any author's name into a mod. Install it only if you trust the pack.", target.name, m.version),
+        };
+        return Err(err(ErrorCode::Conflict, msg).with_detail(serde_json::json!({ "installed": installed, "candidate": candidate, "reason": why })));
     }
     progress.report(Some(0.82), "checking the mod");
     // a pack of this one mod: the Library's import of a pack's mods checks its kdh1 as for any pack
@@ -589,6 +769,64 @@ mod tests {
         assert_eq!(authors_of(&serde_json::json!({ "authors": "Ember" })), Some(vec!["ember".to_string()]));
         assert_eq!(authors_of(&serde_json::json!({ "id": "x" })), None);
         assert_ne!(a, authors_of(&serde_json::json!({ "authors": ["Mallory"] })));
+    }
+
+    /// (0.2.0-dev.32.37) Equal author lists are no proof on their own (anyone can copy them): no second yes only for a
+    /// pack the player installed whose copy names the same, known authors.
+    #[test]
+    fn the_second_yes_is_skipped_only_for_an_installed_pack_with_the_same_known_authors() {
+        let (e, m) = (Some(vec!["ember".to_string()]), Some(vec!["mallory".to_string()]));
+        assert_eq!(second_yes(true, &e, &e), None);
+        assert_eq!(second_yes(false, &e, &e), Some(TrustReason::NotInstalled));
+        assert_eq!(second_yes(true, &e, &m), Some(TrustReason::Authors));
+        assert_eq!(second_yes(false, &e, &m), Some(TrustReason::Authors));
+        assert_eq!(second_yes(true, &None, &None), Some(TrustReason::Unknown));
+        assert_eq!(second_yes(true, &e, &None), Some(TrustReason::Unknown));
+        assert_eq!(second_yes(false, &None, &e), Some(TrustReason::Unknown));
+        assert_eq!(serde_json::to_value(TrustReason::NotInstalled).unwrap(), serde_json::json!(TrustReason::NotInstalled.as_str()));
+        assert_eq!(serde_json::to_value(TrustReason::NotInstalled).unwrap(), "not-installed");
+    }
+
+    /// (0.2.0-dev.32.37) A packaged mod's archive with `<id>.kiln` at its root and no kiln.mod.json: the package's own
+    /// manifest names the authors (before: "nobody", so always the second yes). Bounded, nothing left behind, and a
+    /// package of another mod, a damaged one or another kind's archive says nothing.
+    #[test]
+    fn a_packaged_mod_stored_without_a_root_manifest_is_read_from_its_package() {
+        use std::io::Write;
+        let t = std::env::temp_dir().join(format!("km-mu-package-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        std::fs::create_dir_all(&t).unwrap();
+        let dirs = DataDirs::at(t.join("data"));
+        let zip = |name: &str, entries: &[(&str, &[u8])]| {
+            let path = t.join(name);
+            let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            for (n, b) in entries {
+                z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap();
+                z.write_all(b).unwrap();
+            }
+            z.finish().unwrap();
+            path
+        };
+        let manifest = |id: &str, authors: &str| format!(r#"{{ "id": "{id}", "name": "Alpha", "version": "1.1.0", "apiVersion": "0.2", "entryAssembly": "M.dll", "side": "both", "authors": {authors} }}"#);
+        let package = std::fs::read(zip("alpha.kiln", &[("kiln.mod.json", manifest("alpha", r#"["Ember", "Fox"]"#).as_bytes()), ("M.dll", b"code")])).unwrap();
+        let archive = zip("a.zip", &[("alpha.kiln", &package)]);
+        assert_eq!(archive_authors(&dirs, &archive, ModKind::Kiln, "alpha", u64::MAX), Some(vec!["ember".to_string(), "fox".to_string()]));
+        assert!(std::fs::read_dir(dirs.root.join("crucible")).unwrap().next().is_none(), "the copy is gone");
+        // larger than allowed: not copied
+        assert_eq!(archive_authors(&dirs, &archive, ModKind::Kiln, "alpha", package.len() as u64 - 1), None);
+        // another mod's id, another kind: nothing
+        assert_eq!(archive_authors(&dirs, &archive, ModKind::Kiln, "beta", u64::MAX), None);
+        assert_eq!(archive_authors(&dirs, &archive, ModKind::Native, "alpha", u64::MAX), None);
+        // a package that says it is another mod, one that is no zip
+        let beta = std::fs::read(zip("beta.kiln", &[("kiln.mod.json", manifest("beta", r#"["Ember"]"#).as_bytes())])).unwrap();
+        assert_eq!(archive_authors(&dirs, &zip("b.zip", &[("alpha.kiln", &beta)]), ModKind::Kiln, "alpha", u64::MAX), None);
+        assert_eq!(archive_authors(&dirs, &zip("c.zip", &[("alpha.kiln", b"no zip")]), ModKind::Kiln, "alpha", u64::MAX), None);
+        // a root manifest is the one read when there is one; a manifest of another kind's name never stands in
+        let both = zip("d.zip", &[("kiln.mod.json", manifest("alpha", r#"["Wren"]"#).as_bytes()), ("alpha.kiln", &package)]);
+        assert_eq!(archive_authors(&dirs, &both, ModKind::Kiln, "alpha", u64::MAX), Some(vec!["wren".to_string()]));
+        let emf = zip("e.zip", &[("mod.json", br#"{ "authors": ["Wren"] }"#)]);
+        assert_eq!(archive_authors(&dirs, &emf, ModKind::Kiln, "alpha", u64::MAX), None);
+        let _ = std::fs::remove_dir_all(&t);
     }
 
     #[test]

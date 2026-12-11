@@ -901,7 +901,8 @@ fn server_store<'a>(backup_dir: &Path, server_id: &'a str) -> Store<'a> {
             pin_since: starts.last_with_mods }
 }
 
-fn server_lock(backup_dir: &Path, server_id: &str) -> Result<crate::state::HeldLock> {
+/// One backup, restore or (0.2.0-dev.32.37) world reset of a server's save at a time (server::reset takes it too).
+pub(crate) fn server_lock(backup_dir: &Path, server_id: &str) -> Result<crate::state::HeldLock> {
     crate::state::lock_file(&server_store_dir(backup_dir, server_id).join(".lock"), std::time::Duration::ZERO, &|| false,
         "a backup or restore of this server's save is already in progress; wait for it to finish")
 }

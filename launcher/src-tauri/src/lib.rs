@@ -279,6 +279,8 @@ pub fn run() {
             commands::rented::rented_apply,
             commands::rented::rented_discard,
             commands::rented::rented_backups,
+            commands::rented::rented_players_settings,
+            commands::rented::rented_players_settings_last,
             commands::server::server_backups,
             commands::server::server_backup_create,
             commands::server::server_backup_restore,

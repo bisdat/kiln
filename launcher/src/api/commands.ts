@@ -3419,7 +3419,7 @@ export const COMMANDS = [
   "editor_storage_read", "editor_return_storage",
   "server_list", "server_get", "server_create", "server_import", "server_remove", "server_status", "server_start", "server_stop",
   "server_keep_running", "server_restart", "server_update", "server_deploy", "server_settings_get", "server_settings_set", "server_mods",
-  "server_mods_sync", "server_mods_plan", "server_mods_add", "server_mods_check", "server_mods_remove", "server_mods_undo", "server_mods_backups", "server_mods_match", "server_mod_enable", "rented_test", "rented_add", "rented_update", "rented_get", "rented_secret", "rented_trust", "rented_status", "rented_plan", "rented_kiln_plan", "rented_drop_plan", "rented_apply", "rented_discard", "rented_backups", "server_backups", "server_backup_create", "server_backup_restore", "server_world_reset", "server_query",
+  "server_mods_sync", "server_mods_plan", "server_mods_add", "server_mods_check", "server_mods_remove", "server_mods_undo", "server_mods_backups", "server_mods_match", "server_mod_enable", "rented_test", "rented_add", "rented_update", "rented_get", "rented_secret", "rented_trust", "rented_status", "rented_plan", "rented_kiln_plan", "rented_drop_plan", "rented_apply", "rented_discard", "rented_backups", "rented_players_settings", "rented_players_settings_last", "server_backups", "server_backup_create", "server_backup_restore", "server_world_reset", "server_query",
   "server_modpack_status", "server_modpack_build", "server_modpack_publish",
   "admin_connect", "admin_open_web_panel", "admin_close_web_panel", "admin_web_panels", "admin_web_panel_settings", "admin_web_panel_settings_set", "admin_disconnect", "admin_sessions", "admin_call", "admin_subscribe", "admin_unsubscribe",
   "modpack_pending", "modpack_inspect", "modpack_install", "modpack_dismiss",
@@ -4080,16 +4080,25 @@ export interface PlayersPackPlan {
   leftOut: PlayersPackLeftOut[];
   /** the server's settings files the pack carries (relative to kiln/config) */
   settings: { path: string; mod: string | null; side: "both" | "client" | "server" }[];
-  /** "not-in-pack" (its mod is not in the pack), "full" (1 MiB of settings reached), or the build's reason */
-  settingsLeftOut: { path: string; why: string }[];
+  /** "not-in-pack" (its mod is not in the pack), "full" (1 MiB of settings reached), "private" (`key`, or the whole file,
+   *  looks private: `detail` says how), "unknown" (a game setting the game does not have), or the build's reason */
+  settingsLeftOut: { path: string; key?: string | null; why: string; detail?: string | null }[];
   gameSettings: boolean;
   layer: string | null;
-  setup: { clientMods: PlayersPackPick[] };
+  /** the picked client-only mods and the pack's name (none: "Server pack"; never the server's name by itself) */
+  setup: { clientMods: PlayersPackPick[]; title?: string | null };
 }
 /** crucible::ServerPreview: a code's pack and what putting it on a server changes there. */
 export interface CrucibleServerPreview { preview: CruciblePreview; plan: PackServerInstallPlan; gameSettings: boolean; settings: string[] }
 export const serverPlayersPack = (serverId: ServerId) => call<PlayersPackPlan>("server_players_pack", { serverId });
-export const serverPlayersPackSet = (serverId: ServerId, clientMods: PlayersPackPick[]) => call<{ clientMods: PlayersPackPick[] }>("server_players_pack_set", { serverId, clientMods });
+export const serverPlayersPackSet = (serverId: ServerId, clientMods: PlayersPackPick[], title?: string | null) =>
+  call<{ clientMods: PlayersPackPick[]; title?: string | null }>("server_players_pack_set", { serverId, clientMods, title: title ?? null });
+/** (0.2.0-dev.32.37) What rented_players_settings read of a rented server for its players' pack (only gameSettings of its
+ *  enshrouded_server.json is kept). */
+export interface RentedSettingsRead { dir: string; files: number; gameSettings: boolean; skipped?: string[]; read: string }
+/** A task; result RentedSettingsRead: a rented server's kiln/config and game settings read (never written) over its connection. */
+export const rentedPlayersSettings = (serverId: ServerId) => call<TaskId>("rented_players_settings", { serverId });
+export const rentedPlayersSettingsLast = (serverId: ServerId) => call<RentedSettingsRead | null>("rented_players_settings_last", { serverId });
 /** A task; result CrucibleShareResult. The next share of the same server is the next version under the same code. */
 export const crucibleShareServer = (serverId: ServerId, title?: string | null) => call<TaskId>("crucible_share_server", { serverId, title: title ?? null });
 export const crucibleServerShared = (serverId: ServerId) => call<CrucibleShared | null>("crucible_server_shared", { serverId });

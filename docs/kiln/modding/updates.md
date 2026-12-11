@@ -32,9 +32,14 @@ the Crucible packs the player installed and in Crucible's public search for the 
 ([../launcher/crucible.md](../launcher/crucible.md), "Update checks from Crucible packs"). Such a status has
 `source.provider: "crucible"`, `source.origin: "crucible"`, the pack's name as `destination` and `source.crucible`
 (`packId`, `packName`, `versionId`, `packVersion`, `creator`, `credit`, `installed`, `size`). The launcher shows it
-with the pack and its creator and installs it only when the player says so, asking again when the new version's
-manifest names other authors. A mod with a GitHub or Nexus Mods source is never checked against a pack. Crucible off in
-a build, or an offline check: nothing is asked.
+with the pack and its creator and installs it only when the player says so, and asks a second time unless the copy
+comes from a pack the player installed and names the same authors as the installed version (both known). The authors
+in a manifest are the mod's own words: anyone's pack can copy yours, which is why a public pack's copy always asks
+again (and why a source of your own is better than any pack). A `.kiln` package's authors are read from the package
+itself. A mod with a GitHub or Nexus Mods source is never checked against a pack. Crucible off in a build, or an
+offline check: nothing is asked. A mod is asked about at most every 10 minutes by a check the player starts, every
+minute with `--refresh`, once a day by the daily check; a 429 or an unreachable Crucible ends the asking for that
+check (earlier answers stay, marked stale).
 
 ## How the newest release is chosen (GitHub)
 1. The release list is read: 100 per page, at most 5 pages. Drafts never count.
@@ -106,8 +111,11 @@ digest: `current`. Equal version and another digest: `new-upload`. No record (a 
 - To Nexus Mods: only the launcher's signed-in check, for mods installed from its Catalog. `kiln updates check` makes
   no request to Nexus Mods and shows what the launcher last saw.
 - To Crucible (mods with no source only, when Crucible is on in the build): `head` and the pack view of each installed
-  pack, `GET /search?q=<mod name>` for at most 40 mods a check, and the signed indexes of at most 3 packs a mod (kept
-  by version id). Remembered in `<data>/crucible/mod-updates.json`.
+  pack, `GET /search?q=<mod name>` for at most 40 mods a check (least recently asked first; none for a mod asked within
+  10 minutes, 1 minute with `--refresh`, a day for the daily check), and the signed indexes of at most 3 packs a mod
+  (kept by version id under `<data>/crucible/indexes/`, pruned at the end of a check: unused for 30 days, or beyond
+  the 500 most recently used). A 429 stops the asking for that check and for the next 10 minutes (`--refresh` too).
+  Remembered in `<data>/crucible/mod-updates.json`.
 - On disk: `<data>/updates/cache.json` (the last answer per source, its ETag, waits after failures and request
   limits; at most 10 MiB, rebuilt when unreadable). A source answered within 30 minutes is not asked again by a manual
   check (within a day by the daily one); `--refresh` asks anyway. After a failed request the next try waits 5 minutes,

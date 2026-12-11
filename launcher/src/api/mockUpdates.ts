@@ -7,12 +7,14 @@
 // Tests and the console: `__kilnUpdatesMock.calls()` (every request so far), `.githubRequests()` (how many times a
 // GitHub source was asked online), `.offline(true)` (the provider is not reachable: an online check answers like an
 // offline one, with reason network), `.set(id, patch)`, `.crucible(id, offer | null)` (a Crucible pack offers a newer
-// version of a mod with no source of its own; off by default, so no other test sees one; `otherAuthors`: its install is
-// refused with `conflict` until acceptAuthors), `.crucibleInstalls()` (the install requests so far).
+// version of a mod with no source of its own; off by default, so no other test sees one; its install is refused with
+// `conflict` until acceptAuthors as crucible::mod_updates refuses it: `otherAuthors` (reason authors), `noAuthors`
+// (unknown), else a pack not installed (`pack.installed`, false by default: not-installed)), `.crucibleInstalls()`
+// (the install requests so far).
 import type { KilnError, LibraryEntry } from "./commands";
 import type { InstalledCatalogMod } from "./nexus";
 import { NEXUS_MOCK_ENABLED } from "./mockNexus";
-import type { CheckReport, CrucibleInstallRequest, CrucibleSource, ModUpdateStatus, SourceChange, UpdateSourceInfo, UpdatesRequest, UpdatesSpec } from "./updates";
+import type { CheckReport, CrucibleInstallRequest, CrucibleSource, CrucibleTrustReason, ModUpdateStatus, SourceChange, UpdateSourceInfo, UpdatesRequest, UpdatesSpec } from "./updates";
 import { compareVersions } from "./updates";
 
 type Handler = (args: Record<string, unknown>) => unknown;
@@ -21,7 +23,15 @@ type Emit = (name: string, payload: unknown) => void;
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z");
 
 /** A pack's offer for the mock (`__kilnUpdatesMock.crucible`). */
-export interface MockCrucibleOffer { version: string; pack?: Partial<CrucibleSource>; otherAuthors?: boolean }
+export interface MockCrucibleOffer { version: string; pack?: Partial<CrucibleSource>; otherAuthors?: boolean; noAuthors?: boolean }
+
+/** The second yes a mock install needs (kiln_manage::crucible::mod_updates::TrustReason, same order), with the lists. */
+function secondYes(o: MockCrucibleOffer): { installed: string[] | null; candidate: string[] | null; reason: CrucibleTrustReason } | null {
+  if (o.otherAuthors) return { installed: ["ember"], candidate: ["mallory"], reason: "authors" };
+  if (o.noAuthors) return { installed: ["ember"], candidate: null, reason: "unknown" };
+  if (!o.pack?.installed) return { installed: ["ember"], candidate: ["ember"], reason: "not-installed" };
+  return null;
+}
 
 /** What mock.ts lends: its task runner and its Library import (a Crucible install puts a version into the Library). */
 export interface UpdatesMockDeps {
@@ -154,12 +164,13 @@ export function updatesMockHandlers(handlers: Record<string, Handler>, emit: Emi
       const from = { kind: req.kind, id: req.id, version: lib?.versions[0]?.version ?? "0.0.0", hash: lib?.versions[0]?.hash ?? "" };
       if (!deps) reject("unsupported", "No mock task runner.");
       return deps!.startTask("updates_crucible_install", `Installing ${req.id} from a Crucible pack`, ["Reading the pack", "Downloading", "Checking the mod"], () => {
-        if (o!.otherAuthors && !req.acceptAuthors)
-          throw { code: "conflict", message: `${req.id} ${o!.version} from this pack names other authors than the version you have. Install it only if you trust the pack.`,
-            detail: { installed: ["ember"], candidate: ["mallory"] } } satisfies KilnError;
+        const ask = secondYes(o!);
+        if (ask && !req.acceptAuthors)
+          throw { code: "conflict", message: `${req.id} ${o!.version} from this pack needs your second yes (${ask.reason}). Install it only if you trust the pack.`,
+            detail: ask } satisfies KilnError;
         const r = deps!.importPaths([`/mock/crucible/cache/${req.id}-${o!.version}.zip`]);
         const ref = [...r.imported, ...r.existing].find((x) => x.id === req.id) ?? { ...from, version: o!.version };
-        return { from, libraryRef: ref, imported: r.imported.length > 0, downloaded: 48_213, authorsChanged: !!o!.otherAuthors };
+        return { from, libraryRef: ref, imported: r.imported.length > 0, downloaded: 48_213, authorsChanged: !!(o!.otherAuthors || o!.noAuthors) };
       }, 200);
     },
   };

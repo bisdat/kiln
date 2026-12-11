@@ -296,13 +296,14 @@ pub async fn server_players_pack(server_id: String) -> Result<kiln_manage::serve
     blocking(move || kiln_manage::server::players_pack::plan(&dirs()?, &kiln_manage::server::instance::get(&server_id)?)).await
 }
 
-/// Sets the mods only players need in a server's pack (by kind and id; each from the Library).
+/// Sets the mods only players need in a server's pack (by kind and id; each from the Library) and the pack's name
+/// (None or empty: "Server pack"; the pack is never named after the server by itself).
 #[tauri::command]
-pub async fn server_players_pack_set(server_id: String, client_mods: Vec<kiln_manage::server::players_pack::ModPick>)
+pub async fn server_players_pack_set(server_id: String, client_mods: Vec<kiln_manage::server::players_pack::ModPick>, title: Option<String>)
     -> Result<kiln_manage::server::players_pack::Setup, Error> {
     blocking(move || {
         let inst = kiln_manage::server::instance::get(&server_id)?;
-        kiln_manage::server::players_pack::set_client_mods(&dirs()?, &inst.id, client_mods)
+        kiln_manage::server::players_pack::set_setup(&dirs()?, &inst.id, client_mods, title)
     })
     .await
 }
@@ -320,6 +321,10 @@ pub async fn crucible_share_server(app: AppHandle, server_id: String, title: Opt
         let (ep, t) = enabled()?;
         let c = Crucible::new(&ep, t.as_ref(), &version()).with_session(key);
         let inst = kiln_manage::server::instance::get(&server_id)?;
+        if inst.runner == kiln_manage::server::instance::ServerRunner::Rented {
+            // the settings as the server has them now (read only), then the pack
+            super::rented::read_players_settings(&inst.id, &mut kiln_manage::server::instance::Scaled { inner: p, from: 0.0, to: 0.1 })?;
+        }
         let r = crucible::share_server(&d, &c, &inst, title.as_deref(), None, p)?;
         launcher_log("crucible", &format!("shared server {} as {} version {}", inst.id, r.pack.id, r.version.number));
         to_value(r)

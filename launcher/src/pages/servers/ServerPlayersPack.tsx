@@ -4,16 +4,20 @@
 // visual picker of the Library, no ids typed), every setting of those mods in the server's kiln/config (client configs
 // too, as the players' defaults whether locked or not) and its game settings. Share makes a link-only Crucible pack
 // (crucible_share_server) and shows its code and link; a later share is the pack's next version under the same code.
-// Shown only while Crucible is on.
+// Shown only while Crucible is on. (review) What looks private stays home (kiln_manage::server::players_pack: keys that
+// name addresses, ports, bans, admins, ids..., values shaped like an IP or e-mail address or a secret): the card lists
+// those keys under the settings left out. The pack is "Server pack" unless the owner names it, never the server's name.
+// A rented server (RentedServer.tsx, `rented`): its mods from the launcher's copy of its folder, its settings read over
+// its connection, read only (rented_players_settings; the share reads them again first).
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import * as api from "../../api/commands";
-import type { CrucibleShareResult, LibraryEntry, PlayersPackPart, PlayersPackPick } from "../../api/commands";
+import type { CrucibleShareResult, LibraryEntry, PlayersPackPart, PlayersPackPick, PlayersPackPlan } from "../../api/commands";
 import { useLibrary } from "../../api/hooks";
 import { useT } from "../../i18n";
 import { ModIcon } from "../../shell/modIcons";
-import { Banner, Button, Card, IconButton, Modal, WellInput, runTask, toast } from "../../ui";
+import { Banner, Button, Card, IconButton, Modal, TextInput, WellInput, runTask, toast } from "../../ui";
 import { LinkRows, changeWords } from "../../crucible/Share";
 import { copyText, crucibleError, useCrucibleOn } from "../../crucible/state";
 import { clientOnly, pickRows } from "./playersPack";
@@ -21,35 +25,59 @@ import { clientOnly, pickRows } from "./playersPack";
 export const ppk = {
   plan: (id: string) => ["server_players_pack", id] as const,
   shared: (id: string) => ["crucible_server_shared", id] as const,
+  read: (id: string) => ["rented_players_settings_last", id] as const,
 };
 
-export default function ServerPlayersPack({ id, name }: { id: string; name: string }) {
-  const on = useCrucibleOn();
-  if (!on) return null;
-  return <PlayersPackCard id={id} name={name} />;
+/** A settings file (or key) left out, in the player's words. */
+function leftOutWhy(t: ReturnType<typeof useT>, f: PlayersPackPlan["settingsLeftOut"][number]): string {
+  if (f.why === "not-in-pack") return t("servers.playersPack.notInPack");
+  if (f.why === "full") return t("servers.playersPack.full");
+  if (f.why === "private") return t("servers.playersPack.private");
+  if (f.why === "unknown") return t("servers.playersPack.unknownSetting");
+  return f.why;
 }
 
-function PlayersPackCard({ id, name }: { id: string; name: string }) {
+export default function ServerPlayersPack({ id, name, rented = false }: { id: string; name: string; rented?: boolean }) {
+  const on = useCrucibleOn();
+  if (!on) return null;
+  return <PlayersPackCard id={id} name={name} rented={rented} />;
+}
+
+function PlayersPackCard({ id, name, rented }: { id: string; name: string; rented: boolean }) {
   const t = useT();
   const qc = useQueryClient();
   const plan = useQuery({ queryKey: ppk.plan(id), queryFn: () => api.serverPlayersPack(id), retry: false });
   const shared = useQuery({ queryKey: ppk.shared(id), queryFn: () => api.crucibleServerShared(id), retry: false });
+  const read = useQuery({ queryKey: ppk.read(id), queryFn: () => api.rentedPlayersSettingsLast(id), enabled: rented, retry: false });
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [reading, setReading] = useState(false);
   const [result, setResult] = useState<CrucibleShareResult | null>(null);
+  const [title, setTitle] = useState<string | null>(null);
   const p = plan.data;
   const s = shared.data;
   const pack = result?.pack ?? s?.pack ?? null;
   const changed = s?.changed ?? null;
-  const refresh = () => { void qc.invalidateQueries({ queryKey: ppk.plan(id) }); void qc.invalidateQueries({ queryKey: ppk.shared(id) }); };
-  const setPicks = async (picks: PlayersPackPick[]) => {
-    try { await api.serverPlayersPackSet(id, picks); refresh(); }
+  const savedTitle = p?.setup.title ?? "";
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ppk.plan(id) }); void qc.invalidateQueries({ queryKey: ppk.shared(id) });
+    if (rented) void qc.invalidateQueries({ queryKey: ppk.read(id) });
+  };
+  const setPicks = async (picks: PlayersPackPick[], name: string | null = savedTitle) => {
+    try { await api.serverPlayersPackSet(id, picks, name); refresh(); }
     catch (e) { toast.error(e, t("servers.playersPack.pickFailed")); }
+  };
+  const saveTitle = () => { if (title != null && title.trim() !== savedTitle) void setPicks(p?.setup.clientMods ?? [], title.trim()).then(() => setTitle(null)); };
+  const readSettings = async () => {
+    setReading(true);
+    try { await runTask(() => api.rentedPlayersSettings(id), { quiet: true }); refresh(); }
+    catch (e) { toast.error(e, t("servers.playersPack.readFailed")); }
+    finally { setReading(false); }
   };
   const share = async () => {
     setBusy(true);
     try {
-      const r = await runTask<CrucibleShareResult>(() => api.crucibleShareServer(id), { quiet: true });
+      const r = await runTask<CrucibleShareResult>(() => api.crucibleShareServer(id, savedTitle || null), { quiet: true });
       setResult(r);
       const copied = await copyText(r.pack.code);
       toast.ok(copied ? t("servers.playersPack.codeCopied", { code: r.pack.code }) : t("servers.playersPack.shared"), t("servers.playersPack.versionLine", { number: r.version.number }));
@@ -67,6 +95,19 @@ function PlayersPackCard({ id, name }: { id: string; name: string }) {
         <div className="k-stack" style={{ gap: 12 }}>
           <p className="k-hint" data-testid="players-pack-summary">{t("servers.playersPack.summary", { mods: p.mods.length, files: p.settings.length })}
             {p.gameSettings ? " " + t("servers.playersPack.withGame") : ""}</p>
+          {rented && (
+            <div className="k-row" style={{ gap: 8, alignItems: "center" }} data-testid="players-pack-rented">
+              <span className="k-hint">{read.data ? t("servers.playersPack.rentedRead", { when: new Date(read.data.read).toLocaleString() }) : t("servers.playersPack.rentedNotRead")}</span>
+              <span className="k-spacer" />
+              <Button size="s" loading={reading} onClick={() => void readSettings()} data-testid="players-pack-read">{t("servers.playersPack.rentedReadButton")}</Button>
+            </div>
+          )}
+          <label className="k-stack" style={{ gap: 4 }}>
+            <span className="kst-h3" style={{ margin: 0 }}>{t("servers.playersPack.nameLabel")}</span>
+            <TextInput value={title ?? savedTitle} maxLength={64} placeholder={t("servers.playersPack.namePlaceholder")} data-testid="players-pack-name"
+              onChange={(e) => setTitle(e.target.value)} onBlur={saveTitle} onKeyDown={(e) => { if (e.key === "Enter") saveTitle(); }} />
+            <span className="k-hint">{t("servers.playersPack.nameHint")}</span>
+          </label>
           <section aria-label={t("servers.playersPack.fromServer")} data-testid="players-pack-server">
             <h4 className="kst-h3">{t("servers.playersPack.fromServer")}</h4>
             {fromServer.length ? <ModTiles mods={fromServer} /> : <p className="k-hint">{t("servers.playersPack.noServerMods")}</p>}
@@ -88,11 +129,17 @@ function PlayersPackCard({ id, name }: { id: string; name: string }) {
           <details data-testid="players-pack-settings">
             <summary>{t("servers.playersPack.settingsTitle", { count: p.settings.length })}</summary>
             <p className="k-hint">{t("servers.playersPack.settingsHint")}</p>
-            <ul>{p.settings.map((f) => <li key={f.path}><span className="k-mono">{f.path}</span>{f.side === "server" ? <span className="k-hint"> · {t("servers.playersPack.serverOnly")}</span> : null}</li>)}</ul>
+            <p className="k-hint" data-testid="players-pack-privacy">{t("servers.playersPack.privacyHint")}</p>
+            <ul>{p.settings.map((f) => <li key={f.path}><span className="k-mono">{f.path}</span>{f.side === "server" ? <span className="k-hint"> · {t("servers.playersPack.serverOnly")}</span>
+              : f.side === "client" ? <span className="k-hint"> · {t("servers.playersPack.playersOnly")}</span> : null}</li>)}</ul>
             {p.settingsLeftOut.length > 0 && (
               <>
                 <p className="k-hint">{t("servers.playersPack.settingsLeftOut")}</p>
-                <ul>{p.settingsLeftOut.map((f) => <li key={f.path}><span className="k-mono">{f.path}</span> <span className="k-hint">{f.why === "not-in-pack" ? t("servers.playersPack.notInPack") : f.why === "full" ? t("servers.playersPack.full") : f.why}</span></li>)}</ul>
+                <ul data-testid="players-pack-settings-left-out">{p.settingsLeftOut.map((f) => (
+                  <li key={f.path + "|" + (f.key ?? "")} data-why={f.why} title={f.detail ?? undefined}>
+                    <span className="k-mono">{f.path}{f.key ? " › " + f.key : ""}</span> <span className="k-hint">{leftOutWhy(t, f)}</span>
+                  </li>
+                ))}</ul>
               </>
             )}
           </details>

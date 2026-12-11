@@ -542,9 +542,18 @@ list's right-click menu have Open folder for a server on this PC.
   `worldtables/worlds`, `kiln.build/regions`, `kiln.terrain`) are deleted; the folders stay, the rest of `kiln/data`
   and the server's files are untouched. Then Start when chosen; the game makes a fresh world at that start. The done
   toast names the backup, with Backups and (not started again) Start. Refused, nothing deleted: while the server runs (it
-  is checked again right before the delete), without a world ("no world yet"), when the backup or its check fails, and
-  when `saveDirectory` points at the server folder, one of its parents, the home folder or a folder that holds
-  `enshrouded_server.exe`, `enshrouded_server.json` or `kiln/` (a server folder is never deleted). A rented server's page
+  is checked again right before the delete), without a world ("no world yet"), when the backup or its check fails,
+  while another backup or restore of the save runs (the saves' lock of the server is held throughout), and when
+  `saveDirectory` points at the server folder, one of its parents, a drive or file-system root, a home folder or one
+  that holds it, a folder inside the server's `kiln/` or `mods/`, the backup folder (kilnctl's `backup_dir`) or one that
+  holds it (the reset would delete its own backup), or a folder that holds `enshrouded_server.exe`,
+  `enshrouded_server.json` or `kiln/` (a server folder is never deleted); also when the savegame folder, one of Kiln's
+  world folders or `kiln/data` is a link or junction (the tarball would hold the link, not the world). A link inside the
+  savegame folder is deleted as a link: what it points to stays. Crash safety: each world folder is first moved into the
+  backup folder (`.world-reset-<stamp>/`, one rename each, Kiln's records before the save) and an empty one made in its
+  place, then deleted there, so a crash never leaves the server with a half-deleted world; what a reset that did not
+  finish left there is deleted by the next reset. A folder that cannot be moved (another disk, a file held open) is
+  emptied where it is. A rented server's page
   says its host's panel resets the world (with Open the host's panel when its address is set; the launcher writes only
   `kiln/` and `mods/` there); a remote server's card says to do it on that machine. Not offered to the AI assistants
   (destructive).
@@ -556,10 +565,32 @@ list's right-click menu have Open folder for a server on this PC.
   the Library as ticked rows with icons, client-only mods first and a filter, never typed ids; an X takes one out),
   what is left out and why (a mod put there by hand: add it from the Library to share it), and the settings files that
   go with it (every setting of the pack's mods in `kiln/config`, client configs too, as the players' defaults whether
-  locked or not; `-server` files and the lock rules for servers only; the ones left out with the reason) and the
-  game settings. **Make a pack code** shares it link-only (`crucible_share_server`) and copies the code; the card then
-  shows the link and the code with Copy, and "The server changed since the code was made" (mods or settings) with
-  **Update the pack**, the same code's next version ([crucible.md](crucible.md), "A server's pack for its players").
+  locked or not; `-server` files, the lock rules and the files of a mod only the server runs for servers only, the files
+  of a mod picked for players for players only; the ones left out with the reason) and the game settings. **Pack name**:
+  what players see on Crucible ("Server pack" when empty; the server's own name is never put in by itself). **Make a
+  pack code** shares it link-only (`crucible_share_server`) and copies the code; the card then shows the link and the
+  code with Copy, and "The server changed since the code was made" (mods or settings) with **Update the pack**, the same
+  code's next version ([crucible.md](crucible.md), "A server's pack for its players").
+
+  **Nothing private goes with it** (review, the privacy page's "no personal data in packs"): the pack is public to anyone
+  with its code. What it carries is chosen by allow-list first (the settings files of the pack's own mods; of
+  `enshrouded_server.json` only `gameSettings`, and of those only the settings the game has, each with a value of its
+  kind: never the server's name, password, ports, user groups or bans), then every value is checked against a
+  deny-list (`kiln_manage::server::players_pack::private_leaf`): keys that name a secret (the pack build's secret scan),
+  an address, a host, a port, a ban or allow list, admins, moderators, owners, players' or accounts' ids, an e-mail,
+  phone, MOTD or server name (text, lists and objects under them; numbers only for ports, passwords, PINs and ids, so
+  `maxAdmins: 3` and `banOnKick: true` stay), and values shaped like a secret (tokens, Discord webhooks, Steam ids), an
+  IP address (not 0.0.0.0 or 127.x) or an e-mail address, under any key. Such a key is left out of its file and listed
+  under "Left out" as "looks private" (the file's other keys travel); a file whose keys cannot be told apart (a key
+  with a dot in its name, a file that is not JSON or INI) is left out whole.
+
+  **A rented server** has the same card on its page (`RentedServer.tsx`): its mods are the launcher's copy of its mod
+  folders (read when the page opens), its settings are read over its connection, never written there
+  (`rented_players_settings`, `kiln_manage::rented::ops::players_settings`: every file of `kiln/config`, at most 256 KB
+  each, 2000 files and 16 MB in all, links not followed, and the `gameSettings` of its `enshrouded_server.json`; only
+  `gameSettings` of that file is kept on this PC, in the server's rented folder `players-settings/`). The card says when
+  they were last read, with **Read the settings**; **Make a pack code** reads them again first, so the pack has the
+  server's settings as they are now. Without a kept password the read asks for it as the page's other actions do.
 - **admin/**: the admin pages over `AdminHub` ([admin-pages.md](admin-pages.md)).
 
 ## Rented servers

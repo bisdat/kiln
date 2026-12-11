@@ -285,19 +285,34 @@ pack: allowlist, sizes, secret scan, deterministic):
   pack, or whose name is `<id>.json`, `<id>-<name>.json` (`-client`, `-server`...) of one, client configs included (a
   dedicated server only has them as files, copied there with the Configs page's "Use my settings",
   [server-locked-settings.md](../server-locked-settings.md)). Side `both`: players get them as their defaults whether
-  the server locks them or not, and a server the pack is put on gets them too; `<id>-server.json` and Kiln's lock
-  rules (`locked-settings.json`) go to servers only. A file of no mod of the pack is left out (`not-in-pack`); a file
-  the build refuses (too large, private-looking keys: the build's message) is left out with that reason, never the
-  whole pack; past 1 MB of settings the rest is left out (`full`);
+  the server locks them or not, and a server the pack is put on gets them too; `<id>-server.json`, Kiln's lock
+  rules (`locked-settings.json`) and the files of a mod only the server runs go to servers only, the files of a mod
+  picked for players to clients only. A file of no mod of the pack is left out (`not-in-pack`); a file the build
+  refuses (too large: the build's message) is left out with that reason, never the whole pack; past 1 MB of settings
+  the rest is left out (`full`);
 - **the server's game settings** (`enshrouded_server.json` `gameSettings`, never its name, ports, groups, passwords or
-  bans).
+  bans): only the settings the game has (`server::settings::game_settings`, the Server settings page's list) with a
+  value of their kind; others are left out (`unknown`).
+
+**Privacy** (review; the privacy page promises no personal data in packs, and a pack is public to anyone with its
+code): after the allow-list above, every value is checked against a deny-list (`players_pack::private_leaf`): keys
+that name a secret (the build's secret scan words), an address, host, port, ban or allow list, admins, moderators,
+owners, players' or accounts' ids, an e-mail, phone, MOTD or server name (text, lists and objects under them; numbers
+only for ports, passwords, PINs and ids), and values shaped like a secret (tokens, webhooks, Steam ids), an IP address
+(not 0.0.0.0 or 127.x) or an e-mail address under any key. Such a key is left out of its file (`settingsLeftOut`
+`{path, key, why: "private", detail}`) and the file's other keys travel (the build's override `keys`); a file whose
+keys cannot be told apart (a key with a dot in its name, a file that is not JSON or INI) is left out whole. The pack is
+named "Server pack" unless its owner names it (`Setup.title`, the card's Pack name): never after the server.
 
 The share is the profile share's flow (`share_source`): link-only, only the files Crucible lacks uploaded, kept in
 `shared.json` under `server:<id>` (profile ids never hold a colon, so the two never meet; the owner key likewise). The
 next share of the same server is the pack's next version under the same code; its change note counts mods added,
 updated and removed and "settings changed". `shared_server` compares the mods and the settings files as captured now
-(path, side, sha256) with the shared index: `changed.settings` says a setting changed since. Pack name
-"<server name> (server pack)". Remote and rented servers have no folder here and no such card.
+(path, side, sha256) with the shared index: `changed.settings` says a setting changed since. A remote server has no
+such card. A rented server's pack (`players_pack::source` for runner `rented`) takes its mods from the launcher's
+mirror of its mod folders and its settings from the copy `rented::ops::players_settings` read over its connection
+(read only; of `enshrouded_server.json` only `gameSettings` is kept on this PC); `crucible_share_server` reads them
+again first ([servers.md](servers.md), modpack).
 
 ## A Crucible code put on a server (0.2.0-dev.32.37)
 Asked for by Pawz: put a pack on a server from its code, not only from a `.kilnpack` file. The server Mods page's "Use
@@ -314,7 +329,11 @@ a Crucible code" ([servers.md](servers.md)) takes a code, a share link or a kiln
   without the player modpack: the server's mods become the pack's server part, the launcher's others go into its
   backups with Undo, the overrides into `kiln/config`, the game settings into enshrouded_server.json. Refused while the
   server runs (the page runs it as a flow: stop, put on, start again, after asking); the asks (skill costs, characters,
-  copies put there by hand) are `ExactOptions` as for Pack Studio.
+  copies put there by hand) are `ExactOptions` as for Pack Studio. When writing the settings files or the game
+  settings fails, the settings files are put back as they were (review: never half the pack's settings) and the mods
+  that came off go back; the pack's own mods stay (putting it on again finishes it).
+- The dialog waits (Put on the server disabled) until "I trust {creator}'s pack" is ticked, while Crucible's checks
+  found problems, and (review) when the pack needs a newer Kiln than this one, as Got a code?'s Install does.
 `install_server` reads only what it uses (`read_partial`), so the server pack without client-only mods passes every
 check the full pack would.
 
@@ -531,10 +550,20 @@ named by its signed index, so a pack that carries a newer version of such a mod 
 - **What is asked.** First the packs this player installed: per instance, `GET /packs/<id>/head` and `GET /packs/<id>`
   (title and creator), then that version's signed index. Then, for a mod none of them carries newer, Crucible's
   existing public search, `GET /search?q=<the mod's name>`: the first 3 packs not read yet, their latest version's
-  signed index. At most 40 mods are searched per check and a check stops asking after 30 seconds; a mod not reached keeps
-  what an earlier check found. No new service endpoint and nothing about the player is sent (the search text is the
-  mod's name). Indexes are opened with the keys compiled in, exactly as for an install, and kept by version id under
-  `<data>/crucible/indexes/<pv_...>.json` (a version never changes; a kept copy is opened and checked again each time).
+  signed index. At most 40 mods are searched per check, the least recently asked first (never asked first, then Library
+  order), so with more mods than that each gets its turn; a check stops asking after 30 seconds. A mod not reached, or
+  whose search ran out of time or was refused, keeps what an earlier check found. No new service endpoint and nothing
+  about the player is sent (the search text is the mod's name). Indexes are opened with the keys compiled in, exactly
+  as for an install, and kept by version id under `<data>/crucible/indexes/<pv_...>.json` (a version never changes; a
+  kept copy is opened and checked again each time, and its mtime renewed). The end of every check that asked prunes
+  that folder: a file no check used for 30 days goes, and only the 500 most recently used stay (a removed index is
+  downloaded again when a pack names it; a prune that fails never fails the check).
+- **How often.** A mod asked about is not asked again within 10 minutes by a check the player starts (the launcher's
+  "Check for updates", `kiln updates check`), within 1 minute by `--refresh` / `refresh` (it asks sooner, never in a
+  loop), within a day by the daily check: the remembered answer is shown instead. Crucible unreachable (no network,
+  a 5xx) or a 429 (Crucible asking Kiln to slow down) ends the asking for that check: every mod not asked yet keeps its
+  remembered answer, marked stale (`network` or `rate_limited`). After a 429 no check asks for 10 minutes, `--refresh`
+  included (it never gets around a request limit).
 - **What a candidate is.** The same kind and id with a higher SemVer than the installed version (a lower or equal one,
   or the very same kdh1, is none). The highest wins; a pack the player installed wins a tie. The status is
   `available` with `source.provider: "crucible"`, `origin: "crucible"`, `destination`: the pack's name, and
@@ -546,18 +575,27 @@ named by its signed index, so a pack that carries a newer version of such a mod 
   and whether the pack is one the player installed or a public one found by search. **Install** (`updates_crucible_install`,
   a task) reads the signed index again, refuses an index that no longer names the archive the notice showed, a mod that
   has a source of its own by now and a version that is not newer, downloads the archive with `Crucible::download` (CDN
-  only, size and sha256 checked) into `<data>/crucible/cache/f/`, and compares the authors of the archive's manifest with
-  the installed version's (case and order aside): when they differ the install is refused with `conflict` (both lists in
-  `detail`) and the dialog asks a second time ("Install anyway" sends `acceptAuthors`). The mod then goes into the
+  only, size and sha256 checked) into `<data>/crucible/cache/f/`, and asks the player a second time unless the copy
+  comes from a pack the player installed AND the authors of the archive's manifest and of the installed version's are
+  both known and equal (case and order aside). Manifest authors are the mod's own words: a stranger's public pack can
+  copy them, so equal names alone never skip the second yes. "Installed" is worked out again at install time from the
+  player's pack instances and the pack the signed index names, never taken from the request. Otherwise the install is
+  refused with `conflict`, `detail: {installed, candidate, reason}` (both author lists, `null` for nobody), `reason`
+  the first that applies of `authors` (both name authors, not the same), `unknown` (either names nobody or cannot be
+  read) and `not-installed` (a pack found by the public search); the dialog says which and asks again ("Install anyway"
+  sends `acceptAuthors`). A Kiln mod packaged as `.kiln` whose archive has `<id>.kiln` at its root and no
+  kiln.mod.json: that one package (nothing else, at most 512 MiB) is copied into a temporary folder under
+  `<data>/crucible/` and its manifest read as the host reads it (the whole zip checked first); a package that names
+  another mod counts as nobody. The mod then goes into the
   Library as a pack's mods do (a pack of this one mod, every kdh1 checked) with an archive receipt that names no source.
   No profile changes: the dialog offers "Use <version>" (the previous version stays in the Library).
 - **Off.** Crucible off in this build (no signing key): no provider, no request, no remembered answer shown. An offline
   check (`--offline`, the launcher's offline reads, the Catalog page, which asks Nexus Mods only) makes no request and
-  shows what the last check found (`<data>/crucible/mod-updates.json`), marked stale after a day; the daily check does
-  not ask again about a mod asked within the day; when Crucible cannot be reached the remembered answers stay, stale.
+  shows what the last check found (`<data>/crucible/mod-updates.json`), marked stale after a day (or when its time is
+  later than the clock's); when Crucible cannot be reached the remembered answers stay, stale.
 - **Limits.** Search is by name: a pack that carries the mod under another name in its text is found only if the
-  service's search matches it. A pack that renamed a mod's id is not a candidate. Packaged `.kiln` mods whose archive
-  has no manifest at its root read as "authors unknown" and so always ask the second time.
+  service's search matches it. A pack that renamed a mod's id is not a candidate. Every copy from a public pack asks
+  the second time, whatever authors it names.
 
 ## Not done here (later briefs)
 - engine mods whose settings live in their own folder (not the configDir) cannot carry overrides yet;

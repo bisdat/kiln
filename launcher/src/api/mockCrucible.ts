@@ -134,6 +134,9 @@ const shared = new Map<string, Shared>();
 const instances = new Map<string, PackInstance>();
 /** (0.2.0-dev.32.37) Server players' packs: the picked client-only mods, and what each server's pack was shared as. */
 const serverSetups = new Map<string, { kind: ModKind; id: string }[]>();
+const serverTitles = new Map<string, string>();
+/** (0.2.0-dev.32.37 review) Rented servers whose settings were read for their players' pack (rented_players_settings). */
+const rentedSettingsRead = new Map<string, string>();
 const serverShared = new Map<string, Shared>();
 /** Packs installed from a file that is no pack of the mock Crucible (by slug). */
 const filePacks = new Map<string, MockPack>();
@@ -424,8 +427,11 @@ export function crucibleMockHandlers(d: CrucibleMockDeps): Record<string, Handle
 
   /** (0.2.0-dev.32.37) A server's players' pack as kiln_manage::server::players_pack::plan answers it: the server's on
    *  mods from the Library, the picked client-only mods, a settings file per Kiln mod, the lock rules to servers only. */
+  /** A rented server of the mock (rented_get answers for it). */
+  const isRented = (sid: string) => { try { return !!d.handlers.rented_get?.({ serverId: sid }); } catch { return false; } };
+  const serverRows = (sid: string) => { try { return d.handlers.server_mods?.({ serverId: sid }); } catch { return undefined; } };
   const serverPack = (sid: string): PlayersPackPlan => {
-    const rows = (d.handlers.server_mods?.({ serverId: sid }) as { id: string; kind?: ModKind; name?: string; version?: string; enabled: boolean; clients?: string; source?: LibraryRef | null }[] | undefined) ?? [];
+    const rows = (serverRows(sid) as { id: string; kind?: ModKind; name?: string; version?: string; enabled: boolean; clients?: string; source?: LibraryRef | null }[] | undefined) ?? [];
     const mods: PlayersPackPlan["mods"] = [];
     const leftOut: PlayersPackPlan["leftOut"] = [];
     for (const r of rows.filter((x) => x.enabled && x.id !== "kiln-admin")) {
@@ -441,11 +447,17 @@ export function crucibleMockHandlers(d: CrucibleMockDeps): Record<string, Handle
       mods.push({ kind: x.kind, id: x.id, version: e.versions[0].version, hash: e.versions[0].hash, name: e.name || null, from: "players", needs: "players" });
     }
     const settings: PlayersPackPlan["settings"] = [
-      ...mods.filter((x) => x.kind === "kiln").map((x) => ({ path: x.id + (x.from === "players" ? "-client" : "") + ".json", mod: x.id, side: "both" as const })),
+      ...mods.filter((x) => x.kind === "kiln").map((x) => ({ path: x.id + (x.from === "players" ? "-client" : "") + ".json", mod: x.id,
+        side: x.from === "players" ? "client" as const : x.needs === "server" ? "server" as const : "both" as const })),
       { path: "locked-settings.json", mod: null, side: "server" as const },
     ];
-    return { name: "Lab server (server pack)", mods, leftOut, settings, settingsLeftOut: [{ path: "old-mod.json", why: "not-in-pack" }], gameSettings: true, layer: null,
-      setup: { clientMods: clone(picks) } };
+    // a rented server's settings come from the copy read over its connection: none before the first read
+    const rentedUnread = isRented(sid) && !rentedSettingsRead.has(sid);
+    const title = serverTitles.get(sid);
+    return { name: title ?? "Server pack", mods, leftOut, settings: rentedUnread ? [] : settings, gameSettings: !rentedUnread, layer: null,
+      settingsLeftOut: rentedUnread ? [] : [{ path: "old-mod.json", why: "not-in-pack" }, { path: (mods[0]?.id ?? "mod") + ".json", key: "rconPort", why: "private", detail: "rconPort: a port, a password or an id" },
+        { path: "enshrouded_server.json", key: "gameSettings.serverIp", why: "private", detail: "an IP address" }],
+      setup: { clientMods: clone(picks), ...(title ? { title } : {}) } };
   };
   const serverSnap = (plan: PlayersPackPlan) => [...plan.mods.map((x) => x.kind + "/" + x.id + "@" + x.version), ...plan.settings.map((x) => "cfg:" + x.path)].sort();
 
@@ -660,14 +672,19 @@ export function crucibleMockHandlers(d: CrucibleMockDeps): Record<string, Handle
       const seen = new Set<string>();
       const clientMods = picks.filter((x) => !seen.has(x.kind + "/" + x.id) && !!seen.add(x.kind + "/" + x.id));
       serverSetups.set(sid, clientMods);
-      return { clientMods: clone(clientMods) };
+      const title = typeof a.title === "string" ? a.title.trim() : "";
+      if (title.length > 64 || /[\u0000-\u001f]/.test(title)) err("invalid_argument", "a pack name is one line of at most 64 characters");
+      if (title) serverTitles.set(sid, title); else serverTitles.delete(sid);
+      return { clientMods: clone(clientMods), ...(title ? { title } : {}) };
     },
     crucible_share_server: (a) => {
       const sid = String(a.serverId);
       if (!online) err("network", "Kiln can't reach Crucible.");
       const plan = serverPack(sid);
       if (!plan.mods.length) err("refused", "This server has no mods from the Library to share yet.");
-      return d.startTask("crucible_share_server", "Share " + plan.name, ["Packing the mods", "Uploading"], (): CrucibleShareResult => {
+      const rented = isRented(sid);
+      return d.startTask("crucible_share_server", "Share " + plan.name, [...(rented ? ["Reading the server's settings"] : []), "Packing the mods", "Uploading"], (): CrucibleShareResult => {
+        if (rented) rentedSettingsRead.set(sid, now());
         const was = serverShared.get(sid);
         const n = (was?.version.number ?? 0) + 1;
         const code = was?.pack.code ?? "S" + String(++codeSeq).padStart(3, "0") + "V-RPCK";
@@ -676,6 +693,18 @@ export function crucibleMockHandlers(d: CrucibleMockDeps): Record<string, Handle
         serverShared.set(sid, { pack: p, version: ver, snapshot: serverSnap(plan) });
         return { pack: clone(p), version: ver, files: plan.mods.length + plan.settings.length + 1, uploaded: 6 * MB, skipped: 3 * MB, copied: false };
       }, 200);
+    },
+    rented_players_settings: (a) => {
+      const sid = String(a.serverId);
+      return d.startTask("rented_players_settings", "Reading the settings of " + sid, ["reading the server's settings"], () => {
+        const read = now();
+        rentedSettingsRead.set(sid, read);
+        return { dir: "/mock/rented/" + sid + "/players-settings", files: 3, gameSettings: true, read };
+      }, 120);
+    },
+    rented_players_settings_last: (a) => {
+      const read = rentedSettingsRead.get(String(a.serverId));
+      return read ? { dir: "/mock/rented/" + String(a.serverId) + "/players-settings", files: 3, gameSettings: true, read } : null;
     },
     crucible_server_shared: (a): CrucibleShared | null => {
       const sid = String(a.serverId);

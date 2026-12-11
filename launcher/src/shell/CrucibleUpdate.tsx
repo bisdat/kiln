@@ -1,7 +1,9 @@
 // An update a Crucible pack offers for a mod with no update source of its own (kiln_manage::crucible::mod_updates;
 // docs/kiln/launcher/crucible.md, "Update checks from Crucible packs"). The dialog says where it comes from (the pack,
 // its creator, the pack's credit for the mod), installs it into the Library only on the player's Install, and asks a
-// second time when the new version names other authors. The profile is not changed: "Use <version>" does that.
+// second time unless the copy comes from a pack the player installed and names the same, known authors (0.2.0-dev.32.37:
+// the banner says which of other authors, nobody named, or a stranger's pack). The profile is not changed: "Use
+// <version>" does that.
 import { ExternalLink } from "lucide-react";
 import { useEffect, useState } from "react";
 import * as api from "../api/commands";
@@ -18,13 +20,15 @@ export function CrucibleUpdateModal({ status, onClose, onUse }: { status: ModUpd
   const c = up.crucibleOf(status);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [authors, setAuthors] = useState<{ installed: string[]; candidate: string[] } | null>(null);
+  const [authors, setAuthors] = useState<up.CrucibleAuthorsConflict | null>(null);
   const [done, setDone] = useState<up.CrucibleInstallResult | null>(null);
   useEffect(() => { setAuthors(null); setError(null); setDone(null); }, [status.libraryRef.id, status.candidateVersion]);
   if (!c) return null;
   const version = status.candidateVersion ?? "";
   const page = up.pageOf(status);
   const link = up.creditLink(c.credit?.source);
+  // nothing installable (no archive digest, no newer version): no Install button that does nothing
+  const installable = !!up.crucibleInstallRequest(status);
   const install = async (acceptAuthors: boolean) => {
     const req = up.crucibleInstallRequest(status, acceptAuthors);
     if (!req) return;
@@ -41,6 +45,12 @@ export function CrucibleUpdateModal({ status, onClose, onUse }: { status: ModUpd
     } finally { setBusy(false); }
   };
   const names = (l: string[]) => (l.length ? l.join(", ") : t("updates.crucible.nobody"));
+  // the second yes, in the words of its reason (kiln_manage::crucible::mod_updates::TrustReason)
+  const ask = authors && ({
+    authors: [t("updates.crucible.authorsTitle"), t("updates.crucible.authorsBody", { installed: names(authors.installed), candidate: names(authors.candidate) })],
+    unknown: [t("updates.crucible.unknownAuthorsTitle"), t("updates.crucible.unknownAuthorsBody", { installed: names(authors.installed), candidate: names(authors.candidate) })],
+    "not-installed": [t("updates.crucible.notInstalledTitle"), t("updates.crucible.notInstalledBody", { candidate: names(authors.candidate) })],
+  } as const)[authors.reason];
 
   return (
     <Modal open onClose={onClose} width={600} locked={busy} title={t("updates.crucible.title", { name: status.name })} footer={<>
@@ -50,7 +60,7 @@ export function CrucibleUpdateModal({ status, onClose, onUse }: { status: ModUpd
           {onUse && <Button variant="primary" onClick={() => { onUse(done.libraryRef); onClose(); }}>{t("updates.crucible.use", { version: done.libraryRef.version })}</Button>}
           <Button onClick={onClose}>{t("updates.crucible.close")}</Button>
         </>
-        : <Button variant="primary" loading={busy} disabled={!!authors} onClick={() => void install(false)}>{t("updates.crucible.install", { version })}</Button>}
+        : <Button variant="primary" loading={busy} disabled={!!authors || !installable} onClick={() => void install(false)}>{t("updates.crucible.install", { version })}</Button>}
     </>}>
       <div className="k-stack" data-crucible-update={`${status.libraryRef.kind}/${status.libraryRef.id}`}>
         <p className="k-hint">{t("updates.crucible.intro", { name: status.name })}</p>
@@ -66,11 +76,11 @@ export function CrucibleUpdateModal({ status, onClose, onUse }: { status: ModUpd
         {!done && (
           <Banner tone="warn" title={t("updates.crucible.trustTitle")}>{t("updates.crucible.trustBody")}</Banner>
         )}
-        {authors && (
-          <Banner tone="err" title={t("updates.crucible.authorsTitle")} actions={<>
+        {authors && ask && (
+          <Banner tone="err" title={ask[0]} actions={<>
             <Button size="s" onClick={onClose}>{t("updates.crucible.keep")}</Button>
             <Button size="s" variant="danger" loading={busy} onClick={() => void install(true)}>{t("updates.crucible.installAnyway")}</Button>
-          </>}>{t("updates.crucible.authorsBody", { installed: names(authors.installed), candidate: names(authors.candidate) })}</Banner>
+          </>}>{ask[1]}</Banner>
         )}
         {error && <Banner tone="err" title={t("updates.crucible.failed")}>{error}</Banner>}
         {done && <Banner tone="ok" title={t("updates.crucible.installed", { name: status.name, version: done.libraryRef.version })}>{onUse ? t("updates.crucible.useHint", { version: done.libraryRef.version }) : t("updates.crucible.installedDetail", { version: done.libraryRef.version })}</Banner>}

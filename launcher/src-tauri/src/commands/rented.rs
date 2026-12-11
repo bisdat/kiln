@@ -246,6 +246,36 @@ pub async fn rented_backups(server_id: String) -> Result<Vec<ops::RentedBackup>,
     .await
 }
 
+/// (0.2.0-dev.32.37) Reads a rented server's settings for its players' pack over its connection, never writing there
+/// (a task; result `ops::SettingsRead`): its kiln/config files and the gameSettings of its enshrouded_server.json (only
+/// those are kept on this PC). The Modpack card's plan (server_players_pack) reads that copy.
+#[tauri::command]
+pub async fn rented_players_settings(app: AppHandle, server_id: String) -> Result<TaskId, Error> {
+    let (s, spec) = rented(&server_id)?;
+    let secret = need_secret(&server_id, &spec)?;
+    Ok(spawn_task(&app, "rented_players_settings", format!("Reading the settings of {}", s.name), move |p| {
+        to_value(ops::players_settings(&server_id, &spec, &secret, p)?)
+    }))
+}
+
+/// When the settings of a rented server were last read for its players' pack (None: never on this PC).
+#[tauri::command]
+pub async fn rented_players_settings_last(server_id: String) -> Result<Option<ops::SettingsRead>, Error> {
+    blocking(move || {
+        rented(&server_id)?;
+        Ok(ops::players_settings_last(&kiln_manage::rented::mirror::Layout::of(&server_id)?))
+    })
+    .await
+}
+
+/// The read of a rented server's settings inside another task (the share of its players' pack reads them first, so the
+/// pack has the settings the server has now). Err when its password is not kept (`detail.needSecret`).
+pub(crate) fn read_players_settings(server_id: &str, progress: &mut dyn kiln_manage::task::Progress) -> Result<ops::SettingsRead, Error> {
+    let (_, spec) = rented(server_id)?;
+    let secret = need_secret(server_id, &spec)?;
+    ops::players_settings(server_id, &spec, &secret, progress)
+}
+
 /// Forgets the kept password (server_remove does it too).
 pub fn forget_secret(server_id: &str) {
     let _ = secret::store().clear(server_id);

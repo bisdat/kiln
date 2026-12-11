@@ -185,7 +185,7 @@ export interface CrucibleInstallRequest {
   versionId: string;
   /** The archive the notice named: an index that names another one is refused. */
   sha256: string;
-  /** Yes to a version whose manifest names other authors than the installed one. */
+  /** The player's second yes (a `CrucibleTrustReason`): a pack they did not install, other or unknown authors. */
   acceptAuthors?: boolean;
 }
 
@@ -195,7 +195,20 @@ export interface CrucibleInstallResult {
   libraryRef: LibraryRef;
   imported: boolean;
   downloaded: number;
+  /** The new manifest names other authors than the installed one, or either names nobody. */
   authorsChanged: boolean;
+}
+
+/** (0.2.0-dev.32.37) Why an install needs the second yes (kiln_manage::crucible::mod_updates::TrustReason): `authors`,
+ *  the two versions name other authors; `unknown`, either names nobody; `not-installed`, the pack was found by
+ *  Crucible's public search (a stranger's pack: equal author names prove nothing, anyone can copy them). */
+export type CrucibleTrustReason = "authors" | "unknown" | "not-installed";
+
+/** A refused install's second-yes question: both author lists and why. */
+export interface CrucibleAuthorsConflict {
+  installed: string[];
+  candidate: string[];
+  reason: CrucibleTrustReason;
 }
 
 /** The request that installs what a status offers; null when the status is no installable Crucible candidate. */
@@ -206,14 +219,18 @@ export function crucibleInstallRequest(s: ModUpdateStatus, acceptAuthors = false
   return { kind: s.libraryRef.kind, id: s.libraryRef.id, versionId: c.versionId, sha256: sha, ...(acceptAuthors ? { acceptAuthors: true } : {}) };
 }
 
-/** The authors an install was refused over (`conflict` with both lists in detail): what the second yes shows. null:
- *  another error. */
-export function authorsConflict(e: unknown): { installed: string[]; candidate: string[] } | null {
+/** The second yes an install was refused for (`conflict`, detail `{installed, candidate, reason}`): what the dialog
+ *  asks. null: another error. A detail with no known reason (an older Kiln) is read from the lists. */
+export function authorsConflict(e: unknown): CrucibleAuthorsConflict | null {
   const k = e as KilnError | null;
   if (!k || k.code !== "conflict" || !k.detail || typeof k.detail !== "object") return null;
-  const d = k.detail as { installed?: unknown; candidate?: unknown };
+  const d = k.detail as { installed?: unknown; candidate?: unknown; reason?: unknown };
+  if (!("installed" in d) && !("candidate" in d)) return null;
   const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
-  return { installed: list(d.installed), candidate: list(d.candidate) };
+  const installed = list(d.installed), candidate = list(d.candidate);
+  const reason: CrucibleTrustReason = d.reason === "authors" || d.reason === "unknown" || d.reason === "not-installed" ? d.reason
+    : installed.length && candidate.length ? "authors" : "unknown";
+  return { installed, candidate, reason };
 }
 
 /** A pack credit's link, when it is a plain https address (the signed index requires https; nothing else is a link). */

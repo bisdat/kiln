@@ -844,7 +844,7 @@ const SECRET_PARTS: [&str; 14] = ["token", "secret", "password", "passwd", "pass
 /// ...or one of its words (split at separators and camelCase) is one of these.
 const SECRET_WORDS: [&str; 3] = ["pwd", "pass", "auth"];
 
-fn key_words(key: &str) -> Vec<String> {
+pub(crate) fn key_words(key: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut prev_lower = false;
@@ -866,20 +866,20 @@ fn key_words(key: &str) -> Vec<String> {
 }
 
 /// The secret word a key name holds, if any.
-fn secret_key(key: &str) -> Option<&'static str> {
+pub(crate) fn secret_key(key: &str) -> Option<&'static str> {
     let squashed: String = key.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
     SECRET_PARTS.iter().find(|w| squashed.contains(*w)).copied()
         .or_else(|| key_words(key).iter().find_map(|w| SECRET_WORDS.iter().find(|s| *s == w).copied()))
 }
 
 /// A value that cannot be a secret: empty, a number, a switch, null, an opening bracket.
-fn harmless(v: &str) -> bool {
+pub(crate) fn harmless(v: &str) -> bool {
     v.is_empty() || v.parse::<f64>().is_ok() || matches!(v.to_ascii_lowercase().as_str(), "true" | "false" | "null" | "{" | "[" | "yes" | "no" | "on" | "off")
 }
 
 /// Text that is a secret whatever key holds it: a Discord webhook URL or bot token, a Steam id, a GitHub or Slack
 /// token, a JWT, a bearer token, a private key.
-fn secret_shape(s: &str) -> Option<&'static str> {
+pub(crate) fn secret_shape(s: &str) -> Option<&'static str> {
     let lower = s.to_ascii_lowercase();
     if (lower.contains("discord.com/api/") || lower.contains("discordapp.com/api/")) && lower.contains("/webhooks/") {
         return Some("a Discord webhook URL");
@@ -2032,6 +2032,16 @@ fn write_overrides(merged: &[(String, PathBuf, String)]) -> Result<Vec<String>> 
         written.push(path.clone());
     }
     Ok(written)
+}
+
+/// Settings files back as they were before a write that failed (None: there was none, so it goes).
+fn put_back(before: &[(PathBuf, Option<Vec<u8>>)]) {
+    for (path, bytes) in before {
+        let _ = match bytes {
+            Some(b) => crate::util::write_atomic(path, b),
+            None => std::fs::remove_file(path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(Error::from),
+        };
+    }
 }
 
 /// `profiles/<pid>/pack/base/`: the index and the overrides of the version installed (the merge base of the next update).
@@ -3592,6 +3602,9 @@ pub fn install_server(dirs: &DataDirs, server: &crate::server::instance::ServerI
     // every ask comes before anything on the server changes (server::manage::exact)
     let placed = crate::server::manage::exact(dirs, server, &refs, &req.answers, &mut Scaled { inner: progress, from: 0.82, to: 0.92 })?;
     let mods = placed.mods;
+    // (0.2.0-dev.32.37 review) the settings files as they were, put back when a later write fails: a failed put-on never
+    // leaves the server with half the pack's settings
+    let before: Vec<(PathBuf, Option<Vec<u8>>)> = overrides.iter().map(|(_, t, _)| (t.clone(), std::fs::read(t).ok())).collect();
     let written = (|| -> Result<Vec<String>> {
         let overrides = write_overrides(&overrides)?;
         if let Some(s) = game_settings {
@@ -3602,6 +3615,7 @@ pub fn install_server(dirs: &DataDirs, server: &crate::server::instance::ServerI
     let overrides = match written {
         Ok(o) => o,
         Err(e) => {
+            put_back(&before);
             // the server's mods as they were: what came off goes back (the pack's own mods stay; putting it on again
             // finishes it)
             if let Some(b) = &placed.backup

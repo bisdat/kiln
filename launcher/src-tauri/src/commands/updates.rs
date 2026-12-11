@@ -189,8 +189,9 @@ fn check_now(request: &UpdatesRequest) -> Result<CheckReport, Error> {
 /// The player's Install of an update a Crucible pack offers for a mod with no source of its own (a task; result
 /// `kiln_manage::crucible::mod_updates::InstallResult`). The archive the notice named is downloaded from Crucible's CDN
 /// (size and sha256 checked) and imported into the Library (every kdh1 checked); no profile changes (the UI then offers
-/// "Use <version>"). Refused with `conflict` (both author lists in detail) when the new manifest names other authors,
-/// until the request carries `acceptAuthors`.
+/// "Use <version>"). Refused with `conflict` (detail `{installed, candidate, reason}`) until the request carries
+/// `acceptAuthors`, unless the copy comes from a pack the player installed (worked out again from their instances, never
+/// from the request) and names the same, known authors as the installed version (0.2.0-dev.32.37: `TrustReason`).
 #[tauri::command]
 pub async fn updates_crucible_install(app: AppHandle, request: mod_updates::InstallRequest) -> Result<super::TaskId, Error> {
     let d = blocking(dirs).await?;

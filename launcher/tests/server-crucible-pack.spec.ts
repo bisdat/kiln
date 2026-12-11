@@ -102,3 +102,38 @@ test("a running server asks before it stops for a Crucible code, and a wrong cod
   await page.getByRole("button", { name: "Cancel" }).last().click();
   expect((await requests(page)).some((r) => r.cmd === "crucible_server_put")).toBe(false);
 });
+
+test("the pack code leaves what looks private on the server and is named by its owner, never after the server", async ({ page }) => {
+  await open(page, "/servers/lab/overview");
+  await go(page, "/servers/lab/modpack");
+  await expect(page.getByTestId("players-pack")).toBeVisible(LOAD);
+  await page.getByTestId("players-pack-settings").locator("summary").click();
+  await expect(page.getByTestId("players-pack-privacy")).toContainText("Nothing private goes with it");
+  // keys that look private are listed, each in its file, as staying on the server
+  const out = page.getByTestId("players-pack-settings-left-out");
+  await expect(out.locator("li[data-why=private]")).toHaveCount(2);
+  await expect(out).toContainText("enshrouded_server.json › gameSettings.serverIp");
+  await expect(out.locator("li[data-why=private]").first()).toContainText("looks private");
+  // the pack's name: "Server pack" unless the owner names it
+  const name = page.getByTestId("players-pack-name");
+  await expect(name).toHaveAttribute("placeholder", "Server pack");
+  await name.fill("Friday night");
+  await name.press("Enter");
+  await expect.poll(async () => (await requests(page)).filter((r) => r.cmd === "server_players_pack_set").at(-1)?.args.title).toBe("Friday night");
+  await page.getByTestId("players-pack-share").click();
+  await expect(page.getByTestId("players-pack-shared")).toBeVisible(LOAD);
+  expect((await requests(page)).filter((r) => r.cmd === "crucible_share_server").at(-1)?.args.title).toBe("Friday night");
+});
+
+test("a Crucible code whose pack needs a newer Kiln waits on a server too", async ({ page }) => {
+  await open(page, "/servers/lab/overview");
+  await setRunning(page, false);
+  await go(page, "/servers/lab/mods");
+  await page.getByTestId("server-crucible-code").click();
+  await page.getByTestId("server-crucible-code-input").fill("Q8NV-4KMA");
+  await page.getByTestId("server-crucible-open").click();
+  await expect(page.getByTestId("server-crucible-pack")).toContainText("Deep Shroud", LOAD);
+  await expect(page.getByTestId("server-crucible-kiln-old")).toContainText("0.2.0-dev.31");
+  await page.getByTestId("server-crucible-trust").check();
+  await expect(page.getByTestId("server-crucible-put")).toBeDisabled();
+});

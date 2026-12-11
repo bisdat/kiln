@@ -164,3 +164,20 @@ test("a password that is not kept is asked for, and a changed key shows the one 
   await page.getByTestId("rented-trust").click();
   await expect(page.locator("li[data-folder=by-hand]")).toBeVisible();
 });
+
+// (0.2.0-dev.32.37 review) The pack code for players on a rented server: its settings are read (never written) over its
+// connection, then the card works as for a server on this PC (tests/server-crucible-pack.spec.ts).
+test("a rented server's page offers the pack code for players, its settings read over the connection", async ({ page }) => {
+  const d = await link(page);
+  await d.getByTestId("rented-link").click();
+  await d.getByTestId("rented-trust").click();
+  await d.getByTestId("rented-link").click();
+  await expect(page.getByTestId("rented-server")).toBeVisible();
+  const card = page.getByTestId("players-pack");
+  await expect(card).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("players-pack-rented")).toContainText("not read yet");
+  await page.getByTestId("players-pack-read").click();
+  await expect(page.getByTestId("players-pack-rented")).toContainText("Settings read from the server", { timeout: 30_000 });
+  const calls = await page.evaluate(() => (window as unknown as { __kilnCrucibleMock: { requests: () => { cmd: string }[] } }).__kilnCrucibleMock.requests().map((r) => r.cmd));
+  expect(calls).toContain("rented_players_settings");
+});

@@ -198,6 +198,8 @@ pub const NAMES: &[&str] = &[
     "rented_apply",
     "rented_discard",
     "rented_backups",
+    "rented_players_settings",
+    "rented_players_settings_last",
     "server_backups",
     "server_backup_create",
     "server_backup_restore",

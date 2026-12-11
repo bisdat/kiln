@@ -37,10 +37,19 @@ describe("updates from Crucible packs", () => {
     expect(crucibleInstallRequest(status({ source: { provider: "github", destination: "a/b", origin: "manifest", authenticated: false } }))).toBeNull();
   });
 
-  test("a refusal over other authors gives both lists; any other error none", () => {
-    expect(authorsConflict({ code: "conflict", message: "m", detail: { installed: ["ember"], candidate: ["mallory"] } })).toEqual({ installed: ["ember"], candidate: ["mallory"] });
-    expect(authorsConflict({ code: "conflict", message: "m", detail: { installed: null, candidate: ["mallory", 3] } })).toEqual({ installed: [], candidate: ["mallory"] });
+  test("a refusal for the second yes gives both lists and the reason; any other error none", () => {
+    expect(authorsConflict({ code: "conflict", message: "m", detail: { installed: ["ember"], candidate: ["mallory"], reason: "authors" } }))
+      .toEqual({ installed: ["ember"], candidate: ["mallory"], reason: "authors" });
+    expect(authorsConflict({ code: "conflict", message: "m", detail: { installed: null, candidate: ["mallory", 3], reason: "unknown" } }))
+      .toEqual({ installed: [], candidate: ["mallory"], reason: "unknown" });
+    // a stranger's pack that copies the authors: the lists match, the reason says why it still asks
+    expect(authorsConflict({ code: "conflict", message: "m", detail: { installed: ["ember"], candidate: ["ember"], reason: "not-installed" } }))
+      .toEqual({ installed: ["ember"], candidate: ["ember"], reason: "not-installed" });
+    // no reason (or one this launcher doesn't know): read from the lists
+    expect(authorsConflict({ code: "conflict", message: "m", detail: { installed: ["ember"], candidate: ["mallory"] } })?.reason).toBe("authors");
+    expect(authorsConflict({ code: "conflict", message: "m", detail: { installed: ["ember"], candidate: null, reason: "later" } })?.reason).toBe("unknown");
     expect(authorsConflict({ code: "conflict", message: "m" })).toBeNull();
+    expect(authorsConflict({ code: "conflict", message: "m", detail: { other: 1 } })).toBeNull();
     expect(authorsConflict({ code: "not_found", message: "m", detail: { installed: [], candidate: [] } })).toBeNull();
     expect(authorsConflict(null)).toBeNull();
   });

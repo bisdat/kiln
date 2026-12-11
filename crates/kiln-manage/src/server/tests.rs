@@ -865,3 +865,105 @@ fn a_world_reset_is_refused_while_the_server_runs() {
     assert_eq!(std::fs::read(dir.join("savegame/3ad85aea")).unwrap(), b"world");
     assert!(!root.join("server.backups").exists(), "no backup either");
 }
+
+/// (review) A savegame folder inside the server's kiln/ or mods/, inside the backup folder or holding it (the reset would
+/// delete its own backup) is refused before anything is backed up or deleted.
+#[test]
+fn a_world_reset_refuses_kiln_mods_and_backup_folders_as_the_savegame_folder() {
+    let root = scratch("server-reset-own");
+    let mut instance = reset_instance(&root);
+    let dir = instance.dir.clone().unwrap();
+    std::fs::create_dir_all(dir.join("kiln/saves")).unwrap();
+    std::fs::write(dir.join("kiln/saves/3ad85aea"), b"w").unwrap();
+    std::fs::create_dir_all(dir.join("mods/saves")).unwrap();
+    std::fs::write(dir.join("mods/saves/3ad85aea"), b"w").unwrap();
+    let before = walkdir(&root);
+    for (save_dir, why) in [("./kiln", "kiln folder"), ("./kiln/saves", "kiln folder"), ("./kiln/data", "kiln folder"),
+                            ("./mods/saves", "mods folder")] {
+        std::fs::write(dir.join(super::game::CONFIG), format!(r#"{{"queryPort": 15637, "saveDirectory": "{save_dir}"}}"#)).unwrap();
+        let e = super::reset::reset_world(&instance, &mut Lines::default()).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidArgument, "{save_dir}: {}", e.message);
+        assert!(e.message.contains(why), "{save_dir}: {}", e.message);
+    }
+    std::fs::remove_file(dir.join(super::game::CONFIG)).unwrap();
+    // kilnctl's backup_dir inside the savegame folder, or the savegame folder inside the backup folder
+    instance.backup_dir = Some(dir.join("savegame/backups"));
+    let e = super::reset::reset_world(&instance, &mut Lines::default()).unwrap_err();
+    assert!(e.message.contains("holds the backup folder"), "{}", e.message);
+    instance.backup_dir = Some(root.join("bk"));
+    std::fs::create_dir_all(root.join("bk/save")).unwrap();
+    std::fs::write(root.join("bk/save/3ad85aea"), b"w").unwrap();
+    std::fs::write(dir.join(super::game::CONFIG), format!(r#"{{"queryPort": 15637, "saveDirectory": "{}"}}"#,
+        root.join("bk/save").display().to_string().replace('\\', "\\\\"))).unwrap();
+    let e = super::reset::reset_world(&instance, &mut Lines::default()).unwrap_err();
+    assert!(e.message.contains("is in the backup folder"), "{}", e.message);
+    std::fs::remove_dir_all(root.join("bk")).unwrap();
+    std::fs::remove_file(dir.join(super::game::CONFIG)).unwrap();
+    assert_eq!(walkdir(&root), before, "nothing backed up or deleted");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// (review) A savegame folder (or one of Kiln's world folders) that is a link is refused: the tarball would hold the link,
+/// not the world. A link inside the savegame folder is deleted as a link: what it points to stays.
+#[cfg(unix)]
+#[test]
+fn a_world_reset_refuses_linked_world_folders_and_never_follows_links_inside() {
+    let root = scratch("server-reset-links");
+    let instance = reset_instance(&root);
+    let dir = instance.dir.clone().unwrap();
+    // the savegame folder as a link to the real one
+    std::fs::rename(dir.join("savegame"), root.join("real-save")).unwrap();
+    std::os::unix::fs::symlink(root.join("real-save"), dir.join("savegame")).unwrap();
+    let e = super::reset::reset_world(&instance, &mut Lines::default()).unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidArgument);
+    assert!(e.message.contains("is a link"), "{}", e.message);
+    assert!(root.join("real-save/3ad85aea").is_file() && !root.join("server.backups").exists());
+    std::fs::remove_file(dir.join("savegame")).unwrap();
+    std::fs::rename(root.join("real-save"), dir.join("savegame")).unwrap();
+    // kiln/data/worlds as a link
+    std::fs::rename(dir.join("kiln/data/worlds"), root.join("real-worlds")).unwrap();
+    std::os::unix::fs::symlink(root.join("real-worlds"), dir.join("kiln/data/worlds")).unwrap();
+    assert!(super::reset::reset_world(&instance, &mut Lines::default()).unwrap_err().message.contains("is a link"));
+    std::fs::remove_file(dir.join("kiln/data/worlds")).unwrap();
+    std::fs::rename(root.join("real-worlds"), dir.join("kiln/data/worlds")).unwrap();
+    // a link inside the save to a folder elsewhere: the link goes, its target stays
+    std::fs::create_dir_all(root.join("elsewhere")).unwrap();
+    std::fs::write(root.join("elsewhere/precious"), b"keep").unwrap();
+    std::os::unix::fs::symlink(root.join("elsewhere"), dir.join("savegame/linked")).unwrap();
+    super::reset::reset_world(&instance, &mut Lines::default()).expect("reset");
+    assert!(std::fs::symlink_metadata(dir.join("savegame/linked")).is_err(), "the link is deleted");
+    assert_eq!(std::fs::read(root.join("elsewhere/precious")).unwrap(), b"keep", "its target is not");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// (review) The world is moved aside into the backup folder before it is deleted (no half-deleted server folder while
+/// files go one by one); what a reset that did not finish left there is deleted by the next one; while another backup
+/// or restore of the save holds the server's lock, the reset waits for it (refused, nothing changed).
+#[test]
+fn a_world_reset_moves_the_world_aside_clears_leftovers_and_respects_the_saves_lock() {
+    let root = scratch("server-reset-aside");
+    let instance = reset_instance(&root);
+    let dir = instance.dir.clone().unwrap();
+    let backups = root.join("server.backups");
+    std::fs::create_dir_all(backups.join(".world-reset-20261210-000000/savegame")).unwrap();
+    std::fs::write(backups.join(".world-reset-20261210-000000/savegame/old"), b"old").unwrap();
+    {
+        let _held = crate::saves::server_lock(&backups, super::backup::mods_off_id(&instance)).unwrap();
+        let e = super::reset::reset_world(&instance, &mut Lines::default()).unwrap_err();
+        assert!(e.message.contains("in progress"), "{}", e.message);
+        assert_eq!(world_files(&dir).len(), 5, "nothing deleted");
+        assert!(!std::fs::read_dir(&backups).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".tar.gz")), "no backup");
+    }
+    let mut lines = Lines::default();
+    let r = super::reset::reset_world(&instance, &mut lines).expect("reset");
+    assert_eq!(r.files, 5);
+    assert!(world_files(&dir).is_empty());
+    for d in ["savegame", "kiln/data/worlds", "kiln/data/worldtables/worlds", "kiln/data/kiln.terrain"] {
+        assert!(dir.join(d).is_dir(), "{d} stays, empty");
+    }
+    let left: Vec<String> = std::fs::read_dir(&backups).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(".world-reset-")).collect();
+    assert!(left.is_empty(), "the moved world and the old leftover are deleted: {left:?}");
+    assert!(lines.0.iter().any(|l| l.contains("left by an earlier reset")), "{:?}", lines.0);
+    std::fs::remove_dir_all(root).unwrap();
+}

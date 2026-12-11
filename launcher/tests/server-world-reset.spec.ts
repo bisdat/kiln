@@ -84,7 +84,7 @@ test("a stopped server: the card is there offline, no stop, no start when switch
   expect(backup).toMatch(/^lab-savegame-.*\.tar\.gz$/);
   await done.getByRole("button", { name: "Backups" }).click();
   await expect(page).toHaveURL(/#\/servers\/lab\/backups$/);
-  await expect(page.getByText(backup)).toBeVisible(LOAD);
+  await expect(page.getByText(backup, { exact: true })).toBeVisible(LOAD);
 });
 
 test("a rented server's page: its host's panel resets the world", async ({ page }) => {

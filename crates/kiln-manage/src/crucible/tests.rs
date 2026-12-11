@@ -37,6 +37,7 @@ struct State {
     patches: Vec<Value>,
     fail_credits: u32,                 // the next PUT /credits calls that answer 503
     gone: std::collections::BTreeSet<String>, // packs that answer 410 (deleted or taken down)
+    limit_search: bool,                // GET /search answers 429 (slow down)
 }
 
 struct Fake {
@@ -165,7 +166,9 @@ impl Fake {
 
     fn handle(&self, req: WireRequest) -> Result<Response> {
         let path = req.url.path_and_query.split('?').next().unwrap().to_string();
-        self.requests.lock().unwrap().push(format!("{} {}{}", req.method.as_str(), req.url.host, path));
+        // a search is logged with its words (which mod was looked up)
+        let logged = if path.ends_with("/search") { req.url.path_and_query.as_str() } else { path.as_str() };
+        self.requests.lock().unwrap().push(format!("{} {}{}", req.method.as_str(), req.url.host, logged));
         let authed = req.headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("authorization") && v == &format!("Bearer {KEY}"));
         let mut s = self.s.lock().unwrap();
         let host = req.url.host.as_str();
@@ -268,6 +271,9 @@ impl Fake {
             }
             // public packs whose title or latest index names the words (Crucible's FTS over titles and mod names)
             (Method::Get, ["search"]) => {
+                if s.limit_search {
+                    return json(429, serde_json::json!({ "error": "rate-limited", "message": "Slow down." }));
+                }
                 let q = req.url.path_and_query.split_once("?q=").map(|(_, q)| q.split('&').next().unwrap_or("").replace("%20", " ").to_lowercase()).unwrap_or_default();
                 let hits: Vec<Value> = s.packs.iter().filter(|(id, p)| s.public.contains(*id) && p.3.is_some()).filter(|(_, p)| {
                     let ix = &s.versions[p.3.as_ref().unwrap()].2;
