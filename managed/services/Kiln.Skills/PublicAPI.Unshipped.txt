@@ -70,6 +70,7 @@ Kiln.GameNodeEdit.RemoveLinks.set -> void
 Kiln.GameNodeEdit.Scales.get -> System.Collections.Generic.IReadOnlyDictionary<uint, double>?
 Kiln.GameNodeEdit.Scales.set -> void
 Kiln.GameNodeEdit.SetAttribute(System.Guid attribute, double amount) -> Kiln.GameNodeEdit!
+Kiln.GameNodeEdit.SetAttribute(Kiln.AttributeId attribute, double amount) -> Kiln.GameNodeEdit!
 Kiln.GameNodeEdit.Texts.get -> System.Collections.Generic.IReadOnlyDictionary<string!, (string! Name, string! Description, string? PerLevel)>?
 Kiln.GameNodeEdit.Texts.set -> void
 Kiln.GameNodeEdit.Type.get -> string?

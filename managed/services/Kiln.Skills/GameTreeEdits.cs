@@ -116,6 +116,15 @@ public sealed class GameNodeEdit
         return this;
     }
 
+    /// <summary>The node raises <paramref name="attribute"/> by <paramref name="amount"/>: its <see cref="AttributeId.Guid"/> (the game's
+    /// GUID, or a stand-in with the same id) goes into the AttributeReference, so <c>GameAttributes.Strength</c> and any other attribute
+    /// of the catalog work.</summary>
+    public GameNodeEdit SetAttribute(AttributeId attribute, double amount)
+    {
+        if (attribute.IsNone) throw new ArgumentException("an attribute (not AttributeId.None)", nameof(attribute));
+        return SetAttribute(attribute.Guid, amount);
+    }
+
     internal JsonObject ToJson()
     {
         var j = new JsonObject { ["node"] = $"0x{Node:x8}" };
