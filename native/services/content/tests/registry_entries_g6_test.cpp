@@ -292,9 +292,22 @@ void guarding() {
 // (the clone keeps its like entry's loca tag); another mod's alter of them is in the body too
 void texts_lowering() {
     RegistryLive in = g6_live();
+    if (g_regmap) in.regmap = g_regmap;  // the committed mapping: items.configs is a mapped row (what made the body carry it)
     auto schema = std::make_shared<registry::Schema>(*in.schema);
     for (const char* r : {"items", "perks", "buffs"}) schema->registries[r].texts = {"name", "description"};
+    // items.configs (a raw map, attr-gear R2): the like's whole map is inherited, never a registryFields value
+    registry::FieldSpec configs = field("configs", FieldType::Map);
+    configs.keys = "configId", configs.raw_tier = true;
+    schema->registries["items"].fields["configs"] = configs;
     in.schema = schema;
+    for (auto& e : in.base.registries["items"])
+        if (e.id == "game:wood") {
+            registry::Value cell;
+            cell.kind = registry::Value::Struct, cell.keys = {"kind", "value"}, cell.list = {registry::Value::text("float"), registry::Value::number(0.5)};
+            registry::Value map;
+            map.kind = registry::Value::Struct, map.keys = {"0x765574f2"}, map.list = {cell};
+            e.fields["configs"] = map;
+        }
     in.mods = {g6_mod(in, "a", {
                    {{"registry", "items"}, {"entry", "add"}, {"id", "a:lance"}, {"like", "game:wood"},
                     {"name", {{"*", "Frost Lance"}, {"de", "Frostlanze"}}}, {"description", "A lance of ice."}},
@@ -318,6 +331,11 @@ void texts_lowering() {
     g6(sv(item, "displayName") == "Frost Lance" && sv(item, "description") == "A lance of ice." &&
            at(item, "texts") == json::parse(R"({"de": {"name": "Frostlanze"}, "fr": {"name": "Lance de givre"}})"),
        "an added item's texts are kiln.content's displayName, description and texts per language, another mod's alter included: " + item.dump() + why);
+    std::string mapped_why;
+    const bool configs_mapped = in.regmap->mapping("items", "configs", &mapped_why) == registry::map::Mapping::Mapped;
+    std::printf("texts_lowering: items.configs is %s in the regmap here\n", configs_mapped ? "mapped" : ("not mapped (" + mapped_why + ")").c_str());
+    g6(!at(item, "registryFields").contains("configs"),
+       "an added item's inherited raw map is no registryFields value (kiln.content refused it, and the item with it): " + at(item, "registryFields").dump());
     const json plain = lower("items", "a:plain");
     g6(plain.is_object() && !plain.contains("displayName") && !plain.contains("description") && !plain.contains("texts"),
        "an added item without texts says none (its clone keeps the like item's loca tags: the default name): " + plain.dump());

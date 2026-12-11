@@ -170,6 +170,10 @@ json content_definition(const registry::EntryRef& ref, const registry::EntryDefi
     for (const auto& [field, value] : d.constructor_values) {
         const auto* f = spec->field(field);
         if (!f || f->read_only || field.find('[') != std::string::npos || value.kind == registry::Value::None) continue;
+        // a raw map (items.configs, attr-gear R2) is the configs the entry carries, its like's when inherited: the clone's bytes are
+        // already that, and its keys are the registry's rows on the clone (bound live by key). As a registryFields value
+        // kiln.content's registration refused it ("configs: a list holds plain values") and with it every added item (32.37 lab)
+        if (f->type == registry::FieldType::Map) continue;
         std::string reason;
         // An inherited unproven field stays as the base's bytes. Explicit unproven writes were already refused by the stage.
         if (in.regmap->mapping(ref.registry, field, &reason) != registry::map::Mapping::Mapped) continue;
