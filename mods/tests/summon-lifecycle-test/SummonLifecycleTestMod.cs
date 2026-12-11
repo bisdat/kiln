@@ -17,7 +17,7 @@ namespace SummonLifecycleTest;
 public sealed class SummonLifecycleTestMod : Mod
 {
     private const string Me = "summon-lifecycle-test";
-    private const string Bunny = "Animal_Bunny";
+    private const string Bunny = "Enemy_Wildlife_Bunny_SM";
     // one of the game's player totems: its template has no ScaleComponent (the styled copy is given one)
     private const string Vukah = "Enemy_Vukah_Melee";
     private const string Totem = "Prop_Player_Ally_Totem_Projectile_Fire_1";
@@ -173,7 +173,7 @@ public sealed class SummonLifecycleTestMod : Mod
             var linked = Summons.Of(bot);
             var free = Summons.Of(bot, Group("imp-free"));
             Check(linked.Count == 5 && free.Count == 1, $"the bot has 5 tracked summons, one of them never linked: {string.Join(",", linked)} (free {string.Join(",", free)})");
-            Check(Summons.OwnerOf(linked[0]) == bot, "OwnerOf names the bot");
+            Check(linked.Count > 0 && Summons.OwnerOf(linked[0]) == bot, "OwnerOf names the bot");
 
             // ---- the bot logs out (the game's own logout, sent by drive.py)
             Log.Info($"{Me}: leave now");
