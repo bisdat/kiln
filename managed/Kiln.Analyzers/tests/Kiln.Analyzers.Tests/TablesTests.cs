@@ -143,7 +143,6 @@ public sealed class TablesTests
         ["P:Kiln.Places.Available"] = "a managed table read (Table() is not null: the game's places through kiln.assets), no row lookup",
         // 0.2.0-dev.32.15's (int3215: ui-screen-rows)
         ["P:Kiln.Ui.GameScreenRows.Available"] = "true when any screen's row (ui.screen_rows.<screen>, from the native table's screens) is on, no single row; IsAvailable(screen) is the per-screen check",
-        ["P:Kiln.Bases.Available"] = "its code asks no row the scan can show",
         ["P:Kiln.ClientSkills.Available"] = "its code asks no row the scan can show",
         ["P:Kiln.ClientStations.Available"] = "a status read, no row",
         ["P:Kiln.Content.TextAvailable"] = "a capability state read, not Capabilities.Is",
@@ -162,7 +161,6 @@ public sealed class TablesTests
         ["P:Kiln.Render.CameraAvailable"] = "a status read, no row",
         ["P:Kiln.Saves.SnapshotStagingAvailable"] = "a cached answer before the check",
         ["P:Kiln.Skills.Available"] = "always true (the tree runtime is managed)",
-        ["P:Kiln.Stations.Available"] = "a backend status read, no row",
         ["P:Kiln.SteamMessages.Available"] = "its code asks no row the scan can show",
         ["P:Kiln.Texts.Available"] = "a managed table read, no row",
         ["P:Kiln.Ui.Menus.Available"] = "its code asks no row the scan can show",
