@@ -215,6 +215,10 @@ public sealed class RegistryFieldSpec
     /// <summary>The raw tier (since 0.2.0-dev.32, a raw map): Kiln proves on each game build that an edit is read, written and taken
     /// back, never what a key means (the regmap row's meaning is unproven by design). Named fields are never raw.</summary>
     public bool Raw { get; internal init; }
+    /// <summary>A raw map whose keys an entry lacks take an absolute number, which adds the config to the entry (since 0.2.0-dev.32's
+    /// items 0.1.10, <c>items.configs</c>): the config is built from the game's own data for that id, and its storage refuses what it
+    /// cannot hold (a fraction on a whole-number config). Other raw maps edit only the keys an entry carries.</summary>
+    public bool AddsKeys { get; internal init; }
     /// <summary>What edits the field takes.</summary>
     public RegistryOps Ops { get; }
     /// <summary>The lowest value (a list of numbers: of its elements).</summary>

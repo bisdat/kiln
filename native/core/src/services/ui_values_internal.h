@@ -48,6 +48,7 @@
 #include "services/kiln_ui_confirm.h"
 #include "services/kiln_ui_damagenumbers.h"
 #include "services/kiln_ui_enemybars.h"
+#include "services/kiln_ui_playerbars.h"
 #include "services/kiln_ui_entity_screens.h"
 #include "services/kiln_ui_values.h"
 
@@ -361,6 +362,12 @@ const KilnUiEnemyBarsApi* enemybars_table();
 void enemybars_owner_retired(KilnOwner owner);
 void KILN_CALL enemybars_world_event(const KilnWorldEvent* event, void*);
 void enemybars_reset_for_tests();
+// kiln.ui.playerbars v1 (ui_native_playerbars.cpp, 0.2.0-dev.32.37): the local player's HUD bar anchors, tick spacing and
+// the HUD's focus-full cue
+const KilnUiPlayerBarsApi* playerbars_table();
+void playerbars_owner_retired(KilnOwner owner);
+void KILN_CALL playerbars_world_event(const KilnWorldEvent* event, void*);
+void playerbars_reset_for_tests();
 // kiln.ui.confirm v1 (ui_native_confirm.cpp, 0.2.0-dev.32.2): the game's confirmation dialog for a mod's question
 const KilnUiConfirmApi* confirm_table();
 void confirm_boot();                         // init: the row off where the dialog cannot be (a build not measured)

@@ -6,7 +6,7 @@ Internal: the game's symbols, registers and types behind every entry, for Kiln's
 
 Canonical registry of game functions and mid-function taps exposed through kiln.gate.functions. Every cataloged function carries its sigdb symbol, process side, thread expectation, stability tier, allowed entry modes, Win64 parameter signature, and declared mid-function register taps.
 
-- Version: 0.1.12, experimental (KILNX035)
+- Version: 0.1.14, experimental (KILNX035)
 - C ABI service: `kiln.gate.functions` (`native/core/abi/services/kiln_gate_functions.h`)
 - C++20 typed bindings: per-area headers `native/core/abi/game_functions/<area>.g.h` or umbrella `native/core/abi/game_functions.g.h` (`namespace kiln::gate::functions`)
 
@@ -145,6 +145,7 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `items.unequipItem` | Unequip Item | both | jobWorker | service | call | `-` | `items/UnequipItem` | - |
 | `items.selectEquipment` | Select Equipment | both | jobWorker | internal | call | `-` | `items/SelectEquipment` | - |
 | `items.equipLocationKind` | Equip Location Kind | both | any | internal | call | `items.give_equip.instance_ammo` | `items/EquipLocationKind` | - |
+| `items.equippedInstance` | Equipped Item Instance | both | jobWorker | internal | after | `items.storage.ammo_lookup` | `items/EquippedInstance` | - |
 | `items.setString` | Custom Player String Set | both | serverTick | internal | call | `-` | `items/SetString` | - |
 | `items.addComponent` | ECS Add Component | both | serverTick | internal | call | `items.rename` | `items/AddComponent` | - |
 | `items.writeComponentTick` | ECS Write Component Tick | both | serverTick | internal | call | `-` | `items/WriteComponentTick` | - |
@@ -593,6 +594,9 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `players.skillTreeConnected` | Players: Skill Tree Connected Check | both | any | service | call | `players.skills` | `players/SkillTreeConnected` | - |
 | `tools.rootIdentity` | Tools: Root Identity | client | clientMain | service | before, after, cancel | `tools.identity` | `tools/RootIdentity` | - |
 | `preview.appearancePrefix` | Character Preview Appearance Records | client | any | service | observe, before, after | `visuals.colors_preview` | `preview/AppearancePrefix` | - |
+| `ui.resourceBar` | Resource Bar Draw | client | clientMain | internal | before, after | `ui.player_bars` | `ui/ResourceBar` | - |
+| `ui.hudEventPost` | HUD Event Post | client | clientMain | internal | call | `ui.focus_full_cue` | `ui/HudEventPost` | - |
+| `abilities.specialAbilityUpdate` | Special Ability Update | both | jobWorker | service | taps only | `abilities.special_full` | `abilities/SpecialAbilityUpdate` | chargeCheck |
 
 ## Signatures and taps
 
@@ -1966,6 +1970,16 @@ Pure leaf returning inventory link category for an ItemInfo's EquipmentSlotType 
 - Stability: internal; capability: `items.give_equip.instance_ammo`
 - Parameters: info: constOpaquePtr (rcx)
 - Returns: `u8`
+
+### `items.equippedInstance`
+
+Fills the ItemInstanceInfo an equipment slot selects (cell, item, pide, state) by reading the selected cell's page by entity; all zero when the world does not hold that page. kiln.items' client half fills a storage-selected arrow or spell from the server's announcement (native/services/items/storage_ammo.cpp, GitHub #186).
+
+- Stable id: `0x00360247`
+- Symbol: `items/EquippedInstance` (both, jobWorker, win64)
+- Stability: internal; capability: `items.storage.ammo_lookup`
+- Parameters: resultOut: sretPtr (rcx), equipSlot: enum:keen::EquipmentSlot (dl), selection: constOpaquePtr (r8), inventoryAccessor: opaquePtr (r9), stateAccessor: opaquePtr (stack0), context: opaquePtr (stack1)
+- Returns: `opaquePtr`
 
 ### `items.setString`
 
@@ -6967,4 +6981,38 @@ Writes the 24 appearance records (one per resolved equipment slot) the stock cha
 - Stability: service; capability: `visuals.colors_preview`
 - Parameters: out: opaquePtr (rcx), outMask: opaquePtr (rdx), characterSetup: constOpaquePtr (r8), selections: constOpaquePtr (r9), itemRegistry: opaquePtr (stack0), presetRegistry: opaquePtr (stack1)
 - Returns: `bool`
+
+### `ui.resourceBar`
+
+The game's resource bar widget: draws one bar (the player's health, mana, stamina and focus bars among others) with a bar style from the UI bundle and returns its laid-out root rectangle (x, y, width, height in canvas units) through the out pointer. kiln.ui.playerbars reads the rectangle of the player's four bars and applies per-bar tick spacing (native/core/src/services/ui_native_playerbars.cpp).
+
+- Stable id: `0x00360244`
+- Symbol: `ui/ResourceBar` (client, clientMain, win64)
+- Stability: internal; capability: `ui.player_bars`
+- Parameters: outRect: opaquePtr (rcx), bar: opaquePtr (rdx), style: constOpaquePtr (r8)
+- Returns: `opaquePtr`
+
+### `ui.hudEventPost`
+
+Queues a HUD event (a type byte and a parameter byte) that the HUD's passes consume in the next UI frame. kiln.ui.playerbars posts the focus-full event so the HUD plays its own focus-full sound.
+
+- Stable id: `0x00360245`
+- Symbol: `ui/HudEventPost` (client, clientMain, win64)
+- Stability: internal; capability: `ui.focus_full_cue`
+- Parameters: type: u8 (cl), param: u8 (dl)
+- Returns: `opaquePtr`
+
+### `abilities.specialAbilityUpdate`
+
+The game's per-step focus (special ability) update: adds the step's focus gains and, when the value crosses its max, sends the game's own 'special ability full' notification (the weapon glow and its sound). Runs in the server world (dedicated server or host) and in a game client's prediction storage. Scope anchor for its chargeCheck tap (native/services/players/special_full.cpp).
+
+- Stable id: `0x00360246`
+- Symbol: `abilities/SpecialAbilityUpdate` (both, jobWorker, win64)
+- Stability: service; capability: `abilities.special_full`
+- Parameters: none
+- Returns: `void`
+
+| Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
+|---|---|---|---|---|---|---|
+| `chargeCheck` | `abilities/SpecialAbilityChargeCheck` | modify | yes | `abilities.special_full` | value:u64 (rdi), programContext:constOpaquePtr (r12), frame:constOpaquePtr (rsp) | value:u64 (rdi) |
 

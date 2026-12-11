@@ -24,6 +24,39 @@ static int g_fail = 0, g_pass = 0;
         else { ++g_fail; std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } \
     } while (0)
 
+// dev.32 (lane attr-gear, items 0.1.10 and abilities' releases[] members): proven in the lab on server 27235125 (41bef056, 12-11,
+// against 27094742) and mirrored to client 27234833 (598f0973); unproven with the stamp's reason on every older build's record
+static const std::pair<const char*, const char*> kAttrGearRows[] = {
+    {"items", "configs"}, {"items", "overcharge"}, {"items", "drawTime"}, {"items", "chargeTime"}, {"items", "fireTime"},
+    {"items", "parryPower"}, {"items", "attackSpeedShown"}, {"items", "attackSpeed"}, {"items", "arrowSpeed"},
+    {"abilities", "releases[].chance"}, {"abilities", "releases[].count.min"}, {"abilities", "releases[].count.max"},
+    {"abilities", "releases[].consume"}, {"abilities", "releases[].skill"}, {"abilities", "releases[].forbiddenSkill"}};
+
+static bool attr_gear_row(const std::string& q) {
+    for (const auto& [reg, field] : kAttrGearRows)
+        if (q == std::string(reg) + "." + field) return true;
+    return false;
+}
+
+// every row of `a` as on `b` but the attr-gear rows, which `a` (the current build's lab-proven record) has mapped
+static bool same_but_attr_gear(const map::RegMap& a, const map::RegMap& b, const char* what) {
+    int differ = 0;
+    for (const auto& [q, state] : b.build.rows) {
+        if (attr_gear_row(q)) continue;
+        const auto it = a.build.rows.find(q);
+        if (it != a.build.rows.end() && it->second == state) continue;
+        if (++differ <= 5) std::printf("  %s: %s differs\n", what, q.c_str());
+    }
+    std::string why;
+    int mapped = 0;
+    for (const auto& [reg, field] : kAttrGearRows) {
+        const bool ok = a.mapping(reg, field, &why) == Mapping::Mapped;
+        if (!ok) std::printf("  %s: %s.%s: %s\n", what, reg, field, why.c_str());
+        mapped += ok;
+    }
+    return differ == 0 && a.build.rows.size() == b.build.rows.size() && mapped == static_cast<int>(std::size(kAttrGearRows));
+}
+
 static bool has(const std::vector<std::string>& v, const std::string& part) {
     for (const std::string& s : v)
         if (s.find(part) != std::string::npos) return true;
@@ -710,8 +743,17 @@ int main(int argc, char** argv) {
                 const auto row = r->second.rows.find(f.path);
                 if (row != r->second.rows.end() && row->second.state == map::RowState::Unproven) ++local_unproven;
             }
-            CHECK(mapped == static_cast<int>(std::size(gen::kFields)) - 12 - kCostsUnprovenByData - local_unproven - unavailable &&
-                  unproven == 12 + kCostsUnprovenByData + local_unproven);
+            // dev.32 (lane attr-gear): its 15 rows stay off on this older build with the stamp's reason (named here so a NEW
+            // unproven row still fails)
+            int attr_gear_unproven = 0;
+            for (const auto& [reg, field] : kAttrGearRows) {
+                const bool ok = one.mapping(reg, field, &why) == Mapping::Unproven && why.find("no lab round trip") != std::string::npos;
+                if (!ok) std::printf("  %s: %s.%s: %s\n", side, reg, field, why.c_str());
+                CHECK(ok);
+                attr_gear_unproven += ok;
+            }
+            CHECK(mapped == static_cast<int>(std::size(gen::kFields)) - 12 - kCostsUnprovenByData - local_unproven - attr_gear_unproven - unavailable &&
+                  unproven == 12 + kCostsUnprovenByData + local_unproven + attr_gear_unproven);
             if (std::string(side) == "client") {
                 // review3 N4: row for row only where the client's layout of the registry's root type is the server's (a
                 // later client layout may differ legitimately: those rows are unproven); never ok where the server is not
@@ -800,9 +842,12 @@ int main(int argc, char** argv) {
             CHECK(ns4.mapping("difficultyPresets", "fishingDifficulty", &why) == Mapping::Unmapped && why.find("Unmapped: ") == 0);
             CHECK(ns4.mapping("items", "toolWear", &why) == Mapping::Mapped);
             CHECK(ns4.mapping("drops", "entries", &why) == Mapping::Mapped);
-            CHECK(ns4.build.rows == nn.build.rows);
-            std::printf("regmap server 27235125: %zu rows, the same as 27094742's: %s\n", ns4.build.rows.size(),
-                        ns4.build.rows == nn.build.rows ? "yes" : "no");
+            // attr-gear (12-11): its own lab proof again (gu27235125, against 27094742), drops.entries carried as on 12-09: every row
+            // as on 27094742 but the lane's 15, proven here
+            const bool same4 = same_but_attr_gear(ns4, nn, "regmap 27235125");
+            CHECK(same4);
+            std::printf("regmap server 27235125: %zu rows, the same as 27094742's but attr-gear's (proven here): %s\n", ns4.build.rows.size(),
+                        same4 ? "yes" : "no");
         }
         // client 27054636 (9dc2f50d, the same game build): mirrored from that server record (kilnctl regproof --mirror, owner
         // ruling: no client is run for a proof) with the client offline proof of the client-local rows. Every row as on
@@ -881,9 +926,12 @@ int main(int argc, char** argv) {
             CHECK(nc5.mapping("difficultyPresets", "fishingDifficulty", &why) == Mapping::Unproven && why.find("1321983") != std::string::npos);
             CHECK(nc5.mapping("items", "toolWear", &why) == Mapping::Mapped);
             CHECK(nc5.mapping("drops", "entries", &why) == Mapping::Mapped);
-            CHECK(nc5.build.rows == nj.build.rows);
-            std::printf("regmap client 27234833: %zu rows, the same as 27093864's: %s\n", nc5.build.rows.size(),
-                        nc5.build.rows == nj.build.rows ? "yes" : "no");
+            // attr-gear (12-11): mirrored from the new server proof, with the client offline proof: every row as on 27093864 but the
+            // lane's 15, mapped here
+            const bool same5 = same_but_attr_gear(nc5, nj, "regmap client 27234833");
+            CHECK(same5);
+            std::printf("regmap client 27234833: %zu rows, the same as 27093864's but attr-gear's (mapped here): %s\n", nc5.build.rows.size(),
+                        same5 ? "yes" : "no");
         }
         std::printf("regmap: %zu registries loaded from %s\n", rm.registries.size(), argv[1]);
     }

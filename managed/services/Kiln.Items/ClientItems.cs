@@ -9,13 +9,15 @@ using System.Runtime.InteropServices;
 
 namespace Kiln;
 
-/// <summary>The blittable mirror of kiln.items.client v2 (v1: move 40, status 184, move status 64, table 72; v2 adds
-/// equip 24, equip status 48, status2 184, table v2 96 on x64). Kiln.Items.Tests' ClientItemsTests check every size.</summary>
+/// <summary>The blittable mirror of kiln.items.client v3 (v1: move 40, status 184, move status 64, table 72; v2 adds
+/// equip 24, equip status 48, status2 184, table v2 96 on x64; v3 adds the storage cell 16 and table v3 104). Kiln.Items.Tests' ClientItemsTests check every size.</summary>
 internal static unsafe class ClientItemsNative
 {
     public const string Service = "kiln.items.client";
     public const uint Version = 1;
     public const uint Version2 = 2;
+    public const uint Version3 = 3;
+    public const int MaxStorageCells = 4;  // KILN_ITEMS_CLIENT_MAX_STORAGE_CELLS
     public const int Ok = 0, InvalidArgument = 1, NotFound = 2, Unavailable = 3, WrongThread = 4, BufferTooSmall = 5,
         Revoked = 6, InternalError = 7;
     public const int ErrBusy = 200, ErrStale = 201;  // KILN_ITEMS_CLIENT_ERR_BUSY, _STALE
@@ -101,12 +103,30 @@ internal static unsafe class ClientItemsNative
         public delegate* unmanaged[Cdecl]<ulong, uint, EquipStatus*, int> GetEquipStatus;
     }
 
+    /// <summary>KilnItemsClientStorageCell (16 bytes): a storage cell the server says an equipment slot selects.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct StorageCell
+    {
+        public ulong Slot;
+        public uint Item;
+        public byte EquipmentSlot, Reserved0, Reserved1, Reserved2;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TableV3
+    {
+        public TableV2 V2;
+        public delegate* unmanaged[Cdecl]<StorageCell*, uint, int> StorageCells;
+    }
+
     internal static bool LayoutOk =>
         sizeof(Move) == 40 && sizeof(Status) == 184 && sizeof(MoveStatus) == 64 && sizeof(Table) == 72 &&
-        sizeof(Equip) == 24 && sizeof(EquipStatus) == 48 && sizeof(Status2) == 184 && sizeof(TableV2) == 96;
+        sizeof(Equip) == 24 && sizeof(EquipStatus) == 48 && sizeof(Status2) == 184 && sizeof(TableV2) == 96 &&
+        sizeof(StorageCell) == 16 && sizeof(TableV3) == 104;
 
     private static Table* _table;
     private static TableV2* _table2;
+    private static TableV3* _table3;
     private static Table* _forTests;
     private static bool _testSeam;
     private static readonly object Lock = new();
@@ -156,6 +176,31 @@ internal static unsafe class ClientItemsNative
         }
     }
 
+    /// <summary>The v3 table (storage cells), or null when kiln-items.dll is older than v3 or absent (since
+    /// 0.2.0-dev.32.37).</summary>
+    public static TableV3* T3
+    {
+        get
+        {
+            if (_testSeam)
+                return _forTests != null && _forTests->Header.Size >= (uint)sizeof(TableV3) && _forTests->Header.Version >= Version3 &&
+                       ((TableV3*)_forTests)->StorageCells != null
+                    ? (TableV3*)_forTests
+                    : null;
+            if (_table3 != null) return _table3;
+            if (!LayoutOk) return null;
+            lock (Lock)
+            {
+                if (_table3 != null) return _table3;
+                var t = Services.Get<TableV3>(Service, Version3);
+                return _table3 = t != null && t->V2.V1.Header.Size >= (uint)sizeof(TableV3) && t->V2.V1.Header.Version >= Version3 &&
+                                 t->StorageCells != null
+                    ? t
+                    : null;
+            }
+        }
+    }
+
     internal static void UseForTests(Table* table)
     {
         lock (Lock)
@@ -164,6 +209,7 @@ internal static unsafe class ClientItemsNative
             _testSeam = true;
             _table = null;
             _table2 = null;
+            _table3 = null;
         }
     }
 
@@ -175,6 +221,7 @@ internal static unsafe class ClientItemsNative
             _testSeam = false;
             _table = null;
             _table2 = null;
+            _table3 = null;
         }
     }
 }

@@ -110,6 +110,10 @@ bool gd_item_config_slot(const Entry& e, const std::string& path, GdValueSlot* o
     return true;
 }
 bool gd_ui_scale(uint8_t, double v, int64_t* out) { return *out = std::llround(v), true; }
+// attr-gear R1's seams: the items in this review have no rows Kiln can write and no config to add (registry_live_test.cpp has them)
+bool gd_item_rows(const Entry&, GdItemRows*, std::string* why) { return *why = "none here", false; }
+bool gd_item_row_slot(const Entry&, uint32_t, GdValueSlot*, std::string* why) { return *why = "none here", false; }
+bool gd_item_config_add(const Entry&, const std::string&, uint32_t, GdConfigAdd*, std::string* why) { return *why = "none here", false; }
 // dev.32's gamedata-section registries are not part of this review's cases (registry_gd_live_test.cpp has them)
 bool gd_section_entry(uint32_t, const std::string&, uint32_t, Entry*) { return false; }
 bool gd_value_slot(uint32_t, const Entry&, const std::string&, GdValueSlot*, std::string* why) { return *why = "none here", false; }

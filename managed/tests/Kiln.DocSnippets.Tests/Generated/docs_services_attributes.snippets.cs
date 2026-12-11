@@ -89,3 +89,74 @@ var raw = sheet.Field("healthReg");                    // any field of the compo
         }
     }
 }
+
+namespace DocSnippets.docs_services_attributes_5
+{
+    public sealed partial class Snippet : Mod
+    {
+        public async Task Run()
+        {
+#line 265 "docs/kiln/services/attributes.md"
+// Kiln.Combat (namespace Kiln), when your mod loads
+var echo = Attributes.Define("spell-echo", new()
+{
+    DisplayName = "Spell Echo",
+    Description = "Chance for a spell's hit to land twice.",
+    Format = AttributeFormat.Percent,       // 0.15 shows "15%"
+    Max = 1,
+});
+
+// grant it: a perk, a status, a talent, an affix... (Kiln.Blocks)
+var ring = Blocks.Define("echo-ring", new ArmorBlock
+{
+    Name = "Echo Ring", Slot = ArmorSlot.Ring,
+    Stats = new ArmorStats { Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.Of(echo)] = 0.15 } },
+});
+var focus = Blocks.Define("echo-focus", new StatusBlock { Name = "Focus", Seconds = 20, Modifies = { [Stat.Of(echo)] = 0.1 } });
+
+// make it do something (server, on the game's job thread: cheap, no allocation)
+if (Capabilities.Is("combat.damage_calc"))
+    Combat.OnDamageCalculated((ref DamageCalculation h) =>
+    {
+        if (Random.Shared.NextDouble() < echo.Get(h.Attacker)) h.Amount *= 2;
+    });
+#line default
+        }
+    }
+}
+
+namespace DocSnippets.docs_services_attributes_6
+{
+    public sealed partial class Snippet : Mod
+    {
+        public async Task Run()
+        {
+#line 386 "docs/kiln/services/attributes.md"
+var ward = Attributes.Define("ward", new()
+{
+    Format = AttributeFormat.Points, Min = 0,
+    Formula = (in AttributeFormulaInput i) => i.Value + 2 * i.Get(GameAttributes.Constitution),
+});
+#line default
+        }
+    }
+}
+
+namespace DocSnippets.docs_services_attributes_7
+{
+    public sealed partial class Snippet : Mod
+    {
+        public async Task Run()
+        {
+#line 413 "docs/kiln/services/attributes.md"
+var haste = Attributes.Define("haste", new() { Format = AttributeFormat.Share, Min = -0.5, Max = 2 });
+Events.On<ModAttributeChangedEvent>(e =>
+{
+    if (e.Attribute != haste || !e.Entity.IsPlayer) return;
+    ActionSpeed.Set(e.Entity, ActionKind.Staff, 1 + e.Value);
+    ActionSpeed.Set(e.Entity, ActionKind.Wand, 1 + e.Value);
+});
+#line default
+        }
+    }
+}

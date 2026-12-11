@@ -372,6 +372,12 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_spawn.h `KilnSpawnApi.set_owner_listener` @192 `0.2.51`
 - kiln_spawn.h `KilnSpawnApi.owner_items` @200 `upcoming` — Appended since 0.2.0-dev.32.37 (check header.size): the items a game-spawned entity was made with, from...
 
+## services/kiln_special_ability.h — service `kiln.special_ability`
+### KilnSpecialAbilityApi — 32 bytes
+- kiln_special_ability.h `KilnSpecialAbilityApi.status` @8 `upcoming`
+- kiln_special_ability.h `KilnSpecialAbilityApi.copy_recent` @16 `upcoming` — Records with seq > after_seq, oldest first (capacity at most); *out_last_seq = the newest seq so far.
+- kiln_special_ability.h `KilnSpecialAbilityApi.fire` @24 `upcoming` — entity 0 = the first entity the world's test runs for (the prediction storage predicts one character: the...
+
 ## services/kiln_station_menus.h — service `kiln.stationmenus`
 ### KilnStationMenusApi — 72 bytes
 - kiln_station_menus.h `KilnStationMenusApi.info` @8 `0.2.17`

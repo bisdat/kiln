@@ -1,5 +1,6 @@
 #nullable enable
 Kiln.Abilities.Impacts
+Kiln.Abilities.SpecialAbility
 Kiln.BuffEndReason
 Kiln.BuffEndReason.Expired = 0 -> Kiln.BuffEndReason
 Kiln.BuffEndReason.Removed = 1 -> Kiln.BuffEndReason
@@ -208,6 +209,29 @@ Kiln.PushBack.PullSmall = 6 -> Kiln.PushBack
 Kiln.PushBack.Small = 2 -> Kiln.PushBack
 Kiln.PushBack.VeryBig = 5 -> Kiln.PushBack
 Kiln.PushBack.VerySmall = 1 -> Kiln.PushBack
+Kiln.SpecialAbilityFull
+Kiln.SpecialAbilityFull.DisplayName.get -> string!
+Kiln.SpecialAbilityFull.Entity.get -> Kiln.EntityId
+Kiln.SpecialAbilityFull.Entity.init -> void
+Kiln.SpecialAbilityFull.Equals(Kiln.SpecialAbilityFull other) -> bool
+Kiln.SpecialAbilityFull.Fired.get -> bool
+Kiln.SpecialAbilityFull.Fired.init -> void
+Kiln.SpecialAbilityFull.Max.get -> int
+Kiln.SpecialAbilityFull.Max.init -> void
+Kiln.SpecialAbilityFull.Previous.get -> int
+Kiln.SpecialAbilityFull.Previous.init -> void
+Kiln.SpecialAbilityFull.Sequence.get -> ulong
+Kiln.SpecialAbilityFull.Sequence.init -> void
+Kiln.SpecialAbilityFull.SpecialAbilityFull() -> void
+Kiln.SpecialAbilityFull.Value.get -> int
+Kiln.SpecialAbilityFull.Value.init -> void
+Kiln.SpecialAbilityFull.World.get -> Kiln.SpecialAbilityWorld
+Kiln.SpecialAbilityFull.World.init -> void
+Kiln.SpecialAbilityFullEvent
+Kiln.SpecialAbilityFullEvent.Full.get -> Kiln.SpecialAbilityFull
+Kiln.SpecialAbilityWorld
+Kiln.SpecialAbilityWorld.Prediction = 1 -> Kiln.SpecialAbilityWorld
+Kiln.SpecialAbilityWorld.Server = 0 -> Kiln.SpecialAbilityWorld
 Kiln.TerrainBlast
 Kiln.TerrainBlast.<Clone>$() -> Kiln.TerrainBlast!
 Kiln.TerrainBlast.Deconstruct(out float Radius, out Kiln.TerrainStrength Strength) -> void
@@ -286,6 +310,7 @@ Kiln.TerrainStrength.TerrainStrength() -> void
 Kiln.TerrainStrength.TerrainStrength(int Soft, int SlightlyHard, int ModeratelyHard, int Hard, int VeryHard) -> void
 Kiln.TerrainStrength.VeryHard.get -> int
 Kiln.TerrainStrength.VeryHard.init -> void
+const Kiln.Abilities.SpecialAbility.Capability = "abilities.special_full" -> string!
 const Kiln.Explosions.ExplosionsPerTick = 16 -> int
 const Kiln.Explosions.LargeRadiusLimit = 16 -> float
 const Kiln.Explosions.MaxRadius = 8 -> float
@@ -307,6 +332,7 @@ override Kiln.ImpactPool.Equals(object? obj) -> bool
 override Kiln.ImpactPool.GetHashCode() -> int
 override Kiln.ImpactPool.ToString() -> string!
 override Kiln.ImpactTracker.ToString() -> string!
+override Kiln.SpecialAbilityFull.GetHashCode() -> int
 override Kiln.TerrainBlast.Equals(object? obj) -> bool
 override Kiln.TerrainBlast.GetHashCode() -> int
 override Kiln.TerrainBlast.ToString() -> string!
@@ -334,6 +360,11 @@ static Kiln.Abilities.Impacts.Track(string! templateName, Kiln.ImpactTrackOption
 static Kiln.Abilities.Impacts.WatchPressure(double percent, double? rearmBelow = null) -> Kiln.ImpactPressureWatch!
 static Kiln.Abilities.IsImmune(Kiln.EntityId target, Kiln.BuffId buff) -> bool
 static Kiln.Abilities.RemoveBuffs(Kiln.EntityId target, Kiln.BuffSlots slots) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kiln.BuffRemoveResult!>!>!
+static Kiln.Abilities.SpecialAbility.Available.get -> bool
+static Kiln.Abilities.SpecialAbility.CopyRecent(System.Span<Kiln.SpecialAbilityFull> destination, ref ulong cursor) -> int
+static Kiln.Abilities.SpecialAbility.Fire(Kiln.EntityId entity, Kiln.SpecialAbilityWorld world) -> void
+static Kiln.Abilities.SpecialAbility.FireLocal() -> void
+static Kiln.Abilities.SpecialAbility.UnavailableReason.get -> string!
 static Kiln.Abilities.WatchBuffs(Kiln.EntityId entity) -> System.IDisposable!
 static Kiln.ExplosionLooks.DisplayName(this Kiln.ExplosionLook look) -> string!
 static Kiln.ExplosionResult.operator !=(Kiln.ExplosionResult? left, Kiln.ExplosionResult? right) -> bool
@@ -344,6 +375,8 @@ static Kiln.Explosions.CarrierFor(Kiln.ExplosionLook look, float radius) -> (str
 static Kiln.Explosions.Explode(Kiln.WorldPosition at, Kiln.ExplosionSpec! spec) -> System.Threading.Tasks.Task<Kiln.ExplosionResult!>!
 static Kiln.ImpactPool.operator !=(Kiln.ImpactPool? left, Kiln.ImpactPool? right) -> bool
 static Kiln.ImpactPool.operator ==(Kiln.ImpactPool? left, Kiln.ImpactPool? right) -> bool
+static Kiln.SpecialAbilityFull.operator !=(Kiln.SpecialAbilityFull left, Kiln.SpecialAbilityFull right) -> bool
+static Kiln.SpecialAbilityFull.operator ==(Kiln.SpecialAbilityFull left, Kiln.SpecialAbilityFull right) -> bool
 static Kiln.TerrainBlast.operator !=(Kiln.TerrainBlast? left, Kiln.TerrainBlast? right) -> bool
 static Kiln.TerrainBlast.operator ==(Kiln.TerrainBlast? left, Kiln.TerrainBlast? right) -> bool
 static Kiln.TerrainDamageOptions.operator !=(Kiln.TerrainDamageOptions? left, Kiln.TerrainDamageOptions? right) -> bool
@@ -360,6 +393,8 @@ static readonly Kiln.TerrainStrength.SoftOnly -> Kiln.TerrainStrength
 static readonly Kiln.TerrainStrength.Tnt -> Kiln.TerrainStrength
 static readonly Kiln.TerrainStrength.TntT3 -> Kiln.TerrainStrength
 static readonly Kiln.TerrainStrength.TntT4 -> Kiln.TerrainStrength
+~override Kiln.SpecialAbilityFull.Equals(object obj) -> bool
+~override Kiln.SpecialAbilityFull.ToString() -> string
 ~override Kiln.TerrainStrength.Equals(object obj) -> bool
 ~override Kiln.TerrainStrength.ToString() -> string
 Kiln.BuffHitDealt

@@ -1007,12 +1007,13 @@ class Repository(unittest.TestCase):
         # EMBER Q2: balance 0.1.3 (aliases playerLevelMax and shroudTime: other names, additive); EMBER Q1a: items 0.1.8 (glider,
         # altarSlot, placedMaterial, placedTerrain added), balance 0.1.4 (gemSalvage, fishing added); EMBER #10: items 0.1.9 (ammunition);
         # dev.32.2 (reg-abilities): abilities 0.1.2 (each event of a kind as a list: releases ... impulses, added fields); abil-range:
-        # abilities 0.1.3 (timing.* and length up to the keen::Time range: a wider range)
+        # abilities 0.1.3 (timing.* and length up to the keen::Time range: a wider range); attr-gear R4: abilities 0.1.4 (a release's
+        # chance, count, consume and skill references: added fields)
         self.assertEqual({n: r.version for n, r in m.registries.items()
                           if n in ("balance", "drops", "items", "loot", "recipes", "skills", "stations", "buffs", "abilities", "world", "difficulty",
                                    "limits", "lootRules", "randomLoot")},
-                         {"balance": "0.1.5", "drops": "0.1.0", "items": "0.1.9", "loot": "0.1.0", "recipes": "0.1.0", "skills": "0.1.2",
-                          "stations": "0.1.0", "buffs": "0.1.2", "abilities": "0.1.3", "world": "0.1.0", "difficulty": "0.1.1", "limits": "0.1.0",
+                         {"balance": "0.1.5", "drops": "0.1.0", "items": "0.1.10", "loot": "0.1.0", "recipes": "0.1.0", "skills": "0.1.2",
+                          "stations": "0.1.0", "buffs": "0.1.2", "abilities": "0.1.4", "world": "0.1.0", "difficulty": "0.1.1", "limits": "0.1.0",
                           "lootRules": "0.1.0", "randomLoot": "0.1.0"})
 
     def test_dev32_r3c_storage_and_skill_values(self):
@@ -1085,7 +1086,7 @@ class Repository(unittest.TestCase):
         """dev.32's gamedata registries: experimental (KILNX031), 0.1.1 since round 2's added fields (buffs 0.1.2 since R2d's raw
         map), no raw paths, no entry add or remove, every field now."""
         m = rg.load(REPO)
-        for name, version in (("buffs", "0.1.2"), ("abilities", "0.1.3")):
+        for name, version in (("buffs", "0.1.2"), ("abilities", "0.1.4")):
             r = m.registries[name]
             # buffs 0.1.2 and abilities 0.1.1 (dev.32 round 2): J1b's sound, visual effect, camera shake and noise moments, R2c's
             # length, magnitude and tick interval, R2d's raw map
@@ -1109,7 +1110,8 @@ class Repository(unittest.TestCase):
         r = m.registries["abilities"]
         rows = {f.path: f for f in r.rows}
         lists = ("releases", "hits", "costs", "buffs", "sounds", "effects", "shakes", "noises", "impulses")
-        leaves = {"releases": ["time"], "hits": ["duration", "time"], "sounds": ["time"], "effects": ["time"], "shakes": ["time"], "noises": ["time"],
+        # attr-gear R4 (abilities 0.1.4): a release's chance, counts, consume and skill references (docs/re/abilities.md section 15)
+        leaves = {"releases": ["chance", "consume", "count.max", "count.min", "forbiddenSkill", "skill", "time"], "hits": ["duration", "time"], "sounds": ["time"], "effects": ["time"], "shakes": ["time"], "noises": ["time"],
                   "costs": ["fuel", "fuelCharges", "ignore", "mana", "specialAbility", "stamina", "time"], "buffs": ["duration", "time"],
                   "impulses": ["duration", "oriented.x", "oriented.y", "oriented.z", "time", "upright.x", "upright.y", "upright.z"]}
         self.assertEqual(sorted(p for p in rows if not p.startswith("timing.") and p != "length"),
@@ -1129,11 +1131,25 @@ class Repository(unittest.TestCase):
             for a in "xyz":
                 self.assertEqual((rows[f"impulses[].{v}.{a}"].kind, rows[f"impulses[].{v}.{a}"].spec["min"], rows[f"impulses[].{v}.{a}"].spec["max"]),
                                  ("float", -flt, flt))
+        # attr-gear R4: the release members' kinds and ranges fit their storage (a float32 chance in 0..1, uint8 counts, a bool, two
+        # optional skill node references)
+        self.assertEqual((rows["releases[].chance"].kind, rows["releases[].chance"].spec["min"], rows["releases[].chance"].spec["max"]), ("float", 0, 1))
+        for k in ("min", "max"):
+            self.assertEqual((rows[f"releases[].count.{k}"].kind, rows[f"releases[].count.{k}"].spec["min"], rows[f"releases[].count.{k}"].spec["max"]),
+                             ("int", 0, 255))
+        self.assertEqual(rows["releases[].consume"].kind, "bool")
+        for k in ("skill", "forbiddenSkill"):
+            self.assertEqual((rows[f"releases[].{k}"].kind, rows[f"releases[].{k}"].spec["registry"], rows[f"releases[].{k}"].spec["optional"]),
+                             ("ref", "skills", True))
         self.assertEqual((rows["costs[].ignore"].kind, rows["costs[].ignore"].spec["values"]),
                          ("flags", ["stamina", "mana", "fuel", "fuelCharges", "specialAbility"]))
         for k in ("stamina", "mana", "fuel", "fuelCharges", "specialAbility"):
             self.assertEqual((rows[f"costs[].{k}"].kind, rows[f"costs[].{k}"].spec["min"], rows[f"costs[].{k}"].spec["max"]), ("int", -2147483648, 2147483647))
         regmap = json.loads((REPO / "regmap" / "common" / "abilities.json").read_text(encoding="utf-8"))["rows"]
+        self.assertEqual({k: (regmap[f"releases[].{k}"]["paths"], regmap[f"releases[].{k}"]["conv"]) for k in
+                          ("chance", "count.min", "count.max", "consume", "skill", "forbiddenSkill")},
+                         {"chance": (["chance"], "float"), "count.min": (["minSpawnCount"], "int"), "count.max": (["maxSpawnCount"], "int"),
+                          "consume": (["consume"], "bool"), "skill": (["requiredSkill"], "ref"), "forbiddenSkill": (["forbiddenSkill"], "ref")})
         types = {"releases": "keen::actor::SpawnEntityEvent", "hits": "keen::actor::SpawnImpact", "costs": "keen::actor::PayUsageCost",
                  "buffs": "keen::actor::ApplyBuffEvent", "sounds": "keen::SfxNotifierEvent", "effects": "keen::VfxNotifierEvent",
                  "shakes": "keen::actor::CameraShakeEvent", "noises": "keen::actor::TriggerNoiseEvent", "impulses": "keen::actor::ImpulseEvent"}
@@ -1163,10 +1179,10 @@ class Repository(unittest.TestCase):
         for p in scalars:
             f = rows[p]
             self.assertEqual((f.kind, f.spec["min"], f.spec["max"], f.spec["unit"], f.ops), ("time", 0, tmax, "s", "number"), p)
-        self.assertEqual(r.version, "0.1.3")
+        self.assertEqual(r.version, "0.1.4")  # attr-gear R4's added release members since
         lock = rg.read_lock(REPO)["registries"]["abilities"]
-        self.assertEqual(lock["version"], "0.1.3")
-        self.assertEqual(lock["history"][-1], {"version": "0.1.3"})  # not a breaking step
+        self.assertEqual(lock["version"], "0.1.4")
+        self.assertEqual(lock["history"][-2:], [{"version": "0.1.3"}, {"version": "0.1.4"}])  # neither a breaking step
         for p in scalars:
             self.assertEqual((lock["fields"][p]["min"], lock["fields"][p]["max"]), (0, tmax), p)
         add, brk = rg.contract_change({"kind": "time", "min": 0, "max": 600}, {"kind": "time", "min": 0, "max": tmax})
@@ -1204,7 +1220,7 @@ class Repository(unittest.TestCase):
                 "bonus.fellDamage": "float"}  # TM2 (owner): the Fog Elixir's damage against the Fell, items 0.1.5
         self.assertEqual({k: items[k].kind for k in want}, want)
         self.assertTrue(all(items[k].applies == "now" and not items[k].read_only for k in want))
-        self.assertEqual(m.registries["items"].version, "0.1.9")
+        self.assertEqual(m.registries["items"].version, "0.1.10")
 
     def test_round3_g11_registries_and_fields(self):
         """Round 3 (the Gate, G11): the spawns registry; the materials registries (building and terrain materials: hardness, health, breaks and
@@ -1256,7 +1272,7 @@ class Repository(unittest.TestCase):
         items fields apply now; the balance ones go through the boot back-end (restart) with their read time traced."""
         m = rg.load(REPO)
         self.assertEqual(m.errors, [])
-        self.assertEqual((m.registries["items"].version, m.registries["balance"].version), ("0.1.9", "0.1.5"))  # balance 0.1.5: reward families
+        self.assertEqual((m.registries["items"].version, m.registries["balance"].version), ("0.1.10", "0.1.5"))  # balance 0.1.5: reward families
         rows = {f.qualified: f for r in m.registries.values() for f in r.rows}
         glider = ("acceleration", "dragForward", "dragSideways", "dragVertical", "yawSpeed", "pitchSpeed", "rollSpeed")
         for k in glider:
@@ -1290,7 +1306,7 @@ class Repository(unittest.TestCase):
         and the data section's schema and the registries' pages say so."""
         m = rg.load(REPO)
         self.assertEqual(m.errors, [])
-        self.assertEqual(m.registries["items"].version, "0.1.9")
+        self.assertEqual(m.registries["items"].version, "0.1.10")
         ammo = {f.path: f for f in m.registries["items"].rows}["ammunition"]
         self.assertEqual((ammo.kind, ammo.read_only, ammo.applies, ammo.spec["values"], ammo.spec["typeName"]),
                          ("enum", True, "now", ["none", "arrow", "spell", "fishingBait"], "RegistryAmmunition"))
@@ -1630,6 +1646,23 @@ class RawMaps(unittest.TestCase):
         s = copy.deepcopy(MINI)
         s["fields"]["parts"]["fields"]["m"] = dict(RAW_MAP)  # a top-level field only: never in a struct or a list's elements
         self.assertTrue(any("things.parts.m" in e and "map" in e for e in self.errors_of(s)))
+
+    def test_a_map_that_adds_keys_says_so_and_is_locked_and_generated(self):
+        # attr-gear R2 (items.configs): addsKeys, a map's only; in the lock (taking it away is breaking), the native table and C#
+        t = Tree(with_map(addsKeys=True))
+        try:
+            self.assertEqual(rg.load(t.root).errors, [])
+            rg.update_lock(t.root)
+            f = t.lock()["registries"]["things"]["fields"]["configs"]
+            self.assertTrue(f.get("addsKeys"))
+            add, brk = rg.contract_change(f, {k: v for k, v in f.items() if k != "addsKeys"})
+            self.assertTrue(any("addsKeys" in b for b in brk), (add, brk))
+        finally:
+            t.close()
+        self.assertTrue(any("things.configs" in e and "addsKeys" in e for e in self.errors_of(with_map(addsKeys="yes"))))
+        s = copy.deepcopy(MINI)
+        s["fields"]["size"]["addsKeys"] = True
+        self.assertTrue(any("things.size" in e and "addsKeys" in e for e in self.errors_of(s)))
 
     def test_a_tier_change_is_breaking(self):
         t = Tree(with_map())

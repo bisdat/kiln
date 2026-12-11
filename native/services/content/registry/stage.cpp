@@ -128,7 +128,9 @@ json base_out(const BaseModel& b) {
     json cover = json::object();
     for (const auto& [reg, m] : b.raw_cover)
         for (const auto& [k, c] : m) cover[reg][k] = {{"field", c.field}, {"converted", c.converted}};
-    return {{"entryMetadata", 1}, {"registries", regs}, {"rawCover", cover}, {"retired", b.retired}};
+    json out = {{"entryMetadata", 1}, {"registries", regs}, {"rawCover", cover}, {"retired", b.retired}};
+    if (!b.same_as.empty()) out["sameAs"] = b.same_as;  // attr-gear: fields that are one value with another (regmap "sameAs")
+    return out;
 }
 bool base_in(const json& j, BaseModel* b) {
     if (!j.is_object() || j.value("entryMetadata", 0) != 1 || !j.contains("registries") || !j["registries"].is_object()) return false;
@@ -161,6 +163,14 @@ bool base_in(const json& j, BaseModel* b) {
             for (auto k = r.value().begin(); k != r.value().end(); ++k)
                 b->raw_cover[r.key()][k.key()] = {k.value().value("field", std::string()), k.value().value("converted", false)};
     if (j.contains("retired")) b->retired = j["retired"].get<std::set<std::string>>();
+    if (j.contains("sameAs")) {
+        if (!j["sameAs"].is_object()) return false;
+        for (auto r = j["sameAs"].begin(); r != j["sameAs"].end(); ++r)
+            for (auto f = r.value().begin(); f != r.value().end(); ++f) {
+                if (!f.value().is_string()) return false;
+                b->same_as[r.key()][f.key()] = f.value().get<std::string>();
+            }
+    }
     return true;
 }
 
@@ -262,6 +272,7 @@ std::string regmap_digest(const map::RegMap& rm) {
             // boot back-end writes; each only where set, so other rows' digests stay as they were
             if (!row.programs.empty()) rows[f].push_back({{"programs", row.programs}});
             if (row.resize) rows[f].push_back({{"resize", true}});
+            if (!row.same_as.empty()) rows[f].push_back({{"sameAs", row.same_as}});  // attr-gear: composition's one chain of two names
         }
         json sources = json::array();
         for (const map::EntrySource& s : e.sources) {
@@ -400,6 +411,7 @@ void top_up(model::Model& m, const model::Need& need, BaseModel* base) {
         }
     }
     for (auto& [reg, covers] : more.raw_cover) base->raw_cover[reg].insert(covers.begin(), covers.end());
+    for (auto& [reg, fields] : more.same_as) base->same_as[reg].insert(fields.begin(), fields.end());  // attr-gear
     // stage-raw-uaf: a base from the base cache has no raw resolver; the model's (it shares what every read of it resolved, this
     // one's raw members too) resolves the raw edits this read names (a Gate document's), as on a start that decoded its base
     if (!base->raw) base->raw = std::move(more.raw);

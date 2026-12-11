@@ -51,9 +51,23 @@
       "onKill": [ { "area": { "radius": 4, "effects": [ "sear-json" ] } } ],
       "perks": [ "Perk_Damage_Fire" ],
       "recipe": { "needs": { "ember-shard-json": 6 } }
+    },
+    "ember-bow-json": {
+      "name": "Ember Bow", "class": "bow",
+      "stats": { "level": 5, "drawTime": 0.8, "arrowSpeed": 95, "bonus": { "crit-chance-ranged": 0.06 } },
+      "recipe": { "needs": { "ember-shard-json": 4 } }
     }
   },
   "wands": {
+    "ember-fan-json": {
+      "name": "Ember Fan",
+      "stats": { "level": 5, "overcharge": 0.2, "bonus": { "wand-damage": 0.1 } },
+      "primary": {
+        "cast": { "manaCost": 5 }, "moves": "spread",
+        "delivery": { "type": "projectile", "speed": 40, "look": "fireball", "onHit": [ { "damage": { "fire": 30 } } ] }
+      },
+      "recipe": { "needs": { "ember-shard-json": 5 } }
+    },
     "ember-wand-json": {
       "name": "Ember Wand",
       "stats": { "level": 5, "rarity": "uncommon" },

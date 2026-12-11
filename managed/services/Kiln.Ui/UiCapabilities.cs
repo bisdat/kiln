@@ -104,6 +104,7 @@ internal static unsafe class UiCaps
         GameScreenRowsNative.ReportRows();
         DamageNumbersNative.ReportRows();
         EnemyBarsNative.ReportRows();
+        PlayerBarsNative.ReportRows();
         // Collected lines have one production consumer: the overlay's Item details window.
         ServiceCaps.LowerFeatures(Service, "ui.values.tooltip_lines");
         if (!RenderNative.Available)

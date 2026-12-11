@@ -98,7 +98,7 @@ inline Schema generated_schema() {
             x.length_field = f.length_field;
             x.length_offset = f.length_offset;
             if (f.kind == gen::Kind::Flags) x.max_items = x.enum_values.size();
-            if (f.kind == gen::Kind::Map) x.keys = "configId", x.raw_tier = f.raw;  // registrygen MAP_KEYS: the only keys
+            if (f.kind == gen::Kind::Map) x.keys = "configId", x.raw_tier = f.raw, x.adds_keys = f.adds_keys;  // registrygen MAP_KEYS: the only keys
             reg.fields[x.name] = std::move(x);
         }
     }

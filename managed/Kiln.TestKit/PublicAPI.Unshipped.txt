@@ -20,3 +20,78 @@ Kiln.TestKit.HarnessImpacts.Tracks.get -> int
 Kiln.TestKit.HarnessImpacts.UsedBytes.get -> long?
 Kiln.TestKit.HarnessImpacts.UsedBytes.set -> void
 Kiln.TestKit.KilnHarness.Impacts.get -> Kiln.TestKit.HarnessImpacts!
+Kiln.TestKit.FakeFocusFull
+Kiln.TestKit.FakeFocusFull.<Clone>$() -> Kiln.TestKit.FakeFocusFull!
+Kiln.TestKit.FakeFocusFull.Deconstruct(out Kiln.EntityId Entity, out Kiln.TestKit.FakeFocusWorld World, out bool Fired, out int Value) -> void
+Kiln.TestKit.FakeFocusFull.Entity.get -> Kiln.EntityId
+Kiln.TestKit.FakeFocusFull.Entity.init -> void
+Kiln.TestKit.FakeFocusFull.Equals(Kiln.TestKit.FakeFocusFull? other) -> bool
+Kiln.TestKit.FakeFocusFull.FakeFocusFull(Kiln.EntityId Entity, Kiln.TestKit.FakeFocusWorld World, bool Fired, int Value) -> void
+Kiln.TestKit.FakeFocusFull.Fired.get -> bool
+Kiln.TestKit.FakeFocusFull.Fired.init -> void
+Kiln.TestKit.FakeFocusFull.Value.get -> int
+Kiln.TestKit.FakeFocusFull.Value.init -> void
+Kiln.TestKit.FakeFocusFull.World.get -> Kiln.TestKit.FakeFocusWorld
+Kiln.TestKit.FakeFocusFull.World.init -> void
+Kiln.TestKit.FakeFocusStep
+Kiln.TestKit.FakeFocusStep.<Clone>$() -> Kiln.TestKit.FakeFocusStep!
+Kiln.TestKit.FakeFocusStep.Deconstruct(out Kiln.EntityId Entity, out Kiln.TestKit.FakeFocusWorld World, out int Previous, out int Value, out int Max) -> void
+Kiln.TestKit.FakeFocusStep.Entity.get -> Kiln.EntityId
+Kiln.TestKit.FakeFocusStep.Entity.init -> void
+Kiln.TestKit.FakeFocusStep.Equals(Kiln.TestKit.FakeFocusStep? other) -> bool
+Kiln.TestKit.FakeFocusStep.FakeFocusStep(Kiln.EntityId Entity, Kiln.TestKit.FakeFocusWorld World, int Previous, int Value, int Max) -> void
+Kiln.TestKit.FakeFocusStep.Max.get -> int
+Kiln.TestKit.FakeFocusStep.Max.init -> void
+Kiln.TestKit.FakeFocusStep.Previous.get -> int
+Kiln.TestKit.FakeFocusStep.Previous.init -> void
+Kiln.TestKit.FakeFocusStep.Value.get -> int
+Kiln.TestKit.FakeFocusStep.Value.init -> void
+Kiln.TestKit.FakeFocusStep.World.get -> Kiln.TestKit.FakeFocusWorld
+Kiln.TestKit.FakeFocusStep.World.init -> void
+Kiln.TestKit.FakeFocusWorld
+Kiln.TestKit.FakeFocusWorld.Prediction = 1 -> Kiln.TestKit.FakeFocusWorld
+Kiln.TestKit.FakeFocusWorld.Server = 0 -> Kiln.TestKit.FakeFocusWorld
+Kiln.TestKit.FakePlayerBar
+Kiln.TestKit.FakePlayerBar.<Clone>$() -> Kiln.TestKit.FakePlayerBar!
+Kiln.TestKit.FakePlayerBar.Bar.get -> Kiln.PlayerBar
+Kiln.TestKit.FakePlayerBar.Bar.init -> void
+Kiln.TestKit.FakePlayerBar.CanvasPosition.get -> System.Numerics.Vector2
+Kiln.TestKit.FakePlayerBar.CanvasPosition.init -> void
+Kiln.TestKit.FakePlayerBar.CanvasSize.get -> System.Numerics.Vector2
+Kiln.TestKit.FakePlayerBar.CanvasSize.init -> void
+Kiln.TestKit.FakePlayerBar.Equals(Kiln.TestKit.FakePlayerBar? other) -> bool
+Kiln.TestKit.FakePlayerBar.FakePlayerBar() -> void
+Kiln.TestKit.FakePlayerBar.GameTickSpacing.get -> float
+Kiln.TestKit.FakePlayerBar.GameTickSpacing.init -> void
+Kiln.TestKit.FakePlayerBar.Max.get -> int
+Kiln.TestKit.FakePlayerBar.Max.init -> void
+Kiln.TestKit.FakePlayerBar.PixelsPerUnit.get -> float
+Kiln.TestKit.FakePlayerBar.PixelsPerUnit.init -> void
+Kiln.TestKit.FakePlayerBar.Value.get -> int
+Kiln.TestKit.FakePlayerBar.Value.init -> void
+Kiln.TestKit.HarnessSpecialAbility
+Kiln.TestKit.HarnessSpecialAbility.HarnessSpecialAbility(Kiln.TestKit.KilnHarness! harness) -> void
+Kiln.TestKit.HarnessSpecialAbility.PendingFires.get -> int
+Kiln.TestKit.HarnessSpecialAbility.Step(params Kiln.TestKit.FakeFocusStep![]! steps) -> System.Collections.Generic.IReadOnlyList<Kiln.TestKit.FakeFocusFull!>!
+Kiln.TestKit.HarnessUiPlayerBars
+Kiln.TestKit.HarnessUiPlayerBars.CuesPlayed.get -> int
+Kiln.TestKit.HarnessUiPlayerBars.Frame(params Kiln.TestKit.FakePlayerBar![]! bars) -> ulong
+Kiln.TestKit.HarnessUiPlayerBars.HarnessUiPlayerBars(Kiln.TestKit.KilnHarness! harness) -> void
+Kiln.TestKit.HarnessUiPlayerBars.ResetWorld() -> void
+Kiln.TestKit.KilnHarness.SpecialAbility.get -> Kiln.TestKit.HarnessSpecialAbility!
+Kiln.TestKit.KilnHarness.UiPlayerBars.get -> Kiln.TestKit.HarnessUiPlayerBars!
+override Kiln.TestKit.FakeFocusFull.Equals(object? obj) -> bool
+override Kiln.TestKit.FakeFocusFull.GetHashCode() -> int
+override Kiln.TestKit.FakeFocusFull.ToString() -> string!
+override Kiln.TestKit.FakeFocusStep.Equals(object? obj) -> bool
+override Kiln.TestKit.FakeFocusStep.GetHashCode() -> int
+override Kiln.TestKit.FakeFocusStep.ToString() -> string!
+override Kiln.TestKit.FakePlayerBar.Equals(object? obj) -> bool
+override Kiln.TestKit.FakePlayerBar.GetHashCode() -> int
+override Kiln.TestKit.FakePlayerBar.ToString() -> string!
+static Kiln.TestKit.FakeFocusFull.operator !=(Kiln.TestKit.FakeFocusFull? left, Kiln.TestKit.FakeFocusFull? right) -> bool
+static Kiln.TestKit.FakeFocusFull.operator ==(Kiln.TestKit.FakeFocusFull? left, Kiln.TestKit.FakeFocusFull? right) -> bool
+static Kiln.TestKit.FakeFocusStep.operator !=(Kiln.TestKit.FakeFocusStep? left, Kiln.TestKit.FakeFocusStep? right) -> bool
+static Kiln.TestKit.FakeFocusStep.operator ==(Kiln.TestKit.FakeFocusStep? left, Kiln.TestKit.FakeFocusStep? right) -> bool
+static Kiln.TestKit.FakePlayerBar.operator !=(Kiln.TestKit.FakePlayerBar? left, Kiln.TestKit.FakePlayerBar? right) -> bool
+static Kiln.TestKit.FakePlayerBar.operator ==(Kiln.TestKit.FakePlayerBar? left, Kiln.TestKit.FakePlayerBar? right) -> bool

@@ -167,6 +167,7 @@ bool nc_is_new(uint32_t, uint32_t) { return false; }
 void* near_alloc(uintptr_t, size_t) { return nullptr; }
 uint64_t next_code_seq() { return 1; }
 bool store_original(uintptr_t, uint8_t, uint8_t*) { return false; }
+bool store_below_registry(uintptr_t, uint8_t, uint8_t*) { return false; }  // attr-gear: no layers here (memory as it is)
 bool store_put(KilnOwner, uint64_t, uint32_t, uint32_t, int32_t, int32_t, uintptr_t, uint8_t, const uint8_t*, const std::string&) { return false; }
 namespace gd {
 GRegistry g_none;

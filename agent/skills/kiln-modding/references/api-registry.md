@@ -32,7 +32,7 @@ the game's entries, `<your mod id>:<name>` for yours (`game` and `kiln` are rese
 
 | Registry | Entries (id) | Holds | Add / remove |
 |---|---|---|---|
-| `items` | every item (`game:<debug name>`) | stacks, rarity, levels, power, speed, damage, armour, costs, perks, socket | add (`AddLike`), hide |
+| `items` | every item (`game:<debug name>`) | stacks, rarity, levels, power, speed, damage, armour, costs, perks, socket; since 0.2.0-dev.32.37 weapon numbers (`overcharge`, `drawTime`/`chargeTime`, `fireTime`, `parryPower`, `arrowSpeed`, `attackSpeed`, `attackSpeedShown`) and `configs` (every config, adding one an item lacks with its tooltip row) | add (`AddLike`), hide |
 | `recipes` | every recipe | inputs, outputs, duration, `station` (read only) | add (`AddLike`), hide |
 | `loot` | random loot per item | stack sizes, rarities | hide from candidates |
 | `drops` | the game's drop tables | each entry's item, count, chance, weight | no |
@@ -62,6 +62,15 @@ The client-owned kinds (`localCamera`, `localScreen`, `localAudio`, ...) and the
 ...) belong to the Gate (KILNX032), not to this stage: you read them with `Gate.Read` and ask with `Gate.Act`. The table in
 `docs/kiln/modding/registries/README.md` ("Every registry") is the whole list with a page for each; it is the one to trust when a
 registry here is missing.
+
+**Gear attributes on any item, the game's included (0.2.0-dev.32.37).** A field over an item config the item lacks adds it, and
+adds the tooltip row the game shows for it after the item's own rows (a relative edit there is refused: no number to change):
+`stage.Items["game:weapon_t5_1h_wand_01_ice"].Overcharge = 0.4;`. Any of the 117 gear bonuses: `item.Bonus(EquipBonus.CritChanceMelee,
+0.08)` (Kiln.Blocks' extension over `Configs`; units as `EquipBonus` says), data pack field `configs.0x7a1297c6`. `attackSpeed` is a
+multiplier (Kiln.ActionSpeed's item factor) whose "Attack Speed" row follows; `attackSpeedShown` is the row alone. Bow
+multishot is not an item field: a release hook will carry it; the `abilities` registry's `releases[]` has `chance`, `count.min`/`max`,
+`consume`, `skill`, `forbiddenSkill` (global: a bow's shot belongs to the arrow). Pages: `docs/kiln/modding/registries/items.md`,
+`docs/kiln/modding/item-blocks.md` "Bonuses".
 
 `buffs` and `abilities` are kiln.gamedata's data under Kiln names: a data pack's `buffs` / `sequences` sections still work
 (game paths); a registry edit is the later layer and wins. A spell's costs are its item's (`items.manaCost`, `staminaCost`).

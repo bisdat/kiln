@@ -3224,6 +3224,17 @@ entity (`Ui.EnemyBars.Hide`, `Show`, `ClearHidden`, `IsHidden`) without touching
 canvas and screen anchors (`Ui.EnemyBars.Live`, `CopyLive`, `TryGetAnchor`, captured even while hidden by a mod).
 Requires capability `ui.enemy_bars` (`kiln.ui.enemybars` v1). See [services/enemy-bars.md](services/enemy-bars.md).
 
+## The player's own HUD bars
+
+Client mods can read where the game drew each of the local player's own bars (health, mana, stamina, focus) in the
+latest UI frame, in canvas units and window pixels at the current resolution, UI scale and HUD layout, whether it drew
+the bar, and its value and max (`Ui.PlayerBars.TryGet`, `CopyAll`: value structs, no allocation). They can draw the game's
+own tick marks across a bar at every multiple of a spacing in the bar's value units (`Ui.PlayerBars.SetTickSpacing`;
+the game itself uses it only on the mana bar, one tick per cast of the selected spell), and play the HUD's own
+focus-full cue (`Ui.PlayerBars.PlayFocusFullCue`). Requires capability `ui.player_bars` (the cue: `ui.focus_full_cue`;
+`kiln.ui.playerbars` v1). See [services/player-bars.md](services/player-bars.md). The game's weapon glow and sound when
+focus fills: [services/special-ability.md](services/special-ability.md).
+
 ## Game-look foundation (experimental)
 
 Since 0.2.0-dev.32.2, experimental (`KILNX033`, opt in with `<NoWarn>$(NoWarn);KILNX033</NoWarn>`). The foundation of

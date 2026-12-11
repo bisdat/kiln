@@ -488,8 +488,9 @@ KilnContentValue current_value(const Entry& e, const Field& f);
 
 // ============================================================================================= registry hooks ===
 // The registry's live back-end (registry_live.cpp) and kiln.gamedata (gamedata_packs.cpp): one item config value
-// ("impactValues.0x727d7f78", StaminaCost) as a store slot, and the tooltip row that shows it when the item has one. false
-// + *why: the item has no such config (the live back-end never adds one) or the path is no value.
+// ("impactValues.0x727d7f78", StaminaCost) as a store slot, and the tooltip row that shows it when the item has one, both as the
+// layers below the registry band give the item's lists (attr-gear R1: a config or row the registry's own layer added is none
+// here). false + *why: the item has no such config (out->absent: gd_item_config_add adds one) or the path is no value.
 struct GdValueSlot {
     uintptr_t addr = 0;
     Field f;
@@ -500,6 +501,42 @@ struct GdValueSlot {
     bool absent = false;  // false return: this entry lacks the component / config the path starts at (only some entries have one)
 };
 bool gd_item_config_slot(const Entry& e, const std::string& path, GdValueSlot* out, std::string* why);
+// attr-gear R1: the store slot `sub`s kiln.gamedata gives a configs list header (its added configs) and a list of rows (tooltip rows)
+// it puts in place whole: the content sync sends an added config by its path and a list of rows whole, Conflicts names them.
+constexpr int32_t kGdSubAdd = 200, kGdSubUi = 202;
+// An item's tooltip rows (uiValues, keen::ImpactUiValue): the list's 8-byte header (a self-relative offset, a count) and a row's
+// size and members (byte offsets in a row; is_signed -1: none), the slots' kind and id and the header's field (kiln.gamedata
+// names it for the content sync). Store lock held inside.
+struct GdItemRows {
+    uint32_t kind = 0, id = 0;
+    uintptr_t header = 0;
+    int32_t field = -1;
+    uint32_t size = 0;
+    int32_t loca = -1, value = -1, format = -1, is_signed = -1;
+    uint8_t format_bytes = 1;
+};
+bool gd_item_rows(const Entry& e, GdItemRows* out, std::string* why);
+// The number of the item's tooltip row with this loca id (uiValues[i].value, a sint32) in the list below the registry band, as a
+// store slot named as kiln.gamedata names a row's value (the content sync sends it by its place); false + out->absent: the item has
+// no such row there.
+bool gd_item_row_slot(const Entry& e, uint32_t loca, GdValueSlot* out, std::string* why);
+// An item config the item lacks (path "impactValues.0x<id>"), as the registry adds it: a new element built from kiln.gamedata's
+// exemplar for the id (any game data's config with it, else a config of its program variable's type), in Kiln's near memory once
+// per (list, config) and never freed, its value zeroed (the item's own: none) and its loca tag kept only where its FNV-1a is
+// `row` (the tooltip row the registry adds with it; 0: none); the list it goes in is the exemplar's (simple or scaled). The
+// registry puts the element in the list as its own layer of the header, and its value as an ordinary slot at value_addr.
+struct GdConfigAdd {
+    uint32_t kind = 0, id = 0;      // the item's gamedata slots' kind and id
+    uintptr_t header = 0;           // the configs list (8-byte header) the element goes in
+    int32_t header_field = -1;
+    uintptr_t element = 0;          // the new config
+    uint32_t hash = 0, size = 0;    // its variant type hash and size (the list entry)
+    Field value;                    // its value's storage
+    uintptr_t value_addr = 0;
+    int32_t value_field = -1;
+    uint8_t format = 0;             // its valueFormat
+};
+bool gd_item_config_add(const Entry& e, const std::string& path, uint32_t row, GdConfigAdd* out, std::string* why);
 // dev.32 registries over kiln.gamedata's sections (creatures: KILN_GD_TEMPLATES, arsenals, perks, skills, buffs, abilities:
 // KILN_GD_SEQUENCES), the same shape: the section's entry with this GUID (lower-case text) in this world, else (no GUID: an
 // element entry such as a skill node or a buff record) with this 32-bit id, as kiln.content's Entry (id, name, address, GUID; an

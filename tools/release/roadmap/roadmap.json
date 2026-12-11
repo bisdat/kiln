@@ -6426,6 +6426,18 @@
           "gamePending": true
         },
         {
+          "title": "Gear bonuses, weapon numbers and per-item attack speed",
+          "text": "Weapons, armour and the game's own gear can carry any of the game's 117 gear bonuses with their tooltip rows; wand blocks fire several projectiles, spread them and roll overcharge; mods set a weapon's attack speed, draw, charge and fire times and a bow's extra arrows, and an item that holds one config twice now uses the last copy, as the game does.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Player bars and the special ability's full feedback",
+          "text": "Mods read where the game draws the player's health, mana, stamina and focus bars, put the game's own tick marks on the focus bar, and play the game's focus-full sound and weapon glow when they choose (#259, requested by Fuzen777).",
+          "area": "api",
+          "gamePending": true
+        },
+        {
           "title": "Mods clean up their leftover impacts",
           "text": "Mods see how full the game's impact pool is and end their own impacts whose entity is gone, through the game's own end call (kiln#116, reported by Fuzen777).",
           "area": "api",

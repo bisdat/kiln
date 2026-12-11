@@ -83,6 +83,19 @@
       "3": { "wrap": "method" },
       "4": { "wrap": "test", "nowarn": ["KILN121: TestKit offline harness example"] }
     } },
+    "docs/kiln/services/player-bars.md": { "cover": "all", "fences": {
+      "1": { "wrap": "method" },
+      "2": { "wrap": "method" },
+      "3": { "wrap": "method" },
+      "4": { "wrap": "method" },
+      "5": { "wrap": "members" },
+      "6": { "wrap": "test", "nowarn": ["KILN121: TestKit offline harness example"] }
+    } },
+    "docs/kiln/services/special-ability.md": { "cover": "all", "fences": {
+      "1": { "wrap": "method", "method": "public override void OnLoad()" },
+      "2": { "wrap": "method" },
+      "3": { "wrap": "method" }
+    } },
     "docs/kiln/services/enemy-bars.md": { "cover": "all", "fences": {
       "1": { "wrap": "method", "method": "public override void OnLoad()" },
       "2": { "wrap": "method", "stubs": ["EntityId target"] },
@@ -104,13 +117,18 @@
     } },
     "docs/kiln/services/taming.md": { "cover": "all", "fences": {
       "1": { "wrap": "method", "stubs": ["ItemId meat", "ItemId whistle"] },
-      "2": { "wrap": "method", "stubs": ["bool MakeMyPet(PlayerRef who, EntityId creature) => false"] }
+      "2": { "wrap": "method", "stubs": ["bool MakeMyPet(PlayerRef who, EntityId creature) => false"] },
+      "3": { "wrap": "members", "stubs": ["int SurvivorsIn(BaseId b) => 0"] },
+      "4": { "wrap": "method", "stubs": ["EntityId goat"], "before": ["if (!AnimalProduce.Available || !Animals.CanRead) return;"] }
     } },
     "docs/kiln/services/attributes.md": { "cover": "all", "fences": {
       "1": { "wrap": "method" },
       "2": { "wrap": "method" },
       "3": { "wrap": "method", "stubs": ["Player player", "EntityId creature"] },
-      "4": { "wrap": "method", "stubs": ["Player player"] }
+      "4": { "wrap": "method", "stubs": ["Player player"] },
+      "5": { "wrap": "method" },
+      "6": { "wrap": "method" },
+      "7": { "wrap": "method" }
     } },
     "docs/kiln/services/player-state.md": { "cover": "listed", "fences": {
       "3": { "wrap": "file" }
@@ -183,7 +201,8 @@
              "method": "public override void OnRegistry(RegistryContext context)",
              "before": ["if (!Kiln.Registry.Registries.Available) return;"] }
     } },
-    "docs/kiln/modding/registries/items.md": { "cover": "all", "fences": { "1": { "wrap": "file" } } },
+    "docs/kiln/modding/registries/items.md": { "cover": "all", "fences": { "1": { "wrap": "file" },
+      "2": { "wrap": "method", "stubs": ["Kiln.Registry.RegistryStage stage"] } } },
     "docs/kiln/modding/registries/limits.md": { "cover": "all", "fences": { "1": { "wrap": "file" } } },
     "docs/kiln/modding/registries/movement.md": { "cover": "all", "fences": { "1": { "wrap": "file" } } },
     "docs/kiln/modding/registries/loot.md": { "cover": "all", "fences": {

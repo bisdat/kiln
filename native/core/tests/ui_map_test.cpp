@@ -44,6 +44,7 @@ void screenrows_owner_retired(KilnOwner) {}  // kiln.ui.screenrows (0.2.0-dev.32
 void entity_nav_owner_retired(KilnOwner) {}  // kiln.ui.entityscreens v3 (0.2.0-dev.32.16)
 void damagenumbers_owner_retired(KilnOwner) {}  // kiln.ui.damagenumbers (0.2.0-dev.32.30): built by ui_values_test
 void enemybars_owner_retired(KilnOwner) {}   // kiln.ui.enemybars (0.2.0-dev.32.34): built by ui_values_test
+void playerbars_owner_retired(KilnOwner) {}  // kiln.ui.playerbars (0.2.0-dev.32.37): built by ui_values_test
 }  // namespace kiln::uivalues
 
 static int g_fail = 0, g_pass = 0;

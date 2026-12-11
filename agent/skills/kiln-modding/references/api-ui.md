@@ -235,6 +235,25 @@ Kiln.Ui (dev.32.34+), client only; not yet seen in a running game. Page: `docs/k
   `Alpha`, `Scale`, `Health`, `MaxHealth`, `Level`, `Kind`, `IsHiddenByMod`, `IsHiddenByGame`, `IsVisible`, `IsHostile`,
   `IsClamped`, `DisplayName`), recorded before suppression skips drawing. Native: `kiln.ui.enemybars` v1.
 
+## The player's own HUD bars
+Kiln.Ui (dev.32.37+), client only; not yet seen in a running game. Page: `docs/kiln/services/player-bars.md`.
+- **Where each bar is.** `Ui.PlayerBars.TryGet(PlayerBar.Focus, out var a)` / `CopyAll(span)` (value structs, no
+  allocation) give `PlayerBarAnchor`: `CanvasPosition`/`CanvasSize`, `ScreenPosition`/`ScreenSize` (window pixels when
+  `HasScreenRect`), `IsVisible` (drawn in the latest UI frame), `WasSeen`, `Value`, `Max`, `Frame`, `DisplayName`. Bars:
+  `Health`, `Mana`, `Stamina`, `Focus`. Capability `ui.player_bars`.
+- **Tick marks.** `Ui.PlayerBars.SetTickSpacing(bar, spacing)` draws the game's own ticks every `spacing` value units
+  (0 = none; more than 512 ticks on the bar = none); per mod, most recent wins, cleared on unload; written only while the
+  game draws the bar. Natively only mana has ticks, and there are no major ticks.
+  `ClearTickSpacing`, `GetTickSpacing`; anchors report `TickSpacing` and the game's `GameTickSpacing` (mana: spell cost).
+- **HUD focus-full sound.** `Ui.PlayerBars.PlayFocusFullCue()` (capability `ui.focus_full_cue`) posts the HUD's own
+  focus-full event (the sound only); presentation only. The bar's full pulse follows its value: no call triggers it.
+- **Weapon glow and sound when focus fills.** `Abilities.SpecialAbility` (Kiln.Abilities): `SpecialAbilityFullEvent`,
+  `CopyRecent(span, ref cursor)`, `FireLocal()` (client: the local player) and `Fire(entity, world)`; makes the game's own
+  test pass, changes no game state. Capability `abilities.special_full`. Page: `docs/kiln/services/special-ability.md`.
+  A mod composes "ready at my cost" from these: focus crossing the cost (`PlayerBarAnchor.Value` or `CombatChangedEvent`)
+  + `FireLocal()` + `PlayFocusFullCue()` (recipe: player-bars.md "A ready cue at your own cost").
+  Native: `kiln.ui.playerbars` v1, `kiln.special_ability` v1; gameFunctions tap `abilities.specialAbilityUpdate.chargeCheck`.
+
 ## The game's inventory slots, item detail and outlines (dev.30+)
 Kiln.Ui, client only. Everything here happens in one player's game: the server and other players see nothing unless your mod
 sends a message (`Network`). A click is a wish, never authority: send the item's id to your server half and check there. Page

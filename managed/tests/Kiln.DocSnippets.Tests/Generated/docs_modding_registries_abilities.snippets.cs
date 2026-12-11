@@ -10,7 +10,7 @@ namespace DocSnippets.docs_modding_registries_abilities_1
         public override void OnRegistry(RegistryContext context)
         {
             if (!Kiln.Registry.Registries.Available) return;
-#line 164 "docs/kiln/modding/registries/abilities.md"
+#line 209 "docs/kiln/modding/registries/abilities.md"
 Kiln.Registry.Registries.For(context).Alter(stage =>
 {
     var cast = stage.Abilities["game:attack_player_staff_fixedanim_fireball_fast"];
@@ -27,6 +27,14 @@ Kiln.Registry.Registries.For(context).Alter(stage =>
     }
     if (updraft.Costs.Count > 0)
         updraft.Costs[0].Ignore = Kiln.Registry.RegistryAbilityCostKinds.Mana;
+
+    var shot = stage.Abilities["game:attack_player_ranged_bow_shoot"];  // the arrow's shot: every bow, every player
+    if (shot.Releases.Count > 3)
+    {
+        shot.Releases[3].Chance = 1.0;     // the first extra regular arrow always flies...
+        shot.Releases[3].Skill = null;     // ...with or without Multi Shot...
+        shot.Releases[3].Consume = false;  // ...and uses no arrow up
+    }
 });
 #line default
         }

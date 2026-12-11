@@ -151,7 +151,7 @@
       "col": 71,
       "file": "blocks/items.json",
       "line": 36,
-      "message": "key \"luck\" is not one of \"health\", \"stamina\", \"mana\", \"health-regen\", \"stamina-regen\", \"mana-regen\", \"melee-damage\", \"ranged-damage\", \"magic-damage\", \"crit-chance\", \"crit-damage\", \"frost-resist\", ... (13 values)",
+      "message": "key \"luck\" is not one of \"health\", \"stamina\", \"mana\", \"health-regen\", \"stamina-regen\", \"mana-regen\", \"melee-damage\", \"ranged-damage\", \"magic-damage\", \"crit-chance\", \"crit-damage\", \"frost-resist\", ... (117 values)",
       "severity": "error"
     },
     {

@@ -3,7 +3,7 @@
 #nullable enable
 namespace Kiln.Registry;
 
-/// <summary>An entry of the abilities registry. Every action the game plays as a timed sequence: spell casts, weapon attacks, abilities (the double jump, the dodge, blink), item uses and creature attacks. Their timing: when a cast releases what it spawns, when a hit lands, when the cost is paid and when a buff is applied, and how long the ability lasts; since 0.1.2 each of its events of these kinds by its place (hits[2].time), and what some of them do: an impulse's push, a hit's lifetime, a buff's duration, the costs an event pays itself or skips. Costs are otherwise the item's (items.manaCost, items.staminaCost); the game has no cooldown for players beyond this timing.</summary>
+/// <summary>An entry of the abilities registry. Every action the game plays as a timed sequence: spell casts, weapon attacks, abilities (the double jump, the dodge, blink), item uses and creature attacks. Their timing: when a cast releases what it spawns, when a hit lands, when the cost is paid and when a buff is applied, and how long the ability lasts; since 0.1.2 each of its events of these kinds by its place (hits[2].time), and what some of them do: an impulse's push, a hit's lifetime, a buff's duration, the costs an event pays itself or skips; since 0.1.4 a release's chance, count, ammunition use and the skills it needs or is stopped by. Costs are otherwise the item's (items.manaCost, items.staminaCost); the game has no cooldown for players beyond this timing.</summary>
 [global::System.Diagnostics.CodeAnalysis.Experimental("KILNX031", UrlFormat = "https://github.com/frostdev-ops/kiln/blob/main/docs/kiln/modding/registries/abilities.md")]
 public sealed partial class AbilityEntry : IRegistryEntry
 {
@@ -30,7 +30,7 @@ public sealed partial class AbilityEntry : IRegistryEntry
     [RegistryField("abilities.length", RegistryApplies.Now, JoinedClient = "now")]
     public global::System.TimeSpan Length { get => RegistryCells.Time(_c, AbilityFields.Length, _i); set => RegistryCells.Set(_c, AbilityFields.Length, _i, value); }
 
-    /// <summary>The ability's releases (what it spawns: a projectile, a thrown item, a summon) in the game's order: index i in a field path (releases[1].time) is the i-th release, and releases[0] is the first. The ability keeps its events: only their values change (none is added, removed or reordered by an index). Since 0.2.0-dev.32.2.</summary>
+    /// <summary>The ability's releases (what it spawns: a projectile, a thrown item, a summon) in the game's order: index i in a field path (releases[1].time) is the i-th release, and releases[0] is the first. The ability keeps its events: only their values change (none is added, removed or reordered by an index). Since 0.2.0-dev.32.2. Since abilities 0.1.4 each release also has its chance, count, ammunition use (consume) and skill conditions (skill, forbiddenSkill).</summary>
     [RegistryField("abilities.releases", RegistryApplies.Now, JoinedClient = "now")]
     public RegistryEntryList<RegistryAbilityRelease> Releases => new(_c, AbilityFields.Releases, static (c, i) => new RegistryAbilityRelease(c, i), static (c, i) => RegistryCells.Snapshot(c, i, AbilityFields.ReleasesElement));
 
@@ -67,7 +67,24 @@ public sealed partial class AbilityEntry : IRegistryEntry
     public RegistryEntryList<RegistryAbilityImpulse> Impulses => new(_c, AbilityFields.Impulses, static (c, i) => new RegistryAbilityImpulse(c, i), static (c, i) => RegistryCells.Snapshot(c, i, AbilityFields.ImpulsesElement));
 }
 
-/// <summary>The ability's releases (what it spawns: a projectile, a thrown item, a summon) in the game's order: index i in a field path (releases[1].time) is the i-th release, and releases[0] is the first. The ability keeps its events: only their values change (none is added, removed or reordered by an index). Since 0.2.0-dev.32.2.</summary>
+/// <summary>How many things this release spawns when it spawns (its skills and chance passed): a whole number from min to max, picked anew each time; a max at or below min always spawns min, and 0 spawns none. Each one is a projectile, thrown item or summon of its own, and each uses up ammunition while consume is on. Read at each release. Since abilities 0.1.4.</summary>
+[global::System.Diagnostics.CodeAnalysis.Experimental("KILNX031", UrlFormat = "https://github.com/frostdev-ops/kiln/blob/main/docs/kiln/modding/registries/abilities.md")]
+public sealed partial class RegistryAbilityReleaseCount
+{
+    private readonly IRegistryCells _c;
+    private readonly int _i;
+    internal RegistryAbilityReleaseCount(IRegistryCells cells, int index) { _c = cells; _i = index; }
+
+    /// <summary>The fewest things this release spawns, 0 to 255.</summary>
+    [RegistryField("abilities.releases[].count.min", RegistryApplies.Now, JoinedClient = "now")]
+    public int Min { get => RegistryCells.Int(_c, AbilityFields.ReleasesCountMin, _i); set => RegistryCells.Set(_c, AbilityFields.ReleasesCountMin, _i, value); }
+
+    /// <summary>The most things this release spawns, 0 to 255; at or below min the count is always min.</summary>
+    [RegistryField("abilities.releases[].count.max", RegistryApplies.Now, JoinedClient = "now")]
+    public int Max { get => RegistryCells.Int(_c, AbilityFields.ReleasesCountMax, _i); set => RegistryCells.Set(_c, AbilityFields.ReleasesCountMax, _i, value); }
+}
+
+/// <summary>The ability's releases (what it spawns: a projectile, a thrown item, a summon) in the game's order: index i in a field path (releases[1].time) is the i-th release, and releases[0] is the first. The ability keeps its events: only their values change (none is added, removed or reordered by an index). Since 0.2.0-dev.32.2. Since abilities 0.1.4 each release also has its chance, count, ammunition use (consume) and skill conditions (skill, forbiddenSkill).</summary>
 [global::System.Diagnostics.CodeAnalysis.Experimental("KILNX031", UrlFormat = "https://github.com/frostdev-ops/kiln/blob/main/docs/kiln/modding/registries/abilities.md")]
 public sealed partial class RegistryAbilityRelease
 {
@@ -81,6 +98,25 @@ public sealed partial class RegistryAbilityRelease
     /// <summary>When this event happens, in seconds from the ability's start. An edit moves this event alone; when timing.release is edited too, an event with a time of its own keeps it and timing.release moves the others of its moment. A time after the ability ends never comes.</summary>
     [RegistryField("abilities.releases[].time", RegistryApplies.Now, JoinedClient = "now")]
     public global::System.TimeSpan Time { get => RegistryCells.Time(_c, AbilityFields.ReleasesTime, _i); set => RegistryCells.Set(_c, AbilityFields.ReleasesTime, _i, value); }
+
+    /// <summary>The chance this release spawns at all, from 0 to 1, rolled once each time its moment comes (0.2: one time in five); 1 always spawns. A failed roll spawns nothing of this release, whatever its count. Read at each release. Since abilities 0.1.4.</summary>
+    [RegistryField("abilities.releases[].chance", RegistryApplies.Now, JoinedClient = "now")]
+    public double Chance { get => RegistryCells.Double(_c, AbilityFields.ReleasesChance, _i); set => RegistryCells.Set(_c, AbilityFields.ReleasesChance, _i, value); }
+
+    /// <summary>How many things this release spawns when it spawns (its skills and chance passed): a whole number from min to max, picked anew each time; a max at or below min always spawns min, and 0 spawns none. Each one is a projectile, thrown item or summon of its own, and each uses up ammunition while consume is on. Read at each release. Since abilities 0.1.4.</summary>
+    public RegistryAbilityReleaseCount Count => new(_c, _i);
+
+    /// <summary>Whether each thing this release spawns uses up one of the item the ability spends (the arrow a bow shot fires, the item thrown): true takes one for each thing spawned, false spawns it for free. Read at each spawn. Since abilities 0.1.4.</summary>
+    [RegistryField("abilities.releases[].consume", RegistryApplies.Now, JoinedClient = "now")]
+    public bool Consume { get => RegistryCells.Bool(_c, AbilityFields.ReleasesConsume, _i); set => RegistryCells.Set(_c, AbilityFields.ReleasesConsume, _i, value); }
+
+    /// <summary>The skill node (skills registry) the character must have unlocked for this release to spawn; null: no such condition. A character without a skill tree (a creature) never spawns a release that needs one. Checked at each release, before its chance. A node the world's skill tree does not have is refused. Since abilities 0.1.4.</summary>
+    [RegistryField("abilities.releases[].skill", RegistryApplies.Now, JoinedClient = "now")]
+    public RegistryId? Skill { get => RegistryCells.OptionalId(_c, AbilityFields.ReleasesSkill, _i); set => RegistryCells.SetOptional(_c, AbilityFields.ReleasesSkill, _i, value); }
+
+    /// <summary>The skill node (skills registry) that stops this release: a character who has it unlocked never spawns it; null: no such condition. A character without a skill tree is never stopped by it. Checked at each release, before its chance. A node the world's skill tree does not have is refused. Since abilities 0.1.4.</summary>
+    [RegistryField("abilities.releases[].forbiddenSkill", RegistryApplies.Now, JoinedClient = "now")]
+    public RegistryId? ForbiddenSkill { get => RegistryCells.OptionalId(_c, AbilityFields.ReleasesForbiddenSkill, _i); set => RegistryCells.SetOptional(_c, AbilityFields.ReleasesForbiddenSkill, _i, value); }
 }
 
 /// <summary>The ability's hits and area effects in the game's order: index i in a field path (hits[1].time) is the i-th hit, and hits[0] is the first. The ability keeps its events: only their values change (none is added, removed or reordered by an index). Since 0.2.0-dev.32.2.</summary>
@@ -373,6 +409,12 @@ internal static class AbilityFields
     internal const int Length = 0x000b0009;
     internal const int Releases = 0x000b000a;
     internal const int ReleasesTime = 0x000b000b;
+    internal const int ReleasesChance = 0x000b002b;
+    internal const int ReleasesCountMin = 0x000b002c;
+    internal const int ReleasesCountMax = 0x000b002d;
+    internal const int ReleasesConsume = 0x000b002e;
+    internal const int ReleasesSkill = 0x000b002f;
+    internal const int ReleasesForbiddenSkill = 0x000b0030;
     internal const int Hits = 0x000b000c;
     internal const int HitsTime = 0x000b000d;
     internal const int HitsDuration = 0x000b000e;
@@ -404,7 +446,7 @@ internal static class AbilityFields
     internal const int ImpulsesOrientedX = 0x000b0028;
     internal const int ImpulsesOrientedY = 0x000b0029;
     internal const int ImpulsesOrientedZ = 0x000b002a;
-    internal static readonly (string Field, int Id)[] ReleasesElement = { ("time", ReleasesTime) };
+    internal static readonly (string Field, int Id)[] ReleasesElement = { ("time", ReleasesTime), ("chance", ReleasesChance), ("count.min", ReleasesCountMin), ("count.max", ReleasesCountMax), ("consume", ReleasesConsume), ("skill", ReleasesSkill), ("forbiddenSkill", ReleasesForbiddenSkill) };
     internal static readonly (string Field, int Id)[] HitsElement = { ("time", HitsTime), ("duration", HitsDuration) };
     internal static readonly (string Field, int Id)[] CostsElement = { ("time", CostsTime), ("ignore", CostsIgnore), ("stamina", CostsStamina), ("mana", CostsMana), ("fuel", CostsFuel), ("fuelCharges", CostsFuelCharges), ("specialAbility", CostsSpecialAbility) };
     internal static readonly (string Field, int Id)[] BuffsElement = { ("time", BuffsTime), ("duration", BuffsDuration) };

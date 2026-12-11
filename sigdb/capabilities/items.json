@@ -2816,6 +2816,82 @@
       "confidence": "guess",
       "note": "large service; the resolve lines name every layout; the guard (items/guard.*) and persistence paths were not walked"
     },
+    "items.storage.ammo_lookup": {
+      "kind": "sigdb-feature",
+      "sides": [
+        "server",
+        "client"
+      ],
+      "producer": "kiln.items",
+      "class": 4,
+      "inputs": {
+        "capabilities": [
+          "kiln.types"
+        ],
+        "layouts": [
+          "keen::ItemInstanceInfo@size",
+          "keen::ItemInstanceInfo.slotId",
+          "keen::ItemInstanceInfo.itemId",
+          "keen::ItemInstanceInfo.pide",
+          "keen::ecs::SlotSelection.equipment",
+          "keen::ecs::EquipmentSlotData.rangedWeapon",
+          "keen::ecs::EquipmentSlotData.arrow",
+          "keen::ecs::EquipmentSlotData.spell",
+          "keen::ecs::EquipmentSlotData.fishingBait"
+        ],
+        "enums": [
+          "keen::EquipmentSlot.RangedWeapon",
+          "keen::EquipmentSlot.Arrow",
+          "keen::EquipmentSlot.Spell",
+          "keen::EquipmentSlot.FishingBait"
+        ]
+      },
+      "hooks": [
+        {
+          "symbol": "items/EquippedInstance",
+          "mode": "steer",
+          "at": "native/services/items/storage_ammo.cpp:92"
+        }
+      ],
+      "writes": [
+        {
+          "what": "on a game client only: the ItemInstanceInfo items/EquippedInstance returns for equipment slot 12, 14, 15 or 16, when the calling world holds no page of the selected cell (cell, item and pide 0) and its SlotSelection names exactly a storage cell the server announced (kiln:storage message 4): the cell and the item written, pide and state left as the game wrote them",
+          "via": [
+            "items/EquippedInstance"
+          ],
+          "layouts": [
+            "keen::ItemInstanceInfo@size",
+            "keen::ItemInstanceInfo.slotId",
+            "keen::ItemInstanceInfo.itemId",
+            "keen::ItemInstanceInfo.pide",
+            "keen::ecs::SlotSelection.equipment",
+            "keen::ecs::EquipmentSlotData.rangedWeapon",
+            "keen::ecs::EquipmentSlotData.arrow",
+            "keen::ecs::EquipmentSlotData.spell",
+            "keen::ecs::EquipmentSlotData.fishingBait"
+          ],
+          "enums": [
+            "keen::EquipmentSlot.RangedWeapon",
+            "keen::EquipmentSlot.Arrow",
+            "keen::EquipmentSlot.Spell",
+            "keen::EquipmentSlot.FishingBait"
+          ],
+          "at": "native/services/items/storage_ammo_logic.h:98-110"
+        }
+      ],
+      "api": [
+        "KilnItemsClientApi.storage_cells",
+        "Items.Equip"
+      ],
+      "evidence": [
+        "sigdb/symbols/server.d/storage-ammo-lookup.json:2",
+        "native/services/items/storage_ammo.cpp:77-102",
+        "native/services/items/storage_ammo_logic.h:51-63",
+        "native/services/items/storage_ammo_logic.h:98-110"
+      ],
+      "confidence": "checked",
+      "note": "GitHub #186. Static: the entry and the +0x74 lookup call match once on all nine pinned builds, and the lookup callee writes the cell only when it finds the page's Inventory (same shape on all nine). The layouts and the four EquipmentSlot values are checked against kiln.types before the hook is placed (layout_ok; host test storage_ammo_test). Declared in the shared server.d, placed on a game client only (a hosting game's server world holds the page and answers itself). Not run in a game client yet."
+    },
     "items.storage.client": {
       "kind": "managed-row",
       "sides": [
@@ -4834,7 +4910,8 @@
       ],
       "evidence": [
         "native/services/items/received.cpp:1",
-        "docs/re/items.md:1201"
+        "docs/re/items.md:1207",
+        "docs/re/items.md:1207"
       ],
       "confidence": "checked",
       "note": "reads each committed server-world transaction's op list inside the game's commit; nothing written, the commit runs unchanged"
@@ -5036,7 +5113,7 @@
         "native/services/items/client_items.cpp:330-371",
         "native/services/items/client_items.cpp:429-480",
         "native/services/items/client_items_logic.h:120-139",
-        "managed/services/Kiln.Items/ClientItems.cs:478"
+        "managed/services/Kiln.Items/ClientItems.cs:525"
       ],
       "confidence": "checked",
       "note": "Credit: GreeneyeDS (MIT, enshrouded-quick-deposit, find-enshrouded) found the path. Static: sigdb resolves on 26430625, 27054636, 27063612, 27093864; the captured event offsets equal the build's reflection; the transfer command id comes from UiDispatch's jump tables (0x2c, 0x30, 0x30). The event layout and the enums are checked by name at the first move; a missing amount or flag value refuses only that move. Not run in a game yet."
@@ -5169,7 +5246,7 @@
         "sigdb/symbols/client.d/client-item-equip.json:2",
         "native/services/items/client_items.cpp:374-499",
         "native/services/items/client_items_logic.h:142-155",
-        "managed/services/Kiln.Items/ClientItems.cs:527"
+        "managed/services/Kiln.Items/ClientItems.cs:574"
       ],
       "confidence": "checked",
       "note": "Static: sigdb resolves on client builds 26404966 (cmd 0x2f) and 27234833 (cmd 0x33), and ChangeEquipmentEvent size (24), type hash (0xEC1750C7), field offsets and EquipmentSlot names match sigdb/types reflection across all five client builds (26430625 through 27234833); checked against kiln.types at the first equip. Degrades independently of items.client_moves. Not run in a game client yet."
@@ -5201,7 +5278,7 @@
       "evidence": [
         "native/services/items/client_items.cpp:584-595",
         "native/services/items/client_items.cpp:849-862",
-        "managed/services/Kiln.Items/ClientItems.cs:213"
+        "managed/services/Kiln.Items/ClientItems.cs:260"
       ],
       "confidence": "checked",
       "note": "kiln.items' inventory readers on the client world, on its own thread; FindInventories needs items.scan, ContainerName the client world's CustomPlayerStringsSystem singleton (looked up by name; null without it), Position the shared CurrentTransform reader. Unavailable (wrong side) on a dedicated server."
@@ -5223,9 +5300,9 @@
         "Kiln.ClientItems"
       ],
       "evidence": [
-        "native/core/abi/services/kiln_items_client.h:198",
+        "native/core/abi/services/kiln_items_client.h:215",
         "native/services/items/client_items.cpp:873-888",
-        "managed/services/Kiln.Items/ClientItems.cs:116"
+        "managed/services/Kiln.Items/ClientItems.cs:136"
       ],
       "confidence": "checked",
       "note": "Registered on both sides (a dedicated server's table answers unavailable). submit checks items.client_moves in code and refuses while it is off, so that row carries the moves' class; the table carries the reads'."

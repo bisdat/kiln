@@ -108,6 +108,12 @@ enum: AddBackpackMaterials, Everything, NoTombstone
 - `ViewportHeight { get; set; } -> float` — The display's height in pixels (1080 unless the test says).
 - `ViewportWidth { get; set; } -> float` — The display's width in pixels (1920 unless the test says).
 
+## TestKit.HarnessUiPlayerBars `upcoming` — Scripted HUD frames for `PlayerBars` on `KilnHarness.UiPlayerBars`.
+- `HarnessUiPlayerBars(TestKit.KilnHarness harness)`
+- `CuesPlayed { get; } -> int` — How many focus-full cues the scripted HUD played.
+- `Frame(params TestKit.FakePlayerBar[] bars) -> ulong` — One UI frame in which the HUD draws `bars` (bars not listed are not visible this frame).
+- `ResetWorld() -> void` — A client world change: the bars are forgotten (mods' tick spacings stay).
+
 ## TestKit.HarnessUiSnapshot `0.2.17` — The fake kiln.ui.snapshot of a harness (`KilnHarness.UiSnapshot`): Kiln.Blocks' BlockUi.ReadWorld, BlockUi.DemandWorld and the block runtime's `world.*` bindings run...
 - `Demanded { get; } -> UiWorldFields` — The groups the live demands ask for together (what the next publication carries).
 - `Demands { get; } -> int` — Demands held now (all mods, Kiln.Blocks' windows and HUD lines included).
@@ -247,6 +253,7 @@ enum: AddBackpackMaterials, Everything, NoTombstone
 - `RunTests(TestKit.ModHandle mod, TestKit.KilnTestOptions? options = null) -> IReadOnlyList<TestKit.KilnTestResult>` — Runs every `[KilnTest]` of `mod`, one `KilnHarness.RunTest` each, in the runner's order.
 - `ServerDirectory { get; } -> string` — The temp server folder (the game's install folder in a real server).
 - `Spawned { get; } -> TestKit.HarnessSpawn` `0.2.2` — What Kiln.Spawn (`Spawn`) did in this server's fake world: the templates the game has, the entities mods spawned...
+- `SpecialAbility { get; } -> TestKit.HarnessSpecialAbility` `upcoming` — Drives scripted focus updates against `Abilities.SpecialAbility` offline.
 - `State { get; } -> TestKit.HarnessState` — Where the server is.
 - `StateDirectory { get; } -> string` — `kiln/state`: `mods.json` for the launcher.
 - `Step(int steps = 1) -> void` — Runs `steps` server steps, each in the order of Kiln.Host's Pre: the first one loads the mods waiting in `kiln/mods`...
@@ -263,6 +270,7 @@ enum: AddBackpackMaterials, Everything, NoTombstone
 - `UiItemDetail { get; } -> TestKit.HarnessUiItemDetail` `0.2.14` — Recordings of the game's item-detail text and values (no game renderer is simulated).
 - `UiNativeTints { get; } -> TestKit.HarnessUiNativeTints` `0.2.17` — Offline native-background tint rules; no game drawing.
 - `UiPlacement { get; } -> TestKit.HarnessUiPlacement` `0.2.20` — Where a mod's screens and windows sit: play an overlay frame for one (`HarnessUiPlacement.Frame`), move it as the...
+- `UiPlayerBars { get; } -> TestKit.HarnessUiPlayerBars` `upcoming` — Drives scripted HUD frames against `PlayerBars` offline.
 - `UiSnapshot { get; } -> TestKit.HarnessUiSnapshot` `0.2.17` — The fake kiln.ui.snapshot of this harness (since 0.2.0-dev.31): publish the live game values that BlockUi.ReadWorld...
 - `UiValues { get; } -> TestKit.HarnessUiValues` `0.2.3` — The fake kiln.ui.values of this harness: draw a value or an item detail view through the registered Ui.Values providers.
 - `Unload(TestKit.ModHandle mod, bool checkCollected = true) -> void` — Unloads `mod`, and first every mod that depends on it (reverse order), as the control command `unload` does.
