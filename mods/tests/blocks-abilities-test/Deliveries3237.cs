@@ -42,14 +42,20 @@ public sealed partial class BlocksAbilitiesTestMod
         _hits.Clear();
         var r = Abilities.Cast(caster, $"{Me}:drift-zone");
         Check(r.Ok, "Drift zone casts");
-        await Steps(3);
-        var zone = DeliveryOf("drift-zone");
-        var start = zone is { } z0 ? World.Position(z0) : null;
-        await Steps(60);
-        var later = zone is { } z1 && World.Exists(z1) ? World.Position(z1) : null;
-        var moved = start is { } a && later is { } b ? b.Z - a.Z : double.NaN;
-        Info($"drift zone {zone}: {start} -> {later}");
-        Check(moved is >= 3 and <= 9, $"A moving zone moves along its facing: {moved:0.0} m in about 2 s at 4 m/s");
+        // where its entity is at each step, while it lives: the farthest it went from where it was first seen
+        WorldPosition? start = null, last = null;
+        EntityId? zone = null;
+        for (var i = 0; i < 150; i++)
+        {
+            await Steps(1);
+            zone ??= DeliveryOf("drift-zone");
+            if (zone is not { } z || !World.Exists(z) || World.Position(z) is not { } at) continue;
+            start ??= at;
+            last = at;
+        }
+        var moved = start is { } a && last is { } b ? b.Z - a.Z : double.NaN;
+        Info($"drift zone {zone}: {start} -> {last}");
+        Check(moved is >= 3 and <= 13, $"A moving zone moves along its facing: {moved:0.0} m over its 3 s at 4 m/s, a 2 m step every 0.5 s");
         Check(Struck(33).Contains(far) || Struck(33).Contains(front), $"and hits what it reaches: {Names(Struck(33))}");
         await Steps(40);
 
@@ -84,19 +90,16 @@ public sealed partial class BlocksAbilitiesTestMod
             Check(side2 == Faction.PlayerAlly, $"of the side it was given: {side2}");
             var foe = await Enemy(60, 6);
             Info($"ally {ally} (at {World.Position(ally)}), foe {foe} (at {World.Position(foe)})");
-            // one blow from the ally starts it, as a hit starts any fight; then the two go at each other
-            try { await Combat.Damage(foe, 1, ally); } catch (Exception x) { Info($"first blow: {x.Message}"); }
+            // the game's own relation of the two, as its AI and isEnemy read it (kiln.npcai's query)
+            var relation = Factions.TryBetween(ally, foe);
+            Check(relation is { Fights: true, Friends: false }, $"and the game has it fight a Vukah: {relation}");
+            var toPlayer = Players.All.FirstOrDefault() is { } pl ? Factions.TryBetween(ally, pl.Entity) : null;
+            Check(toPlayer is null or { Fights: false }, $"and not the players: {toPlayer}");
+            // a fight needs the world streamed around them, which a lab bot does not do: what happens is told, not judged
             _hits.Clear();
-            var mine = 0;
-            var theirs = 0;
-            for (var i = 0; i < 1800 && (mine == 0 || theirs == 0); i += 30)
-            {
-                await Steps(30);
-                // by target: a creature's own attack programs do not always name their root as the attacker argument
-                mine = _hits.Count(h => h.Target == foe);
-                theirs = _hits.Count(h => h.Target == ally);
-            }
-            Check(mine > 0 && theirs > 0, $"and it fights a Vukah: hits on the Vukah {mine}, on the ally {theirs}; seen {string.Join("; ", _hits.Take(6).Select(h => $"{h.Attacker}->{h.Target}"))}");
+            try { await Combat.Damage(foe, 1, ally); } catch (Exception x) { Info($"first blow: {x.Message}"); }
+            await Steps(600);
+            Info($"in 20 s: hits on the Vukah {_hits.Count(h => h.Target == foe)}, on the ally {_hits.Count(h => h.Target == ally)}; ally at {World.Position(ally)}, foe at {World.Position(foe)}");
             Spawn.Destroy(foe);
             Spawn.Destroy(ally);
         }
