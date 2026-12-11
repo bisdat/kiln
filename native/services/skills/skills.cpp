@@ -1256,10 +1256,14 @@ KilnResult KILN_CALL t_define(KilnOwner owner, KilnStr text, char* report, size_
                 if (e.is_object() && e.contains("guid") && e["guid"].is_string() && guid_parse(e["guid"].get<std::string>(), g))
                     g_code_json[mod][guid_str(g)] = e;
             }
-            for (const json& e : edits.is_array() ? edits : json::array()) {
+            const json& el = edits.is_array() ? edits : json::array();
+            for (size_t i = 0; i < el.size(); ++i) {
+                // a refused edit (one its mod's files make of the node, one that does not parse) is not cached: load_edits reports
+                // every edit in order
+                if (i < edits_rep.size() && edits_rep[i].value("state", std::string()) == "error") continue;
                 EditDef probe;
                 std::string why;
-                if (parse_edit(e, &probe, &why)) g_code_edits[mod][hex32(probe.node)] = e;  // a node's later edit replaces it
+                if (parse_edit(el[i], &probe, &why)) g_code_edits[mod][hex32(probe.node)] = el[i];  // a node's later edit replaces it
             }
             save_cache(mod);
         }

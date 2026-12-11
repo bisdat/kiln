@@ -24,12 +24,12 @@
         {
           "symbol": "skills/TreeLoad",
           "mode": "steer",
-          "at": "native/services/skills/skills.cpp:2033"
+          "at": "native/services/skills/skills.cpp:2037"
         },
         {
           "symbol": "skills/LoginCheck",
           "mode": "steer",
-          "at": "native/services/skills/skills.cpp:2050"
+          "at": "native/services/skills/skills.cpp:2054"
         },
         {
           "symbol": "skills/IsUnlocked",
@@ -128,7 +128,7 @@
             "keen::InventorySlotId.slotIndex",
             "keen::ecs::PlayerState@size"
           ],
-          "at": "native/services/skills/skills.cpp:1642-1809"
+          "at": "native/services/skills/skills.cpp:1646-1813"
         },
         {
           "what": "after the screen hook, shadow-node records written only when their map and three byte captures resolve (record_layout.h); missing writer-only bytes leave shadow hooks and the read-only view unchanged",
@@ -159,7 +159,7 @@
         "GameTree.SetShadowLevels"
       ],
       "evidence": [
-        "native/services/skills/skills.cpp:2010-2055",
+        "native/services/skills/skills.cpp:2014-2059",
         "native/services/skills/shadow.cpp:921-1003"
       ],
       "confidence": "checked",
@@ -353,8 +353,8 @@
         "GameTree.Status"
       ],
       "evidence": [
-        "native/services/skills/skills.cpp:2026-2030",
-        "native/services/skills/skills.cpp:1417-1464",
+        "native/services/skills/skills.cpp:2030-2034",
+        "native/services/skills/skills.cpp:1421-1468",
         "native/services/skills/skills.cpp:1017-1056"
       ],
       "confidence": "guess",
@@ -377,7 +377,7 @@
         {
           "symbol": "skills/LoginCheck",
           "mode": "steer",
-          "at": "native/services/skills/skills.cpp:2050"
+          "at": "native/services/skills/skills.cpp:2054"
         }
       ],
       "writes": [
@@ -412,7 +412,7 @@
         "GameTree.Status"
       ],
       "evidence": [
-        "native/services/skills/skills.cpp:2048-2063",
+        "native/services/skills/skills.cpp:2052-2067",
         "native/services/skills/skills.cpp:894-932",
         "native/services/skills/skills.cpp:1061-1121"
       ],
@@ -566,7 +566,7 @@
         {
           "symbol": "skills/TreeLoad",
           "mode": "steer",
-          "at": "native/services/skills/skills.cpp:2033"
+          "at": "native/services/skills/skills.cpp:2037"
         }
       ],
       "writes": [
@@ -593,7 +593,7 @@
         "GameTree.DefineJson"
       ],
       "evidence": [
-        "native/services/skills/skills.cpp:2032-2046",
+        "native/services/skills/skills.cpp:2036-2050",
         "native/services/skills/skills.cpp:839-877",
         "native/services/skills/tree.cpp:1-16"
       ],

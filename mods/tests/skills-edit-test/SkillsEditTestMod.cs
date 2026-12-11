@@ -90,6 +90,12 @@ public sealed class SkillsEditTestMod : Mod
         Check(_later is { State: "pending", Error: null } && all.Any(e => e.Node == 0x07fdab40 && e.Source == "code" && e.State == "pending"),
             $"a code edit after the world read its tree waits for the next one: {_later?.State}");
         Check(GameTree.Status is { Pending: >= 1, Defined: >= 6 }, $"the status counts edits too: {GameTree.Status}");
+        // the cache of code edits (kiln/data/skills/defined/<mod>.json) has the waiting one and the mod's version, not the refused one
+        var cache = Path.GetFullPath(Path.Combine(Context.Info.Directory, "..", "..", "data", "skills", "defined", "skills-edit-test.json"));
+        var cached = File.Exists(cache) ? JsonNode.Parse(File.ReadAllText(cache)) : null;
+        var cachedNodes = (cached?["edits"] as JsonArray ?? []).Select(e => (string?)e?["node"]).ToList();
+        Check(cachedNodes.Contains("0x07fdab40") && !cachedNodes.Contains($"0x{Attr:x8}") && (string?)cached?["version"] == "0.1.0",
+            $"the cache has the waiting code edit and the mod's version, not the refused one: {cached?.ToJsonString()}");
     }
 
     private void TestSimulate()
