@@ -117,13 +117,16 @@ void report_row() {
     const Table* t = g_table.load();
     const uint32_t n = t ? t->count : 0;
     const bool on = g_ab != nullptr && !g_attach_refused;
-    char text[320];
+    char text[480];
+    // lane modattr-equip: whether item bonuses (data on items, from the players' equipment) apply here
+    const char* items = g_eq_ok ? "; item bonuses follow the game's equipment" : "; item bonuses are off (kiln.log says why)";
     if (on)
-        std::snprintf(text, sizeof text, "%u mod attribute(s); %s", n,
+        std::snprintf(text, sizeof text, "%u mod attribute(s); %s%s", n,
                       g_attached == kNatives ? "the game's six attribute natives answer them (gear, buffs, food, skills)"
-                                             : "the game's attribute natives are attached at the first definition");
+                                             : "the game's attribute natives are attached at the first definition",
+                      items);
     else
-        std::snprintf(text, sizeof text, "%u mod attribute(s); code reads and writes only: %s", n, why.c_str());
+        std::snprintf(text, sizeof text, "%u mod attribute(s); code reads and writes only: %s%s", n, why.c_str(), items);
     static const char kRow[] = "combat.mod_attributes";
     g_caps->report(g_owner, KilnStr{kRow, sizeof kRow - 1}, on ? KILN_CAP_AVAILABLE : KILN_CAP_UNAVAILABLE,
                    on ? KILN_CAP_REASON_NONE : KILN_CAP_REASON_SERVICE_MISSING, KilnStr{text, std::strlen(text)});
