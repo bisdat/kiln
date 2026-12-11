@@ -1183,7 +1183,7 @@ fn recover_journal(game: &Path, receipts: &mut Vec<Placement>, route: &Route) ->
         }
     }
     let (mut keep, mut changed, mut receipts_changed) = (Vec::new(), false, false);
-    for mut p in all {
+    for p in all {
         if untouched.iter().any(|path| same_folder(path, &p.path)) { keep.push(p); continue; }
         if refuse_symlink_path(game, &p.path).is_err() { changed = true; continue; }
         let current = receipts.iter().find(|r| same_folder(&r.path, &p.path));

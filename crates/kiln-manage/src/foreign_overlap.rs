@@ -393,7 +393,7 @@ fn manifest_dlls(m: Option<&serde_json::Value>) -> impl Iterator<Item = &str> {
 /// The DLLs in a Library version's folder and one level down (file names, at most [`MAX_DLLS`]).
 fn dlls_in(folder: &Path) -> Vec<String> {
     let mut out = Vec::new();
-    let mut visit = |dir: &Path, deep: bool, out: &mut Vec<String>| -> Vec<PathBuf> {
+    let visit = |dir: &Path, deep: bool, out: &mut Vec<String>| -> Vec<PathBuf> {
         let mut subs = Vec::new();
         let Ok(rd) = std::fs::read_dir(dir) else { return subs };
         for e in rd.flatten().take(512) {
