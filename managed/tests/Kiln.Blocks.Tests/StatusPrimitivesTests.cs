@@ -186,6 +186,10 @@ public sealed class StatusPrimitivesTests : IDisposable
         set.OnDamaged(Hit(Player, Wolf, AttackCategories.Melee, impact: 0x111, root: Wolf, step: 40));
         Assert.Equal([(Wolf, weakSpot, 1)], seen);                        // once, and on the creature
         Assert.Equal(new EntityId(5000), Hit(Player, Wolf, AttackCategories.Melee).RootTarget);  // no root sent: the target
+        // the weak spot's own event says so; the creature's and a hit on the creature itself don't
+        Assert.True(Hit(Player, weakSpot, AttackCategories.Melee, impact: 0x111, root: Wolf).IsWeakSpot);
+        Assert.False(Hit(Player, Wolf, AttackCategories.Melee, impact: 0x111, root: Wolf).IsWeakSpot);
+        Assert.False(Hit(Player, Wolf, AttackCategories.Melee).IsWeakSpot);
 
         // one blast on two creatures: a hit on each
         set.OnDamaged(Hit(Player, Wolf, AttackCategories.Magic | AttackCategories.Area, impact: 0x222, root: Wolf, step: 41));

@@ -133,8 +133,19 @@ public sealed record VfxRef
     public Vector3 Offset { get; init; }
     /// <summary>Follows the slot while it plays (true), or stays where it started (false). What an effect spawns stays where the effect happened.</summary>
     public bool Attach { get; init; } = true;
-    /// <summary>On an effect, how long it plays. Null: the VFX's own length; the template's for a game VFX named after one, else 5 s.</summary>
+    /// <summary>On an effect, how long it plays. Null: the VFX's own length; the template's for a game VFX named after one, else 5 s.
+    /// Since 0.2.0-dev.32.37 it also sets how long a game VFX itself runs, where the VFX has a number parameter <c>duration</c>
+    /// (<see cref="Vfx.Layout"/> lists it) and its block is written (by GUID; by name when the reference sets something else too),
+    /// on every route: a cast, a status, an effect, a zone. A VFX that ends before its carrier does (a one-shot) ends there all the
+    /// same: on a zone, <see cref="Loop"/> plays it again.</summary>
     public double? Seconds { get; init; }
+    /// <summary>On a zone (<c>ZoneBlock.Vfx</c>): it plays again each time it ends, until the zone does: a ring that fades after
+    /// 1 s, a shield whose VFX runs 10 s of a 20 s zone. Each play lasts <see cref="Seconds"/>, and the zone plays it again at its first hit
+    /// after that; a game VFX needs Seconds (its own length is only known in the players' games), a Kiln VFX defaults to its own length. The
+    /// last play may run on past the zone's end by up to one play. A zone that moves or follows its caster plays its VFX at each hit
+    /// anyway. Elsewhere the game plays a VFX once (a status's for as long as it runs): a loop there is an error. Since
+    /// 0.2.0-dev.32.37.</summary>
+    public bool Loop { get; init; }
     /// <summary>Named parameters. A game VFX's are its own, as <see cref="Vfx.Layout"/> lists them (<c>["radius"] = 3f</c>, <c>["light_color"] = "#ff0000"</c>, <c>["#1a2b3c4d"]</c> for
     /// one whose name is not known): a name or type it does not have is an error that lists what it takes. A Kiln VFX (a <c>VfxBlock</c>) takes five play settings: <c>color</c>,
     /// <c>size</c>, <c>speed</c>, <c>brightness</c>, <c>count</c> (<see cref="VfxParameterBlock.Names"/>). Since 0.2.0-dev.32.37 every place takes them: a cast, a status, an
@@ -656,6 +667,7 @@ internal sealed class VfxRefConverter : JsonConverter<VfxRef>
         Dictionary<string, VfxValue>? parameters = null;
         string? tint = null;
         float? size = null;
+        var loop = false;
         foreach (var p in doc.RootElement.EnumerateObject())
         {
             switch (p.Name)
@@ -667,15 +679,16 @@ internal sealed class VfxRefConverter : JsonConverter<VfxRef>
                 case "parameters": parameters = p.Value.Deserialize<Dictionary<string, VfxValue>>(o); break;
                 case "tint": tint = p.Value.GetString(); break;
                 case "size": size = p.Value.GetSingle(); break;
+                case "loop": loop = p.Value.GetBoolean(); break;
                 case "offset":
                     var a = p.Value.EnumerateArray().Select(x => x.GetSingle()).ToArray();
                     if (a.Length != 3) throw new JsonException("offset takes [x, y, z]");
                     offset = new Vector3(a[0], a[1], a[2]);
                     break;
-                default: throw new JsonException($"\"{p.Name}\" is not part of a vfx; it takes name, slot, offset, attach, seconds, parameters, tint and size");
+                default: throw new JsonException($"\"{p.Name}\" is not part of a vfx; it takes name, slot, offset, attach, seconds, loop, parameters, tint and size");
             }
         }
-        return new VfxRef(name ?? throw new JsonException("a vfx needs a name")) { Slot = slot, Offset = offset, Attach = attach, Seconds = seconds, Parameters = parameters, Tint = tint, Size = size };
+        return new VfxRef(name ?? throw new JsonException("a vfx needs a name")) { Slot = slot, Offset = offset, Attach = attach, Seconds = seconds, Parameters = parameters, Tint = tint, Size = size, Loop = loop };
     }
 
     public override void Write(Utf8JsonWriter w, VfxRef v, JsonSerializerOptions o)
@@ -692,6 +705,7 @@ internal sealed class VfxRefConverter : JsonConverter<VfxRef>
         w.WriteEndArray();
         w.WriteBoolean("attach", v.Attach);
         if (v.Seconds is { } seconds) w.WriteNumber("seconds", seconds);
+        if (v.Loop) w.WriteBoolean("loop", true);
         if (v.Parameters is { Count: > 0 } parameters)
         {
             w.WritePropertyName("parameters");

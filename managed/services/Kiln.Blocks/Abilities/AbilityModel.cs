@@ -50,6 +50,11 @@ public sealed record ConeBlock : PlacedDelivery
     public float Angle { get; init; } = 60;
     /// <summary>Whom it reaches: enemies of the caster (the default) or its friends, as the game's own enemy and friend checks tell.</summary>
     public AreaAffects Affects { get; init; } = AreaAffects.Enemies;
+    /// <summary>Where its <see cref="PlacedDelivery.Vfx"/> shows, in metres along the aim from the hand (0 to <see cref="Range"/>), facing the aim.
+    /// Null: the cone's middle for a game VFX that draws at a radius of its own (an area VFX, drawn at the cone's half-width there), else the
+    /// hand. A breath, a spray or a beam-like VFX suits the hand; an area VFX (a storm, a pool) needs to be put out in the cone, or it plays on
+    /// the caster. Since 0.2.0-dev.32.37.</summary>
+    public float? VfxAhead { get; init; }
     /// <summary>What each one in the cone gets.</summary>
     public required IReadOnlyList<EffectRef> Effects { get; init; }
 }
@@ -87,6 +92,11 @@ public sealed record ZoneBlock : PlacedDelivery
     public float Width { get; init; } = 2;
     /// <summary>A ring's inside, in metres from its middle: who stands closer than this is not in it. Less than <see cref="Radius"/>. Since 0.2.0-dev.32.37.</summary>
     public float Inner { get; init; }
+    /// <summary>Metres between copies of its <see cref="PlacedDelivery.Vfx"/>: a line shows one at the middle of each stretch this long (null: its
+    /// <see cref="Width"/>, at least 1 m), so a wall of fire burns all along; a ring shows them around its middle circle, and a circle given a spacing
+    /// around its edge (null on a ring: one in the middle drawn at its radius when the VFX has a <c>radius</c> parameter, else copies its width apart).
+    /// At most 16, spread evenly; each lives as long as the zone. Since 0.2.0-dev.32.37.</summary>
+    public float? VfxSpacing { get; init; }
     /// <summary>It goes with the caster, at their place and facing theirs (<see cref="Ahead"/> in front of them) at each hit: an aura. Since 0.2.0-dev.32.37.</summary>
     public bool FollowsCaster { get; init; }
     /// <summary>It moves while it lasts: on along where it faces, or after the nearest enemy. Null: it stays. Since 0.2.0-dev.32.37.</summary>

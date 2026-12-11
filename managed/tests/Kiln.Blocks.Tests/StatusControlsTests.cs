@@ -113,6 +113,186 @@ public sealed class StatusControlsTests
         StatusControls.Forget("controls-stun");
     }
 
+    // the seams of a stun's immunity and diminishing returns: what a creature is, a clock, and the statuses taken off
+    private sealed class FakeStunWorld : IDisposable
+    {
+        public readonly Dictionary<uint, StunImmunity> Ranks = [];
+        public readonly List<(uint Holder, string Status)> TakenOff = [];
+        public long Clock = 1_000_000;
+        private readonly Func<EntityId, StunImmunity> _rank = StatusControls.RankOf;
+        private readonly Action<EntityId, StatusControls.Spec> _takeOff = StatusControls.TakeOff;
+        private readonly Func<long> _now = StatusControls.Now;
+
+        public FakeStunWorld()
+        {
+            StatusControls.RankOf = e => Ranks.GetValueOrDefault(e.Value);
+            StatusControls.TakeOff = (e, s) => TakenOff.Add((e.Value, s.Status));
+            StatusControls.Now = () => Clock;
+        }
+
+        public void Dispose()
+        {
+            StatusControls.RankOf = _rank;
+            StatusControls.TakeOff = _takeOff;
+            StatusControls.Now = _now;
+        }
+    }
+
+    [Fact]
+    public void A_boss_or_an_elite_shrugs_off_a_stun_that_says_so()
+    {
+        using var f = new FakeHolds();
+        using var w = new FakeStunWorld();
+        var bosses = StatusControls.TagOf("controls-immune", "bash");
+        var elites = StatusControls.TagOf("controls-immune", "slam");
+        StatusControls.Add(bosses, new StatusControls.Spec("controls-immune", "bash", null, null, null, true) { Seconds = 3, Immune = StunImmunity.Boss });
+        StatusControls.Add(elites, new StatusControls.Spec("controls-immune", "slam", null, null, null, true) { Seconds = 3, Immune = StunImmunity.Elite });
+        EntityId boss = new(6001), elite = new(6002), grunt = new(6003);
+        w.Ranks[boss.Value] = StunImmunity.Boss;
+        w.Ranks[elite.Value] = StunImmunity.Elite;
+
+        StatusControls.OnSignal(Signal(bosses, boss));         // immune: taken off, never held
+        StatusControls.OnSignal(Signal(bosses, elite));        // only bosses shrug "bash" off
+        StatusControls.OnSignal(Signal(elites, boss));         // "slam": elites and bosses
+        StatusControls.OnSignal(Signal(elites, grunt));
+        Assert.Equal([(6001u, "bash"), (6001u, "slam")], w.TakenOff);
+        Assert.Null(StatusControls.HoldOf(boss));
+        Assert.Null(StatusControls.HeldOf(boss, bosses));
+        Assert.NotNull(StatusControls.HoldOf(elite));
+        Assert.NotNull(StatusControls.HoldOf(grunt));
+        StatusControls.Forget("controls-immune");
+    }
+
+    [Fact]
+    public void Stuns_within_the_window_last_less_each_time_and_a_new_window_starts_over()
+    {
+        using var f = new FakeHolds();
+        using var w = new FakeStunWorld();
+        var tag = StatusControls.TagOf("controls-dr", "daze");
+        StatusControls.Add(tag, new StatusControls.Spec("controls-dr", "daze", null, null, null, true)
+            { Seconds = 4, Diminish = new StunDiminish { Window = 15, Factor = 0.5 } });
+        var vukah = new EntityId(6010);
+
+        // the first: its full time, which the status's own end ends
+        StatusControls.OnSignal(Signal(tag, vukah));
+        w.Clock += 4000;
+        StatusControls.EndDiminished();
+        Assert.Empty(w.TakenOff);
+        StatusControls.OnSignal(Signal(tag | StatusControls.EndBit, vukah));
+        Assert.Equal(f.Taken, f.Let);
+
+        // the second, 5 s after the first started: half (2 s), then Kiln takes it off and lets go
+        w.Clock += 1000;
+        StatusControls.OnSignal(Signal(tag, vukah));
+        Assert.NotNull(StatusControls.HoldOf(vukah));
+        w.Clock += 1900;
+        StatusControls.EndDiminished();
+        Assert.Empty(w.TakenOff);
+        w.Clock += 200;
+        StatusControls.EndDiminished();
+        Assert.Equal([(6010u, "daze")], w.TakenOff);
+        Assert.Null(StatusControls.HoldOf(vukah));
+        Assert.Equal(f.Taken, f.Let);
+        StatusControls.OnSignal(Signal(tag | StatusControls.EndBit, vukah));   // the status's end, after Kiln took it off: nothing more
+
+        // the third, still within 15 s of the first: a quarter (1 s)
+        w.Clock += 1000;
+        StatusControls.OnSignal(Signal(tag, vukah));
+        w.Clock += 1100;
+        StatusControls.EndDiminished();
+        Assert.Equal(2, w.TakenOff.Count);
+
+        // 15 s after the last: full time again
+        w.Clock += 16_000;
+        StatusControls.OnSignal(Signal(tag, vukah));
+        w.Clock += 3900;
+        StatusControls.EndDiminished();
+        Assert.Equal(2, w.TakenOff.Count);
+        StatusControls.Forget("controls-dr");
+    }
+
+    [Fact]
+    public void A_factor_of_zero_makes_a_creature_immune_until_the_window_has_passed()
+    {
+        using var f = new FakeHolds();
+        using var w = new FakeStunWorld();
+        var tag = StatusControls.TagOf("controls-dr0", "daze");
+        StatusControls.Add(tag, new StatusControls.Spec("controls-dr0", "daze", null, null, null, true)
+            { Seconds = 2, Diminish = new StunDiminish { Window = 10, Factor = 0 } });
+        var vukah = new EntityId(6020);
+        StatusControls.OnSignal(Signal(tag, vukah));
+        StatusControls.OnSignal(Signal(tag | StatusControls.EndBit, vukah));
+        w.Clock += 3000;
+        StatusControls.OnSignal(Signal(tag, vukah));
+        Assert.Equal([(6020u, "daze")], w.TakenOff);
+        Assert.Single(f.Taken);
+        StatusControls.Forget("controls-dr0");
+    }
+
+    [Theory]
+    [InlineData("""{ "name": "D", "seconds": 2, "controls": "root", "stunImmune": "boss" }""", "stunImmune")]
+    [InlineData("""{ "name": "D", "seconds": 2, "stunDiminish": { "window": 10 } }""", "stunDiminish")]
+    [InlineData("""{ "name": "D", "seconds": 2, "controls": "stun", "stunDiminish": { "window": 0 } }""", "stunDiminish.window")]
+    [InlineData("""{ "name": "D", "seconds": 2, "controls": "stun", "stunDiminish": { "factor": 1 } }""", "stunDiminish.factor")]
+    public void Stun_options_need_a_stun_and_sensible_numbers(string json, string field)
+    {
+        var e = Assert.Throws<BlockError>(() => Compiler.Lower(NewMod(), "d", BlockJson.Parse<StatusBlock>(json)));
+        Assert.Equal(field, e.Field);
+    }
+
+    [Fact]
+    public void A_stuns_options_reach_the_runtime_and_ranks_come_from_the_template()
+    {
+        var mod = NewMod();
+        Compiler.Lower(mod, "daze", BlockJson.Parse<StatusBlock>("""{ "name": "Daze", "seconds": 3, "controls": "stun", "stunImmune": "elite", "stunDiminish": { "window": 12, "factor": 0.25 } }""")).Low.RunAfterCommitForTests();
+        var spec = StatusControls.SpecOf(StatusControls.TagOf(mod.Id, "daze"))!;
+        Assert.Equal(StunImmunity.Elite, spec.Immune);
+        Assert.Equal(new StunDiminish { Window = 12, Factor = 0.25 }, spec.Diminish);
+        Assert.Equal(3, spec.Seconds);
+        Assert.NotEqual(Guid.Empty, spec.Buff);
+        static CreatureTemplate T(string name, CreatureFlags flags = CreatureFlags.None) =>
+            new(Guid.NewGuid(), name, "", CreatureKind.Enemy, flags, Faction.None, 1, 1, 0, default, default, 0, 0, 1, 1, default, default);
+        Assert.Equal(StunImmunity.Boss, StatusControls.RankOfTemplate(T("Enemy_Fell_Thunderbrute", CreatureFlags.Boss)));
+        Assert.Equal(StunImmunity.Boss, StatusControls.RankOfTemplate(T("Enemy_X", CreatureFlags.BossHealthBar)));
+        Assert.Equal(StunImmunity.Elite, StatusControls.RankOfTemplate(T("Enemy_Skeleton_Elite_Melee01_Dungeon")));
+        Assert.Equal(StunImmunity.None, StatusControls.RankOfTemplate(T("Enemy_Vukah_Melee")));
+        // a name that only holds the word, a summoned beast and a player's companion are no elites; a mod's list can say otherwise
+        Assert.Equal(StunImmunity.None, StatusControls.RankOfTemplate(T("Enemy_Wildbeast_Boar_Summon_Shaman_Elite_Beast")));
+        Assert.Equal(StunImmunity.None, StatusControls.RankOfTemplate(T("Player_Companion_Skeleton_Elite_Melee_GemOfGreaterNecromancy", CreatureFlags.Ally)));
+        Assert.Equal(StunImmunity.None, StatusControls.RankOfTemplate(T("Enemy_Test_RankProbe")));
+        using (CreatureRanks.AddElite("Enemy_Test_RankProbe")) Assert.Equal(StunImmunity.Elite, StatusControls.RankOfTemplate(T("Enemy_Test_RankProbe")));
+        Assert.Equal(StunImmunity.None, StatusControls.RankOfTemplate(T("Enemy_Test_RankProbe")));
+        using (CreatureRanks.AddNotElite("Enemy_Test_Elite_RankProbe")) Assert.Equal(StunImmunity.None, StatusControls.RankOfTemplate(T("Enemy_Test_Elite_RankProbe")));
+        StatusControls.Forget(mod.Id);
+    }
+
+    [Fact]
+    public void A_stun_table_keeps_only_creatures_stunned_lately_and_nothing_of_a_mod_that_goes()
+    {
+        using var f = new FakeHolds();
+        using var w = new FakeStunWorld();
+        var tag = StatusControls.TagOf("controls-forget", "daze");
+        StatusControls.Add(tag, new StatusControls.Spec("controls-forget", "daze", null, null, null, true)
+            { Seconds = 4, Diminish = new StunDiminish { Window = 10, Factor = 0.5 } });
+        EntityId a = new(6030), b = new(6031);
+        var (stuns0, _) = StatusControls.Remembered;
+        StatusControls.OnSignal(Signal(tag, a));
+        StatusControls.OnSignal(Signal(tag, b));
+        Assert.Equal(stuns0 + 2, StatusControls.Remembered.Stuns);
+        StatusControls.Drop(a);                                // died: its stuns count against nothing
+        Assert.Equal(stuns0 + 1, StatusControls.Remembered.Stuns);
+        w.Clock += 11_000;                                     // quiet for longer than the window
+        StatusControls.EndDiminished();
+        Assert.False(StatusControls.Remembered.Stuns > stuns0);
+        // a second stun inside the window waits for its early end; the mod going takes that with it
+        StatusControls.OnSignal(Signal(tag, a));
+        StatusControls.OnSignal(Signal(tag | StatusControls.EndBit, a));
+        StatusControls.OnSignal(Signal(tag, a));
+        Assert.True(StatusControls.Remembered.Ends > 0);
+        StatusControls.Forget("controls-forget");
+        Assert.Equal(0, StatusControls.Remembered.Ends);
+    }
+
     [Fact]
     public void A_holder_that_dies_or_is_gone_is_let_go_and_its_id_starts_clean()
     {

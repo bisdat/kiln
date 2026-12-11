@@ -37,8 +37,14 @@ internal static class StatusControls
         public bool Shelter { get; init; }
         /// <summary>It ends when its holder acts (<see cref="StatusBlock.BreakOnAction"/>).</summary>
         public bool BreakOnAction { get; init; }
-        /// <summary>The status's buff, what a break takes off.</summary>
+        /// <summary>The status's buff: what a break, an immune creature or a diminished stun takes off.</summary>
         public Guid Buff { get; init; }
+        /// <summary>The status's own time: what a diminished stun is a share of.</summary>
+        public double Seconds { get; init; }
+        /// <summary>Who shrugs the stun off (since 0.2.0-dev.32.37).</summary>
+        public StunImmunity Immune { get; init; }
+        /// <summary>Diminishing returns (since 0.2.0-dev.32.37).</summary>
+        public StunDiminish? Diminish { get; init; }
     }
 
     /// <summary>One holder of one status, while it lasts.</summary>
@@ -69,6 +75,10 @@ internal static class StatusControls
     private static readonly Dictionary<(uint Entity, uint Tag), Held> Holders = new();
     /// <summary>One Kiln.CreatureControl hold per stunned creature, whichever of its stuns took it.</summary>
     private static readonly Dictionary<uint, ControlLeaseId> Holds = new();
+    /// <summary>When each creature's recent stuns with diminishing returns started (milliseconds of <see cref="Now"/>), oldest first.</summary>
+    private static readonly Dictionary<uint, List<long>> Stuns = new();
+    /// <summary>A diminished stun's end, before its status's own: (holder, tag) to the time it ends.</summary>
+    private static readonly Dictionary<(uint Entity, uint Tag), long> Ends = new();
     private static long _order;
     private static bool _leaseWatch;
     private static IDisposable? _tick, _signals, _hurt, _deaths, _left, _actions, _dealt;
@@ -95,11 +105,17 @@ internal static class StatusControls
     /// <summary>Tests: a player's Combat.Shelter hold; null when none was taken.</summary>
     internal static Func<EntityId, Spec, IDisposable?> TakeShelter { get; set; } = GameShelter;
 
-    /// <summary>Tests: takes the status off its holder (Kiln.Abilities by default).</summary>
-    internal static Action<EntityId, Spec> TakeOff { get; set; } = GameTakeOff;
-
     /// <summary>The key a status's invisibility is held under (one per status: two statuses hold a player each on their own).</summary>
     internal static string InvisibleKey(uint tag) => $"status:{tag:x8}";
+
+    /// <summary>Tests: what a creature is, for <see cref="StatusBlock.StunImmune"/> (its template by default: <see cref="RankOfCreature"/>).</summary>
+    internal static Func<EntityId, StunImmunity> RankOf { get; set; } = RankOfCreature;
+
+    /// <summary>Tests: takes a status off its holder (Kiln.Abilities' RemoveBuff by default).</summary>
+    internal static Action<EntityId, Spec> TakeOff { get; set; } = RemoveStatus;
+
+    /// <summary>Tests: the clock stuns are timed by, in milliseconds.</summary>
+    internal static Func<long> Now { get; set; } = () => Environment.TickCount64;
 
     /// <summary>The tag a status's program signals with: the same for the same mod and status, a clash takes the next one.</summary>
     public static uint TagOf(string mod, string key)
@@ -140,6 +156,7 @@ internal static class StatusControls
                 entities.Add(k.Entity);
                 ends.Add((k.Entity, k.Tag, gone[k.Tag]));
             }
+            foreach (var k in Ends.Keys.Where(k => gone.Contains(k.Tag)).ToList()) Ends.Remove(k);
             release = Unwanted(entities);
             foreach (var t in gone) ShieldBarsRuntime.RemoveSource(ShieldBarsRuntime.StatusSource(t));
         }
@@ -151,6 +168,12 @@ internal static class StatusControls
     internal static Held? HeldOf(EntityId entity, uint tag)
     {
         lock (Gate) return Holders.GetValueOrDefault((entity.Value, tag));
+    }
+
+    /// <summary>For tests: how many creatures' recent stuns and pending diminished ends are remembered.</summary>
+    internal static (int Stuns, int Ends) Remembered
+    {
+        get { lock (Gate) return (Stuns.Count, Ends.Count); }
     }
 
     /// <summary>For tests: what a status asks for.</summary>
@@ -179,6 +202,8 @@ internal static class StatusControls
                 foreach (var d in new[] { _signals, _hurt, _deaths, _left, _actions, _dealt }) if (d != null) off.Add(d);
                 _signals = _hurt = _deaths = _left = _actions = _dealt = null;
                 prune = false;
+                Stuns.Clear();
+                Ends.Clear();
             }
             else
             {
@@ -206,6 +231,41 @@ internal static class StatusControls
         }
         foreach (var d in off) d.Dispose();
         if (prune) Prune();
+        EndDiminished();
+    }
+
+    /// <summary>Ends the diminished stuns whose time is up: the status comes off (its end lets the hold go), as it would at its own end.</summary>
+    internal static void EndDiminished()
+    {
+        List<(EntityId Holder, Spec Spec)>? due = null;
+        List<ControlLeaseId>? release = null;
+        lock (Gate)
+        {
+            ForgetOldStuns();
+            if (Ends.Count == 0) return;
+            var now = Now();
+            foreach (var (key, at) in Ends.ToList())
+            {
+                if (at > now) continue;
+                Ends.Remove(key);
+                if (!Holders.Remove(key) || !Specs.TryGetValue(key.Tag, out var spec)) continue;
+                (due ??= []).Add((new EntityId(key.Entity), spec));
+                (release ??= []).AddRange(Unwanted([key.Entity]));
+            }
+        }
+        if (release != null) foreach (var l in release) Release(l);
+        if (due != null) foreach (var (holder, spec) in due) TakeOff(holder, spec);
+    }
+
+    // Under Gate: a creature's stuns older than the longest window of any status with diminishing returns count against nothing: forgotten, so the table
+    // holds only creatures stunned lately (a creature that despawned, a world that ended).
+    private static void ForgetOldStuns()
+    {
+        if (Stuns.Count == 0) return;
+        var window = Specs.Values.Select(s => s.Diminish?.Window ?? 0).DefaultIfEmpty(0).Max();
+        var now = Now();
+        var keep = (long)(window * 1000);
+        foreach (var k in Stuns.Where(x => x.Value.Count == 0 || now - x.Value[^1] >= keep).Select(x => x.Key).ToList()) Stuns.Remove(k);
     }
 
     /// <summary>Lets go of every holder that is no longer in the world (unloaded, despawned, destroyed): its end signal may never come.</summary>
@@ -231,6 +291,8 @@ internal static class StatusControls
                 if (Specs.TryGetValue(k.Tag, out var spec)) ends.Add((k.Entity, k.Tag, spec));
                 ShieldBarsRuntime.SetSource(ShieldBarsRuntime.StatusSource(k.Tag), null, entity.Value, 0, 0);
             }
+            foreach (var k in Ends.Keys.Where(k => k.Entity == entity.Value).ToList()) Ends.Remove(k);
+            Stuns.Remove(entity.Value);
             if (Holds.Remove(entity.Value, out var l)) release = l;
         }
         if (release is { } lease) Release(lease);
@@ -278,6 +340,7 @@ internal static class StatusControls
             if (ended)
             {
                 Holders.Remove((holder.Value, tag));
+                Ends.Remove((holder.Value, tag));
                 // one stun of several ending leaves the hold to the others
                 release = Unwanted([holder.Value]);
                 if (spec.Absorb != null) ShieldBarsRuntime.SetSource(ShieldBarsRuntime.StatusSource(tag), null, holder.Value, 0, 0);
@@ -300,7 +363,7 @@ internal static class StatusControls
             EndExtras([(holder.Value, tag, spec)]);
             return;
         }
-        if (spec.Stun) Stun(holder, spec);
+        if (spec.Stun) Stun(holder, spec, tag);
         if (holder.IsPlayer) StartExtras(holder, tag, spec);
     }
 
@@ -385,27 +448,19 @@ internal static class StatusControls
         if (off != null) foreach (var spec in off) TakeOff(holder, spec);
     }
 
-    private static void GameTakeOff(EntityId holder, Spec spec)
-    {
-        try
-        {
-            var t = Abilities.RemoveBuff(holder, spec.Buff);
-            t.ContinueWith(r =>
-            {
-                if (r.IsFaulted) BlocksBridge.Log(LogLevel.Debug, $"blocks: {spec.Mod}: status {spec.Status}: not taken off {holder}: {r.Exception?.GetBaseException().Message}");
-            }, TaskScheduler.Default);
-        }
-        catch (Exception e) when (e is InvalidOperationException or ArgumentException or KilnUnavailableException)
-        {
-            BlocksBridge.Log(LogLevel.Debug, $"blocks: {spec.Mod}: status {spec.Status}: not taken off {holder}: {e.Message}");
-        }
-    }
 
     // A creature (not a player: the game has no hold for a player's input yet, and its status roots it) stands still: the game's long stun now, the hold from when its
     // current action has ended until the last of its stuns does. A second stun while held re-stuns and shares the hold.
-    private static void Stun(EntityId holder, Spec spec)
+    private static void Stun(EntityId holder, Spec spec, uint tag)
     {
         if (holder.IsPlayer || holder.Value > 0x7fffffff) return;   // a player's id, or a reserved one: no body Kiln can hold
+        // a boss or an elite that shrugs it off, or a stun diminished to nothing: the status comes off as it starts (since 0.2.0-dev.32.37)
+        if (Immune(spec.Immune, holder) || Diminished(holder, spec, tag) is <= 0)
+        {
+            lock (Gate) Holders.Remove((holder.Value, tag));
+            TakeOff(holder, spec);
+            return;
+        }
         LongStun(holder, spec);
         lock (Gate)
             if (Holds.ContainsKey(holder.Value)) return;
@@ -417,6 +472,71 @@ internal static class StatusControls
             if (keep) Holds[holder.Value] = lease;
         }
         if (!keep) Release(lease);
+    }
+
+    /// <summary>The holder shrugs a stun off: a boss when bosses do, a boss or an elite when elites do.</summary>
+    internal static bool Immune(StunImmunity immune, EntityId holder)
+    {
+        if (immune == StunImmunity.None) return false;
+        var rank = RankOf(holder);
+        return rank == StunImmunity.Boss || (rank == StunImmunity.Elite && immune == StunImmunity.Elite);
+    }
+
+    /// <summary>How long this stun lasts, as a share of its status's time: 1 without diminishing returns, else the factor to the power of the holder's
+    /// stuns within the window before it. A share below 1 ends the status early (<see cref="EndDiminished"/>).</summary>
+    private static double Diminished(EntityId holder, Spec spec, uint tag)
+    {
+        if (spec.Diminish is not { } dr) return 1;
+        lock (Gate)
+        {
+            var now = Now();
+            if (!Stuns.TryGetValue(holder.Value, out var starts)) Stuns[holder.Value] = starts = [];
+            var window = (long)(dr.Window * 1000);
+            starts.RemoveAll(t => now - t >= window);
+            var share = Math.Pow(dr.Factor, starts.Count);
+            starts.Add(now);
+            if (Stuns.Count > 4096)
+                foreach (var e in Stuns.Where(x => x.Value.Count == 0 || now - x.Value[^1] >= 600_000).Select(x => x.Key).ToList()) Stuns.Remove(e);
+            if (share < 1 && share > 0) Ends[(holder.Value, tag)] = now + (long)(spec.Seconds * share * 1000);
+            else Ends.Remove((holder.Value, tag));
+            return share;
+        }
+    }
+
+    /// <summary>What a creature is to a stun: <see cref="StunImmunity.Boss"/> for a template with the game's Boss component or a boss health bar,
+    /// <see cref="StunImmunity.Elite"/> for one <see cref="CreatureRanks.IsElite"/> says is (the game marks elites nowhere but in a creature template's
+    /// name; a mod can add to and take from that list), else <see cref="StunImmunity.None"/>.</summary>
+    internal static StunImmunity RankOfCreature(EntityId holder)
+    {
+        try
+        {
+            if (Spawn.Inspect(holder)?.Template is not { } g || Creatures.Template(g) is not { } t) return StunImmunity.None;
+            return RankOfTemplate(t);
+        }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or KilnUnavailableException)
+        {
+            return StunImmunity.None;
+        }
+    }
+
+    internal static StunImmunity RankOfTemplate(CreatureTemplate t) =>
+        t.IsBoss || t.Flags.HasFlag(CreatureFlags.BossHealthBar) ? StunImmunity.Boss
+        : CreatureRanks.IsElite(t) ? StunImmunity.Elite
+        : StunImmunity.None;
+
+    private static void RemoveStatus(EntityId holder, Spec spec)
+    {
+        if (spec.Buff == Guid.Empty) return;
+        try
+        {
+            var t = Abilities.RemoveBuff(holder, spec.Buff);
+            t.ContinueWith(x => BlocksBridge.Log(LogLevel.Debug, $"blocks: {spec.Mod}: status {spec.Status}: not taken off {holder}: {x.Exception?.GetBaseException().Message}"),
+                TaskContinuationOptions.OnlyOnFaulted);
+        }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or KilnUnavailableException)
+        {
+            BlocksBridge.Log(LogLevel.Debug, $"blocks: {spec.Mod}: status {spec.Status}: not taken off {holder}: {e.Message}");
+        }
     }
 
     private static void GameLongStun(EntityId holder, Spec spec)

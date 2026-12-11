@@ -507,6 +507,79 @@ public sealed unsafe class SpellsTests : FakeTableTest
     }
 
     [Fact]
+    public void A_weak_spot_and_its_creature_are_one_impact_per_hit_with_the_part_as_data()
+    {
+        // 0x601 is a weak spot of 0x600; the same step until it moves on
+        var step = 10UL;
+        SpellEvents.RootOverride = e => e.Value == 0x601 ? new EntityId(0x600) : e;
+        SpellEvents.StepOverride = () => step;
+        try
+        {
+            var c = FakeCall();
+            c->ImpactId = 0x77;
+            var seen = new List<(EntityId Target, EntityId Part, bool WeakSpot, bool Repeat)>();
+            var every = new List<(EntityId Target, EntityId Part, bool Repeat, bool Canceled)>();
+            SpellEvents.Impacts.Items =
+            [
+                new SpellEvents.Entry<SpellImpactHandler>
+                {
+                    Handler = (ref SpellImpactEvent e) => seen.Add((e.Target, e.Part, e.IsWeakSpot, e.IsRepeat)), Priority = 1, Order = 0, Mod = null, Remove = _ => { },
+                },
+                new SpellEvents.Entry<SpellImpactHandler>
+                {
+                    Handler = (ref SpellImpactEvent e) => every.Add((e.Target, e.Part, e.IsRepeat, e.IsCanceled)), Priority = 0, Order = 1, Mod = null, Remove = _ => { },
+                    EachPart = true,
+                },
+            ];
+            bool Hit(uint target)
+            {
+                c->OriginalCalled = 0;
+                c->OutError = 0xFF;
+                return SpellEvents.RunImpact(new NativeCall(c, null, false), SpellImpactKind.Hit, new EntityId(1), Fireball, Staff, new EntityId(target));
+            }
+            // the bolt touches the weak spot, then the creature, in one step: one impact on the creature, the weak spot as its part
+            Hit(0x601);
+            Hit(0x600);
+            Assert.Equal([(new EntityId(0x600), new EntityId(0x601), true, false)], seen);
+            Assert.Equal([(new EntityId(0x600), new EntityId(0x601), false, false), (new EntityId(0x600), EntityId.None, true, false)], every);
+            // the next step's hit is a new one; a hit on the creature itself has no part
+            step++;
+            Hit(0x600);
+            Assert.Equal((new EntityId(0x600), EntityId.None, false, false), seen[^1]);
+            Assert.Equal(2, seen.Count);
+            // a hit cancelled on its first part stays cancelled on the others
+            step++;
+            SpellEvents.Impacts.Items[0].Handler = (ref SpellImpactEvent e) => { seen.Add((e.Target, e.Part, e.IsWeakSpot, e.IsRepeat)); e.Cancel(); };
+            Assert.True(Hit(0x600));
+            Assert.True(Hit(0x601));
+            Assert.Equal(((byte)0, (byte)0), (c->OutError, c->OutValue));
+            Assert.Equal(3, seen.Count);
+            Assert.True(every[^1].Canceled);
+            Assert.Equal(0, _originals);
+            // a hit with no impact id has nothing to tell its parts from another hit's: each one is reported
+            step++;
+            c->ImpactId = 0;
+            SpellEvents.Impacts.Items[0].Handler = (ref SpellImpactEvent e) => seen.Add((e.Target, e.Part, e.IsWeakSpot, e.IsRepeat));
+            seen.Clear();
+            Hit(0x601);
+            Hit(0x600);
+            Assert.Equal(2, seen.Count);
+            // the table keeps one step's hits: the step moving on clears it
+            step++;
+            c->ImpactId = 0x77;
+            seen.Clear();
+            Hit(0x600);
+            Hit(0x601);
+            Assert.Single(seen);
+        }
+        finally
+        {
+            SpellEvents.RootOverride = null;
+            SpellEvents.StepOverride = null;
+        }
+    }
+
+    [Fact]
     public void A_throwing_impact_handler_is_skipped()
     {
         var c = FakeCall();

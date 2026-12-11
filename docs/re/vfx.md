@@ -215,6 +215,19 @@ out is fatal **[dis]**. Billboards use a quad in the XY plane, normal −Z: `e55
 47, `distance` 44, `height` 41, `direction` 36, `brightness` 26, `size` 18, `alpha` 17, `spawnRate` 4, … The rest are
 unnamed so far.
 
+Game data 1321983 (client 27234833, 0.2.0-dev.32.37): the catalog (`tools/kfc/kfc.py vfx-params`) has 8,128 descriptions on
+1,371 VFX, 415 distinct names; 77 named before this pass (2,859 uses), 338 unnamed. A dictionary search over the unnamed
+hashes (words from the exe's and the VfxResources' strings and the known names, joined snake_case, camelCase or PascalCase
+up to three deep, with a/b/c and digit suffixes; the game's three-colour families end in `_a`/`_b`/`_c`, whose hashes the
+last character's xor by 1 and 3 gives away) named 19 more, kept only where the type and the VFX using it fit the words:
+`flame_gradient_a/b/c` (133 VFX each), `color_gradient_a/b/c`, `spell_charge_duration` (the casting VFX), `zone_radius_alpha`
+and `zone_radius_enabled` (zones, fuses), `pivot_offset`, `joint_collection_b/c`, `fog_density_falloff`, `fog_absorption`,
+`isWaterHit`, `shockwaveEnabled`, `debris_crystals`, `data_animation_id`, `building_trigger_type_is_box`: 3,513 of 8,128
+uses named. A search this wide also finds nonsense preimages for any hash (about one per hash at three words), so the rest
+stay hashes; a hash names its parameter as well as a name does. `VFX_Ability_Casting_Heal_Channel`'s are still
+`#6ab9f04c`, `#0b4a53d6`, `#a3cfbf36` (floats), `#1935f309` (a bool) and three colours `#f6fed1f8`/`#f7fed38b`/`#f9fed6b1`
+(a family ending `_b`/`_c`/`_a` or `1`/`0`/`2`); it has no `radius`.
+
 Setter: `VfxSetParameter 0x1a4d50(scene, instance, nameHash, typeId, {ptr,size})`. FxController wrappers `0x29d920`–`0x29db60`.
 The FxController itself sets `targetPosition` (`0x539c5c1b`) for targeted effects at start (`0x2a1b50`). Callers can also
 pass a whole 64-byte block at creation (`hasVfxParameters`), as templates (`VfxParametersTemplateComponent`,

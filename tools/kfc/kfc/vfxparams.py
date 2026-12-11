@@ -40,6 +40,18 @@ noise_strength overlay_enabled position_offset roll rotation_offset smoke_enable
 velocityConeAngle velocityConeDirection velocityConeRadius waterDepth modelIndex dimension spawnProbability
 """.split()
 
+# Names recovered by a dictionary search over the catalog's unnamed hashes (0.2.0-dev.32.37): words from the game's own strings
+# and its parameter names, joined snake_case, camelCase or PascalCase up to three deep, with a/b/c and digit suffixes. A
+# search that wide also finds nonsense preimages (any 32-bit hash has some), so a name is kept only when its type fits the
+# parameter's (a colour for a gradient, a bool for "enabled") and the VFX that use it fit its words (spell_charge_duration
+# only on the casting VFX, zone_radius_* only on zones). Every preimage writes the same bytes: a name here only makes the
+# parameter readable. The rest stay "#hash".
+RECOVERED = """
+color_gradient_a color_gradient_b color_gradient_c flame_gradient_a flame_gradient_b flame_gradient_c
+joint_collection_b joint_collection_c pivot_offset spell_charge_duration zone_radius_alpha zone_radius_enabled
+fog_density_falloff fog_absorption isWaterHit shockwaveEnabled debris_crystals data_animation_id building_trigger_type_is_box
+""".split()
+
 # A parameter's DsTypeId is FNV-1a of "VfxEffectParameter<Type>" (as kiln-manage's catalog reads them,
 # crates/kiln-manage/src/catalog/extract.rs). Kiln.Vfx's VfxParameterType has the first twelve; the vector forms of
 # int, uint and bool (a few dozen uses in all) are written as "#typeid" so the C# side keeps them as Unknown.
@@ -147,7 +159,7 @@ def build(kfc, types):
 
 def write(rows, path, build_id="", extra_names=(), svn=""):
     """The catalog. `svn` is the game data build (kfc.version's first part): without one Kiln.Vfx never uses the catalog in a game."""
-    by_hash = {fnv1a(n): n for n in list(extra_names) + NAMES}
+    by_hash = {fnv1a(n): n for n in list(extra_names) + NAMES + RECOVERED}
     client = f"client {build_id}, " if build_id else ""
     lines = ["# guid\tcarrier template\tdefaults (16 hex words)\tparameters: name-or-#hash:type-or-#typeid:start:count, ..."
              f"  (the client's keen::VfxResource data, {client}svn={svn}; tools/kfc/kfc/vfxparams.py)"]

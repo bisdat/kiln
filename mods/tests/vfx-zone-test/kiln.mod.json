@@ -1,0 +1,10 @@
+{
+  "id": "vfx-zone-test",
+  "name": "Zone VFX, weak-spot impacts, stun returns and buff names lab test",
+  "version": "0.1.0",
+  "apiVersion": "0.2",
+  "entryAssembly": "VfxZoneTest.dll",
+  "side": "server",
+  "clients": "kiln",
+  "description": "Lab only (0.2.0-dev.32.37, lane vfx-zone-fixes): with one lab bot in the world, checks a line zone's VFX copies and a looping ring's, one SpellEvents.OnImpact per creature per hit and EntityDamagedEvent.IsWeakSpot, a stun's diminishing returns and elite immunity, and buff names on the server, and prints 'vfx-zone-test: PASS|FAIL|INFO ...' and 'vfx-zone-test: done' to kiln.log."
+}

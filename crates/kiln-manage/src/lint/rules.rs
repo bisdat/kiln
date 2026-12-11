@@ -3316,7 +3316,7 @@ fn vfx_parameter_hash(name: &str) -> u32 {
     }
 }
 
-/// KL320 to KL324 over one mod. Returns how many references a missing catalog left unchecked.
+/// KL320 to KL325 over one mod. Returns how many references a missing catalog left unchecked.
 fn vfx(out: &mut Out, m: &LMod, cat: Option<&Catalog>) -> usize {
     let mut skipped = 0;
     let files: Vec<&LFile> = m.files.iter().filter(|f| f.kind == "blocks").collect();
@@ -3324,6 +3324,14 @@ fn vfx(out: &mut Out, m: &LMod, cat: Option<&Catalog>) -> usize {
         let Some(root) = &f.root else { continue };
         for b in root.get("vfx").and_then(Node::as_object).into_iter().flatten() {
             for (i, p) in b.value.get("particles").and_then(Node::as_array).into_iter().flatten().enumerate() {
+                // an additive sprite of nothing: since 0.2.0-dev.32.37 the builder gives it the game's soft round glow
+                let additive = p.get("blend").and_then(Node::as_str) == Some("additive");
+                let quad = p.get("mesh").is_none_or(|m| m.as_str() == Some("quad"));
+                if additive && quad && ["texture", "material", "flipbook", "shader"].iter().all(|k| p.get(k).is_none()) {
+                    out.push(Diagnostic::new(&f.display, codes::VFX_UNTEXTURED, p.span,
+                        "an additive particle with no texture draws the game's soft round glow (white, fading out at its edge): give it a texture for a shape of its own")
+                        .pointer(&format!("/vfx/{}/particles/{i}", ptr_seg(&b.key))));
+                }
                 let Some(tex) = p.get("texture") else { continue };
                 let Some(file) = tex.as_str().map(|t| (t, tex.span)).or_else(|| tex.get("file").and_then(|x| x.as_str().map(|t| (t, x.span)))) else { continue };
                 let (name, span) = file;

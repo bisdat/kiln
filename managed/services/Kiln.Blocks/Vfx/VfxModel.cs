@@ -96,7 +96,9 @@ public sealed record ParticleBlock
     public Gradient? Color { get; init; }
     /// <summary>Multiplies the colour, which may then exceed 1.</summary>
     public float? Intensity { get; init; }
-    /// <summary>A PNG in your mod's folder, power of two on both sides, 4 to 2048. Without one the particle is white.</summary>
+    /// <summary>A PNG in your mod's folder, power of two on both sides, 4 to 2048. Without one (and without a <see cref="Material"/>, a
+    /// <see cref="Flipbook"/>, a shader or a mesh) the particle is a soft round glow, white fading out at its edge: the game's own glow
+    /// texture (since 0.2.0-dev.32.37; before, a hard white square). <see cref="Color"/> tints it.</summary>
     public VfxTexture? Texture { get; init; }
     /// <summary>How the texture repeats. Default <see cref="Sampler.Wrap"/>.</summary>
     public Sampler? Sampler { get; init; }

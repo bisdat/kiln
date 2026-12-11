@@ -359,6 +359,9 @@ public sealed record CreatureTemplate(
 {
     /// <summary>The template is a boss (<see cref="CreatureFlags.Boss"/>).</summary>
     public bool IsBoss => Flags.HasFlag(CreatureFlags.Boss);
+    /// <summary>The template is an elite: <see cref="CreatureRanks.IsElite"/> (the game marks elites only in a creature template's name; a mod can add
+    /// to and take from that list). Since 0.2.0-dev.32.37.</summary>
+    public bool IsElite => CreatureRanks.IsElite(this);
     /// <summary>The template is a villager or workshop NPC (<see cref="CreatureKind.Villager"/>).</summary>
     public bool IsVillager => Kind == CreatureKind.Villager;
     /// <summary>Entities of the template can reach the save (<see cref="CreatureFlags.Saved"/>).</summary>

@@ -92,7 +92,7 @@
         "color": { "$ref": "#/$defs/gradient", "description": "sRGB over the particle's life. Default white." },
         "intensity": { "type": "number", "minimum": 0, "description": "Multiplies the colour, which may then exceed 1. Default 1." },
         "texture": {
-          "description": "A PNG in your mod, power of two on both sides, 4 to 2048. Without one the particle is white.",
+          "description": "A PNG in your mod, power of two on both sides, 4 to 2048. Without one (and without a material, flipbook, shader or mesh) the particle is the game's soft round glow (since 0.2.0-dev.32.37; before, a white square).",
           "oneOf": [
             { "$ref": "#/$defs/png" },
             {

@@ -7,6 +7,8 @@
     "huge": { "particles": [ { "burst": 1, "texture": "vfx/huge_4096.png" } ] },
     "cut": { "particles": [ { "burst": 1, "texture": "vfx/good_8x8.png", "flipbook": { "columns": 3, "rows": 2 } } ] },
     "cut_rows": { "particles": [ { "burst": 1, "texture": "vfx/good_8x8.png", "flipbook": { "rows": 3 } } ] },
-    "not_png": { "particles": [ { "burst": 1, "texture": "vfx/not_really.png" } ] }
+    "not_png": { "particles": [ { "burst": 1, "texture": "vfx/not_really.png" } ] },
+    "glow": { "particles": [ { "burst": 1, "blend": "additive" } ] },
+    "glow_shaped": { "particles": [ { "burst": 1, "blend": "additive", "texture": "vfx/good_8x8.png" } ] }
   }
 }

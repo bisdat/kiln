@@ -382,6 +382,37 @@ public sealed record StatusBlock : IBlock, ITweakable
     /// interacting don't count, nor does the action that applied it (anything in its first two steps). It is taken off as
     /// <c>Abilities.RemoveBuff</c> does: its <see cref="OnExpire"/> runs. Since 0.2.0-dev.32.37.</summary>
     public bool BreakOnAction { get; init; }
+
+    /// <summary>With <see cref="Controls"/> = stun: who shrugs it off. <see cref="StunImmunity.Boss"/>: bosses; <see cref="StunImmunity.Elite"/>:
+    /// elites and bosses. On one of them the status ends as it starts (no stun, no root). Since 0.2.0-dev.32.37.</summary>
+    public StunImmunity StunImmune { get; init; } = StunImmunity.None;
+
+    /// <summary>With <see cref="Controls"/> = stun: each stun a creature gets within <see cref="StunDiminish.Window"/> seconds of its earlier ones
+    /// lasts less, <see cref="StunDiminish.Factor"/> times the one before (the status's <see cref="Seconds"/>, then half, a quarter...). Null: every
+    /// stun lasts its full time. Since 0.2.0-dev.32.37.</summary>
+    public StunDiminish? StunDiminish { get; init; }
+}
+
+/// <summary>Who a stun does not hold (<see cref="StatusBlock.StunImmune"/>). The game marks a boss with its <c>Boss</c> component (and a boss health bar),
+/// and an elite only in its template's name (<c>Enemy_Skeleton_Elite_Melee01_Dungeon</c>): Kiln reads those. Since 0.2.0-dev.32.37.</summary>
+public enum StunImmunity
+{
+    /// <summary>Every creature can be stunned.</summary>
+    None = 0,
+    /// <summary>Bosses can't.</summary>
+    Boss = 1,
+    /// <summary>Elites and bosses can't.</summary>
+    Elite = 2,
+}
+
+/// <summary>Diminishing returns on a stun (<see cref="StatusBlock.StunDiminish"/>): <c>"stunDiminish": { "window": 15, "factor": 0.5 }</c>. A creature's stuns
+/// of every status with diminishing returns count together. Since 0.2.0-dev.32.37.</summary>
+public sealed record StunDiminish
+{
+    /// <summary>Seconds a stun counts against the next ones, from when it started. More than 0.</summary>
+    public double Window { get; init; } = 15;
+    /// <summary>How long each stun lasts against the one before, from 0 (immune after the first, until the window has passed) to less than 1.</summary>
+    public double Factor { get; init; } = 0.5;
 }
 
 /// <summary>An absorb shield (temporary health) on a status: <c>Absorbs = new AbsorbBlock { Amount = 50, OnAbsorb = [Effects.Burn] }</c>, in JSON

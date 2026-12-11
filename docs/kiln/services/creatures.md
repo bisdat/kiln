@@ -567,6 +567,18 @@ creature.
   `tools/kfc`; a `templates_full.jsonl` of an earlier survey works too, see the generator's header). Rows are sorted by
   name, then GUID. `native/services/creatures/tests/catalog_data_test.cpp` checks the newest build's creatures are in.
 
+### Elites
+
+The game marks a boss with its `Boss` component (`CreatureTemplate.IsBoss`), but an elite nowhere except in the creature template's name
+(`Enemy_Skeleton_Elite_Melee01_Dungeon`; no component, flag or tag tells it from an ordinary enemy). Since 0.2.0-dev.32.37
+`CreatureTemplate.IsElite` / `CreatureRanks.IsElite(template)` read the name: an enemy-AI template that is not an ally, a weak spot, a
+summon (`_Summon_`), deprecated or work in progress, with a word that starts with `Elite` after an underscore or at its start
+(`Elite_Melee`, `EliteArmored01`; not `FireElite`: a miss leaves a creature stunnable, a wrong match would make an ordinary one immune).
+33 of the 705 shipped templates match (nine are `Base_` ones). A prop or an item named `EliteGuardRoom` is no creature template and never
+matches. A mod puts the list right with `CreatureRanks.AddElite(pattern)` and `CreatureRanks.AddNotElite(pattern)` (a template name, `*` for
+any run of characters, any case; `AddNotElite` wins over `AddElite`, both win over the rule). Each returns a handle that removes the entry, and
+a mod's entries go when it unloads. A status block's `"stunImmune": "elite"` asks this.
+
 ## Replication marks
 
 Kiln writes creature components on the tick thread. The engine replicates and saves changes it was told about

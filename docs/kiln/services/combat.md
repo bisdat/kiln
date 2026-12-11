@@ -228,7 +228,7 @@ All are posted on the tick thread in **Pre** (before the sim step) and only buil
 | `EntityHealEvent` | LivingHealEvent | before a heal applies; `Cause`: `Hit` (healing hits, held one step), `Regeneration` (the game's health_recharge, held one step), `Attribute` (changeAttributeValue: potions/food/skills adding Health directly; reported the Pre after it applied), `Kiln` (inside `Combat.Heal`) | `Amount`, `Cancel()` (Attribute: Kiln takes the heal back / corrects it, never below 1 for a living entity); `HealthAfter`, `EffectiveAmount`, `Overheal` update dynamically |
 | `EntityKnockbackEvent` | LivingKnockBackEvent | a held hit with a push-back or hit reaction is about to apply (after its `EntityHurtEvent`; none when that was canceled), and inside `Combat.Damage` for Kiln hits with `PushBack`/`Reaction` | `Strength` (0..255), `Direction`, `Reaction`; `Cancel()` = no push-back, no stagger (the damage still applies) |
 | `EntityFallEvent` | LivingFallEvent | fall damage is about to apply (the game's fall_damage_infliction; held one step) | `Damage` (0 cancels), `Cancel()` = no damage, no hard-landing stagger; `Distance`, `DamageFraction`, `Lethal`. God-mode entities arrive canceled |
-| `EntityDamagedEvent` | (after LivingDamageEvent) | the Pre after a hit changed an entity's health (no 1-step hold when subscribed alone) | observe only: before/after/max, `KillingBlow`, `ImpactId`, `RootTarget`, `ProgramId`, `DamageByType`, `OwnerPlayer` |
+| `EntityDamagedEvent` | (after LivingDamageEvent) | the Pre after a hit changed an entity's health (no 1-step hold when subscribed alone) | observe only: before/after/max, `KillingBlow`, `ImpactId`, `RootTarget`, `IsWeakSpot`, `ProgramId`, `DamageByType`, `OwnerPlayer` |
 | `EntityDeathEvent` | LivingDeathEvent | the Pre after the game's death program marked the actor dead | observe only (see below). `Killer`/`Source` = the killing blow's, `Origin` Game/Kiln/Other |
 | `EntityDropsEvent` | LivingDropsEvent | a loot container appeared within 4 m of a corpse within 30 s of the death (one event per container, for the nearest such corpse, the latest death on a tie; about 1 s after it appeared, or at a player's first open when that comes first; most enemy containers fill on that open, see below) | `Cancel()` = the container is destroyed; change items with Kiln.Items on `Container`; dev.32.37+: `LootLevel`, `LootNode`, `LootTier` (what it fills with, before `Filled`) |
 | `PlayerRespawnEvent` | PlayerRespawnEvent | a dead player is alive again (respawn or revive) | observe only |
@@ -271,7 +271,9 @@ before Kiln reads the delta, so `Overheal` starts at 0 unless a handler raises `
 the weak spot and the creature (the game applies a hit to each level of its target's ImpactHierarchy), so it comes twice
 with the same `ImpactId`: `Target` the weak spot, then the creature. `RootTarget` (since 0.2.0-dev.32.37) is the creature
 on both, so one hit is one (`ImpactId`, `RootTarget`); count hits by that pair (the hit-dealt trigger,
-`Abilities.OnHitDealtWhile`, does).
+`Abilities.OnHitDealtWhile`, does), or skip the weak spot's own event: `IsWeakSpot` (since 0.2.0-dev.32.37) is true on it
+(`Target != RootTarget`) and false on the creature's. A spell's `SpellEvents.OnImpact` reports such a hit once, on the
+creature ([spell-events.md](../modding/spell-events.md#the-events)).
 
 `EntityDamagedEvent` exposes `ImpactId`, `ProgramId`, `OwnerPlayer`, and `DamageByType` (`DamageAmounts` scaled from the
 engine's post-armour proportions to actual health lost `Amount`, including overkill clamping; 0 when `Amount <= 0` or

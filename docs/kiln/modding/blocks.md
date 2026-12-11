@@ -249,6 +249,23 @@ off as `Abilities.RemoveBuff` does, so `OnExpire` runs. Not yet: the name plate 
 "vanish": { "name": "Vanish", "kind": "buff", "seconds": 10, "invisible": true, "shelter": true, "breakOnAction": true }
 ```
 
+A stun can say who shrugs it off and how it wears off with use (since 0.2.0-dev.32.37; both only with `Controls = Stun`):
+- **`StunImmune`** (`"stunImmune": "boss"` or `"elite"`): on a boss (bosses), or an elite or a boss (elites), the status comes
+  off as it starts: no stun, no root. The game marks a boss with its `Boss` component (and its boss health bar); it marks an
+  elite only in its creature template's name (`Enemy_Skeleton_Elite_Melee01_Dungeon`), which is what Kiln reads
+  (`CreatureRanks.IsElite`, `CreatureTemplate.IsElite`): an enemy template with a word that starts with `Elite`, not an ally's, a
+  summon, a weak spot, a deprecated or work-in-progress one. It is a list, not a promise: a mod fixes it for its own creatures
+  with `CreatureRanks.AddElite("Enemy_Vukah_*_Hunter")` (one the rule misses) and `CreatureRanks.AddNotElite(...)` (one it
+  catches); `*` is any run of characters, and the entries go with the mod. Immunity and diminishing returns are for creatures: a
+  player who gets the status is rooted for its full time.
+- **`StunDiminish`** (`"stunDiminish": { "window": 15, "factor": 0.5 }`): each stun a creature gets within `Window` seconds of
+  its earlier ones lasts `Factor` times the one before: the status's `Seconds`, then half, then a quarter. Kiln takes the
+  status off when its share is up. A `Factor` of 0 makes it immune after one stun until the window has passed. A creature's
+  stuns of every status with diminishing returns count together; a stun without them neither counts nor is shortened.
+```jsonc
+"daze": { "name": "Daze", "seconds": 4, "controls": "stun", "stunImmune": "boss", "stunDiminish": { "window": 20, "factor": 0.5 } }
+```
+
 ## Spells
 `Cast` (`ManaCost`, `StaminaCost`, `Charges`, `Animation`, `ReleaseAt`), `Delivery`, `OnCast`, `Level`, `MaxCharges`, `Recipe`, `Description` (yours or none: never the text of the game spell it starts from). A cast takes its costs and `Charges` from the stack: 1 by default, 0 for a spell that is never used up. The tooltip's rows follow from the spell: mana, stamina, charge time, the first status's time, the first area's radius.
 
@@ -303,7 +320,7 @@ How a spell, a wand's attack or an ability gets there. A spell's staff and a wan
 | `ProjectileBlock` | `Speed`, `Gravity`, `Range`, `Look`, `OnImpact` where it stops, `OnHit` on what it strikes, `Homing`, `Pierce` (it flies through that many creatures, 0..8, `OnHit` on each once, and stops at the next or at anything that is not a creature), `Count` and `Spread` ([Multishot](#multishot)) | `projectile` |
 | `SelfBlock` | The caster | `self` |
 | `AroundBlock` | Everyone within `Radius` of the caster | `around` |
-| `ConeBlock` | Everyone within `Range`, inside the whole aperture `Angle` (0 < angle ≤ 360 degrees); 360 reaches all around, and with `Affects` friends the caster too, as `around` does (below 360 the caster is never in its own cone) | `cone` |
+| `ConeBlock` | Everyone within `Range`, inside the whole aperture `Angle` (0 < angle ≤ 360 degrees); 360 reaches all around, and with `Affects` friends the caster too, as `around` does (below 360 the caster is never in its own cone). Its `Vfx` faces the aim; since 0.2.0-dev.32.37 `VfxAhead` puts it that many metres out along the aim (default: the cone's middle for a game VFX with a `radius` of its own, drawn at the cone's half-width there, else the hand). A breath, spray or beam-like VFX suits the hand; an area VFX (a storm, a pool, `Enemy_Bat_Frost_Attack_SnowStorm`) needs `VfxAhead`, about half the range, or it plays on the caster | `cone` |
 | `BeamBlock` | Everyone along a line, `Range` long and `Width` wide. With `Seconds` it keeps hitting every `TickEvery`, turning with the caster. On a held spell, the game's channel beam ([Held spells](#held-spells-channel)) | `beam` |
 | `ZoneBlock` | Everyone within `Radius` of a place `Ahead` of the caster, or with `At = PlaceAt.Aim` (since 0.2.0-dev.32.37, JSON `"at": "aim"`) at the point the caster aims at within `AimRange`, every `TickEvery`, for `Seconds`; `Shape` line or ring, moving or following the caster ([Zones](#zones)) | `zone` |
 | `ChainBlock` | The first within `Range` and `Angle`, then `Jumps` more, each within `JumpRange` of the last, never one twice. `Targets` picks whom, the caster included ([Chains](#chains-whom-they-reach)) | `chain` |
@@ -329,7 +346,17 @@ Since 0.2.0-dev.32.37 a zone has a shape, can move, and can start with a burst:
   circle and a ring need a `Radius` (a missing one is an error by name), a line a `Length`. A line measures where each one
   stands, as the zone's query counts them, and is level with where it was put: who stands more than half its `Width` above
   or below it is not on it. A circle's or a ring's game VFX with a `radius` parameter draws at the zone's `Radius` unless
-  its `parameters` say otherwise; a line's VFX keeps its own size.
+  its `parameters` say otherwise. Since 0.2.0-dev.32.37 a line shows its `Vfx` all along it: a copy at the middle of each
+  stretch of `VfxSpacing` metres (its `Width` by default, at least 1 m), so a 10 m wall of fire 2 m wide burns at 1, 3, 5, 7
+  and 9 m. A ring whose VFX has no `radius` of its own shows copies around its middle circle, its width apart; given a
+  `VfxSpacing`, a ring or a circle shows copies that far apart (a circle on its edge). At most 16, spread evenly over the
+  shape; one carrier template, each copy living as long as the zone.
+- **Its VFX's length**: a game VFX plays as long as it was made to, which may be shorter than the zone (a ring that fades
+  after 1 s, a shield's 10 s on a 20 s zone). `VfxRef.Loop` (`"vfx": { "name": ..., "seconds": 1, "loop": true }`) plays it
+  again, every copy, every `Seconds` (at the zone's first hit after that) until the zone ends. A game VFX needs `Seconds`
+  (its own length is only known in the players' games); a Kiln VFX defaults to its own length. The last play may run on
+  past the zone's end by up to one play. A game VFX with a number parameter `duration` runs as long as the VFX's `Seconds` (the
+  zone's by default), where its block is written ([VFX](#vfx)).
 - **`FollowsCaster`**: at each hit the zone is where the caster is, facing their way, `Ahead` of them: an aura.
 - **`Moves`** (`ZoneMotion`): `Speed` metres a second, a step at each hit, `Toward` `Forward` (on along where it was put
   facing), `NearestEnemy` (after the caster's nearest enemy within `SeekRange` of the zone; it stops on them, and stays
@@ -344,7 +371,9 @@ Since 0.2.0-dev.32.37 a zone has a shape, can move, and can start with a burst:
   what lingers.
 ```jsonc
 "delivery": { "type": "zone", "shape": "line", "length": 12, "width": 2, "ahead": 2, "seconds": 6, "tickEvery": 0.5,
-              "effects": [{ "damage": { "fire": 4 } }] }
+              "vfx": "game:Explosion_Player_Spell_Fireball_1", "effects": [{ "damage": { "fire": 4 } }] }
+"delivery": { "type": "zone", "shape": "ring", "radius": 6, "inner": 4, "seconds": 10, "vfxSpacing": 1.5,
+              "vfx": { "name": "game:VFX_Dummy_Impact", "seconds": 1, "loop": true }, "effects": [{ "applies": "chilled" }] }
 "delivery": { "type": "zone", "radius": 5, "seconds": 8, "followsCaster": true, "onStart": [{ "damage": { "ice": 20 } }],
               "effects": [{ "applies": "chilled" }] }
 "delivery": { "type": "zone", "radius": 3, "seconds": 10, "moves": { "speed": 3, "toward": "nearestEnemy" },
@@ -536,12 +565,13 @@ To say more, write the reference out: `new VfxRef("frost_burst") { Slot = VfxSlo
 | `Slot` | Where on the body. A cast defaults to the right hand, everything else to the root. On an effect it picks where the VFX starts |
 | `Offset` | Metres from the slot, in its axes |
 | `Attach` | Follow the slot while it plays, the default. What an effect spawns stays where the effect happened |
-| `Seconds` | On an effect, how long it plays. A VFX that runs until stopped needs this on an effect, or it is refused. A game VFX defaults to its template's life, else 5 s |
+| `Seconds` | On an effect, how long it plays. A VFX that runs until stopped needs this on an effect, or it is refused. A game VFX defaults to its template's life, else 5 s. Since 0.2.0-dev.32.37 a game VFX with a number parameter `duration` (a cast's ring, a status's glow) also runs that long, on every route, where its block is written: by GUID, by name when `Tint`, `Size` or `Parameters` are set too (or set `Parameters = { ["duration"] = ... }` yourself) |
+| `Loop` | On a zone: play it again each time it ends, until the zone does ([Zones](#zones)). Elsewhere an error: the game plays a VFX once there. Since 0.2.0-dev.32.37 |
 | `Parameters` | Named parameters: a game VFX's own (`["radius"] = 3f`, `{ "radius": 3 }`), or a `VfxBlock`'s `color`, `size`, `speed`, `brightness`, `count` |
 | `Tint` | A colour, `"#rrggbb"` or `"#rrggbbaa"`: a `VfxBlock`'s `color`, a game VFX's colour parameter (the one named `color`, else its first). Since 0.2.0-dev.32.37 |
 | `Size` | How big it draws: a `VfxBlock`'s `size` factor, a game VFX's `scaleMultiplier`, `scale` or `size` (the first it has). Since 0.2.0-dev.32.37 |
 
-**Parameters, tint and size** work on every route since 0.2.0-dev.32.37: a cast (the sequence's VFX event), a status (the buff's rows), an effect, an area, a delivery (zone, around, beam, cone, chain, summon), a projectile and a prop. A server has no VFX, so Kiln ships a catalog of the game's VFX parameters (names, types, places in the 64-byte block, defaults; [services/vfx.md](../services/vfx.md#parameters-on-templates-and-entities)) and lays the block out itself, into the game's own data: every client starts the VFX with it, joiners too. An effect's VFX with parameters is a hidden template like any other (before 0.2.0-dev.32.37 it was a play relayed to Kiln clients near it). A projectile's and a prop's template get the game's two parameter components (`VfxParametersTemplateComponent`, `VfxParametersOverwriteComponent`). Only a held item's look still refuses them. A game VFX on a **zone, around or area** with a number parameter `radius` draws at the delivery's radius unless the reference sets it: by GUID always, by name (`game:<template>`) when the reference sets something else too (a name's VFX is only known when content is ready, too late to give it the parameter components). A VFX that takes a model, a mesh or a joint collection takes none of this. After a game update Kiln's catalog may not be for the running game: then a game VFX's `Parameters`, `Tint` and `Size` are left out with a warning, and it plays as the game made it, until a Kiln update. A name or a type the VFX doesn't have is refused by name, with the list of what it takes; a game VFX by name (`game:<template>`) is checked when content is ready, and its block starts from that template's own. `Vfx.Layout(vfx)` and `Vfx.GameLayouts` list them; an unnamed one is `"#1a2b3c4d"` (its hash). A number is a float (a whole number also fills a whole-number or true-or-false parameter), `VfxValue.Int(7)` (`{ "int": 7 }`) a whole number, a `Vector3` (`[x, y, z]`) three floats, `"#rrggbb"` or `"#rrggbbaa"` a colour.
+**Parameters, tint and size** work on every route since 0.2.0-dev.32.37: a cast (the sequence's VFX event), a status (the buff's rows), an effect, an area, a delivery (zone, around, beam, cone, chain, summon), a projectile and a prop. A server has no VFX, so Kiln ships a catalog of the game's VFX parameters (names, types, places in the 64-byte block, defaults; [services/vfx.md](../services/vfx.md#parameters-on-templates-and-entities)) and lays the block out itself, into the game's own data: every client starts the VFX with it, joiners too. An effect's VFX with parameters is a hidden template like any other (before 0.2.0-dev.32.37 it was a play relayed to Kiln clients near it). A projectile's and a prop's template get the game's two parameter components (`VfxParametersTemplateComponent`, `VfxParametersOverwriteComponent`). Only a held item's look still refuses them. A game VFX on a **zone, around or area** with a number parameter `radius` draws at the delivery's radius unless the reference sets it: by GUID always, by name (`game:<template>`) when the reference sets something else too (a name's VFX is only known when content is ready, too late to give it the parameter components). A VFX that takes a model, a mesh or a joint collection takes none of this. After a game update Kiln's catalog may not be for the running game: then a game VFX's `Parameters`, `Tint` and `Size` are left out with a warning, and it plays as the game made it, until a Kiln update. A name or a type the VFX doesn't have is refused by name, with the list of what it takes; a game VFX by name (`game:<template>`) is checked when content is ready, and its block starts from that template's own. `Vfx.Layout(vfx)` and `Vfx.GameLayouts` list them; an unnamed one is `"#1a2b3c4d"` (its hash): the game stores only hashes, and Kiln names what it could recover (since 0.2.0-dev.32.37 also `color_gradient_a`/`_b`/`_c`, `flame_gradient_a`/`_b`/`_c`, `spell_charge_duration`, `zone_radius_alpha`, `zone_radius_enabled` and a few more; `tools/kfc/kfc.py vfx-params` rebuilds the catalog). A hash works wherever a name does. A number is a float (a whole number also fills a whole-number or true-or-false parameter), `VfxValue.Int(7)` (`{ "int": 7 }`) a whole number, a `Vector3` (`[x, y, z]`) three floats, `"#rrggbb"` or `"#rrggbbaa"` a colour.
 ```jsonc
 "pool": { "name": "Pool", "cast": { "manaCost": 8 }, "delivery": { "type": "zone", "radius": 4.5, "seconds": 6,
   "vfx": { "name": "game:VFX_Dummy_Impact", "tint": "#40ff80", "size": 1.5 }, "effects": [ { "damage": { "poison": 2 } } ] } }

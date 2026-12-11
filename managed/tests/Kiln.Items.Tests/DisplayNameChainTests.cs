@@ -138,6 +138,32 @@ public sealed class DisplayNameChainTests : IDisposable
         Assert.Equal(("Node Lightning Strike", DisplayNameSource.Derived), DisplayNames.SkillNode(0xbeef, "Node_Lightning_Strike"));
     }
 
+    [Fact]
+    public void A_buff_the_server_has_no_text_for_takes_the_english_name_kiln_ships()
+    {
+        // the More Spells author's "Buff 25e2886a" on a dedicated server: Burning (StatusLook.Fire's buff)
+        GameNameTags.Buffs.UseForTests(new());
+        Assert.True(GameBuffNames.Count > 200, $"{GameBuffNames.Count} buffs named");
+        Assert.Equal("Burning", GameBuffNames.English(0x25e2886a));
+        Assert.Equal(("Burning", DisplayNameSource.Catalog), DisplayNames.Buff(0x25e2886a));
+        Assert.Equal("Burning", new BuffId(0x25e2886a).DisplayName);
+        // the game's own text wins where there is one; a buff the table lacks is named from its id
+        GameNameTags.Buffs.UseForTests(new() { [0x25e2886a] = 20 });
+        DisplayNames.EnglishOverride = tag => tag == 20 ? "On Fire" : null;
+        try
+        {
+            Assert.Equal(("On Fire", DisplayNameSource.Game), DisplayNames.Buff(0x25e2886a, "en-us"));
+        }
+        finally
+        {
+            DisplayNames.EnglishOverride = _ => null;
+            GameNameTags.Buffs.ResetForTests();
+        }
+        Assert.Equal(("Buff 00000099", DisplayNameSource.Derived), DisplayNames.Buff(0x99));
+        using var text = new StringReader("# header\n25e2886a\tBurning\nzz\tbad\n01df5ec0\t \n");
+        Assert.Equal(new Dictionary<uint, string> { [0x25e2886a] = "Burning" }, GameBuffNames.Parse(text));
+    }
+
     // ---- items ---------------------------------------------------------------------------------------------------
 
     [Fact]

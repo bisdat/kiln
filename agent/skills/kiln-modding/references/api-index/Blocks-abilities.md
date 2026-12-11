@@ -53,6 +53,7 @@ enum: Circle, Line, Ring
 - `Angle { get; init; } -> float` — The cone's whole aperture, in degrees: more than 0 and at most 360.
 - `Effects { get; init; } -> IReadOnlyList<EffectRef>` — What each one in the cone gets.
 - `Range { get; init; } -> float` — Metres.
+- `VfxAhead { get; init; } -> float?` `upcoming` — Where its `PlacedDelivery.Vfx` shows, in metres along the aim from the hand (0 to `ConeBlock.Range`), facing the aim.
 
 ## DeliveryTargets `upcoming` — Whom a `ChainBlock` reaches first; the jumps after it go to the same kind (to allies, never the caster, after the caster or an ally).
 enum: Enemy, Ally, AllyOrSelf, Self, Any
@@ -185,6 +186,7 @@ enum: Enemy, Ally, AllyOrSelf, Self, Any
 - `Seconds { get; init; } -> double` — How long the place keeps hitting, in seconds.
 - `Shape { get; init; } -> AreaShape` `upcoming` — Its shape.
 - `TickEvery { get; init; } -> double` — Seconds between hits on whoever is in it.
+- `VfxSpacing { get; init; } -> float?` `upcoming` — Metres between copies of its `PlacedDelivery.Vfx`: a line shows one at the middle of each stretch this long (null...
 - `Width { get; init; } -> float` `upcoming` — A line's width in metres.
 
 ## ZoneMotion `upcoming` — How a `ZoneBlock` moves while it lasts: a step at each of its hits.
