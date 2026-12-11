@@ -39,24 +39,26 @@ struct Prog {
     std::vector<uint8_t> layout, data;
     std::vector<uint32_t> args;
     uint32_t var(uint32_t type, uint16_t size) {
-        const uint32_t idx = static_cast<uint32_t>(layout.size() / kVarStride);
+        const VarLayout vl{};
+        const uint32_t idx = static_cast<uint32_t>(layout.size() / vl.stride);
         const uint16_t off = static_cast<uint16_t>((data.size() + 15) & ~size_t{15});
-        layout.resize(layout.size() + kVarStride);
-        uint8_t* e = layout.data() + idx * kVarStride;
-        std::memcpy(e + kVarType, &type, 4);
-        std::memcpy(e + kVarSize, &size, 2);
-        std::memcpy(e + kVarOffset, &off, 2);
+        layout.resize(layout.size() + vl.stride);
+        uint8_t* e = layout.data() + idx * vl.stride;
+        std::memcpy(e + vl.type, &type, 4);
+        std::memcpy(e + vl.size, &size, 2);
+        std::memcpy(e + vl.offset, &off, 2);
         data.resize(off + size);
         return 0xFFFF0000u | idx;
     }
     uint8_t* at(uint32_t h) {
+        const VarLayout vl{};
         uint16_t off;
-        std::memcpy(&off, layout.data() + (h & 0xFFFF) * kVarStride + kVarOffset, 2);
+        std::memcpy(&off, layout.data() + (h & 0xFFFF) * vl.stride + vl.offset, 2);
         return data.data() + off;
     }
     template <class T> void set(uint32_t h, T v) { std::memcpy(at(h), &v, sizeof v); }
     template <class T> T get(uint32_t h) { T v; std::memcpy(&v, at(h), sizeof v); return v; }
-    Call call() { return Call{args.data(), static_cast<uint32_t>(args.size()), layout.data(), layout.size() / kVarStride, data.data(), data.size()}; }
+    Call call() { return Call{args.data(), static_cast<uint32_t>(args.size()), layout.data(), layout.size() / VarLayout{}.stride, data.data(), data.size(), {}}; }
 };
 
 // ApplyChange/RevertChange's arguments, wired like a game program's: attr, op, storage, sign, entity, override, value.

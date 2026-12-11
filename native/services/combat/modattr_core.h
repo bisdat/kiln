@@ -42,7 +42,11 @@ enum Op : uint32_t { kAdd = 0, kSub = 1, kMul = 2, kDiv = 3, kSet = 4 };
 // u16 size, u16 offsetInBytes, BlobString dbgName)
 constexpr uint32_t kTypeF32 = 0xe89f7410u, kTypeS32 = 0x9859f31eu, kTypeU32 = 0x32940becu, kTypeBool = 0xc894953du;
 constexpr uint32_t kTypeAttrRef = 0xb8172c5cu, kTypeEntity = 0x737c8f86u, kTypeMathOp = 0x02484651u;
-constexpr uint32_t kVarStride = 24, kVarType = 8, kVarSize = 0x0c, kVarOffset = 0x0e;
+// The layout kiln.combat reads keen::ImpactVariable by: reflected per build at on_ready (modattr.cpp, kiln.types: its size,
+// "type", "size", "offsetInBytes"); the natives' handler is not attached without it. These defaults are for the host tests.
+struct VarLayout {
+    uint32_t stride = 24, type = 8, size = 0x0c, offset = 0x0e;  // kiln-game-value: kiln.types keen::ImpactVariable (modattr.cpp reflect_layout; these are the host tests' defaults)
+};
 
 // the natives (hash = FNV-1a-32 of the node name)
 enum Native : uint32_t { kApply = 0, kRevert, kChange, kSetAttr, kFetch, kFetchOpt, kNatives };
@@ -363,6 +367,7 @@ struct Call {
     uint64_t layout_count = 0;
     uint8_t* data = nullptr;
     uint64_t data_size = 0;
+    VarLayout vl{};
 };
 struct Var {
     uint8_t* p = nullptr;
@@ -376,11 +381,11 @@ inline VarState var(const Call& c, uint32_t arg, Var* out) {
     if (!h) return VarState::Missing;
     const uint32_t idx = h & 0xFFFFu;  // the natives' movzx of the low word (the tag is never checked)
     if (!c.layout || idx >= c.layout_count || !c.data) return VarState::Bad;
-    const uint8_t* e = c.layout + static_cast<size_t>(idx) * kVarStride;
+    const uint8_t* e = c.layout + static_cast<size_t>(idx) * c.vl.stride;
     uint16_t size = 0, off = 0;
-    std::memcpy(&out->type, e + kVarType, 4);
-    std::memcpy(&size, e + kVarSize, 2);
-    std::memcpy(&off, e + kVarOffset, 2);
+    std::memcpy(&out->type, e + c.vl.type, 4);
+    std::memcpy(&size, e + c.vl.size, 2);
+    std::memcpy(&off, e + c.vl.offset, 2);
     if (static_cast<uint64_t>(off) + size > c.data_size || size == 0) return VarState::Bad;
     out->p = c.data + off;
     out->size = size;

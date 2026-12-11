@@ -47,8 +47,8 @@
         "kiln.combat get_health"
       ],
       "evidence": [
-        "native/services/combat/combat.cpp:3075",
-        "native/services/combat/combat.cpp:2554-2580",
+        "native/services/combat/combat.cpp:3083",
+        "native/services/combat/combat.cpp:2562-2588",
         "native/services/combat/engine.cpp:55-99",
         "native/services/combat/combat_internal.h:26-27"
       ],

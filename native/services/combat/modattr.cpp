@@ -19,8 +19,10 @@
 #include "kiln_api.h"
 #include "modattr_core.h"
 #include "services/kiln_abilities.h"
+#include "services/kiln_caps.h"
 #include "services/kiln_combat_modattr.h"
 #include "services/kiln_players.h"
+#include "services/kiln_types.h"
 #include "services/kiln_world.h"
 
 namespace kc::modattr {
@@ -37,6 +39,9 @@ const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
 const KilnAbilitiesApi* g_ab = nullptr;
 const KilnWorldApi* g_world = nullptr;
+const KilnCapsApi* g_caps = nullptr;
+VarLayout g_vl{};          // keen::ImpactVariable as kiln.types reflects it (on_ready)
+bool g_vl_ok = false;      // on_ready: reflected and sane; without it the natives are not attached
 
 // the definitions: an immutable Table, replaced whole on the tick thread; the old ones stay alive (a job thread may be
 // reading one) until the process ends: at most KILN_MODATTR_MAX of 25 KB
@@ -74,9 +79,36 @@ void logf(int32_t level, const char* fmt, ...) {
 
 KilnStr ks(const char* s) { return KilnStr{s, std::strlen(s)}; }
 bool on_tick() { return !g_api->on_tick_thread || g_api->on_tick_thread(); }
+// The row combat.mod_attributes: available when the game's grant paths can reach mod attributes (kiln.abilities' native
+// attachments are here and none was refused); code-only reads and writes work either way.
+void report_row() {
+    if (!g_caps || !g_caps->report) return;
+    std::string why;
+    {
+        std::lock_guard l(g_detail_mu);
+        why = g_detail;
+    }
+    const Table* t = g_table.load();
+    const uint32_t n = t ? t->count : 0;
+    const bool on = g_ab != nullptr && !g_attach_refused;
+    char text[320];
+    if (on)
+        std::snprintf(text, sizeof text, "%u mod attribute(s); %s", n,
+                      g_attached == kNatives ? "the game's six attribute natives answer them (gear, buffs, food, skills)"
+                                             : "the game's attribute natives are attached at the first definition");
+    else
+        std::snprintf(text, sizeof text, "%u mod attribute(s); code reads and writes only: %s", n, why.c_str());
+    static const char kRow[] = "combat.mod_attributes";
+    g_caps->report(g_owner, KilnStr{kRow, sizeof kRow - 1}, on ? KILN_CAP_AVAILABLE : KILN_CAP_UNAVAILABLE,
+                   on ? KILN_CAP_REASON_NONE : KILN_CAP_REASON_SERVICE_MISSING, KilnStr{text, std::strlen(text)});
+}
+
 void set_detail(const std::string& s) {
-    std::lock_guard l(g_detail_mu);
-    g_detail = s;
+    {
+        std::lock_guard l(g_detail_mu);
+        g_detail = s;
+    }
+    report_row();
 }
 
 // ---- the natives (the thread that runs impact_simulation, inside the step) ----
@@ -84,7 +116,7 @@ void KILN_CALL on_native(KilnNativeCall* c, void* user) {
     if (!c || c->original_called) return;  // a mod's wrap already ran the game's native
     const Table* t = g_table.load(std::memory_order_acquire);
     if (!t || !t->count) return;
-    const Call call{c->args, c->argc, static_cast<const uint8_t*>(c->layout), c->layout_count, c->data, c->data_size};
+    const Call call{c->args, c->argc, static_cast<const uint8_t*>(c->layout), c->layout_count, c->data, c->data_size, g_vl};
     const Answer a = handle(static_cast<Native>(reinterpret_cast<uintptr_t>(user)), call, *t, *g_store, g_counters);
     if (!a.answered) return;
     c->out_error = a.error;
@@ -97,11 +129,18 @@ void sync_attach() {
     if (g_attached == kNatives || g_attach_refused) return;
     const Table* t = g_table.load();
     if (!t || !t->count) return;
+    if (!g_vl_ok) {
+        g_attach_refused = true;
+        set_detail("kiln.types does not reflect keen::ImpactVariable on this build (size, type, size, offsetInBytes): the natives' "
+                   "arguments cannot be read, so gear, buffs and skills cannot grant mod attributes (code still can)");
+        LOGW("keen::ImpactVariable is not reflected: gear, buffs and skills cannot grant mod attributes");
+        return;
+    }
     if (!g_ab) {
         g_attach_refused = true;
         set_detail("kiln.abilities' native attachments are not here: gear, buffs and skills cannot grant mod attributes "
                    "(code still can)");
-        LOGW("%s", g_detail.c_str());
+        LOGW("kiln.abilities' native attachments are not here: gear, buffs and skills cannot grant mod attributes");
         return;
     }
     for (uint32_t i = 0; i < kNatives; ++i) {
@@ -124,7 +163,7 @@ void sync_attach() {
         }
     }
     if (g_attached == kNatives) {
-        set_detail("");
+        set_detail("");  // and the row
         LOGI("attached to the game's six attribute natives: gear, buffs, food and skills grant mod attributes (%u defined)",
              t->count);
     }
@@ -310,7 +349,36 @@ void boot(const KilnApi* api, KilnOwner owner) {
     api->register_service(owner, ks(KILN_COMBAT_MODATTR_SERVICE), &kTable);
 }
 
+// keen::ImpactVariable from kiln.types: its size and the offsets of type (its value), size and offsetInBytes.
+bool reflect_layout() {
+    const auto* types = static_cast<const KilnTypesApi*>(g_api->service(ks(KILN_TYPES_SERVICE), 1));
+    if (!types || types->header.size < offsetof(KilnTypesApi, type_field) + sizeof(void*) || !types->type_by_name ||
+        !types->type_info || !types->type_field)
+        return false;
+    const KilnType* t = types->type_by_name(ks("keen::ImpactVariable"));
+    if (!t) return false;
+    KilnTypeInfo info{};
+    info.size = sizeof info;
+    if (types->type_info(t, &info) != KILN_OK) return false;
+    int64_t type = -1, size = -1, off = -1;
+    for (uint32_t i = 0; i < info.field_count; ++i) {
+        KilnTypeField f{};
+        if (types->type_field(t, i, &f) != KILN_OK) continue;
+        const std::string name(f.name.ptr, f.name.len);
+        if (name == "type") type = static_cast<int64_t>(f.offset);
+        else if (name == "size") size = static_cast<int64_t>(f.offset);
+        else if (name == "offsetInBytes") off = static_cast<int64_t>(f.offset);
+    }
+    const int64_t stride = static_cast<int64_t>(info.type_size);
+    if (type < 0 || size < 0 || off < 0 || stride <= 0 || type + 4 > stride || size + 2 > stride || off + 2 > stride) return false;
+    g_vl = VarLayout{static_cast<uint32_t>(stride), static_cast<uint32_t>(type), static_cast<uint32_t>(size), static_cast<uint32_t>(off)};
+    return true;
+}
+
 void on_ready() {
+    g_vl_ok = reflect_layout();
+    if (g_vl_ok)
+        LOGI("keen::ImpactVariable: %u bytes, type +0x%x, size +0x%x, offsetInBytes +0x%x", g_vl.stride, g_vl.type, g_vl.size, g_vl.offset);
     g_ab = static_cast<const KilnAbilitiesApi*>(g_api->service(ks(KILN_ABILITIES_SERVICE), 1));
     if (g_ab && (g_ab->header.size < offsetof(KilnAbilitiesApi, native_attach_state) + sizeof(void*) || !g_ab->native_attach ||
                  !g_ab->native_detach))
@@ -322,6 +390,10 @@ void on_ready() {
     }
     g_world = static_cast<const KilnWorldApi*>(g_api->service(ks(KILN_WORLD_SERVICE), 1));
     if (g_world && (g_world->header.size < sizeof(KilnWorldApi) || !g_world->exists)) g_world = nullptr;
+    g_caps = static_cast<const KilnCapsApi*>(g_api->service(ks(KILN_CAPS_SERVICE), 1));
+    if (!g_ab) set_detail("kiln.abilities' native attachments are not here on this build: gear, buffs and skills cannot grant mod "
+                          "attributes");
+    else report_row();
     const auto* players = static_cast<const KilnPlayersApi*>(g_api->service(ks(KILN_PLAYERS_SERVICE), 1));
     KilnHandle h = 0;
     if (!players || players->subscribe(g_owner, &on_player, nullptr, &h) != KILN_OK)
