@@ -83,13 +83,20 @@ public sealed partial class BlocksAbilitiesTestMod
             try { side2 = Creatures.Of(ally).Faction; } catch (Exception x) { side2 = Faction.None; Info($"faction read: {x.Message}"); }
             Check(side2 == Faction.PlayerAlly, $"of the side it was given: {side2}");
             var foe = await Enemy(60, 6);
-            var fought = false;
-            for (var i = 0; i < 1200 && !fought; i += 30)
+            Info($"ally {ally} (at {World.Position(ally)}), foe {foe} (at {World.Position(foe)})");
+            // one blow from the ally starts it, as a hit starts any fight; then the two go at each other
+            try { await Combat.Damage(foe, 1, ally); } catch (Exception x) { Info($"first blow: {x.Message}"); }
+            _hits.Clear();
+            var mine = 0;
+            var theirs = 0;
+            for (var i = 0; i < 1800 && (mine == 0 || theirs == 0); i += 30)
             {
                 await Steps(30);
-                fought = _hits.Any(h => (h.Attacker == ally && h.Target == foe) || (h.Attacker == foe && h.Target == ally));
+                // by target: a creature's own attack programs do not always name their root as the attacker argument
+                mine = _hits.Count(h => h.Target == foe);
+                theirs = _hits.Count(h => h.Target == ally);
             }
-            Check(fought, $"and it fights a Vukah: {string.Join("; ", _hits.Take(6).Select(h => $"{h.Attacker}->{h.Target}"))}");
+            Check(mine > 0 && theirs > 0, $"and it fights a Vukah: hits on the Vukah {mine}, on the ally {theirs}; seen {string.Join("; ", _hits.Take(6).Select(h => $"{h.Attacker}->{h.Target}"))}");
             Spawn.Destroy(foe);
             Spawn.Destroy(ally);
         }
@@ -103,7 +110,8 @@ public sealed partial class BlocksAbilitiesTestMod
         var costs = Enumerable.Range(0, 4).Select(k => seq?.GetNumber($"events[PayUsageCost#{k}].impactValues.0xaf236ece") ?? -1).ToArray();
         Check(costs.SequenceEqual(new double[] { 8, 8, 7, 7 }), $"and pays 15 mana a second, 8 then 7: {string.Join(",", costs)}");
         var spellItem = Content.Items.Get($"{Me}.held");
-        Info($"held beam item: {spellItem} channelled config {spellItem?.Get("impactValues.0xd2a76272")}");
+        try { Info($"held beam item: {spellItem}, channelled: {spellItem?.Get("impactValues[0xd2a76272]")}"); }
+        catch (Exception x) { Info($"held beam item: {spellItem} ({x.Message})"); }
 
         // the channel played on a character, Kiln holding its inputs: the beam comes, its program runs while the sequence holds
         var beamer = await Character(60, -10);
