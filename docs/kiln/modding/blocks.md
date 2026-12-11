@@ -78,7 +78,7 @@ An effect is what happens. It has no resource of its own: it becomes statements 
 | `At`, `AimRange` | Since 0.2.0-dev.32.37: where the effect's place is. `PlaceAt.Here` (the default) is where it happens. `PlaceAt.Aim` (JSON `"at": "aim"`) is the point the caster aims at, within `AimRange` metres (default 50, at most 200): the camera's view to the first surface, else the ground below ([Players.AimPoint](../services/player-state.md#aim-point-since-020-dev3237), read in the program through [`kiln.AimPoint`](../services/abilities.md#kilnaimpoint-since-020-dev3237)). It moves `Area`, `Spawns`, `Vfx`, `Sound`, `Dig` and a `Teleport` to the place. Damage, heals and statuses stay on the target. When the caster is no player or has no aim on the ground within reach, the place is where it happens |
 | `Teleport` | Since 0.2.0-dev.32.37: the target is moved; with `On = EffectOn.Caster`, the caster. `To = TeleportTo.Aim` (the default) moves it to the caster's aim within `AimRange`. `TeleportTo.Place` moves it to the effect's place, where it happens: where a projectile stopped, or with `On = Caster` in an `OnHit`, to what was hit. `TeleportTo.Respawn` (JSON `"to": "respawn"`) sends a player home to where they respawn ([`Players.RespawnPointOf`](../services/player-state.md#respawn-point-since-020-dev3237): a Flame Altar or save point, else the start location), landing on its pads as a respawn does: a recall. It is the game's own teleport (`Teleport.To`) with its ground search, two or three steps later. `Sight = true` (the default) stops it 0.6 m short of a wall or the ground in the way (`Queries.VoxelLineOfSightBetween` from its chest); `false` goes straight through. The aim is the client's camera, which a modified client can point anywhere, through a wall too: `Sight` is what keeps a blink on the caster's side of it, so leave it on unless the spell is meant to pass walls. The ground search takes the nearest walkable spot within about 10 m; where it finds none the target stands exactly at the point (with `Sight = false`, that can be against or in a wall). Kiln sets no other limit: a teleport into a protection zone or another player's base is the mod's choice. A blink: `new EffectBlock { On = EffectOn.Caster, Teleport = new TeleportBlock(), AimRange = 25 }` (JSON `{ "on": "caster", "teleport": {}, "aimRange": 25 }`) |
 | `Gives` | Since 0.2.0-dev.32.37: items given to the target; with `On = EffectOn.Caster`, the caster. `new GiveBlock { Item = "mana-shard", Count = 2 }` (JSON `"gives": { "item": "mana-shard", "count": 2 }`). `Item` is an item block of this mod by name, `"other-mod:name"`, or one of the game's items by name or id. `Count` is 1 to 65535. What does not fit a full inventory drops at their feet as the game's own pickup ([`Items.GiveOrDrop`](../services/items.md#give-or-drop-since-020-dev3237)). It runs on the server a step after the effect. A place without a target is refused when the block compiles |
-| `Leech` | Since 0.2.0-dev.32.37: shares of the damage the triggering hit actually dealt (what the target lost, after armour) that the caster gets back: `new LeechBlock { Health = 0.25f, Mana = 0.1f }` (JSON `"leech": { "health": 0.25, "mana": 0.1 }`). It is a copy of the game's own leech perks (`Perk_Leech_OnDamage_Dealt_Percentage_*`): the hit event's `healthChange` times the share, so it works where a hit is read, in a weapon's, armour's, perk's or talent's `OnHit` or `OnKill`. Anywhere else it is refused when the block compiles (lint [KL341](lint.md#kl341-leech-place) in a spell). For a spell's own hits, use a perk of the spell, or the C# recipe below (**Leech from code**) |
+| `Leech` | Since 0.2.0-dev.32.37: shares of the damage the triggering hit actually dealt (what the target lost, after armour) that the caster gets back: `new LeechBlock { Health = 0.25f, Mana = 0.1f }` (JSON `"leech": { "health": 0.25, "mana": 0.1 }`). It is a copy of the game's own leech perks (`Perk_Leech_OnDamage_Dealt_Percentage_*`): the hit event's `healthChange` times the share, so it works where a hit is read, in a weapon's, armour's, perk's or talent's `OnHit` or `OnKill`. Anywhere else it is refused when the block compiles (lint [KL341](lint.md#kl341-leech-place) in a spell). For a spell's own hits, give the caster a perk with the leech: since 0.2.0-dev.32.37 it runs on every hit of the spell's delivery ([Spell hits and triggers](#spell-hits-and-triggers)); or the C# recipe below (**Leech from code**) |
 | `Dig` | Since 0.2.0-dev.32.37: the ground at the effect's place is blasted out once, like a bomb's crater, by the game's own terraforming (`Terrain.Damage`, [terrain.md](../services/terrain.md#terrain-damage-since-020-dev3237)). `Radius` 0.25 to 8 m (default 2.5). `Strength` is one of the game's blasts (`DigStrength.Meteor` by default; `Soft`, `Tnt`, `TntT3`, `TntT4`, `Mine`, `Barrel`). `Along = true` blasts every `Radius` metres on the line from the caster's chest to the place, at most 16: a tunnel. `Keep` (default true) keeps the crater after a restart outside a base. The caster owns it: Kiln's protection zones apply, and for a player the game checks the right to terraform and to build in a base the blast touches. It runs on the server a step after the effect, and counts against the mod's blasts (8 start per step). Raising ground is not possible. A dig at the aim has no line-of-sight check: it digs where the client's camera points within `AimRange`, through a wall too, but always as the caster, so zones and base rights still hold. A dig never runs without its caster: when the server did not get who cast it (its signal queue was full), it is not dug and `kiln.log` says so once |
 
 The parts run in that order. Where there is no target, such as the place a projectile stopped, only an area, a spawn, a VFX, a sound and what is `On` the caster can happen: the block says so when it compiles.
@@ -136,9 +136,11 @@ A debuff also shows on the health bar over a creature that has it, in white like
 and with `Consume` the status ends with the last one (the game's buffs have no stacks, so it goes whole). Each application
 counts on its own: applied again, or refreshed with more time, it starts over. A hit counts when it is the game's (a
 weapon, a spell, a creature's attack) and takes health from another entity, once per creature (a hit on a weak spot is
-one hit on its creature; an area hit, one on each creature in it); the hits of effects do not count, so its own `Effects`
-cannot trigger it, unless `CountKilnHits` (JSON `"countKilnHits": true`) says Kiln's own hits count too (then bound it
-with `Hits` or `Consume`). Players, creatures and NPCs alike: the server reads the holder's buff slots at each hit.
+one hit on its creature; an area hit, one on each creature in it); a Kiln spell's or Kiln weapon's delivery hits count as
+the game's do (since 0.2.0-dev.32.37: [Spell hits and triggers](#spell-hits-and-triggers)); the hits of triggered effects do
+not count, so its own `Effects` cannot trigger it, unless `CountKilnHits` (JSON `"countKilnHits": true`) says Kiln's own hits
+count too: `Combat.Damage` hits and the hits of triggered effects, statuses and abilities (then bound it with `Hits` or
+`Consume`). Players, creatures and NPCs alike: the server reads the holder's buff slots at each hit.
 
 ```json
 "empower": { "name": "Empower", "kind": "buff", "seconds": 20, "tags": ["arcane"],
@@ -215,7 +217,27 @@ no damage a stun that hurts nothing.
 ## Spells
 `Cast` (`ManaCost`, `StaminaCost`, `Charges`, `Animation`, `ReleaseAt`), `Delivery`, `OnCast`, `Level`, `MaxCharges`, `Recipe`, `Description` (yours or none: never the text of the game spell it starts from). A cast takes its costs and `Charges` from the stack: 1 by default, 0 for a spell that is never used up. The tooltip's rows follow from the spell: mana, stamina, charge time, the first status's time, the first area's radius.
 
-A spell's own hits can't `Leech` (its programs read no hit: [KL341](lint.md#kl341-leech-place)): give the spell a perk with the leech, or leech from code with the C# recipe under [Effects](#effects) (**Leech from code**: `EntityDamagedEvent`, `Abilities.CauseOf`, `Combat.Heal`).
+A spell's own programs can't `Leech` (they read no hit: [KL341](lint.md#kl341-leech-place)): give the caster a perk with the leech, which runs on every hit of the spell ([Spell hits and triggers](#spell-hits-and-triggers)), or leech from code with the C# recipe under [Effects](#effects) (**Leech from code**: `EntityDamagedEvent`, `Abilities.CauseOf`, `Combat.Heal`).
+
+### Spell hits and triggers
+Since 0.2.0-dev.32.37 every hit of a spell's delivery is its caster's hit, as the game's own spell hits are: the main hit, a
+second `Damage`, a projectile's `OnHit`, each tick of a zone or a beam, an `Area` in them and `OnCast`. A perk's, a weapon's,
+an armour's or a talent's `OnHit`, `OnKill` and `Leech` run on each of them (before, only on the main one), and so does a
+status's `OnHitDealt`. The same goes for a Kiln weapon's or ammunition's own delivery (a wand attack, an arrow's flight).
+
+What a trigger does is not a hit that triggers: the hits of an `OnHit`, `OnKill` or `OnHitTaken` effect, of a status (its ticks,
+`OnApply`, `OnHitDealt`, a shield's `OnAbsorb`) and of an ability's delivery (what an effect's `Casts` starts, an NPC's moves)
+carry the attack kind `Other` (`AttackCategories.Other`), which every trigger skips. So a perk whose `OnHit` deals damage, applies
+a burning status or casts an ability never runs itself again, whatever its `Chance`. Only a perk that `Spawns` a spell's own
+template (its projectile) by name makes hits that count again: bound it with `Chance`. A creature's summoned helpers hit as
+themselves, not as their caster. `Combat.Damage` from C# is true damage with no attack kind; whether a trigger sees it is the
+game's hit stream's business (combat.md, "Attack kinds": [combat.md](../services/combat.md)).
+```csharp
+// a staff's enhancement: once unlocked, every hit of every spell cast with the staff in hand gives back 10% of what it took
+// (a zone's ticks included)
+var thirst = Blocks.Define("thirst", new PerkBlock { Name = "Thirst", Value = "10%", OnHit = [new EffectBlock { Leech = new LeechBlock { Health = 0.1f } }] });
+Blocks.Define("thirsting-staff", new WeaponBlock { Name = "Thirsting Staff", Class = WeaponClass.Staff, Perks = [thirst] });
+```
 
 ### Held spells (channel)
 Since 0.2.0-dev.32.37 a spell can be held, as the game's Shroud Beam is: `Cast.Channel = new ChannelBlock { ManaPerSecond = 16 }`

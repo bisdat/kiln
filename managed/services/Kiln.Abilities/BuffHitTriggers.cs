@@ -21,9 +21,10 @@ public sealed record HitDealtOptions
     public bool Consume { get; init; }
 
     /// <summary>True: Kiln's own hits count too: <c>Combat.Damage</c> hits with the holder as attacker, and the hits of the
-    /// building blocks' effects (which carry <see cref="AttackCategories.Other"/>; so do the game's few hits of that kind,
-    /// which count only with this). False (the default): only the game's hits count, so a handler's or an effect's own
-    /// damage never triggers it again. With it on, a handler that deals damage as the holder counts its own hit: bound it
+    /// building blocks' triggered effects, statuses and abilities (which carry <see cref="AttackCategories.Other"/>; so do the
+    /// game's few hits of that kind, which count only with this). False (the default): only the game's hits count, and a Kiln
+    /// spell's or Kiln weapon's own delivery hits, which are not marked (since 0.2.0-dev.32.37), so a handler's or an effect's
+    /// own damage never triggers it again. With it on, a handler that deals damage as the holder counts its own hit: bound it
     /// with <see cref="Hits"/> or <see cref="Consume"/>, or it runs again on each of them.</summary>
     public bool CountKilnHits { get; init; }
 }
@@ -61,7 +62,7 @@ public static partial class Abilities
     /// or an NPC, on its tick-thread <see cref="EntityDamagedEvent"/> (the target already lost the health). With
     /// <see cref="HitDealtOptions.Hits"/> only the next N hits of each application count; <see cref="HitDealtOptions.Attacks"/>
     /// filters by kind (melee, ranged, magic); <see cref="HitDealtOptions.Consume"/> takes the buff off with the last one. What
-    /// counts: a game hit (not a <c>Combat.Damage</c> call, not a hit of Kiln's building blocks' own effects, which carry
+    /// counts: a game hit (not a <c>Combat.Damage</c> call, not a hit of Kiln's building blocks' triggered effects, which carry
     /// <see cref="AttackCategories.Other"/>, so a handler's or an effect's own damage never counts; <see cref="HitDealtOptions.CountKilnHits"/>
     /// counts those too) that took health from another entity. One hit counts once: a hit on a weak spot with health of its
     /// own reports the weak spot and the creature (two <see cref="EntityDamagedEvent"/>s), and counts as one hit on the

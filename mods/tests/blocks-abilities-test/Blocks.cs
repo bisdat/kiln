@@ -104,5 +104,6 @@ public sealed partial class BlocksAbilitiesTestMod
         Blocks.Define("stop-meteor", new TriggerBlock { On = PlayerStateRef.Eating, Item = Meteor, Stop = true });
         Blocks.Define("cake", new ItemBlock { Name = "Cake", Kind = ItemKind.Consumable, OnUse = [new EffectBlock { Heal = 1 }], OnEat = [new EffectBlock { Restores = Restore.Mana(4) }], CanEat = new EatRule { Unless = [PlayerStateId.Sleeping] } });
         Blocks.Define("ration", new ItemBlock { Name = "Ration", Kind = ItemKind.Consumable, OnUse = [new EffectBlock { Heal = 1 }], OnEat = [new EffectBlock { Restores = Restore.Mana(4) }], CanEat = new EatRule { When = [PlayerStateId.Sitting], OnRefused = [new EffectBlock { Applies = mark }] } });
+        DefineKilnHits();  // debuff-perkhits (32.37): PerkKilnHits.cs
     }
 }

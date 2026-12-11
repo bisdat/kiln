@@ -5,7 +5,11 @@
 //  - Area: the query forEachEntityWithFactionInRange (as an area spell does): it runs with or without a player near, so what a
 //    lab proves is what a game runs. The game's own AoE reads collision events instead, which need terrain streamed near a player.
 //  - A hit from an effect is marked with the attack category Other (no vanilla item uses it), and a weapon's OnHit skips marked hits:
-//    an effect that deals damage cannot trigger itself.
+//    an effect that deals damage cannot trigger itself. Since 0.2.0-dev.32.37 (debuff-perkhits) the hits of a spell's or an item's own
+//    delivery are not marked (Marked false: a projectile's, a zone's, a beam's, their onCast's): they are the caster's hits, as the
+//    game's own spell hits are, so a perk's or a weapon's OnHit and Leech run on them. Every trigger (a weapon's, armour's, perk's or
+//    talent's OnHit, OnKill, OnHitTaken; a status's programs and its OnHitDealt; a shield's OnAbsorb) and an ability's delivery (what
+//    an effect's Casts starts) still mark theirs, so nothing an on-hit effect does, directly or through a status or a cast, runs it again.
 namespace Kiln;
 
 internal sealed partial class EffectEmitter
@@ -40,6 +44,11 @@ internal sealed partial class EffectEmitter
     /// count in a real cast, while its own value stands when nothing was used (a RunImpact). A <see cref="DamageBlock.Flat"/> one does not.</summary>
     public bool Primary { get; set; }
 
+    /// <summary>Whether this program's hits other than its main one carry <c>AttackCategories.Other</c>, the mark every on-hit trigger
+    /// skips (true, the default: a trigger's, a status's, an ability's). False for a spell's or an item's own delivery (since
+    /// 0.2.0-dev.32.37): its hits are the caster's, so on-hit effects and leech run on them.</summary>
+    public bool Marked { get; init; } = true;
+
     /// <summary>The main hit found, for the spell's item.</summary>
     public DamageBlock? PrimaryDamage { get; private set; }
     /// <summary>The first area's radius and the first status's seconds: the tooltip's numbers.</summary>
@@ -63,6 +72,20 @@ internal sealed partial class EffectEmitter
     /// <summary>What every hit of this program deals beyond its numbers.</summary>
     internal HitScale Scale { get => _hits; init => _hits = value; }
     private sealed class HitsScope(HitScale? was) : IDisposable { public void Dispose() => _ambientHits = was; }
+    // Whether the delivery being lowered now is a spell's or an item's own (its hits unmarked: Marked false): set around one delivery's
+    // lowering as the scale is, and read by the same delivery programs only
+    [ThreadStatic] private static bool _ambientOwn;
+    /// <summary>Whether the delivery programs made now mark their hits (false for a spell's or an item's own delivery).</summary>
+    internal static bool DeliveryMarked => !_ambientOwn;
+    private sealed class OwnScope(bool was) : IDisposable { public void Dispose() => _ambientOwn = was; }
+    /// <summary>The delivery programs made until the scope ends are a spell's or an item's own (<paramref name="own"/>): their hits are
+    /// not marked Other (Compiler.LowerDelivery).</summary>
+    internal static IDisposable OwnHits(bool own)
+    {
+        var was = _ambientOwn;
+        _ambientOwn = own;
+        return new OwnScope(was);
+    }
     /// <summary>The delivery programs made until the scope ends scale every hit so (Compiler.LowerDelivery).</summary>
     internal static IDisposable Hits(HitScale hits)
     {
@@ -322,6 +345,10 @@ internal sealed partial class EffectEmitter
         _b.Pop();
     }
 
+    // The attack kinds of the hits this program deals, in the order their effects were compiled (tests read them).
+    private readonly List<byte> _categories = new();
+    internal IReadOnlyList<byte> HitCategories => _categories;
+
     // The effect's damage setup variable and its hit's category, made once per effect (a Run native binds the same one).
     private readonly Dictionary<int, (int Damage, byte Category, bool Physical, bool Primary)> _damages = new();
     private readonly Dictionary<int, int> _attackMods = new();
@@ -341,7 +368,10 @@ internal sealed partial class EffectEmitter
         BitConverter.GetBytes(d.Metal).CopyTo(bytes, 44);
         BitConverter.GetBytes(d.Explosion).CopyTo(bytes, 48);
         var physical = d.Cut + d.Pierce + d.Blunt > 0;
-        var category = (byte)((physical ? Melee : Magic) | (main ? AoE : Other));
+        // the main hit is the spell's blast (Magic, Area); any other is marked Other where the program's hits are marked (a trigger's, a
+        // status's, an ability's), and is a plain hit of its kind in a spell's or an item's own delivery (debuff-perkhits, 32.37)
+        var category = (byte)((physical ? Melee : Magic) | (main ? AoE : Marked ? Other : 0));
+        _categories.Add(category);
         // In a program that runs with a used item the game writes the item's power into the first variable of this type, whatever its config
         // (0x192250, by way of the type scan at 0x98c9d0). So that variable is always this one: the main hit's, or else a spare nobody reads, and
         // the numbers an author wrote for every other hit stay as written.
@@ -437,7 +467,7 @@ internal sealed partial class EffectEmitter
     public static (Guid Guid, byte[] Blob, EffectEmitter E, string Listing) PointProgram(BlockContext ctx, string key, IReadOnlyList<EffectRef> effects, string path, bool primary)
     {
         var b = new ProgramBuilder(key);
-        var e = new EffectEmitter(b, ctx) { Primary = primary, Scale = DeliveryHits };
+        var e = new EffectEmitter(b, ctx) { Primary = primary, Scale = DeliveryHits, Marked = DeliveryMarked };
         var self = b.V("self", ImpactType.Entity);
         var origin = b.V("origin", ImpactType.Transform);
         var pos = b.V("position", ImpactType.Float3);
@@ -577,7 +607,7 @@ internal sealed partial class EffectEmitter
         const uint CfgAmmunition = 0x4baa194c, CfgUsedItem = 0x220e6b10, CfgMaterial = 0xbf09083f, CfgSpawn = 0xf6a785cd, CfgSpawn2 = 0x29aa2976, CfgNoise = 0xa19409b2;
         const uint MaterialWater = 0x69ff9049;
         var b = new ProgramBuilder(key) { Streams = 1 << 0 };
-        var e = new EffectEmitter(b, ctx) { Primary = primary, Scale = DeliveryHits };
+        var e = new EffectEmitter(b, ctx) { Primary = primary, Scale = DeliveryHits, Marked = DeliveryMarked };
         var all = b.V("collisions", ImpactType.EventStream);
         var notFriends = b.V("notFriends", ImpactType.EventStream);
         var notOurs = b.V("notOurs", ImpactType.EventStream);
@@ -609,7 +639,7 @@ internal sealed partial class EffectEmitter
         b.Pop();
         if (onCast is { Count: > 0 })
         {
-            var cast = new EffectEmitter(b, ctx, e.Caster, 1000);
+            var cast = new EffectEmitter(b, ctx, e.Caster, 1000) { Marked = e.Marked };
             cast.OnTarget(onCast, e.Caster, onCastPath);
             e._areas.AddRange(cast._areas);
         }

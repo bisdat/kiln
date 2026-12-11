@@ -86,7 +86,7 @@ internal sealed partial class EffectEmitter
     public static (Guid Guid, byte[] Blob, EffectEmitter E, string Listing) DeliveryProgram(BlockContext ctx, string key, PlacedDelivery d, string path, IReadOnlyList<EffectRef>? onCast, string onCastPath, bool primary)
     {
         var b = new ProgramBuilder(key);
-        var e = new EffectEmitter(b, ctx) { Primary = primary, Scale = EffectEmitter.DeliveryScale };
+        var e = new EffectEmitter(b, ctx) { Primary = primary, Scale = EffectEmitter.DeliveryScale, Marked = EffectEmitter.DeliveryMarked };
         var self = b.V("self", ImpactType.Entity);
         var origin = b.V("origin", ImpactType.Transform);
         var pos = b.V("position", ImpactType.Float3);
@@ -100,7 +100,7 @@ internal sealed partial class EffectEmitter
         e._originPosition = pos;
         if (onCast is { Count: > 0 })
         {
-            var cast = new EffectEmitter(b, ctx, e.Caster, 1000);
+            var cast = new EffectEmitter(b, ctx, e.Caster, 1000) { Marked = e.Marked };
             cast.OnTarget(onCast, e.Caster, onCastPath);
             e._areas.AddRange(cast._areas);
             e.Adopt(cast);
@@ -169,7 +169,7 @@ internal sealed partial class EffectEmitter
         IReadOnlyList<EffectRef>? onCast, string onCastPath, bool primary)
     {
         var b = new ProgramBuilder(key) { Streams = 1 << 0 };
-        var e = new EffectEmitter(b, ctx) { Primary = primary };
+        var e = new EffectEmitter(b, ctx) { Primary = primary, Marked = EffectEmitter.DeliveryMarked };
         var all = b.V("collisions", ImpactType.EventStream);
         var notOurs = b.V("notOurs", ImpactType.EventStream);
         var streamType = b.VByte("onCollision", ImpactType.StreamType, 0);
@@ -191,7 +191,7 @@ internal sealed partial class EffectEmitter
         b.Pop();
         if (onCast is { Count: > 0 })
         {
-            var cast = new EffectEmitter(b, ctx, e.Caster, 1000);
+            var cast = new EffectEmitter(b, ctx, e.Caster, 1000) { Marked = e.Marked };
             cast.OnTarget(onCast, e.Caster, onCastPath);
             e._areas.AddRange(cast._areas);
             e.Adopt(cast);

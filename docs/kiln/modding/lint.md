@@ -737,9 +737,12 @@ A `leech` (since 0.2.0-dev.32.37) in a spell block: inline anywhere in the spell
 back a share of the hit that triggered its effect, and only a wielder's `onHit` or `onKill` (a weapon's, armour's, perk's or
 talent's) reads one; a spell's programs read none, and Kiln.Blocks refuses the spell when it compiles it.
 ```text
-blocks/spells.json:5:24: error KL341: spell "inline": leech gives back a share of the hit that triggered the effect, and a spell's programs read none; for a spell's own hits, give the spell a perk with the leech, or use the C# recipe (EntityDamagedEvent, Abilities.CauseOf, Combat.Heal: docs/kiln/modding/blocks.md, "Leech from code")
+blocks/spells.json:5:24: error KL341: spell "inline": leech gives back a share of the hit that triggered the effect, and a spell's programs read none; for a spell's own hits, give the caster a perk with the leech (a perk's leech runs on every hit of a spell's delivery since 0.2.0-dev.32.37), or use the C# recipe (EntityDamagedEvent, Abilities.CauseOf, Combat.Heal: docs/kiln/modding/blocks.md, "Leech from code")
 ```
-Fix: move the leech to a perk the spell grants, or leech from code ([Leech from code](blocks.md#effects)).
+Fix: move the leech to a perk: since 0.2.0-dev.32.37 a perk's (a weapon's, armour's, talent's) `onHit` and its leech run on every
+hit of a spell's delivery, its projectile's, zone's and beam's, not only the main one ([Spell hits and triggers](blocks.md#spell-hits-and-triggers)).
+The perk can be the spell's own (an eternal spell's enhancement) or one the caster wears. Or leech from code
+([Leech from code](blocks.md#effects)).
 
 ## KL35x: mod values (mod-values/*.json)
 What [Kiln.ModValues](schemas/kiln-mod-values.md) refuses when it loads a mod's value definitions, beyond what the schema says.

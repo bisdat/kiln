@@ -250,9 +250,11 @@ public sealed record PerkBlock : IBlock, ITweakable
     public string? Icon { get; init; }
     /// <summary>Stats changed on whoever wears or wields it: <c>Modifies = { [Stat.MaxHealth] = 40 }</c>.</summary>
     public IDictionary<Stat, double> Modifies { get; init; } = new Dictionary<Stat, double>();
-    /// <summary>What every hit they land does to what was hit.</summary>
+    /// <summary>What every hit they land does to what was hit: the game's hits and, since 0.2.0-dev.32.37, every hit of a Kiln
+    /// spell's or Kiln weapon's delivery (a zone's ticks, a projectile's hits), not only its main one. The hits of what a trigger
+    /// does (this perk's own effects, a status it applies, an ability it casts) never run it.</summary>
     public HitsRef? OnHit { get; init; }
-    /// <summary>What a hit that kills does to what it killed.</summary>
+    /// <summary>What a hit that kills does to what it killed (the same hits as <see cref="OnHit"/>).</summary>
     public HitsRef? OnKill { get; init; }
     /// <summary>What every hit they take does to whoever dealt it.</summary>
     public HitsRef? OnHitTaken { get; init; }

@@ -105,6 +105,8 @@ CONFIG_KINDS = (
     ("scaledFloat", "keen::impact::ScaledFloatImpactConfig", "float"),
     ("scaledTime", "keen::impact::ScaledTimeImpactConfig", "time"),
     ("scaledUint32", "keen::impact::ScaledUint32ImpactConfig", "whole"),
+    # debuff-perkhits (32.37): a buff reference (items.debuff): its value a 16-byte BuffTypeReference the game hashes to the buff's id
+    ("buff", "keen::impact::BuffImpactConfig", "ref"),
 )
 
 
@@ -686,7 +688,7 @@ def check_conv(db, q, conv, types, row, spec):
                 errs.append(f"{q}: no scaled config type of this build has the member {member!r}")
         # dev.32 J1c: the build's config kinds hold their values in their kinds' storage (a kind the build lacks is fine)
         stores = {"whole": lambda r: r["kind"] in INT_RANGE, "float": lambda r: r["kind"] in FLOATS,
-                  "time": lambda r: r["name"] == "keen::Time"}
+                  "time": lambda r: r["name"] == "keen::Time", "ref": lambda r: r["kind"] in (K_OBJECT_REF, K_GUID)}
         for kind, type_name, storage in CONFIG_KINDS:
             if db.get(type_name) is None:
                 continue

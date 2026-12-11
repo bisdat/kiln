@@ -170,7 +170,9 @@ pub struct FieldResult {
 /// dev.32 J1c: the scaled configs (a gem's values, which the game grows with the gem's level) and the unsigned whole-number ones
 /// are kinds of their own: a scaled config keeps its value at another place than a plain one of the same storage, so the
 /// evidence of one never stands for the other (`CONFIG_KIND_TABLE`).
-pub const CONFIG_KINDS: [&str; 9] = ["sint32", "float", "time", "enum", "uint32", "scaledSint32", "scaledFloat", "scaledTime", "scaledUint32"];
+/// debuff-perkhits (32.37): `buff` (a BuffImpactConfig, items.debuff): its raw value is the 16-byte reference, which the game hashes
+/// (FNV-1a) to the buff's id; one round trip proves it, the reference read back as the buff Kiln wrote (`buffRef`).
+pub const CONFIG_KINDS: [&str; 10] = ["sint32", "float", "time", "enum", "uint32", "scaledSint32", "scaledFloat", "scaledTime", "scaledUint32", "buff"];
 
 /// What proves an impact-config kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,7 +208,7 @@ pub struct ConfigKind {
     pub recorded_at_zero: bool,
 }
 
-pub const CONFIG_KIND_TABLE: [ConfigKind; 9] = [
+pub const CONFIG_KIND_TABLE: [ConfigKind; 10] = [
     ConfigKind { name: "sint32", game_type: Some("keen::impact::Sint32ImpactConfig"), proof: KindProof::Whole, compares_as: "float", missing: MISSING_SINT32, recorded_at_zero: true },
     ConfigKind { name: "float", game_type: Some("keen::impact::FloatImpactConfig"), proof: KindProof::Fraction, compares_as: "float", missing: MISSING_FLOAT, recorded_at_zero: true },
     ConfigKind { name: "time", game_type: Some("keen::impact::TimeImpactConfig"), proof: KindProof::Trip, compares_as: "time", missing: MISSING_TIME, recorded_at_zero: false },
@@ -216,6 +218,7 @@ pub const CONFIG_KIND_TABLE: [ConfigKind; 9] = [
     ConfigKind { name: "scaledFloat", game_type: Some("keen::impact::ScaledFloatImpactConfig"), proof: KindProof::Fraction, compares_as: "float", missing: MISSING_SCALED_FLOAT, recorded_at_zero: false },
     ConfigKind { name: "scaledTime", game_type: Some("keen::impact::ScaledTimeImpactConfig"), proof: KindProof::Trip, compares_as: "time", missing: MISSING_SCALED_TIME, recorded_at_zero: false },
     ConfigKind { name: "scaledUint32", game_type: Some("keen::impact::ScaledUint32ImpactConfig"), proof: KindProof::Unsigned, compares_as: "float", missing: MISSING_SCALED_UINT32, recorded_at_zero: false },
+    ConfigKind { name: "buff", game_type: Some("keen::impact::BuffImpactConfig"), proof: KindProof::Trip, compares_as: "buffRef", missing: MISSING_BUFF, recorded_at_zero: false },
 ];
 
 /// A config kind by its producer name.
@@ -239,6 +242,7 @@ pub const MISSING_SCALED_FLOAT: &str = "impact config: the build has scaled floa
 pub const MISSING_SCALED_TIME: &str = "impact config: the build has scaled time configs, but no scaled time round trip";
 pub const MISSING_SCALED_UINT32: &str = "impact config: the build has scaled unsigned whole-number configs, but no scaled uint32 whole round \
                                          trip, named fractional refusal and negative refusal";
+pub const MISSING_BUFF: &str = "impact config: the build has buff configs, but no round trip of one (a buff written and read back through its reference)";
 pub const MISSING_UNKNOWN: &str = "impact config: the lab could not read the config kind of some entries that hold it";
 pub const MISSING_NONE: &str = "impact config: no entry of the build holds it";
 pub const MISSING_KINDS: &str = "impact config: the lab did not count the config kinds of the build; need a Sint32 whole round trip, a named \
@@ -374,6 +378,11 @@ fn raw_mismatch(row: &Row, raw: &[Value], kiln: &Value, config_kind: Option<&str
         "position" => num(first).zip(num(kiln)).is_some_and(|(fx, m)| (fx / 4294967296.0 - m).abs() <= 1e-6 * m.abs().max(1.0)),
         "enum" => first.as_str().is_some() && first.as_str() == kiln.as_str().and_then(|k| row.values.get(k)).map(String::as_str),
         "rawEnum" => first.as_str().is_some() && first.as_str() == kiln.as_str(),
+        // debuff-perkhits (32.37): a buff reference (the producer's GUID text of the 16 bytes) against the Kiln id of a game buff,
+        // game:buff_<its 32-bit id>: the game finds the buff by the FNV-1a of the reference, so the reference names the buff when
+        // they agree (whatever 16 bytes Kiln chose); a buff of a mod (another id) is not judged here
+        "buffRef" => first.as_str().and_then(buff_id_of_reference).zip(kiln.as_str().and_then(|k| k.strip_prefix("game:buff_")))
+            .is_some_and(|(id, hex)| u32::from_str_radix(hex, 16).ok() == Some(id)),
         "flags" => {
             let want: Option<std::collections::BTreeSet<String>> =
                 kiln.as_array().and_then(|a| a.iter().map(|k| k.as_str().and_then(|k| row.values.get(k)).cloned()).collect());
@@ -393,6 +402,22 @@ fn raw_mismatch(row: &Row, raw: &[Value], kiln: &Value, config_kind: Option<&str
         _ => true,
     };
     (!agree).then(|| format!("values {} do not give {kiln}", Value::Array(raw.to_vec())))
+}
+
+/// The game's id of the buff a reference names: the FNV-1a of its 16 bytes as the game stores them (a GUID's text in .NET's order:
+/// the first three groups little-endian). None for text that is no GUID.
+pub(crate) fn buff_id_of_reference(guid: &str) -> Option<u32> {
+    let hex: String = guid.chars().filter(|c| *c != '-').collect();
+    if hex.len() != 32 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let b: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap_or(0)).collect();
+    let order = [3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15];
+    let mut h: u32 = 0x811c9dc5;
+    for i in order {
+        h = (h ^ b[i] as u32).wrapping_mul(0x01000193);
+    }
+    Some(h)
 }
 
 /// A raw map key as the registry names it: "0x" and 8 lower-case hex digits.
@@ -1209,6 +1234,47 @@ pub(crate) mod tests {
                                 "refusalReason": "not_exact: value cannot be represented exactly", "refusalCode": "not_exact", "readBack": 2, "rawAfter": [2]}));
         let f = run(vec![whole, refused], json!({"sint32": 3, "float": 0, "unknown": 0}));
         assert!(f.ok && !f.kinds.contains_key("time") && !f.kinds.contains_key("enum"), "{f:?}");
+    }
+
+    /// debuff-perkhits (32.37, items.debuff): a buff config (BuffImpactConfig) is a kind of its own: its raw value is the reference's
+    /// GUID text, which must hash (FNV-1a of the 16 bytes as the game stores them) to the id of the game buff the Kiln value names;
+    /// one round trip proves the kind; a build without buff configs records nothing for it
+    #[test]
+    fn a_buff_config_is_proven_by_a_reference_round_trip() {
+        // the game's Poisoned (0x5f425faf) and Burning (0x25e2886a), as Kiln writes their references (registry/buff_ref.h)
+        const POISONED: &str = "6059524b-6e67-7c75-838a-91981b8f20f4";
+        const BURNING: &str = "6059524b-6e67-7c75-838a-91986977b728";
+        assert_eq!(buff_id_of_reference(POISONED), Some(0x5f425faf));
+        assert_eq!(buff_id_of_reference(BURNING), Some(0x25e2886a));
+        assert_eq!(buff_id_of_reference("not a guid"), None);
+        let mut map = map_with_float_cap();
+        map.get_mut("plans").unwrap().rows.get_mut("cap").unwrap().conv = "impactConfig".into();
+        map.get_mut("plans").unwrap().rows.get_mut("cap").unwrap().backend = "live".into();
+        let bytes = "ab".repeat(32);
+        let trip = json!({"field": "plans.cap", "entry": "game:gem", "configKind": "buff", "read": "game:buff_5f425faf", "rawBefore": [POISONED],
+                          "probe": "game:buff_25e2886a", "readBack": "game:buff_25e2886a", "rawAfter": [BURNING],
+                          "reverted": true, "bytesBefore": bytes, "bytesAfter": bytes});
+        let run = |samples: Vec<Value>, kinds: Value| {
+            let n: u64 = kinds.as_object().unwrap().values().filter_map(Value::as_u64).sum();
+            let names: Vec<String> = (0..n).map(|i| format!("game:e{i}")).collect();
+            let values = cap_holders(&names.iter().map(String::as_str).collect::<Vec<_>>());
+            let suite = parse(&json!({"format": 1, "kind": KIND, "side": "server", "exeSha256": SHA, "generation": "live",
+                                     "regmapDigest": DIGEST, "kinds": {"plans.cap": kinds}, "samples": samples}).to_string()).unwrap();
+            super::check(&map, "server", SHA, DIGEST, &[suite], Some(&values)).fields.remove("plans.cap").unwrap()
+        };
+        let f = run(vec![trip.clone()], json!({"sint32": 0, "float": 0, "buff": 8, "unknown": 0}));
+        assert!(f.ok, "{f:?}");
+        assert!(f.kinds["buff"].starts_with("proven (8 entries"), "{f:?}");
+        // a reference that names another buff than the one written: a wrong value
+        let mut off = trip.clone();
+        off["rawAfter"] = json!([POISONED]);
+        assert!(!run(vec![off], json!({"buff": 8})).problems.is_empty());
+        // buff configs on the build but no round trip of one: not proven
+        let f = run(vec![], json!({"buff": 8}));
+        assert!(!f.ok && f.missing.contains(&MISSING_BUFF.to_string()), "{f:?}");
+        // a build without buff configs records no buff kind
+        let f = run(vec![trip], json!({"sint32": 0, "float": 0, "buff": 0, "time": 1}));
+        assert!(!f.kinds.contains_key("buff"), "{f:?}");
     }
 
     /// dev.32 round 2 (impacts.pushBack): an enum config is a kind of its own: its raw value is the game's name the row's values

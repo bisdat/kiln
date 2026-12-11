@@ -51,6 +51,10 @@ void spells_world() {
     mem<uint32_t>(SEQ_AT, fnv(SA));
     std::memcpy(g_arena + SEQ_AT + 0x10, SA, 16);
     std::memcpy(g_arena + DEBUFF_AT, BA, 16);
+    // the world's buffs section: Poisoned, a record with its id and no GUID (as kiln.gamedata reads every game buff)
+    Entry poisoned;
+    poisoned.id = 0x5f425fafu, poisoned.name = "buff_5f425faf";
+    g_gd_sections[KILN_GD_BUFFS].entries["buff_5f425faf"] = poisoned;
     // the sword has a sequence entry and a debuff config; the wood has neither (no use, no hit config)
     g_item_slot_hook = [](const Entry& e, const std::string& path, GdValueSlot* out, std::string* why, bool* mine) {
         const bool seq_id = path == "sequences[0].sequenceId", seq = path == "sequences[0].sequence";
@@ -82,6 +86,10 @@ void spells_world() {
         in.ids["impacts|more:bolt"] = guid_text(TMOD);  // a mod's own template: an impacts entry, no templates id
         in.ids["abilities|game:cast_a"] = guid_text(SA), in.ids["abilities|more:cast_b"] = guid_text(SB);
         in.ids["buffs|game:buff_a"] = guid_text(BA), in.ids["buffs|game:buff_b"] = guid_text(BB);
+        // debuff-perkhits (32.37): a game buff as the world names it, by its 32-bit id alone (a BuffType record holds no GUID; nothing in
+        // the game data references this one), and a number of no buff of this world
+        in.nums["buffs|game:buff_5f425faf"] = 0x5f425fafu;
+        in.nums["buffs|game:buff_0badf00d"] = 0x0badf00du;
         for (const char* f : {"items.placedTemplate", "items.ability", "items.debuff", "items.debuffDuration"}) in.decoded.insert(f);
     };
 }
@@ -176,6 +184,38 @@ void debuff_config() {
     check(bytes_are(DEBUFF_AT, BA) && !r3.reason.empty(), "an id that is no buff is refused (" + r3.reason + ")");
 }
 
+// debuff-perkhits (32.37): a game buff the world knows by its 32-bit id alone (every game buff: the lab's Poisoned was refused as "no
+// entry of buffs in this world") is written as 16 bytes whose FNV-1a is that id, the reference the game hashes to find the buff; it
+// reads back as the buff, the same bytes every time (a server and its clients write one reference), and a number no buff of this
+// world has stays refused.
+void debuff_by_number() {
+    fresh();
+    RegistryLiveReply reply;
+    const auto h = change(74, "d", "[{" + sword + R"("field":"debuff","op":"game:buff_5f425faf"}])", &reply);
+    uint8_t now[16];
+    for (int i = 0; i < 16; ++i) now[i] = ::at<uint8_t>(DEBUFF_AT + i);
+    check(reply.outcome == RegistryLiveOutcome::Applied && fnv(now) == 0x5f425fafu,
+          "a buff known by its id alone is written as a reference the game hashes to it: " + reply.reason + " (FNV-1a " + std::to_string(fnv(now)) + ")");
+    check(read("game:sword_t2", "debuff") == "\"game:buff_5f425faf\"", "and reads back as the buff: " + read("game:sword_t2", "debuff"));
+    uint8_t again[16];
+    check(registry::buffref::bytes_with_fnv(0x5f425fafu, again) && std::memcmp(again, now, 16) == 0 &&
+              registry::buffref::bytes_with_fnv_uncached(0x5f425fafu, again) && std::memcmp(again, now, 16) == 0,
+          "the bytes for one id are the same every time (cached or made again)");
+    // the bytes Kiln.Abilities' managed Buffs.GuidWithId makes for the id (Kiln.Blocks.Tests RemoveBuffTests pins the same 16 bytes)
+    const uint8_t managed[16] = {0x4b, 0x52, 0x59, 0x60, 0x67, 0x6e, 0x75, 0x7c, 0x83, 0x8a, 0x91, 0x98, 0x1b, 0x8f, 0x20, 0xf4};
+    check(std::memcmp(now, managed, 16) == 0, "they are the managed helper's bytes for the id");
+    registry_live_revert(74, h, &reply);
+    check(bytes_are(DEBUFF_AT, BA), "revert puts the config's buff back");
+    RegistryLiveReply r2;
+    change(75, "e", "[{" + sword + R"("field":"debuff","op":"game:buff_0badf00d"}])", &r2);
+    check(bytes_are(DEBUFF_AT, BA) && r2.reason.find("is no entry of buffs") != std::string::npos,
+          "a number no buff of this world has is refused (" + r2.reason + ")");
+    for (uint32_t id : {0u, 1u, 0xffffffffu, 0x25e2886au, 0x81456618u}) {
+        uint8_t b[16];
+        check(registry::buffref::bytes_with_fnv_uncached(id, b) && fnv(b) == id, "16 bytes found for id " + std::to_string(id));
+    }
+}
+
 // More Spells (work-df, 12-11): a start whose packs edit no items has a partial base whose ids name no item, so a block's item
 // clone of a game spell was adopted as "no items entry on this build" and every alter of it refused. An adoption that cannot
 // name a base there now prepares the whole base (which adopts again).
@@ -227,6 +267,7 @@ int main() {
     if (!registry::map::load_dir(KILN_REGMAP_DIR, "server", "f0d824be7fcd48ebfe2458ff5c28da26060c2074e3ec1fcac587e5a1d508aeb2", g_regmap.get(), &errs)) return 2;
     int failed = 0;
     const std::pair<const char*, void (*)()> tests[] = {{"placed_template", placed_template}, {"ability_pair", ability_pair}, {"debuff_config", debuff_config},
+                                                         {"debuff_by_number", debuff_by_number},
                                                          {"adoption_prepares_a_partial_base", adoption_prepares_a_partial_base}};
     for (const auto& [name, fn] : tests) {
         try {

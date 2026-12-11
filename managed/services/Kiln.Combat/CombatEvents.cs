@@ -94,8 +94,10 @@ public enum AttackCategories : byte
     Magic = 0x4,
     /// <summary>A tool's hit (an axe or pickaxe at work).</summary>
     Tool = 0x8,
-    /// <summary>The game's Other kind. Kiln's building blocks mark their own effects' hits with it, so that a trigger on hits
-    /// does not run on the hits its own effects deal.</summary>
+    /// <summary>The game's Other kind. Kiln's building blocks mark the hits of their triggered effects with it (an
+    /// <c>OnHit</c>, <c>OnKill</c> or <c>OnHitTaken</c> effect, a status's programs, an ability's delivery), so that a trigger
+    /// on hits does not run on what a trigger did. A spell's or a Kiln weapon's own delivery hits are not marked (since
+    /// 0.2.0-dev.32.37): they carry their kind, as the game's spell hits do.</summary>
     Other = 0x10,
     /// <summary>An area attack (an explosion, a spell's blast); most also carry the kind that made them.</summary>
     Area = 0x20,

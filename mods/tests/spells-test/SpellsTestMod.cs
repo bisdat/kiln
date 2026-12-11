@@ -11,7 +11,7 @@
 //    PlayerStates.Diagnostics.LabUseItem (KILN_PLAYERSTATE_LAB=1, no cost item): the game's cast, spawn, hit and consume, without
 //    the staff's state machine. zap launches its projectile, which hits a training doll in front of the bot; the eternal twin does
 //    the same at its own level; the cloned item launches the cloned projectile its placedTemplate names, and its hit applies its
-//    debuff to a Vukah. A charge is not taken this way (the consume takes the staff's ammunition, which a lab use has none of), so
+//    debuff to a Vukah; a cloned Fireball (ember) applies Burning for the item's debuffDuration (debuff-perkhits, 32.37). A charge is not taken this way (the consume takes the staff's ammunition, which a lab use has none of), so
 //    the twin's "never used up" is reported, not proven;
 //  - the eternal twin's item: its perk slots, an affix added to it, a rarity step on it;
 //  - "ward"'s Bonus (Health 40): the item names the game's equipment impact (the staff's), and with a staff in hand (the hotbar
@@ -30,8 +30,8 @@ namespace SpellsTest;
 
 public sealed class SpellsTestMod : Mod
 {
-    private const string Poisoned = "game:buff_5f425faf";
-    private const uint PoisonedId = 0x5f425faf;
+    private const string Poisoned = "game:buff_5f425faf", Burning = "game:buff_25e2886a";
+    private const uint PoisonedId = 0x5f425faf, BurningId = 0x25e2886a;
     // keen::ImpactEquippedItems: 0 the held item, 10 the spell (filled only while a staff is the ranged weapon in use)
     private const int HeldImpact = 0, SpellImpact = 10;
     private const string Staff = "Weapon_T1_2H_Staff_01";
@@ -84,6 +84,9 @@ public sealed class SpellsTestMod : Mod
         for (var i = 0; i < n; i++) await Context.Scheduler.NextTick();
     }
     private static string? Value(GameDataEntry? e, string path) => e?.GetJson(path)?["value"]?.ToJsonString();
+    // the ember is a Fireball (fire damage); the clone an Ice Bolt
+    private static bool IsFire(GameDataEntry? e) => Value(e, "damageSetup.distribution.magicalFireDamage") is { } f &&
+        double.TryParse(f, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var x) && x > 0;
 
     private async Task Run()
     {
@@ -124,17 +127,30 @@ public sealed class SpellsTestMod : Mod
             $"lance keeps the Ice Bolt's cast and projectile: {Value(lance, "sequences[0].sequence")}, {Value(lance, "equipment.placedEntity")}");
         Check(Value(lance, "impactValues.0x579b2657") is { } ct && Math.Abs(double.Parse(ct, System.Globalization.CultureInfo.InvariantCulture) - 0.7) < 1e-4, $"and takes the block's charge time: {Value(lance, "impactValues.0x579b2657")}");
 
-        string? placed = null, ability = null, debuff = null;
+        string? placed = null, ability = null, debuff = null, emberDebuff = null;
+        double? emberSeconds = null;
         Registries.Read(view =>
         {
             var it = view.Items["spells-test:clone"];
             placed = it.PlacedTemplate?.ToString();
             ability = it.Ability?.ToString();
             debuff = it.Debuff?.ToString();
+            var ember = view.Items["spells-test:ember"];
+            emberDebuff = ember.Debuff?.ToString();
+            emberSeconds = ember.DebuffDuration.TotalSeconds;
         });
         Check(placed == "spells-test:bolt", $"items.placedTemplate of the clone reads the cloned projectile: {placed}");
         Check(ability == "spells-test:quick-cast", $"items.ability of the clone reads the cloned cast: {ability}");
         Check(debuff == Poisoned, $"items.debuff of the clone reads Poisoned: {debuff}");
+        Check(emberDebuff == Burning && emberSeconds is { } es && Math.Abs(es - 7) < 1e-6, $"the ember (a cloned Fireball) reads Burning for 7 s: {emberDebuff}, {emberSeconds}");
+        // debuff-perkhits (32.37): the live edit lands in the game's item (the lab's r5/r6 read the model, while the live write was refused
+        // as "no entry of buffs in this world": a game buff has no GUID, so Kiln writes 16 bytes whose FNV-1a is its id)
+        foreach (var (name, want) in new[] { ("spells-test:clone", PoisonedId), ("spells-test:ember", BurningId) })
+        {
+            var item = Items.Search("Kiln_Registry_items_", 8).Select(i => Content.ItemData.Get(i.Name)).FirstOrDefault(e => e != null && IsFire(e) == (name == "spells-test:ember"));
+            var text = Value(item, "impactValues.0x5adb2644")?.Trim('"');
+            Check(Guid.TryParse(text, out var g) && Abilities.IdOf(g) == want, $"{name}'s game item holds the buff's reference (FNV-1a 0x{want:x8}): {text} -> 0x{(Guid.TryParse(text, out var g2) ? Abilities.IdOf(g2) : 0):x8}");
+        }
 
         // which items name an equipment impact (equipment_impacts spawns it for the item's impact slot: slot 10 for the spell)
         foreach (var n in new[] { "Ammo_T5_Spell_Fog_Beam_Channel_lvl30", "Ammo_T4_Spell_Fog_Meteor_lvl27", "Ammo_T1_Spell_Ice_Bolt_lvl5",
@@ -225,8 +241,9 @@ public sealed class SpellsTestMod : Mod
             Check(up.Ok && Items.RarityOf(instance) == ItemRarity.Uncommon, $"and a rarity step: {up.Ok} {up.Message}, now {Items.RarityOf(instance)}");
         }
 
-        // a registry add's game item is named Kiln_Registry_items_<its GUID> (kiln.content); the lab adds one item
-        var clone = Items.Search("Kiln_Registry_items_", 4).FirstOrDefault(i => i.Name.StartsWith("Kiln_Registry_items_", StringComparison.Ordinal));
+        // a registry add's game item is named Kiln_Registry_items_<its GUID> (kiln.content); the lab adds two: the clone (an Ice Bolt) and
+        // the ember (a Fireball)
+        var clone = Items.Search("Kiln_Registry_items_", 8).FirstOrDefault(i => i.Name.StartsWith("Kiln_Registry_items_", StringComparison.Ordinal) && !IsFire(Content.ItemData.Get(i.Name)));
         if (Check(clone != null, $"the registry's cloned spell is an item: {clone?.Id}"))
         {
             var (r3, _, _, t3, h3) = await Cast(id, bot, clone!.Id, 3, vukah);
@@ -245,8 +262,27 @@ public sealed class SpellsTestMod : Mod
             var (r4, _, _, _, h4) = await Cast(id, bot, clone.Id, 0, creature);
             var buffs = Abilities.BuffsOf(creature);
             Info($"the clone at a Vukah: {r4}; hits {string.Join(", ", h4.Select(h => $"{h.Target}:{h.Amount}:{h.Item}"))}");
-            Check(buffs.Any(b => b.Id == PoisonedId), $"and its hit applies the item's debuff (Poisoned) to a creature: {string.Join(", ", buffs.Select(b => $"{b.Id:x8} {b.DisplayName}"))}");
+            Check(buffs.Any(b => b.Id == PoisonedId), $"and its hit applies the item's debuff (Poisoned) to a creature: {string.Join(", ", buffs.Select(b => $"{b.Id:x8} {b.DisplayName} {b.Remaining}"))}");
             vukah = creature;
+            // the ember: a cloned Fireball whose explosion (the game's 80a2448f) takes the item's Burning and its 7 s over the program's own
+            // (none, 12 s). Read about 2.5 s after the cast: 7 s leaves 4..5 s; 12 s would leave about 9.5, Burning's own 3 s under 1
+            var ember = Items.Search("Kiln_Registry_items_", 8).FirstOrDefault(i => i.Name.StartsWith("Kiln_Registry_items_", StringComparison.Ordinal) && IsFire(Content.ItemData.Get(i.Name)));
+            if (Check(ember != null, $"the registry's ember is an item: {ember?.Id}"))
+            {
+                var at = World.Position(vukah);
+                Spawn.Destroy(vukah);
+                await Steps(5);
+                var foe = await Spawn.Entity("Enemy_Vukah_Melee", at ?? new WorldPosition(p.X, p.Y, p.Z + 6), 180, new SpawnOptions { Tag = "spells-test", Flags = SpawnFlags.Transient });
+                await Steps(3);
+                var (r5, _, _, t5, h5) = await Cast(id, bot, ember!.Id, 3, foe);
+                var burning = Abilities.BuffsOf(foe).FirstOrDefault(b => b.Id == BurningId);
+                Info($"the ember at a Vukah: {r5}; impacts {string.Join(", ", t5)}; hits {string.Join(", ", h5.Select(h => $"{h.Target}:{h.Amount}:{h.Item}"))}; " +
+                     $"buffs {string.Join(", ", Abilities.BuffsOf(foe).Select(b => $"{b.Id:x8} {b.DisplayName} {b.Remaining}"))}");
+                Check(burning != null, $"the ember's hit applies Burning (items.debuff on a cloned fire spell): {burning}");
+                Check(burning?.Remaining is { } left && left.TotalSeconds > 2 && left.TotalSeconds <= 7.05,
+                    $"for the item's 7 s (items.debuffDuration), not the program's 12 s or Burning's own 3 s: {burning?.Remaining}");
+                vukah = foe;
+            }
         }
         Spawn.Destroy(vukah);
         await Bonus(bot);

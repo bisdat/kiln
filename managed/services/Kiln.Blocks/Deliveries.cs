@@ -33,10 +33,13 @@ internal static partial class Compiler
     /// <param name="channel">The cast is held (<see cref="CastBlock.Channel"/>): the delivery is the game's channel beam, which lasts while it is held.</param>
     /// <param name="volley">Where the game fires the shot (a spell's item, a wand attack's sequence, an arrow): a projectile's <see cref="ProjectileBlock.Count"/>
     /// is the shot's. Null: Kiln spawns the delivery itself, and a count other than 1 is an error.</param>
+    /// <param name="ownHits">The delivery is a spell's or an item's own (since 0.2.0-dev.32.37): its hits are the caster's, not marked
+    /// <c>AttackCategories.Other</c>, so a perk's or a weapon's OnHit and Leech run on them. False (an ability's, a creature's): marked, as before.</param>
     internal static DeliveryLowered LowerDelivery(BlockContext ctx, Lowered low, string key, string name, IDeliveryBlock d, string path, IReadOnlyList<EffectRef>? onCast = null, string onCastPath = "onCast", bool primary = true,
-        HitScale? hits = null, bool channel = false, (Guid? Item, Guid? Sequence)? volley = null)
+        HitScale? hits = null, bool channel = false, (Guid? Item, Guid? Sequence)? volley = null, bool ownHits = false)
     {
         using var scale = EffectEmitter.Hits(hits ?? HitScale.None);
+        using var own = EffectEmitter.OwnHits(ownHits);
         if (d is GameDelivery) throw new BlockError(ctx.Block, path, "the game's own delivery is a spell's that is like a game spell (SpellBlock.Like): here, give a delivery of Kiln's");
         if (channel)
             return d is BeamBlock beam ? LowerChannelBeam(ctx, low, key, name, beam, path, onCast, onCastPath, primary)

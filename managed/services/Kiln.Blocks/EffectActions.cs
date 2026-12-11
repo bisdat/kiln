@@ -422,7 +422,8 @@ internal sealed partial class EffectEmitter
     {
         if (_hitHealth is not { } health)
             throw new BlockError(_ctx.Block, $"{path}.leech", "leech gives back a share of the hit that triggered the effect: use it in a weapon's, armour's, " +
-                "perk's or talent's onHit or onKill (kiln lint KL341); for a spell's own hits, give the spell a perk with the leech, or use the C# recipe " +
+                "perk's or talent's onHit or onKill (kiln lint KL341); for a spell's own hits, give the caster a perk with the leech (a perk's leech runs on " +
+                "every hit of a spell's delivery since 0.2.0-dev.32.37), or use the C# recipe " +
                 "(EntityDamagedEvent, Abilities.CauseOf, Combat.Heal: docs/kiln/modding/blocks.md, \"Leech from code\")");
         if (l.Health == 0 && l.Mana == 0 && l.Stamina == 0) throw new BlockError(_ctx.Block, $"{path}.leech", "every share is 0: it gives nothing back");
         foreach (var (name, attr, share) in new[] { ("Health", Health, l.Health), ("Mana", Mana, l.Mana), ("Stamina", Stamina, l.Stamina) })

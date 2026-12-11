@@ -62,7 +62,10 @@ dev.32.37+ effect parts (generic, server side):
   (a modified client can aim through walls): keep `Sight` on to stop at walls; a dig at the aim has no sight check.
 - `Leech = new LeechBlock { Health = 0.25f }` is the game's leech perk: a share of what the triggering hit dealt. It
   works only in an `OnHit`/`OnKill` of a weapon, armour, perk or talent (in a spell: lint KL341). For a spell's own
-  hits, use `EntityDamagedEvent` + `Abilities.CauseOf(e).Item` + `Combat.Heal` (blocks.md "Leech from code").
+  hits, give the caster a perk with the leech (since dev.32.37 a perk's/weapon's/talent's `OnHit`, `OnKill` and leech run on
+  every hit of a Kiln spell's or Kiln weapon's delivery, zone ticks included; triggered effects, statuses and abilities stay
+  marked `AttackCategories.Other` and never re-trigger: blocks.md "Spell hits and triggers"), or `EntityDamagedEvent` +
+  `Abilities.CauseOf(e).Item` + `Combat.Heal` (blocks.md "Leech from code").
 - `Teleport = new TeleportBlock { To = TeleportTo.Respawn }` is a recall: the player goes to their respawn point.
 - `Gives = new GiveBlock { Item, Count }` gives items to the target (`On = Caster`: the caster). What does not fit
   drops at their feet (`Items.GiveOrDrop`).
@@ -81,7 +84,8 @@ players. `stat.DisplayChange(v)` writes a change in its attribute's unit ("+0.8 
 `docs/kiln/services/attributes.md`.
 dev.32.37 statuses: `OnHitDealt = new HitsDealtBlock { Hits = 3, Attacks = AttackCategories.Melee, Consume = true, Effects =
 [...] }` (JSON `"onHitDealt": { "hits": 3, "attacks": "melee", "consume": true, "effects": [...] }`; effects on what the holder
-hit, once per creature; `CountKilnHits = true` counts Kiln's own hits too), `Tags = [BuffTag.Frost]` (`"tags"`),
+hit, once per creature; a Kiln spell's delivery hits count as game hits; `CountKilnHits = true` counts Kiln's own hits too:
+`Combat.Damage` and triggered effects', statuses' and abilities' hits), `Tags = [BuffTag.Frost]` (`"tags"`),
 `Stat.HealingReceived` (`"healing-received"`: heals received, Kiln's mod attribute `kiln:healing-received`, so perks,
 talents and affixes grant it too);
 effects: `Cleanses = [BuffTag.Poison]` (`"cleanses"`: every debuff of that kind); a block file's `"buffTags": { "0x741a5d15":

@@ -327,6 +327,8 @@ public sealed unsafe partial class RegistryProofTestMod : Mod
         "ScaledFloatImpactConfig" => "scaledFloat",
         "ScaledTimeImpactConfig" => "scaledTime",
         "ScaledUint32ImpactConfig" => "scaledUint32",
+        // debuff-perkhits (32.37): a buff reference (items.debuff), probed with another buff and compared through its reference
+        "BuffImpactConfig" => "buff",
         null => null,
         _ => named ? "enum" : null,
     };
@@ -335,7 +337,7 @@ public sealed unsafe partial class RegistryProofTestMod : Mod
     /// refusal too ("&lt;kind&gt;-refusal").</summary>
     internal static string[] ConfigModes() => new[] { "sint32", "sint32-refusal", "float", "time", "enum", "uint32", "uint32-refusal",
         "uint32-negative", "scaledSint32", "scaledSint32-refusal", "scaledFloat", "scaledTime", "scaledUint32", "scaledUint32-refusal",
-        "scaledUint32-negative" };
+        "scaledUint32-negative", "buff" };
 
     /// <summary>The kind a sampling mode probes ("uint32" for "uint32-refusal" and "uint32-negative").</summary>
     internal static string KindOfMode(string mode) =>

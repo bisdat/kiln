@@ -148,6 +148,39 @@ native's helper (`0x18c260`) passes it to what a program spawns, so a projectile
 So in a real cast **a `Damage` config on the explosion template is overwritten**; without used items (kiln's `RunImpact`, a trap) it stands. A staff's distribution is empty, so the spell says
 the element and the staff adds power: Fireball I (level 10, dmgMod 1.08, speedMod 3.5) has power 94, a level 5 staff (dmgMod 0.5) 8, so 102 fire before attributes and armour.
 
+**What a hit applies: the debuff [data] [dis] [rt]** (debuff-perkhits, 32.37; server 27235125 `41bef056`, client 27234833 `598f0973`;
+`tools/kfc` decodes of the 102 `Ammo_*_Spell_*` items, their `equipment.placedEntity`, their cast sequences' `SpawnEntityEvent`s and
+the templates their programs spawn, `tools/impact dis` of every program met; survey script and output in
+`dev32/out/debuff-perkhits/re/`). A spell's status is applied by the program of the template that deals the hit, with
+`applyBuff(<BuffTypeReference variable>, target, damage, _, <Time variable>)`, right after a landed `applyDamage`. The buff and its
+time are config-bound variables, and the game's spells set them on the **hit template's** `ImpactConfiguration`, never on the item:
+no spell item holds a `BuffImpactConfig` (their configs: mana cost, charge and fire time, material, attack kinds, damage scale
+attribute, the tooltip-only `0x63d242a0`, the Shroud time `0xbc3567e0`).
+
+| Config the program binds | Type | Programs (of 571) | The spells' hit programs that read it | Time read with it |
+|---|---|---|---|---|
+| `0x5adb2644` BuffType / DebuffType | BuffTypeReference | 64 | the generic explosion `80a2448f` (Fireball, Ice Bolt, Acid Cone, Shroud Meteor explosions), Fire Bolt's projectile `c0a8231a`, the totems' `b027381b`, the wisps' `18ef0b22`, the heal beam's `0aebcac4` | `0x130a0ef2` DebuffDuration in `80a2448f` (program default 12 s); `0x663d391d` TimeValues in `c0a8231a`, `b027381b`, `18ef0b22` |
+| `0x81456618` Debuff1 | BuffTypeReference | 33 | the zones `62b4d50e` (Blizzard, Fire Pillar), `36a8c144` (Ice Bolt's slowing ground), `5e913a5f` (Root), Ice Bolt I's own projectile `d8f3b9a5` | `0x130a0ef2` (`62b4d50e` 2 s, `d8f3b9a5` 1 s, `5e913a5f` 6 s defaults) |
+| `0x0c7e1ddd` DebuffType1, `0x43101755` Debuff2 | BuffTypeReference | 4, 8 | second statuses of `80a2448f` and the zones (unset on every spell) | `0x49d7c77a` |
+
+- Values on the templates: Ice Bolt's explosions and zones Frost Slow (`0x5f5d2f5c`, `0x5cc7475e`, `0xa738df45`), Acid Cone
+  `0x8d4e6374`, Fire Pillar's zones the Burning variants (`0xb8aa3e49` ...), Root its program's own three defaults. Fireball's,
+  Fire Bolt's, Meteor's, the totems' and the wisps' hit programs have the slot and no value: they apply no status.
+- The **Shroud Beam and Shroud Meteor's Shroud debuff is not a hit**: their cast sequences hold an `actor::ApplyBuffEvent` with
+  `buffTypeOverride` `366d398b-…` (buff `0x51098401`, Debuff slot, 900 s), which the sequence applies to the **caster** (the time
+  in the Shroud it costs); the beam's program `b1ff7af3` applies no buff, and the meteor's explosion (`80a2448f`) none either.
+- **An item's value wins.** `impact_initialize` copies the template's configs, then the used items' `impactValues`
+  (`ImpactItemConfig`, which the `spawnEntity` native's helper passes on to what a program spawns, so a projectile's explosion has
+  the spell item too: the lab's explosion hits carried the cloned item's power and were attributed to it). So an item config
+  `0x5adb2644` (Kiln's `items.debuff`) and `0x130a0ef2` (`items.debuffDuration`) reach every hit program above that binds them,
+  the game's own value replaced; the programs that bind `0x81456618` or take their time from `0x663d391d` do not read them.
+- **Why 32.37's first lab saw nothing:** Kiln never wrote the edit. A BuffType record holds its `buffTypeId` and no GUID, Kiln
+  names a game buff `game:buff_<id>` and learns GUIDs only from the few buffs the game data references (gamedata.md), and the live
+  binder refused the reference to Poisoned as "no entry of buffs in this world" while the registry's read gave the model's value.
+  Every reader of a `BuffTypeReference` (applyBuff, getBuffType) takes the FNV-1a of its 16 bytes and looks the id up, so Kiln
+  now writes 16 bytes with that FNV-1a for a buff it knows by its id (`registry/buff_ref.h`, the same bytes as Kiln.Abilities'
+  `Buffs.GuidWithId`).
+
 The damage number is not in any program. ApplyDamage (`0x17cf80`) combines:
 - the config `Damage`, written as above;
 - `AttackMod`;
