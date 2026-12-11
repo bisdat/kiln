@@ -1,0 +1,10 @@
+{
+  "id": "spells-test",
+  "name": "Spell builder and spell registry links lab test",
+  "version": "0.1.0",
+  "apiVersion": "0.2",
+  "entryAssembly": "SpellsTest.dll",
+  "side": "server",
+  "clients": "kiln",
+  "description": "Lab only (0.2.0-dev.32.37): a block spell with its eternal twin, a game-like spell, and a registry-built spell (a cloned item pointed at a cloned projectile and cast); a lab bot uses them and the mod prints 'spells-test: PASS|FAIL|INFO ...' and 'spells-test: done' to kiln.log."
+}
