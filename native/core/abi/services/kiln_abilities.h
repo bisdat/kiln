@@ -540,6 +540,12 @@ typedef struct KilnAbilitiesApi {
      * Existing slots/structs unchanged; old tables end at 320. */
     KilnResult(KILN_CALL* buff_apply_item)(KilnOwner owner, KilnEntity target, KilnGuid buff, uint32_t item,
                                            int64_t duration_ns, KilnEntity source, KilnEntity* impact);
+    /* Appended since 0.2.0-dev.32.37: the entity a live impact instance runs on (its self: a swing's impact, a projectile),
+     * for code that holds only the instance's id (a native's context, a hit record's impactId; kiln.combat.damage finds a
+     * hit's weapon by it). On the server world's thread or its impact job threads inside the step, as kiln.abilities' own
+     * native calls read it (the game's instance lookup, a guarded read). NOT_FOUND (*self 0): no such live instance, or
+     * no lookup on this build. Old tables end at 328. */
+    KilnResult(KILN_CALL* impact_self)(uint32_t impact_id, KilnEntity* self);
 } KilnAbilitiesApi;
 enum { KILN_NATIVE_ECS_ATTRIBUTE = 1u << 0 };
 

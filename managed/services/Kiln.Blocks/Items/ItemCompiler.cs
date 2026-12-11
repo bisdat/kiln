@@ -398,7 +398,8 @@ internal static partial class Compiler
         WeaponFields(d, cls, stats, w.Perks, w.Visual, w.Loot, w.Recipe, stats.Damage, power);
         // the starter's rows stay: the block's go into them by row id when content is ready (GearStats.cs)
         var rows = new List<JsonObject>();
-        WeaponNumbers(d, cls, stats, rows, wand: false);
+        var worn = new Dictionary<Stat, double>();
+        WeaponNumbers(d, cls, stats, rows, wand: false, worn);
         if (rows.Count > 0)
         {
             var merge = new JsonArray(rows.Select(r => (JsonNode)r).ToArray());
@@ -408,7 +409,7 @@ internal static partial class Compiler
         }
         d.Commit(w.Name, w.Description, w.Source);
         if (w.Moves != null) LowerMoves(d, w.Name, cls, w.Moves);
-        Hosted(ctx, low, key, d.Guid, d.Game, ctx.Hits(w.OnHit, "onHit"), ctx.Hits(w.OnKill, "onKill"), []);
+        Hosted(ctx, low, key, d.Guid, d.Game, ctx.Hits(w.OnHit, "onHit"), ctx.Hits(w.OnKill, "onKill"), [], worn);
         if (w.Recipe != null) DefineRecipe(ctx, low, key, d.Game, w.Recipe);
         return new BlockHandle<WeaponBlock>(ctx.Mod.Id, name, d.Guid, d.Game, w);
     }
@@ -454,11 +455,12 @@ internal static partial class Compiler
         // the game's own "Multishot" row: the projectiles past one that the primary sends (its spread shot, its multishot)
         if (first.Shots > 1) rows.Add(Row(RowMultishot, "Normal", first.Shots - 1, true));
         var numbers = new List<JsonObject>();
-        WeaponNumbers(d, cls, stats, numbers, wand: true);
+        var worn = new Dictionary<Stat, double>();
+        WeaponNumbers(d, cls, stats, numbers, wand: true, worn);
         foreach (var row in numbers) rows.Add(row);
         d.Rows = rows;
         d.Commit(w.Name, w.Description, w.Source);
-        Hosted(ctx, low, key, d.Guid, d.Game, ctx.Hits(w.OnHit, "onHit"), ctx.Hits(w.OnKill, "onKill"), []);
+        Hosted(ctx, low, key, d.Guid, d.Game, ctx.Hits(w.OnHit, "onHit"), ctx.Hits(w.OnKill, "onKill"), [], worn);
         if (w.Recipe != null) DefineRecipe(ctx, low, key, d.Game, w.Recipe);
         return new BlockHandle<WandBlock>(mod, name, d.Guid, d.Game, w);
     }
@@ -570,15 +572,17 @@ internal static partial class Compiler
         foreach (var c in slot.ClearConfigs)
             if (!bonus.Any(b => string.Equals(b.Key.Config, c, StringComparison.OrdinalIgnoreCase))) d.Rules[$"impactValues.{c}"] = 0;
         var rows = new JsonArray { Row($"0x{RowItemLevel:x8}", "Normal", stats.Level) };
+        // a mod's own attribute (EquipBonus.Of) goes to the worn program (Hosted), the game's configs and rows into the item
+        var worn = new Dictionary<Stat, double>();
         var bonusRows = new List<JsonObject>();
-        Bonuses(d, stats.Bonus, "stats.bonus", bonusRows);
+        Bonuses(d, stats.Bonus, "stats.bonus", bonusRows, worn);
         foreach (var row in bonusRows) rows.Add(row);
         d.Rows = rows;
         PerkSlots(d, a.Perks, stats.Rarity, 5, null, "perks", "stats.rarity");
         ArmorLooks(d, a, slot);
         ApplyLoot(d, a.Loot);
         d.Commit(a.Name, a.Description, a.Source);
-        Hosted(ctx, low, key, d.Guid, d.Game, [], [], ctx.Hits(a.OnHitTaken, "onHitTaken"));
+        Hosted(ctx, low, key, d.Guid, d.Game, [], [], ctx.Hits(a.OnHitTaken, "onHitTaken"), worn);
         if (a.Recipe != null) DefineRecipe(ctx, low, key, d.Game, a.Recipe);
         return new BlockHandle<ArmorBlock>(ctx.Mod.Id, name, d.Guid, d.Game, a);
     }
@@ -923,13 +927,45 @@ internal static partial class Compiler
 
     // ---- what follows the wielder ----------------------------------------------------------------------------------
 
-    private static void Hosted(BlockContext ctx, Lowered low, string key, Guid item, string game, IReadOnlyList<EffectRef> onHit, IReadOnlyList<EffectRef> onKill, IReadOnlyList<EffectRef> onHitTaken)
+    private static void Hosted(BlockContext ctx, Lowered low, string key, Guid item, string game, IReadOnlyList<EffectRef> onHit, IReadOnlyList<EffectRef> onKill, IReadOnlyList<EffectRef> onHitTaken,
+        IReadOnlyDictionary<Stat, double>? worn = null)
     {
-        if (onHit.Count == 0 && onKill.Count == 0 && onHitTaken.Count == 0) return;
-        var (program, blob, _, listing) = EffectEmitter.WielderProgram(ctx, $"{key}.onhit", onHit, "onHit", onKill, "onKill", onHitTaken, "onHitTaken");
+        worn ??= new Dictionary<Stat, double>();
+        if (onHit.Count == 0 && onKill.Count == 0 && onHitTaken.Count == 0 && worn.Count == 0) return;
+        // mods' own attributes (EquipBonus.Of, since 0.2.0-dev.32.37): applied to the wearer when the program starts (the item is
+        // worn), taken back in its shutdown (the item is taken off: the runtime destroys the program's entity)
+        var sites = new List<(string Site, int Attr, int Op, int Storage, int Sign, int Value)>();
+        void Apply(ProgramBuilder b, EffectEmitter e)
+        {
+            if (worn.Count == 0) return;
+            b.Call("getRoot", null, e.Caster);
+            b.Pop();
+            foreach (var (stat, value) in worn)
+            {
+                var n = sites.Count;
+                var type = stat.Whole ? ImpactType.Sint32 : ImpactType.Float;
+                var m = ($"worn{n}", b.VGuid($"wornAttr{n}", ImpactType.Attribute, stat.Attribute), b.VByte($"wornOp{n}", ImpactType.MathOp, 0),
+                    b.V($"wornStorage{n}", type), b.V($"wornSign{n}", ImpactType.Bool),
+                    stat.Whole ? b.VInt($"wornValue{n}", (int)value) : b.VFloat($"wornValue{n}", (float)value));
+                sites.Add(m);
+                b.Call("applyAttributeValue", m.Item1, m.Item2, m.Item3, m.Item4, m.Item5, e.Caster, null, m.Item6);
+                b.Pop();
+            }
+        }
+        void Revert(ProgramBuilder b, EffectEmitter e)
+        {
+            foreach (var m in sites)
+            {
+                b.Call("revertApplyAttributeValue", m.Site, m.Attr, m.Op, m.Storage, m.Sign, e.Caster, null, m.Value);
+                b.Pop();
+            }
+        }
+        var (program, blob, _, listing) = EffectEmitter.WielderProgram(ctx, $"{key}.onhit", onHit, "onHit", onKill, "onKill", onHitTaken, "onHitTaken",
+            before: Apply, after: Revert);
         low.Program(program, $"{key}.onhit", blob, listing);
         low.Json["onHitProgram"] = program.ToString();
         low.AfterCommit(() => BlockRuntime.AddWeapon(BlockIds.Fnv(item), program, game));
+        if (worn.Count > 0) low.AfterCommit(() => ModAttributeTooltips.Add(BlockIds.Fnv(item), worn));
     }
 }
 

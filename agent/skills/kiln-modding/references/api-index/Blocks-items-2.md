@@ -1,4 +1,249 @@
-# Blocks (Kiln.Blocks): items, part 2 of 2
+# Blocks (Kiln.Blocks): items
+
+## AmmoBlock — What an arrow adds to the bow that shoots it.
+- `Damage { get; init; } -> DamageBlock?` — The kinds it deals: the shares count, as for a weapon.
+- `Delivery { get; init; } -> IDeliveryBlock?` — A flight of its own.
+- `Power { get; init; } -> int?` — The power it adds to the bow's.
+
+## AnimatedModel — A held model that moves: the skinned model and the graph, each a GUID or the name of the `model` or `graph` step of `assets/cook.json` that makes it (the cook derives...
+- `Graph { get; init; } -> string?` — The graph that plays its clip: a GUID, or the name of its `graph` step.
+- `LeftGraph { get; init; } -> string?` — Daggers only: the left hand's graph.
+- `LeftModel { get; init; } -> string?` — Daggers only: the left hand's model.
+- `Model { get; init; } -> string?` — The skinned model: a GUID, or the name of its `model` step.
+
+## ArmorBlock — Something worn: its slot, its stats and its look.
+- `Description { get; init; } -> string?` — The piece's description in its tooltip.
+- `Look { get; init; } -> PartRef<WornLook>?` — What it looks like on the body: a model of the mod's own, skinned or on one joint, for both bodies...
+- `Loot { get; init; } -> LootBlock?` — Where else it can be found.
+- `Name { get; init; } -> string` — The piece's name, as players read it in its tooltip.
+- `OnHitTaken { get; init; } -> HitsRef?` — What every hit the wearer takes does to whoever dealt it, while it is worn, with no unlock.
+- `Perks { get; init; } -> IReadOnlyList<PerkRef>?` — Enhancement slots, from the first.
+- `Recipe { get; init; } -> RecipeBlock?` — How it is crafted.
+- `Set { get; init; } -> PartRef<ArmorSet>?` — A family of looks: this piece takes the look the set has for its slot.
+- `Slot { get; init; } -> PartRef<ArmorSlot>` — Where it is worn: `ArmorSlot.Chest`, or your own slot.
+- `Source { get; init; } -> string?` — Where to get it, in the tooltip.
+- `Stats { get; init; } -> PartRef<ArmorStats>?` — Its level, rarity, armour and bonuses.
+- `Tweak { get; init; } -> FieldValues` — Game fields this block does not cover, set on the item it makes: `Tweak = { { GameFields.Items.MaxStackSize, 5 } }`.
+- `Visual { get; init; } -> PartRef<VisualBlock>?` — What it looks like as an item.
+- `Was { get; init; } -> string?` — The name this block had before a rename.
+
+## ArmorLook — An armor set's look for a slot: a `VisualBlock` (a game item's look) or a `WornLook`, inline, from `Blocks.Define`, or by name.
+- `static implicit operator ArmorLook(BlockHandle<VisualBlock> handle) -> ArmorLook` — The visual block that `Blocks.Define` returned.
+- `static implicit operator ArmorLook(BlockHandle<WornLook> handle) -> ArmorLook` — The worn look that `Blocks.Define` returned.
+- `static implicit operator ArmorLook(VisualBlock block) -> ArmorLook` — A visual block written in place.
+- `static implicit operator ArmorLook(WornLook block) -> ArmorLook` — A worn look written in place.
+- `static implicit operator ArmorLook(string name) -> ArmorLook` — A look by block name, of either kind.
+- `Name { get; } -> string?` — A block's name, of either kind: which one is found when the set is used.
+- `Visual { get; } -> PartRef<VisualBlock>?` — The visual block (a game item's look), when the look was made from one.
+- `Worn { get; } -> PartRef<WornLook>?` — The worn look, when the look was made from one.
+
+## ArmorResist — Armour against one kind.
+- `Blunt { get; init; } -> int` — Armour against blunt damage.
+- `Cut { get; init; } -> int` — Armour against cutting damage.
+- `Fire { get; init; } -> int` — Armour against fire damage.
+- `Ice { get; init; } -> int` — Armour against ice damage.
+- `Lightning { get; init; } -> int` — Armour against lightning damage.
+- `Pierce { get; init; } -> int` — Armour against piercing damage.
+- `Shroud { get; init; } -> int` — Armour against shroud damage.
+
+## ArmorSet — A family of looks, one per slot.
+- `Arms { get; init; } -> ArmorLook?` — The look for the arms slot: a `VisualBlock` or a `WornLook`.
+- `Chest { get; init; } -> ArmorLook?` — The look for the chest slot: a `VisualBlock` or a `WornLook`.
+- `Feet { get; init; } -> ArmorLook?` — The look for the feet slot: a `VisualBlock` or a `WornLook`.
+- `Head { get; init; } -> ArmorLook?` — The look for the head slot: a `VisualBlock` or a `WornLook`.
+- `Key { get; init; } -> string` — How JSON names a premade.
+- `Legs { get; init; } -> ArmorLook?` — The look for the legs slot: a `VisualBlock` or a `WornLook`.
+- `static readonly Mage -> ArmorSet` — The game's mage armour looks, one per slot.
+- `static readonly Ranger -> ArmorSet` — The game's ranger armour looks, one per slot.
+- `static readonly Warrior -> ArmorSet` — The game's warrior armour looks, one per slot.
+
+## ArmorSlot — Where a piece is worn.
+- `static readonly Arms -> ArmorSlot` — The arms slot.
+- `static readonly Chest -> ArmorSlot` — The chest slot.
+- `static readonly Feet -> ArmorSlot` — The feet slot.
+- `static readonly Head -> ArmorSlot` — The head slot.
+- `Key { get; init; } -> string` — How JSON names a premade.
+- `static readonly Legs -> ArmorSlot` — The legs slot.
+- `Like { get; init; } -> string?` — In JSON, the premade this one starts from.
+- `static readonly Ring -> ArmorSlot` — The ring slot.
+- `Stats { get; init; } -> PartRef<ArmorStats>?` — The stats pieces of this slot have unless they say otherwise.
+- `Visual { get; init; } -> PartRef<VisualBlock>?` — The look pieces of this slot have unless they say otherwise.
+
+## ArmorStats — What a piece of armor gives.
+- `Bonus { get; init; } -> IDictionary<EquipBonus, double>?` — What wearing it adds: `{ [EquipBonus.Health] = 60 }`.
+- `Level { get; init; } -> int` — The tooltip's level; a made piece has exactly this.
+- `Magical { get; init; } -> int?` — The tooltip's magical armour.
+- `Physical { get; init; } -> int?` — The tooltip's physical armour.
+- `Rarity { get; init; } -> Rarity` — The rarity: its colour, and how many enhancements it can have (see `ArmorStats.Rarity`).
+- `Resist { get; init; } -> ArmorResist?` — Armour against one kind, on top of the two above.
+
+## Barber — Hair and beards on characters, on the server world.
+- `static Of(EntityId character) -> (uint Hair, uint Beard)?` — The item ids a character wears as hair and beard.
+- `static Wear(EntityId character, BlockHandle look) -> bool` — Puts a hair or beard block on a character: a player, or a villager.
+- `static Wear(EntityId character, uint item, bool beard) -> bool` — The same with an item id: a game hair or beard (`VC_Hair_*`, `VC_Beard_*`), or 0 for none.
+
+## BeardBlock — A beard: a `WornLook` on the jaw.
+- `Description { get; init; } -> string?` — What the item says about the beard, as players read it.
+- `Look { get; init; } -> PartRef<WornLook>` — The look worn on the jaw: a `WornLook` written in place, by handle or by block name.
+- `Name { get; init; } -> string` — The beard's name, as players read it on its item.
+- `Tweak { get; init; } -> FieldValues` — Game fields this block does not cover, set on the item it makes.
+- `Was { get; init; } -> string?` — The name this block had before a rename.
+
+## BlockIdentity `0.2.14` — A fixed identity for an item or recipe block, in place of the one Kiln derives from the mod and the block's name: `Identity = BlockIdentity.Legacy(new Guid("..."))`.
+- `Guid { get; } -> Guid` — The GUID the block is defined under.
+- `Id { get; } -> uint` — The game's id of it: FNV-1a over the GUID's 16 bytes, as for every item and recipe.
+- `static Legacy(Guid guid) -> BlockIdentity` — The GUID another loader gave the item or recipe.
+- `static Legacy(uint id) -> BlockIdentity` — Only the game id another loader gave it, when its GUID is not known: the block gets a GUID whose FNV-1a is `id` (the...
+
+## BodyPart — A body part or a worn piece a look hides while it is worn.
+enum: Head, Hair, EyeBrow, Beard, Neck, Collar, Chest, Waist, Crotch, UpperArms, LowerArms, Hands, UpperLegs, LowerLegs, Feet, ArmorHead, ArmorUpperBody, ArmorArms, ArmorLowerBody, ArmorFeet, RingLeft, RingRight, Shield, MainHand
+
+## CosmeticBlock — A piece for a vanity slot: it shows over what the player wears there, with no stats of its own and none taken away.
+- `Description { get; init; } -> string?` — The piece's description in its tooltip.
+- `Dyes { get; init; } -> bool` — Takes the game's dyes.
+- `Look { get; init; } -> PartRef<WornLook>` — What it looks like on the body.
+- `Loot { get; init; } -> LootBlock?` — Where else it can be found.
+- `Name { get; init; } -> string` — The piece's name, as players read it in its tooltip.
+- `Recipe { get; init; } -> RecipeBlock?` — How it is crafted.
+- `Slot { get; init; } -> CosmeticSlot` — The vanity slot it goes in.
+- `Tweak { get; init; } -> FieldValues` — Game fields this block does not cover, set on the item it makes: `Tweak = { { GameFields.Items.MaxStackSize, 5 } }`.
+- `Was { get; init; } -> string?` — The name this block had before a rename.
+
+## CosmeticSlot — Which vanity slot it goes in.
+enum: Head, UpperBody, Arms, LowerBody, Feet
+
+## DropPlace — A place in the game's drop tables: where an item goes into a table the game already has.
+- `Chance { get; init; } -> double` — 0..1.
+- `CountMax { get; init; } -> int` — The most it drops at a time.
+- `CountMin { get; init; } -> int` — The fewest it drops at a time.
+- `DropsLike { get; init; } -> ItemRef?` — Every table that drops this item, next to it.
+- `Table { get; init; } -> string?` — A table's GUID or a glob over GUIDs.
+- `Weight { get; init; } -> double` — Weight where the table picks one of several.
+
+## EquipBonus — A stat a piece of gear adds while it is worn.
+- `EquipBonus(string Key, string Config, uint Row, string Format, bool Whole)`
+- `Attribute { get; init; } -> Guid` `upcoming` — The mod attribute this bonus grants (`EquipBonus.Of`); `Guid.Empty` for a bonus of the game's equipment program...
+- `Config { get; init; } -> string` — The id of the item config the value goes into, as `0x` and eight hex digits.
+- `static readonly CritChance -> EquipBonus` — Critical hit chance, as a share: 0.05 is 5%.
+- `static readonly CritDamage -> EquipBonus` — Critical hit damage, as a share: 0.05 is 5%.
+- `Format { get; init; } -> string` — How the tooltip row shows it: `"Normal"` (a number) or `"Percentage"` (a share times 100).
+- `static readonly FrostResist -> EquipBonus` — Frost resistance, in whole points.
+- `static readonly Health -> EquipBonus` — Health, in whole points.
+- `static readonly HealthRegen -> EquipBonus` — Health regeneration, in whole points.
+- `Key { get; init; } -> string` — The name JSON gives this bonus (`"health"`, `"melee-damage"`).
+- `static readonly MagicDamage -> EquipBonus` — Magic damage, as a share: 0.05 is 5%.
+- `static readonly Mana -> EquipBonus` — Mana, in whole points.
+- `static readonly ManaRegen -> EquipBonus` — Mana regeneration, in whole points.
+- `static readonly MeleeDamage -> EquipBonus` — Melee damage, as a share: 0.05 is 5%.
+- `static Of(ModAttribute attribute, ModAttributeSlot slot = ModAttributeSlot.Value) -> EquipBonus` `upcoming` — A mod's own attribute as a gear bonus (`Attributes.Define`): `Bonus = { [EquipBonus.Of(echo)] = 0.15 }` on armour...
+- `static readonly RangedDamage -> EquipBonus` — Ranged damage, as a share: 0.05 is 5%.
+- `Row { get; init; } -> uint` — The id of the tooltip row that shows the bonus.
+- `static readonly SprintSpeed -> EquipBonus` — Sprint speed, as a share: 0.05 is 5%.
+- `static readonly Stamina -> EquipBonus` — Stamina, in whole points.
+- `static readonly StaminaRegen -> EquipBonus` — Stamina regeneration, in whole points.
+- `Whole { get; init; } -> bool` — True: whole points, so the value must be a whole number.
+
+## FishingBlock — How a fishing rod fights a fish.
+- `Endurance { get; init; } -> double?` — How long it holds out: the tooltip's Endurance (30 and 45).
+- `Strength { get; init; } -> double?` — How hard it pulls: the tooltip's Strength (the game's simple rod: 1, the improved one: 2).
+
+## Fit — A fit: the flags the game raises for what a character wears and is.
+enum: None, Female, Hat, Hood, Jaw01, Jaw02, Jaw03, Jaw04, Jaw05, Jaw06, Jaw07, Jaw08, Jaw09, Jaw10, Jaw11, Jaw12, Jaw13, Jaw14, Jaw15, Jaw16, NoArmor, Shield, Tight, ArmsTight01, LegsBeltTight, LegsFeetTight, LegsFeetTight01
+
+## HairBlock — A hair style: a `WornLook` on the head.
+- `Description { get; init; } -> string?` — What the item says about the style, as players read it.
+- `Look { get; init; } -> PartRef<WornLook>` — The look worn on the head: a `WornLook` written in place, by handle or by block name.
+- `Name { get; init; } -> string` — The hair style's name, as players read it on its item.
+- `Tweak { get; init; } -> FieldValues` — Game fields this block does not cover, set on the item it makes.
+- `Was { get; init; } -> string?` — The name this block had before a rename.
+
+## Harvest — Shorthands for `ToolBlock.Harvests`.
+- `static readonly Ground -> ToolClass` — A rake: it flattens the ground.
+- `static readonly Stone -> ToolClass` — A pickaxe: stone, metal, and digging.
+- `static readonly Wood -> ToolClass` — An axe.
+
+## HitsRef — Effects on a hit: `[burst]`, an `OnHitBlock` inline or from `Blocks.Define`, or a block's name.
+- `HitsRef()` — An empty list.
+- `Add(EffectRef effect) -> void` — The list form: `OnHit = [burst, other]`.
+- `Count { get; } -> int` — The number of effects in the list form.
+- `GetEnumerator() -> IEnumerator<EffectRef>` — The effects of the list form, in order.
+- `static implicit operator HitsRef(BlockHandle<OnHitBlock> handle) -> HitsRef` — The on-hit block that `Blocks.Define` returned.
+- `static implicit operator HitsRef(OnHitBlock block) -> HitsRef` — An on-hit block written in place.
+- `static implicit operator HitsRef(string name) -> HitsRef` — An on-hit block by name.
+- `Part { get; } -> PartRef<OnHitBlock>?` — The on-hit block this names, when it is not a plain list.
+
+## ItemBlock — Anything else that goes in a bag: a material, a potion, food, an arrow, a tool.
+- `Ammo { get; init; } -> AmmoBlock?` — What an arrow adds to the bow.
+- `CanEat { get; init; } -> EatRule?` — When it can be used.
+- `Comfort { get; init; } -> int?` — The comfort a placed one gives.
+- `Description { get; init; } -> string?` — The item's description in its tooltip.
+- `Feeds { get; init; } -> StatusRef?` — The status eating it gives, in the game's food slots.
+- `Flow { get; init; } -> double?` — How fast a water container fills and pours, as a multiple of the game's own: at a lake, at a well or a barrel, and...
+- `Fuel { get; init; } -> double?` — Seconds it burns in a fire.
+- `Heals { get; init; } -> int?` — Health using it gives at once; the tooltip's number.
+- `Holds { get; init; } -> int?` — A `ItemKind.WateringCan`'s or `ItemKind.WaterPouch`'s capacity, in charges as the game counts them: the game's...
+- `Identity { get; init; } -> BlockIdentity?` `0.2.14` — A fixed GUID (and so game id) in place of the one Kiln derives from the mod and the name...
+- `Kind { get; init; } -> ItemKind?` — Null: a `ItemBlock.Tool` makes a tool, `ItemBlock.Ammo` an arrow, `ItemBlock.Feeds` food, `ItemBlock.Heals` or...
+- `LargeHolds { get; init; } -> bool` `0.2.17` — Lets `ItemBlock.Holds` go past 1,023, up to 65,535 charges.
+- `Level { get; init; } -> int?` — The tooltip's level, for what has one.
+- `Loot { get; init; } -> LootBlock?` — Where else it can be found.
+- `Name { get; init; } -> string` — The item's name, as players read it in its tooltip.
+- `OnEat { get; init; } -> IReadOnlyList<EffectRef>?` — What happens to whoever used it, once the item has really gone.
+- `OnUse { get; init; } -> IReadOnlyList<EffectRef>?` — What using it does, to whoever uses it.
+- `Rarity { get; init; } -> Rarity?` — Its rarity.
+- `Recipe { get; init; } -> RecipeBlock?` — How it is crafted.
+- `Source { get; init; } -> string?` — Where to get it, in the tooltip.
+- `Stack { get; init; } -> int?` — How many fit in a stack.
+- `Texts { get; init; } -> IReadOnlyDictionary<string, ItemTexts>?` — Texts per language: `["de"] = new ItemTexts { Name = "..." }`.
+- `Tool { get; init; } -> ToolBlock?` — What a tool does.
+- `Tweak { get; init; } -> FieldValues` — Game fields this block does not cover, set on the item it makes: `Tweak = { { GameFields.Items.MaxStackSize, 5 } }`.
+- `VanillaLook { get; init; } -> string?` `0.2.17` — The game item players without this mod see in its place (a vanilla client, a Kiln client without this mod's...
+- `Visual { get; init; } -> PartRef<VisualBlock>?` — What it looks like.
+- `Was { get; init; } -> string?` — The name this block had before a rename.
+
+## ItemKind — What sort of item it is: one of these, each checked for the fields it uses.
+- `static readonly Ammo -> ItemKind` — An arrow, which adds to the bow that shoots it.
+- `static readonly Consumable -> ItemKind` — A potion or other consumable, used by whoever holds it.
+- `static readonly Food -> ItemKind` — Food: eating it gives a status (`ItemBlock.Feeds`).
+- `Key { get; } -> string` — How JSON names it.
+- `static readonly Material -> ItemKind` — Something to craft with or keep: the default when nothing else fits.
+- `Starter { get; } -> string` — The game item it starts from.
+- `static readonly Tool -> ItemKind` — A tool: what it harvests says what it does.
+- `static readonly WateringCan -> ItemKind` — The game's watering can: filled at a lake or a well, poured on crops and soil.
+- `static readonly WaterPouch -> ItemKind` — The game's water pouch: filled at a lake or a well, a sip at a time to drink.
+
+## ItemSource `0.2.12` — Which creations of an item a `RarityRollBlock` rolls.
+enum: None, Craft, Loot, Give
+
+## LootBlock — Where it can be found, besides being made.
+- `Like { get; init; } -> ItemRef?` — It is rolled in chests and world pickups where this item is, with its chances.
+- `Rolled { get; init; } -> bool` — Gear only: a roll gives it a level and rarity of its own, rather than the one fixed level and rarity.
+- `StackMax { get; init; } -> int?` — The most in the stack a roll gives.
+- `StackMin { get; init; } -> int?` — The fewest in the stack a roll gives.
+- `Tables { get; init; } -> IReadOnlyList<DropPlace>?` — The game's own drop tables it goes into: what enemies and fixed chests hold.
+
+## LootEntry — One stack a `LootTableBlock` can give.
+- `Chance { get; init; } -> double` — 0..1: how often this entry gives anything when it comes up.
+- `CountMax { get; init; } -> int?` — How many, at most.
+- `CountMin { get; init; } -> int` — How many, at least.
+- `Item { get; init; } -> ItemRef` — A `GameItems` constant, or an item of this mod by its block name (or `"other-mod:name"`).
+- `Weight { get; init; } -> double` — With `LootPick.One`: how likely this entry is to be the one picked, among the table's.
+
+## LootPick — What one roll of a `LootTableBlock` does.
+enum: Each, One
+
+## LootStack — What a roll gave: an item, by the name the game and `Items.Give` know it by, and how many.
+- `LootStack()`
+- `LootStack(string Item, int Count)`
+- `Count { get; init; } -> int` — How many, 1..65535.
+- `Item { get; init; } -> string` — The item's name in the game.
+
+## LootTableBlock — A table of what drops.
+- `DropsLike { get; init; } -> ItemRef?` — Not a field of a loot table: see `DropPlace.DropsLike`.
+- `Entries { get; init; } -> IReadOnlyList<LootEntry>` — What can come up.
+- `Pick { get; init; } -> LootPick` — What one roll does: every entry tries its own chance, or one entry is picked by weight.
+- `Rolls { get; init; } -> int` — How many times the table rolls, 1..64.
+- `Table { get; init; } -> string?` — Not a field of a loot table: see `DropPlace.Table`.
 
 ## LootTableHandle — What `Blocks.Define` gives back for a loot table: roll it, drop it, give it.
 - `Drop(WorldPosition at, Random? random = null) -> Task<IReadOnlyList<EntityId>>` — Rolls it and drops what comes up as loose pickups around `at` (the game's generic pickup: collected like loot).
@@ -192,7 +437,6 @@ enum: Harvest, Flatten, Glide, Hook, Fish, Light
 - `Cast { get; init; } -> CastBlock` — The mana it costs and when it leaves the wand.
 - `Delivery { get; init; } -> IDeliveryBlock` — How the attack gets there, and what it does when it does.
 - `Moves { get; init; } -> WandMoves?` — The motion.
-- `Multishot { get; init; } -> int?` `upcoming` — Projectiles each of the motion's shots sends (2 and more fan out a little), splitting the attack's damage between...
 
 ## WandBlock — A one-handed caster whose attacks are spells of its own: it needs no spell item, and never runs out of charges.
 - `Class { get; init; } -> PartRef<WeaponClass>?` — How it is held: a class of weapon.
@@ -222,10 +466,8 @@ enum: Harvest, Flatten, Glide, Hook, Fish, Light
 - `Key { get; init; } -> string` — The name JSON gives this motion (`"bolt"`, `"heavy"`, `"special"`).
 - `ReleaseSeconds { get; init; } -> double` — Seconds into the motion where the attack leaves the wand, as the game's sequence has it.
 - `Sequence { get; init; } -> string` — The game's own attack sequence it plays, by name.
-- `Shots { get; init; } -> int` `upcoming` — How many projectiles one cast of the motion sends without the game's skills: 1, or `WandMoves.Spread`'s 2.
 - `Silenced { get; init; } -> int[]` — The indexes of the sequence's other spawn events, which are switched off so that only the attack goes out.
 - `static readonly Special -> WandMoves` — The special ability's throw.
-- `static readonly Spread -> WandMoves` `upcoming` — The game's spread shot ("Multishot +1"): two bolts a little apart, each with half the attack's damage, as the game's...
 
 ## WeaponBlock — A weapon that is exactly what its recipe tooltip shows (the crafted-item rule is built in).
 - `Class { get; init; } -> PartRef<WeaponClass>` — How it is held and swung: `WeaponClass.Sword`, or your own.
@@ -284,18 +526,9 @@ enum: Harvest, Flatten, Glide, Hook, Fish, Light
 enum: Primary, Heavy, HeavyAir, DodgeAttack, JumpAttack, PlungeAttack, Block, Parry, Special, Execution, SneakAttack
 
 ## WeaponStats — What a weapon's tooltip says: level, power, rarity, damage kinds, block strength and stamina cost.
-- `ArrowSpeed { get; init; } -> double?` `upcoming` — A bow's arrow speed in metres per second (the game's bows: 75 to 100): how fast its arrows leave it.
-- `AttackSpeed { get; init; } -> double?` `upcoming` — How much faster its attacks run, as a multiplier of the class's motions (1.25: a quarter faster), through...
 - `Block { get; init; } -> double?` — A shield's block strength, 0..1.
-- `Bonus { get; init; } -> IDictionary<EquipBonus, double>?` `upcoming` — What holding it adds, as `ArmorStats.Bonus` does for a worn piece: `{ [EquipBonus.CritChanceMelee] = 0.08 }`.
-- `ChargeTime { get; init; } -> double?` `upcoming` — A staff's charge time in seconds: a cast charges for the longer of the staff's and the spell's (the spell's own is...
 - `Damage { get; init; } -> DamageBlock?` — The kinds it deals.
-- `DrawTime { get; init; } -> double?` `upcoming` — A bow's draw time in seconds (the game's bows: 0.6 and 1.0), times the player's draw-time attribute; the "Draw...
-- `ExtraArrows { get; init; } -> int?` `upcoming` — A bow's extra arrows per shot, at no arrow cost: the game's own "Multishot" row shows it.
-- `FireTime { get; init; } -> double?` `upcoming` — Seconds a shot or cast takes after the draw or charge (the game's bows: 0.5): a bow's, a staff's (the longer of the...
 - `Level { get; init; } -> int` — The tooltip's level; a made weapon has exactly this.
-- `Overcharge { get; init; } -> double?` `upcoming` — Overcharge, a share (0.3: each hit of an attack deals up to 30% more, a new roll every hit): the game's wands roll...
-- `ParryPower { get; init; } -> double?` `upcoming` — The weapon's parry power as its tooltip shows it (the game's two-handed weapons and daggers: 0.7, shields: 1.0): the...
 - `Power { get; init; } -> int?` — The tooltip's damage at that level.
 - `Rarity { get; init; } -> Rarity` — The rarity: its colour, and how many enhancements it can have (see `WeaponStats.Rarity`).
 - `StaminaCost { get; init; } -> int?` — Stamina each use costs; the tooltip follows.

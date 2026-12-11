@@ -16,6 +16,9 @@
     <InternalsVisibleTo Include="Kiln.Creatures" />
     <InternalsVisibleTo Include="Kiln.Abilities.Tests" />
     <InternalsVisibleTo Include="Kiln.Blocks.Tests" />
+    <!-- mods' own attributes (since 0.2.0-dev.32.37): a data file names one by key before the mod's code defines it
+         (ModAttribute.TryParseKey / MakeGuid: the ids come from the key alone) -->
+    <InternalsVisibleTo Include="Kiln.Blocks" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../Kiln.Api/Kiln.Api.csproj" Private="false" />

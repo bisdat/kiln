@@ -182,7 +182,8 @@ The anchors stay in sigdb as resolve-time proof of that: their rel32 must name t
     SpecialAbility (the tools' skill swings; since 31.32) is Tool;
   - RangeWeapon or MidRangeWeapon with a Primary trigger (the draw) or ExternalAbortAndOverride (24: the shot, which
     server_player_ranged_weapon starts itself, S 0xD9414 / C 0x2ED474; since 31.32) is Bow, but only while the actor's
-    ranged weapon type at site 10 is Bow (0), so staffs and wands are never Bow.
+    ranged weapon type at site 10 is Bow (0), so staffs and wands are never Bow. Since 0.2.0-dev.32.37 the same actions
+    are Staff (1) or Wand (2) while that type is Staff or Wand (kinds of their own, `KILN_ACTION_STAFF` / `_WAND`).
 
   Why each 31.32 addition: [actionspeed-audit.md](actionspeed-audit.md).
 
@@ -192,6 +193,13 @@ The anchors stay in sigdb as resolve-time proof of that: their rel32 must name t
   previous step of that world), to the whole graph instance of that actor. beta.6 confines it to matching graph states
   and overlays. The difference: legs keep the rate while a player moves during an attack.
 - **Bow:** as beta.6, the fresh, skill-adjusted durations are divided at site 10, only for weaponType Bow.
+- **Staffs and wands (since 0.2.0-dev.32.37):** site 10 follows the builder's unconditional call (S `0xd9ab0` call
+  `0x212ae0`, site `0xd9ab5`; C `0x2ef160` / `0x2ef165`), so it sees every weapon type's parameters; Staff and Wand blocks
+  are divided at their own rates. What the builder put in [dis, both exes]: Bow and Staff (`[rsi]` 0 or 1) take
+  max(weapon, ammunition) of configs `0x579b2657` / `0x41a7d373` times the Arrow or Spell `*DurationMod` attributes; Wand
+  (2) jumps past them to the scale with a factor of 1.0 (S `0x212d14` → `0x212f21`, the constant at S `0xbe8b90` reads
+  1.0), so a wand's charge and fire are its own 0.25 s and 0.416 s; trigger `MainhandAction_Hold` with `0x1e8302eb`
+  gives charge 0, fire 1.5 s, and the special triggers 9-11 give charge 0, fire `0xef8da388`.
 
 ## Fragile places
 

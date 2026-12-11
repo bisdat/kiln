@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Kiln.ActionSpeed (Kiln 0.2.0-dev.31.30, mod API 0.2.28): per-player speed of melee, bow and tool actions. The public
+// Kiln.ActionSpeed (Kiln 0.2.0-dev.31.30, mod API 0.2.28): per-player speed of melee, bow, tool (and since 0.2.0-dev.32.37
+// staff and wand) actions. The public
 // surface is the one settled for the Combat And Attack Tweaks author (docs/kiln/services/combat.md, "Action speed");
 // the state, the native table and the kiln:speed relay are ActionSpeedState.cs, ActionSpeedNative.cs and
 // ActionSpeedRelay.cs.
@@ -22,21 +23,28 @@ public readonly record struct ActionSpeedChanged(EntityId Player, ActionKind Kin
 /// <c>combat.action_speed.prediction</c>).</summary>
 /// <param name="Sequence">The action sequence clock is scaled (hit events, combos, recovery).</param>
 /// <param name="Graph">The animation graph delta is scaled (visible and collision poses).</param>
-/// <param name="BowTiming">Bow charge and fire durations are scaled.</param>
+/// <param name="BowTiming">Bow charge and fire durations are scaled (staffs and wands: <see cref="CastTiming"/>).</param>
 /// <param name="MeleeSampling">Melee contacts are sampled between frames above <see cref="ActionSpeed.MeleeSamplingAbove"/>.</param>
 /// <param name="Prediction">A joined client applies the rates to its own actor's prediction and presentation.</param>
 /// <param name="Reason">Why a part is off, or null.</param>
 public sealed record ActionSpeedStatus(bool Sequence, bool Graph, bool BowTiming, bool MeleeSampling, bool Prediction,
                                        string? Reason)
 {
+    /// <summary>Staff and wand charge and fire durations are scaled (<see cref="ActionKind.Staff"/>,
+    /// <see cref="ActionKind.Wand"/>; capability <c>combat.bow_timing</c>, the same site as bows). False with the reason in
+    /// <see cref="Reason"/> on a build whose reflection does not name the game's Staff and Wand weapon types, or with an
+    /// older kiln-combat.dll. Since 0.2.0-dev.32.37.</summary>
+    public bool CastTiming { get; init; }
+
     /// <summary>The game's weapon classes are known here, so class layers apply (<see cref="ActionSpeed.WeaponCategories"/>;
     /// since 0.2.0-dev.32.9). False before the item catalog was read (or, on a joined client, before the server's list
     /// arrived), or with the reason in <see cref="Reason"/> when the game's data could not be read.</summary>
     public bool WeaponCategories { get; init; }
 }
 
-/// <summary>Per-player speed multipliers for melee, bow and tool actions. Kiln scales the action sequence clock and the
-/// animation graph delta together, divides a bow's fresh, skill-adjusted charge and fire durations, samples melee contacts
+/// <summary>Per-player speed multipliers for melee, bow, tool, staff and wand actions. Kiln scales the action sequence clock
+/// and the animation graph delta together, divides a bow's, a staff's and a wand's fresh, skill-adjusted charge and fire
+/// durations, samples melee contacts
 /// between frames above <see cref="MeleeSamplingAbove"/> (the game's own box colliders; contacts go into the original impact
 /// before damage, so block and repeat-hit rules apply), and sends the effective rates to joined clients itself.
 /// Each mod's values are its own; across mods they multiply, clamped to [<see cref="Min"/>, <see cref="Max"/>]; a mod's
@@ -51,9 +59,18 @@ public sealed record ActionSpeedStatus(bool Sequence, bool Graph, bool BowTiming
 /// <see cref="GetItem"/>, <see cref="GetEffectiveForItem"/>): per-weapon attack speed. The items registry's
 /// <c>attackSpeed</c> field feeds the same layer.</para>
 /// <para>What is classified: a player's light and heavy melee attacks and their combos (a melee weapon's Primary and
-/// Heavy triggers), tool swings (axes, pickaxes and the other tools, their skill swings included), and a bow's draw and
-/// shot (while the player's ranged weapon is a bow; staffs and wands keep their timing). Blocks, dodges, spells, a
-/// weapon's special, eating and everything else keep the game's timing.</para>
+/// Heavy triggers), tool swings (axes, pickaxes and the other tools, their skill swings included), a bow's draw and
+/// shot (while the player's ranged weapon is a bow), and since 0.2.0-dev.32.37 a staff's cast and a wand's shot at their
+/// own kinds (<see cref="ActionKind.Staff"/>, <see cref="ActionKind.Wand"/>). Blocks, dodges, a weapon's special, eating
+/// and everything else keep the game's timing.</para>
+/// <para>Staffs and wands (since 0.2.0-dev.32.37): the multiplier divides the charge and fire durations the game built for
+/// the cast, after its own attributes (a staff: the longer of the staff's and the spell's times times
+/// RangedCombat_Spell_ChargeDurationMod and _FireDurationMod, which Quick Charge lowers; a wand: its own 0.25 s charge and
+/// 0.416 s fire time, which no attribute changes; the wand's hold attack: its 1.5 s fire time), and scales the cast and
+/// shot animations like a bow's. A cast already charging keeps the durations it started with. Kiln clients predict it
+/// with the server's values; a vanilla client or an older Kiln predicts the game's timing and the server's result
+/// counts. A mod's "haste" is one line: <c>ActionSpeed.Set(player, ActionKind.Staff, 1 + haste)</c> (and the same for
+/// <see cref="ActionKind.Wand"/>).</para>
 /// <para>Melee sampling (since 0.2.0-dev.31.31): while a player's effective melee multiplier is above
 /// <see cref="MeleeSamplingAbove"/>, the authority casts the game's own box collider of the swing at up to ten poses between
 /// two server frames and hands what it touches to the original impact before damage. A server admin can switch it off
@@ -70,6 +87,13 @@ public sealed record ActionSpeedStatus(bool Sequence, bool Graph, bool BowTiming
 ///     if (Client.IsRemote) return;                 // the host or the server decides
 ///     ActionSpeed.SetDefault(ActionKind.Melee, 2.0); // every player, also later joins
 ///     ActionSpeed.SetDefault(ActionKind.Bow, 1.5);
+/// }
+///
+/// // a mod attribute "haste" (0.25 = 25 % faster casting) on staffs and wands
+/// void ApplyHaste(EntityId player, double haste)
+/// {
+///     ActionSpeed.Set(player, ActionKind.Staff, 1 + haste);
+///     ActionSpeed.Set(player, ActionKind.Wand, 1 + haste);
 /// }
 /// </code></example>
 public static class ActionSpeed

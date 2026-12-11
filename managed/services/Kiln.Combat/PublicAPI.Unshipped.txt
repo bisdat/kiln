@@ -3,3 +3,189 @@ static Kiln.ActionSpeed.ClearItem(Kiln.ItemId item) -> void
 static Kiln.ActionSpeed.GetEffectiveForItem(Kiln.EntityId player, Kiln.ActionKind kind, Kiln.ItemId item) -> double
 static Kiln.ActionSpeed.GetItem(Kiln.ItemId item) -> double
 static Kiln.ActionSpeed.SetItem(Kiln.ItemId item, double multiplier) -> void
+Kiln.ActionKind.Staff = 3 -> Kiln.ActionKind (forwarded, contained in Kiln.Api)
+Kiln.ActionKind.Wand = 4 -> Kiln.ActionKind (forwarded, contained in Kiln.Api)
+Kiln.ActionSpeedStatus.CastTiming.get -> bool
+Kiln.ActionSpeedStatus.CastTiming.init -> void
+Kiln.AttributeFormula
+Kiln.AttributeFormulaInput
+Kiln.AttributeFormulaInput.Attribute.get -> Kiln.ModAttribute!
+Kiln.AttributeFormulaInput.AttributeFormulaInput() -> void
+Kiln.AttributeFormulaInput.Entity.get -> Kiln.EntityId
+Kiln.AttributeFormulaInput.Get(Kiln.AttributeId attribute) -> double
+Kiln.AttributeFormulaInput.Value.get -> double
+Kiln.CostEvent
+Kiln.CostEvent.Amount.get -> int
+Kiln.CostEvent.Amount.set -> void
+Kiln.CostEvent.ConfigId.get -> uint
+Kiln.CostEvent.CostEvent() -> void
+Kiln.CostEvent.Entity.get -> Kiln.EntityId
+Kiln.CostEvent.GameAmount.get -> int
+Kiln.CostEvent.HasItem.get -> bool
+Kiln.CostEvent.IsPayment.get -> bool
+Kiln.CostEvent.Item.get -> Kiln.ItemId
+Kiln.CostEvent.Resource.get -> Kiln.CostResource
+Kiln.CostHandler
+Kiln.CostResource
+Kiln.CostResource.Fuel = 3 -> Kiln.CostResource
+Kiln.CostResource.FuelCharges = 4 -> Kiln.CostResource
+Kiln.CostResource.Mana = 2 -> Kiln.CostResource
+Kiln.CostResource.Other = 0 -> Kiln.CostResource
+Kiln.CostResource.SpecialAbility = 5 -> Kiln.CostResource
+Kiln.CostResource.Stamina = 1 -> Kiln.CostResource
+Kiln.CostResources
+Kiln.CostResources.extension(Kiln.CostResource)
+Kiln.CostResources.extension(Kiln.CostResource).DisplayName.get -> string!
+Kiln.DamageCalculation.Ammunition.get -> Kiln.ItemId
+Kiln.DamageCalculation.Source.get -> Kiln.EntityId
+Kiln.DamageCalculation.Weapon.get -> Kiln.ItemId
+Kiln.ModAttribute
+Kiln.ModAttribute.Add(Kiln.EntityId entity, double delta, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Adder) -> double
+Kiln.ModAttribute.Default.get -> double
+Kiln.ModAttribute.Description.get -> string?
+Kiln.ModAttribute.DisplayName.get -> string!
+Kiln.ModAttribute.DisplayValue(double value) -> string!
+Kiln.ModAttribute.Format.get -> Kiln.AttributeFormat
+Kiln.ModAttribute.Get(Kiln.EntityId entity) -> double
+Kiln.ModAttribute.Get(Kiln.EntityId entity, Kiln.ModAttributeSlot slot) -> double
+Kiln.ModAttribute.GetValues(Kiln.EntityId entity) -> Kiln.ModAttributeValues
+Kiln.ModAttribute.Guid.get -> System.Guid
+Kiln.ModAttribute.GuidOf(Kiln.ModAttributeSlot slot) -> System.Guid
+Kiln.ModAttribute.HasFormula.get -> bool
+Kiln.ModAttribute.Id.get -> Kiln.AttributeId
+Kiln.ModAttribute.IdOf(Kiln.ModAttributeSlot slot) -> Kiln.AttributeId
+Kiln.ModAttribute.Key.get -> string!
+Kiln.ModAttribute.Max.get -> double
+Kiln.ModAttribute.Min.get -> double
+Kiln.ModAttribute.Mod.get -> string!
+Kiln.ModAttribute.Name.get -> string!
+Kiln.ModAttribute.Replicated.get -> bool
+Kiln.ModAttribute.Set(Kiln.EntityId entity, double value, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Base) -> double
+Kiln.ModAttribute.Shown.get -> bool
+Kiln.ModAttribute.Whole.get -> bool
+Kiln.ModAttributeChangedEvent
+Kiln.ModAttributeChangedEvent.Attribute.get -> Kiln.ModAttribute!
+Kiln.ModAttributeChangedEvent.Entity.get -> Kiln.EntityId
+Kiln.ModAttributeChangedEvent.Involves(Kiln.EntityId entity) -> bool
+Kiln.ModAttributeChangedEvent.Value.get -> double
+Kiln.ModAttributeOptions
+Kiln.ModAttributeOptions.<Clone>$() -> Kiln.ModAttributeOptions!
+Kiln.ModAttributeOptions.Default.get -> double
+Kiln.ModAttributeOptions.Default.init -> void
+Kiln.ModAttributeOptions.Description.get -> string?
+Kiln.ModAttributeOptions.Description.init -> void
+Kiln.ModAttributeOptions.DisplayName.get -> string?
+Kiln.ModAttributeOptions.DisplayName.init -> void
+Kiln.ModAttributeOptions.Equals(Kiln.ModAttributeOptions? other) -> bool
+Kiln.ModAttributeOptions.Format.get -> Kiln.AttributeFormat
+Kiln.ModAttributeOptions.Format.init -> void
+Kiln.ModAttributeOptions.Formula.get -> Kiln.AttributeFormula?
+Kiln.ModAttributeOptions.Formula.init -> void
+Kiln.ModAttributeOptions.Max.get -> double
+Kiln.ModAttributeOptions.Max.init -> void
+Kiln.ModAttributeOptions.Min.get -> double
+Kiln.ModAttributeOptions.Min.init -> void
+Kiln.ModAttributeOptions.ModAttributeOptions() -> void
+Kiln.ModAttributeOptions.Replicated.get -> bool
+Kiln.ModAttributeOptions.Replicated.init -> void
+Kiln.ModAttributeOptions.Shown.get -> bool
+Kiln.ModAttributeOptions.Shown.init -> void
+Kiln.ModAttributeSlot
+Kiln.ModAttributeSlot.Adder = 3 -> Kiln.ModAttributeSlot
+Kiln.ModAttributeSlot.Base = 1 -> Kiln.ModAttributeSlot
+Kiln.ModAttributeSlot.Multiplier = 2 -> Kiln.ModAttributeSlot
+Kiln.ModAttributeSlot.Value = 0 -> Kiln.ModAttributeSlot
+Kiln.ModAttributeValues
+Kiln.ModAttributeValues.Adder.get -> double
+Kiln.ModAttributeValues.Adder.init -> void
+Kiln.ModAttributeValues.Base.get -> double
+Kiln.ModAttributeValues.Base.init -> void
+Kiln.ModAttributeValues.Deconstruct(out double Base, out double Multiplier, out double Adder, out double Slots, out double Value, out bool Own) -> void
+Kiln.ModAttributeValues.Equals(Kiln.ModAttributeValues other) -> bool
+Kiln.ModAttributeValues.ModAttributeValues() -> void
+Kiln.ModAttributeValues.ModAttributeValues(double Base, double Multiplier, double Adder, double Slots, double Value, bool Own) -> void
+Kiln.ModAttributeValues.Multiplier.get -> double
+Kiln.ModAttributeValues.Multiplier.init -> void
+Kiln.ModAttributeValues.Own.get -> bool
+Kiln.ModAttributeValues.Own.init -> void
+Kiln.ModAttributeValues.Slots.get -> double
+Kiln.ModAttributeValues.Slots.init -> void
+Kiln.ModAttributeValues.Value.get -> double
+Kiln.ModAttributeValues.Value.init -> void
+Kiln.RegenEvent
+Kiln.RegenEvent.DeltaSeconds.get -> float
+Kiln.RegenEvent.Entity.get -> Kiln.EntityId
+Kiln.RegenEvent.GameRate.get -> float
+Kiln.RegenEvent.Pool.get -> Kiln.RegenPool
+Kiln.RegenEvent.Rate.get -> float
+Kiln.RegenEvent.Rate.set -> void
+Kiln.RegenEvent.RegenEvent() -> void
+Kiln.RegenHandler
+Kiln.RegenPool
+Kiln.RegenPool.BodyHeat = 4 -> Kiln.RegenPool
+Kiln.RegenPool.Health = 1 -> Kiln.RegenPool
+Kiln.RegenPool.Mana = 3 -> Kiln.RegenPool
+Kiln.RegenPool.Stamina = 2 -> Kiln.RegenPool
+Kiln.RegenPools
+Kiln.RegenPools.extension(Kiln.RegenPool)
+Kiln.RegenPools.extension(Kiln.RegenPool).DisplayName.get -> string!
+Kiln.ReleaseEvent
+Kiln.ReleaseEvent.Ammo.get -> Kiln.ItemId
+Kiln.ReleaseEvent.Chance.get -> float
+Kiln.ReleaseEvent.Consume.get -> bool
+Kiln.ReleaseEvent.Consume.set -> void
+Kiln.ReleaseEvent.Count.get -> int
+Kiln.ReleaseEvent.Count.set -> void
+Kiln.ReleaseEvent.EventConsumes.get -> bool
+Kiln.ReleaseEvent.EventIndex.get -> int
+Kiln.ReleaseEvent.GameCount.get -> int
+Kiln.ReleaseEvent.IsOwnProjectile.get -> bool
+Kiln.ReleaseEvent.IsProjectile.get -> bool
+Kiln.ReleaseEvent.IsSequence(System.Guid sequence) -> bool
+Kiln.ReleaseEvent.IsSkillGated.get -> bool
+Kiln.ReleaseEvent.ReleaseEvent() -> void
+Kiln.ReleaseEvent.RequiredSkill.get -> uint
+Kiln.ReleaseEvent.SequenceId.get -> uint
+Kiln.ReleaseEvent.Shooter.get -> Kiln.EntityId
+Kiln.ReleaseEvent.ShotItem.get -> Kiln.ItemId
+Kiln.ReleaseEvent.Spread.get -> float
+Kiln.ReleaseEvent.Spread.set -> void
+Kiln.ReleaseEvent.Weapon.get -> Kiln.ItemId
+Kiln.ReleaseHandler
+const Kiln.ReleaseEvent.DefaultSpread = 5 -> float
+const Kiln.ReleaseEvent.MaxCount = 255 -> int
+override Kiln.CostEvent.ToString() -> string!
+override Kiln.ModAttribute.ToString() -> string!
+override Kiln.ModAttributeChangedEvent.ToString() -> string!
+override Kiln.ModAttributeOptions.Equals(object? obj) -> bool
+override Kiln.ModAttributeOptions.GetHashCode() -> int
+override Kiln.ModAttributeOptions.ToString() -> string!
+override Kiln.ModAttributeValues.GetHashCode() -> int
+override Kiln.RegenEvent.ToString() -> string!
+override Kiln.ReleaseEvent.ToString() -> string!
+static Kiln.Attributes.Define(string! name, Kiln.ModAttributeOptions? options = null) -> Kiln.ModAttribute!
+static Kiln.Attributes.FindMod(Kiln.AttributeId id) -> Kiln.ModAttribute?
+static Kiln.Attributes.FindMod(string! key) -> Kiln.ModAttribute?
+static Kiln.Attributes.ModValue(Kiln.EntityId entity, Kiln.AttributeId id) -> double?
+static Kiln.Attributes.Mods.get -> System.Collections.Generic.IReadOnlyList<Kiln.ModAttribute!>!
+static Kiln.Combat.OnCost(Kiln.CostHandler! handler, int priority = 0) -> System.IDisposable!
+static Kiln.Combat.OnRegen(Kiln.RegenHandler! handler, int priority = 0) -> System.IDisposable!
+static Kiln.Combat.OnRelease(Kiln.ReleaseHandler! handler, int priority = 0) -> System.IDisposable!
+static Kiln.CostResources.All.get -> System.Collections.Generic.IReadOnlyList<Kiln.CostResource>!
+static Kiln.CostResources.DisplayNameOf(Kiln.CostResource resource) -> string!
+static Kiln.CostResources.get_DisplayName(Kiln.CostResource resource) -> string!
+static Kiln.ModAttribute.implicit operator Kiln.AttributeId(Kiln.ModAttribute! attribute) -> Kiln.AttributeId
+static Kiln.ModAttributeOptions.operator !=(Kiln.ModAttributeOptions? left, Kiln.ModAttributeOptions? right) -> bool
+static Kiln.ModAttributeOptions.operator ==(Kiln.ModAttributeOptions? left, Kiln.ModAttributeOptions? right) -> bool
+static Kiln.ModAttributeValues.operator !=(Kiln.ModAttributeValues left, Kiln.ModAttributeValues right) -> bool
+static Kiln.ModAttributeValues.operator ==(Kiln.ModAttributeValues left, Kiln.ModAttributeValues right) -> bool
+static Kiln.RegenPools.All.get -> System.Collections.Generic.IReadOnlyList<Kiln.RegenPool>!
+static Kiln.RegenPools.DisplayNameOf(Kiln.RegenPool pool) -> string!
+static Kiln.RegenPools.get_DisplayName(Kiln.RegenPool pool) -> string!
+static Kiln.ReleaseEvent.SequenceIdOf(System.Guid sequence) -> uint
+virtual Kiln.AttributeFormula.Invoke(in Kiln.AttributeFormulaInput input) -> double
+virtual Kiln.CostHandler.Invoke(ref Kiln.CostEvent cost) -> void
+virtual Kiln.RegenHandler.Invoke(ref Kiln.RegenEvent step) -> void
+virtual Kiln.ReleaseHandler.Invoke(ref Kiln.ReleaseEvent release) -> void
+~override Kiln.ModAttributeValues.Equals(object obj) -> bool
+~override Kiln.ModAttributeValues.ToString() -> string

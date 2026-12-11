@@ -47,10 +47,14 @@
         "kiln.combat get_health"
       ],
       "evidence": [
-        "native/services/combat/combat.cpp:3236",
-        "native/services/combat/combat.cpp:2602-2628",
+        "native/services/combat/combat.cpp:3250",
+        "native/services/combat/combat.cpp:2616-2642",
         "native/services/combat/engine.cpp:55-99",
-        "native/services/combat/combat_internal.h:26-27"
+        "native/services/combat/combat_internal.h:26-27",
+        "native/services/combat/combat.cpp:3250",
+        "native/services/combat/combat.cpp:2616-2642",
+        "native/services/combat/combat.cpp:3250",
+        "native/services/combat/combat.cpp:2616-2642"
       ],
       "confidence": "checked",
       "note": "class 3, not 4: the write goes through the game's AttrAdd. Since 0.2.0-dev.32.16 the AttributeComponent header offsets and the descriptor's value index come from @combat/AttrAdd.layout (the game's own attribute add); they only read the current value that sizes the delta, and without them this row is off. Lives in items.json only because the skeleton counted its symbol refs; its code is kiln.combat's."
@@ -3906,14 +3910,22 @@
           "via": [
             "spawn/DestroyEntity"
           ],
-          "at": "native/services/spawn/game.cpp:565"
+          "at": "native/services/spawn/game.cpp:566"
+        },
+        {
+          "what": "entities destroyed through the game's DestroyEntity",
+          "via": [
+            "spawn/DestroyEntity"
+          ],
+          "at": "native/services/spawn/game.cpp:566"
         }
       ],
       "api": [
         "Spawn.Destroy"
       ],
       "evidence": [
-        "native/services/spawn/game.cpp:565"
+        "native/services/spawn/game.cpp:566",
+        "native/services/spawn/game.cpp:566"
       ],
       "confidence": "checked"
     },
@@ -3937,7 +3949,8 @@
         "Spawn.Entities"
       ],
       "evidence": [
-        "native/services/spawn/game.cpp:567-571"
+        "native/services/spawn/game.cpp:568-572",
+        "native/services/spawn/game.cpp:568-572"
       ],
       "confidence": "checked",
       "note": "the entity map and records read; entity_cap/records must sit at +0x10/+0x40 from the map (compiled relation)"
@@ -3967,7 +3980,20 @@
             "spawn/template.name",
             "spawn/template.components"
           ],
-          "at": "native/services/spawn/game.cpp:554-565"
+          "at": "native/services/spawn/game.cpp:555-566"
+        },
+        {
+          "what": "entities spawned from templates (SpawnWrapper / CreateEntity)",
+          "via": [
+            "spawn/CreateEntity",
+            "SpawnWrapper"
+          ],
+          "constants": [
+            "spawn/registry.template_map",
+            "spawn/template.name",
+            "spawn/template.components"
+          ],
+          "at": "native/services/spawn/game.cpp:555-566"
         }
       ],
       "api": [
@@ -3975,7 +4001,8 @@
         "Spawn.Create"
       ],
       "evidence": [
-        "native/services/spawn/game.cpp:554-582"
+        "native/services/spawn/game.cpp:555-583",
+        "native/services/spawn/game.cpp:555-583"
       ],
       "confidence": "checked"
     },

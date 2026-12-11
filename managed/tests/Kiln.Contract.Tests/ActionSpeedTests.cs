@@ -17,7 +17,27 @@ public sealed class ActionKindTests
         Assert.Equal(0, (int)ActionKind.Melee);
         Assert.Equal(1, (int)ActionKind.Bow);
         Assert.Equal(2, (int)ActionKind.Tool);
-        Assert.Equal(["Melee", "Bow", "Tool"], Enum.GetNames<ActionKind>());
+        Assert.Equal(3, (int)ActionKind.Staff);  // since 0.2.0-dev.32.37 (KILN_ACTION_STAFF)
+        Assert.Equal(4, (int)ActionKind.Wand);   // KILN_ACTION_WAND
+        Assert.Equal(["Melee", "Bow", "Tool", "Staff", "Wand"], Enum.GetNames<ActionKind>());
+        // the native table's fixed three (KILN_ACTION_KINDS sizes shipped structs) and every kind (set_rates_n)
+        Assert.Equal(3, SpeedNative.Kinds);
+        Assert.Equal(Enum.GetValues<ActionKind>().Length, SpeedNative.AllKinds);
+        Assert.Equal(SpeedNative.AllKinds, ActionSpeedState.Kinds);
+    }
+
+    [Fact]
+    public unsafe void The_native_mirror_matches_kiln_action_speed_h()
+    {
+        // KilnActionSpeedStatus: 328 bytes up to detail (KILN_ACTION_SPEED_STATUS_V1_SIZE), 344 with the 32.37 fields
+        Assert.Equal(344, sizeof(SpeedNative.Status));
+        Assert.Equal(328, (int)Marshal.OffsetOf<SpeedNative.Status>(nameof(SpeedNative.Status.KindsKnown)));
+        Assert.Equal(16, sizeof(SpeedNative.Rate));  // three rates: shipped
+        // set_rates_n is the ninth member after the header, then set_item_rates and registry_item_rates
+        Assert.Equal(sizeof(ServiceHeader) + 11 * sizeof(nint), sizeof(SpeedNative.Table));
+        var tb = default(SpeedNative.Table);
+        Assert.Equal(sizeof(ServiceHeader) + 8 * sizeof(nint), (int)((byte*)&tb.SetRatesN - (byte*)&tb));
+        Assert.Equal(sizeof(ServiceHeader) + 9 * sizeof(nint), (int)((byte*)&tb.SetItemRates - (byte*)&tb));
     }
 }
 
@@ -27,6 +47,8 @@ public sealed class ActionKindTests
 public sealed unsafe class ActionSpeedStateTests : FakeTableTest
 {
     private static readonly List<(float[] Defaults, (uint Entity, float[] Rates)[] Players)> Pushed = [];
+    // set_rates_n's calls: every kind (Pushed gets their first three too, as set_rates' would)
+    private static readonly List<(uint Kinds, float[] Defaults, (uint Entity, float[] Rates)[] Players)> PushedN = [];
     private static uint _parts = SpeedNative.Sequence | SpeedNative.Graph | SpeedNative.Bow | SpeedNative.Wraps;
     private static string _detail = "";
 
@@ -37,6 +59,23 @@ public sealed unsafe class ActionSpeedStateTests : FakeTableTest
         var p = new (uint, float[])[count];
         for (var i = 0; i < count; i++) p[i] = (players[i].Entity, [players[i].Rates[0], players[i].Rates[1], players[i].Rates[2]]);
         Pushed.Add((d, p));
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int FakeSetRatesN(uint kinds, float* defaults, uint* entities, float* rates, uint count)
+    {
+        var d = new float[kinds];
+        for (var k = 0; k < kinds; k++) d[k] = defaults[k];
+        var p = new (uint, float[])[count];
+        for (var i = 0; i < count; i++)
+        {
+            var r = new float[kinds];
+            for (var k = 0; k < kinds; k++) r[k] = rates[i * kinds + k];
+            p[i] = (entities[i], r);
+        }
+        PushedN.Add((kinds, d, p));
+        Pushed.Add((d[..3], p.Select(x => (x.Item1, x.Item2[..3])).ToArray()));
         return 0;
     }
 
@@ -59,16 +98,20 @@ public sealed unsafe class ActionSpeedStateTests : FakeTableTest
     }
 
     private readonly ModContext _other;
+    private readonly SpeedNative.Table* _table;
     private bool _joined, _hosting;
 
     public ActionSpeedStateTests()
     {
         Pushed.Clear();
+        PushedN.Clear();
         _parts = SpeedNative.Sequence | SpeedNative.Graph | SpeedNative.Bow | SpeedNative.Sampling | SpeedNative.Wraps;
         _detail = "";
         var t = Alloc<SpeedNative.Table>();
+        _table = t;
         t->Header = new ServiceHeader { Size = (uint)sizeof(SpeedNative.Table), Version = 1 };
         t->SetRates = &FakeSetRates;
+        t->SetRatesN = &FakeSetRatesN;
         t->GetStatus = &FakeStatus;
         t->SetItemKinds = &FakeSetItemKinds;
         SetItems.Clear();
@@ -374,6 +417,142 @@ public sealed unsafe class ActionSpeedStateTests : FakeTableTest
         Assert.Equal(2.0, back.Rate(2, 0));
         Assert.Equal(1.25, back.Rate(2, 1));
         Assert.Equal(2.0, back.Rate(9, 0));
+    }
+
+    // ---- staffs and wands (since 0.2.0-dev.32.37) ----
+
+    [Fact]
+    public void Staff_and_wand_are_kinds_of_their_own_set_per_player_and_pushed_with_every_kind()
+    {
+        // a mod's "haste" attribute: one line per kind
+        As(Mod);
+        ActionSpeed.Set(P1, ActionKind.Staff, 1 + 0.25);
+        ActionSpeed.SetDefault(ActionKind.Wand, 2.0);
+        Assert.Equal(1.25, ActionSpeed.Get(P1, ActionKind.Staff));
+        Assert.Equal(1.0, ActionSpeed.Get(P2, ActionKind.Staff));
+        Assert.Equal(2.0, ActionSpeed.Get(P2, ActionKind.Wand));
+        Assert.Equal(1.0, ActionSpeed.Get(P1, ActionKind.Bow));  // never the bow's
+        var last = PushedN[^1];
+        Assert.Equal(5u, last.Kinds);
+        Assert.Equal([1f, 1f, 1f, 1f, 2f], last.Defaults);
+        Assert.Equal(1u, last.Players.Single().Entity);
+        Assert.Equal([1f, 1f, 1f, 1.25f, 2f], last.Players.Single().Rates);
+        // across mods they multiply and clamp like the others
+        As(_other);
+        ActionSpeed.Set(P1, ActionKind.Staff, 10.0);
+        Assert.Equal(ActionSpeed.Max, ActionSpeed.Get(P1, ActionKind.Staff));
+        ActionSpeedState.Retire(_other);
+        Assert.Equal(1.25, ActionSpeed.Get(P1, ActionKind.Staff));
+        As(Mod);
+        ActionSpeed.Clear(P1, ActionKind.Staff);
+        ActionSpeed.ClearDefault(ActionKind.Wand);
+        Assert.Equal([1f, 1f, 1f, 1f, 1f], PushedN[^1].Defaults);
+        Assert.Empty(PushedN[^1].Players);
+    }
+
+    [Fact]
+    public void An_older_kiln_combat_dll_gets_the_first_three_kinds_and_the_status_says_why()
+    {
+        Assert.True(SpeedNative.T == _table);  // looked up while whole (Services.Get wants the full table)
+        _table->SetRatesN = null;
+        _table->Header.Size = (uint)(sizeof(ServiceHeader) + 8 * sizeof(nint));  // a table up to combo_speed: no set_rates_n
+        Assert.False(SpeedNative.HasRatesN(_table));
+        Assert.True(SpeedNative.HasCombo(_table) && SpeedNative.HasClasses(_table));
+        ActionSpeed.SetDefault(ActionKind.Melee, 2.0);
+        ActionSpeed.SetDefault(ActionKind.Staff, 3.0);
+        Assert.Empty(PushedN);
+        Assert.Equal([2f, 1f, 1f], Pushed[^1].Defaults);
+        Assert.Equal(3.0, ActionSpeed.Get(P1, ActionKind.Staff));  // kept: what the mod asked for
+        var s = ActionSpeed.Status;
+        Assert.True(s.BowTiming);
+        Assert.False(s.CastTiming);
+        Assert.Contains("no staff and wand speeds (update Kiln)", s.Reason);
+    }
+
+    [Fact]
+    public void Cast_timing_follows_the_native_part()
+    {
+        Assert.False(ActionSpeed.Status.CastTiming);  // the build's reflection did not name Staff and Wand
+        Assert.Contains("WeaponType Staff and Wand", ActionSpeed.Status.Reason);
+        _parts |= SpeedNative.Cast;
+        Assert.True(ActionSpeed.Status.CastTiming);
+        Assert.DoesNotContain("Staff and Wand", ActionSpeed.Status.Reason ?? "");
+        _parts &= ~SpeedNative.Wraps;  // no kiln.world wraps: nothing can be told apart
+        Assert.False(ActionSpeed.Status.CastTiming);
+    }
+
+    [Fact]
+    public void Kind_rates_carry_staff_and_wand_and_rates_keep_their_v1_bytes()
+    {
+        ActionSpeed.SetDefault(ActionKind.Staff, 1.5);
+        ActionSpeed.Set(P2, ActionKind.Wand, 4.0);
+        var view = ActionSpeedState.Compute();
+        // Rates: still version, 3 defaults, count, entity + 3 rates (an older Kiln client reads it as before)
+        var rw = new NetWriter();
+        ActionSpeedRelay.EncodeRates(rw, ActionSpeedRelay.ToMsg(view));
+        Assert.Equal(1 + 12 + 2 + (4 + 12), rw.WrittenSpan.Length);
+        // KindRates: version, first kind 3, count 2, defaults, count, entity + 2 rates
+        var m = ActionSpeedRelay.ToKindMsg(view);
+        var w = new NetWriter();
+        ActionSpeedRelay.EncodeKindRates(w, m);
+        var bytes = w.WrittenSpan.ToArray();
+        Assert.Equal(3 + 8 + 2 + (4 + 8), bytes.Length);
+        Assert.Equal([1, 3, 2], bytes[..3]);
+        Assert.Equal(1.5f, BitConverter.ToSingle(bytes, 3));
+        Assert.Equal(1f, BitConverter.ToSingle(bytes, 7));
+        Assert.Equal(1, BitConverter.ToUInt16(bytes, 11));
+        Assert.Equal(2u, BitConverter.ToUInt32(bytes, 13));
+        Assert.Equal([1.5f, 4f], [BitConverter.ToSingle(bytes, 17), BitConverter.ToSingle(bytes, 21)]);
+        var r = new NetReader(bytes);
+        var back = ActionSpeedRelay.DecodeKindRates(ref r);
+        var v = ActionSpeedRelay.FromKindMsg(back);
+        Assert.Equal(1.5, v.Rate(9, (int)ActionKind.Staff));
+        Assert.Equal(4.0, v.Rate(2, (int)ActionKind.Wand));
+        Assert.Equal(1.0, v.Rate(2, (int)ActionKind.Melee));
+        // refused: another version, kinds that belong to Rates, too many kinds
+        foreach (var bad in new[] { new byte[] { 2, 3, 0, 0, 0 }, [1, 2, 1, 0, 0, 0x80, 0x3f, 0, 0], [1, 3, 200] })
+            Assert.Throws<NetFormatException>(() =>
+            {
+                var br = new NetReader(bad);
+                ActionSpeedRelay.DecodeKindRates(ref br);
+            });
+        // a later server's extra kind is ignored, non-finite rates are 1, non-players dropped
+        var wide = ActionSpeedRelay.FromKindMsg(new ActionSpeedRelay.KindRatesMsg(1, 3, [2f, float.NaN, 7f], [(5000u, [3f, 3f, 3f])]));
+        Assert.Equal([1.0, 1.0, 1.0, 2.0, 1.0], wide.Defaults);
+        Assert.Empty(wide.Players);
+    }
+
+    [Fact]
+    public void A_joined_client_merges_rates_and_kind_rates_in_either_order()
+    {
+        _joined = true;
+        var seen = new List<ActionSpeedChanged>();
+        ActionSpeed.Changed += seen.Add;
+        // KindRates first, then Rates: neither undoes the other
+        ActionSpeedRelay.Receive(new ActionSpeedRelay.KindRatesMsg(1, 3, [1.5f, 1f], [(1u, [2f, 3f])]));
+        ActionSpeedRelay.Receive(new ActionSpeedRelay.RatesMsg(1, [2f, 1f, 1f], []));
+        Assert.Equal(2.0, ActionSpeed.Get(P1, ActionKind.Melee));
+        Assert.Equal(2.0, ActionSpeed.Get(P1, ActionKind.Staff));
+        Assert.Equal(3.0, ActionSpeed.Get(P1, ActionKind.Wand));
+        Assert.Equal(1.5, ActionSpeed.Get(P2, ActionKind.Staff));
+        Assert.Equal(5u, PushedN[^1].Kinds);
+        Assert.Equal([2f, 1f, 1f, 1.5f, 1f], PushedN[^1].Defaults);
+        Assert.Equal([2f, 1f, 1f, 2f, 3f], PushedN[^1].Players.Single().Rates);
+        Assert.Contains(new ActionSpeedChanged(P1, ActionKind.Wand, 3.0), seen);
+        // the server cleared player 1's staff and wand values: the player's row goes, the defaults stay
+        ActionSpeedRelay.Receive(new ActionSpeedRelay.KindRatesMsg(1, 3, [1.5f, 1f], []));
+        Assert.Equal(1.5, ActionSpeed.Get(P1, ActionKind.Staff));
+        Assert.Equal(2.0, ActionSpeed.Get(P1, ActionKind.Melee));
+        Assert.Empty(PushedN[^1].Players);
+        // Rates again: staffs and wands stay as the last KindRates said
+        ActionSpeedRelay.Receive(new ActionSpeedRelay.RatesMsg(1, [1f, 1f, 1f], [(2u, [3f, 1f, 1f])]));
+        Assert.Equal(1.5, ActionSpeed.Get(P1, ActionKind.Staff));
+        Assert.Equal(1.5, ActionSpeed.Get(P2, ActionKind.Staff));
+        Assert.Equal(3.0, ActionSpeed.Get(P2, ActionKind.Melee));
+        // leaving the server: everything goes
+        ActionSpeedState.ClearRemote();
+        Assert.Equal(1.0, ActionSpeed.Get(P2, ActionKind.Staff));
+        ActionSpeed.Changed -= seen.Add;
     }
 
     [Fact]

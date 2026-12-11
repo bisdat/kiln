@@ -17,11 +17,11 @@
             "combat/AttrAdd",
             "combat/AttrFind"
           ],
-          "at": "native/services/abilities/abilities.cpp:3622-3626"
+          "at": "native/services/abilities/abilities.cpp:3631-3635"
         }
       ],
       "evidence": [
-        "native/services/abilities/abilities.cpp:3622-3626"
+        "native/services/abilities/abilities.cpp:3631-3635"
       ],
       "confidence": "checked",
       "note": "attributes read and added through the game's AttrFind/AttrAdd"
@@ -173,11 +173,11 @@
       "writes": [
         {
           "what": "an entity created",
-          "at": "native/services/spawn/spawn.cpp:1766"
+          "at": "native/services/spawn/spawn.cpp:1778"
         }
       ],
       "evidence": [
-        "native/services/spawn/spawn.cpp:1766"
+        "native/services/spawn/spawn.cpp:1778"
       ],
       "confidence": "checked",
       "note": "entities spawned through the game's create path"

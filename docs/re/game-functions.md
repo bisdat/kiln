@@ -6,7 +6,7 @@ Internal: the game's symbols, registers and types behind every entry, for Kiln's
 
 Canonical registry of game functions and mid-function taps exposed through kiln.gate.functions. Every cataloged function carries its sigdb symbol, process side, thread expectation, stability tier, allowed entry modes, Win64 parameter signature, and declared mid-function register taps.
 
-- Version: 0.1.9, experimental (KILNX035)
+- Version: 0.1.10, experimental (KILNX035)
 - C ABI service: `kiln.gate.functions` (`native/core/abi/services/kiln_gate_functions.h`)
 - C++20 typed bindings: per-area headers `native/core/abi/game_functions/<area>.g.h` or umbrella `native/core/abi/game_functions.g.h` (`namespace kiln::gate::functions`)
 
@@ -519,7 +519,7 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `items.createPide` | Items: Create Pide | both | jobWorker | internal | taps only | `-` | `items/CreatePide` | pideSpawn, pideRarity |
 | `items.armorSlot` | Items: Armor Slot | both | jobWorker | internal | taps only | `items.gear.armor` | `items/ArmorSlot` | armorSlotBase, armorSlotEnd |
 | `gameplay.inventorySort` | Gameplay: Inventory Sort | both | jobWorker | internal | taps only | `-` | `gameplay/InventorySort` | sortTxReady, sortTake, sortPut |
-| `items.actorSpawnUpdate` | Items: Actor Spawn Update | both | jobWorker | internal | taps only | `items.tool_wear_debit` | `items/ActorSpawnUpdate` | spawnWearCall |
+| `items.actorSpawnUpdate` | Items: Actor Spawn Update | both | jobWorker | internal | taps only | `items.tool_wear_debit` | `items/ActorSpawnUpdate` | spawnWearCall, releaseCount, releaseSpawn |
 | `items.areaDeposit` | Items: Area Deposit | both | jobWorker | internal | taps only | `-` | `items/AreaDeposit` | areaDepositStockRet |
 | `stations.clientCraftingMenuOption` | Stations: Client Crafting Menu Option | client | clientMain | internal | taps only | `stations.stock_ui` | `stations/client.AvailableOptionRet` | availableOptionRet |
 | `locks.evalLock` | Locks: Eval Lock | both | any | internal | taps only | `items.lock_sources` | `locks/LockCountRet` | lockCountRet |
@@ -539,6 +539,8 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `combat.impactPrepareHelper` | Combat: Impact Prepare Helper | both | jobWorker | internal | taps only | `combat.melee_sampling` | `speed/ImpactContacts` | impactContacts |
 | `combat.fallDamageInfliction` | Combat: Fall Damage Infliction | both | jobWorker | internal | taps only | `combat.falls` | `combat/FallCheck` | fallCheck, fallStore |
 | `combat.regenProgram` | Combat: Regen Program | both | jobWorker | service | taps only | `combat.regen` | `combat/RegenProgram` | regenAdd |
+| `combat.costReader` | Combat: Usage Cost Reader | both | jobWorker | internal | taps only | `combat.cost` | `combat/CostReader` | costResult |
+| `combat.regenRamp` | Combat: Regeneration Ramp | both | jobWorker | internal | taps only | `combat.regen_rate` | `combat/RegenRamp` | regenRate |
 | `combat.changeAttributeValue` | Combat: Change Attribute Value | both | jobWorker | internal | taps only | `combat.attr_heals` | `combat/AttrChangeRecord` | attrChangeRecord |
 | `rules.cursorFlags` | Rules: Cursor Flags | both | jobWorker | service | taps only | `-` | `rules/CursorFlags` | cursorFlagsStored, cursorFlagsOccupied, altarPlacementFinal |
 | `rules.altarCursorMain` | Rules: Altar Cursor Main | both | jobWorker | service | taps only | `rules.active_altar_placement` | `rules/AltarCursorMain` | altarPlacementCapture |
@@ -5959,6 +5961,8 @@ Scope anchor for mid-function tap(s) in items/ActorSpawnUpdate (ecsProgramUpdate
 | Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
 |---|---|---|---|---|---|---|
 | `spawnWearCall` | `items/SpawnWearCall` | modify | no | `items.tool_wear_debit` | durability:opaquePtr (rcx), delta:s32 (r8d), actor:entityId (r9d), programCtx:opaquePtr (r12), durAccessor:u64 (r14), frameBase:opaquePtr (rbp), stackPtr:opaquePtr (rsp) | delta:s32 (r8d) |
+| `releaseCount` | `combat/ReleaseCount` | modify | yes | `combat.release` | count:s32 (eax), event:opaquePtr (rbx), subSequence:opaquePtr (rdi), programCtx:opaquePtr (r12), frameBase:opaquePtr (rbp) | count:s32 (eax) |
+| `releaseSpawn` | `combat/ReleaseSpawn` | observe (mutates memory) | yes | `combat.release` | params:opaquePtr (rdx), event:opaquePtr (rbx) | - |
 
 ### `items.areaDeposit`
 
@@ -6227,6 +6231,34 @@ Scope anchor for health_recharge mid-function tap(s).
 | Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
 |---|---|---|---|---|---|---|
 | `regenAdd` | `combat/RegenAdd` | modify | no | `combat.regen` | regenPoints:s32 (eax), programCtx:opaquePtr (r13) | regenPoints:s32 (eax) |
+
+### `combat.costReader`
+
+Scope anchor for the usage-cost reader's exit tap: one Sint32 cost (stamina, mana, fuel, fuel charges, special ability) read from an item's and a sequence event's impactValues, ManaCost already times ManaCostMod. Called by the payer (actor_pay_usage_cost) and the can-afford check of player sequences.
+
+- Stable id: `0x00360240`
+- Symbol: `combat/CostReader` (both, jobWorker, win64)
+- Stability: internal; capability: `combat.cost`
+- Parameters: none
+- Returns: `void`
+
+| Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
+|---|---|---|---|---|---|---|
+| `costResult` | `combat/CostResult` | observe (mutates memory) | yes | `combat.cost` | result:opaquePtr (rax), frameBase:opaquePtr (rbp) | - |
+
+### `combat.regenRamp`
+
+Scope anchor for the shared regeneration ramp's rate tap (health_recharge, stamina_recharge, mana_regeneration and bodyheat_recharge call it: acc += Recharge x smootherstep x RechargeMod x rechargeModifier x dt).
+
+- Stable id: `0x00360241`
+- Symbol: `combat/RegenRamp` (both, jobWorker, win64)
+- Stability: internal; capability: `combat.regen_rate`
+- Parameters: none
+- Returns: `void`
+
+| Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
+|---|---|---|---|---|---|---|
+| `regenRate` | `combat/RegenRate` | modify | yes | `combat.regen_rate` | ratePerSecond:f32 (xmm2), deltaSeconds:f32 (xmm1), programCtx:opaquePtr (rdi), stackPtr:opaquePtr (rsp) | ratePerSecond:f32 (xmm2) |
 
 ### `combat.changeAttributeValue`
 

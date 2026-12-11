@@ -140,6 +140,10 @@ static readonly Kiln.EquipBonus.TwoHandedDamage -> Kiln.EquipBonus!
 static readonly Kiln.EquipBonus.UnarmedDamage -> Kiln.EquipBonus!
 static readonly Kiln.EquipBonus.WandDamage -> Kiln.EquipBonus!
 static readonly Kiln.EquipBonus.WetTimeReduction -> Kiln.EquipBonus!
+Kiln.EquipBonus.Attribute.get -> System.Guid
+Kiln.EquipBonus.Attribute.init -> void
+static Kiln.EquipBonus.Of(Kiln.ModAttribute! attribute, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Value) -> Kiln.EquipBonus!
+static Kiln.Stat.Of(Kiln.ModAttribute! attribute, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Value) -> Kiln.Stat!
 Kiln.Stat.DisplayChange(double value) -> string!
 Kiln.Stat.DisplayName.get -> string!
 Kiln.Stat.Id.get -> Kiln.AttributeId

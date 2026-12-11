@@ -116,6 +116,10 @@ private:
 // Runs fn(hit, user); false when it faulted (damage.cpp wraps it in SEH; the host test calls it directly).
 using GuardedCall = bool (*)(KilnDamageFn fn, KilnDamageHit* hit, void* user, uint64_t* elapsed_ns);
 
+// The items an entity was made with (kiln.spawn's owner_items in damage.cpp; a fake in the host test): false, both 0, when
+// unknown. Called on the conclusion's worker thread for each hit that goes to the dispatcher (since 0.2.0-dev.32.37).
+using ItemsOf = bool (*)(uint32_t entity, uint32_t* weapon, uint32_t* ammunition);
+
 inline float xmm_float(const KilnXmm& x) {
     float f;
     std::memcpy(&f, x.bytes, sizeof f);
@@ -230,9 +234,10 @@ inline const KilnDamageHit* parts_of(const std::vector<KilnDamageHit>& parts, ui
 // The step's fresh pending list (data[count] records of L.size bytes), before kiln.combat holds anything: for each hit
 // the conclusion will apply, its parts from `parts` go to the dispatcher, and the amount and crit flag it decided go into
 // every entity hit of its merge group. already_hit(impact, entity) is the game's repeat test. Returns the hits dispatched.
+// items_of (optional): the source's items for the dispatched hit (KilnDamageHit.source / weapon / ammunition).
 template <class AlreadyHit>
 uint32_t land(uint8_t* data, uint64_t count, const HitLayout& L, AlreadyHit&& already_hit, const std::vector<KilnDamageHit>& parts,
-              const Dispatch* d, GuardedCall call, Counters& c, Landings* out = nullptr) {
+              const Dispatch* d, GuardedCall call, Counters& c, Landings* out = nullptr, ItemsOf items_of = nullptr) {
     if ((!out && (!d || !d->fn)) || !data || !count || L.size <= 0 || !L.crit || !L.fits(L.size)) return 0;
     struct Group {
         uint64_t winner;
@@ -273,7 +278,20 @@ uint32_t land(uint8_t* data, uint64_t count, const HitLayout& L, AlreadyHit&& al
         }
         if (!d || !d->fn) continue;  // event-only capture: no managed call on the conclusion thread
         KilnDamageHit h = *p;
+        const uint32_t impact_self = p->source;  // the part's: the entity the hit's impact instance runs on (damage.cpp)
+        h.size = sizeof h;
         h.target = field<uint32_t>(win, L.target);  // the alternate push may redirect the computed target
+        // the item the hit came from: the winner's direct source and what it was made with (since 0.2.0-dev.32.37)
+        h.source = field<uint32_t>(win, L.source);
+        h.weapon = h.ammunition = 0;
+        if (items_of && !(h.source && items_of(h.source, &h.weapon, &h.ammunition))) {
+            // the record's source is the attacker itself for a player's swing or shot (the attr-custom lab, server 27235125:
+            // source = the player, impactId an instance handle): then the entity the hit's impact runs on (the swing's
+            // impact, the projectile) is the one made with the items, and the hit's source
+            h.weapon = h.ammunition = 0;
+            if (impact_self && impact_self != h.source && items_of(impact_self, &h.weapon, &h.ammunition)) h.source = impact_self;
+            else h.weapon = h.ammunition = 0;
+        }
         if (flags & L.blocked) h.flags |= KILN_DAMAGE_HIT_BLOCKED;
         if (flags & L.immune) h.flags |= KILN_DAMAGE_HIT_IMMUNE;
         if (flags & L.backstab) h.flags |= KILN_DAMAGE_HIT_BACKSTAB;

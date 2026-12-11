@@ -67,7 +67,7 @@ static_assert(offsetof(KilnAbilitiesApi, sequence_play) == 232 && offsetof(KilnA
               sizeof(KilnNativeCounters) == 128 && sizeof(KilnNativeFilter) == 16 && sizeof(KilnNativeArg) == 8);
 // since 0.2.0-dev.30.3 (mod API 0.2.13): item_use appended
 static_assert(offsetof(KilnAbilitiesApi, item_use) == 312 && offsetof(KilnAbilitiesApi, buff_apply_item) == 320 &&
-              sizeof(KilnAbilitiesApi) == 328 && sizeof(KilnItemUse) == 48 &&
+              offsetof(KilnAbilitiesApi, impact_self) == 328 && sizeof(KilnAbilitiesApi) == 336 && sizeof(KilnItemUse) == 48 &&
               offsetof(KilnItemUse, slot) == 8 && offsetof(KilnItemUse, item) == 16 && offsetof(KilnItemUse, sequence) == 20 &&
               offsetof(KilnItemUse, flags) == 24 && offsetof(KilnItemUse, status) == 28 && offsetof(KilnItemUse, count) == 32 &&
               offsetof(KilnItemUse, trigger_time) == 40);
@@ -2220,6 +2220,14 @@ KilnResult KILN_CALL t_instance_info(uint32_t impact_id, KilnEntity* self, uint3
     return KILN_OK;
 }
 
+// since 0.2.0-dev.32.37: any thread inside the step (kiln.combat.damage on the impact's job thread), as self_of runs for
+// the natives' own calls
+KilnResult KILN_CALL t_impact_self(uint32_t impact_id, KilnEntity* self) {
+    if (!self) return KILN_ERR_INVALID_ARGUMENT;
+    *self = impact_id ? self_of(impact_id) : 0;
+    return *self ? KILN_OK : KILN_ERR_NOT_FOUND;
+}
+
 KilnResult KILN_CALL t_entity_overrides(KilnEntity entity, const KilnConfigOverride* list, uint32_t count,
                                         uint32_t steps) {
     if (!entity || (count && !list) || count > 64) return KILN_ERR_INVALID_ARGUMENT;
@@ -3397,6 +3405,7 @@ const KilnAbilitiesApi kTable = {
     &t_native_ecs_write,
     &t_item_use,
     &t_buff_apply_item,
+    &t_impact_self,  // since 0.2.0-dev.32.37
 };
 
 // ------------------------------------------------------------------------------------------- boot --------------

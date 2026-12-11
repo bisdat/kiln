@@ -104,9 +104,9 @@ int main() {
             std::printf("FAIL %s\n", what);
         }
     };
-    check(sizeof(KilnAbilitiesApi) == 328 && offsetof(KilnAbilitiesApi, buff_apply_item) == 320 &&
-              offsetof(KilnAbilitiesApi, item_use) == 312,
-          "item-aware slot appends without moving old slots");
+    check(offsetof(KilnAbilitiesApi, buff_apply_item) == 320 && offsetof(KilnAbilitiesApi, item_use) == 312 &&
+              offsetof(KilnAbilitiesApi, impact_self) == 328 && sizeof(KilnAbilitiesApi) == 336,
+          "item-aware slot appends without moving old slots (impact_self after it, since 0.2.0-dev.32.37)");
     fake_game_types::Catalog catalog;
     catalog.add_struct("keen::ItemId", 4, {});
     types = fake_game_types::api(&catalog);

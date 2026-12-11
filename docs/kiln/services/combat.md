@@ -16,6 +16,7 @@ killing blow, hit reaction, damage number on clients, kill credit / XP for the a
 | Any attribute (since 0.2.0-dev.32.37) | `kiln.attributes` (`kiln_attributes.h`) in `kiln-combat.dll`, from the same attribute resource: every one of the game's 307 attributes of any entity, by id; managed `Player.Attribute` / `AttributeValues` (Kiln.Players) ([attributes.md](attributes.md)) |
 | Action speed | `kiln.combat.speed` (`kiln_action_speed.h`), `native/services/combat/action_speed.cpp`, `sigdb/symbols/{server,client}.d/combat-speed.json`, `Kiln.ActionSpeed`; evidence `docs/re/action-speed.md` ([below](#action-speed)) |
 | Damage calculation | `kiln.combat.damage` (`kiln_combat_damage.h`), `native/services/combat/damage.cpp` / `damage_core.h`, `sigdb/symbols/server.d/combat-damage.json` (shared with the client), `Combat.OnDamageCalculated`; evidence `docs/re/combat.md` "Damage computation" ([below](#damage-calculation)) |
+| Releases (projectile count and spread) | `kiln.combat.release` (`kiln_combat_release.h`), `native/services/combat/release.cpp` / `release_core.h`, `sigdb/symbols/server.d/combat-release.json` (shared with the client), `Combat.OnRelease`; evidence `docs/re/abilities.md` (actor_spawn_entity) and the fragment's comments ([below](#releases-projectile-count-and-spread)) |
 | Player against player | `kiln.combat.hostility` (`kiln_combat_hostility.h`), `native/services/combat/hostility.cpp` / `hostility_core.h`, `sigdb/symbols/server.d/combat-pvp.json` (shared with the client), `Kiln.PlayerHostility`; evidence `docs/re/admin-protect.md` ([below](#player-against-player)) |
 
 Fails soft: the service is always published; a part that does not resolve on a build makes its functions return
@@ -53,7 +54,7 @@ The numbers the shelter, the villager death guard and action speed compare are r
 |---|---|---|
 | The players' side | `keen::FactionType` `Player`, `AutomatedPlayer`, `PlayerAlly` | the villager death guard is off: `combat.villager_guard` names the missing ones (so kiln.content makes no villager combat body); the shelter is off too |
 | Traps and hazards | `keen::FactionType` `Environment`, `HitAll`, `HitOthers` | the shelter is off: `combat.shelter` says `the shelter is off: keen::FactionType has no ...`, and `Combat.Shelter` throws with that reason |
-| Action speed's routes | `keen::actor::ActionSequenceTrigger` `Primary`, `Primary_Tap`, `Primary_Hold`, `Heavy`, `Tool`, `SpecialAbility`, `ExternalAbortAndOverride`; `keen::ranged_weapon::WeaponType` `Bow` | only the actions a missing name routes keep the game's timing (no `Heavy`: heavy swings; no `Bow`: the bow's draw, shot and durations); the status detail names them |
+| Action speed's routes | `keen::actor::ActionSequenceTrigger` `Primary`, `Primary_Tap`, `Primary_Hold`, `Heavy`, `Tool`, `SpecialAbility`, `ExternalAbortAndOverride`; `keen::ranged_weapon::WeaponType` `Bow`, `Staff`, `Wand` (since 0.2.0-dev.32.37) | only the actions a missing name routes keep the game's timing (no `Heavy`: heavy swings; no `Bow`: the bow's draw, shot and durations; no `Staff` or `Wand`: casting, and `Status.CastTiming` is false); the status detail names them |
 | kiln.log's trigger names | every `keen::actor::ActionSequenceTrigger` name | the census line says `trigger N` |
 
 The hit hooks and every other feature stay on. Host tests: `tests/shelter_test.cpp`, `tests/guard_test.cpp`,
@@ -523,13 +524,13 @@ since 0.2.0-dev.29 and not yet confirmed in a real game. [decisions.md](decision
 ## Action speed
 
 Since Kiln 0.2.0-dev.31.30 (mod API 0.2.28). Kiln provides the framework for attack and action speed mods: per-player
-multipliers for melee, bow and tool actions. Players see nothing new until a mod sets a value. Guide:
+multipliers for melee, bow and tool actions, and since 0.2.0-dev.32.37 for staffs and wands (cast speed). Players see nothing new until a mod sets a value. Guide:
 [../modding/action-speed.md](../modding/action-speed.md). For the Combat And Attack Tweaks author:
 [../modding/catt-action-speed.md](../modding/catt-action-speed.md). Evidence: [../../re/action-speed.md](../../re/action-speed.md).
 
 | Layer | What |
 |---|---|
-| C table | `kiln.combat.speed` v1 (`native/core/abi/services/kiln_action_speed.h`): `set_rates` (the whole effective table), `status`, `item_kinds`, `set_item_kinds`; since 0.2.0-dev.32.9 (appended) `set_class_rates`, `weapon_classes`, `set_weapon_classes`, `combo_speed`; since 0.2.0-dev.32.37 (appended) `set_item_rates`, `registry_item_rates`. Kiln-internal beside it: `kiln.internal.actionspeed` v1 (`native/services/combat/actionspeed_internal.h`, the items registry's `attackSpeed` back-end) |
+| C table | `kiln.combat.speed` v1 (`native/core/abi/services/kiln_action_speed.h`): `set_rates` (the whole effective table), `status`, `item_kinds`, `set_item_kinds`; since 0.2.0-dev.32.9 (appended) `set_class_rates`, `weapon_classes`, `set_weapon_classes`, `combo_speed`; since 0.2.0-dev.32.37 (appended) `set_rates_n` (every kind, staffs and wands included) and the status' `kinds` and `cast_scaled`, then `set_item_rates`, `registry_item_rates`. Kiln-internal beside it: `kiln.internal.actionspeed` v1 (`native/services/combat/actionspeed_internal.h`, the items registry's `attackSpeed` back-end) |
 | Native | `native/services/combat/action_speed.cpp` (links, wraps, items), `speed_core.h` (the logic, host-tested by `tests/speed_test.cpp`) and the melee sampler's `sampler_core.h` / `sampler_bind.h` / `sampler_seh.cpp` (host-tested by `tests/sampler_test.cpp`, ASan/UBSan and TSan), in kiln-combat.dll |
 | Symbols | `sigdb/symbols/server.d/combat-speed.json`, `client.d/combat-speed.json` (features `combat.action_speed`, `combat.action_speed.client`, `combat.bow_timing`, `combat.melee_sampling`); checks `tools/sigport/tests/test_combat_speed.py` |
 | Managed | `Kiln.ActionSpeed` in Kiln.Combat (`ActionSpeed.cs`, `ActionSpeedState.cs`, `ActionSpeedRelay.cs`, `ActionSpeedCaps.cs`; since 0.2.0-dev.32.9 `WeaponCategory.cs`, `ActionSpeedClasses.cs`); tests `managed/tests/Kiln.Contract.Tests/ActionSpeedTests.cs` (since 0.2.0-dev.32.37 `ActionSpeedItemTests` for the item factors) |
@@ -542,9 +543,13 @@ ActionSpeed.Clear(player, ActionKind.Bow); ActionSpeed.Clear(player); ActionSpee
 double m = ActionSpeed.Get(player, ActionKind.Melee);   // the effective value, any side, any thread
 ActionSpeed.Changed += e => Log.Info($"{e.Player} {e.Kind} {e.Multiplier}");
 if (!ActionSpeed.Available) Log.Warn(ActionSpeed.Status.Reason);
+ActionSpeed.Set(player, ActionKind.Staff, 1 + haste);   // since 0.2.0-dev.32.37: a mod attribute "haste" on casting
+ActionSpeed.Set(player, ActionKind.Wand, 1 + haste);
 ```
-- **Kinds:** `Melee` (light and heavy attacks, combos and recovery), `Bow` (draw and fire durations and the shot;
-  not staffs or wands), `Tool` (axe, pickaxe and the like). `ActionKind`'s numbers are 0, 1 and 2, on the wire and in C.
+- **Kinds:** `Melee` (light and heavy attacks, combos and recovery), `Bow` (draw and fire durations and the shot),
+  `Tool` (axe, pickaxe and the like), and since 0.2.0-dev.32.37 `Staff` (a staff's cast) and `Wand` (a wand's shot),
+  set apart from each other and from `Bow` (two lines set "all casting"). `ActionKind`'s numbers are 0 to 4, in C
+  (`KILN_ACTION_*`) and on the wire.
   `ActionKind` is in Kiln.Api (namespace `Kiln`), so Kiln.Client's `GameInputSample.HeldKind` uses it too; Kiln.Combat
   forwards it, so a mod built against the preview SDK (where it sat in Kiln.Combat) still loads.
 - **Per mod:** each mod's values are its own (ModContext). Across mods the effective value is the product of every mod's
@@ -670,6 +675,28 @@ For a classified action of a player, together:
   first pass;
 - for a bow, the fresh, skill-adjusted charge and fire durations (divided). The ranged state machine latches them at a
   state change, so a draw in progress keeps the durations it started with.
+- since 0.2.0-dev.32.37, the same for a staff's cast and a wand's shot, at their own kinds (see below).
+
+#### Staffs and wands (cast speed, since 0.2.0-dev.32.37)
+The bow site (`speed/BowTiming`, C `0x2ef165` / S `0xd9ab5`, right after the game built
+`keen::ranged_weapon::WeaponParameters` for server_player_ranged_weapon) sees every ranged weapon: the builder (C
+`0x47cab0` / S `0x212ae0`) is called unconditionally, and its `weaponType` (`Bow` 0, `Staff` 1, `Wand` 2 by the build's
+reflection) says which. Kiln divides the charge and fire durations at the player's `Bow`, `Staff` or `Wand` rate (times
+the item's weapon class layer, as for bows), and the routes scale the cast's and the shot's sequences and graph like a
+bow's draw and shot (a Primary trigger of the weapon's own sequences, and the override the ranged program starts the
+shot with). What the builder already put in, and therefore what the multiplier divides (static, both exes):
+
+| Weapon | Charge | Fire | The game's own attributes |
+|---|---|---|---|
+| Staff | max(staff, spell) of config `0x579b2657` (Fireball I 2.5 s; staffs 0) | max(staff, spell) of `0x41a7d373` (spells 1.0-1.5 s) | x `RangedCombat_Spell_ChargeDurationMod` (Quick Charge, the Charge Time perks) and `_FireDurationMod` |
+| Wand | the wand's `0x579b2657` (0.25 s) | the wand's `0x41a7d373` (0.416 s) | none: the builder skips them (x 1.0, S `0x212d14`); a wand's 0.6 s "attack speed" card row (`0x63d242a0`) is tooltip data the builder never reads |
+| Wand hold attack (trigger `MainhandAction_Hold` with config `0x1e8302eb`) | 0 (stays 0) | `0x1e8302eb` (1.5 s) | none |
+| Special ability (triggers 9-11) | 0 | `0xef8da388`, else the weapon's fire time | none |
+
+So `ActionSpeed.Set(p, ActionKind.Wand, 2)` makes a wand's 0.25 s + 0.416 s cycle 0.125 s + 0.208 s, and
+`ActionKind.Staff` at 1.25 makes a Fireball I cast 2.0 s + 0.8 s on top of whatever Quick Charge already did. A non-channelled
+spell re-enters AimAndCharge after Fire, so the cast interval follows. A cast already charging keeps its durations (the
+state machine latches them). Channelled spells' damage ticks are the spell's own program and are not scaled.
 
 A step longer than 250 ms (a stall: a save, a hitch) keeps the game's time for the clock and the graph, as Combat And
 Attack Tweaks does (since 0.2.0-dev.31.32; before, it was multiplied too, so at 10x a 600 ms stall put 6 s of a swing
@@ -681,8 +708,9 @@ game's reflection and kiln.items' catalog. A melee weapon with Primary, Primary_
 tool's skill swing) is Tool; tools are the Tool slot and, since 0.2.0-dev.31.32, the pickaxes (slot BuildTool, gear that
 digs: ItemFlag HasPIDE and IsTerraformer; the Construction Hammer, blueprints and water containers stay out). A ranged
 weapon is Bow, only while the player's ranged weapon type is Bow, with a Primary trigger (the draw) or, since 31.32, the
-override trigger the game's ranged program starts the shot with (the shot and its recovery). Everything else keeps its
-timing (blocks, parries, dodges, spells, a weapon's special, eating, interactions, unarmed). Unknown routes keep their
+override trigger the game's ranged program starts the shot with (the shot and its recovery); since 0.2.0-dev.32.37 the
+same actions are Staff or Wand while the ranged weapon type is Staff or Wand. Everything else keeps its timing (blocks,
+parries, dodges, a weapon's special, eating, interactions, unarmed). Unknown routes keep their
 timing. The 31.32 audit: [../../re/actionspeed-audit.md](../../re/actionspeed-audit.md).
 
 **In kiln.log (`speed:`):** at boot what resolved, the classified items per kind, `active: ...` when the first value
@@ -705,6 +733,10 @@ world). A site that runs outside a marked run is left alone and counted (`unmark
   dropped it). Mods need no `[Synced]` config for this.
 - **A joined client** reads the server's values (`Get`, `Changed`) and applies them to its own player's prediction and
   presentation. Other players look as the server sends them.
+- **Staffs and wands** (since 0.2.0-dev.32.37) travel in a message of their own on the same channel, `KindRates` (id 5:
+  first kind 3, count, defaults, players), sent with every `Rates` (id 1, whose v1 layout of three kinds is unchanged).
+  A client merges the two in either order. A client of an older Kiln drops id 5: it predicts staffs and wands at the
+  game's timing and the server's result counts (as for a vanilla client).
 - **Older clients** (or vanilla ones) have no channel and see server-timed results. A host is a peer of its own server
   and drops the copy it receives.
 
@@ -754,6 +786,7 @@ replication, so part of it may be the bots). Values above about 3-5x on busy ded
 |---|---|---|
 | `Sequence`, `Graph` (and `Available`) | `combat.action_speed` (sigdb; lowered by Kiln.Combat when kiln.combat.speed cannot serve it) | the clock, binding and evaluator sites resolved and kiln.world's wraps are there; on a game client also `combat.action_speed.client` (presentation) |
 | `BowTiming` | `combat.bow_timing` (sigdb, lowered the same way) | the bow parameter site resolved |
+| `CastTiming` (since 0.2.0-dev.32.37) | (part of `combat.bow_timing`: the same site) | the bow parameter site resolved, kiln.world's wraps are there, and the build's reflection names `WeaponType` `Staff` and `Wand` (native part `KILN_SPEED_CAST`); false with a reason for an older kiln-combat.dll |
 | `MeleeSampling` | `combat.melee_sampling` (sigdb; lowered by Kiln.Combat when the sampler part is off) | the sampler's sites resolved with the reviewed layouts, kiln.world's wraps are there, the backend is Jolt and `kiln/config/combat.json` does not switch it off |
 | `Prediction` | `combat.action_speed.prediction` (managed, static) | a game client whose prediction storage can be wrapped (`systems.wraps.prediction`) with the presentation sites; `wrong-side` on a dedicated server |
 | `WeaponCategories` (since 0.2.0-dev.32.9) | (none of its own; part of `combat.action_speed`) | the game's weapon categories were read with the item catalog (kiln.assets and kiln.types), or a joined client got the server's |
@@ -761,7 +794,8 @@ replication, so part of it may be the bots). Values above about 3-5x on busy ded
 kiln.log (`speed:` lines): `resolved: sequence clock yes, graph yes, bow timing yes, presentation yes`, `routes:
 ActionSequence trigger +0x18, used item +0x38 (reflection)`, `N of M items classified ... from kiln.items' catalog`,
 `active: sequence clock on, graph on, bow timing on`, and a warn-once line for each part that does not resolve or a
-wrap kiln.world refuses. `status` counts the scaled sequence steps, graph evaluations and bow blocks.
+wrap kiln.world refuses. `status` counts the scaled sequence steps, graph evaluations and bow blocks (and since
+0.2.0-dev.32.37 the staff and wand blocks, `cast_scaled`; the census line names staff and wand steps too).
 
 ### Limits
 - Players only (1..1023); NPCs and creatures are left for later. At most 64 players with values of their own.
@@ -1033,6 +1067,32 @@ Combat.OnDamageCalculated((ref DamageCalculation hit) =>
   hypothetical hit. The sample keeps that observed ratio, keeps backstab additive, and leaves block and visceral kills
   alone. Event-only subscribers enable native capture too, without calling managed code on the conclusion worker.
 
+- **The item the hit came from** (since 0.2.0-dev.32.37): `Source` (the hit's direct source: the swing's impact entity,
+  the arrow or spell projectile, the explosion or zone it spawned), `Weapon` and `Ammunition` (`ItemId`s, 0 when
+  unknown). They are the items the game made the source with (`keen::ecs::ImpactItemConfig`: its used item and its
+  ammunition, the same ones that gave the hit its power), recorded by kiln.spawn when the game created the entity
+  (`owner_items`, any thread) and read for each hit that goes to the handlers:
+
+  | Hit | `Weapon` | `Ammunition` |
+  |---|---|---|
+  | a melee swing | the weapon swung | 0 |
+  | an arrow | the bow | the arrow |
+  | a staff's spell, and the explosion or zone it spawns | the staff | the spell |
+  | a wand's shot | the wand | 0 |
+  | a perk's proc, a thrown item | the gear that carries the perk, the thrown item | 0 or as the game made it |
+  | a creature's or a trap's attack, `Abilities.RunImpact` without items, an entity from before Kiln loaded | 0 | 0 |
+
+  It is the game's own record, not the player's current hands: an arrow still names its bow after a weapon swap. A mod
+  scales its own bow in one line:
+
+  ```csharp
+  Combat.OnDamageCalculated((ref DamageCalculation h) => { if (h.Weapon == myBow) h.Amount = (int)(h.Amount * 1.2f); });
+  ```
+
+  Allocation-free reads of the native record, valid inside the handler. A kiln-combat.dll before 0.2.0-dev.32.37 hands a
+  384-byte record and they read 0 (native: `KilnDamageHit` grew to 400 bytes, the new fields after the old ones).
+  `Abilities.CauseOf` (Kiln.Abilities) still gives the broader cause (summons, DoTs, skills, gems, display names).
+
 - **Several mods** chain by priority (highest first, then the order they were added). Each sees what the one before left in
   `Amount` and `Crit`; the vectors and the `Game*` values stay the game's. A handler that throws is skipped for that hit and
   logged three times; the chain goes on.
@@ -1073,6 +1133,223 @@ Combat.OnDamageCalculated((ref DamageCalculation hit) =>
 - **Sample note.** `CritMultiplies` multiplies the hit by the crit factor but keeps the backstab bonus additive,
   outside the crit, by design: a critical backstab is `hit x crit + base x backstab`, not `(hit + backstab) x crit`. Change
   that line if a mod wants backstab inside the crit.
+
+## Releases: projectile count and spread
+
+Since 0.2.0-dev.32.37. `Combat.OnRelease` runs once for every spawn event of a shot that fires (a bow's arrow, a wand's
+bolt, a staff's spell, a thrown item, a creature's projectile), after the game rolled how many projectiles that event
+spawns, and lets the handler set the count, the yaw between the extra projectiles and whether they spend ammo. It is the
+hook behind "this bow fires two more arrows" and behind a mod attribute such as "extra arrows".
+
+```csharp
+// this bow fires two more arrows with every shot, 8 degrees apart
+var myBow = new ItemId(0x6a4f1c2bu);  // the bow's item id
+Combat.OnRelease((ref ReleaseEvent e) =>
+{
+    if (e.Weapon != myBow || !e.IsOwnProjectile || e.IsSkillGated) return;
+    e.Count += 2;
+    e.Spread = 8f;
+});
+```
+
+- **What a shot is in the game.** A ranged attack is an action sequence; the projectile is one of its spawn events
+  (the game's SpawnEntityEvent). The bow's shot belongs to the arrow (`Attack_Player_Ranged_Bow_Shoot`, the same for every
+  bow): its arrow event at 0.4 s, and with the Multi Shot skills up to three more events a moment later, each gated by its
+  skill and a chance (20 %, 20 %, 25 %). A wand's bolt, a staff's spell and a thrown item are one event each (a wand's
+  spread attack two). When an event's time comes, the game's actor sequence spawner checks its skill and chance, rolls
+  its count (1 for every vanilla projectile) and spawns that many projectiles, each with the event's own random
+  orientation (Multi Shot's +-2 degrees of yaw).
+- **Read** (`ReleaseEvent`): `Shooter`, `Weapon` (the held bow, wand or staff, or the thrown item), `Ammo` (the arrow or
+  the spell; none for a wand), `ShotItem` (`Ammo` when there is one, else `Weapon`), `SequenceId` (FNV-1a of the
+  sequence's GUID; `IsSequence(guid)`, `ReleaseEvent.SequenceIdOf(guid)`), `EventIndex` (this event among the sequence
+  part's spawn events, the `k` of the registry's `events[SpawnEntityEvent#k]`; -1 when not found: in the bow shot each
+  kind of arrow has its own events, the shot's arrow is 0 for regular, 1 for special and 2 for eternal arrows, the Multi
+  Shot events 3 to 11), `RequiredSkill` (the skill node the event needs, the game's node id; 0 for none: Multi Shot
+  `0xbd804792`, Multi Shot Spread `0xb66eb956`, Multi Shot Trigger `0xb5331fa3`) and `IsSkillGated`, `Chance` (the event's
+  chance, already passed: 1, or Multi Shot's 0.2 and 0.25), `IsOwnProjectile` (the event fires the used item's own
+  projectile, not a fixed template), `IsProjectile`,
+  `EventConsumes` (the game's own projectiles of this event spend an arrow: regular and special arrows, not eternal
+  ones), `GameCount` (the game's roll).
+- **Write:** `Count` (starts at `GameCount`; 0 fires none), `Spread` (degrees, starts at `ReleaseEvent.DefaultSpread` = 5)
+  and `Consume` (starts false). Change nothing and the shot is the game's own.
+- **Safety limits** (what the game can represent, not a rule): `Count` is kept in 0..`ReleaseEvent.MaxCount` = 255, the
+  range of the event's own 8-bit count fields and so the most the game's data can ever ask of its spawn loop (each
+  projectile is a new replicated entity; the world's entity update queue holds 4096 creates per step and drops the oldest
+  past that). A `Spread` that is not a finite number counts as 0, and each extra's turn is taken modulo 360 degrees (370
+  turns like 10), so no value can give a projectile an infinite or NaN rotation.
+- **How the extras fly.** The game's own projectiles (`GameCount`) keep the aim. Extra projectile `j` (0, 1, 2, ...) turns
+  about the shot's own up axis by +1, -1, +2, -2, ... times `Spread`, the axis the game's own yaw jitter uses, so a
+  volley fans out evenly around the crosshair; the event's random orientation applies to each as well. The launch speed
+  turns with it. Extras are free unless `Consume` is true; then each takes one of the used item through the game's own
+  removal where the event itself consumes (`EventConsumes`), exactly as the game's own projectiles do, and when none is
+  left the game refuses that projectile: no extra fires free past the last arrow. Fewer than `GameCount` fires fewer.
+- **Per weapon** ("this bow fires N more arrows"): compare `Weapon` with the bow's id and take the shot's own arrow
+  (`IsOwnProjectile && !IsSkillGated`, every kind of arrow) so the Multi Shot events keep their own count; or leave
+  `IsSkillGated` out to multiply every arrow of the shot. A mod attribute reads the shooter: `e.Count +=
+  extraArrows(e.Shooter)`.
+- **Several mods** chain by priority (highest first, then the order they were added). Each sees what the one before left
+  in `Count`, `Spread` and `Consume`; `GameCount` stays the game's. A handler that throws is skipped for that event (its
+  changes undone) and logged three times; the chain goes on.
+- **Threads.** The handler runs synchronously on the worker thread that runs the server world's action sequences, inside
+  the simulation step: keep it short, no blocking, no tick-thread API (queue with `Context.Scheduler.Post`). Reading
+  `Attributes` and your own data is fine. `OnRelease` itself is called on the tick thread; dispose its handle to stop, or
+  it ends when the mod unloads.
+- **Side.** Server worlds only: a dedicated server, or the host of a local game. The extra projectiles are entities the
+  server spawns, so they replicate to every client, vanilla clients included, and hit, damage and drop like the game's own.
+  A client's own prediction is the game's: a joined client keeps the handler but never calls it, and a host's client
+  world and prediction storage keep the game's count (Kiln checks the calling program's storage is the server world's).
+  Whether the shooter's client shows anything of its own for the extra projectiles before the server's arrive is the
+  game's prediction (not measured yet: a lab check).
+- **Not seen:** events whose skill or chance check failed (they roll no count), SpawnImpact events (melee hits, area
+  effects), creature attacks' per-target spawns, and what a projectile's own program spawns (an explosion, a gem's shards).
+- **Capability** `combat.release` (kiln-combat.dll at its load): off with the reason when the build's spawn sites do not
+  match (sigdb), when kiln.types lacks one of the fields below, or with a kiln-combat.dll older than 0.2.0-dev.32.37.
+  kiln.log: `release: spawn sites resolved (...)` at boot, `release: fields from kiln.types: ...` and `release: links in:
+  ...` with the first handler (two kiln.hooks mid links, installed then and never before; without a handler each returns
+  after one atomic load), a dispatcher fault or a call over 0.2 ms (the first few).
+- **C table** `kiln.combat.release` v1 (`native/core/abi/services/kiln_combat_release.h`): `set_dispatcher(fn, user)`
+  (tick; one dispatcher, Kiln.Combat's) and `status` (`available`, `installed`, `dispatcher`, counters `dispatched`,
+  `changed`, `extras`, `other_world`, `faults`, `slow`, and `detail`). The dispatcher gets a `KilnReleaseEvent` (56 bytes)
+  per event: flags, shooter, weapon, ammo, sequence, required skill, event index, the game's count, the event's chance,
+  in/out `count`, `spread`, `consume`.
+- **Per build** (sigdb feature `combat.release`, `sigdb/symbols/server.d/combat-release.json`): in the SpawnEntityEvent
+  branch of `items/ActorSpawnUpdate`, the return of the count roll (eax = the count; rbx the event, rdi the playing
+  sub-sequence, r12 the program iterator, the Actor component at a frame slot) and the call to `spawn/ActorSpawnEntity`
+  in its loop (rdx = the spawn parameters, whose rotation and consume byte Kiln changes for an extra projectile); from
+  kiln.types the trigger context's used item, ammunition and sequence id, the event's template, requiredSkill, chance,
+  consume and isProjectile and the event header's size. Qualified statically on server 27235125 and client 27234833
+  (`native/services/combat/tests/release_sigdb_test.py`: the sites, the slots, the register contract, no branch into a
+  link, and a changed register turns only this feature off).
+- **Tests.** Host: `native/services/combat/tests/run.sh` (`release_test.cpp`: the count and its clamp, 255 extras at the
+  largest finite spread all unit rotations, the event as the
+  dispatcher sees it, the k-th spawn event, the extras' yaw and consume, other events and loops untouched, one shot per
+  worker; ASan/UBSan and TSan). Managed: `managed/tests/Kiln.Contract.Tests/ReleaseTests.cs` (fake table: the event, a
+  per-weapon rule, the clamps, the chain, a throwing handler, unload, the joined client, the capability).
+## Usage costs and regeneration rate
+
+Since 0.2.0-dev.32.37. Two generic hooks a mod connects to its own attributes (an "attunement" that makes spells
+cheaper, a "vigor" that speeds regeneration) or to anything else it decides with: `Combat.OnCost` changes what an action
+costs, `Combat.OnRegen` how fast a pool fills. Neither depends on where the mod keeps its numbers: a handler reads its
+own state, a mod attribute or a config, and changes the game's number.
+
+```csharp
+// the mod's own "attunement" stat (0.1 = 10 % off mana costs), read by its own function
+Combat.OnCost((ref CostEvent e) =>
+{
+    if (e.Resource == CostResource.Mana) e.Amount = (int)(e.Amount * (1 - Attunement(e.Entity)));
+});
+
+// the mod's own "vigor" stat (0.5 = mana regenerates 50 % faster)
+Combat.OnRegen((ref RegenEvent e) =>
+{
+    if (e.Pool == RegenPool.Mana) e.Rate *= 1 + Vigor(e.Entity);
+});
+```
+
+### Costs (`Combat.OnCost`)
+- **What the game does.** Every usage cost of an action (a staff's cast pays the spell item's ManaCost, a wand its own
+  attacks', an ability its cost item's StaminaCost, a tool its fuel) goes through one reader: one Sint32 config, from the
+  sequence event's own `impactValues` if it has one, else from its cost item's, and for ManaCost already times the payer's
+  `ManaCostMod` (the Mana Cost perks). Its callers are the payer (`actor_pay_usage_cost`: five reads per PayUsageCost
+  event, stamina, mana, fuel, fuel charges and the special ability charge, then the pools are lowered by what they
+  answered) and the can-afford check of player sequences (the same five reads, compared with the pools before an action
+  starts). Kiln's link sits at the reader's exit, so the payment and the check both see the handlers' amount.
+- **`CostEvent`.** `Entity` (who pays: on a payment the payer's entity; on a check, the player whose pools are checked,
+  among the world's players and the client's local player; `EntityId.None` when Kiln cannot tell, such as a creature's
+  check), `Resource` (`CostResource`: `Stamina`, `Mana`, `Fuel`, `FuelCharges`, `SpecialAbility`, or `Other` with the
+  game's `ConfigId`; `.DisplayName` never null), `IsPayment` (a payment the handlers decide: one no check came before),
+  `HasItem` / `Item` (the cost item on such a payment: the spell a staff casts, the wand, an ability's cost item; default
+  when the event pays with its own cost, and on a check, which the game gives no item), `GameAmount` (the game's,
+  ManaCostMod included) and `Amount` (get/set, whole points).
+- **No Kiln-side limit.** 0 makes the action free, a negative amount gives the pool back. A handler that changes nothing
+  leaves the game's number byte for byte.
+- **One answer for the check and the payment.** The game checks an action's costs before it starts and pays them at the
+  action's cost event (a staff's 0.65 s into the cast). Kiln keeps each check's answer per cost (the attribute view's
+  Stamina and Mana components, so the player and the world; the config; the game's amount), and the payment of that cost
+  within 5 s takes it without asking the handlers again (`status.cost_shared` counts them). So a player is never charged
+  differently from what was checked: not by a handler that rolls a chance ("20 % of casts are free"), not by one whose
+  stat changed in between, not by rounding. A payment no check came before (a creature's, a sequence that does not
+  check, a long channel's later payments) asks the handlers itself, with `IsPayment` true and the cost item in `Item`. A
+  new handler set forgets the kept answers. The check has no cost item: a per-item rule for players reads the player's
+  held item from `Entity`, which every read has, so the check and the payment agree.
+- **Where it runs, and what players see.** The server world pays (a dedicated server, or the host of a local game): the
+  server's handler decides what is paid, for every player. Each client also checks costs for its own player before it
+  starts an action (its prediction). A client with the mod runs the handler there too, for its local player, and agrees
+  with the server. A client without it (vanilla, or Kiln without the mod) checks the game's number: with a lower cost, its
+  player can start the action only once the game's own cost is affordable, and the server then charges the lower amount;
+  with a higher cost, that client may start an action the server refuses. Ship the mod to clients (a both-sides mod) when
+  the difference matters. Tooltips keep showing the item's own cost (the game's text). (The client's check and the
+  server's payment run in two processes, so Kiln cannot share one answer across them: a client's handler answering
+  differently from the server's is the server's call.)
+- **Not seen:** the stamina drained over time (sprinting, gliding, climbing, swimming: `StaminaDepletionMod_*`) and mana a
+  program changes directly; those are not usage costs. The held weapon is not part of the read: a handler that needs it
+  reads the entity's equipment.
+
+### Regeneration (`Combat.OnRegen`)
+- **What the game does.** Health, stamina, mana and body heat regenerate through one ramp: nothing until the pool's
+  recharge delay has passed since it last dropped (mana: 0.5 s for a player), then a rate that ramps up smoothly over the
+  pool's ramp-up time to Recharge x the pool's RechargeMod x the balancing table's `rechargeModifier` (0.2 for players,
+  so a `Stat.ManaRegen` point is 0.2 mana per second), times the step's seconds, gathered until a whole point is added.
+  Kiln's link sits where the rate per second is complete, before the game multiplies it by the step's seconds.
+- **`RegenEvent`.** `Entity`, `Pool` (`RegenPool`: `Health`, `Stamina`, `Mana`, `BodyHeat`; `.DisplayName` never null),
+  `GameRate` (the game's rate now, points per second, ramp included), `Rate` (get/set, points per second) and
+  `DeltaSeconds`. Oxygen and fog resistance have their own code and are not seen here.
+- **No Kiln-side rule, only what the ramp can represent** (a safety limit). 0 stops regeneration for the step; NaN
+  keeps the game's rate. The ramp only fills: each pool's program adds the gathered whole points once they reach 1 and
+  resets the gathering only when the pool drops, so a rate below 0 is 0 (a negative one would drain nothing and leave a
+  debt that holds regeneration back after the handler stops; lower a pool through an attribute or a hit instead). A rate
+  so large that one step would add more than 2^30 points is kept at that.
+- **Not called** while the delay runs, for a pool whose Recharge is 0 or less (a handler cannot start regeneration the
+  game has none of: give the entity some Recharge first, a `Stat` in a status or a perk), and for a full mana pool. Every
+  regenerating entity is seen, creatures included, every step: keep the handler short.
+- **Health and `EntityHealEvent`.** kiln.combat's own regeneration hold (`combat/RegenAdd`, below the ramp) still runs:
+  the whole health points the changed rate makes are what `EntityHealEvent` reports with `HealCause.Regeneration` in the
+  next Pre, where a heal handler may still change or cancel them. So `OnRegen` decides how fast, a heal handler whether
+  each point lands.
+- **Where it runs.** The server world regenerates the pools and they replicate to every client, so the server's handler
+  decides and every client sees the result, with the mod or without it. A client with the mod runs the handler too
+  wherever its own world runs a pool's program for its player (its prediction); the server's pools are what count.
+
+### Both
+- **Several mods** chain by priority (highest first, then the order they were added); each sees what the one before left.
+  A handler that throws is skipped for that call and logged three times; the chain goes on.
+- **Threads.** Handlers run synchronously on the game's job worker that runs the program, inside the world's step,
+  possibly on several workers at once: keep them short, no blocking, no tick-thread API (queue with
+  `Context.Scheduler.Post`). A call over 0.2 ms is counted and the first few are logged. `OnCost` and `OnRegen` are
+  called on the tick thread; dispose the handle to stop, or it ends when the mod unloads. No handler: Kiln installs
+  nothing; after the last handler leaves, each link costs one atomic load.
+- **Capabilities** `combat.cost` and `combat.regen_rate` (kiln-combat.dll at its load): off with the reason when the
+  build's code does not match (sigdb), or with a kiln-combat.dll older than 0.2.0-dev.32.37. kiln.log:
+  `resources: cost reader resolved (...)` and `resources: regeneration ramp resolved (pools 0x1e)` at boot, `resources:
+  cost link in at ...` / `regeneration link in at ...` with the first handler, a dispatcher fault or a call over 0.2 ms
+  (the first few).
+- **C table** `kiln.combat.resources` v1 (`native/core/abi/services/kiln_combat_resources.h`): `set_cost_dispatcher`,
+  `set_regen_dispatcher` (tick; one dispatcher each, Kiln.Combat's) and `status` (`*_available`, `*_installed`,
+  `*_dispatcher`, `regen_pools`, counters `cost_seen`, `cost_changed`, `cost_payments`, `cost_no_entity`, `regen_seen`,
+  `regen_changed`, `regen_unkeyed`, `faults`, `slow`, `cost_shared`, and `detail`). Records: `KilnCostRead` and `KilnRegenStep` (32
+  bytes each).
+- **Per build** (`sigdb/symbols/server.d/combat-costregen.json`): `combat.cost` = the reader, its common exit
+  (`combat/CostResult`: every path sets rax to the result), its frame slots (the config id and the attribute view in the
+  argument homes; the caller's rdi and r12 in its push slots), and the payer's five reads (`combat/CostPayFirst` ..
+  `combat/CostPayLast`: their return addresses tell a payment, and the payer keeps its program context in rdi and its
+  cost item in r12 across them). `combat.regen_rate` = the ramp and its rate site (`combat/RegenRate`, before
+  `mulss xmm2, xmm1`; a 14-byte patch there ends before the ramp's exit label, which one after the add would cover), plus
+  each pool's call into it (`combat/RegenRet*`, scoped to the program by its root attribute id): a pool whose call does
+  not resolve is not dispatched. Site contracts check the registers. Qualified statically on server 27235125 and client
+  27234833 (`native/services/combat/tests/costregen_sigdb_test.py`: names, constants, the register flow, no branch into
+  a patch, and mutations that turn only the affected feature off).
+- **Tests.** Host: `native/services/combat/tests/run.sh` (`costregen_test.cpp`: both links over fake frames, the payer's
+  and the check's entity, a payment taking its check's answer from a handler that answers differently each time (the
+  window, other players and costs, a faulted check, a new dispatcher), the kept answers and the player table under
+  concurrent writers, a negative rate kept at 0; ASan/UBSan and TSan). Managed:
+  `managed/tests/Kiln.Contract.Tests/CostRegenTests.cs` (fake table: reads, writes, the chain, a throwing handler, unload,
+  the capability, the names).
+- **For a lab run** (not done yet): a staff cast with a mana handler (half) on a dedicated server pays half and the
+  status counts payments with an entity, and `cost_shared` counts the payments that took their check's answer (0 would
+  mean the payer's view names other components than the check's: then every payment asks the handlers itself); at mana
+  between the halved and the game's cost a client with the mod casts and
+  one without does not; a stamina ability's check names the player; `regen_pools` is 0x1e and a mana handler (x2) doubles
+  the regeneration a player sees; with a health handler `EntityHealEvent` (Regeneration) reports the faster points.
 
 ## Inline entity hits (upcoming mod API 0.2.47)
 

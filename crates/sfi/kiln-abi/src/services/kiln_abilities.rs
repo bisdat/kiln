@@ -321,4 +321,5 @@ pub struct KilnAbilitiesApi {
     pub native_ecs_write: Option<unsafe extern "C" fn(*mut KilnNativeCall, KilnStr, u32, *const core::ffi::c_void, u32, u32, *mut core::ffi::c_void, *mut core::ffi::c_void) -> KilnResult>,
     pub item_use: Option<unsafe extern "C" fn(*mut KilnItemUse) -> KilnResult>,
     pub buff_apply_item: Option<unsafe extern "C" fn(KilnOwner, KilnEntity, KilnGuid, u32, i64, KilnEntity, *mut KilnEntity) -> KilnResult>,
+    pub impact_self: Option<unsafe extern "C" fn(u32, *mut KilnEntity) -> KilnResult>,
 }

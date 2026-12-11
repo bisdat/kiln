@@ -34,17 +34,23 @@ internal static partial class Compiler
         return row;
     }
 
-    /// <summary>The bonuses: each config (added where the starter lacks it), and its row where the game has one.</summary>
-    private static void Bonuses(Draft d, IDictionary<EquipBonus, double>? bonus, string path, List<JsonObject> rows)
+    /// <summary>The bonuses: each config (added where the starter lacks it), and its row where the game has one. A mod's own attribute
+    /// (<see cref="EquipBonus.Of"/>) has no config: it goes into <paramref name="worn"/>, which the item's worn program applies to the
+    /// wearer or wielder while the item is worn or held (Hosted), with its tooltip line (ModAttributeTooltips).</summary>
+    private static void Bonuses(Draft d, IDictionary<EquipBonus, double>? bonus, string path, List<JsonObject> rows, Dictionary<Stat, double> worn)
     {
         if (bonus == null) return;
         foreach (var (b, value) in bonus)
         {
             if (b == null) throw new BlockError(d.Ctx.Block, path, "a bonus with no name");
-            // a bonus that is no item config (a mod's own attribute: no config id) has nothing to write into the item
-            if (b.ConfigId == 0) throw new BlockError(d.Ctx.Block, $"{path}[{b.Key}]", "this bonus is no item config of the game's equipment program");
             if (!double.IsFinite(value)) throw new BlockError(d.Ctx.Block, $"{path}[{b.Key}]", $"{value} is no number");
             if (b.Whole && value != Math.Floor(value)) throw new BlockError(d.Ctx.Block, $"{path}[{b.Key}]", $"{value}: this bonus is a whole number");
+            if (b.ModStat is { } modStat)
+            {
+                worn[modStat] = value;  // the worn program, not the equipment program's config
+                continue;
+            }
+            if (b.ConfigId == 0) throw new BlockError(d.Ctx.Block, $"{path}[{b.Key}]", "this bonus is no item config of the game's equipment program and no mod attribute");
             d.Rules[$"impactValues.{b.Config}"] = value * b.Scale;
             if (b.Row != 0) rows.Add(Row(b.Row, b.Format, value, b.Signed));
         }
@@ -61,11 +67,11 @@ internal static partial class Compiler
     };
 
     /// <summary>A weapon's numbers past the basics: their configs and fields go on the draft, their rows into <paramref name="rows"/>.</summary>
-    private static void WeaponNumbers(Draft d, WeaponClass cls, WeaponStats s, List<JsonObject> rows, bool wand)
+    private static void WeaponNumbers(Draft d, WeaponClass cls, WeaponStats s, List<JsonObject> rows, bool wand, Dictionary<Stat, double> worn)
     {
         var block = d.Ctx.Block;
         static bool Bad(double? v, double min) => v is { } x && (!double.IsFinite(x) || x < min);
-        Bonuses(d, s.Bonus, "stats.bonus", rows);
+        Bonuses(d, s.Bonus, "stats.bonus", rows, worn);
         if (Bad(s.Overcharge, 0)) throw new BlockError(block, "stats.overcharge", $"{s.Overcharge} is less than 0");
         if (Bad(s.DrawTime, 0)) throw new BlockError(block, "stats.drawTime", $"{s.DrawTime} is less than 0");
         if (Bad(s.ChargeTime, 0)) throw new BlockError(block, "stats.chargeTime", $"{s.ChargeTime} is less than 0");
