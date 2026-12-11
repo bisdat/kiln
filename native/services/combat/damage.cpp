@@ -25,6 +25,7 @@
 #include "kiln_game_enum.hpp"
 #include "services/kiln_caps.h"
 #include "services/kiln_combat_damage.h"
+#include "services/kiln_spawn.h"
 
 namespace kc::damage {
 void boot(const KilnApi* api, KilnOwner owner, bool hits, bool (*pending_index)(uintptr_t record, uint32_t* index));
@@ -46,6 +47,15 @@ std::atomic<bool> g_installed{false};
 std::atomic<bool> g_capture{false};
 std::unordered_map<uint64_t, std::array<float, kTypes>> g_event_parts;  // tick only
 std::atomic<const Dispatch*> g_dispatch{nullptr};
+// kiln.spawn's owner_items (since 0.2.0-dev.32.37): looked up on the tick thread when a dispatcher is set, read by the
+// conclusion's worker; null without kiln.spawn or with one older than owner_items (the hits' weapon is then 0)
+std::atomic<KilnResult(KILN_CALL*)(KilnEntity, uint32_t*, uint32_t*)> g_owner_items{nullptr};
+
+bool items_of(uint32_t entity, uint32_t* weapon, uint32_t* ammunition) {
+    const auto fn = g_owner_items.load(std::memory_order_acquire);
+    return fn && fn(entity, weapon, ammunition) == KILN_OK;
+}
+
 Counters g_c;
 Stash g_stash;
 std::atomic<uint32_t> g_bit_blocked{0}, g_bit_crit{0}, g_bit_immune{0}, g_bit_backstab{0}, g_bit_visceral{0};  // keen::ecs::HitEventFlags, from kiln.types
@@ -226,6 +236,15 @@ bool prepare() {
 }
 
 // ---- the table ----
+void bind_spawn_items() {
+    if (g_owner_items.load(std::memory_order_acquire)) return;
+    const auto* sp = static_cast<const KilnSpawnApi*>(g_api->service(KilnStr{KILN_SPAWN_SERVICE, std::strlen(KILN_SPAWN_SERVICE)}, 1));
+    if (sp && sp->header.size >= offsetof(KilnSpawnApi, owner_items) + sizeof(void*) && sp->owner_items)
+        g_owner_items.store(sp->owner_items, std::memory_order_release);
+    else
+        LOGI("kiln.spawn has no owner_items here: the hits' weapon and ammunition read 0");
+}
+
 KilnResult KILN_CALL t_set_dispatcher(KilnDamageFn fn, void* user) {
     if (!g_api->on_tick_thread()) return KILN_ERR_WRONG_THREAD;
     if (!g_available) return KILN_ERR_UNAVAILABLE;
@@ -235,6 +254,7 @@ KilnResult KILN_CALL t_set_dispatcher(KilnDamageFn fn, void* user) {
     }
     std::lock_guard lock(g_mu);
     if (!prepare()) return KILN_ERR_UNAVAILABLE;
+    bind_spawn_items();
     // kept for the process: a call in flight may still read the one it loaded (dispatchers change a handful of times)
     g_dispatch.store(new Dispatch{fn, user}, std::memory_order_release);
     return KILN_OK;
@@ -369,7 +389,7 @@ Landings land_step(uint8_t* data, uint64_t count, const HitLayout& layout, bool 
     L.backstab = g_bit_backstab.load(), L.visceral = g_bit_visceral.load();
     const uint64_t faults = g_c.faults.load(std::memory_order_relaxed), slow = g_c.slow.load(std::memory_order_relaxed);
     land(data, count, L, [&](uint32_t impact, uint32_t target) { return already_hit(user, impact, target); }, parts, d,
-         &guarded, g_c, g_capture.load() ? &out : nullptr);
+         &guarded, g_c, g_capture.load() ? &out : nullptr, &items_of);
     const uint64_t f2 = g_c.faults.load(std::memory_order_relaxed), s2 = g_c.slow.load(std::memory_order_relaxed);
     if (f2 != faults && f2 <= 3) LOGW("the dispatcher faulted (fault %llu): the game's result stood", static_cast<unsigned long long>(f2));
     if (s2 != slow && s2 <= 5) LOGW("the dispatcher took over 0.2 ms (slow call %llu)", static_cast<unsigned long long>(s2));

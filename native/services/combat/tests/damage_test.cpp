@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <set>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -125,6 +126,7 @@ struct Hit {
     int32_t hc = -179;
     uint32_t flags = 0x8;
     uint8_t repeatable = 0, kind = 0;
+    uint32_t source = 0;  // the direct source (a swing's impact, a projectile)
 };
 // the pending hit record of servers 26430253 / 27054986 (kiln.combat's H and HitOffsets) and HitEventFlags' bits
 HitLayout hit_layout() {
@@ -147,6 +149,7 @@ struct List {
             put_field<uint32_t>(r, L.impact, h.impact);
             put_field<int32_t>(r, L.health_change, h.hc);
             put_field<uint32_t>(r, L.flags, h.flags);
+            put_field<uint32_t>(r, L.source, h.source);
             r[L.ignore_consecutive] = h.repeatable;
             r[L.kind] = h.kind;
         }
@@ -466,6 +469,64 @@ void test_land_immune_and_faults() {
     CHECK(c.partial == before + 1);
 }
 
+// The item the hit came from (since 0.2.0-dev.32.37): the winner's direct source from the pending record, and the items
+// that source was made with (kiln.spawn's owner_items; faked here). Unknown sources, no resolver and event-only capture read
+// 0; the record is never written for it.
+bool fake_items(uint32_t entity, uint32_t* weapon, uint32_t* ammo) {
+    switch (entity) {
+    case 0x5001: *weapon = 0x5A0D5A0D, *ammo = 0; return true;            // a sword's swing impact
+    case 0x5002: *weapon = 0xB0B0B0B0, *ammo = 0xA770A770; return true;   // a bow's arrow
+    case 0x5003: *weapon = 0x57AFF000, *ammo = 0x5E11F1BE; return true;   // a staff's Fireball explosion
+    default: *weapon = 7, *ammo = 7; return false;                         // garbage on a miss must not leak
+    }
+}
+void test_land_weapon_of_the_source() {
+    static_assert(sizeof(KilnDamageHit) == 400 && offsetof(KilnDamageHit, source) == 384 &&
+                      offsetof(KilnDamageHit, weapon) == 388 && offsetof(KilnDamageHit, ammunition) == 392,
+                  "appended after reserved1: the 0.2.0-dev.32.9 layout is unchanged");
+    static_assert(offsetof(KilnDamageHit, crit) == 381, "the old fields stay where they were");
+    reset_dispatcher();
+    g_hit_set.clear();
+    std::vector<KilnDamageHit> parts{blizzard_parts(true)};
+    const Dispatch d{&dispatcher, nullptr};
+    Counters c;
+    for (const auto& [source, weapon, ammo] :
+         {std::tuple<uint32_t, uint32_t, uint32_t>{0x5001, 0x5A0D5A0D, 0}, {0x5002, 0xB0B0B0B0, 0xA770A770},
+          {0x5003, 0x57AFF000, 0x5E11F1BE}, {0x5009, 0, 0}, {0, 0, 0}}) {
+        reset_dispatcher();
+        List l{Hit{.source = source}};
+        const auto before = l.b;
+        CHECK(land(l.b.data(), l.count(), l.L, already, parts, &d, &direct, c, nullptr, &fake_items) == 1);
+        CHECK(g_seen.size == sizeof(KilnDamageHit) && g_seen.source == source && g_seen.weapon == weapon && g_seen.ammunition == ammo);
+        CHECK(before == l.b);  // read only
+    }
+    // the merge group's winner (the largest health change) names the source, not the first record
+    reset_dispatcher();
+    {
+        auto small = blizzard_parts(false), big = blizzard_parts(true);
+        small.reserved0 = 1, big.reserved0 = 2;
+        std::vector<KilnDamageHit> two{small, big};
+        List l{Hit{.hc = -124, .flags = 0, .source = 0x5001}, Hit{.hc = -179, .source = 0x5002}};
+        CHECK(land(l.b.data(), l.count(), l.L, already, two, &d, &direct, c, nullptr, &fake_items) == 1);
+        CHECK(g_seen.source == 0x5002 && g_seen.weapon == 0xB0B0B0B0 && g_seen.ammunition == 0xA770A770);
+    }
+    // no resolver (kiln.spawn missing or older): the source still, the items 0
+    reset_dispatcher();
+    List l{Hit{.source = 0x5002}};
+    CHECK(land(l.b.data(), l.count(), l.L, already, parts, &d, &direct, c) == 1);
+    CHECK(g_seen.source == 0x5002 && g_seen.weapon == 0 && g_seen.ammunition == 0);
+    // a handler that writes them changes nothing in the game's record
+    reset_dispatcher();
+    List w{Hit{.source = 0x5001}};
+    const auto before = w.b;
+    struct Writer {
+        static void KILN_CALL fn(KilnDamageHit* h, void*) { h->source = 1, h->weapon = 2, h->ammunition = 3; }
+    };
+    const Dispatch wd{&Writer::fn, nullptr};
+    CHECK(land(w.b.data(), w.count(), w.L, already, parts, &wd, &direct, c, nullptr, &fake_items) == 1);
+    CHECK(before == w.b);
+}
+
 void test_repeat_rule() {
     g_hit_set.clear();
     List l{Hit{.repeatable = 1}, Hit{.repeatable = 0}, Hit{.target = 5, .root = 6, .repeatable = 1}};
@@ -528,6 +589,7 @@ int main() {
     test_land_no_parts_no_dispatcher();
     test_land_immune_and_faults();
     test_repeat_rule();
+    test_land_weapon_of_the_source();
     std::printf("damage: %s (%d failures)\n", g_fail ? "FAIL" : "ok", g_fail);
     return g_fail ? 1 : 0;
 }

@@ -1,4 +1,8 @@
 #nullable enable
+Kiln.ActionKind.Staff = 3 -> Kiln.ActionKind (forwarded, contained in Kiln.Api)
+Kiln.ActionKind.Wand = 4 -> Kiln.ActionKind (forwarded, contained in Kiln.Api)
+Kiln.ActionSpeedStatus.CastTiming.get -> bool
+Kiln.ActionSpeedStatus.CastTiming.init -> void
 Kiln.AttributeFormula
 Kiln.AttributeFormulaInput
 Kiln.AttributeFormulaInput.Attribute.get -> Kiln.ModAttribute!
@@ -6,6 +10,9 @@ Kiln.AttributeFormulaInput.AttributeFormulaInput() -> void
 Kiln.AttributeFormulaInput.Entity.get -> Kiln.EntityId
 Kiln.AttributeFormulaInput.Get(Kiln.AttributeId attribute) -> double
 Kiln.AttributeFormulaInput.Value.get -> double
+Kiln.DamageCalculation.Ammunition.get -> Kiln.ItemId
+Kiln.DamageCalculation.Source.get -> Kiln.EntityId
+Kiln.DamageCalculation.Weapon.get -> Kiln.ItemId
 Kiln.ModAttribute
 Kiln.ModAttribute.Add(Kiln.EntityId entity, double delta, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Adder) -> double
 Kiln.ModAttribute.Default.get -> double

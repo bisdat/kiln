@@ -8,12 +8,16 @@ internal static unsafe class SpeedNative
 {
     public const string Name = "kiln.combat.speed";
     public const uint Version = 1;
+    /// <summary>KILN_ACTION_KINDS: the kinds of set_rates, Rate and Status.Defaults (fixed: they shipped).</summary>
     public const int Kinds = 3;
+
+    /// <summary>KILN_ACTION_KINDS_ALL: every kind this Kiln names (set_rates_n; since 0.2.0-dev.32.37: Staff 3, Wand 4).</summary>
+    public const int AllKinds = 5;
     public const int Ok = 0, ErrInvalidArgument = 1, ErrUnavailable = 3, ErrWrongThread = 4;
 
     // KILN_SPEED_*
     public const uint Sequence = 1, Graph = 2, Bow = 4, Sampling = 8, Prediction = 0x10, Presentation = 0x20, Wraps = 0x40,
-        Items = 0x80, Classes = 0x100;
+        Items = 0x80, Classes = 0x100, Cast = 0x200;
 
     // KILN_ACTION_CLASSES, KILN_ACTION_CLASS_RATES_MAX (since 0.2.0-dev.32.9)
     public const int MaxClasses = 32, MaxClassRates = 65 * MaxClasses;
@@ -63,6 +67,9 @@ internal static unsafe class SpeedNative
         public uint Items;
         public ulong SequenceScaled, GraphScaled, BowScaled, Unmarked;
         public fixed byte Detail[256];
+        // ---- appended since 0.2.0-dev.32.37 (an older kiln-combat.dll leaves them 0) ----
+        public uint KindsKnown, Reserved2;
+        public ulong CastScaled;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -79,6 +86,8 @@ internal static unsafe class SpeedNative
         public delegate* unmanaged[Cdecl]<WeaponClassInfo*, uint, int> SetWeaponClasses;
         // ---- the game's own combo speed: appended since 0.2.0-dev.32.9 (check Header.Size: HasCombo) ----
         public delegate* unmanaged[Cdecl]<uint, uint*, uint, ComboSpeed*, int> ComboSpeed;
+        // ---- more action kinds: appended since 0.2.0-dev.32.37 (check Header.Size: HasRatesN) ----
+        public delegate* unmanaged[Cdecl]<uint, float*, uint*, float*, uint, int> SetRatesN;
     }
 
     /// <summary>KilnActionComboSpeed.</summary>
@@ -91,11 +100,14 @@ internal static unsafe class SpeedNative
         public fixed uint Skills[8];
     }
 
+    /// <summary>The table has set_rates_n, so staffs and wands (a kiln-combat.dll of 0.2.0-dev.32.37 or later).</summary>
+    public static bool HasRatesN(Table* t) => t != null && t->Header.Size >= (uint)sizeof(Table);
+
     /// <summary>The table has combo_speed (a kiln-combat.dll of 0.2.0-dev.32.9 or later).</summary>
-    public static bool HasCombo(Table* t) => t != null && t->Header.Size >= (uint)sizeof(Table);
+    public static bool HasCombo(Table* t) => t != null && t->Header.Size >= (uint)(sizeof(Table) - sizeof(nint));
 
     /// <summary>The table has the weapon class members (a kiln-combat.dll of 0.2.0-dev.32.9 or later).</summary>
-    public static bool HasClasses(Table* t) => t != null && t->Header.Size >= (uint)(sizeof(Table) - sizeof(nint));
+    public static bool HasClasses(Table* t) => t != null && t->Header.Size >= (uint)(sizeof(Table) - 2 * sizeof(nint));
 
     public static string NameOf(WeaponClassInfo* c)
     {

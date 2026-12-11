@@ -141,6 +141,7 @@ struct Hint {
     uint32_t impact_id = 0;
     uint32_t program_id = 0;
     uint32_t flags = 0;
+    uint32_t used_item = 0, ammo_item = 0;  // an actor spawn's used item and ammunition, both (since 0.2.0-dev.32.37)
     bool active = false;
 };
 
@@ -187,6 +188,11 @@ struct Record {
     uint32_t program_id = 0;
     uint32_t skill_id = 0;
     uint32_t hop_count = 0;
+    // The ImpactItemConfig pair the entity was made with (the actor spawn's, its components', else the nearest recorded
+    // ancestor's): the used item (a weapon, a tool, a perk's carrier) and the ammunition (an arrow, a spell). owner_items
+    // (since 0.2.0-dev.32.37; item_id keeps one of them, the ammunition first).
+    uint32_t used_item = 0;
+    uint32_t ammo_item = 0;
     uint32_t session = 0;
     uint64_t world_tag = 0;
     uint64_t step = 0;
@@ -288,6 +294,11 @@ public:
         rec.program_id = in.comps.impact_program_id ? in.comps.impact_program_id : (in.hint.active ? in.hint.program_id : 0u);
         rec.skill_id = in.comps.skill_id;
 
+        if (in.hint.active && (in.hint.used_item || in.hint.ammo_item)) {
+            rec.used_item = in.hint.used_item, rec.ammo_item = in.hint.ammo_item;
+        } else {
+            rec.used_item = in.comps.used_item, rec.ammo_item = in.comps.ammo_item;
+        }
         if (in.hint.active && in.hint.item_id) {
             rec.item_id = in.hint.item_id;
         } else if (in.comps.ammo_item) {
@@ -322,6 +333,7 @@ public:
         uint32_t inherited_item = rec.item_id;
         bool inherited_ammo = (rec.flags & KILN_SPAWN_OWNER_FLAG_AMMO_ITEM) != 0;
         uint32_t inherited_skill = rec.skill_id;
+        uint32_t inherited_used = rec.used_item, inherited_ammo_item = rec.ammo_item;
         uint32_t hops = 0;
 
         if (is_player(spawner)) {
@@ -349,6 +361,7 @@ public:
                     inherited_item = anc.item_id;
                     inherited_ammo = (anc.flags & KILN_SPAWN_OWNER_FLAG_AMMO_ITEM) != 0;
                 }
+                if (!inherited_used && !inherited_ammo_item) inherited_used = anc.used_item, inherited_ammo_item = anc.ammo_item;
                 if (inherited_skill == 0 && anc.skill_id != 0) {
                     inherited_skill = anc.skill_id;
                 }
@@ -384,6 +397,8 @@ public:
                             inherited_item = it->second.item_id;
                             inherited_ammo = (it->second.flags & KILN_SPAWN_OWNER_FLAG_AMMO_ITEM) != 0;
                         }
+                        if (!inherited_used && !inherited_ammo_item)
+                            inherited_used = it->second.used_item, inherited_ammo_item = it->second.ammo_item;
                         if (inherited_skill == 0 && it->second.skill_id != 0) inherited_skill = it->second.skill_id;
                         if (hops == 0) hops = it->second.hop_count ? it->second.hop_count + 1 : 1;
                     }
@@ -395,6 +410,7 @@ public:
         rec.item_id = inherited_item;
         if (inherited_ammo && rec.item_id != 0) rec.flags |= KILN_SPAWN_OWNER_FLAG_AMMO_ITEM;
         rec.skill_id = inherited_skill;
+        rec.used_item = inherited_used, rec.ammo_item = inherited_ammo_item;
         rec.hop_count = hops;
 
         insert_locked(rec);
@@ -549,6 +565,27 @@ public:
         }
         if (!ecs || !ecs->fetch_comp) return false;
         return resolve_ecs_chain(entity, session, ecs, out);
+    }
+
+    // The ImpactItemConfig pair of a recorded entity (Record.used_item / ammo_item), from the hook table only: any thread,
+    // no ECS read, no template lookup (owner_items, since 0.2.0-dev.32.37: kiln.combat.damage asks for each hit that lands).
+    // false: no record of this session, or one with neither item.
+    bool find_items(uint32_t entity, uint32_t session, uint32_t* used, uint32_t* ammo) const {
+        if (used) *used = 0;
+        if (ammo) *ammo = 0;
+        if (!entity || session == 0) return false;
+        std::lock_guard lock(mu_);
+        if (session != session_) return false;
+        auto it = by_entity_.find(entity);
+        if (it == by_entity_.end() || it->second.session != session ||
+            (it->second.world_tag && verified_tag_ && it->second.world_tag != verified_tag_) ||
+            is_rejected_locked(it->second.world_tag))
+            return false;
+        const Record& r = it->second;
+        if (!r.used_item && !r.ammo_item) return false;
+        if (used) *used = r.used_item;
+        if (ammo) *ammo = r.ammo_item;
+        return true;
     }
 
     void sweep(uint32_t session, double cutoff_s, bool (*still_live)(void* ctx, uint32_t entity), void* ctx) {

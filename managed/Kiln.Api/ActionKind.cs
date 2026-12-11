@@ -14,9 +14,19 @@ public enum ActionKind
     /// <summary>Melee light and heavy attacks, their combos and recovery.</summary>
     Melee = 0,
 
-    /// <summary>Bow draw (charge) and fire/recovery durations and the shot animation. Staffs and wands are not included.</summary>
+    /// <summary>Bow draw (charge) and fire/recovery durations and the shot animation. Staffs and wands have kinds of their
+    /// own (<see cref="Staff"/>, <see cref="Wand"/>).</summary>
     Bow = 1,
 
     /// <summary>Tool swings: axe, pickaxe and the like.</summary>
     Tool = 2,
+
+    /// <summary>A staff's cast: its charge and fire durations (the longer of the staff's and the spell's, after the game's
+    /// own spell charge and fire attributes such as Quick Charge) and the cast and shot animations. Since
+    /// 0.2.0-dev.32.37.</summary>
+    Staff = 3,
+
+    /// <summary>A wand's shot: its charge and fire durations (the wand's own; the hold attack's fire time) and the shot
+    /// animations. Since 0.2.0-dev.32.37.</summary>
+    Wand = 4,
 }
