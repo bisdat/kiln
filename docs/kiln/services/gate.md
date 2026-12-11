@@ -402,7 +402,7 @@ the accepting mod's owner, with source `client:<steam id> via <mod>`). Without a
 `gate:server_owned`. A client-owned kind (camera, UI, local visuals) exists only in the client's Gate and is refused
 `gate:client_owned` on a server. Client views of the server's holds come in through `set_view`. An action of a client
 world's kind asked while no client world runs (the main menu) is refused at once, `gate:no_world` (INT3), never queued for
-the next world; the old front-ends (`Audio.Play`, `Screen.*`, ...) keep working in menus as before and are only recorded.
+the next world; the old front-ends (`Sound.Play2D`, `Sound.PlayAt`, `Screen.*`, ...) keep working in menus as before and are only recorded.
 
 ## Binders (`kiln.internal.gate`, Kiln's services only)
 
