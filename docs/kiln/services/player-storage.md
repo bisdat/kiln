@@ -185,6 +185,10 @@ the first free backpack cell, and selects it there (checking the storage filter 
 Since kiln#186, pass `EquipOptions.InPlace` (check `Items.InPlaceEquipsAvailable`) to select a `Generic`-kind item
 (`Arrow`, `Spell`, `FishingBait`, `RangedWeapon`) directly in an owned player-storage cell or Generic player cell without
 moving any stack or consuming backpack slots; `Items.Unequip` also clears storage-selected slots in place.
+Since 0.2.0-dev.32.37 a spell or arrow selected that way charges and draws on the player's game as from the backpack
+(before, it cast and fired with no charge time; the client copy's Cells, below), and `Items.SelectedCell(player, slot)`
+names the selected storage slot (plain stacks too); `Items.CaptureSet` names it as well. Sets do not select or deselect
+storage slots: `Items.PlanSet` refuses while one of the player's equipment slots is selected in a storage.
 `PlayerStorage.Activate(player, index)` does the backpack-swap move on purpose and cleans up after it: it moves the arrow or spell
 stack into the backpack (`Items.Move`), equips it there, and moves the
 stack it activated before for that slot back into the storage (one step each; tick thread; `items.move` and
@@ -240,6 +244,7 @@ before and is sent nothing):
 | 1 Update | server → client | view (random per player session, nonzero), seq, then per storage: full key, slots, rows (slot, item, count, level, flags: the item's `AmmoKinds` by the server's catalog) |
 | 2 Ack | client → server | view, seq of the update the game applied |
 | 3 Pick | client → server | full key, kind (1 arrow, 2 spell), item |
+| 4 Cells | server → client | view, seq, then up to 4 cells: equipment slot (12 ranged weapon, 14 arrow, 15 spell, 16 bait), the storage slot it selects (page entity and index), the item there. Since 0.2.0-dev.32.37 (GitHub #186); a game without it ignores it |
 
 - **Owner only, whole set, on change.** About four times a second the server builds each player's rows from their
   ready storages (any mod's, `Items.PlayerStorages.Of` + `Items.Read`) and sends that player the whole set when it
@@ -248,6 +253,17 @@ before and is sent nothing):
   views, the picks its HUD queued and the pick rates go with the world.
 - **Delivery.** An update not acknowledged after 5 s is sent again, each wait doubling up to 60 s. The game drops an
   update of its view whose seq is not newer than the one it applied, and starts over when the view changes.
+- **Cells (charge and draw time in place, GitHub #186).** In the same pass the server reads which of the player's
+  equipment slots 12, 14, 15 and 16 select a non-empty slot of the player's own storages (`Items.Equip` with
+  `EquipOptions.InPlace`) and sends that set on a change, and again every 5 s while it is not empty (no ack; the
+  newest of a view wins, an older one is dropped). A storage page is a server entity the player's game does not hold,
+  so the game's own lookup of the selected arrow or spell finds nothing there and its cast builder takes no charge or
+  draw time (the server fires and debits normally). kiln.items on the player's game fills that lookup's empty answer from
+  these cells: only for that equipment slot, only while the game's own selection names exactly that cell, and never
+  where the game found the item itself (docs/re/items.md section 27; sigdb feature `items.storage.ammo_lookup`,
+  kiln.items.client v3 `storage_cells`). A hosting game's own player's cells go straight into its own lookup. Both the
+  server and the player need Kiln 0.2.0-dev.32.37 or later; with an older game the server's cells are ignored, and
+  with an older server a newer game gets none.
 - **Limits, checked on the game before anything is applied** (a broken update is dropped whole): at most 32 storages,
   1-64 slots each, 256 rows in all, keys of the `<mod id>:<name>` form (128 bytes at most), rows in slot order inside
   the slots, no item 0, no count 0, nothing after the message but kiln.net's padding. An update is at most 8,185 bytes.
@@ -293,12 +309,16 @@ cover the public enumeration boundary; Saves' separate fake tests cover live/tem
 proof of the engine's transaction or restart behavior.
 
 The client copy's tests (`PlayerStorageMirrorTests`) put a loopback in place of kiln.net: the real encoder, decoder,
-copy, server passes and pick checks, and the HUD half on the kit's fake `kiln.ui.ammo`. The kit itself has no network.
+copy, server passes and pick checks, the Cells message (wire limits, which storage slots are named, resends, the game's
+view order, a hosting game's own cells), and the HUD half on the kit's fake `kiln.ui.ammo`. The kit itself has no
+network. The native fill (which game answers are filled, the 20 bytes written, the lock-free table) is
+`native/services/items/tests/storage_ammo_test.sh` (host, ASan/UBSan).
 
 Real-game unverified: holder exclusion from world snapshots/restarts; exact capture/rebuild and travel pairing; live
 parked-return metadata tracking/cleanup; death transfers; external-cell ammunition debit, cycling, and client HUD slot
 mapping (`EquipOptions.InPlace`); the client copy over a real connection; HUD rows from storage and their picks;
-`Activate` and `InPlace` picks in a running game.
+`Activate` and `InPlace` picks in a running game; the charge and draw time of a storage-selected spell or arrow in a real
+client (the fill is checked on the host and against the static reads of all nine pinned builds only).
 
 ## Changelog
 
@@ -306,3 +326,7 @@ mapping (`EquipOptions.InPlace`); the client copy over a real connection; HUD ro
   guard's reading of `PlayerInput.fromClient` stopped at its first member that is not an action (an enum), on dedicated
   servers and hosted worlds alike. The capability text now names the check that failed, and for a game function another
   mod hooked first, which module and what to do. Thanks Fuzen777 (kiln#135).
+- **0.2.0-dev.32.37:** a spell or arrow selected in place in a storage (`EquipOptions.InPlace`) charges and draws on the
+  player's game as from the backpack; it cast and fired with no charge time before (the client copy's Cells message,
+  kiln.items.client v3). `Items.SelectedCell` (new) and `Items.CaptureSet` name a storage slot an equipment slot
+  selects, plain stacks included. Thanks Fuzen777 (kiln#186).

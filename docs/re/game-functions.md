@@ -6,7 +6,7 @@ Internal: the game's symbols, registers and types behind every entry, for Kiln's
 
 Canonical registry of game functions and mid-function taps exposed through kiln.gate.functions. Every cataloged function carries its sigdb symbol, process side, thread expectation, stability tier, allowed entry modes, Win64 parameter signature, and declared mid-function register taps.
 
-- Version: 0.1.11, experimental (KILNX035)
+- Version: 0.1.12, experimental (KILNX035)
 - C ABI service: `kiln.gate.functions` (`native/core/abi/services/kiln_gate_functions.h`)
 - C++20 typed bindings: per-area headers `native/core/abi/game_functions/<area>.g.h` or umbrella `native/core/abi/game_functions.g.h` (`namespace kiln::gate::functions`)
 
@@ -145,6 +145,7 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `items.unequipItem` | Unequip Item | both | jobWorker | service | call | `-` | `items/UnequipItem` | - |
 | `items.selectEquipment` | Select Equipment | both | jobWorker | internal | call | `-` | `items/SelectEquipment` | - |
 | `items.equipLocationKind` | Equip Location Kind | both | any | internal | call | `items.give_equip.instance_ammo` | `items/EquipLocationKind` | - |
+| `items.equippedInstance` | Equipped Item Instance | both | jobWorker | internal | after | `items.storage.ammo_lookup` | `items/EquippedInstance` | - |
 | `items.setString` | Custom Player String Set | both | serverTick | internal | call | `-` | `items/SetString` | - |
 | `items.addComponent` | ECS Add Component | both | serverTick | internal | call | `items.rename` | `items/AddComponent` | - |
 | `items.writeComponentTick` | ECS Write Component Tick | both | serverTick | internal | call | `-` | `items/WriteComponentTick` | - |
@@ -1964,6 +1965,16 @@ Pure leaf returning inventory link category for an ItemInfo's EquipmentSlotType 
 - Stability: internal; capability: `items.give_equip.instance_ammo`
 - Parameters: info: constOpaquePtr (rcx)
 - Returns: `u8`
+
+### `items.equippedInstance`
+
+Fills the ItemInstanceInfo an equipment slot selects (cell, item, pide, state) by reading the selected cell's page by entity; all zero when the world does not hold that page. kiln.items' client half fills a storage-selected arrow or spell from the server's announcement (native/services/items/ammo_lookup.cpp, GitHub #186).
+
+- Stable id: `0x00360242`
+- Symbol: `items/EquippedInstance` (both, jobWorker, win64)
+- Stability: internal; capability: `items.storage.ammo_lookup`
+- Parameters: resultOut: sretPtr (rcx), equipSlot: enum:keen::EquipmentSlot (dl), selection: constOpaquePtr (r8), inventoryAccessor: opaquePtr (r9), stateAccessor: opaquePtr (stack0), context: opaquePtr (stack1)
+- Returns: `opaquePtr`
 
 ### `items.setString`
 

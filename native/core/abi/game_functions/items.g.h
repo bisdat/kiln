@@ -3184,6 +3184,97 @@ inline CallResult<uint8_t> invoke_for_test(const void* info, uintptr_t kiln_call
 
 }  // namespace items::equipLocationKind
 
+namespace items::equippedInstance {
+
+inline constexpr const char* kId = "items.equippedInstance";
+inline constexpr uint32_t kStableId = 0x00360242u;
+inline constexpr const char* kSymbol = "items/EquippedInstance";
+inline constexpr uint32_t kSide = KILN_GF_SIDE_BOTH;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_JOB_WORKER;
+inline constexpr uint32_t kModes = KILN_GF_MODE_AFTER;
+inline constexpr uint32_t kStability = KILN_GF_STABILITY_INTERNAL;
+
+inline bool is_resolved(const KilnGateFunctionsApi* api = bound()) noexcept {
+    return kiln::gate::functions::is_resolved(kStableId, api);
+}
+inline uintptr_t address(const KilnGateFunctionsApi* api = bound()) noexcept {
+    return kiln::gate::functions::address_of(kStableId, api);
+}
+
+struct Event {
+    void* const resultOut;
+    uint8_t const equipSlot;
+    const void* const selection;
+    void* const inventoryAccessor;
+    void* const stateAccessor;
+    void* const context;
+    uintptr_t caller() const noexcept { return caller_; }
+    bool cancelled() const noexcept { return (flags_ & KILN_GF_CALL_CANCELLED) != 0; }
+    void* result() const noexcept { return result_; }
+    explicit Event(const KilnGameFuncCall* kiln_call_) noexcept
+        : resultOut(detail::read_arg<void*, 0>(kiln_call_->frame)), equipSlot(detail::read_arg<uint8_t, 1>(kiln_call_->frame)), selection(detail::read_arg<const void*, 2>(kiln_call_->frame)), inventoryAccessor(detail::read_arg<void*, 3>(kiln_call_->frame)), stateAccessor(detail::read_arg<void*, 4>(kiln_call_->frame)), context(detail::read_arg<void*, 5>(kiln_call_->frame)), caller_(kiln_call_->caller), flags_(kiln_call_->flags), result_(detail::read_ret<void*>(kiln_call_->frame)) {}
+
+private:
+    uintptr_t caller_;
+    uint32_t flags_;
+    void* result_;
+};
+
+struct AfterEvent {
+    void* const resultOut;
+    uint8_t const equipSlot;
+    const void* const selection;
+    void* const inventoryAccessor;
+    void* const stateAccessor;
+    void* const context;
+    uintptr_t caller() const noexcept { return call_->caller; }
+    bool cancelled() const noexcept { return (call_->flags & KILN_GF_CALL_CANCELLED) != 0; }
+    // The call is unwinding (it threw or faulted): there is no result; only undo what a BEFORE set up.
+    bool unwinding() const noexcept { return (call_->flags & KILN_GF_CALL_UNWINDING) != 0; }
+    void* result() const noexcept { return detail::read_ret<void*>(call_->frame); }
+    void set_result(void* value) noexcept { detail::write_ret(call_->frame, value); }
+    explicit AfterEvent(KilnGameFuncCall* kiln_call_) noexcept
+        : resultOut(detail::read_arg<void*, 0>(kiln_call_->frame)), equipSlot(detail::read_arg<uint8_t, 1>(kiln_call_->frame)), selection(detail::read_arg<const void*, 2>(kiln_call_->frame)), inventoryAccessor(detail::read_arg<void*, 3>(kiln_call_->frame)), stateAccessor(detail::read_arg<void*, 4>(kiln_call_->frame)), context(detail::read_arg<void*, 5>(kiln_call_->frame)), call_(kiln_call_) {}
+
+private:
+    KilnGameFuncCall* call_;
+};
+
+template <typename Fn, typename OnDisabled = std::nullptr_t> requires std::invocable<Fn&, AfterEvent&> && detail::disabled_callback<OnDisabled>
+inline Subscription after(const KilnGateFunctionsApi* api, KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr, OnDisabled&& on_disabled = nullptr) {
+    return detail::subscribe_impl<AfterEvent, false, false>(api, owner, kStableId, KILN_GF_PHASE_AFTER, priority, flags, detail::resolve_label(label, kId, 22u), std::forward<Fn>(cb), std::forward<OnDisabled>(on_disabled));
+}
+template <typename Fn, typename OnDisabled = std::nullptr_t> requires std::invocable<Fn&, AfterEvent&> && detail::disabled_callback<OnDisabled>
+inline Subscription after(KilnOwner owner, Fn&& cb, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr, OnDisabled&& on_disabled = nullptr) {
+    return after(bound(), owner, std::forward<Fn>(cb), priority, flags, label, std::forward<OnDisabled>(on_disabled));
+}
+template <auto Fn, typename OnDisabled = std::nullptr_t, detail::api_ptr ApiPtr = const KilnGateFunctionsApi*> requires std::invocable<decltype(Fn), AfterEvent&> && detail::disabled_callback<OnDisabled>
+inline Subscription after(ApiPtr api, KilnOwner owner, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr, OnDisabled&& on_disabled = nullptr) {
+    return detail::subscribe_nttp_impl<AfterEvent, false, false, Fn>(static_cast<const KilnGateFunctionsApi*>(api), owner, kStableId, KILN_GF_PHASE_AFTER, priority, flags, detail::resolve_label(label, kId, 22u), std::forward<OnDisabled>(on_disabled));
+}
+template <auto Fn, typename OnDisabled = std::nullptr_t> requires std::invocable<decltype(Fn), AfterEvent&> && detail::disabled_callback<OnDisabled>
+inline Subscription after(KilnOwner owner, int32_t priority = 0, uint32_t flags = 0, const char* label = nullptr, OnDisabled&& on_disabled = nullptr) {
+    return after<Fn>(bound(), owner, priority, flags, label, std::forward<OnDisabled>(on_disabled));
+}
+
+template <typename Fn> requires std::invocable<Fn&, void*, uint8_t, const void*, void*, void*, void*>
+inline ScopedFake set_fake(const KilnGateFunctionsApi* api, Fn&& fn) {
+    return detail::set_fake_impl<void*>(api, kStableId, detail::TypeList<void*, uint8_t, const void*, void*, void*, void*>{}, std::index_sequence<0, 1, 2, 3, 4, 5>{}, std::forward<Fn>(fn));
+}
+template <typename Fn> requires std::invocable<Fn&, void*, uint8_t, const void*, void*, void*, void*>
+inline ScopedFake set_fake(Fn&& fn) {
+    return set_fake(bound(), std::forward<Fn>(fn));
+}
+
+inline CallResult<void*> invoke_for_test(const KilnGateFunctionsApi* kiln_api_, void* resultOut, uint8_t equipSlot, const void* selection, void* inventoryAccessor, void* stateAccessor, void* context, uintptr_t kiln_caller_ = 0) noexcept {
+    return detail::invoke_test_impl<void*, 2>(kiln_api_, kStableId, kiln_caller_, std::index_sequence<0, 1, 2, 3, 4, 5>{}, resultOut, equipSlot, selection, inventoryAccessor, stateAccessor, context);
+}
+inline CallResult<void*> invoke_for_test(void* resultOut, uint8_t equipSlot, const void* selection, void* inventoryAccessor, void* stateAccessor, void* context, uintptr_t kiln_caller_ = 0) noexcept {
+    return invoke_for_test(bound(), resultOut, equipSlot, selection, inventoryAccessor, stateAccessor, context, kiln_caller_);
+}
+
+}  // namespace items::equippedInstance
+
 namespace items::setString {
 
 inline constexpr const char* kId = "items.setString";

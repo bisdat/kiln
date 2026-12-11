@@ -842,6 +842,15 @@ inline constexpr KilnSigArg kParams_Items_EquipLocationKind[] = {
     {{"info", 4}, KILN_SIG_PTR, 8u},
 };
 
+inline constexpr KilnSigArg kParams_Items_EquippedInstance[] = {
+    {{"resultOut", 9}, KILN_SIG_PTR, 8u},
+    {{"equipSlot", 9}, KILN_SIG_U8, 1u},
+    {{"selection", 9}, KILN_SIG_PTR, 8u},
+    {{"inventoryAccessor", 17}, KILN_SIG_PTR, 8u},
+    {{"stateAccessor", 13}, KILN_SIG_PTR, 8u},
+    {{"context", 7}, KILN_SIG_PTR, 8u},
+};
+
 inline constexpr KilnSigArg kParams_Items_SetString[] = {
     {{"resultOut", 9}, KILN_SIG_PTR, 8u},
     {{"strings", 7}, KILN_SIG_PTR, 8u},
@@ -3605,6 +3614,7 @@ inline constexpr FuncDesc kFunctions[] = {
     {"items.unequipItem", "Unequip Item", "items/UnequipItem", "", 0x0036007eu, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL, 4u, 0u, KILN_SIG_PTR, 8u, false, nullptr, 0u},
     {"items.selectEquipment", "Select Equipment", "items/SelectEquipment", "", 0x0036007fu, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 9u, 5u, KILN_SIG_PTR, 8u, false, nullptr, 0u},
     {"items.equipLocationKind", "Equip Location Kind", "items/EquipLocationKind", "items.give_equip.instance_ammo", 0x00360080u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 1u, 0u, KILN_SIG_U8, 1u, false, nullptr, 0u},
+    {"items.equippedInstance", "Equipped Item Instance", "items/EquippedInstance", "items.storage.ammo_lookup", 0x00360242u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_AFTER, 6u, 2u, KILN_SIG_PTR, 8u, false, nullptr, 0u},
     {"items.setString", "Custom Player String Set", "items/SetString", "", 0x00360081u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_SERVER_TICK, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 4u, 0u, KILN_SIG_PTR, 8u, false, nullptr, 0u},
     {"items.addComponent", "ECS Add Component", "items/AddComponent", "items.rename", 0x00360082u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_SERVER_TICK, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 4u, 0u, KILN_SIG_PTR, 8u, false, nullptr, 0u},
     {"items.writeComponentTick", "ECS Write Component Tick", "items/WriteComponentTick", "", 0x00360083u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_SERVER_TICK, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 4u, 0u, KILN_SIG_PTR, 8u, false, nullptr, 0u},
@@ -4187,6 +4197,7 @@ inline constexpr KilnSig kSigs[] = {
     {sizeof(KilnSig), 4u, kParams_Items_UnequipItem, KILN_SIG_PTR, 8u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 9u, kParams_Items_SelectEquipment, KILN_SIG_PTR, 8u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 1u, kParams_Items_EquipLocationKind, KILN_SIG_U8, 1u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 6u, kParams_Items_EquippedInstance, KILN_SIG_PTR, 8u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 4u, kParams_Items_SetString, KILN_SIG_PTR, 8u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 4u, kParams_Items_AddComponent, KILN_SIG_PTR, 8u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 4u, kParams_Items_WriteComponentTick, KILN_SIG_PTR, 8u, 0u, {0, 0, 0, 0, 0, 0, 0}},

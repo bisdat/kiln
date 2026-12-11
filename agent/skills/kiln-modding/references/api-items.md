@@ -90,7 +90,10 @@ what moved where or why not. `EquipOptions.DryRun` asks without changing anythin
 Since 0.2.0-dev.32.30 (#186), pass `EquipOptions.InPlace` (guard `Items.InPlaceEquipsAvailable`) to select a `Generic`-kind
 item (`Arrow`, `Spell`, `FishingBait`, `RangedWeapon`) directly in an owned player-storage slot or Generic player slot without
 consuming backpack slots; `PlayerStorageAmmoOptions.InPlace` enables the same mode for HUD storage picks (mutually exclusive
-with `PlayerStorageAmmoOptions.Activate`). Capability `items.equip`. Sample `Loadouts`.
+with `PlayerStorageAmmoOptions.Activate`). Capability `items.equip`. Sample `Loadouts`. Since 0.2.0-dev.32.37 such a spell or
+arrow charges and draws on the player's game as from the backpack, and `Items.SelectedCell(player, EquipmentSlot.Arrow)`
+(capability `items.instances`) names the selected slot (compare with `storage.Slot(player, i)`; plain stacks have no
+`IsEquipped` mark); `Items.CaptureSet` names it too.
 
 dev.30.6+ (mod API 0.2.15) **give straight into equipment:** `await Items.GiveEquip(player, item, count, EquipmentSlot.Ring1,
 new GiveEquipOptions { Replaced = Replaced.Take })` creates one stack in an empty or

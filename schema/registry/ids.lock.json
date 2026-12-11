@@ -8646,7 +8646,7 @@
     },
     "gameFunctions": {
       "id": 54,
-      "version": "0.1.11",
+      "version": "0.1.12",
       "since": "0.1.0",
       "history": [
         {
@@ -8684,6 +8684,9 @@
         },
         {
           "version": "0.1.11"
+        },
+        {
+          "version": "0.1.12"
         }
       ],
       "fields": {
@@ -24092,6 +24095,31 @@
               "writes": []
             }
           ]
+        },
+        "items.equippedInstance": {
+          "id": 578,
+          "since": "0.1.12",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "items/EquippedInstance",
+          "modes": [
+            "after"
+          ],
+          "taps": [],
+          "thread": "jobWorker",
+          "params": [
+            "resultOut:sretPtr@rcx",
+            "equipSlot:enum:keen::EquipmentSlot@dl",
+            "selection:constOpaquePtr@r8",
+            "inventoryAccessor:opaquePtr@r9",
+            "stateAccessor:opaquePtr@stack0",
+            "context:opaquePtr@stack1"
+          ],
+          "returns": "opaquePtr",
+          "returnSize": 0,
+          "stackArgs": 2,
+          "tapMasks": []
         }
       },
       "retired": {},

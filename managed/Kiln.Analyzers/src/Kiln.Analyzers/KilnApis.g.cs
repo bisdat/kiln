@@ -588,6 +588,7 @@ internal static partial class KilnApis
         "M:Kiln.Items.Read(Kiln.EntityId)", // Items.Read(EntityId): via Items.Require(string)
         "M:Kiln.Items.Replace(Kiln.EntityId,Kiln.ItemInstanceRef,Kiln.ItemId,System.Int32,System.Nullable{Kiln.Gear},Kiln.GiveOptions)", // Items.Replace(EntityId, ItemInstanceRef, ItemId, int, Gear?, GiveOptions): via Items.Require(string)
         "M:Kiln.Items.ScopeOf(Kiln.EntityId)", // Items.ScopeOf(EntityId): Services.RequireTickThread
+        "M:Kiln.Items.SelectedCell(Kiln.EntityId,Kiln.EquipmentSlot)", // Items.SelectedCell(EntityId, EquipmentSlot): Services.RequireTickThread
         "M:Kiln.Items.SetArmor(Kiln.ItemInstanceRef,System.Double)", // Items.SetArmor(ItemInstanceRef, double): via Items.SetScale(ItemInstanceRef, uint, double, string, string)
         "M:Kiln.Items.SetContainerName(Kiln.EntityId,System.String)", // Items.SetContainerName(EntityId, string): Services.RequireTickThread
         "M:Kiln.Items.SetDurabilityMax(Kiln.ItemInstanceRef,System.Nullable{System.Int32},Kiln.GearWriteOptions)", // Items.SetDurabilityMax(ItemInstanceRef, int?, GearWriteOptions?): via Items.WriteGear(ItemInstanceRef, Items.GearChange, GearWriteOptions?, GearChangeSource, string, GearKeepIntent)

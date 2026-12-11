@@ -3,7 +3,7 @@
   "registrySchema": 1,
   "registry": "gameFunctions",
   "typeName": "GameFunctions",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "stability": "experimental",
   "experimentalId": "KILNX035",
   "kind": "function",
@@ -4665,6 +4665,55 @@
       ],
       "returns": "u8",
       "notes": "Entry verified via qualified_code(kEquipLocationKindCode)."
+    },
+    {
+      "id": "items.equippedInstance",
+      "displayName": "Equipped Item Instance",
+      "side": "both",
+      "thread": "jobWorker",
+      "symbol": "items/EquippedInstance",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [
+        "after"
+      ],
+      "capability": "items.storage.ammo_lookup",
+      "doc": "Fills the ItemInstanceInfo an equipment slot selects (cell, item, pide, state) by reading the selected cell's page by entity; all zero when the world does not hold that page. kiln.items' client half fills a storage-selected arrow or spell from the server's announcement (native/services/items/ammo_lookup.cpp, GitHub #186).",
+      "stackArgs": 2,
+      "params": [
+        {
+          "name": "resultOut",
+          "type": "sretPtr",
+          "reg": "rcx"
+        },
+        {
+          "name": "equipSlot",
+          "type": "enum:keen::EquipmentSlot",
+          "reg": "dl"
+        },
+        {
+          "name": "selection",
+          "type": "constOpaquePtr",
+          "reg": "r8"
+        },
+        {
+          "name": "inventoryAccessor",
+          "type": "opaquePtr",
+          "reg": "r9"
+        },
+        {
+          "name": "stateAccessor",
+          "type": "opaquePtr",
+          "reg": "stack0"
+        },
+        {
+          "name": "context",
+          "type": "opaquePtr",
+          "reg": "stack1"
+        }
+      ],
+      "returns": "opaquePtr",
+      "notes": "resultOut is keen::ItemInstanceInfo (20 bytes: slotId +0, itemId +8, pide +0xc, stateMask +0x10); returns resultOut. Called from 64 sites on the client, among them the ranged weapon's trigger start (client 27234833 0x47b6c6, slot 14 / 15)."
     },
     {
       "id": "items.setString",

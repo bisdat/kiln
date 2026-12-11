@@ -744,7 +744,7 @@ KilnResult KILN_CALL t_cancel(KilnOwner owner, uint32_t move_id, uint32_t* cance
 
 const KilnItemsClientApi kTable = {{sizeof(KilnItemsClientApi), KILN_ITEMS_CLIENT_VERSION}, &t_status, &t_read, &t_find,
                                    &t_name, &t_position, &t_submit, &t_move_status, &t_cancel, &t_status2,
-                                   &t_submit_equip, &t_equip_status};
+                                   &t_submit_equip, &t_equip_status, &storage_ammo_cells};
 
 bool gf_func_resolved(uint32_t stable_id) {
     const KilnGateFunctionsApi* gf_api = gf::bound();

@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: MIT
+// kiln.items.client v3 storage_cells, the pure part (storage_ammo_logic.h, GitHub #186) on the host, no game: the ABI
+// layout the managed side mirrors, the argument check, which game answers are filled (only an empty answer for a slot
+// selected in place whose selection names exactly the announced cell), the 20 bytes written, and the sequence-locked
+// table under a writer and readers on other threads.
+//   tests/storage_ammo_test.sh
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <thread>
+#include <vector>
+
+#include "../storage_ammo_logic.h"
+
+static int g_checks = 0, g_failed = 0;
+#define CHECK(c)                                                              \
+    do {                                                                      \
+        ++g_checks;                                                           \
+        if (!(c)) {                                                           \
+            ++g_failed;                                                       \
+            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c);          \
+        }                                                                     \
+    } while (0)
+
+using namespace kitems::storage_ammo;
+
+static uint64_t cell(uint32_t page, uint8_t index) { return page | (static_cast<uint64_t>(index) << 32); }
+
+static KilnItemsClientStorageCell C(uint64_t slot, uint32_t item, uint8_t equipment_slot) {
+    KilnItemsClientStorageCell c{};
+    c.slot = slot;
+    c.item = item;
+    c.equipment_slot = equipment_slot;
+    return c;
+}
+
+static void layout() {
+    CHECK(sizeof(KilnItemsClientStorageCell) == 16);
+    CHECK(offsetof(KilnItemsClientStorageCell, item) == 8 && offsetof(KilnItemsClientStorageCell, equipment_slot) == 12);
+    CHECK(sizeof(KilnItemsClientApi) == 104 && offsetof(KilnItemsClientApi, storage_cells) == KILN_ITEMS_CLIENT_API_V2_SIZE);
+    CHECK(KILN_ITEMS_CLIENT_VERSION == 3u && KILN_ITEMS_CLIENT_MAX_STORAGE_CELLS == 4u);
+}
+
+static void argument_check() {
+    const char* why = nullptr;
+    KilnItemsClientStorageCell ok[2] = {C(cell(4100, 2), 0xc6b1b6e3, 14), C(cell(4101, 0), 0x55aa55aa, 15)};
+    CHECK(cells_ok(ok, 2, &why));
+    CHECK(cells_ok(nullptr, 0, &why));  // clears
+    CHECK(!cells_ok(nullptr, 1, &why));
+    KilnItemsClientStorageCell five[5] = {C(cell(1, 0), 1, 12), C(cell(1, 1), 1, 14), C(cell(1, 2), 1, 15), C(cell(1, 3), 1, 16),
+                                          C(cell(1, 4), 1, 14)};
+    CHECK(!cells_ok(five, 5, &why));
+    CHECK(cells_ok(five, 4, &why));
+    KilnItemsClientStorageCell bad = C(cell(0, 1), 7, 14);
+    CHECK(!cells_ok(&bad, 1, &why));  // no page
+    bad = C(cell(9, 8), 7, 14);
+    CHECK(!cells_ok(&bad, 1, &why));  // index past a page's 8 cells
+    bad = C(cell(9, 1), 0, 14);
+    CHECK(!cells_ok(&bad, 1, &why));  // no item
+    bad = C(cell(9, 1), 7, 5);
+    CHECK(!cells_ok(&bad, 1, &why));  // worn armour is never selected in place
+    bad = C(cell(9, 1), 7, 14);
+    bad.reserved[1] = 1;
+    CHECK(!cells_ok(&bad, 1, &why));
+    KilnItemsClientStorageCell twice[2] = {C(cell(9, 1), 7, 15), C(cell(9, 2), 8, 15)};
+    CHECK(!cells_ok(twice, 2, &why) && std::strstr(why, "twice"));
+}
+
+static void filling() {
+    const KilnItemsClientStorageCell cells[2] = {C(cell(4100, 2), 0xc6b1b6e3, 14), C(cell(4101, 0), 0x55aa55aa, 15)};
+    // the game's buffer: 20 bytes, then guard bytes that must stay untouched
+    uint8_t buf[32];
+    auto* out = reinterpret_cast<InstanceInfo*>(buf);
+
+    // the issue's case: a plain Shroud Arrow III stack selected in storage page 4100 cell 2; the player's game holds no
+    // such page, so the game answered all zero
+    std::memset(buf, 0, sizeof buf);
+    std::memset(buf + 20, 0xEE, sizeof buf - 20);
+    CHECK(fill(14, cell(4100, 2), out, cells, 2));
+    CHECK(out->slot == cell(4100, 2) && out->item == 0xc6b1b6e3 && out->pide == 0 && out->state == 0);
+    for (size_t i = 20; i < sizeof buf; ++i) CHECK(buf[i] == 0xEE);
+
+    // the spell slot from the other page
+    std::memset(buf, 0, 20);
+    CHECK(fill(15, cell(4101, 0), out, cells, 2) && out->item == 0x55aa55aa);
+
+    // padding bytes 5..7 of the selection never decide (the game compares page and index only)
+    std::memset(buf, 0, 20);
+    CHECK(fill(14, cell(4100, 2) | (0xABull << 48), out, cells, 2) && out->slot == cell(4100, 2));
+
+    // the game found an item (a backpack stack, or a world that holds the page): never touched
+    std::memset(buf, 0, 20);
+    out->item = 0x1234;
+    out->slot = cell(2023, 5);
+    CHECK(!fill(14, cell(4100, 2), out, cells, 2) && out->item == 0x1234 && out->slot == cell(2023, 5));
+
+    // another cell selected now (the player picked another stack the announcement has not caught up with)
+    std::memset(buf, 0, 20);
+    CHECK(!fill(14, cell(4100, 3), out, cells, 2) && out->item == 0);
+    CHECK(!fill(14, cell(4101, 2), out, cells, 2) && out->item == 0);
+    // the cell of the spell announced, asked for the arrow slot
+    CHECK(!fill(14, cell(4101, 0), out, cells, 2) && out->item == 0);
+    // nothing selected, a slot that is not selected in place, no cells
+    CHECK(!fill(14, 0, out, cells, 2));
+    CHECK(!fill(5, cell(4100, 2), out, cells, 2));
+    CHECK(!fill(25, cell(4100, 2), out, cells, 2));
+    CHECK(!fill(14, cell(4100, 2), out, cells, 0) && out->item == 0);
+    CHECK(!fill(14, cell(4100, 2), nullptr, cells, 2));
+}
+
+static void table_threads() {
+    CellTable t;
+    KilnItemsClientStorageCell got[KILN_ITEMS_CLIENT_MAX_STORAGE_CELLS];
+    uint32_t n = 99;
+    CHECK(t.read(got, &n) && n == 0);
+    const KilnItemsClientStorageCell a[2] = {C(cell(10, 1), 111, 14), C(cell(10, 2), 111, 15)};
+    const KilnItemsClientStorageCell b[1] = {C(cell(20, 7), 222, 14)};
+    t.write(a, 2);
+    CHECK(t.read(got, &n) && n == 2 && got[0].item == 111 && got[1].equipment_slot == 15);
+    t.write(b, 1);
+    CHECK(t.read(got, &n) && n == 1 && got[0].item == 222 && got[1].item == 0);  // the tail is cleared
+    // a writer and three readers: every consistent read is one whole write (all 111 with 2 cells, or all 222 with 1)
+    std::atomic<bool> stop{false};
+    std::atomic<int> torn{0}, reads{0};
+    std::vector<std::thread> readers;
+    for (int r = 0; r < 3; ++r)
+        readers.emplace_back([&] {
+            KilnItemsClientStorageCell c[KILN_ITEMS_CLIENT_MAX_STORAGE_CELLS];
+            uint32_t k = 0;
+            while (!stop.load()) {
+                if (!t.read(c, &k)) continue;
+                reads.fetch_add(1);
+                const bool whole_a = k == 2 && c[0].item == 111 && c[1].item == 111 && c[2].item == 0;
+                const bool whole_b = k == 1 && c[0].item == 222 && c[1].item == 0;
+                if (!whole_a && !whole_b) torn.fetch_add(1);
+            }
+        });
+    for (int i = 0; i < 20000; ++i) t.write(i & 1 ? b : a, i & 1 ? 1 : 2);
+    stop.store(true);
+    for (auto& r : readers) r.join();
+    CHECK(torn.load() == 0);
+    CHECK(reads.load() > 0);
+}
+
+int main() {
+    layout();
+    argument_check();
+    filling();
+    table_threads();
+    std::printf("storage_ammo_test: %d checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}

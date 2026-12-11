@@ -743,8 +743,9 @@ on a **player's game client**: a player who joined someone else's world, on any 
 hosting player's own client. It reads the inventories the server sent this client, and it sends the local player's item
 moves and equips the way the game's own inventory windows send them. The server checks and runs each move or equip as the
 player's own drag, split, quick stack or equipment change, and changes nothing it refuses. Kiln never writes a client
-inventory and never goes around the server. Native: `kiln.items.client` v2 (`native/core/abi/services/kiln_items_client.h`,
-in kiln-items.dll).
+inventory and never goes around the server. Native: `kiln.items.client` v3 (`native/core/abi/services/kiln_items_client.h`,
+in kiln-items.dll; v3 adds `storage_cells`, the storage-selected arrows and spells of
+[player-storage.md](player-storage.md), since 0.2.0-dev.32.37).
 
 Credit: GreeneyeDS's mods [Quick Deposit](https://github.com/Greeneye0/enshrouded-quick-deposit) and
 [Find](https://github.com/Greeneye0/find-enshrouded) (MIT) found the game's client request path, its command and its
@@ -894,7 +895,7 @@ and `items/AddComponent` (`sigdb/symbols/server.d/items.json`; client and server
 Capability `items.instances` (sigdb feature of the same name: kiln.items v4 is there and its reads resolved). When it is
 off (an older Kiln, an unknown game build: no offset is guessed), every member below throws
 `KilnUnavailableException("items.instances")`, and the `Ref` fields of results and reads are `ItemInstanceRef.None`.
-`Items.Held`, `Items.Equipped` and `Location` carry `[RequiresCapability("items.instances")]`.
+`Items.Held`, `Items.Equipped`, `Items.SelectedCell` and `Location` carry `[RequiresCapability("items.instances")]`.
 
 The row comes from sigdb; Kiln.Items only lowers it, at its start (kiln.items decides the feature once, when it resolves):
 
@@ -916,6 +917,7 @@ Reads only: nothing here writes a game component, so a client without Kiln sees 
 | `MoveChange.Ref` | any (a value) | the item entity that moved; equal to its `Ref` in a read before and after |
 | `Items.Held(player)` | `[ServerOnly][TickThreadOnly]` | the item in hand: what the running action uses, else the selected action-bar slot; `None` when empty, a plain stack, or not a player |
 | `Items.Equipped(player, EquipmentSlot)` | `[ServerOnly][TickThreadOnly]` | the item in one of the 20 equipment slots of the game's `SlotSelection` (`EquipmentSlot` has the values of Kiln.Players' `PlayerEquipSlot`) |
+| `Items.SelectedCell(player, EquipmentSlot)` → `SlotId` | `[ServerOnly][TickThreadOnly]` | since 0.2.0-dev.32.37 (GitHub #186): the inventory slot (page and index) an equipment slot selects now, also a plain stack and a slot of one of the player's own storages selected with `EquipOptions.InPlace`; none when the equipment slot is empty. Same capability as `Items.Equipped` |
 | `item.Location()` (`ItemInstanceExtensions`) | `[ServerOnly][TickThreadOnly]` | `ItemLocation?`: where the item is now; null when it is gone or the ref is stale |
 | `ItemLocation(Holder, Slot, Link, FlatSlot)` | value | `IsPlaced`, `IsSavedSlot`; see "Flat slots" |
 | `ItemMovedEvent` (`Item`, `From`, `To`, `Cause`, `Step`) | `[ServerOnly]`, tick thread | a followed item moved; posted only while it has subscribers |
@@ -1108,6 +1110,11 @@ How it runs:
   then queues `SelectEquipment` directly on `SlotSelection` (and clears `IsEquipped` via `remove = 1` on any replaced
   instance-backed item first). `From` and `To` are the same slot (also on `DryRun`), `ReplacedTo` stays the previous
   slot, and `Unequip` reads storage-selected slots so storage-selected arrows/spells can be deselected without moving.
+- **Charge and draw time in place (since 0.2.0-dev.32.37, GitHub #186)**: the game's lookup of what an equipment slot
+  selects (`items/EquippedInstance`) reads the cell's page by entity; the player's game holds no storage page, so a
+  storage-selected spell or arrow had no charge or draw time there. The server announces the selected storage cells
+  (kiln:storage message 4, [player-storage.md](player-storage.md)) and kiln.items.client fills that lookup's empty answer
+  for exactly that slot and cell (feature `items.storage.ammo_lookup`; docs/re/items.md section 27).
 - A refusal rolls the whole transaction back: the inventory is as it was.
 - The change reaches players through the game's own replication; equipment is not predicted by a client
   (`equipment_actions` is host only), so a player's game shows the server's equipment. `EquipChangedEvent` reports each
@@ -1170,7 +1177,7 @@ using var plan = Items.PlanSet(player, rings).Plan;              // the steps, w
 
 | Member | Side, thread | What |
 |---|---|---|
-| `Items.CaptureSet(player)` → `EquipmentSetCaptureResult` | `[ServerOnly][TickThreadOnly]` | the 20 slots as a set: `InstanceEquipment` (an item with its own entity), `StackEquipment` (a plain stack: arrows, bait), `EmptyEquipment`; scoped to this process, server world and session of the player. Reads only, holds no snapshot |
+| `Items.CaptureSet(player)` → `EquipmentSetCaptureResult` | `[ServerOnly][TickThreadOnly]` | the 20 slots as a set: `InstanceEquipment` (an item with its own entity), `StackEquipment` (a plain stack: arrows, bait), `EmptyEquipment`; scoped to this process, server world and session of the player. Reads only, holds no snapshot. A slot selected in place in one of the player's own storages is named with that storage slot (since 0.2.0-dev.32.37; before, the capture was refused); `PlanSet` refuses while such a slot exists (sets do not select storage slots) |
 | `Items.PlanSet(player, set)` → `EquipmentSetPlanResult` | `[ServerOnly][TickThreadOnly]` | a snapshot taken now and the plan: the game's equip and unequip calls in order (`Steps`), the free backpack slots they need (`RequiredFreeSlots`), `ValidThroughStep`. The plan holds the snapshot until it is applied, disposed, 250 steps pass, the mod unloads or the world stops |
 | `Items.EquipSet(player, set, options)` → `Task<EquipmentSetResult>` | `[ServerOnly][TickThreadOnly]` | a fresh snapshot and plan, then the set in one transaction |
 | `Items.EquipSet(plan, options)` → `Task<EquipmentSetResult>` | `[ServerOnly][TickThreadOnly]` | the plan's set against the plan's snapshot (used up: a plan applies once) |

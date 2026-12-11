@@ -211,6 +211,39 @@ public static unsafe partial class Items
         return sel == null ? ItemInstanceRef.None : ItemInstances.At(player, PlayerSlots.Equipment(sel, slot));
     }
 
+    /// <summary>The inventory slot an equipment slot of <paramref name="player"/> selects now: the page and index of what
+    /// the game uses for it, also a plain stack (arrows, a spell, bait) and a slot of one of the player's own storages
+    /// that <see cref="Equip"/> selected in place with <see cref="EquipOptions.InPlace"/>. A slot that
+    /// <see cref="SlotId.IsNone"/> when the equipment slot is empty or the entity is not a player. Since 0.2.0-dev.32.37 (GitHub #186).</summary>
+    /// <param name="player">The player's entity.</param>
+    /// <param name="slot">The equipment slot to read.</param>
+    /// <returns>The selected inventory slot; compare it with <see cref="PlayerStorage.Slot"/> to tell which storage slot
+    /// it is, or read the stack with <see cref="Read"/> (the player) or <see cref="PlayerStorage.Read"/> (a storage).</returns>
+    /// <remarks>Reads only. What lies there now can be an empty stack: a spent arrow stack stays selected until the game
+    /// or a mod selects another.</remarks>
+    /// <exception cref="ArgumentException"><paramref name="player"/> is none, or <paramref name="slot"/> is not an
+    /// <see cref="EquipmentSlot"/>.</exception>
+    /// <exception cref="InvalidOperationException">Not on the tick thread.</exception>
+    /// <exception cref="KilnUnavailableException">The capability <c>items.instances</c> is off, the game's type reflection
+    /// (kiln.types) is unavailable, or this game build has no such equipment field.</exception>
+    /// <example><code>
+    /// var cell = Items.SelectedCell(player, EquipmentSlot.Arrow);
+    /// for (var i = 0; i &lt; quiver.Slots; i++)
+    ///     if (quiver.Slot(player, i) == cell) Log.Info($"arrows come from quiver slot {i}");
+    /// </code></example>
+    [ServerOnly]
+    [TickThreadOnly]
+    [RequiresCapability(Caps.Instances)]
+    public static SlotId SelectedCell(EntityId player, EquipmentSlot slot)
+    {
+        Services.RequireTickThread("Items.SelectedCell");
+        if (player.IsNone) throw new ArgumentException("no player", nameof(player));
+        if (!Enum.IsDefined(slot)) throw new ArgumentException("not an equipment slot", nameof(slot));
+        ItemInstances.Require();
+        var sel = PlayerSlots.Selection(player);
+        return sel == null ? default : PlayerSlots.Equipment(sel, slot);
+    }
+
     /// <summary>Lab only: follows an item as Kiln.Saves does for an item with data (<see cref="ItemMovedEvent"/>);
     /// <paramref name="gone"/> runs once when it is gone, with its last known location and the step. Dispose to
     /// stop.</summary>

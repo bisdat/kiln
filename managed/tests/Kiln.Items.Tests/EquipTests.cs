@@ -161,6 +161,22 @@ public sealed unsafe class EquipTests
     }
 
     [Fact]
+    public void SelectedCellChecksItsArgumentsAndNamesItsCapability()
+    {
+        var m = typeof(Items).GetMethod(nameof(Items.SelectedCell))!;
+        Assert.Equal("items.instances", m.GetCustomAttributes(typeof(RequiresCapabilityAttribute), false).Cast<RequiresCapabilityAttribute>().Single().Name);
+        Assert.NotEmpty(m.GetCustomAttributes(typeof(TickThreadOnlyAttribute), false));
+        Assert.NotEmpty(m.GetCustomAttributes(typeof(ServerOnlyAttribute), false));
+        using var kiln = new KilnHarness();
+        kiln.Run(() =>
+        {
+            Assert.Throws<ArgumentException>(() => Items.SelectedCell(EntityId.None, EquipmentSlot.Arrow));
+            Assert.Throws<ArgumentException>(() => Items.SelectedCell(new EntityId(1), (EquipmentSlot)99));
+            Assert.Throws<KilnUnavailableException>(() => Items.SelectedCell(new EntityId(1), EquipmentSlot.Spell));  // no instances offline
+        });
+    }
+
+    [Fact]
     public void AFullQueueIsARefusalNotAMissingCapability()
     {
         var r = Items.SubmitRefusal(ItemsNative.BufferTooSmall, new EntityId(1), EquipmentSlot.Ring0, false, default, false);

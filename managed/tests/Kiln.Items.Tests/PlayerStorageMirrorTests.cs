@@ -66,6 +66,19 @@ public sealed class PlayerStorageMirrorTests
             Picks.Add(pick);
             return true;
         }
+
+        public readonly Dictionary<uint, List<StorageMirrorCells>> CellsSent = new();
+
+        public bool SendCells(EntityId player, StorageMirrorCells cells)
+        {
+            if (NoChannel.Contains(player.Value)) return false;
+            var w = new NetWriter();
+            StorageMirrorCells.Encode(cells, w);
+            var r = new NetReader(w.WrittenSpan);
+            var read = StorageMirrorCells.Decode(ref r);
+            (CellsSent.TryGetValue(player.Value, out var l) ? l : CellsSent[player.Value] = []).Add(read);
+            return true;
+        }
     }
 
     private sealed class Run : IDisposable
@@ -904,5 +917,162 @@ public sealed class PlayerStorageMirrorTests
         Assert.Equal(2, equips.Calls.Count);
         Assert.Equal((r.Ada.Entity, r.Kiln.Run(() => q.Slot(r.Ada.Entity, 0)), EquipmentSlot.Arrow, EquipOptions.InPlace), equips.Calls[0]);
         Assert.Equal((r.Ada.Entity, r.Kiln.Run(() => q.Slot(r.Ada.Entity, 1)), EquipmentSlot.Spell, EquipOptions.InPlace), equips.Calls[1]);
+    }
+
+    // ---- the storage cells the equipment slots select (GitHub #186) ----
+
+    private static StorageMirrorCells DecodeCells(byte[] bytes)
+    {
+        var r = new NetReader(bytes);
+        return StorageMirrorCells.Decode(ref r);
+    }
+
+    private static byte[] EncodeCells(StorageMirrorCells m)
+    {
+        var w = new NetWriter();
+        StorageMirrorCells.Encode(m, w);
+        return w.ToArray();
+    }
+
+    private static ulong Cell(uint page, byte index) => page | ((ulong)index << 32);
+
+    [Fact]
+    public void CellsRoundTripAndABrokenSetIsDroppedWhole()
+    {
+        var m = new StorageMirrorCells(7, 3, [new StorageMirrorCell(14, Cell(4100, 2), 0xc6b1b6e3), new StorageMirrorCell(15, Cell(4101, 0), 0x55aa55aa)]);
+        var back = DecodeCells(EncodeCells(m));
+        Assert.Equal((7u, 3u), (back.View, back.Seq));
+        Assert.Equal(m.Cells, back.Cells);
+        Assert.Empty(DecodeCells(EncodeCells(new StorageMirrorCells(7, 4, []))).Cells);
+        Assert.Equal(4, StorageMirrorCells.MaxCells);
+        foreach (var bad in new[]
+                 {
+                     new StorageMirrorCells(0, 1, []),                                                                // no view
+                     new StorageMirrorCells(1, 0, []),                                                                // no number
+                     new StorageMirrorCells(1, 1, [new StorageMirrorCell(5, Cell(9, 0), 1)]),                         // worn armour
+                     new StorageMirrorCells(1, 1, [new StorageMirrorCell(14, Cell(0, 0), 1)]),                        // no page
+                     new StorageMirrorCells(1, 1, [new StorageMirrorCell(14, Cell(9, 8), 1)]),                        // index 8
+                     new StorageMirrorCells(1, 1, [new StorageMirrorCell(14, Cell(9, 1), 0)]),                        // no item
+                     new StorageMirrorCells(1, 1, [new StorageMirrorCell(14, Cell(9, 1), 1), new StorageMirrorCell(14, Cell(9, 2), 1)]),
+                     new StorageMirrorCells(1, 1, [new(12, Cell(9, 0), 1), new(14, Cell(9, 1), 1), new(15, Cell(9, 2), 1), new(16, Cell(9, 3), 1), new(14, Cell(9, 4), 1)]),
+                 })
+            Assert.Throws<NetFormatException>(() => DecodeCells(EncodeCells(bad)));
+        Assert.Throws<NetFormatException>(() => DecodeCells([.. EncodeCells(m), 0, 0, 0, 1]));  // trailing bytes
+        Assert.Equal(m.Cells, DecodeCells([.. EncodeCells(m), 0, 0, 0]).Cells);                    // kiln.net's padding
+    }
+
+    [Fact]
+    public void TheCellsNameOnlyNonEmptyStorageSlotsTheAmmunitionSlotsSelect()
+    {
+        using var r = new Run();
+        var q = r.Register("quiver", 16);
+        r.Kiln.Step();
+        r.Kiln.PlayerStorage.JoinAndRestore(r.Ada);
+        r.Kiln.Step();
+        r.Give(q, r.Ada, r.Arrow, 30);
+        r.Give(q, r.Ada, r.Spell, 4);
+        var (storage, arrows, spell) = r.Kiln.Run(() =>
+        {
+            var slots = Items.PlayerStorageSlots(r.Ada.Entity);
+            return (slots, slots.First(s => s.Item == r.Arrow).Slot, slots.First(s => s.Item == r.Spell).Slot);
+        });
+        var empty = storage.First(s => s.IsEmpty).Slot;
+        var backpack = r.Kiln.Run(() => Items.Read(r.Ada.Entity)!.Slots[0].Slot);
+        var cells = PlayerStorageMirror.CellsFrom(
+            [(EquipmentSlot.Spell, spell), (EquipmentSlot.Arrow, arrows), (EquipmentSlot.FishingBait, empty), (EquipmentSlot.RangedWeapon, backpack),
+             (EquipmentSlot.ArmourHead, arrows)], storage);
+        Assert.Equal([new StorageMirrorCell(14, arrows.Value, r.Arrow.Value), new StorageMirrorCell(15, spell.Value, r.Spell.Value)], cells);
+        Assert.Empty(PlayerStorageMirror.CellsFrom([(EquipmentSlot.Arrow, arrows)], []));  // no storages: nothing
+    }
+
+    [Fact]
+    public void ThePlayersGameIsSentItsCellsOnAChangeAndAgainWhileThereAreAny()
+    {
+        using var r = new Run();
+        r.Register("quiver", 8);
+        r.Kiln.Step();
+        r.Kiln.PlayerStorage.JoinAndRestore(r.Ada);
+        r.Kiln.Step();
+        r.Link.See(r.Ada);
+        r.Link.See(r.Bo);
+        var now = new Dictionary<uint, StorageMirrorCell[]>();
+        PlayerStorageMirror.CellsHook = p => now.GetValueOrDefault(p.Value, []);
+        r.Pass();
+        Assert.False(r.Link.CellsSent.ContainsKey(r.Ada.Entity.Value));  // nothing selected in a storage: nothing sent
+        var arrows = new StorageMirrorCell(14, Cell(4100, 2), r.Arrow.Value);
+        now[r.Ada.Entity.Value] = [arrows];
+        r.Pass();
+        var sent = r.Link.CellsSent[r.Ada.Entity.Value];
+        Assert.Equal([arrows], Assert.Single(sent).Cells);
+        Assert.False(r.Link.CellsSent.ContainsKey(r.Bo.Entity.Value));  // never another player's
+        r.Pass(4000);
+        Assert.Single(sent);
+        r.Pass(1000);
+        Assert.Equal(2, sent.Count);  // 5 s later: again (kiln.net may have lost one)
+        Assert.True(sent[1].Seq > sent[0].Seq);
+        now[r.Ada.Entity.Value] = [];
+        r.Pass();
+        Assert.Equal(3, sent.Count);
+        Assert.Empty(sent[2].Cells);  // the selection left the storage: the game is told once
+        r.Pass(60_000);
+        Assert.Equal(3, sent.Count);
+        r.Link.NoChannel.Add(r.Ada.Entity.Value);
+        now[r.Ada.Entity.Value] = [arrows];
+        r.Pass();
+        Assert.Equal(3, sent.Count);  // a game without the channel gets nothing
+    }
+
+    [Fact]
+    public void TheGameTakesTheNewestCellsOfItsViewAndHandsThemToTheLookup()
+    {
+        using var r = new Run();
+        var pushed = new List<StorageMirrorCell[]>();
+        PlayerStorageMirror.PushCellsHook = c =>
+        {
+            pushed.Add(c);
+            return 0;
+        };
+        var arrows = new StorageMirrorCell(14, Cell(4100, 2), 0xc6b1b6e3);
+        var spell = new StorageMirrorCell(15, Cell(4101, 0), 0x55aa55aa);
+        Assert.True(PlayerStorageMirror.ApplyCells(new StorageMirrorCells(9, 2, [arrows])));
+        Assert.False(PlayerStorageMirror.ApplyCells(new StorageMirrorCells(9, 1, [spell])));  // older: dropped
+        Assert.True(PlayerStorageMirror.ApplyCells(new StorageMirrorCells(9, 3, [arrows])));   // the same again: nothing to hand on
+        Assert.True(PlayerStorageMirror.ApplyCells(new StorageMirrorCells(10, 1, [arrows, spell])));  // a new view starts over
+        Assert.Equal([arrows, spell], PlayerStorageMirror.ClientCells);
+        Assert.Equal(2, pushed.Count);
+        Assert.Equal([arrows], pushed[0]);
+        PlayerStorageMirror.ClearClientCells();  // the game left the world
+        Assert.Empty(PlayerStorageMirror.ClientCells);
+        Assert.Empty(pushed[2]);
+        PlayerStorageMirror.ClearClientCells();
+        Assert.Equal(3, pushed.Count);  // already empty: nothing to hand on
+    }
+
+    [Fact]
+    public void AHostingGameHandsItsOwnPlayersCellsToItsLookupAndClearsThemWhenThePlayerGoes()
+    {
+        using var r = new Run();
+        r.Register("quiver", 8);
+        r.Kiln.Step();
+        r.Kiln.PlayerStorage.JoinAndRestore(r.Ada);
+        r.Kiln.Step();
+        r.Link.See(r.Ada, local: true);
+        var pushed = new List<StorageMirrorCell[]>();
+        PlayerStorageMirror.PushCellsHook = c =>
+        {
+            pushed.Add(c);
+            return 0;
+        };
+        var arrows = new StorageMirrorCell(14, Cell(4100, 2), r.Arrow.Value);
+        PlayerStorageMirror.CellsHook = _ => [arrows];
+        r.Pass();
+        Assert.Equal([arrows], Assert.Single(pushed));
+        Assert.False(r.Link.CellsSent.ContainsKey(r.Ada.Entity.Value));  // nothing over the network
+        r.Pass(6000);
+        Assert.Single(pushed);  // unchanged: not handed on again
+        r.Link.Now.Clear();  // the player left
+        r.Pass();
+        Assert.Equal(2, pushed.Count);
+        Assert.Empty(pushed[1]);
     }
 }

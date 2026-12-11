@@ -1,1 +1,2 @@
 #nullable enable
+static Kiln.Items.SelectedCell(Kiln.EntityId player, Kiln.EquipmentSlot slot) -> Kiln.SlotId

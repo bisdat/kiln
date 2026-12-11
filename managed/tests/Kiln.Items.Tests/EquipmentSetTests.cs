@@ -341,6 +341,33 @@ public sealed unsafe class EquipmentSetTests
         Assert.Contains("not one of the player's inventories", why2);
     }
 
+    [Fact]
+    public void ACaptureNamesASlotSelectedInPlaceInAPlayerStorage()
+    {
+        // GitHub #186: Items.Equip(..., EquipOptions.InPlace) selects a storage slot; the capture names it
+        var arrows = SlotId.Of(new EntityId(2003), 4);
+        var stored = SlotId.Of(new EntityId(4100), 2);   // Shroud Arrow III x2145, a plain stack in a storage page
+        var eternal = SlotId.Of(new EntityId(4101), 0);  // an eternal spell (its own item entity) in another page
+        var r = Ref(5003, 0x55aa55aa, 12);
+        var own = new List<InventorySlot> { Slot(arrows, 77, 40) };
+        var storage = new List<InventorySlot> { Slot(stored, 0xc6b1b6e3, 2145), Slot(eternal, 0x55aa55aa, 1, 5003) with { Ref = r } };
+        var asked = 0;
+        IReadOnlyList<InventorySlot> Storages()
+        {
+            asked++;
+            return storage;
+        }
+
+        Assert.Equal(new StackEquipment(new ItemId(77), arrows, 40), Items.SelectionAt(arrows, own, Storages).Selection);
+        Assert.Equal(0, asked);  // a slot of the player's own pages never reads the storages
+        Assert.Equal(new StackEquipment(new ItemId(0xc6b1b6e3), stored, 2145), Items.SelectionAt(stored, own, Storages).Selection);
+        Assert.Equal(new InstanceEquipment(r), Items.SelectionAt(eternal, own, Storages).Selection);
+        var (none, why) = Items.SelectionAt(SlotId.Of(new EntityId(9999), 0), own, Storages);
+        Assert.Null(none);
+        Assert.Contains("not one of the player's inventories or player storages", why);
+        Assert.Null(Items.SelectionAt(stored, own).Selection);  // no storages given: outside, as before
+    }
+
     // ---- the plan's wire (S3) ----
 
     [Fact]

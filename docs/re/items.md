@@ -1294,3 +1294,53 @@ caller allows it. Before the commit it reads the owner's pages again and rolls b
 
 **Not shown:** a run in the game (no lab); the client's view of a server-side swap while the player's inventory window is
 open (the game's drag is predicted on the client, a server move is replicated).
+
+## 27. A storage-selected arrow or spell has no charge time on the player's game (GitHub #186, 0.2.0-dev.32.37; client 27234833 `598f0973…`, server 27235125 `41bef056…`) **[dis] [lab]**
+
+Static reads with capstone of the read-only copies in sfi/out/binaries; scripts and notes in
+`/mnt/Dongus/kiln-wave/dev32/out/fix-inplace-186/`. RVAs are client 27234833 unless named.
+
+**Where the charge comes from.** `server_player_ranged_weapon` (update `0x2eefc0`, server world and prediction) calls the
+cast builder `speed/BowParams` (`0x47cab0`, call at `0x2ef160`) with its row. The builder takes both items from the
+player's `RangedWeapon` component (row +0x138): `triggerWeaponInstance.itemId` (+0x5c) and
+`triggerAmmunitionInstance.itemId` (+0x70), each through `ItemRegistryFind` (`0xeb52f0`). It zeroes its 32-byte
+`WeaponParameters` first and, when the **ammunition's** lookup returns null (`0x47cd01 je 0x47cf7f`), returns them with
+only the weapon type set: charge 0 and fire 0, also for a bow whose own draw is 0.6 or 1.0 s. With both items it reads
+their `0x579b2657` / `0x41a7d373` configs (`ItemTime` `0x47bb30`) and returns `max(weapon, ammo) × mod`
+(ranged.md, magic-melee.md of attr-research).
+
+**Where the ammunition comes from.** The trigger start (`0x47d120`) writes `RangedWeapon.triggerAmmunitionInstance`
+(`movups [rsi+0x68]`, `[rsi+0x78]`, at `0x47d88d`, `0x47d98f`, `0x47db2c`, …) from `0x47b610(out, row, weapon item)`:
+the weapon's `ammunitionType` (+0xcd) picks slot 14 (Arrow) or 15 (Spell), then `items/EquippedInstance`
+(`0x389d60(out, u8 slot, SlotSelection*, Inventory accessor, ItemState accessor, row context)`) answers. It reads the
+selected cell (`0xeb0ac0`: `[SlotSelection + 8 × slot]`), splits it into page entity and index (`0xebe990`), reads that
+page's `Inventory` **by entity** through the accessor (`0x9b9880` → `0x9b9920`: the storage's entity map, then the
+archetype's component bit) and fills `ItemInstanceInfo` {slotId +0, itemId +8, pide +0xc, stateMask +0x10}. No
+`InventorySetup` walk anywhere on this path (`0xea9140` / `EquipInPlaceOwned` `0x41c3a0` are not reached from
+`0x47d120` or `0x47cab0` within three calls). A page the calling world does not hold leaves the answer all zero.
+
+**Why only the player's game.** In the server world a Kiln storage page is a live entity with an `Inventory`, so the
+server resolves a storage cell like a backpack cell: it fires, and it debits the selected cell (docs/re/player-storage.md
+R4). The player's own game (its client and prediction worlds, a hosting game's too) holds only the entities the server
+replicates to it. A storage page is linked from no `InventorySetup` of the player (on purpose: the game neither draws it
+nor saves it with the character). Kiln's own client copy (`kiln:storage`) exists because a joined game cannot read the
+pages. There, `EquippedInstance` answers item 0 for a storage-selected arrow or spell, and the prediction casts with no
+charge or draw time, as reported. **[lab]** (lab `dev32-inplace186`, server 26430253, one lab bot, kiln.repl.net
+`peer_entities`): every page linked from the bot's `InventorySetup` (2023-2030) and the player entity are in the bot's
+client-channel state map, 2779 entities in all. The storage half of that lab did not run: a lab bot's player storage
+stays `Waiting` (no join witness for a bot's uploaded character), so whether an unlinked page is relevant to its owner
+was not observed. The fix below does not depend on it: it acts only when the world's own lookup found nothing.
+
+**The fix.** The server sends the owner's game the cells its equipment slots 12, 14, 15 and 16 select in its own
+storages, with the item there (`kiln:storage` message 4; a hosting game's own player in-process). kiln.items.client
+(`storage_ammo.cpp`) places an after-hook on `items/EquippedInstance` (feature `items.storage.ammo_lookup`, sigdb
+`server.d/storage-ammo-lookup.json`, the prologue and the +0x74 lookup call on all nine pinned builds) and fills an
+answer only when: the game's own answer has item 0, the slot is 12, 14, 15 or 16, and the calling world's
+`SlotSelection` names exactly the announced cell of that slot (page and index). It writes the cell and the item, pide 0
+and state 0 (the item entity is not on the player's game). The cast builder then reads the item's own charge and fire
+time, and the attribute modifiers as for a backpack stack. A world that holds the page (the server world) answers
+itself and is never touched.
+
+**Not shown:** a run in a real client (no lab client); the HUD's own use of the same lookup for a storage-selected
+item (it now sees the item too: 64 call sites read `EquippedInstance`); eternal spells' perks on the player's game
+(pide 0 there; the server holds the instance and its perks, and their attribute changes replicate as before).

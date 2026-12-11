@@ -44,9 +44,9 @@
     }
   },
   "declared": {
-    "symbols": 1159,
+    "symbols": 1161,
     "constants": 1204,
-    "features": 281
+    "features": 282
   },
   "features": {
     "abilities.attributes": true,
@@ -175,6 +175,7 @@
     "items.scan": true,
     "items.sort_workspace_growth": true,
     "items.storage": true,
+    "items.storage.ammo_lookup": true,
     "items.tool_wear_debit": true,
     "items.transaction": true,
     "items.transfer": true,
@@ -587,6 +588,7 @@
     "items/EquipInPlaceOwned": "0x1ba120",
     "items/EquipItem": "0x1b80a0",
     "items/EquipLocationKind": "0x1b9990",
+    "items/EquippedInstance": "0x146d80",
     "items/GetItemVolume": "0x1be510",
     "items/GuardTargetSlotRead": "0x1a2047",
     "items/GuidToItemId": "0x41550",
@@ -5240,6 +5242,19 @@
         "stations.read": "static",
         "stations.stock_overlay": "static",
         "stations.stock_overlay_guard": "static"
+      }
+    },
+    "storage-ammo-lookup": {
+      "level": "static",
+      "date": "2026-12-11",
+      "evidence": "resolved offline (tools/sigport/build_record.py)",
+      "symbols": {
+        "@items/EquippedInstance.lookup": "static",
+        "items/EquippedInstance": "static"
+      },
+      "constants": {},
+      "features": {
+        "items.storage.ammo_lookup": "static"
       }
     },
     "survivors": {

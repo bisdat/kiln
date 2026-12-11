@@ -4968,7 +4968,7 @@
         "native/services/items/client_items.cpp:330-371",
         "native/services/items/client_items.cpp:429-480",
         "native/services/items/client_items_logic.h:120-139",
-        "managed/services/Kiln.Items/ClientItems.cs:478"
+        "managed/services/Kiln.Items/ClientItems.cs:525"
       ],
       "confidence": "checked",
       "note": "Credit: GreeneyeDS (MIT, enshrouded-quick-deposit, find-enshrouded) found the path. Static: sigdb resolves on 26430625, 27054636, 27063612, 27093864; the captured event offsets equal the build's reflection; the transfer command id comes from UiDispatch's jump tables (0x2c, 0x30, 0x30). The event layout and the enums are checked by name at the first move; a missing amount or flag value refuses only that move. Not run in a game yet."
@@ -5101,7 +5101,7 @@
         "sigdb/symbols/client.d/client-item-equip.json:2",
         "native/services/items/client_items.cpp:374-499",
         "native/services/items/client_items_logic.h:142-155",
-        "managed/services/Kiln.Items/ClientItems.cs:527"
+        "managed/services/Kiln.Items/ClientItems.cs:574"
       ],
       "confidence": "checked",
       "note": "Static: sigdb resolves on client builds 26404966 (cmd 0x2f) and 27234833 (cmd 0x33), and ChangeEquipmentEvent size (24), type hash (0xEC1750C7), field offsets and EquipmentSlot names match sigdb/types reflection across all five client builds (26430625 through 27234833); checked against kiln.types at the first equip. Degrades independently of items.client_moves. Not run in a game client yet."
@@ -5133,7 +5133,7 @@
       "evidence": [
         "native/services/items/client_items.cpp:584-595",
         "native/services/items/client_items.cpp:849-862",
-        "managed/services/Kiln.Items/ClientItems.cs:213"
+        "managed/services/Kiln.Items/ClientItems.cs:260"
       ],
       "confidence": "checked",
       "note": "kiln.items' inventory readers on the client world, on its own thread; FindInventories needs items.scan, ContainerName the client world's CustomPlayerStringsSystem singleton (looked up by name; null without it), Position the shared CurrentTransform reader. Unavailable (wrong side) on a dedicated server."
@@ -5155,9 +5155,9 @@
         "Kiln.ClientItems"
       ],
       "evidence": [
-        "native/core/abi/services/kiln_items_client.h:198",
+        "native/core/abi/services/kiln_items_client.h:213",
         "native/services/items/client_items.cpp:873-888",
-        "managed/services/Kiln.Items/ClientItems.cs:116"
+        "managed/services/Kiln.Items/ClientItems.cs:136"
       ],
       "confidence": "checked",
       "note": "Registered on both sides (a dedicated server's table answers unavailable). submit checks items.client_moves in code and refuses while it is off, so that row carries the moves' class; the table carries the reads'."

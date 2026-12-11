@@ -19,9 +19,9 @@
     }
   },
   "declared": {
-    "symbols": 2077,
+    "symbols": 2079,
     "constants": 2196,
-    "features": 447
+    "features": 448
   },
   "features": {
     "abilities.attributes": true,
@@ -198,6 +198,7 @@
     "items.scan": true,
     "items.sort_workspace_growth": true,
     "items.storage": true,
+    "items.storage.ammo_lookup": true,
     "items.tool_wear_debit": true,
     "items.transaction": true,
     "items.transfer": true,
@@ -854,6 +855,7 @@
     "items/EquipInPlaceOwned": "0x41c3a0",
     "items/EquipItem": "0x41a710",
     "items/EquipLocationKind": "0x41bff0",
+    "items/EquippedInstance": "0x389d60",
     "items/GetItemVolume": "0x4202e0",
     "items/GuardTargetSlotRead": "0x402f67",
     "items/GuidToItemId": "0x2259f0",
@@ -8738,6 +8740,19 @@
       "constants": {},
       "features": {
         "steam.achievement_guard": "static"
+      }
+    },
+    "storage-ammo-lookup": {
+      "level": "static",
+      "date": "2026-12-11",
+      "evidence": "resolved offline (tools/sigport/build_record.py)",
+      "symbols": {
+        "@items/EquippedInstance.lookup": "static",
+        "items/EquippedInstance": "static"
+      },
+      "constants": {},
+      "features": {
+        "items.storage.ammo_lookup": "static"
       }
     },
     "survivors": {

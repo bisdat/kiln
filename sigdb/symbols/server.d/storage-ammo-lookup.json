@@ -1,0 +1,35 @@
+{
+  "format": 1,
+  "side": "server",
+  "comment": "kiln#186: the item instance an equipment slot selects (the arrow or spell a bow or staff charges and fires with). EquippedInstance(ItemInstanceInfo* out, u8 keen::EquipmentSlot, const SlotSelection*, Inventory accessor, ItemState accessor (stack), row context (stack)) reads the selected cell (SlotSelection +8*slot), then the cell's page entity's Inventory component BY ENTITY (no InventorySetup walk) and fills out {slotId +0, itemId +8, pide +0xc, stateMask +0x10}; a page the world does not hold leaves out all zero. The ranged weapon's trigger start (client 27234833 0x47d120) takes its ammunition through it (0x47b610: slot 14 for an Arrow weapon, 15 for a Spell one) into RangedWeapon.triggerAmmunitionInstance, and the cast builder (speed/BowParams) returns all-zero WeaponParameters (no charge, no fire time) when that item is 0. A player storage page is a server entity no player's game holds, so on the owner's game (client and prediction worlds) a storage-selected arrow or spell resolves to item 0. kiln.items' client half fills such a result from the server's announcement of that cell (docs/re/items.md section 27). Same bytes on all nine pinned builds: client 26430625 0x3853c0, 27054636 0x389b40, 27063612 0x389b40, 27093864 0x389c70, 27234833 0x389d60; server 26430253 0x1444a0, 27054986 0x146d90, 27094742 0x146d90, 27235125 0x146d80.",
+  "symbols": {
+    "items/EquippedInstance": {
+      "comment": "the prologue up to cmp dl, 0x19 (slot 25, the weapon-in-hand special case it answers from SlotSelection +0xa8)",
+      "find": [
+        {
+          "pattern": "48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83 EC 60 4D 8B F1 49 8B F0 0F B6 EA 48 8B F9 80 FA 19 75"
+        }
+      ]
+    },
+    "@items/EquippedInstance.lookup": {
+      "comment": "the general path: cell = SelectedCell(slot, SlotSelection) (rsi = r8, ecx = bpl = dl), then the cell's lookup into [rsp+0x40] with r8 = the Inventory accessor (r14 = r9), r9 = the ItemState accessor and the row context from the stack; the 20 bytes are copied to out. +0x74 from the entry on every pinned build.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "items/EquippedInstance",
+            "size": 256
+          },
+          "pattern": "48 8B D6 48 89 5C 24 70 40 0F B6 CD E8 ?? ?? ?? ?? 48 8B 9C 24 98 00 00 00 48 8D 4C 24 40 4C 8B 8C 24 90 00 00 00 4D 8B C6 48 8B D0 48 89 5C 24 20 E8"
+        }
+      ]
+    }
+  },
+  "features": {
+    "items.storage.ammo_lookup": {
+      "symbols": [
+        "items/EquippedInstance",
+        "@items/EquippedInstance.lookup"
+      ]
+    }
+  }
+}
