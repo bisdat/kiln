@@ -423,7 +423,7 @@ bool encode_icon(const std::string& value, uint8_t out[16]) {
 }
 // 32.37 (More Spells on a client): a perk block's icon by game-perk name copies that perk's icon.image; a client checked the GUID against
 // the editor type keen::UiImage, which no resource has, so every one was refused and the perk kept the starter's icon. (A dedicated
-// server checks none: it loads no UI textures.)
+// server checks none: it loads no UI textures.) This binary plays a client (main: host_is_server false).
 void ui_images() {
     uint8_t out[16];
     check(kc::fnv1a(std::string("keen::UiTextureResource")) == 0xf9e86997u, "sanity: the UI texture cache's key type is keen::UiTextureResource's hash");
@@ -465,6 +465,7 @@ void skill_nodes() {
 }
 
 int main() {
+    host_is_server = false;  // a game client: what a client checks (a dedicated server checks no UI image), before the first reference
     types();
     try {
         tags();
