@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+// gate: exempt process plumbing (XInputSetState of the XInput library the game loaded: an OS controller call, no game memory or game function)
 // kiln.ui.input's controller rumble (kiln_ui_input.h rumble_play .. game_rumble; since 0.2.0-dev.32.37, mod API 0.2.56;
 // kiln#251). Enshrouded on PC never sets the controllers' motors (its vibration is sound-driven and its PC build has
 // that output off, docs/re/pad-rumble.md), so Kiln does: rumble_mix.h keeps the effects and what each controller's
