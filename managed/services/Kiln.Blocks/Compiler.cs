@@ -231,6 +231,7 @@ internal static partial class Compiler
         var key = s.Was ?? name;
         var guid = BlockIds.Derive(ctx.Mod.Id, "buff", key);
         var (controlled, signal) = StatusControlsOf(ctx, low, key, name, s);
+        if (ResistOverflow.Adds(controlled.Modifies)) low.AfterCommit(ResistOverflow.Need);
         var (program, blob, listing) = EffectEmitter.StatusProgram(ctx, $"{key}.status", controlled, signal);
         low.Program(program, $"{key}.status", blob, listing);
         StatusHooks.Define(ctx, low, key, guid, s);

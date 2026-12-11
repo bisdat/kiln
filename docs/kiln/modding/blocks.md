@@ -126,6 +126,14 @@ A buff or debuff in the game's buff bar. `Seconds`, `Kind`, `Look` (its icon and
 
 `Description` is yours or absent: a status never shows the text of the game status its look comes from.
 
+**Applied again while it runs** (lab, server 27235125, 0.2.0-dev.32.37). With `Refreshes` (the default) the status goes on:
+its timer starts over (30 s status, 24 s left, applied again: 30 s left), and **`OnApply` does not run again**, nor
+`OnExpire`; `OnExpire` runs once, when it finally ends. With `Refreshes = false` (`"refreshes": false`) each application
+ends the one running (its `OnExpire` runs) and starts a new one (its `OnApply` runs): two re-applications ran `OnApply`
+twice more and `OnExpire` twice. So an effect that should happen at every cast (a burst of damage, a heal) goes in the
+spell's own effects or in a status with `"refreshes": false`; one that should happen once while it lasts goes in
+`OnApply` of a refreshing status. A refresh keeps a shield's pool too (`Absorbs`, below).
+
 A debuff also shows on the health bar over a creature that has it, in white like the game's own debuffs for enemies. The bar draws only a status with a colour, and the frost slow and the timer have none. `Tweak` sets another `color`: a number with alpha, blue, green and red from the high byte down, as the game's orange Burning, `0x766b98ff`. A buff keeps its look's colour, so like the game's buffs it doesn't show there.
 
 `While` puts it on a player for as long as they are in a state, and takes it off after: `While = PlayerStateId.Gliding`, in JSON `"while": "Gliding"`. It needs no `Seconds`. Any of the game's states works: [player-states.md](player-states.md). Such a status shows no time in the buff bar, as the game's own untimed buffs do; one with `Seconds` shows what is left.
@@ -187,7 +195,11 @@ attribute group (`AttributeValues.Read(creature, GameAttributes.MeleeDamageMod) 
 raises what it deals where it has the group: the game reads every damage modifier from the **attacker**. `Healing` is
 healing **done**: what the holder heals others and itself for; what a holder receives is `EntityHealEvent.Amount` in C#.
 **Damage taken**: a negative resist is a vulnerability, `"resist-fire": -0.25` is a quarter more fire damage taken
-(`resist-physical` and `resist-magical` for whole families). Fall damage has no attribute: `EntityFallEvent.Damage` in C# is
+(`resist-physical` and `resist-magical` for whole families). Resistances of a type add up across statuses (and gear):
+`0.9` and `0.5` are 1.4. From 1.0 on the target takes nothing of that type; past it the game would turn the hit into a heal
+(lab: a 30 fire blast healed 12 at 1.4), so since 0.2.0-dev.32.37 Kiln clamps it to 0 once a status, perk or talent that
+adds a resistance is defined: past 100% takes all and gives nothing back ([combat.md](../services/combat.md#resistances-past-100-since-020-dev3237)).
+Fall damage has no attribute: `EntityFallEvent.Damage` in C# is
 writable. Jump height, a player's stun and an NPC's attack speed have no primitive yet.
 
 **Shields** (since 0.2.0-dev.32.37). `Absorbs` takes damage from a pool before the holder's health: `Absorbs = new AbsorbBlock
@@ -300,6 +312,17 @@ How a spell, a wand's attack or an ability gets there. A spell's staff and a wan
 All but the projectile find who they reach by a query, as an area does: through walls, with or without a player near. `Affects` picks enemies or friends. `Vfx` shows where it happens. `Homing` (`TurnSpeed`, `SeekRange`, `Delay`) is the game's own homing projectile: it turns toward the enemy an ability aimed at, or what it finds along its aim.
 
 ### Zones
+**What a zone's ticks deal.** Every tick runs the zone's `Effects` again with the same numbers: lab (server 27235125, a
+spell zone `radius 4, seconds 3.5, tickEvery 1`, effects ice 20 then fire 6, on an invulnerable player beside the caster)
+hit 4 times (at 0, 1, 2 and 3 s), each tick ice 20 and fire 6 as the damage the game's `applyDamage` was given, before the
+target's armour and resistances and the caster's stats. On a spell the zone's first damage is its main hit, the one the
+used items' power is meant to replace in a real staff cast (`DamageBlock.Flat` opts out); the other effects' numbers are
+always exactly as written. In the lab the cast's item was the spell's own (a lab bot cannot charge a staff), and three
+times its power (`Items.SetPower(spell, 3)`) left the ticks at ice 20 / fire 6, as for a `Flat` main hit: a lab never
+showed a zone's tick following the item's power. Whether a real staff's level raises a zone's ticks is not lab-proven yet;
+until it is, give a zone the numbers it should deal, or scale them with the caster's stats (`MagicDamage`, `Intelligence`),
+which act on every hit, ticks included.
+
 Since 0.2.0-dev.32.37 a zone has a shape, can move, and can start with a burst:
 - **`Shape`**: `Circle` (the default, `Radius`), `Line` (`Length` metres from where it is put along where it faces, `Width`
   across: a wall of fire ahead of the caster with `Ahead`), `Ring` (`Radius`, and not within `Inner` of its middle). A

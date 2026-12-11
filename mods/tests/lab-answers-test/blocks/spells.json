@@ -1,0 +1,28 @@
+{
+  // two zone spells (reaching friends: the targets are invulnerable player characters, whose hits Kiln reads as the impact applies them)
+  // with eternal twins (an item instance of their own, whose power Items.SetPower scales: what a
+  // stronger staff adds to a cast). Each tick hits with an ice main hit and a fire second hit; pool-flat's main hit is flat.
+  "format": 1,
+  "spells": {
+    "pool": {
+      "name": "Pool", "level": 10, "maxCharges": 10,
+      "cast": { "manaCost": 1, "releaseAt": 0.1 },
+      "delivery": { "type": "zone", "radius": 4, "affects": "friends", "seconds": 3.5, "tickEvery": 1,
+                    "effects": [ { "damage": { "ice": 20 } }, { "damage": { "fire": 6 } } ] },
+      "eternal": { "level": 10, "rarity": "common" }
+    },
+    "bolt": {
+      "name": "Bolt", "level": 10, "maxCharges": 10,
+      "cast": { "manaCost": 1, "releaseAt": 0.1 },
+      "delivery": { "type": "projectile", "speed": 40, "onHit": [ { "damage": { "ice": 20 } }, { "damage": { "fire": 6 } } ] },
+      "eternal": { "level": 10, "rarity": "common" }
+    },
+    "pool-flat": {
+      "name": "Flat Pool", "level": 10, "maxCharges": 10,
+      "cast": { "manaCost": 1, "releaseAt": 0.1 },
+      "delivery": { "type": "zone", "radius": 4, "affects": "friends", "seconds": 3.5, "tickEvery": 1,
+                    "effects": [ { "damage": { "ice": 20, "flat": true } }, { "damage": { "fire": 6 } } ] },
+      "eternal": { "level": 10, "rarity": "common" }
+    }
+  }
+}

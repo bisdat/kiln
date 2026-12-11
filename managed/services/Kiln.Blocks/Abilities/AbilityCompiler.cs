@@ -287,6 +287,7 @@ internal static partial class Compiler
             throw new BlockError(ctx.Block, "", "a perk that does nothing: give it modifies, onHit, onKill or onHitTaken");
         var (program, blob, _, listing) = EffectEmitter.FollowerProgram(ctx, $"{key}.perk", p.Modifies, 1, null, "", null, "", onHit, onKill, onHitTaken);
         low.Program(program, $"{key}.perk", blob, listing);
+        if (ResistOverflow.Adds(p.Modifies)) low.AfterCommit(ResistOverflow.Need);  // resistances add up with a status's and a talent's
         var guid = BlockIds.Derive(mod, "perk", key);
         var description = p.Description ?? (p.Modifies.Count > 1 ? StatsText(p.Modifies) : null);
         var fields = new JsonObject { ["impact"] = program.ToString(), ["simpleAttributeBuff"] = false };
@@ -481,6 +482,7 @@ internal static partial class Compiler
         var (program, blob, _, listing) = EffectEmitter.FollowerProgram(ctx, $"{key}.talent", t.Modifies, t.MaxLevel, t.Keeps, $"{path}keeps", t.OnStart, $"{path}onStart",
             ctx.Hits(t.OnHit, $"{path}onHit"), ctx.Hits(t.OnKill, $"{path}onKill"), ctx.Hits(t.OnHitTaken, $"{path}onHitTaken"), stable: gameTree);
         low.Program(program, $"{key}.talent", blob, listing);
+        if (ResistOverflow.Adds(t.Modifies)) low.AfterCommit(ResistOverflow.Need);  // per level: a few levels of a resistance pass 100% alone
         return program;
     }
 
