@@ -1,5 +1,26 @@
 # Abilities (Kiln.Abilities): part 3 of 3
 
+## ImpactInstance — A live instance (tick thread: Pre/Post, handlers, OnLoad).
+- `Alive { get; } -> bool` — Whether the instance still exists.
+- `Find(string key) -> ImpactVariable?` — A variable by alias or debug name ("NoiseRange", "NoiseRange::value"), config id text ("0xa19409b2") or a known...
+- `Find(uint configId) -> ImpactVariable?` — The variable bound to this config id; null when there is none (and for 0).
+- `Flags { get; } -> uint?` — Instance flags (Initialized 1, Executed 2, Halt 8, Error 0x10, Destroy 0x40), or null when gone.
+- `GetBool(string key) -> bool?` — A 1-byte variable read as a bool; null when there is none.
+- `GetDamage(string key) -> DamageSetup?` — A 52-byte variable read as a `DamageSetup`; null when there is none.
+- `GetFloat(string key) -> float?` — A 4-byte variable (`key` as for `ImpactInstance.Find`) read as a float; null when there is none.
+- `GetGuid(string key) -> Guid?` — A 16-byte variable read as a GUID; null when there is none.
+- `GetInt(string key) -> int?` — A 4-byte variable read as an int; null when there is none.
+- `GetTime(string key) -> TimeSpan?` — An 8-byte variable read as engine time (int64 nanoseconds); null when there is none.
+- `ImpactId { get; } -> uint` — The game's id of the instance.
+- `Info() -> ImpactInstanceInfo?` `upcoming` — A snapshot of the instance now (since 0.2.0-dev.32.37: `Impacts.Get`); null when it is gone.
+- `Read(ImpactVariable v) -> byte[]?` — The variable's bytes now; null when the instance is gone or the read was refused.
+- `Release() -> ImpactReleaseResult` `upcoming` — Ends the instance through the game's end path when it is orphaned (since 0.2.0-dev.32.37: `Impacts.Release`); the...
+- `Set(string key, object value) -> bool` — Sets a variable from a value (float, int, bool, TimeSpan, Guid, DamageSetup, byte[]), converted to the variable's type.
+- `SetFloat(string key, float value) -> bool` — `ImpactInstance.Set` with a float.
+- `SetInt(string key, int value) -> bool` — `ImpactInstance.Set` with an int.
+- `Variables { get; } -> IReadOnlyList<ImpactVariable>` — The instance's variables (read once, then kept).
+- `Write(ImpactVariable v, ReadOnlySpan<byte> bytes) -> bool` — Writes a variable.
+
 ## ImpactInstanceInfo `upcoming` — A snapshot of one live impact instance of the server world (`Impacts.Live`, `Impacts.Get`, the impact events).
 - `Age { get; } -> TimeSpan?` — How long it has existed; null when Kiln did not note its creation (made before Kiln watched the pool).
 - `DisplayName { get; } -> string` — The name players would see for what made it, never null or empty: its template's name (`TemplateInfo.DisplayName`)...

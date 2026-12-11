@@ -1,6 +1,7 @@
 # Abilities (Kiln.Abilities): part 1 of 3
 
 ## Abilities — The game's Impact VM for mods: observe its programs (instances, native calls), change them per cast (config values before an instance's first run, wrappers around...
+- `static AddHealingReceivedWhile(BuffId buff, double share) -> IDisposable` `upcoming` — While an entity has `buff`, the healing it receives changes by `share` (0.25 a quarter more, -0.5 half): one more...
 - `static ApplyBuff(EntityId target, Guid buff, TimeSpan? duration = null, EntityId source = default(EntityId)) -> Task<EntityId>` — Applies a buff or debuff to an entity through the game's own applyBuff native (the path the game's programs use: the...
 - `static ApplyBuffById(EntityId target, uint buffId, TimeSpan? duration = null, EntityId source = default(EntityId)) -> Task<EntityId>` `0.2.30` — Applies a buff or debuff by the game's buff id (`GameBuffs.Ids.X`, `EntityBuff.Id`; Rested is 0xcdbe9c80): the...
 - `static ApplyBuffWithItem(EntityId target, Guid buff, uint itemId, TimeSpan? duration = null, EntityId source = default(EntityId)) -> Task<EntityId>` `0.2.47` — Requests a buff with a catalog item's stats and default duration, without using or consuming an inventory item.
@@ -28,6 +29,7 @@
 - `static IsBuffSaved(uint buffId) -> bool` `0.2.36` — Whether the game saves buffs of this type with the character (Living Legends, PR #47 review): the type's `isSaved`...
 - `static IsImmune(EntityId target, BuffId buff) -> bool` `upcoming` — Whether an immunity (any mod's, of the entity or of every entity) keeps `buff` off `target` now.
 - `static OnDamage(DamageHandler handler, int priority = 0) -> IDisposable` — Synchronous applyDamage hook (job thread): scale or cancel a program's hit before the game computes it (armour, crit...
+- `static OnHitDealtWhile(BuffId buff, Action<BuffHitDealt> handler, HitDealtOptions? options = null) -> IDisposable` `upcoming` — Runs `handler` for the hits dealt by whoever has `buff`: a player, a creature or an NPC, on its tick-thread...
 - `static OwnerPlayerOf(EntityId entity) -> EntityId` `0.2.51` — Resolves the transitive owning player of `entity` through captured spawn chains (`Spawn.OwnerPlayerOf`), snapshotted...
 - `static PlaySequence(EntityId actor, Guid sequence, SequenceOptions options) -> bool` — Starts an existing action sequence with explicit options (see the other overload).
 - `static PlaySequence(EntityId actor, Guid sequence, bool abortCurrent = true) -> bool` — Starts an existing action sequence (its animation state, VFX/SFX notifies, timed SpawnImpacts, costs and ability...
@@ -37,6 +39,7 @@
 - `static RemoveBuff(EntityId target, Guid buff) -> Task<BuffRemoveResult>` `0.2.2` — Takes a buff off an entity (a player, a creature, an NPC) through the game's own removeBuff native, the call the...
 - `static RemoveBuff(EntityId target, uint buffId) -> Task<BuffRemoveResult>` `0.2.2` — Takes a buff off an entity by its id (`GameBuffs.Ids.X`, `EntityBuff.Id`): the game's removeBuff only hashes the...
 - `static RemoveBuffs(EntityId target, BuffSlots slots) -> Task<IReadOnlyList<BuffRemoveResult>>` `upcoming` — Cleanses an entity: takes off every buff it has in `slots` (`BuffSlots.Debuff`: every debuff...
+- `static RemoveBuffsTagged(EntityId target, BuffTag tag, BuffSlots slots = BuffSlots.Debuff | BuffSlots.TerrainDebuff) -> Task<IReadOnlyList<BuffRemoveResult>>` `upcoming` — Cleanses an entity of one kind of buff: takes off every buff it has in `slots` (the debuffs unless told otherwise)...
 - `static RenewBuff(EntityId target, uint buffId, TimeSpan duration, EntityId source = default(EntityId)) -> Task<EntityId>` `0.2.31` — Sets a buff's time left to `duration` from now, with no gap: the buff stays on, its effects with it, and its end...
 - `static ResetCooldown(EntityId caster, string abilityId) -> void` — Ends `caster`'s cooldown for this ability at once.
 - `static RunImpact(Guid template, WorldPosition position, ImpactOptions? options = null) -> Task<EntityId>` — Spawns an impact template (a projectile, explosion or zone that has an Impact component) at `position` and binds it...
@@ -226,6 +229,14 @@ enum: Expired, Removed, TargetGone
 ## BuffGrantEnd `0.2.36` — Why a `BuffGrant` ended (`BuffGrant.Ended`).
 enum: Expired, Removed, TakenOff, OwnerUnloaded, TargetGone, WorldEnded
 
+## BuffHitDealt `upcoming` — A hit dealt by the holder of a buff, for `Abilities.OnHitDealtWhile`.
+- `Buff { get; } -> BuffId` — The buff.
+- `Count { get; } -> int` — Which hit of this application of the buff it is: 1 for the first.
+- `Hit { get; } -> EntityDamagedEvent` — The hit itself: its amount, its kinds (`EntityDamagedEvent.Attacks`), where it landed.
+- `Holder { get; } -> EntityId` — Who has the buff and dealt the hit (the hit's root attacker: the player, the creature).
+- `Last { get; } -> bool` — The application's last hit: `HitDealtOptions.Hits` are used (with `HitDealtOptions.Consume` the buff is taken off...
+- `Target { get; } -> EntityId` — What was hit.
+
 ## BuffImmunity `upcoming` — An immunity to one buff or debuff (`Abilities.GrantImmunity`, `Abilities.GrantImmunityForAll`): while it holds, the game's applyBuff does not apply the buff to the...
 - `Active { get; } -> bool` — True while it holds.
 - `BlocksApplication { get; } -> bool` — True while the game's applyBuff is refused for it (the attachment on the game's applyBuff native is on: capability...
@@ -249,6 +260,33 @@ enum: Disposed, OwnerUnloaded, TargetGone, WorldEnded
 - `Ok { get; } -> bool` — True when the game removed the buff.
 - `Reason { get; } -> string?` — Why nothing was removed; null when `BuffRemoveResult.Ok`.
 - `Target { get; } -> EntityId` — The entity the buff was taken from.
+
+## BuffTag `upcoming` — What kind of buff a buff is: poison, fire, frost, slow, bleed, shroud, stun, wet, or a mod's own tag.
+- `BuffTag()` — A tag by its name: a premade's (`"poison"`) or a mod's own (`"arcane-burn"`); case and the spaces around it do not...
+- `BuffTag(string name)` — A tag by its name: a premade's (`"poison"`) or a mod's own (`"arcane-burn"`); case and the spaces around it do not...
+- `static readonly Bleed -> BuffTag` — Bleed: Bleeding.
+- `DisplayName { get; } -> string` — The tag as players read it, never null or empty: Kiln's name for a premade ("Poison"), else the name in words...
+- `Equals(BuffTag other) -> bool`
+- `static readonly Fire -> BuffTag` — Fire: Burning, Ablaze, Burning Bright, Shroud Fire, Shroud Burn.
+- `static readonly Frost -> BuffTag` — Frost: the Frost Slow debuffs.
+- `static implicit operator BuffTag(string name) -> BuffTag` — A tag by name, as `Kiln.BuffTag`.
+- `IsNone { get; } -> bool` — True for `default`: no tag.
+- `Name { get; } -> string` — The tag's name, lower case (`"poison"`); "" for `default`.
+- `static operator !=(BuffTag left, BuffTag right) -> bool`
+- `static operator ==(BuffTag left, BuffTag right) -> bool`
+- `static readonly Poison -> BuffTag` — Poison: the game's Poisoned debuffs and Hemotoxin.
+- `static readonly Shroud -> BuffTag` — Shroud: a debuff of the Shroud (Shroud Fatigue, In Deadly Shroud, Shroud Fire, the Fell Curse).
+- `static readonly Slow -> BuffTag` — Slow: a debuff that lowers movement speed (frost, mud, tar, bile).
+- `static readonly Stun -> BuffTag` — Stun: the game's Stunned marker (the stun itself is the hit's reaction).
+- `static TryParse(string? name, out BuffTag tag) -> bool` — `Kiln.BuffTag` that answers false instead of throwing.
+- `static readonly Wet -> BuffTag` — Wet: Wet and Soaked.
+
+## BuffTags `upcoming` — The tags of buffs: which buffs are poison, fire, frost, slow, bleed, shroud, stun or wet.
+- `static Add(BuffId buff, BuffTag tag) -> IDisposable` — Gives `buff` the tag `tag` (a game buff Kiln's table misses, a mod's own buff, a tag of the mod's own such as...
+- `static Has(BuffId buff, BuffTag tag) -> bool` — True when `buff` has `tag`.
+- `static Known { get; } -> IReadOnlyList<BuffTag>` — The tags Kiln names (`BuffTag.Poison` ...
+- `static Of(BuffId buff) -> IReadOnlyList<BuffTag>` — Every tag of `buff`: Kiln's (from the game's data, or its game name's), then those mods added, each once.
+- `static Tagged(BuffTag tag) -> IReadOnlyList<BuffId>` — Every buff Kiln's table and the mods tag with `tag` (a buff tagged only through its game name at run time, such as a...
 
 ## CastOrigin — How a cast was started.
 enum: Key, Command, Server
@@ -327,6 +365,7 @@ enum: Key, Command, Server
 - `DisplayName { get; } -> string` `0.2.32` — The name players see for the buff, never null or empty (since 0.2.0-dev.31.35): the game's text of its name (in the...
 - `DisplayNameIn(string? language) -> string` `0.2.32` — The buff's name in `language` ("de-de"; null or "" for the game's text language), as `EntityBuff.DisplayName`.
 - `DisplayNameSource { get; } -> DisplayNameSource` `0.2.32` — Where `EntityBuff.DisplayName` comes from.
+- `Has(BuffTag tag) -> bool` `upcoming` — True when the buff has `tag` (`b.Has(BuffTag.Poison)`).
 - `Id { get; init; } -> uint` — The game's BuffTypeId: FNV-1a of the buff's GUID (`GameBuffs.Ids.X`, `Abilities.IdOf`).
 - `Is(Guid buff) -> bool` — True for this buff's GUID (its id is FNV-1a of the GUID).
 - `Is(uint id) -> bool` — True for this buff id.
@@ -334,6 +373,7 @@ enum: Key, Command, Server
 - `Level { get; init; } -> int` — Its level, when known.
 - `Remaining { get; init; } -> TimeSpan?` — Time left, when known.
 - `Slot { get; init; } -> string` — The game's BuffSlotType name: "Food", "Buff", "Debuff", "Rested", "TerrainDebuff".
+- `Tags { get; } -> IReadOnlyList<BuffTag>` `upcoming` — What kind of buff it is (`BuffTags.Of`): poison, fire, frost, slow, bleed, shroud, stun, wet, or a mod's own tag...
 
 ## EquippedGem `0.2.5` — A gem whose effect runs for a player now: the game spawned its impact entity.
 - `EquippedGem(EntityId Player, GemImpactSlot Slot, SocketedGem Socket, EntityId Impact)`
@@ -363,31 +403,3 @@ enum: Carrier, Exact
 - `Reason { get; init; } -> string` — What happened, in plain words, never null.
 - `Refusal { get; init; } -> TerrainRefusal` — Why it did not start (`TerrainRefusal.Budget`, `TerrainRefusal.Failed`), else `TerrainRefusal.None`.
 - `Terrain { get; init; } -> TerrainDamageResult?` — The crater's result, or null when none was asked for.
-
-## Explosions `upcoming` — Explosions at any position: the game's own blast with your damage, push, reaction, debuff and owner, an optional crater, and what it looks like.
-- `static CarrierFor(ExplosionLook look, float radius) -> (string Template, float HitRadius)?` — The game's explosion `Explosions.Explode` uses for `look` and `radius` (the one closest in size): its template's...
-- `static Explode(WorldPosition at, ExplosionSpec spec) -> Task<ExplosionResult>` — An explosion at `at`.
-- `const ExplosionsPerTick = 16 -> int` — Explosions one mod starts in one server step; more wait for the next steps.
-- `const LargeRadiusLimit = 16 -> float` — The largest radius with `ExplosionSpec.AllowLargeRadius`, in metres.
-- `const MaxRadius = 8 -> float` — The largest radius by default, in metres (a crater of 8 m is about 17,000 cells).
-- `const MinRadius = 0.5 -> float` — The smallest explosion radius, in metres.
-- `const MinTerrainRadius = 0.25 -> float` — The smallest crater radius, in metres.
-- `const QueueLimit = 256 -> int` — Explosions (and, apart, blasts) of one mod that may wait at once; one more is refused (`TerrainRefusal.Budget`).
-- `const TerrainBlastsPerTick = 8 -> int` — Craters (and `Terrain.Damage` blasts) one mod starts in one server step; more wait.
-
-## ExplosionSpec `upcoming` — An explosion for `Explosions.Explode`.
-- `AllowLargeRadius { get; init; } -> bool` — Lets `ExplosionSpec.Radius` (and the crater's) go up to `Explosions.LargeRadiusLimit`.
-- `Damage { get; init; } -> DamageSetup` — The damage of each hit (`ExplosionSpec.DefaultDamage` by default), in points, not factors: with no item behind the...
-- `Debuff { get; init; } -> Guid?` — A buff each landed hit also applies (a buff GUID, as `Abilities.ApplyBuff` takes), or null.
-- `DebuffDuration { get; init; } -> TimeSpan` — How long `ExplosionSpec.Debuff` lasts; zero = the game's 12 seconds.
-- `static readonly DefaultDamage -> DamageSetup` — The damage a blast deals when the spec gives none: 150 explosion and 40 fire, about a first-tier bomb's hit.
-- `ExactRadius { get; init; } -> bool` — Hit exactly within `ExplosionSpec.Radius` with Kiln's program instead of the game's explosion closest in size...
-- `HitsOwner { get; init; } -> bool` — The owner is hit too.
-- `Look { get; init; } -> ExplosionLook` — What it looks and sounds like.
-- `NoiseRange { get; init; } -> float` — How far creatures hear it, in metres (the game's explosions: 35).
-- `Owner { get; init; } -> EntityId` — Who caused it: kill credit, the friends it spares, and (for the crater) the base permissions it obeys.
-- `PushBack { get; init; } -> PushBack` — How hard a hit pushes.
-- `Radius { get; init; } -> float` — How far the blast reaches, in metres (0.5 to `Explosions.MaxRadius`, 2.5 by default).
-- `Reaction { get; init; } -> HitReaction` — How a hit creature staggers.
-- `Targets { get; init; } -> ExplosionTargets` — Whom it hits.
-- `Terrain { get; init; } -> TerrainBlast?` — A crater at the centre, or null for none (the default).

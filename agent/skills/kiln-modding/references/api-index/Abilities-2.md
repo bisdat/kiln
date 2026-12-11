@@ -1,5 +1,33 @@
 # Abilities (Kiln.Abilities): part 2 of 3
 
+## Explosions `upcoming` — Explosions at any position: the game's own blast with your damage, push, reaction, debuff and owner, an optional crater, and what it looks like.
+- `static CarrierFor(ExplosionLook look, float radius) -> (string Template, float HitRadius)?` — The game's explosion `Explosions.Explode` uses for `look` and `radius` (the one closest in size): its template's...
+- `static Explode(WorldPosition at, ExplosionSpec spec) -> Task<ExplosionResult>` — An explosion at `at`.
+- `const ExplosionsPerTick = 16 -> int` — Explosions one mod starts in one server step; more wait for the next steps.
+- `const LargeRadiusLimit = 16 -> float` — The largest radius with `ExplosionSpec.AllowLargeRadius`, in metres.
+- `const MaxRadius = 8 -> float` — The largest radius by default, in metres (a crater of 8 m is about 17,000 cells).
+- `const MinRadius = 0.5 -> float` — The smallest explosion radius, in metres.
+- `const MinTerrainRadius = 0.25 -> float` — The smallest crater radius, in metres.
+- `const QueueLimit = 256 -> int` — Explosions (and, apart, blasts) of one mod that may wait at once; one more is refused (`TerrainRefusal.Budget`).
+- `const TerrainBlastsPerTick = 8 -> int` — Craters (and `Terrain.Damage` blasts) one mod starts in one server step; more wait.
+
+## ExplosionSpec `upcoming` — An explosion for `Explosions.Explode`.
+- `AllowLargeRadius { get; init; } -> bool` — Lets `ExplosionSpec.Radius` (and the crater's) go up to `Explosions.LargeRadiusLimit`.
+- `Damage { get; init; } -> DamageSetup` — The damage of each hit (`ExplosionSpec.DefaultDamage` by default), in points, not factors: with no item behind the...
+- `Debuff { get; init; } -> Guid?` — A buff each landed hit also applies (a buff GUID, as `Abilities.ApplyBuff` takes), or null.
+- `DebuffDuration { get; init; } -> TimeSpan` — How long `ExplosionSpec.Debuff` lasts; zero = the game's 12 seconds.
+- `static readonly DefaultDamage -> DamageSetup` — The damage a blast deals when the spec gives none: 150 explosion and 40 fire, about a first-tier bomb's hit.
+- `ExactRadius { get; init; } -> bool` — Hit exactly within `ExplosionSpec.Radius` with Kiln's program instead of the game's explosion closest in size...
+- `HitsOwner { get; init; } -> bool` — The owner is hit too.
+- `Look { get; init; } -> ExplosionLook` — What it looks and sounds like.
+- `NoiseRange { get; init; } -> float` — How far creatures hear it, in metres (the game's explosions: 35).
+- `Owner { get; init; } -> EntityId` — Who caused it: kill credit, the friends it spares, and (for the crater) the base permissions it obeys.
+- `PushBack { get; init; } -> PushBack` — How hard a hit pushes.
+- `Radius { get; init; } -> float` — How far the blast reaches, in metres (0.5 to `Explosions.MaxRadius`, 2.5 by default).
+- `Reaction { get; init; } -> HitReaction` — How a hit creature staggers.
+- `Targets { get; init; } -> ExplosionTargets` — Whom it hits.
+- `Terrain { get; init; } -> TerrainBlast?` — A crater at the centre, or null for none (the default).
+
 ## ExplosionTargets `upcoming` — Whom an explosion hits.
 enum: NotFriends, Everyone
 
@@ -345,6 +373,11 @@ enum: Ok, NotHarvestable, NotLoaded, WrongSide, Unavailable, NotAPlayer
 ## HitCauseKind `0.2.51` — Classification of how a hit or damage instance originated (`HitCause.Kind`).
 enum: Unknown, Direct, Summon, DoT, Proc, Skill, Gem, Mod
 
+## HitDealtOptions `upcoming` — What `Abilities.OnHitDealtWhile` counts and does.
+- `Attacks { get; init; } -> AttackCategories` — Only hits of these kinds count (`AttackCategories.Melee`, `Melee | Ranged`); none: every kind.
+- `Consume { get; init; } -> bool` — True: the buff is taken off its holder (the game's own removeBuff) when its last hit is used: after...
+- `Hits { get; init; } -> int?` — How many hits each application of the buff gives: the next N hits its holder deals, then none until it is applied...
+
 ## ImpactBuffEvent — applyBuff ran (args: 0 buff type, 1 target, 2 damage setup, 4 duration).
 - `Buff { get; } -> Guid` — The buff type's GUID (argument 0); empty when it is not connected.
 - `Duration { get; } -> TimeSpan` — The buff's duration (argument 4); zero when it is not connected.
@@ -390,24 +423,3 @@ enum: Unknown, Direct, Summon, DoT, Proc, Skill, Gem, Mod
 
 ## ImpactFate `upcoming` — What the game can still do with an impact instance (`ImpactInstanceInfo.Fate`).
 enum: Owned, Ending, Orphaned
-
-## ImpactInstance — A live instance (tick thread: Pre/Post, handlers, OnLoad).
-- `Alive { get; } -> bool` — Whether the instance still exists.
-- `Find(string key) -> ImpactVariable?` — A variable by alias or debug name ("NoiseRange", "NoiseRange::value"), config id text ("0xa19409b2") or a known...
-- `Find(uint configId) -> ImpactVariable?` — The variable bound to this config id; null when there is none (and for 0).
-- `Flags { get; } -> uint?` — Instance flags (Initialized 1, Executed 2, Halt 8, Error 0x10, Destroy 0x40), or null when gone.
-- `GetBool(string key) -> bool?` — A 1-byte variable read as a bool; null when there is none.
-- `GetDamage(string key) -> DamageSetup?` — A 52-byte variable read as a `DamageSetup`; null when there is none.
-- `GetFloat(string key) -> float?` — A 4-byte variable (`key` as for `ImpactInstance.Find`) read as a float; null when there is none.
-- `GetGuid(string key) -> Guid?` — A 16-byte variable read as a GUID; null when there is none.
-- `GetInt(string key) -> int?` — A 4-byte variable read as an int; null when there is none.
-- `GetTime(string key) -> TimeSpan?` — An 8-byte variable read as engine time (int64 nanoseconds); null when there is none.
-- `ImpactId { get; } -> uint` — The game's id of the instance.
-- `Info() -> ImpactInstanceInfo?` `upcoming` — A snapshot of the instance now (since 0.2.0-dev.32.37: `Impacts.Get`); null when it is gone.
-- `Read(ImpactVariable v) -> byte[]?` — The variable's bytes now; null when the instance is gone or the read was refused.
-- `Release() -> ImpactReleaseResult` `upcoming` — Ends the instance through the game's end path when it is orphaned (since 0.2.0-dev.32.37: `Impacts.Release`); the...
-- `Set(string key, object value) -> bool` — Sets a variable from a value (float, int, bool, TimeSpan, Guid, DamageSetup, byte[]), converted to the variable's type.
-- `SetFloat(string key, float value) -> bool` — `ImpactInstance.Set` with a float.
-- `SetInt(string key, int value) -> bool` — `ImpactInstance.Set` with an int.
-- `Variables { get; } -> IReadOnlyList<ImpactVariable>` — The instance's variables (read once, then kept).
-- `Write(ImpactVariable v, ReadOnlySpan<byte> bytes) -> bool` — Writes a variable.

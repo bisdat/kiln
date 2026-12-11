@@ -41,6 +41,12 @@
 - `Sequence { get; init; } -> bool` — The action sequence clock is scaled (hit events, combos, recovery).
 - `WeaponCategories { get; init; } -> bool` `0.2.37` — The game's weapon classes are known here, so class layers apply (`ActionSpeed.WeaponCategories`; since 0.2.0-dev.32.9).
 
+## AttackCategories `upcoming` — The kinds of attack a hit belongs to: the game's AttackCategoryMask, a bit per kind (most hits carry one).
+enum: None, Melee, Ranged, Magic, Tool, Other, Area, SkillShot
+
+## AttackCategoryNames `upcoming` — Names of `AttackCategories` for players.
+- `static DisplayName(this AttackCategories attacks) -> string` — The kinds as players read them, in English, never null or empty: "Melee", "Magic, Area", "None".
+
 ## AttributeIds — The game's attribute ids of one pair, read from its attribute resource when the first world starts.
 - `AttributeIds()`
 - `AttributeIds(GameAttribute Kind, uint CurrentId, uint MinId, uint MaxId, uint ComponentHash, bool GameClamp)`
@@ -78,11 +84,13 @@
 - `static TrySet(EntityId entity, GameAttribute attribute, int value, out AttributeReading result) -> bool` — Like `Attributes.Set`, false instead of throwing when the entity lacks the attribute or attributes are unavailable.
 
 ## Combat — Health, damage, healing, kills and god mode on the server world, through the engine's own paths: health writes go through the attribute system (the game copies Health...
+- `static AddHealingReceived(EntityId entity, double share) -> IDisposable` `upcoming` — Changes the healing `entity` receives by `share`: 0.25 is a quarter more, -0.5 half, -1 none.
 - `static Available { get; } -> bool` — True when health access works on this build and a server world runs.
 - `static Damage(EntityId target, int amount, EntityId attacker = default(EntityId), DamageOptions? options = null) -> Task<HitResult>` — Deals `amount` damage to `target` as an engine hit from `attacker` (kill credit and XP go to the attacker when it is...
 - `static GetHealth(EntityId entity) -> Health?` — The entity's health, or null when it has none (props without Health, unknown ids).
 - `static GetMaxHealth(EntityId entity) -> MaxHealthResult` `0.2.39` — The entity's maximum health with Kiln's raise of it (`MaxHealthResult.Natural`, `MaxHealthResult.Bonus`, the targets).
 - `static Heal(EntityId entity, int amount) -> int` — Heals up to max, silently (no HitEvent).
+- `static HealingReceivedOf(EntityId entity) -> double` `upcoming` — The multiplier the heals `entity` receives get now: 1 + the sum of its healing-received shares...
 - `static HitsAvailable { get; } -> bool` — True when Damage/Kill (the engine hit path) work.
 - `static IsInvulnerable(EntityId entity) -> bool` — Kiln god mode is on for the entity (`Combat.SetInvulnerable`, any mod).
 - `static IsSheltered(EntityId entity) -> bool` `0.2.34` — The player is sheltered now (`Combat.Shelter`, any mod).
@@ -229,7 +237,9 @@ enum: Cut, Pierce, Blunt, Fire, Ice, Fog, Lightning, Healing, Poison, Wood, Ston
 
 ## EntityDamagedEvent — A hit changed an entity's health (after the fact; observe only).
 - `Amount { get; } -> int` — Health lost (positive) or gained (negative).
+- `AttackCategory { get; } -> byte` `upcoming` — The engine's attack category of the hit, as the raw number the game uses: its AttackCategoryMask, the same byte as...
 - `Attacker { get; } -> EntityId` — The root attacker (the player for player hits, the creature for creature hits); None if unknown.
+- `Attacks { get; } -> AttackCategories` `upcoming` — The kinds of attack the hit belongs to: melee, ranged (a bow, a thrown weapon) or magic (a staff, a wand, a spell)...
 - `DamageByType { get; } -> DamageAmounts` `0.2.51` — Read-only whole damage points per type, scaled from post-armour proportions to actual health lost...
 - `Flags { get; } -> HitFlags` — The engine's hit flags of the hit.
 - `HealthAfter { get; } -> int` — The target's health after the hit.
@@ -394,8 +404,9 @@ enum: None, NoHealth, Player, InvalidValue, Unavailable, TooMany, NoWorld, NoIde
 
 ## PendingHitEvent — Common fields of a hit that is about to apply (`EntityHurtEvent`, `EntityHealEvent`).
 - `Amount { get; set; } -> int` — Health points the hit changes, as a positive number.
-- `AttackCategory { get; } -> byte` — The engine's attack category of the hit, as the raw number the game uses.
+- `AttackCategory { get; } -> byte` — The engine's attack category of the hit, as the raw number the game uses: its AttackCategoryMask (typed...
 - `Attacker { get; } -> EntityId` — The root attacker (the player for player hits, the creature for creature hits); None if unknown.
+- `Attacks { get; } -> AttackCategories` `upcoming` — The kinds of attack the hit belongs to (melee, ranged, magic, ...): `PendingHitEvent.AttackCategory` typed.
 - `DamageTypes { get; } -> ushort` — The engine's damage type mask (Cut, Pierce, Blunt, Fire, Ice, ...; bit order of DamageSetup).
 - `Flags { get; } -> HitFlags` — The engine's hit flags: what kind of hit this is (blocked, critical, backstab and so on).
 - `HealthBefore { get; } -> int` — The target's health when the event was built (-1 unknown, e.g. a destructible prop without Health yet).

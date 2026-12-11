@@ -8,6 +8,7 @@ internal static partial class KilnApis
     /// <summary>Documentation ids of public members that throw when called off the tick thread (KILN101).</summary>
     internal static readonly string[] TickThread =
     {
+        "M:Kiln.Abilities.AddHealingReceivedWhile(Kiln.BuffId,System.Double)", // Abilities.AddHealingReceivedWhile(BuffId, double): Game.AssertTickThread
         "M:Kiln.Abilities.ApplyBuff(Kiln.EntityId,System.Guid,System.Nullable{System.TimeSpan},Kiln.EntityId)", // Abilities.ApplyBuff(EntityId, Guid, TimeSpan?, EntityId): Game.AssertTickThread
         "M:Kiln.Abilities.ApplyBuffById(Kiln.EntityId,System.UInt32,System.Nullable{System.TimeSpan},Kiln.EntityId)", // Abilities.ApplyBuffById(EntityId, uint, TimeSpan?, EntityId): via Abilities.ApplyBuff(EntityId, Guid, TimeSpan?, EntityId)
         "M:Kiln.Abilities.ApplyBuffWithItem(Kiln.EntityId,System.Guid,System.UInt32,System.Nullable{System.TimeSpan},Kiln.EntityId)", // Abilities.ApplyBuffWithItem(EntityId, Guid, uint, TimeSpan?, EntityId): Game.AssertTickThread
@@ -42,6 +43,7 @@ internal static partial class KilnApis
         "M:Kiln.Abilities.Natives.RegisterSync(System.String,System.Int32,Kiln.NativeSyncHandler)", // Abilities.Natives.RegisterSync(string, int, NativeSyncHandler): Game.AssertTickThread
         "M:Kiln.Abilities.Natives.Wrap(System.String,Kiln.NativeWrapHandler,System.Int32)", // Abilities.Natives.Wrap(string, NativeWrapHandler, int): via AbilitiesDispatch.AddWrap(uint, NativeWrapHandler, int)
         "M:Kiln.Abilities.OnDamage(Kiln.DamageHandler,System.Int32)", // Abilities.OnDamage(DamageHandler, int): via AbilitiesDispatch.AddWrap(uint, NativeWrapHandler, int)
+        "M:Kiln.Abilities.OnHitDealtWhile(Kiln.BuffId,System.Action{Kiln.BuffHitDealt},Kiln.HitDealtOptions)", // Abilities.OnHitDealtWhile(BuffId, Action<BuffHitDealt>, HitDealtOptions?): Game.AssertTickThread
         "M:Kiln.Abilities.PlaySequence(Kiln.EntityId,System.Guid,Kiln.SequenceOptions)", // Abilities.PlaySequence(EntityId, Guid, SequenceOptions): Game.AssertTickThread
         "M:Kiln.Abilities.PlaySequence(Kiln.EntityId,System.Guid,System.Boolean)", // Abilities.PlaySequence(EntityId, Guid, bool): via Abilities.PlaySequence(EntityId, Guid, SequenceOptions)
         "M:Kiln.Abilities.Programs.Refresh", // Abilities.Programs.Refresh(): Game.AssertTickThread
@@ -50,6 +52,7 @@ internal static partial class KilnApis
         "M:Kiln.Abilities.RemoveBuff(Kiln.EntityId,System.Guid)", // Abilities.RemoveBuff(EntityId, Guid): via Abilities.Remove(EntityId, Guid, uint)
         "M:Kiln.Abilities.RemoveBuff(Kiln.EntityId,System.UInt32)", // Abilities.RemoveBuff(EntityId, uint): via Abilities.Remove(EntityId, Guid, uint)
         "M:Kiln.Abilities.RemoveBuffs(Kiln.EntityId,Kiln.BuffSlots)", // Abilities.RemoveBuffs(EntityId, BuffSlots): Game.AssertTickThread
+        "M:Kiln.Abilities.RemoveBuffsTagged(Kiln.EntityId,Kiln.BuffTag,Kiln.BuffSlots)", // Abilities.RemoveBuffsTagged(EntityId, BuffTag, BuffSlots): Game.AssertTickThread
         "M:Kiln.Abilities.RenewBuff(Kiln.EntityId,System.UInt32,System.TimeSpan,Kiln.EntityId)", // Abilities.RenewBuff(EntityId, uint, TimeSpan, EntityId): Game.AssertTickThread
         "M:Kiln.Abilities.RunImpact(System.Guid,Kiln.WorldPosition,Kiln.ImpactOptions)", // Abilities.RunImpact(Guid, WorldPosition, ImpactOptions?): Game.AssertTickThread
         "M:Kiln.Abilities.RunImpact(System.String,Kiln.WorldPosition,Kiln.ImpactOptions)", // Abilities.RunImpact(string, WorldPosition, ImpactOptions?): via Abilities.RunImpact(Guid, WorldPosition, ImpactOptions?)
@@ -95,6 +98,15 @@ internal static partial class KilnApis
         "M:Kiln.AltarClasses.Remove(Kiln.EntityId)", // AltarClasses.Remove(EntityId): via AltarClassRuntime.Require(string)
         "M:Kiln.AltarClasses.Set(Kiln.EntityId,Kiln.AltarClass)", // AltarClasses.Set(EntityId, AltarClass): via AltarClassRuntime.Require(string)
         "M:Kiln.AltarClasses.get_All", // AltarClasses.All.get: via AltarClassRuntime.Require(string)
+        "M:Kiln.AnimalProduce.All(Kiln.ProducerKinds)", // AnimalProduce.All(ProducerKinds): Services.RequireTickThread
+        "M:Kiln.AnimalProduce.Read(Kiln.EntityId)", // AnimalProduce.Read(EntityId): Services.RequireTickThread
+        "M:Kiln.AnimalProduce.ResetCycle(Kiln.EntityId)", // AnimalProduce.ResetCycle(EntityId): Services.RequireTickThread
+        "M:Kiln.AnimalProduce.ResetTemplate(System.Guid)", // AnimalProduce.ResetTemplate(Guid): Services.RequireTickThread
+        "M:Kiln.AnimalProduce.SetCycle(Kiln.EntityId,System.TimeSpan)", // AnimalProduce.SetCycle(EntityId, TimeSpan): Services.RequireTickThread
+        "M:Kiln.AnimalProduce.SetTemplateCycle(System.Guid,System.TimeSpan)", // AnimalProduce.SetTemplateCycle(Guid, TimeSpan): Services.RequireTickThread
+        "M:Kiln.AnimalProduce.SetTemplateItem(System.Guid,System.Int32,System.Nullable{Kiln.ItemId},System.Nullable{System.Int32},System.Nullable{System.Int32})", // AnimalProduce.SetTemplateItem(Guid, int, ItemId?, int?, int?): Services.RequireTickThread
+        "M:Kiln.AnimalProduce.SetTimeLeft(Kiln.EntityId,System.TimeSpan)", // AnimalProduce.SetTimeLeft(EntityId, TimeSpan): Services.RequireTickThread
+        "M:Kiln.AnimalProduce.Template(System.Guid)", // AnimalProduce.Template(Guid): Services.RequireTickThread
         "M:Kiln.Animals.AssignBed(Kiln.EntityId,Kiln.EntityId)", // Animals.AssignBed(EntityId, EntityId): via AnimalCaps.UseWrite(string)
         "M:Kiln.Animals.AutoRepair(System.Nullable{System.TimeSpan})", // Animals.AutoRepair(TimeSpan?): via AnimalCaps.UseWrite(string)
         "M:Kiln.Animals.BedsFor(Kiln.EntityId)", // Animals.BedsFor(EntityId): via AnimalCaps.UseRead(string)
@@ -247,6 +259,7 @@ internal static partial class KilnApis
         "M:Kiln.Chat.TellIfOnline(Kiln.PlayerRef,System.String)", // Chat.TellIfOnline(PlayerRef, string): Services.RequireTickThread
         "M:Kiln.Chat.TellRich(Kiln.EntityId,Kiln.ChatText)", // Chat.TellRich(EntityId, ChatText): Services.RequireTickThread
         "M:Kiln.Chat.TellRichIfOnline(Kiln.PlayerRef,Kiln.ChatText)", // Chat.TellRichIfOnline(PlayerRef, ChatText): Services.RequireTickThread
+        "M:Kiln.Combat.AddHealingReceived(Kiln.EntityId,System.Double)", // Combat.AddHealingReceived(EntityId, double): Game.AssertTickThread
         "M:Kiln.Combat.Damage(Kiln.EntityId,System.Int32,Kiln.EntityId,Kiln.DamageOptions)", // Combat.Damage(EntityId, int, EntityId, DamageOptions?): via Combat.Hit(EntityId, int, EntityId, DamageOptions, bool)
         "M:Kiln.Combat.GetHealth(Kiln.EntityId)", // Combat.GetHealth(EntityId): via Combat.TryGetHealth(EntityId, out Health)
         "M:Kiln.Combat.GetMaxHealth(Kiln.EntityId)", // Combat.GetMaxHealth(EntityId): via Combat.MaxHealthCall(EntityId, Combat.MaxHealthOp, int, string)
@@ -956,6 +969,7 @@ internal static partial class KilnApis
         "M:Kiln.Stations.Resume(Kiln.EntityId)", // Stations.Resume(EntityId): via StationsCore.CheckAct(string, string)
         "M:Kiln.Stations.Select(Kiln.EntityId,System.UInt32,System.Collections.Generic.IReadOnlyList{Kiln.CategoryChoice},System.Boolean,System.Boolean)", // Stations.Select(EntityId, uint, IReadOnlyList<CategoryChoice>?, bool, bool): via StationsCore.CheckAct(string, string)
         "M:Kiln.Stations.SetOutputSource(Kiln.EntityId,System.Boolean)", // Stations.SetOutputSource(EntityId, bool): via StationsCore.CheckOutputs(string)
+        "M:Kiln.Stations.SetTimeLeft(Kiln.EntityId,System.TimeSpan)", // Stations.SetTimeLeft(EntityId, TimeSpan): via StationsCore.CheckAct(string, string)
         "M:Kiln.Stations.Stop(Kiln.EntityId,Kiln.StopWhen)", // Stations.Stop(EntityId, StopWhen): via StationsCore.CheckAct(string, string)
         "M:Kiln.Stations.get_Categories", // Stations.Categories.get: via StationsCore.CheckRead(string)
         "M:Kiln.Survivor.RescuedFor(Kiln.Player)", // Survivor.RescuedFor(Player): via ProgressFact.Holds(EntityId)
@@ -1178,6 +1192,7 @@ internal static partial class KilnApis
         "P:Kiln.AltarClasses.Available=rules.altar_classes", // Is("rules.altar_classes")
         "P:Kiln.AltarClasses.HiddenAvailable=rules.altar_classes.hidden", // Is("rules.altar_classes.hidden")
         "P:Kiln.AltarClasses.UncountedAvailable=rules.altar_classes.uncounted", // Is("rules.altar_classes.uncounted")
+        "P:Kiln.AnimalProduce.Available=taming.produce", // Available(): Is("taming.produce")
         "P:Kiln.Animals.CanRead=animals.read", // [CapabilityGuard("animals.read")]
         "P:Kiln.Animals.CanWrite=animals.write", // [CapabilityGuard("animals.write")]
         "P:Kiln.Assets.Available=kiln.assets", // T != null: Services.Get("kiln.assets")
