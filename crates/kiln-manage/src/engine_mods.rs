@@ -554,6 +554,7 @@ pub fn import_engine_mod(ctx: &mut ImportCtx) -> Result<()> {
         manifest_id,
         game_folder: game_folder.map(|(f, _)| f),
         loader_part,
+        addon_for: None,
     };
     crate::library::commit_folder(ctx.dirs, &work, rec, ctx.report)
 }
@@ -893,6 +894,10 @@ struct Placement {
     /// The DLL may write settings into the copy, which Kiln keeps across updates ([`settings_changed`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     game_folder: bool,
+    /// The add-ons placed with the mod (crate::addons): their files are in `files`, as Kiln's. A copy whose add-ons the
+    /// profile changed is placed again, so switching one off leaves exactly the mod's own files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    addons: Vec<crate::addons::AddonMark>,
 }
 
 /// `managed` is the folder links are refused from (see [`refuse_symlink_path`]); the lock lives in `root` below it.
@@ -1362,7 +1367,7 @@ fn staging_shape(game: &Path, s: &Staging, route: &Route) -> bool {
         || s.parked.as_ref().is_some_and(|old| old.format != 1 || old.kind != s.marker.kind || old.id != s.marker.id) {
         return false;
     }
-    let r = Placement { path: s.path.clone(), marker: s.marker.clone(), files: Default::default(), extension: None, game_folder: s.game_folder };
+    let r = Placement { path: s.path.clone(), marker: s.marker.clone(), files: Default::default(), extension: None, game_folder: s.game_folder, addons: Vec::new() };
     (check_placement_path(game, &r, route).is_ok() || other_route_folder(game, &r, route)) && refuse_symlink_path(game, &s.folder).is_ok()
 }
 
@@ -2414,9 +2419,10 @@ fn copy_in(roots: Roots, src: &Path, dst: &Path, m: &Marker, kept: &[(String, se
     copy_in_with(roots, src, dst, m, kept, enabled, carry, &[], None, false, persist)
 }
 
-fn copy_in_carries(roots: Roots, src: &Path, dst: &Path, m: &Marker, carries: &[Carry],
+/// [`copy_in_many_with`] for a copy in a kind's run folder, with the profile's add-ons for the mod (crate::addons).
+fn copy_in_carries(roots: Roots, src: &Path, dst: &Path, m: &Marker, carries: &[Carry], addons: &[(crate::addons::AddonMark, PathBuf)],
                    persist: impl FnOnce(&Placement) -> Result<()>) -> Result<(Vec<String>, Vec<String>)> {
-    copy_in_many_with(roots, src, dst, m, &[], true, carries, &[], None, false, persist)
+    copy_in_many_with(roots, src, dst, m, &[], true, carries, &[], None, false, addons, persist)
 }
 
 /// The last step of publishing a staged copy (tests make it fail).
@@ -2431,7 +2437,7 @@ fn copy_in_with(roots: Roots, src: &Path, dst: &Path, m: &Marker, kept: &[(Strin
                 carry: Option<Carry>, settings: &[(String, Vec<u8>)], game_folder: Option<&str>, sf_switch: bool,
                 persist: impl FnOnce(&Placement) -> Result<()>) -> Result<(Option<String>, Vec<String>)> {
     let carries = carry.into_iter().collect::<Vec<_>>();
-    let (mut said, warnings) = copy_in_many_with(roots, src, dst, m, kept, enabled, &carries, settings, game_folder, sf_switch, persist)?;
+    let (mut said, warnings) = copy_in_many_with(roots, src, dst, m, kept, enabled, &carries, settings, game_folder, sf_switch, &[], persist)?;
     Ok((said.pop(), warnings))
 }
 
@@ -2442,9 +2448,12 @@ fn copy_in_with(roots: Roots, src: &Path, dst: &Path, m: &Marker, kept: &[(Strin
 /// `sf_switch`: an EML copy in the mods folder ShroudForge reads while ShroudForge runs the profile's EML mods. It gets
 /// ShroudForge's switch (`enabled`) as a ShroudForge mod's copy does, and `kept` carries the player's ShroudForge
 /// settings to it the same way.
+/// `addons`: add-ons for the mod (crate::addons) with their Library folders, copied over the mod's files in that order
+/// before the receipt is taken: their files are Kiln's, as the mod's are, and the receipt names them.
 #[allow(clippy::too_many_arguments)]
 fn copy_in_many_with(roots: Roots, src: &Path, dst: &Path, m: &Marker, kept: &[(String, serde_json::Value)], enabled: bool,
                      carries: &[Carry], settings: &[(String, Vec<u8>)], game_folder: Option<&str>, sf_switch: bool,
+                     addons: &[(crate::addons::AddonMark, PathBuf)],
                      persist: impl FnOnce(&Placement) -> Result<()>) -> Result<(Vec<String>, Vec<String>)> {
     refuse_symlink_path(roots.data, src)?;
     refuse_symlink_path(roots.game, dst)?;
@@ -2472,6 +2481,13 @@ fn copy_in_many_with(roots: Roots, src: &Path, dst: &Path, m: &Marker, kept: &[(
     if crate::kept::stop_here(crate::kept::Step::StagingCopied) { std::mem::forget(tmp); panic!("injected crash at StagingCopied"); }
     if crate::hash::dirhash(&staged)? != source_hash || crate::hash::dirhash(package)? != m.hash {
         return Err(Error::new(ErrorCode::HashMismatch, "mod changed while placing"));
+    }
+    for (a, folder) in addons {
+        refuse_symlink_path(roots.data, folder)?;
+        if crate::hash::dirhash(folder)? != a.hash {
+            return Err(crate::library::changed_error(&crate::library::LibraryRef { kind: m.kind, id: a.id.clone(), version: a.version.clone(), hash: a.hash.clone() }, folder));
+        }
+        crate::library::copy_mod_tree(folder, &staged)?;
     }
     let mut warnings = Vec::new();
     // An EML package ShroudForge cannot read gets no switch: placed as before, it does not run under ShroudForge (the
@@ -2507,7 +2523,7 @@ fn copy_in_many_with(roots: Roots, src: &Path, dst: &Path, m: &Marker, kept: &[(
     crate::util::write_json_atomic(&staged.join(MARKER), m)?;
     // The receipt lists the Library copy only: carried files and changed SF settings remain the player's.
     let receipt = Placement { path: dst.to_path_buf(), marker: m.clone(), files: placement_files(&staged, m.kind)?, extension,
-        game_folder: game_folder.is_some() };
+        game_folder: game_folder.is_some(), addons: addons.iter().map(|(a, _)| a.clone()).collect() };
     let mut done = Vec::with_capacity(carries.len());
     for c in carries {
         done.push(carry_in(roots.game, m.kind, key, c, &staged)?);
@@ -3078,7 +3094,7 @@ pub fn adopt(dirs: &DataDirs, profile: &crate::profile::Profile, game_dir: &Path
     let marker_json = serde_json::to_string_pretty(&plan.want).map(|t| t + "\n").map_err(|e| Error::new(ErrorCode::Internal, e.to_string()))?;
     if let Err(e) = adopt_step(AdoptStep::Marker, || crate::util::write_atomic_exclusive(&marker_file, marker_json.as_bytes())) { return Err(undo(e)); }
     // The receipt lists the Library copy only: the switch and the setting values in the folder remain the player's.
-    let receipt = Placement { path: dst.clone(), marker: plan.want.clone(), files: plan.listed.clone(), extension: Some(extension), game_folder: false };
+    let receipt = Placement { path: dst.clone(), marker: plan.want.clone(), files: plan.listed.clone(), extension: Some(extension), game_folder: false, addons: Vec::new() };
     if let Err(e) = adopt_step(AdoptStep::Receipt, || put_placement(game_dir, &mut receipts, &receipt)) { return Err(undo(e)); }
     // Kiln's from now on: the files the receipt lists are writable like a copy Kiln places (a read-only one kept
     // the player's settings from being saved)
@@ -3939,16 +3955,35 @@ fn place_run_folder(dirs: &DataDirs, profile: &crate::profile::Profile, game_dir
         }
         return;
     }
+    // add-ons (crate::addons) are no mods of their own: they go into their mod's copy
+    let addons = crate::addons::in_list(dirs, kind, list);
     // Join the shared removal pass before any engine takes a folder another engine is releasing.
-    let wanted: Vec<PathBuf> = list.iter().filter(|m| m.enabled && is_game_folder_name(&m.id)).map(|m| root.join(&m.id)).collect();
-    for m in list.iter().filter(|m| placing && m.enabled) {
+    let wanted: Vec<PathBuf> = list.iter().filter(|m| m.enabled && is_game_folder_name(&m.id) && !addons.is_addon(&m.id))
+        .map(|m| root.join(&m.id)).collect();
+    for m in list.iter().filter(|m| placing && m.enabled && !addons.is_addon(&m.id)) {
         if !is_game_folder_name(&m.id) {
             rep.warnings.push(format!("{}: not placed: the id is no folder name Windows can hold; it runs from the Library", tag(&m.id)));
             continue;
         }
         let dst = root.join(&m.id);
-        if let Err(e) = place_run_folder_one(dirs, game_dir, roots, kind, receipts, rep, m, &root, &dst) {
+        let with = addons.of(&m.id);
+        if let Err(e) = place_run_folder_one(dirs, game_dir, roots, kind, receipts, rep, m, &root, &dst, with) {
             kept(rep, &m.id, &dst, &e.message);
+        }
+        // the mod runs from elsewhere (a folder of the player's, its Library entry): its add-ons are in no folder it reads
+        let marks: Vec<crate::addons::AddonMark> = with.iter().map(|(a, _)| a.clone()).collect();
+        if !marks.is_empty() && !receipts.iter().any(|r| same_folder(&r.path, &dst) && r.addons == marks) {
+            for a in &marks {
+                let name = addons.all.get(&a.id).map(|f| f.name.as_str()).unwrap_or(&m.id);
+                rep.warnings.push(format!("{}: not placed: it is an add-on for {name} ({}), which Kiln did not place in {} (see that mod's note)",
+                    tag(&a.id), m.id, dst.display()));
+            }
+        }
+    }
+    // an add-on switched on while its mod is not: nothing to add it to
+    for (id, a) in addons.all.iter().filter(|(id, _)| placing && list.iter().any(|m| m.enabled && &m.id == *id)) {
+        if !list.iter().any(|m| m.enabled && m.id == a.id) {
+            rep.warnings.push(format!("{}: not placed: it is an add-on for {} ({}), which is not on in this profile", tag(id), a.name, a.id));
         }
     }
     let stale: Vec<Placement> = receipts.iter()
@@ -3980,7 +4015,8 @@ fn written_files_only(dst: &Path) -> Option<Vec<String>> {
 
 #[allow(clippy::too_many_arguments)]
 fn place_run_folder_one(dirs: &DataDirs, game_dir: &Path, roots: Roots, kind: ModKind, receipts: &mut Vec<Placement>,
-                        rep: &mut PlaceReport, m: &crate::profile::ProfileMod, root: &Path, dst: &Path) -> Result<()> {
+                        rep: &mut PlaceReport, m: &crate::profile::ProfileMod, root: &Path, dst: &Path,
+                        addons: &[(crate::addons::AddonMark, PathBuf)]) -> Result<()> {
     let tag = format!("{}:{}", kind.as_str(), m.id);
     let src = crate::library::path_of(dirs, &crate::library::LibraryRef {
         kind, id: m.id.clone(), version: m.version.clone(), hash: m.hash.clone() })?;
@@ -4002,7 +4038,8 @@ fn place_run_folder_one(dirs: &DataDirs, game_dir: &Path, roots: Roots, kind: Mo
         rep.own.push(tag);
         return Ok(());
     }
-    if have.as_ref().is_some_and(|h| h.receipt.marker == want) {
+    // current: the same version with the same add-ons
+    if have.as_ref().is_some_and(|h| h.receipt.marker == want && h.receipt.addons.iter().eq(addons.iter().map(|(a, _)| a))) {
         rep.kept.push(tag);
         return Ok(());
     }
@@ -4043,7 +4080,7 @@ fn place_run_folder_one(dirs: &DataDirs, game_dir: &Path, roots: Roots, kind: Mo
         }
         // the new receipt list is written first and only then taken: a failed write leaves the list as on disk, so a
         // later save of this run cannot record a copy that was rolled back
-        copy_in_carries(roots, &src, dst, &want, &carries, |receipt| {
+        copy_in_carries(roots, &src, dst, &want, &carries, addons, |receipt| {
             let mut next = receipts.clone();
             next.retain(|r| !same_folder(&r.path, &dst));
             next.push(receipt.clone());
@@ -5706,7 +5743,7 @@ fn place_xhl_core_copy(dirs: &DataDirs, game: &Path, src: &Path, dlls: &[(String
     for path in &gone {
         std::fs::remove_file(path).map_err(io_at(path, "removing"))?;
     }
-    put_placement(game, receipts, &Placement { path: dst.to_path_buf(), marker: want, files: listed, extension: None, game_folder: false })?;
+    put_placement(game, receipts, &Placement { path: dst.to_path_buf(), marker: want, files: listed, extension: None, game_folder: false, addons: Vec::new() })?;
     Ok(true)
 }
 
@@ -6225,7 +6262,7 @@ mod tests {
         let receipt = Placement {
             path: other.join("greeneye/sample"),
             marker: Marker { format: 1, kind: ModKind::Greeneye, id: "sample".into(), version: "1.0.0".into(), hash: "hash".into() },
-            files: Default::default(), extension: None, game_folder: false,
+            files: Default::default(), extension: None, game_folder: false, addons: Vec::new(),
         };
         let valid = check_placement_path(&game, &receipt, &Route::Legacy(crate::sfi_routing::Legacy::Off)).is_ok();
         let found = marker_at(std::slice::from_ref(&receipt), &game.join("greeneye/sample")).is_some();
@@ -6248,7 +6285,7 @@ mod tests {
         let receipt = Placement {
             path: plain.join("greeneye/sample"),
             marker: Marker { format: 1, kind: ModKind::Greeneye, id: "sample".into(), version: "1.0.0".into(), hash: "hash".into() },
-            files: Default::default(), extension: None, game_folder: false,
+            files: Default::default(), extension: None, game_folder: false, addons: Vec::new(),
         };
         check_placement_path(&game, &receipt, &route).unwrap();
         for path in [game.join("greeneye/sample"), PathBuf::from(plain.join("GREENEYE/SAMPLE").to_str().unwrap().to_uppercase())] {
@@ -6538,7 +6575,7 @@ mod tests {
             let hash = crate::hash::dirhash(&src).unwrap();
             let rec = ImportRecord { content_hash: None, format: 1, kind, id: id.into(), version: version.into(), hash: hash.clone(), imported: crate::util::now_rfc3339(),
                 source: None, size: 0, name: None, side: None, clients: None, file: None, manifest_id: None,
-                game_folder: game_folder.then(|| id.into()), loader_part: None };
+                game_folder: game_folder.then(|| id.into()), loader_part: None, addon_for: None };
             crate::library::commit_folder(&dirs, &src, rec, &mut Default::default()).unwrap();
             crate::profile::ProfileMod { id: id.into(), version: version.into(), hash, enabled: true }
         };
@@ -6673,7 +6710,7 @@ mod tests {
                 let marker = Marker { format: 1, kind, id: id.into(), version: "1.0.0".into(), hash: crate::hash::dirhash(&dst).unwrap() };
                 crate::util::write_json_atomic(&dst.join(MARKER), &marker).unwrap();
                 receipts.push(Placement { path: dst, marker, files: placement_files(&game.join(rel).join(id), kind).unwrap(),
-                    extension: None, game_folder });
+                    extension: None, game_folder, addons: Vec::new() });
             }
             save_placements(&game, &receipts).unwrap();
             FAIL_SAVE_PLACEMENTS.with(|f| f.set(true));
@@ -6860,7 +6897,7 @@ mod tests {
                 let marker = Marker { format: 1, kind, id: "mod".into(), version: "1.0.0".into(), hash: crate::hash::dirhash(&dst).unwrap() };
                 crate::util::write_json_atomic(&dst.join(MARKER), &marker).unwrap();
                 let receipt = Placement { path: dst.clone(), marker, files: placement_files(&dst, kind).unwrap(),
-                    extension: None, game_folder: matches!(kind, ModKind::Native | ModKind::Xhl) };
+                    extension: None, game_folder: matches!(kind, ModKind::Native | ModKind::Xhl), addons: Vec::new() };
                 save_placements(&game, &[receipt]).unwrap();
                 let rep = place(&dirs, &profile, &game).unwrap();
                 assert_eq!(std::fs::read(dst.join("config.txt")).ok().as_deref(), Some(b"player backup".as_slice()),
@@ -7387,7 +7424,7 @@ mod tests {
         std::fs::write(dst.join("XHL-A.dll"), crate::pe::build_test_dll(&["XhlPluginEntry"], b"a")).unwrap();
         std::fs::write(dst.join(XHL_PLUGIN_INI), "[Plugin]\nDll=XHL-A.dll\n").unwrap();
         let receipt = Placement { path: dst.clone(), marker: Marker { format: 1, kind: ModKind::Eml, id: "xhl-a".into(),
-            version: "1.0.0".into(), hash: "kdh1:00".into() }, files: placement_files(&dst, ModKind::Eml).unwrap(), extension: None, game_folder: true };
+            version: "1.0.0".into(), hash: "kdh1:00".into() }, files: placement_files(&dst, ModKind::Eml).unwrap(), extension: None, game_folder: true, addons: Vec::new() };
         for (ini, setting) in [("[Plugin]\nDll=XHL-A.dll\nEnabled=0\n", true), ("[Plugin]\nDll=mod.json\n", false),
                                ("[Plugin]\nDll=src/mod.lua\n", false), ("[Plugin]\nDll=Other.dll\n", false)] {
             std::fs::write(dst.join(XHL_PLUGIN_INI), ini).unwrap();

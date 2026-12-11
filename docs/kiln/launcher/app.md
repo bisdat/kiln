@@ -109,7 +109,10 @@ text is about Kiln's own kind it says "Kiln mods".
   folder" (a native package Kiln places in the game folder, which the game loads itself: engines.md "Files in the game
   folder"), "Does not run yet" (Ember),
   "Needs XHL-Core" (when `engine_status` found none), "Failed at the last start" (mods.json/native.json of the run that
-  wrote boot.json), "Left in the game folder" (an off mod whose placed copy the last activation kept: `Activation.retained`).
+  wrote boot.json), "Left in the game folder" (an off mod whose placed copy the last activation kept: `Activation.retained`),
+  "Add-on for <mod>" (an add-on, `LibraryVersion.addonFor`: files Kiln puts into that mod's folder; on hover where) or
+  "Needs <mod>" while that mod is off in the profile ([universal-loader.md](../universal-loader.md#213-add-ons-for-another-mod)).
+  An add-on whose mod is not in the Library is not added: the drop's details say which mod to install first.
 - **Made before the game update** (0.2.0-dev.32.17, `mod_age`, `shell/mods.ts` `ageNote`): "Built before the game update"
   on the version a row uses when its explicit native build list, or Flame keys without recipes, names only older game
   builds. Unknown metadata and artifact dates alone never trigger it. On hover: "Built before the current game update.

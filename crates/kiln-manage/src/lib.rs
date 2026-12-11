@@ -120,6 +120,7 @@ pub mod runtime_parts;
 pub mod blocked;
 pub mod archive;
 pub mod library;
+pub mod addons;
 pub mod mod_package;
 pub mod manifest;
 pub mod mod_age;

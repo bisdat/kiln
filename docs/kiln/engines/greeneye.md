@@ -11,6 +11,12 @@ Add the mod's zip to the Kiln Launcher's Library (a release that ships Greeneye'
 is left out, Kiln does not need it) and switch it on in a profile (`mods.greeneye`, see [README.md](README.md)). Or put
 the mod where Greeneye Loader would put it, `<game>/greeneye/<id>/` with its `mod.json` and DLL.
 
+**Add-ons (since 0.2.0-dev.32.37).** A download that holds only files for a mod's folder, with no `mod.json` (the HD map
+for The Worst Map Mod: `greeneye/unlock-map-markers/hdworld.pak` and `hdzones.bin`), is added to the Library as an
+add-on for that mod, and activation puts its files into Kiln's copy in `<game>/greeneye/<id>/` while both are on
+([universal-loader.md](../universal-loader.md#213-add-ons-for-another-mod)). Files the player copies into that copy by
+hand stay too (below).
+
 **Where a profile's Greeneye mod runs from (since dev.24).** Greeneye's API gives a mod its folder as
 `...\greeneye\<id>\` (`modDir`), and mods keep their settings, logs and per-world data there: The Worst Map Mod writes
 `minimap_config.ini`, `looted_chests.ini`, `defeated_bosses.ini`, `unlock_map_markers.log` and

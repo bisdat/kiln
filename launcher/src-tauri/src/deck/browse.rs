@@ -263,6 +263,8 @@ fn zip_lists_a_mod(path: &Path) -> bool {
 fn recognised(d: &Detected) -> bool {
     match d.kind {
         DetectKind::Kiln | DetectKind::Native | DetectKind::Plugin | DetectKind::Emf | DetectKind::Modpack | DetectKind::BareDll => true,
+        // files for another mod's folder: added as that mod's add-on (or told which mod to install first)
+        DetectKind::Addon => true,
         DetectKind::Runtime => false,
         DetectKind::Unknown => d.items.iter().any(recognised),
         // another engine's mod: listed, so adding it shows why it can't load yet (or loads, once supported)

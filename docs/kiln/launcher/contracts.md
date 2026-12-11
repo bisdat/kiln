@@ -730,7 +730,11 @@ Kiln owns only `dinput8.dll`; DLLs under the other proxy names are never moved (
 `engine` = the `Engine` it was made for, kebab-case like `ProxyKind`). `DetectKind` besides Kiln's own (`kiln`,
 `native`, `plugin`, `emf`, `modpack`, `runtime`, `bare-dll`, `unknown`): `eml`, `shroudforge`, `set`, `enshwick`,
 `greeneye`, `shroudtopia`, `flame`, `shroudlink`, `ember` (mods for those engines), `proxy` (another engine's loader or
-a tool: never imported), `data`, `save`, `reshade`, `cheat-table`, `asi`. EML vs ShroudForge: both use `mod.json` +
+a tool: never imported), `data`, `save`, `reshade`, `cheat-table`, `asi`, `addon` (since 0.2.0-dev.32.37: files for a
+Greeneye, Flame or Enshrouded ModLoader mod's folder and no mod of their own; `id` is the folder name. `addons::import`
+makes it a Library entry of that mod's kind whose record has `addonFor` `{id, name, folder}`, also on
+`LibraryVersion`; activation copies it into that mod's copy and `profile.json` never lists it:
+[universal-loader.md](../universal-loader.md#213-add-ons-for-another-mod)). EML vs ShroudForge: both use `mod.json` +
 Lua and the same `capabilities`; a package is ShroudForge's only with SF-specific `extended.mod.json` metadata or an
 SF schema (`shroudforge::is_sf_own_mod`); `launcher: "EML"` stays EML. A kind is imported only through its registered
 loader (`engines::builtin_loaders`: `engine_mods::import_engine_mod` for `eml`, `shroudforge`, `set`, `greeneye`,

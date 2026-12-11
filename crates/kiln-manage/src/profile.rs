@@ -1518,6 +1518,11 @@ pub(crate) fn render_routed(dirs: &DataDirs, profile: &Profile, install: &GameIn
             if k == ModKind::Native && crate::game_files::plan(&folder).is_some() {
                 continue;
             }
+            // an add-on is no mod of its own: activation put its files into its mod's copy (crate::addons), and the
+            // engine's plugin would find no mod in its folder
+            if crate::addons::of(dirs, k, m).is_some() {
+                continue;
+            }
             // ShroudForge and SET read their mods from their own folder in the game: the copy placed there
             // (their plugins take the list as "this profile uses the engine"; copy mode keeps the relative copy path)
             // An EML mod a native DLL reads in the game's mods folder runs from the copy placed there, so the DLL and
@@ -1767,7 +1772,7 @@ fn sync_copies(dirs: &DataDirs, profile: &Profile, install: &GameInstall, warnin
     for k in ModKind::ALL {
         let kdir = base.join(k.as_str());
         if k == ModKind::Kiln { crate::engine_mods::refuse_symlink_path(&install.path, &kdir)?; }
-        let wanted = list_of(&profile.mods, k).iter().filter(|m| m.enabled && !runs_placed(k, m)).map(|m| {
+        let wanted = list_of(&profile.mods, k).iter().filter(|m| m.enabled && !runs_placed(k, m) && crate::addons::of(dirs, k, m).is_none()).map(|m| {
             let rel = if k == ModKind::Kiln && let Some(name) = crate::mod_package::payload(&crate::library::record(dirs, &lref(k, m))?) {
                 copy_rel(&profile.id, k, name)
             } else if crate::engine_mods::run_folder(k).is_some() {

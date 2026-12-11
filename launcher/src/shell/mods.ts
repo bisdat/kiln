@@ -307,6 +307,18 @@ export function buildRows(x: ModInputs): ModRow[] {
     if (on && !row.note && used?.loaderPart) {
       row.note = { text: t("shell.mods.partly"), tone: "warn", title: asSentence(used.loaderPart) };
     }
+    // an add-on (kiln_manage::addons): no mod of its own, its files go into its mod's folder with that mod, so it does
+    // nothing while that mod is off
+    const addon = used?.addonFor;
+    if (addon && !row.note) {
+      const withMod = !!p?.mods[kind]?.some((m) => m.id === addon.id && m.enabled);
+      if (on && !withMod) {
+        row.wontRun = t("shell.mods.addonNeedsWhy", { name: addon.name });
+        row.note = { text: t("shell.mods.needs", { dep: addon.name }), tone: "warn", title: t("shell.mods.addonNeedsTip", { name: addon.name }) };
+      } else {
+        row.note = { text: t("shell.mods.addonFor", { name: addon.name }), tone: "info", title: t("shell.mods.addonForTip", { name: addon.name, folder: addon.folder }) };
+      }
+    }
     if (on && kind === "kiln" && x.found.some(f => f.reason === "package-folder-conflict" && f.profileMod === id)) {
       row.wontRun = t("shell.mods.folderWins");
       row.note = { text: row.wontRun, title: row.wontRun, tone: "warn" };

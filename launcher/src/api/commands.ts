@@ -822,6 +822,14 @@ export interface LibraryVersion {
    *  carried a modified EML loader (a dbghelp.dll with code of its own, such as a hotkey) that Kiln does not load;
    *  Kiln runs the mod's EML part only. Absent: the whole mod runs. */
   loaderPart?: string | null;
+  /** An add-on (kiln_manage::addons::AddonFor): files for another mod's folder in the game, with no mod of their own.
+   *  `id` is that mod's Library id (same kind), `folder` where activation puts the files with it. Absent: a mod. */
+  addonFor?: AddonFor | null;
+}
+export interface AddonFor {
+  id: string;
+  name: string;
+  folder: string;
 }
 export interface KeptInfo {
   /** When it was kept (RFC 3339 UTC). */
@@ -867,7 +875,9 @@ export interface LibraryEntry {
 export type DetectKind = "kiln" | "native" | "plugin" | "emf" | "modpack" | "runtime" | "bare-dll" | "unknown"
   // made for other engines, or not mods: imported only once Kiln supports them; `reason` says why not yet
   | "eml" | "xhl" | "shroudforge" | "set" | "enshwick" | "greeneye" | "shroudtopia" | "flame" | "shroudlink" | "ember" | "dllmod"
-  | "proxy" | "data" | "save" | "reshade" | "cheat-table" | "asi";
+  | "proxy" | "data" | "save" | "reshade" | "cheat-table" | "asi"
+  // files for another mod's folder in the game (greeneye/<id>/), no mod of their own: kiln_manage::addons
+  | "addon";
 /** kiln_manage::engines::Engine */
 export type EngineId = "kiln" | "emf" | "shroudforge" | "eml" | "eml-r" | "set" | "enshwick" | "greeneye" | "shroudtopia" | "flame"
   | "shroudlink" | "ember" | "dllmod" | "mod-loader-proxy" | "ultimate-asi-loader" | "aldrich" | "live-map" | "shared-xp" | "reshade"

@@ -64,6 +64,7 @@ export const KIND_WORD: Readonly<Record<ModKind | DetectKind, string>> = {
   get reshade() { return t("deck.kinds.reshade"); },
   get "cheat-table"() { return t("deck.kinds.cheatTable"); },
   get asi() { return t("deck.kinds.asi"); },
+  get addon() { return t("deck.kinds.addon"); },
 };
 
 /** "1.2 MB". */
