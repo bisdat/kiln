@@ -251,7 +251,7 @@ public sealed record ExplosionSpec
 
     /// <summary>How far the blast reaches, in metres (0.5 to <see cref="Explosions.MaxRadius"/>, 2.5 by default). A
     /// <see cref="ExplosionPath.Carrier"/> blast hits within the radius of the game's explosion closest to it.</summary>
-    public float Radius { get; init; } = 2.5f;
+    public float Radius { get; init; } = 2.5f;  // kiln-game-value: not a game value: Kiln's own default radius for a mod's blast (an API default the mod sets)
 
     /// <summary>The damage of each hit (<see cref="DefaultDamage"/> by default), in points, not factors: with no item
     /// behind the blast, <c>Explosion = 150</c> deals 150 explosion damage (times the target's explosion susceptibility).
@@ -278,7 +278,7 @@ public sealed record ExplosionSpec
     public HitReaction Reaction { get; init; } = HitReaction.Medium;
 
     /// <summary>How far creatures hear it, in metres (the game's explosions: 35).</summary>
-    public float NoiseRange { get; init; } = 35f;
+    public float NoiseRange { get; init; } = 35f;  // kiln-game-value: kept: an API default chosen like the game's explosion templates (35 m); a mod sets its own, nothing reads the game's value here (rel3237 integrator)
 
     /// <summary>A buff each landed hit also applies (a buff GUID, as <see cref="Abilities.ApplyBuff"/> takes), or null.</summary>
     public Guid? Debuff { get; init; }
