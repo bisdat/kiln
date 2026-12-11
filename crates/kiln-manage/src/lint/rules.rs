@@ -299,6 +299,18 @@ impl Defs {
             d.by_name.entry(r.ns.clone()).or_default().entry(r.value.clone()).or_default().push(r.m);
             d.names.push(r);
         }
+        // A PerkBlock (blocks/*.json "perks") is a perk clone of its mod: kitbash "perks" names it by its GUID, by its block
+        // name (own mod), "<mod>:<name>" or its clone name "<mod>.<name>" (0.2.0-dev.32.37). Only indexed: the blocks rules
+        // check the blocks themselves.
+        for (mi, names, guid) in block_perks(mods) {
+            for n in names {
+                d.by_name.entry("perks".into()).or_default().entry(n).or_default().push(mi);
+            }
+            if let Some(id) = id_of_guid(&guid) {
+                d.by_id.entry("perks".into()).or_default().entry(id).or_default().push(mi);
+            }
+            d.by_guid.entry("perks".into()).or_default().entry(guid).or_default().push(mi);
+        }
         d
     }
 
@@ -416,6 +428,79 @@ fn block_item_names(mods: &[LMod]) -> Vec<DefRec> {
         }
     }
     names
+}
+
+/// The PerkBlocks of the linted mods: (mod, the names a kitbash "perks" entry may give it, its GUID as Kiln.Blocks derives it).
+fn block_perks(mods: &[LMod]) -> Vec<(usize, Vec<String>, String)> {
+    let mut out = Vec::new();
+    for (mi, m) in mods.iter().enumerate() {
+        let Some(id) = m.id.as_deref() else { continue };
+        for f in m.files.iter().filter(|f| f.kind == "blocks") {
+            for b in f.root.as_ref().and_then(|r| r.get("perks")).and_then(Node::as_object).into_iter().flatten() {
+                if b.value.as_object().is_none() {
+                    continue;
+                }
+                let key = b.value.str_of("was").unwrap_or(b.key.as_str());
+                out.push((mi, vec![b.key.clone(), format!("{id}:{}", b.key), format!("{id}.{}", b.key)], block_guid(id, "perk", key)));
+            }
+        }
+    }
+    out
+}
+
+/// Kiln.Blocks' BlockIds.Derive: UUIDv5 (SHA-1) of "<mod>:<kind>:<name>" in Kiln's namespace, as GUID text.
+pub fn block_guid(m: &str, kind: &str, name: &str) -> String {
+    const NS: [u8; 16] = [0x6f, 0x6d, 0x2a, 0x44, 0x53, 0xc1, 0x5c, 0x52, 0x9d, 0x51, 0x0a, 0x3c, 0x6e, 0x1f, 0x2b, 0x77];
+    let mut data = NS.to_vec();
+    data.extend_from_slice(format!("{m}:{kind}:{name}").as_bytes());
+    let mut h = sha1(&data);
+    h[6] = (h[6] & 0x0f) | 0x50;
+    h[8] = (h[8] & 0x3f) | 0x80;
+    let x = |r: std::ops::Range<usize>| h[r].iter().map(|b| format!("{b:02x}")).collect::<String>();
+    format!("{}-{}-{}-{}-{}", x(0..4), x(4..6), x(6..8), x(8..10), x(10..16))
+}
+
+fn sha1(data: &[u8]) -> [u8; 20] {
+    let mut h: [u32; 5] = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0];
+    let mut msg = data.to_vec();
+    let bits = (data.len() as u64).wrapping_mul(8);
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bits.to_be_bytes());
+    for chunk in msg.chunks(64) {
+        let mut w = [0u32; 80];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e) = (h[0], h[1], h[2], h[3], h[4]);
+        for (i, wi) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | (!b & d), 0x5a827999),
+                20..=39 => (b ^ c ^ d, 0x6ed9eba1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8f1bbcdc),
+                _ => (b ^ c ^ d, 0xca62c1d6),
+            };
+            let t = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(*wi);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = t;
+        }
+        for (x, y) in h.iter_mut().zip([a, b, c, d, e]) {
+            *x = x.wrapping_add(y);
+        }
+    }
+    let mut out = [0u8; 20];
+    for (i, x) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&x.to_be_bytes());
+    }
+    out
 }
 
 /// KL406: a recipe makes an item that rolls its rarity or level. The game's recipe tooltip shows `rarity` and the lowest

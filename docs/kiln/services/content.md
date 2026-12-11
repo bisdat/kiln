@@ -1167,6 +1167,14 @@ section 8.
 | `model` | `item:<name>`: the whole visual setup of that item: `equipment.visualEntity` (weapons: the template the server spawns in the hand), `equipment.visualModel` and the per-body list `equipment.visualModels` (armour: the worn model), `equipment.hideMask` / `blendShapeMask`, `equipment.equipmentEntityModelSetup.*`, `iconModel` and `overridePickupModels` (the item lying on the ground), `collectionInfo.*` (the collection shelf). A model GUID: `equipmentEntityModelSetup.model` (weapons) or `visualModel` (armour, `isSet` false) | `item:<name>`, GUID |
 | `icon` | `item:<name>`: that item's icon (a prebaked UI texture the UI looks up under the item's GUID: aliased) and its `iconImage`, `iconScene`, `iconRender*`. A PNG file: registered with kiln.assets under the new item's GUID (Kiln clients draw it once kiln.assets serves it; until then, and on a server, the base's icon) | `item:<name>`, item GUID, `<file>.png` (relative: the mod's folder) |
 | `perks` | `perkReferences[i]` and `perkIds[i]` (the id the game data pairs with that perk GUID; all 6124 perk slots of the game data have id = FNV-1a(GUID)) | list of up to 5: perk GUID, `item:<name>` (that item's perk in the same slot), `item:<name>.perkReferences[k]`, `none`, null (keep); or `"item:<name>"`: all five |
+
+A `perks` entry may name a perk a mod makes (since 0.2.0-dev.32.37): a PerkBlock's GUID (`Blocks.Define` gives it; the clone
+counts before any world registered it), its block name (`"frost-edge"`, a block of the item's own mod), `"<mod>:<name>"`
+(another mod's block, as blocks name each other), its clone name `"<mod>.<name>"`, a data pack's perk clone by its name, or a
+game perk by its debug name. A pack's items can be built before the mod's blocks are, so a perk reference that does not
+resolve yet is looked for again at each kitbash retry and its warning waits 20 s; a name or GUID nothing has by then is
+skipped with a warning (`new content: item ...: perks[i]: no perk "..."`) and the base's slot stays. `kiln lint` knows the
+linted mods' PerkBlocks the same way (no KL401 for them; a missing name still is one).
 | `weaponType` | `weaponCategoryReference` | `item:<name>`, GUID |
 | `visual`, `impact`, `program`, `animation`, `collectionModel`, `iconModel` | `equipment.visualEntity`, `equipment.impactEntity`, `equipment.program`, `equipment.equipmentEntityModelSetup.animation`, `collectionInfo.overrideModel`, `iconModel` | `item:<name>`, GUID, `none` |
 | `refs` | any reference field by path (`Content.Items.Fields` where `IsReference`; not `objectId`, not the text tags) | `{ "<path>": "item:<name>" \| "item:<name>.<path>" \| GUID \| "none" }` |

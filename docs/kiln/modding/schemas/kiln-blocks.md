@@ -29,6 +29,7 @@ A mod's blocks: spells, weapons, wands, armor, items, stations, statuses, effect
 | `behaviours` | object |  | Behaviours: attacks, rules, a brain. |
 | `blueprints` | object |  | New shapes for the game's building materials, half a metre a cell: a table each game merges at its start, so needs "clients": "mod". |
 | `bodies` | object |  | Bodies, for creatures and NPCs to name. |
+| `buffTags` | object |  | What kind of buff a buff is, beside Kiln's table from the game's data (since 0.2.0-dev.32.37): a buff by id (0x<8 hex digits>, game:buff_<8 hex digits> or a GUID) -> its tags. A status of this mod says its own (tags). |
 | `buildingMaterialPools` | object |  |  |
 | `buildingMaterials` | object |  | New building materials: an id and a GUID in the game's tables, and a block item. 49 fit across all mods. Needs "clients": "mod". |
 | `buildingTools` | object |  |  |
@@ -467,6 +468,12 @@ A body part, or what is worn in a slot. Hidden, it is not drawn.
 
 Type: `"head"` \| `"hair"` \| `"eyeBrow"` \| `"beard"` \| `"neck"` \| `"collar"` \| `"chest"` \| `"waist"` \| `"crotch"` \| `"upperArms"` \| `"lowerArms"` \| `"hands"` \| `"upperLegs"` \| `"lowerLegs"` \| `"feet"` \| `"armorHead"` \| `"armorUpperBody"` \| `"armorArms"` \| `"armorLowerBody"` \| `"armorFeet"` \| `"ringLeft"` \| `"ringRight"` \| `"shield"` \| `"mainHand"`
 
+## buffTag
+
+A kind of buff: poison, fire, frost, slow, bleed, shroud, stun, wet, or a mod's own (lower-case letters, digits, -). max length 64 Pattern `^[a-z0-9-]*[a-z][a-z0-9-]*$`.
+
+Type: string
+
 ## buildingMaterial
 
 A new building material.
@@ -793,6 +800,7 @@ What happens. Parts run in this order: chance decides, area, spawns, vfx, sound,
 | `area` | [area](#area) |  |  |
 | `casts` | [ref](#ref) |  | An ability the target casts, as from code: its costs and cooldown apply. With on: caster, whoever wields, wears or cast. |
 | `chance` | number |  | The whole effect happens this often. min 0 max 1 |
+| `cleanses` | array of [buffTag](#bufftag) |  | Every debuff of these kinds taken off the target, a step later on the server (since 0.2.0-dev.32.37): poison, fire, frost, slow, bleed, shroud, stun, wet, or a mod's own tag. |
 | `damage` | [damage](#damage) |  |  |
 | `flinch` | [flinch](#flinch) |  |  |
 | `heal` | integer |  | Health given to the target. min 1 |
@@ -1861,10 +1869,12 @@ A buff or debuff, shown in the game's buff bar. It lasts its seconds, or while a
 | `name` | string | yes | min length 1 |
 | `onApply` | [effects](#effects) |  |  |
 | `onExpire` | [effects](#effects) |  |  |
+| `onHitDealt` | object |  | Runs on what whoever has it hits (since 0.2.0-dev.32.37): the next hits hits they deal (every hit without it), of the kinds attacks names; with consume the status ends with the last. The effects' caster is whoever has the status. |
 | `onTick` | [effects](#effects) |  |  |
 | `refreshes` | boolean |  | Applied again while it runs: the timer starts over (true, the default), or the new one replaces the old. |
 | `screen` | [screenRef](#screenref) |  | A full-screen effect on the screen of the player who has it, while they have it. |
 | `seconds` | number |  | How long it lasts unless whoever applies it says otherwise. Not needed with while. min 0 |
+| `tags` | array of [buffTag](#bufftag) |  | What kind of status it is (since 0.2.0-dev.32.37): what cleanses and Abilities.RemoveBuffsTagged take off. |
 | `tickEvery` | number |  | Seconds between onTick (default 1). |
 | `tweak` | [tweak](#tweak) |  |  |
 | `vfx` | [vfx](#vfx) |  |  |

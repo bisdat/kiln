@@ -3427,6 +3427,39 @@ bool gd_template_defined(const uint8_t guid[16]) {
 
 uint64_t gd_template_generation() { return gd::g_template_gen.load(std::memory_order_relaxed); }
 
+// A perk clone kiln.gamedata defines and has not refused (a mod's PerkBlock lowers to one, a data pack's "add" list too): an
+// item's kitbash "perks" may name it before a world registers it in its perk registry (0.2.0-dev.32.37).
+bool gd_perk_defined(const uint8_t guid[16]) {
+    std::lock_guard lock(gd::g_mu);
+    for (const gd::Def& d : gd::g_defs)
+        if (d.section == KILN_GD_PERKS && !d.orphan && d.state != "error" && std::memcmp(d.guid, guid, 16) == 0) return true;
+    return false;
+}
+
+bool gd_perk_named(const std::string& name, const std::string& mod, uint8_t out[16]) {
+    if (name.empty()) return false;
+    // "<mod>:<name>" is the blocks' way to name another mod's block; its clone is "<mod>.<name>"
+    std::string key = name;
+    if (const size_t colon = key.find(':'); colon != std::string::npos && colon > 0 && key.rfind("game:", 0) != 0) key[colon] = '.';
+    if (key.rfind("game:", 0) == 0) key = key.substr(5);
+    const std::string own = mod.empty() ? std::string() : mod + "." + key;
+    std::lock_guard lock(gd::g_mu);
+    for (const std::string& k : {key, own}) {
+        if (k.empty()) continue;
+        for (const gd::Def& d : gd::g_defs)
+            if (d.section == KILN_GD_PERKS && !d.orphan && d.state != "error" && d.name == k) {
+                std::memcpy(out, d.guid, 16);
+                return true;
+            }
+    }
+    if (!gd::res_ready()) return false;
+    if (const gd::GEntry* e = gd::greg(KILN_GD_PERKS).lookup(key); e && !e->clone) {
+        std::memcpy(out, e->guid, 16);
+        return true;
+    }
+    return false;
+}
+
 // ---- mod-made entries through the registry (registry_entries.h, dev.32 round 3 lane G6) ----------------------------------
 // The registries name the game's entries; a clone is an entry of one only when the registry added it (AddLike) or adopted
 // it (an older front-end's definition at the stage's hand-over): those GUIDs are kept here, and the live back-end finds such

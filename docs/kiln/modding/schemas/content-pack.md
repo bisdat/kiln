@@ -271,7 +271,7 @@ Kitbash references (docs/kiln/services/content.md#kitbash-new-items-made-of-load
 | `iconModel` | [itemRef](#itemref) |  | iconModel |
 | `impact` | [itemRef](#itemref) |  | equipment.impactEntity |
 | `model` | [itemRef](#itemref) |  | item:<name>: that item's whole visual setup; a model GUID: just the model. |
-| `perks` | string or array of null or `"none"` or string or [guid](#guid) or string |  | perkReferences[i] / perkIds[i]: a list of up to 5 (perk GUID, item:<name>, item:<name>.perkReferences[k], none, null = keep), or "item:<name>" for all five. |
+| `perks` | string or array of null or `"none"` or string or [guid](#guid) or string |  | perkReferences[i] / perkIds[i]: a list of up to 5 (perk GUID, a perk name: a PerkBlock of this mod by block name, <mod>:<name>, a clone name <mod>.<name> or a game perk's debug name; item:<name>, item:<name>.perkReferences[k], none, null = keep), or "item:<name>" for all five. |
 | `program` | [itemRef](#itemref) |  | equipment.program |
 | `refs` | object |  | Any reference field by path: item:<name>, item:<name>.<path>, a GUID (also one kiln.assets serves), or none. |
 | `visual` | [itemRef](#itemref) |  | equipment.visualEntity |

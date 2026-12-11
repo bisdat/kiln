@@ -399,6 +399,9 @@ bool resolve(const Schema& s, const Field& f, const std::string& spec, const Ite
     // anything can place it. The item names it from the start, on every side, instead of keeping the base's template
     // until a retry resolves it.
     if (f.type_name == "keen::ecs::TemplateReference" && gd_template_defined(out)) return true;
+    // A perk clone of a mod (a PerkBlock, a pack's clone): a world registers it in its perk registry at its load; the item names
+    // it from the start (0.2.0-dev.32.37), as a template clone above.
+    if (f.type_name == "keen::PerkReference" && gd_perk_defined(out)) return true;
 #endif
     if (asset_served(f.type_name, out)) return true;
     // a dedicated server that did not cook: a model the definition's own mod declares is carried as the GUID for its clients
@@ -531,6 +534,13 @@ void visual_models(const Schema& s, const json& v, const ItemFind& find, const P
     out->blobs.push_back(b);
 }
 
+// A "perks" entry that is a name, not a GUID, "item:..." or "none".
+bool perk_name(const std::string& spec) {
+    if (spec.empty() || spec == "none" || spec.rfind("item:", 0) == 0) return false;
+    uint8_t g[16];
+    return !(spec.size() == 36 && guid_parse(lower(spec), g));
+}
+
 void perks(const Schema& s, const json& v, const ItemFind& find, const Pools& p, KitbashOut* out) {
     const Field* pr[5] = {};
     const Field* pi[5] = {};
@@ -571,7 +581,23 @@ void perks(const Schema& s, const json& v, const ItemFind& find, const Pools& p,
         uintptr_t from = 0;
         const Field* ff = nullptr;
         std::string why;
-        if (!resolve(s, *pr[i], v[i].get<std::string>(), find, p, g, &from, &ff, &why)) {
+        std::string spec = v[i].get<std::string>();
+        if (perk_name(spec)) {
+            // a perk by name (0.2.0-dev.32.37): a PerkBlock of this mod ("frost-edge"), another mod's ("other:frost-edge"), a
+            // clone's name ("mod.frost-edge") or a game perk's debug name; a name nothing has yet may be a block still to come
+            uint8_t named[16] = {};
+#if KC_GAMEDATA
+            const bool found = gd_perk_named(spec, t_kitbash_mod ? *t_kitbash_mod : std::string(), named);
+#else
+            const bool found = false;
+#endif
+            if (!found) {
+                out->problems.push_back("perks[" + std::to_string(i) + "]: no perk \"" + spec + "\" " + kPerkPending);
+                continue;
+            }
+            spec = guid_text(named);
+        }
+        if (!resolve(s, *pr[i], spec, find, p, g, &from, &ff, &why)) {
             out->problems.push_back("perks[" + std::to_string(i) + "]: " + why);
             continue;
         }

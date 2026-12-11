@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Compile the real manifest reader and ownership decision on the host; discard unused game-memory paths at link time.
 #include "../refs.cpp"
+#include <array>
 #include <cstdarg>
+#include <map>
 #include <chrono>
 #include <stdexcept>
 
@@ -27,7 +29,39 @@ uint32_t fnv1a(const void* data, size_t n) { uint32_t h=2166136261u; for(size_t 
 bool rd(uintptr_t, void*, size_t) { return false; }
 const KilnAssetsApi* test_assets = nullptr;  // null: no assets service (every test but served_impact_programs)
 const KilnAssetsApi* assets_api() { return test_assets; }
-const Field* Schema::find(const std::string&) const { return nullptr; }
+// The fields a case gives the item schema (perk_references); empty: none, as the other cases expect.
+std::vector<Field> test_fields;
+const Field* Schema::find(const std::string& path) const {
+    for (const Field& f : test_fields)
+        if (f.path == path) return &f;
+    return nullptr;
+}
+#if KC_GAMEDATA
+// kiln.gamedata's side (gamedata_clones.cpp) for perk_references: the perk clones a mod defined, by GUID and by clone name.
+std::map<std::string, std::array<uint8_t, 16>> test_perk_clones;  // clone name ("<mod>.<block>") -> GUID
+bool gd_template_defined(const uint8_t[16]) { return false; }
+bool gd_perk_defined(const uint8_t guid[16]) {
+    for (const auto& [n, g] : test_perk_clones)
+        if (std::memcmp(g.data(), guid, 16) == 0) return true;
+    return false;
+}
+bool gd_perk_named(const std::string& name, const std::string& mod, uint8_t out[16]) {
+    std::string key = name;
+    if (const size_t c = key.find(':'); c != std::string::npos && c > 0) key[c] = '.';
+    for (const std::string& k : {key, mod.empty() ? std::string() : mod + "." + key})
+        if (auto it = test_perk_clones.find(k); it != test_perk_clones.end()) {
+            std::memcpy(out, it->second.data(), 16);
+            return true;
+        }
+    return false;
+}
+#endif
+std::string guid_text(const uint8_t g[16]) {
+    char b[37];
+    std::snprintf(b, sizeof b, "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x", g[3], g[2], g[1], g[0], g[5], g[4],
+                  g[7], g[6], g[8], g[9], g[10], g[11], g[12], g[13], g[14], g[15]);
+    return b;
+}
 // Host fixture GUID decoder (same Windows byte layout as game.cpp; no game memory involved).
 bool guid_parse(const std::string& s, uint8_t out[16]) {
     unsigned a, b, c, d[8];
@@ -330,8 +364,55 @@ void placeholder_programs() {
     test_assets = nullptr;
 }
 
+// 0.2.0-dev.32.37: a kitbash item's "perks" naming a mod's PerkBlocks: by the clone's GUID before any world registered it, by block
+// name (the item's own mod), by "<mod>:<name>" and by clone name; a name nothing has is a problem a retry looks at again.
+void perk_references() {
+#if KC_GAMEDATA
+    using namespace kc;
+    test_fields.clear();
+    for (int i = 0; i < 5; ++i) {
+        Field r;r.path="perkReferences["+std::to_string(i)+"]";r.type_name="keen::PerkReference";r.offset=16*i;r.bytes=16;r.ref=true;
+        Field d;d.path="perkIds["+std::to_string(i)+"]";d.type_name="keen::PerkId";d.offset=80+4*i;d.bytes=4;
+        test_fields.push_back(r);test_fields.push_back(d);
+    }
+    Schema s;
+    std::array<uint8_t,16> edge{},spark{};
+    guid_parse("4837f7ba-f77c-5f53-be83-0ac4f0a21244",edge.data());guid_parse("5a1d0c2e-1111-5222-8333-444455556666",spark.data());
+    test_perk_clones={{"fixture-perks.frost-edge",edge},{"other-mod.spark",spark}};
+    const ItemFind none=[](const std::string&)->uintptr_t{return 0;};
+    Pools p;
+    const std::string mod="fixture-perks";
+    set_kitbash_mod(&mod);
+    KitbashOut ko;
+    perks(s,json::array({"4837f7ba-f77c-5f53-be83-0ac4f0a21244","frost-edge","other-mod:spark","fixture-perks.frost-edge","frost-edgy"}),none,p,&ko);
+    set_kitbash_mod(nullptr);
+    check(ko.writes.size()==8,"four perk references resolve (GUID, own block name, mod:name, clone name): a reference and an id each");
+    for (size_t i=0;i<ko.writes.size();i+=2) {
+        const auto& g=ko.writes[i].f->path.rfind("perkReferences",0)==0?ko.writes[i]:ko.writes[i+1];
+        const auto& id=ko.writes[i].f->path.rfind("perkIds",0)==0?ko.writes[i]:ko.writes[i+1];
+        const bool is_spark=std::memcmp(g.bytes,spark.data(),16)==0;
+        check(is_spark||std::memcmp(g.bytes,edge.data(),16)==0,"each names its clone's GUID");
+        uint32_t want=fnv1a(is_spark?spark.data():edge.data(),16),got=0;std::memcpy(&got,id.bytes,4);
+        check(got==want,"and the clone's id (FNV-1a of its GUID, as its world registers it)");
+    }
+    check(ko.problems.size()==1 && ko.problems[0].rfind("perks[4]: no perk \"frost-edgy\"",0)==0,"a name nothing has is a problem");
+    check(ko.problems[0].find("the game has loaded")!=std::string::npos,"one a retry looks at again (a block may still be on its way)");
+    // a bare block name is the item's own mod's only
+    KitbashOut other;
+    perks(s,json::array({"spark"}),none,p,&other);
+    check(other.writes.empty() && other.problems.size()==1,"another mod's block by its bare name is not this item's");
+    // an unknown GUID is still refused, and late
+    KitbashOut unknown;
+    perks(s,json::array({"4837f7ba-f77c-5f53-be83-0ac4f0a21245"}),none,p,&unknown);
+    check(unknown.writes.empty() && unknown.problems.size()==1 && unknown.problems[0].find("the game has loaded")!=std::string::npos,
+          "a GUID no clone and no loaded item has is still a problem");
+    test_fields.clear();test_perk_clones.clear();
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
+        perk_references();
         table_references();
     pool_references_need_their_binding();
         malformed_entries();

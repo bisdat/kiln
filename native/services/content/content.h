@@ -629,11 +629,19 @@ bool path_exists(const std::string& utf8_path);
 #define KC_GAMEDATA 0
 #endif
 
+// The text of a kitbash "perks" name nothing has yet (refs.cpp): a retry looks again ("the game has loaded" makes it a late
+// problem), and newcontent.cpp holds its warning back while a mod's PerkBlock may still be on its way (0.2.0-dev.32.37).
+inline constexpr const char* kPerkPending = "(no perk the game has loaded or a mod defines has that name yet)";
+
 #if KC_GAMEDATA
 void gd_item_registered(uint32_t id, const std::string& name, const uint8_t guid[16], uintptr_t addr);  // an item that went in after kiln.gamedata built its list
 bool gd_own_lists(uintptr_t item, bool game_base, std::string* err);  // an item clone gets its own copy of every list; of a game item, as the game has it (gamedata_packs.cpp)
 bool gd_template_defined(const uint8_t guid[16]);  // a template clone kiln.gamedata defines and has not refused (gamedata_clones.cpp)
 uint64_t gd_template_generation();                 // changes whenever a template clone goes into a world's table
+bool gd_perk_defined(const uint8_t guid[16]);      // a perk clone kiln.gamedata defines and has not refused: a mod's PerkBlock, a pack's clone
+// A perk by name: a perk clone's name ("<mod>.<name>", a PerkBlock's), "<mod>:<name>", a bare "<name>" of `mod`'s own clones, or
+// a game perk's debug name. False when nothing has that name (yet). (gamedata_clones.cpp, 0.2.0-dev.32.37)
+bool gd_perk_named(const std::string& name, const std::string& mod, uint8_t out[16]);
 #endif
 
 // ============================================================================================= new content =====

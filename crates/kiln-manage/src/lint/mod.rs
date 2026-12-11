@@ -28,6 +28,8 @@ mod suggest;
 mod sections_test;
 
 pub use catalog::Catalog;
+/// Kiln.Blocks' derived GUID of a block (BlockIds.Derive), as the lint indexes PerkBlocks (0.2.0-dev.32.37).
+pub use rules::block_guid;
 
 use serde::Serialize;
 use std::collections::HashMap;
