@@ -64,7 +64,7 @@ export function NavTabs({ items, "aria-label": label }: { items: NavTabItem[]; "
 }
 
 export interface SegmentedProps<T extends string> {
-  options: { id: T; label: ReactNode }[];
+  options: { id: T; label: ReactNode; title?: string }[];
   value: T;
   onChange: (id: T) => void;
   "aria-label"?: string;
@@ -97,7 +97,7 @@ export function Segmented<T extends string>({ options, value, onChange, variant 
     <div ref={box} className={variant === "side" ? "k-side" : "k-seg"} role="radiogroup" aria-label={rest["aria-label"]} onKeyDown={key}>
       {options.map((o) => (
         <button key={o.id} type="button" role="radio" aria-checked={o.id === value} tabIndex={o.id === value ? 0 : -1}
-          className={o.id === value ? "on" : ""} onClick={() => onChange(o.id)}>
+          className={o.id === value ? "on" : ""} title={o.title} onClick={() => onChange(o.id)}>
           {o.label}
         </button>
       ))}

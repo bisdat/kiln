@@ -286,7 +286,7 @@ function ModsView({ id, live, liveError, ops }: { id: string; live: KilnMod[] | 
             </aside>
           )}
         </section>
-        <LibraryPane server={name} rows={libShown} total={libAll.length} loading={lib.isLoading} q={lq} onQ={setLq} picked={libPicked} onPicked={setLibPicked}
+        <LibraryPane server={name} rows={libShown} all={libAll} total={libAll.length} loading={lib.isLoading} q={lq} onQ={setLq} picked={libPicked} onPicked={setLibPicked}
           onAdd={(list) => void addRows(list)} onVersions={otherVersion} onShow={(l) => nav(`/?filter=${encodeURIComponent(l.entry.name)}`)} drag={drag} disabled={!canWrite} />
       </div>
       {adding && <ServerAddDialog id={id} name={name} paths={adding} onClose={() => setAdding(null)} />}

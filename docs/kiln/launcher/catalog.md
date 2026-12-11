@@ -52,6 +52,13 @@ Cost and caching:
 File metadata needs an authorized account; public archive manifests are fetched without credentials. Signed out, the
 catalog lists Enshrouded mods anonymously and offers browser sign-in to identify Kiln mods.
 
+## No side filter online
+The Catalog has no "Server / Both / Client" filter, unlike the main list ([app.md](app.md#the-list-of-every-mod-play),
+"Filter"): a mod's `side` is in the `kiln.mod.json` inside its archive, and Kiln reads only the archive's file list
+from Nexus to tell what a mod is (above: "nothing is downloaded to find out"), so it does not know a listed mod's side
+before the mod is added. An added mod is in the Library and has its side there. Nexus's own search has no such
+filter either.
+
 ## Disabled builds
 
 `KILN_NEXUS_ENABLED=0` disables the whole integration at compile time. Backend `app_info.nexusEnabled` controls

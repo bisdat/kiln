@@ -1,14 +1,15 @@
 // Deck Mods: every mod of every kind (the desktop's main list, shell/mods.ts), one row each: A switches it on or off
 // (one the profile lacks goes in, on), X removes it (out of the list, its files out of the Library), Y cooks a Kiln mod
 // that has something to cook again ("Cook again", shell/cook.ts), and a mod found in the game folder says its state, A
-// doing its one fix. The count covers every kind. Saves right away; the game's profile.json follows (applies at the
+// doing its one fix. Chips above the list (All, Server, Both, Client, Unknown: where each mod runs, from its manifest's
+// `side`, as the desktop list's side filter) keep one side; the pad reaches them with Up from the first row. The count covers every kind. Saves right away; the game's profile.json follows (applies at the
 // next start while the game runs). Profiles are in the desktop UI's Settings.
 import { SfSelfHostedNotice } from "../../components/SfSelfHostedNotice";
 import { EmlRNotice } from "../../components/EmlRNotice";
 import { ShroudlinkNotice } from "../../components/ShroudlinkNotice";
 import { AcknowledgedClashesModal, ForeignClashNotice, useForeignClashes } from "../../components/ForeignClashNotice";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import * as api from "../../api/commands";
 import type { AddReport } from "../../api/commands";
@@ -16,7 +17,8 @@ import { qk, useGame, useGameStatus } from "../../api/hooks";
 import { KIND_SHORT } from "../../api/kinds";
 import { cookAgain } from "../../shell/cook";
 import { useEnsureProfile } from "../../shell/firstRun";
-import { filterRows, bulkPlan, type ModRow } from "../../shell/mods";
+import { filterRows, bulkPlan, sideCounts, sideNow as sideAsShown, sidesOf, type ModRow, type RowSide } from "../../shell/mods";
+import { SIDE_TIP, SIDE_WORD, choiceCount, sideChoices } from "../../components/SideChips";
 import { notifyAdd } from "../../shell/notices";
 import { notRemovableText, removable, removeMany, removeMod, settingsNotes, useRemoveCheck, useRemoveMany, wholeMod, withoutRows, type RemoveTarget } from "../../shell/removeMod";
 import { NONE, ownerOf, pick as pickSelected, pruneSelection, setSelection, toggle as toggleSelected, useOwnedSelection } from "../../shell/selection";
@@ -89,6 +91,16 @@ export default function Mods() {
   useEffect(() => {
     if (gid) pruneSelection(gid, owner, rowKeys ? rowKeys.split("\n") : [], read);
   }, [rowKeys, read, gid, owner]);
+  // where they run (the desktop list's side filter): the chips show while the mods run in more than one place
+  const [side, setSide] = useState<RowSide | "">("");
+  const sides = useMemo(() => sidesOf(mods.rows), [mods.rows]);
+  const sideOn = sideAsShown(side, sides);
+  const named = filterRows(mods.rows, params.get("filter") ?? "", "");
+  const sideN = sideCounts(named);
+  const listed = sideOn ? filterRows(named, "", "", sideOn) : named;
+  // the screen's first stop is the first row A can act on, not the chips above the list
+  const first = listed.findIndex((r) => !r.found || !!r.found.fix);
+  useEffect(() => { if (side && !sideOn) setSide(""); }, [side, sideOn]);
   const [selMenu, setSelMenu] = useState(false);
   const [removingMany, setRemovingMany] = useState<ModRow[] | null>(null);
   const many = useRemoveMany(removingMany ?? [], mods.profileId, !!removingMany);
@@ -185,17 +197,33 @@ export default function Mods() {
       ) : mods.error ? null : !mods.rows.length && !mods.loading ? (
         <DeckButton id="go-add" primary onClick={() => nav("/deck/add")}>{t("deck.app.tabs.addMods")}</DeckButton>
       ) : (
+        <>
+        {/* not while the profile is still read: the rows are disabled until then, and the chips would take the first stop */}
+        {sides.length > 1 && (loaded || !mods.profileId) && (
+          <div className="deck-places deck-sides" role="group" aria-label={t("mods.list.sideFilter")}>
+            <DeckButton id="side-all" pressed={!sideOn} title={t("mods.list.sideAllTip")} onClick={() => setSide("")}>
+              {t("mods.list.sideAll")} <span className="deck-side-n">{named.length}</span>
+            </DeckButton>
+            {sideChoices(sides).map((x) => (
+              <DeckButton key={x} id={`side-${x}`} pressed={sideOn === x} title={t(SIDE_TIP[x])} onClick={() => setSide(x as RowSide)}>
+                {t(SIDE_WORD[x])} <span className="deck-side-n">{choiceCount(x, sideN)}</span>
+              </DeckButton>
+            ))}
+          </div>
+        )}
         <div className="deck-list deck-scroll" role="list" aria-label={t("deck.app.tabs.mods")}>
-          {filterRows(mods.rows, params.get("filter") ?? "", "").map((r) => r.found ? (
-            <Row key={r.key} id={`found-${r.found.path}`} title={sel.keys.includes(r.key) ? `✓ ${r.name}` : r.name} sub={sub(r)} end={word(r)} dim={r.found.state !== "loads"}
+          {!listed.length && <p className="deck-say">{t("mods.list.noMatch")}</p>}
+          {listed.map((r, i) => r.found ? (
+            <Row key={r.key} id={`found-${r.found.path}`} autoFocus={i === first} title={sel.keys.includes(r.key) ? `✓ ${r.name}` : r.name} sub={sub(r)} end={word(r)} dim={r.found.state !== "loads"}
               a={r.found.fix === "dropins" && r.found.kind ? t("deck.mods.loadKind", { kind: KIND_SHORT[r.found.kind] }) : r.found.fix === "add" ? t("common.add") : "-"}
               disabled={!r.found.fix || !loaded || !!busy} onFocus={() => setFocus(r)} onClick={() => void fix(r)}
               aria-label={sel.keys.includes(r.key) ? t("deck.mods.foundAriaSelected", { name: r.name, note: r.note?.text ?? "" }) : t("deck.mods.foundAria", { name: r.name, note: r.note?.text ?? "" })} />
           ) : (
-            <Row key={r.key} id={`mod-${r.kind}-${r.id}`} lit={r.on} a={r.on ? t("deck.mods.turnOff") : t("deck.mods.turnOn")} title={sel.keys.includes(r.key) ? `✓ ${r.name}` : r.name} sub={sub(r)} end={word(r)}
+            <Row key={r.key} id={`mod-${r.kind}-${r.id}`} autoFocus={i === first} lit={r.on} a={r.on ? t("deck.mods.turnOff") : t("deck.mods.turnOn")} title={sel.keys.includes(r.key) ? `✓ ${r.name}` : r.name} sub={sub(r)} end={word(r)}
               disabled={!loaded} onFocus={() => setFocus(r)} onClick={() => mods.toggle(r, !r.on)} aria-label={sel.keys.includes(r.key) ? (r.on ? t("deck.mods.ariaOnSelected", { name: r.name }) : t("deck.mods.ariaOffSelected", { name: r.name })) : r.on ? t("deck.mods.ariaOn", { name: r.name }) : t("deck.mods.ariaOff", { name: r.name })} />
           ))}
         </div>
+        </>
       )}
       {selMenu && (
         <Dialog name="selected" title={t("deck.mods.selected", { count: picked.length })} onClose={() => setSelMenu(false)} backLabel={t("common.close")}>

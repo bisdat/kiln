@@ -172,3 +172,42 @@ test("Update to… offers the Library's versions with the server's own marked", 
   expect(P.updateChoices(e, mod("weather", { source: null, version: "2.0.0" })).map((c) => c.current)).toEqual([true, false]);
   expect(P.updateChoices(null, mod("weather"))).toEqual([]);
 });
+
+test("the Library pane's side filter: Server + Both keeps what a dedicated server loads, each side keeps its own", () => {
+  const lib = [
+    entry("stacks", "Big Stacks", [ver("1.0.0", "server")]),
+    entry("weather", "Weather", [ver("1.0.0", "both")]),
+    entry("hotbars", "Hotbars", [ver("1.0.0", "client")]),
+    entry("ml", "Loader pkg", [ver("1.0.0", "client")], "dllmod"),
+    // no side on record, a Kiln manifest without `side`: a Kiln mod's default, the server
+    entry("bare", "Bare", [ver("1.0.0", null, { manifest: { id: "bare" } })]),
+    // nothing says: no record, no manifest
+    entry("odd", "Odd", [ver("1.0.0", null)], "eml"),
+  ];
+  const rows = P.libraryRows(lib, []);
+  const ids = (rs: typeof rows) => rs.map((r) => r.entry.id).sort();
+  expect(Object.fromEntries(rows.map((r) => [r.entry.id, P.librarySide(r)]))).toEqual({ stacks: "server", weather: "both", hotbars: "client", ml: "client", bare: "server", odd: "unknown" });
+  expect(ids(P.librarySideRows(rows, "hosted"))).toEqual(["bare", "stacks", "weather"]);
+  expect(ids(P.librarySideRows(rows, "server"))).toEqual(["bare", "stacks"]);
+  expect(ids(P.librarySideRows(rows, "both"))).toEqual(["weather"]);
+  expect(ids(P.librarySideRows(rows, "client"))).toEqual(["hotbars", "ml"]);
+  expect(ids(P.librarySideRows(rows, "unknown"))).toEqual(["odd"]);
+  expect(P.librarySideRows(rows, "")).toHaveLength(6);
+  // the chips: the sides every row has; the counts of what the search leaves
+  const shown = P.libraryRows(lib, [], "e");
+  const { present, counts } = P.librarySides(rows, shown);
+  expect(present).toEqual(["server", "both", "client", "unknown"]);
+  expect(counts).toEqual({ server: 1, both: 1, client: 1, unknown: 0 });
+  expect(ids(shown)).toEqual(["bare", "ml", "weather"]);
+});
+
+test("the Library pane reads the side of the copy it would add: the server's copy of a download packed for both", () => {
+  // Town Portals 2.0.3: one version, a client/ copy and a server/ copy, each with its own side
+  const lib = [entry("portals", "Town Portals", [
+    ver("2.0.3", "client", { hash: "kdh1:c", source: { type: "file", from: "tp.zip", packagedFor: "client" } }),
+    ver("2.0.3", "server", { hash: "kdh1:s", source: { type: "file", from: "tp.zip", packagedFor: "server" } }),
+  ])];
+  const [row] = P.libraryRows(lib, []);
+  expect(row.version?.hash).toBe("kdh1:s");
+  expect(P.librarySide(row)).toBe("server");
+});

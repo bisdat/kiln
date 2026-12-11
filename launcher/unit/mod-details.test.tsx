@@ -4,11 +4,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { FoundMod, LibraryEntry, LibraryVersion, ModKind, ProfileMod } from "../src/api/commands";
 import type { ModUpdateStatus } from "../src/api/updates";
 import { resetLocalesForTests, setLanguage } from "../src/i18n";
-import { ModDetails } from "../src/pages/mods/ModDetails";
+import { MOD_DETAILS_ID, ModDetails, type ModDetailsActions } from "../src/pages/mods/ModDetails";
 import {
   deriveGithubReleasesUrl,
   deriveNexusReleasesUrl,
   extractModDetails,
+  neighbourKey,
   nextDetailEscapeAction,
   resolveDetailRow,
   safeExternalUrl,
@@ -69,7 +70,7 @@ function makeRow(opts: {
   };
 }
 
-function renderDetails(row: ModRow, opts: { updateStatus?: ModUpdateStatus; nexusEnabled?: boolean } = {}): string {
+function renderDetails(row: ModRow, opts: { updateStatus?: ModUpdateStatus; nexusEnabled?: boolean; actions?: ModDetailsActions } = {}): string {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return renderToStaticMarkup(
     <QueryClientProvider client={qc}>
@@ -77,6 +78,7 @@ function renderDetails(row: ModRow, opts: { updateStatus?: ModUpdateStatus; nexu
         row={row}
         updateStatus={opts.updateStatus}
         nexusEnabled={opts.nexusEnabled ?? true}
+        actions={opts.actions}
         onClose={() => {}}
       />
     </QueryClientProvider>,
@@ -509,4 +511,48 @@ test("extractModDetails prefers a saved manual update source over the manifest u
     provider: "github",
     url: "https://github.com/upstream/override-mod/releases",
   });
+});
+
+test("ModDetails shows Turn off or Turn on and Remove only for the actions the row can do", () => {
+  const noop = () => {};
+  // the whole opening tag of the button with this test id (attribute order is React's, not the test's)
+  const tag = (html: string, id: string) => html.match(new RegExp(`<button[^>]*data-testid="${id}"[^>]*>[^<]*`))?.[0] ?? "";
+
+  const on = renderDetails(makeRow({ on: true }), { actions: { toggle: { on: true, onClick: noop }, remove: { onClick: noop } } });
+  expect(on).toContain('data-testid="mod-details-actions"');
+  expect(tag(on, "mod-details-toggle")).toEndWith(">Turn off");
+  expect(tag(on, "mod-details-remove")).toEndWith(">Remove");
+  expect(tag(on, "mod-details-remove")).not.toContain("disabled");
+
+  const off = renderDetails(makeRow({ on: false }), { actions: { toggle: { on: false, onClick: noop }, remove: { disabled: true, onClick: noop } } });
+  expect(tag(off, "mod-details-toggle")).toEndWith(">Turn on");
+  expect(tag(off, "mod-details-remove")).toContain("disabled");
+
+  // no profile loaded: Remove only; a mod found in the game folder (no actions given): neither
+  const removeOnly = renderDetails(makeRow(), { actions: { remove: { onClick: noop } } });
+  expect(removeOnly).not.toContain("mod-details-toggle");
+  expect(removeOnly).toContain("mod-details-remove");
+  const none = renderDetails(makeRow());
+  expect(none).not.toContain("mod-details-actions");
+});
+
+test("ModDetails names its actions' group by the mod's title, says why Remove is off, and has the id the row points at", () => {
+  const noop = () => {};
+  const html = renderDetails(makeRow({ on: true }), { actions: { toggle: { on: true, onClick: noop }, remove: { disabled: true, title: "Close the game first", onClick: noop } } });
+  expect(html).toContain(`id="${MOD_DETAILS_ID}"`);
+  const titleId = html.match(/<h3 class="k-mod-detail-title" id="([^"]+)"/)?.[1];
+  expect(titleId).toBeTruthy();
+  expect(html).toMatch(new RegExp(`<div[^>]*role="group"[^>]*aria-labelledby="${titleId}"[^>]*data-testid="mod-details-actions"`));
+  const remove = html.match(/<button[^>]*data-testid="mod-details-remove"[^>]*>/)?.[0] ?? "";
+  expect(remove).toContain('title="Close the game first"');
+  expect(remove).toContain("disabled");
+});
+
+test("neighbourKey: the row after a removed one, else the one before, else none", () => {
+  const rows = [{ key: "a" }, { key: "b" }, { key: "c" }];
+  expect(neighbourKey(rows, "a")).toBe("b");
+  expect(neighbourKey(rows, "b")).toBe("c");
+  expect(neighbourKey(rows, "c")).toBe("b");
+  expect(neighbourKey([{ key: "a" }], "a")).toBeNull();
+  expect(neighbourKey(rows, "z")).toBeNull();
 });

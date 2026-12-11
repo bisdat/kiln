@@ -15,7 +15,7 @@ import { ShroudlinkNotice } from "../../components/ShroudlinkNotice";
 import { AcknowledgedClashesModal, ForeignClashNotice, useForeignClashes } from "../../components/ForeignClashNotice";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, MoreHorizontal } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import * as api from "../../api/commands";
@@ -31,7 +31,8 @@ import { cookAgain } from "../../shell/cook";
 import { useAddMods } from "../../shell/drop";
 import { changedFilesLabel, takeOver } from "../../shell/libraryChanged";
 import { MOD_FILE_FILTERS, modFileWords } from "../../shell/modFiles";
-import { bulkPlan, filterRows, kindsOf, modSetsOf, restorePlan, type BulkPlan, type ModRow } from "../../shell/mods";
+import { bulkPlan, filterRows, kindsOf, modSetsOf, restorePlan, sideCounts, sideNow as sideAsShown, sidesOf, type BulkPlan, type ModRow, type RowSide } from "../../shell/mods";
+import { SideChips } from "../../components/SideChips";
 import { notifyAdd } from "../../shell/notices";
 import { checkNow, noticeable, statusOf, UpdateBadge, UpdateSourceModal, useModUpdates } from "../../shell/modUpdates";
 import { notRemovableText, removable, removeMany, removeMod, settingsNotes, useRemoveCheck, useRemoveMany, wholeMod, withoutRows, type RemoveTarget } from "../../shell/removeMod";
@@ -44,8 +45,9 @@ import { IconSwitch, ModIcon, iconRef } from "../../shell/modIcons";
 import { Badge, Button, ConfirmDanger, Menu, Modal, Select, WellInput, pickPaths, runTask, toast, type MenuItem } from "../../ui";
 import { formatLocale, useT } from "../../i18n";
 import { MoreDot, moreLabel, useBarGenie } from "./barMore";
-import { ModDetails } from "./ModDetails";
-import { nextDetailEscapeAction, resolveDetailRow, toggleDetailKey } from "./details";
+import { MOD_DETAILS_ID, ModDetails, type ModDetailsActions } from "./ModDetails";
+import { neighbourKey, nextDetailEscapeAction, resolveDetailRow, toggleDetailKey } from "./details";
+import { keepRowWhole, revealDetail, scrollParentOf } from "./detailsView";
 
 /** More rows than this: the filter shows. */
 const FILTER_FROM = 6;
@@ -179,6 +181,7 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
   const foreignClashesQuery = useForeignClashes(game, mods);
   const ackedClashes = foreignClashesQuery.data?.acknowledged ?? [];
   const [kind, setKind] = useState<ModKind | "">("");
+  const [side, setSide] = useState<RowSide | "">("");
   const [settings, setSettings] = useState<{ kind: ModKind; id: string; name: string } | null>(null);
   const [configs, setConfigs] = useState<string | null>(null);
   const [rm, setRm] = useState<RemoveTarget | null>(null);
@@ -224,7 +227,15 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
   const cookable = new Map((cook.data ?? []).map((j) => [j.id, j]));
   const kinds = kindsOf(mods.rows);
   const many = !!text || mods.rows.length > FILTER_FROM;
-  const shown = filterRows(mods.rows, many ? text : "", many ? kind : "");
+  // where it runs (server, both, client): its chips show while the mods run in more than one place; a choice whose
+  // mods are all gone (removed, or another profile) is not kept, as it could not be seen or cleared
+  const sides = useMemo(() => sidesOf(mods.rows), [mods.rows]);
+  const sideNow = many ? sideAsShown(side, sides) : "";
+  const named = filterRows(mods.rows, many ? text : "", many ? kind : "");
+  const sideCount = sideCounts(named);
+  const shown = sideNow ? filterRows(named, "", "", sideNow) : named;
+  // a choice that no longer shows ends, so it does not come back by itself when the list grows again
+  useEffect(() => { if (side && !sideNow) setSide(""); }, [side, sideNow]);
   const loaded = !!mods.profile;
   const check = useRemoveCheck(rm, pid);
 
@@ -304,8 +315,9 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
   const toggleDetail = (key: string) => setDetailKey((cur) => toggleDetailKey(cur, key));
   const openDetails = (key: string) => {
     setDetailKey(key);
+    // preventScroll: the panel is put in sight by the layout effect below (with its row), not by the focus
     const focusClose = () => {
-      listEl.current?.parentElement?.querySelector<HTMLButtonElement>("[data-testid='mod-details-close']")?.focus();
+      listEl.current?.parentElement?.querySelector<HTMLButtonElement>("[data-testid='mod-details-close']")?.focus({ preventScroll: true });
     };
     if (typeof requestAnimationFrame === "function") requestAnimationFrame(focusClose);
     else focusClose();
@@ -325,6 +337,45 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
   };
 
   const listEl = useRef<HTMLUListElement>(null);
+  // A mod removed (from its More menu or the details panel): the dialog gives the focus back to the button that opened
+  // it, which goes with the row (or with the panel, which closes when its row goes), so the focus would fall to the page.
+  // It goes to the row that took the removed one's place, else the list's first. (Passive effects: the dialog's
+  // clean-up, which hands the focus back, runs before this one.)
+  const refocusAfterRemove = useRef<{ removed: string; next: string | null } | null>(null);
+  useEffect(() => {
+    const after = refocusAfterRemove.current;
+    if (rm || !after) return;
+    refocusAfterRemove.current = null;
+    const at = document.activeElement as HTMLElement | null;
+    const lost = !at || at === document.body || !!at.closest(".k-mod-detail")
+      || at.closest("li.k-mod")?.querySelector<HTMLElement>("button.k-mod-name")?.dataset.modKey === after.removed;
+    if (!lost) return;
+    const names = [...(listEl.current?.querySelectorAll<HTMLButtonElement>("button.k-mod-name") ?? [])].filter((b) => b.dataset.modKey !== after.removed);
+    (names.find((b) => b.dataset.modKey === after.next) ?? names[0])?.focus();
+  }, [rm]);
+  // The panel takes room the list had (its width beside it, its height under it): the row it shows is put back in the
+  // list's view, and in the column's (a short window), before the frame is painted, so a row low in the list is never
+  // left behind the panel or below the fold (./detailsView.ts)
+  const inspectedKey = detailMod?.key ?? null;
+  useLayoutEffect(() => {
+    if (!inspectedKey) return;
+    const list = listEl.current;
+    const row = list?.querySelector<HTMLElement>("li.inspected");
+    if (!list || !row) return;
+    revealDetail(list, row, list.parentElement?.querySelector<HTMLElement>(".k-mod-detail") ?? null);
+    // while it shows: the list can get shorter under the row, or be pushed down in a short window's scrolling column
+    // (the undo strip after a switch, the summary over the list, the window), and a row in sight is kept in sight with
+    // the panel (one the player scrolled away stays away). Observed: the list and the column's children.
+    if (typeof ResizeObserver === "undefined") return;
+    const column = scrollParentOf(list);
+    const ro = new ResizeObserver(() => {
+      const r = list.querySelector<HTMLElement>("li.inspected");
+      if (r) keepRowWhole(list, r, list.parentElement?.querySelector<HTMLElement>(".k-mod-detail") ?? null);
+    });
+    ro.observe(list);
+    for (const el of column ? [...column.children] : [list.closest(".k-mods")]) if (el) ro.observe(el);
+    return () => ro.disconnect();
+  }, [inspectedKey]);
   const keys = (e: KeyboardEvent) => {
     const el = e.target as HTMLElement;
     if (el.closest('[role="menu"], [role="dialog"]')) return;
@@ -356,7 +407,7 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
   useEffect(() => { setRmSettings(false); }, [rm, removing]);
   // Profile-local controls end at the identity change, never at a later data refresh.
   useLayoutEffect(() => {
-    setText(params.get("filter") ?? ""); setKind("");
+    setText(params.get("filter") ?? ""); setKind(""); setSide("");
     setSettings(null); setConfigs(null); setRm(null); setRemoving(null);
     setSource(null); setReplaceConfirm(null); setAckedClashesOpen(false);
     setDetailKey(null);
@@ -441,6 +492,13 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
     ];
   };
 
+  /** The details panel's own Turn off / Remove (the row's switch and More menu stay as they were). A mod found in the
+   *  game folder has neither: its fixes are on its row. */
+  const detailActions = (r: ModRow): ModDetailsActions | undefined => r.found ? undefined : {
+    toggle: loaded && (r.entry || r.lib) ? { on: r.on, onClick: () => mods.toggle(r, !r.on) } : undefined,
+    remove: { disabled: running, title: running ? t("mods.list.closeGameFirst") : undefined, onClick: () => setRm({ row: r, version: null }) },
+  };
+
   // ---- the bar: links that fit, the rest and the bulk switches in the More menu ----
   const navigate = useNavigate();
   const barEl = useRef<HTMLDivElement>(null);
@@ -514,7 +572,7 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
         {many && (
           <div className="k-mods-find">
             <WellInput label={t("mods.list.filter")} compact value={text} onChange={(e) => setText(e.target.value)} onClear={() => setText("")} wellStyle={{ flex: "1 1 130px", maxWidth: 250 }}
-              note={text || kind ? `${shown.length}/${mods.rows.length}` : undefined} />
+              note={text || kind || sideNow ? `${shown.length}/${mods.rows.length}` : undefined} />
             {kinds.length > 1 && (
               <Select aria-label={t("mods.list.kind")} className="k-mods-kind" value={kind} onChange={(v) => setKind(v as ModKind | "")}
                 options={[{ value: "", label: t("mods.list.everyKind") }, ...kinds.map((k) => ({ value: k, label: KIND_SHORT[k] }))]} />
@@ -532,6 +590,7 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
           {links.map((l) => <span key={l} className="k-link" data-link={l}>{linkText(l)}</span>)}
         </div>
       </div>
+      {many && <SideChips present={sides} counts={sideCount} total={named.length} value={sideNow} onChange={(v) => setSide(v as RowSide | "")} />}
       {undoHere && (
         <div className="k-mods-undo" role="status">
           <span className="k-mods-undo-text">{undoHere.text}</span>
@@ -592,8 +651,12 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
                   <button type="button" className="k-mod-name"
                     data-mod-key={r.key}
                     aria-expanded={detailMod?.key === r.key}
+                    aria-controls={detailMod?.key === r.key ? MOD_DETAILS_ID : undefined}
                     title={r.name !== r.id ? t("mods.list.nameWithId", { name: r.name, id: r.id }) : r.name}
-                    onClick={() => toggleDetail(r.key)}>
+                    // Enter or Space (a click with no pointer, detail 0): the focus goes into the panel, as from the More
+                    // menu's Details, so the keyboard need not Tab past every row after it to reach it (Escape comes back);
+                    // a pointer's click leaves the focus on the name
+                    onClick={(e) => { if (e.detail === 0 && detailMod?.key !== r.key) openDetails(r.key); else toggleDetail(r.key); }}>
                     {r.name}
                   </button>
                   {(r.found || r.note || r.age || (r.lib && noticeable(statusOf(updates.data, r.kind, r.id), r.entry?.version))) && (
@@ -636,6 +699,7 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
               row={detailMod}
               updateStatus={statusOf(updates.data, detailMod.kind, detailMod.id)}
               nexusEnabled={nexus}
+              actions={detailActions(detailMod)}
               onClose={() => closeDetails(true)}
             />
           )}
@@ -682,6 +746,7 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
           const target = rm!;
           try {
             const s = await removeMod(qc, target, check.users.data, async () => { mods.drop(target.row); return mods.edit.flush(); }, rmSettings);
+            if (!target.version) refocusAfterRemove.current = { removed: target.row.key, next: neighbourKey(shown, target.row.key) };
             toast.ok(target.version ? t("mods.list.removedVersion", { name: target.row.name, version: target.version }) : t("mods.list.removed", { name: target.row.name }));
             const notes = settingsNotes(s);
             if (notes) toast.info(t("shell.removeMod.settingsLeft"), notes, { ms: 0 });
