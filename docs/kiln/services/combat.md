@@ -304,7 +304,7 @@ double m = Combat.HealingReceivedOf(player.Entity);                        // 1 
   (`Kiln`) are scaled; natural regeneration (`Regeneration`) is not: it has its own stat (`Stat.HealthRegen`, the game's
   `HealthRechargeMod`).
 - **Order.** Kiln's own `EntityHealEvent` handler runs before every mod's handler, also their `EventPriority.Highest`
-  ones, whoever subscribed first (`Events.OnBeforeMods`, internal): every mod handler sees the scaled `Amount`
+  ones, whoever subscribed first (Kiln subscribes it ahead of every mod's handler): every mod handler sees the scaled `Amount`
   (`OriginalAmount` keeps the heal as it came) and can still change or cancel it.
 - **Cost.** The attribute is defined the first time anything names it (`Attributes.HealingReceived`,
   `Stat.HealingReceived`, a data file's key); from then on, or while a share exists, Kiln's heal handler is subscribed,
