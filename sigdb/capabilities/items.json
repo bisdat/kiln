@@ -2872,7 +2872,7 @@
             "keen::EquipmentSlot.Spell",
             "keen::EquipmentSlot.FishingBait"
           ],
-          "at": "native/services/items/storage_ammo_logic.h:96-108"
+          "at": "native/services/items/storage_ammo_logic.h:98-110"
         }
       ],
       "api": [
@@ -2882,8 +2882,8 @@
       "evidence": [
         "sigdb/symbols/server.d/storage-ammo-lookup.json:2",
         "native/services/items/storage_ammo.cpp:77-102",
-        "native/services/items/storage_ammo_logic.h:50-62",
-        "native/services/items/storage_ammo_logic.h:96-108"
+        "native/services/items/storage_ammo_logic.h:51-63",
+        "native/services/items/storage_ammo_logic.h:98-110"
       ],
       "confidence": "checked",
       "note": "GitHub #186. Static: the entry and the +0x74 lookup call match once on all nine pinned builds, and the lookup callee writes the cell only when it finds the page's Inventory (same shape on all nine). The layouts and the four EquipmentSlot values are checked against kiln.types before the hook is placed (layout_ok; host test storage_ammo_test). Declared in the shared server.d, placed on a game client only (a hosting game's server world holds the page and answers itself). Not run in a game client yet."

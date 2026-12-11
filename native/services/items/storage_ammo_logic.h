@@ -22,11 +22,12 @@ struct InstanceInfo {
 };
 // The game's buffer is 20 bytes: fill() writes only the cell and the item (bytes 0..11), never the C++ struct's tail
 // padding.
+// kiln-game-value: kiln.types keen::ItemInstanceInfo.slotId, .itemId, .pide (layout_ok, before the hook)
 static_assert(offsetof(InstanceInfo, item) == 8 && offsetof(InstanceInfo, pide) == 12 && offsetof(InstanceInfo, state) == 16,
               "keen::ItemInstanceInfo layout");
 
 // The equipment slots whose item the game selects where it lies (EquipLocationKind 4): ranged weapon, arrow, spell, bait.
-// kiln-game-value: keen::EquipmentSlot values, checked against kiln.types before the hook is placed (layout_ok below)
+// kiln-game-value: kiln.types keen::EquipmentSlot.RangedWeapon, .Arrow, .Spell, .FishingBait (layout_ok, before the hook)
 inline bool in_place_slot(uint8_t game_slot) { return game_slot == 12 || game_slot == 14 || game_slot == 15 || game_slot == 16; }
 
 // What the build's reflection (kiln.types) says of the layouts the hook relies on, gathered by storage_ammo.cpp; 0 or
@@ -48,6 +49,7 @@ inline constexpr uint8_t kInPlaceSlots[4] = {12, 14, 15, 16};
 // The layouts Kiln compiles in, against the build's: InstanceInfo above, a slot's selected cell at SlotSelection
 // + 8 * slot (the hook reads it there), and the four slot values. false names the first difference in *why.
 inline bool layout_ok(const LayoutFacts& f, const char** why) {
+    // kiln-game-value: kiln.types keen::ItemInstanceInfo (its size, the reflection's answer checked here)
     if (f.info_size != 20) return *why = "keen::ItemInstanceInfo is not 20 bytes", false;
     if (f.slot_at != offsetof(InstanceInfo, slot) || f.slot_size != 8 || f.item_at != offsetof(InstanceInfo, item) ||
         f.item_size != 4 || f.pide_at != offsetof(InstanceInfo, pide) || f.pide_size != 4)
