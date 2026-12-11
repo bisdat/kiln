@@ -24,6 +24,7 @@
 #include <string_view>
 #include <type_traits>
 
+#include "bounded_allocator.h"
 #include "hud_screens.h"
 #include "menu_scroll.h"
 
@@ -32,7 +33,7 @@ namespace kui::backpack_scroll {
 // Kiln's own bounds: 512 covers any uint8-indexed generic inventory (<=256 slots) plus equipment/currency/virtual views
 // across power-of-two doubling (128 -> 256 -> 512), while capping any single buffer well under 64 KiB.
 inline constexpr size_t kMaxUiItems = 512;
-inline constexpr size_t kMaxAllocAlign = 64;
+using kiln::bounded_allocator::kMaxAllocAlign;
 inline constexpr size_t kAllocTableSlots = 32;
 
 // Kiln's own layout margins (UI units / ratios): cap viewport height to leave room for header, both action bars and footer.
@@ -219,194 +220,14 @@ bool resolve_layout(Constant constant, const menu_scroll::ParamsLayout& params_l
     return true;
 }
 
-// ---- bounded allocator core (host-testable under ASan/UBSan) ----
-inline constexpr size_t kMaxLiveBlocks = 512;
-inline constexpr size_t kLiveTableSlots = 1024;  // power of 2, load factor <= 0.5
-
-// Trivially-destructible, thread-safe live-allocation registry (protects free_fn against foreign pointers and
-// double-frees even after mid-session turn-off or during process exit static teardown).
-struct LiveBlocks {
-    std::atomic_flag lock{};
-    size_t count = 0;
-    size_t reserved = 0;
-    uintptr_t slots[kLiveTableSlots]{};
-
-    static size_t hash_key(uintptr_t key) {
-        // kiln-game-value: not a game value: 64-bit Fibonacci hashing multiplier
-        return static_cast<size_t>((key * 0x9e3779b97f4a7c15ull) >> 54) & (kLiveTableSlots - 1);
-    }
-
-    void acquire() {
-        while (lock.test_and_set(std::memory_order_acquire)) {
-        }
-    }
-    void release() { lock.clear(std::memory_order_release); }
-
-    bool try_reserve() {
-        acquire();
-        const bool ok = (count + reserved) < kMaxLiveBlocks;
-        if (ok) ++reserved;
-        release();
-        return ok;
-    }
-
-    void cancel_reserve() {
-        acquire();
-        if (reserved > 0) --reserved;
-        release();
-    }
-
-    bool commit_insert(void* p) {
-        const uintptr_t key = reinterpret_cast<uintptr_t>(p);
-        acquire();
-        if (reserved > 0) --reserved;
-        if (!key || count >= kMaxLiveBlocks) {
-            release();
-            return false;
-        }
-        size_t idx = hash_key(key);
-        for (;;) {
-            const uintptr_t cur = slots[idx];
-            if (cur == key) {
-                release();
-                return false;
-            }
-            if (cur == 0) {
-                slots[idx] = key;
-                ++count;
-                release();
-                return true;
-            }
-            idx = (idx + 1) & (kLiveTableSlots - 1);
-        }
-    }
-
-    bool erase(void* p) {
-        const uintptr_t key = reinterpret_cast<uintptr_t>(p);
-        if (!key) return false;
-        acquire();
-        if (count == 0) {
-            release();
-            return false;
-        }
-        size_t idx = hash_key(key);
-        for (;;) {
-            const uintptr_t cur = slots[idx];
-            if (cur == 0) {
-                release();
-                return false;
-            }
-            if (cur == key) {
-                // Backward-shift deletion preserves probe chains without tombstones.
-                size_t hole = idx;
-                size_t scan = hole;
-                for (;;) {
-                    scan = (scan + 1) & (kLiveTableSlots - 1);
-                    const uintptr_t k = slots[scan];
-                    if (k == 0) {
-                        slots[hole] = 0;
-                        break;
-                    }
-                    const size_t home = hash_key(k);
-                    const size_t dist_hole = (hole - home) & (kLiveTableSlots - 1);
-                    const size_t dist_scan = (scan - home) & (kLiveTableSlots - 1);
-                    if (dist_hole < dist_scan) {
-                        slots[hole] = k;
-                        hole = scan;
-                    }
-                }
-                --count;
-                release();
-                return true;
-            }
-            idx = (idx + 1) & (kLiveTableSlots - 1);
-        }
-    }
-
-    void reset() {
-        acquire();
-        count = 0;
-        reserved = 0;
-        std::memset(slots, 0, sizeof slots);
-        release();
-    }
-};
-static_assert(std::is_trivially_destructible_v<LiveBlocks>);
-
-struct AllocatorStats {
-    std::atomic<uint64_t> live_blocks{0};
-    std::atomic<uint64_t> total_allocs{0};
-    std::atomic<uint64_t> total_frees{0};
-    std::atomic<uint64_t> refused_allocs{0};
-    std::atomic<uint64_t> refused_frees{0};
-    LiveBlocks live{};
-
-    void reset() {
-        live.reset();
-        live_blocks.store(0, std::memory_order_relaxed);
-        total_allocs.store(0, std::memory_order_relaxed);
-        total_frees.store(0, std::memory_order_relaxed);
-        refused_allocs.store(0, std::memory_order_relaxed);
-        refused_frees.store(0, std::memory_order_relaxed);
-    }
-};
-static_assert(std::is_trivially_destructible_v<AllocatorStats>);
-
-inline bool validate_alloc(size_t bytes, size_t alignment, size_t max_bytes, size_t min_align, size_t* out_align) {
-    if (bytes == 0 || bytes > max_bytes) return false;
-    if (min_align == 0 || (min_align & (min_align - 1)) != 0 || min_align > kMaxAllocAlign) return false;
-    if (alignment > kMaxAllocAlign) return false;
-    if (alignment != 0 && (alignment & (alignment - 1)) != 0) return false;
-    const size_t eff = alignment > min_align ? alignment : min_align;
-    if (eff == 0 || (eff & (eff - 1)) != 0 || eff > kMaxAllocAlign) return false;
-    if (out_align) *out_align = eff;
-    return true;
-}
-
-template <class RawAlloc>
-void* bounded_alloc(size_t bytes, size_t alignment, size_t max_bytes, size_t min_align, AllocatorStats* stats,
-                    RawAlloc raw_alloc) {
-    size_t eff_align = 0;
-    if (!validate_alloc(bytes, alignment, max_bytes, min_align, &eff_align)) {
-        if (stats) stats->refused_allocs.fetch_add(1, std::memory_order_relaxed);
-        return nullptr;
-    }
-    if (stats && !stats->live.try_reserve()) {
-        stats->refused_allocs.fetch_add(1, std::memory_order_relaxed);
-        return nullptr;
-    }
-    void* p = raw_alloc(bytes, eff_align);
-    if (!p) {
-        if (stats) {
-            stats->live.cancel_reserve();
-            stats->refused_allocs.fetch_add(1, std::memory_order_relaxed);
-        }
-        return nullptr;
-    }
-    if (stats) {
-        if (!stats->live.commit_insert(p)) {
-            stats->refused_allocs.fetch_add(1, std::memory_order_relaxed);
-            return nullptr;
-        }
-        stats->total_allocs.fetch_add(1, std::memory_order_relaxed);
-        stats->live_blocks.fetch_add(1, std::memory_order_relaxed);
-    }
-    return p;
-}
-
-template <class RawFree>
-void bounded_free(void* data, AllocatorStats* stats, RawFree raw_free) {
-    if (!data) return;
-    if (stats) {
-        if (!stats->live.erase(data)) {
-            stats->refused_frees.fetch_add(1, std::memory_order_relaxed);
-            return;
-        }
-        stats->total_frees.fetch_add(1, std::memory_order_relaxed);
-        stats->live_blocks.fetch_sub(1, std::memory_order_relaxed);
-    }
-    raw_free(data);
-}
+// ---- bounded allocator core (bounded_allocator.h: shared with kiln.items' sort work vectors, kiln#258) ----
+using kiln::bounded_allocator::AllocatorStats;
+using kiln::bounded_allocator::LiveBlocks;
+using kiln::bounded_allocator::bounded_alloc;
+using kiln::bounded_allocator::bounded_free;
+using kiln::bounded_allocator::kLiveTableSlots;
+using kiln::bounded_allocator::kMaxLiveBlocks;
+using kiln::bounded_allocator::validate_alloc;
 
 // ---- vector growth eligibility (plain byte reads/writes at resolved offsets) ----
 inline uint64_t read_u64(const uint8_t* p) {
@@ -560,6 +381,107 @@ inline void configure_params(uint8_t* params, uint8_t* bar, const uint8_t* cfg,
     menu_scroll::style_params(params, bar, cfg, params_layout);
     params[l.enable_content_drag] = 0;
     params[l.consume_input] = 0;
+}
+
+// ---- the chest backpack pane's viewport (kiln#258, based on sdfox945's prototype; feature ui.backpack_chest_viewport) ----
+// A transfer window with a backpack past 128 slots and a large chest registers a full slot widget for every cell of both
+// panes, and past what the game handles the split dialog and the lower backpack cells stop taking clicks (152 + 128
+// slots; 144 + 128 still work). BackpackGridDraw calls ItemSlot once per cell with a stack-local descriptor; with the
+// descriptor's draw byte clear ItemSlot only sizes the cell (its placeholder path), so a cell whose row is outside the
+// scroll viewport (and its one-row margins) keeps its place in the layout without a widget. The selected cell stays
+// a full slot (controller focus-follow needs it), and the margins give native navigation its next row.
+struct ViewportLayout {
+    int64_t descriptor = 0;  // the cell's slot descriptor, from BackpackGridDraw's rbp (signed)
+    size_t draw = 0;         // the descriptor's draw byte
+    size_t focus_link = 0;   // the pane context's selected slot: its inventory link (u32) ...
+    size_t focus_slot = 0;   // ... and its slot (u8)
+    size_t view_slot = 0;    // an item view's slot byte (its link is the view's first u32)
+};
+
+template <class Constant>
+bool resolve_viewport_layout(Constant constant, ViewportLayout* out) {
+    if (!out) return false;
+    int64_t d = 0, init = 0, draw = 0, link = 0, slot = 0, view_slot = 0;
+    if (!constant("ui/bp.viewport_descriptor", &d) || !constant("ui/bp.viewport_draw_init", &init) ||
+        !constant("ui/bp.viewport_item_draw", &draw) || !constant("ui/bp.viewport_focus_link", &link) ||
+        !constant("ui/bp.viewport_focus_slot", &slot) || !constant("ui/bp.viewport_item_slot", &view_slot))
+        return false;
+    // both frame slots are disp8 captures below rbp; the cell loop sets the draw byte of this descriptor afresh
+    const int64_t desc = static_cast<int8_t>(static_cast<uint8_t>(d));
+    const int64_t init_at = static_cast<int8_t>(static_cast<uint8_t>(init));
+    if (desc >= 0 || desc % 8 || draw <= 0 || draw >= 0x80 || init_at != desc + draw) return false;
+    // the selected slot is one {link u32, slot u8} pair, as the view's {link u32 at +0, slot u8}
+    if (link <= 0 || link >= 0x10000 || slot != link + static_cast<int64_t>(sizeof(uint32_t))) return false;
+    if (view_slot < static_cast<int64_t>(sizeof(uint32_t)) || view_slot >= 0x40) return false;
+    *out = ViewportLayout{desc, static_cast<size_t>(draw), static_cast<size_t>(link), static_cast<size_t>(slot),
+                          static_cast<size_t>(view_slot)};
+    return true;
+}
+
+// The wrapped chest backpack grid this frame (UI units): its cells, columns, row pitch, the scroll offset's top and the
+// viewport's height, and the cell that was selected in the last frame (-1: none). columns 0: no placeholders (the grid
+// fits the inline vectors, or the feature is off).
+struct ChestViewport {
+    uint64_t slots = 0;
+    uint8_t columns = 0;
+    float pitch = 0.0f;
+    float top = 0.0f;
+    float height = 0.0f;
+    int64_t selected = -1;
+};
+
+inline bool row_intersects(float row_top, float pitch, float view_top, float view_height) {
+    return row_top + pitch > view_top && row_top < view_top + view_height;
+}
+
+// Only past the inline vectors (the >128 slot growth): a backpack the game's own vectors hold draws as it always did.
+inline ChestViewport chest_viewport(const Layout& l, uint64_t slots, uint8_t columns, const Viewport& vp, float offset) {
+    ChestViewport v{};
+    if (!vp.wrap || slots <= l.inline_cap || slots > kMaxUiItems || columns == 0 || !std::isfinite(offset) ||
+        !std::isfinite(vp.row_pitch) || !std::isfinite(vp.height) || vp.row_pitch < kMinRowPitch || vp.height <= 0.0f)
+        return v;
+    v.slots = slots;
+    v.columns = columns;
+    v.pitch = vp.row_pitch;
+    v.top = std::max(0.0f, -offset);  // the scroll state holds the content's offset (0 or negative)
+    v.height = vp.height;
+    return v;
+}
+
+// True when cell `cell` draws as ItemSlot's sized placeholder: its row is outside the viewport and the one row beyond
+// each edge, it is not the selected cell, and not next to the cell selected in the last frame (a controller's next step
+// from a selection the stick scrolled away from lands on a full slot).
+inline bool cell_placeholder(const ChestViewport& v, uint64_t cell, bool selected) {
+    if (!v.columns || cell >= v.slots || selected) return false;
+    if (v.selected >= 0 && static_cast<uint64_t>(v.selected) < v.slots) {
+        const int64_t row = static_cast<int64_t>(cell / v.columns), col = static_cast<int64_t>(cell % v.columns);
+        const int64_t sel_row = v.selected / v.columns, sel_col = v.selected % v.columns;
+        if (row >= sel_row - 1 && row <= sel_row + 1 && col >= sel_col - 1 && col <= sel_col + 1) return false;
+    }
+    const float row_top = static_cast<float>(cell / v.columns) * v.pitch;
+    return !row_intersects(row_top, v.pitch, v.top - v.pitch, v.height + 2.0f * v.pitch);
+}
+
+// ---- the right stick on a transfer window (kiln#258) ----
+// The chest screen pushes no multi-scroller record, so every scroll view whose hot-key mask holds the stick bits
+// (ui/list.hot_keys, which Kiln's backpack view adds as the game's lists do) takes the right stick: the stick moved the
+// backpack pane while the selector was in the chest. In gamepad mode the stick goes to the pane with the selector.
+enum class StickPane { other, backpack, storage };
+
+inline bool stick_blocked(StickPane pane, bool selector_in_backpack) {
+    return (pane == StickPane::backpack && !selector_in_backpack) || (pane == StickPane::storage && selector_in_backpack);
+}
+
+// A stack copy of ScrollInputEval's parameter block without the stick bits (the caller's block is not changed); false
+// when the block has none of them (nothing to take away) or does not fit.
+inline bool prepare_stick_params(const uint8_t* in_params, uint8_t* out_params, size_t out_cap,
+                                 const menu_scroll::ParamsLayout& pl) {
+    if (!in_params || !out_params || pl.params_size == 0 || pl.params_size > out_cap || pl.hot_key_mask >= pl.params_size)
+        return false;
+    if ((in_params[pl.hot_key_mask] & pl.hot_keys) == 0) return false;
+    std::memcpy(out_params, in_params, pl.params_size);
+    out_params[pl.hot_key_mask] = static_cast<uint8_t>(in_params[pl.hot_key_mask] & ~pl.hot_keys);
+    return true;
 }
 
 // Prepares an isolated stack copy of ScrollInputEval's parameter block for dual-pane mouse-wheel routing without

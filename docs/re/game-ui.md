@@ -1286,3 +1286,74 @@ Definitions live in `sigdb/symbols/client.d/backpack-scroll.json` (feature `ui.b
   were run by sdfox945 on the prototype patch (+128 Large Backpack = 152 grid cells / 19 rows, 168 generic indices, 192
   views; mouse/controller scrolling and hotbar round-trip); the refactored upstream Kiln module (`backpack_scroll.cpp`)
   has not yet been run inside a live game client.
+
+### Expanded transfer windows: slot widgets and the right stick (kiln#258; client 27234833, also 27093864)
+
+Reported and bisected by sdfox945: with a 152-slot backpack and a 128-slot storage chest the split dialog's buttons and the
+backpack's lower cells ignored clicks (hover and the slider still worked; 136 and 144 slots worked); taking the growth off
+`ui/BackpackChestCollectSlots` alone (the pane then holds 128 cells) brought the clicks back, `ui/EntityChestStorageCollectSlots`
+alone did not, and neither did the scroll wrapper or the input hooks. The game copes with so many slot widgets in one
+window up to a limit between 272 and 280 of them (both panes and the dialog); which of its tables runs out is not proven
+(the likely one: "The widget limit" below).
+sdfox945's prototype (revision 7) drew the backpack cells outside the viewport as ItemSlot's sized placeholders, and a
+joined run then split from slot 152 and moved stacks in both panes. **[dis] [rt: prototype]**
+- **The cell loop.** `BackpackGridDraw` (`0xc04650`; `0xc043d0` on 27093864) draws a grid through `ItemSlot`
+  (`0xc0faf0`) once per cell: the loop head (`0xc04880`) takes `r14` = the item view of cell `r12` (`[rdi+0x10] +
+  r12*0x48`, `{link u32, slot u8 at +4}`) and `rsi` = the pane context; each cell zeroes its stack-local descriptor at
+  `rbp-0x50`, sets its draw byte `[rbp-0x38]` (`+0x18`) to 1 (`0xc049c0`), its cell size at `+0x74`, and calls
+  `ItemSlot(rcx rbp+0xa8, rdx descriptor, r8 rbp+0xc8, r9 = rsi)` at `0xc04bbf` (`ui/BackpackGridItemSlotCall`; `0xc0493f`
+  on 27093864). Only two callers: the Backpack tab (`0xb58eac`) and `GridContainerDraw` (`0xc053f0`, which passes its
+  first argument's first word as the context), and `GridContainerDraw` serves both panes of a transfer window:
+  `ChestBackpackPane` (`0xb59cd0`, called with `rcx = rsi` of `EntityChestWindow`, kept in r12, `0xb5a0ee`) and the storage
+  pane (`0xce7f60`, same `rcx`, `0xce8711`). So both panes share one context.
+- **The selected slot.** `ItemSlot` writes the focused cell's `{link, slot}` (8 bytes) into the context at `+0xc94`
+  (`0xc10754`; `EntityChestWindow` sets it per mode at `0xba8a54`, `0xba954b`), and the cell loop compares every cell
+  with it (`+0xc94` link, `+0xc98` slot): it is the selection of whichever pane has it.
+- **The placeholder.** `ItemSlot` keeps the descriptor in `r15` (`0xc0fb12`); with the draw byte clear (`0xc0fc2d`) it
+  only gives its frame the descriptor's cell size (`0x11fdf90`), ends it (`UiFrameEnd` `0xa46e00`) and returns a result
+  that is neither hovered nor focused, skipping the item, its input and its tooltip. The cell keeps its place in the grid.
+- **Kiln (`ui.backpack_chest_viewport`, `backpack_scroll.cpp`).** A checked tap on the ItemSlot call, only inside Kiln's
+  wrapped chest backpack grid past 128 slots, clears the draw byte of a cell whose row is outside the scroll viewport and
+  its one-row margins (the view's offset as the frame begins; the margins cover a row the view may show on the next
+  frame), unless it is the selected cell. In mouse mode that pane's scroll view uses local focus (sdfox945: with global
+  focus its offset went back when the pointer came back from the chest). The descriptor, draw byte, per-cell reset and
+  focus fields are sigdb captures checked against each other (`resolve_viewport_layout`).
+- **The right stick.** In `ScrollInputEval` (`0xd66e10`) the hot-key bits `0x18` (the scroll keys Kiln's view adds, as
+  the game's lists do: `ui/list.hot_keys`) push the view into the screen's multi-scroller record at `UiContext+0x33228`
+  when there is one, and only the record's target (`+0x10`, first registered by default, switched with actions 0x10 and
+  0x11, `0xda8450`) takes the stick; without a record every view with the bits takes it. `GameUiFrame` clears the record
+  each frame (`0xbdc94c`) and the chest screen's path (`0xc71b83` → `EntityChestWindow`) pushes none, so both the backpack
+  view and the storage pane scrolled with the stick wherever the selector was. Kiln (gamepad mode, while its backpack view
+  is on the window) gives the stick bits only to the pane with the selector: a backpack cell was the selected slot in the
+  last frame (the backpack view evaluates before its cells are drawn) → the storage pane's evaluation (`ui/ChestStorageScrollSize`
+  names its outer node) gets a copy without them; otherwise the backpack view's does. The game's own blocks are never
+  changed. In the trader and crafting modes Kiln does not know the right pane's outer node (only the storage pane has
+  `ui/ChestStorageScrollSize`), so there the backpack view loses the stick while the selector is elsewhere and the right
+  pane keeps it as before. Pinned by `backpack_scroll_sigdb_test.py` on both clients and `backpack_scroll_host_test.cpp`; Kiln's build not
+  run in a game yet.
+- **The widget limit (likely cause; review of kiln#258, static only) [dis] [inferred].** The UI system keeps a per-widget
+  button-state hash map at `+0x7158` (one `0x1f0`-byte record per widget id, up to 8 per-mouse-button press records,
+  count at `+0x1e8`). It is created with room for 256 entries and growth off (`0x11d18b3`: `0x11cb1d0(map, alloc, 0x100,
+  0)`; `0x11d1383` → `0x11caca0` on 27093864): 512 slots, "max entries" `+0x50` = 256, and its allocator word `+0` left
+  null. The find-or-insert (`0x11f1bc8`: `cmp [map+0x54], [map+0x50]; jae` → grow `0x12066a0`) fails at `0x12066bd`
+  with no allocator, so the lookup `0x11de270` returns null (`0x11de2b0`/`0x11de2b9`) and the click query `0x11e6090`
+  returns 0 (`0x11e60e7` → `0x11e66db`), silently. Hover does not use the map (`0x11e84d0` compares the hit-tested hover
+  id with the widget's id), so hover and tooltips keep working while clicks are lost, and entries already in the map keep
+  working (a per-frame sweep `0x1208630` drops only widgets that are gone): the split dialog's buttons and the cells
+  drawn last lose their clicks, as reported. Every full ItemSlot in a grid of mode 1 (both panes) queries buttons 1 and 2
+  on its own id (`0xc10220`, `0xc1023e` → `0x11e6090` → `0x11de270`); the placeholder path returns at `0xc0fc2d` before
+  them. Siblings built in the same block, also fixed: `+0x7100` (256, `0xc88`-byte records) and `+0x71b0` (128, the press
+  map of `0x11e5c40`). **Open:** one entry per full cell would fill 256 before 272 cells, yet 144 + 128 worked, so the
+  count per frame is not one per cell (the storage pane may register only part of its cells, or the queries insert only
+  in some states); not measured at run time. A cause fix would raise `+0x50` (for example to 448, below the 512 slots:
+  the probe loop walks the whole table, nothing moves) or give the map its own allocator (`+0x20` → `+0`, so the game's
+  4x rehash `0x12035e0`/`0x11f4b00` runs; records held across an insert would then move). Neither is done: both are game
+  writes on a hypothesis whose count does not match, with no client run to prove them; the placeholders have sdfox945's
+  joined runs behind them.
+- **Drags and dialogs over placeholders (review, static) [inferred].** A drag source registers every frame on ItemSlot's
+  full path only (`0xc10296` → `0xa48890`, a per-frame list of `0x400`), and the drag tracker `0xa42b00` reports a drag
+  (state 4, `0xa42bc1`) only for a source in that frame's list; the payload lives in the pane context (`0xd63230(r14 +
+  0x138, descriptor item)` at `0xc102bd`, `[r14+0xc80] = 1` at `0xc102f9`). So a mouse drag whose source cell scrolls more
+  than one row out of the viewport (it becomes a placeholder) may stop being reported as a drag: not run in a game. The
+  split dialog and the context menu keep their state in the pane context (`r14+0x13c/+0x144/+0x184`), not in the cell,
+  and the selected cell stays full, so they should survive.

@@ -843,12 +843,137 @@ void test_screens_viewport_and_params() {
     CHECK(kui::setting_with_env(0, kui::chat_setting(R"({"ui":{"backpackScroll":true}})", "backpackScroll", true)) == false);
 }
 
+// kiln#258 (based on sdfox945's prototype): the chest backpack pane's viewport (ItemSlot placeholders outside it) and
+// the right stick's pane.
+void test_chest_viewport_and_stick() {
+    // 1. the viewport layout from sigdb's captures (client 27234833 / 27093864)
+    Captures vc{{{"ui/bp.viewport_descriptor", 0xb0}, {"ui/bp.viewport_draw_init", 0xc8}, {"ui/bp.viewport_item_draw", 0x18},
+                 {"ui/bp.viewport_focus_link", 0xc94}, {"ui/bp.viewport_focus_slot", 0xc98}, {"ui/bp.viewport_item_slot", 4}}};
+    ViewportLayout vl{};
+    CHECK(resolve_viewport_layout(vc.fn(), &vl));
+    CHECK(vl.descriptor == -0x50 && vl.draw == 0x18 && vl.focus_link == 0xc94 && vl.focus_slot == 0xc98 && vl.view_slot == 4);
+    for (auto [name, value] : std::initializer_list<std::pair<const char*, int64_t>>{
+             {"ui/bp.viewport_draw_init", 0xc0},     // the per-cell reset is not this descriptor's draw byte
+             {"ui/bp.viewport_descriptor", 0x50},    // above rbp: not the stack-local descriptor
+             {"ui/bp.viewport_descriptor", 0xb4},    // misaligned
+             {"ui/bp.viewport_item_draw", 0},        {"ui/bp.viewport_item_draw", 0x80},
+             {"ui/bp.viewport_focus_slot", 0xc9c},   // not one {link, slot} pair
+             {"ui/bp.viewport_focus_link", 0},       {"ui/bp.viewport_item_slot", 2}, {"ui/bp.viewport_item_slot", 0x40}}) {
+        Captures bad = vc;
+        bad.values[name] = value;
+        if (std::string(name) == "ui/bp.viewport_descriptor") bad.values["ui/bp.viewport_draw_init"] = (value + 0x18) & 0xff;
+        ViewportLayout out{};
+        out.draw = 99;
+        CHECK(!resolve_viewport_layout(bad.fn(), &out));
+        CHECK(out.draw == 99);  // nothing written
+    }
+    {
+        Captures missing = vc;
+        missing.values.erase("ui/bp.viewport_item_slot");
+        CHECK(!resolve_viewport_layout(missing.fn(), &vl));
+    }
+
+    // 2. which cells take the placeholder: a 152-slot backpack (19 rows of 8) in a 640-high pane (10 rows of 64)
+    Layout l{};
+    CHECK(resolve_layout(valid_captures().fn(), valid_params_layout(), kFrameNodeOff, &l));
+    const Viewport vp = compute_chest_viewport(l, 1, 152, 8, 64.0f, 1080.0f, true);
+    CHECK(vp.wrap && vp.height == 640.0f && vp.row_pitch == 64.0f);
+    // vanilla and up to the inline vectors: every cell draws as it did
+    CHECK(chest_viewport(l, 128, 8, compute_chest_viewport(l, 1, 128, 8, 64.0f, 1080.0f, true), 0.0f).columns == 0);
+    CHECK(chest_viewport(l, 56, 8, compute_chest_viewport(l, 1, 56, 8, 64.0f, 1080.0f, true), 0.0f).columns == 0);
+    CHECK(chest_viewport(l, 152, 8, Viewport{}, 0.0f).columns == 0);                                    // not wrapped
+    CHECK(chest_viewport(l, 152, 8, vp, std::numeric_limits<float>::quiet_NaN()).columns == 0);         // no offset
+    CHECK(chest_viewport(l, 152, 0, vp, 0.0f).columns == 0);
+    CHECK(chest_viewport(l, kMaxUiItems + 1, 8, vp, 0.0f).columns == 0);
+    auto full_cells = [](const ChestViewport& v, int64_t selected) {
+        std::vector<uint64_t> full;
+        for (uint64_t c = 0; c < v.slots; ++c)
+            if (!cell_placeholder(v, c, static_cast<int64_t>(c) == selected)) full.push_back(c);
+        return full;
+    };
+    {
+        const ChestViewport top = chest_viewport(l, 152, 8, vp, 0.0f);  // at the top: rows 0..9 shown, row 10 the margin
+        CHECK(top.columns == 8 && top.top == 0.0f && top.height == 640.0f && top.pitch == 64.0f);
+        const auto full = full_cells(top, -1);
+        CHECK(full.size() == 88 && full.front() == 0 && full.back() == 87);
+        CHECK(cell_placeholder(top, 88, false) && cell_placeholder(top, 151, false));
+        CHECK(!cell_placeholder(top, 151, true));  // the selected cell stays a full slot wherever it is
+        CHECK(!cell_placeholder(top, 152, false));  // past the grid: not Kiln's to touch
+    }
+    {
+        const ChestViewport bottom = chest_viewport(l, 152, 8, vp, -(19.0f * 64.0f - 640.0f));  // scrolled to the end
+        CHECK(bottom.top == 576.0f);
+        const auto full = full_cells(bottom, -1);  // rows 9..18 shown, row 8 the margin: cells 64..151 (152 = slot 152)
+        CHECK(full.size() == 88 && full.front() == 64 && full.back() == 151);
+        CHECK(cell_placeholder(bottom, 63, false) && cell_placeholder(bottom, 0, false));
+        CHECK(!cell_placeholder(bottom, 0, true));
+    }
+    {
+        const ChestViewport mid = chest_viewport(l, 152, 8, vp, -100.0f);  // between rows: rows 1..11 partly shown
+        const auto full = full_cells(mid, 3);  // margins rows 0 and 12; cell 3 selected (in a margin row anyway)
+        CHECK(full.front() == 0 && full.back() == 103 && full.size() == 104);
+        CHECK(cell_placeholder(mid, 104, false) && !cell_placeholder(mid, 104, true));
+        const ChestViewport positive = chest_viewport(l, 152, 8, vp, 30.0f);  // an offset above the top reads as 0
+        CHECK(positive.top == 0.0f);
+    }
+    {
+        // the cells next to the last frame's selected cell stay full slots (a controller's next step lands on one)
+        ChestViewport top = chest_viewport(l, 152, 8, vp, 0.0f);
+        top.selected = 150;  // row 18, column 6: rows 17..18, columns 5..7
+        auto full = full_cells(top, -1);
+        CHECK(full.size() == 88 + 6);
+        for (uint64_t c : {141ull, 142ull, 143ull, 149ull, 150ull, 151ull}) CHECK(!cell_placeholder(top, c, false));
+        CHECK(cell_placeholder(top, 140, false) && cell_placeholder(top, 148, false) && cell_placeholder(top, 133, false));
+        top.selected = 144;  // row 18, column 0: no column -1
+        full = full_cells(top, -1);
+        CHECK(full.size() == 88 + 4 && !cell_placeholder(top, 136, false) && !cell_placeholder(top, 145, false));
+        top.selected = 152;  // past the grid: ignored
+        CHECK(full_cells(top, -1).size() == 88);
+        top.selected = 40;   // inside the viewport: nothing more
+        CHECK(full_cells(top, -1).size() == 88);
+    }
+    // the one-row margins keep every row the pane may show on the next frame in a full slot when it scrolls up to a row
+    for (float off = 0.0f; off >= -576.0f; off -= 16.0f) {
+        const ChestViewport v = chest_viewport(l, 152, 8, vp, off);
+        const ChestViewport next = chest_viewport(l, 152, 8, vp, std::max(-576.0f, off - 64.0f));
+        for (uint64_t c = 0; c < 152; ++c) {
+            const float row_top = static_cast<float>(c / 8) * 64.0f;
+            if (row_intersects(row_top, 64.0f, next.top, next.height)) CHECK(!cell_placeholder(v, c, false));
+        }
+    }
+
+    // 3. the right stick: only the pane with the selector keeps the stick keys
+    CHECK(!stick_blocked(StickPane::backpack, true) && stick_blocked(StickPane::backpack, false));
+    CHECK(stick_blocked(StickPane::storage, true) && !stick_blocked(StickPane::storage, false));
+    CHECK(!stick_blocked(StickPane::other, true) && !stick_blocked(StickPane::other, false));
+    const ms::ParamsLayout pl = valid_params_layout();
+    uint8_t src[0x200]{}, dst[0x200]{}, snapshot[0x200]{};
+    for (size_t i = 0; i < pl.params_size; ++i) src[i] = static_cast<uint8_t>((i * 5 + 1) & 0xff);
+    src[pl.hot_key_mask] = static_cast<uint8_t>(0x01u | 0x06u | pl.hot_keys);
+    std::memcpy(snapshot, src, sizeof src);
+    CHECK(prepare_stick_params(src, dst, sizeof dst, pl));
+    CHECK(std::memcmp(src, snapshot, sizeof src) == 0);
+    CHECK(dst[pl.hot_key_mask] == 0x07u);  // the wheel and the other keys stay, the stick keys go
+    for (size_t i = 0; i < pl.params_size; ++i)
+        if (i != pl.hot_key_mask) CHECK(dst[i] == src[i]);
+    src[pl.hot_key_mask] = 0x07u;  // no stick keys: nothing to take away
+    CHECK(!prepare_stick_params(src, dst, sizeof dst, pl));
+    src[pl.hot_key_mask] = pl.hot_keys;
+    CHECK(!prepare_stick_params(nullptr, dst, sizeof dst, pl));
+    CHECK(!prepare_stick_params(src, nullptr, sizeof dst, pl));
+    CHECK(!prepare_stick_params(src, dst, pl.params_size - 1, pl));
+    ms::ParamsLayout bad = pl;
+    bad.hot_key_mask = bad.params_size;
+    CHECK(!prepare_stick_params(src, dst, sizeof dst, bad));
+}
+
 }  // namespace
 
 int main() {
     test_layout_resolution();
     test_bounded_allocator_and_vectors();
     test_screens_viewport_and_params();
+    test_chest_viewport_and_stick();
     std::printf("backpack_scroll_test: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

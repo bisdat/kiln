@@ -25,6 +25,9 @@ void xfer_mod_begin(bool silent, bool dry_run = false);
 bool xfer_mod_end();
 
 void xfer_init();                       // after resolve(): E.transfer_ok says whether hooks are possible at all
+// The game's sort of an inventory with more pages than its work vectors hold inline (kiln#258, sort_workspace.cpp):
+// subscribes items/SortTxReady when items.sort_workspace_growth resolves; at load, after resolve().
+void sort_workspace_init();
 void xfer_set_step(uint64_t step);      // tick thread, Pre
 KilnResult xfer_add_rule(KilnOwner owner, const KilnItemsTransferRule* rule, uint64_t* handle);
 KilnResult xfer_add_handler(KilnOwner owner, KilnItemsTransferFn fn, void* user, uint64_t* handle);

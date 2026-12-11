@@ -3435,6 +3435,10 @@ inline constexpr TapDesc kTaps_Ui_GridContainerDraw[] = {
     {"gridAfterDraw", "ui/BackpackChestGridAfterDraw", "ui.backpack_scroll", KILN_GF_TAP_OBSERVE, true, 0ull, 0ull},
 };
 
+inline constexpr TapDesc kTaps_Ui_BackpackGridDraw[] = {
+    {"itemSlotCall", "ui/BackpackGridItemSlotCall", "ui.backpack_chest_viewport", KILN_GF_TAP_OBSERVE, true, KILN_GF_REG_RBP | KILN_GF_REG_R12 | KILN_GF_REG_RDX | KILN_GF_REG_R14 | KILN_GF_REG_R9, 0ull},
+};
+
 inline constexpr TapDesc kTaps_Ui_ChestRightPane[] = {
     {"storageScrollSize", "ui/ChestStorageScrollSize", "ui.backpack_scroll", KILN_GF_TAP_OBSERVE, true, KILN_GF_REG_RBP, 0ull},
 };
@@ -4040,6 +4044,7 @@ inline constexpr FuncDesc kFunctions[] = {
     {"ui.drawDamageLabels", "Draw Damage Hit Labels", "ui/DrawDamageLabels", "ui.damage_numbers", 0x00360231u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER, 2u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_DrawDamageLabels, 2u},
     {"ui.chestBackpackPane", "Chest Backpack Pane Builder", "ui/BackpackChestCollectSlots", "ui.backpack_scroll", 0x00360232u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_ChestBackpackPane, 3u},
     {"ui.gridContainerDraw", "Grid Container Draw", "ui/BackpackChestGridDrawCall", "ui.backpack_scroll", 0x00360233u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_GridContainerDraw, 2u},
+    {"ui.backpackGridDraw", "Backpack Grid Draw", "ui/BackpackGridDraw", "ui.backpack_chest_viewport", 0x00360241u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_BackpackGridDraw, 1u},
     {"ui.chestRightPane", "Chest Right Pane Builder", "ui/ChestStorageScrollSize", "ui.backpack_scroll", 0x00360234u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Ui_ChestRightPane, 1u},
     {"players.attrRecompute", "Players: Attribute Recompute", "players/AttrRecompute", "", 0x0036023bu, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL, 2u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
     {"players.skillUiRebuild", "Players: Skill Tree UI Rebuild", "players/SkillUiRebuild", "players.skills", 0x0036023cu, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_ANY, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL, 3u, 0u, KILN_SIG_BOOL, 1u, false, nullptr, 0u},
@@ -4619,6 +4624,7 @@ inline constexpr KilnSig kSigs[] = {
     {sizeof(KilnSig), 1u, kParams_Ui_DoCachedHealthWidgets, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 1u, kParams_Ui_ComputeWidgetAlpha, KILN_SIG_F32, 4u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 2u, kParams_Ui_DrawDamageLabels, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
