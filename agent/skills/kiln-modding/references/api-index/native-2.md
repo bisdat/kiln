@@ -2,6 +2,15 @@
 
 One line per row: header, `Table.row`, @offset, mod API, comment (native.md says more).
 
+## services/kiln_eml_startup.h
+### KilnEmlStartupApiV1 — 56 bytes
+- kiln_eml_startup.h `KilnEmlStartupApiV1.attach` @8 `0.2.12`
+- kiln_eml_startup.h `KilnEmlStartupApiV1.witness_wait` @16 `0.2.12`
+- kiln_eml_startup.h `KilnEmlStartupApiV1.witness_recheck` @24 `0.2.12`
+- kiln_eml_startup.h `KilnEmlStartupApiV1.native_terminal` @32 `0.2.12`
+- kiln_eml_startup.h `KilnEmlStartupApiV1.outcome` @40 `0.2.12`
+- kiln_eml_startup.h `KilnEmlStartupApiV1.published_identity` @48 `0.2.12`
+
 ## services/kiln_eml_values.h — service `kiln.eml.values`
 ### KilnEmlValuesApiV1 — 144 bytes
 - kiln_eml_values.h `KilnEmlValuesApiV1.arena_create` @8 `0.2.12` — Returns a creator-host CONTROL lease, not the public identity.arena ID.

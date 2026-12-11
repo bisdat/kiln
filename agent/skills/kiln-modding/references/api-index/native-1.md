@@ -76,7 +76,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_abilities.h `KilnAbilitiesApi.buff_apply_item` @320 `0.2.47` — Appended item-aware buff request.
 
 ## services/kiln_action_speed.h — service `kiln.combat.speed`
-### KilnActionSpeedApi — 72 bytes
+### KilnActionSpeedApi — 88 bytes
 - kiln_action_speed.h `KilnActionSpeedApi.set_rates` @8 `0.2.28` — Replaces the whole table: defaults (KILN_ACTION_KINDS rates for every player) and 'count' per-player sets...
 - kiln_action_speed.h `KilnActionSpeedApi.status` @16 `0.2.28`
 - kiln_action_speed.h `KilnActionSpeedApi.item_kinds` @24 `0.2.28` — The classified items of this process (kiln.items' catalog; KILN_ERR_UNAVAILABLE until it is read, as on a...
@@ -85,6 +85,8 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_action_speed.h `KilnActionSpeedApi.weapon_classes` @48 `0.2.37` — The game's weapon classes known here (read from the game's data, or a guest's from the server): *count =...
 - kiln_action_speed.h `KilnActionSpeedApi.set_weapon_classes` @56 `0.2.37` — A guest: the server's classes (count \<= KILN_ACTION_CLASSES; ids 1..32, each once).
 - kiln_action_speed.h `KilnActionSpeedApi.combo_speed` @64 `0.2.37` — How much skill nodes shorten an item's light-attack combo in the game's own data (kiln#172: the game's...
+- kiln_action_speed.h `KilnActionSpeedApi.set_item_rates` @72 `upcoming` — Replaces the mods' item layer: 'count' rows (count \<= KILN_ACTION_ITEM_RATES_MAX, item != 0, no item twice).
+- kiln_action_speed.h `KilnActionSpeedApi.registry_item_rates` @80 `upcoming` — The items registry's factors here (its attackSpeed field, through kiln.internal.actionspeed): *count = how...
 
 ## services/kiln_assets.h — service `kiln.assets`
 ### KilnAssetsApi — 296 bytes
@@ -521,12 +523,3 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_eml_archive.h `KilnEmlArchiveApiV1.attribute_evaluate` @128 `0.2.12`
 - kiln_eml_archive.h `KilnEmlArchiveApiV1.error_copy` @136 `0.2.12` — since sfi -- pure immutable error transport, never IO/codec replay.
 - kiln_eml_archive.h `KilnEmlArchiveApiV1.error_release` @144 `0.2.12`
-
-## services/kiln_eml_startup.h
-### KilnEmlStartupApiV1 — 56 bytes
-- kiln_eml_startup.h `KilnEmlStartupApiV1.attach` @8 `0.2.12`
-- kiln_eml_startup.h `KilnEmlStartupApiV1.witness_wait` @16 `0.2.12`
-- kiln_eml_startup.h `KilnEmlStartupApiV1.witness_recheck` @24 `0.2.12`
-- kiln_eml_startup.h `KilnEmlStartupApiV1.native_terminal` @32 `0.2.12`
-- kiln_eml_startup.h `KilnEmlStartupApiV1.outcome` @40 `0.2.12`
-- kiln_eml_startup.h `KilnEmlStartupApiV1.published_identity` @48 `0.2.12`
