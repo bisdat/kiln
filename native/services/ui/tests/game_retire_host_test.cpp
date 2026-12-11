@@ -13,6 +13,7 @@ void chat_input_frame_end(uintptr_t) {}
 void chat_click_after_frame(uintptr_t) {}
 void input_poll_window() {}
 void input_set_ui_state(uint8_t) {}
+void input_xinput_game_ready(const char*) {}  // game.cpp at the first UI screen (greeneye-pad-freeze)
 void own_world_poll() {}
 void page_after_frame(uintptr_t, uint64_t) {}
 void popups_after_frame(uintptr_t, uint64_t) {}

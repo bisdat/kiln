@@ -202,6 +202,7 @@ void overlay_guard_drawn() { ++guard_drawn_calls; }
 void overlay_guard_tools(bool*, bool*) {}
 void input_attach(HWND) {}
 void input_capture_changed() {}
+void input_xinput_game_ready(const char*) {}  // vk.cpp at the first swapchain (greeneye-pad-freeze)
 bool wheel_active() { return false; }
 void wheel_cancel_undrawable() {}
 void announce_failure() {}
