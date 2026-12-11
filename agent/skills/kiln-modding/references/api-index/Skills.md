@@ -118,7 +118,7 @@ enum: Unknown, Queued, Sent, Consumed, Applied, Delivered, Superseded, TimedOut,
 - `Class { get; set; } -> string?` — "Warrior", "Mage", "Ranger" or "Neutral": the node's colour on the SKILLS page.
 - `Configs { get; set; } -> IReadOnlyDictionary<uint, double>?` — Number configs of the node's effect (or of `GameNodeEdit.Like`'s) to change: config id (0x...) -> value.
 - `Cost { get; set; } -> int?` — Skill points (per level for a node with levels), 0..65535.
-- `Hidden { get; set; } -> bool?` — True: the node leaves the tree (the SKILLS page no longer draws it, its links go).
+- `Hidden { get; set; } -> bool?` — True: the node leaves the tree (the SKILLS page no longer draws it, its links go, the nodes after it move up one index).
 - `Icon { get; set; } -> Guid?` — A UiTexture GUID for its icon.
 - `IconFile { get; set; } -> string?` — A PNG for its icon (absolute, or relative to the kiln folder; a data file's: to the mod folder).
 - `Like { get; set; } -> GameNodeRef?` — Another node whose effect to take: its program, config values, tooltip values, icon and (without...
@@ -131,7 +131,8 @@ enum: Unknown, Queued, Sent, Consumed, Applied, Delivered, Superseded, TimedOut,
 - `References { get; set; } -> IReadOnlyDictionary<uint, Guid>?` — GUID configs of the effect to change: config id -> GUID, e.g. the AttributeReference `0x36f0ee47` of an attribute...
 - `RemoveLinks { get; set; } -> IReadOnlyList<GameNodeRef>?` — Links to take away (either way).
 - `Scales { get; set; } -> IReadOnlyDictionary<uint, double>?` — Scale factors of the effect's scaled configs (how much more each level gives).
-- `SetAttribute(Guid attribute, double amount) -> GameNodeEdit` — The node raises `attribute` (its GUID) by `amount`.
+- `SetAttribute(AttributeId attribute, double amount) -> GameNodeEdit` — The node raises `attribute` by `amount`: its `AttributeId.Guid` (the game's GUID, or a stand-in with the same id)...
+- `SetAttribute(Guid attribute, double amount) -> GameNodeEdit` — The node raises `attribute` (its GUID, the attribute's AttributeReference) by `amount`.
 - `Texts { get; set; } -> IReadOnlyDictionary<string, (string Name, string Description, string? PerLevel)>?` — language ("en", "de", "*") -> (name, description, perLevel): the node's own texts on the SKILLS page.
 - `Type { get; set; } -> string?` — "PassiveSkill", "Attribute" or "ActiveSkill" (never "Root": the game never stores a root in a character's list).
 - `UnlocksAbility { get; set; } -> Guid?` — The Ability_* item the node unlocks; `Guid.Empty`: none.
