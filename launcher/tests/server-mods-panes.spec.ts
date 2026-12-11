@@ -123,6 +123,33 @@ test("right-click on a server mod opens its menu; Kiln.Admin can't be removed; S
   await expect(lib.getByRole("menuitem", { name: "Show in Library" })).toBeVisible();
 });
 
+test("a Library row's Open folder opens the mod's copy in the server's mods folder; Open library copy is always there", async ({ page }) => {
+  await open(page, "/about");
+  await mock(page, (m) => m.serverMods.put([{
+    id: "weather-plus", name: "Weather Plus", version: "1.4.2", folder: "weather-plus", enabled: true,
+    source: { kind: "kiln", id: "weather-plus", version: "1.4.2", hash: "kdh1:" + "a".repeat(64) }, clients: "mod", state: "loaded", kind: "kiln",
+  }]));
+  await go(page, "/servers/lab/mods");
+  // on the server: its copy there, and the Library copy as the other item
+  await libRow(page, "weather-plus").locator("b").click({ button: "right" });
+  const on = page.getByRole("menu", { name: "More for Weather Plus" });
+  await expect(on.getByRole("menuitem", { name: "Open folder", exact: true })).toHaveAttribute("title", /server's mods folder/);
+  await on.getByRole("menuitem", { name: "Open folder", exact: true }).click();
+  await expect.poll(() => mock(page, (m) => m.openedPaths())).toEqual(["kiln/mods/weather-plus"]);
+  await libRow(page, "weather-plus").locator("b").click({ button: "right" });
+  await page.getByRole("menu", { name: "More for Weather Plus" }).getByRole("menuitem", { name: "Open library copy", exact: true }).click();
+  await expect.poll(async () => (await mock(page, (m) => m.openedPaths())).length).toBe(2);
+  expect((await mock(page, (m) => m.openedPaths()))[1]).toContain("weather-plus");
+  // not on the server: Open library copy only, and its tooltip says why
+  await libRow(page, "big-stacks").locator("b").click({ button: "right" });
+  const off = page.getByRole("menu", { name: "More for Big Stacks" });
+  await expect(off.getByRole("menuitem", { name: "Open library copy", exact: true })).toHaveAttribute("title", /Library's copy.*not on this server/);
+  await expect(off.getByRole("menuitem", { name: "Open folder", exact: true })).toHaveCount(0);
+  await off.getByRole("menuitem", { name: "Open library copy", exact: true }).click();
+  await expect.poll(async () => (await mock(page, (m) => m.openedPaths())).length).toBe(3);
+  expect((await mock(page, (m) => m.openedPaths()))[2]).toContain("big-stacks");
+});
+
 test("removing a mod that changes skill costs warns first and offers to keep it", async ({ page }) => {
   await open(page, "/about");
   await putArchitect(page);
@@ -329,6 +356,12 @@ test("a rented server asks the same before a mod that changes skill costs comes 
   await go(page, `/servers/${encodeURIComponent(id)}`);
   const row = page.locator("li[data-folder=free-airborne-architect]");
   await expect(row.locator('[data-effect="skill-costs"]')).toBeVisible({ timeout: 8000 });
+  // a rented server's files are not on this PC: a Library row has Open library copy only, and it says why
+  await libRow(page, "big-stacks").locator("b").click({ button: "right" });
+  const rented = page.getByRole("menu", { name: "More for Big Stacks" });
+  await expect(rented.getByRole("menuitem", { name: "Open library copy", exact: true })).toHaveAttribute("title", /not on this PC/);
+  await expect(rented.getByRole("menuitem", { name: "Open folder", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
 
   const remove = async () => {
     await row.getByRole("button", { name: "More for free-airborne-architect" }).click();

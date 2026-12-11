@@ -392,7 +392,13 @@ list's right-click menu have Open folder for a server on this PC.
   - **Right-click** on a server row (or its `...`): Switch on/off, Update to..., Remove, Show in files (the mod's file
     or folder selected in the file manager), Copy path, Copy id, Open its settings (Configs with its file picked),
     Open its log (Logs, Mods tab, its log picked), and while the server runs Reload, Unload, Load (or Try again for a
-    failed one). On a Library row: Add to <server>, Add another version..., Show in Library.
+    failed one). On a Library row: Add to <server>, Add another version..., Show in Library, Open folder (when the mod is on
+    the server and the server is on this PC) and Open library copy (always). Since 0.2.0-dev.32.37 (HTR) **Open folder** on a
+    Library row opens the mod's copy in the server's mods folder (`libraryRowFolders` in `serverModsModel.ts`:
+    `kiln/mods/<id>`, `kiln/native/<id>`, an engine's folder, `kiln/disabled/...` for one that is switched off). A mod that
+    is not on the server, and every mod of a rented server, has Open library copy only, and its tooltip says why ("...: it
+    is not on this server" / "...: this server's files are not on this PC"). There is no Open game folder here: the
+    server's own folder is the one on the page's head and Overview (Open folder, Copy path).
   - **Match a profile...** (header): the player's profiles as cards, then `server_mods_match` (`manage::match_plan`):
     what goes on (adds and updates of the profile's enabled mods a server runs), what comes off (the server's mods not
     in the profile, or off in it; never Kiln.Admin), and as notes what is there already, what players only need, and

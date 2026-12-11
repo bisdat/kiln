@@ -362,6 +362,7 @@ pub fn run() {
             commands::compat::mod_age,
             commands::found::found_scan,
             commands::found::found_add,
+            commands::found::mod_folders,
             commands::cook::cook_plan,
             commands::cook::cook_run,
             commands::cook::boot_snapshot_run,

@@ -280,6 +280,7 @@ pub const NAMES: &[&str] = &[
     "mod_age",
     "found_scan",
     "found_add",
+    "mod_folders",
     "cook_plan",
     "cook_run",
     "boot_snapshot_run",

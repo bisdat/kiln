@@ -93,6 +93,7 @@ export async function removeMod(qc: QueryClient, target: RemoveTarget, shown: { 
   } finally {
     void qc.invalidateQueries({ queryKey: ["library_list"] });
     void qc.invalidateQueries({ queryKey: ["found_scan"] });
+    void qc.invalidateQueries({ queryKey: ["mod_folders"] });
   }
   return removed;
 }

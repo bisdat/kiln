@@ -18,6 +18,13 @@ pub async fn found_scan(game_id: String, profile_id: String) -> Result<FoundRepo
     blocking(move || found::scan_ids(&dirs()?, &crate::state::game(&game_id)?, &profile_id)).await
 }
 
+/// Where each mod of `profile_id` is installed in the game (kiln_manage::mod_folder): the folder "Open folder" opens, and
+/// the kinds that get "Open game folder". Stat calls only; a mod with no folder in the game is listed without one.
+#[tauri::command]
+pub async fn mod_folders(game_id: String, profile_id: String) -> Result<kiln_manage::mod_folder::ModFolders, Error> {
+    blocking(move || kiln_manage::mod_folder::folders_ids(&dirs()?, &crate::state::game(&game_id)?, &profile_id)).await
+}
+
 /// Imports the found mod at `path` (a `FoundMod.path`) into the Library and adds it to the profile, as one task (result:
 /// AddReport). When the profile is active in the game, the game's profile.json is written again too.
 #[tauri::command]

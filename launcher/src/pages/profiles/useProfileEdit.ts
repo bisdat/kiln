@@ -134,6 +134,7 @@ export function useProfileEdit(id: string) {
     qc.invalidateQueries({ queryKey: ["profile_resolve", id] });
     // drop-ins and the profile's own mods decide what loads from the game folder
     qc.invalidateQueries({ queryKey: ["found_scan"] });
+    qc.invalidateQueries({ queryKey: ["mod_folders"] });
   };
 
   /** Applies `edit` (to a copy) and saves it after any edits before it. */

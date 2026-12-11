@@ -421,7 +421,7 @@ export default function RentedServer({ id }: { id: string }) {
                   <PaneDrop at={drag.at} pane="server" text={t("servers.mods.dropAdd", { server: name })} />
                 </div>
                 <LibraryPane server={name} rows={libShown} all={libAll} total={libAll.length} loading={lib.isLoading} q={lq} onQ={setLq} picked={libPicked} onPicked={setLibPicked}
-                  onAdd={(list) => void addRows(list)} onVersions={otherVersion} onShow={(l) => nav(`/?filter=${encodeURIComponent(l.entry.name)}`)} drag={drag} disabled={!canWrite} />
+                  onAdd={(list) => void addRows(list)} onVersions={otherVersion} onShow={(l) => nav(`/?filter=${encodeURIComponent(l.entry.name)}`)} remote drag={drag} disabled={!canWrite} />
               </div>
               {status.leftovers.length > 0 && <p className="k-hint">{t("servers.rented.mods.leftovers", { count: status.leftovers.length })}</p>}
             </Card>

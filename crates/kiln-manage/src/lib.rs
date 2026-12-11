@@ -139,6 +139,7 @@ pub mod emf_deps;
 pub mod game_files;
 pub mod restore_data;
 pub mod found;
+pub mod mod_folder;
 pub mod own_loaders;
 pub mod shroudforge;
 pub mod sf_startup;
