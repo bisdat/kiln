@@ -199,8 +199,12 @@ Combat.OnDamageCalculated((ref DamageCalculation h) => { if (Random.Shared.NextD
   attribute adds to the Adder; `Stat.Of(attr, ModAttributeSlot.Base)` / `.Multiplier` pick a slot.
 - **Grants are the game's**: `Modifies = { [Stat.Of(attr)] = v }` in a perk, status, talent or affix; armour
   `Bonus = { [EquipBonus.Of(attr)] = v }` (a worn program for the wearer, tooltip line "+15% Spell Echo" on Kiln clients);
-  JSON names it by key. Game data names it by `attr.Guid` (generic attribute perk `937e39f4`). Nothing is saved: grants re-apply
-  on load; `attr.Add/Set` from code (server tick) last while the entity is in the world.
+  JSON names it by key, also in a data file read before the code defines it (the ids come from the key; an undefined key is
+  logged once). Game data names it by `attr.Guid` (generic attribute perk `937e39f4`). Taking a grant back is exact (fixed
+  point: equip/unequip never drifts). Nothing is saved: grants re-apply on load; `attr.Add/Set` from code (server tick) last
+  while the entity is in the world.
+- **Reload / unload**: `Define` again keeps ids and values (new Default/Min/Max/formula apply to every value at once); when
+  the mod unloads its attributes leave `Attributes.Mods` and the panel and lose their formula, values stay.
 - **Reads**: `attr.Get(entity)` any thread, never waits, also inside combat hooks. Joined client: players' values the server
   sent on `kiln:attributes`; vanilla clients see nothing, effects still run on the server.
 - **Formula**: `Formula = (in AttributeFormulaInput i) => i.Value + 0.01 * i.Get(otherAttr)`, about 5 times a second on the
