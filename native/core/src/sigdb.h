@@ -33,7 +33,10 @@
 namespace kiln::sigdb {
 
 // overlay: the active build pack's definitions overlay (packs.h; empty for none), applied after <side>.d/*.json; one
-// that does not load refuses the definitions (false).
+// that does not load refuses the definitions (false). With <side>.parts.json beside the side file the .d files it
+// lists load, and an unlisted one only when it is newer than the list (otherwise it is an older install's: ignored,
+// named in kiln.log); a .d file that defines a name another file has is left out whole, the side file's, a listed
+// file's or else the newer file's kept (sigdb.cpp load_definitions; write_report's "definitions" says which).
 bool load_and_resolve(const std::filesystem::path& definitions, const std::filesystem::path& overlay = {});
 // Whether `file` loads as a definitions overlay over `definitions` (and its .d files) as load_and_resolve would apply it
 // (nothing resolves): false with the reason. An overlay is refused when a key is given twice in one object, a feature's

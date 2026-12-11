@@ -15,8 +15,16 @@ definitions match it unchanged. The client's .d set is therefore composed:
     "features": [...]} drops base entries. Use it to port the few patterns that differ on the client.
   - client.d/<name>.json without "extends": a standalone client definition; it replaces server.d/<name>.json.
 
-    python3 tools/sigport/sides.py compose client <out dir>      write the composed client.d (deploy)
+    python3 tools/sigport/sides.py compose client <out dir>      write the composed client.d (deploy) and its parts list
+    python3 tools/sigport/sides.py parts <dir>/<side>.d           write <dir>/<side>.parts.json for the files there
     python3 tools/sigport/sides.py list client                   show where each file comes from
+
+The parts list (<side>.parts.json beside <side>.d, {"format": 1, "side": ..., "files": [...]}) names the release's .d
+files: the core loads those, and a file an older install left in <side>.d (an update by hand over FTP replaces files
+but deletes none) is ignored and named in kiln.log instead of clashing with this release's files; an unlisted file
+newer than the list loads with a warning, and loses every clash to a listed one (native/core/src/sigdb.cpp
+load_definitions). Every deploy of a .d folder writes it (stage.sh, deploy-server.sh, client.sh through compose), so a
+deploy that copies .d files without it leaves the folder's earlier list behind.
 """
 import copy
 import json
@@ -76,6 +84,18 @@ def compose(side, symbols_dir=REPO_SYMBOLS):
     return out
 
 
+def write_parts(d_dir):
+    """<d_dir>/../<side>.parts.json naming every *.json in d_dir (<side>.d); returns its path."""
+    d_dir = Path(d_dir)
+    if not d_dir.name.endswith(".d"):
+        raise SystemExit(f"{d_dir}: not a <side>.d folder")
+    side = d_dir.name[:-2]
+    out = d_dir.parent / f"{side}.parts.json"
+    files = sorted(p.name for p in d_dir.glob("*.json"))
+    out.write_text(json.dumps({"format": 1, "side": side, "files": files}, indent=2) + "\n")
+    return out
+
+
 def merged(definitions):
     """<side>.json + its composed .d files as one doc, like the core sees it. Prints duplicate-name failures."""
     definitions = Path(definitions)
@@ -106,6 +126,11 @@ def main(argv):
         for name, doc, src in compose(argv[1]):
             (out / name).write_text(json.dumps(doc, indent=2) + "\n")
             print(f"{name:20s} {src}")
+        if out.name == f"{argv[1]}.d":
+            write_parts(out)
+        return 0
+    if len(argv) == 2 and argv[0] == "parts":
+        print(write_parts(argv[1]))
         return 0
     print(__doc__)
     return 2

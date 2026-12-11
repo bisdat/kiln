@@ -113,6 +113,8 @@ const KilnBootInternalApi* boot_internal_table() { return &boot_internal_own; }
 
 namespace kiln {
 namespace {
+// api.cpp's services' owner_create (outside the block since 6b784f3c), which services_api_from hands to Kiln's services
+KilnOwner KILN_CALL api_owner_create_service(KilnStr) { return 0; }
 #include "service_access.inc"
 }  // namespace
 }  // namespace kiln
@@ -444,6 +446,8 @@ int main() {
           "without build metadata no DLL is trusted, not even one exporting the same version-only identity");
     check(!grant_internal(5, version, why) && why.find("without build metadata") != std::string::npos,
           "load_one's API selection refuses and says the core has no build metadata");
+    check(plugin_stamp_warning("kiln-x.dll", version + "+20261114.8e0303a").empty() && plugin_stamp_warning("kiln-x.dll", "").empty(),
+          "without build metadata no kiln/plugins DLL is named as another build's (the core trusts none)");
     check(api_register_service_services(5, later, &table) == KILN_ERR_INVALID_ARGUMENT && !api_service_services(later, 1),
           "the refused DLL's owner never became a service owner: no internal table through any KilnApi");
 #else
@@ -456,7 +460,13 @@ int main() {
     check(!grant_internal(6, version, why) && why.find("is not this core's") != std::string::npos &&
               api_register_service_services(6, later, &table) == KILN_ERR_INVALID_ARGUMENT,
           "a core-only rebuild over stale service DLLs: the stale DLL's owner gets no internal access");
-    check(why.find("stage kiln-core.dll and kiln/services from one build") != std::string::npos,
+    check(plugin_stamp_warning("kiln-x.dll", stamped).empty(), "a kiln/plugins DLL of this build: no warning");
+    check(plugin_stamp_warning("kiln-x.dll", "").empty(), "a kiln/plugins DLL without a stamp (anyone's): no warning");
+    check(plugin_stamp_warning("kiln-x.dll", version + "+20261114.8e0303a")
+                  .find("kiln-x.dll: built with another Kiln (" + version + "+20261114.8e0303a; this core is " + stamped) == 0,
+          "a kiln/plugins DLL of another Kiln build (an older install's leftover): load_one names it with both builds");
+    check(why.find("an older install left in kiln/services") != std::string::npos &&
+              why.find("stage kiln-core.dll and kiln/services from one build") != std::string::npos,
           "... and kiln.log says how to fix it (G8's lab r1: one stale build of the services turned the Gate's tables off)");
     check(grant_internal(5, stamped, why) && api_register_service_services(5, later, &table) == KILN_OK &&
               api_service_services(later, 1) == &table,
@@ -471,8 +481,9 @@ int main() {
     KilnApi expected = plugins;
     expected.service = &api_service_services;
     expected.register_service = &api_register_service_services;
+    expected.owner_create = &api_owner_create_service;
     check(std::memcmp(&services, &expected, sizeof services) == 0,
-          "the services' KilnApi is the plugins' one with its own lookup and registration");
+          "the services' KilnApi is the plugins' one with its own lookup, registration and owner_create");
     // A plugin hands its KilnApi a live service owner's ID for an unused internal name.
     alive.insert(4);
     service_owner_add(4);

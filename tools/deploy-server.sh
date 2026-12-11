@@ -202,6 +202,7 @@ rm -rf "$k/locales" && mkdir -p "$k/locales" && install -m 644 "$repo"/runtime/l
 install -m 644 "$repo/sigdb/symbols/server.json" "$k/sigdb/server.json"
 rm -rf "$k/sigdb/server.d" && mkdir -p "$k/sigdb/server.d"
 cp "$repo"/sigdb/symbols/server.d/*.json "$k/sigdb/server.d/" 2>/dev/null || true
+python3 "$repo/tools/sigport/sides.py" parts "$k/sigdb/server.d" >/dev/null  # the .d files the core loads (sides.py)
 cp "$repo"/sigdb/builds/server/*.json "$k/sigdb/builds/server/" 2>/dev/null || true
 rm -rf "$k/sigdb/mods/server"
 for override in "$repo/sigdb/mods/server/"*.json; do

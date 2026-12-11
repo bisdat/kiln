@@ -132,7 +132,8 @@ Updating Kiln
 -------------
 1. Stop the server.
 2. Delete kiln/dotnet, kiln/host, kiln/services and kiln/sigdb (Kiln's own files; your mods, settings and data are
-   elsewhere).
+   elsewhere). FTP replaces files but never deletes old ones: skip this and the old files stay. Kiln ignores old files
+   in kiln/sigdb and says so in kiln.log ("old Kiln files found"); delete the folder and upload it again then.
 3. Upload the new pack the same way, replacing dinput8.dll and the files in kiln/.
    Changed kiln/kiln.json? Don't replace it, or redo your change afterwards.
 4. Start the server and check kiln/logs/kiln.log.

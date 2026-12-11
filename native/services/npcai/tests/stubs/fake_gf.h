@@ -26,6 +26,7 @@ struct GfHost {
     std::atomic<uintptr_t> fail_target{0};
     std::atomic<int> subscribes{0};
     std::atomic<int> unsubscribes{0};
+    std::atomic<int> refusals{0};  // installs refused (fail_all, fail_target)
     std::atomic<uint64_t> next_hook{1};
 
     std::unique_ptr<kiln::gate::GameFunctionsCore> core;
@@ -49,8 +50,10 @@ struct GfHost {
                                        void*, KilnHandle* out) {
         auto* self = static_cast<GfHost*>(ctx);
         const uintptr_t ft = self->fail_target.load(std::memory_order_relaxed);
-        if (self->fail_all.load(std::memory_order_relaxed) || (ft && target == ft) || !target)
+        if (self->fail_all.load(std::memory_order_relaxed) || (ft && target == ft) || !target) {
+            self->refusals.fetch_add(1, std::memory_order_relaxed);
             return KILN_ERR_UNAVAILABLE;
+        }
         if (self->on_install) self->on_install(target);
         if (out) *out = self->next_hook.fetch_add(1, std::memory_order_relaxed);
         return KILN_OK;

@@ -30,6 +30,7 @@ cp "$repo/native/core/compat-rules.json" "$k/"
 cp "$repo/runtime/locales/"*.json "$k/locales/"
 cp "$repo/sigdb/symbols/server.json" "$k/sigdb/"
 cp -r "$repo/sigdb/symbols/server.d" "$k/sigdb/"
+python3 "$repo/tools/sigport/sides.py" parts "$k/sigdb/server.d" > /dev/null  # the .d files the core loads
 cp "$repo/sigdb/builds/server/"*.json "$k/sigdb/builds/server/"
 mkdir -p "$k/sigdb/engine/server"  # kiln.engine's runtime profiles (no compiled fallback since 0.2.0-dev.32.15)
 cp "$repo/sigdb/engine/server/"*.json "$k/sigdb/engine/server/"

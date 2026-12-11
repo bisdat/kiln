@@ -196,7 +196,10 @@ A service name that starts with `kiln.internal.` is Kiln-internal:
   `+nogit.<nonce>` in a source export without git (one random nonce per build directory, shared by that build's core
   and DLLs). A core without build metadata grants no DLL internal access (a matching version alone is not a build). A
   stale or foreign DLL in `kiln/services`, or any DLL under such a core, loads as before, without internal access, with
-  a warning in kiln.log and the row `kiln.<svc>.internal` unavailable (`service-older`) saying why;
+  a warning in kiln.log and the row `kiln.<svc>.internal` unavailable (`service-older`) saying why. Since
+  0.2.0-dev.32.37 a DLL in `kiln/plugins` whose stamp is another build's (most often a file an older install left there:
+  an update by hand replaces files but deletes none) gets a warning too (`plugin <file>: built with another Kiln ...`);
+  it loads as before, without the trust this build's own plugins get;
 - `KilnApi.register_service` publishes it and `KilnApi.service` resolves it only through the `KilnApi` the core hands to
   those DLLs (whose `register_service` also checks the owner). Plugins, managed mods, early plugins and foreign DLLs get
   the other `KilnApi`: its `register_service` refuses every `kiln.internal.*` name with `KILN_ERR_INVALID_ARGUMENT` and
