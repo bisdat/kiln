@@ -188,7 +188,9 @@ mods have none either ([kiln.settings](services/settings.md#no-limits-for-mods-s
   field writes, blocking and the typed return/after link on the actual game function (see [Lab tests](#lab-tests)), on
   1796228137 the static check found 27054986's body and call site but for moved addresses (setxplab not rerun there).
   `hit` also resolves uniquely on server 26430253 (RVA `0x190fb0`), but has no server damage-behavior proof, so it
-  stays **client-only** (on 27054986 its third anchor differs too). On other builds the target stays off:
+  stays **client-only** (on 27054986 and every later build its third anchor differs too: on client 27234833 and server
+  27235125 the healthChange copy it anchors, `mov [rbx+0xbc],esi` at +0x94f, is gone from the function, whose HitEvent
+  fill is a block copy now, so sigdb's `set/Hit.health_copy` resolves on no current build). On other builds the target stays off:
   `Hooks.rule` returns nil with a yellow line, as on SET.
   `kiln.log` has a `[set] Catalog:` line per target. Return/after rules remain enabled for `combat_xp`, including the
   upstream client builds; actual player XP awards and client-side after behavior still need a real-client observation.
@@ -263,7 +265,7 @@ must still be the file's. A name that does not resolve turns off only its entry:
 game build" or "Anchor 3 differs" in `Features()` and kiln.log (before, "Pattern: pattern not found in the game's code"
 or "Pattern: pattern is ambiguous: N matches").
 No sigdb feature lists these names, so they turn nothing else off. `tests/set_catalog_sigdb_test.py --exe ...` checks
-that every build finds the same functions and anchors as the patterns compiled in until 0.2.0-dev.32.15 (on the seven
+that every build finds the same functions and anchors as the patterns compiled in until 0.2.0-dev.32.15 (on the nine
 exes Kiln has: `combat_xp` on all, `hit` on client 26430625 and server 26430253, its third anchor elsewhere) and that
 losing any one name changes no feature.
 ## Remaining overlay differences
