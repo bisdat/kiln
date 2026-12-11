@@ -21,5 +21,9 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../Kiln.Api/Kiln.Api.csproj" Private="false" />
+    <!-- Players.AimPoint (0.2.0-dev.32.37): the view ray is kiln.queries' voxel ray -->
+    <ProjectReference Include="../Kiln.Queries/Kiln.Queries.csproj" Private="false" />
+    <!-- Players.RespawnPointOf (0.2.0-dev.32.37): the spawn point entities -->
+    <ProjectReference Include="../Kiln.World/Kiln.World.csproj" Private="false" />
   </ItemGroup>
 </Project>

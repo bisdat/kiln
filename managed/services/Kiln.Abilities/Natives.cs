@@ -558,6 +558,44 @@ public static unsafe partial class Abilities
             return new NativeResult(true, null, hash);
         }
 
+        /// <summary>Kiln's own synchronous native "kiln.&lt;Name&gt;" (since 0.2.0-dev.32.37: kiln.AimPoint), registered by
+        /// the core's owner 0, which alone may take the reserved prefix (abilities.cpp t_native_register_sync). Its typed
+        /// declaration first, so programs that pass another type are refused. No mod owns it: it stays for the process,
+        /// and a world's setup puts it into each new native registry. Tick thread, not inside a native call.</summary>
+        /// <returns>Ok, or why the core refused it (registry full, no slot, a name taken).</returns>
+        /// <exception cref="KilnUnavailableException"><c>abilities.natives.sync</c> is off here.</exception>
+        internal static NativeResult RegisterKiln(string full, NativeSyncHandler handler, params NativeArg[] args)
+        {
+            if (!full.StartsWith("kiln.", StringComparison.Ordinal) || !ValidName(full))
+                throw new ArgumentException($"native {full}: Kiln's own natives are kiln.<Name>", nameof(full));
+            Game.AssertTickThread();
+            AbilitiesCaps.Require(AbilitiesCaps.NativesSync);
+            var t = AbilitiesNative.V2(nameof(AbilitiesNative.TableV2.NativeRegisterSync));
+            if (t == null) throw new KilnUnavailableException(AbilitiesCaps.NativesSync, "kiln.abilities is older than 0.2.0-dev.29");
+            DeclareTyped(full, args);
+            AbilitiesDispatch.Ensure();
+            var entry = AbilitiesDispatch.AddSync(full, handler, null);
+            var bytes = Encoding.UTF8.GetBytes(full);
+            uint hash = 0, refusal = 0;
+            int rc;
+            fixed (byte* p = bytes)
+                rc = t->NativeRegisterSync(0, new NativeStr { Ptr = p, Len = (nuint)bytes.Length }, (uint)args.Length,
+                    AbilitiesDispatch.SyncDispatcher, (void*)entry.Id, &hash, &refusal);
+            if (rc != AbilitiesNative.Ok)
+            {
+                AbilitiesDispatch.RemoveSync(entry);
+                var why = refusal != AbilitiesNative.RefusedNone ? AbilitiesNative.Refusal(refusal)
+                    : rc == AbilitiesNative.InvalidArgument ? "this kiln.abilities takes no Kiln-owned natives (older than 0.2.0-dev.32.37)"
+                    : AbilitiesNative.Describe(rc);
+                Backend.Current.Log(0, LogLevel.Warn, $"kiln.abilities: Kiln's native {full} was not registered: {why}");
+                return new NativeResult(false, why, hash != 0 ? hash : AbilitiesNative.Fnv(full));
+            }
+            entry.Hash = hash;
+            Names[hash] = full;
+            Backend.Current.Log(0, LogLevel.Info, $"kiln.abilities: Kiln's native {full} (0x{hash:x8}, argc {args.Length}) registered");
+            return new NativeResult(true, null, hash);
+        }
+
         /// <summary>Where the Kiln native <paramref name="hash"/> stands (any thread): one registered before the server
         /// world existed waits for its registry, and the world's setup can still refuse it for room
         /// (<see cref="NativeState.Refused"/>, and its mod gets a <see cref="NativeRegistrationRefusedEvent"/>).</summary>

@@ -29,8 +29,13 @@ struct Slot {
     uint32_t handle = 0, flags = 0;
     uint64_t account = 0;
     uint8_t id[16] = {};
+    uint32_t respawn = 0;        // record + g_off_id + kRespawnAfterId (docs/re/players.md: +0x70 beside the id at +0x50)
+    bool respawn_read = false;
     bool used = false;
 };
+// The record copies the world's KnownCharacter {characterId +0, baseId +0x10, lastRespawnPoint +0x20} to the CharacterId's
+// place (0x7aded0, docs/re/characters.md), and PlayerSpawnInfoChangeEvent's handler (0x7aedc0) updates it there.
+constexpr int64_t kRespawnAfterId = 0x20;  // kiln-game-value: kept: KnownCharacter.lastRespawnPoint is +0x20 from characterId, read beside the sigdb capture characters/rec.character (docs/re/characters.md); lab-checked through PlayerSpawnInfoChangeEvent (aim-effects-test); reviewed by lane spells-aim-effects, no sigdb capture yet
 std::mutex g_mutex;
 std::array<Slot, KILN_PLAYERS_MAX_SLOTS> g_slots;
 
@@ -92,6 +97,9 @@ void KILN_CALL on_pre(const KilnTickInfo*, void*) {
         if (!guarded_copy(&handle, rec, 4) || !guarded_copy(&account, rec + static_cast<uintptr_t>(g_off_account), 8) ||
             !guarded_copy(id, rec + static_cast<uintptr_t>(g_off_id), 16))
             continue;
+        uint32_t respawn = 0;
+        const bool respawn_read = g_off_id + kRespawnAfterId + 4 <= g_stride &&
+                                  guarded_copy(&respawn, rec + static_cast<uintptr_t>(g_off_id + kRespawnAfterId), 4);
         std::lock_guard lock(g_mutex);
         Slot& s = g_slots[i];
         if (s.flags & KILN_CHARACTER_SIMULATED) continue;
@@ -100,6 +108,10 @@ void KILN_CALL on_pre(const KilnTickInfo*, void*) {
             continue;
         }
         const bool changed = !s.used || s.handle != handle || s.account != account || std::memcmp(s.id, id, 16) != 0;
+        if (respawn_read && (!s.respawn_read || s.respawn != respawn) && !changed)
+            logf(KILN_LOG_INFO, "characters: slot %u: respawn point 0x%08x", i, respawn);
+        s.respawn = respawn;
+        s.respawn_read = respawn_read;
         s.used = true;
         s.handle = handle;
         s.account = account;
@@ -108,18 +120,23 @@ void KILN_CALL on_pre(const KilnTickInfo*, void*) {
         if (changed) {
             char text[37];
             guid_text(id, text);
-            logf(KILN_LOG_INFO, "characters: slot %u handle 0x%x: character %s, account %016llx", i, handle, text, static_cast<unsigned long long>(account));
+            logf(KILN_LOG_INFO, "characters: slot %u handle 0x%x: character %s, account %016llx, respawn point 0x%08x", i, handle, text,
+                 static_cast<unsigned long long>(account), respawn);
         }
     }
 }
 
 KilnResult fill(uint32_t slot, const Slot& s, KilnCharacterInfo* out) {
-    if (!out || out->size < sizeof(KilnCharacterInfo)) return KILN_ERR_INVALID_ARGUMENT;
+    if (!out || out->size < KILN_CHARACTER_INFO_V1_SIZE) return KILN_ERR_INVALID_ARGUMENT;
     out->slot = slot;
     out->handle = s.handle;
     out->flags = s.flags;
     out->account = s.account;
     std::memcpy(out->id, s.id, 16);
+    if (out->size >= sizeof(KilnCharacterInfo)) {  // since 0.2.0-dev.32.37
+        out->respawn = s.respawn;
+        out->respawn_flags = s.respawn_read ? KILN_CHARACTER_RESPAWN_READ : 0u;
+    }
     return KILN_OK;
 }
 

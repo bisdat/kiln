@@ -47,6 +47,8 @@
          own player (PlayerStorageMirror.cs) -->
     <ProjectReference Include="../Kiln.Network/Kiln.Network.csproj" Private="false" />
     <ProjectReference Include="../Kiln.Players/Kiln.Players.csproj" Private="false" />
+    <!-- Items.GiveOrDrop (0.2.0-dev.32.37): what does not fit drops as the game's pickup -->
+    <ProjectReference Include="../Kiln.Spawn/Kiln.Spawn.csproj" Private="false" />
     <ProjectReference Include="../Kiln.Client/Kiln.Client.csproj" Private="false" />
     <!-- G11b: kiln:gemSockets, Kiln's own declared registry of the gem sockets (GemSocketRegistry.cs, its binder) -->
     <ProjectReference Include="../Kiln.Registry/Kiln.Registry.csproj" Private="false" />

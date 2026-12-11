@@ -533,7 +533,8 @@ typedef struct KilnAbilitiesApi {
      * from then on the hash answers 0x1F. `fn` and `user` must stay valid until every in-flight call returns, including after removal.
      * KILN_OK: *out_hash set. INVALID_ARGUMENT: a bad name, argc or fn (*out_refusal 0), or a refusal (*out_refusal is
      * KILN_NATIVE_REFUSED_*). UNAVAILABLE: no natives on this build. REVOKED (since 0.2.0-dev.32.24, bugs-1206): the
-     * core revoked `owner` (see release_owner; *out_refusal 0). */
+     * core revoked `owner` (see release_owner; *out_refusal 0). Since 0.2.0-dev.32.37 owner 0 (the core) registers
+     * Kiln's own "kiln.<Name>" natives here and only those; any other owner's "kiln.*" name is INVALID_ARGUMENT. */
     KilnResult(KILN_CALL* native_register_sync)(KilnOwner owner, KilnStr name, uint32_t argc, KilnNativeWrapFn fn,
                                                 void* user, uint32_t* out_hash, uint32_t* out_refusal);
     /* any thread. Counters of the native thunks (KilnNativeCounters; set out->size first). */

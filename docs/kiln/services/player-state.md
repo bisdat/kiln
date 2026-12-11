@@ -70,6 +70,55 @@ byte `aim`). The convention:
   <0.9396926, -0.34202015, ...>`, `the game's QuatRotate(camera, (0,0,1)) gives the same direction`, `a player entity no
   client ever drove has no aim`. A real client's camera: guided check `players.aim`.
 
+## Aim point (since 0.2.0-dev.32.37)
+`Players.AimPoint(player, maxRange = 50)` is the point a player aims at, as a ground-target spell picks it: what the
+camera's view ray meets first. It returns an `AimTarget` or null.
+```csharp
+if (Capabilities.Is("players.aim") && Capabilities.Is("players.positions") && Capabilities.Is("queries.voxel_ray")
+    && Players.AimPoint(player, 30) is { OnGround: true } aim)
+    Log.Info($"{player} aims at {aim.Position}, {aim.Distance:F1} m away");   // e.g. Explosions.Explode(aim.Position, ...)
+```
+- **The ray.** It goes from the camera along `Direction` (see "Aim"), starting where it passes the player's chest
+  (1.5 m above where they stand). A wall behind the player is never the point, and `maxRange` (more than 0, at most
+  `Players.MaxAimRange` = 200) is counted from there.
+- **The answer** (`AimTarget.Kind`):
+  - `Surface`: the first voxel surface (terrain or a building) within the range;
+  - `Ground`: the ray met nothing, so the point is the ground below the ray's end;
+  - `Air`: there is no ground within 100 m below the end either, so the point is the ray's end.
+- `OnGround` is true for the first two. `Distance` is metres from the chest, `From` is the chest, `Aim` is the camera,
+  and `YawDegrees` is the heading from the player to the point.
+- **Null** means not known now. Either the entity is no player in game, its client sent no camera yet, or the ray
+  was refused (`NotLoaded`, or the step's ray budget is spent). Ask again next step.
+- **Limits.** Voxel rays see no creatures, props or players: a player who aims at a wolf gets the ground behind it. The
+  call casts one ray, and a second when the first meets nothing. Both come from the step's shared budget of 64
+  ([queries.md](queries.md#the-budget)).
+- Server, tick thread. Capabilities `players.aim`, `players.positions`, `queries.voxel_ray` and `queries.ground`;
+  `KilnUnavailableException` when one is off.
+- Impact programs read the same point through the native `kiln.AimPoint`
+  ([abilities.md](abilities.md#kilnaimpoint-since-020-dev3237)). Blocks place effects, zones and summons there with
+  `at: "aim"` ([blocks.md](../modding/blocks.md)).
+
+## Respawn point (since 0.2.0-dev.32.37)
+`Players.RespawnPointOf(player)` says where a player respawns. It returns a `RespawnPoint` or null, and is meant for a
+recall teleport: `Teleport.ToSpawnPoint(player, point.SpawnPoint)` lands on the spawn point's pads, as a respawn does.
+Blocks have `teleport: { to: "respawn" }` ([blocks.md](../modding/blocks.md)).
+- **Where it comes from.** The game keeps a character's respawn point in the player record as a scene id, next to the
+  CharacterId: record + 0x70, the world's `KnownCharacter.lastRespawnPoint` ([docs/re/characters.md](../../re/characters.md),
+  [players.md](../../re/players.md)). kiln.characters reads it every step (`KilnCharacterInfo.respawn`, since
+  0.2.0-dev.32.37). The spawn point is the entity with the game's `PlayerSpawnPoint` whose `StoredSceneId` is that id.
+- **Kinds** (`RespawnPoint.Kind`, the game's `PlayerSpawnType`): `StartLocation`, `SavePoint`, `Base` (a Flame
+  Altar) and `NoRespawn`. `DisplayName` names the kind in words.
+- **No respawn point of its own.** Scene id 0 means the player returns to the world's start location. Kiln picks the
+  nearest start location, and `IsDefault` is true.
+- `SceneId` is the record's id, `SpawnPoint` the entity, and `Position` where it stands.
+- **Null** means not known: no player in game with that entity, the record was not read (an older kiln.characters, a
+  build without the record offset), or the spawn point is not in the server world now and was never seen there.
+- **Cost.** One pass over the world's spawn points every 5 s at most. Spawn points seen once are remembered by scene
+  id, so a far altar whose entity went away is still found.
+- Server, tick thread.
+- **Lab** (`mods/tests/aim-effects-test`, a new lab bot, so its respawn point is the start location): see the lab notes
+  in the 0.2.0-dev.32.37 release. A real Flame Altar respawn point needs a played character: client check.
+
 ## Changing the jump type
 
 Since 0.2.0-dev.32.2, `Players.OnJumpSelecting` changes the game's **candidate** jump type before the caller consumes it.

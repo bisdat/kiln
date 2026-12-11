@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: MIT
+// kiln.AimPoint (since 0.2.0-dev.32.37, More Spells K3): the point a player aims at, for Impact programs. A program cannot
+// cast a voxel ray (docs/kiln/services/queries.md: refused inside a world program), so Kiln casts them in Pre, on the tick
+// thread, and keeps the answer per player; the native reads that answer inside the program's call (job thread, no ray).
+// Docs: docs/kiln/services/abilities.md, "kiln.AimPoint".
+//
+// What is refreshed, and when (the step's 64 rays are shared by every mod):
+//  - nothing until something asks: a block that places at the aim (AimCache.Want) or a first call of the native;
+//  - a player whose aim a program asked for in the last 2 s: every step (hot);
+//  - every other player in game: two a step, in turn (cold), so a first call finds an answer a few steps old;
+//  - one view ray per player at the longest range asked for, and a ground ray below the end of each shorter range the view
+//    ray passes (or every range when it met nothing); at most RaysPerStep rays a step for all of it.
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.Numerics;
+
+namespace Kiln;
+
+/// <summary>One player's aim as the cache last saw it: the view ray's first surface (if within the longest range asked for)
+/// and the ground below the end of each range asked for that the ray did not reach a surface within.</summary>
+internal sealed record AimEntry(long Ticks, ulong Step, WorldPosition Chest, float CameraYaw, double MaxRange,
+    WorldPosition? Surface, double SurfaceDistance, IReadOnlyDictionary<float, WorldPosition?> GroundAt);
+
+internal static class AimCache
+{
+    /// <summary>The range a program asks for when it leaves the native's range not connected.</summary>
+    internal const float DefaultRange = (float)Players.DefaultAimRange;
+    /// <summary>A cached answer older than this is no answer.</summary>
+    internal const long MaxAgeMs = 1000;
+    /// <summary>How long a player stays hot after a program asked for their aim.</summary>
+    internal const long HotMs = 2000;
+    /// <summary>Cold players refreshed per step, in turn.</summary>
+    internal const int ColdPerStep = 2;
+    /// <summary>The most rays the cache casts in one step.</summary>
+    internal const int RaysPerStep = 12;
+    /// <summary>The most ranges kept: the ones asked for last.</summary>
+    internal const int MaxRanges = 4;
+
+    private static readonly ConcurrentDictionary<uint, long> Hot = new();
+    private static readonly ConcurrentDictionary<float, long> Ranges = new();
+    private static volatile IReadOnlyDictionary<uint, AimEntry> _entries = new Dictionary<uint, AimEntry>();
+    private static int _cold;
+    private static volatile bool _demand, _off;
+    private static IDisposable? _tick;
+    private static int _started;
+
+    /// <summary>Tests: the clock in milliseconds (null: Environment.TickCount64).</summary>
+    internal static Func<long>? Clock;
+    private static long Now => Clock?.Invoke() ?? Environment.TickCount64;
+
+    /// <summary>The range rounded up to half a metre, within 0.5..<see cref="Players.MaxAimRange"/>: one cache entry serves
+    /// every range that rounds to it.</summary>
+    internal static float Key(float range) =>
+        !float.IsFinite(range) || range <= 0 ? DefaultRange : MathF.Min((float)Players.MaxAimRange, MathF.Max(0.5f, MathF.Ceiling(range * 2) / 2));
+
+    /// <summary>Something will ask for aims within <paramref name="range"/> metres (a block that places at the aim): the
+    /// cache keeps that range and starts. Any thread.</summary>
+    internal static void Want(float range)
+    {
+        Ranges[Key(range)] = Now;
+        Trim();
+        _demand = true;
+        Start();
+    }
+
+    /// <summary>A program asked for <paramref name="player"/>'s aim within <paramref name="range"/>: hot from now on for
+    /// <see cref="HotMs"/>. Any thread (the job thread of the native).</summary>
+    internal static void Touch(uint player, float range)
+    {
+        var now = Now;
+        Hot[player] = now;
+        var key = Key(range);
+        if (!Ranges.ContainsKey(key)) Ranges[key] = now;
+        _demand = true;
+    }
+
+    private static void Trim()
+    {
+        while (Ranges.Count > MaxRanges)
+        {
+            var oldest = Ranges.OrderBy(kv => kv.Value).First().Key;
+            Ranges.TryRemove(oldest, out _);
+        }
+    }
+
+    /// <summary>The answer for a call: the point and whether it is on something (a surface or the ground), or null (not
+    /// known: no entry, too old, the range not cast yet, or in the air). Pure: <paramref name="now"/> is the clock.</summary>
+    internal static (WorldPosition Point, float Yaw)? Answer(AimEntry? e, float range, long now)
+    {
+        if (e is null || now - e.Ticks > MaxAgeMs) return null;
+        var key = Key(range);
+        WorldPosition? at = null;
+        if (e.Surface is { } s && e.SurfaceDistance <= key) at = s;
+        else if (e.GroundAt.TryGetValue(key, out var g)) at = g;
+        if (at is not { } p) return null;
+        double dx = p.X - e.Chest.X, dz = p.Z - e.Chest.Z;
+        var yaw = dx * dx + dz * dz < 1e-6 ? e.CameraYaw * MathF.PI / 180 : (float)Math.Atan2(dx, dz);
+        return (p, yaw);
+    }
+
+    internal static AimEntry? EntryOf(uint player) => _entries.GetValueOrDefault(player);
+
+    /// <summary>Writes <paramref name="point"/> facing <paramref name="yaw"/> (radians about +Y) as a keen::WorldTransform:
+    /// the position in 32.32 fixed point metres, the rotation, scale 1.</summary>
+    internal static bool WriteTransform(Span<byte> t, WorldPosition point, float yaw)
+    {
+        if (t.Length != 56) return false;
+        const double Fixed = 4294967296.0;
+        BinaryPrimitives.WriteInt64LittleEndian(t, (long)Math.Round(point.X * Fixed));
+        BinaryPrimitives.WriteInt64LittleEndian(t[8..], (long)Math.Round(point.Y * Fixed));
+        BinaryPrimitives.WriteInt64LittleEndian(t[16..], (long)Math.Round(point.Z * Fixed));
+        var q = Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw);
+        BinaryPrimitives.WriteSingleLittleEndian(t[24..], q.X);
+        BinaryPrimitives.WriteSingleLittleEndian(t[28..], q.Y);
+        BinaryPrimitives.WriteSingleLittleEndian(t[32..], q.Z);
+        BinaryPrimitives.WriteSingleLittleEndian(t[36..], q.W);
+        BinaryPrimitives.WriteSingleLittleEndian(t[40..], 1f);
+        BinaryPrimitives.WriteSingleLittleEndian(t[44..], 1f);
+        BinaryPrimitives.WriteSingleLittleEndian(t[48..], 1f);
+        t[52..56].Clear();
+        return true;
+    }
+
+    // ---- the native ------------------------------------------------------------------------------------------------
+
+    internal const string NativeName = "kiln.AimPoint";
+    internal static readonly NativeArg[] NativeArgs =
+    [
+        new("ecs.EntityId"),                                          // args[0] entity: whose aim
+        new("float32", Optional: true),                               // args[1] range: metres (not connected: 50)
+        new("WorldTransform", NativeArgDirection.Out),                 // args[2] point: written when the answer is 1
+        new("float3", NativeArgDirection.Out, Optional: true),         // args[3] position: the point's position, written with it
+    ];
+
+    /// <summary>The native's handler (job thread): 1 with the point written, 0 (nothing written) when it is not known.</summary>
+    internal static byte Call(ref NativeCall call)
+    {
+        var player = call.GetEntity(0);
+        var range = call.IsConnected(1) ? call.GetFloat(1) : DefaultRange;
+        if (player.IsNone) return 0;
+        Touch(player.Value, range);
+        if (Answer(EntryOf(player.Value), range, Now) is not { } a) return 0;
+        if (!WriteTransform(call.BytesCore(2), a.Point, a.Yaw)) return 0;
+        if (call.IsConnected(3) && call.BytesCore(3) is { Length: 12 } p)
+        {
+            BinaryPrimitives.WriteSingleLittleEndian(p, (float)a.Point.X);
+            BinaryPrimitives.WriteSingleLittleEndian(p[4..], (float)a.Point.Y);
+            BinaryPrimitives.WriteSingleLittleEndian(p[8..], (float)a.Point.Z);
+        }
+        return 1;
+    }
+
+    // ---- the refresh (tick thread, Pre) ----------------------------------------------------------------------------
+
+    /// <summary>Started from Kiln.Abilities' startup: registers the native once natives are there, and refreshes the
+    /// cache while something asks.</summary>
+    internal static void Start()
+    {
+        if (Interlocked.Exchange(ref _started, 1) != 0) return;
+        _tick = ServiceTick.Add("kiln.abilities aim points", static (in TickInfo t) => Tick(t.Step));
+    }
+
+    private static int _registered;  // 0 not yet, 1 done (or refused: not asked again)
+
+    private static void Tick(ulong step)
+    {
+        if (Volatile.Read(ref _registered) == 0 && Capabilities.Is(AbilitiesCaps.NativesSync))
+        {
+            _registered = 1;
+            try
+            {
+                Abilities.Natives.RegisterKiln(NativeName, Call, NativeArgs);
+            }
+            catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException or ArgumentException)
+            {
+                Backend.Current.Log(0, LogLevel.Warn, $"kiln.abilities: {NativeName} is not registered: {e.Message}");
+            }
+        }
+        if (!_demand || _off) return;
+        try
+        {
+            Refresh(step);
+        }
+        catch (KilnUnavailableException e)
+        {
+            _off = true;  // players.aim, positions or rays are off on this build: the native answers 0
+            Backend.Current.Log(0, LogLevel.Info, $"kiln.abilities: {NativeName} has no aims here: {e.Message}");
+        }
+        catch (InvalidOperationException)
+        {
+            // no server world yet, or not its thread: next step
+        }
+    }
+
+    private static void Refresh(ulong step)
+    {
+        if (!Players.Available) return;
+        var players = Players.All;
+        if (players.Count == 0)
+        {
+            if (_entries.Count > 0) _entries = new Dictionary<uint, AimEntry>();
+            return;
+        }
+        var now = Now;
+        var ranges = Ranges.Keys.OrderBy(r => r).ToArray();
+        if (ranges.Length == 0) return;
+        var next = new Dictionary<uint, AimEntry>(_entries);
+        var live = new HashSet<uint>();
+        var rays = 0;
+        var cold = new List<EntityId>();
+        foreach (var p in players)
+        {
+            if (p.Entity.IsNone) continue;
+            live.Add(p.Entity.Value);
+            if (Hot.TryGetValue(p.Entity.Value, out var touched) && now - touched <= HotMs)
+            {
+                if (rays + 1 + ranges.Length > RaysPerStep) continue;
+                rays += Cast(p.Entity, ranges, now, step, next);
+            }
+            else cold.Add(p.Entity);
+        }
+        for (var i = 0; i < ColdPerStep && cold.Count > 0 && rays + 1 + ranges.Length <= RaysPerStep; i++)
+        {
+            var who = cold[_cold++ % cold.Count];
+            rays += Cast(who, ranges, now, step, next);
+            if (cold.Count == 1) break;
+        }
+        foreach (var gone in next.Keys.Where(k => !live.Contains(k)).ToList()) next.Remove(gone);
+        foreach (var kv in Hot)
+            if (now - kv.Value > 10 * HotMs) Hot.TryRemove(kv.Key, out _);
+        _entries = next;
+    }
+
+    // One player's entry: the view ray at the longest range, then the ground below the ends the ray passes. Rays cast.
+    private static int Cast(EntityId who, float[] ranges, long now, ulong step, Dictionary<uint, AimEntry> into)
+    {
+        if (PlayerStates.AimOf(who) is not { } aim || Players.PositionOf(who) is not { } at) return 0;
+        var chest = at with { Y = at.Y + Players.ChestHeight };
+        var start = AimMath.RayStart(aim, chest);
+        var max = ranges[^1];
+        var view = Queries.RaycastVoxels(start, AimMath.Along(start, aim.Direction, max));
+        var rays = 1;
+        if (!view.Ok) return rays;
+        var ground = new Dictionary<float, WorldPosition?>();
+        foreach (var r in ranges)
+        {
+            if (view.Hit is { } h && h.Distance <= r) continue;
+            var below = Queries.GroundBelow(AimMath.Along(start, aim.Direction, r), 100);
+            rays++;
+            if (below.Ok) ground[r] = below.Hit?.Position;
+        }
+        into[who.Value] = new AimEntry(now, step, chest, aim.YawDegrees, max, view.Hit?.Position, view.Hit?.Distance ?? double.PositiveInfinity, ground);
+        return rays;
+    }
+
+    /// <summary>Tests: forget everything.</summary>
+    internal static void Reset()
+    {
+        Hot.Clear();
+        Ranges.Clear();
+        _entries = new Dictionary<uint, AimEntry>();
+        _demand = false;
+        _off = false;
+    }
+
+    /// <summary>Tests: put an entry in.</summary>
+    internal static void Put(uint player, AimEntry e)
+    {
+        var next = new Dictionary<uint, AimEntry>(_entries) { [player] = e };
+        _entries = next;
+    }
+
+    internal static bool Demand => _demand;
+    internal static IReadOnlyCollection<float> WantedRanges => Ranges.Keys.ToArray();
+}

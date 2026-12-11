@@ -1,1 +1,21 @@
 #nullable enable
+Kiln.GiveOrDropResult
+Kiln.GiveOrDropResult.<Clone>$() -> Kiln.GiveOrDropResult!
+Kiln.GiveOrDropResult.Deconstruct(out Kiln.ItemsResult! Given, out int Dropped, out Kiln.EntityId Drop, out string? Reason) -> void
+Kiln.GiveOrDropResult.Drop.get -> Kiln.EntityId
+Kiln.GiveOrDropResult.Drop.init -> void
+Kiln.GiveOrDropResult.Dropped.get -> int
+Kiln.GiveOrDropResult.Dropped.init -> void
+Kiln.GiveOrDropResult.Equals(Kiln.GiveOrDropResult? other) -> bool
+Kiln.GiveOrDropResult.GiveOrDropResult(Kiln.ItemsResult! Given, int Dropped, Kiln.EntityId Drop, string? Reason) -> void
+Kiln.GiveOrDropResult.Given.get -> Kiln.ItemsResult!
+Kiln.GiveOrDropResult.Given.init -> void
+Kiln.GiveOrDropResult.Ok.get -> bool
+Kiln.GiveOrDropResult.Reason.get -> string?
+Kiln.GiveOrDropResult.Reason.init -> void
+override Kiln.GiveOrDropResult.Equals(object? obj) -> bool
+override Kiln.GiveOrDropResult.GetHashCode() -> int
+override Kiln.GiveOrDropResult.ToString() -> string!
+static Kiln.GiveOrDropResult.operator !=(Kiln.GiveOrDropResult? left, Kiln.GiveOrDropResult? right) -> bool
+static Kiln.GiveOrDropResult.operator ==(Kiln.GiveOrDropResult? left, Kiln.GiveOrDropResult? right) -> bool
+static Kiln.Items.GiveOrDrop(Kiln.EntityId target, Kiln.ItemId item, int count = 1, Kiln.Gear? gear = null, Kiln.GiveOptions options = Kiln.GiveOptions.None) -> System.Threading.Tasks.Task<Kiln.GiveOrDropResult!>!

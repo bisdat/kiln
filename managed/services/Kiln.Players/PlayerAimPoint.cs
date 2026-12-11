@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: MIT
+// Players.AimPoint (since 0.2.0-dev.32.37, More Spells K3): the point a player aims at, from the camera their client sends
+// every step (PlayerStates.AimOf) and kiln.queries' voxel rays. Docs: docs/kiln/services/player-state.md, "Aim point".
+using System.Numerics;
+
+namespace Kiln;
+
+/// <summary>What <see cref="Players.AimPoint"/> found along a player's view.</summary>
+public enum AimTargetKind
+{
+    /// <summary>The view ray met a voxel surface (terrain or a building) within the range: the point is on it.</summary>
+    Surface = 0,
+    /// <summary>The view ray met nothing within the range: the point is the ground (the first voxel surface) below the
+    /// ray's end.</summary>
+    Ground = 1,
+    /// <summary>The view ray met nothing within the range and there is no ground within 100 m below its end: the point is
+    /// the ray's end, in the air.</summary>
+    Air = 2,
+}
+
+/// <summary>The point a player aims at (<see cref="Players.AimPoint"/>). Since 0.2.0-dev.32.37.</summary>
+/// <param name="Position">The point, in world metres.</param>
+/// <param name="Kind">What it is: on a surface the view ray met, the ground below the ray's end, or the ray's end in the
+/// air.</param>
+/// <param name="Distance">Metres from the player's chest (1.5 m above where the player stands) to <paramref name="Position"/>.</param>
+/// <param name="Aim">The camera the point was found from (<see cref="PlayerStates.AimOf"/>).</param>
+/// <param name="From">The player's chest: where the ray was measured from.</param>
+public sealed record AimTarget(WorldPosition Position, AimTargetKind Kind, double Distance, PlayerAim Aim, WorldPosition From)
+{
+    /// <summary>True when the point is on something: a surface the ray met or the ground below its end
+    /// (<see cref="AimTargetKind.Air"/> is not).</summary>
+    public bool OnGround => Kind != AimTargetKind.Air;
+
+    /// <summary>The heading from the player to the point, in degrees about +Y (0 = +Z, 90 = +X, 0..360), counted as
+    /// <c>EntityTransform.YawDegrees</c> counts an entity's; the camera's heading when the point is straight above or below.</summary>
+    public float YawDegrees
+    {
+        get
+        {
+            double dx = Position.X - From.X, dz = Position.Z - From.Z;
+            if (dx * dx + dz * dz < 1e-6) return Aim.YawDegrees;
+            var yaw = (float)(Math.Atan2(dx, dz) * 180 / Math.PI);
+            return yaw < 0 ? yaw + 360f : yaw;
+        }
+    }
+}
+
+public static partial class Players
+{
+    /// <summary>The default reach of <see cref="AimPoint"/>, in metres.</summary>
+    public const double DefaultAimRange = 50;
+
+    /// <summary>The longest reach <see cref="AimPoint"/> takes, in metres.</summary>
+    public const double MaxAimRange = 200;
+
+    /// <summary>Height of the chest above where a player stands: where <see cref="AimPoint"/> measures from.</summary>
+    internal const double ChestHeight = 1.5;
+
+    /// <summary>The point <paramref name="player"/> aims at, as a ground-target spell picks it (since 0.2.0-dev.32.37): the
+    /// first voxel surface (terrain or a building) along the camera's view ray within <paramref name="maxRange"/> metres;
+    /// when the ray meets nothing, the ground below the ray's end (<see cref="AimTargetKind.Ground"/>), or the ray's end in
+    /// the air when there is no ground within 100 m below it (<see cref="AimTargetKind.Air"/>). The camera is third person
+    /// (<see cref="PlayerAim"/>): the ray starts where it passes the player's chest, so a wall behind the player is never
+    /// the point, and the range is counted from there. Voxel rays see no creatures, props or players. One ray, two when it
+    /// meets nothing (the step's shared ray budget, docs/kiln/services/queries.md). Server, tick thread.</summary>
+    /// <param name="player">The player.</param>
+    /// <param name="maxRange">How far the view reaches, in metres: more than 0, at most <see cref="MaxAimRange"/>.</param>
+    /// <returns>The point; null when it is not known now: the entity is no player in game, its client sent no camera
+    /// yet, or the ray was refused (the ground there is not loaded, or the step's ray budget is spent: ask again next
+    /// step).</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxRange"/> is not more than 0 and at most
+    /// <see cref="MaxAimRange"/>.</exception>
+    /// <exception cref="KilnUnavailableException"><c>players.aim</c>, <c>players.positions</c> or kiln.queries' rays
+    /// (<c>queries.voxel_ray</c>, <c>queries.ground</c>) are off.</exception>
+    /// <exception cref="InvalidOperationException">Not on the tick thread, or inside a world program's update.</exception>
+    /// <example><code>
+    /// if (Players.AimPoint(player, 30) is { OnGround: true } aim)
+    ///     await Explosions.Explode(aim.Position, new ExplosionSpec { Radius = 3, Owner = player });
+    /// </code></example>
+    [ServerOnly]
+    [TickThreadOnly]
+    [RequiresCapability(PlayerAim.Capability)]
+    [RequiresCapability(PlayersCaps.Positions)]
+    [RequiresCapability("queries.voxel_ray")]
+    public static AimTarget? AimPoint(EntityId player, double maxRange = DefaultAimRange)
+    {
+        if (!(maxRange > 0) || !(maxRange <= MaxAimRange))
+            throw new ArgumentOutOfRangeException(nameof(maxRange), maxRange, $"Players.AimPoint: the range is more than 0 and at most {MaxAimRange} m");
+        if (player.IsNone) return null;
+        if (PlayerStates.AimOf(player) is not { } aim) return null;
+        if (PositionOf(player) is not { } at) return null;
+        var chest = at with { Y = at.Y + ChestHeight };
+        var start = AimMath.RayStart(aim, chest);
+        var end = AimMath.Along(start, aim.Direction, maxRange);
+        var ray = Queries.RaycastVoxels(start, end);
+        if (!ray.Ok) return null;
+        if (ray.Hit is { } hit) return new AimTarget(hit.Position, AimTargetKind.Surface, AimMath.Distance(chest, hit.Position), aim, chest);
+        var ground = Queries.GroundBelow(end, 100);
+        if (!ground.Ok) return null;
+        return ground.Hit is { } g
+            ? new AimTarget(g.Position, AimTargetKind.Ground, AimMath.Distance(chest, g.Position), aim, chest)
+            : new AimTarget(end, AimTargetKind.Air, AimMath.Distance(chest, end), aim, chest);
+    }
+}
+
+/// <summary>The arithmetic of <see cref="Players.AimPoint"/>, apart from the game (unit tests).</summary>
+internal static class AimMath
+{
+    /// <summary>Where the view ray passes <paramref name="chest"/>: the point of the ray nearest to it, never behind the
+    /// camera.</summary>
+    internal static WorldPosition RayStart(PlayerAim aim, WorldPosition chest)
+    {
+        var d = aim.Direction;
+        var t = (chest.X - aim.Origin.X) * d.X + (chest.Y - aim.Origin.Y) * d.Y + (chest.Z - aim.Origin.Z) * d.Z;
+        return Along(aim.Origin, d, Math.Max(0, t));
+    }
+
+    internal static WorldPosition Along(WorldPosition from, Vector3 direction, double metres) =>
+        new(from.X + direction.X * metres, from.Y + direction.Y * metres, from.Z + direction.Z * metres);
+
+    internal static double Distance(WorldPosition a, WorldPosition b)
+    {
+        double dx = a.X - b.X, dy = a.Y - b.Y, dz = a.Z - b.Z;
+        return Math.Sqrt(dx * dx + dy * dy + dz * dz);
+    }
+}

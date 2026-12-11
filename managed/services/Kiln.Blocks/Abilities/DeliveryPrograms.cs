@@ -299,7 +299,7 @@ internal sealed partial class EffectEmitter
         var place = origin;
         var at = _originPosition;
         var ahead = _b.V("zoneOffset", ImpactType.Float3, Float3(0, 0, z.Ahead));
-        if (moving || z.Ahead != 0)
+        if (moving || z.Ahead != 0 || z.At == PlaceAt.Aim)
         {
             place = _b.V("zonePlace", ImpactType.Transform);
             at = _b.V("zoneAt", ImpactType.Float3);
@@ -309,6 +309,8 @@ internal sealed partial class EffectEmitter
             _b.Call("applyOffset", null, place, origin, ahead, null, null);
             _b.Pop();
             Add(at, _originPosition, AheadOf(origin, z.Ahead, "Zone"));
+            // at the caster's aim when there is one (the native writes nothing otherwise): since 0.2.0-dev.32.37
+            if (z.At == PlaceAt.Aim) AimInto(place, z.AimRange, $"{path}.aimRange", at);
             _b.Call("SetTransform", null, place);
             _b.Pop();
         }
@@ -381,7 +383,26 @@ internal sealed partial class EffectEmitter
     {
         int step;
         var moved = _b.NewLabel();
-        if (m.Toward == ZoneToward.NearestEnemy)
+        if (m.Toward == ZoneToward.Aim)
+        {
+            // toward the caster's aim point now (kiln.AimPoint); none: it stays
+            var aimAt = _b.V("moveAimAt", ImpactType.Float3);
+            var aimPlace = _b.V("moveAimPlace", ImpactType.Transform);
+            // where it is, so that "no aim" leaves no step
+            Sub(aimAt, at, _b.V("zero3", ImpactType.Float3));
+            AimInto(aimPlace, m.AimRange, "delivery.moves.aimRange", aimAt, "aimMove");
+            step = Sub(_b.V("toAim", ImpactType.Float3), aimAt, at);
+            var length = _b.V("toAimLength", ImpactType.Float);
+            _b.Call("GetLength", null, length, step);
+            _b.Pop();
+            var whole = _b.NewLabel();
+            _b.Call("less", null, _b.VByte("cmpLess", ImpactType.CompareOp, CmpLess), length, _b.VFloat("stepLength", stepLength));
+            _b.IfTrue(whole);
+            _b.Call("SetLength", null, step, step, _b.VFloat("stepLength", stepLength));
+            _b.Pop();
+            _b.Mark(whole);
+        }
+        else if (m.Toward == ZoneToward.NearestEnemy)
         {
             var best = _b.V("nearestDistance", ImpactType.Float);
             var bestAt = _b.V("nearestAt", ImpactType.Float3);
@@ -568,10 +589,21 @@ internal sealed partial class EffectEmitter
         var yes = _b.VBool("yes", true);
         var no = _b.VBool("no", false);
         var spawned = new List<int>();
+        var from = origin;
+        var ahead = s.Ahead;
+        if (s.At == PlaceAt.Aim)
+        {
+            // from the caster's aim, side by side across it; in front of the caster when there is none (since 0.2.0-dev.32.37)
+            from = _b.V("summonFrom", ImpactType.Transform);
+            _b.Call("applyOffset", null, from, origin, _b.V("summonAhead", ImpactType.Float3, Float3(0, 0, s.Ahead)), null, null);
+            _b.Pop();
+            AimInto(from, s.AimRange, $"{path}.aimRange");
+            ahead = 0;
+        }
         for (var i = 0; i < s.Count; i++)
         {
             var place = _b.V($"summonAt{i}", ImpactType.Transform);
-            _b.Call("applyOffset", null, place, origin, _b.V($"summonOffset{i}", ImpactType.Float3, Float3((i - (s.Count - 1) / 2f) * 1.5f, 0, s.Ahead)), null, null);
+            _b.Call("applyOffset", null, place, from, _b.V($"summonOffset{i}", ImpactType.Float3, Float3((i - (s.Count - 1) / 2f) * 1.5f, 0, ahead)), null, null);
             _b.Pop();
             if (i == 0 && s.Vfx is { } vfx) PlaceVfx(vfx, null, place, "Delivery", $"{path}.vfx");
             var entity = _b.V($"summoned{i}", ImpactType.Entity);
@@ -589,6 +621,16 @@ internal sealed partial class EffectEmitter
             _b.Call("destroyEntity", null, entity);
             _b.Pop();
         }
+    }
+
+    // kiln.AimPoint(caster, range, place): the caster's aim point into `place`, which keeps its value when there is none
+    private void AimInto(int place, float range, string path, int? position = null, string site = "aimPlace")
+    {
+        if (!(range > 0 && range <= Players.MaxAimRange))
+            throw new BlockError(_ctx.Block, path, $"{range} must be more than 0 and at most {Players.MaxAimRange}");
+        AimCache.Want(range);
+        AimCall(_b, Caster, _b.VFloat(site == "aimPlace" ? "aimRange" : $"aimRange{site}", range), place, position, site);
+        _b.Pop();
     }
 
     private static byte[] Float3(float x, float y, float z)

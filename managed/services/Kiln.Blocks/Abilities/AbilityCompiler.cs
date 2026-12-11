@@ -178,7 +178,7 @@ internal static partial class Compiler
                     if (z.FollowsCaster) throw new BlockError(ctx.Block, $"{path}.moves", "it goes with the caster (followsCaster): it can't move on its own too");
                     if (!(m.Speed > 0)) throw new BlockError(ctx.Block, $"{path}.moves.speed", $"{m.Speed} must be more than 0");
                     if (!(m.SeekRange > 0)) throw new BlockError(ctx.Block, $"{path}.moves.seekRange", $"{m.SeekRange} must be more than 0");
-                    if (!Enum.IsDefined(m.Toward)) throw new BlockError(ctx.Block, $"{path}.moves.toward", $"{m.Toward}: forward or nearestEnemy");
+                    if (!Enum.IsDefined(m.Toward)) throw new BlockError(ctx.Block, $"{path}.moves.toward", $"{m.Toward}: forward, nearestEnemy or aim");
                 }
                 Does(z.Effects);
                 break;

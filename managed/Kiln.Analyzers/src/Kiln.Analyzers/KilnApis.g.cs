@@ -571,6 +571,7 @@ internal static partial class KilnApis
         "M:Kiln.Items.Give(Kiln.EntityId,Kiln.ItemId,System.Int32,System.Nullable{Kiln.Gear},Kiln.GiveOptions,System.Nullable{Kiln.SlotId})", // Items.Give(EntityId, ItemId, int, Gear?, GiveOptions, SlotId?): via Items.Submit(bool, ItemsNative.Request, string)
         "M:Kiln.Items.Give(Kiln.EntityId,System.String,System.Int32,System.Nullable{Kiln.Gear},Kiln.GiveOptions)", // Items.Give(EntityId, string, int, Gear?, GiveOptions): via Items.Give(EntityId, ItemId, int, Gear?, GiveOptions, SlotId?)
         "M:Kiln.Items.GiveEquip(Kiln.EntityId,Kiln.ItemId,System.Int32,Kiln.EquipmentSlot,Kiln.GiveEquipOptions)", // Items.GiveEquip(EntityId, ItemId, int, EquipmentSlot, GiveEquipOptions?): Services.RequireTickThread
+        "M:Kiln.Items.GiveOrDrop(Kiln.EntityId,Kiln.ItemId,System.Int32,System.Nullable{Kiln.Gear},Kiln.GiveOptions)", // Items.GiveOrDrop(EntityId, ItemId, int, Gear?, GiveOptions): via Items.Give(EntityId, ItemId, int, Gear?, GiveOptions, SlotId?)
         "M:Kiln.Items.GiveRecipeResult(Kiln.EntityId,System.UInt32,System.Int32,Kiln.GiveOptions)", // Items.GiveRecipeResult(EntityId, uint, int, GiveOptions): via Items.Submit(bool, ItemsNative.Request, string)
         "M:Kiln.Items.Held(Kiln.EntityId)", // Items.Held(EntityId): Services.RequireTickThread
         "M:Kiln.Items.LabEquipSet(Kiln.EntityId,Kiln.EquipmentSet,Kiln.LabSetFault,System.Int32,Kiln.EquipOptions)", // Items.LabEquipSet(EntityId, EquipmentSet, LabSetFault, int, EquipOptions): via Items.ApplySet(EntityId, EquipmentSet, EquipOptions, LabSetFault, int, string)
@@ -759,10 +760,12 @@ internal static partial class KilnApis
         "M:Kiln.PlayerStorage.Retrieve(Kiln.EntityId,System.Int32,System.Int32,Kiln.EntityId)", // PlayerStorage.Retrieve(EntityId, int, int, EntityId): via PlayerStorage.Slot(EntityId, int)
         "M:Kiln.PlayerStorage.Slot(Kiln.EntityId,System.Int32)", // PlayerStorage.Slot(EntityId, int): via PlayerStorage.Read(EntityId)
         "M:Kiln.PlayerStorage.Store(Kiln.EntityId,Kiln.SlotId,System.Int32)", // PlayerStorage.Store(EntityId, SlotId, int): via PlayerStorage.EntityOf(EntityId)
+        "M:Kiln.Players.AimPoint(Kiln.EntityId,System.Double)", // Players.AimPoint(EntityId, double): via PlayerStates.AimOf(EntityId)
         "M:Kiln.Players.CharacterName(Kiln.EntityId)", // Players.CharacterName(EntityId): Services.RequireTickThread
         "M:Kiln.Players.Diagnostics.ProbePosition(Kiln.EntityId)", // Players.Diagnostics.ProbePosition(EntityId): Services.RequireTickThread
         "M:Kiln.Players.Diagnostics.RawSlot(System.Int32)", // Players.Diagnostics.RawSlot(int): Services.RequireTickThread
         "M:Kiln.Players.Kick(Kiln.PlayerRef,System.String)", // Players.Kick(PlayerRef, string): Game.AssertTickThread
+        "M:Kiln.Players.RespawnPointOf(Kiln.EntityId)", // Players.RespawnPointOf(EntityId): Services.RequireTickThread
         "M:Kiln.ProgramRegistration.Dispose", // ProgramRegistration.Dispose(): Services.RequireTickThread
         "M:Kiln.ProgramWrap.After(Kiln.SliceHandler,System.Nullable{System.Int32})", // ProgramWrap.After(SliceHandler, int?): via ProgramWrap.Add(WrapStage, SliceHandler?, Delegate?, int?)
         "M:Kiln.ProgramWrap.AfterEach(Kiln.EntityHandler,System.Nullable{System.Int32})", // ProgramWrap.AfterEach(EntityHandler, int?): via ProgramWrap.Add(WrapStage, SliceHandler?, Delegate?, int?)
@@ -797,6 +800,7 @@ internal static partial class KilnApis
         "M:Kiln.Queries.RaycastVoxels(Kiln.WorldPosition,Kiln.WorldPosition,System.Byte)", // Queries.RaycastVoxels(WorldPosition, WorldPosition, byte): via Queries.Ray(WorldPosition, WorldPosition, byte, string, string)
         "M:Kiln.Queries.RequestPath(Kiln.QueryPathRequest)", // Queries.RequestPath(QueryPathRequest): via Queries.Submit(QueryPathRequest, string, string)
         "M:Kiln.Queries.VoxelLineOfSight(Kiln.EntityId,Kiln.EntityId,Kiln.VoxelSightOptions)", // Queries.VoxelLineOfSight(EntityId, EntityId, VoxelSightOptions?): Services.RequireTickThread
+        "M:Kiln.Queries.VoxelLineOfSightBetween(Kiln.WorldPosition,Kiln.WorldPosition,Kiln.VoxelSightOptions)", // Queries.VoxelLineOfSightBetween(WorldPosition, WorldPosition, VoxelSightOptions?): Services.RequireTickThread
         "M:Kiln.Queries.WaterArea(Kiln.WorldPosition,System.Double,System.Double,System.Double)", // Queries.WaterArea(WorldPosition, double, double, double): Services.RequireTickThread
         "M:Kiln.Queries.WaterAt(Kiln.WorldPosition)", // Queries.WaterAt(WorldPosition): via Queries.Water(WorldPosition, double, string)
         "M:Kiln.Queries.WaterDepth(Kiln.WorldPosition,System.Double)", // Queries.WaterDepth(WorldPosition, double): via Queries.Water(WorldPosition, double, string)

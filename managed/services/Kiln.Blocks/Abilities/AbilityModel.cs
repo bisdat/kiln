@@ -99,6 +99,11 @@ public sealed record ZoneBlock : PlacedDelivery
     public double TickEvery { get; init; } = 1;
     /// <summary>Metres in front of the caster. 0: at the caster.</summary>
     public float Ahead { get; init; }
+    /// <summary>Where it is put: in front of the caster (<see cref="PlaceAt.Here"/>, <see cref="Ahead"/>), or at the point the caster aims at
+    /// (<see cref="PlaceAt.Aim"/>, within <see cref="AimRange"/>; in front of the caster when there is no aim on the ground). Since 0.2.0-dev.32.37.</summary>
+    public PlaceAt At { get; init; } = PlaceAt.Here;
+    /// <summary>With <see cref="At"/> = aim: how far the caster's view reaches, in metres (more than 0, at most 200). Since 0.2.0-dev.32.37.</summary>
+    public float AimRange { get; init; } = 50;
     /// <summary>Whom it reaches: enemies of the caster (the default) or its friends, as the game's own enemy and friend checks tell.</summary>
     public AreaAffects Affects { get; init; } = AreaAffects.Enemies;
     /// <summary>What each one in the place gets, at every hit.</summary>
@@ -125,6 +130,8 @@ public sealed record ZoneMotion
     public ZoneToward Toward { get; init; } = ZoneToward.Forward;
     /// <summary>With <see cref="ZoneToward.NearestEnemy"/>: how far from it, in metres, it looks for the caster's enemies. Nobody there: it stays.</summary>
     public float SeekRange { get; init; } = 15;
+    /// <summary>With <see cref="ZoneToward.Aim"/>: how far from the caster, in metres, their aim point is looked for (as <see cref="ZoneBlock.AimRange"/>).</summary>
+    public float AimRange { get; init; } = 50;
 }
 
 /// <summary>Where a moving <see cref="ZoneBlock"/> goes. Since 0.2.0-dev.32.37.</summary>
@@ -134,6 +141,9 @@ public enum ZoneToward
     Forward,
     /// <summary>After the caster's nearest enemy (to the zone), at each hit; it stops on them.</summary>
     NearestEnemy,
+    /// <summary>Toward where the caster aims now (their camera's aim point, <c>Players.AimPoint</c>), at each hit; it stops there. A caster with no aim
+    /// (not a player): it stays.</summary>
+    Aim,
 }
 
 /// <summary>From the first one in front of the caster, on to the next within reach of each, never the same one twice.</summary>
@@ -182,6 +192,11 @@ public sealed record SummonBlock : PlacedDelivery
     public int Count { get; init; } = 1;
     /// <summary>Metres in front of the caster.</summary>
     public float Ahead { get; init; } = 2;
+    /// <summary>Where they are put: in front of the caster (<see cref="PlaceAt.Here"/>, <see cref="Ahead"/>), or at the point the caster aims at
+    /// (<see cref="PlaceAt.Aim"/>, within <see cref="AimRange"/>; in front of the caster when there is no aim on the ground). Since 0.2.0-dev.32.37.</summary>
+    public PlaceAt At { get; init; } = PlaceAt.Here;
+    /// <summary>With <see cref="At"/> = aim: how far the caster's view reaches, in metres (more than 0, at most 200). Since 0.2.0-dev.32.37.</summary>
+    public float AimRange { get; init; } = 50;
     /// <summary>When they are taken away. Null: they live on.</summary>
     public double? Seconds { get; init; }
     /// <summary>Whose side they are on: a faction of the game's. <see cref="Kiln.Faction.PlayerAlly"/> fights on the players' side, whatever the template
