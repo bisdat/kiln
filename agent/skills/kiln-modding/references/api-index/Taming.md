@@ -1,5 +1,18 @@
 # Taming (Kiln.Taming)
 
+## AnimalProduce `upcoming` — Farm-animal produce: the game's own refill of milk, wool, eggs and the like into a tamed animal's inventory (and of fruit into a player-planted fruit tree), as mechanism.
+- `static All(ProducerKinds kinds = ProducerKinds.TamedAnimals) -> IReadOnlyList<ProduceState>` — Every producer in the loaded world of `kinds` (default: tamed animals).
+- `static Available { get; } -> bool` — True when produce can be read and driven here (`AnimalProduce.Capability` is on).
+- `const Capability = "taming.produce" -> string` — The capability: `"taming.produce"`.
+- `static Read(EntityId entity) -> ProduceState?` — One producer now; null when the entity has no refill (no producer, or gone).
+- `static ResetCycle(EntityId entity) -> void` — Takes the calling mod's own cycle of the producer off (it reads its template's again, or another mod's).
+- `static ResetTemplate(Guid template) -> bool` — Takes the calling mod's edits of a template's produce off (cycle and items).
+- `static SetCycle(EntityId entity, TimeSpan cycle) -> void` — Gives the producer a cycle of its own (the calling mod's layer; other producers of its template keep the template's).
+- `static SetTemplateCycle(Guid template, TimeSpan cycle) -> void` — Sets the cycle of every producer of a template that has no cycle of its own, from each one's next cycle (the game...
+- `static SetTemplateItem(Guid template, int index, ItemId? item = null, int? perCycle = null, int? max = null) -> void` — Changes one item of a template's produce (the calling mod's layer): what it is, how many a cycle adds, the most a...
+- `static SetTimeLeft(EntityId entity, TimeSpan left) -> bool` — Sets the time to the producer's next refill, as the game counts it (the building block of a speed rule of your own...
+- `static Template(Guid template) -> ProduceTemplate?` — A template's produce (its cycle and items, as the game reads them now); null when the template has none.
+
 ## FeedStep `0.2.33` — Feed: `Count` of a plain-stack item from the slot the player selected (exact, no search).
 - `FeedStep(ItemId Item, int Count = 1)`
 - `Count { get; init; } -> int` — How many to take: 1 to 999.
@@ -76,6 +89,44 @@ enum: Wild, PursuingBait, EatingBait, Tamed, Dead
 - `SensorRangeMeters { get; init; } -> double` — How far it senses a bait.
 - `Tameable { get; init; } -> bool` — Its template allows taming (the Wildlife template's Tameable feature).
 - `TamedBy { get; init; } -> PlayerRef?` — Who made the step that tamed it (the last counted step before the farm transformation): the player the game's own...
+
+## ProduceItem `upcoming` — One item a producer yields: `PerCycle` of it at the end of each cycle, until it holds `Max`.
+- `ProduceItem(ItemId Item, int PerCycle, int Max)`
+- `DisplayName { get; } -> string` — The item's name for players, never null or empty (the game's text, Kiln's catalog, or one made from its id).
+- `DisplayNameSource { get; } -> DisplayNameSource` — Where `ProduceItem.DisplayName` comes from.
+- `Item { get; init; } -> ItemId` — The item.
+- `Max { get; init; } -> int` — The most the producer holds of it: the game adds only up to this many (0: no limit).
+- `PerCycle { get; init; } -> int` — How many the game adds at the end of a cycle (the template's refill count).
+- `Stored { get; init; } -> int?` — How many of it the producer holds now (all its inventory slots); null in a template's list and when its inventory...
+
+## ProducerKinds `upcoming` — Which producers `AnimalProduce.All` lists.
+enum: None, TamedAnimals, WildAnimals, Other, All, Animals
+
+## ProduceState `upcoming` — One producer as the game has it now (`AnimalProduce.Read`).
+- `ProduceState(EntityId Entity, Guid Template, TimeSpan Cycle, TimeSpan TimeLeft, IReadOnlyList<ProduceItem> Items)`
+- `Cycle { get; init; } -> TimeSpan` — The time between two refills this producer reads: its own cycle (`AnimalProduce.SetCycle`) or its template's.
+- `DisplayName { get; init; } -> string` — Its name for players, never null or empty (its template's).
+- `DisplayNameSource { get; init; } -> DisplayNameSource` — Where `ProduceState.DisplayName` comes from.
+- `Due { get; } -> bool` — True when the refill is due or waiting for room (`ProduceState.TimeLeft` is zero or less).
+- `Entity { get; init; } -> EntityId` — The producer.
+- `IsAnimal { get; init; } -> bool` — An animal, tamed or wild (false for a fruit tree or a chest).
+- `IsTamed { get; init; } -> bool` — A tamed animal (the game's farm animal, `IsTame`).
+- `Items { get; init; } -> IReadOnlyList<ProduceItem>` — What it yields at the end of a cycle (its template's list), with how many it holds now.
+- `OwnCycle { get; init; } -> bool` — True when `ProduceState.Cycle` is this producer's own (some mod set it), not its template's.
+- `Paused { get; init; } -> bool` — True while the game holds this producer's timer: an animal that is Unhappy or dead.
+- `Position { get; init; } -> WorldPosition?` — Where it is; null when unknown.
+- `ProducerKind { get; } -> ProducerKinds` — Which of `ProducerKinds` it is (exactly one flag).
+- `Template { get; init; } -> Guid` — Its template (`Guid.Empty` when unknown).
+- `TemplateCycle { get; init; } -> TimeSpan?` — Its template's cycle; null when it cannot be read here (kiln.gamedata is off).
+- `TimeLeft { get; init; } -> TimeSpan` — Time to the next refill, as the game counts it now (what `AnimalProduce.SetTimeLeft` wrote too).
+
+## ProduceTemplate `upcoming` — A template's produce: what every producer of it yields and its cycle, as the game reads them now (with every mod's and pack's template edits).
+- `ProduceTemplate(Guid Template, TimeSpan Cycle, IReadOnlyList<ProduceItem> Items)`
+- `Cycle { get; init; } -> TimeSpan` — The time between two refills.
+- `DisplayName { get; init; } -> string` — The template's name for players, never null or empty.
+- `DisplayNameSource { get; init; } -> DisplayNameSource` — Where `ProduceTemplate.DisplayName` comes from.
+- `Items { get; init; } -> IReadOnlyList<ProduceItem>` — The items, in the game's order (the index `AnimalProduce.SetTemplateItem` takes).
+- `Template { get; init; } -> Guid` — The template.
 
 ## TameAttemptId `0.2.33` — An attempt's id: random, never reused.
 - `TameAttemptId()`

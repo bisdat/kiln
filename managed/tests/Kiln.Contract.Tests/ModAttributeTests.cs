@@ -167,6 +167,12 @@ public sealed unsafe class ModAttributeTests : FakeTableTest
         Assert.Equal(("writer:spell-echo", echo.Guid, AttributeFormat.Percent), ModAttributeNames.FindIdentity(echo.Id.Value));
         Assert.Equal(("writer:spell-echo:base", echo.GuidOf(ModAttributeSlot.Base), AttributeFormat.Percent), ModAttributeNames.FindIdentity(echo.IdOf(ModAttributeSlot.Base).Value));
         Assert.Null(ModAttributeNames.FindIdentity(0x12345678));
+        // ... and attr-core's AttributeId gives them (the merge's fallbacks)
+        Assert.Equal("writer:spell-echo", echo.Id.Name);
+        Assert.Equal("writer:spell-echo:base", echo.IdOf(ModAttributeSlot.Base).Name);
+        Assert.Equal(echo.Guid, echo.Id.Guid);
+        Assert.Equal("15%", echo.Id.DisplayValue(0.15));
+        Assert.False(echo.Id.IsKnown);
     }
 
     [Fact]

@@ -253,5 +253,8 @@ public sealed record StationKind(string Key, string Item, string Template, strin
     public static readonly StationKind Tannery = new("tannery", "Prop_Production_T3_Tanning_Station", "T3_Tanning_Station_Factory", "0xa4b9eaa5", true);
     /// <summary>The game's table saw.</summary>
     public static readonly StationKind TableSaw = new("table-saw", "Prop_Production_T2_Table_Saw", "T2_Table_Saw_Factory", "0x1abf8143", true);
-    internal static readonly StationKind[] All = [Workbench, Carpenter, Kitchen, Forge, Oven, Alchemy, DryingRack, CharcoalKiln, Kiln, Smelter, Fireplace, Grinder, Tannery, TableSaw];
+    /// <summary>The game's loom (since 0.2.0-dev.32.37): the item <c>Prop_NPC_Loom</c> places <c>T4_Loom_Factory</c>, a production
+    /// station of workshop <c>0x3a3cc728</c>.</summary>
+    public static readonly StationKind Loom = new("loom", "Prop_NPC_Loom", "T4_Loom_Factory", "0x3a3cc728", true);
+    internal static readonly StationKind[] All = [Workbench, Carpenter, Kitchen, Forge, Oven, Alchemy, DryingRack, CharcoalKiln, Kiln, Smelter, Fireplace, Grinder, Tannery, TableSaw, Loom];
 }

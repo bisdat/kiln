@@ -44,9 +44,9 @@
     }
   },
   "declared": {
-    "symbols": 1182,
-    "constants": 1229,
-    "features": 286
+    "symbols": 1184,
+    "constants": 1226,
+    "features": 285
   },
   "features": {
     "abilities.attributes": true,
@@ -75,8 +75,6 @@
     "combat.actor_states": true,
     "combat.attr_heals": true,
     "combat.bow_timing": true,
-    "combat.cast": true,
-    "combat.cast_release": true,
     "combat.cost": true,
     "combat.damage_calc": true,
     "combat.deaths": true,
@@ -296,6 +294,7 @@
     "stations.read": true,
     "stations.stock_overlay": true,
     "stations.stock_overlay_guard": true,
+    "stations.time_left": true,
     "survivors.assignment.layout": true,
     "taming.native": true,
     "taming.native_flow": true,
@@ -416,8 +415,6 @@
     "combat/AttrAdd": "0x1939e0",
     "combat/AttrChangeRecord": "0x18412a",
     "combat/AttrFind": "0x9a3590",
-    "combat/CastImpactCount": "0x46ac9",
-    "combat/CastState": "0x21499e",
     "combat/ClearPendingHits": "0x99f2f0",
     "combat/CostPay": "0x41b30",
     "combat/CostPayFirst": "0x41ceb",
@@ -978,6 +975,8 @@
     "stations/BaseStockForPlayerReach": "0x20bddc",
     "stations/FactoryComplete": "0xefb70",
     "stations/FactoryInfoInvalidate": "0x242530",
+    "stations/FactoryPause": "0xea8a0",
+    "stations/FactoryResume": "0x112cd0",
     "stations/FactorySpeed": "0x948c30",
     "stations/FactoryStart": "0xeffb0",
     "stations/FactoryStationUpdate": "0xf78a0",
@@ -1216,9 +1215,6 @@
     "combat/attr.flags": "0x6",
     "combat/attr.registry_map": "0x68",
     "combat/attr.storage": "0x4",
-    "combat/cast.actor": "0x390",
-    "combat/cast.iter": "0x660",
-    "combat/cast.sm_params": "0x18",
     "combat/cost.config": "0x77",
     "combat/cost.config_home": "0x20",
     "combat/cost.ctx": "0x7f",
@@ -2736,29 +2732,9 @@
         "combat.regen": "static"
       }
     },
-    "combat-cast": {
-      "level": "static",
-      "date": "2026-12-11",
-      "evidence": "resolved offline (tools/sigport/build_record.py)",
-      "symbols": {
-        "@combat/CastImpactActor": "static",
-        "@combat/CastImpactIter": "static",
-        "combat/CastImpactCount": "static",
-        "combat/CastState": "static"
-      },
-      "constants": {
-        "combat/cast.actor": "static",
-        "combat/cast.iter": "static",
-        "combat/cast.sm_params": "static"
-      },
-      "features": {
-        "combat.cast": "static",
-        "combat.cast_release": "static"
-      }
-    },
     "combat-costregen": {
       "level": "static",
-      "date": "2026-12-10",
+      "date": "2026-12-11",
       "evidence": "resolved offline (tools/sigport/build_record.py)",
       "symbols": {
         "@combat/CostReader.slots": "static",
@@ -2914,7 +2890,7 @@
     },
     "combat-release": {
       "level": "static",
-      "date": "2026-12-10",
+      "date": "2026-12-11",
       "evidence": "resolved offline (tools/sigport/build_record.py)",
       "symbols": {
         "@combat/ReleaseActor": "static",
@@ -5276,7 +5252,11 @@
         "@stations/BaseAtPosition.fields": "static",
         "@stations/BaseStockForPlayer.fields": "static",
         "@stations/FactoryComplete.craft": "static",
+        "@stations/FactoryPause.elapsed": "static",
+        "@stations/FactoryResume.restart": "static",
         "@stations/FactorySpeed.fields": "static",
+        "@stations/FactoryStationUpdate.end": "static",
+        "@stations/FactoryStationUpdate.pause_resume": "static",
         "@stations/FactoryStationUpdate.timing": "static",
         "@stations/FindInputCategory.fields": "static",
         "@stations/InventoryPay.count": "static",
@@ -5300,6 +5280,8 @@
         "stations/BaseStockForPlayerReach": "static",
         "stations/FactoryComplete": "static",
         "stations/FactoryInfoInvalidate": "static",
+        "stations/FactoryPause": "static",
+        "stations/FactoryResume": "static",
         "stations/FactorySpeed": "static",
         "stations/FactoryStart": "static",
         "stations/FactoryStationUpdate": "static",
@@ -5373,7 +5355,8 @@
         "stations.output_sources": "static",
         "stations.read": "static",
         "stations.stock_overlay": "static",
-        "stations.stock_overlay_guard": "static"
+        "stations.stock_overlay_guard": "static",
+        "stations.time_left": "static"
       }
     },
     "survivors": {

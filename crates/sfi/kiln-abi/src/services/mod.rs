@@ -20,6 +20,7 @@ pub mod kiln_client_crosshair;
 pub mod kiln_client_game_input;
 pub mod kiln_client_skill_input;
 pub mod kiln_combat;
+pub mod kiln_combat_cast;
 pub mod kiln_combat_damage;
 pub mod kiln_combat_hostility;
 pub mod kiln_combat_modattr;

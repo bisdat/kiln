@@ -114,14 +114,16 @@ namespace DocSnippets.docs_services_content_12
         {
             if (!Kiln.Registry.Registries.Available) return;
             var registry = Kiln.Registry.Registries.For(context);
-#line 1489 "docs/kiln/services/content.md"
-registry.Alter(stage =>
-{
-    foreach (var item in stage.Items.Select("game:ammo_*"))
-        if (item.Ammunition == RegistryAmmunition.Spell && item.PlacedTemplate is { } cast)
-            spells[item.Id] = cast;                                   // the projectile a spell casts
-    var perks = stage.Items["game:weapon_t3_1h_sword_02"].Perks;      // the perk per rarity slot
-});
+#line 1525 "docs/kiln/services/content.md"
+// Sort a chest's stacks under the game's headings (a client; on a server ItemGroup is the category fallback).
+foreach (var stack in stacks)
+    if (Items.Get(stack.Item) is { } info)
+    {
+        var group = info.Group;                        // "Essentials — Storage", in the player's language
+        var real = group.Place is not null;            // false: Kiln's fallback ("Materials — Unassorted"), see group.Reason
+        Log.Info($"{info.DisplayName}: {group.DisplayName}");
+    }
+foreach (var place in Content.ItemGroups(hammer.Id, "de")) Log.Info($"{place.Place}: {place}");  // every menu that lists it
 #line default
         }
     }

@@ -496,7 +496,7 @@
           "size": 88
         }
       },
-      "sha256": "fd6e0ca921bb03014a374884310b41f04751875504f2860ba34f9a39e0830f20"
+      "sha256": "cd334fd89fdf04fc064750bf9f2de094f6beac88c556d95f24e39cc4b18fb8c5"
     },
     "native/core/abi/services/kiln_action_speed.h": {
       "function_macros": [],
@@ -2134,6 +2134,83 @@
         }
       },
       "sha256": "4617d40dd06566ebd70c2d059b3ca45dfb74f118401aca7485c3b65217555d60"
+    },
+    "native/core/abi/services/kiln_combat_cast.h": {
+      "function_macros": [],
+      "inline_helpers": [],
+      "layouts": {
+        "KilnCastPhase": {
+          "align": 8,
+          "fields": {
+            "ammo": 16,
+            "caster": 8,
+            "channeling": 23,
+            "charge_ns": 48,
+            "decision": 28,
+            "fire_ns": 56,
+            "input": 24,
+            "new_state": 22,
+            "now": 32,
+            "old_state": 21,
+            "phase": 4,
+            "reserved0": 25,
+            "size": 0,
+            "state_start": 40,
+            "weapon": 12,
+            "weapon_type": 20
+          },
+          "size": 64
+        },
+        "KilnCastRelease": {
+          "align": 4,
+          "fields": {
+            "ammo": 16,
+            "count": 32,
+            "event_index": 24,
+            "flags": 4,
+            "game_count": 28,
+            "program": 40,
+            "reserved0": 37,
+            "sequence": 20,
+            "shooter": 8,
+            "size": 0,
+            "spawn_transform": 36,
+            "weapon": 12
+          },
+          "size": 56
+        },
+        "KilnCastStatus": {
+          "align": 8,
+          "fields": {
+            "canceled": 32,
+            "detail": 80,
+            "faults": 64,
+            "other_world": 56,
+            "phases": 24,
+            "phases_available": 4,
+            "phases_installed": 8,
+            "release_available": 12,
+            "release_installed": 16,
+            "releases": 40,
+            "releases_changed": 48,
+            "reserved": 20,
+            "size": 0,
+            "slow": 72
+          },
+          "size": 248
+        },
+        "KilnCombatCastApi": {
+          "align": 8,
+          "fields": {
+            "header": 0,
+            "set_phase_dispatcher": 8,
+            "set_release_dispatcher": 16,
+            "status": 24
+          },
+          "size": 32
+        }
+      },
+      "sha256": "8bf79831cb9b3258f073432370d43e56c4024d113a1bbc4ec96f18e7fda22e0f"
     },
     "native/core/abi/services/kiln_combat_damage.h": {
       "function_macros": [],
@@ -10206,6 +10283,7 @@
             "duration_ns": 160,
             "entity": 4,
             "flags": 180,
+            "left_ns": 192,
             "needs": 59,
             "now_ns": 152,
             "pause_ns": 144,
@@ -10389,7 +10467,8 @@
             "recipe": 20,
             "reserved": 76,
             "size": 0,
-            "station": 12
+            "station": 12,
+            "time_left_ns": 80
           },
           "size": 104
         },
@@ -10508,7 +10587,7 @@
           "size": 188
         }
       },
-      "sha256": "4b82758bce6378087a4fbb74e8cc612950f17e0b38e4d93278cec4c00627fd56"
+      "sha256": "ca65ce80882976a8989d07906021e149b732c362f4b0a60bdd42d3c13e7abd11"
     },
     "native/core/abi/services/kiln_stations_client.h": {
       "function_macros": [],
@@ -14978,7 +15057,7 @@
   },
   "outputs": {
     "src/bindings.rs": "2e02272c81ca9711cd2b3e90ce3d23c5f88aa8ec30b7c8adb460fc61b44f316f",
-    "src/layout.rs": "6d41d354c394223c2fed49deb301f1cf2dfd3a36d1d2b31682371d8b19fb609a",
+    "src/layout.rs": "12028a4495fc0f2ebc9d5ba61266d0905fba1d8a420952549b441e55a95cdc6d",
     "src/services/kiln_abilities.rs": "968314dd73a768a34135dcdc14e618bfa0390a963f56e32a3690b349fea54d07",
     "src/services/kiln_action_speed.rs": "b10ac0ea141e80e8e079b1eed349c6740cd0678d3f31545f56914ca56f432b8f",
     "src/services/kiln_assets.rs": "4bdaf9fca201118cf90cf8b8c93d0db7f7e46e855bf2ee08829c28057e3ea426",
@@ -14999,6 +15078,7 @@
     "src/services/kiln_client_game_input.rs": "f426c47edd3aab1c3ee8f708a88b7edbf2b291955978c550edfc1743875cd537",
     "src/services/kiln_client_skill_input.rs": "125cc4cba2d3500ec8968e9f439eed401ebafd3f65615b89d5b2a4e95c7e96f5",
     "src/services/kiln_combat.rs": "ea4de4d427ef04e55891d3905602095351800d593e49b731626f150bf9d9877e",
+    "src/services/kiln_combat_cast.rs": "b2784f9a1cd5b7e678353b1019811e1390eab29a66f1417a32ea0900d7b50f4e",
     "src/services/kiln_combat_damage.rs": "0f4363399a36a9f191bfa65ce512cd6c22733182f33ecb5bef505d2f3c1ede66",
     "src/services/kiln_combat_hostility.rs": "d8f6cf1dbe9b38b4d8be20738b07c05dee1f3bd4085f1f047eca4f3acb87fa0b",
     "src/services/kiln_combat_modattr.rs": "5711bd96ae4f1ff6a07c04d90c7dadc101084b150381d9f68e0a10f7dcbe9626",
@@ -15073,7 +15153,7 @@
     "src/services/kiln_skills_client.rs": "77c319c395ef94591f37bfb76a007a25a5b8a3f8f971a9613fb01bf133de21ed",
     "src/services/kiln_spawn.rs": "9f6cdcbda72968246b9ce42d9c6d23c7e8567f74e76266cf658c0721724eac36",
     "src/services/kiln_station_menus.rs": "f9755639d612efc6c34785105f36e6798337387dfe8a642b78ca413a1e70cac8",
-    "src/services/kiln_stations.rs": "36c552b8d5e1243e7a4a3ea7413453466b5fa811ffeba6dca389f9c4c7ddaf85",
+    "src/services/kiln_stations.rs": "07d056c81eed294635c51418833e0288c7c50f44934427d93045a93ef5230c17",
     "src/services/kiln_stations_client.rs": "de710dc230986c0b606b9594a313660301616c2e4dfde3fdbcd80fbfd6c4eb4b",
     "src/services/kiln_steamguard.rs": "f14ecec92f945c2b34f4682c216940187797b8db81a8de652fcba6ddb61f072c",
     "src/services/kiln_surfaces.rs": "d4d991aef0a14f4be7246227b95a0f34161ca23fe04561e9c94d6d2aba0db4a0",
@@ -15113,7 +15193,7 @@
     "src/services/kiln_world_area.rs": "dd53fafd521a4c1e9e8de84f1c1c9e4e5c724c10de8c32772911aa5dc8697f30",
     "src/services/kiln_world_budget.rs": "b196426492d0525df1317c08e4927f3f3ff35817990bed8f2b58c02d174bab98",
     "src/services/kiln_worldtables.rs": "3d423bb8cfd5235f82230a1942bbc334d86b55d343e5e5880c671a57d1469fce",
-    "src/services/mod.rs": "f769de46f550f7d14376894a93385d530717fc16c867c1dc366a600e5928cf2b"
+    "src/services/mod.rs": "47d510aad7319db58052f1acd49b94fb9e4929566bb28e528adf9297e44fbf19"
   },
   "schema": 1,
   "target": "x86_64-pc-windows-msvc"

@@ -162,7 +162,7 @@ public sealed record StationRecipe(uint Id, uint Workshop, IReadOnlyList<Station
 /// <param name="SelectedChoices">The category choices of the selected recipe.</param>
 /// <param name="CraftsLoaded">Complete crafts of the selected recipe its inputs hold now (as the game counts them).</param>
 /// <param name="Duration">The cycle in progress' duration (its own recipe), else one cycle of the selected recipe; scaled by
-/// the server's factory speed.</param>
+/// the server's factory speed (a cycle whose time was moved, <see cref="Stations.SetTimeLeft"/>, ends at <see cref="StationInfo.TimeLeft"/>).</param>
 /// <param name="Progress">0..1 of the cycle in progress (while paused: where it paused), 0 when none runs.</param>
 /// <param name="Water">The station's water (units), null for a station without water.</param>
 /// <param name="WaterMax">Its capacity (units), null for a station without water.</param>
@@ -183,6 +183,14 @@ public sealed record StationInfo(EntityId Entity, uint Workshop, WorldPosition P
 {
     /// <summary>A cycle runs.</summary>
     public bool IsRunning => State == StationState.Running;
+
+    /// <summary>The time to the end of the cycle in progress as the game counts it, from its own end (the time the station's
+    /// cycle started, as <see cref="Stations.SetTimeLeft"/> may have moved it, plus the recipe's duration at the world's
+    /// speed): while Running the time to that end (zero when it is due: the game ends the cycle in its next step), while
+    /// Paused the time it still has to run, <see cref="StationState.OutputFull"/> zero; null when no cycle is in progress (or
+    /// a kiln.stations before 0.2.0-dev.32.37). Right for every cycle, a moved one or one from before a world load too, where
+    /// <see cref="Progress"/> counts the world-speed <see cref="Duration"/> only. Since 0.2.0-dev.32.37 (mod API 0.2.56).</summary>
+    public TimeSpan? TimeLeft { get; init; }
 
     private readonly string? _knownName;
 
@@ -446,6 +454,8 @@ public enum StationAction
     Select = 4,
     /// <summary>Move the station's finished items to a chest: <see cref="Stations.Collect"/>.</summary>
     Collect = 5,
+    /// <summary>Give the cycle in progress a time left: <see cref="Stations.SetTimeLeft"/> (since 0.2.0-dev.32.37).</summary>
+    SetTimeLeft = 6,
 }
 
 /// <summary>What a station action did. <see cref="Ok"/> when it happened (Partial and Unchanged included); otherwise

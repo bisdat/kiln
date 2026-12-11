@@ -62,7 +62,7 @@
     "native/services/combat/combat.cpp:3301-3309": "E.hits_count == E.hits_pool",
     "native/services/combat/combat.cpp:3304-3307": "if (g_hits_ok) H.size",
     "native/services/combat/combat.cpp:3309-3320": "// Falls, regeneration",
-    "native/services/combat/combat.cpp:3319": "if (g_falls_ok) {",
+    "native/services/combat/combat.cpp:3319": "if (g_falls_ok) {\nE.fall_frame = frame - 0x100; // a negative rbp displacement (disp8)",
     "native/services/combat/combat.cpp:3323": "g_regen_ok = g_health_ok",
     "native/services/combat/combat.cpp:3375": "gf::combat::fallDamageInfliction::tap_fallStore::modify",
     "native/services/combat/combat.cpp:3380": "gf::combat::fallDamageInfliction::tap_fallCheck::observe",

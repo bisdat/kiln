@@ -67,8 +67,7 @@ static_assert(offsetof(KilnAbilitiesApi, sequence_play) == 232 && offsetof(KilnA
               sizeof(KilnNativeCounters) == 128 && sizeof(KilnNativeFilter) == 16 && sizeof(KilnNativeArg) == 8);
 // since 0.2.0-dev.30.3 (mod API 0.2.13): item_use appended
 static_assert(offsetof(KilnAbilitiesApi, item_use) == 312 && offsetof(KilnAbilitiesApi, buff_apply_item) == 320 &&
-              offsetof(KilnAbilitiesApi, impact_pool) == 328 && offsetof(KilnAbilitiesApi, impact_notes) == 376 &&
-              offsetof(KilnAbilitiesApi, impact_self) == 384 && sizeof(KilnAbilitiesApi) == 392 && sizeof(KilnItemUse) == 48 &&
+              sizeof(KilnItemUse) == 48 &&
               offsetof(KilnItemUse, slot) == 8 && offsetof(KilnItemUse, item) == 16 && offsetof(KilnItemUse, sequence) == 20 &&
               offsetof(KilnItemUse, flags) == 24 && offsetof(KilnItemUse, status) == 28 && offsetof(KilnItemUse, count) == 32 &&
               offsetof(KilnItemUse, trigger_time) == 40);
@@ -77,6 +76,7 @@ static_assert(offsetof(KilnAbilitiesApi, impact_pool) == 328 && offsetof(KilnAbi
               offsetof(KilnAbilitiesApi, impact_get) == 344 && offsetof(KilnAbilitiesApi, impact_release) == 352 &&
               offsetof(KilnAbilitiesApi, impact_track) == 360 && offsetof(KilnAbilitiesApi, impact_untrack) == 368 &&
               offsetof(KilnAbilitiesApi, impact_notes) == 376 && offsetof(KilnAbilitiesApi, impact_self) == 384 &&
+              sizeof(KilnAbilitiesApi) == 392 &&
               sizeof(KilnImpactInstance) == 88 && offsetof(KilnImpactInstance, fate) == 32 &&
               offsetof(KilnImpactInstance, has_template) == 48 && offsetof(KilnImpactInstance, program) == 56 &&
               offsetof(KilnImpactInstance, template_guid) == 72 && sizeof(KilnImpactPool) == 48 && sizeof(KilnImpactTrack) == 32 &&
@@ -3424,7 +3424,7 @@ const KilnAbilitiesApi kTable = {
     &iw::t_impact_track,
     &iw::t_impact_untrack,
     &iw::t_impact_notes,
-    &t_impact_self,  // since 0.2.0-dev.32.37
+    &t_impact_self,  // since 0.2.0-dev.32.37 (attr-custom), after kiln#116's impact members
 };
 
 // ------------------------------------------------------------------------------------------- boot --------------

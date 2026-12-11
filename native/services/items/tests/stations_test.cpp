@@ -4,7 +4,9 @@
 // verdict, and the ABI's sizes (the managed mirror in Kiln.Stations depends on them).
 #include "../stations_logic.h"
 
+#include <cmath>
 #include <cstddef>
+#include <limits>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -110,6 +112,12 @@ int main() {
                   sizeof(KilnStationsApi) == 368 && KILN_CRAFT_SOURCE_GEMS == 16 && KILN_CRAFT_SOURCE_ALTAR == 32 &&
                   KILN_CRAFT_SOURCE_STOCK_GEMS == 32 && KILN_CRAFT_SOURCE_STOCK_ALTAR == 64 &&
                   KILN_STATIONS_MAX_GEM_STOCK == 1024 && KILN_STATIONS_MAX_ALTAR_STOCK == 1024);
+    // 0.2.0-dev.32.37: the table did not grow; KilnStation.left_ns where reserved[2..3] were, KilnStationRequest.time_left_ns
+    // where reserved[1..2] were
+    static_assert(offsetof(KilnStation, flags) == 180 && offsetof(KilnStation, reserved) == 184 && offsetof(KilnStation, left_ns) == 192 &&
+                  sizeof(KilnStation) == 200 && KILN_STATION_FLAG_TIME_LEFT == 0x2);
+    static_assert(offsetof(KilnStationRequest, time_left_ns) == 80 && offsetof(KilnStationRequest, chest_count) == 88 &&
+                  KILN_STATION_SET_TIME_LEFT == 6 && KILN_STATION_EV_CYCLE_STARTED == 5);
     static_assert(offsetof(KilnStationRequest, item) == 72 && offsetof(KilnStationRequest, reserved) == 76 && KILN_STATION_FILL_ITEM == 0x200);
     static_assert(KILN_CRAFT_SOURCE_FILLS == 2 && KILN_CRAFT_SOURCE_BUILDING == 4 && KILN_CRAFT_SOURCE_STOCK_FILLS == 4 &&
                   KILN_CRAFT_SOURCE_STOCK_BUILDING == 8 && KILN_STATION_FILL_LINKED == 0x100);
@@ -282,7 +290,7 @@ int main() {
     r.station = 0;
     CHECK(!request_valid(r));
     r = req(KILN_STATION_FILL);
-    r.reserved[2] = 1;
+    r.time_left_ns = 1;  // reserved[1..2] before 0.2.0-dev.32.37: only SET_TIME_LEFT takes a time left
     CHECK(!request_valid(r));
     r = req(7);
     CHECK(!request_valid(r));
@@ -1291,6 +1299,94 @@ int main() {
         f = item_fill_plan(KILN_STATION_FILL_ITEM | KILN_STATION_FILL_LINKED, 16, x);
         CHECK(item_fill_text(f, 0x2b0cf1d5, 16, 3300, 5).find("3 from the bag and the base's Magic chests, 13 from linked sources") !=
               std::string::npos);
+    }
+
+    {  // a cycle's time (0.2.0-dev.32.37): the read, SET_TIME_LEFT's write, its request check, the cycle-start test
+        const int64_t D = 60'000'000'000;  // a 60 s cycle at the world's speed
+        auto game_end = [&](int64_t start) { return start + D; };  // the game's own end: Running completes when now >= start + D
+        CycleSeen s;
+        s.state = KILN_STATION_STATE_RUNNING;
+        s.running = 0x1234;
+        s.duration = D;
+        s.now = 1'000'000'000'000;
+        s.start = s.now - 10'000'000'000;  // 10 s in
+        CHECK(cycle_time_left(s) == 50'000'000'000);
+        // the write: the game's own end then comes `left` from now
+        TimeLeftWrite w = time_left_write(s, 12'000'000'000);
+        CHECK(w.ok && !w.pause && game_end(w.value) - s.now == 12'000'000'000);
+        CycleSeen moved = s;
+        moved.start = w.value;
+        CHECK(cycle_time_left(moved) == 12'000'000'000);  // read back as written
+        // slower than the game: the start lies ahead of now, the game's signed sums handle it
+        TimeLeftWrite slow = time_left_write(s, 4 * D);
+        CHECK(slow.ok && slow.value > s.now && game_end(slow.value) - s.now == 4 * D);
+        // 0: due at the game's next step; a negative time is 0; past the cap is the cap
+        CHECK(game_end(time_left_write(s, 0).value) == s.now && game_end(time_left_write(s, -5).value) == s.now);
+        CHECK(game_end(time_left_write(s, INT64_MAX).value) - s.now == kMaxTimeLeft);
+        // a write of exactly D would read as a game start (start == now): moved by 1 ns
+        TimeLeftWrite full = time_left_write(s, D);
+        CHECK(full.ok && full.value == s.now - 1 && !cycle_started(s.state, s.running, s.start, full.value, s.now));
+        // paused: the time it has run is the field (pause = D - left); the game's resume carries it
+        CycleSeen p = s;
+        p.state = KILN_STATION_STATE_PAUSED;
+        p.pause = 25'000'000'000;
+        CHECK(cycle_time_left(p) == D - 25'000'000'000);
+        TimeLeftWrite pw = time_left_write(p, 5'000'000'000);
+        CHECK(pw.ok && pw.pause && D - pw.value == 5'000'000'000);
+        const int64_t resumed_start = (s.now + 99'000'000'000) - pw.value;  // the game's resume: start = now - pause
+        CHECK(game_end(resumed_start) - (s.now + 99'000'000'000) == 5'000'000'000);
+        // no cycle whose time counts: refused (OutputFull's time is up; stopped; no recipe); no clock; saturated times
+        CycleSeen full_out = s;
+        full_out.state = KILN_STATION_STATE_OUTPUT_FULL;
+        CHECK(!time_left_write(full_out, 1).ok && cycle_time_left(full_out) == 0);
+        CycleSeen stopped = s;
+        stopped.state = KILN_STATION_STATE_STOPPED;
+        CHECK(!time_left_write(stopped, 1).ok && cycle_time_left(stopped) == -1);
+        CycleSeen none = s;
+        none.running = 0;
+        CHECK(!time_left_write(none, 1).ok && cycle_time_left(none) == -1);
+        CycleSeen noclock = s;
+        noclock.now = 0;
+        CHECK(!time_left_write(noclock, 1).ok && cycle_time_left(noclock) == -1);
+        CycleSeen sat = s;
+        sat.start = INT64_MAX;
+        CHECK(!time_left_write(sat, 1).ok && cycle_time_left(sat) == -1);
+        CycleSeen due = s;
+        due.start = s.now - D - 1;
+        CHECK(cycle_time_left(due) == 0);  // the game's end passed: it ends in its next step
+        // the cycle-start test (Pre after the step: now = that step's time)
+        CHECK(cycle_started(KILN_STATION_STATE_RUNNING, 0x1234, s.now - 70'000'000'000, s.now, s.now));   // a new start
+        CHECK(!cycle_started(KILN_STATION_STATE_RUNNING, 0x1234, s.now, s.now, s.now));                    // seen already
+        CHECK(!cycle_started(KILN_STATION_STATE_RUNNING, 0x1234, 0, s.now - 3'000'000'000, s.now));       // a resume
+        CHECK(!cycle_started(KILN_STATION_STATE_PAUSED, 0x1234, 0, s.now, s.now));
+        CHECK(!cycle_started(KILN_STATION_STATE_RUNNING, 0, 0, s.now, s.now));
+        CHECK(!cycle_started(KILN_STATION_STATE_RUNNING, 0x1234, 0, 0, 0));                                // no clock
+        // the request: SET_TIME_LEFT takes a time left and nothing else; no other action takes one
+        KilnStationRequest r{};
+        r.size = sizeof r;
+        r.action = KILN_STATION_SET_TIME_LEFT;
+        r.station = 3301;
+        r.time_left_ns = 5'000'000'000;
+        CHECK(request_valid(r));
+        r.time_left_ns = 0;
+        CHECK(request_valid(r));
+        r.time_left_ns = -1;
+        CHECK(!request_valid(r));
+        r.time_left_ns = kMaxTimeLeft + 1;
+        CHECK(!request_valid(r));
+        r.time_left_ns = 1;
+        r.flags = KILN_STATION_AFTER_CRAFT;
+        CHECK(!request_valid(r));
+        r.flags = 0;
+        r.recipe = 7;
+        CHECK(!request_valid(r));
+        r.recipe = 0;
+        r.action = KILN_STATION_RESUME;
+        CHECK(!request_valid(r));  // a time left on another action
+        r.time_left_ns = 0;
+        CHECK(request_valid(r));
+        r.action = KILN_STATION_SET_TIME_LEFT;
+        CHECK(!withdraws_waiting(r));  // a waiting STOP stays (it takes the moved start as the cycle's)
     }
 
     std::printf("stations: %d checks, %d failures\n", checks, failed);

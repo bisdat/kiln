@@ -244,6 +244,20 @@ of 5d9ef2f1. Helper: `kx.py` (copied from the NoClip research) over the exe as a
   in the data (workshop 0: 6 tabs). **[refl] [data]** Corrected 2026-11 (dev.28 RE) **[static]**: current builder
   reads max groups at bundle+0xf0a8 and group walker reserves sets from +0xf0ac; a separate 512-output bound also
   applies (current lookup section below). Kiln's additions must respect each bound.
+- **Headings "Tab — Subcategory" (client 27234833, 2026-12-10)** **[data]** (tools/kfc decode of FbUiBundle
+  `46e14df6-…` and RecipeRegistryResource `5e57de0f-…`, compared with a player's screenshot; nothing disassembled). A
+  station's crafting menu lists its tabs' subcategories under headings `<tab label> — <subcategory label>`; a subcategory
+  with a zero label is headed with `locatags.crafting.categories.untaggedRecipeSet` (`FbUiLocaCraftingCategories` +0, en
+  "Unassorted"). The screenshot (kiln-wave dev31/reports/archer-1210/category.png) is the Workbench (workshop 0x4da88f73)
+  menu in data order, item for item: Essentials — Unassorted (Construction Hammer, Grappling Hook, Glider, Rake, Small
+  Backpack, Camera), Essentials — Storage (Small Magic Chest, Small Chest), Essentials — Water utilities (7), Blocks —
+  Luminescent (5), Other (13), Stone (31), Wood; "x100" is the block recipes' output count, a red x "cannot craft";
+  Blocks — Special (1, Ornamental Wallpaper) is missing there (not unlocked). A tile shows the recipe's first output. Counts
+  on 27234833: 48 workshops, 2,735 entries, 165 of them recipe ids the registry lacks (29 in workshop 0x496d48d5; never
+  shown), no recipe with more than one output, 2,497 distinct items listed; the same tab GUID (Essentials 8c91ca52-…) is
+  shared by many workshops; only 3 items get two different heading pairs (Lockpick, Archaic Lockpick, String). The game
+  keeps no item -> group map: Kiln's `Content.ItemGroup(s)` builds it from this tree (docs/kiln/services/content.md "Item
+  groups"). Scripts: kiln-wave dev32/out/small-apis-1210/groups/scripts.
 - **Factory screens (client 26430625, static analysis, 2026-11-17; nothing of it run)** **[dis]**. The HUD screen dispatcher is
   `0xbe87d0(type, mode)` on this build (PlayStateUi calls it with mode 3 at `0xc611bf`). Its switch on `type - 2`
   (`0xbe947b`, tables `0xbea0d8` / `0xbea0b4`) sends **25** (StationBasedCrafting, `0xbe956f`) and **27** (NpcCrafting,

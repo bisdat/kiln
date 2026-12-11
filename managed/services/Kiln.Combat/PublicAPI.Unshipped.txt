@@ -35,6 +35,14 @@ Kiln.CostResources.extension(Kiln.CostResource).DisplayName.get -> string!
 Kiln.DamageCalculation.Ammunition.get -> Kiln.ItemId
 Kiln.DamageCalculation.Source.get -> Kiln.EntityId
 Kiln.DamageCalculation.Weapon.get -> Kiln.ItemId
+Kiln.EntityDropsEvent.Filled.get -> bool
+Kiln.EntityDropsEvent.LootLevel.get -> int
+Kiln.EntityDropsEvent.LootLevel.set -> void
+Kiln.EntityDropsEvent.LootNode.get -> uint
+Kiln.EntityDropsEvent.LootNode.set -> void
+Kiln.EntityDropsEvent.LootTier.get -> int
+Kiln.EntityDropsEvent.LootTier.set -> void
+Kiln.EntityDropsEvent.LootTiers.get -> int
 Kiln.ModAttribute
 Kiln.ModAttribute.Add(Kiln.EntityId entity, double delta, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Adder) -> double
 Kiln.ModAttribute.Default.get -> double
@@ -185,11 +193,3 @@ virtual Kiln.RegenHandler.Invoke(ref Kiln.RegenEvent step) -> void
 virtual Kiln.ReleaseHandler.Invoke(ref Kiln.ReleaseEvent release) -> void
 ~override Kiln.ModAttributeValues.Equals(object obj) -> bool
 ~override Kiln.ModAttributeValues.ToString() -> string
-Kiln.EntityDropsEvent.Filled.get -> bool
-Kiln.EntityDropsEvent.LootLevel.get -> int
-Kiln.EntityDropsEvent.LootLevel.set -> void
-Kiln.EntityDropsEvent.LootNode.get -> uint
-Kiln.EntityDropsEvent.LootNode.set -> void
-Kiln.EntityDropsEvent.LootTier.get -> int
-Kiln.EntityDropsEvent.LootTier.set -> void
-Kiln.EntityDropsEvent.LootTiers.get -> int
