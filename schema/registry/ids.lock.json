@@ -8646,7 +8646,7 @@
     },
     "gameFunctions": {
       "id": 54,
-      "version": "0.1.9",
+      "version": "0.1.10",
       "since": "0.1.0",
       "history": [
         {
@@ -8678,6 +8678,9 @@
         },
         {
           "version": "0.1.9"
+        },
+        {
+          "version": "0.1.10"
         }
       ],
       "fields": {
@@ -24018,6 +24021,42 @@
           "returnSize": 0,
           "stackArgs": 2,
           "tapMasks": []
+        },
+        "audio.soundPlay": {
+          "id": 576,
+          "since": "0.1.10",
+          "kind": "function",
+          "side": "client",
+          "stability": "service",
+          "symbol": "audio/SoundPlay",
+          "modes": [
+            "observe"
+          ],
+          "taps": [
+            "vibration"
+          ],
+          "thread": "clientMain",
+          "params": [
+            "soundSystem:opaquePtr@rcx",
+            "request:opaquePtr@rdx"
+          ],
+          "returns": "u32",
+          "returnSize": 0,
+          "stackArgs": 0,
+          "tapMasks": [
+            {
+              "name": "vibration",
+              "mode": "observe",
+              "checked": false,
+              "reads": [
+                "container:opaquePtr@rsi",
+                "entry:opaquePtr@r13",
+                "request:opaquePtr@rdi",
+                "flags:u64@rax"
+              ],
+              "writes": []
+            }
+          ]
         }
       },
       "retired": {},

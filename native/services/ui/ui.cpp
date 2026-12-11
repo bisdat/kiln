@@ -1071,6 +1071,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
             overlay_guard_exit();
             chat_input_exit();
             chat_rich_exit();
+            rumble_exit();  // kiln#251: no controller motor left running
         };
     // the cursor import slots are patched once vulkan-1.dll loads (vk_install), long after the exe's own start-up code
     if (!overlay_drawing_on()) {

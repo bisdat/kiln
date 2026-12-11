@@ -617,8 +617,8 @@ public sealed class SourceTests : IDisposable
         finally { HostAccess.Current = previous; }
         var kiln = SettingsOwners.Source("kiln")!.Owner();
         var keys = kiln.Fields.Select(f => f.Key).ToArray();
-        Assert.Equal(["look.look", "look.opacity", "look.size", "look.text_scale", "look.sounds", "look.reduced_motion", "look.glyphs", "look.language",
-            "menu.kiln_shown", "overlay.memory_check", "menus-client/mainMenuFooter"], keys);
+        Assert.Equal(["look.look", "look.opacity", "look.size", "look.text_scale", "look.sounds", "look.reduced_motion", "look.glyphs", "look.rumble",
+            "look.language", "menu.kiln_shown", "overlay.memory_check", "menus-client/mainMenuFooter"], keys);
         var footer = kiln.Fields[^1];
         Assert.Equal(("Main menu footer", "Menus"), (footer.Label, footer.Section));
         var text = kiln.Fields.Single(f => f.Key == "look.text_scale");
@@ -637,6 +637,33 @@ public sealed class SourceTests : IDisposable
         Assert.Equal(UiGlyphFamily.PlayStation, cur.GlyphFamily);
         Assert.Equal(SettingsMarker.Modified, src.Owner().Marker);
         Assert.False(src.Set("look.nothing", true));
+    }
+
+    [Fact]
+    public void Settings_Kiln_has_the_rumble_switch_and_its_strength_while_on()
+    {
+        var src = SettingsOwners.Source("kiln")!;
+        var fields = src.Owner().Fields;
+        var rumble = fields.Single(f => f.Key == "look.rumble");
+        Assert.Equal(("Controller rumble", SettingControl.Toggle, "kiln.json · ui.rumble"), (rumble.Label, rumble.Kind, rumble.RawId));
+        Assert.Equal(false, rumble.Value);  // off: as the game on PC
+        Assert.Contains("Steam Input", rumble.Description);
+        Assert.DoesNotContain(fields, f => f.Key == "look.rumble_strength");  // only while it is on
+
+        Assert.True(src.Set("look.rumble", true));
+        Assert.True(PlayerLook.Current.Rumble);
+        var strength = src.Owner().Fields.Single(f => f.Key == "look.rumble_strength");
+        Assert.Equal(SettingControl.Choice, strength.Kind);  // a picker, not a text field
+        Assert.Equal(["25%", "50%", "75%", "100%", "150%", "200%"], strength.Choices.Select(c => c.Label));
+        Assert.Equal(["0.25", "0.5", "0.75", "1", "1.5", "2"], strength.Choices.Select(c => c.Value));
+        Assert.Equal("1", strength.Value);
+        Assert.Equal("1", strength.Default);
+        Assert.True(src.Set("look.rumble_strength", "1.5"));
+        Assert.Equal(1.5f, PlayerLook.Current.RumbleStrength);
+        Assert.Equal("1.5", src.Owner().Fields.Single(f => f.Key == "look.rumble_strength").Value);
+        Assert.False(src.Set("look.rumble_strength", "loud"));
+        Assert.True(src.Set("look.rumble", false));
+        Assert.Equal((false, 1.5f), (PlayerLook.Current.Rumble, PlayerLook.Current.RumbleStrength));  // the strength is kept
     }
 
     [Fact]

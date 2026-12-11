@@ -21,9 +21,13 @@ namespace Kiln;
 /// kiln.ui.widgets. <paramref name="KilnMenusAndNotices"/> (<c>kilnMenusAndNotices</c>): Kiln shows itself in the game's menus and
 /// notices (the player's setting "Show Kiln in the game's menus and notices"; off makes Kiln quiet: its "Mods" entry, its line in
 /// the main menu's footer and its What's new window go, whatever a mod sets: Ui.Menus.SetPlayerEntryVisible, KilnQuiet; what the
-/// player has to act on still shows).</summary>
+/// player has to act on still shows). Since 0.2.0-dev.32.37 (kiln#251): <paramref name="Rumble"/> (<c>rumble</c>: the player's
+/// "Controller rumble", the game's vibration sounds turned into controller rumble by Kiln.Audio; off by default, as in the game
+/// on PC) and <paramref name="RumbleStrength"/> (<c>rumble_strength</c>: 0 to 2, 1 as the game's sounds ask), handed to
+/// kiln.ui.input (set_game_rumble).</summary>
 internal sealed record LookSettings(string Look, string Theme, float Background, float Opacity, float Scale, string Language = KilnText.Auto,
-    float TextScale = 1f, bool Sounds = true, bool ReducedMotion = false, string Glyphs = "auto", bool KilnMenusAndNotices = true)
+    float TextScale = 1f, bool Sounds = true, bool ReducedMotion = false, string Glyphs = "auto", bool KilnMenusAndNotices = true,
+    bool Rumble = false, float RumbleStrength = 1f)
 {
     public static readonly LookSettings Default = new("game", "", 0.55f, 1f, 1f);
     public static readonly string[] Looks = ["game", "translucent", "kiln", "theme"];
@@ -33,6 +37,18 @@ internal sealed record LookSettings(string Look, string Theme, float Background,
 
     /// <summary>The controller glyph settings, in <see cref="UiGlyphFamily"/>'s order.</summary>
     public static readonly string[] GlyphFamilies = ["auto", "xbox", "playstation", "switch"];
+
+    /// <summary>The rumble strength's steps on Settings > Kiln (a value from kiln.json between them is kept as written).</summary>
+    public static readonly float[] RumbleStrengths = [0.25f, 0.5f, 0.75f, 1f, 1.5f, 2f];
+
+    /// <summary>The rumble strength step nearest to <paramref name="v"/> (what the picker shows as chosen).</summary>
+    public static float RumbleStepOf(float v)
+    {
+        var best = 1f;
+        foreach (var t in RumbleStrengths)
+            if (Math.Abs(t - v) < Math.Abs(best - v)) best = t;
+        return best;
+    }
 
     /// <summary>The nearest text-scale step (1 for a value that is not a number).</summary>
     public static float TextScaleOf(float v)
@@ -57,6 +73,7 @@ internal sealed record LookSettings(string Look, string Theme, float Background,
         Language = LanguageOf(Language),
         TextScale = TextScaleOf(TextScale),
         Glyphs = GlyphFamilies.Contains((Glyphs ?? "").Trim().ToLowerInvariant()) ? Glyphs!.Trim().ToLowerInvariant() : "auto",
+        RumbleStrength = Clamp(RumbleStrength, 0f, 2f, 1f),
     };
 
     /// <summary>"auto" for null, blank or any spelling of auto; else the tag as written canonically ("zh-CN").</summary>
@@ -196,7 +213,8 @@ internal static unsafe class PlayerLook
             }
             return new LookSettings(look, Str("theme", "").Trim(), Num("background", d.Background), Num("opacity", d.Opacity), Num("scale", d.Scale),
                 Str("language", KilnText.Auto), Num("text_scale", d.TextScale), Bool("sounds", d.Sounds), Bool("reduced_motion", d.ReducedMotion),
-                Str("glyphs", d.Glyphs), Bool("kilnMenusAndNotices", d.KilnMenusAndNotices)).Clamped();
+                Str("glyphs", d.Glyphs), Bool("kilnMenusAndNotices", d.KilnMenusAndNotices), Bool("rumble", d.Rumble),
+                Num("rumble_strength", d.RumbleStrength)).Clamped();
         }
         catch (JsonException e)
         {
@@ -233,16 +251,45 @@ internal static unsafe class PlayerLook
     }
 
     /// <summary>The game-look settings (0.2.0-dev.32.2) to kiln.ui.theme (text scale, sounds, reduced motion) and kiln.ui.widgets
-    /// (the controller glyphs); nothing where they are not here. Any thread.</summary>
+    /// (the controller glyphs), and the player's "Controller rumble" (0.2.0-dev.32.37) to kiln.ui.input; nothing where they are
+    /// not here. Any thread.</summary>
     private static void ApplyGameLook(LookSettings s)
     {
         UiGameLook.SetPlayer(s.TextScale, s.Sounds, s.ReducedMotion);
         // kiln.ui.widgets starts at Automatic: told only when the setting differs from what it has (again if it could not be told)
         var g = s.GlyphFamily;
         if (g != _glyphsTold && UiWidgets.SetGlyphs(g)) _glyphsTold = g;
+        ApplyRumble(s);
     }
 
     private static UiGlyphFamily _glyphsTold = UiGlyphFamily.Auto;
+
+    /// <summary>The player's "Controller rumble" to kiln.ui.input (set_game_rumble; it starts off), told when it differs from
+    /// what kiln.ui.input was last told; then <see cref="RumbleChanged"/> (Kiln.Audio's mapping of the game's vibration sounds
+    /// follows it).</summary>
+    private static void ApplyRumble(LookSettings s)
+    {
+        var now = (s.Rumble, s.RumbleStrength);
+        bool raise;
+        lock (RumbleLock)
+        {
+            // again on a later apply when it could not be told (kiln.ui.input published late)
+            if (_rumbleTold != now && UiNative.InputHasRumble && UiNative.Input->SetGameRumble(s.Rumble ? 1u : 0u, s.RumbleStrength) == UiNative.Ok)
+                _rumbleTold = now;
+            raise = _rumbleRaised != now;
+            _rumbleRaised = now;
+        }
+        if (!raise) return;
+        try { RumbleChanged?.Invoke(s.Rumble, s.RumbleStrength); }
+        catch (Exception e) { UiEngine.Log(LogLevel.Warn, "rumble setting: " + e.Message); }
+    }
+
+    private static readonly object RumbleLock = new();
+    private static (bool On, float Strength)? _rumbleTold, _rumbleRaised;
+
+    /// <summary>The player's "Controller rumble" changed (on, strength): Kiln.Audio's GameRumble follows it. Raised on the thread
+    /// that applied the setting.</summary>
+    internal static event Action<bool, float>? RumbleChanged;
 
     /// <summary>Tests and the preview: this setting in use at once (kiln.ui is told), not saved.</summary>
     internal static void Use(LookSettings s)
@@ -356,6 +403,8 @@ internal static unsafe class PlayerLook
             ("reduced_motion", s.ReducedMotion ? "true" : "false", s.ReducedMotion == d.ReducedMotion),
             ("glyphs", ShroudForgePackages.Quote(s.Glyphs), s.Glyphs == d.Glyphs),
             ("kilnMenusAndNotices", s.KilnMenusAndNotices ? "true" : "false", s.KilnMenusAndNotices == d.KilnMenusAndNotices),
+            ("rumble", s.Rumble ? "true" : "false", s.Rumble == d.Rumble),
+            ("rumble_strength", Num(s.RumbleStrength), s.RumbleStrength == d.RumbleStrength),
         };
         values = [.. values, .. extra.Where(x => !x.IsDefault || HasKey(text, x.Key)).Select(x => (x.Key, x.Json))];
         if (text.Trim().Length == 0)
@@ -405,6 +454,7 @@ internal static unsafe class PlayerLook
     {
         _current = LookSettings.Default;
         _glyphsTold = UiGlyphFamily.Auto;
+        lock (RumbleLock) _rumbleTold = _rumbleRaised = null;
         _started = 0;
         _watch?.Dispose();
         _watch = null;

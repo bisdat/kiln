@@ -876,6 +876,10 @@
         "playstation": "PlayStation",
         "switch": "Nintendo Switch"
       },
+      "rumble": "Controller rumble",
+      "rumble_about": "Vibrate the controller when the game would (an Xbox controller, or any controller Steam Input shows as one). Off in the game on PC.",
+      "rumble_strength": "Rumble strength",
+      "rumble_strength_about": "How strongly the controller vibrates. 100% is as strong as the game asks for.",
       "language_caption": "Language",
       "language": "Language",
       "overlay_caption": "Kiln's menus",

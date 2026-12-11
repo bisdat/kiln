@@ -164,6 +164,42 @@ typedef struct KilnAudioStatus {
     uintptr_t system;               /* SoundSystem* (diagnostics) */
 } KilnAudioStatus;
 
+/* ---- the game's vibration sounds (since 0.2.0-dev.32.37, mod API 0.2.56; kiln#251, docs/re/pad-rumble.md) ----
+ * Enshrouded's controller vibration is sound-driven: a sound container with gamepadVibration on also plays its sound
+ * (or the clip of its extraRumble entry) on a "gamepad vibration" output, for a pad that takes audio as haptics. On PC
+ * that output is never created, so nothing vibrates. kiln.audio reports each such sound at the moment the game decides
+ * to send it there (on PC too), so a mod or Kiln's own "Controller rumble" setting can drive the motors
+ * (kiln.ui.input rumble_play). Only sounds the game plays for this client's player reach it (the game's own choice: a
+ * container's gamepadVibration and the play's "for the local pad" flag). */
+
+/* KilnAudioVibration.flags */
+enum {
+    KILN_AUDIO_VIBRATION_POSITIONAL = 1u,   /* it plays at `position` (the container's hasPosition) */
+    KILN_AUDIO_VIBRATION_EXTRA_RUMBLE = 2u, /* `sound` is the container's extraRumble clip, not the sound it plays */
+    KILN_AUDIO_VIBRATION_DURATION = 4u,     /* duration_ns and name come from the clip's loaded resource */
+    KILN_AUDIO_VIBRATION_LISTENER = 8u,     /* `listener` holds the local player's position (its last client step) */
+};
+
+typedef struct KilnAudioVibration {
+    uint32_t size;          /* sizeof(KilnAudioVibration) */
+    uint32_t flags;         /* KILN_AUDIO_VIBRATION_* */
+    uint8_t sound[16];      /* the SoundResource played as vibration (game byte order) */
+    float intensity;        /* the container's vibration intensity (gamepadVibrationIntensity: 1 in most, up to 10) */
+    float min_distance;     /* the container's distances (meters), when positional */
+    float max_distance;
+    uint32_t reserved0;
+    int64_t duration_ns;    /* the clip's length; 0 when unknown */
+    KilnVec3 position;      /* where it plays (meters, world), when positional */
+    char name[64];          /* the clip's debug name (UTF-8, NUL-terminated, may be cut or empty) */
+    KilnVec3 listener;      /* the local player's position (meters, world) at the client world's last step, when
+                               KILN_AUDIO_VIBRATION_LISTENER (in game with a spawned player; a host and a joined client) */
+} KilnAudioVibration;       /* 160 bytes */
+
+/* fn(vibration, user) on the thread the game starts the sound on (expected to be its main thread; status_json's
+ * vibration.offMain counts calls on another thread), inside its sound call: decide at once, no waiting, no game calls (kiln.ui.input
+ * rumble_play is fine: it never waits for the controller). */
+typedef void(KILN_CALL* KilnAudioVibrationFn)(const KilnAudioVibration* vibration, void* user);
+
 typedef struct KilnAudioApi {
     KilnServiceHeader header; /* { sizeof(KilnAudioApi), KILN_AUDIO_VERSION } */
     KilnResult(KILN_CALL* status)(KilnAudioStatus* out);
@@ -198,6 +234,16 @@ typedef struct KilnAudioApi {
 
     /* Diagnostics as JSON (status, live handles, the game's SoundStart threads). out_len gets the full length. */
     KilnResult(KILN_CALL* status_json)(char* buffer, size_t capacity, size_t* out_len);
+
+    /* ---- since 0.2.0-dev.32.37 (mod API 0.2.56): the game's vibration sounds (above); check header.size ----
+     * subscribe_vibration: fn for every vibration sound from now on (kiln.audio hooks the game only while someone
+     *   listens). fn and out both NULL: only asks (KILN_OK: available; nothing is subscribed or hooked).
+     *   INVALID_ARGUMENT: one of fn and out NULL. UNAVAILABLE: this build's vibration site was not found (feature
+     *   audio.vibration off). KILN_ERR_REVOKED: the owner retired (its subscriptions end with it).
+     * unsubscribe_vibration: ends one (KILN_OK: a call in flight has ended). NOT_FOUND: not a live subscription.
+     * Any thread. */
+    KilnResult(KILN_CALL* subscribe_vibration)(KilnOwner owner, KilnAudioVibrationFn fn, void* user, KilnHandle* out);
+    KilnResult(KILN_CALL* unsubscribe_vibration)(KilnHandle subscription);
 } KilnAudioApi;
 
 #ifdef __cplusplus

@@ -40,6 +40,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -3154,6 +3155,276 @@ void owner_retirement() {
           "retire: the other owner unsubscribes as usual");
 }
 
+// kiln#251: controller rumble (rumble.cpp, kiln_ui_input.h rumble_play ..) against the test's xinput1_4.dll, in a fresh
+// process ("pad-rumble"): Kiln calls XInputSetState of the library the game polls, at its entry (a hook there, as Steam
+// Input's, gets the call), only when the motors change; effects end, fade and mix; an owner's go when it is revoked; the
+// active controller is the one the player last moved; every motor stops at Kiln's exit.
+using FakeRumbleFn = LONG(WINAPI*)(DWORD, WORD*, WORD*);
+FakeRumbleFn g_fake_rumble = nullptr;
+struct Motors2 {
+    LONG sets;
+    WORD left, right;
+};
+Motors2 fake_motors(DWORD user) {
+    Motors2 m{};
+    m.sets = g_fake_rumble(user, &m.left, &m.right);
+    return m;
+}
+using XSetFn = DWORD(WINAPI*)(DWORD, void*);
+XSetFn g_steam_next = nullptr;
+volatile LONG g_steam_saw = 0;
+HANDLE g_steam_gate = nullptr;  // set: the Steam-like hook waits for it (a slow device write)
+DWORD WINAPI steam_set_state(DWORD user, void* v) {  // a hook at XInputSetState's entry, as Steam Input's overlay makes one
+    InterlockedIncrement(&g_steam_saw);
+    if (HANDLE g = g_steam_gate) WaitForSingleObject(g, 5000);
+    return g_steam_next(user, v);
+}
+// the filter that was there before Kiln's crash stop (it hands the crash on to it)
+volatile LONG g_prev_filter_calls = 0;
+LONG WINAPI test_prev_filter(EXCEPTION_POINTERS*) {
+    InterlockedIncrement(&g_prev_filter_calls);
+    return 0x5A;
+}
+// the writes handed to the thread pool are done (rumble.cpp: no caller waits for XInputSetState)
+void flushed() { kui::rumble_flush(); }
+bool wait_for(DWORD user, WORD left, DWORD ms) {
+    const uint64_t until = GetTickCount64() + ms;
+    while (GetTickCount64() < until) {
+        if (fake_motors(user).left == left) return true;
+        Sleep(5);
+    }
+    return fake_motors(user).left == left;
+}
+void pad_rumble() {
+    SetUnhandledExceptionFilter(&test_prev_filter);  // the game's own crash handling, before any rumble
+    const KilnUiInputApi* t = kui::input_table();
+    check(t && t->header.size == sizeof(KilnUiInputApi) && t->header.size >= offsetof(KilnUiInputApi, game_rumble) + sizeof(void*) &&
+              t->rumble_play && t->rumble_stop && t->rumble_stop_owner && t->rumble_state && t->set_game_rumble && t->game_rumble,
+          "rumble: kiln.ui.input has the rumble slots (size %u)", t ? t->header.size : 0u);
+    if (!t || !t->rumble_play) return;
+    KilnUiRumble r{};
+    r.size = sizeof r;
+    r.low = 1.f;
+    r.high = 1.f;
+    KilnHandle h = 0;
+    // no XInput library yet: unavailable
+    check(t->rumble_play(11, &r, &h) == KILN_ERR_UNAVAILABLE && h == 0, "rumble: no XInput loaded: UNAVAILABLE");
+    KilnUiRumbleState st{};
+    st.size = sizeof st;
+    check(t->rumble_state(0, &st) == KILN_ERR_UNAVAILABLE && st.last_result == 0xFFFFFFFFu, "rumble: state without XInput");
+    HMODULE m = LoadLibraryW(L"xinput1_4.dll");
+    g_fake_rumble = m ? reinterpret_cast<FakeRumbleFn>(GetProcAddress(m, "KilnFakeRumble")) : nullptr;
+    auto set = m ? reinterpret_cast<void(WINAPI*)(WORD)>(GetProcAddress(m, "KilnFakeXInputSet")) : nullptr;
+    auto* set_state = m ? reinterpret_cast<uint8_t*>(GetProcAddress(m, "XInputSetState")) : nullptr;
+    check(g_fake_rumble && set && set_state, "rumble: this exe's xinput1_4.dll is the test's (WINEDLLOVERRIDES xinput1_4=n)");
+    if (!g_fake_rumble || !set || !set_state) return;
+    // bad arguments
+    KilnUiRumble bad = r;
+    bad.controller = 4;
+    check(t->rumble_play(11, &bad, &h) == KILN_ERR_INVALID_ARGUMENT, "rumble: controller 4 refused");
+    bad = r;
+    bad.low = std::nanf("");
+    check(t->rumble_play(11, &bad, &h) == KILN_ERR_INVALID_ARGUMENT, "rumble: NaN refused");
+    bad = r;
+    bad.flags = KILN_UI_RUMBLE_FADE;  // with duration 0
+    check(t->rumble_play(11, &bad, &h) == KILN_ERR_INVALID_ARGUMENT, "rumble: a fade without a duration refused");
+    bad = r;
+    bad.flags = 2;
+    check(t->rumble_play(11, &bad, &h) == KILN_ERR_INVALID_ARGUMENT, "rumble: an unknown flag refused");
+    bad = r;
+    bad.size = 8;
+    check(t->rumble_play(11, &bad, &h) == KILN_ERR_INVALID_ARGUMENT, "rumble: a short record refused");
+    check(t->rumble_play(11, nullptr, &h) == KILN_ERR_INVALID_ARGUMENT, "rumble: NULL refused");
+    flushed();
+    check(fake_motors(0).sets == 0, "rumble: nothing refused reached XInput");
+    {
+        LPTOP_LEVEL_EXCEPTION_FILTER cur = SetUnhandledExceptionFilter(nullptr);
+        SetUnhandledExceptionFilter(cur);
+        check(cur == &test_prev_filter, "rumble: no crash filter of Kiln's before a motor ran");
+    }
+    // 1. before any poll (no XInput hook): the loaded library's XInputSetState, until stopped
+    r.low = 0.5f;
+    r.high = 0.25f;
+    check(t->rumble_play(11, &r, &h) == KILN_OK && h != 0, "rumble: plays on controller 0");
+    flushed();
+    Motors2 a = fake_motors(0);
+    check(a.sets == 1 && a.left == 32768 && a.right == 16384, "rumble: XInputSetState(0) got 32768/16384 (%ld calls, %u/%u)", a.sets,
+          a.left, a.right);
+    st = KilnUiRumbleState{};
+    st.size = sizeof st;
+    check(t->rumble_state(0, &st) == KILN_OK && st.effects == 1 && st.low == 0.5f && st.last_result == 0 && st.sets == 1,
+          "rumble: state: one effect, 0.5, ERROR_SUCCESS, 1 call");
+    // 2. mixing: a weaker effect changes nothing (no call), a stronger high motor raises only that one
+    KilnUiRumble weak = r;
+    weak.low = 0.1f;
+    weak.high = 0.1f;
+    KilnHandle hw = 0;
+    check(t->rumble_play(12, &weak, &hw) == KILN_OK, "rumble: a weaker effect");
+    flushed();
+    check(fake_motors(0).sets == 1, "rumble: a weaker effect sends nothing");
+    KilnUiRumble hi = r;
+    hi.low = 0.f;
+    hi.high = 1.f;
+    KilnHandle hh = 0;
+    check(t->rumble_play(12, &hi, &hh) == KILN_OK, "rumble: a third effect");
+    flushed();
+    a = fake_motors(0);
+    check(a.sets == 2 && a.left == 32768 && a.right == 65535, "rumble: each motor the strongest (%u/%u)", a.left, a.right);
+    check(t->rumble_stop(hh) == KILN_OK && t->rumble_stop(hh) == KILN_ERR_NOT_FOUND, "rumble: stop, twice");
+    flushed();
+    a = fake_motors(0);
+    check(a.left == 32768 && a.right == 16384, "rumble: back to the first effect (%u/%u)", a.left, a.right);
+    // 3. an owner's effects go when the core revokes it; its later plays are refused
+    check(t->rumble_stop_owner(12) == 1, "rumble: stop_owner ends owner 12's weak effect");
+    kui::owner_retiring(11, nullptr);
+    flushed();
+    a = fake_motors(0);
+    check(a.left == 0 && a.right == 0, "rumble: owner 11 revoked: the motors stop (%u/%u)", a.left, a.right);
+    check(t->rumble_play(11, &r, &h) == KILN_ERR_REVOKED, "rumble: a revoked owner's play is refused");
+    // 4. an end and a fade by themselves (the thread-pool timer)
+    KilnUiRumble timed = r;
+    timed.low = 1.f;
+    timed.duration_ms = 60;
+    const KilnResult timed_rc = t->rumble_play(13, &timed, &h);
+    flushed();
+    check(timed_rc == KILN_OK && fake_motors(0).left == 65535, "rumble: a 60 ms effect starts");
+    const bool ended = wait_for(0, 0, 2000);
+    check(ended, "rumble: it ends by itself (left %u)", fake_motors(0).left);
+    KilnUiRumble fade = timed;
+    fade.duration_ms = 400;
+    fade.flags = KILN_UI_RUMBLE_FADE;
+    const LONG before_fade = fake_motors(0).sets;
+    check(t->rumble_play(13, &fade, &h) == KILN_OK, "rumble: a 400 ms fade");
+    Sleep(200);
+    const Motors2 mid = fake_motors(0);
+    check(mid.left > 6000 && mid.left < 60000 && mid.sets > before_fade + 2, "rumble: half way the fade is part way down (%u, %ld steps)",
+          mid.left, mid.sets - before_fade);
+    check(wait_for(0, 0, 2000), "rumble: the fade ends at 0");
+    // 5. the active controller: the one the player last moved (the game's polls through Kiln's hook)
+    kui::g_overlay_mode = kui::OverlayMode::on;
+    kui::input_xinput_game_ready("test: the game's first swapchain");
+    auto* ex = reinterpret_cast<XPollFn>(GetProcAddress(m, MAKEINTRESOURCEA(100)));
+    set(0x1000);
+    XPad p{};
+    ex(0, &p);
+    ex(1, &p);  // not connected
+    set(0);
+    KilnUiRumble act = r;
+    act.controller = KILN_UI_PAD_ACTIVE;
+    act.low = 0.75f;
+    const KilnResult act_rc = t->rumble_play(14, &act, &h);
+    flushed();
+    const WORD act_left = fake_motors(0).left;
+    check(act_rc == KILN_OK && act_left == 49151, "rumble: ACTIVE is controller 0 (%u)", act_left);
+    check(fake_motors(1).sets == 0, "rumble: nothing went to controller 1");
+    t->rumble_stop(h);
+    flushed();
+    // 6. a hook at XInputSetState's entry (Steam Input's) gets Kiln's calls
+    static SafetyHookInline steam = safetyhook::create_inline(set_state, reinterpret_cast<void*>(&steam_set_state));
+    g_steam_next = steam ? steam.original<XSetFn>() : nullptr;
+    check(g_steam_next != nullptr, "rumble: the Steam-like hook is made");
+    if (g_steam_next) {
+        const LONG saw = g_steam_saw;
+        const KilnResult rc = t->rumble_play(14, &act, &h);
+        flushed();
+        const LONG calls = g_steam_saw - saw;
+        check(rc == KILN_OK && calls == 1 && fake_motors(0).left == 49151,
+              "rumble: Kiln's call goes through the hook at the export's entry (%ld)", calls);
+        // a slow write (the hook waits): the caller (the game's sound call, its window procedure) never waits for it
+        g_steam_gate = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        KilnUiRumble slow = act;
+        slow.low = 1.f;  // stronger: a write that waits in the hook
+        KilnHandle hs = 0;
+        const uint64_t t0 = GetTickCount64();
+        const KilnResult slow_rc = t->rumble_play(14, &slow, &hs);
+        KilnUiRumbleState busy{};
+        busy.size = sizeof busy;
+        const KilnResult busy_rc = t->rumble_state(0, &busy);  // g_mu is free while the write waits
+        const uint64_t took = GetTickCount64() - t0;
+        Sleep(50);
+        check(slow_rc == KILN_OK && busy_rc == KILN_OK && busy.effects == 2 && took < 1000 && fake_motors(0).left == 49151,
+              "rumble: play and state return while XInputSetState is still busy (%llu ms)", static_cast<unsigned long long>(took));
+        SetEvent(g_steam_gate);
+        flushed();
+        check(fake_motors(0).left == 65535, "rumble: the slow write arrives (%u)", fake_motors(0).left);
+        CloseHandle(g_steam_gate);
+        g_steam_gate = nullptr;
+        t->rumble_stop(hs);
+        flushed();
+        check(fake_motors(0).left == 49151, "rumble: the slow write done, back to the stronger effect (%u)", fake_motors(0).left);
+    }
+    // 6b. the game window not in front (WM_ACTIVATEAPP 0): motors 0 while the effects keep playing; back with it
+    const LONG before_focus = fake_motors(0).sets;
+    kui::rumble_focus(false);
+    flushed();
+    st = KilnUiRumbleState{};
+    st.size = sizeof st;
+    check(fake_motors(0).left == 0 && fake_motors(0).sets == before_focus + 1 && t->rumble_state(0, &st) == KILN_OK && st.effects == 1,
+          "rumble: another application in front: the motors stop, the effect stays (%u, %u effects)", fake_motors(0).left, st.effects);
+    kui::rumble_focus(false);  // again: nothing new
+    flushed();
+    check(fake_motors(0).sets == before_focus + 1, "rumble: a second focus loss sends nothing");
+    kui::rumble_focus(true);
+    flushed();
+    check(fake_motors(0).left == 49151, "rumble: the game in front again: the motors run again (%u)", fake_motors(0).left);
+    // 6c. controller 0 unplugged and plugged in again (the game's polls through Kiln's hook): what runs is sent again
+    auto connected = reinterpret_cast<void(WINAPI*)(LONG)>(GetProcAddress(m, "KilnFakeXInputConnected"));
+    check(connected != nullptr, "rumble: the fake can unplug controller 0");
+    if (connected) {
+        connected(0);
+        ex(0, &p);  // the game's poll: not connected
+        connected(1);
+        const LONG before_plug = fake_motors(0).sets;
+        ex(0, &p);  // connected again
+        flushed();
+        check(fake_motors(0).sets == before_plug + 1 && fake_motors(0).left == 49151,
+              "rumble: plugged in again: the running effect is sent again (%ld sets)", fake_motors(0).sets - before_plug);
+        ex(0, &p);  // still connected: nothing new
+        flushed();
+        check(fake_motors(0).sets == before_plug + 1, "rumble: a poll of a connected pad sends nothing");
+    }
+    // 6d. a crash with a motor running: Kiln's filter (made with the first motor above 0) stops them, then hands the crash
+    // on to the filter that was there before
+    {
+        LPTOP_LEVEL_EXCEPTION_FILTER cur = SetUnhandledExceptionFilter(nullptr);
+        SetUnhandledExceptionFilter(cur);
+        check(cur && cur != &test_prev_filter, "rumble: Kiln's crash filter sits over the game's");
+        if (cur && cur != &test_prev_filter) {
+            EXCEPTION_RECORD rec{};
+            rec.ExceptionCode = EXCEPTION_ACCESS_VIOLATION;
+            CONTEXT ctx{};
+            EXCEPTION_POINTERS ep{&rec, &ctx};
+            const LONG prev_calls = g_prev_filter_calls;
+            const LONG answer = cur(&ep);
+            check(answer == 0x5A && g_prev_filter_calls == prev_calls + 1, "rumble: the crash goes on to the game's filter (%ld)", answer);
+            check(fake_motors(0).left == 0 && fake_motors(0).right == 0, "rumble: the crash stopped the motors (%u/%u)",
+                  fake_motors(0).left, fake_motors(0).right);
+        }
+        SetUnhandledExceptionFilter(&test_prev_filter);
+    }
+    t->rumble_stop(h);
+    flushed();
+    // 7. the setting
+    float strength = 0;
+    check(t->game_rumble(&strength) == 0 && strength == 1.f, "rumble: the setting is off by default, strength 1");
+    check(t->set_game_rumble(1, 5.f) == KILN_OK && t->game_rumble(&strength) == 1 && strength == 2.f, "rumble: on, strength clamped to 2");
+    check(t->set_game_rumble(0, std::nanf("")) == KILN_ERR_INVALID_ARGUMENT && t->game_rumble(nullptr) == 1, "rumble: NaN strength refused");
+    // 8. the game window destroyed: every motor stops at once (no thread-pool pass to wait for)
+    KilnUiRumble last = r;
+    last.low = 1.f;
+    check(t->rumble_play(15, &last, &h) == KILN_OK, "rumble: plays before the window goes");
+    flushed();
+    kui::rumble_window_gone();
+    check(fake_motors(0).left == 0 && fake_motors(0).right == 0, "rumble: the game window destroyed: the motors stop at once");
+    // 9. Kiln's exit stops every motor and starts nothing again
+    kui::rumble_focus(true);
+    flushed();
+    check(fake_motors(0).left == 65535, "rumble: (the window back for the exit's check: %u)", fake_motors(0).left);
+    kui::rumble_exit();
+    check(fake_motors(0).left == 0 && fake_motors(0).right == 0, "rumble: Kiln's exit stops the motors");
+    check(t->rumble_play(15, &r, &h) == KILN_ERR_UNAVAILABLE, "rumble: nothing starts after the exit");
+}
+
 int main(int argc, char** argv) {
     if (!patch_import("GetRawInputData", reinterpret_cast<void*>(&fake_raw), reinterpret_cast<void**>(&g_real_raw))) {
         std::printf("FAIL this exe imports no GetRawInputData to stand in for\n");
@@ -3178,6 +3449,12 @@ int main(int argc, char** argv) {
         pad_hook_order();
         DestroyWindow(g_win);
         std::printf("pad_order: %d checks, %d failed\n", g_checks, g_fails);
+        return g_fails ? 1 : 0;
+    }
+    if (argc == 2 && std::strcmp(argv[1], "pad-rumble") == 0) {
+        pad_rumble();
+        DestroyWindow(g_win);
+        std::printf("pad_rumble: %d checks, %d failed\n", g_checks, g_fails);
         return g_fails ? 1 : 0;
     }
     if (argc == 2 && std::strcmp(argv[1], "pad-back") == 0) {

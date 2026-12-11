@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: MIT
+// The game's vibration sounds (since 0.2.0-dev.32.37, mod API 0.2.56; kiln#251): kiln.audio's subscribe_vibration as
+// Audio.OnGamepadVibration and Kiln's "Controller rumble" mapping (GameRumble). On a fake kiln.audio: one native subscription
+// for every handler (there while one is), the record as the public event (the name's fallback, an unknown duration, a
+// positional sound), handlers run as their mod with a throw logged once, a mod's handlers ending when it unloads, an older
+// kiln.audio (v1 size) still taken; and the mapping's math (attenuation, clamps, the floor) into a fake kiln.ui.input.
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
+using Xunit;
+
+namespace Kiln.Contract.Tests;
+
+public sealed unsafe class GamepadVibrationTests : FakeTableTest
+{
+    private static readonly List<string> Calls = [];
+    private static delegate* unmanaged[Cdecl]<AudioNative.Vibration*, void*, void> _fn;
+    private static int _subscribeResult;
+    private readonly AudioNative.Table* _audio;
+    private UiNative.InputTable* _input;
+
+    public GamepadVibrationTests()
+    {
+        lock (Calls) Calls.Clear();
+        _fn = null;
+        _subscribeResult = 0;
+        GameRumble.ResetForTests();
+        GamepadVibrations.ResetForTests();
+        _audio = Alloc<AudioNative.Table>();
+        _audio->Header = new ServiceHeader { Size = (uint)sizeof(AudioNative.Table), Version = 1 };
+        _audio->SubscribeVibration = &Subscribe;
+        _audio->UnsubscribeVibration = &Unsubscribe;
+        AudioNative.SetForTests(_audio);
+    }
+
+    public override void Dispose()
+    {
+        GameRumble.ResetForTests();
+        GamepadVibrations.ResetForTests();
+        AudioNative.SetForTests(null);
+        if (_input != null)
+        {
+            UiNative.SetInputForTests(null);
+            NativeMemory.Free(_input);
+        }
+        base.Dispose();
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int Subscribe(ulong owner, delegate* unmanaged[Cdecl]<AudioNative.Vibration*, void*, void> fn, void* user, ulong* h)
+    {
+        if (fn == null && h == null)
+        {
+            lock (Calls) Calls.Add("ask");  // only asks: nothing subscribed, nothing hooked
+            return _subscribeResult;
+        }
+        lock (Calls) Calls.Add($"subscribe owner {owner}");
+        if (_subscribeResult != 0) return _subscribeResult;
+        _fn = fn;
+        *h = 31;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int Unsubscribe(ulong h)
+    {
+        lock (Calls) Calls.Add($"unsubscribe {h}");
+        _fn = null;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int Play(ulong owner, UiNative.Rumble* r, ulong* h)
+    {
+        lock (Calls) Calls.Add(FormattableString.Invariant($"rumble owner {owner} controller {r->Controller:x} low {r->Low:0.###} high {r->High:0.###} ms {r->DurationMs} flags {r->Flags}"));
+        *h = 5;
+        return 0;
+    }
+
+    private static string[] Got()
+    {
+        lock (Calls) return [.. Calls];
+    }
+
+    private static readonly Guid Hit = new("5b4a3c2d-1e0f-4a1b-9c8d-7e6f5a4b3c2d");
+
+    /// <summary>kiln.audio reports one vibration sound, as audio.cpp does.</summary>
+    private static void Send(float intensity = 1, string name = "", long durationNs = 0, bool positional = false, WorldPosition at = default,
+        float min = 0, float max = 0, bool extra = false, WorldPosition? listener = null)
+    {
+        Assert.True(_fn != null, "no vibration subscription");
+        var v = new AudioNative.Vibration
+        {
+            Size = (uint)sizeof(AudioNative.Vibration), Intensity = intensity, MinDistance = min, MaxDistance = max, DurationNs = durationNs,
+            Position = new AudioNative.Vec3(at), Listener = new AudioNative.Vec3(listener ?? default),
+            Flags = (positional ? AudioNative.VibrationPositional : 0) | (extra ? AudioNative.VibrationExtraRumble : 0) |
+                    (durationNs > 0 ? AudioNative.VibrationDuration : 0) | (listener is null ? 0 : AudioNative.VibrationListener),
+        };
+        AudioNative.WriteGuid(Hit, v.Sound);
+        var bytes = Encoding.UTF8.GetBytes(name);
+        for (var i = 0; i < bytes.Length && i < 63; i++) v.Name[i] = bytes[i];
+        _fn(&v, null);
+    }
+
+    [Fact]
+    public void The_mirror_is_kiln_audio_h_s_layout()
+    {
+        Assert.Equal(160, sizeof(AudioNative.Vibration));
+        Assert.Equal(136, (int)Marshal.OffsetOf<AudioNative.Vibration>(nameof(AudioNative.Vibration.Listener)));
+        Assert.Equal(24, (int)Marshal.OffsetOf<AudioNative.Vibration>(nameof(AudioNative.Vibration.Intensity)));
+        Assert.Equal(40, (int)Marshal.OffsetOf<AudioNative.Vibration>(nameof(AudioNative.Vibration.DurationNs)));
+        Assert.Equal(48, (int)Marshal.OffsetOf<AudioNative.Vibration>(nameof(AudioNative.Vibration.Position)));
+        Assert.Equal(72, (int)Marshal.OffsetOf<AudioNative.Vibration>(nameof(AudioNative.Vibration.Name)));
+        Assert.Equal((int)AudioNative.VibrationSize, sizeof(AudioNative.Table));
+        Assert.Equal((int)AudioNative.V1Size, (int)Marshal.OffsetOf<AudioNative.Table>(nameof(AudioNative.Table.SubscribeVibration)));
+    }
+
+    [Fact]
+    public void One_subscription_serves_every_handler_while_one_is_there()
+    {
+        Assert.Empty(Got());  // nobody listens: kiln.audio is not asked (it hooks the game only while someone listens)
+        var a = new List<GamepadVibrationEvent>();
+        var b = new List<GamepadVibrationEvent>();
+        var ha = Audio.OnGamepadVibration(a.Add);
+        var hb = Audio.OnGamepadVibration(b.Add);
+        Assert.Equal(["subscribe owner 0"], Got());  // one, under Kiln's own owner
+        Send();
+        Assert.Single(a);
+        Assert.Single(b);
+        ha.Dispose();
+        Send();
+        Assert.Single(a);
+        Assert.Equal(2, b.Count);
+        hb.Dispose();
+        hb.Dispose();  // twice: nothing more
+        Assert.Equal(["subscribe owner 0", "unsubscribe 31"], Got());
+        Assert.False(GamepadVibrations.Subscribed);
+        Assert.Throws<ArgumentNullException>(() => Audio.OnGamepadVibration(null!));
+    }
+
+    [Fact]
+    public void The_record_becomes_the_event()
+    {
+        var got = new List<GamepadVibrationEvent>();
+        using var h = Audio.OnGamepadVibration(got.Add);
+        Send(intensity: 2.5f, name: "sfx_hit_heavy_01", durationNs: 350_000_000, positional: true, at: new WorldPosition(10, 2, -4), min: 3, max: 30,
+            listener: new WorldPosition(7, 2, -4));
+        Send(extra: true);  // no name and no length: the clip was not loaded; no listener (the menu)
+        Assert.Equal(new GamepadVibrationEvent(Hit, "sfx_hit_heavy_01", 2.5f, TimeSpan.FromMilliseconds(350), true, new WorldPosition(10, 2, -4), 3, 30,
+            false, PadRumble.ActiveController, new WorldPosition(7, 2, -4)), got[0]);
+        Assert.Equal(new GamepadVibrationEvent(Hit, Hit.ToString(), 1, TimeSpan.Zero, false, default, 0, 0, true, -1, null), got[1]);
+    }
+
+    [Fact]
+    public void A_handler_runs_as_its_mod_logs_its_first_throw_and_ends_with_the_mod()
+    {
+        var other = HostAccess.CreateContext(new ModInfo("thumper", "Thumper", "1.0.0", "."), 62, ".");
+        HostAccess.Current = other;
+        ModContext? seen = null;
+        var throws = 0;
+        Audio.OnGamepadVibration(_ => { seen = ModContext.CurrentMod; throws++; throw new InvalidOperationException("boom"); });
+        HostAccess.Current = Mod;
+        var calls = 0;
+        using var mine = Audio.OnGamepadVibration(_ => calls++);
+        HostAccess.Current = null;
+        Send();
+        Send();
+        Assert.Same(other, seen);
+        Assert.Equal((2, 2), (throws, calls));  // the throwing handler stays, the next one still runs
+        lock (Backend.Lines) Assert.Single(Backend.Lines, l => l.Contains("boom", StringComparison.Ordinal));
+        other.Retire();
+        Send();
+        Assert.Equal((2, 3), (throws, calls));
+        Assert.Equal(1, GamepadVibrations.Count);
+    }
+
+    [Fact]
+    public void Availability_follows_kiln_audio()
+    {
+        Assert.True(Audio.GamepadVibrationAvailable);  // asked once, without subscribing (no hook made just to ask)
+        Assert.Equal(["ask"], Got());
+        Assert.True(Audio.GamepadVibrationAvailable);
+        Assert.Single(Got());
+        Assert.False(GamepadVibrations.Subscribed);
+
+        GamepadVibrations.ResetForTests();
+        _subscribeResult = AudioNative.Unavailable;  // this build's vibration site was not found
+        Assert.False(Audio.GamepadVibrationAvailable);
+        using var h = Audio.OnGamepadVibration(_ => { });  // taken, never called
+        Assert.False(GamepadVibrations.Subscribed);
+
+        // an older kiln.audio (through status_json): taken for sounds, no vibration report
+        _audio->Header.Size = AudioNative.V1Size;
+        Assert.False(AudioNative.HasVibration);
+        Assert.False(Audio.GamepadVibrationAvailable);
+        AudioNative.SetForTests(null);
+        Backend.Tables["kiln.audio"] = (nint)_audio;
+        Assert.True(AudioNative.T == _audio);
+        Assert.False(AudioNative.HasVibration);
+    }
+
+    // ---- Kiln's "Controller rumble" ----
+
+    private static GamepadVibrationEvent Event(float intensity = 1, TimeSpan duration = default, bool positional = false, WorldPosition at = default,
+        float min = 0, float max = 0) => new(Hit, "hit", intensity, duration, positional, at, min, max, false, PadRumble.ActiveController, null);
+
+    [Fact]
+    public void The_mapping_math()
+    {
+        // strength and the motors' shares
+        Assert.Equal((0.6f, 0.35f, TimeSpan.FromMilliseconds(200)), GameRumble.Map(Event(), 1, null)!.Value);
+        var half = GameRumble.Map(Event(duration: TimeSpan.FromMilliseconds(300)), 0.5f, null)!.Value;
+        Assert.Equal((0.3f, 0.175f, TimeSpan.FromMilliseconds(300)), (half.Low, half.High, half.Duration));
+        // clamped to 0..1, the durations to 80..600 ms
+        Assert.Equal((1f, 1f, TimeSpan.FromMilliseconds(600)), GameRumble.Map(Event(10, TimeSpan.FromSeconds(4)), 2, null)!.Value);
+        Assert.Equal(TimeSpan.FromMilliseconds(80), GameRumble.Map(Event(duration: TimeSpan.FromMilliseconds(10)), 1, null)!.Value.Duration);
+        // too weak to feel, or off
+        Assert.Null(GameRumble.Map(Event(0.03f), 1, null));          // 0.018 and 0.0105: both under 0.02
+        Assert.NotNull(GameRumble.Map(Event(0.04f), 1, null));       // 0.024 low
+        Assert.Null(GameRumble.Map(Event(), 0, null));
+        Assert.Null(GameRumble.Map(Event(float.NaN), 1, null));
+        // a positional sound: full inside its min distance, linear to 0 at its max distance; 1 with no listener
+        var at = new WorldPosition(0, 0, 0);
+        Assert.Equal(1f, GameRumble.Attenuation(Event(positional: true, at: new WorldPosition(2, 0, 0), min: 3, max: 13), at));
+        Assert.Equal(0.5f, GameRumble.Attenuation(Event(positional: true, at: new WorldPosition(8, 0, 0), min: 3, max: 13), at), 5);
+        Assert.Equal(0f, GameRumble.Attenuation(Event(positional: true, at: new WorldPosition(20, 0, 0), min: 3, max: 13), at));
+        Assert.Equal(1f, GameRumble.Attenuation(Event(positional: true, at: new WorldPosition(20, 0, 0), min: 3, max: 13), null));
+        Assert.Equal(1f, GameRumble.Attenuation(Event(at: new WorldPosition(20, 0, 0), min: 3, max: 13), at));  // not positional
+        Assert.Equal(0f, GameRumble.Attenuation(Event(positional: true, at: new WorldPosition(5, 0, 0), min: 3, max: 3), at));  // no range
+        Assert.Null(GameRumble.Map(Event(positional: true, at: new WorldPosition(20, 0, 0), min: 3, max: 13), 1, at));
+    }
+
+    [Fact]
+    public void The_setting_on_turns_the_games_vibration_sounds_into_rumble()
+    {
+        _input = (UiNative.InputTable*)NativeMemory.AllocZeroed((nuint)sizeof(UiNative.InputTable));
+        _input->Header = new ServiceHeader { Size = UiNative.InputRumbleSize, Version = 1 };
+        _input->RumblePlay = &Play;
+        _input->RumbleStop = &Stop;
+        _input->RumbleStopOwner = &StopOwner;
+        _input->RumbleStateFn = &State;
+        _input->SetGameRumble = &SetGame;
+        _input->GameRumble = &Game;
+        UiNative.SetInputForTests(_input);
+
+        GameRumble.Follow(false, 1);
+        Assert.Empty(Got());  // off: Kiln does not listen
+        GameRumble.Follow(true, 1.5f);
+        Assert.True(GameRumble.Following);
+        Assert.Equal(["subscribe owner 0"], Got());
+        Send(intensity: 1, durationNs: 250_000_000);
+        Send(intensity: 0.01f);  // too weak: nothing
+        // a positional sound half way between its distances from the event's listener (on any thread: no tick read)
+        Send(intensity: 1, durationNs: 250_000_000, positional: true, at: new WorldPosition(8, 0, 0), min: 3, max: 13, listener: new WorldPosition(0, 0, 0));
+        Send(intensity: 1, positional: true, at: new WorldPosition(20, 0, 0), min: 3, max: 13, listener: new WorldPosition(0, 0, 0));  // out of range
+        Send(intensity: 1, positional: true, at: new WorldPosition(20, 0, 0), min: 3, max: 13);  // no listener: full
+        Assert.Equal(["subscribe owner 0", "rumble owner 0 controller ffffffff low 0.9 high 0.525 ms 250 flags 1",
+            "rumble owner 0 controller ffffffff low 0.45 high 0.263 ms 250 flags 1",
+            "rumble owner 0 controller ffffffff low 0.9 high 0.525 ms 200 flags 1"], Got());
+        GameRumble.Follow(false, 1.5f);
+        Assert.False(GameRumble.Following);
+        Assert.Equal("unsubscribe 31", Got()[^1]);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int Stop(ulong h) => 0;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint StopOwner(ulong owner) => 0;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int State(uint controller, UiNative.RumbleState* s) => 0;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int SetGame(uint on, float strength) => 0;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint Game(float* strength) => 0;
+}

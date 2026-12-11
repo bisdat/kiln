@@ -2,5 +2,8 @@ LIBRARY xinput1_4.dll
 EXPORTS
     XInputGetState
     XInputGetStateEx @100 NONAME
+    XInputSetState
     KilnFakeXInputSet
     KilnFakeXInputPolls
+    KilnFakeRumble
+    KilnFakeXInputConnected

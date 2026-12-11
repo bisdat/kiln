@@ -327,6 +327,28 @@ void own_world_poll();                          // the game's UI thread, each fr
 const KilnUiInputApi* input_table();
 // input.cpp: the pad view for kiln.ui.input pad_state (any thread)
 KilnResult input_pad_state(uint32_t controller, KilnUiPadState* out);
+// input.cpp (kiln#251 rumble): the controller the player last moved (KILN_UI_PAD_ACTIVE; a connected one when that one is
+// gone; 0 before any poll), and the XInput library the game's polls go through (0 xinput1_4, 1 xinput1_3, 2 xinput9_1_0;
+// -1: none polled yet). Any thread.
+uint32_t input_rumble_active_pad();
+int input_xinput_poll_dll();
+// rumble.cpp (kiln_ui_input.h rumble_play .., kiln#251): the effects and the motors. Any thread.
+KilnResult rumble_play(KilnOwner owner, const KilnUiRumble* r, KilnHandle* out);
+KilnResult rumble_stop(KilnHandle h);
+uint32_t rumble_stop_owner(KilnOwner owner);
+KilnResult rumble_state(uint32_t controller, KilnUiRumbleState* out);
+KilnResult rumble_set_game(uint32_t on, float strength);
+uint32_t rumble_game(float* strength);
+void rumble_owner_retired(KilnOwner owner);  // owner_retire.cpp
+void rumble_exit();                          // ui.cpp on_unload: every motor stops (waits for the writes)
+// input.cpp's window procedure and pad poll (rumble.cpp): the game window is the foreground application or not (the motors
+// stop while it is not and come back with it); the game window is destroyed (every motor stops, at once); controller
+// 0..3 is connected again after a poll found it missing (what it should run at is sent again). Never wait for a write.
+void rumble_focus(bool foreground);
+void rumble_window_gone();
+void rumble_pad_connected(uint32_t controller);
+// Waits for the writes already handed to the thread pool (rumble_exit; the Wine harness).
+void rumble_flush();
 // input.cpp (input_device.h, 0.2.0-dev.32.2): kiln.ui.widgets' input (this overlay frame's snapshot: the device used last,
 // the glyph family, triggers, right stick, held buttons; INVALID_ARGUMENT: NULL or size too small) and set_glyphs (the
 // player's KILN_UI_PAD_GLYPHS_*; INVALID_ARGUMENT: not one). Any thread; the table's caller rules are widgets_core.cpp's.

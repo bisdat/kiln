@@ -3,7 +3,7 @@
   "registrySchema": 1,
   "registry": "gameFunctions",
   "typeName": "GameFunctions",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "stability": "experimental",
   "experimentalId": "KILNX035",
   "kind": "function",
@@ -12656,6 +12656,63 @@
       "capability": "audio.narration",
       "doc": "Game function audio/VoiceoverLorePush.",
       "stackArgs": 1
+    },
+    {
+      "id": "audio.soundPlay",
+      "displayName": "Audio: Sound Play",
+      "side": "client",
+      "thread": "clientMain",
+      "symbol": "audio/SoundPlay",
+      "callingConvention": "win64",
+      "stability": "service",
+      "modes": [
+        "observe"
+      ],
+      "params": [
+        {
+          "name": "soundSystem",
+          "type": "opaquePtr",
+          "reg": "rcx"
+        },
+        {
+          "name": "request",
+          "type": "opaquePtr",
+          "reg": "rdx"
+        }
+      ],
+      "returns": "u32",
+      "doc": "The sound system's start of one queued sound request (main thread). Tapped by kiln.audio where it sends a container with gamepad vibration on to the vibration output (kiln#251).",
+      "taps": [
+        {
+          "name": "vibration",
+          "symbol": "audio/SoundPlayVibration",
+          "mode": "observe",
+          "capability": "audio.vibration",
+          "reads": [
+            {
+              "name": "container",
+              "reg": "rsi",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "entry",
+              "reg": "r13",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "request",
+              "reg": "rdi",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "flags",
+              "reg": "rax",
+              "type": "u64"
+            }
+          ],
+          "notes": "Mid-site right after SoundPlay decided to send the sound to the gamepad vibration output, before the test of that output's id (never created on PC): rsi the SoundContainerResource, r13 the chosen entry, rdi the request, al its flags (audio/vib.skip set: no pad output)."
+        }
+      ]
     },
     {
       "id": "chat.markSent",

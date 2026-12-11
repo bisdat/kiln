@@ -2188,6 +2188,15 @@ inline constexpr KilnSigArg kParams_Audio_VoiceoverLorePush[] = {
     {{"version", 7}, KILN_SIG_U16, 2u},
 };
 
+inline constexpr TapDesc kTaps_Audio_SoundPlay[] = {
+    {"vibration", "audio/SoundPlayVibration", "audio.vibration", KILN_GF_TAP_OBSERVE, false, KILN_GF_REG_RSI | KILN_GF_REG_R13 | KILN_GF_REG_RDI | KILN_GF_REG_RAX, 0ull},
+};
+
+inline constexpr KilnSigArg kParams_Audio_SoundPlay[] = {
+    {{"soundSystem", 11}, KILN_SIG_PTR, 8u},
+    {{"request", 7}, KILN_SIG_PTR, 8u},
+};
+
 inline constexpr KilnSigArg kParams_Chat_MarkSent[] = {
     {{"chatSystem", 10}, KILN_SIG_PTR, 8u},
     {{"node", 4}, KILN_SIG_PTR, 8u},
@@ -3805,6 +3814,7 @@ inline constexpr FuncDesc kFunctions[] = {
     {"audio.voiceoverSetPosition", "Audio: Voiceover Set Position", "audio/VoiceoverSetPosition", "audio.voiceover", 0x00360152u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL, 2u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
     {"audio.voiceoverUpdate", "Audio: Voiceover Update", "audio/VoiceoverUpdate", "", 0x00360153u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER, 1u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
     {"audio.voiceoverLorePush", "Audio: Voiceover Lore Push", "audio/VoiceoverLorePush", "audio.narration", 0x00360154u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL, 5u, 1u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
+    {"audio.soundPlay", "Audio: Sound Play", "audio/SoundPlay", "", 0x00360240u, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_OBSERVE, 2u, 0u, KILN_SIG_U32, 4u, false, kTaps_Audio_SoundPlay, 1u},
     {"chat.markSent", "Chat: Mark Sent", "chat/MarkSent", "chat.send", 0x00360155u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_SERVER_TICK, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_CALL, 4u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
     {"gameplay.placeBlueprint", "Gameplay: Place Blueprint", "gameplay/PlaceBlueprint", "", 0x00360156u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_SERVICE, KILN_GF_MODE_OBSERVE | KILN_GF_MODE_BEFORE | KILN_GF_MODE_AFTER | KILN_GF_MODE_CANCEL | KILN_GF_MODE_OVERRIDE, 3u, 0u, KILN_SIG_U8, 1u, false, kTaps_Gameplay_PlaceBlueprint, 1u, "kiln.set,kiln.shroudforge,kiln.npcai", "kiln.creatures,kiln.build,kiln.rules", 0},
     {"gameplay.placeProp", "Gameplay: Place Prop", "gameplay/PlaceProp", "", 0x00360157u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_SERVICE, 0u, 3u, 0u, KILN_SIG_U8, 1u, false, kTaps_Gameplay_PlaceProp, 3u},
@@ -4385,6 +4395,7 @@ inline constexpr KilnSig kSigs[] = {
     {sizeof(KilnSig), 2u, kParams_Audio_VoiceoverSetPosition, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 1u, kParams_Audio_VoiceoverUpdate, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 5u, kParams_Audio_VoiceoverLorePush, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 2u, kParams_Audio_SoundPlay, KILN_SIG_U32, 4u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 4u, kParams_Chat_MarkSent, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 3u, kParams_Gameplay_PlaceBlueprint, KILN_SIG_U8, 1u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 3u, kParams_Gameplay_PlaceProp, KILN_SIG_U8, 1u, 0u, {0, 0, 0, 0, 0, 0, 0}},

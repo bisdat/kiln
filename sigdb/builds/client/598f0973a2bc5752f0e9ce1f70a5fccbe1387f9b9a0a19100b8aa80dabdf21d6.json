@@ -19,9 +19,9 @@
     }
   },
   "declared": {
-    "symbols": 2053,
-    "constants": 2153,
-    "features": 443
+    "symbols": 2056,
+    "constants": 2160,
+    "features": 444
   },
   "features": {
     "abilities.attributes": true,
@@ -35,6 +35,7 @@
     "assets.ui_icons": true,
     "audio.narration": true,
     "audio.play": true,
+    "audio.vibration": true,
     "audio.voiceover": true,
     "build.block_damage": true,
     "build.block_metadata": true,
@@ -502,6 +503,8 @@
     "assets/UiTexturePopulate": "0xa5cf70",
     "audio/InstanceLookup": "0x1083a20",
     "audio/SoundIsPlaying": "0x1086d80",
+    "audio/SoundPlay": "0x109be60",
+    "audio/SoundPlayVibration": "0x109c507",
     "audio/SoundScenesInit": "0x84c780",
     "audio/SoundSetPosition": "0x10920f0",
     "audio/SoundSetVolume": "0x1092160",
@@ -1829,6 +1832,13 @@
     "assets/uitex.map": "0x3548",
     "assets/uitex.populated": "0x36c0",
     "assets/uitex.resources": "0x18",
+    "audio/vib.channel": "0x3ac9c",
+    "audio/vib.entry_sound": "0x4",
+    "audio/vib.extra": "0x68",
+    "audio/vib.intensity": "0x4c",
+    "audio/vib.position": "0x60",
+    "audio/vib.position_z": "0x70",
+    "audio/vib.skip": "0x2",
     "audio/vo.instance": "0x50",
     "audio/vo.language": "0x700",
     "audio/vo.lore_count": "0x4e0",
@@ -4130,6 +4140,7 @@
       "date": "2026-12-09",
       "evidence": "resolved offline (tools/sigport/build_record.py)",
       "symbols": {
+        "@audio/SoundPlay.position": "static",
         "@audio/SoundStart.resolve": "static",
         "@audio/VoiceoverLore.fields": "static",
         "@audio/VoiceoverRequest.fields": "static",
@@ -4138,6 +4149,8 @@
         "@audio/fx.is_playing": "static",
         "audio/InstanceLookup": "static",
         "audio/SoundIsPlaying": "static",
+        "audio/SoundPlay": "static",
+        "audio/SoundPlayVibration": "static",
         "audio/SoundScenesInit": "static",
         "audio/SoundSetPosition": "static",
         "audio/SoundSetVolume": "static",
@@ -4149,6 +4162,13 @@
         "audio/VoiceoverUpdate": "static"
       },
       "constants": {
+        "audio/vib.channel": "static",
+        "audio/vib.entry_sound": "static",
+        "audio/vib.extra": "static",
+        "audio/vib.intensity": "static",
+        "audio/vib.position": "static",
+        "audio/vib.position_z": "static",
+        "audio/vib.skip": "static",
         "audio/vo.instance": "static",
         "audio/vo.language": "static",
         "audio/vo.lore_count": "static",
@@ -4170,6 +4190,7 @@
       "features": {
         "audio.narration": "static",
         "audio.play": "static",
+        "audio.vibration": "static",
         "audio.voiceover": "static"
       }
     },

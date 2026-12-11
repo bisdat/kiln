@@ -6,7 +6,7 @@ Internal: the game's symbols, registers and types behind every entry, for Kiln's
 
 Canonical registry of game functions and mid-function taps exposed through kiln.gate.functions. Every cataloged function carries its sigdb symbol, process side, thread expectation, stability tier, allowed entry modes, Win64 parameter signature, and declared mid-function register taps.
 
-- Version: 0.1.9, experimental (KILNX035)
+- Version: 0.1.10, experimental (KILNX035)
 - C ABI service: `kiln.gate.functions` (`native/core/abi/services/kiln_gate_functions.h`)
 - C++20 typed bindings: per-area headers `native/core/abi/game_functions/<area>.g.h` or umbrella `native/core/abi/game_functions.g.h` (`namespace kiln::gate::functions`)
 
@@ -358,6 +358,7 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `audio.voiceoverSetPosition` | Audio: Voiceover Set Position | client | clientMain | service | call | `audio.voiceover` | `audio/VoiceoverSetPosition` | - |
 | `audio.voiceoverUpdate` | Audio: Voiceover Update | client | clientMain | service | observe, before, after | `-` | `audio/VoiceoverUpdate` | - |
 | `audio.voiceoverLorePush` | Audio: Voiceover Lore Push | client | clientMain | service | call | `audio.narration` | `audio/VoiceoverLorePush` | - |
+| `audio.soundPlay` | Audio: Sound Play | client | clientMain | service | observe | `-` | `audio/SoundPlay` | vibration |
 | `chat.markSent` | Chat: Mark Sent | both | serverTick | service | call | `chat.send` | `chat/MarkSent` | - |
 | `gameplay.placeBlueprint` | Gameplay: Place Blueprint | both | jobWorker | service | observe, before, after, cancel, override | `-` | `gameplay/PlaceBlueprint` | placeBlueprintMaterial |
 | `gameplay.placeProp` | Gameplay: Place Prop | both | jobWorker | service | taps only | `-` | `gameplay/PlaceProp` | body, done, doneFalse |
@@ -4151,6 +4152,20 @@ Game function audio/VoiceoverLorePush.
 - Stability: service; capability: `audio.narration`
 - Parameters: voManager: opaquePtr (rcx), guid: opaquePtr (rdx), nameTag: u32 (r8d), descTag: u32 (r9d), version: u16 (stack0)
 - Returns: `void`
+
+### `audio.soundPlay`
+
+The sound system's start of one queued sound request (main thread). Tapped by kiln.audio where it sends a container with gamepad vibration on to the vibration output (kiln#251).
+
+- Stable id: `0x00360240`
+- Symbol: `audio/SoundPlay` (client, clientMain, win64)
+- Stability: service; capability: `-`
+- Parameters: soundSystem: opaquePtr (rcx), request: opaquePtr (rdx)
+- Returns: `u32`
+
+| Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
+|---|---|---|---|---|---|---|
+| `vibration` | `audio/SoundPlayVibration` | observe | no | `audio.vibration` | container:opaquePtr (rsi), entry:opaquePtr (r13), request:opaquePtr (rdi), flags:u64 (rax) | - |
 
 ### `chat.markSent`
 

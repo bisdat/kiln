@@ -1247,6 +1247,7 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case WM_NCDESTROY:
             release_mouse_capture(h);
             restore_arrow();
+            rumble_window_gone();  // kiln#251: the game is closing its window: no motor left running
             break;
         case WM_SIZE:  // the client area in the coordinates the window's mouse messages use (pointer_space.h)
             if (pointer::usable_size(static_cast<uint32_t>(w), LOWORD(l), HIWORD(l)))
@@ -1536,6 +1537,7 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
             break;
         case WM_ACTIVATEAPP:
             g_focused.store(w != 0, std::memory_order_release);
+            rumble_focus(w != 0);  // kiln#251: no rumble while another application is in front
             g_arrow_suspended = !w;
             g_arrow_nonclient = false;
             if (!w) {
@@ -1740,6 +1742,11 @@ kui::pad::CaptureTail g_pad_head[4];  // protected by g_pad_mu: held as Kiln too
 kui::pad::Controllers g_pad_buttons;
 kui::pad::View g_pad_views[4];          // kiln.ui.input pad_state: the game's last poll of each (protected by g_pad_mu)
 std::atomic<bool> g_xinput_hooked{false};
+// kiln#251 rumble: the controller the player last moved (KILN_UI_PAD_ACTIVE) and which are connected, from every poll
+// (protected by g_pad_mu), and the library the game's polls go through (XInputSetState is called at its export)
+kiln::ui::PadSlots g_pad_moved;
+bool g_pad_connected[4] = {};
+std::atomic<int> g_poll_dll{-1};
 kui::device::FedPad g_pad_fed;      // render thread: the pad ImGui was given last, and the snapshot's (input_device.h)
 kui::device::NavStick g_nav_stick;  // render thread: the left stick as the D-pad for ImGui (input_device.h)
 
@@ -1794,6 +1801,17 @@ bool pad_key(uint32_t controller, uint32_t vk, bool down, uint32_t mods, bool ca
     const bool keep = keys_dispatch_to(k, KILN_UI_KEYS_PAD, controller, chat);
     return down && keep;
 }
+
+uint32_t input_rumble_active_pad() {
+    std::lock_guard<std::mutex> lk(g_pad_mu);
+    const int a = g_pad_moved.active();
+    if (a >= 0 && g_pad_connected[a]) return static_cast<uint32_t>(a);
+    for (uint32_t c = 0; c < 4; ++c)
+        if (g_pad_connected[c]) return c;
+    return a >= 0 ? static_cast<uint32_t>(a) : 0u;
+}
+
+int input_xinput_poll_dll() { return g_poll_dll.load(std::memory_order_relaxed); }
 
 KilnResult input_pad_state(uint32_t controller, KilnUiPadState* out) {
     if (!out || out->size < sizeof(KilnUiPadState) || controller > 3) return KILN_ERR_INVALID_ARGUMENT;
@@ -1978,10 +1996,21 @@ DWORD xinput_poll(SafetyHookInline& hook, size_t dll, size_t exp, const void* ca
         g_pad_head[user] = {};
         // unplugged (or no pad there): nothing of it may stay held in Kiln's screens (only this pad's slot goes idle)
         g_pads.clear(user);
+        g_pad_moved.clear(user);
+        g_pad_connected[user] = false;
         g_pad_views[user].lost(now_ms());
         return r;
     }
     const PadState polled = st->pad;  // what the pad does, before Kiln hides anything (kiln.ui.input pad_state)
+    g_poll_dll.store(static_cast<int>(dll), std::memory_order_relaxed);
+    bool was_connected = true;
+    {
+        std::lock_guard<std::mutex> lk(g_pad_mu);
+        g_pad_moved.update(user, polled);
+        was_connected = g_pad_connected[user];
+        g_pad_connected[user] = true;
+    }
+    if (!was_connected) rumble_pad_connected(user);  // kiln#251: plugged in again: its motors as the effects ask
     device_pad(user, &polled);        // the controller in use (input_device.h)
     const bool cap = capturing();
     bool b_kept = false;

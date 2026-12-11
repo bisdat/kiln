@@ -1757,6 +1757,57 @@ listener holds and which the game reads as up. `RawSticks` and `RawTriggers` are
 game reads. `PadInput.Available` is false where Kiln does not read controllers (no XInput loaded yet, a dedicated server,
 an older Kiln). A pad the game reads through DirectInput (some controllers without Steam Input) is not seen.
 
+### Controller rumble (`PadRumble`, since 0.2.0-dev.32.37, mod API 0.2.56)
+Enshrouded on PC never sets a controller's motors itself (its vibration is driven by sounds, which only a console's
+controller plays; [services/audio.md](services/audio.md#the-games-vibration-sounds-audioongamepadvibration-since-020-dev3237-mod-api-0256),
+evidence in [docs/re/pad-rumble.md](../re/pad-rumble.md)). `PadRumble` sets them for a mod, through the XInput library the game polls:
+```csharp
+// a short thump on the controller the player is using, fading out
+PadRumble.Play(PadRumble.ActiveController, low: 0.8f, high: 0.3f, TimeSpan.FromMilliseconds(250), fade: true);
+
+// a hum until it is stopped
+RumbleHandle hum = PadRumble.Play(0, low: 0.2f, high: 0f, TimeSpan.Zero);
+PadRumble.Stop(hum);
+PadRumble.StopAll();                              // every effect this mod plays
+
+PadRumbleState m = PadRumble.State(0);           // the motors as Kiln last set them
+```
+- **An effect.** `Play(controller, low, high, duration, fade)` sets both motors: `low` is the low-frequency (left, heavy)
+  motor, `high` the high-frequency (right, light) one, each 0 to 1 (clamped). `duration` is rounded up to whole
+  milliseconds; `TimeSpan.Zero` plays until `Stop` (not with `fade`). `fade: true` lowers both motors linearly to 0 over the
+  duration. It returns a `RumbleHandle`; the default handle (`IsValid` false) means rumble is not available here or Kiln
+  refused it (the mod is unloading). A controller outside 0 to 3 (other than `ActiveController`), a negative duration or a
+  strength that is not a number throws `ArgumentOutOfRangeException`.
+- **Which controller.** 0 to 3 is XInput's user index. `PadRumble.ActiveController` (-1) is the controller the player last
+  moved (a stick off centre, a button, a trigger); controller 0 before any moved, and always with Kiln's overlay drawing
+  off (Kiln then reads no pad).
+- **Mixing.** Effects on one controller mix: each motor runs at the strongest effect's value at that moment. When the last
+  effect on a controller ends, its motors stop. `State(controller)` reads the result (`Low`, `High`, `Effects`), the answer
+  of XInput's last `XInputSetState` (`LastResult`: 0 OK, 1167 no controller there, `uint.MaxValue` never set) and `Sets`.
+- **Ownership.** Effects belong to the mod that played them: `StopAll()` ends the calling mod's, and they all end when the
+  mod unloads. One mod's `StopAll` never touches another mod's effects.
+- **When the motors stop by themselves.** While the game window is not the foreground application (alt-tab: the motors
+  stop, the effects' time keeps running, and the motors follow them again when the game is back in front); when the game
+  closes its window and when Kiln exits; when the game crashes with a motor running (Kiln's crash filter sets every
+  controller to 0, then hands the crash on). A process killed from outside leaves the motors to the controller's driver
+  or Steam. A controller plugged in again gets what its effects ask for at once.
+- **Threads.** Every call returns at once: Kiln writes to the controllers on a thread of its own (an XInput write is a
+  device write, and through Steam Input a call into Steam), in order, so a `Play` from a vibration handler (the game's
+  sound call) or a tick handler never waits for the controller. `State` shows what was written last.
+- **Diagnosing.** `State(c).LastResult` 0: an XInput controller took Kiln's last write at that index (nothing felt: the
+  Steam Input layout or the driver dropped it); 1167: no XInput controller there (one the game reads through DirectInput,
+  or Steam not presenting one). docs/re/pad-rumble.md has the details.
+- **The player's setting.** Settings > Kiln has **Controller rumble** (kiln.json `ui.rumble`, off by default as in the game
+  on PC) and, while it is on, **Rumble strength** (`ui.rumble_strength`, 25% to 200%). It is Kiln's own mapping of the game's
+  vibration sounds to rumble ([services/audio.md](services/audio.md#the-players-controller-rumble-setting)); it does not gate a
+  mod's effects. `PadRumble.GameRumble` reads it (read only: it is the player's choice).
+- **Which controllers rumble.** An Xbox controller, or any controller Steam Input presents to the game as one: a DualSense
+  or another PlayStation controller rumbles only with Steam Input on for the game, which shows it to the game as an Xbox
+  controller (XInput). A controller the game reads through DirectInput gets nothing (it has no XInput motors).
+- **Where.** `PadRumble.Available` is true on a game client whose Kiln has kiln.ui.input's rumble (0.2.0-dev.32.37 or later)
+  with an XInput library loaded. Elsewhere (a dedicated server, an older Kiln) every call does nothing and `Play` returns the
+  default handle. Any thread.
+
 ### Tool input sessions (`ToolInput`, since 0.2.0-dev.32.16)
 A tool that takes over input while it is in use (a building wand, a terrain brush, a measuring tape) opens a session.
 While it is active, Kiln holds back from the game exactly what the options name and hands it to the mod; everything else
@@ -2062,6 +2113,17 @@ Owned presses (0.2.0-dev.31.13, mod API 0.2.22): the service `kiln.ui.input` v1 
 too (the stuck-press guard). `disown(handle, vk, controller)` (vk 0: all), `owns(handle, vk, controller)`, `unsubscribe`.
 `pad_state(controller, &KilnUiPadState)` is the controllers' view `PadInput` reads. The rules are
 `native/services/ui/input_own.h`; `KeyListenFlags.Own` above describes them.
+
+Rumble (0.2.0-dev.32.37, mod API 0.2.56; appended to `kiln.ui.input` v1, check `header.size` against the end of each slot):
+`rumble_play(owner, &KilnUiRumble, &handle)` starts an effect (`controller` 0 to 3 or `KILN_UI_PAD_ACTIVE`, `low` and `high`
+0 to 1, `duration_ms` (0: until stopped), `flags` `KILN_UI_RUMBLE_FADE`); `rumble_stop(handle)`; `rumble_stop_owner(owner)`
+(how many ended; the core revoking the owner ends them too); `rumble_state(controller, &KilnUiRumbleState)` (the motors as
+Kiln last set them, the effects playing, `XInputSetState`'s last answer and how many sets; `KILN_ERR_UNAVAILABLE` with no
+XInput library, the record still filled); `set_game_rumble(on, strength)` (the player's setting, Kiln.Ui's call) and
+`game_rumble(&strength)`. Effects on one controller mix (each motor at the strongest effect's value). Kiln calls
+`XInputSetState` at the export of the XInput library the game polls, so a hook there (Steam Input's) gets it as it gets the
+game's polls; the writes run on a thread-pool thread (no call waits for them; `rumble_state` shows the last written).
+`PadRumble` above is the managed face.
 
 The pointer and drag and drop (0.2.0-dev.30.3): `pointer(&KilnUiPointer)`, `drag_source(kind, payload, len, preview)` and
 `drop_target(kind, out, capacity, &len)`, inside a frame callback, a size-guarded tail at byte 1056

@@ -25,8 +25,9 @@ static_assert(own::kKeys == KILN_UI_OWN_KEYS && own::kMouse == KILN_UI_OWN_MOUSE
                   own::kPad == KILN_UI_OWN_PAD && own::kRepeat == KILN_UI_OWNED_REPEAT && own::kEnd == KILN_UI_OWNED_END,
               "input_own.h's numbers are kiln_ui_input.h's");
 static_assert(sizeof(KilnUiOwnedInput) == 64 && offsetof(KilnUiOwnedInput, x) == 40 && sizeof(KilnUiPadState) == 88 &&
-                  offsetof(KilnUiPadState, polls) == 72 && sizeof(KilnUiInputApi) == 48,
-              "kiln_ui_input.h layout (UiNative.OwnedInput, UiNative.PadState, UiNative.InputTable)");
+                  offsetof(KilnUiPadState, polls) == 72 && sizeof(KilnUiInputApi) == 96 &&
+                  sizeof(KilnUiRumble) == 24 && sizeof(KilnUiRumbleState) == 32 && offsetof(KilnUiRumbleState, sets) == 24,
+              "kiln_ui_input.h layout (UiNative.OwnedInput, UiNative.PadState, UiNative.InputTable, UiNative.Rumble, UiNative.RumbleState)");
 
 struct OwnSub : CallbackLifetime {
     KilnHandle handle = 0;
@@ -341,9 +342,17 @@ KilnResult KILN_CALL t_unsubscribe(KilnHandle h) { return own_unsubscribe(h); }
 uint32_t KILN_CALL t_disown(KilnHandle h, uint32_t vk, uint32_t controller) { return own_disown(h, vk, controller); }
 bool KILN_CALL t_owns(KilnHandle h, uint32_t vk, uint32_t controller) { return own_owns(h, vk, controller); }
 KilnResult KILN_CALL t_pad_state(uint32_t controller, KilnUiPadState* out) { return input_pad_state(controller, out); }
+// kiln#251: controller rumble (rumble.cpp)
+KilnResult KILN_CALL t_rumble_play(KilnOwner o, const KilnUiRumble* r, KilnHandle* out) { return rumble_play(o, r, out); }
+KilnResult KILN_CALL t_rumble_stop(KilnHandle h) { return rumble_stop(h); }
+uint32_t KILN_CALL t_rumble_stop_owner(KilnOwner o) { return rumble_stop_owner(o); }
+KilnResult KILN_CALL t_rumble_state(uint32_t controller, KilnUiRumbleState* out) { return rumble_state(controller, out); }
+KilnResult KILN_CALL t_set_game_rumble(uint32_t on, float strength) { return rumble_set_game(on, strength); }
+uint32_t KILN_CALL t_game_rumble(float* strength) { return rumble_game(strength); }
 
 const KilnUiInputApi kInputTable = {
     {sizeof(KilnUiInputApi), KILN_UI_INPUT_VERSION}, &t_subscribe_owned, &t_unsubscribe, &t_disown, &t_owns, &t_pad_state,
+    &t_rumble_play, &t_rumble_stop, &t_rumble_stop_owner, &t_rumble_state, &t_set_game_rumble, &t_game_rumble,
 };
 }  // namespace
 

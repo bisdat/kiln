@@ -19,6 +19,7 @@ void KILN_CALL owner_retiring(KilnOwner retiring, void*) {
     keys_owner_retired(retiring);
     input_owner_retired(retiring);
     own_owner_retired(retiring);
+    rumble_owner_retired(retiring);  // kiln#251: its controller rumble effects end
     game_owner_retired(retiring);
     render_owner_retired(retiring);
     wheel_owner_retired(retiring);

@@ -4,11 +4,11 @@
 
 Kiln's catalog of the game functions a mod may call or hook, and of the points inside them (taps) it may observe or change. Each has a stable Kiln id; Kiln finds the function on every game build, so a mod never names the game's own functions, addresses or types.
 
-- Version: 0.1.9, experimental (KILNX035)
+- Version: 0.1.10, experimental (KILNX035)
 - C ABI service: `kiln.gate.functions` (`kiln_gate_functions.h`)
 - C++20 typed bindings: `game_functions/<area>.g.h` or `game_functions.g.h` (`namespace kiln::gate::functions`)
 - C#: `Kiln.GameFunctions` (Kiln.Hooks) and `Registries.GameFunctions` (Kiln.Registry)
-- Listed: the service and advanced tiers (310 functions). Internal-tier functions are Kiln's own and are not listed.
+- Listed: the service and advanced tiers (311 functions). Internal-tier functions are Kiln's own and are not listed.
 
 How to read it: **Stages** are the ways a mod may use a function (call it; observe, before, after, cancel or override its entry). **Thread** is the game thread it runs on. **Arguments** give each argument's zero-based position, the accessor that reads it from a hooked call (`ArgInt`, `ArgF32`, `ArgF64`) and its kind. A tap's **write_mask** is the set it may change, as `GameFunctionTapInfo.WriteMask` reports it; 0 means observe only.
 
@@ -199,6 +199,7 @@ How a hooked call runs: the before handlers (highest priority first, then in sub
 | `audio.voiceoverSetPosition` | Audio: Voiceover Set Position | client | clientMain | service | call | `audio.voiceover` | - |
 | `audio.voiceoverUpdate` | Audio: Voiceover Update | client | clientMain | service | observe, before, after | `-` | - |
 | `audio.voiceoverLorePush` | Audio: Voiceover Lore Push | client | clientMain | service | call | `audio.narration` | - |
+| `audio.soundPlay` | Audio: Sound Play | client | clientMain | service | observe | `-` | vibration |
 | `chat.markSent` | Chat: Mark Sent | both | serverTick | service | call | `chat.send` | - |
 | `gameplay.placeBlueprint` | Gameplay: Place Blueprint | both | jobWorker | service | observe, before, after, cancel, override | `-` | placeBlueprintMaterial |
 | `gameplay.placeProp` | Gameplay: Place Prop | both | jobWorker | service | taps only | `-` | body, done, doneFalse |
@@ -2403,6 +2404,21 @@ Game function.
 - Stages: call
 - Arguments: 0 `voManager`: pointer (ArgInt), 1 `guid`: pointer (ArgInt), 2 `nameTag`: u32 (ArgInt), 3 `descTag`: u32 (ArgInt), 4 `version`: u16 (ArgInt)
 - Returns: nothing
+
+### `audio.soundPlay`
+
+The sound system's start of one queued sound request (main thread). Tapped by kiln.audio where it sends a container with gamepad vibration on to the vibration output (kiln#251).
+
+- Stable id: `0x00360240`
+- Side and thread: client, clientMain
+- Tier: service; capability: `-`
+- Stages: observe
+- Arguments: 0 `soundSystem`: pointer (ArgInt), 1 `request`: pointer (ArgInt)
+- Returns: u32
+
+| Tap | Mode | Checked | Capability | Reads | Writes | write_mask |
+|---|---|---|---|---|---|---|
+| `vibration` | observe | no | `audio.vibration` | container, entry, request, flags | - | `0x0` |
 
 ### `chat.markSent`
 

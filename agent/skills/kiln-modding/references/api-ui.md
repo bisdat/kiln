@@ -295,6 +295,16 @@ Ui.Tooltip.AddValues(myItem, (in UiValueContext c, in UiItemView v) => UiTooltip
 - **Controller keys** (30.5): `KeyBindings.Register("fav.mark", "Pad:LS", ...)`. Names `Pad:A` `B` `X` `Y` `LB` `RB` `LT`
   `RT` `LS` `RS` `Start` `Back` `Up` `Down` `Left` `Right`, and combinations with a shoulder or trigger held (`Pad:LB+A`).
   They never mix with Ctrl, Shift or Alt; an older Kiln's `KeyChord.TryParse` says false. `KeyChord.IsPad`.
+- **Controller rumble** (dev.32.37+, mod API 0.2.56, Kiln.Ui, client only; not yet tried in a real game): `PadRumble.Play(
+  PadRumble.ActiveController, low: 0.8f, high: 0.3f, TimeSpan.FromMilliseconds(250), fade: true)` returns a `RumbleHandle`
+  (default = refused or not available; `IsValid`). `low` = the heavy left motor, `high` = the light right one, 0..1 (clamped);
+  `TimeSpan.Zero` plays until `PadRumble.Stop(handle)` (not with `fade`). `ActiveController` (-1) = the controller the player
+  last moved; else 0..3. Effects on one controller mix (each motor at the strongest); `StopAll()` ends this mod's; they end at
+  unload. `PadRumble.State(c)` (`Low`, `High`, `Effects`, `LastResult`, `Sets`), `Available`, `GameRumble` (the player's
+  "Controller rumble" setting, read only; it does not gate your effects). XInput only: an Xbox pad, or a PlayStation pad with
+  Steam Input on (shown to the game as an Xbox pad); a DirectInput pad gets nothing (`State(c).LastResult` 1167). Calls never
+  wait for the pad (writes on Kiln's thread); motors pause while the game is not in front, stop on exit and on a crash. The game's own vibration sounds:
+  `Audio.OnGamepadVibration` (Kiln.Audio, `quests-talents-sounds.md`). Docs: `docs/kiln/ui.md` "Controller rumble".
 - **Outlines** (30.3+): `Ui.World.Outline(entity, new OutlineOptions { Color, Pulse, Priority, Duration, ThroughWalls = true })`
   lights an entity's model with the game's highlight and returns a `WorldOutline` to dispose. `ThroughWalls` (30.5, row
   `ui.world_outline.through_walls`, `Ui.World.ThroughWallsAvailable`) adds Kiln's own silhouette that shows through walls;

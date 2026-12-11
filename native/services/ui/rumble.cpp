@@ -1,0 +1,339 @@
+// SPDX-License-Identifier: MIT
+// gate: exempt process plumbing (XInputSetState of the XInput library the game loaded and a chained unhandled-exception filter that stops the motors: OS controller calls, no game memory or game function)
+// kiln.ui.input's controller rumble (kiln_ui_input.h rumble_play .. game_rumble; since 0.2.0-dev.32.37, mod API 0.2.56;
+// kiln#251). Enshrouded on PC never sets the controllers' motors (its vibration is sound-driven and its PC build has
+// that output off, docs/re/pad-rumble.md), so Kiln does: rumble_mix.h keeps the effects and what each controller's
+// motors run at; this file calls XInputSetState when that changes (a play, a stop, an end, a fade's step, the game
+// window losing or getting back the foreground, a controller plugged in again).
+//
+// Which XInputSetState: the export of the XInput library the game's polls go through (input.cpp xinput_poll; before the
+// first poll, or with the overlay's drawing off and so no XInput hook, the first of xinput1_4, xinput1_3 and xinput9_1_0
+// loaded, the game's own order), looked up at each pass and called at its entry. A hook there (Steam Input's, which maps
+// its virtual pads, or another loader's) gets Kiln's call as it gets the game's polls. Kiln never hooks XInputSetState.
+//
+// Threads: a call (rumble_play, rumble_stop, ...) changes the effects under g_mu and hands the device writes to a
+// thread-pool work item: no caller (the game's sound call, its window procedure, its pad poll) ever waits for
+// XInputSetState, which is a device write (and through Steam Input a call into Steam). A pass (pass()) holds g_io for
+// the whole of it, so passes run one at a time and every pass sends what the effects ask for at its start: two changes
+// never reach a pad out of order. g_mu is never held across XInputSetState. A thread-pool timer wakes a pass at the next
+// change by itself (rumble_mix.h next_change: an end, or every kFadeStepMs while a fade runs).
+//
+// Motors stop: when every effect on a controller ended; while the game window is not the foreground application
+// (WM_ACTIVATEAPP 0, input.cpp; they come back with it); when the game window is destroyed and at Kiln's exit
+// (rumble_exit: both wait for the writes); and when the game crashes with a motor running (a chained unhandled-exception
+// filter, made with the first motor set above 0, sets every controller to 0 from a thread of its own, waiting at most
+// kCrashStopWaitMs, then hands the crash on). A process ended from outside (TerminateProcess, a kill, __fastfail) leaves
+// the motors as they were: what the controller's driver or Steam does then is theirs (docs/re/pad-rumble.md).
+#include <windows.h>
+
+#include <atomic>
+#include <cmath>
+#include <mutex>
+
+#include "rumble_mix.h"
+#include "ui.h"
+
+namespace kui {
+namespace {
+
+constexpr uint32_t kFadeStepMs = 25;  // a fade's motors step 40 times a second
+constexpr uint32_t kNeverCalled = 0xFFFFFFFFu;
+constexpr DWORD kCrashStopWaitMs = 250;
+
+const wchar_t* const kDlls[3] = {L"xinput1_4.dll", L"xinput1_3.dll", L"xinput9_1_0.dll"};
+
+struct Vibration {  // XINPUT_VIBRATION
+    WORD left, right;
+};
+using SetStateFn = DWORD(WINAPI*)(DWORD, Vibration*);
+
+std::mutex g_io;  // one pass at a time (held across XInputSetState); taken before g_mu, never inside it
+std::mutex g_mu;  // the effects and what was sent; never held across XInputSetState
+rumble::Mix g_mix;    // under g_mu
+rumble::Sent g_sent;  // under g_mu
+uint32_t g_last_result[rumble::kControllers] = {kNeverCalled, kNeverCalled, kNeverCalled, kNeverCalled};  // under g_mu
+uint64_t g_sets[rumble::kControllers] = {};  // under g_mu
+PTP_TIMER g_timer = nullptr;                 // under g_mu
+PTP_WORK g_work = nullptr;                   // under g_mu; made once, never closed (the process is ending at exit)
+bool g_exited = false;                       // under g_mu: rumble_exit ran; nothing starts again
+bool g_muted = false;                        // under g_mu: the game window is not the foreground application
+bool g_failed_said = false;                  // under g_mu
+std::atomic<bool> g_queued{false};           // a pass is submitted and has not started yet
+
+std::atomic<uint32_t> g_game_on{0};
+std::atomic<float> g_game_strength{1.f};
+
+// the crash stop (crash_filter): set once, read in the filter without a lock
+std::atomic<SetStateFn> g_last_fn{nullptr};  // the XInputSetState the last pass called (no loader lock in a crash)
+std::atomic<bool> g_any_running{false};      // a motor was last set above 0
+std::atomic<bool> g_filter_made{false}, g_crash_stopped{false};
+std::atomic<LPTOP_LEVEL_EXCEPTION_FILTER> g_prev_filter{nullptr};  // the filter that was there before Kiln's
+
+void CALLBACK on_timer(PTP_CALLBACK_INSTANCE, void*, PTP_TIMER);
+
+// The XInputSetState to call now (see the top); nullptr when no XInput library is loaded.
+SetStateFn set_state_fn() {
+    const int polled = input_xinput_poll_dll();
+    auto from = [](const wchar_t* dll) -> SetStateFn {
+        HMODULE m = GetModuleHandleW(dll);
+        return m ? reinterpret_cast<SetStateFn>(reinterpret_cast<void*>(GetProcAddress(m, "XInputSetState"))) : nullptr;
+    };
+    if (polled >= 0 && polled < 3)
+        if (SetStateFn f = from(kDlls[polled])) return f;
+    for (const wchar_t* dll : kDlls)
+        if (SetStateFn f = from(dll)) return f;
+    return nullptr;
+}
+
+DWORD call_set(SetStateFn f, uint32_t c, rumble::Motors m) {
+    Vibration v{rumble::speed(m.low), rumble::speed(m.high)};
+    __try {
+        return f(c, &v);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return ERROR_GEN_FAILURE;
+    }
+}
+
+DWORD WINAPI crash_stop(void*) {
+    if (SetStateFn f = g_last_fn.load(std::memory_order_acquire))
+        for (uint32_t c = 0; c < rumble::kControllers; ++c) call_set(f, c, {});
+    return 0;
+}
+
+// The game crashed (an exception nobody handled): every motor to 0 when one runs, then the filter that was there before
+// (the game's crash handling, Windows' when none) decides. The writes run on a thread of their own: the crashing thread
+// may hold a lock XInput needs, so it waits for them at most kCrashStopWaitMs.
+LONG WINAPI crash_filter(EXCEPTION_POINTERS* ep) {
+    if (g_any_running.load(std::memory_order_acquire) && !g_crash_stopped.exchange(true)) {
+        if (HANDLE t = CreateThread(nullptr, 64 * 1024, &crash_stop, nullptr, 0, nullptr)) {
+            WaitForSingleObject(t, kCrashStopWaitMs);
+            CloseHandle(t);
+        }
+    }
+    const LPTOP_LEVEL_EXCEPTION_FILTER prev = g_prev_filter.load(std::memory_order_acquire);
+    return prev ? prev(ep) : EXCEPTION_CONTINUE_SEARCH;
+}
+
+void make_crash_filter() {
+    if (g_filter_made.exchange(true)) return;
+    // made with the first motor set above 0 (not at start-up): it then sits over the game's own filter
+    g_prev_filter.store(SetUnhandledExceptionFilter(&crash_filter), std::memory_order_release);
+}
+
+// The timer for the next change by itself. Under g_mu.
+void schedule_locked(uint64_t now) {
+    const uint64_t next = g_exited ? 0 : g_mix.next_change(now, kFadeStepMs);
+    if (!g_timer) {
+        if (!next) return;
+        g_timer = CreateThreadpoolTimer(&on_timer, nullptr, nullptr);
+        if (!g_timer) {
+            logf(KILN_LOG_WARN, "ui: rumble: no thread-pool timer (%lu): effects end at the next rumble call",
+                 static_cast<unsigned long>(GetLastError()));
+            return;
+        }
+    }
+    if (!next) {
+        SetThreadpoolTimer(g_timer, nullptr, 0, 0);  // nothing ends by itself: no wake
+        return;
+    }
+    // relative due time in 100 ns units (negative)
+    const uint64_t wait_ms = next > now ? next - now : 1;
+    ULARGE_INTEGER due;
+    due.QuadPart = static_cast<ULONGLONG>(-static_cast<LONGLONG>(wait_ms * 10000));
+    FILETIME ft;
+    ft.dwLowDateTime = due.LowPart;
+    ft.dwHighDateTime = due.HighPart;
+    SetThreadpoolTimer(g_timer, &ft, 0, 1);
+}
+
+// One pass: ends what ended, sends what changed (each controller's motors: the strongest effect, 0 while muted), records
+// the answers, sets the timer. Never called with g_mu held.
+void pass() {
+    std::lock_guard io(g_io);
+    struct Send {
+        uint32_t c;
+        rumble::Motors m;
+        DWORD result;
+    } todo[rumble::kControllers];
+    uint32_t n = 0;
+    {
+        std::lock_guard lk(g_mu);
+        const uint64_t now = GetTickCount64();
+        g_mix.expire(now);
+        for (uint32_t c = 0; c < rumble::kControllers; ++c) {
+            const rumble::Motors m = g_muted ? rumble::Motors{} : g_mix.motors(c, now);
+            if (g_sent.differs(c, m)) todo[n++] = {c, m, ERROR_GEN_FAILURE};
+        }
+        schedule_locked(now);
+    }
+    if (!n) return;
+    const SetStateFn f = set_state_fn();
+    if (f) {
+        g_last_fn.store(f, std::memory_order_release);
+        for (uint32_t i = 0; i < n; ++i) todo[i].result = call_set(f, todo[i].c, todo[i].m);
+    }
+    bool running = false;
+    {
+        std::lock_guard lk(g_mu);
+        for (uint32_t i = 0; i < n; ++i) {
+            const Send& s = todo[i];
+            if (f) {
+                ++g_sets[s.c];
+                g_last_result[s.c] = s.result;
+                if (s.result != ERROR_SUCCESS && s.result != ERROR_DEVICE_NOT_CONNECTED && !g_failed_said) {
+                    g_failed_said = true;
+                    logf(KILN_LOG_WARN, "ui: rumble: XInputSetState(%u) answered %lu (said once)", s.c,
+                         static_cast<unsigned long>(s.result));
+                }
+            }
+            g_sent.sent(s.c, s.m, f && s.result == ERROR_SUCCESS);
+        }
+        running = g_sent.any_running();
+    }
+    g_any_running.store(running, std::memory_order_release);
+    if (running) make_crash_filter();
+}
+
+void CALLBACK on_timer(PTP_CALLBACK_INSTANCE, void*, PTP_TIMER) { pass(); }
+
+void CALLBACK on_work(PTP_CALLBACK_INSTANCE, void*, PTP_WORK) {
+    g_queued.store(false, std::memory_order_seq_cst);  // a change after this submits again; one before is in this pass
+    pass();
+}
+
+// A change was made: a pass on the thread pool (once for any number of changes before it starts). With no thread pool
+// (or after the exit) the pass runs here.
+void kick() {
+    PTP_WORK w = nullptr;
+    {
+        std::lock_guard lk(g_mu);
+        if (!g_work && !g_exited) g_work = CreateThreadpoolWork(&on_work, nullptr, nullptr);
+        w = g_exited ? nullptr : g_work;
+    }
+    if (!w) {
+        pass();
+        return;
+    }
+    if (!g_queued.exchange(true, std::memory_order_seq_cst)) SubmitThreadpoolWork(w);
+}
+
+}  // namespace
+
+KilnResult rumble_play(KilnOwner owner, const KilnUiRumble* r, KilnHandle* out) {
+    if (out) *out = 0;
+    if (!r || !out || r->size < sizeof(KilnUiRumble)) return KILN_ERR_INVALID_ARGUMENT;
+    if (r->controller > 3 && r->controller != KILN_UI_PAD_ACTIVE) return KILN_ERR_INVALID_ARGUMENT;
+    if (!std::isfinite(r->low) || !std::isfinite(r->high)) return KILN_ERR_INVALID_ARGUMENT;
+    if (r->flags & ~static_cast<uint32_t>(KILN_UI_RUMBLE_FADE)) return KILN_ERR_INVALID_ARGUMENT;
+    if ((r->flags & KILN_UI_RUMBLE_FADE) && r->duration_ms == 0) return KILN_ERR_INVALID_ARGUMENT;
+    if (owner_gone(owner)) return KILN_ERR_REVOKED;
+    if (!set_state_fn()) return KILN_ERR_UNAVAILABLE;
+    const uint32_t c = r->controller == KILN_UI_PAD_ACTIVE ? input_rumble_active_pad() : r->controller;
+    {
+        std::lock_guard lk(g_mu);
+        if (g_exited) return KILN_ERR_UNAVAILABLE;
+        *out = g_mix.play(owner, c, r->low, r->high, GetTickCount64(), r->duration_ms, r->flags);
+    }
+    kick();
+    return KILN_OK;
+}
+
+KilnResult rumble_stop(KilnHandle h) {
+    if (!h) return KILN_ERR_NOT_FOUND;
+    bool live = false;
+    {
+        std::lock_guard lk(g_mu);
+        live = g_mix.playing(h, GetTickCount64());
+        if (g_mix.stop(h) < 0) return KILN_ERR_NOT_FOUND;  // nothing changed
+    }
+    kick();
+    return live ? KILN_OK : KILN_ERR_NOT_FOUND;
+}
+
+uint32_t rumble_stop_owner(KilnOwner owner) {
+    if (!owner) return 0;
+    size_t n = 0;
+    {
+        std::lock_guard lk(g_mu);
+        g_mix.expire(GetTickCount64());
+        n = g_mix.stop_owner(owner);
+    }
+    if (n) kick();
+    return static_cast<uint32_t>(n);
+}
+
+void rumble_owner_retired(KilnOwner owner) { rumble_stop_owner(owner); }
+
+KilnResult rumble_state(uint32_t controller, KilnUiRumbleState* out) {
+    if (!out || out->size < sizeof(KilnUiRumbleState) || controller > 3) return KILN_ERR_INVALID_ARGUMENT;
+    const bool xinput = set_state_fn() != nullptr;
+    std::lock_guard lk(g_mu);
+    const rumble::Motors m = g_sent.last(controller);
+    out->controller = controller;
+    out->low = m.low;
+    out->high = m.high;
+    out->effects = g_mix.count(controller, GetTickCount64());
+    out->last_result = g_last_result[controller];
+    out->sets = g_sets[controller];
+    return xinput ? KILN_OK : KILN_ERR_UNAVAILABLE;
+}
+
+KilnResult rumble_set_game(uint32_t on, float strength) {
+    if (!std::isfinite(strength)) return KILN_ERR_INVALID_ARGUMENT;
+    g_game_strength.store(strength < 0.f ? 0.f : strength > 2.f ? 2.f : strength, std::memory_order_relaxed);
+    g_game_on.store(on ? 1u : 0u, std::memory_order_release);
+    return KILN_OK;
+}
+
+uint32_t rumble_game(float* strength) {
+    if (strength) *strength = g_game_strength.load(std::memory_order_relaxed);
+    return g_game_on.load(std::memory_order_acquire);
+}
+
+void rumble_focus(bool foreground) {
+    {
+        std::lock_guard lk(g_mu);
+        if (g_muted == !foreground) return;
+        g_muted = !foreground;
+    }
+    kick();
+}
+
+void rumble_window_gone() {
+    {
+        std::lock_guard lk(g_mu);
+        g_muted = true;
+    }
+    pass();  // here, at once: the process may end before a thread-pool pass would run
+}
+
+void rumble_pad_connected(uint32_t controller) {
+    if (controller >= rumble::kControllers) return;
+    {
+        std::lock_guard lk(g_mu);
+        g_sent.forget(controller);
+    }
+    kick();
+}
+
+void rumble_flush() {
+    PTP_WORK w = nullptr;
+    {
+        std::lock_guard lk(g_mu);
+        w = g_work;
+    }
+    if (w) WaitForThreadpoolWorkCallbacks(w, FALSE);
+}
+
+void rumble_exit() {
+    {
+        std::lock_guard lk(g_mu);
+        g_exited = true;
+        g_mix.stop_owner(0);
+        if (g_timer) SetThreadpoolTimer(g_timer, nullptr, 0, 0);  // not waited for or closed: the process is ending
+    }
+    rumble_flush();  // a pass already submitted ends first
+    pass();          // every running motor to 0, here
+}
+
+}  // namespace kui
