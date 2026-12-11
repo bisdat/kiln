@@ -8,9 +8,12 @@ namespace Kiln;
 /// the game put it in the entity's buff slots, only while the event has subscribers. Watched: every player in game, and
 /// the entities a mod asked for with <see cref="Abilities.WatchBuffs"/> or gave an immunity
 /// (<see cref="Abilities.GrantImmunity"/>). A buff the entity already had when Kiln started watching it (a player's saved
-/// buffs at the join, the buffs of a world that was running before the first subscriber) is no gain; a renewal or
-/// replacement of a buff it keeps (the game's refresh and replace) is none either. Server: a joined client has no buff
-/// slots. Observe only (it already happened; <see cref="Abilities.GrantImmunity"/> keeps a buff off).
+/// buffs at the join, the buffs of a world that was running before the first subscriber) is no gain; a renewal,
+/// replacement or level change of a buff it keeps (the game's refresh and replace) is none either; one buff swapped for
+/// another in a step is an end and a gain. An immune entity's buff that came past the game's applyBuff (a food, a timed
+/// follow-up) is gained, then ends (Removed) when Kiln takes it off. Server (a dedicated server, or the world a game
+/// hosts): a joined client has no buff slots and never posts it. Observe only (it already happened;
+/// <see cref="Abilities.GrantImmunity"/> keeps a buff off).
 /// Since 0.2.0-dev.32.37.</summary>
 [ServerOnly]
 public sealed class BuffGainedEvent : KilnEvent
@@ -67,7 +70,8 @@ public enum BuffEndReason
 /// was taken off (<see cref="BuffEndReason.Removed"/>: cured, cleansed, removed by a mod) or its entity left
 /// (<see cref="BuffEndReason.TargetGone"/>). Posted on the tick thread in Pre, the step after the game cleared the slot,
 /// only while the event has subscribers; the entities watched are <see cref="BuffGainedEvent"/>'s. Unlike
-/// <see cref="BuffRemovedEvent"/> (Kiln's own removals only) it covers every way a buff ends. Server. Observe only.
+/// <see cref="BuffRemovedEvent"/> (Kiln's own removals only) it covers every way a buff ends. A world that stops posts
+/// none (the next world's players start over). Server. Observe only.
 /// Since 0.2.0-dev.32.37.</summary>
 [ServerOnly]
 public sealed class BuffEndedEvent : KilnEvent

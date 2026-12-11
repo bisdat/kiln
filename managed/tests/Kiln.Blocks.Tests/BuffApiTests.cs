@@ -160,6 +160,15 @@ public sealed class BuffApiTests
         Assert.Equal([Poisoned, Hemotoxin, 0x22u], r.Select(x => x.Buff));
         Assert.Equal([true, false, true], r.Select(x => x.Ok));
 
+        // a removal that cannot start is a result that says why; the others still go
+        Task<BuffRemoveResult> Throws(EntityId t, uint id) =>
+            id == Poisoned ? throw new InvalidOperationException("the game's ImpactRegistry is not loaded yet") : Remove(t, id);
+        asked.Clear();
+        var partial = await Abilities.RemoveAll(P1, buffs, BuffSlots.Debuff | BuffSlots.TerrainDebuff, Throws);
+        Assert.Equal([Poisoned, Hemotoxin, 0x22u], partial.Select(x => x.Buff));
+        Assert.Equal([false, false, true], partial.Select(x => x.Ok));
+        Assert.Contains("ImpactRegistry", partial[0].Reason);
+
         asked.Clear();
         Assert.Empty(await Abilities.RemoveAll(P1, buffs, BuffSlots.None, Remove));
         Assert.Empty(await Abilities.RemoveAll(P1, [], BuffSlots.All, Remove));
@@ -182,12 +191,17 @@ public sealed class BuffApiTests
         public readonly List<KilnEvent> Posted = [];
         public readonly List<(EntityId, uint)> Removed = [];
         public readonly List<string> Warnings = [];
-        public int Reads;
+        public int Reads, RosterReads;
+        public bool RosterFails, RosterIncomplete;
 
-        public void Roster(List<EntityId> into)
+        public bool Roster(List<EntityId> into, out bool complete)
         {
+            RosterReads++;
             into.Clear();
+            complete = !RosterIncomplete;
+            if (RosterFails) return false;
             foreach (var p in Players) into.Add(p);
+            return true;
         }
 
         public int Read(EntityId entity, Span<BuffSlotRead> into)
@@ -195,8 +209,9 @@ public sealed class BuffApiTests
             Reads++;
             if (Unreadable.Contains(entity)) return -2;
             if (!Slots.TryGetValue(entity, out var list)) return -1;
-            for (var i = 0; i < list.Count; i++) into[i] = list[i];
-            return list.Count;
+            var n = Math.Min(list.Count, into.Length);
+            for (var i = 0; i < n; i++) into[i] = list[i];
+            return n;
         }
 
         public long NowNs(EntityId entity) => Now;
@@ -572,5 +587,232 @@ public sealed class BuffApiTests
         mod.Retire();
         Assert.Equal(BuffImmunityEnd.OwnerUnloaded, i.EndedBy);
         Assert.Empty(im.Active);
+    }
+
+    // ------------------------------------------------------------------------------------ review 12-11: events ---
+
+    [Fact]
+    public void A_buff_swapped_for_another_within_one_step_ends_and_the_new_one_is_gained()
+    {
+        var (g, w, _, _) = Setup();
+        g.Give(P1, Poisoned, BuffSlots.Debuff, g.Now + 6 * Sec);
+        w.Step();
+        g.Slots[P1][0] = new BuffSlotRead { Id = Hemotoxin, Entity = 77, Slot = BuffSlots.Debuff, EndNs = g.Now + 9000 * Sec, Level = 1 };
+        w.Step();
+        Assert.Equal(2, g.Posted.Count);
+        var ended = Assert.IsType<BuffEndedEvent>(g.Posted[0]);
+        var gained = Assert.IsType<BuffGainedEvent>(g.Posted[1]);
+        Assert.Equal((Poisoned, BuffEndReason.Removed), (ended.Buff.Value, ended.Reason));
+        Assert.Equal(Hemotoxin, gained.Buff.Value);
+    }
+
+    [Fact]
+    public void A_level_change_or_a_new_buff_entity_for_the_same_buff_is_no_event()
+    {
+        var (g, w, _, _) = Setup();
+        g.Give(P1, ShroudFatigue, BuffSlots.Debuff, g.Now + 900 * Sec, buffEntity: 40);
+        w.Step();
+        g.Slots[P1][0] = g.Slots[P1][0] with { Level = 3 };
+        w.Step();
+        g.Slots[P1][0] = g.Slots[P1][0] with { Entity = 41, EndNs = g.Now + 1800 * Sec };
+        w.Step();
+        Assert.Empty(g.Posted);
+    }
+
+    [Fact]
+    public void The_same_buff_twice_on_one_entity_counts_as_two()
+    {
+        var (g, w, _, _) = Setup();
+        g.Give(P1, 0x77, BuffSlots.Food, g.Now + 600 * Sec, buffEntity: 1);
+        w.Step();
+        g.Give(P1, 0x77, BuffSlots.Food, g.Now + 900 * Sec, buffEntity: 2);  // a second slot with the same food
+        w.Step();
+        Assert.Equal(0x77u, Only<BuffGainedEvent>(g).Buff.Value);
+        g.Posted.Clear();
+        g.Slots[P1].RemoveAt(0);
+        w.Step();
+        Assert.Equal(0x77u, Only<BuffEndedEvent>(g).Buff.Value);
+    }
+
+    [Fact]
+    public void A_death_that_clears_the_debuffs_ends_them_as_removed_and_the_respawn_gains_nothing()
+    {
+        var (g, w, _, _) = Setup();
+        g.Give(P1, Poisoned, BuffSlots.Debuff, g.Now + 6 * Sec);
+        g.Give(P1, Rested, BuffSlots.Rested, g.Now + 600 * Sec);
+        w.Step();
+        g.Slots[P1].Clear();  // the game clears what despawnOnDeath names; the player entity stays (slot + 1)
+        w.Step();
+        Assert.Equal(2, g.Posted.Count);
+        Assert.All(g.Posted.Cast<BuffEndedEvent>(), e => Assert.Equal(BuffEndReason.Removed, e.Reason));
+        g.Posted.Clear();
+        w.Step();
+        Assert.Empty(g.Posted);
+    }
+
+    [Fact]
+    public void An_unreadable_player_list_keeps_the_players_watched()
+    {
+        var (g, w, _, _) = Setup();
+        g.Give(P1, Hemotoxin, BuffSlots.Debuff, g.Now + 9000 * Sec);
+        w.Step();
+        g.RosterFails = true;
+        g.RosterVersion++;
+        for (var i = 0; i < (int)BuffWatch.RosterEvery * 2 + 2; i++) w.Step();
+        Assert.Empty(g.Posted);  // no TargetGone for a list that could not be read
+        Assert.True(w.IsWatching(P1));
+        Assert.InRange(g.RosterReads, 2, 4);  // asked again every RosterEvery, not every step
+        g.RosterFails = false;
+        g.Take(P1, Hemotoxin);
+        w.Step();
+        Assert.Equal(BuffEndReason.Removed, Only<BuffEndedEvent>(g).Reason);
+    }
+
+    [Fact]
+    public void The_players_are_listed_again_soon_only_while_one_has_no_entity()
+    {
+        var (g, w, _, _) = Setup();
+        g.RosterIncomplete = true;
+        w.Step();
+        for (var i = 0; i < (int)BuffWatch.RosterEvery * 3; i++) w.Step();
+        Assert.Equal(4, g.RosterReads);
+        g.RosterIncomplete = false;
+        g.RosterReads = 0;
+        for (var i = 0; i < (int)(BuffWatch.RosterEvery + BuffWatch.RosterFallbackEvery); i++) w.Step();
+        Assert.Equal(2, g.RosterReads);  // the one that saw it complete, then only the fallback
+        g.RosterReads = 0;
+        g.RosterVersion++;  // a join or a leave
+        w.Step();
+        Assert.Equal(1, g.RosterReads);
+    }
+
+    // -------------------------------------------------------------------------------- review 12-11: immunities ---
+
+    [Fact]
+    public void A_player_who_leaves_the_roster_loses_its_immunity_at_once()
+    {
+        var (g, w, im, _) = Setup();
+        var i = im.Grant(P2, Hemotoxin, null);
+        w.Step();
+        g.Players.Remove(P2);  // left; the entity lingers a step (and the next player may get the same id)
+        g.RosterVersion++;
+        w.Step();
+        Assert.Equal(BuffImmunityEnd.TargetGone, i.EndedBy);
+        Assert.False(im.IsImmune(P2.Value, Hemotoxin));
+        Assert.False(w.IsWatching(P2));
+    }
+
+    [Fact]
+    public void The_world_stopping_ends_the_immunities_of_one_entity_only()
+    {
+        var (_, w, im, _) = Setup();
+        var mine = im.Grant(P1, Hemotoxin, null);
+        var all = im.Grant(EntityId.None, ShroudFatigue, null);
+        w.WorldStopping();
+        Assert.Equal(BuffImmunityEnd.WorldEnded, mine.EndedBy);
+        Assert.True(all.Active);
+        Assert.Same(all, Assert.Single(im.Active));
+    }
+
+    [Fact]
+    public void Two_mods_immunities_to_one_buff_overlap()
+    {
+        var (g, w, im, n) = Setup();
+        var a = HostAccess.CreateContext(new ModInfo("mod-a", "mod-a", "1.0.0", "no-such-folder"), 0, "no-such-folder");
+        var b = HostAccess.CreateContext(new ModInfo("mod-b", "mod-b", "1.0.0", "no-such-folder"), 0, "no-such-folder");
+        var hemo = Abilities.BuffRefOf(Hemotoxin).ToByteArray();
+        var ia = im.Grant(P1, Hemotoxin, a);
+        var ib = im.Grant(P1, Hemotoxin, b);
+        var forAll = im.Grant(EntityId.None, Hemotoxin, b);
+        Assert.Equal(1, n.Attaches);
+        ia.Dispose();
+        Assert.True(BuffImmunities.Refuses(im.Table, hemo, P1.Value));
+        forAll.Dispose();
+        Assert.True(BuffImmunities.Refuses(im.Table, hemo, P1.Value));
+        Assert.False(BuffImmunities.Refuses(im.Table, hemo, P2.Value));
+        b.Retire();
+        Assert.Equal(BuffImmunityEnd.OwnerUnloaded, ib.EndedBy);
+        Assert.Equal(BuffImmunityEnd.Disposed, forAll.EndedBy);
+        Assert.False(BuffImmunities.Refuses(im.Table, hemo, P1.Value));
+        w.Step();  // the next step takes the attachment off: the game's applyBuff is as it was
+        Assert.Equal(1, n.Detaches);
+        g.Give(P1, Hemotoxin, BuffSlots.Debuff, g.Now + 9000 * Sec);
+        w.Step();
+        Assert.Empty(g.Removed);
+    }
+
+    [Fact]
+    public void An_ended_immunity_leaves_no_handler_on_its_mod()
+    {
+        var (_, _, im, _) = Setup();
+        var mod = HostAccess.CreateContext(new ModInfo("many", "many", "1.0.0", "no-such-folder"), 0, "no-such-folder");
+        var before = RetiringCount(mod);
+        for (var k = 0; k < 50; k++) im.Grant(P1, Hemotoxin, mod).Dispose();
+        Assert.Equal(before, RetiringCount(mod));
+        var kept = im.Grant(P1, Hemotoxin, mod);
+        Assert.Equal(before + 1, RetiringCount(mod));
+        mod.Retire();
+        Assert.Equal(BuffImmunityEnd.OwnerUnloaded, kept.EndedBy);
+    }
+
+    private static int RetiringCount(ModContext mod) =>
+        (typeof(ModContext).GetField("Retiring", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            ?.GetValue(mod) as Delegate)?.GetInvocationList().Length ?? 0;
+
+    [Fact]
+    public void A_buff_that_bypasses_applyBuff_is_seen_gained_then_taken_off()
+    {
+        var (g, w, im, _) = Setup();
+        im.Grant(P1, Hemotoxin, null);
+        w.Step();
+        g.Give(P1, Hemotoxin, BuffSlots.Debuff, g.Now + 9000 * Sec);  // a food's ApplyBuffEvent, a follow-up: applyBuffCore
+        w.Step();
+        Assert.Equal(Hemotoxin, Only<BuffGainedEvent>(g).Buff.Value);
+        Assert.Equal([(P1, Hemotoxin)], g.Removed);
+    }
+
+    // --------------------------------------------------------------------------------------- review 12-11: cost ---
+
+    [Theory]
+    [InlineData(16, 8, 0)]
+    [InlineData(64, 24, 0)]
+    [InlineData(64, 24, 64)]
+    public void The_per_step_diff_is_cheap_and_allocates_nothing(int players, int buffs, int creatures)
+    {
+        var (g, w, im, _) = Setup();
+        g.Players.Clear();
+        g.Slots.Clear();
+        for (var p = 1; p <= players; p++)
+        {
+            var e = new EntityId((uint)p);
+            g.Players.Add(e);
+            for (var b = 0; b < buffs; b++)
+                g.Give(e, 0x1000u + (uint)b, b < 4 ? BuffSlots.Food : b < 20 ? BuffSlots.Buff : BuffSlots.Debuff, g.Now + (600 + b) * Sec);
+        }
+        var handles = new List<EntityId>();
+        for (var c = 0; c < creatures; c++)
+        {
+            var e = new EntityId(10_000u + (uint)c);
+            g.Give(e, Poisoned, BuffSlots.Debuff, g.Now + 6 * Sec);
+            w.Ask(e, true);
+            handles.Add(e);
+        }
+        if (creatures > 0) im.Grant(EntityId.None, Hemotoxin, null);  // an immunity for all: players read with no subscriber too
+        for (var i = 0; i < 700; i++) w.Step();  // warm: the roster, the dictionaries, the fallback re-read
+        Assert.Empty(g.Posted);
+
+        const int Steps = 2000;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        for (var i = 0; i < Steps; i++) w.Step();
+        var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(t0);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        var perStepUs = elapsed.TotalMicroseconds / Steps;
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"buff watch: {players} players x {buffs} buffs + {creatures} creatures: {perStepUs:F2} us/step (fake reads included), {allocated} B over {Steps} steps");
+        Assert.Equal(0, allocated);
+        Assert.Empty(g.Posted);
+        // generous: the managed side of 128 entities x 24 slots is a few microseconds; a regression to lists or LINQ is not
+        Assert.True(perStepUs < 2000, $"{perStepUs:F1} us per step");
     }
 }

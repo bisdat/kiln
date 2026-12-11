@@ -438,13 +438,19 @@ if (buff.Buff == GameBuffs.Ids.Hemotoxin_5ac4f364) { }                // EntityB
 `BuffId.None`). No shipped method got a `BuffId` overload (a shipped method group takes no new overload,
 [contract.md](../modding/contract.md) "Additive in source"): the conversions do the work, and the new methods below take a
 `BuffId`. A `Guid` does not reach a `uint` parameter by itself (C# chains no two conversions): `BuffId.Of(guid)` does.
+The conversion to `uint` widens further like any `uint` (a `long`, a `double` parameter takes it too), so pass a `BuffId`
+only where a buff id is meant; overload resolution with the shipped `(uint)`/`(Guid)` pairs is never ambiguous (a `BuffId`
+reaches only the `uint` one). A `switch` on `GameBuffs.Ids.X` cases switches on `buff.Value` (a pattern takes no user
+conversion).
 `BuffSlots` (flags: `Food`, `Buff`, `Debuff`, `Rested`, `TerrainDebuff`, `All`) names the game's slots;
 `EntityBuff.IsIn(slots)` and `PlayerBuff.IsIn(slots)` test one.
 
 **Cleanse by slot: `RemoveBuffs(target, slots)`** -> `Task<IReadOnlyList<BuffRemoveResult>>`: every buff the entity has in
 those slots, each through the game's own removeBuff exactly as `RemoveBuff(target, id)` (the HUD, the effect and the
 timers stay the game's; a `BuffRemovedEvent` each), one result per buff tried in `BuffsOf` order, empty when there was
-none. Throws `ArgumentException` for no target, a target not in the world, or `BuffSlots.None`. Capabilities
+none; a buff whose removal cannot start (the ImpactRegistry not loaded yet, the world closing) is a result with `Ok`
+false and the reason, and the others still go. Throws `ArgumentException` for no target, a target not in the world, or
+`BuffSlots.None`. Capabilities
 `abilities.buffs` and `abilities.buff_list`; server, tick thread.
 
 **Buff gained and ended: `BuffGainedEvent` and `BuffEndedEvent`.** `BuffGainedEvent(Target, Buff, Slot, Remaining,
@@ -462,13 +468,25 @@ posted on the tick thread in Pre, the step after the game changed the slot, only
   buffer), against arrays it keeps per entity. A step where nothing changed allocates nothing (a test counts the bytes)
   and posts nothing; nothing touches the disk. Expired and Removed are told apart by the buff's `endOfLife` against the
   server's program time.
-- *Who.* Every player in game (the roster is read again at each join and leave and once a second) while anyone subscribes;
+- *Who.* Every player in game (the roster is read again at each join and leave, every second while a player in game has
+  no entity yet or the list cannot be read, else every 10 s: listing the players allocates, a quiet step does not; a list
+  that cannot be read keeps the players it had) while anyone subscribes;
   other entities only when a mod asks: `Abilities.WatchBuffs(entity)` -> `IDisposable` (ends with the mod, and when the
   entity leaves: the id may come back as another entity), and the targets of immunities. With no subscriber, no immunity
   and no `WatchBuffs`, nothing is read.
 - *Limits.* A buff the entity had when Kiln began to watch it (a player's saved buffs at the join; the buffs of the world
-  before the first subscriber) is no gain. A renewal or replacement of a buff it keeps (the game's refresh and replace,
-  `RenewBuff`) is no event. A buff on and off within one step is not seen. Server only: a joined client has no buff slots.
+  before the first subscriber) is no gain. A renewal, replacement or level change of a buff it keeps (the game's refresh
+  and replace, `RenewBuff`; a new buff entity or a new `endOfLife` for the same id) is no event; one buff swapped for
+  another in one step is an end and a gain; the same id in two slots counts as two. A buff on and off within one step is
+  not seen. A death ends what the game clears as `Removed`; the player entity stays (slot + 1), so the respawn gains
+  nothing new. A world that stops posts no ends (the next world's first step starts over). Server only: on a dedicated
+  server and in the world a game hosts (its server world); a joined client has no buff slots and posts nothing, so no
+  client acts on server state.
+- *Cost (review 12-11).* Per watched entity and step: one `t_buffs` call (38 twelve-byte slot copies and one component
+  lookup per buff held) and a compare of at most 40 small records against the previous step's; nothing allocated, no
+  disk. The managed side over a fake game (`The_per_step_diff_is_cheap_and_allocates_nothing`, hz1): 16 players with 8
+  buffs 4.3 us a step, 64 players with 24 buffs 29 us, the same plus 64 watched creatures 32 us, 0 bytes over 2,000
+  steps. A changed step costs at most 40 x 40 compares and the events it posts.
 
 **Immunity: `GrantImmunity(target, buff)`** -> `BuffImmunity` (a one-liner), and `GrantImmunityForAll(buff)` for every
 entity:
@@ -488,14 +506,29 @@ bool safe = Abilities.IsImmune(player.Entity, GameBuffs.Ids.Hemotoxin_5ac4f364);
   The handler runs on the game's program thread: it reads args[0] (the 16-byte BuffTypeReference, hashed) and args[1]
   (the target) and looks them up in a frozen table that a grant or an end replaces; it costs nothing while no immunity
   holds (the attachment is taken off when the last one ends).
-- *The rest.* A buff that comes by another path (a food's or potion's ApplyBuffEvent, which calls applyBuffCore without the
-  native) or that the target already had is taken off by the game's own removeBuff as soon as the buff watch sees it (one
-  or two steps; asked again only after 30 steps). `BuffImmunity.BlocksApplication` is false where the attachment is not
+- *The rest.* A buff that comes by another path or that the target already had is taken off by the game's own removeBuff
+  as soon as the buff watch sees it (one or two steps; asked again only after 30 steps; `BuffGainedEvent` and
+  `BuffEndedEvent` see it come and go). The other paths are applyBuffCore's six other callers (docs/re/abilities.md
+  section 13): a food's, drink's, potion's or bandage's ApplyBuffEvent (`actor_apply_buff`), a buff type's own
+  `onTimeout.followUp` when it ends, ground materials (`movement_collider`), wet/soaked, temperature, and hunger and
+  thirst. So the HUD can show such a buff for a moment and an instant effect of it can land. *Why not earlier (review
+  12-11):* none of those paths goes through a native Kiln can attach to; refusing them would need a native hook of
+  applyBuffCore itself (S `0x15e130`, C `0x3b3540`: every buff, with sigdb entries and a lab pass on both sides) or of
+  actor_apply_buff's call (kiln.rules already answers that function's item removal, `rules/BuffConsumed`, for kept
+  consumables; failing the removal there would also stop the food from being eaten, which is policy, not immunity). Not
+  done in this lane; noted for a native wave. Which path Shroud Fatigue takes (a cast's ApplyBuffEvent or a program's
+  applyBuff) is not traced: if it is the cast's, it is taken off a step later rather than refused. `BuffImmunity.BlocksApplication` is false where the attachment is not
   available (`abilities.natives.attach` off): then every buff is taken off this way, and the HUD may show it for a moment.
-- *Ends.* `Dispose()`, the granting mod's unload, the target leaving the world, or the world ending (an immunity of one
-  entity; one for every entity outlives a world change): `BuffImmunity.Active`, `EndedBy`. Several immunities to one buff
-  are fine. `ImmunitiesInForce()` lists them. `GrantImmunityForAll` refuses the buff to every entity at application; a
-  creature that gets it by another path keeps it unless a mod watches it.
+- *Ends.* `Dispose()`, the granting mod's unload, the target leaving the world (a player: at the step the roster loses
+  them, even when the entity lingers, so the next player in that slot does not inherit it; any entity: when its buff slots
+  are gone), or the server world stopping (`ServerStoppingEvent`; an immunity of one entity; one for every entity
+  outlives a world change): `BuffImmunity.Active`, `EndedBy`. Several immunities to one buff, from one mod or several,
+  are fine: the buff stays off while any holds, and when the last ends the attachment comes off at the next step and the
+  game's applyBuff is as it was. An ended immunity leaves no handler on its mod. `ImmunitiesInForce()` lists them.
+  `GrantImmunityForAll` refuses the buff to every entity at application; a creature that gets it by another path, or
+  had it, keeps it unless a mod watches it. (Review 12-11 weighed watching the creatures applyBuff names for such a buff:
+  with the attachment on, applyBuff never gives it to them, and the paths that do are not seen by any native call, so
+  there is nothing to observe; where the attachment is refused an observer is refused too.)
 
 **What a buff's game data lets a mod change** (the `buffs` registry, [registries/buffs.md](../modding/registries/buffs.md),
 KILNX031): `duration` (the time of an application that gives none), `stacking` (keep, refresh, replace), `magnitude` (its
@@ -552,6 +585,9 @@ public sealed class Hardy : Mod
     }
 }
 ```
+
+Shroud Fatigue's application path is not traced (see *The rest*): `GrantImmunityForAll` either refuses it or takes it off
+a step later; the registry change above is the way to soften it without a flash.
 
 The `GameBuffs` names come from the mod's local catalog (`kiln catalog build`, [catalogs.md](../modding/catalogs.md));
 without one, use the ids (`0x5ac4f364u`) or `BuffId.Parse("game:buff_5ac4f364")`. Not yet seen in a real game: the

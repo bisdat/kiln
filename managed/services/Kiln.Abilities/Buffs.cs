@@ -369,10 +369,12 @@ public static partial class Abilities
     /// var cured = await Abilities.RemoveBuffs(player.Entity, BuffSlots.Debuff);   // a cleansing tonic of your own
     /// Log.Info($"took off {cured.Count(r =&gt; r.Ok)} debuff(s)");
     /// </code></example>
+    /// <remarks>A buff whose removal cannot start (the game's ImpactRegistry not loaded yet, the world closing) gets a
+    /// result with <see cref="BuffRemoveResult.Ok"/> false and the reason; the others are still taken off.</remarks>
     /// <exception cref="ArgumentException"><paramref name="target"/> is none or not in the world, or
     /// <paramref name="slots"/> names no slot.</exception>
     /// <exception cref="KilnUnavailableException"><c>abilities.buffs</c> or <c>abilities.buff_list</c> is off.</exception>
-    /// <exception cref="InvalidOperationException">Not on the tick thread, or the game's ImpactRegistry is not loaded yet.</exception>
+    /// <exception cref="InvalidOperationException">Not on the tick thread.</exception>
     [ServerOnly]
     [TickThreadOnly]
     [RequiresCapability(AbilitiesCaps.Buffs)]
@@ -388,16 +390,28 @@ public static partial class Abilities
     }
 
     /// <summary>RemoveBuffs over its seams (tests): the ids of <paramref name="buffs"/> in <paramref name="slots"/>, each
-    /// once, removed by <paramref name="remove"/>.</summary>
-    internal static async Task<IReadOnlyList<BuffRemoveResult>> RemoveAll(EntityId target, IReadOnlyList<EntityBuff> buffs,
+    /// once, removed by <paramref name="remove"/>. A removal that throws is a result that says why (the others go on).</summary>
+    internal static Task<IReadOnlyList<BuffRemoveResult>> RemoveAll(EntityId target, IReadOnlyList<EntityBuff> buffs,
         BuffSlots slots, Func<EntityId, uint, Task<BuffRemoveResult>> remove)
     {
         var tasks = new List<Task<BuffRemoveResult>>();
         var seen = new HashSet<uint>();
         foreach (var b in buffs)
-            if (b.Id != 0 && b.IsIn(slots) && seen.Add(b.Id)) tasks.Add(remove(target, b.Id));
-        if (tasks.Count == 0) return [];
-        return await Task.WhenAll(tasks).ConfigureAwait(false);
+        {
+            if (b.Id == 0 || !b.IsIn(slots) || !seen.Add(b.Id)) continue;
+            Task<BuffRemoveResult> t;
+            try { t = remove(target, b.Id); }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException or NotSupportedException or KilnUnavailableException)
+            {
+                t = Task.FromResult(new BuffRemoveResult(target, b.Id, false, e.Message));
+            }
+            tasks.Add(t);
+        }
+        if (tasks.Count == 0) return Task.FromResult<IReadOnlyList<BuffRemoveResult>>([]);
+        return Collect(tasks);
+
+        static async Task<IReadOnlyList<BuffRemoveResult>> Collect(List<Task<BuffRemoveResult>> tasks) =>
+            await Task.WhenAll(tasks).ConfigureAwait(false);
     }
 
     /// <summary>Every buff on an entity (a player, a creature, an NPC), from the game's buff slots. The game keeps them

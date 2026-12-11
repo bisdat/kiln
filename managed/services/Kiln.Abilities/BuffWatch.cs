@@ -29,8 +29,10 @@ internal interface IBuffWatchGame
     long Session { get; }
     /// <summary>Changes when players join or leave.</summary>
     ulong RosterVersion { get; }
-    /// <summary>The players in game, into <paramref name="into"/> (cleared first).</summary>
-    void Roster(List<EntityId> into);
+    /// <summary>The players in game, into <paramref name="into"/> (cleared first). False when the players cannot be read
+    /// now (the watch then keeps the players it had); <paramref name="complete"/> false when a player in game has no entity
+    /// yet (the watch asks again soon).</summary>
+    bool Roster(List<EntityId> into, out bool complete);
     /// <summary>The entity's buff slots into <paramref name="into"/>: how many, -1 when the entity has no buff slots (it
     /// left the world), -2 when they cannot be read this step.</summary>
     int Read(EntityId entity, Span<BuffSlotRead> into);
@@ -55,8 +57,12 @@ internal sealed class BuffWatch
     internal const ulong RemoveRetrySteps = 30;
     /// <summary>Steps a note of Kiln's own removal is kept for the end it explains.</summary>
     internal const ulong RemovedNoteSteps = 120;
-    /// <summary>The players are listed again at least this often (steps), besides at every join and leave.</summary>
+    /// <summary>The players are listed again this often (steps) while one in game had no entity yet or the list could not
+    /// be read, besides at every join and leave.</summary>
     internal const ulong RosterEvery = 60;
+    /// <summary>Otherwise this often (steps): a player whose entity changed without a join or a leave. Listing the players
+    /// allocates, so a quiet step does not.</summary>
+    internal const ulong RosterFallbackEvery = 600;
 
     private sealed class Watched(EntityId entity)
     {
@@ -73,7 +79,7 @@ internal sealed class BuffWatch
     private readonly IBuffWatchGame _game;
     private readonly Dictionary<uint, Watched> _watched = new();
     private readonly List<uint> _gone = new();
-    private readonly List<EntityId> _roster = new();
+    private List<EntityId> _roster = new(64), _rosterRead = new(64);  // swapped at each read; room for every player
     private readonly BuffSlotRead[] _cur = new BuffSlotRead[MaxSlots];
     private readonly Dictionary<ulong, (string? Mod, ulong Step)> _removedBy = new();
     private readonly Dictionary<ulong, ulong> _removing = new();
@@ -82,7 +88,7 @@ internal sealed class BuffWatch
     private bool _inStep;  // a handler of an event posted by the step asks: the watched set changes at the next step
     private ulong _step, _rosterVersion = ulong.MaxValue, _rosterAt, _immunityVersion = ulong.MaxValue;
     private long _session = long.MinValue;
-    private bool _watchingPlayers;
+    private bool _watchingPlayers, _rosterComplete;
     private int _hooked;
     private IDisposable? _tick;
 
@@ -116,6 +122,9 @@ internal sealed class BuffWatch
                 try { Step(); }
                 catch (Exception e) { _game.Warn(e.Message); }
             });
+            // no step runs after the server world closes (the next one is the next world's): end the immunities of one
+            // entity at the stop, so none of them outlives its world (a client back in its menu, IsImmune, Active)
+            Events.On<ServerStoppingEvent>(_ => WorldStopping());
         }
         finally
         {
@@ -156,6 +165,10 @@ internal sealed class BuffWatch
     }
 
     internal static ulong Key(uint entity, uint buff) => ((ulong)entity << 32) | buff;
+
+    /// <summary>The server world closes (any thread): the immunities of one entity end with it. The watched set starts over
+    /// at the next world's first step (its session).</summary>
+    internal void WorldStopping() => Immunities.EndTargeted(BuffImmunityEnd.WorldEnded);
 
     /// <summary>One step: the watched set, then each entity's slots against the previous step's.</summary>
     internal void Step()
@@ -212,14 +225,27 @@ internal sealed class BuffWatch
     private void Membership(bool players)
     {
         var version = _game.RosterVersion;
-        var rosterDue = players && (version != _rosterVersion || _step >= _rosterAt + RosterEvery || !_watchingPlayers);
+        var every = _rosterComplete ? RosterFallbackEvery : RosterEvery;
+        var rosterDue = players && (version != _rosterVersion || _step >= _rosterAt + every || !_watchingPlayers);
         var targetsChanged = Immunities.Version != _immunityVersion;
         if (!rosterDue && !targetsChanged && players == _watchingPlayers) return;
+        var read = false;
         if (rosterDue)
         {
-            _rosterVersion = version;
             _rosterAt = _step;
-            _game.Roster(_roster);
+            _rosterVersion = version;  // a failed read is asked again after RosterEvery, not every step
+            if (_game.Roster(_rosterRead, out var complete))
+            {
+                (_roster, _rosterRead) = (_rosterRead, _roster);
+                _rosterComplete = complete;
+                read = true;
+            }
+            else
+            {
+                // the players cannot be read now: keep those of the last list (nobody left), ask again soon
+                _rosterComplete = false;
+                if (!targetsChanged && players == _watchingPlayers) return;
+            }
         }
         else if (!players) _roster.Clear();
         _watchingPlayers = players;
@@ -232,11 +258,17 @@ internal sealed class BuffWatch
         if (players)
             foreach (var p in _roster) Add(p).Player = true;
         foreach (var t in Immunities.TargetEntities()) Add(new EntityId(t)).Keep = true;
+        // a player who left the roster (read this step; the game may have taken the entity first): its buffs ended with
+        // it, its immunities end and a WatchBuffs on it watches nothing more (the id comes back as the next player's)
+        var left = read && players;
         foreach (var w in _watched.Values)
-            if (!w.Keep && !w.Player) _gone.Add(w.Entity.Value);
-        // a player who left the roster (the game may have taken the entity first): its buffs ended with it
+            if ((!w.Keep && !w.Player) || (left && w.WasPlayer && !w.Player)) _gone.Add(w.Entity.Value);
         foreach (var e in _gone)
-            if (_watched.Remove(e, out var w) && w.WasPlayer) Ended(w);
+        {
+            if (!_watched.Remove(e, out var w) || !w.WasPlayer) continue;
+            Ended(w);
+            if (left) Immunities.EndTarget(w.Entity, BuffImmunityEnd.TargetGone);
+        }
         _gone.Clear();
     }
 
@@ -272,17 +304,18 @@ internal sealed class BuffWatch
                 for (var i = 0; i < n; i++) Enforce(w.Entity, w.Prev[i].Id);
             return;
         }
-        for (var i = 0; i < w.Count; i++)
+        var prev = w.Prev.AsSpan(0, w.Count);
+        for (var i = 0; i < prev.Length; i++)
         {
-            ref readonly var b = ref w.Prev[i];
-            if (Has(cur, n, b.Id)) continue;
+            ref readonly var b = ref prev[i];
+            if (Rank(prev, i) <= CountOf(cur[..n], b.Id)) continue;  // still there (as often as it was)
             if (ended) _game.Post(new BuffEndedEvent(w.Entity, b.Id, b.Slot, ReasonOf(w.Entity, in b, ref now, out var mod), mod));
             _removing.Remove(Key(w.Entity.Value, b.Id));
         }
         for (var i = 0; i < n; i++)
         {
             ref readonly var b = ref cur[i];
-            var isNew = !Has(w.Prev.AsSpan(), w.Count, b.Id);
+            var isNew = Rank(cur[..n], i) > CountOf(prev, b.Id);
             if (isNew && gained)
             {
                 if (now == 0) now = _game.NowNs(w.Entity);
@@ -309,11 +342,22 @@ internal sealed class BuffWatch
         return true;
     }
 
-    private static bool Has(ReadOnlySpan<BuffSlotRead> list, int n, uint id)
+    // How often the id is in the list. A buff id twice on one entity (two food slots) counts as two buffs.
+    private static int CountOf(ReadOnlySpan<BuffSlotRead> list, uint id)
     {
-        for (var i = 0; i < n; i++)
-            if (list[i].Id == id) return true;
-        return false;
+        var c = 0;
+        foreach (ref readonly var b in list)
+            if (b.Id == id) c++;
+        return c;
+    }
+
+    // Which of the entries with its id the i-th one is (1 for the first).
+    private static int Rank(ReadOnlySpan<BuffSlotRead> list, int i)
+    {
+        var r = 0;
+        for (var j = 0; j <= i; j++)
+            if (list[j].Id == list[i].Id) r++;
+        return r;
     }
 
     /// <summary>Why a buff that was there at the previous step is gone.</summary>
@@ -350,6 +394,7 @@ internal sealed class BuffWatch
     {
         if (!_watched.Remove(e, out var w)) return;
         Ended(w);
+        if (w.Player) _rosterComplete = false;  // list the players again within RosterEvery (its entity may have changed)
         // a WatchBuffs handle on a gone entity watches nothing more (the id may come back as another entity)
         Immunities.EndTarget(w.Entity, BuffImmunityEnd.TargetGone);
     }
@@ -402,23 +447,33 @@ internal sealed class GameBuffWatch : IBuffWatchGame
         }
     }
 
-    public void Roster(List<EntityId> into)
+    public bool Roster(List<EntityId> into, out bool complete)
     {
         into.Clear();
+        complete = true;
         try
         {
-            if (!Players.Available) return;
+            if (!Players.Available) return false;
             foreach (var p in Players.All)
-                if (p.InGame && !p.Entity.IsNone) into.Add(p.Entity);
+            {
+                if (!p.InGame) continue;
+                if (p.Entity.IsNone) complete = false;
+                else into.Add(p.Entity);
+            }
+            return true;
         }
         catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException or NotSupportedException)
         {
+            into.Clear();
+            return false;
         }
     }
 
+    private readonly PlayerStates.Native.Buff[] _raw = new PlayerStates.Native.Buff[BuffWatch.MaxSlots];  // tick thread
+
     public int Read(EntityId entity, Span<BuffSlotRead> into)
     {
-        Span<PlayerStates.Native.Buff> raw = stackalloc PlayerStates.Native.Buff[BuffWatch.MaxSlots];
+        var raw = _raw.AsSpan();
         var n = PlayerStates.ReadBuffSlots(entity, raw);
         if (n < 0) return n;
         n = Math.Min(n, into.Length);
@@ -464,14 +519,28 @@ internal sealed class GameBuffWatch : IBuffWatchGame
 }
 
 /// <summary>A <see cref="Abilities.WatchBuffs"/> handle: Dispose to stop watching. Since 0.2.0-dev.32.37.</summary>
-internal sealed class BuffWatchHandle(EntityId entity) : IDisposable
+internal sealed class BuffWatchHandle : IDisposable
 {
+    private readonly EntityId _entity;
+    private readonly BuffWatch _watch;
+    private readonly ModContext? _mod;
+    private readonly Action _retire;
     private int _done;
+
+    internal BuffWatchHandle(BuffWatch watch, EntityId entity, ModContext? mod)
+    {
+        _watch = watch;
+        _entity = entity;
+        _mod = mod;
+        _retire = Dispose;
+        if (mod is not null) mod.Retiring += _retire;
+    }
 
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _done, 1) == 1) return;
-        Abilities.BuffWatcher.Unask(entity, Game.IsTickThread);
+        if (_mod is not null) _mod.Retiring -= _retire;  // a mod that watches and lets go many times keeps no handles
+        _watch.Unask(_entity, Game.IsTickThread);
     }
 }
 
@@ -502,8 +571,6 @@ public static partial class Abilities
         AbilitiesCaps.Require(AbilitiesCaps.BuffList);
         BuffWatcher.Hook();
         BuffWatcher.Ask(entity, true);
-        var handle = new BuffWatchHandle(entity);
-        if (ModContext.CurrentMod is { } mod) mod.Retiring += handle.Dispose;
-        return handle;
+        return new BuffWatchHandle(BuffWatcher, entity, ModContext.CurrentMod);
     }
 }

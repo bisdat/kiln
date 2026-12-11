@@ -5,9 +5,12 @@
 //    so an enemy's poison, the Poisoned debuff's follow-up Hemotoxication, a spell's debuff or Kiln's own ApplyBuff never
 //    lands: no icon, no tick, no effect. The handler runs on the thread that runs the game's programs: it reads the two
 //    arguments, hashes the 16 buff bytes and looks in a table that is replaced, never changed, on every grant and end;
-//  - the rest: a buff that comes by another path (a food's or a potion's ApplyBuffEvent, which call the game's
-//    applyBuffCore directly) or that the entity had before the immunity is taken off by the game's own removeBuff as the
-//    buff watch sees it (BuffWatch.Enforce), so the HUD, the effect and the timers stay the game's.
+//  - the rest: a buff that comes by another path (applyBuffCore's six other callers, docs/re/abilities.md section 13: a
+//    food's or a potion's ApplyBuffEvent, a BuffType's onTimeout.followUp, ground materials, wet/soaked, temperature,
+//    hunger and thirst) or that the entity had before the immunity is taken off by the game's own removeBuff as the
+//    buff watch sees it (BuffWatch.Enforce), so the HUD, the effect and the timers stay the game's. Refusing those
+//    earlier would need a native hook of applyBuffCore itself (or of actor_apply_buff's call): no such hook exists yet
+//    (review 12-11, docs/kiln/services/abilities.md "The rest").
 using System.Collections.Frozen;
 
 namespace Kiln;
@@ -44,6 +47,9 @@ public sealed class BuffImmunity : IDisposable
     }
 
     internal ModContext? OwnerContext { get; }
+
+    /// <summary>Its handler of the owner's unload, taken off again when it ends sooner.</summary>
+    internal Action? OnRetire { get; set; }
 
     /// <summary>The immune entity; <see cref="EntityId.None"/> for an immunity of every entity
     /// (<see cref="ForEveryEntity"/>).</summary>
@@ -158,13 +164,17 @@ internal sealed class BuffImmunities
     internal BuffImmunity Grant(EntityId target, BuffId buff, ModContext? owner)
     {
         var i = new BuffImmunity(this, target, buff, owner);
+        if (owner is not null)
+        {
+            i.OnRetire = () => End(i, BuffImmunityEnd.OwnerUnloaded);
+            owner.Retiring += i.OnRetire;
+        }
         lock (_lock)
         {
             _list.Add(i);
             Rebuild();
         }
         Sync();
-        if (owner is not null) owner.Retiring += () => End(i, BuffImmunityEnd.OwnerUnloaded);
         return i;
     }
 
@@ -179,6 +189,8 @@ internal sealed class BuffImmunities
             _list.Remove(i);
             Rebuild();
         }
+        // a mod that grants and ends many (one per join) keeps no handlers of ended ones until its unload
+        if (i.OwnerContext is { } owner && i.OnRetire is { } retire) owner.Retiring -= retire;
     }
 
     /// <summary>Ends the immunities of one entity (it left the world).</summary>
@@ -290,11 +302,12 @@ public static partial class Abilities
 {
     /// <summary>Makes <paramref name="target"/> immune to <paramref name="buff"/>: the game's applyBuff does not apply it
     /// (an enemy's attack, a debuff's follow-up, a spell, Kiln's own <see cref="ApplyBuff"/>: no icon, no effect, no
-    /// tick), and when it comes by another path (a food's or a potion's buff, which the game applies without that native)
-    /// or the target already has it, Kiln takes it off through the game's own removeBuff as soon as it sees it (a step
-    /// later). <paramref name="buff"/> takes a <c>GameBuffs.Ids.X</c> id, a <see cref="BuffId"/> or a buff's GUID. The
-    /// immunity holds until it is disposed, its mod unloads, the target leaves the world or the world ends
-    /// (<see cref="BuffImmunity.EndedBy"/>). Several immunities to the same buff are fine; the buff stays off while any
+    /// tick), and when it comes by another path (a food's or a potion's buff, a buff type's timed follow-up, ground,
+    /// weather, hunger: the game applies those without that native) or the target already has it, Kiln takes it off
+    /// through the game's own removeBuff as soon as it sees it (a step later; <see cref="BuffGainedEvent"/> and
+    /// <see cref="BuffEndedEvent"/> see it come and go). <paramref name="buff"/> takes a <c>GameBuffs.Ids.X</c> id, a <see cref="BuffId"/> or a buff's GUID. The
+    /// immunity holds until it is disposed, its mod unloads, the target leaves the world (a player: as the player leaves),
+    /// or the world stops (<see cref="BuffImmunity.EndedBy"/>). Several immunities to the same buff are fine; the buff stays off while any
     /// holds. Tick thread, server. Since 0.2.0-dev.32.37.</summary>
     /// <example><code>
     /// // a one-liner: this player never gets Hemotoxin (the poison's long debuff that stops health regeneration)
@@ -317,13 +330,15 @@ public static partial class Abilities
         AbilitiesCaps.Require(AbilitiesCaps.BuffList);
         if (World.Position(target) is null) throw new ArgumentException($"entity {target} is not in the world (no position)", nameof(target));
         BuffWatcher.Hook();
+        WarmRemoval(buff);
         return Immunities.Grant(target, buff, ModContext.CurrentMod);
     }
 
     /// <summary>Makes every entity immune to <paramref name="buff"/>, as <see cref="GrantImmunity"/> does for one: the
     /// game's applyBuff applies it to no one, and a player who gets it by another path (a food, a potion) or has it (a
-    /// saved buff at the join) has it taken off. Creatures and NPCs are refused it at application; one that has it
-    /// otherwise keeps it unless a mod watches it (<see cref="WatchBuffs"/>). Holds until disposed or its mod unloads;
+    /// saved buff at the join) has it taken off. Creatures and NPCs are refused it at application; one that gets it by a
+    /// path past applyBuff, or had it, keeps it unless a mod watches it (<see cref="WatchBuffs"/>): no applyBuff call
+    /// shows those paths, so Kiln cannot find such a creature by itself. Holds until disposed or its mod unloads;
     /// it outlives a world change. Tick thread, server. Since 0.2.0-dev.32.37.</summary>
     /// <example><code>
     /// // nobody gets Shroud Fatigue (both of the game's buffs of that name) while this mod runs
@@ -344,8 +359,17 @@ public static partial class Abilities
         AbilitiesCaps.Require(AbilitiesCaps.Buffs);
         AbilitiesCaps.Require(AbilitiesCaps.BuffList);
         BuffWatcher.Hook();
+        WarmRemoval(buff);
         return Immunities.Grant(EntityId.None, buff, ModContext.CurrentMod);
     }
+
+    // The 16 bytes Kiln's removeBuff passes for the id (BuffRefOf: a search of some milliseconds, once per id), made on
+    // the thread pool now, so the first take-off does not make them on the tick thread.
+    private static void WarmRemoval(BuffId buff) => _ = Task.Run(() =>
+    {
+        try { _ = BuffRefOf(buff.Value); }
+        catch (InvalidOperationException) { }
+    });
 
     /// <summary>Whether an immunity (any mod's, of the entity or of every entity) keeps <paramref name="buff"/> off
     /// <paramref name="target"/> now. Any thread. Since 0.2.0-dev.32.37.</summary>

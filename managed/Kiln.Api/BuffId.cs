@@ -9,6 +9,9 @@ namespace Kiln;
 /// <see cref="uint"/> id and from a buff's <see cref="Guid"/> (hashed as the game hashes it), and to a <see cref="uint"/>,
 /// so every buff API that takes a <c>uint</c> id takes a <see cref="BuffId"/> too. <c>default</c> is <see cref="None"/>.
 /// Since 0.2.0-dev.32.37.</summary>
+/// <remarks>The conversion to <see cref="uint"/> also reaches any number parameter (C# widens a <c>uint</c> further), so
+/// pass a <see cref="BuffId"/> only where a buff id is meant. A <c>switch</c> with <c>GameBuffs.Ids.X</c> cases switches on
+/// <see cref="Value"/> (a pattern takes no user conversion): <c>switch (e.Buff.Value) { case GameBuffs.Ids.Hemotoxin_5ac4f364: ... }</c>.</remarks>
 /// <example><code>
 /// BuffId hemotoxin = GameBuffs.Ids.Hemotoxin_5ac4f364;      // from the generated id
 /// BuffId heal = new Guid("be0e7626-e95f-4a14-844a-2af52501698e");  // from a GUID: 0x339519bd

@@ -93,11 +93,11 @@ dev.27+: `await Abilities.RemoveBuff(target, buffGuid | GameBuffs.Ids.X)` → `B
 list. Capabilities `abilities.buffs` (pending while no server world runs), `abilities.buff_list`.
 dev.32.37+ (buffs, docs/kiln/services/abilities.md "Buffs: ids, events, cleanse and immunity"): `BuffId` names a buff
 three ways (implicit from a `uint` id / `GameBuffs.Ids.X` and from a GUID, implicit to `uint`, so every `uint` buff API takes
-it; `BuffId.Parse("game:buff_5ac4f364" | "0x5ac4f364")`; never-null `DisplayName`); `EntityBuff.Buff`/`IsIn(BuffSlots)`,
+it; `BuffId.Parse("game:buff_5ac4f364" | "0x5ac4f364")`; never-null `DisplayName`; `switch (id.Value)` for `GameBuffs.Ids` cases); `EntityBuff.Buff`/`IsIn(BuffSlots)`,
 `PlayerBuff.Buff`/`IsIn`. Immunity in one line: `Abilities.GrantImmunity(player.Entity, GameBuffs.Ids.Hemotoxin_5ac4f364)`
 or `GrantImmunityForAll(id)` -> `BuffImmunity` (Dispose; ends with the mod, the target, the world): the game's applyBuff
-refuses it (Before attachment on `0x91f30b26`), and a buff that comes another way (food, potion) or was there is taken off
-through the game's removeBuff; `IsImmune`, `ImmunitiesInForce`. Cleanse: `await Abilities.RemoveBuffs(target,
+refuses it (Before attachment on `0x91f30b26`), and a buff that comes another way (food, potion, a timed follow-up, ground,
+weather: applyBuffCore directly) or was there is taken off through the game's removeBuff a step later (seen gained, then ended); `IsImmune`, `ImmunitiesInForce`. Cleanse: `await Abilities.RemoveBuffs(target,
 BuffSlots.Debuff)` -> one `BuffRemoveResult` per buff. Events from any source: `BuffGainedEvent` (Target, Buff, Slot,
 Remaining, Level, BuffEntity) and `BuffEndedEvent` (Reason Expired / Removed / TargetGone, Mod), players always, other
 entities with `Abilities.WatchBuffs(entity)`; a per-step slot diff, no allocation on a quiet step. Change a debuff instead:
